@@ -28,6 +28,7 @@ pub struct Caller<'a, H> {
     mutable: &'a [bool],
     gmask: &'a [u64],
     fiber: FiberId,
+    charged: u64,
 }
 
 impl<'a, H> Caller<'a, H> {
@@ -39,7 +40,19 @@ impl<'a, H> Caller<'a, H> {
         gmask: &'a [u64],
         fiber: FiberId,
     ) -> Self {
-        Caller { host, memory, globals, mutable, gmask, fiber }
+        Caller { host, memory, globals, mutable, gmask, fiber, charged: 0 }
+    }
+
+    /// Charges `units` extra budget units for this host call (for work proportional to its
+    /// input). The run subtracts them after the call returns, with no immediate exit (like a
+    /// bulk memory operation); a counter that goes negative stops the fiber at the next block
+    /// leader. Saturates.
+    pub fn charge(&mut self, units: u64) {
+        self.charged = self.charged.saturating_add(units);
+    }
+
+    pub(crate) fn charged(&self) -> u64 {
+        self.charged
     }
 
     /// The fiber that is making this host call.

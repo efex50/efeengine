@@ -24,7 +24,7 @@ pub use api::{
 pub use binary::DecodeError;
 pub use builder::{FunctionBuilder, Label, ModuleBuilder};
 pub use imports::{Caller, HostFunc, HostOk, Imports};
-pub use instance::{FiberId, FiberStatus, Instance};
+pub use instance::{FiberId, FiberStatus, FrameView, Instance};
 pub use memory::Memory;
 pub use error::{BuildError, CallError, LinkError, LoadError, SpawnError};
 pub use module::{

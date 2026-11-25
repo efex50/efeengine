@@ -99,6 +99,8 @@ pub struct RunCx<'a, H> {
     pub(crate) gmut: &'a [bool],
     pub(crate) gmask: &'a [u64],
     pub(crate) res_masks: &'a [Box<[u64]>],
+    /// Units charged by host functions (`Caller::charge`) since the last `take_charged`.
+    pub(crate) charged: u64,
 }
 
 impl<H> RunCx<'_, H> {
@@ -108,6 +110,13 @@ impl<H> RunCx<'_, H> {
     /// as the interpreter does. A host `Err` is returned as is; on `Ok(HostOk::Yield)` the
     /// caller must suspend the fiber after storing the results. A bad index or a wrong
     /// `results` length is `Trap::Unreachable`.
+    /// Returns the budget units charged by host calls (`Caller::charge`) since the last call and
+    /// resets the counter. A backend subtracts them from its counter after `call_host`, with no
+    /// immediate exit (the charging rule for bulk operations).
+    pub fn take_charged(&mut self) -> u64 {
+        std::mem::take(&mut self.charged)
+    }
+
     pub fn call_host(&mut self, import: u32, args: &[u64], results: &mut [u64]) -> Result<HostOk, Trap> {
         invoke_host(
             self.hosts,
@@ -121,6 +130,7 @@ impl<H> RunCx<'_, H> {
             import,
             args,
             results,
+            &mut self.charged,
         )
     }
 }
@@ -139,6 +149,7 @@ pub(crate) fn invoke_host<H>(
     import: u32,
     args: &[u64],
     results: &mut [u64],
+    charged: &mut u64,
 ) -> Result<HostOk, Trap> {
     let Some(hf) = hosts.get(import as usize) else { return Err(Trap::Unreachable) };
     let Some(masks) = res_masks.get(import as usize).filter(|m| m.len() == results.len()) else {
@@ -147,7 +158,9 @@ pub(crate) fn invoke_host<H>(
     results.fill(0);
     let k = {
         let mut caller = Caller::new(host, memory, globals, gmut, gmask, fiber);
-        hf(&mut caller, args, results)?
+        let r = hf(&mut caller, args, results);
+        *charged = charged.saturating_add(caller.charged());
+        r?
     };
     for (d, m) in results.iter_mut().zip(masks.iter()) {
         *d &= *m;

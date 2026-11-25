@@ -10,6 +10,17 @@ use crate::trap::{Exit, Trap};
 use crate::types::{FuncType, Limits, ValType};
 use std::collections::HashMap;
 
+/// One activation of a paused fiber (`Instance::fiber_frames`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameView<'a> {
+    /// Function index (whole index space).
+    pub func: u32,
+    /// Return pc (call index + 1) for a caller; the next instruction for the innermost.
+    pub pc: u32,
+    /// Exactly this activation's registers, `r0` first.
+    pub regs: &'a [u64],
+}
+
 /// Handle to a fiber. Stale handles (after `remove_fiber`) are rejected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FiberId {
@@ -332,6 +343,7 @@ impl<H> Instance<H> {
             gmut,
             gmask,
             res_masks,
+            charged: 0,
         };
         let (exit, counter) = if step {
             interp::run::<H, true>(&mut cx, &mut fib.stack, 0)
@@ -443,6 +455,21 @@ impl<H> Instance<H> {
     pub fn fiber_registers(&self, fiber: FiberId) -> Option<&[u64]> {
         let s = self.paused(fiber)?;
         s.regs.get(s.fp as usize..)
+    }
+
+    /// Every activation of a `Ready` or `Suspended` fiber, outermost first, innermost last.
+    /// For a caller `pc` is its return pc (call index + 1); for the innermost it is the next
+    /// instruction (as `fiber_location`). `regs` is exactly that activation's registers.
+    /// `None` for `Done`, `Trapped` or invalid fibers.
+    pub fn fiber_frames(&self, fiber: FiberId) -> Option<Vec<FrameView<'_>>> {
+        let s = self.paused(fiber)?;
+        let mut out = Vec::with_capacity(s.frames.len() + 1);
+        for (i, fr) in s.frames.iter().enumerate() {
+            let end = s.frames.get(i + 1).map_or(s.fp, |n| n.fp) as usize;
+            out.push(FrameView { func: fr.func, pc: fr.pc, regs: s.regs.get(fr.fp as usize..end)? });
+        }
+        out.push(FrameView { func: s.func, pc: s.pc, regs: s.regs.get(s.fp as usize..)? });
+        Some(out)
     }
 
     /// The call stack of a `Ready` or `Suspended` fiber, innermost first: the next

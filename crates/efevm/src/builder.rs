@@ -243,7 +243,12 @@ impl FunctionBuilder {
         self.emit(Inst::new(Op::Nop, 0, 0, 0));
     }
 
-    /// Resolves labels into a `Function` plus its line entries.
+    /// Resolves labels into a `Function` plus its line entries (`type_idx` is the function's
+    /// type index). Lets a caller build a `ModuleData` incrementally.
+    pub fn finish(self, type_idx: u32) -> Result<(Function, Vec<LineEntry>), BuildError> {
+        self.resolve(type_idx)
+    }
+
     fn resolve(self, type_idx: u32) -> Result<(Function, Vec<LineEntry>), BuildError> {
         if let Some(e) = self.error {
             return Err(e);

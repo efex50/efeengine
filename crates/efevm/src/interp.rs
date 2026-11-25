@@ -162,7 +162,7 @@ pub(crate) fn run<H, const STEP: bool>(
     mut budget: i64,
 ) -> (Exit, i64) {
     let FiberStack { regs, frames, scratch, func: st_func, pc: st_pc, fp: st_fp, results, trace, debt: _ } = st;
-    let RunCx { module, infos, type_canon, limits, memory, globals, fiber, host, hosts, gmut, gmask, res_masks } =
+    let RunCx { module, infos, type_canon, limits, memory, globals, fiber, host, hosts, gmut, gmask, res_masks, charged: charged_units } =
         cx;
     let (memory, globals, host): (&mut crate::memory::Memory, &mut [u64], &mut H) =
         (&mut **memory, &mut **globals, &mut **host);
@@ -421,7 +421,9 @@ pub(crate) fn run<H, const STEP: bool>(
                         g,
                         &f[base..base + np],
                         &mut scratch[..],
+                        &mut *charged_units,
                     );
+                    charge!(std::mem::take(&mut *charged_units));
                     match r {
                         Ok(k) => {
                             f[base..base + nr].copy_from_slice(&scratch[..nr]);

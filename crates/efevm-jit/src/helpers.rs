@@ -198,6 +198,8 @@ pub unsafe extern "C" fn h_host_call<H: 'static>(ctx: *mut JitCtx, import: u32, 
     // SAFETY: the caller's window slot holds `np` arguments.
     let args = unsafe { slice::from_raw_parts(window, np) };
     let r = cx.call_host(import, args, &mut results);
+    // Units charged by the host function (`Caller::charge`): no immediate exit.
+    charge(ctx, cx.take_charged());
     // The host may have grown memory.
     // SAFETY: refresh from the instance memory.
     unsafe { refresh_mem(ctx, rt) };
