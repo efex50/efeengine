@@ -10,7 +10,7 @@ use crate::engine::render::{self as rendering, gpu::GpuContext, CustomRenderer, 
 use crate::{global_info, thread_pool::{init_global_pool, init_global_pool_auto}};
 pub mod window;
 pub mod windows;
-pub use windows::{WindowState, Windows};
+pub use windows::{WindowActivity, WindowState, Windows};
 pub mod messages;
 pub mod log;
 pub mod render;
@@ -120,6 +120,11 @@ pub struct Engine{
     overlays_2d: rendering::Overlays2D,
     /// World-space Draw2D overlays, drawn after the renderers and before `overlays`.
     world_overlays_2d: rendering::Overlays2D,
+    /// Hooks run on the main thread right before rendering each frame (wgpu mode only).
+    gpu_prepares: Vec<Box<dyn rendering::GpuPrepare>>,
+    /// GPU textures staged by the `gpu_prepares` hooks; forwarded to the renderers each frame.
+    /// A plain main-thread field, never a resource (wgpu objects must not reach worker threads).
+    gpu_attachments: rendering::GpuAttachments,
     /// One-shot hooks run once graphics came up (see `on_graphics_ready`).
     graphics_hooks: Vec<GraphicsHook>,
     /// Run for every raw input event before `InputState::apply`, in add order.
@@ -272,6 +277,8 @@ impl Engine {
             overlays: Vec::new(),
             overlays_2d: Default::default(),
             world_overlays_2d: Default::default(),
+            gpu_prepares: Vec::new(),
+            gpu_attachments: Default::default(),
             graphics_hooks: Vec::new(),
             input_filters: Vec::new(),
             gpu: None,
@@ -834,10 +841,12 @@ impl Engine {
     /// Run the pending `init`s outside a frame (with the engine's world) and apply what they queued.
     fn run_script_inits(&mut self) {
         let events: Vec<ScriptEvent> = self.events.get_or_empty::<ScriptEvent>().iter().cloned().collect();
+        let events_to: Vec<(u32, ScriptEvent)> =
+            self.events.get_or_empty::<scripting::TargetedScriptEvent>().iter().map(|t| (t.module.0, t.event.clone())).collect();
         {
             let Engine { state, commands, exec, .. } = self;
             let EngineState { world, types, input, time, scripting, .. } = state;
-            scripting.enter(world, types, time, input, events);
+            scripting.enter(world, types, time, input, events, events_to);
             scripting.run_inits(exec);
             scripting.leave(world, commands);
         }
@@ -1050,6 +1059,16 @@ impl Engine {
     /// Add a Draw2DOverlay for world-space layers: drawn after the renderers and BEFORE the RenderOverlays (iced UI) and the other Draw2DOverlays, so menus and HUD stay on top of it. Same modes and rules as add_draw2d_overlay. Add during setup.
     pub fn add_world_overlay(&mut self, overlay: impl rendering::Draw2DOverlay) -> &mut Self {
         self.world_overlays_2d.add(Box::new(overlay));
+        self
+    }
+
+    /// Add a [`GpuPrepare`](rendering::GpuPrepare) hook: runs on the main thread right before
+    /// the renderers draw each frame (wgpu mode only), allowing plugins to update GPU-owned
+    /// textures. The hook attaches a `wgpu::Texture` through the [`GpuAttachments`](rendering::GpuAttachments)
+    /// it receives (never through [`Textures`]); the engine then forwards it on the main thread to
+    /// the renderers and 2D overlays before `SpriteRenderer` and overlays sample it.
+    pub fn add_gpu_prepare(&mut self, hook: impl rendering::GpuPrepare) -> &mut Self {
+        self.gpu_prepares.push(Box::new(hook));
         self
     }
 
@@ -1463,10 +1482,34 @@ impl Engine {
             }
             return;
         }
-        let Engine { renderer, overlays, overlays_2d, world_overlays_2d, gpu, state, logger, .. } = self;
+        let Engine { renderer, overlays, overlays_2d, world_overlays_2d, gpu_prepares, gpu_attachments, gpu, state, logger, .. } = self;
         let Some(gpu) = gpu else { return };
         if !state.resources.contains::<RenderFrame>() {
             return;
+        }
+        if !gpu_prepares.is_empty() && !gpu.is_suspended() {
+            let extra = {
+                let g = gpu.gpu();
+                state.resources.get_mut::<Textures>().map(|mut textures| {
+                    for p in gpu_prepares.iter_mut() {
+                        p.prepare(&g, &mut textures, gpu_attachments);
+                    }
+                    textures.drain_changes()
+                })
+            };
+            // Attached GPU textures reach every renderer and 2D overlay (shared by all windows)
+            // here, on the main thread, before any window is drawn or skipped.
+            for (h, tex) in gpu_attachments.take() {
+                let g = gpu.gpu();
+                renderer.attach_gpu_texture(&g, h, &tex);
+                world_overlays_2d.attach_gpu_texture(&g, h, &tex);
+                overlays_2d.attach_gpu_texture(&g, h, &tex);
+            }
+            if let Some(extra) = extra && !extra.is_empty()
+                && let Some(frame) = state.resources.get_mut::<RenderFrame>()
+            {
+                frame.textures.merge(extra);
+            }
         }
         // The frame's texture changes go to the first window that gets drawn; later windows get none.
         let mut delivered = false;
@@ -1591,7 +1634,7 @@ impl Engine {
                     }
                 }
             }
-            WindowEvent::Focused(_) | WindowEvent::FullscreenChanged(_) | WindowEvent::Created | WindowEvent::Closed => {}
+            WindowEvent::Focused(_) | WindowEvent::Hidden(_) | WindowEvent::FullscreenChanged(_) | WindowEvent::Created | WindowEvent::Closed => {}
             WindowEvent::CloseRequested => {
                 if id.is_main() {
                     self.logger.info("close requested");

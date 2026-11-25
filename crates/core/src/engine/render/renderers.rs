@@ -78,6 +78,19 @@ impl Renderers {
         }
     }
 
+    /// Forward a GPU texture attached by a `GpuPrepare` hook: to the custom renderer if set, else
+    /// to the 2D and 3D ones.
+    pub fn attach_gpu_texture(&mut self, gpu: &Gpu, handle: crate::engine::components::TextureHandle, texture: &wgpu::Texture) {
+        if let Some(c) = &mut self.custom {
+            c.attach_gpu_texture(gpu, handle, texture);
+            return;
+        }
+        self.r2.attach_gpu_texture(gpu, handle, texture);
+        if let Some(r3) = &mut self.r3 {
+            r3.attach_gpu_texture(gpu, handle, texture);
+        }
+    }
+
     /// Draw `window` of the frame into `view`: custom renderer alone (main window only), or 3D
     /// (if the window has a 3D camera), then 2D. `textures` is what the renderers get as the
     /// texture changes (the frame's list for the first window drawn, empty for later ones; a

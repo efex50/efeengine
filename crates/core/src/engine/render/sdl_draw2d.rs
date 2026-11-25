@@ -21,7 +21,11 @@ use std::ffi::{c_int, c_void, CStr};
 use std::ptr::{null, null_mut};
 
 use sdl3::sys::blendmode::{SDL_BlendMode, SDL_BLENDMODE_ADD, SDL_BLENDMODE_BLEND, SDL_BLENDMODE_BLEND_PREMULTIPLIED, SDL_BLENDMODE_NONE};
-use sdl3::sys::pixels::{SDL_FColor, SDL_PIXELFORMAT_RGBA32};
+use sdl3::sys::pixels::{
+    SDL_Colorspace, SDL_FColor, SDL_COLORSPACE_BT601_FULL, SDL_COLORSPACE_BT601_LIMITED, SDL_COLORSPACE_BT709_FULL, SDL_COLORSPACE_BT709_LIMITED,
+    SDL_PIXELFORMAT_IYUV, SDL_PIXELFORMAT_RGBA32,
+};
+use sdl3::sys::properties::{SDL_CreateProperties, SDL_DestroyProperties, SDL_SetNumberProperty};
 use sdl3::sys::rect::{SDL_FPoint, SDL_Rect};
 use sdl3::sys::render::*;
 use sdl3::sys::surface::{SDL_CreateSurface, SDL_DestroySurface, SDL_Surface, SDL_SCALEMODE_LINEAR, SDL_SCALEMODE_NEAREST};
@@ -29,7 +33,7 @@ use sdl3::sys::surface::{SDL_CreateSurface, SDL_DestroySurface, SDL_Surface, SDL
 use crate::engine::components::TextureHandle;
 use super::draw2d::{Blend, Draw2D, Filter, RectI, Vertex2D};
 use super::frame::{Frame2D, SpriteInstance};
-use super::textures::TextureChanges;
+use super::textures::{TextureChanges, YuvImage};
 
 fn sdl_error() -> String {
     // SAFETY: SDL_GetError returns a valid NUL-terminated string (possibly empty).
@@ -50,6 +54,18 @@ pub(crate) fn encode_color(c: [f32; 4]) -> [f32; 4] {
 struct SdlTexture {
     ptr: *mut SDL_Texture,
     size: (u32, u32),
+    /// An `IYUV` streaming texture fed by `SDL_UpdateYUVTexture` (else an RGBA32 static one).
+    yuv: Option<(bool, bool)>,
+}
+
+/// The SDL colour space for a YUV image's matrix and range, so SDL converts like `yuv.wgsl`.
+fn yuv_colorspace(bt709: bool, full_range: bool) -> SDL_Colorspace {
+    match (bt709, full_range) {
+        (true, false) => SDL_COLORSPACE_BT709_LIMITED,
+        (true, true) => SDL_COLORSPACE_BT709_FULL,
+        (false, false) => SDL_COLORSPACE_BT601_LIMITED,
+        (false, true) => SDL_COLORSPACE_BT601_FULL,
+    }
 }
 
 fn blend_mode(b: Blend) -> SDL_BlendMode {
@@ -174,10 +190,52 @@ impl SdlDraw2D {
                 }
                 t
             };
-            self.textures.insert(h.id, SdlTexture { ptr: tex, size: (w, hh) });
+            self.textures.insert(h.id, SdlTexture { ptr: tex, size: (w, hh), yuv: None });
+        }
+        for (h, img) in &changes.yuv {
+            self.sync_yuv(*h, img);
         }
         for h in &changes.removed {
             self.remove_texture(h.id);
+        }
+    }
+
+    /// Upload one planar YUV frame with `SDL_UpdateYUVTexture` into an `IYUV` streaming texture,
+    /// created (with the frame's colour space) on the first frame and when the size, matrix or
+    /// range changes.
+    fn sync_yuv(&mut self, h: TextureHandle, img: &YuvImage) {
+        let (w, hh) = img.size();
+        let (uw, _) = img.uv_size();
+        let want = Some((img.bt709, img.full_range));
+        let reusable = self.textures.get(&h.id).is_some_and(|t| t.yuv == want && t.size == (w, hh));
+        if !reusable {
+            self.remove_texture(h.id);
+            // SAFETY: valid renderer; the properties object is destroyed right after the call.
+            let tex = unsafe {
+                let props = SDL_CreateProperties();
+                SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, SDL_PIXELFORMAT_IYUV.0 as i64);
+                SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, SDL_TEXTUREACCESS_STREAMING.0 as i64);
+                SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, w as i64);
+                SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, hh as i64);
+                SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_COLORSPACE_NUMBER, yuv_colorspace(img.bt709, img.full_range).0 as i64);
+                let t = SDL_CreateTextureWithProperties(self.renderer, props);
+                SDL_DestroyProperties(props);
+                t
+            };
+            if tex.is_null() {
+                crate::global_warn(&format!("SDL YUV texture {} ({w}x{hh}) could not be created: {}", h.id, sdl_error()));
+                return;
+            }
+            self.textures.insert(h.id, SdlTexture { ptr: tex, size: (w, hh), yuv: want });
+        }
+        let Some(t) = self.textures.get(&h.id) else { return };
+        // SAFETY: valid texture; the planes are tightly packed (`YuvImage` invariant): Y pitch
+        // `w`, U / V pitch `ceil(w / 2)`.
+        let ok = unsafe {
+            SDL_UpdateYUVTexture(t.ptr, null(), img.y().as_ptr(), w as c_int, img.u().as_ptr(), uw as c_int, img.v().as_ptr(), uw as c_int)
+        };
+        if !ok {
+            crate::global_warn(&format!("SDL YUV texture {} could not be uploaded: {}", h.id, sdl_error()));
         }
     }
 
@@ -467,6 +525,37 @@ mod tests {
     fn matrix_vector_product() {
         let t = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [2.0, 3.0, 0.0, 1.0]];
         assert_eq!(mul_vec(&t, [1.0, 1.0, 0.0, 1.0]), [3.0, 4.0, 0.0, 1.0]);
+    }
+
+    /// A planar YUV frame goes through `SDL_UpdateYUVTexture` and draws as the matching RGB.
+    #[test]
+    fn yuv_texture_draws_converted_colors() {
+        let mut d = SdlDraw2D::offscreen((8, 4)).expect("offscreen SDL renderer");
+        // 4x2: left half limited-range black (Y=16), right half white (Y=235), neutral chroma.
+        let y = vec![16, 16, 235, 235, 16, 16, 235, 235];
+        let img = YuvImage::new(4, 2, y, vec![128; 2], vec![128; 2], true, false).unwrap();
+        let handle = TextureHandle { id: 7 };
+        d.sync(&TextureChanges { yuv: vec![(handle, std::sync::Arc::new(img))], ..Default::default() });
+        assert_eq!(d.texture_size(7), Some((4, 2)));
+        d.begin_frame([1.0, 0.0, 1.0, 1.0]);
+        let white = [1.0; 4];
+        let verts = [
+            Vertex2D::new([0.0, 0.0], [0.0, 0.0], white),
+            Vertex2D::new([8.0, 0.0], [1.0, 0.0], white),
+            Vertex2D::new([8.0, 4.0], [1.0, 1.0], white),
+            Vertex2D::new([0.0, 4.0], [0.0, 1.0], white),
+        ];
+        d.triangles(Some(handle), &verts, &[0, 1, 2, 0, 2, 3]);
+        let px = d.read_rgba8().expect("pixels");
+        let at = |x: usize, y: usize| &px[(y * 8 + x) * 4..(y * 8 + x) * 4 + 3];
+        let (dark, light) = (at(1, 1), at(6, 1));
+        assert!(dark.iter().all(|&c| c <= 4), "left half should be black, got {dark:?}");
+        assert!(light.iter().all(|&c| c >= 251), "right half should be white, got {light:?}");
+        // a second frame reuses the texture; removal drops it
+        let img2 = YuvImage::new(4, 2, vec![235; 8], vec![128; 2], vec![128; 2], true, false).unwrap();
+        d.sync(&TextureChanges { yuv: vec![(handle, std::sync::Arc::new(img2))], ..Default::default() });
+        d.sync(&TextureChanges { removed: vec![handle], ..Default::default() });
+        assert!(!d.contains(7));
     }
 
     /// The software renderer works without a window or a video driver.

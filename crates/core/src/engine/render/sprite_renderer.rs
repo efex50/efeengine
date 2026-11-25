@@ -285,6 +285,11 @@ impl Renderer2D for SpriteRenderer {
         let linear = self.linear;
         self.state.get_or_insert_with(|| State::new(gpu, linear)).render(gpu, target, frame, textures);
     }
+
+    fn attach_gpu_texture(&mut self, gpu: &Gpu, handle: TextureHandle, texture: &wgpu::Texture) {
+        let linear = self.linear;
+        self.state.get_or_insert_with(|| State::new(gpu, linear)).textures.attach(gpu, handle.id, texture.clone());
+    }
 }
 
 #[cfg(test)]

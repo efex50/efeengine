@@ -277,4 +277,84 @@ mod tests {
             write_png(format!("{dir}/draw2d.png"), w, size.1, &p).expect("write png");
         }
     }
+
+    #[test]
+    fn gpu_owned_texture_draws_on_sprite() {
+        let size = (64, 64);
+        let Ok(mut off) = OffscreenGpu::new(size) else {
+            return;
+        };
+
+        let tex = {
+            let gpu = off.gpu();
+            let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("gpu owned green"),
+                size: wgpu::Extent3d { width: 16, height: 16, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("clear gpu owned"),
+            });
+            {
+                let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("clear gpu owned pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.0, g: 1.0, b: 0.0, a: 1.0 }),
+                            store: wgpu::StoreOp::Store,
+                        },
+                        depth_slice: None,
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+            }
+            gpu.queue.submit(std::iter::once(encoder.finish()));
+            tex
+        };
+
+        let mut store = Textures::new();
+        let handle = store.add_gpu(16, 16);
+        let mut attach = crate::engine::render::GpuAttachments::new();
+        attach.attach(&mut store, handle, tex).unwrap();
+        let changes = store.drain_changes();
+        assert!(changes.is_empty());
+
+        let mut frame = Frame2D { camera: Some(camera(size)), ..Default::default() };
+        frame.sprites.push(SpriteInstance {
+            entity: Entity::DANGLING,
+            world: glam::Mat4::IDENTITY.to_cols_array_2d(),
+            size: [32.0, 32.0],
+            uv_min: [0.0; 2],
+            uv_max: [1.0; 2],
+            color: [1.0; 4],
+            texture: handle,
+            layer: 0,
+            flip: 0,
+        });
+
+        let mut r = SpriteRenderer::new();
+        // First render runs `init` (which rebuilds the renderer state), as the engine does when
+        // graphics come up before any GpuPrepare hook; attach after that.
+        off.render_2d(&mut r, &Frame2D::default(), &changes);
+        for (h, t) in attach.take() {
+            r.attach_gpu_texture(&off.gpu(), h, &t);
+        }
+        off.render_2d(&mut r, &frame, &changes);
+        let p = off.read_rgba8();
+        let center = px(&p, size.0, 32, 32);
+        assert!(near(center, [0, 255, 0, 255], 1), "center pixel should be green, got {center:?}");
+    }
 }

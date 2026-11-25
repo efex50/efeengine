@@ -63,6 +63,14 @@ impl Overlays2D {
         self.wgpu(gpu).0.sync(gpu, changes);
     }
 
+    /// A GPU texture attached by a `GpuPrepare` hook: put it in the overlays' own GPU table (wgpu mode).
+    pub fn attach_gpu_texture(&mut self, gpu: &Gpu, handle: TextureHandle, texture: &wgpu::Texture) {
+        if self.items.is_empty() {
+            return;
+        }
+        self.wgpu(gpu).0.attach(gpu, handle.id, texture.clone());
+    }
+
     /// wgpu mode: run the overlays for `gpu.window` and draw them over `view`.
     pub fn render_wgpu(&mut self, gpu: &Gpu, view: &wgpu::TextureView) {
         if self.items.is_empty() {

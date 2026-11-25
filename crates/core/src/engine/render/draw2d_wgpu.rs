@@ -107,6 +107,11 @@ impl GpuTextures {
             wgpu::util::TextureDataOrder::LayerMajor,
             rgba8,
         );
+        self.attach(gpu, id, texture);
+    }
+
+    /// Attach an existing GPU-owned `wgpu::Texture` under `id` (creating its view and bind groups).
+    pub fn attach(&mut self, gpu: &Gpu, id: u32, texture: wgpu::Texture) {
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let bind = |s: &wgpu::Sampler| {
             gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {

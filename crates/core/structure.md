@@ -49,7 +49,7 @@ crates/core
 │       ├── messages.rs   global `MESSAGE_SYSTEM` flume channel, `Message` enum, `send_message`, `message_sender`, `recv_messages`, wasm `send_message` export
 │       ├── log.rs        `Logger` trait, `LogMsg`, dedicated-worker global logger (`global_*`, `debug_*`, `set_global_logger`), SDL / console / `LogCrateLogger` backends
 │       ├── transform.rs  `velocity_system` (`FixedUpdate`), `propagate_transforms` (`PostUpdate`)
-│       ├── windows.rs    `Windows` and `WindowState` (per-window size, scale_factor, focused, fullscreen)
+│       ├── windows.rs    `Windows` and `WindowState` (per-window size, scale_factor, focused, fullscreen, hidden; `WindowActivity` Focused/Unfocused/Hidden via `WindowState::activity()` / `Windows::activity()`, fed by `WindowEvent::Hidden`)
 │       ├── input.rs      declares and re-exports `input/*`
 │       ├── input
 │       │   ├── capture.rs  `InputCapture` (`pointer`/`keyboard` UI capture flags), `GameInput` (filtered view respecting capture and per-press ownership)
@@ -72,10 +72,10 @@ crates/core
 │       │   ├── overlay2d.rs        `Overlays2D` runner (shared between wgpu and SDL modes, manages `OVERLAY_TEXTURE_BASE` uploads)
 │       │   ├── sprite_renderer.rs  `SpriteRenderer` (default `Renderer2D`, instanced batched sprites + `WgpuDraw2D` pass)
 │       │   ├── sprite.wgsl         WGSL shader for `SpriteRenderer`
-│       │   ├── sdl_draw2d.rs       native `SdlDraw2D`, `SdlSpriteRenderer`, `SdlMode` (2D fallback on `SDL_Renderer`)
+│       │   ├── sdl_draw2d.rs       native `SdlDraw2D` (also uploads `TextureChanges::yuv` into `IYUV` streaming textures with `SDL_UpdateYUVTexture`, colour space from the frame's matrix/range), `SdlSpriteRenderer`, `SdlMode` (2D fallback on `SDL_Renderer`)
 │       │   ├── offscreen.rs        native `OffscreenGpu`, `encode_png`, `write_png`
 │       │   ├── png.rs              pure-Rust PNG decoder (`Image::from_png`, `PngError`)
-│       │   └── textures.rs         `Image`, `Textures`, `TextureChanges`, `TextureError`
+│       │   └── textures.rs         `Image`, `YuvImage` (8-bit I420 frame), `Textures` (CPU images; ids + sizes only for GPU handles; `replace_yuv` queues planar YUV frames for SDL mode), `GpuAttachments` (main-thread staging of GPU textures from `GpuPrepare`, an `Engine` field; the engine forwards them via `attach_gpu_texture` to renderers and 2D overlays), `TextureChanges` (`added`/`updated`/`yuv`/`removed`; `yuv` is SDL-only), `TextureError`
 │       ├── scripting
 │       │   ├── mod.rs              `Scripting`, `ModuleId`, `ScriptEvent`, `ScriptEventError`, `ScriptError`, JIT backend attachment, `Send`/`Sync` compile-time assertions
 │       │   ├── host.rs             `ScriptHost`, `ModuleSlot`, `LogLevel`, `LogLine`, take/run/restore re-entrancy guard
@@ -203,7 +203,7 @@ crates/core
 - `schema.rs`: JSON component/struct schema (`"format": "efe-schema"`, `version: 1`) exported by `Engine::schema` / `export_schema` / `write_schema`, and written automatically as `<api>.efschema.json` alongside `.efapi` on `EFE_API_EXPORT` / `--efe-api-export`.
 
 ### Thread pool & messages (`thread_pool.rs`, `thread_pool/`, `messages.rs`, `log.rs`)
-- `thread_pool`: `GLOBAL_POOL` (`flume` MPMC channel + `KillGate` non-blocking shrink) backed by `std::thread` natively (`native.rs`) or shared-memory Web Workers from a `Blob` URL built from `worker.js` + `WASM_PATH` on wasm (`web.rs`). Dedicated workers (`new_worker_global`) power the async logger (`log.rs`).
+- `thread_pool`: `GLOBAL_POOL` (`flume` MPMC channel + `KillGate` non-blocking shrink) backed by `std::thread` natively (`native.rs`) or shared-memory Web Workers from a `Blob` URL built from `worker.js` + `WASM_PATH` on wasm (`web.rs`). Dedicated workers (`new_worker_global`) power the async logger (`log.rs`). wasm only: `spawn_event_worker(f)` (`worker_event.js`) starts a worker that runs `f` once and returns to the JS event loop (timers, MessagePort, WebCodecs; the audio mixer worker); stop it cooperatively and end it with `close_current_worker()`, never `terminate()`.
 - `messages.rs`: `MESSAGE_SYSTEM` global `flume` queue plus per-`Engine` `sender()` queue; wasm exports `send_message(JsValue)`.
 
 ## Public API

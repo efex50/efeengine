@@ -40,7 +40,7 @@ pub use sdl_draw2d::{SdlDraw2D, SdlSpriteRenderer};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use sdl_draw2d::SdlMode;
 pub use sprite_renderer::SpriteRenderer;
-pub use textures::{Image, TextureChanges, TextureError, Textures};
+pub use textures::{GpuAttachments, Image, TextureChanges, TextureError, Textures, YuvImage};
 
 /// Borrowed GPU handles for a renderer call.
 pub struct Gpu<'a> {
@@ -104,6 +104,11 @@ pub trait Renderer2D: 'static {
     /// replace and drop in your GPU texture table; it is delivered once, so process it every
     /// call.
     fn render(&mut self, gpu: &Gpu, target: &Target, frame: &Frame2D, textures: &TextureChanges);
+
+    /// A GPU-owned texture ([`Textures::add_gpu`]) was attached by a [`GpuPrepare`] hook: create
+    /// its view / bind groups and use it for `handle` from now on. Main thread, before the frame's
+    /// `render` calls; the default ignores it.
+    fn attach_gpu_texture(&mut self, _gpu: &Gpu, _handle: crate::engine::components::TextureHandle, _texture: &wgpu::Texture) {}
 }
 
 /// Draws [`Frame3D`] (wgpu only). Called before the 2D pass, only on frames that have an
@@ -119,6 +124,11 @@ pub trait Renderer3D: 'static {
     /// Record and submit the 3D drawing into `target` (it is the first pass, so `target.clear`
     /// is set). `textures` as in [`Renderer2D::render`].
     fn render(&mut self, gpu: &Gpu, target: &Target, frame: &Frame3D, textures: &TextureChanges);
+
+    /// A GPU-owned texture ([`Textures::add_gpu`]) was attached by a [`GpuPrepare`] hook: create
+    /// its view / bind groups and use it for `handle` from now on. Main thread, before the frame's
+    /// `render` calls; the default ignores it.
+    fn attach_gpu_texture(&mut self, _gpu: &Gpu, _handle: crate::engine::components::TextureHandle, _texture: &wgpu::Texture) {}
 }
 
 /// A full wgpu renderer: gets the whole [`RenderFrame`] and the whole surface and replaces
@@ -137,6 +147,11 @@ pub trait CustomRenderer: 'static {
     /// The engine presents it afterwards. `frame.textures` lists what to create, replace
     /// and drop in your GPU texture table; it is delivered once, so process it every call.
     fn render(&mut self, gpu: &Gpu, target: &wgpu::TextureView, frame: &RenderFrame);
+
+    /// A GPU-owned texture ([`Textures::add_gpu`]) was attached by a [`GpuPrepare`] hook: create
+    /// its view / bind groups and use it for `handle` from now on. Main thread, before the frame's
+    /// `render` calls; the default ignores it.
+    fn attach_gpu_texture(&mut self, _gpu: &Gpu, _handle: crate::engine::components::TextureHandle, _texture: &wgpu::Texture) {}
 }
 
 /// Extra drawing on top of what the renderers drew (a UI layer, debug HUD, ...).
@@ -186,6 +201,16 @@ pub struct Overlay2D<'a> {
 /// after the renderers and the [`RenderOverlay`]s, in add order.
 pub trait Draw2DOverlay: 'static {
     fn render(&mut self, cx: &mut Overlay2D);
+}
+
+/// Runs on the main thread right before the renderers draw each frame (wgpu mode only),
+/// allowing plugins (such as video playback) to write GPU-owned textures. A `wgpu::Texture` is
+/// never stored in [`Textures`] (which worker threads can reach): hand it to `attach`
+/// ([`GpuAttachments::attach`], for a handle made with [`Textures::add_gpu`]) and the engine
+/// forwards it, still on the main thread, to the renderers (`attach_gpu_texture`) and the 2D
+/// overlays before any window is drawn.
+pub trait GpuPrepare: 'static {
+    fn prepare(&mut self, gpu: &Gpu, textures: &mut Textures, attach: &mut GpuAttachments);
 }
 
 /// A 2D renderer that only clears to the 2D camera's colour (black without a camera) and

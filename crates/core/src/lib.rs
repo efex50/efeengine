@@ -19,7 +19,7 @@ pub mod math {
 
 pub mod render {
     //! Writing a renderer or touching the GPU: `Renderer2D`, `Renderer3D`, `CustomRenderer`, `Gpu`, `Target`, the `RenderFrame` and its parts, textures, `Draw2D` and its `DrawList` / wgpu backend, the `DebugDraw2D` resource, offscreen rendering and the SDL-mode 2D renderer `SdlDraw2D` / `SdlSpriteRenderer` (native), plus the `wgpu` and `bytemuck` crates.
-    pub use crate::engine::render::{Renderer2D, Renderer3D, CustomRenderer, Target, Frame2D, Frame3D, RenderOverlay, Draw2DOverlay, Overlay2D, OverlayTextures, OVERLAY_TEXTURE_BASE, Gpu, ExtraSurface, SurfaceFrame, ClearRenderer, PngError, RenderFrame, CameraView, SpriteInstance, MeshInstance, TextureChanges, Textures, Image, TextureError, RenderWarnings, WindowFrame, SpriteRenderer, Draw2D, DrawList, DrawCommand, DrawState, Vertex2D, Rect, RectI, Blend, Filter, DebugDraw2D, GpuTextures, WgpuDraw2D};
+    pub use crate::engine::render::{Renderer2D, Renderer3D, CustomRenderer, Target, Frame2D, Frame3D, RenderOverlay, Draw2DOverlay, GpuPrepare, GpuAttachments, Overlay2D, OverlayTextures, OVERLAY_TEXTURE_BASE, Gpu, ExtraSurface, SurfaceFrame, ClearRenderer, PngError, RenderFrame, CameraView, SpriteInstance, MeshInstance, TextureChanges, Textures, Image, YuvImage, TextureError, RenderWarnings, WindowFrame, SpriteRenderer, Draw2D, DrawList, DrawCommand, DrawState, Vertex2D, Rect, RectI, Blend, Filter, DebugDraw2D, GpuTextures, WgpuDraw2D};
     #[cfg(not(target_arch = "wasm32"))]
     pub use crate::engine::render::{OffscreenGpu, SdlDraw2D, SdlSpriteRenderer, encode_png, write_png};
     pub use bytemuck;
@@ -65,7 +65,7 @@ pub mod ecs {
     pub use crate::engine::scene::{Scene, SceneEntity, SceneValue, SceneError, SceneOwned, Snapshot, RestartSnapshot, RestoreReport, SceneLoaded, SceneUnloaded, SCENE_FORMAT};
     pub use crate::engine::resources::Resources;
     pub use crate::engine::commands::{EngineCommands, ParCommands};
-    pub use crate::engine::{EngineState, WindowState, Windows};
+    pub use crate::engine::{EngineState, WindowActivity, WindowState, Windows};
 }
 
 pub mod window {
@@ -82,6 +82,8 @@ pub mod clipboard {
 pub mod thread {
     //! The engine's global thread pool.
     pub use crate::engine::thread_pool::{GLOBAL_POOL, Jobs, init_global_pool, set_global_pool_size, global_pool_size, spawn_global, spawn_job_global};
+    #[cfg(target_arch = "wasm32")]
+    pub use crate::engine::thread_pool::{spawn_event_worker, close_current_worker};
     #[cfg(target_arch = "wasm32")]
     pub use gloo_timers::callback;
 }
