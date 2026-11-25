@@ -159,10 +159,10 @@ impl Heap {
     }
 
     pub fn eq(&self, a: u64, b: u64) -> bool {
-        if let (Some(x), Some(y)) = (self.as_num(a), self.as_num(b)) {
-            if !matches!(abi::decode(a), Value::Bool(_)) || !matches!(abi::decode(b), Value::Bool(_)) {
-                return x == y && (Self::is_float(a) || Self::is_float(b) || self.as_int(a) == self.as_int(b));
-            }
+        if let (Some(x), Some(y)) = (self.as_num(a), self.as_num(b))
+            && (!matches!(abi::decode(a), Value::Bool(_)) || !matches!(abi::decode(b), Value::Bool(_)))
+        {
+            return x == y && (Self::is_float(a) || Self::is_float(b) || self.as_int(a) == self.as_int(b));
         }
         match (self.get(a), self.get(b)) {
             (Some(Obj::Str(x)), Some(Obj::Str(y))) => x == y,

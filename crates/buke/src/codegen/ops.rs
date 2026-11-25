@@ -410,12 +410,13 @@ impl FnGen<'_, '_, '_> {
         Ok(V::F(d))
     }
 
-    fn to_f64(&mut self, v: V, t: &Type) -> CResult<u16> {
+    fn float_reg(&mut self, v: V, t: &Type) -> CResult<u16> {
         let r = v.reg(self.span)?;
         if *t == Type::Int { self.un(Op::F64ConvertI64S, r) } else { Ok(r) }
     }
 
     /// `l op r` for the arithmetic operators; `res` is the checker's result type.
+    #[allow(clippy::too_many_arguments)] // both operands travel with their static types
     pub fn arith(&mut self, op: BinOp, l: V, lt: &Type, r: V, rt: &Type, res: &Type, span: Span) -> CResult<V> {
         if *lt == Type::Vec2 || *rt == Type::Vec2 {
             self.loc(span);
@@ -444,8 +445,8 @@ impl FnGen<'_, '_, '_> {
                 }
             }
             (a, b) if a.is_numeric() && b.is_numeric() && !matches!(op, BinOp::Pow) => {
-                let fa = self.to_f64(l, lt)?;
-                let fb = self.to_f64(r, rt)?;
+                let fa = self.float_reg(l, lt)?;
+                let fb = self.float_reg(r, rt)?;
                 self.loc(span);
                 match op {
                     BinOp::Add => Ok(V::F(self.bin(Op::F64Add, fa, fb)?)),
@@ -486,7 +487,7 @@ impl FnGen<'_, '_, '_> {
             }
             (V::W(ax, ay), s, BinOp::Mul) | (s, V::W(ax, ay), BinOp::Mul) => {
                 let st = if matches!(l, V::W(..)) { rt } else { lt };
-                let k = self.to_f64(s, st)?;
+                let k = self.float_reg(s, st)?;
                 let x = self.bin(Op::F64Mul, ax, k)?;
                 let y = self.bin(Op::F64Mul, ay, k)?;
                 Ok(V::W(x, y))
@@ -519,7 +520,7 @@ impl FnGen<'_, '_, '_> {
             let (a, b) = if both_int {
                 (l.reg(span)?, r.reg(span)?)
             } else {
-                (self.to_f64(l, lt)?, self.to_f64(r, rt)?)
+                (self.float_reg(l, lt)?, self.float_reg(r, rt)?)
             };
             let o = match (op, both_int) {
                 (Eq, true) => Op::I64Eq,

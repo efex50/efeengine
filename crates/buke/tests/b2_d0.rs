@@ -95,7 +95,7 @@ fn session_trap_messages() {
     let mut heap = Heap::default();
     let dict = heap.alloc(Obj::Dict(Vec::new()));
     let mut repl = ReplCompiler::new(&ix);
-    let mut go = |heap: &mut Heap, repl: &mut ReplCompiler, src: &str| -> Result<String, String> {
+    let go = |heap: &mut Heap, repl: &mut ReplCompiler, src: &str| -> Result<String, String> {
         let u = repl.compile_input(src, &mut Host(heap, dict)).map_err(|e| e.to_string())?;
         exec(&reg, heap, &u)
     };

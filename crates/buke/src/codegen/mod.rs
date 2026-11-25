@@ -765,20 +765,20 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
         // the result register must outlive the release of the last statement's temporaries
         let res = self.any()?;
         for (i, s) in stmts.iter().enumerate() {
-            if i + 1 == n {
-                if let StmtKind::Expr(e) = &s.kind {
-                    self.loc(s.span);
-                    let m = self.mark();
-                    let t = ck.ty(e.id).clone();
-                    let v = self.lower(e)?;
-                    if v != V::Void {
-                        let r = self.box_v(v, &t)?;
-                        self.b.mov(res, r);
-                        result = Some(res);
-                    }
-                    self.release(m);
-                    continue;
+            if i + 1 == n
+                && let StmtKind::Expr(e) = &s.kind
+            {
+                self.loc(s.span);
+                let m = self.mark();
+                let t = ck.ty(e.id).clone();
+                let v = self.lower(e)?;
+                if v != V::Void {
+                    let r = self.box_v(v, &t)?;
+                    self.b.mov(res, r);
+                    result = Some(res);
                 }
+                self.release(m);
+                continue;
             }
             self.gen_stmt(s)?;
         }

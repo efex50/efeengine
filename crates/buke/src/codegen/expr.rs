@@ -14,11 +14,11 @@ impl<'c> FnGen<'_, '_, 'c> {
     pub fn gen_as(&mut self, e: &Expr, to: &Type) -> CResult<V> {
         let ck = self.ck;
         let from = ck.ty(e.id).clone();
-        if matches!(to, Type::Any) {
-            if let Some(c) = ck.const_value(e.id) {
-                self.loc(e.span);
-                return Ok(V::A(self.boxed_const(c)?));
-            }
+        if matches!(to, Type::Any)
+            && let Some(c) = ck.const_value(e.id)
+        {
+            self.loc(e.span);
+            return Ok(V::A(self.boxed_const(c)?));
         }
         let v = self.lower(e)?;
         self.span = e.span;
@@ -523,7 +523,7 @@ impl<'c> FnGen<'_, '_, 'c> {
     }
 
     /// `str(v)` of a value of static type `ty`.
-    pub fn to_str_v(&mut self, v: V, ty: &Type) -> CResult<u16> {
+    pub fn stringify(&mut self, v: V, ty: &Type) -> CResult<u16> {
         match (v, ty) {
             (V::W(x, y), _) => self.vec2_str(x, y),
             (V::A(r), Type::Str) => Ok(r),
@@ -557,7 +557,7 @@ impl<'c> FnGen<'_, '_, 'c> {
                 for (i, a) in args.iter().enumerate() {
                     let t = ty_of(i);
                     let v = self.lower(&a.value)?;
-                    let s = self.to_str_v(v, &t)?;
+                    let s = self.stringify(v, &t)?;
                     acc = Some(match acc {
                         None => s,
                         Some(prev) => {
@@ -590,7 +590,7 @@ impl<'c> FnGen<'_, '_, 'c> {
                 let t = ty_of(0);
                 let v = self.lower(&args[0].value)?;
                 self.loc(sp);
-                Ok(V::A(self.to_str_v(v, &t)?))
+                Ok(V::A(self.stringify(v, &t)?))
             }
             Builtin::Int => {
                 let t = ty_of(0);

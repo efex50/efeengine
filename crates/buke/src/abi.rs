@@ -329,7 +329,7 @@ mod tests {
             0xFFF9_0000_0000_0001, // would look like true
             0xFFFA_0000_0000_0005, // would look like int 5
             0xFFFF_FFFF_FFFF_FFFF, // would look like a strong handle
-            0xFFF8_0000_dead_beef,
+            0xFFF8_0000_DEAD_BEEF,
         ] {
             let v = f64::from_bits(bits);
             assert!(v.is_nan());
