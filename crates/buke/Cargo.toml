@@ -1,0 +1,12 @@
+[package]
+name = "buke"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Buke: a small Python/GDScript-flavoured scripting language compiled to efevm bytecode"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+efevm = { path = "../efevm" }

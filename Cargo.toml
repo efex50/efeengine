@@ -19,6 +19,7 @@ members = [
     "crates/calc",
     "crates/efevm",
     "crates/efevm-jit",
+    "crates/buke",
     "crates/efa",
     "crates/efemod",
     "crates/efe-guest",
