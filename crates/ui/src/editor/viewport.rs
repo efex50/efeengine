@@ -10,6 +10,8 @@
 //! The pure functions at the top (camera math, hit tests, drag math) have no engine in them, so
 //! the tests can check them directly.
 
+use std::sync::OnceLock;
+
 use efeengine_core::input::{InputEventKind, WindowEvent, WindowId};
 use efeengine_core::math::Affine2;
 use efeengine_core::prelude::*;
@@ -543,6 +545,11 @@ pub(super) fn detached_focused(cx: &Ctx) -> bool {
     cx.resources.get::<EditorView>().and_then(|v| v.window).is_some_and(|w| cx.input.focus_window().0 == w)
 }
 
+fn input_log_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("EFE_EDITOR_INPUT_LOG").is_some())
+}
+
 /// Camera controls, picking and gizmo drags.
 pub(super) fn input(cx: &mut Ctx) {
     let Some(cam) = cx.resources.get::<EditorCamera>().map(|c| *c) else { return };
@@ -627,6 +634,20 @@ pub(super) fn input(cx: &mut Ctx) {
     let (cam_pos, zoom) = new_cam;
     let px = 1.0 / zoom;
     let to_world = |c: Vec2| screen_to_world(cam_pos, zoom, viewport, c);
+
+    if input_log_enabled() && cx.input.mouse_just_pressed(MouseButton::Left) {
+        let gizmo_hit = selected.zip(cursor).and_then(|(sel, c)| {
+            let textures = cx.resources.get::<Textures>();
+            let g = geometry(cx.world, textures.as_deref(), sel, px);
+            hit(new_view.tool, &g, to_world(c))
+        });
+        global_info(&format!(
+            "[editor-input] win={win} pointer_window={:?} pointer_here={pointer_here} capture={:?} gi_pressed={} cursor={cursor:?} viewport={viewport:?} selected={selected:?} hit={gizmo_hit:?}",
+            cx.input.pointer_window(),
+            cx.input.capture(),
+            gi.mouse_just_pressed(MouseButton::Left),
+        ));
+    }
 
     // ---- a drag in progress ----
     let drag = cx.resources.get::<ViewportRt>().and_then(|r| r.drag);

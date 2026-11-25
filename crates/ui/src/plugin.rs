@@ -27,7 +27,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use efeengine_core::input::{InputCapture, InputEventKind};
+use efeengine_core::input::{InputCapture, InputEventKind, WindowId};
 use efeengine_core::prelude::*;
 
 use efeengine_core::input::{Filter, InputEvent, InputFilter};
@@ -291,18 +291,29 @@ impl Plugin for UiPlugin {
                     let mut raw = Vec::new();
                     let (mut capture, mut text_input, mut cursor_icon) = (UiCapture::default(), None, None);
                     let (mut cp, mut ck) = (false, false);
+                    let ptr_win = cx.input.pointer_window().unwrap_or(WindowId::MAIN).0;
+                    let kbd_win = cx.input.focus_window().0;
                     {
                         let mut b = backends.borrow_mut();
                         for slot in &mut b.slots {
                             slot.be.drain_signals(&mut raw);
+                            let all = slot.be.handles_all_windows();
                             let c = slot.be.capture();
-                            capture.pointer |= c.pointer;
-                            capture.keyboard |= c.keyboard;
+                            if all || slot.window == ptr_win {
+                                capture.pointer |= c.pointer;
+                            }
+                            if all || slot.window == kbd_win {
+                                capture.keyboard |= c.keyboard;
+                            }
                             text_input = slot.be.take_text_input().or(text_input);
                             cursor_icon = slot.be.take_cursor_icon().or(cursor_icon);
                             let (p, k) = std::mem::take(&mut slot.consumed);
-                            cp |= p;
-                            ck |= k;
+                            if all || slot.window == ptr_win {
+                                cp |= p;
+                            }
+                            if all || slot.window == kbd_win {
+                                ck |= k;
+                            }
                         }
                     }
                     if let Some(icon) = cursor_icon {
@@ -318,11 +329,17 @@ impl Plugin for UiPlugin {
                     }
                     let Some(tree) = cx.resources.get_mut::<UiTree>() else { return };
                     let signals = filter_signals(tree, raw);
-                    let modal = tree.modal_active();
+                    let modal_in = |win: u32| {
+                        tree.iter().any(|(id, n)| {
+                            n.layer().is_some_and(|l| l.modal && l.window == win) && n.visible() && tree.is_shown(id)
+                        })
+                    };
+                    let modal_ptr = modal_in(ptr_win);
+                    let modal_kbd = modal_in(kbd_win);
                     cx.send_batch_now(signals);
                     cx.input.set_capture(InputCapture {
-                        pointer: capture.pointer || modal || cp,
-                        keyboard: capture.keyboard || modal || ck,
+                        pointer: capture.pointer || modal_ptr || cp,
+                        keyboard: capture.keyboard || modal_kbd || ck,
                     });
                 })
                 .order(order::INPUT + 10)

@@ -31,7 +31,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant as StdInstant;
 
-use efeengine_core::input::{Filter, InputEvent, InputEventKind};
+use efeengine_core::input::{Filter, InputEvent, InputEventKind, WindowEvent};
 use efeengine_core::render::Gpu;
 use iced_core::event::Status;
 use iced_core::time::Instant;
@@ -512,6 +512,14 @@ impl IcedBackend {
         !self.over.is_empty() || self.model.modal()
     }
 
+    fn clear_hover(&mut self) {
+        self.over.clear();
+        let left: Vec<WidgetId> = self.hovering.drain().collect();
+        for id in left {
+            self.push(id, UiSignalKind::Hover(false));
+        }
+    }
+
     fn set_viewport(&mut self, gpu: &Gpu) {
         let scale = gpu.scale_factor.max(0.01);
         let vp = Viewport::with_physical_size(
@@ -578,12 +586,22 @@ impl UiBackend for IcedBackend {
         if let Some(p) = self.conv.convert(ev, &mut events) {
             self.cursor = mouse::Cursor::Available(p);
         }
+        let unfocused = matches!(ev.kind, InputEventKind::Window(WindowEvent::Focused(false)));
+        if unfocused {
+            self.cursor = mouse::Cursor::Unavailable;
+        }
         if events.is_empty() || self.model.is_empty() || self.gpu.is_none() {
+            if unfocused {
+                self.clear_hover();
+            }
             return Filter::Pass;
         }
         let nav = self.nav_for(ev);
         self.dirty = true;
         let statuses = self.update(&events, None, nav);
+        if unfocused {
+            self.clear_hover();
+        }
         let used = statuses.contains(&Status::Captured);
         let captured = match &ev.kind {
             InputEventKind::MouseMotion { .. }
@@ -717,5 +735,38 @@ impl UiBackend for IcedBackend {
 
     fn take_cursor_icon(&mut self) -> Option<CursorIcon> {
         self.icon_request.take()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Layer;
+
+    #[test]
+    fn focus_loss_clears_hover_and_cursor() {
+        let mut be = IcedBackend::new();
+        let mut cx = UiBackendCx::new((400.0, 300.0), 1.0);
+        be.init(&mut cx);
+        let mut tree = UiTree::new();
+        let l = tree.layer("root", Layer::fill(0));
+        let b = tree.button(l, "ok").hover_signals().id();
+        let changes = tree.take_changes();
+        be.sync(&tree, &changes, tree.theme(), &mut cx);
+        be.cursor = mouse::Cursor::Available(iced_core::Point::new(10.0, 10.0));
+        be.over.insert(b);
+        be.hovering.insert(b);
+        assert!(be.capture().pointer);
+
+        let f = be.input(&InputEvent::new(InputEventKind::Window(WindowEvent::Focused(false))));
+        assert_eq!(f, Filter::Pass);
+        assert_eq!(be.cursor, mouse::Cursor::Unavailable);
+        assert!(!be.capture().pointer);
+        assert!(be.hovering.is_empty());
+        let mut sigs = Vec::new();
+        be.drain_signals(&mut sigs);
+        assert_eq!(sigs.len(), 1);
+        assert_eq!(sigs[0].widget, b);
+        assert_eq!(sigs[0].kind, UiSignalKind::Hover(false));
     }
 }

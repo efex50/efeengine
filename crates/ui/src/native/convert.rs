@@ -113,7 +113,12 @@ impl Converter {
                 out.push(Event::InputMethod(input_method::Event::Preedit(text.clone(), range)));
             }
             InputEventKind::Window(WindowEvent::Focused(f)) => {
-                out.push(Event::Window(if *f { window::Event::Focused } else { window::Event::Unfocused }));
+                if *f {
+                    out.push(Event::Window(window::Event::Focused));
+                } else {
+                    out.push(Event::Window(window::Event::Unfocused));
+                    out.push(Event::Mouse(mouse::Event::CursorLeft));
+                }
             }
             InputEventKind::Window(_) => {}
         }
@@ -306,5 +311,15 @@ mod tests {
         assert_eq!(*key, Key::Named(Named::Enter));
         assert_eq!(*modifiers, Modifiers::CTRL);
         assert!(text.is_none());
+    }
+
+    #[test]
+    fn focus_loss_emits_unfocused_and_cursor_left() {
+        let (ev, p) = conv(InputEventKind::Window(WindowEvent::Focused(false)), 1.0);
+        assert!(p.is_none());
+        assert_eq!(ev, vec![Event::Window(window::Event::Unfocused), Event::Mouse(mouse::Event::CursorLeft)]);
+
+        let (ev, _) = conv(InputEventKind::Window(WindowEvent::Focused(true)), 1.0);
+        assert_eq!(ev, vec![Event::Window(window::Event::Focused)]);
     }
 }

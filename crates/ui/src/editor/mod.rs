@@ -53,7 +53,7 @@ pub use files::{SCENES_DIR, list_scenes};
 pub use mode::{EditorMode, EditorRequest};
 pub use viewport::EditorCamera;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use efeengine_core::engine::scene::SystemInfo;
 use efeengine_core::engine::inspect::{EntityRow, InspectedComponent};
@@ -255,7 +255,7 @@ impl FieldKey {
 
 /// What the user is doing in the tab: half-typed values, errors, status line, scene file state.
 /// A resource; written only on a real change (a write wakes the view).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct EditorUi {
     /// Typed text not committed yet (shown instead of the world's value).
     pub drafts: BTreeMap<FieldKey, String>,
@@ -285,6 +285,44 @@ pub struct EditorUi {
     pub prefab_files: Vec<String>,
     /// The name typed for "Save as prefab".
     pub prefab_name: String,
+    /// Width (logical px) of the left column in the main / debug menu window.
+    pub left_width_main: f32,
+    /// Width (logical px) of the left column in the detached editor window.
+    pub left_width_detached: f32,
+    /// Whether the pointer is currently hovering the pane splitter handle.
+    pub splitter_hovered: bool,
+    /// Whether the pane splitter handle is currently being dragged.
+    pub splitter_dragging: bool,
+    /// Collapsed component section names in the inspector.
+    pub collapsed: BTreeSet<String>,
+}
+
+impl Default for EditorUi {
+    fn default() -> Self {
+        Self {
+            drafts: BTreeMap::new(),
+            errors: BTreeMap::new(),
+            focus: None,
+            status: String::new(),
+            status_error: false,
+            picker_open: false,
+            path: None,
+            path_text: String::new(),
+            scene_files: Vec::new(),
+            dirty: false,
+            undo_len: 0,
+            redo_len: 0,
+            parent_picker: false,
+            left: LeftTab::default(),
+            prefab_files: Vec::new(),
+            prefab_name: String::new(),
+            left_width_main: 240.0,
+            left_width_detached: 240.0,
+            splitter_hovered: false,
+            splitter_dragging: false,
+            collapsed: BTreeSet::new(),
+        }
+    }
 }
 
 /// What the tab's widgets send (inside `DebugMsg::Ext`) and what other code may send as an event.
@@ -348,6 +386,17 @@ pub enum EditorMsg {
     SceneSystem(String, bool),
     /// Show or hide the handles of entities without a sprite.
     Handles(bool),
+    /// Pointer entered (`true`) or left the splitter handle between left column and inspector.
+    SplitterHover(bool),
+    /// Collapse or expand an inspector component section.
+    ToggleCollapse(String),
+}
+
+/// Drag state for the pane splitter: `(start_logical_x, start_left_width)`. Private so mouse
+/// motion while not dragging never wakes the UI view.
+#[derive(Default)]
+struct SplitterRt {
+    drag_start: Option<(f32, f32)>,
 }
 
 /// Seconds since the last refresh and a "refresh now" flag. Private: writing it never wakes the view.
@@ -519,6 +568,108 @@ fn editor_update(cx: &mut Ctx) {
                     }
                 }
             }
+            EditorMsg::SplitterHover(on) => ui.splitter_hovered = on,
+            EditorMsg::ToggleCollapse(name) => {
+                if !ui.collapsed.remove(&name) {
+                    ui.collapsed.insert(name);
+                }
+            }
+        }
+    }
+    if ui != before {
+        if let Some(u) = cx.resources.get_mut::<EditorUi>() {
+            *u = ui;
+        }
+    }
+}
+
+/// Ensures the splitter node in the active editor view opts into hover signals.
+fn splitter_hover_enable(cx: &mut Ctx) {
+    let needs = cx.resources.get::<crate::UiTree>().is_some_and(|tree| {
+        ["debug_menu/editor/sep_mid", "editor_panel/editor/sep_mid"]
+            .into_iter()
+            .any(|k| tree.find(k).and_then(|id| tree.get(id)).is_some_and(|n| !n.hover_signals()))
+    });
+    if !needs {
+        return;
+    }
+    let Some(tree) = cx.resources.get_mut::<crate::UiTree>() else { return };
+    for key in ["debug_menu/editor/sep_mid", "editor_panel/editor/sep_mid"] {
+        if let Some(id) = tree.find(key) {
+            tree.set_hover_signals(id, true);
+        }
+    }
+}
+
+/// Updates hover and drag resizing for the splitter between the left column and inspector.
+fn splitter_update(cx: &mut Ctx) {
+    let mut hover_changed: Option<bool> = None;
+    for sig in cx.events::<crate::UiSignal>() {
+        if let crate::UiSignalKind::Hover(on) = sig.kind {
+            if matches!(sig.key.as_deref(), Some("debug_menu/editor/sep_mid" | "editor_panel/editor/sep_mid")) {
+                hover_changed = Some(on);
+            }
+        }
+    }
+    let Some(view) = cx.resources.get::<EditorView>().map(|v| (*v).clone()) else { return };
+    let Some(before) = cx.resources.get::<EditorUi>().map(|u| (*u).clone()) else { return };
+    let mut ui = before.clone();
+    if let Some(on) = hover_changed {
+        ui.splitter_hovered = on;
+    }
+
+    let wid = if view.detached {
+        view.window.map(efeengine_core::input::WindowId)
+    } else {
+        cx.resources
+            .get::<crate::debug_menu::DebugWindow>()
+            .and_then(|w| w.0)
+            .or_else(|| cx.input.pointer_window())
+            .or(Some(efeengine_core::input::WindowId::MAIN))
+    };
+
+    let mut drag_start = cx.resources.get::<SplitterRt>().and_then(|rt| rt.drag_start);
+    if let Some(wid) = wid {
+        let (logical_w, scale) = cx.windows.get(wid).map_or((800.0, 1.0), |w| {
+            let s = if w.scale_factor.is_finite() && w.scale_factor > 0.0 { w.scale_factor as f32 } else { 1.0 };
+            (w.logical_size().0, s)
+        });
+        match drag_start {
+            None => {
+                if ui.splitter_hovered && cx.input.mouse_just_pressed(MouseButton::Left) {
+                    if let Some((mx, _)) = cx.input.mouse_pos_in(wid) {
+                        let cur_width = if view.detached { ui.left_width_detached } else { ui.left_width_main };
+                        drag_start = Some((mx / scale, cur_width));
+                        ui.splitter_dragging = true;
+                    }
+                }
+            }
+            Some((start_x, start_w)) => {
+                if !cx.input.mouse_pressed(MouseButton::Left) {
+                    drag_start = None;
+                    ui.splitter_dragging = false;
+                } else if let Some((mx, _)) = cx.input.mouse_pos_in(wid) {
+                    let max_left = if view.detached {
+                        (panel::panel_size(view.window_size).0 - 180.0).max(160.0)
+                    } else {
+                        (logical_w - 180.0).max(160.0)
+                    };
+                    let new_w = (start_w + (mx / scale - start_x)).clamp(160.0, max_left);
+                    let cur = if view.detached { &mut ui.left_width_detached } else { &mut ui.left_width_main };
+                    if (new_w - *cur).abs() >= 0.5 {
+                        *cur = new_w;
+                    }
+                }
+            }
+        }
+    } else if drag_start.is_some() || ui.splitter_dragging {
+        drag_start = None;
+        ui.splitter_dragging = false;
+    }
+
+    if cx.resources.get::<SplitterRt>().is_some_and(|rt| rt.drag_start != drag_start) {
+        if let Some(rt) = cx.resources.get_mut::<SplitterRt>() {
+            rt.drag_start = drag_start;
         }
     }
     if ui != before {
@@ -662,6 +813,7 @@ impl Plugin for EditorPlugin {
         engine.insert_resource(viewport::ViewportRt::default());
         viewport::spawn_camera(engine);
         engine.insert_resource(EditorClock { since: f32::INFINITY, force: false });
+        engine.insert_resource(SplitterRt::default());
         engine.insert_resource(mode::ModeRuntime::default());
         engine.insert_resource(Boot(Some(self.start)));
         engine.add_system(Stage::PreUpdate, editor_boot).order(order::EARLY).name("editor_boot");
@@ -670,9 +822,11 @@ impl Plugin for EditorPlugin {
         engine.add_system(Stage::PostUpdate, editor_refresh).order(order::LATE).name("editor_refresh");
         engine.add_system(Stage::Update, viewport::input).order(order::EARLY + 3).name("editor_viewport_input");
         engine.add_system(Stage::Update, viewport::window_watch).order(order::EARLY + 4).name("editor_window_watch");
+        engine.add_system(Stage::Update, splitter_update).order(order::EARLY + 5).name("editor_splitter");
         engine.add_system(Stage::PostUpdate, viewport::camera_apply).order(order::LATE).name("editor_camera");
         engine.add_system(Stage::PostUpdate, viewport::overlay).order(order::TRANSFORM + 1).name("editor_overlay");
         engine.add_system(Stage::PostUpdate, viewport::place_panel).order(order::LATE + 12).name("editor_place_panel");
+        engine.add_system(Stage::PostUpdate, splitter_hover_enable).order(order::LATE + 12).name("editor_splitter_hover");
         engine
             .add_plugin(
                 UiView::with(PANEL_VIEW, panel::window_view)

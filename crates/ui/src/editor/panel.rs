@@ -10,7 +10,7 @@
 //! `left/{hierarchy,prefabs,systems}` (the tabs of the left column),
 //! `hierarchy/filter`, `hierarchy/actions/{new,duplicate,delete,unparent}`, `hierarchy/list/e<bits>/row`
 //! (the clickable row), `inspector/entity/name` (the name input), `inspector/c<N>` (one per
-//! component: `bar/head`, `bar/remove`, and `f<M>` rows with `name` and `value`; `value` is a text
+//! component: `bar/fold`, `bar/head`, `bar/remove`, and `f<M>` rows with `name` and `value`; `value` is a text
 //! input, a checkbox, a read-only text, or a row of text inputs `e<K>` for a list),
 //! `prefabs/{name,save,list/p<N>}` (the Prefabs panel: name input, Save as prefab, one place button per prefab),
 //! `systems/list/s<N>/{check,info}` (the Systems panel), `inspector/prefab/{info,apply,unpack}` and
@@ -186,7 +186,7 @@ fn hierarchy(panel: &EditorPanel, selected: Option<Entity>) -> El<DebugMsg> {
     let has = selected.is_some();
     let has_parent = selected.is_some_and(|s| panel.rows.iter().any(|r| r.entity == s && r.parent.is_some()));
     let shown = visible(panel);
-    let mut list = column![].width(Size::Fill);
+    let mut list = column![].width(Size::Fill).padding(Edges::symmetric(4.0, 2.0)).gap(2.0);
     for r in panel.rows.iter().filter(|r| shown.contains(&entity_to_bits(r.entity))) {
         let bits = entity_to_bits(r.entity);
         let mut label = match r.editor_id {
@@ -196,32 +196,69 @@ fn hierarchy(panel: &EditorPanel, selected: Option<Entity>) -> El<DebugMsg> {
         if let Some(p) = &r.prefab {
             label.push_str(&format!("  [{p}]"));
         }
-        let mut b = button(label).key("row").class("tab").text_align(TextAlign::Start).width(Size::Fill).on_click(ext(EditorMsg::Select(Some(r.entity))));
+        let mut b = button(label)
+            .key("row")
+            .class("tab")
+            .padding(Edges::symmetric(8.0, 4.0))
+            .text_align(TextAlign::Start)
+            .width(Size::Fill)
+            .on_click(ext(EditorMsg::Select(Some(r.entity))));
         if selected == Some(r.entity) {
             b = b.class("tab-active");
         }
-        list = list.child(row![container().width(Size::Px(r.depth as f32 * 14.0)).key("indent"), b].key(format!("e{bits}")).width(Size::Fill));
+        let mut row_el = row![].key(format!("e{bits}")).width(Size::Fill);
+        if r.depth > 0 {
+            row_el = row_el.child(container().width(Size::Px(r.depth as f32 * 14.0)).key("indent"));
+        }
+        list = list.child(row_el.child(b));
     }
     if panel.rows.is_empty() {
-        list = list.child(text("(no entities)").class("muted").class("wire-row").key("empty"));
+        list = list.child(
+            container()
+                .class("wire-row")
+                .padding(Edges::symmetric(12.0, 10.0))
+                .width(Size::Fill)
+                .child(text("(no entities)").class("muted").key("empty")),
+        );
     } else if shown.is_empty() {
-        list = list.child(text("(no match)").class("muted").class("wire-row").key("no_match"));
+        list = list.child(
+            container()
+                .class("wire-row")
+                .padding(Edges::symmetric(12.0, 10.0))
+                .width(Size::Fill)
+                .child(text("(no match)").class("muted").key("no_match")),
+        );
     }
     column![
-        text_input(panel.filter.clone())
-            .placeholder("filter")
-            .class("wire-field")
-            .key("filter")
+        container()
+            .padding(Edges::symmetric(6.0, 4.0))
             .width(Size::Fill)
-            .on_input(|s| ext(EditorMsg::Filter(s)))
-            .on_focus(|on| ext(EditorMsg::Focus("@filter".into(), on))),
-        row![
-            small("New", "new", EditorMsg::NewEntity, true),
-            small("Duplicate", "duplicate", EditorMsg::Duplicate, has),
-            small("Delete", "delete", EditorMsg::Delete, has),
-            small("Unparent", "unparent", EditorMsg::Reparent(None), has_parent),
+            .child(
+                text_input(panel.filter.clone())
+                    .placeholder("filter")
+                    .class("wire-field")
+                    .key("filter")
+                    .width(Size::Fill)
+                    .on_input(|s| ext(EditorMsg::Filter(s)))
+                    .on_focus(|on| ext(EditorMsg::Focus("@filter".into(), on))),
+            ),
+        column![
+            row![
+                small("New", "new", EditorMsg::NewEntity, true).width(Size::Fill),
+                small("Duplicate", "duplicate", EditorMsg::Duplicate, has).width(Size::Fill),
+            ]
+            .gap(4.0)
+            .width(Size::Fill),
+            row![
+                small("Delete", "delete", EditorMsg::Delete, has).width(Size::Fill),
+                small("Unparent", "unparent", EditorMsg::Reparent(None), has_parent).width(Size::Fill),
+            ]
+            .gap(4.0)
+            .width(Size::Fill),
         ]
         .key("actions")
+        .padding(Edges::symmetric(6.0, 4.0))
+        .gap(4.0)
         .width(Size::Fill),
         scroll().width(Size::Fill).height(Size::Fill).key("list").child(list),
     ]
@@ -230,11 +267,8 @@ fn hierarchy(panel: &EditorPanel, selected: Option<Entity>) -> El<DebugMsg> {
     .height(Size::Fill)
 }
 
-/// The width of the left column.
-const LEFT_W: f32 = 230.0;
-
 fn left_tab(label: &str, key: &str, tab: LeftTab, cur: LeftTab) -> El<DebugMsg> {
-    let b = button(label).key(key).class("tab").padding(Edges::symmetric(4.0, 5.0)).width(Size::Fill).on_click(ext(EditorMsg::Left(tab)));
+    let b = button(label).key(key).class("tab").padding(Edges::symmetric(6.0, 5.0)).width(Size::Fill).on_click(ext(EditorMsg::Left(tab)));
     if cur == tab { b.class("tab-active") } else { b }
 }
 
@@ -250,7 +284,13 @@ fn prefabs_panel(state: &EditorState, panel: &EditorPanel, ui: &EditorUi, select
         );
     }
     if ui.prefab_files.is_empty() {
-        list = list.child(text("(no prefabs yet)").class("muted").class("wire-row").key("empty"));
+        list = list.child(
+            container()
+                .class("wire-row")
+                .padding(Edges::symmetric(12.0, 10.0))
+                .width(Size::Fill)
+                .child(text("(no prefabs yet)").class("muted").key("empty")),
+        );
     }
     let hint = match (&panel.prefab, selected) {
         (Some(p), Some(_)) => format!("The selection is part of prefab {}.", p.name),
@@ -258,19 +298,36 @@ fn prefabs_panel(state: &EditorState, panel: &EditorPanel, ui: &EditorUi, select
         _ => "Select an entity to save it as a prefab.".to_string(),
     };
     column![
-        text("Save selection as prefab").class("muted").class("wire-row").key("title"),
-        text_input(ui.prefab_name.clone())
-            .placeholder("PrefabName")
-            .class("wire-field")
-            .key("name")
+        container()
+            .class("wire-row")
             .width(Size::Fill)
-            .on_input(|s| ext(EditorMsg::PrefabName(s)))
-            .on_submit(|_| ext(EditorMsg::SaveAsPrefab))
-            .on_focus(|on| ext(EditorMsg::Focus("@prefab".into(), on))),
-        row![small("Save as prefab", "save", EditorMsg::SaveAsPrefab, can_save)].key("actions").width(Size::Fill),
-        text(hint).class("muted").class("wire-row").key("hint").width(Size::Fill),
+            .child(text("Save selection as prefab").class("muted").key("title").width(Size::Fill)),
+        container()
+            .padding(Edges::symmetric(6.0, 2.0))
+            .width(Size::Fill)
+            .child(
+                text_input(ui.prefab_name.clone())
+                    .placeholder("PrefabName")
+                    .class("wire-field")
+                    .key("name")
+                    .width(Size::Fill)
+                    .on_input(|s| ext(EditorMsg::PrefabName(s)))
+                    .on_submit(|_| ext(EditorMsg::SaveAsPrefab))
+                    .on_focus(|on| ext(EditorMsg::Focus("@prefab".into(), on))),
+            ),
+        row![small("Save as prefab", "save", EditorMsg::SaveAsPrefab, can_save)]
+            .key("actions")
+            .padding(Edges::symmetric(6.0, 4.0))
+            .width(Size::Fill),
+        container()
+            .class("wire-row")
+            .width(Size::Fill)
+            .child(text(hint).class("muted").key("hint").width(Size::Fill)),
         container().class("separator").key("sep"),
-        text("Prefabs (a click places a copy at the editor camera)").class("muted").class("wire-row").key("list_title").width(Size::Fill),
+        container()
+            .class("wire-row")
+            .width(Size::Fill)
+            .child(text("Prefabs (a click places a copy at the editor camera)").class("muted").key("list_title").width(Size::Fill)),
         scroll().width(Size::Fill).height(Size::Fill).key("list").child(list),
     ]
     .key("prefabs")
@@ -310,7 +367,10 @@ fn systems_panel(panel: &EditorPanel) -> El<DebugMsg> {
         );
     }
     column![
-        text(title).class("muted").class("wire-row").key("title").width(Size::Fill),
+        container()
+            .class("wire-row")
+            .width(Size::Fill)
+            .child(text(title).class("muted").key("title").width(Size::Fill)),
         scroll().width(Size::Fill).height(Size::Fill).key("list").child(list),
     ]
     .key("systems")
@@ -319,7 +379,8 @@ fn systems_panel(panel: &EditorPanel) -> El<DebugMsg> {
 }
 
 /// The left column: tabs and the panel they choose.
-fn left_column(state: &EditorState, panel: &EditorPanel, ui: &EditorUi, selected: Option<Entity>) -> El<DebugMsg> {
+fn left_column(state: &EditorState, panel: &EditorPanel, ui: &EditorUi, view: &EditorView, selected: Option<Entity>) -> El<DebugMsg> {
+    let left_w = if view.detached { ui.left_width_detached } else { ui.left_width_main };
     let body = match ui.left {
         LeftTab::Hierarchy => hierarchy(panel, selected),
         LeftTab::Prefabs => prefabs_panel(state, panel, ui, selected),
@@ -332,11 +393,12 @@ fn left_column(state: &EditorState, panel: &EditorPanel, ui: &EditorUi, selected
             left_tab("Systems", "systems", LeftTab::Systems, ui.left),
         ]
         .key("left")
-        .gap(2.0)
+        .padding(Edges::symmetric(6.0, 4.0))
+        .gap(4.0)
         .width(Size::Fill),
         body,
     ]
-    .width(Size::Px(LEFT_W))
+    .width(Size::Px(left_w))
     .height(Size::Fill)
 }
 
@@ -483,7 +545,13 @@ fn inspector(state: &EditorState, panel: &EditorPanel, ui: &EditorUi, selected: 
                     list = list.child(button(n.clone()).key(format!("a{i}")).class("tab").text_align(TextAlign::Start).width(Size::Fill).padding(Edges::symmetric(14.0, 4.0)).on_click(ext(EditorMsg::AddComponent(n.clone()))));
                 }
                 if panel.addable.is_empty() {
-                    list = list.child(text("(nothing left to add)").class("muted").class("wire-row").key("none"));
+                    list = list.child(
+                        container()
+                            .class("wire-row")
+                            .padding(Edges::symmetric(12.0, 10.0))
+                            .width(Size::Fill)
+                            .child(text("(nothing left to add)").class("muted").key("none")),
+                    );
                 }
                 add = add.child(list);
             }
@@ -495,26 +563,57 @@ fn inspector(state: &EditorState, panel: &EditorPanel, ui: &EditorUi, selected: 
                 }
             }
             for (i, c) in comps.iter().enumerate() {
+                let collapsed = ui.collapsed.contains(&c.name);
                 let title = if c.readonly { format!("{} (read-only)", c.name) } else { c.name.clone() };
-                let mut bar = row![text(title).bold(true).key("head").width(Size::Fill)].class("wire-row").align(Align::Center).key("bar").width(Size::Fill);
+                let toggle = ext(EditorMsg::ToggleCollapse(c.name.clone()));
+                let mut bar = row![
+                    button(if collapsed { ">" } else { "v" })
+                        .key("fold")
+                        .class("tab")
+                        .padding(Edges::symmetric(6.0, 3.0))
+                        .on_click(toggle.clone()),
+                    button(title)
+                        .key("head")
+                        .class("tab")
+                        .bold(true)
+                        .text_align(TextAlign::Start)
+                        .padding(Edges::symmetric(6.0, 3.0))
+                        .width(Size::Fill)
+                        .on_click(toggle),
+                ]
+                .class("wire-row")
+                .align(Align::Center)
+                .gap(4.0)
+                .key("bar")
+                .width(Size::Fill);
                 if super::edit::removable(&c.name, c.readonly) {
                     bar = bar.child(small("x", "remove", EditorMsg::RemoveComponent(c.name.clone()), true));
                 }
                 let mut block = column![bar].width(Size::Fill);
-                for (j, (name, v)) in c.fields.iter().enumerate() {
-                    let editable = !c.readonly && !c.entity_fields.contains(name) && !UNMANAGED_COMPONENTS.contains(&c.name.as_str());
-                    let overridden = panel.overridden.iter().any(|(pc, pf)| *pc == c.name && pf == name);
-                    let label = if overridden { text(format!("{name} *")).bold(true).key("name").width(Size::Px(90.0)) } else { text(name.clone()).class("muted").key("name").width(Size::Px(90.0)) };
-                    let mut r = row![label, field_widget(ui, &c.name, name, v, editable)].class("wire-row").align(Align::Center).key(format!("f{j}")).width(Size::Fill);
-                    if overridden {
-                        r = r.child(small("revert", "revert", EditorMsg::RevertField(FieldKey::new(&c.name, name, 0)), true));
+                if !collapsed {
+                    for (j, (name, v)) in c.fields.iter().enumerate() {
+                        let editable = !c.readonly && !c.entity_fields.contains(name) && !UNMANAGED_COMPONENTS.contains(&c.name.as_str());
+                        let overridden = panel.overridden.iter().any(|(pc, pf)| *pc == c.name && pf == name);
+                        let label = if overridden { text(format!("{name} *")).bold(true).key("name").width(Size::Px(90.0)) } else { text(name.clone()).class("muted").key("name").width(Size::Px(90.0)) };
+                        let mut r = row![label, field_widget(ui, &c.name, name, v, editable)].class("wire-row").align(Align::Center).key(format!("f{j}")).width(Size::Fill);
+                        if overridden {
+                            r = r.child(small("revert", "revert", EditorMsg::RevertField(FieldKey::new(&c.name, name, 0)), true));
+                        }
+                        block = block.child(r);
                     }
-                    block = block.child(r);
                 }
                 col = col.child(block.key(format!("c{i}"))).child(container().class("separator").key(format!("sep{i}")));
             }
         }
-        _ => col = col.child(text("(select an entity)").class("muted").class("wire-row").key("none")),
+        _ => {
+            col = col.child(
+                container()
+                    .class("wire-row")
+                    .padding(Edges::symmetric(12.0, 10.0))
+                    .width(Size::Fill)
+                    .child(text("(select an entity)").class("muted").key("none")),
+            );
+        }
     }
     scroll().width(Size::Fill).height(Size::Fill).key("inspector").child(col)
 }
@@ -589,8 +688,16 @@ fn body(cx: &ViewCx) -> El<DebugMsg> {
     } else if state.mode != EditorMode::Edit {
         col = col.child(text("Save, Load and New are available in Edit mode (press Stop)").class("muted").class("wire-row").key("message").width(Size::Fill));
     }
+    let mut split = container()
+        .class("splitter")
+        .key("sep_mid")
+        .width(Size::Px(6.0))
+        .height(Size::Fill);
+    if ui.splitter_hovered || ui.splitter_dragging {
+        split = split.class("splitter-active");
+    }
     col.child(container().class("separator").key("sep_scene"))
-        .child(row![left_column(&state, &panel, &ui, selected), container().class("separator-v").key("sep_mid"), inspector(&state, &panel, &ui, selected)].width(Size::Fill).height(Size::Fill))
+        .child(row![left_column(&state, &panel, &ui, &view, selected), split, inspector(&state, &panel, &ui, selected)].width(Size::Fill).height(Size::Fill))
         .key(TAB)
         .width(Size::Fill)
         .height(Size::Fill)

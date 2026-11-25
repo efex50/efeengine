@@ -305,6 +305,8 @@ impl FallbackBackend {
                     WindowEvent::Focused(false) => {
                         self.ui.pressed = None;
                         self.ui.drag = None;
+                        self.ui.pointer = None;
+                        self.refresh_hover();
                         self.dirty = true;
                     }
                     WindowEvent::Resized { .. } | WindowEvent::ScaleFactorChanged { .. } => {}
@@ -913,5 +915,38 @@ impl FallbackBackend {
         }
         self.blink_epoch = now;
         self.dirty = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Layer, Style, UiTree};
+    use crate::backend::{UiBackend, UiBackendCx};
+
+    #[test]
+    fn focus_loss_clears_pointer_hover_and_capture() {
+        let mut be = FallbackBackend::new();
+        let mut cx = UiBackendCx::new((400.0, 300.0), 1.0);
+        be.init(&mut cx);
+        let mut tree = UiTree::new();
+        let l = tree.layer("root", Layer::fill(0));
+        let b = tree.button(l, "ok").style(Style::new().width(100.0).height(40.0)).hover_signals().id();
+        let changes = tree.take_changes();
+        be.sync(&tree, &changes, tree.theme(), &mut cx);
+
+        let _ = be.input(&InputEvent::new(InputEventKind::MouseMotion { pos: (20.0, 20.0), delta: (0.0, 0.0) }));
+        assert!(be.capture().pointer);
+        let mut sigs = Vec::new();
+        be.drain_signals(&mut sigs);
+        assert!(sigs.iter().any(|s| s.widget == b && s.kind == UiSignalKind::Hover(true)));
+
+        let f = be.input(&InputEvent::new(InputEventKind::Window(WindowEvent::Focused(false))));
+        assert_eq!(f, Filter::Pass);
+        assert!(be.ui.pointer.is_none());
+        assert!(!be.capture().pointer);
+        sigs.clear();
+        be.drain_signals(&mut sigs);
+        assert!(sigs.iter().any(|s| s.widget == b && s.kind == UiSignalKind::Hover(false)));
     }
 }

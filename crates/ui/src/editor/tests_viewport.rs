@@ -992,3 +992,187 @@ fn screenshots_of_the_viewport() {
     t.step(2);
     shoot(&t, "step3_scale");
 }
+
+// ----- multi-window capture, partial UI occlusion and HiDPI scale --------------------------------
+
+struct MockPanelBackend {
+    /// Logical blocking rect `(x, y, w, h)` in this window (`None` = no blocking panel).
+    blocking_rect: Option<(f32, f32, f32, f32)>,
+    scale: f32,
+    over: bool,
+    signals: Vec<crate::signal::UiSignal>,
+}
+
+impl MockPanelBackend {
+    fn new(blocking_rect: Option<(f32, f32, f32, f32)>) -> Self {
+        Self { blocking_rect, scale: 1.0, over: false, signals: Vec::new() }
+    }
+
+    fn hits(&self, pos: (f32, f32)) -> bool {
+        let Some((rx, ry, rw, rh)) = self.blocking_rect else { return false };
+        let lx = pos.0 / self.scale;
+        let ly = pos.1 / self.scale;
+        lx >= rx && lx < rx + rw && ly >= ry && ly < ry + rh
+    }
+}
+
+impl crate::backend::UiBackend for MockPanelBackend {
+    fn init(&mut self, cx: &mut crate::backend::UiBackendCx) {
+        self.scale = cx.scale_factor.max(0.01);
+    }
+
+    fn input(&mut self, ev: &InputEvent) -> efeengine_core::input::Filter {
+        use efeengine_core::input::Filter;
+        match &ev.kind {
+            InputEventKind::MouseMotion { pos, .. } | InputEventKind::MouseButton { pos, .. } => {
+                self.over = self.hits(*pos);
+                if self.over { Filter::Captured } else { Filter::Pass }
+            }
+            _ => Filter::Pass,
+        }
+    }
+
+    fn sync(&mut self, _: &crate::tree::UiTree, _: &[crate::journal::UiChange], _: &crate::theme::Theme, _: &mut crate::backend::UiBackendCx) {}
+
+    fn drain_signals(&mut self, out: &mut Vec<crate::signal::UiSignal>) {
+        out.append(&mut self.signals);
+    }
+
+    fn capture(&self) -> UiCapture {
+        UiCapture { pointer: self.over, keyboard: false }
+    }
+
+    fn resize(&mut self, _: (f32, f32), scale: f32) {
+        self.scale = scale.max(0.01);
+    }
+}
+
+fn editor_engine_with_panels(
+    main_rect: Option<(f32, f32, f32, f32)>,
+    secondary_rect: Option<(f32, f32, f32, f32)>,
+) -> (Engine, Entity) {
+    crate::debug_menu::serial();
+    let mut engine = Engine::with_config(EngineConfig { fixed_dt: 1.0 / 60.0, ..EngineConfig::headless() }).expect("headless engine");
+    let plugin = crate::UiPlugin::with_backend(MockPanelBackend::new(main_rect))
+        .with_window_backends(move |_| Some(Box::new(MockPanelBackend::new(secondary_rect))));
+    engine.add_plugin(plugin).expect("UiPlugin");
+    engine.add_plugin(crate::debug_menu::DebugMenuPlugin).expect("DebugMenuPlugin");
+    engine.add_plugin(EditorPlugin::new()).expect("EditorPlugin");
+    let w = engine.world_mut();
+    w.spawn((Camera::orthographic_2d(), Transform::default()));
+    let e = w.spawn((Name::new("box"), EditorId { id: 1 }, Transform::from_position(Vec2::ZERO), sprite(0, Vec2::splat(60.0))));
+    (engine, e)
+}
+
+fn send_motion(engine: &mut Engine, win: WindowId, p: Vec2) {
+    engine.inject(InputEvent::with_time(InputEventKind::MouseMotion { pos: (p.x, p.y), delta: (0.0, 0.0) }, 0, win));
+}
+
+fn send_button(engine: &mut Engine, win: WindowId, b: MouseButton, down: bool, p: Vec2) {
+    let state = if down { ElementState::Pressed } else { ElementState::Released };
+    engine.inject(InputEvent::with_time(InputEventKind::MouseButton { button: b, state, pos: (p.x, p.y) }, 0, win));
+}
+
+fn drag_screen(engine: &mut Engine, win: WindowId, from: Vec2, to: Vec2) {
+    send_motion(engine, win, from);
+    engine.run_frames(1, 1.0 / 60.0);
+    send_button(engine, win, MouseButton::Left, true, from);
+    engine.run_frames(1, 1.0 / 60.0);
+    send_motion(engine, win, to);
+    engine.run_frames(1, 1.0 / 60.0);
+    send_button(engine, win, MouseButton::Left, false, to);
+    engine.run_frames(2, 1.0 / 60.0);
+}
+
+#[test]
+fn two_window_capture_does_not_block_gizmo_drag_in_main_window() {
+    let (mut engine, box_e) = editor_engine_with_panels(None, Some((0.0, 0.0, 10_000.0, 10_000.0)));
+    let w1 = engine.create_window(efeengine_core::window::WindowDesc::new("Debug menu").size(640, 600)).unwrap();
+    engine.resources_mut().get_mut::<crate::UiTree>().unwrap().layer_in(w1, "dbg_panel", crate::Layer::fill(0));
+    engine.run_frames(3, 1.0 / 60.0);
+    *engine.resources_mut().get_mut::<EditorSelection>().unwrap() = EditorSelection { entity: Some(box_e), editor_id: Some(1) };
+
+    // Hover and click inside window 1's full-window panel: window 1 captures pointer (and retains `over = true`).
+    send_motion(&mut engine, w1, Vec2::new(100.0, 100.0));
+    engine.run_frames(1, 1.0 / 60.0);
+    send_button(&mut engine, w1, MouseButton::Left, true, Vec2::new(100.0, 100.0));
+    engine.run_frames(1, 1.0 / 60.0);
+    send_button(&mut engine, w1, MouseButton::Left, false, Vec2::new(100.0, 100.0));
+    engine.run_frames(1, 1.0 / 60.0);
+    assert_eq!(engine.input().pointer_window(), Some(w1));
+    assert!(engine.input().capture().pointer, "window 1 UI captured pointer");
+
+    // Move pointer to window 0 without sending CursorLeft/Focused(false) to window 1:
+    // window 0 must not inherit window 1's pointer capture.
+    send_motion(&mut engine, WindowId::MAIN, Vec2::new(440.0, 300.0));
+    engine.run_frames(1, 1.0 / 60.0);
+    assert_eq!(engine.input().pointer_window(), Some(WindowId::MAIN));
+    assert!(!engine.input().capture().pointer, "window 0 pointer is not blocked by window 1");
+
+    // Press and drag the move gizmo's X arrow in window 0.
+    drag_screen(&mut engine, WindowId::MAIN, Vec2::new(440.0, 300.0), Vec2::new(490.0, 300.0));
+    let pos_after = engine.world().get::<&Transform>(box_e).unwrap().position;
+    assert!(near(pos_after, Vec2::new(50.0, 0.0)), "expected (50, 0), got {pos_after:?}");
+    assert_eq!(engine.resources().get::<EditorUi>().unwrap().undo_len, 1);
+}
+
+#[test]
+fn ui_layer_covering_part_of_main_window_blocks_only_covered_area() {
+    let (mut engine, box_e) = editor_engine_with_panels(Some((0.0, 0.0, 300.0, 600.0)), None);
+    engine.world_mut().get::<&mut Transform>(box_e).unwrap().position = Vec2::new(-140.0, 0.0);
+    engine.run_frames(3, 1.0 / 60.0);
+    *engine.resources_mut().get_mut::<EditorSelection>().unwrap() = EditorSelection { entity: Some(box_e), editor_id: Some(1) };
+
+    // Entity center is at screen (260, 300), inside the 0..300 blocking panel: dragging there must not move it.
+    drag_screen(&mut engine, WindowId::MAIN, Vec2::new(260.0, 300.0), Vec2::new(290.0, 300.0));
+    assert!(engine.input().capture().pointer);
+    assert!(near(engine.world().get::<&Transform>(box_e).unwrap().position, Vec2::new(-140.0, 0.0)));
+    assert_eq!(engine.resources().get::<EditorUi>().unwrap().undo_len, 0);
+
+    // X arrow reaches screen x = 260 + 72 = 332, outside the 0..300 panel: dragging at (320, 300) works.
+    send_motion(&mut engine, WindowId::MAIN, Vec2::new(320.0, 300.0));
+    engine.run_frames(1, 1.0 / 60.0);
+    assert!(!engine.input().capture().pointer);
+    drag_screen(&mut engine, WindowId::MAIN, Vec2::new(320.0, 300.0), Vec2::new(370.0, 300.0));
+    let pos_after = engine.world().get::<&Transform>(box_e).unwrap().position;
+    assert!(near(pos_after, Vec2::new(-90.0, 0.0)), "expected (-90, 0), got {pos_after:?}");
+    assert_eq!(engine.resources().get::<EditorUi>().unwrap().undo_len, 1);
+}
+
+#[test]
+fn gizmo_hit_and_drag_work_at_hidpi_scale_2() {
+    let (mut engine, box_e) = editor_engine_with_panels(Some((0.0, 0.0, 200.0, 600.0)), None);
+    // Let HeadlessWindow emit its initial Resized / ScaleFactorChanged before overriding them.
+    engine.run_frames(1, 1.0 / 60.0);
+    engine.inject(InputEvent::with_time(
+        InputEventKind::Window(efeengine_core::input::WindowEvent::Resized { width: 1600, height: 1200 }),
+        0,
+        WindowId::MAIN,
+    ));
+    engine.inject(InputEvent::with_time(
+        InputEventKind::Window(efeengine_core::input::WindowEvent::ScaleFactorChanged { scale: 2.0 }),
+        0,
+        WindowId::MAIN,
+    ));
+    engine.run_frames(2, 1.0 / 60.0);
+    assert_eq!(engine.state.windows.main().size, (1600, 1200));
+    assert_eq!(engine.state.windows.main().scale_factor, 2.0);
+    *engine.resources_mut().get_mut::<EditorSelection>().unwrap() = EditorSelection { entity: Some(box_e), editor_id: Some(1) };
+
+    // Physical (300, 600) is logical (150, 300) -> inside the 0..200 logical panel.
+    send_motion(&mut engine, WindowId::MAIN, Vec2::new(300.0, 600.0));
+    engine.run_frames(1, 1.0 / 60.0);
+    assert!(engine.input().capture().pointer);
+
+    // Physical (500, 600) is logical (250, 300) -> outside the 0..200 logical panel.
+    send_motion(&mut engine, WindowId::MAIN, Vec2::new(500.0, 600.0));
+    engine.run_frames(1, 1.0 / 60.0);
+    assert!(!engine.input().capture().pointer);
+
+    // At physical (1600, 1200) and zoom = 1.0, entity at world (0, 0) is at physical (800, 600);
+    // its X arrow extends to (872, 600). Dragging along X moves only X.
+    drag_screen(&mut engine, WindowId::MAIN, Vec2::new(840.0, 600.0), Vec2::new(900.0, 620.0));
+    let pos_after = engine.world().get::<&Transform>(box_e).unwrap().position;
+    assert!(near(pos_after, Vec2::new(60.0, 0.0)), "expected (60, 0), got {pos_after:?}");
+    assert_eq!(engine.resources().get::<EditorUi>().unwrap().undo_len, 1);
+}

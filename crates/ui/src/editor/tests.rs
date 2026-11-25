@@ -1216,3 +1216,111 @@ fn the_scenes_dir_is_listed_and_a_click_loads() {
     assert!(t.resource::<EditorPanel>().rows.is_empty(), "b is an empty scene");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn splitter_hover_and_drag_updates_and_clamps_left_width_main() {
+    let mut t = editor();
+    assert_eq!(ui_state(&t).left_width_main, 240.0);
+    let sep_id = t.id("debug_menu/editor/sep_mid");
+    assert!(t.ui().get(sep_id).unwrap().hover_signals());
+    assert!(t.ui().has_class(sep_id, "splitter"));
+    assert!(!t.ui().has_class(sep_id, "splitter-active"));
+
+    t.hover("debug_menu/editor/sep_mid", true);
+    t.step(2);
+    assert!(ui_state(&t).splitter_hovered);
+    assert!(t.ui().has_class(t.id("debug_menu/editor/sep_mid"), "splitter-active"));
+
+    t.engine.inject(InputEvent::with_time(InputEventKind::MouseMotion { pos: (240.0, 200.0), delta: (0.0, 0.0) }, 0, WindowId::MAIN));
+    t.step(1);
+    t.engine.inject(InputEvent::with_time(InputEventKind::MouseButton { button: MouseButton::Left, state: ElementState::Pressed, pos: (240.0, 200.0) }, 0, WindowId::MAIN));
+    t.step(1);
+    assert!(ui_state(&t).splitter_dragging);
+
+    t.engine.inject(InputEvent::with_time(InputEventKind::MouseMotion { pos: (340.0, 200.0), delta: (100.0, 0.0) }, 0, WindowId::MAIN));
+    t.step(2);
+    assert_eq!(ui_state(&t).left_width_main, 340.0);
+
+    // Clamp to minimum (160.0).
+    t.engine.inject(InputEvent::with_time(InputEventKind::MouseMotion { pos: (0.0, 200.0), delta: (-340.0, 0.0) }, 0, WindowId::MAIN));
+    t.step(2);
+    assert_eq!(ui_state(&t).left_width_main, 160.0);
+
+    // Clamp to maximum (window logical width - 180.0).
+    let max_left = (t.engine.config().size.0 as f32 - 180.0).max(160.0);
+    t.engine.inject(InputEvent::with_time(InputEventKind::MouseMotion { pos: (2000.0, 200.0), delta: (2000.0, 0.0) }, 0, WindowId::MAIN));
+    t.step(2);
+    assert_eq!(ui_state(&t).left_width_main, max_left);
+
+    t.engine.inject(InputEvent::with_time(InputEventKind::MouseButton { button: MouseButton::Left, state: ElementState::Released, pos: (2000.0, 200.0) }, 0, WindowId::MAIN));
+    t.hover("debug_menu/editor/sep_mid", false);
+    t.step(2);
+    assert!(!ui_state(&t).splitter_dragging);
+    assert!(!ui_state(&t).splitter_hovered);
+    assert!(!t.ui().has_class(t.id("debug_menu/editor/sep_mid"), "splitter-active"));
+}
+
+#[test]
+fn left_width_main_and_detached_are_independent() {
+    let mut t = editor();
+    t.hover("debug_menu/editor/sep_mid", true);
+    t.step(2);
+    t.engine.inject(InputEvent::with_time(InputEventKind::MouseMotion { pos: (240.0, 200.0), delta: (0.0, 0.0) }, 0, WindowId::MAIN));
+    t.step(1);
+    t.engine.inject(InputEvent::with_time(InputEventKind::MouseButton { button: MouseButton::Left, state: ElementState::Pressed, pos: (240.0, 200.0) }, 0, WindowId::MAIN));
+    t.step(1);
+    t.engine.inject(InputEvent::with_time(InputEventKind::MouseMotion { pos: (300.0, 200.0), delta: (60.0, 0.0) }, 0, WindowId::MAIN));
+    t.step(2);
+    t.engine.inject(InputEvent::with_time(InputEventKind::MouseButton { button: MouseButton::Left, state: ElementState::Released, pos: (300.0, 200.0) }, 0, WindowId::MAIN));
+    t.hover("debug_menu/editor/sep_mid", false);
+    t.step(2);
+    assert_eq!(ui_state(&t).left_width_main, 300.0);
+    assert_eq!(ui_state(&t).left_width_detached, 240.0);
+
+    t.click("debug_menu/editor/viewport/detach");
+    t.step(4);
+    assert!(t.resource::<EditorView>().detached);
+    let det_win = WindowId(t.resource::<EditorView>().window.expect("detached window id"));
+    assert!(t.ui().get(t.id("editor_panel/editor/sep_mid")).unwrap().hover_signals());
+
+    t.hover("editor_panel/editor/sep_mid", true);
+    t.step(2);
+    t.engine.inject(InputEvent::with_time(InputEventKind::MouseMotion { pos: (240.0, 200.0), delta: (0.0, 0.0) }, 0, det_win));
+    t.step(1);
+    t.engine.inject(InputEvent::with_time(InputEventKind::MouseButton { button: MouseButton::Left, state: ElementState::Pressed, pos: (240.0, 200.0) }, 0, det_win));
+    t.step(1);
+    t.engine.inject(InputEvent::with_time(InputEventKind::MouseMotion { pos: (190.0, 200.0), delta: (-50.0, 0.0) }, 0, det_win));
+    t.step(2);
+    t.engine.inject(InputEvent::with_time(InputEventKind::MouseButton { button: MouseButton::Left, state: ElementState::Released, pos: (190.0, 200.0) }, 0, det_win));
+    t.hover("editor_panel/editor/sep_mid", false);
+    t.step(2);
+    assert_eq!(ui_state(&t).left_width_detached, 190.0);
+    assert_eq!(ui_state(&t).left_width_main, 300.0);
+
+    t.click("editor_panel/editor/viewport/detach");
+    t.step(4);
+    assert!(!t.resource::<EditorView>().detached);
+    assert_eq!(ui_state(&t).left_width_main, 300.0);
+    assert_eq!(ui_state(&t).left_width_detached, 190.0);
+}
+
+#[test]
+fn collapsing_and_expanding_inspector_component_hides_and_shows_fields() {
+    let mut t = editor();
+    pick(&mut t, "hero");
+    let tr = comp_key(&t, "Transform");
+    assert_eq!(t.text(&format!("{tr}/bar/fold")), "v");
+    assert!(t.ui().find(&format!("{tr}/f0")).is_some());
+
+    t.click(&format!("{tr}/bar/head"));
+    t.step(2);
+    assert!(ui_state(&t).collapsed.contains("Transform"));
+    assert_eq!(t.text(&format!("{tr}/bar/fold")), ">");
+    assert!(t.ui().find(&format!("{tr}/f0")).is_none(), "fields hidden when collapsed");
+
+    t.click(&format!("{tr}/bar/fold"));
+    t.step(2);
+    assert!(!ui_state(&t).collapsed.contains("Transform"));
+    assert_eq!(t.text(&format!("{tr}/bar/fold")), "v");
+    assert!(t.ui().find(&format!("{tr}/f0")).is_some(), "fields shown again when expanded");
+}

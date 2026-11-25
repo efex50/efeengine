@@ -8,8 +8,9 @@
 //! - **Logs**: the latest lines, oldest first and newest at the bottom, one row each, a rule between
 //!   rows. The text is a read-only selectable text input (select and Ctrl+C work). A multi-line
 //!   line, or one the backend reports does not fit the row (`ellipsize` + `Truncated`), shows cut
-//!   with `...` and gets a separate button (`v`, then `^`) that shows all of it, wrapped. "Copy all"
-//!   and the "Auto scroll" checkbox sit in the tab bar. Auto scroll (on by default) keeps the view
+//!   with `...` and gets a separate button (`v`, then `^`) that shows all of it, wrapped. The
+//!   "Auto scroll" checkbox and "Copy all" button sit in a toolbar row inside the Logs tab, above
+//!   the log list. Auto scroll (on by default) keeps the view
 //!   at the bottom; scrolling up turns it off, scrolling back to the bottom turns it on; while it
 //!   is off nothing above the viewport moves (the ring buffer keeps its oldest lines meanwhile).
 //! - **Edits**: [`setting_row`]s. First: the FPS limit (digits only, Enter applies it through
@@ -52,7 +53,7 @@ use efeengine_core::prelude::*;
 use efeengine_core::scripting::{ModuleInfo, ScriptBackend, ScriptStats, Scripting};
 
 use crate::view::*;
-use crate::{Align, Layer, Size, TextAlign, UiTree, UiViews, column, row};
+use crate::{Align, Edges, Layer, Size, TextAlign, UiTree, UiViews, column, row};
 use efeengine_core::input::{InputEventKind, WindowEvent, WindowId};
 use efeengine_core::window::WindowDesc;
 
@@ -626,6 +627,14 @@ fn log_row(l: &Line, open: bool, truncated: bool) -> El<DebugMsg> {
 }
 
 fn logs_tab(recent: &[Line], state: &DebugState) -> El<DebugMsg> {
+    let toolbar = row![
+        checkbox("Auto scroll", state.auto_scroll).key("auto_scroll").on_toggle(DebugMsg::AutoScroll),
+        container().width(Size::Fill),
+        button("Copy all").key("copy_all").class("tab").padding(Edges::symmetric(12.0, 5.0)).on_click(DebugMsg::CopyAll),
+    ]
+    .class("wire-row")
+    .align(Align::Center)
+    .width(Size::Fill);
     let mut log = column![].width(Size::Fill);
     if recent.is_empty() {
         log = log.child(text("(no log lines yet)").class("muted").class("wire-row").key("log_empty"));
@@ -633,7 +642,13 @@ fn logs_tab(recent: &[Line], state: &DebugState) -> El<DebugMsg> {
     for l in recent {
         log = log.child(log_row(l, state.expanded.contains(&l.id), state.truncated.contains(&l.id)).key(&format!("log{}", l.id)));
     }
-    scroll().width(Size::Fill).height(Size::Fill).key("log_scroll").follow_end(state.auto_scroll).on_scroll(DebugMsg::Scrolled).child(log)
+    column![
+        toolbar,
+        container().class("separator").key("sep_logs_toolbar"),
+        scroll().width(Size::Fill).height(Size::Fill).key("log_scroll").follow_end(state.auto_scroll).on_scroll(DebugMsg::Scrolled).child(log),
+    ]
+    .width(Size::Fill)
+    .height(Size::Fill)
 }
 
 fn edits_tab(state: &DebugState) -> El<DebugMsg> {
@@ -740,16 +755,12 @@ fn menu_view(fps: f32, state: &DebugState, recent: &[Line], scripts: &ScriptsInf
         tab_button("Scripts", "tab_scripts", DebugTab::Scripts, state.tab),
         container().class("separator-v").key("tab_sep3"),
     ]
+    .align(Align::Center)
     .width(Size::Fill);
     for t in extras {
         tabs = tabs.child(tab_button(t.title, &format!("tab_{}", t.id), DebugTab::Extra(t.id), state.tab)).child(container().class("separator-v").key(&format!("tab_sep_{}", t.id)));
     }
     tabs = tabs.child(container().width(Size::Fill));
-    if state.tab == DebugTab::Logs {
-        tabs = tabs
-            .child(checkbox("Auto scroll", state.auto_scroll).key("auto_scroll").on_toggle(DebugMsg::AutoScroll))
-            .child(button("Copy all").key("copy_all").class("tab").on_click(DebugMsg::CopyAll));
-    }
     column![
         header,
         container().class("separator").key("sep_header"),
@@ -1049,6 +1060,48 @@ mod tests {
         t.click("debug_menu/tab_logs");
         t.step(2);
         assert!(t.ui().find("debug_menu/log_scroll").is_some() && t.ui().find(FPS_INPUT).is_none());
+    }
+
+    #[test]
+    fn logs_toolbar_is_in_logs_tab_not_in_tab_bar() {
+        let mut t = menu();
+        let tabs_bar = t.ui().parent(t.id("debug_menu/tab_logs")).expect("main tab bar");
+        let auto_scroll = t.id("debug_menu/auto_scroll");
+        let copy_all = t.id("debug_menu/copy_all");
+        let sep_toolbar = t.id("debug_menu/sep_logs_toolbar");
+        let log_scroll = t.id("debug_menu/log_scroll");
+
+        // Main tab bar holds only the tabs, vertical separators, and trailing fill spacer.
+        let bar_children: Vec<_> = t.ui().children(tabs_bar).to_vec();
+        assert!(bar_children.contains(&t.id("debug_menu/tab_logs")));
+        assert!(bar_children.contains(&t.id("debug_menu/tab_edits")));
+        assert!(bar_children.contains(&t.id("debug_menu/tab_scripts")));
+        assert!(!bar_children.contains(&auto_scroll));
+        assert!(!bar_children.contains(&copy_all));
+        assert_eq!(bar_children.len(), 7);
+
+        // Auto scroll and Copy all sit together in the Logs toolbar row above the separator and log_scroll.
+        let toolbar = t.ui().parent(auto_scroll).expect("logs toolbar");
+        assert_eq!(t.ui().parent(copy_all), Some(toolbar));
+        assert_ne!(toolbar, tabs_bar);
+        assert!(t.ui().has_class(toolbar, "wire-row"));
+        let logs_body = t.ui().parent(toolbar).expect("logs body column");
+        assert_eq!(t.ui().children(logs_body), [toolbar, sep_toolbar, log_scroll].as_slice());
+
+        // Absent on the Edits tab.
+        edits(&mut t);
+        assert!(t.ui().find("debug_menu/auto_scroll").is_none());
+        assert!(t.ui().find("debug_menu/copy_all").is_none());
+        assert!(t.ui().find("debug_menu/sep_logs_toolbar").is_none());
+
+        // Present again when returning to Logs, still outside the main tab bar.
+        t.click("debug_menu/tab_logs");
+        t.step(2);
+        let tabs_bar = t.ui().parent(t.id("debug_menu/tab_logs")).expect("main tab bar");
+        let auto_scroll = t.id("debug_menu/auto_scroll");
+        let copy_all = t.id("debug_menu/copy_all");
+        assert!(!t.ui().children(tabs_bar).contains(&auto_scroll));
+        assert!(!t.ui().children(tabs_bar).contains(&copy_all));
     }
 
     fn scripts(t: &mut UiTest) {
@@ -1920,9 +1973,9 @@ mod fallback_tests {
         Some(s)
     }
 
-    /// Pixels close to the wireframe line colour (0xb4b9c8).
+    /// Pixels close to the theme border/separator colour (`0x3c4454`).
     fn line_pixels(s: &crate::fallback::offscreen::Shot, x0: u32, x1: u32, y: u32) -> usize {
-        (x0..x1).filter(|x| s.pixel(*x, y)[..3].iter().zip([0xb4, 0xb9, 0xc8]).all(|(a, b)| (*a as i32 - b).abs() < 6)).count()
+        (x0..x1).filter(|x| s.pixel(*x, y)[..3].iter().zip([0x3c, 0x44, 0x54]).all(|(a, b)| (*a as i32 - b).abs() < 4)).count()
     }
 
     /// The Editor tab: toolbar, scene row, hierarchy with a parent and a selection, the editable
