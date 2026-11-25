@@ -120,6 +120,9 @@ pub enum WindowEvent {
     /// The window entered or left fullscreen (also when the user left it with the browser's Esc
     /// or the window manager, not only through `set_fullscreen`).
     FullscreenChanged(bool),
+    /// The window was minimized or hidden (`true`), or restored / shown again (`false`). On the web: the tab's
+    /// `document.visibilitychange`.
+    Hidden(bool),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

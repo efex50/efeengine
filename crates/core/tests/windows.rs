@@ -3,6 +3,7 @@
 
 use efeengine_core::input::{ElementState, InputEvent, InputEventKind, MouseButton, WindowEvent, WindowId};
 use efeengine_core::prelude::*;
+use efeengine_core::ecs::WindowActivity;
 use efeengine_core::window::WindowDesc;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -244,4 +245,60 @@ fn an_editor_only_camera_wins_its_window_and_debug_draw_goes_to_the_named_window
     assert!(main_cmds >= 1 && win_cmds >= 1, "{main_cmds} {win_cmds}");
     assert!(f.window(w.0).unwrap().0.draw.vertices().len() > f.d2.draw.vertices().len(), "two lines in the window, one in main");
     assert!(e.resources().get::<DebugDraw2D>().unwrap().is_empty(), "nothing is left over, not even for a missing window");
+}
+
+#[test]
+fn hidden_and_focus_events_drive_window_activity() {
+    let mut e = engine();
+    e.run_frames(1, DT);
+    assert_eq!(e.state.windows.main().activity(), WindowActivity::Focused);
+    assert!(!e.state.windows.main().hidden);
+    e.inject(win_ev(WindowId::MAIN, WindowEvent::Focused(false)));
+    e.run_frames(1, DT);
+    assert_eq!(e.state.windows.main().activity(), WindowActivity::Unfocused);
+    e.inject(win_ev(WindowId::MAIN, WindowEvent::Hidden(true)));
+    e.run_frames(1, DT);
+    assert!(e.state.windows.main().hidden);
+    assert_eq!(e.state.windows.main().activity(), WindowActivity::Hidden);
+    assert_eq!(e.state.windows.activity(), WindowActivity::Hidden);
+    e.inject(win_ev(WindowId::MAIN, WindowEvent::Hidden(false)));
+    e.inject(win_ev(WindowId::MAIN, WindowEvent::Focused(true)));
+    e.run_frames(1, DT);
+    assert_eq!(e.state.windows.main().activity(), WindowActivity::Focused);
+}
+
+#[test]
+fn app_activity_over_several_windows() {
+    let mut e = engine();
+    let a = e.create_window(WindowDesc::new("A")).unwrap();
+    e.run_frames(1, DT);
+    // main is focused, a is not
+    assert_eq!(e.state.windows.activity(), WindowActivity::Focused);
+    e.inject(win_ev(WindowId::MAIN, WindowEvent::Hidden(true)));
+    e.run_frames(1, DT);
+    // one hidden, one unfocused
+    assert_eq!(e.state.windows.activity(), WindowActivity::Unfocused);
+    e.inject(win_ev(a, WindowEvent::Hidden(true)));
+    e.run_frames(1, DT);
+    assert_eq!(e.state.windows.activity(), WindowActivity::Hidden);
+    e.inject(win_ev(a, WindowEvent::Focused(true)));
+    e.inject(win_ev(a, WindowEvent::Hidden(false)));
+    e.run_frames(1, DT);
+    assert_eq!(e.state.windows.activity(), WindowActivity::Focused);
+}
+
+#[test]
+fn systems_read_activity_from_the_context() {
+    let mut e = engine();
+    let seen = Rc::new(RefCell::new(Vec::<(WindowActivity, WindowActivity)>::new()));
+    let s = seen.clone();
+    e.add_system(Stage::Update, move |cx| {
+        s.borrow_mut().push((cx.window.activity(), cx.windows.activity()));
+    });
+    e.run_frames(1, DT);
+    e.inject(win_ev(WindowId::MAIN, WindowEvent::Hidden(true)));
+    e.run_frames(1, DT);
+    let seen = seen.borrow();
+    assert_eq!(seen.first(), Some(&(WindowActivity::Focused, WindowActivity::Focused)));
+    assert_eq!(seen.last(), Some(&(WindowActivity::Hidden, WindowActivity::Hidden)));
 }

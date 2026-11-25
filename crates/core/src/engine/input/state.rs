@@ -252,7 +252,8 @@ impl InputState {
                 | WindowEvent::ScaleFactorChanged { .. }
                 | WindowEvent::CloseRequested
                 | WindowEvent::Created
-                | WindowEvent::FullscreenChanged(_) => {}
+                | WindowEvent::FullscreenChanged(_)
+                | WindowEvent::Hidden(_) => {}
             },
         }
     }

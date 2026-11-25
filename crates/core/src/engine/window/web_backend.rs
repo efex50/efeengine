@@ -442,7 +442,11 @@ impl WebWindow{
             let shared = self.shared.clone();
             self.add_listener(document.into(), "visibilitychange", move |_| {
                 shared.set_focused(document_focused());
+                shared.push_to(WindowId::MAIN.0, now_ns(), InputEventKind::Window(WindowEvent::Hidden(document_hidden())));
             });
+            if document_hidden() {
+                self.shared.push_to(WindowId::MAIN.0, now_ns(), InputEventKind::Window(WindowEvent::Hidden(true)));
+            }
         }
     }
 

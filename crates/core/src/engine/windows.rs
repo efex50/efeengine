@@ -1,11 +1,21 @@
 //! `Windows`: the per-window state of every window the engine has open, kept up to date from
-//! window events (`WindowEvent::Resized`, `ScaleFactorChanged`, `Focused`, `FullscreenChanged`,
-//! `Created`, `Closed`). Systems read it through `Ctx::windows`; the main window's entry is also
+//! window events (`WindowEvent::Resized`, `ScaleFactorChanged`, `Focused`, `Hidden`,
+//! `FullscreenChanged`, `Created`, `Closed`). Systems read it through `Ctx::windows`; the main window's entry is also
 //! `Ctx::window`.
 
 use std::collections::BTreeMap;
 
 use crate::engine::input::{WindowEvent, WindowId};
+
+/// What the player can see/hear of the game: in front (`Focused`), visible but behind another window /
+/// alt-tabbed (`Unfocused`), or not visible at all: minimized, hidden, or a hidden browser tab (`Hidden`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum WindowActivity {
+    #[default]
+    Focused,
+    Unfocused,
+    Hidden,
+}
 
 /// Last known state of one window.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -15,11 +25,13 @@ pub struct WindowState {
     pub scale_factor: f64,
     pub focused: bool,
     pub fullscreen: bool,
+    /// Minimized or hidden (on the web: the tab is hidden). Default false.
+    pub hidden: bool,
 }
 
 impl Default for WindowState {
     fn default() -> Self {
-        Self { size: (0, 0), scale_factor: 1.0, focused: true, fullscreen: false }
+        Self { size: (0, 0), scale_factor: 1.0, focused: true, fullscreen: false, hidden: false }
     }
 }
 
@@ -28,6 +40,17 @@ impl WindowState {
     pub fn logical_size(&self) -> (f32, f32) {
         let s = if self.scale_factor.is_finite() && self.scale_factor > 0.0 { self.scale_factor as f32 } else { 1.0 };
         (self.size.0 as f32 / s, self.size.1 as f32 / s)
+    }
+
+    /// `Hidden` if hidden, else `Focused` if focused, else `Unfocused`.
+    pub fn activity(&self) -> WindowActivity {
+        if self.hidden {
+            WindowActivity::Hidden
+        } else if self.focused {
+            WindowActivity::Focused
+        } else {
+            WindowActivity::Unfocused
+        }
     }
 }
 
@@ -76,6 +99,18 @@ impl Windows {
         self.iter().find(|(_, s)| s.focused).map_or(WindowId::MAIN, |(id, _)| id)
     }
 
+    /// The app as a whole: `Focused` if any window is focused and not hidden; else `Hidden` if
+    /// every window is hidden; else `Unfocused`.
+    pub fn activity(&self) -> WindowActivity {
+        if self.iter().any(|(_, s)| s.activity() == WindowActivity::Focused) {
+            WindowActivity::Focused
+        } else if self.iter().all(|(_, s)| s.hidden) {
+            WindowActivity::Hidden
+        } else {
+            WindowActivity::Unfocused
+        }
+    }
+
     fn get_mut(&mut self, id: WindowId) -> Option<&mut WindowState> {
         if id.is_main() { Some(&mut self.main) } else { self.others.get_mut(&id.0) }
     }
@@ -99,6 +134,7 @@ impl Windows {
             WindowEvent::ScaleFactorChanged { scale } => w.scale_factor = scale,
             WindowEvent::Focused(f) => w.focused = f,
             WindowEvent::FullscreenChanged(f) => w.fullscreen = f,
+            WindowEvent::Hidden(h) => w.hidden = h,
             WindowEvent::CloseRequested | WindowEvent::Created | WindowEvent::Closed => {}
         }
     }

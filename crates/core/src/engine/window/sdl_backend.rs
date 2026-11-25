@@ -40,11 +40,57 @@ struct SdlWin {
     sent_initial_state: bool,
     /// Last display scale reported, to emit `ScaleFactorChanged` only on change.
     last_scale: f64,
+    /// Why the window counts as hidden (the engine's `Hidden` is their OR).
+    hidden: HiddenFlags,
+}
+
+/// SDL window events that change whether a window is hidden.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum HiddenEvent {
+    Minimized,
+    Restored,
+    Maximized,
+    Occluded,
+    Exposed,
+    Hidden,
+    Shown,
+}
+
+/// The separate reasons a window can be hidden. Wayland has no minimized state: when the
+/// compositor sets xdg_toplevel `suspended` (minimized, other workspace, fully covered) SDL
+/// sends `Occluded`, and on a resize while suspended `Exposed` followed by `Occluded` again.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+struct HiddenFlags {
+    minimized: bool,
+    occluded: bool,
+    sdl_hidden: bool,
+}
+
+impl HiddenFlags {
+    fn is_hidden(&self) -> bool {
+        self.minimized || self.occluded || self.sdl_hidden
+    }
+}
+
+/// Applies `ev` to `flags`; returns the new hidden state only when it changed.
+fn hidden_transition(flags: &mut HiddenFlags, ev: HiddenEvent) -> Option<bool> {
+    let before = flags.is_hidden();
+    match ev {
+        HiddenEvent::Minimized => flags.minimized = true,
+        HiddenEvent::Restored | HiddenEvent::Maximized => flags.minimized = false,
+        HiddenEvent::Occluded => flags.occluded = true,
+        HiddenEvent::Exposed => flags.occluded = false,
+        HiddenEvent::Hidden => flags.sdl_hidden = true,
+        // A shown window is visible: everything that was set is cleared.
+        HiddenEvent::Shown => *flags = HiddenFlags::default(),
+    }
+    let after = flags.is_hidden();
+    (before != after).then_some(after)
 }
 
 impl SdlWin {
     fn new(window: sdl3::video::Window) -> Self {
-        Self { window, sent_initial_state: false, last_scale: 0.0 }
+        Self { window, sent_initial_state: false, last_scale: 0.0, hidden: HiddenFlags::default() }
     }
 
     /// Display scale. `SDL_GetWindowDisplayScale` returns 0.0 on failure, which would collapse
@@ -281,7 +327,11 @@ impl InnerWindow for SdlWindowManager {
                     }
                 }
                 SdlEvent::Window { timestamp, window_id, win_event } => {
-                    let window = self.win_id(window_id);
+                    // Events of a window that is already closed (SDL queues Hidden/FocusLost on
+                    // destroy) are dropped; mapping them to main would mark main hidden/unfocused.
+                    // Main is registered in `by_sdl`, so its own events still map to MAIN.
+                    let Some(&raw) = self.by_sdl.get(&window_id) else { continue };
+                    let window = WindowId(raw);
                     match win_event {
                         WindowEvent::CloseRequested => {
                             // One close per window per poll (a main close ends the run anyway).
@@ -293,6 +343,27 @@ impl InnerWindow for SdlWindowManager {
                         }
                         WindowEvent::FocusLost => {
                             push(timestamp, window, InputEventKind::Window(EngineWindowEvent::Focused(false)));
+                        }
+                        WindowEvent::Minimized
+                        | WindowEvent::Restored
+                        | WindowEvent::Maximized
+                        | WindowEvent::Occluded
+                        | WindowEvent::Exposed
+                        | WindowEvent::Hidden
+                        | WindowEvent::Shown => {
+                            let ev = match win_event {
+                                WindowEvent::Minimized => HiddenEvent::Minimized,
+                                WindowEvent::Restored => HiddenEvent::Restored,
+                                WindowEvent::Maximized => HiddenEvent::Maximized,
+                                WindowEvent::Occluded => HiddenEvent::Occluded,
+                                WindowEvent::Exposed => HiddenEvent::Exposed,
+                                WindowEvent::Hidden => HiddenEvent::Hidden,
+                                _ => HiddenEvent::Shown,
+                            };
+                            let changed = self.windows.get_mut(&raw).and_then(|w| hidden_transition(&mut w.hidden, ev));
+                            if let Some(hidden) = changed {
+                                push(timestamp, window, InputEventKind::Window(EngineWindowEvent::Hidden(hidden)));
+                            }
                         }
                         WindowEvent::EnterFullscreen => {
                             push(timestamp, window, InputEventKind::Window(EngineWindowEvent::FullscreenChanged(true)));
@@ -519,5 +590,76 @@ impl HasDisplayHandle for SdlWindowManager {
 impl HasWindowHandle for SdlWindowManager {
     fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
         self.main_window().window_handle()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HiddenEvent::*, HiddenFlags, hidden_transition};
+
+    fn run(evs: &[super::HiddenEvent]) -> (HiddenFlags, Vec<bool>) {
+        let mut f = HiddenFlags::default();
+        let out = evs.iter().filter_map(|&e| hidden_transition(&mut f, e)).collect();
+        (f, out)
+    }
+
+    #[test]
+    fn occluded_hides_and_exposed_shows() {
+        let mut f = HiddenFlags::default();
+        assert_eq!(hidden_transition(&mut f, Occluded), Some(true));
+        assert_eq!(hidden_transition(&mut f, Occluded), None);
+        assert_eq!(hidden_transition(&mut f, Exposed), Some(false));
+        assert_eq!(hidden_transition(&mut f, Exposed), None);
+    }
+
+    #[test]
+    fn exposed_alone_does_nothing() {
+        let (f, out) = run(&[Exposed, Exposed]);
+        assert!(out.is_empty() && !f.is_hidden());
+    }
+
+    #[test]
+    fn wayland_resize_while_suspended_ends_hidden() {
+        let (f, out) = run(&[Occluded, Exposed, Occluded]);
+        assert!(f.is_hidden());
+        assert_eq!(out, [true, false, true]);
+    }
+
+    #[test]
+    fn minimized_plus_occluded_stays_hidden_until_restored() {
+        let mut f = HiddenFlags::default();
+        assert_eq!(hidden_transition(&mut f, Minimized), Some(true));
+        assert_eq!(hidden_transition(&mut f, Occluded), None);
+        assert_eq!(hidden_transition(&mut f, Exposed), None);
+        assert!(f.is_hidden());
+        assert_eq!(hidden_transition(&mut f, Restored), Some(false));
+    }
+
+    #[test]
+    fn maximized_clears_minimized() {
+        let (f, out) = run(&[Minimized, Maximized]);
+        assert!(!f.is_hidden());
+        assert_eq!(out, [true, false]);
+    }
+
+    #[test]
+    fn sdl_hidden_and_shown() {
+        let (f, out) = run(&[Hidden, Hidden, Shown]);
+        assert!(!f.is_hidden());
+        assert_eq!(out, [true, false]);
+    }
+
+    #[test]
+    fn shown_clears_every_reason() {
+        let (f, out) = run(&[Minimized, Occluded, Hidden, Shown]);
+        assert_eq!(f, HiddenFlags::default());
+        assert_eq!(out, [true, false]);
+    }
+
+    #[test]
+    fn restored_while_hidden_by_sdl_stays_hidden() {
+        let (f, out) = run(&[Hidden, Minimized, Restored]);
+        assert!(f.is_hidden());
+        assert_eq!(out, [true]);
     }
 }
