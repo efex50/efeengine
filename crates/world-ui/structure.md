@@ -42,3 +42,7 @@ crates/world-ui
 - **Rendering (`draw.rs`)**:
   - `WorldUiOverlay::render` looks up the `CamView` for `cx.window`, projects each root's world position with `to_screen` (centering camera position, rotating by `-cam.rotation`, flipping +y up to screen +y down, scaling by `cam.zoom`), adds `root.offset`, centers the measured element size, culls off-viewport roots, and paints via `Draw2D` (`TextSystem`, `TextCell` cache keyed by `Entity`, `Mesh` with `feather = !cx.integer_vertices`, and `out.quad`).
   - Uploads the per-window glyph atlas texture (`OVERLAY_TEXTURE_BASE + 0x100 + cx.window`, above the fallback UI's atlas ids) whenever `TextSystem::atlas.take_image()` returns `Some`.
+
+## Planned
+
+- World-space interactive panels (taffy layout, in-world input, billboard and diegetic 3D): see [`../../docs/ui/WORLD_PANELS.md`](../../docs/ui/WORLD_PANELS.md). Not implemented yet.
