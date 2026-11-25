@@ -7,3 +7,6 @@ __pycache__/
 
 # Local remote-build settings (host names); template: remotes.env.example
 /remotes.env
+
+# graphify knowledge graph output
+graphify-out/

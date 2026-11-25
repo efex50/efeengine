@@ -31,6 +31,7 @@ ignored, so host names never reach git; copy remotes.env.example to start):
                                (default: the remote's core count minus 3, at least 1)
   EFE_REMOTE_KEEP_DEBUG=1      fetch executables with their debug info (default: stripped on the
                                remote first, about 5x smaller, so fetching is fast; symbols stay)
+  EFE_REMOTE_RTK=0             run plain cargo on the remote (default: `rtk cargo` when rtk is installed there)
 
 Binaries built remotely link against the remote's glibc; `doctor` checks that it is not newer
 than the local one and that both sides have the same CPU architecture.
@@ -137,9 +138,14 @@ class Remote:
 
     def remote_cmd(self, cargo_args):
         jobs = shlex.quote(self.jobs) if self.jobs else '$(( $(nproc) > 4 ? $(nproc) - 3 : 1 ))'
+        # Use rtk (condensed output) on the remote when it is installed there; EFE_REMOTE_RTK=0 opts out.
+        if os.environ.get("EFE_REMOTE_RTK") == "0":
+            pick = "C=cargo; "
+        else:
+            pick = 'C=cargo; command -v rtk >/dev/null 2>&1 && C="rtk cargo"; '
         # Login shells pick up rustup's PATH from ~/.profile / ~/.cargo/env.
-        inner = (f'cd {self.rdir} && J={jobs} && export CARGO_BUILD_JOBS=$J RUST_TEST_THREADS=$J && '
-                 f'echo "==> jobs: $J" >&2 && cargo {shlex.join(cargo_args)}')
+        inner = (f'{pick}cd {self.rdir} && J={jobs} && export CARGO_BUILD_JOBS=$J RUST_TEST_THREADS=$J && '
+                 f'echo "==> jobs: $J" >&2 && $C {shlex.join(cargo_args)}')
         return f"bash -lc {shlex.quote(inner)}"
 
     # -- operations --------------------------------------------------------------------------
