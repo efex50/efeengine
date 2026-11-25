@@ -9,8 +9,8 @@
 | Kind | library (`efescript`) plus two binaries: `efescript` (`src/main.rs`, `default-run`) and `efescript-runner` (`src/bin/runner.rs`, runs an embedded module) |
 | Depends on (workspace) | `efevm`, `efa` (with `wasm` feature), `efemod` (with `write` feature) |
 | Used by | `xtask` (`[dependencies]`); `[dev-dependencies]` of `efevm-jit`, `examples/script_demo`, and `examples/coin_dash_wasm` |
-| Key external deps | `toml` 1, `lsp-server` 0.10, `lsp-types` 0.97, `serde_json` 1.0.154, `rodio` 0.23 (optional, `audio` feature); dev-dep `wasmparser` 0.245 (`tests/guest_wasm.rs`) |
-| Features | `audio` (`dep:rodio` for real sound playback in `std.play_sound`; needs ALSA headers on Linux) |
+| Key external deps | `toml` 1, `lsp-server` 0.10, `lsp-types` 0.97, `serde_json` 1.0.154; dev-dep `wasmparser` 0.245 (`tests/guest_wasm.rs`) |
+| Features | none |
 | Targets | native (the `std` host, CLI, LSP, debugger, bundler, and packer are native-only; `efevm` and `efa` carry the portable VM/assembler core) |
 | Tests | 16 integration test files under `tests/`, plus unit tests in `src/main.rs`, `src/bundle.rs`, `src/host_std.rs`, `src/disasm.rs`, `src/run_v2.rs`, `src/lsp/{text,project}.rs`, and `src/compiler/ast/lexer/mod.rs` |
 
@@ -37,7 +37,7 @@ crates/efescript
 │   ├── main.rs          CLI: `run`, `build`, `dis`, `bundle`, `api`, `api-export` (std host, `.efmod`/`.efvm`, or `--rust`/`--c` bindings), `pack`, `inspect`, `lsp`, `debug`, and `<file.efa>` shorthand
 │   ├── lib.rs           public module exports (re-exports `efa::{asm, link}`)
 │   ├── prelude.rs       common re-exports (`CaptureHost`, `Host`, `StdHost`)
-│   ├── host.rs          `Host` trait (output, sound), `StdHost` (process stdio + optional `rodio`), `CaptureHost` (tests)
+│   ├── host.rs          `Host` trait (output, sound), `StdHost` (process stdio; `play_sound` returns `Err`), `CaptureHost` (tests)
 │   ├── host_std.rs      `std_registry(&StdOptions)`: `HostRegistry` of `std`, `std.time`, `std.fs`; `StdEnv<H>`, `StdOptions`
 │   ├── run_v2.rs        `load_path`/`load_path_with`/`load_bytes`, `run`/`run_with`/`run_embedded`, trap reports
 │   ├── disasm.rs        `.efvm` -> `.efa` disassembler (`disassemble`, `disassemble_data`); uses `names` section
@@ -102,7 +102,7 @@ crates/efescript
 
 ## Known gaps
 - `std.fs.write_file` checks paths before writing, so concurrent symlink swaps are not prevented (TOCTOU).
-- `std.print_char` traps on an invalid Unicode scalar value; `std.play_sound` returns `1` on non-UTF-8 paths or playback errors.
+- `std.print_char` traps on an invalid Unicode scalar value; `std.play_sound` returns `1` on non-UTF-8 paths or always in the standalone host (no playback).
 - `dis` -> `asm` without `--api` drops section 12 (API hash/version provenance); with the matching `--api` index the round trip is byte-identical (excluding `lines`).
 - LSP `definition` and `completion` fall back to the last parsed AST when the current buffer has syntax errors.
 - `compiler/` is an unused stub; there is no high-level language frontend yet.

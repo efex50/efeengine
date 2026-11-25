@@ -87,7 +87,7 @@ imports nothing but `std`. Modules that import game functions run inside the eng
 | `std` | `std.println(i64, i64)` | the same, then a newline |
 | `std` | `std.print_i64(i64)` · `std.print_f64(f64)` · `std.print_char(i32)` | write a number or one character |
 | `std` | `std.read_line(i64, i64) -> i64` | read a line into `ptr` (at most `cap` bytes); returns the length |
-| `std` | `std.play_sound(i64, i64) -> i32` | play the file at the path; 0 = ok (real playback needs the `audio` feature) |
+| `std` | `std.play_sound(i64, i64) -> i32` | play the file at the path; 0 = ok (the standalone runner does not play sound and returns 1; use the engine `audio` namespace) |
 | `std` | `std.exit(i32)` | stop the program with this exit code |
 | `std.time` | `std.time.now_ms() -> i64` | monotonic milliseconds since the program started |
 | `std.time` | `std.time.unix_ms() -> i64` | Unix time in milliseconds |

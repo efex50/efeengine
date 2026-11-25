@@ -1,5 +1,8 @@
 //! Host interface: output and sound for the std host namespace.
 //!
+//! The standalone `StdHost` does not play sound (`play_sound` returns `Err`); real
+//! playback lives in the engine's `audio` host namespace (efeengine-audio).
+//!
 //! Reading captured data back in tests: `CaptureHost` is shared through an
 //! `Rc<RefCell<CaptureHost>>`, which itself implements `Host`:
 //!
@@ -22,7 +25,7 @@ pub trait Host {
     fn play_sound(&mut self, path: &str) -> Result<(), String>;
 }
 
-/// Writes to the process stdout. Sound needs the `audio` cargo feature.
+/// Writes to the process stdout. Sound is not played by this host: `play_sound` always returns `Err`.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct StdHost;
 
@@ -33,21 +36,8 @@ impl Host for StdHost {
         let _ = out.flush();
     }
 
-    #[cfg(feature = "audio")]
-    fn play_sound(&mut self, path: &str) -> Result<(), String> {
-        let file = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
-        let (_stream, handle) = rodio::OutputStream::try_default().map_err(|e| e.to_string())?;
-        let sink = rodio::Sink::try_new(&handle).map_err(|e| e.to_string())?;
-        let source = rodio::Decoder::new(std::io::BufReader::new(file))
-            .map_err(|e| format!("{path}: {e}"))?;
-        sink.append(source);
-        sink.sleep_until_end();
-        Ok(())
-    }
-
-    #[cfg(not(feature = "audio"))]
     fn play_sound(&mut self, _path: &str) -> Result<(), String> {
-        Err("efescript was built without the `audio` feature".to_string())
+        Err("std.play_sound is not supported by the standalone efescript runner; in the engine use the `audio` host namespace (efeengine-audio)".to_string())
     }
 }
 

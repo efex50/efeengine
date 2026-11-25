@@ -59,15 +59,15 @@ pub trait Host {
     fn write_out(&mut self, bytes: &[u8]);                       // Printchar / Print / Println
     fn play_sound(&mut self, path: &str) -> Result<(), String>;  // PlaySound
 }
-pub struct StdHost;        // stdout; play_sound uses the `audio` cargo feature, else Err
+pub struct StdHost;        // stdout; play_sound returns Err (no playback; superseded by efeengine-audio)
 pub struct CaptureHost { pub out: Vec<u8>, pub sounds: Vec<String> }   // for tests
 ```
 
 - `ProgramRuntime::new()` uses `StdHost`; `ProgramRuntime::with_host(Box<dyn Host>)` sets another.
 - New syscall **12 `PlaySound`**: `rb` = path pointer, `rc` = path length. Result in `ra`:
   `0` = ok, `1` = failed (the error text goes to stderr). It must never panic.
-- `StdHost::play_sound`: behind the optional feature `audio` (off by default). Without the
-  feature it returns `Err("efescript was built without the `audio` feature")`.
+- `StdHost::play_sound`: returns `Err("std.play_sound is not supported by the standalone efescript runner; ...")`
+  (the old optional `audio`/rodio feature was removed; the engine uses the `audio` host namespace).
 - `Print` keeps its trailing space and `Println` its newline (existing behaviour), minus the `dbg!`.
 
 ## 3. Running and exit

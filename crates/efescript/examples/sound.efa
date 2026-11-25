@@ -1,14 +1,11 @@
 ; sound.efa - std.play_sound on a file, status reported as main's exit code.
 ; Run from the crate dir:  cargo run -q -p efescript -- run examples/sound.efa
-; Expected output with the `audio` feature (1 line):
-;   sound ok
-; Exit code: 0
-; Expected output in the default build (no `audio` feature; the host returns 1):
+; Expected output with the standalone runner (it does not play sound; the host returns 1):
 ;   sound failed
 ; Exit code: 1
 ;
 ; The path is relative to the working directory, so run it from the crate directory.
-; `play_sound` returns 0 when playback succeeded and 1 when it failed. `main` returns that
+; `play_sound` returns 0 when playback succeeded (engine hosts only) and 1 when it failed. `main` returns that
 ; status as its i32 result, which becomes the process exit code.
 
 import std.play_sound(i64, i64) -> i32
