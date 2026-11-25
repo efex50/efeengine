@@ -1,0 +1,13 @@
+[mod]
+id = "dash_sfx"
+version = "1.0.0"
+name = "Dash Sounds"
+description = "Plays a coin sound whenever the score goes up."
+game = "coin_dash_mods"
+
+# audio: audio.play / audio.finished; game: game.score. No dependency: it only watches the score.
+[permissions]
+namespaces = ["audio", "game", "engine.events", "engine.log"]
+
+[meta]
+category = "sound"

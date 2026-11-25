@@ -30,8 +30,15 @@ cargo test -p coin_dash_mods                  # headless; run it on its own (eve
 relative to the executable. No xtask change was needed. Try `COIN_DASH_MODS=/some/dir` with one `.efmod` truncated:
 the load report lists it as FAILED and the game runs with the rest.
 
-On the web the same bytes would come from `fetch`: `BytesSource` (in `src/lib.rs`) turns `(label, bytes)` pairs into a mod
-source. The engine has no downloader yet, so the wasm build loads nothing and says so.
+**Web.** The page fetches `mods/index.txt` (one `.efmod` file name per line; blank lines and `#` ignored; `cargo xtask`
+writes it next to the packages when it packs a web dist) and then each listed package, into a `SharedSource` (in
+`src/lib.rs`); when the downloads are done a system calls `reload_mods`, which loads them. Failures are logged as
+warnings. `?autoplay=1` in the page URL turns the bot on (`game.set_autoplay(true)`), so a headless browser run collects
+coins and hears the coin sound. `BytesSource` turns `(label, bytes)` pairs into a mod source on every target (the tests).
+
+**Sound.** `dash_sfx` plays `coin.ogg` through the `audio` namespace (`AudioPlugin`, granted only to `dash_sfx`) whenever
+the score goes up, natively and on the web (the browser keeps audio locked until a click or key press). The game logs
+`[coin_dash_mods] audio output: frames=.. played=.. underruns=..` once a second when the counters changed.
 
 ## Layout
 
@@ -50,12 +57,15 @@ mods/dash_enemies/              [deps: dash_core] patrolling enemies; [meta.diff
 mods/dash_hud/                  [deps: dash_core] a score panel (top right) with a Reset button, built with the `ui` host
   mod.toml                      functions: the mod owns its widgets (`mod:dash_hud/...`), gets button clicks as `ui.signal`
   src/main.efa                  events and cannot see or change any other widget (docs/ui/GUIDE.md, section on mods)
+mods/dash_sfx/                  [no deps] coin sound: plays assets/coin.ogg (audio.play) when game.score rises, logs
+  src/main.efa                  audio.finished; README.md documents how coin.ogg was made
+  assets/coin.ogg
 mods/dash_coins/                [deps: dash_core] coins: reads round_started, spins/bobs, reports pickups to dash_core
   src/{main,common,coins}.efa
   assets/coin_sheet.png
 tests/headless.rs               packs the folders with the efa/efemod APIs, loads the packages under the game policy,
                                 runs frames, checks entities and score, reload (skipped), unload (cleanup),
-                                a corrupt package, a broken PNG, the default grant
+                                a corrupt package, a broken PNG, the default grant, the coin sound (HeadlessHandle) and the audio grant
 ```
 
 The policy gives each mod only what it needs (`dash_hud` gets `ui`, `engine.events`, `engine.log` and `game`, nothing that touches the world) (`dash_tiles` gets no `engine.world`; a mod the game does not know gets

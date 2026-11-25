@@ -10,11 +10,14 @@
 //! | `dash_tiles` | `dash_core` | the ground tilemap, read from the asset `map.txt` |
 //! | `dash_enemies` | `dash_core` | patrolling enemies (their number and speed come from `[meta]`) |
 //! | `dash_coins` | `dash_core` | the coins: spin, bob, pickup, a bigger round after the last one |
+//! | `dash_hud` | | the score panel (`ui`) |
+//! | `dash_sfx` | | a coin sound (`audio`) whenever the score goes up |
 //!
 //! What the base game provides to mods:
 //! * the namespace `game` ([`register_api`], exported to the API index the mods are packed
 //!   against): `game.texture(path)` (the texture of one of the *calling mod's own* PNG assets),
 //!   `game.score_add`, `game.score`, `game.score_reset`, `game.autoplay`;
+//! * the namespace `audio` (from `AudioPlugin`), granted only to `dash_sfx`;
 //! * a [`ModPolicy`](efeengine_core::prelude::ModPolicy) ([`mod_policy`]) that grants each mod only
 //!   the namespaces it needs;
 //! * an [`AssetHandler`](efeengine_core::prelude::AssetHandler) ([`PngTextures`]) that turns every
@@ -31,10 +34,14 @@
 //! them: `cargo xtask build` also copies the plain folders to `<profile>/mods/`, which this game
 //! ignores. Rebuilding a package while the game runs hot-reloads it (`DirSource` reports the change).
 //!
-//! The web build would get the same bytes from `fetch`: [`BytesSource`] turns downloaded
-//! `(label, bytes)` pairs into a mod source on every target.
+//! The web build fetches `mods/index.txt` (one `.efmod` file name per line; `cargo xtask dist` writes it
+//! next to the packages) and then each package, into a [`SharedSource`]; when the downloads are done
+//! a system calls `reload_mods`. [`BytesSource`] turns `(label, bytes)` pairs into a mod source on
+//! every target.
 //!
-//! `COIN_DASH_AUTOPLAY=1` lets the player bot walk to the nearest coin.
+//! `COIN_DASH_AUTOPLAY=1` lets the player bot walk to the nearest coin (web: `?autoplay=1`).
+//! Once a second, when the counters changed, the game logs `audio output: frames=.. played=..
+//! underruns=..`.
 
 // `#[main]` leaves `main` out of the native lib target, so its callees look unused there.
 #![allow(dead_code)]
@@ -190,6 +197,8 @@ pub fn mod_policy(r: &ModRequest<'_>) -> Result<Grant, String> {
         "dash_coins" => grant(&["engine.world", "engine.random", "engine.math", "engine.time", "engine.events", "engine.log", "game"]),
         // the HUD may build UI (its own widgets only) and react to clicks
         "dash_hud" => grant(&["ui", "engine.events", "engine.log", "game"]),
+        // the only mod that may play sounds
+        "dash_sfx" => grant(&["audio", "game", "engine.events", "engine.log"]),
         _ => grant(&["engine.log", "engine.time"]),
     })
 }
@@ -273,6 +282,69 @@ impl ModSource for BytesSource {
     }
 }
 
+/// Downloaded packages: `(label, bytes)`.
+pub type PackageList = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
+
+/// A mod source over a list that something else fills (the web downloads); `list` returns what is
+/// there now, so a `reload_mods` after the download completes loads the packages.
+#[derive(Clone, Default)]
+pub struct SharedSource {
+    pub items: PackageList,
+    /// Set when the download finished (successfully or not).
+    pub done: Arc<AtomicBool>,
+}
+
+impl ModSource for SharedSource {
+    fn list(&mut self) -> Vec<ModItem> {
+        let items = self.items.lock().unwrap();
+        items.iter().map(|(l, b)| ModItem { label: l.clone(), body: ModBody::Package(b.clone()) }).collect()
+    }
+}
+
+/// Web: fetch `mods/index.txt`, then every package it lists, into `source`.
+#[cfg(target_family = "wasm")]
+pub fn download_mods(source: &SharedSource) {
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen_futures::JsFuture;
+
+    async fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
+        let window = web_sys::window().ok_or("no window")?;
+        let resp = JsFuture::from(window.fetch_with_str(url)).await.map_err(|e| format!("{e:?}"))?;
+        let resp: web_sys::Response = resp.dyn_into().map_err(|_| "not a Response".to_string())?;
+        if !resp.ok() {
+            return Err(format!("HTTP {}", resp.status()));
+        }
+        let buf = JsFuture::from(resp.array_buffer().map_err(|e| format!("{e:?}"))?).await.map_err(|e| format!("{e:?}"))?;
+        Ok(js_sys::Uint8Array::new(&buf).to_vec())
+    }
+
+    let source = source.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        match fetch_bytes("mods/index.txt").await {
+            Err(e) => global_warn(&format!("[{GAME}] mods/index.txt: {e}")),
+            Ok(bytes) => {
+                let text = String::from_utf8_lossy(&bytes).into_owned();
+                for name in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+                    match fetch_bytes(&format!("mods/{name}")).await {
+                        Ok(b) => {
+                            global_info(&format!("[{GAME}] downloaded mods/{name} ({} bytes)", b.len()));
+                            source.items.lock().unwrap().push((name.to_string(), b));
+                        }
+                        Err(e) => global_warn(&format!("[{GAME}] mods/{name}: {e}")),
+                    }
+                }
+            }
+        }
+        source.done.store(true, Ordering::Release);
+    });
+}
+
+/// Web: true when the page URL has `autoplay` in its query (`?autoplay=1`).
+#[cfg(target_family = "wasm")]
+pub fn url_wants_autoplay() -> bool {
+    web_sys::window().and_then(|w| w.location().search().ok()).is_some_and(|q| q.contains("autoplay"))
+}
+
 /// Where the packages are: `$COIN_DASH_MODS`, else `target/mods/coin_dash_mods/` next to the
 /// executable's `target/<profile>/`.
 #[cfg(not(target_family = "wasm"))]
@@ -292,6 +364,9 @@ pub fn setup(engine: &mut Engine) -> Game {
     // anything that exports the API index (the mods are packed against it); iced on native, DOM
     // on the web, headless in tests
     engine.add_plugin(efeengine_ui::UiPlugin::new()).expect("UiPlugin");
+    // the audio plugin registers the `audio` namespace and the `audio.finished` event (same rule:
+    // before the API index is exported); headless backend when the engine is headless
+    engine.add_plugin(efeengine_audio::AudioPlugin::new()).expect("AudioPlugin");
     // the Debug menu window (F5): FPS and the log
     engine.add_plugin(efeengine_ui::DebugMenuPlugin).expect("DebugMenuPlugin");
     let game = register_api(engine);
@@ -302,6 +377,21 @@ pub fn setup(engine: &mut Engine) -> Game {
         Camera { zoom: CAMERA_ZOOM, clear_color: [0.02, 0.03, 0.05, 1.0], ..Camera::orthographic_2d() },
         Transform::default(),
     ));
+    // the audio counters, once a second and only when they changed (the web test greps this line)
+    let (mut next_log, mut last) = (1.0_f64, (0u64, 0u64, 0u64));
+    engine.add_system(Stage::Update, move |ctx| {
+        let now = ctx.time.elapsed();
+        if now < next_log {
+            return;
+        }
+        next_log = now + 1.0;
+        let Some(audio) = ctx.resources.get::<efeengine_audio::Audio>() else { return };
+        let cur = (audio.output_frames(), audio.played_frames(), audio.underruns());
+        if cur != last {
+            last = cur;
+            global_info(&format!("[{GAME}] audio output: frames={} played={} underruns={}", cur.0, cur.1, cur.2));
+        }
+    });
     engine.add_par_system(
         Stage::Update,
         Access::new().named("sweep_orphans").res_mut::<Freed>().read::<Sprite>(),
@@ -390,7 +480,23 @@ fn main() {
                 load_mods(&mut engine);
             }
             #[cfg(target_family = "wasm")]
-            global_warn(&format!("[{GAME}] the web build has no package download yet: feed `BytesSource` with fetched .efmod files"));
+            {
+                let source = SharedSource::default();
+                engine.add_mod_source(source.clone());
+                download_mods(&source);
+                if url_wants_autoplay() {
+                    _game.set_autoplay(true);
+                }
+                // once the downloads are done, load what arrived (the source was empty at first)
+                let mut reloaded = false;
+                engine.add_system(Stage::Update, move |ctx| {
+                    if !reloaded && source.done.load(Ordering::Acquire) {
+                        reloaded = true;
+                        global_info(&format!("[{GAME}] downloads finished: reload_mods()"));
+                        ctx.commands.reload_mods();
+                    }
+                });
+            }
             add_mod_keys(&mut engine);
             engine.set_renderer_2d(SpriteRenderer::new());
             global_info(&format!("[{GAME}] WASD / arrows to move, R reloads the mods, U unloads them"));

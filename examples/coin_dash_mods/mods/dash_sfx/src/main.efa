@@ -1,0 +1,59 @@
+; dash_sfx: a coin sound whenever the score goes up. The mod only watches game.score (it needs no
+; other mod), plays its own asset coin.ogg (relative to this mod's assets/) on the "sfx" bus and
+; logs when the engine says the voice finished (the event audio.finished goes only to the mod
+; that started the voice).
+import audio.play
+import event audio.finished
+import engine.events.count
+import engine.events.read
+import engine.log.info
+import engine.log.warn
+import game.score
+
+s_coin db "coin.ogg"
+s_bus db "sfx"
+s_ok db "coin sound started"
+s_fail db "coin sound could not start"
+s_done db "coin sound finished"
+global mut last: i64 = 0
+ev resb AudioFinished.size
+
+export fn init() {
+    reg score
+    call game.score() -> score
+    global.set last, score
+    ret
+}
+
+export fn frame(dt: f32) {
+    reg score, seen, up, h, zero, bad, vol, n, i, st
+    ; a higher score than last frame: one pickup sound (also remember a lower score after a reset)
+    call game.score() -> score
+    global.get seen, last
+    global.set last, score
+    i64.gt_s up, score, seen
+    br_ifz up, events
+    const.f32 vol, 0.8
+    call audio.play(s_coin, s_coin.len, vol, s_bus, s_bus.len) -> h
+    const.i64 zero, 0
+    i64.lt_s bad, h, zero
+    br_if bad, failed
+    call engine.log.info(s_ok, s_ok.len)
+    jmp events
+failed:
+    call engine.log.warn(s_fail, s_fail.len)
+events:
+    ; voices of this mod that ended since last frame
+    call engine.events.count(audio.finished.id) -> n
+    const.i32 i, 0
+next:
+    i32.lt_s st, i, n
+    br_ifz st, out
+    call engine.events.read(audio.finished.id, i, ev) -> st
+    br_if st, out
+    call engine.log.info(s_done, s_done.len)
+    i32.add i, i, 1
+    jmp next
+out:
+    ret
+}

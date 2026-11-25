@@ -86,7 +86,7 @@ fn packages() -> Vec<(String, Vec<u8>)> {
 fn running() -> (Engine, Game, LoadReport) {
     let (mut e, game) = engine();
     let items = packages();
-    assert_eq!(items.len(), 5, "{:?}", items.iter().map(|i| &i.0).collect::<Vec<_>>());
+    assert_eq!(items.len(), 6, "{:?}", items.iter().map(|i| &i.0).collect::<Vec<_>>());
     e.add_mod_source(BytesSource { items });
     let report = e.load_mods();
     (e, game, report)
@@ -116,7 +116,7 @@ fn module_of(e: &Engine, id: &str) -> ModuleId {
 fn the_packages_load_under_the_policy_with_their_grants_and_meta() {
     let (e, game, report) = running();
     assert!(report.failed.is_empty(), "{:?}", report.failed);
-    assert_eq!(report.loaded.len(), 5);
+    assert_eq!(report.loaded.len(), 6);
     // dependency order: dash_core first
     assert!(report.loaded[0].0.starts_with("dash_core"), "{:?}", report.loaded);
     let grant = |id: &str| e.package(module_of(&e, id)).unwrap().grant.namespaces.clone();
@@ -236,7 +236,7 @@ fn reload_skips_unchanged_mods_then_unload_cleans_up() {
     // reload_mods with nothing changed: every mod is skipped, nothing is touched
     let r = e.reload_mods();
     assert!(r.loaded.is_empty() && r.reloaded.is_empty() && r.unloaded.is_empty() && r.failed.is_empty(), "{r:?}");
-    assert_eq!(r.skipped.len(), 5);
+    assert_eq!(r.skipped.len(), 6);
     assert_eq!(r.skipped.iter().map(|(_, id)| *id).collect::<Vec<_>>().len(), before_ids.len());
     e.run_frames(5, DT);
     assert_eq!(sprites(&e).len(), live_before, "no entity was added or lost");
@@ -250,7 +250,7 @@ fn reload_skips_unchanged_mods_then_unload_cleans_up() {
         .collect();
     let u = e.unload_mods();
     assert!(u.failed.is_empty(), "{:?}", u.failed);
-    assert_eq!(u.unloaded.len(), 5);
+    assert_eq!(u.unloaded.len(), 6);
     assert_eq!(u.unloaded.last().map(String::as_str), Some("dash_core"), "{:?}", u.unloaded);
     assert_eq!(game.mod_texture_count(), 0);
     for id in tex_ids {
@@ -265,7 +265,7 @@ fn reload_skips_unchanged_mods_then_unload_cleans_up() {
     assert_eq!(e.world().query::<&Camera>().iter().count(), 1);
     // and the mods can come back: load_mods loads them again
     let again = e.load_mods();
-    assert_eq!(again.loaded.len(), 5, "{again:?}");
+    assert_eq!(again.loaded.len(), 6, "{again:?}");
     assert!(again.failed.is_empty());
 }
 
@@ -279,7 +279,7 @@ fn a_corrupt_package_fails_alone_and_the_others_run() {
     items[i].1.truncate(half);
     e.add_mod_source(BytesSource { items });
     let report = e.load_mods();
-    assert_eq!(report.loaded.len(), 4, "{report:?}");
+    assert_eq!(report.loaded.len(), 5, "{report:?}");
     assert_eq!(report.failed.len(), 1);
     assert!(report.failed[0].0.starts_with("dash_enemies"));
     log_report(&e, &report);
@@ -417,4 +417,57 @@ fn unloading_the_mods_removes_the_hud() {
     e.run_frames(3, DT);
     assert_eq!(e.resources().get::<UiTree>().unwrap().nodes_of(&Owner::module("dash_hud")).len(), 0);
     assert!(e.resources().get::<UiTree>().unwrap().find("mod:dash_hud/hud").is_none());
+}
+
+// ---- the sound mod plays through the audio plugin ----
+
+use efeengine_audio::{Audio, AudioScripts};
+
+#[test]
+fn the_sfx_mod_plays_a_coin_sound_when_the_score_goes_up() {
+    let (mut e, game, report) = running();
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    let grant = e.package(module_of(&e, "dash_sfx")).unwrap().grant.namespaces.clone();
+    assert!(grant.iter().any(|n| n == "audio"), "{grant:?}");
+    // no other mod got `audio`
+    for id in ["dash_core", "dash_tiles", "dash_enemies", "dash_coins", "dash_hud"] {
+        let g = e.package(module_of(&e, id)).unwrap().grant.namespaces.clone();
+        assert!(!g.iter().any(|n| n == "audio"), "{id}: {g:?}");
+    }
+    e.run_frames(5, DT);
+    let handle = e.resources().get::<efeengine_audio::HeadlessHandle>().expect("HeadlessHandle").clone();
+    let audio_frames = |e: &Engine| e.resources().get::<Audio>().unwrap().played_frames();
+    let before = audio_frames(&e);
+    game.set_score(game.score() + 1);
+    // 0.35 s of sound, one frame of samples per engine frame, plus a margin for the finish event
+    let mut samples = vec![];
+    for _ in 0..60 {
+        e.run_frames(1, DT);
+        samples.extend(handle.render(800));
+    }
+    let scripts = e.resources().get::<AudioScripts>().unwrap().clone();
+    assert!(scripts.violations().is_empty(), "{:?}", scripts.violations().iter().map(|v| format!("{} {} {:?}", v.module, v.function, v.status)).collect::<Vec<_>>());
+    assert!(errors(&e).is_empty(), "{:?}", errors(&e));
+    let l = lines(&e);
+    let started = l.iter().position(|t| t.contains("[dash_sfx] coin sound started")).unwrap_or_else(|| panic!("{l:?}"));
+    let finished = l.iter().position(|t| t.contains("[dash_sfx] coin sound finished")).unwrap_or_else(|| panic!("{l:?}"));
+    assert!(started < finished, "{l:?}");
+    assert!(samples.iter().any(|s| s.abs() > 0.01), "the coin sound was silent");
+    assert!(audio_frames(&e) > before, "played_frames did not advance");
+    assert_eq!(scripts.active_voices_of("dash_sfx"), 0, "the voice is over");
+}
+
+#[test]
+fn an_unknown_mod_cannot_use_the_audio_namespace() {
+    let (mut e, _game) = engine();
+    let files = efeengine_core::efa::asm::MemSource::new()
+        .with("mod.toml", "[mod]\nid = \"noisy\"\nversion = \"1.0.0\"\ngame = \"coin_dash_mods\"\n[permissions]\nnamespaces = [\"audio\", \"engine.log\"]\n")
+        .with("src/main.efa", "import audio.play\nx db \"coin.ogg\"\nb db \"sfx\"\nexport fn init() {\n    reg h, v\n    const.f32 v, 1.0\n    call audio.play(x, x.len, v, b, b.len) -> h\n    ret\n}\n");
+    match e.load_input(LoadInput::Folder { label: "noisy", files: &files, assets: &[] }) {
+        Err(LoadError::Mod(ModError::NotGranted { id, namespaces })) => {
+            assert_eq!(id, "noisy");
+            assert_eq!(namespaces, ["audio"]);
+        }
+        other => panic!("{:?}", other.map(|_| ())),
+    }
 }
