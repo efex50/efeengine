@@ -46,7 +46,7 @@ pub use load::{AssetHandler, LoadError, LoadInput, Loaded, ModBody, ModItem, Mod
 pub use mods::ModOptions;
 pub use packages::{DefaultPolicy, Grant, LoadReport, ModError, ModPolicy, ModRequest, PackageInfo, Reloaded, UnloadReport};
 #[cfg(feature = "buke")]
-pub use repl::{LoadBukeError, ReplSession, DEFAULT_REPL_BUDGET, REPL_MODULE};
+pub use repl::{LoadBukeError, ReplSession, DEFAULT_REPL_BUDGET, REPL_MODULE, RESET_COMMAND, RESET_MESSAGE};
 pub use system::Script;
 pub(crate) use host::ModuleSlot;
 

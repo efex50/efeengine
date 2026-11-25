@@ -191,6 +191,38 @@ fn two_sessions_are_independent() {
 }
 
 #[test]
+fn reset_starts_a_fresh_session() {
+    both(|jit| {
+        let (mut e, mut s) = session(jit);
+        ev(&mut e, &mut s, "var x = 5\nfunc f():\n    return x\n");
+        ev(&mut e, &mut s, "var keep = [1, 2, 3]\n");
+        assert_eq!(ev(&mut e, &mut s, "f()\n"), "5");
+        assert!(s.stats().unwrap().live_objects > 0);
+        let module = s.module_id();
+        assert_eq!(ev(&mut e, &mut s, ":reset\n"), "session reset");
+        assert_eq!(ev(&mut e, &mut s, "  :reset  "), "session reset", "surrounding whitespace is ignored");
+        // the names are gone ...
+        for gone in ["x\n", "f()\n", "keep\n"] {
+            assert!(matches!(s.eval_engine(&mut e, gone), Err(BukeError::Compile { .. })), "{gone}");
+        }
+        assert_eq!(s.stats().unwrap().live_objects, 1, "a new heap: only the session dict");
+        // ... and can be defined again, with other types
+        assert_eq!(ev(&mut e, &mut s, "var x = \"again\"\nx\n"), "'again'");
+        assert_eq!(ev(&mut e, &mut s, "func f():\n    return 7\nf()\n"), "7");
+        assert_eq!(s.module_id(), module, "the module slot is reused");
+    });
+}
+
+#[test]
+fn reset_before_the_first_eval_and_gc_collect_in_the_repl() {
+    let (mut e, mut s) = session(false);
+    assert_eq!(ev(&mut e, &mut s, ":reset\n"), "session reset");
+    ev(&mut e, &mut s, "var a = [1, 2]\ngc_collect()\n");
+    assert_eq!(ev(&mut e, &mut s, "a\n"), "[1, 2]");
+    assert!(s.stats().unwrap().collections >= 1, "{:?}", s.stats());
+}
+
+#[test]
 fn repl_conversions_pairs_and_helpers() {
     both(|jit| {
         let (mut e, mut s) = session(jit);

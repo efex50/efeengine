@@ -418,3 +418,39 @@ fn gc_collect_traps_in_a_mod() {
     let errs: Vec<String> = e.scripting().log_lines().filter(|l| l.level == LogLevel::Error).map(|l| l.text.clone()).collect();
     assert!(errs.iter().any(|t| t.contains("gc_collect is not available to mods")), "{errs:?}");
 }
+
+const CHURN: &str = "\
+var keep: List[str] = []
+func init():
+    keep.push(\"kept\")
+func frame(dt: float):
+    var n := 0
+    for i in 0..20000:
+        var s := \"x\" + str(i)
+        n += len(s)
+    print(len(keep))
+";
+
+#[test]
+fn reload_buke_keeps_collecting() {
+    both(|b| {
+        let (mut e, id, lines) = run(CHURN, 2, b);
+        assert_eq!(errors_of(&lines), Vec::<String>::new(), "{lines:?}");
+        let before = e.scripting().buke_stats(id).expect("a heap");
+        assert!(before.collections > 0 && before.skipped_collections == 0, "{before:?}");
+        // the reload swaps in a fresh heap and registers the new root maps
+        e.scripting_mut().reload_buke(id, &CHURN.replace("kept", "kept2")).unwrap_or_else(|err| panic!("{err}"));
+        e.run_frames(2, 1.0 / 60.0);
+        let after = e.scripting().buke_stats(id).expect("a heap");
+        assert!(after.collections > 0, "collections after the reload: {after:?}");
+        assert_eq!(after.skipped_collections, 0, "{after:?}");
+        assert!(after.live_objects < 20_000, "{after:?}");
+        let lines: Vec<(LogLevel, String)> = e.scripting().log_lines().map(|l| (l.level, l.text.clone())).collect();
+        assert!(errors_of(&lines).is_empty(), "{lines:?}");
+        // a source that does not compile leaves the running version alone
+        let err = e.scripting_mut().reload_buke(id, "var x: int = \"a\"\n").unwrap_err();
+        assert!(matches!(err, efeengine_core::scripting::LoadBukeError::Compile(_)), "{err}");
+        e.run_frames(1, 1.0 / 60.0);
+        assert!(e.scripting().buke_stats(id).unwrap().collections >= after.collections);
+    });
+}

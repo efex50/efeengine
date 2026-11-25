@@ -487,7 +487,10 @@ fn console_update(cx: &mut Ctx) {
                 }
                 let Some(mut repl) = cx.resources.get_mut::<ConsoleState>().map(|c| c.repl.take().unwrap_or_default()) else { continue };
                 // Guest code must not take the host down: a panic drops the session (a fresh one
-                // is made on the next submit) and shows as an error.
+                // is made on the next submit) and shows as an error. (`:reset` is a normal input:
+                // `ReplSession::eval` answers it with "session reset" and starts afresh.)
+                // Note: this is a no-op under the `optimize` profile, which aborts on panic; that
+                // is acceptable, the console is a development tool.
                 let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let r = repl.eval(cx, &line).map_err(|e| e.to_string());
                     (repl, r)
@@ -1567,6 +1570,27 @@ mod tests {
         console_run(&mut t, "var x = 40");
         console_run(&mut t, "x + 2");
         assert_eq!(t.resource::<ConsoleState>().history.back().unwrap().output.trim(), "42");
+    }
+
+    #[test]
+    fn reset_forgets_the_session_and_says_so() {
+        let mut t = menu();
+        t.click("debug_menu/tab_console");
+        t.step(2);
+        console_run(&mut t, "var x = 40");
+        console_run(&mut t, "x + 2");
+        assert_eq!(t.resource::<ConsoleState>().history.back().unwrap().output.trim(), "42");
+        console_run(&mut t, ":reset");
+        let e = t.resource::<ConsoleState>().history.back().unwrap().clone();
+        assert_eq!(e.output.trim(), "session reset");
+        assert!(!e.is_error, "{e:?}");
+        // the variable is gone, a new one can take its name
+        console_run(&mut t, "x");
+        let e = t.resource::<ConsoleState>().history.back().unwrap().clone();
+        assert!(e.is_error, "{e:?}");
+        console_run(&mut t, "var x = 1");
+        console_run(&mut t, "x + 1");
+        assert_eq!(t.resource::<ConsoleState>().history.back().unwrap().output.trim(), "2");
     }
 
     #[test]

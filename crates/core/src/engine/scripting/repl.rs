@@ -71,6 +71,22 @@ impl Scripting {
     }
 }
 
+impl Scripting {
+    /// Hot-reloads the Buke game module `id` from new source: compiles `src` against the
+    /// current API index, swaps the module (`reload_module`: fresh instance and heap, `init`
+    /// runs again) and registers the new GC root maps. If the source does not compile or the
+    /// reload is refused, the old version keeps running (and keeps its heap and root maps).
+    pub fn reload_buke(&mut self, id: ModuleId, src: &str) -> Result<(), LoadBukeError> {
+        let idx = id.0 as usize;
+        let slot = self.modules.get(idx).filter(|m| m.loaded).ok_or(ScriptError::NoSuchModule(id))?;
+        let (name, version) = (slot.name.clone(), slot.version);
+        let compiled = buke::compile(src, &format!("{name}.buke"), &self.registry.index())?;
+        self.reload_module(idx, compiled.module, version)?;
+        self.set_buke_roots(id, std::sync::Arc::new(compiled.roots));
+        Ok(())
+    }
+}
+
 impl Engine {
     /// Compiles and loads a Buke program as a game module and runs its `init` at once. See
     /// [`Scripting::load_buke`].
@@ -80,6 +96,12 @@ impl Engine {
         Ok(id)
     }
 }
+
+/// The input that starts a fresh session (handled by [`ReplSession::eval`] itself).
+pub const RESET_COMMAND: &str = ":reset";
+
+/// What [`ReplSession::eval`] answers to [`RESET_COMMAND`].
+pub const RESET_MESSAGE: &str = "session reset";
 
 /// What the compiler asks of the session while it compiles one input.
 struct Host<'a> {
@@ -141,6 +163,18 @@ impl ReplSession {
         ReplSession { compiler: None, heap: Some(heap), dict: None, interned: HashMap::new(), module: None, budget: DEFAULT_REPL_BUDGET, jit: false }
     }
 
+    /// Forgets everything: the variables, functions and compiler state, and the heap (a new one
+    /// with the same quota). The module slot, the budget and the JIT choice are kept.
+    pub fn reset(&mut self) {
+        let quota = self.heap.as_ref().map(BukeHeap::quota).unwrap_or_default();
+        let mut heap = BukeHeap::new(quota);
+        heap.set_capture_output(true);
+        self.heap = Some(heap);
+        self.compiler = None;
+        self.dict = None;
+        self.interned.clear();
+    }
+
     /// Run the session on the JIT (default: the interpreter, so that no input recompiles the
     /// whole session natively). Takes effect from the next eval.
     pub fn set_jit(&mut self, on: bool) {
@@ -176,10 +210,17 @@ impl ReplSession {
     /// `cx.scripting`; what it queues (commands, writes, events, logs) merges like a script's
     /// (commands are applied after the stage).
     ///
+    /// The input `:reset` starts a fresh session ([`reset`](Self::reset)) and answers
+    /// "session reset".
+    ///
     /// Returns what the input printed, followed by the repr of its last expression (nothing if
     /// that is null). Compile errors are [`BukeError::Compile`], traps [`BukeError::Runtime`];
     /// the session stays usable after either.
     pub fn eval(&mut self, cx: &mut Ctx<'_>, src: &str) -> Result<String, BukeError> {
+        if src.trim() == RESET_COMMAND {
+            self.reset();
+            return Ok(RESET_MESSAGE.into());
+        }
         self.begin(cx.scripting, src)?;
         let events: Vec<ScriptEvent> = cx.events::<ScriptEvent>().iter().cloned().collect();
         let events_to: Vec<(u32, ScriptEvent)> =
@@ -196,6 +237,10 @@ impl ReplSession {
     /// [`eval`](Self::eval) outside the schedule (tests, tools): the commands are applied and
     /// the logs flushed before it returns.
     pub fn eval_engine(&mut self, engine: &mut Engine, src: &str) -> Result<String, BukeError> {
+        if src.trim() == RESET_COMMAND {
+            self.reset();
+            return Ok(RESET_MESSAGE.into());
+        }
         self.begin(&mut engine.state.scripting, src)?;
         let events: Vec<ScriptEvent> = engine.events.get_or_empty::<ScriptEvent>().iter().cloned().collect();
         let events_to: Vec<(u32, ScriptEvent)> =
@@ -286,5 +331,39 @@ impl ReplSession {
         };
         self.heap = Some(heap);
         r
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::{Engine, EngineConfig};
+    use crate::scripting::ScriptBackend;
+
+    const CHURN: &str = "var keep: List[str] = []\nfunc init():\n    keep.push(\"k\")\nfunc frame(dt: float):\n    for i in 0..20000:\n        var s := \"x\" + str(i)\n";
+
+    fn engine() -> Engine {
+        let mut e = Engine::with_config(EngineConfig { fixed_dt: 1.0 / 60.0, ..EngineConfig::headless() }).expect("headless engine");
+        e.scripting_mut().set_backend(ScriptBackend::Interpreter, Default::default());
+        e
+    }
+
+    /// `reload_module` alone drops the root maps (the new code needs its own), so every
+    /// collection request is skipped; `reload_buke` re-registers them and collection goes on.
+    #[test]
+    fn a_plain_reload_without_roots_skips_collections() {
+        let mut e = engine();
+        let id = e.scripting_mut().load_buke("game", CHURN).unwrap();
+        e.scripting_mut().set_budget(id, 2_000_000_000).unwrap();
+        let compiled = buke::compile(CHURN, "game.buke", &e.api_index()).unwrap();
+        e.scripting_mut().reload_module(id.0 as usize, compiled.module, 1).unwrap();
+        e.run_frames(2, 1.0 / 60.0);
+        let st = e.scripting().buke_stats(id).expect("a heap");
+        assert_eq!(st.collections, 0, "{st:?}");
+        assert!(st.skipped_collections > 0, "{st:?}");
+        e.scripting_mut().reload_buke(id, CHURN).unwrap();
+        e.run_frames(2, 1.0 / 60.0);
+        let st = e.scripting().buke_stats(id).expect("a heap");
+        assert!(st.collections > 0 && st.skipped_collections == 0, "{st:?}");
     }
 }
