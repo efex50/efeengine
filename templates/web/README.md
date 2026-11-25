@@ -14,6 +14,7 @@ Page shell used by `scripts/web.sh` to publish an example as a wasm web app.
      it is missing or compressed) and instantiates it through the wasm-bindgen glue,
   3. optional "Click to start" overlay, then `__engine_start({ wasmJsPath, ... })`,
   4. error screens, fullscreen, pause on hidden tab.
+- `audio-worklet.js`: the `AudioWorkletProcessor` (`efe-ring-player`) of `efeengine-audio`'s web backend; loaded with `audioWorklet.addModule` next to the page, unused by games without audio.
 - `coi-sw.js`: minimal own-written service worker that adds COOP/COEP (see below). No third-party code.
 - `embed.html`: documented iframe snippet for portals (not needed by the game itself).
 - `favicon.ico`

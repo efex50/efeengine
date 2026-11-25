@@ -1,0 +1,56 @@
+[package]
+name = "efeengine-audio"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[features]
+default = ["sdl", "web", "opus", "vorbis"]
+sdl = ["dep:sdl3"]   # native SDL3 audio backend (raw FFI on the SDL core already links)
+web = ["dep:wasm-bindgen", "dep:js-sys", "dep:web-sys", "dep:wasm-bindgen-futures"]  # web AudioWorklet backend + WebCodecs Opus (wasm only)
+opus = ["dep:opus"]      # native libopus; on wasm32 (with `web`) the browser's WebCodecs AudioDecoder
+vorbis = ["dep:lewton"]
+
+[dependencies]
+efeengine-core = { path = "../core", default-features = false }
+thiserror = "2.0.21"
+flume = { version = "0.12.0", default-features = false, features = ["spin"] }
+lewton = { version = "0.10.2", default-features = false, optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+opus = { version = "0.4.0", optional = true }
+sdl3 = { version = "0.22.1", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { version = "0.2.130", optional = true }
+wasm-bindgen-futures = { version = "0.4.80", optional = true }
+js-sys = { version = "0.3.107", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies.web-sys]
+version = "0.3.107"
+optional = true
+features = [
+    "Window",
+    "Location",
+    "Document",
+    "Event",
+    "EventTarget",
+    "AddEventListenerOptions",
+    "MessageEvent",
+    "MessagePort",
+    "MessageChannel",
+    "Worker",
+    "WorkerGlobalScope",
+    "DedicatedWorkerGlobalScope",
+    "AudioContext",
+    "AudioContextOptions",
+    "AudioContextState",
+    "AudioContextLatencyCategory",
+    "BaseAudioContext",
+    "AudioNode",
+    "AudioDestinationNode",
+    "AudioWorklet",
+    "Worklet",
+    "AudioWorkletNode",
+    "AudioWorkletNodeOptions",
+]

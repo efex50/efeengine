@@ -5,6 +5,8 @@ members = [
     "crates/core/macros",
     "crates/ui",
     "crates/ui-core",
+    "crates/audio",
+    "crates/video",
     "crates/world-ui",
     "crates/editor-link",
     "crates/editor",

@@ -1,0 +1,59 @@
+//! EfeEngine audio: Ogg Opus / Ogg Vorbis decoding, mixing and output (see `docs/AUDIO_PLAN.md`).
+//!
+//! Add [`AudioPlugin`] to the engine, register sounds with the [`Clips`] resource and play them
+//! with the [`Audio`] resource. [`decode`] turns encoded bytes into interleaved f32 PCM behind the
+//! [`PcmStream`] trait, the mixer makes 48 kHz stereo, and an [`AudioBackend`] moves it to the
+//! speakers (SDL3 natively, [`HeadlessBackend`] in tests).
+
+pub mod audio;
+pub mod backend;
+pub mod clip;
+pub mod commands;
+pub mod decode;
+pub mod effects;
+pub mod headless;
+pub mod host;
+pub mod mixer;
+pub mod plugin;
+pub mod ring;
+pub mod scripting;
+pub mod spatial;
+#[cfg(all(feature = "sdl", not(target_arch = "wasm32")))]
+pub mod sdl_backend;
+pub mod types;
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+pub mod web_backend;
+
+pub use decode::{
+    AsyncPacketCodec, ClipInfo, DecodeError, MemoryStream, PacketCodec, PcmClip, PcmDecoder, PcmStream, PreparedClip,
+    ReadStatus, builtin_decoders, decode_all,
+};
+#[cfg(all(feature = "opus", not(target_arch = "wasm32")))]
+pub use decode::{OpusDecoder, OpusPacketDecoder};
+#[cfg(all(feature = "opus", feature = "web", target_arch = "wasm32"))]
+pub use decode::OpusDecoder;
+#[cfg(feature = "vorbis")]
+pub use decode::{VorbisDecoder, VorbisPacketDecoder};
+
+pub use commands::AudioCommand;
+#[cfg(not(target_arch = "wasm32"))]
+pub use host::MixerThread;
+pub use host::{BLOCK_FRAMES, MixerHost};
+pub use mixer::{Mixer, MixerConfig, VoicePositions};
+pub use ring::{RingReader, RingStats, RingWriter};
+pub use types::{AudioEvent, BackgroundAction, BackgroundPolicy, Bus, ClipHandle, PlayParams, Tag, Tags, VoiceId};
+
+pub use audio::Audio;
+pub use backend::{AudioBackend, AudioBackendCx, AudioError, AudioOutput, ManualMixer, MixDrive, OutputFormat};
+pub use clip::{ClipMode, Clips};
+pub use effects::{BusEffect, EffectKind, EffectState, LowPass, Reverb};
+pub use spatial::{AudioEmitter, AudioListener, ListenerPose, Rolloff, Spatial, spatial_mix};
+#[cfg(not(target_arch = "wasm32"))]
+pub use headless::NullBackend;
+pub use headless::{HeadlessBackend, HeadlessHandle};
+pub use plugin::AudioPlugin;
+pub use scripting::AudioScripts;
+#[cfg(all(feature = "sdl", not(target_arch = "wasm32")))]
+pub use sdl_backend::SdlBackend;
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+pub use web_backend::WebBackend;
