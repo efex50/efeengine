@@ -23,6 +23,8 @@ mod load;
 mod mods;
 mod packages;
 mod provides;
+#[cfg(feature = "buke")]
+mod repl;
 mod reload;
 mod system;
 
@@ -43,6 +45,8 @@ pub use load::DirSource;
 pub use load::{AssetHandler, LoadError, LoadInput, Loaded, ModBody, ModItem, ModSource};
 pub use mods::ModOptions;
 pub use packages::{DefaultPolicy, Grant, LoadReport, ModError, ModPolicy, ModRequest, PackageInfo, Reloaded, UnloadReport};
+#[cfg(feature = "buke")]
+pub use repl::{LoadBukeError, ReplSession, DEFAULT_REPL_BUDGET, REPL_MODULE};
 pub use system::Script;
 pub(crate) use host::ModuleSlot;
 

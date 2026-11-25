@@ -41,6 +41,8 @@ pub mod scripting {
     pub use crate::engine::config::{ScriptBackend, JitConfig};
     #[cfg(feature = "buke")]
     pub use crate::engine::scripting::buke_rt::{self, BukeHeap, BukeQuota, BukeStats, RootMaps};
+    #[cfg(feature = "buke")]
+    pub use crate::engine::scripting::{LoadBukeError, ReplSession, DEFAULT_REPL_BUDGET, REPL_MODULE};
 }
 
 pub mod mods {

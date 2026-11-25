@@ -160,6 +160,15 @@ impl ScriptHost {
                 self.report(id, "init", e);
             }
         }
+        #[cfg(feature = "buke")]
+        for &idx in lane {
+            let id = ModuleId(idx as u32);
+            let slot = self.modules[idx].as_mut().expect("lane member");
+            let Some(export) = slot.repl_call.take() else { continue };
+            slot.remaining = slot.budget;
+            let r = self.run_export(id, &export, &[]).map_err(|e| e.to_string());
+            self.modules[idx].as_mut().expect("lane member").repl_result = Some(r);
+        }
         if !frame {
             return;
         }

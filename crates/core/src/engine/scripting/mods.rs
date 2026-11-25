@@ -128,7 +128,7 @@ impl Scripting {
     /// namespace gets) and the rest is linked from a copy without them; the returned flag is
     /// `true` for that case, and the caller links the real module once the interface is
     /// registered ([`link_registered`](Self::link_registered)).
-    fn link(
+    pub(super) fn link(
         &self,
         name: &str,
         module: &Module,
@@ -282,10 +282,75 @@ impl Scripting {
             buke_quota: super::buke_rt::BukeQuota::default(),
             #[cfg(feature = "buke")]
             buke_roots: None,
+            #[cfg(feature = "buke")]
+            repl_call: None,
+            #[cfg(feature = "buke")]
+            repl_result: None,
             #[cfg(not(target_family = "wasm"))]
             watch: None,
         });
         Ok(id)
+    }
+
+    /// Creates (`id == None`) or updates the module slot of a REPL session: a trusted game
+    /// module (`allowed: None`, no init) named [`REPL_MODULE`](super::repl::REPL_MODULE),
+    /// which is not an identifier, so no namespace owner can ever have that name. `module` gets
+    /// a fresh instance (the interpreter, or the JIT when `jit`); the heap stays as it is.
+    #[cfg(feature = "buke")]
+    pub(crate) fn install_repl(&mut self, id: Option<ModuleId>, module: Module, budget: u64, jit: bool) -> Result<ModuleId, ScriptError> {
+        let name = super::repl::REPL_MODULE;
+        if let Some(id) = id {
+            if !self.modules.get(id.0 as usize).is_some_and(|m| m.loaded) {
+                return Err(ScriptError::NoSuchModule(id));
+            }
+        }
+        let (mut instance, _) = self.link(name, &module, None, DEFAULT_MEMORY_PAGES, 1)?;
+        if jit {
+            let saved = std::mem::replace(&mut self.backend, crate::engine::config::ScriptBackend::Jit);
+            self.attach_backend(&mut instance, name, true);
+            self.backend = saved;
+        }
+        match id {
+            Some(id) => {
+                let s = &mut self.modules[id.0 as usize];
+                s.module = module;
+                s.instance = Some(instance);
+                s.budget = budget;
+                s.remaining = budget;
+                s.jit = jit;
+                s.version += 1;
+                Ok(id)
+            }
+            None => {
+                let id = ModuleId(self.modules.len() as u32);
+                self.modules.push(ModuleSlot {
+                    name: name.to_string(),
+                    module,
+                    instance: Some(instance),
+                    loaded: true,
+                    version: 1,
+                    budget,
+                    memory_pages: DEFAULT_MEMORY_PAGES,
+                    jit,
+                    remaining: budget,
+                    allowed: None,
+                    pending_init: false,
+                    rng: super::host::seed_for(name),
+                    spawn_pool: Default::default(),
+                    pool_size: super::host::MIN_POOL,
+                    doc: String::new(),
+                    package: None,
+                    buke: None,
+                    buke_quota: super::buke_rt::BukeQuota::default(),
+                    buke_roots: None,
+                    repl_call: None,
+                    repl_result: None,
+                    #[cfg(not(target_family = "wasm"))]
+                    watch: None,
+                });
+                Ok(id)
+            }
+        }
     }
 
     /// Load a game script module: every registered namespace may be imported. A module with a
@@ -438,6 +503,12 @@ impl Scripting {
     }
 
     fn depends_on(&self, m: &ModuleSlot, owner: &str) -> bool {
+        // A REPL session imports the whole index at its first eval, but it never blocks an
+        // unload: its next eval simply fails to link (and says so).
+        #[cfg(feature = "buke")]
+        if m.name == super::repl::REPL_MODULE {
+            return false;
+        }
         let d = m.module.data();
         d.imports.iter().any(|i| self.registry.namespace(&i.namespace).is_some_and(|n| n.owner == owner))
             || d.events.iter().any(|e| self.registry.namespace(&e.namespace).is_some_and(|n| n.owner == owner))

@@ -87,6 +87,12 @@ pub(crate) struct ModuleSlot {
     /// Precise GC roots of the module's compiled code (see `Scripting::set_buke_roots`).
     #[cfg(feature = "buke")]
     pub buke_roots: Option<Arc<super::buke_rt::RootMaps>>,
+    /// REPL session slot: the export to run once at the next phase (after the pending inits).
+    #[cfg(feature = "buke")]
+    pub repl_call: Option<String>,
+    /// What that run returned (first result bits), or the failure text.
+    #[cfg(feature = "buke")]
+    pub repl_result: Option<Result<Vec<u64>, String>>,
     #[cfg(not(target_family = "wasm"))]
     pub watch: Option<Watch>,
 }
@@ -146,10 +152,22 @@ pub(crate) fn function_name(module: &Module, func: u32) -> String {
     format!("func#{func}")
 }
 
+/// `file:line:column` of the lines entry with the greatest instruction index <= `inst`.
+fn source_position(module: &Module, func: u32, inst: u32) -> Option<String> {
+    let lines = &module.data().lines;
+    let fl = lines.funcs.iter().find(|f| f.func == func)?;
+    let e = fl.entries.iter().filter(|e| e.inst <= inst).max_by_key(|e| e.inst)?;
+    let file = lines.files.get(e.file as usize)?;
+    Some(format!("{file}:{}:{}", e.line, e.column))
+}
+
 fn format_trap(module: &Module, trap: &Trap, trace: &[(u32, u32)]) -> String {
     let mut s = trap.to_string();
     for (func, pc) in trace {
-        s.push_str(&format!("\n    at {} (instruction {pc})", function_name(module, *func)));
+        match source_position(module, *func, *pc) {
+            Some(pos) => s.push_str(&format!("\n    at {} ({pos})", function_name(module, *func))),
+            None => s.push_str(&format!("\n    at {} (instruction {pc})", function_name(module, *func))),
+        }
     }
     s
 }
