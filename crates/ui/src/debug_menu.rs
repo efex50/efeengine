@@ -50,7 +50,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use efeengine_core::log::{LogMsg, Logger, NewDefaultLogger, set_global_logger};
 use efeengine_core::prelude::*;
-use efeengine_core::scripting::{ModuleInfo, ScriptBackend, ScriptStats, Scripting};
+use efeengine_core::scripting::{ModuleInfo, ReplSession, ScriptBackend, ScriptStats, Scripting};
 
 use crate::view::*;
 use crate::{Align, Edges, Layer, Size, TextAlign, UiTree, UiViews, column, row};
@@ -153,6 +153,8 @@ pub enum DebugTab {
     Edits,
     /// Scripts, mods and the JIT (read-only, a [`ScriptsInfo`] snapshot).
     Scripts,
+    /// A one-line Buke REPL: input line plus the scrollable history ([`ConsoleState`]).
+    Console,
     /// A tab added through [`DebugExtraTabs`], by its id.
     Extra(&'static str),
 }
@@ -279,6 +281,10 @@ pub enum DebugMsg {
     FpsSubmit(String),
     /// The FPS limit field gained or lost keyboard focus.
     FpsFocus(bool),
+    /// The Console input line changed (every edit).
+    ConsoleInput(String),
+    /// Enter in the Console input line.
+    ConsoleSubmit(String),
     /// A backend button of the Scripts tab: switch the scripting backend (applied by `menu_update`).
     SetBackend(ScriptBackend),
     /// A widget of an extra tab (see [`DebugExtraTabs`]); the owning plugin reads it.
@@ -399,7 +405,7 @@ fn menu_update(cx: &mut Ctx) {
                     st.fps_focused = false;
                     blur = true;
                 }
-                DebugMsg::SetBackend(_) | DebugMsg::Ext(_) => {} // applied above / read by the plugin
+                DebugMsg::SetBackend(_) | DebugMsg::Ext(_) | DebugMsg::ConsoleInput(_) | DebugMsg::ConsoleSubmit(_) => {} // (console: `console_update`) // applied above / read by the plugin
                 DebugMsg::FpsFocus(on) => {
                     st.fps_focused = on;
                     if !on {
@@ -431,6 +437,76 @@ fn menu_update(cx: &mut Ctx) {
                 Some(id) => tree.blur_window(u32::from(id)),
                 None => tree.blur(),
             }
+        }
+    }
+}
+
+/// How many history entries the Console keeps.
+const CONSOLE_MAX: usize = 500;
+
+/// One Console history entry: what was typed, what came back.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConsoleEntry {
+    pub input: String,
+    /// The printed output and last value, or the rendered error (line, column, caret).
+    pub output: String,
+    pub is_error: bool,
+}
+
+/// The Console tab: input line, history and the REPL session. A resource.
+#[derive(Default)]
+pub struct ConsoleState {
+    pub input: String,
+    pub history: VecDeque<ConsoleEntry>,
+    /// Created on the first submit. Taken out while an eval runs (so `cx` can be borrowed).
+    repl: Option<ReplSession>,
+}
+
+impl ConsoleState {
+    fn push(&mut self, e: ConsoleEntry) {
+        self.history.push_back(e);
+        while self.history.len() > CONSOLE_MAX {
+            self.history.pop_front();
+        }
+    }
+}
+
+/// Runs the Console's submitted lines through the Buke REPL.
+fn console_update(cx: &mut Ctx) {
+    let msgs: Vec<DebugMsg> = cx.events::<DebugMsg>().iter().cloned().collect();
+    for m in msgs {
+        match m {
+            DebugMsg::ConsoleInput(t) => {
+                if let Some(c) = cx.resources.get_mut::<ConsoleState>() {
+                    c.input = t;
+                }
+            }
+            DebugMsg::ConsoleSubmit(line) => {
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let Some(mut repl) = cx.resources.get_mut::<ConsoleState>().map(|c| c.repl.take().unwrap_or_default()) else { continue };
+                // Guest code must not take the host down: a panic drops the session (a fresh one
+                // is made on the next submit) and shows as an error.
+                let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let r = repl.eval(cx, &line).map_err(|e| e.to_string());
+                    (repl, r)
+                }));
+                let (repl, res) = match res {
+                    Ok((repl, r)) => (Some(repl), r),
+                    Err(_) => (None, Err("internal error: the REPL panicked, the session was reset".to_string())),
+                };
+                if let Some(c) = cx.resources.get_mut::<ConsoleState>() {
+                    c.repl = repl;
+                    let (output, is_error) = match res {
+                        Ok(o) => (o, false),
+                        Err(e) => (e, true),
+                    };
+                    c.push(ConsoleEntry { input: line, output, is_error });
+                    c.input.clear();
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -651,6 +727,29 @@ fn logs_tab(recent: &[Line], state: &DebugState) -> El<DebugMsg> {
     .height(Size::Fill)
 }
 
+fn console_tab(c: &ConsoleState) -> El<DebugMsg> {
+    let mut log = column![].width(Size::Fill);
+    if c.history.is_empty() {
+        log = log.child(text("(type a Buke line and press Enter)").class("muted").class("wire-row").key("console_empty"));
+    }
+    for (i, e) in c.history.iter().enumerate() {
+        let mut entry = column![selectable_text(format!(">>> {}", e.input), true).key("in").class("wire-text").class("muted").width(Size::Fill)].width(Size::Fill);
+        if !e.output.is_empty() {
+            let out = selectable_text(e.output.clone(), true).key("out").class("wire-text").width(Size::Fill);
+            entry = entry.child(if e.is_error { out.bold(true) } else { out });
+        }
+        log = log.child(entry.key(&format!("h{i}")));
+    }
+    let field = text_input(c.input.clone()).class("wire-field").key("input").width(Size::Fill).on_input(DebugMsg::ConsoleInput).on_submit(DebugMsg::ConsoleSubmit);
+    column![
+        scroll().width(Size::Fill).height(Size::Fill).key("console_scroll").follow_end(true).child(log),
+        container().class("separator").key("sep_console"),
+        row![text(">>>").class("muted").key("prompt"), field].class("wire-row").align(Align::Center).width(Size::Fill),
+    ]
+    .width(Size::Fill)
+    .height(Size::Fill)
+}
+
 fn edits_tab(state: &DebugState) -> El<DebugMsg> {
     let field = text_input(state.fps_text.clone())
         .class("wire-field")
@@ -739,7 +838,7 @@ fn scripts_tab(info: &ScriptsInfo) -> El<DebugMsg> {
 }
 
 /// The whole window. `recent`: log lines, newest first.
-fn menu_view(fps: f32, state: &DebugState, recent: &[Line], scripts: &ScriptsInfo, extras: &[ExtraTab], extra_body: Option<El<DebugMsg>>) -> El<DebugMsg> {
+fn menu_view(fps: f32, state: &DebugState, console: &ConsoleState, recent: &[Line], scripts: &ScriptsInfo, extras: &[ExtraTab], extra_body: Option<El<DebugMsg>>) -> El<DebugMsg> {
     let header = row![
         text(format!("{fps:.0} fps")).class("muted").key("fps").width(Size::Px(90.0)),
         text("Debug Menu").key("title").width(Size::Fill).text_align(TextAlign::Center).font_size(18.0).bold(true),
@@ -754,6 +853,8 @@ fn menu_view(fps: f32, state: &DebugState, recent: &[Line], scripts: &ScriptsInf
         container().class("separator-v").key("tab_sep2"),
         tab_button("Scripts", "tab_scripts", DebugTab::Scripts, state.tab),
         container().class("separator-v").key("tab_sep3"),
+        tab_button("Console", "tab_console", DebugTab::Console, state.tab),
+        container().class("separator-v").key("tab_sep4"),
     ]
     .align(Align::Center)
     .width(Size::Fill);
@@ -770,6 +871,7 @@ fn menu_view(fps: f32, state: &DebugState, recent: &[Line], scripts: &ScriptsInf
             DebugTab::Logs => logs_tab(recent, state),
             DebugTab::Edits => edits_tab(state),
             DebugTab::Scripts => scripts_tab(scripts),
+            DebugTab::Console => console_tab(console),
             DebugTab::Extra(_) => extra_body.unwrap_or_else(|| container().key("extra_missing").width(Size::Fill).height(Size::Fill)),
         },
     ]
@@ -817,7 +919,9 @@ fn view(cx: &ViewCx) -> El<DebugMsg> {
         DebugTab::Extra(id) => extras.iter().find(|t| t.id == id).map(|t| (t.view)(cx)),
         _ => None,
     };
-    menu_view(fps, &state, &recent, &scripts, &extras, extra_body)
+    let console = cx.res::<ConsoleState>();
+    let empty = ConsoleState::default();
+    menu_view(fps, &state, console.as_deref().unwrap_or(&empty), &recent, &scripts, &extras, extra_body)
 }
 
 /// Adds the Debug menu window. Add it after `UiPlugin`. Hidden until F5 is pressed.
@@ -844,6 +948,8 @@ impl Plugin for DebugMenuPlugin {
         engine.add_system(Stage::Update, log_update).name("debug_menu_log");
         engine.insert_resource(DebugState::with_limit(limit));
         engine.insert_resource(ScriptsInfo::default());
+        engine.insert_resource(ConsoleState::default());
+        engine.add_system(Stage::Update, console_update).name("debug_menu_console");
         engine.add_system(Stage::Update, scripts_update).name("debug_menu_scripts");
         engine.add_system(Stage::Update, menu_update).order(order::EARLY).name("debug_menu_update");
         engine.add_system(Stage::Update, fps_update).name("debug_menu_fps");
@@ -857,7 +963,7 @@ impl Plugin for DebugMenuPlugin {
                 UiView::with("debug_menu", view)
                     .layer(layer())
                     .enabled(false)
-                    .when(changed::<DebugState>().or(changed::<Fps>()).or(changed::<ScriptsInfo>()).or(changed::<LogTick>()).or(extra_wake())),
+                    .when(changed::<DebugState>().or(changed::<Fps>()).or(changed::<ScriptsInfo>()).or(changed::<ConsoleState>()).or(changed::<LogTick>()).or(extra_wake())),
             )
             .expect("debug menu view");
     }
@@ -1078,7 +1184,7 @@ mod tests {
         assert!(bar_children.contains(&t.id("debug_menu/tab_scripts")));
         assert!(!bar_children.contains(&auto_scroll));
         assert!(!bar_children.contains(&copy_all));
-        assert_eq!(bar_children.len(), 7);
+        assert_eq!(bar_children.len(), 9);
 
         // Auto scroll and Copy all sit together in the Logs toolbar row above the separator and log_scroll.
         let toolbar = t.ui().parent(auto_scroll).expect("logs toolbar");
@@ -1430,6 +1536,51 @@ mod tests {
         t.click(&key(long, "expand"));
         t.step(1);
         assert!(t.resource::<DebugState>().expanded.contains(&long));
+    }
+
+    const CONSOLE_INPUT: &str = "debug_menu/input";
+    // (the input sits in the prompt row; `t.id` resolves the key path from the root)
+
+    fn console_run(t: &mut UiTest, line: &str) {
+        t.type_text(CONSOLE_INPUT, line);
+        t.step(1);
+        t.submit(CONSOLE_INPUT);
+        t.step(3);
+    }
+
+    #[test]
+    fn the_console_evaluates_a_line_and_shows_the_result() {
+        let mut t = menu();
+        t.click("debug_menu/tab_console");
+        t.step(2);
+        console_run(&mut t, "1 + 2");
+        let c = t.resource::<ConsoleState>();
+        let last = c.history.back().expect("an entry").clone();
+        drop(c);
+        assert_eq!(last.input, "1 + 2");
+        assert_eq!(last.output.trim(), "3");
+        assert!(!last.is_error);
+        assert!(t.resource::<ConsoleState>().input.is_empty(), "the input is cleared");
+        assert_eq!(t.text("debug_menu/console_scroll/h0/out").trim(), "3");
+        assert_eq!(t.text("debug_menu/console_scroll/h0/in"), ">>> 1 + 2");
+        // The session survives between lines.
+        console_run(&mut t, "var x = 40");
+        console_run(&mut t, "x + 2");
+        assert_eq!(t.resource::<ConsoleState>().history.back().unwrap().output.trim(), "42");
+    }
+
+    #[test]
+    fn a_console_syntax_error_shows_the_caret_and_the_session_lives() {
+        let mut t = menu();
+        t.click("debug_menu/tab_console");
+        t.step(2);
+        console_run(&mut t, "1 +* 2");
+        let e = t.resource::<ConsoleState>().history.back().unwrap().clone();
+        assert!(e.is_error, "{e:?}");
+        assert!(e.output.contains('^'), "caret in {:?}", e.output);
+        console_run(&mut t, "1 + 1");
+        assert_eq!(t.resource::<ConsoleState>().history.back().unwrap().output.trim(), "2");
+        assert_eq!(t.resource::<ConsoleState>().history.len(), 2);
     }
 
     #[test]
