@@ -122,3 +122,52 @@ fn set_theme_is_one_entry_and_default_theme_exists() {
     assert_eq!(ui.take_changes(), vec![UiChange::Theme]);
     assert!(ui.resolve(b, WidgetState::default()).unwrap().is_empty());
 }
+
+#[test]
+fn dark_theme_modern_palette_and_splitter_classes() {
+    let theme = Theme::dark();
+    assert_eq!(theme.base.text_color, Some(Color::hex(0xeef1f6)));
+
+    for class_name in [
+        "panel",
+        "title",
+        "muted",
+        "danger",
+        "wire-panel",
+        "separator",
+        "separator-v",
+        "wire-header",
+        "wire-row",
+        "tab",
+        "tab-active",
+        "wire-text",
+        "wire-field",
+        "wire-error",
+        "splitter",
+        "splitter-active",
+    ] {
+        assert!(theme.class(class_name).is_some(), "missing theme class `{class_name}`");
+    }
+
+    let splitter = theme.resolve(KindTag::Container, ["splitter"], &Style::default(), WidgetState::default());
+    assert_eq!(splitter.background, Some(Color::hex(0x343b49)));
+    let splitter_hov = theme.resolve(KindTag::Container, ["splitter"], &Style::default(), WidgetState { hovered: true, ..Default::default() });
+    assert_eq!(splitter_hov.background, Some(Color::hex(0x5ea0ff)));
+
+    for state in [
+        WidgetState::default(),
+        WidgetState { hovered: true, ..Default::default() },
+        WidgetState { pressed: true, ..Default::default() },
+    ] {
+        let active = theme.resolve(KindTag::Container, ["splitter-active"], &Style::default(), state);
+        assert_eq!(active.background, Some(Color::hex(0x5ea0ff)));
+    }
+
+    let tab_active = theme.resolve(KindTag::Button, ["tab", "tab-active"], &Style::default(), WidgetState::default());
+    assert_eq!(tab_active.background, Some(Color::hex(0x3b6fd8)));
+    assert_eq!(tab_active.text_color, Some(Color::WHITE));
+    assert_eq!(tab_active.bold, Some(true));
+
+    let wire_panel = theme.resolve(KindTag::Container, ["wire-panel"], &Style::default(), WidgetState::default());
+    assert_eq!(wire_panel.padding, Some(Edges::all(1.0)));
+}

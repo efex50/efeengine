@@ -111,12 +111,19 @@ impl Theme {
 
     /// The built-in dark theme (readable at 1x and 2x).
     pub fn dark() -> Self {
-        let text = Color::hex(0xe6e8ee);
-        let surface = Color::hex(0x1e2128);
-        let control = Color::hex(0x3a3f4b);
-        let control_hover = Color::hex(0x4a5060);
-        let control_press = Color::hex(0x2c303a);
-        let accent = Color::hex(0x5b9dff);
+        let text = Color::hex(0xeef1f6);
+        let muted = Color::hex(0xa0a8b8);
+        let danger = Color::hex(0xff7b7b);
+        let surface = Color::hex(0x252a34);
+        let surface_header = Color::hex(0x2c323f);
+        let line = Color::hex(0x3c4454);
+        let control = Color::hex(0x384050);
+        let control_hover = Color::hex(0x465064);
+        let control_press = Color::hex(0x2d3442);
+        let control_border = Color::hex(0x4d576b);
+        let field_bg = Color::hex(0x1d222b);
+        let field_border = Color::hex(0x434c5e);
+        let accent = Color::hex(0x5ea0ff);
         let mut t = Theme::empty();
         t.base = Style::new().text_color(text).font_size(16.0).text_align(TextAlign::Start).opacity(1.0);
 
@@ -126,7 +133,7 @@ impl Theme {
                 normal: Style::new()
                     .background(control)
                     .padding(Edges::symmetric(16.0, 8.0))
-                    .border(Border::new(1.0, Color::hex(0x4a5060), 6.0))
+                    .border(Border::new(1.0, control_border, 6.0))
                     .text_align(TextAlign::Center),
                 hovered: Style::new().background(control_hover),
                 pressed: Style::new().background(control_press),
@@ -138,7 +145,7 @@ impl Theme {
             KindTag::Checkbox,
             StateStyles {
                 normal: Style::new().gap(8.0),
-                hovered: Style::new().background(Color::hex(0x2a2e38)),
+                hovered: Style::new().background(Color::hex(0x323846)),
                 pressed: Style::default(),
                 focused: Style::new().border(Border::new(2.0, accent, 4.0)),
                 disabled: Style::new().opacity(0.5),
@@ -147,10 +154,14 @@ impl Theme {
         t.set_kind(
             KindTag::Slider,
             StateStyles {
-                normal: Style::new().width(Size::Px(200.0)).background(control).border(Border::new(0.0, Color::TRANSPARENT, 4.0)).text_color(accent),
-                hovered: Style::new().text_color(Color::hex(0x7fb2ff)),
-                pressed: Style::default(),
-                focused: Style::new().border(Border::new(2.0, accent, 4.0)),
+                normal: Style::new()
+                    .width(Size::Px(200.0))
+                    .background(control)
+                    .border(Border::new(1.0, control_border, 6.0))
+                    .text_color(accent),
+                hovered: Style::new().background(control_hover).text_color(Color::hex(0x82b6ff)),
+                pressed: Style::new().background(control_press),
+                focused: Style::new().border(Border::new(2.0, accent, 6.0)),
                 disabled: Style::new().opacity(0.5),
             },
         );
@@ -158,13 +169,13 @@ impl Theme {
             KindTag::TextInput,
             StateStyles {
                 normal: Style::new()
-                    .background(Color::hex(0x14161b))
+                    .background(field_bg)
                     .padding(Edges::symmetric(10.0, 6.0))
-                    .border(Border::new(1.0, Color::hex(0x4a5060), 4.0))
+                    .border(Border::new(1.0, field_border, 6.0))
                     .width(Size::Px(220.0)),
-                hovered: Style::new().border(Border::new(1.0, Color::hex(0x6a7388), 4.0)),
+                hovered: Style::new().border(Border::new(1.0, Color::hex(0x5e6a82), 6.0)),
                 pressed: Style::default(),
-                focused: Style::new().border(Border::new(2.0, accent, 4.0)),
+                focused: Style::new().border(Border::new(2.0, accent, 6.0)),
                 disabled: Style::new().opacity(0.5),
             },
         );
@@ -172,44 +183,46 @@ impl Theme {
 
         t.set_class(
             "panel",
-            StateStyles::normal(Style::new().background(surface).padding(16.0).border(Border::new(1.0, Color::hex(0x2d323d), 8.0))),
+            StateStyles::normal(Style::new().background(surface).padding(16.0).border(Border::new(1.0, line, 8.0))),
         );
         t.set_class("title", StateStyles::normal(Style::new().font_size(28.0).bold(true)));
-        t.set_class("muted", StateStyles::normal(Style::new().text_color(Color::hex(0x8b90a0))));
-        t.set_class("danger", StateStyles::normal(Style::new().text_color(Color::hex(0xff6b6b))));
+        t.set_class("muted", StateStyles::normal(Style::new().text_color(muted)));
+        t.set_class("danger", StateStyles::normal(Style::new().text_color(danger)));
 
-        // Wireframe classes (tool windows such as the debug menu): square, high-contrast lines.
-        let line = Color::hex(0xb4b9c8);
+        // Tool window classes: modern slate-charcoal surface with subtle dividers.
         t.set_class(
             "wire-panel",
-            StateStyles::normal(Style::new().background(Color::hex(0x15171c)).border(Border::new(1.0, line, 0.0)).gap(0.0).padding(0.0)),
+            StateStyles::normal(Style::new().background(surface).border(Border::new(1.0, line, 0.0)).gap(0.0).padding(1.0)),
         );
         // A one-pixel rule across a column (header, tab bar and row separators).
         t.set_class("separator", StateStyles::normal(Style::new().height(Size::Px(1.0)).width(Size::Fill).background(line)));
         // The same, vertical (between tabs).
         t.set_class("separator-v", StateStyles::normal(Style::new().width(Size::Px(1.0)).background(line)));
-        t.set_class("wire-header", StateStyles::normal(Style::new().padding(Edges::symmetric(10.0, 8.0)).text_align(TextAlign::Center)));
-        t.set_class("wire-row", StateStyles::normal(Style::new().padding(Edges::symmetric(8.0, 6.0)).gap(8.0)));
-        // Tab buttons: square, flat, the active one filled and bold. A tab bar has no tab widget:
+        t.set_class(
+            "wire-header",
+            StateStyles::normal(Style::new().background(surface_header).padding(Edges::symmetric(12.0, 9.0)).text_align(TextAlign::Center)),
+        );
+        t.set_class("wire-row", StateStyles::normal(Style::new().padding(Edges::symmetric(10.0, 6.0)).gap(8.0)));
+        // Tab buttons: clean, flat, the active one filled and bold. A tab bar has no tab widget:
         // it is a row of buttons with `tab` (and `tab-active` on the current one).
         let flat = Border::new(0.0, Color::TRANSPARENT, 0.0);
-        let active = Color::hex(0x2c4a7a);
+        let tab_flat = Border::new(0.0, Color::TRANSPARENT, 4.0);
         t.set_class(
             "tab",
             StateStyles {
-                normal: Style::new().background(Color::hex(0x15171c)).border(flat).padding(Edges::symmetric(22.0, 8.0)),
-                hovered: Style::new().background(Color::hex(0x262a33)),
-                pressed: Style::new().background(Color::hex(0x20242c)),
-                focused: Style::new().border(flat),
+                normal: Style::new().background(surface_header).border(tab_flat).padding(Edges::symmetric(16.0, 7.0)),
+                hovered: Style::new().background(control),
+                pressed: Style::new().background(Color::hex(0x232833)),
+                focused: Style::new().border(tab_flat),
                 disabled: Style::default(),
             },
         );
         t.set_class(
             "tab-active",
             StateStyles {
-                normal: Style::new().background(active).bold(true),
-                hovered: Style::new().background(active),
-                pressed: Style::new().background(active),
+                normal: Style::new().background(Color::hex(0x3b6fd8)).text_color(Color::WHITE).bold(true),
+                hovered: Style::new().background(Color::hex(0x467be6)),
+                pressed: Style::new().background(Color::hex(0x315eb8)),
                 focused: Style::default(),
                 disabled: Style::default(),
             },
@@ -221,7 +234,7 @@ impl Theme {
                 normal: Style::new().background(Color::TRANSPARENT).border(flat).padding(Edges::symmetric(2.0, 2.0)),
                 hovered: Style::new().border(flat),
                 pressed: Style::default(),
-                focused: Style::new().border(flat).background(Color::hex(0x1c2027)),
+                focused: Style::new().border(flat).background(Color::hex(0x2d3340)),
                 disabled: Style::default(),
             },
         );
@@ -229,22 +242,46 @@ impl Theme {
         t.set_class(
             "wire-field",
             StateStyles {
-                normal: Style::new().border(Border::new(1.0, line, 0.0)).background(Color::hex(0x0f1115)).padding(Edges::symmetric(6.0, 3.0)).width(Size::Px(72.0)),
-                hovered: Style::new().border(Border::new(1.0, Color::WHITE, 0.0)),
+                normal: Style::new()
+                    .border(Border::new(1.0, field_border, 4.0))
+                    .background(field_bg)
+                    .padding(Edges::symmetric(8.0, 4.0))
+                    .width(Size::Px(72.0)),
+                hovered: Style::new().border(Border::new(1.0, Color::hex(0x697690), 4.0)),
                 pressed: Style::default(),
-                focused: Style::new().border(Border::new(2.0, accent, 0.0)),
+                focused: Style::new().border(Border::new(2.0, accent, 4.0)),
                 disabled: Style::default(),
             },
         );
         // A field whose text was rejected (add it after `wire-field`): red border and text.
-        let red = Color::hex(0xff6b6b);
         t.set_class(
             "wire-error",
             StateStyles {
-                normal: Style::new().border(Border::new(1.0, red, 0.0)).text_color(red),
-                hovered: Style::new().border(Border::new(1.0, red, 0.0)),
+                normal: Style::new().border(Border::new(1.0, danger, 4.0)).text_color(danger),
+                hovered: Style::new().border(Border::new(1.0, danger, 4.0)),
                 pressed: Style::default(),
-                focused: Style::new().border(Border::new(2.0, red, 0.0)),
+                focused: Style::new().border(Border::new(2.0, danger, 4.0)),
+                disabled: Style::default(),
+            },
+        );
+        // Resizable pane splitters (editor).
+        t.set_class(
+            "splitter",
+            StateStyles {
+                normal: Style::new().background(Color::hex(0x343b49)),
+                hovered: Style::new().background(accent),
+                pressed: Style::default(),
+                focused: Style::default(),
+                disabled: Style::default(),
+            },
+        );
+        t.set_class(
+            "splitter-active",
+            StateStyles {
+                normal: Style::new().background(accent),
+                hovered: Style::new().background(accent),
+                pressed: Style::new().background(accent),
+                focused: Style::default(),
                 disabled: Style::default(),
             },
         );
