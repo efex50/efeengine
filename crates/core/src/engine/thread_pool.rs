@@ -21,6 +21,12 @@ use crate::thread_pool::native::{ThreadPool,Worker};
 mod web;
 #[cfg(target_arch = "wasm32")]
 use crate::thread_pool::web::{ThreadPool,Worker};
+/// Web only: `spawn_event_worker(f)` starts a dedicated module Worker that runs `f` once and then
+/// returns to the JS event loop (timers, MessagePort and WebCodecs callbacks work in it), unlike
+/// pool workers that block in a job loop. Stop it cooperatively; call `close_current_worker()` from
+/// inside it to end it. Never `terminate()` it (it may hold the allocator or a flume spinlock).
+#[cfg(target_arch = "wasm32")]
+pub use crate::thread_pool::web::{spawn_event_worker, close_current_worker};
 
 
 // ---------------------------------------------------------------------------

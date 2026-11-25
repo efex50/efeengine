@@ -168,6 +168,7 @@ fn gen_url(ty:WorkerType) -> Option<String>{
         match ty {
             WorkerType::Standart => include_str!("./worker.js"),
             WorkerType::Once => include_str!("./worker_once.js"),
+            WorkerType::Event => include_str!("./worker_event.js"),
         }
     };
     let worker_str = worker_str.replace("*project_path*", &module_path);
@@ -215,7 +216,8 @@ impl Drop for Worker {
 
 enum WorkerType{
     Standart,
-    Once
+    Once,
+    Event
 }
 
 impl Worker{
@@ -284,6 +286,58 @@ pub fn worker_loop(ptr: usize){
         }
     }
     init_data.done.store(true, Ordering::SeqCst);
+    close_self();
+}
+
+/// Spawns a dedicated module Worker (shared memory, like the pool's workers) that runs `f` once
+/// and then returns to the JS event loop: timers, `MessagePort` messages and WebCodecs callbacks
+/// work in it. `f` may install its own `onmessage` on the worker global scope (the page can post
+/// to the returned `Worker`). Further messages sent before `f` ran are ignored by the init script.
+///
+/// `None` when the wasm JS path is unknown or the browser refuses (then `f` is dropped unrun).
+/// Never `terminate()` the returned handle: a worker killed while it holds the allocator or a
+/// flume spinlock can deadlock the whole wasm process. Stop the worker cooperatively (a flag it
+/// polls) and let it call [`close_current_worker`] itself. Dropping the handle does not stop it.
+pub fn spawn_event_worker(f: Box<dyn FnOnce() + Send>) -> Option<web_sys::Worker> {
+    let url = gen_url(WorkerType::Event)?;
+    let module = wasm_bindgen::module();
+    let memory = wasm_bindgen::memory();
+    let mut opt = WorkerOptions::new();
+    opt.set_type(web_sys::WorkerType::Module);
+    let worker = match web_sys::Worker::new_with_options(&url, &opt) {
+        Ok(w) => w,
+        Err(err) => {
+            log::warn!("event worker could not be created: {err:?}");
+            return None;
+        }
+    };
+    let ptr = Box::into_raw(Box::new(f)) as usize;
+    let msg = js_sys::Map::new();
+    msg.set(&JsValue::from_str("memory"), &memory);
+    msg.set(&JsValue::from_str("id"), &JsValue::from(32000usize));
+    msg.set(&JsValue::from_str("module"), &module);
+    msg.set(&JsValue::from_str("ptr"), &JsValue::from(ptr));
+    if let Err(err) = worker.post_message(&msg) {
+        log::warn!("event worker init message failed: {err:?}");
+        // SAFETY: `ptr` came from `Box::into_raw` above and the message was not delivered.
+        drop(unsafe { Box::from_raw(ptr as *mut Box<dyn FnOnce() + Send>) });
+        // Nothing of ours ran in it and it holds no lock: terminating is safe here.
+        worker.terminate();
+        return None;
+    }
+    Some(worker)
+}
+
+/// Called by the event worker's JS: runs the closure once, then returns to the event loop.
+#[wasm_bindgen]
+pub fn worker_event_start(ptr: usize) {
+    // SAFETY: `ptr` is the `Box<Box<dyn FnOnce>>` leaked by `spawn_event_worker`, delivered once.
+    let f = unsafe { Box::from_raw(ptr as *mut Box<dyn FnOnce() + Send>) };
+    (*f)();
+}
+
+/// Closes the calling dedicated worker's global scope (no effect on the main thread).
+pub fn close_current_worker() {
     close_self();
 }
 
