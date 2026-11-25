@@ -536,6 +536,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "buke"
+version = "0.1.0"
+dependencies = [
+ "efevm",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1406,6 +1413,7 @@ name = "efeengine-core"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "buke",
  "bytemuck",
  "console_error_panic_hook",
  "console_log",
