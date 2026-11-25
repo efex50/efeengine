@@ -320,6 +320,18 @@ fn simplify_propagates_errors_with_spans() {
 }
 
 #[test]
+fn division_edge_cases_in_fold() {
+    // values are i128, so i64::MIN / -1 is an ordinary result, and i128::MIN / -1 is an Overflow
+    assert_eq!(int("-9223372036854775808 / -1"), 9223372036854775808);
+    assert_eq!(int("-9223372036854775808 % -1"), 0);
+    let min = format!("(-{} - 1)", i128::MAX);
+    let fold = |s: &str| simplify(&parse(s).unwrap(), &NoEnv).unwrap_err().kind;
+    assert_eq!(fold("x + 4 % 0"), CalcErrorKind::DivisionByZero);
+    assert_eq!(fold(&format!("x + {min} / -1")), CalcErrorKind::Overflow);
+    assert_eq!(fold(&format!("x + {min} % -1")), CalcErrorKind::Overflow);
+}
+
+#[test]
 fn simplify_calls_env_when_constant() {
     let e = simplify(&parse("max(2, 1 + 4) + y").unwrap(), &TestEnv).unwrap();
     assert_eq!(e.to_string(), "5 + y");

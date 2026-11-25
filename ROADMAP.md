@@ -369,7 +369,7 @@ Open questions carried from `ui-roadmap.md`: iced maturity on the web and on mob
 
 - efepages: a read or write that ends exactly on a page boundary across several pages drops the last page (verified: writing 8192 bytes and reading them back returns 4096).
 - ~~efescript: operand-decoding bugs and `todo!()` opcodes~~ gone with the legacy VM (efescript E3.6).
-- calc: integer division by zero panics.
+- ~~calc: integer division by zero panics~~ fixed (returns `DivisionByZero`; regression tests added).
 - ~~Renderer bugs (shared uniform buffer, missing `webgl` feature, no surface-error handling)~~ fixed (4A.2–4A.9).
 
 ## Notes
