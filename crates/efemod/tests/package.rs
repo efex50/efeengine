@@ -733,3 +733,32 @@ fn never_panics_on_mutated_archives() {
         let _ = read(&valid[..n]);
     }
 }
+
+#[test]
+fn roots_entry_round_trip_and_absent() {
+    let mb = module();
+    let none = Package::write(&manifest(), &mb, &assets()).unwrap();
+    let p = read(&none).unwrap();
+    assert!(p.roots.is_none());
+    assert!(p.ignored.is_empty());
+
+    let roots = b"BKRM\x01\x00opaque".to_vec();
+    let bytes = Package::write_with_roots(&manifest(), &mb, Some(&roots), &assets()).unwrap();
+    let p = read(&bytes).unwrap();
+    assert_eq!(p.roots.as_deref(), Some(&roots[..]));
+    assert!(p.ignored.is_empty());
+    assert_eq!(p.assets, assets());
+    let names: Vec<String> = container::read(&bytes, &ReadLimits::default()).unwrap().into_iter().map(|e| e.name).collect();
+    assert_eq!(names, ["manifest.json", "module.efvm", "module.roots", "assets/Zed.txt", "assets/img/a.png", "assets/items.json"]);
+    let e = Package::write_with_roots(&manifest(), &mb, Some(&[]), &BTreeMap::new()).unwrap();
+    assert_eq!(read(&e).unwrap().roots, Some(vec![]));
+}
+
+#[test]
+fn roots_entry_is_size_limited_like_the_module() {
+    let mb = module();
+    let roots = vec![1u8; 5000];
+    let bytes = Package::write_with_roots(&manifest(), &mb, Some(&roots), &BTreeMap::new()).unwrap();
+    let lim = ReadLimits { module_size: 4000, ..ReadLimits::default() };
+    assert!(Package::read(&bytes, &lim).is_err());
+}

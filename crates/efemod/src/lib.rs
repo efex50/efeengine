@@ -6,7 +6,7 @@
 //! checking the archive's structure itself. It provides:
 //!
 //! - [`Package`]: [`Package::read`] checks bytes in the order of section 7 and gives the
-//!   manifest, the decoded module, the assets and the ignored entries; [`Package::write`]
+//!   manifest, the decoded module, the assets and the optional `module.roots` bytes and the ignored entries; [`Package::write`]
 //!   writes the canonical archive; [`Package::index`] is the mod's own API index.
 //! - [`Manifest`] (`manifest.json`, section 3) with [`Permissions`] and [`check_module`],
 //!   the manifest-against-module rules.

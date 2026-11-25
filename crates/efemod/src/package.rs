@@ -18,7 +18,10 @@ pub struct Package {
     pub module_bytes: Vec<u8>,
     /// Asset path (without the `assets/` prefix) to content.
     pub assets: BTreeMap<String, Vec<u8>>,
-    /// Entries that are neither the manifest, the module nor an asset.
+    /// The optional `module.roots` entry: opaque bytes (Buke `RootMaps::encode`); efemod does not
+    /// interpret them. `None` for packages without it.
+    pub roots: Option<Vec<u8>>,
+    /// Entries that are neither the manifest, the module, the roots nor an asset.
     pub ignored: Vec<String>,
 }
 
@@ -66,12 +69,14 @@ impl Package {
         let entries = container::read(bytes, limits)?;
         let mut manifest_data: Option<Vec<u8>> = None;
         let mut module_data: Option<Vec<u8>> = None;
+        let mut roots: Option<Vec<u8>> = None;
         let mut assets = BTreeMap::new();
         let mut ignored = Vec::new();
         for e in entries {
             match e.name.as_str() {
                 "manifest.json" => manifest_data = Some(e.data),
                 "module.efvm" => module_data = Some(e.data),
+                "module.roots" => roots = Some(e.data),
                 n if n.starts_with(ASSETS) && n.len() > ASSETS.len() => {
                     assets.insert(n[ASSETS.len()..].to_string(), e.data);
                 }
@@ -85,7 +90,7 @@ impl Package {
         let manifest = Manifest::from_json(text)?;
         let module = efevm::Module::decode(&module_bytes).map_err(PackageError::Module)?;
         check_module(&manifest, &module)?;
-        Ok(Package { manifest, module, module_bytes, assets, ignored })
+        Ok(Package { manifest, module, module_bytes, assets, roots, ignored })
     }
 
     /// Writes the canonical archive. Validates the manifest and the asset names; the caller
@@ -97,6 +102,17 @@ impl Package {
         module_bytes: &[u8],
         assets: &BTreeMap<String, Vec<u8>>,
     ) -> Result<Vec<u8>, PackageError> {
+        Self::write_with_roots(manifest, module_bytes, None, assets)
+    }
+
+    /// Like [`Package::write`], plus the optional `module.roots` entry (opaque bytes).
+    #[cfg(feature = "write")]
+    pub fn write_with_roots(
+        manifest: &Manifest,
+        module_bytes: &[u8],
+        roots: Option<&[u8]>,
+        assets: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<Vec<u8>, PackageError> {
         manifest.validate()?;
         let limits = ReadLimits::default();
         let json = manifest.to_json();
@@ -104,6 +120,7 @@ impl Package {
         let mut lower = HashSet::new();
         lower.insert("manifest.json".to_string());
         lower.insert("module.efvm".to_string());
+        lower.insert("module.roots".to_string());
         // BTreeMap iterates in byte order of the asset path, which is the order of the full
         // names since the prefix is shared.
         for (path, data) in assets {
@@ -122,6 +139,9 @@ impl Package {
             names.push((full, data));
         }
         let mut list: Vec<(&str, &[u8])> = vec![("manifest.json", json.as_bytes()), ("module.efvm", module_bytes)];
+        if let Some(r) = roots {
+            list.push(("module.roots", r));
+        }
         for (n, d) in &names {
             list.push((n.as_str(), d.as_slice()));
         }

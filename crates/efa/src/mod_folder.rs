@@ -42,6 +42,13 @@ impl BuildToml {
         self.wasm.as_deref().or_else(|| self.entry.ends_with(".wasm").then_some(self.entry.as_str()))
     }
 
+    /// True when `[build] entry` is a Buke source file (`.buke`). `prepare_mod` accepts such a
+    /// folder without assembling anything; the caller (core) compiles it with the Buke compiler.
+    /// A `wasm` build never counts as Buke.
+    pub fn is_buke(&self) -> bool {
+        self.wasm.is_none() && self.entry.ends_with(".buke")
+    }
+
     /// True when this mod builds from a `.wasm` file rather than `.efa` sources.
     pub fn is_wasm(&self) -> bool {
         self.wasm_path().is_some()
@@ -522,7 +529,7 @@ pub fn finish_mod(
     let mut out = BTreeMap::new();
     let mut total = 0u64;
     for rel in assets {
-        if rel == "manifest.json" || rel == "module.efvm" || rel == "engine" || rel.starts_with("engine/") {
+        if rel == "manifest.json" || rel == "module.efvm" || rel == "module.roots" || rel == "engine" || rel.starts_with("engine/") {
             return Err(format!("asset `{rel}`: the name is reserved"));
         }
         efemod::container::validate_entry_name(&format!("assets/{rel}"), &read_limits)
@@ -548,6 +555,12 @@ pub fn build_mod(
 ) -> Result<BuiltMod, String> {
     let ls = LimitedSource::new(src, limits);
     let p = prepare_mod(&ls, limits)?;
+    if p.build.is_buke() {
+        return Err(format!(
+            "`{}` is a Buke entry: compile it with the Buke compiler (buke), not the .efa assembler",
+            p.entry
+        ));
+    }
     let module = if p.build.is_wasm() {
         #[cfg(feature = "wasm")]
         {
@@ -870,6 +883,28 @@ doc = "No payload."
         let src = MemSource::new().with("mod.toml", &format!("{TOML}[build]\nwasm = \"../bad.wasm\"\n"));
         let e = prepare_mod(&src, &BuildLimits::default()).unwrap_err();
         assert!(e.contains("inside the mod folder"), "{e}");
+    }
+
+    #[test]
+    fn buke_entry_is_detected_and_prepared_without_assembling() {
+        assert!(!BuildToml::default().is_buke());
+        let src = MemSource::new()
+            .with("mod.toml", &format!("{TOML}[build]\nentry = \"src/main.buke\"\n"))
+            .with("src/main.buke", "fn main() {}\n");
+        let p = prepare_mod(&src, &BuildLimits::default()).unwrap();
+        assert!(p.build.is_buke() && !p.build.is_wasm());
+        assert_eq!(p.entry, "src/main.buke");
+        // build_mod refuses to assemble it as .efa, with a clear message.
+        let e = build_mod(&src, None, &[], &BuildLimits::default()).unwrap_err();
+        assert!(e.contains("Buke"), "{e}");
+        // other entries are not Buke
+        let efa = MemSource::new().with("mod.toml", TOML);
+        assert!(!prepare_mod(&efa, &BuildLimits::default()).unwrap().build.is_buke());
+        let w = read_mod_toml(&format!("{TOML}[build]\nwasm = \"a.wasm\"\n")).unwrap();
+        assert!(!w.build.is_buke());
+        // path escapes are still refused for a buke entry
+        let bad = MemSource::new().with("mod.toml", &format!("{TOML}[build]\nentry = \"../x.buke\"\n"));
+        assert!(prepare_mod(&bad, &BuildLimits::default()).is_err());
     }
 
     #[cfg(feature = "wasm")]

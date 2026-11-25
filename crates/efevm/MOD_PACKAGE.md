@@ -50,7 +50,7 @@ assets`. The defaults of `7z a` (solid, compressed header) are rejected.
 
 The **writer** (`container::write`, `Package::write`, feature `write`) produces a canonical
 archive, so the same inputs give the same bytes: entries in the order `manifest.json`,
-`module.efvm`, then assets sorted by name (byte order); one folder per non-empty entry with
+`module.efvm`, `module.roots` (when given, `Package::write_with_roots`), then assets sorted by name (byte order); one folder per non-empty entry with
 LZMA2 (`lzma-rust2`, preset 6, single-threaded, dictionary = the smallest LZMA2 size that holds
 the entry, at most 8 MiB) unless the compressed form is not smaller, then COPY; CRCs in the
 substreams info; empty entries as empty files without a stream; a plain header with sizes,
@@ -66,6 +66,7 @@ detection, not trust (signing is listed under "Later" in the roadmap).
 |---|---|---|
 | `manifest.json` | yes | the manifest (3) |
 | `module.efvm` | yes | the mod's one module (`SPEC.md`), usually with sections 12 `api` and 13 `interface` |
+| `module.roots` | no | opaque bytes (Buke GC root maps, `buke::abi::RootMaps::encode`); `Package::roots`; same size limit as the module; a package without it loads as before |
 | `assets/<path>` | no | any bytes; available to the mod and the game (e8-design 9.4) |
 | anything else | no | ignored by the reader and listed in `Package::ignored()`; `efescript inspect` prints a warning (this tolerates `__MACOSX/` and similar from hand-made archives) |
 
@@ -302,7 +303,7 @@ decoder's window also grows only with the decoded output.
 9. Manifest-against-module rules (3).
 
 The result is `efemod::Package { manifest: Manifest, module: efevm::Module, module_bytes,
-assets: BTreeMap<String, Vec<u8>>, ignored: Vec<String> }`. Errors are
+assets: BTreeMap<String, Vec<u8>>, roots: Option<Vec<u8>>, ignored: Vec<String> }`. Errors are
 `efemod::PackageError` with variants `TooLarge { what, size, limit }`, `Container(String)`,
 `BadEntryName { name, reason }`, `Missing(&'static str)`, `Crc { name }`, `Manifest(String)`
 (with the key path, for example ``dependencies[2].req: `^1.x` is not a range``),

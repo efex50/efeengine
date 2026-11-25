@@ -556,7 +556,7 @@ impl Scripting {
         ignored: Vec<String>,
     ) -> Package {
         let handled = routes.iter().filter_map(|(p, _)| assets.get(p).map(|b| (p.clone(), b.clone()))).collect();
-        Package { manifest: manifest.clone(), module: module.clone(), module_bytes, assets: handled, ignored }
+        Package { manifest: manifest.clone(), module: module.clone(), module_bytes, assets: handled, roots: None, ignored }
     }
 
     /// Steps 2 to 5 of the load sequence for a package that was read (or built from a folder).
@@ -570,7 +570,7 @@ impl Scripting {
         types: &mut TypeRegistry,
     ) -> Result<ModuleId, ModError> {
         let Built { pkg, label, hash } = b;
-        let Package { manifest, module, module_bytes, assets, ignored } = pkg;
+        let Package { manifest, module, module_bytes, assets, ignored, roots: _ } = pkg;
         self.check_already(&manifest.id, &hash)?;
         self.check_game(&manifest)?;
         self.check_id_clash(&manifest.id)?;
@@ -613,7 +613,7 @@ impl Scripting {
     /// the old version keeps running.
     pub(crate) fn reload_package_parsed(&mut self, idx: usize, b: Built, res: &mut Resources) -> Result<(), ModError> {
         let Built { pkg, label, hash } = b;
-        let Package { manifest, module, module_bytes, assets, ignored } = pkg;
+        let Package { manifest, module, module_bytes, assets, ignored, roots: _ } = pkg;
         let name = self.modules[idx].name.clone();
         if manifest.id != name {
             return Err(PackageError::Manifest(format!("id: the package is now `{}`, it was loaded as `{name}`", manifest.id)).into());
@@ -798,7 +798,7 @@ impl Scripting {
                 .map_err(|d| ModError::Build(d.to_string()))?
         };
         let built = finish_mod(prep, module, &src, assets, &limits).map_err(ModError::Build)?;
-        let pkg = Package { manifest: built.manifest, module: built.module, module_bytes: bytes, assets: built.assets, ignored: Vec::new() };
+        let pkg = Package { manifest: built.manifest, module: built.module, module_bytes: bytes, assets: built.assets, roots: None, ignored: Vec::new() };
         Ok(Built { pkg, label: label.to_string(), hash })
     }
 

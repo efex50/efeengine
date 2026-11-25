@@ -440,3 +440,168 @@ mod tests {
         assert_eq!(r2.sites[&(1, 2)], vec![0, 3]);
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// RootMaps binary encoding (stored as the optional `module.roots` entry of an `.efmod` package
+// and in the compile cache).
+//
+// Format, all little-endian:
+//   magic  "BKRM" | version u16 (=1)
+//   nsites u32 | nsites * { func u32, pc u32, nregs u16, nregs * reg u16 }   (sorted by (func, pc))
+//   nglobals u32 | nglobals * u32
+// `decode` is total: every count is checked against the remaining bytes and a hard cap, and
+// trailing bytes are rejected.
+// ---------------------------------------------------------------------------------------------
+
+const ROOTS_MAGIC: &[u8; 4] = b"BKRM";
+const ROOTS_VERSION: u16 = 1;
+/// Upper bounds applied by `RootMaps::decode`.
+const ROOTS_MAX_SITES: usize = 8 * 1024 * 1024;
+const ROOTS_MAX_GLOBALS: usize = 1024 * 1024;
+
+impl RootMaps {
+    /// Serialize to the compact versioned format described above.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(16 + self.sites.len() * 12 + self.globals.len() * 4);
+        out.extend_from_slice(ROOTS_MAGIC);
+        out.extend_from_slice(&ROOTS_VERSION.to_le_bytes());
+        out.extend_from_slice(&(self.sites.len() as u32).to_le_bytes());
+        for (&(func, pc), regs) in &self.sites {
+            out.extend_from_slice(&func.to_le_bytes());
+            out.extend_from_slice(&pc.to_le_bytes());
+            let n = regs.len().min(u16::MAX as usize);
+            out.extend_from_slice(&(n as u16).to_le_bytes());
+            for r in &regs[..n] {
+                out.extend_from_slice(&r.to_le_bytes());
+            }
+        }
+        out.extend_from_slice(&(self.globals.len() as u32).to_le_bytes());
+        for g in &self.globals {
+            out.extend_from_slice(&g.to_le_bytes());
+        }
+        out
+    }
+
+    /// Parse bytes produced by [`RootMaps::encode`]. Never panics; any malformed input is an `Err`.
+    pub fn decode(bytes: &[u8]) -> Result<RootMaps, String> {
+        struct Rd<'a>(&'a [u8]);
+        impl<'a> Rd<'a> {
+            fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
+                if self.0.len() < n {
+                    return Err("root maps: truncated".into());
+                }
+                let (a, b) = self.0.split_at(n);
+                self.0 = b;
+                Ok(a)
+            }
+            fn u16(&mut self) -> Result<u16, String> {
+                let b = self.take(2)?;
+                Ok(u16::from_le_bytes([b[0], b[1]]))
+            }
+            fn u32(&mut self) -> Result<u32, String> {
+                let b = self.take(4)?;
+                Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            }
+        }
+        let mut r = Rd(bytes);
+        if r.take(4)? != ROOTS_MAGIC {
+            return Err("root maps: bad magic".into());
+        }
+        let ver = r.u16()?;
+        if ver != ROOTS_VERSION {
+            return Err(format!("root maps: unsupported version {ver}"));
+        }
+        let nsites = r.u32()? as usize;
+        // each site is at least 10 bytes
+        if nsites > ROOTS_MAX_SITES || nsites > r.0.len() / 10 {
+            return Err("root maps: bad site count".into());
+        }
+        let mut sites = BTreeMap::new();
+        for _ in 0..nsites {
+            let func = r.u32()?;
+            let pc = r.u32()?;
+            let n = r.u16()? as usize;
+            let raw = r.take(n * 2)?;
+            let regs: Vec<u16> = raw.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            if sites.insert((func, pc), regs).is_some() {
+                return Err("root maps: duplicate site".into());
+            }
+        }
+        let ng = r.u32()? as usize;
+        if ng > ROOTS_MAX_GLOBALS || ng > r.0.len() / 4 {
+            return Err("root maps: bad global count".into());
+        }
+        let mut globals = Vec::with_capacity(ng);
+        for _ in 0..ng {
+            globals.push(r.u32()?);
+        }
+        if !r.0.is_empty() {
+            return Err("root maps: trailing bytes".into());
+        }
+        Ok(RootMaps { sites, globals })
+    }
+}
+
+#[cfg(test)]
+mod root_maps_codec_tests {
+    use super::*;
+
+    fn sample(n: u32) -> RootMaps {
+        let mut r = RootMaps::default();
+        for i in 0..n {
+            r.sites.insert((i % 7, i * 3), (0..(i % 5) as u16).collect());
+        }
+        r.globals = vec![0, 5, 9];
+        r
+    }
+
+    #[test]
+    fn round_trip() {
+        for n in [0, 1, 500] {
+            let r = sample(n);
+            let d = RootMaps::decode(&r.encode()).unwrap();
+            assert_eq!(d.sites, r.sites);
+            assert_eq!(d.globals, r.globals);
+        }
+        let e = RootMaps::default();
+        let d = RootMaps::decode(&e.encode()).unwrap();
+        assert!(d.sites.is_empty() && d.globals.is_empty());
+    }
+
+    #[test]
+    fn every_truncation_is_err() {
+        let b = sample(20).encode();
+        for i in 0..b.len() {
+            assert!(RootMaps::decode(&b[..i]).is_err(), "len {i}");
+        }
+        let mut t = b.clone();
+        t.push(0);
+        assert!(RootMaps::decode(&t).is_err());
+    }
+
+    #[test]
+    fn garbage_never_panics() {
+        let mut s = 0x1234_5678_9abc_def0u64;
+        let good = sample(10).encode();
+        for round in 0..2000usize {
+            let v: Vec<u8> = (0..(round % 64))
+                .map(|_| {
+                    s ^= s << 13;
+                    s ^= s >> 7;
+                    s ^= s << 17;
+                    s as u8
+                })
+                .collect();
+            let _ = RootMaps::decode(&v);
+            if round % 2 == 0 {
+                let mut m = good.clone();
+                s ^= s << 13;
+                s ^= s >> 7;
+                s ^= s << 17;
+                let i = (s as usize) % m.len();
+                m[i] ^= (s >> 32) as u8 | 1;
+                let _ = RootMaps::decode(&m);
+            }
+        }
+    }
+}
