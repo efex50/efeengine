@@ -1,6 +1,6 @@
-# Büke Language and Runtime Architecture (`büke_lang`)
+# Büke Language and Runtime Architecture (`buke_lang`)
 
-> English translation of [büke_lang_tr.md](büke_lang_tr.md). The Turkish file is the original; keep both in sync.
+> English translation of [buke_lang_tr.md](buke_lang_tr.md). The Turkish file is the original; keep both in sync.
 
 Status: Design and Verified Architecture Specification (v1.2, 2026-11-25: GC and REPL design reviewed, code references verified; see Section 8)  
 Target: a safe (sandboxed), high-performance, **general-purpose** language with Python and GDScript syntax, running on `efeengine` (`efevm` + `efevm-jit` + `efemod` + `wasm32`); also the game/mod language and the language of the **REPL developer console**.  
