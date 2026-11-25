@@ -189,3 +189,26 @@ fn two_sessions_are_independent() {
     assert_eq!(ev(&mut e, &mut b, "v\n"), "2");
     assert_ne!(a.module_id(), b.module_id());
 }
+
+#[test]
+fn repl_conversions_pairs_and_helpers() {
+    both(|jit| {
+        let (mut e, mut s) = session(jit);
+        assert_eq!(ev(&mut e, &mut s, "int(\"12\") + 1\n"), "13");
+        assert_eq!(ev(&mut e, &mut s, "float(\"2.5\")\n"), "2.5");
+        let m = runtime_err(&mut e, &mut s, "int(\"zz\")\n");
+        assert!(m.contains("cannot convert \"zz\" to int"), "{m}");
+        ev(&mut e, &mut s, "var d = {\"a\": 1, \"b\": 2}\nvar out = []\nfor k, v in d:\n    out.push(k + str(v))\n");
+        assert_eq!(ev(&mut e, &mut s, "out\n"), "['a1', 'b2']");
+        assert_eq!(ev(&mut e, &mut s, "d.keys()\n"), "['a', 'b']");
+        ev(&mut e, &mut s, "var l = [1, 2, 3]\nvar c = l.copy()\nc.push(4)\n");
+        assert_eq!(ev(&mut e, &mut s, "l\n"), "[1, 2, 3]");
+        assert_eq!(ev(&mut e, &mut s, "c\n"), "[1, 2, 3, 4]");
+        // an undefined name is a compile error, but a name lost from the session traps clearly
+        ev(&mut e, &mut s, "func g(a):\n    return a\nfunc h():\n    return g(1)\n");
+        assert_eq!(ev(&mut e, &mut s, "h()\n"), "1");
+        ev(&mut e, &mut s, "var g = 0\n");
+        let m = runtime_err(&mut e, &mut s, "h()\n");
+        assert!(m.contains("not a function"), "{m}");
+    });
+}

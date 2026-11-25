@@ -294,3 +294,127 @@ fn engine_load_buke_runs_init_at_once() {
     let err = e.load_buke("game", "print(1)\n").unwrap_err();
     assert!(matches!(err, efeengine_core::scripting::LoadBukeError::Script(_)), "{err}");
 }
+
+// ---- B2 D0: trap messages, conversions, pairs, helpers, gc_collect, reload -----------------
+
+fn errors_of(lines: &[(LogLevel, String)]) -> Vec<String> {
+    lines.iter().filter(|l| l.0 == LogLevel::Error).map(|l| l.1.clone()).collect()
+}
+
+#[test]
+fn int_and_float_of_strings() {
+    both(|b| {
+        let src = "\
+print(int(\"12\") + 1)
+print(int(\" -4 \"))
+print(int(3.99))
+print(int(true))
+print(float(\"2.5\"))
+print(float(\"2.5\") * 2.0)
+print(float(7))
+var a = \"41\"
+print(int(a) + 1)
+";
+        let (_e, _id, lines) = run(src, 1, b);
+        assert_eq!(infos(&lines), prefixed(&["13", "-4", "3", "1", "2.5", "5.0", "7.0", "42"]), "{lines:?}");
+        assert!(errors_of(&lines).is_empty(), "{lines:?}");
+    });
+}
+
+#[test]
+fn bad_conversions_trap_with_a_clear_message() {
+    both(|b| {
+        for (src, want) in [
+            ("print(\"before\")\nprint(int(\"abc\"))\nprint(\"after\")\n", "cannot convert \"abc\" to int"),
+            ("print(float(\"1.2.3\"))\n", "cannot convert \"1.2.3\" to float"),
+            ("print(int(\"99999999999999999999\"))\n", "cannot convert"),
+            ("func f(x):\n    return int(x)\nprint(f([1]))\n", "got list"),
+            ("func f(x):\n    return float(x)\nprint(f(null))\n", "got null"),
+        ] {
+            let (_e, _id, lines) = run(src, 1, b);
+            let errs = errors_of(&lines);
+            assert_eq!(errs.len(), 1, "{src}: {lines:?}");
+            assert!(errs[0].contains(want), "{src}: {}", errs[0]);
+            assert!(errs[0].contains("[game]"), "{}", errs[0]);
+        }
+        // the program stopped at the trap
+        let (_e, _id, lines) = run("print(\"before\")\nprint(int(\"abc\"))\nprint(\"after\")\n", 1, b);
+        assert_eq!(infos(&lines), prefixed(&["before"]), "{lines:?}");
+    });
+}
+
+#[test]
+fn generated_code_traps_say_what_went_wrong() {
+    both(|b| {
+        // a failed unbox names both types
+        let (_e, _id, lines) = run("func f(n: int) -> int:\n    return n\nvar s = \"x\"\nprint(f(s))\n", 1, b);
+        assert!(errors_of(&lines).iter().any(|e| e.contains("expected int, got str")), "{lines:?}");
+        // a typed bool given an int
+        let (_e, _id, lines) = run("func f(x: bool) -> bool:\n    return x\nvar a = 1\nprint(f(a))\n", 1, b);
+        assert!(errors_of(&lines).iter().any(|e| e.contains("expected a bool")), "{lines:?}");
+        // a string longer than the 8 KiB bridge to the engine
+        let (_e, _id, lines) = run("var s = \"xy\"\nfor i in 0..13:\n    s = s + s\nengine.log.info(s)\n", 1, b);
+        assert!(errors_of(&lines).iter().any(|e| e.contains("too long")), "{lines:?}");
+    });
+}
+
+#[test]
+fn dict_pairs_keys_and_list_helpers() {
+    both(|b| {
+        let src = "\
+var d := {\"b\": 2, \"a\": 1, \"c\": 3}
+for k, v in d:
+    print(k + \"=\" + str(v))
+print(d.keys())
+var l := [5, 6, 5, 7]
+var c := l.copy()
+l.remove(5)
+print(l)
+print(c)
+print(l.pop(0))
+print(l)
+print(l.pop())
+print(l.is_empty())
+l.pop()
+print(l.is_empty())
+print(d.is_empty())
+l.remove(1)
+";
+        let (_e, _id, lines) = run(src, 1, b);
+        assert_eq!(
+            infos(&lines),
+            prefixed(&["b=2", "a=1", "c=3", "['b', 'a', 'c']", "[6, 5, 7]", "[5, 6, 5, 7]", "6", "[5, 7]", "7", "false", "true", "false"]),
+            "{lines:?}"
+        );
+        let errs = errors_of(&lines);
+        assert_eq!(errs.len(), 1, "{lines:?}");
+        assert!(errs[0].contains("not in the list"), "{}", errs[0]);
+    });
+}
+
+#[test]
+fn gc_collect_from_a_game_script_runs_a_collection() {
+    both(|b| {
+        let src = "\
+var keep := [1, 2, 3]
+func init():
+    var junk := \"a\" + \"b\"
+    gc_collect()
+    print(len(keep))
+";
+        let (e, id, lines) = run(src, 1, b);
+        assert_eq!(infos(&lines), prefixed(&["3"]), "{lines:?}");
+        let st = e.scripting().buke_stats(id).expect("a heap");
+        assert_eq!(st.collections, 1, "{st:?}");
+        assert_eq!(st.skipped_collections, 0, "{st:?}");
+    });
+}
+
+#[test]
+fn gc_collect_traps_in_a_mod() {
+    let mut e = engine(ScriptBackend::Interpreter);
+    let compiled = efeengine_core::buke::compile("gc_collect()\n", "greedy.buke", &e.api_index()).unwrap_or_else(|err| panic!("{err}"));
+    let _ = e.load_mod(&compiled.module.encode(), efeengine_core::mods::ModOptions::new("greedy"));
+    let errs: Vec<String> = e.scripting().log_lines().filter(|l| l.level == LogLevel::Error).map(|l| l.text.clone()).collect();
+    assert!(errs.iter().any(|t| t.contains("gc_collect is not available to mods")), "{errs:?}");
+}

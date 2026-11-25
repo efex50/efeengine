@@ -113,16 +113,27 @@ impl FnGen<'_, '_, '_> {
                 self.b.bind(exit);
                 Ok(())
             }
-            StmtKind::ForIn { var, iter, body } => {
+            StmtKind::ForIn { var, var2, iter, body } => {
                 let Some(Symbol::Local(slot)) = ck.symbol(var.id) else {
                     return internal(s.span, "loop variable without a local");
                 };
                 let slot = *slot;
+                let slot2 = match var2 {
+                    Some(v2) => match ck.symbol(v2.id) {
+                        Some(Symbol::Local(s2)) => Some(*s2),
+                        _ => return internal(s.span, "loop variable without a local"),
+                    },
+                    None => None,
+                };
                 let it = ck.ty(iter.id).clone();
                 let elem = match &it {
                     Type::List(t) => (**t).clone(),
                     Type::Dict(k, _) => (**k).clone(),
                     Type::Str => Type::Str,
+                    _ => Type::Any,
+                };
+                let val_ty = match &it {
+                    Type::Dict(_, v) => (**v).clone(),
                     _ => Type::Any,
                 };
                 let o = self.lower(iter)?.reg(s.span)?;
@@ -140,9 +151,21 @@ impl FnGen<'_, '_, '_> {
                 let n = self.host_raw(len_fn, &[HArg::R(obj)])?;
                 let done = self.bin(Op::I64GeS, idx, n)?;
                 self.b.br_if(done, exit);
-                let x = self.host_any(at_fn, &[HArg::R(obj), HArg::R(idx)])?;
-                let v = self.coerce(V::A(x), &Type::Any, &elem)?;
-                self.store_home(slot, v, &elem)?;
+                if let Some(slot2) = slot2 {
+                    // `for k, v in dict`: both from the entry at this insertion position
+                    let w = self.host("dict_iter_at", &[HArg::R(obj), HArg::R(idx)])?;
+                    let (kr, vr) = (self.any()?, self.any()?);
+                    self.b.mov(kr, w + 1);
+                    self.b.mov(vr, w + 2);
+                    let k = self.coerce(V::A(kr), &Type::Any, &elem)?;
+                    self.store_home(slot, k, &elem)?;
+                    let v = self.coerce(V::A(vr), &Type::Any, &val_ty)?;
+                    self.store_home(slot2, v, &val_ty)?;
+                } else {
+                    let x = self.host_any(at_fn, &[HArg::R(obj), HArg::R(idx)])?;
+                    let v = self.coerce(V::A(x), &Type::Any, &elem)?;
+                    self.store_home(slot, v, &elem)?;
+                }
                 self.loops.push((exit, cont));
                 let r = self.gen_block(body);
                 self.loops.pop();

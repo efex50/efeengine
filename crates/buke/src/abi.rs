@@ -257,7 +257,34 @@ pub const HOST_FUNCS: &[(&str, &[ValType], &[ValType])] = &[
     ("dict_remove", &[A, A], &[I]),
     ("dict_iter_at", &[A, A], &[I, A, A]),
     ("gc_collect", &[], &[]),
+    // B2 (D0): appended so the earlier indices stay put
+    ("trap", &[I], &[]),
+    ("int_of", &[A], &[A]),
+    ("float_of", &[A], &[A]),
+    ("list_copy", &[A], &[A]),
+    ("list_remove_value", &[A, A], &[]),
+    ("dict_keys", &[A], &[A]),
 ];
+
+/// `buke.trap` codes: failures of generated code that have no host function with a fitting
+/// message of their own.
+pub const TRAP_NOT_CALLABLE: i32 = 1;
+pub const TRAP_WRONG_ARITY: i32 = 2;
+pub const TRAP_STR_TOO_LONG: i32 = 3;
+pub const TRAP_NOT_BOOL: i32 = 4;
+pub const TRAP_UNDEFINED_NAME: i32 = 5;
+
+/// The trap message of `buke.trap(code)`.
+pub fn trap_message(code: i32) -> String {
+    match code {
+        TRAP_NOT_CALLABLE => "buke: call of a value that is not a function".into(),
+        TRAP_WRONG_ARITY => "buke: wrong number of arguments in the call".into(),
+        TRAP_STR_TOO_LONG => "buke: string is too long to pass to the engine (the limit is the 8 KiB bridge buffer)".into(),
+        TRAP_NOT_BOOL => "buke: expected a bool".into(),
+        TRAP_UNDEFINED_NAME => "buke: undefined name (not defined in this session)".into(),
+        other => format!("buke: trap (code {other})"),
+    }
+}
 
 /// The lowered signature of `buke.<name>`, if it exists.
 pub fn host_sig(name: &str) -> Option<(&'static [ValType], &'static [ValType])> {
@@ -381,7 +408,7 @@ mod tests {
 
     #[test]
     fn host_table() {
-        assert_eq!(HOST_FUNCS.len(), 38);
+        assert_eq!(HOST_FUNCS.len(), 44);
         let mut names: Vec<_> = HOST_FUNCS.iter().map(|f| f.0).collect();
         names.sort_unstable();
         names.dedup();
@@ -390,6 +417,18 @@ mod tests {
         assert_eq!(host_sig("to_f64"), Some((&[A][..], &[ValType::F64][..])));
         assert_eq!(host_sig("dict_iter_at").map(|s| s.1.len()), Some(3));
         assert_eq!(host_sig("nope"), None);
+    }
+
+    #[test]
+    fn trap_messages_are_distinct_and_prefixed() {
+        let mut seen = std::collections::BTreeSet::new();
+        for c in 1..=5 {
+            let m = trap_message(c);
+            assert!(m.starts_with("buke: "), "{m}");
+            assert!(seen.insert(m), "duplicate message for code {c}");
+        }
+        assert_eq!(trap_message(99), "buke: trap (code 99)");
+        assert_eq!(host_sig("trap"), Some((&[I][..], &[][..])));
     }
 
     #[test]

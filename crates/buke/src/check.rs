@@ -125,6 +125,8 @@ pub enum Builtin {
     Max,
     Min,
     Abs,
+    /// `gc_collect()`: asks for a garbage collection (trusted modules and the REPL only).
+    GcCollect,
     /// The `Vec2(x, y)` constructor.
     Vec2,
 }
@@ -142,6 +144,7 @@ impl Builtin {
             Builtin::Max => "max",
             Builtin::Min => "min",
             Builtin::Abs => "abs",
+            Builtin::GcCollect => "gc_collect",
             Builtin::Vec2 => "Vec2",
         }
     }
@@ -158,6 +161,7 @@ impl Builtin {
             "max" => Builtin::Max,
             "min" => Builtin::Min,
             "abs" => Builtin::Abs,
+            "gc_collect" => Builtin::GcCollect,
             "Vec2" => Builtin::Vec2,
             _ => return None,
         })
@@ -171,9 +175,17 @@ impl Builtin {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Method {
     ListPush,
+    /// `pop()` (last element) and `pop(i)`.
     ListPop,
+    /// `remove(x)`: removes the first element equal to `x` (traps if there is none).
     ListRemove,
     ListLen,
+    /// `copy()`: a new list with the same elements.
+    ListCopy,
+    /// `is_empty()` on a list, dict or string.
+    IsEmpty,
+    /// `keys()`: a new list of the keys in insertion order.
+    DictKeys,
     DictGet,
     DictHas,
     DictRemove,
@@ -1167,20 +1179,26 @@ impl<'a> Checker<'a> {
                 self.ctx.loops -= 1;
                 self.pop_scope();
             }
-            StmtKind::ForIn { var, iter, body } => {
+            StmtKind::ForIn { var, var2, iter, body } => {
                 let it = self.value_with(iter, None);
-                let elem = match &it {
-                    Type::List(t) => (**t).clone(),
-                    Type::Dict(k, _) => (**k).clone(),
-                    Type::Str => Type::Str,
-                    Type::Any => Type::Any,
+                let (elem, val) = match &it {
+                    Type::List(t) => ((**t).clone(), Type::Any),
+                    Type::Dict(k, v) => ((**k).clone(), (**v).clone()),
+                    Type::Str => (Type::Str, Type::Any),
+                    Type::Any => (Type::Any, Type::Any),
                     other => {
                         self.error(iter.span, format!("`{other}` is not iterable (expected a List, Dict or str)"));
-                        Type::Any
+                        (Type::Any, Type::Any)
                     }
                 };
+                if var2.is_some() && !matches!(it, Type::Dict(..) | Type::Any) {
+                    self.error(iter.span, format!("`for k, v in` needs a Dict, found `{it}`"));
+                }
                 self.push_scope();
                 self.declare_local(var, elem, true, false);
+                if let Some(v2) = var2 {
+                    self.declare_local(v2, val, true, false);
+                }
                 self.ctx.loops += 1;
                 self.block(body);
                 self.ctx.loops -= 1;
@@ -1895,6 +1913,7 @@ impl<'a> Checker<'a> {
         let want = match b {
             Builtin::Print => None,
             Builtin::Max | Builtin::Min | Builtin::Vec2 => Some(2),
+            Builtin::GcCollect => Some(0),
             _ => Some(1),
         };
         let count_ok = match want {
@@ -1908,7 +1927,7 @@ impl<'a> Checker<'a> {
                 None => self.error(e.span, format!("`{name}` needs at least one argument")),
             }
             return match b {
-                Builtin::Print => Type::Void,
+                Builtin::Print | Builtin::GcCollect => Type::Void,
                 Builtin::Repr | Builtin::Str => Type::Str,
                 Builtin::Int | Builtin::Len | Builtin::TypeOf => Type::Int,
                 Builtin::Float => Type::Float,
@@ -1918,6 +1937,7 @@ impl<'a> Checker<'a> {
         }
         let a0 = args.first().map(|a| &a.value);
         match b {
+            Builtin::GcCollect => Type::Void,
             Builtin::Print => {
                 for (a, t) in args.iter().zip(&tys) {
                     self.coerce(&a.value, t, &Type::Any);
@@ -1987,9 +2007,12 @@ impl<'a> Checker<'a> {
         // (kind, parameter types, min args, result type)
         let spec: Option<(Method, Vec<Type>, usize, Type)> = match (&ot, name) {
             (Type::List(t), "push") => Some((Method::ListPush, vec![(**t).clone()], 1, Type::Void)),
-            (Type::List(t), "pop") => Some((Method::ListPop, vec![], 0, (**t).clone())),
-            (Type::List(t), "remove") => Some((Method::ListRemove, vec![Type::Int], 1, (**t).clone())),
+            (Type::List(t), "pop") => Some((Method::ListPop, vec![Type::Int], 0, (**t).clone())),
+            (Type::List(t), "remove") => Some((Method::ListRemove, vec![(**t).clone()], 1, Type::Void)),
             (Type::List(_), "len") => Some((Method::ListLen, vec![], 0, Type::Int)),
+            (Type::List(_), "copy") => Some((Method::ListCopy, vec![], 0, ot.clone())),
+            (Type::List(_) | Type::Dict(..) | Type::Str, "is_empty") => Some((Method::IsEmpty, vec![], 0, Type::Bool)),
+            (Type::Dict(k, _), "keys") => Some((Method::DictKeys, vec![], 0, Type::List(k.clone()))),
             (Type::Dict(k, v), "get") => Some((Method::DictGet, vec![(**k).clone(), (**v).clone()], 1, (**v).clone())),
             (Type::Dict(k, _), "has") => Some((Method::DictHas, vec![(**k).clone()], 1, Type::Bool)),
             (Type::Dict(k, _), "remove") => Some((Method::DictRemove, vec![(**k).clone()], 1, Type::Bool)),
@@ -1997,7 +2020,10 @@ impl<'a> Checker<'a> {
             (Type::Str, "len") => Some((Method::StrLen, vec![], 0, Type::Int)),
             (Type::Vec2, "length") => Some((Method::Vec2Length, vec![], 0, Type::Float)),
             (Type::Any, "push") => Some((Method::ListPush, vec![Type::Any], 1, Type::Void)),
-            (Type::Any, "pop") => Some((Method::ListPop, vec![], 0, Type::Any)),
+            (Type::Any, "pop") => Some((Method::ListPop, vec![Type::Int], 0, Type::Any)),
+            (Type::Any, "copy") => Some((Method::ListCopy, vec![], 0, Type::Any)),
+            (Type::Any, "is_empty") => Some((Method::IsEmpty, vec![], 0, Type::Bool)),
+            (Type::Any, "keys") => Some((Method::DictKeys, vec![], 0, Type::List(Box::new(Type::Any)))),
             (Type::Any, "len") => Some((Method::Len, vec![], 0, Type::Int)),
             (Type::Any, "get") => Some((Method::DictGet, vec![Type::Any, Type::Any], 1, Type::Any)),
             (Type::Any, "has") => Some((Method::DictHas, vec![Type::Any], 1, Type::Bool)),
@@ -2007,7 +2033,7 @@ impl<'a> Checker<'a> {
             let msg = if ot == Type::Any && name == "remove" {
                 "`remove` on a dynamic value is ambiguous (list index or dict key); give the variable a List or Dict type".to_string()
             } else if ot == Type::Any {
-                format!("unknown method `{name}` (dynamic values support push, pop, len, get and has)")
+                format!("unknown method `{name}` (dynamic values support push, pop, len, get, has, keys, copy and is_empty)")
             } else {
                 format!("type `{ot}` has no method `{name}`")
             };

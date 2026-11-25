@@ -523,15 +523,16 @@ impl Parser {
     fn for_stmt(&mut self) -> PResult<Stmt> {
         let kw = self.bump();
         let var = self.ident("a loop variable name")?;
+        let var2 = if self.eat(&Tok::Comma) { Some(self.ident("a loop variable name")?) } else { None };
         self.expect(&Tok::In)?;
         let first = self.expr()?;
-        if self.eat(&Tok::DotDot) {
+        if var2.is_none() && self.eat(&Tok::DotDot) {
             let end = self.expr()?;
             let body = self.colon_suite()?;
             return Ok(Stmt { span: kw.join(self.prev_span()), kind: StmtKind::ForRange { var, start: first, end, body } });
         }
         let body = self.colon_suite()?;
-        Ok(Stmt { span: kw.join(self.prev_span()), kind: StmtKind::ForIn { var, iter: first, body } })
+        Ok(Stmt { span: kw.join(self.prev_span()), kind: StmtKind::ForIn { var, var2, iter: first, body } })
     }
 
     fn match_stmt(&mut self) -> PResult<Stmt> {

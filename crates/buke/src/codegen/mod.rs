@@ -20,8 +20,8 @@
 //!   the same operands, which makes the host trap with its own message, followed by
 //!   `unreachable` as a backstop. Failures that have no host function with a fitting message
 //!   (not callable, string too long for the 8 KiB bridge, arity mismatch, wrong value kind
-//!   behind a typed `bool`) end in a bare `unreachable`; the trap location still maps to the
-//!   source line.
+//!   behind a typed `bool`, undefined session name) call `buke.trap(code)` (`abi::TRAP_*`),
+//!   which traps with a fixed message; the trap location maps to the source line.
 //! * NaN canonicalization happens at every boxing of an `f64` (`f64.ne t, x, x` +
 //!   `select`), which covers every f64 operation whose result is boxed.
 
@@ -258,8 +258,9 @@ pub(crate) enum TrapKind {
     /// The value `a` is not of kind `code` (`T_STR`, `T_LIST`, `T_DICT`): call the matching
     /// `buke.*_len`, which traps with its own message.
     Kind(i32),
-    /// A bare `unreachable`.
-    Plain,
+    /// `buke.trap(code)`: failures that have no host function with a fitting message
+    /// (`abi::TRAP_*`).
+    Code(i32),
 }
 
 pub(crate) struct Deferred {
@@ -468,7 +469,9 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
                     };
                     self.host(name, &[HArg::R(d.a)])?;
                 }
-                TrapKind::Plain => {}
+                TrapKind::Code(code) => {
+                    self.host("trap", &[HArg::I32(code)])?;
+                }
             }
             self.release(m);
             self.b.unreachable();
@@ -793,7 +796,7 @@ pub(crate) fn result_is_any(name: &str, j: usize) -> bool {
         (name, j),
         (
             "box_i64" | "box_entity" | "str_lit" | "str_concat" | "str_slice" | "to_str" | "repr" | "get_item" | "iter_at" | "list_new"
-                | "list_get" | "list_pop" | "list_remove" | "dict_new" | "dict_get",
+                | "list_get" | "list_pop" | "list_remove" | "dict_new" | "dict_get" | "int_of" | "float_of" | "list_copy" | "dict_keys",
             0
         ) | ("binop" | "unop", 1)
             | ("dict_iter_at", 1 | 2)

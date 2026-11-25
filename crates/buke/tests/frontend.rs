@@ -257,13 +257,16 @@ fn lists_dicts_and_indexing() {
 
 #[test]
 fn methods() {
-    let c = ok("var l: List[int] = []\nl.push(1)\nvar a: int = l.pop()\nvar n: int = l.len()\nvar r: int = l.remove(0)\nvar d: Dict[str, int] = {}\nvar h: bool = d.has(\"a\")\nvar g: int = d.get(\"a\", 0)\nvar k: bool = d.remove(\"a\")\nvar s := \"abc\"\nvar m: int = s.len()\nvar dyn = l\ndyn.push(3)\nvar dl: int = dyn.len()\n");
+    let c = ok("var l: List[int] = []\nl.push(1)\nvar a: int = l.pop()\nvar n: int = l.len()\nl.remove(0)\nvar r: int = l.pop(0)\nvar c: List[int] = l.copy()\nvar e: bool = l.is_empty()\nvar d: Dict[str, int] = {}\nvar h: bool = d.has(\"a\")\nvar g: int = d.get(\"a\", 0)\nvar k: bool = d.remove(\"a\")\nvar s := \"abc\"\nvar m: int = s.len()\nvar dyn = l\ndyn.push(3)\nvar dl: int = dyn.len()\n");
     let StmtKind::Expr(e) = &c.program.stmts[1].kind else { panic!() };
     let ExprKind::Call { callee, .. } = &e.kind else { panic!() };
     assert_eq!(c.symbol(callee.id), Some(&Symbol::Method(Method::ListPush)));
     assert_eq!(one("var l: List[int] = []\nl.push(\"a\")\n").3, "mismatched types: expected `int`, found `str`");
     assert_eq!(one("var l: List[int] = []\nl.frob()\n").3, "type `List[int]` has no method `frob`");
-    assert_eq!(one("var l: List[int] = []\nl.pop(1)\n").3, "method `pop` takes 0 arguments but 1 was given");
+    assert_eq!(one("var l: List[int] = []\nl.pop(1, 2)\n").3, "method `pop` takes 0 to 1 arguments but 2 were given");
+    assert_eq!(one("var l: List[int] = []\nl.remove(\"a\")\n").3, "mismatched types: expected `int`, found `str`");
+    assert_eq!(one("var l: List[int] = [1]\nfor k, v in l:\n    pass\n").3, "`for k, v in` needs a Dict, found `List[int]`");
+    assert_eq!(one("gc_collect(1)\n").3, "`gc_collect` takes 0 arguments but 1 was given");
     assert!(one("var x = 1\nx.remove(1)\n").3.contains("ambiguous"));
 }
 

@@ -160,6 +160,7 @@ impl FnGen<'_, '_, '_> {
         self.b.bind(slow);
         // not a bool: `unbox_i64` traps for non-numbers; a number is a type error as well
         self.host("unbox_i64", &[HArg::R(a)])?;
+        self.host("trap", &[HArg::I32(abi::TRAP_NOT_BOOL)])?;
         self.b.unreachable();
         self.b.bind(done);
         self.release(m);

@@ -276,6 +276,13 @@ fn fmt_float(f: f64) -> String {
     }
 }
 
+/// At most 40 characters of `s`, with `...` when cut (for error messages).
+fn clip(s: &str) -> String {
+    let mut it = s.chars();
+    let head: String = it.by_ref().take(40).collect();
+    if it.next().is_some() { format!("{head}...") } else { head }
+}
+
 fn quote_str(s: &str, out: &mut String) {
     out.push('\'');
     for ch in s.chars() {
@@ -571,7 +578,29 @@ impl BukeHeap {
     }
 
     pub fn unbox_i64(&self, a: u64) -> R<i64> {
-        self.int_of(a)?.map_or_else(|| err("not an int"), Ok)
+        match self.int_of(a)? {
+            Some(i) => Ok(i),
+            None => err(format!("expected int, got {}", self.type_name(a))),
+        }
+    }
+
+    /// The Buke name of the type of `a` (for error messages).
+    pub fn type_name(&self, a: u64) -> &'static str {
+        match self.type_of(a) {
+            Ok(T_NULL) => "null",
+            Ok(T_BOOL) => "bool",
+            Ok(T_INT) => "int",
+            Ok(T_FLOAT) => "float",
+            Ok(T_STR) => "str",
+            Ok(T_BYTES) => "bytes",
+            Ok(T_LIST) => "list",
+            Ok(T_DICT) => "dict",
+            Ok(T_ENTITY) => "entity",
+            Ok(T_SYMBOL) => "symbol",
+            Ok(T_FUNC) => "function",
+            Ok(T_WEAK) => "weak reference",
+            _ => "invalid value",
+        }
     }
 
     pub fn box_entity(&mut self, e: u64) -> R<u64> {
@@ -581,14 +610,75 @@ impl BukeHeap {
     pub fn unbox_entity(&self, a: u64) -> R<u64> {
         match self.view(a)? {
             View::Obj(_, HeapObj::Entity(e)) => Ok(*e),
-            _ => err("not an entity"),
+            _ => err(format!("expected entity, got {}", self.type_name(a))),
         }
     }
 
     pub fn to_f64(&self, a: u64) -> R<f64> {
         match self.num_of(a)? {
             Some(n) => Ok(n.f()),
-            None => err("not a number"),
+            None => err(format!("expected float, got {}", self.type_name(a))),
+        }
+    }
+
+    /// `int(a)`: an int stays, a float truncates toward zero, a bool is 0 or 1, a string is
+    /// parsed (surrounding whitespace allowed). Anything else, an unparsable string, a float
+    /// that is not finite or does not fit an `i64` traps.
+    pub fn convert_int(&mut self, a: u64) -> R<u64> {
+        let v = match self.num_of(a)? {
+            Some(Num::I(i)) => {
+                if matches!(decode(a), Value::Bool(_)) {
+                    i
+                } else {
+                    return Ok(a);
+                }
+            }
+            Some(Num::F(f)) => {
+                if !f.is_finite() {
+                    return err(format!("int(): cannot convert {} to int", fmt_float(f)));
+                }
+                let t = f.trunc();
+                if t < i64::MIN as f64 || t >= -(i64::MIN as f64) {
+                    return err("int(): float out of range for an int");
+                }
+                t as i64
+            }
+            None => match self.view(a)? {
+                View::Obj(_, HeapObj::Str(s)) => {
+                    let n = s.len();
+                    let parsed = s.trim().parse::<i64>();
+                    let text = clip(s);
+                    self.charge_n(n);
+                    match parsed {
+                        Ok(i) => i,
+                        Err(_) => return err(format!("int(): cannot convert \"{text}\" to int")),
+                    }
+                }
+                _ => return err(format!("int(): expected a number, bool or str, got {}", self.type_name(a))),
+            },
+        };
+        self.box_i64(v)
+    }
+
+    /// `float(a)`: a float stays, an int or bool converts, a string is parsed (surrounding
+    /// whitespace allowed; `inf` and `nan` are accepted). Anything else traps.
+    pub fn convert_float(&mut self, a: u64) -> R<u64> {
+        match self.num_of(a)? {
+            Some(Num::F(_)) => Ok(a),
+            Some(n @ Num::I(_)) => Ok(box_f64(n.f())),
+            None => match self.view(a)? {
+                View::Obj(_, HeapObj::Str(s)) => {
+                    let n = s.len();
+                    let parsed = s.trim().parse::<f64>();
+                    let text = clip(s);
+                    self.charge_n(n);
+                    match parsed {
+                        Ok(f) => Ok(box_f64(f)),
+                        Err(_) => err(format!("float(): cannot convert \"{text}\" to float")),
+                    }
+                }
+                _ => err(format!("float(): expected a number, bool or str, got {}", self.type_name(a))),
+            },
         }
     }
 
@@ -1270,6 +1360,42 @@ impl BukeHeap {
         let v = self.list_at_mut(idx)?.remove(j);
         self.resync(idx);
         Ok(v)
+    }
+
+    /// `l.copy()`: a new list with the same elements.
+    pub fn list_copy(&mut self, l: u64) -> R<u64> {
+        let items = self.list_ref(l)?.1.clone();
+        self.charge_n(items.len());
+        self.list_from(&items)
+    }
+
+    /// `l.remove(v)`: removes the first element equal to `v`; traps if there is none.
+    pub fn list_remove_value(&mut self, l: u64, v: u64) -> R<()> {
+        let items = self.list_ref(l)?.1.clone();
+        self.charge_n(items.len());
+        let mut found = None;
+        for (j, &x) in items.iter().enumerate() {
+            if self.eq(x, v)? {
+                found = Some(j);
+                break;
+            }
+        }
+        let Some(j) = found else { return err("list.remove(x): the value is not in the list") };
+        let idx = self.list_ref(l)?.0;
+        let list = self.list_at_mut(idx)?;
+        // `eq` cannot change the list, but never index blindly
+        if j < list.len() {
+            list.remove(j);
+        }
+        self.resync(idx);
+        Ok(())
+    }
+
+    /// `d.keys()`: a new list of the keys in insertion order.
+    pub fn dict_keys(&mut self, d: u64) -> R<u64> {
+        let keys: Vec<u64> = self.dict_ref(d)?.1.entries.iter().map(|e| e.kbits).collect();
+        self.charge_n(keys.len());
+        self.list_from(&keys)
     }
 
     pub fn dict_new(&mut self, cap: i64) -> R<u64> {
@@ -2075,8 +2201,9 @@ mod tests {
         assert!(msg(h.type_of(0xFFFD_0000_0000_0001)).contains("reserved"));
         assert_eq!(h.to_f64(i(3)).unwrap(), 3.0);
         assert_eq!(h.to_f64(box_f64(2.5)).unwrap(), 2.5);
-        assert!(msg(h.to_f64(st)).contains("not a number"));
-        assert!(msg(h.unbox_i64(box_f64(1.0))).contains("not an int"));
+        assert!(msg(h.to_f64(st)).contains("expected float, got str"));
+        assert!(msg(h.unbox_i64(box_f64(1.0))).contains("expected int, got float"));
+        assert!(msg(h.unbox_i64(st)).contains("expected int, got str"));
         assert_eq!(h.unbox_i64(TRUE).unwrap(), 1);
     }
 
@@ -2130,5 +2257,70 @@ mod tests {
             let _ = h.dict_remove(d, i(k));
         }
         assert_eq!(h.stats().bytes, 2 * OBJ_BASE);
+    }
+
+    #[test]
+    fn int_and_float_conversions() {
+        let mut h = heap();
+        let t = s(&mut h, " 12 ");
+        let r = h.convert_int(t).unwrap();
+        assert_eq!(h.unbox_i64(r).unwrap(), 12);
+        let t = s(&mut h, "-9223372036854775808");
+        let r = h.convert_int(t).unwrap();
+        assert_eq!(h.unbox_i64(r).unwrap(), i64::MIN);
+        assert_eq!(h.convert_int(box_f64(-2.9)).map(|r| h.unbox_i64(r).unwrap()).unwrap(), -2);
+        assert_eq!(h.convert_int(TRUE).map(|r| h.unbox_i64(r).unwrap()).unwrap(), 1);
+        assert_eq!(h.convert_int(i(5)).unwrap(), i(5));
+        let bad = s(&mut h, "twelve");
+        assert!(msg(h.convert_int(bad)).contains("cannot convert \"twelve\" to int"));
+        let big = s(&mut h, "9223372036854775808");
+        assert!(msg(h.convert_int(big)).contains("cannot convert"));
+        assert!(msg(h.convert_int(box_f64(f64::NAN))).contains("cannot convert nan"));
+        assert!(msg(h.convert_int(box_f64(1e300))).contains("out of range"));
+        assert!(msg(h.convert_int(NULL)).contains("got null"));
+        let l = h.list_new(0).unwrap();
+        assert!(msg(h.convert_int(l)).contains("got list"));
+        let t = s(&mut h, "2.5");
+        assert_eq!(decode(h.convert_float(t).unwrap()), Value::F64(2.5));
+        assert_eq!(decode(h.convert_float(i(3)).unwrap()), Value::F64(3.0));
+        assert_eq!(decode(h.convert_float(TRUE).unwrap()), Value::F64(1.0));
+        let bad = s(&mut h, "2,5");
+        assert!(msg(h.convert_float(bad)).contains("cannot convert \"2,5\" to float"));
+        assert!(msg(h.convert_float(NULL)).contains("got null"));
+        // long strings are clipped in the message
+        let long = s(&mut h, &"x".repeat(100));
+        let m = msg(h.convert_int(long));
+        assert!(m.contains("...") && m.len() < 120, "{m}");
+    }
+
+    #[test]
+    fn list_copy_remove_value_and_dict_keys() {
+        let mut h = heap();
+        let l = h.list_new(0).unwrap();
+        for x in [5, 6, 5, 7] {
+            h.list_push(l, i(x)).unwrap();
+        }
+        let c = h.list_copy(l).unwrap();
+        assert_ne!(c, l);
+        h.list_remove_value(l, i(5)).unwrap();
+        assert_eq!(h.repr(l), "[6, 5, 7]");
+        assert_eq!(h.repr(c), "[5, 6, 5, 7]", "the copy is independent");
+        let st = s(&mut h, "k");
+        let ls = h.list_new(0).unwrap();
+        h.list_push(ls, st).unwrap();
+        let again = s(&mut h, "k");
+        h.list_remove_value(ls, again).unwrap();
+        assert_eq!(h.list_len(ls).unwrap(), 0, "removal is by equality, not identity");
+        assert!(msg(h.list_remove_value(ls, i(1))).contains("not in the list"));
+        assert!(msg(h.list_copy(i(1))).contains("not a list"));
+        let d = h.dict_new(0).unwrap();
+        for (k, v) in [("b", 1), ("a", 2), ("c", 3)] {
+            let k = s(&mut h, k);
+            h.dict_set(d, k, i(v)).unwrap();
+        }
+        let ks = h.dict_keys(d).unwrap();
+        assert_eq!(h.repr(ks), "['b', 'a', 'c']");
+        assert_eq!(h.dict_len(d).unwrap(), 3);
+        assert!(msg(h.dict_keys(l)).contains("not a dict"));
     }
 }

@@ -335,12 +335,6 @@ fn compile_errors_are_reported_not_panicked() {
         Ok(_) => panic!("expected an error"),
     };
     assert!(e.to_string().contains("mismatched types"));
-    // unsupported in B1: reported as a diagnostic by codegen
-    let e = match buke::compile("var s := \"5\"\nprint(int(s))\n", "t.buke", &ix) {
-        Err(e) => e,
-        Ok(_) => panic!("expected an error"),
-    };
-    assert!(e.to_string().contains("not supported"), "{e}");
 }
 
 #[test]

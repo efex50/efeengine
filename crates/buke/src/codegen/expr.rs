@@ -69,10 +69,21 @@ impl<'c> FnGen<'_, '_, 'c> {
         Ok((s, k))
     }
 
+    /// Traps with `TRAP_UNDEFINED_NAME` unless the session dict has key `k`.
+    fn session_check(&mut self, s: u16, k: u16) -> CResult<()> {
+        let m = self.mark();
+        let has = self.host_raw("dict_has", &[HArg::R(s), HArg::R(k)])?;
+        let l = self.defer(TrapKind::Code(abi::TRAP_UNDEFINED_NAME), 0, 0);
+        self.b.br_ifz(has, l);
+        self.release(m);
+        Ok(())
+    }
+
     pub fn session_get(&mut self, name: &str) -> CResult<V> {
         let d = self.any()?;
         let m = self.mark();
         let (s, k) = self.session_regs(name)?;
+        self.session_check(s, k)?;
         let w = self.host("get_item", &[HArg::R(s), HArg::R(k)])?;
         self.b.mov(d, w);
         self.release(m);
@@ -391,15 +402,17 @@ impl<'c> FnGen<'_, '_, 'c> {
         };
         self.loc(e.span);
         let (s, k) = self.session_regs(name)?;
+        self.session_check(s, k)?;
         let f = self.host_any("get_item", &[HArg::R(s), HArg::R(k)])?;
         let m = self.mark();
         // must be a function reference with the right arity
-        let l = self.defer(TrapKind::Plain, 0, 0);
+        let l = self.defer(TrapKind::Code(abi::TRAP_NOT_CALLABLE), 0, 0);
         let k48 = self.c64(48)?;
         let t = self.bin(Op::I64ShrU, f, k48)?;
         let c = self.c64(abi::TAG_FUNC as i64)?;
         let ne = self.bin(Op::I64Ne, t, c)?;
         self.b.br_if(ne, l);
+        let l = self.defer(TrapKind::Code(abi::TRAP_WRONG_ARITY), 0, 0);
         let k32 = self.c64(32)?;
         let a = self.bin(Op::I64ShrU, f, k32)?;
         let mask = self.c64(0xFFFF)?;
@@ -450,7 +463,7 @@ impl<'c> FnGen<'_, '_, 'c> {
                     let m = self.mark();
                     let capr = self.c64(cap)?;
                     let big = self.bin(Op::I64GtU, n, capr)?;
-                    let l = self.defer(TrapKind::Plain, 0, 0);
+                    let l = self.defer(TrapKind::Code(abi::TRAP_STR_TOO_LONG), 0, 0);
                     self.b.br_if(big, l);
                     self.release(m);
                     slots.push(HArg::I64(base));
@@ -587,24 +600,9 @@ impl<'c> FnGen<'_, '_, 'c> {
                     (Type::Int, v) => Ok(v),
                     (Type::Float, V::F(r)) => Ok(V::I(self.un(Op::I64TruncF64S, r)?)),
                     (Type::Bool, V::B(r)) => Ok(V::I(self.un(Op::I64ExtendI32U, r)?)),
-                    (Type::Any, V::A(a)) => {
-                        let d = self.raw()?;
-                        let m = self.mark();
-                        let isf = self.b.new_label();
-                        let end = self.b.new_label();
-                        let ty = self.host_raw("type_of", &[HArg::R(a)])?;
-                        let c = self.c32(abi::T_FLOAT)?;
-                        let eq = self.bin(Op::I32Eq, ty, c)?;
-                        self.b.br_if(eq, isf);
-                        let i = self.unbox_int(a)?;
-                        self.b.mov(d, i);
-                        self.b.jmp(end);
-                        self.b.bind(isf);
-                        let f = self.unbox_float(a)?;
-                        self.b.op2(Op::I64TruncF64S, d, f);
-                        self.b.bind(end);
-                        self.release(m);
-                        Ok(V::I(d))
+                    (Type::Str | Type::Any, V::A(a)) => {
+                        let b = self.host_any("int_of", &[HArg::R(a)])?;
+                        Ok(V::I(self.unbox_int(b)?))
                     }
                     _ => err(sp, format!("`int` of a `{t}` is not supported yet in B1")),
                 }
@@ -617,9 +615,17 @@ impl<'c> FnGen<'_, '_, 'c> {
                     (Type::Float, v) => Ok(v),
                     (Type::Int, V::I(r)) => Ok(V::F(self.un(Op::F64ConvertI64S, r)?)),
                     (Type::Bool, V::B(r)) => Ok(V::F(self.un(Op::F64ConvertI32U, r)?)),
-                    (Type::Any, V::A(a)) => Ok(V::F(self.unbox_float(a)?)),
+                    (Type::Str | Type::Any, V::A(a)) => {
+                        let b = self.host_any("float_of", &[HArg::R(a)])?;
+                        Ok(V::F(self.unbox_float(b)?))
+                    }
                     _ => err(sp, format!("`float` of a `{t}` is not supported yet in B1")),
                 }
+            }
+            Builtin::GcCollect => {
+                self.loc(sp);
+                self.host("gc_collect", &[])?;
+                Ok(V::Void)
             }
             Builtin::Len => {
                 let t = ty_of(0);
@@ -777,15 +783,34 @@ impl<'c> FnGen<'_, '_, 'c> {
                 Ok(V::Void)
             }
             Method::ListPop => {
-                self.loc(sp);
-                let x = self.host_any("list_pop", &[HArg::R(r)])?;
+                let x = if args.is_empty() {
+                    self.loc(sp);
+                    self.host_any("list_pop", &[HArg::R(r)])?
+                } else {
+                    let i = self.gen_as(arg(0)?, &Type::Int)?.reg(sp)?;
+                    self.loc(sp);
+                    self.host_any("list_remove", &[HArg::R(r), HArg::R(i)])?
+                };
                 self.coerce(V::A(x), &Type::Any, &elem)
             }
             Method::ListRemove => {
-                let i = self.gen_as(arg(0)?, &Type::Int)?.reg(sp)?;
+                let v = self.gen_boxed(arg(0)?, &elem)?;
                 self.loc(sp);
-                let x = self.host_any("list_remove", &[HArg::R(r), HArg::R(i)])?;
-                self.coerce(V::A(x), &Type::Any, &elem)
+                self.host("list_remove_value", &[HArg::R(r), HArg::R(v)])?;
+                Ok(V::Void)
+            }
+            Method::ListCopy => Ok(V::A(self.host_any("list_copy", &[HArg::R(r)])?)),
+            Method::DictKeys => Ok(V::A(self.host_any("dict_keys", &[HArg::R(r)])?)),
+            Method::IsEmpty => {
+                let name = match &rt {
+                    Type::List(_) => "list_len",
+                    Type::Dict(..) => "dict_len",
+                    Type::Str => "str_len",
+                    _ => "len",
+                };
+                let n = self.host_raw(name, &[HArg::R(r)])?;
+                let z = self.c64(0)?;
+                Ok(V::B(self.bin(Op::I64Eq, n, z)?))
             }
             Method::ListLen => Ok(V::I(self.host_raw("list_len", &[HArg::R(r)])?)),
             Method::StrLen => Ok(V::I(self.host_raw("str_len", &[HArg::R(r)])?)),

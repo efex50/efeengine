@@ -628,8 +628,82 @@ pub fn registry() -> HostRegistry<Heap> {
         o[0] = pos.is_some() as u64;
         Ok(HostOk::Continue)
     });
-    reg(&mut r, "dict_iter_at", |_, _, _, _| trap("unsupported in the test host"));
-    reg(&mut r, "gc_collect", |_, _, _, _| Ok(HostOk::Continue));
+    reg(&mut r, "dict_iter_at", |h, _, a, o| match h.get(a[0]) {
+        Some(Obj::Dict(v)) => {
+            match v.get(a[1] as usize) {
+                Some((k, x)) => (o[0], o[1], o[2]) = (1, *k, *x),
+                None => (o[0], o[1], o[2]) = (0, abi::NULL, abi::NULL),
+            }
+            Ok(HostOk::Continue)
+        }
+        _ => trap("expected a Dict"),
+    });
+    reg(&mut r, "gc_collect", |h, _, _, _| {
+        h.calls.push("gc_collect".into());
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "trap", |_, _, a, _| Err(Trap::Host(abi::trap_message(a[0] as u32 as i32))));
+    reg(&mut r, "int_of", |h, _, a, o| {
+        o[0] = match abi::decode(a[0]) {
+            Value::F64(f) if f.is_finite() => h.box_int(f as i64),
+            Value::F64(_) => return trap("cannot convert a non-finite float to int"),
+            Value::Int(_) | Value::Bool(_) => match h.as_int(a[0]) {
+                Some(i) => h.box_int(i),
+                None => return trap("expected an int"),
+            },
+            _ => match h.str_of(a[0]) {
+                Some(s) => match s.trim().parse::<i64>() {
+                    Ok(i) => h.box_int(i),
+                    Err(_) => return trap(format!("cannot convert \"{s}\" to int")),
+                },
+                None => return trap("int() needs a number, bool or string"),
+            },
+        };
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "float_of", |h, _, a, o| {
+        o[0] = match abi::decode(a[0]) {
+            Value::F64(_) => a[0],
+            Value::Int(_) | Value::Bool(_) => bits(h.as_num(a[0]).unwrap_or(0.0)),
+            _ => match h.str_of(a[0]) {
+                Some(s) => match s.trim().parse::<f64>() {
+                    Ok(f) => abi::box_f64(f),
+                    Err(_) => return trap(format!("cannot convert \"{s}\" to float")),
+                },
+                None => return trap("float() needs a number, bool or string"),
+            },
+        };
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "list_copy", |h, _, a, o| match h.get(a[0]) {
+        Some(Obj::List(v)) => {
+            let c = v.clone();
+            o[0] = h.alloc(Obj::List(c));
+            Ok(HostOk::Continue)
+        }
+        _ => trap("expected a List"),
+    });
+    reg(&mut r, "list_remove_value", |h, _, a, _| {
+        let pos = match h.get(a[0]) {
+            Some(Obj::List(v)) => v.iter().position(|x| h.eq(*x, a[1])),
+            _ => return trap("expected a List"),
+        };
+        match (pos, h.objs.get_mut(abi_slot(a[0]))) {
+            (Some(p), Some(Obj::List(v))) => {
+                v.remove(p);
+                Ok(HostOk::Continue)
+            }
+            _ => trap("list.remove(x): value not in list"),
+        }
+    });
+    reg(&mut r, "dict_keys", |h, _, a, o| match h.get(a[0]) {
+        Some(Obj::Dict(v)) => {
+            let ks: Vec<u64> = v.iter().map(|(k, _)| *k).collect();
+            o[0] = h.alloc(Obj::List(ks));
+            Ok(HostOk::Continue)
+        }
+        _ => trap("expected a Dict"),
+    });
 
     // engine.test.*
     r.register(

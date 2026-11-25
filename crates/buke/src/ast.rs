@@ -90,8 +90,9 @@ pub enum StmtKind {
     While { cond: Expr, body: Block },
     /// `for v in start..end:` (integer range, end exclusive).
     ForRange { var: Ident, start: Expr, end: Expr, body: Block },
-    /// `for v in iterable:` (list elements, dict keys, string characters).
-    ForIn { var: Ident, iter: Expr, body: Block },
+    /// `for v in iterable:` (list elements, dict keys, string characters), or
+    /// `for k, v in dict:` (`var2` is the value variable).
+    ForIn { var: Ident, var2: Option<Ident>, iter: Expr, body: Block },
     Match { scrutinee: Expr, arms: Vec<MatchArm> },
 }
 

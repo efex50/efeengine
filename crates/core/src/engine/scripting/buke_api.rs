@@ -202,7 +202,9 @@ fn lists(r: &mut HostRegistry<ScriptHost>) -> Result<(), RegistryError> {
     unit(r, "list_set", "`l[i] = v`.", &[("l", T::I64), ("i", T::I64), ("v", T::I64)], |h, a| h.list_set(bits(a, 0)?, a.i64(1)?, bits(a, 2)?))?;
     unit(r, "list_push", "Append `v` (at most the module's collection length quota).", &[("l", T::I64), ("v", T::I64)], |h, a| h.list_push(bits(a, 0)?, bits(a, 1)?))?;
     any(r, "list_pop", "Remove and return the last element; an empty list traps.", &[("l", T::I64)], |h, a| h.list_pop(bits(a, 0)?))?;
-    any(r, "list_remove", "Remove and return element `i` (O(n), charged to the budget).", &[("l", T::I64), ("i", T::I64)], |h, a| h.list_remove(bits(a, 0)?, a.i64(1)?))
+    any(r, "list_remove", "Remove and return element `i` (`l.pop(i)`; O(n), charged to the budget).", &[("l", T::I64), ("i", T::I64)], |h, a| h.list_remove(bits(a, 0)?, a.i64(1)?))?;
+    any(r, "list_copy", "`l.copy()`: a new list with the same elements.", &[("l", T::I64)], |h, a| h.list_copy(bits(a, 0)?))?;
+    unit(r, "list_remove_value", "`l.remove(v)`: remove the first element equal to `v`; traps if there is none (O(n), charged to the budget).", &[("l", T::I64), ("v", T::I64)], |h, a| h.list_remove_value(bits(a, 0)?, bits(a, 1)?))
 }
 
 fn dicts(r: &mut HostRegistry<ScriptHost>) -> Result<(), RegistryError> {
@@ -212,6 +214,7 @@ fn dicts(r: &mut HostRegistry<ScriptHost>) -> Result<(), RegistryError> {
     unit(r, "dict_set", "`d[k] = v` (keys: null, bool, number, string, entity, symbol; lists and dicts are unhashable).", &[("d", T::I64), ("k", T::I64), ("v", T::I64)], |h, a| h.dict_set(bits(a, 0)?, bits(a, 1)?, bits(a, 2)?))?;
     boolean(r, "dict_has", "`k in d`.", &[("d", T::I64), ("k", T::I64)], |h, a| h.dict_has(bits(a, 0)?, bits(a, 1)?))?;
     boolean(r, "dict_remove", "Remove key `k`; true if it was there. The rest keeps its insertion order (O(n)).", &[("d", T::I64), ("k", T::I64)], |h, a| h.dict_remove(bits(a, 0)?, bits(a, 1)?))?;
+    any(r, "dict_keys", "`d.keys()`: a new list of the keys in insertion order.", &[("d", T::I64)], |h, a| h.dict_keys(bits(a, 0)?))?;
     reg(
         r,
         "dict_iter_at",
@@ -234,6 +237,16 @@ fn dicts(r: &mut HostRegistry<ScriptHost>) -> Result<(), RegistryError> {
 }
 
 fn misc(r: &mut HostRegistry<ScriptHost>) -> Result<(), RegistryError> {
+    any(r, "int_of", "`int(a)`: an int stays, a float truncates toward zero, a bool is 0 or 1, a string is parsed; anything else, a bad string or an out-of-range float traps.", &[("a", T::I64)], |h, a| h.convert_int(bits(a, 0)?))?;
+    any(r, "float_of", "`float(a)`: a float stays, an int or bool converts, a string is parsed; anything else or a bad string traps.", &[("a", T::I64)], |h, a| h.convert_float(bits(a, 0)?))?;
+    reg(
+        r,
+        "trap",
+        "Trap with a fixed message for a failure of generated code (code 1 not callable, 2 wrong number of arguments, 3 string too long for the engine bridge, 4 expected a bool, 5 undefined name; other codes give a generic message).",
+        &[("code", T::I32)],
+        &[],
+        |_c, a, _res| Err(Trap::Host(buke::abi::trap_message(a.i32(0)?))),
+    )?;
     reg(
         r,
         "gc_collect",
