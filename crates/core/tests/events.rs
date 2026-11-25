@@ -700,3 +700,24 @@ mod send_now {
         assert_eq!(v[3], ("update", vec![9]));
     }
 }
+
+#[test]
+fn a_host_only_event_cannot_be_sent_by_a_script_but_a_normal_one_can() {
+    let (mut e, _got) = engine();
+    e.scripting_mut().set_host_only_event("game.score");
+    // game.reset is normal: the send works
+    e.load_module("ok_sender", &spammer(&e, 1).encode()).unwrap();
+    e.run_frames(2, 1.0 / 60.0);
+    assert!(errors(&e).is_empty(), "{:?}", errors(&e));
+    // game.score is host-only: the script's send traps
+    let id = e.load_module("forger", &score_sender(&e).encode()).unwrap();
+    e.run_frames(2, 1.0 / 60.0);
+    assert!(
+        errors(&e).iter().any(|l| l.contains("forger") && l.contains("can only be sent by the host")),
+        "{:?}",
+        errors(&e)
+    );
+    e.unload_module(id).unwrap();
+    // Rust may still send it
+    e.send_script_event("game.score", &[0; 8]).unwrap();
+}

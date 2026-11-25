@@ -206,6 +206,18 @@ impl<'a> Ctx<'a> {
         Ok(())
     }
 
+    /// Like [`send_script_event`](Self::send_script_event), but only module `module` receives it
+    /// (the target is fixed now; other modules and [`script_events`](Self::script_events) never
+    /// see it). Same checks and timing: readable by that module during the next frame.
+    pub fn send_script_event_to(&mut self, module: crate::engine::scripting::ModuleId, event: &str, payload: &[u8]) -> Result<(), crate::engine::scripting::ScriptEventError> {
+        self.scripting.check_event(event, payload.len())?;
+        self.events.send(crate::engine::scripting::TargetedScriptEvent {
+            module,
+            event: crate::engine::scripting::ScriptEvent { event: event.to_string(), payload: payload.to_vec() },
+        });
+        Ok(())
+    }
+
     /// The payloads of the script events `event` (`namespace.name`) readable this frame, in
     /// send order (sent by scripts or by Rust last frame). Entries whose size is not the
     /// registered payload size are skipped.

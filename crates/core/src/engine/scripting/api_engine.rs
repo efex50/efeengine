@@ -544,6 +544,9 @@ fn events_api(r: &mut HostRegistry<ScriptHost>) -> Result<(), RegistryError> {
             .param("payload", T::Ptr),
         |c, a, _res| {
             let ev = event_of(c, "send", a.i32(0)?)?;
+            if c.host().is_host_only_event(&ev.qualified()) {
+                return Err(Trap::Host(format!("engine.events.send: event `{}` can only be sent by the host, not by scripts", ev.qualified())));
+            }
             let ptr = a.ptr(1)?;
             let size = ev.payload_size() as u64;
             let payload = if size == 0 {

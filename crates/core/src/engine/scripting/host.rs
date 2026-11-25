@@ -155,6 +155,10 @@ pub(crate) struct FrameView {
     pub input: InputState,
     /// Script events readable this frame.
     pub events_in: Vec<ScriptEvent>,
+    /// Script events readable this frame by one module only: `(module id, event)`.
+    pub events_to: Vec<(u32, ScriptEvent)>,
+    /// Events scripts may not send.
+    pub host_only: Arc<std::collections::HashSet<String>>,
     /// Registered events and their payload sizes (qualified name).
     pub event_sizes: BTreeMap<String, usize>,
     /// Name of every module slot, by id (for error messages about modules outside a lane).
@@ -326,16 +330,22 @@ impl ScriptHost {
         &self.frame.input
     }
 
-    /// Script events readable this frame.
+    /// Broadcast script events readable this frame. Events sent to one module
+    /// ([`Ctx::send_script_event_to`](crate::engine::schedule::Ctx::send_script_event_to)) are not
+    /// included; [`events_named`](Self::events_named) yields them for the module they target.
     pub fn events(&self) -> &[ScriptEvent] {
         &self.frame.events_in
     }
 
     /// The payloads of the script events `event` (`namespace.name`) readable this frame, in
-    /// send order. Entries whose length differs from the registered payload size are skipped.
+    /// send order: the broadcast ones, then those sent to the running module with
+    /// `send_script_event_to`. Entries whose length differs from the registered payload size are skipped.
     pub fn events_named<'a>(&'a self, event: &'a str) -> impl Iterator<Item = &'a [u8]> + 'a {
         let size = self.frame.event_sizes.get(event).copied();
-        self.frame.events_in.iter().filter(move |e| e.event == event && Some(e.payload.len()) == size).map(|e| e.payload.as_slice())
+        let me = self.current.map(|m| m.0);
+        let broadcast = self.frame.events_in.iter();
+        let targeted = self.frame.events_to.iter().filter(move |(m, _)| Some(*m) == me).map(|(_, e)| e);
+        broadcast.chain(targeted).filter(move |e| e.event == event && Some(e.payload.len()) == size).map(|e| e.payload.as_slice())
     }
 
     /// Send the script event `event` (`namespace.name`, registered) with `payload` (exactly the
@@ -354,6 +364,11 @@ impl ScriptHost {
         }
         self.queue_event(ScriptEvent { event: event.to_string(), payload: payload.to_vec() });
         Ok(())
+    }
+
+    /// Whether scripts may not send the event `qualified` (see `Scripting::set_host_only_event`).
+    pub(crate) fn is_host_only_event(&self, qualified: &str) -> bool {
+        self.frame.host_only.contains(qualified)
     }
 
     /// Queue an already checked event, or count it as dropped over the cap.

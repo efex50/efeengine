@@ -86,6 +86,16 @@ pub struct ScriptEvent {
     pub payload: Vec<u8>,
 }
 
+/// A script event delivered to one module only (see
+/// [`Ctx::send_script_event_to`](crate::engine::schedule::Ctx::send_script_event_to)). The target is
+/// decided when the event is queued. Crate-private; scripts read it through
+/// [`ScriptHost::events_named`] like a broadcast one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TargetedScriptEvent {
+    pub module: ModuleId,
+    pub event: ScriptEvent,
+}
+
 /// Why a Rust-side send of a script event was refused (the event is not queued).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ScriptEventError {
@@ -249,6 +259,8 @@ pub struct Scripting {
     history: VecDeque<LogLine>,
     pub(crate) policy: Box<dyn ModPolicy>,
     pub(crate) warned: HashSet<String>,
+    /// Qualified events scripts may not send (see [`set_host_only_event`](Self::set_host_only_event)).
+    host_only_events: Arc<HashSet<String>>,
     pub(crate) cache: ScriptCache,
     pub(crate) handlers: Vec<Box<dyn AssetHandler>>,
     /// `(module, handler index)` of every handler that committed assets for a module.
@@ -282,6 +294,7 @@ impl Scripting {
             history: VecDeque::new(),
             policy: Box::new(DefaultPolicy),
             warned: HashSet::new(),
+            host_only_events: Arc::new(HashSet::new()),
             cache: ScriptCache::new(cache),
             handlers: Vec::new(),
             committed: Vec::new(),
@@ -534,8 +547,16 @@ impl Scripting {
         }
     }
 
+    /// Marks the registered event `qualified` (`namespace.name`) as host-only: a script that calls
+    /// `engine.events.send` for it traps. Rust sends (`Ctx::send_script_event`,
+    /// `Ctx::send_script_event_to`, `Engine::send_script_event`) are not affected. Use it for events
+    /// that carry facts a script must not forge, such as `audio.finished`.
+    pub fn set_host_only_event(&mut self, qualified: &str) {
+        Arc::make_mut(&mut self.host_only_events).insert(qualified.to_string());
+    }
+
     /// Move the world and this frame's data into the snapshot the lanes will share.
-    pub(crate) fn enter(&mut self, world: &mut World, types: &TypeRegistry, time: &Time, input: &InputState, events: Vec<ScriptEvent>) {
+    pub(crate) fn enter(&mut self, world: &mut World, types: &TypeRegistry, time: &Time, input: &InputState, events: Vec<ScriptEvent>, events_to: Vec<(u32, ScriptEvent)>) {
         let event_sizes = self
             .registry
             .events()
@@ -553,6 +574,8 @@ impl Scripting {
             time: time.clone(),
             input: input.clone(),
             events_in: events,
+            events_to,
+            host_only: self.host_only_events.clone(),
             event_sizes,
             module_names: Vec::new(),
             jobs: Vec::new(),

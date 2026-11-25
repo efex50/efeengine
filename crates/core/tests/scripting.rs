@@ -523,3 +523,76 @@ fn unknown_entry_and_unloaded_module_are_skipped_with_one_warning() {
     assert_eq!(warnings(&e).len(), 2, "{:?}", warnings(&e));
     assert!(errors(&e).is_empty());
 }
+
+/// A module whose `frame` reports `tag * 10 + (number of test.ping events it sees)`.
+fn ping_counter(e: &Engine, tag: i64) -> Module {
+    with_frame(
+        |mb| {
+            mb.event_ref("test", "ping", Some(("Ping", 4)));
+            vec![import(mb, e, "engine.events", "count"), import(mb, e, "engine.events", "read"), import(mb, e, "test", "report")]
+        },
+        |f, fns| {
+            let (count, read, report) = (fns[0], fns[1], fns[2]);
+            call_with(f, count, 10, &[A::I32(0)]);
+            f.op2(Op::I64ExtendI32S, 61, 10);
+            f.const_i64(62, tag * 10);
+            f.op3(Op::I64Add, 60, 61, 62);
+            f.call(report, 60);
+            // the payload of the first event, when there is one (read returns the size, or -1)
+            call_with(f, read, 10, &[A::I32(0), A::I32(0), A::I64(200)]);
+            f.const_i64(13, 0);
+            f.load(Op::I32Load, 14, 13, 200);
+            f.op2(Op::I64ExtendI32S, 61, 14);
+            f.const_i64(62, tag * 1000);
+            f.op3(Op::I64Add, 60, 61, 62);
+            f.call(report, 60);
+        },
+    )
+}
+
+#[test]
+fn targeted_script_events_reach_only_their_module() {
+    let (mut e, got) = engine_with_report();
+    register_ping_events(&mut e);
+    let a = e.load_module("alpha", &ping_counter(&e, 1).encode()).unwrap();
+    let b = e.load_module("beta", &ping_counter(&e, 2).encode()).unwrap();
+    let seen_by_rust = Arc::new(Mutex::new(0usize));
+    let sr = seen_by_rust.clone();
+    e.add_system(Stage::PostUpdate, move |cx| {
+        *sr.lock().unwrap() += cx.script_events("test.ping").count();
+        match cx.time.frame() {
+            // targeted: only `beta` reads it, in frame 1
+            0 => cx.send_script_event_to(b, "test.ping", &[7, 0, 0, 0]).unwrap(),
+            // broadcast: both read it, in frame 2
+            1 => cx.send_script_event("test.ping", &[9, 0, 0, 0]).unwrap(),
+            _ => {
+                // the same checks as the broadcast send
+                assert!(matches!(cx.send_script_event_to(b, "test.nope", &[]), Err(ScriptEventError::Unknown { .. })));
+                assert!(matches!(cx.send_script_event_to(b, "test.ping", &[1]), Err(ScriptEventError::Payload { expected: 4, got: 1, .. })));
+            }
+        }
+    });
+    let _ = a;
+    e.run_frames(3, 1.0 / 60.0);
+    assert!(errors(&e).is_empty(), "{:?}", errors(&e));
+    // Per frame, per module: the count report, then the first payload report (-1 when there is none).
+    // Lanes may report in any order within a frame, so compare each frame's four values sorted.
+    let got = got.lock().unwrap().clone();
+    assert_eq!(got.len(), 12, "{got:?}");
+    let mut frames: Vec<Vec<i64>> = got.chunks(4).map(|c| { let mut v = c.to_vec(); v.sort(); v }).collect();
+    // frame 0: nothing for anybody (the payload report is `tag * 1000 - 1`: read of a missing event gives -1 and loads 0)
+    let none = |tag: i64| (tag * 10, tag * 1000);
+    let mut expect0 = vec![none(1).0, none(1).1, none(2).0, none(2).1];
+    expect0.sort();
+    assert_eq!(frames.remove(0), expect0);
+    // frame 1: only beta (module 2) got the targeted ping with payload 7
+    let mut expect1 = vec![10, 1000, 21, 2007];
+    expect1.sort();
+    assert_eq!(frames.remove(0), expect1);
+    // frame 2: the broadcast ping reaches both
+    let mut expect2 = vec![11, 1009, 21, 2009];
+    expect2.sort();
+    assert_eq!(frames.remove(0), expect2);
+    // Rust-side readers only ever see the broadcast event (once, in frame 2)
+    assert_eq!(*seen_by_rust.lock().unwrap(), 1);
+}

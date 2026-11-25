@@ -66,8 +66,10 @@ pub(crate) fn script_system(cx: &mut Ctx<'_>) {
         }
     }
     let events: Vec<super::ScriptEvent> = cx.events::<super::ScriptEvent>().iter().cloned().collect();
+    let events_to: Vec<(u32, ScriptEvent)> =
+        cx.events::<super::TargetedScriptEvent>().iter().map(|t| (t.module.0, t.event.clone())).collect();
     let scripting = &mut *cx.scripting;
-    scripting.enter(cx.world, cx.types, cx.time, cx.input, events);
+    scripting.enter(cx.world, cx.types, cx.time, cx.input, events, events_to);
     scripting.run_frame(cx.exec);
     scripting.leave(cx.world, cx.commands);
     let out = scripting.take_events();
