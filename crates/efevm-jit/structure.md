@@ -13,7 +13,7 @@
 | Features | none |
 | Targets | native 64-bit hosts with a Cranelift ISA. On `wasm32` the library body is `#![cfg(not(target_arch = "wasm32"))]`, so it is empty and Cranelift dependencies are not built. |
 | Safety | all `unsafe` lives here (calling generated code, raw context pointers, `JITModule::free_memory`); every block has a `// SAFETY:` comment. `efevm` stays `#![forbid(unsafe_code)]`. |
-| Tests | 8 integration test files in `tests/` (`calls`, `debugger`, `examples`, `fuzz`, `limits`, `memory`, `ops`, `smoke`) plus shared helpers in `tests/common/` |
+| Tests | 9 integration test files in `tests/` (`calls`, `charge_frames`, `debugger`, `examples`, `fuzz`, `limits`, `memory`, `ops`, `smoke`) plus shared helpers in `tests/common/` |
 
 ## Public API
 ```rust
@@ -52,6 +52,7 @@ crates/efevm-jit/
     ├── ops.rs                  # arithmetic/compare/convert ops x edge inputs, trap kinds, select/br_table/globals/consts
     ├── memory.rs               # loads and stores x offsets x boundary/overflowing bases, memory.size/grow/copy/fill, globals
     ├── calls.rs                # test program under 8 budget sets, trap kinds, cross-backend resume, `step` mixed with JIT
+    ├── charge_frames.rs        `Caller::charge` extra budget from host calls and `fiber_frames` of suspended fibers, on the JIT
     ├── limits.rs               # `max_call_depth`/`max_registers` traps, tiny native stack fallbacks, `MAX_JIT_REGISTERS` refusal
     ├── debugger.rs             # verifies `efescript::debugger::Debugger` drops the JIT and never enters native code
     ├── fuzz.rs                 # J6 differential fuzzing (`fuzz_short` 150 cases, `#[ignore]` `fuzz_long` and `fuzz_stats`)
@@ -75,6 +76,7 @@ One Cranelift function per module function, default call conv of the host ISA (s
 - `JitBackend::run` (`backend.rs`) then calls `rebuild`: it lays the activations out in `FiberStack` exactly as the interpreter does (outermost first, `fp`s back to back, `max(nregs, np)` registers each, `frames` for callers, `func/pc/fp` for the innermost). So interpreter and JIT can resume each other's fibers.
 - Resume always enters the outermost activation with mode 1. `h_resume_frame` copies the next activation's registers (`Rt::cursor`) into a slot and tells whether it is the innermost. The entry then dispatches with a `Switch`: innermost jumps to the leader block at `pc` (budget is charged there as usual); a caller jumps to its call site (return pc - 1) in mode 1, which re-checks depth and registers (restoring the accounting), re-stores the window and calls the callee in mode 1, then continues like a normal return. No instruction is re-executed, no budget is charged for the re-entry.
 - Native stack: each function entry compares the stack pointer with `ctx.stack_limit` (address of a local in `run` minus `max_native_stack`). Below it: mode 0 suspends with the callee's fresh activation at pc 0 (before charging); mode 1 sets `Rt::keep` (activations from `saved.len()` on stay untouched in the `FiberStack`, the front ones are updated in place). `run` then finishes the resume with `run_interpreter` and the remaining counter, so deep recursion behaves exactly like the interpreter. The thread needs headroom of `max_native_stack` plus what host functions use.
+- Host-call charges: a host function's `Caller::charge(units)` adds its units to the budget in `h_host_call`, as the interpreter does. Frames of a suspended fiber are rebuilt in the interpreter layout, so `Instance::fiber_frames` returns the same `FrameView`s on both backends (`tests/charge_frames.rs`).
 - Done: results are copied from the Rust-side window to `stack.results`. Trap: `stack.trace` = `Rt::trace` (innermost fault first, then each caller's call instruction appended by `h_trap_frame`), `Exit::Trap` from `Rt::pending` (a host `Err` is stored there as is).
 
 ## Ops
@@ -87,6 +89,7 @@ All 181 ops of `Op::ALL` are lowered; `JitError::Unsupported` exists but is neve
 | `smoke.rs` | counting loop under all budget sets |
 | `ops.rs` | every arithmetic/compare/convert op x edge inputs (0, -1, MIN, MAX, shifts >= width, NaN, +-0, +-inf, range edges of every trunc, dirty upper halves), trap kinds, select/br_table/globals/consts |
 | `memory.rs` | every load and store x offsets x boundary and overflowing bases, `memory.size/grow` with remap, copy/fill charging, globals |
+| `charge_frames.rs` | `Caller::charge` extra budget from host calls, and `Instance::fiber_frames` of suspended fibers, on the JIT |
 | `calls.rs` | the program under 8 budget sets, trap kinds, cross-backend resume at every suspension point (JIT/interpreter alternating by pattern), `step` mixed with JIT resumes |
 | `limits.rs` | `max_call_depth` and `max_registers` traps at the same location, deep recursion past a tiny native stack (several limits, including 0), the program with a tiny native stack |
 | `debugger.rs` | the efescript debugger drops a JIT installed on its instance and never runs native code |

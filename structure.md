@@ -1,6 +1,6 @@
 # efeengine structure
 
-efeengine is a Rust game engine targeting both native desktop (SDL3 + wgpu / SDL_Renderer) and the web (`wasm32-unknown-unknown` + WebGPU / WebGL2 + Web Workers). It brings together an engine core, an `efecs` (`hecs` fork) ECS, a cross-platform UI stack (`efeui-core`, `efeengine-ui`, `efeengine-world-ui`), an external editor + IPC link + `.efproj` project format, and a sandboxed scripting/modding stack (`efevm`, optional Cranelift JIT `efevm-jit`, `.efa` assembler/linker `efa`, `.wasm` translator `efe-wasm`, guest SDK `efe-guest`, `.efmod` packager `efemod`, and the `efescript` toolchain). This file maps the repository; every crate under `crates/` has its own `structure.md` with the details.
+efeengine is a Rust game engine targeting both native desktop (SDL3 + wgpu / SDL_Renderer) and the web (`wasm32-unknown-unknown` + WebGPU / WebGL2 + Web Workers). It brings together an engine core, an `efecs` (`hecs` fork) ECS, a cross-platform UI stack (`efeui-core`, `efeengine-ui`, `efeengine-world-ui`), an external editor + IPC link + `.efproj` project format, and a sandboxed scripting/modding stack (`efevm`, optional Cranelift JIT `efevm-jit`, the Büke language compiler `buke`, `.efa` assembler/linker `efa`, `.wasm` translator `efe-wasm`, guest SDK `efe-guest`, `.efmod` packager `efemod`, and the `efescript` toolchain). This file maps the repository; every crate under `crates/` has its own `structure.md` with the details.
 
 ## Repository layout
 
@@ -33,6 +33,7 @@ efeengine/
 │   ├── project/                efeengine-project: `.efproj` XML project format, validation and scaffolding
 │   ├── efevm/                  efevm: v1 core VM (verified `.efvm` modules, register interpreter, fibers, budget, host imports)
 │   ├── efevm-jit/              efevm-jit: optional Cranelift JIT backend for efevm (native only)
+│   ├── buke/                   buke: Büke language compiler (lexer, parser, gradual checker, efevm codegen, REPL compiler); wasm32-compatible
 │   ├── efa/                    efa: `.efa` assembler, linker, and mod-folder builder (optional `.wasm` translation)
 │   ├── efemod/                 efemod: `.efmod` mod package reader/writer, manifest, components, dependency resolution
 │   ├── efe-wasm/               efe-wasm: WebAssembly (`.wasm`) → `.efvm` module translator for Rust/C mods
@@ -44,6 +45,7 @@ efeengine/
 │   └── efepages/               efepages: standalone sparse paged byte memory
 │       └── page_size_macro/    build-time PAGE_SIZE constant for efepages
 ├── examples/                   12 example games/demos (native bin + wasm lib): audio_demo, coin_dash*, custom_renderer, editor_demo, input_test, multi_window, script_demo, test_example, ui_demo
+├── buke/                       Büke language spec (buke_lang_en.md / buke_lang_tr.md)
 ├── docs/                       design notes and specs (rendering, threading, scenes, editor, UI, JIT, mod loading, etc.)
 ├── dist/                       generated web builds (gitignored)
 └── .github/workflows/          CI: cargo build + cargo test
@@ -66,6 +68,7 @@ efeengine/
 | `efeengine-project` | `crates/project` | lib | `.efproj` XML project manifest reader/writer, validator, and new-project scaffolder. | [crates/project/structure.md](crates/project/structure.md) |
 | `efevm` | `crates/efevm` | lib | Core bytecode VM: verified `.efvm` modules, register interpreter, fibers, fuel budget, host imports, `ApiIndex`, and pluggable execution backend trait; wasm32-compatible. | [crates/efevm/structure.md](crates/efevm/structure.md) |
 | `efevm-jit` | `crates/efevm-jit` | lib | Optional Cranelift JIT backend (`JitBackend`) for `efevm` on native targets (delegates to interpreter when unsupported/debugged). | [crates/efevm-jit/structure.md](crates/efevm-jit/structure.md) |
+| `buke` | `crates/buke` | lib | Büke language compiler: indentation-aware lexer, error-recovering parser, gradual type checker, efevm codegen with GC root maps, append-only REPL compiler; wasm32-compatible. | [crates/buke/structure.md](crates/buke/structure.md) |
 | `efa` | `crates/efa` | lib | `.efa` compiler run by the engine and toolchain: assembler (`asm`), linker (`link`), and mod-folder builder (`mod_folder`), with optional `.wasm` translation via `efe-wasm` (`wasm` feature). | [crates/efa/structure.md](crates/efa/structure.md) |
 | `efemod` | `crates/efemod` | lib (`write` feature for packer) | `.efmod` mod package container (7z reader + canonical writer), `Manifest` (`[meta]`, versions, dependencies), and mod-declared `components.toml` parsing. | [crates/efemod/structure.md](crates/efemod/structure.md) |
 | `efe-wasm` | `crates/efe-wasm` | lib | Translates WebAssembly (`.wasm`) guest modules into verified `.efvm` modules so mods can be written in Rust or C and run sandboxed on `efevm`. | [crates/efe-wasm/structure.md](crates/efe-wasm/structure.md) |
@@ -101,6 +104,7 @@ examples/* ──┬─► efeengine-core ──► efeengine-macros
              │        │
              │        ├──► efecs (`hecs`) ──► hecs-macros
              │        ├──► efevm
+             │        ├──► buke (feature `buke`) ──► efevm
              │        ├──► efemod ──► efevm
              │        ├──► efa (default feature `efa`) ──► efevm, efemod, calc, efe-wasm (feature `wasm`)
              │        ├──► efevm-jit (native feature `jit`) ──► efevm
@@ -116,6 +120,7 @@ efeengine-editor ──► efeengine-editor-link, efeengine-project
 xtask ──► efescript ──► efa (with `wasm`), efevm, efemod (with `write`), efe-wasm
 
 efe-guest                (standalone guest SDK, depended on by external WASM mod crates)
+buke ──► efevm                  (Büke compiler; efeengine-core uses it with feature `buke`)
 efepages ──► page_size_macro   (standalone)
 proc_macros, strtohx           (standalone legacy)
 ```
