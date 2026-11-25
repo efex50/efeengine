@@ -39,6 +39,8 @@ pub mod scripting {
     //! Running scripts: the VM host, script components, events and errors.
     pub use crate::engine::scripting::{Scripting, ScriptHost, ScriptStats, Script, ScriptEvent, ScriptEventError, ScriptError, ModuleId, ModuleInfo, LogLevel, LogLine};
     pub use crate::engine::config::{ScriptBackend, JitConfig};
+    #[cfg(feature = "buke")]
+    pub use crate::engine::scripting::buke_rt::{self, BukeHeap, BukeQuota, BukeStats, RootMaps};
 }
 
 pub mod mods {
@@ -109,6 +111,8 @@ pub use efemod;
 pub use efevm_jit;
 #[cfg(feature = "efa")]
 pub use efa;
+#[cfg(feature = "buke")]
+pub use buke;
 #[cfg(all(feature = "wasm-mods", not(target_arch = "wasm32")))]
 pub use efe_wasm;
 #[cfg(target_arch = "wasm32")]

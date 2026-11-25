@@ -78,6 +78,15 @@ pub(crate) struct ModuleSlot {
     /// What a loaded `.efmod` package adds (manifest, grant, assets); `None` for game modules
     /// and bare `load_mod` mods.
     pub package: Option<super::packages::PackageInfo>,
+    /// The module's Buke heap, created on the first `buke.*` call; dropped at unload.
+    #[cfg(feature = "buke")]
+    pub buke: Option<super::buke_rt::BukeHeap>,
+    /// Heap limits (the grant's for packaged mods, the defaults otherwise).
+    #[cfg(feature = "buke")]
+    pub buke_quota: super::buke_rt::BukeQuota,
+    /// Precise GC roots of the module's compiled code (see `Scripting::set_buke_roots`).
+    #[cfg(feature = "buke")]
+    pub buke_roots: Option<Arc<super::buke_rt::RootMaps>>,
     #[cfg(not(target_family = "wasm"))]
     pub watch: Option<Watch>,
 }
@@ -534,7 +543,19 @@ fn drive(
         Ok(f) => f,
         Err(e) => return (Err(RunError::Spawn(e)), 0),
     };
-    let (exit, units) = inst.resume_units(fiber, host, budget);
+    #[allow(unused_mut)]
+    let (mut exit, mut units) = inst.resume_units(fiber, host, budget);
+    // A Yield that a `buke.*` allocation asked for (its heap is over the soft threshold) is a
+    // garbage collection request: trace, sweep and resume the same fiber with the budget that
+    // is left. Any other Yield keeps the old meaning (the call ends, `RunError::Yielded`).
+    #[cfg(feature = "buke")]
+    while matches!(exit, Exit::Yield) {
+        let Some(cost) = super::buke_rt::gc_at_yield(inst, fiber, host) else { break };
+        units = units.saturating_add(cost);
+        let (e, u) = inst.resume_units(fiber, host, budget.saturating_sub(units));
+        exit = e;
+        units = units.saturating_add(u);
+    }
     let result = match exit {
         Exit::Done => Ok(inst.results(fiber).map(<[u64]>::to_vec).unwrap_or_default()),
         Exit::Trap(trap) => {
@@ -545,5 +566,7 @@ fn drive(
         Exit::Yield => Err(RunError::Yielded),
     };
     inst.remove_fiber(fiber);
+    #[cfg(feature = "buke")]
+    host.buke_flush_output();
     (result, units)
 }

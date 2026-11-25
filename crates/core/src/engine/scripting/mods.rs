@@ -83,6 +83,12 @@ fn link_error(name: &str, e: efevm::LoadError) -> ScriptError {
     }
 }
 
+/// The `buke` namespace (the Buke runtime's host functions) needs no permission: it only
+/// touches the calling module's own heap, which has quotas.
+pub(crate) fn is_buke_ns(ns: &str) -> bool {
+    ns == "buke"
+}
+
 fn is_allowed(allowed: &[String], ns: &str) -> bool {
     allowed.iter().any(|p| ns == p || ns.strip_prefix(p.as_str()).is_some_and(|r| r.starts_with('.')))
 }
@@ -135,7 +141,7 @@ impl Scripting {
             let mut bad: Vec<String> = Vec::new();
             let used = data.imports.iter().map(|i| i.namespace.as_str()).chain(data.event_namespaces());
             for ns in used {
-                if ns != name && !is_allowed(allowed, ns) && !bad.iter().any(|b| b == ns) {
+                if ns != name && !is_buke_ns(ns) && !is_allowed(allowed, ns) && !bad.iter().any(|b| b == ns) {
                     bad.push(ns.to_string());
                 }
             }
@@ -270,6 +276,12 @@ impl Scripting {
             pool_size: super::host::MIN_POOL,
             doc,
             package: None,
+            #[cfg(feature = "buke")]
+            buke: None,
+            #[cfg(feature = "buke")]
+            buke_quota: super::buke_rt::BukeQuota::default(),
+            #[cfg(feature = "buke")]
+            buke_roots: None,
             #[cfg(not(target_family = "wasm"))]
             watch: None,
         });
@@ -483,6 +495,11 @@ impl Scripting {
         slot.loaded = false;
         slot.instance = None;
         slot.package = None;
+        #[cfg(feature = "buke")]
+        {
+            slot.buke = None;
+            slot.buke_roots = None;
+        }
         #[cfg(not(target_family = "wasm"))]
         {
             slot.watch = None;
@@ -622,6 +639,13 @@ impl Scripting {
         slot.instance = Some(instance);
         slot.version = version;
         slot.pending_init = true;
+        // The new instance has fresh memory, so every handle of the old heap (and the old
+        // module's root maps) is meaningless: both are replaced, only now that linking succeeded.
+        #[cfg(feature = "buke")]
+        {
+            slot.buke = None;
+            slot.buke_roots = None;
+        }
         Ok(())
     }
 }

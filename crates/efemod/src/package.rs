@@ -43,7 +43,10 @@ pub fn check_module(manifest: &Manifest, module: &efevm::Module) -> Result<(), P
                 imp.name, manifest.id
             )));
         }
-        let declared = manifest.permissions.namespaces.iter().any(|p| covers(p, ns))
+        // `buke` (the Buke runtime, owner `engine`) needs no declaration: it touches only the
+        // caller's own quota-limited heap.
+        let declared = ns == "buke"
+            || manifest.permissions.namespaces.iter().any(|p| covers(p, ns))
             || manifest.dependencies.iter().any(|d| covers(&d.id, ns));
         if !declared {
             undeclared.push(ns.to_string());

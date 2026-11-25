@@ -12,6 +12,10 @@
 //! - `system.rs`: the [`Script`] component and the script system.
 
 mod api_engine;
+#[cfg(feature = "buke")]
+mod buke_api;
+#[cfg(feature = "buke")]
+pub mod buke_rt;
 mod cache;
 mod components;
 mod host;
@@ -281,6 +285,8 @@ impl Scripting {
     pub(crate) fn new(cache: CacheConfig) -> Self {
         let mut registry = HostRegistry::new();
         api_engine::register_engine_api(&mut registry).expect("the engine API registers");
+        #[cfg(feature = "buke")]
+        buke_api::register_buke_api(&mut registry).expect("the buke API registers");
         Scripting {
             registry,
             api_open: true,

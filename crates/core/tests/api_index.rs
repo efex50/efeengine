@@ -74,7 +74,8 @@ fn every_callable_function_has_an_index_entry_and_vice_versa() {
 #[test]
 fn engine_namespaces_and_functions_are_exactly_the_documented_ones() {
     let idx = engine().api_index();
-    let names: BTreeSet<String> = idx.qualified_names().into_iter().collect();
+    // the `buke` namespace (feature `buke`) is covered by tests/buke_gc.rs
+    let names: BTreeSet<String> = idx.qualified_names().into_iter().filter(|n| !n.starts_with("buke.")).collect();
     let expected = [
         "engine.world.spawn", "engine.world.despawn", "engine.world.alive", "engine.world.get", "engine.world.set",
         "engine.world.has", "engine.world.insert", "engine.world.remove", "engine.world.query", "engine.world.component_id",

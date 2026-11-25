@@ -73,6 +73,14 @@ pub struct Grant {
     /// `jit` feature allow it). Default `false`: mods are untrusted input, and a lowering bug
     /// in the JIT is a host memory-safety bug where an interpreter bug is only a wrong result.
     pub jit: bool,
+    /// Most bytes of the mod's Buke heap (default 16 MiB; see `BukeQuota`).
+    pub max_heap_bytes: u64,
+    /// Most live objects in the mod's Buke heap (default 262_144).
+    pub max_objects: u32,
+    /// Longest string or byte buffer in bytes (default 1 MiB).
+    pub max_string_bytes: u32,
+    /// Most elements of one list or dict (default 65_536).
+    pub max_collection_len: u32,
 }
 
 impl Default for Grant {
@@ -86,6 +94,32 @@ impl Default for Grant {
             max_component_types: DEFAULT_MAX_COMPONENT_TYPES,
             max_component_size: DEFAULT_MAX_COMPONENT_SIZE,
             jit: false,
+            max_heap_bytes: DEFAULT_MAX_HEAP_BYTES,
+            max_objects: DEFAULT_MAX_OBJECTS,
+            max_string_bytes: DEFAULT_MAX_STRING_BYTES,
+            max_collection_len: DEFAULT_MAX_COLLECTION_LEN,
+        }
+    }
+}
+
+/// `Grant::default().max_heap_bytes`.
+pub const DEFAULT_MAX_HEAP_BYTES: u64 = 16 << 20;
+/// `Grant::default().max_objects`.
+pub const DEFAULT_MAX_OBJECTS: u32 = 262_144;
+/// `Grant::default().max_string_bytes`.
+pub const DEFAULT_MAX_STRING_BYTES: u32 = 1 << 20;
+/// `Grant::default().max_collection_len`.
+pub const DEFAULT_MAX_COLLECTION_LEN: u32 = 65_536;
+
+#[cfg(feature = "buke")]
+impl Grant {
+    /// The Buke heap limits of this grant.
+    pub(crate) fn buke_quota(&self) -> super::buke_rt::BukeQuota {
+        super::buke_rt::BukeQuota {
+            max_heap_bytes: usize::try_from(self.max_heap_bytes).unwrap_or(usize::MAX),
+            max_objects: self.max_objects,
+            max_string_bytes: self.max_string_bytes as usize,
+            max_collection_len: self.max_collection_len as usize,
         }
     }
 }
@@ -404,7 +438,7 @@ impl Scripting {
         let mut allowed = grant.namespaces.clone();
         allowed.extend(manifest.dependencies.iter().map(|d| d.id.clone()));
         let mut bad: Vec<String> = Vec::new();
-        for ns in imports.iter().chain(&events) {
+        for ns in imports.iter().chain(&events).filter(|ns| !super::mods::is_buke_ns(ns)) {
             if !allowed.iter().any(|p| covers(p, ns)) && !bad.contains(ns) {
                 bad.push(ns.clone());
             }
@@ -564,6 +598,10 @@ impl Scripting {
             }
         };
         let assets = self.commit_assets(id, &manifest, assets, routes, res);
+        #[cfg(feature = "buke")]
+        {
+            self.modules[id.0 as usize].buke_quota = grant.buke_quota();
+        }
         self.modules[id.0 as usize].package = Some(PackageInfo { manifest, grant, assets, components, hash, source: label, retained });
         Ok(id)
     }
@@ -609,6 +647,8 @@ impl Scripting {
         let doc = manifest.namespace_doc();
         let version = manifest.api_version;
         let slot = &mut self.modules[idx];
+        #[cfg(feature = "buke")]
+        let old_quota = std::mem::replace(&mut slot.buke_quota, grant.buke_quota());
         let old = (
             std::mem::replace(&mut slot.allowed, Some(allowed)),
             std::mem::replace(&mut slot.budget, grant.budget),
@@ -629,6 +669,10 @@ impl Scripting {
             Err(e) => {
                 let slot = &mut self.modules[idx];
                 (slot.allowed, slot.budget, slot.memory_pages, slot.doc, slot.jit) = old;
+                #[cfg(feature = "buke")]
+                {
+                    slot.buke_quota = old_quota;
+                }
                 Err(e.into())
             }
         }
