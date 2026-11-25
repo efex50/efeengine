@@ -477,3 +477,162 @@ Belgedeki kod referansları depoya karşı kontrol edildi.
 **Düzeltildi:** `drive()` `host.rs:522-549`'dadır ve fiber'i her çıkışta siler; `link()` `mods.rs:125`; `negotiate()` `packages.rs:397`; `Caller` `efevm/src/imports.rs:24`'tedir (`backend.rs`'de yalnızca `invoke_host` var); `api_fragment` yolu `efemod::components::api_fragment`; `ScriptHost::current` bir metot değil `pub(crate)` alandır (`host.rs:196`).
 
 **Henüz yok (eklenecek):** `crates/buke`, `buke_rt.rs`, `BukeHeap`, `ModuleSlot::buke_heap` / `waiting_fibers`, `Instance::fiber_frames`, `Caller::charge`, `Grant` bellek kotaları (`max_heap_bytes`, `max_objects`, `max_string_bytes`, `max_collection_len`; `Grant` `packages.rs:60`), `LoadInput::Buke`, `ScriptCache::compile_buke`, `examples/coin_dash_buke`.
+
+## 9. Örnek: coin_dash (script ve mod yolu)
+
+Büke henüz yok; bu bölüm coin_dash'in v1.2 tasarımında nasıl görüneceğini, bugünkü .efa örnekleriyle (`examples/coin_dash_scripts`, `examples/coin_dash_mods`) karşılaştırarak gösterir. `examples/coin_dash_buke` kilometre taşının (B2) hedefidir.
+
+### 9.1 Script yolu (oyun script'leri, coin_dash_scripts gibi)
+
+Oyun kendi script'lerini yükler ve bunlar güvenilirdir: `mod.toml` yok, izin listesi yok, tüm namespace'ler erişilebilir. Dosyaların tamamı TEK bir modül oluşturur; bu yüzden tek bir heap'i paylaşırlar ve List, Dict ile sınıf nesnelerini birbirlerine serbestçe geçirebilirler. Rust tarafında oyun script'leri yükler ve `Player`'ı oyuncu entity'sine bağlar (`engine.script.attach`). Bir `.buke` dosyasını düzenlemek, `watch_source` üzerinden sıcak yeniden yüklemeyi tetikler.
+
+```
+examples/coin_dash_buke/
+  src/lib.rs          engine.load("scripts/main.buke"), spawns entities, attaches scripts
+  scripts/main.buke   rules: score, rounds
+  scripts/player.buke
+  scripts/coin.buke
+  scripts/enemy.buke
+```
+
+```python
+# scripts/player.buke
+from engine import world, input, Transform, Sprite, Velocity
+from game import texture, autoplay
+
+const SPEED := 120.0
+
+@script                       # attach to an entity: engine.script.attach(e, "Player")
+class Player:
+    var target := Vec2(0.0, 0.0)
+
+    func ready(e: Entity):
+        world.insert(e, Sprite(texture("player.png"), size = Vec2(16.0, 16.0), layer = 4))
+        world.insert(e, Velocity())
+
+    func update(e: Entity, dt: float):
+        var dir := Vec2(0.0, 0.0)
+        if input.key_down("D") or input.key_down("Right"): dir.x += 1.0
+        if input.key_down("A") or input.key_down("Left"):  dir.x -= 1.0
+        if input.key_down("W") or input.key_down("Up"):    dir.y += 1.0
+        if input.key_down("S") or input.key_down("Down"):  dir.y -= 1.0
+        if autoplay():
+            dir = self.target - world.get(e, Transform).position
+        var tr := world.get(e, Transform)
+        tr.position += dir.normalized() * SPEED * dt
+        world.set(e, tr)
+```
+
+```python
+# scripts/main.buke
+import player, coin                 # same module: shared heap, direct calls
+from engine import log
+
+var score := 0
+var round := 1
+var coins: List[Entity] = []
+
+func init():
+    log.info("coin dash started")
+    coin.spawn_batch(coins, 5)
+
+func frame(dt: float):
+    for c in coins.copy():
+        if coin.touches_player(c):
+            coins.remove(c)
+            score += 1
+    if coins.is_empty():
+        round += 1
+        coin.spawn_batch(coins, 5 + round * 3)
+```
+
+### 9.2 Mod yolu (coin_dash_mods gibi)
+
+Her mod ayrı, sandbox'lı bir modüldür. `mod.toml` bugünkü gibi kalır, yalnızca bir `[build] entry` satırı eklenir; hangi yetkinin verileceğine oyunun politikası karar verir. Modlar yalnızca `@provide` fonksiyonları ve `@event` tipleri üzerinden konuşur. Modlar arasında geçen değerler yalnızca copy tiplerdir (int, float, bool, Entity, str, bytes, Vec2 gibi struct'lar), çünkü bir modun heap handle'ı başka bir modda anlamsızdır.
+
+```toml
+# mods/dash_core/mod.toml (only [build] is new)
+[mod]
+id = "dash_core"
+version = "1.0.0"
+[build]
+entry = "src/main.buke"
+[permissions]
+namespaces = ["engine.world", "engine.input", "engine.log", "engine.time", "engine.events", "game"]
+```
+
+```python
+# mods/dash_core/src/main.buke: owns the player, the score and the rounds
+from engine import world, events, Transform
+import player                        # player.buke in the same mod = same module
+
+@event                               # other mods can read it
+class RoundStarted:
+    number: i32
+    coins: i32
+
+var score := 0
+var round := 0
+var needed := 0
+
+@provide
+func player_pos() -> Vec2:
+    """Where the player is, in world units."""
+    return world.get(player.entity, Transform).position
+
+@provide
+func pickup(value: int):
+    """A coin was collected; starts the next round when enough are in."""
+    score += value
+    if score >= needed:
+        start_round(round + 1)
+
+func start_round(r: int):
+    round = r
+    needed += 5 + r * 3
+    events.send(RoundStarted(number = r, coins = 5 + r * 3))
+
+func init():
+    player.spawn()
+    start_round(1)
+```
+
+```python
+# mods/dash_coins/src/main.buke: a different author's mod
+from engine import world, events, random, Transform, Sprite
+from game import texture
+from dash_core import player_pos, pickup, RoundStarted   # needs [dependencies] dash_core = "^1"
+
+var coins: List[Entity] = []          # lives in dash_coins' own heap
+
+func frame(dt: float):
+    for ev in events.read(RoundStarted):
+        for i in 0..ev.coins:
+            var e := world.spawn()
+            world.insert(e, Transform(position = Vec2(random.f32() * 300.0, random.f32() * 200.0)))
+            world.insert(e, Sprite(texture("coin_sheet.png"), size = Vec2(12.0, 12.0)))
+            coins.push(e)
+    var p := player_pos()             # a call into dash_core; Vec2 is copied back
+    for c in coins.copy():
+        if (world.get(c, Transform).position - p).length() < 10.0:
+            world.despawn(c)
+            coins.remove(c)
+            pickup(1)
+```
+
+### 9.3 Farklar
+
+| Yön | Script | Mod |
+|---|---|---|
+| Güven | Güvenilir, tüm namespace'ler, dosya okuma | Sandbox'lı, yalnızca verilen namespace'ler, kendi paket varlıkları, kotalar |
+| Dosyalar | Tüm dosyalar tek modül | Mod başına bir modül; kendi dosyaları aynı heap'i paylaşır |
+| Parçalar arası çağrı | Doğrudan çağrı, her tür (List, nesneler) | Yalnızca copy tipli `@provide` |
+| Olaylar | Düz motor olayları | Diğer modların okuduğu `@event` tipleri |
+| Yükleme / yeniden yükleme | `engine.load` / `watch_source` | Mod yükleyici, `[dependencies]` sürüm kontrolü, unload temizliği |
+| Web | Gömülü veya oyun tarafından çekilir | `mods/index.txt` (bugünkü gibi) |
+
+Tablodan sonra üç kural geçerlidir:
+
+1. **Çağrı sırasında geri çağrı yok:** dash_coins `dash_core.pickup()` içindeyken dash_core, dash_coins'e geri çağrı yapamaz (bu `Busy` olur). Bu yüzden turlar, dash_coins'in bir sonraki karede okuduğu bir olayla duyurulur; .efa sürümü de bunu zaten böyle yapar.
+2. **Heap nesneleri modlar arasında geçemez:** `coins: List[Entity]` yalnızca dash_coins içinde yaşar. dash_core coin listesini isteseydi, copy değerler döndüren bir `@provide` ya da bir struct gerekirdi.
+3. **Bugünkü .efa'ya göre:** elle buffer doldurma yok (`resb Transform.size`, `i32.store ... Sprite.layer`); kopyalamayı `world.get` / `world.set` yapar.
