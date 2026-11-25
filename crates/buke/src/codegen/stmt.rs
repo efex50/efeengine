@@ -1,0 +1,456 @@
+//! Statement lowering.
+
+use super::*;
+use crate::abi;
+use crate::check::Symbol;
+
+impl FnGen<'_, '_, '_> {
+    pub fn gen_block(&mut self, b: &Block) -> CResult<()> {
+        for s in &b.stmts {
+            self.gen_stmt(s)?;
+        }
+        Ok(())
+    }
+
+    pub fn gen_stmt(&mut self, s: &Stmt) -> CResult<()> {
+        self.loc(s.span);
+        let m = self.mark();
+        let r = self.gen_stmt_inner(s);
+        self.release(m);
+        r
+    }
+
+    fn gen_stmt_inner(&mut self, s: &Stmt) -> CResult<()> {
+        let ck = self.ck;
+        match &s.kind {
+            StmtKind::Var { name, init, .. } => self.gen_var(name, init.as_ref()),
+            StmtKind::Const { name, init, .. } => self.gen_var(name, Some(init)),
+            StmtKind::Assign { target, op, value } => self.gen_assign(target, *op, value),
+            StmtKind::Return(e) => {
+                let rt = self.ret_ty.clone();
+                let r = match e {
+                    Some(e) => self.gen_boxed(e, &rt)?,
+                    None => self.boxed_const(&ConstValue::Null)?,
+                };
+                self.b.ret(r);
+                Ok(())
+            }
+            StmtKind::Break => match self.loops.last() {
+                Some((brk, _)) => {
+                    let l = *brk;
+                    self.b.jmp(l);
+                    Ok(())
+                }
+                None => internal(s.span, "`break` outside of a loop"),
+            },
+            StmtKind::Continue => match self.loops.last() {
+                Some((_, cont)) => {
+                    let l = *cont;
+                    self.b.jmp(l);
+                    Ok(())
+                }
+                None => internal(s.span, "`continue` outside of a loop"),
+            },
+            StmtKind::Pass | StmtKind::Import { .. } | StmtKind::FromImport { .. } | StmtKind::Func(_) => Ok(()),
+            StmtKind::Expr(e) => {
+                self.lower(e)?;
+                Ok(())
+            }
+            StmtKind::If { arms, else_body } => {
+                let end = self.b.new_label();
+                for (cond, body) in arms {
+                    let next = self.b.new_label();
+                    self.jump_if(cond, next, false)?;
+                    self.gen_block(body)?;
+                    self.b.jmp(end);
+                    self.b.bind(next);
+                }
+                if let Some(b) = else_body {
+                    self.gen_block(b)?;
+                }
+                self.b.bind(end);
+                Ok(())
+            }
+            StmtKind::While { cond, body } => {
+                let top = self.b.new_label();
+                let end = self.b.new_label();
+                self.b.bind(top);
+                self.jump_if(cond, end, false)?;
+                self.loops.push((end, top));
+                let r = self.gen_block(body);
+                self.loops.pop();
+                r?;
+                self.b.jmp(top);
+                self.b.bind(end);
+                Ok(())
+            }
+            StmtKind::ForRange { var, start, end, body } => {
+                let Some(Symbol::Local(slot)) = ck.symbol(var.id) else {
+                    return internal(s.span, "loop variable without a local");
+                };
+                let slot = *slot;
+                let sv = self.gen_as(start, &Type::Int)?.reg(s.span)?;
+                let ev = self.gen_as(end, &Type::Int)?.reg(s.span)?;
+                let ctr = self.raw()?;
+                self.b.mov(ctr, sv);
+                let lim = self.raw()?;
+                self.b.mov(lim, ev);
+                let top = self.b.new_label();
+                let cont = self.b.new_label();
+                let exit = self.b.new_label();
+                self.b.bind(top);
+                let done = self.bin(Op::I64GeS, ctr, lim)?;
+                self.b.br_if(done, exit);
+                self.store_home(slot, V::I(ctr), &Type::Int)?;
+                self.loops.push((exit, cont));
+                let r = self.gen_block(body);
+                self.loops.pop();
+                r?;
+                self.b.bind(cont);
+                let one = self.c64(1)?;
+                self.b.op3(Op::I64Add, ctr, ctr, one);
+                self.b.jmp(top);
+                self.b.bind(exit);
+                Ok(())
+            }
+            StmtKind::ForIn { var, iter, body } => {
+                let Some(Symbol::Local(slot)) = ck.symbol(var.id) else {
+                    return internal(s.span, "loop variable without a local");
+                };
+                let slot = *slot;
+                let it = ck.ty(iter.id).clone();
+                let elem = match &it {
+                    Type::List(t) => (**t).clone(),
+                    Type::Dict(k, _) => (**k).clone(),
+                    Type::Str => Type::Str,
+                    _ => Type::Any,
+                };
+                let o = self.lower(iter)?.reg(s.span)?;
+                // iterate the original object even if the variable is reassigned in the body
+                let obj = self.any()?;
+                self.b.mov(obj, o);
+                let idx = self.raw()?;
+                self.b.const_i64(idx, 0);
+                let (len_fn, at_fn) = if matches!(it, Type::List(_)) { ("list_len", "list_get") } else { ("iter_len", "iter_at") };
+                let top = self.b.new_label();
+                let cont = self.b.new_label();
+                let exit = self.b.new_label();
+                self.b.bind(top);
+                self.loc(iter.span);
+                let n = self.host_raw(len_fn, &[HArg::R(obj)])?;
+                let done = self.bin(Op::I64GeS, idx, n)?;
+                self.b.br_if(done, exit);
+                let x = self.host_any(at_fn, &[HArg::R(obj), HArg::R(idx)])?;
+                let v = self.coerce(V::A(x), &Type::Any, &elem)?;
+                self.store_home(slot, v, &elem)?;
+                self.loops.push((exit, cont));
+                let r = self.gen_block(body);
+                self.loops.pop();
+                r?;
+                self.b.bind(cont);
+                let one = self.c64(1)?;
+                self.b.op3(Op::I64Add, idx, idx, one);
+                self.b.jmp(top);
+                self.b.bind(exit);
+                Ok(())
+            }
+            StmtKind::Match { scrutinee, arms } => {
+                let st = ck.ty(scrutinee.id).clone();
+                let sv = self.lower(scrutinee)?;
+                let end = self.b.new_label();
+                let labels: Vec<Label> = arms.iter().map(|_| self.b.new_label()).collect();
+                for (arm, l) in arms.iter().zip(&labels) {
+                    for p in &arm.patterns {
+                        self.loc(p.span);
+                        if p.kind == PatKind::Wildcard {
+                            self.b.jmp(*l);
+                        } else {
+                            let c = self.pattern_test(sv, &st, p)?;
+                            self.b.br_if(c, *l);
+                        }
+                    }
+                }
+                self.b.jmp(end);
+                for (arm, l) in arms.iter().zip(&labels) {
+                    self.b.bind(*l);
+                    self.gen_block(&arm.body)?;
+                    self.b.jmp(end);
+                }
+                self.b.bind(end);
+                Ok(())
+            }
+        }
+    }
+
+    /// A raw i32 that is 1 when the scrutinee equals the literal pattern.
+    fn pattern_test(&mut self, sv: V, st: &Type, p: &Pattern) -> CResult<u16> {
+        let sp = p.span;
+        match (&p.kind, st) {
+            (PatKind::Int(i), Type::Int) => {
+                let c = self.c64(*i)?;
+                self.bin(Op::I64Eq, sv.reg(sp)?, c)
+            }
+            (PatKind::Int(i), Type::Float) => {
+                let c = self.cf64(*i as f64)?;
+                self.bin(Op::F64Eq, sv.reg(sp)?, c)
+            }
+            (PatKind::Float(f), Type::Float) => {
+                let c = self.cf64(*f)?;
+                self.bin(Op::F64Eq, sv.reg(sp)?, c)
+            }
+            (PatKind::Float(f), Type::Int) => {
+                let x = self.un(Op::F64ConvertI64S, sv.reg(sp)?)?;
+                let c = self.cf64(*f)?;
+                self.bin(Op::F64Eq, x, c)
+            }
+            (PatKind::Bool(b), Type::Bool) => {
+                let c = self.c32(*b as i32)?;
+                self.bin(Op::I32Eq, sv.reg(sp)?, c)
+            }
+            (PatKind::Null, _) => {
+                let a = self.box_v(sv, st)?;
+                let n = self.c64(abi::NULL as i64)?;
+                self.bin(Op::I64Eq, a, n)
+            }
+            (kind, _) => {
+                let c = match kind {
+                    PatKind::Int(i) => ConstValue::Int(*i),
+                    PatKind::Float(f) => ConstValue::Float(*f),
+                    PatKind::Str(s) => ConstValue::Str(s.clone()),
+                    PatKind::Bool(b) => ConstValue::Bool(*b),
+                    _ => ConstValue::Null,
+                };
+                let a = self.box_v(sv, st)?;
+                let b = self.boxed_const(&c)?;
+                self.host_raw("eq", &[HArg::R(a), HArg::R(b)])
+            }
+        }
+    }
+
+    // ---- conditions ----------------------------------------------------------------------
+
+    /// Jumps to `target` when the truthiness of `e` equals `when`; falls through otherwise.
+    pub fn jump_if(&mut self, e: &Expr, target: Label, when: bool) -> CResult<()> {
+        let ck = self.ck;
+        if let Some(c) = ck.const_value(e.id) {
+            if c.truthy() == when {
+                self.b.jmp(target);
+            }
+            return Ok(());
+        }
+        match &e.kind {
+            ExprKind::Unary(UnOp::Not, inner) => return self.jump_if(inner, target, !when),
+            ExprKind::Binary(op @ (BinOp::And | BinOp::Or), l, r) => {
+                let is_and = *op == BinOp::And;
+                if is_and != when {
+                    // and/false or or/true: either operand decides
+                    self.jump_if(l, target, when)?;
+                    self.jump_if(r, target, when)?;
+                } else {
+                    let skip = self.b.new_label();
+                    self.jump_if(l, skip, !when)?;
+                    self.jump_if(r, target, when)?;
+                    self.b.bind(skip);
+                }
+                return Ok(());
+            }
+            _ => {}
+        }
+        let t = ck.ty(e.id).clone();
+        let v = self.lower(e)?;
+        let tr = self.truth_v(v, &t)?;
+        if when {
+            self.b.br_if(tr, target);
+        } else {
+            self.b.br_ifz(tr, target);
+        }
+        Ok(())
+    }
+
+    // ---- variables ---------------------------------------------------------------------------
+
+    /// Moves `v` (already of static type `ty`) into the home of local `slot`.
+    pub fn store_home(&mut self, slot: u32, v: V, _ty: &Type) -> CResult<()> {
+        let Some(h) = self.homes.get(slot as usize).copied() else {
+            return internal(self.span, "local without a register");
+        };
+        match (h, v) {
+            (Home::Any(d) | Home::Raw(d), V::A(r) | V::I(r) | V::F(r) | V::B(r)) => {
+                if d != r {
+                    self.b.mov(d, r);
+                }
+                Ok(())
+            }
+            (Home::Vec2(dx, dy), V::W(sx, sy)) => {
+                // copy through temporaries: `v = Vec2(v.y, v.x)` must not read a clobbered half
+                let tx = self.raw()?;
+                self.b.mov(tx, sx);
+                let ty = self.raw()?;
+                self.b.mov(ty, sy);
+                self.b.mov(dx, tx);
+                self.b.mov(dy, ty);
+                Ok(())
+            }
+            _ => internal(self.span, "value does not fit the variable"),
+        }
+    }
+
+    fn zero_value(&mut self, ty: &Type) -> CResult<V> {
+        Ok(match ty {
+            Type::Int | Type::Entity => V::I(self.c64(0)?),
+            Type::Float => V::F(self.cf64(0.0)?),
+            Type::Bool => V::B(self.c32(0)?),
+            Type::Str => V::A(self.str_const("")?),
+            Type::List(_) => V::A(self.host_any("list_new", &[HArg::I64(0)])?),
+            Type::Dict(..) => V::A(self.host_any("dict_new", &[HArg::I64(0)])?),
+            Type::Vec2 => {
+                let x = self.cf64(0.0)?;
+                let y = self.cf64(0.0)?;
+                V::W(x, y)
+            }
+            _ => V::A(self.boxed_const(&ConstValue::Null)?),
+        })
+    }
+
+    fn gen_var(&mut self, name: &Ident, init: Option<&Expr>) -> CResult<()> {
+        let ck = self.ck;
+        match ck.symbol(name.id) {
+            // a folded constant has no storage
+            Some(Symbol::Const(_)) => Ok(()),
+            Some(Symbol::Local(slot)) => {
+                let slot = *slot;
+                let ty = ck.ty(name.id).clone();
+                let v = match init {
+                    Some(e) => self.gen_as(e, &ty)?,
+                    None => self.zero_value(&ty)?,
+                };
+                self.store_home(slot, v, &ty)
+            }
+            Some(Symbol::Global(g)) => {
+                let g = *g;
+                let ty = ck.globals.get(g as usize).map(|gi| gi.ty.clone()).unwrap_or(Type::Any);
+                let v = match init {
+                    Some(e) => self.gen_as(e, &ty)?,
+                    None => self.zero_value(&ty)?,
+                };
+                self.store_global(g, v)
+            }
+            Some(Symbol::Session(n)) => {
+                let ty = ck.ty(name.id).clone();
+                let b = match init {
+                    Some(e) => self.gen_boxed(e, &ty)?,
+                    None => self.boxed_const(&ConstValue::Null)?,
+                };
+                self.store_session(n, b)
+            }
+            _ => internal(name.span, "declaration without a resolved name"),
+        }
+    }
+
+    fn store_global(&mut self, g: u32, v: V) -> CResult<()> {
+        let r = v.reg(self.span)?;
+        self.b.global_set(g, r);
+        Ok(())
+    }
+
+    fn store_session(&mut self, name: &str, boxed: u16) -> CResult<()> {
+        let m = self.mark();
+        let (s, k) = self.session_regs(name)?;
+        self.host("dict_set", &[HArg::R(s), HArg::R(k), HArg::R(boxed)])?;
+        self.release(m);
+        Ok(())
+    }
+
+    /// Static type of a generated value (for converting the result of an arithmetic operation).
+    fn v_ty(v: V, hint: &Type) -> Type {
+        match v {
+            V::I(_) => Type::Int,
+            V::F(_) => Type::Float,
+            V::B(_) => Type::Bool,
+            V::W(..) => Type::Vec2,
+            V::A(_) => {
+                if matches!(hint, Type::Str | Type::List(_) | Type::Dict(..)) {
+                    hint.clone()
+                } else {
+                    Type::Any
+                }
+            }
+            V::Void => Type::Void,
+        }
+    }
+
+    fn gen_assign(&mut self, target: &Expr, op: AssignOp, value: &Expr) -> CResult<()> {
+        let ck = self.ck;
+        let tt = ck.ty(target.id).clone();
+        match &target.kind {
+            ExprKind::Name(_) => {
+                let new = match op.binop() {
+                    None => self.gen_as(value, &tt)?,
+                    Some(bop) => {
+                        let cur = match ck.symbol(target.id) {
+                            Some(Symbol::Local(slot)) => self.home_v(*slot)?,
+                            Some(Symbol::Global(g)) => {
+                                self.global_get(*g)?
+                            }
+                            Some(Symbol::Session(n)) => self.session_get(n)?,
+                            _ => return internal(target.span, "assignment to an unresolved name"),
+                        };
+                        let vt = ck.ty(value.id).clone();
+                        let rv = self.lower(value)?;
+                        let ct = Self::v_ty(cur, &tt);
+                        let res_hint = if matches!(tt, Type::Str | Type::List(_)) { tt.clone() } else { Type::Any };
+                        let nv = self.arith(bop, cur, &ct, rv, &vt, &res_hint, target.span)?;
+                        let nt = Self::v_ty(nv, &tt);
+                        self.coerce(nv, &nt, &tt)?
+                    }
+                };
+                match ck.symbol(target.id) {
+                    Some(Symbol::Local(slot)) => self.store_home(*slot, new, &tt),
+                    Some(Symbol::Global(g)) => self.store_global(*g, new),
+                    Some(Symbol::Session(n)) => {
+                        let b = self.box_v(new, &tt)?;
+                        self.store_session(n, b)
+                    }
+                    _ => internal(target.span, "assignment to an unresolved name"),
+                }
+            }
+            ExprKind::Index(obj, idx) => {
+                let ot = ck.ty(obj.id).clone();
+                let o = self.lower(obj)?.reg(target.span)?;
+                let is_list = matches!(ot, Type::List(_));
+                let key = match &ot {
+                    Type::List(_) => self.gen_as(idx, &Type::Int)?.reg(target.span)?,
+                    Type::Dict(k, _) => self.gen_boxed(idx, k)?,
+                    _ => self.gen_boxed(idx, &Type::Any)?,
+                };
+                let new = match op.binop() {
+                    None => self.gen_as(value, &tt)?,
+                    Some(bop) => {
+                        self.loc(target.span);
+                        let x = if is_list {
+                            self.host_any("list_get", &[HArg::R(o), HArg::R(key)])?
+                        } else {
+                            self.host_any("get_item", &[HArg::R(o), HArg::R(key)])?
+                        };
+                        let cur = self.coerce(V::A(x), &Type::Any, &tt)?;
+                        let vt = ck.ty(value.id).clone();
+                        let rv = self.lower(value)?;
+                        let res_hint = if matches!(tt, Type::Str | Type::List(_)) { tt.clone() } else { Type::Any };
+                        let nv = self.arith(bop, cur, &tt, rv, &vt, &res_hint, target.span)?;
+                        let nt = Self::v_ty(nv, &tt);
+                        self.coerce(nv, &nt, &tt)?
+                    }
+                };
+                let b = self.box_v(new, &tt)?;
+                self.loc(target.span);
+                if is_list {
+                    self.host("list_set", &[HArg::R(o), HArg::R(key), HArg::R(b)])?;
+                } else {
+                    self.host("set_item", &[HArg::R(o), HArg::R(key), HArg::R(b)])?;
+                }
+                Ok(())
+            }
+            _ => internal(target.span, "invalid assignment target"),
+        }
+    }
+}

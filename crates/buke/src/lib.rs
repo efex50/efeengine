@@ -13,12 +13,17 @@
 pub mod abi;
 pub mod ast;
 pub mod check;
+pub mod codegen;
+pub mod compile;
 pub mod diag;
 pub mod lexer;
 pub mod parser;
+pub mod repl;
 
 pub use check::{Checked, SessionEnv};
+pub use compile::{compile, CompiledBuke};
 pub use diag::{BukeError, Diagnostic, Span};
+pub use repl::{ReplCompiler, ReplHost, ReplUnit};
 
 use efevm::ApiIndex;
 

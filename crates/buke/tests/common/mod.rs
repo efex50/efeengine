@@ -1,0 +1,734 @@
+//! A small test-only implementation of the `buke.*` host functions (numbers, bools, null,
+//! strings, lists, dicts) on top of `efevm::HostRegistry`, enough to run compiled programs in
+//! the interpreter. It is NOT the engine heap: no quotas, no GC, no weak handles.
+
+#![allow(dead_code)]
+
+use buke::abi::{self, Value};
+use efevm::*;
+
+pub enum Obj {
+    Str(String),
+    List(Vec<u64>),
+    Dict(Vec<(u64, u64)>),
+    Int64(i64),
+    Entity(u64),
+}
+
+#[derive(Default)]
+pub struct Heap {
+    pub objs: Vec<Obj>,
+    pub out: String,
+    pub logs: Vec<String>,
+    pub calls: Vec<String>,
+}
+
+type R = Result<HostOk, Trap>;
+
+fn trap<T>(m: impl Into<String>) -> Result<T, Trap> {
+    Err(Trap::Host(format!("buke: {}", m.into())))
+}
+
+impl Heap {
+    pub fn alloc(&mut self, o: Obj) -> u64 {
+        self.objs.push(o);
+        abi::box_obj((self.objs.len() - 1) as u32, 1)
+    }
+
+    pub fn get(&self, bits: u64) -> Option<&Obj> {
+        match abi::decode(bits) {
+            Value::Obj { slot, gen_: 1 } => self.objs.get(slot as usize),
+            _ => None,
+        }
+    }
+
+    pub fn str_of(&self, bits: u64) -> Option<&str> {
+        match self.get(bits) {
+            Some(Obj::Str(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    pub fn new_str(&mut self, s: impl Into<String>) -> u64 {
+        self.alloc(Obj::Str(s.into()))
+    }
+
+    fn box_int(&mut self, v: i64) -> u64 {
+        match abi::box_int48(v) {
+            Some(b) => b,
+            None => self.alloc(Obj::Int64(v)),
+        }
+    }
+
+    fn as_int(&self, bits: u64) -> Option<i64> {
+        match abi::decode(bits) {
+            Value::Int(i) => Some(i),
+            Value::Bool(b) => Some(b as i64),
+            Value::Obj { .. } => match self.get(bits) {
+                Some(Obj::Int64(i)) => Some(*i),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn as_num(&self, bits: u64) -> Option<f64> {
+        match abi::decode(bits) {
+            Value::F64(f) => Some(f),
+            _ => self.as_int(bits).map(|i| i as f64),
+        }
+    }
+
+    fn is_float(bits: u64) -> bool {
+        matches!(abi::decode(bits), Value::F64(_))
+    }
+
+    pub fn type_code(&self, bits: u64) -> i32 {
+        match abi::decode(bits) {
+            Value::F64(_) => abi::T_FLOAT,
+            Value::Null => abi::T_NULL,
+            Value::Bool(_) => abi::T_BOOL,
+            Value::Int(_) => abi::T_INT,
+            Value::Sym(_) => abi::T_SYMBOL,
+            Value::Func { .. } => abi::T_FUNC,
+            Value::Weak { .. } => abi::T_WEAK,
+            Value::Reserved(_) => -1,
+            Value::Obj { .. } => match self.get(bits) {
+                Some(Obj::Str(_)) => abi::T_STR,
+                Some(Obj::List(_)) => abi::T_LIST,
+                Some(Obj::Dict(_)) => abi::T_DICT,
+                Some(Obj::Int64(_)) => abi::T_INT,
+                Some(Obj::Entity(_)) => abi::T_ENTITY,
+                None => -1,
+            },
+        }
+    }
+
+    pub fn fmt(&self, bits: u64, repr: bool) -> String {
+        match abi::decode(bits) {
+            Value::F64(f) => {
+                if f.is_nan() {
+                    "nan".into()
+                } else if f.is_infinite() {
+                    if f > 0.0 { "inf".into() } else { "-inf".into() }
+                } else if f.fract() == 0.0 && f.abs() < 1e15 {
+                    format!("{f:.1}")
+                } else {
+                    format!("{f}")
+                }
+            }
+            Value::Null => "null".into(),
+            Value::Bool(b) => (if b { "true" } else { "false" }).into(),
+            Value::Int(i) => i.to_string(),
+            Value::Obj { .. } => match self.get(bits) {
+                Some(Obj::Str(s)) => {
+                    if repr {
+                        format!("\"{s}\"")
+                    } else {
+                        s.clone()
+                    }
+                }
+                Some(Obj::Int64(i)) => i.to_string(),
+                Some(Obj::Entity(e)) => format!("<entity {e:#x}>"),
+                Some(Obj::List(v)) => format!("[{}]", v.iter().map(|x| self.fmt(*x, true)).collect::<Vec<_>>().join(", ")),
+                Some(Obj::Dict(v)) => format!(
+                    "{{{}}}",
+                    v.iter().map(|(k, x)| format!("{}: {}", self.fmt(*k, true), self.fmt(*x, true))).collect::<Vec<_>>().join(", ")
+                ),
+                None => "<dead>".into(),
+            },
+            other => format!("{other:?}"),
+        }
+    }
+
+    fn truthy(&self, bits: u64) -> bool {
+        match abi::decode(bits) {
+            Value::F64(f) => f != 0.0,
+            Value::Null => false,
+            Value::Bool(b) => b,
+            Value::Int(i) => i != 0,
+            Value::Obj { .. } => match self.get(bits) {
+                Some(Obj::Str(s)) => !s.is_empty(),
+                Some(Obj::List(v)) => !v.is_empty(),
+                Some(Obj::Dict(v)) => !v.is_empty(),
+                Some(Obj::Int64(i)) => *i != 0,
+                _ => true,
+            },
+            _ => true,
+        }
+    }
+
+    pub fn eq(&self, a: u64, b: u64) -> bool {
+        if let (Some(x), Some(y)) = (self.as_num(a), self.as_num(b)) {
+            if !matches!(abi::decode(a), Value::Bool(_)) || !matches!(abi::decode(b), Value::Bool(_)) {
+                return x == y && (Self::is_float(a) || Self::is_float(b) || self.as_int(a) == self.as_int(b));
+            }
+        }
+        match (self.get(a), self.get(b)) {
+            (Some(Obj::Str(x)), Some(Obj::Str(y))) => x == y,
+            (Some(Obj::List(x)), Some(Obj::List(y))) => x.len() == y.len() && x.iter().zip(y).all(|(p, q)| self.eq(*p, *q)),
+            (Some(Obj::Entity(x)), Some(Obj::Entity(y))) => x == y,
+            (None, None) => a == b,
+            _ => false,
+        }
+    }
+
+    fn binop(&mut self, op: i32, a: u64, b: u64) -> Result<u64, Trap> {
+        use abi::*;
+        if op == BINOP_EQ {
+            return Ok(box_bool(self.eq(a, b)));
+        }
+        if op == BINOP_NE {
+            return Ok(box_bool(!self.eq(a, b)));
+        }
+        if op == BINOP_IN {
+            return match self.get(b) {
+                Some(Obj::List(v)) => Ok(box_bool(v.iter().any(|x| self.eq(*x, a)))),
+                Some(Obj::Dict(v)) => Ok(box_bool(v.iter().any(|(k, _)| self.eq(*k, a)))),
+                Some(Obj::Str(s)) => match self.str_of(a) {
+                    Some(n) => Ok(box_bool(s.contains(n))),
+                    None => trap("`in <string>` needs a string"),
+                },
+                _ => trap("unsupported operand for `in`"),
+            };
+        }
+        // strings and lists
+        if let (Some(x), Some(y)) = (self.str_of(a), self.str_of(b)) {
+            let (x, y) = (x.to_string(), y.to_string());
+            return match op {
+                BINOP_ADD => Ok(self.new_str(format!("{x}{y}"))),
+                BINOP_LT => Ok(box_bool(x < y)),
+                BINOP_LE => Ok(box_bool(x <= y)),
+                BINOP_GT => Ok(box_bool(x > y)),
+                BINOP_GE => Ok(box_bool(x >= y)),
+                _ => trap("unsupported operand types for strings"),
+            };
+        }
+        let both_int = self.as_int(a).is_some() && self.as_int(b).is_some() && !Self::is_float(a) && !Self::is_float(b);
+        if both_int {
+            let (x, y) = (self.as_int(a).unwrap_or(0), self.as_int(b).unwrap_or(0));
+            let ov = || trap::<u64>("integer overflow");
+            let r = match op {
+                BINOP_ADD => x.checked_add(y),
+                BINOP_SUB => x.checked_sub(y),
+                BINOP_MUL => x.checked_mul(y),
+                BINOP_DIV => {
+                    if y == 0 {
+                        return trap("division by zero");
+                    }
+                    return Ok(box_f64(x as f64 / y as f64));
+                }
+                BINOP_FLOORDIV | BINOP_MOD => {
+                    if y == 0 {
+                        return trap("division by zero");
+                    }
+                    let q = x.checked_div(y);
+                    match q {
+                        None => None,
+                        Some(q) => {
+                            let r = x % y;
+                            let adj = r != 0 && ((r < 0) != (y < 0));
+                            if op == BINOP_FLOORDIV { Some(if adj { q - 1 } else { q }) } else { Some(if adj { r + y } else { r }) }
+                        }
+                    }
+                }
+                BINOP_POW => {
+                    if y < 0 {
+                        return Ok(box_f64((x as f64).powf(y as f64)));
+                    }
+                    u32::try_from(y).ok().and_then(|e| x.checked_pow(e))
+                }
+                BINOP_LT => return Ok(box_bool(x < y)),
+                BINOP_LE => return Ok(box_bool(x <= y)),
+                BINOP_GT => return Ok(box_bool(x > y)),
+                BINOP_GE => return Ok(box_bool(x >= y)),
+                _ => return trap("bad operator"),
+            };
+            return match r {
+                Some(v) => Ok(self.box_int(v)),
+                None => ov(),
+            };
+        }
+        if let (Some(x), Some(y)) = (self.as_num(a), self.as_num(b)) {
+            return Ok(match op {
+                BINOP_ADD => box_f64(x + y),
+                BINOP_SUB => box_f64(x - y),
+                BINOP_MUL => box_f64(x * y),
+                BINOP_DIV | BINOP_FLOORDIV | BINOP_MOD if y == 0.0 => return trap("division by zero"),
+                BINOP_DIV => box_f64(x / y),
+                BINOP_FLOORDIV => box_f64((x / y).floor()),
+                BINOP_MOD => box_f64(x - y * (x / y).floor()),
+                BINOP_POW => box_f64(x.powf(y)),
+                BINOP_LT => box_bool(x < y),
+                BINOP_LE => box_bool(x <= y),
+                BINOP_GT => box_bool(x > y),
+                BINOP_GE => box_bool(x >= y),
+                _ => return trap("bad operator"),
+            });
+        }
+        trap(format!("unsupported operand types: {} and {}", self.fmt(a, true), self.fmt(b, true)))
+    }
+}
+
+fn reg(reg: &mut HostRegistry<Heap>, name: &str, f: impl Fn(&mut Heap, &mut Caller<'_, Heap>, &[u64], &mut [u64]) -> R + Send + Sync + 'static) {
+    let (p, r) = abi::host_sig(name).unwrap_or_else(|| panic!("no signature for {name}"));
+    let mut d = HostFn::new("buke", name).doc("Test host function.");
+    for (i, t) in p.iter().enumerate() {
+        d = d.param(format!("p{i}"), ApiType::from_val(*t));
+    }
+    for (i, t) in r.iter().enumerate() {
+        d = d.result(format!("r{i}"), ApiType::from_val(*t));
+    }
+    reg.register(d, move |c: &mut Caller<'_, Heap>, a: &Args<'_>, r: &mut Results<'_>| {
+        // The heap lives in the host; take it out while the closure also needs the caller.
+        let mut heap = std::mem::take(c.host());
+        let res = f(&mut heap, c, a.raw(), r.raw());
+        *c.host() = heap;
+        res
+    })
+    .unwrap_or_else(|e| panic!("register {name}: {e:?}"));
+}
+
+fn bits(v: f64) -> u64 {
+    v.to_bits()
+}
+
+/// The registry with the test `buke.*` functions and a few `engine.test.*` ones.
+pub fn registry() -> HostRegistry<Heap> {
+    let mut r = HostRegistry::<Heap>::new();
+    r.set_game("buke-test");
+    r.define_namespace("buke", 1, "engine", "Buke runtime (test host).").unwrap();
+    r.define_namespace("engine.test", 1, "test", "Test functions.").unwrap();
+
+    reg(&mut r, "box_i64", |h, _, a, o| {
+        o[0] = h.box_int(a[0] as i64);
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "unbox_i64", |h, _, a, o| match h.as_int(a[0]) {
+        Some(v) => {
+            o[0] = v as u64;
+            Ok(HostOk::Continue)
+        }
+        None => trap(format!("expected an int, found {}", h.fmt(a[0], true))),
+    });
+    reg(&mut r, "box_entity", |h, _, a, o| {
+        o[0] = h.alloc(Obj::Entity(a[0]));
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "unbox_entity", |h, _, a, o| match h.get(a[0]) {
+        Some(Obj::Entity(e)) => {
+            o[0] = *e;
+            Ok(HostOk::Continue)
+        }
+        _ => trap("expected an Entity"),
+    });
+    reg(&mut r, "to_f64", |h, _, a, o| match h.as_num(a[0]) {
+        Some(f) if !matches!(abi::decode(a[0]), Value::Bool(_)) || true => {
+            o[0] = bits(f);
+            Ok(HostOk::Continue)
+        }
+        _ => trap(format!("expected a number, found {}", h.fmt(a[0], true))),
+    });
+    reg(&mut r, "type_of", |h, _, a, o| {
+        o[0] = h.type_code(a[0]) as u32 as u64;
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "truthy", |h, _, a, o| {
+        o[0] = h.truthy(a[0]) as u64;
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "str_lit", |h, c, a, o| {
+        let bytes = c.read_bytes(GuestSlice::new(a[0], a[1]))?;
+        match String::from_utf8(bytes) {
+            Ok(s) => {
+                o[0] = h.new_str(s);
+                Ok(HostOk::Continue)
+            }
+            Err(_) => trap("invalid UTF-8"),
+        }
+    });
+    reg(&mut r, "str_concat", |h, _, a, o| match (h.str_of(a[0]), h.str_of(a[1])) {
+        (Some(x), Some(y)) => {
+            let s = format!("{x}{y}");
+            o[0] = h.new_str(s);
+            Ok(HostOk::Continue)
+        }
+        _ => trap("str_concat needs two strings"),
+    });
+    reg(&mut r, "str_len", |h, _, a, o| match h.str_of(a[0]) {
+        Some(s) => {
+            o[0] = s.chars().count() as u64;
+            Ok(HostOk::Continue)
+        }
+        None => trap("expected a str"),
+    });
+    reg(&mut r, "str_slice", |_, _, _, _| trap("unsupported in the test host"));
+    reg(&mut r, "str_export", |h, c, a, o| match h.str_of(a[0]) {
+        Some(s) => {
+            let b = s.as_bytes();
+            let n = b.len().min(a[2] as usize);
+            c.write(a[1], &b[..n])?;
+            o[0] = b.len() as u64;
+            Ok(HostOk::Continue)
+        }
+        None => trap("expected a str"),
+    });
+    reg(&mut r, "to_str", |h, _, a, o| {
+        let s = h.fmt(a[0], false);
+        o[0] = h.new_str(s);
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "repr", |h, _, a, o| {
+        let s = h.fmt(a[0], true);
+        o[0] = h.new_str(s);
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "print", |h, _, a, _| {
+        let s = h.fmt(a[0], false);
+        h.out.push_str(&s);
+        h.out.push('\n');
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "eq", |h, _, a, o| {
+        o[0] = h.eq(a[0], a[1]) as u64;
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "binop", |h, _, a, o| {
+        o[0] = 0;
+        o[1] = h.binop(a[0] as u32 as i32, a[1], a[2])?;
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "unop", |h, _, a, o| {
+        o[0] = 0;
+        let x = a[1];
+        o[1] = match a[0] as u32 as i32 {
+            abi::UNOP_NEG => match abi::decode(x) {
+                Value::F64(f) => abi::box_f64(-f),
+                _ => match h.as_int(x) {
+                    Some(i) => match i.checked_neg() {
+                        Some(n) => h.box_int(n),
+                        None => return trap("integer overflow"),
+                    },
+                    None => return trap("bad operand for unary -"),
+                },
+            },
+            abi::UNOP_NOT => abi::box_bool(!h.truthy(x)),
+            _ => x,
+        };
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "len", |h, _, a, o| match h.get(a[0]) {
+        Some(Obj::Str(s)) => {
+            o[0] = s.chars().count() as u64;
+            Ok(HostOk::Continue)
+        }
+        Some(Obj::List(v)) => {
+            o[0] = v.len() as u64;
+            Ok(HostOk::Continue)
+        }
+        Some(Obj::Dict(v)) => {
+            o[0] = v.len() as u64;
+            Ok(HostOk::Continue)
+        }
+        _ => trap("no length"),
+    });
+    reg(&mut r, "get_item", |h, _, a, o| {
+        let idx = |h: &Heap, n: usize| -> Result<usize, Trap> {
+            let i = h.as_int(a[1]).ok_or_else(|| Trap::Host("buke: index must be an int".into()))?;
+            let j = if i < 0 { i + n as i64 } else { i };
+            if j < 0 || j as usize >= n { trap("index out of range") } else { Ok(j as usize) }
+        };
+        o[0] = match h.get(a[0]) {
+            Some(Obj::List(v)) => v[idx(h, v.len())?],
+            Some(Obj::Dict(v)) => match v.iter().find(|(k, _)| h.eq(*k, a[1])) {
+                Some((_, x)) => *x,
+                None => return trap("key not found"),
+            },
+            Some(Obj::Str(s)) => {
+                let i = idx(h, s.chars().count())?;
+                let c: String = s.chars().skip(i).take(1).collect();
+                h.new_str(c)
+            }
+            _ => return trap("cannot index this value"),
+        };
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "set_item", |h, _, a, _| {
+        let eqk: Vec<bool> = match h.get(a[0]) {
+            Some(Obj::Dict(v)) => v.iter().map(|(k, _)| h.eq(*k, a[1])).collect(),
+            _ => Vec::new(),
+        };
+        let i = h.as_int(a[1]);
+        match h.objs.get_mut(abi_slot(a[0])) {
+            Some(Obj::List(v)) => {
+                let n = v.len() as i64;
+                match i {
+                    Some(i) if (-n..n).contains(&i) => {
+                        v[((i + n) % n) as usize] = a[2];
+                        Ok(HostOk::Continue)
+                    }
+                    _ => trap("index out of range"),
+                }
+            }
+            Some(Obj::Dict(v)) => {
+                match eqk.iter().position(|x| *x) {
+                    Some(p) => v[p].1 = a[2],
+                    None => v.push((a[1], a[2])),
+                }
+                Ok(HostOk::Continue)
+            }
+            _ => trap("cannot assign an item"),
+        }
+    });
+    reg(&mut r, "iter_len", |h, _, a, o| match h.get(a[0]) {
+        Some(Obj::Str(s)) => {
+            o[0] = s.chars().count() as u64;
+            Ok(HostOk::Continue)
+        }
+        Some(Obj::List(v)) => {
+            o[0] = v.len() as u64;
+            Ok(HostOk::Continue)
+        }
+        Some(Obj::Dict(v)) => {
+            o[0] = v.len() as u64;
+            Ok(HostOk::Continue)
+        }
+        _ => trap("not iterable"),
+    });
+    reg(&mut r, "iter_at", |h, _, a, o| {
+        let i = a[1] as usize;
+        o[0] = match h.get(a[0]) {
+            Some(Obj::List(v)) => match v.get(i) {
+                Some(x) => *x,
+                None => return trap("index out of range"),
+            },
+            Some(Obj::Dict(v)) => match v.get(i) {
+                Some((k, _)) => *k,
+                None => return trap("index out of range"),
+            },
+            Some(Obj::Str(s)) => {
+                let c: String = s.chars().skip(i).take(1).collect();
+                h.new_str(c)
+            }
+            _ => return trap("not iterable"),
+        };
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "list_new", |h, _, _, o| {
+        o[0] = h.alloc(Obj::List(Vec::new()));
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "list_len", |h, _, a, o| match h.get(a[0]) {
+        Some(Obj::List(v)) => {
+            o[0] = v.len() as u64;
+            Ok(HostOk::Continue)
+        }
+        _ => trap("expected a List"),
+    });
+    reg(&mut r, "list_get", |h, _, a, o| match h.get(a[0]) {
+        Some(Obj::List(v)) => {
+            let n = v.len() as i64;
+            let i = a[1] as i64;
+            let j = if i < 0 { i + n } else { i };
+            if j < 0 || j >= n {
+                return trap("index out of range");
+            }
+            o[0] = v[j as usize];
+            Ok(HostOk::Continue)
+        }
+        _ => trap("expected a List"),
+    });
+    reg(&mut r, "list_set", |h, _, a, _| match h.objs.get_mut(abi_slot(a[0])) {
+        Some(Obj::List(v)) => {
+            let n = v.len() as i64;
+            let i = a[1] as i64;
+            let j = if i < 0 { i + n } else { i };
+            if j < 0 || j >= n {
+                return trap("index out of range");
+            }
+            v[j as usize] = a[2];
+            Ok(HostOk::Continue)
+        }
+        _ => trap("expected a List"),
+    });
+    reg(&mut r, "list_push", |h, _, a, _| match h.objs.get_mut(abi_slot(a[0])) {
+        Some(Obj::List(v)) => {
+            v.push(a[1]);
+            Ok(HostOk::Continue)
+        }
+        _ => trap("expected a List"),
+    });
+    reg(&mut r, "list_pop", |h, _, a, o| match h.objs.get_mut(abi_slot(a[0])) {
+        Some(Obj::List(v)) => match v.pop() {
+            Some(x) => {
+                o[0] = x;
+                Ok(HostOk::Continue)
+            }
+            None => trap("pop from an empty list"),
+        },
+        _ => trap("expected a List"),
+    });
+    reg(&mut r, "list_remove", |h, _, a, o| match h.objs.get_mut(abi_slot(a[0])) {
+        Some(Obj::List(v)) => {
+            let i = a[1] as usize;
+            if i >= v.len() {
+                return trap("index out of range");
+            }
+            o[0] = v.remove(i);
+            Ok(HostOk::Continue)
+        }
+        _ => trap("expected a List"),
+    });
+    reg(&mut r, "dict_new", |h, _, _, o| {
+        o[0] = h.alloc(Obj::Dict(Vec::new()));
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "dict_len", |h, _, a, o| match h.get(a[0]) {
+        Some(Obj::Dict(v)) => {
+            o[0] = v.len() as u64;
+            Ok(HostOk::Continue)
+        }
+        _ => trap("expected a Dict"),
+    });
+    reg(&mut r, "dict_get", |h, _, a, o| match h.get(a[0]) {
+        Some(Obj::Dict(v)) => {
+            o[0] = v.iter().find(|(k, _)| h.eq(*k, a[1])).map(|(_, x)| *x).unwrap_or(a[2]);
+            Ok(HostOk::Continue)
+        }
+        _ => trap("expected a Dict"),
+    });
+    reg(&mut r, "dict_set", |h, _, a, _| {
+        let pos = match h.get(a[0]) {
+            Some(Obj::Dict(v)) => v.iter().position(|(k, _)| h.eq(*k, a[1])),
+            _ => return trap("expected a Dict"),
+        };
+        if let Some(Obj::Dict(v)) = h.objs.get_mut(abi_slot(a[0])) {
+            match pos {
+                Some(p) => v[p].1 = a[2],
+                None => v.push((a[1], a[2])),
+            }
+        }
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "dict_has", |h, _, a, o| match h.get(a[0]) {
+        Some(Obj::Dict(v)) => {
+            o[0] = v.iter().any(|(k, _)| h.eq(*k, a[1])) as u64;
+            Ok(HostOk::Continue)
+        }
+        _ => trap("expected a Dict"),
+    });
+    reg(&mut r, "dict_remove", |h, _, a, o| {
+        let pos = match h.get(a[0]) {
+            Some(Obj::Dict(v)) => v.iter().position(|(k, _)| h.eq(*k, a[1])),
+            _ => return trap("expected a Dict"),
+        };
+        if let (Some(p), Some(Obj::Dict(v))) = (pos, h.objs.get_mut(abi_slot(a[0]))) {
+            v.remove(p);
+        }
+        o[0] = pos.is_some() as u64;
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "dict_iter_at", |_, _, _, _| trap("unsupported in the test host"));
+    reg(&mut r, "gc_collect", |_, _, _, _| Ok(HostOk::Continue));
+
+    // engine.test.*
+    r.register(
+        HostFn::new("engine.test", "add").doc("Adds.").param("a", ApiType::I32).param("b", ApiType::I32).result("sum", ApiType::I32),
+        |_c, a, res| {
+            res.set_i32(0, a.i32(0)?.wrapping_add(a.i32(1)?))?;
+            Ok(HostOk::Continue)
+        },
+    )
+    .unwrap();
+    r.register(
+        HostFn::new("engine.test", "half").doc("Halves.").param("x", ApiType::F32).result("h", ApiType::F32),
+        |_c, a, res| {
+            res.set_f32(0, a.f32(0)? / 2.0)?;
+            Ok(HostOk::Continue)
+        },
+    )
+    .unwrap();
+    r.register(
+        HostFn::new("engine.test", "log").doc("Logs.").param("msg", ApiType::Str),
+        |c, a, _res| {
+            let s = c.read_str(a.str(0)?)?;
+            c.host().logs.push(s);
+            Ok(HostOk::Continue)
+        },
+    )
+    .unwrap();
+    r.register(
+        HostFn::new("engine.test", "log2").doc("Logs two strings.").param("a", ApiType::Str).param("b", ApiType::Str),
+        |c, a, _res| {
+            let s = c.read_str(a.str(0)?)?;
+            let t = c.read_str(a.str(1)?)?;
+            c.host().logs.push(format!("{s}|{t}"));
+            Ok(HostOk::Continue)
+        },
+    )
+    .unwrap();
+    r.register(
+        HostFn::new("engine.test", "flag").doc("Flips a bool.").param("b", ApiType::Bool).result("nb", ApiType::Bool),
+        |_c, a, res| {
+            res.set_bool(0, !a.bool(0)?)?;
+            Ok(HostOk::Continue)
+        },
+    )
+    .unwrap();
+    r.register(
+        HostFn::new("engine.test", "make").doc("Makes an entity.").param("n", ApiType::I64).result("e", ApiType::Entity),
+        |_c, a, res| {
+            res.set_entity(0, (a.i64(0)? as u64) | 0x1_0000_0000)?;
+            Ok(HostOk::Continue)
+        },
+    )
+    .unwrap();
+    r.register(
+        HostFn::new("engine.test", "index_of").doc("Index of an entity.").param("e", ApiType::Entity).result("n", ApiType::I64),
+        |_c, a, res| {
+            res.set_i64(0, (a.entity(0)? & 0xFFFF_FFFF) as i64)?;
+            Ok(HostOk::Continue)
+        },
+    )
+    .unwrap();
+    r
+}
+
+fn abi_slot(bits: u64) -> usize {
+    match abi::decode(bits) {
+        Value::Obj { slot, .. } => slot as usize,
+        _ => usize::MAX,
+    }
+}
+
+pub fn api() -> (HostRegistry<Heap>, ApiIndex) {
+    let r = registry();
+    let ix = r.index();
+    (r, ix)
+}
+
+/// Compiles and runs `init` (and returns the host state), or the error text.
+pub fn run(src: &str) -> Result<Heap, String> {
+    let (reg, ix) = api();
+    let compiled = buke::compile(src, "test.buke", &ix).map_err(|e| e.to_string())?;
+    let mut inst = Instance::new(&compiled.module, &reg.imports(), Limits::default()).map_err(|e| format!("link: {e}"))?;
+    let mut heap = Heap::default();
+    inst.call("init", &[], &mut heap, 50_000_000).map_err(|e| e.to_string())?;
+    Ok(heap)
+}
+
+/// `run` and the printed output.
+pub fn out(src: &str) -> String {
+    match run(src) {
+        Ok(h) => h.out,
+        Err(e) => panic!("program failed: {e}\n{src}"),
+    }
+}
+
+/// The trap message of a program that is expected to trap at run time.
+pub fn trap_msg(src: &str) -> String {
+    match run(src) {
+        Ok(h) => panic!("expected a trap, output was {:?}\n{src}", h.out),
+        Err(e) => e,
+    }
+}
