@@ -355,7 +355,8 @@ Open questions carried from `ui-roadmap.md`: iced maturity on the web and on mob
 | Area | What | Priority |
 |---|---|---|
 | Assets | `AssetServer` with handles; `std::fs` natively, async `fetch` on web; start with `include_bytes!`. The data side can start before Phase 4. | after Phase 3 |
-| Audio | `kira` or `cpal` (both work natively and on web via WebAudio). Independent of rendering, so it can come earlier if needed. | later |
+| Audio | `crates/audio`: own mixer, `AudioBackend` trait (SDL3 native, AudioWorklet web, headless). Ogg Opus and Ogg Vorbis only. Plan: [`docs/AUDIO_PLAN.md`](docs/AUDIO_PLAN.md). | next big block |
+| Video | `crates/video`: in-game playback of WebM (AV1 + Opus/Vorbis) only. Own demuxer + rav1d/dav1d natively, `HTMLVideoElement` on the web. Needs audio. Plan: [`docs/VIDEO_PLAN.md`](docs/VIDEO_PLAN.md). | after audio |
 | Scripting | Moved to Phase 5. | after Phase 3 |
 | Logging | Use `log` levels (`env_logger` is used as the log-crate logger on native). On a 1-core web build, use a direct logger instead of the worker logger. | soon |
 | Profiling | `tracing`/`puffin` spans around each stage | later |

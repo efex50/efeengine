@@ -26,6 +26,7 @@ efeengine/
 │   │   └── macros/             hecs-macros: #[derive(Bundle, DynamicBundleClone, Query)]
 │   ├── ui-core/                efeui-core: engine-agnostic UI tree, styles, themes, bindings, diffing
 │   ├── ui/                     efeengine-ui: engine UI adapter (web DOM, native iced, Draw2D fallback, debug/editor UI)
+│   ├── audio/                  efeengine-audio: Ogg Opus/Vorbis decoding, mixer, buses, SDL3 / web AudioWorklet / headless output backends
 │   ├── world-ui/               efeengine-world-ui: world-space UI panels/billboards drawn via Draw2DOverlay
 │   ├── editor/                 efeengine-editor (`efe-editor`): standalone native iced editor application
 │   ├── editor-link/            efeengine-editor-link: IPC/socket bridge between a running game and efe-editor
@@ -42,7 +43,7 @@ efeengine/
 │   ├── calc/                   calc: expression lexer/parser/printer/evaluator/simplifier (+ optional CLI), used by `efa`
 │   └── efepages/               efepages: standalone sparse paged byte memory
 │       └── page_size_macro/    build-time PAGE_SIZE constant for efepages
-├── examples/                   11 example games/demos (native bin + wasm lib): coin_dash*, custom_renderer, editor_demo, input_test, multi_window, script_demo, test_example, ui_demo
+├── examples/                   12 example games/demos (native bin + wasm lib): audio_demo, coin_dash*, custom_renderer, editor_demo, input_test, multi_window, script_demo, test_example, ui_demo
 ├── docs/                       design notes and specs (rendering, threading, scenes, editor, UI, JIT, mod loading, etc.)
 ├── dist/                       generated web builds (gitignored)
 └── .github/workflows/          CI: cargo build + cargo test
@@ -58,6 +59,7 @@ efeengine/
 | `hecs-macros` | `crates/efecs/macros` | proc-macro | `#[derive(Bundle)]`, `#[derive(DynamicBundleClone)]`, and `#[derive(Query)]` for `efecs`. | [crates/efecs/macros/structure.md](crates/efecs/macros/structure.md) |
 | `efeui-core` | `crates/ui-core` | lib | Engine-agnostic UI model: generational `WidgetId`, `UiTree`, `Style`, `Theme`, `UiSignal`, `UiBindings`, CSS/DOM planning, `HeadlessModel`, and declarative `El` view reconciliation. | [crates/ui-core/structure.md](crates/ui-core/structure.md) |
 | `efeengine-ui` | `crates/ui` | lib | Engine adapter for `efeui-core`: `UiPlugin`, web DOM backend, native `iced` backend, Draw2D fallback backend, bundled fonts / `text_kit`, debug menu, and in-game editor UI widgets. | [crates/ui/structure.md](crates/ui/structure.md) |
+| `efeengine-audio` | `crates/audio` | lib | `AudioPlugin`: Ogg Opus / Vorbis decoders, a pure-Rust mixer thread (voices, buses with effect slots, fades, resampling, 2D positional audio), lock-free ring, `AudioBackend` trait with SDL3, web (AudioWorklet + shared ring, mixer on a Web Worker, WebCodecs Opus), headless and null backends; `Audio` and `Clips` resources; the `audio` script/mod namespace (`AudioScripts`). | [crates/audio/structure.md](crates/audio/structure.md) |
 | `efeengine-world-ui` | `crates/world-ui` | lib | World-space UI panels and billboards extracted in `PostUpdate` and rendered via `Draw2DOverlay`. | [crates/world-ui/structure.md](crates/world-ui/structure.md) |
 | `efeengine-editor` | `crates/editor` | lib + bin (`efe-editor`) | Standalone native `iced` editor application: project/scene management, build runner, and live connection to a running game over `efeengine-editor-link`. | [crates/editor/structure.md](crates/editor/structure.md) |
 | `efeengine-editor-link` | `crates/editor-link` | lib | IPC/socket protocol bridge embedded in a game to expose scene inspection, editing, and gizmos to `efe-editor` (no-op on `wasm32`). | [crates/editor-link/structure.md](crates/editor-link/structure.md) |
@@ -78,8 +80,9 @@ efeengine/
 
 ### Examples (`examples/`)
 
-All 11 examples build as a `lib` (for wasm) plus a `native` binary:
+All 12 examples build as a `lib` (for wasm) plus a `native` binary:
 - `test_example` — minimal sample game running the engine loop.
+- `audio_demo` — `efeengine-audio` demo: looping music, panned effects, bus mute and master volume keys, a positional emitter (WASD) around the listener, F low-pass / R reverb bus effects; `AUDIO_DEMO_SECS=<n>` for automated runs (native); on the web `?efe_audio=post` forces the single-thread fallback.
 - `input_test` — manual input test logging keyboard, mouse, wheel, text, touch, focus, and resize changes.
 - `custom_renderer` — template for a custom game `Renderer` with a stub WGSL shader.
 - `multi_window` — multi-window rendering and UI demonstration.
@@ -88,7 +91,7 @@ All 11 examples build as a `lib` (for wasm) plus a `native` binary:
 - `script_demo` — scripting & modding demo (`.efa` scripts, mod folders, WASM mod end-to-end tests, `efeengine-editor-link`).
 - `coin_dash` — full sample game using `efeengine-core`, `efeengine-ui`, and `efeengine-world-ui`.
 - `coin_dash_scripts` — `coin_dash` variant driven by `.efa` scripts.
-- `coin_dash_mods` — `coin_dash` variant loading `.efmod` mod packages.
+- `coin_dash_mods` — `coin_dash` variant loading `.efmod` mod packages (natively from `target/mods/`, on the web from `mods/index.txt`); the `dash_sfx` mod plays a coin sound through the `audio` namespace (`?autoplay=1` on the web lets the bot play).
 - `coin_dash_wasm` — `coin_dash` variant loading Rust/WASM mods via `efe-wasm` and `efe-guest`.
 
 ## How the crates depend on each other
@@ -105,6 +108,7 @@ examples/* ──┬─► efeengine-core ──► efeengine-macros
              │
              ├─► efeengine-ui ──► efeui-core, efeengine-core
              ├─► efeengine-world-ui ──► efeengine-core, efeengine-ui
+             ├─► efeengine-audio ──► efeengine-core (no default features), sdl3 (feature `sdl`), wasm-bindgen / web-sys (feature `web`, wasm)
              └─► efeengine-editor-link ──► efeengine-core
 
 efeengine-editor ──► efeengine-editor-link, efeengine-project
