@@ -277,7 +277,7 @@ export function efeRemember(key, value) {
 }
 
 /** [cache name, build hash] when the controlling service worker says the build is complete. */
-export function efePwaHandshake(protocol, timeoutMs) {
+export function efePwaHandshake(timeoutMs) {
     const controller = globalThis.navigator?.serviceWorker?.controller
     if (!controller || !globalThis.caches) return Promise.resolve(null)
     return new Promise((resolve) => {
@@ -285,9 +285,9 @@ export function efePwaHandshake(protocol, timeoutMs) {
         const finish = (value) => { clearTimeout(timer); channel.port1.close(); resolve(value) }
         const timer = setTimeout(() => finish(null), timeoutMs)
         channel.port1.onmessage = ({ data }) => {
-            const ok = data?.type === "efe-build-info" && data.protocol === protocol && data.complete === true
-            finish(ok && typeof data.cache === "string" ? [data.cache, String(data.build_hash ?? "")] : null)
+            const ok = data?.complete === true && typeof data.cache === "string" && typeof data.build === "string"
+            finish(ok ? [data.cache, data.build] : null)
         }
-        controller.postMessage({ type: "efe-build-info", protocol }, [channel.port2])
+        controller.postMessage({ type: "efe-hello" }, [channel.port2])
     })
 }

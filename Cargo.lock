@@ -1573,6 +1573,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "efeengine-storage"
+version = "0.1.0"
+dependencies = [
+ "efeengine-core",
+ "efeengine-platform",
+ "log",
+ "ron",
+ "serde",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+]
+
+[[package]]
 name = "efeengine-ui"
 version = "0.1.0"
 dependencies = [

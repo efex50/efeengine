@@ -19,15 +19,24 @@ pub trait SceneFiles: Send + Sync {
     fn list(&self, dir: &Path) -> io::Result<Vec<PathBuf>>;
 }
 
-/// The default source: the host file system (every call fails on wasm).
+/// The default source: trusted paths of the host file system, writes replace the file atomically.
+/// In the browser there is none: every call fails with [`io::ErrorKind::Unsupported`].
 pub struct StdSceneFiles;
 
+#[cfg(not(target_family = "wasm"))]
 impl SceneFiles for StdSceneFiles {
     fn read_to_string(&self, path: &Path) -> io::Result<String> {
         std::fs::read_to_string(path)
     }
     fn write(&self, path: &Path, data: &[u8]) -> io::Result<()> {
-        std::fs::write(path, data)
+        efeengine_platform::fs::native::write_atomic(path, data).map_err(|e| {
+            let kind = match e.kind {
+                efeengine_platform::ErrorKind::NotFound => io::ErrorKind::NotFound,
+                efeengine_platform::ErrorKind::PermissionDenied => io::ErrorKind::PermissionDenied,
+                _ => io::ErrorKind::Other,
+            };
+            io::Error::new(kind, e.message)
+        })
     }
     fn create_dir_all(&self, dir: &Path) -> io::Result<()> {
         std::fs::create_dir_all(dir)
@@ -37,6 +46,34 @@ impl SceneFiles for StdSceneFiles {
     }
     fn list(&self, dir: &Path) -> io::Result<Vec<PathBuf>> {
         Ok(std::fs::read_dir(dir)?.flatten().map(|e| e.path()).collect())
+    }
+}
+
+#[cfg(target_family = "wasm")]
+fn no_file_system() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Unsupported,
+        "no file system in the browser: add efeengine_storage::StoragePlugin, load with load_scene_file \
+         and save with efeengine_storage::save_scene / save_prefab / delete_overlay",
+    )
+}
+
+#[cfg(target_family = "wasm")]
+impl SceneFiles for StdSceneFiles {
+    fn read_to_string(&self, _path: &Path) -> io::Result<String> {
+        Err(no_file_system())
+    }
+    fn write(&self, _path: &Path, _data: &[u8]) -> io::Result<()> {
+        Err(no_file_system())
+    }
+    fn create_dir_all(&self, _dir: &Path) -> io::Result<()> {
+        Err(no_file_system())
+    }
+    fn remove_file(&self, _path: &Path) -> io::Result<()> {
+        Err(no_file_system())
+    }
+    fn list(&self, _dir: &Path) -> io::Result<Vec<PathBuf>> {
+        Err(no_file_system())
     }
 }
 

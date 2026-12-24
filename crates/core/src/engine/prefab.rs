@@ -70,6 +70,12 @@ fn override_key(local: u64, root: u64, component: &str) -> String {
     if local == root { component.to_string() } else { format!("#{local}:{component}") }
 }
 
+/// `prefab` checked against the registry and normalised as [`Engine::save_prefab`] writes it, for
+/// code that stores prefabs itself (`efeengine-storage`).
+pub fn checked_prefab(engine: &Engine, prefab: &Prefab) -> Result<Prefab, SceneError> {
+    engine.canonical_prefab(prefab).map_err(|m| prefab_err("<prefab>", 0, &prefab.name, m))
+}
+
 impl Engine {
     /// Set the directory prefab files are read from and written to. Relative paths are relative to
     /// the current directory.
