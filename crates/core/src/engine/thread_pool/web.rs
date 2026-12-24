@@ -60,6 +60,7 @@ impl ThreadPoolTrait for ThreadPool {
             }
             None => log::warn!("web thread pool created with no workers: jobs will not run"),
         }
+        #[allow(clippy::arc_with_non_send_sync)] // shared-memory workers; the pool type states its own Send/Sync
         Self {
             dedicated_workers: Arc::new(Mutex::new(Vec::new())),
             target: AtomicUsize::new(workers.len()),
@@ -276,7 +277,7 @@ pub fn worker_loop(ptr: usize) {
                 Jobs::Job(fun) => fun(),
                 Jobs::Kill => {
                     // Stale kills (shrink was cancelled) are ignored.
-                    if init_data.kills.as_ref().map_or(true, |k| k.try_take()) {
+                    if init_data.kills.as_ref().is_none_or(|k| k.try_take()) {
                         break;
                     }
                 }

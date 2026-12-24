@@ -10,6 +10,7 @@
 //! 3. `present` calls `ViewPrimitive::prepare` / `draw`: a fullscreen triangle with the view
 //!    texture, drawn with iced's viewport = the view's bounds and scissor = its clip, with
 //!    premultiplied blending, in UI order (iced layers).
+//!
 //! Idle frames (nothing changed) repaint the textures from the last requests and present again.
 
 use std::collections::{HashMap, HashSet};

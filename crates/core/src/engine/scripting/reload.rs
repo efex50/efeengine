@@ -42,6 +42,7 @@ pub(crate) struct Target<'a> {
     pub build: Build<'a>,
 }
 
+#[allow(clippy::large_enum_variant)] // short-lived, a few per reload; boxing buys nothing
 enum Kind {
     Pkg(Built),
     #[cfg(feature = "efa")]
@@ -473,7 +474,7 @@ impl Scripting {
                     removed.push((o.id.0 as usize, o.label.clone()));
                 }
             }
-            removed.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+            removed.sort_unstable_by_key(|r| std::cmp::Reverse(r.0));
         }
 
         // One resolve over the candidates and the mods that stay as they are.
@@ -589,6 +590,7 @@ impl Scripting {
 
     /// `Engine::reload_mod_input` after the input was read: replace the loaded mod with
     /// manifest id `manifest.id`, load it when none is loaded, or report it unchanged.
+    #[allow(clippy::too_many_arguments)] // internal plumbing: the input plus the engine parts
     pub(crate) fn reload_one<'a>(
         &mut self,
         manifest: &Manifest,

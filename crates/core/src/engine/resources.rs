@@ -281,7 +281,7 @@ mod tests {
     fn test_contains() {
         let mut resources = Resources::new();
         assert!(!resources.contains::<f64>());
-        resources.insert(3.14_f64);
+        resources.insert(2.5_f64);
         assert!(resources.contains::<f64>());
         resources.remove::<f64>();
         assert!(!resources.contains::<f64>());

@@ -93,6 +93,7 @@ impl Theme {
         // State layers on top of everything, one state at a time (hovered, pressed, focused,
         // disabled), the kind's before the classes': a later state always beats an earlier one,
         // whoever defines it, so `disabled` wins.
+        #[allow(clippy::type_complexity)] // local table of (flag, field getter)
         let layers: [(bool, fn(&StateStyles) -> &Style); 4] = [
             (state.hovered, |s| &s.hovered),
             (state.pressed, |s| &s.pressed),

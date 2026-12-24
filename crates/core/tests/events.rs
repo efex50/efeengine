@@ -452,6 +452,7 @@ fn grant(ns: &[&str]) -> Grant {
 #[test]
 fn a_mod_provides_an_event_and_a_package_under_a_policy_reads_it() {
     let (mut e, got) = engine();
+    #[allow(clippy::type_complexity)] // test-local record of the requests
     let requests: Arc<Mutex<Vec<(String, Vec<String>, Vec<String>)>>> = Arc::default();
     let rq = requests.clone();
     e.set_mod_policy(move |r: &ModRequest<'_>| {
@@ -681,6 +682,7 @@ mod send_now {
     #[test]
     fn readable_same_frame_by_later_systems_and_dropped_next_frame() {
         let mut e = Engine::with_config(EngineConfig { fixed_dt: 1.0 / 60.0, ..EngineConfig::headless() }).unwrap();
+        #[allow(clippy::type_complexity)] // test-local record of what was seen
         let seen: Arc<Mutex<Vec<(&'static str, Vec<u32>)>>> = Default::default();
         let mut n = 0;
         e.add_system(Stage::PreUpdate, move |cx| {

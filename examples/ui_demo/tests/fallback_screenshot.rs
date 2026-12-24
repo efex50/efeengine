@@ -2,6 +2,7 @@
 //! `Draw2D`) into offscreen targets and saves PNGs:
 //! * SDL software renderer (runs anywhere): `EFE_FALLBACK_SDL=/path/fallback-sdl.png`.
 //! * wgpu (needs a GPU adapter, so `#[ignore]`d): `EFE_FALLBACK_WGPU=/path/fallback-wgpu.png`.
+//!
 //! Default paths are `target/fallback-sdl.png` and `target/fallback-wgpu.png`.
 #![cfg(feature = "fallback")]
 

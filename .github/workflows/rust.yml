@@ -57,9 +57,6 @@ jobs:
     name: fmt + clippy
     runs-on: ubuntu-latest
     container: fedora:latest
-    # The code base has not been run through rustfmt/clippy yet. These report
-    # problems without failing the build; drop `continue-on-error` once clean.
-    continue-on-error: true
     steps:
       - name: Install SDL3 and build tools
         run: dnf install -y --setopt=install_weak_deps=False SDL3-devel gcc gcc-c++ pkgconf-pkg-config git curl
@@ -71,4 +68,4 @@ jobs:
       - name: rustfmt
         run: cargo fmt --all --check
       - name: clippy
-        run: cargo clippy --workspace --all-targets
+        run: cargo clippy --workspace --all-targets -- -D warnings

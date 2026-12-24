@@ -410,12 +410,10 @@ fn menu_update(cx: &mut Ctx) {
                 }
                 DebugMsg::FpsInput(t) => st.fps_text = digits_only(&t),
                 DebugMsg::FpsSubmit(t) => {
-                    match parse_limit(&t) {
-                        Some(n) => {
-                            st.fps_limit = n;
-                            apply_fps = Some(n);
-                        }
-                        None => {} // empty or invalid: the old value stays
+                    // Empty or invalid: the old value stays.
+                    if let Some(n) = parse_limit(&t) {
+                        st.fps_limit = n;
+                        apply_fps = Some(n);
                     }
                     st.fps_text = st.fps_limit.to_string();
                     st.fps_focused = false;

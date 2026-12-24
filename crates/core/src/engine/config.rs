@@ -299,8 +299,7 @@ mod tests {
 
     #[test]
     fn validate_rejects_bad_fixed_dt() {
-        let mut c = EngineConfig::default();
-        c.fixed_dt = 0.0;
+        let mut c = EngineConfig { fixed_dt: 0.0, ..Default::default() };
         assert!(c.validate().is_err());
         c.fixed_dt = f64::NAN;
         assert!(c.validate().is_err());
@@ -308,8 +307,7 @@ mod tests {
 
     #[test]
     fn validate_size_depends_on_headless() {
-        let mut c = EngineConfig::default();
-        c.size = (0, 600);
+        let c = EngineConfig { size: (0, 600), ..Default::default() };
         assert!(c.validate().is_err());
 
         let mut h = EngineConfig::headless();
@@ -319,8 +317,7 @@ mod tests {
 
     #[test]
     fn validate_rejects_zero_threads() {
-        let mut c = EngineConfig::default();
-        c.threads = Threads::Fixed(0);
+        let c = EngineConfig { threads: Threads::Fixed(0), ..Default::default() };
         assert!(c.validate().is_err());
     }
 

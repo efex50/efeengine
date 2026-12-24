@@ -246,7 +246,7 @@ mod tests {
         c.add_recent(Path::new("/p10.efproj"));
         assert_eq!(c.recent[0], PathBuf::from("/p10.efproj"));
         assert_eq!(c.recent.len(), MAX_RECENT);
-        assert_eq!(c.recent.iter().filter(|p| **p == PathBuf::from("/p10.efproj")).count(), 1);
+        assert_eq!(c.recent.iter().filter(|p| p.as_path() == Path::new("/p10.efproj")).count(), 1);
         c.remove_recent(Path::new("/p10.efproj"));
         assert_eq!(c.recent.len(), MAX_RECENT - 1);
     }

@@ -255,7 +255,7 @@ impl<T> JobHandle<T> {
         {
             use crate::debug_warn;
             debug_warn("thread join in wasm is experimental.");
-            return self.rx.recv().unwrap();
+            self.rx.recv().unwrap()
         }
     }
     pub fn is_finished(&self) -> bool {

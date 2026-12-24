@@ -425,10 +425,11 @@ impl WebWindow {
                 if !down && (matches!(physical, KeyCode::LMeta | KeyCode::RMeta) || e.key() == "Meta") {
                     shared.release_non_modifiers(time);
                 }
-                if down && shared.text_input.get() {
-                    if let Some(text) = text_for_key(&e) {
-                        shared.push(time, InputEventKind::Text(text));
-                    }
+                if down
+                    && shared.text_input.get()
+                    && let Some(text) = text_for_key(&e)
+                {
+                    shared.push(time, InputEventKind::Text(text));
                 }
             });
         }

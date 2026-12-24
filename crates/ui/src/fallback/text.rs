@@ -153,6 +153,10 @@ impl Atlas {
     pub fn len(&self) -> usize {
         self.map.len()
     }
+
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
 }
 
 /// Fonts, shaping and glyph drawing.
@@ -229,6 +233,7 @@ impl TextSystem {
     /// Draws a shaped cell with its top-left at `origin` (logical px), scaled by `scale` to
     /// physical pixels, tinted `color` (sRGB 0..1). Glyphs outside `clip` (physical px) are
     /// skipped. Needs `atlas_tex`, the texture that holds the atlas.
+    #[allow(clippy::too_many_arguments)] // one paint call: what, where, how and into what
     pub fn draw(
         &mut self,
         buffer: &Buffer,

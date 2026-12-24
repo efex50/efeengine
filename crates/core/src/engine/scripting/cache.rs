@@ -781,9 +781,7 @@ mod tests {
     fn size_cap_evicts_oldest_pairs() {
         let dir = temp();
         let api = index(false);
-        let multi = |n: u32| {
-            MemSource::new().with(&format!("m{n}.efa"), &MAIN.replace("lib.efa", "lib.efa")).with("lib.efa", "pub const LIMIT = 5\n")
-        };
+        let multi = |n: u32| MemSource::new().with(&format!("m{n}.efa"), MAIN).with("lib.efa", "pub const LIMIT = 5\n");
         let run = |c: &mut ScriptCache, n: u32| c.compile("g", &format!("m{n}.efa"), &multi(n), &api, &AsmOptions::default()).map(|_| ());
         let mut a = cache(&dir);
         for n in [1, 2, 3] {

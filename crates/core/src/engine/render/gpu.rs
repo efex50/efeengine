@@ -322,6 +322,7 @@ impl GpuContext {
     }
 
     /// The main target's texture for this frame.
+    #[cfg_attr(target_arch = "wasm32", allow(clippy::infallible_destructuring_match))] // native has a second arm
     pub fn acquire(&mut self) -> Acquired {
         use wgpu::CurrentSurfaceTexture as Cst;
         let surface = match &self.target {

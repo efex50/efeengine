@@ -192,6 +192,7 @@ pub trait InnerWindow: HasWindowHandle + HasDisplayHandle {
 /// The window manager the engine owns: the platform backend plus injected events and the
 /// bookkeeping of which windows exist. Methods that take a `WindowId` use the main window for
 /// `WindowId::MAIN`.
+#[allow(clippy::type_complexity)] // window id plus a plain SDL-style rect tuple
 pub struct GameWindowManager {
     inner: Box<dyn InnerWindow>,
     injected: VecDeque<InputEvent>,

@@ -1674,7 +1674,6 @@ impl Engine {
                 overlays_2d.render_wgpu(&g, &sf.view);
                 w.surface.present(&g, sf);
             }
-            drop(g);
             gpu.windows.insert(id, w);
         }
         state.resources.insert(warnings);
@@ -2032,7 +2031,7 @@ fn request_animation_frame(f: &Closure<dyn FnMut(f64)>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::{pin::Pin, sync::mpsc};
+    use std::pin::Pin;
 
     #[test]
     #[cfg(not(target_family = "wasm"))]
@@ -2069,37 +2068,6 @@ mod tests {
         assert_eq!(sanitize_fps(30.0), Some(30.0));
         for bad in [0.0, -1.0, f32::NAN, f32::INFINITY] {
             assert_eq!(sanitize_fps(bad), None);
-        }
-    }
-
-    #[test]
-    #[cfg(not(target_family = "wasm"))]
-
-    fn platform() {
-        let s = sdl3::get_platform();
-        println!("{}", s);
-    }
-    #[test]
-    fn mpsc_test() {
-        let (tx, rx) = mpsc::channel::<String>();
-
-        std::thread::spawn(move || {
-            let mut i = 0;
-            for x in 0..10 {
-                tx.send(format!("asfasfas no {i}"));
-                i += 1;
-            }
-        });
-
-        std::thread::sleep(std::time::Duration::from_secs(2));
-        loop {
-            match rx.recv() {
-                Ok(msg) => println!("received \"{}\"", msg),
-                Err(err) => {
-                    println!("err:{:?}", err);
-                    break;
-                }
-            }
         }
     }
 

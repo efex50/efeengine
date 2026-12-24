@@ -263,7 +263,7 @@ mod tests {
         // Unaligned start, exact page-boundary end spanning 5 pages.
         let start2 = 100;
         let len2 = 5 * PAGE_SIZE - start2;
-        let pattern2: Vec<u8> = (0..len2).map(|i| ((i as u8) ^ 0x5a)).collect();
+        let pattern2: Vec<u8> = (0..len2).map(|i| (i as u8) ^ 0x5a).collect();
         p.write(start2, pattern2.clone()).unwrap();
         assert_eq!(p.read(start2, len2), pattern2);
     }

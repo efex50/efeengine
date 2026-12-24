@@ -43,6 +43,7 @@ use crate::node::NodeKind;
 use crate::signal::{UiSignal, filter_signals};
 use crate::theme::Theme;
 use crate::tree::UiTree;
+#[cfg(not(target_arch = "wasm32"))]
 use efeengine_core::engine::config::GraphicsMode;
 
 /// Adds the UI: the [`UiTree`] and [`UiBindings`] resources, the `Events<UiSignal>` queue and the

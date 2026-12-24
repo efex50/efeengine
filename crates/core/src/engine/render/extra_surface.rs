@@ -228,7 +228,7 @@ pub(crate) fn unpremultiply_rows(src: &[u8], width: u32, height: u32, out: &mut 
     for y in 0..height as usize {
         let s = &src[y * stride..y * stride + row];
         let d = &mut out[y * row..(y + 1) * row];
-        for (sp, dp) in s.as_chunks::<4>().0.iter().zip(d.chunks_exact_mut(4)) {
+        for (sp, dp) in s.as_chunks::<4>().0.iter().zip(d.as_chunks_mut::<4>().0) {
             let a = sp[3] as u32;
             if a == 255 {
                 dp.copy_from_slice(sp);

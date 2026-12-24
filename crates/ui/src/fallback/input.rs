@@ -601,6 +601,7 @@ impl FallbackBackend {
         let Some(target) = self.model.find(id) else { return };
         let (tw, th) = (target.rect.w, target.rect.h);
         // Position of the target relative to each scroll ancestor's content origin.
+        #[allow(clippy::type_complexity)] // local list of (scroll, position, size)
         let mut moves: Vec<(WidgetId, (f32, f32), (f32, f32))> = Vec::new();
         for (i, a) in ancestors.iter().enumerate() {
             if !matches!(a.kind, NodeKind::Scroll { .. }) {

@@ -33,8 +33,8 @@ fn main() {
         panic!("not enough args")
     }
 
-    for x in 1..args.len() {
-        handle_part(args[x].clone());
+    for arg in args.iter().skip(1) {
+        handle_part(arg.clone());
     }
 }
 

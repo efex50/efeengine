@@ -114,13 +114,7 @@ impl Time {
             self.last_now = Some(0.0);
         }
 
-        let clamped_delta = if delta > MAX_DELTA {
-            MAX_DELTA
-        } else if delta < 0.0 {
-            0.0
-        } else {
-            delta
-        };
+        let clamped_delta = delta.clamp(0.0, MAX_DELTA);
 
         self.delta = clamped_delta;
         self.elapsed += clamped_delta;

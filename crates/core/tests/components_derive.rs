@@ -54,7 +54,7 @@ fn name_and_tracked_take_effect() {
     assert_eq!(e.types().get(id).unwrap().name(), "Short");
     assert!(e.world().is_tracked(hecs::ComponentId::of::<ShortForm>()));
     assert_eq!(<ShortForm as ComponentInfo>::NAME, "Short");
-    assert!(<ShortForm as ComponentInfo>::SCRIPT);
+    const { assert!(<ShortForm as ComponentInfo>::SCRIPT) };
     assert_eq!(e.types().get(id).unwrap().desc().owner, "engine");
 
     // untracked by default, the long form still registers
@@ -99,7 +99,7 @@ fn derive_component_on_any_type() {
     assert_eq!(e.register::<Wrap<u8>>().unwrap(), None);
     assert!(!e.world().is_tracked(hecs::ComponentId::of::<Wrap<u8>>()));
     assert_eq!(<Wrap<u8> as ComponentInfo>::NAME, "Wrapped");
-    assert!(!<Wrap<u8> as ComponentInfo>::SCRIPT);
+    const { assert!(!<Wrap<u8> as ComponentInfo>::SCRIPT) };
     e.register::<Mood>().unwrap();
     let _ = (Mood::Calm, Wrap(1u8).0);
 }

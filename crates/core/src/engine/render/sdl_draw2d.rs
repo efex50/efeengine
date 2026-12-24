@@ -442,6 +442,7 @@ impl SdlMode {
 
     /// Draw and present one frame. `custom`, `renderer_2d` (a user-installed wgpu renderer) and
     /// `overlays` say what the game installed that this mode cannot run (warned once each).
+    #[allow(clippy::too_many_arguments)] // flags describing what the game installed, one caller
     pub fn render(
         &mut self,
         frame: &super::RenderFrame,

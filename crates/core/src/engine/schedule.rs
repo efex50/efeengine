@@ -68,6 +68,7 @@ pub struct Ctx<'a> {
 }
 
 impl<'a> Ctx<'a> {
+    #[allow(clippy::too_many_arguments)] // one argument per borrowed engine part
     pub(crate) fn new(
         world: &'a mut World,
         types: &'a TypeRegistry,

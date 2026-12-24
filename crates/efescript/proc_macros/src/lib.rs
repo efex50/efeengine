@@ -17,7 +17,8 @@ pub fn max_addr(_i: TokenStream) -> TokenStream {
 pub fn stack_page_count(_i: TokenStream) -> TokenStream {
     // let a = env!("efearena_size");
     let a = env::var("STACK_PAGE_COUNT").unwrap_or("2".to_string());
-    let a = usize::from_str_radix(&a, 10)
+    let a = a
+        .parse::<usize>()
         .map_err(|_e| {
             eprintln!("{:?}", _e);
             panic!()

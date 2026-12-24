@@ -545,8 +545,8 @@ impl Engine {
 
     pub(super) fn capture_entity(&self, e: Entity) -> SceneEntity {
         let world = self.world();
-        let mut ent = SceneEntity::default();
-        ent.name = world.get::<&super::components::Name>(e).ok().map(|n| n.0.clone()).filter(|n| !n.is_empty());
+        let name = world.get::<&super::components::Name>(e).ok().map(|n| n.0.clone()).filter(|n| !n.is_empty());
+        let mut ent = SceneEntity { name, ..Default::default() };
         for entry in self.types().entries() {
             if !entry.is_component() || entry.readonly() || !entry.has(world, e) {
                 continue;

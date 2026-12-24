@@ -218,6 +218,7 @@ impl Scripting {
         Instance::new(module, &imports, Limits { max_memory_pages: memory_pages, ..Limits::default() }).map_err(|e| link_error(name, e))
     }
 
+    #[allow(clippy::too_many_arguments)] // internal plumbing of the load settings
     fn instantiate(
         &mut self,
         name: &str,

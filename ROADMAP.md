@@ -34,7 +34,7 @@ Input now flows through the engine, not the global message queue, and is polled 
   - Unused `Rc`/`RefCell` import on wasm (`lib.rs:16`). _Fixed._
   - Install clippy for nightly: `rustup component add --toolchain nightly clippy`. _Done (clippy + rustfmt installed)._
   - Baseline in `crates/core/src` (2,417 lines): 38 `unwrap`, 11 `expect`, 30 `unsafe`, 9 statics, 0 `todo!()` (the web pool resize is implemented), 17 `println!`/`dbg!`.
-- [ ] 0.6 Run `cargo fmt --all` once (one big formatting commit), fix clippy warnings, then remove `continue-on-error` from the lint job in `.github/workflows/rust.yml`.
+- [x] 0.6 Run `cargo fmt --all` once (one big formatting commit), fix clippy warnings, then remove `continue-on-error` from the lint job in `.github/workflows/rust.yml`. _Done: `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all --check` pass, the lint job is blocking and runs with `-D warnings`; the web libs (core, ui, audio, video) are clippy-clean on wasm apart from rustc's unstable `atomics` target-feature notice._
 
 ## Phase 1: IO system (window + input), SDL3 and web
 

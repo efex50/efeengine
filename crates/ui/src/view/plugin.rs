@@ -154,6 +154,7 @@ struct Shared<Msg> {
 }
 
 impl<Msg: Clone + Send + Sync + 'static> Plugin for UiView<Msg> {
+    #[allow(clippy::misnamed_getters)] // the plugin's name is `plugin_name`, not the view's `name`
     fn name(&self) -> &str {
         &self.plugin_name
     }

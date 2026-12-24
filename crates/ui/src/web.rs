@@ -269,10 +269,10 @@ fn widget_at(shared: &Shared, root: &Element, target: Option<EventTarget>, pred:
         if el == *root {
             return None;
         }
-        if let Some(bits) = el.get_attribute(ID_ATTR).and_then(|s| s.parse::<u64>().ok()) {
-            if shared.kinds.get(&bits).is_some_and(|k| pred(*k)) {
-                return Some((WidgetId::from_bits(bits), el));
-            }
+        if let Some(bits) = el.get_attribute(ID_ATTR).and_then(|s| s.parse::<u64>().ok())
+            && shared.kinds.get(&bits).is_some_and(|k| pred(*k))
+        {
+            return Some((WidgetId::from_bits(bits), el));
         }
         cur = el.parent_element();
     }
@@ -435,7 +435,7 @@ impl Inner {
                 if sh.kinds.get(&bits) != Some(&KindTag::Scroll) || sh.own_scroll.remove(&bits) {
                     return;
                 }
-                let at_end = el.scroll_height() - el.scroll_top() as i32 - el.client_height() <= 1;
+                let at_end = el.scroll_height() - el.scroll_top() - el.client_height() <= 1;
                 if !at_end {
                     sh.pinned.remove(&bits);
                 } else if sh.following.contains(&bits) {
@@ -489,7 +489,7 @@ impl Inner {
         for bits in pinned {
             let Some(e) = self.entries.get(&WidgetId::from_bits(bits)) else { continue };
             let end = e.el.scroll_height() - e.el.client_height();
-            if end > 0 && (e.el.scroll_top() as i32) < end {
+            if end > 0 && e.el.scroll_top() < end {
                 // The browser answers with a `scroll` event: mark it as ours.
                 self.shared.borrow_mut().own_scroll.insert(bits);
                 e.el.set_scroll_top(end);
@@ -629,7 +629,7 @@ impl Inner {
                     }
                     let opts = web_sys::ScrollIntoViewOptions::new();
                     opts.set_block(web_sys::ScrollLogicalPosition::Nearest);
-                    let _ = e.el.scroll_into_view_with_scroll_into_view_options(&opts);
+                    e.el.scroll_into_view_with_scroll_into_view_options(&opts);
                 }
             }
         }
@@ -832,10 +832,10 @@ impl Inner {
         }
         let mut wanted: Vec<web_sys::Node> =
             tree.children(parent).iter().filter_map(|c| self.entries.get(c)).map(|e| e.el.clone().into()).collect();
-        if wanted.is_empty() {
-            if let Some(t) = &pe.label_text {
-                wanted.push(t.clone().into());
-            }
+        if wanted.is_empty()
+            && let Some(t) = &pe.label_text
+        {
+            wanted.push(t.clone().into());
         }
         let el = pe.el.clone();
         let mut cursor = el.first_child();
@@ -861,20 +861,20 @@ impl Inner {
                 }
             }
             NodeKind::Button { label } => {
-                if let Some(t) = &e.label_text {
-                    if t.data() != *label {
-                        t.set_data(label);
-                    }
+                if let Some(t) = &e.label_text
+                    && t.data() != *label
+                {
+                    t.set_data(label);
                 }
             }
             NodeKind::Checkbox { label, checked } => {
                 if let Some(i) = &e.input {
                     i.set_checked(*checked);
                 }
-                if let Some(s) = &e.label_span {
-                    if s.text_content().as_deref() != Some(label) {
-                        s.set_text_content(Some(label));
-                    }
+                if let Some(s) = &e.label_span
+                    && s.text_content().as_deref() != Some(label)
+                {
+                    s.set_text_content(Some(label));
                 }
             }
             NodeKind::Slider { min, max, step, value } => {

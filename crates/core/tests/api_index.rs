@@ -388,6 +388,7 @@ fn every_registered_event_is_in_the_index_with_a_doc_and_vice_versa() {
         let imports = e.scripting().registry().imports();
         let idx = e.api_index();
         idx.validate().unwrap();
+        #[allow(clippy::type_complexity)] // test-local tuple
         let registered: Vec<(String, String, Option<(String, u32)>)> =
             imports.events().map(|(ns, n, p)| (ns.to_string(), n.to_string(), p.map(|(s, z)| (s.to_string(), z)))).collect();
         for (ns, n, payload) in &registered {

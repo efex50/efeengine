@@ -587,6 +587,7 @@ mod image_refresh {
     #[derive(Default)]
     struct Seen {
         /// One entry per `sync`: the changes and the images that came with it.
+        #[allow(clippy::type_complexity)] // test-local record
         syncs: Vec<(Vec<UiChange>, Vec<(TextureHandle, Arc<Image>)>)>,
     }
 
