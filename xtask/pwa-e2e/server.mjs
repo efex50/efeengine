@@ -1,0 +1,37 @@
+// A static host without COOP/COEP headers that can go away (offline) and come back.
+import { createServer } from "node:http"
+import { readFile } from "node:fs/promises"
+import { extname, join, normalize, sep } from "node:path"
+
+const TYPES = {
+    ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".wasm": "application/wasm",
+    ".json": "application/json", ".webmanifest": "application/manifest+json", ".png": "image/png", ".ico": "image/x-icon",
+}
+
+export async function serve(root) {
+    const log = []
+    const server = createServer(async (req, res) => {
+        let path = decodeURIComponent(new URL(req.url, "http://x").pathname)
+        if (path.endsWith("/")) path += "index.html"
+        const file = join(root, normalize(path))
+        const rel = path.slice(1)
+        try {
+            if (!file.startsWith(root + sep)) throw new Error("outside")
+            const body = await readFile(file)
+            log.push(rel)
+            res.writeHead(200, { "Content-Type": TYPES[extname(file)] || "application/octet-stream", "Cache-Control": "no-cache" })
+            res.end(body)
+        } catch {
+            res.writeHead(404).end()
+        }
+    })
+    let port = 0
+    const up = () => new Promise((ok) => server.listen(port, "127.0.0.1", () => { port = server.address().port; ok() }))
+    await up()
+    return {
+        url: `http://localhost:${port}/`,
+        log,
+        up,
+        down: () => new Promise((ok) => { server.close(ok); server.closeAllConnections() }),
+    }
+}
