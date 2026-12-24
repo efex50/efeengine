@@ -209,7 +209,7 @@ impl Videos {
     /// per `Stage::Update`).
     pub(crate) fn update_cutscenes(&mut self, input: &InputState, pads: &GamepadState) {
         let mut to_skip = Vec::new();
-        for (&player, state) in self.cutscenes.iter_mut() {
+        for (&player, state) in &mut self.cutscenes {
             let armed = state.frames > 0;
             state.frames = state.frames.saturating_add(1);
             let played = self.player_positions.get(&player).copied().unwrap_or(0.0);
@@ -526,10 +526,7 @@ mod tests {
     #[test]
     fn video_plugin_new_requires_audio_dependency_unless_opted_out() {
         let mut engine = Engine::with_config(EngineConfig::headless()).expect("headless engine");
-        let err = match engine.add_plugin(VideoPlugin::new()) {
-            Ok(_) => panic!("VideoPlugin::new should require efeengine-audio"),
-            Err(e) => e,
-        };
+        let Err(err) = engine.add_plugin(VideoPlugin::new()) else { panic!("VideoPlugin::new should require efeengine-audio") };
         assert!(matches!(
             err,
             PluginError::MissingDependency { ref missing, .. } if missing == "efeengine-audio"
