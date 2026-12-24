@@ -1,0 +1,12 @@
+{
+  "format": "efapi",
+  "version": 2,
+  "game": "dash_coins",
+  "hash": "fnv1a64:451b6f63a11c5291",
+  "namespaces": [
+    { "name": "dash_coins", "version": 1, "owner": "dash_coins", "doc": "The coins: spawned on every round, picked up by walking over them." }
+  ],
+  "types": [],
+  "functions": [],
+  "events": []
+}

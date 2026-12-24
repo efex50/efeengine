@@ -202,6 +202,7 @@ fn spawn_func_out_of_range() {
 // a wall-clock bound; wasm32-unknown-unknown has no clock
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+#[cfg_attr(miri, ignore = "a wall-clock bound on 60,000 types")]
 fn many_distinct_types_instantiate_fast() {
     let n = 60_000u32;
     let types: Vec<FuncType> = (0..n)

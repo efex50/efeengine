@@ -311,6 +311,7 @@ fn every_instruction_round_trips() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "decodes the big module once per op; every_instruction_round_trips covers it")]
 fn every_op_alone_round_trips() {
     // Each op in its own tiny function body (operands from the big module), checked individually.
     let data = big_module();
@@ -520,6 +521,7 @@ fn header_and_empty_module() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "decodes the big module at every boundary, too slow interpreted")]
 fn custom_sections_are_skipped() {
     let data = big_module();
     let bytes = encode(&data);
@@ -823,7 +825,7 @@ fn every_truncation_is_rejected() {
             s.insert(HEADER.len());
             s
         };
-        for len in 0..bytes.len() {
+        for len in (0..bytes.len()).step_by(if cfg!(miri) { 37 } else { 1 }) {
             // Sealed, so the cut is what fails, not the checksum.
             let prefix = &sealed(&bytes[..len]);
             let r = catch_unwind(AssertUnwindSafe(|| Module::decode(prefix)));
@@ -920,7 +922,7 @@ fn mutate(rng: &mut Rng, b: &mut Vec<u8>) {
 
 #[test]
 fn random_mutations_never_panic() {
-    const ITERATIONS: usize = 50_000;
+    const ITERATIONS: usize = if cfg!(miri) { 60 } else { 50_000 };
     let seeds = [big_bytes(), encode(&all_sections_module(MemoryType { min_pages: 1, max_pages: Some(2) })), encode(&runnable_module())];
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     let (mut ok, mut ran, mut rejected) = (0usize, 0usize, 0usize);

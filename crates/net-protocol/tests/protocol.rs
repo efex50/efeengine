@@ -87,7 +87,7 @@ fn every_truncation_and_extension_fails() {
     let limits = Limits::default();
     for m in samples() {
         let bytes = encode(&H, &m);
-        for n in 0..bytes.len() {
+        for n in (0..bytes.len()).step_by(if cfg!(miri) { 37 } else { 1 }) {
             assert!(decode(&bytes[..n], &limits).is_err(), "{m:?} cut to {n}");
         }
         let mut long = bytes.clone();
@@ -331,4 +331,33 @@ fn room_targets_and_envelope() {
     assert_eq!(unwrap_room(b"EFER\x01\x02\x03\x04xy"), Some((0x0403_0201, &b"xy"[..])));
     assert_eq!(unwrap_room(b"EFER\x01"), None);
     assert_eq!(unwrap_room(b"EFEN\x01\x02\x03\x04"), None);
+}
+
+/// Seed corpora of `crates/net-protocol/fuzz`: `EFE_FUZZ_SEEDS=crates/net-protocol/fuzz/seeds
+/// cargo test -p efe-net-protocol -- --ignored write_fuzz_seeds` (absolute path).
+#[test]
+#[ignore = "writes files; run by hand when the wire format changes"]
+#[allow(clippy::disallowed_methods)] // a developer tool, not the protocol
+fn write_fuzz_seeds() {
+    let root = std::path::PathBuf::from(std::env::var_os("EFE_FUZZ_SEEDS").expect("EFE_FUZZ_SEEDS"));
+    let write = |target: &str, name: String, bytes: &[u8]| {
+        std::fs::create_dir_all(root.join(target)).unwrap();
+        std::fs::write(root.join(target).join(name), bytes).unwrap();
+    };
+    for message in samples() {
+        let packet = encode(&H, &message);
+        let kind = message.kind() as u8;
+        write("packet", format!("kind{kind}"), &packet);
+        let mut payload = vec![kind];
+        payload.extend(&packet[HEADER_LEN..]);
+        write("payload", format!("kind{kind}"), &payload);
+    }
+    write("packet", "room".into(), &wrap_room(5, &encode(&H, &Message::Ack)));
+    let mut stream = Vec::new();
+    for packet in fragment(big_message(), &H, 1, 400, &Limits::default()).unwrap() {
+        stream.extend((packet.len() as u16).to_le_bytes());
+        stream.push(1);
+        stream.extend(packet);
+    }
+    write("reassemble", "stream".into(), &stream);
 }

@@ -1,0 +1,12 @@
+{
+  "format": "efapi",
+  "version": 2,
+  "game": "dash_hud",
+  "hash": "fnv1a64:c778454b2599c563",
+  "namespaces": [
+    { "name": "dash_hud", "version": 1, "owner": "dash_hud", "doc": "A small score panel (top right) with a Reset button, built with the ui host functions." }
+  ],
+  "types": [],
+  "functions": [],
+  "events": []
+}

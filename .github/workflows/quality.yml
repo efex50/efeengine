@@ -1,0 +1,97 @@
+name: Quality
+
+# cargo-deny, a short fuzz run and Miri (docs/TESTING.md). The tests themselves are in rust.yml.
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  deny:
+    name: cargo-deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - name: Advisories, bans, sources
+        run: cargo deny check advisories bans sources
+      # Its own step so the three above still report when a licence is refused.
+      - name: Licences
+        if: always()
+        run: cargo deny check licenses
+
+  fuzz:
+    name: Fuzz smoke (60 s per target)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      - name: Run every target from its seeds
+        run: |
+          export CARGO_TARGET_DIR="$PWD/target/fuzz"
+          for crate in efa efevm efemod net-protocol; do
+            cd "crates/$crate"
+            for target in $(cargo fuzz list); do
+              mkdir -p "fuzz/corpus/$target" "fuzz/seeds/$target"
+              cargo fuzz run "$target" "fuzz/corpus/$target" "fuzz/seeds/$target" -- -max_total_time=60 -timeout=10 -rss_limit_mb=2048
+            done
+            cd ../..
+          done
+      - name: Failing inputs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: crates/*/fuzz/artifacts
+          if-no-files-found: ignore
+
+  # Interpreting is slow (the longest job took an hour and a half on a developer machine), so the crates
+  # run side by side.
+  miri:
+    name: Miri (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: VM
+            args: -p efevm
+          # lzma-rust2 decodes with inline assembly on x86_64, which Miri cannot interpret.
+          - name: packages, interpreted for riscv64
+            args: -p efemod --target riscv64gc-unknown-linux-gnu
+          - name: wire format
+            args: -p efe-net-protocol
+          # The unsafe code of core that needs no SDL, GPU or browser. The global thread pool's
+          # workers live as long as the process, which Miri would report as a leak.
+          - name: core's parallel executor
+            args: "-p efeengine-core --no-default-features --features server --lib -- engine::parallel::"
+            flags: -Zmiri-ignore-leaks
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src, miri
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo miri test
+        env:
+          MIRIFLAGS: ${{ matrix.flags }}
+        run: cargo miri test ${{ matrix.args }}
