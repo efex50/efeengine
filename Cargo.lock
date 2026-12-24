@@ -4001,6 +4001,9 @@ version = "0.1.0"
 dependencies = [
  "efeengine-audio",
  "efeengine-core",
+ "efeengine-platform",
+ "efeengine-project",
+ "efeengine-storage",
  "efeengine-ui",
  "efeengine-world-ui",
 ]

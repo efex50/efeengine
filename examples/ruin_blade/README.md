@@ -18,6 +18,12 @@ A mini 2D Metroidvania example built with `efeengine` (`efeengine-core`, `efeeng
   - All sprite and tile textures under `assets/` were generated with Nano Banana and bundled as embedded PNGs.
   - Retro sound effects are synthesized procedurally into PCM clips via `efeengine-audio`.
 
+- **Sound setting**: the `Sound: On/Off` button of the main and pause menus is saved with `efeengine-storage`
+  (slot `sound`) and survives restarts, natively and in the browser.
+- **Branded PWA**: `ruin_blade.efproj` names the installed web app and its icon. `icon.png` is made from
+  the relic sprite by `make_icon.py`. The level is built in code; `scenes/start.ron` is only the start
+  scene the project file requires.
+
 ## Controls
 
 | Action | Keys |
@@ -35,6 +41,8 @@ A mini 2D Metroidvania example built with `efeengine` (`efeengine-core`, `efeeng
 cargo run -p ruin_blade
 # or via xtask:
 cargo xtask run ruin_blade native
+# web (installable, works offline):
+cargo xtask run ruin_blade web
 ```
 
 ## Testing

@@ -4,6 +4,7 @@ use efeengine_core::prelude::*;
 use efeengine_ui::view::*;
 use efeengine_ui::{Align, Color, Justify, Layer, Size, Style, TextAlign, UiPlugin, UiViews, column, row};
 
+use crate::settings::{self, Settings};
 use crate::{Game, POTION_COST, POTION_HEAL, PlayerStats, WIND_BOOTS_COST, sfx};
 
 /// Active screen/overlay state.
@@ -54,6 +55,7 @@ pub enum UiMsg {
     RestSanctuary,
     KeepExploring,
     NewRun,
+    ToggleSound,
 }
 
 /// Run condition for gameplay systems: active only during `Screen::Playing`.
@@ -81,7 +83,12 @@ fn wide(b: El<UiMsg>) -> El<UiMsg> {
     b.width(Size::Fill)
 }
 
-fn main_menu(_: &Menu) -> El<UiMsg> {
+fn sound_button(cx: &ViewCx) -> El<UiMsg> {
+    let label = cx.res::<Settings>().map_or("Sound: On", |s| s.sound_label());
+    wide(button(label).key("sound").on_click(UiMsg::ToggleSound))
+}
+
+fn main_menu(cx: &ViewCx) -> El<UiMsg> {
     modal_screen(
         "Ruin Blade",
         360.0,
@@ -92,6 +99,7 @@ fn main_menu(_: &Menu) -> El<UiMsg> {
                 .width(Size::Fill)
                 .text_align(TextAlign::Center),
             wide(button("Play").key("play").on_click(UiMsg::Play)),
+            sound_button(cx),
             wide(button("Quit").key("quit").on_click(UiMsg::Quit)),
         ]
         .gap(10.0)
@@ -99,13 +107,14 @@ fn main_menu(_: &Menu) -> El<UiMsg> {
     )
 }
 
-fn pause_menu(_: &Menu) -> El<UiMsg> {
+fn pause_menu(cx: &ViewCx) -> El<UiMsg> {
     modal_screen(
         "Paused",
         320.0,
         column![
             wide(button("Resume").key("resume").on_click(UiMsg::Resume)),
             wide(button("New Run").key("new_run").on_click(UiMsg::NewRun)),
+            sound_button(cx),
             wide(button("Main Menu").key("main").on_click(UiMsg::MainMenu)),
             wide(button("Quit").key("quit").on_click(UiMsg::Quit)),
         ]
@@ -331,6 +340,7 @@ fn menu_update(cx: &mut Ctx<'_>) {
                 }
             }
             UiMsg::Quit => cx.commands.quit(),
+            UiMsg::ToggleSound => settings::toggle_sound(cx),
             UiMsg::RestSanctuary => {
                 need_rest = true;
                 if let Some(m) = cx.resources.get_mut::<Menu>() {
@@ -411,8 +421,8 @@ pub fn setup(engine: &mut Engine, start_playing: bool) {
     engine.insert_resource(Menu::new(start_playing));
     let _ = engine.set_system_enabled("velocity", start_playing);
     let modal = |z| Layer::fill(z).modal();
-    engine.add_plugin(UiView::new("main_menu", main_menu).layer(modal(30)).enabled(!start_playing)).expect("main menu view");
-    engine.add_plugin(UiView::new("pause", pause_menu).layer(modal(30)).enabled(false)).expect("pause view");
+    engine.add_plugin(UiView::with("main_menu", main_menu).layer(modal(30)).enabled(!start_playing)).expect("main menu view");
+    engine.add_plugin(UiView::with("pause", pause_menu).layer(modal(30)).enabled(false)).expect("pause view");
     engine.add_plugin(UiView::with("shop", shop_view).layer(modal(32)).enabled(false)).expect("shop view");
     engine.add_plugin(UiView::with("victory", victory_menu).layer(modal(33)).enabled(false)).expect("victory view");
     engine.add_plugin(UiView::with("hud", hud_view).layer(Layer::top_left(10).offset(8.0, 8.0)).enabled(start_playing)).expect("hud view");

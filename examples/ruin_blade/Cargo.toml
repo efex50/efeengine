@@ -20,6 +20,11 @@ efeengine-core = { path = "../../crates/core" }
 efeengine-ui = { path = "../../crates/ui", default-features = false }
 efeengine-world-ui = { path = "../../crates/world-ui" }
 efeengine-audio = { path = "../../crates/audio" }
+efeengine-platform = { path = "../../crates/platform" }
+efeengine-storage = { path = "../../crates/storage" }
+
+[dev-dependencies]
+efeengine-project = { path = "../../crates/project" }
 
 [features]
 default = ["iced", "fallback"]
