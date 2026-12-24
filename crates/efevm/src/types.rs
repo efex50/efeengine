@@ -33,10 +33,7 @@ pub struct FuncType {
 }
 
 impl FuncType {
-    pub fn new(
-        params: impl IntoIterator<Item = ValType>,
-        results: impl IntoIterator<Item = ValType>,
-    ) -> Self {
+    pub fn new(params: impl IntoIterator<Item = ValType>, results: impl IntoIterator<Item = ValType>) -> Self {
         FuncType { params: params.into_iter().collect(), results: results.into_iter().collect() }
     }
 }
@@ -89,12 +86,7 @@ pub struct Limits {
 /// Defaults: 1024 pages (64 MiB), call depth 4096, 262144 registers per fiber, 256 fibers.
 impl Default for Limits {
     fn default() -> Self {
-        Limits {
-            max_memory_pages: 1024,
-            max_call_depth: 4096,
-            max_registers: 262_144,
-            max_fibers: 256,
-        }
+        Limits { max_memory_pages: 1024, max_call_depth: 4096, max_registers: 262_144, max_fibers: 256 }
     }
 }
 

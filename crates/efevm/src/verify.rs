@@ -1,8 +1,8 @@
 //! Load-time verification (SPEC.md section 8).
 
-use crate::error::LoadError;
 use crate::api::interface::crosses_modules;
 use crate::api::{ApiType, Param, StructDesc, is_ident, is_namespace};
+use crate::error::LoadError;
 use crate::module::{ExportKind, Inst, Interface, ModuleData, Provide};
 use crate::op::Shape;
 use crate::types::{PAGE_SIZE, ValType};
@@ -39,10 +39,16 @@ pub enum VerifyError {
     ApiNamespace,
     /// A rule of section 13 `interface` (SPEC.md 9.2). `what` names the provide, struct,
     /// scratch region or the section (`interface`) for count limits.
-    Interface { what: String, reason: String },
+    Interface {
+        what: String,
+        reason: String,
+    },
     /// A rule of section 14 `events` (SPEC.md 9.3). `what` names the event reference
     /// (`event 3 `game.score``) or the section (`events`) for the count limit.
-    Events { what: String, reason: String },
+    Events {
+        what: String,
+        reason: String,
+    },
 }
 
 impl fmt::Display for VerifyError {
@@ -150,10 +156,7 @@ pub(crate) fn verify(m: &ModuleData) -> Result<(), LoadError> {
         }
     }
     for (f, r, _) in &m.names.regs {
-        let ok = (*f as usize)
-            .checked_sub(nimports)
-            .and_then(|i| m.functions.get(i))
-            .is_some_and(|func| *r < u32::from(func.nregs));
+        let ok = (*f as usize).checked_sub(nimports).and_then(|i| m.functions.get(i)).is_some_and(|func| *r < u32::from(func.nregs));
         if !ok {
             return fail(None, None, VerifyError::NameIndex);
         }
@@ -351,7 +354,10 @@ fn verify_interface(m: &ModuleData, iface: &Interface) -> Result<(), VerifyError
     match iface.scratch {
         None | Some((_, 0)) if iface.needs_scratch() => {
             let p = iface.provides.iter().find(|p| p.needs_scratch()).map(pname).unwrap_or_default();
-            return err("scratch".into(), format!("{p} has a str, bytes or struct parameter, so a scratch region of at least 1 byte is required"));
+            return err(
+                "scratch".into(),
+                format!("{p} has a str, bytes or struct parameter, so a scratch region of at least 1 byte is required"),
+            );
         }
         None => {}
         Some((offset, size)) => {
@@ -403,12 +409,7 @@ fn verify_function(m: &ModuleData, findex: u32, f: &crate::module::Function) -> 
     }
 }
 
-fn verify_inst(
-    m: &ModuleData,
-    f: &crate::module::Function,
-    nresults: u64,
-    i: &Inst,
-) -> Result<(), VerifyError> {
+fn verify_inst(m: &ModuleData, f: &crate::module::Function, nresults: u64, i: &Inst) -> Result<(), VerifyError> {
     let nregs = u32::from(f.nregs);
     let zero = |fields: &[u32]| {
         if fields.iter().all(|x| *x == 0) { Ok(()) } else { Err(VerifyError::NonZeroUnusedOperand) }
@@ -477,13 +478,11 @@ fn verify_inst(
         }
         Shape::Call => {
             zero(&[i.c])?;
-            let ty = m.func_type(i.a).ok_or(
-                if u64::from(i.a) < u64::from(m.num_funcs()) {
-                    VerifyError::TypeIndex
-                } else {
-                    VerifyError::FunctionIndex
-                },
-            )?;
+            let ty = m.func_type(i.a).ok_or(if u64::from(i.a) < u64::from(m.num_funcs()) {
+                VerifyError::TypeIndex
+            } else {
+                VerifyError::FunctionIndex
+            })?;
             window(i.b, ty.params.len().max(ty.results.len()))
         }
         Shape::CallIndirect => {
@@ -493,11 +492,7 @@ fn verify_inst(
         }
         Shape::Ret => {
             zero(&[i.b, i.c])?;
-            if u64::from(i.a) + nresults <= u64::from(nregs) {
-                Ok(())
-            } else {
-                Err(VerifyError::RetWindow)
-            }
+            if u64::from(i.a) + nresults <= u64::from(nregs) { Ok(()) } else { Err(VerifyError::RetWindow) }
         }
     }
 }
@@ -505,11 +500,9 @@ fn verify_inst(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::op::Op;
     use crate::builder::{FunctionBuilder, ModuleBuilder};
-    use crate::module::{
-        BrTable, DataSegment, Export, FuncLines, Function, Global, Import, LineEntry, Module,
-    };
+    use crate::module::{BrTable, DataSegment, Export, FuncLines, Function, Global, Import, LineEntry, Module};
+    use crate::op::Op;
     use crate::types::FuncType;
 
     fn ty(p: usize, r: usize) -> FuncType {
@@ -520,12 +513,7 @@ mod tests {
     fn base() -> ModuleData {
         ModuleData {
             types: vec![ty(1, 1)],
-            functions: vec![Function {
-                type_idx: 0,
-                nregs: 4,
-                code: vec![Inst::new(Op::Ret, 0, 0, 0)],
-                br_tables: vec![],
-            }],
+            functions: vec![Function { type_idx: 0, nregs: 4, code: vec![Inst::new(Op::Ret, 0, 0, 0)], br_tables: vec![] }],
             ..Default::default()
         }
     }
@@ -798,10 +786,7 @@ mod tests {
     fn never_panics_on_garbage() {
         let mut m = base();
         m.functions[0].nregs = u16::MAX;
-        m.functions[0].code = vec![
-            Inst::new(Op::Call, u32::MAX, u32::MAX, u32::MAX),
-            Inst::new(Op::Ret, u32::MAX, 0, 0),
-        ];
+        m.functions[0].code = vec![Inst::new(Op::Call, u32::MAX, u32::MAX, u32::MAX), Inst::new(Op::Ret, u32::MAX, 0, 0)];
         assert!(Module::new(m).is_err());
     }
 }

@@ -92,10 +92,7 @@ mod sys {
     }
 
     pub fn listen(name: &str) -> io::Result<Listener> {
-        ListenerOptions::new()
-            .name(name.to_ns_name::<GenericNamespaced>()?)
-            .nonblocking(ListenerNonblockingMode::Both)
-            .create_sync()
+        ListenerOptions::new().name(name.to_ns_name::<GenericNamespaced>()?).nonblocking(ListenerNonblockingMode::Both).create_sync()
     }
 }
 

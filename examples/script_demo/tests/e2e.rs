@@ -3,12 +3,12 @@
 
 use std::path::{Path, PathBuf};
 
-use efeengine_core::efevm::{ApiIndex, ApiType, FuncType, FunctionBuilder, Interface, Module, ModuleBuilder, Op, Param, Provide, ValType};
-use efeengine_core::prelude::*;
 use efeengine_core::cache::{CacheConfig, CacheDir};
-use efeengine_core::scripting::{LogLevel, Script, ScriptError};
-use efeengine_core::mods::{ModOptions};
 use efeengine_core::efa::asm::{AsmOptions, FsSource, assemble_program};
+use efeengine_core::efevm::{ApiIndex, ApiType, FuncType, FunctionBuilder, Interface, Module, ModuleBuilder, Op, Param, Provide, ValType};
+use efeengine_core::mods::ModOptions;
+use efeengine_core::prelude::*;
+use efeengine_core::scripting::{LogLevel, Script, ScriptError};
 use script_demo::{Modules, Score, setup, spawn_world};
 
 fn engine() -> (Engine, Score) {
@@ -135,7 +135,9 @@ fn a_mod_provides_a_function_that_another_script_calls() {
 
     // the mod cannot be unloaded while the script that imports it is loaded ...
     match e.unload_module(adder_id) {
-        Err(ScriptError::Needed { module, by }) => assert_eq!((module.as_str(), by.as_slice()), ("adder", ["mod_user".to_string()].as_slice())),
+        Err(ScriptError::Needed { module, by }) => {
+            assert_eq!((module.as_str(), by.as_slice()), ("adder", ["mod_user".to_string()].as_slice()))
+        }
         other => panic!("{other:?}"),
     }
     // ... unless the dependents go with it

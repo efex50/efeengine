@@ -237,7 +237,10 @@ pub enum Symbol {
     Builtin(Builtin),
     /// An engine function reached by `import`/`from ... import` alias or the full `engine.ns.fn` path.
     /// Set on the callee expression (the whole `Name` or `Attr` chain; do not walk into it).
-    EngineFn { namespace: String, name: String },
+    EngineFn {
+        namespace: String,
+        name: String,
+    },
     /// A REPL session name, looked up late by name at run time (variables and functions).
     Session(String),
     /// A namespace alias; only on parts of an engine call path.
@@ -735,13 +738,25 @@ impl<'a> Checker<'a> {
             return Some(Binding { kind: BKind::Builtin(b), ty: Type::Any, mutable: false, declared: true, span: Span::default() });
         }
         if name == "engine" && self.ns_exists("engine") {
-            return Some(Binding { kind: BKind::Namespace("engine".into()), ty: Type::Any, mutable: false, declared: true, span: Span::default() });
+            return Some(Binding {
+                kind: BKind::Namespace("engine".into()),
+                ty: Type::Any,
+                mutable: false,
+                declared: true,
+                span: Span::default(),
+            });
         }
         if self.is_session {
             // the console needs no imports: `world`, `events`, ... and every engine struct are in scope
             let full = format!("engine.{name}");
             if PRELUDE_NAMESPACES.contains(&name) && self.ns_exists(&full) {
-                return Some(Binding { kind: BKind::Namespace(full), ty: Type::Any, mutable: false, declared: true, span: Span::default() });
+                return Some(Binding {
+                    kind: BKind::Namespace(full),
+                    ty: Type::Any,
+                    mutable: false,
+                    declared: true,
+                    span: Span::default(),
+                });
             }
             if self.api.struct_type(name).is_some() {
                 return Some(Binding {
@@ -830,7 +845,9 @@ impl<'a> Checker<'a> {
             match cx {
                 TyCtx::Param => self.error(t.span, format!("{n} is not supported as a parameter type in B1 (only in typed locals)")),
                 TyCtx::Ret => self.error(t.span, format!("{n} is not supported as a return type in B1 (only in typed locals)")),
-                TyCtx::Element => self.error(t.span, format!("{n} is not supported as a List/Dict element type in B1 (only in typed locals)")),
+                TyCtx::Element => {
+                    self.error(t.span, format!("{n} is not supported as a List/Dict element type in B1 (only in typed locals)"))
+                }
                 TyCtx::Var => {}
             }
             if cx != TyCtx::Var {
@@ -874,8 +891,12 @@ impl<'a> Checker<'a> {
         let msg = match (from, to) {
             (Type::Vec2, Type::Any) => "a Vec2 cannot be stored in a dynamic value in B1 (Vec2 only lives in typed locals)".to_string(),
             (Type::Any, Type::Vec2) => "a dynamic value cannot be converted to Vec2 in B1".to_string(),
-            (v, Type::Any) if v.is_value() => format!("a {v} cannot be stored in a dynamic value (structs and vectors only live in typed locals)"),
-            (Type::Any, v) if v.is_value() => format!("a dynamic value cannot be converted to {v} (structs and vectors only live in typed locals)"),
+            (v, Type::Any) if v.is_value() => {
+                format!("a {v} cannot be stored in a dynamic value (structs and vectors only live in typed locals)")
+            }
+            (Type::Any, v) if v.is_value() => {
+                format!("a dynamic value cannot be converted to {v} (structs and vectors only live in typed locals)")
+            }
             (Type::OptStruct(n), Type::Struct(m)) if n == m => {
                 format!("`{from}` may be absent; compare it with `null` first, or use `:=` to keep it optional")
             }
@@ -961,16 +982,7 @@ impl<'a> Checker<'a> {
         let idx = self.funcs.len() as u32;
         let min = params.iter().filter(|p| p.default.is_none()).count();
         let max = params.len();
-        self.funcs.push(FuncInfo {
-            name: d.name.name.clone(),
-            decl: d.name.id,
-            span,
-            stmt,
-            params,
-            ret,
-            ret_declared,
-            locals: Vec::new(),
-        });
+        self.funcs.push(FuncInfo { name: d.name.name.clone(), decl: d.name.id, span, stmt, params, ret, ret_declared, locals: Vec::new() });
         self.set_sym(d.name.id, Symbol::Func(idx));
         let b = Binding { kind: BKind::Func(idx), ty: Type::Any, mutable: false, declared: true, span: d.name.span };
         if self.define_module(&d.name, b) && self.is_session {
@@ -1696,8 +1708,14 @@ impl<'a> Checker<'a> {
             BinOp::Eq | BinOp::Ne => {
                 let null_test = (matches!(l, Type::OptStruct(_) | Type::Struct(_)) && *r == Type::Null)
                     || (matches!(r, Type::OptStruct(_) | Type::Struct(_)) && *l == Type::Null);
-                if !null_test && (matches!(l, Type::Struct(_) | Type::OptStruct(_) | Type::VecN(_)) || matches!(r, Type::Struct(_) | Type::OptStruct(_) | Type::VecN(_))) {
-                    self.error(span, format!("`{}` is not supported between `{l}` and `{r}` (compare the fields, or a struct with `null`)", op.symbol()));
+                if !null_test
+                    && (matches!(l, Type::Struct(_) | Type::OptStruct(_) | Type::VecN(_))
+                        || matches!(r, Type::Struct(_) | Type::OptStruct(_) | Type::VecN(_)))
+                {
+                    self.error(
+                        span,
+                        format!("`{}` is not supported between `{l}` and `{r}` (compare the fields, or a struct with `null`)", op.symbol()),
+                    );
                     return Type::Bool;
                 }
                 let ok = matches!(l, Type::Any | Type::Null)
@@ -1726,7 +1744,10 @@ impl<'a> Checker<'a> {
                     _ => false,
                 };
                 if !ok {
-                    self.error(span, format!("`{}` is not supported between `{l}` and `{r}` (the right side must be a str, List or Dict)", op.symbol()));
+                    self.error(
+                        span,
+                        format!("`{}` is not supported between `{l}` and `{r}` (the right side must be a str, List or Dict)", op.symbol()),
+                    );
                 }
                 Type::Bool
             }
@@ -1834,7 +1855,10 @@ impl<'a> Checker<'a> {
                     Some((_, fl)) => match Self::field_value_type(&fl.kind) {
                         Some(t) => t,
                         None => {
-                            self.error(field.span, format!("field `{f}` of `{n}` is an array of {} {} that Buke cannot access yet", fl.count, fl.prim));
+                            self.error(
+                                field.span,
+                                format!("field `{f}` of `{n}` is an array of {} {} that Buke cannot access yet", fl.count, fl.prim),
+                            );
                             Type::Any
                         }
                     },
@@ -2033,7 +2057,10 @@ impl<'a> Checker<'a> {
                 (Some(k), None) => {
                     self.value_with(&a.value, None);
                     let f = &lay.fields[k];
-                    self.error(a.value.span, format!("field `{}` of `{name}` is an array of {} {} that Buke cannot set yet", f.name, f.count, f.prim));
+                    self.error(
+                        a.value.span,
+                        format!("field `{}` of `{name}` is an array of {} {} that Buke cannot set yet", f.name, f.count, f.prim),
+                    );
                     ok = false;
                 }
                 (None, None) => {
@@ -2091,7 +2118,10 @@ impl<'a> Checker<'a> {
     fn check_scratch(&mut self, span: Span, name: &str) -> bool {
         match structs::layout_of(self.api, name) {
             Some(l) if l.size > structs::SCRATCH_CAP => {
-                self.error(span, format!("struct `{name}` is {} bytes, more than the {} byte marshal scratch", l.size, structs::SCRATCH_CAP));
+                self.error(
+                    span,
+                    format!("struct `{name}` is {} bytes, more than the {} byte marshal scratch", l.size, structs::SCRATCH_CAP),
+                );
                 false
             }
             _ => true,
@@ -2169,7 +2199,10 @@ impl<'a> Checker<'a> {
                         let n = n.clone();
                         self.check_component(args[1].value.span, &n, &q);
                     }
-                    other => self.error(args[1].value.span, format!("`{q}` expects a component value (for example `Transform(...)`), found `{other}`")),
+                    other => self.error(
+                        args[1].value.span,
+                        format!("`{q}` expects a component value (for example `Transform(...)`), found `{other}`"),
+                    ),
                 }
                 Type::Int
             }
@@ -2186,7 +2219,10 @@ impl<'a> Checker<'a> {
                         let n = n.clone();
                         self.check_event(args[0].value.span, &n);
                     }
-                    other => self.error(args[0].value.span, format!("`{q}` expects an event value (for example `Score(points = 1)`), found `{other}`")),
+                    other => self.error(
+                        args[0].value.span,
+                        format!("`{q}` expects an event value (for example `Score(points = 1)`), found `{other}`"),
+                    ),
                 }
                 Type::Void
             }
@@ -2324,7 +2360,10 @@ impl<'a> Checker<'a> {
             self.error(sp, format!("keyword arguments are not supported for engine function `{q}`"));
         }
         if args.len() != params.len() {
-            self.error(e.span, format!("`{q}` takes {} but {} {} given", arity_text(params.len(), params.len()), args.len(), was_were(args.len())));
+            self.error(
+                e.span,
+                format!("`{q}` takes {} but {} {} given", arity_text(params.len(), params.len()), args.len(), was_were(args.len())),
+            );
         }
         let mut unsupported = false;
         for (i, a) in args.iter().enumerate() {
@@ -2517,7 +2556,10 @@ impl<'a> Checker<'a> {
         self.set_sym(callee.id, Symbol::Method(kind));
         self.set_ty(callee.id, ot);
         if args.len() < min || args.len() > params.len() {
-            self.error(e.span, format!("method `{name}` takes {} but {} {} given", arity_text(min, params.len()), args.len(), was_were(args.len())));
+            self.error(
+                e.span,
+                format!("method `{name}` takes {} but {} {} given", arity_text(min, params.len()), args.len(), was_were(args.len())),
+            );
         }
         for (i, a) in args.iter().enumerate() {
             let pt = params.get(i);

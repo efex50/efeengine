@@ -87,9 +87,7 @@ fn cmp_pre(a: &[PreId], b: &[PreId]) -> Ordering {
 
 impl Ord for Version {
     fn cmp(&self, other: &Self) -> Ordering {
-        (self.major, self.minor, self.patch)
-            .cmp(&(other.major, other.minor, other.patch))
-            .then_with(|| cmp_pre(&self.pre, &other.pre))
+        (self.major, self.minor, self.patch).cmp(&(other.major, other.minor, other.patch)).then_with(|| cmp_pre(&self.pre, &other.pre))
     }
 }
 
@@ -158,8 +156,7 @@ fn number(part: &str, what: &str) -> Result<u32, VersionError> {
     if part.len() > 1 && part.starts_with('0') {
         return err(format!("{what} number has a leading zero"));
     }
-    part.parse::<u32>()
-        .map_err(|_| VersionError(format!("{what} number is larger than {}", u32::MAX)))
+    part.parse::<u32>().map_err(|_| VersionError(format!("{what} number is larger than {}", u32::MAX)))
 }
 
 /// Parses a dot-separated pre-release list (without the leading `-`).
@@ -293,11 +290,7 @@ fn parse_comparator(piece: &str) -> Result<Comparator, VersionError> {
     };
     let rest = rest.trim_start_matches(' ');
     if rest.is_empty() {
-        return if text.is_empty() {
-            err("empty comparator (stray comma?)")
-        } else {
-            err("an operator must be followed by a version")
-        };
+        return if text.is_empty() { err("empty comparator (stray comma?)") } else { err("an operator must be followed by a version") };
     }
 
     let (core, pre) = match rest.split_once('-') {
@@ -328,9 +321,7 @@ fn range_number(part: Option<&str>, what: &str, required: bool) -> Result<Option
     match part {
         None if required => err(format!("missing {what} number")),
         None => Ok(None),
-        Some("*" | "x" | "X") => err(
-            "wildcards (`*`, `x`) are not supported in version requirements; write `^1` or `=1`",
-        ),
+        Some("*" | "x" | "X") => err("wildcards (`*`, `x`) are not supported in version requirements; write `^1` or `=1`"),
         Some(part) => number(part, what).map(Some),
     }
 }
@@ -349,10 +340,7 @@ impl Comparator {
     }
 
     fn pre_is_compatible(&self, v: &Version) -> bool {
-        self.major == v.major
-            && self.minor == Some(v.minor)
-            && self.patch == Some(v.patch)
-            && !self.pre.is_empty()
+        self.major == v.major && self.minor == Some(v.minor) && self.patch == Some(v.patch) && !self.pre.is_empty()
     }
 
     fn matches_exact(&self, v: &Version) -> bool {
@@ -360,13 +348,15 @@ impl Comparator {
             return false;
         }
         if let Some(minor) = self.minor
-            && v.minor != minor {
-                return false;
-            }
+            && v.minor != minor
+        {
+            return false;
+        }
         if let Some(patch) = self.patch
-            && v.patch != patch {
-                return false;
-            }
+            && v.patch != patch
+        {
+            return false;
+        }
         v.pre == self.pre
     }
 
@@ -421,13 +411,15 @@ impl Comparator {
             return false;
         }
         if let Some(minor) = self.minor
-            && v.minor != minor {
-                return false;
-            }
+            && v.minor != minor
+        {
+            return false;
+        }
         if let Some(patch) = self.patch
-            && v.patch != patch {
-                return v.patch > patch;
-            }
+            && v.patch != patch
+        {
+            return v.patch > patch;
+        }
         cmp_pre(&v.pre, &self.pre) != Ordering::Less
     }
 

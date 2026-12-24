@@ -9,9 +9,9 @@
 use glam::Vec2;
 use hecs::Entity;
 
-use crate::engine::components::{MeshHandle, TextureHandle};
 use super::draw2d::DrawList;
 use super::textures::TextureChanges;
+use crate::engine::components::{MeshHandle, TextureHandle};
 
 /// One camera of the frame, ready to use (the active one of its kind).
 #[derive(Clone, Debug, PartialEq)]
@@ -132,11 +132,7 @@ pub struct RenderFrame {
 impl RenderFrame {
     /// The 2D and 3D parts of a window (`0` = the main window).
     pub fn window(&self, window: u32) -> Option<(&Frame2D, &Frame3D)> {
-        if window == 0 {
-            Some((&self.d2, &self.d3))
-        } else {
-            self.windows.iter().find(|w| w.window == window).map(|w| (&w.d2, &w.d3))
-        }
+        if window == 0 { Some((&self.d2, &self.d3)) } else { self.windows.iter().find(|w| w.window == window).map(|w| (&w.d2, &w.d3)) }
     }
 }
 

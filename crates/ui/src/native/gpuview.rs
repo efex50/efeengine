@@ -17,9 +17,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use efeengine_core::render::Gpu;
 use iced_core::{Event, Rectangle, mouse};
+use iced_wgpu::wgpu;
 use iced_widget::Action;
 use iced_widget::shader::{self, Pipeline, Primitive, Viewport};
-use iced_wgpu::wgpu;
 
 use crate::id::WidgetId;
 use crate::painter::{UiPainters, ViewTarget};

@@ -1,12 +1,12 @@
 //! Binary decoder (SPEC.md section 9 and 9.1). Produces unverified `ModuleData`.
 
-use super::leb::{self, LebError};
 use super::DecodeError;
+use super::leb::{self, LebError};
 use crate::api::{ApiType, FieldDesc, Param, Prim, StructDesc};
 use crate::error::LoadError;
 use crate::module::{
-    ApiRef, BrTable, DataSegment, Export, ExportKind, FuncLines, Function, Global, Import, Inst,
-    EventRef, Interface, LineEntry, MemoryType, ModuleData, Provide, ProvidedEvent,
+    ApiRef, BrTable, DataSegment, EventRef, Export, ExportKind, FuncLines, Function, Global, Import, Inst, Interface, LineEntry,
+    MemoryType, ModuleData, Provide, ProvidedEvent,
 };
 use crate::op::{Op, Shape};
 use crate::types::{FuncType, ValType};
@@ -356,10 +356,7 @@ fn code(p: &mut Reader, m: &mut ModuleData) -> Res<()> {
 fn inst(p: &mut Reader, br_tables: &mut Vec<BrTable>) -> Res<Inst> {
     let at = p.pos;
     let code = p.u32()?;
-    let op = u16::try_from(code)
-        .ok()
-        .and_then(Op::from_u16)
-        .ok_or_else(|| p.err_at(at, DecodeError::UnknownOpcode(u64::from(code))))?;
+    let op = u16::try_from(code).ok().and_then(Op::from_u16).ok_or_else(|| p.err_at(at, DecodeError::UnknownOpcode(u64::from(code))))?;
     let (a, b, c) = match op.shape() {
         Shape::None => (0, 0, 0),
         Shape::D => (p.reg()?, 0, 0),
@@ -730,10 +727,7 @@ mod tests {
     fn full_module_decodes() {
         let m = decode(&full_module()).unwrap();
         assert_eq!(m.types, vec![FuncType::new([ValType::I32], [ValType::I32])]);
-        assert_eq!(
-            m.imports,
-            vec![Import { namespace: "env".into(), name: "log".into(), type_idx: 0 }]
-        );
+        assert_eq!(m.imports, vec![Import { namespace: "env".into(), name: "log".into(), type_idx: 0 }]);
         assert_eq!(m.table, vec![None, Some(1)]);
         assert_eq!(m.memory, MemoryType { min_pages: 1, max_pages: Some(3) });
         assert_eq!(m.globals, vec![Global { ty: ValType::I32, mutable: true, init: 0xFFFF_FFFF }]);
@@ -742,10 +736,7 @@ mod tests {
         assert_eq!(m.names.funcs, vec![(1, "main".to_string())]);
         assert_eq!(m.names.regs, vec![(1, 0, "x".to_string())]);
         assert_eq!(m.lines.files, vec!["a.rs".to_string()]);
-        assert_eq!(
-            m.lines.funcs,
-            vec![FuncLines { func: 1, entries: vec![LineEntry { inst: 0, file: 0, line: 9, column: 2 }] }]
-        );
+        assert_eq!(m.lines.funcs, vec![FuncLines { func: 1, entries: vec![LineEntry { inst: 0, file: 0, line: 9, column: 2 }] }]);
         let f = &m.functions[0];
         assert_eq!(f.nregs, 4);
         assert_eq!(f.code.len(), 8);
@@ -890,10 +881,7 @@ mod tests {
         // size larger than input
         assert_eq!(err_kind(&[header().as_slice(), &[5, 9, 0]].concat()), DecodeError::UnexpectedEnd);
         // payload with leftover bytes
-        assert_eq!(
-            err_kind(&module(&[section(5, &cat(&[&[0], &u(1), &[0]]))])),
-            DecodeError::SectionSizeMismatch(5)
-        );
+        assert_eq!(err_kind(&module(&[section(5, &cat(&[&[0], &u(1), &[0]]))])), DecodeError::SectionSizeMismatch(5));
         // payload shorter than its content
         assert_eq!(err_kind(&module(&[section(5, &[1, 1])])), DecodeError::UnexpectedEnd);
         // table with leftover
@@ -939,10 +927,7 @@ mod tests {
     fn instruction_errors() {
         // unknown opcode (gap) and > u16
         assert_eq!(err_kind(&one_func(&cat(&[&u(1), &u(0xFFF)]))), DecodeError::UnknownOpcode(0xFFF));
-        assert_eq!(
-            err_kind(&one_func(&cat(&[&u(1), &u(0x1_0000)]))),
-            DecodeError::UnknownOpcode(0x1_0000)
-        );
+        assert_eq!(err_kind(&one_func(&cat(&[&u(1), &u(0x1_0000)]))), DecodeError::UnknownOpcode(0x1_0000));
         // register too large
         let b = cat(&[&u(1), &u(Op::Ret as u32), &u(65536)]);
         assert_eq!(err_kind(&one_func(&b)), DecodeError::RegisterTooLarge);

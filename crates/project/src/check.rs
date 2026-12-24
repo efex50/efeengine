@@ -25,11 +25,9 @@ fn issue(field: &str, message: String) -> CheckIssue {
 /// bad file is one issue, field `.efproj`) and runs [`check_project`].
 pub fn check(project_dir: &Path) -> Vec<CheckIssue> {
     let mut files: Vec<_> = match std::fs::read_dir(project_dir) {
-        Ok(rd) => rd
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "efproj"))
-            .collect(),
+        Ok(rd) => {
+            rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "efproj")).collect()
+        }
         Err(e) => return vec![issue(".efproj", format!("cannot read folder `{}`: {e}", project_dir.display()))],
     };
     files.sort();
@@ -56,10 +54,9 @@ pub fn check_project(project: &Project, project_dir: &Path) -> Vec<CheckIssue> {
             Err(e) => out.push(issue("Cargo.toml", format!("cannot parse: {}", e.message()))),
             Ok(t) => match t.get("package").and_then(|p| p.get("name")).and_then(|n| n.as_str()) {
                 None => out.push(issue("Package", format!("Cargo.toml has no [package] name, so `{}` names no package", project.package))),
-                Some(n) if n != project.package => out.push(issue(
-                    "Package",
-                    format!("`{}` does not match the Cargo.toml package `{n}`", project.package),
-                )),
+                Some(n) if n != project.package => {
+                    out.push(issue("Package", format!("`{}` does not match the Cargo.toml package `{n}`", project.package)))
+                }
                 _ => {}
             },
         },

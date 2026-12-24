@@ -47,11 +47,7 @@ pub struct Snapshot {
 
 /// Moves `value` toward `target` by at most `step`.
 pub fn approach(value: f32, target: f32, step: f32) -> f32 {
-    if value < target {
-        (value + step).min(target)
-    } else {
-        (value - step).max(target)
-    }
+    if value < target { (value + step).min(target) } else { (value - step).max(target) }
 }
 
 /// Advances bars and floating labels by `dt` seconds, despawns expired labels, and refreshes the

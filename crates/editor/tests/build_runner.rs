@@ -3,14 +3,18 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-use efeengine_editor::build::{BuildState, RunnerEvent, build_command, BuildStatus, LineKind};
+use efeengine_editor::build::{BuildState, BuildStatus, LineKind, RunnerEvent, build_command};
 use efeengine_editor::runner::run_build;
 
 fn project(name: &str, main_rs: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("efe-editor-build-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("src")).unwrap();
-    std::fs::write(dir.join("Cargo.toml"), format!("[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[workspace]\n")).unwrap();
+    std::fs::write(
+        dir.join("Cargo.toml"),
+        format!("[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[workspace]\n"),
+    )
+    .unwrap();
     std::fs::write(dir.join("src/main.rs"), main_rs).unwrap();
     dir
 }

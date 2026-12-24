@@ -139,24 +139,14 @@ impl Executor {
         //   4. every task is `Send`, so running it on another thread is allowed;
         //   5. the helper counter only bounds how many helpers exist; it plays no part in the
         //      argument above.
-        let erased: *mut &'static mut (dyn FnMut() + Send) =
-            unsafe { std::mem::transmute(tasks.as_mut_ptr()) };
-        let shared = Arc::new(Shared {
-            next: AtomicUsize::new(0),
-            done: AtomicUsize::new(0),
-            len,
-            tasks: erased,
-            panic: Mutex::new(None),
-        });
+        let erased: *mut &'static mut (dyn FnMut() + Send) = unsafe { std::mem::transmute(tasks.as_mut_ptr()) };
+        let shared = Arc::new(Shared { next: AtomicUsize::new(0), done: AtomicUsize::new(0), len, tasks: erased, panic: Mutex::new(None) });
         let cap = self.threads - 1;
         let want = cap.min(len - 1);
         for _ in 0..want {
             // Reserve a helper slot; if all `threads - 1` are in flight (an outer or nested run
             // holds them) the caller simply does more of the work itself.
-            let reserved = self
-                .helpers
-                .try_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < cap).then_some(n + 1))
-                .is_ok();
+            let reserved = self.helpers.try_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < cap).then_some(n + 1)).is_ok();
             if !reserved {
                 break;
             }
@@ -193,8 +183,7 @@ impl Executor {
                 move || f(start..end)
             })
             .collect();
-        let mut tasks: Vec<&mut (dyn FnMut() + Send)> =
-            closures.iter_mut().map(|c| c as &mut (dyn FnMut() + Send)).collect();
+        let mut tasks: Vec<&mut (dyn FnMut() + Send)> = closures.iter_mut().map(|c| c as &mut (dyn FnMut() + Send)).collect();
         self.run(&mut tasks);
     }
 }
@@ -455,15 +444,13 @@ impl<'a> ParCtx<'a> {
     /// Shared borrow of resource `T`. Panics if `T` was not declared with `Access::res` (or
     /// `res_mut`) or is missing.
     pub fn res<T: Send + Sync + 'static>(&self) -> Res<'_, T> {
-        self.try_res::<T>()
-            .unwrap_or_else(|| panic!("resource `{}` is missing", std::any::type_name::<T>()))
+        self.try_res::<T>().unwrap_or_else(|| panic!("resource `{}` is missing", std::any::type_name::<T>()))
     }
 
     /// Exclusive borrow of resource `T`. Panics if `T` was not declared with `Access::res_mut`
     /// or is missing.
     pub fn res_mut<T: Send + Sync + 'static>(&self) -> ResMut<'_, T> {
-        self.try_res_mut::<T>()
-            .unwrap_or_else(|| panic!("resource `{}` is missing", std::any::type_name::<T>()))
+        self.try_res_mut::<T>().unwrap_or_else(|| panic!("resource `{}` is missing", std::any::type_name::<T>()))
     }
 
     /// Like [`res`](Self::res); `None` if the resource is missing.
@@ -541,8 +528,7 @@ impl<'a> ParCtx<'a> {
                 }
             })
             .collect();
-        let mut refs: Vec<&mut (dyn FnMut() + Send)> =
-            tasks.iter_mut().map(|t| t as &mut (dyn FnMut() + Send)).collect();
+        let mut refs: Vec<&mut (dyn FnMut() + Send)> = tasks.iter_mut().map(|t| t as &mut (dyn FnMut() + Send)).collect();
         self.exec.run(&mut refs);
     }
 }
@@ -578,9 +564,14 @@ mod tests {
         let ex = Executor::new(2);
         let hits = AtomicUsize::new(0);
         let n = 20_000;
-        let mut closures: Vec<_> = (0..n).map(|_| || { hits.fetch_add(1, Ordering::Relaxed); }).collect();
-        let mut tasks: Vec<&mut (dyn FnMut() + Send)> =
-            closures.iter_mut().map(|c| c as &mut (dyn FnMut() + Send)).collect();
+        let mut closures: Vec<_> = (0..n)
+            .map(|_| {
+                || {
+                    hits.fetch_add(1, Ordering::Relaxed);
+                }
+            })
+            .collect();
+        let mut tasks: Vec<&mut (dyn FnMut() + Send)> = closures.iter_mut().map(|c| c as &mut (dyn FnMut() + Send)).collect();
         let t = std::time::Instant::now();
         for _ in 0..20 {
             ex.run(&mut tasks);
@@ -636,8 +627,10 @@ mod tests {
         let counts: Vec<AtomicUsize> = (0..n).map(|_| AtomicUsize::new(0)).collect();
         let mut closures: Vec<_> = counts
             .iter()
-            .map(|c| move || {
-                c.fetch_add(1, Ordering::SeqCst);
+            .map(|c| {
+                move || {
+                    c.fetch_add(1, Ordering::SeqCst);
+                }
             })
             .collect();
         let mut tasks: Vec<&mut (dyn FnMut() + Send)> = closures.iter_mut().map(|c| c as &mut (dyn FnMut() + Send)).collect();
@@ -658,7 +651,12 @@ mod tests {
     fn executor_runs_in_order_when_single() {
         let exec = Executor::new(1);
         let log = Mutex::new(Vec::new());
-        let mut cs: Vec<_> = (0..5).map(|i| { let log = &log; move || log.lock().unwrap().push(i) }).collect();
+        let mut cs: Vec<_> = (0..5)
+            .map(|i| {
+                let log = &log;
+                move || log.lock().unwrap().push(i)
+            })
+            .collect();
         let mut tasks: Vec<&mut (dyn FnMut() + Send)> = cs.iter_mut().map(|c| c as &mut (dyn FnMut() + Send)).collect();
         exec.run(&mut tasks);
         assert_eq!(*log.lock().unwrap(), vec![0, 1, 2, 3, 4]);
@@ -695,10 +693,18 @@ mod tests {
         let exec_ref = &exec;
         let total_ref = &total;
         let mut outer: Vec<_> = (0..4)
-            .map(|_| move || {
-                let mut inner: Vec<_> = (0..4).map(|_| move || { total_ref.fetch_add(1, Ordering::SeqCst); }).collect();
-                let mut tasks: Vec<&mut (dyn FnMut() + Send)> = inner.iter_mut().map(|c| c as &mut (dyn FnMut() + Send)).collect();
-                exec_ref.run(&mut tasks);
+            .map(|_| {
+                move || {
+                    let mut inner: Vec<_> = (0..4)
+                        .map(|_| {
+                            move || {
+                                total_ref.fetch_add(1, Ordering::SeqCst);
+                            }
+                        })
+                        .collect();
+                    let mut tasks: Vec<&mut (dyn FnMut() + Send)> = inner.iter_mut().map(|c| c as &mut (dyn FnMut() + Send)).collect();
+                    exec_ref.run(&mut tasks);
+                }
             })
             .collect();
         let mut tasks: Vec<&mut (dyn FnMut() + Send)> = outer.iter_mut().map(|c| c as &mut (dyn FnMut() + Send)).collect();
@@ -757,17 +763,22 @@ mod tests {
                 let max = AtomicUsize::new(0);
                 let (exec_ref, cur_ref, max_ref) = (&exec, &cur, &max);
                 let mut outer: Vec<_> = (0..4)
-                    .map(|_| move || {
-                        let mut inner: Vec<_> = (0..4)
-                            .map(|_| move || {
-                                let now = cur_ref.fetch_add(1, Ordering::SeqCst) + 1;
-                                max_ref.fetch_max(now, Ordering::SeqCst);
-                                std::thread::sleep(Duration::from_millis(2));
-                                cur_ref.fetch_sub(1, Ordering::SeqCst);
-                            })
-                            .collect();
-                        let mut tasks: Vec<&mut (dyn FnMut() + Send)> = inner.iter_mut().map(|c| c as &mut (dyn FnMut() + Send)).collect();
-                        exec_ref.run(&mut tasks);
+                    .map(|_| {
+                        move || {
+                            let mut inner: Vec<_> = (0..4)
+                                .map(|_| {
+                                    move || {
+                                        let now = cur_ref.fetch_add(1, Ordering::SeqCst) + 1;
+                                        max_ref.fetch_max(now, Ordering::SeqCst);
+                                        std::thread::sleep(Duration::from_millis(2));
+                                        cur_ref.fetch_sub(1, Ordering::SeqCst);
+                                    }
+                                })
+                                .collect();
+                            let mut tasks: Vec<&mut (dyn FnMut() + Send)> =
+                                inner.iter_mut().map(|c| c as &mut (dyn FnMut() + Send)).collect();
+                            exec_ref.run(&mut tasks);
+                        }
                     })
                     .collect();
                 let mut tasks: Vec<&mut (dyn FnMut() + Send)> = outer.iter_mut().map(|c| c as &mut (dyn FnMut() + Send)).collect();
@@ -798,7 +809,10 @@ mod tests {
         // a task that finishes late must still be waited for
         let exec = Executor::new(2);
         let flag = AtomicBool::new(false);
-        let mut a = || { std::thread::sleep(Duration::from_millis(30)); flag.store(true, Ordering::SeqCst); };
+        let mut a = || {
+            std::thread::sleep(Duration::from_millis(30));
+            flag.store(true, Ordering::SeqCst);
+        };
         let mut b = || {};
         exec.run(&mut [&mut a, &mut b]);
         assert!(flag.load(Ordering::SeqCst));
@@ -806,8 +820,12 @@ mod tests {
 
     // ---- engine-level tests (headless engine, par systems) ----
 
-    use crate::engine::{Engine, config::{EngineConfig, Threads}, schedule::Stage};
     use crate::engine::components::{Transform, Velocity};
+    use crate::engine::{
+        Engine,
+        config::{EngineConfig, Threads},
+        schedule::Stage,
+    };
 
     #[derive(Clone, Copy, Debug, PartialEq)]
     struct M0(u32);
@@ -926,8 +944,7 @@ mod tests {
             });
             e.run_frames(2, 0.016);
             assert_eq!(*seen.lock().unwrap(), vec![0, 1, 2, 3], "event order, {threads:?}");
-            let mut tags: Vec<(u32, u32)> =
-                e.state.world.query::<(hecs::Entity, &Tag)>().iter().map(|(en, t)| (en.id(), t.0)).collect();
+            let mut tags: Vec<(u32, u32)> = e.state.world.query::<(hecs::Entity, &Tag)>().iter().map(|(en, t)| (en.id(), t.0)).collect();
             tags.sort();
             let tags: Vec<u32> = tags.into_iter().map(|(_, t)| t).collect();
             assert_eq!(tags.len(), 8, "two frames of four spawns");

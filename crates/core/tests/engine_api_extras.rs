@@ -5,12 +5,12 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use efeengine_core::cache::CacheConfig;
+use efeengine_core::cache::CacheDir;
 use efeengine_core::efa::asm::MemSource;
 use efeengine_core::efevm::{ApiType, HostFn, HostOk};
-use efeengine_core::prelude::*;
-use efeengine_core::cache::{CacheConfig};
-use efeengine_core::cache::{CacheDir};
 use efeengine_core::mods::{Grant, LoadInput, ModRequest};
+use efeengine_core::prelude::*;
 use efeengine_core::scripting::{LogLevel, Script};
 
 type Reports = Arc<Mutex<Vec<i64>>>;
@@ -110,7 +110,9 @@ fn watch_source_recompiles_an_efa_script_with_its_use_files_in_place() {
     let helper = dir.join("helper.efa");
     std::fs::write(&helper, "pub const VALUE = 1\n").unwrap();
     let script = |v: &str| {
-        format!("use \"helper.efa\" as h\nimport test.report\nexport fn init() {{\n    reg x\n    const.i64 x, {v}\n    call test.report(x)\n    ret\n}}\n")
+        format!(
+            "use \"helper.efa\" as h\nimport test.report\nexport fn init() {{\n    reg x\n    const.i64 x, {v}\n    call test.report(x)\n    ret\n}}\n"
+        )
     };
     std::fs::write(&main, script("h.VALUE")).unwrap();
     let id = e.load(&main).unwrap().id();

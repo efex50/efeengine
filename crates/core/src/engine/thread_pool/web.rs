@@ -1,10 +1,17 @@
-use std::sync::{atomic::{AtomicBool, AtomicUsize, Ordering}, Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+};
 
 use js_sys::Array;
 use wasm_bindgen::{JsValue, prelude::wasm_bindgen};
 use web_sys::WorkerOptions;
 
-use crate::{debug_info, global_info, thread::Jobs, thread_pool::{KillGate, ThreadPoolTrait}};
+use crate::{
+    debug_info, global_info,
+    thread::Jobs,
+    thread_pool::{KillGate, ThreadPoolTrait},
+};
 
 /// Web Worker pool. Same design as the native one: one shared flume channel,
 /// shrink = `Kill` jobs. Nothing here ever blocks the main thread: a worker that leaves its
@@ -14,51 +21,50 @@ use crate::{debug_info, global_info, thread::Jobs, thread_pool::{KillGate, Threa
 /// If the wasm JS path is not known when the pool is created (`url` is `None`), the
 /// pool has no workers. `worker_amount` is then 0, and jobs sent to it stay queued
 /// and never run, so a `JobHandle::join` on them blocks. A warning is logged.
-pub struct ThreadPool{
-    receiver:flume::Receiver<Jobs>,
-    sender:flume::Sender<Jobs>,
+pub struct ThreadPool {
+    receiver: flume::Receiver<Jobs>,
+    sender: flume::Sender<Jobs>,
     /// Only locked by resize and dedicated-worker creation on the main thread.
-    workers:Mutex<Vec<Worker>>,
-    target:AtomicUsize,
-    next_id:AtomicUsize,
-    kills:Arc<KillGate>,
-    url:Option<String>,
-    dedicated_workers:Arc<Mutex<Vec<Worker>>>,
-
+    workers: Mutex<Vec<Worker>>,
+    target: AtomicUsize,
+    next_id: AtomicUsize,
+    kills: Arc<KillGate>,
+    url: Option<String>,
+    dedicated_workers: Arc<Mutex<Vec<Worker>>>,
 }
 unsafe impl Sync for ThreadPool {}
 unsafe impl Send for ThreadPool {}
 
 impl ThreadPool {
     /// Terminate workers that already left their loop (flag set by the worker).
-    fn prune(workers:&mut Vec<Worker>) {
+    fn prune(workers: &mut Vec<Worker>) {
         workers.retain(|w| !w.done.load(Ordering::SeqCst));
     }
 }
 
-impl ThreadPoolTrait for ThreadPool{
-    fn new(cores:usize) -> Self {
+impl ThreadPoolTrait for ThreadPool {
+    fn new(cores: usize) -> Self {
         let cores = cores.max(1);
-        let (tx,rx) = flume::unbounded::<Jobs>();
+        let (tx, rx) = flume::unbounded::<Jobs>();
         let mut workers = Vec::with_capacity(cores);
         let kills = Arc::new(KillGate::default());
 
         let url = gen_url(WorkerType::Standart);
         match &url {
             Some(url) => {
-                for x in 0..cores{
-                    if let Some(worker) = Worker::new(x, rx.clone(),url, Some(kills.clone())) {
+                for x in 0..cores {
+                    if let Some(worker) = Worker::new(x, rx.clone(), url, Some(kills.clone())) {
                         workers.push(worker);
                     }
-                };
+                }
             }
             None => log::warn!("web thread pool created with no workers: jobs will not run"),
         }
         Self {
-            dedicated_workers:Arc::new(Mutex::new(Vec::new())),
-            target:AtomicUsize::new(workers.len()),
-            workers:Mutex::new(workers),
-            next_id:AtomicUsize::new(cores),
+            dedicated_workers: Arc::new(Mutex::new(Vec::new())),
+            target: AtomicUsize::new(workers.len()),
+            workers: Mutex::new(workers),
+            next_id: AtomicUsize::new(cores),
             kills,
             url,
             receiver: rx,
@@ -66,15 +72,18 @@ impl ThreadPoolTrait for ThreadPool{
         }
     }
 
-    fn execute<F>(&self, f: F) where F: FnOnce() + Send + 'static {
+    fn execute<F>(&self, f: F)
+    where
+        F: FnOnce() + Send + 'static,
+    {
         let _ = self.sender.send(Jobs::Job(Box::new(f)));
     }
 
-    fn send_job(&self,job:super::Jobs) {
+    fn send_job(&self, job: super::Jobs) {
         let _ = self.sender.send(job);
     }
 
-    fn change_worker_amount(&self,new_size:usize) {
+    fn change_worker_amount(&self, new_size: usize) {
         let new_size = new_size.max(1);
         let mut workers = crate::thread_pool::lock_nb(&self.workers);
         Self::prune(&mut workers);
@@ -118,7 +127,7 @@ impl ThreadPoolTrait for ThreadPool{
     }
 
     fn new_dedicated_worker(&self) -> super::WorkerHandle {
-        let (tx,rx) = flume::unbounded::<Jobs>();
+        let (tx, rx) = flume::unbounded::<Jobs>();
         let mut ex = crate::thread_pool::lock_nb(&self.dedicated_workers);
         // Dedicated workers whose handle dropped have left their loop and closed themselves.
         Self::prune(&mut ex);
@@ -137,18 +146,16 @@ impl ThreadPoolTrait for ThreadPool{
                 log::warn!("dedicated web worker not created (no wasm JS path); its jobs are discarded");
             }
         }
-        super::WorkerHandle{sender:tx}
-
+        super::WorkerHandle { sender: tx }
     }
 }
 
-
-fn gen_url(ty:WorkerType) -> Option<String>{
+fn gen_url(ty: WorkerType) -> Option<String> {
     let Some(js_path) = crate::engine::config::wasm_js_path() else {
         log::warn!("wasm JS path is not set; cannot create a web worker");
         return None;
     };
-    let module_path= {
+    let module_path = {
         let Some(window) = web_sys::window() else {
             log::warn!("global window object not found; cannot create a web worker");
             return None;
@@ -176,7 +183,7 @@ fn gen_url(ty:WorkerType) -> Option<String>{
     blob_parts.push(&JsValue::from_str(&worker_str));
     let mut options = web_sys::BlobPropertyBag::new();
     options.set_type("application/javascript");
-            
+
     let Ok(blob) = web_sys::Blob::new_with_str_sequence_and_options(&blob_parts, &options) else {
         log::warn!("worker blob could not be created");
         return None;
@@ -189,7 +196,6 @@ fn gen_url(ty:WorkerType) -> Option<String>{
             None
         }
     }
-
 }
 
 struct WorkerInit {
@@ -201,11 +207,10 @@ struct WorkerInit {
     done: Arc<AtomicBool>,
 }
 
-
-pub(super) struct Worker{
-    worker:web_sys::Worker,
-    id:usize,
-    done:Arc<AtomicBool>,
+pub(super) struct Worker {
+    worker: web_sys::Worker,
+    id: usize,
+    done: Arc<AtomicBool>,
 }
 impl Drop for Worker {
     fn drop(&mut self) {
@@ -214,22 +219,22 @@ impl Drop for Worker {
     }
 }
 
-enum WorkerType{
+enum WorkerType {
     Standart,
     Once,
-    Event
+    Event,
 }
 
-impl Worker{
+impl Worker {
     /// `None` when the browser refuses to create or message the worker (CSP, no module workers).
-    fn new(id:usize,rx:flume::Receiver<Jobs>,url:&str,kills:Option<Arc<KillGate>>) -> Option<Self>{
+    fn new(id: usize, rx: flume::Receiver<Jobs>, url: &str, kills: Option<Arc<KillGate>>) -> Option<Self> {
         let module = wasm_bindgen::module();
         let memory = wasm_bindgen::memory();
         let done = Arc::new(AtomicBool::new(false));
 
         let mut workeropt = WorkerOptions::new();
         workeropt.set_type(web_sys::WorkerType::Module);
-        let worker = match web_sys::Worker::new_with_options(url,&workeropt) {
+        let worker = match web_sys::Worker::new_with_options(url, &workeropt) {
             Ok(w) => w,
             Err(err) => {
                 log::warn!("web worker could not be created: {err:?}");
@@ -252,37 +257,32 @@ impl Worker{
             worker.terminate();
             return None;
         }
-        Some(Self {
-            worker,
-            id,
-            done,
-        })
+        Some(Self { worker, id, done })
     }
 }
 
-
 // the function that worker thread calls
 #[wasm_bindgen]
-pub fn worker_loop(ptr: usize){
+pub fn worker_loop(ptr: usize) {
     let init_data = unsafe { Box::from_raw(ptr as *mut WorkerInit) };
     let id = init_data.id;
     let rx = &init_data.rx;
     loop {
         let job = rx.recv();
-        if let Ok(job) = job{
-            debug_info(&format!("thread {} yeni işi aldı",id));
+        if let Ok(job) = job {
+            debug_info(&format!("thread {} yeni işi aldı", id));
 
             match job {
-                Jobs::Job(fun)=>{fun()},
-                Jobs::Kill=>{
+                Jobs::Job(fun) => fun(),
+                Jobs::Kill => {
                     // Stale kills (shrink was cancelled) are ignored.
                     if init_data.kills.as_ref().map_or(true, |k| k.try_take()) {
                         break;
                     }
-                },
+                }
             }
-        }else {
-            break
+        } else {
+            break;
         }
     }
     init_data.done.store(true, Ordering::SeqCst);
@@ -351,17 +351,17 @@ fn close_self() {
     }
 }
 #[wasm_bindgen]
-pub fn worker_loop_once(ptr: usize){
+pub fn worker_loop_once(ptr: usize) {
     let init_data = unsafe { Box::from_raw(ptr as *mut WorkerInit) };
     let id = init_data.id;
     let rx = &init_data.rx;
     let job = rx.recv();
 
-    if let Ok(job) = job{
-        debug_info(&format!("thread {} yeni işi aldı",id));
+    if let Ok(job) = job {
+        debug_info(&format!("thread {} yeni işi aldı", id));
         match job {
-            Jobs::Job(fun)=>{fun()},
-            Jobs::Kill=>(),
+            Jobs::Job(fun) => fun(),
+            Jobs::Kill => (),
         }
     }
     close_self();

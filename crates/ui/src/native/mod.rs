@@ -33,11 +33,11 @@ use std::time::Instant as StdInstant;
 
 use efeengine_core::input::{Filter, InputEvent, InputEventKind, WindowEvent};
 use efeengine_core::render::Gpu;
+use iced_core::clipboard;
 use iced_core::event::Status;
 use iced_core::time::Instant;
 use iced_core::widget::Operation;
 use iced_core::widget::operation::{Focusable, Outcome, focusable};
-use iced_core::clipboard;
 use iced_core::{Color, Event, Rectangle, Size, Theme, mouse, renderer, shell, window};
 use iced_runtime::user_interface::{self, UserInterface};
 use iced_wgpu::graphics::{Shell, Viewport};
@@ -54,10 +54,10 @@ use crate::signal::{UiSignal, UiSignalKind, UiValue};
 use crate::theme::Theme as UiTheme;
 use crate::tree::UiTree;
 
+use assets::Assets;
 use convert::Converter;
 use gpuview::ViewPainter;
 use model::Model;
-use assets::Assets;
 use view::{Msg, iced_id};
 
 struct GpuState {
@@ -188,7 +188,8 @@ impl IcedBackend {
         let cursor = self.cursor;
         let Some(g) = self.gpu.as_mut() else { return Vec::new() };
         let mut bus = shell::Bus::new();
-        let mut ui = UserInterface::build(view::view(&self.model, &self.assets), self.logical, std::mem::take(&mut self.cache), &mut g.renderer);
+        let mut ui =
+            UserInterface::build(view::view(&self.model, &self.assets), self.logical, std::mem::take(&mut self.cache), &mut g.renderer);
         let (mut state, statuses) = ui.update(&window::Headless, &shell::Waker::noop(), events, self.cursor, &mut g.renderer, &mut bus);
         // Clipboard requests: writes go out, reads are answered with a follow-up event.
         if let user_interface::State::Updated { clipboard, .. } = &mut state {
@@ -639,10 +640,7 @@ impl ScrollToOp {
             ty
         };
 
-        self.result = Some((
-            enclosing.id.clone(),
-            iced_core::widget::operation::scrollable::AbsoluteOffset { x: Some(nx), y: Some(ny) },
-        ));
+        self.result = Some((enclosing.id.clone(), iced_core::widget::operation::scrollable::AbsoluteOffset { x: Some(nx), y: Some(ny) }));
     }
 }
 
@@ -672,12 +670,7 @@ impl Operation for ScrollToOp {
                 self.try_scroll(bounds, enclosing);
                 return;
             }
-            self.pending = Some(ScrollInfo {
-                id: id.clone(),
-                bounds,
-                translation,
-                content_origin: bounds.position(),
-            });
+            self.pending = Some(ScrollInfo { id: id.clone(), bounds, translation, content_origin: bounds.position() });
         }
     }
 
@@ -691,7 +684,12 @@ impl Operation for ScrollToOp {
         }
     }
 
-    fn text_input(&mut self, id: Option<&iced_core::widget::Id>, bounds: Rectangle, _state: &mut dyn iced_core::widget::operation::TextInput) {
+    fn text_input(
+        &mut self,
+        id: Option<&iced_core::widget::Id>,
+        bounds: Rectangle,
+        _state: &mut dyn iced_core::widget::operation::TextInput,
+    ) {
         if let Some(id) = id
             && *id == self.target
         {

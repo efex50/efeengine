@@ -86,11 +86,7 @@ fn check_coder(id: &[u8], props: &[u8], limits: &ReadLimits) -> Result<(), Packa
                 return container(format!("bad LZMA2 dictionary property {prop}"));
             };
             if dict > limits.dictionary_size {
-                return Err(PackageError::TooLarge {
-                    what: "LZMA2 dictionary".into(),
-                    size: dict,
-                    limit: limits.dictionary_size,
-                });
+                return Err(PackageError::TooLarge { what: "LZMA2 dictionary".into(), size: dict, limit: limits.dictionary_size });
             }
             Ok(())
         }
@@ -414,8 +410,7 @@ pub fn read(bytes: &[u8], limits: &ReadLimits) -> Result<Vec<Entry>, PackageErro
     let mem_kb = (limits.dictionary_size.max(limits.header_size) / 1024 + LZMA2_OVERHEAD_KIB) as usize;
     let password = Password::empty();
     let mut source = Cursor::new(bytes);
-    let archive = Archive::read_with_memory_limit(&mut source, &password, mem_kb)
-        .map_err(|e| PackageError::Container(e.to_string()))?;
+    let archive = Archive::read_with_memory_limit(&mut source, &password, mem_kb).map_err(|e| PackageError::Container(e.to_string()))?;
 
     // The parsed metadata is what the decoder uses: check the profile again on it.
     if archive.is_solid {
@@ -514,10 +509,7 @@ pub fn read(bytes: &[u8], limits: &ReadLimits) -> Result<Vec<Entry>, PackageErro
                     Ok(true)
                 }
                 Ok(_) => {
-                    result = Some(container(format!(
-                        "`{name}`: decoded size differs from declared {}",
-                        entry.size
-                    )));
+                    result = Some(container(format!("`{name}`: decoded size differs from declared {}", entry.size)));
                     Err(std::io::Error::other("size mismatch").into())
                 }
                 Err(e) => {

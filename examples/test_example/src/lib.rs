@@ -1,7 +1,7 @@
 use efeengine_core::prelude::*;
 
 #[main]
-fn main(){
+fn main() {
     match Engine::new("hello") {
         Ok(mut w) => {
             w.world_mut().spawn((Transform::default(), MeshHandle { id: 0 }));
@@ -10,5 +10,5 @@ fn main(){
         }
         Err(e) => eprintln!("engine init failed: {e}"),
     }
-    if cfg!(target_os = "windows"){}
+    if cfg!(target_os = "windows") {}
 }

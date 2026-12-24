@@ -162,10 +162,7 @@ fn runner_without_module_exits_2() {
     let o = run(RUNNER, &[]);
     assert_eq!(o.status.code(), Some(2));
     assert!(o.stdout.is_empty());
-    assert_eq!(
-        err(&o),
-        "efescript-runner: no embedded module (create one with: efescript bundle FILE -o OUT)\n"
-    );
+    assert_eq!(err(&o), "efescript-runner: no embedded module (create one with: efescript bundle FILE -o OUT)\n");
 }
 
 #[test]

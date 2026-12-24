@@ -94,7 +94,8 @@ fn instances_are_independent() {
 
 #[test]
 fn update_only_and_ready_only_and_empty_classes() {
-    let mut r = rig("@script\nclass U:\n    var n = 0\n    func update(e: Entity, dt: float):\n        self.n += 1\n        print(self.n)\n");
+    let mut r =
+        rig("@script\nclass U:\n    var n = 0\n    func update(e: Entity, dt: float):\n        self.n += 1\n        print(self.n)\n");
     let s = r.step("U", 1, 0.1, 0);
     assert!(r.lines().is_empty(), "no ready: nothing runs on creation");
     r.step("U", 1, 0.1, s);

@@ -11,25 +11,25 @@ pub mod op;
 pub mod trap;
 pub mod types;
 
-mod verify;
 pub mod imports;
 pub mod instance;
 mod interp;
 pub mod memory;
+mod verify;
 
 pub use api::{
-    ApiError, ApiIndex, ApiType, Args, EventDesc, FieldDesc, GuestSlice, HostFn, HostRegistry, NamespaceInfo, Param,
-    Prim, RegistryError, Results, StructDesc,
+    ApiError, ApiIndex, ApiType, Args, EventDesc, FieldDesc, GuestSlice, HostFn, HostRegistry, NamespaceInfo, Param, Prim, RegistryError,
+    Results, StructDesc,
 };
 pub use binary::DecodeError;
 pub use builder::{FunctionBuilder, Label, ModuleBuilder};
+pub use error::{BuildError, CallError, LinkError, LoadError, SpawnError};
 pub use imports::{Caller, HostFunc, HostOk, Imports};
 pub use instance::{FiberId, FiberStatus, FrameView, Instance};
 pub use memory::Memory;
-pub use error::{BuildError, CallError, LinkError, LoadError, SpawnError};
 pub use module::{
-    ApiRef, BrTable, DataSegment, EventRef, Export, ExportKind, FuncLines, Function, Global, Import, Inst,
-    Interface, LineEntry, Lines, MemoryType, Module, ModuleData, Names, Provide, ProvidedEvent,
+    ApiRef, BrTable, DataSegment, EventRef, Export, ExportKind, FuncLines, Function, Global, Import, Inst, Interface, LineEntry, Lines,
+    MemoryType, Module, ModuleData, Names, Provide, ProvidedEvent,
 };
 pub use op::{Op, Shape};
 pub use trap::{Exit, Trap};

@@ -159,10 +159,8 @@ fn build(n: &mut VNode, parent: Parent, tree: &mut TaffyTree<Leaf>, cx: &LayoutC
     let (w, h) = (st.width.unwrap_or(USize::Auto), st.height.unwrap_or(USize::Auto));
     // Cross axis stretch of the parent makes an `Auto` size definite too.
     let (row, col) = (parent.dir == Some(Direction::Row), parent.dir == Some(Direction::Column));
-    let own = (
-        definite(w, col && parent.stretch, parent.w_def) || force_fill,
-        definite(h, row && parent.stretch, parent.h_def) || force_fill,
-    );
+    let own =
+        (definite(w, col && parent.stretch, parent.w_def) || force_fill, definite(h, row && parent.stretch, parent.h_def) || force_fill);
     let mut node = match &n.kind {
         NodeKind::Container | NodeKind::Scroll { .. } => {
             let (s, cp) = container_style(n, parent, own);
@@ -190,7 +188,9 @@ fn build(n: &mut VNode, parent: Parent, tree: &mut TaffyTree<Leaf>, cx: &LayoutC
         }
         NodeKind::Slider { .. } => (item_style(&st, parent), Leaf::Slider),
         // Wrapped, read-only text: measured like a text, drawn by `paint::text_multiline`.
-        NodeKind::TextInput { value, multiline: true, read_only: true, .. } => (item_style(&st, parent), Leaf::Text(n.id, text_spec(&st, value, true))),
+        NodeKind::TextInput { value, multiline: true, read_only: true, .. } => {
+            (item_style(&st, parent), Leaf::Text(n.id, text_spec(&st, value, true)))
+        }
         NodeKind::TextInput { .. } => (item_style(&st, parent), Leaf::Input(font_size(&st) * LINE_HEIGHT)),
         NodeKind::GpuView { .. } => (item_style(&st, parent), Leaf::Nothing),
     };
@@ -279,7 +279,13 @@ pub fn layout(model: &mut Model, window: (f32, f32), cx: &mut LayoutCx) {
         let mut tree: TaffyTree<Leaf> = TaffyTree::new();
         tree.disable_rounding();
         let fill = l.layer.anchor == Anchor::Fill;
-        let root = build(&mut l.root, Parent { dir: Some(Direction::Row), stretch: false, w_def: true, h_def: true, scroll: false }, &mut tree, cx, fill);
+        let root = build(
+            &mut l.root,
+            Parent { dir: Some(Direction::Row), stretch: false, w_def: true, h_def: true, scroll: false },
+            &mut tree,
+            cx,
+            fill,
+        );
         let (jc, ai) = anchor_alignment(l.layer.anchor);
         let wrapper = tree
             .new_with_children(

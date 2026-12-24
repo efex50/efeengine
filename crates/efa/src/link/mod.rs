@@ -251,12 +251,7 @@ pub fn static_values(d: &Decls) -> Vec<StaticValue> {
     }
     for s in &d.structs {
         for (name, val) in struct_consts(&s.desc) {
-            v.push(StaticValue {
-                name,
-                value: Some(ConstValue::Int(val)),
-                public: s.public || s.export,
-                span: s.span,
-            });
+            v.push(StaticValue { name, value: Some(ConstValue::Int(val)), public: s.public || s.export, span: s.span });
         }
     }
     v
@@ -307,8 +302,15 @@ pub enum Space {
 /// What a name of a unit means after layout.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Symbol {
-    Func { index: u32, ty: FuncType },
-    Global { index: u32, ty: ValType, mutable: bool },
+    Func {
+        index: u32,
+        ty: FuncType,
+    },
+    Global {
+        index: u32,
+        ty: ValType,
+        mutable: bool,
+    },
     /// A const, a data address, `x.len` or a struct constant (`S.size`, `S.align`, `S.f`).
     Value(ConstValue),
     Struct(StructDesc),
@@ -330,7 +332,10 @@ pub struct SymbolEntry {
 pub enum LookupError {
     Unknown,
     /// The item exists but is private to `file`, declared at `span`.
-    Private { file: String, span: Span },
+    Private {
+        file: String,
+        span: Span,
+    },
 }
 
 impl LookupError {
@@ -355,10 +360,7 @@ pub fn private_error(from: &dyn Unit, span: Span, name: &str, file: &str, decl: 
 
 /// The message and note of [`private_error`]; `name` is the item's own name (`x`, `x.len`).
 pub fn private_message(name: &str, file: &str, decl: Span) -> (String, String) {
-    (
-        format!("`{name}` is private to `{file}`"),
-        format!("declared at {file}:{}; mark it `pub` to use it from other files", decl.line),
-    )
+    (format!("`{name}` is private to `{file}`"), format!("declared at {file}:{}; mark it `pub` to use it from other files", decl.line))
 }
 
 /// A unit's part of the [`SymbolMap`].
@@ -485,20 +487,14 @@ impl SymbolMap {
         match found {
             None => Err(LookupError::Unknown),
             Some(e) if e.public || from == target => Ok(e.symbol),
-            Some(e) => Err(LookupError::Private {
-                file: self.units.get(target).map(|u| u.file.clone()).unwrap_or_default(),
-                span: e.span,
-            }),
+            Some(e) => Err(LookupError::Private { file: self.units.get(target).map(|u| u.file.clone()).unwrap_or_default(), span: e.span }),
         }
     }
 }
 
 /// `S.size`, `S.align` and `S.<field>` (offset) of a struct; `size`/`align` win over fields.
 pub fn struct_consts(s: &StructDesc) -> Vec<(String, i128)> {
-    let mut v = vec![
-        (format!("{}.size", s.name), i128::from(s.size)),
-        (format!("{}.align", s.name), i128::from(s.align)),
-    ];
+    let mut v = vec![(format!("{}.size", s.name), i128::from(s.size)), (format!("{}.align", s.name), i128::from(s.align))];
     if let Some(id) = s.component {
         v.push((format!("{}.id", s.name), i128::from(id)));
     }
@@ -651,14 +647,7 @@ pub fn link(units: &mut [&mut dyn Unit], opts: &LinkOptions) -> Result<efevm::Mo
     let mut regs: Vec<(u32, u16, String)> = Vec::new();
     for (k, u) in units.iter_mut().enumerate() {
         let file_id = mb.file(u.file());
-        let mut cx = DefineCx {
-            builder: &mut mb,
-            syms: &syms,
-            unit: k,
-            file_id,
-            funcs: &mut records,
-            regs: &mut regs,
-        };
+        let mut cx = DefineCx { builder: &mut mb, syms: &syms, unit: k, file_id, funcs: &mut records, regs: &mut regs };
         u.define(&mut cx, &mut diags);
     }
 

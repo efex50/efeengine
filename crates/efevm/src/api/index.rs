@@ -266,9 +266,7 @@ mod merge_tests {
     }
 
     fn vec2(size: u32) -> StructDesc {
-        StructDesc::new("Vec2", size, 4)
-            .field(FieldDesc::new("x", 0, Prim::F32, 1))
-            .field(FieldDesc::new("y", 4, Prim::F32, 1))
+        StructDesc::new("Vec2", size, 4).field(FieldDesc::new("x", 0, Prim::F32, 1)).field(FieldDesc::new("y", 4, Prim::F32, 1))
     }
 
     fn add(doc: &str) -> HostFn {

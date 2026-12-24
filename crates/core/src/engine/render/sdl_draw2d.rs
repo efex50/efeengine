@@ -17,23 +17,23 @@
 //!   destroyed in `Drop` (textures first, then the renderer, then the surface).
 
 use std::collections::HashMap;
-use std::ffi::{c_int, c_void, CStr};
+use std::ffi::{CStr, c_int, c_void};
 use std::ptr::{null, null_mut};
 
-use sdl3::sys::blendmode::{SDL_BlendMode, SDL_BLENDMODE_ADD, SDL_BLENDMODE_BLEND, SDL_BLENDMODE_BLEND_PREMULTIPLIED, SDL_BLENDMODE_NONE};
+use sdl3::sys::blendmode::{SDL_BLENDMODE_ADD, SDL_BLENDMODE_BLEND, SDL_BLENDMODE_BLEND_PREMULTIPLIED, SDL_BLENDMODE_NONE, SDL_BlendMode};
 use sdl3::sys::pixels::{
-    SDL_Colorspace, SDL_FColor, SDL_COLORSPACE_BT601_FULL, SDL_COLORSPACE_BT601_LIMITED, SDL_COLORSPACE_BT709_FULL, SDL_COLORSPACE_BT709_LIMITED,
-    SDL_PIXELFORMAT_IYUV, SDL_PIXELFORMAT_RGBA32,
+    SDL_COLORSPACE_BT601_FULL, SDL_COLORSPACE_BT601_LIMITED, SDL_COLORSPACE_BT709_FULL, SDL_COLORSPACE_BT709_LIMITED, SDL_Colorspace,
+    SDL_FColor, SDL_PIXELFORMAT_IYUV, SDL_PIXELFORMAT_RGBA32,
 };
 use sdl3::sys::properties::{SDL_CreateProperties, SDL_DestroyProperties, SDL_SetNumberProperty};
 use sdl3::sys::rect::{SDL_FPoint, SDL_Rect};
 use sdl3::sys::render::*;
-use sdl3::sys::surface::{SDL_CreateSurface, SDL_DestroySurface, SDL_Surface, SDL_SCALEMODE_LINEAR, SDL_SCALEMODE_NEAREST};
+use sdl3::sys::surface::{SDL_CreateSurface, SDL_DestroySurface, SDL_SCALEMODE_LINEAR, SDL_SCALEMODE_NEAREST, SDL_Surface};
 
-use crate::engine::components::TextureHandle;
 use super::draw2d::{Blend, Draw2D, Filter, RectI, Vertex2D};
 use super::frame::{Frame2D, SpriteInstance};
 use super::textures::{TextureChanges, YuvImage};
+use crate::engine::components::TextureHandle;
 
 fn sdl_error() -> String {
     // SAFETY: SDL_GetError returns a valid NUL-terminated string (possibly empty).
@@ -163,11 +163,7 @@ impl SdlDraw2D {
     pub fn output_size(&self) -> (u32, u32) {
         let (mut w, mut h) = (0 as c_int, 0 as c_int);
         // SAFETY: valid renderer and out pointers.
-        if unsafe { SDL_GetCurrentRenderOutputSize(self.renderer, &mut w, &mut h) } {
-            (w.max(0) as u32, h.max(0) as u32)
-        } else {
-            (0, 0)
-        }
+        if unsafe { SDL_GetCurrentRenderOutputSize(self.renderer, &mut w, &mut h) } { (w.max(0) as u32, h.max(0) as u32) } else { (0, 0) }
     }
 
     /// Mirror one frame's texture changes into the SDL texture table. (They are delivered once,
@@ -362,7 +358,14 @@ impl Draw2D for SdlDraw2D {
                 SDL_SetTextureBlendMode(tex, mode);
                 SDL_SetTextureScaleMode(tex, if self.filter == Filter::Linear { SDL_SCALEMODE_LINEAR } else { SDL_SCALEMODE_NEAREST });
             }
-            SDL_RenderGeometry(self.renderer, tex, self.verts.as_ptr(), self.verts.len() as c_int, self.indices.as_ptr(), self.indices.len() as c_int);
+            SDL_RenderGeometry(
+                self.renderer,
+                tex,
+                self.verts.as_ptr(),
+                self.verts.len() as c_int,
+                self.indices.as_ptr(),
+                self.indices.len() as c_int,
+            );
         }
     }
 }
@@ -439,7 +442,16 @@ impl SdlMode {
 
     /// Draw and present one frame. `custom`, `renderer_2d` (a user-installed wgpu renderer) and
     /// `overlays` say what the game installed that this mode cannot run (warned once each).
-    pub fn render(&mut self, frame: &super::RenderFrame, custom: bool, renderer_2d: bool, overlays: bool, world_2d: &mut super::Overlays2D, overlays_2d: &mut super::Overlays2D, scale: f32) {
+    pub fn render(
+        &mut self,
+        frame: &super::RenderFrame,
+        custom: bool,
+        renderer_2d: bool,
+        overlays: bool,
+        world_2d: &mut super::Overlays2D,
+        overlays_2d: &mut super::Overlays2D,
+        scale: f32,
+    ) {
         let w = &mut self.warned;
         let once = |flag: &mut bool, on: bool, msg: &str| {
             if on && !*flag {
@@ -447,10 +459,22 @@ impl SdlMode {
                 crate::global_warn(msg);
             }
         };
-        once(&mut w.custom, custom, "SDL mode: the CustomRenderer (wgpu) is not used; drawing with the built-in SDL 2D renderer (3D and custom shaders need wgpu)");
-        once(&mut w.renderer_2d, renderer_2d && !custom, "SDL mode: the installed Renderer2D (wgpu) is not used; drawing with the built-in SDL 2D renderer");
+        once(
+            &mut w.custom,
+            custom,
+            "SDL mode: the CustomRenderer (wgpu) is not used; drawing with the built-in SDL 2D renderer (3D and custom shaders need wgpu)",
+        );
+        once(
+            &mut w.renderer_2d,
+            renderer_2d && !custom,
+            "SDL mode: the installed Renderer2D (wgpu) is not used; drawing with the built-in SDL 2D renderer",
+        );
         once(&mut w.camera_3d, frame.d3.camera.is_some(), "SDL mode: a 3D camera is active, but 3D needs wgpu; 3D cameras are ignored");
-        once(&mut w.overlays, overlays, "SDL mode: render overlays (the iced UI) need wgpu and are not drawn; use the fallback UI (UiPlugin::fallback, feature `fallback`), which draws through Draw2D");
+        once(
+            &mut w.overlays,
+            overlays,
+            "SDL mode: render overlays (the iced UI) need wgpu and are not drawn; use the fallback UI (UiPlugin::fallback, feature `fallback`), which draws through Draw2D",
+        );
         self.draw.sync(&frame.textures);
         self.sprites.render(&mut self.draw, &frame.d2);
         world_2d.render_sdl(&mut self.draw, scale);
@@ -481,8 +505,12 @@ impl DrawList4 {
             let inv_w = if clip[3].abs() > f32::EPSILON { 1.0 / clip[3] } else { 1.0 };
             let (ndc_x, ndc_y) = (clip[0] * inv_w, clip[1] * inv_w);
             let mut t = c;
-            if s.flip & 1 != 0 { t[0] = 1.0 - t[0]; }
-            if s.flip & 2 != 0 { t[1] = 1.0 - t[1]; }
+            if s.flip & 1 != 0 {
+                t[0] = 1.0 - t[0];
+            }
+            if s.flip & 2 != 0 {
+                t[1] = 1.0 - t[1];
+            }
             *v = Vertex2D {
                 pos: [snap((ndc_x * 0.5 + 0.5) * viewport.0), snap((0.5 - ndc_y * 0.5) * viewport.1)],
                 uv: [s.uv_min[0] + (s.uv_max[0] - s.uv_min[0]) * t[0], s.uv_min[1] + (s.uv_max[1] - s.uv_min[1]) * t[1]],

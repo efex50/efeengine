@@ -1,7 +1,10 @@
 //! Offscreen capture: a real renderer without a window, scripted input, screenshots, the audio tap.
 #![cfg(not(target_arch = "wasm32"))]
 
-use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 use efeengine_core::capture::{self, AudioTap, CaptureConfig, Script};
 use efeengine_core::input::{InputEventKind, WindowEvent};
@@ -45,7 +48,13 @@ fn scripted_input_shows_in_the_screenshots() {
     let mut e = game();
     let pulled = Arc::new(AtomicUsize::new(0));
     let p = pulled.clone();
-    e.insert_resource(AudioTap { sample_rate: 44_100, pull: Arc::new(move |n| { p.fetch_add(n, Ordering::Relaxed); vec![0.0; n * 2] }) });
+    e.insert_resource(AudioTap {
+        sample_rate: 44_100,
+        pull: Arc::new(move |n| {
+            p.fetch_add(n, Ordering::Relaxed);
+            vec![0.0; n * 2]
+        }),
+    });
     let cfg = CaptureConfig {
         seconds: 1.0,
         fps: 30,

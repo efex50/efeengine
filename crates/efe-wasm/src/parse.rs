@@ -5,8 +5,8 @@ use crate::error::{Loc, TranslateError, unsupported};
 use efevm::{FuncType, Global, ValType};
 use std::collections::HashMap;
 use wasmparser::{
-    CompositeInnerType, Encoding, ConstExpr, DataKind, ElementItems, ElementKind, ExternalKind, FunctionBody, KnownCustom, Name,
-    Operator, Parser, Payload, TypeRef,
+    CompositeInnerType, ConstExpr, DataKind, ElementItems, ElementKind, Encoding, ExternalKind, FunctionBody, KnownCustom, Name, Operator,
+    Parser, Payload, TypeRef,
 };
 
 /// Largest table the translator accepts (entries).
@@ -134,13 +134,16 @@ pub(crate) fn parse(wasm: &[u8]) -> Result<Parsed<'_>, TranslateError> {
                         if !t.is_final || t.supertype_idx.is_some() {
                             return Err(unsupported("GC subtyping (`sub`, non-final types)", Loc::at(at)));
                         }
-                        if t.composite_type.shared || t.composite_type.descriptor_idx.is_some() || t.composite_type.describes_idx.is_some() {
+                        if t.composite_type.shared || t.composite_type.descriptor_idx.is_some() || t.composite_type.describes_idx.is_some()
+                        {
                             return Err(unsupported("shared or descriptor types", Loc::at(at)));
                         }
                         match t.composite_type.inner {
                             CompositeInnerType::Func(f) => {
-                                let params = f.params().iter().map(|t| val_type(*t, at, "a function type")).collect::<Result<Vec<_>, _>>()?;
-                                let results = f.results().iter().map(|t| val_type(*t, at, "a function type")).collect::<Result<Vec<_>, _>>()?;
+                                let params =
+                                    f.params().iter().map(|t| val_type(*t, at, "a function type")).collect::<Result<Vec<_>, _>>()?;
+                                let results =
+                                    f.results().iter().map(|t| val_type(*t, at, "a function type")).collect::<Result<Vec<_>, _>>()?;
                                 p.types.push(FuncType::new(params, results));
                             }
                             _ => return Err(unsupported("GC types (struct, array or continuation type)", Loc::at(at))),
@@ -157,7 +160,10 @@ pub(crate) fn parse(wasm: &[u8]) -> Result<Parsed<'_>, TranslateError> {
                             p.imports.push(WImport { module: i.module.to_string(), name: i.name.to_string(), type_idx: t });
                         }
                         TypeRef::FuncExact(_) => {
-                            return Err(unsupported(format!("exact function type reference (import `{}::{}`)", i.module, i.name), Loc::default()));
+                            return Err(unsupported(
+                                format!("exact function type reference (import `{}::{}`)", i.module, i.name),
+                                Loc::default(),
+                            ));
                         }
                         TypeRef::Memory(_) => {
                             return Err(unsupported(
@@ -166,8 +172,12 @@ pub(crate) fn parse(wasm: &[u8]) -> Result<Parsed<'_>, TranslateError> {
                             ));
                         }
                         TypeRef::Table(_) => return Err(unsupported(format!("imported table `{}::{}`", i.module, i.name), Loc::default())),
-                        TypeRef::Global(_) => return Err(unsupported(format!("imported global `{}::{}`", i.module, i.name), Loc::default())),
-                        TypeRef::Tag(_) => return Err(unsupported(format!("exceptions (imported tag `{}::{}`)", i.module, i.name), Loc::default())),
+                        TypeRef::Global(_) => {
+                            return Err(unsupported(format!("imported global `{}::{}`", i.module, i.name), Loc::default()));
+                        }
+                        TypeRef::Tag(_) => {
+                            return Err(unsupported(format!("exceptions (imported tag `{}::{}`)", i.module, i.name), Loc::default()));
+                        }
                     }
                 }
             }

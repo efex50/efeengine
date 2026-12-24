@@ -40,7 +40,11 @@ fn func(body: &str) -> String {
 fn same(a: &str, b: &str) {
     let (ma, mb) = (ok(a), ok(b));
     let (da, db) = (ma.data(), mb.data());
-    assert_eq!(da.functions.iter().map(|f| &f.code).collect::<Vec<_>>(), db.functions.iter().map(|f| &f.code).collect::<Vec<_>>(), "code differs:\n{a}\n--\n{b}");
+    assert_eq!(
+        da.functions.iter().map(|f| &f.code).collect::<Vec<_>>(),
+        db.functions.iter().map(|f| &f.code).collect::<Vec<_>>(),
+        "code differs:\n{a}\n--\n{b}"
+    );
     assert_eq!(da.memory, db.memory, "memory differs:\n{a}\n--\n{b}");
     assert_eq!(da.globals, db.globals, "globals differs:\n{a}\n--\n{b}");
     assert_eq!(da.data, db.data, "data differs:\n{a}\n--\n{b}");
@@ -54,14 +58,8 @@ fn first_op(m: &Module, op: Op) -> Inst {
 
 #[test]
 fn const_decl_takes_an_expression() {
-    same(
-        &(func("    const.i64 d, K") + "const K = 2 + 3 * 4\n"),
-        &(func("    const.i64 d, 14")),
-    );
-    same(
-        &(func("    const.i64 d, K") + "pub const K = (2 + 3) * 4\n"),
-        &(func("    const.i64 d, 20")),
-    );
+    same(&(func("    const.i64 d, K") + "const K = 2 + 3 * 4\n"), &(func("    const.i64 d, 14")));
+    same(&(func("    const.i64 d, K") + "pub const K = (2 + 3) * 4\n"), &(func("    const.i64 d, 20")));
 }
 
 #[test]
@@ -76,10 +74,7 @@ fn const_immediate_takes_an_expression() {
 fn load_store_offsets_take_expressions() {
     same(&func("    f32.load d, p, 4 * 2"), &func("    f32.load d, p, 8"));
     same(&func("    f32.store p, d, (1 + 1) << 2"), &func("    f32.store p, d, 8"));
-    same(
-        &(func("    i64.load d, p, K + 4") + "const K = 4\n"),
-        &func("    i64.load d, p, 8"),
-    );
+    same(&(func("    i64.load d, p, K + 4") + "const K = 4\n"), &func("    i64.load d, p, 8"));
     // a comma ends the expression, so the operand list is unchanged
     let m = ok(&func("    i32.load d, p, 2 * 2"));
     assert_eq!(first_op(&m, Op::I32Load).c, 4);
@@ -118,14 +113,8 @@ fn global_init_takes_an_expression() {
 
 #[test]
 fn struct_array_counts_take_expressions() {
-    same(
-        &(func("    const.i64 d, S.b + S.size") + "struct S {\n    a: u8[2 * 4]\n    b: u32\n}\n"),
-        &(func("    const.i64 d, 20")),
-    );
-    same(
-        &(func("    const.i64 d, S.b") + "const N = 3\nstruct S {\n    a: u8[N + 1]\n    b: u32\n}\n"),
-        &(func("    const.i64 d, 4")),
-    );
+    same(&(func("    const.i64 d, S.b + S.size") + "struct S {\n    a: u8[2 * 4]\n    b: u32\n}\n"), &(func("    const.i64 d, 20")));
+    same(&(func("    const.i64 d, S.b") + "const N = 3\nstruct S {\n    a: u8[N + 1]\n    b: u32\n}\n"), &(func("    const.i64 d, 4")));
 }
 
 // ---- evaluation --------------------------------------------------------------------------
@@ -169,12 +158,10 @@ fn minus_before_a_literal_is_a_subtraction_after_an_operand() {
 
 #[test]
 fn minus_with_a_name() {
-    let m = ok(&(func("    const.i64 d, K-1\n    const.i64 d, K -1\n    const.i64 d, -K\n    const.i64 d, K-1 * 2 +K -1") + "const K = 7\n"));
-    let consts: Vec<i64> = code(&m)
-        .iter()
-        .filter(|i| i.op == Op::ConstI64)
-        .map(|i| ((u64::from(i.c) << 32) | u64::from(i.b)) as i64)
-        .collect();
+    let m =
+        ok(&(func("    const.i64 d, K-1\n    const.i64 d, K -1\n    const.i64 d, -K\n    const.i64 d, K-1 * 2 +K -1") + "const K = 7\n"));
+    let consts: Vec<i64> =
+        code(&m).iter().filter(|i| i.op == Op::ConstI64).map(|i| ((u64::from(i.c) << 32) | u64::from(i.b)) as i64).collect();
     assert_eq!(consts, vec![6, 6, -7, 7 - 2 + 7 - 1]);
 }
 
@@ -210,14 +197,8 @@ fn integers_are_narrowed_at_the_use_site() {
 
 #[test]
 fn consts_forward_references_and_chains() {
-    same(
-        &(func("    const.i64 d, C") + "const C = B * 2\nconst B = A + 1\nconst A = 4\n"),
-        &func("    const.i64 d, 10"),
-    );
-    same(
-        &(func("    const.f32 d, R2") + "const R = 5.0\nconst R2 = (R + 6.0) * (R + 6.0)\n"),
-        &func("    const.f32 d, 121.0"),
-    );
+    same(&(func("    const.i64 d, C") + "const C = B * 2\nconst B = A + 1\nconst A = 4\n"), &func("    const.i64 d, 10"));
+    same(&(func("    const.f32 d, R2") + "const R = 5.0\nconst R2 = (R + 6.0) * (R + 6.0)\n"), &func("    const.f32 d, 121.0"));
 }
 
 #[test]
@@ -238,8 +219,7 @@ fn a_const_may_use_data_lengths_and_struct_constants() {
 fn data_symbols_in_immediates_and_late_consts() {
     // an address is known after the layout: fine as an immediate or in a late const
     let a = ok(&("a db 1\nb db 2\nconst E = b + 3\n".to_string() + &func("    const.i64 d, E\n    const.i64 q, b + 3")));
-    let consts: Vec<(u32, u32)> =
-        code(&a).iter().filter(|i| i.op == Op::ConstI64).map(|i| (i.b, i.c)).collect();
+    let consts: Vec<(u32, u32)> = code(&a).iter().filter(|i| i.op == Op::ConstI64).map(|i| (i.b, i.c)).collect();
     assert_eq!(consts.len(), 2);
     assert_eq!(consts[0], consts[1]);
     // and in a global initial value and in data

@@ -189,7 +189,8 @@ fn v2_debug(args: &[String]) -> ! {
     let reg = std_registry::<StdHost>(&opts);
     // Show host calls by their index names: the given index, else the std one.
     let shown = index.unwrap_or_else(|| reg.index());
-    let mut dbg = Debugger::new(prog.module.clone(), &reg.imports(), "main", Some(shown)).unwrap_or_else(|e| v2_fail(format!("error: {e}")));
+    let mut dbg =
+        Debugger::new(prog.module.clone(), &reg.imports(), "main", Some(shown)).unwrap_or_else(|e| v2_fail(format!("error: {e}")));
     if let Some((name, text)) = &prog.source {
         dbg.add_source(name, text);
     }
@@ -284,7 +285,11 @@ fn v2_api_export_bindings(args: &[String], c: bool) -> ! {
     let a = v2_args(&rest, Allow { out: true, many: true, ..Allow::default() });
     let inputs: Vec<String> = a.file.into_iter().chain(a.more).collect();
     let Some(index) = read_indices(&inputs) else { v2_fail("error: api-export --rust/--c needs at least one .efapi or .efmod input") };
-    let text = if c { efescript::cgen::generate(&index).map_err(|e| e.to_string()) } else { efescript::rustgen::generate(&index).map_err(|e| e.to_string()) };
+    let text = if c {
+        efescript::cgen::generate(&index).map_err(|e| e.to_string())
+    } else {
+        efescript::rustgen::generate(&index).map_err(|e| e.to_string())
+    };
     let text = text.unwrap_or_else(|e| v2_fail(format!("error: {e}")));
     match a.out {
         Some(o) => std::fs::write(&o, text).unwrap_or_else(|e| v2_fail(format!("error: {o}: {e}"))),
@@ -577,34 +582,32 @@ fn main() {
 }
 
 #[allow(warnings, clippy::unused_io_amount)]
-mod tests{
+mod tests {
     use std::io::{stdout, BufWriter, Write};
 
     #[test]
-    fn _flush(){
+    fn _flush() {
         let mut b = BufWriter::new(stdout());
         b.write("sa".as_bytes());
         println!("sa yazıldı");
         b.write("as".as_bytes());
         println!("as yazıldı");
         println!("b flush'landı");
-        write!(b,"lan");
+        write!(b, "lan");
         b.write("\n".as_bytes());
         b.flush().unwrap();
     }
 
-
     #[test]
-    fn vecflush(){
-        let a = vec![b'a';10];
+    fn vecflush() {
+        let a = vec![b'a'; 10];
         let mut buf = BufWriter::new(stdout());
         buf.write(&a);
         buf.flush();
     }
-
 }
 #[allow(warnings)]
-mod grok{
+mod grok {
     use std::io::{self, Write};
 
     #[test]
@@ -617,11 +620,8 @@ mod grok{
         // Flush the buffer to ensure the "Hello, world!" is actually printed
         buffer.flush()?;
 
-        let a =10;
-
+        let a = 10;
 
         Ok(())
     }
-
-
 }

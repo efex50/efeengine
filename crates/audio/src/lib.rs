@@ -17,21 +17,21 @@ pub mod mixer;
 pub mod plugin;
 pub mod ring;
 pub mod scripting;
-pub mod spatial;
 #[cfg(all(feature = "sdl", not(target_arch = "wasm32")))]
 pub mod sdl_backend;
+pub mod spatial;
 pub mod types;
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 pub mod web_backend;
 
+#[cfg(all(feature = "opus", feature = "web", target_arch = "wasm32"))]
+pub use decode::OpusDecoder;
 pub use decode::{
-    AsyncPacketCodec, ClipInfo, DecodeError, MemoryStream, PacketCodec, PcmClip, PcmDecoder, PcmStream, PreparedClip,
-    ReadStatus, builtin_decoders, decode_all,
+    AsyncPacketCodec, ClipInfo, DecodeError, MemoryStream, PacketCodec, PcmClip, PcmDecoder, PcmStream, PreparedClip, ReadStatus,
+    builtin_decoders, decode_all,
 };
 #[cfg(all(feature = "opus", not(target_arch = "wasm32")))]
 pub use decode::{OpusDecoder, OpusPacketDecoder};
-#[cfg(all(feature = "opus", feature = "web", target_arch = "wasm32"))]
-pub use decode::OpusDecoder;
 #[cfg(feature = "vorbis")]
 pub use decode::{VorbisDecoder, VorbisPacketDecoder};
 
@@ -47,7 +47,6 @@ pub use audio::Audio;
 pub use backend::{AudioBackend, AudioBackendCx, AudioError, AudioOutput, ManualMixer, MixDrive, OutputFormat};
 pub use clip::{ClipMode, Clips};
 pub use effects::{BusEffect, EffectKind, EffectState, LowPass, Reverb};
-pub use spatial::{AudioEmitter, AudioListener, ListenerPose, Rolloff, Spatial, spatial_mix};
 #[cfg(not(target_arch = "wasm32"))]
 pub use headless::NullBackend;
 pub use headless::{HeadlessBackend, HeadlessHandle};
@@ -55,5 +54,6 @@ pub use plugin::AudioPlugin;
 pub use scripting::AudioScripts;
 #[cfg(all(feature = "sdl", not(target_arch = "wasm32")))]
 pub use sdl_backend::SdlBackend;
+pub use spatial::{AudioEmitter, AudioListener, ListenerPose, Rolloff, Spatial, spatial_mix};
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 pub use web_backend::WebBackend;

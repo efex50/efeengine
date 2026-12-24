@@ -272,11 +272,8 @@ impl ModuleData {
     /// Type of a function in the whole index space (imports first).
     pub fn func_type(&self, idx: u32) -> Option<&FuncType> {
         let i = idx as usize;
-        let type_idx = if i < self.imports.len() {
-            self.imports.get(i)?.type_idx
-        } else {
-            self.functions.get(i - self.imports.len())?.type_idx
-        };
+        let type_idx =
+            if i < self.imports.len() { self.imports.get(i)?.type_idx } else { self.functions.get(i - self.imports.len())?.type_idx };
         self.types.get(type_idx as usize)
     }
 }

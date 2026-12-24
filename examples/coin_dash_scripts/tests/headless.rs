@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use coin_dash_scripts::{Coin, Game, Patrol, Player, load_embedded, load_scripts, setup, spawn_actors};
-use efeengine_core::prelude::*;
 use efeengine_core::cache::{CacheConfig, CacheDir};
+use efeengine_core::prelude::*;
 use efeengine_core::scripting::{LogLevel, ModuleId, Script};
 
 const DT: f64 = 1.0 / 60.0;
@@ -18,11 +18,8 @@ fn scripts_dir() -> PathBuf {
 
 fn engine() -> (Engine, Game) {
     // never the platform cache directory
-    let cfg = EngineConfig {
-        fixed_dt: DT,
-        script_cache: CacheConfig { disk: CacheDir::Off, ..Default::default() },
-        ..EngineConfig::headless()
-    };
+    let cfg =
+        EngineConfig { fixed_dt: DT, script_cache: CacheConfig { disk: CacheDir::Off, ..Default::default() }, ..EngineConfig::headless() };
     let mut e = Engine::with_config(cfg).expect("headless engine");
     let game = setup(&mut e);
     game.set_autoplay(false); // whatever COIN_DASH_AUTOPLAY says

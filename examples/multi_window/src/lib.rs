@@ -83,7 +83,8 @@ fn spawn_world(world: &mut World) -> (Entity, Entity) {
 fn open_map(cx: &mut Ctx<'_>, game: &mut Game) {
     let map = cx.commands.create_window(WindowDesc::new("Map").web_element("#map-box").size(320, 240));
     // 320x240 shows the 640x480 playfield at zoom 0.5.
-    let cam = cx.commands.spawn(cx.world, (Camera::new_2d().target(map).zoom(0.5).clear_color([0.0, 0.05, 0.1, 1.0]), Transform::default()));
+    let cam =
+        cx.commands.spawn(cx.world, (Camera::new_2d().target(map).zoom(0.5).clear_color([0.0, 0.05, 0.1, 1.0]), Transform::default()));
     game.map = Some(map);
     game.map_camera = Some(cam);
     // The HUD layer is the same one: giving it the new window moves it there.
@@ -98,10 +99,18 @@ fn player_input(cx: &mut Ctx<'_>) {
     drop(game);
     let input = cx.input.game_input();
     let mut dir = Vec2::ZERO;
-    if input.pressed(KeyCode::A) || input.pressed(KeyCode::Left) { dir.x -= 1.0 }
-    if input.pressed(KeyCode::D) || input.pressed(KeyCode::Right) { dir.x += 1.0 }
-    if input.pressed(KeyCode::W) || input.pressed(KeyCode::Up) { dir.y += 1.0 }
-    if input.pressed(KeyCode::S) || input.pressed(KeyCode::Down) { dir.y -= 1.0 }
+    if input.pressed(KeyCode::A) || input.pressed(KeyCode::Left) {
+        dir.x -= 1.0
+    }
+    if input.pressed(KeyCode::D) || input.pressed(KeyCode::Right) {
+        dir.x += 1.0
+    }
+    if input.pressed(KeyCode::W) || input.pressed(KeyCode::Up) {
+        dir.y += 1.0
+    }
+    if input.pressed(KeyCode::S) || input.pressed(KeyCode::Down) {
+        dir.y -= 1.0
+    }
     if let Ok(mut v) = cx.world.get::<&mut Velocity>(player) {
         v.linear = dir.normalize_or_zero() * PLAYER_SPEED;
     }
@@ -111,7 +120,11 @@ fn patrol_and_bob(cx: &mut Ctx<'_>) {
     let t = cx.time.elapsed() as f32;
     for (p, v, tr) in cx.world.query::<(&mut Patrol, &mut Velocity, &Transform)>().iter() {
         let off = tr.position.x - p.origin.x;
-        if off > p.range / 2.0 { p.dir = -1.0 } else if off < -p.range / 2.0 { p.dir = 1.0 }
+        if off > p.range / 2.0 {
+            p.dir = -1.0
+        } else if off < -p.range / 2.0 {
+            p.dir = 1.0
+        }
         v.linear = Vec2::new(p.dir * p.speed, 0.0);
     }
     for (c, tr) in cx.world.query::<(&Coin, &mut Transform)>().iter() {
@@ -190,9 +203,8 @@ fn setup(engine: &mut Engine) {
             None
         }
     };
-    let map_camera = map.map(|w| {
-        engine.world_mut().spawn((Camera::new_2d().target(w).zoom(0.5).clear_color([0.0, 0.05, 0.1, 1.0]), Transform::default()))
-    });
+    let map_camera = map
+        .map(|w| engine.world_mut().spawn((Camera::new_2d().target(w).zoom(0.5).clear_color([0.0, 0.05, 0.1, 1.0]), Transform::default())));
     if let Err(e) = engine.add_plugin(UiPlugin::new()) {
         global_warn(&format!("[multi_window] ui plugin failed: {e}"));
     }

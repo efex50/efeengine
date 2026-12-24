@@ -6,16 +6,10 @@
 
 // Pure Rust and codec-independent, so always built; unused in builds without a codec that uses it,
 // hence the dead_code allowance.
-#[cfg_attr(
-    not(any(feature = "vorbis", all(feature = "opus", any(not(target_arch = "wasm32"), feature = "web")))),
-    allow(dead_code)
-)]
+#[cfg_attr(not(any(feature = "vorbis", all(feature = "opus", any(not(target_arch = "wasm32"), feature = "web")))), allow(dead_code))]
 mod async_ogg;
 pub mod ogg;
-#[cfg_attr(
-    not(any(feature = "vorbis", all(feature = "opus", any(not(target_arch = "wasm32"), feature = "web")))),
-    allow(dead_code)
-)]
+#[cfg_attr(not(any(feature = "vorbis", all(feature = "opus", any(not(target_arch = "wasm32"), feature = "web")))), allow(dead_code))]
 mod ogg_stream;
 #[cfg(all(feature = "opus", not(target_arch = "wasm32")))]
 mod opus;
@@ -30,15 +24,12 @@ mod webcodecs_util;
 
 use std::sync::Arc;
 
+pub use async_ogg::AsyncPacketCodec;
 #[cfg(all(feature = "opus", not(target_arch = "wasm32")))]
 pub use opus::{OpusDecoder, OpusPacketDecoder};
 #[cfg(all(feature = "opus", feature = "web", target_arch = "wasm32"))]
 pub use opus_web::OpusDecoder;
-pub use async_ogg::AsyncPacketCodec;
-pub use stream::{
-    ClipInfo, DecodeError, MemoryStream, PacketCodec, PcmClip, PcmDecoder, PcmStream, PreparedClip,
-    ReadStatus, decode_all,
-};
+pub use stream::{ClipInfo, DecodeError, MemoryStream, PacketCodec, PcmClip, PcmDecoder, PcmStream, PreparedClip, ReadStatus, decode_all};
 #[cfg(feature = "vorbis")]
 pub use vorbis::{VorbisDecoder, VorbisPacketDecoder};
 

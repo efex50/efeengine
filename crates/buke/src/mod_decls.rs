@@ -55,7 +55,10 @@ pub(crate) fn augment(api: &ApiIndex, program: &Program, mod_id: &str) -> Result
         if is_component {
             let id = fnv1a32(desc.name.as_bytes());
             if let Some(other) = ix.types.iter().find(|t| t.component == Some(id)) {
-                diags.push(Diagnostic::error(r.span, format!("the component id of `{}` collides with `{}`; rename the class", r.name, other.name)));
+                diags.push(Diagnostic::error(
+                    r.span,
+                    format!("the component id of `{}` collides with `{}`; rename the class", r.name, other.name),
+                ));
                 continue;
             }
             desc.component = Some(id);
@@ -74,7 +77,12 @@ pub(crate) fn augment(api: &ApiIndex, program: &Program, mod_id: &str) -> Result
         return Err(diags);
     }
     if !program.events.is_empty() && ix.namespace(mod_id).is_none() {
-        ix.namespaces.push(NamespaceInfo { name: mod_id.to_string(), version: 1, owner: mod_id.to_string(), doc: format!("Mod `{mod_id}`.") });
+        ix.namespaces.push(NamespaceInfo {
+            name: mod_id.to_string(),
+            version: 1,
+            owner: mod_id.to_string(),
+            doc: format!("Mod `{mod_id}`."),
+        });
     }
     ix.sort();
     Ok(ix)
@@ -131,7 +139,12 @@ pub(crate) fn components(program: &Program) -> Vec<ComponentDecl> {
                 .record
                 .fields
                 .iter()
-                .map(|f| ComponentFieldDecl { name: f.name.clone(), prim_name: f.prim.name().to_string(), count: f.count, doc: String::new() })
+                .map(|f| ComponentFieldDecl {
+                    name: f.name.clone(),
+                    prim_name: f.prim.name().to_string(),
+                    count: f.count,
+                    doc: String::new(),
+                })
                 .collect(),
         })
         .collect()

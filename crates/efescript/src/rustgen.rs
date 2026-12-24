@@ -26,24 +26,27 @@ use crate::bindmodel::{build_tree, err, layout, single_result, Node};
 
 /// Strict, edition 2018+ and reserved keywords: written as `r#name`.
 const KEYWORDS: &[&str] = &[
-    "abstract", "as", "async", "await", "become", "box", "break", "const", "continue", "do", "dyn", "else", "enum", "extern",
-    "false", "final", "fn", "for", "gen", "if", "impl", "in", "let", "loop", "macro", "match", "mod", "move", "mut", "override",
-    "priv", "pub", "ref", "return", "static", "struct", "trait", "true", "try", "type", "typeof", "unsafe", "unsized", "use",
-    "virtual", "where", "while", "yield",
+    "abstract", "as", "async", "await", "become", "box", "break", "const", "continue", "do", "dyn", "else", "enum", "extern", "false",
+    "final", "fn", "for", "gen", "if", "impl", "in", "let", "loop", "macro", "match", "mod", "move", "mut", "override", "priv", "pub",
+    "ref", "return", "static", "struct", "trait", "true", "try", "type", "typeof", "unsafe", "unsized", "use", "virtual", "where", "while",
+    "yield",
 ];
 /// Keywords that cannot be raw identifiers.
 const NO_RAW: &[&str] = &["crate", "self", "Self", "super"];
 /// Primitive type names: a struct of that name would break the generated code.
-const PRIMS: &[&str] = &[
-    "bool", "char", "str", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize", "f32", "f64",
-];
+const PRIMS: &[&str] =
+    &["bool", "char", "str", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize", "f32", "f64"];
 
 /// The Rust spelling of an index name, `r#`-escaped when it is a keyword.
 fn ident(name: &str, what: &str) -> Result<String, RustgenError> {
     if name == "_" || NO_RAW.contains(&name) {
         return err(format!("{what} `{name}` cannot be used as a Rust name (not even as `r#{name}`); rename it in the index"));
     }
-    if KEYWORDS.contains(&name) { Ok(format!("r#{name}")) } else { Ok(name.to_string()) }
+    if KEYWORDS.contains(&name) {
+        Ok(format!("r#{name}"))
+    } else {
+        Ok(name.to_string())
+    }
 }
 
 fn type_ident(name: &str, what: &str) -> Result<String, RustgenError> {
@@ -97,7 +100,10 @@ impl<'a> Gen<'a> {
         let _ = writeln!(o, "//! Use this file as a module (`mod api;`) of a `#![no_std]` crate built for");
         let _ = writeln!(o, "//! `wasm32-unknown-unknown` that depends on `efe-guest`. The wasm ABI is described in");
         let _ = writeln!(o, "//! `crates/efescript/docs/e7.4-wasm-design.md`.");
-        let _ = writeln!(o, "#![allow(non_camel_case_types, non_snake_case, non_upper_case_globals, dead_code, unused_unsafe, unused_imports)]");
+        let _ = writeln!(
+            o,
+            "#![allow(non_camel_case_types, non_snake_case, non_upper_case_globals, dead_code, unused_unsafe, unused_imports)]"
+        );
         let _ = writeln!(o);
         let _ = writeln!(o, "pub use ::efe_guest::Entity;");
         let _ = writeln!(o);
@@ -319,7 +325,8 @@ impl<'a> Gen<'a> {
     }
 
     fn raw_module(&mut self, n: &Node<'a>, depth: usize, ind: &str) -> Result<(), RustgenError> {
-        let version = n.info.map(|i| i.version).ok_or_else(|| RustgenError(format!("namespace of `{}` is not listed", n.funcs[0].qualified())))?;
+        let version =
+            n.info.map(|i| i.version).ok_or_else(|| RustgenError(format!("namespace of `{}` is not listed", n.funcs[0].qualified())))?;
         let ns = &n.funcs[0].namespace;
         let mut s = String::new();
         let _ = writeln!(s, "{ind}/// The raw imports of this namespace: wasm import module `{ns}@{version}`.");
@@ -396,7 +403,13 @@ impl<'a> Gen<'a> {
         let _ = writeln!(o);
         doc(o, ind, &e.doc);
         let _ = writeln!(o, "{ind}///");
-        let _ = writeln!(o, "{ind}/// Event `{q}`; wasm imports `{}@{version}` / `{}.send`, `.count`{}.", e.namespace, e.name, if payload.is_some() { ", `.read`" } else { "" });
+        let _ = writeln!(
+            o,
+            "{ind}/// Event `{q}`; wasm imports `{}@{version}` / `{}.send`, `.count`{}.",
+            e.namespace,
+            e.name,
+            if payload.is_some() { ", `.read`" } else { "" }
+        );
         let _ = writeln!(o, "{ind}pub mod {name} {{");
         let i2 = format!("{ind}    ");
         let _ = writeln!(o, "{i2}/// The qualified event name.");
@@ -419,7 +432,11 @@ impl<'a> Gen<'a> {
         }
         let _ = writeln!(o, "{i2}        #[link_name = \"{}.count\"]\n{i2}        pub fn count() -> i32;", e.name);
         if let Some(p) = &payload {
-            let _ = writeln!(o, "{i2}        #[link_name = \"{}.read\"]\n{i2}        pub fn read(index: u32, out: *mut {sup}{p}) -> i32;", e.name);
+            let _ = writeln!(
+                o,
+                "{i2}        #[link_name = \"{}.read\"]\n{i2}        pub fn read(index: u32, out: *mut {sup}{p}) -> i32;",
+                e.name
+            );
         }
         let _ = writeln!(o, "{i2}    }}");
         let _ = writeln!(o, "{i2}}}");
@@ -439,7 +456,10 @@ impl<'a> Gen<'a> {
             let _ = writeln!(o, "{i2}    if unsafe {{ raw::read(index, &mut out) }} == 0 {{ ::core::option::Option::Some(out) }} else {{ ::core::option::Option::None }}");
             let _ = writeln!(o, "{i2}}}");
             let _ = writeln!(o, "{i2}/// All payloads of this frame, in order.");
-            let _ = writeln!(o, "{i2}pub fn iter() -> impl ::core::iter::Iterator<Item = Payload> {{\n{i2}    (0..count()).filter_map(read)\n{i2}}}");
+            let _ = writeln!(
+                o,
+                "{i2}pub fn iter() -> impl ::core::iter::Iterator<Item = Payload> {{\n{i2}    (0..count()).filter_map(read)\n{i2}}}"
+            );
         }
         let _ = writeln!(o, "{ind}}}");
         Ok(())

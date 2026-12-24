@@ -14,9 +14,8 @@ use std::{
 
 use sdl3::sys::{
     audio::{
-        SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, SDL_AUDIO_F32, SDL_AudioSpec, SDL_AudioStream, SDL_DestroyAudioStream,
-        SDL_GetAudioDeviceFormat, SDL_GetAudioStreamDevice, SDL_OpenAudioDeviceStream, SDL_PutAudioStreamData,
-        SDL_ResumeAudioStreamDevice,
+        SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, SDL_AUDIO_F32, SDL_AudioSpec, SDL_AudioStream, SDL_DestroyAudioStream, SDL_GetAudioDeviceFormat,
+        SDL_GetAudioStreamDevice, SDL_OpenAudioDeviceStream, SDL_PutAudioStreamData, SDL_ResumeAudioStreamDevice,
     },
     error::SDL_GetError,
     init::{SDL_INIT_AUDIO, SDL_InitSubSystem, SDL_QuitSubSystem, SDL_WasInit},
@@ -94,9 +93,7 @@ impl SdlBackend {
     fn open_stream(&mut self) -> Result<u32, AudioError> {
         let spec = SDL_AudioSpec { format: SDL_AUDIO_F32, channels: 2, freq: 48_000 };
         // SAFETY: plain FFI; `state` outlives the stream (freed only after it is destroyed).
-        let stream = unsafe {
-            SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, Some(callback), self.state.cast())
-        };
+        let stream = unsafe { SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, Some(callback), self.state.cast()) };
         if stream.is_null() {
             return Err(AudioError::Device(sdl_error()));
         }

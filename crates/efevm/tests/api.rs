@@ -14,21 +14,14 @@ fn std_registry() -> HostRegistry<Out> {
     let mut reg = HostRegistry::<Out>::new();
     reg.set_game("test");
     reg.define_namespace("std", 1, "std", "Console output.").unwrap();
-    reg.register(
-        HostFn::new("std", "println").doc("Write `text` and a newline.").param("text", ApiType::Str),
-        |caller, args, _res| {
-            let text = caller.read_str(args.str(0)?)?;
-            caller.host().lines.push(text);
-            Ok(HostOk::Continue)
-        },
-    )
+    reg.register(HostFn::new("std", "println").doc("Write `text` and a newline.").param("text", ApiType::Str), |caller, args, _res| {
+        let text = caller.read_str(args.str(0)?)?;
+        caller.host().lines.push(text);
+        Ok(HostOk::Continue)
+    })
     .unwrap();
     reg.register(
-        HostFn::new("std", "add")
-            .doc("Add two numbers.")
-            .param("a", ApiType::I32)
-            .param("b", ApiType::I32)
-            .result("sum", ApiType::I32),
+        HostFn::new("std", "add").doc("Add two numbers.").param("a", ApiType::I32).param("b", ApiType::I32).result("sum", ApiType::I32),
         |_caller, args, res| {
             res.set_i32(0, args.i32(0)?.wrapping_add(args.i32(1)?))?;
             Ok(HostOk::Continue)
@@ -174,10 +167,7 @@ fn check_module_lists_every_problem() {
             LinkError::ApiHash { module: 7, host: reg.imports().api_hash() },
         ]
     );
-    assert_eq!(
-        errs[3].to_string(),
-        "signature mismatch for std.add: module imports (i32, i32) -> i32, host has (i64) -> i64"
-    );
+    assert_eq!(errs[3].to_string(), "signature mismatch for std.add: module imports (i32, i32) -> i32, host has (i64) -> i64");
     assert!(errs[5].to_string().contains("fnv1a64:0000000000000007"));
     // `Instance::new` reports the first one.
     assert_eq!(common::new_instance(&m, &reg.imports(), Limits::default()).err(), Some(LoadError::Link(errs[0].clone())));

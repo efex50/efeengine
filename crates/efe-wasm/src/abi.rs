@@ -17,10 +17,7 @@ pub(crate) fn wasm_lower(t: &ApiType) -> &'static [ValType] {
 
 /// The wasm signature of a list of parameters and results.
 pub(crate) fn wasm_sig(params: &[&ApiType], results: &[&ApiType]) -> FuncType {
-    FuncType::new(
-        params.iter().flat_map(|t| wasm_lower(t).iter().copied()),
-        results.iter().flat_map(|t| wasm_lower(t).iter().copied()),
-    )
+    FuncType::new(params.iter().flat_map(|t| wasm_lower(t).iter().copied()), results.iter().flat_map(|t| wasm_lower(t).iter().copied()))
 }
 
 /// Spelling of a list of API types for a message: `(str, i32)`.

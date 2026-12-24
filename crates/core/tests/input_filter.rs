@@ -117,11 +117,14 @@ fn game_press_stays_game_owned_and_its_captured_release_still_arrives() {
 fn captured_mouse_click_wheel_delta_and_focus_loss() {
     let (mut e, flag) = flagged();
     *flag.borrow_mut() = true;
-    step(&mut e, vec![
-        btn(MouseButton::Left, ElementState::Pressed),
-        InputEventKind::MouseWheel { delta: (0.0, 3.0), unit: WheelUnit::Line },
-        InputEventKind::MouseMotion { pos: (5.0, 5.0), delta: (2.0, 2.0) },
-    ]);
+    step(
+        &mut e,
+        vec![
+            btn(MouseButton::Left, ElementState::Pressed),
+            InputEventKind::MouseWheel { delta: (0.0, 3.0), unit: WheelUnit::Line },
+            InputEventKind::MouseMotion { pos: (5.0, 5.0), delta: (2.0, 2.0) },
+        ],
+    );
     assert!(e.input().mouse_pressed(MouseButton::Left) && e.input().mouse_just_pressed(MouseButton::Left));
     assert_eq!(e.input().wheel(), (0.0, 3.0));
     assert_eq!(e.input().mouse_delta(), (2.0, 2.0));
@@ -165,9 +168,15 @@ fn set_text_input_area_reaches_the_window() {
 fn overlays_are_never_called_without_a_gpu() {
     struct O(Rc<RefCell<Vec<&'static str>>>);
     impl RenderOverlay for O {
-        fn init(&mut self, _: &Gpu) { self.0.borrow_mut().push("init"); }
-        fn resize(&mut self, _: &Gpu) { self.0.borrow_mut().push("resize"); }
-        fn render(&mut self, _: &Gpu, _: &wgpu::TextureView) { self.0.borrow_mut().push("render"); }
+        fn init(&mut self, _: &Gpu) {
+            self.0.borrow_mut().push("init");
+        }
+        fn resize(&mut self, _: &Gpu) {
+            self.0.borrow_mut().push("resize");
+        }
+        fn render(&mut self, _: &Gpu, _: &wgpu::TextureView) {
+            self.0.borrow_mut().push("render");
+        }
     }
     let log = Rc::new(RefCell::new(Vec::new()));
     let mut e = engine();
@@ -198,5 +207,7 @@ fn set_cursor_icon_reaches_the_window() {
 fn gpu_exposes_the_adapter() {
     // Compile-time check of the contract: `Gpu` carries the adapter next to the device.
     #[allow(dead_code)]
-    fn adapter_info(gpu: &Gpu) -> wgpu::AdapterInfo { gpu.adapter.get_info() }
+    fn adapter_info(gpu: &Gpu) -> wgpu::AdapterInfo {
+        gpu.adapter.get_info()
+    }
 }

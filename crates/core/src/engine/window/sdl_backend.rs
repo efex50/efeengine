@@ -5,15 +5,15 @@ use super::sdl_impls::{logical_key, modifiers, mouse_button, physical_key};
 use crate::engine::{
     error::EngineError,
     input::{
-        axis_from_i16, trigger_from_i16, ElementState, GamepadAxis, GamepadButton, GamepadId, GamepadState, InputEvent, InputEventKind, TouchPhase, WheelUnit, WindowEvent as EngineWindowEvent,
-        WindowId,
+        ElementState, GamepadAxis, GamepadButton, GamepadId, GamepadState, InputEvent, InputEventKind, TouchPhase, WheelUnit,
+        WindowEvent as EngineWindowEvent, WindowId, axis_from_i16, trigger_from_i16,
     },
     window::{CursorIcon, InnerWindow, WindowDesc},
 };
 
 /// SDL window + event pump. Neither is `Send`/`Sync`: SDL requires windows and
 /// event polling to stay on the main thread, so this type must not leave it.
-pub struct SdlWindowManager{
+pub struct SdlWindowManager {
     // NOTE: field order matters: open pads must drop before the gamepad subsystem
     // (they also hold their own subsystem clone, so this is belt and braces).
     /// Open gamepads with the joystick id they were opened with (kept because the
@@ -26,11 +26,11 @@ pub struct SdlWindowManager{
     windows: std::collections::BTreeMap<u32, SdlWin>,
     /// SDL window id -> engine window id.
     by_sdl: std::collections::HashMap<u32, u32>,
-    event_pump:EventPump,
+    event_pump: EventPump,
     video: sdl3::VideoSubsystem,
     mouse: sdl3::mouse::MouseUtil,
     /// Keeps the SDL context alive for as long as the window exists.
-    _sdl:sdl3::Sdl,
+    _sdl: sdl3::Sdl,
 }
 
 /// One SDL window and what was reported for it.
@@ -127,12 +127,8 @@ impl SdlWindowManager {
         let werr = |e: &dyn std::fmt::Display| EngineError::Window(e.to_string());
         let s = sdl3::init().map_err(|e| werr(&e))?;
         let video = s.video().map_err(|e| werr(&e))?;
-        let window: sdl3::video::Window = video
-            .window(title, size.0, size.1)
-            .position_centered()
-            .resizable()
-            .build()
-            .map_err(|e| werr(&e))?;
+        let window: sdl3::video::Window =
+            video.window(title, size.0, size.1).position_centered().resizable().build().map_err(|e| werr(&e))?;
         let pump = s.event_pump().map_err(|e| werr(&e))?;
         let mouse = s.mouse();
 
@@ -163,7 +159,7 @@ impl SdlWindowManager {
             }
         }
 
-        Ok(Self{
+        Ok(Self {
             cursors: std::collections::HashMap::new(),
             open_pads,
             gamepad_subsystem,
@@ -208,7 +204,7 @@ impl InnerWindow for SdlWindowManager {
         Some((w.window_handle().ok()?.as_raw(), w.display_handle().ok()?.as_raw()))
     }
 
-    fn set_title(&mut self, window: WindowId, title:String) {
+    fn set_title(&mut self, window: WindowId, title: String) {
         if let Err(e) = self.win_mut(window).window.set_title(&title) {
             log::warn!("failed to set window title: {e}");
         }
@@ -263,7 +259,9 @@ impl InnerWindow for SdlWindowManager {
                 CursorIcon::ResizeNwse => S::SizeNWSE,
             };
             match Cursor::from_system(sys) {
-                Ok(c) => { self.cursors.insert(icon, c); }
+                Ok(c) => {
+                    self.cursors.insert(icon, c);
+                }
                 Err(_) => return,
             }
         }
@@ -294,11 +292,7 @@ impl InnerWindow for SdlWindowManager {
             }
             w.sent_initial_state = true;
             let (width, height) = w.window.size_in_pixels();
-            out.push(InputEvent::with_time(
-                InputEventKind::Window(EngineWindowEvent::Resized { width, height }),
-                ts,
-                WindowId(*id),
-            ));
+            out.push(InputEvent::with_time(InputEventKind::Window(EngineWindowEvent::Resized { width, height }), ts, WindowId(*id)));
             w.last_scale = w.scale();
             out.push(InputEvent::with_time(
                 InputEventKind::Window(EngineWindowEvent::ScaleFactorChanged { scale: w.last_scale }),
@@ -373,10 +367,11 @@ impl InnerWindow for SdlWindowManager {
                         }
                         // Pixel size (not logical size) so the surface matches the drawable on HiDPI.
                         WindowEvent::PixelSizeChanged(w, h) => {
-                            push(timestamp, window, InputEventKind::Window(EngineWindowEvent::Resized {
-                                width: w.max(0) as u32,
-                                height: h.max(0) as u32,
-                            }));
+                            push(
+                                timestamp,
+                                window,
+                                InputEventKind::Window(EngineWindowEvent::Resized { width: w.max(0) as u32, height: h.max(0) as u32 }),
+                            );
                             scale_dirty.push(window);
                         }
                         WindowEvent::DisplayChanged(_) => {
@@ -429,59 +424,83 @@ impl InnerWindow for SdlWindowManager {
                     push(timestamp, self.win_id(window_id), InputEventKind::TextEditing { text, cursor: start, len: length });
                 }
                 SdlEvent::MouseMotion { timestamp, window_id, which, x, y, xrel, yrel, .. } => {
-                    if which == sdl3::sys::touch::SDL_TOUCH_MOUSEID { continue; }
+                    if which == sdl3::sys::touch::SDL_TOUCH_MOUSEID {
+                        continue;
+                    }
                     let (sx, sy) = pixel_ratio_of(&self.win(self.win_id(window_id)).window);
-                    push(timestamp, self.win_id(window_id), InputEventKind::MouseMotion {
-                        pos: (x * sx, y * sy),
-                        delta: (xrel * sx, yrel * sy),
-                    });
+                    push(
+                        timestamp,
+                        self.win_id(window_id),
+                        InputEventKind::MouseMotion { pos: (x * sx, y * sy), delta: (xrel * sx, yrel * sy) },
+                    );
                 }
                 SdlEvent::MouseButtonDown { timestamp, window_id, which, mouse_btn, x, y, .. } => {
-                    if which == sdl3::sys::touch::SDL_TOUCH_MOUSEID { continue; }
+                    if which == sdl3::sys::touch::SDL_TOUCH_MOUSEID {
+                        continue;
+                    }
                     let (sx, sy) = pixel_ratio_of(&self.win(self.win_id(window_id)).window);
-                    push(timestamp, self.win_id(window_id), InputEventKind::MouseButton {
-                        button: mouse_button(mouse_btn),
-                        state: ElementState::Pressed,
-                        pos: (x * sx, y * sy),
-                    });
+                    push(
+                        timestamp,
+                        self.win_id(window_id),
+                        InputEventKind::MouseButton {
+                            button: mouse_button(mouse_btn),
+                            state: ElementState::Pressed,
+                            pos: (x * sx, y * sy),
+                        },
+                    );
                 }
                 SdlEvent::MouseButtonUp { timestamp, window_id, which, mouse_btn, x, y, .. } => {
-                    if which == sdl3::sys::touch::SDL_TOUCH_MOUSEID { continue; }
+                    if which == sdl3::sys::touch::SDL_TOUCH_MOUSEID {
+                        continue;
+                    }
                     let (sx, sy) = pixel_ratio_of(&self.win(self.win_id(window_id)).window);
-                    push(timestamp, self.win_id(window_id), InputEventKind::MouseButton {
-                        button: mouse_button(mouse_btn),
-                        state: ElementState::Released,
-                        pos: (x * sx, y * sy),
-                    });
+                    push(
+                        timestamp,
+                        self.win_id(window_id),
+                        InputEventKind::MouseButton {
+                            button: mouse_button(mouse_btn),
+                            state: ElementState::Released,
+                            pos: (x * sx, y * sy),
+                        },
+                    );
                 }
                 SdlEvent::MouseWheel { timestamp, window_id, which, x, y, direction, .. } => {
-                    if which == sdl3::sys::touch::SDL_TOUCH_MOUSEID { continue; }
+                    if which == sdl3::sys::touch::SDL_TOUCH_MOUSEID {
+                        continue;
+                    }
                     let sign = if matches!(direction, sdl3::mouse::MouseWheelDirection::Flipped) { -1.0 } else { 1.0 };
-                    push(timestamp, self.win_id(window_id), InputEventKind::MouseWheel {
-                        delta: (x * sign, y * sign),
-                        unit: WheelUnit::Line,
-                    });
+                    push(
+                        timestamp,
+                        self.win_id(window_id),
+                        InputEventKind::MouseWheel { delta: (x * sign, y * sign), unit: WheelUnit::Line },
+                    );
                 }
                 // Touch: SDL (sdl3 0.14.42) exposes no finger-cancel variant;
                 // SDL_EVENT_FINGER_CANCELED arrives as `Event::Unknown` without finger id,
                 // so `TouchPhase::Cancelled` is never produced natively.
                 SdlEvent::FingerDown { timestamp, finger_id, x, y, .. } => {
                     let (pw, ph) = self.main_window().size_in_pixels();
-                    push(timestamp, WindowId::MAIN, InputEventKind::Touch {
-                        id: finger_id, phase: TouchPhase::Started, pos: (x * pw as f32, y * ph as f32),
-                    });
+                    push(
+                        timestamp,
+                        WindowId::MAIN,
+                        InputEventKind::Touch { id: finger_id, phase: TouchPhase::Started, pos: (x * pw as f32, y * ph as f32) },
+                    );
                 }
                 SdlEvent::FingerMotion { timestamp, finger_id, x, y, .. } => {
                     let (pw, ph) = self.main_window().size_in_pixels();
-                    push(timestamp, WindowId::MAIN, InputEventKind::Touch {
-                        id: finger_id, phase: TouchPhase::Moved, pos: (x * pw as f32, y * ph as f32),
-                    });
+                    push(
+                        timestamp,
+                        WindowId::MAIN,
+                        InputEventKind::Touch { id: finger_id, phase: TouchPhase::Moved, pos: (x * pw as f32, y * ph as f32) },
+                    );
                 }
                 SdlEvent::FingerUp { timestamp, finger_id, x, y, .. } => {
                     let (pw, ph) = self.main_window().size_in_pixels();
-                    push(timestamp, WindowId::MAIN, InputEventKind::Touch {
-                        id: finger_id, phase: TouchPhase::Ended, pos: (x * pw as f32, y * ph as f32),
-                    });
+                    push(
+                        timestamp,
+                        WindowId::MAIN,
+                        InputEventKind::Touch { id: finger_id, phase: TouchPhase::Ended, pos: (x * pw as f32, y * ph as f32) },
+                    );
                 }
                 SdlEvent::GamepadAdded { which, .. } => {
                     // SDL3: `which` is the joystick instance id.

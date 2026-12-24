@@ -20,10 +20,7 @@ pub fn dry_run() -> bool {
 
 /// Repository root (the workspace this xtask lives in).
 pub fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("xtask lives inside the workspace")
-        .to_path_buf()
+    Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("xtask lives inside the workspace").to_path_buf()
 }
 
 pub fn color() -> bool {
@@ -60,10 +57,7 @@ pub fn show(cmd: &Command) -> String {
         let s = s.to_string_lossy();
         if s.contains(' ') { format!("\"{s}\"") } else { s.into_owned() }
     };
-    std::iter::once(quote(cmd.get_program()))
-        .chain(cmd.get_args().map(quote))
-        .collect::<Vec<_>>()
-        .join(" ")
+    std::iter::once(quote(cmd.get_program())).chain(cmd.get_args().map(quote)).collect::<Vec<_>>().join(" ")
 }
 
 /// Run a command (inheriting stdio) from the repo root unless a dir was set.
@@ -77,9 +71,7 @@ pub fn run(mut cmd: Command) -> Result<()> {
         cmd.current_dir(root());
     }
     let shown = show(&cmd);
-    let status = cmd
-        .status()
-        .with_context(|| format!("could not start: {shown}"))?;
+    let status = cmd.status().with_context(|| format!("could not start: {shown}"))?;
     if !status.success() {
         bail!("command failed ({}): {shown}", status.code().map_or("signal".into(), |c| c.to_string()));
     }
@@ -123,11 +115,7 @@ pub fn which(name: impl AsRef<OsStr>) -> Option<PathBuf> {
         return p.is_file().then(|| p.to_path_buf());
     }
     let exts: Vec<String> = if cfg!(windows) {
-        std::env::var("PATHEXT")
-            .unwrap_or_else(|_| ".EXE;.CMD;.BAT".into())
-            .split(';')
-            .map(|e| e.to_ascii_lowercase())
-            .collect()
+        std::env::var("PATHEXT").unwrap_or_else(|_| ".EXE;.CMD;.BAT".into()).split(';').map(|e| e.to_ascii_lowercase()).collect()
     } else {
         vec![String::new()]
     };

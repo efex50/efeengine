@@ -120,8 +120,7 @@ impl<'a, H> Caller<'a, H> {
 
     /// Reads UTF-8 text; invalid UTF-8 is `Trap::Host`.
     pub fn read_str(&self, s: GuestSlice) -> Result<String, Trap> {
-        String::from_utf8(self.read_bytes(s)?)
-            .map_err(|_| Trap::Host(format!("string at {} (length {}) is not valid UTF-8", s.ptr, s.len)))
+        String::from_utf8(self.read_bytes(s)?).map_err(|_| Trap::Host(format!("string at {} (length {}) is not valid UTF-8", s.ptr, s.len)))
     }
 
     pub fn write_bytes(&mut self, ptr: u64, data: &[u8]) -> Result<(), Trap> {
@@ -137,12 +136,7 @@ impl<'a, H> Caller<'a, H> {
     /// Writes a struct; `bytes.len()` must equal `desc.size` (else `Trap::Host`).
     pub fn write_struct(&mut self, ptr: u64, desc: &StructDesc, bytes: &[u8]) -> Result<(), Trap> {
         if bytes.len() as u64 != desc.size as u64 {
-            return Err(Trap::Host(format!(
-                "struct `{}` is {} bytes, got {}",
-                desc.name,
-                desc.size,
-                bytes.len()
-            )));
+            return Err(Trap::Host(format!("struct `{}` is {} bytes, got {}", desc.name, desc.size, bytes.len())));
         }
         self.write_bytes(ptr, bytes)
     }
@@ -193,8 +187,7 @@ impl<'a, H> Caller<'a, H> {
 
 /// A raw host function: `(caller, lowered args, lowered results)`. `HostRegistry` wraps the
 /// typed form (`Args`/`Results`) into this.
-pub type HostFunc<H> =
-    Arc<dyn Fn(&mut Caller<'_, H>, &[u64], &mut [u64]) -> Result<HostOk, Trap> + Send + Sync>;
+pub type HostFunc<H> = Arc<dyn Fn(&mut Caller<'_, H>, &[u64], &mut [u64]) -> Result<HostOk, Trap> + Send + Sync>;
 
 /// The host functions a module can link against, keyed by (namespace, name), plus the
 /// namespace versions, the registered script events (with their payload struct name and size)
@@ -237,9 +230,7 @@ impl<H> Imports<H> {
     /// The payload of a registered event: `Some(Some((struct name, size)))`, `Some(None)` for
     /// an event without payload, `None` if no such event is registered.
     pub fn event(&self, namespace: &str, name: &str) -> Option<Option<(&str, u32)>> {
-        self.events
-            .get(&(namespace.to_string(), name.to_string()))
-            .map(|p| p.as_ref().map(|(s, n)| (s.as_str(), *n)))
+        self.events.get(&(namespace.to_string(), name.to_string())).map(|p| p.as_ref().map(|(s, n)| (s.as_str(), *n)))
     }
 
     /// Every registered event sorted by (namespace, name), with its payload as in
@@ -273,9 +264,7 @@ impl<H> Imports<H> {
             for (ns, v) in &api.namespaces {
                 match self.namespaces.get(ns) {
                     None => errs.push(LinkError::UnknownNamespace { namespace: ns.clone() }),
-                    Some(h) if h != v => {
-                        errs.push(LinkError::NamespaceVersion { namespace: ns.clone(), module: *v, host: *h })
-                    }
+                    Some(h) if h != v => errs.push(LinkError::NamespaceVersion { namespace: ns.clone(), module: *v, host: *h }),
                     Some(_) => {}
                 }
             }

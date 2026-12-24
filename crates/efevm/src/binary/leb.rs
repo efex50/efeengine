@@ -298,10 +298,7 @@ mod tests {
     #[test]
     fn rejects_overlong_u32() {
         let mut p = 0;
-        assert_eq!(
-            read_u32(&[0x80, 0x80, 0x80, 0x80, 0x80, 0x00], &mut p),
-            Err(LebError::TooLong)
-        );
+        assert_eq!(read_u32(&[0x80, 0x80, 0x80, 0x80, 0x80, 0x00], &mut p), Err(LebError::TooLong));
         assert_eq!(p, 0);
     }
 
@@ -320,10 +317,7 @@ mod tests {
     #[test]
     fn rejects_bits_beyond_width_unsigned() {
         let mut p = 0;
-        assert_eq!(
-            read_u32(&[0xFF, 0xFF, 0xFF, 0xFF, 0x1F], &mut p),
-            Err(LebError::TooLong)
-        );
+        assert_eq!(read_u32(&[0xFF, 0xFF, 0xFF, 0xFF, 0x1F], &mut p), Err(LebError::TooLong));
         let mut p = 0;
         assert_eq!(read_u32(&[0xFF, 0xFF, 0xFF, 0xFF, 0x0F], &mut p), Ok(u32::MAX));
         assert_eq!(p, 5);
@@ -335,16 +329,10 @@ mod tests {
         assert_eq!(read_i32(&[0xFF, 0xFF, 0xFF, 0xFF, 0x7F], &mut p), Ok(-1));
         assert_eq!(p, 5);
         let mut p = 0;
-        assert_eq!(
-            read_i32(&[0xFF, 0xFF, 0xFF, 0xFF, 0x4F], &mut p),
-            Err(LebError::TooLong)
-        );
+        assert_eq!(read_i32(&[0xFF, 0xFF, 0xFF, 0xFF, 0x4F], &mut p), Err(LebError::TooLong));
         assert_eq!(p, 0);
         let mut p = 0;
-        assert_eq!(
-            read_i32(&[0xFF, 0xFF, 0xFF, 0xFF, 0x0F], &mut p),
-            Err(LebError::TooLong)
-        );
+        assert_eq!(read_i32(&[0xFF, 0xFF, 0xFF, 0xFF, 0x0F], &mut p), Err(LebError::TooLong));
         // i32::MIN: the 5th byte is 0x78 (bits 3..6 all equal to the sign bit 1 of
         // bit 3 is 1 and bits 4..6 are 1 -> 0x78 has bits 3..6 set).
         let mut p = 0;

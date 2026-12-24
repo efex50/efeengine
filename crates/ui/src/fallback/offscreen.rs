@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use efeengine_core::prelude::TextureHandle;
 use efeengine_core::render::{
-    Blend, ClearRenderer, Draw2D, DrawList, Frame2D, GpuTextures, Image, OffscreenGpu, Rect, SdlDraw2D, TextureChanges, WgpuDraw2D, encode_png,
+    Blend, ClearRenderer, Draw2D, DrawList, Frame2D, GpuTextures, Image, OffscreenGpu, Rect, SdlDraw2D, TextureChanges, WgpuDraw2D,
+    encode_png,
 };
 
 use super::FallbackBackend;
@@ -42,7 +43,14 @@ pub struct Recorded {
 /// Runs the backend on `tree` for one frame: `size` physical px, window `scale`, opaque
 /// `background` drawn first. `images` are the textures `Image` nodes use. `antialias` feathers
 /// the edges of rounded shapes (off for SDL's software renderer).
-pub fn record(tree: &UiTree, images: &[(TextureHandle, Arc<Image>)], size: (u32, u32), scale: f32, background: [f32; 3], antialias: bool) -> Recorded {
+pub fn record(
+    tree: &UiTree,
+    images: &[(TextureHandle, Arc<Image>)],
+    size: (u32, u32),
+    scale: f32,
+    background: [f32; 3],
+    antialias: bool,
+) -> Recorded {
     let mut b = FallbackBackend::new();
     b.set_caret_blink(false);
     b.set_antialias(antialias);
@@ -69,7 +77,13 @@ pub fn record(tree: &UiTree, images: &[(TextureHandle, Arc<Image>)], size: (u32,
 }
 
 /// Renders with SDL's software renderer (`SdlDraw2D::offscreen`).
-pub fn render_sdl(tree: &UiTree, images: &[(TextureHandle, Arc<Image>)], size: (u32, u32), scale: f32, background: [f32; 3]) -> Result<Shot, String> {
+pub fn render_sdl(
+    tree: &UiTree,
+    images: &[(TextureHandle, Arc<Image>)],
+    size: (u32, u32),
+    scale: f32,
+    background: [f32; 3],
+) -> Result<Shot, String> {
     let r = record(tree, images, size, scale, background, false);
     let mut d = SdlDraw2D::offscreen(size)?;
     d.sync(&r.changes);
@@ -80,7 +94,13 @@ pub fn render_sdl(tree: &UiTree, images: &[(TextureHandle, Arc<Image>)], size: (
 }
 
 /// Renders with wgpu on an offscreen target (needs a GPU adapter).
-pub fn render_wgpu(tree: &UiTree, images: &[(TextureHandle, Arc<Image>)], size: (u32, u32), scale: f32, background: [f32; 3]) -> Result<Shot, String> {
+pub fn render_wgpu(
+    tree: &UiTree,
+    images: &[(TextureHandle, Arc<Image>)],
+    size: (u32, u32),
+    scale: f32,
+    background: [f32; 3],
+) -> Result<Shot, String> {
     let r = record(tree, images, size, scale, background, true);
     let mut off = OffscreenGpu::new(size)?;
     off.render_2d(&mut ClearRenderer, &Frame2D::default(), &TextureChanges::default());

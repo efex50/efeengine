@@ -1,4 +1,4 @@
-use calc::{eval, parse, parse_value, simplify, Value, Vars};
+use calc::{Value, Vars, eval, parse, parse_value, simplify};
 use clap::{Parser, ValueEnum};
 use std::io::{self, IsTerminal, Read};
 

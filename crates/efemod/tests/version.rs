@@ -94,16 +94,7 @@ fn version_length_limit_is_bytes() {
 
 #[test]
 fn precedence_chain_from_semver_spec() {
-    let chain = [
-        "1.0.0-alpha",
-        "1.0.0-alpha.1",
-        "1.0.0-alpha.beta",
-        "1.0.0-beta",
-        "1.0.0-beta.2",
-        "1.0.0-beta.11",
-        "1.0.0-rc.1",
-        "1.0.0",
-    ];
+    let chain = ["1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0"];
     for pair in chain.windows(2) {
         let (lo, hi) = (v(pair[0]), v(pair[1]));
         assert!(lo < hi, "{} must be < {}", pair[0], pair[1]);
@@ -346,10 +337,7 @@ fn pre_release_rule_examples() {
     );
     check("^1.0", &[("1.3.0-rc.1", false), ("1.3.0", true)]);
     check("=1.2.3-rc.1", &[("1.2.3-rc.1", true), ("1.2.3-rc.2", false), ("1.2.3", false)]);
-    check(
-        ">=1.0.0-alpha, <2",
-        &[("1.0.0-alpha.1", true), ("1.5.0-beta", false), ("1.0.0", true)],
-    );
+    check(">=1.0.0-alpha, <2", &[("1.0.0-alpha.1", true), ("1.5.0-beta", false), ("1.0.0", true)]);
     check("~1.2.3-beta", &[("1.2.3-rc", true), ("1.2.3-alpha", false), ("1.2.4-beta.1", false), ("1.2.4", true)]);
     check(">1.2.3", &[("1.2.4-rc.1", false), ("1.2.3-rc.1", false)]);
     check(">=1", &[("1.0.0-rc.1", false)]);
@@ -359,10 +347,7 @@ fn pre_release_rule_examples() {
 fn pre_release_full_precedence_inside_one_comparator_pair() {
     // A full comparator compares by SemVer precedence, so `<1.2.3` admits 1.2.3-beta
     // once `>=1.2.3-alpha` names the same release with a pre-release.
-    check(
-        ">=1.2.3-alpha, <1.2.3",
-        &[("1.2.3-beta", true), ("1.2.3-alpha", true), ("1.2.3", false), ("1.2.3-0", false)],
-    );
+    check(">=1.2.3-alpha, <1.2.3", &[("1.2.3-beta", true), ("1.2.3-alpha", true), ("1.2.3", false), ("1.2.3-0", false)]);
 }
 
 #[test]
@@ -407,22 +392,10 @@ impl Rng {
     }
 }
 
-const ALPHABET: &[char] = &[
-    '0', '1', '2', '9', '.', '-', '+', '*', 'x', 'X', '^', '~', '<', '>', '=', ',', ' ', 'a', 'Z',
-    'é', '\t',
-];
+const ALPHABET: &[char] = &['0', '1', '2', '9', '.', '-', '+', '*', 'x', 'X', '^', '~', '<', '>', '=', ',', ' ', 'a', 'Z', 'é', '\t'];
 
-const SEEDS: &[&str] = &[
-    "1.2.3-alpha.1",
-    "1.0.0-0A.is.legal",
-    "^1.2",
-    ">=1.0.0, <2",
-    "~0.0.3",
-    "*",
-    "=1.2.3-rc.1",
-    ">= 1.2 , < 1.5",
-    "4294967295.0.0",
-];
+const SEEDS: &[&str] =
+    &["1.2.3-alpha.1", "1.0.0-0A.is.legal", "^1.2", ">=1.0.0, <2", "~0.0.3", "*", "=1.2.3-rc.1", ">= 1.2 , < 1.5", "4294967295.0.0"];
 
 fn random_string(rng: &mut Rng) -> String {
     let len = rng.below(16);

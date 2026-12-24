@@ -4,9 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use raw_window_handle::{
-    DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle,
-};
+use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle};
 
 use crate::engine::error::EngineError;
 use crate::engine::input::{InputEvent, InputEventKind, WindowEvent, WindowId};
@@ -111,17 +109,8 @@ mod tests {
         let mut out = Vec::new();
         w.poll_events(&mut out);
         assert_eq!(out.len(), 2);
-        assert_eq!(
-            out[0].kind,
-            InputEventKind::Window(WindowEvent::Resized {
-                width: 320,
-                height: 200
-            })
-        );
-        assert_eq!(
-            out[1].kind,
-            InputEventKind::Window(WindowEvent::ScaleFactorChanged { scale: 1.0 })
-        );
+        assert_eq!(out[0].kind, InputEventKind::Window(WindowEvent::Resized { width: 320, height: 200 }));
+        assert_eq!(out[1].kind, InputEventKind::Window(WindowEvent::ScaleFactorChanged { scale: 1.0 }));
         out.clear();
         w.poll_events(&mut out);
         assert!(out.is_empty());

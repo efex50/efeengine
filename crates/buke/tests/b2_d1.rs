@@ -111,7 +111,9 @@ func init():
 
 #[test]
 fn padding_is_zeroed_and_bytes_are_laid_out_by_the_desc() {
-    let h = common::run_with(&prog("func init():\n    var e := world.spawn()\n    world.insert(e, Mixed(a = 1, c = 2, f = true))\n"), |_| {}).unwrap();
+    let h =
+        common::run_with(&prog("func init():\n    var e := world.spawn()\n    world.insert(e, Mixed(a = 1, c = 2, f = true))\n"), |_| {})
+            .unwrap();
     let bytes = h.comps.values().next().expect("component");
     assert_eq!(bytes.len(), 40);
     assert_eq!(bytes[0], 1);
@@ -146,9 +148,11 @@ func init():
 
 #[test]
 fn field_of_an_absent_struct_traps() {
-    let m = common::trap_msg(&prog("func init():\n    var e := world.spawn()\n    var t := world.get(e, Transform)\n    print(t.rotation)\n"));
+    let m =
+        common::trap_msg(&prog("func init():\n    var e := world.spawn()\n    var t := world.get(e, Transform)\n    print(t.rotation)\n"));
     assert!(m.contains("the struct is absent"), "{m}");
-    let m = common::trap_msg(&prog("func init():\n    var e := world.spawn()\n    var t := world.get(e, Transform)\n    t.rotation = 1.0\n"));
+    let m =
+        common::trap_msg(&prog("func init():\n    var e := world.spawn()\n    var t := world.get(e, Transform)\n    t.rotation = 1.0\n"));
     assert!(m.contains("the struct is absent"), "{m}");
     let m = common::trap_msg(&prog("func init():\n    var e := world.spawn()\n    world.set(e, world.get(e, Transform))\n"));
     assert!(m.contains("the struct is absent"), "{m}");
@@ -225,7 +229,20 @@ func init():
     print(v.length())
     print(v - Vec2(1.0, 1.0))
 ";
-    assert_eq!(lines(src), ["Vec2(0.6, 0.8)", "Vec2(0.0, 0.0)", "11.0", "Vec2(1.5, 2.0)", "Vec2(-3.0, -4.0)", "Vec2(6.0, 8.0)", "Vec2(6.0, 8.0)", "5.0", "Vec2(2.0, 3.0)"]);
+    assert_eq!(
+        lines(src),
+        [
+            "Vec2(0.6, 0.8)",
+            "Vec2(0.0, 0.0)",
+            "11.0",
+            "Vec2(1.5, 2.0)",
+            "Vec2(-3.0, -4.0)",
+            "Vec2(6.0, 8.0)",
+            "Vec2(6.0, 8.0)",
+            "5.0",
+            "Vec2(2.0, 3.0)"
+        ]
+    );
 }
 
 #[test]
@@ -290,7 +307,9 @@ fn diagnostics_for_misuse() {
     // binder
     assert!(err("func f(e: Entity):\n    var t := world.get(e, Plain)\n").contains("`Plain` is not a component"));
     assert!(err("func f(e: Entity):\n    var t := world.get(e, 5)\n").contains("expects a struct type"));
-    assert!(err("func f(e: Entity):\n    var t := engine.world.get(e, 1, 0)\n").contains("raw component ids and pointers are not supported"));
+    assert!(
+        err("func f(e: Entity):\n    var t := engine.world.get(e, 1, 0)\n").contains("raw component ids and pointers are not supported")
+    );
     assert!(err("func f(e: Entity):\n    world.set(e, 5)\n").contains("expects a component value"));
     assert!(err("func f(e: Entity):\n    world.insert(e, Ping())\n").contains("`Ping` is not a component"));
     assert!(err("func f(e: Entity):\n    var h := world.get(e, Huge)\n").contains("marshal scratch"));
@@ -377,7 +396,10 @@ fn repl_uses_the_engine_without_imports() {
         s.eval("for i in 0..1:\n    var t := world.get(e, Transform)\n    t.rotation += 1.0\n    world.set(e, t)\nworld.get(e, Transform).rotation\n"),
         "2.5"
     );
-    assert_eq!(s.eval("Transform(position = Vec2(1.0, 2.0))\n"), "\"Transform(position=Vec2(1.0, 2.0), rotation=0.0, scale=Vec2(0.0, 0.0))\"");
+    assert_eq!(
+        s.eval("Transform(position = Vec2(1.0, 2.0))\n"),
+        "\"Transform(position=Vec2(1.0, 2.0), rotation=0.0, scale=Vec2(0.0, 0.0))\""
+    );
     assert_eq!(s.eval("world.get(e, Mixed)\n"), "\"null\"");
     // a struct cannot be a session variable
     let err = s.compile("var t := Transform()\n").err().expect("error");

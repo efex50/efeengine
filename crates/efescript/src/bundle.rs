@@ -15,7 +15,10 @@ const TRAILER: usize = 16;
 pub enum BundleError {
     Io(String),
     /// The magic is present but the stored length does not fit in the file.
-    BadLength { len: u64, max: u64 },
+    BadLength {
+        len: u64,
+        max: u64,
+    },
     /// The output path is the runner itself.
     SameAsRunner(String),
 }
@@ -24,10 +27,9 @@ impl fmt::Display for BundleError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             BundleError::Io(m) => f.write_str(m),
-            BundleError::BadLength { len, max } => write!(
-                f,
-                "error: corrupt bundle trailer: module length {len} exceeds the {max} bytes available"
-            ),
+            BundleError::BadLength { len, max } => {
+                write!(f, "error: corrupt bundle trailer: module length {len} exceeds the {max} bytes available")
+            }
             BundleError::SameAsRunner(p) => {
                 write!(f, "error: the output {p} is the runner itself; choose another -o")
             }
@@ -91,20 +93,17 @@ pub fn make_bundle(runner: &[u8], module: &[u8]) -> Vec<u8> {
 /// Writes `runner + module + trailer` to `out` (mode 0o755 on Unix). Refuses to overwrite
 /// the runner itself.
 pub fn write_bundle(runner_path: &Path, module: &[u8], out: &Path) -> Result<(), BundleError> {
-    let runner = std::fs::read(runner_path)
-        .map_err(|e| io_err(&format!("{}", runner_path.display()), e))?;
+    let runner = std::fs::read(runner_path).map_err(|e| io_err(&format!("{}", runner_path.display()), e))?;
     if let (Ok(a), Ok(b)) = (std::fs::canonicalize(runner_path), std::fs::canonicalize(out)) {
         if a == b {
             return Err(BundleError::SameAsRunner(out.display().to_string()));
         }
     }
-    std::fs::write(out, make_bundle(&runner, module))
-        .map_err(|e| io_err(&format!("{}", out.display()), e))?;
+    std::fs::write(out, make_bundle(&runner, module)).map_err(|e| io_err(&format!("{}", out.display()), e))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(out, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| io_err(&format!("{}", out.display()), e))?;
+        std::fs::set_permissions(out, std::fs::Permissions::from_mode(0o755)).map_err(|e| io_err(&format!("{}", out.display()), e))?;
     }
     Ok(())
 }

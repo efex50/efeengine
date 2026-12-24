@@ -3,11 +3,11 @@
 
 use std::sync::{Arc, Mutex};
 
+use efeengine_core::ecs::entity_to_bits;
 use efeengine_core::efevm::ValType::F32;
 use efeengine_core::efevm::*;
 use efeengine_core::prelude::*;
-use efeengine_core::scripting::{LogLevel};
-use efeengine_core::ecs::{entity_to_bits};
+use efeengine_core::scripting::LogLevel;
 
 #[script_component]
 #[derive(Debug, Default, PartialEq)]

@@ -15,9 +15,9 @@ use std::collections::HashMap;
 
 use wgpu::util::DeviceExt;
 
+use super::Gpu;
 use super::draw2d::{Blend, DrawList, Filter, RectI, Vertex2D};
 use super::textures::TextureChanges;
-use super::Gpu;
 
 fn filter_index(f: Filter) -> usize {
     match f {
@@ -206,7 +206,12 @@ const VERTEX_BYTES: u64 = std::mem::size_of::<Vertex2D>() as u64;
 const VERTEX_ATTRS: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4];
 
 fn buffer(device: &wgpu::Device, label: &str, size: u64, usage: wgpu::BufferUsages) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false })
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size,
+        usage: usage | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
 }
 
 impl WgpuDraw2D {
@@ -254,7 +259,11 @@ impl WgpuDraw2D {
                     module: &shader,
                     entry_point: Some("fs_main"),
                     compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState { format: gpu.surface_format, blend: blend_state(b), write_mask: wgpu::ColorWrites::ALL })],
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: gpu.surface_format,
+                        blend: blend_state(b),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
                 }),
                 primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, cull_mode: None, ..Default::default() },
                 depth_stencil: None,
@@ -292,7 +301,8 @@ impl WgpuDraw2D {
         let verts = list.vertices();
         if verts.len() > self.vertex_capacity {
             self.vertex_capacity = verts.len().next_power_of_two();
-            self.vertex_buffer = buffer(gpu.device, "draw2d vertices", self.vertex_capacity as u64 * VERTEX_BYTES, wgpu::BufferUsages::VERTEX);
+            self.vertex_buffer =
+                buffer(gpu.device, "draw2d vertices", self.vertex_capacity as u64 * VERTEX_BYTES, wgpu::BufferUsages::VERTEX);
         }
         // absolute indices: every command's are relative to its first vertex
         self.index_staging.clear();
@@ -366,7 +376,6 @@ impl WgpuDraw2D {
         }
         gpu.queue.submit(std::iter::once(encoder.finish()));
     }
-
 }
 
 #[cfg(test)]

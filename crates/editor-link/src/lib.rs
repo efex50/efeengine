@@ -11,8 +11,8 @@
 //!   replies.
 //! - On wasm32 the plugin does nothing.
 
-mod handler;
 pub mod gizmo;
+mod handler;
 pub mod protocol;
 #[cfg(not(target_family = "wasm"))]
 pub mod socket;
@@ -112,8 +112,8 @@ mod native {
     use efeengine_core::prelude::*;
 
     use crate::handler::{LinkState, RingLogger, handle};
-    use crate::protocol::*;
     use crate::handshake;
+    use crate::protocol::*;
     use crate::socket::{self, Conn, Listener};
 
     const MAX_CLIENTS: usize = 4;
@@ -201,7 +201,9 @@ mod native {
 
     struct NoLog;
     impl efeengine_core::log::Logger for NoLog {
-        fn logger_name(&self) -> &str { "none" }
+        fn logger_name(&self) -> &str {
+            "none"
+        }
         fn info(&mut self, _: &str) {}
         fn warn(&mut self, _: &str) {}
         fn error(&mut self, _: &str) {}

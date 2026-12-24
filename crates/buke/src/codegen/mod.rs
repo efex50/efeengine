@@ -25,10 +25,10 @@
 //! * NaN canonicalization happens at every boxing of an `f64` (`f64.ne t, x, x` +
 //!   `select`), which covers every f64 operation whose result is boxed.
 
+mod binder;
 mod expr;
 mod ops;
 mod stmt;
-mod binder;
 
 use crate::abi;
 use crate::ast::*;
@@ -692,7 +692,8 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
         self.b.set_nregs(nregs.min(u16::MAX as u32) as u16);
         let measure = Measure { any: self.any_max, raw: self.raw_max, win: self.win_max };
         let any_regs: Vec<u16> = (0..self.any_max).map(|i| self.lay.any_base + i).collect();
-        let (func, lines) = self.b.finish(type_idx).map_err(|e| Diagnostic::error(Span::default(), format!("internal compiler error: {e}")))?;
+        let (func, lines) =
+            self.b.finish(type_idx).map_err(|e| Diagnostic::error(Span::default(), format!("internal compiler error: {e}")))?;
         Ok((FuncOut { name, func, lines, sites: self.sites, any_regs, regs: self.reg_names }, measure))
     }
 
@@ -1008,8 +1009,25 @@ pub(crate) fn result_is_any(name: &str, j: usize) -> bool {
     matches!(
         (name, j),
         (
-            "box_i64" | "box_entity" | "str_lit" | "str_concat" | "str_slice" | "to_str" | "repr" | "get_item" | "iter_at" | "list_new"
-                | "list_get" | "list_pop" | "list_remove" | "dict_new" | "dict_get" | "int_of" | "float_of" | "list_copy" | "dict_keys",
+            "box_i64"
+                | "box_entity"
+                | "str_lit"
+                | "str_concat"
+                | "str_slice"
+                | "to_str"
+                | "repr"
+                | "get_item"
+                | "iter_at"
+                | "list_new"
+                | "list_get"
+                | "list_pop"
+                | "list_remove"
+                | "dict_new"
+                | "dict_get"
+                | "int_of"
+                | "float_of"
+                | "list_copy"
+                | "dict_keys",
             0
         ) | ("binop" | "unop", 1)
             | ("dict_iter_at", 1 | 2)

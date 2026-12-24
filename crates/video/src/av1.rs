@@ -2,8 +2,7 @@
 
 use crate::backend::{ColorMatrix, ColorRange, VideoError, YuvFrame};
 use rav1d_safe::src::managed::{
-    ColorRange as Rav1dColorRange, Decoder, Frame, MatrixCoefficients, PixelLayout, PlaneView16, PlaneView8,
-    Planes, Settings, Strictness,
+    ColorRange as Rav1dColorRange, Decoder, Frame, MatrixCoefficients, PixelLayout, PlaneView8, PlaneView16, Planes, Settings, Strictness,
 };
 
 /// Native AV1 decoder wrapping `rav1d-safe` with synchronous tile parallelism.
@@ -18,57 +17,25 @@ impl Av1Decoder {
     ///
     /// Configures `max_frame_delay = 1` (tile parallelism only, no async frame
     /// reordering) and `Strictness::Lenient` for resilient video playback.
-    pub fn new(
-        threads: u32,
-        default_range: ColorRange,
-        default_matrix: ColorMatrix,
-    ) -> Result<Self, VideoError> {
+    pub fn new(threads: u32, default_range: ColorRange, default_matrix: ColorMatrix) -> Result<Self, VideoError> {
         let mut settings = Settings::default();
         settings.threads = threads.max(1);
         settings.max_frame_delay = 1;
         settings.strictness = Strictness::Lenient;
 
-        let inner = Decoder::with_settings(settings)
-            .map_err(|e| VideoError::Backend(format!("AV1 decoder init failed: {}", e.error())))?;
+        let inner = Decoder::with_settings(settings).map_err(|e| VideoError::Backend(format!("AV1 decoder init failed: {}", e.error())))?;
 
-        Ok(Self {
-            inner,
-            default_range,
-            default_matrix,
-        })
+        Ok(Self { inner, default_range, default_matrix })
     }
 
     /// Feeds one AV1 packet (temporal unit) and appends any decoded frames to `out`.
-    pub fn decode_packet(
-        &mut self,
-        data: &[u8],
-        pts_secs: f64,
-        out: &mut Vec<YuvFrame>,
-    ) -> Result<(), VideoError> {
-        if let Some(frame) = self
-            .inner
-            .decode(data)
-            .map_err(|e| VideoError::Decode(format!("AV1 decode failed: {}", e.error())))?
-        {
-            out.push(frame_to_yuv(
-                &frame,
-                pts_secs,
-                self.default_range,
-                self.default_matrix,
-            )?);
+    pub fn decode_packet(&mut self, data: &[u8], pts_secs: f64, out: &mut Vec<YuvFrame>) -> Result<(), VideoError> {
+        if let Some(frame) = self.inner.decode(data).map_err(|e| VideoError::Decode(format!("AV1 decode failed: {}", e.error())))? {
+            out.push(frame_to_yuv(&frame, pts_secs, self.default_range, self.default_matrix)?);
         }
 
-        while let Some(frame) = self
-            .inner
-            .get_frame()
-            .map_err(|e| VideoError::Decode(format!("AV1 get_frame failed: {}", e.error())))?
-        {
-            out.push(frame_to_yuv(
-                &frame,
-                pts_secs,
-                self.default_range,
-                self.default_matrix,
-            )?);
+        while let Some(frame) = self.inner.get_frame().map_err(|e| VideoError::Decode(format!("AV1 get_frame failed: {}", e.error())))? {
+            out.push(frame_to_yuv(&frame, pts_secs, self.default_range, self.default_matrix)?);
         }
 
         Ok(())
@@ -76,18 +43,10 @@ impl Av1Decoder {
 
     /// Drains any buffered frames from the decoder and resets internal state.
     pub fn flush(&mut self, last_pts_secs: f64, out: &mut Vec<YuvFrame>) -> Result<(), VideoError> {
-        let frames = self
-            .inner
-            .flush()
-            .map_err(|e| VideoError::Decode(format!("AV1 flush failed: {}", e.error())))?;
+        let frames = self.inner.flush().map_err(|e| VideoError::Decode(format!("AV1 flush failed: {}", e.error())))?;
 
         for frame in frames {
-            out.push(frame_to_yuv(
-                &frame,
-                last_pts_secs,
-                self.default_range,
-                self.default_matrix,
-            )?);
+            out.push(frame_to_yuv(&frame, last_pts_secs, self.default_range, self.default_matrix)?);
         }
 
         Ok(())
@@ -102,12 +61,7 @@ impl Av1Decoder {
 
 /// Converts a decoded `rav1d-safe` `Frame` into tightly packed I420 planes: one byte per sample at
 /// 8 bits, little-endian `u16` per sample at 10 bits (12-bit is refused).
-fn frame_to_yuv(
-    frame: &Frame,
-    pts_secs: f64,
-    default_range: ColorRange,
-    default_matrix: ColorMatrix,
-) -> Result<YuvFrame, VideoError> {
+fn frame_to_yuv(frame: &Frame, pts_secs: f64, default_range: ColorRange, default_matrix: ColorMatrix) -> Result<YuvFrame, VideoError> {
     if frame.pixel_layout() != PixelLayout::I420 {
         return Err(VideoError::Unsupported(format!(
             "unsupported AV1 pixel layout {:?} (only 4:2:0 / I420 is supported)",
@@ -120,11 +74,7 @@ fn frame_to_yuv(
 
     let (bit_depth, width, height, uv_width, uv_height, y, u, v) = match frame.planes() {
         Planes::Depth8(planes) => {
-            let (yp, up, vp) = (
-                planes.y(),
-                planes.u().ok_or_else(|| missing("U"))?,
-                planes.v().ok_or_else(|| missing("V"))?,
-            );
+            let (yp, up, vp) = (planes.y(), planes.u().ok_or_else(|| missing("U"))?, planes.v().ok_or_else(|| missing("V"))?);
             if (vp.width(), vp.height()) != (up.width(), up.height()) {
                 return Err(differ());
             }
@@ -142,15 +92,9 @@ fn frame_to_yuv(
         Planes::Depth16(planes) => {
             let depth = frame.bit_depth();
             if depth != 10 {
-                return Err(VideoError::Unsupported(format!(
-                    "{depth}-bit AV1 is not supported (only 8-bit and 10-bit 4:2:0)"
-                )));
+                return Err(VideoError::Unsupported(format!("{depth}-bit AV1 is not supported (only 8-bit and 10-bit 4:2:0)")));
             }
-            let (yp, up, vp) = (
-                planes.y(),
-                planes.u().ok_or_else(|| missing("U"))?,
-                planes.v().ok_or_else(|| missing("V"))?,
-            );
+            let (yp, up, vp) = (planes.y(), planes.u().ok_or_else(|| missing("U"))?, planes.v().ok_or_else(|| missing("V"))?);
             if (vp.width(), vp.height()) != (up.width(), up.height()) {
                 return Err(differ());
             }
@@ -172,19 +116,7 @@ fn frame_to_yuv(
     let range = map_color_range(color_info.color_range);
     let matrix = map_color_matrix(color_info.matrix_coefficients, default_matrix);
 
-    Ok(YuvFrame {
-        width,
-        height,
-        uv_width,
-        uv_height,
-        y,
-        u,
-        v,
-        pts_secs,
-        range,
-        matrix,
-        bit_depth,
-    })
+    Ok(YuvFrame { width, height, uv_width, uv_height, y, u, v, pts_secs, range, matrix, bit_depth })
 }
 
 fn pack_plane(plane: &PlaneView8<'_>) -> Vec<u8> {
@@ -231,8 +163,8 @@ mod tests {
 
     #[test]
     fn init_reset_and_empty_flush() {
-        let mut decoder = Av1Decoder::new(0, ColorRange::Limited, ColorMatrix::Bt709)
-            .expect("decoder init with threads=0 should clamp to 1 and succeed");
+        let mut decoder =
+            Av1Decoder::new(0, ColorRange::Limited, ColorMatrix::Bt709).expect("decoder init with threads=0 should clamp to 1 and succeed");
 
         let mut frames = Vec::new();
         decoder.flush(0.0, &mut frames).expect("empty flush should succeed");
@@ -240,9 +172,7 @@ mod tests {
 
         decoder.reset().expect("reset should succeed");
 
-        decoder
-            .decode_packet(&[], 0.0, &mut frames)
-            .expect("empty packet should not fail");
+        decoder.decode_packet(&[], 0.0, &mut frames).expect("empty packet should not fail");
         assert!(frames.is_empty());
     }
 
@@ -254,30 +184,12 @@ mod tests {
 
     #[test]
     fn color_matrix_mapping_and_fallback() {
-        assert_eq!(
-            map_color_matrix(MatrixCoefficients::BT709, ColorMatrix::Bt601),
-            ColorMatrix::Bt709
-        );
-        assert_eq!(
-            map_color_matrix(MatrixCoefficients::BT601, ColorMatrix::Bt709),
-            ColorMatrix::Bt601
-        );
-        assert_eq!(
-            map_color_matrix(MatrixCoefficients::BT470BG, ColorMatrix::Bt709),
-            ColorMatrix::Bt601
-        );
-        assert_eq!(
-            map_color_matrix(MatrixCoefficients::Unspecified, ColorMatrix::Bt709),
-            ColorMatrix::Bt709
-        );
-        assert_eq!(
-            map_color_matrix(MatrixCoefficients::Unspecified, ColorMatrix::Bt601),
-            ColorMatrix::Bt601
-        );
-        assert_eq!(
-            map_color_matrix(MatrixCoefficients::BT2020NCL, ColorMatrix::Bt709),
-            ColorMatrix::Bt709
-        );
+        assert_eq!(map_color_matrix(MatrixCoefficients::BT709, ColorMatrix::Bt601), ColorMatrix::Bt709);
+        assert_eq!(map_color_matrix(MatrixCoefficients::BT601, ColorMatrix::Bt709), ColorMatrix::Bt601);
+        assert_eq!(map_color_matrix(MatrixCoefficients::BT470BG, ColorMatrix::Bt709), ColorMatrix::Bt601);
+        assert_eq!(map_color_matrix(MatrixCoefficients::Unspecified, ColorMatrix::Bt709), ColorMatrix::Bt709);
+        assert_eq!(map_color_matrix(MatrixCoefficients::Unspecified, ColorMatrix::Bt601), ColorMatrix::Bt601);
+        assert_eq!(map_color_matrix(MatrixCoefficients::BT2020NCL, ColorMatrix::Bt709), ColorMatrix::Bt709);
     }
 
     const FIXTURE_10BIT: &[u8] = include_bytes!("../tests/fixtures/av1_10bit.webm");
@@ -293,9 +205,7 @@ mod tests {
         while frames.is_empty() {
             let packet = demuxer.next_packet().expect("demux").expect("fixture has a frame");
             assert_eq!(packet.track, TrackKind::Video);
-            decoder
-                .decode_packet(&packet.data, packet.timestamp_ns as f64 / 1e9, &mut frames)
-                .expect("decode");
+            decoder.decode_packet(&packet.data, packet.timestamp_ns as f64 / 1e9, &mut frames).expect("decode");
         }
         frames.swap_remove(0)
     }

@@ -32,10 +32,7 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(tag: &str) -> Scratch {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
         let dir = std::env::temp_dir().join(format!("efescript-api-{tag}-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("temp dir");
         Scratch(dir)
@@ -85,11 +82,7 @@ fn every_index_function_is_an_import() {
     let imports = reg.imports();
     let names: Vec<(String, String)> = imports.names().map(|(a, b, _)| (a.to_string(), b.to_string())).collect();
     for f in &std_index().functions {
-        assert!(
-            names.iter().any(|(ns, n)| *ns == f.namespace && *n == f.name),
-            "{} is in the index but not callable",
-            f.qualified()
-        );
+        assert!(names.iter().any(|(ns, n)| *ns == f.namespace && *n == f.name), "{} is in the index but not callable", f.qualified());
         assert_eq!(f.owner, "std");
         for p in f.params.iter().chain(&f.results) {
             assert!(!p.name.is_empty());
@@ -203,16 +196,9 @@ fn game_index() -> ApiIndex {
     t.owner = "engine".into();
     t.component = Some(77);
     r.register_type(t).unwrap();
-    r.register(
-        HostFn::new("engine.world", "spawn").doc("Create an entity.").result("e", ApiType::Entity),
-        |_, _, _| Ok(HostOk::Continue),
-    )
-    .unwrap();
-    r.register(
-        HostFn::new("engine.log", "info").doc("Log a line.").param("text", ApiType::Str),
-        |_, _, _| Ok(HostOk::Continue),
-    )
-    .unwrap();
+    r.register(HostFn::new("engine.world", "spawn").doc("Create an entity.").result("e", ApiType::Entity), |_, _, _| Ok(HostOk::Continue))
+        .unwrap();
+    r.register(HostFn::new("engine.log", "info").doc("Log a line.").param("text", ApiType::Str), |_, _, _| Ok(HostOk::Continue)).unwrap();
     r.index()
 }
 
@@ -236,8 +222,8 @@ export fn main() -> i32 {
 fn assemble_an_example_against_an_index_read_from_json() {
     let json = game_index().to_json();
     let index = ApiIndex::from_json(&json).expect("index parses");
-    let m = assemble_with(GAME_SCRIPT, "game.efa", &AsmOptions { api: Some(&index), ..Default::default() })
-        .unwrap_or_else(|e| panic!("{e}"));
+    let m =
+        assemble_with(GAME_SCRIPT, "game.efa", &AsmOptions { api: Some(&index), ..Default::default() }).unwrap_or_else(|e| panic!("{e}"));
     let api = m.data().api.clone().expect("section 12");
     assert_eq!(api.hash, index.hash());
     assert_eq!(api.namespaces, vec![("engine.log".to_string(), 1), ("engine.world".to_string(), 2)]);
@@ -284,10 +270,8 @@ fn run_and_build_with_api_through_the_cli() {
     let dir = Scratch::new("cli");
     let std_api = dir.write("std.efapi", &std_index().to_json());
     let game_api = dir.write("game.efapi", &game_index().to_json());
-    let hello = dir.write(
-        "hello_api.efa",
-        "import std.println\nmsg db \"hi\"\nexport fn main() {\n    call std.println(msg, msg.len)\n    ret\n}\n",
-    );
+    let hello = dir
+        .write("hello_api.efa", "import std.println\nmsg db \"hi\"\nexport fn main() {\n    call std.println(msg, msg.len)\n    ret\n}\n");
 
     // signature-less import, checked against the std index, then run
     let o = efescript(&["run", s(&hello), "--api", s(&std_api)]);

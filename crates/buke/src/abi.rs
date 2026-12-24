@@ -104,11 +104,7 @@ pub fn box_f64(v: f64) -> u64 {
 /// Boxes a small int; `None` if `v` is outside `INT48_MIN..=INT48_MAX`.
 #[inline]
 pub fn box_int48(v: i64) -> Option<u64> {
-    if (INT48_MIN..=INT48_MAX).contains(&v) {
-        Some(((TAG_INT as u64) << TAG_SHIFT) | (v as u64 & PAYLOAD_MASK))
-    } else {
-        None
-    }
+    if (INT48_MIN..=INT48_MAX).contains(&v) { Some(((TAG_INT as u64) << TAG_SHIFT) | (v as u64 & PAYLOAD_MASK)) } else { None }
 }
 
 #[inline]
@@ -170,11 +166,20 @@ pub enum Value {
     Bool(bool),
     Int(i64),
     Sym(u32),
-    Func { table: u32, arity: u16 },
+    Func {
+        table: u32,
+        arity: u16,
+    },
     /// Tag `0xFFFD`; the raw payload.
     Reserved(u64),
-    Weak { slot: u32, gen_: u32 },
-    Obj { slot: u32, gen_: u32 },
+    Weak {
+        slot: u32,
+        gen_: u32,
+    },
+    Obj {
+        slot: u32,
+        gen_: u32,
+    },
 }
 
 /// Decodes a NaN-box. Total: every bit pattern decodes to something.

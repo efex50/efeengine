@@ -1,8 +1,8 @@
 //! Instances: memory, globals, resolved imports and fibers.
 
+use crate::backend::{Backend, FiberStack, FuncInfo, RunCx, run_interpreter};
 use crate::error::{CallError, LinkError, LoadError, SpawnError};
 use crate::imports::{HostFunc, Imports};
-use crate::backend::{Backend, FiberStack, FuncInfo, RunCx, run_interpreter};
 use crate::interp;
 use crate::memory::Memory;
 use crate::module::{ExportKind, Module};
@@ -89,16 +89,13 @@ impl<H> Instance<H> {
         }
         let mut hosts = Vec::with_capacity(data.imports.len());
         for imp in &data.imports {
-            let (_, f) = imports.get(&imp.namespace, &imp.name).ok_or_else(|| {
-                LoadError::Link(LinkError::MissingImport { namespace: imp.namespace.clone(), name: imp.name.clone() })
-            })?;
+            let (_, f) = imports
+                .get(&imp.namespace, &imp.name)
+                .ok_or_else(|| LoadError::Link(LinkError::MissingImport { namespace: imp.namespace.clone(), name: imp.name.clone() }))?;
             hosts.push(f.clone());
         }
 
-        let too_large = LoadError::Link(LinkError::MemoryTooLarge {
-            min_pages: data.memory.min_pages,
-            cap: limits.max_memory_pages,
-        });
+        let too_large = LoadError::Link(LinkError::MemoryTooLarge { min_pages: data.memory.min_pages, cap: limits.max_memory_pages });
         if data.memory.min_pages > limits.max_memory_pages {
             return Err(too_large);
         }
@@ -116,12 +113,7 @@ impl<H> Instance<H> {
         let res_masks: Vec<Box<[u64]>> = data
             .imports
             .iter()
-            .map(|imp| {
-                data.types
-                    .get(imp.type_idx as usize)
-                    .map(|t| t.results.iter().map(|r| val_mask(*r)).collect())
-                    .unwrap_or_default()
-            })
+            .map(|imp| data.types.get(imp.type_idx as usize).map(|t| t.results.iter().map(|r| val_mask(*r)).collect()).unwrap_or_default())
             .collect();
         let gmask: Vec<u64> = data.globals.iter().map(|g| val_mask(g.ty)).collect();
         let mut infos = Vec::new();
@@ -288,21 +280,7 @@ impl<H> Instance<H> {
 
     /// Returns `(exit, budget units consumed)`.
     fn resume_inner(&mut self, fiber: FiberId, host: &mut H, budget: u64, step: bool) -> (Exit, u64) {
-        let Instance {
-            module,
-            memory,
-            globals,
-            gmut,
-            gmask,
-            res_masks,
-            infos,
-            type_canon,
-            hosts,
-            limits,
-            slots,
-            backend,
-            ..
-        } = self;
+        let Instance { module, memory, globals, gmut, gmask, res_masks, infos, type_canon, hosts, limits, slots, backend, .. } = self;
         let fib = match slots.get_mut(fiber.index as usize) {
             Some(s) if s.generation == fiber.generation => s.fiber.as_mut(),
             _ => None,
@@ -330,21 +308,8 @@ impl<H> Instance<H> {
             }
         }
         let start = budget.min(i64::MAX as u64) as i64;
-        let mut cx = RunCx {
-            module,
-            infos,
-            type_canon,
-            limits: *limits,
-            memory,
-            globals,
-            fiber,
-            host,
-            hosts,
-            gmut,
-            gmask,
-            res_masks,
-            charged: 0,
-        };
+        let mut cx =
+            RunCx { module, infos, type_canon, limits: *limits, memory, globals, fiber, host, hosts, gmut, gmask, res_masks, charged: 0 };
         let (exit, counter) = if step {
             interp::run::<H, true>(&mut cx, &mut fib.stack, 0)
         } else {
@@ -386,13 +351,7 @@ impl<H> Instance<H> {
     /// Spawns `export`, resumes it once with `budget`, and removes the fiber again. Returns the
     /// results on `Done`. The fiber slot is freed in every case; for a trap the location and
     /// backtrace are copied into the error first.
-    pub fn call(
-        &mut self,
-        export: &str,
-        args: &[u64],
-        host: &mut H,
-        budget: u64,
-    ) -> Result<Vec<u64>, CallError> {
+    pub fn call(&mut self, export: &str, args: &[u64], host: &mut H, budget: u64) -> Result<Vec<u64>, CallError> {
         let id = self.spawn(export, args).map_err(CallError::Spawn)?;
         let exit = self.resume(id, host, budget);
         let out = match exit {
@@ -538,8 +497,8 @@ impl<H> Instance<H> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::builder::{FunctionBuilder, ModuleBuilder};
     use crate::api::HostRegistry;
+    use crate::builder::{FunctionBuilder, ModuleBuilder};
     use crate::imports::HostOk;
     use crate::op::Op;
     use crate::types::ValType::{F32, F64, I32, I64};
@@ -562,12 +521,7 @@ mod tests {
     }
 
     /// One-function module `main(params) -> results` with the given body.
-    fn single(
-        p: &[crate::ValType],
-        r: &[crate::ValType],
-        nregs: u16,
-        body: impl FnOnce(&mut FunctionBuilder),
-    ) -> Instance<()> {
+    fn single(p: &[crate::ValType], r: &[crate::ValType], nregs: u16, body: impl FnOnce(&mut FunctionBuilder)) -> Instance<()> {
         let mut mb = ModuleBuilder::new();
         let mut fb = FunctionBuilder::new(nregs);
         body(&mut fb);
@@ -683,10 +637,7 @@ mod tests {
             r[0] = 37;
             Ok(HostOk::Yield)
         });
-        assert!(matches!(
-            Instance::new(&m, &imports.imports(), Limits::default()),
-            Err(LoadError::Link(LinkError::MissingImport { .. }))
-        ));
+        assert!(matches!(Instance::new(&m, &imports.imports(), Limits::default()), Err(LoadError::Link(LinkError::MissingImport { .. }))));
         imports.set_raw("env", "t", ty(&[I32], &[]), |_, _, _| Ok(HostOk::Continue));
         assert!(matches!(
             Instance::new(&m, &imports.imports(), Limits::default()),
@@ -833,10 +784,7 @@ mod tests {
         let mut mb = ModuleBuilder::new();
         mb.memory(1, None);
         let m2 = mb.finish().unwrap();
-        assert!(matches!(
-            Instance::new(&m2, &Imports::<()>::new(), big),
-            Err(LoadError::Link(LinkError::MemoryTooLarge { .. }))
-        ));
+        assert!(matches!(Instance::new(&m2, &Imports::<()>::new(), big), Err(LoadError::Link(LinkError::MemoryTooLarge { .. }))));
     }
 
     #[test]

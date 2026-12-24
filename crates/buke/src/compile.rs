@@ -2,13 +2,13 @@
 
 use crate::abi::{self, RootMaps};
 use crate::check::{Checked, Type};
-use crate::codegen::{self, Body, FuncOut, ImportSet, Shared, StrPool, TypeTable, DATA_BASE, IMPORT_FLAG};
+use crate::codegen::{self, Body, DATA_BASE, FuncOut, IMPORT_FLAG, ImportSet, Shared, StrPool, TypeTable};
 use crate::diag::{BukeError, Diagnostic, Span};
 use crate::mod_decls;
 use efevm::api::json::Value;
 use efevm::{
     ApiIndex, ApiRef, DataSegment, Export, ExportKind, FuncLines, Global, Import, Lines, MemoryType, Module, ModuleData, Names, Op,
-    ValType, PAGE_SIZE,
+    PAGE_SIZE, ValType,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -103,10 +103,8 @@ pub(crate) fn patch_calls(out: &mut FuncOut, final_of: &HashMap<u32, u32>, nimpo
 
 /// `(namespace, version)` of every namespace the imports come from that the index knows.
 pub(crate) fn api_ref(api: &ApiIndex, imports: &[Import]) -> ApiRef {
-    let used: BTreeMap<&str, u32> = imports
-        .iter()
-        .filter_map(|i| api.namespace(&i.namespace).map(|n| (n.name.as_str(), n.version)))
-        .collect();
+    let used: BTreeMap<&str, u32> =
+        imports.iter().filter_map(|i| api.namespace(&i.namespace).map(|n| (n.name.as_str(), n.version))).collect();
     ApiRef { hash: api.hash(), namespaces: used.into_iter().map(|(n, v)| (n.to_string(), v)).collect() }
 }
 

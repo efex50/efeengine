@@ -24,11 +24,11 @@
 //!
 //! Loading validates the whole file before it spawns anything: a bad file changes nothing.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::any::{Any, TypeId};
-use std::sync::Arc;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use efevm::Prim;
 use hecs::Entity;
@@ -36,9 +36,9 @@ use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::Engine;
+use super::prefab::PrefabInstance;
 use super::resources::Resources;
 use super::schedule::Stage;
-use super::prefab::PrefabInstance;
 use super::types::TypeEntry;
 
 /// The scene file format this engine reads and writes.
@@ -538,7 +538,7 @@ impl Engine {
             .filter(|&e| {
                 world.get::<&super::components::EditorOnly>(e).is_err()
                     && (world.get::<&SceneOwned>(e).is_ok()
-                    || (!owned_only && types.entries().iter().any(|t| t.is_component() && !t.readonly() && t.has(world, e))))
+                        || (!owned_only && types.entries().iter().any(|t| t.is_component() && !t.readonly() && t.has(world, e))))
             })
             .collect()
     }
@@ -802,7 +802,7 @@ impl Engine {
             }
         }
         let seq = self.scene_state.next_seq();
-            self.events.get_mut::<SceneUnloaded>().send(SceneUnloaded { seq, id: old.id, name: old.name.to_string() });
+        self.events.get_mut::<SceneUnloaded>().send(SceneUnloaded { seq, id: old.id, name: old.name.to_string() });
     }
 
     fn despawn_owned(&mut self, id: u32) {
@@ -818,7 +818,13 @@ impl Engine {
     /// field holding the `id` of a scene entity can be remapped to the entity it became (the
     /// stable-id scheme of snapshots, docs/SCENES.md S3.2). Values that are no scene id are left
     /// as they are (they may name an entity outside the scene).
-    pub(super) fn spawn_decoded(&mut self, scene: &Scene, decoded: &[DecodedEntity], owners: &[Option<SceneOwned>], tags: &[Option<PrefabInstance>]) -> Result<Vec<Entity>, SceneError> {
+    pub(super) fn spawn_decoded(
+        &mut self,
+        scene: &Scene,
+        decoded: &[DecodedEntity],
+        owners: &[Option<SceneOwned>],
+        tags: &[Option<PrefabInstance>],
+    ) -> Result<Vec<Entity>, SceneError> {
         let mut spawned = Vec::with_capacity(decoded.len());
         let mut map: BTreeMap<u64, u64> = BTreeMap::new();
         for (i, owner) in owners.iter().enumerate() {
@@ -931,7 +937,12 @@ impl Engine {
             let tag = format!("plugin:{p}");
             if let Some(at) = entries.iter().position(|x| *x == tag) {
                 entries.remove(at);
-                let others: Vec<String> = self.registered_systems().into_iter().filter(|s| s.owner.as_deref() == Some(p.as_str()) && s.name != name).map(|s| s.name).collect();
+                let others: Vec<String> = self
+                    .registered_systems()
+                    .into_iter()
+                    .filter(|s| s.owner.as_deref() == Some(p.as_str()) && s.name != name)
+                    .map(|s| s.name)
+                    .collect();
                 for (i, o) in others.into_iter().enumerate() {
                     entries.insert(at + i, o);
                 }
@@ -1000,10 +1011,11 @@ impl Engine {
             }
             let mut comps = Vec::with_capacity(ent.components.len());
             for (cname, fields) in &ent.components {
-                let entry = self
-                    .types()
-                    .by_name(cname)
-                    .ok_or_else(|| SceneError::UnknownComponent { scene: name.clone(), entity: i, component: cname.clone() })?;
+                let entry = self.types().by_name(cname).ok_or_else(|| SceneError::UnknownComponent {
+                    scene: name.clone(),
+                    entity: i,
+                    component: cname.clone(),
+                })?;
                 if !entry.is_component() {
                     return Err(SceneError::NotComponent { scene: name.clone(), entity: i, component: cname.clone() });
                 }
@@ -1141,7 +1153,8 @@ impl Engine {
     /// Not captured: other resources, read-only components, Rust components without a registered
     /// layout, the global-system set and event queues.
     pub fn snapshot(&self) -> Snapshot {
-        let mut list: Vec<(u64, Entity)> = self.captured_entities(false).into_iter().map(|e| (super::types::entity_to_bits(e), e)).collect();
+        let mut list: Vec<(u64, Entity)> =
+            self.captured_entities(false).into_iter().map(|e| (super::types::entity_to_bits(e), e)).collect();
         list.sort_by_key(|(bits, _)| *bits);
         let mut entities = Vec::with_capacity(list.len());
         let mut owners = Vec::with_capacity(list.len());

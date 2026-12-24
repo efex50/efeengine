@@ -7,9 +7,9 @@
 
 use hecs::{Component, DynamicBundle, Entity, EntityBuilder, World};
 
+use crate::engine::input::WindowId;
 use crate::engine::schedule::{ScheduleCommands, ScheduleOp};
 use crate::engine::types::TypeRegistry;
-use crate::engine::input::WindowId;
 use crate::engine::window::{CursorIcon, WindowDesc};
 
 /// A one-shot closure that gets `&mut Engine` when the stage's commands apply (see
@@ -55,7 +55,13 @@ pub enum EngineCommand {
     SetTextInput(bool),
     /// Where text is being typed, in logical pixels (IME popup placement) and the cursor
     /// offset in characters.
-    SetTextInputArea { x: i32, y: i32, w: i32, h: i32, cursor: i32 },
+    SetTextInputArea {
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        cursor: i32,
+    },
     /// `Engine::reload_mods`, the report is logged.
     ReloadMods,
     /// `Engine::unload_mods`, the report is logged.
@@ -67,7 +73,10 @@ pub enum EngineCommand {
     UnloadScene,
     /// Open a secondary window under the id `Commands::create_window` handed out. On failure
     /// the error is logged and a `WindowEvent::Closed` for that id is delivered next frame.
-    CreateWindow { id: WindowId, desc: WindowDesc },
+    CreateWindow {
+        id: WindowId,
+        desc: WindowDesc,
+    },
     /// Close a secondary window (a `Closed` event follows). Ignored for the main window.
     CloseWindow(WindowId),
     SetWindowTitle(WindowId, String),

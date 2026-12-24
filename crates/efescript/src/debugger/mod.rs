@@ -30,29 +30,13 @@ pub struct Debugger<H: 'static> {
 
 impl<H: 'static> Debugger<H> {
     /// Links `module` against `imports` and spawns export `entry` with no args.
-    pub fn new(
-        module: Module,
-        imports: &efevm::Imports<H>,
-        entry: &str,
-        index: Option<ApiIndex>,
-    ) -> Result<Self, String> {
-        let mut instance = Instance::new(&module, imports, Limits::default())
-            .map_err(|e| e.to_string())?;
+    pub fn new(module: Module, imports: &efevm::Imports<H>, entry: &str, index: Option<ApiIndex>) -> Result<Self, String> {
+        let mut instance = Instance::new(&module, imports, Limits::default()).map_err(|e| e.to_string())?;
         // The debugger runs on the interpreter only (`Instance::step`). It makes its own
         // instance, so no JIT backend is ever installed here; the `None` is explicit.
         instance.set_backend(None);
-        let fiber = instance.spawn(entry, &[])
-            .map_err(|e| e.to_string())?;
-        Ok(Debugger {
-            instance,
-            fiber,
-            module,
-            index,
-            sources: HashMap::new(),
-            breakpoints: Vec::new(),
-            next_bp_id: 1,
-            ended: false,
-        })
+        let fiber = instance.spawn(entry, &[]).map_err(|e| e.to_string())?;
+        Ok(Debugger { instance, fiber, module, index, sources: HashMap::new(), breakpoints: Vec::new(), next_bp_id: 1, ended: false })
     }
 
     /// Optional source text for `list` and line breakpoints, keyed by the file name in the lines section.
@@ -86,12 +70,7 @@ impl<H: 'static> Debugger<H> {
     }
 
     /// Executes one debugger command line, writing output to `out`. Returns false after `quit` or when the program has ended.
-    pub fn command(
-        &mut self,
-        line: &str,
-        host: &mut H,
-        out: &mut dyn Write,
-    ) -> IoResult<bool> {
+    pub fn command(&mut self, line: &str, host: &mut H, out: &mut dyn Write) -> IoResult<bool> {
         if self.ended {
             writeln!(out, "program has ended")?;
             return Ok(false);
@@ -153,12 +132,7 @@ impl<H: 'static> Debugger<H> {
     }
 
     /// Reads commands from `input` until quit/EOF/program end, printing a `(efdb) ` prompt before each.
-    pub fn run_script(
-        &mut self,
-        host: &mut H,
-        input: &mut dyn BufRead,
-        out: &mut dyn Write,
-    ) -> IoResult<()> {
+    pub fn run_script(&mut self, host: &mut H, input: &mut dyn BufRead, out: &mut dyn Write) -> IoResult<()> {
         while !self.ended {
             write!(out, "(efdb) ")?;
             out.flush()?;
@@ -305,10 +279,7 @@ impl<H: 'static> Debugger<H> {
         let (func, _) = self.instance.fiber_location(self.fiber).unwrap_or((0, 0));
         let names = &self.module.data().names.regs;
         for (i, &val) in regs.iter().enumerate() {
-            let reg_name = names
-                .iter()
-                .find(|(f, r, _)| *f == func && *r == i as u32)
-                .map(|(_, _, n)| n.as_str());
+            let reg_name = names.iter().find(|(f, r, _)| *f == func && *r == i as u32).map(|(_, _, n)| n.as_str());
             if let Some(name) = reg_name {
                 writeln!(out, "r{i} ({name}) = {val} (0x{val:x})")?;
             } else {
@@ -392,32 +363,27 @@ impl<H: 'static> Debugger<H> {
         let loc = self.lookup_line(func, inst);
         if let Some((file, cur_line, _)) = loc {
             // Another file of a multi-file program is read from disk when it was not added.
-            let found: Option<String> = self.sources.get(&file).cloned().or_else(|| {
-                std::fs::metadata(&file)
-                    .ok()
-                    .filter(|m| m.is_file() && m.len() <= 16 * 1024 * 1024)
-                    .and_then(|_| std::fs::read_to_string(&file).ok())
-            }).or_else(|| {
-                let tail = |long: &str, short: &str| long.strip_suffix(short).is_some_and(|h| h.ends_with('/'));
-                self.sources.iter().find_map(|(k, v)| {
-                    if tail(k, &file) || tail(&file, k) {
-                        Some(v.clone())
-                    } else {
-                        None
-                    }
+            let found: Option<String> = self
+                .sources
+                .get(&file)
+                .cloned()
+                .or_else(|| {
+                    std::fs::metadata(&file)
+                        .ok()
+                        .filter(|m| m.is_file() && m.len() <= 16 * 1024 * 1024)
+                        .and_then(|_| std::fs::read_to_string(&file).ok())
                 })
-            });
+                .or_else(|| {
+                    let tail = |long: &str, short: &str| long.strip_suffix(short).is_some_and(|h| h.ends_with('/'));
+                    self.sources.iter().find_map(|(k, v)| if tail(k, &file) || tail(&file, k) { Some(v.clone()) } else { None })
+                });
             if let Some(src) = found.as_deref() {
                 let lines: Vec<&str> = src.lines().collect();
                 if !lines.is_empty() {
                     let cur = cur_line as usize;
                     let start = cur.saturating_sub(2).max(1);
                     let end = (start + 4).min(lines.len());
-                    let start = if end - start < 4 && start > 1 {
-                        end.saturating_sub(4).max(1)
-                    } else {
-                        start
-                    };
+                    let start = if end - start < 4 && start > 1 { end.saturating_sub(4).max(1) } else { start };
                     for ln in start..=end {
                         let text = lines.get(ln - 1).copied().unwrap_or("");
                         let marker = if ln == cur { ">" } else { " " };
@@ -559,16 +525,10 @@ impl<H: 'static> Debugger<H> {
     }
 
     fn is_breakpoint(&self, loc: (u32, u32)) -> bool {
-        self.breakpoints
-            .iter()
-            .any(|b| b.func == loc.0 && b.inst == loc.1)
+        self.breakpoints.iter().any(|b| b.func == loc.0 && b.inst == loc.1)
     }
 
-    fn resolve_line_breakpoint(
-        &self,
-        file_opt: Option<&str>,
-        line: u32,
-    ) -> Option<(u32, u32, String)> {
+    fn resolve_line_breakpoint(&self, file_opt: Option<&str>, line: u32) -> Option<(u32, u32, String)> {
         let lines = &self.module.data().lines;
         // The file list holds every file of a multi-file program: an exact name wins, then a
         // name that is the tail of a recorded path (or the other way round) at a `/` boundary.
@@ -590,20 +550,12 @@ impl<H: 'static> Debugger<H> {
         if file_opt.is_none() {
             if let Some((cur_func, _)) = self.instance.fiber_location(self.fiber) {
                 if let Some(fl) = lines.funcs.iter().find(|f| f.func == cur_func) {
-                    let mut matching: Vec<&LineEntry> = fl
-                        .entries
-                        .iter()
-                        .filter(|e| e.line == line)
-                        .collect();
+                    let mut matching: Vec<&LineEntry> = fl.entries.iter().filter(|e| e.line == line).collect();
                     if !matching.is_empty() {
                         matching.sort_by_key(|e| e.inst);
                         let first = matching[0];
                         let func_name = self.func_name(fl.func);
-                        let file_name = lines
-                            .files
-                            .get(first.file as usize)
-                            .cloned()
-                            .unwrap_or_default();
+                        let file_name = lines.files.get(first.file as usize).cloned().unwrap_or_default();
                         let desc = format!("{func_name} ({file_name}:{line})");
                         return Some((fl.func, first.inst, desc));
                     }
@@ -613,22 +565,13 @@ impl<H: 'static> Debugger<H> {
 
         // Search across all functions
         for fl in &lines.funcs {
-            let mut matching: Vec<&LineEntry> = fl
-                .entries
-                .iter()
-                .filter(|e| {
-                    file_idx.is_none_or(|idx| e.file as usize == idx) && e.line == line
-                })
-                .collect();
+            let mut matching: Vec<&LineEntry> =
+                fl.entries.iter().filter(|e| file_idx.is_none_or(|idx| e.file as usize == idx) && e.line == line).collect();
             if !matching.is_empty() {
                 matching.sort_by_key(|e| e.inst);
                 let first_entry = matching[0];
                 let func_name = self.func_name(fl.func);
-                let file_name = lines
-                    .files
-                    .get(first_entry.file as usize)
-                    .cloned()
-                    .unwrap_or_default();
+                let file_name = lines.files.get(first_entry.file as usize).cloned().unwrap_or_default();
                 let desc = format!("{func_name} ({file_name}:{line})");
                 return Some((fl.func, first_entry.inst, desc));
             }
@@ -656,22 +599,15 @@ impl<H: 'static> Debugger<H> {
 
     /// Looks up function name from module debug names, exports, or imports.
     pub fn func_name(&self, func: u32) -> String {
-        self.module
-            .data()
-            .names
-            .funcs
-            .iter()
-            .find(|(i, _)| *i == func)
-            .map(|(_, n)| n.clone())
-            .unwrap_or_else(|| {
-                let nimports = self.module.data().imports.len();
-                if (func as usize) < nimports {
-                    let imp = &self.module.data().imports[func as usize];
-                    format!("{}.{}", imp.namespace, imp.name)
-                } else {
-                    format!("f{func}")
-                }
-            })
+        self.module.data().names.funcs.iter().find(|(i, _)| *i == func).map(|(_, n)| n.clone()).unwrap_or_else(|| {
+            let nimports = self.module.data().imports.len();
+            if (func as usize) < nimports {
+                let imp = &self.module.data().imports[func as usize];
+                format!("{}.{}", imp.namespace, imp.name)
+            } else {
+                format!("f{func}")
+            }
+        })
     }
 
     /// `(file, line, column)` of the line entry with greatest instruction index <= `inst`.

@@ -50,16 +50,13 @@ pub fn load_path(path: &str) -> Result<Program, LoadFailure> {
 pub fn load_path_with(path: &str, opts: &asm::AsmOptions) -> Result<Program, LoadFailure> {
     let bytes = std::fs::read(path).map_err(|e| LoadFailure::Io(format!("{path}: {e}")))?;
     if path.ends_with(".efa") {
-        let text = String::from_utf8(bytes)
-            .map_err(|_| LoadFailure::Io(format!("{path}: not valid UTF-8")))?;
+        let text = String::from_utf8(bytes).map_err(|_| LoadFailure::Io(format!("{path}: not valid UTF-8")))?;
         return load_program_with(&text, path, opts);
     }
     if path.ends_with(".efvm") || bytes.starts_with(b"EFVM") {
         return decode(path, &bytes);
     }
-    Err(LoadFailure::Load(format!(
-        "{path}: unknown file type (expected .efa or .efvm)"
-    )))
+    Err(LoadFailure::Load(format!("{path}: unknown file type (expected .efa or .efvm)")))
 }
 
 /// Decodes a module from bytes (for example an embedded bundle payload).
@@ -106,10 +103,7 @@ pub fn load_source(text: &str, file: &str) -> Result<Program, LoadFailure> {
 /// Like [`load_source`], with assembler options.
 pub fn load_source_with(text: &str, file: &str, opts: &asm::AsmOptions) -> Result<Program, LoadFailure> {
     match asm::assemble_with(text, file, opts) {
-        Ok(module) => Ok(Program {
-            module,
-            source: Some((file.to_string(), text.to_string())),
-        }),
+        Ok(module) => Ok(Program { module, source: Some((file.to_string(), text.to_string())) }),
         Err(d) => Err(LoadFailure::Assemble(d)),
     }
 }
@@ -165,12 +159,7 @@ pub fn run<H: Host + 'static>(prog: &Program, env: &mut StdEnv<H>, budget: Optio
 }
 
 /// Like [`run`], with `std` options (the `std.fs` root).
-pub fn run_with<H: Host + 'static>(
-    prog: &Program,
-    env: &mut StdEnv<H>,
-    budget: Option<u64>,
-    opts: &StdOptions,
-) -> Outcome {
+pub fn run_with<H: Host + 'static>(prog: &Program, env: &mut StdEnv<H>, budget: Option<u64>, opts: &StdOptions) -> Outcome {
     let Some(main_idx) = prog.module.export_func("main") else {
         return fail(2, "error: the module has no exported function `main`".into());
     };
@@ -180,10 +169,7 @@ pub fn run_with<H: Host + 'static>(
         .map(|t| t.params.is_empty() && (t.results.is_empty() || t.results == [ValType::I32]))
         .unwrap_or(false);
     if !ok_sig {
-        return fail(
-            2,
-            "error: `main` must take no parameters and return nothing or one i32".into(),
-        );
+        return fail(2, "error: `main` must take no parameters and return nothing or one i32".into());
     }
     let imports = std_registry::<H>(opts).imports();
     let problems = imports.check_module(&prog.module);
@@ -211,12 +197,8 @@ pub fn run_with<H: Host + 'static>(
                 }
             }
             Exit::Done => {
-                let code = env.exit_code().unwrap_or_else(|| {
-                    inst.results(fiber)
-                        .and_then(|r| r.first())
-                        .map(|v| *v as u32 as i32)
-                        .unwrap_or(0)
-                });
+                let code =
+                    env.exit_code().unwrap_or_else(|| inst.results(fiber).and_then(|r| r.first()).map(|v| *v as u32 as i32).unwrap_or(0));
                 return Outcome { exit_code: code, error: None };
             }
             Exit::OutOfBudget => {
@@ -244,14 +226,7 @@ fn link_report(problems: &[efevm::LinkError]) -> String {
 }
 
 fn func_name(prog: &Program, func: u32) -> String {
-    prog.module
-        .data()
-        .names
-        .funcs
-        .iter()
-        .find(|(i, _)| *i == func)
-        .map(|(_, n)| n.clone())
-        .unwrap_or_else(|| format!("f{func}"))
+    prog.module.data().names.funcs.iter().find(|(i, _)| *i == func).map(|(_, n)| n.clone()).unwrap_or_else(|| format!("f{func}"))
 }
 
 /// `(file, line, column)` of the lines entry with the greatest instruction index <= `inst`.
@@ -276,12 +251,7 @@ fn read_source_file(file: &str) -> Option<String> {
     std::fs::read_to_string(file).ok()
 }
 
-fn frame_text(
-    prog: &Program,
-    cache: &mut std::collections::HashMap<String, Option<String>>,
-    func: u32,
-    inst: u32,
-) -> String {
+fn frame_text(prog: &Program, cache: &mut std::collections::HashMap<String, Option<String>>, func: u32, inst: u32) -> String {
     let name = func_name(prog, func);
     let Some((file, line, col)) = lookup_line(prog, func, inst) else {
         return format!("\n  at {name} (inst {inst})");
@@ -291,10 +261,7 @@ fn frame_text(
         Some((name, t)) if *name == file => Some(t.clone()),
         _ => read_source_file(&file),
     });
-    let src = text
-        .as_deref()
-        .and_then(|t| t.lines().nth((line as usize).checked_sub(1)?))
-        .map(str::trim_end);
+    let src = text.as_deref().and_then(|t| t.lines().nth((line as usize).checked_sub(1)?)).map(str::trim_end);
     if let Some(src) = src {
         out.push_str(&format!("\n{line:>7} | {src}"));
     }

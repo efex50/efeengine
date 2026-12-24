@@ -40,8 +40,7 @@ pub fn reg_host(
     f: impl Fn(&mut Caller<'_, Hs>, &[u64], &mut [u64]) -> Result<HostOk, Trap> + Send + Sync + 'static,
 ) {
     if reg.namespace("env").is_none() {
-        reg.define_namespace("env", 1, "test", "Test functions.")
-            .unwrap();
+        reg.define_namespace("env", 1, "test", "Test functions.").unwrap();
     }
     let d = raw_desc("env", name, &ty);
     let w = move |c: &mut Caller<'_, Hs>, a: &Args<'_>, r: &mut Results<'_>| f(c, a.raw(), r.raw());
@@ -58,14 +57,7 @@ pub struct Cfg {
 
 impl Default for Cfg {
     fn default() -> Self {
-        Cfg {
-            limits: Limits::default(),
-            jit: JitOptions {
-                verify: true,
-                ..JitOptions::default()
-            },
-            nan: false,
-        }
+        Cfg { limits: Limits::default(), jit: JitOptions { verify: true, ..JitOptions::default() }, nan: false }
     }
 }
 
@@ -126,9 +118,7 @@ pub fn snap(inst: &Instance<Hs>, f: FiberId, exit: Exit, units: u64, host: &Hs, 
         f_bt: inst.fiber_backtrace(f),
         f_regs: inst.fiber_registers(f).map(|r| normv(r, nan)),
         memory: mem_hash(inst.memory().as_slice()),
-        globals: (0..ng)
-            .map(|g| norm(inst.global(g).unwrap(), nan))
-            .collect(),
+        globals: (0..ng).map(|g| norm(inst.global(g).unwrap(), nan)).collect(),
         host: host.clone(),
     }
 }
@@ -161,13 +151,7 @@ pub struct Pair {
 
 impl Pair {
     pub fn new(m: &Module, reg: &HostRegistry<Hs>, cfg: &Cfg) -> Pair {
-        Pair {
-            a: interp_inst(m, reg, cfg.limits),
-            b: jit_inst(m, reg, cfg),
-            ha: Hs::default(),
-            hb: Hs::default(),
-            cfg: cfg.clone(),
-        }
+        Pair { a: interp_inst(m, reg, cfg.limits), b: jit_inst(m, reg, cfg), ha: Hs::default(), hb: Hs::default(), cfg: cfg.clone() }
     }
 
     /// Spawns `entry(args)` on both and resumes both with the cycled budgets until the fiber
@@ -196,39 +180,17 @@ impl Pair {
     }
 }
 
-pub fn diff_cfg(
-    m: &Module,
-    reg: &HostRegistry<Hs>,
-    entry: &str,
-    args: &[u64],
-    budgets: &[u64],
-    cfg: &Cfg,
-) -> Snap {
+pub fn diff_cfg(m: &Module, reg: &HostRegistry<Hs>, entry: &str, args: &[u64], budgets: &[u64], cfg: &Cfg) -> Snap {
     Pair::new(m, reg, cfg).run(entry, args, budgets)
 }
 
-pub fn diff(
-    m: &Module,
-    reg: &HostRegistry<Hs>,
-    entry: &str,
-    args: &[u64],
-    budgets: &[u64],
-) -> Snap {
+pub fn diff(m: &Module, reg: &HostRegistry<Hs>, entry: &str, args: &[u64], budgets: &[u64]) -> Snap {
     diff_cfg(m, reg, entry, args, budgets, &Cfg::default())
 }
 
 /// The standard budget sequences.
 pub fn budget_sets() -> Vec<Vec<u64>> {
-    vec![
-        vec![u64::MAX],
-        vec![1],
-        vec![2],
-        vec![3],
-        vec![7],
-        vec![1000],
-        vec![5, 1, 9, 2, 100],
-        vec![0, 4, 0, 1, u64::MAX],
-    ]
+    vec![vec![u64::MAX], vec![1], vec![2], vec![3], vec![7], vec![1000], vec![5, 1, 9, 2, 100], vec![0, 4, 0, 1, u64::MAX]]
 }
 
 /// Like `diff_cfg` over every standard budget set.
@@ -262,11 +224,7 @@ pub fn cross(
     for k in 0..MAX_STEPS {
         let budget = budgets[k % budgets.len()];
         let jit = pattern[k % pattern.len()];
-        b.set_backend(if jit {
-            Some(Box::new(JitBackend::<Hs>::new(Arc::clone(code))))
-        } else {
-            None
-        });
+        b.set_backend(if jit { Some(Box::new(JitBackend::<Hs>::new(Arc::clone(code)))) } else { None });
         let (ea, ua) = a.resume_units(fa, &mut ha, budget);
         let (eb, ub) = b.resume_units(fb, &mut hb, budget);
         let sa = snap(&a, fa, ea.clone(), ua, &ha, cfg.nan);
@@ -301,11 +259,7 @@ pub fn fuzz_case(seed: u64) -> Result<Outcome, String> {
         limits: case.limits,
         jit: JitOptions {
             verify: seed % 8 == 0,
-            opt_level: if case.opt_none {
-                OptLevel::None
-            } else {
-                OptLevel::Speed
-            },
+            opt_level: if case.opt_none { OptLevel::None } else { OptLevel::Speed },
             ..JitOptions::default()
         },
         nan: false,
@@ -326,11 +280,7 @@ pub fn fuzz_case(seed: u64) -> Result<Outcome, String> {
         let budget = case.budgets[k % case.budgets.len()];
         let jit = case.rng.chance(2, 3);
         pattern.push(jit);
-        c.set_backend(if jit {
-            Some(Box::new(JitBackend::<Hs>::new(Arc::clone(&code))))
-        } else {
-            None
-        });
+        c.set_backend(if jit { Some(Box::new(JitBackend::<Hs>::new(Arc::clone(&code)))) } else { None });
         let (ea, ua) = a.resume_units(fa, &mut ha, budget);
         let (eb, ub) = b.resume_units(fb, &mut hb, budget);
         let (ec, uc) = c.resume_units(fc, &mut hc, budget);
@@ -345,28 +295,14 @@ pub fn fuzz_case(seed: u64) -> Result<Outcome, String> {
         };
         units += ua;
         if sa != sb {
-            return Err(format!(
-                "JIT differs: {}\n interpreter: {sa:?}\n jit:         {sb:?}",
-                ctx()
-            ));
+            return Err(format!("JIT differs: {}\n interpreter: {sa:?}\n jit:         {sb:?}", ctx()));
         }
         if sa != sc {
-            return Err(format!(
-                "switching differs: {}\n interpreter: {sa:?}\n switching:  {sc:?}",
-                ctx()
-            ));
+            return Err(format!("switching differs: {}\n interpreter: {sa:?}\n switching:  {sc:?}", ctx()));
         }
         if matches!(ea, Exit::Done | Exit::Trap(_)) {
-            return Ok(Outcome {
-                steps: k + 1,
-                units,
-                end: format!("{:?}", ea),
-            });
+            return Ok(Outcome { steps: k + 1, units, end: format!("{:?}", ea) });
         }
     }
-    Ok(Outcome {
-        steps: CAP,
-        units,
-        end: "cap".into(),
-    })
+    Ok(Outcome { steps: CAP, units, end: "cap".into() })
 }

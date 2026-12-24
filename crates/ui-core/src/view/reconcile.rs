@@ -134,4 +134,3 @@ fn reconcile_node<Msg: Clone>(tree: &mut UiTree, id: WidgetId, el: El<Msg>, pref
     };
     reconcile_children(tree, id, children, child_prefix, table);
 }
-

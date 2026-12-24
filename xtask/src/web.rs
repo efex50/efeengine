@@ -24,8 +24,7 @@ pub fn build(project: &Project, ex: &Example, release: bool) -> Result<PathBuf> 
 
     step(format!("cargo build ({profile}) {} for {WASM_TARGET}", ex.package));
     let mut cmd = cargo_nightly();
-    cmd.args(["build", "--lib", "-p", &ex.package, "--target", WASM_TARGET])
-        .args(["-Z", "build-std=panic_abort,std"]);
+    cmd.args(["build", "--lib", "-p", &ex.package, "--target", WASM_TARGET]).args(["-Z", "build-std=panic_abort,std"]);
     if release {
         cmd.arg("--release");
     }
@@ -44,10 +43,7 @@ pub fn build(project: &Project, ex: &Example, release: bool) -> Result<PathBuf> 
 
     step("wasm-bindgen --target web");
     let mut wb = Command::new(&wasm_bindgen);
-    wb.args(["--target", "web", "--out-dir"])
-        .arg(out.join("pkg"))
-        .args(["--out-name", &crate_name])
-        .arg(&wasm);
+    wb.args(["--target", "web", "--out-dir"]).arg(out.join("pkg")).args(["--out-name", &crate_name]).arg(&wasm);
     run(wb)?;
 
     step(format!("assembling {}", out.display()));
@@ -72,9 +68,7 @@ pub fn build(project: &Project, ex: &Example, release: bool) -> Result<PathBuf> 
 /// Copy templates/web (and its subdirectories, e.g. icons/) into `out`, replacing
 /// {{CRATE}} / {{TITLE}} in text files.
 fn copy_template(tpl: &Path, out: &Path, crate_name: &str, title: &str) -> Result<()> {
-    let mut entries: Vec<_> = fs::read_dir(tpl)
-        .with_context(|| format!("reading {}", tpl.display()))?
-        .collect::<Result<_, _>>()?;
+    let mut entries: Vec<_> = fs::read_dir(tpl).with_context(|| format!("reading {}", tpl.display()))?.collect::<Result<_, _>>()?;
     entries.sort_by_key(|e| e.file_name());
     for e in entries {
         let name = e.file_name();

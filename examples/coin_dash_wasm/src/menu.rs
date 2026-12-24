@@ -47,12 +47,7 @@ pub struct Menu {
 
 impl Menu {
     pub fn new(start_playing: bool) -> Self {
-        Menu {
-            screen: if start_playing { Screen::Playing } else { Screen::Main },
-            settings_open: false,
-            volume: 0.8,
-            fullscreen: false,
-        }
+        Menu { screen: if start_playing { Screen::Playing } else { Screen::Main }, settings_open: false, volume: 0.8, fullscreen: false }
     }
 
     /// True while gameplay should advance (no modal menu is open).
@@ -179,13 +174,7 @@ fn settings_menu(m: &Menu) -> El<MenuMsg> {
 
 fn hud(cx: &ViewCx) -> El<MenuMsg> {
     let line = match cx.res::<Game>() {
-        Some(g) => format!(
-            "Score {}   Round {}   Coins left {}   Lives {}",
-            g.score(),
-            g.round(),
-            g.coins_left(),
-            g.lives()
-        ),
+        Some(g) => format!("Score {}   Round {}   Coins left {}   Lives {}", g.score(), g.round(), g.coins_left(), g.lives()),
         None => String::new(),
     };
     let mut col = column![text(line).key("stats"), text("Esc: pause").class("muted").key("hint")]
@@ -206,9 +195,7 @@ fn hud_drag(cx: &mut Ctx) {
     let pressed = cx.input.mouse_pressed(MouseButton::Left);
     let just = cx.input.mouse_just_pressed(MouseButton::Left);
     let Some(d) = cx.resources.get_mut::<HudDrag>() else { return };
-    if just
-        && let Some(p) = pos
-    {
+    if just && let Some(p) = pos {
         let rel = p - d.offset;
         if rel.x >= 0.0 && rel.y >= 0.0 && rel.x <= HUD_GRAB.x && rel.y <= HUD_GRAB.y {
             d.dragging = true;

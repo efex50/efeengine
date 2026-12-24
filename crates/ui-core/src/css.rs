@@ -28,11 +28,7 @@ pub fn fmt_float(v: f32) -> String {
     if s.contains('.') {
         s = s.trim_end_matches('0').trim_end_matches('.').to_string();
     }
-    if s.is_empty() || s == "-0" {
-        "0".to_string()
-    } else {
-        s
-    }
+    if s.is_empty() || s == "-0" { "0".to_string() } else { s }
 }
 
 /// Formats a [`Color`] as `rgba(r, g, b, a)` where r, g, b are 0..=255 integers and alpha has up to 3 decimals.
@@ -55,9 +51,7 @@ pub fn class_class(name: &str) -> String {
     while let Some(c) = chars.next() {
         let is_leading_digit = idx == 0 && c.is_ascii_digit();
         let is_hyphen_before_digit = c == '-' && chars.peek().map_or(false, |next| next.is_ascii_digit());
-        let keep = (c.is_ascii_alphanumeric() || c == '_' || c == '-')
-            && !is_leading_digit
-            && !is_hyphen_before_digit;
+        let keep = (c.is_ascii_alphanumeric() || c == '_' || c == '-') && !is_leading_digit && !is_hyphen_before_digit;
 
         if keep {
             out.push(c);
@@ -126,13 +120,7 @@ pub fn declarations(style: &Style, parent: Option<Direction>) -> Vec<(&'static s
     if let Some(pad) = style.padding {
         decls.push((
             "padding",
-            format!(
-                "{}px {}px {}px {}px",
-                fmt_float(pad.top),
-                fmt_float(pad.right),
-                fmt_float(pad.bottom),
-                fmt_float(pad.left)
-            ),
+            format!("{}px {}px {}px {}px", fmt_float(pad.top), fmt_float(pad.right), fmt_float(pad.bottom), fmt_float(pad.left)),
         ));
     }
 
@@ -283,11 +271,7 @@ pub fn declarations(style: &Style, parent: Option<Direction>) -> Vec<(&'static s
 /// optionally each with `" !important"`.
 pub fn declarations_text(decls: &[(&'static str, String)], important: bool) -> String {
     let suffix = if important { " !important" } else { "" };
-    decls
-        .iter()
-        .map(|(k, v)| format!("{}: {}{}", k, v, suffix))
-        .collect::<Vec<_>>()
-        .join("; ")
+    decls.iter().map(|(k, v)| format!("{}: {}{}", k, v, suffix)).collect::<Vec<_>>().join("; ")
 }
 
 /// Inline style declarations for a layer root inside the `#ui` layer element.
@@ -306,14 +290,7 @@ pub fn layer_declarations(layer: &Layer) -> Vec<(&'static str, String)> {
         Anchor::Center => {
             decls.push(("left", "50%".to_string()));
             decls.push(("top", "50%".to_string()));
-            decls.push((
-                "transform",
-                format!(
-                    "translate(calc(-50% + {}px), calc(-50% + {}px))",
-                    fmt_float(x),
-                    fmt_float(y)
-                ),
-            ));
+            decls.push(("transform", format!("translate(calc(-50% + {}px), calc(-50% + {}px))", fmt_float(x), fmt_float(y))));
         }
         Anchor::TopLeft => {
             decls.push(("left", format!("{}px", fmt_float(x))));
@@ -396,10 +373,7 @@ pub fn theme_state_stylesheet(theme: &Theme) -> String {
             match state {
                 State::Hovered => format!("{}:hover:not([{}])", sel, DISABLED_ATTR),
                 State::Pressed => format!("{}:active:not([{}])", sel, DISABLED_ATTR),
-                State::Focused => format!(
-                    "{}:focus-visible:not([{}]), {}:focus-within:not([{}])",
-                    sel, DISABLED_ATTR, sel, DISABLED_ATTR
-                ),
+                State::Focused => format!("{}:focus-visible:not([{}]), {}:focus-within:not([{}])", sel, DISABLED_ATTR, sel, DISABLED_ATTR),
                 State::Disabled => format!("{}[{}]", sel, DISABLED_ATTR),
             }
         };
@@ -560,19 +534,7 @@ mod tests {
         assert_eq!(class_class("menu_★"), "efui-c-menu__u2605_");
 
         // Injective: distinct inputs map to distinct class names
-        let samples = [
-            "panel",
-            "1panel",
-            "panel1",
-            "a b",
-            "a_b",
-            "a-b",
-            "foo.bar",
-            "foo:bar",
-            "danger",
-            "-1",
-            "1",
-        ];
+        let samples = ["panel", "1panel", "panel1", "a b", "a_b", "a-b", "foo.bar", "foo:bar", "danger", "-1", "1"];
         let mut classes = std::collections::HashSet::new();
         for &s in &samples {
             assert!(classes.insert(class_class(s)), "Collision for {}", s);
@@ -643,10 +605,7 @@ mod tests {
 
         // Px
         let px_w = Style::new().width(Size::Px(150.0));
-        assert_eq!(
-            declarations(&px_w, Some(Direction::Row)),
-            vec![("width", "150px".to_string()), ("flex-shrink", "0".to_string())]
-        );
+        assert_eq!(declarations(&px_w, Some(Direction::Row)), vec![("width", "150px".to_string()), ("flex-shrink", "0".to_string())]);
         assert_eq!(declarations(&px_w, Some(Direction::Column)), vec![("width", "150px".to_string())]);
 
         // Auto produces nothing
@@ -658,10 +617,7 @@ mod tests {
     fn test_declarations_text() {
         let decls = vec![("color", "red".to_string()), ("font-size", "16px".to_string())];
         assert_eq!(declarations_text(&decls, false), "color: red; font-size: 16px");
-        assert_eq!(
-            declarations_text(&decls, true),
-            "color: red !important; font-size: 16px !important"
-        );
+        assert_eq!(declarations_text(&decls, true), "color: red !important; font-size: 16px !important");
         assert_eq!(declarations_text(&[], false), "");
     }
 
@@ -688,10 +644,7 @@ mod tests {
                 ("position", "absolute".to_string()),
                 ("left", "50%".to_string()),
                 ("top", "50%".to_string()),
-                (
-                    "transform",
-                    "translate(calc(-50% + 5px), calc(-50% + -10px))".to_string()
-                ),
+                ("transform", "translate(calc(-50% + 5px), calc(-50% + -10px))".to_string()),
                 ("z-index", "10".to_string()),
                 ("display", "flex".to_string()),
                 ("pointer-events", "auto".to_string()),
@@ -777,7 +730,9 @@ mod tests {
         assert!(lines[0].starts_with(".efui-k-button:hover:not([data-efui-disabled]) {"));
         assert!(lines[1].starts_with(".efui-c-panel:hover:not([data-efui-disabled]) {"));
         assert!(lines[2].starts_with(".efui-k-button:active:not([data-efui-disabled]) {"));
-        assert!(lines[3].starts_with(".efui-k-button:focus-visible:not([data-efui-disabled]), .efui-k-button:focus-within:not([data-efui-disabled]) {"));
+        assert!(lines[3].starts_with(
+            ".efui-k-button:focus-visible:not([data-efui-disabled]), .efui-k-button:focus-within:not([data-efui-disabled]) {"
+        ));
         assert!(lines[4].starts_with(".efui-k-button[data-efui-disabled] {"));
         assert!(lines[5].starts_with(".efui-c-panel[data-efui-disabled] {"));
 

@@ -22,11 +22,11 @@ use efevm::api::{ApiIndex, ApiType, Prim, StructDesc};
 use efevm::{FuncType, Op, ValType};
 
 use super::ast::{
-    self, AType, DataDecl, DataKind, EventForm, EventImportDecl, FuncDecl, GlobalDecl, Ident, ImportDecl,
-    Item, Operand, ProvideEventDecl, Span, TableDecl, TableEntry, Ty,
+    self, AType, DataDecl, DataKind, EventForm, EventImportDecl, FuncDecl, GlobalDecl, Ident, ImportDecl, Item, Operand, ProvideEventDecl,
+    Span, TableDecl, TableEntry, Ty,
 };
 use super::diag::{did_you_mean, Diagnostic};
-use crate::link::{self, layout::MAX_SCRATCH, DefineCx, ProvideType, ResolveCx, Resolved, Space, Symbol, SymRef};
+use crate::link::{self, layout::MAX_SCRATCH, DefineCx, ProvideType, ResolveCx, Resolved, Space, SymRef, Symbol};
 use consts::{Fail, Fold};
 use value::{raw_reg, type_val, Konst, Val};
 
@@ -36,9 +36,8 @@ mod value;
 
 /// Reserved words: they cannot be declared as names of anything.
 pub(crate) const RESERVED: &[&str] = &[
-    "import", "memory", "const", "global", "table", "fn", "export", "mut", "reg", "nregs", "null",
-    "db", "dw", "dd", "dq", "resb", "i32", "i64", "f32", "f64", "inf", "nan", "use", "as", "pub",
-    "provide", "struct", "scratch",
+    "import", "memory", "const", "global", "table", "fn", "export", "mut", "reg", "nregs", "null", "db", "dw", "dd", "dq", "resb", "i32",
+    "i64", "f32", "f64", "inf", "nan", "use", "as", "pub", "provide", "struct", "scratch",
 ];
 
 type Res<T> = Result<T, Diagnostic>;
@@ -121,10 +120,7 @@ fn val_type(t: Ty) -> ValType {
 }
 
 fn func_type(params: &[ast::TypeRef], results: &[ast::TypeRef]) -> FuncType {
-    FuncType::new(
-        params.iter().map(|t| val_type(t.ty)),
-        results.iter().map(|t| val_type(t.ty)),
-    )
+    FuncType::new(params.iter().map(|t| val_type(t.ty)), results.iter().map(|t| val_type(t.ty)))
 }
 
 fn ty_of_val(t: ValType) -> Ty {
@@ -163,11 +159,7 @@ impl<'a> Env<'a> {
     }
 
     fn err(&self, span: Span, msg: impl Into<String>) -> Diagnostic {
-        let text = if span.line == 0 {
-            ""
-        } else {
-            self.lines.get((span.line as usize).saturating_sub(1)).copied().unwrap_or("")
-        };
+        let text = if span.line == 0 { "" } else { self.lines.get((span.line as usize).saturating_sub(1)).copied().unwrap_or("") };
         Diagnostic::with_line(self.file, text, span, msg)
     }
 
@@ -199,14 +191,7 @@ impl<'a> Env<'a> {
         }
     }
 
-    fn define_value(
-        &mut self,
-        name: &str,
-        span: Span,
-        val: Val,
-        kind: VKind,
-        diags: &mut Vec<Diagnostic>,
-    ) -> bool {
+    fn define_value(&mut self, name: &str, span: Span, val: Val, kind: VKind, diags: &mut Vec<Diagnostic>) -> bool {
         if let Some(prev) = self.values.get(name).map(|p| p.span).or_else(|| self.structs.get(name).copied()) {
             let d = self.err(span, format!("duplicate definition of `{name}`"));
             diags.push(self.first_defined(d, prev));
@@ -279,10 +264,7 @@ impl<'a> Env<'a> {
                 None => Err(self.unknown_value(id)),
             },
             Operand::Expr(ce) => self.eval_known(ce),
-            other => Err(self.err(
-                other.span(),
-                format!("expected a literal or a constant, found {}", value::describe(other)),
-            )),
+            other => Err(self.err(other.span(), format!("expected a literal or a constant, found {}", value::describe(other)))),
         }
     }
 }
@@ -317,9 +299,7 @@ fn data_value(env: &Env, kind: DataKind, op: &Operand, out: &mut Vec<u8>) -> Res
     };
     match kind {
         DataKind::Db => out.push(ranged(-128, 255, "a byte (-128..=255)")? as u8),
-        DataKind::Dw => {
-            out.extend_from_slice(&(ranged(-32768, 65535, "16 bits")? as u16).to_le_bytes())
-        }
+        DataKind::Dw => out.extend_from_slice(&(ranged(-32768, 65535, "16 bits")? as u16).to_le_bytes()),
         DataKind::Dd | DataKind::Dq => {
             let wide = kind == DataKind::Dq;
             let ty = match (&val, wide) {
@@ -361,10 +341,8 @@ fn konst_bits(k: Konst) -> u64 {
 /// constant of the same name.
 fn define_api_consts(env: &mut Env, api: &ApiIndex) {
     for t in &api.types {
-        let mut consts: Vec<(String, i128)> = vec![
-            (format!("{}.size", t.name), i128::from(t.size)),
-            (format!("{}.align", t.name), i128::from(t.align)),
-        ];
+        let mut consts: Vec<(String, i128)> =
+            vec![(format!("{}.size", t.name), i128::from(t.size)), (format!("{}.align", t.name), i128::from(t.align))];
         if let Some(id) = t.component {
             consts.push((format!("{}.id", t.name), i128::from(id)));
         }
@@ -453,17 +431,7 @@ impl<'a> Unit<'a> {
         uses: Vec<Option<usize>>,
         api: Option<&'a ApiIndex>,
     ) -> Unit<'a> {
-        Unit {
-            file,
-            namespace: namespace.to_string(),
-            index,
-            src,
-            lines: split_lines(src),
-            module,
-            uses,
-            api,
-            state: None,
-        }
+        Unit { file, namespace: namespace.to_string(), index, src, lines: split_lines(src), module, uses, api, state: None }
     }
 
     fn declare_all(&self, prior: &link::Declared<'_>, diags: &mut Vec<Diagnostic>) -> (State<'a>, link::Decls) {
@@ -511,12 +479,7 @@ impl<'a> Unit<'a> {
         for (k, u) in uses.iter().enumerate() {
             let alias = match &u.alias {
                 Some(a) => a.name.clone(),
-                None => String::from_utf8_lossy(&u.path)
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or("")
-                    .trim_end_matches(".efa")
-                    .to_string(),
+                None => String::from_utf8_lossy(&u.path).rsplit('/').next().unwrap_or("").trim_end_matches(".efa").to_string(),
             };
             if let Some(Some(unit)) = self.uses.get(k) {
                 if !early_aliases.iter().any(|(a, _)| *a == alias) {
@@ -576,20 +539,15 @@ impl<'a> Unit<'a> {
                         Val::Float(t) => link::ConstValue::Float(t.clone()),
                     };
                     if env.define_value(&c.name.name, c.name.span, val, VKind::Const, diags) {
-                        out.consts.push(link::ConstDecl {
-                            name: c.name.name.clone(),
-                            value,
-                            public: c.public,
-                            span: c.name.span,
-                        });
+                        out.consts.push(link::ConstDecl { name: c.name.name.clone(), value, public: c.public, span: c.name.span });
                     }
                 }
                 Err(Fail::Late(l)) => {
                     if c.public {
-                        diags.push(env.err(
-                            c.name.span,
-                            format!("`pub const {}` must be known when the file is assembled", c.name.name),
-                        ).with_note(l.message().replace("; it cannot be used here", "")));
+                        diags.push(
+                            env.err(c.name.span, format!("`pub const {}` must be known when the file is assembled", c.name.name))
+                                .with_note(l.message().replace("; it cannot be used here", "")),
+                        );
                     } else if env.define_value(&c.name.name, c.name.span, Val::Int(0), VKind::LateConst, diags) {
                         late.push(c);
                     }
@@ -605,10 +563,7 @@ impl<'a> Unit<'a> {
             }
             let name = &s.name.name;
             if api.is_some_and(|a| a.types.iter().any(|t| &t.name == name)) {
-                diags.push(env.err(
-                    s.name.span,
-                    format!("struct `{name}` has the same name as a struct of the API index"),
-                ));
+                diags.push(env.err(s.name.span, format!("struct `{name}` has the same name as a struct of the API index")));
                 continue;
             }
             if let Some(prev) = env.structs.get(name).copied().or_else(|| env.values.get(name).map(|v| v.span)) {
@@ -628,12 +583,7 @@ impl<'a> Unit<'a> {
                     env.values.insert(cname, ValueInfo { val: Val::Int(v), span: s.name.span, kind: VKind::Const });
                 }
             }
-            out.structs.push(link::StructDecl {
-                desc,
-                public: s.public || s.exported,
-                export: s.exported,
-                span: s.name.span,
-            });
+            out.structs.push(link::StructDecl { desc, public: s.public || s.exported, export: s.exported, span: s.name.span });
         }
 
         // Imports, then functions: one index space.
@@ -642,13 +592,9 @@ impl<'a> Unit<'a> {
             let (ns, name) = match imp.split() {
                 Some((a, b)) if !a.is_empty() && !b.is_empty() => (a.to_string(), b.to_string()),
                 _ => {
-                    diags.push(env.err(
-                        imp.qualified.span,
-                        format!(
-                            "import `{}` needs a namespace: write `namespace.name`",
-                            imp.qualified.name
-                        ),
-                    ));
+                    diags.push(
+                        env.err(imp.qualified.span, format!("import `{}` needs a namespace: write `namespace.name`", imp.qualified.name)),
+                    );
                     (String::new(), imp.qualified.name.clone())
                 }
             };
@@ -734,18 +680,9 @@ impl<'a> Unit<'a> {
                 ));
             } else if !env.values.contains_key(&len_name) {
                 env.value_names.push(len_name.clone());
-                env.values.insert(
-                    len_name,
-                    ValueInfo { val: Val::Int(i128::from(len)), span, kind: VKind::DataLen },
-                );
+                env.values.insert(len_name, ValueInfo { val: Val::Int(i128::from(len)), span, kind: VKind::DataLen });
             }
-            out.data.push(link::DataDecl {
-                name: d.name.name.clone(),
-                size: len,
-                align: 8,
-                public: d.public,
-                span,
-            });
+            out.data.push(link::DataDecl { name: d.name.name.clone(), size: len, align: 8, public: d.public, span });
         }
 
         // Globals (initial values come in `resolve`).
@@ -757,10 +694,7 @@ impl<'a> Unit<'a> {
                 false
             } else {
                 env.global_names.push(g.name.name.clone());
-                env.globals.insert(
-                    g.name.name.clone(),
-                    GlobalInfo { index: idx(k), ty: g.ty.ty, span: g.name.span, local: Some(k) },
-                );
+                env.globals.insert(g.name.name.clone(), GlobalInfo { index: idx(k), ty: g.ty.ty, span: g.name.span, local: Some(k) });
                 true
             };
             out.globals.push(link::GlobalDecl {
@@ -796,10 +730,7 @@ impl<'a> Unit<'a> {
                 match u32::try_from(v) {
                     Ok(v) => Some(v),
                     Err(_) => {
-                        diags.push(env.err(
-                            op.span(),
-                            format!("memory size {v} must be a non-negative number that fits in u32"),
-                        ));
+                        diags.push(env.err(op.span(), format!("memory size {v} must be a non-negative number that fits in u32")));
                         None
                     }
                 }
@@ -833,10 +764,7 @@ impl<'a> Unit<'a> {
                 Some(v) if (0..=i128::from(MAX_SCRATCH)).contains(&v) => {
                     out.scratch = Some(link::ScratchDecl { size: v as u32, span: s.span });
                 }
-                Some(v) => diags.push(env.err(
-                    s.size.span(),
-                    format!("scratch size {v} is out of range (0 ..= {MAX_SCRATCH} bytes)"),
-                )),
+                Some(v) => diags.push(env.err(s.size.span(), format!("scratch size {v} is out of range (0 ..= {MAX_SCRATCH} bytes)"))),
                 None => {}
             }
         }
@@ -879,9 +807,7 @@ impl<'a> Unit<'a> {
                 Some("a function")
             } else if env.globals.contains_key(&alias.name) {
                 Some("a global")
-            } else if env.structs.contains_key(&alias.name)
-                || api.is_some_and(|a| a.types.iter().any(|t| t.name == alias.name))
-            {
+            } else if env.structs.contains_key(&alias.name) || api.is_some_and(|a| a.types.iter().any(|t| t.name == alias.name)) {
                 Some("a struct")
             } else if env.values.get(&alias.name).is_some_and(|v| matches!(v.kind, VKind::Const | VKind::LateConst)) {
                 Some("a constant")
@@ -893,10 +819,10 @@ impl<'a> Unit<'a> {
                 None
             };
             if let Some(what) = conflict {
-                diags.push(env.err(
-                    alias.span,
-                    format!("alias `{}` conflicts with {what} of the same name in this file", alias.name),
-                ).with_note("choose another alias with `as`, so that every dotted name has one meaning"));
+                diags.push(
+                    env.err(alias.span, format!("alias `{}` conflicts with {what} of the same name in this file", alias.name))
+                        .with_note("choose another alias with `as`, so that every dotted name has one meaning"),
+                );
                 continue;
             }
             if let Some(Some(unit)) = self.uses.get(k) {
@@ -987,14 +913,7 @@ impl<'a> Unit<'a> {
                 },
             };
             if let (true, Some(target)) = (ok, target) {
-                out.provides.push(link::ProvideDecl {
-                    name: p.name.name.clone(),
-                    params,
-                    results,
-                    doc,
-                    target,
-                    span: p.name.span,
-                });
+                out.provides.push(link::ProvideDecl { name: p.name.name.clone(), params, results, doc, target, span: p.name.span });
             }
         }
 
@@ -1056,9 +975,7 @@ impl<'a> Unit<'a> {
                     None => continue,
                 },
             };
-            let hint = api.and_then(|a| {
-                did_you_mean(&full, a.events.iter().map(|e| format!("{}.{}", e.namespace, e.name)))
-            });
+            let hint = api.and_then(|a| did_you_mean(&full, a.events.iter().map(|e| format!("{}.{}", e.namespace, e.name))));
             let (payload, unindexed) = match (api, api.and_then(|a| a.event(&ns, &name)), explicit) {
                 (Some(_), Some(e), exp) => {
                     let from_index = match &e.payload {
@@ -1136,12 +1053,7 @@ impl<'a> Unit<'a> {
                     None => continue,
                 },
             };
-            out.provided_events.push(link::ProvideEventDecl {
-                name: pe.name.name.clone(),
-                payload,
-                doc,
-                span: pe.name.span,
-            });
+            out.provided_events.push(link::ProvideEventDecl { name: pe.name.name.clone(), payload, doc, span: pe.name.span });
         }
 
         // Functions, with their exports (only the first definition of a name is exported).
@@ -1340,11 +1252,7 @@ impl<'a> link::Unit for Unit<'a> {
     }
 
     fn diagnostic(&self, span: Span, message: String) -> Diagnostic {
-        let text = if span.line == 0 {
-            ""
-        } else {
-            self.lines.get((span.line as usize).saturating_sub(1)).copied().unwrap_or("")
-        };
+        let text = if span.line == 0 { "" } else { self.lines.get((span.line as usize).saturating_sub(1)).copied().unwrap_or("") };
         Diagnostic::with_line(self.file, text, span, message)
     }
 }

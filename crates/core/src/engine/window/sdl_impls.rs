@@ -404,11 +404,7 @@ fn layout_lookup_mods(keymod: Mod) -> Mod {
 /// Logical (layout-aware) key. `keycode` is what SDL resolved for the event; when it is
 /// `None` (layouts whose keys are outside the sdl3 `Keycode` enum, e.g. Turkish) the
 /// scancode is resolved through `SDL_GetKeyFromScancode`.
-pub(super) fn logical_key(
-    keycode: Option<Keycode>,
-    scancode: Option<Scancode>,
-    keymod: Mod,
-) -> Key {
+pub(super) fn logical_key(keycode: Option<Keycode>, scancode: Option<Scancode>, keymod: Mod) -> Key {
     if let Some(k) = keycode {
         if matches!(k, Keycode::Again) {
             // No W3C named key (Redo is not Again).
@@ -427,11 +423,7 @@ pub(super) fn logical_key(
     };
     // SAFETY: pure lookup in SDL's keymap; no pointers involved.
     let raw = unsafe {
-        sdl3::sys::keyboard::SDL_GetKeyFromScancode(
-            sc.into(),
-            sdl3::sys::keycode::SDL_Keymod(layout_lookup_mods(keymod).bits()),
-            false,
-        )
+        sdl3::sys::keyboard::SDL_GetKeyFromScancode(sc.into(), sdl3::sys::keycode::SDL_Keymod(layout_lookup_mods(keymod).bits()), false)
     };
     // u32 -> i32 wraps for values with the high bits set, which then fail the checks.
     match i32::try_from(raw.0) {
@@ -484,16 +476,10 @@ mod tests {
     fn physical_mapping() {
         assert_eq!(physical_key(None), KeyCode::Unknown);
         assert_eq!(physical_key(Some(Scancode::A)), KeyCode::A);
-        assert_eq!(
-            physical_key(Some(Scancode::NonUsBackslash)),
-            KeyCode::IntlBackslash
-        );
+        assert_eq!(physical_key(Some(Scancode::NonUsBackslash)), KeyCode::IntlBackslash);
         assert_eq!(physical_key(Some(Scancode::Menu)), KeyCode::ContextMenu);
         assert_eq!(physical_key(Some(Scancode::F20)), KeyCode::F20);
-        assert_eq!(
-            physical_key(Some(Scancode::AcBookmarks)),
-            KeyCode::BrowserFavorites
-        );
+        assert_eq!(physical_key(Some(Scancode::AcBookmarks)), KeyCode::BrowserFavorites);
         assert_eq!(physical_key(Some(Scancode::Execute)), KeyCode::Unknown);
         assert_eq!(physical_key(Some(Scancode::NonUsHash)), KeyCode::Backslash);
     }
@@ -501,46 +487,16 @@ mod tests {
     #[test]
     fn keypad_logical_keys() {
         let none = Mod::empty();
-        assert_eq!(
-            logical_key(Some(Keycode::Kp0), None, none),
-            Key::character("0")
-        );
-        assert_eq!(
-            logical_key(Some(Keycode::Kp9), None, none),
-            Key::character("9")
-        );
-        assert_eq!(
-            logical_key(Some(Keycode::KpPeriod), None, none),
-            Key::character(".")
-        );
-        assert_eq!(
-            logical_key(Some(Keycode::KpDivide), None, none),
-            Key::character("/")
-        );
-        assert_eq!(
-            logical_key(Some(Keycode::KpMultiply), None, none),
-            Key::character("*")
-        );
-        assert_eq!(
-            logical_key(Some(Keycode::KpMinus), None, none),
-            Key::character("-")
-        );
-        assert_eq!(
-            logical_key(Some(Keycode::KpPlus), None, none),
-            Key::character("+")
-        );
-        assert_eq!(
-            logical_key(Some(Keycode::KpEquals), None, none),
-            Key::character("=")
-        );
-        assert_eq!(
-            logical_key(Some(Keycode::KpComma), None, none),
-            Key::character(",")
-        );
-        assert_eq!(
-            logical_key(Some(Keycode::KpEnter), None, none),
-            Key::Named(NamedKey::Enter)
-        );
+        assert_eq!(logical_key(Some(Keycode::Kp0), None, none), Key::character("0"));
+        assert_eq!(logical_key(Some(Keycode::Kp9), None, none), Key::character("9"));
+        assert_eq!(logical_key(Some(Keycode::KpPeriod), None, none), Key::character("."));
+        assert_eq!(logical_key(Some(Keycode::KpDivide), None, none), Key::character("/"));
+        assert_eq!(logical_key(Some(Keycode::KpMultiply), None, none), Key::character("*"));
+        assert_eq!(logical_key(Some(Keycode::KpMinus), None, none), Key::character("-"));
+        assert_eq!(logical_key(Some(Keycode::KpPlus), None, none), Key::character("+"));
+        assert_eq!(logical_key(Some(Keycode::KpEquals), None, none), Key::character("="));
+        assert_eq!(logical_key(Some(Keycode::KpComma), None, none), Key::character(","));
+        assert_eq!(logical_key(Some(Keycode::KpEnter), None, none), Key::Named(NamedKey::Enter));
     }
 
     #[test]
@@ -553,26 +509,11 @@ mod tests {
     #[test]
     fn logical_mapping() {
         let none = Mod::empty();
-        assert_eq!(
-            logical_key(Some(Keycode::Return), None, none),
-            Key::Named(NamedKey::Enter)
-        );
-        assert_eq!(
-            logical_key(Some(Keycode::RShift), None, none),
-            Key::Named(NamedKey::Shift)
-        );
-        assert_eq!(
-            logical_key(Some(Keycode::Again), None, none),
-            Key::Unidentified
-        );
-        assert_eq!(
-            logical_key(Some(Keycode::A), None, none),
-            Key::character("a")
-        );
-        assert_eq!(
-            logical_key(Some(Keycode::_1), None, none),
-            Key::character("1")
-        );
+        assert_eq!(logical_key(Some(Keycode::Return), None, none), Key::Named(NamedKey::Enter));
+        assert_eq!(logical_key(Some(Keycode::RShift), None, none), Key::Named(NamedKey::Shift));
+        assert_eq!(logical_key(Some(Keycode::Again), None, none), Key::Unidentified);
+        assert_eq!(logical_key(Some(Keycode::A), None, none), Key::character("a"));
+        assert_eq!(logical_key(Some(Keycode::_1), None, none), Key::character("1"));
         assert_eq!(logical_key(None, None, none), Key::Unidentified);
     }
 
@@ -587,10 +528,7 @@ mod tests {
     #[test]
     fn modifier_mapping() {
         let m = modifiers(Mod::LSHIFTMOD | Mod::RGUIMOD | Mod::CAPSMOD | Mod::MODEMOD);
-        assert_eq!(
-            m,
-            Modifiers::LSHIFT | Modifiers::RMETA | Modifiers::CAPS_LOCK | Modifiers::ALT_GRAPH
-        );
+        assert_eq!(m, Modifiers::LSHIFT | Modifiers::RMETA | Modifiers::CAPS_LOCK | Modifiers::ALT_GRAPH);
         assert_eq!(modifiers(Mod::empty()), Modifiers::NONE);
     }
 

@@ -66,15 +66,7 @@ export fn main() {
     assert_eq!(r.ok(), Some(vec![]));
     assert_eq!(out, "hello world!\n");
     // import 0, function 1: window at r0 (no registers named), two const.i64 then the call.
-    assert_eq!(
-        code(&m, 0),
-        vec![
-            Inst::const_i64(0, 1024),
-            Inst::const_i64(1, 12),
-            i(Op::Call, 0, 0, 0),
-            i(Op::Ret, 0, 0, 0),
-        ]
-    );
+    assert_eq!(code(&m, 0), vec![Inst::const_i64(0, 1024), Inst::const_i64(1, 12), i(Op::Call, 0, 0, 0), i(Op::Ret, 0, 0, 0),]);
     assert_eq!(m.data().functions[0].nregs, 2);
 }
 
@@ -124,13 +116,7 @@ fn h(x: i32) -> i32 {
 ");
     assert_eq!(
         code(&m, 0),
-        vec![
-            Inst::const_i64(2, 5),
-            i(Op::I64Add, 1, 0, 2),
-            Inst::const_i64(2, 7),
-            i(Op::I64Sub, 1, 2, 1),
-            i(Op::Ret, 1, 0, 0),
-        ]
+        vec![Inst::const_i64(2, 5), i(Op::I64Add, 1, 0, 2), Inst::const_i64(2, 7), i(Op::I64Sub, 1, 2, 1), i(Op::Ret, 1, 0, 0),]
     );
     assert_eq!(m.data().functions[0].nregs, 3);
     assert_eq!(code(&m, 1)[0], Inst::const_f64(1, 2.0));
@@ -150,14 +136,7 @@ export fn main() -> i64 {
     ret a
 }
 ");
-    assert_eq!(
-        code(&m, 0),
-        vec![
-            i(Op::Mov, 2, 0, 0),
-            i(Op::Mov, 3, 0, 0),
-            i(Op::Ret, 2, 0, 0),
-        ]
-    );
+    assert_eq!(code(&m, 0), vec![i(Op::Mov, 2, 0, 0), i(Op::Mov, 3, 0, 0), i(Op::Ret, 2, 0, 0),]);
     assert_eq!(m.data().functions[0].nregs, 4);
     assert_eq!(
         code(&m, 1),
@@ -223,10 +202,7 @@ fn dflt(a: i64) -> i64 {
     assert_eq!(code(&m, 2), vec![Inst::const_i64(0, 5), i(Op::Ret, 0, 0, 0)]);
     assert_eq!(m.data().functions[2].nregs, 1);
     assert_eq!(code(&m, 3), vec![Inst::const_f32(0, 2.0), i(Op::Ret, 0, 0, 0)]);
-    assert_eq!(
-        code(&m, 4),
-        vec![i(Op::Mov, 2, 1, 0), Inst::const_i64(3, 9), i(Op::Ret, 2, 0, 0)]
-    );
+    assert_eq!(code(&m, 4), vec![i(Op::Mov, 2, 1, 0), Inst::const_i64(3, 9), i(Op::Ret, 2, 0, 0)]);
     assert_eq!(m.data().functions[4].nregs, 4);
     assert_eq!(code(&m, 5), vec![i(Op::Ret, 0, 0, 0)]);
     assert_eq!(m.data().functions[5].nregs, 2); // ret a returns a, a+1
@@ -275,9 +251,7 @@ fn every_op_assembles_one_to_one() {
         body.push_str(&line);
         body.push('\n');
     }
-    let src = format!(
-        "global mut g: i64 = 0\nfn f() {{\n    ret\n}}\nfn all() {{\ntop:\n{body}    unreachable\n}}\n"
-    );
+    let src = format!("global mut g: i64 = 0\nfn f() {{\n    ret\n}}\nfn all() {{\ntop:\n{body}    unreachable\n}}\n");
     let m = asm(&src);
     let ops: Vec<Op> = code(&m, 1).iter().map(|x| x.op).collect();
     let mut want: Vec<Op> = Op::ALL.to_vec();
@@ -543,20 +517,9 @@ fn helper() {
 }
 ");
     let d = m.data();
-    assert_eq!(
-        d.names.funcs,
-        vec![(0, "std.println".to_string()), (1, "main".to_string()), (2, "helper".to_string())]
-    );
+    assert_eq!(d.names.funcs, vec![(0, "std.println".to_string()), (1, "main".to_string()), (2, "helper".to_string())]);
     // Named parameters (a, c) skip the unnamed r1, then the reg names.
-    assert_eq!(
-        d.names.regs,
-        vec![
-            (1, 0, "a".to_string()),
-            (1, 2, "c".to_string()),
-            (1, 3, "x".to_string()),
-            (1, 4, "y".to_string()),
-        ]
-    );
+    assert_eq!(d.names.regs, vec![(1, 0, "a".to_string()), (1, 2, "c".to_string()), (1, 3, "x".to_string()), (1, 4, "y".to_string()),]);
     // Exports: functions first, then globals.
     assert_eq!(d.exports.len(), 2);
     assert_eq!(d.exports[0].name, "main");
@@ -564,11 +527,7 @@ fn helper() {
     assert_eq!(d.exports[1].kind, ExportKind::Global(0));
     // Lines: file once; every instruction (temporary included) at the mnemonic's position.
     assert_eq!(d.lines.files, vec!["t.efa".to_string()]);
-    let main_lines: Vec<(u32, u32, u32, u32)> = d.lines.funcs[0]
-        .entries
-        .iter()
-        .map(|e| (e.inst, e.file, e.line, e.column))
-        .collect();
+    let main_lines: Vec<(u32, u32, u32, u32)> = d.lines.funcs[0].entries.iter().map(|e| (e.inst, e.file, e.line, e.column)).collect();
     assert_eq!(main_lines, vec![(0, 0, 5, 5), (1, 0, 5, 5), (2, 0, 6, 5)]);
     assert_eq!(d.lines.funcs[0].func, 1);
     assert_eq!(d.lines.funcs[1].entries[0].line, 9);
@@ -659,10 +618,7 @@ fn diag_unknown_label_function_global_mnemonic() {
 #[test]
 fn diag_operand_count_and_kind() {
     let (m, l, c, _) = one("fn f() {\n    reg x\n    i64.add x, x\n    ret\n}\n");
-    assert_eq!(
-        (m.as_str(), l, c),
-        ("wrong number of operands for `i64.add`: expected 3, found 2", 3, 5)
-    );
+    assert_eq!((m.as_str(), l, c), ("wrong number of operands for `i64.add`: expected 3, found 2", 3, 5));
     let (m, l, c, _) = one("fn f() {\n    reg x\n    i64.add 5, x, x\n    ret\n}\n");
     assert_eq!((m.as_str(), l, c), ("expected a register, found 5", 3, 13));
     let (m, ..) = one("fn f() {\n    reg x\n    i64.load x, x, x\n    ret\n}\n");
@@ -686,10 +642,7 @@ fn diag_immediate_range_and_kind() {
 #[test]
 fn diag_missing_terminator() {
     let (m, l, c, n) = one("fn f() {\n    nop\n}\n");
-    assert_eq!(
-        (m.as_str(), l, c),
-        ("function `f` does not end in a terminator (`ret`, `jmp`, `br_table` or `unreachable`)", 3, 1)
-    );
+    assert_eq!((m.as_str(), l, c), ("function `f` does not end in a terminator (`ret`, `jmp`, `br_table` or `unreachable`)", 3, 1));
     assert!(n.is_some());
     let (m, ..) = one("fn f() {\n    reg x\n}\n");
     assert_eq!(m, "function `f` has no instructions");
@@ -836,10 +789,9 @@ mod with_api {
         t.owner = "engine".into();
         t.component = Some(77);
         r.register_type(t).unwrap();
-        r.register(
-            HostFn::new("engine.world", "spawn").doc("Create an entity.").result("e", ApiType::Entity),
-            |_, _, _| Ok(efevm::HostOk::Continue),
-        )
+        r.register(HostFn::new("engine.world", "spawn").doc("Create an entity.").result("e", ApiType::Entity), |_, _, _| {
+            Ok(efevm::HostOk::Continue)
+        })
         .unwrap();
         r.register(
             HostFn::new("engine.world", "get")
@@ -851,11 +803,8 @@ mod with_api {
             |_, _, _| Ok(efevm::HostOk::Continue),
         )
         .unwrap();
-        r.register(
-            HostFn::new("engine.log", "info").doc("Log a line.").param("text", ApiType::Str),
-            |_, _, _| Ok(efevm::HostOk::Continue),
-        )
-        .unwrap();
+        r.register(HostFn::new("engine.log", "info").doc("Log a line.").param("text", ApiType::Str), |_, _, _| Ok(efevm::HostOk::Continue))
+            .unwrap();
         r.index()
     }
 
@@ -899,7 +848,8 @@ mod with_api {
 
     #[test]
     fn matching_signature_is_accepted() {
-        asm_api("import engine.log.info(i64, i64)\nimport engine.world.get(i64, i32, i64) -> i32\nexport fn main() {\n    ret\n}\n").unwrap();
+        asm_api("import engine.log.info(i64, i64)\nimport engine.world.get(i64, i32, i64) -> i32\nexport fn main() {\n    ret\n}\n")
+            .unwrap();
     }
 
     #[test]
@@ -945,13 +895,7 @@ mod with_api {
         let consts: Vec<Inst> = (0..5).map(|k| code[k]).collect();
         assert_eq!(
             consts,
-            vec![
-                Inst::const_i64(0, 20),
-                Inst::const_i64(1, 4),
-                Inst::const_i64(2, 12),
-                Inst::const_i64(3, 77),
-                Inst::const_i64(4, 8),
-            ]
+            vec![Inst::const_i64(0, 20), Inst::const_i64(1, 4), Inst::const_i64(2, 12), Inst::const_i64(3, 77), Inst::const_i64(4, 8),]
         );
         // usable where a `const` integer is (memory size, resb)
         asm_api("buf resb Transform.size\nexport fn main() {\n    ret\n}\n").unwrap();
@@ -962,8 +906,7 @@ mod with_api {
 
     #[test]
     fn unknown_struct_constant_suggests() {
-        let (m, l, c, note) =
-            one_api("export fn main() {\n    reg a\n    const.i64 a, Transform.scal\n    ret\n}\n");
+        let (m, l, c, note) = one_api("export fn main() {\n    reg a\n    const.i64 a, Transform.scal\n    ret\n}\n");
         assert!(m.contains("Transform.scal"), "{m}");
         assert_eq!((l, c), (3, 18));
         assert_eq!(note.as_deref(), Some("did you mean `Transform.scale`?"));
@@ -973,9 +916,8 @@ mod with_api {
     fn data_symbol_collides_with_a_field_named_len() {
         // `Blob.len` would be both the data length and a field offset.
         let mut ix = index();
-        let mut blob = StructDesc::new("Blob", 8, 4)
-            .field(FieldDesc::new("len", 4, Prim::U32, 1))
-            .field(FieldDesc::new("tag", 0, Prim::U32, 1));
+        let mut blob =
+            StructDesc::new("Blob", 8, 4).field(FieldDesc::new("len", 4, Prim::U32, 1)).field(FieldDesc::new("tag", 0, Prim::U32, 1));
         blob.owner = "engine".into();
         ix.types.push(blob);
         ix.sort();
@@ -986,7 +928,8 @@ mod with_api {
         assert!(d[0].message.contains("`Blob.len`"), "{}", d[0].message);
         assert_eq!((d[0].line, d[0].column), (2, 3));
         // other data symbols are fine
-        assemble_with("Other db 1\nexport fn main() {\n    ret\n}\n", "t.efa", &AsmOptions { api: Some(&ix), ..Default::default() }).unwrap();
+        assemble_with("Other db 1\nexport fn main() {\n    ret\n}\n", "t.efa", &AsmOptions { api: Some(&ix), ..Default::default() })
+            .unwrap();
     }
 
     #[test]
@@ -995,10 +938,7 @@ mod with_api {
         let m = asm_api("import engine.log.info\nimport engine.world.spawn\nexport fn main() {\n    ret\n}\n").unwrap();
         assert_eq!(
             m.data().api,
-            Some(ApiRef {
-                hash: ix.hash(),
-                namespaces: vec![("engine.log".to_string(), 1), ("engine.world".to_string(), 3)],
-            })
+            Some(ApiRef { hash: ix.hash(), namespaces: vec![("engine.log".to_string(), 1), ("engine.world".to_string(), 3)] })
         );
         // an index with no imports still records the hash
         let m = asm_api("export fn main() {\n    ret\n}\n").unwrap();

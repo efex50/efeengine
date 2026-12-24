@@ -13,12 +13,7 @@ fn ty(p: usize, r: usize) -> FuncType {
 fn base() -> ModuleData {
     ModuleData {
         types: vec![ty(1, 1)],
-        functions: vec![Function {
-            type_idx: 0,
-            nregs: 4,
-            code: vec![Inst::new(Op::Ret, 0, 0, 0)],
-            br_tables: vec![],
-        }],
+        functions: vec![Function { type_idx: 0, nregs: 4, code: vec![Inst::new(Op::Ret, 0, 0, 0)], br_tables: vec![] }],
         ..Default::default()
     }
 }
@@ -226,10 +221,7 @@ fn br_table_index() {
     let mut m = with_code(vec![Inst::new(Op::BrTable, 0, 1, 0), ret()]);
     m.functions[0].br_tables.push(BrTable { targets: vec![], default: 0 });
     let e = reject(m);
-    assert!(
-        matches!(e, LoadError::Verify { func: Some(0), inst: Some(0), error: VerifyError::BrTableIndex }),
-        "{e:?}"
-    );
+    assert!(matches!(e, LoadError::Verify { func: Some(0), inst: Some(0), error: VerifyError::BrTableIndex }), "{e:?}");
 }
 
 #[test]
@@ -418,10 +410,7 @@ fn line_index_func() {
     // line table names a function index that is not defined
     let mut m = base();
     m.lines.files.push("a.ef".into());
-    m.lines.funcs.push(FuncLines {
-        func: 5,
-        entries: vec![LineEntry { inst: 0, file: 0, line: 1, column: 1 }],
-    });
+    m.lines.funcs.push(FuncLines { func: 5, entries: vec![LineEntry { inst: 0, file: 0, line: 1, column: 1 }] });
     let e = reject(m);
     assert!(matches!(e, LoadError::Verify { error: VerifyError::LineIndex, .. }), "{e:?}");
 }
@@ -430,10 +419,7 @@ fn line_index_func() {
 fn line_index_inst() {
     let mut m = base();
     m.lines.files.push("a.ef".into());
-    m.lines.funcs.push(FuncLines {
-        func: 0,
-        entries: vec![LineEntry { inst: 1, file: 0, line: 1, column: 1 }],
-    });
+    m.lines.funcs.push(FuncLines { func: 0, entries: vec![LineEntry { inst: 1, file: 0, line: 1, column: 1 }] });
     let e = reject(m);
     assert!(matches!(e, LoadError::Verify { error: VerifyError::LineIndex, .. }), "{e:?}");
 }
@@ -442,10 +428,7 @@ fn line_index_inst() {
 fn line_index_file() {
     let mut m = base();
     m.lines.files.push("a.ef".into());
-    m.lines.funcs.push(FuncLines {
-        func: 0,
-        entries: vec![LineEntry { inst: 0, file: 1, line: 1, column: 1 }],
-    });
+    m.lines.funcs.push(FuncLines { func: 0, entries: vec![LineEntry { inst: 0, file: 1, line: 1, column: 1 }] });
     let e = reject(m);
     assert!(matches!(e, LoadError::Verify { error: VerifyError::LineIndex, .. }), "{e:?}");
 }
@@ -454,10 +437,7 @@ fn line_index_file() {
 fn line_index_valid_accepted() {
     let mut m = base();
     m.lines.files.push("a.ef".into());
-    m.lines.funcs.push(FuncLines {
-        func: 0,
-        entries: vec![LineEntry { inst: 0, file: 0, line: 1, column: 1 }],
-    });
+    m.lines.funcs.push(FuncLines { func: 0, entries: vec![LineEntry { inst: 0, file: 0, line: 1, column: 1 }] });
     assert!(Module::new(m).is_ok());
 }
 
@@ -489,9 +469,7 @@ fn link_missing_import() {
 fn link_import_type_mismatch() {
     let m = import_module();
     let mut imports = HostRegistry::<()>::new();
-    reg_host(&mut imports, "env", "f", FuncType::new([ValType::I64], [ValType::I32]), |_c, _a, _r| {
-        Ok(HostOk::Continue)
-    });
+    reg_host(&mut imports, "env", "f", FuncType::new([ValType::I64], [ValType::I32]), |_c, _a, _r| Ok(HostOk::Continue));
     let e = common::new_instance(&m, &imports.imports(), Limits::default()).err().expect("expected link error");
     assert!(
         matches!(e, LoadError::Link(LinkError::ImportTypeMismatch { ref namespace, ref name, ref module, ref host })

@@ -3,10 +3,10 @@
 
 use std::path::Path;
 
-use efevm::{LinkError, HostOk, HostRegistry, Instance, Interface, Limits, Module, RegistryError, StructDesc};
+use efevm::{HostOk, HostRegistry, Instance, Interface, Limits, LinkError, Module, RegistryError, StructDesc};
 
-use super::{DEFAULT_BUDGET, DEFAULT_MEMORY_PAGES, LogLevel, ModuleId, ScriptError, Scripting};
 use super::host::{ModuleSlot, ScriptHost};
+use super::{DEFAULT_BUDGET, DEFAULT_MEMORY_PAGES, LogLevel, ModuleId, ScriptError, Scripting};
 use crate::engine::resources::Resources;
 
 /// Options of [`Scripting::load_mod`].
@@ -34,7 +34,15 @@ pub struct ModOptions {
 impl ModOptions {
     /// Version 1, the default budget, nothing allowed yet (add with [`allow`](Self::allow)).
     pub fn new(name: impl Into<String>) -> Self {
-        ModOptions { name: name.into(), version: 1, budget: DEFAULT_BUDGET, allowed: Vec::new(), memory_pages: DEFAULT_MEMORY_PAGES, doc: None, jit: false }
+        ModOptions {
+            name: name.into(),
+            version: 1,
+            budget: DEFAULT_BUDGET,
+            allowed: Vec::new(),
+            memory_pages: DEFAULT_MEMORY_PAGES,
+            doc: None,
+            jit: false,
+        }
     }
 
     pub fn allow(mut self, prefix: impl Into<String>) -> Self {
@@ -494,12 +502,7 @@ impl Scripting {
     /// import from a namespace the module owns, or copy a struct it owns.
     pub(crate) fn dependents_of(&self, idx: usize) -> Vec<usize> {
         let Some(owner) = self.modules.get(idx).map(|m| m.name.as_str()) else { return Vec::new() };
-        self.modules
-            .iter()
-            .enumerate()
-            .filter(|(j, m)| *j != idx && m.loaded && self.depends_on(m, owner))
-            .map(|(j, _)| j)
-            .collect()
+        self.modules.iter().enumerate().filter(|(j, m)| *j != idx && m.loaded && self.depends_on(m, owner)).map(|(j, _)| j).collect()
     }
 
     fn depends_on(&self, m: &ModuleSlot, owner: &str) -> bool {
@@ -620,7 +623,9 @@ impl Scripting {
                 for imp in dd.imports.iter().filter(|i| i.namespace == name) {
                     let want = dd.types.get(imp.type_idx as usize);
                     match new_if.and_then(|n| n.provide(&imp.name)) {
-                        None => problems.push(format!("`{}` imports `{name}.{}`, which the new version does not provide", dm.name, imp.name)),
+                        None => {
+                            problems.push(format!("`{}` imports `{name}.{}`, which the new version does not provide", dm.name, imp.name))
+                        }
                         Some(p) if Some(&p.func_type()) != want => problems.push(format!(
                             "`{}` imports `{name}.{}` as {}, the new version takes {}",
                             dm.name,
@@ -633,9 +638,11 @@ impl Scripting {
                 }
                 for ev in dd.events.iter().filter(|e| e.namespace == name) {
                     match new_if.and_then(|n| n.event(&ev.name)) {
-                        None => problems.push(format!("`{}` uses the event `{name}.{}`, which the new version does not provide", dm.name, ev.name)),
+                        None => problems
+                            .push(format!("`{}` uses the event `{name}.{}`, which the new version does not provide", dm.name, ev.name)),
                         Some(pe) => {
-                            let have = pe.payload.as_ref().map(|s| (s.clone(), new_if.and_then(|n| n.struct_desc(s)).map_or(0, |d| d.size)));
+                            let have =
+                                pe.payload.as_ref().map(|s| (s.clone(), new_if.and_then(|n| n.struct_desc(s)).map_or(0, |d| d.size)));
                             if have != ev.payload {
                                 problems.push(format!(
                                     "`{}` uses the event `{name}.{}` with {}, the new version has {}",
@@ -651,7 +658,8 @@ impl Scripting {
                 for s in dd.interface.iter().flat_map(|i| i.copied_structs()).filter(|s| s.owner == name) {
                     match new_if.and_then(|n| n.own_structs().find(|o| o.name == s.name)) {
                         Some(n) if same_layout(n, s) => {}
-                        _ => problems.push(format!("`{}` uses struct `{}`, whose layout the new version changes or removes", dm.name, s.name)),
+                        _ => problems
+                            .push(format!("`{}` uses struct `{}`, whose layout the new version changes or removes", dm.name, s.name)),
                     }
                 }
             }
@@ -747,9 +755,7 @@ impl Scripting {
     /// break loaded dependents; see [`reload_module`](Self::reload_module) for the rules.
     pub fn watch(&mut self, id: ModuleId, path: impl AsRef<Path>) -> Result<(), ScriptError> {
         let path = path.as_ref().to_path_buf();
-        let mtime = std::fs::metadata(&path)
-            .and_then(|m| m.modified())
-            .map_err(|e| ScriptError::Io(format!("{}: {e}", path.display())))?;
+        let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).map_err(|e| ScriptError::Io(format!("{}: {e}", path.display())))?;
         let slot = self.modules.get_mut(id.0 as usize).filter(|m| m.loaded).ok_or(ScriptError::NoSuchModule(id))?;
         slot.watch = Some(super::host::Watch { package: false, source: false, path, mtime: Some(mtime) });
         Ok(())
@@ -782,11 +788,7 @@ impl Scripting {
             let path = w.path.clone();
             let seen = w.mtime;
             let is_source = w.source;
-            let now = if is_source {
-                newest_source_mtime(&path)
-            } else {
-                std::fs::metadata(&path).and_then(|m| m.modified()).ok()
-            };
+            let now = if is_source { newest_source_mtime(&path) } else { std::fs::metadata(&path).and_then(|m| m.modified()).ok() };
             let Some(m) = now else { continue };
             if Some(m) == seen {
                 continue;

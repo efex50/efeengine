@@ -85,10 +85,7 @@ pub fn resolve(candidates: &[Candidate<'_>], loaded: &[(&str, &Version)]) -> Res
             problem[i] = Some(ResolveProblem::DuplicateId { id: c.id.to_owned() });
             continue;
         }
-        problem[i] = c
-            .dependencies
-            .iter()
-            .find_map(|dep| check_dep(dep, candidates, &by_id, loaded));
+        problem[i] = c.dependencies.iter().find_map(|dep| check_dep(dep, candidates, &by_id, loaded));
     }
 
     // Dependency edges between candidates: only to a unique candidate of the set that is
@@ -100,19 +97,21 @@ pub fn resolve(candidates: &[Candidate<'_>], loaded: &[(&str, &Version)]) -> Res
                 continue;
             }
             if let Some([j]) = by_id.get(dep.id.as_str()).map(Vec::as_slice)
-                && !edges[i].contains(j) {
-                    edges[i].push(*j);
-                }
+                && !edges[i].contains(j)
+            {
+                edges[i].push(*j);
+            }
         }
     }
 
     // 2. Cycles, for candidates without a problem of their own.
     for (i, slot) in problem.iter_mut().enumerate() {
         if slot.is_none()
-            && let Some(cycle) = cycle_through(i, &edges) {
-                let path = cycle.iter().map(|&j| candidates[j].id.to_owned()).collect();
-                *slot = Some(ResolveProblem::Cycle { path });
-            }
+            && let Some(cycle) = cycle_through(i, &edges)
+        {
+            let path = cycle.iter().map(|&j| candidates[j].id.to_owned()).collect();
+            *slot = Some(ResolveProblem::Cycle { path });
+        }
     }
 
     // 3. Failed dependencies, transitively. Each round uses the failures of the previous
@@ -124,12 +123,10 @@ pub fn resolve(candidates: &[Candidate<'_>], loaded: &[(&str, &Version)]) -> Res
             if failed[i] {
                 continue;
             }
-            let hit = c.dependencies.iter().find(|dep| {
-                !is_loaded(dep.id.as_str())
-                    && by_id
-                        .get(dep.id.as_str())
-                        .is_some_and(|ix| ix.iter().any(|&j| failed[j]))
-            });
+            let hit = c
+                .dependencies
+                .iter()
+                .find(|dep| !is_loaded(dep.id.as_str()) && by_id.get(dep.id.as_str()).is_some_and(|ix| ix.iter().any(|&j| failed[j])));
             if let Some(dep) = hit {
                 newly.push((i, dep.id.clone()));
             }
@@ -152,10 +149,7 @@ pub fn resolve(candidates: &[Candidate<'_>], loaded: &[(&str, &Version)]) -> Res
             dependents[j].push(i);
         }
     }
-    let mut ready: BTreeSet<(&str, usize)> = (0..n)
-        .filter(|&i| ok[i] && indegree[i] == 0)
-        .map(|i| (candidates[i].id, i))
-        .collect();
+    let mut ready: BTreeSet<(&str, usize)> = (0..n).filter(|&i| ok[i] && indegree[i] == 0).map(|i| (candidates[i].id, i)).collect();
     let mut order = Vec::new();
     while let Some((_, i)) = ready.pop_first() {
         order.push(i);
@@ -168,11 +162,7 @@ pub fn resolve(candidates: &[Candidate<'_>], loaded: &[(&str, &Version)]) -> Res
     }
     debug_assert_eq!(order.len(), ok.iter().filter(|&&b| b).count());
 
-    let problems = problem
-        .into_iter()
-        .enumerate()
-        .filter_map(|(i, p)| p.map(|p| (i, p)))
-        .collect();
+    let problems = problem.into_iter().enumerate().filter_map(|(i, p)| p.map(|p| (i, p))).collect();
     Resolution { order, problems }
 }
 
@@ -186,20 +176,12 @@ fn check_dep(
     loaded: &[(&str, &Version)],
 ) -> Option<ResolveProblem> {
     let id = dep.id.as_str();
-    let loaded_versions: Vec<&Version> = loaded
-        .iter()
-        .filter(|(l, _)| *l == id)
-        .map(|(_, v)| *v)
-        .collect();
+    let loaded_versions: Vec<&Version> = loaded.iter().filter(|(l, _)| *l == id).map(|(_, v)| *v).collect();
     if let Some(first) = loaded_versions.first() {
         if loaded_versions.iter().any(|v| dep.req.matches(v)) {
             return None;
         }
-        return Some(ResolveProblem::Version {
-            dep: id.to_owned(),
-            req: dep.req.to_string(),
-            found: first.to_string(),
-        });
+        return Some(ResolveProblem::Version { dep: id.to_owned(), req: dep.req.to_string(), found: first.to_string() });
     }
     match by_id.get(id) {
         None => Some(ResolveProblem::Missing { dep: id.to_owned(), req: dep.req.to_string() }),
@@ -208,11 +190,7 @@ fn check_dep(
             if dep.req.matches(found) {
                 None
             } else {
-                Some(ResolveProblem::Version {
-                    dep: id.to_owned(),
-                    req: dep.req.to_string(),
-                    found: found.to_string(),
-                })
+                Some(ResolveProblem::Version { dep: id.to_owned(), req: dep.req.to_string(), found: found.to_string() })
             }
         }
         Some(_) => None,

@@ -83,33 +83,23 @@ mod take;
 mod tick;
 mod world;
 
-pub use archetype::{
-    Archetype, ArchetypeColumn, ArchetypeColumnMut, ComponentId, DynColumn, DynamicId, TypeIdMap,
-    TypeInfo,
-};
+pub use archetype::{Archetype, ArchetypeColumn, ArchetypeColumnMut, ComponentId, DynColumn, DynamicId, TypeIdMap, TypeInfo};
 pub use batch::{BatchIncomplete, BatchWriter, ColumnBatch, ColumnBatchBuilder, ColumnBatchType};
-pub use bundle::{
-    bundle_satisfies_query, dynamic_bundle_satisfies_query, Bundle, DynamicBundle,
-    DynamicBundleClone, MissingComponent,
-};
+pub use bundle::{bundle_satisfies_query, dynamic_bundle_satisfies_query, Bundle, DynamicBundle, DynamicBundleClone, MissingComponent};
 pub use change_tracker::{ChangeTracker, Changes};
-pub use dynamic::{DynRef, DynRefMut, DynamicError, DynamicInfo};
 pub use command_buffer::CommandBuffer;
+pub use dynamic::{DynRef, DynRefMut, DynamicError, DynamicInfo};
 pub use entities::{Entity, NoSuchEntity};
 pub use entity_builder::{BuiltEntity, BuiltEntityClone, EntityBuilder, EntityBuilderClone};
 pub use entity_ref::{ComponentRef, ComponentRefShared, EntityRef, Ref, RefMut};
 pub use query::{
-    Access, Added, Batch, BatchedIter, Changed, Mut, Or, PreparedQuery, PreparedQueryBorrow, PreparedQueryIter,
-    PreparedView, Query, QueryBorrow, QueryIter, QueryMut, QueryShared, Satisfies, View,
-    ViewBorrow, With, Without,
+    Access, Added, Batch, BatchedIter, Changed, Mut, Or, PreparedQuery, PreparedQueryBorrow, PreparedQueryIter, PreparedView, Query,
+    QueryBorrow, QueryIter, QueryMut, QueryShared, Satisfies, View, ViewBorrow, With, Without,
 };
 pub use query_one::QueryOne;
 pub use take::TakenEntity;
 pub use tick::{ComponentTicks, QueryTicks, Tick, CHECK_TICK_THRESHOLD, MAX_CHANGE_AGE};
-pub use world::{
-    ArchetypesGeneration, Component, ComponentError, Iter, QueryOneError, SpawnBatchIter,
-    SpawnColumnBatchIter, World,
-};
+pub use world::{ArchetypesGeneration, Component, ComponentError, Iter, QueryOneError, SpawnBatchIter, SpawnColumnBatchIter, World};
 
 // Unstable implementation details needed by the macros
 #[doc(hidden)]

@@ -151,12 +151,8 @@ impl<'a> Lexer<'a> {
     }
 
     fn number(&mut self, start: usize) -> Result<TokenKind, CalcError> {
-        let bad = |this: &Lexer| {
-            CalcError::new(
-                CalcErrorKind::InvalidNumber(this.src[start..this.pos].to_string()),
-                Span::new(start, this.pos),
-            )
-        };
+        let bad =
+            |this: &Lexer| CalcError::new(CalcErrorKind::InvalidNumber(this.src[start..this.pos].to_string()), Span::new(start, this.pos));
         let first = self.peek().unwrap();
         let radix = match (first, self.peek2()) {
             ('0', Some('x' | 'X')) => Some(16),
@@ -207,11 +203,7 @@ impl<'a> Lexer<'a> {
         }
         let text: String = self.src[start..self.pos].chars().filter(|&c| c != '_').collect();
         if is_float {
-            text.parse::<f64>()
-                .ok()
-                .filter(|x| x.is_finite())
-                .map(TokenKind::Float)
-                .ok_or_else(|| bad(self))
+            text.parse::<f64>().ok().filter(|x| x.is_finite()).map(TokenKind::Float).ok_or_else(|| bad(self))
         } else {
             text.parse::<i128>().map(TokenKind::Int).map_err(|_| bad(self))
         }
@@ -284,10 +276,7 @@ impl TokenSource for Lexer<'_> {
                     }
                 }
                 other => {
-                    return Err(CalcError::new(
-                        CalcErrorKind::UnexpectedToken(other.to_string()),
-                        Span::new(start, self.pos),
-                    ));
+                    return Err(CalcError::new(CalcErrorKind::UnexpectedToken(other.to_string()), Span::new(start, self.pos)));
                 }
             }
         };

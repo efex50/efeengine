@@ -3,10 +3,10 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use efeengine_core::ecs::EngineState;
+use efeengine_core::ecs::{CompError, TypeError, entity_from_bits, entity_to_bits};
 use efeengine_core::efevm::Prim;
 use efeengine_core::prelude::*;
-use efeengine_core::ecs::{EngineState};
-use efeengine_core::ecs::{CompError, TypeError, entity_from_bits, entity_to_bits};
 
 fn engine() -> Engine {
     Engine::with_config(EngineConfig::headless()).expect("headless engine")
@@ -195,7 +195,9 @@ fn hecs_reserved_entities() {
 fn registry_has_builtin_components_with_valid_layouts() {
     let e = engine();
     let t = e.types();
-    for (name, size) in [("Transform", size_of::<Transform>()), ("Velocity", size_of::<Velocity>()), ("MeshHandle", size_of::<MeshHandle>())] {
+    for (name, size) in
+        [("Transform", size_of::<Transform>()), ("Velocity", size_of::<Velocity>()), ("MeshHandle", size_of::<MeshHandle>())]
+    {
         let entry = t.by_name(name).unwrap_or_else(|| panic!("{name} registered"));
         assert_eq!(entry.id(), efeengine_core::efevm::api::fnv1a32(name.as_bytes()));
         assert_eq!(entry.size() as usize, size);
@@ -300,8 +302,8 @@ fn engine_register_component_and_struct() {
 
     let desc = efeengine_core::efevm::StructDesc::new("Follow", 4, 4);
     assert!(matches!(e.register_struct(desc), Err(TypeError::DuplicateName(_))));
-    let mut desc = efeengine_core::efevm::StructDesc::new("ModStat", 4, 4)
-        .field(efeengine_core::efevm::FieldDesc::new("hp", 0, Prim::I32, 1));
+    let mut desc =
+        efeengine_core::efevm::StructDesc::new("ModStat", 4, 4).field(efeengine_core::efevm::FieldDesc::new("hp", 0, Prim::I32, 1));
     desc.owner = "mymod".into();
     let sid = e.register_struct(desc).unwrap();
     assert_eq!(e.types().get(sid).unwrap().desc().owner, "mymod");

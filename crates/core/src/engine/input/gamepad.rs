@@ -123,13 +123,7 @@ pub struct Gamepad {
 
 impl Gamepad {
     fn new(id: GamepadId, name: String) -> Self {
-        Self {
-            id,
-            name,
-            buttons: 0,
-            prev_buttons: 0,
-            axes: [0.0; 6],
-        }
+        Self { id, name, buttons: 0, prev_buttons: 0, axes: [0.0; 6] }
     }
 
     /// The pad's identifier.
@@ -257,21 +251,13 @@ impl GamepadState {
 /// Convert a signed 16-bit stick value (SDL range) to -1.0..=1.0.
 /// `i16::MIN` maps to exactly -1.0.
 pub fn axis_from_i16(v: i16) -> f32 {
-    if v == i16::MIN {
-        -1.0
-    } else {
-        (v as f32 / 32767.0).clamp(-1.0, 1.0)
-    }
+    if v == i16::MIN { -1.0 } else { (v as f32 / 32767.0).clamp(-1.0, 1.0) }
 }
 
 /// Convert an unsigned-range 16-bit trigger value (SDL range 0..=32767) to 0.0..=1.0.
 /// Negative input maps to 0.0.
 pub fn trigger_from_i16(v: i16) -> f32 {
-    if v <= 0 {
-        0.0
-    } else {
-        (v as f32 / 32767.0).min(1.0)
-    }
+    if v <= 0 { 0.0 } else { (v as f32 / 32767.0).min(1.0) }
 }
 
 #[cfg(test)]

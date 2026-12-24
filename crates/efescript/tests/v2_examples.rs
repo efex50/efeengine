@@ -24,8 +24,7 @@ fn run_example(name: &str) -> (Outcome, String, Vec<String>) {
 
 /// Runs inline source text with the given stdin bytes.
 fn run_inline(src: &str, input: &[u8]) -> (Outcome, String, Vec<String>) {
-    let prog = run_v2::load_source(src, "inline.efa")
-        .unwrap_or_else(|e| panic!("inline program must load: {e}"));
+    let prog = run_v2::load_source(src, "inline.efa").unwrap_or_else(|e| panic!("inline program must load: {e}"));
     let cap = CaptureHost::shared();
     let mut env = StdEnv::with_input(cap.clone(), input.to_vec());
     let outcome = run_v2::run(&prog, &mut env, None);

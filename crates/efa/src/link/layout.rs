@@ -7,10 +7,7 @@ use std::collections::HashMap;
 use efevm::api::{ApiType, Param, StructDesc};
 use efevm::{FuncType, Provide};
 
-use super::{
-    interface_value, provide_type, Decls, Diagnostic, LookupError, ProvideType, Space, Span, Symbol, SymbolMap,
-    Unit, UnitSyms,
-};
+use super::{interface_value, provide_type, Decls, Diagnostic, LookupError, ProvideType, Space, Span, Symbol, SymbolMap, Unit, UnitSyms};
 
 /// First data address (efa-syntax section 8).
 pub const DATA_START: u64 = 1024;
@@ -85,10 +82,7 @@ pub fn layout(units: &[&dyn Unit], decls: Vec<Decls>, diags: &mut Vec<Diagnostic
                             units,
                             u,
                             imp.span,
-                            format!(
-                                "import `{}.{}` is declared as {} here but as {} in `{file0}`",
-                                imp.namespace, imp.name, imp.ty, ty0
-                            ),
+                            format!("import `{}.{}` is declared as {} here but as {} in `{file0}`", imp.namespace, imp.name, imp.ty, ty0),
                             first_note(units, u, fu, fspan),
                             diags,
                         );
@@ -152,13 +146,10 @@ pub fn layout(units: &[&dyn Unit], decls: Vec<Decls>, diags: &mut Vec<Diagnostic
     }
 
     // Scratch region (16.8): after the last data item, 8-aligned.
-    let needing: Option<(usize, String)> = map.units.iter().enumerate().find_map(|(u, us)| {
-        us.decls
-            .provides
-            .iter()
-            .find(|p| p.params.iter().any(|q| needs_scratch(&q.ty)))
-            .map(|p| (u, p.name.clone()))
-    });
+    let needing: Option<(usize, String)> =
+        map.units.iter().enumerate().find_map(|(u, us)| {
+            us.decls.provides.iter().find(|p| p.params.iter().any(|q| needs_scratch(&q.ty))).map(|p| (u, p.name.clone()))
+        });
     let root_scratch = map.units.first().and_then(|r| r.decls.scratch.clone());
     let scratch_size = match &root_scratch {
         Some(s) => {
@@ -188,9 +179,7 @@ pub fn layout(units: &[&dyn Unit], decls: Vec<Decls>, diags: &mut Vec<Diagnostic
     map.data_end = end;
 
     // Memory (efa-syntax section 8; the scratch region counts toward it).
-    let scratch_note = map
-        .scratch
-        .map(|(_, n)| format!("the scratch region of {n} bytes follows the data"));
+    let scratch_note = map.scratch.map(|(_, n)| format!("the scratch region of {n} bytes follows the data"));
     map.memory = (1, None);
     match map.units.first().and_then(|r| r.decls.memory.clone()) {
         None => match u32::try_from(end.div_ceil(PAGE).max(1)) {
@@ -204,12 +193,7 @@ pub fn layout(units: &[&dyn Unit], decls: Vec<Decls>, diags: &mut Vec<Diagnostic
                         units,
                         0,
                         m.span,
-                        format!(
-                            "the data needs {} bytes but `memory {}` provides only {}",
-                            end,
-                            min,
-                            u64::from(min) * PAGE
-                        ),
+                        format!("the data needs {} bytes but `memory {}` provides only {}", end, min, u64::from(min) * PAGE),
                         scratch_note.clone(),
                         diags,
                     );
@@ -225,14 +209,9 @@ pub fn layout(units: &[&dyn Unit], decls: Vec<Decls>, diags: &mut Vec<Diagnostic
         if let Some(span) = us.decls.table {
             match table {
                 None => table = Some((u, span)),
-                Some((fu, fspan)) => report(
-                    units,
-                    u,
-                    span,
-                    "duplicate `table` declaration".to_string(),
-                    first_note(units, u, fu, fspan),
-                    diags,
-                ),
+                Some((fu, fspan)) => {
+                    report(units, u, span, "duplicate `table` declaration".to_string(), first_note(units, u, fu, fspan), diags)
+                }
             }
         }
     }
@@ -281,7 +260,10 @@ pub fn layout(units: &[&dyn Unit], decls: Vec<Decls>, diags: &mut Vec<Diagnostic
                     units,
                     u,
                     e.span,
-                    format!("provided event `{0}` has the same name as provide `{0}`: a function and an event never share a full name", e.name),
+                    format!(
+                        "provided event `{0}` has the same name as provide `{0}`: a function and an event never share a full name",
+                        e.name
+                    ),
                     first_note(units, u, pu, pspan),
                     diags,
                 );
@@ -468,7 +450,11 @@ pub fn interface(units: &[&dyn Unit], syms: &SymbolMap, diags: &mut Vec<Diagnost
     for (u, us) in syms.units.iter().enumerate() {
         for p in &us.decls.provides {
             let mut ok = true;
-            let param_ty = |q: &super::ProvideParam, result: bool, copies: &mut Vec<StructDesc>, diags: &mut Vec<Diagnostic>| -> Option<ApiType> {
+            let param_ty = |q: &super::ProvideParam,
+                            result: bool,
+                            copies: &mut Vec<StructDesc>,
+                            diags: &mut Vec<Diagnostic>|
+             -> Option<ApiType> {
                 let t = match &q.ty {
                     ProvideType::Api(ApiType::Ptr) => {
                         report(
@@ -524,7 +510,10 @@ pub fn interface(units: &[&dyn Unit], syms: &SymbolMap, diags: &mut Vec<Diagnost
                         units,
                         u,
                         q.span,
-                        format!("result `{}` of provide `{}` must be a scalar (`i32 i64 f32 f64 bool entity`), found `{t}`", q.name, p.name),
+                        format!(
+                            "result `{}` of provide `{}` must be a scalar (`i32 i64 f32 f64 bool entity`), found `{t}`",
+                            q.name, p.name
+                        ),
                         None,
                         diags,
                     );
@@ -586,10 +575,7 @@ pub fn interface(units: &[&dyn Unit], syms: &SymbolMap, diags: &mut Vec<Diagnost
                         units,
                         u,
                         p.span,
-                        format!(
-                            "provide `{}` lowers to `{lowered}`, but its function `{shown}` has `{fty}`",
-                            p.name
-                        ),
+                        format!("provide `{}` lowers to `{lowered}`, but its function `{shown}` has `{fty}`", p.name),
                         Some("`bool` is i32, `entity` and `&S` are i64, `str` and `bytes` are two i64 (pointer, length)".to_string()),
                         diags,
                     );

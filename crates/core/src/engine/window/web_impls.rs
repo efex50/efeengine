@@ -44,9 +44,7 @@ pub(super) fn event_ns(e: &Event) -> u64 {
 
 /// Current time in nanoseconds on the same clock as `Event.timeStamp` (`performance.now()`).
 pub(super) fn now_ns() -> u64 {
-    web_sys::window()
-        .and_then(|w| w.performance())
-        .map_or(0, |p| (p.now().max(0.0) * 1_000_000.0) as u64)
+    web_sys::window().and_then(|w| w.performance()).map_or(0, |p| (p.now().max(0.0) * 1_000_000.0) as u64)
 }
 
 /// Whether a key event should have its default action (scrolling, tabbing, history back)
@@ -54,8 +52,7 @@ pub(super) fn now_ns() -> u64 {
 pub(super) fn should_prevent_default(e: &KeyboardEvent) -> bool {
     let game_key = matches!(
         e.code().as_str(),
-        "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" | "Space" | "Tab"
-            | "PageUp" | "PageDown" | "Home" | "End" | "Backspace"
+        "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" | "Space" | "Tab" | "PageUp" | "PageDown" | "Home" | "End" | "Backspace"
     );
     // Leave browser/OS shortcuts (Alt+Left = back, Ctrl+Tab, Ctrl+PageDown, ...) alone.
     let shortcut = e.ctrl_key() || e.alt_key() || e.meta_key();
@@ -86,15 +83,23 @@ fn modifiers(e: &KeyboardEvent) -> Modifiers {
     let key = e.key();
     let mut m = Modifiers::NONE;
     let mut side = |down: bool, name: &str, l: Modifiers, r: Modifiers| {
-        if down { m |= if right && key == name { r } else { l }; }
+        if down {
+            m |= if right && key == name { r } else { l };
+        }
     };
     side(e.shift_key(), "Shift", Modifiers::LSHIFT, Modifiers::RSHIFT);
     side(e.ctrl_key(), "Control", Modifiers::LCTRL, Modifiers::RCTRL);
     side(e.alt_key(), "Alt", Modifiers::LALT, Modifiers::RALT);
     side(e.meta_key(), "Meta", Modifiers::LMETA, Modifiers::RMETA);
-    if e.get_modifier_state("CapsLock") { m |= Modifiers::CAPS_LOCK; }
-    if e.get_modifier_state("NumLock") { m |= Modifiers::NUM_LOCK; }
-    if e.get_modifier_state("AltGraph") { m |= Modifiers::ALT_GRAPH; }
+    if e.get_modifier_state("CapsLock") {
+        m |= Modifiers::CAPS_LOCK;
+    }
+    if e.get_modifier_state("NumLock") {
+        m |= Modifiers::NUM_LOCK;
+    }
+    if e.get_modifier_state("AltGraph") {
+        m |= Modifiers::ALT_GRAPH;
+    }
     m
 }
 
@@ -127,7 +132,14 @@ pub(super) fn physical_key(code: &str) -> KeyCode {
         };
     }
     if let Some(n) = code.strip_prefix("Lang").and_then(|n| n.parse::<u8>().ok()) {
-        return match n { 1 => Lang1, 2 => Lang2, 3 => Lang3, 4 => Lang4, 5 => Lang5, _ => Unknown };
+        return match n {
+            1 => Lang1,
+            2 => Lang2,
+            3 => Lang3,
+            4 => Lang4,
+            5 => Lang5,
+            _ => Unknown,
+        };
     }
     match code {
         "ArrowUp" => Up,

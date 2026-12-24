@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use efemod::container;
-use efemod::{check_module, Dependency, Manifest, Package, PackageError, Permissions, ReadLimits, Version};
+use efemod::{Dependency, Manifest, Package, PackageError, Permissions, ReadLimits, Version, check_module};
 use efevm::{ApiType, FuncType, FunctionBuilder, Interface, ModuleBuilder, Param, Provide, ValType};
 
 // ---- helpers ------------------------------------------------------------------------
@@ -105,11 +105,8 @@ fn example() -> Manifest {
     m.license = Some("MIT".into());
     m.game = Some("script_demo".into());
     m.dependencies = vec![Dependency { id: "core_items".into(), req: "^1.2".parse().unwrap() }];
-    m.permissions = Permissions {
-        namespaces: vec!["engine.log".into(), "engine.world".into()],
-        budget: Some(2_000_000),
-        memory_pages: Some(64),
-    };
+    m.permissions =
+        Permissions { namespaces: vec!["engine.log".into(), "engine.world".into()], budget: Some(2_000_000), memory_pages: Some(64) };
     m
 }
 
@@ -280,9 +277,7 @@ fn rejects_wrong_format() {
 #[test]
 fn rejects_missing_required_keys() {
     for key in ["format", "format_version", "id", "version"] {
-        let t = with(|s| {
-            s.lines().filter(|l| !l.trim_start().starts_with(&format!("\"{key}\""))).collect::<Vec<_>>().join("\n")
-        });
+        let t = with(|s| s.lines().filter(|l| !l.trim_start().starts_with(&format!("\"{key}\""))).collect::<Vec<_>>().join("\n"));
         assert_eq!(man_err(&t), format!("{key}: required"));
     }
     let t = with(|s| s.replace("\"id\": \"core_items\", ", ""));
@@ -507,10 +502,7 @@ fn write_validates_manifest_and_asset_names() {
     for bad in ["../x", "a/../b", "C:x", "a\\b", "", "/abs", "a//b", "dir/", "a\u{1}b"] {
         let mut a = BTreeMap::new();
         a.insert(bad.to_string(), vec![1]);
-        assert!(
-            matches!(Package::write(&manifest(), &module(), &a), Err(PackageError::BadEntryName { .. })),
-            "{bad:?}"
-        );
+        assert!(matches!(Package::write(&manifest(), &module(), &a), Err(PackageError::BadEntryName { .. })), "{bad:?}");
     }
     let mut a = BTreeMap::new();
     a.insert("A.png".to_string(), vec![1]);
@@ -544,10 +536,7 @@ fn bad_manifest_and_module_in_archive() {
 fn undeclared_import_is_listed_sorted() {
     let mb = module_with(&[("engine.world", "x"), ("engine.log", "info"), ("zeta", "f"), ("engine.world", "y")], false);
     let b = archive(&manifest().to_json(), &mb, &[]);
-    assert_eq!(
-        read(&b).unwrap_err(),
-        PackageError::UndeclaredImport { namespaces: vec!["engine.world".into(), "zeta".into()] }
-    );
+    assert_eq!(read(&b).unwrap_err(), PackageError::UndeclaredImport { namespaces: vec!["engine.world".into(), "zeta".into()] });
 }
 
 #[test]
@@ -591,20 +580,12 @@ fn dependency_namespace_import_is_accepted() {
     // Not covered: a sibling id sharing the text prefix.
     let mb = module_with(&[("core_items_extra", "a")], false);
     let module = efevm::Module::decode(&mb).unwrap();
-    assert_eq!(
-        check_module(&m, &module),
-        Err(PackageError::UndeclaredImport { namespaces: vec!["core_items_extra".into()] })
-    );
+    assert_eq!(check_module(&m, &module), Err(PackageError::UndeclaredImport { namespaces: vec!["core_items_extra".into()] }));
 }
 
 #[test]
 fn ignored_entries_are_listed() {
-    let extra: &[(&str, &[u8])] = &[
-        ("assets/a.txt", b"a"),
-        ("__MACOSX/._x", b"junk"),
-        ("README.md", b"hi"),
-        ("assets_not/x", b"y"),
-    ];
+    let extra: &[(&str, &[u8])] = &[("assets/a.txt", b"a"), ("__MACOSX/._x", b"junk"), ("README.md", b"hi"), ("assets_not/x", b"y")];
     let b = archive(&manifest().to_json(), &module(), extra);
     let p = read(&b).unwrap();
     assert_eq!(p.ignored, ["__MACOSX/._x", "README.md", "assets_not/x"]);

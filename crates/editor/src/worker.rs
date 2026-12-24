@@ -19,7 +19,10 @@ use crate::conn::ConnState;
 pub enum Event {
     State(ConnState),
     /// The reply to `request`.
-    Reply { request: Request, reply: Reply },
+    Reply {
+        request: Request,
+        reply: Reply,
+    },
 }
 
 /// The UI's end of the worker. Dropping it stops the thread.
@@ -160,7 +163,13 @@ mod tests {
 
     #[test]
     fn dedupe_keeps_first_of_each_in_order() {
-        let v = dedupe(vec![Request::Stats, Request::Entities, Request::Stats, Request::SetMode { mode: Mode::Edit, keep_changes: false }, Request::Entities]);
+        let v = dedupe(vec![
+            Request::Stats,
+            Request::Entities,
+            Request::Stats,
+            Request::SetMode { mode: Mode::Edit, keep_changes: false },
+            Request::Entities,
+        ]);
         assert_eq!(v, vec![Request::Stats, Request::Entities, Request::SetMode { mode: Mode::Edit, keep_changes: false }]);
         let d = Request::Despawn { entity: Some(1), editor_id: None };
         assert_eq!(dedupe(vec![d.clone(), d.clone()]), vec![d.clone(), d]);

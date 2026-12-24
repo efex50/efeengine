@@ -8,9 +8,15 @@ use std::time::Duration;
 pub enum ConnState {
     /// Trying to connect for the first time.
     Connecting,
-    Connected { game: String },
+    Connected {
+        game: String,
+    },
     /// The last attempt (or the connection) failed; the next attempt starts after `wait`.
-    Retrying { attempt: u32, error: String, wait: Duration },
+    Retrying {
+        attempt: u32,
+        error: String,
+        wait: Duration,
+    },
 }
 
 /// Delay before attempt number `attempt` (1-based after a failure): 0.5 s, doubling, at most 5 s.

@@ -486,7 +486,11 @@ fn captured_events_and_ui_capture_filter_game_input() {
     let s = seen.clone();
     e.add_system(Stage::Update, move |cx| {
         let g = cx.game_input();
-        s.borrow_mut().push((g.mouse_just_pressed(MouseButton::Left), cx.input.mouse_just_pressed(MouseButton::Left), g.just_pressed(KeyCode::Space)));
+        s.borrow_mut().push((
+            g.mouse_just_pressed(MouseButton::Left),
+            cx.input.mouse_just_pressed(MouseButton::Left),
+            g.just_pressed(KeyCode::Space),
+        ));
     });
     e.inject(InputEvent::new(InputEventKind::MouseButton { button: MouseButton::Left, state: ElementState::Pressed, pos: (1.0, 1.0) }));
     e.inject(InputEvent::new(InputEventKind::key_pressed(KeyCode::Space)));

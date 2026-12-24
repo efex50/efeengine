@@ -43,13 +43,7 @@ impl<T: Component> ChangeTracker<T> {
     where
         T: Clone + PartialEq,
     {
-        Changes {
-            tracker: self,
-            world,
-            added: false,
-            changed: false,
-            removed: false,
-        }
+        Changes { tracker: self, world, added: false, changed: false, removed: false }
     }
 }
 
@@ -82,29 +76,19 @@ where
     pub fn added(&mut self) -> impl ExactSizeIterator<Item = (Entity, &T)> + '_ {
         self.tracker.added_components.clear();
         self.added = true;
-        DrainOnDrop::new(
-            self.tracker
-                .added
-                .query_mut(self.world)
-                .inspect(|&(e, x)| self.tracker.added_components.push((e, x.clone()))),
-        )
+        DrainOnDrop::new(self.tracker.added.query_mut(self.world).inspect(|&(e, x)| self.tracker.added_components.push((e, x.clone()))))
     }
 
     /// Iterate over `(entity, old, new)` for entities whose `T` component has changed according to
     /// [`PartialEq`] after the preceding [`track`](ChangeTracker::track) call
     pub fn changed(&mut self) -> impl Iterator<Item = (Entity, T, &T)> + '_ {
         self.changed = true;
-        DrainOnDrop::new(
-            self.tracker
-                .changed
-                .query_mut(self.world)
-                .filter_map(|(e, new, old)| {
-                    (*new != old.0).then(|| {
-                        let old = mem::replace(&mut old.0, new.clone());
-                        (e, old, new)
-                    })
-                }),
-        )
+        DrainOnDrop::new(self.tracker.changed.query_mut(self.world).filter_map(|(e, new, old)| {
+            (*new != old.0).then(|| {
+                let old = mem::replace(&mut old.0, new.clone());
+                (e, old, new)
+            })
+        }))
     }
 
     /// Iterate over entities which lost their `T` component after the preceding
@@ -114,15 +98,8 @@ where
         self.removed = true;
         // TODO: We could make this much more efficient by introducing a mechanism for queries to
         // take ownership of components directly.
-        self.tracker
-            .removed_components
-            .extend(self.tracker.removed.query_mut(self.world));
-        DrainOnDrop::new(
-            self.tracker
-                .removed_components
-                .drain(..)
-                .map(|e| (e, self.world.remove_one::<Previous<T>>(e).unwrap().0)),
-        )
+        self.tracker.removed_components.extend(self.tracker.removed.query_mut(self.world));
+        DrainOnDrop::new(self.tracker.removed_components.drain(..).map(|e| (e, self.world.remove_one::<Previous<T>>(e).unwrap().0)))
     }
 }
 

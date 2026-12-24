@@ -175,8 +175,8 @@ pub fn write_png(path: impl AsRef<std::path::Path>, width: u32, height: u32, rgb
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::render::{Draw2D, DrawList, Rect, Textures, Image, SpriteRenderer, SpriteInstance, CameraView, Blend, RectI};
     use crate::engine::components::TextureHandle;
+    use crate::engine::render::{Blend, CameraView, Draw2D, DrawList, Image, Rect, RectI, SpriteInstance, SpriteRenderer, Textures};
     use hecs::Entity;
 
     #[test]
@@ -201,9 +201,20 @@ mod tests {
         let (hw, hh) = (size.0 as f32 / 2.0, size.1 as f32 / 2.0);
         let m = [[1.0 / hw, 0.0, 0.0, 0.0], [0.0, 1.0 / hh, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
         CameraView {
-            entity: Entity::DANGLING, position: glam::Vec2::ZERO, rotation: 0.0, zoom: 1.0, kind: 0, target: 0,
-            near: -1.0, far: 1.0, fov_y: 1.0, clear_color: [0.0, 0.0, 0.0, 1.0], viewport: size,
-            view: m, projection: m, view_projection: m,
+            entity: Entity::DANGLING,
+            position: glam::Vec2::ZERO,
+            rotation: 0.0,
+            zoom: 1.0,
+            kind: 0,
+            target: 0,
+            near: -1.0,
+            far: 1.0,
+            fov_y: 1.0,
+            clear_color: [0.0, 0.0, 0.0, 1.0],
+            viewport: size,
+            view: m,
+            projection: m,
+            view_projection: m,
         }
     }
 
@@ -233,13 +244,22 @@ mod tests {
         d.line([0.0, 50.0], [64.0, 50.0], 2.0, [0.0, 1.0, 0.0, 1.0]);
         // a triangle with per-vertex colours: the centroid is the average
         let v = |x, y, c| crate::engine::render::Vertex2D::new([x, y], [0.0, 0.0], c);
-        d.triangles(None, &[v(44.0, 44.0, [1.0, 0.0, 0.0, 1.0]), v(62.0, 44.0, [0.0, 1.0, 0.0, 1.0]), v(53.0, 62.0, [0.0, 0.0, 1.0, 1.0])], &[0, 1, 2]);
+        d.triangles(
+            None,
+            &[v(44.0, 44.0, [1.0, 0.0, 0.0, 1.0]), v(62.0, 44.0, [0.0, 1.0, 0.0, 1.0]), v(53.0, 62.0, [0.0, 0.0, 1.0, 1.0])],
+            &[0, 1, 2],
+        );
         // a sprite under it all (drawn before the list): a white 8x8 square at the world origin
         frame.sprites.push(SpriteInstance {
             entity: Entity::DANGLING,
             world: glam::Mat4::from_translation(glam::vec3(-24.0, -24.0, 0.0)).to_cols_array_2d(),
-            size: [8.0, 8.0], uv_min: [0.0; 2], uv_max: [1.0; 2], color: [1.0; 4],
-            texture: TextureHandle::NONE, layer: 0, flip: 0,
+            size: [8.0, 8.0],
+            uv_min: [0.0; 2],
+            uv_max: [1.0; 2],
+            color: [1.0; 4],
+            texture: TextureHandle::NONE,
+            layer: 0,
+            flip: 0,
         });
 
         let mut r = SpriteRenderer::new();
@@ -286,15 +306,11 @@ mod tests {
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::Rgba8UnormSrgb,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::COPY_DST,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
             });
             let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-            let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("clear gpu owned"),
-            });
+            let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("clear gpu owned") });
             {
                 let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("clear gpu owned pass"),

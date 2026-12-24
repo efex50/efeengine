@@ -159,12 +159,7 @@ fn exact_budget_leaves_no_debt() {
 
 #[test]
 fn trapping_bulk_op_costs_its_block_and_no_debt() {
-    for (op, len) in [
-        (Op::MemoryCopy, 70_000u64),
-        (Op::MemoryFill, 70_000),
-        (Op::MemoryCopy, 1 << 40),
-        (Op::MemoryFill, u64::MAX),
-    ] {
+    for (op, len) in [(Op::MemoryCopy, 70_000u64), (Op::MemoryFill, 70_000), (Op::MemoryCopy, 1 << 40), (Op::MemoryFill, u64::MAX)] {
         let m = bulk(op, len, false);
         let mut i = inst(&m);
         let f = i.spawn("main", &[]).unwrap();
@@ -326,10 +321,7 @@ fn call_out_of_budget_yield_and_spawn_errors() {
     // fill of 25600 bytes: block 5 + extra 100 > budget 50: debt, stop at the leader of `ret`
     assert_eq!(i.call("fill", &[], &mut (), 50), Err(CallError::OutOfBudget));
     assert_eq!(i.call("nope", &[], &mut (), 10), Err(CallError::Spawn(SpawnError::NoSuchExport)));
-    assert_eq!(
-        i.call("add", &[1], &mut (), 10),
-        Err(CallError::Spawn(SpawnError::ArgCount { expected: 2, got: 1 }))
-    );
+    assert_eq!(i.call("add", &[1], &mut (), 10), Err(CallError::Spawn(SpawnError::ArgCount { expected: 2, got: 1 })));
     assert!(!format!("{}", CallError::Yield).is_empty());
 }
 

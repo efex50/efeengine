@@ -1,4 +1,4 @@
-use crate::ast::{BinOp, Expr, ExprKind, UnOp, UNARY_PREC};
+use crate::ast::{BinOp, Expr, ExprKind, UNARY_PREC, UnOp};
 use crate::error::{CalcError, CalcErrorKind, Span};
 use crate::lexer::{Lexer, Token, TokenIter, TokenKind, TokenSource};
 
@@ -140,10 +140,7 @@ impl<'s> Parser<'s> {
                 let inner = self.expr_bp(0)?;
                 match self.bump()? {
                     Some(Token { kind: TokenKind::RParen, span }) => {
-                        let e = Expr::new(
-                            ExprKind::Paren(Box::new(inner)),
-                            tok.span.to(span),
-                        );
+                        let e = Expr::new(ExprKind::Paren(Box::new(inner)), tok.span.to(span));
                         return self.postfix(e);
                     }
                     None => return Err(CalcError::new(CalcErrorKind::UnclosedBracket, tok.span)),

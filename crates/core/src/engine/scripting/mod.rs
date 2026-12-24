@@ -23,9 +23,9 @@ mod load;
 mod mods;
 mod packages;
 mod provides;
+mod reload;
 #[cfg(feature = "buke")]
 mod repl;
-mod reload;
 mod system;
 
 use std::collections::{HashSet, VecDeque};
@@ -33,12 +33,14 @@ use std::fmt;
 use std::sync::Arc;
 
 use efevm::{
-    Instance, Caller, HostFn, HostOk, HostRegistry, LinkError, LoadError as VmLoadError, EventDesc, RegistryError, Results, StructDesc, Args, Trap,
+    Args, Caller, EventDesc, HostFn, HostOk, HostRegistry, Instance, LinkError, LoadError as VmLoadError, RegistryError, Results,
+    StructDesc, Trap,
 };
 use hecs::World;
 
-pub use cache::{CacheConfig, CacheDir, CacheStats, ScriptCache, CACHE_FORMAT};
-pub use components::{component_name, parse_components, ModComponent, SpawnedBy};
+pub use cache::{CACHE_FORMAT, CacheConfig, CacheDir, CacheStats, ScriptCache};
+pub use components::{ModComponent, SpawnedBy, component_name, parse_components};
+pub(crate) use host::ModuleSlot;
 pub use host::{LogLevel, LogLine, ScriptHost};
 #[cfg(not(target_family = "wasm"))]
 pub use load::DirSource;
@@ -46,9 +48,8 @@ pub use load::{AssetHandler, LoadError, LoadInput, Loaded, ModBody, ModItem, Mod
 pub use mods::ModOptions;
 pub use packages::{DefaultPolicy, Grant, LoadReport, ModError, ModPolicy, ModRequest, PackageInfo, Reloaded, UnloadReport};
 #[cfg(feature = "buke")]
-pub use repl::{LoadBukeError, ReplSession, DEFAULT_REPL_BUDGET, REPL_MODULE, RESET_COMMAND, RESET_MESSAGE};
+pub use repl::{DEFAULT_REPL_BUDGET, LoadBukeError, REPL_MODULE, RESET_COMMAND, RESET_MESSAGE, ReplSession};
 pub use system::Script;
-pub(crate) use host::ModuleSlot;
 
 // Send audit (docs/PARALLEL_SPEC.md 7.1): scripts run on worker threads, so these must stay
 // thread-safe. A `Rc`, `RefCell` or `Cell` added to any of them fails to compile here.
@@ -148,10 +149,16 @@ impl std::error::Error for ScriptEventError {}
 pub enum ScriptError {
     Load(VmLoadError),
     /// Every problem `Imports::check_module` found.
-    Link { module: String, errors: Vec<LinkError> },
+    Link {
+        module: String,
+        errors: Vec<LinkError>,
+    },
     /// The module imports namespaces, or refers to events of namespaces, that its
     /// [`ModOptions::allowed`] list does not permit (its own namespace always is).
-    Disallowed { module: String, namespaces: Vec<String> },
+    Disallowed {
+        module: String,
+        namespaces: Vec<String>,
+    },
     /// Not a valid module name (identifier).
     InvalidName(String),
     /// A loaded module, or a namespace of another owner, already has this name.
@@ -162,12 +169,22 @@ pub enum ScriptError {
     /// A struct the module's interface copies from elsewhere is not in the registry with the
     /// same layout. `expected` describes the registered layout (or says it is not registered),
     /// `found` the module's copy.
-    StructMismatch { name: String, expected: String, found: String },
+    StructMismatch {
+        name: String,
+        expected: String,
+        found: String,
+    },
     /// Unload refused: loaded modules still depend on `module` (they import from its
     /// namespaces, refer to its events in section 14 or copy its structs).
-    Needed { module: String, by: Vec<String> },
+    Needed {
+        module: String,
+        by: Vec<String>,
+    },
     /// Hot reload refused, the old version keeps running.
-    ReloadRefused { module: String, reasons: Vec<String> },
+    ReloadRefused {
+        module: String,
+        reasons: Vec<String>,
+    },
     Registry(RegistryError),
     Io(String),
 }
@@ -192,14 +209,12 @@ impl fmt::Display for ScriptError {
             ScriptError::InvalidName(n) => write!(f, "`{n}` is not a valid module name (an identifier)"),
             ScriptError::NameTaken(n) => write!(f, "the name `{n}` is already used by a loaded module or another owner's namespace"),
             ScriptError::NoSuchModule(id) => write!(f, "no module with id {}", id.0),
-            ScriptError::NotAMod(n) => write!(
-                f,
-                "module `{n}` has an interface section (it provides functions), which only mods may have: load it with load_mod"
-            ),
-            ScriptError::StructMismatch { name, expected, found } => write!(
-                f,
-                "struct `{name}` differs from the registered layout: registered ({expected}), the module has ({found})"
-            ),
+            ScriptError::NotAMod(n) => {
+                write!(f, "module `{n}` has an interface section (it provides functions), which only mods may have: load it with load_mod")
+            }
+            ScriptError::StructMismatch { name, expected, found } => {
+                write!(f, "struct `{name}` differs from the registered layout: registered ({expected}), the module has ({found})")
+            }
             ScriptError::Needed { module, by } => write!(f, "module `{module}` is still needed by {}", by.join(", ")),
             ScriptError::ReloadRefused { module, reasons } => {
                 write!(f, "module `{module}` cannot be reloaded:")?;
@@ -599,7 +614,15 @@ impl Scripting {
     }
 
     /// Move the world and this frame's data into the snapshot the lanes will share.
-    pub(crate) fn enter(&mut self, world: &mut World, types: &TypeRegistry, time: &Time, input: &InputState, events: Vec<ScriptEvent>, events_to: Vec<(u32, ScriptEvent)>) {
+    pub(crate) fn enter(
+        &mut self,
+        world: &mut World,
+        types: &TypeRegistry,
+        time: &Time,
+        input: &InputState,
+        events: Vec<ScriptEvent>,
+        events_to: Vec<(u32, ScriptEvent)>,
+    ) {
         let event_sizes = self
             .registry
             .events()
@@ -646,8 +669,8 @@ impl Scripting {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::config::EngineConfig;
     use crate::Engine;
+    use crate::engine::config::EngineConfig;
     use efevm::{FuncType, FunctionBuilder, ModuleBuilder, ValType};
 
     /// A module that is running cannot be entered again (here through a game host function

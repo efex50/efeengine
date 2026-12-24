@@ -1,21 +1,27 @@
-use std::{cell::{Cell, RefCell}, collections::{BTreeMap, HashMap, HashSet, VecDeque}, ptr::NonNull, rc::Rc};
-
-use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle, WebDisplayHandle, WebCanvasWindowHandle};
-use wasm_bindgen::{JsCast, JsValue, closure::Closure};
-use web_sys::{
-    AddEventListenerOptions, CompositionEvent, Event, EventTarget, FocusOptions, HtmlCanvasElement, HtmlElement,
-    KeyboardEvent, PointerEvent, WheelEvent,
+use std::{
+    cell::{Cell, RefCell},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    ptr::NonNull,
+    rc::Rc,
 };
 
+use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle, WebCanvasWindowHandle, WebDisplayHandle};
+use wasm_bindgen::{JsCast, JsValue, closure::Closure};
+use web_sys::{
+    AddEventListenerOptions, CompositionEvent, Event, EventTarget, FocusOptions, HtmlCanvasElement, HtmlElement, KeyboardEvent,
+    PointerEvent, WheelEvent,
+};
+
+use super::web_impls::{event_ns, is_editable_target, keyboard_event, now_ns, physical_key, should_prevent_default, text_for_key};
 use crate::{
-    engine::error::EngineError, debug_warn,
+    debug_warn,
+    engine::error::EngineError,
     input::{
-        ElementState, GamepadAxis, GamepadButton, GamepadId, GamepadState, InputEvent, InputEventKind, Key, KeyCode, MouseButton, TouchPhase, WheelUnit,
-        WindowEvent, WindowId,
+        ElementState, GamepadAxis, GamepadButton, GamepadId, GamepadState, InputEvent, InputEventKind, Key, KeyCode, MouseButton,
+        TouchPhase, WheelUnit, WindowEvent, WindowId,
     },
     window::{InnerWindow, WebTarget, WindowDesc},
 };
-use super::web_impls::{event_ns, is_editable_target, keyboard_event, now_ns, physical_key, should_prevent_default, text_for_key};
 
 const DEFAULT_CANVAS_ID: &str = "canvas";
 
@@ -88,10 +94,16 @@ impl Shared {
 
     fn track_key(&self, event: &InputEvent) {
         if let InputEventKind::Key { physical, state, .. } = &event.kind {
-            if *physical == KeyCode::Unknown { return; }
+            if *physical == KeyCode::Unknown {
+                return;
+            }
             match state {
-                ElementState::Pressed => { self.held.borrow_mut().insert(*physical); }
-                ElementState::Released => { self.held.borrow_mut().remove(physical); }
+                ElementState::Pressed => {
+                    self.held.borrow_mut().insert(*physical);
+                }
+                ElementState::Released => {
+                    self.held.borrow_mut().remove(physical);
+                }
             }
         }
     }
@@ -102,7 +114,9 @@ impl Shared {
         let old = self.with_pointer(window, |p| std::mem::replace(&mut p.buttons, new));
         for bit in 0..5u16 {
             let m = 1 << bit;
-            if (old ^ new) & m == 0 { continue; }
+            if (old ^ new) & m == 0 {
+                continue;
+            }
             let button = match bit {
                 0 => MouseButton::Left,
                 1 => MouseButton::Right,
@@ -120,13 +134,13 @@ impl Shared {
         let keys: Vec<KeyCode> = {
             let mut held = self.held.borrow_mut();
             let keys: Vec<KeyCode> = held.iter().copied().filter(|k| !is_modifier_code(*k)).collect();
-            for k in &keys { held.remove(k); }
+            for k in &keys {
+                held.remove(k);
+            }
             keys
         };
         for physical in keys {
-            self.push(time, InputEventKind::key(
-                physical, Key::Unidentified, ElementState::Released, false, Default::default(),
-            ));
+            self.push(time, InputEventKind::key(physical, Key::Unidentified, ElementState::Released, false, Default::default()));
         }
     }
 
@@ -134,14 +148,14 @@ impl Shared {
     /// released first, then mouse buttons and touches, since the browser won't deliver those
     /// releases when they happen while unfocused. The focus belongs to `key_window`.
     fn set_focused(&self, focused: bool) {
-        if self.focused.replace(focused) == focused { return; }
+        if self.focused.replace(focused) == focused {
+            return;
+        }
         let now = now_ns();
         if !focused {
             let held: Vec<KeyCode> = self.held.borrow_mut().drain().collect();
             for physical in held {
-                self.push(now, InputEventKind::key(
-                    physical, Key::Unidentified, ElementState::Released, false, Default::default(),
-                ));
+                self.push(now, InputEventKind::key(physical, Key::Unidentified, ElementState::Released, false, Default::default()));
             }
             let windows: Vec<u32> = self.windows.borrow().clone();
             for w in windows {
@@ -181,8 +195,17 @@ impl Shared {
 }
 
 fn is_modifier_code(k: KeyCode) -> bool {
-    matches!(k, KeyCode::LShift | KeyCode::RShift | KeyCode::LCtrl | KeyCode::RCtrl
-        | KeyCode::LAlt | KeyCode::RAlt | KeyCode::LMeta | KeyCode::RMeta)
+    matches!(
+        k,
+        KeyCode::LShift
+            | KeyCode::RShift
+            | KeyCode::LCtrl
+            | KeyCode::RCtrl
+            | KeyCode::LAlt
+            | KeyCode::RAlt
+            | KeyCode::LMeta
+            | KeyCode::RMeta
+    )
 }
 
 /// A registered DOM listener; removed again when dropped from its owner explicitly.
@@ -201,14 +224,15 @@ impl Listener {
             Some(p) => {
                 let opts = AddEventListenerOptions::new();
                 opts.set_passive(p);
-                target.add_event_listener_with_callback_and_add_event_listener_options(
-                    kind, closure.as_ref().unchecked_ref(), &opts,
-                )
+                target.add_event_listener_with_callback_and_add_event_listener_options(kind, closure.as_ref().unchecked_ref(), &opts)
             }
         };
         match result {
             Ok(()) => Some(Listener { target, kind, closure }),
-            Err(_) => { debug_warn(&format!("could not add {kind} listener")); None }
+            Err(_) => {
+                debug_warn(&format!("could not add {kind} listener"));
+                None
+            }
         }
     }
 
@@ -230,8 +254,12 @@ pub fn canvas_of(window: u32) -> Option<HtmlCanvasElement> {
 
 fn register_canvas(window: u32, canvas: Option<&HtmlCanvasElement>) {
     CANVASES.with(|c| match canvas {
-        Some(canvas) => { c.borrow_mut().insert(window, canvas.clone()); }
-        None => { c.borrow_mut().remove(&window); }
+        Some(canvas) => {
+            c.borrow_mut().insert(window, canvas.clone());
+        }
+        None => {
+            c.borrow_mut().remove(&window);
+        }
     });
 }
 
@@ -291,27 +319,27 @@ impl CanvasWin {
 
 /// The web counterpart of `SdlWindowManager`: `<canvas>`es instead of OS windows,
 /// and DOM listeners feeding a local queue instead of an SDL event pump.
-pub struct WebWindow{
-    canvas_id:String,
-    title:String,
-    shared:Rc<Shared>,
+pub struct WebWindow {
+    canvas_id: String,
+    title: String,
+    shared: Rc<Shared>,
     /// Every window's canvas by engine id (0 = main).
     wins: BTreeMap<u32, CanvasWin>,
     /// Listeners on `window`/`document`.
-    listeners:Vec<Listener>,
+    listeners: Vec<Listener>,
     /// `change` listener on the current `(resolution: Ndppx)` media query.
-    dpr_listener:Option<Listener>,
+    dpr_listener: Option<Listener>,
     /// The devicePixelRatio the media query listener was armed for.
-    dpr_armed:f64,
+    dpr_armed: f64,
     /// `getGamepads()` failure already logged.
-    gamepad_warned:bool,
+    gamepad_warned: bool,
     /// Gamepad indices already reported as non-standard-mapping (logged once).
-    gamepad_ignored:HashSet<u32>,
+    gamepad_ignored: HashSet<u32>,
 }
 
-impl WebWindow{
+impl WebWindow {
     /// `canvas_id: None` means `"canvas"`.
-    pub fn new(title:&str, canvas_id:Option<String>) -> Result<Self, EngineError>{
+    pub fn new(title: &str, canvas_id: Option<String>) -> Result<Self, EngineError> {
         let Some(window) = web_sys::window() else {
             return Err(EngineError::Window("no `window` object (not running in a browser main thread)".into()));
         };
@@ -373,16 +401,22 @@ impl WebWindow{
                 let held = physical != KeyCode::Unknown && shared.held.borrow().contains(&physical);
                 if down {
                     // Ignore keys that are part of an IME composition, and typing in page inputs.
-                    if e.is_composing() || is_editable_target(&e) { return; }
+                    if e.is_composing() || is_editable_target(&e) {
+                        return;
+                    }
                 } else if is_editable_target(&e) && !held {
                     // A release in a page input only matters for a key pressed in the game.
                     return;
                 }
                 // Stop the page from scrolling/navigating while playing, but leave text fields alone.
-                if should_prevent_default(&e) { e.prevent_default(); }
+                if should_prevent_default(&e) {
+                    e.prevent_default();
+                }
                 // A keyup for a key that is not held (its keydown was dropped, or happened while
                 // unfocused) would be a stray release.
-                if !down && physical != KeyCode::Unknown && !held { return; }
+                if !down && physical != KeyCode::Unknown && !held {
+                    return;
+                }
                 let mut event = keyboard_event(&e, down);
                 event.window = WindowId(shared.key_window.get());
                 let time = event.timestamp_ns;
@@ -408,7 +442,9 @@ impl WebWindow{
         let Some(window) = web_sys::window() else { return };
         let shared = self.shared.clone();
         self.add_listener(window.clone().into(), "compositionupdate", move |e: Event| {
-            if !shared.text_input.get() || is_editable_target(&e) { return; }
+            if !shared.text_input.get() || is_editable_target(&e) {
+                return;
+            }
             let time = event_ns(&e);
             let Ok(e) = e.dyn_into::<CompositionEvent>() else { return };
             let text = e.data().unwrap_or_default();
@@ -417,7 +453,9 @@ impl WebWindow{
         });
         let shared = self.shared.clone();
         self.add_listener(window.into(), "compositionend", move |e: Event| {
-            if !shared.text_input.get() || is_editable_target(&e) { return; }
+            if !shared.text_input.get() || is_editable_target(&e) {
+                return;
+            }
             let time = event_ns(&e);
             let Ok(e) = e.dyn_into::<CompositionEvent>() else { return };
             shared.push(time, InputEventKind::TextEditing { text: String::new(), cursor: 0, len: 0 });
@@ -512,11 +550,8 @@ impl WebWindow{
         // Tabbing into a canvas moves the keyboard to its window.
         let shared = self.shared.clone();
         added.extend(Listener::add(target.clone(), "focus", None, move |_| shared.set_key_window(window)));
-        for (kind, phase) in [
-            ("pointermove", PointerPhase::Move),
-            ("pointerup", PointerPhase::Up),
-            ("pointercancel", PointerPhase::Cancel),
-        ] {
+        for (kind, phase) in [("pointermove", PointerPhase::Move), ("pointerup", PointerPhase::Up), ("pointercancel", PointerPhase::Cancel)]
+        {
             let shared = self.shared.clone();
             added.extend(Listener::add(target.clone(), kind, None, move |e: Event| {
                 let Ok(e) = e.dyn_into::<PointerEvent>() else { return };
@@ -583,7 +618,10 @@ impl WebWindow{
         let Some(window) = web_sys::window() else { return };
         let mql = match window.match_media(&format!("(resolution: {dpr}dppx)")) {
             Ok(Some(m)) => m,
-            _ => { debug_warn("matchMedia(resolution) unavailable; relying on per-frame DPR polling"); return; }
+            _ => {
+                debug_warn("matchMedia(resolution) unavailable; relying on per-frame DPR polling");
+                return;
+            }
         };
         let shared = self.shared.clone();
         self.dpr_listener = Listener::add(mql.into(), "change", None, move |_| {
@@ -625,9 +663,15 @@ impl WebWindow{
             height = (w.fallback.1 as f64 * dpr).round() as u32;
         }
         // 0x0 means hidden or not laid out yet; keep the old buffer.
-        if width == 0 || height == 0 { return; }
-        if canvas.width() != width { canvas.set_width(width); }
-        if canvas.height() != height { canvas.set_height(height); }
+        if width == 0 || height == 0 {
+            return;
+        }
+        if canvas.width() != width {
+            canvas.set_width(width);
+        }
+        if canvas.height() != height {
+            canvas.set_height(height);
+        }
         if w.last_size != (width, height) {
             w.last_size = (width, height);
             self.shared.push_to(id, now_ns(), InputEventKind::Window(WindowEvent::Resized { width, height }));
@@ -651,27 +695,41 @@ impl WebWindow{
         let err = |m: String| EngineError::Window(m);
         let document = web_sys::window().and_then(|w| w.document()).ok_or_else(|| err("no document".into()))?;
         let new_canvas = || -> Result<HtmlCanvasElement, EngineError> {
-            document.create_element("canvas").map_err(|e| err(format!("{e:?}")))?
-                .dyn_into::<HtmlCanvasElement>().map_err(|_| err("not a canvas".into()))
+            document
+                .create_element("canvas")
+                .map_err(|e| err(format!("{e:?}")))?
+                .dyn_into::<HtmlCanvasElement>()
+                .map_err(|_| err("not a canvas".into()))
         };
-        let style = |el: &HtmlElement, css: &str| { let _ = el.set_attribute("style", css); };
+        let style = |el: &HtmlElement, css: &str| {
+            let _ = el.set_attribute("style", css);
+        };
         match &desc.web {
             WebTarget::Canvas(sel) => {
-                let el = document.query_selector(sel).map_err(|e| err(format!("bad selector {sel:?}: {e:?}")))?
+                let el = document
+                    .query_selector(sel)
+                    .map_err(|e| err(format!("bad selector {sel:?}: {e:?}")))?
                     .ok_or_else(|| err(format!("no element matches {sel:?}")))?;
                 let canvas = el.dyn_into::<HtmlCanvasElement>().map_err(|_| err(format!("{sel:?} is not a <canvas>")))?;
                 Ok((canvas, None))
             }
             WebTarget::Element(sel) => {
-                let host = document.query_selector(sel).map_err(|e| err(format!("bad selector {sel:?}: {e:?}")))?
+                let host = document
+                    .query_selector(sel)
+                    .map_err(|e| err(format!("bad selector {sel:?}: {e:?}")))?
                     .ok_or_else(|| err(format!("no element matches {sel:?}")))?;
                 // wrapper: the positioning context of the canvas and of the window's UI layer
-                let wrapper = document.create_element("div").map_err(|e| err(format!("{e:?}")))?
-                    .dyn_into::<HtmlElement>().map_err(|_| err("not an element".into()))?;
+                let wrapper = document
+                    .create_element("div")
+                    .map_err(|e| err(format!("{e:?}")))?
+                    .dyn_into::<HtmlElement>()
+                    .map_err(|_| err("not an element".into()))?;
                 let min_h = if host.client_height() == 0 { format!("min-height:{}px;", desc.size.1) } else { String::new() };
                 style(&wrapper, &format!("position:relative;width:100%;height:100%;{min_h}"));
                 let canvas = new_canvas()?;
-                canvas.style().set_css_text("display:block;width:100%;height:100%;outline:none;touch-action:none;user-select:none;-webkit-user-select:none;");
+                canvas.style().set_css_text(
+                    "display:block;width:100%;height:100%;outline:none;touch-action:none;user-select:none;-webkit-user-select:none;",
+                );
                 wrapper.append_child(&canvas).map_err(|e| err(format!("{e:?}")))?;
                 host.append_child(&wrapper).map_err(|e| err(format!("{e:?}")))?;
                 Ok((canvas, Some(wrapper)))
@@ -679,11 +737,16 @@ impl WebWindow{
             WebTarget::Popup => Err(err("Not Supported: popup windows (TODO, docs/WEB_POPUP_PLAN.md)".into())),
             WebTarget::Body => {
                 let body = document.body().ok_or_else(|| err("no <body>".into()))?;
-                let wrapper = document.create_element("div").map_err(|e| err(format!("{e:?}")))?
-                    .dyn_into::<HtmlElement>().map_err(|_| err("not an element".into()))?;
+                let wrapper = document
+                    .create_element("div")
+                    .map_err(|e| err(format!("{e:?}")))?
+                    .dyn_into::<HtmlElement>()
+                    .map_err(|_| err("not an element".into()))?;
                 style(&wrapper, &format!("position:relative;width:{}px;height:{}px;", desc.size.0, desc.size.1));
                 let canvas = new_canvas()?;
-                canvas.style().set_css_text("display:block;width:100%;height:100%;outline:none;touch-action:none;user-select:none;-webkit-user-select:none;");
+                canvas.style().set_css_text(
+                    "display:block;width:100%;height:100%;outline:none;touch-action:none;user-select:none;-webkit-user-select:none;",
+                );
                 wrapper.append_child(&canvas).map_err(|e| err(format!("{e:?}")))?;
                 body.append_child(&wrapper).map_err(|e| err(format!("{e:?}")))?;
                 Ok((canvas, Some(wrapper)))
@@ -693,15 +756,17 @@ impl WebWindow{
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum PointerPhase { Down, Move, Up, Cancel }
+enum PointerPhase {
+    Down,
+    Move,
+    Up,
+    Cancel,
+}
 
 /// `MouseEvent` coordinates as f64: Chromium/Firefox expose fractional values on the
 /// property, while the generated `client_x()` getter truncates to i32.
 fn event_f64(e: &PointerEvent, name: &str, fallback: i32) -> f64 {
-    js_sys::Reflect::get(e, &JsValue::from_str(name))
-        .ok()
-        .and_then(|v| v.as_f64())
-        .unwrap_or(fallback as f64)
+    js_sys::Reflect::get(e, &JsValue::from_str(name)).ok().and_then(|v| v.as_f64()).unwrap_or(fallback as f64)
 }
 
 /// Translate a pointer event: touch -> `Touch`, mouse and pen -> `MouseMotion`/`MouseButton`.
@@ -714,10 +779,7 @@ fn handle_pointer(shared: &Shared, window: u32, e: &PointerEvent, phase: Pointer
         let r = t.get_bounding_client_rect();
         (r.left(), r.top())
     });
-    let pos = (
-        ((event_f64(e, "clientX", e.client_x()) - left) * dpr) as f32,
-        ((event_f64(e, "clientY", e.client_y()) - top) * dpr) as f32,
-    );
+    let pos = (((event_f64(e, "clientX", e.client_x()) - left) * dpr) as f32, ((event_f64(e, "clientY", e.client_y()) - top) * dpr) as f32);
     let time = event_ns(e);
 
     if e.pointer_type() == "touch" {
@@ -729,8 +791,12 @@ fn handle_pointer(shared: &Shared, window: u32, e: &PointerEvent, phase: Pointer
             PointerPhase::Cancel => TouchPhase::Cancelled,
         };
         shared.with_pointer(window, |p| match phase {
-            TouchPhase::Ended | TouchPhase::Cancelled => { p.touches.remove(&id); }
-            _ => { p.touches.insert(id, pos); }
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                p.touches.remove(&id);
+            }
+            _ => {
+                p.touches.insert(id, pos);
+            }
         });
         shared.push_to(window, time, InputEventKind::Touch { id, phase, pos });
         return;
@@ -741,10 +807,7 @@ fn handle_pointer(shared: &Shared, window: u32, e: &PointerEvent, phase: Pointer
         PointerPhase::Move => {
             let locked = target.as_ref().is_some_and(is_pointer_locked);
             let delta = if locked {
-                (
-                    (event_f64(e, "movementX", e.movement_x()) * dpr) as f32,
-                    (event_f64(e, "movementY", e.movement_y()) * dpr) as f32,
-                )
+                ((event_f64(e, "movementX", e.movement_x()) * dpr) as f32, (event_f64(e, "movementY", e.movement_y()) * dpr) as f32)
             } else {
                 shared.with_pointer(window, |p| p.last_pos).map_or((0.0, 0.0), |p| (pos.0 - p.0, pos.1 - p.1))
             };
@@ -762,10 +825,7 @@ fn handle_pointer(shared: &Shared, window: u32, e: &PointerEvent, phase: Pointer
 }
 
 fn is_pointer_locked(canvas: &web_sys::Element) -> bool {
-    web_sys::window()
-        .and_then(|w| w.document())
-        .and_then(|d| d.pointer_lock_element())
-        .is_some_and(|locked| &locked == canvas)
+    web_sys::window().and_then(|w| w.document()).and_then(|d| d.pointer_lock_element()).is_some_and(|locked| &locked == canvas)
 }
 
 fn device_pixel_ratio() -> f64 {
@@ -782,11 +842,7 @@ fn document_focused() -> bool {
 }
 
 fn find_canvas(id: &str) -> Option<HtmlCanvasElement> {
-    web_sys::window()?
-        .document()?
-        .get_element_by_id(id)?
-        .dyn_into::<HtmlCanvasElement>()
-        .ok()
+    web_sys::window()?.document()?.get_element_by_id(id)?.dyn_into::<HtmlCanvasElement>().ok()
 }
 
 impl Drop for WebWindow {
@@ -806,14 +862,14 @@ impl Drop for WebWindow {
     }
 }
 
-impl InnerWindow for WebWindow{
-    fn set_canvas_id(&mut self,canvas_id:String) {
+impl InnerWindow for WebWindow {
+    fn set_canvas_id(&mut self, canvas_id: String) {
         self.canvas_id = canvas_id.clone();
         if let Some(w) = self.wins.get_mut(&0) {
             w.source = Source::Id(canvas_id);
             w.canvas = None;
             // Force a Resized for the new canvas on the next poll.
-            w.last_size = (0,0);
+            w.last_size = (0, 0);
         }
         self.shared.with_pointer(0, |p| p.last_pos = None);
         self.setup_canvas(0);
@@ -848,7 +904,9 @@ impl InnerWindow for WebWindow{
 
     fn close_window(&mut self, window: WindowId) {
         let id = window.0;
-        if id == 0 { return; }
+        if id == 0 {
+            return;
+        }
         let Some(mut w) = self.wins.remove(&id) else { return };
         for l in w.listeners.drain(..) {
             l.remove();
@@ -866,7 +924,7 @@ impl InnerWindow for WebWindow{
         self.shared.queue.borrow_mut().retain(|e| e.window.0 != id);
     }
 
-    fn set_title(&mut self, window: WindowId, title:String) {
+    fn set_title(&mut self, window: WindowId, title: String) {
         if window.is_main() {
             self.title = title;
             self.apply_title();
@@ -877,7 +935,7 @@ impl InnerWindow for WebWindow{
 
     /// Drawing-buffer size in physical pixels.
     fn size(&self, window: WindowId) -> (u32, u32) {
-        self.canvas(window).map_or((0,0), |c| (c.width(), c.height()))
+        self.canvas(window).map_or((0, 0), |c| (c.width(), c.height()))
     }
 
     fn scale_factor(&self, _window: WindowId) -> f64 {
@@ -1023,7 +1081,6 @@ impl InnerWindow for WebWindow{
         state.retain(&ids);
     }
 }
-
 
 // Web için boş handle implementasyonları (WGPU create_surface_from_canvas kullanacağımız için burası kritik değil)
 impl HasWindowHandle for WebWindow {

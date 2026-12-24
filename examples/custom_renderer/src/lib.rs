@@ -89,7 +89,9 @@ fn log_frame_summary(engine: &mut Engine) {
         }
         next += 1.0;
         let cam = match &frame.d2.camera {
-            Some(c) => format!("camera at ({:.1}, {:.1}) zoom {} viewport {}x{}", c.position.x, c.position.y, c.zoom, c.viewport.0, c.viewport.1),
+            Some(c) => {
+                format!("camera at ({:.1}, {:.1}) zoom {} viewport {}x{}", c.position.x, c.position.y, c.zoom, c.viewport.0, c.viewport.1)
+            }
             None => "no camera".to_string(),
         };
         let first = frame.d2.sprites.first().map(|s| format!(", first sprite layer {} size {:?}", s.layer, s.size)).unwrap_or_default();

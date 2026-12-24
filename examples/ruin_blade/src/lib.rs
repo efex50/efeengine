@@ -324,25 +324,27 @@ fn spawn_enemy(world: &mut World, assets: Assets, kind: EnemyKind, pos: Vec2, ph
         Bar2D::new(Vec2::new(28.0, 4.0), 1.0, bar_fill, [0.1, 0.1, 0.14, 0.85]),
     ));
 
-    world.insert(
-        enemy_entity,
-        (
-            Transform::from_position(pos),
-            Sprite { layer: LAYER_ENEMY, ..Sprite::new(tex) }.with_size(size),
-            Enemy {
-                kind,
-                hp,
-                max_hp: hp,
-                vel: Vec2::ZERO,
-                dir: if phase > 0.5 { 1.0 } else { -1.0 },
-                home: pos,
-                phase: phase * std::f32::consts::TAU,
-                fire_cd: 1.0 + phase * 1.1,
-                hurt_flash: 0.0,
-                hp_bar,
-            },
-        ),
-    ).expect("insert reserved enemy");
+    world
+        .insert(
+            enemy_entity,
+            (
+                Transform::from_position(pos),
+                Sprite { layer: LAYER_ENEMY, ..Sprite::new(tex) }.with_size(size),
+                Enemy {
+                    kind,
+                    hp,
+                    max_hp: hp,
+                    vel: Vec2::ZERO,
+                    dir: if phase > 0.5 { 1.0 } else { -1.0 },
+                    home: pos,
+                    phase: phase * std::f32::consts::TAU,
+                    fire_cd: 1.0 + phase * 1.1,
+                    hurt_flash: 0.0,
+                    hp_bar,
+                },
+            ),
+        )
+        .expect("insert reserved enemy");
 
     enemy_entity
 }
@@ -940,7 +942,13 @@ fn combat_system(cx: &mut Ctx<'_>) {
                 }
             }
             if died {
-                spawn_floating_text(cx.world, map.player_spawn + Vec2::new(0.0, 10.0), "Returned to Sanctuary!", [1.0, 0.5, 0.5, 1.0], 14.0);
+                spawn_floating_text(
+                    cx.world,
+                    map.player_spawn + Vec2::new(0.0, 10.0),
+                    "Returned to Sanctuary!",
+                    [1.0, 0.5, 0.5, 1.0],
+                    14.0,
+                );
             } else {
                 spawn_floating_text(cx.world, player_pos + Vec2::new(0.0, 8.0), format!("-{dmg} HP"), [1.0, 0.32, 0.32, 1.0], 13.0);
             }

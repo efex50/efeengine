@@ -398,21 +398,27 @@ mod tests {
         let t = Transform::layout();
         assert_eq!((t.name.as_str(), t.size, t.align), ("Transform", size_of::<Transform>() as u32, align_of::<Transform>() as u32));
         let f: Vec<_> = t.fields.iter().map(|f| (f.name.as_str(), f.offset, f.ty, f.count)).collect();
-        assert_eq!(f, [
-            ("position", offset_of!(Transform, position) as u32, Prim::F32, 2),
-            ("rotation", offset_of!(Transform, rotation) as u32, Prim::F32, 1),
-            ("scale", offset_of!(Transform, scale) as u32, Prim::F32, 2),
-        ]);
+        assert_eq!(
+            f,
+            [
+                ("position", offset_of!(Transform, position) as u32, Prim::F32, 2),
+                ("rotation", offset_of!(Transform, rotation) as u32, Prim::F32, 1),
+                ("scale", offset_of!(Transform, scale) as u32, Prim::F32, 2),
+            ]
+        );
         assert_eq!(t.doc, "Position, rotation and scale of an entity in 2D world space.");
         assert_eq!(t.fields[0].doc, "World position.");
         t.validate().unwrap();
 
         let v = Velocity::layout();
         let f: Vec<_> = v.fields.iter().map(|f| (f.name.as_str(), f.offset, f.ty, f.count)).collect();
-        assert_eq!(f, [
-            ("linear", offset_of!(Velocity, linear) as u32, Prim::F32, 2),
-            ("angular", offset_of!(Velocity, angular) as u32, Prim::F32, 1),
-        ]);
+        assert_eq!(
+            f,
+            [
+                ("linear", offset_of!(Velocity, linear) as u32, Prim::F32, 2),
+                ("angular", offset_of!(Velocity, angular) as u32, Prim::F32, 1),
+            ]
+        );
         assert_eq!(v.size, size_of::<Velocity>() as u32);
         v.validate().unwrap();
 

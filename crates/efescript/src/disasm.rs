@@ -8,8 +8,8 @@ use efevm::{ExportKind, FuncType, Inst, Module, ModuleData, Op, Shape, ValType};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 const RESERVED: &[&str] = &[
-    "import", "memory", "const", "global", "table", "fn", "export", "mut", "reg", "nregs", "null",
-    "db", "dw", "dd", "dq", "resb", "i32", "i64", "f32", "f64", "inf", "nan",
+    "import", "memory", "const", "global", "table", "fn", "export", "mut", "reg", "nregs", "null", "db", "dw", "dd", "dq", "resb", "i32",
+    "i64", "f32", "f64", "inf", "nan",
 ];
 
 /// Prints `module` as `.efa` source that assembles back to the same module.
@@ -28,10 +28,8 @@ pub fn disassemble_data(d: &ModuleData) -> String {
     for imp in &d.imports {
         let (text, changed) = import_name(&imp.namespace, &imp.name);
         if changed {
-            imports_group.push(format!(
-                "; warning: import \"{}.{}\" is not a valid qualified name, printed as {}",
-                imp.namespace, imp.name, text
-            ));
+            imports_group
+                .push(format!("; warning: import \"{}.{}\" is not a valid qualified name, printed as {}", imp.namespace, imp.name, text));
         }
         let sig = d.types.get(imp.type_idx as usize);
         imports_group.push(format!("import {}{}", text, sig_text(sig)));
@@ -57,8 +55,7 @@ pub fn disassemble_data(d: &ModuleData) -> String {
     for e in &d.exports {
         if let ExportKind::Func(f) = e.kind {
             if (f as usize) < nimports {
-                imports_group
-                    .push(format!("; warning: export \"{}\" of an import cannot be expressed", e.name));
+                imports_group.push(format!("; warning: export \"{}\" of an import cannot be expressed", e.name));
             }
         }
     }
@@ -66,9 +63,7 @@ pub fn disassemble_data(d: &ModuleData) -> String {
     // Memory (and the type table check).
     let mut mem_group: Vec<String> = Vec::new();
     if expected_types(d).as_ref() != Some(&d.types) {
-        mem_group.push(
-            "; warning: the type table has unused or reordered types, it cannot be expressed".into(),
-        );
+        mem_group.push("; warning: the type table has unused or reordered types, it cannot be expressed".into());
     }
     mem_group.push(match d.memory.max_pages {
         Some(max) => format!("memory {} {}", d.memory.min_pages, max),
@@ -81,11 +76,10 @@ pub fn disassemble_data(d: &ModuleData) -> String {
     let mut gused: HashSet<String> = HashSet::new();
     let mut globals_group: Vec<String> = Vec::new();
     for (gi, slot) in gnames.iter_mut().enumerate() {
-        let first_ok = d.exports.iter().find(|e| {
-            matches!(e.kind, ExportKind::Global(g) if g as usize == gi)
-                && valid_ident(&e.name)
-                && !gused.contains(&e.name)
-        });
+        let first_ok = d
+            .exports
+            .iter()
+            .find(|e| matches!(e.kind, ExportKind::Global(g) if g as usize == gi) && valid_ident(&e.name) && !gused.contains(&e.name));
         if let Some(e) = first_ok {
             gused.insert(e.name.clone());
             *slot = Some(e.name.clone());
@@ -106,10 +100,7 @@ pub fn disassemble_data(d: &ModuleData) -> String {
         let name = gnames.get(gi).cloned().unwrap_or_else(|| format!("g{gi}"));
         for e in &d.exports {
             if matches!(e.kind, ExportKind::Global(x) if x as usize == gi) && e.name != name {
-                globals_group.push(format!(
-                    "; warning: export \"{}\" of global {} cannot be expressed",
-                    e.name, name
-                ));
+                globals_group.push(format!("; warning: export \"{}\" of global {} cannot be expressed", e.name, name));
             }
         }
         let init = match g.ty {
@@ -162,8 +153,7 @@ pub fn disassemble_data(d: &ModuleData) -> String {
         }
         None => Vec::new(),
     };
-    let mut groups: Vec<Vec<String>> =
-        vec![api_group, imports_group, mem_group, globals_group, table_group, data_group];
+    let mut groups: Vec<Vec<String>> = vec![api_group, imports_group, mem_group, globals_group, table_group, data_group];
     groups.extend(func_groups);
     let mut out = String::new();
     let mut first = true;
@@ -202,13 +192,11 @@ fn valid_ident(s: &str) -> bool {
 }
 
 fn sanitize(s: &str) -> String {
-    let mut o: String =
-        s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect();
+    let mut o: String = s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect();
     if o.is_empty() {
         return "_".into();
     }
-    if o.starts_with(|c: char| c.is_ascii_digit()) || RESERVED.contains(&o.as_str()) || is_reg_like(&o)
-    {
+    if o.starts_with(|c: char| c.is_ascii_digit()) || RESERVED.contains(&o.as_str()) || is_reg_like(&o) {
         o.insert(0, '_');
     }
     o
@@ -235,8 +223,7 @@ fn import_name(ns: &str, name: &str) -> (String, bool) {
         return (full, false);
     }
     let seg = |s: &str| -> String {
-        let mut o: String =
-            s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect();
+        let mut o: String = s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect();
         if o.is_empty() || o.starts_with(|c: char| c.is_ascii_digit()) {
             o.insert(0, '_');
         }
@@ -271,11 +258,7 @@ fn results_text(r: &[ValType]) -> String {
 fn full_sig_text(t: Option<&FuncType>) -> String {
     let empty = FuncType::default();
     let t = t.unwrap_or(&empty);
-    format!(
-        "({}) -> {}",
-        t.params.iter().map(|t| type_text(*t)).collect::<Vec<_>>().join(", "),
-        results_text(&t.results)
-    )
+    format!("({}) -> {}", t.params.iter().map(|t| type_text(*t)).collect::<Vec<_>>().join(", "), results_text(&t.results))
 }
 
 /// `(a, b) -> r` for imports; the arrow is omitted when there are no results.
@@ -322,7 +305,11 @@ fn expected_types(d: &ModuleData) -> Option<Vec<FuncType>> {
 fn f32_text(bits: u32) -> String {
     let v = f32::from_bits(bits);
     if v.is_nan() {
-        if bits == 0x7fc0_0000 { "nan".into() } else { format!("nan:0x{bits:08x}") }
+        if bits == 0x7fc0_0000 {
+            "nan".into()
+        } else {
+            format!("nan:0x{bits:08x}")
+        }
     } else {
         format!("{v:?}")
     }
@@ -331,7 +318,11 @@ fn f32_text(bits: u32) -> String {
 fn f64_text(bits: u64) -> String {
     let v = f64::from_bits(bits);
     if v.is_nan() {
-        if bits == 0x7ff8_0000_0000_0000 { "nan".into() } else { format!("nan:0x{bits:016x}") }
+        if bits == 0x7ff8_0000_0000_0000 {
+            "nan".into()
+        } else {
+            format!("nan:0x{bits:016x}")
+        }
     } else {
         format!("{v:?}")
     }
@@ -386,10 +377,7 @@ fn data_lines(d: &ModuleData) -> Vec<String> {
         }
         let s = align8(cursor);
         if seg.offset < 1024 {
-            out.push(format!(
-                "; warning: data segment at offset {} cannot be expressed (below 1024)",
-                seg.offset
-            ));
+            out.push(format!("; warning: data segment at offset {} cannot be expressed (below 1024)", seg.offset));
             continue;
         }
         if seg.offset == s {
@@ -507,13 +495,7 @@ fn required_nregs(d: &ModuleData, f: &efevm::Function, base: u64) -> u64 {
     n
 }
 
-fn function_lines(
-    d: &ModuleData,
-    abs: u32,
-    f: &efevm::Function,
-    fnames: &[String],
-    gnames: &[String],
-) -> Vec<String> {
+fn function_lines(d: &ModuleData, abs: u32, f: &efevm::Function, fnames: &[String], gnames: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let name = func_name(fnames, abs);
     let ty = d.types.get(f.type_idx as usize);
@@ -528,20 +510,12 @@ fn function_lines(
             if e.name == name && !exported {
                 exported = true;
             } else {
-                out.push(format!(
-                    "; warning: export \"{}\" of function {} cannot be expressed",
-                    e.name, name
-                ));
+                out.push(format!("; warning: export \"{}\" of function {} cannot be expressed", e.name, name));
             }
         }
     }
 
-    let params: Vec<String> = ty
-        .params
-        .iter()
-        .enumerate()
-        .map(|(k, t)| format!("{}: {}", rn.get(k as u32), type_text(*t)))
-        .collect();
+    let params: Vec<String> = ty.params.iter().enumerate().map(|(k, t)| format!("{}: {}", rn.get(k as u32), type_text(*t))).collect();
     let mut header = format!("{}fn {}({})", if exported { "export " } else { "" }, name, params.join(", "));
     if !ty.results.is_empty() {
         header.push_str(" -> ");
@@ -627,12 +601,9 @@ fn inst_text(
         Shape::Jmp => format!("{m} {}", label(i.a)),
         Shape::Br => format!("{m} {}, {}", r(i.a), label(i.b)),
         Shape::BrTable => match f.br_tables.get(i.b as usize) {
-            Some(t) => format!(
-                "{m} {}, [{}], {}",
-                r(i.a),
-                t.targets.iter().map(|x| label(*x)).collect::<Vec<_>>().join(", "),
-                label(t.default)
-            ),
+            Some(t) => {
+                format!("{m} {}, [{}], {}", r(i.a), t.targets.iter().map(|x| label(*x)).collect::<Vec<_>>().join(", "), label(t.default))
+            }
             None => format!("{m} {}, [], L0", r(i.a)),
         },
         Shape::Call => format!("{m} {}, {}", func_name(fnames, i.a), r(i.b)),
@@ -771,11 +742,7 @@ mod tests {
         let m = all_ops_module(true);
         let text = disassemble(&m);
         for &op in Op::ALL {
-            assert!(
-                text.lines().any(|l| l.trim_start().split(' ').next() == Some(op.name())),
-                "missing {}",
-                op.name()
-            );
+            assert!(text.lines().any(|l| l.trim_start().split(' ').next() == Some(op.name())), "missing {}", op.name());
         }
         assert!(text.contains("pad0 resb "), "{text}");
         assert!(text.contains("br_table y, [L"), "{text}");

@@ -167,32 +167,71 @@ impl AssignOp {
 #[derive(Clone, Debug, PartialEq)]
 pub enum StmtKind {
     /// `var x`, `var x: T`, `var x = e`, `var x: T = e`, `var x := e` (`infer`).
-    Var { name: Ident, ty: Option<TypeExpr>, init: Option<Expr>, infer: bool },
+    Var {
+        name: Ident,
+        ty: Option<TypeExpr>,
+        init: Option<Expr>,
+        infer: bool,
+    },
     /// `const X = e`, `const X: T = e`, `const X := e`.
-    Const { name: Ident, ty: Option<TypeExpr>, init: Expr, infer: bool },
+    Const {
+        name: Ident,
+        ty: Option<TypeExpr>,
+        init: Expr,
+        infer: bool,
+    },
     /// `target = e` / `target op= e`. The target is a `Name` or an `Index` expression.
-    Assign { target: Expr, op: AssignOp, value: Expr },
+    Assign {
+        target: Expr,
+        op: AssignOp,
+        value: Expr,
+    },
     Return(Option<Expr>),
     Break,
     Continue,
     Pass,
     Expr(Expr),
     /// `import a.b.c [as x]`.
-    Import { path: Vec<Ident>, alias: Option<Ident> },
+    Import {
+        path: Vec<Ident>,
+        alias: Option<Ident>,
+    },
     /// `from a.b import x [as y], ...`.
-    FromImport { path: Vec<Ident>, items: Vec<ImportItem> },
+    FromImport {
+        path: Vec<Ident>,
+        items: Vec<ImportItem>,
+    },
     Func(FuncDecl),
     /// `[@decorator]* class Name:` (removed by [`crate::class::lower`] before checking).
     Class(ClassDecl),
     /// `if`/`elif` arms in order, then the optional `else`.
-    If { arms: Vec<(Expr, Block)>, else_body: Option<Block> },
-    While { cond: Expr, body: Block },
+    If {
+        arms: Vec<(Expr, Block)>,
+        else_body: Option<Block>,
+    },
+    While {
+        cond: Expr,
+        body: Block,
+    },
     /// `for v in start..end:` (integer range, end exclusive).
-    ForRange { var: Ident, start: Expr, end: Expr, body: Block },
+    ForRange {
+        var: Ident,
+        start: Expr,
+        end: Expr,
+        body: Block,
+    },
     /// `for v in iterable:` (list elements, dict keys, string characters), or
     /// `for k, v in dict:` (`var2` is the value variable).
-    ForIn { var: Ident, var2: Option<Ident>, iter: Expr, body: Block },
-    Match { scrutinee: Expr, arms: Vec<MatchArm> },
+    ForIn {
+        var: Ident,
+        var2: Option<Ident>,
+        iter: Expr,
+        body: Block,
+    },
+    Match {
+        scrutinee: Expr,
+        arms: Vec<MatchArm>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -390,7 +429,10 @@ pub enum ExprKind {
     Dict(Vec<(Expr, Expr)>),
     Unary(UnOp, Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
-    Call { callee: Box<Expr>, args: Vec<Arg> },
+    Call {
+        callee: Box<Expr>,
+        args: Vec<Arg>,
+    },
     Index(Box<Expr>, Box<Expr>),
     Attr(Box<Expr>, Ident),
     /// A construct the parser already reported (an invalid token, a missing operand).

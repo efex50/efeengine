@@ -116,7 +116,9 @@ fn int_overflow_traps_with_the_host_message() {
 
 #[test]
 fn division_by_zero_traps() {
-    for body in ["var z := 0\nprint(5 // z)\n", "var z := 0\nprint(5 % z)\n", "var z := 0\nprint(5 / z)\n", "var z := 0.0\nprint(5.0 // z)\n"] {
+    for body in
+        ["var z := 0\nprint(5 // z)\n", "var z := 0\nprint(5 % z)\n", "var z := 0\nprint(5 / z)\n", "var z := 0.0\nprint(5.0 // z)\n"]
+    {
         let m = common::trap_msg(body);
         assert!(m.contains("division by zero"), "{m}\n{body}");
     }
@@ -144,7 +146,17 @@ fn first_list(h: &Heap) -> Vec<u64> {
 fn nan_is_canonicalized_when_boxed() {
     let src = "var z := 0.0\nvar n := z / z\nvar l := []\nl.push(n)\nl.push(-n)\nl.push(n * 2.0)\nl.push(z - z / z)\nvar a = n\nl.push(a)\nprint(l)\n";
     let h = common::run(src).unwrap();
-    let kinds: Vec<String> = h.objs.iter().map(|o| match o { Obj::List(v) => format!("list{}", v.len()), Obj::Str(_) => "str".into(), Obj::Dict(_) => "dict".into(), Obj::Int64(_) => "i64".into(), Obj::Entity(_) => "ent".into() }).collect();
+    let kinds: Vec<String> = h
+        .objs
+        .iter()
+        .map(|o| match o {
+            Obj::List(v) => format!("list{}", v.len()),
+            Obj::Str(_) => "str".into(),
+            Obj::Dict(_) => "dict".into(),
+            Obj::Int64(_) => "i64".into(),
+            Obj::Entity(_) => "ent".into(),
+        })
+        .collect();
     let v = first_list(&h);
     assert_eq!(v.len(), 5, "{kinds:?} out={:?}", h.out);
     for (i, b) in v.iter().enumerate() {

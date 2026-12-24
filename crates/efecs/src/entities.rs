@@ -41,9 +41,7 @@ impl Entity {
     /// `World::spawn_at` for easy serialization. Alternatively, consider `id` for more compact
     /// representation.
     pub const fn to_bits(self) -> NonZeroU64 {
-        unsafe {
-            NonZeroU64::new_unchecked(((self.generation.get() as u64) << 32) | (self.id as u64))
-        }
+        unsafe { NonZeroU64::new_unchecked(((self.generation.get() as u64) << 32) | (self.id as u64)) }
     }
 
     /// Reconstruct an `Entity` previously destructured with `to_bits` if the bitpattern is valid,
@@ -100,10 +98,7 @@ impl<'de> serde::Deserialize<'de> for Entity {
 
         match Entity::from_bits(bits) {
             Some(ent) => Ok(ent),
-            None => Err(serde::de::Error::invalid_value(
-                serde::de::Unexpected::Unsigned(bits),
-                &"`a valid `Entity` bitpattern",
-            )),
+            None => Err(serde::de::Error::invalid_value(serde::de::Unexpected::Unsigned(bits), &"`a valid `Entity` bitpattern")),
         }
     }
 }
@@ -126,16 +121,8 @@ impl Iterator for ReserveEntitiesIterator<'_> {
     fn next(&mut self) -> Option<Self::Item> {
         self.id_iter
             .next()
-            .map(|&id| Entity {
-                generation: self.meta[id as usize].generation,
-                id,
-            })
-            .or_else(|| {
-                self.id_range.next().map(|id| Entity {
-                    generation: NonZeroU32::new(1).unwrap(),
-                    id,
-                })
-            })
+            .map(|&id| Entity { generation: self.meta[id as usize].generation, id })
+            .or_else(|| self.id_range.next().map(|id| Entity { generation: NonZeroU32::new(1).unwrap(), id }))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -198,9 +185,7 @@ impl Entities {
         // Use one atomic subtract to grab a range of new IDs. The range might be
         // entirely nonnegative, meaning all IDs come from the freelist, or entirely
         // negative, meaning they are all new IDs to allocate, or a mix of both.
-        let range_end = self
-            .free_cursor
-            .fetch_sub(count as isize, Ordering::Relaxed);
+        let range_end = self.free_cursor.fetch_sub(count as isize, Ordering::Relaxed);
         let range_start = range_end - count as isize;
 
         let freelist_range = range_start.max(0) as usize..range_end.max(0) as usize;
@@ -228,11 +213,7 @@ impl Entities {
             (new_id_start, new_id_end)
         };
 
-        ReserveEntitiesIterator {
-            meta: &self.meta[..],
-            id_iter: self.pending[freelist_range].iter(),
-            id_range: new_id_start..new_id_end,
-        }
+        ReserveEntitiesIterator { meta: &self.meta[..], id_iter: self.pending[freelist_range].iter(), id_range: new_id_start..new_id_end }
     }
 
     /// Reserve one entity ID concurrently
@@ -243,29 +224,20 @@ impl Entities {
         if n > 0 {
             // Allocate from the freelist.
             let id = self.pending[(n - 1) as usize];
-            Entity {
-                generation: self.meta[id as usize].generation,
-                id,
-            }
+            Entity { generation: self.meta[id as usize].generation, id }
         } else {
             // Grab a new ID, outside the range of `meta.len()`. `flush()` must
             // eventually be called to make it valid.
             //
             // As `self.free_cursor` goes more and more negative, we return IDs farther
             // and farther beyond `meta.len()`.
-            Entity {
-                generation: NonZeroU32::new(1).unwrap(),
-                id: u32::try_from(self.meta.len() as isize - n).expect("too many entities"),
-            }
+            Entity { generation: NonZeroU32::new(1).unwrap(), id: u32::try_from(self.meta.len() as isize - n).expect("too many entities") }
         }
     }
 
     /// Check that we do not have pending work requiring `flush()` to be called.
     fn verify_flushed(&mut self) {
-        debug_assert!(
-            !self.needs_flush(),
-            "flush() needs to be called before this operation is legal"
-        );
+        debug_assert!(!self.needs_flush(), "flush() needs to be called before this operation is legal");
     }
 
     /// Allocate an entity ID directly
@@ -278,17 +250,11 @@ impl Entities {
         if let Some(id) = self.pending.pop() {
             let new_free_cursor = self.pending.len() as isize;
             *self.free_cursor.get_mut() = new_free_cursor;
-            Entity {
-                generation: self.meta[id as usize].generation,
-                id,
-            }
+            Entity { generation: self.meta[id as usize].generation, id }
         } else {
             let id = u32::try_from(self.meta.len()).expect("too many entities");
             self.meta.push(EntityMeta::EMPTY);
-            Entity {
-                generation: NonZeroU32::new(1).unwrap(),
-                id,
-            }
+            Entity { generation: NonZeroU32::new(1).unwrap(), id }
         }
     }
 
@@ -299,33 +265,22 @@ impl Entities {
         self.verify_flushed();
 
         let fresh = (n as usize).saturating_sub(self.pending.len()) as u32;
-        assert!(
-            (self.meta.len() + fresh as usize) < u32::MAX as usize,
-            "too many entities"
-        );
+        assert!((self.meta.len() + fresh as usize) < u32::MAX as usize, "too many entities");
         let pending_end = self.pending.len().saturating_sub(n as usize);
         for &id in &self.pending[pending_end..] {
-            self.meta[id as usize].location = Location {
-                archetype,
-                index: first_index,
-            };
+            self.meta[id as usize].location = Location { archetype, index: first_index };
             first_index += 1;
         }
 
         let fresh_start = self.meta.len() as u32;
         self.meta.extend(
-            (first_index..(first_index + fresh)).map(|index| EntityMeta {
-                generation: NonZeroU32::new(1).unwrap(),
-                location: Location { archetype, index },
-            }),
+            (first_index..(first_index + fresh))
+                .map(|index| EntityMeta { generation: NonZeroU32::new(1).unwrap(), location: Location { archetype, index } }),
         );
 
         self.len += n;
 
-        AllocManyState {
-            fresh: fresh_start..(fresh_start + fresh),
-            pending_end,
-        }
+        AllocManyState { fresh: fresh_start..(fresh_start + fresh), pending_end }
     }
 
     /// Remove entities used by `alloc_many` from the freelist
@@ -359,10 +314,7 @@ impl Entities {
             None
         } else {
             // ID is currently in use by a live entity
-            Some(mem::replace(
-                &mut self.meta[entity.id as usize].location,
-                EntityMeta::EMPTY.location,
-            ))
+            Some(mem::replace(&mut self.meta[entity.id as usize].location, EntityMeta::EMPTY.location))
         };
 
         self.meta[entity.id as usize].generation = entity.generation;
@@ -381,8 +333,7 @@ impl Entities {
             return Err(NoSuchEntity);
         }
 
-        meta.generation = NonZeroU32::new(u32::from(meta.generation).wrapping_add(1))
-            .unwrap_or_else(|| NonZeroU32::new(1).unwrap());
+        meta.generation = NonZeroU32::new(u32::from(meta.generation).wrapping_add(1)).unwrap_or_else(|| NonZeroU32::new(1).unwrap());
 
         let loc = mem::replace(&mut meta.location, EntityMeta::EMPTY.location);
 
@@ -411,15 +362,12 @@ impl Entities {
             Some(meta) => {
                 meta.generation == entity.generation
                     && (meta.location.index != u32::MAX
-                        || self.pending[self.free_cursor.load(Ordering::Relaxed).max(0) as usize..]
-                            .contains(&entity.id))
+                        || self.pending[self.free_cursor.load(Ordering::Relaxed).max(0) as usize..].contains(&entity.id))
             }
             None => {
                 // Check if this could have been obtained from `reserve_entity`
                 let free = self.free_cursor.load(Ordering::Relaxed);
-                entity.generation.get() == 1
-                    && free < 0
-                    && (entity.id as isize) < (free.abs() + self.meta.len() as isize)
+                entity.generation.get() == 1 && free < 0 && (entity.id as isize) < (free.abs() + self.meta.len() as isize)
             }
         }
     }
@@ -448,14 +396,8 @@ impl Entities {
         if self.meta.len() <= entity.id as usize {
             // Check if this could have been obtained from `reserve_entity`
             let free = self.free_cursor.load(Ordering::Relaxed);
-            if entity.generation.get() == 1
-                && free < 0
-                && (entity.id as isize) < (free.abs() + self.meta.len() as isize)
-            {
-                return Ok(Location {
-                    archetype: 0,
-                    index: u32::MAX,
-                });
+            if entity.generation.get() == 1 && free < 0 && (entity.id as isize) < (free.abs() + self.meta.len() as isize) {
+                return Ok(Location { archetype: 0, index: u32::MAX });
             } else {
                 return Err(NoSuchEntity);
             }
@@ -476,10 +418,7 @@ impl Entities {
 
         if meta_len > id as usize {
             let meta = &self.meta[id as usize];
-            Entity {
-                generation: meta.generation,
-                id,
-            }
+            Entity { generation: meta.generation, id }
         } else {
             // See if it's pending, but not yet flushed.
             let free_cursor = self.free_cursor.load(Ordering::Relaxed);
@@ -487,10 +426,7 @@ impl Entities {
 
             if meta_len + num_pending > id as usize {
                 // Pending entities will have the first generation.
-                Entity {
-                    generation: NonZeroU32::new(1).unwrap(),
-                    id,
-                }
+                Entity { generation: NonZeroU32::new(1).unwrap(), id }
             } else {
                 panic!("entity id is out of range");
             }
@@ -539,10 +475,7 @@ impl Entities {
             Err(_) => &[],
             Ok(free) => &self.pending[0..free],
         };
-        ids.iter().map(|&id| Entity {
-            id,
-            generation: self.meta[id as usize].generation,
-        })
+        ids.iter().map(|&id| Entity { id, generation: self.meta[id as usize].generation })
     }
 
     pub fn set_freelist(&mut self, freelist: &[Entity]) {
@@ -552,11 +485,7 @@ impl Entities {
                 let Some(meta) = self.meta.get(entity.id as usize) else {
                     continue;
                 };
-                assert_eq!(
-                    meta.location.index,
-                    u32::MAX,
-                    "freelist addresses live entities"
-                );
+                assert_eq!(meta.location.index, u32::MAX, "freelist addresses live entities");
             }
         }
         if let Some(max) = freelist.iter().map(|e: &Entity| e.id()).max() {
@@ -641,10 +570,7 @@ mod tests {
 
     #[test]
     fn entity_bits_roundtrip() {
-        let e = Entity {
-            generation: NonZeroU32::new(0xDEADBEEF).unwrap(),
-            id: 0xBAADF00D,
-        };
+        let e = Entity { generation: NonZeroU32::new(0xDEADBEEF).unwrap(), id: 0xBAADF00D };
         assert_eq!(Entity::from_bits(e.to_bits().into()).unwrap(), e);
     }
 
@@ -681,13 +607,8 @@ mod tests {
                 let id = rng.random_range(0..first_unused);
 
                 let generation = id_to_gen.remove(&id);
-                let entity = Entity {
-                    id,
-                    generation: NonZeroU32::new(
-                        generation.unwrap_or_else(|| NonZeroU32::new(1).unwrap().get()),
-                    )
-                    .unwrap(),
-                };
+                let entity =
+                    Entity { id, generation: NonZeroU32::new(generation.unwrap_or_else(|| NonZeroU32::new(1).unwrap().get())).unwrap() };
 
                 assert_eq!(e.free(entity).is_ok(), generation.is_some());
                 if generation.is_some() {
@@ -740,12 +661,7 @@ mod tests {
         // Allocating an Entity should cause the new empty locations
         // to be located in the free list.
         assert_eq!(e.meta.len(), 1);
-        assert!(e
-            .alloc_at(Entity {
-                id: 3,
-                generation: NonZeroU32::new(2).unwrap(),
-            })
-            .is_none());
+        assert!(e.alloc_at(Entity { id: 3, generation: NonZeroU32::new(2).unwrap() }).is_none());
         e.meta[entity.id as usize].location.index = 0;
         assert_eq!(e.pending.len(), 2);
         assert_eq!(&e.pending, &[1, 2]);
@@ -769,14 +685,8 @@ mod tests {
         for _ in 0..3 {
             let entity = e.reserve_entity();
             assert!(e.contains(entity));
-            assert!(!e.contains(Entity {
-                id: entity.id,
-                generation: NonZeroU32::new(2).unwrap(),
-            }));
-            assert!(!e.contains(Entity {
-                id: entity.id + 1,
-                generation: NonZeroU32::new(1).unwrap(),
-            }));
+            assert!(!e.contains(Entity { id: entity.id, generation: NonZeroU32::new(2).unwrap() }));
+            assert!(!e.contains(Entity { id: entity.id + 1, generation: NonZeroU32::new(1).unwrap() }));
         }
     }
 
@@ -868,16 +778,8 @@ mod tests {
     #[test]
     fn alloc_at_regression() {
         let mut e = Entities::default();
-        assert!(e
-            .alloc_at(Entity {
-                generation: NonZeroU32::new(1).unwrap(),
-                id: 1
-            })
-            .is_none());
-        assert!(!e.contains(Entity {
-            generation: NonZeroU32::new(1).unwrap(),
-            id: 0
-        }));
+        assert!(e.alloc_at(Entity { generation: NonZeroU32::new(1).unwrap(), id: 1 }).is_none());
+        assert!(!e.contains(Entity { generation: NonZeroU32::new(1).unwrap(), id: 0 }));
     }
 
     #[test]

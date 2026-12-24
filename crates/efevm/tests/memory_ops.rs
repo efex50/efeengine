@@ -2,10 +2,7 @@
 //! memory.size/grow/copy/fill, globals and data segments (SPEC.md sections 3, 5, 8).
 
 mod common;
-use efevm::{
-    Exit, FuncType, FunctionBuilder, Imports, Instance, Limits, Module, ModuleBuilder, Op,
-    Trap, ValType,
-};
+use efevm::{Exit, FuncType, FunctionBuilder, Imports, Instance, Limits, Module, ModuleBuilder, Op, Trap, ValType};
 
 const BUDGET: u64 = 1_000_000;
 
@@ -16,12 +13,7 @@ const BUDGET: u64 = 1_000_000;
 /// Builds a module whose only function "main" takes no parameters and returns `nres`
 /// registers `r0 .. r(nres-1)`. `setup` may add globals, data and so on before the
 /// function is added. `body` fills the registers; `ret 0` is appended.
-fn module_with(
-    setup: impl FnOnce(&mut ModuleBuilder),
-    nres: usize,
-    nregs: u16,
-    body: impl FnOnce(&mut FunctionBuilder),
-) -> Module {
+fn module_with(setup: impl FnOnce(&mut ModuleBuilder), nres: usize, nregs: u16, body: impl FnOnce(&mut FunctionBuilder)) -> Module {
     let mut mb = ModuleBuilder::new();
     setup(&mut mb);
     let mut fb = FunctionBuilder::new(nregs);
@@ -33,12 +25,7 @@ fn module_with(
 }
 
 /// `module_with` with one optional memory declaration `(min_pages, max_pages)`.
-fn module(
-    mem: Option<(u32, Option<u32>)>,
-    nres: usize,
-    nregs: u16,
-    body: impl FnOnce(&mut FunctionBuilder),
-) -> Module {
+fn module(mem: Option<(u32, Option<u32>)>, nres: usize, nregs: u16, body: impl FnOnce(&mut FunctionBuilder)) -> Module {
     module_with(
         |mb| {
             if let Some((min, max)) = mem {
@@ -314,10 +301,7 @@ fn i64_load16_u_zero_extends() {
 
 #[test]
 fn i64_load32_s_sign_extends() {
-    assert_eq!(
-        load_case(Op::I64Load32S, &[0, 0, 0, 0x80], 0, 0),
-        Ok(0xFFFF_FFFF_8000_0000)
-    );
+    assert_eq!(load_case(Op::I64Load32S, &[0, 0, 0, 0x80], 0, 0), Ok(0xFFFF_FFFF_8000_0000));
     assert_eq!(load_case(Op::I64Load32S, &[0xFF, 0xFF, 0xFF, 0x7F], 0, 0), Ok(0x7FFF_FFFF));
 }
 
@@ -729,10 +713,7 @@ fn memory_copy_overlapping_forward_has_memmove_semantics() {
     let init = counting_init();
     let (exit, mem) = bulk_case(&init, copy_body(4, 0, 8));
     assert_eq!(exit, Exit::Done);
-    assert_eq!(
-        &mem[..16],
-        &[0, 1, 2, 3, 0, 1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15]
-    );
+    assert_eq!(&mem[..16], &[0, 1, 2, 3, 0, 1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15]);
 }
 
 #[test]
@@ -741,10 +722,7 @@ fn memory_copy_overlapping_backward_has_memmove_semantics() {
     let init = counting_init();
     let (exit, mem) = bulk_case(&init, copy_body(0, 4, 8));
     assert_eq!(exit, Exit::Done);
-    assert_eq!(
-        &mem[..16],
-        &[4, 5, 6, 7, 8, 9, 10, 11, 8, 9, 10, 11, 12, 13, 14, 15]
-    );
+    assert_eq!(&mem[..16], &[4, 5, 6, 7, 8, 9, 10, 11, 8, 9, 10, 11, 12, 13, 14, 15]);
 }
 
 #[test]
@@ -1016,15 +994,42 @@ fn data_segment_that_does_not_fit_is_rejected() {
 
 /// Every op this file is responsible for, by its SPEC.md mnemonic.
 const REQUIRED: &[&str] = &[
-    "const.i32", "const.i64", "const.f32", "const.f64", "mov", "select", "nop",
-    "i32.load", "i64.load", "f32.load", "f64.load",
-    "i32.load8_s", "i32.load8_u", "i32.load16_s", "i32.load16_u",
-    "i64.load8_s", "i64.load8_u", "i64.load16_s", "i64.load16_u",
-    "i64.load32_s", "i64.load32_u",
-    "i32.store", "i64.store", "f32.store", "f64.store",
-    "i32.store8", "i32.store16", "i64.store8", "i64.store16", "i64.store32",
-    "memory.size", "memory.grow", "memory.copy", "memory.fill",
-    "global.get", "global.set",
+    "const.i32",
+    "const.i64",
+    "const.f32",
+    "const.f64",
+    "mov",
+    "select",
+    "nop",
+    "i32.load",
+    "i64.load",
+    "f32.load",
+    "f64.load",
+    "i32.load8_s",
+    "i32.load8_u",
+    "i32.load16_s",
+    "i32.load16_u",
+    "i64.load8_s",
+    "i64.load8_u",
+    "i64.load16_s",
+    "i64.load16_u",
+    "i64.load32_s",
+    "i64.load32_u",
+    "i32.store",
+    "i64.store",
+    "f32.store",
+    "f64.store",
+    "i32.store8",
+    "i32.store16",
+    "i64.store8",
+    "i64.store16",
+    "i64.store32",
+    "memory.size",
+    "memory.grow",
+    "memory.copy",
+    "memory.fill",
+    "global.get",
+    "global.set",
 ];
 
 /// The builder call or `Op` variant through which a test exercises each required op.
@@ -1055,17 +1060,9 @@ fn every_required_op_is_covered() {
     // stores) or through the builder call that emits it.
     let source = include_str!("memory_ops.rs");
     for name in REQUIRED {
-        let op = Op::ALL
-            .iter()
-            .copied()
-            .find(|op| op.name() == *name)
-            .unwrap_or_else(|| panic!("no op named {name} in Op::ALL"));
+        let op = Op::ALL.iter().copied().find(|op| op.name() == *name).unwrap_or_else(|| panic!("no op named {name} in Op::ALL"));
         let call = exercising_call(name);
-        let referenced = if call.is_empty() {
-            source.contains(&format!("Op::{op:?}"))
-        } else {
-            source.contains(call)
-        };
+        let referenced = if call.is_empty() { source.contains(&format!("Op::{op:?}")) } else { source.contains(call) };
         assert!(referenced, "op {name} is not exercised by memory_ops.rs");
     }
 }

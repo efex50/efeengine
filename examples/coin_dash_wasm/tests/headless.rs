@@ -11,9 +11,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use coin_dash_wasm::menu::{self, Menu, Screen};
-use coin_dash_wasm::{
-    Coin, Game, Patrol, Player, dash_c_own_index, register_api, setup_with_wasm_dir,
-};
+use coin_dash_wasm::{Coin, Game, Patrol, Player, dash_c_own_index, register_api, setup_with_wasm_dir};
 use efeengine_core::cache::{CacheConfig, CacheDir};
 use efeengine_core::efevm::ApiIndex;
 use efeengine_core::input::{InputEvent, InputEventKind};
@@ -105,11 +103,8 @@ fn built_wasm_dir() -> Option<&'static Path> {
 }
 
 fn headless_engine(wasm_dir: &Path) -> (Engine, Game) {
-    let cfg = EngineConfig {
-        fixed_dt: DT,
-        script_cache: CacheConfig { disk: CacheDir::Off, ..Default::default() },
-        ..EngineConfig::headless()
-    };
+    let cfg =
+        EngineConfig { fixed_dt: DT, script_cache: CacheConfig { disk: CacheDir::Off, ..Default::default() }, ..EngineConfig::headless() };
     let mut e = Engine::with_config(cfg).expect("headless engine");
     e.add_plugin(UiPlugin::headless()).expect("UiPlugin");
     let game = setup_with_wasm_dir(&mut e, Some(wasm_dir));
@@ -127,11 +122,7 @@ fn ui_test(wasm_dir: &Path, start_playing: bool) -> UiTest {
 }
 
 fn errors(e: &Engine) -> Vec<String> {
-    e.scripting()
-        .log_lines()
-        .filter(|l| l.level == LogLevel::Error)
-        .map(|l| l.text.clone())
-        .collect()
+    e.scripting().log_lines().filter(|l| l.level == LogLevel::Error).map(|l| l.text.clone()).collect()
 }
 
 fn logs(e: &Engine) -> Vec<String> {
@@ -139,23 +130,13 @@ fn logs(e: &Engine) -> Vec<String> {
 }
 
 fn enemy_positions(e: &Engine) -> Vec<Vec2> {
-    let mut v: Vec<Vec2> = e
-        .world()
-        .query::<(&Patrol, &Transform)>()
-        .iter()
-        .map(|(_, t)| t.position)
-        .collect();
+    let mut v: Vec<Vec2> = e.world().query::<(&Patrol, &Transform)>().iter().map(|(_, t)| t.position).collect();
     v.sort_by(|a, b| a.x.total_cmp(&b.x).then_with(|| a.y.total_cmp(&b.y)));
     v
 }
 
 fn player_pos(e: &Engine) -> Vec2 {
-    e.world()
-        .query::<(&Player, &Transform)>()
-        .iter()
-        .next()
-        .map(|(_, t)| t.position)
-        .expect("player entity")
+    e.world().query::<(&Player, &Transform)>().iter().next().map(|(_, t)| t.position).expect("player entity")
 }
 
 fn coins_count(e: &Engine) -> usize {
@@ -163,11 +144,7 @@ fn coins_count(e: &Engine) -> usize {
 }
 
 fn key(t: &mut UiTest, k: KeyCode, down: bool) {
-    let kind = if down {
-        InputEventKind::key_pressed(k)
-    } else {
-        InputEventKind::key_released(k)
-    };
+    let kind = if down { InputEventKind::key_pressed(k) } else { InputEventKind::key_released(k) };
     t.engine.inject(InputEvent::new(kind));
 }
 
@@ -194,10 +171,7 @@ fn missing_wasm_opens_and_shows_build_message_in_ui() {
     });
     t.step(2);
     assert!(t.engine.is_running());
-    assert_eq!(
-        t.resource::<Game>().mod_status().as_deref(),
-        Some("mods not built: run build_mods.py")
-    );
+    assert_eq!(t.resource::<Game>().mod_status().as_deref(), Some("mods not built: run build_mods.py"));
     assert_eq!(t.text("main_menu/mod_status"), "mods not built: run build_mods.py");
     assert_eq!(t.text("hud/mod_status"), "mods not built: run build_mods.py");
 }
@@ -311,11 +285,7 @@ fn menu_pause_settings_and_freeze_work_like_coin_dash() {
     assert_eq!(t.resource::<Menu>().screen, Screen::Playing);
     assert!(!visible(&t, "main_menu"));
     assert!(!t.capture().keyboard);
-    assert!(
-        t.text("hud/stats").starts_with("Score 0   Round 1   Coins left 5   Lives 3"),
-        "{}",
-        t.text("hud/stats")
-    );
+    assert!(t.text("hud/stats").starts_with("Score 0   Round 1   Coins left 5   Lives 3"), "{}", t.text("hud/stats"));
 
     key(&mut t, KeyCode::D, true);
     t.step(20);

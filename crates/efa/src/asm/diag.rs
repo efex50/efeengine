@@ -39,21 +39,13 @@ impl Diagnostic {
         let text = if span.line == 0 {
             ""
         } else {
-            src.split('\n')
-                .nth(span.line as usize - 1)
-                .map(|l| l.strip_suffix('\r').unwrap_or(l))
-                .unwrap_or("")
+            src.split('\n').nth(span.line as usize - 1).map(|l| l.strip_suffix('\r').unwrap_or(l)).unwrap_or("")
         };
         Diagnostic::with_line(file, text, span, message)
     }
 
     /// Like [`Diagnostic::new`] with the source line already at hand (no scan of the source).
-    pub fn with_line(
-        file: &str,
-        source_line: &str,
-        span: Span,
-        message: impl Into<String>,
-    ) -> Diagnostic {
+    pub fn with_line(file: &str, source_line: &str, span: Span, message: impl Into<String>) -> Diagnostic {
         Diagnostic {
             file: file.to_string(),
             line: span.line,
@@ -67,15 +59,7 @@ impl Diagnostic {
 
     /// A diagnostic with no location (`line == 0`), e.g. an error about the whole file.
     pub fn without_location(file: &str, message: impl Into<String>) -> Diagnostic {
-        Diagnostic {
-            file: file.to_string(),
-            line: 0,
-            column: 0,
-            len: 0,
-            message: message.into(),
-            note: None,
-            source_line: String::new(),
-        }
+        Diagnostic { file: file.to_string(), line: 0, column: 0, len: 0, message: message.into(), note: None, source_line: String::new() }
     }
 
     /// Adds the note shown after the carets ("did you mean ...", "declared here", ...).
@@ -264,8 +248,7 @@ mod tests {
 
     #[test]
     fn render_with_note() {
-        let d = Diagnostic::new("hello.efa", SRC, Span::new(4, 18, 3), "unknown register `acx`")
-            .with_note("did you mean `acc`?");
+        let d = Diagnostic::new("hello.efa", SRC, Span::new(4, 18, 3), "unknown register `acx`").with_note("did you mean `acc`?");
         let want = "error: unknown register `acx`\n  --> hello.efa:4:18\n   |\n 4 |     i64.add acc, acx, n\n   |                  ^^^ did you mean `acc`?";
         assert_eq!(d.to_string(), want);
     }
@@ -290,10 +273,7 @@ mod tests {
         let d = Diagnostic::without_location("a.efa", "no `main` function");
         assert_eq!(d.to_string(), "error: no `main` function\n  --> a.efa");
         let d = d.with_note("add `export fn main`");
-        assert_eq!(
-            d.to_string(),
-            "error: no `main` function\n  --> a.efa\n   = note: add `export fn main`"
-        );
+        assert_eq!(d.to_string(), "error: no `main` function\n  --> a.efa\n   = note: add `export fn main`");
         // A span with line 0 also drops the snippet.
         let d = Diagnostic::new("a.efa", SRC, Span::none(), "x");
         assert_eq!(d.to_string(), "error: x\n  --> a.efa");

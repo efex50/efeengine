@@ -167,7 +167,14 @@ fn justify_and_align_place_children() {
         let root = t.layer("l", Layer::top_left(0));
         let row = t
             .container(root)
-            .style(Style::new().direction(Direction::Row).width(Size::Px(300.0)).height(Size::Px(100.0)).justify(Justify::Center).align(Align::End))
+            .style(
+                Style::new()
+                    .direction(Direction::Row)
+                    .width(Size::Px(300.0))
+                    .height(Size::Px(100.0))
+                    .justify(Justify::Center)
+                    .align(Align::End),
+            )
             .id();
         t.container(row).key("box").style(Style::new().width(Size::Px(50.0)).height(Size::Px(20.0)));
     });
@@ -432,7 +439,10 @@ fn tab_walks_the_focusable_widgets_and_enter_activates() {
 fn hover_signals_fire_for_opted_in_nodes() {
     let mut h = H::new((400.0, 300.0), |t| {
         let root = t.layer("l", Layer::top_left(0));
-        t.container(root).key("hov").hover_signals().style(Style::new().width(Size::Px(50.0)).height(Size::Px(50.0)).background(Color::WHITE));
+        t.container(root)
+            .key("hov")
+            .hover_signals()
+            .style(Style::new().width(Size::Px(50.0)).height(Size::Px(50.0)).background(Color::WHITE));
     });
     h.mouse(10.0, 10.0);
     h.mouse(12.0, 12.0);
@@ -720,7 +730,10 @@ fn a_multiline_read_only_input_wraps_grows_and_copies_all_lines() {
     h.key(Key::character("a"), Modifiers::LCTRL);
     efeengine_core::clipboard::set_clipboard_text("old");
     h.key(Key::character("c"), Modifiers::LCTRL);
-    assert_eq!(efeengine_core::clipboard::clipboard_text().as_deref(), Some("first line\nsecond line is long enough to wrap at this width\nthird"));
+    assert_eq!(
+        efeengine_core::clipboard::clipboard_text().as_deref(),
+        Some("first line\nsecond line is long enough to wrap at this width\nthird")
+    );
     // a selection is drawn: more quads than without it
     let with_sel = h.frame().vertices().len();
     h.click("other");
@@ -937,6 +950,9 @@ fn a_focused_ellipsized_text_shows_everything_and_copies_it_all() {
     h.key(Key::character("a"), Modifiers::LCTRL);
     efeengine_core::clipboard::set_clipboard_text("old");
     h.key(Key::character("c"), Modifiers::LCTRL);
-    assert_eq!(efeengine_core::clipboard::clipboard_text().as_deref(), Some("a fairly long line of text that will not fit in a narrow field"));
+    assert_eq!(
+        efeengine_core::clipboard::clipboard_text().as_deref(),
+        Some("a fairly long line of text that will not fit in a narrow field")
+    );
     assert!(h.frame().vertices().len() >= cut);
 }

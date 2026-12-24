@@ -50,7 +50,15 @@ impl InputState {
         buf.set_text(value, &attrs, Shaping::Advanced, None);
         let mut editor = Editor::new(buf);
         editor.set_cursor(Cursor::new(0, value.len()));
-        Self { editor, display: TextCell::new(), scroll_x: 0.0, preedit: String::new(), value: value.to_string(), selecting: false, last_click: None }
+        Self {
+            editor,
+            display: TextCell::new(),
+            scroll_x: 0.0,
+            preedit: String::new(),
+            value: value.to_string(),
+            selecting: false,
+            last_click: None,
+        }
     }
 
     /// Replaces the text (cursor to the end, selection cleared).
@@ -65,11 +73,7 @@ impl InputState {
     /// The whole text (lines joined with `\n`; an editable input has exactly one line).
     pub fn text(&self) -> String {
         self.editor.with_buffer(|b| {
-            if b.lines.len() == 1 {
-                b.lines[0].text().to_string()
-            } else {
-                b.lines.iter().map(|l| l.text()).collect::<Vec<_>>().join("\n")
-            }
+            if b.lines.len() == 1 { b.lines[0].text().to_string() } else { b.lines.iter().map(|l| l.text()).collect::<Vec<_>>().join("\n") }
         })
     }
 
@@ -94,7 +98,8 @@ impl InputState {
     /// replacing the selection, cut to `max_len` characters (0 = unlimited). Returns whether the
     /// text changed.
     pub fn insert(&mut self, ts: &mut TextSystem, s: &str, max_len: u32) -> bool {
-        let mut clean: String = s.chars().map(|c| if c == '\n' || c == '\r' || c == '\t' { ' ' } else { c }).filter(|c| !c.is_control()).collect();
+        let mut clean: String =
+            s.chars().map(|c| if c == '\n' || c == '\r' || c == '\t' { ' ' } else { c }).filter(|c| !c.is_control()).collect();
         if clean.is_empty() {
             return false;
         }
@@ -163,9 +168,7 @@ impl InputState {
                 if self.selection().is_none() {
                     let back = op == EditOp::BackspaceWord;
                     self.editor.set_selection(Selection::Normal(self.editor.cursor()));
-                    self.editor
-                        .borrow_with(&mut ts.fs)
-                        .action(Action::Motion(if back { Motion::LeftWord } else { Motion::RightWord }));
+                    self.editor.borrow_with(&mut ts.fs).action(Action::Motion(if back { Motion::LeftWord } else { Motion::RightWord }));
                 }
                 self.editor.delete_selection();
                 self.editor.set_selection(Selection::None);

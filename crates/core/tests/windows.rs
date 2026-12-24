@@ -1,9 +1,9 @@
 //! Multiple windows, headless: window ids, per-window state and events, camera targeting,
 //! per-window frames, input routing, commands. No window system, no GPU.
 
+use efeengine_core::ecs::WindowActivity;
 use efeengine_core::input::{ElementState, InputEvent, InputEventKind, MouseButton, WindowEvent, WindowId};
 use efeengine_core::prelude::*;
-use efeengine_core::ecs::WindowActivity;
 use efeengine_core::window::WindowDesc;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -172,7 +172,11 @@ fn pointer_state_is_per_window() {
     e.run_frames(1, DT);
     e.inject(InputEvent::with_time(InputEventKind::MouseMotion { pos: (5.0, 6.0), delta: (0.0, 0.0) }, 0, WindowId::MAIN));
     e.inject(InputEvent::with_time(InputEventKind::MouseMotion { pos: (70.0, 80.0), delta: (0.0, 0.0) }, 0, a));
-    e.inject(InputEvent::with_time(InputEventKind::MouseButton { button: MouseButton::Left, state: ElementState::Pressed, pos: (71.0, 81.0) }, 0, a));
+    e.inject(InputEvent::with_time(
+        InputEventKind::MouseButton { button: MouseButton::Left, state: ElementState::Pressed, pos: (71.0, 81.0) },
+        0,
+        a,
+    ));
     e.run_frames(1, DT);
     let i = e.input();
     assert_eq!(i.mouse_pos(), Some((5.0, 6.0)), "mouse_pos is the main window's");
@@ -235,7 +239,11 @@ fn an_editor_only_camera_wins_its_window_and_debug_draw_goes_to_the_named_window
     e.add_system(Stage::Update, move |cx| {
         let d = cx.resources.get_mut::<DebugDraw2D>().unwrap();
         d.line(Vec2::ZERO, Vec2::new(10.0, 0.0), DebugDraw2D::RED);
-        d.set_window(w).line(Vec2::ZERO, Vec2::new(0.0, 10.0), DebugDraw2D::GREEN).line(Vec2::ZERO, Vec2::new(0.0, 20.0), DebugDraw2D::GREEN);
+        d.set_window(w).line(Vec2::ZERO, Vec2::new(0.0, 10.0), DebugDraw2D::GREEN).line(
+            Vec2::ZERO,
+            Vec2::new(0.0, 20.0),
+            DebugDraw2D::GREEN,
+        );
         d.set_window(77u32).line(Vec2::ZERO, Vec2::ONE, DebugDraw2D::BLUE);
     });
     e.run_frames(1, DT);

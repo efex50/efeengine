@@ -6,10 +6,7 @@ use core::ptr::NonNull;
 use crate::archetype::{Archetype, ComponentId};
 use crate::entities::EntityMeta;
 use crate::tick::Tick;
-use crate::{
-    ArchetypeColumn, ArchetypeColumnMut, Component, Entity, Fetch, MissingComponent, Query,
-    QueryOne,
-};
+use crate::{ArchetypeColumn, ArchetypeColumnMut, Component, Entity, Fetch, MissingComponent, Query, QueryOne};
 
 /// Handle to an entity with any component types
 #[derive(Copy, Clone)]
@@ -23,18 +20,8 @@ pub struct EntityRef<'a> {
 }
 
 impl<'a> EntityRef<'a> {
-    pub(crate) unsafe fn new(
-        meta: &'a [EntityMeta],
-        archetype: &'a Archetype,
-        index: u32,
-        now: Tick,
-    ) -> Self {
-        Self {
-            meta,
-            archetype,
-            index,
-            now,
-        }
+    pub(crate) unsafe fn new(meta: &'a [EntityMeta], archetype: &'a Archetype, index: u32, now: Tick) -> Self {
+        Self { meta, archetype, index, now }
     }
 
     /// Use `now` instead of the world's change tick as the tick stamped into tracked components
@@ -49,10 +36,7 @@ impl<'a> EntityRef<'a> {
     #[inline]
     pub fn entity(&self) -> Entity {
         let id = self.archetype.entity_id(self.index);
-        Entity {
-            id,
-            generation: self.meta[id as usize].generation,
-        }
+        Entity { id, generation: self.meta[id as usize].generation }
     }
 
     /// Determine whether this entity would satisfy the query `Q` without borrowing any components
@@ -144,16 +128,9 @@ pub struct Ref<'a, T: ?Sized> {
 }
 
 impl<'a, T: Component> Ref<'a, T> {
-    pub(crate) unsafe fn new(
-        archetype: &'a Archetype,
-        index: u32,
-    ) -> Result<Self, MissingComponent> {
+    pub(crate) unsafe fn new(archetype: &'a Archetype, index: u32) -> Result<Self, MissingComponent> {
         let (target, borrow) = ComponentBorrow::for_component::<T>(archetype, index)?;
-        Ok(Self {
-            borrow,
-            target,
-            _phantom: PhantomData,
-        })
+        Ok(Self { borrow, target, _phantom: PhantomData })
     }
 }
 
@@ -186,11 +163,7 @@ impl<'a, T: ?Sized> Ref<'a, T> {
         F: FnOnce(&T) -> &U,
     {
         let target = NonNull::from(f(&*orig));
-        Ref {
-            borrow: orig.borrow,
-            target,
-            _phantom: PhantomData,
-        }
+        Ref { borrow: orig.borrow, target, _phantom: PhantomData }
     }
 }
 
@@ -215,11 +188,7 @@ impl<T: ?Sized + Display> Display for Ref<'_, T> {
 
 impl<T: ?Sized> Clone for Ref<'_, T> {
     fn clone(&self) -> Self {
-        Self {
-            borrow: self.borrow.clone(),
-            target: self.target,
-            _phantom: self._phantom,
-        }
+        Self { borrow: self.borrow.clone(), target: self.target, _phantom: self._phantom }
     }
 }
 
@@ -231,17 +200,9 @@ pub struct RefMut<'a, T: ?Sized> {
 }
 
 impl<'a, T: Component> RefMut<'a, T> {
-    pub(crate) unsafe fn new(
-        archetype: &'a Archetype,
-        index: u32,
-        now: Tick,
-    ) -> Result<Self, MissingComponent> {
+    pub(crate) unsafe fn new(archetype: &'a Archetype, index: u32, now: Tick) -> Result<Self, MissingComponent> {
         let (target, borrow) = ComponentBorrowMut::for_component::<T>(archetype, index, now)?;
-        Ok(Self {
-            borrow,
-            target,
-            _phantom: PhantomData,
-        })
+        Ok(Self { borrow, target, _phantom: PhantomData })
     }
 }
 
@@ -275,11 +236,7 @@ impl<'a, T: ?Sized> RefMut<'a, T> {
         F: FnOnce(&mut T) -> &mut U,
     {
         let target = NonNull::from(f(&mut *orig));
-        RefMut {
-            borrow: orig.borrow,
-            target,
-            _phantom: PhantomData,
-        }
+        RefMut { borrow: orig.borrow, target, _phantom: PhantomData }
     }
 }
 
@@ -400,16 +357,10 @@ impl<'a> ComponentBorrow<'a> {
     // This method is unsafe as if the `index` is out of bounds,
     // then this will cause undefined behavior as the returned
     // `target` will point to undefined memory.
-    unsafe fn for_component<T: Component>(
-        archetype: &'a Archetype,
-        index: u32,
-    ) -> Result<(NonNull<T>, Self), MissingComponent> {
-        let state = archetype
-            .get_state::<T>()
-            .ok_or_else(MissingComponent::new::<T>)?;
+    unsafe fn for_component<T: Component>(archetype: &'a Archetype, index: u32) -> Result<(NonNull<T>, Self), MissingComponent> {
+        let state = archetype.get_state::<T>().ok_or_else(MissingComponent::new::<T>)?;
 
-        let target =
-            NonNull::new_unchecked(archetype.get_base::<T>(state).as_ptr().add(index as usize));
+        let target = NonNull::new_unchecked(archetype.get_base::<T>(state).as_ptr().add(index as usize));
 
         archetype.borrow::<T>(state);
 
@@ -422,10 +373,7 @@ impl Clone for ComponentBorrow<'_> {
         unsafe {
             self.archetype.borrow_raw(self.state);
         }
-        Self {
-            archetype: self.archetype,
-            state: self.state,
-        }
+        Self { archetype: self.archetype, state: self.state }
     }
 }
 
@@ -447,17 +395,10 @@ impl<'a> ComponentBorrowMut<'a> {
     // This method is unsafe as if the `index` is out of bounds,
     // then this will cause undefined behavior as the returned
     // `target` will point to undefined memory.
-    unsafe fn for_component<T: Component>(
-        archetype: &'a Archetype,
-        index: u32,
-        now: Tick,
-    ) -> Result<(NonNull<T>, Self), MissingComponent> {
-        let state = archetype
-            .get_state::<T>()
-            .ok_or_else(MissingComponent::new::<T>)?;
+    unsafe fn for_component<T: Component>(archetype: &'a Archetype, index: u32, now: Tick) -> Result<(NonNull<T>, Self), MissingComponent> {
+        let state = archetype.get_state::<T>().ok_or_else(MissingComponent::new::<T>)?;
 
-        let target =
-            NonNull::new_unchecked(archetype.get_base::<T>(state).as_ptr().add(index as usize));
+        let target = NonNull::new_unchecked(archetype.get_base::<T>(state).as_ptr().add(index as usize));
 
         archetype.borrow_mut::<T>(state);
         // SAFETY: `index` is in bounds per this function's contract, and the unique borrow of

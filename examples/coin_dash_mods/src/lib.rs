@@ -50,15 +50,15 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use efeengine_core::ecs::Resources;
 use efeengine_core::efemod::Manifest;
 use efeengine_core::efevm::{ApiType, HostFn, HostOk};
-use efeengine_core::prelude::*;
-use efeengine_core::mods::{AssetHandler, Grant, LoadReport, ModBody, ModItem, ModRequest, ModSource};
 #[cfg(not(target_family = "wasm"))]
 use efeengine_core::mods::DirSource;
-use efeengine_core::render::{Image};
-use efeengine_core::scripting::{ModuleId};
-use efeengine_core::ecs::{Resources};
+use efeengine_core::mods::{AssetHandler, Grant, LoadReport, ModBody, ModItem, ModRequest, ModSource};
+use efeengine_core::prelude::*;
+use efeengine_core::render::Image;
+use efeengine_core::scripting::ModuleId;
 
 pub const GAME: &str = "coin_dash_mods";
 
@@ -373,10 +373,9 @@ pub fn setup(engine: &mut Engine) -> Game {
     engine.insert_resource(Freed::default());
     engine.set_mod_policy(mod_policy);
     engine.add_asset_handler(PngTextures::new(&game));
-    engine.world_mut().spawn((
-        Camera { zoom: CAMERA_ZOOM, clear_color: [0.02, 0.03, 0.05, 1.0], ..Camera::orthographic_2d() },
-        Transform::default(),
-    ));
+    engine
+        .world_mut()
+        .spawn((Camera { zoom: CAMERA_ZOOM, clear_color: [0.02, 0.03, 0.05, 1.0], ..Camera::orthographic_2d() }, Transform::default()));
     // the audio counters, once a second and only when they changed (the web test greps this line)
     let (mut next_log, mut last) = (1.0_f64, (0u64, 0u64, 0u64));
     engine.add_system(Stage::Update, move |ctx| {
@@ -392,11 +391,7 @@ pub fn setup(engine: &mut Engine) -> Game {
             global_info(&format!("[{GAME}] audio output: frames={} played={} underruns={}", cur.0, cur.1, cur.2));
         }
     });
-    engine.add_par_system(
-        Stage::Update,
-        Access::new().named("sweep_orphans").res_mut::<Freed>().read::<Sprite>(),
-        sweep_orphans,
-    );
+    engine.add_par_system(Stage::Update, Access::new().named("sweep_orphans").res_mut::<Freed>().read::<Sprite>(), sweep_orphans);
     game
 }
 
@@ -455,10 +450,7 @@ pub fn log_report(engine: &Engine, report: &LoadReport) {
 pub fn load_mods(engine: &mut Engine) -> Option<LoadReport> {
     let dir = mods_dir()?;
     if !dir.is_dir() {
-        global_warn(&format!(
-            "[{GAME}] no mods at {} (run `cargo xtask mods {GAME}` or set COIN_DASH_MODS)",
-            dir.display()
-        ));
+        global_warn(&format!("[{GAME}] no mods at {} (run `cargo xtask mods {GAME}` or set COIN_DASH_MODS)", dir.display()));
         return None;
     }
     global_info(&format!("[{GAME}] loading mods from {}", dir.display()));

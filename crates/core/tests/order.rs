@@ -2,8 +2,8 @@
 
 use std::sync::{Arc, Mutex};
 
+use efeengine_core::ecs::PluginError;
 use efeengine_core::prelude::*;
-use efeengine_core::ecs::{PluginError};
 
 #[derive(Default)]
 struct Log(Vec<&'static str>);
@@ -75,7 +75,8 @@ fn builtin_script_system_runs_before_default_order() {
 fn after_transform_order_sees_propagated_global_transform() {
     let mut e = engine();
     let parent = e.world_mut().spawn((Transform::from_position(Vec2::new(10.0, 0.0)), GlobalTransform::__identity_for_tests()));
-    let child = e.world_mut().spawn((Transform::from_position(Vec2::new(1.0, 0.0)), GlobalTransform::__identity_for_tests(), Parent::new(parent)));
+    let child =
+        e.world_mut().spawn((Transform::from_position(Vec2::new(1.0, 0.0)), GlobalTransform::__identity_for_tests(), Parent::new(parent)));
     let seen = Arc::new(Mutex::new((f32::NAN, f32::NAN)));
     for (slot, ord) in [(0usize, order::TRANSFORM - 1), (1, order::TRANSFORM + 1)] {
         let seen = seen.clone();
@@ -102,7 +103,11 @@ fn events_and_commands_merge_in_sorted_order() {
         let mut e = Engine::with_config(cfg).unwrap();
         // registered 0,1,2 but ordered 2,0,1
         for (i, ord) in [(0u32, 5), (1, 6), (2, -5)] {
-            let acc = match i { 0 => Access::new().write::<M0>(), 1 => Access::new().write::<M1>(), _ => Access::new() };
+            let acc = match i {
+                0 => Access::new().write::<M0>(),
+                1 => Access::new().write::<M1>(),
+                _ => Access::new(),
+            };
             e.add_par_system(Stage::Update, acc, move |cx| cx.send(Ev(i))).order(ord);
         }
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -121,22 +126,30 @@ fn events_and_commands_merge_in_sorted_order() {
 
 struct Base;
 impl Plugin for Base {
-    fn name(&self) -> &str { "base" }
+    fn name(&self) -> &str {
+        "base"
+    }
     fn build(&self, e: &mut Engine) {
         e.add_system(Stage::Update, push("base")).order(order::EARLY);
     }
 }
 struct Needs;
 impl Plugin for Needs {
-    fn name(&self) -> &str { "needs" }
-    fn dependencies(&self) -> &[&'static str] { &["base"] }
+    fn name(&self) -> &str {
+        "needs"
+    }
+    fn dependencies(&self) -> &[&'static str] {
+        &["base"]
+    }
     fn build(&self, e: &mut Engine) {
         e.add_system(Stage::Update, push("needs"));
     }
 }
 struct Outer;
 impl Plugin for Outer {
-    fn name(&self) -> &str { "outer" }
+    fn name(&self) -> &str {
+        "outer"
+    }
     fn build(&self, e: &mut Engine) {
         e.add_system(Stage::Update, push("outer-1")).order(1);
         e.add_plugin(Base).unwrap();

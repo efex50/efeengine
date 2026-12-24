@@ -4,8 +4,8 @@
 //! well defined point of the frame.
 
 use efeengine_core::ecs::Snapshot;
-use efeengine_core::scripting::ScriptReloadPolicy;
 use efeengine_core::prelude::*;
+use efeengine_core::scripting::ScriptReloadPolicy;
 
 use super::{EditorSelection, EditorState};
 

@@ -21,10 +21,7 @@ pub fn rust_problems() -> Vec<Problem> {
         return vec![p("rustup", "install rustup: https://rustup.rs".into())];
     }
     let Ok(sysroot) = output(Command::new("rustc").args(["+nightly", "--print", "sysroot"])) else {
-        return vec![p(
-            "nightly toolchain",
-            format!("rustup toolchain install nightly --component rust-src --target {WASM_TARGET}"),
-        )];
+        return vec![p("nightly toolchain", format!("rustup toolchain install nightly --component rust-src --target {WASM_TARGET}"))];
     };
     let sysroot = PathBuf::from(sysroot);
     let mut out = vec![];
@@ -32,10 +29,7 @@ pub fn rust_problems() -> Vec<Problem> {
         out.push(p("rust-src (nightly)", "rustup component add rust-src --toolchain nightly".into()));
     }
     if !sysroot.join("lib/rustlib").join(WASM_TARGET).is_dir() {
-        out.push(p(
-            &format!("{WASM_TARGET} target (nightly)"),
-            format!("rustup target add {WASM_TARGET} --toolchain nightly"),
-        ));
+        out.push(p(&format!("{WASM_TARGET} target (nightly)"), format!("rustup target add {WASM_TARGET} --toolchain nightly")));
     }
     out
 }
@@ -57,11 +51,9 @@ pub fn wasm_bindgen() -> Result<WasmBindgen> {
     let want = locked_version("wasm-bindgen")?;
     let name = std::env::var_os("WASM_BINDGEN").unwrap_or_else(|| "wasm-bindgen".into());
     let path = which(&name);
-    let have = path.as_ref().and_then(|p| {
-        output(Command::new(p).arg("--version"))
-            .ok()
-            .and_then(|s| s.split_whitespace().nth(1).map(str::to_string))
-    });
+    let have = path
+        .as_ref()
+        .and_then(|p| output(Command::new(p).arg("--version")).ok().and_then(|s| s.split_whitespace().nth(1).map(str::to_string)));
     Ok(WasmBindgen { path, have, want })
 }
 
@@ -89,9 +81,7 @@ pub fn has_c_compiler() -> bool {
 
 /// SDL3 development files: pkg-config, or libSDL3.so/.dylib in a usual lib dir or LIBRARY_PATH.
 pub fn sdl3_found() -> bool {
-    if which("pkg-config").is_some()
-        && Command::new("pkg-config").args(["--exists", "sdl3"]).status().is_ok_and(|s| s.success())
-    {
+    if which("pkg-config").is_some() && Command::new("pkg-config").args(["--exists", "sdl3"]).status().is_ok_and(|s| s.success()) {
         return true;
     }
     let mut dirs: Vec<PathBuf> = [

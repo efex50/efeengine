@@ -73,10 +73,7 @@ pub struct VoicePositions {
 
 impl VoicePositions {
     fn new(slots: usize) -> Self {
-        Self {
-            ids: (0..slots).map(|_| AtomicU64::new(0)).collect(),
-            secs: (0..slots).map(|_| AtomicU64::new(0)).collect(),
-        }
+        Self { ids: (0..slots).map(|_| AtomicU64::new(0)).collect(), secs: (0..slots).map(|_| AtomicU64::new(0)).collect() }
     }
 
     /// Source position in seconds of a playing voice, `None` once it has finished.
@@ -178,7 +175,12 @@ struct BusState {
 
 impl BusState {
     fn new(id: Bus) -> Self {
-        Self { id, volume: 1.0, muted: false, gain: Ramp::at(1.0), acc: vec![0.0; BLOCK_FRAMES * 2].into(),
+        Self {
+            id,
+            volume: 1.0,
+            muted: false,
+            gain: Ramp::at(1.0),
+            acc: vec![0.0; BLOCK_FRAMES * 2].into(),
             used: false,
             policy: if id == Bus::NOTIFY { BackgroundPolicy::KEEP } else { BackgroundPolicy::DEFAULT },
             fx: None,
@@ -561,11 +563,7 @@ impl Mixer {
     /// `events` must be an unbounded channel: the mixer never blocks on it and drops an event when
     /// it is full.
     pub fn new(cfg: MixerConfig, events: flume::Sender<AudioEvent>) -> Self {
-        let cfg = MixerConfig {
-            sample_rate: cfg.sample_rate.max(1),
-            max_voices: cfg.max_voices.max(1),
-            max_buses: cfg.max_buses.max(1),
-        };
+        let cfg = MixerConfig { sample_rate: cfg.sample_rate.max(1), max_voices: cfg.max_voices.max(1), max_buses: cfg.max_buses.max(1) };
         let mut buses = Vec::with_capacity(cfg.max_buses);
         buses.push(BusState::new(Bus::MASTER));
         Self {
@@ -758,35 +756,39 @@ impl Mixer {
             }
             AudioCommand::SetVolume { voice, volume } => {
                 if volume.is_finite()
-                    && let Some(v) = self.voice_mut(voice) {
-                        v.vol.to(volume.clamp(0.0, MAX_VOLUME), BLOCK);
-                        v.finish_at_fade_end = false;
-                    }
+                    && let Some(v) = self.voice_mut(voice)
+                {
+                    v.vol.to(volume.clamp(0.0, MAX_VOLUME), BLOCK);
+                    v.finish_at_fade_end = false;
+                }
             }
             AudioCommand::SetPan { voice, pan } => {
                 if pan.is_finite()
-                    && let Some(v) = self.voice_mut(voice) {
-                        v.pan.to(pan.clamp(-1.0, 1.0), BLOCK);
-                    }
+                    && let Some(v) = self.voice_mut(voice)
+                {
+                    v.pan.to(pan.clamp(-1.0, 1.0), BLOCK);
+                }
             }
             AudioCommand::SetSpeed { voice, speed } => {
                 let out_rate = self.cfg.sample_rate;
                 if speed.is_finite()
-                    && let Some(v) = self.voice_mut(voice) {
-                        v.speed = speed.clamp(MIN_SPEED, MAX_SPEED);
-                        v.step = step_q32(v.src_rate, v.speed, out_rate);
-                    }
+                    && let Some(v) = self.voice_mut(voice)
+                {
+                    v.speed = speed.clamp(MIN_SPEED, MAX_SPEED);
+                    v.step = step_q32(v.src_rate, v.speed, out_rate);
+                }
             }
             AudioCommand::Seek { voice, secs } => {
                 if secs.is_finite()
-                    && let Some(i) = self.voice_index(voice) {
-                        let v = &mut self.voices[i];
-                        let frame = (secs.max(0.0) * v.src_rate as f64).round() as u64;
-                        match v.stream.seek(frame) {
-                            Ok(()) => v.reset_resampler(frame),
-                            Err(e) => self.fail(i, e.to_string()),
-                        }
+                    && let Some(i) = self.voice_index(voice)
+                {
+                    let v = &mut self.voices[i];
+                    let frame = (secs.max(0.0) * v.src_rate as f64).round() as u64;
+                    match v.stream.seek(frame) {
+                        Ok(()) => v.reset_resampler(frame),
+                        Err(e) => self.fail(i, e.to_string()),
                     }
+                }
             }
             AudioCommand::FadeTo { voice, volume, secs, stop_at_end } => {
                 if volume.is_finite() && secs.is_finite() {
@@ -809,14 +811,15 @@ impl Mixer {
             }
             AudioCommand::SetBusVolume { bus, volume } => {
                 if volume.is_finite()
-                    && let Some((i, new)) = self.bus_index(bus) {
-                        let b = &mut self.buses[i];
-                        b.volume = volume.clamp(0.0, MAX_VOLUME);
-                        b.gain.to(b.target_gain(), BLOCK);
-                        if new {
-                            b.gain = Ramp::at(b.target_gain());
-                        }
+                    && let Some((i, new)) = self.bus_index(bus)
+                {
+                    let b = &mut self.buses[i];
+                    b.volume = volume.clamp(0.0, MAX_VOLUME);
+                    b.gain.to(b.target_gain(), BLOCK);
+                    if new {
+                        b.gain = Ramp::at(b.target_gain());
                     }
+                }
             }
             AudioCommand::SetBusMute { bus, muted } => {
                 if let Some((i, new)) = self.bus_index(bus) {
@@ -836,17 +839,19 @@ impl Mixer {
             }
             AudioCommand::SetBusBackground { bus, policy } => {
                 if policy.is_finite()
-                    && let Some((i, _)) = self.bus_index(bus) {
-                        self.buses[i].policy = policy;
-                        self.refresh_background(|v| v.bus == i);
-                    }
+                    && let Some((i, _)) = self.bus_index(bus)
+                {
+                    self.buses[i].policy = policy;
+                    self.refresh_background(|v| v.bus == i);
+                }
             }
             AudioCommand::SetTagBackground { tag, policy } => {
                 if policy.is_finite()
-                    && let Some(i) = self.tag_index(tag) {
-                        self.tag_table[i].policy = Some(policy);
-                        self.refresh_background(|v| v.tags.contains(tag));
-                    }
+                    && let Some(i) = self.tag_index(tag)
+                {
+                    self.tag_table[i].policy = Some(policy);
+                    self.refresh_background(|v| v.tags.contains(tag));
+                }
             }
             AudioCommand::StopTag(tag) => {
                 let mut i = 0;
@@ -891,15 +896,16 @@ impl Mixer {
             }
             AudioCommand::SetTagVolume { tag, volume } => {
                 if volume.is_finite()
-                    && let Some(i) = self.tag_index(tag) {
-                        self.tag_table[i].volume = volume.clamp(0.0, MAX_VOLUME);
-                        for j in 0..self.voices.len() {
-                            if self.voices[j].tags.contains(tag) {
-                                let g = self.tags_gain(&self.voices[j].tags);
-                                self.voices[j].tag_gain.to(g, BLOCK);
-                            }
+                    && let Some(i) = self.tag_index(tag)
+                {
+                    self.tag_table[i].volume = volume.clamp(0.0, MAX_VOLUME);
+                    for j in 0..self.voices.len() {
+                        if self.voices[j].tags.contains(tag) {
+                            let g = self.tags_gain(&self.voices[j].tags);
+                            self.voices[j].tag_gain.to(g, BLOCK);
                         }
                     }
+                }
             }
         }
     }
@@ -1078,7 +1084,9 @@ impl Mixer {
             self.emit(AudioEvent::Error(clip, format!("voice id {} is already playing", voice.0)));
             return None;
         }
-        if ![p.volume, p.pan, p.speed, p.fade_in_secs, p.spatial_pan, p.spatial_gain].iter().all(|x| x.is_finite()) || !p.start_secs.is_finite() {
+        if ![p.volume, p.pan, p.speed, p.fade_in_secs, p.spatial_pan, p.spatial_gain].iter().all(|x| x.is_finite())
+            || !p.start_secs.is_finite()
+        {
             self.reject(voice, clip, "non-finite play parameter".to_string());
             return None;
         }
@@ -1109,10 +1117,11 @@ impl Mixer {
         }
         let start_frame = (p.start_secs.max(0.0) * info.sample_rate as f64).round() as u64;
         if start_frame > 0
-            && let Err(e) = stream.seek(start_frame) {
-                self.reject(voice, clip, e.to_string());
-                return;
-            }
+            && let Err(e) = stream.seek(start_frame)
+        {
+            self.reject(voice, clip, e.to_string());
+            return;
+        }
         // A voice that starts in the background gets its action at once.
         let bus = self.bus_index(p.bus).map_or(0, |(i, _)| i);
         let action = self.resolve(bus, p.background, &p.tags);

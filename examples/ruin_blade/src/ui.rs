@@ -4,7 +4,7 @@ use efeengine_core::prelude::*;
 use efeengine_ui::view::*;
 use efeengine_ui::{Align, Color, Justify, Layer, Size, Style, TextAlign, UiPlugin, UiViews, column, row};
 
-use crate::{Game, PlayerStats, POTION_COST, POTION_HEAL, WIND_BOOTS_COST, sfx};
+use crate::{Game, POTION_COST, POTION_HEAL, PlayerStats, WIND_BOOTS_COST, sfx};
 
 /// Active screen/overlay state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,14 +69,11 @@ fn modal_screen(title: &str, width: f32, body: El<UiMsg>) -> El<UiMsg> {
         .justify(Justify::Center)
         .background(Color::rgba(0.02, 0.03, 0.06, 0.72))
         .child(
-            column![
-                text(title).class("title").key("title").width(Size::Fill).text_align(TextAlign::Center),
-                body,
-            ]
-            .class("panel")
-            .gap(12.0)
-            .align(Align::Center)
-            .style(Style::new().width(Size::Px(width))),
+            column![text(title).class("title").key("title").width(Size::Fill).text_align(TextAlign::Center), body,]
+                .class("panel")
+                .gap(12.0)
+                .align(Align::Center)
+                .style(Style::new().width(Size::Px(width))),
         )
 }
 
@@ -120,7 +117,9 @@ fn pause_menu(_: &Menu) -> El<UiMsg> {
 fn victory_menu(cx: &ViewCx) -> El<UiMsg> {
     let summary = cx
         .res::<Game>()
-        .map(|g| format!("Gold: {}G   Foes Slain: {}   Sword Lv.{}   Magic Lv.{}", g.stats.gold, g.kills, g.stats.sword_lv, g.stats.magic_lv))
+        .map(|g| {
+            format!("Gold: {}G   Foes Slain: {}   Sword Lv.{}   Magic Lv.{}", g.stats.gold, g.kills, g.stats.sword_lv, g.stats.magic_lv)
+        })
         .unwrap_or_default();
     modal_screen(
         "Relic Crown Claimed!",
@@ -149,26 +148,23 @@ fn shop_view(cx: &ViewCx) -> El<UiMsg> {
     };
 
     let (sword_label, can_sword) = match stats.sword_upgrade_cost() {
-        Some(cost) => (
-            format!("Sharpen Blade (Lv.{} -> {}, +8 Sword DMG) — {}G", stats.sword_lv, stats.sword_lv + 1, cost),
-            stats.gold >= cost,
-        ),
+        Some(cost) => {
+            (format!("Sharpen Blade (Lv.{} -> {}, +8 Sword DMG) — {}G", stats.sword_lv, stats.sword_lv + 1, cost), stats.gold >= cost)
+        }
         None => (format!("Sharpen Blade — MAX (Lv.{})", stats.sword_lv), false),
     };
 
     let (magic_label, can_magic) = match stats.magic_upgrade_cost() {
-        Some(cost) => (
-            format!("Arcane Focus (Lv.{} -> {}, +10 Magic & +20 MP) — {}G", stats.magic_lv, stats.magic_lv + 1, cost),
-            stats.gold >= cost,
-        ),
+        Some(cost) => {
+            (format!("Arcane Focus (Lv.{} -> {}, +10 Magic & +20 MP) — {}G", stats.magic_lv, stats.magic_lv + 1, cost), stats.gold >= cost)
+        }
         None => (format!("Arcane Focus — MAX (Lv.{})", stats.magic_lv), false),
     };
 
     let (vit_label, can_vit) = match stats.vitality_upgrade_cost() {
-        Some(cost) => (
-            format!("Vitality Heart (Lv.{} -> {}, +25 Max HP) — {}G", stats.vitality_lv, stats.vitality_lv + 1, cost),
-            stats.gold >= cost,
-        ),
+        Some(cost) => {
+            (format!("Vitality Heart (Lv.{} -> {}, +25 Max HP) — {}G", stats.vitality_lv, stats.vitality_lv + 1, cost), stats.gold >= cost)
+        }
         None => (format!("Vitality Heart — MAX (Lv.{})", stats.vitality_lv), false),
     };
 
@@ -178,14 +174,8 @@ fn shop_view(cx: &ViewCx) -> El<UiMsg> {
         (format!("Wind Boots (Unlock Double Jump!) — {WIND_BOOTS_COST}G"), stats.gold >= WIND_BOOTS_COST)
     };
 
-    let header = format!(
-        "Gold: {}G   |   HP: {}/{}   |   MP: {:.0}/{:.0}",
-        stats.gold,
-        stats.hp,
-        stats.max_hp(),
-        stats.mp.floor(),
-        stats.max_mp()
-    );
+    let header =
+        format!("Gold: {}G   |   HP: {}/{}   |   MP: {:.0}/{:.0}", stats.gold, stats.hp, stats.max_hp(), stats.mp.floor(), stats.max_mp());
     let gear = format!(
         "Sword: {} DMG (Lv.{})   |   Magic: {} DMG (Lv.{})   |   {}",
         stats.sword_damage(),
@@ -223,14 +213,7 @@ fn hud_view(cx: &ViewCx) -> El<UiMsg> {
     let (stats_line, gear_line, zone_line) = match cx.res::<Game>() {
         Some(g) => {
             let s = &g.stats;
-            let stats = format!(
-                "HP {}/{}   MP {:.0}/{:.0}   Gold {}G",
-                s.hp,
-                s.max_hp(),
-                s.mp.floor(),
-                s.max_mp(),
-                s.gold
-            );
+            let stats = format!("HP {}/{}   MP {:.0}/{:.0}   Gold {}G", s.hp, s.max_hp(), s.mp.floor(), s.max_mp(), s.gold);
             let gear = format!(
                 "Sword Lv.{} ({})   Magic Lv.{} ({})   {}",
                 s.sword_lv,
@@ -362,10 +345,7 @@ fn menu_update(cx: &mut Ctx<'_>) {
                 }
             }
             purchase @ (UiMsg::BuyPotion | UiMsg::BuySword | UiMsg::BuyMagic | UiMsg::BuyVitality | UiMsg::BuyBoots) => {
-                let bought = cx
-                    .resources
-                    .get_mut::<Game>()
-                    .and_then(|g| apply_purchase(&mut g.stats, &purchase));
+                let bought = cx.resources.get_mut::<Game>().and_then(|g| apply_purchase(&mut g.stats, &purchase));
                 if let Some(note) = bought {
                     played_buy = true;
                     if let Some(m) = cx.resources.get_mut::<Menu>() {

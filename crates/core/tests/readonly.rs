@@ -32,7 +32,13 @@ fn module(e: &Engine, cid: i32) -> Module {
     let idx = e.api_index();
     let mut mb = ModuleBuilder::new();
     let mut imp = |ns: &str, n: &str| mb.import(ns, n, idx.function(ns, n).unwrap().func_type());
-    let (get, set, insert, remove, report) = (imp("engine.world", "get"), imp("engine.world", "set"), imp("engine.world", "insert"), imp("engine.world", "remove"), imp("test", "report"));
+    let (get, set, insert, remove, report) = (
+        imp("engine.world", "get"),
+        imp("engine.world", "set"),
+        imp("engine.world", "insert"),
+        imp("engine.world", "remove"),
+        imp("test", "report"),
+    );
     mb.memory(1, None);
     let mut f = FunctionBuilder::new(64);
     for (func, args) in [(get, 3), (set, 3), (insert, 3), (remove, 2)] {

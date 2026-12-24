@@ -22,9 +22,7 @@ use serde::{
     Deserialize, Deserializer, Serialize, Serializer,
 };
 
-use crate::{
-    Archetype, ColumnBatch, ColumnBatchBuilder, ColumnBatchType, Component, Entity, Query, World,
-};
+use crate::{Archetype, ColumnBatch, ColumnBatchBuilder, ColumnBatchType, Component, Entity, Query, World};
 
 /// Implements serialization of archetypes
 ///
@@ -90,11 +88,7 @@ pub trait SerializeContext {
     // We use a wrapper here rather than exposing the serde type directly because it's a huge pain
     // to determine how many IDs were written otherwise, and we need that to set the component data
     // tuple length correctly.
-    fn serialize_component_ids<S: SerializeTuple>(
-        &mut self,
-        archetype: &Archetype,
-        out: S,
-    ) -> Result<S::Ok, S::Error>;
+    fn serialize_component_ids<S: SerializeTuple>(&mut self, archetype: &Archetype, out: S) -> Result<S::Ok, S::Error>;
 
     /// Serialize component data from `archetype` into `out`
     ///
@@ -102,11 +96,7 @@ pub trait SerializeContext {
     /// containing one value for each entity, e.g. using [`try_serialize`], in the same order. Each
     /// tuple's length must exactly match the number of entities in `archetype`, and there must be
     /// exactly the same number of tuples as there were IDs.
-    fn serialize_components<S: SerializeTuple>(
-        &mut self,
-        archetype: &Archetype,
-        out: S,
-    ) -> Result<S::Ok, S::Error>;
+    fn serialize_components<S: SerializeTuple>(&mut self, archetype: &Archetype, out: S) -> Result<S::Ok, S::Error>;
 }
 
 /// If `archetype` has `T` components, serialize `id` into `S`
@@ -177,11 +167,7 @@ where
 }
 
 /// Serialize all entities in a [`World`] that satisfy the given [`Query`] through a [`SerializeContext`] to a [`Serializer`]
-pub fn serialize_satisfying<Q: Query, C, S>(
-    world: &World,
-    context: &mut C,
-    serializer: S,
-) -> Result<S::Ok, S::Error>
+pub fn serialize_satisfying<Q: Query, C, S>(world: &World, context: &mut C, serializer: S) -> Result<S::Ok, S::Error>
 where
     S: Serializer,
     C: SerializeContext,
@@ -205,11 +191,7 @@ where
             tuple.serialize_element(&self.archetype.len())?;
             let components = ctx.component_count(self.archetype);
             tuple.serialize_element(&(components as u32))?;
-            let helper = SerializeComponentIds::<'_, C> {
-                archetype: self.archetype,
-                ctx: RefCell::new(ctx),
-                components,
-            };
+            let helper = SerializeComponentIds::<'_, C> { archetype: self.archetype, ctx: RefCell::new(ctx), components };
             tuple.serialize_element(&helper)?;
             tuple.serialize_element(&SerializeComponents::<'_, C> {
                 world: self.world,
@@ -236,9 +218,7 @@ where
             S: Serializer,
         {
             let tuple = serializer.serialize_tuple(self.components)?;
-            self.ctx
-                .borrow_mut()
-                .serialize_component_ids(self.archetype, tuple)
+            self.ctx.borrow_mut().serialize_component_ids(self.archetype, tuple)
         }
     }
 
@@ -261,10 +241,7 @@ where
             let mut tuple = serializer.serialize_tuple(self.components + 1)?;
 
             // Serialize entity IDs
-            tuple.serialize_element(&SerializeEntities {
-                world: self.world,
-                ids: self.archetype.ids(),
-            })?;
+            tuple.serialize_element(&SerializeEntities { world: self.world, ids: self.archetype.ids() })?;
 
             // Serialize component data
             ctx.serialize_components(self.archetype, tuple)
@@ -293,11 +270,7 @@ where
     let predicate = |x: &&Archetype| -> bool { !x.is_empty() && x.satisfies::<Q>() };
     let mut seq = serializer.serialize_seq(Some(world.archetypes().filter(predicate).count()))?;
     for archetype in world.archetypes().filter(predicate) {
-        seq.serialize_element(&SerializeArchetype {
-            world,
-            archetype,
-            ctx: RefCell::new(context),
-        })?;
+        seq.serialize_element(&SerializeArchetype { world, archetype, ctx: RefCell::new(context) })?;
     }
     seq.end()
 }
@@ -383,33 +356,19 @@ pub trait DeserializeContext {
     ///
     /// `seq` is a sequence of tuples directly corresponding to the IDs read in
     /// `deserialize_component_ids`, each containing `entity_count` elements.
-    fn deserialize_components<'de, A>(
-        &mut self,
-        entity_count: u32,
-        seq: A,
-        batch: &mut ColumnBatchBuilder,
-    ) -> Result<(), A::Error>
+    fn deserialize_components<'de, A>(&mut self, entity_count: u32, seq: A, batch: &mut ColumnBatchBuilder) -> Result<(), A::Error>
     where
         A: SeqAccess<'de>;
 }
 
 /// Deserialize a column of `entity_count` `T`s from `seq` into `out`
-pub fn deserialize_column<'de, T, A>(
-    entity_count: u32,
-    seq: &mut A,
-    out: &mut ColumnBatchBuilder,
-) -> Result<(), A::Error>
+pub fn deserialize_column<'de, T, A>(entity_count: u32, seq: &mut A, out: &mut ColumnBatchBuilder) -> Result<(), A::Error>
 where
     T: Component + Deserialize<'de>,
     A: SeqAccess<'de>,
 {
     seq.next_element_seed(DeserializeColumn::<T>::new(entity_count, out))?
-        .ok_or_else(|| {
-            de::Error::invalid_value(
-                Unexpected::Other("end of components"),
-                &"a column of components",
-            )
-        })
+        .ok_or_else(|| de::Error::invalid_value(Unexpected::Other("end of components"), &"a column of components"))
 }
 
 /// Deserializer for a single component type, for use in [`DeserializeContext::deserialize_components()`]
@@ -425,11 +384,7 @@ where
 {
     /// Construct a deserializer for `entity_count` `T` components, writing into `batch`
     pub fn new(entity_count: u32, batch: &'a mut ColumnBatchBuilder) -> Self {
-        Self {
-            entity_count,
-            out: batch,
-            marker: PhantomData,
-        }
+        Self { entity_count, out: batch, marker: PhantomData }
     }
 }
 
@@ -445,11 +400,7 @@ where
     {
         deserializer.deserialize_tuple(
             self.entity_count as usize,
-            ColumnVisitor::<T> {
-                entity_count: self.entity_count,
-                out: self.out,
-                marker: PhantomData,
-            },
+            ColumnVisitor::<T> { entity_count: self.entity_count, out: self.out, marker: PhantomData },
         )
     }
 }
@@ -467,12 +418,7 @@ where
     type Value = ();
 
     fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        write!(
-            formatter,
-            "a set of {} {} values",
-            self.entity_count,
-            type_name::<T>()
-        )
+        write!(formatter, "a set of {} {} values", self.entity_count, type_name::<T>())
     }
 
     fn visit_seq<A>(self, mut seq: A) -> Result<(), A::Error>
@@ -482,10 +428,7 @@ where
         let mut out = self.out.writer::<T>().expect("unexpected component type");
         while let Some(component) = seq.next_element()? {
             if out.push(component).is_err() {
-                return Err(de::Error::invalid_value(
-                    Unexpected::Other("extra component"),
-                    &self,
-                ));
+                return Err(de::Error::invalid_value(Unexpected::Other("extra component"), &self));
             }
         }
         if out.fill() < self.entity_count {
@@ -522,9 +465,7 @@ where
     {
         let mut world = World::new();
         let mut entities = Vec::new();
-        while let Some(bundle) =
-            seq.next_element_seed(DeserializeArchetype(self.0, &mut entities))?
-        {
+        while let Some(bundle) = seq.next_element_seed(DeserializeArchetype(self.0, &mut entities))? {
             world.spawn_column_batch_at(&entities, bundle);
             entities.clear();
         }
@@ -564,37 +505,18 @@ where
     where
         A: SeqAccess<'de>,
     {
-        let entity_count = seq
-            .next_element::<u32>()?
-            .ok_or_else(|| de::Error::invalid_length(0, &self))?;
+        let entity_count = seq.next_element::<u32>()?.ok_or_else(|| de::Error::invalid_length(0, &self))?;
         if entity_count == u32::MAX {
-            return Err(de::Error::invalid_length(
-                entity_count as usize,
-                &"less than 2^32-1",
-            ));
+            return Err(de::Error::invalid_length(entity_count as usize, &"less than 2^32-1"));
         }
-        let component_count = seq
-            .next_element::<u32>()?
-            .ok_or_else(|| de::Error::invalid_length(1, &self))?;
+        let component_count = seq.next_element::<u32>()?.ok_or_else(|| de::Error::invalid_length(1, &self))?;
         self.1.reserve(entity_count as usize);
-        let ty = seq
-            .next_element_seed(DeserializeComponentIds(self.0, component_count))?
-            .ok_or_else(|| de::Error::invalid_length(2, &self))?;
+        let ty =
+            seq.next_element_seed(DeserializeComponentIds(self.0, component_count))?.ok_or_else(|| de::Error::invalid_length(2, &self))?;
         let mut batch = ty.into_batch(entity_count);
-        seq.next_element_seed(DeserializeComponents {
-            ctx: self.0,
-            entity_count,
-            component_count,
-            entities: self.1,
-            out: &mut batch,
-        })?
-        .ok_or_else(|| de::Error::invalid_length(3, &self))?;
-        batch.build().map_err(|_| {
-            de::Error::invalid_value(
-                Unexpected::Other("incomplete archetype"),
-                &"a complete archetype",
-            )
-        })
+        seq.next_element_seed(DeserializeComponents { ctx: self.0, entity_count, component_count, entities: self.1, out: &mut batch })?
+            .ok_or_else(|| de::Error::invalid_length(3, &self))?;
+        batch.build().map_err(|_| de::Error::invalid_value(Unexpected::Other("incomplete archetype"), &"a complete archetype"))
     }
 }
 
@@ -654,12 +576,7 @@ where
     {
         deserializer.deserialize_tuple(
             self.component_count as usize + 1,
-            ComponentsVisitor {
-                ctx: self.ctx,
-                entity_count: self.entity_count,
-                entities: self.entities,
-                out: self.out,
-            },
+            ComponentsVisitor { ctx: self.ctx, entity_count: self.entity_count, entities: self.entities, out: self.out },
         )
     }
 }
@@ -685,12 +602,8 @@ where
     where
         A: SeqAccess<'de>,
     {
-        seq.next_element_seed(DeserializeEntities {
-            count: self.entity_count,
-            out: self.entities,
-        })?;
-        self.ctx
-            .deserialize_components(self.entity_count, seq, self.out)
+        seq.next_element_seed(DeserializeEntities { count: self.entity_count, out: self.entities })?;
+        self.ctx.deserialize_components(self.entity_count, seq, self.out)
     }
 }
 
@@ -706,13 +619,7 @@ impl<'de> DeserializeSeed<'de> for DeserializeEntities<'_> {
     where
         D: Deserializer<'de>,
     {
-        deserializer.deserialize_tuple(
-            self.count as usize,
-            EntitiesVisitor {
-                count: self.count,
-                out: self.out,
-            },
-        )
+        deserializer.deserialize_tuple(self.count as usize, EntitiesVisitor { count: self.count, out: self.out })
     }
 }
 
@@ -771,10 +678,7 @@ mod tests {
 
     /// Bodge into serde_test's very strict interface
     #[derive(Deserialize)]
-    struct SerWorld<Q>(
-        #[serde(deserialize_with = "helpers::deserialize")] World,
-        #[serde(skip)] PhantomData<Q>,
-    );
+    struct SerWorld<Q>(#[serde(deserialize_with = "helpers::deserialize")] World, #[serde(skip)] PhantomData<Q>);
 
     impl<Q> PartialEq for SerWorld<Q> {
         fn eq(&self, other: &Self) -> bool {
@@ -783,10 +687,7 @@ mod tests {
             }
 
             for (x, y) in self.0.iter().zip(other.0.iter()) {
-                if x.entity() != y.entity()
-                    || !same_components::<Position>(&x, &y)
-                    || !same_components::<Velocity>(&x, &y)
-                {
+                if x.entity() != y.entity() || !same_components::<Position>(&x, &y) || !same_components::<Velocity>(&x, &y) {
                     return false;
                 }
             }
@@ -797,15 +698,7 @@ mod tests {
     impl<Q> fmt::Debug for SerWorld<Q> {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             f.debug_map()
-                .entries(self.0.iter().map(|e| {
-                    (
-                        e.entity(),
-                        (
-                            e.get::<&Position>().map(|x| *x),
-                            e.get::<&Velocity>().map(|x| *x),
-                        ),
-                    )
-                }))
+                .entries(self.0.iter().map(|e| (e.entity(), (e.get::<&Position>().map(|x| *x), e.get::<&Velocity>().map(|x| *x)))))
                 .finish()
         }
     }
@@ -830,29 +723,15 @@ mod tests {
     mod helpers {
         use super::*;
         pub fn serialize<Q: Query, S: Serializer>(x: &World, s: S) -> Result<S::Ok, S::Error> {
-            crate::serialize::column::serialize_satisfying::<Q, _, _>(
-                x,
-                &mut Context {
-                    components: Vec::new(),
-                },
-                s,
-            )
+            crate::serialize::column::serialize_satisfying::<Q, _, _>(x, &mut Context { components: Vec::new() }, s)
         }
         pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<World, D::Error> {
-            crate::serialize::column::deserialize(
-                &mut Context {
-                    components: Vec::new(),
-                },
-                d,
-            )
+            crate::serialize::column::deserialize(&mut Context { components: Vec::new() }, d)
         }
     }
 
     impl DeserializeContext for Context {
-        fn deserialize_component_ids<'de, A>(
-            &mut self,
-            mut seq: A,
-        ) -> Result<ColumnBatchType, A::Error>
+        fn deserialize_component_ids<'de, A>(&mut self, mut seq: A) -> Result<ColumnBatchType, A::Error>
         where
             A: SeqAccess<'de>,
         {
@@ -872,12 +751,7 @@ mod tests {
             Ok(batch)
         }
 
-        fn deserialize_components<'de, A>(
-            &mut self,
-            entity_count: u32,
-            mut seq: A,
-            batch: &mut ColumnBatchBuilder,
-        ) -> Result<(), A::Error>
+        fn deserialize_components<'de, A>(&mut self, entity_count: u32, mut seq: A, batch: &mut ColumnBatchBuilder) -> Result<(), A::Error>
         where
             A: SeqAccess<'de>,
         {
@@ -900,21 +774,13 @@ mod tests {
             archetype.component_types().len()
         }
 
-        fn serialize_component_ids<S: SerializeTuple>(
-            &mut self,
-            archetype: &Archetype,
-            mut out: S,
-        ) -> Result<S::Ok, S::Error> {
+        fn serialize_component_ids<S: SerializeTuple>(&mut self, archetype: &Archetype, mut out: S) -> Result<S::Ok, S::Error> {
             try_serialize_id::<Position, _, _>(archetype, &ComponentId::Position, &mut out)?;
             try_serialize_id::<Velocity, _, _>(archetype, &ComponentId::Velocity, &mut out)?;
             out.end()
         }
 
-        fn serialize_components<S: SerializeTuple>(
-            &mut self,
-            archetype: &Archetype,
-            mut out: S,
-        ) -> Result<S::Ok, S::Error> {
+        fn serialize_components<S: SerializeTuple>(&mut self, archetype: &Archetype, mut out: S) -> Result<S::Ok, S::Error> {
             try_serialize::<Position, _>(archetype, &mut out)?;
             try_serialize::<Velocity, _>(archetype, &mut out)?;
             out.end()

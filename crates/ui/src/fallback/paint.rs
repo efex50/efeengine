@@ -144,7 +144,8 @@ impl Painter<'_> {
 
     pub fn node(&mut self, n: &VNode, origin: (f32, f32), clip: Option<LRect>) {
         let r = n.rect.offset(origin.0, origin.1);
-        let is_container = matches!(n.kind, NodeKind::Container | NodeKind::Scroll { .. }) || (matches!(n.kind, NodeKind::Button { .. }) && !n.children.is_empty());
+        let is_container = matches!(n.kind, NodeKind::Container | NodeKind::Scroll { .. })
+            || (matches!(n.kind, NodeKind::Button { .. }) && !n.children.is_empty());
         if !is_container
             && clip.is_some_and(|c| {
                 let i = c.intersect(&r);
@@ -156,7 +157,12 @@ impl Painter<'_> {
         let base = *n.style();
         let st = n.styles[self.state_index(n)];
         let pad = padding(&base);
-        let content = LRect { x: r.x + pad.left, y: r.y + pad.top, w: (r.w - pad.left - pad.right).max(0.0), h: (r.h - pad.top - pad.bottom).max(0.0) };
+        let content = LRect {
+            x: r.x + pad.left,
+            y: r.y + pad.top,
+            w: (r.w - pad.left - pad.right).max(0.0),
+            h: (r.h - pad.top - pad.bottom).max(0.0),
+        };
         let op = st.opacity.unwrap_or(1.0);
         let tcol = col(st.text_color.unwrap_or(Color::WHITE), op);
         match &n.kind {
@@ -199,7 +205,8 @@ impl Painter<'_> {
                 let gap = base.gap.unwrap_or(8.0);
                 let by = content.y + (content.h - b) * 0.5;
                 let bx = LRect { x: content.x, y: by, w: b, h: b };
-                let (mut border_w, mut border_c, mut radius) = st.border.map_or((0.0, Color::TRANSPARENT, 3.0), |b| (b.width, b.color, b.radius));
+                let (mut border_w, mut border_c, mut radius) =
+                    st.border.map_or((0.0, Color::TRANSPARENT, 3.0), |b| (b.width, b.color, b.radius));
                 if border_w <= 0.0 {
                     let tc = st.text_color.unwrap_or(Color::WHITE);
                     (border_w, border_c, radius) = (1.0, tc.with_alpha(tc.a * 0.6), 3.0);
@@ -271,7 +278,17 @@ impl Painter<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn text_input(&mut self, n: &VNode, base: &Style, st: &Style, value: &str, placeholder: &str, password: bool, inner: LRect, clip: Option<LRect>) {
+    fn text_input(
+        &mut self,
+        n: &VNode,
+        base: &Style,
+        st: &Style,
+        value: &str,
+        placeholder: &str,
+        password: bool,
+        inner: LRect,
+        clip: Option<LRect>,
+    ) {
         let op = st.opacity.unwrap_or(1.0);
         let tc = st.text_color.unwrap_or(Color::WHITE);
         let tcol = col(tc, op);
@@ -375,7 +392,11 @@ impl Painter<'_> {
                     continue;
                 }
                 for (x, w) in run.highlight(a, b) {
-                    self.mesh.fill(Rect::new((inner.x + x) * s, (inner.y + run.line_top) * s, w * s, run.line_height * s), 0.0, [0.36, 0.62, 1.0, 0.4 * op]);
+                    self.mesh.fill(
+                        Rect::new((inner.x + x) * s, (inner.y + run.line_top) * s, w * s, run.line_height * s),
+                        0.0,
+                        [0.36, 0.62, 1.0, 0.4 * op],
+                    );
                 }
             }
         }

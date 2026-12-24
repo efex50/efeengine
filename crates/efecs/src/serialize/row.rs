@@ -106,20 +106,12 @@ where
 }
 
 /// Serialize all entities in a [`World`] that satisfy the given [`Query`] through a [`SerializeContext`] to a [`Serializer`]
-pub fn serialize_satisfying<Q: Query, C, S>(
-    world: &World,
-    context: &mut C,
-    serializer: S,
-) -> Result<S::Ok, S::Error>
+pub fn serialize_satisfying<Q: Query, C, S>(world: &World, context: &mut C, serializer: S) -> Result<S::Ok, S::Error>
 where
     C: SerializeContext,
     S: Serializer,
 {
-    let entity_count = world
-        .archetypes()
-        .filter(|a| a.satisfies::<Q>())
-        .map(|a| a.len() as usize)
-        .sum();
+    let entity_count = world.archetypes().filter(|a| a.satisfies::<Q>()).map(|a| a.len() as usize).sum();
     let mut seq = serializer.serialize_map(Some(entity_count))?;
     for entity in world {
         if entity.satisfies::<Q>() {
@@ -198,11 +190,7 @@ where
 /// ```
 pub trait DeserializeContext {
     /// Deserialize a single entity
-    fn deserialize_entity<'de, M>(
-        &mut self,
-        map: M,
-        entity: &mut EntityBuilder,
-    ) -> Result<(), M::Error>
+    fn deserialize_entity<'de, M>(&mut self, map: M, entity: &mut EntityBuilder) -> Result<(), M::Error>
     where
         M: MapAccess<'de>;
 }
@@ -302,10 +290,7 @@ mod tests {
             }
 
             for (x, y) in self.0.iter().zip(other.0.iter()) {
-                if x.entity() != y.entity()
-                    || !same_components::<Position>(&x, &y)
-                    || !same_components::<Velocity>(&x, &y)
-                {
+                if x.entity() != y.entity() || !same_components::<Position>(&x, &y) || !same_components::<Velocity>(&x, &y) {
                     return false;
                 }
             }
@@ -316,15 +301,7 @@ mod tests {
     impl fmt::Debug for SerWorld {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             f.debug_map()
-                .entries(self.0.iter().map(|e| {
-                    (
-                        e.entity(),
-                        (
-                            e.get::<&Position>().map(|x| *x),
-                            e.get::<&Velocity>().map(|x| *x),
-                        ),
-                    )
-                }))
+                .entries(self.0.iter().map(|e| (e.entity(), (e.get::<&Position>().map(|x| *x), e.get::<&Velocity>().map(|x| *x)))))
                 .finish()
         }
     }
@@ -340,11 +317,7 @@ mod tests {
     }
 
     impl DeserializeContext for Context {
-        fn deserialize_entity<'de, M>(
-            &mut self,
-            mut map: M,
-            entity: &mut EntityBuilder,
-        ) -> Result<(), M::Error>
+        fn deserialize_entity<'de, M>(&mut self, mut map: M, entity: &mut EntityBuilder) -> Result<(), M::Error>
         where
             M: serde::de::MapAccess<'de>,
         {
@@ -363,11 +336,7 @@ mod tests {
     }
 
     impl SerializeContext for Context {
-        fn serialize_entity<S>(
-            &mut self,
-            entity: EntityRef<'_>,
-            mut map: S,
-        ) -> Result<S::Ok, S::Error>
+        fn serialize_entity<S>(&mut self, entity: EntityRef<'_>, mut map: S) -> Result<S::Ok, S::Error>
         where
             S: serde::ser::SerializeMap,
         {
@@ -433,10 +402,7 @@ mod tests {
 
     #[derive(Deserialize)]
     /// Bodge into serde_test's very strict interface
-    struct SerSatisfyingWorld<Q>(
-        #[serde(with = "helpers")] World,
-        #[serde(skip)] PhantomData<Q>,
-    );
+    struct SerSatisfyingWorld<Q>(#[serde(with = "helpers")] World, #[serde(skip)] PhantomData<Q>);
 
     impl<Q> PartialEq for SerSatisfyingWorld<Q> {
         fn eq(&self, other: &Self) -> bool {
@@ -445,10 +411,7 @@ mod tests {
             }
 
             for (x, y) in self.0.iter().zip(other.0.iter()) {
-                if x.entity() != y.entity()
-                    || !same_components::<Position>(&x, &y)
-                    || !same_components::<Velocity>(&x, &y)
-                {
+                if x.entity() != y.entity() || !same_components::<Position>(&x, &y) || !same_components::<Velocity>(&x, &y) {
                     return false;
                 }
             }
@@ -459,15 +422,7 @@ mod tests {
     impl<Q> fmt::Debug for SerSatisfyingWorld<Q> {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             f.debug_map()
-                .entries(self.0.iter().map(|e| {
-                    (
-                        e.entity(),
-                        (
-                            e.get::<&Position>().map(|x| *x),
-                            e.get::<&Velocity>().map(|x| *x),
-                        ),
-                    )
-                }))
+                .entries(self.0.iter().map(|e| (e.entity(), (e.get::<&Position>().map(|x| *x), e.get::<&Velocity>().map(|x| *x)))))
                 .finish()
         }
     }

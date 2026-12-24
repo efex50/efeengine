@@ -130,14 +130,18 @@ fn bad_overrides_are_errors_that_name_scene_entry_and_field() {
     write(&dir, "Coin", COIN);
     let mut e = engine(&dir);
     let load = |e: &mut Engine, ov: &str| {
-        e.load_scene_str(&format!(r#"Scene(format: 1, name: "lvl", entities: [
+        e.load_scene_str(&format!(
+            r#"Scene(format: 1, name: "lvl", entities: [
             (components: {{ "Transform": {{ "position": [0.0, 0.0], "rotation": 0.0, "scale": [1.0, 1.0] }} }}),
             (prefab: Some("Coin"), overrides: {{ {ov} }}),
-        ])"#))
+        ])"#
+        ))
     };
     let before = e.world().len();
     match load(&mut e, r#""Coin": { "nope": 1 }"#) {
-        Err(SceneError::Field { scene, entity, component, field, .. }) => assert_eq!((scene.as_str(), entity, component.as_str(), field.as_str()), ("lvl", 1, "Coin", "nope")),
+        Err(SceneError::Field { scene, entity, component, field, .. }) => {
+            assert_eq!((scene.as_str(), entity, component.as_str(), field.as_str()), ("lvl", 1, "Coin", "nope"))
+        }
         other => panic!("{other:?}"),
     }
     match load(&mut e, r#""Coin": { "value": 99999999999 }"#) {
@@ -145,7 +149,9 @@ fn bad_overrides_are_errors_that_name_scene_entry_and_field() {
         other => panic!("{other:?}"),
     }
     match load(&mut e, r#""Mystery": { "x": 1 }"#) {
-        Err(SceneError::UnknownComponent { scene, entity, component }) => assert_eq!((scene.as_str(), entity, component.as_str()), ("lvl", 1, "Mystery")),
+        Err(SceneError::UnknownComponent { scene, entity, component }) => {
+            assert_eq!((scene.as_str(), entity, component.as_str()), ("lvl", 1, "Mystery"))
+        }
         other => panic!("{other:?}"),
     }
     let err = e.load_scene_str(r#"Scene(format: 1, name: "lvl", entities: [(prefab: Some("Ghost"))])"#).unwrap_err();
@@ -306,11 +312,16 @@ fn snapshots_keep_prefab_links() {
     let dir = tmp("snap");
     write(&dir, "Crate", CRATE);
     let mut e = engine(&dir);
-    let ents = e.load_scene_str(r#"Scene(format: 1, name: "lvl", entities: [(prefab: Some("Crate"), overrides: { "Transform": { "position": [2.0, 2.0] } })])"#).unwrap();
+    let ents = e
+        .load_scene_str(
+            r#"Scene(format: 1, name: "lvl", entities: [(prefab: Some("Crate"), overrides: { "Transform": { "position": [2.0, 2.0] } })])"#,
+        )
+        .unwrap();
     let snap = e.snapshot();
     e.world_mut().despawn(ents[0]).unwrap();
     e.restore(&snap).unwrap();
-    let root = e.world().query::<(Entity, &PrefabInstance)>().iter().find(|(_, t)| t.is_root()).map(|(en, _)| en).expect("the link survived");
+    let root =
+        e.world().query::<(Entity, &PrefabInstance)>().iter().find(|(_, t)| t.is_root()).map(|(en, _)| en).expect("the link survived");
     assert_eq!(e.prefab_instance_entities(root).len(), 2);
     assert_eq!(e.prefab_overrides(root), vec![("Transform".to_string(), "position".to_string())]);
     // a restart snapshot too (through text)

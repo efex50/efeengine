@@ -156,16 +156,11 @@ fn t_i64_f64_u(x: f64) -> Result<u64, Trap> {
 ///
 /// On `Exit::Done` the results are in `st.results`. On `Yield`/`OutOfBudget` the position is
 /// saved in `st` so the fiber can be resumed.
-pub(crate) fn run<H, const STEP: bool>(
-    cx: &mut RunCx<'_, H>,
-    st: &mut FiberStack,
-    mut budget: i64,
-) -> (Exit, i64) {
+pub(crate) fn run<H, const STEP: bool>(cx: &mut RunCx<'_, H>, st: &mut FiberStack, mut budget: i64) -> (Exit, i64) {
     let FiberStack { regs, frames, scratch, func: st_func, pc: st_pc, fp: st_fp, results, trace, debt: _ } = st;
     let RunCx { module, infos, type_canon, limits, memory, globals, fiber, host, hosts, gmut, gmask, res_masks, charged: charged_units } =
         cx;
-    let (memory, globals, host): (&mut crate::memory::Memory, &mut [u64], &mut H) =
-        (&mut **memory, &mut **globals, &mut **host);
+    let (memory, globals, host): (&mut crate::memory::Memory, &mut [u64], &mut H) = (&mut **memory, &mut **globals, &mut **host);
     let module: &crate::module::Module = module;
     let data = module.data();
     let (infos, type_canon, limits, fiber): (&[_], &[u32], _, _) = (infos, type_canon, *limits, *fiber);
@@ -370,14 +365,11 @@ pub(crate) fn run<H, const STEP: bool>(
             }
             Op::BrTable => {
                 let idx = f[inst.a as usize] as u32 as usize;
-                let tab = match data
-                    .functions
-                    .get((func as usize).wrapping_sub(nimports))
-                    .and_then(|fun| fun.br_tables.get(inst.b as usize))
-                {
-                    Some(t) => t,
-                    None => trap!(Trap::Unreachable),
-                };
+                let tab =
+                    match data.functions.get((func as usize).wrapping_sub(nimports)).and_then(|fun| fun.br_tables.get(inst.b as usize)) {
+                        Some(t) => t,
+                        None => trap!(Trap::Unreachable),
+                    };
                 let l = tab.targets.get(idx).copied().unwrap_or(tab.default);
                 jump!(l);
             }

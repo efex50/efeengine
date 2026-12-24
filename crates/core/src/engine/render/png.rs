@@ -330,7 +330,12 @@ mod tests {
         }
 
         fn encode(&self) -> Vec<u8> {
-            let channels = match self.color_type { 0 | 3 => 1, 2 => 3, 4 => 2, _ => 4 };
+            let channels = match self.color_type {
+                0 | 3 => 1,
+                2 => 3,
+                4 => 2,
+                _ => 4,
+            };
             let bpp = (channels * self.depth as usize).div_ceil(8);
             let mut raw = Vec::new();
             let mut prev = vec![0u8; self.rows[0].len()];

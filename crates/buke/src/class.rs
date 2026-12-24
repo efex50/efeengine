@@ -109,7 +109,10 @@ pub fn lower(program: &mut Program, mod_id: Option<&str>) -> Vec<Diagnostic> {
                     continue;
                 }
                 if c.name.name == "init" || c.name.name == "frame" {
-                    diags.push(Diagnostic::error(c.name.span, format!("`{}` is an export name of the module and cannot name a class", c.name.name)));
+                    diags.push(Diagnostic::error(
+                        c.name.span,
+                        format!("`{}` is an export name of the module and cannot name a class", c.name.name),
+                    ));
                     continue;
                 }
                 if taken.contains(&c.name.name) {
@@ -124,7 +127,8 @@ pub fn lower(program: &mut Program, mod_id: Option<&str>) -> Vec<Diagnostic> {
                             DataKind::Event => (program.events.len(), "event"),
                         };
                         if n == MAX_RECORDS {
-                            diags.push(Diagnostic::error(record.span, format!("a mod may declare at most {MAX_RECORDS} `@{what}` classes")));
+                            diags
+                                .push(Diagnostic::error(record.span, format!("a mod may declare at most {MAX_RECORDS} `@{what}` classes")));
                         }
                         match kind {
                             DataKind::Component => program.components.push(ComponentInfo { record, tracked }),
@@ -227,7 +231,10 @@ fn lower_provide(f: &mut FuncDecl, mod_id: &str, diags: &mut Vec<Diagnostic>) ->
         diags.push(Diagnostic::error(f.name.span, format!("`@provide` function name `{name}` is not an ASCII identifier")));
     }
     if f.params.len() > MAX_PROVIDE_PARAMS {
-        diags.push(Diagnostic::error(f.name.span, format!("{} parameters, a `@provide` function takes at most {MAX_PROVIDE_PARAMS}", f.params.len())));
+        diags.push(Diagnostic::error(
+            f.name.span,
+            format!("{} parameters, a `@provide` function takes at most {MAX_PROVIDE_PARAMS}", f.params.len()),
+        ));
     }
     let allowed = "int, i32, i64, u32, float, f32, f64, bool, Entity";
     let mut params = Vec::with_capacity(f.params.len());
@@ -263,10 +270,7 @@ fn lower_provide(f: &mut FuncDecl, mod_id: &str, diags: &mut Vec<Diagnostic>) ->
             }
             None => {
                 let ty = type_text(&t.kind);
-                diags.push(Diagnostic::error(
-                    t.span,
-                    format!("`@provide` returns scalars only ({allowed}) or nothing, not `{ty}`"),
-                ));
+                diags.push(Diagnostic::error(t.span, format!("`@provide` returns scalars only ({allowed}) or nothing, not `{ty}`")));
                 None
             }
         },
@@ -275,7 +279,10 @@ fn lower_provide(f: &mut FuncDecl, mod_id: &str, diags: &mut Vec<Diagnostic>) ->
     if void {
         f.ret = None;
         if let Some(span) = value_return(&f.body) {
-            diags.push(Diagnostic::error(span, format!("`@provide` function `{name}` has no return type; declare `-> T` to return a value")));
+            diags.push(Diagnostic::error(
+                span,
+                format!("`@provide` function `{name}` has no return type; declare `-> T` to return a value"),
+            ));
         }
     }
     if diags.len() > errs_before {
@@ -404,8 +411,11 @@ fn lower_record(c: ClassDecl, kind: DataKind, mod_id: Option<&str>, diags: &mut 
     }
 
     let class = &c.name.name;
-    if !efevm::api::is_ident(class) || matches!(class.as_str(), "int" | "float" | "bool" | "str" | "Entity" | "Vec2" | "Vec3" | "Vec4" | "Any" | "List" | "Dict") {
-        diags.push(Diagnostic::error(c.name.span, format!("`{class}` cannot name a `{what}` class (use an ASCII name that is not a type)")));
+    if !efevm::api::is_ident(class)
+        || matches!(class.as_str(), "int" | "float" | "bool" | "str" | "Entity" | "Vec2" | "Vec3" | "Vec4" | "Any" | "List" | "Dict")
+    {
+        diags
+            .push(Diagnostic::error(c.name.span, format!("`{class}` cannot name a `{what}` class (use an ASCII name that is not a type)")));
     }
     for m in &c.methods {
         diags.push(Diagnostic::error(m.name.span, format!("a `{what}` class cannot have methods")));
@@ -425,7 +435,10 @@ fn lower_record(c: ClassDecl, kind: DataKind, mod_id: Option<&str>, diags: &mut 
             diags.push(Diagnostic::error(f.name.span, format!("field name `{name}` is not an ASCII identifier")));
         }
         if let Some(e) = &f.init {
-            diags.push(Diagnostic::error(e.span, format!("field `{name}`: `{what}` fields cannot have initializers (there are no defaults)")));
+            diags.push(Diagnostic::error(
+                e.span,
+                format!("field `{name}`: `{what}` fields cannot have initializers (there are no defaults)"),
+            ));
         }
         let known = "int, i32, i64, u32, f32, f64, float, bool, Entity, Vec2, Vec3, Vec4";
         match &f.ty {
@@ -550,12 +563,7 @@ fn lower_class(c: ClassDecl, ids: &mut Ids, diags: &mut Vec<Diagnostic>) -> Opti
     let list_lit = ids.expr(span, ExprKind::List(Vec::new()));
     body.push(Stmt {
         span,
-        kind: StmtKind::Var {
-            name: s_ident,
-            ty: Some(TypeExpr { kind: TypeKind::List(None), span }),
-            init: Some(list_lit),
-            infer: false,
-        },
+        kind: StmtKind::Var { name: s_ident, ty: Some(TypeExpr { kind: TypeKind::List(None), span }), init: Some(list_lit), infer: false },
     });
     for f in c.fields {
         let init = match (f.init, &f.ty) {
@@ -614,7 +622,13 @@ fn lower_class(c: ClassDecl, ids: &mut Ids, diags: &mut Vec<Diagnostic>) -> Opti
         };
         let mut params = vec![self_param];
         params.append(&mut m.params);
-        funcs.push(FuncDecl { decorators: Vec::new(), name: Ident { id: m.name.id, name: mangled, span: m.name.span }, params, ret: m.ret, body: m.body });
+        funcs.push(FuncDecl {
+            decorators: Vec::new(),
+            name: Ident { id: m.name.id, name: mangled, span: m.name.span },
+            params,
+            ret: m.ret,
+            body: m.body,
+        });
     }
     if cx.diags.len() > errs_before {
         return None;
@@ -773,7 +787,9 @@ mod tests {
 
     #[test]
     fn script_class_becomes_functions() {
-        let (p, d) = lowered("@script\nclass P:\n    var a: int = 1\n    var b := 2.0\n    func ready(e: Entity):\n        self.a += 1\n    func update(e: Entity, dt: float):\n        self.b = self.b + dt\n        self.helper()\n    func helper():\n        pass\n");
+        let (p, d) = lowered(
+            "@script\nclass P:\n    var a: int = 1\n    var b := 2.0\n    func ready(e: Entity):\n        self.a += 1\n    func update(e: Entity, dt: float):\n        self.b = self.b + dt\n        self.helper()\n    func helper():\n        pass\n",
+        );
         assert!(d.is_empty(), "{d:?}");
         let names: Vec<String> = p
             .stmts

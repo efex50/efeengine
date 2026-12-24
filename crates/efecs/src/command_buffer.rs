@@ -38,12 +38,7 @@ impl CommandBuffer {
         Self::default()
     }
 
-    unsafe fn grow(
-        min_size: usize,
-        cursor: usize,
-        align: usize,
-        storage: NonNull<u8>,
-    ) -> (NonNull<u8>, Layout) {
+    unsafe fn grow(min_size: usize, cursor: usize, align: usize, storage: NonNull<u8>) -> (NonNull<u8>, Layout) {
         let layout = Layout::from_size_align(min_size.next_power_of_two().max(64), align).unwrap();
         let new_storage = NonNull::new_unchecked(alloc(layout));
         ptr::copy_nonoverlapping(storage.as_ptr(), new_storage.as_ptr(), cursor);
@@ -81,10 +76,7 @@ impl CommandBuffer {
             components.put(|ptr, ty| self.add_inner(ptr, ty));
         }
         self.components[first_component..].sort_unstable_by_key(|c| c.ty);
-        self.cmds.push(Cmd::SpawnOrInsert(EntityIndex {
-            entity: Some(entity),
-            components: first_component..self.components.len(),
-        }));
+        self.cmds.push(Cmd::SpawnOrInsert(EntityIndex { entity: Some(entity), components: first_component..self.components.len() }));
     }
 
     /// Add `component` to `entity`, if the entity exists
@@ -101,10 +93,7 @@ impl CommandBuffer {
         fn remove_bundle_and_ignore_result<T: Bundle + 'static>(world: &mut World, ents: Entity) {
             let _ = world.remove::<T>(ents);
         }
-        self.cmds.push(Cmd::Remove(RemovedComps {
-            remove: remove_bundle_and_ignore_result::<T>,
-            entity: ent,
-        }));
+        self.cmds.push(Cmd::Remove(RemovedComps { remove: remove_bundle_and_ignore_result::<T>, entity: ent }));
     }
 
     /// Remove a component from `entity` if it exists
@@ -134,10 +123,7 @@ impl CommandBuffer {
             components.put(|ptr, ty| self.add_inner(ptr, ty));
         }
         self.components[first_component..].sort_unstable_by_key(|c| c.ty);
-        self.cmds.push(Cmd::SpawnOrInsert(EntityIndex {
-            entity: None,
-            components: first_component..self.components.len(),
-        }));
+        self.cmds.push(Cmd::SpawnOrInsert(EntityIndex { entity: None, components: first_component..self.components.len() }));
     }
 
     /// Run recorded commands on `world`, clearing the command buffer
@@ -159,10 +145,7 @@ impl CommandBuffer {
             }
         }
 
-        let mut state = Reset {
-            buffer: self,
-            consumed: 0,
-        };
+        let mut state = Reset { buffer: self, consumed: 0 };
 
         for i in 0..state.buffer.cmds.len() {
             match mem::replace(&mut state.buffer.cmds[i], Cmd::Despawn(Entity::DANGLING)) {
@@ -200,15 +183,8 @@ impl CommandBuffer {
 
     fn build(&mut self, components: Range<usize>) -> RecordedEntity<'_> {
         self.ids.clear();
-        self.ids.extend(
-            self.components[components.clone()]
-                .iter()
-                .map(|x| x.ty.id()),
-        );
-        RecordedEntity {
-            cmd: self,
-            components,
-        }
+        self.ids.extend(self.components[components.clone()].iter().map(|x| x.ty.id()));
+        RecordedEntity { cmd: self, components }
     }
 
     /// Drop all recorded commands
@@ -265,10 +241,7 @@ unsafe impl DynamicBundle for RecordedEntity<'_> {
     }
 
     fn type_info(&self) -> Vec<TypeInfo> {
-        self.cmd.components[self.components.clone()]
-            .iter()
-            .map(|x| x.ty)
-            .collect()
+        self.cmd.components[self.components.clone()].iter().map(|x| x.ty).collect()
     }
 
     unsafe fn put(mut self, mut f: impl FnMut(*mut u8, TypeInfo)) {

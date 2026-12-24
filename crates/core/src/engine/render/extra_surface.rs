@@ -35,7 +35,10 @@ pub struct ExtraSurface {
 }
 
 enum Backing {
-    Direct { surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration },
+    Direct {
+        surface: wgpu::Surface<'static>,
+        config: wgpu::SurfaceConfiguration,
+    },
     #[cfg(target_arch = "wasm32")]
     Copy(CopyPath),
 }
@@ -71,8 +74,7 @@ impl ExtraSurface {
     #[allow(dead_code)]
     pub(crate) fn from_surface(gpu: &Gpu, surface: wgpu::Surface<'static>) -> Result<Self, String> {
         let caps = surface.get_capabilities(gpu.adapter);
-        let format = pick_format(&caps.formats, gpu.surface_format)
-            .ok_or_else(|| "the surface supports no texture format".to_string())?;
+        let format = pick_format(&caps.formats, gpu.surface_format).ok_or_else(|| "the surface supports no texture format".to_string())?;
         let srgb = srgb_variant(format);
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -111,14 +113,11 @@ impl ExtraSurface {
         }
         if copy {
             let copy = CopyPath::new(&canvas)?;
-            return Ok(Self {
-                format: CopyPath::FORMAT,
-                size: (0, 0),
-                backing: Backing::Copy(copy),
-                canvas: Some(canvas),
-            });
+            return Ok(Self { format: CopyPath::FORMAT, size: (0, 0), backing: Backing::Copy(copy), canvas: Some(canvas) });
         }
-        let surface = gpu.instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
+        let surface = gpu
+            .instance
+            .create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
             .map_err(|e| format!("could not create canvas surface: {e}"))?;
         let mut s = Self::from_surface(gpu, surface)?;
         s.canvas = Some(canvas);
@@ -256,7 +255,7 @@ mod copy_path {
 
     use wasm_bindgen::JsCast;
 
-    use super::{padded_row, unpremultiply_rows, Gpu};
+    use super::{Gpu, padded_row, unpremultiply_rows};
 
     /// WebGL2 backing: render into `texture`, read it back, `putImageData` onto the canvas.
     pub(super) struct CopyPath {
@@ -278,7 +277,8 @@ mod copy_path {
         pub(super) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
         pub(super) fn new(canvas: &web_sys::HtmlCanvasElement) -> Result<Self, String> {
-            let ctx = canvas.get_context("2d")
+            let ctx = canvas
+                .get_context("2d")
                 .map_err(|e| format!("canvas 2d context failed: {e:?}"))?
                 .ok_or_else(|| "canvas already has a different context type".to_string())?
                 .dyn_into::<web_sys::CanvasRenderingContext2d>()
@@ -393,19 +393,10 @@ mod copy_path {
             let (w, h) = self.size;
             let mut enc = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("extra surface copy") });
             enc.copy_texture_to_buffer(
-                wgpu::TexelCopyTextureInfo {
-                    texture,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
+                wgpu::TexelCopyTextureInfo { texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
                 wgpu::TexelCopyBufferInfo {
                     buffer,
-                    layout: wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(padded_row(w)),
-                        rows_per_image: Some(h),
-                    },
+                    layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(padded_row(w)), rows_per_image: Some(h) },
                 },
                 wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
             );

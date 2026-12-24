@@ -210,7 +210,10 @@ fn provide_records_become_section_13() {
     assert_eq!(i.scratch, Some((1024, 4096)));
     assert_eq!(i.structs.len(), 1);
     assert_eq!((i.structs[0].name.as_str(), i.structs[0].owner.as_str(), i.structs[0].size), ("Score", "game", 16));
-    assert_eq!(i.events.iter().map(|e| (e.name.as_str(), e.payload.as_deref())).collect::<Vec<_>>(), [("coin_picked", Some("Score")), ("level_restarted", None)]);
+    assert_eq!(
+        i.events.iter().map(|e| (e.name.as_str(), e.payload.as_deref())).collect::<Vec<_>>(),
+        [("coin_picked", Some("Score")), ("level_restarted", None)]
+    );
     assert_eq!(i.provides.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["add", "weigh", "checked"]);
     // The mod's own index (what the registry holds once the mod is loaded).
     let own = i.index("mymod", 1, "A test mod.");
@@ -333,20 +336,32 @@ fn padded_leb128_in_records_is_accepted() {
     let mut rec = vec![0u8];
     rec.extend(pad(body.len() as u32));
     rec.extend(body);
-    let w = with_custom(wasm(r#"(module (func (export "efe_provide_add") (param i32 i32) (result i32) local.get 0 local.get 1 i32.add))"#), "efe.provide", &rec);
+    let w = with_custom(
+        wasm(r#"(module (func (export "efe_provide_add") (param i32 i32) (result i32) local.get 0 local.get 1 i32.add))"#),
+        "efe.provide",
+        &rec,
+    );
     let m = tr_with(&w, &fixture_index()).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(m.data().interface.as_ref().unwrap().provides[0].name, "add");
     // Too long a LEB128 (six bytes) is rejected.
     let mut bad = vec![0u8, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00];
     bad.extend([0, 0]);
-    let w = with_custom(wasm(r#"(module (func (export "efe_provide_add") (param i32 i32) (result i32) local.get 0 local.get 1 i32.add))"#), "efe.provide", &bad);
+    let w = with_custom(
+        wasm(r#"(module (func (export "efe_provide_add") (param i32 i32) (result i32) local.get 0 local.get 1 i32.add))"#),
+        "efe.provide",
+        &bad,
+    );
     assert!(matches!(tr_with(&w, &fixture_index()), Err(TranslateError::Section { section: "efe.provide", .. })));
 }
 
 #[test]
 fn efe_scratch_must_be_an_immutable_i32_global() {
     let ix = fixture_index();
-    for g in ["(global (export \"efe_scratch\") (mut i32) (i32.const 8))", "(global (export \"efe_scratch\") f32 (f32.const 1.0))", "(global (export \"efe_scratch\") i64 (i64.const 8))"] {
+    for g in [
+        "(global (export \"efe_scratch\") (mut i32) (i32.const 8))",
+        "(global (export \"efe_scratch\") f32 (f32.const 1.0))",
+        "(global (export \"efe_scratch\") i64 (i64.const 8))",
+    ] {
         let w = with_custom(wasm(&format!("(module (memory 1) {g})")), "efe.provide", &scratch(16));
         let e = tr_with(&w, &ix).expect_err("rejected").to_string();
         assert!(e.contains("immutable i32 global"), "{g}: {e}");
@@ -415,7 +430,11 @@ fn fallback_provides_stand_in_for_the_section() {
     assert_eq!(i.structs[0].name, "Score");
 
     // The section and the fallback may both name a provide if they agree...
-    let with_section = with_custom(bare.clone(), "efe.provide", &func("add", "efe_provide_add", "Adds.", &[("a", I32, None), ("b", I32, None)], &[("result", I32, None)]));
+    let with_section = with_custom(
+        bare.clone(),
+        "efe.provide",
+        &func("add", "efe_provide_add", "Adds.", &[("a", I32, None), ("b", I32, None)], &[("result", I32, None)]),
+    );
     let m = translate(&with_section, &ix, &opts).unwrap();
     assert_eq!(m.data().interface.as_ref().unwrap().provides.len(), 1);
     // ...and fail if they do not.

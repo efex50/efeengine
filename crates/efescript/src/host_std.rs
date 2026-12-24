@@ -31,22 +31,12 @@ impl<H: Host> StdEnv<H> {
 
     /// `read_line` reads the process stdin.
     pub fn with_stdin(host: H) -> Self {
-        Self {
-            host,
-            input: Box::new(std::io::BufReader::new(std::io::stdin())),
-            exit_code: None,
-            start: Instant::now(),
-        }
+        Self { host, input: Box::new(std::io::BufReader::new(std::io::stdin())), exit_code: None, start: Instant::now() }
     }
 
     /// `read_line` reads these bytes (for tests).
     pub fn with_input(host: H, input: impl Into<Vec<u8>>) -> Self {
-        Self {
-            host,
-            input: Box::new(std::io::Cursor::new(input.into())),
-            exit_code: None,
-            start: Instant::now(),
-        }
+        Self { host, input: Box::new(std::io::Cursor::new(input.into())), exit_code: None, start: Instant::now() }
     }
 
     /// The code passed to `std.exit`, if it was called.
@@ -73,7 +63,11 @@ fn resolve_existing(root: &Path, path: &str) -> Result<PathBuf, i32> {
     let rel = checked_relative(path)?;
     let root = root.canonicalize().map_err(|_| IO_ERROR)?;
     let full = root.join(rel).canonicalize().map_err(|_| IO_ERROR)?;
-    if full.starts_with(&root) { Ok(full) } else { Err(DENIED) }
+    if full.starts_with(&root) {
+        Ok(full)
+    } else {
+        Err(DENIED)
+    }
 }
 
 /// Resolves `path` for writing: the parent directory must exist and be inside the root
@@ -120,8 +114,7 @@ fn checked_relative(path: &str) -> Result<&Path, i32> {
 pub fn std_registry<H: Host + 'static>(opts: &StdOptions) -> HostRegistry<StdEnv<H>> {
     let mut reg = HostRegistry::new();
     reg.set_game("std");
-    register_all(&mut reg, opts.fs_root.clone().map(Arc::new))
-        .expect("the std registry is statically valid");
+    register_all(&mut reg, opts.fs_root.clone().map(Arc::new)).expect("the std registry is statically valid");
     reg
 }
 
@@ -139,9 +132,7 @@ fn register_all<H: Host + 'static>(
     )?;
 
     reg.register(
-        HostFn::new("std", "print")
-            .doc("Write the bytes of `text` to standard output, without a line break.")
-            .param("text", ApiType::Str),
+        HostFn::new("std", "print").doc("Write the bytes of `text` to standard output, without a line break.").param("text", ApiType::Str),
         |caller, args, _| {
             let bytes = caller.read_bytes(args.str(0)?)?;
             caller.host().host.write_out(&bytes);
@@ -161,9 +152,7 @@ fn register_all<H: Host + 'static>(
         },
     )?;
     reg.register(
-        HostFn::new("std", "print_i64")
-            .doc("Write `v` as a signed decimal number, without a line break.")
-            .param("v", ApiType::I64),
+        HostFn::new("std", "print_i64").doc("Write `v` as a signed decimal number, without a line break.").param("v", ApiType::I64),
         |caller, args, _| {
             let s = args.i64(0)?.to_string();
             caller.host().host.write_out(s.as_bytes());
@@ -246,9 +235,7 @@ fn register_all<H: Host + 'static>(
         },
     )?;
     reg.register(
-        HostFn::new("std", "exit")
-            .doc("Stop the program with exit code `code`.")
-            .param("code", ApiType::I32),
+        HostFn::new("std", "exit").doc("Stop the program with exit code `code`.").param("code", ApiType::I32),
         |caller, args, _| {
             caller.host().exit_code = Some(args.i32(0)?);
             Ok(HostOk::Yield)
@@ -256,9 +243,7 @@ fn register_all<H: Host + 'static>(
     )?;
 
     reg.register(
-        HostFn::new("std.time", "now_ms")
-            .doc("Milliseconds on a monotonic clock since the program started.")
-            .result("ms", ApiType::I64),
+        HostFn::new("std.time", "now_ms").doc("Milliseconds on a monotonic clock since the program started.").result("ms", ApiType::I64),
         |caller, _, res| {
             let ms = caller.host().start.elapsed().as_millis();
             res.set_i64(0, i64::try_from(ms).unwrap_or(i64::MAX))?;
@@ -402,13 +387,19 @@ mod tests {
     #[test]
     fn test_println() {
         let mut env = StdEnv::new(CaptureHost::new());
-        let (exit, _, _) = run_main(Some((1024, b"hi")), 2, &[], |mb, fb| {
-            let p = import_std(mb, "println");
-            fb.const_i64(0, 1024);
-            fb.const_i64(1, 2);
-            fb.call(p, 0);
-            fb.ret(0);
-        }, &mut env);
+        let (exit, _, _) = run_main(
+            Some((1024, b"hi")),
+            2,
+            &[],
+            |mb, fb| {
+                let p = import_std(mb, "println");
+                fb.const_i64(0, 1024);
+                fb.const_i64(1, 2);
+                fb.call(p, 0);
+                fb.ret(0);
+            },
+            &mut env,
+        );
         assert_eq!(exit, Exit::Done);
         assert_eq!(env.host.out, b"hi\n");
     }
@@ -416,12 +407,18 @@ mod tests {
     #[test]
     fn test_print_i64() {
         let mut env = StdEnv::new(CaptureHost::new());
-        let (exit, _, _) = run_main(None, 1, &[], |mb, fb| {
-            let p = import_std(mb, "print_i64");
-            fb.const_i64(0, -42);
-            fb.call(p, 0);
-            fb.ret(0);
-        }, &mut env);
+        let (exit, _, _) = run_main(
+            None,
+            1,
+            &[],
+            |mb, fb| {
+                let p = import_std(mb, "print_i64");
+                fb.const_i64(0, -42);
+                fb.call(p, 0);
+                fb.ret(0);
+            },
+            &mut env,
+        );
         assert_eq!(exit, Exit::Done);
         assert_eq!(env.host.out, b"-42");
     }
@@ -429,22 +426,34 @@ mod tests {
     #[test]
     fn test_print_char() {
         let mut env = StdEnv::new(CaptureHost::new());
-        let (exit, _, _) = run_main(None, 1, &[], |mb, fb| {
-            let p = import_std(mb, "print_char");
-            fb.const_i32(0, 0xE9);
-            fb.call(p, 0);
-            fb.ret(0);
-        }, &mut env);
+        let (exit, _, _) = run_main(
+            None,
+            1,
+            &[],
+            |mb, fb| {
+                let p = import_std(mb, "print_char");
+                fb.const_i32(0, 0xE9);
+                fb.call(p, 0);
+                fb.ret(0);
+            },
+            &mut env,
+        );
         assert_eq!(exit, Exit::Done);
         assert_eq!(env.host.out, "é".as_bytes());
 
         let mut env2 = StdEnv::new(CaptureHost::new());
-        let (exit2, _, _) = run_main(None, 1, &[], |mb, fb| {
-            let p = import_std(mb, "print_char");
-            fb.const_i32(0, 0xD800);
-            fb.call(p, 0);
-            fb.ret(0);
-        }, &mut env2);
+        let (exit2, _, _) = run_main(
+            None,
+            1,
+            &[],
+            |mb, fb| {
+                let p = import_std(mb, "print_char");
+                fb.const_i32(0, 0xD800);
+                fb.call(p, 0);
+                fb.ret(0);
+            },
+            &mut env2,
+        );
         assert_eq!(exit2, Exit::Trap(Trap::Host("std.print_char: invalid character".into())));
     }
 
@@ -486,13 +495,19 @@ mod tests {
     #[test]
     fn test_play_sound() {
         let mut env = StdEnv::new(CaptureHost::new());
-        let (exit, inst, fib) = run_main(Some((1024, b"test.wav")), 2, &[ValType::I32], |mb, fb| {
-            let ps = import_std(mb, "play_sound");
-            fb.const_i64(0, 1024);
-            fb.const_i64(1, 8);
-            fb.call(ps, 0);
-            fb.ret(0);
-        }, &mut env);
+        let (exit, inst, fib) = run_main(
+            Some((1024, b"test.wav")),
+            2,
+            &[ValType::I32],
+            |mb, fb| {
+                let ps = import_std(mb, "play_sound");
+                fb.const_i64(0, 1024);
+                fb.const_i64(1, 8);
+                fb.call(ps, 0);
+                fb.ret(0);
+            },
+            &mut env,
+        );
         assert_eq!(exit, Exit::Done);
         assert_eq!(inst.results(fib).unwrap(), &[0]);
         assert_eq!(env.host.sounds, vec!["test.wav".to_string()]);
@@ -501,12 +516,18 @@ mod tests {
     #[test]
     fn test_exit() {
         let mut env = StdEnv::new(CaptureHost::new());
-        let (exit, _, _) = run_main(None, 1, &[], |mb, fb| {
-            let ex = import_std(mb, "exit");
-            fb.const_i32(0, 42);
-            fb.call(ex, 0);
-            fb.ret(0);
-        }, &mut env);
+        let (exit, _, _) = run_main(
+            None,
+            1,
+            &[],
+            |mb, fb| {
+                let ex = import_std(mb, "exit");
+                fb.const_i32(0, 42);
+                fb.call(ex, 0);
+                fb.ret(0);
+            },
+            &mut env,
+        );
         assert_eq!(exit, Exit::Yield);
         assert_eq!(env.exit_code(), Some(42));
     }
@@ -514,13 +535,19 @@ mod tests {
     #[test]
     fn test_print_out_of_bounds() {
         let mut env = StdEnv::new(CaptureHost::new());
-        let (exit, _, _) = run_main(None, 2, &[], |mb, fb| {
-            let p = import_std(mb, "print");
-            fb.const_i64(0, 65530);
-            fb.const_i64(1, 10);
-            fb.call(p, 0);
-            fb.ret(0);
-        }, &mut env);
+        let (exit, _, _) = run_main(
+            None,
+            2,
+            &[],
+            |mb, fb| {
+                let p = import_std(mb, "print");
+                fb.const_i64(0, 65530);
+                fb.const_i64(1, 10);
+                fb.call(p, 0);
+                fb.ret(0);
+            },
+            &mut env,
+        );
         assert_eq!(exit, Exit::Trap(Trap::OutOfBounds));
     }
 
@@ -529,13 +556,19 @@ mod tests {
         // (buf ptr, buf len): a negative length and a negative pointer (bit 63 set)
         for (ptr, len) in [(1024i64, -1i64), (-1, 16)] {
             let mut env = StdEnv::with_input(CaptureHost::new(), "abc\n");
-            let (exit, _, _) = run_main(None, 2, &[], |mb, fb| {
-                let rl = import_std(mb, "read_line");
-                fb.const_i64(0, ptr);
-                fb.const_i64(1, len);
-                fb.call(rl, 0);
-                fb.ret(0);
-            }, &mut env);
+            let (exit, _, _) = run_main(
+                None,
+                2,
+                &[],
+                |mb, fb| {
+                    let rl = import_std(mb, "read_line");
+                    fb.const_i64(0, ptr);
+                    fb.const_i64(1, len);
+                    fb.call(rl, 0);
+                    fb.ret(0);
+                },
+                &mut env,
+            );
             assert_eq!(exit, Exit::Trap(Trap::OutOfBounds), "ptr {ptr} len {len}");
         }
     }
@@ -543,16 +576,22 @@ mod tests {
     #[test]
     fn test_print_f64_and_print() {
         let mut env = StdEnv::new(CaptureHost::new());
-        let (exit, _, _) = run_main(Some((1024, b"ok")), 2, &[], |mb, fb| {
-            let pf = import_std(mb, "print_f64");
-            let p = import_std(mb, "print");
-            fb.const_f64(0, 3.5);
-            fb.call(pf, 0);
-            fb.const_i64(0, 1024);
-            fb.const_i64(1, 2);
-            fb.call(p, 0);
-            fb.ret(0);
-        }, &mut env);
+        let (exit, _, _) = run_main(
+            Some((1024, b"ok")),
+            2,
+            &[],
+            |mb, fb| {
+                let pf = import_std(mb, "print_f64");
+                let p = import_std(mb, "print");
+                fb.const_f64(0, 3.5);
+                fb.call(pf, 0);
+                fb.const_i64(0, 1024);
+                fb.const_i64(1, 2);
+                fb.call(p, 0);
+                fb.ret(0);
+            },
+            &mut env,
+        );
         assert_eq!(exit, Exit::Done);
         assert_eq!(env.host.out, b"3.5ok");
 
@@ -580,13 +619,19 @@ mod tests {
     #[test]
     fn time_functions() {
         let mut env = StdEnv::new(CaptureHost::new());
-        let (exit, inst, fib) = run_main(None, 2, &[ValType::I64, ValType::I64], |mb, fb| {
-            let now = import(mb, "std.time", "now_ms");
-            let unix = import(mb, "std.time", "unix_ms");
-            fb.call(now, 0);
-            fb.call(unix, 1);
-            fb.ret(0);
-        }, &mut env);
+        let (exit, inst, fib) = run_main(
+            None,
+            2,
+            &[ValType::I64, ValType::I64],
+            |mb, fb| {
+                let now = import(mb, "std.time", "now_ms");
+                let unix = import(mb, "std.time", "unix_ms");
+                fb.call(now, 0);
+                fb.call(unix, 1);
+                fb.ret(0);
+            },
+            &mut env,
+        );
         assert_eq!(exit, Exit::Done);
         let r = inst.results(fib).unwrap();
         assert!((0..5000).contains(&(r[0] as i64)), "now_ms {}", r[0] as i64);
@@ -722,15 +767,22 @@ mod tests {
         // (buf ptr, buf len): a negative length and a negative pointer (bit 63 set)
         for (ptr, len) in [(4096i64, -1i64), (-1, 16)] {
             let mut env = StdEnv::new(CaptureHost::new());
-            let (exit, _, _) = run_main_with(&o, &[(1024, b"a.txt")], 4, &[ValType::I64], |mb, fb| {
-                let r = import(mb, "std.fs", "read_file");
-                fb.const_i64(0, 1024);
-                fb.const_i64(1, 5);
-                fb.const_i64(2, ptr);
-                fb.const_i64(3, len);
-                fb.call(r, 0);
-                fb.ret(0);
-            }, &mut env);
+            let (exit, _, _) = run_main_with(
+                &o,
+                &[(1024, b"a.txt")],
+                4,
+                &[ValType::I64],
+                |mb, fb| {
+                    let r = import(mb, "std.fs", "read_file");
+                    fb.const_i64(0, 1024);
+                    fb.const_i64(1, 5);
+                    fb.const_i64(2, ptr);
+                    fb.const_i64(3, len);
+                    fb.call(r, 0);
+                    fb.ret(0);
+                },
+                &mut env,
+            );
             assert_eq!(exit, Exit::Trap(Trap::OutOfBounds), "ptr {ptr} len {len}");
         }
     }

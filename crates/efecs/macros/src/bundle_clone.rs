@@ -8,12 +8,7 @@ pub fn derive(input: DeriveInput) -> Result<TokenStream2> {
     let ident = input.ident;
     let data = match input.data {
         syn::Data::Struct(s) => s,
-        _ => {
-            return Err(Error::new_spanned(
-                ident,
-                "derive(DynamicBundleClone) does not support enums or unions",
-            ))
-        }
+        _ => return Err(Error::new_spanned(ident, "derive(DynamicBundleClone) does not support enums or unions")),
     };
     let (tys, field_members) = struct_fields(&data.fields);
     let generics = add_additional_bounds_to_generic_params(input.generics);
@@ -58,8 +53,7 @@ fn make_component_trait_bound() -> syn::TraitBound {
 
 fn add_additional_bounds_to_generic_params(mut generics: syn::Generics) -> syn::Generics {
     for tp in generics.type_params_mut() {
-        tp.bounds
-            .push(syn::TypeParamBound::Trait(make_component_trait_bound()))
+        tp.bounds.push(syn::TypeParamBound::Trait(make_component_trait_bound()))
     }
     generics
 }

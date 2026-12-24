@@ -145,14 +145,12 @@ fn toml_to_json(v: &toml::Value, path: &str) -> Result<Value, String> {
         toml::Value::Float(_) => return Err(format!("mod.toml: `{path}` in [meta] is not a finite number")),
         toml::Value::Boolean(b) => Value::Bool(*b),
         toml::Value::Datetime(d) => Value::Str(d.to_string()),
-        toml::Value::Array(a) => Value::Arr(
-            a.iter().enumerate().map(|(i, x)| toml_to_json(x, &format!("{path}[{i}]"))).collect::<Result<_, _>>()?,
-        ),
-        toml::Value::Table(t) => Value::Obj(
-            t.iter()
-                .map(|(k, x)| Ok((k.clone(), toml_to_json(x, &format!("{path}.{k}"))?)))
-                .collect::<Result<_, String>>()?,
-        ),
+        toml::Value::Array(a) => {
+            Value::Arr(a.iter().enumerate().map(|(i, x)| toml_to_json(x, &format!("{path}[{i}]"))).collect::<Result<_, _>>()?)
+        }
+        toml::Value::Table(t) => {
+            Value::Obj(t.iter().map(|(k, x)| Ok((k.clone(), toml_to_json(x, &format!("{path}.{k}"))?))).collect::<Result<_, String>>()?)
+        }
     })
 }
 
@@ -283,8 +281,7 @@ pub fn read_mod_toml(text: &str) -> Result<ModToml, String> {
         let namespaces = get_strs(p, "namespaces", "permissions")?.unwrap_or_default();
         let mut perms = Permissions { namespaces, ..Permissions::default() };
         if let Some(n) = get_int(p, "budget", "permissions")? {
-            perms.budget =
-                Some(u64::try_from(n).map_err(|_| "mod.toml: `budget` in [permissions] is out of range".to_string())?);
+            perms.budget = Some(u64::try_from(n).map_err(|_| "mod.toml: `budget` in [permissions] is out of range".to_string())?);
         }
         if let Some(n) = get_int(p, "memory_pages", "permissions")? {
             perms.memory_pages = Some(to_u32(n, "memory_pages", "permissions")?);
@@ -334,11 +331,7 @@ pub fn inside(path: &str, what: &str) -> Result<Vec<String>, String> {
                 segs.push(s.to_str().ok_or_else(|| format!("[build] {what}: `{path}` is not valid UTF-8"))?.to_string())
             }
             Component::CurDir => {}
-            _ => {
-                return Err(format!(
-                    "[build] {what}: `{path}` must stay inside the mod folder (no absolute path, no `..`)"
-                ))
-            }
+            _ => return Err(format!("[build] {what}: `{path}` must stay inside the mod folder (no absolute path, no `..`)")),
         }
     }
     if segs.is_empty() {
@@ -467,23 +460,12 @@ pub fn prepare_mod(src: &dyn FileSource, limits: &BuildLimits) -> Result<Prepare
     }
     let mt = read_mod_toml(&text)?;
     mt.manifest.validate().map_err(|e| format!("mod.toml: {e}"))?;
-    let entry = if let Some(w) = &mt.build.wasm {
-        inside(w, "wasm")?
-    } else {
-        inside(&mt.build.entry, "entry")?
-    }
-    .join("/");
+    let entry = if let Some(w) = &mt.build.wasm { inside(w, "wasm")? } else { inside(&mt.build.entry, "entry")? }.join("/");
     inside(&mt.build.assets, "assets")?;
     for a in &mt.build.api {
         inside(a, "api")?;
     }
-    Ok(PreparedMod {
-        manifest: mt.manifest,
-        build: mt.build,
-        entry,
-        provides: mt.provides,
-        events: mt.events,
-    })
+    Ok(PreparedMod { manifest: mt.manifest, build: mt.build, entry, provides: mt.provides, events: mt.events })
 }
 
 /// Converts a prepared mod's `[[provide]]`, `[[provide_event]]`, and `[build] scratch` into
@@ -505,11 +487,7 @@ pub fn to_fallback(p: &PreparedMod) -> efe_wasm::Fallback {
         events: p
             .events
             .iter()
-            .map(|ev| efe_wasm::FallbackEvent {
-                name: ev.name.clone(),
-                payload: ev.payload.clone(),
-                doc: ev.doc.clone(),
-            })
+            .map(|ev| efe_wasm::FallbackEvent { name: ev.name.clone(), payload: ev.payload.clone(), doc: ev.doc.clone() })
             .collect(),
         scratch: p.build.scratch,
     }
@@ -535,8 +513,7 @@ pub fn finish_mod(
         if rel == "manifest.json" || rel == "module.efvm" || rel == "module.roots" || rel == "engine" || rel.starts_with("engine/") {
             return Err(format!("asset `{rel}`: the name is reserved"));
         }
-        efemod::container::validate_entry_name(&format!("assets/{rel}"), &read_limits)
-            .map_err(|e| format!("asset `{rel}`: {e}"))?;
+        efemod::container::validate_entry_name(&format!("assets/{rel}"), &read_limits).map_err(|e| format!("asset `{rel}`: {e}"))?;
         let data = src.read_bytes(&format!("{dir}/{rel}")).map_err(|e| format!("asset `{rel}`: {e}"))?;
         total = total.saturating_add(data.len() as u64);
         if total > limits.max_total_bytes {
@@ -588,12 +565,7 @@ pub fn apply_buke(prep: &mut PreparedMod, compiled: &buke::CompiledBuke) -> Resu
 /// `prepare_mod`, assemble (or translate if `[build] wasm` / `.wasm` entry, or compile with
 /// feature `buke` if `.buke`) the entry (the folder is the source root), then `finish_mod`. `api` is the index the entry is built against;
 /// `[build] api` entries are ignored.
-pub fn build_mod(
-    src: &dyn FileSource,
-    api: Option<&ApiIndex>,
-    assets: &[String],
-    limits: &BuildLimits,
-) -> Result<BuiltMod, String> {
+pub fn build_mod(src: &dyn FileSource, api: Option<&ApiIndex>, assets: &[String], limits: &BuildLimits) -> Result<BuiltMod, String> {
     let ls = LimitedSource::new(src, limits);
     let p = prepare_mod(&ls, limits)?;
     if p.build.is_buke() {
@@ -621,8 +593,7 @@ pub fn build_mod(
             let wasm = ls.read_bytes(&p.entry).map_err(|e| format!("{}: {e}", ls.display_name(&p.entry)))?;
             let empty = ApiIndex::default();
             let opts = efe_wasm::TranslateOptions { fallback: to_fallback(&p), ..Default::default() };
-            efe_wasm::translate(&wasm, api.unwrap_or(&empty), &opts)
-                .map_err(|e| format!("{}: {e}", ls.display_name(&p.entry)))?
+            efe_wasm::translate(&wasm, api.unwrap_or(&empty), &opts).map_err(|e| format!("{}: {e}", ls.display_name(&p.entry)))?
         }
         #[cfg(not(feature = "wasm"))]
         {
@@ -644,8 +615,7 @@ fn collect_files(dir: &Path, rel: &str, out: &mut Vec<(String, std::path::PathBu
         .map_err(|e| format!("{}: {e}", dir.display()))?;
     entries.sort_by_key(|e| e.file_name());
     for e in entries {
-        let name =
-            e.file_name().into_string().map_err(|n| format!("{}: file name {n:?} is not valid UTF-8", dir.display()))?;
+        let name = e.file_name().into_string().map_err(|n| format!("{}: file name {n:?} is not valid UTF-8", dir.display()))?;
         let ty = e.file_type().map_err(|e2| format!("{}: {e2}", e.path().display()))?;
         let rel_name = if rel.is_empty() { name } else { format!("{rel}/{name}") };
         if ty.is_symlink() {
@@ -834,7 +804,30 @@ mod tests {
             seed ^= seed << 17;
             seed
         };
-        let junk = ["(", ")", "[", "]", "{", "}", "\"", "'", "\n", ",", "->", "use ", "\\", "\u{0}", "\u{1F600}", "-", "9999999999999999999999", "0x", "&", ".", ":", "pub "];
+        let junk = [
+            "(",
+            ")",
+            "[",
+            "]",
+            "{",
+            "}",
+            "\"",
+            "'",
+            "\n",
+            ",",
+            "->",
+            "use ",
+            "\\",
+            "\u{0}",
+            "\u{1F600}",
+            "-",
+            "9999999999999999999999",
+            "0x",
+            "&",
+            ".",
+            ":",
+            "pub ",
+        ];
         let limits = BuildLimits { max_nesting: 16, max_use_depth: 4, ..BuildLimits::default() };
         for _ in 0..1500 {
             let mut b: Vec<char> = base.chars().collect();
@@ -996,10 +989,7 @@ doc = "Double `x`."
 params = ["x: i32"]
 results = ["r: i32"]
 "#;
-        let src = MemSource::new()
-            .with("mod.toml", toml)
-            .with_bytes("mod.wasm", &wasm)
-            .with_bytes("assets/hi.txt", b"hello");
+        let src = MemSource::new().with("mod.toml", toml).with_bytes("mod.wasm", &wasm).with_bytes("assets/hi.txt", b"hello");
         let built = build_mod(&src, None, &["hi.txt".to_string()], &BuildLimits::default()).unwrap();
         let iface = built.module.data().interface.as_ref().expect("section 13");
         assert_eq!(iface.scratch, Some((1024, 256)));

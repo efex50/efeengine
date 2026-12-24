@@ -1,6 +1,6 @@
 use proc_macro::TokenStream;
 use quote::{quote, quote_spanned};
-use syn::{parse_macro_input, spanned::Spanned, Attribute, Data, DeriveInput, Fields, ItemFn, LitStr};
+use syn::{Attribute, Data, DeriveInput, Fields, ItemFn, LitStr, parse_macro_input, spanned::Spanned};
 
 #[proc_macro_attribute]
 pub fn main(_attr: TokenStream, item: TokenStream) -> TokenStream {
@@ -265,11 +265,19 @@ fn script_component_impl(opts: CompOpts, mut input: DeriveInput) -> syn::Result<
     match &input.data {
         Data::Struct(s) => match &s.fields {
             Fields::Named(_) => {}
-            Fields::Unnamed(f) => return Err(syn::Error::new(f.span(), "#[script_component] needs named fields; tuple structs are not supported")),
-            Fields::Unit => return Err(syn::Error::new(ident.span(), "#[script_component] needs named fields; unit structs are not supported")),
+            Fields::Unnamed(f) => {
+                return Err(syn::Error::new(f.span(), "#[script_component] needs named fields; tuple structs are not supported"));
+            }
+            Fields::Unit => {
+                return Err(syn::Error::new(ident.span(), "#[script_component] needs named fields; unit structs are not supported"));
+            }
         },
-        Data::Enum(e) => return Err(syn::Error::new(e.enum_token.span, "#[script_component] needs a struct with named fields, not an enum")),
-        Data::Union(u) => return Err(syn::Error::new(u.union_token.span, "#[script_component] needs a struct with named fields, not a union")),
+        Data::Enum(e) => {
+            return Err(syn::Error::new(e.enum_token.span, "#[script_component] needs a struct with named fields, not an enum"));
+        }
+        Data::Union(u) => {
+            return Err(syn::Error::new(u.union_token.span, "#[script_component] needs a struct with named fields, not a union"));
+        }
     }
     if let Some(r) = input.attrs.iter().find(|a| a.path().is_ident("repr")) {
         return Err(syn::Error::new(r.span(), "#[script_component] adds `#[repr(C)]` itself; remove your `#[repr]`"));
@@ -284,10 +292,7 @@ fn script_component_impl(opts: CompOpts, mut input: DeriveInput) -> syn::Result<
             continue;
         }
         let paths = attr.parse_args_with(syn::punctuated::Punctuated::<syn::Path, syn::Token![,]>::parse_terminated)?;
-        let kept: Vec<_> = paths
-            .into_iter()
-            .filter(|p| !p.segments.last().is_some_and(|s| OURS.iter().any(|o| s.ident == o)))
-            .collect();
+        let kept: Vec<_> = paths.into_iter().filter(|p| !p.segments.last().is_some_and(|s| OURS.iter().any(|o| s.ident == o))).collect();
         if !kept.is_empty() {
             attrs.push(syn::parse_quote!(#[derive(#(#kept),*)]));
         }

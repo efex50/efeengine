@@ -9,10 +9,9 @@
 //! loop is guaranteed to make progress.
 
 use super::ast::{
-    AParam, AType, CallSugar, ConstDecl, ConstExpr, DataDecl, DataKind, FieldDecl, FuncDecl, GlobalDecl, Ident,
-    EventForm, EventImportDecl, ImportDecl, Inst, Item, MemoryDecl, Module, Operand, Param, ProvideDecl,
-    ProvideEventDecl, ScratchDecl, Signature,
-    Span, Stmt, StmtKind, StructDecl, TableDecl, TableEntry, Ty, TypeRef, UseDecl,
+    AParam, AType, CallSugar, ConstDecl, ConstExpr, DataDecl, DataKind, EventForm, EventImportDecl, FieldDecl, FuncDecl, GlobalDecl, Ident,
+    ImportDecl, Inst, Item, MemoryDecl, Module, Operand, Param, ProvideDecl, ProvideEventDecl, ScratchDecl, Signature, Span, Stmt,
+    StmtKind, StructDecl, TableDecl, TableEntry, Ty, TypeRef, UseDecl,
 };
 use super::diag::Diagnostic;
 use super::lexer::{lex, Token, TokenKind};
@@ -25,9 +24,8 @@ const MAX_DEPTH: u32 = 64;
 const MAX_EXPR_TOKENS: usize = 1000;
 
 /// Words that start a top-level item; none of them is a valid first word of a statement.
-const ITEM_KEYWORDS: [&str; 12] = [
-    "import", "memory", "const", "global", "table", "fn", "export", "use", "pub", "provide", "struct", "scratch",
-];
+const ITEM_KEYWORDS: [&str; 12] =
+    ["import", "memory", "const", "global", "table", "fn", "export", "use", "pub", "provide", "struct", "scratch"];
 
 /// Item keywords added for multi-file programs (efa-syntax 16.9): reserved, so a data item
 /// named after one of them gets an error that says so.
@@ -185,8 +183,7 @@ impl<'a> Parser<'a> {
         let kind_at = |j: usize| self.toks.get(j).map(|t| &t.kind);
         matches!(kind_at(i), Some(TokenKind::RBrace))
             && matches!(kind_at(i + 1), None | Some(TokenKind::Newline) | Some(TokenKind::Eof))
-            && (i == 0
-                || matches!(kind_at(i - 1), Some(TokenKind::Newline) | Some(TokenKind::Comma)))
+            && (i == 0 || matches!(kind_at(i - 1), Some(TokenKind::Newline) | Some(TokenKind::Comma)))
     }
 
     // ---- diagnostics --------------------------------------------------------------------
@@ -202,11 +199,7 @@ impl<'a> Parser<'a> {
             return;
         }
         self.reported.push(span.line);
-        let text = if span.line == 0 {
-            ""
-        } else {
-            self.lines.get(span.line as usize - 1).copied().unwrap_or("")
-        };
+        let text = if span.line == 0 { "" } else { self.lines.get(span.line as usize - 1).copied().unwrap_or("") };
         let mut d = Diagnostic::with_line(self.file, text, span, msg);
         d.note = note;
         self.diags.push(d);
@@ -294,8 +287,7 @@ impl<'a> Parser<'a> {
         while !self.at_eol() {
             self.bump();
         }
-        let opens_block =
-            self.pos > 0 && matches!(self.toks.get(self.pos - 1).map(|t| &t.kind), Some(TokenKind::LBrace));
+        let opens_block = self.pos > 0 && matches!(self.toks.get(self.pos - 1).map(|t| &t.kind), Some(TokenKind::LBrace));
         self.eat_newline();
         if opens_block {
             self.skip_body();
@@ -347,14 +339,10 @@ impl<'a> Parser<'a> {
                 return Err(self.error(tok.span, "unexpected `}`: no function is open here"));
             }
             _ => {
-                return Err(self.expected(
-                    "an item (`import`, `memory`, `const`, `global`, `table`, `fn`, `export` or a data definition)",
-                ));
+                return Err(self.expected("an item (`import`, `memory`, `const`, `global`, `table`, `fn`, `export` or a data definition)"));
             }
         };
-        if NEW_KEYWORDS.contains(&name)
-            && matches!(&self.tok_at(1).kind, TokenKind::Name(k) if DataKind::from_name(k).is_some())
-        {
+        if NEW_KEYWORDS.contains(&name) && matches!(&self.tok_at(1).kind, TokenKind::Name(k) if DataKind::from_name(k).is_some()) {
             return Err(self.error(tok.span, format!("`{name}` is a reserved word and cannot be a data name")));
         }
         match name {
@@ -387,14 +375,10 @@ impl<'a> Parser<'a> {
                     TokenKind::Name(n) if n == "const" => self.constant(true, tok.span),
                     TokenKind::Name(n) if n == "struct" => self.struct_item(true, false, tok.span),
                     TokenKind::Name(n)
-                        if ["import", "use", "memory", "table", "scratch", "provide", "export", "pub"]
-                            .contains(&n.as_str()) =>
+                        if ["import", "use", "memory", "table", "scratch", "provide", "export", "pub"].contains(&n.as_str()) =>
                     {
                         let what = n.clone();
-                        Err(self.error(
-                            next.span,
-                            format!("`pub` is not allowed on `{what}`"),
-                        ))
+                        Err(self.error(next.span, format!("`pub` is not allowed on `{what}`")))
                     }
                     TokenKind::Name(_) if matches!(&self.tok_at(1).kind, TokenKind::Name(k) if DataKind::from_name(k).is_some()) => {
                         self.data(true, tok.span)
@@ -428,11 +412,7 @@ impl<'a> Parser<'a> {
         self.bump(); // `event`
         let qualified = self.ident("a qualified event name like `game.score_changed`")?;
         if !qualified.name.contains('.') {
-            self.push_diag(
-                qualified.span,
-                format!("event name `{}` must be qualified as `namespace.name`", qualified.name),
-                None,
-            );
+            self.push_diag(qualified.span, format!("event name `{}` must be qualified as `namespace.name`", qualified.name), None);
         }
         let form = if matches!(self.kind(), TokenKind::LParen) {
             match self.event_payload()? {
@@ -467,18 +447,12 @@ impl<'a> Parser<'a> {
 
     fn import(&mut self) -> PResult<Item> {
         let start = self.bump();
-        if matches!(self.kind(), TokenKind::Name(n) if n == "event")
-            && matches!(self.tok_at(1).kind, TokenKind::Name(_))
-        {
+        if matches!(self.kind(), TokenKind::Name(n) if n == "event") && matches!(self.tok_at(1).kind, TokenKind::Name(_)) {
             return self.event_import(start);
         }
         let qualified = self.ident("a qualified name like `std.println` after `import`")?;
         if !qualified.name.contains('.') {
-            self.push_diag(
-                qualified.span,
-                format!("import name `{}` must be qualified as `namespace.name`", qualified.name),
-                None,
-            );
+            self.push_diag(qualified.span, format!("import name `{}` must be qualified as `namespace.name`", qualified.name), None);
         }
         let has_sig = matches!(self.kind(), TokenKind::LParen);
         let (params, results) = if has_sig {
@@ -515,9 +489,7 @@ impl<'a> Parser<'a> {
     fn global(&mut self, exported: bool, public: bool, start: Span) -> PResult<Item> {
         self.bump(); // `global`
         let mut mutable = false;
-        if matches!(self.kind(), TokenKind::Name(n) if n == "mut")
-            && !matches!(self.tok_at(1).kind, TokenKind::Colon)
-        {
+        if matches!(self.kind(), TokenKind::Name(n) if n == "mut") && !matches!(self.tok_at(1).kind, TokenKind::Colon) {
             self.bump();
             mutable = true;
         }
@@ -708,9 +680,7 @@ impl<'a> Parser<'a> {
     /// `provide NAME(params) [-> (results)] [= FUNC], STRING`.
     fn provide(&mut self) -> PResult<Item> {
         let start = self.bump(); // `provide`
-        if matches!(self.kind(), TokenKind::Name(n) if n == "event")
-            && matches!(self.tok_at(1).kind, TokenKind::Name(_))
-        {
+        if matches!(self.kind(), TokenKind::Name(n) if n == "event") && matches!(self.tok_at(1).kind, TokenKind::Name(_)) {
             return self.provide_event(start);
         }
         let name = self.ident("a provide name after `provide`")?;
@@ -867,10 +837,7 @@ impl<'a> Parser<'a> {
                     }
                     return (body, end);
                 }
-                TokenKind::Name(n)
-                    if ITEM_KEYWORDS.contains(&n.as_str())
-                        && !matches!(self.tok_at(1).kind, TokenKind::Colon) =>
-                {
+                TokenKind::Name(n) if ITEM_KEYWORDS.contains(&n.as_str()) && !matches!(self.tok_at(1).kind, TokenKind::Colon) => {
                     self.missing_brace(func, &format!("`{}`", n), tok.span);
                     return (body, tok.span);
                 }
@@ -947,19 +914,11 @@ impl<'a> Parser<'a> {
             _ => {
                 let mnemonic = self.ident("an instruction")?;
                 let const_at = const_operand_index(&mnemonic.name);
-                let operands = if self.at_eol() || self.brace_ends_stmt() {
-                    Vec::new()
-                } else {
-                    self.operands_to_eol(|k| Some(k) == const_at)?
-                };
+                let operands =
+                    if self.at_eol() || self.brace_ends_stmt() { Vec::new() } else { self.operands_to_eol(|k| Some(k) == const_at)? };
                 let span = mnemonic.span.join(self.prev);
                 self.eat_newline();
-                let inst = Inst {
-                    span,
-                    mnemonic: mnemonic.name,
-                    mnemonic_span: mnemonic.span,
-                    operands,
-                };
+                let inst = Inst { span, mnemonic: mnemonic.name, mnemonic_span: mnemonic.span, operands };
                 body.push(Stmt { span, kind: StmtKind::Inst(inst) });
             }
         }
@@ -1060,10 +1019,7 @@ impl<'a> Parser<'a> {
                 | TokenKind::Plus
                 | TokenKind::Tilde
         );
-        let single = matches!(
-            first,
-            TokenKind::Name(_) | TokenKind::Int(_) | TokenKind::Float(_) | TokenKind::Char(_)
-        );
+        let single = matches!(first, TokenKind::Name(_) | TokenKind::Int(_) | TokenKind::Float(_) | TokenKind::Char(_));
         if !starts || (single && !continues_expr(&self.tok_at(1).kind)) {
             return self.parse_operand();
         }
@@ -1084,10 +1040,7 @@ impl<'a> Parser<'a> {
             let span = t.span;
             // A literal with a leading `-` right after an operand is a subtraction.
             let split = |span: Span| {
-                (
-                    Span::new(span.line, span.column, 1),
-                    Span::new(span.line, span.column + 1, span.len.saturating_sub(1).max(1)),
-                )
+                (Span::new(span.line, span.column, 1), Span::new(span.line, span.column + 1, span.len.saturating_sub(1).max(1)))
             };
             let mut kinds: Vec<(C, Span)> = Vec::new();
             match &t.kind {
@@ -1111,10 +1064,7 @@ impl<'a> Parser<'a> {
                     } else if body == "nan" {
                         f64::NAN
                     } else if body.starts_with("nan:") {
-                        return Err(self.error(
-                            span,
-                            "`nan:0x...` (a NaN with a payload) cannot be part of a constant expression",
-                        ));
+                        return Err(self.error(span, "`nan:0x...` (a NaN with a payload) cannot be part of a constant expression"));
                     } else {
                         match body.parse::<f64>() {
                             Ok(x) => x,
@@ -1153,14 +1103,8 @@ impl<'a> Parser<'a> {
                 TokenKind::Shr => kinds.push((C::Shr, span)),
                 _ => break,
             }
-            after_operand = matches!(
-                t.kind,
-                TokenKind::Name(_)
-                    | TokenKind::Int(_)
-                    | TokenKind::Float(_)
-                    | TokenKind::Char(_)
-                    | TokenKind::RParen
-            );
+            after_operand =
+                matches!(t.kind, TokenKind::Name(_) | TokenKind::Int(_) | TokenKind::Float(_) | TokenKind::Char(_) | TokenKind::RParen);
             for (k, sp) in kinds {
                 let at = toks.len();
                 toks.push(calc::Token::new(k, at, at + 1));
@@ -1172,10 +1116,7 @@ impl<'a> Parser<'a> {
         let total = toks.len();
         if total > MAX_EXPR_TOKENS {
             let span = spans.get(MAX_EXPR_TOKENS).copied().unwrap_or_else(|| self.tok().span);
-            return Err(self.error(
-                span,
-                format!("the constant expression is too long (at most {MAX_EXPR_TOKENS} tokens)"),
-            ));
+            return Err(self.error(span, format!("the constant expression is too long (at most {MAX_EXPR_TOKENS} tokens)")));
         }
         let mut src = calc::TokenIter(toks.into_iter());
         let mut p = calc::Parser::new(&mut src);
@@ -1343,11 +1284,7 @@ impl<'a> Parser<'a> {
         let start = self.tok().span;
         let params = self.type_list_paren("`(`")?;
         self.expect_tok(TokenKind::Arrow, "`->` after the signature parameters")?;
-        let results = if matches!(self.kind(), TokenKind::LParen) {
-            self.type_list_paren("`(`")?
-        } else {
-            vec![self.parse_type()?]
-        };
+        let results = if matches!(self.kind(), TokenKind::LParen) { self.type_list_paren("`(`")? } else { vec![self.parse_type()?] };
         Ok(Operand::Signature(Signature { span: start.join(self.prev), params, results }))
     }
 
@@ -1378,7 +1315,7 @@ impl<'a> Parser<'a> {
 mod tests {
     use super::*;
     use crate::asm::lexer::lex;
-    use crate::asm::{Diagnostics, parse as parse_src};
+    use crate::asm::{parse as parse_src, Diagnostics};
 
     const TOUR: &str = r##"; tour.efa: exercises the whole language
 import std.println(i64, i64)
@@ -1731,10 +1668,7 @@ finish:
                 _ => "other".to_string(),
             })
             .collect();
-        assert_eq!(
-            kinds,
-            ["label loop", "inst nop", "label a", "label b", "inst ret", "label done", "inst ret", "label end"]
-        );
+        assert_eq!(kinds, ["label loop", "inst nop", "label a", "label b", "inst ret", "label done", "inst ret", "label end"]);
         assert_eq!(b[0].span, Span::new(2, 1, 5));
         assert_eq!(b[2].span, Span::new(4, 1, 2));
         assert_eq!(b[3].span, Span::new(4, 4, 2));
@@ -1926,11 +1860,7 @@ finish:
         let m = ok(TOUR);
         assert_eq!(m.items.len(), 24);
         let imports = m.items.iter().filter(|i| matches!(i, Item::Import(_))).count();
-        let funcs: Vec<&FuncDecl> = m
-            .items
-            .iter()
-            .filter_map(|i| if let Item::Func(f) = i { Some(f) } else { None })
-            .collect();
+        let funcs: Vec<&FuncDecl> = m.items.iter().filter_map(|i| if let Item::Func(f) = i { Some(f) } else { None }).collect();
         assert_eq!(imports, 4);
         assert_eq!(funcs.len(), 7);
         let names: Vec<&str> = funcs.iter().map(|f| f.name.name.as_str()).collect();
@@ -1961,12 +1891,7 @@ finish:
 
     #[test]
     fn err_brace_after_operand() {
-        one_err(
-            "fn f() {\n    i64.add a, b {\n    ret\n}\n",
-            "expected `,` or end of line after operand, found `{`",
-            2,
-            18,
-        );
+        one_err("fn f() {\n    i64.add a, b {\n    ret\n}\n", "expected `,` or end of line after operand, found `{`", 2, 18);
     }
 
     #[test]

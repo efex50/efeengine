@@ -4,8 +4,7 @@ use std::f32::consts::TAU;
 use std::sync::Arc;
 
 use efeengine_audio::{
-    ClipInfo, DecodeError, MemoryStream, PcmClip, PcmDecoder, PcmStream, PreparedClip, ReadStatus,
-    builtin_decoders, decode_all,
+    ClipInfo, DecodeError, MemoryStream, PcmClip, PcmDecoder, PcmStream, PreparedClip, ReadStatus, builtin_decoders, decode_all,
 };
 
 struct Case {
@@ -24,50 +23,20 @@ fn cases() -> Vec<Case> {
     let mut v = Vec::new();
     #[cfg(all(feature = "opus", not(target_arch = "wasm32")))]
     {
-        v.push(Case {
-            file: "sine440_stereo.opus",
-            rate: 48000,
-            channels: 2,
-            len: 48000,
-            seek_tol: 0.02,
-            sine: Some(440.0),
-        });
-        v.push(Case {
-            file: "sweep_stereo.opus",
-            rate: 48000,
-            channels: 2,
-            len: 96000,
-            seek_tol: 0.02,
-            sine: None,
-        });
+        v.push(Case { file: "sine440_stereo.opus", rate: 48000, channels: 2, len: 48000, seek_tol: 0.02, sine: Some(440.0) });
+        v.push(Case { file: "sweep_stereo.opus", rate: 48000, channels: 2, len: 96000, seek_tol: 0.02, sine: None });
     }
     #[cfg(feature = "vorbis")]
     {
-        v.push(Case {
-            file: "sine440_mono_44k.ogg",
-            rate: 44100,
-            channels: 1,
-            len: 44100,
-            seek_tol: 1e-4,
-            sine: Some(440.0),
-        });
-        v.push(Case {
-            file: "sweep_stereo.ogg",
-            rate: 48000,
-            channels: 2,
-            len: 96000,
-            seek_tol: 1e-4,
-            sine: None,
-        });
+        v.push(Case { file: "sine440_mono_44k.ogg", rate: 44100, channels: 1, len: 44100, seek_tol: 1e-4, sine: Some(440.0) });
+        v.push(Case { file: "sweep_stereo.ogg", rate: 48000, channels: 2, len: 96000, seek_tol: 1e-4, sine: None });
     }
     v
 }
 
 fn fixture(name: &str) -> Arc<[u8]> {
     let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
-    std::fs::read(&path)
-        .unwrap_or_else(|e| panic!("{path}: {e}"))
-        .into()
+    std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}")).into()
 }
 
 fn decoder_for(bytes: &[u8]) -> Option<Arc<dyn PcmDecoder>> {
@@ -75,9 +44,7 @@ fn decoder_for(bytes: &[u8]) -> Option<Arc<dyn PcmDecoder>> {
 }
 
 fn prepare(bytes: Arc<[u8]>) -> Result<Arc<dyn PreparedClip>, DecodeError> {
-    decoder_for(&bytes)
-        .ok_or_else(|| DecodeError::Unsupported("no decoder".into()))?
-        .prepare(bytes)
+    decoder_for(&bytes).ok_or_else(|| DecodeError::Unsupported("no decoder".into()))?.prepare(bytes)
 }
 
 fn open(file: &str) -> Box<dyn PcmStream> {
@@ -105,21 +72,12 @@ fn read_chunked(s: &mut dyn PcmStream, frames: usize) -> Vec<f32> {
 fn fixtures_probe_and_report_exact_info() {
     for c in cases() {
         let clip = prepare(fixture(c.file)).unwrap();
-        let info = ClipInfo {
-            sample_rate: c.rate,
-            channels: c.channels,
-            len_frames: Some(c.len),
-        };
+        let info = ClipInfo { sample_rate: c.rate, channels: c.channels, len_frames: Some(c.len) };
         assert_eq!(clip.info(), info, "{}", c.file);
         let mut s = clip.open().unwrap();
         assert_eq!(s.info(), info);
         let all = decode_all(s.as_mut()).unwrap();
-        assert_eq!(
-            all.len() as u64,
-            c.len * u64::from(c.channels),
-            "{}",
-            c.file
-        );
+        assert_eq!(all.len() as u64, c.len * u64::from(c.channels), "{}", c.file);
     }
 }
 
@@ -127,16 +85,8 @@ fn fixtures_probe_and_report_exact_info() {
 fn each_decoder_probes_only_its_own_format() {
     for c in cases() {
         let bytes = fixture(c.file);
-        let names: Vec<_> = builtin_decoders()
-            .into_iter()
-            .filter(|d| d.probe(&bytes))
-            .map(|d| d.name().to_string())
-            .collect();
-        let want = if c.file.ends_with(".opus") {
-            "opus"
-        } else {
-            "vorbis"
-        };
+        let names: Vec<_> = builtin_decoders().into_iter().filter(|d| d.probe(&bytes)).map(|d| d.name().to_string()).collect();
+        let want = if c.file.ends_with(".opus") { "opus" } else { "vorbis" };
         assert_eq!(names, vec![want], "{}", c.file);
     }
 }
@@ -162,19 +112,10 @@ fn matches_the_analytic_sine_with_no_lag() {
             let got: Vec<f32> = all.iter().skip(channel).step_by(ch).copied().collect();
             let reference = |n: i64| 0.5 * (TAU * hz * n as f32 / c.rate as f32).sin();
             let (lo, hi) = (got.len() as i64 / 10, got.len() as i64 * 9 / 10);
-            let corr = |lag: i64| {
-                (lo..hi)
-                    .map(|n| got[n as usize] * reference(n + lag))
-                    .sum::<f32>()
-            };
-            let best = (-50..=50)
-                .max_by(|&a, &b| corr(a).total_cmp(&corr(b)))
-                .unwrap();
+            let corr = |lag: i64| (lo..hi).map(|n| got[n as usize] * reference(n + lag)).sum::<f32>();
+            let best = (-50..=50).max_by(|&a, &b| corr(a).total_cmp(&corr(b))).unwrap();
             assert!(best.abs() <= 2, "{}: best lag {best}", c.file);
-            let mse = (lo..hi)
-                .map(|n| (got[n as usize] - reference(n)).powi(2))
-                .sum::<f32>()
-                / (hi - lo) as f32;
+            let mse = (lo..hi).map(|n| (got[n as usize] - reference(n)).powi(2)).sum::<f32>() / (hi - lo) as f32;
             assert!(mse.sqrt() < 0.05, "{}: rms error {}", c.file, mse.sqrt());
         }
     }
@@ -200,29 +141,17 @@ fn seek_matches_the_full_decode() {
             let expect = ((c.len - target) as usize).min(2048);
             assert_eq!(got, expect, "{} @ {target}", c.file);
             let want = &full[target as usize * ch..(target as usize + got) * ch];
-            let err = buf[..got * ch]
-                .iter()
-                .zip(want)
-                .map(|(a, b)| (a - b).abs())
-                .fold(0.0, f32::max);
+            let err = buf[..got * ch].iter().zip(want).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
             assert!(err <= c.seek_tol, "{} @ {target}: max error {err}", c.file);
         }
         for target in [c.len, c.len + 1000, u64::MAX] {
             s.seek(target).unwrap();
             let mut buf = vec![0.0; 64 * ch];
-            assert_eq!(
-                s.read(&mut buf).unwrap(),
-                ReadStatus::End,
-                "{} @ {target}",
-                c.file
-            );
+            assert_eq!(s.read(&mut buf).unwrap(), ReadStatus::End, "{} @ {target}", c.file);
         }
         // A stream can come back from the end.
         s.seek(5).unwrap();
-        assert!(matches!(
-            s.read(&mut vec![0.0; ch]).unwrap(),
-            ReadStatus::Frames(1)
-        ));
+        assert!(matches!(s.read(&mut vec![0.0; ch]).unwrap(), ReadStatus::Frames(1)));
     }
 }
 
@@ -234,22 +163,9 @@ fn gapless_loop_repeats_the_first_pass() {
         s.seek(0).unwrap();
         let second = read_chunked(s.as_mut(), 1000);
         let joined = [first.clone(), second.clone()].concat();
-        assert_eq!(
-            joined.len() as u64,
-            2 * c.len * u64::from(c.channels),
-            "{}",
-            c.file
-        );
-        let err = first
-            .iter()
-            .zip(&second)
-            .map(|(a, b)| (a - b).abs())
-            .fold(0.0, f32::max);
-        assert!(
-            err <= c.seek_tol,
-            "{}: second pass differs by {err}",
-            c.file
-        );
+        assert_eq!(joined.len() as u64, 2 * c.len * u64::from(c.channels), "{}", c.file);
+        let err = first.iter().zip(&second).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(err <= c.seek_tol, "{}: second pass differs by {err}", c.file);
     }
 }
 
@@ -258,12 +174,7 @@ fn odd_buffer_sizes_give_the_same_samples() {
     for c in cases() {
         let full = decode_all(open(c.file).as_mut()).unwrap();
         for frames in [1, 7, 4096] {
-            assert_eq!(
-                read_chunked(open(c.file).as_mut(), frames),
-                full,
-                "{} with {frames}-frame reads",
-                c.file
-            );
+            assert_eq!(read_chunked(open(c.file).as_mut(), frames), full, "{} with {frames}-frame reads", c.file);
         }
     }
 }
@@ -333,14 +244,7 @@ fn garbage_and_non_ogg_input_is_rejected() {
     }
     let mut oggish = b"OggS\0\x02".to_vec();
     oggish.extend_from_slice(&noise);
-    let inputs: Vec<Vec<u8>> = vec![
-        vec![],
-        noise,
-        oggish,
-        b"RIFF....WAVEfmt ".to_vec(),
-        b"OggS".to_vec(),
-        vec![0; 4096],
-    ];
+    let inputs: Vec<Vec<u8>> = vec![vec![], noise, oggish, b"RIFF....WAVEfmt ".to_vec(), b"OggS".to_vec(), vec![0; 4096]];
     for bytes in inputs {
         let bytes: Arc<[u8]> = bytes.into();
         for d in builtin_decoders() {
@@ -354,14 +258,7 @@ fn garbage_and_non_ogg_input_is_rejected() {
 fn memory_stream_reads_seeks_and_ends() {
     let samples: Arc<[f32]> = (0..10).map(|i| i as f32).collect::<Vec<_>>().into();
     let mut s = MemoryStream::new(samples.clone(), 8000, 2);
-    assert_eq!(
-        s.info(),
-        ClipInfo {
-            sample_rate: 8000,
-            channels: 2,
-            len_frames: Some(5)
-        }
-    );
+    assert_eq!(s.info(), ClipInfo { sample_rate: 8000, channels: 2, len_frames: Some(5) });
     let mut buf = [0.0; 6];
     assert_eq!(s.read(&mut buf).unwrap(), ReadStatus::Frames(3));
     assert_eq!(buf, [0., 1., 2., 3., 4., 5.]);
@@ -375,21 +272,14 @@ fn memory_stream_reads_seeks_and_ends() {
     assert_eq!(s.read(&mut buf).unwrap(), ReadStatus::End);
     s.seek(0).unwrap();
     assert_eq!(decode_all(&mut s).unwrap(), samples.to_vec());
-    assert!(
-        decode_all(&mut MemoryStream::new(Vec::new().into(), 8000, 1))
-            .unwrap()
-            .is_empty()
-    );
+    assert!(decode_all(&mut MemoryStream::new(Vec::new().into(), 8000, 1)).unwrap().is_empty());
 }
 
 #[test]
 fn pcm_clip_opens_memory_streams() {
     let clip = PcmClip::new(vec![0.25; 8].into(), 48000, 2);
     assert_eq!(clip.info().len_frames, Some(4));
-    assert_eq!(
-        decode_all(clip.open().unwrap().as_mut()).unwrap(),
-        vec![0.25; 8]
-    );
+    assert_eq!(decode_all(clip.open().unwrap().as_mut()).unwrap(), vec![0.25; 8]);
 }
 
 #[test]
@@ -397,11 +287,7 @@ fn pending_is_an_error_for_decode_all() {
     struct Async;
     impl PcmStream for Async {
         fn info(&self) -> ClipInfo {
-            ClipInfo {
-                sample_rate: 48000,
-                channels: 1,
-                len_frames: None,
-            }
+            ClipInfo { sample_rate: 48000, channels: 1, len_frames: None }
         }
         fn read(&mut self, _: &mut [f32]) -> Result<ReadStatus, DecodeError> {
             Ok(ReadStatus::Pending)
@@ -410,8 +296,5 @@ fn pending_is_an_error_for_decode_all() {
             Ok(())
         }
     }
-    assert_eq!(
-        decode_all(&mut Async),
-        Err(DecodeError::Codec("decoder is asynchronous".into()))
-    );
+    assert_eq!(decode_all(&mut Async), Err(DecodeError::Codec("decoder is asynchronous".into())));
 }

@@ -16,19 +16,19 @@ use std::sync::Arc;
 
 use wasm_bindgen::{JsCast, closure::Closure};
 use web_sys::{
-    CanvasRenderingContext2d, Document, Element, Event, EventTarget, FontFace, HtmlCanvasElement, HtmlElement,
-    HtmlInputElement, HtmlTextAreaElement, ImageData, KeyboardEvent, MouseEvent, PointerEvent, Text, WheelEvent,
+    CanvasRenderingContext2d, Document, Element, Event, EventTarget, FontFace, HtmlCanvasElement, HtmlElement, HtmlInputElement,
+    HtmlTextAreaElement, ImageData, KeyboardEvent, MouseEvent, PointerEvent, Text, WheelEvent,
 };
 
-use crate::backend::{UiBackend, UiBackendCx};
 use crate::backend::ImageIdExt;
+use crate::backend::{UiBackend, UiBackendCx};
 use crate::capture::UiCapture;
 use crate::css;
 use crate::dom_plan::{self, Decl};
 use crate::id::{Owner, WidgetId};
 use crate::journal::UiChange;
-use crate::painter::{UiPainters, ViewTarget};
 use crate::node::{ImageFit, KindTag, NodeKind};
+use crate::painter::{UiPainters, ViewTarget};
 use crate::signal::{UiSignal, UiSignalKind, UiValue};
 use crate::style::FontId;
 use crate::theme::Theme;
@@ -148,9 +148,8 @@ fn find_or_create_window_root(document: &Document, window: u32) -> Option<HtmlEl
     let _ = el.style().set_property("pointer-events", "none");
     // The layer is positioned against its parent: make sure the parent is a positioning context.
     if let Some(p) = parent.dyn_ref::<HtmlElement>() {
-        let pos = web_sys::window()
-            .and_then(|w| w.get_computed_style(p).ok().flatten())
-            .and_then(|st| st.get_property_value("position").ok());
+        let pos =
+            web_sys::window().and_then(|w| w.get_computed_style(p).ok().flatten()).and_then(|st| st.get_property_value("position").ok());
         if pos.as_deref() == Some("static") {
             let _ = p.style().set_property("position", "relative");
         }
@@ -171,10 +170,7 @@ fn find_or_create_root(document: &Document) -> Option<HtmlElement> {
     let _ = el.style().set_property("inset", "0");
     let _ = el.style().set_property("pointer-events", "none");
     let canvas_id = cfg.canvas_id.as_deref().unwrap_or("canvas");
-    let parent = document
-        .get_element_by_id(canvas_id)
-        .and_then(|c| c.parent_element())
-        .or_else(|| document.body().map(Into::into))?;
+    let parent = document.get_element_by_id(canvas_id).and_then(|c| c.parent_element()).or_else(|| document.body().map(Into::into))?;
     parent.append_child(&el).ok()?;
     Some(el)
 }
@@ -666,16 +662,17 @@ impl Inner {
         for (id, e) in self.entries.iter_mut() {
             let (Some(g), Ok(canvas)) = (&mut e.gpu, e.el.clone().dyn_into::<HtmlCanvasElement>()) else { continue };
             // A hidden node (or one under a hidden ancestor) is `display: none`: no client box.
-            let size = (
-                (e.el.client_width().max(0) as f32 * dpr).round() as u32,
-                (e.el.client_height().max(0) as f32 * dpr).round() as u32,
-            );
+            let size =
+                ((e.el.client_width().max(0) as f32 * dpr).round() as u32, (e.el.client_height().max(0) as f32 * dpr).round() as u32);
             if size.0 == 0 || size.1 == 0 {
                 continue;
             }
             if !painters.contains(&g.painter) {
                 if self.warned.insert(g.painter.clone()) {
-                    warn(&format!("GPU view uses painter \"{}\" but none is registered (add_ui_painter); the view stays transparent", g.painter));
+                    warn(&format!(
+                        "GPU view uses painter \"{}\" but none is registered (add_ui_painter); the view stays transparent",
+                        g.painter
+                    ));
                 }
                 continue;
             }
@@ -833,12 +830,8 @@ impl Inner {
         if !matches!(kind, Some(NodeKind::Container | NodeKind::Scroll { .. } | NodeKind::Button { .. })) {
             return;
         }
-        let mut wanted: Vec<web_sys::Node> = tree
-            .children(parent)
-            .iter()
-            .filter_map(|c| self.entries.get(c))
-            .map(|e| e.el.clone().into())
-            .collect();
+        let mut wanted: Vec<web_sys::Node> =
+            tree.children(parent).iter().filter_map(|c| self.entries.get(c)).map(|e| e.el.clone().into()).collect();
         if wanted.is_empty() {
             if let Some(t) = &pe.label_text {
                 wanted.push(t.clone().into());

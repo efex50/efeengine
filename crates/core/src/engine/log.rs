@@ -3,14 +3,16 @@ use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
 
-use crate::{MESSAGE_SYSTEM, thread::Jobs, thread_pool::{WorkerHandle, new_worker_global, spawn_global}};
+use crate::{
+    MESSAGE_SYSTEM,
+    thread::Jobs,
+    thread_pool::{WorkerHandle, new_worker_global, spawn_global},
+};
 
 static GLOBAL_LOGGER: Lazy<LoggerHandle> = Lazy::new(|| {
-    
-    
     {
         let new_worker = new_worker_global();
-        
+
         let (tx, rx) = flume::unbounded();
         new_worker.spawn(move || {
             let mut logger: Box<dyn Logger> = Box::new(NewDefaultLogger());
@@ -27,7 +29,7 @@ static GLOBAL_LOGGER: Lazy<LoggerHandle> = Lazy::new(|| {
             }
         });
 
-        return LoggerHandle { sender: tx }
+        return LoggerHandle { sender: tx };
     };
 });
 
@@ -53,29 +55,29 @@ enum LogCommand {
 }
 
 impl LoggerSender {
-    fn send_command(&self,com:LogCommand)  {
-            let _ = self.sender.send(com);
+    fn send_command(&self, com: LogCommand) {
+        let _ = self.sender.send(com);
     }
     fn info(&self, log: &str) {
         let _ = self.send_command(LogCommand::Info(log.to_string()));
     }
-    
+
     fn warn(&self, log: &str) {
         let _ = self.send_command(LogCommand::Warn(log.to_string()));
     }
-    
+
     fn error(&self, log: &str) {
         let _ = self.send_command(LogCommand::Error(log.to_string()));
     }
-    
+
     fn alert(&self, log: &str) {
         let _ = self.send_command(LogCommand::Alert(log.to_string()));
     }
-    
+
     fn log(&self, log: &LogMsg) {
         let _ = self.send_command(LogCommand::Log(log.clone()));
     }
-    
+
     fn change(&self, new_logger: Box<dyn Logger>) {
         let _ = self.send_command(LogCommand::Change(new_logger));
     }
@@ -99,33 +101,32 @@ pub fn global_error(msg: &str) {
 
 // print if debug feature present
 pub fn debug_info(msg: &str) {
-    if cfg!(feature = "debug_log"){
+    if cfg!(feature = "debug_log") {
         GLOBAL_LOGGER.info(msg);
     }
 }
 
 pub fn debug_warn(msg: &str) {
-    if cfg!(feature = "debug_log"){
+    if cfg!(feature = "debug_log") {
         GLOBAL_LOGGER.warn(msg);
     }
 }
 
 pub fn debug_alert(msg: &str) {
-    if cfg!(feature = "debug_log"){
+    if cfg!(feature = "debug_log") {
         GLOBAL_LOGGER.alert(msg);
     }
 }
 
 pub fn debug_error(msg: &str) {
-    if cfg!(feature = "debug_log"){
+    if cfg!(feature = "debug_log") {
         GLOBAL_LOGGER.error(msg);
     }
 }
 //
 
-
 /// Sets the global logger
-/// 
+///
 /// Once set, the logger processes messages asynchronously
 pub fn set_global_logger(logger: Box<dyn Logger>) {
     GLOBAL_LOGGER.change(logger);
@@ -157,7 +158,7 @@ impl LogMsg {
             LogMsg::Error(a) => format!("error:{}", a),
         }
     }
-    
+
     pub fn get_inner(&self) -> String {
         match self {
             LogMsg::Info(a) => a.to_string(),
@@ -234,9 +235,9 @@ mod web {
             pub fn error(s: &str);
         }
     }
-    
+
     pub struct Log;
-    
+
     impl crate::log::Logger for Log {
         fn logger_name(&self) -> &str {
             "default web logger"
@@ -247,25 +248,25 @@ mod web {
                 bindings::log(logmsg);
             }
         }
-        
+
         fn warn(&mut self, log: &str) {
             unsafe {
                 bindings::warn(log);
             }
         }
-        
+
         fn error(&mut self, log: &str) {
             unsafe {
                 bindings::error(log);
             }
         }
-        
+
         fn alert(&mut self, log: &str) {
             unsafe {
                 bindings::alert(log);
             }
         }
-        
+
         fn log(&mut self, log: &super::LogMsg) {
             match log {
                 super::LogMsg::Info(_) => self.info(&log.get_msg()),
@@ -275,51 +276,51 @@ mod web {
             }
         }
     }
-    
+
     unsafe impl Send for Log {}
 }
 
 #[cfg(not(target_family = "wasm"))]
 mod sdl3 {
-    use std::ffi::CString;
-    use sdl3_sys::log::SDL_Log;
     use crate::log::Logger;
+    use sdl3_sys::log::SDL_Log;
+    use std::ffi::CString;
 
     pub struct Log;
-    
+
     impl Logger for Log {
         fn logger_name(&self) -> &str {
             "default sdl logger"
         }
-        
+
         fn info(&mut self, log: &str) {
             let msg = CString::new(log).unwrap();
             unsafe {
                 SDL_Log(msg.as_ptr());
             }
         }
-    
+
         fn warn(&mut self, log: &str) {
             let msg = CString::new(log).unwrap();
             unsafe {
                 SDL_Log(msg.as_ptr());
             }
         }
-    
+
         fn error(&mut self, log: &str) {
             let msg = CString::new(log).unwrap();
             unsafe {
                 SDL_Log(msg.as_ptr());
             }
         }
-    
+
         fn alert(&mut self, log: &str) {
             let msg = CString::new(log).unwrap();
             unsafe {
                 SDL_Log(msg.as_ptr());
             }
         }
-        
+
         fn log(&mut self, log: &super::LogMsg) {
             match log {
                 super::LogMsg::Info(_) => self.info(&log.get_msg()),
@@ -329,24 +330,24 @@ mod sdl3 {
             }
         }
     }
-    
+
     unsafe impl Send for Log {}
 }
 
 #[cfg(not(target_family = "wasm"))]
 mod tests {
+    use sdl3_sys::log::{SDL_LOG_CATEGORY_APPLICATION, SDL_Log, SDL_LogCritical};
     use std::ffi::CString;
-    use sdl3_sys::log::{SDL_Log, SDL_LogCritical, SDL_LOG_CATEGORY_APPLICATION};
-    
+
     #[test]
     fn sdl_print() {
         let sdl = sdl3::init().unwrap();
-        let msg = CString::new("Hello from SDL3 Log!").unwrap();     
+        let msg = CString::new("Hello from SDL3 Log!").unwrap();
         unsafe {
             SDL_Log(msg.as_ptr());
 
             let error_msg = CString::new("Critical error code: %d").unwrap();
             SDL_LogCritical(SDL_LOG_CATEGORY_APPLICATION.0, error_msg.as_ptr(), 404);
-        }   
+        }
     }
 }

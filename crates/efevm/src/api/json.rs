@@ -62,14 +62,8 @@ pub(crate) fn write(ix: &ApiIndex, hash: Option<u64>) -> String {
     o.push_str("  \"namespaces\": [");
     for (i, n) in ns.iter().enumerate() {
         o.push_str(if i == 0 { "\n" } else { ",\n" });
-        let _ = write!(
-            o,
-            "    {{ \"name\": {}, \"version\": {}, \"owner\": {}, \"doc\": {} }}",
-            q(&n.name),
-            n.version,
-            q(&n.owner),
-            q(&n.doc)
-        );
+        let _ =
+            write!(o, "    {{ \"name\": {}, \"version\": {}, \"owner\": {}, \"doc\": {} }}", q(&n.name), n.version, q(&n.owner), q(&n.doc));
     }
     o.push_str(if ns.is_empty() { "],\n" } else { "\n  ],\n" });
 
@@ -103,13 +97,7 @@ pub(crate) fn write(ix: &ApiIndex, hash: Option<u64>) -> String {
     for (i, f) in fs.iter().enumerate() {
         o.push_str(if i == 0 { "\n" } else { ",\n" });
         o.push_str("    {\n");
-        let _ = writeln!(
-            o,
-            "      \"namespace\": {}, \"name\": {}, \"owner\": {},",
-            q(&f.namespace),
-            q(&f.name),
-            q(&f.owner)
-        );
+        let _ = writeln!(o, "      \"namespace\": {}, \"name\": {}, \"owner\": {},", q(&f.namespace), q(&f.name), q(&f.owner));
         let _ = writeln!(o, "      \"doc\": {},", q(&f.doc));
         o.push_str("      \"params\": [");
         for (j, p) in f.params.iter().enumerate() {
@@ -597,12 +585,7 @@ pub(crate) fn read(text: &str) -> Result<ApiIndex, ApiError> {
 
     let mut ix = ApiIndex { game, ..ApiIndex::default() };
     for n in top.each("namespaces")? {
-        ix.namespaces.push(NamespaceInfo {
-            name: n.str("name")?,
-            version: n.u32("version")?,
-            owner: n.str("owner")?,
-            doc: n.str("doc")?,
-        });
+        ix.namespaces.push(NamespaceInfo { name: n.str("name")?, version: n.u32("version")?, owner: n.str("owner")?, doc: n.str("doc")? });
     }
     for t in top.each("types")? {
         let component = match t.get("component")? {
@@ -615,13 +598,7 @@ pub(crate) fn read(text: &str) -> Result<ApiIndex, ApiError> {
             let Some(prim) = Prim::parse(&ty) else {
                 return schema(&f.sub("type"), &format!("unknown field type {ty:?}"));
             };
-            fields.push(FieldDesc {
-                name: f.str("name")?,
-                offset: f.u32("offset")?,
-                ty: prim,
-                count: f.u32("count")?,
-                doc: f.str("doc")?,
-            });
+            fields.push(FieldDesc { name: f.str("name")?, offset: f.u32("offset")?, ty: prim, count: f.u32("count")?, doc: f.str("doc")? });
         }
         ix.types.push(StructDesc {
             name: t.str("name")?,
@@ -695,10 +672,8 @@ mod tests {
             .param("out", ApiType::Ptr)
             .result("status", ApiType::I32);
         get.owner = "engine".into();
-        let mut set = HostFn::new("engine.world", "set")
-            .doc("Set.")
-            .param("t", ApiType::Struct("Transform".into()))
-            .param("name", ApiType::Str);
+        let mut set =
+            HostFn::new("engine.world", "set").doc("Set.").param("t", ApiType::Struct("Transform".into())).param("name", ApiType::Str);
         set.owner = "engine".into();
         let mut two = HostFn::new("engine.time", "both").doc("Two results.").result("a", ApiType::F32).result("b", ApiType::Bool);
         two.owner = "engine".into();
@@ -706,12 +681,7 @@ mod tests {
             game: "script_demo".into(),
             namespaces: vec![
                 NamespaceInfo { name: "engine.time".into(), version: 1, owner: "engine".into(), doc: "Time.".into() },
-                NamespaceInfo {
-                    name: "engine.world".into(),
-                    version: 1,
-                    owner: "engine".into(),
-                    doc: "Entities and components.".into(),
-                },
+                NamespaceInfo { name: "engine.world".into(), version: 1, owner: "engine".into(), doc: "Entities and components.".into() },
             ],
             types: vec![e, t],
             functions: vec![two, get, set],
@@ -754,9 +724,13 @@ mod tests {
     }"#;
         assert!(j.contains(want_ty), "{j}");
         assert!(j.starts_with("{\n  \"format\": \"efapi\",\n  \"version\": 2,\n  \"game\": \"script_demo\",\n  \"hash\": \"fnv1a64:"));
-        assert!(j.contains("\n    { \"name\": \"engine.world\", \"version\": 1, \"owner\": \"engine\", \"doc\": \"Entities and components.\" }\n  ],\n"));
+        assert!(j.contains(
+            "\n    { \"name\": \"engine.world\", \"version\": 1, \"owner\": \"engine\", \"doc\": \"Entities and components.\" }\n  ],\n"
+        ));
         assert!(j.contains("\"fields\": []\n"));
-        assert!(j.contains("\"params\": [],\n      \"results\": [ { \"name\": \"a\", \"type\": \"f32\" }, { \"name\": \"b\", \"type\": \"bool\" } ],"));
+        assert!(j.contains(
+            "\"params\": [],\n      \"results\": [ { \"name\": \"a\", \"type\": \"f32\" }, { \"name\": \"b\", \"type\": \"bool\" } ],"
+        ));
         assert!(j.contains("\"signature\": \"(i64, i64, i64)\"\n"));
         assert!(j.contains("\\\"quoted\\\"\\n\\u0001\u{1F600}"));
         let want_ev = "  \"events\": [\n    { \"namespace\": \"engine.time\", \"name\": \"tick\", \"owner\": \"\", \"payload\": null, \"doc\": \"A frame began.\" },\n    { \"namespace\": \"engine.world\", \"name\": \"moved\", \"owner\": \"engine\", \"payload\": \"Transform\", \"doc\": \"An entity moved.\" }\n  ]\n}\n";
@@ -830,7 +804,8 @@ mod tests {
         ext.sort();
         let body = write(&ext, None).replacen("  \"namespaces\"", "  \"extra\": {\"a\": [1, 2.5e-3, true, null]},\n  \"namespaces\"", 1);
         let h = fnv1a64(body.as_bytes());
-        let file = body.replacen("  \"version\": 2,\n", &format!("  \"version\": 2,\n  \"game\": \"g\",\n  \"hash\": \"fnv1a64:{h:016x}\",\n"), 1);
+        let file =
+            body.replacen("  \"version\": 2,\n", &format!("  \"version\": 2,\n  \"game\": \"g\",\n  \"hash\": \"fnv1a64:{h:016x}\",\n"), 1);
         assert!(ApiIndex::from_json(&file).is_ok(), "{:?}", ApiIndex::from_json(&file));
     }
 
@@ -838,18 +813,41 @@ mod tests {
     fn json_syntax() {
         let ok = |s: &str| parse(s).unwrap();
         assert_eq!(ok(r#""a\u00e9\ud83d\ude00\n\/""#), Value::Str("a\u{e9}\u{1F600}\n/".into()));
-        assert_eq!(ok(" [1, -0.5e+3, true, false, null, {}] "), Value::Arr(vec![
-            Value::Num("1".into()),
-            Value::Num("-0.5e+3".into()),
-            Value::Bool(true),
-            Value::Bool(false),
-            Value::Null,
-            Value::Obj(vec![]),
-        ]));
+        assert_eq!(
+            ok(" [1, -0.5e+3, true, false, null, {}] "),
+            Value::Arr(vec![
+                Value::Num("1".into()),
+                Value::Num("-0.5e+3".into()),
+                Value::Bool(true),
+                Value::Bool(false),
+                Value::Null,
+                Value::Obj(vec![]),
+            ])
+        );
         for bad in [
-            "", "[", "{", "{\"a\"}", "{\"a\":1,}", "[1,]", "01", "1.", "-", "1e", "\"\\ud800\"", "\"\\udc00\"",
-            "\"\\ud800\\u0041\"", "\"\\x\"", "\"a\nb\"", "\"\\u12\"", "tru", "nul", "[1] 2", "{\"a\":1,\"a\":2}", "\"",
-            "\"\\u12g4\"", "+1",
+            "",
+            "[",
+            "{",
+            "{\"a\"}",
+            "{\"a\":1,}",
+            "[1,]",
+            "01",
+            "1.",
+            "-",
+            "1e",
+            "\"\\ud800\"",
+            "\"\\udc00\"",
+            "\"\\ud800\\u0041\"",
+            "\"\\x\"",
+            "\"a\nb\"",
+            "\"\\u12\"",
+            "tru",
+            "nul",
+            "[1] 2",
+            "{\"a\":1,\"a\":2}",
+            "\"",
+            "\"\\u12g4\"",
+            "+1",
         ] {
             assert!(parse(bad).is_err(), "{bad:?}");
         }

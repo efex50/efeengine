@@ -1,6 +1,8 @@
 //! Positional audio and bus effects through the engine (headless backend, no codecs needed).
 
-use efeengine_audio::{Audio, AudioEmitter, AudioListener, AudioPlugin, Bus, ClipHandle, Clips, HeadlessHandle, LowPass, PlayParams, Rolloff, Spatial};
+use efeengine_audio::{
+    Audio, AudioEmitter, AudioListener, AudioPlugin, Bus, ClipHandle, Clips, HeadlessHandle, LowPass, PlayParams, Rolloff, Spatial,
+};
 use efeengine_core::prelude::*;
 
 struct Rig {

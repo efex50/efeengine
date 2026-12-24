@@ -18,9 +18,7 @@ use wasm_bindgen_futures::{JsFuture, spawn_local};
 use super::async_ogg::AsyncPacketCodec;
 use super::ogg_stream::{self, CodecBuild, CodecSpec, OggClip};
 use super::stream::{DecodeError, PcmDecoder, PreparedClip};
-use super::webcodecs_util::{
-    PcmFormat, append_interleaved, head_without_pre_skip, parse_format, parse_opus_head,
-};
+use super::webcodecs_util::{PcmFormat, append_interleaved, head_without_pre_skip, parse_format, parse_opus_head};
 
 /// Opus always decodes at 48 kHz.
 const RATE: u32 = 48_000;
@@ -126,13 +124,10 @@ fn read_audio_data(data: &JsAudioData, channels: usize) -> Result<Vec<f32>, Stri
     let mut planes = Vec::with_capacity(plane_count);
     for i in 0..plane_count {
         let opts = object(&[("planeIndex", JsValue::from(i as u32))]);
-        let size = data
-            .allocation_size(&opts)
-            .map_err(|e| format!("allocationSize: {}", js_message(&e)))?;
+        let size = data.allocation_size(&opts).map_err(|e| format!("allocationSize: {}", js_message(&e)))?;
         // A fresh JS buffer (not a view of wasm memory), then one copy into Rust.
         let buf = Uint8Array::new_with_length(size);
-        data.copy_to(&buf, &opts)
-            .map_err(|e| format!("copyTo: {}", js_message(&e)))?;
+        data.copy_to(&buf, &opts).map_err(|e| format!("copyTo: {}", js_message(&e)))?;
         planes.push(buf.to_vec());
     }
     let mut out = Vec::new();
@@ -174,10 +169,7 @@ fn thread_token() -> u32 {
 
 /// Runs `f` on the state of `id`. `f` must not call into JS (callbacks borrow the registry too).
 fn with_state<R>(id: u32, f: impl FnOnce(&mut WebState) -> R) -> Option<R> {
-    REGISTRY
-        .try_with(|r| r.borrow_mut().get_mut(&id).map(f))
-        .ok()
-        .flatten()
+    REGISTRY.try_with(|r| r.borrow_mut().get_mut(&id).map(f)).ok().flatten()
 }
 
 /// Output callback: copy, convert, ALWAYS close the `AudioData`, then store (unless it is stale).
@@ -207,19 +199,11 @@ fn on_error(id: u32, generation: u32, e: &JsValue) {
 }
 
 /// Creates and configures an `AudioDecoder` whose callbacks report to `id` as `generation`.
-fn create_decoder(
-    id: u32,
-    generation: u32,
-    channels: u16,
-    description: &[u8],
-) -> Result<(JsAudioDecoder, Callbacks), DecodeError> {
+fn create_decoder(id: u32, generation: u32, channels: u16, description: &[u8]) -> Result<(JsAudioDecoder, Callbacks), DecodeError> {
     let ch = usize::from(channels);
     let output = Closure::<dyn FnMut(JsAudioData)>::new(move |d| on_output(id, generation, ch, d));
     let error = Closure::<dyn FnMut(JsValue)>::new(move |e| on_error(id, generation, &e));
-    let init = object(&[
-        ("output", output.as_ref().clone()),
-        ("error", error.as_ref().clone()),
-    ]);
+    let init = object(&[("output", output.as_ref().clone()), ("error", error.as_ref().clone())]);
     let decoder = JsAudioDecoder::new(&init).map_err(|e| js_err("AudioDecoder", &e))?;
     let config = object(&[
         ("codec", JsValue::from_str("opus")),
@@ -231,13 +215,7 @@ fn create_decoder(
         close_decoder(&decoder);
         return Err(js_err("AudioDecoder.configure", &e));
     }
-    Ok((
-        decoder,
-        Callbacks {
-            _output: output,
-            _error: error,
-        },
-    ))
+    Ok((decoder, Callbacks { _output: output, _error: error }))
 }
 
 fn close_decoder(d: &JsAudioDecoder) {
@@ -284,9 +262,7 @@ impl WebOpus {
 
     fn check_thread(&self) -> Result<(), DecodeError> {
         match self.owner {
-            Some(o) if o != thread_token() => Err(DecodeError::Codec(
-                "web Opus decoder used from another thread".into(),
-            )),
+            Some(o) if o != thread_token() => Err(DecodeError::Codec("web Opus decoder used from another thread".into())),
             _ => Ok(()),
         }
     }
@@ -424,9 +400,7 @@ impl AsyncPacketCodec for WebOpus {
         if self.check_thread().is_err() {
             return 0;
         }
-        with_state(self.id, |s| s.decoder.clone())
-            .flatten()
-            .map_or(0, |d| d.decode_queue_size() as usize)
+        with_state(self.id, |s| s.decoder.clone()).flatten().map_or(0, |d| d.decode_queue_size() as usize)
     }
 
     fn take_output(&mut self, out: &mut Vec<f32>) -> Result<usize, DecodeError> {

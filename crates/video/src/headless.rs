@@ -5,10 +5,7 @@ use std::sync::Arc;
 
 use efeengine_core::{prelude::TextureHandle, render::Image};
 
-use crate::backend::{
-    PlayVideo, PlaybackState, PlayerId, VideoBackend, VideoBackendCx, VideoError, VideoEvent,
-    VideoInfo,
-};
+use crate::backend::{PlayVideo, PlaybackState, PlayerId, VideoBackend, VideoBackendCx, VideoError, VideoEvent, VideoInfo};
 use crate::webm::{WebmDemuxer, WebmFile};
 
 const DEFAULT_FPS: f64 = 30.0;
@@ -56,20 +53,12 @@ impl HeadlessVideoBackend {
 }
 
 fn sanitize_secs(secs: f64) -> f64 {
-    if secs.is_finite() && secs > 0.0 {
-        secs
-    } else {
-        0.0
-    }
+    if secs.is_finite() && secs > 0.0 { secs } else { 0.0 }
 }
 
 fn secs_to_ns(secs: f64) -> u64 {
     let ns = sanitize_secs(secs) * 1_000_000_000.0;
-    if ns >= u64::MAX as f64 {
-        u64::MAX
-    } else {
-        ns as u64
-    }
+    if ns >= u64::MAX as f64 { u64::MAX } else { ns as u64 }
 }
 
 fn drain_due_packets(player: &mut HeadlessPlayer) -> Result<(), VideoError> {
@@ -277,15 +266,9 @@ impl VideoBackend for HeadlessVideoBackend {
             }
 
             if player.eof && player.next_frame_pts.is_none() {
-                let frame_dur = if player.info.fps > 0.0 && player.info.fps.is_finite() {
-                    1.0 / player.info.fps
-                } else {
-                    1.0 / DEFAULT_FPS
-                };
-                let end_secs = player
-                    .info
-                    .duration_secs
-                    .unwrap_or_else(|| player.last_frame_pts.map_or(0.0, |p| p + frame_dur));
+                let frame_dur =
+                    if player.info.fps > 0.0 && player.info.fps.is_finite() { 1.0 / player.info.fps } else { 1.0 / DEFAULT_FPS };
+                let end_secs = player.info.duration_secs.unwrap_or_else(|| player.last_frame_pts.map_or(0.0, |p| p + frame_dur));
 
                 if player.clock_secs >= end_secs {
                     if player.looping {
@@ -330,27 +313,18 @@ mod tests {
     }
 
     fn cx<'a>(dt: f64, elapsed: f64, textures: &'a mut Textures) -> VideoBackendCx<'a> {
-        VideoBackendCx {
-            dt,
-            elapsed,
-            textures,
-            audio: None,
-        }
+        VideoBackendCx { dt, elapsed, textures, audio: None }
     }
 
     #[test]
     fn prepare_validates_and_rejects_vp9() {
         let mut backend = HeadlessVideoBackend::new();
-        let info = backend
-            .prepare(fixture("av1_opus.webm"))
-            .expect("av1_opus should validate");
+        let info = backend.prepare(fixture("av1_opus.webm")).expect("av1_opus should validate");
         assert_eq!(info.width, 160);
         assert_eq!(info.height, 90);
         assert!(info.has_audio);
 
-        let err = backend
-            .prepare(fixture("vp9_reject.webm"))
-            .expect_err("vp9 should fail");
+        let err = backend.prepare(fixture("vp9_reject.webm")).expect_err("vp9 should fail");
         assert!(matches!(err, VideoError::Unsupported(_)));
     }
 
@@ -367,12 +341,8 @@ mod tests {
 
         {
             let mut c = cx(0.0, 0.0, &mut textures);
-            backend
-                .play(p1, Arc::clone(&bytes), PlayVideo::new(), cpu_tex, &mut c)
-                .expect("play cpu tex");
-            backend
-                .play(p2, bytes, PlayVideo::new(), gpu_tex, &mut c)
-                .expect("play gpu tex");
+            backend.play(p1, Arc::clone(&bytes), PlayVideo::new(), cpu_tex, &mut c).expect("play cpu tex");
+            backend.play(p2, bytes, PlayVideo::new(), gpu_tex, &mut c).expect("play gpu tex");
         }
 
         let img = textures.get(cpu_tex).expect("cpu image present");
@@ -390,9 +360,7 @@ mod tests {
 
         {
             let mut c = cx(0.0, 0.0, &mut textures);
-            backend
-                .play(p, fixture("av1_opus.webm"), PlayVideo::new(), tex, &mut c)
-                .expect("play");
+            backend.play(p, fixture("av1_opus.webm"), PlayVideo::new(), tex, &mut c).expect("play");
         }
 
         let mut events = Vec::new();
@@ -434,10 +402,7 @@ mod tests {
         }
         assert_eq!(backend.state(p), Some(PlaybackState::Finished));
         assert_eq!(backend.frame_count(p), Some(60));
-        let finished_count = events
-            .iter()
-            .filter(|e| matches!(e, VideoEvent::Finished(id) if *id == p))
-            .count();
+        let finished_count = events.iter().filter(|e| matches!(e, VideoEvent::Finished(id) if *id == p)).count();
         assert_eq!(finished_count, 1);
 
         // Subsequent updates do not re-emit Finished.
@@ -458,15 +423,7 @@ mod tests {
 
         {
             let mut c = cx(0.0, 0.0, &mut textures);
-            backend
-                .play(
-                    p,
-                    fixture("av1_opus.webm"),
-                    PlayVideo::new().looping(true),
-                    tex,
-                    &mut c,
-                )
-                .expect("play");
+            backend.play(p, fixture("av1_opus.webm"), PlayVideo::new().looping(true), tex, &mut c).expect("play");
         }
 
         let mut events = Vec::new();
@@ -476,12 +433,7 @@ mod tests {
         }
 
         assert_eq!(backend.state(p), Some(PlaybackState::Playing));
-        assert!(
-            !events
-                .iter()
-                .any(|e| matches!(e, VideoEvent::Finished(_))),
-            "looping player must not emit Finished"
-        );
+        assert!(!events.iter().any(|e| matches!(e, VideoEvent::Finished(_))), "looping player must not emit Finished");
         assert!(backend.frame_count(p).unwrap() > 60);
         assert!(backend.position(p).unwrap() < 2.0);
     }
@@ -495,9 +447,7 @@ mod tests {
 
         {
             let mut c = cx(0.0, 0.0, &mut textures);
-            backend
-                .play(p, fixture("av1_opus.webm"), PlayVideo::new(), tex, &mut c)
-                .expect("play");
+            backend.play(p, fixture("av1_opus.webm"), PlayVideo::new(), tex, &mut c).expect("play");
         }
 
         let mut events = Vec::new();

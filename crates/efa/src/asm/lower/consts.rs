@@ -48,10 +48,7 @@ pub(super) struct Late {
 impl Late {
     pub(super) fn message(&self) -> String {
         match &self.via {
-            None => format!(
-                "`{}` is {}, which is only known when the program is linked; it cannot be used here",
-                self.root, self.what
-            ),
+            None => format!("`{}` is {}, which is only known when the program is linked; it cannot be used here", self.root, self.what),
             Some(k) => format!(
                 "`{k}` depends on `{}` ({}), which is only known when the program is linked; it cannot be used here",
                 self.root, self.what
@@ -108,9 +105,7 @@ impl Env<'_> {
         match calc::eval(&ce.expr, vars) {
             Ok(CV::Int(n)) => Ok(Val::Int(n)),
             Ok(CV::Float(x)) => Ok(Val::Float(float_text(x))),
-            Ok(CV::Bool(_)) => {
-                Err(self.err(ce.span, "a constant expression must be a number, found a truth value"))
-            }
+            Ok(CV::Bool(_)) => Err(self.err(ce.span, "a constant expression must be a number, found a truth value")),
             Err(e) => Err(self.err(ce.span_of(e.span), calc_message(&e.kind))),
         }
     }
@@ -161,11 +156,7 @@ pub(super) struct Fold<'a> {
 
 impl<'a> Fold<'a> {
     /// For the declare phase: every const, struct and data item of the file.
-    pub(super) fn new(
-        consts: &[&'a ConstDecl],
-        structs: &[&'a StructDecl],
-        datas: &[&'a DataDecl],
-    ) -> Fold<'a> {
+    pub(super) fn new(consts: &[&'a ConstDecl], structs: &[&'a StructDecl], datas: &[&'a DataDecl]) -> Fold<'a> {
         let mut f = Fold::with_consts(consts, false);
         f.structs = structs.to_vec();
         f.datas = datas.to_vec();
@@ -232,10 +223,7 @@ impl<'a> Fold<'a> {
             Operand::Name(id) => self.lookup(env, diags, &id.name, id.span),
             Operand::Expr(ce) => self.expression(env, diags, ce),
             other => {
-                diags.push(env.err(
-                    other.span(),
-                    format!("expected an integer, a float or a constant, found {}", describe(other)),
-                ));
+                diags.push(env.err(other.span(), format!("expected an integer, a float or a constant, found {}", describe(other))));
                 Err(Fail::Reported)
             }
         }
@@ -299,10 +287,7 @@ impl<'a> Fold<'a> {
         let from = self.stack.iter().position(|n| n == name).unwrap_or(0);
         let mut path: Vec<&str> = self.stack[from..].iter().map(String::as_str).collect();
         path.push(name);
-        diags.push(
-            env.err(span, format!("`{name}` is defined in terms of itself"))
-                .with_note(format!("cycle: {}", path.join(" -> "))),
-        );
+        diags.push(env.err(span, format!("`{name}` is defined in terms of itself")).with_note(format!("cycle: {}", path.join(" -> "))));
         Fail::Reported
     }
 
@@ -351,9 +336,7 @@ impl<'a> Fold<'a> {
                 VKind::Const | VKind::DataLen | VKind::LateConst => Ok(v.val.clone()),
                 VKind::Data if self.layout_known => Ok(v.val.clone()),
                 VKind::Event if self.layout_known => Ok(v.val.clone()),
-                VKind::Data => {
-                    Err(Fail::Late(Late { root: name.into(), what: "a data address", via: None, at: span }))
-                }
+                VKind::Data => Err(Fail::Late(Late { root: name.into(), what: "a data address", via: None, at: span })),
                 VKind::Event => Err(Fail::Late(Late { root: name.into(), what: "an event id", via: None, at: span })),
             },
             None => {
@@ -390,10 +373,7 @@ impl<'a> Fold<'a> {
                     None => 0,
                 },
                 _ => {
-                    diags.push(env.err(
-                        d.kind_span,
-                        format!("`resb` takes exactly one size, found {}", d.values.len()),
-                    ));
+                    diags.push(env.err(d.kind_span, format!("`resb` takes exactly one size, found {}", d.values.len())));
                     0
                 }
             },
@@ -426,12 +406,7 @@ impl<'a> Fold<'a> {
     /// The C layout of the `i`-th struct (computed once): the descriptor (`None` after an
     /// error) and whether the name counts as declared (`false` only for a struct that is too
     /// large). The caller has already checked the struct's name.
-    pub(super) fn struct_layout(
-        &mut self,
-        env: &Env,
-        diags: &mut Vec<Diagnostic>,
-        i: usize,
-    ) -> (Option<StructDesc>, bool) {
+    pub(super) fn struct_layout(&mut self, env: &Env, diags: &mut Vec<Diagnostic>, i: usize) -> (Option<StructDesc>, bool) {
         match self.sstate.get(i) {
             Some(St::Done(r)) => return r.clone(),
             Some(St::Busy) | None => return (None, true),
@@ -446,12 +421,7 @@ impl<'a> Fold<'a> {
         r
     }
 
-    fn layout_fields(
-        &mut self,
-        env: &Env,
-        diags: &mut Vec<Diagnostic>,
-        s: &StructDecl,
-    ) -> (Option<StructDesc>, bool) {
+    fn layout_fields(&mut self, env: &Env, diags: &mut Vec<Diagnostic>, s: &StructDecl) -> (Option<StructDesc>, bool) {
         let name = &s.name.name;
         let mut fields: Vec<FieldDesc> = Vec::new();
         let mut field_spans: HashMap<&str, Span> = HashMap::new();

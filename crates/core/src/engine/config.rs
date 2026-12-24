@@ -120,10 +120,7 @@ pub fn startup_config() -> &'static StartupConfig {
 /// Path of the wasm-bindgen JS glue: the startup config, else the deprecated
 /// `set_wasmjs_path` value (both also end up in `WASM_PATH`).
 pub fn wasm_js_path() -> Option<&'static str> {
-    startup_config()
-        .wasm_js_path
-        .as_deref()
-        .or_else(|| crate::engine::WASM_PATH.get().map(String::as_str))
+    startup_config().wasm_js_path.as_deref().or_else(|| crate::engine::WASM_PATH.get().map(String::as_str))
 }
 
 /// How many threads run the parallel scheduler (see `docs/PARALLEL_SPEC.md`).

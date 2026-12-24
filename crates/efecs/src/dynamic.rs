@@ -99,12 +99,7 @@ impl World {
     /// (see [`track_changes_id`](Self::track_changes_id)). Returns the [`ComponentId`] used in
     /// archetypes; it carries a generation that changes whenever `id` is registered again after
     /// [`unregister_dynamic`](Self::unregister_dynamic).
-    pub fn register_dynamic(
-        &mut self,
-        id: u32,
-        info: DynamicInfo,
-        tracked: bool,
-    ) -> Result<ComponentId, DynamicError> {
+    pub fn register_dynamic(&mut self, id: u32, info: DynamicInfo, tracked: bool) -> Result<ComponentId, DynamicError> {
         if info.align == 0
             || !info.align.is_power_of_two()
             || info.align > MAX_DYNAMIC_ALIGN
@@ -116,21 +111,10 @@ impl World {
         let generation = match self.dynamic.get(&id) {
             Some(slot) if slot.registered => return Err(DynamicError::AlreadyRegistered(id)),
             // A fresh generation guarantees archetypes built for the old layout are never reused.
-            Some(slot) => slot
-                .generation
-                .checked_add(1)
-                .expect("dynamic component generation overflow"),
+            Some(slot) => slot.generation.checked_add(1).expect("dynamic component generation overflow"),
             None => 0,
         };
-        self.dynamic.insert(
-            id,
-            DynamicSlot {
-                generation,
-                size: info.size,
-                align: info.align,
-                registered: true,
-            },
-        );
+        self.dynamic.insert(id, DynamicSlot { generation, size: info.size, align: info.align, registered: true });
         let cid = ComponentId::Dynamic(DynamicId { id, generation });
         if tracked {
             self.track_changes_id(cid);
@@ -156,11 +140,7 @@ impl World {
                 continue;
             }
             let target = self.dyn_remove_target(src_id as u32, cid);
-            let (src, dst) = index2(
-                &mut self.archetypes.archetypes,
-                src_id,
-                target as usize,
-            );
+            let (src, dst) = index2(&mut self.archetypes.archetypes, src_id, target as usize);
             let moved = src.len();
             // SAFETY: `target` is `src` without `cid`, so every type of `dst` is in `src` with
             // identical layout, and the only component `dst` lacks is the dynamic one, which has
@@ -168,10 +148,7 @@ impl World {
             let base = unsafe { src.drain_into(dst, now) };
             for i in 0..moved {
                 let entity_id = dst.entity_id(base + i);
-                self.entities.meta[entity_id as usize].location = Location {
-                    archetype: target,
-                    index: base + i,
-                };
+                self.entities.meta[entity_id as usize].location = Location { archetype: target, index: base + i };
             }
             affected += moved;
         }
@@ -192,18 +169,10 @@ impl World {
     ///
     /// `bytes` must be exactly the registered size; it may be unaligned. Change ticks are stamped
     /// like [`insert_one`](Self::insert_one) does (new: added and changed; replaced: changed).
-    pub fn insert_dynamic(
-        &mut self,
-        entity: Entity,
-        id: u32,
-        bytes: &[u8],
-    ) -> Result<(), DynamicError> {
+    pub fn insert_dynamic(&mut self, entity: Entity, id: u32, bytes: &[u8]) -> Result<(), DynamicError> {
         let (did, size, align) = self.dynamic_slot(id)?;
         if bytes.len() != size {
-            return Err(DynamicError::WrongSize {
-                expected: size,
-                got: bytes.len(),
-            });
+            return Err(DynamicError::WrongSize { expected: size, got: bytes.len() });
         }
         self.flush();
         let loc = self.entities.get(entity)?;
@@ -215,9 +184,7 @@ impl World {
             // SAFETY: `loc.index < len` after `flush`; the column holds `size`-byte elements and
             // `bytes` has exactly `size` bytes; `&mut self` rules out overlap with live borrows.
             unsafe {
-                let dst = archetype
-                    .get_ptr(cid, size, loc.index)
-                    .expect("component present");
+                let dst = archetype.get_ptr(cid, size, loc.index).expect("component present");
                 ptr::copy_nonoverlapping(bytes.as_ptr(), dst.as_ptr(), size);
                 archetype.stamp_in_place(cid, loc.index, now, false);
             }
@@ -225,11 +192,7 @@ impl World {
         }
 
         let target = self.dyn_insert_target(loc.archetype, cid, TypeInfo::dynamic(did, size, align));
-        let (src, dst) = index2(
-            &mut self.archetypes.archetypes,
-            loc.archetype as usize,
-            target as usize,
-        );
+        let (src, dst) = index2(&mut self.archetypes.archetypes, loc.archetype as usize, target as usize);
         // SAFETY: `target` is `src` plus `cid`, so everything `src` has is in `dst`; the source
         // row is moved (not dropped) and then removed without dropping; `index` of the new row is
         // fully written (shared columns by `move_shared_row`, the new column from `bytes`).
@@ -241,10 +204,7 @@ impl World {
             if let Some(moved) = src.remove(loc.index, false) {
                 self.entities.meta[moved as usize].location.index = loc.index;
             }
-            self.entities.meta[entity.id as usize].location = Location {
-                archetype: target,
-                index,
-            };
+            self.entities.meta[entity.id as usize].location = Location { archetype: target, index };
         }
         Ok(())
     }
@@ -260,11 +220,7 @@ impl World {
             return Err(DynamicError::Missing);
         }
         let target = self.dyn_remove_target(loc.archetype, cid);
-        let (src, dst) = index2(
-            &mut self.archetypes.archetypes,
-            loc.archetype as usize,
-            target as usize,
-        );
+        let (src, dst) = index2(&mut self.archetypes.archetypes, loc.archetype as usize, target as usize);
         // SAFETY: `target` is `src` minus `cid`; every column of `dst` is copied from `src`'s row,
         // the discarded dynamic component needs no drop, and the source row is then removed
         // without dropping.
@@ -274,10 +230,7 @@ impl World {
             if let Some(moved) = src.remove(loc.index, false) {
                 self.entities.meta[moved as usize].location.index = loc.index;
             }
-            self.entities.meta[entity.id as usize].location = Location {
-                archetype: target,
-                index,
-            };
+            self.entities.meta[entity.id as usize].location = Location { archetype: target, index };
         }
         Ok(())
     }
@@ -308,15 +261,8 @@ impl World {
         // valid row; the borrow is released by `DynRef`'s drop.
         unsafe {
             archetype.borrow_raw(state);
-            let ptr = archetype
-                .get_ptr(cid, size, loc.index)
-                .expect("component present");
-            Ok(DynRef {
-                archetype,
-                state,
-                ptr,
-                size,
-            })
+            let ptr = archetype.get_ptr(cid, size, loc.index).expect("component present");
+            Ok(DynRef { archetype, state, ptr, size })
         }
     }
 
@@ -337,15 +283,8 @@ impl World {
                 panic!("dynamic component {id} already borrowed");
             }
             archetype.stamp_changed(state, loc.index, self.change_tick);
-            let ptr = archetype
-                .get_ptr(cid, size, loc.index)
-                .expect("component present");
-            Ok(DynRefMut {
-                archetype,
-                state,
-                ptr,
-                size,
-            })
+            let ptr = archetype.get_ptr(cid, size, loc.index).expect("component present");
+            Ok(DynRefMut { archetype, state, ptr, size })
         }
     }
 
@@ -354,14 +293,8 @@ impl World {
     /// Yielded in archetype order, then row order, which is deterministic for a given sequence of
     /// world operations. An unregistered id yields nothing. Does not borrow any component.
     pub fn query_dynamic(&self, ids: &[u32]) -> impl Iterator<Item = Entity> + '_ {
-        let cids: Option<Vec<ComponentId>> = ids
-            .iter()
-            .map(|&id| {
-                self.dynamic_slot(id)
-                    .ok()
-                    .map(|(did, _, _)| ComponentId::Dynamic(did))
-            })
-            .collect();
+        let cids: Option<Vec<ComponentId>> =
+            ids.iter().map(|&id| self.dynamic_slot(id).ok().map(|(did, _, _)| ComponentId::Dynamic(did))).collect();
         let valid = cids.is_some();
         let cids = cids.unwrap_or_default();
         let meta = &self.entities.meta;
@@ -369,24 +302,12 @@ impl World {
             .archetypes
             .iter()
             .filter(move |archetype| valid && cids.iter().all(|&c| archetype.has_component(c)))
-            .flat_map(move |archetype| {
-                archetype.ids().iter().map(move |&id| Entity {
-                    id,
-                    generation: meta[id as usize].generation,
-                })
-            })
+            .flat_map(move |archetype| archetype.ids().iter().map(move |&id| Entity { id, generation: meta[id as usize].generation }))
     }
 
     fn dynamic_slot(&self, id: u32) -> Result<(DynamicId, usize, usize), DynamicError> {
         match self.dynamic.get(&id) {
-            Some(slot) if slot.registered => Ok((
-                DynamicId {
-                    id,
-                    generation: slot.generation,
-                },
-                slot.size,
-                slot.align,
-            )),
+            Some(slot) if slot.registered => Ok((DynamicId { id, generation: slot.generation }, slot.size, slot.align)),
             _ => Err(DynamicError::Unregistered(id)),
         }
     }
@@ -408,12 +329,7 @@ impl World {
         if let Some(&target) = self.dyn_remove_edges.get(&(src, cid)) {
             return target;
         }
-        let types = self.archetypes.archetypes[src as usize]
-            .types()
-            .iter()
-            .filter(|ty| ty.id() != cid)
-            .copied()
-            .collect::<Vec<_>>();
+        let types = self.archetypes.archetypes[src as usize].types().iter().filter(|ty| ty.id() != cid).copied().collect::<Vec<_>>();
         let ids = types.iter().map(|ty| ty.id()).collect::<Box<_>>();
         let target = self.archetypes.get(ids, move || types);
         self.dyn_remove_edges.insert((src, cid), target);
@@ -430,10 +346,7 @@ impl World {
         if components.key().is_some() {
             return;
         }
-        let any_dynamic = components.with_ids(|ids| {
-            ids.iter()
-                .any(|id| matches!(id, ComponentId::Dynamic(_)))
-        });
+        let any_dynamic = components.with_ids(|ids| ids.iter().any(|id| matches!(id, ComponentId::Dynamic(_))));
         if any_dynamic {
             self.check_dynamic_types(&components.type_info());
         }
@@ -449,11 +362,7 @@ impl World {
                         && slot.size == ty.layout().size()
                         && slot.align == ty.layout().align()
                 });
-                assert!(
-                    ok,
-                    "dynamic component {:?} is not registered in this world with this layout",
-                    did
-                );
+                assert!(ok, "dynamic component {:?} is not registered in this world with this layout", did);
             }
         }
     }

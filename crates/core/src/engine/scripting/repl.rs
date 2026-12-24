@@ -163,7 +163,15 @@ impl ReplSession {
     pub fn with_quota(quota: BukeQuota) -> Self {
         let mut heap = BukeHeap::new(quota);
         heap.set_capture_output(true);
-        ReplSession { compiler: None, heap: Some(heap), dict: None, interned: HashMap::new(), module: None, budget: DEFAULT_REPL_BUDGET, jit: false }
+        ReplSession {
+            compiler: None,
+            heap: Some(heap),
+            dict: None,
+            interned: HashMap::new(),
+            module: None,
+            budget: DEFAULT_REPL_BUDGET,
+            jit: false,
+        }
     }
 
     /// Forgets everything: the variables, functions and compiler state, and the heap (a new one

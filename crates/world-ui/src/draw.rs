@@ -7,10 +7,10 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use efeengine_core::prelude::*;
-use efeengine_core::render::{Draw2D, Draw2DOverlay, Overlay2D, Rect, OVERLAY_TEXTURE_BASE};
+use efeengine_core::render::{Draw2D, Draw2DOverlay, OVERLAY_TEXTURE_BASE, Overlay2D, Rect};
+use efeengine_ui::style::TextAlign;
 use efeengine_ui::text_kit::shapes::Mesh;
 use efeengine_ui::text_kit::text::{TextCell, TextSpec, TextSystem};
-use efeengine_ui::style::TextAlign;
 
 use crate::components::Color;
 use crate::extract::{CamView, Item, Snapshot};
@@ -226,7 +226,10 @@ mod tests {
             gap: 4.0,
             padding: 2.0,
             background: None,
-            children: vec![text(a), Item::Rect { size: Vec2::new(40.0, 6.0), color: [1.0; 4], radius: 0.0, border: 0.0, border_color: [0.0; 4] }],
+            children: vec![
+                text(a),
+                Item::Rect { size: Vec2::new(40.0, 6.0), color: [1.0; 4], radius: 0.0, border: 0.0, border_color: [0.0; 4] },
+            ],
         };
         let s = ov.measure(&stack, &mut used);
         assert!((s.y - (one.y + 4.0 + 6.0 + 4.0)).abs() < 1e-3, "{s:?}");

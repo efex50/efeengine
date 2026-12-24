@@ -24,7 +24,7 @@ pub mod repl;
 pub mod structs;
 
 pub use check::{Checked, SessionEnv};
-pub use compile::{compile, compile_with, CompileOptions, CompiledBuke, ComponentDecl, ComponentFieldDecl};
+pub use compile::{CompileOptions, CompiledBuke, ComponentDecl, ComponentFieldDecl, compile, compile_with};
 pub use diag::{BukeError, Diagnostic, Span};
 pub use repl::{ReplCompiler, ReplHost, ReplUnit};
 

@@ -19,14 +19,12 @@ fn index() -> ApiIndex {
     )
     .unwrap();
     r.register_type(StructDesc::new("Lives", 4, 4).field(FieldDesc::new("n", 0, Prim::I32, 1)).doc("Lives.")).unwrap();
-    r.register_event(EventDesc::new("game", "score_changed").doc("The score changed.").payload("Score"))
-        .unwrap();
+    r.register_event(EventDesc::new("game", "score_changed").doc("The score changed.").payload("Score")).unwrap();
     r.register_event(EventDesc::new("game", "reset").doc("Reset.")).unwrap();
     r.register_event(EventDesc::new("game", "lives").doc("Lives.").payload("Lives")).unwrap();
-    r.register(
-        HostFn::new("engine.events", "send").doc("Send.").param("ev", ApiType::I32).param("payload", ApiType::Ptr),
-        |_, _, _| Ok(HostOk::Continue),
-    )
+    r.register(HostFn::new("engine.events", "send").doc("Send.").param("ev", ApiType::I32).param("payload", ApiType::Ptr), |_, _, _| {
+        Ok(HostOk::Continue)
+    })
     .unwrap();
     r.index()
 }
@@ -67,12 +65,7 @@ fn ev(ns: &str, name: &str, p: Option<(&str, u32)>) -> Event {
 
 /// The immediates of every `const.i32` / `const.i64` instruction of function `f`.
 fn consts(m: &Module, f: usize) -> Vec<u32> {
-    m.data().functions[f]
-        .code
-        .iter()
-        .filter(|i| i.op.name() == "const.i32" || i.op.name() == "const.i64")
-        .map(|i| i.b)
-        .collect()
+    m.data().functions[f].code.iter().filter(|i| i.op.name() == "const.i32" || i.op.name() == "const.i64").map(|i| i.b).collect()
 }
 
 const SEND: &str = "\
@@ -154,7 +147,10 @@ fn explicit_payload_must_match_the_index() {
 #[test]
 fn without_an_index_the_payload_form_is_required() {
     let t = err_text(plain("import event game.reset\nexport fn main() {\n    ret\n}\n"));
-    assert!(t.contains("event `game.reset` has no payload: write `import event game.reset(&Struct)` or `import event game.reset()`"), "{t}");
+    assert!(
+        t.contains("event `game.reset` has no payload: write `import event game.reset(&Struct)` or `import event game.reset()`"),
+        "{t}"
+    );
     let m = ok_plain(
         "struct Score {\n    points: i32\n    delta: i32\n}\nimport event game.score_changed(&Score)\nimport event game.reset()\nexport fn main() {\n    ret\n}\n",
     );
@@ -205,10 +201,7 @@ fn merge_across_files_numbers_in_first_appearance_order() {
 fn conflicting_payloads_across_files_name_both() {
     let files = MemSource::new()
         .with("main.efa", "use \"b.efa\"\nimport event game.reset()\nexport fn main() {\n    call b.go()\n    ret\n}\n")
-        .with(
-            "b.efa",
-            "struct Score {\n    points: i32\n}\nimport event game.reset(&Score)\npub fn go() {\n    ret\n}\n",
-        );
+        .with("b.efa", "struct Score {\n    points: i32\n}\nimport event game.reset(&Score)\npub fn go() {\n    ret\n}\n");
     let t = match assemble_program("main.efa", &files, &AsmOptions::default()) {
         Ok(_) => panic!("expected errors"),
         Err(d) => d.to_string(),
@@ -254,9 +247,7 @@ fn provided_event_rules() {
     let t = err_text(plain("provide event e(), \"d\"\nprovide event e(), \"d\"\nexport fn main() {\n    ret\n}\n"));
     assert!(t.contains("duplicate provided event `e`"), "{t}");
     // rule 9: not equal to a provide name
-    let t = err_text(plain(
-        "provide e() = f, \"d\"\nprovide event e(), \"d\"\nfn f() {\n    ret\n}\nexport fn main() {\n    ret\n}\n",
-    ));
+    let t = err_text(plain("provide e() = f, \"d\"\nprovide event e(), \"d\"\nfn f() {\n    ret\n}\nexport fn main() {\n    ret\n}\n"));
     assert!(t.contains("provided event `e` has the same name as provide `e`"), "{t}");
     // identifier name, not reserved
     let t = err_text(plain("provide event a.b(), \"d\"\nexport fn main() {\n    ret\n}\n"));

@@ -80,11 +80,7 @@ impl IntWidth {
     /// Inclusive `(min, max)`.
     pub fn range(self) -> (i128, i128) {
         let b = self.bits();
-        if self.signed() {
-            (-(1i128 << (b - 1)), (1i128 << (b - 1)) - 1)
-        } else {
-            (0, (1i128 << b) - 1)
-        }
+        if self.signed() { (-(1i128 << (b - 1)), (1i128 << (b - 1)) - 1) } else { (0, (1i128 << b) - 1) }
     }
     /// `"i8"`, `"u32"`, ...
     pub fn from_name(s: &str) -> Option<IntWidth> {
@@ -110,16 +106,9 @@ impl Value {
         match self {
             Value::Int(n) => {
                 let (lo, hi) = width.range();
-                if n < lo || n > hi {
-                    Err(CalcError::new(CalcErrorKind::Overflow, Span::default()))
-                } else {
-                    Ok(n)
-                }
+                if n < lo || n > hi { Err(CalcError::new(CalcErrorKind::Overflow, Span::default())) } else { Ok(n) }
             }
-            other => Err(CalcError::mismatch(
-                format!("expected integer, found {}", other.type_name()),
-                Span::default(),
-            )),
+            other => Err(CalcError::mismatch(format!("expected integer, found {}", other.type_name()), Span::default())),
         }
     }
 
@@ -138,9 +127,7 @@ impl Value {
         match self {
             Value::Int(n) => Ok(n as f64),
             Value::Float(x) => Ok(x),
-            Value::Bool(_) => {
-                Err(CalcError::mismatch("expected number, found bool", Span::default()))
-            }
+            Value::Bool(_) => Err(CalcError::mismatch("expected number, found bool", Span::default())),
         }
     }
 
@@ -221,21 +208,13 @@ pub(crate) fn apply_unary(op: UnOp, v: Value, span: Span) -> Result<Value, CalcE
         (UnOp::Neg, Value::Float(x)) => Ok(Value::Float(-x)),
         (UnOp::Not, Value::Bool(b)) => Ok(Value::Bool(!b)),
         (UnOp::BitNot, Value::Int(n)) => Ok(Value::Int(!n)),
-        (op, v) => Err(CalcError::mismatch(
-            format!("`{}` cannot be applied to {}", op.symbol(), v.type_name()),
-            span,
-        )),
+        (op, v) => Err(CalcError::mismatch(format!("`{}` cannot be applied to {}", op.symbol(), v.type_name()), span)),
     }
 }
 
 pub(crate) fn apply_binary(op: BinOp, l: Value, r: Value, span: Span) -> Result<Value, CalcError> {
     use BinOp::*;
-    let mismatch = || {
-        CalcError::mismatch(
-            format!("`{}` cannot be applied to {} and {}", op.symbol(), l.type_name(), r.type_name()),
-            span,
-        )
-    };
+    let mismatch = || CalcError::mismatch(format!("`{}` cannot be applied to {} and {}", op.symbol(), l.type_name(), r.type_name()), span);
     match op {
         And | Or => match (l, r) {
             (Value::Bool(a), Value::Bool(b)) => Ok(Value::Bool(if op == And { a && b } else { a || b })),
@@ -319,14 +298,10 @@ pub fn eval(expr: &Expr, env: &dyn Env) -> Result<Value, CalcError> {
         ExprKind::Int(n) => Ok(Value::Int(*n)),
         ExprKind::Float(x) => Ok(Value::Float(*x)),
         ExprKind::Bool(b) => Ok(Value::Bool(*b)),
-        ExprKind::Var(n) => env
-            .var(n)
-            .ok_or_else(|| CalcError::new(CalcErrorKind::UnknownVariable(n.clone()), span)),
+        ExprKind::Var(n) => env.var(n).ok_or_else(|| CalcError::new(CalcErrorKind::UnknownVariable(n.clone()), span)),
         ExprKind::Paren(e) => eval(e, env),
         ExprKind::Field(base, _) => match expr.dotted_path() {
-            Some(path) => env
-                .var(&path)
-                .ok_or_else(|| CalcError::new(CalcErrorKind::UnknownVariable(path), span)),
+            Some(path) => env.var(&path).ok_or_else(|| CalcError::new(CalcErrorKind::UnknownVariable(path), span)),
             None => Err(CalcError::mismatch("field access on a non-name expression", base.span)),
         },
         ExprKind::Unary(op, e) => apply_unary(*op, eval(e, env)?, span),
@@ -402,8 +377,7 @@ pub fn simplify(expr: &Expr, env: &dyn Env) -> Result<Expr, CalcError> {
                 return Ok(apply_binary(*op, a, b, span)?.to_expr(span));
             }
             let int = |e: &Expr, n: i128| matches!(e.kind, ExprKind::Int(m) if m == n);
-            let keep_l = (matches!(op, BinOp::Add | BinOp::Sub) && int(&rs, 0))
-                || (matches!(op, BinOp::Mul | BinOp::Div) && int(&rs, 1));
+            let keep_l = (matches!(op, BinOp::Add | BinOp::Sub) && int(&rs, 0)) || (matches!(op, BinOp::Mul | BinOp::Div) && int(&rs, 1));
             let keep_r = (*op == BinOp::Add && int(&ls, 0)) || (*op == BinOp::Mul && int(&ls, 1));
             if keep_l {
                 return Ok(ls);

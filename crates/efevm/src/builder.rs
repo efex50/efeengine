@@ -2,8 +2,8 @@
 
 use crate::error::{BuildError, LoadError};
 use crate::module::{
-    ApiRef, BrTable, DataSegment, EventRef, Export, ExportKind, FuncLines, Function, Global, Import, Interface, Inst,
-    LineEntry, MemoryType, Module, ModuleData,
+    ApiRef, BrTable, DataSegment, EventRef, Export, ExportKind, FuncLines, Function, Global, Import, Inst, Interface, LineEntry,
+    MemoryType, Module, ModuleData,
 };
 use crate::op::{Op, Shape};
 use crate::types::{FuncType, ValType};
@@ -30,14 +30,7 @@ pub struct FunctionBuilder {
 
 impl FunctionBuilder {
     pub fn new(nregs: u16) -> Self {
-        FunctionBuilder {
-            nregs,
-            code: Vec::new(),
-            labels: Vec::new(),
-            br_tables: Vec::new(),
-            lines: Vec::new(),
-            error: None,
-        }
+        FunctionBuilder { nregs, code: Vec::new(), labels: Vec::new(), br_tables: Vec::new(), lines: Vec::new(), error: None }
     }
 
     fn fail(&mut self, e: BuildError) {
@@ -217,10 +210,7 @@ impl FunctionBuilder {
             self.check_label(l);
         }
         let idx = self.br_tables.len() as u32;
-        self.br_tables.push(BrTable {
-            targets: targets.iter().map(|l| l.0).collect(),
-            default: default.0,
-        });
+        self.br_tables.push(BrTable { targets: targets.iter().map(|l| l.0).collect(), default: default.0 });
         self.emit(Inst::new(Op::BrTable, a as u32, idx, 0));
     }
 
@@ -254,9 +244,7 @@ impl FunctionBuilder {
             return Err(e);
         }
         let labels = self.labels;
-        let lookup = |id: u32| -> Result<u32, BuildError> {
-            labels.get(id as usize).copied().flatten().ok_or(BuildError::UnboundLabel)
-        };
+        let lookup = |id: u32| -> Result<u32, BuildError> { labels.get(id as usize).copied().flatten().ok_or(BuildError::UnboundLabel) };
         let mut code = self.code;
         for inst in &mut code {
             match inst.op.shape() {
@@ -320,11 +308,7 @@ impl ModuleBuilder {
             self.errors.push(BuildError::ImportAfterFunction);
         }
         let type_idx = self.add_type(ty);
-        self.imports.push(Import {
-            namespace: namespace.to_string(),
-            name: name.to_string(),
-            type_idx,
-        });
+        self.imports.push(Import { namespace: namespace.to_string(), name: name.to_string(), type_idx });
         (self.imports.len() - 1) as u32
     }
 
@@ -337,9 +321,7 @@ impl ModuleBuilder {
 
     /// Supplies the body for a declared function.
     pub fn define(&mut self, func: u32, body: FunctionBuilder) {
-        let slot = (func as usize)
-            .checked_sub(self.imports.len())
-            .and_then(|i| self.funcs.get_mut(i));
+        let slot = (func as usize).checked_sub(self.imports.len()).and_then(|i| self.funcs.get_mut(i));
         match slot {
             Some(s) => s.1 = Some(body),
             None => self.errors.push(BuildError::UndefinedFunction(func)),
@@ -537,10 +519,7 @@ mod tests {
         f.ret(0);
         let mut m = ModuleBuilder::new();
         m.add_func(unit(), f);
-        assert_eq!(
-            m.finish_unverified().unwrap_err(),
-            LoadError::Build(BuildError::TooManyRegisters)
-        );
+        assert_eq!(m.finish_unverified().unwrap_err(), LoadError::Build(BuildError::TooManyRegisters));
     }
 
     #[test]
@@ -609,10 +588,7 @@ mod tests {
         f.ret(0);
         m.add_func(unit(), f);
         m.import("env", "x", unit());
-        assert_eq!(
-            m.finish_unverified().unwrap_err(),
-            LoadError::Build(BuildError::ImportAfterFunction)
-        );
+        assert_eq!(m.finish_unverified().unwrap_err(), LoadError::Build(BuildError::ImportAfterFunction));
     }
 
     #[test]
@@ -622,10 +598,7 @@ mod tests {
         f.op3(Op::I32Load, 0, 1, 2);
         f.ret(0);
         m.add_func(unit(), f);
-        assert_eq!(
-            m.finish_unverified().unwrap_err(),
-            LoadError::Build(BuildError::WrongShape(Op::I32Load))
-        );
+        assert_eq!(m.finish_unverified().unwrap_err(), LoadError::Build(BuildError::WrongShape(Op::I32Load)));
     }
 
     #[test]
@@ -641,10 +614,7 @@ mod tests {
         m.import("a", "b", unit());
         let f = m.declare_func(unit());
         assert_eq!(f, 1);
-        assert_eq!(
-            m.finish_unverified().unwrap_err(),
-            LoadError::Build(BuildError::UndefinedFunction(1))
-        );
+        assert_eq!(m.finish_unverified().unwrap_err(), LoadError::Build(BuildError::UndefinedFunction(1)));
     }
 
     #[test]
@@ -667,9 +637,6 @@ mod tests {
         f.bind(l);
         f.ret(0);
         m.add_func(unit(), f);
-        assert_eq!(
-            m.finish_unverified().unwrap_err(),
-            LoadError::Build(BuildError::LabelBoundTwice)
-        );
+        assert_eq!(m.finish_unverified().unwrap_err(), LoadError::Build(BuildError::LabelBoundTwice));
     }
 }

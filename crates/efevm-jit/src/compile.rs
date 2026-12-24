@@ -7,8 +7,8 @@ use std::sync::Arc;
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::immediates::{Ieee32, Ieee64};
 use cranelift_codegen::ir::{
-    self, AbiParam, Block, Endianness, FuncRef, InstBuilder, MemFlagsData, Signature, StackSlot, StackSlotData,
-    StackSlotKind, Type, Value, types,
+    self, AbiParam, Block, Endianness, FuncRef, InstBuilder, MemFlagsData, Signature, StackSlot, StackSlotData, StackSlotKind, Type, Value,
+    types,
 };
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch, Variable};
@@ -383,10 +383,7 @@ fn mf() -> MemFlagsData {
 }
 
 fn terminates(op: Op) -> bool {
-    matches!(
-        op,
-        Op::Jmp | Op::BrIf | Op::BrIfz | Op::BrTable | Op::Ret | Op::Unreachable | Op::Call | Op::CallIndirect | Op::Yield
-    )
+    matches!(op, Op::Jmp | Op::BrIf | Op::BrIfz | Op::BrTable | Op::Ret | Op::Unreachable | Op::Call | Op::CallIndirect | Op::Yield)
 }
 
 impl<'a, 'm> Fc<'a, 'm> {
@@ -482,7 +479,8 @@ impl<'a, 'm> Fc<'a, 'm> {
                 self.inst(f, inst, i)?;
             }
             if !terminates(f.code[(end - 1) as usize].op) {
-                let next = self.blk[end as usize].ok_or(JitError::Codegen { func: self.fidx, message: "fallthrough off the end".into() })?;
+                let next =
+                    self.blk[end as usize].ok_or(JitError::Codegen { func: self.fidx, message: "fallthrough off the end".into() })?;
                 self.b.ins().jump(next, &[]);
             }
         }
@@ -653,12 +651,8 @@ impl<'a, 'm> Fc<'a, 'm> {
         self.b.seal_block(cb);
         self.b.switch_to_block(sb);
         let slot = self.spill();
-        let (k, f, p, s) = (
-            self.ic(I32, SUSPEND_BUDGET as i64),
-            self.ic(I32, self.fidx as i64),
-            self.ic(I32, pc as i64),
-            self.ic(I32, self.nregs as i64),
-        );
+        let (k, f, p, s) =
+            (self.ic(I32, SUSPEND_BUDGET as i64), self.ic(I32, self.fidx as i64), self.ic(I32, pc as i64), self.ic(I32, self.nregs as i64));
         self.b.ins().call(self.h.save_inner, &[self.ctx, k, f, p, slot, s]);
         let one = self.ic(I32, 1);
         self.b.ins().return_(&[one]);
@@ -721,11 +715,8 @@ impl<'a, 'm> Fc<'a, 'm> {
             (false, true, _) => (-9223372036854775808.0, true, 9223372036854775808.0),
             (false, false, _) => (-1.0, false, 18446744073709551616.0),
         };
-        let (l, h) = if from == F32 {
-            (self.fconst32(lo as f32), self.fconst32(hi as f32))
-        } else {
-            (self.fconst64(lo), self.fconst64(hi))
-        };
+        let (l, h) =
+            if from == F32 { (self.fconst32(lo as f32), self.fconst32(hi as f32)) } else { (self.fconst64(lo), self.fconst64(hi)) };
         let c1 = self.b.ins().fcmp(if lo_inc { FloatCC::GreaterThanOrEqual } else { FloatCC::GreaterThan }, x, l);
         let c2 = self.b.ins().fcmp(FloatCC::LessThan, x, h);
         let ok = self.b.ins().band(c1, c2);
@@ -838,12 +829,8 @@ impl<'a, 'm> Fc<'a, 'm> {
         self.b.seal_block(susb);
         self.b.switch_to_block(susb);
         let slot = self.spill();
-        let (f, p, s, bs) = (
-            self.ic(I32, self.fidx as i64),
-            self.ic(I32, self.idx as i64 + 1),
-            self.ic(I32, self.nregs as i64),
-            self.ic(I32, base as i64),
-        );
+        let (f, p, s, bs) =
+            (self.ic(I32, self.fidx as i64), self.ic(I32, self.idx as i64 + 1), self.ic(I32, self.nregs as i64), self.ic(I32, base as i64));
         self.b.ins().call(self.h.save_frame, &[self.ctx, f, p, slot, s, bs]);
         let one = self.ic(I32, 1);
         self.b.ins().return_(&[one]);

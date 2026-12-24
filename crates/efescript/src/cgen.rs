@@ -22,20 +22,117 @@ use std::fmt::Write;
 
 /// C and C++ keywords: a parameter or field with one of these names gets a trailing `_`.
 const KEYWORDS: &[&str] = &[
-    "alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bitor", "bool", "break", "case", "catch", "char", "char8_t",
-    "char16_t", "char32_t", "class", "compl", "concept", "const", "consteval", "constexpr", "constinit", "const_cast", "continue",
-    "co_await", "co_return", "co_yield", "decltype", "default", "delete", "do", "double", "dynamic_cast", "else", "enum",
-    "explicit", "export", "extern", "false", "float", "for", "friend", "goto", "if", "inline", "int", "long", "mutable",
-    "namespace", "new", "noexcept", "not", "not_eq", "nullptr", "operator", "or", "or_eq", "private", "protected", "public",
-    "register", "reinterpret_cast", "requires", "restrict", "return", "short", "signed", "sizeof", "static", "static_assert",
-    "static_cast", "struct", "switch", "template", "this", "thread_local", "throw", "true", "try", "typedef", "typeid",
-    "typename", "typeof", "union", "unsigned", "using", "virtual", "void", "volatile", "wchar_t", "while", "xor", "xor_eq",
-    "NULL", "EOF", "errno", "offsetof", "assert", "stdin", "stdout", "stderr",
+    "alignas",
+    "alignof",
+    "and",
+    "and_eq",
+    "asm",
+    "auto",
+    "bitand",
+    "bitor",
+    "bool",
+    "break",
+    "case",
+    "catch",
+    "char",
+    "char8_t",
+    "char16_t",
+    "char32_t",
+    "class",
+    "compl",
+    "concept",
+    "const",
+    "consteval",
+    "constexpr",
+    "constinit",
+    "const_cast",
+    "continue",
+    "co_await",
+    "co_return",
+    "co_yield",
+    "decltype",
+    "default",
+    "delete",
+    "do",
+    "double",
+    "dynamic_cast",
+    "else",
+    "enum",
+    "explicit",
+    "export",
+    "extern",
+    "false",
+    "float",
+    "for",
+    "friend",
+    "goto",
+    "if",
+    "inline",
+    "int",
+    "long",
+    "mutable",
+    "namespace",
+    "new",
+    "noexcept",
+    "not",
+    "not_eq",
+    "nullptr",
+    "operator",
+    "or",
+    "or_eq",
+    "private",
+    "protected",
+    "public",
+    "register",
+    "reinterpret_cast",
+    "requires",
+    "restrict",
+    "return",
+    "short",
+    "signed",
+    "sizeof",
+    "static",
+    "static_assert",
+    "static_cast",
+    "struct",
+    "switch",
+    "template",
+    "this",
+    "thread_local",
+    "throw",
+    "true",
+    "try",
+    "typedef",
+    "typeid",
+    "typename",
+    "typeof",
+    "union",
+    "unsigned",
+    "using",
+    "virtual",
+    "void",
+    "volatile",
+    "wchar_t",
+    "while",
+    "xor",
+    "xor_eq",
+    "NULL",
+    "EOF",
+    "errno",
+    "offsetof",
+    "assert",
+    "stdin",
+    "stdout",
+    "stderr",
 ];
 
 /// A local name (parameter, field): `_`-suffixed when it is a keyword.
 fn local(name: &str) -> String {
-    if KEYWORDS.contains(&name) { format!("{name}_") } else { name.to_string() }
+    if KEYWORDS.contains(&name) {
+        format!("{name}_")
+    } else {
+        name.to_string()
+    }
 }
 
 /// A doc as a `/** ... */` comment.
@@ -161,7 +258,8 @@ impl<'a> Gen<'a> {
         let _ = writeln!(self.out, " * inline assembly, which does make a real custom section. */");
         let bytes = hash.to_le_bytes().iter().map(|b| format!("0x{b:02x}")).collect::<Vec<_>>().join(", ");
         let _ = writeln!(self.out, "#ifdef __wasm__");
-        let _ = writeln!(self.out, "__asm__(\".section .custom_section.efe.api,\\\"\\\",@\\n.byte {bytes}\\n.section .text,\\\"\\\",@\\n\");");
+        let _ =
+            writeln!(self.out, "__asm__(\".section .custom_section.efe.api,\\\"\\\",@\\n.byte {bytes}\\n.section .text,\\\"\\\",@\\n\");");
         let _ = writeln!(self.out, "#else");
         let _ = writeln!(self.out, "__attribute__((section(\".custom_section.efe.api\"), used))");
         let _ = writeln!(self.out, "static const uint8_t efe_api_hash_bytes[8] = {{ {bytes} }};");
@@ -198,7 +296,11 @@ impl<'a> Gen<'a> {
                 }
                 Some(p) => {
                     let arr = if f.count > 1 { format!("[{}]", f.count) } else { String::new() };
-                    let d = if f.doc.is_empty() { String::new() } else { format!(" /**< {} */", f.doc.trim().replace("*/", "* /").replace('\n', " ")) };
+                    let d = if f.doc.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" /**< {} */", f.doc.trim().replace("*/", "* /").replace('\n', " "))
+                    };
                     let _ = writeln!(o, "    {} {n}{arr};{d}", prim_c(p));
                 }
             }
@@ -207,7 +309,13 @@ impl<'a> Gen<'a> {
         let _ = writeln!(o, "EFE_STATIC_ASSERT(sizeof({name}) == {}, \"{name}: size differs from the API index\");", t.size);
         let _ = writeln!(o, "EFE_STATIC_ASSERT(EFE_ALIGNOF({name}) == {}, \"{name}: alignment differs from the API index\");", t.align);
         for f in lay.fields.iter().filter(|f| !f.is_pad()) {
-            let _ = writeln!(o, "EFE_STATIC_ASSERT(offsetof({name}, {}) == {}, \"{name}.{}: offset differs from the API index\");", local(&f.name), f.offset, f.name);
+            let _ = writeln!(
+                o,
+                "EFE_STATIC_ASSERT(offsetof({name}, {}) == {}, \"{name}.{}: offset differs from the API index\");",
+                local(&f.name),
+                f.offset,
+                f.name
+            );
         }
         if let Some(c) = t.component {
             let m = format!("EFE_COMPONENT_{}", t.name);
@@ -251,8 +359,12 @@ impl<'a> Gen<'a> {
             let n = local(&p.name);
             let b = p.name.as_str();
             let (decl, used): (Vec<String>, Vec<String>) = match &p.ty {
-                ApiType::Str => (vec![format!("const char* {b}_ptr"), format!("size_t {b}_len")], vec![format!("{b}_ptr"), format!("{b}_len")]),
-                ApiType::Bytes => (vec![format!("const uint8_t* {b}_ptr"), format!("size_t {b}_len")], vec![format!("{b}_ptr"), format!("{b}_len")]),
+                ApiType::Str => {
+                    (vec![format!("const char* {b}_ptr"), format!("size_t {b}_len")], vec![format!("{b}_ptr"), format!("{b}_len")])
+                }
+                ApiType::Bytes => {
+                    (vec![format!("const uint8_t* {b}_ptr"), format!("size_t {b}_len")], vec![format!("{b}_ptr"), format!("{b}_len")])
+                }
                 ApiType::Struct(s) => (vec![format!("const {}* {n}", struct_c(s)?)], vec![n.clone()]),
                 t => (vec![format!("{} {n}", scalar_c(t))], vec![n.clone()]),
             };
@@ -288,7 +400,16 @@ impl<'a> Gen<'a> {
         let ns = &e.namespace;
         let o = &mut self.out;
         let _ = writeln!(o);
-        doc(o, &e.doc, &[format!("Event `{q}`; imports `{}.send`, `{}.count`{} of `{ns}@{version}`.", e.name, e.name, if payload.is_some() { ", `.read`" } else { "" })]);
+        doc(
+            o,
+            &e.doc,
+            &[format!(
+                "Event `{q}`; imports `{}.send`, `{}.count`{} of `{ns}@{version}`.",
+                e.name,
+                e.name,
+                if payload.is_some() { ", `.read`" } else { "" }
+            )],
+        );
         let imp = |o: &mut String, op: &str| {
             let _ = writeln!(o, "__attribute__((import_module(\"{ns}@{version}\"), import_name(\"{}.{op}\")))", e.name);
         };

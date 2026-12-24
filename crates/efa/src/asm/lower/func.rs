@@ -81,13 +81,7 @@ fn scan_raw(op: &Operand, hi: &mut Option<usize>) {
     }
 }
 
-pub(super) fn lower_func(
-    env: &Env,
-    mb: &mut ModuleBuilder,
-    file_id: u32,
-    decl: &FuncDecl,
-    diags: &mut Vec<Diagnostic>,
-) -> FuncOut {
+pub(super) fn lower_func(env: &Env, mb: &mut ModuleBuilder, file_id: u32, decl: &FuncDecl, diags: &mut Vec<Diagnostic>) -> FuncOut {
     let mut errs: Vec<Diagnostic> = Vec::new();
     let mut regs: HashMap<String, u16> = HashMap::new();
     let mut reg_spans: HashMap<String, Span> = HashMap::new();
@@ -121,10 +115,9 @@ pub(super) fn lower_func(
         let id = &p.name;
         match raw_reg(&id.name) {
             Some(n) if n == pos => {} // an unnamed parameter
-            Some(_) => errs.push(env.err(
-                id.span,
-                format!("parameter `{}` at position {pos} must be named `r{pos}` or a plain name", id.name),
-            )),
+            Some(_) => {
+                errs.push(env.err(id.span, format!("parameter `{}` at position {pos} must be named `r{pos}` or a plain name", id.name)))
+            }
             None => {
                 if env.check_name(id, "parameter", &mut errs) {
                     declare(env, &mut errs, id, pos);
@@ -137,10 +130,9 @@ pub(super) fn lower_func(
         match &s.kind {
             StmtKind::Reg(ids) => {
                 for id in ids {
-                    if env.check_name(id, "register", &mut errs)
-                        && declare(env, &mut errs, id, next) {
-                            next += 1;
-                        }
+                    if env.check_name(id, "register", &mut errs) && declare(env, &mut errs, id, next) {
+                        next += 1;
+                    }
                 }
             }
             StmtKind::Nregs(op) => match &nregs_decl {
@@ -240,10 +232,7 @@ impl<'a, 'm> Fl<'a, 'm> {
                 let d = self
                     .d(
                         at,
-                        format!(
-                            "function `{}` does not end in a terminator (`ret`, `jmp`, `br_table` or `unreachable`)",
-                            decl.name.name
-                        ),
+                        format!("function `{}` does not end in a terminator (`ret`, `jmp`, `br_table` or `unreachable`)", decl.name.name),
                     )
                     .with_note("the function can fall off its end");
                 self.errs.push(d);
@@ -253,10 +242,7 @@ impl<'a, 'm> Fl<'a, 'm> {
         let required = self.need;
         let mut count = required;
         if required > usize::from(u16::MAX) {
-            let d = self.d(
-                decl.name.span,
-                format!("function `{}` needs {required} registers, the limit is 65535", decl.name.name),
-            );
+            let d = self.d(decl.name.span, format!("function `{}` needs {required} registers, the limit is 65535", decl.name.name));
             self.errs.push(d);
         }
         if let Some((op, _)) = nregs_decl {
@@ -264,19 +250,13 @@ impl<'a, 'm> Fl<'a, 'm> {
                 Ok(v) => match usize::try_from(v) {
                     Ok(n) if n <= usize::from(u16::MAX) => {
                         if n < required && self.errs.is_empty() {
-                            let d = self.d(
-                                op.span(),
-                                format!("`nregs {n}` is too small, this function needs {required}"),
-                            );
+                            let d = self.d(op.span(), format!("`nregs {n}` is too small, this function needs {required}"));
                             self.errs.push(d);
                         }
                         count = n;
                     }
                     _ => {
-                        let d = self.d(
-                            op.span(),
-                            format!("`nregs {v}` is out of range (the limit is 65535)"),
-                        );
+                        let d = self.d(op.span(), format!("`nregs {v}` is out of range (the limit is 65535)"));
                         self.errs.push(d);
                     }
                 },
@@ -351,16 +331,12 @@ impl<'a, 'm> Fl<'a, 'm> {
         match op {
             Operand::Name(id) => match self.lookup_reg(id, true) {
                 Some(r) => r,
-                None if self.env.values.contains_key(&id.name) => Err(self.d(
-                    id.span,
-                    format!("expected a register, found constant `{}`", id.name),
-                )),
+                None if self.env.values.contains_key(&id.name) => {
+                    Err(self.d(id.span, format!("expected a register, found constant `{}`", id.name)))
+                }
                 None => Err(self.unknown_reg(id)),
             },
-            other => Err(self.d(
-                other.span(),
-                format!("expected a register, found {}", describe(other)),
-            )),
+            other => Err(self.d(other.span(), format!("expected a register, found {}", describe(other)))),
         }
     }
 
@@ -371,10 +347,7 @@ impl<'a, 'm> Fl<'a, 'm> {
                 Some(r) => r,
                 None => Err(self.unknown_reg(id)),
             },
-            other => Err(self.d(
-                other.span(),
-                format!("expected a register, found {}", describe(other)),
-            )),
+            other => Err(self.d(other.span(), format!("expected a register, found {}", describe(other)))),
         }
     }
 
@@ -389,10 +362,7 @@ impl<'a, 'm> Fl<'a, 'm> {
                 None => Err(self.unknown_reg(id)),
             },
             Operand::Expr(ce) => self.env.eval_known(ce),
-            other => Err(self.d(
-                other.span(),
-                format!("expected a register or an immediate, found {}", describe(other)),
-            )),
+            other => Err(self.d(other.span(), format!("expected a register or an immediate, found {}", describe(other)))),
         }
     }
 
@@ -401,8 +371,9 @@ impl<'a, 'm> Fl<'a, 'm> {
         match op {
             Operand::Name(id) => match self.env.values.get(&id.name) {
                 Some(v) => Ok(v.val.clone()),
-                None if self.regs.contains_key(&id.name) || raw_reg(&id.name).is_some() => Err(self
-                    .d(id.span, format!("expected an immediate, found register `{}`", id.name))),
+                None if self.regs.contains_key(&id.name) || raw_reg(&id.name).is_some() => {
+                    Err(self.d(id.span, format!("expected an immediate, found register `{}`", id.name)))
+                }
                 None => Err(self.env.unknown_value(id)),
             },
             other => self.imm(other),
@@ -417,8 +388,7 @@ impl<'a, 'm> Fl<'a, 'm> {
         match op {
             Operand::Float(..) => true,
             Operand::Name(id) => {
-                !self.regs.contains_key(&id.name)
-                    && matches!(self.env.values.get(&id.name), Some(v) if matches!(v.val, Val::Float(_)))
+                !self.regs.contains_key(&id.name) && matches!(self.env.values.get(&id.name), Some(v) if matches!(v.val, Val::Float(_)))
             }
             _ => false,
         }
@@ -469,10 +439,7 @@ impl<'a, 'm> Fl<'a, 'm> {
     fn label(&self, op: &Operand) -> Res<Label> {
         match op {
             Operand::Name(id) => self.label_id(id),
-            other => Err(self.d(
-                other.span(),
-                format!("expected a label, found {}", describe(other)),
-            )),
+            other => Err(self.d(other.span(), format!("expected a label, found {}", describe(other)))),
         }
     }
 
@@ -482,44 +449,26 @@ impl<'a, 'm> Fl<'a, 'm> {
                 Some(g) => Ok((g.index, g.ty)),
                 None => Err(self.env.unknown_global(id)),
             },
-            other => Err(self.d(
-                other.span(),
-                format!("expected a global name, found {}", describe(other)),
-            )),
+            other => Err(self.d(other.span(), format!("expected a global name, found {}", describe(other)))),
         }
     }
 
     fn offset(&self, op: Option<&Operand>) -> Res<u32> {
         let Some(op) = op else { return Ok(0) };
         match self.imm_only(op)? {
-            Val::Int(v) => u32::try_from(v)
-                .map_err(|_| self.d(op.span(), format!("offset {v} does not fit in u32"))),
+            Val::Int(v) => u32::try_from(v).map_err(|_| self.d(op.span(), format!("offset {v} does not fit in u32"))),
             Val::Float(_) => Err(self.d(op.span(), "float literal in an integer position")),
         }
     }
 
     fn ops<'i, const N: usize>(&self, i: &'i Inst) -> Res<&'i [Operand; N]> {
         <&[Operand; N]>::try_from(i.operands.as_slice()).map_err(|_| {
-            self.d(
-                i.mnemonic_span,
-                format!(
-                    "wrong number of operands for `{}`: expected {N}, found {}",
-                    i.mnemonic,
-                    i.operands.len()
-                ),
-            )
+            self.d(i.mnemonic_span, format!("wrong number of operands for `{}`: expected {N}, found {}", i.mnemonic, i.operands.len()))
         })
     }
 
     fn arity_range(&self, i: &Inst, lo: usize, hi: usize) -> Diagnostic {
-        self.d(
-            i.mnemonic_span,
-            format!(
-                "wrong number of operands for `{}`: expected {lo} or {hi}, found {}",
-                i.mnemonic,
-                i.operands.len()
-            ),
-        )
+        self.d(i.mnemonic_span, format!("wrong number of operands for `{}`: expected {lo} or {hi}, found {}", i.mnemonic, i.operands.len()))
     }
 
     // ---- emission: every instruction gets `loc` and its statement span ----
@@ -688,10 +637,7 @@ impl<'a, 'm> Fl<'a, 'm> {
             Shape::BrTable => {
                 let [a, list, def] = self.ops::<3>(i)?;
                 let Operand::Labels(ids, _) = list else {
-                    return Err(self.d(
-                        list.span(),
-                        format!("expected a label list `[a, b]`, found {}", describe(list)),
-                    ));
+                    return Err(self.d(list.span(), format!("expected a label list `[a, b]`, found {}", describe(list))));
                 };
                 let targets = ids.iter().map(|id| self.label_id(id)).collect::<Res<Vec<_>>>()?;
                 let def = self.label(def)?;
@@ -712,10 +658,7 @@ impl<'a, 'm> Fl<'a, 'm> {
                 Some(s) => Ok((id.clone(), s.index, s.params.clone(), s.results.clone())),
                 None => Err(self.env.unknown_function(id)),
             },
-            other => Err(self.d(
-                other.span(),
-                format!("expected a function name, found {}", describe(other)),
-            )),
+            other => Err(self.d(other.span(), format!("expected a function name, found {}", describe(other)))),
         }
     }
 
@@ -735,27 +678,13 @@ impl<'a, 'm> Fl<'a, 'm> {
         Ok(())
     }
 
-    fn check_sugar(
-        &self,
-        what: &str,
-        span: Span,
-        nargs: usize,
-        nres: usize,
-        params: usize,
-        results: usize,
-    ) -> Res<()> {
+    fn check_sugar(&self, what: &str, span: Span, nargs: usize, nres: usize, params: usize, results: usize) -> Res<()> {
         let s = |n: usize| if n == 1 { "" } else { "s" };
         if nargs != params {
-            return Err(self.d(
-                span,
-                format!("{what} takes {params} argument{}, found {nargs}", s(params)),
-            ));
+            return Err(self.d(span, format!("{what} takes {params} argument{}, found {nargs}", s(params))));
         }
         if nres != 0 && nres != results {
-            return Err(self.d(
-                span,
-                format!("{what} returns {results} value{}, found {nres} result registers", s(results)),
-            ));
+            return Err(self.d(span, format!("{what} returns {results} value{}, found {nres} result registers", s(results))));
         }
         Ok(())
     }
@@ -772,14 +701,7 @@ impl<'a, 'm> Fl<'a, 'm> {
         match i.operands.as_slice() {
             [Operand::Call(cs)] => {
                 let (id, index, params, results) = self.callee(&cs.callee)?;
-                self.check_sugar(
-                    &format!("`{}`", id.name),
-                    cs.span,
-                    cs.args.len(),
-                    cs.results.len(),
-                    params.len(),
-                    results.len(),
-                )?;
+                self.check_sugar(&format!("`{}`", id.name), cs.span, cs.args.len(), cs.results.len(), params.len(), results.len())?;
                 let res = cs.results.iter().map(|r| self.dst(r)).collect::<Res<Vec<_>>>()?;
                 let w = self.base;
                 for (k, (a, ty)) in cs.args.iter().zip(params.iter()).enumerate() {
@@ -799,10 +721,7 @@ impl<'a, 'm> Fl<'a, 'm> {
                 self.fb.call(index, base);
                 Ok(())
             }
-            _ => Err(self.d(
-                i.mnemonic_span,
-                "`call` takes `f(args) -> results` or `f, BASE`".to_string(),
-            )),
+            _ => Err(self.d(i.mnemonic_span, "`call` takes `f(args) -> results` or `f, BASE`".to_string())),
         }
     }
 
@@ -811,14 +730,7 @@ impl<'a, 'm> Fl<'a, 'm> {
             [Operand::Signature(sig), Operand::Call(cs)] => {
                 let params: Vec<Ty> = sig.params.iter().map(|t| t.ty).collect();
                 let results: Vec<Ty> = sig.results.iter().map(|t| t.ty).collect();
-                self.check_sugar(
-                    "the signature",
-                    cs.span,
-                    cs.args.len(),
-                    cs.results.len(),
-                    params.len(),
-                    results.len(),
-                )?;
+                self.check_sugar("the signature", cs.span, cs.args.len(), cs.results.len(), params.len(), results.len())?;
                 let res = cs.results.iter().map(|r| self.dst(r)).collect::<Res<Vec<_>>>()?;
                 // Index: a register, or an i32 immediate loaded after the arguments.
                 let reg_idx = match &cs.callee {
@@ -864,10 +776,7 @@ impl<'a, 'm> Fl<'a, 'm> {
                 self.fb.call_indirect(ty, idx_reg, base);
                 Ok(())
             }
-            _ => Err(self.d(
-                i.mnemonic_span,
-                "`call_indirect` takes `SIG, idx(args) -> results` or `SIG, idx, BASE`".to_string(),
-            )),
+            _ => Err(self.d(i.mnemonic_span, "`call_indirect` takes `SIG, idx(args) -> results` or `SIG, idx, BASE`".to_string())),
         }
     }
 
@@ -916,9 +825,7 @@ impl<'a, 'm> Fl<'a, 'm> {
                     _ => {
                         return Err(self.d(
                             op.span(),
-                            format!(
-                                "`ret` with an immediate needs a function with exactly one result, this one has {nres}"
-                            ),
+                            format!("`ret` with an immediate needs a function with exactly one result, this one has {nres}"),
                         ))
                     }
                 };
@@ -928,10 +835,11 @@ impl<'a, 'm> Fl<'a, 'm> {
                 self.mark(Op::Ret);
                 self.fb.ret(w);
             }
-            _ => return Err(self.d(i.mnemonic_span, format!(
-                "wrong number of operands for `ret`: expected 0 or 1, found {}",
-                i.operands.len()
-            ))),
+            _ => {
+                return Err(
+                    self.d(i.mnemonic_span, format!("wrong number of operands for `ret`: expected 0 or 1, found {}", i.operands.len()))
+                )
+            }
         }
         Ok(())
     }

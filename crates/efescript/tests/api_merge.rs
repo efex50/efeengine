@@ -21,10 +21,7 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(tag: &str) -> Scratch {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
         let dir = std::env::temp_dir().join(format!("efescript-merge-{tag}-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("temp dir");
         Scratch(dir)
@@ -54,11 +51,8 @@ fn log_index(game: &str, names: &[&str], version: u32) -> ApiIndex {
     r.set_game(game);
     r.define_namespace("engine.log", version, "engine", "Logging.").unwrap();
     for name in names {
-        r.register(
-            HostFn::new("engine.log", *name).doc("Log a line.").param("text", ApiType::Str),
-            |_, _, _| Ok(HostOk::Continue),
-        )
-        .unwrap();
+        r.register(HostFn::new("engine.log", *name).doc("Log a line.").param("text", ApiType::Str), |_, _, _| Ok(HostOk::Continue))
+            .unwrap();
     }
     r.index()
 }

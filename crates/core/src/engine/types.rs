@@ -219,7 +219,9 @@ pub enum TypeError {
     IdCollision { name: String, other: String, id: u32 },
     #[error("invalid layout: {0}")]
     Invalid(String),
-    #[error("cannot register {what}: API registration is closed once the game loop starts; register in setup or Plugin::build (mods declare theirs in mod.toml)")]
+    #[error(
+        "cannot register {what}: API registration is closed once the game loop starts; register in setup or Plugin::build (mods declare theirs in mod.toml)"
+    )]
     Closed { what: String },
 }
 

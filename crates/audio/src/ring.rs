@@ -48,11 +48,7 @@ pub fn channel(capacity_frames: usize, channels: usize) -> (RingWriter, RingRead
 
 fn channel_at(capacity_frames: usize, channels: usize, start: u32) -> (RingWriter, RingReader) {
     assert!(channels >= 1, "a ring needs at least one channel");
-    let samples = capacity_frames
-        .max(1)
-        .checked_mul(channels)
-        .and_then(usize::checked_next_power_of_two)
-        .expect("ring capacity overflow");
+    let samples = capacity_frames.max(1).checked_mul(channels).and_then(usize::checked_next_power_of_two).expect("ring capacity overflow");
     assert!((1..=1usize << 31).contains(&samples), "ring capacity must fit the 32-bit indices");
     let shared = Arc::new(Shared {
         buf: (0..samples).map(|_| AtomicU32::new(0)).collect(),
@@ -258,7 +254,12 @@ mod tests {
         let mut expect = 0.0_f32;
         for cycle in 0..500 {
             let frames = 1 + cycle % 7;
-            let data: Vec<f32> = (0..frames * 2).map(|_| { next += 1.0; next }).collect();
+            let data: Vec<f32> = (0..frames * 2)
+                .map(|_| {
+                    next += 1.0;
+                    next
+                })
+                .collect();
             assert_eq!(w.write(&data), data.len());
             let mut out = vec![0.0; frames * 2];
             assert_eq!(r.read(&mut out), out.len());
@@ -275,7 +276,12 @@ mod tests {
         let mut counter = 0.0_f32;
         let mut expect = 0.0_f32;
         for _ in 0..50 {
-            let data: Vec<f32> = (0..10).map(|_| { counter += 1.0; counter }).collect();
+            let data: Vec<f32> = (0..10)
+                .map(|_| {
+                    counter += 1.0;
+                    counter
+                })
+                .collect();
             assert_eq!(w.write(&data), 10);
             assert_eq!(r.available_frames(), 5);
             let mut out = [0.0; 10];

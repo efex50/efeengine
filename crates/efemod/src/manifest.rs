@@ -2,8 +2,8 @@
 
 use std::collections::HashSet;
 
-use efevm::api::json::{self, Value};
 use efevm::api::is_namespace;
+use efevm::api::json::{self, Value};
 
 use crate::error::PackageError;
 use crate::resolve::Dependency;
@@ -176,10 +176,7 @@ impl Manifest {
         }
         let p = &self.permissions;
         if p.namespaces.len() > MAX_NAMESPACES {
-            return err(format!(
-                "permissions.namespaces: {} entries (at most {MAX_NAMESPACES})",
-                p.namespaces.len()
-            ));
+            return err(format!("permissions.namespaces: {} entries (at most {MAX_NAMESPACES})", p.namespaces.len()));
         }
         let mut seen = HashSet::new();
         for (i, n) in p.namespaces.iter().enumerate() {
@@ -191,13 +188,15 @@ impl Manifest {
             }
         }
         if let Some(b) = p.budget
-            && !(1..=MAX_BUDGET).contains(&b) {
-                return err(format!("permissions.budget: {b} is not in 1..={MAX_BUDGET}"));
-            }
+            && !(1..=MAX_BUDGET).contains(&b)
+        {
+            return err(format!("permissions.budget: {b} is not in 1..={MAX_BUDGET}"));
+        }
         if let Some(m) = p.memory_pages
-            && !(1..=MAX_PAGES as u32).contains(&m) {
-                return err(format!("permissions.memory_pages: {m} is not in 1..={MAX_PAGES}"));
-            }
+            && !(1..=MAX_PAGES as u32).contains(&m)
+        {
+            return err(format!("permissions.memory_pages: {m} is not in 1..={MAX_PAGES}"));
+        }
         Ok(())
     }
 
@@ -225,9 +224,7 @@ impl Manifest {
         }
         let id = req_str(&root, "id")?;
         let vs = req_str(&root, "version")?;
-        let version: Version = vs
-            .parse()
-            .map_err(|e| PackageError::Manifest(format!("version: {} is not a version ({e})", show(&vs))))?;
+        let version: Version = vs.parse().map_err(|e| PackageError::Manifest(format!("version: {} is not a version ({e})", show(&vs))))?;
         let mut m = Manifest::new(id, version);
         m.name = opt_str(&root, "name")?;
         m.description = opt_str(&root, "description")?.filter(|s| !s.is_empty());
@@ -257,19 +254,14 @@ impl Manifest {
                 }
                 let did = match d.get("id") {
                     None => return err(format!("dependencies[{i}].id: required")),
-                    Some(x) => x
-                        .as_str()
-                        .ok_or_else(|| PackageError::Manifest(format!("dependencies[{i}].id: must be a string")))?,
+                    Some(x) => x.as_str().ok_or_else(|| PackageError::Manifest(format!("dependencies[{i}].id: must be a string")))?,
                 };
                 let rs = match d.get("req") {
                     None => return err(format!("dependencies[{i}].req: required")),
-                    Some(x) => x
-                        .as_str()
-                        .ok_or_else(|| PackageError::Manifest(format!("dependencies[{i}].req: must be a string")))?,
+                    Some(x) => x.as_str().ok_or_else(|| PackageError::Manifest(format!("dependencies[{i}].req: must be a string")))?,
                 };
-                let req: VersionReq = rs.parse().map_err(|_| {
-                    PackageError::Manifest(format!("dependencies[{i}].req: {} is not a range", show(rs)))
-                })?;
+                let req: VersionReq =
+                    rs.parse().map_err(|_| PackageError::Manifest(format!("dependencies[{i}].req: {} is not a range", show(rs))))?;
                 m.dependencies.push(Dependency { id: did.to_string(), req });
             }
         }
@@ -278,9 +270,7 @@ impl Manifest {
                 return err("permissions: must be an object");
             }
             if let Some(n) = v.get("namespaces") {
-                let a = n
-                    .as_array()
-                    .ok_or_else(|| PackageError::Manifest("permissions.namespaces: must be an array".into()))?;
+                let a = n.as_array().ok_or_else(|| PackageError::Manifest("permissions.namespaces: must be an array".into()))?;
                 for (i, x) in a.iter().enumerate() {
                     match x.as_str() {
                         Some(s) => m.permissions.namespaces.push(s.to_string()),
@@ -289,14 +279,11 @@ impl Manifest {
                 }
             }
             if let Some(b) = v.get("budget") {
-                m.permissions.budget = Some(
-                    b.as_u64().ok_or_else(|| PackageError::Manifest("permissions.budget: must be an integer".into()))?,
-                );
+                m.permissions.budget =
+                    Some(b.as_u64().ok_or_else(|| PackageError::Manifest("permissions.budget: must be an integer".into()))?);
             }
             if let Some(b) = v.get("memory_pages") {
-                let n = b
-                    .as_u64()
-                    .ok_or_else(|| PackageError::Manifest("permissions.memory_pages: must be an integer".into()))?;
+                let n = b.as_u64().ok_or_else(|| PackageError::Manifest("permissions.memory_pages: must be an integer".into()))?;
                 if n > u32::MAX as u64 {
                     return err(format!("permissions.memory_pages: {n} is not in 1..={MAX_PAGES}"));
                 }
@@ -471,4 +458,3 @@ fn quote(s: &str) -> String {
     o.push('"');
     o
 }
-

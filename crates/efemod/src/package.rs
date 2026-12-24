@@ -2,10 +2,10 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use crate::container;
 use crate::error::PackageError;
 use crate::limits::ReadLimits;
 use crate::manifest::Manifest;
-use crate::container;
 
 const ASSETS: &str = "assets/";
 
@@ -41,10 +41,7 @@ pub fn check_module(manifest: &Manifest, module: &efevm::Module) -> Result<(), P
             continue;
         }
         if covers(&manifest.id, ns) {
-            return Err(PackageError::Manifest(format!(
-                "the module imports `{ns}.{}` from its own namespace `{}`",
-                imp.name, manifest.id
-            )));
+            return Err(PackageError::Manifest(format!("the module imports `{ns}.{}` from its own namespace `{}`", imp.name, manifest.id)));
         }
         // `buke` (the Buke runtime, owner `engine`) needs no declaration: it touches only the
         // caller's own quota-limited heap.
@@ -85,8 +82,7 @@ impl Package {
         }
         let manifest_data = manifest_data.ok_or(PackageError::Missing("manifest.json"))?;
         let module_bytes = module_data.ok_or(PackageError::Missing("module.efvm"))?;
-        let text = std::str::from_utf8(&manifest_data)
-            .map_err(|_| PackageError::Manifest("manifest.json is not valid UTF-8".into()))?;
+        let text = std::str::from_utf8(&manifest_data).map_err(|_| PackageError::Manifest("manifest.json is not valid UTF-8".into()))?;
         let manifest = Manifest::from_json(text)?;
         let module = efevm::Module::decode(&module_bytes).map_err(PackageError::Module)?;
         check_module(&manifest, &module)?;
@@ -97,11 +93,7 @@ impl Package {
     /// checks the module against the manifest with [`check_module`]. Needs the `write`
     /// feature.
     #[cfg(feature = "write")]
-    pub fn write(
-        manifest: &Manifest,
-        module_bytes: &[u8],
-        assets: &BTreeMap<String, Vec<u8>>,
-    ) -> Result<Vec<u8>, PackageError> {
+    pub fn write(manifest: &Manifest, module_bytes: &[u8], assets: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, PackageError> {
         Self::write_with_roots(manifest, module_bytes, None, assets)
     }
 

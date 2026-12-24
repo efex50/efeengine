@@ -92,7 +92,13 @@ fn type_into(t: &mut UiTest, key: &str, text: &str) {
 }
 
 fn instances(t: &UiTest, name: &str) -> Vec<Entity> {
-    t.engine.world().query::<(Entity, &efeengine_core::engine::prefab::PrefabInstance)>().iter().filter(|(_, p)| p.prefab() == name).map(|(e, _)| e).collect()
+    t.engine
+        .world()
+        .query::<(Entity, &efeengine_core::engine::prefab::PrefabInstance)>()
+        .iter()
+        .filter(|(_, p)| p.prefab() == name)
+        .map(|(e, _)| e)
+        .collect()
 }
 
 // ----- scene systems ---------------------------------------------------------------------------
@@ -193,7 +199,14 @@ fn save_as_prefab_place_override_revert_apply_and_unpack_with_undo() {
     assert_eq!(prefab.entities.len(), 2, "the entity and its child");
     assert_eq!(prefab.entities[0].name.as_deref(), Some("hero"));
     assert!(prefab.entities.iter().all(|e| !e.components.contains_key("EditorId")));
-    assert_eq!(prefab.entities[0].components["Transform"]["position"], efeengine_core::ecs::SceneValue::List(vec![efeengine_core::ecs::SceneValue::Float(0.0), efeengine_core::ecs::SceneValue::Float(0.0)]), "a new prefab starts at the origin");
+    assert_eq!(
+        prefab.entities[0].components["Transform"]["position"],
+        efeengine_core::ecs::SceneValue::List(vec![
+            efeengine_core::ecs::SceneValue::Float(0.0),
+            efeengine_core::ecs::SceneValue::Float(0.0)
+        ]),
+        "a new prefab starts at the origin"
+    );
     let hero = entity(&t, "hero");
     assert!(t.engine.prefab_instance(hero).unwrap().is_root(), "the entity is an instance now");
     assert!(t.engine.prefab_instance(entity(&t, "pet")).is_some());
@@ -268,7 +281,13 @@ fn save_as_prefab_place_override_revert_apply_and_unpack_with_undo() {
     assert_ne!(std::fs::read_to_string(&file).unwrap(), file_before, "the prefab file was written");
     assert!(t.engine.prefab_overrides(pet_copy).is_empty(), "no overrides left on the source");
     assert_eq!(pos(&t, hero_pet).x, 3.0, "another instance follows the prefab");
-    assert_eq!(t.engine.load_prefab("Hero").unwrap().entities[1].components["Transform"]["position"], efeengine_core::ecs::SceneValue::List(vec![efeengine_core::ecs::SceneValue::Float(3.0), efeengine_core::ecs::SceneValue::Float(0.0)]));
+    assert_eq!(
+        t.engine.load_prefab("Hero").unwrap().entities[1].components["Transform"]["position"],
+        efeengine_core::ecs::SceneValue::List(vec![
+            efeengine_core::ecs::SceneValue::Float(3.0),
+            efeengine_core::ecs::SceneValue::Float(0.0)
+        ])
+    );
     // undo: file, links and the followed value are back
     undo(&mut t);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), file_before);

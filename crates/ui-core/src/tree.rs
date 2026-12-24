@@ -121,9 +121,10 @@ impl UiTree {
 
     /// Every live node with its id, in slot order.
     pub fn iter(&self) -> impl Iterator<Item = (WidgetId, &Node)> {
-        self.slots.iter().enumerate().filter_map(|(i, s)| {
-            s.node.as_ref().map(|n| (WidgetId { index: i as u32, generation: s.generation }, n))
-        })
+        self.slots
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| s.node.as_ref().map(|n| (WidgetId { index: i as u32, generation: s.generation }, n)))
     }
 
     pub fn parent(&self, id: WidgetId) -> Option<WidgetId> {

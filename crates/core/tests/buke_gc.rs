@@ -10,7 +10,7 @@ use efeengine_core::buke::abi::{self, RootMaps};
 use efeengine_core::efemod::{Manifest, Package};
 use efeengine_core::efevm::ValType::{F32, I64};
 use efeengine_core::efevm::*;
-use efeengine_core::mods::{Grant, LoadInput, ModRequest, ModOptions};
+use efeengine_core::mods::{Grant, LoadInput, ModOptions, ModRequest};
 use efeengine_core::prelude::*;
 use efeengine_core::scripting::{JitConfig, LogLevel, ModuleId, ScriptBackend, Scripting};
 
@@ -260,7 +260,11 @@ fn printer() -> Module {
 fn print_goes_to_the_log_with_the_module_name() {
     let (mut e, _) = engine();
     e.load_module("printer", &printer().encode()).unwrap();
-    assert!(e.scripting().log_lines().any(|l| l.level == LogLevel::Info && l.text == "[printer] hi there"), "{:?}", e.scripting().log_lines().collect::<Vec<_>>());
+    assert!(
+        e.scripting().log_lines().any(|l| l.level == LogLevel::Info && l.text == "[printer] hi there"),
+        "{:?}",
+        e.scripting().log_lines().collect::<Vec<_>>()
+    );
 }
 
 #[test]

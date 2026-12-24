@@ -63,12 +63,7 @@ impl Assets {
         let mut fs = font_system().write().expect("font system");
         let before: Vec<_> = fs.raw().db().faces().map(|f| f.id).collect();
         fs.load_font(Cow::Owned(bytes.to_vec()));
-        let family = fs
-            .raw()
-            .db()
-            .faces()
-            .find(|f| !before.contains(&f.id))
-            .and_then(|f| f.families.first().map(|(n, _)| n.clone()))?;
+        let family = fs.raw().db().faces().find(|f| !before.contains(&f.id)).and_then(|f| f.families.first().map(|(n, _)| n.clone()))?;
         let family: &'static str = Box::leak(family.into_boxed_str());
         let _ = self.fonts.insert(id, family);
         Some(family)
@@ -80,7 +75,9 @@ impl Assets {
         use crate::node::NodeKind;
         let mut keep = Vec::new();
         for id in model.text_inputs() {
-            let Some(NodeKind::TextInput { value, multiline: true, read_only: true, .. }) = model.find(id).map(|n| &n.kind) else { continue };
+            let Some(NodeKind::TextInput { value, multiline: true, read_only: true, .. }) = model.find(id).map(|n| &n.kind) else {
+                continue;
+            };
             keep.push(id);
             if self.editors.get(&id).is_none_or(|(v, _)| v != value) {
                 self.editors.insert(id, (value.clone(), iced_widget::text_editor::Content::with_text(value)));

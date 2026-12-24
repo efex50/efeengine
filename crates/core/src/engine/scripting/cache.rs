@@ -385,13 +385,7 @@ mod disk {
 
         /// A verified hit: the module bytes, or `None` (a stale pair is deleted).
         #[cfg(feature = "efa")]
-        fn lookup(
-            &mut self,
-            key: &str,
-            root: &str,
-            files: &dyn efa::asm::FileSource,
-            api_hash: u64,
-        ) -> Option<(Module, Vec<u8>)> {
+        fn lookup(&mut self, key: &str, root: &str, files: &dyn efa::asm::FileSource, api_hash: u64) -> Option<(Module, Vec<u8>)> {
             let (efvm, deps) = self.paths(key)?;
             let deps_text = fs::read_to_string(&deps).ok()?;
             let result = self.verify(&efvm, &deps_text, root, files, api_hash);
@@ -494,7 +488,7 @@ mod disk {
 #[cfg(feature = "efa")]
 mod compile {
     use super::*;
-    use efa::asm::{assemble_program, AsmOptions, Diagnostics, FileSource};
+    use efa::asm::{AsmOptions, Diagnostics, FileSource, assemble_program};
     use std::cell::RefCell;
 
     /// Records every successful `read` (path and blake3 of the contents).
@@ -787,7 +781,9 @@ mod tests {
     fn size_cap_evicts_oldest_pairs() {
         let dir = temp();
         let api = index(false);
-        let multi = |n: u32| MemSource::new().with(&format!("m{n}.efa"), &MAIN.replace("lib.efa", "lib.efa")).with("lib.efa", "pub const LIMIT = 5\n");
+        let multi = |n: u32| {
+            MemSource::new().with(&format!("m{n}.efa"), &MAIN.replace("lib.efa", "lib.efa")).with("lib.efa", "pub const LIMIT = 5\n")
+        };
         let run = |c: &mut ScriptCache, n: u32| c.compile("g", &format!("m{n}.efa"), &multi(n), &api, &AsmOptions::default()).map(|_| ());
         let mut a = cache(&dir);
         for n in [1, 2, 3] {

@@ -246,7 +246,14 @@ pub struct ScriptsInfo {
 
 impl Default for ScriptsInfo {
     fn default() -> Self {
-        ScriptsInfo { read: false, backend: ScriptBackend::default(), jit_available: false, stats: ScriptStats::default(), modules: Vec::new(), age: f32::INFINITY }
+        ScriptsInfo {
+            read: false,
+            backend: ScriptBackend::default(),
+            jit_available: false,
+            stats: ScriptStats::default(),
+            modules: Vec::new(),
+            age: f32::INFINITY,
+        }
     }
 }
 
@@ -311,7 +318,15 @@ pub struct DebugState {
 
 impl Default for DebugState {
     fn default() -> Self {
-        DebugState { expanded: HashSet::new(), tab: DebugTab::Logs, auto_scroll: true, truncated: HashSet::new(), fps_text: "60".into(), fps_limit: 60, fps_focused: false }
+        DebugState {
+            expanded: HashSet::new(),
+            tab: DebugTab::Logs,
+            auto_scroll: true,
+            truncated: HashSet::new(),
+            fps_text: "60".into(),
+            fps_limit: 60,
+            fps_focused: false,
+        }
     }
 }
 
@@ -381,7 +396,8 @@ fn menu_update(cx: &mut Ctx) {
                     }
                 }
                 DebugMsg::CopyAll => {
-                    let all = lines().lock().map(|s| s.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n")).unwrap_or_default();
+                    let all =
+                        lines().lock().map(|s| s.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n")).unwrap_or_default();
                     let _ = efeengine_core::clipboard::set_clipboard_text(&all);
                 }
                 DebugMsg::AutoScroll(on) | DebugMsg::Scrolled(on) => st.auto_scroll = on,
@@ -701,7 +717,13 @@ fn log_row(l: &Line, open: bool, truncated: bool) -> El<DebugMsg> {
     if long {
         slot = slot.child(button(if open { "^" } else { "v" }).key("expand").width(Size::Fill).on_click(DebugMsg::Toggle(id)));
     }
-    let r = row().class("wire-row").align(Align::Start).width(Size::Fill).key("row").child(body.class("wire-text").width(Size::Fill)).child(slot);
+    let r = row()
+        .class("wire-row")
+        .align(Align::Start)
+        .width(Size::Fill)
+        .key("row")
+        .child(body.class("wire-text").width(Size::Fill))
+        .child(slot);
     column![r, container().class("separator").key("sep")].width(Size::Fill)
 }
 
@@ -724,7 +746,13 @@ fn logs_tab(recent: &[Line], state: &DebugState) -> El<DebugMsg> {
     column![
         toolbar,
         container().class("separator").key("sep_logs_toolbar"),
-        scroll().width(Size::Fill).height(Size::Fill).key("log_scroll").follow_end(state.auto_scroll).on_scroll(DebugMsg::Scrolled).child(log),
+        scroll()
+            .width(Size::Fill)
+            .height(Size::Fill)
+            .key("log_scroll")
+            .follow_end(state.auto_scroll)
+            .on_scroll(DebugMsg::Scrolled)
+            .child(log),
     ]
     .width(Size::Fill)
     .height(Size::Fill)
@@ -736,14 +764,21 @@ fn console_tab(c: &ConsoleState) -> El<DebugMsg> {
         log = log.child(text("(type a Buke line and press Enter)").class("muted").class("wire-row").key("console_empty"));
     }
     for (i, e) in c.history.iter().enumerate() {
-        let mut entry = column![selectable_text(format!(">>> {}", e.input), true).key("in").class("wire-text").class("muted").width(Size::Fill)].width(Size::Fill);
+        let mut entry =
+            column![selectable_text(format!(">>> {}", e.input), true).key("in").class("wire-text").class("muted").width(Size::Fill)]
+                .width(Size::Fill);
         if !e.output.is_empty() {
             let out = selectable_text(e.output.clone(), true).key("out").class("wire-text").width(Size::Fill);
             entry = entry.child(if e.is_error { out.bold(true) } else { out });
         }
         log = log.child(entry.key(&format!("h{i}")));
     }
-    let field = text_input(c.input.clone()).class("wire-field").key("input").width(Size::Fill).on_input(DebugMsg::ConsoleInput).on_submit(DebugMsg::ConsoleSubmit);
+    let field = text_input(c.input.clone())
+        .class("wire-field")
+        .key("input")
+        .width(Size::Fill)
+        .on_input(DebugMsg::ConsoleInput)
+        .on_submit(DebugMsg::ConsoleSubmit);
     column![
         scroll().width(Size::Fill).height(Size::Fill).key("console_scroll").follow_end(true).child(log),
         container().class("separator").key("sep_console"),
@@ -761,7 +796,11 @@ fn edits_tab(state: &DebugState) -> El<DebugMsg> {
         .on_input(DebugMsg::FpsInput)
         .on_submit(DebugMsg::FpsSubmit)
         .on_focus(DebugMsg::FpsFocus);
-    scroll().width(Size::Fill).height(Size::Fill).key("edits").child(column![setting_row("fps", "Fps limit here (0=infinite)", field)].width(Size::Fill))
+    scroll()
+        .width(Size::Fill)
+        .height(Size::Fill)
+        .key("edits")
+        .child(column![setting_row("fps", "Fps limit here (0=infinite)", field)].width(Size::Fill))
 }
 
 /// One module slot: a line with the name, version, state and engine, and a muted detail line.
@@ -832,7 +871,9 @@ fn scripts_tab(info: &ScriptsInfo) -> El<DebugMsg> {
         col = col.child(text("(no scripts or mods loaded)").class("muted").class("wire-row").key("empty"));
     }
     if info.jit_available && info.backend != ScriptBackend::Interpreter && no_grant > 0 {
-        col = col.child(text(format!("{no_grant} mod(s) stay interpreted: no jit grant (Grant::jit)")).class("muted").class("wire-row").key("no_grant"));
+        col = col.child(
+            text(format!("{no_grant} mod(s) stay interpreted: no jit grant (Grant::jit)")).class("muted").class("wire-row").key("no_grant"),
+        );
     }
     for m in &info.modules {
         col = col.child(module_row(m).key(&format!("m{}", m.id.0)));
@@ -841,7 +882,15 @@ fn scripts_tab(info: &ScriptsInfo) -> El<DebugMsg> {
 }
 
 /// The whole window. `recent`: log lines, newest first.
-fn menu_view(fps: f32, state: &DebugState, console: &ConsoleState, recent: &[Line], scripts: &ScriptsInfo, extras: &[ExtraTab], extra_body: Option<El<DebugMsg>>) -> El<DebugMsg> {
+fn menu_view(
+    fps: f32,
+    state: &DebugState,
+    console: &ConsoleState,
+    recent: &[Line],
+    scripts: &ScriptsInfo,
+    extras: &[ExtraTab],
+    extra_body: Option<El<DebugMsg>>,
+) -> El<DebugMsg> {
     let header = row![
         text(format!("{fps:.0} fps")).class("muted").key("fps").width(Size::Px(90.0)),
         text("Debug Menu").key("title").width(Size::Fill).text_align(TextAlign::Center).font_size(18.0).bold(true),
@@ -862,7 +911,9 @@ fn menu_view(fps: f32, state: &DebugState, console: &ConsoleState, recent: &[Lin
     .align(Align::Center)
     .width(Size::Fill);
     for t in extras {
-        tabs = tabs.child(tab_button(t.title, &format!("tab_{}", t.id), DebugTab::Extra(t.id), state.tab)).child(container().class("separator-v").key(&format!("tab_sep_{}", t.id)));
+        tabs = tabs
+            .child(tab_button(t.title, &format!("tab_{}", t.id), DebugTab::Extra(t.id), state.tab))
+            .child(container().class("separator-v").key(&format!("tab_sep_{}", t.id)));
     }
     tabs = tabs.child(container().width(Size::Fill));
     column![
@@ -963,10 +1014,14 @@ impl Plugin for DebugMenuPlugin {
         engine
             .add_plugin(
                 // Only what the view shows wakes it (plus its first run and its own messages).
-                UiView::with("debug_menu", view)
-                    .layer(layer())
-                    .enabled(false)
-                    .when(changed::<DebugState>().or(changed::<Fps>()).or(changed::<ScriptsInfo>()).or(changed::<ConsoleState>()).or(changed::<LogTick>()).or(extra_wake())),
+                UiView::with("debug_menu", view).layer(layer()).enabled(false).when(
+                    changed::<DebugState>()
+                        .or(changed::<Fps>())
+                        .or(changed::<ScriptsInfo>())
+                        .or(changed::<ConsoleState>())
+                        .or(changed::<LogTick>())
+                        .or(extra_wake()),
+                ),
             )
             .expect("debug menu view");
     }
@@ -1228,10 +1283,23 @@ mod tests {
         assert!(t.ui().has_class(tab, "tab") && t.ui().has_class(tab, "tab-active"));
         assert!(!t.ui().has_class(t.id("debug_menu/tab_logs"), "tab-active"));
         assert!(!t.ui().has_class(t.id("debug_menu/tab_edits"), "tab-active"));
-        for k in ["scripts", "scripts/backend", "scripts/jit", "scripts/lanes", "scripts/conflicts", "scripts/overflows", "scripts/dropped", "scripts/modules_title"] {
+        for k in [
+            "scripts",
+            "scripts/backend",
+            "scripts/jit",
+            "scripts/lanes",
+            "scripts/conflicts",
+            "scripts/overflows",
+            "scripts/dropped",
+            "scripts/modules_title",
+        ] {
             assert!(t.ui().find(&format!("debug_menu/{k}")).is_some(), "Scripts tab has `{k}`");
         }
-        assert!(t.ui().find("debug_menu/log_scroll").is_none() && t.ui().find("debug_menu/edits").is_none() && t.ui().find("debug_menu/copy_all").is_none());
+        assert!(
+            t.ui().find("debug_menu/log_scroll").is_none()
+                && t.ui().find("debug_menu/edits").is_none()
+                && t.ui().find("debug_menu/copy_all").is_none()
+        );
         assert!(t.ui().has_class(t.id("debug_menu/scripts/backend/sep"), "separator"));
         let want = efeengine_core::scripting::ScriptBackend::default();
         assert_eq!(t.text("debug_menu/scripts/backend/label"), "Backend");
@@ -1695,7 +1763,11 @@ mod tests {
         focus_fps(&mut t);
         t.set_text(FPS_INPUT, "75");
         t.step(1);
-        t.engine.inject(InputEvent::with_time(InputEventKind::key(KeyCode::Escape, Key::Named(NamedKey::Escape), ElementState::Pressed, false, Modifiers::NONE), 0, WindowId::MAIN));
+        t.engine.inject(InputEvent::with_time(
+            InputEventKind::key(KeyCode::Escape, Key::Named(NamedKey::Escape), ElementState::Pressed, false, Modifiers::NONE),
+            0,
+            WindowId::MAIN,
+        ));
         t.step(3);
         assert!(!t.capture().keyboard);
         assert_eq!(t.backend().focused(), None);
@@ -2164,8 +2236,19 @@ mod fallback_tests {
             e.add_system(Stage::Update, |_| {}).name("game_system");
             let w = e.world_mut();
             w.spawn((Camera::orthographic_2d(), Transform::default(), Name::new("camera"), EditorId { id: 1 }));
-            let sun = w.spawn((Name::new("sun"), EditorId { id: 2 }, Transform::from_position(Vec2::new(-12.5, 3.0)), Sprite::default().with_size(Vec2::new(80.0, 80.0))));
-            w.spawn((Name::new("planet"), EditorId { id: 3 }, Transform::from_position(Vec2::new(9.0, 0.0)), Parent::new(sun), Sprite::default().with_size(Vec2::new(36.0, 36.0))));
+            let sun = w.spawn((
+                Name::new("sun"),
+                EditorId { id: 2 },
+                Transform::from_position(Vec2::new(-12.5, 3.0)),
+                Sprite::default().with_size(Vec2::new(80.0, 80.0)),
+            ));
+            w.spawn((
+                Name::new("planet"),
+                EditorId { id: 3 },
+                Transform::from_position(Vec2::new(9.0, 0.0)),
+                Parent::new(sun),
+                Sprite::default().with_size(Vec2::new(36.0, 36.0)),
+            ));
             w.spawn((Name::new("crate"), EditorId { id: 4 }, Transform::default()));
         });
         // The editor needs room: this is the size the window opens with.
@@ -2250,12 +2333,29 @@ mod fallback_tests {
             e.add_system(Stage::Update, |_| {}).name("hud");
             e.add_system(Stage::PostUpdate, |_| {}).name("camera_follow");
             e.set_global_system("hud").unwrap();
-            let scene = efeengine_core::ecs::Scene { format: 1, name: "level_1".into(), requires: vec![], systems: vec!["coin_collect".into(), "hud".into()], entities: vec![] };
+            let scene = efeengine_core::ecs::Scene {
+                format: 1,
+                name: "level_1".into(),
+                requires: vec![],
+                systems: vec!["coin_collect".into(), "hud".into()],
+                entities: vec![],
+            };
             e.load_scene(&scene).expect("scene");
             let w = e.world_mut();
             w.spawn((Camera::orthographic_2d(), Transform::default(), Name::new("camera"), EditorId { id: 1 }));
-            let crate_ = w.spawn((Name::new("crate"), EditorId { id: 2 }, Transform::from_position(Vec2::new(30.0, 10.0)), Sprite::default().with_size(Vec2::new(40.0, 40.0))));
-            w.spawn((Name::new("lid"), EditorId { id: 3 }, Transform::from_position(Vec2::new(0.0, 22.0)), Parent::new(crate_), Sprite::default().with_size(Vec2::new(40.0, 6.0))));
+            let crate_ = w.spawn((
+                Name::new("crate"),
+                EditorId { id: 2 },
+                Transform::from_position(Vec2::new(30.0, 10.0)),
+                Sprite::default().with_size(Vec2::new(40.0, 40.0)),
+            ));
+            w.spawn((
+                Name::new("lid"),
+                EditorId { id: 3 },
+                Transform::from_position(Vec2::new(0.0, 22.0)),
+                Parent::new(crate_),
+                Sprite::default().with_size(Vec2::new(40.0, 6.0)),
+            ));
         });
         r.fb.borrow_mut().resize((640.0, 600.0), 1.0);
         r.click("tab_editor");
@@ -2280,7 +2380,17 @@ mod fallback_tests {
         let prefabs = shoot(&mut r, &mut shooter, "step4_prefabs");
         // The placed copy, with its position moved: an overridden field.
         let placed = r.engine.resources().get::<crate::editor::EditorSelection>().unwrap().entity.expect("the copy is selected");
-        r.engine.set_component_field(placed, "Transform", "position", efeengine_core::ecs::SceneValue::List(vec![efeengine_core::ecs::SceneValue::Float(75.0), efeengine_core::ecs::SceneValue::Float(-20.0)])).unwrap();
+        r.engine
+            .set_component_field(
+                placed,
+                "Transform",
+                "position",
+                efeengine_core::ecs::SceneValue::List(vec![
+                    efeengine_core::ecs::SceneValue::Float(75.0),
+                    efeengine_core::ecs::SceneValue::Float(-20.0),
+                ]),
+            )
+            .unwrap();
         r.click("editor/left/hierarchy");
         r.frames(10);
         let inspector = shoot(&mut r, &mut shooter, "step4_prefab_inspector");
@@ -2300,7 +2410,9 @@ mod fallback_tests {
         // collapsed rows: a short line, a line that fits, wide lines, a multi-line one
         let mut r = Rig::new();
         log_line("Row 1: Small log");
-        log_line("The quick brown fox jumps over the lazy dog and keeps running through the whole engine log until it is far too long for one row.");
+        log_line(
+            "The quick brown fox jumps over the lazy dog and keeps running through the whole engine log until it is far too long for one row.",
+        );
         log_line("[warn] Row 3: selectable text, select it and press Ctrl+C");
         let multi = log_line("[error] first line of a multi-line log\nsecond line\nthird line");
         let wide = log_line("Another wide line: sphinx of black quartz, judge my vow, then keep going for a long while past the edge.");

@@ -1,8 +1,8 @@
 use super::panel::format_value;
 use super::*;
-use crate::{NodeKind, UiViews};
 use crate::debug_menu::{DebugMenuPlugin, VIEW_RUNS};
 use crate::testing::UiTest;
+use crate::{NodeKind, UiViews};
 use efeengine_core::ecs::{SceneValue, entity_to_bits};
 
 #[script_component(name = "Knob")]
@@ -53,7 +53,12 @@ fn world_setup(e: &mut Engine) {
     e.add_system(Stage::RenderExtract, watch_draw).order(-10).name("watch_draw");
     let w = e.world_mut();
     w.spawn((Camera::orthographic_2d(), Transform::default()));
-    let hero = w.spawn((Name::new("hero"), EditorId { id: 1 }, Transform::from_position(Vec2::new(1.5, 2.0)), Sprite::default().with_size(Vec2::new(10.0, 20.0))));
+    let hero = w.spawn((
+        Name::new("hero"),
+        EditorId { id: 1 },
+        Transform::from_position(Vec2::new(1.5, 2.0)),
+        Sprite::default().with_size(Vec2::new(10.0, 20.0)),
+    ));
     w.spawn((Name::new("pet"), EditorId { id: 2 }, Transform::default(), Parent::new(hero)));
     w.spawn((Name::new("rock"), EditorId { id: 3 }, Transform::default(), Knob { level: 4, ..Default::default() }));
 }
@@ -87,7 +92,13 @@ fn ticks(t: &UiTest) -> u32 {
 }
 
 pub(super) fn entity(t: &UiTest, name: &str) -> Entity {
-    t.engine.world().query::<(Entity, &Name)>().iter().find(|(_, n)| n.0 == name).map(|(e, _)| e).unwrap_or_else(|| panic!("no entity `{name}`"))
+    t.engine
+        .world()
+        .query::<(Entity, &Name)>()
+        .iter()
+        .find(|(_, n)| n.0 == name)
+        .map(|(e, _)| e)
+        .unwrap_or_else(|| panic!("no entity `{name}`"))
 }
 
 pub(super) fn x_of(t: &UiTest, name: &str) -> f32 {
@@ -122,7 +133,18 @@ fn the_tab_exists_only_with_the_plugin() {
     assert_eq!(t.resource::<crate::debug_menu::DebugState>().tab, DebugTab::Extra(TAB));
     assert!(t.ui().has_class(t.id("debug_menu/tab_editor"), "tab-active"));
     assert!(!t.ui().has_class(t.id("debug_menu/tab_logs"), "tab-active"));
-    for k in ["toolbar/edit", "toolbar/play", "toolbar/pause", "toolbar/step", "toolbar/stop", "options/keep", "options/status", "hierarchy/filter", "hierarchy/list", "inspector"] {
+    for k in [
+        "toolbar/edit",
+        "toolbar/play",
+        "toolbar/pause",
+        "toolbar/step",
+        "toolbar/stop",
+        "options/keep",
+        "options/status",
+        "hierarchy/filter",
+        "hierarchy/list",
+        "inspector",
+    ] {
         assert!(t.ui().find(&format!("debug_menu/editor/{k}")).is_some(), "Editor tab has `{k}`");
     }
     // other tabs still work and the editor body goes away
@@ -155,7 +177,8 @@ fn edit_freezes_the_game_and_only_the_game() {
 #[test]
 fn play_runs_the_game_and_stop_restores_the_world_and_the_flags() {
     let mut t = editor();
-    let (x0, flags0) = (x_of(&t, "hero"), t.engine.system_states(Stage::Update).into_iter().map(|(n, e)| (n.to_string(), e)).collect::<Vec<_>>());
+    let (x0, flags0) =
+        (x_of(&t, "hero"), t.engine.system_states(Stage::Update).into_iter().map(|(n, e)| (n.to_string(), e)).collect::<Vec<_>>());
     press(&mut t, "play");
     assert_eq!(mode(&t), EditorMode::Play);
     assert!(t.ui().has_class(t.id("debug_menu/editor/toolbar/play"), "tab-active"));
@@ -485,7 +508,15 @@ fn an_idle_editor_does_not_rebuild_the_view() {
     t.step(30);
     let runs = || VIEW_RUNS.load(std::sync::atomic::Ordering::Relaxed);
     let before = runs();
-    let tick = |t: &UiTest| (t.engine.resources().changed_tick::<EditorPanel>(), t.engine.resources().changed_tick::<EditorState>(), t.engine.resources().changed_tick::<EditorSelection>(), t.engine.resources().changed_tick::<crate::debug_menu::DebugState>(), t.engine.resources().changed_tick::<crate::debug_menu::Fps>());
+    let tick = |t: &UiTest| {
+        (
+            t.engine.resources().changed_tick::<EditorPanel>(),
+            t.engine.resources().changed_tick::<EditorState>(),
+            t.engine.resources().changed_tick::<EditorSelection>(),
+            t.engine.resources().changed_tick::<crate::debug_menu::DebugState>(),
+            t.engine.resources().changed_tick::<crate::debug_menu::Fps>(),
+        )
+    };
     let ticks0 = tick(&t);
     t.step(180);
     assert_eq!(tick(&t), ticks0, "which resource changed");
@@ -767,7 +798,17 @@ fn escape_while_typing_drops_the_text() {
     t.step(2);
     t.set_text(&x, "55");
     t.step(2);
-    t.engine.inject(InputEvent::with_time(InputEventKind::key(KeyCode::Escape, Key::Named(efeengine_core::input::NamedKey::Escape), ElementState::Pressed, false, Modifiers::NONE), 0, WindowId::MAIN));
+    t.engine.inject(InputEvent::with_time(
+        InputEventKind::key(
+            KeyCode::Escape,
+            Key::Named(efeengine_core::input::NamedKey::Escape),
+            ElementState::Pressed,
+            false,
+            Modifiers::NONE,
+        ),
+        0,
+        WindowId::MAIN,
+    ));
     t.step(1);
     t.focus(&x, false);
     t.step(3);
@@ -977,7 +1018,10 @@ fn a_whole_session_undoes_and_redoes_to_the_exact_states() {
     // a new edit empties the redo side
     click_button(&mut t, "toolbar/undo");
     pick(&mut t, "stone");
-    { let k = val_key(&t, "Knob", "level"); type_into(&mut t, &k, "77"); }
+    {
+        let k = val_key(&t, "Knob", "level");
+        type_into(&mut t, &k, "77");
+    }
     assert_eq!(ui_state(&t).redo_len, 0);
 }
 
@@ -1038,7 +1082,10 @@ fn shortcuts_are_ignored_while_a_text_input_has_focus() {
 fn shortcuts_do_nothing_when_the_editor_tab_is_not_showing() {
     let mut t = editor();
     pick(&mut t, "hero");
-    { let k = elem_key(&t, "Transform", "position", 0); type_into(&mut t, &k, "5"); }
+    {
+        let k = elem_key(&t, "Transform", "position", 0);
+        type_into(&mut t, &k, "5");
+    }
     t.click("debug_menu/tab_logs");
     t.step(3);
     ctrl_key(&mut t, KeyCode::Z, "z", false);
@@ -1050,7 +1097,10 @@ fn edits_work_in_play_and_stop_takes_them_back() {
     let mut t = editor();
     pick(&mut t, "rock");
     press(&mut t, "play");
-    { let k = val_key(&t, "Knob", "level"); type_into(&mut t, &k, "9"); }
+    {
+        let k = val_key(&t, "Knob", "level");
+        type_into(&mut t, &k, "9");
+    }
     assert_eq!(knob(&t).1, 9, "a live edit");
     assert_eq!(ui_state(&t).undo_len, 1);
     press(&mut t, "stop");
@@ -1061,7 +1111,10 @@ fn edits_work_in_play_and_stop_takes_them_back() {
     t.set_checked("debug_menu/editor/options/keep", true);
     t.step(2);
     press(&mut t, "play");
-    { let k = val_key(&t, "Knob", "level"); type_into(&mut t, &k, "11"); }
+    {
+        let k = val_key(&t, "Knob", "level");
+        type_into(&mut t, &k, "11");
+    }
     press(&mut t, "stop");
     assert_eq!(knob(&t).1, 11);
 }
@@ -1091,7 +1144,10 @@ fn save_as_writes_a_file_that_loads_back_and_the_dirty_marker_follows() {
     assert!(t.ui().is_enabled(t.id(&format!("{SCENE}/bar/save_as"))));
 
     pick(&mut t, "hero");
-    { let k = elem_key(&t, "Transform", "position", 0); type_into(&mut t, &k, "12"); }
+    {
+        let k = elem_key(&t, "Transform", "position", 0);
+        type_into(&mut t, &k, "12");
+    }
     assert_eq!(scene_label(&t), "Scene: (none) *", "an edit marks the scene dirty");
     // Save As needs a path
     click_button(&mut t, "scene/bar/save_as");
@@ -1111,7 +1167,10 @@ fn save_as_writes_a_file_that_loads_back_and_the_dirty_marker_follows() {
     assert!(text.contains("12"), "the edit is in the file");
     assert!(text.contains("name: Some(\"hero\")"), "names live in the scene file");
     assert!(!std::path::Path::new(&format!("{path}.names")).exists(), "no sidecar file any more");
-    assert!(scene.entities.iter().any(|e| e.name.as_deref() == Some("pet")) && scene.entities.iter().any(|e| e.name.as_deref() == Some("rock")), "every name is in the file");
+    assert!(
+        scene.entities.iter().any(|e| e.name.as_deref() == Some("pet")) && scene.entities.iter().any(|e| e.name.as_deref() == Some("rock")),
+        "every name is in the file"
+    );
 
     // change the world, then Load: the file's world comes back, with names and the tree
     let saved = dump(&t);
@@ -1139,7 +1198,10 @@ fn save_as_writes_a_file_that_loads_back_and_the_dirty_marker_follows() {
 
     // Save writes back to the same file
     pick(&mut t, "rock");
-    { let k = val_key(&t, "Knob", "level"); type_into(&mut t, &k, "31"); }
+    {
+        let k = val_key(&t, "Knob", "level");
+        type_into(&mut t, &k, "31");
+    }
     assert_eq!(scene_label(&t), "Scene: roundtrip *");
     click_button(&mut t, "scene/bar/save");
     assert_eq!(scene_label(&t), "Scene: roundtrip");
@@ -1256,7 +1318,11 @@ fn splitter_hover_and_drag_updates_and_clamps_left_width_main() {
 
     t.engine.inject(InputEvent::with_time(InputEventKind::MouseMotion { pos: (240.0, 200.0), delta: (0.0, 0.0) }, 0, WindowId::MAIN));
     t.step(1);
-    t.engine.inject(InputEvent::with_time(InputEventKind::MouseButton { button: MouseButton::Left, state: ElementState::Pressed, pos: (240.0, 200.0) }, 0, WindowId::MAIN));
+    t.engine.inject(InputEvent::with_time(
+        InputEventKind::MouseButton { button: MouseButton::Left, state: ElementState::Pressed, pos: (240.0, 200.0) },
+        0,
+        WindowId::MAIN,
+    ));
     t.step(1);
     assert!(ui_state(&t).splitter_dragging);
 
@@ -1275,7 +1341,11 @@ fn splitter_hover_and_drag_updates_and_clamps_left_width_main() {
     t.step(2);
     assert_eq!(ui_state(&t).left_width_main, max_left);
 
-    t.engine.inject(InputEvent::with_time(InputEventKind::MouseButton { button: MouseButton::Left, state: ElementState::Released, pos: (2000.0, 200.0) }, 0, WindowId::MAIN));
+    t.engine.inject(InputEvent::with_time(
+        InputEventKind::MouseButton { button: MouseButton::Left, state: ElementState::Released, pos: (2000.0, 200.0) },
+        0,
+        WindowId::MAIN,
+    ));
     t.hover("debug_menu/editor/sep_mid", false);
     t.step(2);
     assert!(!ui_state(&t).splitter_dragging);
@@ -1290,11 +1360,19 @@ fn left_width_main_and_detached_are_independent() {
     t.step(2);
     t.engine.inject(InputEvent::with_time(InputEventKind::MouseMotion { pos: (240.0, 200.0), delta: (0.0, 0.0) }, 0, WindowId::MAIN));
     t.step(1);
-    t.engine.inject(InputEvent::with_time(InputEventKind::MouseButton { button: MouseButton::Left, state: ElementState::Pressed, pos: (240.0, 200.0) }, 0, WindowId::MAIN));
+    t.engine.inject(InputEvent::with_time(
+        InputEventKind::MouseButton { button: MouseButton::Left, state: ElementState::Pressed, pos: (240.0, 200.0) },
+        0,
+        WindowId::MAIN,
+    ));
     t.step(1);
     t.engine.inject(InputEvent::with_time(InputEventKind::MouseMotion { pos: (300.0, 200.0), delta: (60.0, 0.0) }, 0, WindowId::MAIN));
     t.step(2);
-    t.engine.inject(InputEvent::with_time(InputEventKind::MouseButton { button: MouseButton::Left, state: ElementState::Released, pos: (300.0, 200.0) }, 0, WindowId::MAIN));
+    t.engine.inject(InputEvent::with_time(
+        InputEventKind::MouseButton { button: MouseButton::Left, state: ElementState::Released, pos: (300.0, 200.0) },
+        0,
+        WindowId::MAIN,
+    ));
     t.hover("debug_menu/editor/sep_mid", false);
     t.step(2);
     assert_eq!(ui_state(&t).left_width_main, 300.0);
@@ -1310,11 +1388,19 @@ fn left_width_main_and_detached_are_independent() {
     t.step(2);
     t.engine.inject(InputEvent::with_time(InputEventKind::MouseMotion { pos: (240.0, 200.0), delta: (0.0, 0.0) }, 0, det_win));
     t.step(1);
-    t.engine.inject(InputEvent::with_time(InputEventKind::MouseButton { button: MouseButton::Left, state: ElementState::Pressed, pos: (240.0, 200.0) }, 0, det_win));
+    t.engine.inject(InputEvent::with_time(
+        InputEventKind::MouseButton { button: MouseButton::Left, state: ElementState::Pressed, pos: (240.0, 200.0) },
+        0,
+        det_win,
+    ));
     t.step(1);
     t.engine.inject(InputEvent::with_time(InputEventKind::MouseMotion { pos: (190.0, 200.0), delta: (-50.0, 0.0) }, 0, det_win));
     t.step(2);
-    t.engine.inject(InputEvent::with_time(InputEventKind::MouseButton { button: MouseButton::Left, state: ElementState::Released, pos: (190.0, 200.0) }, 0, det_win));
+    t.engine.inject(InputEvent::with_time(
+        InputEventKind::MouseButton { button: MouseButton::Left, state: ElementState::Released, pos: (190.0, 200.0) },
+        0,
+        det_win,
+    ));
     t.hover("editor_panel/editor/sep_mid", false);
     t.step(2);
     assert_eq!(ui_state(&t).left_width_detached, 190.0);

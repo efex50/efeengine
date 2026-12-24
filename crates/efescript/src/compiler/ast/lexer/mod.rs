@@ -1,33 +1,27 @@
-
-
-
 impl std::fmt::Display for LineColumn {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "line {}, column {}", self.line, self.column)
     }
 }
 
-#[derive(Clone,Debug,PartialEq,Eq)]
-pub struct Position{
-    pub start:LineColumn,
-    pub end:LineColumn
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Position {
+    pub start: LineColumn,
+    pub end: LineColumn,
 }
-#[derive(Clone,Debug,PartialEq,Eq)]
-pub struct LineColumn{
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LineColumn {
     pub line: u64,
-    pub column:u64
+    pub column: u64,
 }
-
-
 
 #[repr(u8)]
-#[derive(Debug,PartialEq,Clone)]
-pub enum LexerTokenType{
+#[derive(Debug, PartialEq, Clone)]
+pub enum LexerTokenType {
     Number(i64),
-    Ident (String),
-    
-    //  operator signs
+    Ident(String),
 
+    //  operator signs
     /// sign +
     Plus,
     /// sign -
@@ -46,8 +40,7 @@ pub enum LexerTokenType{
     Or,
     /// sign !
     Exclamation,
-    
-    
+
     /// sign '
     Quote,
     /// sign "
@@ -88,7 +81,6 @@ pub enum LexerTokenType{
     /// tab space
     TabSpace,
 
-
     /// end of line
     EOL,
     /// end of file
@@ -99,13 +91,13 @@ impl LexerTokenType {
     pub fn get_inner_str(&self) -> Option<&String> {
         match &self {
             LexerTokenType::Ident(s) => Some(s),
-            _ => None
+            _ => None,
         }
     }
     pub fn get_inner_str_owned(self) -> Option<String> {
         match self {
             LexerTokenType::Ident(s) => Some(s),
-            _ => None
+            _ => None,
         }
     }
     /// short human readable description used in error messages
@@ -132,16 +124,15 @@ impl LexerTokenType {
     pub fn get_inner_num(&self) -> Option<&i64> {
         match self {
             LexerTokenType::Number(n) => Some(n),
-            _ => None
+            _ => None,
         }
     }
 }
 
-
-#[derive(Debug,Clone)]
-pub struct LexerTokens{
-    pub token_type:LexerTokenType,
-    pub pos:Position
+#[derive(Debug, Clone)]
+pub struct LexerTokens {
+    pub token_type: LexerTokenType,
+    pub pos: Position,
 }
 
 fn sym_token_type(c: char) -> Option<LexerTokenType> {
@@ -179,33 +170,29 @@ fn sym_token_type(c: char) -> Option<LexerTokenType> {
 }
 
 impl LexerTokens {
-
-    pub fn len(&self) -> u64{
+    pub fn len(&self) -> u64 {
         self.pos.end.column.saturating_sub(self.pos.start.column)
     }
-    pub fn is_empty(&self) -> bool{
+    pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
-    pub fn str_to_token<S:Into<String>>(str:S) -> Vec<Self>{
-        let str:String = str.into();
+    pub fn str_to_token<S: Into<String>>(str: S) -> Vec<Self> {
+        let str: String = str.into();
         Self::get_tokens_merged(&str)
     }
-    pub fn string_to_token(str:&str) -> Vec<Self>{
+    pub fn string_to_token(str: &str) -> Vec<Self> {
         Self::get_tokens_merged(str)
     }
 
     // does the space merging
-    fn get_tokens_merged(str:&str) -> Vec<Self>{
+    fn get_tokens_merged(str: &str) -> Vec<Self> {
         let tokens = Self::to_token_inner(str);
         Self::merge_spaces(tokens)
     }
 
-    fn new(start:LineColumn,end:LineColumn,tok_type:LexerTokenType) -> Self{
-        Self {
-            token_type: tok_type,
-            pos: Position { start, end }
-        }
+    fn new(start: LineColumn, end: LineColumn, tok_type: LexerTokenType) -> Self {
+        Self { token_type: tok_type, pos: Position { start, end } }
     }
 
     /// Tokenizes the text. The last token is always `EOF`.
@@ -214,7 +201,7 @@ impl LexerTokens {
     /// * `"..."` produces one `Str` token (escapes `\n \t \r \0 \\ \" \xNN`); a malformed
     ///   literal produces a `StrErr` token.
     /// * a run of other characters is a `Number` (decimal) or an `Ident`.
-    fn to_token_inner(str:&str) -> Vec<LexerTokens>{
+    fn to_token_inner(str: &str) -> Vec<LexerTokens> {
         let chars: Vec<char> = str.chars().collect();
         let mut i = 0usize;
         let (mut line, mut column) = (1u64, 1u64);
@@ -244,12 +231,36 @@ impl LexerTokens {
                     if ch == '\\' {
                         let esc = chars.get(i).copied();
                         match esc {
-                            Some('n') => { bytes.push(b'\n'); i += 1; column += 1; }
-                            Some('t') => { bytes.push(b'\t'); i += 1; column += 1; }
-                            Some('r') => { bytes.push(b'\r'); i += 1; column += 1; }
-                            Some('0') => { bytes.push(0); i += 1; column += 1; }
-                            Some('\\') => { bytes.push(b'\\'); i += 1; column += 1; }
-                            Some('"') => { bytes.push(b'"'); i += 1; column += 1; }
+                            Some('n') => {
+                                bytes.push(b'\n');
+                                i += 1;
+                                column += 1;
+                            }
+                            Some('t') => {
+                                bytes.push(b'\t');
+                                i += 1;
+                                column += 1;
+                            }
+                            Some('r') => {
+                                bytes.push(b'\r');
+                                i += 1;
+                                column += 1;
+                            }
+                            Some('0') => {
+                                bytes.push(0);
+                                i += 1;
+                                column += 1;
+                            }
+                            Some('\\') => {
+                                bytes.push(b'\\');
+                                i += 1;
+                                column += 1;
+                            }
+                            Some('"') => {
+                                bytes.push(b'"');
+                                i += 1;
+                                column += 1;
+                            }
                             Some('x') => {
                                 let h1 = chars.get(i + 1).and_then(|c| c.to_digit(16));
                                 let h2 = chars.get(i + 2).and_then(|c| c.to_digit(16));
@@ -296,11 +307,7 @@ impl LexerTokens {
             }
 
             if c == ';' {
-                tokens.push(LexerTokens::new(
-                    start,
-                    LineColumn { line, column: column + 1 },
-                    LexerTokenType::SemiColon,
-                ));
+                tokens.push(LexerTokens::new(start, LineColumn { line, column: column + 1 }, LexerTokenType::SemiColon));
                 // comment: drop everything up to (not including) the newline
                 while i < chars.len() && chars[i] != '\n' {
                     i += 1;
@@ -311,11 +318,7 @@ impl LexerTokens {
 
             if let Some(tt) = sym_token_type(c) {
                 let is_eol = tt == LexerTokenType::EOL;
-                tokens.push(LexerTokens::new(
-                    start,
-                    LineColumn { line, column: column + 1 },
-                    tt,
-                ));
+                tokens.push(LexerTokens::new(start, LineColumn { line, column: column + 1 }, tt));
                 i += 1;
                 if is_eol {
                     line += 1;
@@ -351,7 +354,7 @@ impl LexerTokens {
     }
 
     /// merges runs of the same kind of whitespace into one token
-    fn merge_spaces(v:Vec<Self>) -> Vec<Self>{
+    fn merge_spaces(v: Vec<Self>) -> Vec<Self> {
         let mut t: Vec<Self> = Vec::new();
         for x in v {
             let is_ws = x.token_type == LexerTokenType::Space || x.token_type == LexerTokenType::TabSpace;
@@ -368,28 +371,21 @@ impl LexerTokens {
         t
     }
 
-    pub fn trim_spaces(v:Vec<Self>) -> Vec<Self>{
-        v.into_iter()
-            .filter(|x| !(x.token_type == LexerTokenType::Space || x.token_type == LexerTokenType::TabSpace) )
-            .collect()
+    pub fn trim_spaces(v: Vec<Self>) -> Vec<Self> {
+        v.into_iter().filter(|x| !(x.token_type == LexerTokenType::Space || x.token_type == LexerTokenType::TabSpace)).collect()
     }
-
 }
 
-
 #[cfg(test)]
-mod test{
+mod test {
     use crate::compiler::ast::lexer::{LexerTokenType as T, LexerTokens};
 
     fn kinds(s: &str) -> Vec<T> {
-        LexerTokens::trim_spaces(LexerTokens::str_to_token(s))
-            .into_iter()
-            .map(|t| t.token_type)
-            .collect()
+        LexerTokens::trim_spaces(LexerTokens::str_to_token(s)).into_iter().map(|t| t.token_type).collect()
     }
 
     #[test]
-    fn test_tokenize(){
+    fn test_tokenize() {
         let _ = LexerTokens::str_to_token("");
         let _ = LexerTokens::str_to_token("\n        void main(){int a = 10;}  3818  .");
         let _ = LexerTokens::str_to_token("\n        ..,()^+\n        .....");
@@ -401,12 +397,12 @@ mod test{
     }
 
     #[test]
-    fn sizeofchar(){
+    fn sizeofchar() {
         assert_eq!(size_of_val(&'a'), 4);
     }
 
     #[test]
-    fn unicode_ident(){
+    fn unicode_ident() {
         let 𐰦 = 21;
         assert_eq!(𐰦, 21);
     }
@@ -415,14 +411,7 @@ mod test{
     fn numbers_and_idents() {
         assert_eq!(
             kinds("mov ra, 10 0x1f"),
-            vec![
-                T::Ident("mov".into()),
-                T::Ident("ra".into()),
-                T::Punc,
-                T::Number(10),
-                T::Ident("0x1f".into()),
-                T::EOF
-            ]
+            vec![T::Ident("mov".into()), T::Ident("ra".into()), T::Punc, T::Number(10), T::Ident("0x1f".into()), T::EOF]
         );
     }
 
@@ -454,10 +443,7 @@ mod test{
 
     #[test]
     fn comment_dropped_after_semicolon() {
-        assert_eq!(
-            kinds("nop ; \"unterminated\nret"),
-            vec![T::Ident("nop".into()), T::SemiColon, T::EOL, T::Ident("ret".into()), T::EOF]
-        );
+        assert_eq!(kinds("nop ; \"unterminated\nret"), vec![T::Ident("nop".into()), T::SemiColon, T::EOL, T::Ident("ret".into()), T::EOF]);
     }
 
     #[test]

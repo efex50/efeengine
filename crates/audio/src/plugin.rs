@@ -205,7 +205,8 @@ impl Plugin for AudioPlugin {
         let stats = reader.stats();
         let (cmd_tx, cmd_rx) = flume::unbounded();
         let (event_tx, event_rx) = flume::unbounded();
-        let mixer = Mixer::new(MixerConfig { sample_rate: format.sample_rate, max_voices: self.max_voices, ..MixerConfig::default() }, event_tx);
+        let mixer =
+            Mixer::new(MixerConfig { sample_rate: format.sample_rate, max_voices: self.max_voices, ..MixerConfig::default() }, event_tx);
         let positions = mixer.positions();
         let host = MixerHost::new(mixer, cmd_rx, writer);
 
@@ -220,7 +221,8 @@ impl Plugin for AudioPlugin {
             drive = MixDrive::Manual;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        let clamp_ahead = |ahead_frames: u32| (ahead_frames as usize).clamp(crate::host::BLOCK_FRAMES, ring_frames - crate::host::BLOCK_FRAMES);
+        let clamp_ahead =
+            |ahead_frames: u32| (ahead_frames as usize).clamp(crate::host::BLOCK_FRAMES, ring_frames - crate::host::BLOCK_FRAMES);
         let mut external = None;
         let manual = match drive {
             #[cfg(not(target_arch = "wasm32"))]
@@ -240,7 +242,13 @@ impl Plugin for AudioPlugin {
                 None
             }
         };
-        backend.attach(AudioOutput { ring: reader, stats: stats.clone(), manual: manual.clone(), host: external, commands: cmd_tx.clone() });
+        backend.attach(AudioOutput {
+            ring: reader,
+            stats: stats.clone(),
+            manual: manual.clone(),
+            host: external,
+            commands: cmd_tx.clone(),
+        });
 
         engine.insert_resource(Audio::new(cmd_tx.clone(), positions, stats.clone(), format.sample_rate));
         engine.insert_resource(Clips::new(cmd_tx));
@@ -334,9 +342,7 @@ impl Plugin for AudioPlugin {
                 .name("audio_scripts_pump");
         }
 
-        engine
-            .add_system(Stage::Shutdown, move |_: &mut Ctx<'_>| rt.borrow_mut().close())
-            .name("audio_shutdown");
+        engine.add_system(Stage::Shutdown, move |_: &mut Ctx<'_>| rt.borrow_mut().close()).name("audio_shutdown");
     }
 }
 

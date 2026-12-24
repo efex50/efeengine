@@ -444,13 +444,15 @@ impl AudioBackend for WebBackend {
 
     fn init(&mut self, _cx: &mut AudioBackendCx) -> Result<OutputFormat, AudioError> {
         let ctx = make_context()?;
-        let worklet_missing = Reflect::get(&ctx, &JsValue::from_str("audioWorklet")).map(|v| v.is_undefined() || v.is_null()).unwrap_or(true);
+        let worklet_missing =
+            Reflect::get(&ctx, &JsValue::from_str("audioWorklet")).map(|v| v.is_undefined() || v.is_null()).unwrap_or(true);
         if worklet_missing {
             let _ = ctx.close();
             return Err(AudioError::Device("AudioWorklet is not available (is the page served over https or localhost?)".into()));
         }
         let rate = (ctx.sample_rate().round() as u32).max(8000);
-        let shared = !post_forced() && is_cross_origin_isolated() && memory_is_shared() && efeengine_core::engine::config::wasm_js_path().is_some();
+        let shared =
+            !post_forced() && is_cross_origin_isolated() && memory_is_shared() && efeengine_core::engine::config::wasm_js_path().is_some();
         let ahead = (((2048.0 * rate as f64 / 48_000.0).ceil() as u32).div_ceil(128) * 128) as usize;
         self.shared_wanted = shared;
         self.ahead = ahead;

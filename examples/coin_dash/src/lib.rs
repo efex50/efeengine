@@ -303,10 +303,7 @@ fn collisions(ctx: &ParCtx<'_>) {
     if game.invulnerable > 0.0 {
         return;
     }
-    let hit = ctx
-        .query::<(&Transform, &Patrol)>()
-        .iter()
-        .any(|(t, _)| t.position.distance(pos) < PLAYER_R + ENEMY_R);
+    let hit = ctx.query::<(&Transform, &Patrol)>().iter().any(|(t, _)| t.position.distance(pos) < PLAYER_R + ENEMY_R);
     if hit {
         game.score = 0;
         game.invulnerable = 1.0;
@@ -346,10 +343,7 @@ fn status(ctx: &mut Ctx<'_>) {
     game.next_status = now.floor() + 1.0;
     let (score, round, left, player) = (game.score, game.round, game.coins_left, game.player);
     let pos = ctx.world.get::<&Transform>(player).map(|t| t.position).unwrap_or(START);
-    global_info(&format!(
-        "[coin_dash] t={:.0}s pos=({:.0}, {:.0}) score={score} coins left={left} round={round}",
-        now, pos.x, pos.y
-    ));
+    global_info(&format!("[coin_dash] t={:.0}s pos=({:.0}, {:.0}) score={score} coins left={left} round={round}", now, pos.x, pos.y));
 }
 
 fn load_assets(engine: &mut Engine) -> Assets {
@@ -367,10 +361,8 @@ fn load_assets(engine: &mut Engine) -> Assets {
 pub fn setup(engine: &mut Engine) {
     let assets = load_assets(engine);
     let world = engine.world_mut();
-    let camera = world.spawn((
-        Camera { zoom: ZOOM, clear_color: [0.02, 0.03, 0.05, 1.0], ..Camera::orthographic_2d() },
-        Transform::default(),
-    ));
+    let camera =
+        world.spawn((Camera { zoom: ZOOM, clear_color: [0.02, 0.03, 0.05, 1.0], ..Camera::orthographic_2d() }, Transform::default()));
     spawn_ground(world, assets.tiles);
     let player = spawn_player(world, assets);
     spawn_enemies(world, assets.enemy);
@@ -399,42 +391,34 @@ pub fn setup(engine: &mut Engine) {
     // Systems of a stage run in the order they are added.
     // The movement and collision systems are par systems with exact `Access`; the camera and
     // the status line need the window / the log, so they stay exclusive.
-    engine.add_par_system(
-        Stage::Update,
-        Access::new()
-            .named("player_input")
-            .res::<Game>()
-            .read::<Coin>()
-            .write::<Transform>()
-            .write::<Velocity>()
-            .write::<Sprite>(),
-        player_input,
-    )
-    .run_if(menu::running);
-    engine.add_par_system(
-        Stage::Update,
-        Access::new().named("patrol").read::<Transform>().write::<Velocity>().write::<Patrol>().write::<Sprite>(),
-        patrol,
-    )
-    .run_if(menu::running);
-    engine.add_par_system(
-        Stage::Update,
-        Access::new().named("animate_coins").write::<Transform>().write::<Sprite>().read::<Coin>(),
-        animate_coins,
-    )
-    .run_if(menu::running);
-    engine.add_par_system(
-        Stage::Update,
-        Access::new()
-            .named("collisions")
-            .res_mut::<Game>()
-            .write::<Transform>()
-            .write::<Velocity>()
-            .read::<Coin>()
-            .read::<Patrol>(),
-        collisions,
-    )
-    .run_if(menu::running);
+    engine
+        .add_par_system(
+            Stage::Update,
+            Access::new().named("player_input").res::<Game>().read::<Coin>().write::<Transform>().write::<Velocity>().write::<Sprite>(),
+            player_input,
+        )
+        .run_if(menu::running);
+    engine
+        .add_par_system(
+            Stage::Update,
+            Access::new().named("patrol").read::<Transform>().write::<Velocity>().write::<Patrol>().write::<Sprite>(),
+            patrol,
+        )
+        .run_if(menu::running);
+    engine
+        .add_par_system(
+            Stage::Update,
+            Access::new().named("animate_coins").write::<Transform>().write::<Sprite>().read::<Coin>(),
+            animate_coins,
+        )
+        .run_if(menu::running);
+    engine
+        .add_par_system(
+            Stage::Update,
+            Access::new().named("collisions").res_mut::<Game>().write::<Transform>().write::<Velocity>().read::<Coin>().read::<Patrol>(),
+            collisions,
+        )
+        .run_if(menu::running);
     engine.add_system(Stage::Update, follow_camera);
     engine.add_system(Stage::Update, status);
 }

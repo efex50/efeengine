@@ -291,7 +291,11 @@ impl Heap {
     }
 }
 
-fn reg(reg: &mut HostRegistry<Heap>, name: &str, f: impl Fn(&mut Heap, &mut Caller<'_, Heap>, &[u64], &mut [u64]) -> R + Send + Sync + 'static) {
+fn reg(
+    reg: &mut HostRegistry<Heap>,
+    name: &str,
+    f: impl Fn(&mut Heap, &mut Caller<'_, Heap>, &[u64], &mut [u64]) -> R + Send + Sync + 'static,
+) {
     let (p, r) = abi::host_sig(name).unwrap_or_else(|| panic!("no signature for {name}"));
     let mut d = HostFn::new("buke", name).doc("Test host function.");
     for (i, t) in p.iter().enumerate() {
@@ -735,22 +739,16 @@ pub fn registry() -> HostRegistry<Heap> {
         },
     )
     .unwrap();
-    r.register(
-        HostFn::new("engine.test", "half").doc("Halves.").param("x", ApiType::F32).result("h", ApiType::F32),
-        |_c, a, res| {
-            res.set_f32(0, a.f32(0)? / 2.0)?;
-            Ok(HostOk::Continue)
-        },
-    )
+    r.register(HostFn::new("engine.test", "half").doc("Halves.").param("x", ApiType::F32).result("h", ApiType::F32), |_c, a, res| {
+        res.set_f32(0, a.f32(0)? / 2.0)?;
+        Ok(HostOk::Continue)
+    })
     .unwrap();
-    r.register(
-        HostFn::new("engine.test", "log").doc("Logs.").param("msg", ApiType::Str),
-        |c, a, _res| {
-            let s = c.read_str(a.str(0)?)?;
-            c.host().logs.push(s);
-            Ok(HostOk::Continue)
-        },
-    )
+    r.register(HostFn::new("engine.test", "log").doc("Logs.").param("msg", ApiType::Str), |c, a, _res| {
+        let s = c.read_str(a.str(0)?)?;
+        c.host().logs.push(s);
+        Ok(HostOk::Continue)
+    })
     .unwrap();
     r.register(
         HostFn::new("engine.test", "log2").doc("Logs two strings.").param("a", ApiType::Str).param("b", ApiType::Str),
@@ -861,10 +859,8 @@ fn register_fake_engine(r: &mut HostRegistry<Heap>) {
     h.component = Some(4);
     r.register_type(h).unwrap();
     r.register_type(StructDesc::new("Plain", 4, 4).field(FieldDesc::new("x", 0, Prim::F32, 1))).unwrap();
-    r.register_type(
-        StructDesc::new("Ping", 8, 4).field(FieldDesc::new("n", 0, Prim::I32, 1)).field(FieldDesc::new("x", 4, Prim::F32, 1)),
-    )
-    .unwrap();
+    r.register_type(StructDesc::new("Ping", 8, 4).field(FieldDesc::new("n", 0, Prim::I32, 1)).field(FieldDesc::new("x", 4, Prim::F32, 1)))
+        .unwrap();
     r.register_event(EventDesc::new("game", "ping").payload("Ping").doc("A ping.")).unwrap();
 
     use efevm::ApiType as T;
@@ -877,7 +873,12 @@ fn register_fake_engine(r: &mut HostRegistry<Heap>) {
     })
     .unwrap();
     r.register(
-        HostFn::new("engine.world", "get").doc("Gets.").param("entity", T::Entity).param("component", T::I32).param("out", T::Ptr).result("status", T::I32),
+        HostFn::new("engine.world", "get")
+            .doc("Gets.")
+            .param("entity", T::Entity)
+            .param("component", T::I32)
+            .param("out", T::Ptr)
+            .result("status", T::I32),
         |c, a, res| {
             let (e, id, out) = (a.entity(0)?, a.i32(1)? as u32, a.ptr(2)?);
             let bytes = c.host().comps.get(&(e, id)).cloned();
@@ -894,7 +895,12 @@ fn register_fake_engine(r: &mut HostRegistry<Heap>) {
     .unwrap();
     for name in ["set", "insert"] {
         r.register(
-            HostFn::new("engine.world", name).doc("Writes.").param("entity", T::Entity).param("component", T::I32).param("src", T::Ptr).result("status", T::I32),
+            HostFn::new("engine.world", name)
+                .doc("Writes.")
+                .param("entity", T::Entity)
+                .param("component", T::I32)
+                .param("src", T::Ptr)
+                .result("status", T::I32),
             |c, a, res| {
                 let (e, id, src) = (a.entity(0)?, a.i32(1)? as u32, a.ptr(2)?);
                 let Some(size) = comp_size(id).or_else(|| c.host().sizes.get(&id).copied()) else {
@@ -910,7 +916,11 @@ fn register_fake_engine(r: &mut HostRegistry<Heap>) {
         .unwrap();
     }
     r.register(
-        HostFn::new("engine.world", "remove").doc("Removes.").param("entity", T::Entity).param("component", T::I32).result("status", T::I32),
+        HostFn::new("engine.world", "remove")
+            .doc("Removes.")
+            .param("entity", T::Entity)
+            .param("component", T::I32)
+            .result("status", T::I32),
         |c, a, res| {
             let (e, id) = (a.entity(0)?, a.i32(1)? as u32);
             c.host().comps.remove(&(e, id));
@@ -930,7 +940,12 @@ fn register_fake_engine(r: &mut HostRegistry<Heap>) {
     )
     .unwrap();
     r.register(
-        HostFn::new("engine.world", "query").doc("Queries.").param("component", T::I32).param("out", T::Ptr).param("cap", T::I64).result("count", T::I64),
+        HostFn::new("engine.world", "query")
+            .doc("Queries.")
+            .param("component", T::I32)
+            .param("out", T::Ptr)
+            .param("cap", T::I64)
+            .result("count", T::I64),
         |c, a, res| {
             let (id, out, cap) = (a.i32(0)? as u32, a.ptr(1)?, a.i64(2)?.max(0) as usize);
             let found: Vec<u64> = c.host().comps.keys().filter(|k| k.1 == id).map(|k| k.0).take(cap).collect();
@@ -957,7 +972,12 @@ fn register_fake_engine(r: &mut HostRegistry<Heap>) {
     })
     .unwrap();
     r.register(
-        HostFn::new("engine.events", "read").doc("Reads.").param("ev", T::I32).param("index", T::I32).param("out", T::Ptr).result("status", T::I32),
+        HostFn::new("engine.events", "read")
+            .doc("Reads.")
+            .param("ev", T::I32)
+            .param("index", T::I32)
+            .param("out", T::Ptr)
+            .result("status", T::I32),
         |c, a, res| {
             let (i, out) = (a.i32(1)?, a.ptr(2)?);
             let b = usize::try_from(i).ok().and_then(|i| c.host().inbox.get(i).cloned());

@@ -103,7 +103,12 @@ pub fn fuzz_case(seed: u64) -> Result<Outcome, String> {
             let got_i = run_efevm(&mut interp, name, &args);
             let got_j = run_efevm(&mut jit, name, &args);
             out.calls += 1;
-            *out.ends.entry(match &want { Ok(_) => "ok".to_string(), Err(t) => format!("{t}") }).or_default() += 1;
+            *out.ends
+                .entry(match &want {
+                    Ok(_) => "ok".to_string(),
+                    Err(t) => format!("{t}"),
+                })
+                .or_default() += 1;
             if got_i != want {
                 return Err(fail(format!("round {round}: {name}({args:x?}): wasmi says {want:x?}, the interpreter says {got_i:x?}")));
             }
@@ -127,7 +132,9 @@ pub fn fuzz_case(seed: u64) -> Result<Outcome, String> {
                 for (what, inst) in [("interpreter", &interp), ("JIT", &jit)] {
                     let v = inst.global(*idx).unwrap();
                     if v != w {
-                        return Err(fail(format!("round {round}, after {name}({args:x?}): global {gname} ({t:?}) is {w:#x} in wasmi, {v:#x} in the {what}")));
+                        return Err(fail(format!(
+                            "round {round}, after {name}({args:x?}): global {gname} ({t:?}) is {w:#x} in wasmi, {v:#x} in the {what}"
+                        )));
                     }
                 }
             }

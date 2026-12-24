@@ -22,12 +22,12 @@
 
 use std::ops::Range;
 
-use crate::engine::components::TextureHandle;
 use super::draw2d::Filter;
 use super::draw2d_wgpu::{GpuTextures, WgpuDraw2D};
 use super::frame::{Frame2D, SpriteInstance};
 use super::textures::TextureChanges;
 use super::{Gpu, Renderer2D, Target};
+use crate::engine::components::TextureHandle;
 
 /// Per-instance vertex data; must match `Instance` in `sprite.wgsl` (location order).
 #[repr(C)]

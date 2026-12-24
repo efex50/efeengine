@@ -52,7 +52,8 @@ pub fn pack_dir(dir: &Path, extra_apis: &[&ApiIndex]) -> Result<Packed, String> 
     let built = build_mod(&src, merged.as_ref(), &assets, &BuildLimits::default())?;
 
     let module_bytes = built.module.encode();
-    let bytes = Package::write_with_roots(&built.manifest, &module_bytes, built.roots.as_deref(), &built.assets).map_err(|e| e.to_string())?;
+    let bytes =
+        Package::write_with_roots(&built.manifest, &module_bytes, built.roots.as_deref(), &built.assets).map_err(|e| e.to_string())?;
     let file_name = format!("{}-{}.efmod", built.manifest.id, built.manifest.version);
     let api = efemod::api_fragment(&built.manifest, &built.module)
         .map_err(|e| format!("mod `{}`: component `{}`: {}", built.manifest.id, e.component, e.reason))?;
@@ -81,4 +82,3 @@ pub fn read_api_input(path: &Path) -> Result<ApiIndex, String> {
         ApiIndex::from_json(text).map_err(|e| format!("{}: {e}", path.display()))
     }
 }
-

@@ -20,9 +20,9 @@
 mod edit;
 mod input;
 mod layout;
+mod model;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod offscreen;
-mod model;
 mod paint;
 
 use std::collections::HashMap;
@@ -332,7 +332,12 @@ impl FallbackBackend {
             let cut = shown.is_some();
             let was = self.ellipsis.get(&id).is_some_and(|e| e.shown.is_some());
             if cut != was {
-                self.signals.push(crate::signal::UiSignal { widget: id, key: None, owner: crate::id::Owner::Game, kind: UiSignalKind::Truncated(cut) });
+                self.signals.push(crate::signal::UiSignal {
+                    widget: id,
+                    key: None,
+                    owner: crate::id::Owner::Game,
+                    kind: UiSignalKind::Truncated(cut),
+                });
             }
             self.ellipsis.insert(id, Ellipsis { value, avail: avail.to_bits(), shown });
             self.dirty = true;
@@ -390,16 +395,17 @@ impl UiBackend for FallbackBackend {
         self.inputs.retain(|id, _| m.find(*id).is_some());
         self.ui.retain(&self.model);
         // `UiTree::blur`: drop the focus of a text input (reports `Focus(false)`).
-        if changes.iter().any(|c| matches!(c, UiChange::Blur(w) if w.is_none_or(|w| w == self.window)))
-            && self.focused_input().is_some()
-        {
+        if changes.iter().any(|c| matches!(c, UiChange::Blur(w) if w.is_none_or(|w| w == self.window))) && self.focused_input().is_some() {
             self.set_focus(None, false);
         }
         // `UiTree::scroll_into_view` / `scroll_to_key`: bring the node into view.
-        let scroll_targets: Vec<WidgetId> = changes.iter().filter_map(|c| match c {
-            UiChange::ScrollTo(id) => Some(*id),
-            _ => None,
-        }).collect();
+        let scroll_targets: Vec<WidgetId> = changes
+            .iter()
+            .filter_map(|c| match c {
+                UiChange::ScrollTo(id) => Some(*id),
+                _ => None,
+            })
+            .collect();
         if !scroll_targets.is_empty() {
             self.ensure_layout();
             for id in scroll_targets {
@@ -416,7 +422,11 @@ impl UiBackend for FallbackBackend {
     fn capture(&self) -> UiCapture {
         UiCapture {
             pointer: self.ui.over || self.model.modal() || self.ui.drag.is_some(),
-            keyboard: self.ui.focus.is_some_and(|f| self.model.find(f).is_some_and(|n| matches!(n.kind, crate::node::NodeKind::TextInput { .. }))) || self.model.modal(),
+            keyboard: self
+                .ui
+                .focus
+                .is_some_and(|f| self.model.find(f).is_some_and(|n| matches!(n.kind, crate::node::NodeKind::TextInput { .. })))
+                || self.model.modal(),
         }
     }
 

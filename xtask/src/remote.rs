@@ -23,16 +23,11 @@ use anyhow::{Context, Result, bail};
 use crate::util::{dry_run, root, show, step};
 
 /// Never copied: build output, git data, agent worktrees, web output.
-const EXCLUDES: [&str; 8] =
-    ["/target/", "/.git/", "/.claude/", "**/target/", "**/web/pkg/", "/dist/", "__pycache__/", "/remotes.env"];
+const EXCLUDES: [&str; 8] = ["/target/", "/.git/", "/.claude/", "**/target/", "**/web/pkg/", "/dist/", "__pycache__/", "/remotes.env"];
 
 /// Reuse one ssh connection for the rsync and the cargo calls (%C: hash of host/port/user).
-const SSH_OPTS: [&str; 8] = [
-    "-o", "ControlMaster=auto",
-    "-o", "ControlPath=~/.ssh/cm-remotebuild-%C",
-    "-o", "ControlPersist=10m",
-    "-o", "ConnectTimeout=10",
-];
+const SSH_OPTS: [&str; 8] =
+    ["-o", "ControlMaster=auto", "-o", "ControlPath=~/.ssh/cm-remotebuild-%C", "-o", "ControlPersist=10m", "-o", "ConnectTimeout=10"];
 
 pub struct Remote {
     pub host: String,
@@ -93,13 +88,10 @@ fn shell_quote(s: &str) -> String {
 
 impl Remote {
     fn resolve(host: Option<String>) -> Result<Self> {
-        let host = host
-            .filter(|h| !h.is_empty())
-            .or_else(|| setting("EFE_REMOTE_HOST"))
-            .context(
-                "no remote host: pass --remote=HOST, set EFE_REMOTE_HOST, or put EFE_REMOTE_HOST=HOST in \
+        let host = host.filter(|h| !h.is_empty()).or_else(|| setting("EFE_REMOTE_HOST")).context(
+            "no remote host: pass --remote=HOST, set EFE_REMOTE_HOST, or put EFE_REMOTE_HOST=HOST in \
                  remotes.env at the repo root (see remotes.env.example)",
-            )?;
+        )?;
         let dir = setting("EFE_REMOTE_DIR").unwrap_or_else(|| {
             format!("remote-builds/{}", root().file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
         });
@@ -286,7 +278,13 @@ mod tests {
     }
 
     fn remote(jobs: Option<&str>) -> Remote {
-        Remote { host: "h".into(), dir: "remote-builds/x".into(), jobs: jobs.map(Into::into), keep_debug: false, synced: AtomicBool::new(false) }
+        Remote {
+            host: "h".into(),
+            dir: "remote-builds/x".into(),
+            jobs: jobs.map(Into::into),
+            keep_debug: false,
+            synced: AtomicBool::new(false),
+        }
     }
 
     #[test]

@@ -96,7 +96,12 @@ fn vp() -> UiTest {
     let w = t.engine.world_mut();
     w.spawn((Name::new("big"), EditorId { id: 10 }, Transform::from_position(Vec2::new(300.0, 200.0)), sprite(0, Vec2::splat(100.0))));
     w.spawn((Name::new("top"), EditorId { id: 11 }, Transform::from_position(Vec2::new(300.0, 200.0)), sprite(1, Vec2::splat(60.0))));
-    w.spawn((Name::new("bar"), EditorId { id: 12 }, Transform { position: Vec2::new(-300.0, -200.0), rotation: std::f32::consts::FRAC_PI_4, scale: Vec2::ONE }, sprite(0, Vec2::new(100.0, 20.0))));
+    w.spawn((
+        Name::new("bar"),
+        EditorId { id: 12 },
+        Transform { position: Vec2::new(-300.0, -200.0), rotation: std::f32::consts::FRAC_PI_4, scale: Vec2::ONE },
+        sprite(0, Vec2::new(100.0, 20.0)),
+    ));
     w.spawn((Name::new("blob"), EditorId { id: 13 }, Transform::from_position(Vec2::new(0.0, -250.0)), sprite(0, Vec2::splat(40.0))));
     settle(&mut t);
     t
@@ -327,8 +332,18 @@ fn a_click_selects_the_topmost_sprite_by_layer() {
     let row = t.id(&row_key(&t, "big"));
     assert!(t.ui().has_class(row, "tab-active"), "the hierarchy highlights the picked entity");
     // the same layer: the higher entity id (drawn later) wins
-    let a = t.engine.world_mut().spawn((Name::new("a"), EditorId { id: 20 }, Transform::from_position(Vec2::new(-100.0, 100.0)), sprite(2, Vec2::splat(50.0))));
-    let b = t.engine.world_mut().spawn((Name::new("b"), EditorId { id: 21 }, Transform::from_position(Vec2::new(-100.0, 100.0)), sprite(2, Vec2::splat(50.0))));
+    let a = t.engine.world_mut().spawn((
+        Name::new("a"),
+        EditorId { id: 20 },
+        Transform::from_position(Vec2::new(-100.0, 100.0)),
+        sprite(2, Vec2::splat(50.0)),
+    ));
+    let b = t.engine.world_mut().spawn((
+        Name::new("b"),
+        EditorId { id: 21 },
+        Transform::from_position(Vec2::new(-100.0, 100.0)),
+        sprite(2, Vec2::splat(50.0)),
+    ));
     settle(&mut t);
     click_world(&mut t, Vec2::new(-100.0, 100.0));
     let want = if a.id() > b.id() { "a" } else { "b" };
@@ -651,7 +666,8 @@ fn reparenting_keeps_the_world_transform_and_undo_restores_everything() {
     let mut t = vp();
     // `big` is turned and scaled so the conversion has something to do
     let big = entity(&t, "big");
-    *t.engine.world_mut().get::<&mut Transform>(big).unwrap() = Transform { position: Vec2::new(300.0, 200.0), rotation: 0.5, scale: Vec2::splat(2.0) };
+    *t.engine.world_mut().get::<&mut Transform>(big).unwrap() =
+        Transform { position: Vec2::new(300.0, 200.0), rotation: 0.5, scale: Vec2::splat(2.0) };
     t.step(2);
     select_name(&mut t, "blob");
     let before = world_of(&t, "blob");
@@ -811,7 +827,11 @@ fn separate_window_opens_a_window_with_the_editor_camera_and_the_panels() {
     t.step(3);
     assert_eq!(mode(&t), EditorMode::Play);
     assert_eq!(t.engine.render_frame().d2.camera.as_ref().unwrap().entity, game);
-    assert_eq!(t.engine.render_frame().window(w).unwrap().0.camera.as_ref().unwrap().entity, editor_cam, "the editor window stays live in Play");
+    assert_eq!(
+        t.engine.render_frame().window(w).unwrap().0.camera.as_ref().unwrap().entity,
+        editor_cam,
+        "the editor window stays live in Play"
+    );
     t.click("editor_panel/editor/toolbar/stop");
     t.step(3);
     assert_eq!(mode(&t), EditorMode::Edit);
@@ -823,7 +843,9 @@ fn the_viewport_works_in_the_editor_window_only() {
     let w = t.resource::<EditorView>().window.unwrap();
     let vp_size = t.engine.state.windows.get(WindowId(w)).unwrap().size;
     let c = *t.resource::<EditorCamera>();
-    let cam_world = |t: &UiTest| (t.engine.world().get::<&Transform>(c.entity).unwrap().position, t.engine.world().get::<&Camera>(c.entity).unwrap().zoom);
+    let cam_world = |t: &UiTest| {
+        (t.engine.world().get::<&Transform>(c.entity).unwrap().position, t.engine.world().get::<&Camera>(c.entity).unwrap().zoom)
+    };
     ev(&mut t, w, InputEventKind::Window(efeengine_core::input::WindowEvent::Focused(true)));
     t.step(1);
     // a click in the main window picks nothing in the editor's world view
@@ -836,7 +858,12 @@ fn the_viewport_works_in_the_editor_window_only() {
     t.step(2);
     assert_eq!(selected(&t), None, "the main window is the game's");
     // a click in the editor window does; the world has no sprite there but `rock` handles: add one
-    t.engine.world_mut().spawn((Name::new("big"), EditorId { id: 10 }, Transform::from_position(Vec2::new(300.0, 200.0)), sprite(0, Vec2::splat(100.0))));
+    t.engine.world_mut().spawn((
+        Name::new("big"),
+        EditorId { id: 10 },
+        Transform::from_position(Vec2::new(300.0, 200.0)),
+        sprite(0, Vec2::splat(100.0)),
+    ));
     t.step(2);
     motion(&mut t, w, at, Vec2::ZERO);
     t.step(1);
@@ -870,7 +897,11 @@ fn closing_the_editor_window_attaches_the_panels_again() {
     assert!(!v.detached && v.window.is_none());
     assert_eq!(t.engine.state.windows.len(), 1);
     let cam = t.resource::<EditorCamera>().entity;
-    assert_eq!(t.engine.render_frame().d2.camera.as_ref().unwrap().entity, cam, "layout A: the editor camera draws the main window in Edit");
+    assert_eq!(
+        t.engine.render_frame().d2.camera.as_ref().unwrap().entity,
+        cam,
+        "layout A: the editor camera draws the main window in Edit"
+    );
     t.resource_mut::<UiViews>().set_enabled("debug_menu", true);
     t.step(2);
     t.click("debug_menu/tab_editor");
@@ -907,7 +938,13 @@ fn the_detach_and_attach_buttons_switch_layouts() {
 fn without_a_second_window_the_editor_stays_in_layout_a() {
     struct Nothing;
     impl efeengine_core::render::CustomRenderer for Nothing {
-        fn render(&mut self, _: &efeengine_core::render::Gpu, _: &efeengine_core::render::wgpu::TextureView, _: &efeengine_core::render::RenderFrame) {}
+        fn render(
+            &mut self,
+            _: &efeengine_core::render::Gpu,
+            _: &efeengine_core::render::wgpu::TextureView,
+            _: &efeengine_core::render::RenderFrame,
+        ) {
+        }
     }
     crate::debug_menu::serial();
     let mut t = UiTest::new(|e| {
@@ -967,7 +1004,9 @@ fn pixel(rgba: &[u8], p: Vec2) -> [u8; 4] {
 #[test]
 fn screenshots_of_the_viewport() {
     let mut t = vp();
-    for (name, color) in [("big", [0.25, 0.45, 0.8, 1.0]), ("top", [0.9, 0.7, 0.2, 1.0]), ("bar", [0.4, 0.8, 0.5, 1.0]), ("blob", [0.85, 0.35, 0.4, 1.0])] {
+    for (name, color) in
+        [("big", [0.25, 0.45, 0.8, 1.0]), ("top", [0.9, 0.7, 0.2, 1.0]), ("bar", [0.4, 0.8, 0.5, 1.0]), ("blob", [0.85, 0.35, 0.4, 1.0])]
+    {
         let e = entity(&t, name);
         t.engine.world_mut().get::<&mut Sprite>(e).unwrap().color = color;
     }
@@ -1032,7 +1071,14 @@ impl crate::backend::UiBackend for MockPanelBackend {
         }
     }
 
-    fn sync(&mut self, _: &crate::tree::UiTree, _: &[crate::journal::UiChange], _: &crate::theme::Theme, _: &mut crate::backend::UiBackendCx) {}
+    fn sync(
+        &mut self,
+        _: &crate::tree::UiTree,
+        _: &[crate::journal::UiChange],
+        _: &crate::theme::Theme,
+        _: &mut crate::backend::UiBackendCx,
+    ) {
+    }
 
     fn drain_signals(&mut self, out: &mut Vec<crate::signal::UiSignal>) {
         out.append(&mut self.signals);
@@ -1047,10 +1093,7 @@ impl crate::backend::UiBackend for MockPanelBackend {
     }
 }
 
-fn editor_engine_with_panels(
-    main_rect: Option<(f32, f32, f32, f32)>,
-    secondary_rect: Option<(f32, f32, f32, f32)>,
-) -> (Engine, Entity) {
+fn editor_engine_with_panels(main_rect: Option<(f32, f32, f32, f32)>, secondary_rect: Option<(f32, f32, f32, f32)>) -> (Engine, Entity) {
     crate::debug_menu::serial();
     let mut engine = Engine::with_config(EngineConfig { fixed_dt: 1.0 / 60.0, ..EngineConfig::headless() }).expect("headless engine");
     let plugin = crate::UiPlugin::with_backend(MockPanelBackend::new(main_rect))

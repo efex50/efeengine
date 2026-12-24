@@ -40,7 +40,8 @@ impl Gen {
             1 => ((0xFFF8 + (self.rng.next() % 8)) << 48) | (self.rng.next() & 0xFFFF),
             2 => box_obj((self.rng.next() % 64) as u32, (self.rng.next() % 4) as u32),
             3 => box_weak((self.rng.next() % 64) as u32, (self.rng.next() % 4) as u32),
-            4 => [0, u64::MAX, i64::MIN as u64, i64::MAX as u64, 1 << 47, 1 << 63, 0xFFFF_FFFF, 0x8000_0000, 65536, 4096][(self.rng.next() % 10) as usize],
+            4 => [0, u64::MAX, i64::MIN as u64, i64::MAX as u64, 1 << 47, 1 << 63, 0xFFFF_FFFF, 0x8000_0000, 65536, 4096]
+                [(self.rng.next() % 10) as usize],
             5 => box_int48((self.rng.next() % 40) as i64 - 8).unwrap_or(NULL),
             6 => box_f64(f64::from_bits(self.rng.next())),
             7 => self.rng.next() % 70_000,

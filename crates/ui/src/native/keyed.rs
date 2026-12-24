@@ -109,14 +109,7 @@ where
         }
     }
 
-    fn mouse_interaction(
-        &self,
-        t: &Tree,
-        layout: Layout,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-        renderer: &R,
-    ) -> mouse::Interaction {
+    fn mouse_interaction(&self, t: &Tree, layout: Layout, cursor: mouse::Cursor, viewport: &Rectangle, renderer: &R) -> mouse::Interaction {
         match layout.iter(&t.children).next() {
             Some((l, c)) => self.inner.mouse_interaction(c, l, cursor, viewport, renderer),
             None => mouse::Interaction::None,

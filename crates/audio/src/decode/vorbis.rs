@@ -4,9 +4,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use lewton::audio::{PreviousWindowRight, read_audio_packet_generic};
-use lewton::header::{
-    IdentHeader, SetupHeader, read_header_comment, read_header_ident, read_header_setup,
-};
+use lewton::header::{IdentHeader, SetupHeader, read_header_comment, read_header_ident, read_header_setup};
 
 use super::ogg_stream::{self, CodecBuild, CodecSpec, OggClip};
 use super::stream::{DecodeError, PacketCodec, PcmDecoder, PreparedClip};
@@ -48,17 +46,8 @@ impl VorbisPacketDecoder {
         let bad = |e| DecodeError::Malformed(format!("vorbis header: {e:?}"));
         let ident = read_header_ident(ident).map_err(bad)?;
         read_header_comment(comment).map_err(bad)?;
-        let setup = read_header_setup(
-            setup,
-            ident.audio_channels,
-            (ident.blocksize_0, ident.blocksize_1),
-        )
-        .map_err(bad)?;
-        Ok(Self {
-            ident,
-            setup,
-            window: PreviousWindowRight::new(),
-        })
+        let setup = read_header_setup(setup, ident.audio_channels, (ident.blocksize_0, ident.blocksize_1)).map_err(bad)?;
+        Ok(Self { ident, setup, window: PreviousWindowRight::new() })
     }
 }
 
@@ -84,12 +73,7 @@ impl PacketCodec for VorbisPacketDecoder {
         // lewton can still panic on hostile streams (it is fuzzed, not proven); a bad packet must
         // never take the audio thread down.
         let decoded = catch_unwind(AssertUnwindSafe(|| {
-            read_audio_packet_generic::<Vec<Vec<f32>>>(
-                &self.ident,
-                &self.setup,
-                packet,
-                &mut self.window,
-            )
+            read_audio_packet_generic::<Vec<Vec<f32>>>(&self.ident, &self.setup, packet, &mut self.window)
         }));
         let channels = match decoded {
             Ok(Ok(channels)) => channels,

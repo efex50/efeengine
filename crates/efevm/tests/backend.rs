@@ -115,9 +115,7 @@ fn drive(mode: Mode, budget: u64, n: u64) -> (Trace, u32) {
     let mut inst = instance();
     let calls = Arc::new(AtomicU32::new(0));
     let entries = Arc::new(Mutex::new(Vec::new()));
-    let backend = || -> Option<Box<dyn Backend<u64>>> {
-        Some(Box::new(Counting { calls: calls.clone(), entries: entries.clone() }))
-    };
+    let backend = || -> Option<Box<dyn Backend<u64>>> { Some(Box::new(Counting { calls: calls.clone(), entries: entries.clone() })) };
     if mode == Mode::Backend {
         inst.set_backend(backend());
     }
@@ -213,10 +211,7 @@ fn backend_not_used_after_a_step_into_a_block() {
 fn backend_can_be_removed_and_reports_state() {
     let mut inst = instance();
     assert!(!inst.has_backend());
-    inst.set_backend(Some(Box::new(Counting {
-        calls: Arc::new(AtomicU32::new(0)),
-        entries: Arc::new(Mutex::new(Vec::new())),
-    })));
+    inst.set_backend(Some(Box::new(Counting { calls: Arc::new(AtomicU32::new(0)), entries: Arc::new(Mutex::new(Vec::new())) })));
     assert!(inst.has_backend());
     inst.set_backend(None);
     assert!(!inst.has_backend());

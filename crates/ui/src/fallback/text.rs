@@ -10,8 +10,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use cosmic_text::{Align, Attrs, Buffer, CacheKey, Family, FontSystem, Metrics, Shaping, SwashCache, SwashContent, Weight, Wrap, fontdb};
-use efeengine_core::render::{Draw2D, Image, Vertex2D};
 use efeengine_core::prelude::TextureHandle;
+use efeengine_core::render::{Draw2D, Image, Vertex2D};
 
 use crate::style::{FontId, TextAlign};
 
@@ -180,7 +180,8 @@ impl TextSystem {
     pub fn load_font(&mut self, id: FontId, bytes: &Arc<[u8]>) -> Option<Arc<str>> {
         let before: Vec<_> = self.fs.db().faces().map(|f| f.id).collect();
         self.fs.db_mut().load_font_source(fontdb::Source::Binary(Arc::new(bytes.to_vec())));
-        let family: Arc<str> = self.fs.db().faces().find(|f| !before.contains(&f.id)).and_then(|f| f.families.first().map(|(n, _)| n.as_str().into()))?;
+        let family: Arc<str> =
+            self.fs.db().faces().find(|f| !before.contains(&f.id)).and_then(|f| f.families.first().map(|(n, _)| n.as_str().into()))?;
         self.families.insert(id, family.clone());
         Some(family)
     }
@@ -228,7 +229,16 @@ impl TextSystem {
     /// Draws a shaped cell with its top-left at `origin` (logical px), scaled by `scale` to
     /// physical pixels, tinted `color` (sRGB 0..1). Glyphs outside `clip` (physical px) are
     /// skipped. Needs `atlas_tex`, the texture that holds the atlas.
-    pub fn draw(&mut self, buffer: &Buffer, origin: (f32, f32), scale: f32, color: [f32; 4], clip: Option<[f32; 4]>, atlas_tex: TextureHandle, out: &mut dyn Draw2D) {
+    pub fn draw(
+        &mut self,
+        buffer: &Buffer,
+        origin: (f32, f32),
+        scale: f32,
+        color: [f32; 4],
+        clip: Option<[f32; 4]>,
+        atlas_tex: TextureHandle,
+        out: &mut dyn Draw2D,
+    ) {
         if color[3] <= 0.0 {
             return;
         }

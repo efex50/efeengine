@@ -67,27 +67,45 @@ impl From<InputEventKind> for InputEvent {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum InputEventKind {
-    Key { physical: KeyCode, logical: Key, state: ElementState, repeat: bool, mods: Modifiers },
-    Text(String),
-    /// IME composition in progress (`text` is the preedit string, empty when the composition
-    /// ended or was cancelled; `cursor` / `len` select the part being edited, in characters).
-    /// The committed text arrives as `Text`. Not folded into `InputState::text()`.
-    TextEditing { text: String, cursor: i32, len: i32 },
-    MouseMotion { pos: (f32, f32), delta: (f32, f32) },
-    MouseButton { button: MouseButton, state: ElementState, pos: (f32, f32) },
-    MouseWheel { delta: (f32, f32), unit: WheelUnit },
-    Touch { id: u64, phase: TouchPhase, pos: (f32, f32) },
-    Window(WindowEvent),
-}
-
-impl InputEventKind {
-    pub fn key(
+    Key {
         physical: KeyCode,
         logical: Key,
         state: ElementState,
         repeat: bool,
         mods: Modifiers,
-    ) -> Self {
+    },
+    Text(String),
+    /// IME composition in progress (`text` is the preedit string, empty when the composition
+    /// ended or was cancelled; `cursor` / `len` select the part being edited, in characters).
+    /// The committed text arrives as `Text`. Not folded into `InputState::text()`.
+    TextEditing {
+        text: String,
+        cursor: i32,
+        len: i32,
+    },
+    MouseMotion {
+        pos: (f32, f32),
+        delta: (f32, f32),
+    },
+    MouseButton {
+        button: MouseButton,
+        state: ElementState,
+        pos: (f32, f32),
+    },
+    MouseWheel {
+        delta: (f32, f32),
+        unit: WheelUnit,
+    },
+    Touch {
+        id: u64,
+        phase: TouchPhase,
+        pos: (f32, f32),
+    },
+    Window(WindowEvent),
+}
+
+impl InputEventKind {
+    pub fn key(physical: KeyCode, logical: Key, state: ElementState, repeat: bool, mods: Modifiers) -> Self {
         InputEventKind::Key { physical, logical, state, repeat, mods }
     }
 
@@ -105,8 +123,13 @@ impl InputEventKind {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum WindowEvent {
     /// Physical pixels.
-    Resized { width: u32, height: u32 },
-    ScaleFactorChanged { scale: f64 },
+    Resized {
+        width: u32,
+        height: u32,
+    },
+    ScaleFactorChanged {
+        scale: f64,
+    },
     Focused(bool),
     /// The user asked to close the window. For the main window the engine shuts down; a
     /// secondary window is removed by the engine right after (a `Closed` event follows).

@@ -62,10 +62,7 @@ pub struct Server {
 }
 
 fn log(kind: u32, message: impl Into<String>) -> Message {
-    Message::Notification(Notification::new(
-        "window/logMessage".to_string(),
-        json!({"type": kind, "message": message.into()}),
-    ))
+    Message::Notification(Notification::new("window/logMessage".to_string(), json!({"type": kind, "message": message.into()})))
 }
 
 fn invalid(msg: impl Into<String>) -> (i32, String) {
@@ -193,12 +190,8 @@ impl Server {
         if self.api.paths.is_empty() {
             return false;
         }
-        let stamps: Vec<Option<(SystemTime, u64)>> = self
-            .api
-            .paths
-            .iter()
-            .map(|p| std::fs::metadata(p).ok().and_then(|m| Some((m.modified().ok()?, m.len()))))
-            .collect();
+        let stamps: Vec<Option<(SystemTime, u64)>> =
+            self.api.paths.iter().map(|p| std::fs::metadata(p).ok().and_then(|m| Some((m.modified().ok()?, m.len())))).collect();
         if !force && stamps == self.api.stamps {
             return false;
         }
@@ -206,9 +199,8 @@ impl Server {
         let names: Vec<String> = self.api.paths.iter().map(|p| p.display().to_string()).collect();
         let mut indices = Vec::with_capacity(self.api.paths.len());
         for path in self.api.paths.clone() {
-            let loaded = std::fs::read_to_string(&path)
-                .map_err(|e| e.to_string())
-                .and_then(|t| ApiIndex::from_json(&t).map_err(|e| e.to_string()));
+            let loaded =
+                std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| ApiIndex::from_json(&t).map_err(|e| e.to_string()));
             match loaded {
                 Ok(ix) => indices.push(ix),
                 Err(e) => {
@@ -242,20 +234,16 @@ impl Server {
     fn discover(&mut self, out: &mut Vec<Message>) {
         let Some(root) = self.root.clone() else { return };
         let mut found: Vec<PathBuf> = match std::fs::read_dir(&root) {
-            Ok(rd) => rd
-                .filter_map(|e| e.ok().map(|e| e.path()))
-                .filter(|p| p.extension().is_some_and(|x| x == "efapi") && p.is_file())
-                .collect(),
+            Ok(rd) => {
+                rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "efapi") && p.is_file()).collect()
+            }
             Err(_) => Vec::new(),
         };
         found.sort();
         match found.len() {
             1 => self.api.paths = found,
             0 => out.push(log(3, "efescript: no .efapi file in the workspace root; running without an API index")),
-            n => out.push(log(
-                2,
-                format!("efescript: {n} .efapi files in the workspace root; running without an API index (use --api)"),
-            )),
+            n => out.push(log(2, format!("efescript: {n} .efapi files in the workspace root; running without an API index (use --api)"))),
         }
     }
 
@@ -291,11 +279,7 @@ impl Server {
         if self.initialized {
             return Err((INVALID_REQUEST, "already initialized".into()));
         }
-        let root_uri = p
-            .pointer("/workspaceFolders/0/uri")
-            .or_else(|| p.get("rootUri"))
-            .and_then(Value::as_str)
-            .and_then(uri_to_path);
+        let root_uri = p.pointer("/workspaceFolders/0/uri").or_else(|| p.get("rootUri")).and_then(Value::as_str).and_then(uri_to_path);
         self.root = root_uri.or_else(|| p.get("rootPath").and_then(Value::as_str).map(PathBuf::from));
         self.watch_dynamic =
             p.pointer("/capabilities/workspace/didChangeWatchedFiles/dynamicRegistration").and_then(Value::as_bool) == Some(true);
@@ -449,7 +433,15 @@ impl Server {
                 Ok(p) => {
                     let d = p.text_document;
                     let uri = d.uri.as_str().to_string();
-                    self.docs.insert(uri.clone(), Doc { path: uri_to_path(&uri).map(|p| project::normalize(&p)), text: d.text, version: Some(d.version), module: None });
+                    self.docs.insert(
+                        uri.clone(),
+                        Doc {
+                            path: uri_to_path(&uri).map(|p| project::normalize(&p)),
+                            text: d.text,
+                            version: Some(d.version),
+                            module: None,
+                        },
+                    );
                     self.update_doc(&uri, out);
                 }
                 Err(e) => out.push(log(1, format!("malformed didOpen: {e}"))),
@@ -573,8 +565,7 @@ impl Server {
     /// Assembles the program with root file `root` (open buffers over the disk) and returns
     /// its diagnostics by file path.
     fn diagnose_program(&self, root: &Path) -> HashMap<PathBuf, Vec<asm::Diagnostic>> {
-        let bufs: HashMap<PathBuf, &str> =
-            self.docs.values().filter_map(|d| Some((d.path.clone()?, d.text.as_str()))).collect();
+        let bufs: HashMap<PathBuf, &str> = self.docs.values().filter_map(|d| Some((d.path.clone()?, d.text.as_str()))).collect();
         let base = root.parent().map(Path::to_path_buf).unwrap_or_default();
         let rel = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let src = project::BufSource { base, bufs: &bufs };

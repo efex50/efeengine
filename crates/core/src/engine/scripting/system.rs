@@ -40,10 +40,7 @@ fn check_sig(module: &Module, name: &str, params: &[ValType], results: &[ValType
     let Some(idx) = module.export_func(name) else { return Sig::Missing };
     match module.func_type(idx) {
         Some(t) if *t == FuncType::new(params.iter().copied(), results.iter().copied()) => Sig::Ok,
-        Some(t) => Sig::Mismatch(format!(
-            "`{name}` is {t}, expected {}",
-            FuncType::new(params.iter().copied(), results.iter().copied())
-        )),
+        Some(t) => Sig::Mismatch(format!("`{name}` is {t}, expected {}", FuncType::new(params.iter().copied(), results.iter().copied()))),
         None => Sig::Missing,
     }
 }
@@ -135,7 +132,10 @@ impl ScriptHost {
         match e {
             RunError::OutOfBudget => {
                 let budget = self.slot(id).map_or(0, |m| m.budget);
-                self.log(LogLevel::Warn, format!("[{name}] `{what}` ran out of its budget of {budget} units; the rest of this module is skipped this frame"));
+                self.log(
+                    LogLevel::Warn,
+                    format!("[{name}] `{what}` ran out of its budget of {budget} units; the rest of this module is skipped this frame"),
+                );
             }
             other => self.log(LogLevel::Error, format!("[{name}] `{what}` failed: {other}")),
         }
@@ -225,7 +225,10 @@ impl ScriptHost {
                 match sig {
                     Sig::Ok => {}
                     Sig::Missing => {
-                        self.warn_once(format!("entry:{idx}:{entry}"), format!("[{name}] has no exported function `{entry}`; scripts using it are skipped"));
+                        self.warn_once(
+                            format!("entry:{idx}:{entry}"),
+                            format!("[{name}] has no exported function `{entry}`; scripts using it are skipped"),
+                        );
                         continue;
                     }
                     Sig::Mismatch(m) => {
@@ -302,11 +305,7 @@ impl Scripting {
             })
             .collect();
         {
-            let mut tasks: Vec<_> = hosts
-                .iter_mut()
-                .zip(&lanes)
-                .map(|(h, lane)| move || h.run_lane(lane, frame))
-                .collect();
+            let mut tasks: Vec<_> = hosts.iter_mut().zip(&lanes).map(|(h, lane)| move || h.run_lane(lane, frame)).collect();
             let mut refs: Vec<&mut (dyn FnMut() + Send)> = tasks.iter_mut().map(|t| t as &mut (dyn FnMut() + Send)).collect();
             exec.run(&mut refs);
         }
@@ -325,7 +324,21 @@ impl Scripting {
         }
         let mut outs: Vec<LaneOut> = Vec::with_capacity(hosts.len());
         for (host, lane) in hosts.into_iter().zip(&lanes) {
-            let ScriptHost { frame, mut modules, writes, write_index, commands, script_state, events_out, dropped_events, logs, warns, overflow, current: _, defer_init: _ } = host;
+            let ScriptHost {
+                frame,
+                mut modules,
+                writes,
+                write_index,
+                commands,
+                script_state,
+                events_out,
+                dropped_events,
+                logs,
+                warns,
+                overflow,
+                current: _,
+                defer_init: _,
+            } = host;
             drop(frame);
             for &i in lane {
                 master[i] = modules[i].take();

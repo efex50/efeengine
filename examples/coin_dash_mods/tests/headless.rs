@@ -6,13 +6,13 @@
 use std::path::{Path, PathBuf};
 
 use coin_dash_mods::*;
+use efeengine_core::cache::{CacheConfig, CacheDir};
 use efeengine_core::efa::asm::FsSource;
 use efeengine_core::efa::mod_folder::{BuildLimits, build_mod, list_assets};
 use efeengine_core::efemod::{Package, ReadLimits};
 use efeengine_core::efevm::ApiIndex;
-use efeengine_core::prelude::*;
-use efeengine_core::cache::{CacheConfig, CacheDir};
 use efeengine_core::mods::{LoadError, LoadInput, LoadReport, ModError};
+use efeengine_core::prelude::*;
 use efeengine_core::scripting::{LogLevel, ModuleId};
 
 const DT: f64 = 1.0 / 60.0;
@@ -23,11 +23,8 @@ fn mods_src() -> PathBuf {
 
 fn engine() -> (Engine, Game) {
     // never the platform cache directory
-    let cfg = EngineConfig {
-        fixed_dt: DT,
-        script_cache: CacheConfig { disk: CacheDir::Off, ..Default::default() },
-        ..EngineConfig::headless()
-    };
+    let cfg =
+        EngineConfig { fixed_dt: DT, script_cache: CacheConfig { disk: CacheDir::Off, ..Default::default() }, ..EngineConfig::headless() };
     let mut e = Engine::with_config(cfg).expect("headless engine");
     let game = setup(&mut e);
     game.set_autoplay(false); // whatever COIN_DASH_AUTOPLAY says
@@ -37,11 +34,8 @@ fn engine() -> (Engine, Game) {
 /// Pack every folder of `mods/` against the game's index and the packages packed before it (a
 /// mod is packed after the mods it depends on), like `cargo xtask mods`. Returns `(file name, bytes)`.
 fn pack_all(game_index: &ApiIndex) -> Vec<(String, Vec<u8>)> {
-    let mut todo: Vec<PathBuf> = std::fs::read_dir(mods_src())
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.join("mod.toml").is_file())
-        .collect();
+    let mut todo: Vec<PathBuf> =
+        std::fs::read_dir(mods_src()).unwrap().map(|e| e.unwrap().path()).filter(|p| p.join("mod.toml").is_file()).collect();
     todo.sort();
     let mut indices = vec![game_index.clone()];
     let mut out = vec![];
@@ -130,7 +124,9 @@ fn the_packages_load_under_the_policy_with_their_grants_and_meta() {
     assert_eq!(diff.get("enemy_count").and_then(|v| v.as_i64()), Some(3));
     // the PNGs of the packages became textures, one handle per asset
     assert_eq!(game.mod_texture_count(), 4);
-    for (id, png) in [("dash_core", "player.png"), ("dash_enemies", "enemy.png"), ("dash_coins", "coin_sheet.png"), ("dash_tiles", "tiles.png")] {
+    for (id, png) in
+        [("dash_core", "player.png"), ("dash_enemies", "enemy.png"), ("dash_coins", "coin_sheet.png"), ("dash_tiles", "tiles.png")]
+    {
         let h = game.texture_of(module_of(&e, id), png).unwrap_or_else(|| panic!("{id}/{png}"));
         assert!(e.textures().get(h).is_some());
     }
@@ -149,8 +145,12 @@ fn the_mods_entities_exist_and_the_game_reacts() {
     let (mut e, game, report) = running();
     assert!(report.failed.is_empty(), "{:?}", report.failed);
     let tex = |id: &str, png: &str| game.texture_of(module_of(&e, id), png).unwrap();
-    let (player_tex, enemy_tex, coin_tex, tile_tex) =
-        (tex("dash_core", "player.png"), tex("dash_enemies", "enemy.png"), tex("dash_coins", "coin_sheet.png"), tex("dash_tiles", "tiles.png"));
+    let (player_tex, enemy_tex, coin_tex, tile_tex) = (
+        tex("dash_core", "player.png"),
+        tex("dash_enemies", "enemy.png"),
+        tex("dash_coins", "coin_sheet.png"),
+        tex("dash_tiles", "tiles.png"),
+    );
     // the tilemap needs a row per frame (30 rows); the round-1 event arrives one frame late
     e.run_frames(45, DT);
     assert!(errors(&e).is_empty(), "{:?}", errors(&e));
@@ -172,7 +172,12 @@ fn the_mods_entities_exist_and_the_game_reacts() {
     let coins_before = with_texture(&e, coin_tex);
     e.run_frames(85, DT);
     let (enemies, coins) = (with_texture(&e, enemy_tex), with_texture(&e, coin_tex));
-    assert!(enemies_before.iter().zip(&enemies).all(|(a, b)| a.0.distance(b.0) > 10.0), "{:?} -> {:?}", enemies_before.iter().map(|e| e.0).collect::<Vec<_>>(), enemies.iter().map(|e| e.0).collect::<Vec<_>>());
+    assert!(
+        enemies_before.iter().zip(&enemies).all(|(a, b)| a.0.distance(b.0) > 10.0),
+        "{:?} -> {:?}",
+        enemies_before.iter().map(|e| e.0).collect::<Vec<_>>(),
+        enemies.iter().map(|e| e.0).collect::<Vec<_>>()
+    );
     assert!(coins_before.iter().zip(&coins).any(|(a, b)| a.1.uv_min.x != b.1.uv_min.x), "no coin spun");
     assert!(coins_before.iter().zip(&coins).filter(|(a, b)| (a.0.y - b.0.y).abs() > 1e-4).count() >= 3, "coins do not bob");
     assert_eq!(game.score(), 0);
@@ -298,9 +303,7 @@ fn a_mod_with_a_broken_png_is_refused_by_the_asset_handler() {
         .with("mod.toml", "[mod]\nid = \"badart\"\nversion = \"1.0.0\"\ngame = \"coin_dash_mods\"\n")
         .with("src/main.efa", "export fn frame(dt: f32) {\n    ret\n}\n")
         .with_bytes("assets/oops.png", b"not a png");
-    let err = e
-        .load_input(LoadInput::Folder { label: "badart", files: &files, assets: &["oops.png".to_string()] })
-        .expect_err("refused");
+    let err = e.load_input(LoadInput::Folder { label: "badart", files: &files, assets: &["oops.png".to_string()] }).expect_err("refused");
     match err {
         LoadError::Mod(ModError::Asset { .. }) => {}
         other => panic!("{other}"),
@@ -446,7 +449,11 @@ fn the_sfx_mod_plays_a_coin_sound_when_the_score_goes_up() {
         samples.extend(handle.render(800));
     }
     let scripts = e.resources().get::<AudioScripts>().unwrap().clone();
-    assert!(scripts.violations().is_empty(), "{:?}", scripts.violations().iter().map(|v| format!("{} {} {:?}", v.module, v.function, v.status)).collect::<Vec<_>>());
+    assert!(
+        scripts.violations().is_empty(),
+        "{:?}",
+        scripts.violations().iter().map(|v| format!("{} {} {:?}", v.module, v.function, v.status)).collect::<Vec<_>>()
+    );
     assert!(errors(&e).is_empty(), "{:?}", errors(&e));
     let l = lines(&e);
     let started = l.iter().position(|t| t.contains("[dash_sfx] coin sound started")).unwrap_or_else(|| panic!("{l:?}"));

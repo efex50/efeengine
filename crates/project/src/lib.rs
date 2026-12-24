@@ -36,12 +36,18 @@ pub struct Project {
 #[derive(Debug)]
 pub enum ProjectError {
     /// The text is not a valid project file. `line` is 1-based.
-    Parse { line: usize, msg: String },
+    Parse {
+        line: usize,
+        msg: String,
+    },
     /// A name or path argument is not allowed.
     Invalid(String),
     /// The scaffold target exists and is not empty.
     NotEmpty(PathBuf),
-    Io { path: PathBuf, source: std::io::Error },
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
 }
 
 impl fmt::Display for ProjectError {

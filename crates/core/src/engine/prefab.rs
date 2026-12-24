@@ -37,7 +37,9 @@ use serde::{Deserialize, Serialize};
 use super::Engine;
 use super::components::Parent;
 use super::log::global_warn;
-use super::scene::{SCENE_FORMAT, Scene, SceneEntity, SceneError, SceneValue, decode_component, encode_component, int_of, renumber_entities};
+use super::scene::{
+    SCENE_FORMAT, Scene, SceneEntity, SceneError, SceneValue, decode_component, encode_component, int_of, renumber_entities,
+};
 use super::types::entity_to_bits;
 
 /// The prefab file format this engine reads and writes.
@@ -199,7 +201,13 @@ impl Engine {
                 return Err(format!("entity {i}: a prefab cannot contain another prefab (not supported)"));
             }
         }
-        let plain = Scene { format: SCENE_FORMAT, name: format!("prefab {}", prefab.name), requires: Vec::new(), systems: Vec::new(), entities: prefab.entities.clone() };
+        let plain = Scene {
+            format: SCENE_FORMAT,
+            name: format!("prefab {}", prefab.name),
+            requires: Vec::new(),
+            systems: Vec::new(),
+            entities: prefab.entities.clone(),
+        };
         self.validate_scene(&plain).map_err(|e| e.to_string())?;
         let mut out = prefab.clone();
         for (i, e) in out.entities.iter_mut().enumerate() {
@@ -327,7 +335,12 @@ impl Engine {
         for (i, ent) in scene.entities.iter().enumerate() {
             let Some(pname) = &ent.prefab else {
                 if !ent.overrides.is_empty() {
-                    return Err(SceneError::Insert { scene: sname.clone(), entity: i, component: "<overrides>".into(), msg: "`overrides` needs a `prefab`".into() });
+                    return Err(SceneError::Insert {
+                        scene: sname.clone(),
+                        entity: i,
+                        component: "<overrides>".into(),
+                        msg: "`overrides` needs a `prefab`".into(),
+                    });
                 }
                 out.push(ent.clone());
                 origin.push(i);
@@ -380,13 +393,16 @@ impl Engine {
                 let (local, cname) = parse_key(key).map_err(|m| prefab_err(sname, i, pname, m))?;
                 let local = local.unwrap_or(root_local);
                 let Some(at) = base.entities.iter().position(|e| e.id == Some(local)) else {
-                    global_warn(&format!("scene `{sname}`: entity {i}: prefab `{pname}` has no entity with local id {local} any more; override `{key}` ignored"));
+                    global_warn(&format!(
+                        "scene `{sname}`: entity {i}: prefab `{pname}` has no entity with local id {local} any more; override `{key}` ignored"
+                    ));
                     continue;
                 };
-                let entry = self
-                    .types()
-                    .by_name(cname)
-                    .ok_or_else(|| SceneError::UnknownComponent { scene: sname.clone(), entity: i, component: cname.to_string() })?;
+                let entry = self.types().by_name(cname).ok_or_else(|| SceneError::UnknownComponent {
+                    scene: sname.clone(),
+                    entity: i,
+                    component: cname.to_string(),
+                })?;
                 if !entry.is_component() {
                     return Err(SceneError::NotComponent { scene: sname.clone(), entity: i, component: cname.to_string() });
                 }
@@ -396,7 +412,17 @@ impl Engine {
                 }
             }
         }
-        Ok(Some(Expanded { scene: Scene { format: scene.format, name: scene.name.clone(), requires: scene.requires.clone(), systems: scene.systems.clone(), entities: out }, origin, tags }))
+        Ok(Some(Expanded {
+            scene: Scene {
+                format: scene.format,
+                name: scene.name.clone(),
+                requires: scene.requires.clone(),
+                systems: scene.systems.clone(),
+                entities: out,
+            },
+            origin,
+            tags,
+        }))
     }
 
     /// Spawn one copy of prefab `name` (all its entities, root first), owned by the active scene
@@ -430,10 +456,8 @@ impl Engine {
         if tree.is_empty() {
             return Err(prefab_err("<prefab>", 0, name, "no such entity"));
         }
-        let mut ids: Vec<Option<u64>> = tree
-            .iter()
-            .map(|e| self.world().get::<&PrefabInstance>(*e).ok().filter(|t| t.prefab() == name).map(|t| t.local()))
-            .collect();
+        let mut ids: Vec<Option<u64>> =
+            tree.iter().map(|e| self.world().get::<&PrefabInstance>(*e).ok().filter(|t| t.prefab() == name).map(|t| t.local())).collect();
         // Duplicates (an entity copied from an instance) are numbered again.
         let mut seen = BTreeSet::new();
         for id in &mut ids {
@@ -482,7 +506,12 @@ impl Engine {
     pub fn link_prefab(&mut self, entities: &[Entity], prefab: &Prefab) -> Result<(), SceneError> {
         let canon = Arc::new(self.canonical_prefab(prefab).map_err(|m| prefab_err("<prefab>", 0, &prefab.name, m))?);
         if entities.len() != canon.entities.len() {
-            return Err(prefab_err("<prefab>", 0, &prefab.name, format!("{} entities for a prefab of {}", entities.len(), canon.entities.len())));
+            return Err(prefab_err(
+                "<prefab>",
+                0,
+                &prefab.name,
+                format!("{} entities for a prefab of {}", entities.len(), canon.entities.len()),
+            ));
         }
         for (e, pe) in entities.iter().zip(&canon.entities) {
             let _ = self.world_mut().insert_one(*e, PrefabInstance { base: canon.clone(), local: pe.id.unwrap_or(0) });
@@ -536,10 +565,13 @@ impl Engine {
     /// link) so a tool can put it back. Nothing happens for an entity without a link.
     pub fn unpack_prefab(&mut self, e: Entity) -> Vec<(Entity, PrefabInstance)> {
         let Some(root) = self.prefab_instance_root(e) else {
-            return self.prefab_instance(e).map(|t| {
-                self.set_prefab_instance(e, None);
-                vec![(e, t)]
-            }).unwrap_or_default();
+            return self
+                .prefab_instance(e)
+                .map(|t| {
+                    self.set_prefab_instance(e, None);
+                    vec![(e, t)]
+                })
+                .unwrap_or_default();
         };
         let mut out = Vec::new();
         for m in self.prefab_instance_entities(root) {
@@ -589,7 +621,12 @@ impl Engine {
     pub fn apply_prefab_to_world(&mut self, prefab: &Prefab, source: &[Entity]) -> Result<PrefabApplyReport, SceneError> {
         let new_base = Arc::new(self.canonical_prefab(prefab).map_err(|m| prefab_err("<prefab>", 0, &prefab.name, m))?);
         if source.len() != new_base.entities.len() {
-            return Err(prefab_err("<prefab>", 0, &prefab.name, format!("{} entities for a prefab of {}", source.len(), new_base.entities.len())));
+            return Err(prefab_err(
+                "<prefab>",
+                0,
+                &prefab.name,
+                format!("{} entities for a prefab of {}", source.len(), new_base.entities.len()),
+            ));
         }
         let mut rep = PrefabApplyReport::default();
         let src: BTreeSet<u64> = source.iter().map(|e| entity_to_bits(*e)).collect();
@@ -709,7 +746,8 @@ impl Engine {
         if locals != want {
             return None;
         }
-        let bits_to_local: BTreeMap<u64, u64> = members.iter().filter_map(|m| tags[*m].as_ref().map(|t| (entity_to_bits(items[*m].0), t.local))).collect();
+        let bits_to_local: BTreeMap<u64, u64> =
+            members.iter().filter_map(|m| tags[*m].as_ref().map(|t| (entity_to_bits(items[*m].0), t.local))).collect();
         let member_set: BTreeSet<usize> = members.iter().copied().collect();
         // Nothing outside the instance refers to one of its non-root members.
         let inner: BTreeSet<u64> = members.iter().filter(|m| **m != r).map(|m| entity_to_bits(items[*m].0)).collect();
@@ -779,7 +817,12 @@ impl Engine {
 /// The same entities (local ids) with the same parents.
 fn same_structure(a: &Prefab, b: &Prefab) -> bool {
     let shape = |p: &Prefab| -> BTreeMap<u64, Option<u64>> {
-        p.entities.iter().filter_map(|e| e.id.map(|id| (id, e.components.get("Parent").and_then(|c| c.get("entity")).and_then(int_of).map(|v| v as u64)))).collect()
+        p.entities
+            .iter()
+            .filter_map(|e| {
+                e.id.map(|id| (id, e.components.get("Parent").and_then(|c| c.get("entity")).and_then(int_of).map(|v| v as u64)))
+            })
+            .collect()
     };
     shape(a) == shape(b)
 }

@@ -1622,14 +1622,8 @@ pub(crate) fn gc_at_yield(inst: &Instance<ScriptHost>, fiber: FiberId, host: &mu
 fn script_state_roots(host: &ScriptHost, id: ModuleId) -> Vec<u64> {
     use super::Script;
     let is_handle = |v: i64| matches!(decode(v as u64), Value::Obj { .. });
-    let mut out: Vec<u64> = host
-        .frame
-        .world
-        .query::<&Script>()
-        .iter()
-        .filter(|s| s.module == id && is_handle(s.state))
-        .map(|s| s.state as u64)
-        .collect();
+    let mut out: Vec<u64> =
+        host.frame.world.query::<&Script>().iter().filter(|s| s.module == id && is_handle(s.state)).map(|s| s.state as u64).collect();
     for &(e, v) in &host.script_state {
         if is_handle(v) && host.frame.world.get::<&Script>(e).is_ok_and(|s| s.module == id) {
             out.push(v as u64);

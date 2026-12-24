@@ -5,8 +5,8 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use efeengine_core::efevm::Prim;
-use efeengine_core::engine::scene::Snapshot;
 use efeengine_core::engine::components::{EditorId, Name};
+use efeengine_core::engine::scene::Snapshot;
 use efeengine_core::engine::types::{TypeEntry, entity_from_bits, entity_to_bits};
 use efeengine_core::log::{LogMsg, Logger};
 use efeengine_core::prelude::*;
@@ -78,10 +78,12 @@ fn type_json(t: &TypeEntry) -> Value {
     let fields: Vec<Value> = d
         .fields
         .iter()
-        .map(|f| json!({
-            "name": f.name, "type": f.ty.name(), "count": f.count,
-            "offset": f.offset, "size": f.size(), "doc": f.doc,
-        }))
+        .map(|f| {
+            json!({
+                "name": f.name, "type": f.ty.name(), "count": f.count,
+                "offset": f.offset, "size": f.size(), "doc": f.doc,
+            })
+        })
         .collect();
     json!({
         "name": d.name, "id": t.id(), "owner": d.owner, "size": d.size, "align": d.align,
@@ -175,7 +177,10 @@ fn resolve_target(world: &World, entity: Option<u64>, editor_id: Option<&str>) -
 fn prim_bytes(ty: Prim, v: &Value, world: &World) -> Result<Vec<u8>, Reply> {
     if let Value::String(s) = v {
         if ty != Prim::Entity {
-            return Err(Reply::error("unsupported_type", format!("a string cannot be stored in a `{ty}` field (the registry has no string fields)")));
+            return Err(Reply::error(
+                "unsupported_type",
+                format!("a string cannot be stored in a `{ty}` field (the registry has no string fields)"),
+            ));
         }
         let n = s.parse::<u64>().map_err(|_| bad_value(format!("`{s}` is not an editor id")))?;
         let e = editor_id_entity(world, n).ok_or_else(|| Reply::error("unknown_editor_id", format!("no entity with editor id `{s}`")))?;
@@ -329,8 +334,9 @@ fn spawn(e: &mut Engine, components: &Map<String, Value>, editor_id: Option<&str
                 Ok(n) => n,
                 Err(_) => return bad_value(format!("editor id `{s}` is not a number")),
             },
-            None => from_components
-                .unwrap_or_else(|| world.query::<&EditorId>().iter().map(|i| i.id).max().map_or(1, |m| m.saturating_add(1))),
+            None => {
+                from_components.unwrap_or_else(|| world.query::<&EditorId>().iter().map(|i| i.id).max().map_or(1, |m| m.saturating_add(1)))
+            }
         };
         if editor_id_entity(world, id).is_some() {
             return Reply::error("duplicate_editor_id", format!("editor id {id} is already used"));
@@ -340,7 +346,8 @@ fn spawn(e: &mut Engine, components: &Map<String, Value>, editor_id: Option<&str
     let ent = e.spawn_scene_owned();
     let (types, world) = e.types_and_world_mut();
     for (tid, bytes) in &parts {
-        let res = types.get(*tid).ok_or_else(|| "type vanished".to_string()).and_then(|t| t.insert(world, ent, bytes).map_err(|x| x.to_string()));
+        let res =
+            types.get(*tid).ok_or_else(|| "type vanished".to_string()).and_then(|t| t.insert(world, ent, bytes).map_err(|x| x.to_string()));
         if let Err(msg) = res {
             let _ = world.despawn(ent);
             return Reply::error("bad_request", msg);
@@ -611,7 +618,8 @@ pub fn handle(ctx: &mut Ctx<'_>, req: &Request, state: &Shared, respond: Respond
             });
         }
         Request::SetField { entity, editor_id, component, field, value } => {
-            let (entity, editor_id, component, field, value) = (*entity, editor_id.clone(), component.clone(), field.clone(), value.clone());
+            let (entity, editor_id, component, field, value) =
+                (*entity, editor_id.clone(), component.clone(), field.clone(), value.clone());
             ctx.commands.engine_task(move |e| respond(set_field(e, entity, editor_id.as_deref(), &component, &field, &value)));
         }
         Request::Spawn { components, editor_id } => {
@@ -639,11 +647,7 @@ pub fn handle(ctx: &mut Ctx<'_>, req: &Request, state: &Shared, respond: Respond
 
 fn handle_now(ctx: &mut Ctx<'_>, req: &Request) -> Reply {
     match req {
-        Request::Stats => Reply::Stats {
-            frame: ctx.time.frame(),
-            frame_time: ctx.time.delta_f64(),
-            entity_count: ctx.world.len(),
-        },
+        Request::Stats => Reply::Stats { frame: ctx.time.frame(), frame_time: ctx.time.delta_f64(), entity_count: ctx.world.len() },
         Request::Schema => Reply::Schema { schema: schema(ctx) },
         Request::Logs { count } => Reply::Logs { lines: recent_logs(*count) },
         Request::Entities => {

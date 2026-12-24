@@ -1,0 +1,4 @@
+edition = "2024"
+# The code base is written with long lines and one-line literals; the default (100) adds a third more lines.
+max_width = 140
+use_small_heuristics = "Max"

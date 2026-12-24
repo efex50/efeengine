@@ -4,46 +4,76 @@ use once_cell::sync::{Lazy, OnceCell};
 #[cfg(target_family = "wasm")]
 use wasm_bindgen::prelude::*;
 
-use crate::{debug_info, engine::{config::{EngineConfig, Threads}, error::EngineError, events::EventRegistry, parallel::Executor, input::{Filter, InputFilter, GamepadState, InputEvent, InputEventKind, InputState, WindowEvent, WindowId}, messages::Message, resources::{Res, Resources}, schedule::{Access, Ctx, EngineCommand, Commands, ParCtx, Schedule, ScheduleError, Stage, SystemEntry}, plugin::{Plugin, PluginError}, scripting::{CacheConfig, CacheDir, CacheStats, ScriptCache, CACHE_FORMAT, AssetHandler, LoadError, LoadInput, Loaded, ModSource, LoadReport, Reloaded, UnloadReport, ModError, ModOptions, ModPolicy, ModuleId, PackageInfo, ScriptError, ScriptEvent, Scripting}, time::Time, types::{ScriptType, TypeError, TypeRegistry}, window::{GameWindowManager, WindowDesc}}, log::{LogCrateLogger, Logger, NewDefaultLogger}, recv_messages};
-use crate::engine::components::{Camera, EditorId, GlobalTransform, MeshHandle, Parent, Sprite, TextureHandle, Transform, Velocity, Visibility};
-use crate::engine::render::{self as rendering, gpu::{Acquired, GpuContext}, CustomRenderer, RenderFrame, RenderOverlay, RenderWarnings, Renderer2D, Renderer3D, Renderers, Textures};
-use crate::{global_info, thread_pool::{init_global_pool, init_global_pool_auto}};
+use crate::engine::components::{
+    Camera, EditorId, GlobalTransform, MeshHandle, Parent, Sprite, TextureHandle, Transform, Velocity, Visibility,
+};
+use crate::engine::render::{
+    self as rendering, CustomRenderer, RenderFrame, RenderOverlay, RenderWarnings, Renderer2D, Renderer3D, Renderers, Textures,
+    gpu::{Acquired, GpuContext},
+};
+use crate::{
+    debug_info,
+    engine::{
+        config::{EngineConfig, Threads},
+        error::EngineError,
+        events::EventRegistry,
+        input::{Filter, GamepadState, InputEvent, InputEventKind, InputFilter, InputState, WindowEvent, WindowId},
+        messages::Message,
+        parallel::Executor,
+        plugin::{Plugin, PluginError},
+        resources::{Res, Resources},
+        schedule::{Access, Commands, Ctx, EngineCommand, ParCtx, Schedule, ScheduleError, Stage, SystemEntry},
+        scripting::{
+            AssetHandler, CACHE_FORMAT, CacheConfig, CacheDir, CacheStats, LoadError, LoadInput, LoadReport, Loaded, ModError, ModOptions,
+            ModPolicy, ModSource, ModuleId, PackageInfo, Reloaded, ScriptCache, ScriptError, ScriptEvent, Scripting, UnloadReport,
+        },
+        time::Time,
+        types::{ScriptType, TypeError, TypeRegistry},
+        window::{GameWindowManager, WindowDesc},
+    },
+    log::{LogCrateLogger, Logger, NewDefaultLogger},
+    recv_messages,
+};
+use crate::{
+    global_info,
+    thread_pool::{init_global_pool, init_global_pool_auto},
+};
 pub mod window;
 pub mod windows;
 pub use windows::{WindowActivity, WindowState, Windows};
-pub mod messages;
-pub mod log;
-pub mod render;
-pub mod transform;
-pub mod flags;
-pub mod commands;
-pub mod components;
-pub mod types;
-pub mod thread_pool;
-pub mod schedule;
-pub mod order;
-pub mod plugin;
-pub mod parallel;
-pub mod error;
-pub mod resources;
-pub mod events;
-pub mod time;
-pub mod config;
-pub mod input;
-pub mod scripting;
-pub mod scene;
-pub mod inspect;
-pub mod prefab;
-pub mod schema;
 #[cfg(not(target_family = "wasm"))]
 pub mod capture;
+pub mod commands;
+pub mod components;
+pub mod config;
+pub mod error;
+pub mod events;
+pub mod flags;
+pub mod input;
+pub mod inspect;
+pub mod log;
+pub mod messages;
+pub mod order;
+pub mod parallel;
+pub mod plugin;
+pub mod prefab;
+pub mod render;
+pub mod resources;
+pub mod scene;
+pub mod schedule;
+pub mod schema;
+pub mod scripting;
+pub mod thread_pool;
+pub mod time;
+pub mod transform;
+pub mod types;
 
-pub static WASM_PATH:OnceCell<String> =OnceCell::new();
+pub static WASM_PATH: OnceCell<String> = OnceCell::new();
 #[cfg(target_family = "wasm")]
 #[wasm_bindgen]
 #[allow(deprecated)]
 #[deprecated(note = "pass `wasmJsPath` in the config given to `__engine_start` instead")]
-pub fn set_wasmjs_path(path:String){
+pub fn set_wasmjs_path(path: String) {
     WASM_PATH.set(path);
 }
 
@@ -64,7 +94,7 @@ fn init_log_crate_logger() {
 /// `Message::Start`) -> `ShuttingDown` (`Message::Kill`, `commands.quit()`, close request) ->
 /// `Terminated` (`Shutdown` ran, once; every later `frame()` is a no-op).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Lifecycle{
+pub enum Lifecycle {
     /// Built, no frame ran yet.
     Created,
     /// Frames run their schedule and advance game time.
@@ -78,8 +108,6 @@ pub enum Lifecycle{
     Terminated,
 }
 
-
-
 /// How many participants the scheduler uses for `threads`. `Auto` is the pool size (from the
 /// core count or `EFE_THREADS`), and `Single` headless.
 fn resolve_threads(threads: Threads, headless: bool) -> usize {
@@ -91,9 +119,9 @@ fn resolve_threads(threads: Threads, headless: bool) -> usize {
     }
 }
 
-pub struct EngineState{
+pub struct EngineState {
     /// The game world (entities and components).
-    pub world : hecs::World,
+    pub world: hecs::World,
     /// Script-visible types: built-in components are registered at engine creation. Only
     /// `Engine::register_component` / `register_struct` add to it (and to the API index); the
     /// registry's `register*` methods are crate-private, so a public `&mut` here cannot bypass them.
@@ -111,7 +139,7 @@ pub struct EngineState{
 /// A one-shot hook for `Engine::on_graphics_ready`.
 type GraphicsHook = Box<dyn FnOnce(&mut Engine, crate::config::GraphicsMode)>;
 
-pub struct Engine{
+pub struct Engine {
     // NOTE: field order matters. Fields drop in declaration order, and the surface inside
     // `gpu` was created from `windows`' raw window handle, so `renderer` and `gpu` must be
     // declared (and so dropped) before `windows`.
@@ -136,10 +164,10 @@ pub struct Engine{
     /// two is set once graphics is up. Declared before `windows` (the renderer needs the window).
     #[cfg(not(target_arch = "wasm32"))]
     sdl: Option<rendering::SdlMode>,
-    pub windows:GameWindowManager,
+    pub windows: GameWindowManager,
     lifecycle: Lifecycle,
-    pub logger:Box<dyn Logger>,
-    pub state:EngineState,
+    pub logger: Box<dyn Logger>,
+    pub state: EngineState,
     /// Input events of the current tick; reused every tick.
     event_buf: Vec<InputEvent>,
     config: EngineConfig,
@@ -170,10 +198,7 @@ pub struct Engine{
 /// `--efe-api-export=<path>` / `--efe-api-export <path>` argument wins over `EFE_API_EXPORT`.
 /// Only that one engine-owned argument is read; the rest of the command line is the game's.
 #[cfg(not(target_family = "wasm"))]
-fn api_export_request(
-    env: Option<std::ffi::OsString>,
-    args: impl IntoIterator<Item = std::ffi::OsString>,
-) -> Option<std::path::PathBuf> {
+fn api_export_request(env: Option<std::ffi::OsString>, args: impl IntoIterator<Item = std::ffi::OsString>) -> Option<std::path::PathBuf> {
     const FLAG: &str = "--efe-api-export";
     let mut args = args.into_iter();
     let mut from_args = None;
@@ -189,7 +214,6 @@ fn api_export_request(
 }
 
 impl Engine {
-
     /// Create a new game instance with the given window title.
     ///
     /// ```no_run
@@ -212,18 +236,17 @@ impl Engine {
         // `EFE_API_EXPORT=<path>` or `--efe-api-export=<path>`: write the API index instead of
         // running; never opens a window. Off with `cfg.api_export = false`.
         #[cfg(not(target_family = "wasm"))]
-        let api_export = if cfg.api_export {
-            api_export_request(std::env::var_os("EFE_API_EXPORT"), std::env::args_os().skip(1))
-        } else {
-            None
-        };
+        let api_export =
+            if cfg.api_export { api_export_request(std::env::var_os("EFE_API_EXPORT"), std::env::args_os().skip(1)) } else { None };
         #[cfg(not(target_family = "wasm"))]
         if api_export.is_some() {
             cfg.headless = true;
         }
         // `EFE_CAPTURE=<dir>`: no window; `game_loop` runs the capture (docs/CAPTURE.md).
         #[cfg(not(target_family = "wasm"))]
-        if !cfg.headless && let Some(c) = capture::CaptureConfig::from_env().map_err(EngineError::Config)? {
+        if !cfg.headless
+            && let Some(c) = capture::CaptureConfig::from_env().map_err(EngineError::Config)?
+        {
             cfg.offscreen = true;
             cfg.size = c.size.unwrap_or(cfg.size);
         }
@@ -255,7 +278,7 @@ impl Engine {
         scripting.set_backend(cfg.script_backend, cfg.script_jit.clone());
         scripting.set_game(&cfg.title);
 
-        let state = EngineState{
+        let state = EngineState {
             world: hecs::World::new(),
             types: TypeRegistry::new(),
             windows: Windows::new(),
@@ -279,8 +302,12 @@ impl Engine {
         // The script system runs first in `Update`; game systems added later run after it.
         schedule.add(Stage::Update, Box::new(scripting::script_system), "script_system").order(order::SCRIPTS);
         // Built-in systems: motion, hierarchy, render extract.
-        schedule.add_par(Stage::FixedUpdate, transform::velocity_access(), Box::new(transform::velocity_system), "velocity_system").order(order::PHYSICS - 1);
-        schedule.add_par(Stage::PostUpdate, transform::propagate_access(), Box::new(transform::propagate_transforms), "propagate_transforms").order(order::TRANSFORM);
+        schedule
+            .add_par(Stage::FixedUpdate, transform::velocity_access(), Box::new(transform::velocity_system), "velocity_system")
+            .order(order::PHYSICS - 1);
+        schedule
+            .add_par(Stage::PostUpdate, transform::propagate_access(), Box::new(transform::propagate_transforms), "propagate_transforms")
+            .order(order::TRANSFORM);
         schedule.add(Stage::RenderExtract, Box::new(rendering::render_extract), "render_extract").order(order::USER);
 
         let mut engine = Self {
@@ -555,7 +582,14 @@ impl Engine {
     /// closure gets the [`ScriptHost`](scripting::ScriptHost) (world, commands, time, input, ...).
     pub fn register_host_fn<F>(&mut self, desc: efevm::HostFn, f: F) -> Result<(), efevm::RegistryError>
     where
-        F: Fn(&mut efevm::Caller<'_, scripting::ScriptHost>, &efevm::Args<'_>, &mut efevm::Results<'_>) -> Result<efevm::HostOk, efevm::Trap> + Send + Sync + 'static,
+        F: Fn(
+                &mut efevm::Caller<'_, scripting::ScriptHost>,
+                &efevm::Args<'_>,
+                &mut efevm::Results<'_>,
+            ) -> Result<efevm::HostOk, efevm::Trap>
+            + Send
+            + Sync
+            + 'static,
     {
         self.state.scripting.register_host_fn(desc, f)
     }
@@ -654,10 +688,8 @@ impl Engine {
                 let scripting = &mut self.state.scripting;
                 let index = scripting.registry().index();
                 let game = scripting.registry().game().to_string();
-                let (module, _) = scripting
-                    .cache
-                    .compile(&game, root, files, &index, &efa::asm::AsmOptions::default())
-                    .map_err(LoadError::Compile)?;
+                let (module, _) =
+                    scripting.cache.compile(&game, root, files, &index, &efa::asm::AsmOptions::default()).map_err(LoadError::Compile)?;
                 Loaded::Module(scripting.load_module_decoded(name, module)?)
             }
             #[cfg(all(feature = "buke", feature = "efa"))]
@@ -893,7 +925,11 @@ impl Engine {
     fn log_load_report(&mut self, r: &LoadReport) {
         self.logger.info(&format!(
             "mods: {} loaded, {} reloaded, {} unchanged, {} unloaded, {} failed",
-            r.loaded.len(), r.reloaded.len(), r.skipped.len(), r.unloaded.len(), r.failed.len()
+            r.loaded.len(),
+            r.reloaded.len(),
+            r.skipped.len(),
+            r.unloaded.len(),
+            r.failed.len()
         ));
         for (label, _) in &r.reloaded {
             self.logger.info(&format!("mods: reloaded {label}"));
@@ -1188,43 +1224,43 @@ impl Engine {
     }
 
     /// Engine-side handling of control messages (by reference; the message stays readable).
-    fn handle_message(&mut self, msg: &Message){
+    fn handle_message(&mut self, msg: &Message) {
         match msg {
             #[cfg(target_family = "wasm")]
             Message::SetCanvasId(s) => {
                 self.windows.set_canvas_id(s.clone());
             }
             Message::Null => (),
-            Message::Say(msg) =>{
+            Message::Say(msg) => {
                 self.logger.info(msg);
-            },
-            Message::Stop =>{
+            }
+            Message::Stop => {
                 if self.lifecycle == Lifecycle::Running {
                     self.lifecycle = Lifecycle::Paused;
                 }
-            },
-            Message::Start =>{
+            }
+            Message::Start => {
                 if self.lifecycle == Lifecycle::Paused {
                     self.lifecycle = Lifecycle::Running;
                 }
-            },
+            }
             Message::Kill => {
                 self.request_shutdown();
             }
             Message::SetFrameRate(f) => {
                 self.set_frame_rate(*f);
-            },
+            }
             Message::SetThreads(n) => {
                 self.set_threads(Threads::Fixed((*n).max(1)));
                 let size = crate::thread_pool::global_pool_size();
                 self.logger.info(&format!("threads: {}, pool size: {size}", self.threads()));
-            },
+            }
             Message::ChangeTitle(tit) => {
                 self.windows.set_title(WindowId::MAIN, tit.to_string());
-            },
+            }
             Message::Log(log_msg) => {
                 self.logger.log(log_msg);
-            },
+            }
         }
     }
 
@@ -1266,8 +1302,12 @@ impl Engine {
                 EngineCommand::SetTitle(t) => self.windows.set_title(WindowId::MAIN, t),
                 EngineCommand::SetFrameRate(f) => self.set_frame_rate(f),
                 // Cursor shape / visibility go to the window the pointer is in; grab and text input to the focused one.
-                EngineCommand::SetCursorVisible(v) => self.windows.set_cursor_visible(self.state.input.pointer_window().unwrap_or(self.state.input.focus_window()), v),
-                EngineCommand::SetCursorIcon(i) => self.windows.set_cursor_icon(self.state.input.pointer_window().unwrap_or(self.state.input.focus_window()), i),
+                EngineCommand::SetCursorVisible(v) => {
+                    self.windows.set_cursor_visible(self.state.input.pointer_window().unwrap_or(self.state.input.focus_window()), v)
+                }
+                EngineCommand::SetCursorIcon(i) => {
+                    self.windows.set_cursor_icon(self.state.input.pointer_window().unwrap_or(self.state.input.focus_window()), i)
+                }
                 EngineCommand::SetCursorGrab(g) => self.windows.set_cursor_grab(self.state.input.focus_window(), g),
                 EngineCommand::SetFullscreen(on) => self.windows.set_fullscreen(WindowId::MAIN, on),
                 EngineCommand::SetTextInput(on) => self.windows.set_text_input(self.state.input.focus_window(), on),
@@ -1423,7 +1463,9 @@ impl Engine {
     fn open_window(&mut self, id: WindowId, desc: WindowDesc) -> Result<(), EngineError> {
         #[cfg(not(target_arch = "wasm32"))]
         if self.sdl.is_some() {
-            return Err(EngineError::Window("SDL mode (SDL_Renderer) draws the main window only; use a wgpu GPU mode for more windows".into()));
+            return Err(EngineError::Window(
+                "SDL mode (SDL_Renderer) draws the main window only; use a wgpu GPU mode for more windows".into(),
+            ));
         }
         // TODO(web windows): secondary windows are Not Supported on the web for now. Re-enable with
         // docs/MULTI_WINDOW.md "Web" and docs/WEB_POPUP_PLAN.md.
@@ -1511,8 +1553,19 @@ impl Engine {
             if w > 0 && h > 0 && self.state.resources.contains::<RenderFrame>() {
                 let frame = self.state.resources.get::<RenderFrame>().expect("RenderFrame resource");
                 let scale = self.windows.scale_factor(WindowId::MAIN) as f32;
-                sdl.render(&frame, self.renderer.has_custom(), self.renderer.has_installed_2d(), !self.overlays.is_empty(), &mut self.world_overlays_2d, &mut self.overlays_2d, scale);
-            } else if let (Some(f), Some(t)) = (self.state.resources.get_mut::<RenderFrame>().map(|f| std::mem::take(&mut f.textures)), self.state.resources.get_mut::<Textures>()) {
+                sdl.render(
+                    &frame,
+                    self.renderer.has_custom(),
+                    self.renderer.has_installed_2d(),
+                    !self.overlays.is_empty(),
+                    &mut self.world_overlays_2d,
+                    &mut self.overlays_2d,
+                    scale,
+                );
+            } else if let (Some(f), Some(t)) = (
+                self.state.resources.get_mut::<RenderFrame>().map(|f| std::mem::take(&mut f.textures)),
+                self.state.resources.get_mut::<Textures>(),
+            ) {
                 t.requeue(f);
             }
             return;
@@ -1540,7 +1593,8 @@ impl Engine {
                 world_overlays_2d.attach_gpu_texture(&g, h, &tex);
                 overlays_2d.attach_gpu_texture(&g, h, &tex);
             }
-            if let Some(extra) = extra && !extra.is_empty()
+            if let Some(extra) = extra
+                && !extra.is_empty()
                 && let Some(frame) = state.resources.get_mut::<RenderFrame>()
             {
                 frame.textures.merge(extra);
@@ -1594,7 +1648,8 @@ impl Engine {
         let empty = rendering::TextureChanges::default();
         for id in ids {
             let Some(mut w) = gpu.windows.remove(&id) else { continue };
-            let g = rendering::Gpu { surface_format: w.surface.format(), size: w.size, scale_factor: w.scale_factor, window: id, ..gpu.gpu() };
+            let g =
+                rendering::Gpu { surface_format: w.surface.format(), size: w.size, scale_factor: w.scale_factor, window: id, ..gpu.gpu() };
             if g.surface_format != gpu.config.format {
                 if !warnings.window_format_mismatch {
                     warnings.window_format_mismatch = true;
@@ -1661,7 +1716,11 @@ impl Engine {
                     }
                 }
             }
-            WindowEvent::Focused(_) | WindowEvent::Hidden(_) | WindowEvent::FullscreenChanged(_) | WindowEvent::Created | WindowEvent::Closed => {}
+            WindowEvent::Focused(_)
+            | WindowEvent::Hidden(_)
+            | WindowEvent::FullscreenChanged(_)
+            | WindowEvent::Created
+            | WindowEvent::Closed => {}
             WindowEvent::CloseRequested => {
                 if id.is_main() {
                     self.logger.info("close requested");
@@ -1686,7 +1745,7 @@ impl Engine {
     /// (so `Start`, `Kill` and close requests still work): no stage runs, nothing renders,
     /// and game time does not advance (the clock is only tracked, so resuming does not see
     /// the paused time as one big delta).
-    pub fn frame(&mut self, now_secs: f64){
+    pub fn frame(&mut self, now_secs: f64) {
         let first = self.lifecycle == Lifecycle::Created;
         if first {
             // The first frame closes API registration (`game_loop` closed it already).
@@ -1765,7 +1824,7 @@ impl Engine {
     /// Run `n` frames with a synthetic clock advancing `dt` seconds per frame (continuing
     /// from where the previous `run_frames` stopped), stopping early when the engine is killed.
     /// The first frame ever has delta 0, so N frames at `dt == fixed_dt` give N-1 fixed steps.
-    pub fn run_frames(&mut self, n: usize, dt: f64){
+    pub fn run_frames(&mut self, n: usize, dt: f64) {
         for _ in 0..n {
             if !self.is_running() {
                 break;
@@ -1777,7 +1836,7 @@ impl Engine {
     }
 
     /// Read the platform clock and run one frame.
-    pub fn tick(&mut self){
+    pub fn tick(&mut self) {
         #[cfg(not(target_family = "wasm"))]
         let now = self.start.elapsed().as_secs_f64();
         #[cfg(target_family = "wasm")]
@@ -1796,7 +1855,7 @@ impl Engine {
     }
 
     /// takes ownership of the game and starts the game loop until killed
-    pub fn game_loop(mut self){
+    pub fn game_loop(mut self) {
         #[cfg(not(target_family = "wasm"))]
         {
             // `EFE_API_EXPORT`: the game registered its functions between `new` and here, so
@@ -1834,7 +1893,7 @@ impl Engine {
         self.wasm_loop_start();
     }
     #[cfg(target_family = "wasm")]
-    pub fn wasm_loop_start(mut self){
+    pub fn wasm_loop_start(mut self) {
         self.close_api();
         // The browser can't block on async GPU init (no pollster here), so init
         // graphics on the JS event loop first and start ticking once it is done.
@@ -1849,9 +1908,9 @@ impl Engine {
     /// The rAF loop. It keeps scheduling frames while paused (`Message::Stop`) and ends when
     /// the engine is killed or a frame request fails (Shutdown runs once).
     #[cfg(target_family = "wasm")]
-    fn wasm_run_frames(self){
-        use std::rc::Rc;
+    fn wasm_run_frames(self) {
         use std::cell::RefCell;
+        use std::rc::Rc;
 
         type Slot = Rc<RefCell<Option<Closure<dyn FnMut(f64)>>>>;
         type Shared = Rc<RefCell<Option<Engine>>>;
@@ -1885,10 +1944,11 @@ impl Engine {
                     None => false,
                 }
             };
-            let scheduled = keep_going && match f.borrow().as_ref() {
-                Some(cb) => request_animation_frame(cb),
-                None => false,
-            };
+            let scheduled = keep_going
+                && match f.borrow().as_ref() {
+                    Some(cb) => request_animation_frame(cb),
+                    None => false,
+                };
             if !scheduled {
                 // Kill or a failed request: shut down and drop the engine.
                 terminate(engine);
@@ -1914,18 +1974,19 @@ impl Engine {
         }
     }
 
-
     #[cfg(not(target_family = "wasm"))]
     fn sdl_loop(&mut self) {
         if !self.config.headless {
             pollster::block_on(self.init_graphics());
         }
-        'main:loop {
+        'main: loop {
             let frame_start = std::time::Instant::now();
             self.tick();
             // Leave the loop so `game_loop` returns and the engine is dropped normally.
             // Kill already ran Shutdown inside `frame`. A paused engine keeps looping.
-            if !self.is_running() { break 'main; }
+            if !self.is_running() {
+                break 'main;
+            }
             if self.is_paused() && frame_budget(self.max_fps).is_none() {
                 // Nothing renders while paused: do not spin.
                 std::thread::sleep(std::time::Duration::from_millis(16));
@@ -1969,9 +2030,8 @@ fn request_animation_frame(f: &Closure<dyn FnMut(f64)>) -> bool {
     true
 }
 
-
 #[cfg(test)]
-mod tests{
+mod tests {
     use std::{pin::Pin, sync::mpsc};
 
     #[test]
@@ -2015,34 +2075,33 @@ mod tests{
     #[test]
     #[cfg(not(target_family = "wasm"))]
 
-    fn platform(){
+    fn platform() {
         let s = sdl3::get_platform();
-        println!("{}",s);
+        println!("{}", s);
     }
     #[test]
-    fn mpsc_test(){
-        let (tx,rx) = mpsc::channel::<String>();
-        
-        std::thread::spawn(move||{
+    fn mpsc_test() {
+        let (tx, rx) = mpsc::channel::<String>();
+
+        std::thread::spawn(move || {
             let mut i = 0;
-            for x in 0..10{
+            for x in 0..10 {
                 tx.send(format!("asfasfas no {i}"));
-                i+=1;
-            };
+                i += 1;
+            }
         });
 
         std::thread::sleep(std::time::Duration::from_secs(2));
         loop {
             match rx.recv() {
-                Ok(msg) => println!("received \"{}\"",msg),
-                Err(err) => {println!("err:{:?}",err);break;},
+                Ok(msg) => println!("received \"{}\"", msg),
+                Err(err) => {
+                    println!("err:{:?}", err);
+                    break;
+                }
             }
-            
-            
         }
-
     }
-
 
     #[test]
     fn failed_index_registration_is_rolled_back() {
@@ -2062,12 +2121,9 @@ mod tests{
     }
 
     #[test]
-    fn parrrralel(){
+    fn parrrralel() {
         let t = std::thread::available_parallelism().unwrap();
-        let h = std::thread::spawn(|| {
-            
-        });
-        println!("{}",t)
+        let h = std::thread::spawn(|| {});
+        println!("{}", t)
     }
-
 }

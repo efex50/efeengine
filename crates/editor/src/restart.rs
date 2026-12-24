@@ -33,7 +33,9 @@ pub enum Action {
     RequestSnapshot,
     /// Tell the runner to stop the game, build and start it; `restore` sets
     /// `EFE_RESTORE_SNAPSHOT` for the new process.
-    Restart { restore: bool },
+    Restart {
+        restore: bool,
+    },
     Notice(String),
 }
 

@@ -37,7 +37,9 @@ fn no_camera_gives_none() {
 #[test]
 fn one_camera_is_used() {
     let mut e = engine();
-    let cam = e.world_mut().spawn((Camera { clear_color: [1.0, 0.5, 0.25, 1.0], ..Camera::default() }, Transform::from_position(Vec2::new(3.0, 4.0))));
+    let cam = e
+        .world_mut()
+        .spawn((Camera { clear_color: [1.0, 0.5, 0.25, 1.0], ..Camera::default() }, Transform::from_position(Vec2::new(3.0, 4.0))));
     let f = frame_of(&mut e);
     let c = f.d2.camera.expect("camera");
     assert_eq!(c.entity, cam);
@@ -75,7 +77,10 @@ fn two_active_cameras_use_the_lowest_id_and_warn_once() {
 #[test]
 fn orthographic_view_and_projection() {
     let mut e = engine();
-    e.world_mut().spawn((Camera { zoom: 2.0, ..Camera::default() }, Transform { position: Vec2::new(100.0, 50.0), rotation: 0.0, scale: Vec2::ONE }));
+    e.world_mut().spawn((
+        Camera { zoom: 2.0, ..Camera::default() },
+        Transform { position: Vec2::new(100.0, 50.0), rotation: 0.0, scale: Vec2::ONE },
+    ));
     let c = frame_of(&mut e).d2.camera.unwrap();
     let (w, h) = c.viewport;
     assert_eq!((w, h), (800, 600), "headless window size");
@@ -133,7 +138,8 @@ fn sprites_are_gathered_sorted_and_filtered() {
     let high = e.world_mut().spawn((Transform::default(), Sprite { layer: 5, ..Sprite::new(tex) }));
     let low_a = e.world_mut().spawn((Transform::default(), Sprite { layer: -1, ..Sprite::default() }));
     let low_b = e.world_mut().spawn((Transform::default(), Sprite { layer: -1, ..Sprite::default() }.with_size(Vec2::new(3.0, 4.0))));
-    let mid = e.world_mut().spawn((Transform::from_position(Vec2::new(7.0, 9.0)), Sprite { layer: 2, ..Sprite::new(tex) }, Visibility::VISIBLE));
+    let mid =
+        e.world_mut().spawn((Transform::from_position(Vec2::new(7.0, 9.0)), Sprite { layer: 2, ..Sprite::new(tex) }, Visibility::VISIBLE));
     let hidden = e.world_mut().spawn((Transform::default(), Sprite::default(), Visibility::HIDDEN));
     let f = frame_of(&mut e);
     let order: Vec<_> = f.d2.sprites.iter().map(|s| s.entity).collect();
@@ -165,7 +171,8 @@ fn sprite_size_zero_is_literal_unless_auto_size() {
 fn sprite_uses_global_transform_and_meshes_are_listed() {
     let mut e = engine();
     let parent = e.world_mut().spawn((Transform::from_position(Vec2::new(10.0, 0.0)),));
-    let kid = e.world_mut().spawn((Transform::from_position(Vec2::new(0.0, 5.0)), Parent::new(parent), Sprite::default(), MeshHandle { id: 3 }));
+    let kid =
+        e.world_mut().spawn((Transform::from_position(Vec2::new(0.0, 5.0)), Parent::new(parent), Sprite::default(), MeshHandle { id: 3 }));
     let f = frame_of(&mut e);
     assert_eq!(f.d2.sprites[0].entity, kid);
     assert_eq!(f.d2.sprites[0].world[3], [10.0, 5.0, 0.0, 1.0]);
@@ -179,7 +186,9 @@ fn sprite_uses_global_transform_and_meshes_are_listed() {
 #[test]
 fn parent_propagation_and_children() {
     let mut e = engine();
-    let root = e.world_mut().spawn((Transform { position: Vec2::new(10.0, 0.0), rotation: std::f32::consts::FRAC_PI_2, scale: Vec2::splat(2.0) },));
+    let root =
+        e.world_mut()
+            .spawn((Transform { position: Vec2::new(10.0, 0.0), rotation: std::f32::consts::FRAC_PI_2, scale: Vec2::splat(2.0) },));
     let kid = e.world_mut().spawn((Transform::from_position(Vec2::new(5.0, 0.0)), Parent::new(root)));
     let grandkid = e.world_mut().spawn((Transform::from_position(Vec2::new(1.0, 0.0)), Parent::new(kid)));
     e.run_frames(2, DT);
@@ -322,7 +331,10 @@ fn rendering_components_are_registered_and_indexed() {
     assert_eq!(size_of::<Sprite>(), 56);
     let cam = idx.struct_type("Camera").unwrap();
     let names: Vec<_> = cam.fields.iter().map(|f| (f.name.as_str(), f.offset)).collect();
-    assert_eq!(names, [("kind", 0), ("zoom", 4), ("near", 8), ("far", 12), ("fov_y", 16), ("clear_color", 20), ("active", 36), ("target", 40)]);
+    assert_eq!(
+        names,
+        [("kind", 0), ("zoom", 4), ("near", 8), ("far", 12), ("fov_y", 16), ("clear_color", 20), ("active", 36), ("target", 40)]
+    );
     let parent = idx.struct_type("Parent").unwrap();
     assert_eq!(parent.fields[0].ty, efeengine_core::efevm::Prim::Entity);
 }

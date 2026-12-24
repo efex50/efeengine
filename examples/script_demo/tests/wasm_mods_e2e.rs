@@ -64,11 +64,8 @@ fn game_mods() -> PathBuf {
 // ---------------------------------------------------------------- the API indices
 
 fn engine(jit: bool) -> (Engine, Score) {
-    let cfg = EngineConfig {
-        fixed_dt: DT,
-        script_cache: CacheConfig { disk: CacheDir::Off, ..Default::default() },
-        ..EngineConfig::headless()
-    };
+    let cfg =
+        EngineConfig { fixed_dt: DT, script_cache: CacheConfig { disk: CacheDir::Off, ..Default::default() }, ..EngineConfig::headless() };
     let mut e = Engine::with_config(cfg).expect("headless engine");
     let score = setup(&mut e);
     #[cfg(feature = "jit")]
@@ -93,7 +90,8 @@ fn indices() -> &'static Indices {
     I.get_or_init(|| {
         let (e, _) = engine(false);
         let game = ApiIndex::from_json(&e.export_api_index()).expect("the game's .efapi");
-        let packed = efescript::pack::pack_dir(&game_mods().join("inventory"), &[&game]).unwrap_or_else(|err| panic!("pack inventory: {err}"));
+        let packed =
+            efescript::pack::pack_dir(&game_mods().join("inventory"), &[&game]).unwrap_or_else(|err| panic!("pack inventory: {err}"));
         let pkg = Package::read(&packed.bytes, &ReadLimits::default()).expect("read inventory.efmod");
         let merged = ApiIndex::merge(&[&game, &pkg.index()]).expect("merge");
         Indices { inventory: packed.bytes, merged }
@@ -108,7 +106,11 @@ fn check_generated(path: &Path, fresh: &str) {
         return;
     }
     let have = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    assert!(have == fresh, "{} is out of date: regenerate it with `efescript api-export` (see wasm_mods/README.md) or EFE_BLESS=1", path.display());
+    assert!(
+        have == fresh,
+        "{} is out of date: regenerate it with `efescript api-export` (see wasm_mods/README.md) or EFE_BLESS=1",
+        path.display()
+    );
 }
 
 #[test]
@@ -127,7 +129,8 @@ fn sysroots() -> Vec<PathBuf> {
     if let Ok(o) = Command::new(rustc).args(["--print", "sysroot"]).output() {
         v.push(PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()));
     }
-    let home = std::env::var_os("RUSTUP_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".rustup")));
+    let home =
+        std::env::var_os("RUSTUP_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".rustup")));
     if let Some(dir) = home.map(|h| h.join("toolchains")).and_then(|d| std::fs::read_dir(d).ok()) {
         let mut found: Vec<PathBuf> = dir.flatten().map(|e| e.path()).collect();
         found.sort();

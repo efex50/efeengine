@@ -16,9 +16,9 @@ pub mod parser;
 
 pub use ast::{BinOp, Expr, ExprKind, UnOp};
 pub use error::{CalcError, CalcErrorKind, Span};
-pub use eval::{eval, simplify, Env, IntWidth, NoEnv, Value, Vars};
-pub use lexer::{lex, Lexer, Token, TokenIter, TokenKind, TokenSource};
-pub use parser::{parse, parse_tokens, Parser};
+pub use eval::{Env, IntWidth, NoEnv, Value, Vars, eval, simplify};
+pub use lexer::{Lexer, Token, TokenIter, TokenKind, TokenSource, lex};
+pub use parser::{Parser, parse, parse_tokens};
 
 /// Parses and evaluates `src` with no variables (handy for literals such as `-0x10` or `2.5`).
 pub fn parse_value(src: &str) -> Result<Value, CalcError> {

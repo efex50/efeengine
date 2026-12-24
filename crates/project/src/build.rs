@@ -245,7 +245,10 @@ mod tests {
     fn build_command_line() {
         let d = Path::new("/proj");
         let c = build_command(d, "demo", false);
-        assert_eq!((c.program.as_str(), c.args.as_slice()), ("cargo", ["build", "-p", "demo", "--bin", "demo"].map(String::from).as_slice()));
+        assert_eq!(
+            (c.program.as_str(), c.args.as_slice()),
+            ("cargo", ["build", "-p", "demo", "--bin", "demo"].map(String::from).as_slice())
+        );
         assert_eq!(c.cwd, d);
         let r = build_command(d, "demo", true);
         assert_eq!(r.args.last().map(String::as_str), Some("--release"));

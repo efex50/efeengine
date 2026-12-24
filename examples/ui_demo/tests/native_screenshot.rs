@@ -4,8 +4,8 @@
 //! The PNG path is `EFE_NATIVE_SCREENSHOT` or `target/native-menu.png`.
 #![cfg(feature = "iced")]
 
-use efeengine_ui::{EngineUiExt, UiTest};
 use efeengine_ui::native::{render_offscreen, render_offscreen_represented};
+use efeengine_ui::{EngineUiExt, UiTest};
 use ui_demo::setup;
 
 fn out_path() -> std::path::PathBuf {

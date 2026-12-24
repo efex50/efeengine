@@ -8,12 +8,7 @@ use crate::backend::VideoInfo;
 /// Builds the `video/webm; codecs="..."` MIME type string passed to `HTMLMediaElement.canPlayType`.
 pub fn webm_mime_type(info: &VideoInfo) -> String {
     let video = info.video_codec.trim();
-    match info
-        .audio_codec
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    match info.audio_codec.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(audio) => format!("video/webm; codecs=\"{video}, {audio}\""),
         None => format!("video/webm; codecs=\"{video}\""),
     }
@@ -39,10 +34,7 @@ mod web_impl {
     use wasm_bindgen::{JsCast, JsValue};
 
     use super::{is_can_play_supported, webm_mime_type};
-    use crate::backend::{
-        PlayVideo, PlaybackState, PlayerId, VideoBackend, VideoBackendCx, VideoError, VideoEvent,
-        VideoInfo,
-    };
+    use crate::backend::{PlayVideo, PlaybackState, PlayerId, VideoBackend, VideoBackendCx, VideoError, VideoEvent, VideoInfo};
     use crate::webm::WebmFile;
 
     struct WebAudioHook {
@@ -103,29 +95,19 @@ mod web_impl {
 
     impl WebVideoBackend {
         pub fn new() -> Self {
-            Self {
-                players: HashMap::new(),
-                audio_ctx: None,
-            }
+            Self { players: HashMap::new(), audio_ctx: None }
         }
 
         fn create_video_element() -> Result<web_sys::HtmlVideoElement, VideoError> {
-            let window = web_sys::window()
-                .ok_or_else(|| VideoError::Backend("no browser window".to_string()))?;
-            let document = window
-                .document()
-                .ok_or_else(|| VideoError::Backend("no browser document".to_string()))?;
+            let window = web_sys::window().ok_or_else(|| VideoError::Backend("no browser window".to_string()))?;
+            let document = window.document().ok_or_else(|| VideoError::Backend("no browser document".to_string()))?;
             let element = document.create_element("video").map_err(js_backend_err)?;
             element
                 .dyn_into::<web_sys::HtmlVideoElement>()
                 .map_err(|_| VideoError::Backend("created element is not HTMLVideoElement".into()))
         }
 
-        fn hook_audio(
-            &mut self,
-            video: &web_sys::HtmlVideoElement,
-            gain_value: f32,
-        ) -> Option<WebAudioHook> {
+        fn hook_audio(&mut self, video: &web_sys::HtmlVideoElement, gain_value: f32) -> Option<WebAudioHook> {
             let ctx = match &self.audio_ctx {
                 Some(ctx) => ctx.clone(),
                 None => {
@@ -145,9 +127,7 @@ mod web_impl {
             };
             gain.gain().set_value(gain_value);
             let destination = ctx.destination();
-            if source.connect_with_audio_node(&gain).is_err()
-                || gain.connect_with_audio_node(&destination).is_err()
-            {
+            if source.connect_with_audio_node(&gain).is_err() || gain.connect_with_audio_node(&destination).is_err() {
                 let _ = source.disconnect();
                 let _ = gain.disconnect();
                 return None;
@@ -180,9 +160,7 @@ mod web_impl {
             let video = Self::create_video_element()?;
             let reply = video.can_play_type(&mime);
             if !is_can_play_supported(&reply) {
-                return Err(VideoError::Unsupported(format!(
-                    "browser cannot play {mime}"
-                )));
+                return Err(VideoError::Unsupported(format!("browser cannot play {mime}")));
             }
             Ok(info)
         }
@@ -206,21 +184,11 @@ mod web_impl {
             let video = Self::create_video_element()?;
             let reply = video.can_play_type(&mime);
             if !is_can_play_supported(&reply) {
-                return Err(VideoError::Unsupported(format!(
-                    "browser cannot play {mime}"
-                )));
+                return Err(VideoError::Unsupported(format!("browser cannot play {mime}")));
             }
 
-            let volume = if params.volume.is_finite() {
-                params.volume.clamp(0.0, 1.0)
-            } else {
-                1.0
-            };
-            let start_secs = if params.start_secs.is_finite() {
-                params.start_secs.max(0.0)
-            } else {
-                0.0
-            };
+            let volume = if params.volume.is_finite() { params.volume.clamp(0.0, 1.0) } else { 1.0 };
+            let start_secs = if params.start_secs.is_finite() { params.start_secs.max(0.0) } else { 0.0 };
 
             video.set_muted(params.muted);
             video.set_loop(params.looping);
@@ -232,10 +200,8 @@ mod web_impl {
             let parts = js_sys::Array::of1(&u8_array);
             let bag = web_sys::BlobPropertyBag::new();
             bag.set_type("video/webm");
-            let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &bag)
-                .map_err(js_backend_err)?;
-            let object_url =
-                web_sys::Url::create_object_url_with_blob(&blob).map_err(js_backend_err)?;
+            let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &bag).map_err(js_backend_err)?;
+            let object_url = web_sys::Url::create_object_url_with_blob(&blob).map_err(js_backend_err)?;
             video.set_src(&object_url);
 
             let audio_hook = if info.has_audio {
@@ -332,11 +298,7 @@ mod web_impl {
             let Some(p) = self.players.get_mut(&player) else {
                 return;
             };
-            let vol = if volume.is_finite() {
-                volume.clamp(0.0, 1.0)
-            } else {
-                1.0
-            };
+            let vol = if volume.is_finite() { volume.clamp(0.0, 1.0) } else { 1.0 };
             p.volume = vol;
             p.video.set_volume(vol as f64);
             if let Some(hook) = &p.audio_hook {
@@ -347,11 +309,7 @@ mod web_impl {
         fn position(&self, player: PlayerId) -> Option<f64> {
             self.players.get(&player).map(|p| {
                 let t = p.video.current_time();
-                if t.is_finite() && t >= 0.0 {
-                    t
-                } else {
-                    p.last_video_time
-                }
+                if t.is_finite() && t >= 0.0 { t } else { p.last_video_time }
             })
         }
 
@@ -406,23 +364,14 @@ mod web_impl {
                 }
 
                 let now = p.video.current_time();
-                let tex_ready = p
-                    .gpu_tex
-                    .as_ref()
-                    .is_some_and(|(tw, th, _)| *tw == width && *th == height);
-                let time_changed = p
-                    .last_uploaded_time
-                    .is_none_or(|prev| !now.is_finite() || (now - prev).abs() > f64::EPSILON);
+                let tex_ready = p.gpu_tex.as_ref().is_some_and(|(tw, th, _)| *tw == width && *th == height);
+                let time_changed = p.last_uploaded_time.is_none_or(|prev| !now.is_finite() || (now - prev).abs() > f64::EPSILON);
 
                 if !tex_ready || time_changed {
                     if !tex_ready {
                         let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
                             label: Some("efe_video_web_rgba"),
-                            size: wgpu::Extent3d {
-                                width,
-                                height,
-                                depth_or_array_layers: 1,
-                            },
+                            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
                             mip_level_count: 1,
                             sample_count: 1,
                             dimension: wgpu::TextureDimension::D2,
@@ -439,9 +388,7 @@ mod web_impl {
                     if let Some((_, _, tex)) = &p.gpu_tex {
                         gpu.queue.copy_external_image_to_texture(
                             &wgpu::CopyExternalImageSourceInfo {
-                                source: wgpu::ExternalImageSource::HTMLVideoElement(
-                                    p.video.clone(),
-                                ),
+                                source: wgpu::ExternalImageSource::HTMLVideoElement(p.video.clone()),
                                 origin: wgpu::Origin2d::ZERO,
                                 flip_y: false,
                             },
@@ -453,11 +400,7 @@ mod web_impl {
                                 color_space: wgpu::PredefinedColorSpace::Srgb,
                                 premultiplied_alpha: false,
                             },
-                            wgpu::Extent3d {
-                                width,
-                                height,
-                                depth_or_array_layers: 1,
-                            },
+                            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
                         );
                         p.last_uploaded_time = Some(if now.is_finite() { now } else { 0.0 });
                         p.uploads += 1;
@@ -485,11 +428,7 @@ mod web_impl {
     fn js_backend_err(val: JsValue) -> VideoError {
         let msg = val
             .as_string()
-            .or_else(|| {
-                js_sys::Reflect::get(&val, &JsValue::from_str("message"))
-                    .ok()
-                    .and_then(|v| v.as_string())
-            })
+            .or_else(|| js_sys::Reflect::get(&val, &JsValue::from_str("message")).ok().and_then(|v| v.as_string()))
             .unwrap_or_else(|| format!("{val:?}"));
         VideoError::Backend(msg)
     }
@@ -499,14 +438,8 @@ mod web_impl {
         if err.is_null() || err.is_undefined() {
             return None;
         }
-        let code = js_sys::Reflect::get(&err, &JsValue::from_str("code"))
-            .ok()
-            .and_then(|v| v.as_f64())
-            .map(|n| n as i32);
-        let msg = js_sys::Reflect::get(&err, &JsValue::from_str("message"))
-            .ok()
-            .and_then(|v| v.as_string())
-            .filter(|s| !s.is_empty());
+        let code = js_sys::Reflect::get(&err, &JsValue::from_str("code")).ok().and_then(|v| v.as_f64()).map(|n| n as i32);
+        let msg = js_sys::Reflect::get(&err, &JsValue::from_str("message")).ok().and_then(|v| v.as_string()).filter(|s| !s.is_empty());
         Some(match (code, msg) {
             (Some(c), Some(m)) => format!("HTMLVideoElement error {c}: {m}"),
             (Some(c), None) => format!("HTMLVideoElement error code {c}"),
@@ -535,28 +468,16 @@ mod tests {
     #[test]
     fn webm_mime_type_formats_video_and_audio_codecs() {
         let opus = info_with("av01.0.04M.08", Some("opus"));
-        assert_eq!(
-            webm_mime_type(&opus),
-            "video/webm; codecs=\"av01.0.04M.08, opus\""
-        );
+        assert_eq!(webm_mime_type(&opus), "video/webm; codecs=\"av01.0.04M.08, opus\"");
 
         let vorbis = info_with("av01.0.08M.08", Some("vorbis"));
-        assert_eq!(
-            webm_mime_type(&vorbis),
-            "video/webm; codecs=\"av01.0.08M.08, vorbis\""
-        );
+        assert_eq!(webm_mime_type(&vorbis), "video/webm; codecs=\"av01.0.08M.08, vorbis\"");
 
         let video_only = info_with("av01.0.04M.08", None);
-        assert_eq!(
-            webm_mime_type(&video_only),
-            "video/webm; codecs=\"av01.0.04M.08\""
-        );
+        assert_eq!(webm_mime_type(&video_only), "video/webm; codecs=\"av01.0.04M.08\"");
 
         let blank_audio = info_with(" av01.0.04M.08 ", Some("  "));
-        assert_eq!(
-            webm_mime_type(&blank_audio),
-            "video/webm; codecs=\"av01.0.04M.08\""
-        );
+        assert_eq!(webm_mime_type(&blank_audio), "video/webm; codecs=\"av01.0.04M.08\"");
     }
 
     #[test]

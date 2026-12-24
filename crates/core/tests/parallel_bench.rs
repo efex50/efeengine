@@ -36,16 +36,12 @@ fn build(threads: Threads) -> Engine {
             Decay(1.0 + f),
         ));
     }
-    e.add_par_system(
-        Stage::Update,
-        Access::new().named("wave").write::<Wave>(),
-        |ctx| ctx.par_for_each::<&mut Wave, _>(512, |w| w.0 = crunch(w.0)),
-    );
-    e.add_par_system(
-        Stage::Update,
-        Access::new().named("decay").write::<Decay>(),
-        |ctx| ctx.par_for_each::<&mut Decay, _>(512, |d| d.0 = crunch(d.0 + 1.0)),
-    );
+    e.add_par_system(Stage::Update, Access::new().named("wave").write::<Wave>(), |ctx| {
+        ctx.par_for_each::<&mut Wave, _>(512, |w| w.0 = crunch(w.0))
+    });
+    e.add_par_system(Stage::Update, Access::new().named("decay").write::<Decay>(), |ctx| {
+        ctx.par_for_each::<&mut Decay, _>(512, |d| d.0 = crunch(d.0 + 1.0))
+    });
     e
 }
 
@@ -62,7 +58,8 @@ fn ms_per_frame(threads: Threads) -> f64 {
 fn parallel_schedule_ms_per_frame() {
     let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
     println!("{ENTITIES} entities, {FRAMES} frames after {WARMUP} warm-up, {cores} available cores");
-    let mut cases = vec![("Single".to_string(), Threads::Single), ("Fixed(2)".into(), Threads::Fixed(2)), ("Fixed(4)".into(), Threads::Fixed(4))];
+    let mut cases =
+        vec![("Single".to_string(), Threads::Single), ("Fixed(2)".into(), Threads::Fixed(2)), ("Fixed(4)".into(), Threads::Fixed(4))];
     cases.push((format!("Fixed({cores}) (available_parallelism)"), Threads::Fixed(cores)));
     let mut base = 0.0;
     for (name, th) in cases {

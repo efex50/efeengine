@@ -157,7 +157,10 @@ fn hud(cx: &ViewCx) -> El<MenuMsg> {
         Some(g) => format!("Score {}   Round {}   Coins left {}", g.score, g.round, g.coins_left),
         None => String::new(),
     };
-    column![text(line).key("stats"), text("Esc: pause").class("muted").key("hint")].class("panel").gap(2.0).style(Style::new().opacity(HUD_OPACITY))
+    column![text(line).key("stats"), text("Esc: pause").class("muted").key("hint")]
+        .class("panel")
+        .gap(2.0)
+        .style(Style::new().opacity(HUD_OPACITY))
 }
 
 /// Drag the HUD with the left mouse button. The raw input is used: the UI captures the pointer
@@ -170,9 +173,7 @@ fn hud_drag(cx: &mut Ctx) {
     let pressed = cx.input.mouse_pressed(MouseButton::Left);
     let just = cx.input.mouse_just_pressed(MouseButton::Left);
     let Some(d) = cx.resources.get_mut::<HudDrag>() else { return };
-    if just
-        && let Some(p) = pos
-    {
+    if just && let Some(p) = pos {
         let rel = p - d.offset;
         if rel.x >= 0.0 && rel.y >= 0.0 && rel.x <= HUD_GRAB.x && rel.y <= HUD_GRAB.y {
             d.dragging = true;
@@ -283,7 +284,6 @@ pub fn setup(engine: &mut Engine, start_playing: bool) {
     engine.add_system(Stage::PostUpdate, hud_place).order(order::LATE + 12).name("coin_dash_hud_place");
     engine.add_system(Stage::Update, menu_update).order(order::EARLY).name("coin_dash_menu");
 }
-
 
 /// The UI plugin for the game: the default one (iced on native, DOM on the web).
 pub fn plugin() -> UiPlugin {

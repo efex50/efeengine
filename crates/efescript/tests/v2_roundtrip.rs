@@ -38,8 +38,7 @@ fn assemble_disassemble_assemble_is_identical() {
     for (name, src) in examples() {
         let m1 = assemble(&src, &name).unwrap_or_else(|e| panic!("{name}: {e}"));
         let text = disassemble(&m1);
-        let m2 = assemble(&text, "dis.efa")
-            .unwrap_or_else(|e| panic!("{name}: reassembly failed: {e}\n--- text ---\n{text}"));
+        let m2 = assemble(&text, "dis.efa").unwrap_or_else(|e| panic!("{name}: reassembly failed: {e}\n--- text ---\n{text}"));
         assert_eq!(strip_lines(&m1), strip_lines(&m2), "{name}: bytes differ\n--- text ---\n{text}");
     }
 }

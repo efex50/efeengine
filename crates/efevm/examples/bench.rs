@@ -47,13 +47,7 @@ fn sample(instructions: u64, elapsed: std::time::Duration) -> Sample {
 fn report(name: &str, samples: &[Sample]) {
     println!("{name}");
     for (i, s) in samples.iter().enumerate() {
-        println!(
-            "  run {}: {} instructions, {:.3} ms, {:.3} ns/instr",
-            i + 1,
-            s.instructions,
-            s.ms,
-            s.ns_per_instr
-        );
+        println!("  run {}: {} instructions, {:.3} ms, {:.3} ns/instr", i + 1, s.instructions, s.ms, s.ns_per_instr);
     }
     let mut ns: Vec<f64> = samples.iter().map(|s| s.ns_per_instr).collect();
     ns.sort_by(|a, b| a.partial_cmp(b).expect("finite timings"));
@@ -61,10 +55,7 @@ fn report(name: &str, samples: &[Sample]) {
     let median = ns[ns.len() / 2];
     println!("  best:   {best:.3} ns/instr");
     println!("  median: {median:.3} ns/instr");
-    println!(
-        "  target < {TARGET_NS} ns: {}",
-        if best < TARGET_NS { "PASS" } else { "FAIL" }
-    );
+    println!("  target < {TARGET_NS} ns: {}", if best < TARGET_NS { "PASS" } else { "FAIL" });
 }
 
 /// Single resume with an unlimited budget.
@@ -110,8 +101,7 @@ fn main() {
     };
 
     let module = build_module();
-    let mut inst = Instance::new(&module, &Imports::<()>::new(), Limits::default())
-        .expect("instance links");
+    let mut inst = Instance::new(&module, &Imports::<()>::new(), Limits::default()).expect("instance links");
 
     println!("counting loop: count({n}), 3 instructions per iteration");
     println!();
@@ -124,8 +114,5 @@ fn main() {
     println!();
 
     let budgeted: Vec<Sample> = (0..REPS).map(|_| bench_budgeted(&mut inst, n)).collect();
-    report(
-        &format!("benchmark 2: resume with budget {RESUME_BUDGET} until done"),
-        &budgeted,
-    );
+    report(&format!("benchmark 2: resume with budget {RESUME_BUDGET} until done"), &budgeted);
 }

@@ -454,9 +454,7 @@ impl FnGen<'_, '_, '_> {
                     Some(bop) => {
                         let cur = match ck.symbol(target.id) {
                             Some(Symbol::Local(slot)) => self.home_v(*slot)?,
-                            Some(Symbol::Global(g)) => {
-                                self.global_get(*g)?
-                            }
+                            Some(Symbol::Global(g)) => self.global_get(*g)?,
                             Some(Symbol::Session(n)) => self.session_get(n)?,
                             _ => return internal(target.span, "assignment to an unresolved name"),
                         };

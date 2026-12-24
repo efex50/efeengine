@@ -45,7 +45,11 @@ pub(crate) struct Target<'a> {
 enum Kind {
     Pkg(Built),
     #[cfg(feature = "efa")]
-    Folder { files: Box<dyn efa::asm::FileSource>, assets: Vec<String>, hash: String },
+    Folder {
+        files: Box<dyn efa::asm::FileSource>,
+        assets: Vec<String>,
+        hash: String,
+    },
 }
 
 struct Cand {
@@ -71,7 +75,11 @@ impl Scripting {
         let mut v = self.dependents_of(idx);
         let name = &self.modules[idx].name;
         for (j, m) in self.modules.iter().enumerate() {
-            if j != idx && m.loaded && !v.contains(&j) && m.package.as_ref().is_some_and(|p| p.manifest.dependencies.iter().any(|d| d.id == *name)) {
+            if j != idx
+                && m.loaded
+                && !v.contains(&j)
+                && m.package.as_ref().is_some_and(|p| p.manifest.dependencies.iter().any(|d| d.id == *name))
+            {
                 v.push(j);
             }
         }
@@ -114,11 +122,18 @@ impl Scripting {
 
     /// Unload `idx` and its dependents (dependents first). Refused, with nothing unloaded,
     /// when a game module is among the dependents. Returns the unloaded mod ids.
-    fn unload_closure(&mut self, idx: usize, res: &mut Resources, types: &mut TypeRegistry, world: &mut World) -> Result<Vec<String>, ModError> {
+    fn unload_closure(
+        &mut self,
+        idx: usize,
+        res: &mut Resources,
+        types: &mut TypeRegistry,
+        world: &mut World,
+    ) -> Result<Vec<String>, ModError> {
         let mut all: Vec<usize> = self.dependents_closure(idx).into_iter().collect();
         all.push(idx);
         all.sort_unstable_by(|a, b| b.cmp(a));
-        let games: Vec<String> = all.iter().filter(|&&i| self.modules[i].package.is_none()).map(|&i| self.modules[i].name.clone()).collect();
+        let games: Vec<String> =
+            all.iter().filter(|&&i| self.modules[i].package.is_none()).map(|&i| self.modules[i].name.clone()).collect();
         if !games.is_empty() {
             return Err(ScriptError::Needed { module: self.modules[idx].name.clone(), by: games }.into());
         }
@@ -339,7 +354,10 @@ impl Scripting {
                 }
                 Err(e) => {
                     ok = false;
-                    self.log(LogLevel::Error, format!("[{name}] restoring the previous version (module {idx}) failed, the mod is left unloaded: {e}"));
+                    self.log(
+                        LogLevel::Error,
+                        format!("[{name}] restoring the previous version (module {idx}) failed, the mod is left unloaded: {e}"),
+                    );
                 }
             }
         }
@@ -349,7 +367,15 @@ impl Scripting {
 
 impl Scripting {
     /// Load one candidate that is not loaded yet.
-    fn load_cand(&mut self, c: Cand, report: &mut LoadReport, failed_ids: &mut Vec<String>, res: &mut Resources, world: &mut World, types: &mut TypeRegistry) {
+    fn load_cand(
+        &mut self,
+        c: Cand,
+        report: &mut LoadReport,
+        failed_ids: &mut Vec<String>,
+        res: &mut Resources,
+        world: &mut World,
+        types: &mut TypeRegistry,
+    ) {
         let Cand { source, label, manifest, kind, .. } = c;
         if let Some(dep) = manifest.dependencies.iter().find(|d| failed_ids.contains(&d.id)) {
             failed_ids.push(manifest.id.clone());
@@ -398,7 +424,13 @@ impl Scripting {
                 labels.insert(label.clone());
                 match body {
                     ModBody::Package(bytes) => match self.read_built(&label, &bytes) {
-                        Ok(b) => read.push(Cand { source: si, label, manifest: b.pkg.manifest.clone(), hash: b.hash.clone(), kind: Kind::Pkg(b) }),
+                        Ok(b) => read.push(Cand {
+                            source: si,
+                            label,
+                            manifest: b.pkg.manifest.clone(),
+                            hash: b.hash.clone(),
+                            kind: Kind::Pkg(b),
+                        }),
                         Err(e) => report.failed.push((label, e)),
                     },
                     #[cfg(feature = "efa")]
@@ -520,7 +552,13 @@ impl Scripting {
                     Ok((b, Some((files, assets))))
                 }
             });
-            targets.push(Target { idx, label, deps: manifest.dependencies.iter().map(|d| d.id.clone()).collect(), source: Some(source), build });
+            targets.push(Target {
+                idx,
+                label,
+                deps: manifest.dependencies.iter().map(|d| d.id.clone()).collect(),
+                source: Some(source),
+                build,
+            });
         }
         if !targets.is_empty() {
             match self.swap_mods(targets, res, types, world) {
@@ -568,7 +606,13 @@ impl Scripting {
         if self.modules[idx].package.as_ref().is_some_and(|p| p.hash == hash) {
             return Ok(Reloaded::Unchanged(ModuleId(idx as u32)));
         }
-        let target = Target { idx, label: label.to_string(), deps: manifest.dependencies.iter().map(|d| d.id.clone()).collect(), source: None, build };
+        let target = Target {
+            idx,
+            label: label.to_string(),
+            deps: manifest.dependencies.iter().map(|d| d.id.clone()).collect(),
+            source: None,
+            build,
+        };
         match self.swap_mods(vec![target], res, types, world) {
             Ok(done) => {
                 let id = done.iter().find(|(n, _)| *n == manifest.id).map(|d| d.1).expect("the target is loaded again");

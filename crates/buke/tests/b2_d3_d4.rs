@@ -100,7 +100,23 @@ fn component_records_and_layout_parity_with_efemod() {
     let types: Vec<(&str, u32)> = e.fields.iter().map(|f| (f.prim_name.as_str(), f.count)).collect();
     assert_eq!(
         types,
-        [("bool", 1), ("i64", 1), ("i32", 1), ("bool", 1), ("f64", 1), ("u32", 1), ("f32", 1), ("entity", 1), ("f32", 2), ("bool", 1), ("f32", 3), ("f32", 4), ("i64", 1), ("f64", 1), ("bool", 1)]
+        [
+            ("bool", 1),
+            ("i64", 1),
+            ("i32", 1),
+            ("bool", 1),
+            ("f64", 1),
+            ("u32", 1),
+            ("f32", 1),
+            ("entity", 1),
+            ("f32", 2),
+            ("bool", 1),
+            ("f32", 3),
+            ("f32", 4),
+            ("i64", 1),
+            ("f64", 1),
+            ("bool", 1)
+        ]
     );
     assert!(!c.components[1].tracked && c.components[2].tracked);
 
@@ -109,11 +125,8 @@ fn component_records_and_layout_parity_with_efemod() {
     assert_eq!(parsed[0].desc.owner, "mod:coins");
     assert!(!parsed[1].tracked);
     for (decl, m) in c.components.iter().zip(&parsed) {
-        let fields: Vec<(String, Prim, u32, String)> = decl
-            .fields
-            .iter()
-            .map(|f| (f.name.clone(), Prim::parse(&f.prim_name).unwrap(), f.count, f.doc.clone()))
-            .collect();
+        let fields: Vec<(String, Prim, u32, String)> =
+            decl.fields.iter().map(|f| (f.name.clone(), Prim::parse(&f.prim_name).unwrap(), f.count, f.doc.clone())).collect();
         let name = format!("mod:{MOD}/{}", decl.name);
         let ours = StructDesc::repr_c(name, format!("mod:{MOD}"), decl.doc.clone(), &fields).unwrap();
         assert_eq!(ours, m.desc);
@@ -164,10 +177,7 @@ func init():
     print(world.has(e, Health))
 ";
     let h = run(src, |_| {});
-    assert_eq!(
-        h.out,
-        "false\ntrue\n0\nHealth(hp=7, max=10, at=Vec2(1.0, 2.0), alive=true)\n1\nfalse\n"
-    );
+    assert_eq!(h.out, "false\ntrue\n0\nHealth(hp=7, max=10, at=Vec2(1.0, 2.0), alive=true)\n1\nfalse\n");
 }
 
 #[test]
@@ -235,7 +245,8 @@ fn events_make_an_interface_that_verifies() {
     assert_eq!(iface.structs.len(), 1, "no struct for the event without payload");
     let s = &iface.structs[0];
     assert_eq!((s.name.as_str(), s.owner.as_str(), s.component, s.size, s.align), ("Collected", "", None, 8, 4));
-    let ev: Vec<(&str, Option<&str>, &str)> = iface.events.iter().map(|e| (e.name.as_str(), e.payload.as_deref(), e.doc.as_str())).collect();
+    let ev: Vec<(&str, Option<&str>, &str)> =
+        iface.events.iter().map(|e| (e.name.as_str(), e.payload.as_deref(), e.doc.as_str())).collect();
     assert_eq!(ev, [("Collected", Some("Collected"), "A coin was collected."), ("RoundOver", None, "Event `RoundOver` of mod `coins`.")]);
     let refs: Vec<(String, Option<(String, u32)>)> = md.events.iter().map(|e| (e.qualified(), e.payload.clone())).collect();
     assert_eq!(refs, [("coins.Collected".to_string(), Some(("Collected".to_string(), 8))), ("coins.RoundOver".to_string(), None)]);
@@ -327,5 +338,8 @@ fn bad_declarations_are_diagnosed() {
     has("@script(1)\nclass P:\n    pass\n", "takes no arguments");
     has("@event\nclass Ping:\n    x: int\n", "already a struct of the host");
     has("from engine import world\n@event\nclass E:\n    x: int\nfunc f(e: Entity):\n    world.has(e, E)\n", "is not a component");
-    has("from engine import events\n@component\nclass C:\n    x: int\nfunc f():\n    events.send(C())\n", "not the payload of a registered event");
+    has(
+        "from engine import events\n@component\nclass C:\n    x: int\nfunc f():\n    events.send(C())\n",
+        "not the payload of a registered event",
+    );
 }

@@ -1,20 +1,23 @@
 use std::{
-    panic::{catch_unwind, AssertUnwindSafe},
+    panic::{AssertUnwindSafe, catch_unwind},
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread::{self, JoinHandle},
 };
 
-use crate::{debug_info, thread_pool::{Jobs, KillGate, ThreadPoolTrait, WorkerHandle}};
+use crate::{
+    debug_info,
+    thread_pool::{Jobs, KillGate, ThreadPoolTrait, WorkerHandle},
+};
 
 /// Native pool: one shared MPMC channel, N workers pulling from it.
 ///
 /// Locks: `workers` (resize bookkeeping, only taken by resize/Drop, never by
 /// `execute`/`send_job`) and `dedicated_workers`. The hot path is a lock-free
 /// `flume` send.
-pub struct ThreadPool{
+pub struct ThreadPool {
     workers: Mutex<Vec<Worker>>,
     /// Target size of the resizable set (what `change_worker_amount` asked for).
     target: AtomicUsize,
@@ -76,12 +79,12 @@ impl ThreadPool {
 }
 
 impl ThreadPoolTrait for ThreadPool {
-    fn new(size:usize) -> Self{
+    fn new(size: usize) -> Self {
         let size = size.max(1);
-        let (tx,rx) = flume::unbounded::<Jobs>();
+        let (tx, rx) = flume::unbounded::<Jobs>();
         let kills = Arc::new(KillGate::default());
         let mut workers = Vec::with_capacity(size);
-        for id in 0..size{
+        for id in 0..size {
             workers.push(Worker::new(id, rx.clone(), Some(kills.clone())));
         }
         Self {
@@ -95,16 +98,19 @@ impl ThreadPoolTrait for ThreadPool {
         }
     }
 
-    fn execute<F>(&self, f: F) where F: FnOnce() + Send + 'static {
+    fn execute<F>(&self, f: F)
+    where
+        F: FnOnce() + Send + 'static,
+    {
         // The pool owns a receiver, so the channel is never disconnected.
         let _ = self.sender.send(Jobs::Job(Box::new(f)));
     }
 
-    fn send_job(&self,job:Jobs) {
+    fn send_job(&self, job: Jobs) {
         let _ = self.sender.send(job);
     }
 
-    fn change_worker_amount(&self,new_size:usize) {
+    fn change_worker_amount(&self, new_size: usize) {
         let new_size = new_size.max(1);
         Self::prune_dedicated(&mut self.dedicated_workers.lock().unwrap());
         let mut workers = self.workers.lock().unwrap();
@@ -132,8 +138,8 @@ impl ThreadPoolTrait for ThreadPool {
         self.target.load(Ordering::SeqCst)
     }
 
-    fn new_dedicated_worker(&self) -> WorkerHandle{
-        let (tx,rx) = flume::unbounded::<Jobs>();
+    fn new_dedicated_worker(&self) -> WorkerHandle {
+        let (tx, rx) = flume::unbounded::<Jobs>();
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         // No kill gate: a `Kill` sent to a dedicated worker always stops it.
         let w = Worker::new(id, rx, None);
@@ -153,7 +159,7 @@ impl Drop for ThreadPool {
             let _ = self.sender.send(Jobs::Kill);
         }
         for worker in workers.iter_mut() {
-            if let Some(thread) = worker.thread.take(){
+            if let Some(thread) = worker.thread.take() {
                 let _ = thread.join();
             }
         }
@@ -165,7 +171,7 @@ impl Drop for ThreadPool {
                 let _ = tx.send(Jobs::Kill);
             }
             for (worker, _) in extra.iter_mut() {
-                if let Some(thread) = worker.thread.take(){
+                if let Some(thread) = worker.thread.take() {
                     let _ = thread.join();
                 }
             }
@@ -181,23 +187,23 @@ pub struct Worker {
 }
 
 impl Worker {
-    fn new(id:usize, rx:flume::Receiver<Jobs>, kills:Option<Arc<KillGate>>) -> Self{
+    fn new(id: usize, rx: flume::Receiver<Jobs>, kills: Option<Arc<KillGate>>) -> Self {
         let done = Arc::new(AtomicBool::new(false));
         let done2 = done.clone();
-        let th = thread::spawn(move|| {
+        let th = thread::spawn(move || {
             loop {
                 match rx.recv() {
                     Ok(Jobs::Job(f)) => {
-                        debug_info(&format!("thread {} yeni işi aldı",id));
+                        debug_info(&format!("thread {} yeni işi aldı", id));
                         // A panicking job must not take the worker (and the pool size) with it.
                         let _ = catch_unwind(AssertUnwindSafe(f));
-                    },
+                    }
                     Ok(Jobs::Kill) => {
                         // Stale kills (shrink was cancelled) are ignored.
                         if kills.as_ref().map_or(true, |k| k.try_take()) {
                             break;
                         }
-                    },
+                    }
                     // all senders dropped
                     Err(_) => break,
                 }

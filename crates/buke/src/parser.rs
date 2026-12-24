@@ -19,15 +19,7 @@ pub struct Parsed {
 /// Parses a whole source text (a file or one REPL input). Never panics.
 pub fn parse(src: &str) -> Parsed {
     let lexed = lex(src);
-    let mut p = Parser {
-        toks: lexed.tokens,
-        pos: 0,
-        diags: lexed.diagnostics,
-        next_id: 0,
-        depth: 0,
-        nest: 0,
-        func_depth: 0,
-    };
+    let mut p = Parser { toks: lexed.tokens, pos: 0, diags: lexed.diagnostics, next_id: 0, depth: 0, nest: 0, func_depth: 0 };
     let program = p.program();
     let mut diagnostics = p.diags;
     diagnostics.sort_by_key(|d| (d.span.line, d.span.col));
@@ -1216,7 +1208,9 @@ mod tests {
 
     #[test]
     fn types() {
-        let p = ok("var a: List[int]\nvar b: Dict[str, List[float]]\nvar c: Entity\nvar d: Vec2\nvar e: Any\nvar f: List\nvar g: Dict\nvar h: bool\nvar i: str\n");
+        let p = ok(
+            "var a: List[int]\nvar b: Dict[str, List[float]]\nvar c: Entity\nvar d: Vec2\nvar e: Any\nvar f: List\nvar g: Dict\nvar h: bool\nvar i: str\n",
+        );
         assert_eq!(p.stmts.len(), 9);
         let StmtKind::Var { ty: Some(t), .. } = &p.stmts[1].kind else { panic!() };
         let TypeKind::Dict(Some(kv)) = &t.kind else { panic!() };
@@ -1475,7 +1469,9 @@ var z = 3
 
     #[test]
     fn class_declarations() {
-        let p = ok("@script\n@component\nclass A:\n    \"doc\"\n    var x: int = 1\n    var y := 2.0\n    z: float\n    w: str = \"a\"\n    func ready(e: Entity):\n        self.x = 2\n\n    func update(e: Entity, dt: float):\n        pass\nvar after = 1\n");
+        let p = ok(
+            "@script\n@component\nclass A:\n    \"doc\"\n    var x: int = 1\n    var y := 2.0\n    z: float\n    w: str = \"a\"\n    func ready(e: Entity):\n        self.x = 2\n\n    func update(e: Entity, dt: float):\n        pass\nvar after = 1\n",
+        );
         assert_eq!(p.stmts.len(), 2);
         let StmtKind::Class(c) = &p.stmts[0].kind else { panic!() };
         assert_eq!(c.name.name, "A");
@@ -1527,7 +1523,36 @@ var z = 3
     #[test]
     fn never_panics_on_garbage() {
         for src in [
-            "", ":", "var", "func", "func f(", "func f(a,", "for", "for x in", "match", "match x:", "match x:\n", "if", "x[", "x(", "{", "{1:", "[1,", "a.", "a..b", "import", "from x", "from x import", "return return", "var x: List[", "var x: Dict[int", "-", "not", "@", "0x", "\"",
+            "",
+            ":",
+            "var",
+            "func",
+            "func f(",
+            "func f(a,",
+            "for",
+            "for x in",
+            "match",
+            "match x:",
+            "match x:\n",
+            "if",
+            "x[",
+            "x(",
+            "{",
+            "{1:",
+            "[1,",
+            "a.",
+            "a..b",
+            "import",
+            "from x",
+            "from x import",
+            "return return",
+            "var x: List[",
+            "var x: Dict[int",
+            "-",
+            "not",
+            "@",
+            "0x",
+            "\"",
         ] {
             let _ = parse(src);
             let _ = parse(&format!("{src}\n"));

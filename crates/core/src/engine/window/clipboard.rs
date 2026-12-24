@@ -53,8 +53,12 @@ mod imp {
 
 #[cfg(target_family = "wasm")]
 mod imp {
-    pub fn get() -> Option<String> { None }
-    pub fn set(_text: &str) -> bool { false }
+    pub fn get() -> Option<String> {
+        None
+    }
+    pub fn set(_text: &str) -> bool {
+        false
+    }
 }
 
 /// The clipboard text, `None` if empty or unavailable (always `None` on the web).

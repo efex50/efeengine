@@ -31,16 +31,16 @@ pub use extra_surface::{ExtraSurface, SurfaceFrame};
 pub use extract::{camera_matrices, render_extract};
 pub use frame::{CameraView, Frame2D, Frame3D, MeshInstance, RenderFrame, RenderWarnings, SpriteInstance, WindowFrame};
 #[cfg(not(target_arch = "wasm32"))]
-pub use offscreen::{encode_png, write_png, OffscreenGpu};
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use offscreen::read_rgba8_texture;
-pub use png::PngError;
+#[cfg(not(target_arch = "wasm32"))]
+pub use offscreen::{OffscreenGpu, encode_png, write_png};
 pub(crate) use overlay2d::Overlays2D;
+pub use png::PngError;
 pub(crate) use renderers::Renderers;
 #[cfg(not(target_arch = "wasm32"))]
-pub use sdl_draw2d::{SdlDraw2D, SdlSpriteRenderer};
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use sdl_draw2d::SdlMode;
+#[cfg(not(target_arch = "wasm32"))]
+pub use sdl_draw2d::{SdlDraw2D, SdlSpriteRenderer};
 pub use sprite_renderer::SpriteRenderer;
 pub use textures::{GpuAttachments, Image, TextureChanges, TextureError, Textures, YuvImage};
 

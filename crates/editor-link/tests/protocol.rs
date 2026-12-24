@@ -64,7 +64,12 @@ fn every_message_round_trips() {
         Reply::Stats { frame: 1, frame_time: 0.5, entity_count: 2 },
         Reply::Logs { lines: vec![LogLine { level: "info".into(), text: "x".into() }] },
         Reply::error("unknown_entity", "nope"),
-        Reply::Systems { stages: vec![StageInfo { stage: "Update".into(), systems: vec![SystemInfo { name: "s".into(), enabled: true, global: false }] }] },
+        Reply::Systems {
+            stages: vec![StageInfo {
+                stage: "Update".into(),
+                systems: vec![SystemInfo { name: "s".into(), enabled: true, global: false }],
+            }],
+        },
         Reply::Scene { name: Some("a".into()), path: None, mode: Mode::Play, project_dir: ".".into() },
         Reply::Mode { mode: Mode::Edit },
         Reply::Fidelity { gaps: vec!["a::B".into()], not_covered: vec!["events".into()], snapshot: true },
@@ -411,7 +416,10 @@ fn set_mode_edit_and_play() {
     assert_eq!(global.load(Relaxed), g0 + 5);
 
     // The link still answers in edit mode; scene info reports the mode; reloading keeps edit mode.
-    let r = go(&mut e, vec![Request::Scene, Request::LoadScene { path: "a.ron".into() }, Request::SetMode { mode: Mode::Edit, keep_changes: false }]);
+    let r = go(
+        &mut e,
+        vec![Request::Scene, Request::LoadScene { path: "a.ron".into() }, Request::SetMode { mode: Mode::Edit, keep_changes: false }],
+    );
     match &r[0] {
         Reply::Scene { name, path, mode, .. } => {
             assert_eq!((name.as_deref(), path.as_deref(), *mode), (Some("a"), Some("a.ron"), Mode::Edit));
@@ -584,7 +592,17 @@ fn set_field_in_edit_and_play_and_rejections() {
         vec![
             ask(&mut s, 1, Request::SetMode { mode: Mode::Edit, keep_changes: false }),
             ask(&mut s, 2, set_field_req(bits, "Door", "speed", json!(2.5))),
-            ask(&mut s, 3, Request::SetField { entity: None, editor_id: Some("5".into()), component: "Door".into(), field: "open".into(), value: json!(true) }),
+            ask(
+                &mut s,
+                3,
+                Request::SetField {
+                    entity: None,
+                    editor_id: Some("5".into()),
+                    component: "Door".into(),
+                    field: "open".into(),
+                    value: json!(true),
+                },
+            ),
             ask(&mut s, 4, Request::SetMode { mode: Mode::Play, keep_changes: false }),
             ask(&mut s, 5, set_field_req(bits, "Door", "speed", json!(4.0))),
             // rejections

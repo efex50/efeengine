@@ -138,7 +138,11 @@ pub(super) fn float_text(x: f64) -> String {
     if x.is_nan() {
         "nan".into()
     } else if x.is_infinite() {
-        if x < 0.0 { "-inf".into() } else { "inf".into() }
+        if x < 0.0 {
+            "-inf".into()
+        } else {
+            "inf".into()
+        }
     } else {
         format!("{x:?}")
     }

@@ -185,8 +185,8 @@ pub fn check_scripts(project: &Project, ex: &Example) -> Result<()> {
         let mut script_opts = opts;
         if let Some(m) = needs_mod(&text) {
             if !merged.contains_key(&m) {
-                let frags = crate::mods::fragments_for(ex, &index_path, &m)
-                    .with_context(|| format!("{} needs mod `{m}`", src.display()))?;
+                let frags =
+                    crate::mods::fragments_for(ex, &index_path, &m).with_context(|| format!("{} needs mod `{m}`", src.display()))?;
                 let mut parts: Vec<&efescript::pack::ApiIndex> = vec![&index];
                 parts.extend(frags.iter());
                 let ix = efescript::pack::ApiIndex::merge(&parts)
@@ -249,13 +249,10 @@ fn script_sources(dir: &Path) -> Result<Vec<PathBuf>> {
 
 /// The mod named by a `; needs-mod: NAME` line in the leading comment block of a script.
 pub fn needs_mod(src: &str) -> Option<String> {
-    src.lines()
-        .map(str::trim)
-        .take_while(|l| l.is_empty() || l.starts_with(';'))
-        .find_map(|l| {
-            let body = l.trim_start_matches(';').trim();
-            body.strip_prefix("needs-mod:").map(|m| m.trim().to_string())
-        })
+    src.lines().map(str::trim).take_while(|l| l.is_empty() || l.starts_with(';')).find_map(|l| {
+        let body = l.trim_start_matches(';').trim();
+        body.strip_prefix("needs-mod:").map(|m| m.trim().to_string())
+    })
 }
 
 #[cfg(test)]

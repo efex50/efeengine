@@ -533,11 +533,7 @@ impl FnGen<'_, '_, '_> {
         // numbers
         if lt.is_numeric() && rt.is_numeric() {
             let both_int = *lt == Type::Int && *rt == Type::Int;
-            let (a, b) = if both_int {
-                (l.reg(span)?, r.reg(span)?)
-            } else {
-                (self.float_reg(l, lt)?, self.float_reg(r, rt)?)
-            };
+            let (a, b) = if both_int { (l.reg(span)?, r.reg(span)?) } else { (self.float_reg(l, lt)?, self.float_reg(r, rt)?) };
             let o = match (op, both_int) {
                 (Eq, true) => Op::I64Eq,
                 (Ne, true) => Op::I64Ne,

@@ -44,11 +44,8 @@ pub(crate) fn propagate_access() -> Access {
 /// it is logged once (`RenderWarnings::hierarchy_cycle`).
 pub fn propagate_transforms(cx: &ParCtx<'_>) {
     // nodes: every entity with a Transform, sorted by id for a deterministic result
-    let mut nodes: Vec<(Entity, Affine2, Option<Entity>)> = cx
-        .query::<(Entity, &Transform, Option<&Parent>)>()
-        .iter()
-        .map(|(e, t, p)| (e, t.affine(), p.and_then(|p| p.entity())))
-        .collect();
+    let mut nodes: Vec<(Entity, Affine2, Option<Entity>)> =
+        cx.query::<(Entity, &Transform, Option<&Parent>)>().iter().map(|(e, t, p)| (e, t.affine(), p.and_then(|p| p.entity()))).collect();
     nodes.sort_by_key(|(e, _, _)| e.id());
     let index: HashMap<Entity, usize> = nodes.iter().enumerate().map(|(i, (e, _, _))| (*e, i)).collect();
     // effective parent index (stale or Transform-less parents are roots)

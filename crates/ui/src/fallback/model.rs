@@ -111,7 +111,12 @@ impl Model {
     /// checkboxes, sliders and text inputs. Inside a modal layer only that layer counts.
     pub fn focusable(&self) -> Vec<WidgetId> {
         fn walk(n: &VNode, out: &mut Vec<WidgetId>) {
-            if n.enabled && matches!(n.kind, NodeKind::Button { .. } | NodeKind::Checkbox { .. } | NodeKind::Slider { .. } | NodeKind::TextInput { .. }) {
+            if n.enabled
+                && matches!(
+                    n.kind,
+                    NodeKind::Button { .. } | NodeKind::Checkbox { .. } | NodeKind::Slider { .. } | NodeKind::TextInput { .. }
+                )
+            {
                 out.push(n.id);
             }
             for c in &n.children {

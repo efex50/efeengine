@@ -228,13 +228,7 @@ pub struct Textures {
 
 impl Default for Textures {
     fn default() -> Self {
-        Self {
-            images: HashMap::new(),
-            gpu_sizes: HashMap::new(),
-            next_id: 1,
-            pending: Vec::new(),
-            pending_yuv: Vec::new(),
-        }
+        Self { images: HashMap::new(), gpu_sizes: HashMap::new(), next_id: 1, pending: Vec::new(), pending_yuv: Vec::new() }
     }
 }
 
@@ -424,7 +418,18 @@ mod tests {
     #[test]
     fn replace_yuv_queues_last_frame_and_follows_removal() {
         let mut store = Textures::new();
-        let yuv = |w: u32, h: u32, y: u8| YuvImage::new(w, h, vec![y; (w * h) as usize], vec![128; (w.div_ceil(2) * h.div_ceil(2)) as usize], vec![128; (w.div_ceil(2) * h.div_ceil(2)) as usize], true, false).unwrap();
+        let yuv = |w: u32, h: u32, y: u8| {
+            YuvImage::new(
+                w,
+                h,
+                vec![y; (w * h) as usize],
+                vec![128; (w.div_ceil(2) * h.div_ceil(2)) as usize],
+                vec![128; (w.div_ceil(2) * h.div_ceil(2)) as usize],
+                true,
+                false,
+            )
+            .unwrap()
+        };
         let cpu = store.add(Image::solid(1, 1, [0; 4]));
         assert_eq!(store.replace_yuv(cpu, yuv(2, 2, 16)), Err(TextureError::NoSuchTexture(cpu.id)));
         let h = store.add_gpu(1, 1);

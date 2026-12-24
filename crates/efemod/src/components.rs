@@ -153,7 +153,6 @@ pub fn parse_components_raw(mod_id: &str, meta: Option<&Value>) -> Result<Vec<Mo
     Ok(out)
 }
 
-
 /// The API index fragment of a mod, built from its declaration without running anything: the
 /// namespace `<id>` (version `api_version`, the manifest's namespace doc) with the module's
 /// provides, events and own structs (what the engine registers when the mod loads), plus every

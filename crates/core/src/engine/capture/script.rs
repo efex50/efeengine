@@ -100,7 +100,8 @@ fn parse_line(line: &str, out: &mut Vec<(f64, Action)>) -> Result<(), String> {
             let combo = args.first().ok_or("missing key name")?;
             let mut parts: Vec<&str> = combo.split('+').collect();
             let name = parts.pop().unwrap_or_default();
-            let code = KeyCode::from_name(name).ok_or_else(|| format!("unknown key {name:?} (names as in KeyCode: A, 1, Space, Enter, Left, LShift, F1)"))?;
+            let code = KeyCode::from_name(name)
+                .ok_or_else(|| format!("unknown key {name:?} (names as in KeyCode: A, 1, Space, Enter, Left, LShift, F1)"))?;
             let mut mods = Modifiers::NONE;
             let mut held = Vec::new();
             for p in parts {
@@ -228,19 +229,28 @@ mod tests {
     #[test]
     fn taps_holds_and_modifiers() {
         let s = Script::parse("1 key ctrl+S 0.5\n0.5 key Enter # menu").unwrap();
-        let keys: Vec<_> = s.actions.iter().map(|(t, a)| match a {
-            Action::Input(InputEventKind::Key { physical, logical, state, mods, .. }) => (*t, *physical, logical.clone(), *state == ElementState::Pressed, mods.ctrl()),
-            a => panic!("{a:?}"),
-        }).collect();
+        let keys: Vec<_> = s
+            .actions
+            .iter()
+            .map(|(t, a)| match a {
+                Action::Input(InputEventKind::Key { physical, logical, state, mods, .. }) => {
+                    (*t, *physical, logical.clone(), *state == ElementState::Pressed, mods.ctrl())
+                }
+                a => panic!("{a:?}"),
+            })
+            .collect();
         let ctrl = Key::Named(NamedKey::Control);
-        assert_eq!(keys, [
-            (0.5, KeyCode::Enter, Key::Named(NamedKey::Enter), true, false),
-            (0.6, KeyCode::Enter, Key::Named(NamedKey::Enter), false, false),
-            (1.0, KeyCode::LCtrl, ctrl.clone(), true, true),
-            (1.0, KeyCode::S, Key::character("s"), true, true),
-            (1.5, KeyCode::S, Key::character("s"), false, true),
-            (1.5, KeyCode::LCtrl, ctrl, false, false),
-        ]);
+        assert_eq!(
+            keys,
+            [
+                (0.5, KeyCode::Enter, Key::Named(NamedKey::Enter), true, false),
+                (0.6, KeyCode::Enter, Key::Named(NamedKey::Enter), false, false),
+                (1.0, KeyCode::LCtrl, ctrl.clone(), true, true),
+                (1.0, KeyCode::S, Key::character("s"), true, true),
+                (1.5, KeyCode::S, Key::character("s"), false, true),
+                (1.5, KeyCode::LCtrl, ctrl, false, false),
+            ]
+        );
     }
 
     #[test]
@@ -250,12 +260,28 @@ mod tests {
         assert!(s.actions[1].0 < 1.0, "the pointer arrives before the button");
         assert!(s.actions.contains(&(2.0, Action::Input(InputEventKind::Text("a  b".into())))));
         assert!(s.actions.contains(&(3.0, Action::Shot("menu".into()))));
-        assert!(matches!(&s.actions.last().unwrap().1, Action::Input(InputEventKind::MouseButton { state: ElementState::Released, pos: (10.0, 0.0), .. })));
+        assert!(matches!(
+            &s.actions.last().unwrap().1,
+            Action::Input(InputEventKind::MouseButton { state: ElementState::Released, pos: (10.0, 0.0), .. })
+        ));
     }
 
     #[test]
     fn errors_name_the_line() {
-        for bad in ["key A", "1", "1 key Nope", "1 key hyper+A", "1 click 5", "1 click 1 2 side", "-1 key A", "1 key A -2", "1 shot ../x", "1 fly", "1 move 1 2 3", "1 text"] {
+        for bad in [
+            "key A",
+            "1",
+            "1 key Nope",
+            "1 key hyper+A",
+            "1 click 5",
+            "1 click 1 2 side",
+            "-1 key A",
+            "1 key A -2",
+            "1 shot ../x",
+            "1 fly",
+            "1 move 1 2 3",
+            "1 text",
+        ] {
             let e = Script::parse(bad).unwrap_err();
             assert!(e.contains(bad), "{e}");
         }

@@ -32,10 +32,7 @@ fn cap_diags(d: &mut Vec<Diagnostic>) {
     if d.len() > MAX_DIAGS {
         let file = d.first().map(|x| x.file.clone()).unwrap_or_default();
         d.truncate(MAX_DIAGS - 1);
-        d.push(Diagnostic::without_location(
-            &file,
-            format!("too many errors; stopping after {MAX_DIAGS}"),
-        ));
+        d.push(Diagnostic::without_location(&file, format!("too many errors; stopping after {MAX_DIAGS}")));
     }
 }
 
@@ -61,12 +58,7 @@ fn check_nesting(tokens: &[lexer::Token], src: &str, file: &str, max: usize) -> 
             K::LBrace | K::LParen | K::LBracket => {
                 depth += 1;
                 if depth > max {
-                    return Some(Diagnostic::new(
-                        file,
-                        src,
-                        t.span,
-                        format!("nesting is deeper than the limit of {max}"),
-                    ));
+                    return Some(Diagnostic::new(file, src, t.span, format!("nesting is deeper than the limit of {max}")));
                 }
             }
             K::RBrace | K::RParen | K::RBracket => depth = depth.saturating_sub(1),
@@ -126,8 +118,7 @@ pub fn assemble_program(root: &str, src: &dyn FileSource, opts: &AsmOptions) -> 
 /// `scratch`); the others are treated as if the first used them: they must lie inside the
 /// root directory and get a namespace from their path.
 pub fn assemble_programs(roots: &[&str], src: &dyn FileSource, opts: &AsmOptions) -> Result<efevm::Module, Diagnostics> {
-    let roots: Vec<Root> =
-        roots.iter().map(|r| Root { path: r.to_string(), name: src.display_name(r), text: None }).collect();
+    let roots: Vec<Root> = roots.iter().map(|r| Root { path: r.to_string(), name: src.display_name(r), text: None }).collect();
     program(&roots, src, opts)
 }
 
@@ -265,10 +256,7 @@ fn program(roots: &[Root], src: &dyn FileSource, opts: &AsmOptions) -> Result<ef
                     continue;
                 }
                 None => {
-                    diags.push(Diagnostic::without_location(
-                        &r.name,
-                        "this root file is not inside the directory of the first root file",
-                    ));
+                    diags.push(Diagnostic::without_location(&r.name, "this root file is not inside the directory of the first root file"));
                     continue;
                 }
             }
@@ -331,7 +319,15 @@ fn program(roots: &[Root], src: &dyn FileSource, opts: &AsmOptions) -> Result<ef
                     let key = segs.join("/");
                     use_keys.push(Some(key.clone()));
                     let name = if Some(&segs) == root_segs.as_ref() { first.name.clone() } else { src.display_name(&key) };
-                    children.push(Visit { key, segs: Some(segs), name, namespace, text: None, from: Some((index, u.path_span)), depth: v.depth + 1 });
+                    children.push(Visit {
+                        key,
+                        segs: Some(segs),
+                        name,
+                        namespace,
+                        text: None,
+                        from: Some((index, u.path_span)),
+                        depth: v.depth + 1,
+                    });
                 }
                 Err(m) => {
                     diags.push(Diagnostic::new(&v.name, &text, u.path_span, m));

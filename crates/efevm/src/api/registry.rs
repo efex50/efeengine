@@ -253,7 +253,10 @@ impl fmt::Display for RegistryError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         use RegistryError as E;
         match self {
-            E::Closed { what } => write!(f, "cannot register {what}: API registration is closed once the game loop starts; register in setup or Plugin::build (mods declare theirs in mod.toml)"),
+            E::Closed { what } => write!(
+                f,
+                "cannot register {what}: API registration is closed once the game loop starts; register in setup or Plugin::build (mods declare theirs in mod.toml)"
+            ),
             E::InvalidNamespace(n) => write!(f, "`{n}` is not a valid namespace name"),
             E::EmptyOwner { namespace } => write!(f, "namespace {namespace} has an empty owner"),
             E::NamespaceOwner { namespace, owner, existing } => {
@@ -345,13 +348,7 @@ impl<H: 'static> HostRegistry<H> {
     }
 
     /// Defines a namespace, or updates the version and doc of one with the same owner.
-    pub fn define_namespace(
-        &mut self,
-        name: &str,
-        version: u32,
-        owner: &str,
-        doc: &str,
-    ) -> Result<(), RegistryError> {
+    pub fn define_namespace(&mut self, name: &str, version: u32, owner: &str, doc: &str) -> Result<(), RegistryError> {
         if !is_namespace(name) {
             return Err(RegistryError::InvalidNamespace(name.to_string()));
         }
@@ -378,10 +375,7 @@ impl<H: 'static> HostRegistry<H> {
     /// Checks `f` against the registration rules and fills in its owner.
     fn check(&self, f: &mut HostFn) -> Result<(), RegistryError> {
         let function = f.qualified();
-        let ns = self
-            .namespaces
-            .get(&f.namespace)
-            .ok_or_else(|| RegistryError::UnknownNamespace { function: function.clone() })?;
+        let ns = self.namespaces.get(&f.namespace).ok_or_else(|| RegistryError::UnknownNamespace { function: function.clone() })?;
         if !is_ident(&f.name) {
             return Err(RegistryError::InvalidFunctionName { function });
         }
@@ -479,10 +473,7 @@ impl<H: 'static> HostRegistry<H> {
     /// Checks `e` against the event rules and fills in its owner.
     fn check_event(&self, e: &mut EventDesc) -> Result<(), RegistryError> {
         let event = e.qualified();
-        let ns = self
-            .namespaces
-            .get(&e.namespace)
-            .ok_or_else(|| RegistryError::UnknownEventNamespace { event: event.clone() })?;
+        let ns = self.namespaces.get(&e.namespace).ok_or_else(|| RegistryError::UnknownEventNamespace { event: event.clone() })?;
         if !is_ident(&e.name) {
             return Err(RegistryError::InvalidEventName { event });
         }
@@ -560,8 +551,7 @@ impl<H: 'static> HostRegistry<H> {
         }
         let count = |r: &Self| r.namespaces.len() + r.functions.len() + r.events.len() + r.types.len();
         let before = count(self);
-        let gone: Vec<String> =
-            self.namespaces.values().filter(|n| n.owner == owner).map(|n| n.name.clone()).collect();
+        let gone: Vec<String> = self.namespaces.values().filter(|n| n.owner == owner).map(|n| n.name.clone()).collect();
         self.namespaces.retain(|_, n| n.owner != owner);
         self.functions.retain(|(ns, _), e| e.sig.desc.owner != owner && !gone.contains(ns));
         self.events.retain(|(ns, _), e| e.owner != owner && !gone.contains(ns));
@@ -703,18 +693,12 @@ mod tests {
         assert!(matches!(e(HostFn::new("nope", "f").doc("x")), Err(RegistryError::UnknownNamespace { .. })));
         assert!(matches!(e(HostFn::new("std", "1f").doc("x")), Err(RegistryError::InvalidFunctionName { .. })));
         assert!(matches!(e(HostFn::new("std", "f").doc("  ")), Err(RegistryError::EmptyDoc { .. })));
-        assert!(matches!(
-            e(HostFn::new("std", "f").doc("x").param("a b", ApiType::I32)),
-            Err(RegistryError::InvalidParamName { .. })
-        ));
+        assert!(matches!(e(HostFn::new("std", "f").doc("x").param("a b", ApiType::I32)), Err(RegistryError::InvalidParamName { .. })));
         assert!(matches!(
             e(HostFn::new("std", "f").doc("x").param("a", ApiType::I32).result("a", ApiType::I32)),
             Err(RegistryError::DuplicateParam { .. })
         ));
-        assert!(matches!(
-            e(HostFn::new("std", "f").doc("x").result("s", ApiType::Str)),
-            Err(RegistryError::NonScalarResult { .. })
-        ));
+        assert!(matches!(e(HostFn::new("std", "f").doc("x").result("s", ApiType::Str)), Err(RegistryError::NonScalarResult { .. })));
         assert!(matches!(
             e(HostFn::new("std", "f").doc("x").param("t", ApiType::Struct("T".into()))),
             Err(RegistryError::UnknownStruct { .. })

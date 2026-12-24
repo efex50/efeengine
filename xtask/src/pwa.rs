@@ -70,8 +70,7 @@ fn json_string(s: &str) -> String {
 }
 
 fn manifest_json(build: &str, files: &BTreeMap<String, String>) -> String {
-    let entries: Vec<String> =
-        files.iter().map(|(p, h)| format!("    {}: {}", json_string(p), json_string(h))).collect();
+    let entries: Vec<String> = files.iter().map(|(p, h)| format!("    {}: {}", json_string(p), json_string(h))).collect();
     format!("{{\n  \"build_hash\": \"{build}\",\n  \"files\": {{\n{}\n  }}\n}}\n", entries.join(",\n"))
 }
 
@@ -88,8 +87,7 @@ fn sha256_hex(data: &[u8]) -> String {
         0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
         0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
     ];
-    let mut h: [u32; 8] =
-        [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    let mut h: [u32; 8] = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
     let mut msg = data.to_vec();
     msg.push(0x80);
     while msg.len() % 64 != 56 {
@@ -157,8 +155,7 @@ mod tests {
 
     const SW: &str = "const BUILD_HASH = \"__EFE_BUILD_HASH__\";\n";
     const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-    const FILES: &[(&str, &str)] =
-        &[("sw.js", SW), ("_headers", "/*\n"), ("pkg/g_bg.wasm", "wasm"), ("index.html", "abc")];
+    const FILES: &[(&str, &str)] = &[("sw.js", SW), ("_headers", "/*\n"), ("pkg/g_bg.wasm", "wasm"), ("index.html", "abc")];
 
     #[test]
     fn sha256_known_vectors() {

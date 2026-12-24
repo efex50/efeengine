@@ -97,10 +97,7 @@ impl Default for Resources {
 impl Resources {
     /// Creates an empty resource container.
     pub fn new() -> Self {
-        Self {
-            map: HashMap::new(),
-            now: Tick::new(1),
-        }
+        Self { map: HashMap::new(), now: Tick::new(1) }
     }
 
     /// Sets the tick stamped by exclusive writes. The engine keeps it equal to the world's
@@ -134,12 +131,10 @@ impl Resources {
 
     /// Inserts a resource of type `T`, returning the previous value of that type if any.
     pub fn insert<T: Send + Sync + 'static>(&mut self, value: T) -> Option<T> {
-        self.map
-            .insert(TypeId::of::<T>(), Slot::new(value, self.now))
-            .and_then(|slot| {
-                let boxed = slot.lock.into_inner().unwrap_or_else(|e| e.into_inner());
-                (boxed as Box<dyn Any>).downcast::<T>().ok().map(|b| *b)
-            })
+        self.map.insert(TypeId::of::<T>(), Slot::new(value, self.now)).and_then(|slot| {
+            let boxed = slot.lock.into_inner().unwrap_or_else(|e| e.into_inner());
+            (boxed as Box<dyn Any>).downcast::<T>().ok().map(|b| *b)
+        })
     }
 
     /// Shared borrow of the resource of type `T`, or `None` if not present. Panics if the
@@ -197,10 +192,7 @@ impl Resources {
     /// if it does not yet exist. Counts as a change (like [`get_mut`](Self::get_mut)).
     pub fn get_or_insert_with<T: Send + Sync + 'static>(&mut self, f: impl FnOnce() -> T) -> &mut T {
         let now = self.now;
-        let slot = self
-            .map
-            .entry(TypeId::of::<T>())
-            .or_insert_with(|| Slot::new(f(), now));
+        let slot = self.map.entry(TypeId::of::<T>()).or_insert_with(|| Slot::new(f(), now));
         *slot.changed.get_mut() = now.get();
         let boxed = slot.lock.get_mut().unwrap_or_else(|_| poisoned::<T>());
         let any: &mut (dyn Any + Send + Sync) = &mut **boxed;
@@ -230,9 +222,7 @@ fn poisoned<T>() -> ! {
 
 impl std::fmt::Debug for Resources {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Resources")
-            .field("len", &self.len())
-            .finish()
+        f.debug_struct("Resources").field("len", &self.len()).finish()
     }
 }
 

@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use efeengine_core::efemod::{Dependency, Manifest, Package, VersionReq};
 use efeengine_core::efevm::ValType::{F32, I32};
 use efeengine_core::efevm::*;
-use efeengine_core::prelude::*;
 use efeengine_core::mods::{Grant, LoadInput, ModError, ModOptions, ModRequest};
+use efeengine_core::prelude::*;
 use efeengine_core::scripting::{LogLevel, ModuleId, ScriptError, ScriptEventError};
 
 /// Test shim: load one `.efmod` through `load_input`.
@@ -127,11 +127,7 @@ fn score_reader(e: &Engine) -> Module {
     with_frame(
         |mb| {
             mb.event_ref("game", "score", SCORE);
-            vec![
-                import(mb, e, "engine.events", "count"),
-                import(mb, e, "engine.events", "read"),
-                import(mb, e, "test", "report"),
-            ]
+            vec![import(mb, e, "engine.events", "count"), import(mb, e, "engine.events", "read"), import(mb, e, "test", "report")]
         },
         |f, fns| {
             let (count, read, report) = (fns[0], fns[1], fns[2]);
@@ -179,10 +175,7 @@ fn rust_sends_are_checked_against_the_registered_event() {
         e.send_script_event("game.score", &[1, 2, 3]),
         Err(ScriptEventError::Payload { event: "game.score".into(), expected: 8, got: 3 })
     );
-    assert_eq!(
-        e.send_script_event("game.reset", &[0]),
-        Err(ScriptEventError::Payload { event: "game.reset".into(), expected: 0, got: 1 })
-    );
+    assert_eq!(e.send_script_event("game.reset", &[0]), Err(ScriptEventError::Payload { event: "game.reset".into(), expected: 0, got: 1 }));
     e.send_script_event("game.reset", &[]).unwrap();
     e.run_frames(1, 1.0 / 60.0);
     assert_eq!(*got.lock().unwrap(), [1, 9, 4], "only the valid send arrived");
@@ -256,7 +249,8 @@ fn a_payload_layout_mismatch_is_refused_at_link() {
 #[test]
 fn an_unknown_event_id_traps_and_so_does_an_out_of_range_payload() {
     let (mut e, got) = engine();
-    for (func, args) in [("send", vec![A::I32(5), A::I64(0)]), ("count", vec![A::I32(-1)]), ("read", vec![A::I32(1), A::I32(0), A::I64(0)])] {
+    for (func, args) in [("send", vec![A::I32(5), A::I64(0)]), ("count", vec![A::I32(-1)]), ("read", vec![A::I32(1), A::I32(0), A::I64(0)])]
+    {
         let m = with_frame(
             |mb| {
                 mb.event_ref("game", "score", SCORE);
@@ -272,7 +266,10 @@ fn an_unknown_event_id_traps_and_so_does_an_out_of_range_payload() {
         e.run_frames(1, 1.0 / 60.0);
         let errs = errors(&e);
         let last = errs.last().unwrap();
-        assert!(last.contains(&format!("bad_{func}")) && last.contains("no event with id") && last.contains(&format!("engine.events.{func}")), "{last}");
+        assert!(
+            last.contains(&format!("bad_{func}")) && last.contains("no event with id") && last.contains(&format!("engine.events.{func}")),
+            "{last}"
+        );
         e.unload_module(id).unwrap();
     }
     assert!(got.lock().unwrap().is_empty());
@@ -296,7 +293,11 @@ fn an_unknown_event_id_traps_and_so_does_an_out_of_range_payload() {
         e.send_script_event("game.score", &[0; 8]).unwrap();
         let id = e.load_module(&format!("oob_{func}"), &m.encode()).unwrap();
         e.run_frames(2, 1.0 / 60.0);
-        assert!(errors(&e)[before..].iter().any(|l| l.contains(&format!("oob_{func}")) && l.contains("out of bounds")), "{func}: {:?}", errors(&e));
+        assert!(
+            errors(&e)[before..].iter().any(|l| l.contains(&format!("oob_{func}")) && l.contains("out of bounds")),
+            "{func}: {:?}",
+            errors(&e)
+        );
         e.unload_module(id).unwrap();
     }
 }
@@ -430,10 +431,7 @@ fn ready_reader(e: &Engine, with_report: bool) -> Module {
 
 /// A game module whose `frame` calls `emit.fire(n)`.
 fn driver(e: &Engine, n: i32) -> Module {
-    with_frame(
-        |mb| vec![mb.import("emit", "fire", func_type(e, "emit", "fire"))],
-        |f, fns| call_with(f, fns[0], 10, &[A::I32(n)]),
-    )
+    with_frame(|mb| vec![mb.import("emit", "fire", func_type(e, "emit", "fire"))], |f, fns| call_with(f, fns[0], 10, &[A::I32(n)]))
 }
 
 fn manifest(id: &str, deps: &[&str], perms: &[&str]) -> Manifest {
@@ -504,7 +502,9 @@ fn an_event_namespace_outside_the_grant_is_refused_and_named() {
     // the same rule for a bare mod with an allow-list
     let err = e.load_mod(&score_reader(&e).encode(), ModOptions::new("bare").allow("engine.events").allow("test")).unwrap_err();
     match err {
-        ScriptError::Disallowed { module, namespaces } => assert_eq!((module.as_str(), namespaces.as_slice()), ("bare", ["game".to_string()].as_slice())),
+        ScriptError::Disallowed { module, namespaces } => {
+            assert_eq!((module.as_str(), namespaces.as_slice()), ("bare", ["game".to_string()].as_slice()))
+        }
         other => panic!("{other}"),
     }
     e.load_mod(&score_reader(&e).encode(), ModOptions::new("bare").allow("engine.events").allow("test").allow("game")).unwrap();
@@ -546,7 +546,9 @@ fn a_mod_may_not_refer_to_its_events_wrongly() {
     mb.interface(Interface { structs: vec![flag()], events: vec![provided("ready", Some("Flag"), "Ready.")], ..Default::default() });
     let before = e.api_index();
     match e.load_mod(&mb.finish().unwrap().encode(), ModOptions::new("emit")).unwrap_err() {
-        ScriptError::Link { errors, .. } => assert!(matches!(&errors[0], LinkError::EventPayload { name, .. } if name == "ready"), "{errors:?}"),
+        ScriptError::Link { errors, .. } => {
+            assert!(matches!(&errors[0], LinkError::EventPayload { name, .. } if name == "ready"), "{errors:?}")
+        }
         other => panic!("{other}"),
     }
     // an own-namespace event the interface does not declare
@@ -573,7 +575,9 @@ fn the_cascade_covers_event_dependents() {
     // a game module that refers to the event without importing from the mod
     let plain = e.load_module("plain", &reader.encode()).unwrap();
     match e.unload_module(emit).unwrap_err() {
-        ScriptError::Needed { module, by } => assert_eq!((module.as_str(), by.as_slice()), ("emit", ["watch".to_string(), "plain".to_string()].as_slice())),
+        ScriptError::Needed { module, by } => {
+            assert_eq!((module.as_str(), by.as_slice()), ("emit", ["watch".to_string(), "plain".to_string()].as_slice()))
+        }
         other => panic!("{other}"),
     }
     assert!(e.api_index().event("emit", "ready").is_some());
@@ -649,7 +653,11 @@ mod reload {
         e.run_frames(1, 0.3);
         let errs = errors(&e);
         assert_eq!(errs.iter().filter(|l| l.contains("reload failed")).count(), 2, "{errs:?}");
-        assert!(errs[1].contains("`user` uses the event `emit.ready` with &Flag (4 bytes)") && errs[1].contains("&Flag (8 bytes)"), "{}", errs[1]);
+        assert!(
+            errs[1].contains("`user` uses the event `emit.ready` with &Flag (4 bytes)") && errs[1].contains("&Flag (8 bytes)"),
+            "{}",
+            errs[1]
+        );
         assert_eq!(e.scripting().registry().imports().event("emit", "ready"), Some(Some(("Flag", 4))));
 
         // an unchanged event with an added one is accepted
@@ -715,11 +723,7 @@ fn a_host_only_event_cannot_be_sent_by_a_script_but_a_normal_one_can() {
     // game.score is host-only: the script's send traps
     let id = e.load_module("forger", &score_sender(&e).encode()).unwrap();
     e.run_frames(2, 1.0 / 60.0);
-    assert!(
-        errors(&e).iter().any(|l| l.contains("forger") && l.contains("can only be sent by the host")),
-        "{:?}",
-        errors(&e)
-    );
+    assert!(errors(&e).iter().any(|l| l.contains("forger") && l.contains("can only be sent by the host")), "{:?}", errors(&e));
     e.unload_module(id).unwrap();
     // Rust may still send it
     e.send_script_event("game.score", &[0; 8]).unwrap();

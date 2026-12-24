@@ -27,7 +27,12 @@ pub struct ReportLine {
 
 /// Run every check. `exec(program, args)` returns the trimmed stdout when the command ran and
 /// succeeded; `exists` tests a path.
-pub fn run_checks(project_dir: &Path, native: bool, exec: &dyn Fn(&str, &[&str]) -> Option<String>, exists: &dyn Fn(&Path) -> bool) -> Vec<CheckResult> {
+pub fn run_checks(
+    project_dir: &Path,
+    native: bool,
+    exec: &dyn Fn(&str, &[&str]) -> Option<String>,
+    exists: &dyn Fn(&Path) -> bool,
+) -> Vec<CheckResult> {
     let mut out = Vec::new();
     let mut tool = |name: &str, program: &str, args: &[&str], hint: &str| {
         let found = exec(program, args);
@@ -96,7 +101,12 @@ pub fn open_url(url: &str) -> Result<(), String> {
         c = Command::new("xdg-open");
         c.arg(url);
     }
-    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ()).map_err(|e| format!("could not open the browser ({e}); go to {url}"))
+    c.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("could not open the browser ({e}); go to {url}"))
 }
 
 /// The report, line by line: `  ok    name: detail`, or `  MISS  name` with a `fix:` line,

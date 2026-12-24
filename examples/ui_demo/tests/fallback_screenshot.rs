@@ -5,8 +5,8 @@
 //! Default paths are `target/fallback-sdl.png` and `target/fallback-wgpu.png`.
 #![cfg(feature = "fallback")]
 
-use efeengine_ui::fallback::offscreen::{Shot, render_sdl, render_wgpu};
 use efeengine_ui::UiTest;
+use efeengine_ui::fallback::offscreen::{Shot, render_sdl, render_wgpu};
 use ui_demo::setup;
 
 const SIZE: (u32, u32) = (960, 600);

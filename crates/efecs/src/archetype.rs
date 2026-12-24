@@ -60,11 +60,7 @@ impl Archetype {
             entities: Box::new([]),
             len: 0,
             data: (0..component_count)
-                .map(|_| Data {
-                    state: AtomicBorrow::new(),
-                    storage: NonNull::new(max_align as *mut u8).unwrap(),
-                    ticks: None,
-                })
+                .map(|_| Data { state: AtomicBorrow::new(), storage: NonNull::new(max_align as *mut u8).unwrap(), ticks: None })
                 .collect(),
             tracked: 0,
         }
@@ -109,9 +105,7 @@ impl Archetype {
     pub(crate) unsafe fn get_base<T: Component>(&self, state: usize) -> NonNull<T> {
         debug_assert_eq!(self.types[state].id, ComponentId::of::<T>());
 
-        unsafe {
-            NonNull::new_unchecked(self.data.get_unchecked(state).storage.as_ptr().cast::<T>())
-        }
+        unsafe { NonNull::new_unchecked(self.data.get_unchecked(state).storage.as_ptr().cast::<T>()) }
     }
 
     /// Pointer to the first element of the tick array of column `state`, if it is tracked
@@ -147,10 +141,7 @@ impl Archetype {
         for i in 0..self.len as usize {
             // SAFETY: `i < len <= cap`, the array has `cap` slots
             unsafe {
-                ticks.as_ptr().add(i).write(ComponentTicks {
-                    added: now,
-                    changed: now,
-                });
+                ticks.as_ptr().add(i).write(ComponentTicks { added: now, changed: now });
             }
         }
         self.data[state].ticks = Some(ticks);
@@ -196,14 +187,7 @@ impl Archetype {
     ///
     /// # Safety
     /// `si < src.len`, `di < dst.len`, neither archetype's relevant columns may be borrowed.
-    pub(crate) unsafe fn copy_ticks_from(
-        dst: &mut Archetype,
-        di: u32,
-        src: &Archetype,
-        si: u32,
-        only: Option<&[TypeInfo]>,
-        now: Tick,
-    ) {
+    pub(crate) unsafe fn copy_ticks_from(dst: &mut Archetype, di: u32, src: &Archetype, si: u32, only: Option<&[TypeInfo]>, now: Tick) {
         if dst.tracked == 0 {
             return;
         }
@@ -215,17 +199,10 @@ impl Archetype {
             let Some(dst_ticks) = dst.data[dst_state].ticks else {
                 return;
             };
-            let value = match src
-                .index
-                .get(&id)
-                .and_then(|&state| src.data[state].ticks)
-            {
+            let value = match src.index.get(&id).and_then(|&state| src.data[state].ticks) {
                 // SAFETY: `si < src.len`: initialized
                 Some(src_ticks) => unsafe { src_ticks.as_ptr().add(si as usize).read() },
-                None => ComponentTicks {
-                    added: now,
-                    changed: now,
-                },
+                None => ComponentTicks { added: now, changed: now },
             };
             // SAFETY: `di < dst.len <= capacity`
             unsafe { dst_ticks.as_ptr().add(di as usize).write(value) };
@@ -240,13 +217,7 @@ impl Archetype {
     ///
     /// # Safety
     /// `index < len`; no borrow of the column may be live (`&mut self` ensures exclusivity).
-    pub(crate) unsafe fn stamp_in_place(
-        &mut self,
-        id: ComponentId,
-        index: u32,
-        now: Tick,
-        is_new: bool,
-    ) {
+    pub(crate) unsafe fn stamp_in_place(&mut self, id: ComponentId, index: u32, now: Tick, is_new: bool) {
         debug_assert!(index < self.len);
         let Some(&state) = self.index.get(&id) else {
             return;
@@ -287,13 +258,7 @@ impl Archetype {
     /// # Safety
     /// `si < src.len`, `di < dst.len`, components must be moved (not duplicated) by the caller
     /// afterwards, e.g. by removing row `si` from `src` without dropping.
-    pub(crate) unsafe fn move_shared_row(
-        src: &Archetype,
-        si: u32,
-        dst: &mut Archetype,
-        di: u32,
-        now: Tick,
-    ) {
+    pub(crate) unsafe fn move_shared_row(src: &Archetype, si: u32, dst: &mut Archetype, di: u32, now: Tick) {
         for (info, dst_data) in dst.types.iter().zip(&*dst.data) {
             let Some(&src_state) = src.index.get(&info.id) else {
                 continue;
@@ -341,8 +306,7 @@ impl Archetype {
                 );
             }
         }
-        dst.entities[base as usize..(base + n) as usize]
-            .copy_from_slice(&self.entities[0..n as usize]);
+        dst.entities[base as usize..(base + n) as usize].copy_from_slice(&self.entities[0..n as usize]);
         dst.len = base + n;
         // Tick arrays: copy where both sides are tracked, stamp `now` otherwise.
         for (info, dst_data) in dst.types.iter().zip(&*dst.data) {
@@ -354,10 +318,7 @@ impl Archetype {
                 let value = match src_ticks {
                     // SAFETY: `i < n = self.len`: initialized
                     Some(t) => unsafe { t.as_ptr().add(i).read() },
-                    None => ComponentTicks {
-                        added: now,
-                        changed: now,
-                    },
+                    None => ComponentTicks { added: now, changed: now },
                 };
                 // SAFETY: `base + i < dst.len <= capacity`
                 unsafe { dst_ticks.as_ptr().add(base as usize + i).write(value) };
@@ -380,12 +341,7 @@ impl Archetype {
             panic!("dynamic component {:?} already borrowed uniquely", id);
         }
         let size = self.types[state].layout.size();
-        Some(DynColumn {
-            archetype: self,
-            state,
-            ptr: self.data[state].storage,
-            len: self.len as usize * size,
-        })
+        Some(DynColumn { archetype: self, state, ptr: self.data[state].storage, len: self.len as usize * size })
     }
 
     /// Borrow all components of a single type from these entities, if present
@@ -495,20 +451,10 @@ impl Archetype {
     }
 
     /// `index` must be in-bounds or just past the end
-    pub(crate) unsafe fn get_ptr(
-        &self,
-        ty: ComponentId,
-        size: usize,
-        index: u32,
-    ) -> Option<NonNull<u8>> {
+    pub(crate) unsafe fn get_ptr(&self, ty: ComponentId, size: usize, index: u32) -> Option<NonNull<u8>> {
         debug_assert!(index <= self.len);
         Some(NonNull::new_unchecked(
-            self.data
-                .get_unchecked(*self.index.get(&ty)?)
-                .storage
-                .as_ptr()
-                .add(size * index as usize)
-                .cast::<u8>(),
+            self.data.get_unchecked(*self.index.get(&ty)?).storage.as_ptr().add(size * index as usize).cast::<u8>(),
         ))
     }
 
@@ -540,10 +486,7 @@ impl Archetype {
                 // necessary) and a tick array always has `capacity` slots; `&mut self` gives
                 // exclusive access.
                 unsafe {
-                    ticks.as_ptr().add(index as usize).write(ComponentTicks {
-                        added: now,
-                        changed: now,
-                    });
+                    ticks.as_ptr().add(index as usize).write(ComponentTicks { added: now, changed: now });
                 }
             }
         }
@@ -598,13 +541,8 @@ impl Archetype {
                         .expect("capacity overflow");
                     unsafe {
                         let mem = alloc(layout);
-                        let mem = NonNull::new(mem)
-                            .unwrap_or_else(|| alloc::alloc::handle_alloc_error(layout));
-                        ptr::copy_nonoverlapping(
-                            old.storage.as_ptr(),
-                            mem.as_ptr(),
-                            info.layout.size() * old_count,
-                        );
+                        let mem = NonNull::new(mem).unwrap_or_else(|| alloc::alloc::handle_alloc_error(layout));
+                        ptr::copy_nonoverlapping(old.storage.as_ptr(), mem.as_ptr(), info.layout.size() * old_count);
                         mem
                     }
                 };
@@ -637,11 +575,7 @@ impl Archetype {
                     continue;
                 }
                 unsafe {
-                    dealloc(
-                        data.storage.as_ptr(),
-                        Layout::from_size_align(info.layout.size() * old_cap, info.layout.align())
-                            .unwrap(),
-                    );
+                    dealloc(data.storage.as_ptr(), Layout::from_size_align(info.layout.size() * old_cap, info.layout.align()).unwrap());
                 }
             }
         }
@@ -667,14 +601,8 @@ impl Archetype {
                 if self.index != self.last {
                     for (ty, data) in self.archetype.types.iter().zip(&*self.archetype.data) {
                         unsafe {
-                            let removed = data
-                                .storage
-                                .as_ptr()
-                                .add(self.index as usize * ty.layout.size());
-                            let moved = data
-                                .storage
-                                .as_ptr()
-                                .add(self.last as usize * ty.layout.size());
+                            let removed = data.storage.as_ptr().add(self.index as usize * ty.layout.size());
+                            let moved = data.storage.as_ptr().add(self.last as usize * ty.layout.size());
                             ptr::copy_nonoverlapping(moved, removed, ty.layout.size());
                             if let Some(ticks) = data.ticks {
                                 // SAFETY: `index < last < len <= capacity`, so both slots are
@@ -687,18 +615,13 @@ impl Archetype {
                             }
                         }
                     }
-                    self.archetype.entities[self.index as usize] =
-                        self.archetype.entities[self.last as usize];
+                    self.archetype.entities[self.index as usize] = self.archetype.entities[self.last as usize];
                 }
                 self.archetype.len = self.last;
             }
         }
         {
-            let guard = Guard {
-                archetype: self,
-                index,
-                last,
-            };
+            let guard = Guard { archetype: self, index, last };
             if drop {
                 for (ty, data) in guard.archetype.types.iter().zip(&*guard.archetype.data) {
                     let removed = data.storage.as_ptr().add(index as usize * ty.layout.size());
@@ -715,11 +638,7 @@ impl Archetype {
     }
 
     /// Returns the ID of the entity moved into `index`, if any
-    pub(crate) unsafe fn move_to(
-        &mut self,
-        index: u32,
-        mut f: impl FnMut(*mut u8, ComponentId, usize),
-    ) -> Option<u32> {
+    pub(crate) unsafe fn move_to(&mut self, index: u32, mut f: impl FnMut(*mut u8, ComponentId, usize)) -> Option<u32> {
         let last = self.len - 1;
         for (ty, data) in self.types.iter().zip(&*self.data) {
             let moved_out = data.storage.as_ptr().add(index as usize * ty.layout.size());
@@ -729,11 +648,7 @@ impl Archetype {
                 ptr::copy_nonoverlapping(moved, moved_out, ty.layout.size());
                 if let Some(ticks) = data.ticks {
                     // SAFETY: `index < last < len <= capacity`: both slots initialized, distinct.
-                    ptr::copy_nonoverlapping(
-                        ticks.as_ptr().add(last as usize),
-                        ticks.as_ptr().add(index as usize),
-                        1,
-                    );
+                    ptr::copy_nonoverlapping(ticks.as_ptr().add(last as usize), ticks.as_ptr().add(index as usize), 1);
                 }
             }
         }
@@ -746,18 +661,8 @@ impl Archetype {
         }
     }
 
-    pub(crate) unsafe fn put_raw(
-        &mut self,
-        component: *mut u8,
-        ty: ComponentId,
-        size: usize,
-        index: u32,
-    ) {
-        let ptr = self
-            .get_ptr(ty, size, index)
-            .unwrap()
-            .as_ptr()
-            .cast::<u8>();
+    pub(crate) unsafe fn put_raw(&mut self, component: *mut u8, ty: ComponentId, size: usize, index: u32) {
+        let ptr = self.get_ptr(ty, size, index).unwrap().as_ptr().cast::<u8>();
         ptr::copy_nonoverlapping(component, ptr, size);
     }
 
@@ -786,10 +691,7 @@ impl Archetype {
             dst.storage
                 .as_ptr()
                 .add(self.len as usize * info.layout.size())
-                .copy_from_nonoverlapping(
-                    src.storage.as_ptr(),
-                    other.len as usize * info.layout.size(),
-                )
+                .copy_from_nonoverlapping(src.storage.as_ptr(), other.len as usize * info.layout.size())
         }
         // Capacity now covers `base + other.len`, so the stamped rows are in bounds.
         for i in 0..other.len {
@@ -825,10 +727,7 @@ impl Drop for Archetype {
                 unsafe {
                     dealloc(
                         data.storage.as_ptr(),
-                        Layout::from_size_align_unchecked(
-                            info.layout.size() * self.entities.len(),
-                            info.layout.align(),
-                        ),
+                        Layout::from_size_align_unchecked(info.layout.size() * self.entities.len(), info.layout.align()),
                     );
                 }
             }
@@ -860,8 +759,7 @@ unsafe fn alloc_ticks(cap: usize) -> NonNull<ComponentTicks> {
     let layout = ticks_layout(cap);
     // SAFETY: `cap != 0` and `ComponentTicks` is not zero-sized, so `layout.size() != 0`
     let mem = unsafe { alloc(layout) };
-    NonNull::new(mem.cast::<ComponentTicks>())
-        .unwrap_or_else(|| alloc::alloc::handle_alloc_error(layout))
+    NonNull::new(mem.cast::<ComponentTicks>()).unwrap_or_else(|| alloc::alloc::handle_alloc_error(layout))
 }
 
 /// # Safety
@@ -1009,11 +907,7 @@ impl TypeInfo {
     /// some kind of pointer to raw bytes/erased memory holding a component type, coming from a
     /// source unrelated to hecs, and you want to treat it as an insertable component by
     /// implementing the `DynamicBundle` API.
-    pub fn from_parts(
-        id: impl Into<ComponentId>,
-        layout: Layout,
-        drop: unsafe fn(*mut u8),
-    ) -> Self {
+    pub fn from_parts(id: impl Into<ComponentId>, layout: Layout, drop: unsafe fn(*mut u8)) -> Self {
         Self {
             id: id.into(),
             layout,
@@ -1075,11 +969,7 @@ impl PartialOrd for TypeInfo {
 impl Ord for TypeInfo {
     /// Order by alignment, descending. Ties broken with TypeId.
     fn cmp(&self, other: &Self) -> core::cmp::Ordering {
-        self.layout
-            .align()
-            .cmp(&other.layout.align())
-            .reverse()
-            .then_with(|| self.id.cmp(&other.id))
+        self.layout.align().cmp(&other.layout.align()).reverse().then_with(|| self.id.cmp(&other.id))
     }
 }
 
@@ -1126,10 +1016,7 @@ impl<T: Component> Clone for ArchetypeColumn<'_, T> {
     fn clone(&self) -> Self {
         let state = self.archetype.get_state::<T>().unwrap();
         self.archetype.borrow::<T>(state);
-        Self {
-            archetype: self.archetype,
-            column: self.column,
-        }
+        Self { archetype: self.archetype, column: self.column }
     }
 }
 
@@ -1151,8 +1038,7 @@ impl<'a, T: Component> ArchetypeColumnMut<'a, T> {
         let ptr = unsafe { archetype.get_base::<T>(state) };
         // Borrow first: creating the slice while the column is borrowed would alias it.
         archetype.borrow_mut::<T>(state);
-        let column =
-            unsafe { core::slice::from_raw_parts_mut(ptr.as_ptr(), archetype.len() as usize) };
+        let column = unsafe { core::slice::from_raw_parts_mut(ptr.as_ptr(), archetype.len() as usize) };
         Some(Self { archetype, column })
     }
 }

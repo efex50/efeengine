@@ -90,10 +90,7 @@ impl Memory {
     pub fn load<const N: usize>(&self, base: u64, off: u32) -> Result<[u8; N], Trap> {
         let ea = base.checked_add(off as u64).ok_or(Trap::OutOfBounds)?;
         let (s, e) = self.range(ea, N as u64)?;
-        self.bytes
-            .get(s..e)
-            .and_then(|sl| <[u8; N]>::try_from(sl).ok())
-            .ok_or(Trap::OutOfBounds)
+        self.bytes.get(s..e).and_then(|sl| <[u8; N]>::try_from(sl).ok()).ok_or(Trap::OutOfBounds)
     }
 
     /// Stores `N` bytes at `base + off`.

@@ -1,6 +1,6 @@
 use buke::ast::*;
 use buke::check::*;
-use buke::{check_session, check_source, BukeError};
+use buke::{BukeError, check_session, check_source};
 use efevm::{ApiIndex, ApiType, HostFn, NamespaceInfo};
 
 fn api() -> ApiIndex {
@@ -56,7 +56,8 @@ fn type_mismatch_has_exact_span() {
 fn rendered_caret_output() {
     let src = "func f():\n    var s: str = 1 + 2\n";
     let e = check_source(src, &api()).unwrap_err();
-    let want = "error: mismatched types: expected `str`, found `int`\n --> 2:18\n  |\n2 |     var s: str = 1 + 2\n  |                  ^^^^^\n";
+    let want =
+        "error: mismatched types: expected `str`, found `int`\n --> 2:18\n  |\n2 |     var s: str = 1 + 2\n  |                  ^^^^^\n";
     assert_eq!(e.to_string() + "\n", want);
     assert!(matches!(e, BukeError::Compile { .. }));
 }
@@ -87,7 +88,8 @@ fn any_to_static_and_back_is_allowed() {
 
 #[test]
 fn infer_with_colon_equals() {
-    let c = ok("var a := 1\nvar b := 2.5\nvar c := true\nvar d := 1 < 2\nvar e := \"s\"\nvar f := [1, 2]\nvar g := 1 + 2.0\nvar h := 7 / 2\n");
+    let c =
+        ok("var a := 1\nvar b := 2.5\nvar c := true\nvar d := 1 < 2\nvar e := \"s\"\nvar f := [1, 2]\nvar g := 1 + 2.0\nvar h := 7 / 2\n");
     let tys: Vec<String> = c.globals.iter().map(|g| g.ty.to_string()).collect();
     assert_eq!(tys, ["int", "float", "bool", "bool", "str", "List[int]", "float", "float"]);
 }
@@ -100,7 +102,9 @@ fn infer_errors() {
 
 #[test]
 fn const_folding() {
-    let c = ok("const A = 2 + 3 * 4\nconst B: float = 1\nconst C = \"a\" + \"b\"\nconst D = -5 // 2\nconst E = 7 % -3\nconst F = 2 ** 10\nvar x = A\n");
+    let c = ok(
+        "const A = 2 + 3 * 4\nconst B: float = 1\nconst C = \"a\" + \"b\"\nconst D = -5 // 2\nconst E = 7 % -3\nconst F = 2 ** 10\nvar x = A\n",
+    );
     let init = match &c.program.stmts[6].kind {
         StmtKind::Var { init: Some(e), .. } => e,
         _ => panic!(),
@@ -213,7 +217,9 @@ fn return_type_checks() {
 #[test]
 fn operators() {
     assert_eq!(one("var a = \"x\" + 1\n"), (1, 9, 7, "unsupported operand types for `+`: `str` and `int`".into()));
-    ok("var a = \"x\" + \"y\"\nvar b = \"x\" * 3\nvar c = [1] + [2]\nvar d = [1] * 2\nvar e = 2 ** 3\nvar f = 1 in [1]\nvar g = \"a\" in \"abc\"\n");
+    ok(
+        "var a = \"x\" + \"y\"\nvar b = \"x\" * 3\nvar c = [1] + [2]\nvar d = [1] * 2\nvar e = 2 ** 3\nvar f = 1 in [1]\nvar g = \"a\" in \"abc\"\n",
+    );
     assert_eq!(one("var a = 1 < \"s\"\n").3, "`<` is not supported between `int` and `str`");
     assert_eq!(one("var a = 1 == \"s\"\n").3, "cannot compare `int` with `str` (they are never equal)");
     ok("var a = 1 == 1.0\nvar b = null == 1\n");
@@ -246,7 +252,9 @@ fn compound_assignment() {
 
 #[test]
 fn lists_dicts_and_indexing() {
-    ok("var l: List[int] = [1, 2]\nvar x: int = l[0]\nl[1] = 5\nvar d := {\"a\": 1}\nvar y: int = d[\"a\"]\nd[\"b\"] = 2\nvar s := \"abc\"\nvar c: str = s[0]\nvar fl: List[float] = [1, 2]\n");
+    ok(
+        "var l: List[int] = [1, 2]\nvar x: int = l[0]\nl[1] = 5\nvar d := {\"a\": 1}\nvar y: int = d[\"a\"]\nd[\"b\"] = 2\nvar s := \"abc\"\nvar c: str = s[0]\nvar fl: List[float] = [1, 2]\n",
+    );
     assert_eq!(one("var l: List[int] = [1]\nl[\"a\"] = 1\n").3, "mismatched types: expected `int`, found `str`");
     assert_eq!(one("var l: List[int] = [1]\nl[0] = \"s\"\n").3, "mismatched types: expected `int`, found `str`");
     assert_eq!(one("var l: List[int] = [1.5]\n").3, "mismatched types: expected `int`, found `float`");
@@ -257,7 +265,9 @@ fn lists_dicts_and_indexing() {
 
 #[test]
 fn methods() {
-    let c = ok("var l: List[int] = []\nl.push(1)\nvar a: int = l.pop()\nvar n: int = l.len()\nl.remove(0)\nvar r: int = l.pop(0)\nvar c: List[int] = l.copy()\nvar e: bool = l.is_empty()\nvar d: Dict[str, int] = {}\nvar h: bool = d.has(\"a\")\nvar g: int = d.get(\"a\", 0)\nvar k: bool = d.remove(\"a\")\nvar s := \"abc\"\nvar m: int = s.len()\nvar dyn = l\ndyn.push(3)\nvar dl: int = dyn.len()\n");
+    let c = ok(
+        "var l: List[int] = []\nl.push(1)\nvar a: int = l.pop()\nvar n: int = l.len()\nl.remove(0)\nvar r: int = l.pop(0)\nvar c: List[int] = l.copy()\nvar e: bool = l.is_empty()\nvar d: Dict[str, int] = {}\nvar h: bool = d.has(\"a\")\nvar g: int = d.get(\"a\", 0)\nvar k: bool = d.remove(\"a\")\nvar s := \"abc\"\nvar m: int = s.len()\nvar dyn = l\ndyn.push(3)\nvar dl: int = dyn.len()\n",
+    );
     let StmtKind::Expr(e) = &c.program.stmts[1].kind else { panic!() };
     let ExprKind::Call { callee, .. } = &e.kind else { panic!() };
     assert_eq!(c.symbol(callee.id), Some(&Symbol::Method(Method::ListPush)));
@@ -272,7 +282,9 @@ fn methods() {
 
 #[test]
 fn builtins() {
-    let c = ok("var a := len(\"abc\")\nvar b := str(1)\nvar c := int(\"3\")\nvar d := float(2)\nvar e := max(1, 2)\nvar f := max(1, 2.0)\nvar g := abs(-3)\nvar h := repr([1])\nvar i := type_of(1)\nvar j := min(1.5, 2.5)\nprint(1)\nprint(1, 2)\n");
+    let c = ok(
+        "var a := len(\"abc\")\nvar b := str(1)\nvar c := int(\"3\")\nvar d := float(2)\nvar e := max(1, 2)\nvar f := max(1, 2.0)\nvar g := abs(-3)\nvar h := repr([1])\nvar i := type_of(1)\nvar j := min(1.5, 2.5)\nprint(1)\nprint(1, 2)\n",
+    );
     let tys: Vec<String> = c.globals.iter().map(|g| g.ty.to_string()).collect();
     assert_eq!(tys, ["int", "str", "int", "float", "int", "float", "int", "str", "int", "float"]);
     assert_eq!(one("var a = len(1)\n").3, "a value of type `int` has no length");
@@ -285,17 +297,25 @@ fn builtins() {
 fn vec2_rules() {
     ok("func f():\n    var v := Vec2(1.0, 2)\n    var w := v + v * 2.0\n    var x: float = w.x + v.length()\n    var u := -v\n");
     assert_eq!(one("func f(v: Vec2):\n    pass\n").3, "Vec2 is not supported as a parameter type in B1 (only in typed locals)");
-    assert_eq!(errs("func f() -> Vec2:\n    return Vec2(1.0, 1.0)\n")[0].3, "Vec2 is not supported as a return type in B1 (only in typed locals)");
+    assert_eq!(
+        errs("func f() -> Vec2:\n    return Vec2(1.0, 1.0)\n")[0].3,
+        "Vec2 is not supported as a return type in B1 (only in typed locals)"
+    );
     assert_eq!(one("var v = Vec2(1.0, 1.0)\n").3, "a Vec2 cannot be stored in a dynamic value in B1 (Vec2 only lives in typed locals)");
     assert_eq!(one("var v := Vec2(1.0, 1.0)\n").3, "Vec2 is not supported for module-level variables in B1 (only in typed locals)");
     assert_eq!(one("var l: List[Vec2] = []\n").3, "Vec2 is not supported as a List/Dict element type in B1 (only in typed locals)");
     assert_eq!(one("func f():\n    var v := Vec2(1.0, 1.0)\n    var z = v.z\n").3, "type `Vec2` has no attribute `z`");
-    assert_eq!(one("func f():\n    var v := Vec2(1.0, 1.0)\n    var z := v * v\n").3, "unsupported operand types for `*`: `Vec2` and `Vec2`");
+    assert_eq!(
+        one("func f():\n    var v := Vec2(1.0, 1.0)\n    var z := v * v\n").3,
+        "unsupported operand types for `*`: `Vec2` and `Vec2`"
+    );
 }
 
 #[test]
 fn engine_calls_by_full_path_alias_and_from_import() {
-    let c = ok("import engine.world as w\nfrom engine import log\nfrom engine.world import count as cnt\nfunc f():\n    engine.log.info(\"a\")\n    log.info(\"b\")\n    var e: Entity = w.spawn(1.0, 2)\n    w.set_hp(e, cnt())\n    engine.world.flag(true)\n");
+    let c = ok(
+        "import engine.world as w\nfrom engine import log\nfrom engine.world import count as cnt\nfunc f():\n    engine.log.info(\"a\")\n    log.info(\"b\")\n    var e: Entity = w.spawn(1.0, 2)\n    w.set_hp(e, cnt())\n    engine.world.flag(true)\n",
+    );
     let f = c.func_decl(0).unwrap();
     let want = Symbol::EngineFn { namespace: "engine.log".into(), name: "info".into() };
     for st in f.body.stmts.iter().take(2) {
@@ -335,7 +355,9 @@ fn match_patterns() {
 
 #[test]
 fn for_loops() {
-    let c = ok("func f(l: List[str], d: Dict[int, str]):\n    for i in 0..10:\n        var a: int = i\n    for s in l:\n        var b: str = s\n    for k in d:\n        var c: int = k\n    for ch in \"abc\":\n        var e: str = ch\n");
+    let c = ok(
+        "func f(l: List[str], d: Dict[int, str]):\n    for i in 0..10:\n        var a: int = i\n    for s in l:\n        var b: str = s\n    for k in d:\n        var c: int = k\n    for ch in \"abc\":\n        var e: str = ch\n",
+    );
     assert!(c.funcs[0].locals.iter().any(|l| l.name == "i" && l.ty == Type::Int));
     assert_eq!(one("for i in 0.5..2:\n    pass\n").3, "mismatched types: expected `int`, found `float`");
     assert_eq!(one("for i in 5:\n    pass\n").3, "`int` is not iterable (expected a List, Dict or str)");
@@ -360,7 +382,10 @@ fn top_level_blocks_use_top_locals() {
 #[test]
 fn defaults_must_be_constant() {
     ok("func f(a = 1 + 2, b: float = 1, c = \"s\", d = null):\n    pass\n");
-    assert_eq!(errs("var z = 1\nfunc f(a = z):\n    pass\n")[1].3, "a default value must be a constant (a literal or arithmetic on literals)");
+    assert_eq!(
+        errs("var z = 1\nfunc f(a = z):\n    pass\n")[1].3,
+        "a default value must be a constant (a literal or arithmetic on literals)"
+    );
     assert_eq!(one("func f(a: int = \"s\"):\n    pass\n").3, "mismatched types: expected `int`, found `str`");
     assert_eq!(one("func f(a = 1, b):\n    pass\n").3, "a parameter without a default cannot follow one with a default");
 }

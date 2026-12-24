@@ -1,6 +1,6 @@
 //! Snapshots (docs/SCENES.md, phase S3): snapshot, change the world, restore. Headless.
 
-use efeengine_core::ecs::{entity_from_bits, entity_to_bits, Scene, SceneOwned};
+use efeengine_core::ecs::{Scene, SceneOwned, entity_from_bits, entity_to_bits};
 use efeengine_core::prelude::*;
 
 #[script_component(name = "Coin")]
@@ -88,7 +88,8 @@ fn restore_puts_the_world_back() {
     e.set_system_enabled("a_sys", false).unwrap();
     e.set_system_enabled("b_sys", true).unwrap();
     e.set_system_enabled("late", false).unwrap();
-    e.load_scene(&scene(r#"Scene(format: 1, name: "other", systems: ["other"], entities: [(components: { "Coin": { "value": 7 } })])"#)).unwrap();
+    e.load_scene(&scene(r#"Scene(format: 1, name: "other", systems: ["other"], entities: [(components: { "Coin": { "value": 7 } })])"#))
+        .unwrap();
     assert_ne!(flags(&e), flags_before);
     assert_eq!(e.current_scene(), Some("other"));
 
@@ -161,10 +162,12 @@ struct Unregistered(u32);
 #[test]
 fn editor_id_survives_restore_and_lookup_works() {
     let mut e = engine();
-    e.load_scene_str(r#"Scene(format: 1, name: "ed", entities: [
+    e.load_scene_str(
+        r#"Scene(format: 1, name: "ed", entities: [
         (components: { "EditorId": { "id": 77 }, "Coin": { "value": 1 } }),
         (components: { "EditorId": { "id": 5 }, "Coin": { "value": 2 } }),
-    ])"#)
+    ])"#,
+    )
     .unwrap();
     let before = e.entity_by_editor_id(77).unwrap();
     assert_eq!(e.world().get::<&Coin>(before).unwrap().value, 1);
@@ -184,10 +187,12 @@ fn editor_id_survives_restore_and_lookup_works() {
 fn duplicate_editor_id_is_an_error() {
     let mut e = engine();
     let err = e
-        .load_scene_str(r#"Scene(format: 1, name: "dup", entities: [
+        .load_scene_str(
+            r#"Scene(format: 1, name: "dup", entities: [
             (components: { "EditorId": { "id": 3 } }),
             (components: { "EditorId": { "id": 3 } }),
-        ])"#)
+        ])"#,
+        )
         .unwrap_err();
     assert!(err.to_string().contains("EditorId 3"), "{err}");
     assert_eq!(e.world().iter().count(), 0);

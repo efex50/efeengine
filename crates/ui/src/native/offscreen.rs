@@ -86,8 +86,8 @@ fn render(
     });
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
         .map_err(|e| format!("no wgpu adapter: {e}"))?;
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-        .map_err(|e| format!("no wgpu device: {e}"))?;
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).map_err(|e| format!("no wgpu device: {e}"))?;
     let format = wgpu::TextureFormat::Rgba8UnormSrgb;
 
     let engine = Engine::new(&adapter, device.clone(), queue.clone(), format, None, Shell::headless());

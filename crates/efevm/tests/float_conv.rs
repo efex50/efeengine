@@ -87,13 +87,7 @@ fn check(c: &Case, args: &[u64], fails: &mut Vec<String>) {
         _ => false,
     };
     if !ok {
-        fails.push(format!(
-            "{} args={:x?} expected {:?} got {:x?}",
-            c.op.name(),
-            args,
-            c.exp,
-            got
-        ));
+        fails.push(format!("{} args={:x?} expected {:?} got {:x?}", c.op.name(), args, c.exp, got));
     }
 }
 
@@ -215,10 +209,41 @@ fn float_cases(is32: bool) -> Vec<Case> {
 
     // rounding
     let table: &[(&str, &[(f64, f64)])] = &[
-        ("ceil", &[(0.5, 1.0), (-0.5, -0.0), (1.5, 2.0), (-1.5, -1.0), (-0.0, -0.0), (0.0, 0.0), (2.0, 2.0), (-2.0, -2.0), (0.1, 1.0), (-0.9, -0.0)]),
+        (
+            "ceil",
+            &[
+                (0.5, 1.0),
+                (-0.5, -0.0),
+                (1.5, 2.0),
+                (-1.5, -1.0),
+                (-0.0, -0.0),
+                (0.0, 0.0),
+                (2.0, 2.0),
+                (-2.0, -2.0),
+                (0.1, 1.0),
+                (-0.9, -0.0),
+            ],
+        ),
         ("floor", &[(0.5, 0.0), (-0.5, -1.0), (1.5, 1.0), (-1.5, -2.0), (-0.0, -0.0), (0.0, 0.0), (2.0, 2.0), (0.9, 0.0), (-0.1, -1.0)]),
         ("trunc", &[(0.5, 0.0), (-0.5, -0.0), (1.5, 1.0), (-1.5, -1.0), (-0.0, -0.0), (0.0, 0.0), (2.9, 2.0), (-2.9, -2.0)]),
-        ("nearest", &[(0.5, 0.0), (1.5, 2.0), (2.5, 2.0), (3.5, 4.0), (-0.5, -0.0), (-1.5, -2.0), (-2.5, -2.0), (-0.0, -0.0), (0.0, 0.0), (0.75, 1.0), (-0.25, -0.0), (2.6, 3.0), (-2.6, -3.0)]),
+        (
+            "nearest",
+            &[
+                (0.5, 0.0),
+                (1.5, 2.0),
+                (2.5, 2.0),
+                (3.5, 4.0),
+                (-0.5, -0.0),
+                (-1.5, -2.0),
+                (-2.5, -2.0),
+                (-0.0, -0.0),
+                (0.0, 0.0),
+                (0.75, 1.0),
+                (-0.25, -0.0),
+                (2.6, 3.0),
+                (-2.6, -3.0),
+            ],
+        ),
     ];
     for (n, rows) in table {
         for &(a, e) in rows.iter() {
@@ -378,7 +403,9 @@ fn trunc_cases() -> Vec<Case> {
     t32(&mut v, n, -0.0, i32b(0));
     t32(&mut v, n, f32::INFINITY, ov());
     t32(&mut v, n, f32::NEG_INFINITY, ov());
-    for x in nan32s { t32(&mut v, n, x, inv()); }
+    for x in nan32s {
+        t32(&mut v, n, x, inv());
+    }
     // i32.trunc_f32_u
     let n = "i32.trunc_f32_u";
     t32(&mut v, n, -0.9, u32b(0));
@@ -389,7 +416,9 @@ fn trunc_cases() -> Vec<Case> {
     t32(&mut v, n, 2147483648.0, u32b(0x8000_0000));
     t32(&mut v, n, f32::INFINITY, ov());
     t32(&mut v, n, f32::NEG_INFINITY, ov());
-    for x in nan32s { t32(&mut v, n, x, inv()); }
+    for x in nan32s {
+        t32(&mut v, n, x, inv());
+    }
     // i32.trunc_f64_s
     let n = "i32.trunc_f64_s";
     t64(&mut v, n, -2147483648.9, i32b(i32::MIN));
@@ -402,7 +431,9 @@ fn trunc_cases() -> Vec<Case> {
     t64(&mut v, n, -0.0, i32b(0));
     t64(&mut v, n, f64::INFINITY, ov());
     t64(&mut v, n, f64::NEG_INFINITY, ov());
-    for x in nan64s { t64(&mut v, n, x, inv()); }
+    for x in nan64s {
+        t64(&mut v, n, x, inv());
+    }
     // i32.trunc_f64_u
     let n = "i32.trunc_f64_u";
     t64(&mut v, n, -0.9, u32b(0));
@@ -412,7 +443,9 @@ fn trunc_cases() -> Vec<Case> {
     t64(&mut v, n, 4294967296.0, ov());
     t64(&mut v, n, f64::INFINITY, ov());
     t64(&mut v, n, f64::NEG_INFINITY, ov());
-    for x in nan64s { t64(&mut v, n, x, inv()); }
+    for x in nan64s {
+        t64(&mut v, n, x, inv());
+    }
     // i64.trunc_f32_s
     let n = "i64.trunc_f32_s";
     let p63 = (1u64 << 63) as f32;
@@ -423,7 +456,9 @@ fn trunc_cases() -> Vec<Case> {
     t32(&mut v, n, -1.5, Exp::Bits(u64::MAX));
     t32(&mut v, n, f32::INFINITY, ov());
     t32(&mut v, n, f32::NEG_INFINITY, ov());
-    for x in nan32s { t32(&mut v, n, x, inv()); }
+    for x in nan32s {
+        t32(&mut v, n, x, inv());
+    }
     // i64.trunc_f32_u
     let n = "i64.trunc_f32_u";
     let p64 = 18446744073709551616.0f32;
@@ -434,7 +469,9 @@ fn trunc_cases() -> Vec<Case> {
     t32(&mut v, n, p63, Exp::Bits(1 << 63));
     t32(&mut v, n, f32::INFINITY, ov());
     t32(&mut v, n, f32::NEG_INFINITY, ov());
-    for x in nan32s { t32(&mut v, n, x, inv()); }
+    for x in nan32s {
+        t32(&mut v, n, x, inv());
+    }
     // i64.trunc_f64_s
     let n = "i64.trunc_f64_s";
     let q63 = 9223372036854775808.0f64;
@@ -445,7 +482,9 @@ fn trunc_cases() -> Vec<Case> {
     t64(&mut v, n, -1.5, Exp::Bits(u64::MAX));
     t64(&mut v, n, f64::INFINITY, ov());
     t64(&mut v, n, f64::NEG_INFINITY, ov());
-    for x in nan64s { t64(&mut v, n, x, inv()); }
+    for x in nan64s {
+        t64(&mut v, n, x, inv());
+    }
     // i64.trunc_f64_u
     let n = "i64.trunc_f64_u";
     t64(&mut v, n, 18446744073709549568.0, Exp::Bits(18446744073709549568));
@@ -455,7 +494,9 @@ fn trunc_cases() -> Vec<Case> {
     t64(&mut v, n, q63, Exp::Bits(1 << 63));
     t64(&mut v, n, f64::INFINITY, ov());
     t64(&mut v, n, f64::NEG_INFINITY, ov());
-    for x in nan64s { t64(&mut v, n, x, inv()); }
+    for x in nan64s {
+        t64(&mut v, n, x, inv());
+    }
     v
 }
 
@@ -469,15 +510,67 @@ fn trunc_trapping() {
 fn trunc_sat_cases() -> Vec<Case> {
     let mut v = Vec::new();
     let s32: &[f32] = &[
-        f32::NAN, f32::from_bits(0xFFC0_0001), f32::INFINITY, f32::NEG_INFINITY, 0.0, -0.0, 0.9, -0.9, 1.9, -1.9, 3e9, -3e9,
-        5e9, -5e9, 2147483648.0, -2147483648.0, -2147483904.0, 2147483520.0, 4294967296.0, 4294967040.0, 1e30, -1e30, 9.3e18,
-        -9.3e18, 1.9e19, 1.8446743e19, 1.8446742e19, 1.0e10, -5.0,
+        f32::NAN,
+        f32::from_bits(0xFFC0_0001),
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        0.0,
+        -0.0,
+        0.9,
+        -0.9,
+        1.9,
+        -1.9,
+        3e9,
+        -3e9,
+        5e9,
+        -5e9,
+        2147483648.0,
+        -2147483648.0,
+        -2147483904.0,
+        2147483520.0,
+        4294967296.0,
+        4294967040.0,
+        1e30,
+        -1e30,
+        9.3e18,
+        -9.3e18,
+        1.9e19,
+        1.8446743e19,
+        1.8446742e19,
+        1.0e10,
+        -5.0,
     ];
     let s64: Vec<f64> = vec![
-        f64::NAN, f64::from_bits(0xFFF8_0000_0000_0001), f64::INFINITY, f64::NEG_INFINITY, 0.0, -0.0, 0.9, -0.9, 1.9, -1.9,
-        3e9, -3e9, 5e9, -5e9, 2147483647.9, -2147483648.9, -2147483649.0, 2147483648.0, 4294967295.9, 4294967296.0, 1e30,
-        -1e30, 9223372036854775808.0, -9223372036854775808.0, -9223372036854777856.0, 9223372036854774784.0,
-        18446744073709549568.0, 18446744073709551616.0, 1e19, -5.0,
+        f64::NAN,
+        f64::from_bits(0xFFF8_0000_0000_0001),
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        0.0,
+        -0.0,
+        0.9,
+        -0.9,
+        1.9,
+        -1.9,
+        3e9,
+        -3e9,
+        5e9,
+        -5e9,
+        2147483647.9,
+        -2147483648.9,
+        -2147483649.0,
+        2147483648.0,
+        4294967295.9,
+        4294967296.0,
+        1e30,
+        -1e30,
+        9223372036854775808.0,
+        -9223372036854775808.0,
+        -9223372036854777856.0,
+        9223372036854774784.0,
+        18446744073709549568.0,
+        18446744073709551616.0,
+        1e19,
+        -5.0,
     ];
     for &x in s32 {
         let a = x.to_bits() as u64;
@@ -533,9 +626,23 @@ fn convert_cases() -> Vec<Case> {
     let mut v = Vec::new();
     let i32s: &[u32] = &[0, 1, 0xFFFF_FFFF, 0x8000_0000, 0x7FFF_FFFF, 16777217, 16777219, 0x8000_0001, 0xFFFF_FF01, 123456789];
     let i64s: &[u64] = &[
-        0, 1, u64::MAX, 1 << 63, (1 << 63) - 1, (1 << 24) + 1, (1 << 24) + 3, (1 << 53) + 1, (1 << 53) + 3, 0xFFFF_FFFF,
-        0x1_0000_0000, 0x7FFF_FF80_0000_0001, 0xFFFF_FF7F_FFFF_FFFF, 0x1234_5678_9ABC_DEF0, 0x8000_0000_0000_0401,
-        u64::MAX - 1023, u64::MAX - 1024,
+        0,
+        1,
+        u64::MAX,
+        1 << 63,
+        (1 << 63) - 1,
+        (1 << 24) + 1,
+        (1 << 24) + 3,
+        (1 << 53) + 1,
+        (1 << 53) + 3,
+        0xFFFF_FFFF,
+        0x1_0000_0000,
+        0x7FFF_FF80_0000_0001,
+        0xFFFF_FF7F_FFFF_FFFF,
+        0x1234_5678_9ABC_DEF0,
+        0x8000_0000_0000_0401,
+        u64::MAX - 1023,
+        u64::MAX - 1024,
     ];
     for &x in i32s {
         c1(&mut v, "f32.convert_i32_s", x as u64, Exp::Bits((x as i32 as f32).to_bits() as u64));
@@ -581,8 +688,24 @@ fn demote_promote_cases() -> Vec<Case> {
     let f = |x: f32| Exp::Bits(x.to_bits() as u64);
     let d = |x: f64| Exp::Bits(x.to_bits());
     let dem: &[f64] = &[
-        1.5, -1.5, 0.0, -0.0, 1e300, -1e300, 1e-50, -1e-50, f64::INFINITY, f64::NEG_INFINITY, f32::MAX as f64,
-        f32::MIN as f64, 3.4028235677973366e38, 3.4028235677973362e38, 3.5e38, 16777217.0, 1e-45, 0.1,
+        1.5,
+        -1.5,
+        0.0,
+        -0.0,
+        1e300,
+        -1e300,
+        1e-50,
+        -1e-50,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f32::MAX as f64,
+        f32::MIN as f64,
+        3.4028235677973366e38,
+        3.4028235677973362e38,
+        3.5e38,
+        16777217.0,
+        1e-45,
+        0.1,
     ];
     for &x in dem {
         c2dem(&mut v, x, f(x as f32));
@@ -594,7 +717,8 @@ fn demote_promote_cases() -> Vec<Case> {
     c1(&mut v, "f32.demote_f64", f64::NAN.to_bits(), Exp::Nan32);
     c1(&mut v, "f32.demote_f64", 0xFFF8_0000_0000_0001, Exp::Nan32);
     c1(&mut v, "f32.demote_f64", 0x7FF0_0000_0000_0001, Exp::Nan32);
-    let pro: &[f32] = &[1.5, -1.5, 0.0, -0.0, f32::INFINITY, f32::NEG_INFINITY, f32::MAX, f32::MIN, 1e-45, f32::MIN_POSITIVE, 0.1, 16777216.0];
+    let pro: &[f32] =
+        &[1.5, -1.5, 0.0, -0.0, f32::INFINITY, f32::NEG_INFINITY, f32::MAX, f32::MIN, 1e-45, f32::MIN_POSITIVE, 0.1, 16777216.0];
     for &x in pro {
         c1(&mut v, "f64.promote_f32", x.to_bits() as u64, d(x as f64));
     }
@@ -611,8 +735,15 @@ fn demote_promote_cases() -> Vec<Case> {
         c1(&mut v, "f32.reinterpret_i32", b as u64, Exp::Bits(b as u64));
     }
     let bits64: &[u64] = &[
-        0, 1 << 63, 0x7FF8_0000_0000_0001, 0xFFF8_0000_0000_0001, 0x7FF0_0000_0000_0000, 0x3FF0_0000_0000_0000, u64::MAX,
-        0x0123_4567_89AB_CDEF, 1,
+        0,
+        1 << 63,
+        0x7FF8_0000_0000_0001,
+        0xFFF8_0000_0000_0001,
+        0x7FF0_0000_0000_0000,
+        0x3FF0_0000_0000_0000,
+        u64::MAX,
+        0x0123_4567_89AB_CDEF,
+        1,
     ];
     for &b in bits64 {
         c1(&mut v, "i64.reinterpret_f64", b, Exp::Bits(b));
@@ -647,9 +778,7 @@ fn is_mine(name: &str) -> bool {
     }
     name.starts_with("f32.")
         || name.starts_with("f64.")
-        || ["wrap", "extend", "trunc", "convert", "demote", "promote", "reinterpret"]
-            .iter()
-            .any(|k| name.contains(k))
+        || ["wrap", "extend", "trunc", "convert", "demote", "promote", "reinterpret"].iter().any(|k| name.contains(k))
 }
 
 #[test]
@@ -663,11 +792,7 @@ fn coverage_every_float_and_conversion_op_is_tested() {
     all.extend(convert_cases());
     all.extend(demote_promote_cases());
     let covered: HashSet<Op> = all.iter().map(|c| c.op).collect();
-    let missing: Vec<&str> = Op::ALL
-        .iter()
-        .filter(|o| is_mine(o.name()) && !covered.contains(o))
-        .map(|o| o.name())
-        .collect();
+    let missing: Vec<&str> = Op::ALL.iter().filter(|o| is_mine(o.name()) && !covered.contains(o)).map(|o| o.name()).collect();
     assert!(missing.is_empty(), "uncovered ops: {missing:?}");
     // sanity: we really are checking a large set
     assert!(Op::ALL.iter().filter(|o| is_mine(o.name())).count() == 78);

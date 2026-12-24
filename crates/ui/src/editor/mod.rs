@@ -57,9 +57,9 @@ pub use viewport::EditorCamera;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use efeengine_core::engine::scene::SystemInfo;
-use efeengine_core::engine::inspect::{EntityRow, InspectedComponent};
 use efeengine_core::ecs::entity_to_bits;
+use efeengine_core::engine::inspect::{EntityRow, InspectedComponent};
+use efeengine_core::engine::scene::SystemInfo;
 use efeengine_core::prelude::*;
 
 use crate::debug_menu::{DebugExtraTabs, DebugMsg, DebugState, DebugTab};
@@ -92,7 +92,14 @@ pub struct EditorPlugin {
 
 impl EditorPlugin {
     pub fn new() -> Self {
-        EditorPlugin { start: EditorMode::Edit, separate_window: false, scenes_dir: SCENES_DIR.to_string(), prefabs_dir: None, package: None, workspace_root: None }
+        EditorPlugin {
+            start: EditorMode::Edit,
+            separate_window: false,
+            scenes_dir: SCENES_DIR.to_string(),
+            prefabs_dir: None,
+            package: None,
+            workspace_root: None,
+        }
     }
     /// The directory prefab files are read from and written to (`Engine::set_prefab_dir`). Without
     /// this call the engine's directory is kept, or `prefabs` when none was set.
@@ -187,7 +194,15 @@ pub struct EditorView {
 
 impl Default for EditorView {
     fn default() -> Self {
-        EditorView { tool: GizmoTool::Move, grid: false, grid_step: 16.0, handles: true, window_size: (0, 0), detached: false, window: None }
+        EditorView {
+            tool: GizmoTool::Move,
+            grid: false,
+            grid_step: 16.0,
+            handles: true,
+            window_size: (0, 0),
+            detached: false,
+            window: None,
+        }
     }
 }
 
@@ -444,7 +459,8 @@ fn ext(m: EditorMsg) -> DebugMsg {
 
 /// The editor tab is the one the open window shows.
 fn tab_shown(cx: &Ctx) -> bool {
-    cx.resources.get::<UiViews>().is_some_and(|v| v.is_enabled("debug_menu")) && cx.resources.get::<DebugState>().is_some_and(|s| s.tab == DebugTab::Extra(TAB))
+    cx.resources.get::<UiViews>().is_some_and(|v| v.is_enabled("debug_menu"))
+        && cx.resources.get::<DebugState>().is_some_and(|s| s.tab == DebugTab::Extra(TAB))
 }
 
 /// Reads the toolbar and event messages and applies them.
@@ -534,7 +550,8 @@ fn editor_update(cx: &mut Ctx) {
                     }
                     // Focus lost with typed text that was never submitted: commit it (a rejected
                     // text stays as it is, with its error).
-                    let pending = ui.drafts.iter().find(|(k, _)| k.tag() == tag && !ui.errors.contains_key(*k)).map(|(k, t)| (k.clone(), t.clone()));
+                    let pending =
+                        ui.drafts.iter().find(|(k, _)| k.tag() == tag && !ui.errors.contains_key(*k)).map(|(k, t)| (k.clone(), t.clone()));
                     if let Some((key, text)) = pending {
                         cx.commands.engine_task(move |e| edit::commit_field(e, key, text));
                     }
@@ -738,7 +755,10 @@ fn editor_scroll(cx: &mut Ctx) {
 /// a text input has focus (the UI captures the keyboard then, and the editor tracks its own inputs).
 fn editor_keys(cx: &mut Ctx) {
     let mods = cx.input.modifiers();
-    if !mods.ctrl() || !(cx.input.just_pressed(KeyCode::Z) || cx.input.just_pressed(KeyCode::Y)) || !(tab_shown(cx) || viewport::detached_focused(cx)) {
+    if !mods.ctrl()
+        || !(cx.input.just_pressed(KeyCode::Z) || cx.input.just_pressed(KeyCode::Y))
+        || !(tab_shown(cx) || viewport::detached_focused(cx))
+    {
         return;
     }
     let typing = cx.input.capture().keyboard || cx.resources.get::<EditorUi>().is_none_or(|u| u.focus.is_some());
@@ -802,14 +822,24 @@ fn refresh_panel(e: &mut Engine) {
     let addable = entity.map(|x| e.addable_components(x).into_iter().filter(|n| n != "Parent").collect()).unwrap_or_default();
     let scene = e.current_scene().map(str::to_string);
     let prefab = entity.and_then(|x| {
-        e.prefab_instance(x).map(|t| PrefabInfo { name: t.prefab().to_string(), is_root: t.is_root(), linked: e.prefab_instance_root(x).is_some() })
+        e.prefab_instance(x).map(|t| PrefabInfo {
+            name: t.prefab().to_string(),
+            is_root: t.is_root(),
+            linked: e.prefab_instance_root(x).is_some(),
+        })
     });
     let overridden = entity.map(|x| e.prefab_overrides(x)).unwrap_or_default();
     let systems = e.registered_systems();
-    let stale = e
-        .resources()
-        .get::<EditorPanel>()
-        .is_none_or(|p| p.rows != rows || p.inspected != inspected || p.selected_name != selected_name || p.addable != addable || p.scene != scene || p.prefab != prefab || p.overridden != overridden || p.systems != systems);
+    let stale = e.resources().get::<EditorPanel>().is_none_or(|p| {
+        p.rows != rows
+            || p.inspected != inspected
+            || p.selected_name != selected_name
+            || p.addable != addable
+            || p.scene != scene
+            || p.prefab != prefab
+            || p.overridden != overridden
+            || p.systems != systems
+    });
     if stale {
         if let Some(p) = e.resources_mut().get_mut::<EditorPanel>() {
             p.rows = rows;
@@ -866,7 +896,11 @@ impl Plugin for EditorPlugin {
         engine.insert_resource(EditorUi::default());
         engine.insert_resource(EditorHistory::default());
         engine.insert_resource(EditorView::default());
-        engine.insert_resource(EditorConfig { scenes_dir: self.scenes_dir.clone(), separate_window: self.separate_window, rebuild: self.package.is_some() });
+        engine.insert_resource(EditorConfig {
+            scenes_dir: self.scenes_dir.clone(),
+            separate_window: self.separate_window,
+            rebuild: self.package.is_some(),
+        });
         // The restart snapshot is restored by the shared `RestoreSnapshotPlugin` (idempotent).
         if !engine.has_plugin("efeengine-restore-snapshot") {
             let _ = engine.add_plugin(efeengine_core::ecs::RestoreSnapshotPlugin::from_env());
@@ -874,11 +908,8 @@ impl Plugin for EditorPlugin {
         #[cfg(not(target_arch = "wasm32"))]
         {
             if let Some(package) = &self.package {
-                let workspace_root: std::path::PathBuf = self
-                    .workspace_root
-                    .clone()
-                    .map(Into::into)
-                    .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| ".".into()));
+                let workspace_root: std::path::PathBuf =
+                    self.workspace_root.clone().map(Into::into).unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| ".".into()));
                 engine.insert_resource(restart::RestartConfig { package: package.clone(), workspace_root });
                 engine.insert_resource(restart::RestartRt::default());
                 engine.add_system(Stage::PostUpdate, restart::poll).order(order::LATE + 14).name("editor_restart_poll");
@@ -908,27 +939,31 @@ impl Plugin for EditorPlugin {
         engine.add_system(Stage::PostUpdate, splitter_hover_enable).order(order::LATE + 12).name("editor_splitter_hover");
         engine.add_system(Stage::PostUpdate, editor_scroll).order(order::LATE + 13).name("editor_scroll");
         engine
-            .add_plugin(
-                UiView::with(PANEL_VIEW, panel::window_view)
-                    .layer(crate::Layer::top_left(40))
-                    .enabled(false)
-                    .when(RunCondition::custom(|cx| cx.res_changed::<EditorState>() || cx.res_changed::<EditorSelection>() || cx.res_changed::<EditorPanel>() || cx.res_changed::<EditorUi>() || cx.res_changed::<EditorView>())),
-            )
+            .add_plugin(UiView::with(PANEL_VIEW, panel::window_view).layer(crate::Layer::top_left(40)).enabled(false).when(
+                RunCondition::custom(|cx| {
+                    cx.res_changed::<EditorState>()
+                        || cx.res_changed::<EditorSelection>()
+                        || cx.res_changed::<EditorPanel>()
+                        || cx.res_changed::<EditorUi>()
+                        || cx.res_changed::<EditorView>()
+                }),
+            ))
             .expect("editor panel view");
         engine.add_system(Stage::RenderExtract, editor_step_end).order(order::EARLY).name("editor_step_end");
         let tabs = engine.resources_mut().get_mut::<DebugExtraTabs>().expect("EditorPlugin needs DebugMenuPlugin added first");
-        tabs.add(
-            TAB,
-            "Editor",
-            panel::view,
-            |cx| cx.res_changed::<EditorState>() || cx.res_changed::<EditorSelection>() || cx.res_changed::<EditorPanel>() || cx.res_changed::<EditorUi>() || cx.res_changed::<EditorView>(),
-        );
+        tabs.add(TAB, "Editor", panel::view, |cx| {
+            cx.res_changed::<EditorState>()
+                || cx.res_changed::<EditorSelection>()
+                || cx.res_changed::<EditorPanel>()
+                || cx.res_changed::<EditorUi>()
+                || cx.res_changed::<EditorView>()
+        });
     }
 }
 
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-mod tests_viewport;
-#[cfg(test)]
 mod tests_step4;
+#[cfg(test)]
+mod tests_viewport;

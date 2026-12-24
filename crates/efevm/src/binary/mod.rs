@@ -1,8 +1,8 @@
 //! Binary `.efvm` codec (SPEC.md section 9). Public entry points: `encode` and unverified `decode`.
 
-pub(crate) mod leb;
-pub(crate) mod encode;
 pub(crate) mod decode;
+pub(crate) mod encode;
+pub(crate) mod leb;
 
 use crate::error::LoadError;
 use crate::module::ModuleData;
@@ -14,7 +14,10 @@ pub enum DecodeError {
     BadMagic,
     BadVersion(u16),
     /// The header checksum does not match the CRC-32 of the bytes after the header.
-    BadChecksum { stored: u32, computed: u32 },
+    BadChecksum {
+        stored: u32,
+        computed: u32,
+    },
     LebTooLong,
     SectionOutOfOrder(u8),
     UnknownSection(u8),

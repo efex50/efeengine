@@ -9,7 +9,7 @@
 
 use coin_dash::setup;
 use efeengine_core::prelude::*;
-use efeengine_core::render::{write_png, DebugDraw2D, Frame2D, OffscreenGpu, SdlDraw2D, SdlSpriteRenderer, TextureChanges};
+use efeengine_core::render::{DebugDraw2D, Frame2D, OffscreenGpu, SdlDraw2D, SdlSpriteRenderer, TextureChanges, write_png};
 
 const DT: f64 = 1.0 / 60.0;
 const SIZE: (u32, u32) = (960, 600);

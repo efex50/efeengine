@@ -5,8 +5,6 @@ fn main() {
     #[cfg(target_os = "windows")]
     {
         unsafe { std::env::set_var("VCPKGRS_DYNAMIC", "1") };
-        vcpkg::Config::new()
-            .find_package("sdl3")
-            .expect("SDL3 kütüphanesi vcpkg ile bulunamadı! VCPKG_ROOT ayarlı mı?");
+        vcpkg::Config::new().find_package("sdl3").expect("SDL3 kütüphanesi vcpkg ile bulunamadı! VCPKG_ROOT ayarlı mı?");
     }
 }

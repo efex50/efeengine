@@ -1,18 +1,12 @@
 //! Manual input test: logs InputState changes (keys, mouse, wheel, text, touch, focus, size).
 //! Run natively with `cargo xtask run input_test native` (or `./build.py run input_test native`) and on the web with
 //! `cargo xtask run input_test web`; watch the terminal / browser console.
-use efeengine_core::prelude::*;
 use efeengine_core::input::{ElementState, GamepadAxis, GamepadButton, GamepadId, InputEventKind};
+use efeengine_core::prelude::*;
 
 #[main]
 fn main() {
-    const BUTTONS: [MouseButton; 5] = [
-        MouseButton::Left,
-        MouseButton::Middle,
-        MouseButton::Right,
-        MouseButton::Back,
-        MouseButton::Forward,
-    ];
+    const BUTTONS: [MouseButton; 5] = [MouseButton::Left, MouseButton::Middle, MouseButton::Right, MouseButton::Back, MouseButton::Forward];
     let mut engine = match Engine::new("input test") {
         Ok(e) => e,
         Err(e) => {
@@ -38,12 +32,10 @@ fn main() {
         for ev in cx.input.events() {
             if let InputEventKind::Key { physical, logical, state, repeat, mods } = &ev.kind {
                 match state {
-                    ElementState::Pressed if !*repeat => global_info(&format!(
-                        "[input] key down physical={physical:?} logical={logical:?} mods={mods:?}"
-                    )),
-                    ElementState::Released => global_info(&format!(
-                        "[input] key up physical={physical:?} logical={logical:?}"
-                    )),
+                    ElementState::Pressed if !*repeat => {
+                        global_info(&format!("[input] key down physical={physical:?} logical={logical:?} mods={mods:?}"))
+                    }
+                    ElementState::Released => global_info(&format!("[input] key up physical={physical:?} logical={logical:?}")),
                     _ => {}
                 }
             }
@@ -78,8 +70,7 @@ fn main() {
         let pad_ids: Vec<GamepadId> = cx.gamepads.pads().map(|p| p.id()).collect();
         if pad_ids != last_pads {
             last_pads = pad_ids;
-            let list: Vec<String> =
-                cx.gamepads.pads().map(|p| format!("{:?} \"{}\"", p.id(), p.name())).collect();
+            let list: Vec<String> = cx.gamepads.pads().map(|p| format!("{:?} \"{}\"", p.id(), p.name())).collect();
             global_info(&format!("[input] gamepads ({}): [{}]", cx.gamepads.len(), list.join(", ")));
             stick_over.retain(|id, _| last_pads.contains(id));
         }

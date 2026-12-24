@@ -12,7 +12,10 @@ fn engine(backend: ScriptBackend) -> Engine {
     e.scripting_mut().set_backend(backend, JitConfig::default());
     // a game event with a payload struct, for the events round trip
     e.define_namespace("test", 1, "testgame", "Test events.").unwrap();
-    let mut ping = StructDesc::new("Ping", 8, 4).field(FieldDesc::new("n", 0, Prim::I32, 1)).field(FieldDesc::new("x", 4, Prim::F32, 1)).doc("A ping.");
+    let mut ping = StructDesc::new("Ping", 8, 4)
+        .field(FieldDesc::new("n", 0, Prim::I32, 1))
+        .field(FieldDesc::new("x", 4, Prim::F32, 1))
+        .doc("A ping.");
     ping.owner = "testgame".into();
     e.register_struct(ping).unwrap();
     e.register_event(EventDesc::new("test", "ping").payload("Ping").doc("A ping with a number.")).unwrap();
@@ -244,8 +247,14 @@ fn unknown_and_misused_names_are_compile_errors() {
     for (src, want) in [
         ("from engine import world, Nope\n", "neither a namespace nor a function"),
         ("from engine import world\nvar t := world.get(world.spawn(), Nope)\n", "unknown name `Nope`"),
-        ("from engine import world, Sprite\nfunc f(e: Entity):\n    world.insert(e, Sprite(layer = \"x\"))\n", "expected `int`, found `str`"),
-        ("from engine import world, Transform\nfunc f(e: Entity):\n    var t := world.get(e, Transform)\n    t.nope = 1\n", "has no field `nope`"),
+        (
+            "from engine import world, Sprite\nfunc f(e: Entity):\n    world.insert(e, Sprite(layer = \"x\"))\n",
+            "expected `int`, found `str`",
+        ),
+        (
+            "from engine import world, Transform\nfunc f(e: Entity):\n    var t := world.get(e, Transform)\n    t.nope = 1\n",
+            "has no field `nope`",
+        ),
     ] {
         let err = e.scripting_mut().load_buke("bad", src).unwrap_err().to_string();
         assert!(err.contains(want), "{src}: {err}");
@@ -307,7 +316,8 @@ fn console_struct_locals_and_world_get() {
         let mut e = Engine::with_config(EngineConfig { fixed_dt: 1.0 / 60.0, ..EngineConfig::headless() }).expect("headless engine");
         let mut s = ReplSession::new();
         s.set_jit(jit);
-        let ev = |e: &mut Engine, s: &mut ReplSession, src: &str| s.eval_engine(e, src).unwrap_or_else(|err| panic!("`{src}` failed: {err}"));
+        let ev =
+            |e: &mut Engine, s: &mut ReplSession, src: &str| s.eval_engine(e, src).unwrap_or_else(|err| panic!("`{src}` failed: {err}"));
         ev(&mut e, &mut s, "var ent = world.spawn()\n");
         ev(&mut e, &mut s, "world.insert(ent, Transform(position = Vec2(3.0, 4.0)))\n");
         // the insert is applied after the eval's stage; the next input sees it

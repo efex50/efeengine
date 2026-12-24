@@ -23,7 +23,10 @@ use efeengine_core::ecs::{SceneValue, entity_to_bits};
 use efeengine_core::engine::inspect::UNMANAGED_COMPONENTS;
 use efeengine_core::prelude::*;
 
-use super::{EditorMode, EditorMsg, EditorPanel, LeftTab, EditorRequest, EditorSelection, EditorState, EditorUi, EditorView, FieldKey, GizmoTool, TAB, ext};
+use super::{
+    EditorMode, EditorMsg, EditorPanel, EditorRequest, EditorSelection, EditorState, EditorUi, EditorView, FieldKey, GizmoTool, LeftTab,
+    TAB, ext,
+};
 use crate::debug_menu::DebugMsg;
 use crate::style::Edges;
 use crate::view::*;
@@ -72,7 +75,12 @@ fn toolbar(state: &EditorState, ui: &EditorUi, rebuild: bool) -> El<DebugMsg> {
     // The "Rebuild & Restart" button (native only, shown when a package is configured).
     #[cfg(not(target_arch = "wasm32"))]
     let bar = if rebuild {
-        bar.child(container().class("separator-v").key("sep_rebuild")).child(small("Rebuild & Restart", "rebuild", EditorMsg::RebuildRestart, true))
+        bar.child(container().class("separator-v").key("sep_rebuild")).child(small(
+            "Rebuild & Restart",
+            "rebuild",
+            EditorMsg::RebuildRestart,
+            true,
+        ))
     } else {
         bar
     };
@@ -161,7 +169,16 @@ fn scene_bar(state: &EditorState, panel: &EditorPanel, ui: &EditorUi) -> El<Debu
     if !ui.scene_files.is_empty() {
         let mut list = column![].width(Size::Fill).key("list");
         for (i, f) in ui.scene_files.iter().take(4).enumerate() {
-            list = list.child(button(f.clone()).key(format!("f{i}")).class("tab").text_align(TextAlign::Start).width(Size::Fill).padding(Edges::symmetric(10.0, 3.0)).enabled(edit).on_click(ext(EditorMsg::Load(f.clone()))));
+            list = list.child(
+                button(f.clone())
+                    .key(format!("f{i}"))
+                    .class("tab")
+                    .text_align(TextAlign::Start)
+                    .width(Size::Fill)
+                    .padding(Edges::symmetric(10.0, 3.0))
+                    .enabled(edit)
+                    .on_click(ext(EditorMsg::Load(f.clone()))),
+            );
         }
         if ui.scene_files.len() > 4 {
             list = list.child(text(format!("... and {} more", ui.scene_files.len() - 4)).class("muted").key("more"));
@@ -240,18 +257,15 @@ fn hierarchy(panel: &EditorPanel, selected: Option<Entity>) -> El<DebugMsg> {
         );
     }
     column![
-        container()
-            .padding(Edges::symmetric(6.0, 4.0))
-            .width(Size::Fill)
-            .child(
-                text_input(panel.filter.clone())
-                    .placeholder("filter")
-                    .class("wire-field")
-                    .key("filter")
-                    .width(Size::Fill)
-                    .on_input(|s| ext(EditorMsg::Filter(s)))
-                    .on_focus(|on| ext(EditorMsg::Focus("@filter".into(), on))),
-            ),
+        container().padding(Edges::symmetric(6.0, 4.0)).width(Size::Fill).child(
+            text_input(panel.filter.clone())
+                .placeholder("filter")
+                .class("wire-field")
+                .key("filter")
+                .width(Size::Fill)
+                .on_input(|s| ext(EditorMsg::Filter(s)))
+                .on_focus(|on| ext(EditorMsg::Focus("@filter".into(), on))),
+        ),
         column![
             row![
                 small("New", "new", EditorMsg::NewEntity, true).width(Size::Fill),
@@ -290,7 +304,13 @@ fn prefabs_panel(state: &EditorState, panel: &EditorPanel, ui: &EditorUi, select
     let mut list = column![].width(Size::Fill);
     for (i, f) in ui.prefab_files.iter().enumerate() {
         list = list.child(
-            button(format!("Place {f}")).key(format!("p{i}")).class("tab").text_align(TextAlign::Start).width(Size::Fill).padding(Edges::symmetric(10.0, 4.0)).on_click(ext(EditorMsg::PlacePrefab(f.clone()))),
+            button(format!("Place {f}"))
+                .key(format!("p{i}"))
+                .class("tab")
+                .text_align(TextAlign::Start)
+                .width(Size::Fill)
+                .padding(Edges::symmetric(10.0, 4.0))
+                .on_click(ext(EditorMsg::PlacePrefab(f.clone()))),
         );
     }
     if ui.prefab_files.is_empty() {
@@ -312,27 +332,21 @@ fn prefabs_panel(state: &EditorState, panel: &EditorPanel, ui: &EditorUi, select
             .class("wire-row")
             .width(Size::Fill)
             .child(text("Save selection as prefab").class("muted").key("title").width(Size::Fill)),
-        container()
-            .padding(Edges::symmetric(6.0, 2.0))
-            .width(Size::Fill)
-            .child(
-                text_input(ui.prefab_name.clone())
-                    .placeholder("PrefabName")
-                    .class("wire-field")
-                    .key("name")
-                    .width(Size::Fill)
-                    .on_input(|s| ext(EditorMsg::PrefabName(s)))
-                    .on_submit(|_| ext(EditorMsg::SaveAsPrefab))
-                    .on_focus(|on| ext(EditorMsg::Focus("@prefab".into(), on))),
-            ),
+        container().padding(Edges::symmetric(6.0, 2.0)).width(Size::Fill).child(
+            text_input(ui.prefab_name.clone())
+                .placeholder("PrefabName")
+                .class("wire-field")
+                .key("name")
+                .width(Size::Fill)
+                .on_input(|s| ext(EditorMsg::PrefabName(s)))
+                .on_submit(|_| ext(EditorMsg::SaveAsPrefab))
+                .on_focus(|on| ext(EditorMsg::Focus("@prefab".into(), on))),
+        ),
         row![small("Save as prefab", "save", EditorMsg::SaveAsPrefab, can_save)]
             .key("actions")
             .padding(Edges::symmetric(6.0, 4.0))
             .width(Size::Fill),
-        container()
-            .class("wire-row")
-            .width(Size::Fill)
-            .child(text(hint).class("muted").key("hint").width(Size::Fill)),
+        container().class("wire-row").width(Size::Fill).child(text(hint).class("muted").key("hint").width(Size::Fill)),
         container().class("separator").key("sep"),
         container()
             .class("wire-row")
@@ -358,17 +372,32 @@ fn systems_panel(panel: &EditorPanel) -> El<DebugMsg> {
         None => "No scene is loaded (Load a scene to edit its systems)".to_string(),
     };
     let mut rows: Vec<&efeengine_core::engine::scene::SystemInfo> = panel.systems.iter().collect();
-    rows.sort_by(|a, b| (engine_system(a) || a.global, a.owner.as_deref().unwrap_or(""), &a.name).cmp(&(engine_system(b) || b.global, b.owner.as_deref().unwrap_or(""), &b.name)));
+    rows.sort_by(|a, b| {
+        (engine_system(a) || a.global, a.owner.as_deref().unwrap_or(""), &a.name).cmp(&(
+            engine_system(b) || b.global,
+            b.owner.as_deref().unwrap_or(""),
+            &b.name,
+        ))
+    });
     let mut list = column![].width(Size::Fill);
     for (i, s) in rows.iter().enumerate() {
         let read_only = engine_system(s) || s.global;
         let name = s.name.clone();
-        let tag = if s.global { "global (never toggled)" } else if engine_system(s) { "engine" } else { "" };
+        let tag = if s.global {
+            "global (never toggled)"
+        } else if engine_system(s) {
+            "engine"
+        } else {
+            ""
+        };
         let owner = s.owner.as_deref().map(|o| format!("plugin {o}")).unwrap_or_else(|| "no plugin".to_string());
         let info = if tag.is_empty() { owner } else { format!("{owner}, {tag}") };
         list = list.child(
             column![
-                checkbox(s.name.clone(), s.in_scene).key("check").enabled(has_scene && !read_only).on_toggle(move |on| ext(EditorMsg::SceneSystem(name.clone(), on))),
+                checkbox(s.name.clone(), s.in_scene)
+                    .key("check")
+                    .enabled(has_scene && !read_only)
+                    .on_toggle(move |on| ext(EditorMsg::SceneSystem(name.clone(), on))),
                 text(info).class("muted").key("info").width(Size::Fill),
             ]
             .key(format!("s{i}"))
@@ -377,10 +406,7 @@ fn systems_panel(panel: &EditorPanel) -> El<DebugMsg> {
         );
     }
     column![
-        container()
-            .class("wire-row")
-            .width(Size::Fill)
-            .child(text(title).class("muted").key("title").width(Size::Fill)),
+        container().class("wire-row").width(Size::Fill).child(text(title).class("muted").key("title").width(Size::Fill)),
         scroll().width(Size::Fill).height(Size::Fill).key("list").child(list),
     ]
     .key("systems")
@@ -487,11 +513,27 @@ fn parent_section(panel: &EditorPanel, ui: &EditorUi, sel: Entity) -> El<DebugMs
     .key("parent")
     .width(Size::Fill);
     if ui.parent_picker {
-        let mut list = column![button("(none: unparent)").key("none").class("tab").text_align(TextAlign::Start).width(Size::Fill).padding(Edges::symmetric(14.0, 4.0)).on_click(ext(EditorMsg::Reparent(None)))]
-            .key("picker")
-            .width(Size::Fill);
+        let mut list = column![
+            button("(none: unparent)")
+                .key("none")
+                .class("tab")
+                .text_align(TextAlign::Start)
+                .width(Size::Fill)
+                .padding(Edges::symmetric(14.0, 4.0))
+                .on_click(ext(EditorMsg::Reparent(None)))
+        ]
+        .key("picker")
+        .width(Size::Fill);
         for (i, r) in panel.rows.iter().filter(|r| !banned.contains(&entity_to_bits(r.entity))).enumerate() {
-            list = list.child(button(r.name.clone()).key(format!("p{i}")).class("tab").text_align(TextAlign::Start).width(Size::Fill).padding(Edges::symmetric(14.0, 4.0)).on_click(ext(EditorMsg::Reparent(Some(r.entity)))));
+            list = list.child(
+                button(r.name.clone())
+                    .key(format!("p{i}"))
+                    .class("tab")
+                    .text_align(TextAlign::Start)
+                    .width(Size::Fill)
+                    .padding(Edges::symmetric(14.0, 4.0))
+                    .on_click(ext(EditorMsg::Reparent(Some(r.entity)))),
+            );
         }
         sec = sec.child(list);
     }
@@ -500,7 +542,13 @@ fn parent_section(panel: &EditorPanel, ui: &EditorUi, sel: Entity) -> El<DebugMs
 
 /// "Prefab: <name>" with Apply and Unpack. Overridden fields are marked in the component blocks.
 fn prefab_section(state: &EditorState, p: &super::PrefabInfo) -> El<DebugMsg> {
-    let role = if p.is_root { "root" } else if p.linked { "part of an instance" } else { "detached from its instance" };
+    let role = if p.is_root {
+        "root"
+    } else if p.linked {
+        "part of an instance"
+    } else {
+        "detached from its instance"
+    };
     column![
         row![
             text("Prefab").class("muted").key("label").width(Size::Px(90.0)),
@@ -542,17 +590,34 @@ fn inspector(state: &EditorState, panel: &EditorPanel, ui: &EditorUi, selected: 
                 name_input = name_input.class("wire-error");
             }
             col = col
-                .child(row![text("Name").class("muted").key("label").width(Size::Px(90.0)), name_input].class("wire-row").align(Align::Center).key("entity").width(Size::Fill))
+                .child(
+                    row![text("Name").class("muted").key("label").width(Size::Px(90.0)), name_input]
+                        .class("wire-row")
+                        .align(Align::Center)
+                        .key("entity")
+                        .width(Size::Fill),
+                )
                 .child(container().class("separator").key("sep_name"));
             let mut add = column![
-                row![small(if ui.picker_open { "Close" } else { "Add component" }, "toggle", EditorMsg::Picker(!ui.picker_open), true)].class("wire-row").key("row").width(Size::Fill),
+                row![small(if ui.picker_open { "Close" } else { "Add component" }, "toggle", EditorMsg::Picker(!ui.picker_open), true)]
+                    .class("wire-row")
+                    .key("row")
+                    .width(Size::Fill),
             ]
             .key("add")
             .width(Size::Fill);
             if ui.picker_open {
                 let mut list = column![].key("picker").width(Size::Fill);
                 for (i, n) in panel.addable.iter().enumerate() {
-                    list = list.child(button(n.clone()).key(format!("a{i}")).class("tab").text_align(TextAlign::Start).width(Size::Fill).padding(Edges::symmetric(14.0, 4.0)).on_click(ext(EditorMsg::AddComponent(n.clone()))));
+                    list = list.child(
+                        button(n.clone())
+                            .key(format!("a{i}"))
+                            .class("tab")
+                            .text_align(TextAlign::Start)
+                            .width(Size::Fill)
+                            .padding(Edges::symmetric(14.0, 4.0))
+                            .on_click(ext(EditorMsg::AddComponent(n.clone()))),
+                    );
                 }
                 if panel.addable.is_empty() {
                     list = list.child(
@@ -604,8 +669,16 @@ fn inspector(state: &EditorState, panel: &EditorPanel, ui: &EditorUi, selected: 
                     for (j, (name, v)) in c.fields.iter().enumerate() {
                         let editable = !c.readonly && !c.entity_fields.contains(name) && !UNMANAGED_COMPONENTS.contains(&c.name.as_str());
                         let overridden = panel.overridden.iter().any(|(pc, pf)| *pc == c.name && pf == name);
-                        let label = if overridden { text(format!("{name} *")).bold(true).key("name").width(Size::Px(90.0)) } else { text(name.clone()).class("muted").key("name").width(Size::Px(90.0)) };
-                        let mut r = row![label, field_widget(ui, &c.name, name, v, editable)].class("wire-row").align(Align::Center).key(format!("f{j}")).width(Size::Fill);
+                        let label = if overridden {
+                            text(format!("{name} *")).bold(true).key("name").width(Size::Px(90.0))
+                        } else {
+                            text(name.clone()).class("muted").key("name").width(Size::Px(90.0))
+                        };
+                        let mut r = row![label, field_widget(ui, &c.name, name, v, editable)]
+                            .class("wire-row")
+                            .align(Align::Center)
+                            .key(format!("f{j}"))
+                            .width(Size::Fill);
                         if overridden {
                             r = r.child(small("revert", "revert", EditorMsg::RevertField(FieldKey::new(&c.name, name, 0)), true));
                         }
@@ -668,7 +741,8 @@ pub(super) fn window_view(cx: &ViewCx) -> El<DebugMsg> {
 
 fn body(cx: &ViewCx) -> El<DebugMsg> {
     let view = cx.res::<EditorView>().map(|v| (*v).clone()).unwrap_or_default();
-    let state = cx.res::<EditorState>().map(|s| (*s).clone()).unwrap_or(EditorState { mode: EditorMode::Edit, keep_changes: false, frozen: 0 });
+    let state =
+        cx.res::<EditorState>().map(|s| (*s).clone()).unwrap_or(EditorState { mode: EditorMode::Edit, keep_changes: false, frozen: 0 });
     let panel = cx.res::<EditorPanel>().map(|p| (*p).clone()).unwrap_or_default();
     let ui = cx.res::<EditorUi>().map(|u| (*u).clone()).unwrap_or_default();
     let selected = cx.res::<EditorSelection>().and_then(|s| s.entity);
@@ -695,20 +769,32 @@ fn body(cx: &ViewCx) -> El<DebugMsg> {
     ];
     // One line for the last result, or the reminder that scene files wait for Edit mode.
     if !ui.status.is_empty() {
-        col = col.child(text(ui.status.clone()).class(if ui.status_error { "danger" } else { "muted" }).class("wire-row").key("message").width(Size::Fill));
+        col = col.child(
+            text(ui.status.clone())
+                .class(if ui.status_error { "danger" } else { "muted" })
+                .class("wire-row")
+                .key("message")
+                .width(Size::Fill),
+        );
     } else if state.mode != EditorMode::Edit {
-        col = col.child(text("Save, Load and New are available in Edit mode (press Stop)").class("muted").class("wire-row").key("message").width(Size::Fill));
+        col = col.child(
+            text("Save, Load and New are available in Edit mode (press Stop)")
+                .class("muted")
+                .class("wire-row")
+                .key("message")
+                .width(Size::Fill),
+        );
     }
-    let mut split = container()
-        .class("splitter")
-        .key("sep_mid")
-        .width(Size::Px(6.0))
-        .height(Size::Fill);
+    let mut split = container().class("splitter").key("sep_mid").width(Size::Px(6.0)).height(Size::Fill);
     if ui.splitter_hovered || ui.splitter_dragging {
         split = split.class("splitter-active");
     }
     col.child(container().class("separator").key("sep_scene"))
-        .child(row![left_column(&state, &panel, &ui, &view, selected), split, inspector(&state, &panel, &ui, selected)].width(Size::Fill).height(Size::Fill))
+        .child(
+            row![left_column(&state, &panel, &ui, &view, selected), split, inspector(&state, &panel, &ui, selected)]
+                .width(Size::Fill)
+                .height(Size::Fill),
+        )
         .key(TAB)
         .width(Size::Fill)
         .height(Size::Fill)

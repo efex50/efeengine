@@ -221,7 +221,10 @@ impl<Msg: Clone + Send + Sync + 'static> Plugin for UiView<Msg> {
                     return;
                 }
                 let force = sh.dirty || !sh.shown;
-                if !force && let Some(c) = &when && !c.eval(cx) {
+                if !force
+                    && let Some(c) = &when
+                    && !c.eval(cx)
+                {
                     return;
                 }
                 // Build the whole description first: a panic here applies nothing.

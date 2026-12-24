@@ -87,7 +87,12 @@ mod tests {
     /// the inverse.
     fn do_nudge(stack: &mut UndoStack, current: &mut Value, mode: GizmoMode, axis: usize, delta: f64) {
         let new = nudge(current, axis, delta).unwrap();
-        let op = Op::SetField { target: Target::EditorId("7".into()), component: "Transform".into(), field: field(mode).into(), value: new.clone() };
+        let op = Op::SetField {
+            target: Target::EditorId("7".into()),
+            component: "Transform".into(),
+            field: field(mode).into(),
+            value: new.clone(),
+        };
         let req = op.to_request();
         assert!(matches!(req, Request::SetField { ref component, .. } if component == "Transform"));
         let reply = Reply::FieldSet { entity: 1, old: current.clone() };

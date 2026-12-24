@@ -3,14 +3,13 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use efeengine_core::prelude::*;
-use efeengine_core::engine::messages::Message;
 use efeengine_core::engine::Lifecycle;
+use efeengine_core::engine::messages::Message;
 use efeengine_core::input::{ElementState, InputEvent, InputEventKind, Modifiers};
+use efeengine_core::prelude::*;
 
 fn engine() -> Engine {
-    Engine::with_config(EngineConfig { fixed_dt: 1.0 / 60.0, ..EngineConfig::headless() })
-        .expect("headless engine")
+    Engine::with_config(EngineConfig { fixed_dt: 1.0 / 60.0, ..EngineConfig::headless() }).expect("headless engine")
 }
 
 #[test]
@@ -154,10 +153,7 @@ fn input_just_pressed_only_in_injected_frame() {
     e.inject(InputEvent::new(InputEventKind::key_released(KeyCode::A)));
     e.run_frames(1, 0.016); // frame 5
     let v = rec.borrow();
-    assert_eq!(
-        *v,
-        [(false, false), (false, false), (true, true), (false, true), (false, true), (false, false)]
-    );
+    assert_eq!(*v, [(false, false), (false, false), (true, true), (false, true), (false, true), (false, false)]);
 }
 
 #[test]
@@ -171,13 +167,7 @@ fn repeat_press_never_just_pressed() {
         }
     });
     e.run_frames(1, 0.016);
-    e.inject(InputEvent::new(InputEventKind::key(
-        KeyCode::B,
-        Key::Character("b".into()),
-        ElementState::Pressed,
-        true,
-        Modifiers::NONE,
-    )));
+    e.inject(InputEvent::new(InputEventKind::key(KeyCode::B, Key::Character("b".into()), ElementState::Pressed, true, Modifiers::NONE)));
     e.run_frames(2, 0.016);
     assert!(!any.get());
 }

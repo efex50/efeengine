@@ -70,11 +70,7 @@ pub fn session_kind(windows: bool, wayland_display: Option<&str>, display: Optio
 }
 
 pub fn current_session() -> Session {
-    session_kind(
-        cfg!(windows),
-        std::env::var("WAYLAND_DISPLAY").ok().as_deref(),
-        std::env::var("DISPLAY").ok().as_deref(),
-    )
+    session_kind(cfg!(windows), std::env::var("WAYLAND_DISPLAY").ok().as_deref(), std::env::var("DISPLAY").ok().as_deref())
 }
 
 /// The message logged when placement cannot be done.
@@ -125,9 +121,12 @@ pub fn place_game(editor_pid: u32, game_title: &str) -> Result<Rect, String> {
 fn place_x11(editor_pid: u32, game_title: &str) -> Result<Rect, String> {
     let pid = editor_pid.to_string();
     let editor_id = first_id(&run("xdotool", &["search", "--onlyvisible", "--pid", &pid])?).ok_or("editor window not found")?;
-    let game_id = first_id(&run("xdotool", &["search", "--onlyvisible", "--name", &format!("^{}$", game_title)])?).ok_or("game window not found (yet)")?;
-    let editor = parse_geometry_shell(&run("xdotool", &["getwindowgeometry", "--shell", &editor_id])?).ok_or("cannot read the editor window geometry")?;
-    let game = parse_geometry_shell(&run("xdotool", &["getwindowgeometry", "--shell", &game_id])?).ok_or("cannot read the game window geometry")?;
+    let game_id = first_id(&run("xdotool", &["search", "--onlyvisible", "--name", &format!("^{}$", game_title)])?)
+        .ok_or("game window not found (yet)")?;
+    let editor = parse_geometry_shell(&run("xdotool", &["getwindowgeometry", "--shell", &editor_id])?)
+        .ok_or("cannot read the editor window geometry")?;
+    let game = parse_geometry_shell(&run("xdotool", &["getwindowgeometry", "--shell", &game_id])?)
+        .ok_or("cannot read the game window geometry")?;
     let screen = parse_display_geometry(&run("xdotool", &["getdisplaygeometry"])?).ok_or("cannot read the screen size")?;
     let r = game_rect(editor, screen, (game.w, game.h));
     run("xdotool", &["windowsize", &game_id, &r.w.to_string(), &r.h.to_string()])?;

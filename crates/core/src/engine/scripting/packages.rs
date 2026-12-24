@@ -30,8 +30,8 @@ use std::fmt;
 
 use efemod::{Manifest, Package, PackageError, ResolveProblem, Version};
 
-use super::load::{AssetHandler, FolderKept, ModBody, ModSource};
 use super::components::{ModComponent, parse_components, same_declarations};
+use super::load::{AssetHandler, FolderKept, ModBody, ModSource};
 use super::mods::ModOptions;
 use super::{DEFAULT_BUDGET, DEFAULT_MEMORY_PAGES, LogLevel, ModuleId, ScriptError, Scripting};
 use crate::engine::resources::Resources;
@@ -309,7 +309,11 @@ impl fmt::Display for ModError {
             ModError::ReloadFailed { id, cause, restored } => write!(
                 f,
                 "reloading mod `{id}` failed: {cause}; {}",
-                if *restored { "the previous version is loaded again" } else { "the previous version could not be restored, the mod is unloaded" }
+                if *restored {
+                    "the previous version is loaded again"
+                } else {
+                    "the previous version could not be restored, the mod is unloaded"
+                }
             ),
         }
     }
@@ -463,7 +467,6 @@ impl Scripting {
         Ok(Negotiated { grant, allowed })
     }
 
-
     /// Route every asset to the first handler that matches (reserved names are refused first)
     /// and run its `check`. Nothing is committed.
     fn route_assets(&mut self, m: &Manifest, assets: &BTreeMap<String, Vec<u8>>) -> Result<Vec<(String, usize)>, ModError> {
@@ -473,9 +476,7 @@ impl Scripting {
                 return Err(ModError::Asset { path: path.clone(), reason: "the name is reserved".to_string() });
             }
             if let Some(h) = self.handlers.iter().position(|h| h.matches(path)) {
-                self.handlers[h]
-                    .check(m, path, bytes)
-                    .map_err(|reason| ModError::Asset { path: path.clone(), reason })?;
+                self.handlers[h].check(m, path, bytes).map_err(|reason| ModError::Asset { path: path.clone(), reason })?;
                 routes.push((path.clone(), h));
             }
         }
@@ -832,10 +833,7 @@ impl Scripting {
         } else if prep.build.is_wasm() {
             #[cfg(all(feature = "wasm-mods", not(target_family = "wasm")))]
             {
-                let opts = efe_wasm::TranslateOptions {
-                    fallback: efa::mod_folder::to_fallback(&prep),
-                    ..Default::default()
-                };
+                let opts = efe_wasm::TranslateOptions { fallback: efa::mod_folder::to_fallback(&prep), ..Default::default() };
                 self.cache.translate_wasm(&game, &prep.entry, &src, &api, &opts).map_err(ModError::Build)?
             }
             #[cfg(not(all(feature = "wasm-mods", not(target_family = "wasm"))))]
@@ -846,12 +844,17 @@ impl Scripting {
                 )));
             }
         } else {
-            self.cache
-                .compile(&game, &prep.entry, &src, &api, &asm_options(None, &limits))
-                .map_err(|d| ModError::Build(d.to_string()))?
+            self.cache.compile(&game, &prep.entry, &src, &api, &asm_options(None, &limits)).map_err(|d| ModError::Build(d.to_string()))?
         };
         let built = finish_mod(prep, module, &src, assets, &limits).map_err(ModError::Build)?;
-        let pkg = Package { manifest: built.manifest, module: built.module, module_bytes: bytes, assets: built.assets, roots, ignored: Vec::new() };
+        let pkg = Package {
+            manifest: built.manifest,
+            module: built.module,
+            module_bytes: bytes,
+            assets: built.assets,
+            roots,
+            ignored: Vec::new(),
+        };
         Ok(Built { pkg, label: label.to_string(), hash })
     }
 

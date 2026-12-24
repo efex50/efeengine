@@ -14,12 +14,12 @@
 //! - `min_*` / `max_*` map to `Length::min` / `Length::max` (iced main's bounded lengths).
 
 use iced_core::ContentFit;
+use iced_core::Widget as _;
 use iced_core::alignment::{Horizontal, Vertical};
 use iced_core::font::Weight;
-use iced_core::Widget as _;
 use iced_core::{Background, Border, Color as IColor, Font, Length, Padding, Theme};
-use iced_widget::{button, checkbox, container, mouse_area, opaque, scrollable, slider, space, stack, text, text_editor, text_input};
 use iced_wgpu::Renderer;
+use iced_widget::{button, checkbox, container, mouse_area, opaque, scrollable, slider, space, stack, text, text_editor, text_input};
 
 use crate::backend::ImageIdExt;
 use crate::id::WidgetId;
@@ -81,12 +81,12 @@ fn layer_el<'a>(l: &'a VLayer, a: &'a Assets) -> Element<'a> {
         Anchor::BottomLeft | Anchor::Bottom | Anchor::BottomRight => (0.0, y),
         Anchor::Center | Anchor::Left | Anchor::Right => pad(y),
     };
-    let content = container(root)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .align_x(ax)
-        .align_y(ay)
-        .padding(Padding { top: pt, right: pr, bottom: pb, left: pl });
+    let content = container(root).width(Length::Fill).height(Length::Fill).align_x(ax).align_y(ay).padding(Padding {
+        top: pt,
+        right: pr,
+        bottom: pb,
+        left: pl,
+    });
     if l.layer.modal {
         let backdrop = mouse_area(opaque(space().width(Length::Fill).height(Length::Fill)))
             .on_enter(Msg::Enter(l.root.id))
@@ -222,11 +222,7 @@ fn container_style(st: Style) -> container::Style {
 
 /// Wraps a node's element so the backend learns when the pointer is over it.
 fn wrap<'a>(n: &'a VNode, el: Element<'a>) -> Element<'a> {
-    if n.blocking || n.hover_signals {
-        mouse_area(el).on_enter(Msg::Enter(n.id)).on_exit(Msg::Exit(n.id))._boxed()
-    } else {
-        el
-    }
+    if n.blocking || n.hover_signals { mouse_area(el).on_enter(Msg::Enter(n.id)).on_exit(Msg::Exit(n.id))._boxed() } else { el }
 }
 
 fn node_el<'a>(n: &'a VNode, parent: Parent, fill: bool, a: &'a Assets) -> Element<'a> {
@@ -236,14 +232,7 @@ fn node_el<'a>(n: &'a VNode, parent: Parent, fill: bool, a: &'a Assets) -> Eleme
         NodeKind::Scroll { .. } => flex_el(n, parent, fill, true, a),
         NodeKind::Text { text: t } => {
             let (w, h) = dims(st, parent);
-            text(t.as_str())
-                .size(font_size(st))
-                .color(text_color(st))
-                .font(font(st, a))
-                .width(w)
-                .height(h)
-                .align_x(text_align(st))
-                ._boxed()
+            text(t.as_str()).size(font_size(st)).color(text_color(st)).font(font(st, a)).width(w).height(h).align_x(text_align(st))._boxed()
         }
         NodeKind::Image { texture, fit } => {
             let (w, h) = dims(st, parent);
@@ -472,9 +461,7 @@ fn flex_children<'a>(n: &'a VNode, st: &Style, own: (Length, Length), inner: (Le
     let child_parent = Parent { dir: Some(dir), stretch, w_def: definite(own.0), h_def: definite(own.1) };
     let mut kids: Vec<Element<'a>> = Vec::with_capacity(n.children.len() + 2);
     let mut keys: Vec<u64> = Vec::with_capacity(n.children.len() + 2);
-    let spacer = || -> Element<'a> {
-        if is_row { space().width(Length::Fill)._boxed() } else { space().height(Length::Fill)._boxed() }
-    };
+    let spacer = || -> Element<'a> { if is_row { space().width(Length::Fill)._boxed() } else { space().height(Length::Fill)._boxed() } };
     // Spacers are keyed from the top of the key space; node ids are small.
     let mut spacer_key = u64::MAX;
     let justify = if definite(main) { st.justify.unwrap_or(Justify::Start) } else { Justify::Start };
@@ -526,38 +513,32 @@ fn flex_el<'a>(n: &'a VNode, parent: Parent, fill: bool, scroll: bool, a: &'a As
     // intrinsically sized.
     let in_len = |l: Length| if matches!(l, Length::Fit | Length::Shrink) { Length::Fit } else { Length::Fill };
     let inner = flex_children(n, st, (w, h), (in_len(w), in_len(h)), a);
-    let inner: Element<'a> =
-        if scroll {
-            let id = n.id;
-            let follow = matches!(n.kind, NodeKind::Scroll { follow_end: true });
-            scrollable(inner)
-                .id(iced_id(id))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .on_scroll(move |s| {
-                    use scrollable::{Action, Source};
-                    match s.source {
-                        // The user: report it (and the backend stops or resumes following).
-                        Source::Wheel | Source::Touch | Source::Scrollbar | Source::AutoScroll => {
-                            Action::Custom(Msg::Scrolled(id, s.viewport.distance_to_end().y <= 1.0))
-                        }
-                        // The content grew or the view resized: stay at the end when following.
-                        Source::Content | Source::Resize if follow => Action::SnapTo(
-                            iced_core::widget::operation::scrollable::RelativeOffset { x: None, y: Some(1.0) },
-                            iced_core::widget::operation::Animation::Instant,
-                        ),
-                        _ => Action::None,
+    let inner: Element<'a> = if scroll {
+        let id = n.id;
+        let follow = matches!(n.kind, NodeKind::Scroll { follow_end: true });
+        scrollable(inner)
+            .id(iced_id(id))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .on_scroll(move |s| {
+                use scrollable::{Action, Source};
+                match s.source {
+                    // The user: report it (and the backend stops or resumes following).
+                    Source::Wheel | Source::Touch | Source::Scrollbar | Source::AutoScroll => {
+                        Action::Custom(Msg::Scrolled(id, s.viewport.distance_to_end().y <= 1.0))
                     }
-                })
-                ._boxed()
-        } else {
-            inner
-        };
+                    // The content grew or the view resized: stay at the end when following.
+                    Source::Content | Source::Resize if follow => Action::SnapTo(
+                        iced_core::widget::operation::scrollable::RelativeOffset { x: None, y: Some(1.0) },
+                        iced_core::widget::operation::Animation::Instant,
+                    ),
+                    _ => Action::None,
+                }
+            })
+            ._boxed()
+    } else {
+        inner
+    };
     let st_copy = *st;
-    container(inner)
-        .width(w)
-        .height(h)
-        .padding(padding(st.padding))
-        .style(move |_t| container_style(st_copy))
-        ._boxed()
+    container(inner).width(w).height(h).padding(padding(st.padding)).style(move |_t| container_style(st_copy))._boxed()
 }

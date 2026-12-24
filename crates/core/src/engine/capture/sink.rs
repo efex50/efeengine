@@ -59,8 +59,12 @@ impl VideoSink {
             None => std::fs::rename(&silent, &out).map_err(|e| format!("cannot write {}: {e}", out.display()))?,
             Some(audio) => {
                 let status = ffmpeg()
-                    .arg("-i").arg(&silent).arg("-i").arg(self.dir.join(audio))
-                    .args(["-c:v", "copy", "-c:a", "aac", "-b:a", "192k"]).arg(&out)
+                    .arg("-i")
+                    .arg(&silent)
+                    .arg("-i")
+                    .arg(self.dir.join(audio))
+                    .args(["-c:v", "copy", "-c:a", "aac", "-b:a", "192k"])
+                    .arg(&out)
                     .status()
                     .map_err(|e| format!("ffmpeg: {e}"))?;
                 if !status.success() {

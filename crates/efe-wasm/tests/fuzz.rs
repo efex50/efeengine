@@ -35,7 +35,9 @@ fn fuzz_short() {
             Err(e) => panic!("{e}"),
         }
     }
-    eprintln!("fuzz_short: {cases} cases from seed {seed}, {calls} calls compared (wasmi, interpreter, JIT), {bytes} bytes of wasm, ends {ends:?}");
+    eprintln!(
+        "fuzz_short: {cases} cases from seed {seed}, {calls} calls compared (wasmi, interpreter, JIT), {bytes} bytes of wasm, ends {ends:?}"
+    );
 }
 
 #[test]
@@ -62,7 +64,8 @@ fn fuzz_long() {
                 failures.push((s, e));
             }
             Err(p) => {
-                let msg = p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+                let msg =
+                    p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
                 eprintln!("PANIC seed {s}: {msg}");
                 failures.push((s, msg));
             }

@@ -1,8 +1,8 @@
 //! `#[script_component]` and `#[derive(Component)]` (docs/SYSTEMS.md, "Components").
 
+use efeengine_core::ecs::TypeError;
 use efeengine_core::efevm::Prim;
 use efeengine_core::prelude::*;
-use efeengine_core::ecs::{TypeError};
 
 fn engine() -> Engine {
     Engine::with_config(EngineConfig::headless()).expect("headless engine")

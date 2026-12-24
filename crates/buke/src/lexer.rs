@@ -727,10 +727,7 @@ mod tests {
 
     #[test]
     fn simple_statement() {
-        assert_eq!(
-            kinds("var x = 1"),
-            vec![Tok::Var, Tok::Ident("x".into()), Tok::Assign, Tok::Int(1), Tok::Newline, Tok::Eof]
-        );
+        assert_eq!(kinds("var x = 1"), vec![Tok::Var, Tok::Ident("x".into()), Tok::Assign, Tok::Int(1), Tok::Newline, Tok::Eof]);
     }
 
     #[test]
@@ -795,15 +792,10 @@ mod tests {
 
     #[test]
     fn numbers() {
-        assert_eq!(kinds("1_000 0xFF 0b101 3.25 1e3 2.5e-2 0")[..7].to_vec(), vec![
-            Tok::Int(1000),
-            Tok::Int(255),
-            Tok::Int(5),
-            Tok::Float(3.25),
-            Tok::Float(1000.0),
-            Tok::Float(0.025),
-            Tok::Int(0),
-        ]);
+        assert_eq!(
+            kinds("1_000 0xFF 0b101 3.25 1e3 2.5e-2 0")[..7].to_vec(),
+            vec![Tok::Int(1000), Tok::Int(255), Tok::Int(5), Tok::Float(3.25), Tok::Float(1000.0), Tok::Float(0.025), Tok::Int(0),]
+        );
     }
 
     #[test]
@@ -881,16 +873,10 @@ mod tests {
 
     #[test]
     fn keywords_and_reserved() {
-        assert_eq!(kinds("true false null and or not is in")[..8].to_vec(), vec![
-            Tok::True,
-            Tok::False,
-            Tok::Null,
-            Tok::And,
-            Tok::Or,
-            Tok::Not,
-            Tok::Is,
-            Tok::In
-        ]);
+        assert_eq!(
+            kinds("true false null and or not is in")[..8].to_vec(),
+            vec![Tok::True, Tok::False, Tok::Null, Tok::And, Tok::Or, Tok::Not, Tok::Is, Tok::In]
+        );
         let l = lex("class Foo:\n    pass\n");
         assert!(l.diagnostics.is_empty());
         assert_eq!(l.tokens[0].tok, Tok::Class);

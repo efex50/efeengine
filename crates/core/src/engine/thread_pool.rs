@@ -15,37 +15,37 @@ use wasm_bindgen::prelude::wasm_bindgen;
 mod native;
 use crate::global_info;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::thread_pool::native::{ThreadPool,Worker};
+use crate::thread_pool::native::{ThreadPool, Worker};
 
 #[cfg(target_arch = "wasm32")]
 mod web;
 #[cfg(target_arch = "wasm32")]
-use crate::thread_pool::web::{ThreadPool,Worker};
+use crate::thread_pool::web::{ThreadPool, Worker};
 /// Web only: `spawn_event_worker(f)` starts a dedicated module Worker that runs `f` once and then
 /// returns to the JS event loop (timers, MessagePort and WebCodecs callbacks work in it), unlike
 /// pool workers that block in a job loop. Stop it cooperatively; call `close_current_worker()` from
 /// inside it to end it. Never `terminate()` it (it may hold the allocator or a flume spinlock).
 #[cfg(target_arch = "wasm32")]
-pub use crate::thread_pool::web::{spawn_event_worker, close_current_worker};
-
+pub use crate::thread_pool::web::{close_current_worker, spawn_event_worker};
 
 // ---------------------------------------------------------------------------
 // 1. NATIVE IMPLEMENTASYONU (Gerçek Multi-thread)
 // ---------------------------------------------------------------------------
 
-pub enum Jobs{
+pub enum Jobs {
     Job(Box<dyn FnOnce() + Send + 'static>),
-    Kill
+    Kill,
 }
 
-pub struct WorkerHandleOnce{
-    sender:flume::Sender<Jobs>,
-    worker:Worker
+pub struct WorkerHandleOnce {
+    sender: flume::Sender<Jobs>,
+    worker: Worker,
 }
 impl WorkerHandleOnce {
-    pub fn spawn<F,T>(self,fun:F) -> JobHandle<T>
-    where F: FnOnce() -> T + Send + 'static,
-    T:Send + 'static
+    pub fn spawn<F, T>(self, fun: F) -> JobHandle<T>
+    where
+        F: FnOnce() -> T + Send + 'static,
+        T: Send + 'static,
     {
         let (tx, rx) = oneshot::channel::<T>();
         let wrapper = move || {
@@ -77,10 +77,7 @@ fn detect_cores() -> usize {
     {
         let Some(win) = web_sys::window() else { return 1 };
         // Without cross-origin isolation there is no SharedArrayBuffer -> no threads.
-        let isolated = js_sys::Reflect::get(&win, &"crossOriginIsolated".into())
-            .ok()
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
+        let isolated = js_sys::Reflect::get(&win, &"crossOriginIsolated".into()).ok().and_then(|v| v.as_bool()).unwrap_or(false);
         if !isolated {
             crate::debug_warn("page is not crossOriginIsolated; running single-threaded");
             return 1;
@@ -91,24 +88,24 @@ fn detect_cores() -> usize {
 
 pub fn init_global_pool_auto() {
     let cores = detect_cores();
-    let workers = std::env::var("EFE_THREADS")          // optional override (native)
-        .ok().and_then(|s| s.parse().ok())
+    let workers = std::env::var("EFE_THREADS") // optional override (native)
+        .ok()
+        .and_then(|s| s.parse().ok())
         .unwrap_or_else(|| worker_count(cores));
     crate::debug_info(&format!("cores: {cores}, pool workers: {workers}"));
     init_global_pool(workers);
 }
 
-
-
 /// Handle to a dedicated worker. Not `Clone`: dropping it sends `Jobs::Kill`, which
 /// stops the worker after the jobs already queued before it.
-pub struct WorkerHandle{
-    sender:flume::Sender<Jobs>,
+pub struct WorkerHandle {
+    sender: flume::Sender<Jobs>,
 }
 impl WorkerHandle {
-    pub fn spawn<F,T>(&self,fun:F) -> JobHandle<T>
-    where F: FnOnce() -> T + Send + 'static,
-    T:Send + 'static
+    pub fn spawn<F, T>(&self, fun: F) -> JobHandle<T>
+    where
+        F: FnOnce() -> T + Send + 'static,
+        T: Send + 'static,
     {
         let (tx, rx) = oneshot::channel::<T>();
         let wrapper = move || {
@@ -126,7 +123,6 @@ impl Drop for WorkerHandle {
         let _ = self.sender.send(Jobs::Kill);
     }
 }
-
 
 /// Counts "please exit" requests for the resizable workers.
 ///
@@ -146,7 +142,9 @@ impl KillGate {
         let mut cur = self.0.load(Ordering::SeqCst);
         loop {
             let take = cur.min(n);
-            if take == 0 { return 0; }
+            if take == 0 {
+                return 0;
+            }
             match self.0.compare_exchange_weak(cur, cur - take, Ordering::SeqCst, Ordering::SeqCst) {
                 Ok(_) => return take,
                 Err(actual) => cur = actual,
@@ -173,14 +171,16 @@ pub(crate) fn lock_nb<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T
     }
 }
 
-pub trait ThreadPoolTrait{
-    fn new(cores:usize) -> Self;
-    fn execute<F>(&self, f: F) where F: FnOnce() + Send + 'static;
-    fn send_job(&self,job:Jobs);
+pub trait ThreadPoolTrait {
+    fn new(cores: usize) -> Self;
+    fn execute<F>(&self, f: F)
+    where
+        F: FnOnce() + Send + 'static;
+    fn send_job(&self, job: Jobs);
     /// Grow or shrink the resizable worker set. Never blocks on running jobs.
     /// Shrinking lets busy workers finish their current job (and any job queued
     /// before the `Kill`) and then exit. Call from one thread (the main thread).
-    fn change_worker_amount(&self,new_size:usize);
+    fn change_worker_amount(&self, new_size: usize);
     /// Number of resizable workers the pool is aiming for.
     fn worker_amount(&self) -> usize;
     fn new_dedicated_worker(&self) -> WorkerHandle;
@@ -205,11 +205,11 @@ pub static GLOBAL_POOL: Lazy<ThreadPool> = Lazy::new(|| {
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
-pub fn __init_thread_pool(a:usize){
+pub fn __init_thread_pool(a: usize) {
     init_global_pool(a);
 }
 
-pub fn init_global_pool(a:usize){
+pub fn init_global_pool(a: usize) {
     CORES.store(a.max(1), Ordering::SeqCst);
     Lazy::force(&GLOBAL_POOL);
 }
@@ -217,7 +217,7 @@ pub fn init_global_pool(a:usize){
 /// Change the number of global pool workers at runtime (clamped to >= 1).
 /// Before the pool exists this only records the size. Call from the main thread.
 /// On shrink, running jobs finish first; on wasm nothing blocks.
-pub fn set_global_pool_size(n:usize){
+pub fn set_global_pool_size(n: usize) {
     let n = n.max(1);
     CORES.store(n, Ordering::SeqCst);
     if let Some(pool) = Lazy::get(&GLOBAL_POOL) {
@@ -227,7 +227,7 @@ pub fn set_global_pool_size(n:usize){
 
 /// Current (target) number of global pool workers, or the recorded size if the pool
 /// has not been created yet.
-pub fn global_pool_size() -> usize{
+pub fn global_pool_size() -> usize {
     match Lazy::get(&GLOBAL_POOL) {
         Some(pool) => pool.worker_amount(),
         None => match CORES.load(Ordering::SeqCst) {
@@ -241,14 +241,14 @@ pub fn global_pool_size() -> usize{
 #[cfg(test)]
 pub(crate) static POOL_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-pub struct JobHandle<T>{
-    rx:oneshot::Receiver<T>
+pub struct JobHandle<T> {
+    rx: oneshot::Receiver<T>,
 }
 impl<T> JobHandle<T> {
-    fn new(rx:oneshot::Receiver<T>) -> JobHandle<T> {
-        Self{rx}
+    fn new(rx: oneshot::Receiver<T>) -> JobHandle<T> {
+        Self { rx }
     }
-    pub fn join(self) -> T{
+    pub fn join(self) -> T {
         #[cfg(not(target_family = "wasm"))]
         return self.rx.recv().unwrap();
         #[cfg(target_family = "wasm")]
@@ -258,10 +258,10 @@ impl<T> JobHandle<T> {
             return self.rx.recv().unwrap();
         }
     }
-    pub fn is_finished(&self)->bool{
+    pub fn is_finished(&self) -> bool {
         self.rx.has_message()
     }
-    pub fn recv_timeout(&self,dur:std::time::Duration) -> Result<T, oneshot::RecvTimeoutError> {
+    pub fn recv_timeout(&self, dur: std::time::Duration) -> Result<T, oneshot::RecvTimeoutError> {
         self.rx.recv_timeout(dur)
     }
     pub fn try_recv(&self) -> Option<T> {
@@ -270,25 +270,26 @@ impl<T> JobHandle<T> {
 }
 
 // todo better return types
-pub fn spawn_global<F,T>(mut a:F) -> JobHandle<T> 
-    where F: FnOnce() -> T + Send + 'static,
-    T:Send + 'static{
+pub fn spawn_global<F, T>(mut a: F) -> JobHandle<T>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
     let (tx, rx) = oneshot::channel::<T>();
     let wrapper = move || {
         let res = a();
         tx.send(res);
     };
-    
+
     GLOBAL_POOL.execute(wrapper);
     JobHandle { rx }
 }
-pub fn spawn_job_global(job:Jobs){
+pub fn spawn_job_global(job: Jobs) {
     GLOBAL_POOL.send_job(job);
 }
 pub fn new_worker_global() -> WorkerHandle {
     GLOBAL_POOL.new_dedicated_worker()
 }
-
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
@@ -299,7 +300,9 @@ mod tests {
     fn wait_until(mut cond: impl FnMut() -> bool) -> bool {
         let end = Instant::now() + Duration::from_secs(10);
         while Instant::now() < end {
-            if cond() { return true; }
+            if cond() {
+                return true;
+            }
             std::thread::sleep(Duration::from_millis(5));
         }
         cond()
@@ -322,7 +325,10 @@ mod tests {
         let hit = Arc::new(AtomicUsize::new(0));
         let h = hit.clone();
         let (tx, rx) = oneshot::channel::<()>();
-        pool.execute(move || { h.fetch_add(1, Ordering::SeqCst); let _ = tx.send(()); });
+        pool.execute(move || {
+            h.fetch_add(1, Ordering::SeqCst);
+            let _ = tx.send(());
+        });
         rx.recv().unwrap();
         assert_eq!(hit.load(Ordering::SeqCst), 1);
     }
@@ -336,14 +342,19 @@ mod tests {
         let keep = handles.into_iter().next().unwrap();
         assert!(wait_until(|| pool.dedicated_count() == 1));
         let (tx, rx) = oneshot::channel::<u32>();
-        let _ = keep.spawn(move || { let _ = tx.send(7); });
+        let _ = keep.spawn(move || {
+            let _ = tx.send(7);
+        });
         assert_eq!(rx.recv().unwrap(), 7);
         drop(keep);
         assert!(wait_until(|| pool.dedicated_count() == 0));
         // creating new ones prunes the finished ones too
         let a = pool.new_dedicated_worker();
         drop(a);
-        assert!(wait_until(|| { pool.change_worker_amount(1); pool.dedicated_count() == 0 }));
+        assert!(wait_until(|| {
+            pool.change_worker_amount(1);
+            pool.dedicated_count() == 0
+        }));
     }
 
     #[test]
@@ -370,7 +381,9 @@ mod tests {
         submit(&pool, 50, &mut handles);
         pool.change_worker_amount(3);
         submit(&pool, 50, &mut handles);
-        for h in handles { h.recv().unwrap(); }
+        for h in handles {
+            h.recv().unwrap();
+        }
         assert_eq!(count.load(Ordering::SeqCst), 200);
         assert_eq!(pool.worker_amount(), 3);
         assert!(wait_until(|| pool.live_workers() == 3));
@@ -389,9 +402,18 @@ mod tests {
         set_global_pool_size(3);
         assert_eq!(global_pool_size(), 3);
         let count = Arc::new(AtomicUsize::new(0));
-        let hs: Vec<_> = (0..20).map(|_| { let c = count.clone(); spawn_global(move || { c.fetch_add(1, Ordering::SeqCst); }) }).collect();
+        let hs: Vec<_> = (0..20)
+            .map(|_| {
+                let c = count.clone();
+                spawn_global(move || {
+                    c.fetch_add(1, Ordering::SeqCst);
+                })
+            })
+            .collect();
         set_global_pool_size(2);
-        for h in hs { h.join(); }
+        for h in hs {
+            h.join();
+        }
         assert_eq!(count.load(Ordering::SeqCst), 20);
         assert_eq!(global_pool_size(), 2);
     }

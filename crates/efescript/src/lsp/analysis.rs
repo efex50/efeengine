@@ -38,11 +38,8 @@ fn find_reg(f: &FuncDecl, word: &str) -> Option<Span> {
 pub fn definition(m: &Module, line: u32, word: &str) -> Option<Span> {
     if let Some(f) = enclosing_func(m, line) {
         let label_first = line_mnemonic(f, line).is_some_and(|mn| mn.starts_with("jmp") || mn.starts_with("br"));
-        let found = if label_first {
-            find_label(f, word).or_else(|| find_reg(f, word))
-        } else {
-            find_reg(f, word).or_else(|| find_label(f, word))
-        };
+        let found =
+            if label_first { find_label(f, word).or_else(|| find_reg(f, word)) } else { find_reg(f, word).or_else(|| find_label(f, word)) };
         if found.is_some() {
             return found;
         }
@@ -52,9 +49,7 @@ pub fn definition(m: &Module, line: u32, word: &str) -> Option<Span> {
         Item::Import(d) if d.qualified.name == word => Some(d.qualified.span),
         Item::Const(c) if c.name.name == word => Some(c.name.span),
         Item::Global(g) if g.name.name == word => Some(g.name.span),
-        Item::Data(d) if d.name.name == word || word.strip_suffix(".len") == Some(d.name.name.as_str()) => {
-            Some(d.name.span)
-        }
+        Item::Data(d) if d.name.name == word || word.strip_suffix(".len") == Some(d.name.name.as_str()) => Some(d.name.span),
         _ => None,
     })
 }
@@ -116,14 +111,7 @@ pub fn hover_text(ix: Option<&ApiIndex>, word: &str) -> Option<String> {
         if let Some((ns, name)) = word.rsplit_once('.') {
             if let Some(f) = ix.function(ns, name) {
                 let ver = ix.namespace(ns).map(|n| format!(", namespace `{}` version {}", n.name, n.version)).unwrap_or_default();
-                return Some(format!(
-                    "```\n{}{}\n```\n\n{}\n\nowner: `{}`{}",
-                    f.qualified(),
-                    f.signature_text(),
-                    f.doc,
-                    f.owner,
-                    ver
-                ));
+                return Some(format!("```\n{}{}\n```\n\n{}\n\nowner: `{}`{}", f.qualified(), f.signature_text(), f.doc, f.owner, ver));
             }
             if let Some(t) = ix.struct_type(ns) {
                 let doc = |d: &str| if d.is_empty() { String::new() } else { format!("\n\n{d}") };
@@ -287,10 +275,7 @@ fn event_md(ix: Option<&ApiIndex>, qualified: &str, declared: &str) -> String {
     let (ns, name) = qualified.rsplit_once('.').unwrap_or(("", qualified));
     if let Some(e) = ix.and_then(|ix| ix.event(ns, name)) {
         let payload = e.payload.as_ref().map(|p| format!("(&{p})")).unwrap_or_else(|| "()".into());
-        return format!(
-            "```\nevent {qualified}{payload}\n```\n\n{}\n\nid: `{qualified}.id`, owner: `{}`",
-            e.doc, e.owner
-        );
+        return format!("```\nevent {qualified}{payload}\n```\n\n{}\n\nid: `{qualified}.id`, owner: `{}`", e.doc, e.owner);
     }
     format!("```\nevent {qualified}{declared}\n```\n\nid: `{qualified}.id`")
 }
@@ -302,9 +287,7 @@ pub fn event_hover(ix: Option<&ApiIndex>, m: &Module, line: u32, word: &str) -> 
         match i {
             Item::EventImport(d) => {
                 let q = d.qualified.name.as_str();
-                if (d.span.line == line && (word == q || word.strip_suffix(".id") == Some(q)))
-                    || word.strip_suffix(".id") == Some(q)
-                {
+                if (d.span.line == line && (word == q || word.strip_suffix(".id") == Some(q))) || word.strip_suffix(".id") == Some(q) {
                     return Some(event_md(ix, q, &event_form_text(&d.form)));
                 }
             }

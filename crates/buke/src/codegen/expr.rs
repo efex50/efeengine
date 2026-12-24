@@ -165,11 +165,7 @@ impl<'c> FnGen<'_, '_, 'c> {
             (V::W(_, y), "y") => Ok(V::F(y)),
             (V::M(b, n), c @ ("x" | "y" | "z" | "w")) => {
                 let i = ["x", "y", "z", "w"].iter().position(|x| *x == c).unwrap_or(0) as u8;
-                if i < n {
-                    Ok(V::F(b + i as u16))
-                } else {
-                    err(e.span, format!("attribute `{name}` of `{ot}` is not supported"))
-                }
+                if i < n { Ok(V::F(b + i as u16)) } else { err(e.span, format!("attribute `{name}` of `{ot}` is not supported")) }
             }
             (V::S(b, flag), _) => {
                 let (Type::Struct(sn) | Type::OptStruct(sn)) = &ot else {
@@ -442,12 +438,7 @@ impl<'c> FnGen<'_, '_, 'c> {
                 let t = ck.ty(a.value.id).clone();
                 regs.push(self.gen_boxed(&a.value, &t)?);
             }
-            let defaults: Vec<Option<ConstValue>> = self
-                .sh
-                .repl
-                .as_ref()
-                .and_then(|r| r.defaults.get(name).cloned())
-                .unwrap_or_default();
+            let defaults: Vec<Option<ConstValue>> = self.sh.repl.as_ref().and_then(|r| r.defaults.get(name).cloned()).unwrap_or_default();
             for i in args.len()..defaults.len() {
                 match defaults.get(i).cloned().flatten() {
                     Some(c) => regs.push(self.boxed_const(&c)?),

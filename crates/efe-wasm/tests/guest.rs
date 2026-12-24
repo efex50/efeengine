@@ -20,7 +20,8 @@ fn sysroots() -> Vec<PathBuf> {
     if let Ok(o) = Command::new(rustc).args(["--print", "sysroot"]).output() {
         v.push(PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()));
     }
-    let home = std::env::var_os("RUSTUP_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".rustup")));
+    let home =
+        std::env::var_os("RUSTUP_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".rustup")));
     if let Some(dir) = home.map(|h| h.join("toolchains")).and_then(|d| std::fs::read_dir(d).ok()) {
         let mut found: Vec<PathBuf> = dir.flatten().map(|e| e.path()).collect();
         found.sort();
@@ -58,11 +59,7 @@ fn wasm_ld() -> Option<Option<PathBuf>> {
     if Command::new("wasm-ld").arg("--version").output().is_ok_and(|o| o.status.success()) {
         return Some(None);
     }
-    sysroots()
-        .into_iter()
-        .map(|r| r.join("lib/rustlib/x86_64-unknown-linux-gnu/bin/gcc-ld/wasm-ld"))
-        .find(|p| p.is_file())
-        .map(Some)
+    sysroots().into_iter().map(|r| r.join("lib/rustlib/x86_64-unknown-linux-gnu/bin/gcc-ld/wasm-ld")).find(|p| p.is_file()).map(Some)
 }
 
 fn build_c_guest() -> Option<Vec<u8>> {
@@ -103,7 +100,13 @@ fn expected_provides() -> Vec<(&'static str, &'static str, Vec<Param>, Vec<Param
         (
             "weigh",
             "Sums the bytes of `data`, the length of `name`, and the score and handle it is given.",
-            vec![p("name", ApiType::Str), p("data", ApiType::Bytes), p("cfg", ApiType::Struct("Score".into())), p("who", ApiType::Entity), p("on", ApiType::Bool)],
+            vec![
+                p("name", ApiType::Str),
+                p("data", ApiType::Bytes),
+                p("cfg", ApiType::Struct("Score".into())),
+                p("who", ApiType::Entity),
+                p("on", ApiType::Bool),
+            ],
             res(ApiType::F64),
         ),
         ("checked", "Traps when `n` is negative.", vec![p("n", ApiType::I32)], res(ApiType::I32)),
@@ -116,9 +119,21 @@ fn expected_provides() -> Vec<(&'static str, &'static str, Vec<Param>, Vec<Param
 fn c_fallback() -> efe_wasm::Fallback {
     let mut provides: Vec<efe_wasm::FallbackProvide> = expected_provides()
         .into_iter()
-        .map(|(name, doc, params, results)| efe_wasm::FallbackProvide { name: name.into(), export: format!("efe_provide_{name}"), doc: doc.into(), params, results })
+        .map(|(name, doc, params, results)| efe_wasm::FallbackProvide {
+            name: name.into(),
+            export: format!("efe_provide_{name}"),
+            doc: doc.into(),
+            params,
+            results,
+        })
         .collect();
-    provides.push(efe_wasm::FallbackProvide { name: "noop".into(), export: "efe_provide_noop".into(), doc: "No parameters and no result.".into(), params: vec![], results: vec![] });
+    provides.push(efe_wasm::FallbackProvide {
+        name: "noop".into(),
+        export: "efe_provide_noop".into(),
+        doc: "No parameters and no result.".into(),
+        params: vec![],
+        results: vec![],
+    });
     efe_wasm::Fallback {
         provides,
         events: vec![
@@ -173,7 +188,8 @@ fn custom_sections(wasm: &[u8]) -> Vec<String> {
 /// `run_status`: what `run(3)` returns against the mock host (3 events readable per frame).
 fn check_guest(wasm: &[u8], rust: bool, run_status: u32, fallback: efe_wasm::Fallback) {
     let ix = fixture_index();
-    let m = efe_wasm::translate(wasm, &ix, &efe_wasm::TranslateOptions { fallback, ..Default::default() }).unwrap_or_else(|e| panic!("translate: {e}"));
+    let m = efe_wasm::translate(wasm, &ix, &efe_wasm::TranslateOptions { fallback, ..Default::default() })
+        .unwrap_or_else(|e| panic!("translate: {e}"));
     let d = m.data();
     let has_provide = d.interface.is_some();
     let mode = if has_provide { Mode::Provides } else { Mode::Exports };
@@ -187,7 +203,8 @@ fn check_guest(wasm: &[u8], rust: bool, run_status: u32, fallback: efe_wasm::Fal
             assert_eq!((&p.doc[..], &p.params, &p.results), (doc, &params, &results), "provide {name}");
         }
         assert_eq!(iface.provides.len(), if rust { 4 } else { 5 }, "{:?}", iface.provides.iter().map(|p| &p.name).collect::<Vec<_>>());
-        let mut evs: Vec<(String, Option<String>, String)> = iface.events.iter().map(|e| (e.name.clone(), e.payload.clone(), e.doc.clone())).collect();
+        let mut evs: Vec<(String, Option<String>, String)> =
+            iface.events.iter().map(|e| (e.name.clone(), e.payload.clone(), e.doc.clone())).collect();
         evs.sort();
         assert_eq!(
             evs,

@@ -10,11 +10,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use efeengine_core::input::{
-    ElementState, InputEvent, InputEventKind, Key, KeyCode, Modifiers, MouseButton, NamedKey, TouchPhase, WHEEL_LINES_PER_PAGE, WHEEL_PIXELS_PER_LINE, WheelUnit,
-    WindowEvent,
-};
 use efeengine_core::input::Filter;
+use efeengine_core::input::{
+    ElementState, InputEvent, InputEventKind, Key, KeyCode, Modifiers, MouseButton, NamedKey, TouchPhase, WHEEL_LINES_PER_PAGE,
+    WHEEL_PIXELS_PER_LINE, WheelUnit, WindowEvent,
+};
 use efeengine_core::window::CursorIcon;
 
 use super::FallbackBackend;
@@ -112,11 +112,25 @@ fn drag_id(d: Drag) -> WidgetId {
 }
 
 fn interactive(n: &VNode) -> bool {
-    matches!(n.kind, NodeKind::Button { .. } | NodeKind::Checkbox { .. } | NodeKind::Slider { .. } | NodeKind::TextInput { .. } | NodeKind::GpuView { pointer: true, .. })
+    matches!(
+        n.kind,
+        NodeKind::Button { .. }
+            | NodeKind::Checkbox { .. }
+            | NodeKind::Slider { .. }
+            | NodeKind::TextInput { .. }
+            | NodeKind::GpuView { pointer: true, .. }
+    )
 }
 
 /// The chain of nodes (outer to inner) under `p` on the topmost branch; empty when none.
-fn hit_node(n: &VNode, origin: (f32, f32), clip: Option<LRect>, scroll: &HashMap<WidgetId, (f32, f32)>, p: (f32, f32), path: &mut Vec<WidgetId>) -> bool {
+fn hit_node(
+    n: &VNode,
+    origin: (f32, f32),
+    clip: Option<LRect>,
+    scroll: &HashMap<WidgetId, (f32, f32)>,
+    p: (f32, f32),
+    path: &mut Vec<WidgetId>,
+) -> bool {
     let r = n.rect.offset(origin.0, origin.1);
     let vis = clip.map_or(r, |c| c.intersect(&r));
     let is_scroll = matches!(n.kind, NodeKind::Scroll { .. });
@@ -367,7 +381,15 @@ impl FallbackBackend {
             }
         }
         let target = self.ui.target;
-        let kind_enabled = target.and_then(|id| self.model.find(id)).map(|n| (n.enabled, matches!(n.kind, NodeKind::Button { .. }), matches!(n.kind, NodeKind::Checkbox { .. }), matches!(n.kind, NodeKind::Slider { .. }), matches!(n.kind, NodeKind::TextInput { .. })));
+        let kind_enabled = target.and_then(|id| self.model.find(id)).map(|n| {
+            (
+                n.enabled,
+                matches!(n.kind, NodeKind::Button { .. }),
+                matches!(n.kind, NodeKind::Checkbox { .. }),
+                matches!(n.kind, NodeKind::Slider { .. }),
+                matches!(n.kind, NodeKind::TextInput { .. }),
+            )
+        });
         match (target, kind_enabled) {
             (Some(id), Some((true, button, checkbox, slider, input))) if button || checkbox || slider || input => {
                 if slider || input {
@@ -484,7 +506,11 @@ impl FallbackBackend {
             return;
         }
         self.gpu_pointer(d);
-        let Some(sid) = self.ui.path.iter().rev().copied().find(|id| self.model.find(*id).is_some_and(|n| matches!(n.kind, NodeKind::Scroll { .. }))) else { return };
+        let Some(sid) =
+            self.ui.path.iter().rev().copied().find(|id| self.model.find(*id).is_some_and(|n| matches!(n.kind, NodeKind::Scroll { .. })))
+        else {
+            return;
+        };
         let Some(n) = self.model.find(sid) else { return };
         let row = n.style().direction == Some(Direction::Row);
         let (max_x, max_y) = ((n.content.0 - n.rect.w).max(0.0), (n.content.1 - n.rect.h).max(0.0));
@@ -921,9 +947,9 @@ impl FallbackBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Layer, Style, UiTree};
     use crate::backend::{UiBackend, UiBackendCx};
     use crate::journal::UiChange;
+    use crate::{Layer, Style, UiTree};
 
     #[test]
     fn focus_loss_clears_pointer_hover_and_capture() {

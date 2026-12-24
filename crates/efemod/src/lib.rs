@@ -33,10 +33,10 @@ pub mod package;
 pub mod resolve;
 pub mod version;
 
-pub use version::{Version, VersionReq, VersionError};
+pub use components::api_fragment;
 pub use error::PackageError;
 pub use limits::ReadLimits;
-pub use resolve::{resolve, Candidate, Dependency, Resolution, ResolveProblem};
-pub use manifest::{Manifest, Permissions, MAX_META_BYTES, MAX_META_DEPTH};
-pub use package::{check_module, Package};
-pub use components::api_fragment;
+pub use manifest::{MAX_META_BYTES, MAX_META_DEPTH, Manifest, Permissions};
+pub use package::{Package, check_module};
+pub use resolve::{Candidate, Dependency, Resolution, ResolveProblem, resolve};
+pub use version::{Version, VersionError, VersionReq};

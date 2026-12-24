@@ -54,10 +54,13 @@ pub fn capture(a: CaptureArgs, preflight: bool) -> Result<()> {
     let project = Project::load()?;
     let ex = pick_example(&project, a.example.as_deref())?;
     anyhow::ensure!(ex.native_bin, "example '{}' has no binary target, nothing to capture", ex.dir);
-    let input = a.input.map(|s| {
-        let path = PathBuf::from(&s);
-        if path.is_file() { std::fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display())) } else { Ok(s) }
-    }).transpose()?;
+    let input = a
+        .input
+        .map(|s| {
+            let path = PathBuf::from(&s);
+            if path.is_file() { std::fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display())) } else { Ok(s) }
+        })
+        .transpose()?;
     if preflight {
         preflight_native(false)?;
     }
@@ -70,7 +73,10 @@ pub fn capture(a: CaptureArgs, preflight: bool) -> Result<()> {
     let out = std::path::absolute(a.output.unwrap_or_else(|| project.target_dir.join("capture").join(&ex.dir)))?;
     step(format!("capture: {} for {} s into {}", ex.package, a.seconds, out.display()));
     let mut c = std::process::Command::new(profile.join(format!("{}{}", ex.package, std::env::consts::EXE_SUFFIX)));
-    c.current_dir(root()).env("EFE_CAPTURE", &out).env("EFE_CAPTURE_SECONDS", a.seconds.to_string()).env("EFE_CAPTURE_FPS", a.fps.to_string());
+    c.current_dir(root())
+        .env("EFE_CAPTURE", &out)
+        .env("EFE_CAPTURE_SECONDS", a.seconds.to_string())
+        .env("EFE_CAPTURE_FPS", a.fps.to_string());
     for (name, value) in [("EFE_CAPTURE_SIZE", a.size), ("EFE_CAPTURE_SHOTS", a.shots), ("EFE_CAPTURE_INPUT", input)] {
         if let Some(v) = value {
             c.env(name, v);

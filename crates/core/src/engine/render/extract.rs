@@ -3,11 +3,11 @@
 use glam::{Affine2, Mat4, Vec2};
 use hecs::Entity;
 
-use crate::engine::components::{Camera, EditorOnly, GlobalTransform, MeshHandle, Sprite, TextureHandle, Transform, Visibility};
-use crate::engine::schedule::Ctx;
 use super::frame::{CameraView, MeshInstance, RenderFrame, RenderWarnings, SpriteInstance, WindowFrame};
-use crate::engine::input::WindowId;
 use super::textures::Textures;
+use crate::engine::components::{Camera, EditorOnly, GlobalTransform, MeshHandle, Sprite, TextureHandle, Transform, Visibility};
+use crate::engine::input::WindowId;
+use crate::engine::schedule::Ctx;
 
 fn mat(m: Mat4) -> [[f32; 4]; 4] {
     m.to_cols_array_2d()
@@ -82,7 +82,9 @@ pub fn render_extract(cx: &mut Ctx<'_>) {
     let mut active: Vec<[usize; 2]> = ids.iter().map(|_| [0, 0]).collect();
     // An `EditorOnly` camera (the in-game editor's) beats the game's cameras of its window.
     let mut editor_won: Vec<[bool; 2]> = ids.iter().map(|_| [false, false]).collect();
-    for (e, cam, g, t, tool) in cx.world.query::<(Entity, &Camera, Option<&GlobalTransform>, Option<&Transform>, Option<&EditorOnly>)>().iter() {
+    for (e, cam, g, t, tool) in
+        cx.world.query::<(Entity, &Camera, Option<&GlobalTransform>, Option<&Transform>, Option<&EditorOnly>)>().iter()
+    {
         if cam.active == 0 {
             continue;
         }
@@ -91,7 +93,8 @@ pub fn render_extract(cx: &mut Ctx<'_>) {
         let k = usize::from(cam.kind == Camera::PERSPECTIVE);
         active[w][k] += 1;
         let tool = tool.is_some();
-        let better = chosen[w][k].as_ref().is_none_or(|(c, _, _)| (tool && !editor_won[w][k]) || (tool == editor_won[w][k] && e.id() < c.id()));
+        let better =
+            chosen[w][k].as_ref().is_none_or(|(c, _, _)| (tool && !editor_won[w][k]) || (tool == editor_won[w][k] && e.id() < c.id()));
         if better {
             chosen[w][k] = Some((e, *cam, world_affine(g, t)));
             editor_won[w][k] = tool;
@@ -137,7 +140,12 @@ pub fn render_extract(cx: &mut Ctx<'_>) {
     let mut per_window: Vec<(Option<CameraView>, usize, Option<CameraView>, usize)> = Vec::with_capacity(ids.len());
     for (w, [c2, c3]) in chosen.into_iter().enumerate() {
         let viewport = cx.windows.get(ids[w]).map_or((0, 0), |s| s.size);
-        per_window.push((c2.map(|c| view_of(viewport, c)), active[w][0].saturating_sub(1), c3.map(|c| view_of(viewport, c)), active[w][1].saturating_sub(1)));
+        per_window.push((
+            c2.map(|c| view_of(viewport, c)),
+            active[w][0].saturating_sub(1),
+            c3.map(|c| view_of(viewport, c)),
+            active[w][1].saturating_sub(1),
+        ));
     }
     {
         let (c2, i2, c3, i3) = per_window.remove(0);
@@ -159,33 +167,28 @@ pub fn render_extract(cx: &mut Ctx<'_>) {
 
     // ---- sprites ----
     {
-    let textures = cx.resources.get::<Textures>();
-    let tex_size = |h: TextureHandle| -> Option<(u32, u32)> { textures.as_ref().and_then(|t| t.size(h)) };
-    for (e, s, g, t, v) in cx
-        .world
-        .query::<(Entity, &Sprite, Option<&GlobalTransform>, Option<&Transform>, Option<&Visibility>)>()
-        .iter()
-    {
-        if v.is_some_and(|v| v.visible == 0) {
-            continue;
+        let textures = cx.resources.get::<Textures>();
+        let tex_size = |h: TextureHandle| -> Option<(u32, u32)> { textures.as_ref().and_then(|t| t.size(h)) };
+        for (e, s, g, t, v) in
+            cx.world.query::<(Entity, &Sprite, Option<&GlobalTransform>, Option<&Transform>, Option<&Visibility>)>().iter()
+        {
+            if v.is_some_and(|v| v.visible == 0) {
+                continue;
+            }
+            let size =
+                if s.auto_size != 0 { tex_size(s.texture).map_or(Vec2::ONE, |(w, h)| Vec2::new(w as f32, h as f32)) } else { s.size };
+            frame.d2.sprites.push(SpriteInstance {
+                entity: e,
+                world: lift(world_affine(g, t)),
+                size: size.to_array(),
+                uv_min: s.uv_min.to_array(),
+                uv_max: s.uv_max.to_array(),
+                color: s.color,
+                texture: s.texture,
+                layer: s.layer,
+                flip: s.flip,
+            });
         }
-        let size = if s.auto_size != 0 {
-            tex_size(s.texture).map_or(Vec2::ONE, |(w, h)| Vec2::new(w as f32, h as f32))
-        } else {
-            s.size
-        };
-        frame.d2.sprites.push(SpriteInstance {
-            entity: e,
-            world: lift(world_affine(g, t)),
-            size: size.to_array(),
-            uv_min: s.uv_min.to_array(),
-            uv_max: s.uv_max.to_array(),
-            color: s.color,
-            texture: s.texture,
-            layer: s.layer,
-            flip: s.flip,
-        });
-    }
     }
     frame.d2.sprites.sort_by_key(|s| (s.layer, s.entity.id()));
     for w in &mut frame.windows {
@@ -207,10 +210,8 @@ pub fn render_extract(cx: &mut Ctx<'_>) {
     }
 
     // ---- meshes ----
-    for (e, m, g, t, v) in cx
-        .world
-        .query::<(Entity, &MeshHandle, Option<&GlobalTransform>, Option<&Transform>, Option<&Visibility>)>()
-        .iter()
+    for (e, m, g, t, v) in
+        cx.world.query::<(Entity, &MeshHandle, Option<&GlobalTransform>, Option<&Transform>, Option<&Visibility>)>().iter()
     {
         if v.is_some_and(|v| v.visible == 0) {
             continue;

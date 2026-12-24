@@ -199,10 +199,7 @@ fn every_api_type_and_prim_round_trips() {
             scratch: Some((u64::MAX, u32::MAX)),
             structs: vec![s],
             provides: vec![p],
-            events: vec![
-                ProvidedEvent { name: "e".into(), payload: Some("All".into()), doc: "d".into() },
-                ProvidedEvent::default(),
-            ],
+            events: vec![ProvidedEvent { name: "e".into(), payload: Some("All".into()), doc: "d".into() }, ProvidedEvent::default()],
         }),
         ..Default::default()
     };
@@ -484,11 +481,7 @@ fn rule1_counts() {
     let mk = |i: usize| Provide { name: format!("p{i}"), ..double() };
     assert!(Module::new(with(|i| i.provides = many(1024, &mk))).is_ok());
     check(with(|i| i.provides = many(1025, &mk)), "interface", "1025 provides");
-    check(
-        with(|i| i.structs = (0..257).map(|k| StructDesc::new(format!("S{k}"), 0, 1)).collect()),
-        "interface",
-        "257 structs",
-    );
+    check(with(|i| i.structs = (0..257).map(|k| StructDesc::new(format!("S{k}"), 0, 1)).collect()), "interface", "257 structs");
     check(
         with(|i| i.structs[0].fields = (0..257).map(|k| FieldDesc::new(format!("f{k}"), k, Prim::U8, 1)).collect()),
         "struct `Item`",
@@ -513,11 +506,7 @@ fn rule2_names_and_doc() {
     check(with(|i| i.provides[1].name = "give".into()), "provide `give`", "duplicate provide");
     check(with(|i| i.provides[1].params[0].name = "1x".into()), "provide `double`", "`1x` is not an identifier");
     check(with(|i| i.provides[1].results[0].name = "x".into()), "provide `double`", "duplicate parameter or result name `x`");
-    check(
-        with(|i| i.provides[0].params[1].name = "text".into()),
-        "provide `give`",
-        "duplicate parameter or result name `text`",
-    );
+    check(with(|i| i.provides[0].params[1].name = "text".into()), "provide `give`", "duplicate parameter or result name `text`");
     check(with(|i| i.provides[1].doc = " \n\t".into()), "provide `double`", "doc is blank");
     check(with(|i| i.provides[1].doc = "".into()), "provide `double`", "doc is blank");
 }
@@ -535,11 +524,13 @@ fn rule4_signature() {
     check(with(|i| i.provides[1].params[0].ty = ApiType::I64), "provide `double`", "signature");
     check(with(|i| i.provides[1].results.clear()), "provide `double`", "signature");
     // bool and entity lower like i32 and i64
-    assert!(Module::new(with(|i| {
-        i.provides[1].params[0].ty = ApiType::Bool;
-        i.provides[0].results[0].ty = ApiType::Entity;
-    }))
-    .is_ok());
+    assert!(
+        Module::new(with(|i| {
+            i.provides[1].params[0].ty = ApiType::Bool;
+            i.provides[0].results[0].ty = ApiType::Entity;
+        }))
+        .is_ok()
+    );
 }
 
 #[test]
@@ -559,11 +550,7 @@ fn rule5_scalar_results() {
 
 #[test]
 fn rule6_listed_structs() {
-    check(
-        with(|i| i.provides[0].params[1].ty = ApiType::Struct("Missing".into())),
-        "provide `give`",
-        "struct `Missing` is not listed",
-    );
+    check(with(|i| i.provides[0].params[1].ty = ApiType::Struct("Missing".into())), "provide `give`", "struct `Missing` is not listed");
     // A copied struct may be used as well as an own one.
     assert!(Module::new(with(|i| i.provides[0].params[1].ty = ApiType::Struct("Transform".into()))).is_ok());
 }
@@ -742,11 +729,7 @@ fn rule9_provided_events() {
     check(with(|i| i.events[1].name = "dropped".into()), "event `dropped`", "duplicate event name");
     check(with(|i| i.events[1].name = "give".into()), "event `give`", "a provide has the same name");
     check(with(|i| i.events[1].doc = "  ".into()), "event `emptied`", "doc is blank");
-    check(
-        with(|i| i.events[0].payload = Some("Missing".into())),
-        "event `dropped`",
-        "payload struct `Missing` is not listed",
-    );
+    check(with(|i| i.events[0].payload = Some("Missing".into())), "event `dropped`", "payload struct `Missing` is not listed");
     // A copied struct may be a payload too.
     assert!(Module::new(with(|i| i.events[0].payload = Some("Transform".into()))).is_ok());
     let mk = |k: usize| ProvidedEvent { name: format!("e{k}"), ..emptied() };

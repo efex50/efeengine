@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use efeengine_core::input::{InputEvent, InputEventKind, MouseButton, ElementState, WindowId};
+use efeengine_core::input::{ElementState, InputEvent, InputEventKind, MouseButton, WindowId};
 use efeengine_core::prelude::*;
 use efeengine_core::window::WindowDesc;
 use efeengine_ui::*;
@@ -66,9 +66,7 @@ fn setup() -> (Engine, Rc<RefCell<Log>>) {
     let mut engine = Engine::with_config(EngineConfig { fixed_dt: DT, ..EngineConfig::headless() }).unwrap();
     let l = log.clone();
     let l2 = log.clone();
-    engine
-        .add_plugin(UiPlugin::with_backend(Rec::new(&l)).with_window_backends(move |_| Some(Box::new(Rec::new(&l2)))))
-        .unwrap();
+    engine.add_plugin(UiPlugin::with_backend(Rec::new(&l)).with_window_backends(move |_| Some(Box::new(Rec::new(&l2))))).unwrap();
     (engine, log)
 }
 
@@ -127,7 +125,11 @@ fn a_window_gets_its_own_backend_once_it_exists_and_has_a_layer() {
     let n = notes(&log, map.0);
     assert_eq!(n[0], "init (200.0, 100.0)", "{n:?}");
     // the new instance was synced with the whole tree and sees its own layer only
-    assert!(n.iter().any(|s| s == "sync 6 changes, 1 layers of mine") || n.iter().any(|s| s.starts_with("sync") && s.ends_with("1 layers of mine")), "{n:?}");
+    assert!(
+        n.iter().any(|s| s == "sync 6 changes, 1 layers of mine")
+            || n.iter().any(|s| s.starts_with("sync") && s.ends_with("1 layers of mine")),
+        "{n:?}"
+    );
     // later changes reach every instance
     let main_notes = notes(&log, 0);
     assert!(main_notes.iter().any(|s| s.starts_with("sync") && s.ends_with("1 layers of mine")), "{main_notes:?}");
@@ -140,7 +142,13 @@ fn input_goes_to_the_backend_of_its_window_and_capture_is_merged() {
     engine.resources_mut().get_mut::<UiTree>().unwrap().layer_in(map, "hud", Layer::top_left(0));
     engine.run_frames(2, DT);
     log.borrow_mut().entries.clear();
-    let press = |w: WindowId| InputEvent::with_time(InputEventKind::MouseButton { button: MouseButton::Left, state: ElementState::Pressed, pos: (1.0, 1.0) }, 0, w);
+    let press = |w: WindowId| {
+        InputEvent::with_time(
+            InputEventKind::MouseButton { button: MouseButton::Left, state: ElementState::Pressed, pos: (1.0, 1.0) },
+            0,
+            w,
+        )
+    };
     engine.inject(press(map));
     engine.run_frames(1, DT);
     assert_eq!(notes(&log, map.0), vec!["input window 1"]);

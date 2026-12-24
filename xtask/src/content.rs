@@ -143,9 +143,7 @@ pub fn package(project: &Project, ex: &Example, out: &Path) -> Result<()> {
     }
     copy_content(&example, out)?;
     let index = crate::mods::game_index_path(project, ex);
-    assemble_scripts(&scripts, out, index.is_file().then_some(index.as_path()), &|index, name| {
-        crate::mods::fragments_for(ex, index, name)
-    })
+    assemble_scripts(&scripts, out, index.is_file().then_some(index.as_path()), &|index, name| crate::mods::fragments_for(ex, index, name))
 }
 
 #[cfg(test)]
@@ -218,10 +216,7 @@ mod tests {
 
     #[test]
     fn used_scripts_are_not_roots() {
-        let ex = Dir::new(
-            "roots",
-            &[("main.efa", "use \"./lib.efa\" as l\n  use \"other.efa\"\n"), ("lib.efa", ""), ("other.efa", "")],
-        );
+        let ex = Dir::new("roots", &[("main.efa", "use \"./lib.efa\" as l\n  use \"other.efa\"\n"), ("lib.efa", ""), ("other.efa", "")]);
         assert_eq!(script_roots(&ex.0).unwrap(), vec![ex.0.join("main.efa")]);
         assert_eq!(used_file("user \"a.efa\""), None);
     }

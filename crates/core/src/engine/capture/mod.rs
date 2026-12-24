@@ -52,7 +52,16 @@ pub struct CaptureConfig {
 
 impl CaptureConfig {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into(), size: None, seconds: 5.0, fps: 60, video: false, shots: Vec::new(), script: Script::default(), realtime: false }
+        Self {
+            dir: dir.into(),
+            size: None,
+            seconds: 5.0,
+            fps: 60,
+            video: false,
+            shots: Vec::new(),
+            script: Script::default(),
+            realtime: false,
+        }
     }
 
     /// The capture asked for by the environment; `Ok(None)` without `EFE_CAPTURE`.
@@ -65,16 +74,33 @@ impl CaptureConfig {
         let mut c = Self::new(dir);
         if let Some(v) = var("EFE_CAPTURE_SIZE") {
             let size = v.split_once('x').and_then(|(w, h)| Some((w.trim().parse().ok()?, h.trim().parse().ok()?)));
-            c.size = Some(size.filter(|&(w, h): &(u32, u32)| (1..=8192).contains(&w) && (1..=8192).contains(&h)).ok_or_else(|| format!("EFE_CAPTURE_SIZE={v:?}: expected WIDTHxHEIGHT"))?);
+            c.size = Some(
+                size.filter(|&(w, h): &(u32, u32)| (1..=8192).contains(&w) && (1..=8192).contains(&h))
+                    .ok_or_else(|| format!("EFE_CAPTURE_SIZE={v:?}: expected WIDTHxHEIGHT"))?,
+            );
         }
         if let Some(v) = var("EFE_CAPTURE_SECONDS") {
-            c.seconds = v.trim().parse().ok().filter(|s: &f64| s.is_finite() && *s >= 0.0).ok_or_else(|| format!("EFE_CAPTURE_SECONDS={v:?}: expected seconds"))?;
+            c.seconds = v
+                .trim()
+                .parse()
+                .ok()
+                .filter(|s: &f64| s.is_finite() && *s >= 0.0)
+                .ok_or_else(|| format!("EFE_CAPTURE_SECONDS={v:?}: expected seconds"))?;
         }
         if let Some(v) = var("EFE_CAPTURE_FPS") {
-            c.fps = v.trim().parse().ok().filter(|f| (1..=1000).contains(f)).ok_or_else(|| format!("EFE_CAPTURE_FPS={v:?}: expected 1..=1000"))?;
+            c.fps = v
+                .trim()
+                .parse()
+                .ok()
+                .filter(|f| (1..=1000).contains(f))
+                .ok_or_else(|| format!("EFE_CAPTURE_FPS={v:?}: expected 1..=1000"))?;
         }
         if let Some(v) = var("EFE_CAPTURE_SHOTS") {
-            c.shots = v.split(',').map(|s| s.trim().parse().ok().filter(|s: &f64| s.is_finite() && *s >= 0.0)).collect::<Option<_>>().ok_or_else(|| format!("EFE_CAPTURE_SHOTS={v:?}: expected seconds separated by commas"))?;
+            c.shots = v
+                .split(',')
+                .map(|s| s.trim().parse().ok().filter(|s: &f64| s.is_finite() && *s >= 0.0))
+                .collect::<Option<_>>()
+                .ok_or_else(|| format!("EFE_CAPTURE_SHOTS={v:?}: expected seconds separated by commas"))?;
         }
         if let Some(v) = var("EFE_CAPTURE_INPUT") {
             c.script = Script::parse(&v)?;
@@ -233,10 +259,26 @@ mod tests {
     fn env_parsing() {
         assert_eq!(vars(&[("EFE_CAPTURE_SECONDS", "3")]), Ok(None), "off without EFE_CAPTURE");
         assert_eq!(vars(&[("EFE_CAPTURE", "out")]), Ok(Some(CaptureConfig::new("out"))));
-        let c = vars(&[("EFE_CAPTURE", "out"), ("EFE_CAPTURE_SIZE", "320x200"), ("EFE_CAPTURE_SECONDS", "1.5"), ("EFE_CAPTURE_FPS", "30"),
-            ("EFE_CAPTURE_SHOTS", "0, 1.25"), ("EFE_CAPTURE_VIDEO", "1"), ("EFE_CAPTURE_REALTIME", "0")]).unwrap().unwrap();
+        let c = vars(&[
+            ("EFE_CAPTURE", "out"),
+            ("EFE_CAPTURE_SIZE", "320x200"),
+            ("EFE_CAPTURE_SECONDS", "1.5"),
+            ("EFE_CAPTURE_FPS", "30"),
+            ("EFE_CAPTURE_SHOTS", "0, 1.25"),
+            ("EFE_CAPTURE_VIDEO", "1"),
+            ("EFE_CAPTURE_REALTIME", "0"),
+        ])
+        .unwrap()
+        .unwrap();
         assert_eq!((c.size, c.frames(), c.shots.as_slice(), c.video, c.realtime), (Some((320, 200)), 45, &[0.0, 1.25][..], true, false));
-        for bad in [("EFE_CAPTURE_SIZE", "320"), ("EFE_CAPTURE_SIZE", "0x5"), ("EFE_CAPTURE_SECONDS", "-1"), ("EFE_CAPTURE_FPS", "0"), ("EFE_CAPTURE_SHOTS", "1,x"), ("EFE_CAPTURE_INPUT", "nope")] {
+        for bad in [
+            ("EFE_CAPTURE_SIZE", "320"),
+            ("EFE_CAPTURE_SIZE", "0x5"),
+            ("EFE_CAPTURE_SECONDS", "-1"),
+            ("EFE_CAPTURE_FPS", "0"),
+            ("EFE_CAPTURE_SHOTS", "1,x"),
+            ("EFE_CAPTURE_INPUT", "nope"),
+        ] {
             assert!(vars(&[("EFE_CAPTURE", "out"), bad]).is_err(), "{bad:?}");
         }
     }

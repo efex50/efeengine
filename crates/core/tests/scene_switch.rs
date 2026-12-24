@@ -35,7 +35,13 @@ fn engine() -> (Engine, Log) {
 }
 
 fn scene(name: &str, systems: &[&str], coins: &[i32]) -> Scene {
-    let mut s = Scene { format: 1, name: name.into(), requires: vec![], systems: systems.iter().map(|s| s.to_string()).collect(), entities: vec![] };
+    let mut s = Scene {
+        format: 1,
+        name: name.into(),
+        requires: vec![],
+        systems: systems.iter().map(|s| s.to_string()).collect(),
+        entities: vec![],
+    };
     let text = coins.iter().map(|v| format!("(components: {{ \"Coin\": {{ \"value\": {v} }} }})")).collect::<Vec<_>>().join(",");
     let full = format!("Scene(format: 1, name: \"{name}\", entities: [{text}])");
     s.entities = Scene::from_ron(&full).unwrap().entities;

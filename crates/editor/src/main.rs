@@ -5,23 +5,23 @@ use std::collections::BTreeMap;
 
 use efeengine_editor::build::{self, BuildState, LineKind};
 use efeengine_editor::cli::{Cli, parse_cli};
+use efeengine_editor::config::{self, Config};
 use efeengine_editor::conn::ConnState;
 use efeengine_editor::doctor;
 use efeengine_editor::edit::{self, Entry, InputKind, Op, Schema, Target, UndoStack};
-use efeengine_editor::config::{self, Config};
-use efeengine_editor::projects::{self, OpenProject};
-use efeengine_editor::route::{Nav, Route};
-use efeengine_editor::{gizmo, place};
-use std::path::{Path, PathBuf};
 use efeengine_editor::model::*;
+use efeengine_editor::projects::{self, OpenProject};
 use efeengine_editor::restart::{self, Action, Restart};
+use efeengine_editor::route::{Nav, Route};
 use efeengine_editor::runner;
 use efeengine_editor::worker::{self, Event, Handle};
+use efeengine_editor::{gizmo, place};
 use efeengine_editor_link::protocol::{ComponentInfo, EntityInfo, GizmoMode, LogLine, Mode, Reply, Request, StageInfo};
 use iced::time::{self, milliseconds};
 use iced::widget::{Widget, button, checkbox, column, container, row, scrollable, space, text, text_input};
 use iced::{Element, Fill, Font, Subscription, Theme, keyboard};
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
 
 fn main() -> iced::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -31,7 +31,9 @@ fn main() -> iced::Result {
             let (c, n) = config::load(&d);
             (Some(d), c, n)
         }
-        None => (None, Config::default(), Some("no user config directory (set HOME or XDG_CONFIG_HOME): settings are not saved".to_string())),
+        None => {
+            (None, Config::default(), Some("no user config directory (set HOME or XDG_CONFIG_HOME): settings are not saved".to_string()))
+        }
     };
     let cli = match parse_cli(&args, &cwd) {
         Ok(c) => c,
@@ -43,12 +45,16 @@ fn main() -> iced::Result {
             std::process::exit(2);
         }
     };
-    iced::application(move || Editor::new(cli.clone(), config_dir.clone(), config.clone(), config_notice.clone()), Editor::update, Editor::view)
-        .title("efeengine editor")
-        .subscription(Editor::subscription)
-        .theme(|_: &Editor| Theme::Dark)
-        .window_size((1280.0, 800.0))
-        .run()
+    iced::application(
+        move || Editor::new(cli.clone(), config_dir.clone(), config.clone(), config_notice.clone()),
+        Editor::update,
+        Editor::view,
+    )
+    .title("efeengine editor")
+    .subscription(Editor::subscription)
+    .theme(|_: &Editor| Theme::Dark)
+    .window_size((1280.0, 800.0))
+    .run()
 }
 
 #[derive(Debug, Clone)]
@@ -189,7 +195,11 @@ struct Editor {
 impl Pages {
     /// Recent projects that still exist, as (name, file).
     fn recent_names(&self) -> Vec<(String, PathBuf)> {
-        self.recent.iter().filter(|r| !r.missing).map(|r| (r.name.clone().unwrap_or_else(|| "(unreadable)".into()), r.file.clone())).collect()
+        self.recent
+            .iter()
+            .filter(|r| !r.missing)
+            .map(|r| (r.name.clone().unwrap_or_else(|| "(unreadable)".into()), r.file.clone()))
+            .collect()
     }
 }
 
@@ -294,7 +304,8 @@ impl Editor {
             Route::DeleteProject(dir) => {
                 self.pages.delete_name.clear();
                 self.pages.delete_error = None;
-                self.pages.delete_project_name = efeengine_project::find(&dir).filter(|f| f.parent() == Some(dir.as_path())).and_then(|f| projects::project_name(&f));
+                self.pages.delete_project_name =
+                    efeengine_project::find(&dir).filter(|f| f.parent() == Some(dir.as_path())).and_then(|f| projects::project_name(&f));
                 self.pages.delete_size = projects::dir_size(&dir, projects::SIZE_WALK_CAP);
                 self.pages.delete_dir = dir;
             }
@@ -350,7 +361,11 @@ impl Editor {
                     let despawn = Op::Despawn { target: Target::EditorId(editor_id.clone()) };
                     if undo { entry.redo = despawn } else { entry.undo = despawn }
                 }
-                if undo { self.history.finish_undo(entry) } else { self.history.finish_redo(entry) }
+                if undo {
+                    self.history.finish_undo(entry)
+                } else {
+                    self.history.finish_redo(entry)
+                }
                 self.notice = Some(if undo { "undone" } else { "redone" }.into());
             }
         } else if let (true, Some(entry)) = (is_edit && !failed && self.mode == Mode::Edit, edit::inverse(request, reply)) {
@@ -515,10 +530,11 @@ impl Editor {
             }
             (request, Reply::Despawned { owned, editor_id, .. }) => {
                 let gone = match &request {
-                    Request::Despawn { entity, editor_id: id } => self
-                        .selected
-                        .as_ref()
-                        .is_some_and(|s| Some(s.entity) == *entity || (s.editor_id.is_some() && s.editor_id == *id) || (s.editor_id.is_some() && s.editor_id == editor_id)),
+                    Request::Despawn { entity, editor_id: id } => self.selected.as_ref().is_some_and(|s| {
+                        Some(s.entity) == *entity
+                            || (s.editor_id.is_some() && s.editor_id == *id)
+                            || (s.editor_id.is_some() && s.editor_id == editor_id)
+                    }),
                     _ => false,
                 };
                 if gone {
@@ -527,7 +543,11 @@ impl Editor {
                     self.buffers.clear();
                     self.sync_selection();
                 }
-                self.notice = Some(if owned { "despawned".into() } else { "despawned (it was not owned by the scene, so it was never saved)".to_string() });
+                self.notice = Some(if owned {
+                    "despawned".into()
+                } else {
+                    "despawned (it was not owned by the scene, so it was never saved)".to_string()
+                });
                 self.refresh_lists();
             }
             (_, Reply::Schema { schema }) => self.schema = edit::parse_schema(&schema),
@@ -1037,7 +1057,11 @@ impl Editor {
 
     fn delete_page(&self) -> Element<'_, Message> {
         let p = &self.pages;
-        let size = format!("{}{}", projects::human_size(p.delete_size.0), if p.delete_size.1 { " or more (not everything was counted)" } else { "" });
+        let size = format!(
+            "{}{}",
+            projects::human_size(p.delete_size.0),
+            if p.delete_size.1 { " or more (not everything was counted)" } else { "" }
+        );
         let matches = p.delete_project_name.as_deref() == Some(p.delete_name.as_str());
         let mut items: Vec<Element<'_, Message>> = vec![
             text(format!("Project: {}", p.delete_project_name.as_deref().unwrap_or("(unreadable)"))).boxed(),
@@ -1089,7 +1113,11 @@ impl Editor {
             checkbox(self.release).label("release").on_toggle(Message::Release),
             gate("Build", Message::Build, self.build.can_build(has_pkg)),
             gate("Run", Message::Run, self.build.can_run(has_pkg)),
-            gate("Rebuild and restart", Message::RebuildRestart, self.restart.can_begin(has_pkg, self.build.building(), self.conn.is_connected())),
+            gate(
+                "Rebuild and restart",
+                Message::RebuildRestart,
+                self.restart.can_begin(has_pkg, self.build.building(), self.conn.is_connected())
+            ),
             gate("Stop", Message::Stop, self.build.can_stop()),
             button("Doctor").on_press(Message::Doctor),
             text(if has_pkg { "" } else { "start with --package <name> to build and run" }).size(12),
@@ -1121,9 +1149,12 @@ impl Editor {
         .spacing(8)
         .height(Fill);
 
-        let bottom = row![panel("Log", self.log_panel()).width(Fill), panel("Errors", self.errors_panel()).width(Fill)].spacing(8).height(220);
+        let bottom =
+            row![panel("Log", self.log_panel()).width(Fill), panel("Errors", self.errors_panel()).width(Fill)].spacing(8).height(220);
         let banner = self.build.toolchain_missing.then(|| {
-            row![text(self.build.notice.clone().unwrap_or_default()), button("Open rustup.rs").on_press(Message::OpenRustup)].spacing(10).align_y(iced::Center)
+            row![text(self.build.notice.clone().unwrap_or_default()), button("Open rustup.rs").on_press(Message::OpenRustup)]
+                .spacing(10)
+                .align_y(iced::Center)
         });
         let mut all = vec![top.boxed()];
         all.extend(banner.map(|b| b.boxed()));
@@ -1209,7 +1240,11 @@ impl Editor {
                 let name = if bits == 0 {
                     "none".to_string()
                 } else {
-                    self.entities.iter().find(|e| e.entity == bits).map(entity_label).unwrap_or_else(|| format!("#{bits} (not in the list)"))
+                    self.entities
+                        .iter()
+                        .find(|e| e.entity == bits)
+                        .map(entity_label)
+                        .unwrap_or_else(|| format!("#{bits} (not in the list)"))
                 };
                 let picking = self.picking.as_ref() == Some(&key);
                 let (c, f) = key.clone();
@@ -1222,7 +1257,9 @@ impl Editor {
                 .spacing(8)
                 .boxed()
             }
-            InputKind::ReadOnly(note) => row![label, text(format_value(value)).font(Font::MONOSPACE), text(format!("({note})")).size(12)].spacing(8).boxed(),
+            InputKind::ReadOnly(note) => {
+                row![label, text(format_value(value)).font(Font::MONOSPACE), text(format!("({note})")).size(12)].spacing(8).boxed()
+            }
         }
     }
 
@@ -1238,7 +1275,10 @@ impl Editor {
     /// handles are drawn by the game in edit mode; there is no mouse dragging in its window yet.
     fn gizmo_panel(&self) -> impl Widget<Message> {
         let modes = row(gizmo::MODES.iter().map(|&m| {
-            button(gizmo::label(m)).style(if self.gizmo == m { button::primary } else { button::secondary }).on_press(Message::Gizmo(m)).boxed()
+            button(gizmo::label(m))
+                .style(if self.gizmo == m { button::primary } else { button::secondary })
+                .on_press(Message::Gizmo(m))
+                .boxed()
         }))
         .spacing(6);
         let mut items = vec![modes.boxed()];
@@ -1248,11 +1288,13 @@ impl Editor {
             (None, _) => items.push(text("select an entity").size(13).boxed()),
             (Some(_), None) => items.push(text("the selected entity has no Transform").size(13).boxed()),
             (Some(_), Some(v)) => {
-                if let Some((cs, fs)) = self.schema.get("Transform").and_then(|cs| cs.fields.iter().find(|x| x.name == f).map(|x| (cs, x))) {
+                if let Some((cs, fs)) = self.schema.get("Transform").and_then(|cs| cs.fields.iter().find(|x| x.name == f).map(|x| (cs, x)))
+                {
                     items.push(self.field_row("Transform", f, &v, edit::input_kind(cs, fs)));
                 }
                 for (i, axis) in gizmo::axes(&v).into_iter().enumerate() {
-                    let mut r = vec![text(if axis.is_empty() { f.to_string() } else { axis.to_string() }).width(70).font(Font::MONOSPACE).boxed()];
+                    let mut r =
+                        vec![text(if axis.is_empty() { f.to_string() } else { axis.to_string() }).width(70).font(Font::MONOSPACE).boxed()];
                     for step in gizmo::STEPS.iter().rev().map(|s| -s).chain(gizmo::STEPS) {
                         r.push(button(text(format!("{step:+}")).size(13)).on_press(Message::Nudge(i, step)).boxed());
                     }
@@ -1341,8 +1383,13 @@ impl Editor {
     }
 
     fn log_panel(&self) -> impl Widget<Message> {
-        let lines = self.logs.iter().filter(|l| log_visible(l, self.warnings_only)).map(|l| text(log_label(l)).font(Font::MONOSPACE).size(13).boxed());
-        let toggle = button(if self.warnings_only { "show all" } else { "warnings only" }).on_press(Message::WarningsOnly(!self.warnings_only));
+        let lines = self
+            .logs
+            .iter()
+            .filter(|l| log_visible(l, self.warnings_only))
+            .map(|l| text(log_label(l)).font(Font::MONOSPACE).size(13).boxed());
+        let toggle =
+            button(if self.warnings_only { "show all" } else { "warnings only" }).on_press(Message::WarningsOnly(!self.warnings_only));
         column![toggle, scrollable(column(lines)).width(Fill).height(Fill).anchor_bottom()].spacing(4)
     }
 }

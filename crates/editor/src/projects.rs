@@ -19,7 +19,11 @@ pub fn load_project(file: &Path) -> Result<OpenProject, Vec<String>> {
     let text = std::fs::read_to_string(file).map_err(|e| vec![format!("the project file cannot be read: {e}")])?;
     let project = efeengine_project::parse(&text).map_err(|e| vec![format!("the project file is not valid: {e}")])?;
     let issues = efeengine_project::check_project(&project, &dir);
-    if issues.is_empty() { Ok(OpenProject { file: file.to_path_buf(), dir, project }) } else { Err(issues.iter().map(|i| i.to_string()).collect()) }
+    if issues.is_empty() {
+        Ok(OpenProject { file: file.to_path_buf(), dir, project })
+    } else {
+        Err(issues.iter().map(|i| i.to_string()).collect())
+    }
 }
 
 /// One project found in the projects folder.
@@ -119,7 +123,9 @@ pub fn delete_project(dir: &Path, typed_name: &str, game_running: bool) -> Resul
     if dir.parent().is_none() {
         return Err("refusing to delete a root folder".into());
     }
-    let file = efeengine_project::find(dir).filter(|f| f.parent() == Some(dir)).ok_or_else(|| "the folder does not directly contain a .efproj file: refusing to delete it".to_string())?;
+    let file = efeengine_project::find(dir)
+        .filter(|f| f.parent() == Some(dir))
+        .ok_or_else(|| "the folder does not directly contain a .efproj file: refusing to delete it".to_string())?;
     let text = std::fs::read_to_string(&file).map_err(|e| format!("the project file cannot be read: {e}"))?;
     let project = efeengine_project::parse(&text).map_err(|e| format!("not a valid project file ({e}): refusing to delete"))?;
     if typed_name != project.name {

@@ -56,12 +56,8 @@ impl EntityBuilder {
     /// Construct a `Bundle` suitable for spawning
     pub fn build(&mut self) -> BuiltEntity<'_> {
         self.inner.info.sort_unstable_by_key(|x| x.0);
-        self.inner
-            .ids
-            .extend(self.inner.info.iter().map(|x| x.0.id()));
-        BuiltEntity {
-            builder: &mut self.inner,
-        }
+        self.inner.ids.extend(self.inner.info.iter().map(|x| x.0.id()));
+        BuiltEntity { builder: &mut self.inner }
     }
 
     /// Checks to see if the component of type `T` exists
@@ -165,11 +161,7 @@ impl EntityBuilderClone {
     /// the most recently added one.
     pub fn add<T: Component + Clone>(&mut self, mut component: T) -> &mut Self {
         unsafe {
-            self.inner.add(
-                (&mut component as *mut T).cast(),
-                TypeInfo::of::<T>(),
-                DynamicClone::new::<T>(),
-            );
+            self.inner.add((&mut component as *mut T).cast(), TypeInfo::of::<T>(), DynamicClone::new::<T>());
         }
         core::mem::forget(component);
         self
@@ -277,12 +269,7 @@ impl From<BuiltEntityClone> for EntityBuilderClone {
         x.0.ids.clear();
         // Rebuild indices to allow component access via EntityBuilderClone API
         x.0.indices.clear();
-        x.0.indices.extend(
-            x.0.info
-                .iter()
-                .enumerate()
-                .map(|(i, info)| (info.0.id(), i)),
-        );
+        x.0.indices.extend(x.0.info.iter().enumerate().map(|(i, info)| (info.0.id(), i)));
         EntityBuilderClone { inner: x.0 }
     }
 }
@@ -323,12 +310,7 @@ impl<M> Common<M> {
         self.info.iter().map(|(info, _, _)| info.id())
     }
 
-    unsafe fn grow(
-        min_size: usize,
-        cursor: usize,
-        align: usize,
-        storage: NonNull<u8>,
-    ) -> (NonNull<u8>, Layout) {
+    unsafe fn grow(min_size: usize, cursor: usize, align: usize, storage: NonNull<u8>) -> (NonNull<u8>, Layout) {
         let layout = Layout::from_size_align(min_size.next_power_of_two().max(64), align).unwrap();
         let new_storage = NonNull::new_unchecked(alloc(layout));
         ptr::copy_nonoverlapping(storage.as_ptr(), new_storage.as_ptr(), cursor);
@@ -364,8 +346,7 @@ impl<M> Common<M> {
                 let end = offset + ty.layout().size();
                 if end > self.layout.size() || ty.layout().align() > self.layout.align() {
                     let new_align = self.layout.align().max(ty.layout().align());
-                    let (new_storage, new_layout) =
-                        Self::grow(end, self.cursor, new_align, self.storage);
+                    let (new_storage, new_layout) = Self::grow(end, self.cursor, new_align, self.storage);
                     if self.layout.size() != 0 {
                         dealloc(self.storage.as_ptr(), self.layout);
                     }
@@ -429,11 +410,7 @@ impl Clone for Common<DynamicClone> {
             };
             for &(_, offset, ref clone) in &self.info {
                 (clone.func)(self.storage.as_ptr().add(offset), &mut |src, ty| {
-                    result
-                        .storage
-                        .as_ptr()
-                        .add(offset)
-                        .copy_from_nonoverlapping(src, ty.layout().size())
+                    result.storage.as_ptr().add(offset).copy_from_nonoverlapping(src, ty.layout().size())
                 });
             }
             result

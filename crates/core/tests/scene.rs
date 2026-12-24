@@ -87,7 +87,10 @@ fn bad_files_fail_without_changing_the_world() {
             "Scene(format: 1, name: \"x\", entities: [(components: {\"Coin\": {\"value\": 1}}), (components: {\"Coin\": {\"valu\": 1}})])",
             "entity 1: `Coin`: field `valu`",
         ),
-        ("Scene(format: 1, name: \"x\", entities: [(components: {\"Coin\": {\"value\": 1}}), (components: {\"Coin\": {\"value\": 5000000000}})])", "field `value`"),
+        (
+            "Scene(format: 1, name: \"x\", entities: [(components: {\"Coin\": {\"value\": 1}}), (components: {\"Coin\": {\"value\": 5000000000}})])",
+            "field `value`",
+        ),
     ];
     for (text, want) in cases {
         let err = e.load_scene_str(text).expect_err(text);

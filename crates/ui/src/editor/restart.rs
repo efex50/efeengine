@@ -6,9 +6,9 @@
 //! the editor keeps running and reports the error.
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, channel};
-use std::sync::Mutex;
 
 use efeengine_core::prelude::*;
 use efeengine_project::build::{CommandSpec, build_command, command, game_binary, run_build, snapshot_file, target_dir, with_restore};
@@ -223,7 +223,8 @@ pub(super) fn poll(cx: &mut Ctx) {
             match spawn_new_game(&cfg) {
                 Ok(()) => std::process::exit(0),
                 Err(err) => {
-                    cx.commands.engine_task(move |e| edit::say(e, format!("Rebuild succeeded but the new game could not start: {err}"), true));
+                    cx.commands
+                        .engine_task(move |e| edit::say(e, format!("Rebuild succeeded but the new game could not start: {err}"), true));
                 }
             }
         }
@@ -254,11 +255,7 @@ pub(crate) fn restore_and_mode(cx: &mut Ctx) -> Option<EditorMode> {
     if state.detached {
         cx.commands.engine_task(|e| viewport::set_detached(e, true));
     }
-    if std::env::var_os("EFE_EDITOR_START").is_some_and(|v| v == "edit") {
-        Some(EditorMode::Edit)
-    } else {
-        Some(state.mode.into())
-    }
+    if std::env::var_os("EFE_EDITOR_START").is_some_and(|v| v == "edit") { Some(EditorMode::Edit) } else { Some(state.mode.into()) }
 }
 
 #[cfg(test)]
@@ -283,7 +280,13 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("efe_restore_state_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("state.ron");
-        let state = EditorRestoreState { camera: (1.0, 2.0, 3.0), selected: Some(4), mode: RestoreMode::Edit, detached: false, window_size: (0, 0) };
+        let state = EditorRestoreState {
+            camera: (1.0, 2.0, 3.0),
+            selected: Some(4),
+            mode: RestoreMode::Edit,
+            detached: false,
+            window_size: (0, 0),
+        };
         state.save(&path).unwrap();
         assert_eq!(EditorRestoreState::load(&path), Some(state));
         assert_eq!(EditorRestoreState::load(&dir.join("missing.ron")), None);

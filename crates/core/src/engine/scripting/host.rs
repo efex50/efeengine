@@ -9,7 +9,12 @@ use efevm::{Exit, ExportKind, Instance, Module, SpawnError, Trap};
 use hecs::{Entity, World};
 
 use super::{ModuleId, ScriptEvent, ScriptEventError};
-use crate::engine::{commands::Commands, input::InputState, time::Time, types::{CompError, TypeRegistry}};
+use crate::engine::{
+    commands::Commands,
+    input::InputState,
+    time::Time,
+    types::{CompError, TypeRegistry},
+};
 
 /// Severity of a script log line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -339,7 +344,12 @@ impl ScriptHost {
                 *n += 1;
                 if *n == 1 {
                     let name = self.module_name(id).unwrap_or("?").to_string();
-                    self.log(LogLevel::Warn, format!("[{name}] spawn pool is empty; engine.world.spawn returns the null handle (the pool grows for the next frame)"));
+                    self.log(
+                        LogLevel::Warn,
+                        format!(
+                            "[{name}] spawn pool is empty; engine.world.spawn returns the null handle (the pool grows for the next frame)"
+                        ),
+                    );
                 }
                 None
             }

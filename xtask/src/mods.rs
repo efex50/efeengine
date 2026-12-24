@@ -52,10 +52,7 @@ fn folder_name(dir: &Path) -> String {
 /// Packs `mods` in passes against `game` and the fragments of the mods packed before them.
 /// Returns the packed mods (folder, result) and the last error of each mod that could not be
 /// packed (by folder name).
-fn pack_loop(
-    game: efescript::pack::ApiIndex,
-    mods: &[PathBuf],
-) -> (Vec<(PathBuf, efescript::pack::Packed)>, BTreeMap<String, String>) {
+fn pack_loop(game: efescript::pack::ApiIndex, mods: &[PathBuf]) -> (Vec<(PathBuf, efescript::pack::Packed)>, BTreeMap<String, String>) {
     let mut indices = vec![game];
     let mut done: Vec<(PathBuf, efescript::pack::Packed)> = vec![];
     let mut last_err: BTreeMap<String, String> = BTreeMap::new();
@@ -232,11 +229,7 @@ pub fn install_native(project: &Project, ex: &Example, index: &Path, dest: &Path
     }
     if !mods.is_empty() {
         if !index.is_file() {
-            bail!(
-                "the mods of {} are packed against the game's API index, which is missing: {}",
-                ex.dir,
-                index.display()
-            );
+            bail!("the mods of {} are packed against the game's API index, which is missing: {}", ex.dir, index.display());
         }
         step(format!("checking {} mod(s) of {}", mods.len(), ex.dir));
         pack_all(index, &mods, &project.target_dir.join("mods").join(&ex.dir))?;
@@ -290,11 +283,7 @@ pub fn pack_into(project: &Project, ex: &Example, index: &Path, dest: &Path) -> 
         return Ok(());
     }
     if !index.is_file() {
-        bail!(
-            "the mods of {} are packed against the game's API index, which is missing: {}",
-            ex.dir,
-            index.display()
-        );
+        bail!("the mods of {} are packed against the game's API index, which is missing: {}", ex.dir, index.display());
     }
     step(format!("packing {} mod(s) of {}", mods.len(), ex.dir));
     let out = project.target_dir.join("mods").join(&ex.dir);

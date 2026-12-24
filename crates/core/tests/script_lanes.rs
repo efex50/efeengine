@@ -3,12 +3,12 @@
 
 use std::sync::{Arc, Mutex};
 
+use efeengine_core::ecs::entity_to_bits;
 use efeengine_core::efevm::ValType::{F32, I64};
 use efeengine_core::efevm::*;
+use efeengine_core::mods::ModOptions;
 use efeengine_core::prelude::*;
-use efeengine_core::scripting::{LogLevel};
-use efeengine_core::mods::{ModOptions};
-use efeengine_core::ecs::{entity_to_bits};
+use efeengine_core::scripting::LogLevel;
 
 type Reports = Arc<Mutex<Vec<i64>>>;
 
@@ -18,13 +18,10 @@ fn engine_with(threads: Threads) -> (Engine, Reports) {
     e.define_namespace("test", 1, "testgame", "Helpers of the test game.").unwrap();
     let got: Reports = Arc::new(Mutex::new(Vec::new()));
     let g = got.clone();
-    e.register_host_fn(
-        HostFn::new("test", "report").doc("Record `v` for the test.").param("v", ApiType::I64),
-        move |_c, a, _r| {
-            g.lock().unwrap().push(a.i64(0)?);
-            Ok(HostOk::Continue)
-        },
-    )
+    e.register_host_fn(HostFn::new("test", "report").doc("Record `v` for the test.").param("v", ApiType::I64), move |_c, a, _r| {
+        g.lock().unwrap().push(a.i64(0)?);
+        Ok(HostOk::Continue)
+    })
     .unwrap();
     (e, got)
 }
@@ -247,7 +244,8 @@ fn modules_joined_by_provides_share_a_lane() {
 
 /// Handles and the component data of every entity, sorted.
 fn world_dump(e: &Engine) -> Vec<(u64, u32)> {
-    let mut v: Vec<(u64, u32)> = e.world().query::<(Entity, &Transform)>().iter().map(|(en, t)| (entity_to_bits(en), t.position.x.to_bits())).collect();
+    let mut v: Vec<(u64, u32)> =
+        e.world().query::<(Entity, &Transform)>().iter().map(|(en, t)| (entity_to_bits(en), t.position.x.to_bits())).collect();
     v.sort();
     v
 }

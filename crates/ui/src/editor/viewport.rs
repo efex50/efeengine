@@ -111,7 +111,11 @@ pub fn parent_affine_of(world: &World, e: Entity) -> Affine2 {
 pub fn decompose(a: Affine2) -> Transform {
     let (x, y) = (a.matrix2.x_axis, a.matrix2.y_axis);
     let det = x.x * y.y - x.y * y.x;
-    Transform { position: a.translation, rotation: x.y.atan2(x.x), scale: Vec2::new(x.length(), if det < 0.0 { -y.length() } else { y.length() }) }
+    Transform {
+        position: a.translation,
+        rotation: x.y.atan2(x.x),
+        scale: Vec2::new(x.length(), if det < 0.0 { -y.length() } else { y.length() }),
+    }
 }
 
 fn invertible(a: &Affine2) -> bool {
@@ -138,7 +142,10 @@ pub enum Handle {
     MoveY,
     Rotate,
     /// A corner of the scale box (the signs of its local position).
-    Scale { sx: f32, sy: f32 },
+    Scale {
+        sx: f32,
+        sy: f32,
+    },
 }
 
 /// Where the gizmo of the selected entity is.
@@ -166,7 +173,12 @@ pub fn geometry(world: &World, textures: Option<&Textures>, entity: Entity, px: 
     let aff = world_affine_of(world, entity);
     match world.get::<&Sprite>(entity) {
         Ok(s) => Geom { center: aff.translation, px, frame: aff, half: sprite_size(&s, textures) * 0.5 },
-        Err(_) => Geom { center: aff.translation, px, frame: Affine2::from_angle_translation(aff.matrix2.x_axis.to_angle(), aff.translation), half: Vec2::splat(BOX_PX * px) },
+        Err(_) => Geom {
+            center: aff.translation,
+            px,
+            frame: Affine2::from_angle_translation(aff.matrix2.x_axis.to_angle(), aff.translation),
+            half: Vec2::splat(BOX_PX * px),
+        },
     }
 }
 
@@ -225,7 +237,15 @@ impl Drag {
     pub fn new(world: &World, textures: Option<&Textures>, entity: Entity, handle: Handle, ptr: Vec2, px: f32) -> Option<Drag> {
         let start = *world.get::<&Transform>(entity).ok()?;
         let g = geometry(world, textures, entity, px);
-        Some(Drag { entity, handle, start, start_ptr: ptr, start_world: world_affine_of(world, entity), parent: parent_affine_of(world, entity), frame: g.frame })
+        Some(Drag {
+            entity,
+            handle,
+            start,
+            start_ptr: ptr,
+            start_world: world_affine_of(world, entity),
+            parent: parent_affine_of(world, entity),
+            frame: g.frame,
+        })
     }
 }
 
@@ -263,7 +283,8 @@ pub fn drag_transform(d: &Drag, ptr: Vec2, grid: f32, snap_on: bool, uniform: bo
         }
         Handle::Rotate => {
             let c = d.start_world.translation;
-            let delta = ((ptr - c).to_angle() - (d.start_ptr - c).to_angle() + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+            let delta = ((ptr - c).to_angle() - (d.start_ptr - c).to_angle() + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+                - std::f32::consts::PI;
             // A mirroring parent turns the other way.
             let delta = if d.parent.matrix2.determinant() < 0.0 { -delta } else { delta };
             let mut rot = d.start.rotation + delta;
@@ -394,7 +415,11 @@ fn write_cam(world: &mut World, cam: EditorCamera, pos: Vec2, zoom: f32) {
 
 /// Spawns the editor camera (called from `EditorPlugin::build`).
 pub(super) fn spawn_camera(engine: &mut Engine) {
-    let entity = engine.world_mut().spawn((Camera { active: 0, clear_color: [0.10, 0.11, 0.14, 1.0], ..Camera::orthographic_2d() }, Transform::default(), EditorOnly));
+    let entity = engine.world_mut().spawn((
+        Camera { active: 0, clear_color: [0.10, 0.11, 0.14, 1.0], ..Camera::orthographic_2d() },
+        Transform::default(),
+        EditorOnly,
+    ));
     engine.insert_resource(EditorCamera { entity });
 }
 
@@ -602,7 +627,11 @@ pub(super) fn input(cx: &mut Ctx) {
                 let g = geometry(cx.world, textures.as_deref(), sel, px);
                 let corners = g.corners().map(|c| c.0);
                 let (lo, hi) = corners.iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(lo, hi), c| (lo.min(*c), hi.max(*c)));
-                new_cam = if cx.world.get::<&Sprite>(sel).is_ok() { frame_box((lo + hi) * 0.5, hi - lo, viewport, 0.5) } else { (g.center, zoom) };
+                new_cam = if cx.world.get::<&Sprite>(sel).is_ok() {
+                    frame_box((lo + hi) * 0.5, hi - lo, viewport, 0.5)
+                } else {
+                    (g.center, zoom)
+                };
             }
         }
     }
@@ -826,7 +855,11 @@ pub(super) fn overlay(cx: &mut Ctx) {
                     }
                     for (p, sx, sy) in c {
                         let on_it = matches!(active, Some(Handle::Scale { sx: a, sy: b }) if a == sx && b == sy);
-                        d.rect_filled(p - Vec2::splat(5.0 * px), p + Vec2::splat(5.0 * px), if on_it { [1.0, 1.0, 1.0, 1.0] } else { COL_SCALE });
+                        d.rect_filled(
+                            p - Vec2::splat(5.0 * px),
+                            p + Vec2::splat(5.0 * px),
+                            if on_it { [1.0, 1.0, 1.0, 1.0] } else { COL_SCALE },
+                        );
                     }
                 }
             }

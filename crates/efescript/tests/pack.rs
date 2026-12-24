@@ -26,10 +26,7 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(tag: &str) -> Scratch {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
         let dir = std::env::temp_dir().join(format!("efescript-pack-{tag}-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("temp dir");
         Scratch(dir)
@@ -195,11 +192,8 @@ fn log_index(game: &str, names: &[&str]) -> ApiIndex {
     r.set_game(game);
     r.define_namespace("engine.log", 1, "engine", "Logging.").unwrap();
     for name in names {
-        r.register(
-            HostFn::new("engine.log", *name).doc("Log a line.").param("text", ApiType::Str),
-            |_, _, _| Ok(efevm::HostOk::Continue),
-        )
-        .unwrap();
+        r.register(HostFn::new("engine.log", *name).doc("Log a line.").param("text", ApiType::Str), |_, _, _| Ok(efevm::HostOk::Continue))
+            .unwrap();
     }
     r.index()
 }
@@ -239,8 +233,7 @@ fn a_mod_builds_against_another_efmod() {
     let ix = pack::read_api_input(&bag_file).expect("efmod as api input");
     assert_eq!(ix.functions[0].qualified(), "bag.give");
     let shop = pack_dir(&s.path("shop"), &[&ix]).expect("shop packs against bag.efmod");
-    let imports: Vec<String> =
-        shop.module.data().imports.iter().map(|i| format!("{}.{}", i.namespace, i.name)).collect();
+    let imports: Vec<String> = shop.module.data().imports.iter().map(|i| format!("{}.{}", i.namespace, i.name)).collect();
     assert_eq!(imports, vec!["bag.give".to_string()]);
     let pkg = read_pkg(&shop.bytes);
     assert_eq!(pkg.manifest.dependencies[0].id, "bag");
@@ -391,10 +384,7 @@ results = ["r: i32"]
     assert_eq!(ix.functions[0].qualified(), "wbag.dbl");
 
     // An .efa mod can pack against the packed wasm mod's .efmod.
-    s.write(
-        "caller/mod.toml",
-        "[mod]\nid = \"caller\"\nversion = \"0.1.0\"\n[dependencies]\nwbag = \"^1\"\n",
-    );
+    s.write("caller/mod.toml", "[mod]\nid = \"caller\"\nversion = \"0.1.0\"\n[dependencies]\nwbag = \"^1\"\n");
     s.write(
         "caller/src/main.efa",
         "import wbag.dbl\nexport fn main() {\n    reg x, y\n    const.i32 x, 7\n    call wbag.dbl(x) -> y\n    ret\n}\n",
@@ -465,9 +455,7 @@ fn packs_a_buke_mod() {
 fn efmod_api_input_includes_components() {
     let s = Scratch::new("efmod-components");
     // A Buke `@component` and a mod.toml `[[meta.component]]` in the same dependency.
-    let toml = format!(
-        "{BUKE_MOD}\n[[meta.component]]\nname = \"Chest\"\nfields = [{{ name = \"gold\", type = \"i32\" }}]\n"
-    );
+    let toml = format!("{BUKE_MOD}\n[[meta.component]]\nname = \"Chest\"\nfields = [{{ name = \"gold\", type = \"i32\" }}]\n");
     s.write("gems/mod.toml", &toml);
     s.write("gems/src/main.buke", BUKE_MAIN);
     let packed = pack_dir(&s.path("gems"), &[]).unwrap_or_else(|e| panic!("{e}"));

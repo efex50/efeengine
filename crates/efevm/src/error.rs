@@ -2,16 +2,23 @@
 
 use crate::binary::DecodeError;
 use crate::op::Op;
-use crate::verify::VerifyError;
 use crate::trap::Trap;
+use crate::verify::VerifyError;
 use std::fmt;
 
 /// Failure to turn bytes or a builder into a verified module.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoadError {
-    Decode { offset: u64, error: DecodeError },
+    Decode {
+        offset: u64,
+        error: DecodeError,
+    },
     /// `func` is in the module-function index space (imports first).
-    Verify { func: Option<u32>, inst: Option<u32>, error: VerifyError },
+    Verify {
+        func: Option<u32>,
+        inst: Option<u32>,
+        error: VerifyError,
+    },
     Link(LinkError),
     Build(BuildError),
 }
@@ -20,25 +27,53 @@ pub enum LoadError {
 /// `Imports::check_module`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LinkError {
-    MissingImport { namespace: String, name: String },
+    MissingImport {
+        namespace: String,
+        name: String,
+    },
     /// `module` is the signature the module imports, `host` the registered one, both in the
     /// index spelling (`(i64, i64) -> i32`).
-    ImportTypeMismatch { namespace: String, name: String, module: String, host: String },
-    MemoryTooLarge { min_pages: u32, cap: u32 },
+    ImportTypeMismatch {
+        namespace: String,
+        name: String,
+        module: String,
+        host: String,
+    },
+    MemoryTooLarge {
+        min_pages: u32,
+        cap: u32,
+    },
     /// The module's `api` section names a namespace the host does not define.
-    UnknownNamespace { namespace: String },
+    UnknownNamespace {
+        namespace: String,
+    },
     /// The module was built against version `module` of `namespace`, the host has `host`.
-    NamespaceVersion { namespace: String, module: u32, host: u32 },
+    NamespaceVersion {
+        namespace: String,
+        module: u32,
+        host: u32,
+    },
     /// Not an error by itself: `Imports::check_module` appends it after real errors when the
     /// module's recorded index hash differs from the host's (`host` is `None` for imports not
     /// built by a `HostRegistry`). `Instance::new` never returns it.
-    ApiHash { module: u64, host: Option<u64> },
+    ApiHash {
+        module: u64,
+        host: Option<u64>,
+    },
     /// The module's section 14 refers to event `namespace.name`, which the host does not
     /// register.
-    UnknownEvent { namespace: String, name: String },
+    UnknownEvent {
+        namespace: String,
+        name: String,
+    },
     /// The module's section 14 records another payload for event `namespace.name` than the
     /// host registers. `module` and `host` are `&Name (N bytes)` or `no payload`.
-    EventPayload { namespace: String, name: String, module: String, host: String },
+    EventPayload {
+        namespace: String,
+        name: String,
+        module: String,
+        host: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -2,9 +2,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 use efeengine_audio::OpusPacketDecoder;
-use efeengine_audio::{
-    ClipInfo, DecodeError, PacketCodec, PcmStream, ReadStatus, VorbisPacketDecoder,
-};
+use efeengine_audio::{ClipInfo, DecodeError, PacketCodec, PcmStream, ReadStatus, VorbisPacketDecoder};
 
 use crate::webm::{AudioCodec, WebmDemuxer, WebmFile, parse_vorbis_codec_private};
 
@@ -25,15 +23,10 @@ enum Demuxer {
 impl Demuxer {
     fn next_packet(&mut self) -> Result<Option<AudioPacket>, DecodeError> {
         match self {
-            Self::Webm(d) => match d
-                .next_packet()
-                .map_err(|e| DecodeError::Malformed(e.to_string()))?
-            {
-                Some(pkt) => Ok(Some(AudioPacket {
-                    timestamp_ns: pkt.timestamp_ns,
-                    discard_padding_ns: pkt.discard_padding_ns,
-                    data: pkt.data,
-                })),
+            Self::Webm(d) => match d.next_packet().map_err(|e| DecodeError::Malformed(e.to_string()))? {
+                Some(pkt) => {
+                    Ok(Some(AudioPacket { timestamp_ns: pkt.timestamp_ns, discard_padding_ns: pkt.discard_padding_ns, data: pkt.data }))
+                }
                 None => Ok(None),
             },
             #[cfg(test)]
@@ -43,9 +36,7 @@ impl Demuxer {
 
     fn seek_ns(&mut self, target_ns: u64) -> Result<(), DecodeError> {
         match self {
-            Self::Webm(d) => d
-                .seek_ns(target_ns)
-                .map_err(|e| DecodeError::Malformed(e.to_string())),
+            Self::Webm(d) => d.seek_ns(target_ns).map_err(|e| DecodeError::Malformed(e.to_string())),
             #[cfg(test)]
             Self::Mock(d) => d.seek_ns(target_ns),
         }
@@ -79,30 +70,21 @@ impl WebmAudioStream {
                 #[cfg(not(target_arch = "wasm32"))]
                 {
                     let opus = OpusPacketDecoder::new(&track.codec_private)?;
-                    let pre_skip = if track.codec_delay_ns > 0 {
-                        ns_to_frames_u64(track.codec_delay_ns, 48_000)
-                    } else {
-                        opus.pre_skip()
-                    };
+                    let pre_skip = if track.codec_delay_ns > 0 { ns_to_frames_u64(track.codec_delay_ns, 48_000) } else { opus.pre_skip() };
                     (Box::new(opus), pre_skip)
                 }
                 #[cfg(target_arch = "wasm32")]
                 {
                     let _ = track;
-                    return Err(DecodeError::Unsupported(
-                        "native Opus decoder unavailable on wasm32".into(),
-                    ));
+                    return Err(DecodeError::Unsupported("native Opus decoder unavailable on wasm32".into()));
                 }
             }
             AudioCodec::Vorbis => {
-                let (ident, comment, setup) = parse_vorbis_codec_private(&track.codec_private)
-                    .map_err(|e| DecodeError::Malformed(e.to_string()))?;
+                let (ident, comment, setup) =
+                    parse_vorbis_codec_private(&track.codec_private).map_err(|e| DecodeError::Malformed(e.to_string()))?;
                 let vorbis = VorbisPacketDecoder::new(&ident, &comment, &setup)?;
-                let pre_skip = if track.codec_delay_ns > 0 {
-                    ns_to_frames_u64(track.codec_delay_ns, vorbis.sample_rate())
-                } else {
-                    vorbis.pre_skip()
-                };
+                let pre_skip =
+                    if track.codec_delay_ns > 0 { ns_to_frames_u64(track.codec_delay_ns, vorbis.sample_rate()) } else { vorbis.pre_skip() };
                 (Box::new(vorbis), pre_skip)
             }
         };
@@ -110,34 +92,16 @@ impl WebmAudioStream {
         let sample_rate = codec.sample_rate();
         let channels = codec.channels();
         if sample_rate == 0 || channels == 0 {
-            return Err(DecodeError::Unsupported(
-                "zero channels or sample rate".into(),
-            ));
+            return Err(DecodeError::Unsupported("zero channels or sample rate".into()));
         }
 
         let len_frames = duration_to_frames(file.info().duration_secs, sample_rate);
-        let info = ClipInfo {
-            sample_rate,
-            channels,
-            len_frames,
-        };
+        let info = ClipInfo { sample_rate, channels, len_frames };
 
-        Ok(Some(Self::from_parts(
-            Demuxer::Webm(file.audio_demuxer()),
-            codec,
-            info,
-            pre_skip,
-            track.seek_preroll_ns,
-        )))
+        Ok(Some(Self::from_parts(Demuxer::Webm(file.audio_demuxer()), codec, info, pre_skip, track.seek_preroll_ns)))
     }
 
-    fn from_parts(
-        demuxer: Demuxer,
-        codec: Box<dyn PacketCodec>,
-        info: ClipInfo,
-        pre_skip: u64,
-        seek_preroll_ns: u64,
-    ) -> Self {
+    fn from_parts(demuxer: Demuxer, codec: Box<dyn PacketCodec>, info: ClipInfo, pre_skip: u64, seek_preroll_ns: u64) -> Self {
         Self {
             demuxer,
             codec,
@@ -153,11 +117,7 @@ impl WebmAudioStream {
         }
     }
 
-    fn decode_packet(
-        &mut self,
-        data: &[u8],
-        discard_padding_ns: i64,
-    ) -> Result<usize, DecodeError> {
+    fn decode_packet(&mut self, data: &[u8], discard_padding_ns: i64) -> Result<usize, DecodeError> {
         self.scratch.clear();
         if !data.is_empty() {
             self.codec.decode(data, &mut self.scratch)?;
@@ -166,9 +126,7 @@ impl WebmAudioStream {
         let mut frames = self.scratch.len() / ch;
         if discard_padding_ns > 0 && frames > 0 {
             let discard =
-                ((u128::from(discard_padding_ns as u64) * u128::from(self.info.sample_rate))
-                    / NS_PER_SEC)
-                    .min(frames as u128) as usize;
+                ((u128::from(discard_padding_ns as u64) * u128::from(self.info.sample_rate)) / NS_PER_SEC).min(frames as u128) as usize;
             let keep = frames - discard;
             self.scratch.truncate(keep * ch);
             frames = keep;
@@ -195,8 +153,7 @@ impl WebmAudioStream {
                 0
             };
             if skip < frames {
-                self.pcm
-                    .extend_from_slice(&self.scratch[skip * ch..frames * ch]);
+                self.pcm.extend_from_slice(&self.scratch[skip * ch..frames * ch]);
                 return Ok(true);
             }
         }
@@ -247,11 +204,7 @@ impl PcmStream for WebmAudioStream {
             done += n;
         }
 
-        if done > 0 {
-            Ok(ReadStatus::Frames(done))
-        } else {
-            Ok(ReadStatus::End)
-        }
+        if done > 0 { Ok(ReadStatus::Frames(done)) } else { Ok(ReadStatus::End) }
     }
 
     fn seek(&mut self, target_frame: u64) -> Result<(), DecodeError> {
@@ -311,8 +264,7 @@ impl PcmStream for WebmAudioStream {
             };
 
             if skip < frames {
-                self.pcm
-                    .extend_from_slice(&self.scratch[skip * ch..frames * ch]);
+                self.pcm.extend_from_slice(&self.scratch[skip * ch..frames * ch]);
                 break;
             }
         }
@@ -339,11 +291,7 @@ fn duration_to_frames(duration_secs: Option<f64>, sample_rate: u32) -> Option<u6
     duration_secs.and_then(|secs| {
         if secs.is_finite() && secs >= 0.0 {
             let frames = (secs * f64::from(sample_rate)).round();
-            if frames.is_finite() && frames >= 0.0 && frames <= u64::MAX as f64 {
-                Some(frames as u64)
-            } else {
-                None
-            }
+            if frames.is_finite() && frames >= 0.0 && frames <= u64::MAX as f64 { Some(frames as u64) } else { None }
         } else {
             None
         }
@@ -362,10 +310,7 @@ mod tests {
 
     impl MockDemuxer {
         fn new(packets: Vec<AudioPacket>) -> Self {
-            Self {
-                packets,
-                cursor: 0,
-            }
+            Self { packets, cursor: 0 }
         }
 
         pub(super) fn next_packet(&mut self) -> Result<Option<AudioPacket>, DecodeError> {
@@ -373,21 +318,13 @@ mod tests {
                 return Ok(None);
             };
             self.cursor += 1;
-            Ok(Some(AudioPacket {
-                timestamp_ns: pkt.timestamp_ns,
-                discard_padding_ns: pkt.discard_padding_ns,
-                data: pkt.data.clone(),
-            }))
+            Ok(Some(AudioPacket { timestamp_ns: pkt.timestamp_ns, discard_padding_ns: pkt.discard_padding_ns, data: pkt.data.clone() }))
         }
 
         pub(super) fn seek_ns(&mut self, target_ns: u64) -> Result<(), DecodeError> {
             let target = i64::try_from(target_ns).unwrap_or(i64::MAX);
             // Position at the latest packet whose timestamp is <= target, or 0.
-            let idx = self
-                .packets
-                .iter()
-                .rposition(|p| p.timestamp_ns <= target)
-                .unwrap_or(0);
+            let idx = self.packets.iter().rposition(|p| p.timestamp_ns <= target).unwrap_or(0);
             self.cursor = idx;
             Ok(())
         }
@@ -407,15 +344,7 @@ mod tests {
 
     impl MockCodec {
         fn new(sample_rate: u32, channels: u16) -> Self {
-            Self {
-                sample_rate,
-                channels,
-                pre_skip: 0,
-                seek_preroll: 0,
-                primer: false,
-                need_primer: false,
-                fail_on_empty: false,
-            }
+            Self { sample_rate, channels, pre_skip: 0, seek_preroll: 0, primer: false, need_primer: false, fail_on_empty: false }
         }
     }
 
@@ -471,11 +400,7 @@ mod tests {
         let mut data = Vec::with_capacity(6);
         data.extend_from_slice(&start.to_le_bytes());
         data.extend_from_slice(&frames.to_le_bytes());
-        AudioPacket {
-            timestamp_ns,
-            discard_padding_ns,
-            data,
-        }
+        AudioPacket { timestamp_ns, discard_padding_ns, data }
     }
 
     #[test]
@@ -490,18 +415,8 @@ mod tests {
         ];
         let mut codec = MockCodec::new(48_000, 1);
         codec.pre_skip = 12;
-        let info = ClipInfo {
-            sample_rate: 48_000,
-            channels: 1,
-            len_frames: Some(13),
-        };
-        let mut stream = WebmAudioStream::from_parts(
-            Demuxer::Mock(MockDemuxer::new(packets)),
-            Box::new(codec),
-            info,
-            12,
-            0,
-        );
+        let info = ClipInfo { sample_rate: 48_000, channels: 1, len_frames: Some(13) };
+        let mut stream = WebmAudioStream::from_parts(Demuxer::Mock(MockDemuxer::new(packets)), Box::new(codec), info, 12, 0);
 
         let all = decode_all(&mut stream).unwrap();
         let expected: Vec<f32> = (12..25).map(|i| i as f32).collect();
@@ -511,25 +426,11 @@ mod tests {
     #[test]
     fn seek_subpacket_is_sample_accurate_at_48khz() {
         // Three 960-frame (20 ms) packets starting at 0, 20ms, 40ms.
-        let packets = vec![
-            pkt(0, 0, 960, 0),
-            pkt(20_000_000, 960, 960, 0),
-            pkt(40_000_000, 1920, 960, 0),
-        ];
+        let packets = vec![pkt(0, 0, 960, 0), pkt(20_000_000, 960, 960, 0), pkt(40_000_000, 1920, 960, 0)];
         let mut codec = MockCodec::new(48_000, 2);
         codec.seek_preroll = 960; // 20 ms
-        let info = ClipInfo {
-            sample_rate: 48_000,
-            channels: 2,
-            len_frames: Some(2880),
-        };
-        let mut stream = WebmAudioStream::from_parts(
-            Demuxer::Mock(MockDemuxer::new(packets)),
-            Box::new(codec),
-            info,
-            0,
-            0,
-        );
+        let info = ClipInfo { sample_rate: 48_000, channels: 2, len_frames: Some(2880) };
+        let mut stream = WebmAudioStream::from_parts(Demuxer::Mock(MockDemuxer::new(packets)), Box::new(codec), info, 0, 0);
 
         // Seek to frame 1500 (inside packet 1, offset 540) and read 5 frames.
         stream.seek(1500).unwrap();
@@ -558,25 +459,11 @@ mod tests {
 
     #[test]
     fn seek_with_vorbis_primer_does_not_lose_target_frame() {
-        let packets = vec![
-            pkt(0, 0, 100, 0),
-            pkt(10_000_000, 100, 100, 0),
-            pkt(20_000_000, 200, 100, 0),
-        ];
+        let packets = vec![pkt(0, 0, 100, 0), pkt(10_000_000, 100, 100, 0), pkt(20_000_000, 200, 100, 0)];
         let mut codec = MockCodec::new(10_000, 1);
         codec.primer = true;
-        let info = ClipInfo {
-            sample_rate: 10_000,
-            channels: 1,
-            len_frames: Some(200),
-        };
-        let mut stream = WebmAudioStream::from_parts(
-            Demuxer::Mock(MockDemuxer::new(packets)),
-            Box::new(codec),
-            info,
-            0,
-            0,
-        );
+        let info = ClipInfo { sample_rate: 10_000, channels: 1, len_frames: Some(200) };
+        let mut stream = WebmAudioStream::from_parts(Demuxer::Mock(MockDemuxer::new(packets)), Box::new(codec), info, 0, 0);
 
         // Seek exactly to packet 2 boundary (20 ms = frame 200); preroll=1 lands on packet 1 so
         // packet 1 acts as the Vorbis primer and packet 2 delivers frame 200 intact.
@@ -590,18 +477,8 @@ mod tests {
     fn seek_past_end_returns_end_and_empty_out_returns_zero() {
         let packets = vec![pkt(0, 0, 10, 0)];
         let codec = MockCodec::new(10_000, 2);
-        let info = ClipInfo {
-            sample_rate: 10_000,
-            channels: 2,
-            len_frames: Some(10),
-        };
-        let mut stream = WebmAudioStream::from_parts(
-            Demuxer::Mock(MockDemuxer::new(packets)),
-            Box::new(codec),
-            info,
-            0,
-            0,
-        );
+        let info = ClipInfo { sample_rate: 10_000, channels: 2, len_frames: Some(10) };
+        let mut stream = WebmAudioStream::from_parts(Demuxer::Mock(MockDemuxer::new(packets)), Box::new(codec), info, 0, 0);
 
         let mut empty = [];
         assert_eq!(stream.read(&mut empty).unwrap(), ReadStatus::Frames(0));
@@ -613,26 +490,12 @@ mod tests {
 
     #[test]
     fn mid_read_codec_error_yields_prior_frames_first() {
-        let bad = AudioPacket {
-            timestamp_ns: 10_000_000,
-            discard_padding_ns: 0,
-            data: vec![1, 2],
-        };
+        let bad = AudioPacket { timestamp_ns: 10_000_000, discard_padding_ns: 0, data: vec![1, 2] };
         let packets = vec![pkt(0, 0, 4, 0), bad];
         let mut codec = MockCodec::new(10_000, 1);
         codec.fail_on_empty = true;
-        let info = ClipInfo {
-            sample_rate: 10_000,
-            channels: 1,
-            len_frames: Some(8),
-        };
-        let mut stream = WebmAudioStream::from_parts(
-            Demuxer::Mock(MockDemuxer::new(packets)),
-            Box::new(codec),
-            info,
-            0,
-            0,
-        );
+        let info = ClipInfo { sample_rate: 10_000, channels: 1, len_frames: Some(8) };
+        let mut stream = WebmAudioStream::from_parts(Demuxer::Mock(MockDemuxer::new(packets)), Box::new(codec), info, 0, 0);
 
         let mut out = [0.0f32; 8];
         assert_eq!(stream.read(&mut out).unwrap(), ReadStatus::Frames(4));

@@ -2,9 +2,9 @@
 
 use wgpu::{Adapter, Device, Instance, Queue, Surface, SurfaceConfiguration};
 
-use crate::engine::window::GameWindowManager;
-use crate::engine::input::WindowId;
 use super::{ExtraSurface, Gpu};
+use crate::engine::input::WindowId;
+use crate::engine::window::GameWindowManager;
 
 /// Everything the engine needs to render to the main window. Declared in `Engine` BEFORE the
 /// window so the surface drops before the window it was created from.
@@ -35,7 +35,10 @@ enum MainTarget {
 
 /// The main target's texture for one frame; give it back with [`GpuContext::present`].
 pub(crate) enum MainFrame {
-    Surface { texture: wgpu::SurfaceTexture, suboptimal: bool },
+    Surface {
+        texture: wgpu::SurfaceTexture,
+        suboptimal: bool,
+    },
     #[cfg(not(target_arch = "wasm32"))]
     Offscreen(wgpu::Texture),
 }
@@ -90,10 +93,7 @@ pub(crate) fn plan_resize(size: (u32, u32)) -> ResizePlan {
 /// over whatever mode the driver lists first, so vsync paces native frames by default.
 pub(crate) fn pick_present_mode(caps: &wgpu::SurfaceCapabilities) -> wgpu::PresentMode {
     #[cfg(not(target_family = "wasm"))]
-    if let Some(mode) = std::env::var("EFE_PRESENT_MODE").ok()
-        .as_deref()
-        .map(str::trim)
-        .and_then(parse_present_mode)
+    if let Some(mode) = std::env::var("EFE_PRESENT_MODE").ok().as_deref().map(str::trim).and_then(parse_present_mode)
         && caps.present_modes.contains(&mode)
     {
         return mode;
@@ -158,21 +158,27 @@ impl GpuContext {
         } else {
             wgpu::Limits::default()
         };
-        let (device, queue) = adapter.request_device(
-            &wgpu::DeviceDescriptor {
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
                 label: Some("efeengine device"),
                 required_features: wgpu::Features::empty(),
                 required_limits: base_limits.using_resolution(adapter.limits()),
                 ..Default::default()
-            },
-        ).await.map_err(|e| format!("could not create device: {e}"))?;
+            })
+            .await
+            .map_err(|e| format!("could not create device: {e}"))?;
 
         // Without a surface: what a typical window has, so colours match.
         let caps = surface.as_ref().map_or_else(
             || wgpu::SurfaceCapabilities { formats: vec![wgpu::TextureFormat::Rgba8UnormSrgb], ..Default::default() },
             |s| s.get_capabilities(&adapter),
         );
-        let format = caps.formats.iter().copied().find(|f| f.is_srgb()).or_else(|| caps.formats.first().copied())
+        let format = caps
+            .formats
+            .iter()
+            .copied()
+            .find(|f| f.is_srgb())
+            .or_else(|| caps.formats.first().copied())
             .ok_or_else(|| "the surface supports no texture format".to_string())?;
         let size = window.size(WindowId::MAIN);
         let config = SurfaceConfiguration {
@@ -197,7 +203,18 @@ impl GpuContext {
             None => return Err("no surface".to_string()),
         };
         let backend = info.backend;
-        Ok(Self { instance, adapter, backend, device, queue, target, config, suspended: false, scale_factor: sanitize_scale(window.scale_factor(WindowId::MAIN)), windows: Default::default() })
+        Ok(Self {
+            instance,
+            adapter,
+            backend,
+            device,
+            queue,
+            target,
+            config,
+            suspended: false,
+            scale_factor: sanitize_scale(window.scale_factor(WindowId::MAIN)),
+            windows: Default::default(),
+        })
     }
 
     /// The borrowed view handed to the renderer.
@@ -375,22 +392,28 @@ async fn offscreen_adapter() -> Result<(Instance, Adapter), String> {
         backends: wgpu::Backends::PRIMARY,
         ..wgpu::InstanceDescriptor::new_without_display_handle()
     });
-    let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::default(),
-        compatible_surface: None,
-        force_fallback_adapter: std::env::var_os("EFE_CAPTURE_SOFTWARE").is_some_and(|v| !v.is_empty() && v != "0"),
-        apply_limit_buckets: false,
-    }).await.map_err(|e| format!("no graphics adapter for offscreen rendering: {e}"))?;
+    let adapter = instance
+        .request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::default(),
+            compatible_surface: None,
+            force_fallback_adapter: std::env::var_os("EFE_CAPTURE_SOFTWARE").is_some_and(|v| !v.is_empty() && v != "0"),
+            apply_limit_buckets: false,
+        })
+        .await
+        .map_err(|e| format!("no graphics adapter for offscreen rendering: {e}"))?;
     Ok((instance, adapter))
 }
 
 async fn request_adapter(instance: &Instance, surface: &Surface<'static>) -> Result<Adapter, String> {
-    instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::default(),
-        compatible_surface: Some(surface),
-        force_fallback_adapter: false,
-        apply_limit_buckets: false,
-    }).await.map_err(|e| format!("no suitable graphics adapter: {e}"))
+    instance
+        .request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::default(),
+            compatible_surface: Some(surface),
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        })
+        .await
+        .map_err(|e| format!("no suitable graphics adapter: {e}"))
 }
 
 /// The window system's display connection as an owned value for `InstanceDescriptor::display`.
@@ -467,21 +490,19 @@ async fn native_adapter(window: &GameWindowManager) -> Result<(Instance, Surface
 async fn web_instance() -> Instance {
     use crate::config::{GraphicsBackend, startup_config};
 
-    let gl_only = || Instance::new(wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::GL,
-        ..wgpu::InstanceDescriptor::new_without_display_handle()
-    });
+    let gl_only = || {
+        Instance::new(wgpu::InstanceDescriptor { backends: wgpu::Backends::GL, ..wgpu::InstanceDescriptor::new_without_display_handle() })
+    };
     let choice = startup_config().graphics_backend;
-    if choice == GraphicsBackend::Webgl
-        || (choice == GraphicsBackend::Auto && is_desktop_linux_browser())
-    {
+    if choice == GraphicsBackend::Webgl || (choice == GraphicsBackend::Auto && is_desktop_linux_browser()) {
         return gl_only();
     }
     // Drops BROWSER_WEBGPU when `navigator.gpu` is missing or gives no adapter.
     wgpu::util::new_instance_with_webgpu_detection(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL,
         ..wgpu::InstanceDescriptor::new_without_display_handle()
-    }).await
+    })
+    .await
 }
 
 /// Desktop Linux (not Android / ChromeOS), from the user agent.
@@ -496,11 +517,10 @@ fn is_desktop_linux_browser() -> bool {
 fn create_surface(instance: &Instance, window: &GameWindowManager) -> Result<Surface<'static>, String> {
     #[cfg(target_arch = "wasm32")]
     {
-        let canvas = window.canvas(WindowId::MAIN).ok_or_else(|| {
-            format!("canvas element with id \"{}\" not found (or not a <canvas>)", window.canvas_id())
-        })?;
-        instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas))
-            .map_err(|e| format!("could not create surface: {e}"))
+        let canvas = window
+            .canvas(WindowId::MAIN)
+            .ok_or_else(|| format!("canvas element with id \"{}\" not found (or not a <canvas>)", window.canvas_id()))?;
+        instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas)).map_err(|e| format!("could not create surface: {e}"))
     }
     // SAFETY: the returned surface is stored in `Engine::gpu`, which `Engine`
     // declares before (and so drops before) `Engine::windows`, whose inner window's raw
@@ -513,19 +533,12 @@ fn create_surface(instance: &Instance, window: &GameWindowManager) -> Result<Sur
         // (`SurfaceTargetUnsafe::from_window` leaves it empty, which fails on Wayland / X11).
         // The SDL display is not `Send + Sync + 'static`, so it is passed per surface.
         use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
-        let raw_window_handle = window.window_handle()
-            .map_err(|e| format!("no window handle: {e}"))?.as_raw();
-        let raw_display_handle = window.display_handle()
-            .map_err(|e| format!("no display handle: {e}"))?.as_raw();
-        let target = wgpu::SurfaceTargetUnsafe::RawHandle {
-            raw_display_handle: Some(raw_display_handle),
-            raw_window_handle,
-        };
-        instance.create_surface_unsafe(target)
-            .map_err(|e| format!("could not create surface: {e}"))
+        let raw_window_handle = window.window_handle().map_err(|e| format!("no window handle: {e}"))?.as_raw();
+        let raw_display_handle = window.display_handle().map_err(|e| format!("no display handle: {e}"))?.as_raw();
+        let target = wgpu::SurfaceTargetUnsafe::RawHandle { raw_display_handle: Some(raw_display_handle), raw_window_handle };
+        instance.create_surface_unsafe(target).map_err(|e| format!("could not create surface: {e}"))
     }
 }
-
 
 #[cfg(test)]
 mod tests {

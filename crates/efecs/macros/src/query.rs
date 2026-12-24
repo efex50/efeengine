@@ -8,34 +8,17 @@ pub fn derive(input: DeriveInput) -> Result<TokenStream2> {
 
     match input.data {
         syn::Data::Struct(_) | syn::Data::Enum(_) => {}
-        _ => {
-            return Err(Error::new_spanned(
-                ident,
-                "derive(Query) may only be applied to structs and enums",
-            ))
-        }
+        _ => return Err(Error::new_spanned(ident, "derive(Query) may only be applied to structs and enums")),
     }
 
     let vis = input.vis;
-    let lifetime = input
-        .generics
-        .lifetimes()
-        .next()
-        .map(|x| x.lifetime.clone());
+    let lifetime = input.generics.lifetimes().next().map(|x| x.lifetime.clone());
     let lifetime = match lifetime {
         Some(x) => x,
-        None => {
-            return Err(Error::new_spanned(
-                input.generics,
-                "must have exactly one lifetime parameter",
-            ))
-        }
+        None => return Err(Error::new_spanned(input.generics, "must have exactly one lifetime parameter")),
     };
     if input.generics.params.len() != 1 {
-        return Err(Error::new_spanned(
-            ident,
-            "must have exactly one lifetime parameter and no type parameters",
-        ));
+        return Err(Error::new_spanned(ident, "must have exactly one lifetime parameter and no type parameters"));
     }
 
     match input.data {
@@ -45,43 +28,20 @@ pub fn derive(input: DeriveInput) -> Result<TokenStream2> {
     }
 }
 
-fn derive_struct(
-    ident: Ident,
-    vis: Visibility,
-    data: DataStruct,
-    lifetime: Lifetime,
-) -> Result<TokenStream2> {
+fn derive_struct(ident: Ident, vis: Visibility, data: DataStruct, lifetime: Lifetime) -> Result<TokenStream2> {
     let (fields, queries) = match data.fields {
-        syn::Fields::Named(ref fields) => fields
-            .named
-            .iter()
-            .map(|f| {
-                (
-                    syn::Member::Named(f.ident.clone().unwrap()),
-                    query_ty(&lifetime, &f.ty),
-                )
-            })
-            .unzip(),
+        syn::Fields::Named(ref fields) => {
+            fields.named.iter().map(|f| (syn::Member::Named(f.ident.clone().unwrap()), query_ty(&lifetime, &f.ty))).unzip()
+        }
         syn::Fields::Unnamed(ref fields) => fields
             .unnamed
             .iter()
             .enumerate()
-            .map(|(i, f)| {
-                (
-                    syn::Member::Unnamed(syn::Index {
-                        index: i as u32,
-                        span: Span::mixed_site(),
-                    }),
-                    query_ty(&lifetime, &f.ty),
-                )
-            })
+            .map(|(i, f)| (syn::Member::Unnamed(syn::Index { index: i as u32, span: Span::mixed_site() }), query_ty(&lifetime, &f.ty)))
             .unzip(),
         syn::Fields::Unit => (Vec::new(), Vec::new()),
     };
-    let fetches = queries
-        .iter()
-        .map(|ty| quote! { <#ty as ::hecs::Query>::Fetch })
-        .collect::<Vec<_>>();
+    let fetches = queries.iter().map(|ty| quote! { <#ty as ::hecs::Query>::Fetch }).collect::<Vec<_>>();
     let fetch_ident = Ident::new(&format!("{ident}Fetch"), Span::mixed_site());
     let fetch = match data.fields {
         syn::Fields::Named(_) => quote! {
@@ -122,9 +82,7 @@ fn derive_struct(
         .iter()
         .map(|x| match x {
             syn::Member::Named(ref ident) => ident.clone(),
-            syn::Member::Unnamed(ref index) => {
-                Ident::new(&format!("field_{}", index.index), Span::mixed_site())
-            }
+            syn::Member::Unnamed(ref index) => Ident::new(&format!("field_{}", index.index), Span::mixed_site()),
         })
         .collect::<Vec<_>>();
 
@@ -216,12 +174,7 @@ fn derive_struct(
     })
 }
 
-fn derive_enum(
-    enum_ident: Ident,
-    vis: Visibility,
-    data: DataEnum,
-    lifetime: Lifetime,
-) -> Result<TokenStream2> {
+fn derive_enum(enum_ident: Ident, vis: Visibility, data: DataEnum, lifetime: Lifetime) -> Result<TokenStream2> {
     let mut dangling_constructor = None;
     let mut fetch_variants = TokenStream2::new();
     let mut state_variants = TokenStream2::new();
@@ -237,29 +190,14 @@ fn derive_enum(
 
     for variant in &data.variants {
         let (fields, queries) = match variant.fields {
-            syn::Fields::Named(ref fields) => fields
-                .named
-                .iter()
-                .map(|f| {
-                    (
-                        syn::Member::Named(f.ident.clone().unwrap()),
-                        query_ty(&lifetime, &f.ty),
-                    )
-                })
-                .unzip(),
+            syn::Fields::Named(ref fields) => {
+                fields.named.iter().map(|f| (syn::Member::Named(f.ident.clone().unwrap()), query_ty(&lifetime, &f.ty))).unzip()
+            }
             syn::Fields::Unnamed(ref fields) => fields
                 .unnamed
                 .iter()
                 .enumerate()
-                .map(|(i, f)| {
-                    (
-                        syn::Member::Unnamed(syn::Index {
-                            index: i as u32,
-                            span: Span::mixed_site(),
-                        }),
-                        query_ty(&lifetime, &f.ty),
-                    )
-                })
+                .map(|(i, f)| (syn::Member::Unnamed(syn::Index { index: i as u32, span: Span::mixed_site() }), query_ty(&lifetime, &f.ty)))
                 .unzip(),
             syn::Fields::Unit => (Vec::new(), Vec::new()),
         };
@@ -267,26 +205,18 @@ fn derive_enum(
         let ident = variant.ident.clone();
 
         if ident == "__HecsDanglingFetch__" {
-            return Err(Error::new_spanned(
-                ident,
-                "derive(Query) reserves this identifier for internal use",
-            ));
+            return Err(Error::new_spanned(ident, "derive(Query) reserves this identifier for internal use"));
         }
 
         let named_fields = fields
             .iter()
             .map(|x| match x {
                 syn::Member::Named(ref ident) => ident.clone(),
-                syn::Member::Unnamed(ref index) => {
-                    Ident::new(&format!("field_{}", index.index), Span::mixed_site())
-                }
+                syn::Member::Unnamed(ref index) => Ident::new(&format!("field_{}", index.index), Span::mixed_site()),
             })
             .collect::<Vec<_>>();
 
-        let fetches = queries
-            .iter()
-            .map(|ty| quote! { <#ty as ::hecs::Query>::Fetch })
-            .collect::<Vec<_>>();
+        let fetches = queries.iter().map(|ty| quote! { <#ty as ::hecs::Query>::Fetch }).collect::<Vec<_>>();
 
         if dangling_constructor.is_none() && fields.is_empty() {
             dangling_constructor = Some(quote! {

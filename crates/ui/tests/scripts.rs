@@ -227,10 +227,7 @@ fn mod_files(id: &str) -> MemSource {
 
 fn load_mod(t: &mut UiTest, id: &str) -> ModuleId {
     let files = mod_files(id);
-    t.engine
-        .load_input(LoadInput::Folder { label: "m", files: &files, assets: &[] })
-        .unwrap_or_else(|e| panic!("load mod {id}: {e}"))
-        .id()
+    t.engine.load_input(LoadInput::Folder { label: "m", files: &files, assets: &[] }).unwrap_or_else(|e| panic!("load mod {id}: {e}")).id()
 }
 
 fn grant_ui(t: &mut UiTest) {
@@ -468,9 +465,7 @@ fn unloading_a_mod_removes_its_widgets() {
 fn a_mod_without_the_ui_grant_does_not_load() {
     let probe = Probe::default();
     let mut t = UiTest::new(engine_setup(&probe));
-    t.engine.set_mod_policy(|_: &ModRequest<'_>| {
-        Ok(Grant { namespaces: vec!["engine.events".into(), "test".into()], ..Grant::default() })
-    });
+    t.engine.set_mod_policy(|_: &ModRequest<'_>| Ok(Grant { namespaces: vec!["engine.events".into(), "test".into()], ..Grant::default() }));
     let files = mod_files("nogrant");
     let err = t.engine.load_input(LoadInput::Folder { label: "m", files: &files, assets: &[] });
     assert!(err.is_err(), "the mod imports ui.* without a grant");
@@ -506,7 +501,26 @@ fn a_game_script_is_trusted_and_finds_any_widget() {
 fn the_ui_api_is_in_the_index() {
     let (t, _) = setup();
     let index = t.engine.api_index();
-    for f in ["layer", "column", "row", "text", "button", "checkbox", "slider", "text_input", "image", "remove", "find", "set_text", "set_value", "set_checked", "set_visible", "set_enabled", "set_class", "set_key"] {
+    for f in [
+        "layer",
+        "column",
+        "row",
+        "text",
+        "button",
+        "checkbox",
+        "slider",
+        "text_input",
+        "image",
+        "remove",
+        "find",
+        "set_text",
+        "set_value",
+        "set_checked",
+        "set_visible",
+        "set_enabled",
+        "set_class",
+        "set_key",
+    ] {
         assert!(index.function("ui", f).is_some(), "ui.{f} is registered");
     }
     assert!(index.namespace("ui").is_some());

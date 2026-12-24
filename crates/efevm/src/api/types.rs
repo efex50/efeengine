@@ -466,7 +466,13 @@ impl StructDesc {
                 return Err(format!("struct `{}`: field `{}` at offset {} is not aligned to {}", self.name, f.name, f.offset, f.ty.size()));
             }
             if f.ty.size() > self.align {
-                return Err(format!("struct `{}`: field `{}` needs alignment {} but the struct has {}", self.name, f.name, f.ty.size(), self.align));
+                return Err(format!(
+                    "struct `{}`: field `{}` needs alignment {} but the struct has {}",
+                    self.name,
+                    f.name,
+                    f.ty.size(),
+                    self.align
+                ));
             }
             let end = match (f.ty.size() as u64).checked_mul(f.count as u64).map(|s| s + f.offset as u64) {
                 Some(e) if e <= self.size as u64 => e as u32,
@@ -547,9 +553,7 @@ mod tests {
 
     #[test]
     fn struct_validation() {
-        let ok = StructDesc::new("T", 12, 4)
-            .field(FieldDesc::new("pos", 0, Prim::F32, 2))
-            .field(FieldDesc::new("rot", 8, Prim::F32, 1));
+        let ok = StructDesc::new("T", 12, 4).field(FieldDesc::new("pos", 0, Prim::F32, 2)).field(FieldDesc::new("rot", 8, Prim::F32, 1));
         assert!(ok.validate().is_ok());
         let overlap = StructDesc::new("T", 8, 4).field(FieldDesc::new("a", 0, Prim::F32, 2)).field(FieldDesc::new("b", 4, Prim::U32, 1));
         assert!(overlap.validate().unwrap_err().contains("overlaps"));

@@ -118,7 +118,10 @@ impl AudioBackend for NullBackend {
     }
 
     fn attach(&mut self, output: AudioOutput) {
-        use std::{sync::atomic::Ordering, time::{Duration, Instant}};
+        use std::{
+            sync::atomic::Ordering,
+            time::{Duration, Instant},
+        };
         let stop = self.stop.clone();
         let mut ring = output.ring;
         self.thread = std::thread::Builder::new()

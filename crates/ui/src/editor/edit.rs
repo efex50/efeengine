@@ -22,33 +22,82 @@ pub const HISTORY_LIMIT: usize = 500;
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Cmd {
     /// A field written: the whole field value before and after (a list for `[x, y]`).
-    Set { id: u64, component: String, field: String, old: SceneValue, new: SceneValue },
-    AddComponent { id: u64, component: String },
+    Set {
+        id: u64,
+        component: String,
+        field: String,
+        old: SceneValue,
+        new: SceneValue,
+    },
+    AddComponent {
+        id: u64,
+        component: String,
+    },
     /// A component removed, with its field values (put back by undo). `refs` says which of the
     /// fields are entity references and the `EditorId` of the entity each one pointed at: undo
     /// looks that entity up again instead of trusting the old raw bits (the target may have been
     /// deleted and brought back in between).
-    RemoveComponent { id: u64, component: String, fields: Vec<(String, SceneValue)>, refs: Vec<(String, Option<u64>)> },
-    Rename { id: u64, old: Option<String>, new: String },
+    RemoveComponent {
+        id: u64,
+        component: String,
+        fields: Vec<(String, SceneValue)>,
+        refs: Vec<(String, Option<u64>)>,
+    },
+    Rename {
+        id: u64,
+        old: Option<String>,
+        new: String,
+    },
     /// A new entity (New, Duplicate): undo deletes it, redo spawns it again. `refs`: see [`RefFix`].
-    Spawn { data: EntityData, refs: Vec<RefFix> },
+    Spawn {
+        data: EntityData,
+        refs: Vec<RefFix>,
+    },
     /// An entity and its descendants deleted, in tree order.
-    Delete { data: Vec<EntityData>, refs: Vec<RefFix> },
+    Delete {
+        data: Vec<EntityData>,
+        refs: Vec<RefFix>,
+    },
     /// A viewport drag (move, rotate, scale): the whole local `Transform` before and after.
-    Transform { id: u64, old: Transform, new: Transform },
+    Transform {
+        id: u64,
+        old: Transform,
+        new: Transform,
+    },
     /// A parent change that kept the world position: the parents by `EditorId` (`None`: a root)
     /// and the local `Transform` before and after.
-    Reparent { id: u64, old_parent: Option<u64>, new_parent: Option<u64>, old: Transform, new: Transform },
+    Reparent {
+        id: u64,
+        old_parent: Option<u64>,
+        new_parent: Option<u64>,
+        old: Transform,
+        new: Transform,
+    },
     /// A prefab placed (its entities in tree order): undo deletes the tree, redo spawns it again.
-    SpawnTree { data: Vec<EntityData>, refs: Vec<RefFix> },
+    SpawnTree {
+        data: Vec<EntityData>,
+        refs: Vec<RefFix>,
+    },
     /// A prefab link broken: the entities by `EditorId` with the link they had.
-    Unpack { links: Vec<(u64, PrefabInstance)> },
+    Unpack {
+        links: Vec<(u64, PrefabInstance)>,
+    },
     /// A prefab file written from entities (Save as prefab, Apply): the file before (`None`: there
     /// was none) and after, the entities that were linked to it (in prefab order) and what the
     /// write changed in the world (links and values of other instances) for undo.
-    PrefabWrite { name: String, before: Option<Prefab>, after: Prefab, source: Vec<u64>, tags: Vec<(u64, Option<PrefabInstance>)>, values: Vec<(u64, String, String, SceneValue)> },
+    PrefabWrite {
+        name: String,
+        before: Option<Prefab>,
+        after: Prefab,
+        source: Vec<u64>,
+        tags: Vec<(u64, Option<PrefabInstance>)>,
+        values: Vec<(u64, String, String, SceneValue)>,
+    },
     /// The scene's `systems` list.
-    SceneSystems { old: Vec<String>, new: Vec<String> },
+    SceneSystems {
+        old: Vec<String>,
+        new: Vec<String>,
+    },
 }
 
 /// An entity reference of a saved copy that points outside the copied group, kept by the
@@ -238,7 +287,9 @@ pub fn parse_scalar(shape: &SceneValue, text: &str) -> Result<SceneValue, String
         },
         SceneValue::Int(_) => t.parse::<i64>().map(SceneValue::Int).map_err(|_| format!("`{t}` is not a whole number")),
         SceneValue::UInt(_) => t.parse::<u64>().map(SceneValue::UInt).map_err(|_| format!("`{t}` is not a whole number of 0 or more")),
-        SceneValue::Float(_) => t.parse::<f64>().ok().filter(|f| f.is_finite()).map(SceneValue::Float).ok_or_else(|| format!("`{t}` is not a number")),
+        SceneValue::Float(_) => {
+            t.parse::<f64>().ok().filter(|f| f.is_finite()).map(SceneValue::Float).ok_or_else(|| format!("`{t}` is not a number"))
+        }
         SceneValue::List(_) => Err("a list cannot be typed as one value".to_string()),
     }
 }
@@ -292,7 +343,8 @@ pub(crate) fn commit_field(e: &mut Engine, key: FieldKey, text: String) {
     }
     let Some(entity) = selected(e) else { return };
     let result = (|| {
-        let (cur, is_ref) = current_field(e, entity, &key.component, &key.field).ok_or_else(|| format!("{}.{} is not there", key.component, key.field))?;
+        let (cur, is_ref) =
+            current_field(e, entity, &key.component, &key.field).ok_or_else(|| format!("{}.{} is not there", key.component, key.field))?;
         if is_ref {
             return Err("entity references are read-only".to_string());
         }
@@ -785,12 +837,14 @@ fn write_prefab(e: &mut Engine, root: Entity, name: &str, keep_root_transform_of
     };
     let id_of = |e: &mut Engine, ent: Entity| e.ensure_editor_id(ent).unwrap_or(0);
     let tags: Vec<(u64, Option<PrefabInstance>)> = rep.tags.iter().map(|(ent, t)| (id_of(e, *ent), t.clone())).collect();
-    let values: Vec<(u64, String, String, SceneValue)> = rep.values.iter().map(|(ent, c, f, v)| (id_of(e, *ent), c.clone(), f.clone(), v.clone())).collect();
+    let values: Vec<(u64, String, String, SceneValue)> =
+        rep.values.iter().map(|(ent, c, f, v)| (id_of(e, *ent), c.clone(), f.clone(), v.clone())).collect();
     let source: Vec<u64> = tree.iter().map(|t| id_of(e, *t)).collect();
     let after = e.load_prefab(name).unwrap_or(prefab);
     record(e, Cmd::PrefabWrite { name: name.to_string(), before, after, source, tags, values });
     super::files::scan(e);
-    let note = if rep.stale > 0 { format!(" ({} other instances change when the scene is loaded again)", rep.stale) } else { String::new() };
+    let note =
+        if rep.stale > 0 { format!(" ({} other instances change when the scene is loaded again)", rep.stale) } else { String::new() };
     say(e, format!("Saved prefab {name} ({} entities){note}", tree.len()), false);
 }
 

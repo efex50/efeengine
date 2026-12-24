@@ -24,13 +24,9 @@ fn the_debugger_forces_the_interpreter() {
 
     let imports = HostRegistry::<()>::new().imports();
     let mut dbg = Debugger::<()>::new(m.clone(), &imports, "main", None).unwrap();
-    assert!(
-        !dbg.instance().has_backend(),
-        "a fresh debugger has no backend"
-    );
+    assert!(!dbg.instance().has_backend(), "a fresh debugger has no backend");
     let code = compile(&m, &JitOptions::default()).unwrap();
-    dbg.instance_mut()
-        .set_backend(Some(Box::new(JitBackend::<()>::new(code))));
+    dbg.instance_mut().set_backend(Some(Box::new(JitBackend::<()>::new(code))));
     assert!(dbg.instance().has_backend());
     let before = native_runs();
     let mut out = Vec::new();
