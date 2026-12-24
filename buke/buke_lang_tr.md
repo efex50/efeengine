@@ -645,7 +645,7 @@ func frame(dt: float):
 | Parçalar arası çağrı | Doğrudan çağrı, her tür (List, nesneler) | Yalnızca copy tipli `@provide` |
 | Olaylar | Düz motor olayları | Diğer modların okuduğu `@event` tipleri |
 | Yükleme / yeniden yükleme | `engine.load` / `watch_source` | Mod yükleyici, `[dependencies]` sürüm kontrolü, unload temizliği |
-| Web | Gömülü veya oyun tarafından çekilir | `mods/index.txt` (bugünkü gibi) |
+| Web | Gömülü veya oyun tarafından çekilir | derlemenin `mods/*.efmod` dosyaları veya oyuncunun içe aktardıkları |
 
 Tablodan sonra üç kural geçerlidir:
 
