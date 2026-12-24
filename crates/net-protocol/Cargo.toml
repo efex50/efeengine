@@ -6,3 +6,6 @@ license = "MIT"
 description = "Wire format of efeengine multiplayer: pure codecs and message types"
 
 [dependencies]
+
+[lints]
+workspace = true
