@@ -11,11 +11,12 @@ src/
   files.rs    SceneFiles over it
   saves.rs    Saves (named slots)
   save.rs     save_scene / save_prefab / delete_overlay
-  web.rs      (wasm) efeStorageLoad
+  info.rs     the StorageInfo resource; asks for persistence after the first save
+  web.rs      (wasm) efeStorageLoad: the saves, and the script cache's entries
   lib.rs      StoragePlugin, Storage, plugin! / web_game_id!
 examples/save_game.rs   the game of the browser test
 tests/storage.rs        headless native tests
-tests/web/run.mjs       Playwright: reload, offline, update
+tests/web/run.mjs       Playwright: reload, offline, update, script cache, persistence request
 ```
 
-`status` <- `state` <- `files`, `saves`, `save`, `web` <- `lib`.
+`status` <- `state` <- `files`, `saves`, `save`, `web`, `info` <- `lib`.

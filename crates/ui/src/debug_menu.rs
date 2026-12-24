@@ -15,6 +15,8 @@
 //!   is off nothing above the viewport moves (the ring buffer keeps its oldest lines meanwhile).
 //! - **Edits**: [`setting_row`]s. First: the FPS limit (digits only, Enter applies it through
 //!   `Commands::set_frame_rate`, 0 = unlimited; empty or invalid text falls back to the old value).
+//!   Below it, when a [`StorageInfo`] resource exists (`efeengine-storage` keeps one): where the
+//!   saves go, whether the system may evict them, and usage / quota.
 //! - **Scripts**: the state of scripts and mods, read-only. A summary (configured backend, whether
 //!   the JIT is compiled in and how many modules run on it, the stats of the last run: lanes, write
 //!   conflicts, spawn overflows, dropped events), then one two-line row per module slot: name
@@ -56,6 +58,7 @@ use crate::view::*;
 use crate::{Align, Edges, Layer, Size, TextAlign, UiTree, UiViews, column, row};
 use efeengine_core::input::{InputEventKind, WindowEvent, WindowId};
 use efeengine_core::window::WindowDesc;
+use efeengine_platform::fs::{Persistence, StorageInfo};
 
 /// How many log lines are kept.
 pub const MAX_LINES: usize = 200;
@@ -787,7 +790,41 @@ fn console_tab(c: &ConsoleState) -> El<DebugMsg> {
     .height(Size::Fill)
 }
 
-fn edits_tab(state: &DebugState) -> El<DebugMsg> {
+fn bytes_text(n: u64) -> String {
+    match n {
+        0..1024 => format!("{n} B"),
+        1024..0x10_0000 => format!("{:.1} KiB", n as f64 / 1024.0),
+        0x10_0000..0x4000_0000 => format!("{:.1} MiB", n as f64 / 1_048_576.0),
+        _ => format!("{:.1} GiB", n as f64 / 1_073_741_824.0),
+    }
+}
+
+fn storage_rows(info: &StorageInfo) -> [El<DebugMsg>; 2] {
+    let kind = match info.persistence {
+        Persistence::NativeDisk => "disk",
+        Persistence::Opfs => "OPFS",
+        Persistence::IndexedDb => "IndexedDB",
+        Persistence::Memory => "memory only (lost on exit)",
+    };
+    let eviction = match info.persistence {
+        Persistence::Memory => "",
+        _ if info.eviction_protected => ", protected",
+        _ => ", may be evicted",
+    };
+    let usage = match info.estimate {
+        Some(e) => match e.quota {
+            Some(quota) => format!("{} of {}", bytes_text(e.used), bytes_text(quota)),
+            None => bytes_text(e.used),
+        },
+        None => "unknown".to_string(),
+    };
+    [
+        setting_row("storage", "Storage", text(format!("{kind}{eviction}")).key("value")),
+        setting_row("usage", "Storage used", text(usage).key("value")),
+    ]
+}
+
+fn edits_tab(state: &DebugState, storage: Option<&StorageInfo>) -> El<DebugMsg> {
     let field = text_input(state.fps_text.clone())
         .class("wire-field")
         .key("input")
@@ -795,11 +832,11 @@ fn edits_tab(state: &DebugState) -> El<DebugMsg> {
         .on_input(DebugMsg::FpsInput)
         .on_submit(DebugMsg::FpsSubmit)
         .on_focus(DebugMsg::FpsFocus);
-    scroll()
-        .width(Size::Fill)
-        .height(Size::Fill)
-        .key("edits")
-        .child(column![setting_row("fps", "Fps limit here (0=infinite)", field)].width(Size::Fill))
+    let mut col = column![setting_row("fps", "Fps limit here (0=infinite)", field)].width(Size::Fill);
+    for row in storage.map(storage_rows).into_iter().flatten() {
+        col = col.child(row);
+    }
+    scroll().width(Size::Fill).height(Size::Fill).key("edits").child(col)
 }
 
 /// One module slot: a line with the name, version, state and engine, and a muted detail line.
@@ -887,6 +924,7 @@ fn menu_view(
     console: &ConsoleState,
     recent: &[Line],
     scripts: &ScriptsInfo,
+    storage: Option<&StorageInfo>,
     extras: &[ExtraTab],
     extra_body: Option<El<DebugMsg>>,
 ) -> El<DebugMsg> {
@@ -922,7 +960,7 @@ fn menu_view(
         container().class("separator").key("sep_tabs"),
         match state.tab {
             DebugTab::Logs => logs_tab(recent, state),
-            DebugTab::Edits => edits_tab(state),
+            DebugTab::Edits => edits_tab(state, storage),
             DebugTab::Scripts => scripts_tab(scripts),
             DebugTab::Console => console_tab(console),
             DebugTab::Extra(_) => extra_body.unwrap_or_else(|| container().key("extra_missing").width(Size::Fill).height(Size::Fill)),
@@ -974,7 +1012,8 @@ fn view(cx: &ViewCx) -> El<DebugMsg> {
     };
     let console = cx.res::<ConsoleState>();
     let empty = ConsoleState::default();
-    menu_view(fps, &state, console.as_deref().unwrap_or(&empty), &recent, &scripts, &extras, extra_body)
+    let storage = cx.res::<StorageInfo>().map(|s| *s);
+    menu_view(fps, &state, console.as_deref().unwrap_or(&empty), &recent, &scripts, storage.as_ref(), &extras, extra_body)
 }
 
 /// Adds the Debug menu window. Add it after `UiPlugin`. Hidden until F5 is pressed.
@@ -1019,6 +1058,7 @@ impl Plugin for DebugMenuPlugin {
                         .or(changed::<ScriptsInfo>())
                         .or(changed::<ConsoleState>())
                         .or(changed::<LogTick>())
+                        .or(changed::<StorageInfo>())
                         .or(extra_wake()),
                 ),
             )
@@ -1194,6 +1234,25 @@ mod tests {
         t.step(1);
         assert!(t.capture().keyboard, "a focused field captures the keyboard");
         assert!(t.resource::<DebugState>().fps_focused);
+    }
+
+    #[test]
+    fn storage_is_shown_when_something_keeps_it() {
+        use efeengine_platform::fs::Estimate;
+        let mut t = menu();
+        edits(&mut t);
+        assert!(t.ui().find("debug_menu/edits/storage").is_none());
+        let mut info = StorageInfo { persistence: Persistence::Opfs, eviction_protected: false, estimate: None };
+        t.engine.insert_resource(info);
+        t.step(2);
+        assert_eq!(t.text("debug_menu/edits/storage/value"), "OPFS, may be evicted");
+        assert_eq!(t.text("debug_menu/edits/usage/value"), "unknown");
+        info.eviction_protected = true;
+        info.estimate = Some(Estimate { used: 3 << 19, quota: Some(10 << 30) });
+        *t.resource_mut::<StorageInfo>() = info;
+        t.step(2);
+        assert_eq!(t.text("debug_menu/edits/storage/value"), "OPFS, protected");
+        assert_eq!(t.text("debug_menu/edits/usage/value"), "1.5 MiB of 10.0 GiB");
     }
 
     #[test]
