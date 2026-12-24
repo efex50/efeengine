@@ -71,6 +71,12 @@ impl Mirror {
         Ok(changes)
     }
 
+    pub fn despawn_all(&self, world: &mut World) {
+        for &e in self.local.values() {
+            let _ = world.despawn(e);
+        }
+    }
+
     pub fn entity(&self, id: u64) -> Option<Entity> {
         self.local.get(&id).copied()
     }

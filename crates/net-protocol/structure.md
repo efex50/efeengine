@@ -5,7 +5,8 @@ The multiplayer wire format. Pure: no engine, ECS or network dependency, `forbid
 | file | contents |
 |---|---|
 | `src/header.rs` | fixed 36-byte header (magic `EFEN`, version, kind, session, sequence, ack, tick, baseline, payload length) |
-| `src/message.rs` | `Message` (hello, welcome, reject, snapshot, delta, input, ack, disconnect, fragment), `encode` / `decode` |
+| `src/message.rs` | `Message` (hello, welcome, reject, snapshot, delta, input, ack, disconnect, fragment, room join / joined / refused / closed / leave), `encode` / `decode` |
+| `src/room.rs` | `JoinTarget`, `RoomReason` and the `EFER` envelope (magic, `u32` epoch) around a room session's packets |
 | `src/schema.rs` | `Schema`: explicit field codec of a component (little-endian, no padding, finite floats, entity ids translated) |
 | `src/fragment.rs` | `fragment` and `Reassembler` (bounded, expiring) |
 | `src/seq.rs` | wrapping sequence arithmetic and the replay window |

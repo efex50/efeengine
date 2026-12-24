@@ -142,6 +142,28 @@ impl<I: NetInput> ClientSession<I> {
         self.status = ClientStatus::Disconnected(Reason::Quit);
     }
 
+    /// Forget the server's world and the connection's state, as before a handshake. The mirrored
+    /// entities are despawned.
+    pub(crate) fn reset(&mut self, world: &mut World, status: ClientStatus) {
+        self.mirror.despawn_all(world);
+        self.link = None;
+        self.status = status;
+        self.started = None;
+        self.mirror = Mirror::default();
+        self.history = History::new();
+        self.interpolation = Interpolation::default();
+        (self.tick, self.applied, self.avatar) = (0, None, 0);
+        (self.rtt_ticks, self.cooldown, self.adjust) = (0, 0, 0);
+        self.margins.clear();
+    }
+
+    /// Do not let the handshake timeout run while there is nothing to shake hands with.
+    pub(crate) fn hold(&mut self) {
+        if self.link.is_none() {
+            self.started = None;
+        }
+    }
+
     fn send(&mut self, channel: Channel, header: Header, message: &Message) {
         let Some(link) = &mut self.link else { return };
         let t = transport(&mut self.transport);
