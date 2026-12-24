@@ -29,9 +29,9 @@ pub mod offscreen;
 mod paint;
 mod premultiply;
 
+use efeengine_platform::time::Instant;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Instant;
 
 use efeengine_core::input::{Filter, InputEvent};
 use efeengine_core::prelude::TextureHandle;

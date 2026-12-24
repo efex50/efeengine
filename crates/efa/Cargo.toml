@@ -17,3 +17,8 @@ default = []
 wasm = ["dep:efe-wasm"]
 # `.buke` mod folders in `build_mod`
 buke = ["dep:buke"]
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"

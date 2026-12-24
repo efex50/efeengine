@@ -819,6 +819,10 @@ impl UiBackend for IcedBackend {
         }
         let t0 = HostInstant::now();
         self.stats_t0 = t0;
+        #[cfg_attr(
+            not(target_arch = "wasm32"),
+            expect(clippy::disallowed_methods, reason = "iced redraw events and requests carry iced's own `Instant`")
+        )]
         let due = match self.redraw {
             window::RedrawRequest::NextFrame => true,
             window::RedrawRequest::At(t) => Instant::now() >= t,
@@ -830,6 +834,10 @@ impl UiBackend for IcedBackend {
             // and the next redraw; the same interface is then drawn.
             self.dirty = false;
             self.redraw = window::RedrawRequest::Wait;
+            #[cfg_attr(
+                not(target_arch = "wasm32"),
+                expect(clippy::disallowed_methods, reason = "iced redraw events and requests carry iced's own `Instant`")
+            )]
             let _ = self.update(&[Event::Window(window::Event::RedrawRequested(Instant::now()))], Some((gpu, target)), None);
             self.drawn = true;
             self.refresh_text_request();

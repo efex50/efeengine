@@ -55,3 +55,8 @@ crate-type = ["cdylib"]
 [[example]]
 name = "ws_echo"
 required-features = ["websocket"]
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"

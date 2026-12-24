@@ -77,7 +77,9 @@ pub(crate) fn tree(dir: &Path, follow_links: bool, wanted: &dyn Fn(&Path) -> boo
         let Ok(entries) = native::read_dir(dir) else { return };
         for path in entries {
             // `fs::native::metadata` follows links.
-            if !follow_links && path.is_symlink() {
+            #[expect(clippy::disallowed_methods, reason = "`fs::native` has no query that does not follow links")]
+            let skipped_link = !follow_links && path.is_symlink();
+            if skipped_link {
                 continue;
             }
             let Ok(meta) = native::metadata(&path) else { continue };

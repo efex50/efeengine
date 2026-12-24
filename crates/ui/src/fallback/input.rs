@@ -8,6 +8,7 @@
 //! blocking node or a modal layer is visible, keyboard events while a text input has focus (or
 //! for keys the UI used: Tab, Enter / Space on a focused button, ...).
 
+use efeengine_platform::time::Instant;
 use std::collections::{HashMap, HashSet};
 
 use efeengine_core::input::Filter;
@@ -547,7 +548,7 @@ impl FallbackBackend {
         }
         self.ui.focus = now;
         self.ui.focus_visible = visible && now.is_some();
-        self.blink_epoch = std::time::Instant::now();
+        self.blink_epoch = Instant::now();
         self.dirty = true;
         if let Some(id) = now
             && visible
@@ -730,7 +731,7 @@ impl FallbackBackend {
             value.clone_from(&text);
             self.push(id, UiSignalKind::Changed(UiValue::Text(text)));
         }
-        self.blink_epoch = std::time::Instant::now();
+        self.blink_epoch = Instant::now();
         self.dirty = true;
     }
 
@@ -788,7 +789,7 @@ impl FallbackBackend {
             if changed {
                 self.commit_input(id);
             }
-            self.blink_epoch = std::time::Instant::now();
+            self.blink_epoch = Instant::now();
             self.dirty = true;
             return true;
         }
@@ -855,7 +856,7 @@ impl FallbackBackend {
             Key::Named(NamedKey::Tab) => return false,
             _ => {}
         }
-        self.blink_epoch = std::time::Instant::now();
+        self.blink_epoch = Instant::now();
         self.dirty = true;
         true
     }
@@ -874,9 +875,9 @@ impl FallbackBackend {
         let Some(s) = self.inputs.get_mut(&id) else { return };
         // The display buffer is laid out by the painter; before the first frame there is no hit.
         let Some(c) = s.display.buffer.hit(p.0 - ox, p.1 - oy) else { return };
-        let now = std::time::Instant::now();
+        let now = Instant::now();
         if !drag && !extend {
-            let double = s.last_click.is_some_and(|t| now.duration_since(t).as_millis() < 400);
+            let double = s.last_click.is_some_and(|t| now.saturating_duration_since(t).as_millis() < 400);
             s.last_click = Some(now);
             if double {
                 s.select_word_at(c);
@@ -910,9 +911,9 @@ impl FallbackBackend {
         let x = p.0 - (inner_x - s.scroll_x);
         let d = offset_at(&s.display.buffer, x);
         let idx = s.real_offset(d, password);
-        let now = std::time::Instant::now();
+        let now = Instant::now();
         if !drag && !extend {
-            let double = s.last_click.is_some_and(|t| now.duration_since(t).as_millis() < 400);
+            let double = s.last_click.is_some_and(|t| now.saturating_duration_since(t).as_millis() < 400);
             s.last_click = Some(now);
             if double {
                 s.select_word(idx);

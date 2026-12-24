@@ -18,3 +18,8 @@ dependencies = ["sdl3"]
 [dependencies]
 efeengine-core = { path = "../../crates/core" }
 efeengine-audio = { path = "../../crates/audio" }
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"
