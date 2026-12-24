@@ -19,6 +19,7 @@ mod extract;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use efeengine_core::engine::order;
 use efeengine_core::prelude::*;
 
 pub use components::{Anchor, Anchor2D, Bar2D, Color, Container2D, Floating2D, Rect2D, Sprite2D, Text2D};
@@ -33,11 +34,22 @@ impl Plugin for WorldUiPlugin {
 
     fn build(&self, engine: &mut Engine) {
         let shared = Rc::new(RefCell::new(extract::Snapshot::default()));
-        let s = shared.clone();
-        engine.add_system(Stage::PostUpdate, move |cx| {
-            let mut snap = s.borrow_mut();
-            extract::run(cx, &mut snap);
-        });
+        install(engine, shared.clone());
         engine.add_world_overlay(draw::WorldUiOverlay::new(shared));
     }
 }
+
+/// The systems that fill `shared`, without the overlay that draws it.
+fn install(engine: &mut Engine, shared: Rc<RefCell<extract::Snapshot>>) {
+    engine.add_system(Stage::PostUpdate, extract::animate);
+    // Not `PostUpdate`: the positions there are last frame's until transforms are propagated.
+    engine
+        .add_system(Stage::RenderExtract, move |cx| {
+            let mut snap = shared.borrow_mut();
+            extract::run(cx, &mut snap);
+        })
+        .order(order::LATE);
+}
+
+#[cfg(test)]
+mod frame_tests;
