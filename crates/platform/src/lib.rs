@@ -5,6 +5,8 @@
 //! Operations that can take time return a [`Request`]; nothing here blocks the browser main thread.
 //! See `docs/PLATFORM.md`.
 
+// A panic takes the game down: handle the case, or `expect` with the invariant named.
+#![cfg_attr(not(test), deny(clippy::unwrap_used))]
 mod error;
 mod request;
 mod sync;

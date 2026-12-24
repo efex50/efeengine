@@ -163,7 +163,7 @@ fn a_damaged_saved_file_is_reported_and_the_bundled_one_used() {
     let errors = Arc::new(Mutex::new(Vec::new()));
     let seen = errors.clone();
     engine.add_system(Stage::Update, move |ctx| {
-        for event in ctx.events::<StorageEvent>().iter() {
+        for event in ctx.events::<StorageEvent>() {
             if let StorageEvent::LoadFailed { target, .. } = event {
                 seen.lock().unwrap().push(target.clone());
             }

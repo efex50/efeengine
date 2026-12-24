@@ -18,7 +18,7 @@ impl Engine {
             match self.init_sdl_mode() {
                 Ok(()) => {
                     self.run_graphics_hooks(crate::config::GraphicsMode::Sdl);
-                    self.logger.info("Graphics Context Initialized (SDL mode)!")
+                    self.logger.info("Graphics Context Initialized (SDL mode)!");
                 }
                 Err(e) => self.logger.error(&format!("graphics init failed: {e}")),
             }
@@ -45,7 +45,7 @@ impl Engine {
                 match self.init_sdl_mode() {
                     Ok(()) => {
                         self.run_graphics_hooks(crate::config::GraphicsMode::Sdl);
-                        self.logger.info("Graphics Context Initialized (SDL mode)!")
+                        self.logger.info("Graphics Context Initialized (SDL mode)!");
                     }
                     Err(e2) => self.logger.error(&format!("graphics init failed: wgpu: {e}; SDL: {e2}")),
                 }
@@ -70,11 +70,12 @@ impl Engine {
             }
         }
         let window = self.windows.sdl_window_ptr(WindowId::MAIN);
-        // SAFETY: the pointer is the main SDL window owned by `self.windows`; `self.sdl` is
-        // declared before `windows` in `Engine`, so the renderer is destroyed first.
+        let keepalive = self.windows.keepalive(WindowId::MAIN);
+        // SAFETY: the pointer is null (an error) or the live main window of `self.windows`, and
+        // `SdlMode` keeps that window alive for as long as the renderer.
         let draw = unsafe { rendering::SdlDraw2D::for_window(window) }?;
         crate::global_info(&format!("graphics backend: SDL_Renderer ({})", draw.renderer_name()));
-        self.sdl = Some(rendering::SdlMode::new(draw));
+        self.sdl = Some(rendering::SdlMode::new(draw, keepalive));
         Ok(())
     }
 }

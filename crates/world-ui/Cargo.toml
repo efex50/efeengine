@@ -11,7 +11,5 @@ efeengine-core = { path = "../core" }
 # Only the fallback backend's text shaping and shape meshes are used; no iced, no input.
 efeengine-ui = { path = "../ui", default-features = false, features = ["text"] }
 
-# For tests and benches; lib.rs denies both again for the library (docs/PLATFORM.md, "Boundary").
-[lints.clippy]
-disallowed_methods = "allow"
-disallowed_types = "allow"
+[lints]
+workspace = true

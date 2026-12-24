@@ -1159,7 +1159,7 @@ impl WebmDemuxer {
         self.cluster_end = None;
         self.cluster_timestamp = 0;
 
-        let index = if !self.cues.is_empty() { &self.cues[..] } else { &self.clusters[..] };
+        let index = if self.cues.is_empty() { &self.clusters[..] } else { &self.cues[..] };
 
         if index.is_empty() {
             self.pos = self.segment_end;
@@ -1698,7 +1698,7 @@ mod tests {
                 let _ = d.seek_ns(500_000_000);
                 for _ in 0..100 {
                     match d.next_packet() {
-                        Ok(Some(_)) => continue,
+                        Ok(Some(_)) => {}
                         _ => break,
                     }
                 }

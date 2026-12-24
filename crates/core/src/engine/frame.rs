@@ -143,6 +143,6 @@ mod tests {
     fn parrrralel() {
         let t = std::thread::available_parallelism().unwrap();
         let h = std::thread::spawn(|| {});
-        println!("{}", t)
+        println!("{t}");
     }
 }

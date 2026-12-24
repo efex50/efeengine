@@ -179,7 +179,7 @@ impl<I: NetInput> RoomServer<I> {
         let id = self.next_room;
         self.next_room += 1;
         let mut session = self.config.session.clone();
-        session.scene = scene.to_owned();
+        scene.clone_into(&mut session.scene);
         session.max_clients = self.config.max_players;
         let max_packet = self.transport.max_packet_len().saturating_sub(ROOM_ENVELOPE_LEN);
         session.limits.max_datagram = session.limits.max_datagram.min(max_packet);
@@ -290,7 +290,7 @@ impl<I: NetInput> RoomServer<I> {
                     r.empty_since = None;
                     return None;
                 }
-                (now - *r.empty_since.get_or_insert(now) >= self.config.empty_timeout).then_some(id)
+                (now.saturating_sub(*r.empty_since.get_or_insert(now)) >= self.config.empty_timeout).then_some(id)
             })
             .collect();
         for id in empty {
@@ -299,7 +299,7 @@ impl<I: NetInput> RoomServer<I> {
         let idle: Vec<PeerId> = self
             .peers
             .iter()
-            .filter(|(_, p)| p.room.is_none() && now - p.lobby_since > self.config.lobby_timeout)
+            .filter(|(_, p)| p.room.is_none() && now.saturating_sub(p.lobby_since) > self.config.lobby_timeout)
             .map(|(&id, _)| id)
             .collect();
         for peer in idle {
@@ -357,7 +357,7 @@ impl<I: NetInput> RoomServer<I> {
             return;
         }
         let rate = f64::from(limits.max_messages_per_second);
-        p.tokens = (p.tokens + (self.now - p.refilled).as_secs_f64() * rate).min(rate);
+        p.tokens = (p.tokens + self.now.saturating_sub(p.refilled).as_secs_f64() * rate).min(rate);
         p.refilled = self.now;
         if p.tokens < 1.0 {
             return self.strike(peer);
@@ -430,10 +430,10 @@ impl<I: NetInput> RoomServer<I> {
         }
         let (now, window) = (self.now, self.config.create_window);
         let p = self.peers.get_mut(&peer).ok_or(RoomReason::Failed)?;
-        while p.creates.front().is_some_and(|&at| now - at >= window) {
+        while p.creates.front().is_some_and(|&at| now.saturating_sub(at) >= window) {
             p.creates.pop_front();
         }
-        while self.creates.front().is_some_and(|&at| now - at >= window) {
+        while self.creates.front().is_some_and(|&at| now.saturating_sub(at) >= window) {
             self.creates.pop_front();
         }
         if p.creates.len() >= self.config.max_creates || self.creates.len() >= self.config.max_total_creates {
@@ -458,7 +458,7 @@ impl<I: NetInput> RoomServer<I> {
     fn strike(&mut self, peer: PeerId) {
         let now = self.now;
         let Some(p) = self.peers.get_mut(&peer) else { return };
-        if now - p.strikes_since > STRIKE_WINDOW {
+        if now.saturating_sub(p.strikes_since) > STRIKE_WINDOW {
             (p.strikes, p.strikes_since) = (0, now);
         }
         p.strikes += 1;

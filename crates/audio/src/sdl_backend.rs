@@ -52,7 +52,7 @@ unsafe extern "C" fn callback(userdata: *mut c_void, stream: *mut SDL_AudioStrea
         return;
     }
     // SAFETY: userdata is the leaked CallbackState, alive until the stream is destroyed.
-    let state = unsafe { &mut *(userdata as *mut CallbackState) };
+    let state = unsafe { &mut *userdata.cast::<CallbackState>() };
     let mut frames = (additional as usize).div_ceil(FRAME_BYTES);
     let result = catch_unwind(AssertUnwindSafe(|| {
         while frames > 0 {
@@ -94,7 +94,8 @@ impl SdlBackend {
     fn open_stream(&mut self) -> Result<u32, AudioError> {
         let spec = SDL_AudioSpec { format: SDL_AUDIO_F32, channels: 2, freq: 48_000 };
         // SAFETY: plain FFI; `state` outlives the stream (freed only after it is destroyed).
-        let stream = unsafe { SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, Some(callback), self.state.cast()) };
+        let stream =
+            unsafe { SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &raw const spec, Some(callback), self.state.cast()) };
         if stream.is_null() {
             return Err(AudioError::Device(sdl_error()));
         }
@@ -102,7 +103,7 @@ impl SdlBackend {
         let mut dev = SDL_AudioSpec::default();
         let mut period: c_int = 0;
         // SAFETY: valid out-pointers; the stream's device id was just obtained.
-        let ok = unsafe { SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(stream), &mut dev, &mut period) };
+        let ok = unsafe { SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(stream), &raw mut dev, &raw mut period) };
         if ok {
             global_info(&format!(
                 "[efeengine-audio] SDL device: {} Hz, {} ch, {} frames per period (SDL converts from 48 kHz f32 stereo)",
@@ -197,6 +198,7 @@ impl AudioBackend for SdlBackend {
         // SAFETY: plain FFI queries and teardown.
         if unsafe { SDL_WasInit(SDL_INIT_AUDIO) }.0 != 0 {
             self.destroy_stream();
+            // SAFETY: balances the `SDL_InitSubSystem` of `init`, and audio is still up.
             unsafe { SDL_QuitSubSystem(SDL_INIT_AUDIO) };
         }
         self.stream = std::ptr::null_mut();

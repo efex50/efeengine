@@ -140,7 +140,7 @@ fn bad_overrides_are_errors_that_name_scene_entry_and_field() {
     let before = e.world().len();
     match load(&mut e, r#""Coin": { "nope": 1 }"#) {
         Err(SceneError::Field { scene, entity, component, field, .. }) => {
-            assert_eq!((scene.as_str(), entity, component.as_str(), field.as_str()), ("lvl", 1, "Coin", "nope"))
+            assert_eq!((scene.as_str(), entity, component.as_str(), field.as_str()), ("lvl", 1, "Coin", "nope"));
         }
         other => panic!("{other:?}"),
     }
@@ -150,7 +150,7 @@ fn bad_overrides_are_errors_that_name_scene_entry_and_field() {
     }
     match load(&mut e, r#""Mystery": { "x": 1 }"#) {
         Err(SceneError::UnknownComponent { scene, entity, component }) => {
-            assert_eq!((scene.as_str(), entity, component.as_str()), ("lvl", 1, "Mystery"))
+            assert_eq!((scene.as_str(), entity, component.as_str()), ("lvl", 1, "Mystery"));
         }
         other => panic!("{other:?}"),
     }

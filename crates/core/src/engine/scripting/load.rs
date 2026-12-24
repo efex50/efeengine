@@ -273,7 +273,7 @@ mod tests {
 
     #[test]
     fn load_error_display() {
-        assert!(LoadError::Io("x".into()).to_string() == "x");
+        assert_eq!(LoadError::Io("x".into()).to_string(), "x");
         assert!(LoadError::UnknownKind("a.txt".into()).to_string().contains("a.txt"));
         assert!(LoadError::CompilerDisabled.to_string().contains("efa"));
         let e: LoadError = ModError::Build("bad".into()).into();

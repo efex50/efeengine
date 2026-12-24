@@ -92,7 +92,7 @@ fn despawn_inside_a_query_is_safe() {
         e.world_mut().spawn((Transform::from_position(Vec2::new(i as f32, 0.0)), MeshHandle { id: i }));
     }
     e.add_system(Stage::Update, |cx| {
-        for (ent, m) in cx.world.query::<(Entity, &MeshHandle)>().iter() {
+        for (ent, m) in &mut cx.world.query::<(Entity, &MeshHandle)>() {
             if m.id % 2 == 0 {
                 cx.commands.despawn(ent);
             }
@@ -100,7 +100,7 @@ fn despawn_inside_a_query_is_safe() {
     });
     e.run_frames(1, 1.0 / 60.0);
     let mut left: Vec<u32> = e.world().query::<&MeshHandle>().iter().map(|m| m.id).collect();
-    left.sort();
+    left.sort_unstable();
     assert_eq!(left, [1, 3, 5, 7, 9]);
 }
 

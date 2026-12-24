@@ -546,7 +546,7 @@ fn a_script_cannot_forge_video_finished() {
 }
 
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-#[ignore]
+#[ignore = "benchmark: run with --release --ignored --nocapture"]
 #[test]
 fn bench_1080p30_av1_decode() {
     use std::time::Instant;

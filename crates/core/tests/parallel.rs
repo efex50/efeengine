@@ -191,7 +191,7 @@ fn build_with(threads: Threads, mixed: bool) -> Engine {
         let mut stats = ctx.res_mut::<Stats>();
         stats.frames += 1;
         let mut dying = Vec::new();
-        for (ent, life) in ctx.query::<(Entity, &mut Life)>().iter() {
+        for (ent, life) in &mut ctx.query::<(Entity, &mut Life)>() {
             life.ttl -= 1;
             if life.ttl <= 0 {
                 dying.push(ent);
@@ -212,13 +212,13 @@ fn build_with(threads: Threads, mixed: bool) -> Engine {
     .order(if mixed { -5 } else { 0 });
     // exclusive systems
     e.add_system(Stage::Update, |ctx| {
-        let frames = ctx.resources.get::<Stats>().map(|s| s.frames).unwrap_or(0);
+        let frames = ctx.resources.get::<Stats>().map_or(0, |s| s.frames);
         if frames % 25 == 0 {
             ctx.spawn((Transform::from_position(Vec2::splat(frames as f32)), Velocity::default(), Health { hp: 1.0, regen: 0.5 }));
         }
     });
     e.add_system(Stage::PostUpdate, |ctx| {
-        let frames = ctx.resources.get::<Stats>().map(|s| s.frames).unwrap_or(0);
+        let frames = ctx.resources.get::<Stats>().map_or(0, |s| s.frames);
         if frames % 10 == 0 {
             for h in ctx.world.query_mut::<&mut Health>() {
                 h.hp += 1.0;
@@ -292,13 +292,13 @@ fn collect_ticks(e: &Engine) -> Vec<(u64, u32, u32, u32)> {
     let mut out = Vec::new();
     for t in e.types().entries().iter().filter(|t| t.is_component()) {
         let cid = t.component_id(world).unwrap();
-        for r in world.iter() {
+        for r in world {
             if let Ok(Some(tk)) = world.component_ticks(r.entity(), cid) {
                 out.push((entity_to_bits(r.entity()), t.id(), tk.added.get(), tk.changed.get()));
             }
         }
     }
-    out.sort();
+    out.sort_unstable();
     out
 }
 

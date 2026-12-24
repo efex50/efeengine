@@ -350,7 +350,7 @@ const NOOP: &str = "export fn init() {\n    ret\n}\n";
 #[test]
 fn too_many_assets_is_refused() {
     let files = folder("big", "", NOOP);
-    let assets: Vec<String> = (0..BuildLimits::default().max_files + 1).map(|i| format!("a{i}.txt")).collect();
+    let assets: Vec<String> = (0..=BuildLimits::default().max_files).map(|i| format!("a{i}.txt")).collect();
     let err = mod_err(load_folder(&files, &assets).unwrap_err());
     assert!(matches!(err, ModError::Build(_)), "{err:?}");
 }

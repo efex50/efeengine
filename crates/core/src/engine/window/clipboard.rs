@@ -1,6 +1,7 @@
 //! Clipboard text, main thread only.
 //!
-//! Native: SDL's clipboard while SDL video is initialised; otherwise (headless engines,
+//! Native: SDL's clipboard while SDL video is initialised (other threads get `None` / `false`
+//! and a warning); otherwise (headless engines,
 //! tests) an in-process store, so a `set` followed by a `get` round-trips. Web: not supported,
 //! `clipboard_text()` is `None` and `set_clipboard_text` is `false` (DOM inputs handle
 //! copy / paste themselves).
@@ -16,9 +17,23 @@ mod imp {
         unsafe { sdl3::sys::init::SDL_WasInit(sdl3::sys::init::SDL_INIT_VIDEO).0 != 0 }
     }
 
+    /// SDL's clipboard functions are for the main thread only, and these are safe to call from
+    /// any: elsewhere they fail.
+    fn main_thread() -> bool {
+        // SAFETY: SDL_IsMainThread may be called from any thread.
+        let main = unsafe { sdl3::sys::init::SDL_IsMainThread() };
+        if !main {
+            log::warn!("clipboard: only the main thread can use the system clipboard");
+        }
+        main
+    }
+
     pub fn get() -> Option<String> {
         let text = if video_up() {
-            // SAFETY: returns an owned NUL-terminated string (or null) that we free.
+            if !main_thread() {
+                return None;
+            }
+            // SAFETY: main thread; returns an owned NUL-terminated string (or null) that we free.
             unsafe {
                 let p = sdl3::sys::clipboard::SDL_GetClipboardText();
                 if p.is_null() {
@@ -37,8 +52,11 @@ mod imp {
 
     pub fn set(text: &str) -> bool {
         if video_up() {
+            if !main_thread() {
+                return false;
+            }
             match std::ffi::CString::new(text) {
-                // SAFETY: valid NUL-terminated string for the call.
+                // SAFETY: main thread; valid NUL-terminated string for the call.
                 Ok(c) => unsafe { sdl3::sys::clipboard::SDL_SetClipboardText(c.as_ptr()) },
                 Err(_) => false,
             }

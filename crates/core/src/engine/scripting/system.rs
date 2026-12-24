@@ -345,9 +345,8 @@ impl Scripting {
             }
             outs.push(LaneOut { writes, write_index, commands, script_state, events_out, dropped: dropped_events, logs, warns, overflow });
         }
-        let mut view = match Arc::try_unwrap(arc) {
-            Ok(v) => v,
-            Err(_) => panic!("script lanes still hold the frame snapshot after the script phase (a lane host leaked)"),
+        let Ok(mut view) = Arc::try_unwrap(arc) else {
+            panic!("script lanes still hold the frame snapshot after the script phase (a lane host leaked)")
         };
         self.modules = master.into_iter().map(|s| s.expect("every module slot returns from its lane")).collect();
 

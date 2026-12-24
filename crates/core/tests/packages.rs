@@ -285,7 +285,7 @@ fn the_default_policy_grants_nothing() {
     let err = e.load_package(&pack(&m, &logger(&e, "x"), &[])).unwrap_err();
     match &err {
         ModError::NotGranted { id, namespaces } => {
-            assert_eq!((id.as_str(), namespaces.as_slice()), ("logmod", ["engine.log".to_string()].as_slice()))
+            assert_eq!((id.as_str(), namespaces.as_slice()), ("logmod", ["engine.log".to_string()].as_slice()));
         }
         other => panic!("{other}"),
     }
@@ -364,13 +364,13 @@ fn an_id_that_equals_or_prefixes_a_namespace_is_refused_before_the_policy() {
 
     match e.load_package(&pk("game")).unwrap_err() {
         ModError::IdClash { id, namespace, owner } => {
-            assert_eq!((id.as_str(), namespace.as_str(), owner.as_str()), ("game", "game", "testgame"))
+            assert_eq!((id.as_str(), namespace.as_str(), owner.as_str()), ("game", "game", "testgame"));
         }
         other => panic!("{other}"),
     }
     match e.load_package(&pk("arena")).unwrap_err() {
         ModError::IdClash { id, namespace, owner } => {
-            assert_eq!((id.as_str(), namespace.as_str(), owner.as_str()), ("arena", "arena.items", "testgame"))
+            assert_eq!((id.as_str(), namespace.as_str(), owner.as_str()), ("arena", "arena.items", "testgame"));
         }
         other => panic!("{other}"),
     }

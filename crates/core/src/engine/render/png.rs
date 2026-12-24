@@ -128,7 +128,7 @@ fn unfilter(raw: &mut [u8], row_bytes: usize, bpp: usize) -> Result<(), PngError
                 0 => 0,
                 1 => a,
                 2 => b,
-                3 => ((a as u16 + b as u16) / 2) as u8,
+                3 => u16::midpoint(a as u16, b as u16) as u8,
                 4 => paeth(a, b, c),
                 _ => return Err(PngError::Invalid("unknown scanline filter")),
             };
@@ -302,7 +302,7 @@ mod tests {
                     0 => 0,
                     1 => a,
                     2 => b,
-                    3 => ((a as u16 + b as u16) / 2) as u8,
+                    3 => u16::midpoint(a as u16, b as u16) as u8,
                     _ => paeth(a, b, c),
                 };
                 row[i].wrapping_sub(p)
@@ -324,7 +324,7 @@ mod tests {
         interlace: u8,
     }
 
-    impl<'a> Spec<'a> {
+    impl Spec<'_> {
         fn new(w: u32, h: u32, depth: u8, color_type: u8, rows: Vec<Vec<u8>>) -> Self {
             Spec { w, h, depth, color_type, rows, plte: None, trns: None, filter: 0, idat_parts: 1, interlace: 0 }
         }
@@ -541,7 +541,7 @@ mod tests {
             for _ in 0..300 {
                 // 1) raw byte mutation: the CRC usually catches it
                 let mut b = seed.clone();
-                for _ in 0..1 + next() % 3 {
+                for _ in 0..=(next() % 3) {
                     let i = (next() << 8 | next()) % b.len();
                     b[i] = next() as u8;
                 }

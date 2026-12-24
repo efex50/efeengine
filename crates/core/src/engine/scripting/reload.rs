@@ -452,7 +452,7 @@ impl Scripting {
                     ModBody::Folder { files, assets } => match Self::peek_folder(&*files) {
                         Ok((manifest, hash)) => {
                             let kind = Kind::Folder { files, assets, hash: hash.clone(), user_provided };
-                            read.push(Cand { source: si, label, manifest, hash, kind })
+                            read.push(Cand { source: si, label, manifest, hash, kind });
                         }
                         Err(e) => report.failed.push((label, e)),
                     },
@@ -580,7 +580,7 @@ impl Scripting {
             match self.swap_mods(targets, res, types, world) {
                 Ok(done) => {
                     for (name, id) in done {
-                        let label = self.origins.iter().find(|o| o.id == id).map(|o| o.label.clone()).unwrap_or_else(|| name.clone());
+                        let label = self.origins.iter().find(|o| o.id == id).map_or_else(|| name.clone(), |o| o.label.clone());
                         self.log(LogLevel::Info, format!("[{name}] reloaded from {label}"));
                         report.reloaded.push((label, id));
                     }
@@ -606,12 +606,12 @@ impl Scripting {
     /// `Engine::reload_mod_input` after the input was read: replace the loaded mod with
     /// manifest id `manifest.id`, load it when none is loaded, or report it unchanged.
     #[allow(clippy::too_many_arguments)] // internal plumbing: the input plus the engine parts
-    pub(crate) fn reload_one<'a>(
+    pub(crate) fn reload_one(
         &mut self,
         manifest: &Manifest,
         hash: &str,
         label: &str,
-        build: Build<'a>,
+        build: Build<'_>,
         res: &mut Resources,
         types: &mut TypeRegistry,
         world: &mut World,

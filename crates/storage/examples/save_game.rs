@@ -14,7 +14,7 @@ const SCENE: &str = "scenes/level.ron";
 efeengine_storage::web_game_id!("efe-save-test");
 
 fn report(engine: &mut Engine) {
-    let scene = engine.load_scene_file(SCENE).map(|e| e.len().to_string()).unwrap_or_else(|e| e.to_string());
+    let scene = engine.load_scene_file(SCENE).map_or_else(|e| e.to_string(), |e| e.len().to_string());
     let slot = engine.resources().get::<Saves>().map(|s| s.get_ron::<u32>("slot"));
     let backend = engine.resources().get::<Storage>().map(|s| s.capabilities());
     let status = engine.resources().get::<StorageStatus>().map(|s| (s.is_ready(), s.load_errors().to_vec()));
@@ -38,7 +38,7 @@ fn main() {
     load_script(&mut engine);
     report(&mut engine);
     engine.add_system(Stage::Update, |ctx| {
-        for event in ctx.events::<StorageEvent>().iter() {
+        for event in ctx.events::<StorageEvent>() {
             global_info(&format!("E2E event {event:?}"));
         }
         let said: Vec<String> = ctx

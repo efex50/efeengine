@@ -752,7 +752,7 @@ pub(crate) fn pump(
     {
         let mut g = scripts.lock();
         let active_pids: Vec<(i64, PlayerId)> =
-            g.players.iter().filter_map(|(&h, rec)| if !rec.stopped { rec.player_id.map(|pid| (h, pid)) } else { None }).collect();
+            g.players.iter().filter_map(|(&h, rec)| if rec.stopped { None } else { rec.player_id.map(|pid| (h, pid)) }).collect();
         for (h, pid) in active_pids {
             let tex = videos.texture(pid);
             if !tex.is_none()
@@ -968,7 +968,7 @@ mod tests {
             let mut g = scripts.lock();
             g.mod_state(10, "alpha").assets.insert("secret.webm".into(), Arc::<[u8]>::from(b"alpha-bytes".as_slice()));
 
-            assert!(g.play(&mod_b, "secret.webm", false) == -(STATUS_NOT_FOUND as i64));
+            assert_eq!(g.play(&mod_b, "secret.webm", false), -(STATUS_NOT_FOUND as i64));
             assert!(g.play(&mod_a, "secret.webm", false) > 0);
         }
     }

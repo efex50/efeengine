@@ -120,7 +120,7 @@ impl Engine {
         Snapshot {
             scene: Scene {
                 format: SCENE_FORMAT,
-                name: active.as_ref().map(|a| a.name.to_string()).unwrap_or_else(|| "<snapshot>".into()),
+                name: active.as_ref().map_or_else(|| "<snapshot>".into(), |a| a.name.to_string()),
                 requires: active.as_ref().map(|a| a.requires.clone()).unwrap_or_default(),
                 systems: active.as_ref().map(|a| a.systems.iter().cloned().collect()).unwrap_or_default(),
                 entities,
@@ -173,7 +173,7 @@ impl Engine {
                 (r.put_back)(&mut self.state.resources, copy);
             }
         }
-        self.scene_state.active = snap.active.clone();
+        self.scene_state.active.clone_from(&snap.active);
         self.scene_state.next_id = self.scene_state.next_id.max(snap.next_id);
         Ok(())
     }

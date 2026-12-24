@@ -262,7 +262,7 @@ impl Audio {
 
     fn refresh(&self, st: &mut SpatialState) {
         let listener = st.listener;
-        for (voice, src) in st.sources.iter_mut() {
+        for (voice, src) in &mut st.sources {
             self.push_source(listener, *voice, src);
         }
     }

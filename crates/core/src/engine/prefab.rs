@@ -692,7 +692,7 @@ impl Engine {
                     return None;
                 }
             } else if ent.name != be.name && ent.name.is_some() {
-                name = ent.name.clone();
+                name.clone_from(&ent.name);
             }
             for cname in be.components.keys() {
                 if !ent.components.contains_key(cname) {

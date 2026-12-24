@@ -617,12 +617,9 @@ impl WebWindow {
         }
         self.dpr_armed = dpr;
         let Some(window) = web_sys::window() else { return };
-        let mql = match window.match_media(&format!("(resolution: {dpr}dppx)")) {
-            Ok(Some(m)) => m,
-            _ => {
-                debug_warn("matchMedia(resolution) unavailable; relying on per-frame DPR polling");
-                return;
-            }
+        let Ok(Some(mql)) = window.match_media(&format!("(resolution: {dpr}dppx)")) else {
+            debug_warn("matchMedia(resolution) unavailable; relying on per-frame DPR polling");
+            return;
         };
         let shared = self.shared.clone();
         self.dpr_listener = Listener::add(mql.into(), "change", None, move |_| {
@@ -865,7 +862,7 @@ impl Drop for WebWindow {
 
 impl InnerWindow for WebWindow {
     fn set_canvas_id(&mut self, canvas_id: String) {
-        self.canvas_id = canvas_id.clone();
+        self.canvas_id.clone_from(&canvas_id);
         if let Some(w) = self.wins.get_mut(&0) {
             w.source = Source::Id(canvas_id);
             w.canvas = None;
@@ -948,7 +945,7 @@ impl InnerWindow for WebWindow {
         // Windows that have not reported their scale yet: their first `Resized` came from the
         // size sync, the scale goes right after it.
         let mut initial = Vec::new();
-        for (id, w) in self.wins.iter_mut() {
+        for (id, w) in &mut self.wins {
             if !w.sent_initial && w.last_size != (0, 0) {
                 w.sent_initial = true;
                 initial.push(*id);
@@ -1037,15 +1034,12 @@ impl InnerWindow for WebWindow {
             (16, GamepadButton::Guide),
         ];
         let Some(window) = web_sys::window() else { return };
-        let pads = match window.navigator().get_gamepads() {
-            Ok(p) => p,
-            Err(_) => {
-                if !self.gamepad_warned {
-                    self.gamepad_warned = true;
-                    debug_warn("navigator.getGamepads() failed; gamepads disabled");
-                }
-                return;
+        let Ok(pads) = window.navigator().get_gamepads() else {
+            if !self.gamepad_warned {
+                self.gamepad_warned = true;
+                debug_warn("navigator.getGamepads() failed; gamepads disabled");
             }
+            return;
         };
         let mut ids = Vec::new();
         for entry in pads.iter() {
@@ -1083,18 +1077,16 @@ impl InnerWindow for WebWindow {
     }
 }
 
-// Web için boş handle implementasyonları (WGPU create_surface_from_canvas kullanacağımız için burası kritik değil)
+// wgpu takes the canvas itself on the web (`add_window`, `GpuContext::new`), so there is no raw
+// window handle to give out: a `WebCanvasWindowHandle` has to point at a live `JsValue`.
 impl HasWindowHandle for WebWindow {
     fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
-        // Burada gerçek bir handle döndürmek yerine dummy dönüyoruz, renderer'da cfg ile çözeceğiz.
-        let mut handle = WebCanvasWindowHandle::new(NonNull::dangling());
-        unsafe { Ok(raw_window_handle::WindowHandle::borrow_raw(RawWindowHandle::WebCanvas(handle))) }
+        Err(raw_window_handle::HandleError::NotSupported)
     }
 }
 
 impl HasDisplayHandle for WebWindow {
     fn display_handle(&self) -> Result<raw_window_handle::DisplayHandle<'_>, raw_window_handle::HandleError> {
-        let handle = WebDisplayHandle::new();
-        unsafe { Ok(raw_window_handle::DisplayHandle::borrow_raw(RawDisplayHandle::Web(handle))) }
+        Ok(raw_window_handle::DisplayHandle::web())
     }
 }

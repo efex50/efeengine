@@ -262,7 +262,11 @@ pub struct TypeEntry {
 
 impl std::fmt::Debug for TypeEntry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TypeEntry").field("id", &self.id).field("desc", &self.desc).field("component", &self.is_component()).finish()
+        f.debug_struct("TypeEntry")
+            .field("id", &self.id)
+            .field("desc", &self.desc)
+            .field("component", &self.is_component())
+            .finish_non_exhaustive()
     }
 }
 
@@ -414,7 +418,7 @@ fn field_of<'d>(desc: &'d StructDesc, name: &str, size: usize) -> Option<&'d efe
     desc.field_named(name).filter(|f| f.ty.size() as usize * f.count as usize == size)
 }
 
-impl<'a> DynComponent<'a> {
+impl DynComponent<'_> {
     /// The field `name` as `T`. `T` must have the size of the whole field (`[f32; 2]` reads an
     /// `f32` field with `count = 2`); the primitive type is not checked beyond the size.
     pub fn field<T: bytemuck::Pod>(&self, name: &str) -> Option<T> {
@@ -424,19 +428,19 @@ impl<'a> DynComponent<'a> {
     }
     /// A scalar `f32` field.
     pub fn field_f32(&self, name: &str) -> Option<f32> {
-        self.scalar(name, Prim::F32).and_then(|_| self.field::<f32>(name))
+        self.scalar(name, Prim::F32).and_then(|()| self.field::<f32>(name))
     }
     /// A scalar `i32` field.
     pub fn field_i32(&self, name: &str) -> Option<i32> {
-        self.scalar(name, Prim::I32).and_then(|_| self.field::<i32>(name))
+        self.scalar(name, Prim::I32).and_then(|()| self.field::<i32>(name))
     }
     /// A scalar `bool` field (a byte other than 0 reads as `true`).
     pub fn field_bool(&self, name: &str) -> Option<bool> {
-        self.scalar(name, Prim::Bool).and_then(|_| self.field::<u8>(name)).map(|b| b != 0)
+        self.scalar(name, Prim::Bool).and_then(|()| self.field::<u8>(name)).map(|b| b != 0)
     }
     /// A scalar `u32` field.
     pub fn field_u32(&self, name: &str) -> Option<u32> {
-        self.scalar(name, Prim::U32).and_then(|_| self.field::<u32>(name))
+        self.scalar(name, Prim::U32).and_then(|()| self.field::<u32>(name))
     }
     fn scalar(&self, name: &str, ty: Prim) -> Option<()> {
         self.desc.field_named(name).filter(|f| f.ty == ty && f.count == 1).map(|_| ())
@@ -490,7 +494,7 @@ pub struct DynComponentMut<'a> {
     pub bytes: &'a mut [u8],
 }
 
-impl<'a> DynComponentMut<'a> {
+impl DynComponentMut<'_> {
     /// Write `value` into field `name` (`T` must have the size of the whole field). `false` if
     /// there is no such field or the size differs.
     pub fn set_field<T: bytemuck::Pod>(&mut self, name: &str, value: T) -> bool {

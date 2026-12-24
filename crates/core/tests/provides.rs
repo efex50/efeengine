@@ -417,7 +417,7 @@ fn a_copied_struct_that_differs_or_is_missing_is_refused_by_name() {
     t.name = "Nowhere".into();
     match e.load_mod(&inv(Some(t)).encode(), ModOptions::new("inv")) {
         Err(ScriptError::StructMismatch { name, expected, .. }) => {
-            assert_eq!((name.as_str(), expected.as_str()), ("Nowhere", "not registered"))
+            assert_eq!((name.as_str(), expected.as_str()), ("Nowhere", "not registered"));
         }
         other => panic!("{other:?}"),
     }
