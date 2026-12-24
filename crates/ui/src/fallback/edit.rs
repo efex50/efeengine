@@ -286,6 +286,19 @@ impl InputState {
         ts.layout(&mut self.display, &spec, None);
     }
 
+    /// Scrolls so the caret stays inside `width` (a field without focus shows the start) and
+    /// returns where it is from the left edge of the field. The display must be up to date.
+    pub fn scroll_to_caret(&mut self, width: f32, password: bool, focused: bool) -> f32 {
+        let cx = bidi::caret_x(&self.display.buffer, self.display_offset(self.cursor(), password) + self.preedit.len());
+        let room = (width - 2.0).max(1.0);
+        if !focused {
+            self.scroll_x = 0.0;
+        } else {
+            self.scroll_x = self.scroll_x.max(cx - room).min(cx).max(0.0);
+        }
+        cx - self.scroll_x
+    }
+
     /// Byte offset in the display text of real byte offset `idx`.
     pub fn display_offset(&self, idx: usize, password: bool) -> usize {
         let text = self.text();

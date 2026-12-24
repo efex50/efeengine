@@ -27,6 +27,8 @@ use crate::node::{Anchor, ImageFit, NodeKind};
 use crate::style::{Align, Color, Direction, Edges, Justify, Size, Style, TextAlign};
 
 use super::assets::{Assets, DEFAULT_FAMILY};
+use super::field::Field;
+use super::focusable::Focusable;
 use super::gpuview::ViewProgram;
 use super::keyed::Keyed;
 
@@ -48,11 +50,13 @@ pub enum Msg {
     Enter(WidgetId),
     Exit(WidgetId),
     Pointer(WidgetId, crate::signal::PointerEvent),
+    /// A left press or touch on a focusable widget or a GPU view.
+    Press(WidgetId),
 }
 
 pub type Element<'a> = iced_core::Element<'a, Msg, Theme, Renderer>;
 
-/// The iced widget id of a text input node (for focus queries).
+/// The iced widget id of a node (for focus queries and scrolling).
 pub fn iced_id(id: WidgetId) -> iced_core::widget::Id {
     iced_core::widget::Id::from(format!("efui-{}", id.to_bits()))
 }
@@ -174,6 +178,14 @@ fn color(c: Color, opacity: Option<f32>) -> IColor {
     IColor::from_rgba(c.r, c.g, c.b, c.a * opacity.unwrap_or(1.0).clamp(0.0, 1.0))
 }
 
+fn opacity(st: &Style) -> f32 {
+    st.opacity.unwrap_or(1.0).clamp(0.0, 1.0)
+}
+
+fn selection_color(st: &Style) -> IColor {
+    IColor::from_rgba(0.36, 0.62, 1.0, 0.4 * opacity(st))
+}
+
 fn text_color(st: &Style) -> IColor {
     color(st.text_color.unwrap_or(Color::WHITE), st.opacity)
 }
@@ -244,7 +256,7 @@ fn node_el<'a>(n: &'a VNode, parent: Parent, fill: bool, a: &'a Assets) -> Eleme
                         ImageFit::Fill => ContentFit::Fill,
                         ImageFit::None => ContentFit::None,
                     })
-                    .opacity(st.opacity.unwrap_or(1.0).clamp(0.0, 1.0))
+                    .opacity(opacity(st))
                     .width(w)
                     .height(h)
                     ._boxed(),
@@ -253,7 +265,8 @@ fn node_el<'a>(n: &'a VNode, parent: Parent, fill: bool, a: &'a Assets) -> Eleme
         }
         NodeKind::GpuView { painter, pointer } => {
             let (w, h) = dims(st, parent);
-            let program = ViewProgram { id: n.id, painter: painter.clone(), pointer: *pointer, views: a.views.clone() };
+            let program =
+                ViewProgram { id: n.id, painter: painter.clone(), pointer: *pointer, opacity: opacity(st), views: a.views.clone() };
             iced_widget::shader(program).width(w).height(h)._boxed()
         }
         NodeKind::Button { label } => button_el(n, parent, label, a),
@@ -261,6 +274,7 @@ fn node_el<'a>(n: &'a VNode, parent: Parent, fill: bool, a: &'a Assets) -> Eleme
             let (w, _) = dims(st, parent);
             let id = n.id;
             let styles = n.styles;
+            let ring = a.ring == Some(id);
             checkbox(*checked)
                 .label(label.as_str())
                 .on_toggle_maybe(n.enabled.then_some(move |v| Msg::Toggle(id, v)))
@@ -271,9 +285,10 @@ fn node_el<'a>(n: &'a VNode, parent: Parent, fill: bool, a: &'a Assets) -> Eleme
                 .style(move |_t, status| {
                     use checkbox::Status::*;
                     let s = &styles[match status {
+                        Disabled { .. } => DISABLED,
+                        _ if ring => FOCUSED,
                         Active { .. } => NORMAL,
                         Hovered { .. } => HOVERED,
-                        Disabled { .. } => DISABLED,
                     }];
                     let tc = text_color(s);
                     let mut b = border(s);
@@ -312,7 +327,7 @@ fn node_el<'a>(n: &'a VNode, parent: Parent, fill: bool, a: &'a Assets) -> Eleme
                     }
                 }];
                 let accent = text_color(s);
-                let rail = s.background.map_or(IColor::from_rgb(0.23, 0.25, 0.29), |c| color(c, s.opacity));
+                let rail = color(s.background.unwrap_or(Color::rgb(0.23, 0.25, 0.29)), s.opacity);
                 slider::Style {
                     rail: slider::Rail {
                         backgrounds: (Background::Color(accent), Background::Color(rail)),
@@ -361,7 +376,7 @@ fn node_el<'a>(n: &'a VNode, parent: Parent, fill: bool, a: &'a Assets) -> Eleme
                     border: border(s),
                     placeholder: IColor { a: tc.a * 0.5, ..tc },
                     value: tc,
-                    selection: IColor::from_rgba(0.36, 0.62, 1.0, 0.4),
+                    selection: selection_color(s),
                 }
             })
             ._boxed()
@@ -375,22 +390,7 @@ fn node_el<'a>(n: &'a VNode, parent: Parent, fill: bool, a: &'a Assets) -> Eleme
                 Some(e) if a.focus != Some(id) => e.shown.as_deref().unwrap_or(value.as_str()),
                 _ => value.as_str(),
             };
-            let mut t = text_input(placeholder.as_str(), shown)
-                .id(iced_id(id))
-                .secure(*password)
-                .size(font_size(st))
-                .padding(padding(st.padding))
-                .width(w)
-                .font(font(st, a));
-            // A read-only input keeps its `on_input` so it can take focus and a selection; the
-            // backend drops the edits and the next view puts the value back.
-            if n.enabled {
-                t = t.on_input(move |s| Msg::Input(id, s));
-                if !*read_only {
-                    t = t.on_submit(Msg::Submit(id));
-                }
-            }
-            t.style(move |_t, status| {
+            let mut t = Field::new(placeholder.as_str(), shown, move |status| {
                 use text_input::Status::*;
                 let s = &styles[match status {
                     Active => NORMAL,
@@ -404,13 +404,42 @@ fn node_el<'a>(n: &'a VNode, parent: Parent, fill: bool, a: &'a Assets) -> Eleme
                     border: border(s),
                     placeholder: IColor { a: tc.a * 0.5, ..tc },
                     value: tc,
-                    selection: IColor::from_rgba(0.36, 0.62, 1.0, 0.4),
+                    selection: selection_color(s),
                 }
             })
-            ._boxed()
+            .id(iced_id(id))
+            .secure(*password)
+            .composes(!*read_only)
+            .size(font_size(st))
+            .padding(padding(st.padding))
+            .width(w)
+            .font(font(st, a));
+            // A read-only input keeps its `on_input` so it can take focus and a selection; the
+            // backend drops the edits and the next view puts the value back.
+            if n.enabled {
+                t = t.on_input(move |s| Msg::Input(id, s));
+                if !*read_only {
+                    t = t.on_submit(Msg::Submit(id));
+                }
+            }
+            t._boxed()
         }
     };
-    wrap(n, el)
+    let el = wrap(n, el);
+    let takes_press = matches!(
+        n.kind,
+        NodeKind::Button { .. }
+            | NodeKind::Checkbox { .. }
+            | NodeKind::Slider { .. }
+            | NodeKind::TextInput { .. }
+            | NodeKind::GpuView { pointer: true, .. }
+    );
+    if !takes_press {
+        return el;
+    }
+    // Buttons, checkboxes and text fields show their focused style themselves.
+    let ring = (matches!(n.kind, NodeKind::Slider { .. }) && a.ring == Some(n.id)).then(|| border(&n.styles[FOCUSED]));
+    Focusable::new(iced_id(n.id), Msg::Press(n.id), ring, el)._boxed()
 }
 
 fn button_el<'a>(n: &'a VNode, parent: Parent, label: &'a str, a: &'a Assets) -> Element<'a> {
@@ -418,6 +447,7 @@ fn button_el<'a>(n: &'a VNode, parent: Parent, label: &'a str, a: &'a Assets) ->
     let (w, h) = dims(st, parent);
     let id = n.id;
     let styles = n.styles;
+    let ring = a.ring == Some(id);
     let content: Element<'a> = if n.children.is_empty() {
         let mut t = text(label).size(font_size(st)).color(text_color(st)).font(font(st, a)).align_x(text_align(st));
         if w != Length::Fit {
@@ -435,10 +465,11 @@ fn button_el<'a>(n: &'a VNode, parent: Parent, label: &'a str, a: &'a Assets) ->
         .on_press_maybe(n.enabled.then_some(Msg::Click(id)))
         .style(move |_t, status| {
             let s = &styles[match status {
-                button::Status::Active => NORMAL,
-                button::Status::Hovered => HOVERED,
                 button::Status::Pressed => PRESSED,
                 button::Status::Disabled => DISABLED,
+                _ if ring => FOCUSED,
+                button::Status::Active => NORMAL,
+                button::Status::Hovered => HOVERED,
             }];
             button::Style {
                 background: s.background.map(|c| Background::Color(color(c, s.opacity))),
@@ -516,7 +547,20 @@ fn flex_el<'a>(n: &'a VNode, parent: Parent, fill: bool, scroll: bool, a: &'a As
     let inner: Element<'a> = if scroll {
         let id = n.id;
         let follow = matches!(n.kind, NodeKind::Scroll { follow_end: true });
+        let alpha = opacity(st);
         scrollable(inner)
+            .style(move |t, status| {
+                let mut s = scrollable::default(t, status);
+                for rail in [&mut s.vertical_rail, &mut s.horizontal_rail] {
+                    if let Some(bg) = &mut rail.background {
+                        *bg = bg.scale_alpha(alpha);
+                    }
+                    rail.border.color.a *= alpha;
+                    rail.scroller.background = rail.scroller.background.scale_alpha(alpha);
+                    rail.scroller.border.color.a *= alpha;
+                }
+                s
+            })
             .id(iced_id(id))
             .width(Length::Fill)
             .height(Length::Fill)

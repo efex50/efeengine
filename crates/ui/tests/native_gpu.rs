@@ -4,7 +4,7 @@
 #![cfg(all(feature = "iced", not(target_arch = "wasm32")))]
 
 use efeengine_core::input::{ElementState, InputEvent, InputEventKind, Key, KeyCode, Modifiers, NamedKey};
-use efeengine_core::render::OffscreenGpu;
+use efeengine_core::render::{ClearRenderer, Frame2D, OffscreenGpu, TextureChanges};
 use efeengine_ui::native::IcedBackend;
 use efeengine_ui::{Layer, UiBackend, UiBackendCx, UiSignal, UiSignalKind, UiTree, UiValue, WidgetId};
 
@@ -169,4 +169,24 @@ impl Rig {
     fn sync_dirty(&mut self) {
         self.be.resize((SIZE.0 as f32, SIZE.1 as f32), 1.0);
     }
+}
+
+#[test]
+#[ignore = "needs a GPU (wgpu adapter)"]
+fn the_placeholder_and_the_composition_are_drawn() {
+    let mut t = UiTree::new();
+    let top = t.layer("top", Layer::top_left(0));
+    let _ = t.text_input(top, "").placeholder("MMMM");
+    let mut rig = Rig::new(t);
+    // Light pixels where the text of the field is, above the underline.
+    let ink = |rig: &mut Rig| {
+        rig.off.render_2d(&mut ClearRenderer, &Frame2D::default(), &TextureChanges::default());
+        rig.frame();
+        let px = rig.off.read_rgba8();
+        (8..22).flat_map(|y| (10..80).map(move |x| (y * SIZE.0 + x) as usize * 4)).filter(|i| px[*i] > 90).count()
+    };
+    assert!(ink(&mut rig) > 40, "no placeholder");
+    rig.key(KeyCode::Tab, NamedKey::Tab, Modifiers::NONE);
+    rig.send(InputEventKind::TextEditing { text: "MMMM".into(), cursor: 4, len: 0 });
+    assert!(ink(&mut rig) > 40, "no preedit text");
 }
