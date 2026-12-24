@@ -18,6 +18,7 @@ pub mod headless;
 pub mod host;
 pub mod mixer;
 pub mod plugin;
+mod ramp;
 pub mod ring;
 pub mod scripting;
 #[cfg(all(feature = "sdl", not(target_arch = "wasm32")))]
