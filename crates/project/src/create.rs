@@ -80,7 +80,10 @@ pub fn create(parent: &Path, name: &str) -> Result<PathBuf, ProjectError> {
         start_scene: "scenes/start.ron".into(),
         engine_version: ENGINE_VERSION,
         scenes: vec!["scenes/start.ron".into()],
+        prefabs: vec![],
         mods: vec![],
+        assets: vec![],
+        pwa: None,
     };
     let efproj = dir.join(format!("{name}.efproj"));
     let files: [(PathBuf, String); 4] = [

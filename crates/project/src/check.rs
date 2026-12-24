@@ -69,10 +69,17 @@ pub fn check_project(project: &Project, project_dir: &Path) -> Vec<CheckIssue> {
             out.push(issue("Scene", format!("file `{s}` does not exist")));
         }
     }
-    for m in &project.mods {
-        if !project_dir.join(m).is_file() {
-            out.push(issue("Mod", format!("file `{m}` does not exist")));
+    let icon = project.pwa.as_ref().and_then(|p| p.icon.as_ref());
+    let listed = [("Prefab", &project.prefabs), ("Mod", &project.mods), ("Asset", &project.assets)];
+    for (field, files) in listed {
+        for f in files {
+            if !project_dir.join(f).is_file() {
+                out.push(issue(field, format!("file `{f}` does not exist")));
+            }
         }
+    }
+    if let Some(i) = icon.filter(|i| !project_dir.join(i).is_file()) {
+        out.push(issue("Icon", format!("file `{i}` does not exist")));
     }
     out
 }

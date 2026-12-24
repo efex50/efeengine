@@ -35,10 +35,21 @@ coin_dash/
     <EngineVersion>1</EngineVersion>
   </PropertyGroup>
 
+  <Pwa>
+    <ShortName>Coins</ShortName>
+    <Display>fullscreen</Display>
+    <Orientation>landscape</Orientation>
+    <ThemeColor>#1a1a2e</ThemeColor>
+    <BackgroundColor>#1a1a2e</BackgroundColor>
+    <Icon>icon.png</Icon>
+  </Pwa>
+
   <ItemGroup>
     <Scene Include="scenes/start.ron" />
     <Scene Include="scenes/level_1.ron" />
+    <Prefab Include="prefabs/Crate.ron" />
     <Mod Include="mods/inventory.efmod" />
+    <Asset Include="assets/tiles.png" />
   </ItemGroup>
 </Project>
 ```
@@ -47,7 +58,8 @@ Rules:
 - `Sdk` is required and must be `efeengine/1`. It is the format version. A different value is an error that names the version.
 - `PropertyGroup` holds single values. `Name`, `Package` and `StartScene` are required. `Example` is optional; when set, the project builds `examples/<Example>` and not the package root.
 - `EngineVersion` is required and must match the engine's format version (1 today).
-- `ItemGroup` holds lists. `Scene` and `Mod` items take a path relative to the project folder. Paths must stay inside the project folder: absolute paths and `..` are errors.
+- `Pwa` is optional and so is every element in it; it brands the web build (`cargo xtask build|run|dist <example> web` and `scripts/web.py` write `manifest.webmanifest`, the page's title and meta tags, and the icons from it). `ShortName` defaults to `Name`; `Display` is `fullscreen` (default), `standalone`, `minimal-ui` or `browser`; `Orientation` is a web app manifest value (`any`, `natural`, `landscape`, `portrait`, or `-primary` / `-secondary`); colors are `#rgb` or `#rrggbb` (default `#1a1a2e`); `Icon` is a PNG (square, 512 px or larger, is best) from which the 192, 512, maskable 512 and 180 (Apple) icons are made. The web build reads the first `*.efproj` in `examples/<example>/`.
+- `ItemGroup` holds lists. `Scene`, `Prefab`, `Mod` and `Asset` items take a path relative to the project folder. Paths must stay inside the project folder: absolute paths and `..` are errors.
 - Unknown elements and unknown attributes are errors, with the line number. There is no silent ignore, so typos are caught.
 - Element and attribute names are case-sensitive.
 - The file is written with two-space indentation and a trailing newline, so saving an unchanged project changes nothing.
@@ -57,7 +69,7 @@ Rules:
 `efeengine-project::check` reports, per field:
 - `Package` names no package in the project's `Cargo.toml`, or the names differ.
 - `StartScene` is not in the `Scene` items.
-- A listed `Scene` or `Mod` file does not exist.
+- A listed `Scene`, `Prefab`, `Mod` or `Asset` file, or the `Pwa` icon, does not exist.
 - The folder has no `Cargo.toml`.
 
 Opening a project that fails `check` shows every message and does not open it.
