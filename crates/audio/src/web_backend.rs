@@ -34,7 +34,8 @@ use efeengine_core::{
     ecs::WindowActivity,
     prelude::{global_error, global_info, global_warn},
 };
-use js_sys::{Array, Date, Float32Array, Function, Object, Reflect};
+use efeengine_platform::time::Instant;
+use js_sys::{Array, Float32Array, Function, Object, Reflect};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{AudioContext, AudioWorkletNode, DedicatedWorkerGlobalScope, EventTarget, MessageChannel, MessageEvent, MessagePort};
@@ -82,7 +83,7 @@ struct Post {
     posted: u32,
     rep_queued: u32,
     rep_received: u32,
-    last_ms: f64,
+    last: Instant,
     owed: f64,
 }
 
@@ -276,7 +277,7 @@ impl Ui {
             posted: 0,
             rep_queued: 0,
             rep_received: 0,
-            last_ms: Date::now(),
+            last: Instant::now(),
             owed: 0.0,
         });
         self.close_pending();
@@ -333,9 +334,9 @@ impl Ui {
     fn post_frame(&self) {
         let mut guard = self.post.borrow_mut();
         let Some(p) = guard.as_mut() else { return };
-        let now = Date::now();
-        let dt = ((now - p.last_ms) / 1000.0).clamp(0.0, MAX_DISCARD_SECS);
-        p.last_ms = now;
+        let now = Instant::now();
+        let dt = (now - p.last).as_secs_f64().min(MAX_DISCARD_SECS);
+        p.last = now;
         if !self.running.get() {
             p.owed += dt * self.rate as f64;
             let n = p.owed as usize;
@@ -686,7 +687,7 @@ struct WorkerState {
     tick: Option<Closure<dyn FnMut()>>,
     onmsg: Option<Closure<dyn FnMut(MessageEvent)>>,
     was_running: bool,
-    last_ms: f64,
+    last: Instant,
     owed: f64,
     stopped: bool,
 }
@@ -712,7 +713,7 @@ fn worker_main(slot: HostSlot, shared: Arc<WorkerShared>, rate: u32, ahead: usiz
         tick: None,
         onmsg: None,
         was_running: false,
-        last_ms: Date::now(),
+        last: Instant::now(),
         owed: 0.0,
         stopped: false,
     }));
@@ -772,20 +773,20 @@ fn worker_tick(st: &Rc<RefCell<WorkerState>>, global: &DedicatedWorkerGlobalScop
         return;
     }
     let Some(host) = s.host.as_mut() else { return };
-    let now = Date::now();
+    let now = Instant::now();
     if s.shared.running.load(Ordering::Acquire) {
         s.was_running = true;
-        s.last_ms = now;
+        s.last = now;
         s.owed = 0.0;
         host.pump(s.ahead);
     } else {
         if s.was_running {
-            s.last_ms = now;
+            s.last = now;
             s.owed = 0.0;
             s.was_running = false;
         }
-        let dt = ((now - s.last_ms) / 1000.0).clamp(0.0, MAX_DISCARD_SECS);
-        s.last_ms = now;
+        let dt = (now - s.last).as_secs_f64().min(MAX_DISCARD_SECS);
+        s.last = now;
         s.owed += dt * s.rate as f64;
         let n = s.owed as usize;
         s.owed -= n as f64;

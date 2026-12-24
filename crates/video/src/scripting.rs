@@ -26,7 +26,7 @@
 //!   (`texture`, `pause`, `resume`, `seek`, `stop`) players it started. A handle of another
 //!   module is `STATUS_BAD_HANDLE`, exactly like one that does not exist, so a mod cannot probe
 //!   for other modules' players.
-//! * A **game script** (trusted) can also load relative/native paths on non-wasm targets, has no
+//! * A **game script** (trusted) can also load relative/native paths on non-wasm targets (at most 512 MiB a file), has no
 //!   player or operation limit, and can control any active script player.
 //! * Paths are at most 256 bytes, non-empty, without NUL; seek times are finite and `>= 0`
 //!   (`STATUS_BAD_ARG`). There are no volume arguments: sound goes through the audio crate.
@@ -74,6 +74,9 @@ const MAX_OPS_PER_FRAME: usize = 256;
 /// Queued operations all mods together may issue per frame.
 const MAX_QUEUED_OPS: usize = 16_384;
 const MAX_PATH_BYTES: usize = 256;
+/// Largest video a game script may load from a native path.
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_NATIVE_VIDEO_BYTES: u64 = 512 << 20;
 
 /// Status codes returned by `video.*` host functions (`0` is ok; creating functions return `-code`).
 pub const STATUS_OK: i32 = 0;
@@ -217,8 +220,10 @@ impl Inner {
         }
         if w.trusted {
             #[cfg(not(target_arch = "wasm32"))]
-            if let Ok(bytes) = std::fs::read(path) {
-                return Some(Arc::from(bytes));
+            match efeengine_platform::fs::native::read(path.as_ref(), MAX_NATIVE_VIDEO_BYTES) {
+                Ok(bytes) => return Some(bytes),
+                Err(e) if e.kind == efeengine_platform::ErrorKind::TooLarge => global_warn(&format!("[video] {e}")),
+                Err(_) => {}
             }
         }
         None
@@ -796,6 +801,24 @@ mod tests {
 
     fn trusted_who(id: u32, name: &str) -> Who {
         Who { id, name: name.to_string(), trusted: true }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn native_paths_load_for_trusted_scripts_within_the_size_limit() {
+        let dir = std::env::temp_dir().join(format!("efe-video-native-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (ok, big) = (dir.join("ok.webm"), dir.join("big.webm"));
+        std::fs::write(&ok, b"bytes").unwrap();
+        std::fs::File::create(&big).unwrap().set_len(MAX_NATIVE_VIDEO_BYTES + 1).unwrap(); // sparse
+        let (ok, big) = (ok.to_str().unwrap(), big.to_str().unwrap());
+
+        let scripts = VideoScripts::new();
+        let g = scripts.lock();
+        assert!(g.resolve_bytes(&mod_who(0, "mod_a"), ok).is_none());
+        assert_eq!(g.resolve_bytes(&trusted_who(1, "game"), ok).as_deref(), Some(b"bytes".as_slice()));
+        assert!(g.resolve_bytes(&trusted_who(1, "game"), big).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

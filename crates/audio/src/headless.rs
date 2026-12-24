@@ -118,30 +118,27 @@ impl AudioBackend for NullBackend {
     }
 
     fn attach(&mut self, output: AudioOutput) {
-        use std::{
-            sync::atomic::Ordering,
-            time::{Duration, Instant},
-        };
+        use std::{sync::atomic::Ordering, time::Duration};
+
+        use efeengine_platform::{thread, time::Instant};
         let stop = self.stop.clone();
         let mut ring = output.ring;
-        self.thread = std::thread::Builder::new()
-            .name("efe-audio-null".to_string())
-            .spawn(move || {
-                let start = Instant::now();
-                let mut consumed = 0u64;
-                let mut buf = vec![0.0; 4096 * 2];
-                while !stop.load(Ordering::Acquire) {
-                    std::thread::sleep(Duration::from_millis(5));
-                    let due = (start.elapsed().as_secs_f64() * 48_000.0) as u64;
-                    while consumed < due {
-                        let n = ((due - consumed) as usize).min(4096);
-                        // `read`, not `read_or_silence`: nobody listens, so a short ring is no underrun.
-                        ring.read(&mut buf[..n * 2]);
-                        consumed += n as u64;
-                    }
+        self.thread = thread::spawn_named("efe-audio-null", move || {
+            let start = Instant::now();
+            let mut consumed = 0u64;
+            let mut buf = vec![0.0; 4096 * 2];
+            while !stop.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(5));
+                let due = (start.elapsed().as_secs_f64() * 48_000.0) as u64;
+                while consumed < due {
+                    let n = ((due - consumed) as usize).min(4096);
+                    // `read`, not `read_or_silence`: nobody listens, so a short ring is no underrun.
+                    ring.read(&mut buf[..n * 2]);
+                    consumed += n as u64;
                 }
-            })
-            .ok();
+            }
+        })
+        .ok();
     }
 
     fn shutdown(&mut self) {
