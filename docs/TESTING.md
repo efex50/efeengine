@@ -58,9 +58,13 @@ The policy and the reason for each exception are in `deny.toml`.
 
 ```sh
 rustup component add miri rust-src
-cargo miri test -p efevm -p efemod -p efe-net-protocol
-cargo miri test -p efeengine-core --no-default-features --features server --lib -- engine::parallel::
+cargo miri test -p efevm -p efe-net-protocol
+MIRIFLAGS=-Zmiri-ignore-leaks cargo miri test -p efeengine-core --no-default-features --features server --lib -- engine::parallel::
+# efemod on x86_64: lzma-rust2 decodes with inline assembly, so interpret another target
+cargo miri test -p efemod --target riscv64gc-unknown-linux-gnu
 ```
+
+`-Zmiri-ignore-leaks` is for the global thread pool, whose workers outlive the tests.
 
 The fuzz loops run far fewer rounds under Miri (`cfg!(miri)`), and tests that start programs or
 touch the repository are ignored there.

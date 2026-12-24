@@ -976,7 +976,7 @@ mod tests {
         let full = full_module();
         assert!(decode(&full).is_ok());
         let mut errs = 0;
-        for n in 0..full.len() {
+        for n in (0..full.len()).step_by(if cfg!(miri) { 37 } else { 1 }) {
             if decode(&full[..n]).is_err() {
                 errs += 1;
             }
@@ -1000,7 +1000,7 @@ mod tests {
     #[test]
     fn never_panics() {
         let full = full_module();
-        for n in 0..=full.len() {
+        for n in (0..=full.len()).step_by(if cfg!(miri) { 37 } else { 1 }) {
             let _ = decode(&full[..n]);
             let _ = crate::Module::decode(&full[..n]);
         }

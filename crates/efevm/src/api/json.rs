@@ -874,7 +874,7 @@ mod tests {
         // Every proper prefix is rejected, except the one that only drops the final newline
         // (the same content, so the canonical hash still matches).
         assert!(ApiIndex::from_json(&j[..j.len() - 1]).is_ok());
-        for n in 0..b.len() - 1 {
+        for n in (0..b.len() - 1).step_by(if cfg!(miri) { 37 } else { 1 }) {
             if let Ok(s) = std::str::from_utf8(&b[..n]) {
                 assert!(ApiIndex::from_json(s).is_err(), "prefix {n} accepted");
             }

@@ -823,7 +823,7 @@ fn every_truncation_is_rejected() {
             s.insert(HEADER.len());
             s
         };
-        for len in 0..bytes.len() {
+        for len in (0..bytes.len()).step_by(if cfg!(miri) { 37 } else { 1 }) {
             // Sealed, so the cut is what fails, not the checksum.
             let prefix = &sealed(&bytes[..len]);
             let r = catch_unwind(AssertUnwindSafe(|| Module::decode(prefix)));

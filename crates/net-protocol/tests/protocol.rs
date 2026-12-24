@@ -87,7 +87,7 @@ fn every_truncation_and_extension_fails() {
     let limits = Limits::default();
     for m in samples() {
         let bytes = encode(&H, &m);
-        for n in 0..bytes.len() {
+        for n in (0..bytes.len()).step_by(if cfg!(miri) { 37 } else { 1 }) {
             assert!(decode(&bytes[..n], &limits).is_err(), "{m:?} cut to {n}");
         }
         let mut long = bytes.clone();

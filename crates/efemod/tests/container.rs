@@ -319,7 +319,7 @@ fn reject_crc_mismatch() {
 fn corrupt_lzma2_data_is_an_error() {
     let (b, _) = lzma2_archive();
     let hs = header_start(&b);
-    for i in 32..hs {
+    for i in (32..hs).step_by(if cfg!(miri) { 37 } else { 1 }) {
         let mut c = b.clone();
         c[i] ^= 0x55;
         assert!(container::read(&c, &lim()).is_err(), "flip at {i}");
@@ -670,7 +670,7 @@ fn never_panics() {
     let mut s = Stages::default();
 
     // Truncation at every length.
-    for n in 0..small.len() {
+    for n in (0..small.len()).step_by(if cfg!(miri) { 37 } else { 1 }) {
         run(&mut s, &small[..n]);
     }
     for seed in &seeds {
