@@ -83,7 +83,8 @@ pub struct ModItem { pub label: String, pub body: ModBody }   // Package(Vec<u8>
 ```
 
 `DirSource::new(dir)` (native) lists `*.efmod` files and sub-folders with a `mod.toml`; its
-`changed` compares file length and modification time. It is never installed for you:
+`changed` compares file length and modification time, and the content of files written in the last
+two seconds. It is never installed for you:
 
 ```rust
 engine.add_mod_source(DirSource::new("mods"));

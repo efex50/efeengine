@@ -20,7 +20,8 @@ use crate::engine::{
     time::Time,
     types::TypeRegistry,
 };
-use crate::thread_pool::{GLOBAL_POOL, Jobs, ThreadPoolTrait, global_pool_size, init_global_pool, set_global_pool_size};
+use crate::thread_pool::{global_pool_size, init_global_pool, set_global_pool_size};
+use efeengine_platform::thread;
 
 // ---------------------------------------------------------------------------
 // Executor
@@ -93,12 +94,10 @@ impl Executor {
             #[cfg(test)]
             let _g = crate::thread_pool::POOL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
             let want = threads - 1;
-            if once_cell::sync::Lazy::get(&GLOBAL_POOL).is_some() {
-                if global_pool_size() < want {
-                    set_global_pool_size(want);
-                }
-            } else {
-                init_global_pool(global_pool_size().max(want));
+            match thread::pool::global() {
+                Some(pool) if pool.size() < want => set_global_pool_size(want),
+                Some(_) => {}
+                None => init_global_pool(global_pool_size().max(want)),
             }
         }
         Self { threads, helpers: Arc::new(AtomicUsize::new(0)) }
@@ -114,7 +113,10 @@ impl Executor {
     /// (the same on the inline and the parallel path).
     pub(crate) fn run(&self, tasks: &mut [&mut (dyn FnMut() + Send)]) {
         let len = tasks.len();
-        if self.threads <= 1 || len <= 1 {
+        // Not `global_pool_size()`: that is the requested size, also when no pool could start.
+        let pool = thread::pool::global();
+        let cap = self.threads.saturating_sub(1).min(pool.map_or(0, |p| p.size()));
+        let Some(pool) = pool.filter(|_| cap > 0 && len > 1) else {
             let slot: PanicSlot = Mutex::new(None);
             for (i, t) in tasks.iter_mut().enumerate() {
                 if let Err(p) = catch_unwind(AssertUnwindSafe(|| (**t)())) {
@@ -125,7 +127,7 @@ impl Executor {
                 resume_unwind(p);
             }
             return;
-        }
+        };
         // SAFETY (the only unsafe lifetime erasure of the scheduler): the pointer to the caller's
         // task slice is stored as `'static` so it can sit in an `Arc` that pool jobs hold. It is
         // sound because
@@ -141,7 +143,6 @@ impl Executor {
         //      argument above.
         let erased: *mut &'static mut (dyn FnMut() + Send) = unsafe { std::mem::transmute(tasks.as_mut_ptr()) };
         let shared = Arc::new(Shared { next: AtomicUsize::new(0), done: AtomicUsize::new(0), len, tasks: erased, panic: Mutex::new(None) });
-        let cap = self.threads - 1;
         let want = cap.min(len - 1);
         for _ in 0..want {
             // Reserve a helper slot; if all `threads - 1` are in flight (an outer or nested run
@@ -152,19 +153,18 @@ impl Executor {
             }
             let s = shared.clone();
             let inflight = self.helpers.clone();
-            GLOBAL_POOL.send_job(Jobs::Job(Box::new(move || {
+            pool.execute(move || {
                 s.work();
                 inflight.fetch_sub(1, Ordering::AcqRel);
-            })));
+            });
         }
         shared.work();
         let mut spins = 0u32;
         while shared.done.load(Ordering::Acquire) < len {
             std::hint::spin_loop();
             spins = spins.wrapping_add(1);
-            #[cfg(not(target_family = "wasm"))]
             if spins.is_multiple_of(64) {
-                std::thread::yield_now();
+                thread::yield_now();
             }
         }
         let p = crate::thread_pool::lock_nb(&shared.panic).take();
@@ -547,6 +547,7 @@ impl<'a> ParCtx<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use efeengine_platform::thread;
     use std::sync::atomic::AtomicBool;
     use std::time::Duration;
 
@@ -572,7 +573,7 @@ mod tests {
             })
             .collect();
         let mut tasks: Vec<&mut (dyn FnMut() + Send)> = closures.iter_mut().map(|c| c as &mut (dyn FnMut() + Send)).collect();
-        let t = std::time::Instant::now();
+        let t = efeengine_platform::time::Instant::now();
         for _ in 0..20 {
             ex.run(&mut tasks);
         }
@@ -588,10 +589,10 @@ mod tests {
         let m2 = m.clone();
         let h = std::thread::spawn(move || {
             let mut g = m2.lock().unwrap();
-            std::thread::sleep(Duration::from_millis(50));
+            thread::sleep(Duration::from_millis(50));
             *g = 7;
         });
-        std::thread::sleep(Duration::from_millis(10));
+        thread::sleep(Duration::from_millis(10));
         assert_eq!(*crate::thread_pool::lock_nb(&m), 7);
         h.join().unwrap();
         let m3 = m.clone();
@@ -722,7 +723,7 @@ mod tests {
                     move || {
                         // make the higher index panic first in time on the parallel path
                         if i == 2 {
-                            std::thread::sleep(Duration::from_millis(20));
+                            thread::sleep(Duration::from_millis(20));
                         }
                         ran.fetch_add(1, Ordering::SeqCst);
                         if i == 2 {
@@ -770,7 +771,7 @@ mod tests {
                                     move || {
                                         let now = cur_ref.fetch_add(1, Ordering::SeqCst) + 1;
                                         max_ref.fetch_max(now, Ordering::SeqCst);
-                                        std::thread::sleep(Duration::from_millis(2));
+                                        thread::sleep(Duration::from_millis(2));
                                         cur_ref.fetch_sub(1, Ordering::SeqCst);
                                     }
                                 })
@@ -810,7 +811,7 @@ mod tests {
         let exec = Executor::new(2);
         let flag = AtomicBool::new(false);
         let mut a = || {
-            std::thread::sleep(Duration::from_millis(30));
+            thread::sleep(Duration::from_millis(30));
             flag.store(true, Ordering::SeqCst);
         };
         let mut b = || {};
@@ -924,7 +925,7 @@ mod tests {
             macro_rules! sys {
                 ($m:ident, $i:expr) => {
                     e.add_par_system(Stage::Update, Access::new().write::<$m>(), move |cx| {
-                        std::thread::sleep(Duration::from_millis(60 - 15 * $i as u64));
+                        thread::sleep(Duration::from_millis(60 - 15 * $i as u64));
                         cx.commands().spawn((Tag($i), $m($i)));
                         cx.send(Ev($i));
                     });

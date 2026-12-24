@@ -9,7 +9,7 @@ The core library of the efeengine game engine. It provides `Engine` (windowing, 
 | Kind | library, `crate-type = ["cdylib", "rlib"]` (`cdylib` is consumed by `wasm-bindgen`), edition 2024 |
 | Depends on (workspace) | `efeengine-macros` (`crates/core/macros`), `efecs` (`crates/efecs`, forked `hecs`, imported and re-exported as `hecs`), `efevm` (`crates/efevm`, bytecode VM, `StructDesc`/`FieldDesc`/`Prim`, `HostRegistry`, `ApiIndex`), `efemod` (`crates/efemod`, reader only on the engine path; `[dev-dependencies]` enables `write` for tests), `efa` (`crates/efa`, optional, enabled by default via `efa` feature), `efevm-jit` (`crates/efevm-jit`, native optional via `jit`), `efe-wasm` (`crates/efe-wasm`, native optional via `wasm-mods`), `buke` (`crates/buke`, optional via `buke`, on by default: Büke compiler used by `ReplSession` and `load_buke`) |
 | Used by | Workspace crates: `crates/editor-link`, `crates/ui` (`efeengine-ui`), `crates/world-ui` (`efeengine-world-ui`). Examples: `coin_dash`, `coin_dash_mods`, `coin_dash_scripts`, `coin_dash_wasm`, `custom_renderer`, `editor_demo`, `input_test`, `multi_window`, `script_demo`, `test_example`, `ui_demo` (plus `xtask`) |
-| Key external deps | Cross-platform: `wgpu` 30.0.2 (plus `webgl` on `wasm32`), `glam` 0.34.3 (`bytemuck`), `bytemuck` 1.25.2 (`derive`), `flume` 0.12.0 (`default-features = false`, `spin`), `oneshot` 0.2.1 (`std`), `thiserror` 2.0.21, `serde` 1.0.229 (`derive`), `serde_json` 1.0.145 (component schema export and tests), `ron` 0.12.3 (scenes and prefabs), `blake3` 1.8.7 (`std`), `miniz_oxide` 0.9.1 & `crc32fast` 1.5.5 (PNG decoding), `once_cell` 1.21.4, `raw-window-handle` 0.6.2, `log` 0.4.35. Native only: `sdl3` 0.22.1 (`raw-window-handle`), `sdl3-sys` 0.7.3, `pollster` 1.0.2, `env_logger` 0.11.11; Windows build-dep `vcpkg` 0.2.15. Wasm32 only: `wasm-bindgen` 0.2.130, `wasm-bindgen-futures` 0.4.80, `serde-wasm-bindgen` 0.6.5, `web-sys` 0.3.107, `js-sys` 0.3.107, `console_error_panic_hook` 0.1.7, `console_log` 1.1.0, `gloo-timers` 0.4.1, `ts-rs` 12.0.1 |
+| Key external deps | Cross-platform: `wgpu` 30.0.2 (plus `webgl` on `wasm32`), `glam` 0.34.3 (`bytemuck`), `bytemuck` 1.25.2 (`derive`), `flume` 0.12.0 (`default-features = false`, `spin`), `thiserror` 2.0.21, `serde` 1.0.229 (`derive`), `serde_json` 1.0.145 (component schema export and tests), `ron` 0.12.3 (scenes and prefabs), `blake3` 1.8.7 (`std`), `miniz_oxide` 0.9.1 & `crc32fast` 1.5.5 (PNG decoding), `once_cell` 1.21.4, `raw-window-handle` 0.6.2, `log` 0.4.35. Native only: `sdl3` 0.22.1 (`raw-window-handle`), `sdl3-sys` 0.7.3, `pollster` 1.0.2, `env_logger` 0.11.11; Windows build-dep `vcpkg` 0.2.15. Wasm32 only: `wasm-bindgen` 0.2.130, `wasm-bindgen-futures` 0.4.80, `serde-wasm-bindgen` 0.6.5, `web-sys` 0.3.107, `js-sys` 0.3.107, `console_error_panic_hook` 0.1.7, `console_log` 1.1.0, `gloo-timers` 0.4.1, `ts-rs` 12.0.1 |
 | Targets | native (SDL3 window + wgpu or `SDL_Renderer`) and `wasm32-unknown-unknown` (DOM canvas + WebGPU/WebGL2, Web Worker pool) |
 | Features | `default = ["efa", "buke"]`; `efa` (enables `dep:efa` for runtime `.efa` and folder-mod compilation); `buke` (`dep:buke`; Büke runtime support: `buke.*` host functions, `BukeHeap`, the yield-triggered precise GC and the REPL); `wasm-mods` (`efa`, `efa/wasm`, `dep:efe-wasm`; native dev-time `.wasm` mod translation); `jit` (`dep:efevm-jit`; native Cranelift script JIT); `debug_log` (enables `debug_*` logging helpers); `static` (`sdl3/build-from-source`, `sdl3/static-link`) |
 | Tests | Unit tests across `src/` (`lib.rs`, `engine.rs`, `config`, `events`, `resources`, `time`, `types`, `components`, `schedule`, `parallel`, `log`, `windows`, `thread_pool`, `input/{keys,state,gamepad}`, `window/{headless,sdl_impls}`, `render/{draw2d,draw2d_wgpu,debug_draw,extra_surface,gpu,offscreen,png,sdl_draw2d,sprite_renderer}`, `scripting/{mod,cache,load}`), doctests (`engine.rs`, `types.rs`, `window/mod.rs`), and 34 integration test files in `tests/` (see Layout) |
@@ -101,9 +101,10 @@ crates/core
 │       │   ├── packages.rs         `.efmod` package loading (`ModPolicy`, `Grant`, `DefaultPolicy`, `ModError`, `LoadReport`, `PackageInfo`, `Reloaded`, `UnloadReport`, `watch_package`)
 │       │   ├── provides.rs         section 13 provide trampolines and left-to-right 8-aligned copy ABI
 │       │   ├── system.rs           `Script` component and `script_system` (first in `Update`, `init`/`frame`/per-entity `entry`, parallel lanes)
+│       │   ├── stamp.rs            what the native hot-reload watchers compare (mtime, length, digest of recent files)
 │       │   ├── load.rs             `Engine::load`, `load_input`, `LoadInput`, `Loaded`, `LoadError`, `ModSource`, `ModItem`, `ModBody`, native `DirSource`, `AssetHandler`
 │       │   ├── reload.rs           `reload_mods`, `reload_mod`, `unload_mods`, transitive dependent swap & rollback
-│       │   ├── cache.rs            `ScriptCache`, `CacheConfig`, `CacheDir`, `CacheStats`, `CACHE_FORMAT` (memory + disk `.efvm`/`.deps` caches)
+│       │   ├── cache.rs            `ScriptCache`, `CacheConfig`, `CacheDir`, `CacheStats`, `CACHE_FORMAT` (memory + disk `.efvm`/`.deps` caches; unit tests in `cache/tests.rs`)
 │       │   ├── buke_rt.rs          `BukeHeap` (generational slots, `str`/`bytes`/`List`/`Dict`/`Int64`/`Entity`), quotas, mark-sweep GC run in `drive()` on the yield threshold with precise root maps, `pin`/`unpin`, output buffer
 │       │   ├── buke_api.rs         `buke` namespace v1 (owner `engine`), exempt from the grant intersection in `link()` / `negotiate()`
 │       │   └── repl.rs             `ReplSession` (session-owned heap moved into `$repl` while an eval runs, pinned session `Dict`), `eval(cx, src)` / `eval_engine(engine, src)`
@@ -115,12 +116,7 @@ crates/core
 │       │   ├── sdl_impls.rs        SDL scancode/keycode/modifier/button conversions
 │       │   ├── web_backend.rs      wasm `WebWindow` (multi-canvas DOM listeners, DPR & size sync, `canvas_of`, `ResizeObserver`, pointer lock)
 │       │   └── web_impls.rs        DOM `KeyboardEvent` conversions, `preventDefault` policy, `is_editable_target` (skips inputs and `[data-efui-layer]`)
-│       ├── thread_pool.rs          `Jobs`, `JobHandle`, `GLOBAL_POOL`, `spawn_global`, `spawn_job_global`, `new_worker_global`, sizing & `KillGate`
-│       └── thread_pool
-│           ├── native.rs           `std::thread` pool sharing a `flume` channel
-│           ├── web.rs              Web Worker pool (`worker_loop`, `worker_loop_once` wasm exports)
-│           ├── worker.js           JS bootstrap template for persistent workers
-│           └── worker_once.js      JS bootstrap template for one-shot workers (unused; contains debug `setTimeout`/`console.log`)
+│       └── thread_pool.rs          sizing and event-worker adapter over `efeengine_platform::thread`
 └── tests
     ├── api_index.rs                registered host fns/types/events/mods appear in `ApiIndex`
     ├── buke_e2e.rs                 Büke end to end: `.buke` programs compiled, loaded and run on efevm
@@ -224,7 +220,7 @@ Without `client`: the engine is always headless (`headless` forced on, `offscree
   - `mods.rs` & `provides.rs`: modules with section 13 interfaces define `<name>` namespaces, validate copied structs, register typed `ScriptEvent`s and provide trampolines (8-aligned scratch copy ABI), track dependents, and support `unload` / `unload_cascade`.
   - `components.rs`: parses `[[meta.component]]` from `mod.toml`, registers `mod:<mod>/<Name>` dynamic components in `TypeRegistry` and `hecs::World`, tracks script-spawned entities with `SpawnedBy(ModuleId)`, despawns/unregisters on unload, and migrates compatible/changed layouts on swap.
   - `packages.rs`, `load.rs`, `reload.rs`: `Engine::load` / `load_input` handle `Efa`, `Efvm`, `Package` (`.efmod`), and `Folder` (`mod.toml` + `.efa` or native `wasm-mods` `.wasm`). Packages and folder mods enforce game matching, id-clash checks, dependency resolution (`efemod::resolve`), `ModPolicy` (`Grant` limits on namespaces, budget, memory pages, JIT, component types/sizes), and `AssetHandler` `check`/`commit`/`unload` hooks. `ModSource` / `DirSource` support batch `load_mods`, `reload_mods` (with transitive dependent rebuild/swap and rollback), and `unload_mods`.
-  - `cache.rs`: `ScriptCache` provides a 64 MiB blake3-keyed memory cache for decoded modules/packages and a disk cache (`<cache>/efa/v2/<xx>/<hash>.{efvm,deps}`) for `.efa`/folder compiles and `.wasm` translations.
+  - `cache.rs`: `ScriptCache` provides a 64 MiB blake3-keyed memory cache for decoded modules/packages and a disk cache (`<cache>/efa/v{CACHE_FORMAT}/<xx>/<hash>.{efvm,deps}`) for `.efa`/folder compiles and `.wasm` translations. Keys include a hash of the compiler crates' sources (`EFE_COMPILER_ID`, from `build.rs`), so a compiler change invalidates entries without a version bump. Host access goes through `efeengine-platform`; any cache failure is a miss.
   - `jit` feature (native only): `Scripting::attach_backend` enables `efevm_jit` per slot according to `EngineConfig::script_backend` (`Auto | Jit | Interpreter`) and `Grant::jit` (default `false` for mods).
 
 ### Scenes, prefabs, editor reflection, and schema (`scene/`, `scene_format/`, `prefab.rs`, `inspect.rs`, `schema.rs`)
@@ -237,8 +233,8 @@ Without `client`: the engine is always headless (`headless` forced on, `offscree
 ### Host access
 The engine loop, configuration, mod loading, API/schema export, capture and renderer setup reach clocks, environment, processes and files through `efeengine_platform` (`docs/PLATFORM.md`). Exceptions: the DOM event clock (`window/web_impls.rs::now_ns`, same origin as `Event.timeStamp`), DOM and `requestAnimationFrame` work, and the pipe handle types of the capture's `ffmpeg` child (`capture/sink.rs`). `write_api_index`, `write_schema` and `write_png` replace their target atomically.
 
-### Thread pool & messages (`thread_pool.rs`, `thread_pool/`, `messages.rs`, `log.rs`)
-- `thread_pool`: `GLOBAL_POOL` (`flume` MPMC channel + `KillGate` non-blocking shrink) backed by `std::thread` natively (`native.rs`) or shared-memory Web Workers from a `Blob` URL built from `worker.js` + `WASM_PATH` on wasm (`web.rs`). Dedicated workers (`new_worker_global`) power the async logger (`log.rs`). wasm only: `spawn_event_worker(f)` (`worker_event.js`) starts a worker that runs `f` once and returns to the JS event loop (timers, MessagePort, WebCodecs; the audio mixer worker); stop it cooperatively and end it with `close_current_worker()`, never `terminate()`.
+### Thread pool & messages (`thread_pool.rs`, `messages.rs`, `log.rs`)
+- `thread_pool`: a thin adapter over the global pool of `efeengine_platform::thread` (workers, resizing and worker scripts live there): the sizing policy (`init_global_pool_auto`, `EFE_THREADS`), `spawn_global`, and on wasm `__init_thread_pool`, `spawn_event_worker(f)` (runs `f` once in a worker that then returns to its JS event loop; the audio mixer worker) and `close_current_worker()`. The `Executor` runs inline when no pool exists (a page without cross-origin isolation). The logger (`log.rs`) runs on a dedicated worker, and on the logging thread while none can start.
 - `messages.rs`: `MESSAGE_SYSTEM` global `flume` queue plus per-`Engine` `sender()` queue; wasm exports `send_message(JsValue)`.
 
 ## Public API
@@ -246,7 +242,7 @@ The engine loop, configuration, mod loading, API/schema export, capture and rend
 - Crate-root domain facades (`src/lib.rs`): `math`, `render`, `input`, `scripting`, `mods`, `cache`, `ecs`, `window`, `clipboard`, `thread`, `log`.
 - Crate-root re-exports: `hecs`, `glam`, `wgpu`, `bytemuck`, `efevm`, `efemod`, `efa` (feature `efa`), `efevm_jit` (native `jit`), `efe_wasm` (native `wasm-mods`), `wasm_bindgen` (wasm32).
 - Full internals under `efeengine_core::engine::*`.
-- Wasm exports (`wasm_bindgen`): `send_message`, deprecated `set_wasmjs_path`, `__init_thread_pool`, `worker_loop`, `worker_loop_once`, `zort`.
+- Wasm exports (`wasm_bindgen`): `send_message`, deprecated `set_wasmjs_path`, `__init_thread_pool`, `zort`.
 
 ## Platform notes
 - Workspace `.cargo/config.toml` enables `+atomics`, `+bulk-memory`, `--shared-memory`, `--import-memory`, and `--max-memory=2147483648` on `wasm32-unknown-unknown` (requires nightly `-Z build-std`). Browser pages must be cross-origin isolated (COOP/COEP) for `SharedArrayBuffer` workers; without `wasmJsPath` in `StartupConfig`, the wasm pool starts with 0 workers.
@@ -259,5 +255,4 @@ The engine loop, configuration, mod loading, API/schema export, capture and rend
 - `StartupConfig::external_api` is stored but unused; `SetCanvasId` after graphics init does not recreate an existing surface; `WebTarget::Popup` is not implemented.
 - Built-in rendering covers 2D sprites (`SpriteRenderer`), `Draw2D` primitives, and `DebugDraw2D` (`Renderer3D` is a trait slot with no built-in 3D implementation yet; `shaders/video.wgsl` is unused). PNG decoding rejects interlaced and 16-bit images.
 - `Flags` (`engine/flags.rs`) is an unused placeholder.
-- Thread pool: `WorkerHandleOnce` / `worker_loop_once` / `worker_once.js` are unused (`worker_once.js` contains a debug `setTimeout`/`console.log`); `JobHandle::join` on wasm warns experimental when blocking.
 - `lib.rs` still contains a leftover wasm `zort()` test export.

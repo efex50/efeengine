@@ -3,11 +3,17 @@
 
 use std::path::Path;
 
+#[cfg(not(target_family = "wasm"))]
+use efeengine_platform::fs::native;
 use efevm::{HostOk, HostRegistry, Instance, Interface, Limits, LinkError, Module, RegistryError, StructDesc};
 
 use super::host::{ModuleSlot, ScriptHost};
+#[cfg(not(target_family = "wasm"))]
+use super::stamp;
 use super::{DEFAULT_BUDGET, DEFAULT_MEMORY_PAGES, LogLevel, ModuleId, ScriptError, Scripting};
 use crate::engine::resources::Resources;
+#[cfg(not(target_family = "wasm"))]
+use efemod::ReadLimits;
 
 /// Options of [`Scripting::load_mod`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -750,7 +756,8 @@ impl Scripting {
 
 #[cfg(not(target_family = "wasm"))]
 impl Scripting {
-    /// Hot reload: whenever the modification time of `path` changes, the script system
+    /// Hot reload: whenever the modification time or length of `path` changes (or
+    /// its content, right after a write), the script system
     /// (checking at most every 0.25 s of engine time) decodes and links the new file, swaps it
     /// in (the old module keeps running if that fails; the failure is logged), re-runs
     /// `init`, updates the module's provides and resets the `state` of its `Script`s to 0. The
@@ -758,9 +765,10 @@ impl Scripting {
     /// break loaded dependents; see [`reload_module`](Self::reload_module) for the rules.
     pub fn watch(&mut self, id: ModuleId, path: impl AsRef<Path>) -> Result<(), ScriptError> {
         let path = path.as_ref().to_path_buf();
-        let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).map_err(|e| ScriptError::Io(format!("{}: {e}", path.display())))?;
+        native::metadata(&path).map_err(|e| ScriptError::Io(format!("{}: {e}", path.display())))?;
+        let stamp = stamp::file(&path, &[]);
         let slot = self.modules.get_mut(id.0 as usize).filter(|m| m.loaded).ok_or(ScriptError::NoSuchModule(id))?;
-        slot.watch = Some(super::host::Watch { package: false, source: false, path, mtime: Some(mtime) });
+        slot.watch = Some(super::host::Watch { package: false, source: false, path, stamp });
         Ok(())
     }
 
@@ -778,26 +786,26 @@ impl Scripting {
     #[cfg(any(feature = "efa", feature = "buke"))]
     pub fn watch_source(&mut self, id: ModuleId, path: impl AsRef<Path>) -> Result<(), ScriptError> {
         let path = path.as_ref().to_path_buf();
-        let mtime = newest_source_mtime(&path).ok_or_else(|| ScriptError::Io(format!("{}: not readable", path.display())))?;
+        let stamp = source_stamp(&path, &[]);
+        if stamp.is_empty() {
+            return Err(ScriptError::Io(format!("{}: not readable", path.display())));
+        }
         let slot = self.modules.get_mut(id.0 as usize).filter(|m| m.loaded).ok_or(ScriptError::NoSuchModule(id))?;
-        slot.watch = Some(super::host::Watch { package: false, source: true, path, mtime: Some(mtime) });
+        slot.watch = Some(super::host::Watch { package: false, source: true, path, stamp });
         Ok(())
     }
 
     /// Check the watched files.
     fn check_watches(&mut self, reloaded: &mut Vec<ModuleId>, res: &mut Resources) {
         for idx in 0..self.modules.len() {
-            let Some(w) = self.modules[idx].watch.as_ref().filter(|_| self.modules[idx].loaded) else { continue };
+            let slot = &mut self.modules[idx];
+            let Some(w) = slot.watch.as_mut().filter(|_| slot.loaded) else { continue };
             let path = w.path.clone();
-            let seen = w.mtime;
             let is_source = w.source;
-            let now = if is_source { newest_source_mtime(&path) } else { std::fs::metadata(&path).and_then(|m| m.modified()).ok() };
-            let Some(m) = now else { continue };
-            if Some(m) == seen {
+            let now = if is_source { source_stamp(&path, &w.stamp) } else { stamp::file(&path, &w.stamp) };
+            // A missing file is waited for, not reloaded.
+            if now.is_empty() || !stamp::update(&mut w.stamp, now) {
                 continue;
-            }
-            if let Some(w) = self.modules[idx].watch.as_mut() {
-                w.mtime = Some(m);
             }
             let name = self.modules[idx].name.clone();
             let ok = if is_source {
@@ -843,10 +851,11 @@ impl Scripting {
     #[cfg(feature = "buke")]
     fn reload_buke_source(&mut self, idx: usize, path: &Path) -> Result<(), ScriptError> {
         let display = path.display().to_string();
-        let src = std::fs::read_to_string(path).map_err(|e| ScriptError::Io(format!("{display}: {e}")))?;
+        let src = native::read(path, ReadLimits::default().module_size).map_err(|e| ScriptError::Io(format!("{display}: {e}")))?;
+        let src = std::str::from_utf8(&src).map_err(|e| ScriptError::Io(format!("{display}: {e}")))?;
         let (name, version) = (self.modules[idx].name.clone(), self.modules[idx].version);
         let index = self.registry().index();
-        let (module, roots) = self.cache.compile_buke(&name, &src, &index).map_err(|e| ScriptError::Io(format!("{display}: {e}")))?;
+        let (module, roots) = self.cache.compile_buke(&name, src, &index).map_err(|e| ScriptError::Io(format!("{display}: {e}")))?;
         self.reload_module(idx, module, version)?;
         // `reload_module` cleared the root maps of the old code.
         self.set_buke_roots(ModuleId(idx as u32), roots);
@@ -873,33 +882,20 @@ impl Scripting {
     }
 
     fn reload(&mut self, idx: usize, path: &Path) -> Result<(), ScriptError> {
-        let bytes = std::fs::read(path).map_err(|e| ScriptError::Io(format!("{}: {e}", path.display())))?;
+        let bytes =
+            native::read(path, ReadLimits::default().module_size).map_err(|e| ScriptError::Io(format!("{}: {e}", path.display())))?;
         let module = self.cache.decode(&bytes).map_err(ScriptError::Load)?;
         let version = self.modules[idx].version;
         self.reload_module(idx, module, version)
     }
 }
 
-/// The newest modification time of the source files (`.efa`, or `.buke` when `path` is one)
-/// under the directory of `path`.
+/// The source files (`.efa`, or `.buke` when `path` is one) under the directory of `path`.
 #[cfg(not(target_family = "wasm"))]
-fn newest_source_mtime(path: &Path) -> Option<std::time::SystemTime> {
+fn source_stamp(path: &Path, seen: &[stamp::FileStamp]) -> stamp::Stamp {
     let want = if path.extension().is_some_and(|e| e == "buke") { "buke" } else { "efa" };
-    fn walk(dir: &Path, want: &str, best: &mut Option<std::time::SystemTime>) {
-        let Ok(rd) = std::fs::read_dir(dir) else { return };
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                walk(&p, want, best);
-            } else if p.extension().is_some_and(|x| x == want)
-                && let Ok(m) = e.metadata().and_then(|m| m.modified())
-                && best.is_none_or(|b| m > b)
-            {
-                *best = Some(m);
-            }
-        }
-    }
-    let mut best = None;
-    walk(path.parent()?, want, &mut best);
-    best
+    let Some(dir) = path.parent() else { return Vec::new() };
+    // `parent` of a bare file name is empty.
+    let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
+    stamp::tree(dir, true, &|p| p.extension().is_some_and(|x| x == want), seen)
 }

@@ -108,9 +108,7 @@ pub mod clipboard {
 
 pub mod thread {
     //! The engine's global thread pool.
-    pub use crate::engine::thread_pool::{
-        GLOBAL_POOL, Jobs, global_pool_size, init_global_pool, set_global_pool_size, spawn_global, spawn_job_global,
-    };
+    pub use crate::engine::thread_pool::{JobHandle, global_pool_size, init_global_pool, set_global_pool_size, spawn_global};
     #[cfg(target_arch = "wasm32")]
     pub use crate::engine::thread_pool::{close_current_worker, spawn_event_worker};
     #[cfg(target_arch = "wasm32")]
