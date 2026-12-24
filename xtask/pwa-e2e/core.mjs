@@ -58,6 +58,8 @@ export const core = (opts, branding) => withSite("install, offline, update", opt
     let s = await state(tabA)
     check("service worker controls the page and it is cross-origin isolated", s.controlled && s.isolated, JSON.stringify(s))
     check("complete offline bundle reported", s.offline && s.bootOffline && s.build === first)
+    const unused = server.log.filter((p) => p.startsWith("pkg/st/"))
+    check("a visitor of an isolated page never downloads the single-threaded package", unused.length === 0, unused.join(", "))
     await installability(tabA, opts.name, await readManifest(work))
     if (branding) await branded(tabA, work, branding)
     await preloadCheck(tabA, work)

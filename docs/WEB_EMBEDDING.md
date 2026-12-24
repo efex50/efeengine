@@ -23,7 +23,8 @@ and `allow-popups allow-popups-to-escape-sandbox` for "Open in new tab". Without
 ## Two packages
 
 A release build holds `pkg/mt/` (threads, shared memory) and `pkg/st/` (neither);
-`asset-manifest.json` lists the files of each under `variants`. The page runs `mt` when it is
+`asset-manifest.json` lists the files of each under `variants` (building them, and what the engine
+does without threads: `docs/WEB_VARIANTS.md`). The page runs `mt` when it is
 cross-origin isolated and the browser has wasm threads, else `st`, and only downloads that one.
 `?efe_threads=off` forces `st`. A build with only `mt` shows the isolation error where it cannot
 run. `window.__efeVariant` is `{ variant, shared }` for diagnostics.

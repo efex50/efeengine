@@ -81,12 +81,6 @@ async function fromOutside(expected, { page, game, parent, logs, shot }) {
     onlyOne(game, expected)
 }
 
-const isStub = async (dist) => {
-    const paths = JSON.parse(await readFile(join(dist, "asset-manifest.json"), "utf8")).variants?.st ?? []
-    const glue = paths.find((p) => /^pkg\/st\/[^/]+\.js$/.test(p))
-    return !!glue && (await readFile(join(dist, glue), "utf8")).includes("STUB")
-}
-
 /**
  * One host page framing a copy of `dist`. `setup`: { dip, serverHeaders, sw, parentHeaders,
  * attributes, deny, touch, hostOrigin }.
@@ -192,7 +186,6 @@ const MATRIX = [
 ]
 
 export async function matrix(opts) {
-    const stub = await isStub(opts.dist)
     for (const [title, setup, chromium, firefox] of MATRIX) {
         const expected = opts.name === "firefox" ? firefox : chromium
         const slug = title.replace(/\W+/g, "-")
@@ -225,7 +218,6 @@ export async function matrix(opts) {
 
             // Input and a save round trip, with the real game.
             if (!game.log.some((p) => p.endsWith("ruin_blade_bg.wasm"))) return
-            if (expected === "st" && stub) return console.log("  SKIP  input and saves (stub package)")
             const platform = await frame.evaluate(() => window.__efePlatform?.persistence)
             const notice = await frame.evaluate(() => {
                 const n = document.getElementById("notice")
@@ -289,7 +281,6 @@ export async function sandboxLink(opts) {
 
 /** Keyboard, wheel, touch, focus and size, with examples/input_test logging what the engine gets. */
 export async function frameInput(opts) {
-    const stub = await isStub(opts.dist)
     const variants = [
         ["mt", { dip: false, parentHeaders: ISOLATED_PARENT, attributes: `allow="cross-origin-isolated"` }],
         ["st", { dip: false, sw: false }],
@@ -297,10 +288,6 @@ export async function frameInput(opts) {
     for (const [variant, setup] of variants) {
         if (unreachable(opts.name, setup)) {
             console.log(`\n${opts.name}: frame input, ${variant}\n  SKIP  (the driver cannot reach a threaded cross-origin frame)`)
-            continue
-        }
-        if (variant === "st" && stub) {
-            console.log(`\n${opts.name}: frame input, st\n  SKIP  (stub package)`)
             continue
         }
         await withFrame(`frame input, ${variant}`, opts, setup, async ({ page, open, logs, shot }) => {
@@ -441,7 +428,6 @@ export async function hostApi(opts) {
 
             await send(page, { efe: 1, type: "pause", nonce }, origin)
             check("pause is acknowledged", !!await until(page, (m) => m.type === "state" && m.paused))
-            // Not with the stub package, which logs nothing.
             const logsInput = logs.some((l) => l.includes("[input]"))
             if (logsInput) {
                 await clickGame(page)
@@ -478,7 +464,7 @@ export async function hostApi(opts) {
 /** Top-level pages: which package, offline, and two pages running different ones across an update. */
 export async function standalone(opts) {
     console.log(`\n${opts.name}: standalone variants, offline, update`)
-    if (!(await builtVariants(opts.dist)).includes("st")) return console.log("  SKIP  (no single-threaded package)")
+    if (!(await builtVariants(opts.dist)).includes("st")) return check("the build has both packages (release build)", false)
     const work = join(out, `alone-${opts.name}`)
     await rm(work, { recursive: true, force: true })
     await cp(opts.dist, work, { recursive: true })

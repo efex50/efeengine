@@ -11,8 +11,9 @@ export function setupEmbed(canvas) {
     for (const el of [document.documentElement, document.body]) el.style.overscrollBehavior = "auto"
     // The engine decides for the wheel itself; touch is the browser's, by `touch-action`.
     const engage = () => { canvas.style.touchAction = document.hasFocus() ? "none" : "pan-x pan-y" }
-    addEventListener("focus", engage)
-    addEventListener("blur", engage)
+    // Capturing, and the pointer too: Firefox does not always tell a frame's window that it gained
+    // the focus, only the element that was clicked.
+    for (const type of ["focus", "blur", "pointerup", "click"]) addEventListener(type, engage, true)
     engage()
 }
 
