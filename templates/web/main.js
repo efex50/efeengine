@@ -8,14 +8,14 @@ const CONFIG = {
     fullscreenButton: true,   // show the fullscreen button (hidden anyway when unsupported)
     fullscreenShortcut: "Alt+Enter", // "" to disable; matched against Alt/Ctrl/Shift + KeyboardEvent.key
     pauseWhenHidden: true,    // send Message::Stop / Message::Start when the tab is hidden / shown
-    coiServiceWorker: false,  // register coi-sw.js to get COOP/COEP on hosts without headers (GitHub Pages)
+    serviceWorker: true,      // register sw.js: offline cache, updates, COOP/COEP on hosts without headers
 }
 const attr = (name, key) => {
     const v = document.body.dataset[name]
     if (v === "on" || v === "off") CONFIG[key] = v === "on"
 }
 attr("clickToStart", "clickToStart"); attr("fullscreenButton", "fullscreenButton")
-attr("pauseHidden", "pauseWhenHidden"); attr("coiSw", "coiServiceWorker")
+attr("pauseHidden", "pauseWhenHidden"); attr("sw", "serviceWorker")
 
 // Startup config handed to __engine_start (see crates/core structure.md, StartupConfig).
 const ENGINE_CONFIG = {
@@ -153,31 +153,231 @@ function checkEnvironment() {
         // and the game runs single-threaded (docs/THREADING.md). The wasm build itself uses shared
         // memory, so if instantiation fails below, the error screen explains the cause.
         console.warn("Not cross-origin isolated: running single-threaded. Serve with COOP same-origin + COEP " +
-            "require-corp (scripts/serve.py, _headers) or enable CONFIG.coiServiceWorker.")
+            "require-corp (scripts/serve.py, _headers) or keep CONFIG.serviceWorker on.")
         notice("Not cross-origin isolated: running single-threaded.")
     }
     return true
 }
 
-// ---- Optional service worker that adds COOP/COEP (GitHub Pages etc.) ----
-/** Returns true when the page is reloading and startup must stop. */
-async function setupCoiServiceWorker() {
-    if (!CONFIG.coiServiceWorker || self.crossOriginIsolated) return false
-    if (!("serviceWorker" in navigator) || !self.isSecureContext) {
-        console.warn("coi-sw: service workers need a secure context (https or localhost)")
+// ---- PWA: display mode, orientation, wake lock ----
+const DISPLAY_MODES = ["fullscreen", "standalone", "minimal-ui"]
+const media = (mode) => (typeof matchMedia === "function" ? matchMedia(`(display-mode: ${mode})`) : null)
+const displayMode = () => DISPLAY_MODES.find((mode) => media(mode)?.matches) || "browser"
+/** Running as an installed app (a tab that merely entered fullscreen does not count). */
+function isStandalone() {
+    if (navigator.standalone === true) return true // iOS Safari
+    const mode = displayMode()
+    if (mode === "fullscreen") return !document.fullscreenElement && !document.webkitFullscreenElement
+    return mode !== "browser"
+}
+
+/** Resolves false where locking is unsupported or refused (most browsers need fullscreen). */
+async function lockOrientation(mode) {
+    try {
+        if (!screen.orientation?.lock) return false
+        await screen.orientation.lock(mode)
+        return true
+    } catch (e) {
+        console.warn("orientation lock:", e.message || e)
         return false
     }
+}
+function unlockOrientation() {
     try {
-        await navigator.serviceWorker.register("./coi-sw.js")
-        await navigator.serviceWorker.ready
-        // Reload once so the page itself is served through the worker; guard against loops.
-        if (!sessionStorage.getItem("coi-reloaded")) {
-            sessionStorage.setItem("coi-reloaded", "1")
+        if (!screen.orientation?.unlock) return false
+        screen.orientation.unlock()
+        return true
+    } catch (e) {
+        console.warn("orientation unlock:", e.message || e)
+        return false
+    }
+}
+
+// Keeps the screen on while playing. The browser drops the lock when the page is hidden.
+let wakeWanted = true
+let wakeActive = false // true after the first user interaction
+let wakeLock = null
+let wakePending = false
+async function acquireWakeLock() {
+    if (!wakeWanted || !wakeActive || wakeLock || wakePending) return
+    if (!navigator.wakeLock || document.visibilityState !== "visible") return
+    wakePending = true
+    try {
+        const lock = await navigator.wakeLock.request("screen")
+        if (!wakeWanted) { await lock.release(); return } // disabled while waiting
+        wakeLock = lock
+        lock.addEventListener("release", () => { if (wakeLock === lock) wakeLock = null })
+    } catch (e) {
+        console.warn("wake lock:", e.message || e) // battery saver, permissions policy, ...
+    } finally {
+        wakePending = false
+    }
+}
+/** Turns the screen wake lock on (the default) or off. */
+async function enableWakeLock(on) {
+    wakeWanted = !!on
+    if (wakeWanted) return acquireWakeLock()
+    const lock = wakeLock
+    wakeLock = null
+    try { await lock?.release() } catch (e) { console.warn("wake lock release:", e.message || e) }
+}
+function setupWakeLock() {
+    const events = ["pointerdown", "keydown", "touchend"]
+    const first = () => {
+        for (const type of events) removeEventListener(type, first, true)
+        wakeActive = true
+        acquireWakeLock()
+    }
+    for (const type of events) addEventListener(type, first, true)
+    document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") acquireWakeLock()
+    })
+}
+
+// ---- PWA: service worker, install and update ----
+// JS / wasm hook: window.__efePwa (see README.md, "PWA"). Events on window:
+//   "efepwachange"  canInstall() or hasUpdate() may have changed
+//   "efe:pwa-state" installability or display mode changed; detail = { installable, displayMode, standalone }
+let installPrompt = null // the deferred beforeinstallprompt event
+let registration = null
+let waitingWorker = null // an installed update that waits for SKIP_WAITING
+let applying = false
+
+const pwaState = () => ({ installable: !!installPrompt, displayMode: displayMode(), standalone: isStandalone() })
+let lastPwaState = JSON.stringify(pwaState())
+function publishPwaState() {
+    const state = pwaState(), text = JSON.stringify(state)
+    if (text === lastPwaState) return
+    lastPwaState = text
+    dispatchEvent(new CustomEvent("efe:pwa-state", { detail: state }))
+}
+
+function pwaChanged() {
+    const button = $("pwa-install"), toast = $("pwa-update")
+    if (button) button.hidden = !installPrompt
+    if (toast) toast.hidden = !waitingWorker
+    dispatchEvent(new Event("efepwachange"))
+    publishPwaState()
+}
+
+for (const mode of DISPLAY_MODES) media(mode)?.addEventListener?.("change", publishPwaState)
+
+window.__efePwa = Object.freeze({
+    canInstall: () => !!installPrompt,
+    /** Shows the browser's install dialog (needs a user gesture). Resolves true if accepted. */
+    async install() {
+        const prompt = installPrompt
+        if (!prompt) return false
+        installPrompt = null // a prompt can be used once
+        pwaChanged()
+        try {
+            await prompt.prompt()
+            return (await prompt.userChoice).outcome === "accepted"
+        } catch (e) {
+            console.warn("install failed", e)
+            return false
+        }
+    },
+    hasUpdate: () => !!waitingWorker,
+    /** Activates the waiting version; the page reloads when it takes over. */
+    applyUpdate() {
+        const worker = (registration && registration.waiting) || waitingWorker
+        if (!worker) return false
+        applying = true
+        worker.postMessage({ type: "SKIP_WAITING" })
+        return true
+    },
+    isInstallable: () => !!installPrompt,
+    displayMode,
+    isStandalone,
+    lockOrientation,
+    unlockOrientation,
+    enableWakeLock,
+})
+
+addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault()
+    installPrompt = e
+    pwaChanged()
+})
+addEventListener("appinstalled", () => { installPrompt = null; pwaChanged() })
+$("pwa-install")?.addEventListener("click", () => { window.__efePwa.install(); canvas.focus({ preventScroll: true }) })
+$("pwa-reload")?.addEventListener("click", () => window.__efePwa.applyUpdate())
+
+function watchForUpdates(reg) {
+    const offer = (worker) => { waitingWorker = worker; pwaChanged() }
+    const track = (worker) => {
+        if (!worker) return
+        const check = () => {
+            // "installed" with a controller: an update. Without one it is the first install.
+            if (worker.state === "installed" && navigator.serviceWorker.controller) offer(worker)
+            else if (worker === waitingWorker) offer(null) // activated or replaced
+        }
+        worker.addEventListener("statechange", check)
+        check()
+    }
+    if (reg.waiting && navigator.serviceWorker.controller) track(reg.waiting)
+    track(reg.installing)
+    reg.addEventListener("updatefound", () => track(reg.installing))
+}
+
+/** Resolves when the registration has an active worker; rejects if its install fails. */
+function waitForActive(reg) {
+    return new Promise((resolve, reject) => {
+        if (reg.active) return resolve()
+        const worker = reg.installing || reg.waiting
+        if (!worker) return reject(new Error("no service worker is installing"))
+        const check = () => {
+            if (worker.state === "activated") resolve()
+            else if (worker.state === "redundant") reject(new Error("service worker install failed"))
+        }
+        worker.addEventListener("statechange", check)
+        check()
+    })
+}
+
+const session = {
+    get: (k) => { try { return sessionStorage.getItem(k) } catch { return null } },
+    set: (k, v) => { try { sessionStorage.setItem(k, v); return true } catch { return false } },
+    remove: (k) => { try { sessionStorage.removeItem(k) } catch { /* storage blocked */ } },
+}
+
+/** Returns true when the page is reloading and startup must stop. */
+async function setupServiceWorker() {
+    if (self.crossOriginIsolated) session.remove("efe-coi-reloaded")
+    if (!CONFIG.serviceWorker) return false
+    if (!("serviceWorker" in navigator) || !self.isSecureContext) {
+        console.warn("sw: service workers need a secure context (https or localhost)")
+        return false
+    }
+    // Reload once when another version takes over (this tab or another one applied an update).
+    // Not for the first install, where claim() only gives the page its first controller.
+    let controlled = !!navigator.serviceWorker.controller, reloading = false
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+        const update = controlled || applying
+        controlled = true
+        if (update && !reloading) { reloading = true; location.reload() }
+    })
+    try {
+        const ready = navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).then((reg) => {
+            registration = reg
+            watchForUpdates(reg)
+            return reg
+        })
+        if (self.crossOriginIsolated) {
+            ready.catch((e) => console.warn("sw registration failed", e))
+            return false // do not delay the start
+        }
+        // Not isolated: the server sends no COOP/COEP. Once the worker is active, reload so that the
+        // page itself is served through it; guard against loops.
+        setStatus("Preparing...")
+        await waitForActive(await ready)
+        if (!session.get("efe-coi-reloaded") && session.set("efe-coi-reloaded", "1")) {
             location.reload()
             return true
         }
     } catch (e) {
-        console.warn("coi-sw failed", e)
+        console.warn("sw failed", e)
     }
     return false
 }
@@ -248,8 +448,9 @@ async function run() {
     canvas.addEventListener("contextmenu", (e) => e.preventDefault())
     // Touch scrolling / pinch on the canvas is blocked by `touch-action: none` in index.html.
     setupFullscreen()
+    setupWakeLock() // before the click-to-start panel, so that click counts
 
-    if (await setupCoiServiceWorker()) return
+    if (await setupServiceWorker()) return
     if (!checkEnvironment()) return
 
     try {
@@ -263,8 +464,8 @@ async function run() {
             isolated
                 ? "The game files failed to download or compile. Check your connection and reload."
                 : "The game files failed to download or compile. If this mentions shared memory or " +
-                  "SharedArrayBuffer, the server must send COOP/COEP headers (see README) or enable the " +
-                  "coi service worker. Otherwise check your connection and reload.")
+                  "SharedArrayBuffer, the server must send COOP/COEP headers (see README) or the service " +
+                  "worker must be able to run. Otherwise check your connection and reload.")
         return
     }
     if (failed) return

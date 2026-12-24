@@ -9,6 +9,7 @@ Usage:
 Output: dist/<example>/ . Set WASM_BINDGEN to use a specific wasm-bindgen binary.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -19,6 +20,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 WASM_TARGET = "wasm32-unknown-unknown"
+ASSET_MANIFEST = "asset-manifest.json"
+BUILD_HASH_PLACEHOLDER = "__EFE_BUILD_HASH__"
+CONTENT_DIRS = ("assets", "scenes", "prefabs")
+# Not precached: the worker, the manifest itself, and host configuration that is not served.
+NOT_PRECACHED = ("sw.js", ASSET_MANIFEST, "_headers")
 
 
 class WebError(Exception):
@@ -148,6 +154,9 @@ def build(example, release=False, dry=False):
         run([wb, "--target", "web", "--out-dir", str(out / "pkg"), "--out-name", crate,
              f"<target-dir>/{WASM_TARGET}/{profile}/{crate}.wasm"], dry)
         print(f"[dry-run] assemble {out} from templates/web")
+        print(f"[dry-run] copy examples/{example}/{{{','.join(CONTENT_DIRS)}}} into {out}")
+        if script_roots(ROOT / "examples" / example / "scripts"):
+            print(f"[dry-run] assemble examples/{example}/scripts/*.efa into {out / 'scripts'}")
         return out
 
     wasm = target_dir() / WASM_TARGET / profile / f"{crate}.wasm"
@@ -161,19 +170,15 @@ def build(example, release=False, dry=False):
     run([wb, "--target", "web", "--out-dir", str(out / "pkg"), "--out-name", crate, str(wasm)])
 
     log(f"assembling {out}")
-    tpl = ROOT / "templates" / "web"
-    for f in sorted(tpl.iterdir()):
-        if not f.is_file() or f.name == "README.md":
-            continue
-        data = f.read_bytes()
-        try:
-            text = data.decode("utf-8")
-            text = text.replace("{{CRATE}}", crate).replace("{{TITLE}}", example)
-            (out / f.name).write_text(text, encoding="utf-8", newline="")
-        except UnicodeDecodeError:
-            (out / f.name).write_bytes(data)
+    copy_template(ROOT / "templates" / "web", out, crate, example)
 
-    ov = ROOT / "examples" / example / "web"
+    src = ROOT / "examples" / example
+    copy_content(src, out)
+    index = target_dir() / "efapi" / f"{example}.efapi"
+    assemble_scripts(src / "scripts", out, index if index.is_file() else None)
+
+    # After the content, so that files in examples/<example>/web/ win.
+    ov = src / "web"
     if ov.is_dir():
         for f in sorted(ov.rglob("*")):
             rel = f.relative_to(ov)
@@ -181,7 +186,105 @@ def build(example, release=False, dry=False):
                 (out / rel).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(f, out / rel)
                 print(f"    override: {rel.as_posix()}")
+    # Last: it hashes everything emitted above.
+    finalize_pwa(out)
     return out
+
+
+def copy_template(tpl, out, crate, title):
+    """Copy templates/web (with subdirectories) to out, filling {{CRATE}} / {{TITLE}} in text files."""
+    for f in sorted(tpl.rglob("*")):
+        rel = f.relative_to(tpl)
+        if not f.is_file() or f.name == "README.md":
+            continue
+        dest = out / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        data = f.read_bytes()
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            dest.write_bytes(data)
+            continue
+        text = text.replace("{{CRATE}}", crate).replace("{{TITLE}}", title)
+        dest.write_text(text, encoding="utf-8", newline="")
+
+
+def copy_content(example_dir, out):
+    """Copy assets/, scenes/ and prefabs/ (same as xtask/src/content.rs); no dot files or *.py."""
+    for name in CONTENT_DIRS:
+        src = example_dir / name
+        if not src.is_dir():
+            continue
+        count = 0
+        for f in sorted(src.rglob("*")):
+            rel = f.relative_to(src)
+            if not f.is_file() or f.suffix == ".py" or any(p.startswith(".") for p in rel.parts):
+                continue
+            dest = out / name / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(f, dest)
+            count += 1
+        log(f"content: {name}/ ({count} file(s))")
+
+
+def script_roots(scripts):
+    """scripts/*.efa that no sibling `use`s: a used file is part of the module that uses it."""
+    if not scripts.is_dir():
+        return []
+    files = sorted(f for f in scripts.glob("*.efa") if f.is_file())
+    used = set()
+    for f in files:
+        for m in re.finditer(r'^\s*use[ \t]+"(?:\./)?([^"\n]*)"', f.read_text(encoding="utf-8"), re.MULTILINE):
+            used.add(m.group(1))
+    return [f for f in files if f.name not in used]
+
+
+def assemble_scripts(scripts, out, index):
+    """scripts/*.efa -> out/scripts/*.efvm with `efescript build`. `index` is the API index that
+    `cargo xtask api-export <example>` wrote, or None."""
+    roots = script_roots(scripts)
+    if not roots:
+        return
+    dest = out / "scripts"
+    dest.mkdir(parents=True, exist_ok=True)
+    log(f"assembling {len(roots)} script(s) into {dest}")
+    if index is None:
+        log("no exported API index (cargo xtask api-export <example>): scripts that need it are skipped")
+    for src in roots:
+        cmd = ["cargo", "run", "-q", "-p", "efescript", "--bin", "efescript", "--",
+               "build", str(src), "-o", str(dest / (src.stem + ".efvm"))]
+        if index is not None:
+            cmd += ["--api", str(index)]
+        if subprocess.run(cmd, cwd=ROOT).returncode == 0:
+            continue
+        # xtask also merges mod APIs for `; needs-mod:` scripts; this script does not.
+        needs_mod = re.search(r"^\s*;\s*needs-mod:", src.read_text(encoding="utf-8"), re.MULTILINE)
+        if index is None or needs_mod:
+            print(f"warning: {src.name} skipped (use `cargo xtask` to assemble it)", file=sys.stderr)
+        else:
+            raise WebError(f"{src} does not assemble against {index} (re-export it if it is stale)")
+    if not any(dest.iterdir()):
+        dest.rmdir()
+
+
+def finalize_pwa(out):
+    """Write out/asset-manifest.json and stamp BUILD_HASH into out/sw.js (same as xtask/src/pwa.rs)."""
+    files = {}
+    for f in out.rglob("*"):
+        rel = f.relative_to(out).as_posix()
+        if f.is_file() and rel not in NOT_PRECACHED:
+            files[rel] = hashlib.sha256(f.read_bytes()).hexdigest()
+    files = dict(sorted(files.items()))
+    entries = "".join(f"{p}\0{h}\n" for p, h in files.items())
+    build_hash = hashlib.sha256(entries.encode("utf-8")).hexdigest()
+    manifest = json.dumps({"build_hash": build_hash, "files": files}, indent=2, ensure_ascii=False) + "\n"
+    (out / ASSET_MANIFEST).write_text(manifest, encoding="utf-8", newline="")
+    sw = out / "sw.js"
+    if sw.is_file():
+        text = sw.read_text(encoding="utf-8").replace(BUILD_HASH_PLACEHOLDER, build_hash)
+        sw.write_text(text, encoding="utf-8", newline="")
+    log(f"PWA: {ASSET_MANIFEST} ({len(files)} files), build {build_hash[:12]}")
+    return build_hash
 
 
 def serve(out, port, dry=False):

@@ -24,6 +24,7 @@ fn content_type(path: &Path) -> &'static str {
         "js" | "mjs" => "text/javascript; charset=utf-8",
         "wasm" => "application/wasm",
         "json" | "map" => "application/json",
+        "webmanifest" => "application/manifest+json",
         "css" => "text/css; charset=utf-8",
         "ts" | "txt" | "md" => "text/plain; charset=utf-8",
         "png" => "image/png",
@@ -147,5 +148,6 @@ mod tests {
     #[test]
     fn wasm_type() {
         assert_eq!(content_type(Path::new("x/test_bg.wasm")), "application/wasm");
+        assert_eq!(content_type(Path::new("x/manifest.webmanifest")), "application/manifest+json");
     }
 }

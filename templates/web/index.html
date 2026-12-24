@@ -5,6 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="color-scheme" content="dark">
     <title>{{TITLE}}</title>
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="icon" href="favicon.ico">
+    <meta name="theme-color" content="#1a1a2e">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="{{TITLE}}">
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         html, body { width: 100%; height: 100%; overflow: hidden; background: #1a1a2e; color: #e8e8f0;
@@ -21,7 +29,11 @@
         /* The UI layer (efeengine-ui web backend builds its widgets here). It covers the stage and lets
            pointer events through to the canvas; widgets and modal backdrops take them back. The
            engine ignores key events that come from inside it. */
-        #ui { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+        #ui { position: absolute; inset: 0; overflow: hidden; pointer-events: none; box-sizing: border-box;
+            padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+        /* The UI backend's layers are absolutely positioned, which ignores the parent's padding; their
+           margins move them (and shrink filling ones) out of the notch / home-indicator areas. */
+        #ui > .efui-layer { margin: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 
         /* Full-window panels on top of the canvas: loading, click to start, errors. */
         .panel { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
@@ -50,11 +62,23 @@
             border: 0; cursor: pointer; background: rgba(0, 0, 0, .45); color: #fff; font-size: 20px;
             line-height: 36px; opacity: .55; }
         #fs:hover, #fs:focus-visible { opacity: 1; }
+
+        /* PWA: install button (top right, beside fullscreen) and the update toast (bottom). */
+        #pwa-install { position: fixed; right: calc(54px + env(safe-area-inset-right)); top: 10px; height: 36px;
+            padding: 0 12px; border-radius: 6px; border: 0; cursor: pointer; background: rgba(0, 0, 0, .45);
+            color: #fff; font: 14px system-ui, sans-serif; opacity: .55; z-index: 10; }
+        #pwa-install:hover, #pwa-install:focus-visible { opacity: 1; }
+        #pwa-update { position: fixed; left: 50%; transform: translateX(-50%); z-index: 10; display: flex;
+            bottom: calc(12px + env(safe-area-inset-bottom)); align-items: center; gap: 12px; white-space: nowrap;
+            padding: 8px 8px 8px 14px; border-radius: 8px; background: #2c2c4a; color: #e8e8f0; font-size: 14px; }
+        #pwa-update button { border: 0; border-radius: 6px; padding: 6px 12px; cursor: pointer;
+            background: #7c8cff; color: #10101e; font-weight: 600; }
+        #pwa-install[hidden], #pwa-update[hidden] { display: none; }
     </style>
 </head>
 <body>
     <div id="store"></div>
-    <!-- Switches (also settable in main.js CONFIG): data-click-to-start="off", data-coi-sw="on",
+    <!-- Switches (also settable in main.js CONFIG): data-click-to-start="off", data-sw="off",
          data-fullscreen-button="off", data-pause-hidden="off". -->
     <div id="stage">
         <canvas id="canvas" tabindex="0"></canvas>
@@ -72,6 +96,11 @@
             <button id="play" class="play" type="button">Click to start</button>
         </div>
         <div id="error" class="panel" role="alert" hidden></div>
+    </div>
+    <button id="pwa-install" type="button" title="Install as an app" hidden>Install</button>
+    <div id="pwa-update" role="status" hidden>
+        <span>Update available</span>
+        <button id="pwa-reload" type="button">Reload</button>
     </div>
     <noscript>This game needs JavaScript.</noscript>
 <script type="module" src="main.js"></script>

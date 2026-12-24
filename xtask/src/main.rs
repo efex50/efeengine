@@ -4,8 +4,10 @@
 //! terminal to pick an example and run it native or on the web.
 
 mod api;
+mod content;
 mod mods;
 mod project;
+mod pwa;
 mod remote;
 mod serve;
 mod toolchain;
@@ -368,7 +370,7 @@ fn dispatch(
     preflight: bool,
 ) -> Result<()> {
     match target {
-        Target::Native => native(&project, ex, action, release, static_sdl, jit, preflight),
+        Target::Native => native(project, ex, action, release, static_sdl, jit, preflight),
         Target::Web => {
             need_local("web")?;
             if static_sdl {

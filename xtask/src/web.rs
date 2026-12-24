@@ -54,17 +54,23 @@ pub fn build(project: &Project, ex: &Example, release: bool) -> Result<PathBuf> 
     if dry_run() {
         println!("[dry-run] copy templates/web (+ examples/{}/web overrides) into {}", ex.dir, out.display());
         crate::api::copy_into_dist(project, ex, &out);
+        crate::content::package(project, ex, &out)?;
         crate::mods::pack_into(project, ex, &crate::mods::game_index_path(project, ex), &out.join("mods"))?;
         return Ok(out);
     }
     copy_template(&root().join("templates/web"), &out, &crate_name, &ex.dir)?;
-    copy_overrides(&root().join("examples").join(&ex.dir).join("web"), &out)?;
     crate::api::copy_into_dist(project, ex, &out);
+    crate::content::package(project, ex, &out)?;
+    // After the content, so that files in examples/<ex>/web/ win.
+    copy_overrides(&root().join("examples").join(&ex.dir).join("web"), &out)?;
     crate::mods::pack_into(project, ex, &crate::mods::game_index_path(project, ex), &out.join("mods"))?;
+    // Last: it hashes everything emitted above.
+    crate::pwa::finalize(&out)?;
     Ok(out)
 }
 
-/// Copy templates/web into `out`, replacing {{CRATE}} / {{TITLE}} in text files.
+/// Copy templates/web (and its subdirectories, e.g. icons/) into `out`, replacing
+/// {{CRATE}} / {{TITLE}} in text files.
 fn copy_template(tpl: &Path, out: &Path, crate_name: &str, title: &str) -> Result<()> {
     let mut entries: Vec<_> = fs::read_dir(tpl)
         .with_context(|| format!("reading {}", tpl.display()))?
@@ -72,11 +78,16 @@ fn copy_template(tpl: &Path, out: &Path, crate_name: &str, title: &str) -> Resul
     entries.sort_by_key(|e| e.file_name());
     for e in entries {
         let name = e.file_name();
-        if !e.file_type()?.is_file() || name == "README.md" {
+        if name == "README.md" {
+            continue;
+        }
+        let dest = out.join(&name);
+        if e.file_type()?.is_dir() {
+            fs::create_dir_all(&dest)?;
+            copy_template(&e.path(), &dest, crate_name, title)?;
             continue;
         }
         let data = fs::read(e.path())?;
-        let dest = out.join(&name);
         match String::from_utf8(data) {
             Ok(text) => fs::write(&dest, text.replace("{{CRATE}}", crate_name).replace("{{TITLE}}", title))?,
             Err(bin) => fs::write(&dest, bin.into_bytes())?,
@@ -107,4 +118,26 @@ fn copy_overrides(dir: &Path, out: &Path) -> Result<()> {
         Ok(())
     }
     if dir.is_dir() { walk(dir, dir, out) } else { Ok(()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn template_copy_includes_the_pwa_files() {
+        let out = std::env::temp_dir().join(format!("xtask-web-tpl-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&out);
+        fs::create_dir_all(&out).unwrap();
+        let tpl = root().join("templates/web");
+        copy_template(&tpl, &out, "my_game", "my-game").unwrap();
+        let manifest = fs::read_to_string(out.join("manifest.webmanifest")).unwrap();
+        assert!(manifest.contains("\"name\": \"my-game\""), "{manifest}");
+        for icon in ["icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png"] {
+            let rel = format!("icons/{icon}");
+            assert_eq!(fs::read(out.join(&rel)).unwrap(), fs::read(tpl.join(&rel)).unwrap(), "{rel}");
+        }
+        assert!(out.join("sw.js").is_file() && !out.join("README.md").exists());
+        fs::remove_dir_all(&out).unwrap();
+    }
 }

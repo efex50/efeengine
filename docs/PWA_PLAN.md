@@ -1,12 +1,14 @@
 # Progressive Web App (PWA) plan
 
-> Status: **plan** (2026-11-24). Not built yet. Covers making `efeengine` web builds installable as offline-capable PWAs, storing assets/scenes/prefabs/scripts/mods/saves, and delivering atomic delta updates.
+> Status: **Phase P1 built, plus P2.1, P5.1 and P5.2 (page side)** (2026-12-04); the rest of P2–P5 is plan. P1's _done when_ is not fully verified (see the note under Phase P1). Covers making `efeengine` web builds installable as offline-capable PWAs, storing assets/scenes/prefabs/scripts/mods/saves, and delivering atomic delta updates.
 
 `efeengine` already builds games to `wasm32-unknown-unknown` with WebGPU/WebGL2, Web Workers (`SharedArrayBuffer`), and a static `dist/<example>/` output (`scripts/web.py`, `xtask/src/web.rs`, `templates/web/`). This plan turns that web target into a full PWA target where games install like native apps, boot offline, store game content outside the `.wasm` binary, persist player saves/mods, and update cleanly.
 
 ---
 
 ## Current state (codebase audit)
+
+_Audit of 2026-11-24, before Phase P1; the first two rows are addressed by P1._
 
 | Area | Current state | Gap for PWA |
 |---|---|---|
@@ -55,7 +57,7 @@ Updates use **content-hashed delta caching** so only changed files download, act
    - Hash every file in `dist/<game>/` and emit `asset-manifest.json`:
      ```json
      {
-       "build": "a9f3c1e2",
+       "build_hash": "a9f3c1e2…",
        "files": {
          "index.html": "11ab...",
          "pkg/coin_dash_bg.wasm": "7f2d...",
@@ -89,17 +91,18 @@ Tags: **[W]** web (JS/WASM/build) · **[S]** shared (native + web).
 
 Goal: any `efeengine` web build installs as a standalone PWA in Chrome, Edge, and Safari and launches offline with `SharedArrayBuffer` enabled.
 
-- [ ] **P1.1 [W] Web App Manifest & icons.** Add `templates/web/manifest.webmanifest` (`name`, `short_name`, `id`, `start_url: "./"`, `scope: "./"`, `display: "fullscreen"`, `background_color`, `theme_color`, `icons` at `192×192`, `512×512`, and `maskable`) plus default placeholder icons and iOS meta tags (`apple-mobile-web-app-capable`, `apple-touch-icon`) in `templates/web/index.html`.
-- [ ] **P1.2 [W] Unified Service Worker (`sw.js`).** Evolve `templates/web/coi-sw.js` into `templates/web/sw.js`: precache the app shell and `asset-manifest.json` entries into versioned Cache Storage, perform hash-diff delta updates on `install`, prune stale entries on `activate`, and attach COOP/COEP/CORP headers to every same-origin response (both network and cache hits). Update `templates/web/_headers` with `Cache-Control: no-cache` for `sw.js` and `asset-manifest.json`.
-- [ ] **P1.3 [W] Build-time `asset-manifest.json`.** Update `xtask/src/web.rs` and `scripts/web.py` to hash all emitted files in `dist/<example>/`, write `asset-manifest.json`, and stamp `BUILD_HASH` into `sw.js`.
-- [ ] **P1.4 [W] Install & update UX in `main.js`.** Capture `beforeinstallprompt` (expose an install button and JS/WASM hook), listen for waiting SW updates (`updatefound`), and show an "Update available — Reload" prompt that sends `SKIP_WAITING` and reloads on `controllerchange`.
+- [x] **P1.1 [W] Web App Manifest & icons.** Add `templates/web/manifest.webmanifest` (`name`, `short_name`, `id`, `start_url: "./"`, `scope: "./"`, `display: "fullscreen"`, `background_color`, `theme_color`, `icons` at `192×192`, `512×512`, and `maskable`) plus default placeholder icons and iOS meta tags (`apple-mobile-web-app-capable`, `apple-touch-icon`) in `templates/web/index.html`. _Done: `templates/web/manifest.webmanifest` (`name` / `short_name` = the example name), placeholder PNGs in `templates/web/icons/` (192, 512, maskable 512, Apple 180), manifest, theme-color and iOS tags plus the install button and update toast in `index.html`._
+- [x] **P1.2 [W] Unified Service Worker (`sw.js`).** Evolve `templates/web/coi-sw.js` into `templates/web/sw.js`: precache the app shell and `asset-manifest.json` entries into versioned Cache Storage, perform hash-diff delta updates on `install`, prune stale entries on `activate`, and attach COOP/COEP/CORP headers to every same-origin response (both network and cache hits). Update `templates/web/_headers` with `Cache-Control: no-cache` for `sw.js` and `asset-manifest.json`. _Done: `templates/web/sw.js` replaces `coi-sw.js`; cache `efe-app-<BUILD_HASH>`, reuse by path + hash, downloads verified against the manifest, only this scope's caches pruned (several games can share an origin), isolation headers on cache hits and network responses. `_headers` has the `no-cache` rules._
+- [x] **P1.3 [W] Build-time `asset-manifest.json`.** Update `xtask/src/web.rs` and `scripts/web.py` to hash all emitted files in `dist/<example>/`, write `asset-manifest.json`, and stamp `BUILD_HASH` into `sw.js`. _Done: `xtask/src/pwa.rs` (unit tests) and `finalize_pwa` in `scripts/web.py` give byte-identical output. `build_hash` = SHA-256 over `path\0hash\n` in path order; `sw.js`, `asset-manifest.json` and `_headers` (host configuration, not served) are not listed._
+- [x] **P1.4 [W] Install & update UX in `main.js`.** Capture `beforeinstallprompt` (expose an install button and JS/WASM hook), listen for waiting SW updates (`updatefound`), and show an "Update available — Reload" prompt that sends `SKIP_WAITING` and reloads on `controllerchange`. _Done: `templates/web/main.js` registers `sw.js` (one reload when not cross-origin isolated), exposes `window.__efePwa` (`canInstall`, `install`, `hasUpdate`, `applyUpdate`; event `efepwachange`), and reloads once on `controllerchange` after an update. `data-sw="off"` disables the worker._
 - _Done when:_ `coin_dash` passes browser PWA installability checks, installs as a standalone app, boots offline with `self.crossOriginIsolated === true`, and updates cleanly when a new build is deployed.
+- _Verification so far (2026-12-04):_ headless Firefox 161 against a server without COOP/COEP headers and a stub wasm module: first install, isolation after one reload, waiting update, delta download (1 file, 13 reused), apply, offline reload with `crossOriginIsolated`. **Not** checked: a real engine build (Web Workers, AudioWorklet offline), Chrome / Safari, installability and the install button (`beforeinstallprompt` is Chromium only). `examples/multi_window/web/index.html` overrides the page and still lacks the manifest link and PWA elements.
 
 ### Phase P2: External assets, scenes, prefabs & scripts in the PWA bundle
 
 Goal: ship game content as separate cached files instead of embedding everything with `include_bytes!` / `include_str!`.
 
-- [ ] **P2.1 [W] Package & precompile content into `dist/<example>/`.** Extend `xtask/src/web.rs` and `scripts/web.py` to copy `assets/`, `scenes/`, and `prefabs/` into `dist/<example>/`, and precompile `scripts/*.efa` → `scripts/*.efvm` alongside existing `mods/*.efmod` packing.
+- [x] **P2.1 [W] Package & precompile content into `dist/<example>/`.** Extend `xtask/src/web.rs` and `scripts/web.py` to copy `assets/`, `scenes/`, and `prefabs/` into `dist/<example>/`, and precompile `scripts/*.efa` → `scripts/*.efvm` alongside existing `mods/*.efmod` packing. _Done: `xtask/src/content.rs` (unit tests) and `copy_content` / `assemble_scripts` in `scripts/web.py`, before `asset-manifest.json`. Dot files and `*.py` are not copied. Only program roots are assembled (a `use`d file is part of its root's module). With the exported API index a script that does not assemble fails the build; without it, scripts that need it are skipped with a warning. `web.py` does not export the index itself (it uses `target/efapi/` if present) and skips `; needs-mod:` scripts that fail. Checked with `cargo xtask build coin_dash_scripts web`; `web.py` gave the same content bytes. The games do not load these files on the web yet (P2.2 / P2.3)._
 - [ ] **P2.2 [S] `AssetStore` in `efeengine-core`.** Add a platform-agnostic read-only asset store (`get_bytes`, `get_str`, `list`): filesystem-backed on native; backed by `asset-manifest.json` + Cache API on web (preload small text/bytecode with progress bar during boot; stream heavy textures/audio asynchronously on demand).
 - [ ] **P2.3 [S] Wire scenes, prefabs, and mods to `AssetStore`.** Update `scene.rs` and `prefab.rs` to load through `AssetStore` on both native and web, and update `examples/coin_dash_mods` so web loads bundled `mods/*.efmod` into `BytesSource`.
 - _Done when:_ a game with scenes, prefabs, textures, audio, and `.efvm`/`.efmod` scripts runs identically on native and in an offline installed PWA with zero `include_bytes!`.
@@ -126,6 +129,6 @@ Goal: configure PWA metadata once in `.efproj` instead of editing HTML/JSON manu
 
 Goal: make installed PWAs behave like native games on desktop and mobile.
 
-- [ ] **P5.1 [W] Safe areas & orientation.** Respect `env(safe-area-inset-*)` in `#ui` (`templates/web/index.html` already sets `viewport-fit=cover`) and optionally lock orientation (`screen.orientation.lock`) in fullscreen.
-- [ ] **P5.2 [W] Wake Lock & standalone state.** Acquire `navigator.wakeLock.request("screen")` during active play (re-acquiring on `visibilitychange`) and expose display-mode (`standalone`/`fullscreen`) and installability state to `Engine` so in-game UI can show or hide an "Install" button.
+- [x] **P5.1 [W] Safe areas & orientation.** Respect `env(safe-area-inset-*)` in `#ui` (`templates/web/index.html` already sets `viewport-fit=cover`) and optionally lock orientation (`screen.orientation.lock`) in fullscreen. _Done: `#ui` has the `env(safe-area-inset-*)` padding and `box-sizing: border-box`; because the backend's layers are absolutely positioned (padding does not move them), `#ui > .efui-layer` also gets the insets as margins. `window.__efePwa.lockOrientation(mode)` / `unlockOrientation()` resolve / return `false` instead of throwing; nothing locks by itself. Not checked on a device with a notch._
+- [x] **P5.2 [W] Wake Lock & standalone state.** Acquire `navigator.wakeLock.request("screen")` during active play (re-acquiring on `visibilitychange`) and expose display-mode (`standalone`/`fullscreen`) and installability state to `Engine` so in-game UI can show or hide an "Install" button. _Done on the page side (`templates/web/main.js`): wake lock from the first interaction, retaken on `visibilitychange`, `enableWakeLock(bool)`; `displayMode()`, `isStandalone()`, `isInstallable()`; event `efe:pwa-state`. Checked with stubbed browser APIs in Node only. **Follow-up:** the wasm bridge that exposes this state to `Engine` / in-game UI._
 - [ ] **P5.3 [W] Automated PWA tests.** Extend the headless browser test setup to verify valid `manifest.webmanifest`, SW registration + precaching, offline reload with `crossOriginIsolated === true`, delta update activation, and OPFS save/load round-trip.

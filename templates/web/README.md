@@ -15,10 +15,12 @@ Page shell used by `scripts/web.sh` to publish an example as a wasm web app.
   3. optional "Click to start" overlay, then `__engine_start({ wasmJsPath, ... })`,
   4. error screens, fullscreen, pause on hidden tab.
 - `audio-worklet.js`: the `AudioWorkletProcessor` (`efe-ring-player`) of `efeengine-audio`'s web backend; loaded with `audioWorklet.addModule` next to the page, unused by games without audio.
-- `coi-sw.js`: minimal own-written service worker that adds COOP/COEP (see below). No third-party code.
+- `sw.js`: the one service worker: offline cache, delta updates and COOP/COEP (see "PWA" and
+  "COOP / COEP"). No third-party code.
+- `manifest.webmanifest`, `icons/`: web app manifest and placeholder icons.
 - `embed.html`: documented iframe snippet for portals (not needed by the game itself).
 - `favicon.ico`
-- `_headers`: COOP/COEP/CORP headers in Netlify / Cloudflare Pages format.
+- `_headers`: COOP/COEP/CORP and `no-cache` headers in Netlify / Cloudflare Pages format.
 
 ## Switches (top of `main.js`, or `data-*` on `<body>`)
 
@@ -28,7 +30,7 @@ Page shell used by `scripts/web.sh` to publish an example as a wasm web app.
 | `fullscreenButton` | `true` | `data-fullscreen-button="off"` | fullscreen button (always hidden if the browser has no Fullscreen API) |
 | `fullscreenShortcut` | `"Alt+Enter"` | | `""` disables it |
 | `pauseWhenHidden` | `true` | `data-pause-hidden="off"` | send `Message::Stop` / `Message::Start` on `visibilitychange` |
-| `coiServiceWorker` | `false` | `data-coi-sw="on"` | register `coi-sw.js` (see COOP / COEP) |
+| `serviceWorker` | `true` | `data-sw="off"` | register `sw.js` (offline, updates, COOP/COEP) |
 
 The engine start-up config (`threads`, `canvasId`, `uiLayerId`, `graphicsBackend`, ...) is `ENGINE_CONFIG`.
 
@@ -72,7 +74,7 @@ The window's size follows the element's CSS size; the window's UI layer is creat
 
 ## Placeholders
 
-Substituted when the site is assembled (text files only):
+Substituted when the site is assembled (UTF-8 files only):
 
 - `{{CRATE}}`: Rust lib name (package name with `-` replaced by `_`).
 - `{{TITLE}}`: page title (the example name).
@@ -83,6 +85,17 @@ Any file in `examples/<example>/web/` is copied over the substituted template
 into `dist/<example>/` (overrides win; a `pkg` directory there is ignored).
 Placeholders are not substituted in override files. If the directory does not
 exist the template is used as is.
+
+## Game content
+
+The web build copies `examples/<example>/{assets,scenes,prefabs}/` (without dot files and `*.py`)
+into `dist/<example>/` and assembles `scripts/*.efa` into `scripts/*.efvm` (only program roots:
+files that another script `use`s are part of that module). All of it is in `asset-manifest.json`,
+so it is precached. The engine does not read these files on the web yet (docs/PWA_PLAN.md P2.2).
+
+`cargo xtask` exports the API index first and fails on a script that does not assemble against it.
+`scripts/web.py` uses the index only if an earlier export left it in `target/efapi/`, and does not
+assemble `; needs-mod:` scripts.
 
 ## Build, serve, publish
 
@@ -97,6 +110,36 @@ target, plus `wasm-bindgen-cli` matching the version in `Cargo.lock`):
 Output goes to `dist/<example>/` (gitignored). Set `WASM_BINDGEN` to use a
 specific wasm-bindgen binary.
 
+## PWA: offline and updates
+
+The web build writes `asset-manifest.json` (SHA-256 of every served file; not `sw.js`, itself or
+`_headers`) and stamps its `build_hash` into `sw.js`. `sw.js` caches those files in
+`efe-app-<build_hash>`; an update downloads only changed files, then waits. The page shows "Update
+available" and switches on "Reload" (or after all its tabs are closed).
+
+While developing: after a rebuild, a normal reload still shows the cached version until you press
+"Reload" in the toast. Use `data-sw="off"`, or DevTools "Update on reload".
+
+Hand editing a file in `dist/` breaks its hash and the next install; rebuild instead.
+
+`window.__efePwa` lets a game drive the page from its own UI:
+
+| Method | Meaning |
+|---|---|
+| `canInstall()` / `isInstallable()`, `install()` | install prompt (Chromium) |
+| `hasUpdate()`, `applyUpdate()` | waiting service-worker update |
+| `displayMode()` | `"fullscreen"`, `"standalone"`, `"minimal-ui"` or `"browser"` |
+| `isStandalone()` | running as an installed app |
+| `lockOrientation(mode)`, `unlockOrientation()` | `screen.orientation`; resolve / return `false` when unsupported or refused |
+| `enableWakeLock(bool)` | screen wake lock: on by default, taken at the first interaction, retaken when the page is visible again |
+
+Events on `window`: `efepwachange` (install / update) and `efe:pwa-state` (`detail`: `installable`,
+`displayMode`, `standalone`). The engine has no wasm bridge to these yet.
+
+`#ui` and the UI layers in it keep out of the safe-area insets (notch, home indicator). To brand a game, put `manifest.webmanifest` and
+`icons/*.png` in `examples/<example>/web/`. An example that overrides `index.html` must add the
+manifest / apple-touch-icon links and the `#pwa-install` / `#pwa-update` elements itself.
+
 ## COOP / COEP
 
 The engine's thread pool needs `SharedArrayBuffer`, so every response should carry
@@ -106,11 +149,9 @@ The engine's thread pool needs `SharedArrayBuffer`, so every response should car
 
 - Local: `scripts/serve.py` (used by `scripts/web.sh serve`) does this.
 - Netlify / Cloudflare Pages: `_headers` is picked up automatically.
-- Hosts without custom headers (GitHub Pages): set `coiServiceWorker: true`. `main.js` registers
-  `coi-sw.js`, which re-serves same-origin responses with the headers, and reloads the page once
-  (needs https or localhost; first visit costs one reload). `coi-sw.js` is our own ~25 line
-  implementation modelled on the same idea as
-  [coi-serviceworker](https://github.com/gzuidhof/coi-serviceworker) (MIT); no code is vendored.
+- Hosts without custom headers (GitHub Pages): `sw.js` serves same-origin responses with the
+  headers. `main.js` waits for the first install and reloads the page once (needs https or
+  localhost).
 - Without any of this the game runs single-threaded.
 
 ## Embedding in an iframe
