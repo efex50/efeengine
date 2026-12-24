@@ -11,7 +11,7 @@ use efemod::{Package, PackageError, ReadLimits};
 use efevm::{LoadError, Module};
 
 /// Version of the disk layout and key derivation. Older `efa/v*` directories are deleted.
-pub const CACHE_FORMAT: u32 = 2;
+pub const CACHE_FORMAT: u32 = 3;
 
 /// Total bytes the memory cache holds before it is cleared.
 const MEMORY_CAP: usize = 64 * 1024 * 1024;
@@ -406,9 +406,7 @@ mod disk {
             api_hash: u64,
         ) -> Option<(Module, Vec<u8>)> {
             let mut lines = deps_text.lines();
-            if lines.next()? != "efa-deps 1" {
-                return None;
-            }
+            let stored = lines.next()?.strip_prefix("efa-deps 2 ")?;
             // The compile reads the root first: a list without it (truncated or forged) is no
             // proof that the files of the use graph are unchanged.
             let mut first = true;
@@ -426,6 +424,10 @@ mod disk {
                 return None;
             }
             let bytes = fs::read(efvm).ok()?;
+            // Damage that still decodes and verifies would otherwise run as the program.
+            if hex(blake3::hash(&bytes).as_bytes()) != stored {
+                return None;
+            }
             let module = self.decode(&bytes).ok()?;
             if module.data().api.as_ref().map(|a| a.hash) != Some(api_hash) {
                 return None;
@@ -450,6 +452,7 @@ mod disk {
                 }
                 r
             };
+            let deps = format!("efa-deps 2 {}\n{deps}", hex(blake3::hash(bytes).as_bytes()));
             match write(&efvm, bytes).and_then(|_| write(&depsp, deps.as_bytes())) {
                 Ok(()) => self.stats.disk_writes += 1,
                 Err(e) => log::warn!("script cache: cannot write {}: {e}", efvm.display()),
@@ -514,7 +517,7 @@ mod compile {
         }
     }
 
-    fn key(root: &str, files: &dyn FileSource, api: &efevm::api::ApiIndex) -> Option<String> {
+    fn key(root: &str, files: &dyn FileSource, api: &efevm::api::ApiIndex, opts: &AsmOptions) -> Option<String> {
         let text = files.read(root).ok()?;
         let mut h = blake3::Hasher::new();
         h.update(b"efa-cache\0");
@@ -525,6 +528,8 @@ mod compile {
         h.update(b"\0");
         h.update(text.as_bytes());
         h.update(&api.hash().to_le_bytes());
+        // a program built under looser limits must not answer a stricter request
+        h.update(format!("{:?} {:?}", opts.max_use_depth, opts.max_nesting).as_bytes());
         Some(hex(h.finalize().as_bytes()))
     }
 
@@ -540,7 +545,7 @@ mod compile {
             api: &efevm::api::ApiIndex,
             opts: &AsmOptions,
         ) -> Result<(Module, Vec<u8>), Diagnostics> {
-            let key = key(root, files, api);
+            let key = key(root, files, api, opts);
             #[cfg(not(target_family = "wasm"))]
             if let Some(hit) = self.compile_disk(game, key.as_deref(), root, files, api.hash()) {
                 return Ok(hit);
@@ -554,7 +559,7 @@ mod compile {
             let bytes = module.encode();
             #[cfg(not(target_family = "wasm"))]
             if let Some(key) = &key {
-                let mut deps = String::from("efa-deps 1\n");
+                let mut deps = String::new();
                 for (path, h) in rec.seen.borrow().iter() {
                     deps.push_str(&format!("{h} {path}\n"));
                 }
@@ -591,7 +596,7 @@ mod compile {
             self.stats.compiles += 1;
             let module = efe_wasm::translate(&wasm, api, opts).map_err(|e| format!("{}: {e}", files.display_name(root)))?;
             let bytes = module.encode();
-            let deps = format!("efa-deps 1\n{} {root}\n", hex(blake3::hash(&wasm).as_bytes()));
+            let deps = format!("{} {root}\n", hex(blake3::hash(&wasm).as_bytes()));
             self.compile_store(&key, &bytes, &deps);
             Ok((module, bytes))
         }
@@ -751,14 +756,47 @@ mod tests {
     }
 
     #[test]
+    fn a_damaged_module_that_still_decodes_recompiles() {
+        let (dir, other) = (temp(), temp());
+        let api = index(false);
+        let (_, good) = compile(&mut cache(&dir), &files(100), &api).unwrap();
+        compile(&mut cache(&other), &files(200), &api).unwrap();
+        // a valid module of the same API, but not the one this entry was written with
+        let wrong = std::fs::read(&find_ext(&other, "efvm")[0]).unwrap();
+        assert!(Module::decode(&wrong).is_ok() && wrong != good);
+        std::fs::write(&find_ext(&dir, "efvm")[0], &wrong).unwrap();
+        let mut b = cache(&dir);
+        let (_, bytes) = compile(&mut b, &files(100), &api).unwrap();
+        assert_eq!((b.stats().compiles, b.stats().disk_hits), (1, 0));
+        assert_eq!(bytes, good);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&other);
+    }
+
+    #[test]
+    fn stricter_limits_do_not_hit_a_looser_entry() {
+        let dir = temp();
+        let api = index(false);
+        let f = files(100);
+        compile(&mut cache(&dir), &f, &api).unwrap();
+        let mut b = cache(&dir);
+        let strict = AsmOptions { max_use_depth: Some(0), ..AsmOptions::default() };
+        assert!(b.compile("test game", "main.efa", &f, &api, &strict).is_err());
+        assert_eq!(b.stats().disk_hits, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn truncated_deps_miss() {
         let dir = temp();
         let api = index(false);
         let f = files(100);
         let mut a = cache(&dir);
         compile(&mut a, &f, &api).unwrap();
+        // keep the header (with the right module hash), drop every file line
         for p in find_ext(&dir, "deps") {
-            std::fs::write(p, "efa-deps 1\n").unwrap();
+            let header = std::fs::read_to_string(&p).unwrap().lines().next().unwrap().to_string();
+            std::fs::write(p, header + "\n").unwrap();
         }
         // lib.efa changed, but the forged list names nothing: it must not be a hit
         let mut b = cache(&dir);

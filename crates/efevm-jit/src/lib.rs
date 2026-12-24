@@ -10,11 +10,14 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 mod backend;
+mod cache;
 mod compile;
 mod ctx;
 mod helpers;
 mod imports;
+mod lower;
 
 pub use backend::{JitBackend, enable, native_runs, native_stack_fallbacks, native_stack_resume_fallbacks};
+pub use cache::{CodeCache, CodeCacheStats, DEFAULT_MAX_CODE_BYTES, DEFAULT_MAX_ENTRIES, Refusal};
 pub use compile::{JitCode, JitError, JitOptions, MAX_JIT_REGISTERS, OptLevel, compile};
 pub use imports::{ImportDesc, import_table};

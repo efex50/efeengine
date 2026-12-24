@@ -284,6 +284,23 @@ pub struct ScriptStats {
     pub lanes: usize,
     /// Script events dropped over the per-frame cap.
     pub dropped_events: usize,
+    /// Native code reuse since the engine started, not only the last run.
+    pub code: CodeStats,
+}
+
+/// What the in-memory cache of native code did (all zero without feature `jit`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CodeStats {
+    /// Modules compiled.
+    pub compiles: u64,
+    /// Instances that got code (or a remembered refusal) without compiling.
+    pub hits: u64,
+    /// Modules the JIT refused; they run in the interpreter.
+    pub failures: u64,
+    pub evictions: u64,
+    /// Modules cached now, and their machine code bytes.
+    pub entries: usize,
+    pub code_bytes: usize,
 }
 
 /// The scripting runtime of an engine: the host registry (the API index), the host state and
@@ -308,6 +325,9 @@ pub struct Scripting {
     /// `TypeRegistry` copy shared with the snapshot, refreshed when the registry changes.
     types: Arc<TypeRegistry>,
     stats: ScriptStats,
+    /// Compiled modules, so a reload or a restart of the same bytes does not compile again.
+    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+    jit_cache: efevm_jit::CodeCache,
     history: VecDeque<LogLine>,
     pub(crate) policy: Box<dyn ModPolicy>,
     pub(crate) warned: HashSet<String>,
@@ -348,6 +368,8 @@ impl Scripting {
             frame: None,
             types: Arc::new(TypeRegistry::new()),
             stats: ScriptStats::default(),
+            #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+            jit_cache: Default::default(),
             history: VecDeque::new(),
             policy: Box::new(DefaultPolicy),
             warned: HashSet::new(),
@@ -412,8 +434,13 @@ impl Scripting {
             max_native_stack: self.jit_cfg.max_native_stack,
             ..efevm_jit::JitOptions::default()
         };
-        if let Err(e) = efevm_jit::enable(inst, &opts) {
-            self.log(LogLevel::Warn, format!("[{name}] the JIT could not compile the module, running it in the interpreter: {e}"));
+        let Err(refused) = self.jit_cache.enable(inst, &opts) else { return };
+        let function = refused.function.map(|f| format!(" (function `{f}`)")).unwrap_or_default();
+        let text = format!("[{name}] the JIT could not compile the module, running it in the interpreter{function}: {}", refused.error);
+        if refused.error.func().is_none() {
+            self.warn_once(format!("jit-host-{name}"), text);
+        } else if refused.first {
+            self.log(LogLevel::Warn, text);
         }
     }
 
@@ -517,7 +544,21 @@ impl Scripting {
     /// What the most recent run of scripts (one frame, or one `init` pass outside a frame) did:
     /// write conflicts, spawn pool overflows, lanes and dropped events.
     pub fn stats(&self) -> ScriptStats {
-        self.stats
+        #[allow(unused_mut)]
+        let mut stats = self.stats;
+        #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+        {
+            let c = self.jit_cache.stats();
+            stats.code = CodeStats {
+                compiles: c.compiles,
+                hits: c.hits,
+                failures: c.failures,
+                evictions: c.evictions,
+                entries: c.entries,
+                code_bytes: c.code_bytes,
+            };
+        }
+        stats
     }
 
     /// Put a struct or component layout in the index (called by `Engine::register_*`).
