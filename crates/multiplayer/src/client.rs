@@ -93,6 +93,8 @@ pub struct ClientSession<I> {
     /// The newest input any snapshot has reported.
     echoed: u32,
     round_trip: Option<Duration>,
+    /// The frame and first tick of the last [`Self::catch_up`].
+    caught_up: Option<(u64, u32)>,
     pub(crate) simulate: Option<SimFn<I>>,
     stats: ClientStats,
 }
@@ -127,6 +129,7 @@ impl<I: NetInput> ClientSession<I> {
             sent: VecDeque::new(),
             echoed: 0,
             round_trip: None,
+            caught_up: None,
             simulate: None,
             stats: ClientStats::default(),
         }
@@ -219,6 +222,7 @@ impl<I: NetInput> ClientSession<I> {
         self.margins.clear();
         self.sent.clear();
         (self.echoed, self.round_trip) = (0, None);
+        self.caught_up = None;
     }
 
     /// Do not let the handshake timeout run while there is nothing to shake hands with.
@@ -272,6 +276,9 @@ impl<I: NetInput> ClientSession<I> {
                 TransportEvent::Packet(_, channel, data) => self.packet(engine, channel, &data, now),
                 TransportEvent::Disconnected(_) => self.end(ClientStatus::Disconnected(Reason::Quit)),
             }
+        }
+        if self.status == ClientStatus::Playing && self.applied.is_some_and(|a| !seq_newer(self.tick, a)) {
+            self.catch_up(engine.time().frame(), engine.time().fixed_delta_f64());
         }
         // once a frame: of snapshots read together, only the newest report is fresh
         if self.echoed != echoed {
@@ -374,6 +381,26 @@ impl<I: NetInput> ClientSession<I> {
             }
             self.sync_clock(snapshot.newest_input, snapshot.input_margin);
         }
+    }
+
+    /// The server has passed the client's clock, which runs ahead of it as long as both run:
+    /// this one did not for a while (a hidden browser tab, a debugger). Jump ahead again as
+    /// after the handshake, rather than wait for the margins of inputs that all arrive too
+    /// late.
+    fn catch_up(&mut self, frame: u64, dt: f64) {
+        let Some(applied) = self.applied else { return };
+        let rtt = self.round_trip.map_or(self.rtt_ticks, |t| (t.as_secs_f64() / dt).ceil() as u32);
+        let next = applied.wrapping_add(rtt + TARGET_MARGIN as u32);
+        self.tick = next.wrapping_sub(1);
+        self.caught_up = Some((frame, next));
+        self.history.frames.clear();
+        self.sent.clear();
+        self.margins.clear();
+        self.quiet.clear();
+        (self.adjust, self.spare) = (0, 0);
+        // margins of inputs sent before this say nothing about the new clock
+        self.measure_from = Some(next);
+        self.stats.resyncs += 1;
     }
 
     /// A round trip sample from the newest reported input.
@@ -536,8 +563,10 @@ impl<I: NetInput> ClientSession<I> {
         dt: f32,
         types: &efeengine_core::engine::types::TypeRegistry,
         now: Duration,
+        frame: u64,
     ) {
-        if self.status != ClientStatus::Playing {
+        // after a jump ahead, one step: the others of that long frame are time already counted
+        if self.status != ClientStatus::Playing || self.caught_up == Some((frame, self.tick)) {
             return;
         }
         let steps = match self.adjust.signum() {

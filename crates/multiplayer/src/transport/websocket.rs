@@ -23,8 +23,9 @@ use super::{Channel, PeerId, Transport, TransportError, TransportEvent};
 /// The only peer a [`WebSocketClient`] knows.
 pub const SERVER: PeerId = PeerId(0);
 
-/// Messages read from one peer between two `None`s of `poll`, so a flood cannot hold it.
-const READ_BUDGET: usize = 64;
+/// A client reads its one server's backlog in one go: after a pause (a hidden browser tab) a few
+/// seconds of snapshots wait, and applying them over many frames would replay the past.
+const CLIENT_READ_BUDGET: usize = 4096;
 
 #[derive(Debug, Clone)]
 pub struct WebSocketConfig {
@@ -102,8 +103,8 @@ fn send_on(socket: &mut dyn WebSocket, channel: Channel, data: &[u8], config: &W
 }
 
 /// Move waiting messages of `peer` into `events`. `false`: the connection is over.
-fn read_from(socket: &mut dyn WebSocket, peer: PeerId, max_packet: usize, events: &mut VecDeque<TransportEvent>) -> bool {
-    for _ in 0..READ_BUDGET {
+fn read_from(socket: &mut dyn WebSocket, peer: PeerId, budget: usize, max_packet: usize, events: &mut VecDeque<TransportEvent>) -> bool {
+    for _ in 0..budget {
         match socket.recv() {
             Ok(message) => match parse(&message, max_packet) {
                 Some((channel, data)) => events.push_back(TransportEvent::Packet(peer, channel, data)),
@@ -203,7 +204,7 @@ impl Transport for WebSocketClient {
                 }
             }
             if let State::Open(socket) = state
-                && !read_from(socket.as_mut(), SERVER, config.max_packet, queue)
+                && !read_from(socket.as_mut(), SERVER, CLIENT_READ_BUDGET, config.max_packet, queue)
             {
                 let _ = socket.close();
                 *state = State::Closed;
@@ -255,6 +256,9 @@ mod server {
     use efeengine_platform::time::Instant;
 
     use super::*;
+
+    /// Messages read from one peer between two `None`s of `poll`, so a flood cannot hold it.
+    const READ_BUDGET: usize = 64;
 
     type Peers = BTreeMap<PeerId, Box<dyn WebSocket>>;
 
@@ -327,7 +331,7 @@ mod server {
             let Self { peers, config, events, .. } = self;
             Ok(events.next(|queue| {
                 peers.retain(|&id, socket| {
-                    let alive = read_from(socket.as_mut(), id, config.max_packet, queue);
+                    let alive = read_from(socket.as_mut(), id, READ_BUDGET, config.max_packet, queue);
                     if !alive {
                         queue.push_back(TransportEvent::Disconnected(id));
                     }

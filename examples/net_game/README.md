@@ -35,6 +35,10 @@ without a query. The server accepts any `Origin` and path.
 The build is a PWA (`net_game.efproj`, `icon.png` from `make_icon.py`). Offline the page still starts, says that the
 game needs a connection and retries every few seconds, at once on a tap or Enter.
 
+A hidden browser tab runs no frames. Up to 10 s the player stays in the game, standing still after half a second, and
+on return is playing again within a round trip. After that the server drops it; on return the page joins again at once,
+as a new player (score 0).
+
 ## Options
 
 | server | default | |

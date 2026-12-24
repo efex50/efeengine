@@ -106,6 +106,15 @@ input sent since.
 
 `SimNetwork::set_in_order` and `::stall` imitate a TCP link and its latency spikes in tests.
 
+## A client that stops running
+
+A hidden browser tab runs no frames: its packets pile up and the server runs on (dropping it
+after `Config::idle_timeout`). When the client finds that the server has passed its clock, it
+jumps ahead again as after the handshake (`ClientStats::resyncs`) and takes one step in that long
+first frame, so inputs count again after one round trip. The WebSocket client reads the whole
+backlog at once. A game that should rejoin after being dropped calls `reconnect` (examples/net_game
+does so at once). `tests/absence.rs`.
+
 ## Round trip
 
 `ClientSession::round_trip` needs nothing new on the wire: a snapshot's `newest_input` is the tick
