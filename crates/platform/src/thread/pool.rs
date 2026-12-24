@@ -4,6 +4,9 @@
 //! [`Pool`] itself is public for owners of a private pool.
 //! `resize` and `dedicated` belong to the main thread in the browser.
 
+// Without threads no worker ever runs a job loop.
+#![cfg_attr(all(target_family = "wasm", not(target_feature = "atomics")), allow(dead_code))]
+
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
@@ -277,7 +280,11 @@ pub fn init_pool(workers: usize, wasm_js: Option<&str>) -> Result<()> {
 }
 
 /// Changes the number of workers (at least 1). Before the pool exists this records the size.
+/// `Unsupported` in a build without threads.
 pub fn resize_pool(workers: usize) -> Result<()> {
+    if !super::BUILT_WITH_THREADS {
+        return Err(Error::new(ErrorKind::Unsupported, "thread.pool", "this wasm build has no threads"));
+    }
     WANTED.store(workers.max(1), Ordering::SeqCst);
     match GLOBAL.get() {
         Some(pool) => pool.resize(workers),
@@ -285,8 +292,12 @@ pub fn resize_pool(workers: usize) -> Result<()> {
     }
 }
 
-/// The number of workers the global pool has, or will have when created.
+/// The number of workers the global pool has, or will have when created. 0 in a build without
+/// threads.
 pub fn pool_size() -> usize {
+    if !super::BUILT_WITH_THREADS {
+        return 0;
+    }
     GLOBAL.get().map_or_else(wanted, Pool::size)
 }
 
