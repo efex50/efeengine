@@ -725,8 +725,8 @@ fn never_panics() {
         run(&mut s, &junk);
     }
     eprintln!("{s:?}");
-    // The fuzzing reaches every stage, not just the CRC gates.
-    assert!(s.past_precheck > 5000, "{s:?}");
-    assert!(s.crc_errors > 200, "{s:?}");
-    assert!(s.ok > 200, "{s:?}");
+    // The fuzzing reaches every stage, not just the CRC gates (counts of the full native run).
+    assert!(cfg!(miri) || s.past_precheck > 5000, "{s:?}");
+    assert!(cfg!(miri) || s.crc_errors > 200, "{s:?}");
+    assert!(cfg!(miri) || s.ok > 200, "{s:?}");
 }

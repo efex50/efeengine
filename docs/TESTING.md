@@ -66,8 +66,9 @@ cargo miri test -p efemod --target riscv64gc-unknown-linux-gnu
 
 `-Zmiri-ignore-leaks` is for the global thread pool, whose workers outlive the tests.
 
-The fuzz loops run far fewer rounds under Miri (`cfg!(miri)`), and tests that start programs or
-touch the repository are ignored there.
+The fuzz and exhaustive loops run far fewer rounds under Miri (`cfg!(miri)`), and tests that
+start programs, touch the repository or take hours interpreted are ignored there. Even so, `efevm`
+takes about an hour and a half and `efemod` over an hour (measured on a developer machine).
 
 `unsafe` in `core` and `platform` that Miri cannot run:
 

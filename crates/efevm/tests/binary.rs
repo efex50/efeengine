@@ -311,6 +311,7 @@ fn every_instruction_round_trips() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "decodes the big module once per op; every_instruction_round_trips covers it")]
 fn every_op_alone_round_trips() {
     // Each op in its own tiny function body (operands from the big module), checked individually.
     let data = big_module();
@@ -520,6 +521,7 @@ fn header_and_empty_module() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "decodes the big module at every boundary, too slow interpreted")]
 fn custom_sections_are_skipped() {
     let data = big_module();
     let bytes = encode(&data);

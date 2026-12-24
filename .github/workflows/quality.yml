@@ -63,25 +63,35 @@ jobs:
           path: crates/*/fuzz/artifacts
           if-no-files-found: ignore
 
+  # Interpreting is slow (the longest job took an hour and a half on a developer machine), so the crates
+  # run side by side.
   miri:
-    name: Miri
+    name: Miri (${{ matrix.name }})
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: VM
+            args: -p efevm
+          # lzma-rust2 decodes with inline assembly on x86_64, which Miri cannot interpret.
+          - name: packages, interpreted for riscv64
+            args: -p efemod --target riscv64gc-unknown-linux-gnu
+          - name: wire format
+            args: -p efe-net-protocol
+          # The unsafe code of core that needs no SDL, GPU or browser. The global thread pool's
+          # workers live as long as the process, which Miri would report as a leak.
+          - name: core's parallel executor
+            args: "-p efeengine-core --no-default-features --features server --lib -- engine::parallel::"
+            flags: -Zmiri-ignore-leaks
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly
         with:
           components: rust-src, miri
       - uses: Swatinem/rust-cache@v2
-      - name: VM and wire format
-        run: cargo miri test -p efevm -p efe-net-protocol
-      # lzma-rust2 decodes with inline assembly on x86_64, which Miri cannot interpret.
-      - name: Packages (interpreted for riscv64)
-        run: cargo miri test -p efemod --target riscv64gc-unknown-linux-gnu
-      - name: Parallel executor of core (its unsafe code that needs no SDL, GPU or browser)
+      - name: cargo miri test
         env:
-          # The global thread pool's workers live as long as the process, which Miri reports
-          # as a leak.
-          MIRIFLAGS: -Zmiri-ignore-leaks
-        run: |
-          cargo miri test -p efeengine-core --no-default-features --features server --lib -- engine::parallel::
+          MIRIFLAGS: ${{ matrix.flags }}
+        run: cargo miri test ${{ matrix.args }}
