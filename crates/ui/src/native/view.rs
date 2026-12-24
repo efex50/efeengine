@@ -27,6 +27,7 @@ use crate::node::{Anchor, ImageFit, NodeKind};
 use crate::style::{Align, Color, Direction, Edges, Justify, Size, Style, TextAlign};
 
 use super::assets::{Assets, DEFAULT_FAMILY};
+use super::focusable::Focusable;
 use super::gpuview::ViewProgram;
 use super::keyed::Keyed;
 
@@ -48,11 +49,13 @@ pub enum Msg {
     Enter(WidgetId),
     Exit(WidgetId),
     Pointer(WidgetId, crate::signal::PointerEvent),
+    /// A left press or touch on a focusable widget or a GPU view.
+    Press(WidgetId),
 }
 
 pub type Element<'a> = iced_core::Element<'a, Msg, Theme, Renderer>;
 
-/// The iced widget id of a text input node (for focus queries).
+/// The iced widget id of a node (for focus queries and scrolling).
 pub fn iced_id(id: WidgetId) -> iced_core::widget::Id {
     iced_core::widget::Id::from(format!("efui-{}", id.to_bits()))
 }
@@ -270,6 +273,7 @@ fn node_el<'a>(n: &'a VNode, parent: Parent, fill: bool, a: &'a Assets) -> Eleme
             let (w, _) = dims(st, parent);
             let id = n.id;
             let styles = n.styles;
+            let ring = a.ring == Some(id);
             checkbox(*checked)
                 .label(label.as_str())
                 .on_toggle_maybe(n.enabled.then_some(move |v| Msg::Toggle(id, v)))
@@ -280,9 +284,10 @@ fn node_el<'a>(n: &'a VNode, parent: Parent, fill: bool, a: &'a Assets) -> Eleme
                 .style(move |_t, status| {
                     use checkbox::Status::*;
                     let s = &styles[match status {
+                        Disabled { .. } => DISABLED,
+                        _ if ring => FOCUSED,
                         Active { .. } => NORMAL,
                         Hovered { .. } => HOVERED,
-                        Disabled { .. } => DISABLED,
                     }];
                     let tc = text_color(s);
                     let mut b = border(s);
@@ -419,7 +424,21 @@ fn node_el<'a>(n: &'a VNode, parent: Parent, fill: bool, a: &'a Assets) -> Eleme
             ._boxed()
         }
     };
-    wrap(n, el)
+    let el = wrap(n, el);
+    let takes_press = matches!(
+        n.kind,
+        NodeKind::Button { .. }
+            | NodeKind::Checkbox { .. }
+            | NodeKind::Slider { .. }
+            | NodeKind::TextInput { .. }
+            | NodeKind::GpuView { pointer: true, .. }
+    );
+    if !takes_press {
+        return el;
+    }
+    // Buttons, checkboxes and text fields show their focused style themselves.
+    let ring = (matches!(n.kind, NodeKind::Slider { .. }) && a.ring == Some(n.id)).then(|| border(&n.styles[FOCUSED]));
+    Focusable::new(iced_id(n.id), Msg::Press(n.id), ring, el)._boxed()
 }
 
 fn button_el<'a>(n: &'a VNode, parent: Parent, label: &'a str, a: &'a Assets) -> Element<'a> {
@@ -427,6 +446,7 @@ fn button_el<'a>(n: &'a VNode, parent: Parent, label: &'a str, a: &'a Assets) ->
     let (w, h) = dims(st, parent);
     let id = n.id;
     let styles = n.styles;
+    let ring = a.ring == Some(id);
     let content: Element<'a> = if n.children.is_empty() {
         let mut t = text(label).size(font_size(st)).color(text_color(st)).font(font(st, a)).align_x(text_align(st));
         if w != Length::Fit {
@@ -444,10 +464,11 @@ fn button_el<'a>(n: &'a VNode, parent: Parent, label: &'a str, a: &'a Assets) ->
         .on_press_maybe(n.enabled.then_some(Msg::Click(id)))
         .style(move |_t, status| {
             let s = &styles[match status {
-                button::Status::Active => NORMAL,
-                button::Status::Hovered => HOVERED,
                 button::Status::Pressed => PRESSED,
                 button::Status::Disabled => DISABLED,
+                _ if ring => FOCUSED,
+                button::Status::Active => NORMAL,
+                button::Status::Hovered => HOVERED,
             }];
             button::Style {
                 background: s.background.map(|c| Background::Color(color(c, s.opacity))),

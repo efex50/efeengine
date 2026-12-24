@@ -118,6 +118,8 @@ frames).
   checkboxes, sliders and text inputs in tree order (inside the topmost modal layer only);
   Escape blurs. The focus ring (the theme's `focused` style) shows on buttons and checkboxes only
   for keyboard focus. Tab scrolls the widget into view in its `Scroll` ancestors.
+  A focused widget that is hidden, disabled, removed or covered by a modal layer loses the focus
+  (`Focus(false)`). The iced backend follows the same rules; `tests/conformance` checks both.
 - **Text input:** `cosmic_text::Editor` does insertion, deletion, grapheme / word motions and
   selection; Shift extends, a plain arrow collapses; Ctrl+A / C / X / V use
   `efeengine_core::clipboard`; double click selects a word; `max_len` counts characters and cuts

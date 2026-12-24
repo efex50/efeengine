@@ -82,6 +82,30 @@ impl Model {
         self.layers.is_empty()
     }
 
+    /// Focusable nodes in tree order (layers by z, then depth first): enabled buttons,
+    /// checkboxes, sliders and text inputs. Inside a modal layer only that layer counts.
+    pub fn focusable(&self) -> Vec<WidgetId> {
+        fn walk(n: &VNode, out: &mut Vec<WidgetId>) {
+            if n.enabled
+                && matches!(
+                    n.kind,
+                    NodeKind::Button { .. } | NodeKind::Checkbox { .. } | NodeKind::Slider { .. } | NodeKind::TextInput { .. }
+                )
+            {
+                out.push(n.id);
+            }
+            for c in &n.children {
+                walk(c, out);
+            }
+        }
+        let top_modal = self.layers.iter().rposition(|l| l.layer.modal).unwrap_or(0);
+        let mut out = Vec::new();
+        for l in &self.layers[top_modal.min(self.layers.len())..] {
+            walk(&l.root, &mut out);
+        }
+        out
+    }
+
     /// Every text input in the model (for focus tracking).
     pub fn text_inputs(&self) -> Vec<WidgetId> {
         fn walk(n: &VNode, out: &mut Vec<WidgetId>) {

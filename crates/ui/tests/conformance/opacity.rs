@@ -7,7 +7,7 @@ use efeengine_core::prelude::TextureHandle;
 use efeengine_core::render::Image;
 use efeengine_ui::*;
 
-use crate::harness::{Kind, both};
+use crate::harness::Kind;
 
 const IMG: TextureHandle = TextureHandle { id: 3 };
 

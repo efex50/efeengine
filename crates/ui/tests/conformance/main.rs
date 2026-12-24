@@ -4,5 +4,6 @@
 //! Scenarios use fixed sizes, so positions are known without asking a backend for its layout.
 #![cfg(all(any(feature = "fallback", feature = "iced"), not(target_arch = "wasm32")))]
 
+mod focus;
 mod harness;
 mod opacity;

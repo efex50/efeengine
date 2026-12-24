@@ -85,9 +85,6 @@ impl Interaction {
         if self.drag.is_some_and(|d| !alive(&drag_id(d))) {
             self.drag = None;
         }
-        if self.focus.is_some_and(|i| !alive(&i)) {
-            self.focus = None;
-        }
     }
 
     /// Follows the end of every pinned scroll node (content may have grown or the node resized).
@@ -577,7 +574,12 @@ impl FallbackBackend {
         }
     }
 
+    /// After a new model: a focused widget that is gone, hidden, disabled or behind a modal
+    /// layer loses the focus (and reports `Focus(false)`).
     pub(super) fn after_focus_change(&mut self) {
+        if self.ui.focus.is_some_and(|f| !self.model.focusable().contains(&f)) {
+            self.set_focus(None, false);
+        }
         self.update_ime_area();
     }
 
