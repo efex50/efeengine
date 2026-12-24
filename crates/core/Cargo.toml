@@ -61,6 +61,10 @@ efemod = { path = "../efemod", features = ["write"] }
 efevm-aot-harness = { path = "../efevm-aot-harness" }
 
 
+[[bench]]
+name = "mods"
+harness = false
+
 [features]
 default = ["client", "efa", "buke"]
 # Window, input devices, GPU, rendering, capture and the graphical components. Without it the

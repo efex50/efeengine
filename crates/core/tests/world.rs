@@ -322,3 +322,19 @@ fn engine_register_component_and_struct() {
     assert_eq!(e.types().get(sid).unwrap().desc().owner, "mymod");
     assert!(!e.types().get(sid).unwrap().is_component());
 }
+
+/// A `Parent` naming a despawned entity whose id was taken again is stale: the child is a root,
+/// not a child of the new entity.
+#[test]
+fn a_parent_with_a_reused_id_is_not_the_old_parent() {
+    let mut e = engine();
+    let old = e.world_mut().spawn((Transform::from_position(vec2(100.0, 0.0)),));
+    let child = e.world_mut().spawn((Transform::from_position(vec2(1.0, 0.0)), Parent::new(old)));
+    e.world_mut().despawn(old).unwrap();
+    let new = e.world_mut().spawn((Transform::from_position(vec2(500.0, 0.0)),));
+    assert_eq!(new.id(), old.id(), "the test needs the id to be reused");
+    e.run_frames(1, 1.0 / 60.0);
+    let global = e.world().get::<&GlobalTransform>(child).unwrap().affine();
+    assert_eq!(global.translation, vec2(1.0, 0.0));
+    assert!(e.world().get::<&Children>(new).is_err());
+}

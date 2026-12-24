@@ -1,8 +1,6 @@
 //! Built-in motion and hierarchy systems: velocity integration (`FixedUpdate`) and transform
 //! propagation (`PostUpdate`). Registered by `Engine::with_config`.
 
-use std::collections::HashMap;
-
 use glam::Affine2;
 use hecs::Entity;
 
@@ -53,9 +51,11 @@ pub fn propagate_transforms(cx: &ParCtx<'_>) {
     let mut nodes: Vec<(Entity, Affine2, Option<Entity>)> =
         cx.query::<(Entity, &Transform, Option<&Parent>)>().iter().map(|(e, t, p)| (e, t.affine(), p.and_then(|p| p.entity()))).collect();
     nodes.sort_by_key(|(e, _, _)| e.id());
-    let index: HashMap<Entity, usize> = nodes.iter().enumerate().map(|(i, (e, _, _))| (*e, i)).collect();
+    // `nodes` is sorted by id, so no map is built: hashing every entity each frame cost more than
+    // the few searches a hierarchy needs.
+    let index = |e: Entity| nodes.binary_search_by_key(&e.id(), |n| n.0.id()).ok().filter(|&i| nodes[i].0 == e);
     // effective parent index (stale or Transform-less parents are roots)
-    let mut parent: Vec<Option<usize>> = nodes.iter().map(|(_, _, p)| p.and_then(|p| index.get(&p).copied())).collect();
+    let mut parent: Vec<Option<usize>> = nodes.iter().map(|(_, _, p)| p.and_then(index)).collect();
 
     // 0 = new, 1 = on the current walk, 2 = done
     let mut state = vec![0u8; nodes.len()];
@@ -123,12 +123,8 @@ pub fn propagate_transforms(cx: &ParCtx<'_>) {
             kids[*p].push(nodes[i].0);
         }
     }
-    let stale: Vec<Entity> = cx
-        .query::<(Entity, &Children)>()
-        .iter()
-        .filter(|(e, _)| index.get(e).is_none_or(|&i| kids[i].is_empty()))
-        .map(|(e, _)| e)
-        .collect();
+    let stale: Vec<Entity> =
+        cx.query::<(Entity, &Children)>().iter().filter(|(e, _)| index(*e).is_none_or(|i| kids[i].is_empty())).map(|(e, _)| e).collect();
     for e in stale {
         cx.commands().remove::<Children>(e);
     }
