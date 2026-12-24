@@ -35,6 +35,10 @@ pub struct Node<'a> {
     pub events: Vec<&'a EventDesc>,
 }
 
+/// The most segments of a namespace: the generators (and dropping the tree) recurse once per
+/// segment, and `rustgen` indents and prefixes `super::` per level.
+const MAX_SEGMENTS: usize = 16;
+
 fn node<'n, 'a>(root: &'n mut Node<'a>, ns: &str) -> &'n mut Node<'a> {
     let mut n = root;
     for seg in ns.split('.') {
@@ -51,6 +55,12 @@ const COMPILER_NAMESPACE: &str = "buke";
 /// Validates `ix` and builds its namespace tree (sorted, so output is deterministic).
 pub fn build_tree(ix: &ApiIndex) -> Result<Node<'_>, BindError> {
     ix.validate().map_err(|e| BindError(format!("invalid API index: {e}")))?;
+    let names = ix.namespaces.iter().map(|n| &n.name).chain(ix.functions.iter().map(|f| &f.namespace));
+    for ns in names.chain(ix.events.iter().map(|e| &e.namespace)) {
+        if ns.split('.').nth(MAX_SEGMENTS).is_some() {
+            return err(format!("namespace of more than {MAX_SEGMENTS} segments: `{}...`", ns.chars().take(64).collect::<String>()));
+        }
+    }
     let mut root = Node::default();
     for n in ix.namespaces.iter().filter(|n| n.name != COMPILER_NAMESPACE) {
         node(&mut root, &n.name).info = Some(n);
@@ -140,14 +150,14 @@ pub fn layout(t: &StructDesc) -> Result<Layout, BindError> {
     };
     for f in fields {
         if f.offset > cur {
-            pad(&mut out, cur, f.offset - cur)?;
+            pad(&mut out, cur, f.offset.saturating_sub(cur))?;
         }
         out.push(LField { name: f.name.clone(), doc: f.doc.clone(), ty: Some(f.ty), count: f.count, offset: f.offset });
-        cur = f.offset + f.size();
+        cur = f.offset.saturating_add(f.size());
         natural_align = natural_align.max(f.ty.size());
     }
     if t.size > cur {
-        pad(&mut out, cur, t.size - cur)?;
+        pad(&mut out, cur, t.size.saturating_sub(cur))?;
     }
     Ok(Layout { fields: out, natural_align })
 }

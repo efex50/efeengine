@@ -16,7 +16,7 @@ pub fn normalize(p: &Path) -> PathBuf {
                     out.push("..");
                 }
             }
-            other => out.push(other.as_os_str()),
+            other @ (Component::Prefix(_) | Component::RootDir | Component::Normal(_)) => out.push(other.as_os_str()),
         }
     }
     out
@@ -78,7 +78,7 @@ pub fn program_root(file: &Path) -> PathBuf {
     while let Some(d) = dir {
         let manifest = d.join("mod.toml");
         if manifest.is_file() {
-            let text = std::fs::read_to_string(&manifest).unwrap_or_default();
+            let text = crate::read::text(&manifest).unwrap_or_default();
             let entry = normalize(&d.join(manifest_entry(&text)));
             if entry.parent().is_some_and(|ed| file.starts_with(ed)) {
                 return entry;
@@ -90,8 +90,8 @@ pub fn program_root(file: &Path) -> PathBuf {
     file
 }
 
-fn hex(b: u8) -> u8 {
-    b"0123456789ABCDEF"[b as usize & 15]
+fn hex(nibble: u8) -> char {
+    char::from_digit(u32::from(nibble), 16).map_or('0', |c| c.to_ascii_uppercase())
 }
 
 /// `/a/b c.efa` to `file:///a/b%20c.efa`.
@@ -100,11 +100,11 @@ pub fn path_to_uri(p: &Path) -> String {
     let mut out = String::from("file://");
     for &b in s.as_bytes() {
         if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) {
-            out.push(b as char);
+            out.push(char::from(b));
         } else {
             out.push('%');
-            out.push(hex(b >> 4) as char);
-            out.push(hex(b) as char);
+            out.push(hex(b >> 4));
+            out.push(hex(b & 15));
         }
     }
     out

@@ -1,11 +1,12 @@
 //! Runner for efescript v2 programs: load `.efa`/`.efvm`, run export `main`, report traps.
 
-use std::fmt;
+use std::fmt::{self, Write as _};
 
 use efevm::{Exit, Instance, Limits, Module, Trap, ValType};
 
 use crate::asm::{self, Diagnostics};
 use crate::host_std::{std_registry, StdEnv, StdOptions};
+use crate::num::{low_i32, to_usize};
 use crate::prelude::Host;
 
 /// Why a program could not be loaded.
@@ -33,6 +34,11 @@ pub struct Program {
     pub source: Option<(String, String)>,
 }
 
+/// `name.ext`, case-sensitive.
+fn has_extension(path: &str, ext: &str) -> bool {
+    path.strip_suffix(ext).is_some_and(|stem| stem.ends_with('.'))
+}
+
 fn decode(path: &str, bytes: &[u8]) -> Result<Program, LoadFailure> {
     match Module::decode(bytes) {
         Ok(module) => Ok(Program { module, source: None }),
@@ -48,12 +54,13 @@ pub fn load_path(path: &str) -> Result<Program, LoadFailure> {
 
 /// Like [`load_path`], with assembler options (an API index for `--api`).
 pub fn load_path_with(path: &str, opts: &asm::AsmOptions) -> Result<Program, LoadFailure> {
-    let bytes = std::fs::read(path).map_err(|e| LoadFailure::Io(format!("{path}: {e}")))?;
-    if path.ends_with(".efa") {
+    let max = if has_extension(path, "efa") { crate::read::MAX_TEXT } else { crate::read::MAX_BINARY };
+    let bytes = crate::read::bytes(path, max).map_err(|e| LoadFailure::Io(format!("{path}: {e}")))?;
+    if has_extension(path, "efa") {
         let text = String::from_utf8(bytes).map_err(|_| LoadFailure::Io(format!("{path}: not valid UTF-8")))?;
         return load_program_with(&text, path, opts);
     }
-    if path.ends_with(".efvm") || bytes.starts_with(b"EFVM") {
+    if has_extension(path, "efvm") || bytes.starts_with(b"EFVM") {
         return decode(path, &bytes);
     }
     Err(LoadFailure::Load(format!("{path}: unknown file type (expected .efa or .efvm)")))
@@ -85,10 +92,7 @@ pub fn run_embedded() -> Option<i32> {
     };
     let mut env = StdEnv::with_stdin(crate::prelude::StdHost);
     let outcome = run(&prog, &mut env, None);
-    {
-        use std::io::Write;
-        let _ = std::io::stdout().flush();
-    }
+    let _ = std::io::Write::flush(&mut std::io::stdout());
     if let Some(e) = outcome.error {
         eprintln!("{e}");
     }
@@ -163,11 +167,8 @@ pub fn run_with<H: Host + 'static>(prog: &Program, env: &mut StdEnv<H>, budget: 
     let Some(main_idx) = prog.module.export_func("main") else {
         return fail(2, "error: the module has no exported function `main`".into());
     };
-    let ok_sig = prog
-        .module
-        .func_type(main_idx)
-        .map(|t| t.params.is_empty() && (t.results.is_empty() || t.results == [ValType::I32]))
-        .unwrap_or(false);
+    let ok_sig =
+        prog.module.func_type(main_idx).is_some_and(|t| t.params.is_empty() && (t.results.is_empty() || t.results == [ValType::I32]));
     if !ok_sig {
         return fail(2, "error: `main` must take no parameters and return nothing or one i32".into());
     }
@@ -197,15 +198,14 @@ pub fn run_with<H: Host + 'static>(prog: &Program, env: &mut StdEnv<H>, budget: 
                 }
             }
             Exit::Done => {
-                let code =
-                    env.exit_code().unwrap_or_else(|| inst.results(fiber).and_then(|r| r.first()).map(|v| *v as u32 as i32).unwrap_or(0));
+                let code = env.exit_code().unwrap_or_else(|| inst.results(fiber).and_then(|r| r.first()).map_or(0, |v| low_i32(*v)));
                 return Outcome { exit_code: code, error: None };
             }
             Exit::OutOfBudget => {
                 if let Some(c) = env.exit_code() {
                     return Outcome { exit_code: c, error: None };
                 }
-                let n = budget.map(|b| b.to_string()).unwrap_or_else(|| "unlimited".into());
+                let n = budget.map_or_else(|| "unlimited".into(), |b| b.to_string());
                 return fail(3, format!("error: instruction budget exhausted ({n})"));
             }
             Exit::Trap(t) => {
@@ -220,13 +220,13 @@ pub fn run_with<H: Host + 'static>(prog: &Program, env: &mut StdEnv<H>, budget: 
 fn link_report(problems: &[efevm::LinkError]) -> String {
     let mut out = String::from("error: cannot link the module:");
     for p in problems {
-        out.push_str(&format!("\n  {p}"));
+        let _ = write!(out, "\n  {p}");
     }
     out
 }
 
 fn func_name(prog: &Program, func: u32) -> String {
-    prog.module.data().names.funcs.iter().find(|(i, _)| *i == func).map(|(_, n)| n.clone()).unwrap_or_else(|| format!("f{func}"))
+    prog.module.data().names.funcs.iter().find(|(i, _)| *i == func).map_or_else(|| format!("f{func}"), |(_, n)| n.clone())
 }
 
 /// `(file, line, column)` of the lines entry with the greatest instruction index <= `inst`.
@@ -234,21 +234,17 @@ fn lookup_line(prog: &Program, func: u32, inst: u32) -> Option<(String, u32, u32
     let lines = &prog.module.data().lines;
     let fl = lines.funcs.iter().find(|f| f.func == func)?;
     let e = fl.entries.iter().filter(|e| e.inst <= inst).max_by_key(|e| e.inst)?;
-    let file = lines.files.get(e.file as usize)?.clone();
+    let file = lines.files.get(to_usize(e.file))?.clone();
     Some((file, e.line, e.column))
 }
 
-const MAX_SOURCE_BYTES: u64 = 16 * 1024 * 1024;
 const HEAD_FRAMES: usize = 16;
 const TAIL_FRAMES: usize = 4;
 
 /// Reads a source file for a report: regular files up to 16 MiB only.
 fn read_source_file(file: &str) -> Option<String> {
-    let md = std::fs::metadata(file).ok()?;
-    if !md.is_file() || md.len() > MAX_SOURCE_BYTES {
-        return None;
-    }
-    std::fs::read_to_string(file).ok()
+    std::fs::metadata(file).ok().filter(std::fs::Metadata::is_file)?;
+    crate::read::text(file).ok()
 }
 
 fn frame_text(prog: &Program, cache: &mut std::collections::HashMap<String, Option<String>>, func: u32, inst: u32) -> String {
@@ -261,9 +257,9 @@ fn frame_text(prog: &Program, cache: &mut std::collections::HashMap<String, Opti
         Some((name, t)) if *name == file => Some(t.clone()),
         _ => read_source_file(&file),
     });
-    let src = text.as_deref().and_then(|t| t.lines().nth((line as usize).checked_sub(1)?)).map(str::trim_end);
+    let src = text.as_deref().and_then(|t| t.lines().nth(to_usize(line).checked_sub(1)?)).map(str::trim_end);
     if let Some(src) = src {
-        out.push_str(&format!("\n{line:>7} | {src}"));
+        let _ = write!(out, "\n{line:>7} | {src}");
     }
     out
 }
@@ -275,9 +271,10 @@ pub fn trap_report(prog: &Program, trap: &Trap, backtrace: &[(u32, u32)]) -> Str
     let mut cache = std::collections::HashMap::new();
     let n = backtrace.len();
     for (i, &(func, inst)) in backtrace.iter().enumerate() {
-        if n > HEAD_FRAMES + TAIL_FRAMES && i >= HEAD_FRAMES && i < n - TAIL_FRAMES {
+        let omitted = n.saturating_sub(HEAD_FRAMES.saturating_add(TAIL_FRAMES));
+        if omitted > 0 && i >= HEAD_FRAMES && i < n.saturating_sub(TAIL_FRAMES) {
             if i == HEAD_FRAMES {
-                out.push_str(&format!("\n  ... {} more frames", n - HEAD_FRAMES - TAIL_FRAMES));
+                let _ = write!(out, "\n  ... {omitted} more frames");
             }
             continue;
         }

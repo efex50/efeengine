@@ -11,6 +11,7 @@ use buke::structs::{self, FieldKind};
 use efevm::api::{ApiIndex, HostFn, StructDesc};
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashSet};
+use std::fmt::Write as _;
 
 // LSP CompletionItemKind.
 const C_METHOD: u32 = 2;
@@ -60,6 +61,7 @@ const DICT_METHODS: Members =
     &[("get", &["key", "default = null"]), ("has", &["key"]), ("is_empty", &[]), ("keys", &[]), ("len", &[]), ("remove", &["key"])];
 const VEC2_METHODS: Members = &[("dot", &["other: Vec2"]), ("length", &[]), ("normalized", &[])];
 
+#[expect(clippy::wildcard_enum_match_arm, reason = "the other types have no methods")]
 fn methods_of(t: &Type) -> Members {
     match t {
         Type::Str => STR_METHODS,
@@ -70,6 +72,7 @@ fn methods_of(t: &Type) -> Members {
     }
 }
 
+#[expect(clippy::wildcard_enum_match_arm, reason = "the other types are not vectors")]
 fn components(t: &Type) -> &'static [&'static str] {
     match t {
         Type::Vec2 => &["x", "y"],
@@ -98,6 +101,7 @@ fn binder(f: &HostFn) -> Option<(&'static [&'static str], &'static str)> {
     })
 }
 
+#[expect(clippy::wildcard_enum_match_arm, reason = "the other API types are written as in the index")]
 fn api_type_name(t: &efevm::ApiType) -> String {
     use efevm::ApiType as A;
     match t {
@@ -113,7 +117,7 @@ fn api_type_name(t: &efevm::ApiType) -> String {
 
 fn host_signature(f: &HostFn) -> (Vec<String>, String) {
     if let Some((p, r)) = binder(f) {
-        return (p.iter().map(|s| s.to_string()).collect(), r.to_string());
+        return (p.iter().map(std::string::ToString::to_string).collect(), r.to_string());
     }
     let params = f.params.iter().map(|p| format!("{}: {}", p.name, api_type_name(&p.ty))).collect();
     let results: Vec<String> = f.results.iter().map(|p| api_type_name(&p.ty)).collect();
@@ -184,7 +188,7 @@ struct Query<'a> {
 impl<'a> Query<'a> {
     fn new(state: &'a State, api: Option<&'a ApiIndex>, text: &'a str, line: u32, utf16: u32) -> Query<'a> {
         let lines = text::lines(text);
-        let line = line as usize;
+        let line = text::to_usize(line);
         let here = lines.get(line).copied().unwrap_or("");
         let column = here.chars().take(text::char_col(here, utf16)).map(char::len_utf8).sum();
         let (class, func) = index::enclosing(&lines, line, column);
@@ -193,7 +197,7 @@ impl<'a> Query<'a> {
 
     fn visible_local(&self, name: &str) -> Option<&'a Decl> {
         self.func.as_ref()?;
-        let line = u32::try_from(self.line).unwrap_or(u32::MAX).saturating_add(1);
+        let line = text::to_u32(self.line).saturating_add(1);
         let fresh = self.state.fresh;
         self.state
             .index
@@ -244,6 +248,7 @@ impl<'a> Query<'a> {
     }
 
     /// The static type of a value item.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the other items are not values")]
     fn value_type(&self, item: &Item<'a>) -> Option<Type> {
         match item {
             Item::Decl(d) => d.ty.clone().or_else(|| written_type(self.api, d.written.as_deref()?)),
@@ -252,6 +257,7 @@ impl<'a> Query<'a> {
         }
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the other items are values or have no members")]
     fn member(&self, of: &Item<'a>, name: &str) -> Option<Item<'a>> {
         match of {
             Item::Namespace(p) => self.path_item(&format!("{p}.{name}")),
@@ -291,10 +297,11 @@ fn chain_to(toks: &[Token], at: usize) -> Vec<String> {
     let mut i = at;
     while let Some(Token { tok: Tok::Ident(n), .. }) = toks.get(i) {
         chain.push(n.clone());
-        if i < 2 || toks[i - 1].tok != Tok::Dot {
-            break;
+        let dot = i.checked_sub(1).and_then(|p| toks.get(p)).is_some_and(|t| t.tok == Tok::Dot);
+        match i.checked_sub(2) {
+            Some(before) if dot => i = before,
+            _ => break,
         }
-        i -= 2;
     }
     chain.reverse();
     chain
@@ -304,8 +311,11 @@ fn chain_to(toks: &[Token], at: usize) -> Vec<String> {
 fn name_at(src: &str, line: u32, utf16: u32) -> Option<(Vec<String>, buke::Span)> {
     let off = offset(src, line, utf16);
     let toks = lexer::lex(src).tokens;
-    let i = toks.iter().position(|t| matches!(t.tok, Tok::Ident(_)) && (t.span.lo as usize) <= off && off <= t.span.hi as usize)?;
-    Some((chain_to(&toks, i), toks[i].span))
+    let (i, t) = toks
+        .iter()
+        .enumerate()
+        .find(|(_, t)| matches!(t.tok, Tok::Ident(_)) && text::to_usize(t.span.lo) <= off && off <= text::to_usize(t.span.hi))?;
+    Some((chain_to(&toks, i), t.span))
 }
 
 fn code(s: &str) -> String {
@@ -325,7 +335,7 @@ fn struct_text(s: &StructDesc) -> String {
     let mut out = format!("struct {}", s.name);
     for f in &layout.fields {
         let ty = field_type(&f.kind).map_or_else(|| format!("{}[{}]", f.prim, f.count), |t| t.to_string());
-        out.push_str(&format!("\n    {}: {ty}", f.name));
+        let _ = write!(out, "\n    {}: {ty}", f.name);
     }
     out
 }
@@ -352,11 +362,11 @@ impl Query<'_> {
                 with_doc(code(&format!("{owner}.{name}: {ty}")), doc)
             }
             Item::Method { owner, name, params } => {
-                let params: Vec<String> = params.iter().map(|s| s.to_string()).collect();
+                let params: Vec<String> = params.iter().map(std::string::ToString::to_string).collect();
                 code(&call_label(&format!("{owner}.{name}"), &params, ""))
             }
             Item::Builtin(params, doc) => {
-                let params: Vec<String> = params.iter().map(|s| s.to_string()).collect();
+                let params: Vec<String> = params.iter().map(std::string::ToString::to_string).collect();
                 with_doc(code(&call_label(name, &params, "")), doc)
             }
         }
@@ -378,7 +388,7 @@ pub fn definition(state: &State, api: Option<&ApiIndex>, uri: &str, src: &str, l
     let imported = |name: &str| q.state.index.module().find(|d| d.kind == Kind::Import && d.name == name);
     let decl = match q.resolve(&chain) {
         Some(Item::Decl(d)) => Some(d),
-        Some(_) if chain.len() == 1 => imported(&chain[0]),
+        Some(_) if chain.len() == 1 => chain.first().and_then(|n| imported(n)),
         _ => None,
     };
     decl.map_or(Value::Null, |d| json!({"uri": uri, "range": range(&q.lines, d.span)}))
@@ -398,8 +408,8 @@ impl Items {
             return;
         }
         let mut it = json!({"label": label, "kind": kind, "detail": detail, "textEdit": {"range": self.range, "newText": label}});
-        if !doc.is_empty() {
-            it["documentation"] = json!({"kind": "markdown", "value": doc});
+        if let Some(fields) = it.as_object_mut().filter(|_| !doc.is_empty()) {
+            fields.insert("documentation".into(), json!({"kind": "markdown", "value": doc}));
         }
         self.out.push(it);
     }
@@ -460,6 +470,7 @@ impl Query<'_> {
         }
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the other items have no members")]
     fn member_items(&self, of: &Item<'_>, items: &mut Items) {
         match of {
             Item::Namespace(p) => self.namespace_members(p, items),
@@ -518,17 +529,19 @@ impl Query<'_> {
 
 pub fn completion(state: &State, api: Option<&ApiIndex>, src: &str, line: u32, character: u32) -> Value {
     let q = Query::new(state, api, src, line, character);
-    let here = q.lines.get(line as usize).copied().unwrap_or("");
+    let here = q.lines.get(text::to_usize(line)).copied().unwrap_or("");
     let cursor = text::char_col(here, character);
     let before: String = here.chars().take(cursor).collect();
     let off = offset(src, line, character);
-    let in_string =
-        lexer::lex(src).tokens.iter().any(|t| matches!(t.tok, Tok::Str(_)) && (t.span.lo as usize) < off && off < t.span.hi as usize);
+    let in_string = lexer::lex(src)
+        .tokens
+        .iter()
+        .any(|t| matches!(t.tok, Tok::Str(_)) && text::to_usize(t.span.lo) < off && off < text::to_usize(t.span.hi));
     if in_string || in_comment_or_string(&before) {
         return json!([]);
     }
     let typed_len = before.chars().rev().take_while(|&c| ident_char(c)).count();
-    let start = cursor - typed_len;
+    let start = cursor.saturating_sub(typed_len);
     let head: String = before.chars().take(start).collect();
     let l = line;
     let range = text::range_json(l, text::utf16_col(here, start), l, text::utf16_col(here, cursor));
@@ -595,16 +608,17 @@ pub fn completion(state: &State, api: Option<&ApiIndex>, src: &str, line: u32, c
 
 /// The call the cursor is inside: the index of its `(`, the number of commas before the cursor
 /// and the keyword of the argument being written.
+#[expect(clippy::wildcard_enum_match_arm, reason = "only brackets, commas, keywords and line ends matter")]
 fn open_call(toks: &[Token]) -> Option<(usize, usize, Option<String>)> {
     let (mut depth, mut commas, mut keyword) = (0usize, 0usize, None);
-    for i in (0..toks.len()).rev() {
-        match &toks[i].tok {
-            Tok::RParen | Tok::RBracket | Tok::RBrace => depth += 1,
+    for (i, tok) in toks.iter().enumerate().rev() {
+        match &tok.tok {
+            Tok::RParen | Tok::RBracket | Tok::RBrace => depth = depth.saturating_add(1),
             Tok::LParen if depth == 0 => return Some((i, commas, keyword)),
             // inside a list or dict literal: its commas do not count
             Tok::LBracket | Tok::LBrace if depth == 0 => (commas, keyword) = (0, None),
-            Tok::LParen | Tok::LBracket | Tok::LBrace => depth -= 1,
-            Tok::Comma if depth == 0 => commas += 1,
+            Tok::LParen | Tok::LBracket | Tok::LBrace => depth = depth.saturating_sub(1),
+            Tok::Comma if depth == 0 => commas = commas.saturating_add(1),
             Tok::Assign if depth == 0 && commas == 0 => {
                 if let Some(Token { tok: Tok::Ident(n), .. }) = i.checked_sub(1).and_then(|p| toks.get(p)) {
                     keyword = Some(n.clone());
@@ -612,7 +626,7 @@ fn open_call(toks: &[Token]) -> Option<(usize, usize, Option<String>)> {
             }
             // the lexer drops line breaks inside brackets, so one followed by code ends the statement
             Tok::Newline | Tok::Indent | Tok::Dedent
-                if depth == 0 && toks.iter().skip(i + 1).any(|t| !matches!(t.tok, Tok::Newline | Tok::Dedent | Tok::Eof)) =>
+                if depth == 0 && toks.iter().skip(i.saturating_add(1)).any(|t| !matches!(t.tok, Tok::Newline | Tok::Dedent | Tok::Eof)) =>
             {
                 return None;
             }
@@ -622,15 +636,16 @@ fn open_call(toks: &[Token]) -> Option<(usize, usize, Option<String>)> {
     None
 }
 
+#[expect(clippy::wildcard_enum_match_arm, reason = "the other items cannot be called")]
 pub fn signature_help(state: &State, api: Option<&ApiIndex>, src: &str, line: u32, character: u32) -> Value {
     let off = offset(src, line, character);
-    let toks = lexer::lex(&src[..off]).tokens;
+    let toks = lexer::lex(src.get(..off).unwrap_or(src)).tokens;
     let Some((paren, commas, keyword)) = open_call(&toks) else { return Value::Null };
     let Some(callee) = paren.checked_sub(1) else { return Value::Null };
     let chain = chain_to(&toks, callee);
     let q = Query::new(state, api, src, line, character);
     let (Some(item), Some(name)) = (q.resolve(&chain), chain.last()) else { return Value::Null };
-    let strings = |p: &[&str]| p.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let strings = |p: &[&str]| p.iter().map(std::string::ToString::to_string).collect::<Vec<_>>();
     let (params, ret, doc) = match &item {
         Item::Host(f) => {
             let (p, r) = host_signature(f);
@@ -664,6 +679,7 @@ pub fn signature_help(state: &State, api: Option<&ApiIndex>, src: &str, line: u3
 
 // ---------------------------------------------------------------- document symbols
 
+#[expect(clippy::wildcard_enum_match_arm, reason = "the other kinds are variables to LSP, and only classes have children")]
 pub fn document_symbols(state: &State, src: &str) -> Value {
     let lines = text::lines(src);
     let symbol = |d: &Decl, children: Vec<Value>| {
@@ -679,10 +695,10 @@ pub fn document_symbols(state: &State, src: &str) -> Value {
         };
         let first = d.span.line.saturating_sub(1);
         let mut last = if matches!(d.kind, Kind::Func | Kind::Method | Kind::Class) { d.lines.1.saturating_sub(1) } else { first };
-        while last > first && lines.get(last as usize).is_none_or(|l| l.trim().is_empty()) {
-            last -= 1;
+        while last > first && lines.get(text::to_usize(last)).is_none_or(|l| l.trim().is_empty()) {
+            last = last.saturating_sub(1);
         }
-        let end = lines.get(last as usize).map_or(0, |l| text::utf16_col(l, l.chars().count()));
+        let end = lines.get(text::to_usize(last)).map_or(0, |l| text::utf16_col(l, l.chars().count()));
         json!({
             "name": d.name,
             "detail": d.detail,

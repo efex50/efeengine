@@ -1671,7 +1671,9 @@ dependencies = [
  "efevm",
  "lsp-server",
  "lsp-types",
+ "quote",
  "serde_json",
+ "syn 2.0.119",
  "toml",
  "wasmparser 0.245.1",
 ]
