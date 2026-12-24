@@ -3,6 +3,7 @@
 use crate::fragment::Fragment;
 use crate::header::{HEADER_LEN, Header, Kind};
 use crate::limits::Limits;
+use crate::room::{JoinTarget, RoomReason};
 use crate::wire::{Reader, WireError, Writer};
 
 /// Why a connection was refused or ended.
@@ -88,6 +89,30 @@ pub enum Message {
         reason: Reason,
     },
     Fragment(Fragment),
+    /// Client, outside a room: ask for one.
+    RoomJoin {
+        game: String,
+        target: JoinTarget,
+    },
+    /// The client is in `room`; packets of its session carry `epoch` (see [`crate::room`]).
+    RoomJoined {
+        epoch: u32,
+        room: u64,
+        kind: String,
+        scene: String,
+    },
+    RoomRefused {
+        reason: RoomReason,
+    },
+    /// The client is no longer in the room of `epoch`.
+    RoomClosed {
+        epoch: u32,
+        reason: RoomReason,
+    },
+    /// Client: leave the room of `epoch`.
+    RoomLeave {
+        epoch: u32,
+    },
 }
 
 impl Message {
@@ -102,6 +127,11 @@ impl Message {
             Self::Ack => Kind::Ack,
             Self::Disconnect { .. } => Kind::Disconnect,
             Self::Fragment(_) => Kind::Fragment,
+            Self::RoomJoin { .. } => Kind::RoomJoin,
+            Self::RoomJoined { .. } => Kind::RoomJoined,
+            Self::RoomRefused { .. } => Kind::RoomRefused,
+            Self::RoomClosed { .. } => Kind::RoomClosed,
+            Self::RoomLeave { .. } => Kind::RoomLeave,
         }
     }
 }
@@ -131,6 +161,22 @@ pub fn encode(header: &Header, message: &Message) -> Vec<u8> {
         }
         Message::Ack => {}
         Message::Fragment(f) => f.write(&mut p),
+        Message::RoomJoin { game, target } => {
+            p.blob(game.as_bytes());
+            target.write(&mut p);
+        }
+        Message::RoomJoined { epoch, room, kind, scene } => {
+            p.u32(*epoch);
+            p.u64(*room);
+            p.blob(kind.as_bytes());
+            p.blob(scene.as_bytes());
+        }
+        Message::RoomRefused { reason } => p.u8(*reason as u8),
+        Message::RoomClosed { epoch, reason } => {
+            p.u32(*epoch);
+            p.u8(*reason as u8);
+        }
+        Message::RoomLeave { epoch } => p.u32(*epoch),
     }
     let mut w = Writer { buf: Vec::with_capacity(HEADER_LEN + p.buf.len()) };
     header.write(message.kind(), p.buf.len(), &mut w);
@@ -165,6 +211,19 @@ pub fn decode(packet: &[u8], limits: &Limits) -> Result<(Header, Message), WireE
         }
         Kind::Ack => Message::Ack,
         Kind::Fragment => Message::Fragment(Fragment::read(&mut r, limits)?),
+        Kind::RoomJoin => {
+            let game = r.str(GAME_NAME_MAX, "game name")?.to_owned();
+            Message::RoomJoin { game, target: JoinTarget::read(&mut r, limits)? }
+        }
+        Kind::RoomJoined => Message::RoomJoined {
+            epoch: r.u32()?,
+            room: r.u64()?,
+            kind: r.str(limits.max_room_kind, "room kind")?.to_owned(),
+            scene: r.str(limits.max_scene_name, "scene name")?.to_owned(),
+        },
+        Kind::RoomRefused => Message::RoomRefused { reason: RoomReason::try_from(r.u8()?)? },
+        Kind::RoomClosed => Message::RoomClosed { epoch: r.u32()?, reason: RoomReason::try_from(r.u8()?)? },
+        Kind::RoomLeave => Message::RoomLeave { epoch: r.u32()? },
     };
     r.finish()?;
     Ok((header, message))

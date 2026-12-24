@@ -34,6 +34,8 @@ pub struct Limits {
     pub max_inputs: usize,
     /// Bytes of a scene name.
     pub max_scene_name: usize,
+    /// Bytes of a room kind.
+    pub max_room_kind: usize,
     /// Content hashes in the handshake.
     pub max_content_hashes: usize,
 }
@@ -58,6 +60,7 @@ impl Default for Limits {
             max_input_len: 256,
             max_inputs: 16,
             max_scene_name: 240,
+            max_room_kind: 64,
             max_content_hashes: 64,
         }
     }

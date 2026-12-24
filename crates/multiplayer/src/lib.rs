@@ -13,6 +13,7 @@ mod interpolation;
 mod link;
 mod plugin;
 pub mod replication;
+pub mod rooms;
 mod server;
 pub mod side;
 mod sim;

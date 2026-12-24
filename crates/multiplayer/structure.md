@@ -10,6 +10,7 @@ nothing is added to core. Wire format: `efe-net-protocol`.
 | `src/replication/` | registry and schemas, server capture and deltas, client mirror |
 | `src/input.rs`, `src/sim.rs`, `src/history.rs`, `src/interpolation.rs` | inputs, shared step, prediction history, remote smoothing |
 | `src/link.rs` | per-peer sequence, fragmentation, outbox, rate limit |
+| `src/rooms/` | `RoomServer` / `RoomClient`: independent worlds behind one transport (below) |
 | `src/transport/` | `Transport` trait and `SimulatedTransport` |
 | `src/transport/tcp.rs` | native `TcpServer` / `TcpClient`: `u32` length + channel byte frames, bounded queues (state dropped, full control queue disconnects), connection, accept-rate and first-frame limits (`TcpConfig`) |
 | `src/transport/websocket.rs` | feature `websocket`: `WebSocketServer` (native), `WebSocketClient` (native and browser) |
@@ -30,5 +31,25 @@ served over `https:` need `wss://` from an external TLS proxy. Tests:
 `cargo test -p efeengine-multiplayer --features websocket`, and for Chromium and Firefox
 `cd crates/multiplayer/tests/web && npm install && node run.mjs`.
 
-Not here yet: the UDP transport, rooms, bandwidth
+Not here yet: the UDP transport, bandwidth
 budget, smoothing of corrections.
+
+## Rooms
+
+`RoomServer` owns the real transport. Each room is a headless engine built by the game's factory,
+which adds `RoomSpec::plugin()` (a normal server `MultiplayerPlugin` on a virtual transport) and
+registers as usual; the engine has a `RoomInfo` resource with the room's id and random seed. A
+client uses `RoomClient::install` instead of `MultiplayerPlugin::client`, then `join`s a
+`JoinTarget` (by id, any of a kind, create, any or create) and reads `take_events()`.
+
+- Scene names are looked up in the local `SceneCatalogue` of each side. A client's loader may add
+  only decoration; it is despawned on leaving the room.
+- Changing rooms keeps the connection. The new join replaces the old membership (no `Closed`
+  event); a refused join leaves the client where it was, except when it does not know the scene.
+  The client's mirrored entities are despawned; predicted resources are the game's to reset.
+- Isolation: a room's packets go only to its current members, and every session packet carries a
+  membership epoch (`EFER` envelope), so late packets of another room are dropped.
+- A panic or a stopped engine closes that room only. Empty rooms close after `empty_timeout`.
+- `Engine` is not `Send`: rooms are stepped in turn on the thread that calls
+  `RoomServer::update`. A factory with many rooms should limit `EngineConfig::threads`.
+- Create limits are per connection; a peer that reconnects starts over.

@@ -33,16 +33,36 @@ pub enum Kind {
     Ack = 7,
     Disconnect = 8,
     Fragment = 9,
+    RoomJoin = 10,
+    RoomJoined = 11,
+    RoomRefused = 12,
+    RoomClosed = 13,
+    RoomLeave = 14,
 }
 
 impl TryFrom<u8> for Kind {
     type Error = WireError;
     fn try_from(v: u8) -> Result<Self, WireError> {
         use Kind::*;
-        [Hello, Welcome, Reject, Snapshot, Delta, Input, Ack, Disconnect, Fragment]
-            .into_iter()
-            .find(|k| *k as u8 == v)
-            .ok_or(WireError::UnknownKind(v))
+        [
+            Hello,
+            Welcome,
+            Reject,
+            Snapshot,
+            Delta,
+            Input,
+            Ack,
+            Disconnect,
+            Fragment,
+            RoomJoin,
+            RoomJoined,
+            RoomRefused,
+            RoomClosed,
+            RoomLeave,
+        ]
+        .into_iter()
+        .find(|k| *k as u8 == v)
+        .ok_or(WireError::UnknownKind(v))
     }
 }
 
