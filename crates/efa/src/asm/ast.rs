@@ -37,7 +37,7 @@ impl Span {
         if self.line == other.line && self.line != 0 {
             let end = other.column.saturating_add(other.len);
             if end >= self.column {
-                return Span { line: self.line, column: self.column, len: end - self.column };
+                return Span { line: self.line, column: self.column, len: end.saturating_sub(self.column) };
             }
         }
         self

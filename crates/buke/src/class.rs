@@ -41,6 +41,7 @@ pub const MAX_RECORDS: usize = 256;
 const MAX_PROVIDES: usize = 1024;
 const MAX_PROVIDE_PARAMS: usize = 64;
 
+#[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
 /// Lowers every class of `program` in place; returns the diagnostics. `mod_id` is the id of
 /// the mod being compiled (`None`: not a mod, so `@component` and `@event` are errors).
 pub fn lower(program: &mut Program, mod_id: Option<&str>) -> Vec<Diagnostic> {
@@ -175,7 +176,7 @@ fn abi_type(t: &TypeKind) -> Option<AbiTy> {
             "f64" => AbiTy::F64,
             _ => return None,
         },
-        _ => return None,
+        TypeKind::Vec2 | TypeKind::Vec3 | TypeKind::Vec4 | TypeKind::Any | TypeKind::List(_) | TypeKind::Dict(_) => return None,
     })
 }
 
@@ -207,6 +208,7 @@ fn type_text(t: &TypeKind) -> String {
     }
 }
 
+#[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
 /// The first `return <value>` of `b`.
 fn value_return(b: &Block) -> Option<Span> {
     b.stmts.iter().find_map(|s| match &s.kind {
@@ -307,7 +309,7 @@ struct Ids {
 impl Ids {
     fn id(&mut self) -> ExprId {
         let id = ExprId(self.next);
-        self.next += 1;
+        self.next = self.next.saturating_add(1);
         id
     }
 
@@ -464,6 +466,7 @@ fn lower_record(c: ClassDecl, kind: DataKind, mod_id: Option<&str>, diags: &mut 
     Some((RecordInfo { name, struct_name, doc: c.doc, fields, span: c.name.span }, tracked))
 }
 
+#[expect(clippy::indexing_slicing, reason = "the parameter count was checked, or the position comes from the same list")]
 fn lower_class(c: ClassDecl, ids: &mut Ids, diags: &mut Vec<Diagnostic>) -> Option<(Vec<FuncDecl>, ScriptInfo)> {
     let errs_before = diags.len();
     // decorators
@@ -540,13 +543,13 @@ fn lower_class(c: ClassDecl, ids: &mut Ids, diags: &mut Vec<Diagnostic>) -> Opti
         };
         if let Some(n) = want {
             let sig = if n == 1 { "ready(e: Entity)" } else { "update(e: Entity, dt: float)" };
-            if m.params.len() != n {
-                diags.push(Diagnostic::error(m.name.span, format!("a `@script` method must be declared as `{sig}`")));
-            } else {
+            if m.params.len() == n {
                 let bad = |t: &Option<TypeExpr>, want: &TypeKind| t.as_ref().is_some_and(|t| &t.kind != want && t.kind != TypeKind::Any);
                 if bad(&m.params[0].ty, &TypeKind::Entity) || (n == 2 && bad(&m.params[1].ty, &TypeKind::Float)) {
                     diags.push(Diagnostic::error(m.name.span, format!("a `@script` method must be declared as `{sig}`")));
                 }
+            } else {
+                diags.push(Diagnostic::error(m.name.span, format!("a `@script` method must be declared as `{sig}`")));
             }
         }
     }
@@ -688,7 +691,14 @@ fn rewrite_stmt(s: &mut Stmt, cx: &mut Cx) {
                 rewrite_block(&mut a.body, cx);
             }
         }
-        _ => {}
+        StmtKind::Var { .. }
+        | StmtKind::Return(_)
+        | StmtKind::Break
+        | StmtKind::Continue
+        | StmtKind::Pass
+        | StmtKind::Import { .. }
+        | StmtKind::FromImport { .. }
+        | StmtKind::Class(_) => {}
     }
 }
 
@@ -699,7 +709,7 @@ fn rewrite_expr(e: &mut Expr, cx: &mut Cx) {
             if is_self(&obj) {
                 match cx.fields.get(&field.name) {
                     Some(&i) => {
-                        let idx = cx.ids.expr(field.span, ExprKind::Int(i as i64));
+                        let idx = cx.ids.expr(field.span, ExprKind::Int(crate::num::i64_of(i)));
                         ExprKind::Index(obj, Box::new(idx))
                     }
                     None => {
@@ -769,7 +779,13 @@ fn rewrite_expr(e: &mut Expr, cx: &mut Cx) {
             }
             ExprKind::Dict(pairs)
         }
-        other => other,
+        other @ (ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::Str(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Null
+        | ExprKind::Name(_)
+        | ExprKind::Error) => other,
     };
 }
 

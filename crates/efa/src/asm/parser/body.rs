@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl<'a> Parser<'a> {
+impl Parser<'_> {
     /// Parses statements up to the closing `}`; returns them with the span of the brace.
     pub(super) fn body(&mut self, func: &Ident) -> (Vec<Stmt>, Span) {
         let saved = self.in_body;
@@ -12,6 +12,7 @@ impl<'a> Parser<'a> {
         r
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn body_inner(&mut self, func: &Ident) -> (Vec<Stmt>, Span) {
         let mut body = Vec::new();
         loop {
@@ -36,7 +37,7 @@ impl<'a> Parser<'a> {
                     return (body, end);
                 }
                 TokenKind::Name(n) if ITEM_KEYWORDS.contains(&n.as_str()) && !matches!(self.tok_at(1).kind, TokenKind::Colon) => {
-                    self.missing_brace(func, &format!("`{}`", n), tok.span);
+                    self.missing_brace(func, &format!("`{n}`"), tok.span);
                     return (body, tok.span);
                 }
                 _ => {}
@@ -57,6 +58,7 @@ impl<'a> Parser<'a> {
         self.push_diag(span, msg, Some(note));
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     /// One statement line: labels, then optionally `reg`, `nregs` or an instruction.
     pub(super) fn stmt(&mut self, body: &mut Vec<Stmt>) -> PResult<()> {
         loop {
@@ -135,6 +137,7 @@ impl<'a> Parser<'a> {
         Err(self.expected("a type (`i32`, `i64`, `f32` or `f64`)"))
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     /// `(` [type { `,` type }] `)`.
     pub(super) fn type_list_paren(&mut self, what: &str) -> PResult<Vec<TypeRef>> {
         self.expect_tok(TokenKind::LParen, what)?;

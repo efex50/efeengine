@@ -144,9 +144,7 @@ impl FileSource for FsSource {
                 let name = e.file_name().into_string().ok()?;
                 let rel_name = if rel.is_empty() { name } else { format!("{rel}/{name}") };
                 let ty = e.file_type().ok()?;
-                if ty.is_symlink() {
-                    continue;
-                } else if ty.is_dir() {
+                if ty.is_dir() {
                     walk(&e.path(), &rel_name, out)?;
                 } else if ty.is_file() {
                     out.push(rel_name);

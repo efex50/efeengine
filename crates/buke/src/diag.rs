@@ -1,6 +1,6 @@
 //! Source positions, diagnostics and their rendering with a source line and carets.
 
-use std::fmt;
+use std::fmt::{self, Write as _};
 
 /// A region of the source. `line` and `col` are 1-based and `col`/`len` count characters (not
 /// bytes) on the first line of the region; `lo..hi` is the byte range in the source. The
@@ -28,7 +28,8 @@ impl Span {
         if other.line == 0 {
             return self;
         }
-        let len = if other.line == self.line { (other.col + other.len).saturating_sub(self.col).max(self.len) } else { self.len };
+        let len =
+            if other.line == self.line { other.col.saturating_add(other.len).saturating_sub(self.col).max(self.len) } else { self.len };
         Span { line: self.line, col: self.col, len, lo: self.lo, hi: other.hi.max(self.hi) }
     }
 
@@ -101,16 +102,20 @@ pub fn render(source: &str, diagnostics: &[Diagnostic]) -> String {
         }
         let line_no = d.span.line.to_string();
         let pad = " ".repeat(line_no.len());
-        let text = lines.get((d.span.line - 1) as usize).copied().unwrap_or("");
-        out.push_str(&format!("{pad}--> {}:{}\n", d.span.line, d.span.col));
-        out.push_str(&format!("{pad} |\n"));
-        out.push_str(&format!("{line_no} | {text}\n"));
+        let text = lines.get(crate::num::usize_of(d.span.line.saturating_sub(1))).copied().unwrap_or("");
+        let _ = writeln!(out, "{pad}--> {}:{}", d.span.line, d.span.col);
+        let _ = writeln!(out, "{pad} |");
+        let _ = writeln!(out, "{line_no} | {text}");
         // Same prefix characters as the source line so tabs keep the carets aligned.
-        let before: String = text.chars().take((d.span.col.max(1) - 1) as usize).map(|c| if c == '\t' { '\t' } else { ' ' }).collect();
-        let line_chars = text.chars().count() as u32;
-        let remaining = line_chars.saturating_sub(d.span.col.max(1) - 1);
+        let before: String = text
+            .chars()
+            .take(crate::num::usize_of(d.span.col.max(1).saturating_sub(1)))
+            .map(|c| if c == '\t' { '\t' } else { ' ' })
+            .collect();
+        let line_chars = crate::num::u32_of(text.chars().count());
+        let remaining = line_chars.saturating_sub(d.span.col.max(1).saturating_sub(1));
         let carets = d.span.len.max(1).min(remaining.max(1));
-        out.push_str(&format!("{pad} | {before}{}\n", "^".repeat(carets as usize)));
+        let _ = writeln!(out, "{pad} | {before}{}", "^".repeat(crate::num::usize_of(carets)));
     }
     out
 }

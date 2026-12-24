@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl<'a> Parser<'a> {
+impl Parser<'_> {
     /// One or more operands separated by commas, up to the end of the line (not consumed).
     /// `is_const(k)` says that operand `k` (0-based) is a constant-expression position.
     pub(super) fn operands_to_eol(&mut self, is_const: impl Fn(usize) -> bool) -> PResult<Vec<Operand>> {
@@ -45,6 +45,7 @@ impl<'a> Parser<'a> {
         self.expression()
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn expression(&mut self) -> PResult<Operand> {
         use calc::TokenKind as C;
         let start = self.pos;
@@ -59,7 +60,10 @@ impl<'a> Parser<'a> {
             let span = t.span;
             // A literal with a leading `-` right after an operand is a subtraction.
             let split = |span: Span| {
-                (Span::new(span.line, span.column, 1), Span::new(span.line, span.column + 1, span.len.saturating_sub(1).max(1)))
+                (
+                    Span::new(span.line, span.column, 1),
+                    Span::new(span.line, span.column.saturating_add(1), span.len.saturating_sub(1).max(1)),
+                )
             };
             let mut kinds: Vec<(C, Span)> = Vec::new();
             match &t.kind {
@@ -72,7 +76,7 @@ impl<'a> Parser<'a> {
                     }
                     None => kinds.push((C::Int(*v), span)),
                 },
-                TokenKind::Char(c) => kinds.push((C::Int(*c as i128), span)),
+                TokenKind::Char(c) => kinds.push((C::Int(i128::from(u32::from(*c))), span)),
                 TokenKind::Float(text) => {
                     let (neg, body) = match text.strip_prefix('-') {
                         Some(b) => (true, b),
@@ -99,14 +103,14 @@ impl<'a> Parser<'a> {
                     }
                 }
                 TokenKind::LParen => {
-                    depth += 1;
+                    depth = depth.saturating_add(1);
                     kinds.push((C::LParen, span));
                 }
                 TokenKind::RParen => {
                     if depth == 0 {
                         break;
                     }
-                    depth -= 1;
+                    depth = depth.saturating_sub(1);
                     kinds.push((C::RParen, span));
                 }
                 TokenKind::Plus => kinds.push((C::Plus, span)),
@@ -126,11 +130,11 @@ impl<'a> Parser<'a> {
                 matches!(t.kind, TokenKind::Name(_) | TokenKind::Int(_) | TokenKind::Float(_) | TokenKind::Char(_) | TokenKind::RParen);
             for (k, sp) in kinds {
                 let at = toks.len();
-                toks.push(calc::Token::new(k, at, at + 1));
+                toks.push(calc::Token::new(k, at, at.saturating_add(1)));
                 spans.push(sp);
                 origin.push(i);
             }
-            i += 1;
+            i = i.saturating_add(1);
         }
         let total = toks.len();
         if total > MAX_EXPR_TOKENS {
@@ -154,7 +158,14 @@ impl<'a> Parser<'a> {
                 let what = match e.kind {
                     calc::CalcErrorKind::UnexpectedEnd => "the constant expression is incomplete".to_string(),
                     calc::CalcErrorKind::UnclosedBracket => "unclosed `(` in a constant expression".to_string(),
-                    k => format!("invalid constant expression: {k}"),
+                    k @ (calc::CalcErrorKind::UnexpectedToken(_)
+                    | calc::CalcErrorKind::InvalidNumber(_)
+                    | calc::CalcErrorKind::UnknownVariable(_)
+                    | calc::CalcErrorKind::UnknownFunction(_)
+                    | calc::CalcErrorKind::DivisionByZero
+                    | calc::CalcErrorKind::Overflow
+                    | calc::CalcErrorKind::TypeMismatch(_)
+                    | calc::CalcErrorKind::TooDeep) => format!("invalid constant expression: {k}"),
                 };
                 return Err(self.error(span, what));
             }
@@ -172,12 +183,13 @@ impl<'a> Parser<'a> {
             let span = self.tok().span;
             return Err(self.error(span, "operand is nested too deeply"));
         }
-        self.depth += 1;
+        self.depth = self.depth.saturating_add(1);
         let r = self.operand_inner();
-        self.depth -= 1;
+        self.depth = self.depth.saturating_sub(1);
         r
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn operand_inner(&mut self) -> PResult<Operand> {
         let tok = self.tok();
         let callable = matches!(self.tok_at(1).kind, TokenKind::LParen);
@@ -229,29 +241,31 @@ impl<'a> Parser<'a> {
         }
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     /// At a `(`: is the matching `)` followed by `->`? (Stops at the end of the line.)
     pub(super) fn group_is_signature(&self) -> bool {
         let mut depth = 0usize;
         let mut i = 0usize;
         loop {
             match &self.tok_at(i).kind {
-                TokenKind::LParen => depth += 1,
+                TokenKind::LParen => depth = depth.saturating_add(1),
                 TokenKind::RParen => {
                     depth = depth.saturating_sub(1);
                     if depth == 0 {
-                        return matches!(self.tok_at(i + 1).kind, TokenKind::Arrow);
+                        return matches!(self.tok_at(i.saturating_add(1)).kind, TokenKind::Arrow);
                     }
                 }
                 TokenKind::Newline | TokenKind::Eof => return false,
                 _ => {}
             }
-            i += 1;
-            if self.pos + i >= self.toks.len() {
+            i = i.saturating_add(1);
+            if self.pos.saturating_add(i) >= self.toks.len() {
                 return false;
             }
         }
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     /// After a consumed `(`: operands up to and including the `)`.
     pub(super) fn operands_after_lparen(&mut self, what: &str) -> PResult<Vec<Operand>> {
         let mut ops = Vec::new();
@@ -269,7 +283,7 @@ impl<'a> Parser<'a> {
                     self.bump();
                     return Ok(ops);
                 }
-                _ => return Err(self.expected(&format!("`,` or `)` after {}", what))),
+                _ => return Err(self.expected(&format!("`,` or `)` after {what}"))),
             }
         }
     }
@@ -307,6 +321,7 @@ impl<'a> Parser<'a> {
         Ok(Operand::Signature(Signature { span: start.join(self.prev), params, results }))
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn label_list(&mut self) -> PResult<Operand> {
         let start = self.bump(); // `[`
         let mut labels = Vec::new();

@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl<'a> Checker<'a> {
+impl Checker<'_> {
     /// Binds the `@component` and `@event` class names as struct types.
     pub(super) fn declare_own_types(&mut self, program: &Program) {
         for r in program.components.iter().map(|c| &c.record).chain(&program.events) {
@@ -13,6 +13,7 @@ impl<'a> Checker<'a> {
         }
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
     pub(super) fn run(&mut self, program: &Program) {
         self.declare_own_types(program);
         // Pass 1: functions and module variables are visible everywhere.
@@ -35,7 +36,7 @@ impl<'a> Checker<'a> {
         for s in &program.stmts {
             if let StmtKind::Func(d) = &s.kind {
                 self.check_func(next_func, d);
-                next_func += 1;
+                next_func = next_func.saturating_add(1);
             }
         }
     }
@@ -67,7 +68,7 @@ impl<'a> Checker<'a> {
             Some(t) => (self.resolve_type(t, TyCtx::Ret), true),
             None => (Type::Any, false),
         };
-        let idx = self.funcs.len() as u32;
+        let idx = crate::num::u32_of(self.funcs.len());
         let min = params.iter().filter(|p| p.default.is_none()).count();
         let max = params.len();
         self.funcs.push(FuncInfo { name: d.name.name.clone(), decl: d.name.id, span, stmt, params, ret, ret_declared, locals: Vec::new() });
@@ -97,7 +98,7 @@ impl<'a> Checker<'a> {
         let b = if self.is_session {
             Binding { kind: BKind::SessionVar, ty: Type::Any, mutable: true, declared: false, span: name.span }
         } else if is_var {
-            let idx = self.globals.len() as u32;
+            let idx = crate::num::u32_of(self.globals.len());
             self.globals.push(GlobalInfo { name: name.name.clone(), ty: Type::Any, decl: name.id, span: name.span, mutable: true, stmt });
             Binding { kind: BKind::Global(idx), ty: Type::Any, mutable: true, declared: false, span: name.span }
         } else {
@@ -109,6 +110,7 @@ impl<'a> Checker<'a> {
         }
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
     pub(super) fn top_stmt(&mut self, idx: usize, s: &Stmt) {
         match &s.kind {
             StmtKind::Var { name, ty, init, infer } => {
@@ -133,7 +135,7 @@ impl<'a> Checker<'a> {
         b.declared = true;
         b.mutable = mutable;
         if let BKind::Global(g) = b.kind
-            && let Some(gi) = self.globals.get_mut(g as usize)
+            && let Some(gi) = self.globals.get_mut(crate::num::usize_of(g))
         {
             gi.ty = ty;
             gi.mutable = mutable;
@@ -148,6 +150,7 @@ impl<'a> Checker<'a> {
         }
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the types not named here share one rule")]
     /// The declared or inferred type of a variable, checking the initialiser.
     pub(super) fn var_type(&mut self, name: &Ident, ty: Option<&TypeExpr>, init: Option<&Expr>, infer: bool, global: bool) -> Type {
         let declared = ty.map(|t| self.resolve_type(t, TyCtx::Var));
@@ -206,7 +209,7 @@ impl<'a> Checker<'a> {
                 return;
             }
             let decl_span = name.span;
-            let stmt = self.module.get(&name.name).map(|_| 0usize).unwrap_or(0);
+            let stmt = self.module.get(&name.name).map_or(0, |_| 0usize);
             let _ = stmt;
             let Some(b) = self.module.get_mut(&name.name) else { return };
             b.declared = true;
@@ -217,7 +220,7 @@ impl<'a> Checker<'a> {
                     self.set_sym(name.id, Symbol::Const(v));
                 }
                 None => {
-                    let g = self.globals.len() as u32;
+                    let g = crate::num::u32_of(self.globals.len());
                     b.kind = BKind::Global(g);
                     b.mutable = false;
                     self.globals.push(GlobalInfo {
@@ -254,6 +257,10 @@ impl<'a> Checker<'a> {
 
     // ---- functions ----------------------------------------------------------------------
 
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "function indices are handed out by the checker for this list; the parameter count was checked, or the position comes from the same list"
+    )]
     pub(super) fn check_func(&mut self, idx: usize, d: &FuncDecl) {
         let (ret, ret_declared, params) = {
             let f = &self.funcs[idx];
@@ -307,6 +314,7 @@ impl<'a> Checker<'a> {
         }
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the types not named here share one rule")]
     pub(super) fn stmt(&mut self, s: &Stmt) {
         match &s.kind {
             StmtKind::Var { name, ty, init, infer } => {
@@ -352,9 +360,9 @@ impl<'a> Checker<'a> {
             }
             StmtKind::While { cond, body } => {
                 self.cond(cond);
-                self.ctx.loops += 1;
+                self.ctx.loops = self.ctx.loops.saturating_add(1);
                 self.block(body);
-                self.ctx.loops -= 1;
+                self.ctx.loops = self.ctx.loops.saturating_sub(1);
             }
             StmtKind::ForRange { var, start, end, body } => {
                 for e in [start, end] {
@@ -366,9 +374,9 @@ impl<'a> Checker<'a> {
                 }
                 self.push_scope();
                 self.declare_local(var, Type::Int, true, false);
-                self.ctx.loops += 1;
+                self.ctx.loops = self.ctx.loops.saturating_add(1);
                 self.block(body);
-                self.ctx.loops -= 1;
+                self.ctx.loops = self.ctx.loops.saturating_sub(1);
                 self.pop_scope();
             }
             StmtKind::ForIn { var, var2, iter, body } => {
@@ -377,11 +385,11 @@ impl<'a> Checker<'a> {
                         self.error(v2.span, "`for ev in events.read(T)` has a single loop variable");
                     }
                     self.push_scope();
-                    let ty = payload.map(Type::Struct).unwrap_or(Type::Any);
+                    let ty = payload.map_or(Type::Any, Type::Struct);
                     self.declare_local(var, ty, true, false);
-                    self.ctx.loops += 1;
+                    self.ctx.loops = self.ctx.loops.saturating_add(1);
                     self.block(body);
-                    self.ctx.loops -= 1;
+                    self.ctx.loops = self.ctx.loops.saturating_sub(1);
                     self.pop_scope();
                     return;
                 }
@@ -404,9 +412,9 @@ impl<'a> Checker<'a> {
                 if let Some(v2) = var2 {
                     self.declare_local(v2, val, true, false);
                 }
-                self.ctx.loops += 1;
+                self.ctx.loops = self.ctx.loops.saturating_add(1);
                 self.block(body);
-                self.ctx.loops -= 1;
+                self.ctx.loops = self.ctx.loops.saturating_sub(1);
                 self.pop_scope();
             }
             StmtKind::Match { scrutinee, arms } => {
@@ -421,6 +429,7 @@ impl<'a> Checker<'a> {
         }
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the types not named here share one rule")]
     pub(super) fn check_pattern(&mut self, p: &Pattern, scrut: &Type) {
         let pt = match &p.kind {
             PatKind::Int(_) => Type::Int,
@@ -462,7 +471,7 @@ impl<'a> Checker<'a> {
     pub(super) fn import(&mut self, path: &[Ident], alias: Option<&Ident>) {
         let Some(last) = path.last() else { return };
         let full = path.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(".");
-        let span = path.first().map(|f| f.span.join(last.span)).unwrap_or(last.span);
+        let span = path.first().map_or(last.span, |f| f.span.join(last.span));
         if !self.ns_exists(&full) {
             self.error(span, format!("unknown namespace `{full}`"));
             return;
@@ -476,7 +485,7 @@ impl<'a> Checker<'a> {
     pub(super) fn import_from(&mut self, path: &[Ident], items: &[ImportItem]) {
         let Some(last) = path.last() else { return };
         let base = path.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(".");
-        let span = path.first().map(|f| f.span.join(last.span)).unwrap_or(last.span);
+        let span = path.first().map_or(last.span, |f| f.span.join(last.span));
         // a mod that declares only components has no namespace
         if !self.ns_exists(&base) && !items.iter().all(|it| self.mod_component(&base, &it.name.name).is_some()) {
             self.error(span, format!("unknown namespace `{base}`"));
@@ -518,6 +527,7 @@ impl<'a> Checker<'a> {
         self.api.struct_type(&full).is_some().then_some(full)
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
     pub(super) fn assign(&mut self, target: &Expr, op: AssignOp, value: &Expr) {
         let target_ty = match &target.kind {
             ExprKind::Name(n) => match self.lookup(n) {
@@ -538,7 +548,12 @@ impl<'a> Checker<'a> {
                         }
                         b.ty.clone()
                     }
-                    _ => {
+                    BKind::Func(_)
+                    | BKind::Namespace(_)
+                    | BKind::EngineFn(..)
+                    | BKind::StructType(_)
+                    | BKind::SessionFunc(..)
+                    | BKind::Builtin(_) => {
                         self.error(target.span, format!("cannot assign to `{n}`"));
                         Type::Any
                     }

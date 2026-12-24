@@ -54,6 +54,7 @@ impl Parser {
         self.cmp_expr()
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn cmp_op(&self) -> Option<(BinOp, usize)> {
         Some(match self.peek() {
             Tok::EqEq => (BinOp::Eq, 1),
@@ -88,6 +89,7 @@ impl Parser {
         Ok(l)
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn add_expr(&mut self) -> PResult<Expr> {
         let mut l = self.mul_expr()?;
         loop {
@@ -103,6 +105,7 @@ impl Parser {
         Ok(l)
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn mul_expr(&mut self) -> PResult<Expr> {
         let mut l = self.unary_expr()?;
         loop {
@@ -120,6 +123,7 @@ impl Parser {
         Ok(l)
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn unary_expr(&mut self) -> PResult<Expr> {
         let op = match self.peek() {
             Tok::Minus => UnOp::Neg,
@@ -167,6 +171,7 @@ impl Parser {
         Ok((args, close))
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn postfix_expr(&mut self) -> PResult<Expr> {
         let mut e = self.atom()?;
         loop {
@@ -196,6 +201,7 @@ impl Parser {
         Ok(e)
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn atom(&mut self) -> PResult<Expr> {
         let sp = self.span();
         let kind = match self.peek().clone() {

@@ -39,10 +39,15 @@ pub const TAG_RESERVED: u16 = 0xFFFD;
 pub const TAG_WEAK: u16 = 0xFFFE;
 pub const TAG_OBJ: u16 = 0xFFFF;
 
+#[expect(clippy::as_conversions, reason = "`u16` to `u64` is lossless and `From` is not const")]
+const fn tag_bits(tag: u16) -> u64 {
+    (tag as u64) << TAG_SHIFT
+}
+
 /// The canonical NaN every NaN is boxed as.
 pub const CANON_NAN: u64 = 0x7FF8_0000_0000_0000;
-pub const NULL: u64 = (TAG_NULL as u64) << TAG_SHIFT;
-pub const FALSE: u64 = (TAG_BOOL as u64) << TAG_SHIFT;
+pub const NULL: u64 = tag_bits(TAG_NULL);
+pub const FALSE: u64 = tag_bits(TAG_BOOL);
 pub const TRUE: u64 = FALSE | 1;
 
 /// Range of a small int (48-bit two's complement).
@@ -104,7 +109,7 @@ pub fn box_f64(v: f64) -> u64 {
 /// Boxes a small int; `None` if `v` is outside `INT48_MIN..=INT48_MAX`.
 #[inline]
 pub fn box_int48(v: i64) -> Option<u64> {
-    if (INT48_MIN..=INT48_MAX).contains(&v) { Some(((TAG_INT as u64) << TAG_SHIFT) | (v as u64 & PAYLOAD_MASK)) } else { None }
+    if (INT48_MIN..=INT48_MAX).contains(&v) { Some((u64::from(TAG_INT) << TAG_SHIFT) | (v.cast_unsigned() & PAYLOAD_MASK)) } else { None }
 }
 
 #[inline]
@@ -114,36 +119,36 @@ pub fn box_bool(b: bool) -> u64 {
 
 #[inline]
 pub fn box_sym(id: u32) -> u64 {
-    ((TAG_SYM as u64) << TAG_SHIFT) | id as u64
+    (u64::from(TAG_SYM) << TAG_SHIFT) | u64::from(id)
 }
 
 #[inline]
 pub fn box_func(table: u32, arity: u16) -> u64 {
-    ((TAG_FUNC as u64) << TAG_SHIFT) | ((arity as u64) << 32) | table as u64
+    (u64::from(TAG_FUNC) << TAG_SHIFT) | (u64::from(arity) << 32) | u64::from(table)
 }
 
 /// The handle payload `(slot << GEN_BITS) | generation`; out-of-range inputs are masked.
 #[inline]
 pub fn handle(slot: u32, generation: u32) -> u64 {
-    (((slot as u64) & (MAX_SLOTS as u64 - 1)) << GEN_BITS) | (generation as u64 & GEN_MASK)
+    ((u64::from(slot) & u64::from(MAX_SLOTS).saturating_sub(1)) << GEN_BITS) | (u64::from(generation) & GEN_MASK)
 }
 
 /// A strong (owning) reference to object `slot` of generation `generation`.
 #[inline]
 pub fn box_obj(slot: u32, generation: u32) -> u64 {
-    ((TAG_OBJ as u64) << TAG_SHIFT) | handle(slot, generation)
+    (u64::from(TAG_OBJ) << TAG_SHIFT) | handle(slot, generation)
 }
 
 /// A weak reference to object `slot` of generation `generation`.
 #[inline]
 pub fn box_weak(slot: u32, generation: u32) -> u64 {
-    ((TAG_WEAK as u64) << TAG_SHIFT) | handle(slot, generation)
+    (u64::from(TAG_WEAK) << TAG_SHIFT) | handle(slot, generation)
 }
 
 /// The top 16 bits.
 #[inline]
 pub fn tag(bits: u64) -> u16 {
-    (bits >> TAG_SHIFT) as u16
+    crate::num::u16_of(bits >> TAG_SHIFT)
 }
 
 /// True if `bits` is an `f64` (not a tagged value).
@@ -155,7 +160,7 @@ pub fn is_f64(bits: u64) -> bool {
 /// Sign-extends the 48-bit payload.
 #[inline]
 fn sext48(bits: u64) -> i64 {
-    ((bits << 16) as i64) >> 16
+    (bits << 16).cast_signed() >> 16
 }
 
 /// A decoded `Any`.
@@ -185,14 +190,14 @@ pub enum Value {
 /// Decodes a NaN-box. Total: every bit pattern decodes to something.
 pub fn decode(bits: u64) -> Value {
     let p = bits & PAYLOAD_MASK;
-    let handle_parts = || ((p >> GEN_BITS) as u32, (p & GEN_MASK) as u32);
+    let handle_parts = || (crate::num::u32_of(p >> GEN_BITS), crate::num::u32_of(p & GEN_MASK));
     match tag(bits) {
         t if t < TAG_MIN => Value::F64(f64::from_bits(bits)),
         TAG_NULL => Value::Null,
         TAG_BOOL => Value::Bool(p != 0),
         TAG_INT => Value::Int(sext48(bits)),
-        TAG_SYM => Value::Sym(p as u32),
-        TAG_FUNC => Value::Func { table: p as u32, arity: (p >> 32) as u16 },
+        TAG_SYM => Value::Sym(crate::num::u32_of(p & 0xFFFF_FFFF)),
+        TAG_FUNC => Value::Func { table: crate::num::u32_of(p & 0xFFFF_FFFF), arity: crate::num::u16_of((p >> 32) & 0xFFFF) },
         TAG_RESERVED => Value::Reserved(p),
         TAG_WEAK => {
             let (slot, gen_) = handle_parts();
@@ -473,22 +478,25 @@ const ROOTS_MAX_SITES: usize = 8 * 1024 * 1024;
 const ROOTS_MAX_GLOBALS: usize = 1024 * 1024;
 
 impl RootMaps {
+    #[expect(clippy::indexing_slicing, reason = "`n` is at most `regs.len()`")]
     /// Serialize to the compact versioned format described above.
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(16 + self.sites.len() * 12 + self.globals.len() * 4);
+        let mut out = Vec::with_capacity(
+            (self.sites.len().saturating_mul(12).saturating_add(16)).saturating_add(self.globals.len().saturating_mul(4)),
+        );
         out.extend_from_slice(ROOTS_MAGIC);
         out.extend_from_slice(&ROOTS_VERSION.to_le_bytes());
-        out.extend_from_slice(&(self.sites.len() as u32).to_le_bytes());
+        out.extend_from_slice(&crate::num::u32_of(self.sites.len()).to_le_bytes());
         for (&(func, pc), regs) in &self.sites {
             out.extend_from_slice(&func.to_le_bytes());
             out.extend_from_slice(&pc.to_le_bytes());
-            let n = regs.len().min(u16::MAX as usize);
-            out.extend_from_slice(&(n as u16).to_le_bytes());
+            let n = regs.len().min(crate::num::usize_of(u16::MAX));
+            out.extend_from_slice(&crate::num::u16_of(n).to_le_bytes());
             for r in &regs[..n] {
                 out.extend_from_slice(&r.to_le_bytes());
             }
         }
-        out.extend_from_slice(&(self.globals.len() as u32).to_le_bytes());
+        out.extend_from_slice(&crate::num::u32_of(self.globals.len()).to_le_bytes());
         for g in &self.globals {
             out.extend_from_slice(&g.to_le_bytes());
         }
@@ -507,13 +515,14 @@ impl RootMaps {
                 self.0 = b;
                 Ok(a)
             }
+            fn array<const N: usize>(&mut self) -> Result<[u8; N], String> {
+                self.take(N)?.try_into().map_err(|_| "root maps: truncated".into())
+            }
             fn u16(&mut self) -> Result<u16, String> {
-                let b = self.take(2)?;
-                Ok(u16::from_le_bytes([b[0], b[1]]))
+                self.array().map(u16::from_le_bytes)
             }
             fn u32(&mut self) -> Result<u32, String> {
-                let b = self.take(4)?;
-                Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                self.array().map(u32::from_le_bytes)
             }
         }
         let mut r = Rd(bytes);
@@ -524,7 +533,7 @@ impl RootMaps {
         if ver != ROOTS_VERSION {
             return Err(format!("root maps: unsupported version {ver}"));
         }
-        let nsites = r.u32()? as usize;
+        let nsites = crate::num::usize_of(r.u32()?);
         // each site is at least 10 bytes
         if nsites > ROOTS_MAX_SITES || nsites > r.0.len() / 10 {
             return Err("root maps: bad site count".into());
@@ -533,14 +542,14 @@ impl RootMaps {
         for _ in 0..nsites {
             let func = r.u32()?;
             let pc = r.u32()?;
-            let n = r.u16()? as usize;
-            let raw = r.take(n * 2)?;
+            let n = crate::num::usize_of(r.u16()?);
+            let raw = r.take(n.saturating_mul(2))?;
             let regs: Vec<u16> = raw.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
             if sites.insert((func, pc), regs).is_some() {
                 return Err("root maps: duplicate site".into());
             }
         }
-        let ng = r.u32()? as usize;
+        let ng = crate::num::usize_of(r.u32()?);
         if ng > ROOTS_MAX_GLOBALS || ng > r.0.len() / 4 {
             return Err("root maps: bad global count".into());
         }

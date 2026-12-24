@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl<'a> Checker<'a> {
+impl Checker<'_> {
     /// An expression whose value is used: an expression without a value is an error.
     pub(super) fn value_with(&mut self, e: &Expr, expect: Option<&Type>) -> Type {
         let t = self.expr_with(e, expect);
@@ -206,6 +206,7 @@ impl<'a> Checker<'a> {
         ty
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the types not named here share one rule")]
     /// The result type of `l op r`; reports an error at `span` for unsupported operands.
     pub(super) fn binop_type(&mut self, op: BinOp, l: &Type, r: &Type, span: Span, rconst: Option<&ConstValue>) -> Type {
         match op {
@@ -268,6 +269,7 @@ impl<'a> Checker<'a> {
         }
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the other operators share one rule")]
     pub(super) fn arith_type(&mut self, op: BinOp, l: &Type, r: &Type, span: Span, rconst: Option<&ConstValue>) -> Type {
         if *l == Type::Any || *r == Type::Any {
             if let Some(v) = [l, r].into_iter().find(|t| t.is_value()) {
@@ -307,6 +309,7 @@ impl<'a> Checker<'a> {
         }
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the types not named here share one rule")]
     /// The type of `obj[idx]` (`obj_ty`, `idx_ty` already computed).
     pub(super) fn index_type(&mut self, obj_ty: &Type, idx: &Expr, idx_ty: &Type, span: Span) -> Type {
         match obj_ty {
@@ -337,7 +340,9 @@ impl<'a> Checker<'a> {
         if let Some(res) = self.try_path(e) {
             match res {
                 PathRes::Missing(msg) => self.error(e.span, msg),
-                _ => self.error(e.span, "a namespace or engine function cannot be used as a value; call it"),
+                PathRes::Namespace(_) | PathRes::Func(..) => {
+                    self.error(e.span, "a namespace or engine function cannot be used as a value; call it");
+                }
             }
             return Type::Any;
         }
@@ -350,7 +355,7 @@ impl<'a> Checker<'a> {
         let elem = |n: &str| ["x", "y", "z", "w"].iter().position(|x| *x == n);
         match (ot, field.name.as_str()) {
             (Type::Vec2, "x" | "y") => Type::Float,
-            (Type::VecN(n), f) if elem(f).is_some_and(|i| i < *n as usize) => Type::Float,
+            (Type::VecN(n), f) if elem(f).is_some_and(|i| i < crate::num::usize_of(*n)) => Type::Float,
             (Type::Struct(n) | Type::OptStruct(n), f) => {
                 let Some(lay) = structs::layout_of(self.api, n) else {
                     self.error(field.span, format!("unknown struct `{n}`"));
@@ -395,6 +400,7 @@ impl<'a> Checker<'a> {
         }
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
     /// An assignment to `target` (an attribute chain): the root must be a mutable local.
     pub(super) fn check_place(&mut self, target: &Expr) {
         let mut cur = target;
@@ -415,6 +421,7 @@ impl<'a> Checker<'a> {
 
     // ---- calls --------------------------------------------------------------------------
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
     pub(super) fn try_path(&self, e: &Expr) -> Option<PathRes> {
         match &e.kind {
             ExprKind::Name(n) => match self.lookup(n)?.kind {

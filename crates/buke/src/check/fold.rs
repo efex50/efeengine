@@ -8,7 +8,7 @@ pub(super) fn is_int_like(t: &Type) -> bool {
 
 pub(super) fn const_to_type(v: ConstValue, ty: &Type) -> ConstValue {
     match (v, ty) {
-        (ConstValue::Int(i), Type::Float) => ConstValue::Float(i as f64),
+        (ConstValue::Int(i), Type::Float) => ConstValue::Float(crate::num::f64_of_int(i)),
         (v, _) => v,
     }
 }
@@ -25,14 +25,16 @@ pub(super) fn floor_mod(a: i64, b: i64) -> Option<i64> {
 
 pub(super) fn num(v: &ConstValue) -> Option<f64> {
     match v {
-        ConstValue::Int(i) => Some(*i as f64),
+        ConstValue::Int(i) => Some(crate::num::f64_of_int(*i)),
         ConstValue::Float(f) => Some(*f),
-        _ => None,
+        ConstValue::Null | ConstValue::Bool(_) | ConstValue::Str(_) => None,
     }
 }
 
+#[expect(clippy::wildcard_enum_match_arm, reason = "the other operators share one rule")]
 /// Folds a binary operation on constants. `Err` is a definite compile-time error (division by
 /// zero, overflow); `Ok(None)` means "not foldable".
+#[expect(clippy::float_cmp, reason = "`==` of the language is exact")]
 pub(super) fn fold_binary(op: BinOp, a: &ConstValue, b: &ConstValue) -> Result<Option<ConstValue>, String> {
     use ConstValue as C;
     let overflow = || "integer overflow in constant expression".to_string();
@@ -49,7 +51,7 @@ pub(super) fn fold_binary(op: BinOp, a: &ConstValue, b: &ConstValue) -> Result<O
                     if *y == 0 {
                         return Err(div0());
                     }
-                    C::Float(*x as f64 / *y as f64)
+                    C::Float(crate::num::f64_of_int(*x) / crate::num::f64_of_int(*y))
                 }
                 BinOp::FloorDiv => {
                     if *y == 0 {
@@ -71,7 +73,7 @@ pub(super) fn fold_binary(op: BinOp, a: &ConstValue, b: &ConstValue) -> Result<O
                         if *x == 0 {
                             return Err(div0());
                         }
-                        C::Float((*x as f64).powf(*y as f64))
+                        C::Float(crate::num::f64_of_int(*x).powf(crate::num::f64_of_int(*y)))
                     }
                 }
             }),
@@ -122,6 +124,6 @@ pub(super) fn fold_binary(op: BinOp, a: &ConstValue, b: &ConstValue) -> Result<O
                 })
             })
         }
-        _ => None,
+        BinOp::In | BinOp::NotIn | BinOp::Is | BinOp::IsNot => None,
     })
 }

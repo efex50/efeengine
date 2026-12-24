@@ -48,6 +48,7 @@ pub fn parse(src: &str, file: &str) -> Result<ast::Module, Diagnostics> {
     }
 }
 
+#[expect(clippy::wildcard_enum_match_arm, reason = "the other variants share one rule")]
 /// The first token that nests deeper than `max` brackets / braces, as a diagnostic. This is a
 /// flat scan over the tokens, so it runs before any recursive parsing.
 fn check_nesting(tokens: &[lexer::Token], src: &str, file: &str, max: usize) -> Option<Diagnostic> {
@@ -56,7 +57,7 @@ fn check_nesting(tokens: &[lexer::Token], src: &str, file: &str, max: usize) -> 
     for t in tokens {
         match t.kind {
             K::LBrace | K::LParen | K::LBracket => {
-                depth += 1;
+                depth = depth.saturating_add(1);
                 if depth > max {
                     return Some(Diagnostic::new(file, src, t.span, format!("nesting is deeper than the limit of {max}")));
                 }
@@ -217,6 +218,20 @@ fn resolve_use(path: &str, from: Option<&[String]>, root_dir: Option<&[String]>)
     Ok(segs)
 }
 
+/// A file to visit: key, segments, display name, namespace, text (roots of `assemble_with`),
+/// and the `use` that reached it (file index, span) for read errors.
+struct Visit {
+    key: String,
+    segs: Option<Vec<String>>,
+    name: String,
+    namespace: String,
+    text: Option<String>,
+    from: Option<(usize, ast::Span)>,
+    /// Length of the `use` chain from the root.
+    depth: usize,
+}
+
+#[expect(clippy::indexing_slicing, reason = "index bounded by the check just above")]
 fn program(roots: &[Root], src: &dyn FileSource, opts: &AsmOptions) -> Result<efevm::Module, Diagnostics> {
     let mut diags: Vec<Diagnostic> = Vec::new();
     let mut files: Vec<File> = Vec::new();
@@ -225,20 +240,8 @@ fn program(roots: &[Root], src: &dyn FileSource, opts: &AsmOptions) -> Result<ef
         return Err(Diagnostics(vec![Diagnostic::without_location("", "no root file")]));
     };
     let root_segs = normalize(&first.path);
-    let root_dir: Option<Vec<String>> = root_segs.as_ref().map(|s| s.get(..s.len() - 1).unwrap_or(&[]).to_vec());
+    let root_dir: Option<Vec<String>> = root_segs.as_ref().map(|s| s.get(..s.len().saturating_sub(1)).unwrap_or(&[]).to_vec());
 
-    /// A file to visit: key, segments, display name, namespace, text (roots of `assemble_with`),
-    /// and the `use` that reached it (file index, span) for read errors.
-    struct Visit {
-        key: String,
-        segs: Option<Vec<String>>,
-        name: String,
-        namespace: String,
-        text: Option<String>,
-        from: Option<(usize, ast::Span)>,
-        /// Length of the `use` chain from the root.
-        depth: usize,
-    }
     let mut stack: Vec<Visit> = Vec::new();
     for (k, r) in roots.iter().enumerate().rev() {
         let segs = normalize(&r.path);
@@ -261,7 +264,7 @@ fn program(roots: &[Root], src: &dyn FileSource, opts: &AsmOptions) -> Result<ef
                 }
             }
         };
-        let key = segs.as_ref().map(|s| s.join("/")).unwrap_or_else(|| r.path.clone());
+        let key = segs.as_ref().map_or_else(|| r.path.clone(), |s| s.join("/"));
         stack.push(Visit { key, segs, name: r.name.clone(), namespace, text: r.text.clone(), from: None, depth: 0 });
     }
     // Depth-first in `use` order; the first time a file is reached decides its place.
@@ -273,7 +276,7 @@ fn program(roots: &[Root], src: &dyn FileSource, opts: &AsmOptions) -> Result<ef
         let text = match v.text {
             Some(t) => t,
             None => {
-                let path = v.segs.as_ref().map(|s| s.join("/")).unwrap_or_else(|| v.key.clone());
+                let path = v.segs.as_ref().map_or_else(|| v.key.clone(), |s| s.join("/"));
                 match src.read(&path) {
                     Ok(t) => t,
                     Err(e) => {
@@ -306,7 +309,7 @@ fn program(roots: &[Root], src: &dyn FileSource, opts: &AsmOptions) -> Result<ef
                 namespace_of(&rel).map(|ns| (segs, ns))
             });
             match target {
-                Ok(_) if opts.max_use_depth.is_some_and(|m| v.depth + 1 > m) => {
+                Ok(_) if opts.max_use_depth.is_some_and(|m| v.depth.saturating_add(1) > m) => {
                     diags.push(Diagnostic::new(
                         &v.name,
                         &text,
@@ -326,7 +329,7 @@ fn program(roots: &[Root], src: &dyn FileSource, opts: &AsmOptions) -> Result<ef
                         namespace,
                         text: None,
                         from: Some((index, u.path_span)),
-                        depth: v.depth + 1,
+                        depth: v.depth.saturating_add(1),
                     });
                 }
                 Err(m) => {
@@ -357,6 +360,12 @@ fn program(roots: &[Root], src: &dyn FileSource, opts: &AsmOptions) -> Result<ef
             Unit::new(&f.name, &f.namespace, k, &f.text, &f.module, uses, opts.api)
         })
         .collect();
-    let mut refs: Vec<&mut dyn crate::link::Unit> = units.iter_mut().map(|u| u as &mut dyn crate::link::Unit).collect();
+    let mut refs: Vec<&mut dyn crate::link::Unit> = units
+        .iter_mut()
+        .map(|u| {
+            let u: &mut dyn crate::link::Unit = u;
+            u
+        })
+        .collect();
     crate::link::link(&mut refs, &crate::link::LinkOptions { api: opts.api }).map_err(finish)
 }

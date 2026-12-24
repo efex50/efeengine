@@ -82,7 +82,7 @@ impl TypeTable {
         if let Some(&i) = self.ids.get(&t) {
             return i;
         }
-        let i = self.types.len() as u32;
+        let i = crate::num::u32_of(self.types.len());
         self.ids.insert(t.clone(), i);
         self.types.push(t);
         i
@@ -111,7 +111,7 @@ impl ImportSet {
         let mut entries = Vec::new();
         let mut buke = HashMap::new();
         for (name, p, r) in abi::HOST_FUNCS {
-            buke.insert(*name, entries.len() as u32);
+            buke.insert(*name, crate::num::u32_of(entries.len()));
             entries.push(("buke".to_string(), (*name).to_string(), FuncType::new(p.iter().copied(), r.iter().copied())));
         }
         let mut fns: Vec<&HostFn> = api.functions.iter().filter(|f| f.namespace != "buke").collect();
@@ -121,7 +121,7 @@ impl ImportSet {
             if map.contains_key(&(f.namespace.clone(), f.name.clone())) {
                 continue;
             }
-            map.insert((f.namespace.clone(), f.name.clone()), entries.len() as u32);
+            map.insert((f.namespace.clone(), f.name.clone()), crate::num::u32_of(entries.len()));
             entries.push((f.namespace.clone(), f.name.clone(), f.func_type()));
         }
         ImportSet { entries, buke, api: map, used: BTreeSet::new(), fixed }
@@ -149,7 +149,7 @@ impl ImportSet {
 
     /// `(keys in final import order)`; the final index of key `k` is its position.
     pub fn order(&self) -> Vec<u32> {
-        if self.fixed { (0..self.entries.len() as u32).collect() } else { self.used.iter().copied().collect() }
+        if self.fixed { (0..crate::num::u32_of(self.entries.len())).collect() } else { self.used.iter().copied().collect() }
     }
 }
 
@@ -166,7 +166,7 @@ impl StrPool {
         if let Some(&e) = self.map.get(s) {
             return e;
         }
-        let e = (DATA_BASE + self.bytes.len() as u64, s.len() as u32);
+        let e = (DATA_BASE.saturating_add(crate::num::u64_of(self.bytes.len())), crate::num::u32_of(s.len()));
         self.bytes.extend_from_slice(s.as_bytes());
         self.map.insert(s.to_string(), e);
         e
@@ -257,6 +257,7 @@ pub(crate) enum Home {
 }
 
 #[derive(Clone, Copy, Debug)]
+#[expect(clippy::struct_field_names, reason = "register bases of the pools")]
 pub(crate) struct Layout {
     pub any_base: u16,
     pub raw_base: u16,
@@ -351,7 +352,7 @@ pub(crate) struct FnGen<'s, 'a, 'c> {
 pub(crate) fn gen_function(sh: &mut Shared<'_>, ck: &Checked, body: Body) -> CResult<FuncOut> {
     let probe = Layout { any_base: 0, raw_base: PROBE_RAW, win_base: PROBE_WIN };
     let (_, m) = FnGen::new(&mut *sh, ck, body, probe).run()?;
-    let lay = Layout { any_base: 0, raw_base: m.any, win_base: m.any + m.raw };
+    let lay = Layout { any_base: 0, raw_base: m.any, win_base: m.any.saturating_add(m.raw) };
     let (out, m2) = FnGen::new(&mut *sh, ck, body, lay).run()?;
     debug_assert!(m2.any == m.any && m2.raw == m.raw && m2.win == m.win);
     Ok(out)
@@ -386,15 +387,15 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
         if self.any_top >= MAX_POOL {
             return err(self.span, "this function is too large (too many registers)");
         }
-        let r = self.lay.any_base + self.any_top;
-        self.any_top += 1;
+        let r = self.lay.any_base.saturating_add(self.any_top);
+        self.any_top = self.any_top.saturating_add(1);
         self.any_max = self.any_max.max(self.any_top);
         Ok(r)
     }
 
     /// `n` consecutive raw registers; the first one.
     pub fn raw_n(&mut self, n: usize) -> CResult<u16> {
-        let first = self.lay.raw_base + self.raw_top;
+        let first = self.lay.raw_base.saturating_add(self.raw_top);
         for _ in 0..n {
             self.raw()?;
         }
@@ -413,8 +414,8 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
         if self.raw_top >= MAX_POOL {
             return err(self.span, "this function is too large (too many registers)");
         }
-        let r = self.lay.raw_base + self.raw_top;
-        self.raw_top += 1;
+        let r = self.lay.raw_base.saturating_add(self.raw_top);
+        self.raw_top = self.raw_top.saturating_add(1);
         self.raw_max = self.raw_max.max(self.raw_top);
         Ok(r)
     }
@@ -526,14 +527,14 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
     fn fill_window(&mut self, args: &[HArg], width: usize) -> u16 {
         let w = self.lay.win_base;
         for (i, a) in args.iter().enumerate() {
-            let slot = w + i as u16;
+            let slot = w.saturating_add(crate::num::u16_of(i));
             match *a {
                 HArg::R(r) => self.b.mov(slot, r),
                 HArg::I32(v) => self.b.const_i32(slot, v),
                 HArg::I64(v) => self.b.const_i64(slot, v),
             }
         }
-        self.win_max = self.win_max.max(width.max(args.len()) as u16);
+        self.win_max = self.win_max.max(crate::num::u16_of(width.max(args.len())));
         w
     }
 
@@ -543,8 +544,8 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
         let w = self.fill_window(args, nresults);
         let pc = self.b.len();
         self.b.call(IMPORT_FLAG | key, w);
-        let regs = any_results.iter().map(|j| w + *j as u16).collect();
-        self.sites.push((pc + 1, regs));
+        let regs = any_results.iter().map(|j| w.saturating_add(crate::num::u16_of(*j))).collect();
+        self.sites.push((pc.saturating_add(1), regs));
         w
     }
 
@@ -581,7 +582,7 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
     pub fn binop_any(&mut self, op: i32, a: u16, b: u16) -> CResult<u16> {
         let d = self.any()?;
         let w = self.host("binop", &[HArg::I32(op), HArg::R(a), HArg::R(b)])?;
-        self.b.mov(d, w + 1);
+        self.b.mov(d, w.saturating_add(1));
         Ok(d)
     }
 
@@ -592,7 +593,7 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
         let w = self.fill_window(&a, 1);
         let pc = self.b.len();
         self.b.call(pos, w);
-        self.sites.push((pc + 1, vec![w]));
+        self.sites.push((pc.saturating_add(1), vec![w]));
         self.b.mov(d, w);
         Ok(d)
     }
@@ -605,7 +606,7 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
         let w = self.fill_window(&a, 1);
         let pc = self.b.len();
         self.b.call_indirect(ty, idx, w);
-        self.sites.push((pc + 1, vec![w]));
+        self.sites.push((pc.saturating_add(1), vec![w]));
         self.b.mov(d, w);
         Ok(d)
     }
@@ -617,13 +618,13 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
         if self.sh.repl.is_some() {
             let h = self.intern(s);
             let d = self.any()?;
-            self.b.const_i64(d, h as i64);
+            self.b.const_i64(d, h.cast_signed());
             Ok(d)
         } else {
             let (ptr, len) = self.sh.pool.intern(s);
             let d = self.any()?;
             let m = self.mark();
-            let w = self.host("str_lit", &[HArg::I64(ptr as i64), HArg::I64(len as i64)])?;
+            let w = self.host("str_lit", &[HArg::I64(ptr.cast_signed()), HArg::I64(i64::from(len))])?;
             self.b.mov(d, w);
             self.release(m);
             Ok(d)
@@ -647,6 +648,7 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
 
     // ---- the function driver -------------------------------------------------------------------
 
+    #[expect(clippy::indexing_slicing, reason = "function indices are handed out by the checker for this list")]
     fn run(mut self) -> CResult<(FuncOut, Measure)> {
         let ck = self.ck;
         let (locals, nparams, name, type_idx): (&[LocalInfo], usize, String, u32) = match self.body {
@@ -685,18 +687,19 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
             Body::Provide(k) => self.gen_provide(k)?,
         }
         self.flush_deferred()?;
-        let nregs = self.lay.win_base as u32 + self.win_max as u32;
+        let nregs = u32::from(self.lay.win_base).saturating_add(u32::from(self.win_max));
         if self.lay.win_base < PROBE_RAW && nregs > MAX_REGS {
             return err(self.span, format!("this function needs {nregs} registers, the limit is {MAX_REGS}"));
         }
-        self.b.set_nregs(nregs.min(u16::MAX as u32) as u16);
+        self.b.set_nregs(crate::num::u16_of(nregs.min(u32::from(u16::MAX))));
         let measure = Measure { any: self.any_max, raw: self.raw_max, win: self.win_max };
-        let any_regs: Vec<u16> = (0..self.any_max).map(|i| self.lay.any_base + i).collect();
+        let any_regs: Vec<u16> = (0..self.any_max).map(|i| self.lay.any_base.saturating_add(i)).collect();
         let (func, lines) =
             self.b.finish(type_idx).map_err(|e| Diagnostic::error(Span::default(), format!("internal compiler error: {e}")))?;
         Ok((FuncOut { name, func, lines, sites: self.sites, any_regs, regs: self.reg_names }, measure))
     }
 
+    #[expect(clippy::indexing_slicing, reason = "indices were produced from this list, or it was sized to match")]
     fn setup_locals(&mut self, locals: &[LocalInfo], nparams: usize) -> CResult<()> {
         // arrival registers of the parameters: the first Any registers
         for _ in 0..nparams {
@@ -710,16 +713,16 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
                     let y = self.raw()?;
                     Home::Vec2(x, y)
                 }
-                Type::VecN(n) => Home::Multi(self.raw_n(*n as usize)?, *n),
+                Type::VecN(n) => Home::Multi(self.raw_n(crate::num::usize_of(*n))?, *n),
                 Type::Struct(name) | Type::OptStruct(name) => {
                     let n = self.layout(name, l.span)?.len();
                     let base = self.raw_n(n)?;
                     let flag = if matches!(l.ty, Type::OptStruct(_)) { self.raw()? } else { NOFLAG };
-                    Home::Struct(base, n as u16, flag)
+                    Home::Struct(base, crate::num::u16_of(n), flag)
                 }
-                _ => {
+                Type::Any | Type::Null | Type::Void | Type::Str | Type::List(_) | Type::Dict(..) => {
                     if l.is_param && slot < nparams {
-                        Home::Any(self.lay.any_base + slot as u16)
+                        Home::Any(self.lay.any_base.saturating_add(crate::num::u16_of(slot)))
                     } else {
                         Home::Any(self.any()?)
                     }
@@ -732,8 +735,8 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
                     self.reg_names.push((y, format!("{}.y", l.name)));
                 }
                 Home::Multi(b, n) => {
-                    for (i, c) in ["x", "y", "z", "w"].iter().enumerate().take(n as usize) {
-                        self.reg_names.push((b + i as u16, format!("{}.{c}", l.name)));
+                    for (i, c) in ["x", "y", "z", "w"].iter().enumerate().take(crate::num::usize_of(n)) {
+                        self.reg_names.push((b.saturating_add(crate::num::u16_of(i)), format!("{}.{c}", l.name)));
                     }
                 }
                 Home::Struct(b, n, flag) => {
@@ -741,9 +744,12 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
                         && let Some(lay) = structs::layout_of(self.sh.api, sn)
                     {
                         for f in &lay.fields {
-                            for k in 0..f.count as usize {
+                            for k in 0..crate::num::usize_of(f.count) {
                                 let suffix = if f.count == 1 { String::new() } else { format!("[{k}]") };
-                                self.reg_names.push((b + (f.first + k) as u16, format!("{}.{}{suffix}", l.name, f.name)));
+                                self.reg_names.push((
+                                    b.saturating_add(crate::num::u16_of(f.first.saturating_add(k))),
+                                    format!("{}.{}{suffix}", l.name, f.name),
+                                ));
                             }
                         }
                     }
@@ -757,7 +763,7 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
         }
         // typed parameters: unbox (checked) into their raw home / check the handle kind
         for (slot, l) in locals.iter().enumerate().take(nparams) {
-            let arrival = self.lay.any_base + slot as u16;
+            let arrival = self.lay.any_base.saturating_add(crate::num::u16_of(slot));
             let m = self.mark();
             match (&l.ty, self.homes[slot]) {
                 (Type::Any | Type::Null, _) => {}
@@ -785,11 +791,12 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
         };
         self.gen_block(&decl.body)?;
         let n = self.any()?;
-        self.b.const_i64(n, abi::NULL as i64);
+        self.b.const_i64(n, abi::NULL.cast_signed());
         self.b.ret(n);
         Ok(())
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the types not named here share one rule")]
     fn gen_init(&mut self, user_init: Option<usize>) -> CResult<()> {
         let ck = self.ck;
         // handle typed globals start as empty values, so reading one before its initializer
@@ -803,7 +810,7 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
                 _ => None,
             };
             if let Some(r) = v {
-                self.b.global_set(g as u32, r);
+                self.b.global_set(crate::num::u32_of(g), r);
             }
             self.release(m);
         }
@@ -814,7 +821,7 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
             self.gen_stmt(s)?;
         }
         if let Some(u) = user_init {
-            let r = self.call_func(u as u32, &[])?;
+            let r = self.call_func(crate::num::u32_of(u), &[])?;
             let _ = r;
         }
         self.b.ret(0);
@@ -825,7 +832,7 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
         // register 0 holds the f32 dt
         let dt64 = self.un(Op::F64PromoteF32, self.lay.any_base)?;
         let boxed = self.box_float(dt64)?;
-        self.call_func(user as u32, &[boxed])?;
+        self.call_func(crate::num::u32_of(user), &[boxed])?;
         self.b.ret(0);
         Ok(())
     }
@@ -842,16 +849,16 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
         let Some(info) = ck.program.scripts.get(k) else {
             return internal(self.span, "unknown script class");
         };
-        let find = |n: &str| ck.func_by_name(n).map(|i| i as u32);
+        let find = |n: &str| ck.func_by_name(n).map(crate::num::u32_of);
         let Some(new_pos) = find(&info.new_fn) else {
             return internal(self.span, "missing generated class constructor");
         };
         let ready_pos = info.ready_fn.as_deref().and_then(find);
         let update_pos = info.update_fn.as_deref().and_then(find);
-        let (a_ent, a_dt, state) = (self.lay.any_base, self.lay.any_base + 1, self.lay.any_base + 2);
+        let (a_ent, a_dt, state) = (self.lay.any_base, self.lay.any_base.saturating_add(1), self.lay.any_base.saturating_add(2));
         let ent = self.box_entity(a_ent)?;
         // the raw entity must not stay in an Any register
-        self.b.const_i64(a_ent, abi::NULL as i64);
+        self.b.const_i64(a_ent, abi::NULL.cast_signed());
         let dt64 = self.un(Op::F64PromoteF32, a_dt)?;
         let dt = self.box_float(dt64)?;
         let is_new = self.un(Op::I64Eqz, state)?;
@@ -871,6 +878,10 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
         Ok(())
     }
 
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "positions are bounded by the list `slots` was sized from; indices were produced from this list, or it was sized to match"
+    )]
     /// The `@provide` wrapper: boxes the typed arguments, calls the Buke function and unboxes
     /// its result. `str` arguments arrive as `(ptr, len)` into the scratch region, which the
     /// function's own struct marshalling reuses, so they are copied into the heap first.
@@ -887,24 +898,24 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
         let nslots: usize = info.params.iter().map(|(_, t)| t.api().lower().len()).sum();
         let mut slots = Vec::with_capacity(nslots);
         for i in 0..nslots {
-            let arrival = self.lay.any_base + i as u16;
+            let arrival = self.lay.any_base.saturating_add(crate::num::u16_of(i));
             let r = self.raw()?;
             self.b.mov(r, arrival);
-            self.b.const_i64(arrival, abi::NULL as i64);
+            self.b.const_i64(arrival, abi::NULL.cast_signed());
             slots.push(r);
         }
         let mut boxed = vec![0u16; info.params.len()];
         for strings in [true, false] {
-            let mut s = 0;
+            let mut s: usize = 0;
             for (i, (_, ty)) in info.params.iter().enumerate() {
                 let at = s;
-                s += ty.api().lower().len();
+                s = s.saturating_add(ty.api().lower().len());
                 if (*ty == AbiTy::Str) != strings {
                     continue;
                 }
                 let r = slots[at];
                 boxed[i] = match ty {
-                    AbiTy::Str => self.host_any("str_lit", &[HArg::R(r), HArg::R(slots[at + 1])])?,
+                    AbiTy::Str => self.host_any("str_lit", &[HArg::R(r), HArg::R(slots[at.saturating_add(1)])])?,
                     AbiTy::I64 => self.box_int(r)?,
                     AbiTy::I32 => {
                         let x = self.un(Op::I64ExtendI32S, r)?;
@@ -928,7 +939,7 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
                 };
             }
         }
-        let res = self.call_func(pos as u32, &boxed)?;
+        let res = self.call_func(crate::num::u32_of(pos), &boxed)?;
         let out = match info.ret {
             None => 0,
             Some(AbiTy::I64) => self.unbox_int(res)?,
@@ -958,17 +969,20 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
     fn gen_eval(&mut self) -> CResult<()> {
         let ck = self.ck;
         // hoisted: every function of this input is bound in the session dict first
-        let table_base = self.sh.repl.as_ref().map(|r| r.table_base).unwrap_or(0);
-        let session = self.sh.repl.as_ref().map(|r| r.session).unwrap_or(0);
+        let table_base = self.sh.repl.as_ref().map_or(0, |r| r.table_base);
+        let session = self.sh.repl.as_ref().map_or(0, |r| r.session);
         for (i, f) in ck.funcs.iter().enumerate() {
             let m = self.mark();
             let key = self.intern(&f.name);
             let k = self.any()?;
-            self.b.const_i64(k, key as i64);
+            self.b.const_i64(k, key.cast_signed());
             let s = self.any()?;
-            self.b.const_i64(s, session as i64);
+            self.b.const_i64(s, session.cast_signed());
             let fr = self.any()?;
-            self.b.const_i64(fr, abi::box_func(table_base + i as u32, f.params.len() as u16) as i64);
+            self.b.const_i64(
+                fr,
+                abi::box_func(table_base.saturating_add(crate::num::u32_of(i)), crate::num::u16_of(f.params.len())).cast_signed(),
+            );
             self.host("dict_set", &[HArg::R(s), HArg::R(k), HArg::R(fr)])?;
             self.release(m);
         }
@@ -978,7 +992,7 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
         // the result register must outlive the release of the last statement's temporaries
         let res = self.any()?;
         for (i, s) in stmts.iter().enumerate() {
-            if i + 1 == n
+            if i.saturating_add(1) == n
                 && let StmtKind::Expr(e) = &s.kind
             {
                 self.loc(s.span);
@@ -997,7 +1011,7 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
             self.gen_stmt(s)?;
         }
         if result.is_none() {
-            self.b.const_i64(res, abi::NULL as i64);
+            self.b.const_i64(res, abi::NULL.cast_signed());
         }
         self.b.ret(res);
         Ok(())

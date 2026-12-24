@@ -73,7 +73,12 @@ fn calc_message(k: &CalcErrorKind) -> String {
         CalcErrorKind::UnknownFunction(n) => {
             format!("unknown function `{n}`: constant expressions have no functions")
         }
-        other => format!("invalid constant expression: {other}"),
+        other @ (CalcErrorKind::UnexpectedToken(_)
+        | CalcErrorKind::UnexpectedEnd
+        | CalcErrorKind::UnclosedBracket
+        | CalcErrorKind::InvalidNumber(_)
+        | CalcErrorKind::UnknownVariable(_)
+        | CalcErrorKind::TooDeep) => format!("invalid constant expression: {other}"),
     }
 }
 
@@ -198,6 +203,7 @@ impl<'a> Fold<'a> {
 
     // ---- values ---------------------------------------------------------------------------
 
+    #[expect(clippy::indexing_slicing, reason = "indices come from the `*_by_name` maps built from the same vectors")]
     /// The value of the `i`-th const (evaluated once).
     pub(super) fn const_value(&mut self, env: &Env, diags: &mut Vec<Diagnostic>, i: usize) -> FRes<Val> {
         match self.cstate.get(i) {
@@ -218,11 +224,11 @@ impl<'a> Fold<'a> {
     pub(super) fn operand_value(&mut self, env: &Env, diags: &mut Vec<Diagnostic>, op: &Operand) -> FRes<Val> {
         match op {
             Operand::Int(v, _) => Ok(Val::Int(*v)),
-            Operand::Char(c, _) => Ok(Val::Int(*c as i128)),
+            Operand::Char(c, _) => Ok(Val::Int(i128::from(u32::from(*c)))),
             Operand::Float(t, _) => Ok(Val::Float(t.clone())),
             Operand::Name(id) => self.lookup(env, diags, &id.name, id.span),
             Operand::Expr(ce) => self.expression(env, diags, ce),
-            other => {
+            other @ (Operand::Str(..) | Operand::Call(_) | Operand::Labels(..) | Operand::Tuple(..) | Operand::Signature(_)) => {
                 diags.push(env.err(other.span(), format!("expected an integer, a float or a constant, found {}", describe(other))));
                 Err(Fail::Reported)
             }
@@ -283,6 +289,7 @@ impl<'a> Fold<'a> {
         }
     }
 
+    #[expect(clippy::indexing_slicing, reason = "indices come from the `*_by_name` maps built from the same vectors")]
     fn cycle(&self, env: &Env, diags: &mut Vec<Diagnostic>, name: &str, span: Span) -> Fail {
         let from = self.stack.iter().position(|n| n == name).unwrap_or(0);
         let mut path: Vec<&str> = self.stack[from..].iter().map(String::as_str).collect();
@@ -291,6 +298,7 @@ impl<'a> Fold<'a> {
         Fail::Reported
     }
 
+    #[expect(clippy::indexing_slicing, reason = "indices come from the `*_by_name` maps built from the same vectors")]
     /// The value of the name `name` used at `span`.
     fn lookup(&mut self, env: &Env, diags: &mut Vec<Diagnostic>, name: &str, span: Span) -> FRes<Val> {
         if let Some(&i) = self.const_by_name.get(name) {
@@ -348,6 +356,8 @@ impl<'a> Fold<'a> {
 
     // ---- data sizes -----------------------------------------------------------------------
 
+    #[expect(clippy::indexing_slicing, reason = "indices come from the `*_by_name` maps built from the same vectors")]
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other operand is the reported error")]
     /// The size in bytes the `i`-th data item occupies (depends only on the count and kind of
     /// its values; `resb` evaluates its size).
     pub(super) fn data_len(&mut self, env: &Env, diags: &mut Vec<Diagnostic>, i: usize) -> u64 {
@@ -359,11 +369,11 @@ impl<'a> Fold<'a> {
         let d = self.datas[i];
         self.dstate[i] = St::Busy;
         self.stack.push(d.name.name.clone());
-        let n = d.values.len() as u64;
+        let n = crate::num::u64_of(d.values.len());
         let len = match d.kind {
             DataKind::Resb => match d.values.as_slice() {
                 [one] => match self.int_now(env, diags, one) {
-                    Some(v) => match u64::try_from(v).ok().filter(|c| *c <= u64::from(u32::MAX)) {
+                    Some(v) => match u64::try_from(v).ok().filter(|c| u32::try_from(*c).is_ok()) {
                         Some(c) => c,
                         None => {
                             diags.push(env.err(one.span(), format!("`resb` size {v} is out of range")));
@@ -377,7 +387,7 @@ impl<'a> Fold<'a> {
                     0
                 }
             },
-            _ => {
+            DataKind::Db | DataKind::Dw | DataKind::Dd | DataKind::Dq => {
                 if d.values.is_empty() {
                     diags.push(env.err(d.kind_span, format!("`{}` needs at least one value", d.kind.name())));
                 }
@@ -386,13 +396,13 @@ impl<'a> Fold<'a> {
                         .values
                         .iter()
                         .map(|v| match v {
-                            Operand::Str(b, _) => b.len() as u64,
+                            Operand::Str(b, _) => crate::num::u64_of(b.len()),
                             _ => 1,
                         })
                         .sum(),
-                    DataKind::Dw => 2 * n,
-                    DataKind::Dd => 4 * n,
-                    _ => 8 * n,
+                    DataKind::Dw => n.saturating_mul(2),
+                    DataKind::Dd => n.saturating_mul(4),
+                    DataKind::Dq | DataKind::Resb => n.saturating_mul(8),
                 }
             }
         };
@@ -403,6 +413,7 @@ impl<'a> Fold<'a> {
 
     // ---- struct layouts -------------------------------------------------------------------
 
+    #[expect(clippy::indexing_slicing, reason = "indices come from the `*_by_name` maps built from the same vectors")]
     /// The C layout of the `i`-th struct (computed once): the descriptor (`None` after an
     /// error) and whether the name counts as declared (`false` only for a struct that is too
     /// large). The caller has already checked the struct's name.
@@ -451,7 +462,7 @@ impl<'a> Fold<'a> {
             let count = match &f.count {
                 None => 1u32,
                 Some(op) => match self.int_now(env, diags, op) {
-                    Some(n) if (1..=i128::from(u32::MAX)).contains(&n) => n as u32,
+                    Some(n) if (1..=i128::from(u32::MAX)).contains(&n) => crate::num::u32_of(n),
                     Some(n) => {
                         diags.push(env.err(op.span(), format!("array length {n} must be at least 1")));
                         ok = false;

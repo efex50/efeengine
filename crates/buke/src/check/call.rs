@@ -2,13 +2,14 @@
 
 use super::*;
 
-impl<'a> Checker<'a> {
+impl Checker<'_> {
     pub(super) fn check_args_loosely(&mut self, args: &[Arg]) {
         for a in args {
             self.value_with(&a.value, None);
         }
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
     pub(super) fn call_expr(&mut self, e: &Expr, callee: &Expr, args: &[Arg]) -> Type {
         match &callee.kind {
             ExprKind::Name(n) => {
@@ -21,7 +22,7 @@ impl<'a> Checker<'a> {
                     self.set_sym(callee.id, sym);
                 }
                 match b.kind {
-                    BKind::Func(i) => self.call_user(e, i as usize, args),
+                    BKind::Func(i) => self.call_user(e, crate::num::usize_of(i), args),
                     BKind::SessionFunc(min, max) => {
                         let given = args.len();
                         if args.iter().any(|a| a.name.is_some()) {
@@ -43,7 +44,7 @@ impl<'a> Checker<'a> {
                         self.check_args_loosely(args);
                         Type::Any
                     }
-                    _ => {
+                    BKind::Local(_) | BKind::Global(_) | BKind::Const(_) | BKind::PendingConst | BKind::SessionVar => {
                         self.error(callee.span, format!("`{n}` is not a function (calling values is not supported yet)"));
                         self.check_args_loosely(args);
                         Type::Any
@@ -77,6 +78,10 @@ impl<'a> Checker<'a> {
 
     // ---- structs and the engine binder -----------------------------------------------------
 
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "positions are bounded by the list `slots` was sized from; `k` is a position in `lay.fields`"
+    )]
     /// `Name(args)` for an engine struct: positional in field order and/or keywords.
     pub(super) fn call_struct_ctor(&mut self, e: &Expr, name: &str, args: &[Arg]) -> Type {
         let ty = Type::Struct(name.to_string());
@@ -93,7 +98,7 @@ impl<'a> Checker<'a> {
             let field = match &a.name {
                 None => {
                     let k = positional;
-                    positional += 1;
+                    positional = positional.saturating_add(1);
                     if k < nf {
                         Some(k)
                     } else {
@@ -112,7 +117,7 @@ impl<'a> Checker<'a> {
             };
             match field {
                 Some(k) if slot[k].is_some() => {
-                    let at = a.name.as_ref().map(|n| n.span).unwrap_or(a.value.span);
+                    let at = a.name.as_ref().map_or(a.value.span, |n| n.span);
                     self.error(at, format!("`{}` was given twice", lay.fields[k].name));
                     ok = false;
                 }
@@ -148,6 +153,7 @@ impl<'a> Checker<'a> {
         ty
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
     /// The `(namespace, function)` an engine call's callee refers to.
     pub(super) fn engine_callee(&self, callee: &Expr) -> Option<(String, String)> {
         match &callee.kind {
@@ -157,7 +163,7 @@ impl<'a> Checker<'a> {
             },
             ExprKind::Attr(..) => match self.try_path(callee)? {
                 PathRes::Func(a, b) => Some((a, b)),
-                _ => None,
+                PathRes::Namespace(_) | PathRes::Missing(_) => None,
             },
             _ => None,
         }
@@ -216,6 +222,8 @@ impl<'a> Checker<'a> {
         }
     }
 
+    #[expect(clippy::indexing_slicing, reason = "the arity was checked before the arguments are indexed")]
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the types not named here share one rule")]
     /// The high-level `engine.world.*` / `engine.events.*` calls (the binder): struct values
     /// and type names instead of component ids and pointers.
     pub(super) fn call_binder(&mut self, e: &Expr, ns: &str, name: &str, args: &[Arg]) -> Type {
@@ -228,7 +236,7 @@ impl<'a> Checker<'a> {
             _ => Type::Int,
         };
         if let Some(a) = args.iter().find(|a| a.name.is_some()) {
-            let sp = a.name.as_ref().map(|n| n.span).unwrap_or(e.span);
+            let sp = a.name.as_ref().map_or(e.span, |n| n.span);
             self.error(sp, format!("keyword arguments are not supported for engine function `{q}`"));
         }
         let want = match name {
@@ -314,7 +322,9 @@ impl<'a> Checker<'a> {
         }
     }
 
+    #[expect(clippy::indexing_slicing, reason = "the arity was checked before the arguments are indexed")]
     /// `for ev in events.read(T):` — returns the event payload struct.
+    #[expect(clippy::option_option, reason = "not a read loop, or one with an optional struct name")]
     pub(super) fn events_read_loop(&mut self, iter: &Expr) -> Option<Option<String>> {
         let ExprKind::Call { callee, args } = &iter.kind else { return None };
         let (ns, name) = self.engine_callee(callee)?;
@@ -338,6 +348,10 @@ impl<'a> Checker<'a> {
         self.error(e.span, format!("`{name}` takes {} but {given} {} given", arity_text(min, max), was_were(given)));
     }
 
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "function indices are handed out by the checker for this list; positions are bounded by the list `slots` was sized from; the parameter count was checked, or the position comes from the same list"
+    )]
     pub(super) fn call_user(&mut self, e: &Expr, idx: usize, args: &[Arg]) -> Type {
         let (name, params, ret) = {
             let f = &self.funcs[idx];
@@ -362,7 +376,7 @@ impl<'a> Checker<'a> {
                         self.error(a.value.span, format!("too many arguments: `{name}` takes {}", arity_text(min, n)));
                         ok = false;
                     }
-                    positional += 1;
+                    positional = positional.saturating_add(1);
                 }
                 Some(kw) => match params.iter().position(|p| p.name == kw.name) {
                     None => {
@@ -417,6 +431,7 @@ impl<'a> Checker<'a> {
         })
     }
 
+    #[expect(clippy::indexing_slicing, reason = "indexed in the arm for one result")]
     pub(super) fn call_engine(&mut self, e: &Expr, ns: &str, name: &str, args: &[Arg]) -> Type {
         let Some(f) = self.api.function(ns, name) else {
             self.error(e.span, format!("unknown engine function `{ns}.{name}`"));
@@ -430,7 +445,7 @@ impl<'a> Checker<'a> {
         let results = f.results.clone();
         let q = format!("{ns}.{name}");
         if let Some(a) = args.iter().find(|a| a.name.is_some()) {
-            let sp = a.name.as_ref().map(|n| n.span).unwrap_or(e.span);
+            let sp = a.name.as_ref().map_or(e.span, |n| n.span);
             self.error(sp, format!("keyword arguments are not supported for engine function `{q}`"));
         }
         if args.len() != params.len() {
@@ -475,10 +490,12 @@ impl<'a> Checker<'a> {
         }
     }
 
+    #[expect(clippy::indexing_slicing, reason = "`tys` has one entry per argument and the arity was checked")]
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the types not named here share one rule")]
     pub(super) fn call_builtin(&mut self, e: &Expr, b: Builtin, args: &[Arg]) -> Type {
         let name = b.name();
         if let Some(a) = args.iter().find(|a| a.name.is_some()) {
-            let sp = a.name.as_ref().map(|n| n.span).unwrap_or(e.span);
+            let sp = a.name.as_ref().map_or(e.span, |n| n.span);
             self.error(sp, format!("`{name}` does not take keyword arguments"));
         }
         let want = match b {
@@ -487,7 +504,7 @@ impl<'a> Checker<'a> {
             Builtin::Vec3 => Some(3),
             Builtin::Vec4 => Some(4),
             Builtin::GcCollect => Some(0),
-            _ => Some(1),
+            Builtin::Repr | Builtin::Str | Builtin::Int | Builtin::Float | Builtin::Len | Builtin::TypeOf | Builtin::Abs => Some(1),
         };
         let count_ok = match want {
             Some(n) => args.len() == n,
@@ -585,7 +602,7 @@ impl<'a> Checker<'a> {
         let ot = self.value_with(obj, None);
         let name = field.name.as_str();
         if let Some(a) = args.iter().find(|a| a.name.is_some()) {
-            let sp = a.name.as_ref().map(|n| n.span).unwrap_or(e.span);
+            let sp = a.name.as_ref().map_or(e.span, |n| n.span);
             self.error(sp, format!("method `{name}` does not take keyword arguments"));
         }
         // (kind, parameter types, min args, result type)

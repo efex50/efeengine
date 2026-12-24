@@ -118,7 +118,12 @@ fn get_strs(t: &Table, key: &str, table: &str) -> Result<Option<Vec<String>>, St
             .iter()
             .map(|v| match v {
                 toml::Value::String(s) => Ok(s.clone()),
-                _ => Err(format!("mod.toml: `{key}` in [{table}] must be an array of strings")),
+                toml::Value::Integer(_)
+                | toml::Value::Float(_)
+                | toml::Value::Boolean(_)
+                | toml::Value::Datetime(_)
+                | toml::Value::Array(_)
+                | toml::Value::Table(_) => Err(format!("mod.toml: `{key}` in [{table}] must be an array of strings")),
             })
             .collect::<Result<Vec<_>, _>>()
             .map(Some),
@@ -301,7 +306,7 @@ pub fn read_mod_toml(text: &str) -> Result<ModToml, String> {
             build.entry = e;
         }
         if let Some(w) = wasm {
-            build.entry = w.clone();
+            build.entry.clone_from(&w);
             build.wasm = Some(w);
         }
         if let Some(n) = get_int(b, "scratch", "build")? {
@@ -328,10 +333,12 @@ pub fn inside(path: &str, what: &str) -> Result<Vec<String>, String> {
     for c in Path::new(path).components() {
         match c {
             Component::Normal(s) => {
-                segs.push(s.to_str().ok_or_else(|| format!("[build] {what}: `{path}` is not valid UTF-8"))?.to_string())
+                segs.push(s.to_str().ok_or_else(|| format!("[build] {what}: `{path}` is not valid UTF-8"))?.to_string());
             }
             Component::CurDir => {}
-            _ => return Err(format!("[build] {what}: `{path}` must stay inside the mod folder (no absolute path, no `..`)")),
+            Component::Prefix(_) | Component::RootDir | Component::ParentDir => {
+                return Err(format!("[build] {what}: `{path}` must stay inside the mod folder (no absolute path, no `..`)"))
+            }
         }
     }
     if segs.is_empty() {
@@ -401,7 +408,7 @@ impl<'a> LimitedSource<'a> {
             max_bytes: limits.max_total_bytes,
             files: Cell::new(0),
             bytes: Cell::new(0),
-            seen: Default::default(),
+            seen: std::cell::RefCell::default(),
         }
     }
 
@@ -409,8 +416,8 @@ impl<'a> LimitedSource<'a> {
         if self.seen.borrow().contains(path) {
             return Ok(());
         }
-        let files = self.files.get() + 1;
-        let bytes = self.bytes.get().saturating_add(len as u64);
+        let files = self.files.get().saturating_add(1);
+        let bytes = self.bytes.get().saturating_add(crate::num::u64_of(len));
         if files > self.max_files {
             return Err(format!("too many files (limit {}) at `{path}`", self.max_files));
         }
@@ -455,7 +462,7 @@ pub fn asm_options<'a>(api: Option<&'a ApiIndex>, limits: &BuildLimits) -> AsmOp
 /// `[build] api` entries are checked with [`inside`] and otherwise ignored.
 pub fn prepare_mod(src: &dyn FileSource, limits: &BuildLimits) -> Result<PreparedMod, String> {
     let text = src.read("mod.toml").map_err(|e| format!("mod.toml: {e}"))?;
-    if text.len() as u64 > limits.max_total_bytes {
+    if crate::num::u64_of(text.len()) > limits.max_total_bytes {
         return Err(format!("mod.toml: larger than {} bytes", limits.max_total_bytes));
     }
     let mt = read_mod_toml(&text)?;
@@ -515,7 +522,7 @@ pub fn finish_mod(
         }
         efemod::container::validate_entry_name(&format!("assets/{rel}"), &read_limits).map_err(|e| format!("asset `{rel}`: {e}"))?;
         let data = src.read_bytes(&format!("{dir}/{rel}")).map_err(|e| format!("asset `{rel}`: {e}"))?;
-        total = total.saturating_add(data.len() as u64);
+        total = total.saturating_add(crate::num::u64_of(data.len()));
         if total > limits.max_total_bytes {
             return Err(format!("assets: too many bytes (limit {})", limits.max_total_bytes));
         }
@@ -613,14 +620,15 @@ fn collect_files(dir: &Path, rel: &str, out: &mut Vec<(String, std::path::PathBu
         .map_err(|e| format!("{}: {e}", dir.display()))?
         .collect::<Result<_, _>>()
         .map_err(|e| format!("{}: {e}", dir.display()))?;
-    entries.sort_by_key(|e| e.file_name());
+    entries.sort_by_key(std::fs::DirEntry::file_name);
     for e in entries {
-        let name = e.file_name().into_string().map_err(|n| format!("{}: file name {n:?} is not valid UTF-8", dir.display()))?;
+        let name = e
+            .file_name()
+            .into_string()
+            .map_err(|n| format!("{}: file name {} is not valid UTF-8", dir.display(), Path::new(&n).display()))?;
         let ty = e.file_type().map_err(|e2| format!("{}: {e2}", e.path().display()))?;
         let rel_name = if rel.is_empty() { name } else { format!("{rel}/{name}") };
-        if ty.is_symlink() {
-            continue;
-        } else if ty.is_dir() {
+        if ty.is_dir() {
             collect_files(&e.path(), &rel_name, out)?;
         } else if ty.is_file() {
             out.push((rel_name, e.path()));

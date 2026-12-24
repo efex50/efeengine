@@ -42,7 +42,7 @@ pub use types::*;
 /// compile only if no returned diagnostic is an error. With `session` the program is a REPL
 /// input: top-level `var`/`const`/`func` define late-bound session names.
 pub fn check_program(program: Program, api: &ApiIndex, session: Option<&SessionEnv>) -> (Checked, Vec<Diagnostic>) {
-    let n = program.node_count as usize;
+    let n = crate::num::usize_of(program.node_count);
     let mut ck = Checker {
         api,
         env: session,
@@ -153,7 +153,7 @@ struct Checker<'a> {
     own_types: HashMap<String, String>,
 }
 
-impl<'a> Checker<'a> {
+impl Checker<'_> {
     fn error(&mut self, span: Span, msg: impl Into<String>) {
         self.diags.push(Diagnostic::error(span, msg));
     }
@@ -177,7 +177,7 @@ impl<'a> Checker<'a> {
     }
 
     fn const_of(&self, id: ExprId) -> Option<ConstValue> {
-        self.consts.get(id.idx()).and_then(|c| c.clone())
+        self.consts.get(id.idx()).and_then(std::clone::Clone::clone)
     }
 
     fn ns_exists(&self, path: &str) -> bool {
@@ -277,7 +277,7 @@ impl<'a> Checker<'a> {
     /// Declares a local in the innermost scope. A slot is always allocated so parameter slots
     /// line up with parameter positions even after a duplicate-name error.
     fn declare_local(&mut self, name: &Ident, ty: Type, mutable: bool, is_param: bool) -> u32 {
-        let slot = self.ctx.locals.len() as u32;
+        let slot = crate::num::u32_of(self.ctx.locals.len());
         self.ctx.locals.push(LocalInfo { name: name.name.clone(), ty: ty.clone(), span: name.span, is_param, mutable });
         self.set_ty(name.id, ty.clone());
         self.set_sym(name.id, Symbol::Local(slot));
@@ -341,7 +341,7 @@ impl<'a> Checker<'a> {
                 TyCtx::Param => self.error(t.span, format!("{n} is not supported as a parameter type in B1 (only in typed locals)")),
                 TyCtx::Ret => self.error(t.span, format!("{n} is not supported as a return type in B1 (only in typed locals)")),
                 TyCtx::Element => {
-                    self.error(t.span, format!("{n} is not supported as a List/Dict element type in B1 (only in typed locals)"))
+                    self.error(t.span, format!("{n} is not supported as a List/Dict element type in B1 (only in typed locals)"));
                 }
                 TyCtx::Var => {}
             }
@@ -425,6 +425,7 @@ fn block_returns(b: &Block) -> bool {
     b.stmts.iter().any(stmt_returns)
 }
 
+#[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
 fn stmt_returns(s: &Stmt) -> bool {
     match &s.kind {
         StmtKind::Return(_) => true,
@@ -438,6 +439,7 @@ fn stmt_returns(s: &Stmt) -> bool {
     }
 }
 
+#[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
 /// A `break` that belongs to the loop whose body is `b` (not to a nested loop).
 fn contains_break(b: &Block) -> bool {
     b.stmts.iter().any(|s| match &s.kind {

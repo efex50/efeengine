@@ -37,6 +37,7 @@ const ITEM_KEYWORDS: [&str; 12] =
 /// named after one of them gets an error that says so.
 const NEW_KEYWORDS: [&str; 5] = ["use", "pub", "provide", "struct", "scratch"];
 
+#[expect(clippy::wildcard_enum_match_arm, reason = "only the named shapes differ")]
 /// The operand position (0-based) of an instruction that is a constant expression: the offset
 /// of a load or store, the value of a `const.T`.
 fn const_operand_index(mnemonic: &str) -> Option<usize> {
@@ -48,6 +49,7 @@ fn const_operand_index(mnemonic: &str) -> Option<usize> {
     }
 }
 
+#[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
 /// Can `kind` follow an operand inside one constant expression? (An operator, or a literal
 /// that starts with `-`, which the lexer reads as a negative number.)
 fn continues_expr(kind: &TokenKind) -> bool {
@@ -95,9 +97,9 @@ pub(super) fn parse(tokens: &[Token], src: &str, file: &str) -> (Module, Vec<Dia
 /// How a token is named in "found ..." messages.
 fn describe(kind: &TokenKind) -> String {
     match kind {
-        TokenKind::Name(n) => format!("`{}`", n),
-        TokenKind::Int(v) => format!("`{}`", v),
-        TokenKind::Float(s) => format!("`{}`", s),
+        TokenKind::Name(n) => format!("`{n}`"),
+        TokenKind::Int(v) => format!("`{v}`"),
+        TokenKind::Float(s) => format!("`{s}`"),
         TokenKind::Char(_) => "a character literal".to_string(),
         TokenKind::Str(_) => "a string literal".to_string(),
         TokenKind::LBrace => "`{`".to_string(),
@@ -167,7 +169,7 @@ impl<'a> Parser<'a> {
     fn bump(&mut self) -> Span {
         let tok = self.tok();
         if self.pos < self.toks.len() {
-            self.pos += 1;
+            self.pos = self.pos.saturating_add(1);
         }
         if !matches!(tok.kind, TokenKind::Newline | TokenKind::Eof) {
             self.prev = tok.span;
@@ -186,8 +188,8 @@ impl<'a> Parser<'a> {
     fn is_closing_brace(&self, i: usize) -> bool {
         let kind_at = |j: usize| self.toks.get(j).map(|t| &t.kind);
         matches!(kind_at(i), Some(TokenKind::RBrace))
-            && matches!(kind_at(i + 1), None | Some(TokenKind::Newline) | Some(TokenKind::Eof))
-            && (i == 0 || matches!(kind_at(i - 1), Some(TokenKind::Newline) | Some(TokenKind::Comma)))
+            && matches!(kind_at(i.saturating_add(1)), None | Some(TokenKind::Newline | TokenKind::Eof))
+            && (i == 0 || matches!(kind_at(i.saturating_sub(1)), Some(TokenKind::Newline | TokenKind::Comma)))
     }
 
     // ---- diagnostics --------------------------------------------------------------------
@@ -203,7 +205,8 @@ impl<'a> Parser<'a> {
             return;
         }
         self.reported.push(span.line);
-        let text = if span.line == 0 { "" } else { self.lines.get(span.line as usize - 1).copied().unwrap_or("") };
+        let text =
+            if span.line == 0 { "" } else { self.lines.get(crate::num::usize_of(span.line).saturating_sub(1)).copied().unwrap_or("") };
         let mut d = Diagnostic::with_line(self.file, text, span, msg);
         d.note = note;
         self.diags.push(d);
@@ -222,6 +225,7 @@ impl<'a> Parser<'a> {
         self.error(tok.span, msg)
     }
 
+    #[expect(clippy::needless_pass_by_value, reason = "callers pass variant literals")]
     fn expect_tok(&mut self, kind: TokenKind, what: &str) -> PResult<Span> {
         if self.at(&kind) {
             Ok(self.bump())
@@ -245,7 +249,7 @@ impl<'a> Parser<'a> {
             self.eat_newline();
             Ok(())
         } else {
-            Err(self.expected(&format!("end of line after {}", after)))
+            Err(self.expected(&format!("end of line after {after}")))
         }
     }
 
@@ -291,7 +295,7 @@ impl<'a> Parser<'a> {
         while !self.at_eol() {
             self.bump();
         }
-        let opens_block = self.pos > 0 && matches!(self.toks.get(self.pos - 1).map(|t| &t.kind), Some(TokenKind::LBrace));
+        let opens_block = self.pos > 0 && matches!(self.toks.get(self.pos.saturating_sub(1)).map(|t| &t.kind), Some(TokenKind::LBrace));
         self.eat_newline();
         if opens_block {
             self.skip_body();

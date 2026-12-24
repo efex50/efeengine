@@ -86,6 +86,7 @@ pub enum Tok {
 }
 
 impl Tok {
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     /// Source text of keywords and punctuation (`None` for tokens with a payload or structure).
     pub fn text(&self) -> Option<&'static str> {
         Some(match self {
@@ -151,6 +152,7 @@ impl Tok {
         })
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     /// A human description for "expected X, found Y" messages.
     pub fn describe(&self) -> String {
         match self {
@@ -247,12 +249,12 @@ fn is_ident_char(c: char) -> bool {
 impl Lexer {
     fn new(src: &str) -> Lexer {
         let mut chars = Vec::with_capacity(src.len());
-        let mut offs = Vec::with_capacity(src.len() + 1);
+        let mut offs = Vec::with_capacity(src.len().saturating_add(1));
         for (b, c) in src.char_indices() {
             chars.push(c);
-            offs.push(b as u32);
+            offs.push(crate::num::u32_of(b));
         }
-        offs.push(src.len() as u32);
+        offs.push(crate::num::u32_of(src.len()));
         Lexer {
             chars,
             offs,
@@ -273,17 +275,18 @@ impl Lexer {
     }
 
     fn peek_at(&self, n: usize) -> Option<char> {
-        self.chars.get(self.i + n).copied()
+        self.chars.get(self.i.saturating_add(n)).copied()
     }
 
+    #[expect(clippy::indexing_slicing, reason = "`start <= i <= chars.len()` and `offs` has one more entry than `chars`")]
     /// Span of the chars `start..end` on the current line.
     fn span(&self, start: usize, end: usize) -> Span {
         let end = end.min(self.chars.len());
         let start = start.min(end);
         Span {
             line: self.line,
-            col: (start.saturating_sub(self.line_start) + 1) as u32,
-            len: (end - start) as u32,
+            col: crate::num::u32_of(start.saturating_sub(self.line_start).saturating_add(1)),
+            len: crate::num::u32_of(end.saturating_sub(start)),
             lo: self.offs[start],
             hi: self.offs[end],
         }
@@ -298,6 +301,7 @@ impl Lexer {
         self.line_has_tokens = true;
     }
 
+    #[expect(clippy::indexing_slicing, reason = "`start <= i <= chars.len()` and `offs` has one more entry than `chars`")]
     fn run(&mut self) {
         while self.i < self.chars.len() {
             if self.at_line_start && self.brackets.is_empty() {
@@ -307,33 +311,33 @@ impl Lexer {
             let c = self.chars[self.i];
             match c {
                 '\n' => {
-                    self.i += 1;
+                    self.i = self.i.saturating_add(1);
                     if self.brackets.is_empty() && self.line_has_tokens {
-                        let sp = self.span(self.i - 1, self.i);
+                        let sp = self.span(self.i.saturating_sub(1), self.i);
                         self.toks.push(Token { tok: Tok::Newline, span: sp });
                         self.line_has_tokens = false;
                     }
-                    self.line += 1;
+                    self.line = self.line.saturating_add(1);
                     self.line_start = self.i;
                     self.at_line_start = self.brackets.is_empty();
                 }
-                ' ' | '\t' | '\r' | '\u{c}' => self.i += 1,
+                ' ' | '\t' | '\r' | '\u{c}' => self.i = self.i.saturating_add(1),
                 '#' => {
                     while let Some(c) = self.peek() {
                         if c == '\n' {
                             break;
                         }
-                        self.i += 1;
+                        self.i = self.i.saturating_add(1);
                     }
                 }
                 '"' | '\'' => {
                     let start = self.i;
-                    self.i += 1;
+                    self.i = self.i.saturating_add(1);
                     // a `"""` string may end on a later line: the token's position is where it opens
                     let open = self.span(start, self.i);
                     let (tok, ok) = self.string(start, c);
                     let end = self.i.min(self.chars.len());
-                    let span = Span { len: (end - start) as u32, hi: self.offs[end], ..open };
+                    let span = Span { len: crate::num::u32_of(end.saturating_sub(start)), hi: self.offs[end], ..open };
                     self.push(if ok { tok } else { Tok::Error }, span);
                 }
                 c if c.is_ascii_digit() => self.number(),
@@ -368,17 +372,17 @@ impl Lexer {
         let mut saw_tab = false;
         while let Some(c) = self.peek() {
             match c {
-                ' ' => width += 1,
+                ' ' => width = width.saturating_add(1),
                 '\t' => {
-                    width += 4;
+                    width = width.saturating_add(4);
                     saw_tab = true;
                 }
                 _ => break,
             }
-            self.i += 1;
+            self.i = self.i.saturating_add(1);
         }
         match self.peek() {
-            None | Some('\n') | Some('\r') | Some('#') => return,
+            None | Some('\n' | '\r' | '#') => return,
             _ => {}
         }
         if saw_tab {
@@ -402,19 +406,20 @@ impl Lexer {
         }
     }
 
+    #[expect(clippy::indexing_slicing, reason = "`start <= i <= chars.len()` and `offs` has one more entry than `chars`")]
     fn ident(&mut self) {
         let start = self.i;
         while let Some(c) = self.peek() {
             if !is_ident_char(c) {
                 break;
             }
-            self.i += 1;
+            self.i = self.i.saturating_add(1);
         }
         let text: String = self.chars[start..self.i].iter().collect();
         // f"..." strings are not supported yet.
-        if text == "f" && matches!(self.peek(), Some('"') | Some('\'')) {
+        if text == "f" && matches!(self.peek(), Some('"' | '\'')) {
             let q = self.chars[self.i];
-            self.i += 1;
+            self.i = self.i.saturating_add(1);
             let _ = self.string(start, q);
             let sp = self.span(start, self.i);
             self.error(sp, "f-strings are not supported yet");
@@ -432,6 +437,7 @@ impl Lexer {
         }
     }
 
+    #[expect(clippy::indexing_slicing, reason = "`start <= i <= chars.len()` and `offs` has one more entry than `chars`")]
     fn number(&mut self) {
         let start = self.i;
         let c0 = self.chars[self.i];
@@ -443,11 +449,11 @@ impl Lexer {
             _ => 10,
         };
         if radix != 10 {
-            self.i += 2;
+            self.i = self.i.saturating_add(2);
             let dstart = self.i;
             while let Some(c) = self.peek() {
                 if c.is_alphanumeric() || c == '_' {
-                    self.i += 1;
+                    self.i = self.i.saturating_add(1);
                 } else {
                     break;
                 }
@@ -483,7 +489,7 @@ impl Lexer {
         // A fraction needs a digit after the dot, so `0..10` stays `0`, `..`, `10`.
         if self.peek() == Some('.') && self.peek_at(1).is_some_and(|c| c.is_ascii_digit()) {
             is_float = true;
-            self.i += 1;
+            self.i = self.i.saturating_add(1);
             self.eat_digits();
         }
         if matches!(self.peek(), Some('e' | 'E')) {
@@ -491,14 +497,14 @@ impl Lexer {
             let d = self.peek_at(if sign { 2 } else { 1 });
             if d.is_some_and(|c| c.is_ascii_digit()) {
                 is_float = true;
-                self.i += if sign { 2 } else { 1 };
+                self.i = self.i.saturating_add(if sign { 2 } else { 1 });
                 self.eat_digits();
             }
         }
         // `12abc` and friends.
         if self.peek().is_some_and(is_ident_start) {
             while self.peek().is_some_and(is_ident_char) {
-                self.i += 1;
+                self.i = self.i.saturating_add(1);
             }
             let sp = self.span(start, self.i);
             let text: String = self.chars[start..self.i].iter().collect();
@@ -529,10 +535,11 @@ impl Lexer {
 
     fn eat_digits(&mut self) {
         while self.peek().is_some_and(|c| c.is_ascii_digit() || c == '_') {
-            self.i += 1;
+            self.i = self.i.saturating_add(1);
         }
     }
 
+    #[expect(clippy::indexing_slicing, reason = "`start <= i <= chars.len()` and `offs` has one more entry than `chars`")]
     /// Lexes the rest of a string whose opening quote (at `self.i - 1`) is consumed. `start` is
     /// where the token began (for error spans). Returns the token and whether it is valid.
     /// Three quotes open a string that may span lines (docstrings); its text is kept verbatim,
@@ -541,9 +548,9 @@ impl Lexer {
         let mut out = String::new();
         let mut ok = true;
         let triple = self.peek() == Some(quote) && self.peek_at(1) == Some(quote);
-        let open = self.span(start, start + if triple { 3 } else { 1 });
+        let open = self.span(start, start.saturating_add(if triple { 3 } else { 1 }));
         if triple {
-            self.i += 2;
+            self.i = self.i.saturating_add(2);
         }
         loop {
             match self.peek() {
@@ -551,11 +558,11 @@ impl Lexer {
                     self.error(open, "unterminated string literal");
                     return (Tok::Error, false);
                 }
-                Some('\r') if triple && self.peek_at(1) == Some('\n') => self.i += 1,
+                Some('\r') if triple && self.peek_at(1) == Some('\n') => self.i = self.i.saturating_add(1),
                 Some('\n') if triple => {
                     out.push('\n');
-                    self.i += 1;
-                    self.line += 1;
+                    self.i = self.i.saturating_add(1);
+                    self.line = self.line.saturating_add(1);
                     self.line_start = self.i;
                 }
                 None | Some('\n') => {
@@ -569,18 +576,18 @@ impl Lexer {
                     return (Tok::Error, false);
                 }
                 Some(c) if c == quote && (!triple || (self.peek_at(1) == Some(quote) && self.peek_at(2) == Some(quote))) => {
-                    self.i += if triple { 3 } else { 1 };
+                    self.i = self.i.saturating_add(if triple { 3 } else { 1 });
                     return (Tok::Str(out), ok);
                 }
                 Some('\\') => {
                     let esc = self.i;
-                    self.i += 1;
+                    self.i = self.i.saturating_add(1);
                     let Some(n) = self.peek() else {
                         let sp = self.span(start, self.i);
                         self.error(sp, "unterminated string literal");
                         return (Tok::Error, false);
                     };
-                    self.i += 1;
+                    self.i = self.i.saturating_add(1);
                     match n {
                         'n' => out.push('\n'),
                         't' => out.push('\t'),
@@ -596,15 +603,15 @@ impl Lexer {
                                 ok = false;
                                 continue;
                             }
-                            self.i += 1;
+                            self.i = self.i.saturating_add(1);
                             let hs = self.i;
                             while self.peek().is_some_and(|c| c.is_ascii_hexdigit()) {
-                                self.i += 1;
+                                self.i = self.i.saturating_add(1);
                             }
                             let hex: String = self.chars[hs..self.i].iter().collect();
                             let closed = self.peek() == Some('}');
                             if closed {
-                                self.i += 1;
+                                self.i = self.i.saturating_add(1);
                             }
                             let sp = self.span(esc, self.i);
                             if !closed || hex.is_empty() || hex.len() > 6 {
@@ -630,7 +637,7 @@ impl Lexer {
                 }
                 Some(c) => {
                     out.push(c);
-                    self.i += 1;
+                    self.i = self.i.saturating_add(1);
                 }
             }
         }
@@ -668,23 +675,23 @@ impl Lexer {
             ('.', _, _) => (Tok::Dot, 1),
             (',', _, _) => (Tok::Comma, 1),
             ('@', _, _) => (Tok::At, 1),
-            ('(', _, _) | ('[', _, _) | ('{', _, _) => {
+            ('(' | '[' | '{', _, _) => {
                 let tok = match c {
                     '(' => Tok::LParen,
                     '[' => Tok::LBracket,
                     _ => Tok::LBrace,
                 };
-                let sp = self.span(start, start + 1);
+                let sp = self.span(start, start.saturating_add(1));
                 self.brackets.push((c, sp));
                 (tok, 1)
             }
-            (')', _, _) | (']', _, _) | ('}', _, _) => {
+            (')' | ']' | '}', _, _) => {
                 let want = match c {
                     ')' => '(',
                     ']' => '[',
                     _ => '{',
                 };
-                let sp = self.span(start, start + 1);
+                let sp = self.span(start, start.saturating_add(1));
                 match self.brackets.pop() {
                     None => self.error(sp, format!("unmatched `{c}`")),
                     Some((open, _)) if open != want => {
@@ -700,14 +707,14 @@ impl Lexer {
                 (tok, 1)
             }
             _ => {
-                self.i += 1;
+                self.i = self.i.saturating_add(1);
                 let sp = self.span(start, self.i);
                 self.error(sp, format!("unexpected character `{c}`"));
                 self.push(Tok::Error, sp);
                 return;
             }
         };
-        self.i += len;
+        self.i = self.i.saturating_add(len);
         let sp = self.span(start, self.i);
         self.push(tok, sp);
     }

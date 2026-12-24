@@ -3,6 +3,7 @@
 use super::*;
 
 impl Parser {
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn program(&mut self) -> Program {
         let mut stmts = Vec::new();
         loop {
@@ -34,6 +35,7 @@ impl Parser {
         }
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn statement(&mut self) -> PResult<Option<Stmt>> {
         match self.peek() {
             Tok::Func => self.func_stmt(),
@@ -56,6 +58,7 @@ impl Parser {
         }
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn end_of_line(&mut self) -> PResult<()> {
         match self.peek() {
             Tok::Newline => {
@@ -67,6 +70,7 @@ impl Parser {
         }
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn simple_stmt(&mut self) -> PResult<Stmt> {
         let start = self.span();
         let kind = match self.peek() {
@@ -169,6 +173,7 @@ impl Parser {
         Ok(StmtKind::FromImport { path, items })
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
     pub(super) fn expr_or_assign(&mut self) -> PResult<StmtKind> {
         let e = self.expr()?;
         if let Some(op) = assign_op(self.peek()) {
@@ -182,6 +187,7 @@ impl Parser {
         Ok(StmtKind::Expr(e))
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn suite(&mut self) -> PResult<Block> {
         if self.at(&Tok::Newline) {
             self.bump();
@@ -192,7 +198,7 @@ impl Parser {
             }
             let first = self.bump();
             self.enter()?;
-            self.nest += 1;
+            self.nest = self.nest.saturating_add(1);
             let mut stmts = Vec::new();
             loop {
                 match self.peek() {
@@ -212,14 +218,14 @@ impl Parser {
                     _ => self.stmt_into(&mut stmts),
                 }
             }
-            self.nest -= 1;
+            self.nest = self.nest.saturating_sub(1);
             self.leave();
-            let span = stmts.first().zip(stmts.last()).map(|(a, b)| a.span.join(b.span)).unwrap_or(first);
+            let span = stmts.first().zip(stmts.last()).map_or(first, |(a, b)| a.span.join(b.span));
             Ok(Block { stmts, span })
         } else {
-            self.nest += 1;
+            self.nest = self.nest.saturating_add(1);
             let s = self.simple_stmt();
-            self.nest -= 1;
+            self.nest = self.nest.saturating_sub(1);
             let s = s?;
             self.end_of_line()?;
             Ok(Block { span: s.span, stmts: vec![s] })
@@ -257,9 +263,9 @@ impl Parser {
         self.expect(&Tok::RParen)?;
         let ret = if self.eat(&Tok::Arrow) { Some(self.type_expr()?) } else { None };
         self.expect(&Tok::Colon)?;
-        self.func_depth += 1;
+        self.func_depth = self.func_depth.saturating_add(1);
         let body = self.suite();
-        self.func_depth -= 1;
+        self.func_depth = self.func_depth.saturating_sub(1);
         let body = body?;
         if nested {
             return Ok(None);
@@ -268,6 +274,7 @@ impl Parser {
         Ok(Some(Stmt { span, kind: StmtKind::Func(FuncDecl { decorators: Vec::new(), name, params, ret, body }) }))
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     /// `@name` lines followed by a `class` or `func`.
     pub(super) fn decorated_stmt(&mut self) -> PResult<Option<Stmt>> {
         let mut decorators = Vec::new();
@@ -304,6 +311,7 @@ impl Parser {
         }
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     /// `class Name:` with fields, methods and a docstring.
     pub(super) fn class_stmt(&mut self, decorators: Vec<Decorator>) -> PResult<Option<Stmt>> {
         let kw = self.bump();
@@ -363,6 +371,7 @@ impl Parser {
         Ok(Some(Stmt { span, kind: StmtKind::Class(decl) }))
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn class_member(&mut self, decl: &mut ClassDecl) -> PResult<()> {
         let start = self.span();
         match self.peek().clone() {
@@ -473,6 +482,7 @@ impl Parser {
         Ok(Stmt { span: kw.join(self.prev_span()), kind: StmtKind::ForIn { var, var2, iter: first, body } })
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn match_stmt(&mut self) -> PResult<Stmt> {
         let kw = self.bump();
         let scrutinee = self.expr()?;
@@ -484,7 +494,7 @@ impl Parser {
             return Ok(Stmt { span: kw, kind: StmtKind::Match { scrutinee, arms: Vec::new() } });
         }
         self.bump();
-        self.nest += 1;
+        self.nest = self.nest.saturating_add(1);
         let mut arms = Vec::new();
         loop {
             match self.peek() {
@@ -508,7 +518,7 @@ impl Parser {
                 }
             }
         }
-        self.nest -= 1;
+        self.nest = self.nest.saturating_sub(1);
         if arms.is_empty() {
             self.note(kw, "a `match` needs at least one arm");
         }
@@ -525,6 +535,7 @@ impl Parser {
         Ok(MatchArm { patterns, body, span: start.join(self.prev_span()) })
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn pattern(&mut self) -> PResult<Pattern> {
         let start = self.span();
         let kind = match self.peek().clone() {

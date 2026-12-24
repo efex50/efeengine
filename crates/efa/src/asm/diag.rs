@@ -39,7 +39,7 @@ impl Diagnostic {
         let text = if span.line == 0 {
             ""
         } else {
-            src.split('\n').nth(span.line as usize - 1).map(|l| l.strip_suffix('\r').unwrap_or(l)).unwrap_or("")
+            src.split('\n').nth(crate::num::usize_of(span.line).saturating_sub(1)).map_or("", |l| l.strip_suffix('\r').unwrap_or(l))
         };
         Diagnostic::with_line(file, text, span, message)
     }
@@ -79,8 +79,8 @@ fn visual_width(chars: &[char], start: usize, count: usize) -> usize {
     let mut w = 0usize;
     for i in start..start.saturating_add(count) {
         match chars.get(i) {
-            Some('\t') => w += TAB_WIDTH,
-            _ => w += 1,
+            Some('\t') => w = w.saturating_add(TAB_WIDTH),
+            _ => w = w.saturating_add(1),
         }
         if w > 100_000 {
             break;
@@ -95,21 +95,21 @@ impl fmt::Display for Diagnostic {
         if self.line == 0 {
             write!(f, "\n  --> {}", self.file)?;
             if let Some(note) = &self.note {
-                write!(f, "\n   = note: {}", note)?;
+                write!(f, "\n   = note: {note}")?;
             }
             return Ok(());
         }
         let n = self.line.to_string().len();
-        let gutter = " ".repeat(n + 2); // blank gutter, `|` follows
-        write!(f, "\n{}--> {}:{}:{}", " ".repeat(n + 1), self.file, self.line, self.column)?;
-        write!(f, "\n{}|", gutter)?;
+        let gutter = " ".repeat(n.saturating_add(2)); // blank gutter, `|` follows
+        write!(f, "\n{}--> {}:{}:{}", " ".repeat(n.saturating_add(1)), self.file, self.line, self.column)?;
+        write!(f, "\n{gutter}|")?;
 
         let chars: Vec<char> = self.source_line.trim_end().chars().collect();
-        let start = (self.column.max(1) - 1) as usize;
+        let start = crate::num::usize_of(self.column.max(1).saturating_sub(1));
         let (lo, hi) = if chars.len() > MAX_SHOWN {
             let c = start.min(chars.len());
             let lo = c.saturating_sub(MAX_SHOWN / 3);
-            let hi = (lo + MAX_SHOWN).min(chars.len());
+            let hi = lo.saturating_add(MAX_SHOWN).min(chars.len());
             (hi.saturating_sub(MAX_SHOWN).min(lo), hi)
         } else {
             (0, chars.len())
@@ -130,13 +130,13 @@ impl fmt::Display for Diagnostic {
         }
 
         let lead = usize::from(lo > 0);
-        let offset = lead + visual_width(&chars, lo, start.saturating_sub(lo));
-        let want = self.len.max(1) as usize;
+        let offset = lead.saturating_add(visual_width(&chars, lo, start.saturating_sub(lo)));
+        let want = crate::num::usize_of(self.len.max(1));
         let want = if truncated { want.min(hi.saturating_sub(start).max(1)) } else { want };
         let carets = visual_width(&chars, start, want);
         write!(f, "\n{}| {}{}", gutter, " ".repeat(offset), "^".repeat(carets))?;
         if let Some(note) = &self.note {
-            write!(f, " {}", note)?;
+            write!(f, " {note}")?;
         }
         Ok(())
     }
@@ -168,13 +168,22 @@ impl From<Vec<Diagnostic>> for Diagnostics {
     }
 }
 
+impl<'a> IntoIterator for &'a Diagnostics {
+    type Item = &'a Diagnostic;
+    type IntoIter = std::slice::Iter<'a, Diagnostic>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
 impl fmt::Display for Diagnostics {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (i, d) in self.0.iter().enumerate() {
             if i > 0 {
                 write!(f, "\n\n")?;
             }
-            write!(f, "{}", d)?;
+            write!(f, "{d}")?;
         }
         Ok(())
     }
@@ -188,12 +197,12 @@ fn edit_distance(a: &str, b: &str) -> usize {
     let b: Vec<char> = b.chars().collect();
     let mut prev: Vec<usize> = (0..=b.len()).collect();
     for (i, ca) in a.iter().enumerate() {
-        let mut cur = Vec::with_capacity(b.len() + 1);
-        cur.push(i + 1);
+        let mut cur = Vec::with_capacity(b.len().saturating_add(1));
+        cur.push(i.saturating_add(1));
         for (j, cb) in b.iter().enumerate() {
-            let sub = prev.get(j).copied().unwrap_or(0) + usize::from(ca != cb);
-            let del = prev.get(j + 1).copied().unwrap_or(0) + 1;
-            let ins = cur.get(j).copied().unwrap_or(0) + 1;
+            let sub = prev.get(j).copied().unwrap_or(0).saturating_add(usize::from(ca != cb));
+            let del = prev.get(j.saturating_add(1)).copied().unwrap_or(0).saturating_add(1);
+            let ins = cur.get(j).copied().unwrap_or(0).saturating_add(1);
             cur.push(sub.min(del).min(ins));
         }
         prev = cur;

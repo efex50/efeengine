@@ -47,6 +47,7 @@ struct Parser {
     func_depth: u32,
 }
 
+#[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
 fn assign_op(t: &Tok) -> Option<AssignOp> {
     Some(match t {
         Tok::Assign => AssignOp::Set,
@@ -63,7 +64,7 @@ fn assign_op(t: &Tok) -> Option<AssignOp> {
 impl Parser {
     fn tok_at(&self, n: usize) -> &Tok {
         static EOF: Tok = Tok::Eof;
-        self.toks.get(self.pos + n).map(|t| &t.tok).unwrap_or(&EOF)
+        self.toks.get(self.pos.saturating_add(n)).map_or(&EOF, |t| &t.tok)
     }
 
     fn peek(&self) -> &Tok {
@@ -75,13 +76,13 @@ impl Parser {
     }
 
     fn prev_span(&self) -> Span {
-        if self.pos == 0 { self.span() } else { self.toks.get(self.pos - 1).map(|t| t.span).unwrap_or_default() }
+        if self.pos == 0 { self.span() } else { self.toks.get(self.pos.saturating_sub(1)).map(|t| t.span).unwrap_or_default() }
     }
 
     fn bump(&mut self) -> Span {
         let sp = self.span();
-        if self.pos + 1 < self.toks.len() {
-            self.pos += 1;
+        if self.pos.saturating_add(1) < self.toks.len() {
+            self.pos = self.pos.saturating_add(1);
         }
         sp
     }
@@ -101,7 +102,7 @@ impl Parser {
 
     fn id(&mut self) -> ExprId {
         let id = ExprId(self.next_id);
-        self.next_id += 1;
+        self.next_id = self.next_id.saturating_add(1);
         id
     }
 
@@ -145,10 +146,10 @@ impl Parser {
     }
 
     fn enter(&mut self) -> PResult<()> {
-        self.depth += 1;
+        self.depth = self.depth.saturating_add(1);
         if self.depth > MAX_DEPTH {
             let sp = self.span();
-            self.depth -= 1;
+            self.depth = self.depth.saturating_sub(1);
             return self.error_at(sp, "this construct is nested too deeply");
         }
         Ok(())
@@ -160,12 +161,13 @@ impl Parser {
 
     // ---- recovery ---------------------------------------------------------------------
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     /// Skips an indented block; the current token is its `Indent`.
     fn skip_block(&mut self) {
         let mut depth = 0u32;
         loop {
             match self.peek() {
-                Tok::Indent => depth += 1,
+                Tok::Indent => depth = depth.saturating_add(1),
                 Tok::Dedent => {
                     depth = depth.saturating_sub(1);
                     if depth == 0 {
@@ -180,6 +182,7 @@ impl Parser {
         }
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     /// Resynchronises after an error: skips the rest of the logical line and a block that
     /// hangs off it.
     fn sync(&mut self) {

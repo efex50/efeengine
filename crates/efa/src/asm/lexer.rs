@@ -87,14 +87,14 @@ pub fn lex(src: &str, file: &str) -> (Vec<Token>, Vec<Diagnostic>) {
     (lx.tokens, lx.diags)
 }
 
-impl<'a> Lexer<'a> {
+impl Lexer<'_> {
     fn peek(&self, n: usize) -> Option<char> {
         self.chars.get(self.pos.saturating_add(n)).copied()
     }
 
     fn bump(&mut self) -> Option<char> {
         let c = self.chars.get(self.pos).copied()?;
-        self.pos += 1;
+        self.pos = self.pos.saturating_add(1);
         if c == '\n' {
             self.line = self.line.saturating_add(1);
             self.col = 1;
@@ -105,7 +105,7 @@ impl<'a> Lexer<'a> {
     }
 
     fn error(&mut self, line: u32, col: u32, len: u32, msg: impl Into<String>) {
-        let text = self.lines.get((line as usize).saturating_sub(1)).copied().unwrap_or("");
+        let text = self.lines.get(crate::num::usize_of(line).saturating_sub(1)).copied().unwrap_or("");
         self.diags.push(Diagnostic::with_line(self.file, text, Span::new(line, col, len), msg));
     }
 
@@ -129,7 +129,7 @@ impl<'a> Lexer<'a> {
                 }
                 '\n' => {
                     self.bump();
-                    let suppress = matches!(self.tokens.last().map(|t| &t.kind), None | Some(TokenKind::Newline) | Some(TokenKind::Comma));
+                    let suppress = matches!(self.tokens.last().map(|t| &t.kind), None | Some(TokenKind::Newline | TokenKind::Comma));
                     if !suppress {
                         self.tokens.push(Token { kind: TokenKind::Newline, span: Span::new(line, col, 1) });
                     }
@@ -197,10 +197,10 @@ impl<'a> Lexer<'a> {
         let mut i = from;
         loop {
             while self.chars.get(i).is_some_and(|&c| is_ident_char(c)) {
-                i += 1;
+                i = i.saturating_add(1);
             }
-            if self.chars.get(i) == Some(&'.') && self.chars.get(i + 1).is_some_and(|&c| is_ident_start(c)) {
-                i += 1;
+            if self.chars.get(i) == Some(&'.') && self.chars.get(i.saturating_add(1)).is_some_and(|&c| is_ident_start(c)) {
+                i = i.saturating_add(1);
             } else {
                 return i;
             }
@@ -220,8 +220,8 @@ impl<'a> Lexer<'a> {
                 self.number(true);
             }
             Some(c) if is_ident_start(c) => {
-                let end = self.scan_name(self.pos + 1);
-                let text: String = self.chars.get(self.pos + 1..end).unwrap_or(&[]).iter().collect();
+                let end = self.scan_name(self.pos.saturating_add(1));
+                let text: String = self.chars.get(self.pos.saturating_add(1)..end).unwrap_or(&[]).iter().collect();
                 if text == "inf" || text == "nan" {
                     self.bump();
                     self.name(true);
@@ -260,12 +260,12 @@ impl<'a> Lexer<'a> {
             } else if neg {
                 self.error_from(line, col, "the sign of `nan:0x...` is part of its bits; write `nan:0x...` without `-`");
             } else {
-                self.push(TokenKind::Float(format!("nan:0x{}", digits)), line, col);
+                self.push(TokenKind::Float(format!("nan:0x{digits}")), line, col);
             }
             return;
         }
         if text == "inf" || text == "nan" {
-            let t = if neg { format!("-{}", text) } else { text };
+            let t = if neg { format!("-{text}") } else { text };
             self.push(TokenKind::Float(t), line, col);
         } else {
             self.push(TokenKind::Name(text), line, col);
@@ -300,13 +300,13 @@ impl<'a> Lexer<'a> {
             }
             let digits: String = run.chars().filter(|&c| c != '_').collect();
             if digits.is_empty() {
-                self.error_from(line, col, format!("expected digits after `{}`", prefix));
+                self.error_from(line, col, format!("expected digits after `{prefix}`"));
                 return;
             }
             let mut mag: u128 = 0;
             for c in digits.chars() {
                 match c.to_digit(radix) {
-                    Some(d) => match mag.checked_mul(radix as u128).and_then(|m| m.checked_add(d as u128)) {
+                    Some(d) => match mag.checked_mul(u128::from(radix)).and_then(|m| m.checked_add(u128::from(d))) {
                         Some(m) => mag = m,
                         None => {
                             self.error_from(line, col, "integer literal is too large");
@@ -314,7 +314,7 @@ impl<'a> Lexer<'a> {
                         }
                     },
                     None => {
-                        self.error_from(line, col, format!("invalid digit `{}` in `{}` literal", c, prefix));
+                        self.error_from(line, col, format!("invalid digit `{c}` in `{prefix}` literal"));
                         return;
                     }
                 }
@@ -344,10 +344,10 @@ impl<'a> Lexer<'a> {
             self.bump();
             digits(self, &mut text);
         }
-        if matches!(self.peek(0), Some('e') | Some('E')) {
+        if matches!(self.peek(0), Some('e' | 'E')) {
             let has_exp = match self.peek(1) {
                 Some(d) if d.is_ascii_digit() => true,
-                Some('+') | Some('-') => self.peek(2).is_some_and(|c| c.is_ascii_digit()),
+                Some('+' | '-') => self.peek(2).is_some_and(|c| c.is_ascii_digit()),
                 _ => false,
             };
             if has_exp {
@@ -369,12 +369,12 @@ impl<'a> Lexer<'a> {
             return;
         }
         if is_float {
-            let full = if neg { format!("-{}", text) } else { text };
+            let full = if neg { format!("-{text}") } else { text };
             self.push(TokenKind::Float(full), line, col);
         } else {
             let mut mag: u128 = 0;
             for c in text.chars() {
-                let d = c.to_digit(10).unwrap_or(0) as u128;
+                let d = u128::from(c.to_digit(10).unwrap_or(0));
                 match mag.checked_mul(10).and_then(|m| m.checked_add(d)) {
                     Some(m) => mag = m,
                     None => {
@@ -393,7 +393,7 @@ impl<'a> Lexer<'a> {
             self.error_from(line, col, "integer literal is too large");
             return;
         }
-        let v = if neg { (mag as i128).wrapping_neg() } else { mag as i128 };
+        let v = if neg { mag.cast_signed().wrapping_neg() } else { mag.cast_signed() };
         self.push(TokenKind::Int(v), line, col);
     }
 
@@ -421,7 +421,7 @@ impl<'a> Lexer<'a> {
                 for _ in 0..2 {
                     match self.peek(0).and_then(|h| h.to_digit(16)) {
                         Some(d) => {
-                            v = v * 16 + d;
+                            v = v.saturating_mul(16).saturating_add(d);
                             self.bump();
                         }
                         None => {
@@ -458,7 +458,7 @@ impl<'a> Lexer<'a> {
                     let (el, ec) = (self.line, self.col);
                     self.bump();
                     match self.escape(el, ec, false) {
-                        Some(v) => bytes.push(v as u8),
+                        Some(v) => bytes.push(crate::num::u8_of(v)),
                         None => bad = true,
                     }
                 }
@@ -494,7 +494,7 @@ impl<'a> Lexer<'a> {
             }
             Some(c) => {
                 self.bump();
-                Some(c as u32)
+                Some(crate::num::u32_of(c))
             }
         };
         if self.peek(0) == Some('\'') {
