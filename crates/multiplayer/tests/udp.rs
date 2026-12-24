@@ -361,7 +361,7 @@ impl Attacker {
 
 #[test]
 fn only_a_fresh_cookie_from_its_own_address_connects() {
-    let config = UdpConfig { cookie_slot: Duration::from_millis(500), ..Default::default() };
+    let config = UdpConfig { cookie_lifetime: Duration::from_secs(1), ..Default::default() };
     let mut server = UdpTransport::listen(local(), config).unwrap();
     let mut a = Attacker::new(&server);
     let mut other = Attacker::new(&server);
@@ -473,6 +473,7 @@ fn garbage_is_ignored() {
 
 #[test]
 fn peers_are_bounded() {
+    // all from one address, which takes nothing from itself
     let config = UdpConfig { max_peers: 2, ..Default::default() };
     let mut server = UdpTransport::listen(local(), config).unwrap();
     let mut attackers: Vec<Attacker> = (0..3).map(|_| Attacker::new(&server)).collect();
@@ -485,6 +486,77 @@ fn peers_are_bounded() {
         })
         .collect();
     assert_eq!(accepted, [1, 1, 0]);
+}
+
+/// An address of its own on the loopback network, which Linux routes as a whole.
+#[cfg(target_os = "linux")]
+fn flooder(server: &UdpTransport) -> Attacker {
+    let socket = UdpSocket::bind("127.0.0.2:0").unwrap();
+    socket.set_nonblocking(true).unwrap();
+    Attacker { socket, ..Attacker::new(server) }
+}
+
+/// Handshakes from one address, each from a new port. Returns those that got in.
+#[cfg(target_os = "linux")]
+fn flood(server: &mut UdpTransport, n: u64) -> Vec<(Attacker, Vec<u8>)> {
+    (0..n)
+        .filter_map(|i| {
+            let mut a = flooder(server);
+            let response = a.response(server, i);
+            (!a.exchange(server, &response).is_empty()).then_some((a, response))
+        })
+        .collect()
+}
+
+/// An honest client from 127.0.0.1 gets in; returns what the server saw meanwhile.
+#[cfg(target_os = "linux")]
+fn connect_one(server: &mut UdpTransport) -> Log {
+    let mut client = UdpTransport::connect(server.local_addr().unwrap(), UdpConfig::default()).unwrap();
+    let (mut at_server, mut at_client) = (Log::default(), Log::default());
+    until("the other client connects", || {
+        drain(server, &mut at_server.0);
+        drain(&mut client, &mut at_client.0);
+        !at_client.connected().is_empty()
+    });
+    at_server
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn one_address_cannot_use_up_the_handshakes() {
+    // its own share is all it gets
+    let config = UdpConfig { max_cookies: 8, max_cookies_per_ip: 4, ..Default::default() };
+    let mut server = UdpTransport::listen(local(), config).unwrap();
+    assert_eq!(flood(&mut server, 20).len(), 4);
+    connect_one(&mut server);
+
+    // and where it got everything, it gives one up; that one cannot be replayed
+    let config = UdpConfig { max_cookies: 4, max_cookies_per_ip: 100, ..Default::default() };
+    let mut server = UdpTransport::listen(local(), config).unwrap();
+    let mut got_in = flood(&mut server, 20);
+    assert_eq!(got_in.len(), 4);
+    connect_one(&mut server);
+    let (first, response) = &mut got_in[0];
+    let id_of = |replies: &[Vec<u8>]| replies.first().map(|r| r[4..12].to_vec());
+    let accept = first.exchange(&mut server, response);
+    let id: u64 = u64::from_le_bytes(id_of(&accept).expect("still connected").try_into().unwrap());
+    first.exchange(&mut server, &packet(6, id, &[], 12));
+    assert!(first.exchange(&mut server, response).is_empty(), "replayed after its cookie was forgotten");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn one_address_cannot_take_every_connection() {
+    let config = UdpConfig { max_peers: 6, max_peers_per_ip: 4, ..Default::default() };
+    let mut server = UdpTransport::listen(local(), config).unwrap();
+    assert_eq!(flood(&mut server, 10).len(), 4);
+
+    let config = UdpConfig { max_peers: 3, ..Default::default() };
+    let mut server = UdpTransport::listen(local(), config).unwrap();
+    assert_eq!(flood(&mut server, 10).len(), 3);
+    let log = connect_one(&mut server);
+    assert_eq!(log.disconnected(), [PeerId(3)], "the newest of the address holding the most");
+    assert_eq!(log.connected().len(), 1);
 }
 
 fn until_frame(start: Instant, frame: u32, proxy: &mut Proxy) {

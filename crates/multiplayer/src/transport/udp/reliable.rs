@@ -12,13 +12,14 @@ use efeengine_platform::time::Instant;
 const WINDOW: usize = 64;
 const INITIAL_RTO: Duration = Duration::from_millis(250);
 const MIN_RTO: Duration = Duration::from_millis(50);
-const MAX_RTO: Duration = Duration::from_secs(2);
-/// A segment sent this often without an answer ends the connection.
-const MAX_TRIES: u32 = 30;
+const MAX_RTO: Duration = Duration::from_secs(1);
+/// A segment unacknowledged for this long ends the connection.
+const GIVE_UP: Duration = Duration::from_secs(10);
 
 struct Segment {
     seq: u32,
     data: Arc<[u8]>,
+    first_sent: Instant,
     sent: Instant,
     tries: u32,
     acked: bool,
@@ -37,13 +38,12 @@ pub struct Reliable {
     pub ack_due: bool,
 }
 
-impl Default for Reliable {
-    fn default() -> Self {
-        Self::starting_at(0)
-    }
-}
-
 impl Reliable {
+    /// `rtt`: the round trip measured by the handshake, if it was.
+    pub fn new(rtt: Option<Duration>) -> Self {
+        Self { rtt: rtt.map(|r| (r, r / 2)), ..Self::starting_at(0) }
+    }
+
     fn starting_at(seq: u32) -> Self {
         Self {
             next_seq: seq,
@@ -78,19 +78,25 @@ impl Reliable {
     /// `None` once the peer has stopped answering.
     pub fn due(&mut self, now: Instant) -> Option<Vec<(u32, Arc<[u8]>)>> {
         let rto = self.rto();
-        let srtt = self.rtt.map_or(INITIAL_RTO, |r| r.0);
+        // later segments arriving first is reordering up to about this long
+        let overtaken = self.rtt.map_or(INITIAL_RTO, |(srtt, var)| srtt + var);
         let mut out = Vec::new();
         let mut later_acked = 0;
+        let head = self.in_flight.iter().find(|s| !s.acked).map(|s| s.seq);
+        let tail = self.in_flight.iter().rfind(|s| !s.acked).map(|s| s.seq);
         for s in self.in_flight.iter_mut().rev() {
             if s.acked {
                 later_acked += 1;
                 continue;
             }
             let age = now - s.sent;
-            let timeout = (rto * (1 << (s.tries - 1).min(5))).min(MAX_RTO);
+            // no backoff for the first unacknowledged segment, which holds everything up, and
+            // the last, whose loss nothing sent after it can reveal
+            let backoff = if [head, tail].contains(&Some(s.seq)) { 0 } else { (s.tries - 1).min(2) };
+            let timeout = (rto * (1 << backoff)).min(MAX_RTO);
             // three later segments arriving means this one is very likely lost
-            if age >= timeout || (s.tries == 1 && later_acked >= 3 && age >= srtt) {
-                if s.tries >= MAX_TRIES {
+            if age >= timeout || (later_acked >= 3 && age >= overtaken) {
+                if now - s.first_sent >= GIVE_UP {
                     return None;
                 }
                 s.tries += 1;
@@ -104,7 +110,7 @@ impl Reliable {
             let seq = self.next_seq;
             self.next_seq = self.next_seq.wrapping_add(1);
             out.push((seq, data.clone()));
-            self.in_flight.push_back(Segment { seq, data, sent: now, tries: 1, acked: false });
+            self.in_flight.push_back(Segment { seq, data, first_sent: now, sent: now, tries: 1, acked: false });
         }
         Some(out)
     }
@@ -121,11 +127,13 @@ impl Reliable {
         if count > self.in_flight.len() {
             return; // old, or about data never sent
         }
-        let mut sample = None;
+        let mut sample: Option<Duration> = None;
         // a resent segment's ack does not say which copy it answers
         let mut measure = |s: &Segment| {
             if !s.acked && s.tries == 1 {
-                sample = Some(now - s.sent);
+                // the shortest: the others may have waited for an earlier ack that was lost
+                let age = now - s.sent;
+                sample = Some(sample.map_or(age, |least| least.min(age)));
             }
         };
         for s in self.in_flight.drain(..count) {
@@ -203,7 +211,7 @@ mod tests {
 
     #[test]
     fn a_silent_peer_ends_the_stream_and_the_queue_is_bounded() {
-        let mut a = Reliable::default();
+        let mut a = Reliable::new(None);
         for _ in 0..4 {
             assert!(a.queue(Arc::from([0]), 4));
         }

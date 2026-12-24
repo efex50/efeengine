@@ -3,8 +3,8 @@
 //! ```text
 //! every datagram   "EU", version, kind, connection id (u64; 0 during the handshake)
 //! Hello            nonce u64, zeros up to 64 bytes
-//! Challenge        nonce u64, time slot u64, cookie [16]
-//! Response         nonce u64, time slot u64, cookie [16], zeros up to 64 bytes
+//! Challenge        nonce u64, time u64, cookie [16]
+//! Response         nonce u64, time u64, cookie [16], zeros up to 64 bytes
 //! Accept           nonce u64
 //! Data             channel u8, ack u32, ack bits u64, sequence u32, payload
 //! Bye              nothing
@@ -34,8 +34,8 @@ pub type Cookie = [u8; 16];
 #[derive(Debug)]
 pub enum Packet<'a> {
     Hello { nonce: u64 },
-    Challenge { nonce: u64, slot: u64, cookie: Cookie },
-    Response { nonce: u64, slot: u64, cookie: Cookie },
+    Challenge { nonce: u64, issued: u64, cookie: Cookie },
+    Response { nonce: u64, issued: u64, cookie: Cookie },
     Accept { id: u64, nonce: u64 },
     Data { id: u64, channel: u8, ack: u32, bits: u64, seq: u32, payload: &'a [u8] },
     Bye { id: u64 },
@@ -59,8 +59,8 @@ pub fn parse(mut data: &[u8]) -> Option<Packet<'_>> {
     let u64_of = |d: &mut &[u8]| take::<8>(d).map(u64::from_le_bytes);
     Some(match kind {
         HELLO if len == HANDSHAKE_LEN => Packet::Hello { nonce: u64_of(d)? },
-        CHALLENGE if len == HEADER + 32 => Packet::Challenge { nonce: u64_of(d)?, slot: u64_of(d)?, cookie: take(d)? },
-        RESPONSE if len == HANDSHAKE_LEN => Packet::Response { nonce: u64_of(d)?, slot: u64_of(d)?, cookie: take(d)? },
+        CHALLENGE if len == HEADER + 32 => Packet::Challenge { nonce: u64_of(d)?, issued: u64_of(d)?, cookie: take(d)? },
+        RESPONSE if len == HANDSHAKE_LEN => Packet::Response { nonce: u64_of(d)?, issued: u64_of(d)?, cookie: take(d)? },
         ACCEPT if len == HEADER + 8 => Packet::Accept { id, nonce: u64_of(d)? },
         DATA => {
             let [channel] = take::<1>(d)?;
@@ -89,20 +89,20 @@ pub fn hello(nonce: u64) -> Vec<u8> {
     out
 }
 
-fn cookie_packet(kind: u8, nonce: u64, slot: u64, cookie: &Cookie) -> Vec<u8> {
+fn cookie_packet(kind: u8, nonce: u64, issued: u64, cookie: &Cookie) -> Vec<u8> {
     let mut out = header(kind, 0, HANDSHAKE_LEN);
     out.extend_from_slice(&nonce.to_le_bytes());
-    out.extend_from_slice(&slot.to_le_bytes());
+    out.extend_from_slice(&issued.to_le_bytes());
     out.extend_from_slice(cookie);
     out
 }
 
-pub fn challenge(nonce: u64, slot: u64, cookie: &Cookie) -> Vec<u8> {
-    cookie_packet(CHALLENGE, nonce, slot, cookie)
+pub fn challenge(nonce: u64, issued: u64, cookie: &Cookie) -> Vec<u8> {
+    cookie_packet(CHALLENGE, nonce, issued, cookie)
 }
 
-pub fn response(nonce: u64, slot: u64, cookie: &Cookie) -> Vec<u8> {
-    let mut out = cookie_packet(RESPONSE, nonce, slot, cookie);
+pub fn response(nonce: u64, issued: u64, cookie: &Cookie) -> Vec<u8> {
+    let mut out = cookie_packet(RESPONSE, nonce, issued, cookie);
     out.resize(HANDSHAKE_LEN, 0);
     out
 }
