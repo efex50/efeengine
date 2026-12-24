@@ -5,7 +5,7 @@ import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { check, errorText, out, ready, startGame, state, tryUpdate, withSite } from "./lib.mjs"
 import { serve } from "./server.mjs"
-import { deploy } from "./site.mjs"
+import { builtVariants, deploy, threadsOnly } from "./site.mjs"
 
 const FALLBACK = "coi-serviceworker.min.js"
 const EXTRA = { "assets/e2e.txt": "build one" }
@@ -103,11 +103,35 @@ export async function fallback(opts) {
             `${end} ${JSON.stringify(s)}`)
     })
 
-    const missing = (work) => rm(join(work, "assets/e2e.txt"))
-    const switchedOff = async (work) => {
+    async function switchOff(work) {
         const index = join(work, "index.html")
         await writeFile(index, (await readFile(index, "utf8")).replace("<body>", '<body data-coi-fallback="off">'))
         await deploy(work, {})
+    }
+
+    const missing = (work) => rm(join(work, "assets/e2e.txt"))
+    // The error screens are for a build that cannot run without threads.
+    const single = (await builtVariants(opts.dist)).includes("st")
+    const mtOnly = (damage) => async (work) => { if (single) await threadsOnly(work); await damage(work) }
+    if (single) {
+        const offByAttribute = async (work) => { await switchOff(work); await missing(work) }
+        for (const [title, damage] of [["switched off", offByAttribute], ["both workers fail", async (work) => {
+            await missing(work)
+            await rm(join(work, FALLBACK))
+        }]]) {
+            await site(`fallback: ${title}, with a single-threaded package`, damage, async ({ page, server, logs, shot }) => {
+                await page.goto(server.url)
+                await ready(page)
+                await page.waitForTimeout(2000) // a reload loop would show by now
+                check("the single-threaded package runs, without a reload",
+                    await page.evaluate(() => window.__efeVariant.variant) === "st" && await loads(page) === 1
+                    && !server.log.some((p) => p.startsWith("pkg/mt/")), `${await loads(page)} loads`)
+                await startGame(page, shot("single"), logs)
+            })
+        }
+    }
+    const switchedOff = async (work) => {
+        await switchOff(work)
         await missing(work)
     }
 
@@ -118,7 +142,7 @@ export async function fallback(opts) {
         return errorText(frame)
     }
 
-    await site("fallback: switched off", switchedOff, async ({ page, server }) => {
+    await site("fallback: switched off", mtOnly(switchedOff), async ({ page, server }) => {
         await page.goto(server.url)
         const error = await failure(page)
         check("the isolation error shows and the fallback is not fetched",
@@ -127,7 +151,7 @@ export async function fallback(opts) {
     })
 
     const both = async (work) => { await missing(work); await rm(join(work, FALLBACK)) }
-    await site("fallback: both workers fail", both, async ({ page, server }) => {
+    await site("fallback: both workers fail", mtOnly(both), async ({ page, server }) => {
         await page.goto(server.url)
         const error = await failure(page)
         check("the error screen names both reasons, without a reload",
@@ -137,7 +161,7 @@ export async function fallback(opts) {
     // ---- embedded: the parent is another origin and sends no headers
     const parentRoot = join(out, `parent-${opts.name}`)
     for (const [title, damage, expected] of [["embedded", async () => {}, 2], ["embedded with a broken build", missing, 1]]) {
-        await site(`fallback: ${title}`, damage, async ({ page, server }) => {
+        await site(`fallback: ${title}`, mtOnly(damage), async ({ page, server }) => {
             await mkdir(parentRoot, { recursive: true })
             await writeFile(join(parentRoot, "index.html"),
                 `<!DOCTYPE html><iframe allow="cross-origin-isolated" width="800" height="500" src="${server.url}"></iframe>`)

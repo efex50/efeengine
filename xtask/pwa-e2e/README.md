@@ -4,7 +4,7 @@ Real browsers against an example's web build, served without COOP/COEP headers f
 tests change the way a new deployment would.
 
 ```sh
-cd xtask/pwa-e2e && npm ci
+cd xtask/pwa-e2e && npm ci        # the embed group also needs dist/input_test (--build makes it)
 npx playwright-core install chromium firefox          # once
 node run.mjs --build                                   # ruin_blade, xtask build
 node run.mjs ruin_blade --build --frontend xtask,web.py
@@ -28,7 +28,9 @@ Screenshots are written to `out/`. CI runs the Chromium half: `.github/workflows
 | `corrupt` | `corrupt.mjs` | a corrupted or cut off wasm during an update leaves the old version running; the update installs once the server is repaired |
 | `fallback` | `fallback.mjs` | a build file missing, rewritten or no manifest: the fallback worker isolates and `sw.js` takes over on a later visit; healthy build, broken update, `data-coi-fallback="off"`, both workers failing, embedded in a page that is not isolated |
 
-`saves`, `upgrade`, `corrupt` and `fallback` only run for `ruin_blade` (the sound setting, its files), once per
+| `embed` | `embed.mjs` | the game framed by another site (`127.0.0.1` around `localhost`): the matrix of headers, `allow`, sandbox, blocked storage and workers; scrolling, focus, keys, resize; prompts and new tab; the host API; standalone offline and update with both wasm packages |
+
+`saves`, `upgrade`, `corrupt`, `fallback` and `embed` only run for `ruin_blade` (the sound setting, its files), once per
 browser (the worker and page are the same from every frontend).
 
 When the service worker or `main.js` changes in a way that players' browsers will have to upgrade

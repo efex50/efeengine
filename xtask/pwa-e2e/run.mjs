@@ -1,7 +1,7 @@
 // End to end PWA checks of one example's web build (docs/PWA_PLAN.md P5.3), see README.md.
 //
 //   node run.mjs [example] [--build] [--frontend xtask,web.py] [--dist DIR]
-//                [--only core,saves,upgrade,corrupt,fallback] [--browser chromium,firefox] [--headed]
+//                [--only core,saves,upgrade,corrupt,fallback,embed] [--browser chromium,firefox] [--headed]
 import { execFileSync } from "node:child_process"
 import { cp, rm, readFile } from "node:fs/promises"
 import { existsSync } from "node:fs"
@@ -9,6 +9,7 @@ import { join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { core } from "./core.mjs"
 import { corrupt } from "./corrupt.mjs"
+import { frameBehaviour, frameInput, hostApi, matrix, sandboxLink, standalone } from "./embed.mjs"
 import { fallback } from "./fallback.mjs"
 import { check, failed, here, out } from "./lib.mjs"
 import { saves } from "./saves.mjs"
@@ -21,7 +22,7 @@ const { values: opts, positionals } = parseArgs({
         build: { type: "boolean" }, dist: { type: "string" }, headed: { type: "boolean" },
         browser: { type: "string", default: "chromium,firefox" },
         frontend: { type: "string", default: "xtask" },
-        only: { type: "string", default: "core,saves,upgrade,corrupt,fallback" },
+        only: { type: "string", default: "core,saves,upgrade,corrupt,fallback,embed" },
     },
 })
 const example = positionals[0] || "ruin_blade"
@@ -57,9 +58,17 @@ if (frontends.length > 1 && !opts.build) throw new Error("several frontends need
 const dists = []
 for (const frontend of frontends) dists.push([frontend, await distOf(frontend)])
 
+// The frame input and host API checks watch what examples/input_test logs.
+let inputDist = join(root, "dist/input_test")
+if (only.includes("embed")) {
+    if (opts.build) execFileSync("cargo", ["xtask", "build", "input_test", "web", "--release"], { cwd: root, stdio: "inherit" })
+    if (!existsSync(join(inputDist, "asset-manifest.json"))) throw new Error(`${inputDist} is missing (use --build)`)
+}
+
 if (dists.length > 1) {
     console.log("\nfrontends")
     for (const file of ["index.html", "manifest.webmanifest", "sw.js", "main.js", "boot.js", "isolation.js",
+        "pwa.js", "variant.js", "embed.js", "host.js",
         "coi-serviceworker.min.js", "icons/icon-192.png",
         "icons/icon-512.png", "icons/icon-maskable-512.png", "icons/apple-touch-icon.png"]) {
         // The build hash differs with the wasm; everything else is the same file.
@@ -79,6 +88,15 @@ for (const name of opts.browser.split(",")) {
         if (only.includes("upgrade")) await upgrade(run)
         if (only.includes("corrupt")) await corrupt(run)
         if (only.includes("fallback")) await fallback(run)
+        if (only.includes("embed")) {
+            const input = { name, dist: inputDist, headed: opts.headed, label: `input_test-${frontend}` }
+            await matrix(run)
+            await frameBehaviour(run)
+            await sandboxLink(run)
+            await frameInput(input)
+            await hostApi(input)
+            await standalone(run)
+        }
     }
 }
 console.log(failed ? `\n${failed} check(s) failed` : "\nall checks passed")
