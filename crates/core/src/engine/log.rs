@@ -1,47 +1,57 @@
-use std::sync::{Arc, Mutex, OnceLock, mpsc};
+use std::sync::{Mutex, TryLockError};
 
+use efeengine_platform::thread::pool;
 use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    MESSAGE_SYSTEM,
-    thread::Jobs,
-    thread_pool::{WorkerHandle, new_worker_global, spawn_global},
-};
-
 static GLOBAL_LOGGER: Lazy<LoggerHandle> = Lazy::new(|| {
-    let new_worker = new_worker_global();
-
     let (tx, rx) = flume::unbounded();
-    new_worker.spawn(move || {
-        let mut logger: Box<dyn Logger> = Box::new(NewDefaultLogger());
-        while let Ok(cmd) = rx.recv() {
-            match cmd {
-                LogCommand::Info(msg) => logger.info(&msg),
-                LogCommand::Warn(msg) => logger.warn(&msg),
-                LogCommand::Error(msg) => logger.error(&msg),
-                LogCommand::Alert(msg) => logger.alert(&msg),
-                LogCommand::Log(msg) => logger.log(&msg),
-                LogCommand::Change(new_logger) => logger = new_logger,
-                LogCommand::Shutdown => break,
-            }
-        }
-    });
-
-    LoggerHandle { sender: tx }
+    let sink = Sink { logger: Box::new(NewDefaultLogger()), commands: rx.clone() };
+    LoggerHandle { sender: tx, pending: rx, inline: Mutex::new(Some(sink)) }
 });
 
 pub type LoggerHandle = LoggerSender;
 
-#[derive(Clone)]
+/// Queues messages for the logger, which runs on a dedicated worker once one can start and on the
+/// logging thread until then (a browser page before, or without, its pool).
 pub struct LoggerSender {
     sender: flume::Sender<LogCommand>,
+    /// The other end of `sender`, to see what is still queued.
+    pending: flume::Receiver<LogCommand>,
+    /// `None` once the logger moved to its worker.
+    inline: Mutex<Option<Sink>>,
 }
-impl Drop for LoggerSender {
-    fn drop(&mut self) {
-        self.sender.send(LogCommand::Shutdown);
+
+struct Sink {
+    logger: Box<dyn Logger>,
+    commands: flume::Receiver<LogCommand>,
+}
+
+impl Sink {
+    fn handle(&mut self, command: LogCommand) {
+        match command {
+            LogCommand::Info(msg) => self.logger.info(&msg),
+            LogCommand::Warn(msg) => self.logger.warn(&msg),
+            LogCommand::Error(msg) => self.logger.error(&msg),
+            LogCommand::Alert(msg) => self.logger.alert(&msg),
+            LogCommand::Log(msg) => self.logger.log(&msg),
+            LogCommand::Change(new_logger) => self.logger = new_logger,
+        }
+    }
+
+    fn drain(&mut self) {
+        while let Ok(command) = self.commands.try_recv() {
+            self.handle(command);
+        }
+    }
+
+    fn run(mut self) {
+        while let Ok(command) = self.commands.recv() {
+            self.handle(command);
+        }
     }
 }
+
 enum LogCommand {
     Info(String),
     Warn(String),
@@ -49,12 +59,28 @@ enum LogCommand {
     Alert(String),
     Log(LogMsg),
     Change(Box<dyn Logger>),
-    Shutdown,
 }
 
 impl LoggerSender {
     fn send_command(&self, com: LogCommand) {
         let _ = self.sender.send(com);
+        // Never waits for the lock: its holder (maybe this thread, if a logger logs) drains the
+        // queue, and looks at it again after unlocking.
+        while !self.pending.is_empty() {
+            let mut inline = match self.inline.try_lock() {
+                Ok(guard) => guard,
+                Err(TryLockError::Poisoned(e)) => e.into_inner(),
+                Err(TryLockError::WouldBlock) => return,
+            };
+            let Some(sink) = inline.as_mut() else { return };
+            let Ok(worker) = pool::dedicated_worker() else {
+                sink.drain();
+                continue;
+            };
+            let sink = inline.take().expect("checked above");
+            // Dropping the handle only queues the stop behind this job.
+            worker.spawn(move || sink.run());
+        }
     }
     fn info(&self, log: &str) {
         self.send_command(LogCommand::Info(log.to_string()));
@@ -262,8 +288,13 @@ mod web {
         }
 
         fn alert(&mut self, log: &str) {
+            // Workers have no `alert`.
             unsafe {
-                bindings::alert(log);
+                if efeengine_platform::thread::is_main_thread() {
+                    bindings::alert(log);
+                } else {
+                    bindings::error(log);
+                }
             }
         }
 

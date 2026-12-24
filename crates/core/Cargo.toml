@@ -31,7 +31,6 @@ efeengine-platform = { path = "../platform" }
 # `spin`: flume's internal channel lock is a spin lock. The std Mutex waits with Atomics.wait on wasm,
 # which throws on the browser main thread when a worker holds the lock during `send`.
 flume = { version = "0.12.0", default-features = false, features = ["spin"] }
-oneshot = { version = "0.2.1", features = ["std"] }
 # ECS for the game world (ROADMAP Phase 3)
 # hecs, forked into crates/efecs (see crates/efecs/FORK.md); still imported as `hecs`
 hecs = { package = "efecs", path = "../efecs" }
