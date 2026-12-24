@@ -45,6 +45,27 @@ pub fn apply(example_dir: &Path, out: &Path, template_title: &str) -> Result<()>
     Ok(())
 }
 
+/// A build that ships mods (`mods/*.efmod`) takes more: the installed app is offered for
+/// `.efmod` files, which the page receives through `launchQueue` (templates/web/mods.js).
+pub fn handle_mod_files(out: &Path) -> Result<()> {
+    let Ok(mods) = fs::read_dir(out.join("mods")) else { return Ok(()) };
+    let manifest = out.join("manifest.webmanifest");
+    if !manifest.is_file() || !mods.flatten().any(|e| e.path().extension().is_some_and(|x| x == "efmod")) {
+        return Ok(());
+    }
+    let text = fs::read_to_string(&manifest).with_context(|| format!("reading {}", manifest.display()))?;
+    // An override that declares its own handlers is left as it is.
+    let Some(body) = text.trim_start().strip_prefix('{').filter(|_| !text.contains("\"file_handlers\"")) else {
+        return Ok(());
+    };
+    let entry = concat!(
+        "{\n",
+        "    \"file_handlers\": [{ \"action\": \"./\", \"accept\": { \"application/x-efmod\": [\".efmod\"] } }],\n",
+        "    \"launch_handler\": { \"client_mode\": \"focus-existing\" },"
+    );
+    fs::write(&manifest, format!("{entry}{body}")).with_context(|| format!("writing {}", manifest.display()))
+}
+
 fn project_file(dir: &Path) -> Result<Option<PathBuf>> {
     let mut found = Vec::new();
     for e in fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
@@ -332,5 +353,22 @@ mod tests {
         assert!(apply(&d.0, &d.0.join("dist"), "g").unwrap_err().to_string().contains("g.efproj"));
         let d = Dir::new("noicon", Some(&EFPROJ.replace("art.png", "missing.png")));
         assert!(apply(&d.0, &d.0.join("dist"), "g").unwrap_err().to_string().contains("missing.png"));
+    }
+
+    #[test]
+    fn a_build_with_mods_registers_the_efmod_files() {
+        let d = Dir::new("handlers", None);
+        let out = d.0.join("dist");
+        let manifest = out.join("manifest.webmanifest");
+        fs::write(&manifest, "{\n    \"name\": \"g\"\n}\n").unwrap();
+        handle_mod_files(&out).unwrap();
+        assert!(!d.read("manifest.webmanifest").contains("file_handlers"), "no mods, no handler");
+        fs::create_dir_all(out.join("mods")).unwrap();
+        fs::write(out.join("mods/a-1.0.0.efmod"), b"x").unwrap();
+        handle_mod_files(&out).unwrap();
+        handle_mod_files(&out).unwrap();
+        let text = d.read("manifest.webmanifest");
+        assert_eq!(text.matches("\"file_handlers\"").count(), 1, "{text}");
+        assert!(text.contains("\".efmod\"") && text.contains("\"name\": \"g\""), "{text}");
     }
 }

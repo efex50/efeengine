@@ -90,6 +90,10 @@ two seconds. It is never installed for you:
 engine.add_mod_source(DirSource::new("mods"));
 ```
 
+`efeengine-storage` has such a source for the mods that ship with a game plus the ones the player
+imports (`add_mods`, [STORAGE.md](STORAGE.md#mods)); `Scripting::check_package` runs the checks that
+come before instantiation without loading anything.
+
 A custom source (a download, a workshop) only has to turn what it has into `ModItem`s:
 
 ```rust

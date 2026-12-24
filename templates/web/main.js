@@ -3,6 +3,7 @@
 import init, { __engine_start, send_message } from "./pkg/{{CRATE}}.js"
 import * as game from "./pkg/{{CRATE}}.js"
 import { BOOT_BUDGET, bootContext, loadManifest, preload } from "./boot.js"
+import { setupMods } from "./mods.js"
 
 // ---- Switches. Each can also be overridden by a data-* attribute on <body> (value "on"/"off"). ----
 const CONFIG = {
@@ -571,6 +572,7 @@ async function run() {
     try {
         setStatus("Starting...")
         __engine_start(ENGINE_CONFIG)
+        setupMods(game, notice)
         canvas.focus({ preventScroll: true })
     } catch (err) {
         showError("The game failed to start", describe(err))

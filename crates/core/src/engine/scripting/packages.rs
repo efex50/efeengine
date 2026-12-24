@@ -467,6 +467,22 @@ impl Scripting {
         Ok(Negotiated { grant, allowed })
     }
 
+    /// Would the package `bytes` pass the checks that come before instantiating it? The reader
+    /// (`ReadLimits::default()`), the game check, the id clash (not for the id of a loaded mod:
+    /// that is a replacement), components, the policy and grant, and the asset handlers'
+    /// `check`. Nothing is loaded. Dependencies and linking are not checked here.
+    pub fn check_package(&mut self, bytes: &[u8]) -> Result<Manifest, ModError> {
+        let Package { manifest, module, assets, .. } = self.cache.read_package(bytes)?;
+        self.check_game(&manifest)?;
+        if self.loaded_mod_idx(&manifest.id).is_none() {
+            self.check_id_clash(&manifest.id)?;
+        }
+        let components = parse_components(&manifest.id, manifest.meta.as_ref())?;
+        self.negotiate(&manifest, &module, &components)?;
+        self.route_assets(&manifest, &assets)?;
+        Ok(manifest)
+    }
+
     /// Route every asset to the first handler that matches (reserved names are refused first)
     /// and run its `check`. Nothing is committed.
     fn route_assets(&mut self, m: &Manifest, assets: &BTreeMap<String, Vec<u8>>) -> Result<Vec<(String, usize)>, ModError> {

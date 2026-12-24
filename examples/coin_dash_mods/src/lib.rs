@@ -24,20 +24,18 @@
 //!   `*.png` asset of a mod into a texture (`Textures::add_png`), refuses the whole mod if a PNG
 //!   does not decode, and frees the textures when the mod unloads; entities that still show a
 //!   freed texture are despawned by [`sweep_orphans`];
-//! * the mods themselves: [`mods_dir`] is a `DirSource` over the packed `.efmod` files. R reloads
-//!   (`reload_mods`: new mods load, changed ones are replaced, unchanged ones are skipped), U
-//!   unloads everything (`unload_mods`). The engine logs both reports.
+//! * the mods themselves, through `efeengine-storage` ([`add_game_mods`]): the packages that ship
+//!   with the game, plus the ones the player imported. R reloads (`reload_mods`: new mods load,
+//!   changed ones are replaced, unchanged ones are skipped), U unloads everything
+//!   (`unload_mods`). The engine logs both reports.
 //!
-//! Which packages are loaded: `$COIN_DASH_MODS` if set, else `target/mods/coin_dash_mods/` (where
-//! `cargo xtask mods coin_dash_mods` and `cargo xtask build coin_dash_mods native` pack them, found
-//! relative to the executable). The example loads *packages*, not folders, because it exists to test
-//! them: `cargo xtask build` also copies the plain folders to `<profile>/mods/`, which this game
-//! ignores. Rebuilding a package while the game runs hot-reloads it (`DirSource` reports the change).
-//!
-//! The web build fetches `mods/index.txt` (one `.efmod` file name per line; `cargo xtask dist` writes it
-//! next to the packages) and then each package, into a [`SharedSource`]; when the downloads are done
-//! a system calls `reload_mods`. [`BytesSource`] turns `(label, bytes)` pairs into a mod source on
-//! every target.
+//! Which packages ship with the game: natively `$COIN_DASH_MODS` if set, else
+//! `target/mods/coin_dash_mods/` (where `cargo xtask mods coin_dash_mods` and `cargo xtask build
+//! coin_dash_mods native` pack them, found relative to the executable), as a `DirSource`, so that
+//! rebuilding a package while the game runs hot-reloads it. The example loads *packages*, not
+//! folders, because it exists to test them. On the web they are the `mods/*.efmod` of the build.
+//! Imports (web: the "Add mod" button, a dropped file, opening an `.efmod` with the installed
+//! app) are kept in the player's storage (docs/STORAGE.md, "Mods").
 //!
 //! `COIN_DASH_AUTOPLAY=1` lets the player bot walk to the nearest coin (web: `?autoplay=1`).
 //! Once a second, when the counters changed, the game logs `audio output: frames=.. played=..
@@ -55,10 +53,11 @@ use efeengine_core::efemod::Manifest;
 use efeengine_core::efevm::{ApiType, HostFn, HostOk};
 #[cfg(not(target_family = "wasm"))]
 use efeengine_core::mods::DirSource;
-use efeengine_core::mods::{AssetHandler, Grant, LoadReport, ModBody, ModItem, ModRequest, ModSource};
+use efeengine_core::mods::{AssetHandler, Grant, LoadReport, ModRequest, ModSource};
 use efeengine_core::prelude::*;
 use efeengine_core::render::Image;
 use efeengine_core::scripting::ModuleId;
+use efeengine_storage::{Mods, ModsConfig, StoragePlugin, add_mods_with};
 
 pub const GAME: &str = "coin_dash_mods";
 
@@ -268,75 +267,15 @@ pub fn sweep_orphans(ctx: &ParCtx<'_>) {
     global_info(&format!("[{GAME}] despawned {} entities that showed freed textures", orphans.len()));
 }
 
-// ---- mod sources ----
+// ---- mods ----
 
-/// A mod source over packages already in memory (a download on the web, or a test).
-#[derive(Default)]
-pub struct BytesSource {
-    pub items: Vec<(String, Vec<u8>)>,
-}
-
-impl ModSource for BytesSource {
-    fn list(&mut self) -> Vec<ModItem> {
-        self.items.iter().map(|(l, b)| ModItem { label: l.clone(), body: ModBody::Package(b.clone()) }).collect()
-    }
-}
-
-/// Downloaded packages: `(label, bytes)`.
-pub type PackageList = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
-
-/// A mod source over a list that something else fills (the web downloads); `list` returns what is
-/// there now, so a `reload_mods` after the download completes loads the packages.
-#[derive(Clone, Default)]
-pub struct SharedSource {
-    pub items: PackageList,
-    /// Set when the download finished (successfully or not).
-    pub done: Arc<AtomicBool>,
-}
-
-impl ModSource for SharedSource {
-    fn list(&mut self) -> Vec<ModItem> {
-        let items = self.items.lock().unwrap();
-        items.iter().map(|(l, b)| ModItem { label: l.clone(), body: ModBody::Package(b.clone()) }).collect()
-    }
-}
-
-/// Web: fetch `mods/index.txt`, then every package it lists, into `source`.
-#[cfg(target_family = "wasm")]
-pub fn download_mods(source: &SharedSource) {
-    use wasm_bindgen::JsCast;
-    use wasm_bindgen_futures::JsFuture;
-
-    async fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
-        let window = web_sys::window().ok_or("no window")?;
-        let resp = JsFuture::from(window.fetch_with_str(url)).await.map_err(|e| format!("{e:?}"))?;
-        let resp: web_sys::Response = resp.dyn_into().map_err(|_| "not a Response".to_string())?;
-        if !resp.ok() {
-            return Err(format!("HTTP {}", resp.status()));
-        }
-        let buf = JsFuture::from(resp.array_buffer().map_err(|e| format!("{e:?}"))?).await.map_err(|e| format!("{e:?}"))?;
-        Ok(js_sys::Uint8Array::new(&buf).to_vec())
-    }
-
-    let source = source.clone();
-    wasm_bindgen_futures::spawn_local(async move {
-        match fetch_bytes("mods/index.txt").await {
-            Err(e) => global_warn(&format!("[{GAME}] mods/index.txt: {e}")),
-            Ok(bytes) => {
-                let text = String::from_utf8_lossy(&bytes).into_owned();
-                for name in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
-                    match fetch_bytes(&format!("mods/{name}")).await {
-                        Ok(b) => {
-                            global_info(&format!("[{GAME}] downloaded mods/{name} ({} bytes)", b.len()));
-                            source.items.lock().unwrap().push((name.to_string(), b));
-                        }
-                        Err(e) => global_warn(&format!("[{GAME}] mods/{name}: {e}")),
-                    }
-                }
-            }
-        }
-        source.done.store(true, Ordering::Release);
-    });
+/// The game's mods over `storage`: `bundled` (`None`: the `mods/*.efmod` of the asset store) plus
+/// the player's imports, under [`mod_policy`]. Call it after [`setup`].
+pub fn add_game_mods(engine: &mut Engine, storage: StoragePlugin, bundled: Option<Box<dyn ModSource>>) -> Mods {
+    engine.add_plugin(storage).expect("StoragePlugin");
+    let mods = add_mods_with(engine, ModsConfig { bundled, ..ModsConfig::default() }).expect("add_mods");
+    engine.set_mod_policy(mods.restrict(mod_policy));
+    mods
 }
 
 /// Web: true when the page URL has `autoplay` in its query (`?autoplay=1`).
@@ -445,19 +384,26 @@ pub fn log_report(engine: &Engine, report: &LoadReport) {
     }
 }
 
-/// Native: the packages of [`mods_dir`] as the mod source, then `load_mods`.
-#[cfg(not(target_family = "wasm"))]
-pub fn load_mods(engine: &mut Engine) -> Option<LoadReport> {
-    let dir = mods_dir()?;
-    if !dir.is_dir() {
-        global_warn(&format!("[{GAME}] no mods at {} (run `cargo xtask mods {GAME}` or set COIN_DASH_MODS)", dir.display()));
-        return None;
-    }
-    global_info(&format!("[{GAME}] loading mods from {}", dir.display()));
-    engine.add_mod_source(DirSource::new(&dir));
+/// The game's mod storage and mods, loaded.
+fn load_mods(engine: &mut Engine) {
+    let storage = match efeengine_storage::plugin!() {
+        Ok(storage) => storage,
+        Err(e) => return global_warn(&format!("[{GAME}] no storage, so no mods: {e}")),
+    };
+    #[cfg(not(target_family = "wasm"))]
+    let bundled = mods_dir().map(|dir| {
+        if dir.is_dir() {
+            global_info(&format!("[{GAME}] loading mods from {}", dir.display()));
+        } else {
+            global_warn(&format!("[{GAME}] no mods at {} (run `cargo xtask mods {GAME}` or set COIN_DASH_MODS)", dir.display()));
+        }
+        Box::new(DirSource::new(dir)) as Box<dyn ModSource>
+    });
+    #[cfg(target_family = "wasm")]
+    let bundled = None;
+    add_game_mods(engine, storage, bundled);
     let report = engine.load_mods();
     log_report(engine, &report);
-    Some(report)
 }
 
 #[main]
@@ -465,29 +411,14 @@ fn main() {
     match Engine::new(GAME) {
         Ok(mut engine) => {
             let _game = setup(&mut engine);
+            #[cfg(target_family = "wasm")]
+            if url_wants_autoplay() {
+                _game.set_autoplay(true);
+            }
             // Not while exporting the API index: the index is the game's alone, the mods are
             // packed against it.
-            #[cfg(not(target_family = "wasm"))]
             if std::env::var_os("EFE_API_EXPORT").is_none() {
                 load_mods(&mut engine);
-            }
-            #[cfg(target_family = "wasm")]
-            {
-                let source = SharedSource::default();
-                engine.add_mod_source(source.clone());
-                download_mods(&source);
-                if url_wants_autoplay() {
-                    _game.set_autoplay(true);
-                }
-                // once the downloads are done, load what arrived (the source was empty at first)
-                let mut reloaded = false;
-                engine.add_system(Stage::Update, move |ctx| {
-                    if !reloaded && source.done.load(Ordering::Acquire) {
-                        reloaded = true;
-                        global_info(&format!("[{GAME}] downloads finished: reload_mods()"));
-                        ctx.commands.reload_mods();
-                    }
-                });
             }
             add_mod_keys(&mut engine);
             engine.set_renderer_2d(SpriteRenderer::new());
