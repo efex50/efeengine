@@ -83,6 +83,7 @@ impl ModSource for Source {
         let mut out = Vec::new();
         for item in items {
             // Folder mods of a developer's directory are passed through, the engine reads them.
+            #[allow(clippy::match_wildcard_for_single_variants)] // the other variant is feature-gated
             let manifest = match &item.body {
                 ModBody::Package(bytes) => Some(read_manifest(bytes, &ReadLimits::default())),
                 // Only there with the compiler (`efa` feature).
