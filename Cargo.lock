@@ -1173,6 +1173,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "cranelift-object"
+version = "0.137.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d50578d2c7de35e9bb55c5d27ca5b724917f5d7eb02b71f1e9d98c2097b2cc7b"
+dependencies = [
+ "anyhow",
+ "cranelift-codegen",
+ "cranelift-control",
+ "cranelift-module",
+ "gimli",
+ "log",
+ "object 0.40.0",
+ "target-lexicon",
+]
+
+[[package]]
 name = "cranelift-srcgen"
 version = "0.137.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1691,6 +1707,19 @@ dependencies = [
  "crc32fast",
  "efevm-jit",
  "wasm-bindgen-test",
+]
+
+[[package]]
+name = "efevm-aot"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "cranelift-codegen",
+ "cranelift-module",
+ "cranelift-object",
+ "efevm",
+ "efevm-jit",
+ "object 0.39.1",
 ]
 
 [[package]]
@@ -3409,6 +3438,27 @@ checksum = "9df9128cbbfef73cda168416ccf7f837b62737d748333bfe9ab71c245d76613e"
 dependencies = [
  "objc2",
  "objc2-foundation",
+]
+
+[[package]]
+name = "object"
+version = "0.39.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2e5a6c098c7a3b6547378093f5cc30bc54fd361ce711e05293a5cc589562739b"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
+name = "object"
+version = "0.40.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dd229a0361b9d0d4396176e02d65897f487eebeab7caa6d443855ee152ca0b9c"
+dependencies = [
+ "crc32fast",
+ "hashbrown 0.17.1",
+ "indexmap",
+ "memchr",
 ]
 
 [[package]]

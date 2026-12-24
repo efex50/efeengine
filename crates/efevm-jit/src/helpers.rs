@@ -2,6 +2,9 @@
 //! reaches back into Rust: trap and suspension records, the resume cursor, memory growth, bulk
 //! memory operations and host calls.
 //!
+//! The exported names are the helper ABI of AOT objects (`crate::HELPER_ABI`): an object in the
+//! application links against them directly. JIT code gets their addresses at compile time.
+//!
 //! SAFETY (all helpers): generated code passes the `JitCtx` pointer it received from
 //! `JitBackend::run`, whose `rt` field points at the live `Rt` of that run; both outlive the
 //! native call and are not otherwise accessed while native code runs.
@@ -49,6 +52,7 @@ fn charge(ctx: *mut JitCtx, units: u64) {
 }
 
 /// A fresh trap: records the kind and the first (innermost) trace entry.
+#[unsafe(export_name = "efevm_abi1_trap")]
 pub unsafe extern "C" fn h_trap(ctx: *mut JitCtx, kind: u32, func: u32, inst: u32) {
     // SAFETY: module docs.
     let rt = unsafe { rt(ctx) };
@@ -63,6 +67,7 @@ pub unsafe extern "C" fn h_trap(ctx: *mut JitCtx, kind: u32, func: u32, inst: u3
 }
 
 /// A caller on the way out of a trap appends its call instruction.
+#[unsafe(export_name = "efevm_abi1_trap_frame")]
 pub unsafe extern "C" fn h_trap_frame(ctx: *mut JitCtx, func: u32, inst: u32) {
     // SAFETY: module docs.
     unsafe { rt(ctx) }.trace.push((func, inst));
@@ -76,6 +81,7 @@ fn push_saved(rt: &mut Rt, func: u32, pc: u32, base: u32, regs: *const u64, size
 }
 
 /// The innermost activation of a suspension.
+#[unsafe(export_name = "efevm_abi1_save_inner")]
 pub unsafe extern "C" fn h_save_inner(ctx: *mut JitCtx, kind: u32, func: u32, pc: u32, regs: *const u64, size: u32) {
     // SAFETY: module docs.
     let rt = unsafe { rt(ctx) };
@@ -85,6 +91,7 @@ pub unsafe extern "C" fn h_save_inner(ctx: *mut JitCtx, kind: u32, func: u32, pc
 }
 
 /// A caller activation of a suspension: `pc` is the return pc, `base` the call window base.
+#[unsafe(export_name = "efevm_abi1_save_frame")]
 pub unsafe extern "C" fn h_save_frame(ctx: *mut JitCtx, func: u32, pc: u32, regs: *const u64, size: u32, base: u32) {
     // SAFETY: module docs.
     let rt = unsafe { rt(ctx) };
@@ -94,6 +101,7 @@ pub unsafe extern "C" fn h_save_frame(ctx: *mut JitCtx, func: u32, pc: u32, regs
 /// The native stack is nearly used up at the entry of `func`. In normal mode (0) the callee's
 /// fresh activation (parameters from `window`, other registers zero) is saved as the
 /// innermost one; in resume mode (1) the activation is still in the `FiberStack`.
+#[unsafe(export_name = "efevm_abi1_stack_low")]
 pub unsafe extern "C" fn h_stack_low(ctx: *mut JitCtx, func: u32, window: *const u64, mode: u32) {
     // SAFETY: module docs.
     let rt = unsafe { rt(ctx) };
@@ -116,6 +124,7 @@ pub unsafe extern "C" fn h_stack_low(ctx: *mut JitCtx, func: u32, window: *const
 /// Resume mode: copies the next activation's saved registers into `slot` and returns its pc.
 /// `ctx.resume_inner` tells whether it is the innermost activation. A mismatch with the
 /// expected function yields pc `u32::MAX`, which the generated dispatch turns into a trap.
+#[unsafe(export_name = "efevm_abi1_resume_frame")]
 pub unsafe extern "C" fn h_resume_frame(ctx: *mut JitCtx, func: u32, slot: *mut u64) -> u32 {
     // SAFETY: module docs.
     let rt = unsafe { rt(ctx) };
@@ -142,6 +151,7 @@ pub unsafe extern "C" fn h_resume_frame(ctx: *mut JitCtx, func: u32, slot: *mut 
 }
 
 /// `memory.grow`: returns the old size in pages or `u64::MAX`; charges like the interpreter.
+#[unsafe(export_name = "efevm_abi1_grow")]
 pub unsafe extern "C" fn h_grow(ctx: *mut JitCtx, delta: u64) -> u64 {
     // SAFETY: module docs.
     let rt = unsafe { rt(ctx) };
@@ -155,6 +165,7 @@ pub unsafe extern "C" fn h_grow(ctx: *mut JitCtx, delta: u64) -> u64 {
 }
 
 /// `memory.copy`: 0 ok, 1 out of bounds.
+#[unsafe(export_name = "efevm_abi1_copy")]
 pub unsafe extern "C" fn h_copy(ctx: *mut JitCtx, dst: u64, src: u64, len: u64) -> u32 {
     // SAFETY: module docs.
     let rt = unsafe { rt(ctx) };
@@ -170,6 +181,7 @@ pub unsafe extern "C" fn h_copy(ctx: *mut JitCtx, dst: u64, src: u64, len: u64) 
 }
 
 /// `memory.fill` (`value` is the whole register; the low byte is used): 0 ok, 1 out of bounds.
+#[unsafe(export_name = "efevm_abi1_fill")]
 pub unsafe extern "C" fn h_fill(ctx: *mut JitCtx, dst: u64, value: u64, len: u64) -> u32 {
     // SAFETY: module docs.
     let rt = unsafe { rt(ctx) };
