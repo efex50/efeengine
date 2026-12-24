@@ -113,6 +113,10 @@ pub trait ModSource {
 pub struct ModItem {
     pub label: String,
     pub body: ModBody,
+    /// The player provided this mod (an import, a download), the game did not ship it. It
+    /// never runs on the JIT, whatever the policy grants; a source that lists such mods must
+    /// set it, for libraries among them too.
+    pub user_provided: bool,
 }
 
 pub enum ModBody {
@@ -157,7 +161,8 @@ mod dir {
 
     /// A directory of mods: `*.efmod` files (label = file name) and sub-folders that contain
     /// a `mod.toml` (label = folder name), sorted by name. Unreadable entries are skipped
-    /// with a warning; a missing directory is empty. `changed` compares length and
+    /// with a warning; a missing directory is empty. Its mods count as the game's own
+    /// ([`ModItem::user_provided`] is false), so do not point it at files of the player. `changed` compares length and
     /// modification time, and the content of files written in the last two seconds (folders:
     /// every file below, symlinks skipped).
     pub struct DirSource {
@@ -214,7 +219,11 @@ mod dir {
                         match efa::mod_folder::list_assets(&path) {
                             Ok(assets) => {
                                 let files = efa::asm::FsSource::with_prefix(&path, path.display().to_string());
-                                items.push(ModItem { label, body: ModBody::Folder { files: Box::new(files), assets } });
+                                items.push(ModItem {
+                                    label,
+                                    body: ModBody::Folder { files: Box::new(files), assets },
+                                    user_provided: false,
+                                });
                             }
                             Err(e) => log::warn!("mods: skipping folder {}: {e}", path.display()),
                         }
@@ -223,7 +232,7 @@ mod dir {
                     log::warn!("mods: skipping folder {}: the compiler is not part of this build", path.display());
                 } else {
                     match native::read(&path, ReadLimits::default().file_size) {
-                        Ok(bytes) => items.push(ModItem { label, body: ModBody::Package(bytes.to_vec()) }),
+                        Ok(bytes) => items.push(ModItem { label, body: ModBody::Package(bytes.to_vec()), user_provided: false }),
                         Err(e) => log::warn!("mods: skipping {}: {e}", path.display()),
                     }
                 }

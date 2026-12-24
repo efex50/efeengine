@@ -168,7 +168,11 @@ impl ModSource for Shared {
     fn list(&mut self) -> Vec<ModItem> {
         let map = self.0.lock().unwrap();
         map.iter()
-            .map(|(l, f)| ModItem { label: l.clone(), body: ModBody::Folder { files: Box::new(f.clone()), assets: Vec::new() } })
+            .map(|(l, f)| ModItem {
+                label: l.clone(),
+                body: ModBody::Folder { files: Box::new(f.clone()), assets: Vec::new() },
+                user_provided: false,
+            })
             .collect()
     }
 }
