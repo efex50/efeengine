@@ -2,8 +2,8 @@
 //! reaches back into Rust: trap and suspension records, the resume cursor, memory growth, bulk
 //! memory operations and host calls.
 //!
-//! The exported names are the helper ABI of AOT objects (`crate::HELPER_ABI`): an object in the
-//! application links against them directly. JIT code gets their addresses at compile time.
+//! The exported names are those of `crate::HELPERS`: an AOT object in the application links
+//! against them directly. JIT code gets their addresses at compile time.
 //!
 //! SAFETY (all helpers): generated code passes the `JitCtx` pointer it received from
 //! `JitBackend::run`, whose `rt` field points at the live `Rt` of that run; both outlive the
@@ -234,4 +234,38 @@ pub unsafe extern "C" fn h_host_call<H: 'static>(ctx: *mut JitCtx, import: u32, 
 #[allow(dead_code)]
 pub fn trap_for(kind: u32) -> Trap {
     trap_of_kind(kind)
+}
+
+#[cfg(test)]
+mod tests {
+    /// The `export_name` of every helper is its name in the ABI table: AOT objects link by
+    /// name, the JIT registers by the table.
+    #[test]
+    fn exported_names_match_the_table() {
+        unsafe extern "C" {
+            fn efevm_abi1_trap();
+            fn efevm_abi1_trap_frame();
+            fn efevm_abi1_save_inner();
+            fn efevm_abi1_save_frame();
+            fn efevm_abi1_stack_low();
+            fn efevm_abi1_resume_frame();
+            fn efevm_abi1_grow();
+            fn efevm_abi1_copy();
+            fn efevm_abi1_fill();
+        }
+        let linked: [unsafe extern "C" fn(); 9] = [
+            efevm_abi1_trap,
+            efevm_abi1_trap_frame,
+            efevm_abi1_save_inner,
+            efevm_abi1_save_frame,
+            efevm_abi1_stack_low,
+            efevm_abi1_resume_frame,
+            efevm_abi1_grow,
+            efevm_abi1_copy,
+            efevm_abi1_fill,
+        ];
+        for ((name, address), symbol) in crate::helper_addresses().into_iter().zip(linked) {
+            assert_eq!(symbol as *const u8, address, "{name}");
+        }
+    }
 }

@@ -22,6 +22,7 @@ members = [
     "crates/efevm",
     "crates/efevm-jit",
     "crates/efevm-aot",
+    "crates/efevm-aot-harness",
     "crates/buke",
     "crates/efa",
     "crates/efemod",

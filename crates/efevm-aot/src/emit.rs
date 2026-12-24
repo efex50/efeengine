@@ -29,7 +29,8 @@ fn backend(e: impl std::fmt::Display) -> AotError {
 }
 
 /// Compiles every function of `module` into one object and checks it ([`crate::check_object`]).
-pub fn emit(module: &Module) -> Result<Emitted, AotError> {
+/// Symbols are named `{prefix}_{module digest}_{function index}`.
+pub fn emit(module: &Module, prefix: &str) -> Result<Emitted, AotError> {
     let mut flags = settings::builder();
     for (k, v) in [("use_colocated_libcalls", "false"), ("is_pic", "true"), ("opt_level", "speed"), ("enable_verifier", "true")] {
         flags.set(k, v).map_err(backend)?;
@@ -41,11 +42,14 @@ pub fn emit(module: &Module) -> Result<Emitted, AotError> {
     let isa = isa.finish(settings::Flags::new(flags)).map_err(backend)?;
 
     let digest = efevm_jit::module_digest(module);
-    let prefix = format!("efeaot_{}", digest[..12].iter().map(|b| format!("{b:02x}")).collect::<String>());
+    let prefix = format!("{prefix}_{}", digest[..12].iter().map(|b| format!("{b:02x}")).collect::<String>());
     let builder = ObjectBuilder::new(isa, prefix.clone(), cranelift_module::default_libcall_names()).map_err(backend)?;
     let mut om = ObjectModule::new(builder);
     efevm_jit::lower(module, &mut om, &prefix, Linkage::Export).map_err(AotError::Compile)?;
-    let object = om.finish().emit().map_err(backend)?;
+    let mut product = om.finish();
+    // Without this marker GNU ld gives the whole program an executable stack.
+    product.object.add_section(Vec::new(), b".note.GNU-stack".to_vec(), cranelift_object::object::SectionKind::Metadata);
+    let object = product.emit().map_err(backend)?;
     crate::check_object(&object)?;
     let symbols = (0..module.data().num_funcs()).map(|g| format!("{prefix}_{g}")).collect();
     Ok(Emitted { object, symbols, digest })

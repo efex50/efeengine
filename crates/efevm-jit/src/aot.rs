@@ -6,30 +6,14 @@
 //! traps, suspension, memory growth) as JIT code. Nothing is loaded from a file at run time.
 
 use std::ffi::c_void;
+use std::fmt;
 use std::sync::Arc;
 
-use efevm::Module;
+use efevm::{Instance, Module};
 
+use crate::abi::{HELPER_ABI, helper_table_hash};
+use crate::backend::JitBackend;
 use crate::compile::{JitCode, JitOptions};
-
-/// Version of the contract between generated code and this crate: the `JitCtx` layout, the
-/// function signature, the status codes and the `efevm_abi1_*` helper symbols. Bump it (and
-/// the symbol prefix) on any change.
-pub const HELPER_ABI: u32 = 1;
-
-/// The helper symbols generated code may reference. An AOT object with any other undefined
-/// symbol is rejected at build time.
-pub const HELPER_SYMBOLS: [&str; 9] = [
-    "efevm_abi1_trap",
-    "efevm_abi1_trap_frame",
-    "efevm_abi1_save_inner",
-    "efevm_abi1_save_frame",
-    "efevm_abi1_stack_low",
-    "efevm_abi1_resume_frame",
-    "efevm_abi1_grow",
-    "efevm_abi1_copy",
-    "efevm_abi1_fill",
-];
 
 /// A compiled function: `(context, window, mode) -> status`.
 pub type AotEntry = unsafe extern "C" fn(*mut c_void, *mut u64, i32) -> i32;
@@ -37,10 +21,39 @@ pub type AotEntry = unsafe extern "C" fn(*mut c_void, *mut u64, i32) -> i32;
 /// One ahead-of-time compiled module in an application's table.
 #[derive(Debug)]
 pub struct AotModule {
+    name: &'static str,
     abi: u32,
+    helpers: [u8; 32],
     digest: [u8; 32],
     cpu_features: &'static [&'static str],
     entries: &'static [AotEntry],
+}
+
+/// Why an [`AotModule`] is not used for a module.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AotMismatch {
+    /// The module is not the one the code was made from.
+    Bytes,
+    /// Made for another [`HELPER_ABI`].
+    Abi { found: u32 },
+    /// Made against another helper table or context layout ([`helper_table_hash`]).
+    HelperTable,
+    /// The code needs a CPU feature this machine does not have.
+    CpuFeature(&'static str),
+    /// The number of entries differs from the number of functions.
+    Functions,
+}
+
+impl fmt::Display for AotMismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            AotMismatch::Bytes => f.write_str("the module bytes differ from the ones it was compiled from"),
+            AotMismatch::Abi { found } => write!(f, "it was made for helper ABI {found}, this build has {HELPER_ABI}"),
+            AotMismatch::HelperTable => f.write_str("it was made against a different helper table"),
+            AotMismatch::CpuFeature(c) => write!(f, "this CPU lacks `{c}`"),
+            AotMismatch::Functions => f.write_str("its function count differs from the module's"),
+        }
+    }
 }
 
 impl AotModule {
@@ -49,20 +62,42 @@ impl AotModule {
     /// # Safety
     ///
     /// `entries` must be, in function index order (import thunks first), the functions that
-    /// this build of `efevm-jit` lowered from exactly the module whose [`module_digest`] is
-    /// `digest`, compiled for a CPU needing no more than `cpu_features`. Running any other
-    /// code through this table is undefined behaviour.
-    pub const unsafe fn new(abi: u32, digest: [u8; 32], cpu_features: &'static [&'static str], entries: &'static [AotEntry]) -> Self {
-        AotModule { abi, digest, cpu_features, entries }
+    /// `efevm-jit` lowered from exactly the module whose [`module_digest`] is `digest`, against
+    /// the helper table whose hash is `helpers`, compiled for a CPU needing no more than
+    /// `cpu_features`. Running any other code through this table is undefined behaviour.
+    pub const unsafe fn new(
+        name: &'static str,
+        abi: u32,
+        helpers: [u8; 32],
+        digest: [u8; 32],
+        cpu_features: &'static [&'static str],
+        entries: &'static [AotEntry],
+    ) -> Self {
+        AotModule { name, abi, helpers, digest, cpu_features, entries }
+    }
+
+    /// The name the build gave the module; only used to report a stale artifact.
+    pub fn name(&self) -> &'static str {
+        self.name
     }
 
     pub fn digest(&self) -> &[u8; 32] {
         &self.digest
     }
 
-    /// Whether the code was made for this helper ABI and this CPU has every feature it uses.
-    pub fn runs_here(&self) -> bool {
-        self.abi == HELPER_ABI && self.cpu_features.iter().all(|f| cpu_has(f))
+    /// Whether the code was made for this helper ABI and table and this CPU has every feature
+    /// it uses.
+    pub fn check_runtime(&self) -> Result<(), AotMismatch> {
+        if self.abi != HELPER_ABI {
+            return Err(AotMismatch::Abi { found: self.abi });
+        }
+        if self.helpers != helper_table_hash() {
+            return Err(AotMismatch::HelperTable);
+        }
+        match self.cpu_features.iter().find(|f| !cpu_has(f)) {
+            Some(f) => Err(AotMismatch::CpuFeature(f)),
+            None => Ok(()),
+        }
     }
 }
 
@@ -90,12 +125,23 @@ pub fn module_digest(module: &Module) -> [u8; 32] {
     *blake3::hash(&module.encode()).as_bytes()
 }
 
-/// The code of `module` from `aot`, or `None` when the digest, the ABI, the CPU or the number
-/// of functions does not match (the caller then compiles or interprets).
-pub fn load_aot(module: &Module, aot: &AotModule, opts: &JitOptions) -> Option<Arc<JitCode>> {
-    if !aot.runs_here() || aot.entries.len() != module.data().num_funcs() as usize || aot.digest != module_digest(module) {
-        return None;
+/// The code of `module` from `aot`. On any mismatch nothing of the artifact is ever called and
+/// the caller compiles or interprets instead.
+pub fn load_aot(module: &Module, aot: &AotModule, opts: &JitOptions) -> Result<Arc<JitCode>, AotMismatch> {
+    if aot.digest != module_digest(module) {
+        return Err(AotMismatch::Bytes);
+    }
+    aot.check_runtime()?;
+    if aot.entries.len() != module.data().num_funcs() as usize {
+        return Err(AotMismatch::Functions);
     }
     let entries = aot.entries.iter().map(|&e| e as *const u8).collect();
-    Some(JitCode::from_static(module, entries, opts.max_native_stack))
+    Ok(JitCode::from_static(module, entries, opts.max_native_stack))
+}
+
+/// [`load_aot`] for the instance's module, installed as its backend.
+pub fn enable_aot<H: 'static>(inst: &mut Instance<H>, aot: &AotModule, opts: &JitOptions) -> Result<(), AotMismatch> {
+    let code = load_aot(inst.module(), aot, opts)?;
+    inst.set_backend(Some(Box::new(JitBackend::<H>::new(code))));
+    Ok(())
 }

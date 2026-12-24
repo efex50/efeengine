@@ -11,5 +11,9 @@ efevm-jit = { path = "../efevm-jit" }
 cranelift-codegen = "=0.137.2"
 cranelift-module = "=0.137.2"
 cranelift-object = "=0.137.2"
-object = { version = "0.39", default-features = false, features = ["read", "std"] }
 cc = "1"
+
+# Build tooling, not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"

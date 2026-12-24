@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use efevm::{Instance, Module};
 
-use crate::aot::{HELPER_ABI, module_digest};
+use crate::abi::HELPER_ABI;
+use crate::aot::module_digest;
 use crate::backend::JitBackend;
 use crate::compile::{JitCode, JitError, JitOptions, MAX_JIT_REGISTERS, OptLevel, compile, host_isa};
 
