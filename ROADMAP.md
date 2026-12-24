@@ -18,7 +18,7 @@ native window and headless unit tests, not through rendering.
 1. **In-game editor** (Phase 7, [`docs/IN_GAME_EDITOR.md`](docs/IN_GAME_EDITOR.md)): done: modes, hierarchy, inspector, editing, undo/redo, scene save/load, editor camera, picking, gizmos, detached window, prefabs, the scene system list, scroll-to in the hierarchy, rebuild-and-restart (7.7). Open: nested prefabs (WIP).
 2. **Make a game on the engine** and let it decide the next engine work (prefabs, 2D text 4A.16, physics, audio).
 3. **Manual checks still open:** input paths by hand (`input_test` native and web, with a gamepad), `script_demo` in a window and as a web dist, the cross-platform render check (4A.18).
-4. Bigger blocks only if a game needs them: 3D (4B), multiplayer ([`docs/MULTIPLAYER.md`](docs/MULTIPLAYER.md)), native mods ([`docs/NATIVE_MODS.md`](docs/NATIVE_MODS.md)), the efescript language (5.6).
+4. Next planned block: 3D (Phase 4B, items 4B.1–4B.10 below), decided on 2026-12-25. Multiplayer (mostly built, see [`docs/MULTIPLAYER.md`](docs/MULTIPLAYER.md)), the Büke language (`buke/buke_lang_en.md`) and native mods ([`docs/NATIVE_MODS.md`](docs/NATIVE_MODS.md)) are no longer blocks to start; their open items are listed in their own docs.
 
 Input now flows through the engine, not the global message queue, and is polled and applied in the same frame it is used.
 
@@ -269,7 +269,7 @@ Today's efescript API is unstable and static (fixed syscall numbers compiled int
   - A `Script { module, entry, state }` component, and a `ScriptSystem` in the `Update` stage that calls each script's entry with the entity id and delta time.
   - One VM per world, not per entity. Script-private data lives in VM memory; hecs component types are not created dynamically.
 - [x] 5.5 **Mods.** Load and unload modules at runtime, per-mod budgets and permissions (which namespaces a mod may call), and hot reload of scripts on native. _Done: efescript E5.3: `load_mod`/`unload_module`, per-mod budgets and namespace permissions, mod-exported functions in the index, hot reload on native (tested headless)._
-- [ ] 5.6 **Language frontend and language server.**
+- [x] 5.6 **Language frontend and language server.** _Done through Büke: the frontend is `crates/buke` (E6.1–E6.3 superseded, the code generates `efevm` modules), and the language server is `crates/efescript/src/lsp/buke/`. It takes the `.efapi` index that `efescript lsp --api` loads, and the shared server reloads it when the file changes (`crates/efescript/src/lsp/mod.rs`, `reload`). Tests: `crates/efescript/tests/buke_lsp.rs`, passed locally on 2026-12-25._
   - The high-level efescript language (only lexer and AST stubs exist today) compiles to the bytecode with typed imports.
   - The language server reads the index file from 5.3 and reloads it when the file changes, so completion, signatures and type errors follow the live API automatically.
 - [ ] 5.7 **AOT compilation.** Compile modules ahead of time to native code (and to wasm for the web build), using the same ABI and import resolution as the interpreter. _Partly: native code on Linux x86-64 only (J4.3, merged in 1c47845; `aot` feature, `examples/aot_demo`). Other platforms and wasm output are not built._

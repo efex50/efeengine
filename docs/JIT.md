@@ -166,14 +166,15 @@ Over all rounds the minima were: startup 16 / 2273 / 54 µs. AOT and JIT run tim
 
 ## Cache
 
-Original design, not built (AOT needs no cache: its code is in the executable). JIT code is reused in memory only.
+Built in commit f4cbb4a (`crates/efevm-jit/src/cache.rs`): a bounded, in-memory `CodeCache` of compiled code. Nothing is written to disk, so the native code never comes from a file that another process could change.
 
-- **Key:** hash of (module bytes, `efevm` API hash, Cranelift version, target triple, backend flags). Any change produces a new key, so a stale entry is never loaded.
-- **Location:** the user cache directory (`dirs` crate), one folder per key. The editor and the game share it.
-- **Contents:** the JIT code as a relocatable blob with its relocations (JIT) or the shared library (AOT).
-- **Integrity:** entries store their own hash. A mismatch deletes the entry and recompiles.
-- **Eviction:** size limit (default 256 MB), oldest first. Deleting the folder is always safe.
-- **Failure:** if the cache is unreadable or unwritable, compile in memory and continue.
+- **Key:** a BLAKE3 hash of the module digest, the helper ABI version, the Cranelift version, the target triple and ISA flags, the optimisation level, the maximum native stack and `MAX_JIT_REGISTERS`. A changed module, or a changed compiler setting, gives a new key.
+- **Contents:** the compiled code of each module, and also a refusal (a module that could not be compiled), so a refused module is not compiled again.
+- **Bounds:** 128 entries and 32 MiB of native code (`DEFAULT_MAX_ENTRIES`, `DEFAULT_MAX_CODE_BYTES`). The least recently used entry is evicted first.
+- **Tests:** `crates/efevm-jit/tests/cache.rs` (equal modules share code; least-recently-used eviction).
+- **Not built:** the on-disk cache from the first design, with its integrity check and size limit on the user cache directory. The corrupted-entry case therefore does not occur.
+
+The bytecode cache on disk is a different cache: the script cache of `efeengine-core` (E10.3, `<base>/efa/v2`). AOT needs no cache, because its code is in the executable.
 
 ## Milestones added
 

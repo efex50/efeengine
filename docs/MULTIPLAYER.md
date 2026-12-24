@@ -165,7 +165,7 @@ Each phase ends with something that runs. Phases M0–M1 do not need a network.
 ### M7: hardening
 
 - [x] M7.1 **[S] Bandwidth budget.** Per-client byte budget per tick; priority for nearby entities. _Done: byte budget and interest radius; `crates/multiplayer/tests/budget.rs` (8 tests) passes on 2026-12-25._
-- [x] M7.2 **[M] Load test.** A headless server with N simulated bots, reporting tick time and bandwidth. _Done: `crates/multiplayer/examples/bot_load.rs` reports the server's tick times and traffic. It was not run on 2026-12-25; no numbers are recorded here._
+- [x] M7.2 **[M] Load test.** A headless server with N simulated bots, reporting tick time and bandwidth. _Done: `crates/multiplayer/examples/bot_load.rs` reports the tick times and traffic. Run on 2026-12-25 in release mode with `cargo run --release -p efeengine-multiplayer --example bot_load -- sim`: 50 of 50 clients, 1200 ticks, 150 entities; server tick mean 3.02 ms, p99 9.19 ms, max 19.83 ms (16.67 ms allowed); 354.7 KiB/s down and 6.8 KiB/s up per client; 0 corrections. Not checked: the "one core" part of the done-when (the run was not pinned to one core), and this is one run on one machine._
 - [x] M7.3 **[S] Browser transport.** WebSocket or WebTransport so a web client can join (see Transport). _Done: WebSocket transport (see M3.1). The browser client test `crates/multiplayer/tests/web/` was not run on 2026-12-25._
 - _Done when_ a headless server holds 50 bots at the target tick rate on one core, and a browser client joins a native server.
 
