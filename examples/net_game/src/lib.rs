@@ -11,6 +11,7 @@ use efeengine_multiplayer::{
     Config, NetAppExt, NetError, NetInput, Reader, Replicate, Role, SimStep, WireError, Writer, hybrid_system, register_systems,
 };
 
+pub mod address;
 #[cfg(not(target_family = "wasm"))]
 pub mod cli;
 #[cfg(feature = "client")]

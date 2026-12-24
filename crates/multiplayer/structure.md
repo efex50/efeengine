@@ -87,6 +87,8 @@ A pending reliable full snapshot (the first, or after a client stopped confirmin
 that halves every `Smoothing::half_life`; errors over `snap_distance` show at once. The offset of
 a `Transform` is applied to the avatar's `GlobalTransform` (and its children's) after
 propagation, so sprites follow it; for other components read `ClientSession::presented`.
+
+`ClientSession::reconnect(world, transport)` starts over on a new connection after one failed or ended (examples/net_game retries with it).
 Simulation code must read `Transform`.
 
 ## Load test

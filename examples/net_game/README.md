@@ -27,8 +27,13 @@ cargo xtask build net_game web --release
 cargo xtask serve net_game
 ```
 
-The page takes `?server=ws://host:port&name=alice`; without `server` it connects to port 7777 of the page's host
-(`wss://` for an `https:` page, which needs a TLS proxy in front of the server). The server accepts any `Origin`.
+The page takes `?server=ws://host:port&name=alice`. Without `server`, an `http:` page connects to port 7777 of its
+host. An `https:` page connects to `wss://` its own host and port, its directory and `ws` (`/net_game/` gives
+`/net_game/ws`), so a proxy that serves the page has to forward that path to the server; an installed app starts
+without a query. The server accepts any `Origin` and path.
+
+The build is a PWA (`net_game.efproj`, `icon.png` from `make_icon.py`). Offline the page still starts, says that the
+game needs a connection and retries every few seconds, at once on a tap or Enter.
 
 ## Options
 
@@ -60,6 +65,7 @@ The page takes `?server=ws://host:port&name=alice`; without `server` it connects
 | `src/mux.rs` | several server transports behind one `Transport` |
 | `src/client.rs` | connecting, input and bot, sprites, connection messages |
 | `src/hud.rs` | leaderboard, name tags, status line |
+| `src/address.rs` | the browser's default server address |
 | `src/web.rs` | the browser entry: page parameters and a console line of what is shown |
 | `tests/processes.rs` | the two binaries as processes over each transport, and all three at once |
 | `tests/rough_network.rs` | 150 ms each way, jitter and 5% loss over UDP (`--nocapture` prints the numbers) |
