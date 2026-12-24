@@ -101,6 +101,7 @@ crates/core
 │       │   ├── packages.rs         `.efmod` package loading (`ModPolicy`, `Grant`, `DefaultPolicy`, `ModError`, `LoadReport`, `PackageInfo`, `Reloaded`, `UnloadReport`, `watch_package`)
 │       │   ├── provides.rs         section 13 provide trampolines and left-to-right 8-aligned copy ABI
 │       │   ├── system.rs           `Script` component and `script_system` (first in `Update`, `init`/`frame`/per-entity `entry`, parallel lanes)
+│       │   ├── stamp.rs            what the native hot-reload watchers compare (mtime, length, digest of recent files)
 │       │   ├── load.rs             `Engine::load`, `load_input`, `LoadInput`, `Loaded`, `LoadError`, `ModSource`, `ModItem`, `ModBody`, native `DirSource`, `AssetHandler`
 │       │   ├── reload.rs           `reload_mods`, `reload_mod`, `unload_mods`, transitive dependent swap & rollback
 │       │   ├── cache.rs            `ScriptCache`, `CacheConfig`, `CacheDir`, `CacheStats`, `CACHE_FORMAT` (memory + disk `.efvm`/`.deps` caches)
