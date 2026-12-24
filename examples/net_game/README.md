@@ -74,7 +74,7 @@ as a new player (score 0).
 | `src/web.rs` | the browser entry: page parameters and a console line of what is shown |
 | `tests/processes.rs` | the two binaries as processes over each transport, and all three at once |
 | `tests/rough_network.rs` | 150 ms each way, jitter and 5% loss over UDP (`--nocapture` prints the numbers) |
-| `tests/web/run.mjs` | a browser player and a native bot on one server, in Chromium and Firefox |
+| `tests/web/run.mjs` | a browser player and a native bot on one server, and a player in another site's frame, in Chromium and Firefox |
 
 ```bash
 cargo test -p net_game
