@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use efeengine_core::input::{InputEventKind, TouchPhase};
 use efeengine_core::prelude::*;
 use efeengine_multiplayer::protocol::Reason;
 #[cfg(not(target_family = "wasm"))]
@@ -15,6 +16,7 @@ use efeengine_multiplayer::{ClientSession, ClientStatus, LocalInput, Multiplayer
 use efeengine_world_ui::{Anchor2D, Text2D, WorldUiPlugin};
 
 use crate::hud::{Hud, TAG_LIFT, TAG_SIZE, name_tags};
+use crate::stick::Stick;
 use crate::{Clock, Coin, HALF, Input, NAME_LEN, Player};
 
 const TILE: f32 = 16.0;
@@ -98,16 +100,17 @@ fn connect(engine: &mut Engine, options: &Options) -> Result<(), String> {
     let server = &options.connect;
     let failed = |e: &dyn std::fmt::Display| format!("cannot connect to {server}: {e}");
     match options.transport.as_str() {
-        "ws" => {
-            let url = if server.contains("://") { server.clone() } else { format!("ws://{server}/") };
-            add(engine, WebSocketClient::connect(&url).map_err(|e| failed(&e))?)
-        }
+        "ws" => add(engine, WebSocketClient::connect(&ws_url(server)).map_err(|e| failed(&e))?),
         #[cfg(not(target_family = "wasm"))]
         "tcp" => add(engine, TcpClient::connect(resolve(server)?).map_err(|e| failed(&e))?),
         #[cfg(not(target_family = "wasm"))]
         "udp" => add(engine, UdpTransport::connect(resolve(server)?, UdpConfig::default()).map_err(|e| failed(&e))?),
         other => Err(format!("unknown transport {other:?} (available: tcp, udp, ws)")),
     }
+}
+
+fn ws_url(server: &str) -> String {
+    if server.contains("://") { server.to_owned() } else { format!("ws://{server}/") }
 }
 
 /// Set up a client engine, windowed or headless.
@@ -128,7 +131,12 @@ pub fn setup(engine: &mut Engine, options: &Options, headless: bool) -> Result<F
     register_systems!(engine, [read_input, report, quit_on_escape]);
     if !headless {
         setup_scene(engine)?;
-        register_systems!(engine, [dress, crate::hud::update_hud, fit_camera]);
+        engine.insert_resource(Stick::default());
+        register_systems!(engine, [dress, crate::hud::update_hud, fit_camera, crate::stick::read_stick, crate::stick::draw_stick]);
+        if options.transport == "ws" {
+            engine.insert_resource(Retry::new(ws_url(&options.connect)));
+            register_systems!(engine, [retry]);
+        }
     }
     Ok(failed)
 }
@@ -169,6 +177,54 @@ fn frame_uv(frame: usize, frames: usize) -> (Vec2, Vec2) {
     (vec2(frame as f32 * w, 0.0), vec2((frame + 1) as f32 * w, 1.0))
 }
 
+/// Seconds between a failed connection and the next try.
+const RETRY_AFTER: f64 = 5.0;
+
+/// A lost or refused-by-the-network connection is opened again, by itself or on demand.
+pub(crate) struct Retry {
+    url: String,
+    at: Option<f64>,
+    /// The last connection failed and no new one is playing yet.
+    pub(crate) offline: bool,
+}
+
+impl Retry {
+    fn new(url: String) -> Self {
+        Self { url, at: None, offline: false }
+    }
+}
+
+#[client_system(stage = PreUpdate, order = order::LATE)]
+pub fn retry(cx: &mut Ctx<'_>) {
+    let Some(status) = cx.resources.get::<ClientSession<Input>>().map(|s| s.status()) else { return };
+    let now = cx.time.elapsed();
+    let asked = cx.input.just_pressed(KeyCode::Enter)
+        || cx.input.mouse_just_pressed(MouseButton::Left)
+        || cx.input.events().iter().any(|e| matches!(e.kind, InputEventKind::Touch { phase: TouchPhase::Started, .. }));
+    let Some(retry) = cx.resources.get_mut::<Retry>() else { return };
+    match status {
+        ClientStatus::Playing => (retry.at, retry.offline) = (None, false),
+        ClientStatus::Disconnected(_) => {
+            retry.offline = true;
+            let at = *retry.at.get_or_insert(now + RETRY_AFTER);
+            if !asked && now < at {
+                return;
+            }
+            retry.at = None;
+            let transport = WebSocketClient::connect(&retry.url);
+            match transport {
+                Ok(transport) => {
+                    if let Some(session) = cx.resources.get_mut::<ClientSession<Input>>() {
+                        session.reconnect(cx.world, Box::new(transport));
+                    }
+                }
+                Err(e) => global_warn(&format!("net_game: cannot connect: {e}")),
+            }
+        }
+        _ => {}
+    }
+}
+
 /// The keyboard, or the bot, into the input the next fixed steps send.
 #[client_system(stage = PreUpdate, order = order::LATE)]
 pub fn read_input(cx: &mut Ctx<'_>) {
@@ -183,10 +239,12 @@ pub fn read_input(cx: &mut Ctx<'_>) {
     } else {
         let input = cx.game_input();
         let held = |a: KeyCode, b: KeyCode| f32::from(u8::from(input.pressed(a) || input.pressed(b)));
-        vec2(
+        let keys = vec2(
             held(KeyCode::D, KeyCode::Right) - held(KeyCode::A, KeyCode::Left),
             held(KeyCode::W, KeyCode::Up) - held(KeyCode::S, KeyCode::Down),
-        )
+        );
+        let scale = (cx.window.scale_factor as f32).max(0.01);
+        if keys != Vec2::ZERO { keys } else { cx.resources.get::<Stick>().map_or(Vec2::ZERO, |s| s.direction(scale)) }
     };
     cx.resources.insert(LocalInput(Input { dir: dir.normalize_or_zero(), name }));
 }

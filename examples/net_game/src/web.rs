@@ -3,26 +3,24 @@
 use efeengine_core::prelude::*;
 use efeengine_multiplayer::{ClientSession, client_system, register_systems};
 
+use crate::address::default_server;
 use crate::client::{Options, WINDOW, setup};
 use crate::{Coin, Input, Player};
 
-/// The native server's default port.
-const PORT: u16 = 7777;
 /// Seconds between two console lines.
 const LOG_EVERY: f64 = 0.5;
 
 #[derive(Default)]
 struct Logged(f64);
 
-/// `server` and `name` from the page's address; the server defaults to the page's host.
+/// `server` and `name` from the page's address; see [`default_server`] for the fallback.
 fn options() -> Options {
     let location = web_sys::window().expect("window").location();
     let query = location.search().ok().and_then(|q| web_sys::UrlSearchParams::new_with_str(&q).ok());
     let param = |name: &str| query.as_ref().and_then(|q| q.get(name)).filter(|v| !v.is_empty());
     let server = param("server").unwrap_or_else(|| {
-        let scheme = if location.protocol().is_ok_and(|p| p == "https:") { "wss" } else { "ws" };
-        let host = location.hostname().ok().filter(|h| !h.is_empty()).unwrap_or_else(|| "localhost".into());
-        format!("{scheme}://{host}:{PORT}")
+        let part = |value: Result<String, _>| value.unwrap_or_default();
+        default_server(&part(location.protocol()), &part(location.host()), &part(location.hostname()), &part(location.pathname()))
     });
     Options { transport: "ws".into(), connect: server, name: param("name").unwrap_or_default(), bot: false, until_coins: 0, seconds: 0.0 }
 }

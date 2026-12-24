@@ -50,3 +50,9 @@ cargo xtask run ruin_blade web
 ```bash
 cargo test -p ruin_blade
 ```
+
+## Touch
+
+On a touch-first device (or once a finger touches the canvas) buttons for left, right, jump, sword, magic, pause and,
+at the merchant, the shop are shown; several can be held at once (`src/touch.rs`). A touch-first screen also zooms the
+camera so that it shows 240 world units from top to bottom.

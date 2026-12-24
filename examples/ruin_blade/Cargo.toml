@@ -23,6 +23,9 @@ efeengine-audio = { path = "../../crates/audio" }
 efeengine-platform = { path = "../../crates/platform" }
 efeengine-storage = { path = "../../crates/storage" }
 
+[target.'cfg(target_family = "wasm")'.dependencies]
+web-sys = { version = "0.3.107", features = ["Window", "MediaQueryList"] }
+
 [dev-dependencies]
 efeengine-project = { path = "../../crates/project" }
 

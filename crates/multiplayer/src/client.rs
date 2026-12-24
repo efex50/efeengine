@@ -138,6 +138,14 @@ impl<I: NetInput> ClientSession<I> {
         self.stats
     }
 
+    /// Start over on a new connection, after the last one failed or ended. What the server had
+    /// sent is despawned from `world`.
+    pub fn reconnect(&mut self, world: &mut World, new: Box<dyn Transport>) {
+        self.transport = Mutex::new(new);
+        self.reset(world, ClientStatus::Connecting);
+        self.stats = ClientStats::default();
+    }
+
     /// Leave the game.
     pub fn disconnect(&mut self) {
         if let Some(mut link) = self.link.take() {
