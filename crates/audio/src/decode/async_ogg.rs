@@ -523,7 +523,7 @@ mod tests {
     #[test]
     fn synth_pending_then_frames_and_end_only_after_flush() {
         let (_, mut s) = synth_stream();
-        let mut buf = [0.0; 2 * 4096];
+        let mut buf = vec![0.0; 2 * 4096];
         // The first call finds nothing decoded yet.
         assert_eq!(s.read(&mut buf).unwrap(), ReadStatus::Pending);
         assert!(!SYNTH_FLUSHED.get());
