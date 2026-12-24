@@ -133,8 +133,16 @@ fn has_look(s: &Style) -> bool {
 
 /// CSS inherits `color`, `font-*` and `text-align` from the parent; the backend does the same
 /// for the properties the style subset has, per state (a hovered parent passes its hover colour on).
+///
+/// `opacity` applies to the whole subtree: every node's becomes its own times the parent's. iced
+/// cannot composite a subtree as a group, so like the fallback backend each primitive is blended
+/// on its own and overlapping parts of a translucent subtree show through each other. The
+/// parent's factor is that of its resting state (`NORMAL`, which is the disabled style of a
+/// disabled parent), not of its hover or press.
 fn inherit(styles: &mut [Style; 5], parent: &[Style; 5]) {
+    let alpha = parent[NORMAL].opacity.unwrap_or(1.0).clamp(0.0, 1.0);
     for (s, p) in styles.iter_mut().zip(parent) {
+        s.opacity = Some(s.opacity.unwrap_or(1.0).clamp(0.0, 1.0) * alpha);
         s.text_color = s.text_color.or(p.text_color);
         s.font_size = s.font_size.or(p.font_size);
         s.font = s.font.or(p.font);

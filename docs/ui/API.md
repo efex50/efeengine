@@ -233,7 +233,7 @@ pub struct Style {
 | min/max | `min-width` ... | `Length::min(v)` / `Length::max(v)` on the width / height (iced main's bounded lengths; spike: works for both axes) | `min_size`, `max_size` |
 | background, border, radius | `background`, `border`, `border-radius` | `container::Style` | quad pipeline |
 | text color, size, bold, align | `color`, `font-size`, `font-weight`, `text-align` | `text` style | glyphon attrs |
-| opacity | `opacity` | iced: folded into every colour's alpha of the node (background, border, text); a child does not inherit it. Fallback: the whole subtree, multiplied into each primitive (not composited as a group, so overlapping children show through each other) | multiply alpha |
+| opacity | `opacity` | iced and fallback: the whole subtree, the product of the node's and its ancestors' opacities folded into every primitive's alpha (not composited as a group, see below) | multiply alpha |
 
 ### Per-backend notes (web vs iced)
 
@@ -250,7 +250,7 @@ Checked property by property with an offscreen render of `examples/ui_demo` (`ca
 | `background`, `border`, `radius` | CSS | `container::Style`; button, text input, checkbox, slider have their own style closures | a checkbox paints its box, not the whole row; on web the row element has the background |
 | `text_color`, `font_size`, `bold`, `font`, `text_align` | CSS (inherited by children) | per node; the backend copies unset values of `bold`, `font`, `text_color`, `font_size`, `text_align` from the parent's resolved style (per state) | built-in theme sets colour, size and alignment on every node, so in practice only `bold` and `font` inherit |
 | `font` | `font-family: var(--efui-font-N)` | family name read from the font file | web font loading: separate change |
-| `opacity` | whole subtree (CSS `opacity`) | iced: the node's own colours only; fallback: the whole subtree, per primitive | known difference in iced; put `opacity` on leaf nodes |
+| `opacity` | whole subtree, composited as a group (CSS `opacity`) | iced and fallback: whole subtree, each primitive blended on its own | where parts of a translucent subtree overlap (a child over its parent's background, a border or text over its box) the one below shows through; CSS shows only the top one. A group blend would need a render-to-texture pass per node, which neither iced nor `Draw2D` offers. Native blending on wgpu is also in linear space, the browser's in sRGB, so faded colours look lighter natively. iced: the ancestors' factor is their resting (or disabled) opacity, not a hover / press one |
 | state styles | `:hover`, `:active`, `:focus`, `[disabled]` | button, text input, checkbox, slider through iced status closures | focus style only on text inputs (iced buttons, checkboxes and sliders are not focusable) |
 | focus navigation | browser Tab order | Tab / Shift+Tab move between text inputs, Escape blurs the focused one (the key is captured) | buttons are not in the native tab order |
 | mouse cursor | CSS `cursor` | iced's `mouse::Interaction` mapped to `CursorIcon`, sent when it changes | the UI also resets the cursor to `Default` when the pointer leaves an interactive widget |

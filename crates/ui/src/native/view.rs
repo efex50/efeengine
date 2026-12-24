@@ -174,6 +174,14 @@ fn color(c: Color, opacity: Option<f32>) -> IColor {
     IColor::from_rgba(c.r, c.g, c.b, c.a * opacity.unwrap_or(1.0).clamp(0.0, 1.0))
 }
 
+fn opacity(st: &Style) -> f32 {
+    st.opacity.unwrap_or(1.0).clamp(0.0, 1.0)
+}
+
+fn selection_color(st: &Style) -> IColor {
+    IColor::from_rgba(0.36, 0.62, 1.0, 0.4 * opacity(st))
+}
+
 fn text_color(st: &Style) -> IColor {
     color(st.text_color.unwrap_or(Color::WHITE), st.opacity)
 }
@@ -244,7 +252,7 @@ fn node_el<'a>(n: &'a VNode, parent: Parent, fill: bool, a: &'a Assets) -> Eleme
                         ImageFit::Fill => ContentFit::Fill,
                         ImageFit::None => ContentFit::None,
                     })
-                    .opacity(st.opacity.unwrap_or(1.0).clamp(0.0, 1.0))
+                    .opacity(opacity(st))
                     .width(w)
                     .height(h)
                     ._boxed(),
@@ -253,7 +261,8 @@ fn node_el<'a>(n: &'a VNode, parent: Parent, fill: bool, a: &'a Assets) -> Eleme
         }
         NodeKind::GpuView { painter, pointer } => {
             let (w, h) = dims(st, parent);
-            let program = ViewProgram { id: n.id, painter: painter.clone(), pointer: *pointer, views: a.views.clone() };
+            let program =
+                ViewProgram { id: n.id, painter: painter.clone(), pointer: *pointer, opacity: opacity(st), views: a.views.clone() };
             iced_widget::shader(program).width(w).height(h)._boxed()
         }
         NodeKind::Button { label } => button_el(n, parent, label, a),
@@ -312,7 +321,7 @@ fn node_el<'a>(n: &'a VNode, parent: Parent, fill: bool, a: &'a Assets) -> Eleme
                     }
                 }];
                 let accent = text_color(s);
-                let rail = s.background.map_or(IColor::from_rgb(0.23, 0.25, 0.29), |c| color(c, s.opacity));
+                let rail = color(s.background.unwrap_or(Color::rgb(0.23, 0.25, 0.29)), s.opacity);
                 slider::Style {
                     rail: slider::Rail {
                         backgrounds: (Background::Color(accent), Background::Color(rail)),
@@ -361,7 +370,7 @@ fn node_el<'a>(n: &'a VNode, parent: Parent, fill: bool, a: &'a Assets) -> Eleme
                     border: border(s),
                     placeholder: IColor { a: tc.a * 0.5, ..tc },
                     value: tc,
-                    selection: IColor::from_rgba(0.36, 0.62, 1.0, 0.4),
+                    selection: selection_color(s),
                 }
             })
             ._boxed()
@@ -404,7 +413,7 @@ fn node_el<'a>(n: &'a VNode, parent: Parent, fill: bool, a: &'a Assets) -> Eleme
                     border: border(s),
                     placeholder: IColor { a: tc.a * 0.5, ..tc },
                     value: tc,
-                    selection: IColor::from_rgba(0.36, 0.62, 1.0, 0.4),
+                    selection: selection_color(s),
                 }
             })
             ._boxed()
@@ -516,7 +525,20 @@ fn flex_el<'a>(n: &'a VNode, parent: Parent, fill: bool, scroll: bool, a: &'a As
     let inner: Element<'a> = if scroll {
         let id = n.id;
         let follow = matches!(n.kind, NodeKind::Scroll { follow_end: true });
+        let alpha = opacity(st);
         scrollable(inner)
+            .style(move |t, status| {
+                let mut s = scrollable::default(t, status);
+                for rail in [&mut s.vertical_rail, &mut s.horizontal_rail] {
+                    if let Some(bg) = &mut rail.background {
+                        *bg = bg.scale_alpha(alpha);
+                    }
+                    rail.border.color.a *= alpha;
+                    rail.scroller.background = rail.scroller.background.scale_alpha(alpha);
+                    rail.scroller.border.color.a *= alpha;
+                }
+                s
+            })
             .id(iced_id(id))
             .width(Length::Fill)
             .height(Length::Fill)
