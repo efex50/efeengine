@@ -27,3 +27,7 @@ efevm-aot-harness = { path = "../efevm-aot-harness" }
 [lints.clippy]
 disallowed_methods = "allow"
 disallowed_types = "allow"
+
+[[bench]]
+name = "vm"
+harness = false
