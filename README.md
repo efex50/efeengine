@@ -2,15 +2,69 @@
 
 Monorepo for the efe game engine.
 
+### Engine
+
 | Path | Crate | What it is |
 |---|---|---|
-| `crates/core` | `efeengine-core` | Engine core: SDL3 (native) / web window, wgpu renderer, message queue |
-| `crates/core/macros` | `efeengine-macros` | `#[main]` entry-point macro (native + wasm) |
-| `crates/efescript` | `efescript` | Scripting toolchain: `.efa` assembler and the `efescript` CLI (run, build, dis, bundle, api, lsp, debug) with the `std` host |
+| `crates/core` | `efeengine-core` | Engine core: ECS world and schedule, SDL3 (native) / web window, wgpu renderer, scenes and prefabs, script and mod runtime |
+| `crates/core/macros` | `efeengine-macros` | `#[main]` entry-point macro (native + wasm), component and script derives |
+| `crates/efecs` | `efecs` | Fork of `hecs` with dynamic components and change detection (`macros/`: `hecs-macros`) |
+| `crates/ui-core` | `efeui-core` | Engine-independent UI model: tree, styles, themes, bindings, diffing |
+| `crates/ui` | `efeengine-ui` | UI for the engine: web DOM, native iced and Draw2D backends, debug menu, in-game editor |
+| `crates/world-ui` | `efeengine-world-ui` | UI panels and billboards anchored in the world |
+| `crates/audio` | `efeengine-audio` | Opus / Vorbis decoding, mixer, buses and effects; SDL3, web and headless output |
+| `crates/video` | `efeengine-video` | In-game video (WebM with AV1 and Opus / Vorbis) as a texture |
+
+### Editor and projects
+
+| Path | Crate | What it is |
+|---|---|---|
+| `crates/editor` | `efeengine-editor` | `efe-editor`, the standalone desktop editor (iced) |
+| `crates/editor-link` | `efeengine-editor-link` | Localhost link between a running game and the editor |
+| `crates/project` | `efeengine-project` | The `.efproj` project file: parse, write, check, scaffold |
+
+### Scripting and mods
+
+| Path | Crate | What it is |
+|---|---|---|
 | `crates/efevm` | `efevm` | Bytecode VM for scripts: verified `.efvm` modules, interpreter, fibers, budgets, host registry and API index (`.efapi`); no dependencies |
-| `crates/efepages` | `efepages` | Paged memory (`page_size_macro` inside); no longer used by efescript since the old `.efe` VM was removed |
-| `crates/calc` | `calc` | Expression parser / printer / simplifier |
-| `examples/test_example` | `test_example` | Example game (native binary + wasm) |
+| `crates/efevm-jit` | `efevm-jit` | Optional Cranelift JIT backend for `efevm` (native only) |
+| `crates/buke` | `buke` | Compiler of the Büke language ([spec](buke/buke_lang_en.md)) |
+| `crates/efa` | `efa` | `.efa` assembler, linker and mod-folder builder |
+| `crates/efemod` | `efemod` | `.efmod` mod packages: container, manifest, dependency resolution |
+| `crates/efe-wasm` | `efe-wasm` | Translates `.wasm` modules to `efevm`, for mods in Rust or C |
+| `crates/efe-guest` | `efe-guest` | Guest SDK for those mods (Rust, and a C header) |
+| `crates/efescript` | `efescript` | Scripting toolchain: the `efescript` CLI (run, build, dis, bundle, pack, api, lsp, debug) with the `std` host |
+
+### Other
+
+| Path | Crate | What it is |
+|---|---|---|
+| `crates/calc` | `calc` | Expression parser / printer / simplifier, used by `efa` |
+| `crates/efepages` | `efepages` | Paged memory (`page_size_macro` inside); no longer used since the old `.efe` VM was removed |
+| `xtask` | `xtask` | Build, run, serve and project commands (`cargo xtask`) |
+
+## Examples
+
+Each directory under `examples/` is a game or demo with a native binary and a wasm library.
+
+| Example | Shows |
+|---|---|
+| `test_example` | Minimal game running the engine loop |
+| `input_test` | Keyboard, mouse, touch, focus and resize events |
+| `custom_renderer` | Template for a game's own renderer |
+| `multi_window` | Several windows with rendering and UI |
+| `ui_demo` | `efeengine-ui` widgets |
+| `audio_demo` | Music, effects, buses, positional audio |
+| `video_demo` | `efeengine-video` playback |
+| `editor_demo` | Scenes, prefabs and the editor |
+| `script_demo` | `.efa` scripts, mod folders and WASM mods |
+| `coin_dash` | Small complete game |
+| `coin_dash_scripts` | The same game with its rules in `.efa` |
+| `coin_dash_buke` | The same game in Büke, with mods |
+| `coin_dash_mods` | The same game loading `.efmod` packages |
+| `coin_dash_wasm` | The same game with Rust and C mods through wasm |
+| `ruin_blade` | 2D Metroidvania: combat, shop, audio, world UI |
 
 The core crate is named `efeengine-core` rather than `core` because a crate called
 `core` would clash with Rust's built-in `core` library.
@@ -76,12 +130,14 @@ and the `wasm32-unknown-unknown` target, plus `wasm-bindgen-cli` matching `Cargo
 Output goes to `dist/<example>/` (gitignored). The page needs the
 `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`
 headers for wasm threads: `scripts/serve.py` sends them locally, and `_headers` covers
-Netlify / Cloudflare Pages (GitHub Pages cannot set headers). See
+Netlify / Cloudflare Pages. The build is also a PWA: its service worker caches the game for
+offline play and adds those headers on hosts that cannot set them (GitHub Pages). See
+[docs/PWA_PLAN.md](docs/PWA_PLAN.md) and
 [templates/web/README.md](templates/web/README.md).
 
 ## Scripting and the API index
 
-Scripts are `.efa` files. The assembler turns them into `efevm` modules (`.efvm`), and the
+Scripts are written in `.efa` (below) or in [Büke](buke/buke_lang_en.md). The `.efa` assembler turns scripts into `efevm` modules (`.efvm`), and the
 engine runs them in its script system (`crates/core`, `engine::scripting`). Host functions are
 registered in one `HostRegistry`, and that registry is the only way to make a function callable.
 The registry is also written out as the API index, a JSON `.efapi` file. The index is the

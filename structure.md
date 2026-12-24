@@ -1,6 +1,6 @@
 # efeengine structure
 
-efeengine is a Rust game engine targeting both native desktop (SDL3 + wgpu / SDL_Renderer) and the web (`wasm32-unknown-unknown` + WebGPU / WebGL2 + Web Workers). It brings together an engine core, an `efecs` (`hecs` fork) ECS, a cross-platform UI stack (`efeui-core`, `efeengine-ui`, `efeengine-world-ui`), an external editor + IPC link + `.efproj` project format, and a sandboxed scripting/modding stack (`efevm`, optional Cranelift JIT `efevm-jit`, the Büke language compiler `buke`, `.efa` assembler/linker `efa`, `.wasm` translator `efe-wasm`, guest SDK `efe-guest`, `.efmod` packager `efemod`, and the `efescript` toolchain). This file maps the repository; every crate under `crates/` has its own `structure.md` with the details.
+efeengine is a Rust game engine targeting both native desktop (SDL3 + wgpu / SDL_Renderer) and the web (`wasm32-unknown-unknown` + WebGPU / WebGL2 + Web Workers). It brings together an engine core, an `efecs` (`hecs` fork) ECS, a cross-platform UI stack (`efeui-core`, `efeengine-ui`, `efeengine-world-ui`), audio and video (`efeengine-audio`, `efeengine-video`), an external editor + IPC link + `.efproj` project format, and a sandboxed scripting/modding stack (`efevm`, optional Cranelift JIT `efevm-jit`, the Büke language compiler `buke`, `.efa` assembler/linker `efa`, `.wasm` translator `efe-wasm`, guest SDK `efe-guest`, `.efmod` packager `efemod`, and the `efescript` toolchain). This file maps the repository; every crate under `crates/` has its own `structure.md` with the details.
 
 ## Repository layout
 
@@ -18,7 +18,7 @@ efeengine/
 │   ├── serve.py                local HTTP server with COOP/COEP headers
 │   ├── remote.py               remote build helper
 │   └── sync_efescript.py       efescript sync helper
-├── templates/web/              page shell copied into every web build (index.html, main.js, coi-sw.js, embed.html, _headers)
+├── templates/web/              page shell copied into every web build (index.html, main.js, sw.js, manifest.webmanifest, icons/, embed.html, _headers)
 ├── crates/
 │   ├── core/                   efeengine-core: the engine
 │   │   └── macros/             efeengine-macros: #[main], #[script_component], #[derive(Component, ScriptType)]
@@ -27,6 +27,7 @@ efeengine/
 │   ├── ui-core/                efeui-core: engine-agnostic UI tree, styles, themes, bindings, diffing
 │   ├── ui/                     efeengine-ui: engine UI adapter (web DOM, native iced, Draw2D fallback, debug/editor UI)
 │   ├── audio/                  efeengine-audio: Ogg Opus/Vorbis decoding, mixer, buses, SDL3 / web AudioWorklet / headless output backends
+│   ├── video/                  efeengine-video: WebM (AV1 + Opus/Vorbis) playback as a texture; web uses HTMLVideoElement
 │   ├── world-ui/               efeengine-world-ui: world-space UI panels/billboards drawn via Draw2DOverlay
 │   ├── editor/                 efeengine-editor (`efe-editor`): standalone native iced editor application
 │   ├── editor-link/            efeengine-editor-link: IPC/socket bridge between a running game and efe-editor
@@ -44,7 +45,7 @@ efeengine/
 │   ├── calc/                   calc: expression lexer/parser/printer/evaluator/simplifier (+ optional CLI), used by `efa`
 │   └── efepages/               efepages: standalone sparse paged byte memory
 │       └── page_size_macro/    build-time PAGE_SIZE constant for efepages
-├── examples/                   12 example games/demos (native bin + wasm lib): audio_demo, coin_dash*, custom_renderer, editor_demo, input_test, multi_window, script_demo, test_example, ui_demo
+├── examples/                   15 example games/demos (native bin + wasm lib): audio_demo, coin_dash*, custom_renderer, editor_demo, input_test, multi_window, ruin_blade, script_demo, test_example, ui_demo, video_demo
 ├── buke/                       Büke language spec (buke_lang_en.md / buke_lang_tr.md)
 ├── docs/                       design notes and specs (rendering, threading, scenes, editor, UI, JIT, mod loading, etc.)
 ├── dist/                       generated web builds (gitignored)
@@ -62,6 +63,7 @@ efeengine/
 | `efeui-core` | `crates/ui-core` | lib | Engine-agnostic UI model: generational `WidgetId`, `UiTree`, `Style`, `Theme`, `UiSignal`, `UiBindings`, CSS/DOM planning, `HeadlessModel`, and declarative `El` view reconciliation. | [crates/ui-core/structure.md](crates/ui-core/structure.md) |
 | `efeengine-ui` | `crates/ui` | lib | Engine adapter for `efeui-core`: `UiPlugin`, web DOM backend, native `iced` backend, Draw2D fallback backend, bundled fonts / `text_kit`, debug menu, and in-game editor UI widgets. | [crates/ui/structure.md](crates/ui/structure.md) |
 | `efeengine-audio` | `crates/audio` | lib | `AudioPlugin`: Ogg Opus / Vorbis decoders, a pure-Rust mixer thread (voices, buses with effect slots, fades, resampling, 2D positional audio), lock-free ring, `AudioBackend` trait with SDL3, web (AudioWorklet + shared ring, mixer on a Web Worker, WebCodecs Opus), headless and null backends; `Audio` and `Clips` resources; the `audio` script/mod namespace (`AudioScripts`). | [crates/audio/structure.md](crates/audio/structure.md) |
+| `efeengine-video` | `crates/video` | lib | `VideoPlugin` and the `Videos` resource: WebM with 8/10-bit AV1 and optional Opus/Vorbis audio, shown as a `TextureHandle`; native `rav1d-safe` decoding, `HTMLVideoElement` on the web; cutscene skip rules. | [crates/video/structure.md](crates/video/structure.md) |
 | `efeengine-world-ui` | `crates/world-ui` | lib | World-space UI panels and billboards extracted in `PostUpdate` and rendered via `Draw2DOverlay`. | [crates/world-ui/structure.md](crates/world-ui/structure.md) |
 | `efeengine-editor` | `crates/editor` | lib + bin (`efe-editor`) | Standalone native `iced` editor application: project/scene management, build runner, and live connection to a running game over `efeengine-editor-link`. | [crates/editor/structure.md](crates/editor/structure.md) |
 | `efeengine-editor-link` | `crates/editor-link` | lib | IPC/socket protocol bridge embedded in a game to expose scene inspection, editing, and gizmos to `efe-editor` (no-op on `wasm32`). | [crates/editor-link/structure.md](crates/editor-link/structure.md) |
@@ -83,7 +85,7 @@ efeengine/
 
 ### Examples (`examples/`)
 
-All 12 examples build as a `lib` (for wasm) plus a `native` binary:
+All 15 examples build as a `lib` (for wasm) plus a `native` binary:
 - `test_example` — minimal sample game running the engine loop.
 - `audio_demo` — `efeengine-audio` demo: looping music, panned effects, bus mute and master volume keys, a positional emitter (WASD) around the listener, F low-pass / R reverb bus effects; `AUDIO_DEMO_SECS=<n>` for automated runs (native); on the web `?efe_audio=post` forces the single-thread fallback.
 - `input_test` — manual input test logging keyboard, mouse, wheel, text, touch, focus, and resize changes.
@@ -91,9 +93,12 @@ All 12 examples build as a `lib` (for wasm) plus a `native` binary:
 - `multi_window` — multi-window rendering and UI demonstration.
 - `ui_demo` — `efeengine-ui` showcase and integration tests.
 - `editor_demo` — scene/editor integration demo.
+- `video_demo` — `efeengine-video` playing an embedded AV1 + Opus WebM with pause, loop, seek and mute keys.
+- `ruin_blade` — mini 2D Metroidvania (core, UI, world UI, audio): five zones, melee and magic attacks, a merchant shop.
 - `script_demo` — scripting & modding demo (`.efa` scripts, mod folders, WASM mod end-to-end tests, `efeengine-editor-link`).
 - `coin_dash` — full sample game using `efeengine-core`, `efeengine-ui`, and `efeengine-world-ui`.
 - `coin_dash_scripts` — `coin_dash` variant driven by `.efa` scripts.
+- `coin_dash_buke` — `coin_dash` written in Büke: a game script and two mods sharing a component, an event and provided functions.
 - `coin_dash_mods` — `coin_dash` variant loading `.efmod` mod packages (natively from `target/mods/`, on the web from `mods/index.txt`); the `dash_sfx` mod plays a coin sound through the `audio` namespace (`?autoplay=1` on the web lets the bot play).
 - `coin_dash_wasm` — `coin_dash` variant loading Rust/WASM mods via `efe-wasm` and `efe-guest`.
 
@@ -106,18 +111,19 @@ examples/* ──┬─► efeengine-core ──► efeengine-macros
              │        ├──► efevm
              │        ├──► buke (feature `buke`) ──► efevm
              │        ├──► efemod ──► efevm
-             │        ├──► efa (default feature `efa`) ──► efevm, efemod, calc, efe-wasm (feature `wasm`)
+             │        ├──► efa (default feature `efa`) ──► efevm, efemod, calc, efe-wasm (feature `wasm`), buke (feature `buke`)
              │        ├──► efevm-jit (native feature `jit`) ──► efevm
              │        └──► efe-wasm (native feature `wasm-mods`) ──► efevm
              │
-             ├─► efeengine-ui ──► efeui-core, efeengine-core
+             ├─► efeengine-ui ──► efeui-core, efeengine-core, efeengine-project (feature `editor`)
              ├─► efeengine-world-ui ──► efeengine-core, efeengine-ui
              ├─► efeengine-audio ──► efeengine-core (no default features), sdl3 (feature `sdl`), wasm-bindgen / web-sys (feature `web`, wasm)
+             ├─► efeengine-video ──► efeengine-core (no default features), efeengine-audio
              └─► efeengine-editor-link ──► efeengine-core
 
 efeengine-editor ──► efeengine-editor-link, efeengine-project
 
-xtask ──► efescript ──► efa (with `wasm`), efevm, efemod (with `write`), efe-wasm
+xtask ──► efescript ──► efa (with `wasm`, `buke`), efevm, efemod (with `write`), efe-wasm
 
 efe-guest                (standalone guest SDK, depended on by external WASM mod crates)
 buke ──► efevm                  (Büke compiler; efeengine-core uses it with feature `buke`)
