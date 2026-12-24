@@ -1,9 +1,11 @@
 //! The files of a capture: a video through an `ffmpeg` child process, and a 16-bit WAV.
 
+// Raw frames stream into the child's stdin, so its `std` handle types stay.
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 
+use efeengine_platform::{fs::native as fs, process};
 use serde::Serialize;
 
 const SILENT: &str = "video_silent.mp4";
@@ -11,7 +13,7 @@ const VIDEO: &str = "video.mp4";
 const AUDIO: &str = "audio.wav";
 
 fn ffmpeg() -> Command {
-    let mut c = Command::new("ffmpeg");
+    let mut c = process::command("ffmpeg".as_ref());
     c.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y"]);
     c
 }
@@ -56,7 +58,7 @@ impl VideoSink {
         }
         let (silent, out) = (self.dir.join(SILENT), self.dir.join(VIDEO));
         match audio {
-            None => std::fs::rename(&silent, &out).map_err(|e| format!("cannot write {}: {e}", out.display()))?,
+            None => fs::rename(&silent, &out).map_err(|e| format!("cannot write {}: {e}", out.display()))?,
             Some(audio) => {
                 let status = ffmpeg()
                     .arg("-i")
@@ -70,7 +72,7 @@ impl VideoSink {
                 if !status.success() {
                     return Err(format!("ffmpeg could not add the sound ({status})"));
                 }
-                let _ = std::fs::remove_file(&silent);
+                let _ = fs::remove_file(&silent);
             }
         }
         Ok(VIDEO.into())
@@ -146,7 +148,7 @@ impl WavSink {
 
     pub fn finish(self, dir: &Path) -> Result<AudioReport, String> {
         let path = dir.join(AUDIO);
-        std::fs::write(&path, self.encode()).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        fs::write_atomic(&path, &self.encode()).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
         Ok(self.report())
     }
 }
