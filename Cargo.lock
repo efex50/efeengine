@@ -1375,6 +1375,10 @@ name = "efe-guest"
 version = "0.1.0"
 
 [[package]]
+name = "efe-net-protocol"
+version = "0.1.0"
+
+[[package]]
 name = "efe-wasm"
 version = "0.1.0"
 dependencies = [

@@ -26,6 +26,7 @@ members = [
     "crates/efe-wasm",
     "crates/efecs",
     "crates/efecs/macros",
+    "crates/net-protocol",
     "examples/*",
     "xtask",
 ]
