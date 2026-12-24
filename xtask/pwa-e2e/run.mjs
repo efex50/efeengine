@@ -95,6 +95,7 @@ for (const name of opts.browser.split(",")) {
             await sandboxLink(run)
             await frameInput(input)
             await hostApi(input)
+            await hostApi(run) // again with a game that has sound, for mute
             await standalone(run)
         }
     }
