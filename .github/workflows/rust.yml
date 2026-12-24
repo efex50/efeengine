@@ -35,6 +35,24 @@ jobs:
       - name: Test
         run: cargo test --workspace
 
+  server:
+    name: Server build (no SDL3, no GPU)
+    # A plain Ubuntu runner: it has no SDL3, so a leaked client dependency cannot even link.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Dependency tree and run of the headless example
+        run: ./scripts/check_server_deps.sh
+      - name: Core without the client feature
+        run: |
+          cargo check -p efeengine-core --no-default-features --features server
+          cargo clippy -p efeengine-core --all-targets --no-default-features --features server,efa,buke -- -D warnings
+          cargo test -p efeengine-core --no-default-features --features server,efa,buke
+
   wasm:
     name: Wasm check
     runs-on: ubuntu-latest

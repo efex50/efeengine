@@ -162,7 +162,7 @@ crates/core
 
 Without `client`: the engine is always headless (`headless` forced on, `offscreen` off, no capture), logical input, window state, secondary (virtual) windows, ECS, time, schedule, transforms, scenes and scripting work as usual, the clipboard is an in-process store, and `game_loop` runs one frame per `fixed_dt` when `max_fps` is `None`. The API index and type registry do not contain the graphical components, so scripts and scene files that name them fail to load on a server: keep them out of shared simulation content.
 
-Parent-cycle warnings are latched in the `ecs::HierarchyWarnings` resource.
+`examples/server_demo` is the reference server; `scripts/check_server_deps.sh` fails if its dependency tree has SDL or GPU crates. Parent-cycle warnings are latched in the `ecs::HierarchyWarnings` resource.
 
 ### Engine and frame loop (`src/engine.rs`, `src/engine/`)
 `Engine` owns `windows: GameWindowManager`, `lifecycle: Lifecycle` (`Created`, `Running`, `Paused`, `ShuttingDown`, `Terminated`), `logger: Box<dyn Logger>`, `renderer: Renderers`, `overlays: Vec<Box<dyn RenderOverlay>>`, `overlays_2d: Overlays2D`, `world_overlays_2d: Overlays2D`, `graphics_hooks`, `input_filters`, `gpu: Option<GpuContext>`, native `sdl: Option<SdlMode>` (both declared before `windows` so surfaces/renderers drop before the window), `state: EngineState`, `event_buf`, `config`, `events: EventRegistry`, `schedule: Schedule`, `plugins`, `exec: Executor`, `commands: Commands`, `scene_state: SceneState`, `max_fps`, private message channel (`msg_tx`/`msg_rx`), `clock`, and native `api_export`.
