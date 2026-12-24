@@ -132,7 +132,7 @@ impl Engine {
         let path = path.as_ref();
         let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("scene");
         let text = self.capture_world_scene(name).to_ron();
-        std::fs::write(path, text).map_err(|e| SceneError::Io { path: path.display().to_string(), msg: e.to_string() })
+        self.scene_files().write(path, text.as_bytes()).map_err(|e| SceneError::Io { path: path.display().to_string(), msg: e.to_string() })
     }
 
     /// Write the current scene's [`SceneOwned`] entities as a scene file (see
@@ -141,6 +141,6 @@ impl Engine {
         let path = path.as_ref();
         let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("scene");
         let text = self.capture_scene(name).to_ron();
-        std::fs::write(path, text).map_err(|e| SceneError::Io { path: path.display().to_string(), msg: e.to_string() })
+        self.scene_files().write(path, text.as_bytes()).map_err(|e| SceneError::Io { path: path.display().to_string(), msg: e.to_string() })
     }
 }

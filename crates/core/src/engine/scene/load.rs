@@ -26,7 +26,8 @@ impl Engine {
     /// [`load_scene_str`](Self::load_scene_str) for a file.
     pub fn load_scene_file(&mut self, path: impl AsRef<Path>) -> Result<Vec<Entity>, SceneError> {
         let path = path.as_ref();
-        let text = std::fs::read_to_string(path).map_err(|e| SceneError::Io { path: path.display().to_string(), msg: e.to_string() })?;
+        let text =
+            self.scene_files().read_to_string(path).map_err(|e| SceneError::Io { path: path.display().to_string(), msg: e.to_string() })?;
         self.load_scene_str(&text)
     }
 

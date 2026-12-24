@@ -158,7 +158,7 @@ impl Engine {
         let Some(path) = self.prefab_path(name) else {
             return Err("no such prefab registered and no prefab directory set (Engine::set_prefab_dir)".into());
         };
-        let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let text = self.scene_files().read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut prefab = Prefab::from_ron(&text).map_err(|e| format!("{}: {e}", path.display()))?;
         prefab.name = name.to_string();
         self.canonical_prefab(&prefab).map(Arc::new).map_err(|m| format!("{}: {m}", path.display()))
@@ -174,8 +174,7 @@ impl Engine {
     pub fn prefab_names(&self) -> Vec<String> {
         let mut out: BTreeSet<String> = self.scene_state.prefabs.keys().cloned().collect();
         if let Some(dir) = &self.scene_state.prefab_dir {
-            for d in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-                let p = d.path();
+            for p in self.scene_files().list(dir).unwrap_or_default() {
                 if p.extension().is_some_and(|x| x == "ron")
                     && let Some(stem) = p.file_stem().and_then(|s| s.to_str()).filter(|s| valid_prefab_name(s))
                 {
@@ -195,9 +194,9 @@ impl Engine {
         if let Some(path) = self.prefab_path(&canon.name) {
             let io = |e: std::io::Error| SceneError::Io { path: path.display().to_string(), msg: e.to_string() };
             if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-                std::fs::create_dir_all(dir).map_err(io)?;
+                self.scene_files().create_dir_all(dir).map_err(io)?;
             }
-            std::fs::write(&path, canon.to_ron()).map_err(io)?;
+            self.scene_files().write(&path, canon.to_ron().as_bytes()).map_err(io)?;
         } else if !self.scene_state.prefabs.contains_key(&canon.name) {
             return Err(prefab_err("<prefab>", 0, &canon.name, "no prefab directory set (Engine::set_prefab_dir)"));
         }
@@ -213,7 +212,7 @@ impl Engine {
         if valid_prefab_name(name)
             && let Some(path) = self.prefab_path(name)
         {
-            match std::fs::remove_file(&path) {
+            match self.scene_files().remove_file(&path) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(SceneError::Io { path: path.display().to_string(), msg: e.to_string() }),

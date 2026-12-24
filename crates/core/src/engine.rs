@@ -60,6 +60,7 @@ pub mod prefab;
 pub mod render;
 pub mod resources;
 pub mod scene;
+mod scene_files;
 mod scene_format;
 pub mod schedule;
 pub mod schema;

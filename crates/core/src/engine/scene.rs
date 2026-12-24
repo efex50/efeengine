@@ -30,6 +30,7 @@ mod restart;
 mod snapshot;
 mod state;
 
+pub use super::scene_files::{SceneFileSource, SceneFiles, StdSceneFiles};
 pub use super::scene_format::{SCENE_FORMAT, Scene, SceneEntity, SceneError, SceneValue};
 pub(crate) use super::scene_format::{decode_component, encode_component};
 pub use restart::{RestartSnapshot, RestoreReport, RestoreSnapshotPlugin, restore_snapshot};
