@@ -19,6 +19,7 @@
 
 mod assets;
 mod convert;
+mod field;
 mod focusable;
 mod gpuview;
 mod keyed;
@@ -109,6 +110,8 @@ pub struct IcedBackend {
     focus_pending: bool,
     /// The press being processed landed on a focusable widget or a GPU view.
     press_seen: bool,
+    /// An IME composition is in progress in the focused text field.
+    composing: bool,
     /// Physical keys whose press the UI used (their release is used too).
     held: HashSet<KeyCode>,
     /// Scroll nodes with `follow_end` as of the last sync, and those of them that stick to the end.
@@ -170,6 +173,7 @@ impl IcedBackend {
             focus_pending: false,
             press_seen: false,
             held: HashSet::new(),
+            composing: false,
             following: HashSet::new(),
             pinned: HashSet::new(),
             snap_pending: Vec::new(),
@@ -201,6 +205,7 @@ impl IcedBackend {
     /// and refreshes the focus. Draws when `draw` is given.
     fn update(&mut self, events: &[Event], draw: Option<(&Gpu, &wgpu::TextureView)>) -> Vec<Status> {
         let cursor = self.cursor;
+        let draws = draw.is_some();
         let focus_to = std::mem::take(&mut self.focus_pending).then(|| self.focused_text());
         let Some(g) = self.gpu.as_mut() else { return Vec::new() };
         let mut bus = shell::Bus::new();
@@ -275,10 +280,12 @@ impl IcedBackend {
         let focus_id = probe.focus.clone();
         let input_bounds = std::mem::take(&mut probe.bounds);
         if let user_interface::State::Updated { input_method, redraw_request, mouse_interaction, .. } = state {
-            self.ime_area = match input_method {
-                iced_core::InputMethod::Enabled { cursor, .. } => Some(cursor),
-                iced_core::InputMethod::Disabled => None,
-            };
+            // Widgets only ask for the input method while redrawing.
+            match input_method {
+                iced_core::InputMethod::Enabled { cursor, .. } => self.ime_area = Some(cursor),
+                iced_core::InputMethod::Disabled if draws => self.ime_area = None,
+                iced_core::InputMethod::Disabled => {}
+            }
             self.redraw = redraw_request;
             self.set_icon(mouse_interaction);
         } else {
@@ -561,6 +568,11 @@ impl UiBackend for IcedBackend {
                 self.clear_hover();
             }
             return Filter::Pass;
+        }
+        match &ev.kind {
+            InputEventKind::TextEditing { text, .. } => self.composing = !text.is_empty() && self.focused_editable(),
+            InputEventKind::Text(_) => self.composing = false,
+            _ => {}
         }
         let key = matches!(ev.kind, InputEventKind::Key { .. }).then(|| self.key(ev));
         // Only a focused text field sees keys; iced still has to know the modifiers.

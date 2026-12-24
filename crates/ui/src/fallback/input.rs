@@ -295,7 +295,8 @@ impl FallbackBackend {
             }
             InputEventKind::TextEditing { text, .. } => {
                 let id = self.focused_input();
-                if let Some(id) = id
+                if let Some(id) = id.filter(|id| !self.input_flags(*id).0)
+                    && self.state_for(id).is_some()
                     && let Some(s) = self.inputs.get_mut(&id)
                 {
                     s.preedit.clone_from(text);
@@ -318,6 +319,7 @@ impl FallbackBackend {
                 false
             }
         };
+        self.update_ime_area();
         if captured { Filter::Captured } else { Filter::Pass }
     }
 
@@ -555,23 +557,38 @@ impl FallbackBackend {
         self.update_ime_area();
     }
 
-    /// Tells the plugin where the focused text input is (or that none is).
+    /// Tells the plugin where the focused text input is (or that none is): its content box and
+    /// the caret's distance from the left edge of it, where the IME puts its candidates.
     pub(super) fn update_ime_area(&mut self) {
         let want = self.focused_input().and_then(|id| {
             let r = self.abs_rect(id)?;
             let pad = padding(self.model.find(id)?.style());
+            let w = (r.w - pad.left - pad.right).max(0.0);
             Some(TextInputArea {
                 x: (r.x + pad.left) as i32,
                 y: (r.y + pad.top) as i32,
-                w: (r.w - pad.left - pad.right).max(0.0).ceil() as i32,
+                w: w.ceil() as i32,
                 h: (r.h - pad.top - pad.bottom).max(0.0).ceil() as i32,
-                cursor: 0,
+                cursor: self.caret_offset(id, w).round() as i32,
             })
         });
         if want != self.text_sent {
             self.text_sent = want;
             self.text_request = Some(want);
         }
+    }
+
+    /// Where the caret of a one-line input is drawn, from the left of its `width` wide content.
+    fn caret_offset(&mut self, id: WidgetId, width: f32) -> f32 {
+        if self.input_flags(id).1 || self.state_for(id).is_none() {
+            return 0.0;
+        }
+        let Some(n) = self.model.find(id) else { return 0.0 };
+        let NodeKind::TextInput { value, password, .. } = &n.kind else { return 0.0 };
+        let spec = super::layout::text_spec(n.style(), value, false);
+        let Some(s) = self.inputs.get_mut(&id) else { return 0.0 };
+        s.refresh_display(&mut self.text, &spec, *password, None);
+        s.scroll_to_caret(width, *password, true)
     }
 
     /// After a new model: a focused widget that is gone, hidden, disabled or behind a modal
@@ -635,6 +652,12 @@ impl FallbackBackend {
 
     fn key_pressed(&mut self, logical: &Key, repeat: bool, mods: Modifiers) -> bool {
         let focus = self.ui.focus.filter(|id| self.model.find(*id).is_some());
+        // While composing every key but Tab is the IME's: Enter must not submit, Escape cancels
+        // the composition (the IME says so) rather than the focus.
+        let composing = self.focused_input().and_then(|id| self.inputs.get(&id)).is_some_and(|s| !s.preedit.is_empty());
+        if composing && !matches!(logical, Key::Named(NamedKey::Tab)) {
+            return true;
+        }
         if let Key::Named(NamedKey::Tab) = logical {
             let list = self.model.focusable();
             if list.is_empty() {
@@ -769,7 +792,6 @@ impl FallbackBackend {
         }
         let (ctrl, shift) = (mods.ctrl() || mods.meta(), mods.shift());
         let (read_only, multiline) = self.input_flags(id);
-        self.clear_preedit(id);
         if read_only {
             return self.read_only_key(id, logical, ctrl, multiline);
         }

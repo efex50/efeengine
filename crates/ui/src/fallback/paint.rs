@@ -10,7 +10,7 @@ use efeengine_core::prelude::TextureHandle;
 use crate::backend::ImageIdExt;
 use efeengine_core::render::{Blend, Draw2D, Filter, Rect, RectI};
 
-use super::bidi::{caret_x, range_rects};
+use super::bidi::range_rects;
 use super::edit::InputState;
 use super::layout::{checkbox_box, text_spec};
 use super::model::{DISABLED, FOCUSED, HOVERED, LRect, NORMAL, PRESSED, VNode};
@@ -341,22 +341,8 @@ impl Painter<'_> {
         // An unfocused ellipsized text shows its cut form; focused, the whole value.
         let cut = (!focused).then(|| self.ellipsis.get(&n.id).and_then(|e| e.shown.as_deref())).flatten();
         state.refresh_display(ts, &spec, password, cut);
-        // Keep the caret inside the field.
         let cur_d = state.display_offset(state.cursor(), password);
-        let cx = caret_x(&state.display.buffer, cur_d + state.preedit.len());
-        let room = (inner.w - 2.0).max(1.0);
-        if !focused {
-            // Not being edited: show the start of the text, whatever the caret last did.
-            state.scroll_x = 0.0;
-        } else if cx - state.scroll_x > room {
-            state.scroll_x = cx - room;
-        }
-        if focused && cx < state.scroll_x {
-            state.scroll_x = cx;
-        }
-        if state.scroll_x < 0.0 {
-            state.scroll_x = 0.0;
-        }
+        let caret_x = state.scroll_to_caret(inner.w, password, focused);
         let sx = state.scroll_x;
         let origin = (inner.x - sx, y);
         let clip_box = clip.map_or(inner, |c| c.intersect(&inner));
@@ -373,7 +359,7 @@ impl Painter<'_> {
         let show_placeholder = value.is_empty() && state.preedit.is_empty();
         let underline =
             if state.preedit.is_empty() { Vec::new() } else { range_rects(&state.display.buffer, cur_d, cur_d + state.preedit.len()) };
-        let caret = (focused && self.st.caret_on).then_some(origin.0 + cx);
+        let caret = (focused && self.st.caret_on).then_some(inner.x + caret_x);
         for (x, w) in selected {
             self.mesh.fill(Rect::new((origin.0 + x) * s, y * s, w * s, line_h * s), 0.0, [0.36, 0.62, 1.0, 0.4 * op]);
         }

@@ -25,6 +25,13 @@ impl IcedBackend {
         self.focused.filter(|id| self.model.find(*id).is_some_and(|n| matches!(n.kind, NodeKind::TextInput { .. })))
     }
 
+    /// A text field that takes typing has the focus.
+    pub(super) fn focused_editable(&self) -> bool {
+        self.focused_text()
+            .and_then(|id| self.model.find(id))
+            .is_some_and(|n| matches!(n.kind, NodeKind::TextInput { read_only: false, .. }))
+    }
+
     /// Moves the focus. `visible`: it came from the keyboard (draw the ring).
     pub(super) fn set_focus(&mut self, now: Option<WidgetId>, visible: bool) {
         let visible = visible && now.is_some();
@@ -38,6 +45,9 @@ impl IcedBackend {
             if let Some(new) = now {
                 self.push(new, UiSignalKind::Focus(true));
             }
+        }
+        if now != self.focused {
+            self.composing = false;
         }
         self.focused = now;
         self.focus_visible = visible;
@@ -89,6 +99,11 @@ impl IcedBackend {
     }
 
     fn key_pressed(&mut self, logical: &Key, repeat: bool, shift: bool) -> KeyUse {
+        // While composing every key but Tab is the IME's: Enter must not submit, Escape cancels
+        // the composition (the IME says so) rather than the focus.
+        if self.composing && !matches!(logical, Key::Named(NamedKey::Tab)) {
+            return KeyUse::Used;
+        }
         if let Key::Named(NamedKey::Tab) = logical {
             let list = self.model.focusable();
             if list.is_empty() {

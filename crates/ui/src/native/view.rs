@@ -27,6 +27,7 @@ use crate::node::{Anchor, ImageFit, NodeKind};
 use crate::style::{Align, Color, Direction, Edges, Justify, Size, Style, TextAlign};
 
 use super::assets::{Assets, DEFAULT_FAMILY};
+use super::field::Field;
 use super::focusable::Focusable;
 use super::gpuview::ViewProgram;
 use super::keyed::Keyed;
@@ -389,22 +390,7 @@ fn node_el<'a>(n: &'a VNode, parent: Parent, fill: bool, a: &'a Assets) -> Eleme
                 Some(e) if a.focus != Some(id) => e.shown.as_deref().unwrap_or(value.as_str()),
                 _ => value.as_str(),
             };
-            let mut t = text_input(placeholder.as_str(), shown)
-                .id(iced_id(id))
-                .secure(*password)
-                .size(font_size(st))
-                .padding(padding(st.padding))
-                .width(w)
-                .font(font(st, a));
-            // A read-only input keeps its `on_input` so it can take focus and a selection; the
-            // backend drops the edits and the next view puts the value back.
-            if n.enabled {
-                t = t.on_input(move |s| Msg::Input(id, s));
-                if !*read_only {
-                    t = t.on_submit(Msg::Submit(id));
-                }
-            }
-            t.style(move |_t, status| {
+            let mut t = Field::new(placeholder.as_str(), shown, move |status| {
                 use text_input::Status::*;
                 let s = &styles[match status {
                     Active => NORMAL,
@@ -421,7 +407,22 @@ fn node_el<'a>(n: &'a VNode, parent: Parent, fill: bool, a: &'a Assets) -> Eleme
                     selection: selection_color(s),
                 }
             })
-            ._boxed()
+            .id(iced_id(id))
+            .secure(*password)
+            .composes(!*read_only)
+            .size(font_size(st))
+            .padding(padding(st.padding))
+            .width(w)
+            .font(font(st, a));
+            // A read-only input keeps its `on_input` so it can take focus and a selection; the
+            // backend drops the edits and the next view puts the value back.
+            if n.enabled {
+                t = t.on_input(move |s| Msg::Input(id, s));
+                if !*read_only {
+                    t = t.on_submit(Msg::Submit(id));
+                }
+            }
+            t._boxed()
         }
     };
     let el = wrap(n, el);

@@ -122,6 +122,9 @@ impl SdlWindowManager {
         sdl3::hint::set("SDL_VIDEO_WAYLAND_PREFER_LIBDECOR", "0");
         // Touch is reported through Finger* events; do not also synthesise mouse events.
         sdl3::hint::set(sdl3::hint::names::TOUCH_MOUSE_EVENTS, "0");
+        // The UI draws the IME composition inline; without this Windows and X11 (XIM, IBus) keep
+        // it in the input method's own window and send no `TextEditing`.
+        sdl3::hint::set("SDL_IME_IMPLEMENTED_UI", "composition");
         sdl3::log::set_log_priorities(sdl3::log::Priority::Verbose);
 
         let werr = |e: &dyn std::fmt::Display| EngineError::Window(e.to_string());

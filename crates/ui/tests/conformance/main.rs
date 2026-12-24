@@ -6,4 +6,5 @@
 
 mod focus;
 mod harness;
+mod ime;
 mod opacity;

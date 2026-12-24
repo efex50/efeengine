@@ -224,3 +224,24 @@ fn keyboard_focus_scrolls_into_view(kind: Kind) {
     assert!(h.take().contains(&s("c", Click)));
 }
 both!(keyboard_focus_scrolls_into_view);
+
+fn typing_after_tab_goes_to_the_end_of_the_text(kind: Kind) {
+    for password in [false, true] {
+        let mut h = H::new(kind, |t| {
+            let root = t.layer("l", Layer::top_left(0));
+            t.text_input(root, "Hello").key("name").password(password);
+        });
+        h.tab();
+        h.take();
+        h.send(InputEventKind::Text("!".into()));
+        assert_eq!(h.take(), [s("name", Changed(UiValue::Text("Hello!".into())))]);
+        h.named(NamedKey::Home);
+        h.named(NamedKey::Escape);
+        h.take();
+        h.tab();
+        h.take();
+        h.send(InputEventKind::Text(">".into()));
+        assert_eq!(h.take(), [s("name", Changed(UiValue::Text(">Hello!".into())))], "a placed caret stays");
+    }
+}
+both!(typing_after_tab_goes_to_the_end_of_the_text);

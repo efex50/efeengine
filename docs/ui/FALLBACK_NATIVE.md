@@ -125,8 +125,9 @@ frames).
   `efeengine_core::clipboard`; double click selects a word; `max_len` counts characters and cuts
   inserted text; newlines become spaces; `password` draws bullets, caret and selection are mapped
   between the real and the drawn text, copy and cut are disabled. The IME preedit (`TextEditing`)
-  is drawn at the caret with an underline; `take_text_input` reports the field's area
-  (logical px) while one has focus. The caret blinks (530 ms) unless switched off.
+  is drawn at the caret with an underline (while it lasts every key but Tab is the input method's;
+  a read-only field shows none); `take_text_input` reports the field's area and the caret's offset
+  in it (logical px) while one has focus. The caret blinks (530 ms) unless switched off.
 - **Scroll:** the wheel scrolls the main axis (one line = 40 logical px, pixel wheels are divided
   by the scale), the thumb is a 6 px bar at the right edge shown when the content overflows and can
   be dragged.

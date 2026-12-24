@@ -255,7 +255,7 @@ Checked property by property with an offscreen render of `examples/ui_demo` (`ca
 | focus navigation | browser Tab order | like the fallback: Tab / Shift+Tab walk enabled buttons, checkboxes, sliders and text inputs (topmost modal layer only), Enter / Space activate, arrows / Home / End move a slider, Escape blurs; only these keys and a focused text field's are captured | the same rules as `docs/ui/FALLBACK_NATIVE.md` |
 | mouse cursor | CSS `cursor` | iced's `mouse::Interaction` mapped to `CursorIcon`, sent when it changes | the UI also resets the cursor to `Default` when the pointer leaves an interactive widget |
 | clipboard | browser (DOM inputs) | copy, cut, paste through `efeengine_core::clipboard` (SDL) | main thread only |
-| IME | browser | `TextEditing` preedit reaches iced's editor; the OS popup follows `SetTextInputArea` | preedit is not drawn inline |
+| IME | browser | the composition is drawn underlined at the caret (`field.rs`); the OS candidate window follows `SetTextInputArea`, placed at the caret | keys other than Tab belong to the input method while composing (no submit, no blur); a read-only field shows no composition. SDL has to be told that the app draws it (`SDL_IME_IMPLEMENTED_UI=composition`, set by the engine's window backend) |
 | images | `<canvas>` + `object-fit` | `image` widget with `ContentFit` | `Cover` crops to the box on both |
 
 ## 6. Themes and classes

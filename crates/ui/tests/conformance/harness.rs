@@ -151,6 +151,10 @@ impl H {
         self.be.capture().keyboard
     }
 
+    pub fn text_input(&mut self) -> Option<Option<TextInputArea>> {
+        self.be.take_text_input()
+    }
+
     /// The signals since the last call, as `(widget key, kind)`.
     pub fn take(&mut self) -> Vec<(String, UiSignalKind)> {
         let name = |s: &UiSignal| {
