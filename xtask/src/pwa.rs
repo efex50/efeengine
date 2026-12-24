@@ -56,7 +56,7 @@ fn build_hash(files: &BTreeMap<String, String>) -> String {
     sha256_hex(text.as_bytes())
 }
 
-fn json_string(s: &str) -> String {
+pub(crate) fn json_string(s: &str) -> String {
     let mut out = String::from("\"");
     for c in s.chars() {
         match c {

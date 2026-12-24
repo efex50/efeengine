@@ -60,6 +60,7 @@ pub fn build(project: &Project, ex: &Example, release: bool) -> Result<PathBuf> 
     // After the content, so that files in examples/<ex>/web/ win.
     copy_overrides(&root().join("examples").join(&ex.dir).join("web"), &out)?;
     crate::mods::pack_into(project, ex, &crate::mods::game_index_path(project, ex), &out.join("mods"))?;
+    crate::branding::apply(&root().join("examples").join(&ex.dir), &out, &ex.dir)?;
     // Last: it hashes everything emitted above.
     crate::pwa::finalize(&out)?;
     Ok(out)

@@ -4,12 +4,14 @@
 mod check;
 mod create;
 mod format;
+mod pwa;
 
 pub mod build;
 
 pub use check::{CheckIssue, check, check_project};
 pub use create::{ENGINE_GIT_URL, create};
 pub use format::{parse, write};
+pub use pwa::{PWA_DISPLAYS, PWA_ORIENTATIONS, Pwa};
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -29,7 +31,11 @@ pub struct Project {
     pub start_scene: String,
     pub engine_version: u32,
     pub scenes: Vec<String>,
+    pub prefabs: Vec<String>,
     pub mods: Vec<String>,
+    pub assets: Vec<String>,
+    /// The `<Pwa>` section: how the web build installs as an app.
+    pub pwa: Option<Pwa>,
 }
 
 /// Why a project file could not be read or created.

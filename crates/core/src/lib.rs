@@ -82,8 +82,8 @@ pub mod ecs {
     pub use crate::engine::plugin::PluginError;
     pub use crate::engine::resources::Resources;
     pub use crate::engine::scene::{
-        RestartSnapshot, RestoreReport, RestoreSnapshotPlugin, SCENE_FORMAT, Scene, SceneEntity, SceneError, SceneLoaded, SceneOwned,
-        SceneUnloaded, SceneValue, Snapshot,
+        RestartSnapshot, RestoreReport, RestoreSnapshotPlugin, SCENE_FORMAT, Scene, SceneEntity, SceneError, SceneFileSource, SceneFiles,
+        SceneLoaded, SceneOwned, SceneUnloaded, SceneValue, Snapshot, StdSceneFiles,
     };
     pub use crate::engine::schedule::{PendingSystem, ScheduleCommands, ScheduleError};
     pub use crate::engine::transform::HierarchyWarnings;

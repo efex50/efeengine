@@ -1,7 +1,7 @@
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 
-use crate::{ENGINE_VERSION, Project, ProjectError, SDK, path_problem};
+use crate::{ENGINE_VERSION, Project, ProjectError, Pwa, SDK, path_problem};
 
 fn line_at(text: &str, pos: usize) -> usize {
     let end = pos.min(text.len());
@@ -58,7 +58,10 @@ pub fn parse(text: &str) -> Result<Project, ProjectError> {
     let mut start_scene = None;
     let mut engine_version = None;
     let mut scenes = Vec::new();
+    let mut prefabs = Vec::new();
     let mut mods = Vec::new();
+    let mut assets = Vec::new();
+    let mut pwa: Option<Pwa> = None;
     let mut root_seen = false;
     let mut root_closed = false;
 
@@ -116,7 +119,21 @@ pub fn parse(text: &str) -> Result<Project, ProjectError> {
                     }
                     cur_text.clear();
                 }
-                (2, Some("ItemGroup"), "Scene" | "Mod") => {
+                (1, Some("Project"), "Pwa") => {
+                    if let Some((k, _)) = at.first() {
+                        return c.err(format!("unknown attribute `{k}` on <{n}>"));
+                    }
+                    if pwa.replace(Pwa::default()).is_some() {
+                        return c.err("<Pwa> appears twice");
+                    }
+                }
+                (2, Some("Pwa"), _) => {
+                    if let Some((k, _)) = at.first() {
+                        return c.err(format!("unknown attribute `{k}` on <{n}>"));
+                    }
+                    cur_text.clear();
+                }
+                (2, Some("ItemGroup"), "Scene" | "Prefab" | "Mod" | "Asset") => {
                     let mut inc = None;
                     for (k, v) in &at {
                         if k == "Include" {
@@ -131,13 +148,21 @@ pub fn parse(text: &str) -> Result<Project, ProjectError> {
                     if let Some(p) = path_problem(&inc) {
                         return c.err(format!("<{n} Include=\"{inc}\">: {p}"));
                     }
-                    if n == "Scene" { scenes.push(inc) } else { mods.push(inc) }
+                    match n.as_str() {
+                        "Scene" => scenes.push(inc),
+                        "Prefab" => prefabs.push(inc),
+                        "Mod" => mods.push(inc),
+                        _ => assets.push(inc),
+                    }
                 }
                 _ => return c.err(format!("unknown element <{n}> here")),
             }
             if empty {
                 if depth == 2 && parent == Some("PropertyGroup") {
                     finish_property(&c, &n, "", &mut name, &mut package, &mut example, &mut start_scene, &mut engine_version)?;
+                }
+                if depth == 2 && parent == Some("Pwa") {
+                    set_pwa(&c, &mut pwa, &n, "")?;
                 }
                 if depth == 0 {
                     root_closed = true;
@@ -159,6 +184,10 @@ pub fn parse(text: &str) -> Result<Project, ProjectError> {
                     finish_property(&c, &n, &v, &mut name, &mut package, &mut example, &mut start_scene, &mut engine_version)?;
                     cur_text.clear();
                 }
+                if stack.len() == 2 && stack[1] == "Pwa" {
+                    set_pwa(&c, &mut pwa, &n, cur_text.trim())?;
+                    cur_text.clear();
+                }
                 if stack.is_empty() {
                     root_closed = true;
                 }
@@ -168,7 +197,7 @@ pub fn parse(text: &str) -> Result<Project, ProjectError> {
                     Ok(s) => s.into_owned(),
                     Err(x) => return c.err(format!("bad text: {x}")),
                 };
-                if stack.len() == 3 && stack[1] == "PropertyGroup" {
+                if holds_text(&stack) {
                     cur_text.push_str(&s);
                 } else if !s.trim().is_empty() {
                     return c.err(format!("unexpected text `{}`", s.trim()));
@@ -186,7 +215,7 @@ pub fn parse(text: &str) -> Result<Project, ProjectError> {
                         _ => return c.err("unknown entity"),
                     },
                 };
-                if stack.len() == 3 && stack[1] == "PropertyGroup" {
+                if holds_text(&stack) {
                     cur_text.push_str(&s);
                 } else {
                     return c.err("unexpected text");
@@ -214,7 +243,19 @@ pub fn parse(text: &str) -> Result<Project, ProjectError> {
         Some(v) => v,
         None => return c.err("missing required property <EngineVersion>"),
     };
-    Ok(Project { name, package, example: example.flatten(), start_scene, engine_version, scenes, mods })
+    Ok(Project { name, package, example: example.flatten(), start_scene, engine_version, scenes, prefabs, mods, assets, pwa })
+}
+
+/// Inside a property element of `<PropertyGroup>` or `<Pwa>`.
+fn holds_text(stack: &[String]) -> bool {
+    stack.len() == 3 && matches!(stack[1].as_str(), "PropertyGroup" | "Pwa")
+}
+
+fn set_pwa(c: &Ctx, pwa: &mut Option<Pwa>, name: &str, value: &str) -> Result<(), ProjectError> {
+    match pwa.get_or_insert_default().set(name, value) {
+        Ok(()) => Ok(()),
+        Err(m) => c.err(m),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -284,13 +325,20 @@ pub fn write(p: &Project) -> String {
     s.push_str(&format!("    <StartScene>{}</StartScene>\n", esc(&p.start_scene)));
     s.push_str(&format!("    <EngineVersion>{}</EngineVersion>\n", p.engine_version));
     s.push_str("  </PropertyGroup>\n");
-    if !p.scenes.is_empty() || !p.mods.is_empty() {
-        s.push_str("\n  <ItemGroup>\n");
-        for x in &p.scenes {
-            s.push_str(&format!("    <Scene Include=\"{}\" />\n", esc(x)));
+    if let Some(pwa) = &p.pwa {
+        s.push_str("\n  <Pwa>\n");
+        for (name, value) in pwa.properties() {
+            s.push_str(&format!("    <{name}>{}</{name}>\n", esc(value)));
         }
-        for x in &p.mods {
-            s.push_str(&format!("    <Mod Include=\"{}\" />\n", esc(x)));
+        s.push_str("  </Pwa>\n");
+    }
+    let groups = [("Scene", &p.scenes), ("Prefab", &p.prefabs), ("Mod", &p.mods), ("Asset", &p.assets)];
+    if groups.iter().any(|(_, items)| !items.is_empty()) {
+        s.push_str("\n  <ItemGroup>\n");
+        for (tag, items) in groups {
+            for x in items {
+                s.push_str(&format!("    <{tag} Include=\"{}\" />\n", esc(x)));
+            }
         }
         s.push_str("  </ItemGroup>\n");
     }
