@@ -1,6 +1,6 @@
 //! Seamless restart restore (docs/EDITOR.md E6.2): the lenient decoder. Headless.
 
-use efeengine_core::ecs::{RestartSnapshot, SceneOwned};
+use efeengine_core::ecs::{RestartSnapshot, RestoreSnapshotPlugin, SceneOwned};
 use efeengine_core::prelude::*;
 
 #[script_component(name = "Coin")]
@@ -122,4 +122,37 @@ fn round_trips_through_ron() {
     let mut e2 = engine();
     e2.restore_lenient(&s).unwrap();
     assert_eq!(e2.restart_snapshot().scene.entities.len(), 2);
+}
+
+/// `RestoreSnapshotPlugin` restores a snapshot file on the second frame, after the game's own
+/// setup, tolerating a changed layout (docs/EDITOR.md E6.2, docs/SCENES.md S4.2).
+#[test]
+fn restore_snapshot_plugin_restores_on_the_second_frame() {
+    let dir = std::env::temp_dir().join(format!("efe_restore_plugin_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("snap.ron");
+    std::fs::write(&path, OLD).unwrap();
+
+    let mut e = engine();
+    // The game's own setup spawned an entity; the snapshot replaces it.
+    e.load_scene_str(r#"Scene(format: 1, name: "level", entities: [(components: { "Coin": { "value": 99 } })])"#).unwrap();
+    e.add_plugin(RestoreSnapshotPlugin::off().with_restore(&path)).expect("restore snapshot plugin");
+
+    e.run_frames(5, 1.0 / 60.0);
+
+    assert_eq!(find::<Coin>(&e).len(), 1, "the snapshot replaced the game's own entity");
+    assert_eq!(find::<Coin>(&e)[0].value, 7, "the restored value, with `old_field` dropped and `bonus` zeroed");
+
+    // A snapshot file that is gone (or unreadable) is logged, never fatal.
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// `RestoreSnapshotPlugin` is a no-op without a snapshot path.
+#[test]
+fn restore_snapshot_plugin_off_restores_nothing() {
+    let mut e = engine();
+    e.load_scene_str(r#"Scene(format: 1, name: "level", entities: [(components: { "Coin": { "value": 99 } })])"#).unwrap();
+    e.add_plugin(RestoreSnapshotPlugin::off()).expect("disabled restore snapshot plugin");
+    e.run_frames(5, 1.0 / 60.0);
+    assert_eq!(find::<Coin>(&e)[0].value, 99, "the world is left as the game set it up");
 }

@@ -2,72 +2,17 @@
 //! read line by line, starts and stops the game binary and runs the doctor, all off the UI
 //! thread. The UI talks to it through [`Handle`] and reads [`RunnerEvent`]s.
 
-use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use crate::build::{CommandSpec, RunnerEvent};
+use crate::build::{CommandSpec, RunnerEvent, command};
+pub use crate::build::run_build;
 use crate::doctor;
-
-fn command(spec: &CommandSpec) -> Command {
-    let mut c = Command::new(&spec.program);
-    c.args(&spec.args).current_dir(&spec.cwd).envs(spec.env.iter().map(|(k, v)| (k, v)));
-    c
-}
-
-/// Run a build, calling `on_line` for each stdout or stderr line as it arrives. Returns the exit
-/// code (`None` when `cancel` killed it or a signal ended it), or an error when it did not start.
-pub fn run_build(spec: &CommandSpec, cancel: &AtomicBool, mut on_line: impl FnMut(String)) -> Result<Option<i32>, String> {
-    let mut child = command(spec)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("could not start {}: {e}", spec.program))?;
-    let (tx, rx) = channel::<String>();
-    let mut readers = Vec::new();
-    if let Some(out) = child.stdout.take() {
-        readers.push(pump(out, tx.clone()));
-    }
-    if let Some(err) = child.stderr.take() {
-        readers.push(pump(err, tx.clone()));
-    }
-    drop(tx);
-    loop {
-        match rx.recv_timeout(Duration::from_millis(50)) {
-            Ok(l) => on_line(l),
-            Err(RecvTimeoutError::Timeout) => {
-                if cancel.load(Ordering::Relaxed) {
-                    // rustc children may keep the pipes open for a moment: do not wait for them.
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Ok(None);
-                }
-            }
-            Err(RecvTimeoutError::Disconnected) => break,
-        }
-    }
-    for r in readers {
-        let _ = r.join();
-    }
-    child.wait().map(|s| s.code()).map_err(|e| e.to_string())
-}
-
-fn pump(src: impl std::io::Read + Send + 'static, tx: Sender<String>) -> JoinHandle<()> {
-    std::thread::spawn(move || {
-        for line in BufReader::new(src).split(b'\n').map_while(Result::ok) {
-            let line = String::from_utf8_lossy(&line).trim_end_matches('\r').to_string();
-            if tx.send(line).is_err() {
-                break;
-            }
-        }
-    })
-}
 
 /// Owns the game's child process. Dropping it kills the game, so closing the editor never
 /// leaves one behind.

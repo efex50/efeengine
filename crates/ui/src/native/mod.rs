@@ -110,6 +110,8 @@ pub struct IcedBackend {
     pinned: HashSet<WidgetId>,
     /// New followers: snap them to the end in the next update.
     snap_pending: Vec<WidgetId>,
+    /// Nodes `UiChange::ScrollTo` asked to scroll into view (applied in the next update).
+    scroll_pending: Vec<WidgetId>,
     /// `UiTree::blur` asked for the focus to go: the next update unfocuses the widget.
     blur_pending: bool,
     assets: Assets,
@@ -155,6 +157,7 @@ impl IcedBackend {
             following: HashSet::new(),
             pinned: HashSet::new(),
             snap_pending: Vec::new(),
+            scroll_pending: Vec::new(),
             blur_pending: false,
             assets: Assets::new(),
             painters: None,
@@ -203,6 +206,7 @@ impl IcedBackend {
             }
         }
         let snaps: Vec<WidgetId> = std::mem::take(&mut self.snap_pending);
+        let scrolls: Vec<WidgetId> = std::mem::take(&mut self.scroll_pending);
         let nav = if std::mem::take(&mut self.blur_pending) { Some(Nav::Blur) } else { nav };
         let nav_op: Option<Box<dyn Operation>> = match nav {
             Some(Nav::Next) => Some(Box::new(focusable::focus_next::<()>())),
@@ -227,6 +231,19 @@ impl IcedBackend {
                 iced_core::widget::operation::Animation::Instant,
             );
             ui.operate(&g.renderer, &mut op);
+        }
+        // `UiChange::ScrollTo`: locate the node and its enclosing scrollable, then scroll it.
+        for id in scrolls {
+            let mut op = ScrollToOp::new(iced_id(id));
+            ui.operate(&g.renderer, &mut op);
+            if let Some((scroll_id, offset)) = op.result {
+                let mut scroll_op = iced_core::widget::operation::scrollable::scroll_to::<()>(
+                    scroll_id,
+                    offset,
+                    iced_core::widget::operation::Animation::Instant,
+                );
+                ui.operate(&g.renderer, &mut scroll_op);
+            }
         }
         let mut probe = FocusProbe { focus: None, bounds: Vec::new() };
         ui.operate(&g.renderer, &mut probe);
@@ -567,6 +584,123 @@ impl Operation for FocusProbe {
     }
 }
 
+/// One enclosing `scrollable`, found while traversing the widget tree.
+#[derive(Clone)]
+struct ScrollInfo {
+    id: iced_core::widget::Id,
+    /// The scrollable's viewport, in layout (untranslated) coordinates.
+    bounds: Rectangle,
+    /// The current scroll translation.
+    translation: iced_core::Vector,
+    /// Where the content is laid out (filled in from the scrollable's `container` report).
+    content_origin: iced_core::Point,
+}
+
+/// Finds the target widget and its nearest enclosing scrollable, computing the [`AbsoluteOffset`]
+/// that brings the target minimally into view. The result is applied afterwards with
+/// `operation::scrollable::scroll_to`.
+struct ScrollToOp {
+    target: iced_core::widget::Id,
+    /// Enclosing scrollables, outer to inner.
+    stack: Vec<ScrollInfo>,
+    /// A scrollable whose `scrollable` ran and whose content is traversed next.
+    pending: Option<ScrollInfo>,
+    /// `(scrollable id, offset)` once the target is located.
+    result: Option<(iced_core::widget::Id, iced_core::widget::operation::scrollable::AbsoluteOffset<Option<f32>>)>,
+}
+
+impl ScrollToOp {
+    fn new(target: iced_core::widget::Id) -> Self {
+        Self { target, stack: Vec::new(), pending: None, result: None }
+    }
+
+    fn try_scroll(&mut self, target_bounds: Rectangle, enclosing: Option<ScrollInfo>) {
+        if self.result.is_some() {
+            return;
+        }
+        let Some(enclosing) = enclosing else { return };
+        let cx = target_bounds.x - enclosing.content_origin.x;
+        let cy = target_bounds.y - enclosing.content_origin.y;
+        let (tx, ty) = (enclosing.translation.x, enclosing.translation.y);
+        let (bw, bh) = (enclosing.bounds.width, enclosing.bounds.height);
+
+        let nx = if cx < tx {
+            cx
+        } else if cx + target_bounds.width > tx + bw {
+            cx + target_bounds.width - bw
+        } else {
+            tx
+        };
+        let ny = if cy < ty {
+            cy
+        } else if cy + target_bounds.height > ty + bh {
+            cy + target_bounds.height - bh
+        } else {
+            ty
+        };
+
+        self.result = Some((
+            enclosing.id.clone(),
+            iced_core::widget::operation::scrollable::AbsoluteOffset { x: Some(nx), y: Some(ny) },
+        ));
+    }
+}
+
+impl Operation for ScrollToOp {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        if let Some(info) = self.pending.take() {
+            self.stack.push(info);
+            operate(self);
+            self.stack.pop();
+        } else {
+            operate(self);
+        }
+    }
+
+    fn scrollable(
+        &mut self,
+        id: Option<&iced_core::widget::Id>,
+        bounds: Rectangle,
+        _content: Size,
+        translation: iced_core::Vector,
+        _state: &mut dyn iced_core::widget::operation::Scrollable,
+    ) {
+        if let Some(id) = id {
+            if *id == self.target {
+                // The target is itself a scrollable: bring its viewport into view in its parent.
+                let enclosing = self.stack.last().cloned();
+                self.try_scroll(bounds, enclosing);
+                return;
+            }
+            self.pending = Some(ScrollInfo {
+                id: id.clone(),
+                bounds,
+                translation,
+                content_origin: bounds.position(),
+            });
+        }
+    }
+
+    fn container(&mut self, id: Option<&iced_core::widget::Id>, bounds: Rectangle, _viewport: &Rectangle) {
+        // A scrollable reports its content bounds as a `container` with its own id right after
+        // `scrollable`; that is where its content origin lives.
+        if let (Some(info), Some(id)) = (&mut self.pending, id)
+            && *id == info.id
+        {
+            info.content_origin = bounds.position();
+        }
+    }
+
+    fn text_input(&mut self, id: Option<&iced_core::widget::Id>, bounds: Rectangle, _state: &mut dyn iced_core::widget::operation::TextInput) {
+        if let Some(id) = id
+            && *id == self.target
+        {
+            let enclosing = self.stack.last().cloned();
+            self.try_scroll(bounds, enclosing);
+        }
+    }
+}
+
 impl UiBackend for IcedBackend {
     fn init(&mut self, cx: &mut UiBackendCx) {
         self.window = cx.window;
@@ -632,6 +766,11 @@ impl UiBackend for IcedBackend {
         self.model = Model::build(tree, self.window);
         self.assets.refresh_editors(&self.model);
         self.follow_flags();
+        // `UiTree::scroll_into_view` / `scroll_to_key`: scroll on the next update.
+        self.scroll_pending.extend(changes.iter().filter_map(|c| match c {
+            UiChange::ScrollTo(id) => Some(*id),
+            _ => None,
+        }));
         // `UiTree::blur`: unfocus on the next update, and report it right away.
         if changes.iter().any(|c| matches!(c, UiChange::Blur(w) if w.is_none_or(|w| w == self.window))) && self.focused.is_some() {
             self.blur_pending = true;

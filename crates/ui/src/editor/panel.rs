@@ -54,9 +54,9 @@ fn small(label: &str, key: &str, msg: EditorMsg, enabled: bool) -> El<DebugMsg> 
     button(label).key(key).class("tab").padding(Edges::symmetric(10.0, 5.0)).enabled(enabled).on_click(ext(msg))
 }
 
-fn toolbar(state: &EditorState, ui: &EditorUi) -> El<DebugMsg> {
+fn toolbar(state: &EditorState, ui: &EditorUi, rebuild: bool) -> El<DebugMsg> {
     let m = state.mode;
-    row![
+    let bar = row![
         mode_button("Edit", "edit", EditorRequest::Edit, m == EditorMode::Edit),
         mode_button("Play", "play", EditorRequest::Play, m == EditorMode::Play),
         mode_button("Pause", "pause", EditorRequest::Pause, m == EditorMode::Paused),
@@ -68,7 +68,17 @@ fn toolbar(state: &EditorState, ui: &EditorUi) -> El<DebugMsg> {
     ]
     .key("toolbar")
     .align(Align::Center)
-    .width(Size::Fill)
+    .width(Size::Fill);
+    // The "Rebuild & Restart" button (native only, shown when a package is configured).
+    #[cfg(not(target_arch = "wasm32"))]
+    let bar = if rebuild {
+        bar.child(container().class("separator-v").key("sep_rebuild")).child(small("Rebuild & Restart", "rebuild", EditorMsg::RebuildRestart, true))
+    } else {
+        bar
+    };
+    #[cfg(target_arch = "wasm32")]
+    let _ = rebuild;
+    bar
 }
 
 /// The viewport row: gizmo tool, grid, grid step, Detach / Attach.
@@ -163,7 +173,7 @@ fn scene_bar(state: &EditorState, panel: &EditorPanel, ui: &EditorUi) -> El<Debu
 
 /// Rows to show: the ones whose name contains the filter plus their ancestors (the tree stays
 /// readable); all of them for an empty filter.
-fn visible(panel: &EditorPanel) -> BTreeSet<u64> {
+pub(super) fn visible(panel: &EditorPanel) -> BTreeSet<u64> {
     let f = panel.filter.trim().to_lowercase();
     let all = panel.rows.iter().map(|r| entity_to_bits(r.entity));
     if f.is_empty() {
@@ -662,13 +672,14 @@ fn body(cx: &ViewCx) -> El<DebugMsg> {
     let panel = cx.res::<EditorPanel>().map(|p| (*p).clone()).unwrap_or_default();
     let ui = cx.res::<EditorUi>().map(|u| (*u).clone()).unwrap_or_default();
     let selected = cx.res::<EditorSelection>().and_then(|s| s.entity);
+    let rebuild = cx.res::<super::EditorConfig>().is_some_and(|c| c.rebuild);
     let status = match state.mode {
         EditorMode::Edit => format!("Edit: {} game systems frozen", state.frozen),
         EditorMode::Play => "Play: the game runs (Stop restores the world)".to_string(),
         EditorMode::Paused => format!("Paused: {} game systems frozen", state.frozen),
     };
     let mut col = column![
-        toolbar(&state, &ui),
+        toolbar(&state, &ui, rebuild),
         row![
             text(status).class("muted").key("status").width(Size::Fill),
             checkbox("Handles (H)", view.handles).key("handles").on_toggle(|on| ext(EditorMsg::Handles(on))),

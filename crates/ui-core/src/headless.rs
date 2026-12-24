@@ -25,6 +25,8 @@ struct State {
     /// follow signals and `UiTree::blur`.
     focus: Option<WidgetId>,
     text_inputs: HashSet<WidgetId>,
+    /// The node the last `UiChange::ScrollTo` named.
+    last_scroll_to: Option<WidgetId>,
     size: (f32, f32),
     scale: f32,
 }
@@ -77,6 +79,11 @@ impl HeadlessHandle {
     /// by `Focus(false)`, `UiTree::blur` and removal).
     pub fn focused(&self) -> Option<WidgetId> {
         self.lock().focus
+    }
+
+    /// The node the last applied `UiChange::ScrollTo` named.
+    pub fn last_scroll_to(&self) -> Option<WidgetId> {
+        self.lock().last_scroll_to
     }
 
     /// What `capture()` reports from now on (ORed with the keyboard focus the model tracks).
@@ -174,6 +181,10 @@ impl HeadlessModel {
                 UiChange::Enabled(id) => self.check_live(tree, id, "Enabled", &mut errors),
                 UiChange::HoverSignals(id) => self.check_live(tree, id, "HoverSignals", &mut errors),
                 UiChange::Layer(id) => self.check_live(tree, id, "Layer", &mut errors),
+                UiChange::ScrollTo(id) => {
+                    self.check_live(tree, id, "ScrollTo", &mut errors);
+                    self.handle.lock().last_scroll_to = Some(id);
+                }
                 UiChange::Theme => {}
                 UiChange::Blur(window) => {
                     let mut s = self.handle.lock();
@@ -242,5 +253,47 @@ impl HeadlessModel {
         if !tree.contains(id) {
             errors.push(format!("{what}({id:?}) names a removed node"));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Layer, UiChange};
+
+    #[test]
+    fn scroll_to_key_is_tracked_by_headless() {
+        let (mut be, h) = HeadlessModel::new();
+        let mut ui = UiTree::new();
+        let root = ui.layer("root", Layer::fill(0));
+        let a = ui.button(root, "a").key("item/a").id();
+        // Make the backend aware of every live node.
+        let created: Vec<UiChange> = ui.iter().map(|(id, _)| UiChange::Created(id)).collect();
+        ui.take_changes();
+        be.sync(&ui, &created);
+        assert!(h.errors().is_empty());
+        assert_eq!(h.last_scroll_to(), None);
+
+        assert!(ui.scroll_to_key("item/a"));
+        let ch = ui.take_changes();
+        assert_eq!(ch, vec![UiChange::ScrollTo(a)]);
+        be.sync(&ui, &ch);
+        assert!(h.errors().is_empty());
+        assert_eq!(h.last_scroll_to(), Some(a));
+    }
+
+    #[test]
+    fn scroll_to_a_removed_node_is_flagged() {
+        let (mut be, h) = HeadlessModel::new();
+        let mut ui = UiTree::new();
+        let root = ui.layer("root", Layer::fill(0));
+        let dead = ui.button(root, "dead").id();
+        ui.remove(dead);
+        let created: Vec<UiChange> = ui.iter().map(|(id, _)| UiChange::Created(id)).collect();
+        be.sync(&ui, &created);
+
+        be.sync(&ui, &[UiChange::ScrollTo(dead)]);
+        assert_eq!(h.last_scroll_to(), Some(dead));
+        assert!(!h.errors().is_empty());
     }
 }

@@ -612,6 +612,29 @@ impl Inner {
                         let _ = h.blur();
                     }
                 }
+                UiChange::ScrollTo(id) => {
+                    let Some(e) = self.entries.get(&id) else { continue };
+                    // Our own programmatic scroll must not read as a user scroll that unpins a
+                    // `follow_end` ancestor: mark every ancestor scroll container first.
+                    {
+                        let mut sh = self.shared.borrow_mut();
+                        let mut cur = e.el.parent_element();
+                        while let Some(el) = cur {
+                            if let Some(bits) = el.get_attribute(ID_ATTR).and_then(|s| s.parse::<u64>().ok())
+                                && sh.kinds.get(&bits) == Some(&KindTag::Scroll)
+                            {
+                                sh.own_scroll.insert(bits);
+                            }
+                            if el == *self.root {
+                                break;
+                            }
+                            cur = el.parent_element();
+                        }
+                    }
+                    let opts = web_sys::ScrollIntoViewOptions::new();
+                    opts.set_block(web_sys::ScrollLogicalPosition::Nearest);
+                    let _ = e.el.scroll_into_view_with_scroll_into_view_options(&opts);
+                }
             }
         }
         // Fonts registered before the first sync (and any the journal missed): load what is not

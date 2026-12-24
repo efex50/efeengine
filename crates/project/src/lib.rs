@@ -5,6 +5,8 @@ mod check;
 mod create;
 mod format;
 
+pub mod build;
+
 pub use check::{CheckIssue, check, check_project};
 pub use create::{ENGINE_GIT_URL, create};
 pub use format::{parse, write};

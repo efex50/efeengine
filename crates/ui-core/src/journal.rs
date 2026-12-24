@@ -36,6 +36,9 @@ pub enum UiChange {
     HoverSignals(WidgetId),
     /// The `Layer` data (z, modal, anchor, offset) of a layer root changed.
     Layer(WidgetId),
+    /// Scroll every enclosing scroll container of the node so it is minimally in view (see
+    /// [`UiTree::scroll_into_view`](crate::UiTree::scroll_into_view)).
+    ScrollTo(WidgetId),
     Theme,
     Font(FontId),
     /// Drop the keyboard focus of the text input in a window (`Some(window)`) or in every
@@ -56,7 +59,8 @@ impl UiChange {
             | UiChange::Visible(id)
             | UiChange::Enabled(id)
             | UiChange::HoverSignals(id)
-            | UiChange::Layer(id) => Some(id),
+            | UiChange::Layer(id)
+            | UiChange::ScrollTo(id) => Some(id),
             UiChange::Moved { id, .. } => Some(id),
             UiChange::Theme | UiChange::Font(_) | UiChange::Blur(_) => None,
         }

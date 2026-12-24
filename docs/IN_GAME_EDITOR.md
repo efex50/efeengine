@@ -1,6 +1,6 @@
 # In-game editor
 
-Status: all 4 steps done (modes, hierarchy, editable inspector, entity actions, undo / redo, scene files, viewport: editor camera, picking, gizmos, reparenting, separate editor window, prefabs, the scene system list). This replaces the separate editor
+Status: all 4 steps done (modes, hierarchy, editable inspector, entity actions, undo / redo, scene files, viewport: editor camera, picking, gizmos, reparenting, separate editor window, prefabs, the scene system list), plus the step-4 leftovers: the hierarchy scrolls to a picked entity, scripts and mods hot-reload while in Edit (init deferred until Play), and "Rebuild & Restart" (docs/SCENES.md S4.2) rebuilds and restarts in place. This replaces the separate editor
 app: [`EDITOR.md`](EDITOR.md), `crates/editor` and `crates/editor-link` are deprecated (kept for their
 ideas; nothing new goes there).
 
@@ -367,9 +367,7 @@ prefabs, the scene system list), `crates/ui/src/editor/tests_step4.rs`, `example
 Screenshots: `cargo test -p efeengine-ui --features editor,fallback --lib editor_step4_screenshot` with `EFE_DEBUG_MENU_SHOTS=<dir>`
 writes `step4_prefabs.png`, `step4_prefab_inspector.png`, `step4_systems.png`.
 
-Known limitations (step 4). The hierarchy is not scrolled to a picked entity: the UI toolkit has no scroll offset or
-scroll-to-key API (a `scroll` only has `follow_end`); adding one means a new `NodeKind::Scroll` field handled by the fallback, iced and web
-backends. Prefabs do not nest (a prefab file cannot contain a `prefab:` entry; a nested instance inside a captured tree is saved as plain
+Known limitations (step 4). Prefabs do not nest (a prefab file cannot contain a `prefab:` entry; a nested instance inside a captured tree is saved as plain
 entities), child names cannot be overridden (a renamed child unpacks on save), components the new prefab version adds are not added to
 live instances, and instances edited while the file changes on disk are compared with the version they were placed from. There is no "revert all". A scene
 created with New has no `systems` list until it is saved and loaded.
@@ -399,4 +397,4 @@ Step 4: scenes and prefabs (done)
 - [x] Prefabs (`docs/SCENES.md` S5): instantiate, edit, apply / revert overrides, unpack
 - [x] Scene system list (S4.3): per-scene enabled systems, global systems read-only
 - [x] Polish: handles toggle, layout-B panel sized to its window, `editor_demo` prefab
-- [ ] Not done: scroll the hierarchy to a picked entity (needs a UI scroll-to API), hot reload of scripts and mods while in Edit
+- [x] Scroll the hierarchy to a picked entity (viewport pick and undo / redo; skipped cleanly when a filter hides it), and hot reload of scripts and mods while in Edit (a reload compiles and swaps in place, `init` is deferred until Play so nothing spawns into the frozen world). "Rebuild & Restart" (`EditorPlugin::rebuild_package`) saves the world and editor state, builds on a background thread and restarts into the new binary (docs/SCENES.md S4.2).

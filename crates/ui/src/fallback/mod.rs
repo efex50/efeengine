@@ -395,6 +395,17 @@ impl UiBackend for FallbackBackend {
         {
             self.set_focus(None, false);
         }
+        // `UiTree::scroll_into_view` / `scroll_to_key`: bring the node into view.
+        let scroll_targets: Vec<WidgetId> = changes.iter().filter_map(|c| match c {
+            UiChange::ScrollTo(id) => Some(*id),
+            _ => None,
+        }).collect();
+        if !scroll_targets.is_empty() {
+            self.ensure_layout();
+            for id in scroll_targets {
+                self.scroll_into_view(id);
+            }
+        }
         self.after_focus_change();
     }
 

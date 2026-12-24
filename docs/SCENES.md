@@ -1,6 +1,6 @@
 # Scenes: design and roadmap
 
-Status: S1 to S3 and S5 are implemented, S4.1 and S4.3 are done in the in-game editor (`docs/IN_GAME_EDITOR.md`); S4.2 is open. Roadmap items: 3.7 (load/save), 7.3 (snapshot), 7.7 (seamless restart).
+Status: S1 to S3 and S5 are implemented, S4.1 and S4.3 are done in the in-game editor (`docs/IN_GAME_EDITOR.md`); S4.2 (seamless restart) is done. Roadmap items: 3.7 (load/save), 7.3 (snapshot), 7.7 (seamless restart).
 
 ## What a scene is
 
@@ -105,7 +105,8 @@ _Done when_: a snapshot restores a running world exactly (roadmap 7.3).
 
 - [x] S4.1 **Edit and play modes.** The editor takes a snapshot on play and restores it on stop, unless "keep changes" is chosen.
   _Done: `crates/ui/src/editor/mode.rs` (`docs/IN_GAME_EDITOR.md`, "Modes")._
-- [ ] S4.2 **Seamless restart.** When a rebuild changes a component layout, the editor snapshots, restarts, and restores with fields mapped by name (roadmap 7.7).
+- [x] S4.2 **Seamless restart.** When a rebuild changes a component layout, the editor snapshots, restarts, and restores with fields mapped by name (roadmap 7.7).
+  _Done: the in-game editor's "Rebuild & Restart" button (`EditorPlugin::rebuild_package`, native only). It writes `Engine::restart_snapshot()` to `target/efe-restart.ron` plus an `EditorRestoreState` sidecar (`target/efe-restart.editor.ron`: camera, selection `EditorId`, mode, layout), runs `cargo build -p <pkg>` on a background thread (streaming the log into the editor message line), and on success starts the freshly built binary with `EFE_RESTORE_SNAPSHOT` + `EFE_EDITOR_START=edit` and exits; on failure it reports and keeps the editor running. The new process restores leniently (`Engine::restore_lenient`, fields mapped by name) through `RestoreSnapshotPlugin` (core `scene.rs`), and the editor reads the sidecar back at startup (camera, selection by `EditorId`, mode, layout). The build/restart helpers live in `efeengine_project::build` (`CommandSpec`, `build_command`, `target_dir`, `game_binary`, `with_restore`, `classify` / `location`, the `OutputBuffer`, `run_build`, `snapshot_file`), shared with the standalone editor._
 - [x] S4.3 **Edit the system list.** The editor shows the systems a scene lists, with the registered names, and writes changes back to the scene file.
   _Done: the editor's Systems panel; core `Engine::registered_systems`, `scene_system_entries`, `scene_entries_with`, `set_scene_system_entries` (`crates/core/src/engine/scene.rs`). `capture_world_scene` (what Save writes) now keeps the active scene's `systems` and `requires`. Global and engine systems are shown read-only. In Edit and Pause only the list changes (the game stays frozen); in Play the enabled flags follow at once. `tests/prefab.rs`, `crates/ui/src/editor/tests_step4.rs`._
 

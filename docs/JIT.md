@@ -1,6 +1,14 @@
 # Native script compilation (Cranelift): design and roadmap
 
-Status: planned. Nothing here is built. The interpreter (`crates/efevm`) stays the portable path, including on the web.
+Status (verified 2026-12-04): **the JIT is built** (`crates/efevm-jit`, feature `jit` of `efeengine-core`): J1–J3 are done. Run in release on x86-64 that day: `cargo test -p efevm-jit` (23 passed, 2 `#[ignore]`d long fuzz runs not run), the `efevm` tests on the JIT backend (483 passed, 1 ignored), and `cargo test -p efeengine-core --features jit --test jit` (5 passed). **Not built:** the flat host-table export (J0.3), the per-function interpreter fallback (J4.1), the disk cache (J4.2) and AOT (J4.3). The interpreter (`crates/efevm`) stays the portable path, including on the web.
+
+The sections from "Decision" to "Cache" are the original design. Where the code differs:
+- Compilation is per module, not per function. All ops are lowered; a module that cannot be compiled stays wholly on the interpreter.
+- Fibers **do** run in native code: they suspend and resume at block leaders, and either backend can resume the other (`crates/efevm-jit/structure.md`, "Suspension and resume").
+- `efevm` keeps `#![forbid(unsafe_code)]`; all JIT `unsafe` is in `efevm-jit`.
+- There is no cache: modules are compiled in memory at load.
+- A panic in a host function aborts the process under the JIT (no unwind info in generated code).
+- `Grant::jit` is `false` by default, so mods run natively only when the game's policy grants it.
 
 ## Decision
 
@@ -46,30 +54,43 @@ mod source ──► efescript ──► efevm Module (bytecode, unchanged)
 
 ### J0: boundary (no codegen yet)
 
-- [ ] J0.1 **[S] Unlock `efevm` unsafe.** Replace `#![forbid(unsafe_code)]` with `#![deny(unsafe_code)]`; the interpreter keeps a `#![deny]` so no unsafe creeps in by accident. _Done when_ `cargo test -p efevm` passes unchanged.
-- [ ] J0.2 **[S] Backend trait.** `efevm` defines the execution entry points as a trait (`ExecBackend`) that the interpreter implements; `efevm-jit` implements the same trait. _Done when_ the existing `efevm` tests run through the trait.
-- [ ] J0.3 **[S] Host table export.** A function that turns `Imports<H>` into a flat table of `(namespace, name, FuncType, trampoline)` the JIT can index. _Done when_ a test lists every import of `script_demo` in the table.
+- [ ] J0.1 **[S] Unlock `efevm` unsafe.** Replace `#![forbid(unsafe_code)]` with `#![deny(unsafe_code)]`; the interpreter keeps a `#![deny]` so no unsafe creeps in by accident. _Done when_ `cargo test -p efevm` passes unchanged. _Not done, on purpose: `crates/efevm/src/lib.rs` still has `#![forbid(unsafe_code)]`; the JIT needed no unsafe in `efevm`._
+- [x] J0.2 **[S] Backend trait.** `efevm` defines the execution entry points as a trait (`ExecBackend`) that the interpreter implements; `efevm-jit` implements the same trait. _Done when_ the existing `efevm` tests run through the trait. _Done as `efevm::backend::Backend` (`crates/efevm/src/backend.rs`, `Instance::set_backend`; seam tests `crates/efevm/tests/backend.rs`). The interpreter is the free function `run_interpreter`, not an implementor; `EFEVM_TEST_BACKEND=jit` (`crates/efevm/tests/common/mod.rs`) runs the `efevm` tests with the JIT behind the trait._
+- [ ] J0.3 **[S] Host table export.** A function that turns `Imports<H>` into a flat table of `(namespace, name, FuncType, trampoline)` the JIT can index. _Done when_ a test lists every import of `script_demo` in the table. _Not built as described: generated code calls imports by index through one thunk per import and `RunCx::call_host` (`crates/efevm-jit/src/compile.rs`, `helpers.rs` `h_host_call`); nothing exports a `(namespace, name, type, trampoline)` table._
 
 ### J1: Cranelift spike
 
-- [ ] J1.1 **[M] Compile one function.** `efevm-jit` compiles a single integer-only `Function` (arithmetic, branches, calls to other module functions) with `cranelift-jit`; a test calls it and checks the result against the interpreter for 1000 random inputs.
-- [ ] J1.2 **[S] Measure.** Compile time per function and run time against the interpreter on a fib and a loop benchmark. Record in this file.
+- [x] J1.1 **[M] Compile one function.** `efevm-jit` compiles a single integer-only `Function` (arithmetic, branches, calls to other module functions) with `cranelift-jit`; a test calls it and checks the result against the interpreter for 1000 random inputs. _Done and exceeded (whole modules, all ops): `crates/efevm-jit/src/compile.rs`; differential tests `tests/ops.rs`, `tests/calls.rs`, random modules in `tests/fuzz.rs`._
+- [x] J1.2 **[S] Measure.** Compile time per function and run time against the interpreter on a fib and a loop benchmark. Record in this file. _Done: `crates/efevm-jit/examples/bench.rs`; numbers below._
 - _Done when_ the spike matches the interpreter on all tests and the numbers are recorded. If the speedup is small on the real script workload, stop here and keep the interpreter.
+
+Measured (copied from `crates/efevm-jit/structure.md`, "Benchmark"; x86-64, unlimited budget; microbenchmarks, not a game's script workload):
+
+| Program | interpreter ns/instr | JIT ns/instr |
+|---|---|---|
+| count loop | 3.24 | 0.47 |
+| recursive fib(32) | 7.45 | 1.26 |
+| memory loop | 3.35 | 0.33 |
+| f64 mul/add loop | 3.11 | 0.95 |
+
+Compile time (`opt_level` speed): 0.5–1.1 ms per small module.
+
+Re-run 2026-12-04 on a loaded machine (load average about 8, so absolute times are 2–8x higher than above): speedups with an unlimited budget were x6.9 (count), x5.8 (fib), x7.4 (memory) and x5.4 (f64); compile time 3–8 ms.
 
 ### J2: full instruction set
 
-- [ ] J2.1 **Memory ops** with bounds checks (trust rule 1).
-- [ ] J2.2 **Host calls** through the table (trust rule 2), including `Caller` memory access from host code.
-- [ ] J2.3 **Fuel and depth** (trust rule 3).
-- [ ] J2.4 **Traps** as error codes (trust rule 4).
-- [ ] J2.5 **Differential tests.** Every opcode in `OPCODES.md` runs in both backends and results match, including traps.
-- _Done when_ the whole `efevm` test suite passes with the JIT backend selected.
+- [x] J2.1 **Memory ops** with bounds checks (trust rule 1). _Done: explicit bounds checks in `crates/efevm-jit/src/compile.rs`; `tests/memory.rs`._
+- [x] J2.2 **Host calls** through the table (trust rule 2), including `Caller` memory access from host code. _Done: `crates/efevm-jit/src/helpers.rs` `h_host_call` → `RunCx::call_host` (`Caller` sees memory, which is reloaded afterwards); `tests/calls.rs`, `tests/charge_frames.rs`, `tests/examples.rs` (real `std` host)._
+- [x] J2.3 **Fuel and depth** (trust rule 3). _Done: budget charged at every block leader, depth and register limits checked at calls (`src/compile.rs`); `tests/limits.rs`, `tests/charge_frames.rs`._
+- [x] J2.4 **Traps** as error codes (trust rule 4). _Done: `src/helpers.rs` `h_trap` / `h_trap_frame` record kind and backtrace; `tests/ops.rs` `trap_kinds_and_locations`._
+- [x] J2.5 **Differential tests.** Every opcode in `OPCODES.md` runs in both backends and results match, including traps. _Done: `crates/efevm-jit/tests/ops.rs`, `tests/memory.rs`, and differential fuzzing over all op groups (`tests/fuzz.rs`, `tests/common/randmod.rs`)._
+- _Done when_ the whole `efevm` test suite passes with the JIT backend selected. _Run: `EFEVM_TEST_BACKEND=jit cargo test -p efevm --tests`._
 
 ### J3: integration
 
-- [ ] J3.1 **[S] Feature flag.** `jit` feature on `efevm-jit` and on the game; default off. Web builds never enable it.
-- [ ] J3.2 **[S] Load-time choice.** The mod loader picks the JIT when the feature is on and the target is native, else the interpreter.
-- [ ] J3.3 **Hot reload.** A changed mod recompiles its functions; fits with E6 (hot-patching) later.
+- [x] J3.1 **[S] Feature flag.** `jit` feature on `efevm-jit` and on the game; default off. Web builds never enable it. _Done: feature `jit` of `efeengine-core` (optional `efevm-jit` dependency, off by default; `crates/core/Cargo.toml`), forwarded by `examples/script_demo` and `examples/coin_dash_wasm`; `efevm-jit` is empty on `wasm32` and has no feature of its own. `--jit` in `cargo xtask`._
+- [x] J3.2 **[S] Load-time choice.** The mod loader picks the JIT when the feature is on and the target is native, else the interpreter. _Done: `ScriptBackend` / `JitConfig` (`crates/core/src/engine/config.rs`), `Scripting::attach_backend` (`crates/core/src/engine/scripting/mod.rs`), `Grant::jit` for mods; `crates/core/tests/jit.rs`._
+- [x] J3.3 **Hot reload.** A changed mod recompiles its functions; fits with E6 (hot-patching) later. _Done: a reload compiles the new module again and keeps the backend choice; `crates/core/tests/jit.rs` `hot_reload_keeps_the_choice`._
 - _Done when_ a mod runs natively with the JIT on and in the interpreter with the feature off, with identical output.
 
 ## AOT: shipped mods as shared libraries
@@ -106,15 +127,15 @@ Compiled code is cached on disk, for both JIT and AOT, so a mod is compiled once
 
 ## Milestones added
 
-- [ ] J4.1 **[S] Function-level JIT.** Only whole functions are compiled; unsupported functions use the interpreter.
-- [ ] J4.2 **[M] Cache** as above, with a test that a changed module byte gives a new key and a corrupted entry is recompiled.
-- [ ] J4.3 **[M] AOT feature** (`aot`): Cranelift object, rust-lld link, C-ABI entry point, undefined-symbol check.
+- [ ] J4.1 **[S] Function-level JIT.** Only whole functions are compiled; unsupported functions use the interpreter. _Partly: only whole functions are compiled and all ops are supported, but there is no per-function fallback; one function over `MAX_JIT_REGISTERS` (or a codegen error) leaves the whole module interpreted (`crates/efevm-jit/src/compile.rs`)._
+- [ ] J4.2 **[M] Cache** as above, with a test that a changed module byte gives a new key and a corrupted entry is recompiled. _Not built._
+- [ ] J4.3 **[M] AOT feature** (`aot`): Cranelift object, rust-lld link, C-ABI entry point, undefined-symbol check. _Not built._
 - _Done when_ a mod loads in the editor from cache on the second run without compiling, and the AOT build of the same mod gives the same output as the interpreter.
 
 ## Open questions
 
-- **Fibers (coroutines).** Decided: fibers stay interpreted; only plain functions are compiled (see Decision).
+- **Fibers (coroutines).** Closed. The original decision (fibers stay interpreted) was replaced: fibers run in native code (see the top of this file).
 - **Fuel cost.** Fuel checks slow loops. Recommendation: measure in J1.2 before deciding the granularity (per back edge vs per call).
 - **Platform.** Cranelift targets x86_64 and aarch64 here. Other targets stay on the interpreter.
 - **Memory growth.** If a guest grows memory, the JIT must reload the base pointer after every host call. Recommendation: reload after every call and grow.
-- **Security review.** Because generated code is native, the trust rules above need a code review before J3 ships to users with untrusted mods.
+- **Security review.** Because generated code is native, the trust rules above need a code review before J3 ships to users with untrusted mods. Still open: `Grant::jit` stays `false` by default; fuzzing so far is x86-64 only and not coverage-guided (`crates/efevm-jit/structure.md`, J6).

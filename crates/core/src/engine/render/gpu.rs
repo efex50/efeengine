@@ -49,6 +49,37 @@ pub(crate) fn plan_resize(size: (u32, u32)) -> ResizePlan {
     ResizePlan { suspended: zero, reconfigure: !zero }
 }
 
+/// Pick the surface present mode. An explicit `EFE_PRESENT_MODE` (native only,
+/// case-insensitive) wins when the surface supports it; otherwise `Fifo` (vsync) is preferred
+/// over whatever mode the driver lists first, so vsync paces native frames by default.
+pub(crate) fn pick_present_mode(caps: &wgpu::SurfaceCapabilities) -> wgpu::PresentMode {
+    #[cfg(not(target_family = "wasm"))]
+    if let Some(mode) = std::env::var("EFE_PRESENT_MODE").ok()
+        .as_deref()
+        .map(str::trim)
+        .and_then(parse_present_mode)
+        && caps.present_modes.contains(&mode)
+    {
+        return mode;
+    }
+    if caps.present_modes.contains(&wgpu::PresentMode::Fifo) {
+        return wgpu::PresentMode::Fifo;
+    }
+    caps.present_modes.first().copied().unwrap_or(wgpu::PresentMode::Fifo)
+}
+
+/// The `EFE_PRESENT_MODE` values, case-insensitive.
+#[cfg(not(target_family = "wasm"))]
+fn parse_present_mode(s: &str) -> Option<wgpu::PresentMode> {
+    match s.to_ascii_lowercase().as_str() {
+        "immediate" => Some(wgpu::PresentMode::Immediate),
+        "mailbox" => Some(wgpu::PresentMode::Mailbox),
+        "fifo" => Some(wgpu::PresentMode::Fifo),
+        "fiforelaxed" => Some(wgpu::PresentMode::FifoRelaxed),
+        _ => None,
+    }
+}
+
 impl GpuContext {
     /// The graphics API the adapter was created on (on the web: WebGPU or GL / WebGL2).
     pub fn backend(&self) -> wgpu::Backend {
@@ -100,7 +131,7 @@ impl GpuContext {
             format,
             width: size.0.max(1),
             height: size.1.max(1),
-            present_mode: caps.present_modes.first().copied().unwrap_or(wgpu::PresentMode::Fifo),
+            present_mode: pick_present_mode(&caps),
             alpha_mode: caps.alpha_modes.first().copied().unwrap_or(wgpu::CompositeAlphaMode::Auto),
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
@@ -357,6 +388,49 @@ mod tests {
         assert_eq!(plan_resize((0, 600)), ResizePlan { suspended: true, reconfigure: false });
         assert_eq!(plan_resize((800, 0)), ResizePlan { suspended: true, reconfigure: false });
         assert_eq!(plan_resize((800, 600)), ResizePlan { suspended: false, reconfigure: true });
+    }
+
+    fn caps(modes: &[wgpu::PresentMode]) -> wgpu::SurfaceCapabilities {
+        wgpu::SurfaceCapabilities {
+            formats: vec![wgpu::TextureFormat::Bgra8Unorm],
+            format_capabilities: Vec::new(),
+            present_modes: modes.to_vec(),
+            alpha_modes: vec![wgpu::CompositeAlphaMode::Opaque],
+            usages: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        }
+    }
+
+    #[test]
+    fn pick_present_mode_prefers_fifo() {
+        use wgpu::PresentMode::*;
+        // Fifo wins even though faster modes are listed first.
+        assert_eq!(pick_present_mode(&caps(&[Immediate, Mailbox, Fifo])), Fifo);
+        assert_eq!(pick_present_mode(&caps(&[Mailbox, Fifo, FifoRelaxed])), Fifo);
+        assert_eq!(pick_present_mode(&caps(&[FifoRelaxed, Immediate, Fifo])), Fifo);
+    }
+
+    #[test]
+    fn pick_present_mode_falls_back_to_first_without_fifo() {
+        use wgpu::PresentMode::*;
+        assert_eq!(pick_present_mode(&caps(&[Immediate, Mailbox])), Immediate);
+        assert_eq!(pick_present_mode(&caps(&[FifoRelaxed])), FifoRelaxed);
+    }
+
+    #[test]
+    fn pick_present_mode_empty_falls_back_to_fifo() {
+        assert_eq!(pick_present_mode(&caps(&[])), wgpu::PresentMode::Fifo);
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn parse_present_mode_is_case_insensitive() {
+        use wgpu::PresentMode::*;
+        assert_eq!(parse_present_mode("immediate"), Some(Immediate));
+        assert_eq!(parse_present_mode("MAILBOX"), Some(Mailbox));
+        assert_eq!(parse_present_mode("Fifo"), Some(Fifo));
+        assert_eq!(parse_present_mode("fifoRelaxed"), Some(FifoRelaxed));
+        assert_eq!(parse_present_mode("bogus"), None);
+        assert_eq!(parse_present_mode(""), None);
     }
 }
 

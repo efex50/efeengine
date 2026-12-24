@@ -308,6 +308,29 @@ fn the_hierarchy_lists_the_world_as_a_tree_and_a_click_selects() {
     assert!(!t.ui().has_class(t.id(&rock), "tab-active"), "one row selected at a time");
 }
 
+#[test]
+fn picking_an_entity_scrolls_the_hierarchy_to_it() {
+    let mut t = editor();
+    // A viewport pick selects through `edit::select`, which also sets `scroll_pending`.
+    let rock = entity(&t, "rock");
+    super::edit::select(&mut t.engine, Some(rock));
+    t.step(5);
+    let key = row_key(&t, "rock");
+    assert_eq!(t.backend().last_scroll_to(), Some(t.id(&key)), "the picked entity's row is scrolled to");
+}
+
+#[test]
+fn picking_an_entity_hidden_by_the_filter_is_skipped() {
+    let mut t = editor();
+    t.set_text("debug_menu/editor/hierarchy/filter", "hero");
+    t.step(3);
+    // "rock" is hidden by the filter: a pick that selects it must not scroll to a missing node.
+    let rock = entity(&t, "rock");
+    super::edit::select(&mut t.engine, Some(rock));
+    t.step(5);
+    assert_eq!(t.backend().last_scroll_to(), None, "an entity hidden by the filter is not scrolled to");
+}
+
 /// The text of a field's widget: a scalar input / text, or the elements of a list as `[a, b]`.
 fn value_text(t: &UiTest, f: &str) -> String {
     let v = format!("{f}/value");

@@ -399,6 +399,23 @@ impl UiTree {
         self.journal.push(UiChange::Blur(None));
     }
 
+    /// Asks the backends to scroll the node into view (one [`UiChange::ScrollTo`] entry, a
+    /// command like [`UiChange::Blur`]). Returns `false` for a stale id.
+    pub fn scroll_into_view(&mut self, id: WidgetId) -> bool {
+        if !self.contains(id) {
+            return false;
+        }
+        self.journal.push(UiChange::ScrollTo(id));
+        true
+    }
+
+    /// [`scroll_into_view`](Self::scroll_into_view) for the node with string key `key`. Returns
+    /// `false` when no such node exists.
+    pub fn scroll_to_key(&mut self, key: &str) -> bool {
+        let Some(id) = self.find(key) else { return false };
+        self.scroll_into_view(id)
+    }
+
     /// The changes since the last [`take_changes`](Self::take_changes).
     pub fn changes(&self) -> &[UiChange] {
         &self.journal
@@ -1144,5 +1161,68 @@ impl NodeRef<'_> {
     /// Creates a child of this node (builders on a handle keep nesting short).
     pub fn child(&mut self, kind: NodeKind) -> NodeRef<'_> {
         self.tree.create(self.id, kind)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Layer, UiChange};
+
+    fn tree() -> (UiTree, WidgetId) {
+        let mut ui = UiTree::new();
+        let root = ui.layer("root", Layer::fill(0));
+        ui.take_changes();
+        (ui, root)
+    }
+
+    #[test]
+    fn scroll_to_key_and_into_view_push_scroll_to() {
+        let (mut ui, root) = tree();
+        let a = ui.button(root, "a").key("item/a").id();
+        let b = ui.button(root, "b").id();
+        ui.take_changes();
+
+        assert!(ui.scroll_to_key("item/a"));
+        assert_eq!(ui.changes(), &[UiChange::ScrollTo(a)]);
+
+        assert!(ui.scroll_into_view(b));
+        assert_eq!(ui.changes(), &[UiChange::ScrollTo(a), UiChange::ScrollTo(b)]);
+    }
+
+    #[test]
+    fn scroll_into_view_rejects_dead_nodes() {
+        let (mut ui, root) = tree();
+        let a = ui.button(root, "a").id();
+        ui.remove(a);
+        ui.take_changes();
+        assert!(!ui.scroll_into_view(a));
+        assert!(ui.changes().is_empty());
+    }
+
+    #[test]
+    fn scroll_to_key_unknown_key_is_false() {
+        let (mut ui, _) = tree();
+        assert!(!ui.scroll_to_key("nope"));
+        assert!(ui.changes().is_empty());
+    }
+
+    #[test]
+    fn scroll_to_after_created_keeps_order() {
+        let (mut ui, root) = tree();
+        let a = ui.button(root, "a").key("k").id();
+        // Created first, then the scroll command: the ScrollTo entry is not coalesced away.
+        assert!(ui.scroll_to_key("k"));
+        assert_eq!(ui.changes(), &[UiChange::Created(a), UiChange::ScrollTo(a)]);
+    }
+
+    #[test]
+    fn scroll_to_entry_is_dropped_on_removal() {
+        let (mut ui, root) = tree();
+        let a = ui.button(root, "a").id();
+        ui.take_changes();
+        ui.scroll_into_view(a);
+        ui.remove(a);
+        assert_eq!(ui.take_changes(), vec![UiChange::Removed(a)]);
     }
 }

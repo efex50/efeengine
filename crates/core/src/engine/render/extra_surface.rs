@@ -12,6 +12,7 @@
 use wgpu::{CompositeAlphaMode, TextureFormat};
 
 use super::Gpu;
+use super::gpu::pick_present_mode;
 
 /// A target to draw one frame into; hand it back to [`ExtraSurface::present`].
 pub struct SurfaceFrame {
@@ -78,7 +79,7 @@ impl ExtraSurface {
             format,
             width: 1,
             height: 1,
-            present_mode: caps.present_modes.first().copied().unwrap_or(wgpu::PresentMode::Fifo),
+            present_mode: pick_present_mode(&caps),
             alpha_mode: pick_alpha(&caps.alpha_modes),
             view_formats: if srgb != format { vec![srgb] } else { vec![] },
             desired_maximum_frame_latency: 2,

@@ -13,7 +13,7 @@ use efeengine_core::math::Affine2;
 use efeengine_core::prelude::*;
 
 use super::viewport::{decompose, world_affine_of};
-use super::{EditorSelection, EditorUi, FieldKey};
+use super::{EditorPanel, EditorSelection, EditorUi, FieldKey};
 
 /// How many edits the log keeps (the oldest are dropped).
 pub const HISTORY_LIMIT: usize = 500;
@@ -206,9 +206,14 @@ pub(crate) fn selected(e: &Engine) -> Option<Entity> {
 pub(crate) fn select(e: &mut Engine, entity: Option<Entity>) {
     let editor_id = entity.and_then(|x| e.world().get::<&EditorId>(x).ok().map(|i| i.id));
     let new = EditorSelection { entity, editor_id };
-    if e.resources().get::<EditorSelection>().is_some_and(|s| *s != new) {
+    let changed = e.resources().get::<EditorSelection>().is_some_and(|s| *s != new);
+    if changed {
         if let Some(s) = e.resources_mut().get_mut::<EditorSelection>() {
             *s = new;
+        }
+        // A viewport pick or an undo / redo that moved the selection scrolls the hierarchy to it.
+        if let Some(p) = e.resources_mut().get_mut::<EditorPanel>() {
+            p.scroll_pending = entity;
         }
     }
     with_ui(e, |ui| {

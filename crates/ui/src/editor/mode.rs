@@ -4,6 +4,7 @@
 //! well defined point of the frame.
 
 use efeengine_core::ecs::Snapshot;
+use efeengine_core::scripting::ScriptReloadPolicy;
 use efeengine_core::prelude::*;
 
 use super::{EditorSelection, EditorState};
@@ -41,8 +42,9 @@ pub enum EditorRequest {
 const FROZEN_STAGES: [Stage; 4] = [Stage::PreUpdate, Stage::FixedUpdate, Stage::Update, Stage::PostUpdate];
 
 /// Built-in systems that keep running in every mode: the transform hierarchy (pickers and gizmos
-/// need `GlobalTransform`).
-const ALWAYS: [&str; 2] = ["propagate_transforms", "render_extract"];
+/// need `GlobalTransform`) and the script reload check (so watched scripts and mods hot-reload
+/// even while the game is frozen in Edit / Pause).
+const ALWAYS: [&str; 3] = ["propagate_transforms", "render_extract", "script_reload"];
 
 /// Private runtime of the mode machine (a resource).
 #[derive(Default)]
@@ -83,6 +85,15 @@ fn set_all(e: &mut Engine, names: &[String], on: bool) {
     }
 }
 
+/// Defer (`true`) or run (`false`) the `init` of scripts and mods that hot-reload: the game is
+/// frozen in Edit / Pause, so a reload must not run `init` (or spawn entities) into the frozen
+/// world; the pending `init`s run on the first Play frame.
+fn set_defer(e: &mut Engine, on: bool) {
+    if let Some(p) = e.resources_mut().get_mut::<ScriptReloadPolicy>() {
+        p.defer_init = on;
+    }
+}
+
 fn rt(e: &mut Engine) -> &mut ModeRuntime {
     e.resources_mut().get_mut::<ModeRuntime>().expect("ModeRuntime")
 }
@@ -111,11 +122,13 @@ pub(crate) fn enter_edit(e: &mut Engine) {
     let list = freeze(e);
     let n = list.len();
     rt(e).edit_list = list;
+    set_defer(e, true);
     set_state(e, EditorMode::Edit, n);
 }
 
 /// The state the plugin starts in when it does not freeze anything (`start_in(Play)`).
 pub(crate) fn enter_play_unrecorded(e: &mut Engine) {
+    set_defer(e, false);
     set_state(e, EditorMode::Play, 0);
 }
 
@@ -131,15 +144,18 @@ pub(crate) fn apply(e: &mut Engine, req: EditorRequest) {
             // The snapshot is taken with the game still frozen, so Stop brings the frozen flags back.
             r.snapshot = Some(e.snapshot());
             set_all(e, &r.edit_list, true);
+            set_defer(e, false);
             set_state(e, EditorMode::Play, 0);
         }
         (EditorRequest::Play, EditorMode::Paused) => {
             set_all(e, &r.pause_list, true);
             r.step = 0;
+            set_defer(e, false);
             set_state(e, EditorMode::Play, 0);
         }
         (EditorRequest::Pause, EditorMode::Play) => {
             r.pause_list = freeze(e);
+            set_defer(e, true);
             set_state(e, EditorMode::Paused, r.pause_list.len());
         }
         (EditorRequest::Step, EditorMode::Paused) => {
@@ -183,6 +199,7 @@ pub(crate) fn apply(e: &mut Engine, req: EditorRequest) {
                 }
             }
             r.pause_list.clear();
+            set_defer(e, true);
             set_state(e, EditorMode::Edit, r.edit_list.len());
         }
         _ => {}

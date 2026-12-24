@@ -164,18 +164,15 @@ mod native {
         engine.resources_mut().insert(crate::gizmo::Selection::default());
         // The editor names the game's window so it can find and place it (E7.1).
         let mut title = std::env::var("EFE_WINDOW_TITLE").ok().filter(|t| !t.is_empty());
-        let mut restore = restore.map(|p| (p, 0u32));
+        // The restart snapshot (E6.2) is restored by the shared `RestoreSnapshotPlugin`.
+        if let Some(path) = restore {
+            if let Err(e) = engine.add_plugin(efeengine_core::ecs::RestoreSnapshotPlugin::off().with_restore(path)) {
+                engine.logger.error(&format!("editor-link: {e}"));
+            }
+        }
         engine
             .add_system(Stage::PostUpdate, move |ctx| {
                 let _keep = &guard;
-                if let Some((path, frames)) = &mut restore {
-                    *frames += 1;
-                    if *frames == 2 {
-                        let path = path.clone();
-                        restore = None;
-                        ctx.commands.engine_task(move |e| restore_snapshot(e, &path));
-                    }
-                }
                 while let Ok(p) = rx.try_recv() {
                     let (id, out) = (p.id, p.out);
                     let respond = Box::new(move |reply: Reply| {
@@ -199,23 +196,6 @@ mod native {
         // Edit mode must not stop the link itself.
         if let Err(e) = engine.set_global_system("editor_link_drain") {
             engine.logger.error(&format!("editor-link: {e}"));
-        }
-    }
-
-    /// Read the restart snapshot and restore it; every outcome is logged, never fatal.
-    pub(crate) fn restore_snapshot(e: &mut Engine, path: &std::path::Path) {
-        let text = match std::fs::read_to_string(path) {
-            Ok(t) => t,
-            Err(err) => return e.logger.error(&format!("editor-link: cannot read restart snapshot {}: {err}", path.display())),
-        };
-        match efeengine_core::ecs::RestartSnapshot::from_ron(&text).and_then(|s| e.restore_lenient(&s)) {
-            Ok(report) => {
-                for w in &report.warnings {
-                    e.logger.warn(&format!("restart restore: {w}"));
-                }
-                e.logger.info(&format!("restart restore: {} entities restored, {} warnings", report.entities, report.warnings.len()));
-            }
-            Err(err) => e.logger.error(&format!("restart restore failed, world left as the game set it up: {err}")),
         }
     }
 

@@ -10,14 +10,12 @@
 //!   +--begin(no game, kept snapshot)--> Restarting            (the snapshot file is kept)
 //! ```
 
-use std::path::{Path, PathBuf};
-
 use efeengine_editor_link::protocol::Reply;
 
 use crate::build::RunnerEvent;
 
 /// The snapshot file, relative to the project directory (the link resolves it there).
-pub const SNAPSHOT_PATH: &str = "target/efe-restart.ron";
+pub use efeengine_project::build::{SNAPSHOT_PATH, snapshot_file};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -125,11 +123,6 @@ impl Restart {
     }
 }
 
-/// Absolute snapshot path for `EFE_RESTORE_SNAPSHOT`.
-pub fn snapshot_file(project_dir: &Path) -> PathBuf {
-    project_dir.join(SNAPSHOT_PATH)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,10 +192,5 @@ mod tests {
         assert!(r.on_snapshot_reply(&saved()).is_empty());
         r.on_runner_event(&RunnerEvent::GameStarted { pid: 1 });
         assert_eq!(r.phase(), Phase::Idle);
-    }
-
-    #[test]
-    fn snapshot_file_is_under_the_project() {
-        assert_eq!(snapshot_file(Path::new("/p")), Path::new("/p/target/efe-restart.ron"));
     }
 }

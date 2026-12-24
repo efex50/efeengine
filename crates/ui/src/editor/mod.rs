@@ -46,6 +46,8 @@ mod edit;
 mod files;
 mod mode;
 mod panel;
+#[cfg(not(target_arch = "wasm32"))]
+mod restart;
 pub mod viewport;
 
 pub use edit::{EditorHistory, HISTORY_LIMIT, parse_scalar, removable, with_element};
@@ -57,6 +59,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use efeengine_core::engine::scene::SystemInfo;
 use efeengine_core::engine::inspect::{EntityRow, InspectedComponent};
+use efeengine_core::ecs::entity_to_bits;
 use efeengine_core::prelude::*;
 
 use crate::debug_menu::{DebugExtraTabs, DebugMsg, DebugState, DebugTab};
@@ -81,11 +84,15 @@ pub struct EditorPlugin {
     separate_window: bool,
     scenes_dir: String,
     prefabs_dir: Option<String>,
+    /// The package "Rebuild & Restart" builds (native only; unset = no button).
+    package: Option<String>,
+    /// Where to build and where the snapshot lives (default: the current directory).
+    workspace_root: Option<String>,
 }
 
 impl EditorPlugin {
     pub fn new() -> Self {
-        EditorPlugin { start: EditorMode::Edit, separate_window: false, scenes_dir: SCENES_DIR.to_string(), prefabs_dir: None }
+        EditorPlugin { start: EditorMode::Edit, separate_window: false, scenes_dir: SCENES_DIR.to_string(), prefabs_dir: None, package: None, workspace_root: None }
     }
     /// The directory prefab files are read from and written to (`Engine::set_prefab_dir`). Without
     /// this call the engine's directory is kept, or `prefabs` when none was set.
@@ -112,6 +119,18 @@ impl EditorPlugin {
         self.start = if mode == EditorMode::Play { EditorMode::Play } else { EditorMode::Edit };
         self
     }
+    /// Enable the "Rebuild & Restart" toolbar button for this package (native only): it snapshots
+    /// the world, runs `cargo build -p <package>` on a background thread and restarts the game
+    /// into the new binary (docs/SCENES.md S4.2). The button is hidden without this call.
+    pub fn rebuild_package(mut self, pkg: impl Into<String>) -> Self {
+        self.package = Some(pkg.into());
+        self
+    }
+    /// Where the package is built and the restart snapshot lives (default: the current directory).
+    pub fn workspace_root(mut self, dir: impl Into<String>) -> Self {
+        self.workspace_root = Some(dir.into());
+        self
+    }
 }
 
 impl Default for EditorPlugin {
@@ -135,6 +154,8 @@ pub struct EditorState {
 pub(crate) struct EditorConfig {
     pub scenes_dir: String,
     pub separate_window: bool,
+    /// Whether the "Rebuild & Restart" toolbar button is available (a package was set).
+    pub rebuild: bool,
 }
 
 /// The gizmo the viewport shows for the selection (keys W / E / R).
@@ -198,6 +219,9 @@ pub struct EditorPanel {
     pub overridden: Vec<(String, String)>,
     /// Every registered system (`Engine::registered_systems`), for the Systems panel.
     pub systems: Vec<SystemInfo>,
+    /// An entity to scroll the hierarchy to once the tree reconciles (set by a viewport pick or
+    /// an undo / redo that moved the selection). Consumed by the scroll system.
+    pub scroll_pending: Option<Entity>,
 }
 
 /// A selected entity's place in a prefab instance.
@@ -390,6 +414,8 @@ pub enum EditorMsg {
     SplitterHover(bool),
     /// Collapse or expand an inspector component section.
     ToggleCollapse(String),
+    /// The "Rebuild & Restart" toolbar button (native only): snapshot, build and restart.
+    RebuildRestart,
 }
 
 /// Drag state for the pane splitter: `(start_logical_x, start_left_width)`. Private so mouse
@@ -574,6 +600,10 @@ fn editor_update(cx: &mut Ctx) {
                     ui.collapsed.insert(name);
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            EditorMsg::RebuildRestart => cx.commands.engine_task(restart::begin),
+            #[cfg(target_arch = "wasm32")]
+            EditorMsg::RebuildRestart => {}
         }
     }
     if ui != before {
@@ -679,6 +709,31 @@ fn splitter_update(cx: &mut Ctx) {
     }
 }
 
+/// Scrolls the hierarchy to the entity a viewport pick or undo / redo selected, after the tree
+/// reconciles. Skipped cleanly when the entity is hidden by the active filter (or not listed), so
+/// `scroll_to_key` is never asked for a missing node. Reads the panel immutably first so an idle
+/// editor (no pending scroll) never stamps the panel's change tick.
+fn editor_scroll(cx: &mut Ctx) {
+    let Some(entity) = cx.resources.get::<EditorPanel>().and_then(|p| p.scroll_pending) else { return };
+    let bits = entity_to_bits(entity);
+    let listed = cx.resources.get::<EditorPanel>().is_some_and(|p| panel::visible(&p).contains(&bits));
+    if !listed {
+        if let Some(p) = cx.resources.get_mut::<EditorPanel>() {
+            p.scroll_pending = None;
+        }
+        return;
+    }
+    if let Some(p) = cx.resources.get_mut::<EditorPanel>() {
+        p.scroll_pending = None;
+    }
+    let detached = cx.resources.get::<EditorView>().is_some_and(|v| v.detached);
+    let prefix = if detached { "editor_panel/editor/" } else { "debug_menu/editor/" };
+    let key = format!("{prefix}hierarchy/list/e{bits}/row");
+    if let Some(tree) = cx.resources.get_mut::<crate::UiTree>() {
+        tree.scroll_to_key(&key);
+    }
+}
+
 /// Ctrl+Z undoes, Ctrl+Shift+Z and Ctrl+Y redo. Only while the Editor tab shows, and never while
 /// a text input has focus (the UI captures the keyboard then, and the editor tracks its own inputs).
 fn editor_keys(cx: &mut Ctx) {
@@ -774,7 +829,13 @@ fn editor_boot(cx: &mut Ctx) {
     let Some(start) = cx.resources.get_mut::<Boot>().and_then(|b| b.0.take()) else { return };
     let detach = cx.resources.get::<EditorConfig>().is_some_and(|c| c.separate_window);
     viewport::boot(cx, detach);
-    match start {
+    // Native only: read the restart sidecar back (camera, selection, layout) and, unless
+    // `EFE_EDITOR_START=edit` overrides it, the mode it stored.
+    #[cfg(not(target_arch = "wasm32"))]
+    let mode = restart::restore_and_mode(cx).unwrap_or(start);
+    #[cfg(target_arch = "wasm32")]
+    let mode = start;
+    match mode {
         EditorMode::Edit => cx.commands.engine_task(mode::enter_edit),
         _ => cx.commands.engine_task(mode::enter_play_unrecorded),
     }
@@ -799,12 +860,30 @@ impl Plugin for EditorPlugin {
 
     fn build(&self, engine: &mut Engine) {
         engine.insert_resource(EditorState { mode: self.start, keep_changes: false, frozen: 0 });
+        engine.insert_resource(efeengine_core::scripting::ScriptReloadPolicy::default());
         engine.insert_resource(EditorSelection::default());
         engine.insert_resource(EditorPanel::default());
         engine.insert_resource(EditorUi::default());
         engine.insert_resource(EditorHistory::default());
         engine.insert_resource(EditorView::default());
-        engine.insert_resource(EditorConfig { scenes_dir: self.scenes_dir.clone(), separate_window: self.separate_window });
+        engine.insert_resource(EditorConfig { scenes_dir: self.scenes_dir.clone(), separate_window: self.separate_window, rebuild: self.package.is_some() });
+        // The restart snapshot is restored by the shared `RestoreSnapshotPlugin` (idempotent).
+        if !engine.has_plugin("efeengine-restore-snapshot") {
+            let _ = engine.add_plugin(efeengine_core::ecs::RestoreSnapshotPlugin::from_env());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(package) = &self.package {
+                let workspace_root: std::path::PathBuf = self
+                    .workspace_root
+                    .clone()
+                    .map(Into::into)
+                    .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| ".".into()));
+                engine.insert_resource(restart::RestartConfig { package: package.clone(), workspace_root });
+                engine.insert_resource(restart::RestartRt::default());
+                engine.add_system(Stage::PostUpdate, restart::poll).order(order::LATE + 14).name("editor_restart_poll");
+            }
+        }
         match &self.prefabs_dir {
             Some(d) => engine.set_prefab_dir(d),
             None if engine.prefab_dir().is_none() => engine.set_prefab_dir(efeengine_core::engine::prefab::PREFABS_DIR),
@@ -827,6 +906,7 @@ impl Plugin for EditorPlugin {
         engine.add_system(Stage::PostUpdate, viewport::overlay).order(order::TRANSFORM + 1).name("editor_overlay");
         engine.add_system(Stage::PostUpdate, viewport::place_panel).order(order::LATE + 12).name("editor_place_panel");
         engine.add_system(Stage::PostUpdate, splitter_hover_enable).order(order::LATE + 12).name("editor_splitter_hover");
+        engine.add_system(Stage::PostUpdate, editor_scroll).order(order::LATE + 13).name("editor_scroll");
         engine
             .add_plugin(
                 UiView::with(PANEL_VIEW, panel::window_view)
