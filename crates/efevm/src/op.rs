@@ -339,6 +339,8 @@ pub fn opcodes_markdown() -> String {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     #[test]
     fn all_ascending_and_roundtrip() {

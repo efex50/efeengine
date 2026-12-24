@@ -1,5 +1,7 @@
 //! Instruction tests for every float op and conversion op (SPEC.md section 5).
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 mod common;
 use efevm::*;
 use std::collections::HashSet;

@@ -1,6 +1,8 @@
 //! Tests for SemVer versions and ranges (MOD_PACKAGE.md section 5).
 
 use efemod::{Version, VersionReq};
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 
 fn v(s: &str) -> Version {
     s.parse().unwrap_or_else(|e| panic!("version {s:?} should parse: {e}"))

@@ -504,6 +504,8 @@ mod tests {
     use crate::module::{BrTable, DataSegment, Export, FuncLines, Function, Global, Import, LineEntry, Module};
     use crate::op::Op;
     use crate::types::FuncType;
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     fn ty(p: usize, r: usize) -> FuncType {
         FuncType::new(vec![ValType::I32; p], vec![ValType::I32; r])

@@ -654,6 +654,8 @@ pub(crate) fn read(text: &str) -> Result<ApiIndex, ApiError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     fn sample() -> ApiIndex {
         let mut t = StructDesc::new("Transform", 20, 4)

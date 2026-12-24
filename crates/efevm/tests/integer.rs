@@ -5,6 +5,8 @@
 //! `op3`/`op2` into r2, `ret 2`. i64 params and results pass raw register bits through
 //! unchanged, so the tests see exactly what the VM computes.
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 mod common;
 use std::collections::BTreeSet;
 

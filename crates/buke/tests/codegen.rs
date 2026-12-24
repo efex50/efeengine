@@ -1,6 +1,8 @@
 //! Code generation: compile Buke programs, check that the modules verify, the GC root map
 //! invariants, and run them in the interpreter against the small test host in `common`.
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 mod common;
 
 use buke::abi::{self, RootMaps};

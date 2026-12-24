@@ -260,6 +260,8 @@ impl ApiIndex {
 mod merge_tests {
     use super::*;
     use crate::api::types::{FieldDesc, Prim};
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     fn ns(name: &str, version: u32) -> NamespaceInfo {
         NamespaceInfo { name: name.into(), version, owner: "std".into(), doc: "doc".into() }

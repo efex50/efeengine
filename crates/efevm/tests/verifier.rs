@@ -1,6 +1,8 @@
 //! One rejecting test per load-time verification rule (SPEC.md section 8), plus the
 //! link-time import rule and the builder `finish()` path. Black-box, public API only.
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 mod common;
 use common::reg_host;
 use efevm::*;

@@ -1,4 +1,6 @@
 //! Control flow, calls, recursion, indirect calls, limits (SPEC sections 5, 6, 10).
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 mod common;
 use common::reg_host;
 use efevm::ValType::I64;

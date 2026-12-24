@@ -1,6 +1,8 @@
 //! Tests for dependency resolution (E8, design section 9.1).
 
 use efemod::{Candidate, Dependency, Resolution, ResolveProblem, Version, VersionReq, resolve};
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 
 fn v(s: &str) -> Version {
     s.parse().unwrap()

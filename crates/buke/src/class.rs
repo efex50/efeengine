@@ -777,6 +777,8 @@ fn rewrite_expr(e: &mut Expr, cx: &mut Cx) {
 mod tests {
     use super::*;
     use crate::parser::parse;
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     fn lowered(src: &str) -> (Program, Vec<String>) {
         let mut p = parse(src);

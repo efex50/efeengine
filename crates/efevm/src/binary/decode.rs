@@ -592,6 +592,8 @@ mod tests {
     use super::*;
     use crate::binary::leb::{write_i32, write_i64, write_u32, write_u64};
     use crate::module::ExportKind;
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     fn u(v: u32) -> Vec<u8> {
         let mut o = Vec::new();

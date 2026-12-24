@@ -1,6 +1,8 @@
 //! B2 step D1: struct value types and the engine binder (`world.*`, `events.*`), against the
 //! fake world of the test host (`common`).
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 mod common;
 
 use buke::{ReplCompiler, ReplHost, ReplUnit};

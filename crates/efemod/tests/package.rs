@@ -1,4 +1,6 @@
 use std::collections::BTreeMap;
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 
 use efemod::container;
 use efemod::{Dependency, Manifest, Package, PackageError, Permissions, ReadLimits, Version, check_module};

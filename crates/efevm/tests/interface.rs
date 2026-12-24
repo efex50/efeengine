@@ -3,6 +3,8 @@
 
 use efevm::binary::{decode, encode};
 use efevm::*;
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 
 /// Header of an empty module: magic, version 2, checksum (CRC-32 of nothing is 0).
 const HEADER: &[u8] = b"EFVM\x02\x00\0\0\0\0";

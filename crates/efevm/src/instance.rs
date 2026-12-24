@@ -502,6 +502,8 @@ mod tests {
     use crate::imports::HostOk;
     use crate::op::Op;
     use crate::types::ValType::{F32, F64, I32, I64};
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     fn ty(p: &[crate::ValType], r: &[crate::ValType]) -> FuncType {
         FuncType::new(p.iter().copied(), r.iter().copied())

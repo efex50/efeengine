@@ -2,6 +2,8 @@ use buke::ast::*;
 use buke::check::*;
 use buke::{BukeError, check_session, check_source};
 use efevm::{ApiIndex, ApiType, HostFn, NamespaceInfo};
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 
 fn api() -> ApiIndex {
     let ns = |n: &str| NamespaceInfo { name: n.into(), version: 1, owner: "engine".into(), doc: "d".into() };

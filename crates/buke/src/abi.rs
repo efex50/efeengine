@@ -305,6 +305,8 @@ pub fn host_sig(name: &str) -> Option<(&'static [ValType], &'static [ValType])> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     #[test]
     fn floats_round_trip() {
@@ -556,6 +558,8 @@ impl RootMaps {
 #[cfg(test)]
 mod root_maps_codec_tests {
     use super::*;
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     fn sample(n: u32) -> RootMaps {
         let mut r = RootMaps::default();

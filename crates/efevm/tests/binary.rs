@@ -1,5 +1,7 @@
 //! Binary format tests (SPEC.md sections 9, 9.1, 10): round trips, format details, never-panics.
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 mod common;
 use common::try_host;
 use efevm::binary::{decode, encode};

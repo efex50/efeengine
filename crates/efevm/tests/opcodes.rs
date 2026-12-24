@@ -1,3 +1,6 @@
+// Writes OPCODES.md: native only.
+#![cfg(not(target_arch = "wasm32"))]
+
 use efevm::Op;
 use efevm::op::opcodes_markdown;
 
