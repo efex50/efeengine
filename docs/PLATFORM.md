@@ -21,6 +21,7 @@ per frame, `.await`, or natively `wait`); errors are `platform::Error` with an `
 | `thread` | OS threads | module Web Workers on shared memory |
 | `env` | the process environment | the variables given to the boot; no args or directories |
 | `process` | `id`, `command`, `exit` | `Unsupported` |
+| `random_bytes` | the operating system (`getrandom`) | `crypto.getRandomValues` |
 
 ## Files
 

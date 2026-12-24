@@ -15,10 +15,12 @@ pub mod env;
 pub mod fs;
 pub mod net;
 pub mod process;
+mod random;
 pub mod thread;
 pub mod time;
 
 pub use error::{Error, ErrorKind, Result};
+pub use random::random_bytes;
 pub use request::{Completer, Request};
 
 /// Immutable shared bytes.
