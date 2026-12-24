@@ -1,0 +1,13 @@
+error[E0425]: cannot find function `play_sound` in this scope
+  --> tests/ui/server_build/hybrid_calls_client.rs:10:5
+   |
+10 |     play_sound(cx);
+   |     ^^^^^^^^^^ not found in this scope
+   |
+note: found an item that was configured out
+  --> tests/ui/server_build/hybrid_calls_client.rs:6:4
+   |
+ 5 | #[client_system(access = Access::new())]
+   | ---------------------------------------- the item is gated behind the `client` feature
+ 6 | fn play_sound(_: &ParCtx<'_>) {}
+   |    ^^^^^^^^^^

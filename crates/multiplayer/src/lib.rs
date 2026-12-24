@@ -22,7 +22,10 @@ pub mod transport;
 pub use client::{ClientSession, ClientStats, ClientStatus, LocalInput};
 pub use efe_net_protocol as protocol;
 pub use efe_net_protocol::{Limits, Reader, Reason, WireError, Writer};
-//MACROS
+/// Re-exported for the expansions of the system macros.
+#[doc(hidden)]
+pub use efeengine_core;
+pub use efeengine_macros::{client_system, hybrid_system, register_systems, server_system};
 pub use error::NetError;
 pub use input::{InputInfo, NetInput};
 pub use plugin::{Config, MultiplayerPlugin, NET_CAPTURE, NET_RECEIVE, NET_SIMULATE, NetAppExt};
