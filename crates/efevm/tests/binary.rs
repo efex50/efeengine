@@ -920,7 +920,7 @@ fn mutate(rng: &mut Rng, b: &mut Vec<u8>) {
 
 #[test]
 fn random_mutations_never_panic() {
-    const ITERATIONS: usize = 50_000;
+    const ITERATIONS: usize = if cfg!(miri) { 60 } else { 50_000 };
     let seeds = [big_bytes(), encode(&all_sections_module(MemoryType { min_pages: 1, max_pages: Some(2) })), encode(&runnable_module())];
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     let (mut ok, mut ran, mut rejected) = (0usize, 0usize, 0usize);

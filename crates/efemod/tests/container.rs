@@ -536,6 +536,7 @@ fn cli_archive(tool: &str, tag: &str, switches: &[&str]) -> Vec<u8> {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "runs the 7z tool")]
 fn seven_zip_tests_writer_output() {
     let Some(tool) = seven_zip() else {
         eprintln!("7z not installed; skipped");
@@ -554,6 +555,7 @@ fn seven_zip_tests_writer_output() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "runs the 7z tool")]
 fn seven_zip_non_solid_plain_header_archives_read() {
     let Some(tool) = seven_zip() else {
         eprintln!("7z not installed; skipped");
@@ -573,6 +575,7 @@ fn seven_zip_non_solid_plain_header_archives_read() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "runs the 7z tool")]
 fn seven_zip_other_archives_are_rejected() {
     let Some(tool) = seven_zip() else {
         eprintln!("7z not installed; skipped");
@@ -672,7 +675,7 @@ fn never_panics() {
     }
     for seed in &seeds {
         let hs = header_start(seed);
-        for _ in 0..8000 {
+        for _ in 0..if cfg!(miri) { 20 } else { 8000 } {
             let mut b = seed.clone();
             match r.below(4) {
                 // Anywhere, no CRC fixup (mostly stops at the CRC gates).
@@ -703,7 +706,7 @@ fn never_panics() {
         }
     }
     // Random bytes behind a valid signature header pointing at a random header.
-    for _ in 0..5000 {
+    for _ in 0..if cfg!(miri) { 20 } else { 5000 } {
         let mut b = vec![0u8; 32];
         let body = r.below(64);
         let hlen = 1 + r.below(64);

@@ -887,7 +887,7 @@ mod tests {
             rng
         };
         const PICK: &[u8] = b"{}[]\":,\\0123456789-+.eEtrufalsn \n\tu\x01\xc3\xa9";
-        for _ in 0..4000 {
+        for _ in 0..if cfg!(miri) { 50 } else { 4000 } {
             let mut m = b.to_vec();
             for _ in 0..1 + next() % 4 {
                 let i = (next() as usize) % m.len();

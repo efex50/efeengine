@@ -433,7 +433,7 @@ fn never_panics_on_generated_strings() {
     let mut versions: Vec<Version> = Vec::new();
     let mut reqs: Vec<VersionReq> = Vec::new();
 
-    for i in 0..20_000 {
+    for i in 0..if cfg!(miri) { 600 } else { 20_000 } {
         let input = if i % 2 == 0 {
             random_string(&mut rng)
         } else {

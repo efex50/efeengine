@@ -689,7 +689,7 @@ fn never_panics_on_mutated_manifests() {
     let base = example_without_deps().to_json().into_bytes();
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
     let mut ok = 0;
-    for _ in 0..3000 {
+    for _ in 0..if cfg!(miri) { 30 } else { 3000 } {
         let mut t = base.clone();
         mutate(&mut rng, &mut t);
         // Text level (lossy keeps it a &str) and byte level inside a valid archive.
@@ -707,7 +707,7 @@ fn never_panics_on_mutated_manifests() {
 fn never_panics_on_mutated_archives() {
     let valid = Package::write(&example_without_deps(), &module(), &assets()).unwrap();
     let mut rng = Rng(0x1234_5678_9abc_def1);
-    for _ in 0..3000 {
+    for _ in 0..if cfg!(miri) { 30 } else { 3000 } {
         let mut b = valid.clone();
         mutate(&mut rng, &mut b);
         let _ = read(&b);

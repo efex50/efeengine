@@ -1005,7 +1005,7 @@ mod tests {
             let _ = crate::Module::decode(&full[..n]);
         }
         let mut rng = XorShift(0x1234_5678_9ABC_DEF1);
-        for _ in 0..20_000 {
+        for _ in 0..if cfg!(miri) { 50 } else { 20_000 } {
             let mut b = full.clone();
             let muts = 1 + rng.next() % 4;
             for _ in 0..muts {

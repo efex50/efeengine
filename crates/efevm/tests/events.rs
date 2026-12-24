@@ -392,7 +392,7 @@ fn mutated_section_14_never_panics() {
         x
     };
     let imports = registry().imports();
-    for _ in 0..20_000 {
+    for _ in 0..if cfg!(miri) { 100 } else { 20_000 } {
         let mut b = seed.clone();
         for _ in 0..1 + next() % 3 {
             let i = (next() as usize) % b.len();
