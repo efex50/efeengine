@@ -16,6 +16,7 @@ use efeengine_multiplayer::{ClientSession, ClientStatus, LocalInput, Multiplayer
 use efeengine_world_ui::{Anchor2D, Text2D, WorldUiPlugin};
 
 use crate::hud::{Hud, TAG_LIFT, TAG_SIZE, name_tags};
+use crate::stick::Stick;
 use crate::{Clock, Coin, HALF, Input, NAME_LEN, Player};
 
 const TILE: f32 = 16.0;
@@ -130,7 +131,8 @@ pub fn setup(engine: &mut Engine, options: &Options, headless: bool) -> Result<F
     register_systems!(engine, [read_input, report, quit_on_escape]);
     if !headless {
         setup_scene(engine)?;
-        register_systems!(engine, [dress, crate::hud::update_hud, fit_camera]);
+        engine.insert_resource(Stick::default());
+        register_systems!(engine, [dress, crate::hud::update_hud, fit_camera, crate::stick::read_stick, crate::stick::draw_stick]);
         if options.transport == "ws" {
             engine.insert_resource(Retry::new(ws_url(&options.connect)));
             register_systems!(engine, [retry]);
@@ -237,10 +239,12 @@ pub fn read_input(cx: &mut Ctx<'_>) {
     } else {
         let input = cx.game_input();
         let held = |a: KeyCode, b: KeyCode| f32::from(u8::from(input.pressed(a) || input.pressed(b)));
-        vec2(
+        let keys = vec2(
             held(KeyCode::D, KeyCode::Right) - held(KeyCode::A, KeyCode::Left),
             held(KeyCode::W, KeyCode::Up) - held(KeyCode::S, KeyCode::Down),
-        )
+        );
+        let scale = (cx.window.scale_factor as f32).max(0.01);
+        if keys != Vec2::ZERO { keys } else { cx.resources.get::<Stick>().map_or(Vec2::ZERO, |s| s.direction(scale)) }
     };
     cx.resources.insert(LocalInput(Input { dir: dir.normalize_or_zero(), name }));
 }

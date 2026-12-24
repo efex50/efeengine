@@ -24,9 +24,11 @@ use efeengine_world_ui::{Anchor2D, Bar2D, Floating2D, Text2D, WorldUiPlugin};
 pub mod map;
 pub mod settings;
 pub mod sfx;
+pub mod touch;
 pub mod ui;
 
 use map::{EnemyKind, LevelMap, MAP_H, MAP_W, TILE, tile_center};
+use touch::{Button, TouchPad};
 
 // ---- tuning constants ----
 
@@ -451,16 +453,29 @@ fn player_system(cx: &mut Ctx<'_>) {
         (g.player, g.assets, g.map.clone(), g.stats.clone())
     };
 
+    let pad = cx.resources.get::<TouchPad>();
+    let held = |b: Button| pad.as_ref().is_some_and(|p| p.held(b));
+    let tapped = |b: Button| pad.as_ref().is_some_and(|p| p.just_pressed(b));
+    let touch_first = pad.as_ref().is_some_and(|p| p.visible);
+
     let input = cx.game_input();
-    let left = input.pressed(KeyCode::A) || input.pressed(KeyCode::Left);
-    let right = input.pressed(KeyCode::D) || input.pressed(KeyCode::Right);
+    let left = input.pressed(KeyCode::A) || input.pressed(KeyCode::Left) || held(Button::Left);
+    let right = input.pressed(KeyCode::D) || input.pressed(KeyCode::Right) || held(Button::Right);
     let move_x = right as i32 as f32 - left as i32 as f32;
 
-    let jump_just = input.just_pressed(KeyCode::Space) || input.just_pressed(KeyCode::W) || input.just_pressed(KeyCode::Up);
-    let jump_held = input.pressed(KeyCode::Space) || input.pressed(KeyCode::W) || input.pressed(KeyCode::Up);
+    let jump_just =
+        input.just_pressed(KeyCode::Space) || input.just_pressed(KeyCode::W) || input.just_pressed(KeyCode::Up) || tapped(Button::Jump);
+    let jump_held = input.pressed(KeyCode::Space) || input.pressed(KeyCode::W) || input.pressed(KeyCode::Up) || held(Button::Jump);
 
-    let sword_just = input.just_pressed(KeyCode::J) || input.just_pressed(KeyCode::Z) || input.mouse_just_pressed(MouseButton::Left);
-    let magic_just = input.just_pressed(KeyCode::K) || input.just_pressed(KeyCode::X) || input.mouse_just_pressed(MouseButton::Right);
+    let sword_just = input.just_pressed(KeyCode::J)
+        || input.just_pressed(KeyCode::Z)
+        || input.mouse_just_pressed(MouseButton::Left)
+        || tapped(Button::Sword);
+    let magic_just = input.just_pressed(KeyCode::K)
+        || input.just_pressed(KeyCode::X)
+        || input.mouse_just_pressed(MouseButton::Right)
+        || tapped(Button::Magic);
+    drop(pad);
 
     let mut did_jump = false;
     let mut spawn_slash: Option<(Vec2, f32, i32, f32)> = None;
@@ -609,7 +624,11 @@ fn player_system(cx: &mut Ctx<'_>) {
         (g.near_merchant, g.merchant_prompt, g.relic, g.relic_claimed)
     };
     if let Ok(mut txt) = cx.world.get::<&mut Text2D>(prompt_e) {
-        txt.text = if near { "[E] Merchant Shop".into() } else { "Merchant".into() };
+        txt.text = match (near, touch_first) {
+            (true, false) => "[E] Merchant Shop".into(),
+            (true, true) => "Merchant Shop".into(),
+            (false, _) => "Merchant".into(),
+        };
         txt.color = if near { [1.0, 0.9, 0.35, 1.0] } else { [0.75, 0.72, 0.65, 0.85] };
     }
 
@@ -1037,7 +1056,8 @@ fn camera_system(cx: &mut Ctx<'_>) {
         return;
     };
 
-    let view_half = Vec2::new(cx.window.size.0 as f32, cx.window.size.1 as f32) / (2.0 * ZOOM);
+    let zoom = cx.resources.get::<TouchPad>().map_or(ZOOM, |p| p.zoom(ZOOM, cx.window.size.1));
+    let view_half = Vec2::new(cx.window.size.0 as f32, cx.window.size.1 as f32) / (2.0 * zoom);
     let min_cam = view_half.min(world_sz * 0.5);
     let max_cam = (world_sz - view_half).max(world_sz * 0.5);
 
@@ -1046,11 +1066,12 @@ fn camera_system(cx: &mut Ctx<'_>) {
         let k = 1.0 - (-8.5 * dt).exp();
         g.camera_pos += (target - g.camera_pos) * k;
         g.camera_pos = g.camera_pos.clamp(min_cam, max_cam);
-        (g.camera_pos * ZOOM).round() / ZOOM
+        (g.camera_pos * zoom).round() / zoom
     };
 
-    if let Ok(mut cam_tr) = cx.world.get::<&mut Transform>(camera_e) {
+    if let Ok((cam_tr, camera)) = cx.world.query_one_mut::<(&mut Transform, &mut Camera)>(camera_e) {
         cam_tr.position = snapped;
+        camera.zoom = zoom;
     }
 }
 
@@ -1127,6 +1148,7 @@ pub fn setup(engine: &mut Engine) {
     });
 
     settings::setup(engine);
+    touch::setup(engine);
     engine.add_system(Stage::Update, player_system).name("ruin_blade_player").run_if(ui::running);
     engine.add_system(Stage::Update, enemy_ai_system).name("ruin_blade_enemies").run_if(ui::running);
     engine.add_system(Stage::Update, combat_system).name("ruin_blade_combat").run_if(ui::running);

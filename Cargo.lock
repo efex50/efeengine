@@ -4086,6 +4086,7 @@ dependencies = [
  "efeengine-storage",
  "efeengine-ui",
  "efeengine-world-ui",
+ "web-sys",
 ]
 
 [[package]]

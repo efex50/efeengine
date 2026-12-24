@@ -22,6 +22,8 @@ mod hud;
 pub mod mux;
 #[cfg(all(feature = "server", not(target_family = "wasm")))]
 pub mod server;
+#[cfg(feature = "client")]
+mod stick;
 #[cfg(all(feature = "client", target_family = "wasm"))]
 mod web;
 
