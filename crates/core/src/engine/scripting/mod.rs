@@ -319,7 +319,7 @@ pub struct Scripting {
     pub(crate) committed: Vec<(ModuleId, usize)>,
     pub(crate) sources: Vec<Box<dyn ModSource>>,
     pub(crate) origins: Vec<packages::Origin>,
-    pub(crate) next_watch_check: f64,
+    pub(crate) next_watch_check: (f64, f64),
     /// `ScriptReloadPolicy::defer_init`: while true, a reloaded module's `init` stays pending
     /// (the script system skips it) until this becomes false. Set from the resource each frame.
     pub(crate) defer_init: bool,
@@ -357,7 +357,7 @@ impl Scripting {
             committed: Vec::new(),
             sources: Vec::new(),
             origins: Vec::new(),
-            next_watch_check: 0.0,
+            next_watch_check: (0.0, 0.0),
             defer_init: false,
             stash: Default::default(),
             migrations: Vec::new(),

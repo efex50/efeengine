@@ -731,13 +731,15 @@ impl Scripting {
 }
 
 impl Scripting {
-    /// Every 0.25 s of engine time: reload the watched files (native) and the mods whose
+    /// Every 0.25 s of engine time or of wall-clock time (`now`), whichever passes first: reload the watched files (native) and the mods whose
     /// source reports a change. Returns the reloaded modules.
-    pub(crate) fn check_reload(&mut self, now: f64, res: &mut Resources) -> Vec<ModuleId> {
-        if now < self.next_watch_check {
+    pub(crate) fn check_reload(&mut self, now: f64, game_time: f64, res: &mut Resources) -> Vec<ModuleId> {
+        // Game time stands still in a frozen editor; wall time barely moves in a headless or
+        // fast-forwarded run.
+        if now < self.next_watch_check.0 && game_time < self.next_watch_check.1 {
             return Vec::new();
         }
-        self.next_watch_check = now + 0.25;
+        self.next_watch_check = (now + 0.25, game_time + 0.25);
         let mut reloaded = Vec::new();
         #[cfg(not(target_family = "wasm"))]
         self.check_watches(&mut reloaded, res);
