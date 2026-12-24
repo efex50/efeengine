@@ -59,13 +59,14 @@ disallowed-methods = [
     { path = "std::process::Command::new", reason = "use efeengine_platform::process" },
     { path = "std::process::exit", reason = "use efeengine_platform::process" },
     { path = "std::process::id", reason = "use efeengine_platform::process" },
+    { path = "web_sys::Worker::new", reason = "use efeengine_platform::thread", allow-invalid = true },
+    { path = "web_sys::Worker::new_with_options", reason = "use efeengine_platform::thread", allow-invalid = true },
 ]
 
 disallowed-types = [
     { path = "std::net::TcpStream", reason = "use efeengine_platform::net" },
     { path = "std::net::TcpListener", reason = "use efeengine_platform::net" },
     { path = "std::net::UdpSocket", reason = "use efeengine_platform::net" },
-    { path = "web_sys::Worker", reason = "use efeengine_platform", allow-invalid = true },
     { path = "web_sys::WebSocket", reason = "use efeengine_platform", allow-invalid = true },
     { path = "web_sys::Storage", reason = "use efeengine_platform", allow-invalid = true },
     { path = "web_sys::Performance", reason = "use efeengine_platform", allow-invalid = true },

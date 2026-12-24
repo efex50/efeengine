@@ -23,7 +23,7 @@ PATH_RULES = [
     ("thread", r"^std::thread::(spawn|sleep|sleep_until|scope|park_timeout|Builder|available_parallelism)($|::)"),
     ("env", r"^std::env::(var|var_os|vars|vars_os|set_var|remove_var|args|args_os|current_dir|set_current_dir|current_exe|temp_dir|home_dir)$"),
     ("process", r"^std::process::(exit|id|Command::new)$"),
-    ("web", r"^web_sys::(Worker|WorkerOptions|WebSocket|Storage|Performance|CacheStorage|Cache|XmlHttpRequest|Idb\w+|FileSystem\w+)($|::)"),
+    ("web", r"^web_sys::(Worker::new\w*|WorkerOptions|WebSocket|Storage|Performance|CacheStorage|Cache|XmlHttpRequest|Idb\w+|FileSystem\w+)($|::)"),
 ]
 # Matched against code with comments and string contents blanked.
 CODE_RULES = [
@@ -264,7 +264,7 @@ BAD = [
     "fn f(w: web_sys::Window) { w.performance().map(|p| p.now()); }",
     "fn f(w: web_sys::Window) { w.local_storage(); }",
     "fn f(w: web_sys::Window) { w.indexed_db(); }",
-    "use web_sys::Worker;",
+    "use web_sys::Worker;\nfn f() { Worker::new(\"a.js\"); }",
     "fn f() { web_sys::WebSocket::new(\"ws://a\"); }",
     "#[wasm_bindgen(inline_js = \"export function t() { return performance.now() }\")]\nextern \"C\" {}",
     "#[cfg(target_arch = \"wasm32\")]\nfn f() { js_sys::eval(\"new Worker('a.js')\"); }",
@@ -275,6 +275,7 @@ BAD = [
 ]
 # None of these may be reported.
 GOOD = [
+    "struct S { worker: Option<web_sys::Worker> }",  # a handle from `platform::thread`
     "use std::{path::{Path, PathBuf}, time::{Duration, Instant}, net::SocketAddr, sync::{Arc, mpsc}, io::{Read, Write}, thread::JoinHandle, process::{Child, Stdio}};",
     "use efeengine_platform::{fs, thread, time::Instant};\nfn f() { fs::mount(\"a\", \"b\"); thread::spawn(|| 1); Instant::now(); }",
     "fn f() { efeengine_platform::process::exit(0); efeengine_platform::env::var(\"A\"); env!(\"A\"); }",
