@@ -1,0 +1,62 @@
+; kernels.efa - the work aot_demo measures: integer and float loops, recursion, memory.
+
+buf resb 4096
+
+export fn count(n: i64) -> i64 {
+    reg i, acc, f
+    const.i64 i, 0
+    const.i64 acc, 0
+loop:
+    i64.add acc, acc, i
+    i64.xor acc, acc, n
+    i64.add i, i, 1
+    i64.lt_u f, i, n
+    br_if f, loop
+    ret acc
+}
+
+export fn fib(n: i64) -> i64 {
+    reg f, a, b
+    i64.lt_u f, n, 2
+    br_if f, base
+    i64.sub a, n, 1
+    call fib(a) -> a
+    i64.sub b, n, 2
+    call fib(b) -> b
+    i64.add a, a, b
+    ret a
+base:
+    ret n
+}
+
+export fn loads(n: i64) -> i64 {
+    reg i, at, v, acc, f
+    const.i64 i, 0
+    const.i64 acc, 0
+loop:
+    i64.and at, i, 511
+    i64.shl at, at, 3
+    i64.add at, at, buf
+    i64.store i, at
+    i64.load v, at
+    i64.add acc, acc, v
+    i64.add i, i, 1
+    i64.lt_u f, i, n
+    br_if f, loop
+    ret acc
+}
+
+export fn floats(n: i64) -> f64 {
+    reg i, f, x, k
+    const.i64 i, 0
+    const.f64 x, 1.0
+    const.f64 k, 1.0000001
+loop:
+    f64.mul x, x, k
+    f64.add x, x, 0.5
+    f64.sqrt x, x
+    i64.add i, i, 1
+    i64.lt_u f, i, n
+    br_if f, loop
+    ret x
+}
