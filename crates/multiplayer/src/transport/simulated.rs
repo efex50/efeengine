@@ -43,6 +43,8 @@ struct Inner {
     next_peer: u64,
     sent_packets: u64,
     sent_bytes: u64,
+    in_order: bool,
+    stalled_until: Duration,
 }
 
 impl Inner {
@@ -65,6 +67,12 @@ impl Inner {
         self.conditions.latency + Duration::from_micros(extra)
     }
 
+    /// When a packet sent now and delayed by `delay` arrives.
+    fn arrival(&self, delay: Duration) -> Duration {
+        let held = if self.now < self.stalled_until { self.stalled_until + self.conditions.latency } else { Duration::ZERO };
+        (self.now + delay).max(held)
+    }
+
     fn enqueue(&mut self, to: PeerId, at: Duration, event: TransportEvent) {
         self.order += 1;
         let order = self.order;
@@ -78,7 +86,7 @@ impl Inner {
         if self.chance(self.conditions.loss) {
             delay += self.conditions.latency * 2;
         }
-        let mut at = self.now + delay;
+        let mut at = self.arrival(delay);
         if let Some(e) = self.endpoints.get_mut(&to) {
             let last = e.reliable_at.entry(from).or_default();
             at = at.max(*last);
@@ -97,7 +105,8 @@ impl Inner {
             if self.chance(self.conditions.reorder) {
                 delay += self.conditions.jitter.max(Duration::from_millis(20)) * 2;
             }
-            self.enqueue(to, self.now + delay, event.clone());
+            let at = self.arrival(delay);
+            self.enqueue(to, at, event.clone());
         }
     }
 }
@@ -109,7 +118,18 @@ impl SimNetwork {
     pub fn new(conditions: Conditions, seed: u64) -> Self {
         let mut endpoints = BTreeMap::new();
         endpoints.insert(SERVER, Endpoint::default());
-        let inner = Inner { now: Duration::ZERO, rng: seed, order: 0, conditions, endpoints, next_peer: 1, sent_packets: 0, sent_bytes: 0 };
+        let inner = Inner {
+            now: Duration::ZERO,
+            rng: seed,
+            order: 0,
+            conditions,
+            endpoints,
+            next_peer: 1,
+            sent_packets: 0,
+            sent_bytes: 0,
+            in_order: false,
+            stalled_until: Duration::ZERO,
+        };
         Self(Arc::new(Mutex::new(inner)))
     }
 
@@ -139,6 +159,19 @@ impl SimNetwork {
 
     pub fn set_conditions(&self, conditions: Conditions) {
         self.lock().conditions = conditions;
+    }
+
+    /// Deliver every channel complete and in the order sent, as TCP and WebSocket do: a late
+    /// packet holds back the ones behind it. `loss`, `duplicate` and `reorder` then act as on
+    /// reliable traffic.
+    pub fn set_in_order(&self, in_order: bool) {
+        self.lock().in_order = in_order;
+    }
+
+    /// A latency spike: what is sent in the next `length` arrives after it.
+    pub fn stall(&self, length: Duration) {
+        let mut n = self.lock();
+        n.stalled_until = n.now + length;
     }
 
     /// Packets and bytes handed to the network so far (lost ones included).
@@ -186,7 +219,7 @@ impl Transport for SimTransport {
         n.sent_packets += 1;
         n.sent_bytes += data.len() as u64;
         let event = TransportEvent::Packet(self.me, channel, data);
-        if channel.reliable() {
+        if channel.reliable() || n.in_order {
             n.send_reliable(self.me, peer, event);
         } else {
             n.send_unreliable(peer, event);

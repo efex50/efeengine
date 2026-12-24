@@ -75,6 +75,8 @@ pub struct ClientSession<I> {
     rtt_ticks: u32,
     margins: VecDeque<i16>,
     cooldown: u32,
+    /// Looks in a row at which every margin was one tick over the target.
+    spare: u32,
     /// Fixed steps still to add (positive) or skip (negative).
     adjust: i32,
     pub(crate) simulate: Option<SimFn<I>>,
@@ -104,6 +106,7 @@ impl<I: NetInput> ClientSession<I> {
             rtt_ticks: 0,
             margins: VecDeque::new(),
             cooldown: 0,
+            spare: 0,
             adjust: 0,
             simulate: None,
             stats: ClientStats::default(),
@@ -122,6 +125,12 @@ impl<I: NetInput> ClientSession<I> {
     /// The server tick of the newest applied snapshot.
     pub fn server_tick(&self) -> Option<u32> {
         self.applied
+    }
+
+    /// How far in the past remote entities are shown now, in ticks, not counting what the
+    /// link takes at its best ([`Config::interpolation_delay`](crate::Config)).
+    pub fn interpolation_delay(&self) -> f32 {
+        self.interpolation.delay()
     }
 
     /// The local entity this client controls.
@@ -172,7 +181,7 @@ impl<I: NetInput> ClientSession<I> {
         self.corrections = Corrections::default();
         (self.tick, self.applied, self.avatar) = (0, None, 0);
         self.applied_before = 0;
-        (self.rtt_ticks, self.cooldown, self.adjust) = (0, 0, 0);
+        (self.rtt_ticks, self.cooldown, self.adjust, self.spare) = (0, 0, 0, 0);
         self.margins.clear();
     }
 
@@ -426,9 +435,12 @@ impl<I: NetInput> ClientSession<I> {
         let mut sorted: Vec<i16> = self.margins.drain(..).collect();
         sorted.sort_unstable();
         let low = i32::from(sorted[2]);
-        if (1..=3).contains(&low) {
+        // a tick more than wanted, on every snapshot, for a second: nothing needs it
+        self.spare = if sorted[0] == 3 { self.spare + 1 } else { 0 };
+        if (1..=3).contains(&low) && self.spare < 3 {
             return;
         }
+        self.spare = 0;
         let by = TARGET_MARGIN - low;
         if by.abs() > 16 {
             self.tick = self.tick.wrapping_add_signed(by);
@@ -505,7 +517,7 @@ impl<I: NetInput> ClientSession<I> {
         let EngineState { world, types, resources, .. } = &mut engine.state;
         self.record(world, resources, types);
         if let Some(replication) = resources.get::<Replication>() {
-            self.interpolation.step(self.config.interpolation_delay, world, types, &replication, &self.mirror);
+            self.interpolation.step(&self.config.interpolation_delay, world, types, &replication, &self.mirror);
         }
     }
 }
