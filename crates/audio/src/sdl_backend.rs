@@ -9,7 +9,7 @@
 use std::{
     ffi::{CStr, c_int, c_void},
     panic::{AssertUnwindSafe, catch_unwind},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use sdl3::sys::{
@@ -22,6 +22,7 @@ use sdl3::sys::{
 };
 
 use efeengine_core::prelude::{global_info, global_warn};
+use efeengine_platform::time::Instant;
 
 use crate::{
     backend::{AudioBackend, AudioBackendCx, AudioError, AudioOutput, MixDrive, OutputFormat},

@@ -13,6 +13,7 @@ vorbis = ["dep:lewton"]
 
 [dependencies]
 efeengine-core = { path = "../core", default-features = false, features = ["client"] }
+efeengine-platform = { path = "../platform" }
 thiserror = "2.0.21"
 flume = { version = "0.12.0", default-features = false, features = ["spin"] }
 lewton = { version = "0.10.2", default-features = false, optional = true }

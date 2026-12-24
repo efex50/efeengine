@@ -3,8 +3,10 @@
 use std::collections::{HashMap, VecDeque};
 use std::num::NonZeroU64;
 use std::sync::Arc;
-use std::thread::{self, JoinHandle};
+use std::thread::JoinHandle;
 use std::time::Duration;
+
+use efeengine_platform::thread;
 
 use efeengine_audio::{Audio, DecodeError, PlayParams, VoiceId};
 use efeengine_core::{
@@ -508,17 +510,15 @@ impl VideoBackend for NativeVideoBackend {
         let decode_threads = self.decode_threads;
         let initial_looping = params.looping;
 
-        let worker = thread::Builder::new()
-            .name("efe-video-decode".into())
-            .spawn(move || {
-                decode_worker(demuxer, decode_threads, default_range, default_matrix, start_secs, initial_looping, ctrl_rx, frame_tx);
-            })
-            .map_err(|e| {
-                if let (Some(audio), Some(v)) = (cx.audio, voice.take()) {
-                    audio.stop(v);
-                }
-                VideoError::Backend(format!("failed to spawn video decode thread: {e}"))
-            })?;
+        let worker = thread::spawn_named("efe-video-decode", move || {
+            decode_worker(demuxer, decode_threads, default_range, default_matrix, start_secs, initial_looping, ctrl_rx, frame_tx);
+        })
+        .map_err(|e| {
+            if let (Some(audio), Some(v)) = (cx.audio, voice.take()) {
+                audio.stop(v);
+            }
+            VideoError::Backend(format!("failed to spawn video decode thread: {e}"))
+        })?;
 
         if let Some(mut prev) = self.players.remove(&player) {
             prev.stop_worker_and_audio(cx.audio);

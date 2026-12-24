@@ -154,6 +154,9 @@ const MAX_QUEUED_OPS: usize = 16_384;
 const MAX_MOD_TAGS: usize = 8;
 const MAX_PATH_BYTES: usize = 256;
 const MAX_TAG_BYTES: usize = 64;
+/// Largest clip a game script may load from a native path.
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_NATIVE_CLIP_BYTES: u64 = 256 << 20;
 const MOD_MAX_VOLUME: f32 = 1.0;
 const TRUSTED_MAX_VOLUME: f32 = 4.0;
 const MAX_FADE_SECS: f32 = 60.0;
@@ -491,9 +494,16 @@ impl Inner {
                 return Ok(ClipRef::Native(path.to_string()));
             }
             #[cfg(not(target_arch = "wasm32"))]
-            if let Ok(bytes) = std::fs::read(path) {
-                self.native.insert(path.to_string(), Arc::from(bytes));
-                return Ok(ClipRef::Native(path.to_string()));
+            match efeengine_platform::fs::native::read(path.as_ref(), MAX_NATIVE_CLIP_BYTES) {
+                Ok(bytes) => {
+                    self.native.insert(path.to_string(), bytes);
+                    return Ok(ClipRef::Native(path.to_string()));
+                }
+                Err(e) if e.kind == efeengine_platform::ErrorKind::TooLarge => {
+                    global_warn(&format!("[audio] {e}"));
+                    return Err(STATUS_BAD_CLIP);
+                }
+                Err(_) => {}
             }
         }
         Err(STATUS_NOT_FOUND)
@@ -1430,6 +1440,25 @@ mod tests {
             Op::TagVolume { tag, .. } => tag,
             ref other => panic!("not a tag op: {other:?}"),
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn native_paths_load_for_trusted_scripts_within_the_size_limit() {
+        let dir = std::env::temp_dir().join(format!("efe-audio-native-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (ok, big) = (dir.join("ok.ogg"), dir.join("big.ogg"));
+        std::fs::write(&ok, b"bytes").unwrap();
+        std::fs::File::create(&big).unwrap().set_len(MAX_NATIVE_CLIP_BYTES + 1).unwrap(); // sparse
+        let (ok, big) = (ok.to_str().unwrap(), big.to_str().unwrap());
+
+        let scripts = AudioScripts::new();
+        let mut g = scripts.lock();
+        assert!(matches!(g.resolve_clip(&mod_who(0, "mod_a"), ok), Err(STATUS_NOT_FOUND)));
+        assert!(matches!(g.resolve_clip(&trusted_who(1, "game"), ok), Ok(ClipRef::Native(_))));
+        assert_eq!(&g.native[ok][..], b"bytes");
+        assert!(matches!(g.resolve_clip(&trusted_who(1, "game"), big), Err(STATUS_BAD_CLIP)));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
