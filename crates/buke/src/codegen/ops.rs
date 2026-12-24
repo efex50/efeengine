@@ -426,8 +426,8 @@ impl FnGen<'_, '_, '_> {
         if *t == Type::Int { self.un(Op::F64ConvertI64S, r) } else { Ok(r) }
     }
 
-    #[expect(clippy::wildcard_enum_match_arm, reason = "the other operators share one rule")]
     /// `l op r` for the arithmetic operators; `res` is the checker's result type.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the other operators share one rule")]
     #[allow(clippy::too_many_arguments)] // both operands travel with their static types
     pub fn arith(&mut self, op: BinOp, l: V, lt: &Type, r: V, rt: &Type, res: &Type, span: Span) -> CResult<V> {
         if *lt == Type::Vec2 || *rt == Type::Vec2 {

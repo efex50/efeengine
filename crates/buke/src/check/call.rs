@@ -153,8 +153,8 @@ impl Checker<'_> {
         ty
     }
 
-    #[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
     /// The `(namespace, function)` an engine call's callee refers to.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
     pub(super) fn engine_callee(&self, callee: &Expr) -> Option<(String, String)> {
         match &callee.kind {
             ExprKind::Name(n) => match self.lookup(n)?.kind {
@@ -223,9 +223,9 @@ impl Checker<'_> {
     }
 
     #[expect(clippy::indexing_slicing, reason = "the arity was checked before the arguments are indexed")]
-    #[expect(clippy::wildcard_enum_match_arm, reason = "the types not named here share one rule")]
     /// The high-level `engine.world.*` / `engine.events.*` calls (the binder): struct values
     /// and type names instead of component ids and pointers.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the types not named here share one rule")]
     pub(super) fn call_binder(&mut self, e: &Expr, ns: &str, name: &str, args: &[Arg]) -> Type {
         let q = format!("{ns}.{name}");
         let fallback = match (ns, name) {
@@ -322,8 +322,8 @@ impl Checker<'_> {
         }
     }
 
-    #[expect(clippy::indexing_slicing, reason = "the arity was checked before the arguments are indexed")]
     /// `for ev in events.read(T):` — returns the event payload struct.
+    #[expect(clippy::indexing_slicing, reason = "the arity was checked before the arguments are indexed")]
     #[expect(clippy::option_option, reason = "not a read loop, or one with an optional struct name")]
     pub(super) fn events_read_loop(&mut self, iter: &Expr) -> Option<Option<String>> {
         let ExprKind::Call { callee, args } = &iter.kind else { return None };

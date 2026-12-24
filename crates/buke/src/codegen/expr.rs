@@ -402,8 +402,8 @@ impl<'c> FnGen<'_, '_, 'c> {
         }
     }
 
-    #[expect(clippy::indexing_slicing, reason = "indices were produced from this list, or it was sized to match")]
     /// The boxed arguments of a call whose argument mapping the checker recorded.
+    #[expect(clippy::indexing_slicing, reason = "indices were produced from this list, or it was sized to match")]
     fn mapped_args(&mut self, e: &Expr, args: &[AstArg], params: &[crate::check::ParamInfo]) -> CResult<Vec<u16>> {
         let ck = self.ck;
         let Some(sources) = ck.calls.get(&e.id) else {

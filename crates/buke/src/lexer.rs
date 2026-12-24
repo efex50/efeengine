@@ -86,8 +86,8 @@ pub enum Tok {
 }
 
 impl Tok {
-    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     /// Source text of keywords and punctuation (`None` for tokens with a payload or structure).
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub fn text(&self) -> Option<&'static str> {
         Some(match self {
             Tok::Var => "var",
@@ -152,8 +152,8 @@ impl Tok {
         })
     }
 
-    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     /// A human description for "expected X, found Y" messages.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub fn describe(&self) -> String {
         match self {
             Tok::Ident(n) => format!("identifier `{n}`"),
@@ -278,8 +278,8 @@ impl Lexer {
         self.chars.get(self.i.saturating_add(n)).copied()
     }
 
-    #[expect(clippy::indexing_slicing, reason = "`start <= i <= chars.len()` and `offs` has one more entry than `chars`")]
     /// Span of the chars `start..end` on the current line.
+    #[expect(clippy::indexing_slicing, reason = "`start <= i <= chars.len()` and `offs` has one more entry than `chars`")]
     fn span(&self, start: usize, end: usize) -> Span {
         let end = end.min(self.chars.len());
         let start = start.min(end);
@@ -539,11 +539,11 @@ impl Lexer {
         }
     }
 
-    #[expect(clippy::indexing_slicing, reason = "`start <= i <= chars.len()` and `offs` has one more entry than `chars`")]
     /// Lexes the rest of a string whose opening quote (at `self.i - 1`) is consumed. `start` is
     /// where the token began (for error spans). Returns the token and whether it is valid.
     /// Three quotes open a string that may span lines (docstrings); its text is kept verbatim,
     /// with `\r\n` as `\n`.
+    #[expect(clippy::indexing_slicing, reason = "`start <= i <= chars.len()` and `offs` has one more entry than `chars`")]
     fn string(&mut self, start: usize, quote: char) -> (Tok, bool) {
         let mut out = String::new();
         let mut ok = true;

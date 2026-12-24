@@ -31,9 +31,9 @@ pub(super) fn num(v: &ConstValue) -> Option<f64> {
     }
 }
 
-#[expect(clippy::wildcard_enum_match_arm, reason = "the other operators share one rule")]
 /// Folds a binary operation on constants. `Err` is a definite compile-time error (division by
 /// zero, overflow); `Ok(None)` means "not foldable".
+#[expect(clippy::wildcard_enum_match_arm, reason = "the other operators share one rule")]
 #[expect(clippy::float_cmp, reason = "`==` of the language is exact")]
 pub(super) fn fold_binary(op: BinOp, a: &ConstValue, b: &ConstValue) -> Result<Option<ConstValue>, String> {
     use ConstValue as C;

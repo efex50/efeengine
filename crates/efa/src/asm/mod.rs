@@ -48,9 +48,9 @@ pub fn parse(src: &str, file: &str) -> Result<ast::Module, Diagnostics> {
     }
 }
 
-#[expect(clippy::wildcard_enum_match_arm, reason = "the other variants share one rule")]
 /// The first token that nests deeper than `max` brackets / braces, as a diagnostic. This is a
 /// flat scan over the tokens, so it runs before any recursive parsing.
+#[expect(clippy::wildcard_enum_match_arm, reason = "the other variants share one rule")]
 fn check_nesting(tokens: &[lexer::Token], src: &str, file: &str, max: usize) -> Option<Diagnostic> {
     use lexer::TokenKind as K;
     let mut depth = 0usize;

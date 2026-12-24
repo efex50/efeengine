@@ -24,7 +24,8 @@ pub struct Parsed {
 /// Parses a whole source text (a file or one REPL input). Never panics.
 pub fn parse(src: &str) -> Parsed {
     let lexed = lex(src);
-    let mut p = Parser { toks: lexed.tokens, pos: 0, diags: lexed.diagnostics, next_id: 0, depth: 0, nest: 0, func_depth: 0 };
+    let mut p =
+        Parser { toks: lexed.tokens, pos: 0, diags: lexed.diagnostics, next_id: 0, heights: Vec::new(), depth: 0, nest: 0, func_depth: 0 };
     let program = p.program();
     let mut diagnostics = p.diags;
     diagnostics.sort_by_key(|d| (d.span.line, d.span.col));
@@ -34,6 +35,10 @@ pub fn parse(src: &str) -> Parsed {
 /// Maximum nesting of expressions and blocks before the parser gives up on a construct.
 const MAX_DEPTH: u32 = 96;
 
+/// Maximum height of an expression tree. `a + a + ...` and `a.b.c...` nest without recursing in
+/// the parser, but every later stage (and `Drop`) recurses over the tree.
+const MAX_HEIGHT: u32 = 200;
+
 type PResult<T> = Result<T, ()>;
 
 struct Parser {
@@ -41,6 +46,8 @@ struct Parser {
     pos: usize,
     diags: Vec<Diagnostic>,
     next_id: u32,
+    /// Height of each expression, indexed by its id (0 for ids of identifiers).
+    heights: Vec<u32>,
     depth: u32,
     /// Number of enclosing blocks (0 at the top level).
     nest: u32,
@@ -161,8 +168,8 @@ impl Parser {
 
     // ---- recovery ---------------------------------------------------------------------
 
-    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     /// Skips an indented block; the current token is its `Indent`.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     fn skip_block(&mut self) {
         let mut depth = 0u32;
         loop {
@@ -182,9 +189,9 @@ impl Parser {
         }
     }
 
-    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     /// Resynchronises after an error: skips the rest of the logical line and a block that
     /// hangs off it.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     fn sync(&mut self) {
         loop {
             match self.peek() {

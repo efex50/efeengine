@@ -132,9 +132,9 @@ pub fn compile_with(src: &str, file_name: &str, api: &ApiIndex, opts: &CompileOp
 }
 
 #[expect(clippy::indexing_slicing, reason = "indices were produced from this list, or it was sized to match")]
-#[expect(clippy::wildcard_enum_match_arm, reason = "the types not named here share one rule")]
 /// `host` is the index the module links against; `api` is the one it was checked against
 /// (`host` plus the mod's own declarations).
+#[expect(clippy::wildcard_enum_match_arm, reason = "the types not named here share one rule")]
 fn compile_checked(
     src: &str,
     file_name: &str,

@@ -332,8 +332,8 @@ impl Fl<'_, '_> {
         }
     }
 
-    #[expect(clippy::wildcard_enum_match_arm, reason = "any other operand is the reported error")]
     /// A destination (or any plain register) operand.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other operand is the reported error")]
     fn dst(&mut self, op: &Operand) -> Res<u16> {
         match op {
             Operand::Name(id) => match self.lookup_reg(id, true) {
@@ -347,8 +347,8 @@ impl Fl<'_, '_> {
         }
     }
 
-    #[expect(clippy::wildcard_enum_match_arm, reason = "any other operand is the reported error")]
     /// The base register of a call or ret window: not counted as a register operand.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other operand is the reported error")]
     fn window_base(&mut self, op: &Operand) -> Res<u16> {
         match op {
             Operand::Name(id) => match self.lookup_reg(id, false) {
@@ -376,8 +376,8 @@ impl Fl<'_, '_> {
         }
     }
 
-    #[expect(clippy::wildcard_enum_match_arm, reason = "any other operand is the reported error")]
     /// An immediate that is never a register (`const.*` values, load/store offsets).
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other operand is the reported error")]
     fn imm_only(&self, op: &Operand) -> Res<Val> {
         match op {
             Operand::Name(id) => match self.env.values.get(&id.name) {

@@ -3,9 +3,31 @@
 use super::*;
 
 impl Parser {
-    pub(super) fn mk(&mut self, span: Span, kind: ExprKind) -> Expr {
+    pub(super) fn mk(&mut self, span: Span, kind: ExprKind) -> PResult<Expr> {
+        let tallest =
+            |it: &mut dyn Iterator<Item = &Expr>| it.map(|e| self.heights.get(e.id.idx()).copied().unwrap_or(0)).max().unwrap_or(0);
+        let below = match &kind {
+            ExprKind::Unary(_, a) | ExprKind::Attr(a, _) => tallest(&mut std::iter::once(&**a)),
+            ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => tallest(&mut [&**a, &**b].into_iter()),
+            ExprKind::Call { callee, args } => tallest(&mut std::iter::once(&**callee).chain(args.iter().map(|a| &a.value))),
+            ExprKind::List(items) => tallest(&mut items.iter()),
+            ExprKind::Dict(pairs) => tallest(&mut pairs.iter().flat_map(|(k, v)| [k, v])),
+            ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Str(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Null
+            | ExprKind::Name(_)
+            | ExprKind::Error => 0,
+        };
+        let height = below.saturating_add(1);
+        if height > MAX_HEIGHT {
+            return self.error_at(span, "this expression is nested too deeply (split it into several statements)");
+        }
         let id = self.id();
-        Expr { id, span, kind }
+        self.heights.resize(id.idx(), 0);
+        self.heights.push(height);
+        Ok(Expr { id, span, kind })
     }
 
     /// A full expression.
@@ -16,7 +38,7 @@ impl Parser {
         r
     }
 
-    pub(super) fn binary(&mut self, op: BinOp, l: Expr, r: Expr) -> Expr {
+    pub(super) fn binary(&mut self, op: BinOp, l: Expr, r: Expr) -> PResult<Expr> {
         let span = l.span.join(r.span);
         self.mk(span, ExprKind::Binary(op, Box::new(l), Box::new(r)))
     }
@@ -26,7 +48,7 @@ impl Parser {
         while self.at(&Tok::Or) {
             self.bump();
             let r = self.and_expr()?;
-            l = self.binary(BinOp::Or, l, r);
+            l = self.binary(BinOp::Or, l, r)?;
         }
         Ok(l)
     }
@@ -36,7 +58,7 @@ impl Parser {
         while self.at(&Tok::And) {
             self.bump();
             let r = self.not_expr()?;
-            l = self.binary(BinOp::And, l, r);
+            l = self.binary(BinOp::And, l, r)?;
         }
         Ok(l)
     }
@@ -49,7 +71,7 @@ impl Parser {
             self.leave();
             let e = e?;
             let span = kw.join(e.span);
-            return Ok(self.mk(span, ExprKind::Unary(UnOp::Not, Box::new(e))));
+            return self.mk(span, ExprKind::Unary(UnOp::Not, Box::new(e)));
         }
         self.cmp_expr()
     }
@@ -84,7 +106,7 @@ impl Parser {
             }
             seen = true;
             let r = self.add_expr()?;
-            l = self.binary(op, l, r);
+            l = self.binary(op, l, r)?;
         }
         Ok(l)
     }
@@ -100,7 +122,7 @@ impl Parser {
             };
             self.bump();
             let r = self.mul_expr()?;
-            l = self.binary(op, l, r);
+            l = self.binary(op, l, r)?;
         }
         Ok(l)
     }
@@ -118,7 +140,7 @@ impl Parser {
             };
             self.bump();
             let r = self.unary_expr()?;
-            l = self.binary(op, l, r);
+            l = self.binary(op, l, r)?;
         }
         Ok(l)
     }
@@ -136,7 +158,7 @@ impl Parser {
         self.leave();
         let e = e?;
         let span = kw.join(e.span);
-        Ok(self.mk(span, ExprKind::Unary(op, Box::new(e))))
+        self.mk(span, ExprKind::Unary(op, Box::new(e)))
     }
 
     pub(super) fn pow_expr(&mut self) -> PResult<Expr> {
@@ -144,8 +166,11 @@ impl Parser {
         if self.at(&Tok::StarStar) {
             self.bump();
             // Right associative, and the exponent may carry a sign: `2 ** -1`.
-            let exp = self.unary_expr()?;
-            return Ok(self.binary(BinOp::Pow, base, exp));
+            self.enter()?;
+            let exp = self.unary_expr();
+            self.leave();
+            let exp = exp?;
+            return self.binary(BinOp::Pow, base, exp);
         }
         Ok(base)
     }
@@ -180,20 +205,20 @@ impl Parser {
                     self.bump();
                     let (args, close) = self.call_args()?;
                     let span = e.span.join(close);
-                    e = self.mk(span, ExprKind::Call { callee: Box::new(e), args });
+                    e = self.mk(span, ExprKind::Call { callee: Box::new(e), args })?;
                 }
                 Tok::LBracket => {
                     self.bump();
                     let idx = self.expr()?;
                     let close = self.expect(&Tok::RBracket)?;
                     let span = e.span.join(close);
-                    e = self.mk(span, ExprKind::Index(Box::new(e), Box::new(idx)));
+                    e = self.mk(span, ExprKind::Index(Box::new(e), Box::new(idx)))?;
                 }
                 Tok::Dot => {
                     self.bump();
                     let name = self.ident("an attribute name after `.`")?;
                     let span = e.span.join(name.span);
-                    e = self.mk(span, ExprKind::Attr(Box::new(e), name));
+                    e = self.mk(span, ExprKind::Attr(Box::new(e), name))?;
                 }
                 _ => break,
             }
@@ -229,7 +254,7 @@ impl Parser {
                     }
                 }
                 let close = self.expect(&Tok::RBracket)?;
-                return Ok(self.mk(sp.join(close), ExprKind::List(items)));
+                return self.mk(sp.join(close), ExprKind::List(items));
             }
             Tok::LBrace => {
                 self.bump();
@@ -244,11 +269,11 @@ impl Parser {
                     }
                 }
                 let close = self.expect(&Tok::RBrace)?;
-                return Ok(self.mk(sp.join(close), ExprKind::Dict(pairs)));
+                return self.mk(sp.join(close), ExprKind::Dict(pairs));
             }
             _ => return self.unexpected("an expression"),
         };
         self.bump();
-        Ok(self.mk(sp, kind))
+        self.mk(sp, kind)
     }
 }

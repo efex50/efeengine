@@ -241,8 +241,8 @@ impl Parser<'_> {
         }
     }
 
-    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     /// At a `(`: is the matching `)` followed by `->`? (Stops at the end of the line.)
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn group_is_signature(&self) -> bool {
         let mut depth = 0usize;
         let mut i = 0usize;
@@ -265,8 +265,8 @@ impl Parser<'_> {
         }
     }
 
-    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     /// After a consumed `(`: operands up to and including the `)`.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn operands_after_lparen(&mut self, what: &str) -> PResult<Vec<Operand>> {
         let mut ops = Vec::new();
         if matches!(self.kind(), TokenKind::RParen) {

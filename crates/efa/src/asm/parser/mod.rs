@@ -26,6 +26,9 @@ use efevm::{Op, Shape};
 /// Maximum nesting of operands (`f(g(h(...)))`), so hostile input cannot overflow the stack.
 const MAX_DEPTH: u32 = 64;
 
+/// Errors kept per file.
+const MAX_ERRORS: usize = 1000;
+
 /// Longest constant expression, in tokens: the evaluator recurses over the tree.
 const MAX_EXPR_TOKENS: usize = 1000;
 
@@ -37,9 +40,9 @@ const ITEM_KEYWORDS: [&str; 12] =
 /// named after one of them gets an error that says so.
 const NEW_KEYWORDS: [&str; 5] = ["use", "pub", "provide", "struct", "scratch"];
 
-#[expect(clippy::wildcard_enum_match_arm, reason = "only the named shapes differ")]
 /// The operand position (0-based) of an instruction that is a constant expression: the offset
 /// of a load or store, the value of a `const.T`.
+#[expect(clippy::wildcard_enum_match_arm, reason = "only the named shapes differ")]
 fn const_operand_index(mnemonic: &str) -> Option<usize> {
     let op = Op::ALL.iter().find(|o| o.name() == mnemonic)?;
     match op.shape() {
@@ -49,9 +52,9 @@ fn const_operand_index(mnemonic: &str) -> Option<usize> {
     }
 }
 
-#[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
 /// Can `kind` follow an operand inside one constant expression? (An operator, or a literal
 /// that starts with `-`, which the lexer reads as a negative number.)
+#[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
 fn continues_expr(kind: &TokenKind) -> bool {
     match kind {
         TokenKind::Plus
@@ -201,7 +204,7 @@ impl<'a> Parser<'a> {
                 span = last.span;
             }
         }
-        if span.line != 0 && self.reported.contains(&span.line) {
+        if self.diags.len() >= MAX_ERRORS || (span.line != 0 && self.reported.contains(&span.line)) {
             return;
         }
         self.reported.push(span.line);

@@ -41,9 +41,9 @@ pub const MAX_RECORDS: usize = 256;
 const MAX_PROVIDES: usize = 1024;
 const MAX_PROVIDE_PARAMS: usize = 64;
 
-#[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
 /// Lowers every class of `program` in place; returns the diagnostics. `mod_id` is the id of
 /// the mod being compiled (`None`: not a mod, so `@component` and `@event` are errors).
+#[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
 pub fn lower(program: &mut Program, mod_id: Option<&str>) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
     if !program.stmts.iter().any(|s| matches!(s.kind, StmtKind::Class(_) | StmtKind::Func(_))) {
@@ -208,8 +208,8 @@ fn type_text(t: &TypeKind) -> String {
     }
 }
 
-#[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
 /// The first `return <value>` of `b`.
+#[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
 fn value_return(b: &Block) -> Option<Span> {
     b.stmts.iter().find_map(|s| match &s.kind {
         StmtKind::Return(Some(e)) => Some(e.span),

@@ -14,8 +14,8 @@ use efevm::{EventRef, Prim};
 impl FnGen<'_, '_, '_> {
     // ---- constructors ----------------------------------------------------------------------
 
-    #[expect(clippy::wildcard_enum_match_arm, reason = "the types not named here share one rule")]
     /// Writes the zero value of element `prim` into register `r`.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the types not named here share one rule")]
     fn zero_elem(&mut self, prim: Prim, r: u16) {
         match structs::prim_type(prim) {
             Type::Float => self.b.const_f64(r, 0.0),
@@ -102,8 +102,8 @@ impl FnGen<'_, '_, '_> {
 
     // ---- marshalling ---------------------------------------------------------------------------
 
-    #[expect(clippy::wildcard_enum_match_arm, reason = "only the named opcodes differ")]
     /// Stores the elements at `base..` into the scratch (zeroing the padding first).
+    #[expect(clippy::wildcard_enum_match_arm, reason = "only the named opcodes differ")]
     pub fn marshal_store(&mut self, lay: &StructLayout, base: u16, span: Span) -> CResult<()> {
         if lay.size > SCRATCH_CAP {
             return err(span, format!("struct `{}` is {} bytes, more than the {SCRATCH_CAP} byte marshal scratch", lay.name, lay.size));
@@ -217,8 +217,8 @@ impl FnGen<'_, '_, '_> {
         }
     }
 
-    #[expect(clippy::indexing_slicing, reason = "the arity was checked before the arguments are indexed")]
     /// `world.*` / `events.*` with struct values and type names.
+    #[expect(clippy::indexing_slicing, reason = "the arity was checked before the arguments are indexed")]
     pub fn gen_binder(&mut self, e: &Expr, ns: &str, name: &str, args: &[AstArg]) -> CResult<V> {
         let ck = self.ck;
         let sp = e.span;
@@ -331,8 +331,8 @@ impl FnGen<'_, '_, '_> {
         }
     }
 
-    #[expect(clippy::indexing_slicing, reason = "the arity was checked before the arguments are indexed")]
     /// `for ev in events.read(T):` — `slot` is the loop variable (a struct local).
+    #[expect(clippy::indexing_slicing, reason = "the arity was checked before the arguments are indexed")]
     pub fn gen_events_loop(&mut self, s: &Stmt, slot: u32, iter: &Expr, body: &Block) -> CResult<()> {
         let ExprKind::Call { args, .. } = &iter.kind else {
             return internal(s.span, "events loop without a call");
@@ -397,8 +397,8 @@ impl FnGen<'_, '_, '_> {
         self.host_any("str_concat", &[HArg::R(a), HArg::R(b)])
     }
 
-    #[expect(clippy::wildcard_enum_match_arm, reason = "the types not named here share one rule")]
     /// The text of the raw register `r` of static type `t`.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the types not named here share one rule")]
     fn raw_text(&mut self, r: u16, t: &Type) -> CResult<u16> {
         let v = match t {
             Type::Float => V::F(r),

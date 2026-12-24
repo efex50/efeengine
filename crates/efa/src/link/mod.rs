@@ -557,9 +557,9 @@ pub struct LinkOptions<'a> {
     pub api: Option<&'a ApiIndex>,
 }
 
-#[expect(clippy::indexing_slicing, reason = "unit indices are below the unit count these were sized with")]
 /// Declares every unit, the units a unit depends on first (depth-first from the root; a cycle
 /// is cut at the back edge). Returns the declarations in unit order.
+#[expect(clippy::indexing_slicing, reason = "unit indices are below the unit count these were sized with")]
 pub(crate) fn declare_all(units: &mut [&mut dyn Unit], diags: &mut Vec<Diagnostic>) -> Vec<Decls> {
     let n = units.len();
     let files: Vec<String> = units.iter().map(|u| u.file().to_string()).collect();

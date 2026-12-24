@@ -58,8 +58,8 @@ impl Parser<'_> {
         self.push_diag(span, msg, Some(note));
     }
 
-    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     /// One statement line: labels, then optionally `reg`, `nregs` or an instruction.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn stmt(&mut self, body: &mut Vec<Stmt>) -> PResult<()> {
         loop {
             let tok = self.tok();
@@ -137,8 +137,8 @@ impl Parser<'_> {
         Err(self.expected("a type (`i32`, `i64`, `f32` or `f64`)"))
     }
 
-    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     /// `(` [type { `,` type }] `)`.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn type_list_paren(&mut self, what: &str) -> PResult<Vec<TypeRef>> {
         self.expect_tok(TokenKind::LParen, what)?;
         let mut types = Vec::new();

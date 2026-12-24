@@ -127,8 +127,8 @@ impl Parser<'_> {
         Ok(Item::EventImport(EventImportDecl { span, qualified, form }))
     }
 
-    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     /// `provide event NAME ( [&S] ), STRING`, with `event` current.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn provide_event(&mut self, start: Span) -> PResult<Item> {
         self.bump(); // `event`
         let name = self.ident("an event name after `provide event`")?;
@@ -241,8 +241,8 @@ impl Parser<'_> {
         Ok(Item::Table(TableDecl { span, entries }))
     }
 
-    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     /// A data item; `start` is the span of a leading `pub` (none without it).
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn data(&mut self, public: bool, start: Span) -> PResult<Item> {
         let name = self.ident("a data name")?;
         let (kind, kind_span) = match self.kind() {
@@ -314,8 +314,8 @@ impl Parser<'_> {
 
     // ---- multi-file items (efa-syntax 16) -------------------------------------------------
 
-    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     /// `use STRING [as NAME]`.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn use_item(&mut self) -> PResult<Item> {
         let start = self.bump(); // `use`
         let (path, path_span) = match self.kind() {
@@ -360,8 +360,8 @@ impl Parser<'_> {
         Ok(AParam { name, ty })
     }
 
-    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     /// After a consumed `(`: `aparam { , aparam }` and the `)` (an empty list is allowed).
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn aparams(&mut self) -> PResult<Vec<AParam>> {
         let mut v = Vec::new();
         if matches!(self.kind(), TokenKind::RParen) {
@@ -383,8 +383,8 @@ impl Parser<'_> {
         }
     }
 
-    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     /// `provide NAME(params) [-> (results)] [= FUNC], STRING`.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn provide(&mut self) -> PResult<Item> {
         let start = self.bump(); // `provide`
         if matches!(self.kind(), TokenKind::Name(n) if n == "event") && matches!(self.tok_at(1).kind, TokenKind::Name(_)) {
@@ -418,8 +418,8 @@ impl Parser<'_> {
         Ok(Item::Provide(ProvideDecl { span, name, params, results, target, doc, doc_span }))
     }
 
-    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     /// `[pub | export] struct NAME [, STRING] {` fields `}`.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn struct_item(&mut self, public: bool, exported: bool, start: Span) -> PResult<Item> {
         self.bump(); // `struct`
         let name = self.ident("a struct name after `struct`")?;
@@ -478,8 +478,8 @@ impl Parser<'_> {
         }
     }
 
-    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     /// `NAME: PRIM [ "[" operand "]" ] [, STRING]`.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn field(&mut self) -> PResult<FieldDecl> {
         let name = self.ident("a field name")?;
         self.expect_tok(TokenKind::Colon, "`:` after the field name")?;

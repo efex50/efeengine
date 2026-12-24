@@ -29,6 +29,9 @@ use crate::structs::{self, FieldKind, PRELUDE_NAMESPACES};
 use efevm::{ApiIndex, ApiType};
 use std::collections::HashMap;
 
+/// Most bytes of folded string constants of one program: `const b = a + a` doubles each time.
+const MAX_CONST_BYTES: usize = 8 << 20;
+
 mod call;
 mod expr;
 mod fold;
@@ -51,6 +54,7 @@ pub fn check_program(program: Program, api: &ApiIndex, session: Option<&SessionE
         types: vec![Type::Any; n],
         symbols: vec![None; n],
         consts: vec![None; n],
+        const_bytes: 0,
         calls: HashMap::new(),
         ctors: HashMap::new(),
         funcs: Vec::new(),
@@ -141,6 +145,8 @@ struct Checker<'a> {
     types: Vec<Type>,
     symbols: Vec<Option<Symbol>>,
     consts: Vec<Option<ConstValue>>,
+    /// Bytes of string constants recorded so far (each use of a constant holds a copy).
+    const_bytes: usize,
     calls: HashMap<ExprId, Vec<ArgSource>>,
     ctors: HashMap<ExprId, Vec<Option<usize>>>,
     funcs: Vec<FuncInfo>,
@@ -170,7 +176,18 @@ impl Checker<'_> {
         }
     }
 
-    fn set_const(&mut self, id: ExprId, v: Option<ConstValue>) {
+    fn set_const(&mut self, id: ExprId, mut v: Option<ConstValue>) {
+        if let Some(ConstValue::Str(s)) = &v {
+            let before = self.const_bytes;
+            self.const_bytes = before.saturating_add(s.len());
+            if self.const_bytes > MAX_CONST_BYTES {
+                if before <= MAX_CONST_BYTES {
+                    let span = Span::default();
+                    self.error(span, format!("string constants of this program take more than {} MiB", MAX_CONST_BYTES >> 20));
+                }
+                v = None;
+            }
+        }
         if let Some(s) = self.consts.get_mut(id.idx()) {
             *s = v;
         }
@@ -439,8 +456,8 @@ fn stmt_returns(s: &Stmt) -> bool {
     }
 }
 
-#[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
 /// A `break` that belongs to the loop whose body is `b` (not to a nested loop).
+#[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
 fn contains_break(b: &Block) -> bool {
     b.stmts.iter().any(|s| match &s.kind {
         StmtKind::Break => true,

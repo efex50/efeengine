@@ -258,8 +258,8 @@ impl FnGen<'_, '_, '_> {
 
     // ---- conditions ----------------------------------------------------------------------
 
-    #[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
     /// Jumps to `target` when the truthiness of `e` equals `when`; falls through otherwise.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
     pub fn jump_if(&mut self, e: &Expr, target: Label, when: bool) -> CResult<()> {
         let ck = self.ck;
         if let Some(c) = ck.const_value(e.id) {

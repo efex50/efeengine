@@ -374,8 +374,8 @@ impl Checked {
         self.funcs.iter().position(|f| f.name == name)
     }
 
-    #[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
     /// The syntax of user function `idx`.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
     pub fn func_decl(&self, idx: usize) -> Option<&FuncDecl> {
         let f = self.funcs.get(idx)?;
         match &self.program.stmts.get(f.stmt)?.kind {

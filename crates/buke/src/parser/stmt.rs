@@ -274,8 +274,8 @@ impl Parser {
         Ok(Some(Stmt { span, kind: StmtKind::Func(FuncDecl { decorators: Vec::new(), name, params, ret, body }) }))
     }
 
-    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     /// `@name` lines followed by a `class` or `func`.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn decorated_stmt(&mut self) -> PResult<Option<Stmt>> {
         let mut decorators = Vec::new();
         while self.at(&Tok::At) {
@@ -311,8 +311,8 @@ impl Parser {
         }
     }
 
-    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     /// `class Name:` with fields, methods and a docstring.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn class_stmt(&mut self, decorators: Vec<Decorator>) -> PResult<Option<Stmt>> {
         let kw = self.bump();
         if self.nest > 0 {
@@ -589,6 +589,13 @@ impl Parser {
     // ---- types ------------------------------------------------------------------------
 
     pub(super) fn type_expr(&mut self) -> PResult<TypeExpr> {
+        self.enter()?;
+        let t = self.type_inner();
+        self.leave();
+        t
+    }
+
+    fn type_inner(&mut self) -> PResult<TypeExpr> {
         let Tok::Ident(name) = self.peek().clone() else {
             return self.unexpected("a type name");
         };

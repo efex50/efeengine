@@ -150,8 +150,8 @@ impl Checker<'_> {
         }
     }
 
-    #[expect(clippy::wildcard_enum_match_arm, reason = "the types not named here share one rule")]
     /// The declared or inferred type of a variable, checking the initialiser.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the types not named here share one rule")]
     pub(super) fn var_type(&mut self, name: &Ident, ty: Option<&TypeExpr>, init: Option<&Expr>, infer: bool, global: bool) -> Type {
         let declared = ty.map(|t| self.resolve_type(t, TyCtx::Var));
         let result = match (declared, init) {

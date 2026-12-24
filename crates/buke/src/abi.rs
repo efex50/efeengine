@@ -478,8 +478,8 @@ const ROOTS_MAX_SITES: usize = 8 * 1024 * 1024;
 const ROOTS_MAX_GLOBALS: usize = 1024 * 1024;
 
 impl RootMaps {
-    #[expect(clippy::indexing_slicing, reason = "`n` is at most `regs.len()`")]
     /// Serialize to the compact versioned format described above.
+    #[expect(clippy::indexing_slicing, reason = "`n` is at most `regs.len()`")]
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(
             (self.sites.len().saturating_mul(12).saturating_add(16)).saturating_add(self.globals.len().saturating_mul(4)),

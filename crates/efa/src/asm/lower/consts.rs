@@ -24,6 +24,9 @@ use crate::asm::ast::{ConstDecl, ConstExpr, DataDecl, DataKind, Ident, Operand, 
 use crate::asm::diag::Diagnostic;
 use crate::link;
 
+/// Longest chain of constants, data sizes and struct layouts evaluated through each other.
+const MAX_CHAIN: usize = 128;
+
 /// Why a value is not available.
 #[derive(Clone, Debug)]
 pub(super) enum Fail {
@@ -201,10 +204,21 @@ impl<'a> Fold<'a> {
         }
     }
 
+    /// Each link of a chain of definitions that refer forwards is a few stack frames.
+    fn too_deep(&self, env: &Env, diags: &mut Vec<Diagnostic>, name: &Ident) -> bool {
+        let deep = self.stack.len() >= MAX_CHAIN;
+        if deep {
+            diags.push(
+                env.err(name.span, format!("`{}` ends a chain of more than {MAX_CHAIN} definitions that depend on each other", name.name)),
+            );
+        }
+        deep
+    }
+
     // ---- values ---------------------------------------------------------------------------
 
-    #[expect(clippy::indexing_slicing, reason = "indices come from the `*_by_name` maps built from the same vectors")]
     /// The value of the `i`-th const (evaluated once).
+    #[expect(clippy::indexing_slicing, reason = "indices come from the `*_by_name` maps built from the same vectors")]
     pub(super) fn const_value(&mut self, env: &Env, diags: &mut Vec<Diagnostic>, i: usize) -> FRes<Val> {
         match self.cstate.get(i) {
             Some(St::Done(r)) => return r.clone(),
@@ -212,6 +226,10 @@ impl<'a> Fold<'a> {
             Some(St::Todo) => {}
         }
         let c = self.consts[i];
+        if self.too_deep(env, diags, &c.name) {
+            self.cstate[i] = St::Done(Err(Fail::Reported));
+            return Err(Fail::Reported);
+        }
         self.cstate[i] = St::Busy;
         self.stack.push(c.name.name.clone());
         let r = self.operand_value(env, diags, &c.value);
@@ -298,8 +316,8 @@ impl<'a> Fold<'a> {
         Fail::Reported
     }
 
-    #[expect(clippy::indexing_slicing, reason = "indices come from the `*_by_name` maps built from the same vectors")]
     /// The value of the name `name` used at `span`.
+    #[expect(clippy::indexing_slicing, reason = "indices come from the `*_by_name` maps built from the same vectors")]
     fn lookup(&mut self, env: &Env, diags: &mut Vec<Diagnostic>, name: &str, span: Span) -> FRes<Val> {
         if let Some(&i) = self.const_by_name.get(name) {
             if matches!(self.cstate[i], St::Busy) {
@@ -357,9 +375,9 @@ impl<'a> Fold<'a> {
     // ---- data sizes -----------------------------------------------------------------------
 
     #[expect(clippy::indexing_slicing, reason = "indices come from the `*_by_name` maps built from the same vectors")]
-    #[expect(clippy::wildcard_enum_match_arm, reason = "any other operand is the reported error")]
     /// The size in bytes the `i`-th data item occupies (depends only on the count and kind of
     /// its values; `resb` evaluates its size).
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other operand is the reported error")]
     pub(super) fn data_len(&mut self, env: &Env, diags: &mut Vec<Diagnostic>, i: usize) -> u64 {
         match self.dstate.get(i) {
             Some(St::Done(n)) => return *n,
@@ -367,6 +385,10 @@ impl<'a> Fold<'a> {
             Some(St::Todo) => {}
         }
         let d = self.datas[i];
+        if self.too_deep(env, diags, &d.name) {
+            self.dstate[i] = St::Done(0);
+            return 0;
+        }
         self.dstate[i] = St::Busy;
         self.stack.push(d.name.name.clone());
         let n = crate::num::u64_of(d.values.len());
@@ -413,10 +435,10 @@ impl<'a> Fold<'a> {
 
     // ---- struct layouts -------------------------------------------------------------------
 
-    #[expect(clippy::indexing_slicing, reason = "indices come from the `*_by_name` maps built from the same vectors")]
     /// The C layout of the `i`-th struct (computed once): the descriptor (`None` after an
     /// error) and whether the name counts as declared (`false` only for a struct that is too
     /// large). The caller has already checked the struct's name.
+    #[expect(clippy::indexing_slicing, reason = "indices come from the `*_by_name` maps built from the same vectors")]
     pub(super) fn struct_layout(&mut self, env: &Env, diags: &mut Vec<Diagnostic>, i: usize) -> (Option<StructDesc>, bool) {
         match self.sstate.get(i) {
             Some(St::Done(r)) => return r.clone(),
@@ -424,6 +446,10 @@ impl<'a> Fold<'a> {
             Some(St::Todo) => {}
         }
         let s = self.structs[i];
+        if self.too_deep(env, diags, &s.name) {
+            self.sstate[i] = St::Done((None, true));
+            return (None, true);
+        }
         self.sstate[i] = St::Busy;
         self.stack.push(s.name.name.clone());
         let r = self.layout_fields(env, diags, s);

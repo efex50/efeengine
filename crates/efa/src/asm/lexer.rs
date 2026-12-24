@@ -54,6 +54,9 @@ pub enum TokenKind {
     Eof,
 }
 
+/// Errors kept per file; a binary file would otherwise report one per byte.
+const MAX_ERRORS: usize = 1000;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Token {
     pub kind: TokenKind,
@@ -105,6 +108,9 @@ impl Lexer<'_> {
     }
 
     fn error(&mut self, line: u32, col: u32, len: u32, msg: impl Into<String>) {
+        if self.diags.len() >= MAX_ERRORS {
+            return;
+        }
         let text = self.lines.get(crate::num::usize_of(line).saturating_sub(1)).copied().unwrap_or("");
         self.diags.push(Diagnostic::with_line(self.file, text, Span::new(line, col, len), msg));
     }

@@ -16,6 +16,8 @@ use std::fmt;
 const TAB_WIDTH: usize = 4;
 /// Longest source excerpt (in chars) printed; longer lines are cut around the column.
 const MAX_SHOWN: usize = 120;
+/// Most characters of a source line kept in a [`Diagnostic`].
+const MAX_KEPT: usize = 4096;
 
 /// One error: where it is, what is wrong, an optional note shown after the carets.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,7 +55,12 @@ impl Diagnostic {
             len: span.len,
             message: message.into(),
             note: None,
-            source_line: if span.line == 0 { String::new() } else { source_line.to_string() },
+            // Cut well past the column: one huge line must not be copied whole into every error.
+            source_line: if span.line == 0 {
+                String::new()
+            } else {
+                source_line.chars().take(crate::num::usize_of(span.column).saturating_add(MAX_SHOWN).min(MAX_KEPT)).collect()
+            },
         }
     }
 
