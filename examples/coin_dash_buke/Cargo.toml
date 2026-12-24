@@ -23,3 +23,8 @@ efeengine-core = { path = "../../crates/core" }
 [dev-dependencies]
 # packs the mod folders into .efmod files (tests/gameplay.rs)
 efescript = { path = "../../crates/efescript" }
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"

@@ -925,8 +925,8 @@ fn menu_view(
     recent: &[Line],
     scripts: &ScriptsInfo,
     storage: Option<&StorageInfo>,
-    extras: &[ExtraTab],
-    extra_body: Option<El<DebugMsg>>,
+    // The added tabs, and the body of the shown one.
+    (extras, extra_body): (&[ExtraTab], Option<El<DebugMsg>>),
 ) -> El<DebugMsg> {
     let header = row![
         text(format!("{fps:.0} fps")).class("muted").key("fps").width(Size::Px(90.0)),
@@ -1013,7 +1013,7 @@ fn view(cx: &ViewCx) -> El<DebugMsg> {
     let console = cx.res::<ConsoleState>();
     let empty = ConsoleState::default();
     let storage = cx.res::<StorageInfo>().map(|s| *s);
-    menu_view(fps, &state, console.as_deref().unwrap_or(&empty), &recent, &scripts, storage.as_ref(), &extras, extra_body)
+    menu_view(fps, &state, console.as_deref().unwrap_or(&empty), &recent, &scripts, storage.as_ref(), (&extras, extra_body))
 }
 
 /// Adds the Debug menu window. Add it after `UiPlugin`. Hidden until F5 is pressed.

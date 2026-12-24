@@ -31,3 +31,8 @@ default = []
 [dev-dependencies]
 # Inspects the .wasm built from the guest example (tests/guest_wasm.rs). Test only.
 wasmparser = "0.245"
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"

@@ -20,3 +20,8 @@ wasmi = "2.0.2"
 # The JIT is native only (its crate body is empty on wasm32).
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 efevm-jit = { path = "../efevm-jit" }
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"

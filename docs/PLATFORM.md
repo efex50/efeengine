@@ -21,6 +21,7 @@ per frame, `.await`, or natively `wait`); errors are `platform::Error` with an `
 | `thread` | OS threads | module Web Workers on shared memory |
 | `env` | the process environment | the variables given to the boot; no args or directories |
 | `process` | `id`, `command`, `exit` | `Unsupported` |
+| `random_bytes` | the operating system (`getrandom`) | `crypto.getRandomValues` |
 
 ## Files
 
@@ -110,6 +111,38 @@ Keep polling `recv`: natively it also answers pings and flushes queued data. Wit
 `WsConfig::binary_only` a text frame is `InvalidData` instead of arriving as bytes. In the browser,
 `init_pool` fails without cross-origin isolation and `spawn` then returns `NotReady`: run the work
 inline. Workers are started from the main thread and are never `terminate()`d.
+
+## Boundary
+
+The runtime crates (`core`, `audio`, `video`, `ui`, `world-ui`, `multiplayer`, `storage`)
+reach the host only through this library. Forbidden there, outside tests: `std::fs` and
+`File`, `Path` queries (`exists`, `is_file`, `read_dir`, `metadata`, ...), `std::net` sockets,
+`Instant::now` and `SystemTime::now`, spawning or sleeping `std::thread`s, `std::env`,
+`Command::new`, `process::exit`/`id`, and in the browser `fetch`, `performance.now`, `localStorage`,
+`indexedDB`, workers and `WebSocket`. Plain types (`Path`, `Duration`, `SocketAddr`, `Arc`, channels,
+`std::io` traits) are fine.
+
+Two checks enforce it:
+
+- Clippy: `clippy.toml` lists the methods and types; each guarded `lib.rs` denies them for non-test
+  code, and `[lints]` in `Cargo.toml` allows them in its tests and benches. A package outside the
+  list that uses them has only the `[lints]` entry; copy it into a new one.
+- `scripts/check_platform_boundary.sh`: scans the guarded `src/` trees, including code for targets
+  that clippy was not run on, `web_sys` calls and inline JavaScript. `--self-test` breaks each rule
+  on purpose and expects both checks to notice.
+
+An exception needs a reason. Use the attribute where clippy sees the code, else the comment:
+
+```rust
+#[expect(clippy::disallowed_methods, reason = "iced events carry its own `Instant`")]
+let now = Instant::now();
+
+// platform-exception: has to be on the same clock as `Event.timeStamp`
+let now = window.performance();
+```
+
+The comment covers its own line or the line below. A new guarded crate goes into `GUARDED` in the
+script and gets the attribute and the `[lints]` entry.
 
 ## Testing
 

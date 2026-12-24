@@ -7,6 +7,9 @@
 //! efeengine_storage::save_scene(&mut engine, "scenes/level.ron")?;   // queued
 //! ```
 
+// Host access only through `efeengine_platform` (docs/PLATFORM.md, "Boundary").
+#![cfg_attr(not(test), deny(clippy::disallowed_methods, clippy::disallowed_types))]
+
 mod files;
 mod info;
 mod save;

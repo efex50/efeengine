@@ -28,3 +28,8 @@ efemod = { path = ".", features = ["write"] }
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 # `scripts/test_wasm_vm.sh`: `#[test]` is this attribute on wasm32.
 wasm-bindgen-test = "0.3"
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"

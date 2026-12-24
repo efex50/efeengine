@@ -5,6 +5,9 @@
 //! [`PcmStream`] trait, the mixer makes 48 kHz stereo, and an [`AudioBackend`] moves it to the
 //! speakers (SDL3 natively, [`HeadlessBackend`] in tests).
 
+// Host access only through `efeengine_platform` (docs/PLATFORM.md, "Boundary").
+#![cfg_attr(not(test), deny(clippy::disallowed_methods, clippy::disallowed_types))]
+
 pub mod audio;
 pub mod backend;
 pub mod clip;

@@ -36,3 +36,8 @@ iced = ["efeengine-ui/iced"]
 fallback = ["efeengine-ui/fallback"]
 # Script JIT (Cranelift, native only): the debug menu's Scripts tab can then switch backends.
 jit = ["efeengine-core/jit"]
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"

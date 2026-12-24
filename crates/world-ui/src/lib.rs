@@ -9,6 +9,9 @@
 //! Drawing uses the fallback UI backend's text shaping (cosmic-text, bundled Inter faces) and
 //! `Draw2D`, so it runs on native and web alike.
 
+// Host access only through `efeengine_platform` (docs/PLATFORM.md, "Boundary").
+#![cfg_attr(not(test), deny(clippy::disallowed_methods, clippy::disallowed_types))]
+
 pub mod components;
 mod draw;
 mod extract;
