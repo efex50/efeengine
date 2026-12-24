@@ -1,0 +1,25 @@
+//! The engine's own std-like library: everything that talks to the host (files, network, clocks,
+//! threads, environment, processes) goes through here and is done natively with `std`, or in the
+//! browser with web APIs.
+//!
+//! Operations that can take time return a [`Request`]; nothing here blocks the browser main thread.
+//! See `docs/PLATFORM.md`.
+
+mod error;
+mod request;
+mod sync;
+#[cfg(target_arch = "wasm32")]
+mod web_rt;
+
+pub mod env;
+pub mod fs;
+pub mod net;
+pub mod process;
+pub mod thread;
+pub mod time;
+
+pub use error::{Error, ErrorKind, Result};
+pub use request::{Completer, Request};
+
+/// Immutable shared bytes.
+pub type Bytes = std::sync::Arc<[u8]>;

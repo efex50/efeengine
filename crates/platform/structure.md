@@ -1,0 +1,31 @@
+# efeengine-platform
+
+The engine's std-like library: native `std` or web APIs behind one interface. No engine, ECS,
+rendering or game-format dependencies. User guide: `docs/PLATFORM.md`.
+
+```text
+src/
+  lib.rs, error.rs, request.rs (Request/Completer)
+  sync.rs         lock_nb: a Mutex lock that never Atomics.waits
+  web_rt.rs       (wasm) job queues of the main thread and the I/O worker
+  env.rs, process.rs
+  time/{mod,native,web}.rs
+  thread/{mod,pool,native,web}.rs, pool/tests.rs, worker.js, worker_event.js
+  net/{mod,native,websocket,web}.rs
+  fs/mod.rs       AssetStore, ByteStream, UserStorage, Mounts, mount
+  fs/path.rs      Key
+  fs/memory.rs    in-memory stores (fallback and fakes)
+  fs/native.rs    trusted path functions, DirAssets, DirStorage, native mount
+  fs/confine.rs   no-symlink file operations below a storage root
+  fs/browser.rs   (wasm) bindings, asset index, WebStorage; browser.js is the JS side
+  fs/pwa.rs       (wasm) service worker handshake
+  fs/web.rs       (wasm) boot and mount
+examples/         ws_echo (test server), web_test (browser test exports)
+tests/web/        Playwright scenarios (run.mjs) and the test page
+```
+
+`fs`, `net` and `time` use `web_rt`, which uses `thread`; `thread` uses neither. `fs::web` uses
+`fs::pwa` uses `fs::browser`.
+
+wasm-bindgen copies `browser.js` and two inline snippets into `pkg/snippets/` (deploy the whole
+`pkg/`); the worker scripts are embedded and started from Blob URLs.
