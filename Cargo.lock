@@ -1490,7 +1490,6 @@ dependencies = [
  "log",
  "miniz_oxide 0.9.1",
  "once_cell",
- "oneshot",
  "pollster",
  "raw-window-handle",
  "ron",
