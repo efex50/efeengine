@@ -43,14 +43,19 @@ fn node<'n, 'a>(root: &'n mut Node<'a>, ns: &str) -> &'n mut Node<'a> {
     n
 }
 
+/// The namespace of the Büke runtime. Its functions take the compiler's tagged values and some
+/// return two of them, so a wasm guest can neither use nor declare them; no bindings are
+/// generated for it.
+const COMPILER_NAMESPACE: &str = "buke";
+
 /// Validates `ix` and builds its namespace tree (sorted, so output is deterministic).
 pub fn build_tree(ix: &ApiIndex) -> Result<Node<'_>, BindError> {
     ix.validate().map_err(|e| BindError(format!("invalid API index: {e}")))?;
     let mut root = Node::default();
-    for n in &ix.namespaces {
+    for n in ix.namespaces.iter().filter(|n| n.name != COMPILER_NAMESPACE) {
         node(&mut root, &n.name).info = Some(n);
     }
-    for f in &ix.functions {
+    for f in ix.functions.iter().filter(|f| f.namespace != COMPILER_NAMESPACE) {
         node(&mut root, &f.namespace).funcs.push(f);
     }
     for e in &ix.events {

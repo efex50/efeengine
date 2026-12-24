@@ -466,6 +466,8 @@ fn emit_section(out: &mut Vec<u8>, id: u8, payload: &[u8]) {
 mod tests {
     use super::*;
     use crate::op::Op;
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     #[test]
     fn default_module_header_only() {

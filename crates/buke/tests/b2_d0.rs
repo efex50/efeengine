@@ -1,6 +1,8 @@
 //! B2 step D0: `buke.trap` messages, `int()`/`float()` on strings, `for k, v in dict`, the
 //! `List`/`Dict` helpers and `gc_collect()` (compiler side, against the test host).
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 mod common;
 
 use buke::{ReplCompiler, ReplHost, ReplUnit};

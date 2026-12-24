@@ -1,10 +1,11 @@
-//! Language server for `.efa` (E4.4): `efescript lsp [--api FILE.efapi]` over stdio.
+//! Language server for `.efa` (E4.4) and `.buke` ([`buke`](self::buke)): `efescript lsp [--api FILE.efapi]` over stdio.
 //!
 //! [`Server`] is the whole protocol state machine: [`Server::handle`] takes one incoming
 //! message and returns the messages to send, so it is testable without stdio.
 //! [`run_stdio`] only frames messages around it.
 
 mod analysis;
+mod buke;
 mod project;
 mod text;
 
@@ -34,6 +35,8 @@ struct Doc {
     version: Option<i32>,
     /// The last AST that parsed (kept while the text has syntax errors).
     module: Option<Module>,
+    /// `Some` for a `.buke` document, which the Büke adapter answers for.
+    buke: Option<buke::State>,
 }
 
 #[derive(Default)]
@@ -266,6 +269,8 @@ impl Server {
                 "textDocument/hover" => self.hover(params),
                 "textDocument/definition" => self.definition(params),
                 "textDocument/completion" => self.completion(params),
+                "textDocument/signatureHelp" => self.signature_help(params),
+                "textDocument/documentSymbol" => self.document_symbols(params),
                 _ => Err((METHOD_NOT_FOUND, format!("unsupported request `{method}`"))),
             }
         };
@@ -293,7 +298,9 @@ impl Server {
                 "textDocumentSync": {"openClose": true, "change": 1, "save": {"includeText": false}},
                 "definitionProvider": true,
                 "hoverProvider": true,
-                "completionProvider": {"triggerCharacters": ["."]}
+                "completionProvider": {"triggerCharacters": [".", "@"]},
+                "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
+                "documentSymbolProvider": true
             },
             "serverInfo": {"name": "efescript-lsp", "version": env!("CARGO_PKG_VERSION")}
         }))
@@ -307,6 +314,9 @@ impl Server {
         let p = params!(lt::HoverParams, v);
         let tp = p.text_document_position_params;
         let doc = self.doc(tp.text_document.uri.as_str())?;
+        if let Some(state) = &doc.buke {
+            return Ok(buke::hover(state, self.api.index.as_ref(), &doc.text, tp.position.line, tp.position.character));
+        }
         let lines = text::lines(&doc.text);
         let Some(line) = lines.get(tp.position.line as usize) else { return Ok(Value::Null) };
         let Some((s, e, word)) = text::word_at(line, text::char_col(line, tp.position.character)) else {
@@ -333,6 +343,10 @@ impl Server {
         let tp = p.text_document_position_params;
         let uri = tp.text_document.uri.as_str();
         let doc = self.doc(uri)?;
+        if let Some(state) = &doc.buke {
+            let (l, c) = (tp.position.line, tp.position.character);
+            return Ok(buke::definition(state, self.api.index.as_ref(), uri, &doc.text, l, c));
+        }
         let lines = text::lines(&doc.text);
         let Some(line) = lines.get(tp.position.line as usize) else { return Ok(Value::Null) };
         let Some((_, _, word)) = text::word_at(line, text::char_col(line, tp.position.character)) else {
@@ -353,6 +367,9 @@ impl Server {
         let p = params!(lt::CompletionParams, v);
         let tp = p.text_document_position;
         let doc = self.doc(tp.text_document.uri.as_str())?;
+        if let Some(state) = &doc.buke {
+            return Ok(buke::completion(state, self.api.index.as_ref(), &doc.text, tp.position.line, tp.position.character));
+        }
         let lines = text::lines(&doc.text);
         let l = tp.position.line;
         let line = lines.get(l as usize).copied().unwrap_or("");
@@ -409,6 +426,23 @@ impl Server {
         Ok(Value::Array(items))
     }
 
+    /// Büke documents only; `.efa` has no signature help.
+    fn signature_help(&self, v: Value) -> Reply {
+        let p = params!(lt::SignatureHelpParams, v);
+        let tp = p.text_document_position_params;
+        let doc = self.doc(tp.text_document.uri.as_str())?;
+        Ok(doc
+            .buke
+            .as_ref()
+            .map_or(Value::Null, |s| buke::signature_help(s, self.api.index.as_ref(), &doc.text, tp.position.line, tp.position.character)))
+    }
+
+    fn document_symbols(&self, v: Value) -> Reply {
+        let p = params!(lt::DocumentSymbolParams, v);
+        let doc = self.doc(p.text_document.uri.as_str())?;
+        Ok(doc.buke.as_ref().map_or(json!([]), |s| buke::document_symbols(s, &doc.text)))
+    }
+
     // ---- notifications ----
 
     fn notification(&mut self, n: Notification, out: &mut Vec<Message>) {
@@ -440,6 +474,7 @@ impl Server {
                             text: d.text,
                             version: Some(d.version),
                             module: None,
+                            buke: buke::is_buke(&uri, Some(&d.language_id)).then(buke::State::default),
                         },
                     );
                     self.update_doc(&uri, out);
@@ -487,7 +522,7 @@ impl Server {
                         out.push(publish(&uri, None, Vec::new()));
                         self.last.remove(&uri);
                         // The buffer is gone: the other open files of its program see the disk.
-                        if let Some(path) = doc.path {
+                        if let Some(path) = doc.path.filter(|_| doc.buke.is_none()) {
                             self.publish_program(Some(project::program_root(&path)), None, false, out);
                         }
                     }
@@ -533,6 +568,9 @@ impl Server {
     // ---- diagnostics ----
 
     fn update_doc(&mut self, uri: &str, out: &mut Vec<Message>) {
+        if self.docs.get(uri).is_some_and(|d| d.buke.is_some()) {
+            return self.update_buke(uri, out);
+        }
         if let Some(doc) = self.docs.get_mut(uri) {
             if let Ok(m) = asm::parse(&doc.text, "") {
                 doc.module = Some(m);
@@ -550,6 +588,16 @@ impl Server {
                 out.push(publish(uri, version, diags));
             }
         }
+    }
+
+    /// A `.buke` file is a module of its own: only its own diagnostics are published.
+    fn update_buke(&mut self, uri: &str, out: &mut Vec<Message>) {
+        let api = self.api.index.as_ref();
+        let Some(doc) = self.docs.get_mut(uri) else { return };
+        let mod_id = doc.path.as_deref().and_then(buke::mod_id_of);
+        let Some(state) = doc.buke.as_mut() else { return };
+        let diags = state.update(&doc.text, api, mod_id.as_deref());
+        out.push(publish(uri, doc.version, diags));
     }
 
     /// A document that is not a file: a program of one in-memory file.
@@ -589,7 +637,7 @@ impl Server {
         let mut group: Vec<String> = self
             .docs
             .iter()
-            .filter(|(_, d)| d.path.as_ref().is_some_and(|p| project::program_root(p) == root))
+            .filter(|(_, d)| d.buke.is_none() && d.path.as_ref().is_some_and(|p| project::program_root(p) == root))
             .map(|(u, _)| u.clone())
             .collect();
         group.sort();
@@ -653,6 +701,10 @@ impl Server {
         uris.sort();
         for uri in &uris {
             let Some(doc) = self.docs.get(uri) else { continue };
+            if doc.buke.is_some() {
+                self.update_buke(uri, &mut out);
+                continue;
+            }
             match &doc.path {
                 Some(p) => {
                     let r = project::program_root(p);

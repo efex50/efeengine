@@ -1,4 +1,6 @@
 //! Budget, yield, fiber lifecycle, host calls and linking (SPEC sections 7, 10).
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 mod common;
 use common::reg_host;
 use efevm::ValType::I64;

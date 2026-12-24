@@ -2,6 +2,8 @@
 //! hand against the test host: state 0 creates the instance and calls `ready` (not `update`),
 //! a later call with the returned state calls `update`.
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 mod common;
 
 use common::Heap;

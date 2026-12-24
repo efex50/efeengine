@@ -1,6 +1,8 @@
 //! Host registry, API index, section 12 `api`, linking with namespace versions, guest memory
 //! helpers and debugger hooks (crates/efescript/docs/e3-design.md sections 2, 3, 6, 8).
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 mod common;
 use efevm::ValType::{I32, I64};
 use efevm::*;

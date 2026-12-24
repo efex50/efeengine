@@ -102,6 +102,7 @@ crates/efevm/
 - Benchmark: `cargo run -p efevm --release --example bench`, with an optional iteration count argument. `examples/bench.rs` constants: default 100 000 000 iterations, `REPS = 5`, resume budget 10 000, target 10 ns per instruction.
 - Regenerate the opcode table: `cargo test -p efevm --test opcodes`. This rewrites `OPCODES.md` if it differs.
 - wasm check: `cargo check -p efevm --target wasm32-unknown-unknown` (with the target installed; otherwise `-Z build-std=panic_abort,std` on nightly).
+- Tests on wasm32, executed in node: `scripts/test_wasm_vm.sh` (efevm, efemod, buke; needs `wasm-bindgen-test-runner`). On wasm32 `#[test]` is `wasm_bindgen_test` through an alias in each test module; `tests/opcodes.rs` (writes a file), the wall-clock test in `review_runtime.rs` and the JIT backend are native only.
 
 ## Notes
 - Diagnostics and host context: `Instance::trap_location` / `Instance::backtrace` give the trapping `(func, inst)` and the call stack of a trapped fiber (join them with the names and lines sections); `Caller::fiber()` tells a host function which fiber is calling.

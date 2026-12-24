@@ -4,6 +4,8 @@
 use std::io::Cursor;
 use std::path::PathBuf;
 use std::process::Command;
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 
 use efemod::container::{self, Entry};
 use efemod::{PackageError, ReadLimits};

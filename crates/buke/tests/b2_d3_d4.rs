@@ -1,5 +1,7 @@
 //! B2 steps D3 and D4: `@component` and `@event` classes of a mod.
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 mod common;
 
 use buke::{CompileOptions, CompiledBuke, compile, compile_with};

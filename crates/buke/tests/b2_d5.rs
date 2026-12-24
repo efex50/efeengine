@@ -1,5 +1,7 @@
 //! B2 step D5: `@provide` functions of a mod (section 13).
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 mod common;
 
 use buke::{CompileOptions, CompiledBuke, compile, compile_with};

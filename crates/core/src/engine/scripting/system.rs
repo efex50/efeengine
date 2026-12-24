@@ -47,14 +47,14 @@ fn check_sig(module: &Module, name: &str, params: &[ValType], results: &[ValType
 
 /// The reload check (native watched files, mod sources): a separate system of `Stage::PreUpdate`
 /// so it keeps running while the game is frozen in the editor (the editor never freezes it; see
-/// `docs/IN_GAME_EDITOR.md`). Throttled by real wall-clock time, not `cx.time.elapsed()`, which
-/// does not advance while the game is frozen.
+/// `docs/IN_GAME_EDITOR.md`). Throttled by wall-clock time (game time does not advance while
+/// frozen) and by game time (a headless run covers seconds of game time in milliseconds).
 pub(crate) fn script_reload(cx: &mut Ctx<'_>) {
     let scripting = &mut *cx.scripting;
     if !scripting.is_active() {
         return;
     }
-    let reloaded = scripting.check_reload(super::monotonic_now(), cx.resources);
+    let reloaded = scripting.check_reload(super::monotonic_now(), cx.time.elapsed(), cx.resources);
     if !reloaded.is_empty() {
         for s in cx.world.query_mut::<&mut Script>() {
             if reloaded.contains(&s.module) {

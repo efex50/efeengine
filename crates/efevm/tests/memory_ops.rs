@@ -1,6 +1,8 @@
 //! Instruction tests for constants, moves, select, nop, linear memory loads/stores,
 //! memory.size/grow/copy/fill, globals and data segments (SPEC.md sections 3, 5, 8).
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 mod common;
 use efevm::{Exit, FuncType, FunctionBuilder, Imports, Instance, Limits, Module, ModuleBuilder, Op, Trap, ValType};
 

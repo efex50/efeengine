@@ -1,4 +1,6 @@
 //! Basic blocks (SPEC section 5): leaders, costs, and `Instance::step`.
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 mod common;
 use efevm::ValType::I64;
 use efevm::*;

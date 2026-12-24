@@ -1,5 +1,7 @@
 //! The backend seam: a test backend that wraps `run_interpreter` must be indistinguishable
 //! from the plain interpreter, and fibers must move freely between the two.
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 mod common;
 use common::reg_host;
 use efevm::ValType::I64;

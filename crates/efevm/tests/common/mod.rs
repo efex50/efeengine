@@ -50,7 +50,9 @@ pub fn reg_host<H: 'static>(
 /// the same expectations as the interpreter: `EFEVM_TEST_BACKEND=jit cargo test -p efevm`.
 /// (Tests of the backend seam itself, `backend.rs`, use `Instance::new` directly.)
 pub fn new_instance<H: 'static>(m: &Module, imports: &Imports<H>, limits: Limits) -> Result<Instance<H>, LoadError> {
+    #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
     let mut inst = Instance::new(m, imports, limits)?;
+    #[cfg(not(target_arch = "wasm32"))]
     if std::env::var("EFEVM_TEST_BACKEND").is_ok_and(|v| v.eq_ignore_ascii_case("jit")) {
         let opts = efevm_jit::JitOptions { verify: true, ..Default::default() };
         match efevm_jit::enable(&mut inst, &opts) {

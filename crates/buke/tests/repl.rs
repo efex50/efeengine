@@ -1,5 +1,7 @@
 //! The append-only REPL compiler: transactional inputs, stable indices, redefinition.
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 mod common;
 
 use buke::{ReplCompiler, ReplHost, ReplUnit};

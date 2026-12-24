@@ -1,6 +1,8 @@
 //! Typed script events (E8.13): `EventDesc` in the registry and the API index (format
 //! version 2), section 14 `events` (SPEC.md 9.3) and the link check of event references.
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 mod common;
 use efevm::binary::{decode, encode};
 use efevm::*;
