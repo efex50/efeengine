@@ -27,6 +27,7 @@ members = [
     "crates/efecs",
     "crates/efecs/macros",
     "crates/net-protocol",
+    "crates/multiplayer",
     "examples/*",
     "xtask",
 ]

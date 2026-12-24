@@ -1,0 +1,33 @@
+//! Server-authoritative multiplayer for efeengine: state replication with per-client
+//! acknowledged deltas, tick-tagged inputs, client prediction with reconciliation, remote
+//! interpolation, and system sides (`#[server_system]`, `#[client_system]`,
+//! `#[hybrid_system]`).
+//!
+//! Everything lives in resources added by [`MultiplayerPlugin`]; see `structure.md` and
+//! `docs/MULTIPLAYER_USAGE.md`.
+
+mod client;
+mod error;
+mod history;
+mod input;
+mod interpolation;
+mod link;
+mod plugin;
+pub mod replication;
+mod server;
+pub mod side;
+mod sim;
+pub mod transport;
+
+pub use client::{ClientSession, ClientStats, ClientStatus, LocalInput};
+pub use efe_net_protocol as protocol;
+pub use efe_net_protocol::{Limits, Reader, Reason, WireError, Writer};
+//MACROS
+pub use error::NetError;
+pub use input::{InputInfo, NetInput};
+pub use plugin::{Config, MultiplayerPlugin, NET_CAPTURE, NET_RECEIVE, NET_SIMULATE, NetAppExt};
+pub use replication::{NetId, Replicate, Replicated, Replication};
+pub use server::{PeerStats, ServerSession};
+pub use side::Role;
+pub use sim::SimStep;
+pub use transport::{Channel, PeerId, Transport, TransportError, TransportEvent};

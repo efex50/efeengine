@@ -1496,6 +1496,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "efeengine-multiplayer"
+version = "0.1.0"
+dependencies = [
+ "efe-net-protocol",
+ "efeengine-core",
+ "efeengine-macros",
+ "log",
+ "trybuild",
+]
+
+[[package]]
 name = "efeengine-project"
 version = "0.1.0"
 dependencies = [

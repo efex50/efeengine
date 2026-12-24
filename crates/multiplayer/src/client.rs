@@ -1,0 +1,432 @@
+//! The predicting side: handshake, snapshots, inputs, reconciliation and interpolation.
+
+use std::collections::VecDeque;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use efe_net_protocol::{Header, Message, Reason, Snapshot, seq_diff, seq_newer};
+use efeengine_core::engine::Engine;
+use efeengine_core::engine::EngineState;
+use efeengine_core::engine::resources::Resources;
+use efeengine_core::hecs::{Entity, World};
+
+use crate::history::{History, State, read_state, restore_resources, save_resources};
+use crate::input::{NetInput, from_bytes, to_bytes};
+use crate::interpolation::Interpolation;
+use crate::link::{Link, Refused};
+use crate::plugin::Config;
+use crate::replication::Replication;
+use crate::replication::mirror::Mirror;
+use crate::server::tick_rate;
+use crate::sim::{SimFn, SimStep};
+use crate::transport::{Channel, PeerId, Transport, TransportEvent};
+
+/// The game writes its current input here; each fixed step samples it.
+#[derive(Debug, Clone, Default)]
+pub struct LocalInput<I>(pub I);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClientStatus {
+    Connecting,
+    Playing,
+    /// The server refused the handshake, or the client refused the server.
+    Rejected(Reason),
+    Disconnected(Reason),
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ClientStats {
+    pub snapshots: u64,
+    pub full_snapshots: u64,
+    /// Predictions the server disagreed with.
+    pub corrections: u64,
+    pub replayed_ticks: u64,
+    /// Fixed steps added or skipped to stay just ahead of the server.
+    pub tick_adjustments: u64,
+    /// Times the history was thrown away because the clock was far off.
+    pub resyncs: u64,
+    pub bad_packets: u64,
+}
+
+/// Snapshots looked at before the clock is adjusted.
+const MARGIN_SAMPLES: usize = 20;
+const TARGET_MARGIN: i32 = 2;
+
+/// Client resource of [`MultiplayerPlugin`](crate::MultiplayerPlugin).
+pub struct ClientSession<I> {
+    pub(crate) transport: Mutex<Box<dyn Transport>>,
+    pub(crate) config: Config,
+    link: Option<Link>,
+    status: ClientStatus,
+    started: Option<Duration>,
+    pub(crate) mirror: Mirror,
+    history: History<I>,
+    interpolation: Interpolation,
+    tick: u32,
+    applied: Option<u32>,
+    avatar: u64,
+    rtt_ticks: u32,
+    margins: VecDeque<i16>,
+    cooldown: u32,
+    /// Fixed steps still to add (positive) or skip (negative).
+    adjust: i32,
+    pub(crate) simulate: Option<SimFn<I>>,
+    stats: ClientStats,
+}
+
+fn transport(t: &mut Mutex<Box<dyn Transport>>) -> &mut dyn Transport {
+    t.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut()
+}
+
+impl<I: NetInput> ClientSession<I> {
+    pub(crate) fn new(transport: Box<dyn Transport>, config: Config) -> Self {
+        Self {
+            transport: Mutex::new(transport),
+            config,
+            link: None,
+            status: ClientStatus::Connecting,
+            started: None,
+            mirror: Mirror::default(),
+            history: History::new(),
+            interpolation: Interpolation::default(),
+            tick: 0,
+            applied: None,
+            avatar: 0,
+            rtt_ticks: 0,
+            margins: VecDeque::new(),
+            cooldown: 0,
+            adjust: 0,
+            simulate: None,
+            stats: ClientStats::default(),
+        }
+    }
+
+    pub fn status(&self) -> ClientStatus {
+        self.status
+    }
+
+    /// The tick the client is simulating (ahead of the server).
+    pub fn tick(&self) -> u32 {
+        self.tick
+    }
+
+    /// The server tick of the newest applied snapshot.
+    pub fn server_tick(&self) -> Option<u32> {
+        self.applied
+    }
+
+    /// The local entity this client controls.
+    pub fn avatar(&self) -> Option<Entity> {
+        self.mirror.entity(self.avatar)
+    }
+
+    /// The local entity of a network id.
+    pub fn entity(&self, id: u64) -> Option<Entity> {
+        self.mirror.entity(id)
+    }
+
+    pub fn stats(&self) -> ClientStats {
+        self.stats
+    }
+
+    /// Leave the game.
+    pub fn disconnect(&mut self) {
+        if let Some(mut link) = self.link.take() {
+            let header = Header { tick: self.tick, ..Header::default() };
+            let t = transport(&mut self.transport);
+            let max = t.max_packet_len();
+            link.send(Channel::Control, header, &Message::Disconnect { reason: Reason::Quit }, max, &self.config.limits);
+            link.flush(t, &self.config.limits);
+            let _ = t.disconnect(link.peer);
+        }
+        self.status = ClientStatus::Disconnected(Reason::Quit);
+    }
+
+    fn send(&mut self, channel: Channel, header: Header, message: &Message) {
+        let Some(link) = &mut self.link else { return };
+        let t = transport(&mut self.transport);
+        let max = t.max_packet_len();
+        link.send(channel, header, message, max, &self.config.limits);
+        link.flush(t, &self.config.limits);
+        if let Err(e) = t.flush() {
+            log::warn!("client transport: {e}");
+        }
+    }
+
+    fn end(&mut self, status: ClientStatus) {
+        if let Some(link) = self.link.take() {
+            let _ = transport(&mut self.transport).disconnect(link.peer);
+        }
+        self.status = status;
+    }
+
+    fn connected(&mut self, engine: &Engine, server: PeerId, now: Duration) {
+        self.link = Some(Link::new(server, now, false, &self.config.limits));
+        self.started = Some(now);
+        let schema_hash = engine.resources().get::<Replication>().map_or(0, |r| r.schema_hash());
+        let hello = Message::Hello { schema_hash, game: self.config.game.clone() };
+        self.send(Channel::Control, Header::default(), &hello);
+    }
+
+    pub(crate) fn receive(&mut self, engine: &mut Engine) {
+        let now = Duration::from_secs_f64(engine.time().elapsed());
+        let waiting_since = *self.started.get_or_insert(now);
+        while !matches!(self.status, ClientStatus::Rejected(_) | ClientStatus::Disconnected(_)) {
+            let event = match transport(&mut self.transport).poll() {
+                Ok(Some(event)) => event,
+                Ok(None) => break,
+                Err(e) => {
+                    log::warn!("client transport: {e}");
+                    break;
+                }
+            };
+            match event {
+                TransportEvent::Connected(server) => self.connected(engine, server, now),
+                TransportEvent::Packet(_, channel, data) => self.packet(engine, channel, &data, now),
+                TransportEvent::Disconnected(_) => self.end(ClientStatus::Disconnected(Reason::Quit)),
+            }
+        }
+        match (self.status, &self.link) {
+            (ClientStatus::Connecting, _) if now.saturating_sub(waiting_since) > self.config.limits.handshake_timeout => {
+                self.end(ClientStatus::Disconnected(Reason::Timeout));
+            }
+            (ClientStatus::Playing, Some(link)) if now.saturating_sub(link.last_heard) > self.config.idle_timeout => {
+                self.end(ClientStatus::Disconnected(Reason::Timeout));
+            }
+            _ => {}
+        }
+    }
+
+    fn packet(&mut self, engine: &mut Engine, channel: Channel, data: &[u8], now: Duration) {
+        let max_packet = transport(&mut self.transport).max_packet_len();
+        let Some(link) = &mut self.link else { return };
+        let (header, message) = match link.receive(channel, data, now, max_packet, &self.config.limits) {
+            Ok(Some(m)) => m,
+            Ok(None) => return,
+            Err(e) => {
+                if let Refused::Bad(e) = e {
+                    log::warn!("bad packet from the server: {e}");
+                }
+                self.stats.bad_packets += 1;
+                return;
+            }
+        };
+        match message {
+            Message::Welcome { schema_hash, tick_rate: rate, scene, content, .. } if self.status == ClientStatus::Connecting => {
+                let ours = engine.resources().get::<Replication>().map_or(0, |r| r.schema_hash());
+                let refused = if schema_hash != ours {
+                    Some(Reason::Schema)
+                } else if rate != tick_rate(engine) {
+                    Some(Reason::TickRate)
+                } else if scene != self.config.scene {
+                    Some(Reason::Scene)
+                } else if content != self.config.content {
+                    Some(Reason::Content)
+                } else {
+                    None
+                };
+                if let Some(reason) = refused {
+                    return self.end(ClientStatus::Rejected(reason));
+                }
+                if let Some(link) = &mut self.link {
+                    link.session = header.session;
+                }
+                let rtt = now.saturating_sub(self.started.unwrap_or(now)).as_secs_f64();
+                self.rtt_ticks = (rtt / engine.time().fixed_delta_f64()).ceil() as u32;
+                self.tick = header.tick.wrapping_add(self.rtt_ticks + TARGET_MARGIN as u32);
+                self.status = ClientStatus::Playing;
+            }
+            Message::Snapshot(s) if self.status == ClientStatus::Playing => self.snapshot(engine, header, true, &s),
+            Message::Delta(s) if self.status == ClientStatus::Playing => self.snapshot(engine, header, false, &s),
+            Message::Reject { reason } => self.end(ClientStatus::Rejected(reason)),
+            Message::Disconnect { reason } => self.end(ClientStatus::Disconnected(reason)),
+            _ => {}
+        }
+    }
+
+    fn snapshot(&mut self, engine: &mut Engine, header: Header, full: bool, snapshot: &Snapshot) {
+        let stale = self.applied.is_some_and(|a| !seq_newer(header.tick, a));
+        let gap = !full && self.applied.is_none_or(|a| seq_newer(header.baseline, a));
+        if stale || gap {
+            return;
+        }
+        let EngineState { world, types, resources, time, .. } = &mut engine.state;
+        let dt = time.fixed_delta();
+        let Some(replication) = resources.remove::<Replication>() else { return };
+        let changes = match self.mirror.apply(full, snapshot, &replication) {
+            Ok(changes) => changes,
+            Err(e) => {
+                log::warn!("snapshot refused: {e}");
+                resources.insert(replication);
+                return self.end(ClientStatus::Disconnected(Reason::Protocol));
+            }
+        };
+        self.avatar = snapshot.avatar;
+        let own = self.avatar;
+        self.mirror.sync_world(&changes, world, types, &replication, |id, schema| {
+            replication.entry(schema).is_some_and(|e| if id == own { e.mode.predicted } else { e.mode.interpolated })
+        });
+        self.applied = Some(header.tick);
+        self.stats.snapshots += 1;
+        self.stats.full_snapshots += u64::from(full);
+        self.interpolation.push(header.tick, &self.mirror, &replication, self.avatar);
+        self.reconcile(header.tick, world, types, resources, &replication, dt);
+        resources.insert(replication);
+        if snapshot.newest_input != 0 {
+            self.sync_clock(snapshot.input_margin);
+        }
+    }
+
+    /// Compare what was predicted for server tick `at` with what the server has; on a
+    /// difference take the server's values and simulate the later ticks again.
+    fn reconcile(
+        &mut self,
+        at: u32,
+        world: &mut World,
+        types: &efeengine_core::engine::types::TypeRegistry,
+        resources: &mut Resources,
+        replication: &Replication,
+        dt: f32,
+    ) {
+        let Some(avatar) = self.mirror.entity(self.avatar) else { return };
+        let have = self.mirror.entities.get(&self.avatar);
+        let server: State =
+            replication.entries.iter().filter(|e| e.mode.predicted).map(|e| (e.id, have.and_then(|c| c.get(&e.id)).cloned())).collect();
+        if server.is_empty() {
+            return;
+        }
+        let frame = self.history.position(at);
+        let agreed = frame.is_some_and(|i| self.history.frames[i].state == server);
+        if !agreed {
+            if let Some(i) = frame {
+                let frame = &self.history.frames[i];
+                if !frame.state.is_empty() {
+                    self.stats.corrections += 1;
+                }
+                restore_resources(replication, resources, &frame.resources);
+            }
+            for (schema, value) in &server {
+                match value {
+                    Some(wire) => self.mirror.write(world, types, replication, self.avatar, *schema, wire),
+                    None => {
+                        if let Some(ty) = types.get(*schema) {
+                            let _ = ty.remove(world, avatar);
+                        }
+                    }
+                }
+            }
+            if let Some(i) = frame {
+                self.history.frames[i].state = server;
+            }
+            for f in self.history.frames.iter_mut().filter(|f| seq_newer(f.tick, at)) {
+                if let Some(simulate) = &self.simulate {
+                    simulate(&mut SimStep { world, resources, entity: avatar, input: &f.input, dt, tick: f.tick, replay: true });
+                    self.stats.replayed_ticks += 1;
+                }
+                f.state = read_state(world, types, replication, avatar, |e| self.mirror.id_of(e));
+                f.resources = save_resources(replication, resources);
+            }
+        }
+        // ticks up to `at` are settled
+        while self.history.frames.front().is_some_and(|f| seq_newer(at, f.tick)) {
+            self.history.frames.pop_front();
+        }
+    }
+
+    /// Keep the server receiving each input shortly before it needs it.
+    fn sync_clock(&mut self, margin: i16) {
+        if self.cooldown > 0 {
+            self.cooldown -= 1;
+            return;
+        }
+        self.margins.push_back(margin);
+        if self.margins.len() < MARGIN_SAMPLES {
+            return;
+        }
+        // the third smallest: single late or lost packets do not move the clock
+        let mut sorted: Vec<i16> = self.margins.drain(..).collect();
+        sorted.sort_unstable();
+        let low = i32::from(sorted[2]);
+        if (1..=3).contains(&low) {
+            return;
+        }
+        let by = TARGET_MARGIN - low;
+        if by.abs() > 16 {
+            self.tick = self.tick.wrapping_add_signed(by);
+            self.history.frames.clear();
+            self.stats.resyncs += 1;
+        } else {
+            self.adjust = by;
+        }
+        // wait until the margins reflect the change
+        self.cooldown = self.rtt_ticks + by.unsigned_abs() + 4;
+    }
+
+    /// One fixed step: sample input, send it and predict.
+    pub(crate) fn simulate(
+        &mut self,
+        world: &mut World,
+        resources: &mut Resources,
+        dt: f32,
+        types: &efeengine_core::engine::types::TypeRegistry,
+    ) {
+        if self.status != ClientStatus::Playing {
+            return;
+        }
+        let steps = match self.adjust.signum() {
+            1 => 2,
+            -1 => 0,
+            _ => 1,
+        };
+        if steps != 1 {
+            self.adjust -= self.adjust.signum();
+            self.stats.tick_adjustments += 1;
+        }
+        let raw = resources.get::<LocalInput<I>>().map(|i| i.0.clone()).unwrap_or_default();
+        // predict with exactly what the server will decode
+        let input = from_bytes::<I>(&to_bytes(&raw)).unwrap_or_default();
+        for _ in 0..steps {
+            self.tick = self.tick.wrapping_add(1);
+            self.history.push(self.tick, input.clone());
+            if let (Some(avatar), Some(simulate)) = (self.mirror.entity(self.avatar), &self.simulate) {
+                simulate(&mut SimStep { world, resources, entity: avatar, input: &input, dt, tick: self.tick, replay: false });
+            }
+            self.record(world, resources, types);
+        }
+        if steps > 0 {
+            let max = self.config.limits.max_inputs.min(self.config.redundancy);
+            let inputs = self
+                .history
+                .frames
+                .iter()
+                .rev()
+                .enumerate()
+                .take_while(|(age, f)| *age < max && seq_diff(self.tick, f.tick) == *age as i32)
+                .map(|(_, f)| to_bytes(&f.input))
+                .collect();
+            let header = Header { tick: self.tick, ack: self.applied.unwrap_or(0), ..Header::default() };
+            self.send(Channel::Input, header, &Message::Input { inputs });
+        }
+    }
+
+    /// Store the predicted state of the current tick.
+    fn record(&mut self, world: &World, resources: &Resources, types: &efeengine_core::engine::types::TypeRegistry) {
+        let (Some(avatar), Some(replication)) = (self.mirror.entity(self.avatar), resources.get::<Replication>()) else { return };
+        if let Some(frame) = self.history.frames.back_mut().filter(|f| f.tick == self.tick) {
+            frame.state = read_state(world, types, &replication, avatar, |e| self.mirror.id_of(e));
+            frame.resources = save_resources(&replication, resources);
+        }
+    }
+
+    /// After the step's systems: record the final predicted state and move remote entities.
+    pub(crate) fn after_step(&mut self, engine: &mut Engine) {
+        if self.status != ClientStatus::Playing {
+            return;
+        }
+        let EngineState { world, types, resources, .. } = &mut engine.state;
+        self.record(world, resources, types);
+        if let Some(replication) = resources.get::<Replication>() {
+            self.interpolation.step(self.config.interpolation_delay, world, types, &replication, &self.mirror);
+        }
+    }
+}
