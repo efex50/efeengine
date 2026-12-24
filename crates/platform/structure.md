@@ -9,6 +9,7 @@ src/
   sync.rs         lock_nb: a Mutex lock that never Atomics.waits
   web_rt.rs       (wasm) job queues of the main thread and the I/O worker
   env.rs, process.rs
+  random.rs       random_bytes: OS source / crypto.getRandomValues
   time/{mod,native,web}.rs
   thread/{mod,pool,native,web}.rs, pool/tests.rs, worker.js, worker_event.js
   net/{mod,native,websocket,web}.rs
