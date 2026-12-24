@@ -1,6 +1,7 @@
 // Web page driver: loading screen, error screens, click-to-start, fullscreen, pause on hide.
 // Plain JS, no dependencies. {{CRATE}} is replaced when the site is assembled.
 import init, { __engine_start, send_message } from "./pkg/{{CRATE}}.js"
+import * as game from "./pkg/{{CRATE}}.js"
 import { BOOT_BUDGET, bootContext, loadManifest, preload } from "./boot.js"
 
 // ---- Switches. Each can also be overridden by a data-* attribute on <body> (value "on"/"off"). ----
@@ -32,6 +33,7 @@ const ENGINE_CONFIG = {
     // uiLayerId: "ui",     // optional; element the UI backend builds widgets in; default "ui"
     // externalApi: false,  // reserved
     // graphicsBackend: "auto", // "auto" | "webgpu" | "webgl"; auto = WebGL on desktop Linux
+    // env: {},             // variables the game reads with efeengine_platform::env::var
 }
 const WASM_URL = "./pkg/{{CRATE}}_bg.wasm"
 
@@ -498,6 +500,25 @@ async function loadContent() {
     window.__efeBoot = bootContext(manifest, files, await handshake())
 }
 
+// ---- Platform stores ----
+/** Boots the platform's stores for a game that uses efeengine-storage (or sets data-platform="on");
+ *  other games start without it. */
+async function bootPlatform() {
+    if (typeof game.efeStorageLoad !== "function" && document.body.dataset.platform !== "on") return
+    if (typeof game.efePlatformBoot !== "function") throw new Error("this build has no platform library")
+    // The crate name is the id that efeengine_storage::plugin!() uses.
+    const gameId = game.efeGameId?.() ?? document.body.dataset.gameId ?? "{{CRATE}}"
+    setStatus("Loading saved data...")
+    window.__efePlatform = await game.efePlatformBoot({
+        gameId,
+        wasmJsPath: ENGINE_CONFIG.wasmJsPath,
+        preloaded: window.__efeBoot.take(),
+        build: bootBuild,
+        env: ENGINE_CONFIG.env ?? {},
+    })
+    await game.efeStorageLoad?.(gameId)
+}
+
 // ---- Main ----
 function waitForStartClick() {
     return new Promise((resolve) => {
@@ -538,6 +559,7 @@ async function run() {
 
     try {
         await loadContent()
+        await bootPlatform()
     } catch (err) {
         showError("Could not load the game content", describe(err), "Check your connection and reload.")
         return

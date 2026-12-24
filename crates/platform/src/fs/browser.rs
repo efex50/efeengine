@@ -60,7 +60,7 @@ extern "C" {
     pub(super) fn efeRemembered(key: &str) -> Option<String>;
     pub(super) fn efeRemember(key: &str, value: &str);
     #[wasm_bindgen(catch)]
-    pub(super) async fn efePwaHandshake(protocol: u32, timeout_ms: f64) -> std::result::Result<JsValue, JsValue>;
+    pub(super) async fn efePwaHandshake(timeout_ms: f64) -> std::result::Result<JsValue, JsValue>;
 }
 
 /// Maps a JavaScript exception by its `name`.
@@ -136,6 +136,13 @@ impl WebAssets {
     pub(super) fn new(source: Source, files: impl IntoIterator<Item = (Key, Option<String>)>) -> Self {
         let assets = files.into_iter().map(|(key, hash)| (key, Asset { hash, data: Data::Unloaded })).collect();
         Self(Arc::new(Index { source, assets: Mutex::new(assets) }))
+    }
+
+    /// Content the page already holds; call before anyone reads the store.
+    pub(super) fn put(&self, key: &Key, bytes: Bytes) {
+        if let Some(asset) = lock_nb(&self.0.assets).get_mut(key) {
+            asset.data = Data::Loaded(bytes);
+        }
     }
 
     fn not_found(key: &Key) -> Error {

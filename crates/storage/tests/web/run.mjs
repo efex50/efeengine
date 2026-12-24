@@ -1,0 +1,130 @@
+// Saves in real browsers: builds examples/save_game.rs with the web template, then saves a scene and
+// a slot, and reads them back after a reload, offline and after an update.
+//
+//   (cd xtask/pwa-e2e && npm ci) && node crates/storage/tests/web/run.mjs [chromium firefox ...]
+//
+// Headless Firefox has no WebGL on some Linux hosts: HEADED=1 xvfb-run -a node .../run.mjs firefox
+import { execFileSync } from "node:child_process"
+import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises"
+import { createRequire } from "node:module"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { serve } from "../../../../xtask/pwa-e2e/server.mjs"
+import { deploy } from "../../../../xtask/pwa-e2e/site.mjs"
+
+const here = dirname(fileURLToPath(import.meta.url))
+const root = join(here, "../../../..")
+const playwright = createRequire(join(root, "xtask/pwa-e2e/package.json"))("playwright-core")
+const target = process.env.CARGO_TARGET_DIR ?? join(root, "target")
+const site = join(target, "storage-web-test")
+
+// ---- build ----
+execFileSync("cargo", ["build", "--release", "-p", "efeengine-storage", "--example", "save_game",
+    "--target", "wasm32-unknown-unknown", "-Z", "build-std=panic_abort,std"], { cwd: root, stdio: "inherit" })
+await rm(site, { recursive: true, force: true })
+await mkdir(site, { recursive: true })
+execFileSync("wasm-bindgen", ["--target", "web", "--out-dir", join(site, "pkg"), "--out-name", "save_game",
+    join(target, "wasm32-unknown-unknown/release/examples/save_game.wasm")], { stdio: "inherit" })
+const template = join(root, "templates/web")
+await cp(template, site, { recursive: true, filter: (from) => !from.endsWith("README.md") })
+for (const name of await readdir(template)) {
+    if (!/\.(js|html|webmanifest)$/.test(name)) continue
+    const text = await readFile(join(site, name), "utf8")
+    await writeFile(join(site, name), text.replaceAll("{{CRATE}}", "save_game").replaceAll("{{TITLE}}", "save test"))
+}
+const entity = `(components: { "Transform": { "position": [0.0, 0.0], "rotation": 0.0, "scale": [1.0, 1.0] } })`
+await writeFile(join(site, "asset-manifest.json"), JSON.stringify({ build_hash: "__EFE_BUILD_HASH__", files: {} }))
+const first = await deploy(site, { "scenes/level.ron": `Scene(format: 1, name: "level", entities: [${entity}])\n` })
+
+// ---- scenarios ----
+const LAUNCH = {
+    chromium: { args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] },
+    firefox: { firefoxUserPrefs: { "webgl.force-enabled": true } },
+}
+let failed = 0
+function check(name, ok, detail = "") {
+    if (!ok) failed++
+    console.log(`  ${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  (${detail})` : ""}`)
+}
+
+async function run(name) {
+    console.log(`\n${name}`)
+    const work = join(target, `storage-web-test-${name}`)
+    await rm(work, { recursive: true, force: true })
+    await cp(site, work, { recursive: true })
+    const server = await serve(work)
+    const browser = await playwright[name].launch({ headless: !process.env.HEADED, ...LAUNCH[name] })
+    const page = await (await browser.newContext()).newPage()
+    let logs = []
+    page.on("console", (m) => logs.push(m.text()))
+    page.on("pageerror", (e) => logs.push("pageerror " + e.message))
+
+    const waitLog = async (text) => {
+        for (let i = 0; i < 600; i++) {
+            const line = logs.find((l) => l.includes(text))
+            if (line) return line
+            await page.waitForTimeout(100)
+        }
+        throw new Error(`no log "${text}"; last: ${logs.slice(-12).join("\n")}`)
+    }
+    /** Starts the game of the loaded page and returns its boot report. */
+    const start = async () => {
+        await page.waitForFunction(() => {
+            const start = document.getElementById("start"), error = document.getElementById("error")
+            return (start && !start.hidden) || (error && !error.hidden)
+        }, null, { timeout: 120000 })
+        const error = await page.evaluate(() => (document.getElementById("error").hidden ? "" : document.getElementById("error").textContent))
+        if (error) throw new Error("error screen: " + error)
+        await page.click("#start")
+        return waitLog("E2E boot")
+    }
+    const reload = async () => { logs = []; await page.reload(); return start() }
+    const say = (what) => page.evaluate(async (w) => (await import("./pkg/save_game.js")).send_message({ Say: w }), what)
+    const saved = (line) => line.includes("scene=2 ") && line.includes("slot=Some(Ok(Some(7)))")
+
+    try {
+        await page.goto(server.url)
+        let report = await start()
+        check("first start reads the bundle", report.includes("scene=1 ") && report.includes("slot=Some(Ok(None))"), report)
+        check("persistent storage, ready before the game", !report.includes("Memory") && report.includes("status=Some((true, []))"))
+
+        await say("save")
+        await waitLog("E2E event Saved(File(")
+        await waitLog('E2E event Saved(Slot("slot"))')
+        report = await reload()
+        check("scene and slot are back after a reload", saved(report), report)
+        check("the installed (PWA) backend is used", report.includes("backend: Pwa") && report.includes("offline_bundle: true"))
+        const id = await page.evaluate(() => Object.keys(localStorage).find((k) => k.startsWith("efe-storage:")))
+        check("the game's own id names the storage", id?.endsWith("/efe-save-test"), id)
+
+        await server.down()
+        report = await reload()
+        check("scene and slot are back offline", saved(report) && report.includes("backend: Pwa"), report)
+        await server.up()
+
+        const second = await deploy(work, { "assets/v.txt": "two" })
+        await page.evaluate(async () => (await navigator.serviceWorker.ready).update())
+        await page.waitForFunction(() => window.__efePwa.hasUpdate(), null, { timeout: 60000 })
+        logs = []
+        await Promise.all([page.waitForEvent("load"), page.evaluate(() => { window.__efePwa.applyUpdate() })])
+        report = await start()
+        const build = await page.evaluate(() => window.__efeBoot.build)
+        check("the update is running", build === second && second !== first)
+        check("scene and slot are back after the update", saved(report), report)
+
+        await say("delete")
+        await waitLog("E2E event Deleted(File(")
+        report = await reload()
+        check("deleting the saved copy shows the bundled scene", report.includes("scene=1 "), report)
+    } catch (e) {
+        check("scenario", false, String(e.stack || e))
+    } finally {
+        await browser.close()
+        await server.down()
+    }
+}
+
+const browsers = process.argv.slice(2)
+for (const name of browsers.length ? browsers : ["chromium", "firefox"]) await run(name)
+console.log(failed ? `\n${failed} checks failed` : "\nall checks passed")
+process.exit(failed ? 1 : 0)

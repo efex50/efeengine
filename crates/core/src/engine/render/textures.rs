@@ -342,7 +342,8 @@ impl Textures {
     /// Read a PNG file and [`add`](Self::add) it. Native only (the web has no file system).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load_png(&mut self, path: impl AsRef<std::path::Path>) -> Result<TextureHandle, super::png::PngError> {
-        let bytes = std::fs::read(path.as_ref()).map_err(|e| super::png::PngError::Io(format!("{}: {e}", path.as_ref().display())))?;
+        let bytes = efeengine_platform::fs::native::read(path.as_ref(), u64::MAX)
+            .map_err(|e| super::png::PngError::Io(format!("{}: {e}", path.as_ref().display())))?;
         self.add_png(&bytes)
     }
 

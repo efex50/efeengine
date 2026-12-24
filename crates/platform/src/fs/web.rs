@@ -36,6 +36,11 @@ pub struct BootConfig {
     pub manifest: String,
     /// Keys to load before the game starts; an entry ending in `/` selects a whole directory.
     pub preload: Vec<String>,
+    /// Bundle files the page has already downloaded and verified; they are not fetched again.
+    pub preloaded: Vec<(String, Bytes)>,
+    /// The `build_hash` the page was loaded from. When given, only a service worker holding this
+    /// build selects the PWA backend.
+    pub build: Option<String>,
     /// Upper limit for the preloaded bytes.
     pub budget_bytes: u64,
     pub concurrency: usize,
@@ -57,6 +62,8 @@ impl BootConfig {
             base_url: None,
             manifest: "asset-manifest.json".into(),
             preload: Vec::new(),
+            preloaded: Vec::new(),
+            build: None,
             budget_bytes: 64 << 20,
             concurrency: 4,
             env: Vec::new(),
@@ -217,7 +224,7 @@ pub async fn boot(config: BootConfig, mut progress: impl FnMut(Progress)) -> Res
     }
 
     let base = efePageBase(config.base_url.as_deref().unwrap_or("")).map_err(|e| js_error(OP, e))?;
-    let build = pwa::detect(config.pwa_timeout_ms).await?;
+    let build = pwa::detect(config.pwa_timeout_ms, config.build.as_deref()).await?;
     let source = Source { base: base.clone(), cache: build.as_ref().map(|b| b.cache.clone()) };
 
     let manifest_url = super::browser::efeUrl(&base, &config.manifest).map_err(|e| js_error(OP, e))?;
@@ -261,7 +268,16 @@ pub async fn boot(config: BootConfig, mut progress: impl FnMut(Progress)) -> Res
     }
     wanted.sort();
     wanted.dedup();
+    let mut preloaded = Vec::with_capacity(config.preloaded.len());
+    for (path, bytes) in &config.preloaded {
+        let key = Key::parse(path)?;
+        files.entry(key.clone()).or_insert(None);
+        preloaded.push((key, bytes.clone()));
+    }
     let assets = WebAssets::new(source, files);
+    for (key, bytes) in preloaded {
+        assets.put(&key, bytes);
+    }
     preload(&assets, wanted, &config, &mut progress).await?;
 
     let scope = js_sys::encode_uri_component(&base_path(&base)).as_string().unwrap_or_default();
@@ -317,6 +333,16 @@ fn options_config(options: &JsValue) -> Result<BootConfig> {
     if let Some(n) = number("concurrency")? {
         config.concurrency = n as usize;
     }
+    config.build = string("build")?;
+    if let Some(map) = get("preloaded") {
+        let map = map.dyn_into::<js_sys::Map>().map_err(|_| invalid("preloaded"))?;
+        for entry in map.entries().into_iter() {
+            let pair = js_sys::Array::from(&entry.map_err(|_| invalid("preloaded"))?);
+            let path = pair.get(0).as_string().ok_or_else(|| invalid("preloaded"))?;
+            let data = pair.get(1).dyn_into::<js_sys::Uint8Array>().map_err(|_| invalid("preloaded"))?;
+            config.preloaded.push((path, data.to_vec().into()));
+        }
+    }
     if let Some(vars) = get("env") {
         let vars = vars.dyn_into::<js_sys::Object>().map_err(|_| invalid("env"))?;
         for pair in js_sys::Object::entries(&vars).iter() {
@@ -345,8 +371,9 @@ fn to_js_error(error: Error) -> JsValue {
     js.into()
 }
 
-/// [`boot`] for `main.js`. `options`: `{gameId, wasmJsPath, baseUrl, manifest, preload, budgetBytes,
-/// concurrency, env, persistence, allowFallback, pwaTimeoutMs}` (only `gameId` is required).
+/// [`boot`] for `main.js`. `options`: `{gameId, wasmJsPath, baseUrl, manifest, preload, preloaded,
+/// build, budgetBytes, concurrency, env, persistence, allowFallback, pwaTimeoutMs}` (only `gameId`
+/// is required). `preloaded` is a `Map<path, Uint8Array>`.
 /// Resolves to `{backend, persistence, offlineBundle, evictionProtected}`; rejects with an `Error`
 /// whose `name` is the [`ErrorKind`].
 #[wasm_bindgen(js_name = efePlatformBoot)]

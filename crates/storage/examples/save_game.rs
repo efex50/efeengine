@@ -1,0 +1,56 @@
+//! The game of the browser test (tests/web/run.mjs): it logs what it loads and saves or deletes
+//! when the page sends `{ "Say": "save" }` or `{ "Say": "delete" }`.
+
+use efeengine_core::engine::messages::Message;
+use efeengine_core::prelude::*;
+use efeengine_storage::{Saves, Storage, StorageEvent, StoragePlugin, StorageStatus};
+
+const SCENE: &str = "scenes/level.ron";
+
+efeengine_storage::web_game_id!("efe-save-test");
+
+fn report(engine: &mut Engine) {
+    let scene = engine.load_scene_file(SCENE).map(|e| e.len().to_string()).unwrap_or_else(|e| e.to_string());
+    let slot = engine.resources().get::<Saves>().map(|s| s.get_ron::<u32>("slot"));
+    let backend = engine.resources().get::<Storage>().map(|s| s.capabilities());
+    let status = engine.resources().get::<StorageStatus>().map(|s| (s.is_ready(), s.load_errors().to_vec()));
+    global_info(&format!("E2E boot scene={scene} slot={slot:?} caps={backend:?} status={status:?}"));
+}
+
+#[main]
+fn main() {
+    let mut engine = Engine::new("save test").expect("engine");
+    let plugin = StoragePlugin::new("efe-save-test").expect("storage");
+    engine.add_plugin(plugin).expect("storage plugin");
+    report(&mut engine);
+    engine.add_system(Stage::Update, |ctx| {
+        for event in ctx.events::<StorageEvent>().iter() {
+            global_info(&format!("E2E event {event:?}"));
+        }
+        let said: Vec<String> = ctx
+            .events::<Message>()
+            .iter()
+            .filter_map(|m| match m {
+                Message::Say(what) => Some(what.clone()),
+                _ => None,
+            })
+            .collect();
+        for what in said {
+            match what.as_str() {
+                "save" => ctx.commands.engine_task(|engine| {
+                    let entity = engine.spawn_scene_owned();
+                    let _ = engine.world_mut().insert_one(entity, Transform::default());
+                    let saved = efeengine_storage::save_scene(engine, SCENE);
+                    let slot = engine.resources().get::<Saves>().map(|s| s.set_ron("slot", &7_u32));
+                    global_info(&format!("E2E save scene={saved:?} slot={slot:?}"));
+                }),
+                "delete" => ctx.commands.engine_task(|engine| {
+                    let deleted = efeengine_storage::delete_overlay(engine, SCENE);
+                    global_info(&format!("E2E delete {deleted:?}"));
+                }),
+                _ => {}
+            }
+        }
+    });
+    engine.game_loop();
+}

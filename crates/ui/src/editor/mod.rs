@@ -906,7 +906,6 @@ impl Plugin for EditorPlugin {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            files::install_atomic_writes(engine);
             if let Some(package) = &self.package {
                 let workspace_root: std::path::PathBuf = self
                     .workspace_root

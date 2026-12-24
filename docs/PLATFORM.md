@@ -77,15 +77,19 @@ is not cross-origin isolated or `wasmJsPath` is missing.
 
 ### Service worker handshake (PWA backend)
 
-On `{type: "efe-build-info", protocol: 1}` with a port, the controlling service worker replies on it:
+The platform and `main.js` use one message. On `{type: "efe-hello"}` with a port, the controlling
+service worker (`templates/web/sw.js`) replies on it for the requesting page's own build:
 
 ```js
-{ type: "efe-build-info", protocol: 1, complete: true, cache: "<cache name>", build_hash: "<hash>" }
+{ build: "<hash>", complete: true, cache: "<cache name>" }
 ```
 
-`cache` holds the files and `asset-manifest.json` under their scope URLs; `build_hash` must equal the
-manifest's. No reply within 2 s, or `complete: false`, selects the plain web backend.
-`templates/web/sw.js` does not answer this yet.
+`cache` holds the files and `asset-manifest.json` under their scope URLs. The PWA backend is chosen
+only when `complete` is true and `build` equals the `build` option of the boot (the hash the page was
+loaded from), if given. No reply within 2 s selects the plain web backend.
+
+`main.js` runs this boot, with the files `boot.js` already downloaded as `preloaded`, for games that
+use `efeengine-storage` (see `docs/STORAGE.md`) or set `<body data-platform="on">`.
 
 ## Network and threads
 
