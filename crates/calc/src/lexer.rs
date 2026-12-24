@@ -122,20 +122,30 @@ impl<'a> Lexer<'a> {
         Lexer { src, pos: 0 }
     }
 
+    fn rest(&self) -> &'a str {
+        self.src.get(self.pos..).unwrap_or_default()
+    }
+    /// The source from `start` to the current position.
+    fn since(&self, start: usize) -> &'a str {
+        self.src.get(start..self.pos).unwrap_or_default()
+    }
+    fn advance(&mut self, bytes: usize) {
+        self.pos = self.pos.saturating_add(bytes);
+    }
     fn peek(&self) -> Option<char> {
-        self.src[self.pos..].chars().next()
+        self.rest().chars().next()
     }
     fn peek2(&self) -> Option<char> {
-        self.src[self.pos..].chars().nth(1)
+        self.rest().chars().nth(1)
     }
     fn bump(&mut self) -> Option<char> {
         let c = self.peek()?;
-        self.pos += c.len_utf8();
+        self.advance(c.len_utf8());
         Some(c)
     }
     fn eat(&mut self, c: char) -> bool {
         if self.peek() == Some(c) {
-            self.pos += c.len_utf8();
+            self.advance(c.len_utf8());
             true
         } else {
             false
@@ -146,14 +156,13 @@ impl<'a> Lexer<'a> {
             if !f(c) {
                 break;
             }
-            self.pos += c.len_utf8();
+            self.advance(c.len_utf8());
         }
     }
 
-    fn number(&mut self, start: usize) -> Result<TokenKind, CalcError> {
-        let bad =
-            |this: &Lexer| CalcError::new(CalcErrorKind::InvalidNumber(this.src[start..this.pos].to_string()), Span::new(start, this.pos));
-        let first = self.peek().unwrap();
+    /// A number literal; `first` is the digit at `start`.
+    fn number(&mut self, start: usize, first: char) -> Result<TokenKind, CalcError> {
+        let bad = |this: &Lexer| CalcError::new(CalcErrorKind::InvalidNumber(this.since(start).to_string()), Span::new(start, this.pos));
         let radix = match (first, self.peek2()) {
             ('0', Some('x' | 'X')) => Some(16),
             ('0', Some('b' | 'B')) => Some(2),
@@ -161,10 +170,10 @@ impl<'a> Lexer<'a> {
             _ => None,
         };
         if let Some(radix) = radix {
-            self.pos += 2;
+            self.advance(2);
             let ds = self.pos;
             self.take_while(is_ident_continue);
-            let digits: String = self.src[ds..self.pos].chars().filter(|&c| c != '_').collect();
+            let digits: String = self.since(ds).chars().filter(|&c| c != '_').collect();
             return i128::from_str_radix(&digits, radix)
                 .ok()
                 .filter(|_| !digits.starts_with('+') && !digits.starts_with('-'))
@@ -175,12 +184,11 @@ impl<'a> Lexer<'a> {
         let mut is_float = false;
         if self.peek() == Some('.') && self.peek2().is_some_and(|c| c.is_ascii_digit()) {
             is_float = true;
-            self.pos += 1;
+            self.advance(1);
             self.take_while(|c| c.is_ascii_digit() || c == '_');
         }
         if matches!(self.peek(), Some('e' | 'E')) {
-            let rest = &self.src[self.pos + 1..];
-            let mut it = rest.chars();
+            let mut it = self.rest().chars().skip(1);
             let c1 = it.next();
             let ok = match c1 {
                 Some(c) if c.is_ascii_digit() => true,
@@ -189,9 +197,9 @@ impl<'a> Lexer<'a> {
             };
             if ok {
                 is_float = true;
-                self.pos += 1;
+                self.advance(1);
                 if matches!(self.peek(), Some('+' | '-')) {
-                    self.pos += 1;
+                    self.advance(1);
                 }
                 self.take_while(|c| c.is_ascii_digit());
             }
@@ -201,7 +209,7 @@ impl<'a> Lexer<'a> {
             self.take_while(is_ident_continue);
             return Err(bad(self));
         }
-        let text: String = self.src[start..self.pos].chars().filter(|&c| c != '_').collect();
+        let text: String = self.since(start).chars().filter(|&c| c != '_').collect();
         if is_float {
             text.parse::<f64>().ok().filter(|x| x.is_finite()).map(TokenKind::Float).ok_or_else(|| bad(self))
         } else {
@@ -212,15 +220,15 @@ impl<'a> Lexer<'a> {
 
 impl TokenSource for Lexer<'_> {
     fn next_token(&mut self) -> Result<Option<Token>, CalcError> {
+        use TokenKind::*;
         self.take_while(char::is_whitespace);
         let start = self.pos;
         let Some(c) = self.peek() else { return Ok(None) };
-        use TokenKind::*;
         let kind = if c.is_ascii_digit() {
-            self.number(start)?
+            self.number(start, c)?
         } else if is_ident_start(c) {
             self.take_while(is_ident_continue);
-            Ident(self.src[start..self.pos].to_string())
+            Ident(self.since(start).to_string())
         } else {
             self.bump();
             match c {

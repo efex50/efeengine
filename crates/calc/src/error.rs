@@ -57,15 +57,15 @@ impl CalcError {
         let start = self.span.start.min(src.len());
         let end = self.span.end.clamp(start, src.len());
         let (start, end) = (floor_boundary(src, start), floor_boundary(src, end));
-        let col = src[..start].chars().count();
-        let width = src[start..end].chars().count().max(1);
+        let col = src.get(..start).map_or(0, |s| s.chars().count());
+        let width = src.get(start..end).map_or(0, |s| s.chars().count()).max(1);
         format!("error: {}\n  {}\n  {}{}", self.kind, src, " ".repeat(col), "^".repeat(width))
     }
 }
 
 fn floor_boundary(s: &str, mut i: usize) -> usize {
     while !s.is_char_boundary(i) {
-        i -= 1;
+        i = i.saturating_sub(1);
     }
     i
 }
