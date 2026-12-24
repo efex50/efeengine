@@ -1,0 +1,34 @@
+# PWA end-to-end tests
+
+Real browsers against an example's web build, served without COOP/COEP headers from a copy that the
+tests change the way a new deployment would.
+
+```sh
+cd xtask/pwa-e2e && npm ci
+npx playwright-core install chromium firefox          # once
+node run.mjs --build                                   # ruin_blade, xtask build
+node run.mjs ruin_blade --build --frontend xtask,web.py
+node run.mjs coin_dash --only core --browser chromium  # an existing dist/coin_dash
+node --test boot.test.mjs                              # templates/web/boot.js, no browser
+```
+
+Headless Firefox has no WebGL on some Linux hosts:
+
+```sh
+xvfb-run -a -s "-screen 0 1280x800x24 +extension GLX" node run.mjs --headed
+```
+
+Screenshots are written to `out/`. CI runs the Chromium half: `.github/workflows/pwa.yml`.
+
+| Scenario (`--only`) | File | Checks |
+|---|---|---|
+| `core` | `core.mjs` | manifest, icons, installability (Chromium), precache, offline reload, delta update with two tabs, isolation error; for an example with a `.efproj`, its branding (the expected values are in `run.mjs`) |
+| `saves` | `saves.mjs` | ruin_blade's sound setting over a reload, offline and an update |
+| `upgrade` | `upgrade.mjs` | from the previous worker and page (`previous/`, `templates/web` at commit 3505cbc) to the current ones: no mixed versions, old cache removed, setting kept |
+| `corrupt` | `corrupt.mjs` | a corrupted or cut off wasm during an update leaves the old version running; the update installs once the server is repaired |
+
+`saves`, `upgrade` and `corrupt` need the sound setting, so they only run for `ruin_blade`, once per
+browser (the worker and page are the same from every frontend).
+
+When the service worker or `main.js` changes in a way that players' browsers will have to upgrade
+from, copy the released files into `previous/`.
