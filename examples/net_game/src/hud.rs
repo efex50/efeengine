@@ -24,8 +24,8 @@ const COLUMN_GAP: f32 = 6.0;
 const ROW_WIDTH: f32 = COLUMNS[0] + COLUMNS[1] + COLUMNS[2] + 2.0 * COLUMN_GAP;
 const WIDTH: f32 = ROW_WIDTH + 2.0 * PAD;
 const INSET: f32 = 8.0;
-/// The web page has its fullscreen button in the same corner.
-const INSET_TOP: f32 = if cfg!(target_family = "wasm") { 36.0 } else { INSET };
+/// The web page has its fullscreen button in the same corner, 10 px from the top and 36 px high.
+const INSET_TOP: f32 = if cfg!(target_family = "wasm") { 10.0 + 36.0 + INSET } else { INSET };
 
 const TEXT: [f32; 4] = [0.92, 0.94, 0.96, 1.0];
 const OWN_TEXT: [f32; 4] = [1.0, 0.9, 0.35, 1.0];
