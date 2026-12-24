@@ -134,6 +134,9 @@ mod tests {
             assert_eq!(fs::read(out.join(&rel)).unwrap(), fs::read(tpl.join(&rel)).unwrap(), "{rel}");
         }
         assert!(out.join("sw.js").is_file() && !out.join("README.md").exists());
+        for name in ["isolation.js", "coi-serviceworker.min.js", "coi-serviceworker.LICENSE.txt"] {
+            assert_eq!(fs::read(out.join(name)).unwrap(), fs::read(tpl.join(name)).unwrap(), "{name}");
+        }
         fs::remove_dir_all(&out).unwrap();
     }
 }

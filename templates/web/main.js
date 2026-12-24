@@ -4,6 +4,9 @@ import init, { __engine_start, send_message } from "./pkg/{{CRATE}}.js"
 import * as game from "./pkg/{{CRATE}}.js"
 import { BOOT_BUDGET, bootContext, loadManifest, preload } from "./boot.js"
 import { setupMods } from "./mods.js"
+import {
+    FALLBACK, configureFallback, installFailure, isFallback, isolationProblem, session, useFallback, waitForActive,
+} from "./isolation.js"
 
 // ---- Switches. Each can also be overridden by a data-* attribute on <body> (value "on"/"off"). ----
 const CONFIG = {
@@ -13,6 +16,7 @@ const CONFIG = {
     pauseWhenHidden: true,    // send Message::Stop / Message::Start when the tab is hidden / shown
     serviceWorker: true,      // register sw.js: offline cache, updates, COOP/COEP on hosts without headers
     requireIsolation: true,   // the wasm uses shared memory: off only for a build without threads
+    coiFallback: true,        // isolate with coi-serviceworker.min.js when sw.js cannot install
     bootBudget: BOOT_BUDGET,  // bytes of scenes, prefabs, scripts and mods loaded before the start
 }
 const attr = (name, key) => {
@@ -21,7 +25,7 @@ const attr = (name, key) => {
 }
 attr("clickToStart", "clickToStart"); attr("fullscreenButton", "fullscreenButton")
 attr("pauseHidden", "pauseWhenHidden"); attr("sw", "serviceWorker")
-attr("requireIsolation", "requireIsolation")
+attr("requireIsolation", "requireIsolation"); attr("coiFallback", "coiFallback")
 const budgetMb = Number(document.body.dataset.bootBudget) // data-boot-budget, in MB
 if (budgetMb > 0) CONFIG.bootBudget = budgetMb * 1048576
 
@@ -41,6 +45,7 @@ const WASM_URL = "./pkg/{{CRATE}}_bg.wasm"
 const $ = (id) => document.getElementById(id)
 const stage = $("stage"), canvas = $("canvas")
 let failed = false
+let isolationFailure = null // set when both sw.js and the fallback failed
 
 // ---- Error screen ----
 function showError(title, message, hint) {
@@ -159,16 +164,20 @@ function checkEnvironment() {
     }
     if (CONFIG.requireIsolation && !self.crossOriginIsolated) {
         // Shared wasm memory cannot be instantiated without isolation; fewer threads would not help.
-        const why = !self.isSecureContext
-            ? "The page is not served from https or localhost, so neither the server's headers nor the " +
-              "service worker can isolate it. Open it over https."
-            : !CONFIG.serviceWorker || !("serviceWorker" in navigator)
-                ? "The server must send the headers below (the service worker that could add them is " +
-                  "switched off or unsupported)."
-                : "The server sends no isolation headers and the service worker could not add them. Reload " +
-                  "once; in a private window or with site data blocked, use a normal window."
+        const why = {
+            "insecure": "The page is not served from https or localhost, so neither the server's headers " +
+                "nor the service worker can isolate it. Open it over https.",
+            "no-worker": "The server must send the headers below (the service worker that could add them " +
+                "is switched off or unsupported).",
+            "embedded": "The game is embedded in a page that is not cross-origin isolated. The embedding " +
+                "page must send the headers below and give the frame allow=\"cross-origin-isolated\", or " +
+                "open the game in its own tab.",
+            "sw-failed": "The server sends no isolation headers and the service worker could not add them. " +
+                "Reload once; in a private window or with site data blocked, use a normal window.",
+        }[isolationProblem(CONFIG.serviceWorker)]
+        const headers = "Cross-Origin-Opener-Policy: same-origin\nCross-Origin-Embedder-Policy: require-corp"
         showError("This page is not cross-origin isolated",
-            "Cross-Origin-Opener-Policy: same-origin\nCross-Origin-Embedder-Policy: require-corp", why)
+            isolationFailure ? `${headers}\n\n${isolationFailure}` : headers, why)
         return false
     }
     return true
@@ -264,7 +273,8 @@ let offlineBuild = null // build_hash the worker holds completely for this page
 /** Asks the controlling worker about the cache it serves this page from. */
 function hello() {
     const controller = navigator.serviceWorker?.controller
-    if (!controller) return Promise.resolve(null)
+    // The fallback holds no files and would not answer.
+    if (!controller || isFallback(controller)) return Promise.resolve(null)
     return new Promise((resolve) => {
         const { port1, port2 } = new MessageChannel()
         const done = (value) => { clearTimeout(timer); port1.close(); resolve(value) }
@@ -352,8 +362,10 @@ function watchForUpdates(reg) {
     const track = (worker) => {
         if (!worker) return
         const check = () => {
-            // "installed" with a controller: an update. Without one it is the first install.
-            if (worker.state === "installed" && navigator.serviceWorker.controller) offer(worker)
+            // "installed" with a controller: an update. Without one it is the first install. Over the
+            // fallback it is no update either, and SKIP_WAITING must not be sent: Chromium can then keep
+            // the fallback busy for good and hang the next load. sw.js takes over when the tabs close.
+            if (worker.state === "installed" && navigator.serviceWorker.controller && !isFallback(reg.active)) offer(worker)
             else if (worker === waitingWorker) offer(null) // activated or replaced
         }
         worker.addEventListener("statechange", check)
@@ -362,27 +374,6 @@ function watchForUpdates(reg) {
     if (reg.waiting && navigator.serviceWorker.controller) track(reg.waiting)
     track(reg.installing)
     reg.addEventListener("updatefound", () => track(reg.installing))
-}
-
-/** Resolves when the registration has an active worker; rejects if its install fails. */
-function waitForActive(reg) {
-    return new Promise((resolve, reject) => {
-        if (reg.active) return resolve()
-        const worker = reg.installing || reg.waiting
-        if (!worker) return reject(new Error("no service worker is installing"))
-        const check = () => {
-            if (worker.state === "activated") resolve()
-            else if (worker.state === "redundant") reject(new Error("service worker install failed"))
-        }
-        worker.addEventListener("statechange", check)
-        check()
-    })
-}
-
-const session = {
-    get: (k) => { try { return sessionStorage.getItem(k) } catch { return null } },
-    set: (k, v) => { try { sessionStorage.setItem(k, v); return true } catch { return false } },
-    remove: (k) => { try { sessionStorage.removeItem(k) } catch { /* storage blocked */ } },
 }
 
 /** Returns true when the page is reloading and startup must stop. */
@@ -410,28 +401,52 @@ async function setupServiceWorker() {
             handshake()
         }
     })
-    try {
-        const ready = navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).then((reg) => {
-            registration = reg
-            watchForUpdates(reg)
-            return reg
+    const controller = navigator.serviceWorker.controller
+    if (isFallback(controller)) configureFallback(controller)
+    const reported = installFailure()
+    let warned = false
+    const underFallback = (reason) => {
+        if (warned || !isFallback(navigator.serviceWorker.controller)) return
+        warned = true
+        console.warn(`sw: sw.js failed to install (${reason}); ${FALLBACK} isolates the page, without offline support`)
+    }
+    reported.then(underFallback)
+
+    const ready = navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).then((reg) => {
+        registration = reg
+        watchForUpdates(reg)
+        return reg
+    })
+    if (self.crossOriginIsolated) {
+        ready.catch((e) => {
+            underFallback(e.message)
+            console.warn("sw registration failed", e)
         })
-        if (self.crossOriginIsolated) {
-            ready.catch((e) => console.warn("sw registration failed", e))
-            return false // do not delay the start
-        }
-        // Not isolated: the server sends no COOP/COEP. Once the worker is active, reload so that the
-        // page itself is served through it; guard against loops.
-        setStatus("Preparing...")
-        await waitForActive(await ready)
-        if (!session.get("efe-coi-reloaded") && session.set("efe-coi-reloaded", "1")) {
-            location.reload()
-            return true
+        return false // do not delay the start
+    }
+    // Not isolated: the server sends no COOP/COEP. Once the worker is active, reload so that the
+    // page itself is served through it; guard against loops.
+    setStatus("Preparing...")
+    let reason = null
+    try {
+        const reg = await ready
+        if (!isFallback(reg.active)) {
+            await waitForActive(reg)
+            if (!session.get("efe-coi-reloaded") && session.set("efe-coi-reloaded", "1")) {
+                location.reload()
+                return true
+            }
+            return false
         }
     } catch (e) {
         console.warn("sw failed", e)
+        // The worker knows why its install failed; the message may trail the state change.
+        reason = await Promise.race([reported, new Promise((r) => setTimeout(r, 1000, e.message))])
     }
-    return false
+    if (!CONFIG.coiFallback) return false
+    const { reloading: restart, error } = await useFallback()
+    if (error) isolationFailure = `sw.js: ${reason ?? "did not take over"}\n${FALLBACK}: ${error}`
+    return !!restart
 }
 
 // ---- Fullscreen (on #stage so the overlays and canvas go together) ----

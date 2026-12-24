@@ -20,6 +20,9 @@ Page shell used by `scripts/web.sh` to publish an example as a wasm web app.
 - `audio-worklet.js`: the `AudioWorkletProcessor` (`efe-ring-player`) of `efeengine-audio`'s web backend; loaded with `audioWorklet.addModule` next to the page, unused by games without audio.
 - `sw.js`: the one service worker: offline cache, delta updates and COOP/COEP (see "PWA" and
   "COOP / COEP"). No third-party code.
+- `isolation.js`: why a page is not isolated, and the switch to the fallback worker.
+- `coi-serviceworker.min.js`: the fallback worker, third party (coi-serviceworker, MIT, unmodified;
+  `coi-serviceworker.LICENSE.txt`). See "COOP / COEP". Only its worker half is used.
 - `manifest.webmanifest`, `icons/`: web app manifest and placeholder icons.
 - `embed.html`: documented iframe snippet for portals (not needed by the game itself).
 - `favicon.ico`
@@ -34,6 +37,7 @@ Page shell used by `scripts/web.sh` to publish an example as a wasm web app.
 | `fullscreenShortcut` | `"Alt+Enter"` | | `""` disables it |
 | `pauseWhenHidden` | `true` | `data-pause-hidden="off"` | send `Message::Stop` / `Message::Start` on `visibilitychange` |
 | `serviceWorker` | `true` | `data-sw="off"` | register `sw.js` (offline, updates, COOP/COEP) |
+| `coiFallback` | `true` | `data-coi-fallback="off"` | use `coi-serviceworker.min.js` when `sw.js` cannot install |
 
 The engine start-up config (`threads`, `canvasId`, `uiLayerId`, `graphicsBackend`, ...) is `ENGINE_CONFIG`.
 
@@ -145,8 +149,8 @@ against a server without COOP/COEP (Playwright; Firefox needs a display for WebG
 
 ## PWA: offline and updates
 
-The web build writes `asset-manifest.json` (SHA-256 of every served file; not `sw.js`, itself or
-`_headers`) and stamps its `build_hash` into `sw.js`. `sw.js` caches those files in
+The web build writes `asset-manifest.json` (SHA-256 of every served file; not the two workers,
+itself or `_headers`) and stamps its `build_hash` into `sw.js`. `sw.js` caches those files in
 `efe-app:<scope>:<build_hash>`; an update downloads only changed files, then waits. The page shows
 "Update available" and switches on "Reload" (or after all its tabs are closed).
 
@@ -193,6 +197,27 @@ The engine's thread pool needs `SharedArrayBuffer`, so every response should car
   headers. `main.js` waits for the first install and reloads the page once (needs https or
   localhost).
 - Without any of this the page shows the isolation error.
+
+### Fallback worker
+
+`sw.js` installs only when every file of `asset-manifest.json` downloads and matches its hash. With a
+file missing or rewritten by the host, no manifest or a full quota it never becomes active, so
+nothing adds the headers. Then, if the page is not isolated (secure context) and the scope has no
+active worker, `main.js` registers `coi-serviceworker.min.js`, which only adds headers, and reloads
+once per session. The console has one warning with the reason `sw.js` failed; if both fail, the error
+screen names both. No offline support under it, and `offlineBundle()` stays `false`.
+
+`sw.js` is tried again on every load. Once it installs it waits, and takes over when every tab of
+the game has been closed; from that visit offline works. There is no "Update available" prompt, and
+the page does not send `SKIP_WAITING`: Chromium sometimes keeps the fallback active under an open
+page anyway, and the next reload then hangs. A working `sw.js` is never replaced: a broken update of
+an installed game leaves the old version running.
+
+The fallback sends `Cross-Origin-Embedder-Policy: credentialless` to Chromium and Firefox and
+`require-corp` elsewhere; `sw.js` and `_headers` always send `require-corp`.
+
+In a frame it is only used when the top page is same-origin and isolated: under a page that is not
+isolated no worker can isolate the frame, and the error screen says that the game is embedded.
 
 ## Embedding in an iframe
 

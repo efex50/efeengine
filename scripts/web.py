@@ -23,8 +23,9 @@ WASM_TARGET = "wasm32-unknown-unknown"
 ASSET_MANIFEST = "asset-manifest.json"
 BUILD_HASH_PLACEHOLDER = "__EFE_BUILD_HASH__"
 CONTENT_DIRS = ("assets", "scenes", "prefabs")
-# Not precached: the worker, the manifest itself, and host configuration that is not served.
-NOT_PRECACHED = ("sw.js", ASSET_MANIFEST, "_headers")
+# Not precached: the workers (the browser fetches them itself; a host that damages the fallback must
+# not stop sw.js from installing), the manifest itself, and host configuration that is not served.
+NOT_PRECACHED = ("sw.js", "coi-serviceworker.min.js", ASSET_MANIFEST, "_headers")
 
 
 class WebError(Exception):

@@ -1,7 +1,7 @@
 // End to end PWA checks of one example's web build (docs/PWA_PLAN.md P5.3), see README.md.
 //
 //   node run.mjs [example] [--build] [--frontend xtask,web.py] [--dist DIR]
-//                [--only core,saves,upgrade,corrupt] [--browser chromium,firefox] [--headed]
+//                [--only core,saves,upgrade,corrupt,fallback] [--browser chromium,firefox] [--headed]
 import { execFileSync } from "node:child_process"
 import { cp, rm, readFile } from "node:fs/promises"
 import { existsSync } from "node:fs"
@@ -9,6 +9,7 @@ import { join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { core } from "./core.mjs"
 import { corrupt } from "./corrupt.mjs"
+import { fallback } from "./fallback.mjs"
 import { check, failed, here, out } from "./lib.mjs"
 import { saves } from "./saves.mjs"
 import { upgrade } from "./upgrade.mjs"
@@ -20,7 +21,7 @@ const { values: opts, positionals } = parseArgs({
         build: { type: "boolean" }, dist: { type: "string" }, headed: { type: "boolean" },
         browser: { type: "string", default: "chromium,firefox" },
         frontend: { type: "string", default: "xtask" },
-        only: { type: "string", default: "core,saves,upgrade,corrupt" },
+        only: { type: "string", default: "core,saves,upgrade,corrupt,fallback" },
     },
 })
 const example = positionals[0] || "ruin_blade"
@@ -58,7 +59,8 @@ for (const frontend of frontends) dists.push([frontend, await distOf(frontend)])
 
 if (dists.length > 1) {
     console.log("\nfrontends")
-    for (const file of ["index.html", "manifest.webmanifest", "sw.js", "main.js", "boot.js", "icons/icon-192.png",
+    for (const file of ["index.html", "manifest.webmanifest", "sw.js", "main.js", "boot.js", "isolation.js",
+        "coi-serviceworker.min.js", "icons/icon-192.png",
         "icons/icon-512.png", "icons/icon-maskable-512.png", "icons/apple-touch-icon.png"]) {
         // The build hash differs with the wasm; everything else is the same file.
         const read = async (dist) => (await readFile(join(dist, file), "latin1")).replace(/(BUILD_HASH = )"\w+"/, "$1")
@@ -76,6 +78,7 @@ for (const name of opts.browser.split(",")) {
         if (only.includes("saves")) await saves(run)
         if (only.includes("upgrade")) await upgrade(run)
         if (only.includes("corrupt")) await corrupt(run)
+        if (only.includes("fallback")) await fallback(run)
     }
 }
 console.log(failed ? `\n${failed} check(s) failed` : "\nall checks passed")

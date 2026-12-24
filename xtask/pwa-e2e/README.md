@@ -26,8 +26,9 @@ Screenshots are written to `out/`. CI runs the Chromium half: `.github/workflows
 | `saves` | `saves.mjs` | ruin_blade's sound setting over a reload, offline and an update |
 | `upgrade` | `upgrade.mjs` | from the previous worker and page (`previous/`, `templates/web` at commit 3505cbc) to the current ones: no mixed versions, old cache removed, setting kept |
 | `corrupt` | `corrupt.mjs` | a corrupted or cut off wasm during an update leaves the old version running; the update installs once the server is repaired |
+| `fallback` | `fallback.mjs` | a build file missing, rewritten or no manifest: the fallback worker isolates and `sw.js` takes over on a later visit; healthy build, broken update, `data-coi-fallback="off"`, both workers failing, embedded in a page that is not isolated |
 
-`saves`, `upgrade` and `corrupt` need the sound setting, so they only run for `ruin_blade`, once per
+`saves`, `upgrade`, `corrupt` and `fallback` only run for `ruin_blade` (the sound setting, its files), once per
 browser (the worker and page are the same from every frontend).
 
 When the service worker or `main.js` changes in a way that players' browsers will have to upgrade

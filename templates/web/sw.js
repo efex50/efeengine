@@ -148,6 +148,10 @@ self.addEventListener("install", (e) => e.waitUntil((async () => {
         // The old version keeps working. Never delete a cache an active worker may be using.
         if (!existed) await caches.delete(CACHE)
         console.error("sw: install failed", err)
+        // The pages report it: main.js names the reason when it has to use the fallback worker.
+        for (const client of await windows()) {
+            if (client.url.startsWith(SCOPE)) client.postMessage({ type: "efe-install-failed", reason: String(err.message || err) })
+        }
         throw err
     }
 })()))
