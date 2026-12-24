@@ -103,7 +103,7 @@ crates/core
 │       │   ├── system.rs           `Script` component and `script_system` (first in `Update`, `init`/`frame`/per-entity `entry`, parallel lanes)
 │       │   ├── load.rs             `Engine::load`, `load_input`, `LoadInput`, `Loaded`, `LoadError`, `ModSource`, `ModItem`, `ModBody`, native `DirSource`, `AssetHandler`
 │       │   ├── reload.rs           `reload_mods`, `reload_mod`, `unload_mods`, transitive dependent swap & rollback
-│       │   ├── cache.rs            `ScriptCache`, `CacheConfig`, `CacheDir`, `CacheStats`, `CACHE_FORMAT` (memory + disk `.efvm`/`.deps` caches)
+│       │   ├── cache.rs            `ScriptCache`, `CacheConfig`, `CacheDir`, `CacheStats`, `CACHE_FORMAT` (memory + disk `.efvm`/`.deps` caches; unit tests in `cache/tests.rs`)
 │       │   ├── buke_rt.rs          `BukeHeap` (generational slots, `str`/`bytes`/`List`/`Dict`/`Int64`/`Entity`), quotas, mark-sweep GC run in `drive()` on the yield threshold with precise root maps, `pin`/`unpin`, output buffer
 │       │   ├── buke_api.rs         `buke` namespace v1 (owner `engine`), exempt from the grant intersection in `link()` / `negotiate()`
 │       │   └── repl.rs             `ReplSession` (session-owned heap moved into `$repl` while an eval runs, pinned session `Dict`), `eval(cx, src)` / `eval_engine(engine, src)`
@@ -224,7 +224,7 @@ Without `client`: the engine is always headless (`headless` forced on, `offscree
   - `mods.rs` & `provides.rs`: modules with section 13 interfaces define `<name>` namespaces, validate copied structs, register typed `ScriptEvent`s and provide trampolines (8-aligned scratch copy ABI), track dependents, and support `unload` / `unload_cascade`.
   - `components.rs`: parses `[[meta.component]]` from `mod.toml`, registers `mod:<mod>/<Name>` dynamic components in `TypeRegistry` and `hecs::World`, tracks script-spawned entities with `SpawnedBy(ModuleId)`, despawns/unregisters on unload, and migrates compatible/changed layouts on swap.
   - `packages.rs`, `load.rs`, `reload.rs`: `Engine::load` / `load_input` handle `Efa`, `Efvm`, `Package` (`.efmod`), and `Folder` (`mod.toml` + `.efa` or native `wasm-mods` `.wasm`). Packages and folder mods enforce game matching, id-clash checks, dependency resolution (`efemod::resolve`), `ModPolicy` (`Grant` limits on namespaces, budget, memory pages, JIT, component types/sizes), and `AssetHandler` `check`/`commit`/`unload` hooks. `ModSource` / `DirSource` support batch `load_mods`, `reload_mods` (with transitive dependent rebuild/swap and rollback), and `unload_mods`.
-  - `cache.rs`: `ScriptCache` provides a 64 MiB blake3-keyed memory cache for decoded modules/packages and a disk cache (`<cache>/efa/v2/<xx>/<hash>.{efvm,deps}`) for `.efa`/folder compiles and `.wasm` translations.
+  - `cache.rs`: `ScriptCache` provides a 64 MiB blake3-keyed memory cache for decoded modules/packages and a disk cache (`<cache>/efa/v{CACHE_FORMAT}/<xx>/<hash>.{efvm,deps}`) for `.efa`/folder compiles and `.wasm` translations. Keys include a hash of the compiler crates' sources (`EFE_COMPILER_ID`, from `build.rs`), so a compiler change invalidates entries without a version bump. Host access goes through `efeengine-platform`; any cache failure is a miss.
   - `jit` feature (native only): `Scripting::attach_backend` enables `efevm_jit` per slot according to `EngineConfig::script_backend` (`Auto | Jit | Interpreter`) and `Grant::jit` (default `false` for mods).
 
 ### Scenes, prefabs, editor reflection, and schema (`scene/`, `scene_format/`, `prefab.rs`, `inspect.rs`, `schema.rs`)
