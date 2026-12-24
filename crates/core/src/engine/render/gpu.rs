@@ -93,7 +93,8 @@ pub(crate) fn plan_resize(size: (u32, u32)) -> ResizePlan {
 /// over whatever mode the driver lists first, so vsync paces native frames by default.
 pub(crate) fn pick_present_mode(caps: &wgpu::SurfaceCapabilities) -> wgpu::PresentMode {
     #[cfg(not(target_family = "wasm"))]
-    if let Some(mode) = std::env::var("EFE_PRESENT_MODE").ok().as_deref().map(str::trim).and_then(parse_present_mode)
+    if let Some(mode) =
+        efeengine_platform::env::var("EFE_PRESENT_MODE").ok().flatten().as_deref().map(str::trim).and_then(parse_present_mode)
         && caps.present_modes.contains(&mode)
     {
         return mode;
@@ -397,7 +398,10 @@ async fn offscreen_adapter() -> Result<(Instance, Adapter), String> {
         .request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::default(),
             compatible_surface: None,
-            force_fallback_adapter: std::env::var_os("EFE_CAPTURE_SOFTWARE").is_some_and(|v| !v.is_empty() && v != "0"),
+            force_fallback_adapter: efeengine_platform::env::var_os("EFE_CAPTURE_SOFTWARE")
+                .ok()
+                .flatten()
+                .is_some_and(|v| !v.is_empty() && v != "0"),
             apply_limit_buckets: false,
         })
         .await
@@ -447,7 +451,7 @@ async fn native_adapter(window: &GameWindowManager) -> Result<(Instance, Surface
     use crate::config::GpuMode;
     // Test hook: pretend no adapter exists (this is how the `auto` -> SDL fallback is tested on
     // a machine that has a GPU). `wgpu` / `wgpu-gl` then fail, `auto` falls back to SDL mode.
-    if std::env::var_os("EFE_TEST_NO_WGPU").is_some_and(|v| !v.is_empty() && v != "0") {
+    if efeengine_platform::env::var_os("EFE_TEST_NO_WGPU").ok().flatten().is_some_and(|v| !v.is_empty() && v != "0") {
         return Err("no wgpu adapter (forced by EFE_TEST_NO_WGPU)".to_string());
     }
     let sets: &[(wgpu::Backends, &str)] = match GpuMode::effective() {

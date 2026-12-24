@@ -14,6 +14,7 @@ mod sink;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use efeengine_platform::{fs::native as fs, time::Instant};
 use serde::Serialize;
 
 use super::{Engine, Lifecycle};
@@ -66,7 +67,7 @@ impl CaptureConfig {
 
     /// The capture asked for by the environment; `Ok(None)` without `EFE_CAPTURE`.
     pub fn from_env() -> Result<Option<Self>, String> {
-        Self::from_vars(|k| std::env::var(k).ok().filter(|v| !v.trim().is_empty()))
+        Self::from_vars(|k| efeengine_platform::env::var(k).ok().flatten().filter(|v| !v.trim().is_empty()))
     }
 
     fn from_vars(var: impl Fn(&str) -> Option<String>) -> Result<Option<Self>, String> {
@@ -158,9 +159,9 @@ pub fn run(engine: &mut Engine, cfg: &CaptureConfig) -> Result<CaptureReport, St
     if !engine.config().offscreen {
         return Err("capture needs an engine created with `offscreen: true`".into());
     }
-    std::fs::create_dir_all(&cfg.dir).map_err(|e| format!("cannot create {}: {e}", cfg.dir.display()))?;
+    fs::create_dir_all(&cfg.dir).map_err(|e| format!("cannot create {}: {e}", cfg.dir.display()))?;
     // A report from an earlier run must not pass for this one's.
-    let _ = std::fs::remove_file(cfg.dir.join("report.json"));
+    let _ = fs::remove_file(&cfg.dir.join("report.json"));
     engine.close_api();
     if engine.gpu.is_none() {
         pollster::block_on(engine.init_graphics());
@@ -181,7 +182,7 @@ pub fn run(engine: &mut Engine, cfg: &CaptureConfig) -> Result<CaptureReport, St
 
     let dt = 1.0 / cfg.fps as f64;
     let total = cfg.frames();
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     let (mut frames, mut mixed) = (0u64, 0u64);
     for i in 0..total {
         let t = i as f64 * dt;
@@ -231,7 +232,7 @@ pub fn run(engine: &mut Engine, cfg: &CaptureConfig) -> Result<CaptureReport, St
         if cfg.realtime
             && let Some(rest) = std::time::Duration::from_secs_f64(t + dt).checked_sub(started.elapsed())
         {
-            std::thread::sleep(rest);
+            efeengine_platform::thread::sleep(rest);
         }
     }
 
@@ -243,7 +244,7 @@ pub fn run(engine: &mut Engine, cfg: &CaptureConfig) -> Result<CaptureReport, St
     let report = CaptureReport { size, fps: cfg.fps, frames, quit_early: frames < total, adapter, entities, shots, video, audio };
     let json = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
     let path = cfg.dir.join("report.json");
-    std::fs::write(&path, json).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    fs::write_atomic(&path, json.as_bytes()).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     Ok(report)
 }
 

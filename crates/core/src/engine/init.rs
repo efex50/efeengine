@@ -50,8 +50,12 @@ impl Engine {
         // `EFE_API_EXPORT=<path>` or `--efe-api-export=<path>`: write the API index instead of
         // running; never opens a window. Off with `cfg.api_export = false`.
         #[cfg(not(target_family = "wasm"))]
-        let api_export =
-            if cfg.api_export { api_export_request(std::env::var_os("EFE_API_EXPORT"), std::env::args_os().skip(1)) } else { None };
+        let api_export = if cfg.api_export {
+            let var = efeengine_platform::env::var_os("EFE_API_EXPORT").ok().flatten();
+            api_export_request(var, efeengine_platform::env::args_os().into_iter().skip(1))
+        } else {
+            None
+        };
         #[cfg(not(target_family = "wasm"))]
         if api_export.is_some() {
             cfg.headless = true;
@@ -171,8 +175,7 @@ impl Engine {
             msg_tx,
             msg_rx,
             clock: 0.0,
-            #[cfg(not(target_family = "wasm"))]
-            start: std::time::Instant::now(),
+            start: efeengine_platform::time::Instant::now(),
             #[cfg(not(target_family = "wasm"))]
             api_export,
         };

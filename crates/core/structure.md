@@ -234,6 +234,9 @@ Without `client`: the engine is always headless (`headless` forced on, `offscree
 - `inspect.rs`: editor-facing entity tree (`editable_entities` -> `EntityRow` skipping `EditorOnly` and read-only-only entities), `inspect_entity` (`InspectedComponent`), `set_component_field`, `addable_components`, `add_component_default`, `remove_component`, `EntityData` capture/spawn/duplicate/delete.
 - `schema.rs`: JSON component/struct schema (`"format": "efe-schema"`, `version: 1`) exported by `Engine::schema` / `export_schema` / `write_schema`, and written automatically as `<api>.efschema.json` alongside `.efapi` on `EFE_API_EXPORT` / `--efe-api-export`.
 
+### Host access
+The engine loop, configuration, mod loading, API/schema export, capture and renderer setup reach clocks, environment, processes and files through `efeengine_platform` (`docs/PLATFORM.md`). Exceptions: the DOM event clock (`window/web_impls.rs::now_ns`, same origin as `Event.timeStamp`), DOM and `requestAnimationFrame` work, and the pipe handle types of the capture's `ffmpeg` child (`capture/sink.rs`). `write_api_index`, `write_schema` and `write_png` replace their target atomically.
+
 ### Thread pool & messages (`thread_pool.rs`, `thread_pool/`, `messages.rs`, `log.rs`)
 - `thread_pool`: `GLOBAL_POOL` (`flume` MPMC channel + `KillGate` non-blocking shrink) backed by `std::thread` natively (`native.rs`) or shared-memory Web Workers from a `Blob` URL built from `worker.js` + `WASM_PATH` on wasm (`web.rs`). Dedicated workers (`new_worker_global`) power the async logger (`log.rs`). wasm only: `spawn_event_worker(f)` (`worker_event.js`) starts a worker that runs `f` once and returns to the JS event loop (timers, MessagePort, WebCodecs; the audio mixer worker); stop it cooperatively and end it with `close_current_worker()`, never `terminate()`.
 - `messages.rs`: `MESSAGE_SYSTEM` global `flume` queue plus per-`Engine` `sender()` queue; wasm exports `send_message(JsValue)`.

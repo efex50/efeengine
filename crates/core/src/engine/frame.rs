@@ -126,15 +126,7 @@ impl Engine {
 
     /// Read the platform clock and run one frame.
     pub fn tick(&mut self) {
-        #[cfg(not(target_family = "wasm"))]
         let now = self.start.elapsed().as_secs_f64();
-        #[cfg(target_family = "wasm")]
-        let now = {
-            match web_sys::window().and_then(|w| w.performance()) {
-                Some(p) => p.now() / 1000.0,
-                None => self.clock + 1.0 / 60.0,
-            }
-        };
         #[cfg(target_family = "wasm")]
         {
             self.clock = now;

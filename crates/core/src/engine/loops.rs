@@ -32,7 +32,7 @@ impl Engine {
                         Ok(r) => println!("capture: {} frames in {}", r.frames, c.dir.display()),
                         Err(e) => {
                             eprintln!("capture failed: {e}");
-                            std::process::exit(1);
+                            efeengine_platform::process::exit(1);
                         }
                     }
                 }
@@ -134,7 +134,7 @@ impl Engine {
             pollster::block_on(self.init_graphics());
         }
         'main: loop {
-            let frame_start = std::time::Instant::now();
+            let frame_start = efeengine_platform::time::Instant::now();
             self.tick();
             // Leave the loop so `game_loop` returns and the engine is dropped normally.
             // Kill already ran Shutdown inside `frame`. A paused engine keeps looping.
@@ -143,13 +143,13 @@ impl Engine {
             }
             if self.is_paused() && frame_budget(self.max_fps).is_none() {
                 // Nothing renders while paused: do not spin.
-                std::thread::sleep(std::time::Duration::from_millis(16));
+                efeengine_platform::thread::sleep(std::time::Duration::from_millis(16));
             }
             // Frame limiter. vsync pacing comes with the renderer in Phase 4.
             if let Some(target) = frame_budget(self.max_fps)
                 && let Some(rest) = target.checked_sub(frame_start.elapsed())
             {
-                std::thread::sleep(rest);
+                efeengine_platform::thread::sleep(rest);
             }
         }
     }

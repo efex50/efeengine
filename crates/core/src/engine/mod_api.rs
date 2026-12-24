@@ -185,12 +185,14 @@ impl Engine {
         path: &std::path::Path,
         f: impl for<'a> FnOnce(&mut Engine, LoadInput<'a>) -> Result<T, LoadError>,
     ) -> Result<T, LoadError> {
-        let io = |e: std::io::Error| LoadError::Io(format!("{}: {e}", path.display()));
         let display = path.display().to_string();
         let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let stem = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        if path.is_dir() {
-            if !path.join("mod.toml").is_file() {
+        use efeengine_platform::fs::native;
+        let is_file = |p: &std::path::Path| native::metadata(p).is_ok_and(|m| m.is_file);
+        let read = |p: &std::path::Path| native::read(p, u64::MAX).map_err(|e| LoadError::Io(format!("{display}: {e}")));
+        if native::metadata(path).is_ok_and(|m| m.is_dir) {
+            if !is_file(&path.join("mod.toml")) {
                 return Err(LoadError::UnknownKind(display));
             }
             #[cfg(feature = "efa")]
@@ -208,7 +210,7 @@ impl Engine {
                 #[cfg(feature = "efa")]
                 {
                     let (files, root) = efa::asm::FsSource::for_file(&display);
-                    if !path.is_file() {
+                    if !is_file(path) {
                         return Err(LoadError::Io(format!("{display}: not a file")));
                     }
                     f(self, LoadInput::Efa { name: &stem, files: &files, root: &root })
@@ -219,17 +221,17 @@ impl Engine {
             #[cfg(all(feature = "buke", feature = "efa"))]
             "buke" => {
                 let (files, root) = efa::asm::FsSource::for_file(&display);
-                if !path.is_file() {
+                if !is_file(path) {
                     return Err(LoadError::Io(format!("{display}: not a file")));
                 }
                 f(self, LoadInput::Buke { name: &stem, files: &files, root: &root })
             }
             "efvm" => {
-                let bytes = std::fs::read(path).map_err(io)?;
+                let bytes = read(path)?;
                 f(self, LoadInput::Efvm { name: &stem, bytes: &bytes })
             }
             "efmod" => {
-                let bytes = std::fs::read(path).map_err(io)?;
+                let bytes = read(path)?;
                 f(self, LoadInput::Package { label: &file_name, bytes: &bytes })
             }
             _ => Err(LoadError::UnknownKind(display)),

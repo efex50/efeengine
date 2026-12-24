@@ -118,13 +118,13 @@ impl Engine {
     /// Write [`export_api_index`](Self::export_api_index) to `path`.
     #[cfg(not(target_family = "wasm"))]
     pub fn write_api_index(&self, path: impl AsRef<std::path::Path>) -> std::io::Result<()> {
-        std::fs::write(path, self.export_api_index())
+        efeengine_platform::fs::native::write_atomic(path.as_ref(), self.export_api_index().as_bytes()).map_err(std::io::Error::other)
     }
 
     /// Write the component schema ([`export_schema`](Self::export_schema)) to `path`.
     #[cfg(not(target_family = "wasm"))]
     pub fn write_schema(&self, path: impl AsRef<std::path::Path>) -> std::io::Result<()> {
-        std::fs::write(path, self.export_schema())
+        efeengine_platform::fs::native::write_atomic(path.as_ref(), self.export_schema().as_bytes()).map_err(std::io::Error::other)
     }
 
     /// Make `game_loop` write the API index to `path` and return without running frames (what
