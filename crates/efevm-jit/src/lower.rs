@@ -1,4 +1,5 @@
-//! Lowering of efevm functions to Cranelift IR, for any Cranelift module.
+//! Lowering of efevm functions to Cranelift IR, for any Cranelift module (JIT memory or an
+//! AOT object).
 
 use std::collections::HashMap;
 use std::fmt;
@@ -14,6 +15,7 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch, Variab
 use cranelift_module::{FuncId, Linkage, Module as CrModule};
 use efevm::{Inst, Module as VmModule, Op};
 
+use crate::abi::{AbiType, HELPERS};
 use crate::compile::{JitError, MAX_JIT_REGISTERS};
 use crate::ctx::*;
 
@@ -59,6 +61,13 @@ const I64: Type = types::I64;
 const F32: Type = types::F32;
 const F64: Type = types::F64;
 
+fn clif_type(t: AbiType) -> Type {
+    match t {
+        AbiType::I32 => I32,
+        AbiType::I64 => I64,
+    }
+}
+
 fn cg_err(func: u32, e: impl fmt::Display) -> JitError {
     JitError::Codegen { func, message: e.to_string() }
 }
@@ -100,16 +109,17 @@ fn compiled_size(ctx: &Context) -> usize {
 }
 
 /// What [`lower`] defined.
-pub(crate) struct Lowered {
+pub struct Lowered {
     /// One function per function index of the module (imports: their thunk).
-    pub(crate) funcs: Vec<FuncId>,
+    pub funcs: Vec<FuncId>,
     /// Total machine code size.
-    pub(crate) code_bytes: usize,
+    pub code_bytes: usize,
 }
 
 /// Declares and defines every function of `module` in `jm`, as `{prefix}_{index}` with
-/// `linkage`. `jm`'s ISA decides the target. A function over [`MAX_JIT_REGISTERS`] refuses the whole module.
-pub(crate) fn lower<M: CrModule>(module: &VmModule, jm: &mut M, prefix: &str, linkage: Linkage) -> Result<Lowered, JitError> {
+/// `linkage`. The only symbols the code imports are those of [`crate::HELPERS`]; `jm`'s ISA
+/// decides the target. A function over [`MAX_JIT_REGISTERS`] refuses the whole module.
+pub fn lower<M: CrModule>(module: &VmModule, jm: &mut M, prefix: &str, linkage: Linkage) -> Result<Lowered, JitError> {
     let nimports = module.data().imports.len();
     for (i, f) in module.data().functions.iter().enumerate() {
         if u32::from(f.nregs) > MAX_JIT_REGISTERS {
@@ -129,19 +139,15 @@ pub(crate) fn lower<M: CrModule>(module: &VmModule, jm: &mut M, prefix: &str, li
         s
     };
     let sig_fn = sig(&[I64, I64, I32], Some(I32));
-    let decl =
-        |jm: &mut M, name: &str, s: &Signature| jm.declare_function(name, Linkage::Import, s).map_err(|e| JitError::Module(e.to_string()));
-    let hids = HelperIds {
-        trap: decl(jm, "efevm_jit_trap", &sig(&[I64, I32, I32, I32], None))?,
-        trap_frame: decl(jm, "efevm_jit_trap_frame", &sig(&[I64, I32, I32], None))?,
-        save_inner: decl(jm, "efevm_jit_save_inner", &sig(&[I64, I32, I32, I32, I64, I32], None))?,
-        save_frame: decl(jm, "efevm_jit_save_frame", &sig(&[I64, I32, I32, I64, I32, I32], None))?,
-        stack_low: decl(jm, "efevm_jit_stack_low", &sig(&[I64, I32, I64, I32], None))?,
-        resume_frame: decl(jm, "efevm_jit_resume_frame", &sig(&[I64, I32, I64], Some(I32)))?,
-        grow: decl(jm, "efevm_jit_grow", &sig(&[I64, I64], Some(I64)))?,
-        copy: decl(jm, "efevm_jit_copy", &sig(&[I64, I64, I64, I64], Some(I32)))?,
-        fill: decl(jm, "efevm_jit_fill", &sig(&[I64, I64, I64, I64], Some(I32)))?,
-    };
+    let mut hids = [FuncId::from_u32(0); HELPERS.len()];
+    for (id, d) in hids.iter_mut().zip(&HELPERS) {
+        let params: Vec<Type> = d.params.iter().map(|t| clif_type(*t)).collect();
+        let s = sig(&params, d.result.map(clif_type));
+        *id = jm.declare_function(d.name, Linkage::Import, &s).map_err(|e| JitError::Module(e.to_string()))?;
+    }
+    // In the order of `HELPERS`.
+    let [trap, trap_frame, save_inner, save_frame, stack_low, resume_frame, grow, copy, fill] = hids;
+    let hids = HelperIds { trap, trap_frame, save_inner, save_frame, stack_low, resume_frame, grow, copy, fill };
 
     let data = module.data();
     let nimports = data.imports.len();

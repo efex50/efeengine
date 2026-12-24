@@ -67,6 +67,8 @@ pub(crate) struct ModuleSlot {
     /// Whether this module's instance may run on the JIT: true for game modules, the grant's
     /// `jit` for mods (the engine-wide `ScriptBackend` still has the last word).
     pub jit: bool,
+    /// The current instance's native code is registered AOT code.
+    pub aot: bool,
     /// Units left this frame.
     pub remaining: u64,
     /// Import namespace prefixes this module may use; `None` = all (game modules).

@@ -9,6 +9,7 @@ use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::Linkage;
 use efevm::{Module as VmModule, Op};
 
+use crate::abi::HELPERS;
 use crate::ctx::TableEntry;
 use crate::helpers::*;
 use crate::lower::{func_infos, lower};
@@ -102,6 +103,13 @@ impl JitCode {
     pub fn code_bytes(&self) -> usize {
         self.code_bytes
     }
+
+    /// Code that lives as long as the program: `entries` must be the lowering of `module`
+    /// (checked by the caller, [`crate::load_aot`]).
+    pub(crate) fn from_static(module: &VmModule, entries: Vec<*const u8>, max_native_stack: usize) -> Arc<JitCode> {
+        let table = call_table(module, &entries);
+        Arc::new(JitCode { module: module.clone(), jit: None, entries, table, max_native_stack, code_bytes: 0 })
+    }
 }
 
 // SAFETY: the code and tables are immutable after `compile`; the `JITModule` is only touched
@@ -159,18 +167,28 @@ pub(crate) fn host_isa(opts: &JitOptions) -> Result<OwnedTargetIsa, JitError> {
         .map_err(|e| JitError::UnsupportedHost(e.to_string()))
 }
 
+/// The address of every helper of [`HELPERS`], in its order.
+pub fn helper_addresses() -> [(&'static str, *const u8); HELPERS.len()] {
+    let addresses: [*const u8; HELPERS.len()] = [
+        h_trap as *const u8,
+        h_trap_frame as *const u8,
+        h_save_inner as *const u8,
+        h_save_frame as *const u8,
+        h_stack_low as *const u8,
+        h_resume_frame as *const u8,
+        h_grow as *const u8,
+        h_copy as *const u8,
+        h_fill as *const u8,
+    ];
+    std::array::from_fn(|i| (HELPERS[i].name, addresses[i]))
+}
+
 /// Compiles every function of `module`.
 pub fn compile(module: &VmModule, opts: &JitOptions) -> Result<Arc<JitCode>, JitError> {
     let mut jb = JITBuilder::with_isa(host_isa(opts)?, cranelift_module::default_libcall_names());
-    jb.symbol("efevm_jit_trap", h_trap as *const u8);
-    jb.symbol("efevm_jit_trap_frame", h_trap_frame as *const u8);
-    jb.symbol("efevm_jit_save_inner", h_save_inner as *const u8);
-    jb.symbol("efevm_jit_save_frame", h_save_frame as *const u8);
-    jb.symbol("efevm_jit_stack_low", h_stack_low as *const u8);
-    jb.symbol("efevm_jit_resume_frame", h_resume_frame as *const u8);
-    jb.symbol("efevm_jit_grow", h_grow as *const u8);
-    jb.symbol("efevm_jit_copy", h_copy as *const u8);
-    jb.symbol("efevm_jit_fill", h_fill as *const u8);
+    for (name, address) in helper_addresses() {
+        jb.symbol(name, address);
+    }
     let mut jm = JITModule::new(jb);
     let lowered = lower(module, &mut jm, "f", Linkage::Local)?;
     jm.finalize_definitions().map_err(|e| JitError::Module(e.to_string()))?;

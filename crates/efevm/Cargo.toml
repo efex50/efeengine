@@ -20,6 +20,8 @@ wasm-bindgen-test = "0.3"
 # `EFEVM_TEST_BACKEND=jit cargo test -p efevm` runs the integration tests on the JIT
 # (tests/common/mod.rs). A dev-dependency cycle: efevm-jit depends on efevm.
 efevm-jit = { path = "../efevm-jit" }
+# The same with `EFEVM_TEST_BACKEND=aot` (empty outside Linux x86-64).
+efevm-aot-harness = { path = "../efevm-aot-harness" }
 
 # Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
 [lints.clippy]

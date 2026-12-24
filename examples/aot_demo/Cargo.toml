@@ -1,0 +1,27 @@
+[package]
+name = "aot_demo"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "aot_demo"
+path = "src/main.rs"
+# `cargo run -p aot_demo --features aot --release`
+required-features = ["aot"]
+
+[dependencies]
+efeengine-core = { path = "../../crates/core", default-features = false, features = ["efa"] }
+
+[build-dependencies]
+efa = { path = "../../crates/efa" }
+efevm = { path = "../../crates/efevm" }
+efevm-aot = { path = "../../crates/efevm-aot", optional = true }
+
+[features]
+# Compile scripts/kernels.efa ahead of time in build.rs and run it that way.
+aot = ["efeengine-core/aot", "dep:efevm-aot"]
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"

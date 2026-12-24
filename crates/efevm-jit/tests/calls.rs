@@ -64,7 +64,7 @@ fn cross_backend_every_suspension_point() {
         vec![true, false, false, true, false],
     ];
     let budgets: Vec<Vec<u64>> = vec![vec![1], vec![2], vec![3], vec![7], vec![1, 100, 2], vec![u64::MAX]];
-    let code = efevm_jit::compile(&m, &cfg.jit).unwrap();
+    let code = native_code(&m, &cfg.jit, cfg.aot).unwrap();
     for n in [0u64, 1, 4, 7, 13] {
         for sel in [0u64, 1, 2] {
             for b in &budgets {

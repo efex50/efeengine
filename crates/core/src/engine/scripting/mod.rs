@@ -21,6 +21,7 @@ mod components;
 mod host;
 mod load;
 mod mods;
+mod native;
 mod packages;
 mod provides;
 mod reload;
@@ -323,6 +324,9 @@ pub struct Scripting {
     /// Compiled modules, so a reload or a restart of the same bytes does not compile again.
     #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
     jit_cache: efevm_jit::CodeCache,
+    /// Ahead-of-time code the game registered (see [`register_aot`](Self::register_aot)).
+    #[cfg(all(feature = "aot", not(target_arch = "wasm32")))]
+    aot: Vec<&'static efevm_jit::AotModule>,
     history: VecDeque<LogLine>,
     pub(crate) policy: Box<dyn ModPolicy>,
     pub(crate) warned: HashSet<String>,
@@ -365,6 +369,8 @@ impl Scripting {
             stats: ScriptStats::default(),
             #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
             jit_cache: Default::default(),
+            #[cfg(all(feature = "aot", not(target_arch = "wasm32")))]
+            aot: Vec::new(),
             history: VecDeque::new(),
             policy: Box::new(DefaultPolicy),
             warned: HashSet::new(),
@@ -391,13 +397,7 @@ impl Scripting {
     pub fn set_backend(&mut self, backend: ScriptBackend, jit: JitConfig) {
         self.backend = backend;
         self.jit_cfg = jit;
-        for i in 0..self.modules.len() {
-            let Some(mut inst) = self.modules[i].instance.take() else { continue };
-            inst.set_backend(None);
-            let (name, may) = (self.modules[i].name.clone(), self.modules[i].jit);
-            self.attach_backend(&mut inst, &name, may);
-            self.modules[i].instance = Some(inst);
-        }
+        self.reattach();
     }
 
     /// The JIT settings in effect (the ones last given to [`Scripting::set_backend`]).
@@ -414,39 +414,6 @@ impl Scripting {
     /// when its mod has no `jit` grant, or when the interpreter was chosen or the compile failed).
     pub fn runs_on_jit(&self, id: ModuleId) -> bool {
         self.modules.get(id.0 as usize).and_then(|m| m.instance.as_ref()).is_some_and(|i| i.has_backend())
-    }
-
-    /// Install (or leave out) the JIT on a fresh instance, following [`ScriptBackend`].
-    /// `may_jit` is false for a mod without a grant. Never fails: a module that does not
-    /// compile keeps the interpreter.
-    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
-    pub(crate) fn attach_backend(&mut self, inst: &mut Instance<ScriptHost>, name: &str, may_jit: bool) {
-        if self.backend == ScriptBackend::Interpreter || !may_jit {
-            return;
-        }
-        let opts = efevm_jit::JitOptions {
-            opt_level: if self.jit_cfg.optimize { efevm_jit::OptLevel::Speed } else { efevm_jit::OptLevel::None },
-            max_native_stack: self.jit_cfg.max_native_stack,
-            ..efevm_jit::JitOptions::default()
-        };
-        let Err(refused) = self.jit_cache.enable(inst, &opts) else { return };
-        let function = refused.function.map(|f| format!(" (function `{f}`)")).unwrap_or_default();
-        let text = format!("[{name}] the JIT could not compile the module, running it in the interpreter{function}: {}", refused.error);
-        if refused.error.func().is_none() {
-            self.warn_once(format!("jit-host-{name}"), text);
-        } else if refused.first {
-            self.log(LogLevel::Warn, text);
-        }
-    }
-
-    #[cfg(not(all(feature = "jit", not(target_arch = "wasm32"))))]
-    pub(crate) fn attach_backend(&mut self, _inst: &mut Instance<ScriptHost>, _name: &str, may_jit: bool) {
-        if self.backend == ScriptBackend::Jit && may_jit {
-            self.warn_once(
-                "jit-unavailable".to_string(),
-                "ScriptBackend::Jit was requested but the JIT is not compiled in (feature `jit`, native only): scripts run in the interpreter".to_string(),
-            );
-        }
     }
 
     /// Whether the game may still register API (host functions, events, types, plugins): true

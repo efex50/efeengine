@@ -23,6 +23,8 @@ cranelift-native = "=0.137.2"
 [dev-dependencies]
 efescript = { path = "../efescript" }
 efa = { path = "../efa" }
+# `EFEVM_TEST_BACKEND=aot` and tests/aot.rs (empty outside Linux x86-64).
+efevm-aot-harness = { path = "../efevm-aot-harness" }
 
 # Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
 [lints.clippy]

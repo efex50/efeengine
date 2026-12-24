@@ -47,8 +47,24 @@ pub fn reg_host(
     reg.register(d, w).unwrap();
 }
 
+/// Native code for `m`: compiled by the JIT, or with `aot` the ahead-of-time code of the same
+/// lowering (tests/aot.rs, or `EFEVM_TEST_BACKEND=aot` for the whole suite).
+pub fn native_code(m: &Module, opts: &JitOptions, aot: bool) -> Result<Arc<efevm_jit::JitCode>, efevm_jit::JitError> {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    if aot {
+        return efevm_aot_harness::code(m, opts);
+    }
+    assert!(!aot, "AOT is only built for Linux x86-64");
+    compile(m, opts)
+}
+
+pub fn env_aot() -> bool {
+    std::env::var("EFEVM_TEST_BACKEND").is_ok_and(|v| v.eq_ignore_ascii_case("aot"))
+}
+
 #[derive(Clone)]
 pub struct Cfg {
+    pub aot: bool,
     pub limits: Limits,
     pub jit: JitOptions,
     /// Compare NaN results as equivalent.
@@ -57,7 +73,7 @@ pub struct Cfg {
 
 impl Default for Cfg {
     fn default() -> Self {
-        Cfg { limits: Limits::default(), jit: JitOptions { verify: true, ..JitOptions::default() }, nan: false }
+        Cfg { aot: env_aot(), limits: Limits::default(), jit: JitOptions { verify: true, ..JitOptions::default() }, nan: false }
     }
 }
 
@@ -128,7 +144,7 @@ pub fn interp_inst(m: &Module, reg: &HostRegistry<Hs>, limits: Limits) -> Instan
 }
 
 pub fn jit_backend(m: &Module, cfg: &Cfg) -> JitBackend<Hs> {
-    JitBackend::new(compile(m, &cfg.jit).expect("jit compile"))
+    JitBackend::new(native_code(m, &cfg.jit, cfg.aot).expect("jit compile"))
 }
 
 pub fn jit_inst(m: &Module, reg: &HostRegistry<Hs>, cfg: &Cfg) -> Instance<Hs> {
@@ -252,10 +268,15 @@ pub struct Outcome {
 const CAP: usize = 4000;
 
 pub fn fuzz_case(seed: u64) -> Result<Outcome, String> {
+    fuzz_case_on(seed, env_aot())
+}
+
+pub fn fuzz_case_on(seed: u64, aot: bool) -> Result<Outcome, String> {
     use efevm_jit::OptLevel;
     let mut case = randmod::gen_case(seed);
     let reg = prog::registry();
     let cfg = Cfg {
+        aot,
         limits: case.limits,
         jit: JitOptions {
             verify: seed.is_multiple_of(8),
@@ -265,7 +286,7 @@ pub fn fuzz_case(seed: u64) -> Result<Outcome, String> {
         nan: false,
     };
     let m = &case.module;
-    let code = compile(m, &cfg.jit).map_err(|e| format!("seed {seed}: compile failed: {e}"))?;
+    let code = native_code(m, &cfg.jit, cfg.aot).map_err(|e| format!("seed {seed}: compile failed: {e}"))?;
     let mut a = interp_inst(m, &reg, cfg.limits);
     let mut b = interp_inst(m, &reg, cfg.limits);
     b.set_backend(Some(Box::new(JitBackend::<Hs>::new(Arc::clone(&code)))));
