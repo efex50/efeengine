@@ -1,0 +1,60 @@
+name: PWA
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+
+# xtask/pwa-e2e/README.md. The runner has no SDL3: `cargo xtask build` warns that it cannot write
+# the .efapi (a native run) and the web build goes on without it.
+jobs:
+  e2e:
+    name: PWA end to end (chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          targets: wasm32-unknown-unknown
+          components: rust-src
+      - uses: Swatinem/rust-cache@v2
+      - name: wasm-bindgen CLI matching Cargo.lock
+        run: |
+          version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/version = "\(.*\)"/\1/p}' Cargo.lock)
+          wasm-bindgen --version 2>/dev/null | grep -qx "wasm-bindgen $version" ||
+            cargo install wasm-bindgen-cli --version "$version" --locked --force
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: xtask/pwa-e2e/package-lock.json
+      - name: Harness dependencies
+        working-directory: xtask/pwa-e2e
+        run: npm ci
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-chromium-${{ hashFiles('xtask/pwa-e2e/package-lock.json') }}
+      - name: Chromium and its system libraries
+        working-directory: xtask/pwa-e2e
+        run: npx playwright-core install --with-deps chromium
+      - name: Boot script unit tests
+        working-directory: xtask/pwa-e2e
+        run: node --test boot.test.mjs
+      - name: Build ruin_blade with both frontends and test it
+        timeout-minutes: 30
+        run: node xtask/pwa-e2e/run.mjs ruin_blade --build --frontend xtask,web.py --browser chromium
+      - name: Screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pwa-screenshots
+          path: xtask/pwa-e2e/out/*.png
+          if-no-files-found: ignore
