@@ -35,6 +35,7 @@ struct Socket {
     max_buffered: usize,
     pending: usize,
     closed: bool,
+    binary_only: bool,
 }
 
 fn would_block(e: &WsError) -> bool {
@@ -53,7 +54,7 @@ fn failed(operation: &'static str, e: WsError) -> Error {
 
 impl Socket {
     fn boxed(ws: tungstenite::WebSocket<TcpStream>, config: &WsConfig) -> Box<dyn WebSocket> {
-        Box::new(Socket { ws, max_buffered: config.max_buffered, pending: 0, closed: false })
+        Box::new(Socket { ws, max_buffered: config.max_buffered, pending: 0, closed: false, binary_only: config.binary_only })
     }
 
     fn flush(&mut self) -> Result<()> {
@@ -99,6 +100,10 @@ impl WebSocket for Socket {
         loop {
             match self.ws.read() {
                 Ok(Message::Binary(data)) => return Ok(data.as_ref().into()),
+                Ok(Message::Text(_)) if self.binary_only => {
+                    self.closed = true;
+                    return Err(Error::new(ErrorKind::InvalidData, OP, "text message"));
+                }
                 Ok(Message::Text(text)) => return Ok(text.as_bytes().into()),
                 // Pings are answered by the library; a close frame is followed by ConnectionClosed.
                 Ok(_) => {}

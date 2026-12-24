@@ -6,6 +6,8 @@ use std::sync::Arc;
 pub mod simulated;
 #[cfg(not(target_family = "wasm"))]
 pub mod tcp;
+#[cfg(feature = "websocket")]
+pub mod websocket;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PeerId(pub u64);

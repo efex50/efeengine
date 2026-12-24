@@ -38,7 +38,8 @@ pub trait Listener: Send {
     fn local_addr(&self) -> Result<SocketAddr>;
 }
 
-/// A message connection. Messages are binary; received text frames arrive as their UTF-8 bytes.
+/// A message connection. Messages are binary; received text frames arrive as their UTF-8 bytes
+/// unless [`WsConfig::binary_only`] is set.
 /// Keep calling [`recv`](WebSocket::recv): natively it also answers pings and pushes out queued data.
 pub trait WebSocket: Send {
     /// Queues a message. `WouldBlock` when too much is already waiting to be sent.
@@ -61,11 +62,13 @@ pub struct WsConfig {
     /// Server only: accepted `Origin` headers; `None` accepts any. A request without an `Origin`
     /// (not a browser) is accepted either way.
     pub allowed_origins: Option<Vec<String>>,
+    /// A received text frame is `InvalidData` and ends the connection.
+    pub binary_only: bool,
 }
 
 impl Default for WsConfig {
     fn default() -> Self {
-        Self { max_message: 16 << 20, max_buffered: 8 << 20, timeout: Duration::from_secs(10), allowed_origins: None }
+        Self { max_message: 16 << 20, max_buffered: 8 << 20, timeout: Duration::from_secs(10), allowed_origins: None, binary_only: false }
     }
 }
 
