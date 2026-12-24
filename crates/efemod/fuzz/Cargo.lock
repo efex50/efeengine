@@ -47,7 +47,6 @@ version = "0.1.0"
 dependencies = [
  "crc32fast",
  "efevm",
- "lzma-rust2",
  "sevenz-rust2",
 ]
 
