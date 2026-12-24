@@ -25,10 +25,9 @@ fn until<T>(mut f: impl FnMut() -> Result<T>) -> Result<T> {
 
 fn pair(config: WsConfig) -> (Box<dyn WebSocket>, Box<dyn WebSocket>) {
     let (mut listener, url) = server(config);
-    let mut connecting = ws_connect(&url).unwrap();
+    let connecting = ws_connect(&url).unwrap();
     let accepted = until(|| listener.accept()).unwrap();
-    let client = until(|| connecting.try_take().unwrap_or_else(|| Err(Error::new(ErrorKind::WouldBlock, "test", "")))).unwrap();
-    (client, accepted)
+    (connecting.wait().unwrap(), accepted)
 }
 
 #[test]
@@ -70,22 +69,14 @@ fn oversized_message_is_refused() {
 #[test]
 fn send_buffer_is_bounded() {
     let (mut listener, url) = server(WsConfig::default());
-    let mut connecting = ws_connect_small(&url);
+    let connecting = connect(&url, WsConfig { max_buffered: 1 << 18, ..WsConfig::default() }).unwrap();
     let _server = until(|| listener.accept()).unwrap();
-    let mut client = loop {
-        if let Some(c) = connecting.try_take() {
-            break c.unwrap();
-        }
-    };
+    let mut client = connecting.wait().unwrap();
     // The server never reads, so the kernel buffers fill up and the queue reaches its limit.
     let chunk: Bytes = vec![0; 1 << 18].into();
     let full = (0..1000).find_map(|_| client.send(chunk.clone()).err());
     assert_eq!(full.unwrap().kind, ErrorKind::WouldBlock);
     assert!(client.buffered_bytes() <= 2 << 18);
-}
-
-fn ws_connect_small(url: &str) -> Request<Box<dyn WebSocket>> {
-    connect(url, WsConfig { max_buffered: 1 << 18, ..WsConfig::default() }).unwrap()
 }
 
 /// The status line the server answers a handshake carrying `origin` with.

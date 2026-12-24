@@ -224,20 +224,17 @@ impl WsListener {
             let started = tungstenite::accept_hdr_with_config(stream, self.origins.clone(), Some(protocol_config(&self.config)));
             ready = self.settle(Instant::now(), started);
         }
-        let mut i = 0;
-        while ready.is_none() && i < self.pending.len() {
-            let (since, handshake) = self.pending.remove(i);
-            if since.elapsed() > self.config.timeout.max(Duration::from_millis(1)) {
-                continue;
+        if ready.is_none() {
+            let mut waiting = std::mem::take(&mut self.pending).into_iter();
+            for (since, handshake) in waiting.by_ref() {
+                if since.elapsed() <= self.config.timeout.max(Duration::from_millis(1)) {
+                    ready = self.settle(since, handshake.handshake());
+                }
+                if ready.is_some() {
+                    break;
+                }
             }
-            let before = self.pending.len();
-            ready = self.settle(since, handshake.handshake());
-            // Still in flight: `settle` pushed it to the back; skip over the ones visited.
-            if self.pending.len() > before {
-                let again = self.pending.pop();
-                self.pending.splice(i..i, again);
-                i += 1;
-            }
+            self.pending.extend(waiting);
         }
         ready.ok_or_else(|| Error::new(ErrorKind::WouldBlock, OP, "no client yet"))
     }

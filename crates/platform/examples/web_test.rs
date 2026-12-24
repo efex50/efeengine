@@ -13,13 +13,13 @@ mod web {
     use wasm_bindgen::prelude::*;
 
     fn fail(e: impl std::fmt::Display) -> JsValue {
-        JsValue::from_str(&e.to_string())
+        js_sys::Error::new(&e.to_string()).into()
     }
 
     macro_rules! check {
         ($cond:expr) => {
             if !$cond {
-                return Err(JsValue::from_str(concat!("check failed: ", stringify!($cond), " (line ", line!(), ")")));
+                return Err(fail(concat!("check failed: ", stringify!($cond), " (line ", line!(), ")")));
             }
         };
     }
@@ -143,11 +143,27 @@ mod web {
         Ok(())
     }
 
+    /// Only run where asking does not prompt the user.
+    #[wasm_bindgen]
+    pub async fn persist() -> Result<bool, JsValue> {
+        mount()?.user.request_persistence().map_err(fail)?.await.map_err(fail)
+    }
+
     /// A write too large for the origin's quota reports it (only run with a tiny quota).
     #[wasm_bindgen]
     pub async fn storage_quota() -> Result<(), JsValue> {
         let user = mount()?.user;
-        let result = user.write(&key("huge"), vec![1; 8 << 20].into()).map_err(fail)?.await;
+        // Incompressible: browsers compress stored values.
+        let mut state = 0x9e37_79b9u32;
+        let noise: Arc<[u8]> = std::iter::repeat_with(|| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state as u8
+        })
+        .take(8 << 20)
+        .collect();
+        let result = user.write(&key("huge"), noise).map_err(fail)?.await;
         check!(kind(result) == Some(ErrorKind::QuotaExceeded));
         check!(kind(user.read(&key("huge")).map_err(fail)?.await) == Some(ErrorKind::NotFound));
         Ok(())

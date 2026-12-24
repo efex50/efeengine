@@ -204,6 +204,8 @@ pub async fn boot(config: BootConfig, mut progress: impl FnMut(Progress)) -> Res
         return Err(Error::new(ErrorKind::Unsupported, OP, "boot on the main thread"));
     }
     env::set_vars(config.env.iter().cloned());
+    // Creates the main-thread queue now, so that pool workers can always reach it.
+    web_rt::run_main(OP, || ())?;
     if let Some(path) = &config.wasm_js {
         thread::set_wasm_js(path);
         // Without isolation there is no shared memory for a worker to use.

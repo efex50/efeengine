@@ -24,7 +24,8 @@ async function request(url, cacheName) {
         const hit = await (await caches.open(cacheName)).match(url)
         if (hit) return hit
     }
-    const res = await fetch(url, { credentials: "same-origin" })
+    // Revalidate: a stale HTTP cache entry would fail the integrity check after an update.
+    const res = await fetch(url, { credentials: "same-origin", cache: "no-cache" })
     if (res.status === 404) throw named("NotFoundError", `${url}: not found`)
     if (!res.ok) throw named("NetworkError", `${url}: HTTP ${res.status}`)
     return res
@@ -80,7 +81,8 @@ async function opfsDirectory(root, names, create) {
 const missing = (e) => e.name === "NotFoundError"
 
 async function writeFile(dir, name, bytes) {
-    const temp = await dir.getFileHandle(TEMP + suffix(), { create: true })
+    const tempName = TEMP + suffix()
+    const temp = await dir.getFileHandle(tempName, { create: true })
     // With move() the temporary file replaces the old one in one step. createWritable is itself
     // atomic on close, so without move() it can write the target directly.
     const target = temp.move ? temp : await dir.getFileHandle(name, { create: true })
@@ -106,8 +108,8 @@ async function writeFile(dir, name, bytes) {
         }
         if (temp.move) await temp.move(dir, name)
     } finally {
-        // Gone already after a successful move.
-        await dir.removeEntry(temp.name).catch(() => {})
+        // Gone already after a successful move (which also renames the handle).
+        await dir.removeEntry(tempName).catch(() => {})
     }
 }
 
