@@ -92,9 +92,17 @@ Remote entities are drawn between two received states, `Config::interpolation_de
 - The delay covers the second worst spike of those 5 s (worst ones half a second apart), plus one
   tick. Jitter therefore raises it within half a second; a lone spike does not, because playback
   has already waited through it, and it catches up afterwards.
+- Lateness over 7 ticks is a spike. For 30 s after one the delay is at least 6 ticks, and
+  playback slows down, to a quarter of its speed at worst, while a snapshot is unusually late
+  instead of running into a stop. A fixed delay keeps its value but slows down the same way.
 - It grows at once and comes back at 3 ticks a second. Playback runs at most 15 % fast or slow to
   follow, never backwards; more than half a second behind, it jumps.
 - `ClientSession::interpolation_delay` is the current value.
+
+The client's input clock reads the margin of each snapshot only if the server reports a newer
+input than before, or did so at most 4 snapshots ago: through a longer gap the margin falls by
+one a tick whatever the clock does. After moving the clock it waits for the server to report an
+input sent since.
 
 `SimNetwork::set_in_order` and `::stall` imitate a TCP link and its latency spikes in tests.
 

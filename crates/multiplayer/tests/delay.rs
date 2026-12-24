@@ -15,7 +15,7 @@ use efeengine_multiplayer::*;
 
 /// Units the server's entity moves each tick.
 const PACE: f32 = 2.0;
-/// Fixed steps between the latency spikes, longer than the delay remembers them.
+/// Fixed steps between latency spikes that are each on their own.
 const RARE: usize = 600;
 
 struct Run {
@@ -127,22 +127,39 @@ fn a_fixed_delay_does_not_adapt() {
     assert_eq!((seen.delay_min, seen.delay_max), (6.0, 6.0), "{seen:?}");
 }
 
+fn spike(h: &Harness) {
+    h.net.stall(Duration::from_millis(250));
+}
+
 #[test]
-fn a_lone_spike_is_waited_out_without_keeping_a_longer_delay() {
+fn a_spike_is_waited_out_and_leaves_a_modest_delay_for_a_while() {
     let mut run = Run::new(conditions(15, 30, 0.0), 2..=30, true);
     run.settle();
     let before = run.watch(600, |_, _| {});
-    for _ in 0..3 {
-        let seen = run.watch(RARE, |i, h| {
-            if i == 0 {
-                h.net.stall(Duration::from_millis(250));
-            }
-        });
-        assert!(seen.slowest >= 0.0, "backwards: {seen:?}");
-        assert!(seen.frozen > 0 && seen.frozen <= 16, "{seen:?}");
-        assert!(seen.fastest < 1.16, "catching up gently: {seen:?}");
-        assert!(seen.delay_max <= before.delay_max + 1.0, "{seen:?} after {before:?}");
-    }
+    assert!(before.delay_max < 6.0, "{before:?}");
+
+    // the first one finds the small delay: it stops, then catches up
+    let first = run.watch(RARE, |i, h| {
+        if i == 0 {
+            spike(h);
+        }
+    });
+    assert!(first.slowest >= 0.0, "backwards: {first:?}");
+    assert!(first.frozen > 0 && first.frozen <= 12, "{first:?}");
+    assert!(first.fastest < 1.16, "catching up gently: {first:?}");
+    assert_eq!(first.delay_max, 6.0, "not the length of the spike: {first:?}");
+
+    // the next one is met with a longer delay and slow playback instead of a stop
+    let second = run.watch(RARE, |i, h| {
+        if i == 0 {
+            spike(h);
+        }
+    });
+    assert!(second.slowest >= 0.0 && second.fastest < 1.16, "{second:?}");
+    assert!(second.frozen <= 4, "{second:?}");
+
+    // 30 s without one, and the delay is small again
+    run.watch(1800, |_, _| {});
     let after = run.watch(600, |_, _| {});
     assert_smooth(&after);
     assert!((after.behind - before.behind).abs() < 0.5, "{after:?} {before:?}");
@@ -152,21 +169,22 @@ fn a_lone_spike_is_waited_out_without_keeping_a_longer_delay() {
 fn repeated_spikes_are_covered_and_the_delay_comes_back_afterwards() {
     let mut run = Run::new(conditions(15, 0, 0.0), 2..=30, true);
     run.settle();
-    let spike = |i: usize, h: &Harness| {
+    let often = |i: usize, h: &Harness| {
         if i.is_multiple_of(120) {
-            h.net.stall(Duration::from_millis(250));
+            spike(h);
         }
     };
-    let first = run.watch(360, spike);
+    let first = run.watch(360, often);
     assert!(first.delay_max >= 14.0, "{first:?}");
-    let then = run.watch(1200, spike);
+    let then = run.watch(1200, often);
     assert!(then.slowest >= 0.0 && then.fastest < 1.16, "{then:?}");
     assert!(then.frozen <= 20, "ten spikes, hardly any freeze once covered: {then:?}");
 
-    // 5 s of memory, then 3 ticks a second
+    // 5 s of memory, then 3 ticks a second, down to what a spiky link keeps
     let recovery = run.watch(900, |_, _| {});
     assert!(recovery.slowest >= 0.0 && recovery.fastest < 1.16, "{recovery:?}");
-    assert_eq!(recovery.delay_min, 2.0, "{recovery:?}");
+    assert_eq!(recovery.delay_min, 6.0, "{recovery:?}");
+    run.watch(1200, |_, _| {});
     let steady = run.watch(300, |_, _| {});
     assert_smooth(&steady);
     assert_eq!(steady.delay_max, 2.0, "{steady:?}");

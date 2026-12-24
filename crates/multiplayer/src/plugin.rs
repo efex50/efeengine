@@ -46,7 +46,8 @@ pub struct Config {
     pub expiry_ticks: u32,
     /// Client: how far in the past remote entities are shown, in ticks (at most 60). The delay
     /// stays at the start of the range while snapshots arrive evenly, grows at once towards its
-    /// end when they are late, and comes back slowly. A range of one value, `6..=6`, fixes it.
+    /// end when they are late, and comes back slowly. After a latency spike it is at least 6 for
+    /// 30 s, if the range allows. A range of one value, `6..=6`, fixes it.
     /// [`ClientSession::interpolation_delay`](crate::ClientSession::interpolation_delay) is the
     /// current one.
     pub interpolation_delay: RangeInclusive<u32>,

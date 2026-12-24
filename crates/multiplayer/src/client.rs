@@ -55,6 +55,8 @@ pub struct ClientStats {
 /// Snapshots looked at before the clock is adjusted.
 const MARGIN_SAMPLES: usize = 20;
 const TARGET_MARGIN: i32 = 2;
+/// Snapshots in a row without a newer input that still count as jitter. More is a stall.
+const MAX_QUIET: usize = 4;
 
 /// Client resource of [`MultiplayerPlugin`](crate::MultiplayerPlugin).
 pub struct ClientSession<I> {
@@ -74,7 +76,12 @@ pub struct ClientSession<I> {
     avatar: u64,
     rtt_ticks: u32,
     margins: VecDeque<i16>,
-    cooldown: u32,
+    /// The newest input the server has reported, and the margins of the snapshots since then
+    /// that reported none newer.
+    newest_input: u32,
+    quiet: Vec<i16>,
+    /// After the clock moved: margins count again once the server has an input of this tick.
+    measure_from: Option<u32>,
     /// Looks in a row at which every margin was one tick over the target.
     spare: u32,
     /// Fixed steps still to add (positive) or skip (negative).
@@ -105,7 +112,9 @@ impl<I: NetInput> ClientSession<I> {
             avatar: 0,
             rtt_ticks: 0,
             margins: VecDeque::new(),
-            cooldown: 0,
+            newest_input: 0,
+            quiet: Vec::new(),
+            measure_from: None,
             spare: 0,
             adjust: 0,
             simulate: None,
@@ -181,7 +190,9 @@ impl<I: NetInput> ClientSession<I> {
         self.corrections = Corrections::default();
         (self.tick, self.applied, self.avatar) = (0, None, 0);
         self.applied_before = 0;
-        (self.rtt_ticks, self.cooldown, self.adjust, self.spare) = (0, 0, 0, 0);
+        (self.rtt_ticks, self.adjust, self.spare, self.newest_input) = (0, 0, 0, 0);
+        self.measure_from = None;
+        self.quiet.clear();
         self.margins.clear();
     }
 
@@ -328,7 +339,7 @@ impl<I: NetInput> ClientSession<I> {
         self.reconcile(header.tick, world, types, resources, &replication, dt);
         resources.insert(replication);
         if snapshot.newest_input != 0 {
-            self.sync_clock(snapshot.input_margin);
+            self.sync_clock(snapshot.newest_input, snapshot.input_margin);
         }
     }
 
@@ -422,11 +433,27 @@ impl<I: NetInput> ClientSession<I> {
     }
 
     /// Keep the server receiving each input shortly before it needs it.
-    fn sync_clock(&mut self, margin: i16) {
-        if self.cooldown > 0 {
-            self.cooldown -= 1;
+    ///
+    /// The margin is the newest input the server has, counted from its tick. While none arrives
+    /// it falls by one a tick, which says how long the link stalled and not how far the clock is
+    /// off: after a spike the held inputs arrive at once and the margin is what it was. So a
+    /// long run of snapshots without a newer input is left out.
+    fn sync_clock(&mut self, newest_input: u32, margin: i16) {
+        if self.measure_from.is_some_and(|from| seq_newer(from, newest_input)) {
             return;
         }
+        self.measure_from = None;
+        if !seq_newer(newest_input, self.newest_input) {
+            if self.quiet.len() <= MAX_QUIET {
+                self.quiet.push(margin);
+            }
+            return;
+        }
+        self.newest_input = newest_input;
+        if self.quiet.len() <= MAX_QUIET {
+            self.margins.extend(&self.quiet);
+        }
+        self.quiet.clear();
         self.margins.push_back(margin);
         if self.margins.len() < MARGIN_SAMPLES {
             return;
@@ -442,6 +469,8 @@ impl<I: NetInput> ClientSession<I> {
         }
         self.spare = 0;
         let by = TARGET_MARGIN - low;
+        // the first tick sent with the whole change made: two a step when moving ahead
+        self.measure_from = Some(self.tick.wrapping_add(2 * by.max(0) as u32 + 1));
         if by.abs() > 16 {
             self.tick = self.tick.wrapping_add_signed(by);
             self.history.frames.clear();
@@ -449,8 +478,6 @@ impl<I: NetInput> ClientSession<I> {
         } else {
             self.adjust = by;
         }
-        // wait until the margins reflect the change
-        self.cooldown = self.rtt_ticks + by.unsigned_abs() + 4;
     }
 
     /// One fixed step: sample input, send it and predict.

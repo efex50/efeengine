@@ -17,6 +17,13 @@ const MAX_DELAY: u32 = MAX_SAMPLES as u32 - 4;
 const WINDOW: usize = 300;
 /// Fixed steps around the worst lateness that belong to the same spike.
 const SPIKE: usize = 30;
+/// Lateness in ticks that is a spike and not jitter.
+const SPIKY: i64 = 7;
+/// After a spike the delay is at least this for [`WARY_STEPS`] steps.
+const WARY_DELAY: u32 = 6;
+const WARY_STEPS: i64 = 1800;
+/// The slowest playback gets while it waits for an unusually late snapshot.
+const CRAWL: f64 = 0.25;
 /// Added to the lateness that is covered, for a lost snapshot and uneven frames.
 const SLACK: i64 = 1;
 /// Ticks per step by which an unneeded delay is given back.
@@ -39,6 +46,10 @@ struct Clock {
     /// `step - playback target`: the best age plus the delay.
     lag: f64,
     delay: f64,
+    /// The step until which a spike is remembered.
+    wary_until: i64,
+    /// The link spikes, and the newest snapshot is later than jitter has made any.
+    overdue: bool,
 }
 
 impl Clock {
@@ -56,14 +67,20 @@ impl Clock {
         }
         self.ages.push_back(age);
         let best = self.ages.iter().copied().min().unwrap_or(age);
+        if age - best > SPIKY {
+            self.wary_until = self.step + WARY_STEPS;
+        }
+        let wary = self.step < self.wary_until;
+        let floor = if wary { min.max(WARY_DELAY).min(max) } else { min };
         let worst_at = self.ages.iter().enumerate().max_by_key(|&(_, &a)| a).map_or(0, |(i, _)| i);
         let others = self.ages.iter().enumerate().filter(|&(i, _)| i.abs_diff(worst_at) > SPIKE);
         let covered = others.map(|(_, &a)| a).max().unwrap_or(best);
-        let wanted = best as f64 + ((covered - best + SLACK) as f64).clamp(f64::from(min), f64::from(max));
+        let wanted = best as f64 + ((covered - best + SLACK) as f64).clamp(f64::from(floor), f64::from(max));
         // later snapshots count at once, the delay is given back slowly
         self.lag = if restart { wanted } else { wanted.max(self.lag - SHRINK) };
         self.lag = self.lag.clamp(best as f64 + f64::from(min), best as f64 + f64::from(max));
         self.delay = self.lag - best as f64;
+        self.overdue = wary && age > covered;
         self.step as f64 - self.lag
     }
 }
@@ -111,7 +128,15 @@ impl Interpolation {
     ) {
         let Some(&(latest, _)) = self.samples.back() else { return };
         let target = self.clock.step(latest, range);
-        let play = self.advance(target).min(f64::from(latest));
+        let mut next = self.advance(target);
+        if let Some(play) = self.play
+            && self.clock.overdue
+        {
+            // what is left lasts longer at a crawl, which is seen less than a stop
+            let left = f64::from(latest) - play;
+            next = next.min(play + (left / self.clock.delay.max(1.0)).clamp(CRAWL, 1.0));
+        }
+        let play = next.min(f64::from(latest));
         self.play = Some(play);
         while self.samples.len() > 1 && f64::from(self.samples[1].0) <= play {
             self.samples.pop_front();
