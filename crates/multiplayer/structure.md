@@ -15,7 +15,7 @@ nothing is added to core. Wire format: `efe-net-protocol`.
 | `src/transport/tcp.rs` | native `TcpServer` / `TcpClient`: `u32` length + channel byte frames, bounded queues (state dropped, full control queue disconnects), connection, accept-rate and first-frame limits (`TcpConfig`) |
 | `src/transport/websocket.rs` | feature `websocket`: `WebSocketServer` (native), `WebSocketClient` (native and browser) |
 | `examples/websocket_*`, `tests/web/` | browser test: wasm client against a native server |
-| `src/transport/udp/` | `UdpTransport` (native): `mod` connections, handshake and cookie, `wire` datagram format, `reliable` ordered stream |
+| `src/transport/udp/` | `UdpTransport` (native): `mod` connections and handshake, `admission` cookie and per-address shares, `wire` datagram format, `reliable` ordered stream |
 | `src/side.rs` | `Role` and what the system macros call (macros: `crates/core/macros/src/side.rs`) |
 
 Order in a frame: `PreUpdate` receives and applies; each `FixedUpdate` step simulates avatars first
@@ -43,9 +43,12 @@ A server keeps no state until a client returns a cookie bound to its address, an
 with more bytes than it received before that. This is **not encryption or authentication**:
 anyone who can see the traffic can read, forge or end a connection.
 
+Per IPv4 address or IPv6 /64, a server takes 16 connections and remembers 32 handshakes per 10 s
+(64 and 4,096 in all; `UdpConfig`). When a total is reached a newcomer takes a place from the
+address holding the most.
+
 Limits: `ServerSession` sizes its control messages by `Limits::max_datagram` (1,200), not by the
-transport, so a `Welcome` above 1,171 bytes (about 35 content hashes) does not go over UDP. One
-address can use up the 4,096 remembered cookies and delay others' handshakes until they expire.
+transport, so a `Welcome` above 1,171 bytes (about 35 content hashes) does not go over UDP.
 
 `tests/udp.rs` runs it through a lossy in-process proxy.
 
