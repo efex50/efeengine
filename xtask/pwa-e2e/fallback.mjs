@@ -45,7 +45,7 @@ export async function fallback(opts) {
         ["asset-manifest.json is missing", "asset-manifest.json: 404", (work) => rm(join(work, "asset-manifest.json"))],
     ]
     for (const [title, reason, damage] of BROKEN) {
-        await site(`fallback: ${title}`, damage, async ({ page, server, work, logs, shot }) => {
+        await site(`fallback: ${title}`, damage, async ({ context, page, server, work, logs, shot }) => {
             await page.goto(server.url)
             await ready(page)
             const s = await state(page)
@@ -59,17 +59,26 @@ export async function fallback(opts) {
             await startGame(page, shot("fallback"), logs)
             check("with several worker threads", page.workers().length > 1, `${page.workers().length} workers`)
 
-            // ---- repaired: build the site again, next visit
+            // ---- repaired: build the site again
             await cp(opts.dist, work, { recursive: true })
             await deploy(work, EXTRA)
             await page.reload()
             await ready(page)
-            await page.waitForFunction(() => {
-                const controller = navigator.serviceWorker.controller
-                return controller?.scriptURL.endsWith("/sw.js") && controller.state === "activated"
-            }, null, { timeout: 60000 })
+            const waiting = () => page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).waiting?.state)
+            for (let i = 0; i < 600 && await waiting() !== "installed"; i++) await page.waitForTimeout(100)
+            await page.reload()
+            await ready(page)
+            check("with the tab still open sw.js waits, without an update prompt, and reloads work",
+                await worker(page) === FALLBACK && !(await state(page)).update && (await state(page)).isolated)
+
+            // ---- next visit
+            await page.close()
+            await new Promise((r) => setTimeout(r, 3000))
+            page = await context.newPage()
+            await page.goto(server.url)
+            await ready(page)
             const taken = { worker: await worker(page), update: (await state(page)).update, error: await errorText(page) }
-            check("sw.js takes over, without an update prompt",
+            check("on the next visit sw.js has taken over",
                 taken.worker === "sw.js" && !taken.update && !taken.error, JSON.stringify(taken))
             await server.down()
             await page.reload()

@@ -362,16 +362,16 @@ function watchForUpdates(reg) {
     const track = (worker) => {
         if (!worker) return
         const check = () => {
-            // sw.js installed over the fallback: that one has nothing a page depends on, take over now.
-            if (worker.state === "installed" && isFallback(reg.active)) worker.postMessage({ type: "SKIP_WAITING" })
-            // "installed" with a controller: an update. Without one it is the first install.
-            else if (worker.state === "installed" && navigator.serviceWorker.controller) offer(worker)
+            // "installed" with a controller: an update. Without one it is the first install. Over the
+            // fallback it is no update either, and SKIP_WAITING must not be sent: Chromium can then keep
+            // the fallback busy for good and hang the next load. sw.js takes over when the tabs close.
+            if (worker.state === "installed" && navigator.serviceWorker.controller && !isFallback(reg.active)) offer(worker)
             else if (worker === waitingWorker) offer(null) // activated or replaced
         }
         worker.addEventListener("statechange", check)
         check()
     }
-    if (reg.waiting && (navigator.serviceWorker.controller || isFallback(reg.active))) track(reg.waiting)
+    if (reg.waiting && navigator.serviceWorker.controller) track(reg.waiting)
     track(reg.installing)
     reg.addEventListener("updatefound", () => track(reg.installing))
 }
@@ -386,11 +386,11 @@ async function setupServiceWorker() {
     }
     // Reload once when the version this tab asked for takes over. When another tab applied it, this
     // one keeps running (the worker keeps serving it the old build) and offers the reload. The
-    // first install, also over the fallback, only gives the page its first build.
-    let controller = navigator.serviceWorker.controller, reloading = false
+    // first install only gives the page its first controller.
+    let controlled = !!navigator.serviceWorker.controller, reloading = false
     navigator.serviceWorker.addEventListener("controllerchange", () => {
-        const update = !!controller && !isFallback(controller)
-        controller = navigator.serviceWorker.controller
+        const update = controlled
+        controlled = true
         if (applying) {
             if (!reloading) { reloading = true; location.reload() }
         } else if (update) {
@@ -401,6 +401,7 @@ async function setupServiceWorker() {
             handshake()
         }
     })
+    const controller = navigator.serviceWorker.controller
     if (isFallback(controller)) configureFallback(controller)
     const reported = installFailure()
     let warned = false

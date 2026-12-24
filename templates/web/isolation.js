@@ -1,7 +1,7 @@
 // Cross-origin isolation beyond the normal path (sw.js adds the headers): why a page is not isolated,
 // and the fallback for a sw.js that cannot install because a file of the build is missing, rewritten
 // or too big for the quota. The fallback (coi-serviceworker.min.js, third party) only adds headers:
-// no cache, no offline. A working sw.js is never replaced by it, and sw.js takes over once it installs.
+// no cache, no offline. A working sw.js is never replaced by it, and sw.js takes over after it installs.
 
 export const FALLBACK = "coi-serviceworker.min.js"
 

@@ -207,9 +207,11 @@ active worker, `main.js` registers `coi-serviceworker.min.js`, which only adds h
 once per session. The console has one warning with the reason `sw.js` failed; if both fail, the error
 screen names both. No offline support under it, and `offlineBundle()` stays `false`.
 
-`sw.js` is tried again on every load. Once it installs, the page tells it to take over (the fallback
-holds nothing a page depends on) and offline works. A working `sw.js` is never replaced: a broken
-update of an installed game leaves the old version running.
+`sw.js` is tried again on every load. Once it installs it waits, and takes over when every tab of
+the game has been closed; from that visit offline works. There is no "Update available" prompt, and
+the page does not send `SKIP_WAITING`: Chromium sometimes keeps the fallback active under an open
+page anyway, and the next reload then hangs. A working `sw.js` is never replaced: a broken update of
+an installed game leaves the old version running.
 
 The fallback sends `Cross-Origin-Embedder-Policy: credentialless` to Chromium and Firefox and
 `require-corp` elsewhere; `sw.js` and `_headers` always send `require-corp`.
