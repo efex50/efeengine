@@ -1,6 +1,7 @@
 // Web page driver: loading screen, error screens, click-to-start, fullscreen, pause on hide.
 // Plain JS, no dependencies. {{CRATE}} is replaced when the site is assembled.
 import init, { __engine_start, send_message } from "./pkg/{{CRATE}}.js"
+import { BOOT_BUDGET, bootContext, loadManifest, preload } from "./boot.js"
 
 // ---- Switches. Each can also be overridden by a data-* attribute on <body> (value "on"/"off"). ----
 const CONFIG = {
@@ -9,6 +10,8 @@ const CONFIG = {
     fullscreenShortcut: "Alt+Enter", // "" to disable; matched against Alt/Ctrl/Shift + KeyboardEvent.key
     pauseWhenHidden: true,    // send Message::Stop / Message::Start when the tab is hidden / shown
     serviceWorker: true,      // register sw.js: offline cache, updates, COOP/COEP on hosts without headers
+    requireIsolation: true,   // the wasm uses shared memory: off only for a build without threads
+    bootBudget: BOOT_BUDGET,  // bytes of scenes, prefabs, scripts and mods loaded before the start
 }
 const attr = (name, key) => {
     const v = document.body.dataset[name]
@@ -16,6 +19,9 @@ const attr = (name, key) => {
 }
 attr("clickToStart", "clickToStart"); attr("fullscreenButton", "fullscreenButton")
 attr("pauseHidden", "pauseWhenHidden"); attr("sw", "serviceWorker")
+attr("requireIsolation", "requireIsolation")
+const budgetMb = Number(document.body.dataset.bootBudget) // data-boot-budget, in MB
+if (budgetMb > 0) CONFIG.bootBudget = budgetMb * 1048576
 
 // Startup config handed to __engine_start (see crates/core structure.md, StartupConfig).
 const ENGINE_CONFIG = {
@@ -148,13 +154,19 @@ function checkEnvironment() {
         showError("No WebGL2", "", "The game is configured for WebGL2, which this browser does not provide.")
         return false
     }
-    if (!self.crossOriginIsolated) {
-        // The engine does not require isolation: without SharedArrayBuffer its thread pool has size 1
-        // and the game runs single-threaded (docs/THREADING.md). The wasm build itself uses shared
-        // memory, so if instantiation fails below, the error screen explains the cause.
-        console.warn("Not cross-origin isolated: running single-threaded. Serve with COOP same-origin + COEP " +
-            "require-corp (scripts/serve.py, _headers) or keep CONFIG.serviceWorker on.")
-        notice("Not cross-origin isolated: running single-threaded.")
+    if (CONFIG.requireIsolation && !self.crossOriginIsolated) {
+        // Shared wasm memory cannot be instantiated without isolation; fewer threads would not help.
+        const why = !self.isSecureContext
+            ? "The page is not served from https or localhost, so neither the server's headers nor the " +
+              "service worker can isolate it. Open it over https."
+            : !CONFIG.serviceWorker || !("serviceWorker" in navigator)
+                ? "The server must send the headers below (the service worker that could add them is " +
+                  "switched off or unsupported)."
+                : "The server sends no isolation headers and the service worker could not add them. Reload " +
+                  "once; in a private window or with site data blocked, use a normal window."
+        showError("This page is not cross-origin isolated",
+            "Cross-Origin-Opener-Policy: same-origin\nCross-Origin-Embedder-Policy: require-corp", why)
+        return false
     }
     return true
 }
@@ -242,6 +254,30 @@ let installPrompt = null // the deferred beforeinstallprompt event
 let registration = null
 let waitingWorker = null // an installed update that waits for SKIP_WAITING
 let applying = false
+let outdated = false   // another tab applied an update; this page still runs the earlier build
+let bootBuild = null   // build_hash this page booted with
+let offlineBuild = null // build_hash the worker holds completely for this page
+
+/** Asks the controlling worker about the cache it serves this page from. */
+function hello() {
+    const controller = navigator.serviceWorker?.controller
+    if (!controller) return Promise.resolve(null)
+    return new Promise((resolve) => {
+        const { port1, port2 } = new MessageChannel()
+        const done = (value) => { clearTimeout(timer); port1.close(); resolve(value) }
+        const timer = setTimeout(() => done(null), 3000)
+        port1.onmessage = (e) => done(e.data)
+        controller.postMessage({ type: "efe-hello" }, [port2])
+    })
+}
+
+/** True when a complete offline copy of the running build is active. */
+async function handshake() {
+    const reply = await hello()
+    offlineBuild = reply && reply.complete && reply.build === bootBuild ? reply.build : null
+    pwaChanged()
+    return offlineBuild !== null
+}
 
 const pwaState = () => ({ installable: !!installPrompt, displayMode: displayMode(), standalone: isStandalone() })
 let lastPwaState = JSON.stringify(pwaState())
@@ -255,7 +291,7 @@ function publishPwaState() {
 function pwaChanged() {
     const button = $("pwa-install"), toast = $("pwa-update")
     if (button) button.hidden = !installPrompt
-    if (toast) toast.hidden = !waitingWorker
+    if (toast) toast.hidden = !waitingWorker && !outdated
     dispatchEvent(new Event("efepwachange"))
     publishPwaState()
 }
@@ -278,9 +314,10 @@ window.__efePwa = Object.freeze({
             return false
         }
     },
-    hasUpdate: () => !!waitingWorker,
+    hasUpdate: () => !!waitingWorker || outdated,
     /** Activates the waiting version; the page reloads when it takes over. */
     applyUpdate() {
+        if (outdated) { location.reload(); return true }
         const worker = (registration && registration.waiting) || waitingWorker
         if (!worker) return false
         applying = true
@@ -288,6 +325,9 @@ window.__efePwa = Object.freeze({
         return true
     },
     isInstallable: () => !!installPrompt,
+    /** A complete offline copy of this page's build is active (storage backend selection). */
+    offlineBundle: () => offlineBuild !== null,
+    buildHash: () => bootBuild,
     displayMode,
     isStandalone,
     lockOrientation,
@@ -350,13 +390,22 @@ async function setupServiceWorker() {
         console.warn("sw: service workers need a secure context (https or localhost)")
         return false
     }
-    // Reload once when another version takes over (this tab or another one applied an update).
-    // Not for the first install, where claim() only gives the page its first controller.
+    // Reload once when the version this tab asked for takes over. When another tab applied it, this
+    // one keeps running (the worker keeps serving it the old build) and offers the reload. The
+    // first install only gives the page its first controller.
     let controlled = !!navigator.serviceWorker.controller, reloading = false
     navigator.serviceWorker.addEventListener("controllerchange", () => {
-        const update = controlled || applying
+        const update = controlled
         controlled = true
-        if (update && !reloading) { reloading = true; location.reload() }
+        if (applying) {
+            if (!reloading) { reloading = true; location.reload() }
+        } else if (update) {
+            outdated = true
+            waitingWorker = null
+            pwaChanged()
+        } else if (bootBuild) {
+            handshake()
+        }
     })
     try {
         const ready = navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).then((reg) => {
@@ -432,6 +481,23 @@ function setupPauseWhenHidden() {
     })
 }
 
+// ---- Startup content ----
+/** Downloads the startup content and publishes window.__efeBoot (contract in boot.js). */
+async function loadContent() {
+    const manifest = await loadManifest()
+    bootBuild = manifest ? manifest.build_hash : null
+    const files = await preload(manifest, {
+        budget: CONFIG.bootBudget,
+        onProgress: (done, total) => {
+            const bar = $("bar")
+            bar.classList.remove("indeterminate")
+            bar.firstElementChild.style.width = (100 * done / total).toFixed(1) + "%"
+            setStatus(`Loading content ${done} / ${total}`)
+        },
+    })
+    window.__efeBoot = bootContext(manifest, files, await handshake())
+}
+
 // ---- Main ----
 function waitForStartClick() {
     return new Promise((resolve) => {
@@ -469,6 +535,13 @@ async function run() {
         return
     }
     if (failed) return
+
+    try {
+        await loadContent()
+    } catch (err) {
+        showError("Could not load the game content", describe(err), "Check your connection and reload.")
+        return
+    }
 
     if (CONFIG.clickToStart) await waitForStartClick()
     $("loading").hidden = true
