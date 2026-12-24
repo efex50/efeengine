@@ -30,3 +30,8 @@ efeengine-project = { path = "../../crates/project" }
 default = ["iced", "fallback"]
 iced = ["efeengine-ui/iced"]
 fallback = ["efeengine-ui/fallback"]
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"
