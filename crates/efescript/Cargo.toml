@@ -19,6 +19,7 @@ path = "src/bin/runner.rs"
 efevm = { path = "../efevm" }
 efa = { path = "../efa", features = ["wasm", "buke"] }
 efemod = { path = "../efemod", features = ["write"] }
+buke = { path = "../buke" }
 toml = "1"
 lsp-server = "0.10"
 lsp-types = "0.97"

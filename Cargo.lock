@@ -1569,6 +1569,7 @@ dependencies = [
 name = "efescript"
 version = "0.2.0"
 dependencies = [
+ "buke",
  "efa",
  "efemod",
  "efevm",

@@ -42,6 +42,13 @@ pub fn analyze(src: &str, api: &ApiIndex, session: Option<&SessionEnv>) -> Analy
     analyze_in(src, api, session, None).0
 }
 
+/// [`analyze`] for a file module of the mod `mod_id` (`None`: a game script), for tools: it sees
+/// the module's own `@component`, `@event` and `@provide` declarations. The second value is the
+/// index the module was checked against when that differs from `api`.
+pub fn analyze_module(src: &str, api: &ApiIndex, mod_id: Option<&str>) -> (Analysis, Option<ApiIndex>) {
+    analyze_in(src, api, None, mod_id)
+}
+
 /// [`analyze`] for a module of the mod `mod_id`. The second value is the API index the module
 /// was checked against when it differs from `api` (a mod: plus its own declarations).
 fn analyze_in(src: &str, api: &ApiIndex, session: Option<&SessionEnv>, mod_id: Option<&str>) -> (Analysis, Option<ApiIndex>) {

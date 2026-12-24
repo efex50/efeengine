@@ -103,7 +103,7 @@ pub fn prefix_at(line: &str, col: usize) -> Option<(usize, String)> {
     Some((s, chars[s..c].iter().collect()))
 }
 
-fn byte_offset(text: &str, line: u32, utf16: u32) -> usize {
+pub fn byte_offset(text: &str, line: u32, utf16: u32) -> usize {
     let mut off = 0usize;
     for (i, l) in text.split_inclusive('\n').enumerate() {
         if i == line as usize {
