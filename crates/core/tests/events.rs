@@ -504,7 +504,7 @@ fn an_event_namespace_outside_the_grant_is_refused_and_named() {
     let err = e.load_mod(&score_reader(&e).encode(), ModOptions::new("bare").allow("engine.events").allow("test")).unwrap_err();
     match err {
         ScriptError::Disallowed { module, namespaces } => {
-            assert_eq!((module.as_str(), namespaces.as_slice()), ("bare", ["game".to_string()].as_slice()))
+            assert_eq!((module.as_str(), namespaces.as_slice()), ("bare", ["game".to_string()].as_slice()));
         }
         other => panic!("{other}"),
     }
@@ -548,7 +548,7 @@ fn a_mod_may_not_refer_to_its_events_wrongly() {
     let before = e.api_index();
     match e.load_mod(&mb.finish().unwrap().encode(), ModOptions::new("emit")).unwrap_err() {
         ScriptError::Link { errors, .. } => {
-            assert!(matches!(&errors[0], LinkError::EventPayload { name, .. } if name == "ready"), "{errors:?}")
+            assert!(matches!(&errors[0], LinkError::EventPayload { name, .. } if name == "ready"), "{errors:?}");
         }
         other => panic!("{other}"),
     }
@@ -577,7 +577,7 @@ fn the_cascade_covers_event_dependents() {
     let plain = e.load_module("plain", &reader.encode()).unwrap();
     match e.unload_module(emit).unwrap_err() {
         ScriptError::Needed { module, by } => {
-            assert_eq!((module.as_str(), by.as_slice()), ("emit", ["watch".to_string(), "plain".to_string()].as_slice()))
+            assert_eq!((module.as_str(), by.as_slice()), ("emit", ["watch".to_string(), "plain".to_string()].as_slice()));
         }
         other => panic!("{other}"),
     }
@@ -585,7 +585,7 @@ fn the_cascade_covers_event_dependents() {
     let removed = e.unload_module_and_dependents(emit).unwrap();
     assert_eq!(removed, [plain, watch, emit]);
     assert_eq!(e.api_index(), before);
-    assert!(e.api_index().events.len() == 2);
+    assert_eq!(e.api_index().events.len(), 2);
 }
 
 #[cfg(not(target_family = "wasm"))]

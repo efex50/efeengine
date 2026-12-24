@@ -166,7 +166,11 @@ impl SdlDraw2D {
     pub fn output_size(&self) -> (u32, u32) {
         let (mut w, mut h) = (0 as c_int, 0 as c_int);
         // SAFETY: valid renderer and out pointers.
-        if unsafe { SDL_GetCurrentRenderOutputSize(self.renderer, &mut w, &mut h) } { (w.max(0) as u32, h.max(0) as u32) } else { (0, 0) }
+        if unsafe { SDL_GetCurrentRenderOutputSize(self.renderer, &raw mut w, &raw mut h) } {
+            (w.max(0) as u32, h.max(0) as u32)
+        } else {
+            (0, 0)
+        }
     }
 
     /// Mirror one frame's texture changes into the SDL texture table. (They are delivered once,
@@ -182,7 +186,7 @@ impl SdlDraw2D {
                     crate::global_warn(&format!("SDL texture {} ({w}x{hh}) could not be created: {}", h.id, sdl_error()));
                     continue;
                 }
-                if !SDL_UpdateTexture(t, null(), img.rgba8().as_ptr() as *const c_void, (w * 4) as c_int) {
+                if !SDL_UpdateTexture(t, null(), img.rgba8().as_ptr().cast::<c_void>(), (w * 4) as c_int) {
                     crate::global_warn(&format!("SDL texture {} could not be uploaded: {}", h.id, sdl_error()));
                     SDL_DestroyTexture(t);
                     continue;
@@ -212,7 +216,7 @@ impl SdlDraw2D {
         }
         let rect = SDL_Rect { x: p.x as c_int, y: p.y as c_int, w: w as c_int, h: h as c_int };
         // SAFETY: valid texture; `rect` lies inside it and the pixels are `w * h * 4` bytes.
-        if !unsafe { SDL_UpdateTexture(t.ptr, &rect, p.image.rgba8().as_ptr() as *const c_void, (w * 4) as c_int) } {
+        if !unsafe { SDL_UpdateTexture(t.ptr, &raw const rect, p.image.rgba8().as_ptr().cast::<c_void>(), (w * 4) as c_int) } {
             crate::global_warn(&format!("SDL texture {} could not be updated: {}", p.handle.id, sdl_error()));
         }
     }
@@ -300,13 +304,18 @@ impl SdlDraw2D {
         if self.surface.is_null() {
             return None;
         }
-        // SAFETY: the surface is owned and valid; RGBA32 has 4 bytes per pixel; the renderer is
-        // flushed so all queued draws have landed in the surface.
+        // SAFETY: the surface is owned and valid; RGBA32 has 4 bytes per pixel, so each row holds
+        // `w * 4` bytes and rows are `pitch` apart; the renderer is flushed so all queued draws
+        // have landed in the surface. A surface with a zero side may have no pixel memory and is
+        // not read.
         unsafe {
             SDL_FlushRenderer(self.renderer);
             let s = &*self.surface;
             let (w, h, pitch) = (s.w as usize, s.h as usize, s.pitch as usize);
             let base = s.pixels as *const u8;
+            if w == 0 || h == 0 || base.is_null() {
+                return Some(Vec::new());
+            }
             let mut out = Vec::with_capacity(w * h * 4);
             for y in 0..h {
                 out.extend_from_slice(std::slice::from_raw_parts(base.add(y * pitch), w * 4));
@@ -332,7 +341,7 @@ impl SdlDraw2D {
             }
             Some(r) => {
                 // SAFETY: valid renderer and rect.
-                unsafe { SDL_SetRenderClipRect(self.renderer, &r) };
+                unsafe { SDL_SetRenderClipRect(self.renderer, &raw const r) };
             }
             None => {
                 // SAFETY: NULL disables clipping.
@@ -379,7 +388,8 @@ impl Draw2D for SdlDraw2D {
         }));
         self.indices.clear();
         self.indices.extend(indices.iter().map(|&i| i as c_int));
-        // SAFETY: valid renderer / texture; the buffers hold the counts passed.
+        // SAFETY: valid renderer; `tex` is null or in the texture table; the buffers hold the
+        // counts passed, and SDL rejects an index outside the vertices.
         unsafe {
             if tex.is_null() {
                 SDL_SetRenderDrawBlendMode(self.renderer, mode);
@@ -460,13 +470,15 @@ pub(crate) struct SdlWarned {
 /// The engine's SDL mode: the window's renderer and the built-in 2D renderer.
 pub(crate) struct SdlMode {
     pub draw: SdlDraw2D,
+    /// The window `draw` renders into; declared after it, so dropped after it.
+    _window: Option<crate::engine::window::WindowKeepAlive>,
     pub sprites: SdlSpriteRenderer,
     warned: SdlWarned,
 }
 
 impl SdlMode {
-    pub fn new(draw: SdlDraw2D) -> Self {
-        Self { draw, sprites: SdlSpriteRenderer::new(), warned: SdlWarned::default() }
+    pub fn new(draw: SdlDraw2D, window: Option<crate::engine::window::WindowKeepAlive>) -> Self {
+        Self { draw, _window: window, sprites: SdlSpriteRenderer::new(), warned: SdlWarned::default() }
     }
 
     /// Draw and present one frame. `custom`, `renderer_2d` (a user-installed wgpu renderer) and
@@ -570,6 +582,16 @@ fn mul_vec(m: &[[f32; 4]; 4], v: [f32; 4]) -> [f32; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_zero_sized_target_reads_as_no_pixels() {
+        for size in [(0, 4), (4, 0), (0, 0)] {
+            // SDL may refuse the size; if it does not, reading must not touch missing memory.
+            if let Ok(mut d) = SdlDraw2D::offscreen(size) {
+                assert_eq!(d.read_rgba8(), Some(Vec::new()), "{size:?}");
+            }
+        }
+    }
 
     #[test]
     fn srgb_encoding_roundtrip_points() {

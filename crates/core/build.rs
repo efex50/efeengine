@@ -41,6 +41,8 @@ fn main() {
     // only a build-dependency on Windows, so gate it at compile time instead.
     #[cfg(target_os = "windows")]
     if std::env::var_os("CARGO_FEATURE_CLIENT").is_some() {
+        // SAFETY: a build script's `main`, with no other thread running (`compiler_id` starts
+        // none), so nothing reads the environment meanwhile.
         unsafe { std::env::set_var("VCPKGRS_DYNAMIC", "1") };
         vcpkg::Config::new().find_package("sdl3").expect("SDL3 kütüphanesi vcpkg ile bulunamadı! VCPKG_ROOT ayarlı mı?");
     }

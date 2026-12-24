@@ -184,7 +184,7 @@ fn typed_event_visible_next_frame_only() {
     e.add_system(Stage::PreUpdate, move |cx| {
         // reader runs before the sender in the same frame
         s.borrow_mut().push((cx.time.frame(), cx.events::<Ping>().len()));
-        for ping in cx.events::<Ping>().iter() {
+        for ping in cx.events::<Ping>() {
             p.set(ping.0);
         }
     });
@@ -196,7 +196,7 @@ fn typed_event_visible_next_frame_only() {
     e.run_frames(7, 0.016);
     let v = seen.borrow();
     for (frame, n) in v.iter() {
-        assert_eq!(*n, if *frame == 4 { 1 } else { 0 }, "frame {frame}");
+        assert_eq!(*n, usize::from(*frame == 4), "frame {frame}");
     }
     assert_eq!(payload.get(), 7);
 }
@@ -222,7 +222,7 @@ fn message_readable_same_frame_and_isolated() {
     for (e, got) in [(&mut a, &got_a), (&mut b, &got_b)] {
         let g = got.clone();
         e.add_system(Stage::Update, move |cx| {
-            for m in cx.events::<Message>().iter() {
+            for m in cx.events::<Message>() {
                 if let Message::Say(s) = m {
                     g.borrow_mut().push(format!("{}@{}", s, cx.time.frame()));
                 }

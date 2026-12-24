@@ -355,7 +355,7 @@ fn log_raw(what: &str, e: Entity, r: Result<(), crate::engine::types::CompError>
     use crate::engine::types::CompError;
     match r {
         Ok(()) => {}
-        Err(CompError::NoEntity | CompError::Missing(_)) => ::log::debug!("commands: {what} on {e:?} ignored: {}", r.unwrap_err()),
+        Err(err @ (CompError::NoEntity | CompError::Missing(_))) => ::log::debug!("commands: {what} on {e:?} ignored: {err}"),
         Err(err) => ::log::warn!("commands: {what} on {e:?} failed: {err}"),
     }
 }

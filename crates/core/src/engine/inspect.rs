@@ -396,7 +396,7 @@ impl Engine {
             return Vec::new();
         }
         let mut kids: BTreeMap<u64, Vec<Entity>> = BTreeMap::new();
-        for (c, p) in world.query::<(Entity, &Parent)>().iter() {
+        for (c, p) in &mut world.query::<(Entity, &Parent)>() {
             if let Some(p) = p.entity() {
                 kids.entry(entity_to_bits(p)).or_default().push(c);
             }

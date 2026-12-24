@@ -139,6 +139,10 @@ pub trait PlatformHandles {}
 #[cfg(not(feature = "client"))]
 impl<T: ?Sized> PlatformHandles for T {}
 
+/// See [`InnerWindow::keepalive`]. Opaque: it is only held and dropped.
+#[cfg(all(feature = "client", not(target_family = "wasm")))]
+pub type WindowKeepAlive = Box<dyn std::any::Any>;
+
 /// Platform windows. Deliberately not `Send`/`Sync`: native (SDL) windows and the
 /// event pump must stay on the main thread. `WindowId::MAIN` always exists; others are created
 /// with `create_window`. A `window` argument that names no window is treated as the main one by
@@ -163,6 +167,13 @@ pub trait InnerWindow: PlatformHandles {
     #[cfg(all(feature = "client", not(target_family = "wasm")))]
     fn sdl_window_ptr(&self, _window: WindowId) -> *mut sdl3::sys::video::SDL_Window {
         std::ptr::null_mut()
+    }
+    /// Keeps `window` and SDL alive while held. Whatever uses the window's raw handles stores one,
+    /// because `Engine::windows` is public and can be replaced or closed behind the renderer.
+    /// `None` where there is no native window.
+    #[cfg(all(feature = "client", not(target_family = "wasm")))]
+    fn keepalive(&self, _window: WindowId) -> Option<WindowKeepAlive> {
+        None
     }
     /// The raw handles of `window` (wgpu surface creation). `None` for headless / unknown.
     #[cfg(all(feature = "client", not(target_family = "wasm")))]
@@ -264,6 +275,10 @@ impl GameWindowManager {
     #[cfg(all(feature = "client", not(target_family = "wasm")))]
     pub fn sdl_window_ptr(&self, window: WindowId) -> *mut sdl3::sys::video::SDL_Window {
         self.inner.sdl_window_ptr(window)
+    }
+    #[cfg(all(feature = "client", not(target_family = "wasm")))]
+    pub(crate) fn keepalive(&self, window: WindowId) -> Option<WindowKeepAlive> {
+        self.inner.keepalive(window)
     }
     /// The raw window and display handles of a window (native, not headless).
     #[cfg(all(feature = "client", not(target_family = "wasm")))]

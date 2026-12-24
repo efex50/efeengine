@@ -83,7 +83,7 @@ impl ExtraSurface {
             height: 1,
             present_mode: pick_present_mode(&caps),
             alpha_mode: pick_alpha(&caps.alpha_modes),
-            view_formats: if srgb != format { vec![srgb] } else { vec![] },
+            view_formats: if srgb == format { vec![] } else { vec![srgb] },
             desired_maximum_frame_latency: 2,
             color_space: wgpu::SurfaceColorSpace::Auto,
         };

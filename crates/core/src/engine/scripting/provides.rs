@@ -62,7 +62,7 @@ fn info(host: &ScriptHost, id: ModuleId, namespace: &str, name: &str) -> Result<
 
 /// A guest `i64` pointer or length: negative values are out of bounds.
 fn nonneg(v: u64) -> Option<u64> {
-    (v <= i64::MAX as u64).then_some(v)
+    i64::try_from(v).is_ok().then_some(v)
 }
 
 /// The host function behind provide `name` of the mod `id` (namespace `namespace`).

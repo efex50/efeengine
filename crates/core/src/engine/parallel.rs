@@ -44,9 +44,14 @@ pub(crate) struct Executor {
 type PanicSlot = Mutex<Option<(usize, Box<dyn Any + Send>)>>;
 
 fn record_panic(slot: &PanicSlot, i: usize, p: Box<dyn Any + Send>) {
-    let mut s = crate::thread_pool::lock_nb(slot);
-    if s.as_ref().is_none_or(|(j, _)| i < *j) {
-        *s = Some((i, p));
+    let loser = {
+        let mut s = crate::thread_pool::lock_nb(slot);
+        if s.as_ref().is_none_or(|(j, _)| i < *j) { s.replace((i, p)).map(|(_, old)| old) } else { Some(p) }
+    };
+    // A payload's `Drop` may panic. Unwinding out of here would skip `done` or leave `run` while
+    // helpers still use the caller's tasks, so that second panic stops here.
+    if let Err(again) = catch_unwind(AssertUnwindSafe(move || drop(loser))) {
+        std::mem::forget(again);
     }
 }
 
@@ -60,9 +65,12 @@ struct Shared {
     panic: PanicSlot,
 }
 
-// SAFETY: `tasks` is dereferenced only under the claim protocol described in `Executor::run`;
-// every task it points to is `Send`, and each is touched by exactly one thread.
+// SAFETY: only the raw `tasks` pointer keeps `Shared` from being `Send`. It is dereferenced only
+// under the claim protocol described in `Executor::run`, and every task it points to is `Send`.
 unsafe impl Send for Shared {}
+// SAFETY: through `&Shared` threads see atomics, a `Mutex` of a `Send` payload, `len` (never
+// written) and `tasks`; `next` hands each slot of `tasks` to one thread only, so no two threads
+// reach the same task.
 unsafe impl Sync for Shared {}
 
 impl Shared {
@@ -128,20 +136,22 @@ impl Executor {
             }
             return;
         };
-        // SAFETY (the only unsafe lifetime erasure of the scheduler): the pointer to the caller's
-        // task slice is stored as `'static` so it can sit in an `Arc` that pool jobs hold. It is
-        // sound because
+        // The only lifetime erasure of the scheduler: the pointer to the caller's task slice is
+        // stored as `'static` so it can sit in an `Arc` that pool jobs hold. The cast itself is
+        // safe; dereferencing it in `Shared::work` is sound because
         //   1. a task pointer is dereferenced only by the thread that claimed an index `i < len`
         //      through `next.fetch_add`, so each `&mut` task is used by exactly one thread;
         //   2. `run` returns (and so the borrowed slice and everything the tasks borrow stay
         //      alive) only after `done == len`, i.e. after every claimed task has finished, and
-        //      `done` is incremented (Release) only after a task ran; we read it with Acquire;
+        //      `done` is incremented (Release) only after a task ran; we read it with Acquire.
+        //      Nothing between the first helper and that wait can unwind: a task's panic is
+        //      caught in `work`, and `record_panic` does not let a panicking payload out;
         //   3. a helper that starts late, even after `run` returned, finds `next >= len` and
         //      touches only the `Arc`'d atomics, never the erased pointer;
         //   4. every task is `Send`, so running it on another thread is allowed;
         //   5. the helper counter only bounds how many helpers exist; it plays no part in the
         //      argument above.
-        let erased: *mut &'static mut (dyn FnMut() + Send) = unsafe { std::mem::transmute(tasks.as_mut_ptr()) };
+        let erased = tasks.as_mut_ptr().cast::<&'static mut (dyn FnMut() + Send)>();
         let shared = Arc::new(Shared { next: AtomicUsize::new(0), done: AtomicUsize::new(0), len, tasks: erased, panic: Mutex::new(None) });
         let want = cap.min(len - 1);
         for _ in 0..want {
@@ -389,14 +399,13 @@ impl<'a> ParCtx<'a> {
         let ComponentId::Rust(id) = id else { return };
         let a = self.access;
         let ok = if unique { a.write.contains(&id) } else { a.read.contains(&id) };
-        if !ok {
-            panic!(
-                "par system `{}` accesses `{}` ({}) without declaring it in its Access",
-                a.display_name(),
-                a.type_name(id),
-                if unique { "write" } else { "read" }
-            );
-        }
+        assert!(
+            ok,
+            "par system `{}` accesses `{}` ({}) without declaring it in its Access",
+            a.display_name(),
+            a.type_name(id),
+            if unique { "write" } else { "read" }
+        );
     }
 
     fn check_query<Q: Query>(&self) {
@@ -431,14 +440,13 @@ impl<'a> ParCtx<'a> {
     fn check_res(&self, id: TypeId, unique: bool) {
         let a = self.access;
         let ok = if unique { a.res_mut.contains(&id) } else { a.res.contains(&id) };
-        if !ok {
-            panic!(
-                "par system `{}` accesses resource `{}` ({}) without declaring it in its Access",
-                a.display_name(),
-                a.type_name(id),
-                if unique { "write" } else { "read" }
-            );
-        }
+        assert!(
+            ok,
+            "par system `{}` accesses resource `{}` ({}) without declaring it in its Access",
+            a.display_name(),
+            a.type_name(id),
+            if unique { "write" } else { "read" }
+        );
     }
 
     /// Shared borrow of resource `T`. Panics if `T` was not declared with `Access::res` (or
@@ -503,7 +511,7 @@ impl<'a> ParCtx<'a> {
     {
         let mut q = self.query::<Q>();
         if self.exec.threads() <= 1 {
-            for item in q.iter() {
+            for item in &mut q {
                 f(item);
             }
             return;
@@ -534,7 +542,7 @@ impl<'a> ParCtx<'a> {
 }
 
 // Mod-defined components in parallel systems (kept apart from the rest of `ParCtx`).
-impl<'a> ParCtx<'a> {
+impl ParCtx<'_> {
     /// The bytes of the mod-defined component `type_id` of `e`. `Access` cannot declare a
     /// mod-defined component, so a parallel system may only read them, through this shared
     /// borrow of the column; hecs checks the borrow at run time and panics if another system
@@ -543,6 +551,9 @@ impl<'a> ParCtx<'a> {
         self.types.component(type_id)?.dyn_ref(self.world, e)
     }
 }
+
+#[cfg(test)]
+mod payload_tests;
 
 #[cfg(test)]
 mod tests {
@@ -680,9 +691,7 @@ mod tests {
                     let ran = &ran;
                     move || {
                         ran.fetch_add(1, Ordering::SeqCst);
-                        if i == 3 {
-                            panic!("boom");
-                        }
+                        assert!(i != 3, "boom");
                     }
                 })
                 .collect();
@@ -733,12 +742,8 @@ mod tests {
                             thread::sleep(Duration::from_millis(20));
                         }
                         ran.fetch_add(1, Ordering::SeqCst);
-                        if i == 2 {
-                            panic!("task two");
-                        }
-                        if i == 5 {
-                            panic!("task five");
-                        }
+                        assert!(i != 2, "task two");
+                        assert!(i != 5, "task five");
                     }
                 })
                 .collect();
@@ -878,7 +883,7 @@ mod tests {
         let mut e = engine(Threads::Single);
         e.world_mut().spawn((M0(1),));
         e.add_par_system(Stage::Update, Access::new().named("badquery").read::<M0>(), |cx| {
-            for m in cx.query::<&mut M0>().iter() {
+            for m in &mut cx.query::<&mut M0>() {
                 m.0 += 1;
             }
         });
@@ -959,7 +964,7 @@ mod tests {
             e.run_frames(2, 0.016);
             assert_eq!(*seen.lock().unwrap(), vec![0, 1, 2, 3], "event order, {threads:?}");
             let mut tags: Vec<(u32, u32)> = e.state.world.query::<(hecs::Entity, &Tag)>().iter().map(|(en, t)| (en.id(), t.0)).collect();
-            tags.sort();
+            tags.sort_unstable();
             let tags: Vec<u32> = tags.into_iter().map(|(_, t)| t).collect();
             assert_eq!(tags.len(), 8, "two frames of four spawns");
             assert_eq!(tags[..4], [0, 1, 2, 3], "spawn order, {threads:?}");

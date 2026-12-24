@@ -805,7 +805,7 @@ impl BukeHeap {
             }
             View::Obj(_, HeapObj::Bytes(b)) => {
                 let mut q = String::from("b'");
-                for &x in b.iter() {
+                for &x in b {
                     match x {
                         b'\\' => q.push_str("\\\\"),
                         b'\'' => q.push_str("\\'"),
@@ -1091,7 +1091,7 @@ impl BukeHeap {
     }
 
     fn compare(&self, op: i32, a: u64, b: u64) -> R<bool> {
-        use std::cmp::Ordering::*;
+        use std::cmp::Ordering::{Greater, Less};
         let (va, vb) = (self.view(a)?, self.view(b)?);
         let ord = if let (Some(x), Some(y)) = (Self::num_of_view(&va), Self::num_of_view(&vb)) {
             num_cmp(x, y)
@@ -2074,7 +2074,7 @@ mod tests {
         assert_eq!(op(&mut h, BINOP_ADD, i(1), box_f64(0.5)).unwrap(), box_f64(1.5));
         // overflow beyond i64 traps; beyond i48 is an Int64 cell that round-trips
         let max = h.box_i64(i64::MAX).unwrap();
-        assert!(tag(max) == TAG_OBJ);
+        assert_eq!(tag(max), TAG_OBJ);
         assert_eq!(h.unbox_i64(max).unwrap(), i64::MAX);
         assert!(msg(op(&mut h, BINOP_ADD, max, i(1))).contains("overflow"));
         let min = h.box_i64(i64::MIN).unwrap();

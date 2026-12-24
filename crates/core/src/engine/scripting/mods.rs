@@ -634,7 +634,7 @@ impl Scripting {
                     let want = dd.types.get(imp.type_idx as usize);
                     match new_if.and_then(|n| n.provide(&imp.name)) {
                         None => {
-                            problems.push(format!("`{}` imports `{name}.{}`, which the new version does not provide", dm.name, imp.name))
+                            problems.push(format!("`{}` imports `{name}.{}`, which the new version does not provide", dm.name, imp.name));
                         }
                         Some(p) if Some(&p.func_type()) != want => problems.push(format!(
                             "`{}` imports `{name}.{}` as {}, the new version takes {}",

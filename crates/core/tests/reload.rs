@@ -386,7 +386,7 @@ fn reload_mods_picks_up_added_changed_and_removed_mods() {
     assert_eq!(r.skipped.iter().map(|(l, _)| l.as_str()).collect::<Vec<_>>(), ["same"]);
     assert_eq!(r.unloaded, ["b"]);
     let mut ran = take(&got);
-    ran.sort();
+    ran.sort_unstable();
     assert_eq!(ran, [4, 10], "only the new and the changed mods ran");
     assert!(!e.scripting().is_loaded(a_old) && !e.scripting().is_loaded(b_old));
     assert!(e.scripting().module_id("b").is_none());

@@ -83,7 +83,7 @@ pub fn render_extract(cx: &mut Ctx<'_>) {
     // An `EditorOnly` camera (the in-game editor's) beats the game's cameras of its window.
     let mut editor_won: Vec<[bool; 2]> = ids.iter().map(|_| [false, false]).collect();
     for (e, cam, g, t, tool) in
-        cx.world.query::<(Entity, &Camera, Option<&GlobalTransform>, Option<&Transform>, Option<&EditorOnly>)>().iter()
+        &mut cx.world.query::<(Entity, &Camera, Option<&GlobalTransform>, Option<&Transform>, Option<&EditorOnly>)>()
     {
         if cam.active == 0 {
             continue;
@@ -169,8 +169,7 @@ pub fn render_extract(cx: &mut Ctx<'_>) {
     {
         let textures = cx.resources.get::<Textures>();
         let tex_size = |h: TextureHandle| -> Option<(u32, u32)> { textures.as_ref().and_then(|t| t.size(h)) };
-        for (e, s, g, t, v) in
-            cx.world.query::<(Entity, &Sprite, Option<&GlobalTransform>, Option<&Transform>, Option<&Visibility>)>().iter()
+        for (e, s, g, t, v) in &mut cx.world.query::<(Entity, &Sprite, Option<&GlobalTransform>, Option<&Transform>, Option<&Visibility>)>()
         {
             if v.is_some_and(|v| v.visible == 0) {
                 continue;
@@ -210,8 +209,7 @@ pub fn render_extract(cx: &mut Ctx<'_>) {
     }
 
     // ---- meshes ----
-    for (e, m, g, t, v) in
-        cx.world.query::<(Entity, &MeshHandle, Option<&GlobalTransform>, Option<&Transform>, Option<&Visibility>)>().iter()
+    for (e, m, g, t, v) in &mut cx.world.query::<(Entity, &MeshHandle, Option<&GlobalTransform>, Option<&Transform>, Option<&Visibility>)>()
     {
         if v.is_some_and(|v| v.visible == 0) {
             continue;

@@ -199,6 +199,11 @@ impl InnerWindow for SdlWindowManager {
         self.windows.get(&window.0).map_or(std::ptr::null_mut(), |w| w.window.raw())
     }
 
+    fn keepalive(&self, window: WindowId) -> Option<super::WindowKeepAlive> {
+        // A clone shares the `SDL_Window`, which is destroyed with the last one.
+        Some(Box::new(self.windows.get(&window.0)?.window.clone()))
+    }
+
     fn raw_handles(&self, window: WindowId) -> Option<(raw_window_handle::RawWindowHandle, raw_window_handle::RawDisplayHandle)> {
         let w = &self.windows.get(&window.0)?.window;
         Some((w.window_handle().ok()?.as_raw(), w.display_handle().ok()?.as_raw()))
@@ -286,7 +291,7 @@ impl InnerWindow for SdlWindowManager {
         // Windows that have not reported their size and scale yet (the main one on the first
         // poll, a new window on the poll after its creation).
         let ts = now_ns();
-        for (id, w) in self.windows.iter_mut() {
+        for (id, w) in &mut self.windows {
             if w.sent_initial_state {
                 continue;
             }
@@ -387,7 +392,7 @@ impl InnerWindow for SdlWindowManager {
                     }
                 }
                 SdlEvent::Display { timestamp, display_event: DisplayEvent::ContentScaleChanged, .. } => {
-                    for (id, sw) in self.windows.iter_mut() {
+                    for (id, sw) in &mut self.windows {
                         let scale = sw.scale();
                         if scale != sw.last_scale {
                             sw.last_scale = scale;

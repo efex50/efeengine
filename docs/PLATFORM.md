@@ -125,8 +125,9 @@ reach the host only through this library. Forbidden there, outside tests: `std::
 Two checks enforce it:
 
 - Clippy: `clippy.toml` lists the methods and types; each guarded `lib.rs` denies them for non-test
-  code, and `[lints]` in `Cargo.toml` allows them in its tests and benches. A package outside the
-  list that uses them has only the `[lints]` entry; copy it into a new one.
+  code, and `[lints]` in `Cargo.toml` allows them in its tests and benches: either `workspace = true`
+  (the shared policy) or, for a package that does not opt in, a `[lints.clippy]` entry of its own;
+  copy one into a new package that uses them.
 - `scripts/check_platform_boundary.sh`: scans the guarded `src/` trees, including code for targets
   that clippy was not run on, `web_sys` calls and inline JavaScript. `--self-test` breaks each rule
   on purpose and expects both checks to notice.
@@ -142,7 +143,7 @@ let now = window.performance();
 ```
 
 The comment covers its own line or the line below. A new guarded crate goes into `GUARDED` in the
-script and gets the attribute and the `[lints]` entry.
+script and gets the attribute and `[lints] workspace = true`.
 
 ## Testing
 

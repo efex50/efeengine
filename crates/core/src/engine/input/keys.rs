@@ -349,7 +349,7 @@ mod key_name_tests {
             assert_eq!(KeyCode::from_name(&k.name().to_lowercase()), Some(k));
         }
         let mut names: Vec<_> = KeyCode::ALL.iter().map(|k| k.name()).collect();
-        names.sort();
+        names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), KeyCode::ALL.len());
         assert_eq!(KeyCode::from_name("space"), Some(KeyCode::Space));

@@ -221,12 +221,12 @@ impl InputState {
                     if !self.focused.is_empty() {
                         return;
                     }
-                    for k in self.held.iter() {
+                    for k in &self.held {
                         if !self.captured_keys.contains(k) {
                             self.game_just_released.insert(*k);
                         }
                     }
-                    for b in self.mouse_held.iter() {
+                    for b in &self.mouse_held {
                         if !self.captured_buttons.contains(b) {
                             self.game_mouse_just_released.insert(*b);
                         }
@@ -266,7 +266,7 @@ impl InputState {
 
     /// Sets the UI capture flags (callable through `&InputState`, e.g. from `cx.input`).
     pub fn set_capture(&self, c: InputCapture) {
-        self.capture.set(c)
+        self.capture.set(c);
     }
 
     /// A view with the key / mouse queries filtered by the capture flags: a captured device

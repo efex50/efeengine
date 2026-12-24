@@ -127,7 +127,7 @@ fn entity_references_survive_restore() {
     e.restore(&snap).unwrap();
 
     let mut by_value = std::collections::BTreeMap::new();
-    for (en, c, f) in e.world().query::<(Entity, &Coin, &Follow)>().iter() {
+    for (en, c, f) in &mut e.world().query::<(Entity, &Coin, &Follow)>() {
         by_value.insert(c.value, (en, f.target));
     }
     let (e1, t1) = by_value[&1];

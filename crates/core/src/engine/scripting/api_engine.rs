@@ -280,7 +280,7 @@ fn world_api(r: &mut HostRegistry<ScriptHost>) -> Result<(), RegistryError> {
             if cap > 0 {
                 let need = (cap as u64).checked_mul(8).ok_or(Trap::OutOfBounds)?;
                 match out.checked_add(need) {
-                    Some(end) if out <= i64::MAX as u64 && end <= c.memory().len() => {}
+                    Some(end) if i64::try_from(out).is_ok() && end <= c.memory().len() => {}
                     _ => return Err(Trap::OutOfBounds),
                 }
             }
@@ -292,7 +292,7 @@ fn world_api(r: &mut HostRegistry<ScriptHost>) -> Result<(), RegistryError> {
                 };
                 let cap = usize::try_from(cap).unwrap_or(0);
                 let mut v: Vec<u8> = Vec::new();
-                for er in h.world().iter() {
+                for er in h.world() {
                     if v.len() / 8 >= cap {
                         break;
                     }
