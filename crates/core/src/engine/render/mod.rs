@@ -32,6 +32,8 @@ pub use extract::{camera_matrices, render_extract};
 pub use frame::{CameraView, Frame2D, Frame3D, MeshInstance, RenderFrame, RenderWarnings, SpriteInstance, WindowFrame};
 #[cfg(not(target_arch = "wasm32"))]
 pub use offscreen::{encode_png, write_png, OffscreenGpu};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use offscreen::read_rgba8_texture;
 pub use png::PngError;
 pub(crate) use overlay2d::Overlays2D;
 pub(crate) use renderers::Renderers;

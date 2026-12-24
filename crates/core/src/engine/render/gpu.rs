@@ -14,7 +14,7 @@ pub(crate) struct GpuContext {
     backend: wgpu::Backend,
     pub device: Device,
     pub queue: Queue,
-    pub surface: Surface<'static>,
+    target: MainTarget,
     pub config: SurfaceConfiguration,
     /// The window has a zero side (minimized): no texture is acquired and nothing is
     /// reconfigured until a non-zero size arrives.
@@ -23,6 +23,42 @@ pub(crate) struct GpuContext {
     pub scale_factor: f32,
     /// Surfaces of the secondary windows, on the same device (`docs/MULTI_WINDOW.md`).
     pub windows: std::collections::BTreeMap<u32, WindowSurface>,
+}
+
+/// What the main window's frames are drawn into.
+enum MainTarget {
+    Surface(Surface<'static>),
+    /// No window (`EngineConfig::offscreen`): a texture that keeps the last frame.
+    #[cfg(not(target_arch = "wasm32"))]
+    Offscreen(wgpu::Texture),
+}
+
+/// The main target's texture for one frame; give it back with [`GpuContext::present`].
+pub(crate) enum MainFrame {
+    Surface { texture: wgpu::SurfaceTexture, suboptimal: bool },
+    #[cfg(not(target_arch = "wasm32"))]
+    Offscreen(wgpu::Texture),
+}
+
+impl MainFrame {
+    pub fn view(&self) -> wgpu::TextureView {
+        let t = match self {
+            Self::Surface { texture, .. } => &texture.texture,
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Offscreen(t) => t,
+        };
+        t.create_view(&wgpu::TextureViewDescriptor::default())
+    }
+}
+
+/// The outcome of [`GpuContext::acquire`].
+pub(crate) enum Acquired {
+    Frame(MainFrame),
+    /// The surface no longer matched the window and was reconfigured: the next frame renders.
+    Reconfigured,
+    /// Nothing to draw into this frame (timeout, or the window is occluded / minimized).
+    Skip,
+    Invalid,
 }
 
 /// A secondary window's surface and the size / scale the engine last gave it.
@@ -91,15 +127,24 @@ impl GpuContext {
     /// On the web this prefers WebGPU and falls back to WebGL2 when the browser
     /// has no working WebGPU adapter. The surface is created before the adapter
     /// because WebGL can only hand out an adapter for a given canvas.
-    pub async fn new(window: &GameWindowManager) -> Result<Self, String> {
+    ///
+    /// `offscreen` (native only) renders into a texture instead of a surface.
+    pub async fn new(window: &GameWindowManager, offscreen: bool) -> Result<Self, String> {
         #[cfg(not(target_arch = "wasm32"))]
-        let (instance, surface, adapter) = native_adapter(window).await?;
+        let (instance, surface, adapter) = if offscreen {
+            let (instance, adapter) = offscreen_adapter().await?;
+            (instance, None, adapter)
+        } else {
+            let (instance, surface, adapter) = native_adapter(window).await?;
+            (instance, Some(surface), adapter)
+        };
         #[cfg(target_arch = "wasm32")]
         let (instance, surface, adapter) = {
             let instance = web_instance().await;
             let surface = create_surface(&instance, window)?;
             let adapter = request_adapter(&instance, &surface).await?;
-            (instance, surface, adapter)
+            let _ = offscreen;
+            (instance, Some(surface), adapter)
         };
 
         let info = adapter.get_info();
@@ -122,7 +167,11 @@ impl GpuContext {
             },
         ).await.map_err(|e| format!("could not create device: {e}"))?;
 
-        let caps = surface.get_capabilities(&adapter);
+        // Without a surface: what a typical window has, so colours match.
+        let caps = surface.as_ref().map_or_else(
+            || wgpu::SurfaceCapabilities { formats: vec![wgpu::TextureFormat::Rgba8UnormSrgb], ..Default::default() },
+            |s| s.get_capabilities(&adapter),
+        );
         let format = caps.formats.iter().copied().find(|f| f.is_srgb()).or_else(|| caps.formats.first().copied())
             .ok_or_else(|| "the surface supports no texture format".to_string())?;
         let size = window.size(WindowId::MAIN);
@@ -137,9 +186,18 @@ impl GpuContext {
             desired_maximum_frame_latency: 2,
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
-        surface.configure(&device, &config);
+        let target = match surface {
+            Some(s) => {
+                s.configure(&device, &config);
+                MainTarget::Surface(s)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            None => MainTarget::Offscreen(offscreen_texture(&device, &config)),
+            #[cfg(target_arch = "wasm32")]
+            None => return Err("no surface".to_string()),
+        };
         let backend = info.backend;
-        Ok(Self { instance, adapter, backend, device, queue, surface, config, suspended: false, scale_factor: sanitize_scale(window.scale_factor(WindowId::MAIN)), windows: Default::default() })
+        Ok(Self { instance, adapter, backend, device, queue, target, config, suspended: false, scale_factor: sanitize_scale(window.scale_factor(WindowId::MAIN)), windows: Default::default() })
     }
 
     /// The borrowed view handed to the renderer.
@@ -217,7 +275,7 @@ impl GpuContext {
         }
         self.config.width = size.0;
         self.config.height = size.1;
-        self.surface.configure(&self.device, &self.config);
+        self.configure();
         true
     }
 
@@ -231,8 +289,99 @@ impl GpuContext {
         if self.suspended {
             return;
         }
-        self.surface.configure(&self.device, &self.config);
+        self.configure();
     }
+
+    fn configure(&mut self) {
+        match &mut self.target {
+            MainTarget::Surface(s) => s.configure(&self.device, &self.config),
+            #[cfg(not(target_arch = "wasm32"))]
+            MainTarget::Offscreen(t) => {
+                if (t.width(), t.height()) != (self.config.width, self.config.height) {
+                    *t = offscreen_texture(&self.device, &self.config);
+                }
+            }
+        }
+    }
+
+    /// The main target's texture for this frame.
+    pub fn acquire(&mut self) -> Acquired {
+        use wgpu::CurrentSurfaceTexture as Cst;
+        let surface = match &self.target {
+            MainTarget::Surface(s) => s,
+            #[cfg(not(target_arch = "wasm32"))]
+            MainTarget::Offscreen(t) => return Acquired::Frame(MainFrame::Offscreen(t.clone())),
+        };
+        match surface.get_current_texture() {
+            Cst::Success(texture) => Acquired::Frame(MainFrame::Surface { texture, suboptimal: false }),
+            Cst::Suboptimal(texture) => Acquired::Frame(MainFrame::Surface { texture, suboptimal: true }),
+            Cst::Outdated | Cst::Lost => {
+                self.reconfigure();
+                Acquired::Reconfigured
+            }
+            Cst::Timeout | Cst::Occluded => Acquired::Skip,
+            Cst::Validation => Acquired::Invalid,
+        }
+    }
+
+    pub fn present(&mut self, frame: MainFrame) {
+        match frame {
+            MainFrame::Surface { texture, suboptimal } => {
+                self.queue.present(texture);
+                if suboptimal {
+                    self.reconfigure();
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            MainFrame::Offscreen(_) => {}
+        }
+    }
+
+    /// The texture an offscreen context draws into (it holds the last frame).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn offscreen_texture(&self) -> Option<&wgpu::Texture> {
+        match &self.target {
+            MainTarget::Offscreen(t) => Some(t),
+            MainTarget::Surface(_) => None,
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn adapter_name(&self) -> String {
+        let i = self.adapter.get_info();
+        format!("{} ({:?})", i.name, i.backend)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn offscreen_texture(device: &Device, config: &SurfaceConfiguration) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("offscreen main target"),
+        size: wgpu::Extent3d { width: config.width, height: config.height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: config.format,
+        usage: config.usage | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    })
+}
+
+/// An adapter without a window or display. `EFE_CAPTURE_SOFTWARE=1` takes the software one
+/// (llvmpipe, WARP), which draws the same picture on every machine.
+#[cfg(not(target_arch = "wasm32"))]
+async fn offscreen_adapter() -> Result<(Instance, Adapter), String> {
+    let instance = Instance::new(wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::PRIMARY,
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
+    });
+    let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::default(),
+        compatible_surface: None,
+        force_fallback_adapter: std::env::var_os("EFE_CAPTURE_SOFTWARE").is_some_and(|v| !v.is_empty() && v != "0"),
+        apply_limit_buckets: false,
+    }).await.map_err(|e| format!("no graphics adapter for offscreen rendering: {e}"))?;
+    Ok((instance, adapter))
 }
 
 async fn request_adapter(instance: &Instance, surface: &Surface<'static>) -> Result<Adapter, String> {

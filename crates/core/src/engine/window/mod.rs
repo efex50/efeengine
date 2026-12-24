@@ -202,9 +202,10 @@ pub struct GameWindowManager{
 }
 
 impl GameWindowManager {
-    /// Headless when `cfg.headless`, else SDL (native) / the web canvas (wasm).
+    /// Headless when `cfg.headless` or `cfg.offscreen`, else SDL (native) / the web canvas (wasm).
     pub fn new(cfg: &EngineConfig) -> Result<Self, EngineError> {
-        let inner: Box<dyn InnerWindow> = if cfg.headless {
+        let windowless = cfg.headless || cfg.offscreen;
+        let inner: Box<dyn InnerWindow> = if windowless {
             Box::new(headless::HeadlessWindow::new(cfg.size))
         } else {
             #[cfg(target_family = "wasm")]
@@ -215,7 +216,7 @@ impl GameWindowManager {
         Ok(Self {
             inner,
             injected: VecDeque::new(),
-            headless: cfg.headless,
+            headless: windowless,
             text_input_area: None,
             cursor_icons: std::collections::HashMap::new(),
             open: Vec::new(),

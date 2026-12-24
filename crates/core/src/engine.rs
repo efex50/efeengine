@@ -6,7 +6,7 @@ use wasm_bindgen::prelude::*;
 
 use crate::{debug_info, engine::{config::{EngineConfig, Threads}, error::EngineError, events::EventRegistry, parallel::Executor, input::{Filter, InputFilter, GamepadState, InputEvent, InputEventKind, InputState, WindowEvent, WindowId}, messages::Message, resources::{Res, Resources}, schedule::{Access, Ctx, EngineCommand, Commands, ParCtx, Schedule, ScheduleError, Stage, SystemEntry}, plugin::{Plugin, PluginError}, scripting::{CacheConfig, CacheDir, CacheStats, ScriptCache, CACHE_FORMAT, AssetHandler, LoadError, LoadInput, Loaded, ModSource, LoadReport, Reloaded, UnloadReport, ModError, ModOptions, ModPolicy, ModuleId, PackageInfo, ScriptError, ScriptEvent, Scripting}, time::Time, types::{ScriptType, TypeError, TypeRegistry}, window::{GameWindowManager, WindowDesc}}, log::{LogCrateLogger, Logger, NewDefaultLogger}, recv_messages};
 use crate::engine::components::{Camera, EditorId, GlobalTransform, MeshHandle, Parent, Sprite, TextureHandle, Transform, Velocity, Visibility};
-use crate::engine::render::{self as rendering, gpu::GpuContext, CustomRenderer, RenderFrame, RenderOverlay, RenderWarnings, Renderer2D, Renderer3D, Renderers, Textures};
+use crate::engine::render::{self as rendering, gpu::{Acquired, GpuContext}, CustomRenderer, RenderFrame, RenderOverlay, RenderWarnings, Renderer2D, Renderer3D, Renderers, Textures};
 use crate::{global_info, thread_pool::{init_global_pool, init_global_pool_auto}};
 pub mod window;
 pub mod windows;
@@ -35,6 +35,8 @@ pub mod scene;
 pub mod inspect;
 pub mod prefab;
 pub mod schema;
+#[cfg(not(target_family = "wasm"))]
+pub mod capture;
 
 pub static WASM_PATH:OnceCell<String> =OnceCell::new();
 #[cfg(target_family = "wasm")]
@@ -218,6 +220,12 @@ impl Engine {
         #[cfg(not(target_family = "wasm"))]
         if api_export.is_some() {
             cfg.headless = true;
+        }
+        // `EFE_CAPTURE=<dir>`: no window; `game_loop` runs the capture (docs/CAPTURE.md).
+        #[cfg(not(target_family = "wasm"))]
+        if !cfg.headless && let Some(c) = capture::CaptureConfig::from_env().map_err(EngineError::Config)? {
+            cfg.offscreen = true;
+            cfg.size = c.size.unwrap_or(cfg.size);
         }
 
         let headless = cfg.headless;
@@ -1224,7 +1232,7 @@ impl Engine {
     /// control messages and make all of them readable this frame as `Events<Message>`.
     fn drain_messages(&mut self) {
         let mut msgs: Vec<Message> = self.msg_rx.drain().collect();
-        if !self.windows.is_headless() {
+        if !self.config.headless {
             msgs.extend(recv_messages());
         }
         for m in &msgs {
@@ -1325,8 +1333,11 @@ impl Engine {
         use crate::config::GpuMode;
         self.logger.info("Initializing Graphics Context...");
         let mode = GpuMode::effective();
+        let offscreen = self.config.offscreen;
         #[cfg(not(target_arch = "wasm32"))]
-        if mode == GpuMode::Sdl {
+        if mode == GpuMode::Sdl && offscreen {
+            self.logger.warn("gpu mode \"sdl\" needs a window; offscreen rendering uses wgpu");
+        } else if mode == GpuMode::Sdl {
             match self.init_sdl_mode() {
                 Ok(()) => {
                     self.run_graphics_hooks(crate::config::GraphicsMode::Sdl);
@@ -1340,7 +1351,7 @@ impl Engine {
         if mode == GpuMode::Sdl {
             self.logger.warn("gpu mode \"sdl\" does not exist on the web (SDL_Renderer is native only); using wgpu");
         }
-        match GpuContext::new(&self.windows).await {
+        match GpuContext::new(&self.windows, offscreen).await {
             Ok(gpu) => {
                 self.run_graphics_hooks(crate::config::GraphicsMode::Wgpu);
                 self.renderer.init(&gpu.gpu());
@@ -1540,28 +1551,23 @@ impl Engine {
         let mut warnings = state.resources.remove::<RenderWarnings>().unwrap_or_default();
         let size = (gpu.config.width, gpu.config.height);
         if !gpu.is_suspended() && size.0 > 0 && size.1 > 0 {
-            use wgpu::CurrentSurfaceTexture as Cst;
-            let (output, suboptimal) = match gpu.surface.get_current_texture() {
-                Cst::Success(t) => (Some(t), false),
-                Cst::Suboptimal(t) => (Some(t), true),
-                // Surface no longer matches the window: reconfigure, next frame renders.
-                Cst::Outdated | Cst::Lost => {
-                    gpu.reconfigure();
+            let output = match gpu.acquire() {
+                Acquired::Frame(f) => Some(f),
+                Acquired::Reconfigured => {
                     renderer.resize(&gpu.gpu());
                     for o in overlays.iter_mut() {
                         o.resize(&gpu.gpu());
                     }
-                    (None, false)
+                    None
                 }
-                // Skip this frame (timeout, or the window is occluded / minimized).
-                Cst::Timeout | Cst::Occluded => (None, false),
-                Cst::Validation => {
+                Acquired::Skip => None,
+                Acquired::Invalid => {
                     logger.error("Render error: surface texture validation failed");
-                    (None, false)
+                    None
                 }
             };
             if let Some(output) = output {
-                let view = output.texture.create_view(&wgpu::TextureViewDescriptor::default());
+                let view = output.view();
                 {
                     let frame = state.resources.get::<RenderFrame>().expect("RenderFrame resource");
                     renderer.render(&gpu.gpu(), &view, &frame, &frame.textures, &mut warnings);
@@ -1580,10 +1586,7 @@ impl Engine {
                 }
                 overlays_2d.render_wgpu(&gpu.gpu(), &view);
                 delivered = true;
-                gpu.queue.present(output);
-                if suboptimal {
-                    gpu.reconfigure();
-                }
+                gpu.present(output);
             }
         }
         // Secondary windows (same device, one surface each).
@@ -1812,7 +1815,20 @@ impl Engine {
                 return;
             }
             self.close_api();
-            self.sdl_loop();
+            match capture::CaptureConfig::from_env() {
+                Ok(Some(c)) if self.config.offscreen => {
+                    let result = capture::run(&mut self, &c);
+                    drop(self);
+                    match result {
+                        Ok(r) => println!("capture: {} frames in {}", r.frames, c.dir.display()),
+                        Err(e) => {
+                            eprintln!("capture failed: {e}");
+                            std::process::exit(1);
+                        }
+                    }
+                }
+                _ => self.sdl_loop(),
+            }
         }
         #[cfg(target_family = "wasm")]
         self.wasm_loop_start();
@@ -1901,7 +1917,7 @@ impl Engine {
 
     #[cfg(not(target_family = "wasm"))]
     fn sdl_loop(&mut self) {
-        if !self.windows.is_headless() {
+        if !self.config.headless {
             pollster::block_on(self.init_graphics());
         }
         'main:loop {

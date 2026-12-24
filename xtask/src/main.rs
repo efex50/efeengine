@@ -4,6 +4,7 @@
 //! terminal to pick an example and run it native or on the web.
 
 mod api;
+mod capture;
 mod content;
 mod mods;
 mod project;
@@ -65,6 +66,9 @@ enum Cmd {
     /// Run an example with the editor link on (EFE_EDITOR=1) and the editor window in front of it.
     /// They talk over a private local socket (EFE_EDITOR_SOCKET, chosen per session). Ends the game when the editor closes.
     Editor(EditorArgs),
+    /// Run an example without a window or display and save screenshots, optionally a video with
+    /// sound, with scripted input (docs/CAPTURE.md).
+    Capture(capture::CaptureArgs),
     /// Build an example natively and write its API index (.efapi), the file scripts are checked against.
     ApiExport {
         example: Option<String>,
@@ -228,6 +232,7 @@ fn real_main(cli: Cli) -> Result<()> {
         Cmd::Run(a) => build_or_run(Action::Run, a, preflight),
         Cmd::Build(a) => build_or_run(Action::Build, a, preflight),
         Cmd::Editor(a) => editor_cmd(a, preflight),
+        Cmd::Capture(a) => capture::capture(a, preflight),
         Cmd::ApiExport { example, output, release, static_sdl, jit } => {
             let project = Project::load()?;
             let ex = pick_example(&project, example.as_deref())?;

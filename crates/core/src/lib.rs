@@ -26,6 +26,12 @@ pub mod render {
     pub use wgpu;
 }
 
+#[cfg(not(target_family = "wasm"))]
+pub mod capture {
+    //! Offscreen capture: screenshots, video and sound of a game without a window (native).
+    pub use crate::engine::capture::*;
+}
+
 pub mod input {
     //! The input types: events, keys, modifiers, mouse and gamepads.
     pub use crate::engine::input::{

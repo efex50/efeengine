@@ -159,6 +159,10 @@ pub struct EngineConfig {
     pub canvas_id: Option<String>,
     /// No window, no graphics, no global message queue: for tests and tools.
     pub headless: bool,
+    /// No window, but everything else is real: the GPU renders into a texture, UI and video use their
+    /// normal backends, and the audio mixer runs on demand (native only, see [`crate::capture`]).
+    /// `EFE_CAPTURE` sets it. Ignored when `headless`.
+    pub offscreen: bool,
     /// The script cache (memory and disk) of the engine.
     pub script_cache: crate::engine::scripting::CacheConfig,
     /// Which backend runs script code (see [`ScriptBackend`]). Only does something when the
@@ -219,6 +223,7 @@ impl Default for EngineConfig {
             threads: Threads::Auto,
             canvas_id: None,
             headless: false,
+            offscreen: false,
             script_cache: Default::default(),
             script_backend: ScriptBackend::default(),
             script_jit: JitConfig::default(),

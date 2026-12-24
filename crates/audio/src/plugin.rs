@@ -67,7 +67,7 @@ impl Default for AudioPlugin {
 }
 
 impl AudioPlugin {
-    /// Auto: headless backend when `engine.config().headless`; SDL3 on native with the `sdl`
+    /// Auto: headless backend when `engine.config()` is `headless` or `offscreen`; SDL3 on native with the `sdl`
     /// feature; `WebBackend` on wasm with the `web` feature (headless without it). If the SDL device fails to open: warn and use
     /// [`NullBackend`].
     pub fn new() -> Self {
@@ -150,7 +150,7 @@ impl Plugin for AudioPlugin {
         let mut backend: Box<dyn AudioBackend> = match (self.backend.borrow_mut().take(), &self.choice) {
             (Some(b), _) => b,
             (None, Choice::Headless) => headless(&mut handle),
-            (None, _) if headless_engine => headless(&mut handle),
+            (None, _) if headless_engine || engine.config().offscreen => headless(&mut handle),
             #[cfg(all(feature = "sdl", not(target_arch = "wasm32")))]
             (None, _) => {
                 is_default_device = true;
@@ -245,6 +245,19 @@ impl Plugin for AudioPlugin {
         engine.insert_resource(Audio::new(cmd_tx.clone(), positions, stats.clone(), format.sample_rate));
         engine.insert_resource(Clips::new(cmd_tx));
         if let Some(h) = handle {
+            // An offscreen capture records the mix through this (docs/CAPTURE.md).
+            #[cfg(not(target_arch = "wasm32"))]
+            if engine.config().offscreen {
+                let h = h.clone();
+                engine.insert_resource(efeengine_core::capture::AudioTap {
+                    sample_rate: format.sample_rate,
+                    pull: std::sync::Arc::new(move |frames| {
+                        let out = h.render(frames);
+                        h.take_recorded();
+                        out
+                    }),
+                });
+            }
             engine.insert_resource(h);
         }
         engine.add_event::<AudioEvent>();

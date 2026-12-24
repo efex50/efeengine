@@ -30,6 +30,7 @@ crates/core
 │   ├── engine.rs         `Engine`, `EngineState`, `Lifecycle`, window/graphics/overlay hooks, `frame`/`tick`/`run_frames`/`game_loop`, API/schema export (`EFE_API_EXPORT`, `--efe-api-export`), `WASM_PATH`
 │   └── engine
 │       ├── config.rs     `EngineConfig`, `StartupConfig`, `Threads`, `GpuMode`, `GraphicsMode`, `GraphicsBackend`, `ScriptBackend`, `JitConfig`, `set_startup_config`, `startup_config`
+│       ├── capture/      offscreen capture (native): `run`, `screenshot`, `CaptureConfig` (`EFE_CAPTURE*`), input `Script`, video / WAV sinks, `AudioTap` (`docs/CAPTURE.md`)
 │       ├── error.rs      `EngineError` (`Window`, `Graphics`, `Config`, `ThreadPool`), `EngineResult`
 │       ├── time.rs       `Time`: clamped delta (`MAX_DELTA` = 0.25 s), elapsed, frame counter, fixed-step accumulator & alpha
 │       ├── resources.rs  `Resources` type map with per-resource change ticks (`Res`, `ResMut` stamps on `DerefMut`)
