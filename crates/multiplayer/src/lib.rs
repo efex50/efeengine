@@ -3,8 +3,7 @@
 //! interpolation, and system sides (`#[server_system]`, `#[client_system]`,
 //! `#[hybrid_system]`).
 //!
-//! Everything lives in resources added by [`MultiplayerPlugin`]; see `structure.md` and
-//! `docs/MULTIPLAYER_USAGE.md`.
+//! Everything lives in resources added by [`MultiplayerPlugin`]; see `structure.md`.
 
 mod client;
 mod error;
