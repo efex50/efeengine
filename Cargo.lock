@@ -4150,6 +4150,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "server_demo"
+version = "0.1.0"
+dependencies = [
+ "efeengine-core",
+]
+
+[[package]]
 name = "sevenz-rust2"
 version = "0.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

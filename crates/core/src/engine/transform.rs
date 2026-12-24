@@ -7,8 +7,14 @@ use glam::Affine2;
 use hecs::Entity;
 
 use crate::engine::components::{Children, GlobalTransform, Parent, Transform, Velocity};
-use crate::engine::render::RenderWarnings;
 use crate::engine::schedule::{Access, ParCtx};
+
+/// Latched "already warned" flags of the hierarchy: each problem is logged once.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HierarchyWarnings {
+    /// A `Parent` cycle was found (and broken).
+    pub cycle: bool,
+}
 
 /// What [`velocity_system`] declares.
 pub(crate) fn velocity_access() -> Access {
@@ -32,7 +38,7 @@ pub(crate) fn propagate_access() -> Access {
         .read::<Parent>()
         .write::<GlobalTransform>()
         .write::<Children>()
-        .res_mut::<RenderWarnings>()
+        .res_mut::<HierarchyWarnings>()
 }
 
 /// `PostUpdate` (parallel): compute every `GlobalTransform` from `Transform` and the `Parent` chain
@@ -41,7 +47,7 @@ pub(crate) fn propagate_access() -> Access {
 ///
 /// A parent counts only if the entity is alive and has a `Transform`; otherwise the child is a
 /// root. A cycle is broken by making the entity the walk meets first (lowest id order) a root;
-/// it is logged once (`RenderWarnings::hierarchy_cycle`).
+/// it is logged once ([`HierarchyWarnings::cycle`]).
 pub fn propagate_transforms(cx: &ParCtx<'_>) {
     // nodes: every entity with a Transform, sorted by id for a deterministic result
     let mut nodes: Vec<(Entity, Affine2, Option<Entity>)> =
@@ -94,9 +100,9 @@ pub fn propagate_transforms(cx: &ParCtx<'_>) {
         }
     }
     if cycle {
-        let mut warn = cx.res_mut::<RenderWarnings>();
-        if !warn.hierarchy_cycle {
-            warn.hierarchy_cycle = true;
+        let mut warn = cx.res_mut::<HierarchyWarnings>();
+        if !warn.cycle {
+            warn.cycle = true;
             crate::global_warn("a Parent cycle was found; it was broken by treating one entity of it as a root");
         }
     }

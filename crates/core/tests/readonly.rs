@@ -99,7 +99,9 @@ fn global_transform_is_readonly_in_the_index() {
     let idx = e.api_index();
     let ro = |n: &str| idx.types.iter().find(|t| t.name == n).unwrap().readonly;
     assert!(ro("GlobalTransform") && ro("Locked"));
-    assert!(!ro("Transform") && !ro("Sprite"));
+    assert!(!ro("Transform"));
+    #[cfg(feature = "client")]
+    assert!(!ro("Sprite"));
     let json = idx.to_json();
     assert_eq!(json.matches("\"readonly\": true").count(), 2, "{json}");
     let back = ApiIndex::from_json(&json).unwrap();

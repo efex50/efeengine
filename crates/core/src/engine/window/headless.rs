@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+#[cfg(feature = "client")]
 use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle};
 
 use crate::engine::error::EngineError;
@@ -43,12 +44,14 @@ impl HeadlessWindow {
     }
 }
 
+#[cfg(feature = "client")]
 impl HasWindowHandle for HeadlessWindow {
     fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
         Err(HandleError::Unavailable)
     }
 }
 
+#[cfg(feature = "client")]
 impl HasDisplayHandle for HeadlessWindow {
     fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
         Err(HandleError::Unavailable)

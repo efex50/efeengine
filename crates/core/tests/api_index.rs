@@ -161,7 +161,8 @@ fn every_registered_component_is_in_the_index_with_its_layout() {
     e.register_struct(desc).unwrap();
 
     let idx = e.api_index();
-    assert_eq!(e.types().entries().len(), 12); // 10 built-ins + Follow + ModStat
+    // the built-ins (the graphical ones only with `client`) + Follow + ModStat
+    assert_eq!(e.types().entries().len(), if cfg!(feature = "client") { 12 } else { 7 });
     for entry in e.types().entries() {
         let t = idx.struct_type(entry.name()).unwrap_or_else(|| panic!("{} is registered but not in the index", entry.name()));
         assert_eq!(t, entry.desc());
@@ -175,9 +176,12 @@ fn every_registered_component_is_in_the_index_with_its_layout() {
         assert!(e.types().by_name(&t.name).is_some(), "{} is in the index but not registered", t.name);
     }
     // built-ins
-    for (name, size) in
-        [("Transform", size_of::<Transform>()), ("Velocity", size_of::<Velocity>()), ("MeshHandle", size_of::<MeshHandle>())]
-    {
+    for (name, size) in [
+        ("Transform", size_of::<Transform>()),
+        ("Velocity", size_of::<Velocity>()),
+        #[cfg(feature = "client")]
+        ("MeshHandle", size_of::<MeshHandle>()),
+    ] {
         let t = idx.struct_type(name).unwrap();
         assert_eq!((t.size as usize, t.owner.as_str()), (size, "engine"));
         assert_eq!(t.component, Some(e.types().by_name(name).unwrap().id()));
@@ -194,7 +198,7 @@ fn every_registered_component_is_in_the_index_with_its_layout() {
     assert_eq!(idx.struct_type("ModStat").unwrap().owner, "somemod");
     // a duplicate does not leave a half-registered type behind
     assert!(e.register_component::<Follow>().is_err());
-    assert_eq!(e.api_index().types.len(), 12);
+    assert_eq!(e.api_index().types.len(), if cfg!(feature = "client") { 12 } else { 7 });
 }
 
 #[test]

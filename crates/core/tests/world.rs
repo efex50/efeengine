@@ -8,6 +8,15 @@ use efeengine_core::ecs::{CompError, TypeError, entity_from_bits, entity_to_bits
 use efeengine_core::efevm::Prim;
 use efeengine_core::prelude::*;
 
+/// Without `client` there is no mesh component; a game component stands in, so the ECS tests
+/// still run on a server build.
+#[cfg(not(feature = "client"))]
+#[script_component]
+#[derive(Debug, Default, PartialEq, Eq)]
+struct MeshHandle {
+    id: u32,
+}
+
 fn engine() -> Engine {
     Engine::with_config(EngineConfig::headless()).expect("headless engine")
 }
@@ -195,9 +204,12 @@ fn hecs_reserved_entities() {
 fn registry_has_builtin_components_with_valid_layouts() {
     let e = engine();
     let t = e.types();
-    for (name, size) in
-        [("Transform", size_of::<Transform>()), ("Velocity", size_of::<Velocity>()), ("MeshHandle", size_of::<MeshHandle>())]
-    {
+    for (name, size) in [
+        ("Transform", size_of::<Transform>()),
+        ("Velocity", size_of::<Velocity>()),
+        #[cfg(feature = "client")]
+        ("MeshHandle", size_of::<MeshHandle>()),
+    ] {
         let entry = t.by_name(name).unwrap_or_else(|| panic!("{name} registered"));
         assert_eq!(entry.id(), efeengine_core::efevm::api::fnv1a32(name.as_bytes()));
         assert_eq!(entry.size() as usize, size);
@@ -210,7 +222,8 @@ fn registry_has_builtin_components_with_valid_layouts() {
     let tr = t.by_name("Transform").unwrap().desc();
     assert_eq!(tr.field_named("scale").unwrap().offset as usize, std::mem::offset_of!(Transform, scale));
     assert_eq!(tr.field_named("scale").unwrap().ty, Prim::F32);
-    assert_eq!(t.entries().len(), 10);
+    // the graphical components exist only with `client`
+    assert_eq!(t.entries().len(), if cfg!(feature = "client") { 10 } else { 5 });
 }
 
 #[test]

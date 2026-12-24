@@ -138,7 +138,9 @@ fn names_are_part_of_the_scene_file_and_survive_load_capture_and_snapshot() {
 #[test]
 fn editor_only_entities_are_never_captured_snapshotted_or_cleared() {
     let mut a = engine();
-    let cam = a.world_mut().spawn((Camera::orthographic_2d(), Transform::default(), EditorOnly));
+    let cam = a.world_mut().spawn((Transform::default(), EditorOnly));
+    #[cfg(feature = "client")]
+    a.world_mut().insert_one(cam, Camera::orthographic_2d()).unwrap();
     let hero = a.world_mut().spawn((Transform::default(), Name::new("hero")));
     assert!(!a.capture_world_scene("w").to_ron().contains("Camera"));
     let snap = a.snapshot();
