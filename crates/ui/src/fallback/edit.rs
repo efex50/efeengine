@@ -40,7 +40,7 @@ pub struct InputState {
     /// The pointer is dragging a selection.
     pub selecting: bool,
     /// Time of the last click, for double-click word selection.
-    pub last_click: Option<std::time::Instant>,
+    pub last_click: Option<efeengine_platform::time::Instant>,
 }
 
 impl InputState {

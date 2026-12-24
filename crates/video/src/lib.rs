@@ -4,6 +4,9 @@
 //! resource, play them to get a [`PlayerId`], and bind [`Videos::texture`] onto a `Sprite` or UI
 //! image widget.
 
+// Host access only through `efeengine_platform` (docs/PLATFORM.md, "Boundary").
+#![cfg_attr(not(test), deny(clippy::disallowed_methods, clippy::disallowed_types))]
+
 pub mod audio_stream;
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 pub mod av1;

@@ -1,3 +1,6 @@
+// Host access only through `efeengine_platform` (docs/PLATFORM.md, "Boundary").
+#![cfg_attr(not(test), deny(clippy::disallowed_methods, clippy::disallowed_types))]
+
 // Lets `#[derive(ScriptType)]` (which names `::efeengine_core::...`) work inside this crate.
 extern crate self as efeengine_core;
 

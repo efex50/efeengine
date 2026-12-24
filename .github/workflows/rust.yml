@@ -34,6 +34,21 @@ jobs:
         run: cargo check --workspace --all-targets
       - name: Test
         run: cargo test --workspace
+      - name: Platform library with WebSocket
+        run: cargo test -p efeengine-platform --features websocket
+
+  boundary:
+    name: Platform boundary
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src, clippy
+      - name: Source scan
+        run: ./scripts/check_platform_boundary.sh
+      - name: Self-test of the scan and clippy.toml
+        run: ./scripts/check_platform_boundary.sh --self-test
 
   server:
     name: Server build (no SDL3, no GPU)
@@ -70,6 +85,14 @@ jobs:
             pkgs="$pkgs -p $(basename "$d")"
           done
           cargo check $pkgs --lib --target wasm32-unknown-unknown -Z build-std=panic_abort,std
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: VM tests in node
+        run: |
+          # Same version as `wasm-bindgen` in Cargo.lock.
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          ./scripts/test_wasm_vm.sh
 
   lint:
     name: fmt + clippy
