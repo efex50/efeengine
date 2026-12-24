@@ -2,6 +2,42 @@ use proc_macro::TokenStream;
 use quote::{quote, quote_spanned};
 use syn::{Attribute, Data, DeriveInput, Fields, ItemFn, LitStr, parse_macro_input, spanned::Spanned};
 
+mod side;
+
+fn side_system(side: side::Side, attr: TokenStream, item: TokenStream) -> TokenStream {
+    let item = parse_macro_input!(item as ItemFn);
+    side::system(side, attr.into(), item).unwrap_or_else(syn::Error::into_compile_error).into()
+}
+
+/// A system that exists only in server builds (the consuming crate's `server` feature) and runs
+/// in engines whose role is not client. A `fn(&mut Ctx)`, or `fn(&ParCtx)` with `access = ..`.
+/// Options: `fixed`, `stage = ..`, `order = ..`, `access = ..`. Use through
+/// `efeengine_multiplayer`; add with `register_systems!`.
+#[proc_macro_attribute]
+pub fn server_system(attr: TokenStream, item: TokenStream) -> TokenStream {
+    side_system(side::Side::Server, attr, item)
+}
+
+/// Like [`macro@server_system`], for client builds (`client` feature) and client engines.
+#[proc_macro_attribute]
+pub fn client_system(attr: TokenStream, item: TokenStream) -> TokenStream {
+    side_system(side::Side::Client, attr, item)
+}
+
+/// Game rules both sides run, always in `FixedUpdate`, with declared access (`access = ..`,
+/// so the function is a `fn(&ParCtx)`). It must not branch on the build side.
+#[proc_macro_attribute]
+pub fn hybrid_system(attr: TokenStream, item: TokenStream) -> TokenStream {
+    side_system(side::Side::Hybrid, attr, item)
+}
+
+/// `register_systems!(&mut engine, [path::to::system, ..])`: add the listed tagged systems that
+/// this build and the engine's role include.
+#[proc_macro]
+pub fn register_systems(input: TokenStream) -> TokenStream {
+    side::register(input.into()).unwrap_or_else(syn::Error::into_compile_error).into()
+}
+
 #[proc_macro_attribute]
 pub fn main(_attr: TokenStream, item: TokenStream) -> TokenStream {
     // 1. Parse the user's function

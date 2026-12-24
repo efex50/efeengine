@@ -1,0 +1,13 @@
+error: a hybrid system needs declared access: `#[hybrid_system(access = ..)]`
+ --> tests/ui/hybrid_without_access.rs:5:4
+  |
+5 | fn shared_rules(_: &ParCtx<'_>) {}
+  |    ^^^^^^^^^^^^
+
+warning: unused import: `efeengine_multiplayer::efeengine_core::prelude::*`
+ --> tests/ui/hybrid_without_access.rs:1:5
+  |
+1 | use efeengine_multiplayer::efeengine_core::prelude::*;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default

@@ -1,0 +1,363 @@
+//! The authoritative side: connections, inputs, simulation ticks and snapshots.
+
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use efe_net_protocol::{Header, Message, Reason, Snapshot, WireError, seq_diff, seq_newer};
+use efeengine_core::engine::Engine;
+use efeengine_core::engine::EngineState;
+use efeengine_core::engine::resources::Resources;
+use efeengine_core::hecs::{Entity, World};
+
+use crate::input::{InputBuffer, InputInfo, NetInput, from_bytes};
+use crate::link::{Link, Refused};
+use crate::plugin::Config;
+use crate::replication::capture::Capture;
+use crate::replication::{NetId, Replicated, Replication};
+use crate::sim::{SimFn, SimStep};
+use crate::transport::{Channel, PeerId, Transport, TransportEvent};
+
+/// Bad packets or rate violations within [`STRIKE_WINDOW`] after which a client is dropped.
+const MAX_STRIKES: u32 = 64;
+const STRIKE_WINDOW: Duration = Duration::from_secs(10);
+
+pub(crate) type JoinFn = Box<dyn FnMut(&mut Engine, PeerId) -> Entity + Send + Sync>;
+pub(crate) type LeaveFn = Box<dyn FnMut(&mut Engine, PeerId, Entity) + Send + Sync>;
+pub(crate) type ValidateFn<I> = Box<dyn FnMut(&InputInfo<'_, I>, &mut I) -> bool + Send + Sync>;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PeerStats {
+    /// Newest snapshot tick the client confirmed.
+    pub acked: Option<u32>,
+    /// Inputs outside the acceptance window.
+    pub rejected_inputs: u64,
+    /// Inputs the decoder or the validator refused.
+    pub invalid_inputs: u64,
+    /// Ticks simulated without that tick's input.
+    pub missed_inputs: u64,
+    pub full_snapshots: u64,
+}
+
+struct Peer<I> {
+    link: Link,
+    ready: bool,
+    connected_at: Duration,
+    acked: Option<u32>,
+    pending_full: Option<u32>,
+    inputs: InputBuffer<I>,
+    avatar: Option<Entity>,
+    strikes: u32,
+    strikes_since: Duration,
+    invalid: u64,
+    full_snapshots: u64,
+}
+
+/// Server resource of [`MultiplayerPlugin`](crate::MultiplayerPlugin).
+pub struct ServerSession<I> {
+    pub(crate) transport: Mutex<Box<dyn Transport>>,
+    pub(crate) config: Config,
+    peers: BTreeMap<PeerId, Peer<I>>,
+    capture: Capture,
+    tick: u32,
+    sessions: u64,
+    pub(crate) simulate: Option<SimFn<I>>,
+    pub(crate) join: Option<JoinFn>,
+    pub(crate) leave: Option<LeaveFn>,
+    pub(crate) validate: Option<ValidateFn<I>>,
+}
+
+fn transport(t: &mut Mutex<Box<dyn Transport>>) -> &mut dyn Transport {
+    t.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut()
+}
+
+impl<I: NetInput> ServerSession<I> {
+    pub(crate) fn new(transport: Box<dyn Transport>, config: Config) -> Self {
+        Self {
+            transport: Mutex::new(transport),
+            config,
+            peers: BTreeMap::new(),
+            capture: Capture::default(),
+            tick: 0,
+            sessions: 0,
+            simulate: None,
+            join: None,
+            leave: None,
+            validate: None,
+        }
+    }
+
+    /// The simulation tick: fixed steps since the start.
+    pub fn tick(&self) -> u32 {
+        self.tick
+    }
+
+    /// Clients that completed the handshake.
+    pub fn clients(&self) -> impl Iterator<Item = PeerId> + '_ {
+        self.peers.iter().filter(|(_, p)| p.ready).map(|(&id, _)| id)
+    }
+
+    pub fn avatar(&self, peer: PeerId) -> Option<Entity> {
+        self.peers.get(&peer).and_then(|p| p.avatar)
+    }
+
+    pub fn net_id(&self, e: Entity) -> Option<NetId> {
+        self.capture.id_of(e)
+    }
+
+    /// `(net id, entity bits)` of every replicated entity.
+    pub fn replicated(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+        self.capture.entity_bits()
+    }
+
+    pub fn peer_stats(&self, peer: PeerId) -> Option<PeerStats> {
+        self.peers.get(&peer).map(|p| PeerStats {
+            acked: p.acked,
+            rejected_inputs: p.inputs.rejected_window,
+            invalid_inputs: p.invalid,
+            missed_inputs: p.inputs.missed,
+            full_snapshots: p.full_snapshots,
+        })
+    }
+
+    pub(crate) fn receive(&mut self, engine: &mut Engine) {
+        let now = Duration::from_secs_f64(engine.time().elapsed());
+        loop {
+            match transport(&mut self.transport).poll() {
+                Ok(Some(TransportEvent::Connected(id))) => {
+                    if self.peers.len() >= self.config.max_clients {
+                        let mut link = Link::new(id, now, true, &self.config.limits);
+                        self.send_control(&mut link, &Message::Reject { reason: Reason::Full });
+                        link.flush(transport(&mut self.transport), &self.config.limits);
+                        let _ = transport(&mut self.transport).disconnect(id);
+                        continue;
+                    }
+                    let peer = Peer {
+                        link: Link::new(id, now, true, &self.config.limits),
+                        ready: false,
+                        connected_at: now,
+                        acked: None,
+                        pending_full: None,
+                        inputs: InputBuffer::default(),
+                        avatar: None,
+                        strikes: 0,
+                        strikes_since: now,
+                        invalid: 0,
+                        full_snapshots: 0,
+                    };
+                    self.peers.insert(id, peer);
+                }
+                Ok(Some(TransportEvent::Packet(id, channel, data))) => self.packet(engine, id, channel, &data, now),
+                Ok(Some(TransportEvent::Disconnected(id))) => self.drop_peer(engine, id, None),
+                Ok(None) => break,
+                Err(e) => {
+                    log::warn!("server transport: {e}");
+                    break;
+                }
+            }
+        }
+        let limits = &self.config.limits;
+        let late: Vec<PeerId> = self
+            .peers
+            .iter()
+            .filter(|(_, p)| {
+                if p.ready {
+                    now.saturating_sub(p.link.last_heard) > self.config.idle_timeout
+                } else {
+                    now.saturating_sub(p.connected_at) > limits.handshake_timeout
+                }
+            })
+            .map(|(&id, _)| id)
+            .collect();
+        for id in late {
+            self.drop_peer(engine, id, Some(Reason::Timeout));
+        }
+        self.flush();
+    }
+
+    fn send_control(&self, link: &mut Link, message: &Message) {
+        let header = Header { tick: self.tick, ..Header::default() };
+        // control messages from the server are small; the transport limit does not matter
+        link.send(Channel::Control, header, message, self.config.limits.max_datagram, &self.config.limits);
+    }
+
+    fn packet(&mut self, engine: &mut Engine, id: PeerId, channel: Channel, data: &[u8], now: Duration) {
+        let max_packet = transport(&mut self.transport).max_packet_len();
+        let Some(peer) = self.peers.get_mut(&id) else { return };
+        let (header, message) = match peer.link.receive(channel, data, now, max_packet, &self.config.limits) {
+            Ok(Some(m)) => m,
+            Ok(None) => return,
+            Err(Refused::Bad(WireError::UnsupportedVersion(_))) => return self.drop_peer(engine, id, Some(Reason::Version)),
+            Err(e) => {
+                let reason = match e {
+                    Refused::RateLimit => Reason::RateLimit,
+                    Refused::Bad(e) => {
+                        log::debug!("bad packet from {id:?}: {e}");
+                        Reason::Protocol
+                    }
+                };
+                if now.saturating_sub(peer.strikes_since) > STRIKE_WINDOW {
+                    (peer.strikes, peer.strikes_since) = (0, now);
+                }
+                peer.strikes += 1;
+                if peer.strikes > MAX_STRIKES {
+                    self.drop_peer(engine, id, Some(reason));
+                }
+                return;
+            }
+        };
+        if header.ack != 0 && !seq_newer(header.ack, self.tick) && peer.acked.is_none_or(|a| seq_newer(header.ack, a)) {
+            peer.acked = Some(header.ack);
+        }
+        match message {
+            Message::Hello { schema_hash, game } if !peer.ready => self.hello(engine, id, schema_hash, &game),
+            Message::Input { inputs } if peer.ready => {
+                for (age, bytes) in inputs.iter().enumerate() {
+                    match from_bytes::<I>(bytes) {
+                        Ok(input) => peer.inputs.accept(header.tick.wrapping_sub(age as u32), input, self.tick, &self.config.limits),
+                        Err(_) => peer.invalid += 1,
+                    }
+                }
+            }
+            Message::Disconnect { .. } => self.drop_peer(engine, id, None),
+            Message::Ack | Message::Hello { .. } | Message::Input { .. } => {}
+            _ => peer.strikes += 1,
+        }
+    }
+
+    fn hello(&mut self, engine: &mut Engine, id: PeerId, schema_hash: u64, game: &str) {
+        let ours = engine.resources().get::<Replication>().map_or(0, |r| r.schema_hash());
+        if game != self.config.game || schema_hash != ours {
+            return self.drop_peer(engine, id, Some(Reason::Schema));
+        }
+        self.sessions += 1;
+        // tells connections apart; not a secret
+        let session = self.sessions.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let welcome = Message::Welcome {
+            client: id.0,
+            schema_hash: ours,
+            tick_rate: tick_rate(engine),
+            scene: self.config.scene.clone(),
+            content: self.config.content.clone(),
+        };
+        let Some(mut peer) = self.peers.remove(&id) else { return };
+        peer.link.session = session;
+        peer.ready = true;
+        self.send_control(&mut peer.link, &welcome);
+        if let Some(join) = &mut self.join {
+            let avatar = join(engine, id);
+            let _ = engine.world_mut().insert_one(avatar, Replicated);
+            peer.avatar = Some(avatar);
+        }
+        self.peers.insert(id, peer);
+    }
+
+    /// Remove a client; `reason` is sent to it first.
+    fn drop_peer(&mut self, engine: &mut Engine, id: PeerId, reason: Option<Reason>) {
+        let Some(mut peer) = self.peers.remove(&id) else { return };
+        if let Some(reason) = reason {
+            let message = if peer.ready { Message::Disconnect { reason } } else { Message::Reject { reason } };
+            self.send_control(&mut peer.link, &message);
+            peer.link.flush(transport(&mut self.transport), &self.config.limits);
+        }
+        let _ = transport(&mut self.transport).disconnect(id);
+        if let Some(avatar) = peer.avatar {
+            match &mut self.leave {
+                Some(leave) => leave(engine, id, avatar),
+                None => {
+                    let _ = engine.world_mut().despawn(avatar);
+                }
+            }
+        }
+    }
+
+    /// Disconnect a client (kick).
+    pub fn disconnect(&mut self, engine: &mut Engine, peer: PeerId) {
+        self.drop_peer(engine, peer, Some(Reason::Quit));
+    }
+
+    /// One fixed step: every avatar is simulated with its client's input for this tick.
+    pub(crate) fn simulate(&mut self, world: &mut World, resources: &mut Resources, dt: f32) {
+        self.tick = self.tick.wrapping_add(1);
+        for (&id, peer) in &mut self.peers {
+            let Some(avatar) = peer.avatar.filter(|&e| world.contains(e)) else { continue };
+            if let Some(mut input) = peer.inputs.take(self.tick) {
+                let info = InputInfo { client: id.0, tick: self.tick, previous: &peer.inputs.last };
+                if self.validate.as_mut().is_none_or(|v| v(&info, &mut input)) {
+                    peer.inputs.last = input;
+                } else {
+                    peer.invalid += 1;
+                    peer.inputs.last = I::default();
+                }
+            }
+            if let Some(simulate) = &self.simulate {
+                let input = peer.inputs.last.clone();
+                simulate(&mut SimStep { world, resources, entity: avatar, input: &input, dt, tick: self.tick, replay: false });
+            }
+        }
+    }
+
+    /// Capture the world after the step and send every client what it is missing.
+    pub(crate) fn capture_and_send(&mut self, engine: &mut Engine) {
+        let EngineState { world, types, resources, .. } = &mut engine.state;
+        let Some(replication) = resources.get::<Replication>() else { return };
+        self.capture.run(world, types, &replication, self.tick);
+        drop(replication);
+
+        let expiry = self.config.expiry_ticks;
+        let max_packet = transport(&mut self.transport).max_packet_len();
+        for peer in self.peers.values_mut().filter(|p| p.ready) {
+            if let (Some(full), Some(acked)) = (peer.pending_full, peer.acked)
+                && !seq_newer(full, acked)
+            {
+                peer.pending_full = None;
+            }
+            // a full snapshot in flight is reliable: build on it instead of sending another
+            let baseline = peer.pending_full.or(peer.acked).filter(|&b| seq_diff(self.tick, b) <= expiry as i32);
+            let (despawned, entities) = self.capture.delta(baseline);
+            if entities.len() > self.config.limits.max_entities {
+                log::error!("{} replicated entities are over the limit; clients will refuse the snapshot", entities.len());
+            }
+            let avatar = peer.avatar.and_then(|e| self.capture.id_of(e)).map_or(0, |id| id.0);
+            let snapshot = Snapshot {
+                newest_input: peer.inputs.newest.unwrap_or(0),
+                input_margin: peer.inputs.margin(self.tick),
+                avatar,
+                despawned,
+                entities,
+            };
+            let header = Header { tick: self.tick, baseline: baseline.unwrap_or(0), ..Header::default() };
+            let (channel, message) = if baseline.is_some() {
+                (Channel::State, Message::Delta(snapshot))
+            } else {
+                peer.pending_full = Some(self.tick);
+                peer.full_snapshots += 1;
+                (Channel::Control, Message::Snapshot(snapshot))
+            };
+            peer.link.send(channel, header, &message, max_packet, &self.config.limits);
+        }
+        if seq_diff(self.tick, expiry) > 1 {
+            self.capture.prune(self.tick - expiry - 1);
+        }
+        let overflowed: Vec<PeerId> = self.peers.iter().filter(|(_, p)| p.link.overflowed).map(|(&id, _)| id).collect();
+        for id in overflowed {
+            self.drop_peer(engine, id, Some(Reason::Timeout));
+        }
+        self.flush();
+    }
+
+    fn flush(&mut self) {
+        let t = transport(&mut self.transport);
+        for peer in self.peers.values_mut() {
+            peer.link.flush(t, &self.config.limits);
+        }
+        if let Err(e) = t.flush() {
+            log::warn!("server transport: {e}");
+        }
+    }
+}
+
+/// Fixed steps per second, as agreed in the handshake.
+pub(crate) fn tick_rate(engine: &Engine) -> u16 {
+    (1.0 / engine.time().fixed_delta_f64()).round() as u16
+}
