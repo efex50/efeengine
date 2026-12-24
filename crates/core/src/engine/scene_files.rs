@@ -5,6 +5,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+#[cfg(not(target_family = "wasm"))]
+use efeengine_platform::fs::native;
+
 use super::Engine;
 
 /// Where `load_scene_file`, the scene saves and the prefab directory read and write. Paths are
@@ -23,29 +26,40 @@ pub trait SceneFiles: Send + Sync {
 /// In the browser there is none: every call fails with [`io::ErrorKind::Unsupported`].
 pub struct StdSceneFiles;
 
+/// Far above any scene or prefab; stops a wrong path from filling the memory.
+#[cfg(not(target_family = "wasm"))]
+const MAX_FILE_BYTES: u64 = 64 << 20;
+
+#[cfg(not(target_family = "wasm"))]
+fn io_error(e: efeengine_platform::Error) -> io::Error {
+    use efeengine_platform::ErrorKind as Kind;
+    let kind = match e.kind {
+        Kind::NotFound => io::ErrorKind::NotFound,
+        Kind::PermissionDenied => io::ErrorKind::PermissionDenied,
+        Kind::InvalidData => io::ErrorKind::InvalidData,
+        Kind::TooLarge => io::ErrorKind::FileTooLarge,
+        _ => io::ErrorKind::Other,
+    };
+    io::Error::new(kind, e.message)
+}
+
 #[cfg(not(target_family = "wasm"))]
 impl SceneFiles for StdSceneFiles {
     fn read_to_string(&self, path: &Path) -> io::Result<String> {
-        std::fs::read_to_string(path)
+        let bytes = native::read(path, MAX_FILE_BYTES).map_err(io_error)?;
+        String::from_utf8(bytes.to_vec()).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
     }
     fn write(&self, path: &Path, data: &[u8]) -> io::Result<()> {
-        efeengine_platform::fs::native::write_atomic(path, data).map_err(|e| {
-            let kind = match e.kind {
-                efeengine_platform::ErrorKind::NotFound => io::ErrorKind::NotFound,
-                efeengine_platform::ErrorKind::PermissionDenied => io::ErrorKind::PermissionDenied,
-                _ => io::ErrorKind::Other,
-            };
-            io::Error::new(kind, e.message)
-        })
+        native::write_atomic(path, data).map_err(io_error)
     }
     fn create_dir_all(&self, dir: &Path) -> io::Result<()> {
-        std::fs::create_dir_all(dir)
+        native::create_dir_all(dir).map_err(io_error)
     }
     fn remove_file(&self, path: &Path) -> io::Result<()> {
-        std::fs::remove_file(path)
+        native::remove_file(path).map_err(io_error)
     }
     fn list(&self, dir: &Path) -> io::Result<Vec<PathBuf>> {
-        Ok(std::fs::read_dir(dir)?.flatten().map(|e| e.path()).collect())
+        native::read_dir(dir).map_err(io_error)
     }
 }
 

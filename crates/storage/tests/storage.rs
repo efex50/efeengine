@@ -6,7 +6,8 @@ use efeengine_core::ecs::{Scene, SceneEntity, SceneError};
 use efeengine_core::engine::prefab::{PREFAB_FORMAT, Prefab};
 use efeengine_core::prelude::*;
 use efeengine_platform::fs::{
-    Backend, Capabilities, Entry, Estimate, Key, MemoryAssets, MemoryStorage, Mounts, Persistence, UserStorage, native::DirStorage,
+    Backend, Capabilities, Entry, Estimate, Key, MemoryAssets, MemoryStorage, Mounts, Persistence, UserStorage,
+    native::{self, DirStorage},
 };
 use efeengine_platform::{Bytes, Completer, ErrorKind, Request, Result};
 use efeengine_storage::{SaveState, Saves, Storage, StorageEvent, StoragePlugin, StorageStatus, Target};
@@ -244,9 +245,10 @@ impl UserStorage for Slow {
 
 #[test]
 fn nothing_is_read_before_the_saved_files_are_loaded() {
-    let user = Arc::new(Slow { inner: MemoryStorage::new(), held: Mutex::new(Vec::new()) });
+    let user = Arc::new(Slow { inner: MemoryStorage::with_quota(4096), held: Mutex::new(Vec::new()) });
     put(&user.inner, "overlay/scenes/level.ron", scene(2).to_ron());
     put(&user.inner, "saves/slot", *b"saved");
+    put(&user.inner, "saves/kept", *b"kept");
     let mut engine = engine_with(user.clone());
     engine.run_frames(3, 1.0 / 60.0);
     // Not the bundled file: the player's copy may still arrive.
@@ -256,10 +258,14 @@ fn nothing_is_read_before_the_saved_files_are_loaded() {
 
     // A write issued while loading is not overwritten by the older content.
     saves(&engine).set("slot", *b"newer").unwrap();
+    // One that fails must not hide what was there before.
+    saves(&engine).set("kept", vec![0; 8192]).unwrap();
+    engine.run_frames(1, 1.0 / 60.0);
     user.release();
     settle(&mut engine);
     assert_eq!(loaded(&mut engine), 2);
     assert_eq!(saves(&engine).get("slot").unwrap().as_deref(), Some(&b"newer"[..]));
+    assert_eq!(saves(&engine).get("kept").unwrap().as_deref(), Some(&b"kept"[..]));
 }
 
 #[test]
@@ -295,5 +301,8 @@ fn native_saves_of_trusted_paths_stay_synchronous() {
     assert!(efeengine_storage::save_scene(&mut engine, "/elsewhere/level.ron").is_err());
     assert!(StoragePlugin::new("a/b").is_err());
     assert!(StoragePlugin::new("..").is_err());
+    for made in [native::data_dir(&id), native::cache_dir(&id)] {
+        let _ = std::fs::remove_dir_all(made.unwrap());
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -27,8 +27,8 @@ struct State {
     entries: BTreeMap<Key, Bytes>,
     registered: BTreeMap<Key, Arc<str>>,
     pending: VecDeque<Pending>,
-    /// Keys written since startup: the startup load must not put older content over them.
-    touched: BTreeSet<Key>,
+    /// Keys stored or deleted while loading: the startup load must not put older content over them.
+    superseded: BTreeSet<Key>,
     lists: Vec<Request<Vec<Entry>>>,
     reads: Vec<(Key, Request<Bytes>)>,
     ready: bool,
@@ -127,6 +127,9 @@ impl Shared {
             let Some(result) = front.request.try_take() else { break };
             let Some(done) = state.pending.pop_front() else { break };
             let target = target(&done.key);
+            if result.is_ok() && !state.ready {
+                state.superseded.insert(done.key.clone());
+            }
             state.events.push(match (result, done.data) {
                 (Ok(()), Some(data)) => {
                     state.entries.insert(done.key, data);
@@ -171,7 +174,7 @@ impl Shared {
                 Err(e) => Err(e.to_string()),
             };
             match checked {
-                Ok(Some(data)) if !state.touched.contains(key) => drop(state.entries.insert(key.clone(), data)),
+                Ok(Some(data)) if !state.superseded.contains(key) => drop(state.entries.insert(key.clone(), data)),
                 Ok(_) => {}
                 Err(reason) => {
                     log::error!("saved {target} is not usable: {reason}");
@@ -210,7 +213,6 @@ impl Shared {
             None => self.mounts.user.delete(&key)?,
         };
         let target = target(&key);
-        state.touched.insert(key.clone());
         state.pending.push_back(Pending { key, data, request });
         state.events.push(StorageEvent::Saving(target.clone()));
         Ok(target)
