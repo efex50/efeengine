@@ -16,6 +16,7 @@ server = []
 efeengine-core = { path = "../core", default-features = false }
 efeengine-macros = { path = "../core/macros" }
 efe-net-protocol = { path = "../net-protocol" }
+efeengine-platform = { path = "../platform" }
 log = "0.4.35"
 
 [dev-dependencies]
