@@ -57,6 +57,8 @@ serde_json = "1.0.145"
 [dev-dependencies]
 # tests build packages
 efemod = { path = "../efemod", features = ["write"] }
+# tests/aot.rs: AOT code for modules made at run time (empty outside Linux x86-64)
+efevm-aot-harness = { path = "../efevm-aot-harness" }
 
 
 [features]
@@ -74,6 +76,9 @@ wasm-mods = ["efa", "efa/wasm", "dep:efe-wasm"]
 debug_log = []
 # Cranelift JIT for script code (native only; never built for wasm32, where the dependency is absent)
 jit = ["dep:efevm-jit"]
+# Run modules a game compiled in its build script (efevm-aot, `Scripting::register_aot`).
+# Native only; only Linux x86-64 gets code, elsewhere the tables are empty.
+aot = ["jit"]
 static = ["client", "sdl3/build-from-source", "sdl3/static-link"]
 
 [target.'cfg(target_os = "windows")'.build-dependencies]
