@@ -571,7 +571,7 @@ pub(super) fn detached_focused(cx: &Ctx) -> bool {
 
 fn input_log_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var_os("EFE_EDITOR_INPUT_LOG").is_some())
+    *ENABLED.get_or_init(|| matches!(efeengine_platform::env::var_os("EFE_EDITOR_INPUT_LOG"), Ok(Some(_))))
 }
 
 /// Camera controls, picking and gizmo drags.

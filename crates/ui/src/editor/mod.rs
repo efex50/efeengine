@@ -906,9 +906,13 @@ impl Plugin for EditorPlugin {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
+            files::install_atomic_writes(engine);
             if let Some(package) = &self.package {
-                let workspace_root: std::path::PathBuf =
-                    self.workspace_root.clone().map(Into::into).unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| ".".into()));
+                let workspace_root: std::path::PathBuf = self
+                    .workspace_root
+                    .clone()
+                    .map(Into::into)
+                    .unwrap_or_else(|| efeengine_platform::env::current_dir().unwrap_or_else(|_| ".".into()));
                 engine.insert_resource(restart::RestartConfig { package: package.clone(), workspace_root });
                 engine.insert_resource(restart::RestartRt::default());
                 engine.add_system(Stage::PostUpdate, restart::poll).order(order::LATE + 14).name("editor_restart_poll");

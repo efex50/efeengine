@@ -1578,6 +1578,7 @@ version = "0.1.0"
 dependencies = [
  "cosmic-text",
  "efeengine-core",
+ "efeengine-platform",
  "efeengine-project",
  "efeui-core",
  "iced_core",

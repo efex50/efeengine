@@ -230,6 +230,9 @@ directory. The file is `Engine::save_world_scene` (every editable entity, with i
 survives, and `name: Some("...")` for every entity that has a `Name`; there is no sidecar file).
 The Load list shows the `*.ron` files of the plugin's scenes directory (`EditorPlugin::scenes_dir`,
 default `scenes`). `editor::list_scenes(dir)` is public.
+Scene and prefab writes are atomic (temporary file renamed over the target): the plugin installs a
+`SceneFileSource` for that unless one is already set. A symlinked scene file is replaced by a regular
+file. In the browser there are no host files: the list is empty and Load reports it.
 
 Known limitations (steps 1 and 2). Entity references other than `Parent` are not editable. The
 Debug menu window opens at 640x600.
