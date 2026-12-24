@@ -15,6 +15,7 @@ impl FnGen<'_, '_, '_> {
     // ---- constructors ----------------------------------------------------------------------
 
     /// Writes the zero value of element `prim` into register `r`.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the types not named here share one rule")]
     fn zero_elem(&mut self, prim: Prim, r: u16) {
         match structs::prim_type(prim) {
             Type::Float => self.b.const_f64(r, 0.0),
@@ -28,12 +29,12 @@ impl FnGen<'_, '_, '_> {
         let lay = self.layout(name, self.span)?;
         let base = self.raw_n(lay.len())?;
         for (i, el) in lay.elems.iter().enumerate() {
-            self.zero_elem(el.prim, base + i as u16);
+            self.zero_elem(el.prim, base.saturating_add(crate::num::u16_of(i)));
         }
         let f = match flag {
             Some(p) => {
                 let r = self.raw()?;
-                self.b.const_i32(r, p as i32);
+                self.b.const_i32(r, i32::from(p));
                 r
             }
             None => NOFLAG,
@@ -47,11 +48,11 @@ impl FnGen<'_, '_, '_> {
             (FieldKind::Scalar(_), V::I(r) | V::F(r) | V::B(r)) => self.b.mov(dst, r),
             (FieldKind::Vec(2), V::W(x, y)) => {
                 self.b.mov(dst, x);
-                self.b.mov(dst + 1, y);
+                self.b.mov(dst.saturating_add(1), y);
             }
             (FieldKind::Vec(_), V::M(b, n)) => {
-                for i in 0..n as u16 {
-                    self.b.mov(dst + i, b + i);
+                for i in 0..u16::from(n) {
+                    self.b.mov(dst.saturating_add(i), b.saturating_add(i));
                 }
             }
             _ => return internal(self.span, "a field value does not fit its field"),
@@ -59,6 +60,10 @@ impl FnGen<'_, '_, '_> {
         Ok(())
     }
 
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "`k` is a position in `lay.fields`; indices were produced from this list, or it was sized to match"
+    )]
     /// `Name(args)`: a new struct value; missing fields are zero.
     pub fn gen_struct_ctor(&mut self, e: &Expr, name: &str, args: &[AstArg]) -> CResult<V> {
         let ck = self.ck;
@@ -82,12 +87,12 @@ impl FnGen<'_, '_, '_> {
         }
         self.span = e.span;
         for (k, f) in lay.fields.iter().enumerate() {
-            let dst = base + f.first as u16;
+            let dst = base.saturating_add(crate::num::u16_of(f.first));
             match map[k].and_then(|i| vals[i]) {
                 Some(v) => self.copy_field(&f.kind, v, dst)?,
                 None => {
-                    for j in 0..f.count as usize {
-                        self.zero_elem(f.prim, dst + j as u16);
+                    for j in 0..crate::num::usize_of(f.count) {
+                        self.zero_elem(f.prim, dst.saturating_add(crate::num::u16_of(j)));
                     }
                 }
             }
@@ -98,6 +103,7 @@ impl FnGen<'_, '_, '_> {
     // ---- marshalling ---------------------------------------------------------------------------
 
     /// Stores the elements at `base..` into the scratch (zeroing the padding first).
+    #[expect(clippy::wildcard_enum_match_arm, reason = "only the named opcodes differ")]
     pub fn marshal_store(&mut self, lay: &StructLayout, base: u16, span: Span) -> CResult<()> {
         if lay.size > SCRATCH_CAP {
             return err(span, format!("struct `{}` is {} bytes, more than the {SCRATCH_CAP} byte marshal scratch", lay.name, lay.size));
@@ -107,7 +113,7 @@ impl FnGen<'_, '_, '_> {
             let z = self.c64(0)?;
             let mut off = 0u32;
             while off < lay.size {
-                let left = lay.size - off;
+                let left = lay.size.saturating_sub(off);
                 let op = if left >= 8 {
                     Op::I64Store
                 } else if left >= 4 {
@@ -124,11 +130,11 @@ impl FnGen<'_, '_, '_> {
                     _ => 1,
                 };
                 self.b.store(op, z, p, off);
-                off += step;
+                off = off.saturating_add(step);
             }
         }
         for (i, el) in lay.elems.iter().enumerate() {
-            let r = base + i as u16;
+            let r = base.saturating_add(crate::num::u16_of(i));
             match el.prim {
                 Prim::F32 => {
                     let t = self.un(Op::F32DemoteF64, r)?;
@@ -152,7 +158,7 @@ impl FnGen<'_, '_, '_> {
         }
         let p = self.c64(SCRATCH)?;
         for (i, el) in lay.elems.iter().enumerate() {
-            let d = base + i as u16;
+            let d = base.saturating_add(crate::num::u16_of(i));
             match el.prim {
                 Prim::F32 => {
                     let t = self.raw()?;
@@ -188,11 +194,11 @@ impl FnGen<'_, '_, '_> {
         };
         let lay = self.layout(name, span)?;
         if let Some(i) = self.sh.events.iter().position(|x| x.namespace == ed.namespace && x.name == ed.name) {
-            return Ok(i as i32);
+            return Ok(crate::num::i32_of(i));
         }
         let payload = (!self.sh.unit_events.contains(name)).then(|| (name.to_string(), lay.size));
         self.sh.events.push(EventRef { namespace: ed.namespace.clone(), name: ed.name.clone(), payload });
-        Ok((self.sh.events.len() - 1) as i32)
+        Ok(crate::num::i32_of(self.sh.events.len().saturating_sub(1)))
     }
 
     // ---- the binder ----------------------------------------------------------------------------------
@@ -206,12 +212,13 @@ impl FnGen<'_, '_, '_> {
 
     fn component_id(&self, lay: &StructLayout, span: Span) -> CResult<i32> {
         match lay.component {
-            Some(id) => Ok(id as i32),
+            Some(id) => Ok(id.cast_signed()),
             None => err(span, format!("`{}` is not a component", lay.name)),
         }
     }
 
     /// `world.*` / `events.*` with struct values and type names.
+    #[expect(clippy::indexing_slicing, reason = "the arity was checked before the arguments are indexed")]
     pub fn gen_binder(&mut self, e: &Expr, ns: &str, name: &str, args: &[AstArg]) -> CResult<V> {
         let ck = self.ck;
         let sp = e.span;
@@ -325,6 +332,7 @@ impl FnGen<'_, '_, '_> {
     }
 
     /// `for ev in events.read(T):` — `slot` is the loop variable (a struct local).
+    #[expect(clippy::indexing_slicing, reason = "the arity was checked before the arguments are indexed")]
     pub fn gen_events_loop(&mut self, s: &Stmt, slot: u32, iter: &Expr, body: &Block) -> CResult<()> {
         let ExprKind::Call { args, .. } = &iter.kind else {
             return internal(s.span, "events loop without a call");
@@ -379,7 +387,7 @@ impl FnGen<'_, '_, '_> {
                 }
             }
             // a struct that is always present is never null
-            _ => Ok(V::B(self.c32(!want_null as i32)?)),
+            V::Void | V::I(_) | V::F(_) | V::B(_) | V::A(_) | V::W(..) | V::M(..) | V::S(..) => Ok(V::B(self.c32(i32::from(!want_null))?)),
         }
     }
 
@@ -390,6 +398,7 @@ impl FnGen<'_, '_, '_> {
     }
 
     /// The text of the raw register `r` of static type `t`.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the types not named here share one rule")]
     fn raw_text(&mut self, r: u16, t: &Type) -> CResult<u16> {
         let v = match t {
             Type::Float => V::F(r),
@@ -438,22 +447,22 @@ impl FnGen<'_, '_, '_> {
             let label = format!("{}{}=", if i > 0 { ", " } else { "" }, f.name);
             let l = self.str_const(&label)?;
             acc = self.cat(acc, l)?;
-            let r = base + f.first as u16;
+            let r = base.saturating_add(crate::num::u16_of(f.first));
             let piece = match &f.kind {
                 FieldKind::Scalar(t) => self.raw_text(r, t)?,
-                FieldKind::Vec(2) => self.vec2_str(r, r + 1)?,
+                FieldKind::Vec(2) => self.vec2_str(r, r.saturating_add(1))?,
                 FieldKind::Vec(n) => {
-                    let regs: Vec<u16> = (0..*n as u16).map(|k| r + k).collect();
+                    let regs: Vec<u16> = (0..u16::from(*n)).map(|k| r.saturating_add(k)).collect();
                     self.vecn_str(&regs)?
                 }
                 FieldKind::Opaque => {
                     let mut a = self.str_const("[")?;
-                    for k in 0..f.count as usize {
+                    for k in 0..crate::num::usize_of(f.count) {
                         if k > 0 {
                             let sep = self.str_const(", ")?;
                             a = self.cat(a, sep)?;
                         }
-                        let t = self.raw_text(r + k as u16, &structs::prim_type(f.prim))?;
+                        let t = self.raw_text(r.saturating_add(crate::num::u16_of(k)), &structs::prim_type(f.prim))?;
                         a = self.cat(a, t)?;
                     }
                     let close = self.str_const("]")?;
@@ -499,12 +508,12 @@ impl FnGen<'_, '_, '_> {
                 Ok(())
             }
             (V::M(db, n), V::M(sb, _)) => {
-                let t = self.raw_n(n as usize)?;
-                for i in 0..n as u16 {
-                    self.b.mov(t + i, sb + i);
+                let t = self.raw_n(crate::num::usize_of(n))?;
+                for i in 0..u16::from(n) {
+                    self.b.mov(t.saturating_add(i), sb.saturating_add(i));
                 }
-                for i in 0..n as u16 {
-                    self.b.mov(db + i, t + i);
+                for i in 0..u16::from(n) {
+                    self.b.mov(db.saturating_add(i), t.saturating_add(i));
                 }
                 Ok(())
             }

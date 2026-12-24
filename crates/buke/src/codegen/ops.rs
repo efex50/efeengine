@@ -19,7 +19,7 @@ pub(crate) fn binop_code(op: BinOp) -> Option<i32> {
         BinOp::Gt => abi::BINOP_GT,
         BinOp::Ge => abi::BINOP_GE,
         BinOp::In | BinOp::NotIn => abi::BINOP_IN,
-        _ => return None,
+        BinOp::Is | BinOp::IsNot | BinOp::And | BinOp::Or => return None,
     })
 }
 
@@ -39,7 +39,7 @@ impl FnGen<'_, '_, '_> {
         self.b.br_ifz(t, slow);
         let mask = self.c64(0x0000_FFFF_FFFF_FFFF)?;
         let x = self.bin(Op::I64And, r, mask)?;
-        let tag = self.c64(((abi::TAG_INT as u64) << abi::TAG_SHIFT) as i64)?;
+        let tag = self.c64((u64::from(abi::TAG_INT) << abi::TAG_SHIFT).cast_signed())?;
         self.b.op3(Op::I64Or, d, x, tag);
         self.b.jmp(done);
         self.b.bind(slow);
@@ -56,7 +56,7 @@ impl FnGen<'_, '_, '_> {
         let m = self.mark();
         self.b.op2(Op::I64ReinterpretF64, d, r);
         let t = self.bin(Op::F64Ne, r, r)?;
-        let c = self.c64(abi::CANON_NAN as i64)?;
+        let c = self.c64(abi::CANON_NAN.cast_signed())?;
         self.b.select(d, t, c, d);
         self.release(m);
         Ok(d)
@@ -67,7 +67,7 @@ impl FnGen<'_, '_, '_> {
         let d = self.any()?;
         let m = self.mark();
         self.b.op2(Op::I64ExtendI32U, d, r);
-        let c = self.c64(abi::FALSE as i64)?;
+        let c = self.c64(abi::FALSE.cast_signed())?;
         self.b.op3(Op::I64Or, d, d, c);
         self.release(m);
         Ok(d)
@@ -110,7 +110,7 @@ impl FnGen<'_, '_, '_> {
         let done = self.b.new_label();
         let k48 = self.c64(48)?;
         let t = self.bin(Op::I64ShrU, a, k48)?;
-        let c = self.c64(abi::TAG_INT as i64)?;
+        let c = self.c64(i64::from(abi::TAG_INT))?;
         let t = self.bin(Op::I64Ne, t, c)?;
         self.b.br_if(t, slow);
         let k16 = self.c64(16)?;
@@ -132,7 +132,7 @@ impl FnGen<'_, '_, '_> {
         let done = self.b.new_label();
         let k48 = self.c64(48)?;
         let t = self.bin(Op::I64ShrU, a, k48)?;
-        let c = self.c64(abi::TAG_MIN as i64)?;
+        let c = self.c64(i64::from(abi::TAG_MIN))?;
         let t = self.bin(Op::I64LtU, t, c)?;
         self.b.br_ifz(t, slow);
         self.b.op2(Op::F64ReinterpretI64, d, a);
@@ -152,7 +152,7 @@ impl FnGen<'_, '_, '_> {
         let done = self.b.new_label();
         let k48 = self.c64(48)?;
         let t = self.bin(Op::I64ShrU, a, k48)?;
-        let c = self.c64(abi::TAG_BOOL as i64)?;
+        let c = self.c64(i64::from(abi::TAG_BOOL))?;
         let t = self.bin(Op::I64Ne, t, c)?;
         self.b.br_if(t, slow);
         let one = self.c64(1)?;
@@ -244,18 +244,18 @@ impl FnGen<'_, '_, '_> {
         match c {
             ConstValue::Null => {
                 let d = self.any()?;
-                self.b.const_i64(d, abi::NULL as i64);
+                self.b.const_i64(d, abi::NULL.cast_signed());
                 Ok(d)
             }
             ConstValue::Bool(b) => {
                 let d = self.any()?;
-                self.b.const_i64(d, abi::box_bool(*b) as i64);
+                self.b.const_i64(d, abi::box_bool(*b).cast_signed());
                 Ok(d)
             }
             ConstValue::Int(i) => match abi::box_int48(*i) {
                 Some(bits) => {
                     let d = self.any()?;
-                    self.b.const_i64(d, bits as i64);
+                    self.b.const_i64(d, bits.cast_signed());
                     Ok(d)
                 }
                 None => {
@@ -270,7 +270,7 @@ impl FnGen<'_, '_, '_> {
             },
             ConstValue::Float(f) => {
                 let d = self.any()?;
-                self.b.const_i64(d, abi::box_f64(*f) as i64);
+                self.b.const_i64(d, abi::box_f64(*f).cast_signed());
                 Ok(d)
             }
             ConstValue::Str(s) => self.str_const(s),
@@ -281,15 +281,16 @@ impl FnGen<'_, '_, '_> {
     pub fn const_v(&mut self, c: &ConstValue, ty: &Type) -> CResult<V> {
         Ok(match (ty, c) {
             (Type::Int, ConstValue::Int(i)) => V::I(self.c64(*i)?),
-            (Type::Float, ConstValue::Int(i)) => V::F(self.cf64(*i as f64)?),
+            (Type::Float, ConstValue::Int(i)) => V::F(self.cf64(crate::num::f64_of_int(*i))?),
             (Type::Float, ConstValue::Float(f)) => V::F(self.cf64(*f)?),
-            (Type::Bool, ConstValue::Bool(b)) => V::B(self.c32(*b as i32)?),
+            (Type::Bool, ConstValue::Bool(b)) => V::B(self.c32(i32::from(*b))?),
             _ => V::A(self.boxed_const(c)?),
         })
     }
 
     // ---- integer arithmetic (overflow traps) ---------------------------------------------
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the other operators share one rule")]
     pub fn int_arith(&mut self, op: BinOp, a: u16, b: u16) -> CResult<V> {
         let d = self.raw()?;
         let m = self.mark();
@@ -426,6 +427,7 @@ impl FnGen<'_, '_, '_> {
     }
 
     /// `l op r` for the arithmetic operators; `res` is the checker's result type.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the other operators share one rule")]
     #[allow(clippy::too_many_arguments)] // both operands travel with their static types
     pub fn arith(&mut self, op: BinOp, l: V, lt: &Type, r: V, rt: &Type, res: &Type, span: Span) -> CResult<V> {
         if *lt == Type::Vec2 || *rt == Type::Vec2 {
@@ -516,13 +518,13 @@ impl FnGen<'_, '_, '_> {
 
     /// `l op r` for `== != < <= > >= in not in`; the result is a raw i32 bool.
     pub fn compare(&mut self, op: BinOp, l: V, lt: &Type, r: V, rt: &Type, span: Span) -> CResult<V> {
-        use BinOp::*;
+        use BinOp::{Eq, Ge, Gt, In, Le, Lt, Ne, NotIn};
         if matches!(op, In | NotIn) {
             let a = self.box_v(l, lt)?;
             let b = self.box_v(r, rt)?;
             self.loc(span);
             let x = self.binop_any(abi::BINOP_IN, a, b)?;
-            let t = self.c64(abi::TRUE as i64)?;
+            let t = self.c64(abi::TRUE.cast_signed())?;
             let mut res = self.bin(Op::I64Eq, x, t)?;
             if op == NotIn {
                 res = self.un(Op::I32Eqz, res)?;
@@ -584,7 +586,7 @@ impl FnGen<'_, '_, '_> {
         let b = self.box_v(r, rt)?;
         self.loc(span);
         let x = self.binop_any(code, a, b)?;
-        let t = self.c64(abi::TRUE as i64)?;
+        let t = self.c64(abi::TRUE.cast_signed())?;
         Ok(V::B(self.bin(Op::I64Eq, x, t)?))
     }
 

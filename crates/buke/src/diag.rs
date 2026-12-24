@@ -1,6 +1,6 @@
 //! Source positions, diagnostics and their rendering with a source line and carets.
 
-use std::fmt;
+use std::fmt::{self, Write as _};
 
 /// A region of the source. `line` and `col` are 1-based and `col`/`len` count characters (not
 /// bytes) on the first line of the region; `lo..hi` is the byte range in the source. The
@@ -28,7 +28,8 @@ impl Span {
         if other.line == 0 {
             return self;
         }
-        let len = if other.line == self.line { (other.col + other.len).saturating_sub(self.col).max(self.len) } else { self.len };
+        let len =
+            if other.line == self.line { other.col.saturating_add(other.len).saturating_sub(self.col).max(self.len) } else { self.len };
         Span { line: self.line, col: self.col, len, lo: self.lo, hi: other.hi.max(self.hi) }
     }
 
@@ -73,6 +74,28 @@ impl Diagnostic {
     }
 }
 
+const MAX_RENDERED: usize = 100;
+const MAX_LINE: usize = 200;
+
+/// The part of `text` that is printed, and the column of `col` in it (both 1-based).
+fn window(text: &str, col: u32) -> (String, u32) {
+    if text.chars().nth(MAX_LINE).is_none() {
+        return (text.to_string(), col.max(1));
+    }
+    let col0 = crate::num::usize_of(col.max(1).saturating_sub(1));
+    let skip = col0.saturating_sub(MAX_LINE / 3);
+    let mut shown: String = text.chars().skip(skip).take(MAX_LINE).collect();
+    let mut at = col0.saturating_sub(skip);
+    if skip > 0 {
+        shown.insert(0, '…');
+        at = at.saturating_add(1);
+    }
+    if text.chars().nth(skip.saturating_add(MAX_LINE)).is_some() {
+        shown.push('…');
+    }
+    (shown, crate::num::u32_of(at.saturating_add(1)))
+}
+
 /// Renders diagnostics, one block each, separated by a blank line:
 ///
 /// ```text
@@ -85,10 +108,13 @@ impl Diagnostic {
 ///
 /// The gutter is as wide as the line number. A diagnostic without a position prints only its
 /// first line. Carets cover the span on its first line (at least one, never past the line end).
+/// Only the first [`MAX_RENDERED`] diagnostics are printed, and a long source line is cut to
+/// [`MAX_LINE`] characters around the column: one line with many errors would otherwise be
+/// copied once per error.
 pub fn render(source: &str, diagnostics: &[Diagnostic]) -> String {
     let lines: Vec<&str> = source.lines().collect();
     let mut out = String::new();
-    for (n, d) in diagnostics.iter().enumerate() {
+    for (n, d) in diagnostics.iter().take(MAX_RENDERED).enumerate() {
         if n > 0 {
             out.push('\n');
         }
@@ -101,16 +127,22 @@ pub fn render(source: &str, diagnostics: &[Diagnostic]) -> String {
         }
         let line_no = d.span.line.to_string();
         let pad = " ".repeat(line_no.len());
-        let text = lines.get((d.span.line - 1) as usize).copied().unwrap_or("");
-        out.push_str(&format!("{pad}--> {}:{}\n", d.span.line, d.span.col));
-        out.push_str(&format!("{pad} |\n"));
-        out.push_str(&format!("{line_no} | {text}\n"));
+        let text = lines.get(crate::num::usize_of(d.span.line.saturating_sub(1))).copied().unwrap_or("");
+        let (text, col) = window(text, d.span.col);
+        let _ = writeln!(out, "{pad}--> {}:{}", d.span.line, d.span.col);
+        let _ = writeln!(out, "{pad} |");
+        let _ = writeln!(out, "{line_no} | {text}");
         // Same prefix characters as the source line so tabs keep the carets aligned.
-        let before: String = text.chars().take((d.span.col.max(1) - 1) as usize).map(|c| if c == '\t' { '\t' } else { ' ' }).collect();
-        let line_chars = text.chars().count() as u32;
-        let remaining = line_chars.saturating_sub(d.span.col.max(1) - 1);
+        let before: String =
+            text.chars().take(crate::num::usize_of(col.saturating_sub(1))).map(|c| if c == '\t' { '\t' } else { ' ' }).collect();
+        let line_chars = crate::num::u32_of(text.chars().count());
+        let remaining = line_chars.saturating_sub(col.saturating_sub(1));
         let carets = d.span.len.max(1).min(remaining.max(1));
-        out.push_str(&format!("{pad} | {before}{}\n", "^".repeat(carets as usize)));
+        let _ = writeln!(out, "{pad} | {before}{}", "^".repeat(crate::num::usize_of(carets)));
+    }
+    let hidden = diagnostics.len().saturating_sub(MAX_RENDERED);
+    if hidden > 0 {
+        let _ = writeln!(out, "\n... and {hidden} more");
     }
     out
 }

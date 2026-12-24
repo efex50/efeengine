@@ -99,7 +99,7 @@ pub(crate) fn interface(program: &Program, mod_id: &str, wrappers: &[u32]) -> Re
     if program.events.is_empty() && program.provides.is_empty() {
         return Ok(None);
     }
-    let mut iface = Interface { scratch: Some((SCRATCH as u64, SCRATCH_CAP)), ..Default::default() };
+    let mut iface = Interface { scratch: Some((crate::num::u64_of(SCRATCH), SCRATCH_CAP)), ..Default::default() };
     for e in &program.events {
         let payload = if e.fields.is_empty() {
             None

@@ -16,6 +16,8 @@ use std::fmt;
 const TAB_WIDTH: usize = 4;
 /// Longest source excerpt (in chars) printed; longer lines are cut around the column.
 const MAX_SHOWN: usize = 120;
+/// Most characters of a source line kept in a [`Diagnostic`].
+const MAX_KEPT: usize = 4096;
 
 /// One error: where it is, what is wrong, an optional note shown after the carets.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,8 +31,11 @@ pub struct Diagnostic {
     pub len: u32,
     pub message: String,
     pub note: Option<String>,
-    /// The text of line `line` (without the line terminator); empty when `line == 0`.
+    /// The text of line `line` (without the line terminator); empty when `line == 0`. Of a line
+    /// longer than 4096 characters, only the part around `column`.
     pub source_line: String,
+    /// Characters of the line before `source_line` (0 unless the line was cut).
+    skipped: u32,
 }
 
 impl Diagnostic {
@@ -39,13 +44,23 @@ impl Diagnostic {
         let text = if span.line == 0 {
             ""
         } else {
-            src.split('\n').nth(span.line as usize - 1).map(|l| l.strip_suffix('\r').unwrap_or(l)).unwrap_or("")
+            src.split('\n').nth(crate::num::usize_of(span.line).saturating_sub(1)).map_or("", |l| l.strip_suffix('\r').unwrap_or(l))
         };
         Diagnostic::with_line(file, text, span, message)
     }
 
     /// Like [`Diagnostic::new`] with the source line already at hand (no scan of the source).
     pub fn with_line(file: &str, source_line: &str, span: Span, message: impl Into<String>) -> Diagnostic {
+        // One huge line must not be copied whole into every error on it.
+        let (source_line, skipped) = if span.line == 0 {
+            (String::new(), 0)
+        } else if source_line.chars().nth(MAX_KEPT).is_none() {
+            (source_line.to_string(), 0)
+        } else {
+            let skipped = span.column.saturating_sub(1).saturating_sub(crate::num::u32_of(MAX_SHOWN));
+            let kept = source_line.chars().skip(crate::num::usize_of(skipped)).take(MAX_SHOWN.saturating_mul(2));
+            (kept.collect(), skipped)
+        };
         Diagnostic {
             file: file.to_string(),
             line: span.line,
@@ -53,13 +68,23 @@ impl Diagnostic {
             len: span.len,
             message: message.into(),
             note: None,
-            source_line: if span.line == 0 { String::new() } else { source_line.to_string() },
+            source_line,
+            skipped,
         }
     }
 
     /// A diagnostic with no location (`line == 0`), e.g. an error about the whole file.
     pub fn without_location(file: &str, message: impl Into<String>) -> Diagnostic {
-        Diagnostic { file: file.to_string(), line: 0, column: 0, len: 0, message: message.into(), note: None, source_line: String::new() }
+        Diagnostic {
+            file: file.to_string(),
+            line: 0,
+            column: 0,
+            len: 0,
+            message: message.into(),
+            note: None,
+            source_line: String::new(),
+            skipped: 0,
+        }
     }
 
     /// Adds the note shown after the carets ("did you mean ...", "declared here", ...).
@@ -79,8 +104,8 @@ fn visual_width(chars: &[char], start: usize, count: usize) -> usize {
     let mut w = 0usize;
     for i in start..start.saturating_add(count) {
         match chars.get(i) {
-            Some('\t') => w += TAB_WIDTH,
-            _ => w += 1,
+            Some('\t') => w = w.saturating_add(TAB_WIDTH),
+            _ => w = w.saturating_add(1),
         }
         if w > 100_000 {
             break;
@@ -95,29 +120,30 @@ impl fmt::Display for Diagnostic {
         if self.line == 0 {
             write!(f, "\n  --> {}", self.file)?;
             if let Some(note) = &self.note {
-                write!(f, "\n   = note: {}", note)?;
+                write!(f, "\n   = note: {note}")?;
             }
             return Ok(());
         }
         let n = self.line.to_string().len();
-        let gutter = " ".repeat(n + 2); // blank gutter, `|` follows
-        write!(f, "\n{}--> {}:{}:{}", " ".repeat(n + 1), self.file, self.line, self.column)?;
-        write!(f, "\n{}|", gutter)?;
+        let gutter = " ".repeat(n.saturating_add(2)); // blank gutter, `|` follows
+        write!(f, "\n{}--> {}:{}:{}", " ".repeat(n.saturating_add(1)), self.file, self.line, self.column)?;
+        write!(f, "\n{gutter}|")?;
 
         let chars: Vec<char> = self.source_line.trim_end().chars().collect();
-        let start = (self.column.max(1) - 1) as usize;
+        let start = crate::num::usize_of(self.column.max(1).saturating_sub(1).saturating_sub(self.skipped));
         let (lo, hi) = if chars.len() > MAX_SHOWN {
             let c = start.min(chars.len());
             let lo = c.saturating_sub(MAX_SHOWN / 3);
-            let hi = (lo + MAX_SHOWN).min(chars.len());
+            let hi = lo.saturating_add(MAX_SHOWN).min(chars.len());
             (hi.saturating_sub(MAX_SHOWN).min(lo), hi)
         } else {
             (0, chars.len())
         };
-        let truncated = lo > 0 || hi < chars.len();
+        let cut_before = lo > 0 || self.skipped > 0;
+        let truncated = cut_before || hi < chars.len();
         let window: String = chars.get(lo..hi).unwrap_or(&[]).iter().collect();
         let mut shown = window.replace('\t', &" ".repeat(TAB_WIDTH));
-        if lo > 0 {
+        if cut_before {
             shown.insert(0, '…');
         }
         if hi < chars.len() {
@@ -129,14 +155,14 @@ impl fmt::Display for Diagnostic {
             write!(f, "\n {} | {}", self.line, shown)?;
         }
 
-        let lead = usize::from(lo > 0);
-        let offset = lead + visual_width(&chars, lo, start.saturating_sub(lo));
-        let want = self.len.max(1) as usize;
+        let lead = usize::from(cut_before);
+        let offset = lead.saturating_add(visual_width(&chars, lo, start.saturating_sub(lo)));
+        let want = crate::num::usize_of(self.len.max(1));
         let want = if truncated { want.min(hi.saturating_sub(start).max(1)) } else { want };
         let carets = visual_width(&chars, start, want);
         write!(f, "\n{}| {}{}", gutter, " ".repeat(offset), "^".repeat(carets))?;
         if let Some(note) = &self.note {
-            write!(f, " {}", note)?;
+            write!(f, " {note}")?;
         }
         Ok(())
     }
@@ -168,13 +194,22 @@ impl From<Vec<Diagnostic>> for Diagnostics {
     }
 }
 
+impl<'a> IntoIterator for &'a Diagnostics {
+    type Item = &'a Diagnostic;
+    type IntoIter = std::slice::Iter<'a, Diagnostic>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
 impl fmt::Display for Diagnostics {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (i, d) in self.0.iter().enumerate() {
             if i > 0 {
                 write!(f, "\n\n")?;
             }
-            write!(f, "{}", d)?;
+            write!(f, "{d}")?;
         }
         Ok(())
     }
@@ -188,12 +223,12 @@ fn edit_distance(a: &str, b: &str) -> usize {
     let b: Vec<char> = b.chars().collect();
     let mut prev: Vec<usize> = (0..=b.len()).collect();
     for (i, ca) in a.iter().enumerate() {
-        let mut cur = Vec::with_capacity(b.len() + 1);
-        cur.push(i + 1);
+        let mut cur = Vec::with_capacity(b.len().saturating_add(1));
+        cur.push(i.saturating_add(1));
         for (j, cb) in b.iter().enumerate() {
-            let sub = prev.get(j).copied().unwrap_or(0) + usize::from(ca != cb);
-            let del = prev.get(j + 1).copied().unwrap_or(0) + 1;
-            let ins = cur.get(j).copied().unwrap_or(0) + 1;
+            let sub = prev.get(j).copied().unwrap_or(0).saturating_add(usize::from(ca != cb));
+            let del = prev.get(j.saturating_add(1)).copied().unwrap_or(0).saturating_add(1);
+            let ins = cur.get(j).copied().unwrap_or(0).saturating_add(1);
             cur.push(sub.min(del).min(ins));
         }
         prev = cur;

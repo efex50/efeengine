@@ -352,7 +352,7 @@ impl LookupError {
     }
 }
 
-/// ``x is private to `file` `` with the note "declared at file:line; mark it `pub`".
+/// ``x is private to `file` `` with the note "declared at <file:line>; mark it `pub`".
 pub fn private_error(from: &dyn Unit, span: Span, name: &str, file: &str, decl: Span) -> Diagnostic {
     let (msg, note) = private_message(name, file, decl);
     from.diagnostic(span, msg).with_note(note)
@@ -559,6 +559,7 @@ pub struct LinkOptions<'a> {
 
 /// Declares every unit, the units a unit depends on first (depth-first from the root; a cycle
 /// is cut at the back edge). Returns the declarations in unit order.
+#[expect(clippy::indexing_slicing, reason = "unit indices are below the unit count these were sized with")]
 pub(crate) fn declare_all(units: &mut [&mut dyn Unit], diags: &mut Vec<Diagnostic>) -> Vec<Decls> {
     let n = units.len();
     let files: Vec<String> = units.iter().map(|u| u.file().to_string()).collect();
@@ -576,7 +577,7 @@ pub(crate) fn declare_all(units: &mut [&mut dyn Unit], diags: &mut Vec<Diagnosti
             }
             match deps[u].get(k) {
                 Some(&d) => {
-                    stack.push((u, k + 1));
+                    stack.push((u, k.saturating_add(1)));
                     if d < n && !seen[d] {
                         stack.push((d, 0));
                     }
@@ -600,7 +601,13 @@ pub fn link(units: &mut [&mut dyn Unit], opts: &LinkOptions) -> Result<efevm::Mo
 
     // ---- Phase 1: declare and lay out. ----
     let decls = declare_all(units, &mut diags);
-    let views: Vec<&dyn Unit> = units.iter().map(|u| &**u as &dyn Unit).collect();
+    let views: Vec<&dyn Unit> = units
+        .iter()
+        .map(|u| {
+            let u: &dyn Unit = &**u;
+            u
+        })
+        .collect();
     let syms = layout::layout(&views, decls, &mut diags);
     let iface = layout::interface(&views, &syms, &mut diags);
     drop(views);
@@ -711,7 +718,7 @@ fn map_load_error(units: &[&mut dyn Unit], records: &HashMap<u32, FuncRecord>, e
     if let LoadError::Verify { func: Some(f), inst, error } = e {
         if let Some(rec) = records.get(f) {
             let span = match inst {
-                Some(i) => rec.spans.get(*i as usize).copied(),
+                Some(i) => rec.spans.get(crate::num::usize_of(*i)).copied(),
                 None => Some(rec.name_span),
             };
             if let (Some(span), Some(u)) = (span, units.get(rec.unit)) {

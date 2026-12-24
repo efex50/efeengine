@@ -32,13 +32,14 @@ impl<'c> FnGen<'_, '_, 'c> {
         self.box_v(v, to)
     }
 
+    #[expect(clippy::indexing_slicing, reason = "function indices are handed out by the checker for this list")]
     fn local_info(&self, slot: u32) -> CResult<&'c LocalInfo> {
         let ck = self.ck;
         let locals: &'c [LocalInfo] = match self.body {
             Body::User(i) => &ck.funcs[i].locals,
-            _ => &ck.top_locals,
+            Body::Init { .. } | Body::Frame { .. } | Body::Eval | Body::Script(_) | Body::Provide(_) => &ck.top_locals,
         };
-        match locals.get(slot as usize) {
+        match locals.get(crate::num::usize_of(slot)) {
             Some(l) => Ok(l),
             None => internal(self.span, "unknown local"),
         }
@@ -47,7 +48,7 @@ impl<'c> FnGen<'_, '_, 'c> {
     /// The value held by local `slot` (its home register(s), no copy).
     pub fn home_v(&mut self, slot: u32) -> CResult<V> {
         let ty = self.local_info(slot)?.ty.clone();
-        let Some(h) = self.homes.get(slot as usize).copied() else {
+        let Some(h) = self.homes.get(crate::num::usize_of(slot)).copied() else {
             return internal(self.span, "local without a register");
         };
         Ok(match (h, &ty) {
@@ -63,12 +64,12 @@ impl<'c> FnGen<'_, '_, 'c> {
 
     /// `(session, key)` registers for session name `name`.
     pub fn session_regs(&mut self, name: &str) -> CResult<(u16, u16)> {
-        let session = self.sh.repl.as_ref().map(|r| r.session).unwrap_or(0);
+        let session = self.sh.repl.as_ref().map_or(0, |r| r.session);
         let key = self.intern(name);
         let s = self.any()?;
-        self.b.const_i64(s, session as i64);
+        self.b.const_i64(s, session.cast_signed());
         let k = self.any()?;
-        self.b.const_i64(k, key as i64);
+        self.b.const_i64(k, key.cast_signed());
         Ok((s, k))
     }
 
@@ -93,9 +94,10 @@ impl<'c> FnGen<'_, '_, 'c> {
         Ok(V::A(d))
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the types not named here share one rule")]
     pub fn global_get(&mut self, g: u32) -> CResult<V> {
         let ck = self.ck;
-        let Some(gi) = ck.globals.get(g as usize) else {
+        let Some(gi) = ck.globals.get(crate::num::usize_of(g)) else {
             return internal(self.span, "unknown global");
         };
         Ok(match &gi.ty {
@@ -148,7 +150,9 @@ impl<'c> FnGen<'_, '_, 'c> {
             ExprKind::Call { callee, args } => self.gen_call(e, callee, args),
             ExprKind::Index(obj, idx) => self.gen_index(e, obj, idx),
             ExprKind::Attr(obj, field) => self.gen_attr(e, obj, field),
-            _ => internal(e.span, "unexpected literal without a constant value"),
+            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Null | ExprKind::Error => {
+                internal(e.span, "unexpected literal without a constant value")
+            }
         }
     }
 
@@ -164,8 +168,12 @@ impl<'c> FnGen<'_, '_, 'c> {
             (V::W(x, _), "x") => Ok(V::F(x)),
             (V::W(_, y), "y") => Ok(V::F(y)),
             (V::M(b, n), c @ ("x" | "y" | "z" | "w")) => {
-                let i = ["x", "y", "z", "w"].iter().position(|x| *x == c).unwrap_or(0) as u8;
-                if i < n { Ok(V::F(b + i as u16)) } else { err(e.span, format!("attribute `{name}` of `{ot}` is not supported")) }
+                let i = crate::num::u8_of(["x", "y", "z", "w"].iter().position(|x| *x == c).unwrap_or(0));
+                if i < n {
+                    Ok(V::F(b.saturating_add(u16::from(i))))
+                } else {
+                    err(e.span, format!("attribute `{name}` of `{ot}` is not supported"))
+                }
             }
             (V::S(b, flag), _) => {
                 let (Type::Struct(sn) | Type::OptStruct(sn)) = &ot else {
@@ -178,12 +186,12 @@ impl<'c> FnGen<'_, '_, 'c> {
                 if flag != NOFLAG {
                     self.check_present(flag);
                 }
-                let r = b + f.first as u16;
+                let r = b.saturating_add(crate::num::u16_of(f.first));
                 match &f.kind {
                     structs::FieldKind::Scalar(Type::Float) => Ok(V::F(r)),
                     structs::FieldKind::Scalar(Type::Bool) => Ok(V::B(r)),
                     structs::FieldKind::Scalar(_) => Ok(V::I(r)),
-                    structs::FieldKind::Vec(2) => Ok(V::W(r, r + 1)),
+                    structs::FieldKind::Vec(2) => Ok(V::W(r, r.saturating_add(1))),
                     structs::FieldKind::Vec(n) => Ok(V::M(r, *n)),
                     structs::FieldKind::Opaque => err(e.span, format!("field `{name}` of `{sn}` cannot be accessed")),
                 }
@@ -198,6 +206,7 @@ impl<'c> FnGen<'_, '_, 'c> {
         self.b.br_ifz(flag, l);
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the types not named here share one rule")]
     fn gen_list(&mut self, e: &Expr, items: &[Expr]) -> CResult<V> {
         let ck = self.ck;
         let elem = match ck.ty(e.id) {
@@ -205,7 +214,7 @@ impl<'c> FnGen<'_, '_, 'c> {
             _ => Type::Any,
         };
         let d = self.any()?;
-        let w = self.host("list_new", &[HArg::I64(items.len() as i64)])?;
+        let w = self.host("list_new", &[HArg::I64(crate::num::i64_of(items.len()))])?;
         self.b.mov(d, w);
         for it in items {
             let m = self.mark();
@@ -216,6 +225,7 @@ impl<'c> FnGen<'_, '_, 'c> {
         Ok(V::A(d))
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the types not named here share one rule")]
     fn gen_dict(&mut self, e: &Expr, pairs: &[(Expr, Expr)]) -> CResult<V> {
         let ck = self.ck;
         let (kt, vt) = match ck.ty(e.id) {
@@ -223,7 +233,7 @@ impl<'c> FnGen<'_, '_, 'c> {
             _ => (Type::Any, Type::Any),
         };
         let d = self.any()?;
-        let w = self.host("dict_new", &[HArg::I64(pairs.len() as i64)])?;
+        let w = self.host("dict_new", &[HArg::I64(crate::num::i64_of(pairs.len()))])?;
         self.b.mov(d, w);
         for (k, v) in pairs {
             let m = self.mark();
@@ -249,10 +259,10 @@ impl<'c> FnGen<'_, '_, 'c> {
                 V::A(r) if t == Type::Any => {
                     let d = self.any()?;
                     let w = self.host("unop", &[HArg::I32(abi::UNOP_POS), HArg::R(r)])?;
-                    self.b.mov(d, w + 1);
+                    self.b.mov(d, w.saturating_add(1));
                     Ok(V::A(d))
                 }
-                v => Ok(v),
+                v @ (V::Void | V::I(_) | V::F(_) | V::B(_) | V::A(_) | V::W(..) | V::M(..) | V::S(..)) => Ok(v),
             },
             UnOp::Neg => match (v, &t) {
                 (V::I(r), _) => Ok(V::I(self.int_neg(r)?)),
@@ -265,7 +275,7 @@ impl<'c> FnGen<'_, '_, 'c> {
                 (V::A(r), _) => {
                     let d = self.any()?;
                     let w = self.host("unop", &[HArg::I32(abi::UNOP_NEG), HArg::R(r)])?;
-                    self.b.mov(d, w + 1);
+                    self.b.mov(d, w.saturating_add(1));
                     Ok(V::A(d))
                 }
                 _ => err(e.span, "cannot negate this value"),
@@ -273,6 +283,7 @@ impl<'c> FnGen<'_, '_, 'c> {
         }
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the other operators share one rule")]
     fn gen_binary(&mut self, e: &Expr, op: BinOp, l: &Expr, r: &Expr) -> CResult<V> {
         let ck = self.ck;
         let (lt, rt) = (ck.ty(l.id).clone(), ck.ty(r.id).clone());
@@ -291,7 +302,7 @@ impl<'c> FnGen<'_, '_, 'c> {
             BinOp::Is | BinOp::IsNot => {
                 let a = self.gen_boxed(l, &lt)?;
                 self.lower(r)?;
-                let n = self.c64(abi::NULL as i64)?;
+                let n = self.c64(abi::NULL.cast_signed())?;
                 let t = self.bin(Op::I64Eq, a, n)?;
                 let t = if op == BinOp::IsNot { self.un(Op::I32Eqz, t)? } else { t };
                 return Ok(V::B(t));
@@ -344,6 +355,7 @@ impl<'c> FnGen<'_, '_, 'c> {
         }
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the types not named here share one rule")]
     fn gen_index(&mut self, e: &Expr, obj: &Expr, idx: &Expr) -> CResult<V> {
         let ck = self.ck;
         let ot = ck.ty(obj.id).clone();
@@ -384,13 +396,14 @@ impl<'c> FnGen<'_, '_, 'c> {
             Some(Symbol::Method(m)) => self.gen_method(e, callee, *m, args),
             Some(Symbol::EngineFn { namespace, name }) => self.gen_engine(e, namespace, name, args),
             Some(Symbol::StructType(name)) => self.gen_struct_ctor(e, name, args),
-            Some(Symbol::Func(i)) => self.gen_user_call(e, *i as usize, args),
+            Some(Symbol::Func(i)) => self.gen_user_call(e, crate::num::usize_of(*i), args),
             Some(Symbol::Session(name)) => self.gen_session_call(e, name, args),
             _ => internal(e.span, "unresolved callee"),
         }
     }
 
     /// The boxed arguments of a call whose argument mapping the checker recorded.
+    #[expect(clippy::indexing_slicing, reason = "indices were produced from this list, or it was sized to match")]
     fn mapped_args(&mut self, e: &Expr, args: &[AstArg], params: &[crate::check::ParamInfo]) -> CResult<Vec<u16>> {
         let ck = self.ck;
         let Some(sources) = ck.calls.get(&e.id) else {
@@ -399,7 +412,7 @@ impl<'c> FnGen<'_, '_, 'c> {
         let mut vals: Vec<Option<u16>> = vec![None; args.len()];
         for (ai, a) in args.iter().enumerate() {
             let pi = sources.iter().position(|s| matches!(s, ArgSource::Arg(x) if *x == ai));
-            let pty = pi.and_then(|p| params.get(p)).map(|p| p.ty.clone()).unwrap_or(Type::Any);
+            let pty = pi.and_then(|p| params.get(p)).map_or(Type::Any, |p| p.ty.clone());
             vals[ai] = Some(self.gen_boxed(&a.value, &pty)?);
         }
         let mut regs = Vec::with_capacity(sources.len());
@@ -415,12 +428,13 @@ impl<'c> FnGen<'_, '_, 'c> {
         Ok(regs)
     }
 
+    #[expect(clippy::indexing_slicing, reason = "function indices are handed out by the checker for this list")]
     fn gen_user_call(&mut self, e: &Expr, i: usize, args: &[AstArg]) -> CResult<V> {
         let ck = self.ck;
         let f = &ck.funcs[i];
         let regs = self.mapped_args(e, args, &f.params)?;
         self.loc(e.span);
-        let d = self.call_func(i as u32, &regs)?;
+        let d = self.call_func(crate::num::u32_of(i), &regs)?;
         self.coerce(V::A(d), &Type::Any, &f.ret)
     }
 
@@ -442,7 +456,7 @@ impl<'c> FnGen<'_, '_, 'c> {
             for i in args.len()..defaults.len() {
                 match defaults.get(i).cloned().flatten() {
                     Some(c) => regs.push(self.boxed_const(&c)?),
-                    None => return err(e.span, format!("missing argument {} in the call to `{name}`", i + 1)),
+                    None => return err(e.span, format!("missing argument {} in the call to `{name}`", i.saturating_add(1))),
                 }
             }
             regs
@@ -456,7 +470,7 @@ impl<'c> FnGen<'_, '_, 'c> {
         let l = self.defer(TrapKind::Code(abi::TRAP_NOT_CALLABLE), 0, 0);
         let k48 = self.c64(48)?;
         let t = self.bin(Op::I64ShrU, f, k48)?;
-        let c = self.c64(abi::TAG_FUNC as i64)?;
+        let c = self.c64(i64::from(abi::TAG_FUNC))?;
         let ne = self.bin(Op::I64Ne, t, c)?;
         self.b.br_if(ne, l);
         let l = self.defer(TrapKind::Code(abi::TRAP_WRONG_ARITY), 0, 0);
@@ -464,7 +478,7 @@ impl<'c> FnGen<'_, '_, 'c> {
         let a = self.bin(Op::I64ShrU, f, k32)?;
         let mask = self.c64(0xFFFF)?;
         let a = self.bin(Op::I64And, a, mask)?;
-        let n = self.c64(regs.len() as i64)?;
+        let n = self.c64(crate::num::i64_of(regs.len()))?;
         let ne = self.bin(Op::I64Ne, a, n)?;
         self.b.br_if(ne, l);
         let m32 = self.c64(0xFFFF_FFFF)?;
@@ -485,8 +499,8 @@ impl<'c> FnGen<'_, '_, 'c> {
             return self.gen_binder(e, ns, name, args);
         }
         let key = self.sh.imports.api_key(ns, name, e.span)?;
-        let nstr = f.params.iter().filter(|p| p.ty == ApiType::Str).count().max(1) as i64;
-        let cap = BRIDGE_CAP / nstr;
+        let nstr = crate::num::i64_of(f.params.iter().filter(|p| p.ty == ApiType::Str).count().max(1));
+        let cap = BRIDGE_CAP.checked_div(nstr).unwrap_or(0);
         let mut str_seen = 0i64;
         let mut slots: Vec<HArg> = Vec::new();
         for (p, a) in f.params.iter().zip(args) {
@@ -506,8 +520,8 @@ impl<'c> FnGen<'_, '_, 'c> {
                 ApiType::F64 => slots.push(HArg::R(self.gen_as(ex, &Type::Float)?.reg(e.span)?)),
                 ApiType::Str => {
                     let s = self.gen_as(ex, &Type::Str)?.reg(e.span)?;
-                    let base = BRIDGE_PTR + str_seen * cap;
-                    str_seen += 1;
+                    let base = BRIDGE_PTR.saturating_add(str_seen.saturating_mul(cap));
+                    str_seen = str_seen.saturating_add(1);
                     self.loc(e.span);
                     let n = self.host_raw("str_export", &[HArg::R(s), HArg::I64(base), HArg::I64(cap)])?;
                     let m = self.mark();
@@ -519,7 +533,9 @@ impl<'c> FnGen<'_, '_, 'c> {
                     slots.push(HArg::I64(base));
                     slots.push(HArg::R(n));
                 }
-                _ => return err(e.span, format!("parameter `{}` of `{ns}.{name}` is not supported in B1", p.name)),
+                ApiType::Ptr | ApiType::Bytes | ApiType::Struct(_) => {
+                    return err(e.span, format!("parameter `{}` of `{ns}.{name}` is not supported in B1", p.name));
+                }
             }
         }
         self.loc(e.span);
@@ -545,7 +561,9 @@ impl<'c> FnGen<'_, '_, 'c> {
                     self.b.mov(d, w);
                     Ok(V::I(d))
                 }
-                _ => err(e.span, format!("`{ns}.{name}` returns a type that is not supported in B1")),
+                ApiType::Ptr | ApiType::Str | ApiType::Bytes | ApiType::Struct(_) => {
+                    err(e.span, format!("`{ns}.{name}` returns a type that is not supported in B1"))
+                }
             },
         }
     }
@@ -577,7 +595,7 @@ impl<'c> FnGen<'_, '_, 'c> {
         match (v, ty) {
             (V::W(x, y), _) => self.vec2_str(x, y),
             (V::M(b, n), _) => {
-                let regs: Vec<u16> = (0..n as u16).map(|i| b + i).collect();
+                let regs: Vec<u16> = (0..u16::from(n)).map(|i| b.saturating_add(i)).collect();
                 self.vecn_str(&regs)
             }
             (V::S(b, flag), Type::Struct(n) | Type::OptStruct(n)) => self.struct_str(n, b, flag),
@@ -591,6 +609,8 @@ impl<'c> FnGen<'_, '_, 'c> {
 
     // ---- built-ins -----------------------------------------------------------------------------
 
+    #[expect(clippy::indexing_slicing, reason = "the arity was checked before the arguments are indexed")]
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the types not named here share one rule")]
     fn gen_builtin(&mut self, e: &Expr, b: Builtin, args: &[AstArg]) -> CResult<V> {
         let ck = self.ck;
         let sp = e.span;
@@ -603,7 +623,7 @@ impl<'c> FnGen<'_, '_, 'c> {
                     let v = self.lower(&args[0].value)?;
                     let s = match v {
                         V::W(..) | V::M(..) | V::S(..) => self.stringify(v, &t)?,
-                        _ => self.box_v(v, &t)?,
+                        V::Void | V::I(_) | V::F(_) | V::B(_) | V::A(_) => self.box_v(v, &t)?,
                     };
                     self.loc(sp);
                     self.host("print", &[HArg::R(s)])?;
@@ -706,10 +726,10 @@ impl<'c> FnGen<'_, '_, 'c> {
                     Type::List(_) => Some(abi::T_LIST),
                     Type::Dict(..) => Some(abi::T_DICT),
                     Type::Entity => Some(abi::T_ENTITY),
-                    _ => None,
+                    Type::Any | Type::Void | Type::Vec2 | Type::VecN(_) | Type::Struct(_) | Type::OptStruct(_) => None,
                 };
                 match code {
-                    Some(c) => Ok(V::I(self.c64(c as i64)?)),
+                    Some(c) => Ok(V::I(self.c64(i64::from(c))?)),
                     None => {
                         let a = v.reg(sp)?;
                         self.loc(sp);
@@ -739,7 +759,7 @@ impl<'c> FnGen<'_, '_, 'c> {
                     let y = self.box_v(v1, &t1)?;
                     let code = if is_max { abi::BINOP_GT } else { abi::BINOP_LT };
                     let r = self.binop_any(code, y, x)?;
-                    let tr = self.c64(abi::TRUE as i64)?;
+                    let tr = self.c64(abi::TRUE.cast_signed())?;
                     let c = self.bin(Op::I64Eq, r, tr)?;
                     let d = self.any()?;
                     self.b.select(d, c, y, x);
@@ -775,12 +795,12 @@ impl<'c> FnGen<'_, '_, 'c> {
                         let end = self.b.new_label();
                         let zero = self.boxed_const(&ConstValue::Int(0))?;
                         let lt = self.binop_any(abi::BINOP_LT, a, zero)?;
-                        let tr = self.c64(abi::TRUE as i64)?;
+                        let tr = self.c64(abi::TRUE.cast_signed())?;
                         let c = self.bin(Op::I64Eq, lt, tr)?;
                         self.b.mov(d, a);
                         self.b.br_ifz(c, end);
                         let w = self.host("unop", &[HArg::I32(abi::UNOP_NEG), HArg::R(a)])?;
-                        self.b.mov(d, w + 1);
+                        self.b.mov(d, w.saturating_add(1));
                         self.b.bind(end);
                         self.release(m);
                         Ok(V::A(d))
@@ -798,15 +818,16 @@ impl<'c> FnGen<'_, '_, 'c> {
                 let base = self.raw_n(n)?;
                 for (i, a) in args.iter().enumerate().take(n) {
                     let r = self.gen_as(&a.value, &Type::Float)?.reg(sp)?;
-                    self.b.mov(base + i as u16, r);
+                    self.b.mov(base.saturating_add(crate::num::u16_of(i)), r);
                 }
-                Ok(V::M(base, n as u8))
+                Ok(V::M(base, crate::num::u8_of(n)))
             }
         }
     }
 
     // ---- methods -----------------------------------------------------------------------------
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the other methods share one rule")]
     fn gen_method(&mut self, e: &Expr, callee: &Expr, m: Method, args: &[AstArg]) -> CResult<V> {
         let ck = self.ck;
         let sp = e.span;

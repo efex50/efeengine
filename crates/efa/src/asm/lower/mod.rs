@@ -159,7 +159,8 @@ impl<'a> Env<'a> {
     }
 
     fn err(&self, span: Span, msg: impl Into<String>) -> Diagnostic {
-        let text = if span.line == 0 { "" } else { self.lines.get((span.line as usize).saturating_sub(1)).copied().unwrap_or("") };
+        let text =
+            if span.line == 0 { "" } else { self.lines.get(crate::num::usize_of(span.line).saturating_sub(1)).copied().unwrap_or("") };
         Diagnostic::with_line(self.file, text, span, msg)
     }
 
@@ -257,14 +258,16 @@ impl<'a> Env<'a> {
     fn value_of(&self, op: &Operand) -> Res<Val> {
         match op {
             Operand::Int(v, _) => Ok(Val::Int(*v)),
-            Operand::Char(c, _) => Ok(Val::Int(*c as i128)),
+            Operand::Char(c, _) => Ok(Val::Int(i128::from(u32::from(*c)))),
             Operand::Float(t, _) => Ok(Val::Float(t.clone())),
             Operand::Name(id) => match self.values.get(&id.name) {
                 Some(v) => Ok(v.val.clone()),
                 None => Err(self.unknown_value(id)),
             },
             Operand::Expr(ce) => self.eval_known(ce),
-            other => Err(self.err(other.span(), format!("expected a literal or a constant, found {}", value::describe(other)))),
+            other @ (Operand::Str(..) | Operand::Call(_) | Operand::Labels(..) | Operand::Tuple(..) | Operand::Signature(_)) => {
+                Err(self.err(other.span(), format!("expected a literal or a constant, found {}", value::describe(other))))
+            }
         }
     }
 }
@@ -298,8 +301,8 @@ fn data_value(env: &Env, kind: DataKind, op: &Operand, out: &mut Vec<u8>) -> Res
         }
     };
     match kind {
-        DataKind::Db => out.push(ranged(-128, 255, "a byte (-128..=255)")? as u8),
-        DataKind::Dw => out.extend_from_slice(&(ranged(-32768, 65535, "16 bits")? as u16).to_le_bytes()),
+        DataKind::Db => out.extend_from_slice(&crate::num::low_bytes::<1>(ranged(-128, 255, "a byte (-128..=255)")?)),
+        DataKind::Dw => out.extend_from_slice(&crate::num::low_bytes::<2>(ranged(-32768, 65535, "16 bits")?)),
         DataKind::Dd | DataKind::Dq => {
             let wide = kind == DataKind::Dq;
             let ty = match (&val, wide) {
@@ -309,9 +312,9 @@ fn data_value(env: &Env, kind: DataKind, op: &Operand, out: &mut Vec<u8>) -> Res
                 (Val::Int(_), true) => Ty::I64,
             };
             match type_val(ty, &val).map_err(|m| env.err(span, m))? {
-                Konst::I32(v) => out.extend_from_slice(&(v as u32).to_le_bytes()),
+                Konst::I32(v) => out.extend_from_slice(&v.cast_unsigned().to_le_bytes()),
                 Konst::F32(f) => out.extend_from_slice(&f.to_bits().to_le_bytes()),
-                Konst::I64(v) => out.extend_from_slice(&(v as u64).to_le_bytes()),
+                Konst::I64(v) => out.extend_from_slice(&v.cast_unsigned().to_le_bytes()),
                 Konst::F64(f) => out.extend_from_slice(&f.to_bits().to_le_bytes()),
             }
         }
@@ -329,8 +332,8 @@ fn global_init(env: &Env, g: &GlobalDecl) -> Res<Konst> {
 /// The bits of a typed constant, as `ModuleBuilder::global` takes them.
 fn konst_bits(k: Konst) -> u64 {
     match k {
-        Konst::I32(v) => u64::from(v as u32),
-        Konst::I64(v) => v as u64,
+        Konst::I32(v) => u64::from(v.cast_unsigned()),
+        Konst::I64(v) => v.cast_unsigned(),
         Konst::F32(v) => u64::from(v.to_bits()),
         Konst::F64(v) => v.to_bits(),
     }
@@ -383,7 +386,7 @@ fn index_struct(api: Option<&ApiIndex>, name: &str) -> Option<StructDesc> {
     let api = api?;
     let mut d = api.types.iter().find(|t| t.name == name)?.clone();
     if d.owner.is_empty() {
-        d.owner = api.game.clone();
+        d.owner.clone_from(&api.game);
     }
     Some(d)
 }
@@ -651,7 +654,7 @@ impl<'a> Unit<'a> {
         for (k, f) in funcs.iter().enumerate() {
             env.check_name(&f.name, "function", diags);
             let sig = Sig {
-                index: idx(nimports + k),
+                index: idx(nimports.saturating_add(k)),
                 params: f.params.iter().map(|p| p.ty.ty).collect(),
                 results: f.results.iter().map(|t| t.ty).collect(),
                 span: f.name.span,
@@ -762,7 +765,7 @@ impl<'a> Unit<'a> {
             }
             match fold.int_now(&env, diags, &s.size) {
                 Some(v) if (0..=i128::from(MAX_SCRATCH)).contains(&v) => {
-                    out.scratch = Some(link::ScratchDecl { size: v as u32, span: s.span });
+                    out.scratch = Some(link::ScratchDecl { size: crate::num::u32_of(v), span: s.span });
                 }
                 Some(v) => diags.push(env.err(s.size.span(), format!("scratch size {v} is out of range (0 ..= {MAX_SCRATCH} bytes)"))),
                 None => {}
@@ -996,7 +999,7 @@ impl<'a> Unit<'a> {
                         if a != b {
                             let span = match &ev.form {
                                 EventForm::Struct(_, s) => *s,
-                                _ => ev.qualified.span,
+                                EventForm::FromIndex | EventForm::NoPayload => ev.qualified.span,
                             };
                             diags.push(env.err(
                                 span,
@@ -1075,7 +1078,7 @@ impl<'a> Unit<'a> {
     }
 }
 
-impl<'a> link::Unit for Unit<'a> {
+impl link::Unit for Unit<'_> {
     fn file(&self) -> &str {
         self.file
     }
@@ -1252,7 +1255,8 @@ impl<'a> link::Unit for Unit<'a> {
     }
 
     fn diagnostic(&self, span: Span, message: String) -> Diagnostic {
-        let text = if span.line == 0 { "" } else { self.lines.get((span.line as usize).saturating_sub(1)).copied().unwrap_or("") };
+        let text =
+            if span.line == 0 { "" } else { self.lines.get(crate::num::usize_of(span.line).saturating_sub(1)).copied().unwrap_or("") };
         Diagnostic::with_line(self.file, text, span, message)
     }
 }

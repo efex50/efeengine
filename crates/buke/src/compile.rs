@@ -95,7 +95,7 @@ pub(crate) fn patch_calls(out: &mut FuncOut, final_of: &HashMap<u32, u32>, nimpo
             if inst.a & IMPORT_FLAG != 0 {
                 inst.a = final_of.get(&(inst.a & !IMPORT_FLAG)).copied().unwrap_or(0);
             } else {
-                inst.a += nimports;
+                inst.a = inst.a.saturating_add(nimports);
             }
         }
     }
@@ -131,8 +131,10 @@ pub fn compile_with(src: &str, file_name: &str, api: &ApiIndex, opts: &CompileOp
     compile_checked(src, file_name, api, local.as_ref().unwrap_or(api), mod_id, &ck)
 }
 
+#[expect(clippy::indexing_slicing, reason = "indices were produced from this list, or it was sized to match")]
 /// `host` is the index the module links against; `api` is the one it was checked against
 /// (`host` plus the mod's own declarations).
+#[expect(clippy::wildcard_enum_match_arm, reason = "the types not named here share one rule")]
 fn compile_checked(
     src: &str,
     file_name: &str,
@@ -163,7 +165,7 @@ fn compile_checked(
     let frame_pos = match user_frame {
         Some(u) => {
             outs.push(codegen::gen_function(&mut sh, ck, Body::Frame { user: u }).map_err(wrap)?);
-            Some(outs.len() - 1)
+            Some(outs.len().saturating_sub(1))
         }
         None => None,
     };
@@ -171,25 +173,25 @@ fn compile_checked(
     let mut script_pos = Vec::new();
     for k in 0..ck.program.scripts.len() {
         outs.push(codegen::gen_function(&mut sh, ck, Body::Script(k)).map_err(wrap)?);
-        script_pos.push(outs.len() - 1);
+        script_pos.push(outs.len().saturating_sub(1));
     }
 
     let mut provide_pos = Vec::new();
     for k in 0..ck.program.provides.len() {
         outs.push(codegen::gen_function(&mut sh, ck, Body::Provide(k)).map_err(wrap)?);
-        provide_pos.push(outs.len() - 1);
+        provide_pos.push(outs.len().saturating_sub(1));
     }
 
     // imports: only what is used, in canonical order
     let order = sh.imports.order();
-    let final_of: HashMap<u32, u32> = order.iter().enumerate().map(|(i, k)| (*k, i as u32)).collect();
-    let nimp = order.len() as u32;
+    let final_of: HashMap<u32, u32> = order.iter().enumerate().map(|(i, k)| (*k, crate::num::u32_of(i))).collect();
+    let nimp = crate::num::u32_of(order.len());
     let mut imports = Vec::with_capacity(order.len());
     let mut names = Names::default();
     for (i, k) in order.iter().enumerate() {
-        let (ns, name, ty) = sh.imports.entries[*k as usize].clone();
+        let (ns, name, ty) = sh.imports.entries[crate::num::usize_of(*k)].clone();
         let type_idx = sh.types.add(ty);
-        names.funcs.push((i as u32, format!("{ns}.{name}")));
+        names.funcs.push((crate::num::u32_of(i), format!("{ns}.{name}")));
         imports.push(Import { namespace: ns, name, type_idx });
     }
 
@@ -198,7 +200,7 @@ fn compile_checked(
     let mut functions = Vec::with_capacity(outs.len());
     for (pos, mut out) in outs.into_iter().enumerate() {
         patch_calls(&mut out, &final_of, nimp);
-        let findex = nimp + pos as u32;
+        let findex = nimp.saturating_add(crate::num::u32_of(pos));
         add_sites(&mut roots, findex, &out);
         names.funcs.push((findex, out.name.clone()));
         for (r, n) in &out.regs {
@@ -218,27 +220,30 @@ fn compile_checked(
             Type::Float => (ValType::F64, 0),
             Type::Bool => (ValType::I32, 0),
             _ => {
-                roots.globals.push(g as u32);
+                roots.globals.push(crate::num::u32_of(g));
                 (ValType::I64, abi::NULL)
             }
         };
         globals.push(Global { ty, mutable: true, init });
     }
 
-    let mut exports = vec![Export { name: "init".into(), kind: ExportKind::Func(nimp + init_pos as u32) }];
+    let mut exports = vec![Export { name: "init".into(), kind: ExportKind::Func(nimp.saturating_add(crate::num::u32_of(init_pos))) }];
     if let Some(p) = frame_pos {
-        exports.push(Export { name: "frame".into(), kind: ExportKind::Func(nimp + p as u32) });
+        exports.push(Export { name: "frame".into(), kind: ExportKind::Func(nimp.saturating_add(crate::num::u32_of(p))) });
     }
     for (k, p) in script_pos.iter().enumerate() {
-        exports.push(Export { name: ck.program.scripts[k].class.clone(), kind: ExportKind::Func(nimp + *p as u32) });
+        exports.push(Export {
+            name: ck.program.scripts[k].class.clone(),
+            kind: ExportKind::Func(nimp.saturating_add(crate::num::u32_of(*p))),
+        });
     }
-    let data_end = DATA_BASE + sh.pool.bytes.len() as u64;
-    let min_pages = data_end.div_ceil(PAGE_SIZE).max(1) as u32;
+    let data_end = DATA_BASE.saturating_add(crate::num::u64_of(sh.pool.bytes.len()));
+    let min_pages = crate::num::u32_of(data_end.div_ceil(PAGE_SIZE).max(1));
     let data = if sh.pool.bytes.is_empty() { Vec::new() } else { vec![DataSegment { offset: DATA_BASE, bytes: sh.pool.bytes.clone() }] };
     let api_section = api_ref(host, &imports);
     let interface = match mod_id {
         Some(id) => {
-            let wrappers: Vec<u32> = provide_pos.iter().map(|p| nimp + *p as u32).collect();
+            let wrappers: Vec<u32> = provide_pos.iter().map(|p| nimp.saturating_add(crate::num::u32_of(*p))).collect();
             mod_decls::interface(&ck.program, id, &wrappers).map_err(|e| internal_error(src, e))?
         }
         None => None,

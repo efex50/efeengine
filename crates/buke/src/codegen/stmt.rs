@@ -20,6 +20,7 @@ impl FnGen<'_, '_, '_> {
         r
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the types not named here share one rule")]
     fn gen_stmt_inner(&mut self, s: &Stmt) -> CResult<()> {
         let ck = self.ck;
         match &s.kind {
@@ -160,8 +161,8 @@ impl FnGen<'_, '_, '_> {
                     // `for k, v in dict`: both from the entry at this insertion position
                     let w = self.host("dict_iter_at", &[HArg::R(obj), HArg::R(idx)])?;
                     let (kr, vr) = (self.any()?, self.any()?);
-                    self.b.mov(kr, w + 1);
-                    self.b.mov(vr, w + 2);
+                    self.b.mov(kr, w.saturating_add(1));
+                    self.b.mov(vr, w.saturating_add(2));
                     let k = self.coerce(V::A(kr), &Type::Any, &elem)?;
                     self.store_home(slot, k, &elem)?;
                     let v = self.coerce(V::A(vr), &Type::Any, &val_ty)?;
@@ -219,7 +220,7 @@ impl FnGen<'_, '_, '_> {
                 self.bin(Op::I64Eq, sv.reg(sp)?, c)
             }
             (PatKind::Int(i), Type::Float) => {
-                let c = self.cf64(*i as f64)?;
+                let c = self.cf64(crate::num::f64_of_int(*i))?;
                 self.bin(Op::F64Eq, sv.reg(sp)?, c)
             }
             (PatKind::Float(f), Type::Float) => {
@@ -232,12 +233,12 @@ impl FnGen<'_, '_, '_> {
                 self.bin(Op::F64Eq, x, c)
             }
             (PatKind::Bool(b), Type::Bool) => {
-                let c = self.c32(*b as i32)?;
+                let c = self.c32(i32::from(*b))?;
                 self.bin(Op::I32Eq, sv.reg(sp)?, c)
             }
             (PatKind::Null, _) => {
                 let a = self.box_v(sv, st)?;
-                let n = self.c64(abi::NULL as i64)?;
+                let n = self.c64(abi::NULL.cast_signed())?;
                 self.bin(Op::I64Eq, a, n)
             }
             (kind, _) => {
@@ -246,7 +247,7 @@ impl FnGen<'_, '_, '_> {
                     PatKind::Float(f) => ConstValue::Float(*f),
                     PatKind::Str(s) => ConstValue::Str(s.clone()),
                     PatKind::Bool(b) => ConstValue::Bool(*b),
-                    _ => ConstValue::Null,
+                    PatKind::Null | PatKind::Wildcard => ConstValue::Null,
                 };
                 let a = self.box_v(sv, st)?;
                 let b = self.boxed_const(&c)?;
@@ -258,6 +259,7 @@ impl FnGen<'_, '_, '_> {
     // ---- conditions ----------------------------------------------------------------------
 
     /// Jumps to `target` when the truthiness of `e` equals `when`; falls through otherwise.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
     pub fn jump_if(&mut self, e: &Expr, target: Label, when: bool) -> CResult<()> {
         let ck = self.ck;
         if let Some(c) = ck.const_value(e.id) {
@@ -270,15 +272,15 @@ impl FnGen<'_, '_, '_> {
             ExprKind::Unary(UnOp::Not, inner) => return self.jump_if(inner, target, !when),
             ExprKind::Binary(op @ (BinOp::And | BinOp::Or), l, r) => {
                 let is_and = *op == BinOp::And;
-                if is_and != when {
-                    // and/false or or/true: either operand decides
-                    self.jump_if(l, target, when)?;
-                    self.jump_if(r, target, when)?;
-                } else {
+                if is_and == when {
                     let skip = self.b.new_label();
                     self.jump_if(l, skip, !when)?;
                     self.jump_if(r, target, when)?;
                     self.b.bind(skip);
+                } else {
+                    // and/false or or/true: either operand decides
+                    self.jump_if(l, target, when)?;
+                    self.jump_if(r, target, when)?;
                 }
                 return Ok(());
             }
@@ -299,7 +301,7 @@ impl FnGen<'_, '_, '_> {
 
     /// Moves `v` (already of static type `ty`) into the home of local `slot`.
     pub fn store_home(&mut self, slot: u32, v: V, _ty: &Type) -> CResult<()> {
-        let Some(h) = self.homes.get(slot as usize).copied() else {
+        let Some(h) = self.homes.get(crate::num::usize_of(slot)).copied() else {
             return internal(self.span, "local without a register");
         };
         match (h, v) {
@@ -321,8 +323,8 @@ impl FnGen<'_, '_, '_> {
             }
             (Home::Multi(db, n), V::M(sb, _)) => {
                 if db != sb {
-                    for i in 0..n as u16 {
-                        self.b.mov(db + i, sb + i);
+                    for i in 0..u16::from(n) {
+                        self.b.mov(db.saturating_add(i), sb.saturating_add(i));
                     }
                 }
                 Ok(())
@@ -330,7 +332,7 @@ impl FnGen<'_, '_, '_> {
             (Home::Struct(db, n, df), V::S(sb, sf)) => {
                 if db != sb {
                     for i in 0..n {
-                        self.b.mov(db + i, sb + i);
+                        self.b.mov(db.saturating_add(i), sb.saturating_add(i));
                     }
                 }
                 match (df != NOFLAG, sf != NOFLAG) {
@@ -363,15 +365,15 @@ impl FnGen<'_, '_, '_> {
                 V::W(x, y)
             }
             Type::VecN(n) => {
-                let base = self.raw_n(*n as usize)?;
-                for i in 0..*n as u16 {
-                    self.b.const_f64(base + i, 0.0);
+                let base = self.raw_n(crate::num::usize_of(*n))?;
+                for i in 0..u16::from(*n) {
+                    self.b.const_f64(base.saturating_add(i), 0.0);
                 }
                 V::M(base, *n)
             }
             Type::Struct(n) => self.zero_struct(n, None)?,
             Type::OptStruct(n) => self.zero_struct(n, Some(false))?,
-            _ => V::A(self.boxed_const(&ConstValue::Null)?),
+            Type::Any | Type::Null | Type::Void => V::A(self.boxed_const(&ConstValue::Null)?),
         })
     }
 
@@ -391,7 +393,7 @@ impl FnGen<'_, '_, '_> {
             }
             Some(Symbol::Global(g)) => {
                 let g = *g;
-                let ty = ck.globals.get(g as usize).map(|gi| gi.ty.clone()).unwrap_or(Type::Any);
+                let ty = ck.globals.get(crate::num::usize_of(g)).map_or(Type::Any, |gi| gi.ty.clone());
                 let v = match init {
                     Some(e) => self.gen_as(e, &ty)?,
                     None => self.zero_value(&ty)?,
@@ -444,6 +446,7 @@ impl FnGen<'_, '_, '_> {
         }
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
     fn gen_assign(&mut self, target: &Expr, op: AssignOp, value: &Expr) -> CResult<()> {
         let ck = self.ck;
         let tt = ck.ty(target.id).clone();

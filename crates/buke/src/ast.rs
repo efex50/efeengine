@@ -12,7 +12,7 @@ pub struct ExprId(pub u32);
 
 impl ExprId {
     pub fn idx(self) -> usize {
-        self.0 as usize
+        crate::num::usize_of(self.0)
     }
 }
 
