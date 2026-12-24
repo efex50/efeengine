@@ -7,6 +7,9 @@
 use efevm::{ExportKind, FuncType, Inst, Module, ModuleData, Op, Shape, ValType};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use crate::escape::inline;
+use crate::num::{low_i32, to_u32, to_usize};
+
 const RESERVED: &[&str] = &[
     "import", "memory", "const", "global", "table", "fn", "export", "mut", "reg", "nregs", "null", "db", "dw", "dd", "dq", "resb", "i32",
     "i64", "f32", "f64", "inf", "nan",
@@ -28,10 +31,10 @@ pub fn disassemble_data(d: &ModuleData) -> String {
     for imp in &d.imports {
         let (text, changed) = import_name(&imp.namespace, &imp.name);
         if changed {
-            imports_group
-                .push(format!("; warning: import \"{}.{}\" is not a valid qualified name, printed as {}", imp.namespace, imp.name, text));
+            let written = inline(&format!("{}.{}", imp.namespace, imp.name)).into_owned();
+            imports_group.push(format!("; warning: import \"{written}\" is not a valid qualified name, printed as {text}"));
         }
-        let sig = d.types.get(imp.type_idx as usize);
+        let sig = d.types.get(to_usize(imp.type_idx));
         imports_group.push(format!("import {}{}", text, sig_text(sig)));
         fnames.push(text);
     }
@@ -39,12 +42,9 @@ pub fn disassemble_data(d: &ModuleData) -> String {
     // Function names.
     let mut used: HashSet<String> = HashSet::new();
     for (i, _) in d.functions.iter().enumerate() {
-        let abs = (nimports + i) as u32;
+        let abs = absolute(nimports, i);
         let named = d.names.funcs.iter().find(|(f, _)| *f == abs).map(|(_, n)| n.as_str());
-        let exported = d.exports.iter().find_map(|e| match e.kind {
-            ExportKind::Func(f) if f == abs => Some(e.name.as_str()),
-            _ => None,
-        });
+        let exported = d.exports.iter().find(|e| matches!(e.kind, ExportKind::Func(f) if f == abs)).map(|e| e.name.as_str());
         let base = match named.or(exported) {
             Some(n) => sanitize(n),
             None => sanitize(&format!("f{abs}")),
@@ -54,8 +54,8 @@ pub fn disassemble_data(d: &ModuleData) -> String {
     // Exports of imports cannot be expressed.
     for e in &d.exports {
         if let ExportKind::Func(f) = e.kind {
-            if (f as usize) < nimports {
-                imports_group.push(format!("; warning: export \"{}\" of an import cannot be expressed", e.name));
+            if to_usize(f) < nimports {
+                imports_group.push(format!("; warning: export \"{}\" of an import cannot be expressed", inline(&e.name)));
             }
         }
     }
@@ -79,7 +79,7 @@ pub fn disassemble_data(d: &ModuleData) -> String {
         let first_ok = d
             .exports
             .iter()
-            .find(|e| matches!(e.kind, ExportKind::Global(g) if g as usize == gi) && valid_ident(&e.name) && !gused.contains(&e.name));
+            .find(|e| matches!(e.kind, ExportKind::Global(g) if to_usize(g) == gi) && valid_ident(&e.name) && !gused.contains(&e.name));
         if let Some(e) = first_ok {
             gused.insert(e.name.clone());
             *slot = Some(e.name.clone());
@@ -93,20 +93,20 @@ pub fn disassemble_data(d: &ModuleData) -> String {
         .enumerate()
         .map(|(gi, n)| match n {
             Some(n) => n,
-            None => unique(sanitize(&format!("g{gi}")), gi as u32, &mut gused),
+            None => unique(sanitize(&format!("g{gi}")), to_u32(gi), &mut gused),
         })
         .collect();
     for (gi, g) in d.globals.iter().enumerate() {
         let name = gnames.get(gi).cloned().unwrap_or_else(|| format!("g{gi}"));
         for e in &d.exports {
-            if matches!(e.kind, ExportKind::Global(x) if x as usize == gi) && e.name != name {
-                globals_group.push(format!("; warning: export \"{}\" of global {} cannot be expressed", e.name, name));
+            if matches!(e.kind, ExportKind::Global(x) if to_usize(x) == gi) && e.name != name {
+                globals_group.push(format!("; warning: export \"{}\" of global {} cannot be expressed", inline(&e.name), name));
             }
         }
         let init = match g.ty {
-            ValType::I32 => format!("{}", g.init as u32 as i32),
-            ValType::I64 => format!("{}", g.init as i64),
-            ValType::F32 => f32_text(g.init as u32),
+            ValType::I32 => format!("{}", low_i32(g.init)),
+            ValType::I64 => format!("{}", g.init.cast_signed()),
+            ValType::F32 => f32_text(low_i32(g.init).cast_unsigned()),
             ValType::F64 => f64_text(g.init),
         };
         globals_group.push(format!(
@@ -139,7 +139,7 @@ pub fn disassemble_data(d: &ModuleData) -> String {
     // Functions.
     let mut func_groups: Vec<Vec<String>> = Vec::new();
     for (i, f) in d.functions.iter().enumerate() {
-        let abs = (nimports + i) as u32;
+        let abs = absolute(nimports, i);
         func_groups.push(function_lines(d, abs, f, &fnames, &gnames));
     }
 
@@ -148,7 +148,7 @@ pub fn disassemble_data(d: &ModuleData) -> String {
     // for modules that have the section (reassemble with the same index to get it back).
     let api_group: Vec<String> = match &d.api {
         Some(api) => {
-            let ns: Vec<String> = api.namespaces.iter().map(|(n, v)| format!("{n}@{v}")).collect();
+            let ns: Vec<String> = api.namespaces.iter().map(|(n, v)| format!("{}@{v}", inline(n))).collect();
             vec![format!("; api fnv1a64:{:016x} {}", api.hash, ns.join(" ")).trim_end().to_string()]
         }
         None => Vec::new(),
@@ -172,6 +172,15 @@ pub fn disassemble_data(d: &ModuleData) -> String {
 
 // ---------------------------------------------------------------------------------------------
 // Names
+
+/// The function index of the `i`-th function defined after `nimports` imports.
+fn absolute(nimports: usize, i: usize) -> u32 {
+    to_u32(nimports.saturating_add(i))
+}
+
+fn count<T>(v: &[T]) -> u64 {
+    u64::try_from(v.len()).unwrap_or(u64::MAX)
+}
 
 fn is_reg_like(s: &str) -> bool {
     s.strip_prefix('r').is_some_and(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_digit()))
@@ -235,7 +244,7 @@ fn import_name(ns: &str, name: &str) -> (String, bool) {
 }
 
 fn func_name(fnames: &[String], i: u32) -> String {
-    fnames.get(i as usize).cloned().unwrap_or_else(|| format!("f{i}"))
+    fnames.get(to_usize(i)).cloned().unwrap_or_else(|| format!("f{i}"))
 }
 
 fn type_text(t: ValType) -> &'static str {
@@ -284,15 +293,15 @@ fn expected_types(d: &ModuleData) -> Option<Vec<FuncType>> {
         }
     };
     for i in &d.imports {
-        add(d.types.get(i.type_idx as usize)?);
+        add(d.types.get(to_usize(i.type_idx))?);
     }
     for f in &d.functions {
-        add(d.types.get(f.type_idx as usize)?);
+        add(d.types.get(to_usize(f.type_idx))?);
     }
     for f in &d.functions {
         for inst in &f.code {
             if inst.op == Op::CallIndirect {
-                add(d.types.get(inst.a as usize)?);
+                add(d.types.get(to_usize(inst.a))?);
             }
         }
     }
@@ -336,32 +345,29 @@ fn align8(x: u64) -> u64 {
 }
 
 fn data_items(bytes: &[u8]) -> Vec<String> {
-    let printable = |b: u8| (0x20..=0x7e).contains(&b);
+    let printable = |b: &u8| (0x20..=0x7e).contains(b);
     let mut items = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        if printable(bytes[i]) {
-            let mut j = i;
-            while j < bytes.len() && printable(bytes[j]) {
-                j += 1;
-            }
-            if j - i >= 3 {
-                let mut s = String::from("\"");
-                for &b in &bytes[i..j] {
-                    match b {
-                        b'"' => s.push_str("\\\""),
-                        b'\\' => s.push_str("\\\\"),
-                        _ => s.push(b as char),
-                    }
+    let mut rest = bytes;
+    while let Some((&first, tail)) = rest.split_first() {
+        let run = rest.iter().take_while(|b| printable(b)).count();
+        if run >= 3 {
+            let (text, after) = rest.split_at(run);
+            let mut s = String::from("\"");
+            for &b in text {
+                match b {
+                    b'"' => s.push_str("\\\""),
+                    b'\\' => s.push_str("\\\\"),
+                    _ => s.push(char::from(b)),
                 }
-                s.push('"');
-                items.push(s);
-                i = j;
-                continue;
             }
+            s.push('"');
+            items.push(s);
+            rest = after;
+        } else {
+            // A run of fewer than 3 printable bytes is printed byte by byte.
+            items.push(format!("0x{first:02x}"));
+            rest = tail;
         }
-        items.push(format!("0x{:02x}", bytes[i]));
-        i += 1;
     }
     items
 }
@@ -383,8 +389,8 @@ fn data_lines(d: &ModuleData) -> Vec<String> {
         if seg.offset == s {
             // fits as is
         } else if seg.offset > s && seg.offset % 8 == 0 {
-            out.push(format!("pad{pad} resb {}", seg.offset - s));
-            pad += 1;
+            out.push(format!("pad{pad} resb {}", seg.offset.saturating_sub(s)));
+            pad = pad.saturating_add(1);
         } else {
             out.push(format!("; warning: data segment at offset {} cannot be expressed", seg.offset));
             continue;
@@ -392,7 +398,7 @@ fn data_lines(d: &ModuleData) -> Vec<String> {
         let items = data_items(&seg.bytes);
         let lines: Vec<String> = items.chunks(12).map(|c| c.join(", ")).collect();
         out.push(format!("data{n} db {}", lines.join(",\n    ")));
-        cursor = seg.offset.saturating_add(seg.bytes.len() as u64);
+        cursor = seg.offset.saturating_add(u64::try_from(seg.bytes.len()).unwrap_or(u64::MAX));
     }
     out
 }
@@ -410,7 +416,7 @@ struct RegNames {
 
 impl RegNames {
     fn get(&self, r: u32) -> String {
-        match self.names.get(r as usize) {
+        match self.names.get(to_usize(r)) {
             Some(n) if !n.is_empty() => n.clone(),
             _ => format!("r{r}"),
         }
@@ -428,21 +434,21 @@ fn reg_names(d: &ModuleData, abs: u32, nparams: usize) -> RegNames {
     let mut names: Vec<String> = Vec::new();
     // Parameters.
     for k in 0..nparams {
-        match map.get(&(k as u32)) {
-            Some(n) => names.push(unique(sanitize(n), k as u32, &mut used)),
+        match map.get(&to_u32(k)) {
+            Some(n) => names.push(unique(sanitize(n), to_u32(k), &mut used)),
             None => names.push(String::new()),
         }
     }
     // The contiguous run after the parameters.
     let mut reg_line = Vec::new();
     let mut k = nparams;
-    while let Some(n) = map.get(&(k as u32)) {
-        let s = unique(sanitize(n), k as u32, &mut used);
+    while let Some(n) = map.get(&to_u32(k)) {
+        let s = unique(sanitize(n), to_u32(k), &mut used);
         names.push(s.clone());
         reg_line.push(s);
-        k += 1;
+        k = k.saturating_add(1);
     }
-    let contiguous = map.keys().all(|r| (*r as usize) < k);
+    let contiguous = map.keys().all(|r| to_usize(*r) < k);
     RegNames { names, reg_line, nparams, contiguous }
 }
 
@@ -453,43 +459,43 @@ fn required_nregs(d: &ModuleData, f: &efevm::Function, base: u64) -> u64 {
             n = v;
         }
     };
-    let results = d.types.get(f.type_idx as usize).map(|t| t.results.len()).unwrap_or(0) as u64;
+    let results = d.types.get(to_usize(f.type_idx)).map_or(0, |t| count(&t.results));
     for i in &f.code {
         let (a, b, c) = (u64::from(i.a), u64::from(i.b), u64::from(i.c));
         match i.op.shape() {
             Shape::None | Shape::Jmp => {}
-            Shape::D | Shape::ConstI32 | Shape::ConstI64 | Shape::ConstF32 | Shape::ConstF64 => bump(a + 1),
+            Shape::D | Shape::ConstI32 | Shape::ConstI64 | Shape::ConstF32 | Shape::ConstF64 => bump(a.saturating_add(1)),
             Shape::DA | Shape::Load | Shape::Store => {
-                bump(a + 1);
-                bump(b + 1);
+                bump(a.saturating_add(1));
+                bump(b.saturating_add(1));
             }
             Shape::DAB | Shape::ABC => {
-                bump(a + 1);
-                bump(b + 1);
-                bump(c + 1);
+                bump(a.saturating_add(1));
+                bump(b.saturating_add(1));
+                bump(c.saturating_add(1));
             }
             Shape::Select => {
                 let (ra, rb) = i.select_regs();
-                bump(a + 1);
-                bump(b + 1);
-                bump(u64::from(ra) + 1);
-                bump(u64::from(rb) + 1);
+                bump(a.saturating_add(1));
+                bump(b.saturating_add(1));
+                bump(u64::from(ra).saturating_add(1));
+                bump(u64::from(rb).saturating_add(1));
             }
-            Shape::GlobalGet | Shape::Br => bump(a + 1),
-            Shape::GlobalSet => bump(b + 1),
-            Shape::BrTable => bump(a + 1),
+            Shape::GlobalGet | Shape::Br => bump(a.saturating_add(1)),
+            Shape::GlobalSet => bump(b.saturating_add(1)),
+            Shape::BrTable => bump(a.saturating_add(1)),
             Shape::Call => {
                 let t = d.func_type(i.a);
-                let w = t.map(|t| t.params.len().max(t.results.len())).unwrap_or(0) as u64;
-                bump(b + w);
+                let w = t.map_or(0, |t| count(&t.params).max(count(&t.results)));
+                bump(b.saturating_add(w));
             }
             Shape::CallIndirect => {
-                let t = d.types.get(i.a as usize);
-                let w = t.map(|t| t.params.len().max(t.results.len())).unwrap_or(0) as u64;
-                bump(b + 1);
-                bump(c + w);
+                let t = d.types.get(to_usize(i.a));
+                let w = t.map_or(0, |t| count(&t.params).max(count(&t.results)));
+                bump(b.saturating_add(1));
+                bump(c.saturating_add(w));
             }
-            Shape::Ret => bump(a + results),
+            Shape::Ret => bump(a.saturating_add(results)),
         }
     }
     n
@@ -498,7 +504,7 @@ fn required_nregs(d: &ModuleData, f: &efevm::Function, base: u64) -> u64 {
 fn function_lines(d: &ModuleData, abs: u32, f: &efevm::Function, fnames: &[String], gnames: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let name = func_name(fnames, abs);
-    let ty = d.types.get(f.type_idx as usize);
+    let ty = d.types.get(to_usize(f.type_idx));
     let empty = FuncType::default();
     let ty = ty.unwrap_or(&empty);
     let rn = reg_names(d, abs, ty.params.len());
@@ -510,12 +516,12 @@ fn function_lines(d: &ModuleData, abs: u32, f: &efevm::Function, fnames: &[Strin
             if e.name == name && !exported {
                 exported = true;
             } else {
-                out.push(format!("; warning: export \"{}\" of function {} cannot be expressed", e.name, name));
+                out.push(format!("; warning: export \"{}\" of function {} cannot be expressed", inline(&e.name), name));
             }
         }
     }
 
-    let params: Vec<String> = ty.params.iter().enumerate().map(|(k, t)| format!("{}: {}", rn.get(k as u32), type_text(*t))).collect();
+    let params: Vec<String> = ty.params.iter().enumerate().map(|(k, t)| format!("{}: {}", rn.get(to_u32(k)), type_text(*t))).collect();
     let mut header = format!("{}fn {}({})", if exported { "export " } else { "" }, name, params.join(", "));
     if !ty.results.is_empty() {
         header.push_str(" -> ");
@@ -530,7 +536,7 @@ fn function_lines(d: &ModuleData, abs: u32, f: &efevm::Function, fnames: &[Strin
     if !rn.contiguous {
         out.push("    ; warning: register names not contiguous".into());
     }
-    let required = required_nregs(d, f, (rn.nparams + rn.reg_line.len()) as u64);
+    let required = required_nregs(d, f, u64::try_from(rn.nparams.saturating_add(rn.reg_line.len())).unwrap_or(u64::MAX));
     if required != u64::from(f.nregs) {
         out.push(format!("    nregs {}", f.nregs));
     }
@@ -546,12 +552,28 @@ fn function_lines(d: &ModuleData, abs: u32, f: &efevm::Function, fnames: &[Strin
                 targets.insert(i.b);
             }
             Shape::BrTable => {
-                if let Some(t) = f.br_tables.get(i.b as usize) {
+                if let Some(t) = f.br_tables.get(to_usize(i.b)) {
                     targets.extend(t.targets.iter().copied());
                     targets.insert(t.default);
                 }
             }
-            _ => {}
+            Shape::None
+            | Shape::D
+            | Shape::DA
+            | Shape::DAB
+            | Shape::ABC
+            | Shape::ConstI32
+            | Shape::ConstI64
+            | Shape::ConstF32
+            | Shape::ConstF64
+            | Shape::Select
+            | Shape::Load
+            | Shape::Store
+            | Shape::GlobalGet
+            | Shape::GlobalSet
+            | Shape::Call
+            | Shape::CallIndirect
+            | Shape::Ret => {}
         }
     }
     let labels: Vec<u32> = targets.into_iter().collect();
@@ -561,7 +583,7 @@ fn function_lines(d: &ModuleData, abs: u32, f: &efevm::Function, fnames: &[Strin
     };
 
     for (idx, inst) in f.code.iter().enumerate() {
-        if let Ok(k) = labels.binary_search(&(idx as u32)) {
+        if let Ok(k) = labels.binary_search(&to_u32(idx)) {
             out.push(format!("L{k}:"));
         }
         out.push(format!("    {}", inst_text(d, f, inst, &rn, fnames, gnames, &label)));
@@ -581,14 +603,14 @@ fn inst_text(
 ) -> String {
     let m = i.op.name();
     let r = |x: u32| rn.get(x);
-    let g = |x: u32| gnames.get(x as usize).cloned().unwrap_or_else(|| format!("g{x}"));
+    let g = |x: u32| gnames.get(to_usize(x)).cloned().unwrap_or_else(|| format!("g{x}"));
     match i.op.shape() {
         Shape::None => m.to_string(),
         Shape::D => format!("{m} {}", r(i.a)),
         Shape::DA => format!("{m} {}, {}", r(i.a), r(i.b)),
         Shape::DAB | Shape::ABC => format!("{m} {}, {}, {}", r(i.a), r(i.b), r(i.c)),
-        Shape::ConstI32 => format!("{m} {}, {}", r(i.a), i.b as i32),
-        Shape::ConstI64 => format!("{m} {}, {}", r(i.a), i.const_i64_value() as i64),
+        Shape::ConstI32 => format!("{m} {}, {}", r(i.a), i.b.cast_signed()),
+        Shape::ConstI64 => format!("{m} {}, {}", r(i.a), i.const_i64_value().cast_signed()),
         Shape::ConstF32 => format!("{m} {}, {}", r(i.a), f32_text(i.b)),
         Shape::ConstF64 => format!("{m} {}, {}", r(i.a), f64_text(i.const_i64_value())),
         Shape::Select => {
@@ -600,7 +622,7 @@ fn inst_text(
         Shape::GlobalSet => format!("{m} {}, {}", g(i.a), r(i.b)),
         Shape::Jmp => format!("{m} {}", label(i.a)),
         Shape::Br => format!("{m} {}, {}", r(i.a), label(i.b)),
-        Shape::BrTable => match f.br_tables.get(i.b as usize) {
+        Shape::BrTable => match f.br_tables.get(to_usize(i.b)) {
             Some(t) => {
                 format!("{m} {}, [{}], {}", r(i.a), t.targets.iter().map(|x| label(*x)).collect::<Vec<_>>().join(", "), label(t.default))
             }
@@ -608,7 +630,7 @@ fn inst_text(
         },
         Shape::Call => format!("{m} {}, {}", func_name(fnames, i.a), r(i.b)),
         Shape::CallIndirect => {
-            format!("{m} {}, {}, {}", full_sig_text(d.types.get(i.a as usize)), r(i.b), r(i.c))
+            format!("{m} {}, {}, {}", full_sig_text(d.types.get(to_usize(i.a))), r(i.b), r(i.c))
         }
         Shape::Ret => format!("{m} {}", r(i.a)),
     }

@@ -106,7 +106,7 @@ impl Converter {
             InputEventKind::TextEditing { text, cursor, len } => {
                 let range = (!text.is_empty()).then(|| {
                     let byte = |chars: i32| text.char_indices().nth(chars.max(0) as usize).map_or(text.len(), |(i, _)| i);
-                    byte(*cursor)..byte(cursor.saturating_add(*len))
+                    byte(*cursor)..byte(cursor.saturating_add((*len).max(0)))
                 });
                 out.push(Event::InputMethod(input_method::Event::Preedit(text.clone(), range)));
             }

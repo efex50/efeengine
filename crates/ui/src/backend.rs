@@ -40,8 +40,8 @@ impl ImageIdExt for ImageId {
     }
 }
 
-/// Where the OS text-input (IME) area should be, in logical pixels; `cursor` is the caret offset
-/// in characters inside the area. Sent by the plugin as `set_text_input_area`.
+/// Where the OS text-input (IME) area should be, in logical pixels; `cursor` is the caret's
+/// distance from the area's left edge (SDL puts the candidate window there). Sent by the plugin as `set_text_input_area`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct TextInputArea {
     pub x: i32,

@@ -79,16 +79,25 @@ pub trait ModSource {
     fn list(&mut self) -> Vec<ModItem>;                       // every mod, now
     fn changed(&mut self) -> Vec<String> { vec![] }           // labels that changed (hot reload)
 }
-pub struct ModItem { pub label: String, pub body: ModBody }   // Package(Vec<u8>) | Folder { files, assets }
+pub struct ModItem { pub label: String, pub body: ModBody, pub user_provided: bool }
+                                        // body: Package(Vec<u8>) | Folder { files, assets }
 ```
 
-`DirSource::new(dir)` (native) lists `*.efmod` files and sub-folders with a `mod.toml`; its
+`user_provided` says the player brought the item (an import, a download) and the game did not
+ship it. The engine clears `Grant::jit` for such a mod whatever the policy answers, also on every
+reload, so a source that lists user content must set it, libraries among them included.
+
+`DirSource::new(dir)` (native, `user_provided: false`) lists `*.efmod` files and sub-folders with a `mod.toml`; its
 `changed` compares file length and modification time, and the content of files written in the last
 two seconds. It is never installed for you:
 
 ```rust
 engine.add_mod_source(DirSource::new("mods"));
 ```
+
+`efeengine-storage` has such a source for the mods that ship with a game plus the ones the player
+imports (`add_mods`, [STORAGE.md](STORAGE.md#mods)); `Scripting::check_package` runs the checks that
+come before instantiation without loading anything.
 
 A custom source (a download, a workshop) only has to turn what it has into `ModItem`s:
 
@@ -97,7 +106,10 @@ struct Workshop { cache: Vec<(String, Vec<u8>)>, dirty: Vec<String> }
 
 impl ModSource for Workshop {
     fn list(&mut self) -> Vec<ModItem> {
-        self.cache.iter().map(|(name, bytes)| ModItem { label: name.clone(), body: ModBody::Package(bytes.clone()) }).collect()
+        let item = |(name, bytes): &(String, Vec<u8>)| {
+            ModItem { label: name.clone(), body: ModBody::Package(bytes.clone()), user_provided: true }
+        };
+        self.cache.iter().map(item).collect()
     }
     fn changed(&mut self) -> Vec<String> { std::mem::take(&mut self.dirty) }
 }

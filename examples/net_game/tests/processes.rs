@@ -1,5 +1,7 @@
-//! The real binaries over real sockets: a server on port 0 and headless clients.
+//! The real binaries over real sockets (TCP, UDP, WebSocket): a server on port 0 and headless
+//! clients.
 
+#![allow(clippy::disallowed_methods, clippy::disallowed_types)] // a test drives real processes, threads and clocks
 #![cfg(all(feature = "client", feature = "server", not(target_family = "wasm")))]
 
 use std::io::{BufRead, BufReader};
@@ -65,16 +67,26 @@ impl Drop for Process {
     }
 }
 
-fn server(extra: &[&str]) -> (Process, String) {
-    let mut args = vec!["--listen", "127.0.0.1:0", "--seconds", "90"];
+/// Starts a server on free ports; returns the address of each `listening` line, in order.
+fn server(transports: &str, extra: &[&str]) -> (Process, Vec<String>) {
+    let mut args = vec!["--listen", "127.0.0.1:0", "--transport", transports, "--seconds", "90"];
     args.extend_from_slice(extra);
     let mut server = Process::start(SERVER, &args);
-    let addr = server.line_starting("listening ").split_off("listening ".len());
-    (server, addr)
+    let addresses = transports
+        .split(',')
+        .map(|kind| {
+            let line = server.line_starting("listening ");
+            let mut words = line.split_whitespace().skip(1);
+            let address = words.next().expect("address").to_string();
+            assert_eq!(words.next(), Some(kind), "{line}");
+            address
+        })
+        .collect();
+    (server, addresses)
 }
 
-fn client(addr: &str, name: &str, extra: &[&str]) -> Process {
-    let mut args = vec!["--headless", "--connect", addr, "--name", name, "--seconds", "45"];
+fn client(transport: &str, addr: &str, name: &str, extra: &[&str]) -> Process {
+    let mut args = vec!["--headless", "--transport", transport, "--connect", addr, "--name", name, "--seconds", "45"];
     args.extend_from_slice(extra);
     Process::start(CLIENT, &args)
 }
@@ -92,58 +104,108 @@ fn players(output: &[String]) -> std::collections::BTreeMap<String, (u32, u32)> 
         .collect()
 }
 
-#[test]
-fn two_clients_move_see_each_other_and_agree_on_the_scores() {
-    let (mut server, addr) = server(&["--coins", "14"]);
+/// Bots on the given transports collect all coins of one server.
+fn play_until_the_coins_are_gone(bots: &[(&str, &str)]) {
+    let mut transports: Vec<&str> = bots.iter().map(|b| b.0).collect();
+    transports.dedup();
+    let (mut server, addresses) = server(&transports.join(","), &["--coins", "14"]);
     let args = ["--bot", "--until-coins", "14"];
-    let alice = client(&addr, "alice", &args);
-    let bob = client(&addr, "bob", &args);
-    let (alice_ok, alice) = alice.finish();
-    let (bob_ok, bob) = bob.finish();
-    assert!(alice_ok && bob_ok, "{alice:?}\n{bob:?}");
+    let clients: Vec<Process> = bots
+        .iter()
+        .map(|&(transport, name)| {
+            let addr = &addresses[transports.iter().position(|t| *t == transport).unwrap()];
+            client(transport, addr, name, &args)
+        })
+        .collect();
+    let views: Vec<_> = clients
+        .into_iter()
+        .map(|c| {
+            let (ok, out) = c.finish();
+            assert!(ok, "{out:?}");
+            players(&out)
+        })
+        .collect();
 
-    let (at_alice, at_bob) = (players(&alice), players(&bob));
-    for seen in [&at_alice, &at_bob] {
-        assert_eq!(seen.keys().collect::<Vec<_>>(), ["alice", "bob"]);
+    let mut names: Vec<&str> = bots.iter().map(|b| b.1).collect();
+    names.sort_unstable();
+    let scores = |seen: &std::collections::BTreeMap<String, (u32, u32)>| seen.iter().map(|(n, p)| (n.clone(), p.0)).collect::<Vec<_>>();
+    for seen in &views {
+        assert_eq!(seen.keys().collect::<Vec<_>>(), names);
         for (name, &(score, walked)) in seen {
-            assert!(score > 0, "{name} collected nothing: {seen:?}");
+            // with three bots one may be beaten to every coin
+            assert!(score > 0 || bots.len() > 2, "{name} collected nothing: {seen:?}");
             assert!(walked > 50, "{name} did not move: {seen:?}");
         }
         assert_eq!(seen.values().map(|p| p.0).sum::<u32>(), 14);
+        assert_eq!(scores(seen), scores(&views[0]));
     }
-    let scores = |seen: &std::collections::BTreeMap<String, (u32, u32)>| seen.iter().map(|(n, p)| (n.clone(), p.0)).collect::<Vec<_>>();
-    assert_eq!(scores(&at_alice), scores(&at_bob));
     // and they are what the server counted: its last line for each player
-    let mut counted = std::collections::BTreeMap::new();
+    let mut counted: std::collections::BTreeMap<String, u32> = names.iter().map(|n| (n.to_string(), 0)).collect();
     for _ in 0..14 {
         let line = server.line_starting("coin ");
         counted.insert(field(&line, "name").to_string(), field(&line, "score").parse().unwrap());
     }
-    assert_eq!(counted.into_iter().collect::<Vec<(String, u32)>>(), scores(&at_alice));
+    assert_eq!(counted.into_iter().collect::<Vec<_>>(), scores(&views[0]));
 }
 
-#[test]
-fn a_full_server_refuses_with_a_message() {
-    let (_server, addr) = server(&["--max-players", "1"]);
-    let mut first = client(&addr, "first", &[]);
+fn a_full_server_refuses(transport: &str) {
+    let (_server, addr) = server(transport, &["--max-players", "1"]);
+    let mut first = client(transport, &addr[0], "first", &[]);
     first.line_starting("playing ");
-    let (ok, out) = client(&addr, "second", &[]).finish();
+    let (ok, out) = client(transport, &addr[0], "second", &[]).finish();
     assert!(!ok, "{out:?}");
     assert!(out.iter().any(|l| l == "error: The server is full"), "{out:?}");
 }
 
-#[test]
-fn a_missing_server_and_a_stopping_one_are_reported() {
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
-    let (ok, out) = client(&closed, "nobody", &[]).finish();
+/// A killed server says nothing over UDP: the client notices by the silence (`lost`).
+fn a_missing_and_a_stopping_server_are_reported(transport: &str, lost: &str) {
+    let closed = if transport == "udp" {
+        std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string()
+    } else {
+        std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string()
+    };
+    let (ok, out) = client(transport, &closed, "nobody", &[]).finish();
     assert!(!ok, "{out:?}");
     assert!(out.iter().any(|l| l == &format!("error: Cannot reach the server at {closed}")), "{out:?}");
 
-    let (server, addr) = server(&[]);
-    let mut player = client(&addr, "left", &[]);
+    let (server, addr) = server(transport, &[]);
+    let mut player = client(transport, &addr[0], "left", &[]);
     player.line_starting("playing ");
     drop(server);
     let (ok, out) = player.finish();
     assert!(!ok, "{out:?}");
-    assert!(out.iter().any(|l| l == "error: The server closed the connection"), "{out:?}");
+    assert!(out.iter().any(|l| l == &format!("error: {lost}")), "{out:?}");
+}
+
+macro_rules! over {
+    ($transport:ident, $lost:literal) => {
+        mod $transport {
+            use super::*;
+
+            #[test]
+            fn two_clients_move_see_each_other_and_agree_on_the_scores() {
+                let t = stringify!($transport);
+                play_until_the_coins_are_gone(&[(t, "alice"), (t, "bob")]);
+            }
+
+            #[test]
+            fn a_full_server_refuses_with_a_message() {
+                a_full_server_refuses(stringify!($transport));
+            }
+
+            #[test]
+            fn a_missing_server_and_a_stopping_one_are_reported() {
+                a_missing_and_a_stopping_server_are_reported(stringify!($transport), $lost);
+            }
+        }
+    };
+}
+
+over!(tcp, "The server closed the connection");
+over!(udp, "The server closed the connection");
+over!(ws, "The server closed the connection");
+
+#[test]
+fn one_server_serves_all_three_transports_at_once() {
+    play_until_the_coins_are_gone(&[("tcp", "tina"), ("udp", "uwe"), ("ws", "wanda")]);
 }

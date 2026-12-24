@@ -45,7 +45,7 @@ pub enum LexerTokenType {
     Quote,
     /// sign "
     DQuote,
-    /// sign `
+    /// backquote
     TildeQuote,
     /// sign ~
     Tilde,
@@ -89,18 +89,21 @@ pub enum LexerTokenType {
 
 impl LexerTokenType {
     pub fn get_inner_str(&self) -> Option<&String> {
-        match &self {
-            LexerTokenType::Ident(s) => Some(s),
-            _ => None,
+        if let LexerTokenType::Ident(s) = self {
+            Some(s)
+        } else {
+            None
         }
     }
     pub fn get_inner_str_owned(self) -> Option<String> {
-        match self {
-            LexerTokenType::Ident(s) => Some(s),
-            _ => None,
+        if let LexerTokenType::Ident(s) = self {
+            Some(s)
+        } else {
+            None
         }
     }
     /// short human readable description used in error messages
+    #[expect(clippy::wildcard_enum_match_arm, reason = "the other tokens have no friendlier name than their debug form")]
     pub fn describe(&self) -> String {
         match self {
             LexerTokenType::Ident(s) => format!("`{s}`"),
@@ -122,9 +125,10 @@ impl LexerTokenType {
         }
     }
     pub fn get_inner_num(&self) -> Option<&i64> {
-        match self {
-            LexerTokenType::Number(n) => Some(n),
-            _ => None,
+        if let LexerTokenType::Number(n) = self {
+            Some(n)
+        } else {
+            None
         }
     }
 }
@@ -169,6 +173,95 @@ fn sym_token_type(c: char) -> Option<LexerTokenType> {
     })
 }
 
+/// The unread text and the position of its first char.
+struct Cursor<'a> {
+    rest: std::str::Chars<'a>,
+    line: u64,
+    column: u64,
+}
+
+impl Cursor<'_> {
+    fn peek(&self) -> Option<char> {
+        self.rest.clone().next()
+    }
+
+    fn at(&self) -> LineColumn {
+        LineColumn { line: self.line, column: self.column }
+    }
+
+    fn bump(&mut self) -> Option<char> {
+        let c = self.rest.next();
+        if c.is_some() {
+            self.column = self.column.saturating_add(1);
+        }
+        c
+    }
+
+    fn hex_digit(&mut self) -> Option<u8> {
+        let d = u8::try_from(self.peek()?.to_digit(16)?).ok()?;
+        self.bump();
+        Some(d)
+    }
+
+    /// The rest of a string literal after its opening quote.
+    fn string_literal(&mut self) -> LexerTokenType {
+        let mut bytes: Vec<u8> = Vec::new();
+        let mut err: Option<String> = None;
+        let mut closed = false;
+        while let Some(ch) = self.peek().filter(|&ch| ch != '\n') {
+            self.bump();
+            if ch == '"' {
+                closed = true;
+                break;
+            }
+            if ch != '\\' {
+                let mut buf = [0u8; 4];
+                bytes.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+                continue;
+            }
+            match self.peek().filter(|&e| e != '\n') {
+                None => {
+                    err.get_or_insert_with(|| "unfinished escape at end of line".to_string());
+                }
+                Some(e) => {
+                    self.bump();
+                    match e {
+                        'n' => bytes.push(b'\n'),
+                        't' => bytes.push(b'\t'),
+                        'r' => bytes.push(b'\r'),
+                        '0' => bytes.push(0),
+                        '\\' => bytes.push(b'\\'),
+                        '"' => bytes.push(b'"'),
+                        'x' => {
+                            // Two digits are consumed only when both are there.
+                            let mut after = Cursor { rest: self.rest.clone(), line: self.line, column: self.column };
+                            match (after.hex_digit(), after.hex_digit()) {
+                                (Some(a), Some(b)) => {
+                                    bytes.push((a << 4) | b);
+                                    *self = after;
+                                }
+                                _ => {
+                                    err.get_or_insert_with(|| "`\\x` must be followed by two hex digits".to_string());
+                                }
+                            }
+                        }
+                        other => {
+                            err.get_or_insert_with(|| format!("unknown escape `\\{other}`"));
+                        }
+                    }
+                }
+            }
+        }
+        if !closed {
+            err.get_or_insert_with(|| "unterminated string literal".to_string());
+        }
+        match err {
+            Some(e) => LexerTokenType::StrErr(e),
+            None => LexerTokenType::Str(bytes),
+        }
+    }
+}
+
 impl LexerTokens {
     pub fn len(&self) -> u64 {
         self.pos.end.column.saturating_sub(self.pos.start.column)
@@ -202,153 +295,54 @@ impl LexerTokens {
     ///   literal produces a `StrErr` token.
     /// * a run of other characters is a `Number` (decimal) or an `Ident`.
     fn to_token_inner(str: &str) -> Vec<LexerTokens> {
-        let chars: Vec<char> = str.chars().collect();
-        let mut i = 0usize;
-        let (mut line, mut column) = (1u64, 1u64);
+        let mut c = Cursor { rest: str.chars(), line: 1, column: 1 };
         let mut tokens = Vec::<LexerTokens>::new();
 
-        while i < chars.len() {
-            let c = chars[i];
-            let start = LineColumn { line, column };
+        while let Some(first) = c.peek() {
+            let start = c.at();
 
-            if c == '"' {
-                i += 1;
-                column += 1;
-                let mut bytes: Vec<u8> = Vec::new();
-                let mut err: Option<String> = None;
-                let mut closed = false;
-                while i < chars.len() {
-                    let ch = chars[i];
-                    if ch == '\n' {
-                        break;
-                    }
-                    i += 1;
-                    column += 1;
-                    if ch == '"' {
-                        closed = true;
-                        break;
-                    }
-                    if ch == '\\' {
-                        let esc = chars.get(i).copied();
-                        match esc {
-                            Some('n') => {
-                                bytes.push(b'\n');
-                                i += 1;
-                                column += 1;
-                            }
-                            Some('t') => {
-                                bytes.push(b'\t');
-                                i += 1;
-                                column += 1;
-                            }
-                            Some('r') => {
-                                bytes.push(b'\r');
-                                i += 1;
-                                column += 1;
-                            }
-                            Some('0') => {
-                                bytes.push(0);
-                                i += 1;
-                                column += 1;
-                            }
-                            Some('\\') => {
-                                bytes.push(b'\\');
-                                i += 1;
-                                column += 1;
-                            }
-                            Some('"') => {
-                                bytes.push(b'"');
-                                i += 1;
-                                column += 1;
-                            }
-                            Some('x') => {
-                                let h1 = chars.get(i + 1).and_then(|c| c.to_digit(16));
-                                let h2 = chars.get(i + 2).and_then(|c| c.to_digit(16));
-                                if let (Some(a), Some(b)) = (h1, h2) {
-                                    bytes.push((a * 16 + b) as u8);
-                                    i += 3;
-                                    column += 3;
-                                } else {
-                                    if err.is_none() {
-                                        err = Some("`\\x` must be followed by two hex digits".to_string());
-                                    }
-                                    i += 1;
-                                    column += 1;
-                                }
-                            }
-                            Some(o) if o != '\n' => {
-                                if err.is_none() {
-                                    err = Some(format!("unknown escape `\\{o}`"));
-                                }
-                                i += 1;
-                                column += 1;
-                            }
-                            _ => {
-                                if err.is_none() {
-                                    err = Some("unfinished escape at end of line".to_string());
-                                }
-                            }
-                        }
-                    } else {
-                        let mut buf = [0u8; 4];
-                        bytes.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
-                    }
-                }
-                if !closed && err.is_none() {
-                    err = Some("unterminated string literal".to_string());
-                }
-                let end = LineColumn { line, column };
-                let tt = match err {
-                    Some(e) => LexerTokenType::StrErr(e),
-                    None => LexerTokenType::Str(bytes),
-                };
-                tokens.push(LexerTokens::new(start, end, tt));
+            if first == '"' {
+                c.bump();
+                let tt = c.string_literal();
+                tokens.push(LexerTokens::new(start, c.at(), tt));
                 continue;
             }
 
-            if c == ';' {
-                tokens.push(LexerTokens::new(start, LineColumn { line, column: column + 1 }, LexerTokenType::SemiColon));
+            let next = LineColumn { line: c.line, column: c.column.saturating_add(1) };
+            if first == ';' {
+                tokens.push(LexerTokens::new(start, next, LexerTokenType::SemiColon));
                 // comment: drop everything up to (not including) the newline
-                while i < chars.len() && chars[i] != '\n' {
-                    i += 1;
-                    column += 1;
+                while c.peek().is_some_and(|ch| ch != '\n') {
+                    c.bump();
                 }
                 continue;
             }
 
-            if let Some(tt) = sym_token_type(c) {
+            if let Some(tt) = sym_token_type(first) {
                 let is_eol = tt == LexerTokenType::EOL;
-                tokens.push(LexerTokens::new(start, LineColumn { line, column: column + 1 }, tt));
-                i += 1;
+                tokens.push(LexerTokens::new(start, next, tt));
+                c.bump();
                 if is_eol {
-                    line += 1;
-                    column = 1;
-                } else {
-                    column += 1;
+                    c.line = c.line.saturating_add(1);
+                    c.column = 1;
                 }
                 continue;
             }
 
             // identifier / number run
             let mut s = String::new();
-            while i < chars.len() {
-                let ch = chars[i];
-                if ch == '"' || sym_token_type(ch).is_some() {
-                    break;
-                }
+            while let Some(ch) = c.peek().filter(|&ch| ch != '"' && sym_token_type(ch).is_none()) {
                 s.push(ch);
-                i += 1;
-                column += 1;
+                c.bump();
             }
-            let end = LineColumn { line, column };
             let tt = match s.parse::<i64>() {
                 Ok(n) if !s.starts_with('+') && !s.starts_with('-') => LexerTokenType::Number(n),
                 _ => LexerTokenType::Ident(s),
             };
-            tokens.push(LexerTokens::new(start, end, tt));
+            tokens.push(LexerTokens::new(start, c.at(), tt));
         }
 
-        let eof = LineColumn { line, column };
+        let eof = c.at();
         tokens.push(LexerTokens::new(eof.clone(), eof, LexerTokenType::EOF));
         tokens
     }

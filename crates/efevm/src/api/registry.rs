@@ -6,6 +6,7 @@
 use crate::api::index::ApiIndex;
 use crate::api::types::{ApiType, EventDesc, HostFn, NamespaceInfo, StructDesc, is_ident, is_namespace};
 use crate::imports::{Caller, HostFunc, HostOk, Imports};
+use crate::num::lo32;
 use crate::trap::Trap;
 use crate::types::FuncType;
 use std::collections::BTreeMap;
@@ -85,15 +86,15 @@ impl<'a> Args<'a> {
     }
 
     pub fn i32(&self, i: usize) -> Result<i32, Trap> {
-        self.word(i, |t| *t == ApiType::I32, "i32").map(|v| v as u32 as i32)
+        self.word(i, |t| *t == ApiType::I32, "i32").map(|v| lo32(v).cast_signed())
     }
 
     pub fn i64(&self, i: usize) -> Result<i64, Trap> {
-        self.word(i, |t| *t == ApiType::I64, "i64").map(|v| v as i64)
+        self.word(i, |t| *t == ApiType::I64, "i64").map(u64::cast_signed)
     }
 
     pub fn f32(&self, i: usize) -> Result<f32, Trap> {
-        self.word(i, |t| *t == ApiType::F32, "f32").map(|v| f32::from_bits(v as u32))
+        self.word(i, |t| *t == ApiType::F32, "f32").map(|v| f32::from_bits(lo32(v)))
     }
 
     pub fn f64(&self, i: usize) -> Result<f64, Trap> {
@@ -102,7 +103,7 @@ impl<'a> Args<'a> {
 
     /// Any non-zero low 32 bits is `true`.
     pub fn bool(&self, i: usize) -> Result<bool, Trap> {
-        self.word(i, |t| *t == ApiType::Bool, "bool").map(|v| v as u32 != 0)
+        self.word(i, |t| *t == ApiType::Bool, "bool").map(|v| lo32(v) != 0)
     }
 
     /// The entity handle bits (`Entity::to_bits`).
@@ -165,15 +166,15 @@ impl<'a> Results<'a> {
     }
 
     pub fn set_i32(&mut self, i: usize, v: i32) -> Result<(), Trap> {
-        self.put(i, |t| *t == ApiType::I32, "i32", v as u32 as u64)
+        self.put(i, |t| *t == ApiType::I32, "i32", u64::from(v.cast_unsigned()))
     }
 
     pub fn set_i64(&mut self, i: usize, v: i64) -> Result<(), Trap> {
-        self.put(i, |t| *t == ApiType::I64, "i64", v as u64)
+        self.put(i, |t| *t == ApiType::I64, "i64", v.cast_unsigned())
     }
 
     pub fn set_f32(&mut self, i: usize, v: f32) -> Result<(), Trap> {
-        self.put(i, |t| *t == ApiType::F32, "f32", v.to_bits() as u64)
+        self.put(i, |t| *t == ApiType::F32, "f32", u64::from(v.to_bits()))
     }
 
     pub fn set_f64(&mut self, i: usize, v: f64) -> Result<(), Trap> {
@@ -181,7 +182,7 @@ impl<'a> Results<'a> {
     }
 
     pub fn set_bool(&mut self, i: usize, v: bool) -> Result<(), Trap> {
-        self.put(i, |t| *t == ApiType::Bool, "bool", v as u64)
+        self.put(i, |t| *t == ApiType::Bool, "bool", u64::from(v))
     }
 
     pub fn set_entity(&mut self, i: usize, v: u64) -> Result<(), Trap> {
@@ -549,14 +550,16 @@ impl<H: 'static> HostRegistry<H> {
                 return Err(RegistryError::StructInUseByEvent { name: s.clone(), event: e.qualified() });
             }
         }
-        let count = |r: &Self| r.namespaces.len() + r.functions.len() + r.events.len() + r.types.len();
+        let count = |r: &Self| {
+            [r.namespaces.len(), r.functions.len(), r.events.len(), r.types.len()].into_iter().fold(0usize, usize::saturating_add)
+        };
         let before = count(self);
         let gone: Vec<String> = self.namespaces.values().filter(|n| n.owner == owner).map(|n| n.name.clone()).collect();
         self.namespaces.retain(|_, n| n.owner != owner);
         self.functions.retain(|(ns, _), e| e.sig.desc.owner != owner && !gone.contains(ns));
         self.events.retain(|(ns, _), e| e.owner != owner && !gone.contains(ns));
         self.types.retain(|_, t| t.owner != owner);
-        Ok(before - count(self))
+        Ok(before.saturating_sub(count(self)))
     }
 
     pub fn function(&self, namespace: &str, name: &str) -> Option<&HostFn> {

@@ -27,7 +27,7 @@ pub struct Package {
 
 /// `ns` equals `prefix` or continues it with a dot.
 fn covers(prefix: &str, ns: &str) -> bool {
-    ns == prefix || (ns.len() > prefix.len() && ns.starts_with(prefix) && ns.as_bytes()[prefix.len()] == b'.')
+    ns.strip_prefix(prefix).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
 
 /// The manifest-against-module rules (section 3): no import from the mod's own namespace,
@@ -74,10 +74,12 @@ impl Package {
                 "manifest.json" => manifest_data = Some(e.data),
                 "module.efvm" => module_data = Some(e.data),
                 "module.roots" => roots = Some(e.data),
-                n if n.starts_with(ASSETS) && n.len() > ASSETS.len() => {
-                    assets.insert(n[ASSETS.len()..].to_string(), e.data);
-                }
-                _ => ignored.push(e.name),
+                n => match n.strip_prefix(ASSETS).filter(|path| !path.is_empty()) {
+                    Some(path) => {
+                        assets.insert(path.to_string(), e.data);
+                    }
+                    None => ignored.push(e.name),
+                },
             }
         }
         let manifest_data = manifest_data.ok_or(PackageError::Missing("manifest.json"))?;
@@ -154,6 +156,6 @@ impl Package {
 
     /// An asset by path (without the `assets/` prefix).
     pub fn asset(&self, path: &str) -> Option<&[u8]> {
-        self.assets.get(path).map(|v| v.as_slice())
+        self.assets.get(path).map(Vec::as_slice)
     }
 }

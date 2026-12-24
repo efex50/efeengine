@@ -1,9 +1,13 @@
 //! The declarations of a `.buke` file, collected from the syntax tree of the parser (classes
 //! still intact), with the types the checker found where it ran.
 
-use buke::ast::*;
+use buke::ast::{Block, ClassDecl, Expr, ExprId, ExprKind, FuncDecl, Ident, Program, Stmt, StmtKind, TypeExpr, TypeKind};
 use buke::check::{Checked, Type};
 use buke::diag::Span;
+
+use crate::lsp::text::{to_u32, to_usize};
+
+const MAX_DETAIL: usize = 400;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -55,7 +59,7 @@ struct Walker<'a> {
 }
 
 pub fn indent_of(line: &str) -> usize {
-    line.len() - line.trim_start().len()
+    line.len().saturating_sub(line.trim_start().len())
 }
 
 pub fn is_blank(line: &str) -> bool {
@@ -67,11 +71,11 @@ pub fn is_blank(line: &str) -> bool {
 /// than `indent` (`inclusive`: at least `indent`).
 pub fn block_end(lines: &[&str], line: u32, indent: usize, inclusive: bool) -> u32 {
     let mut end = line;
-    for (i, l) in lines.iter().enumerate().skip(line as usize) {
+    for (i, l) in lines.iter().enumerate().skip(to_usize(line)) {
         if !is_blank(l) && (indent_of(l) < indent || (!inclusive && indent_of(l) == indent)) {
             break;
         }
-        end = u32::try_from(i + 1).unwrap_or(u32::MAX);
+        end = to_u32(i.saturating_add(1));
     }
     end
 }
@@ -105,7 +109,7 @@ fn docstring(b: &Block) -> String {
 
 impl<'a> Walker<'a> {
     fn line(&self, n: u32) -> &'a str {
-        self.lines.get((n as usize).saturating_sub(1)).copied().unwrap_or("")
+        self.lines.get(to_usize(n).saturating_sub(1)).copied().unwrap_or("")
     }
 
     fn checked_type(&self, id: ExprId) -> Option<Type> {
@@ -114,8 +118,9 @@ impl<'a> Walker<'a> {
         (!matches!(t, Type::Any | Type::Void)).then(|| t.clone())
     }
 
-    fn add(&mut self, name: &Ident, kind: Kind) -> &mut Decl {
-        let header = self.line(name.span.line).trim().trim_end_matches(':').to_string();
+    fn add(&mut self, name: &Ident, kind: Kind) -> Option<&mut Decl> {
+        // Copied into every declaration of the line, so long lines are cut.
+        let header: String = self.line(name.span.line).trim().trim_end_matches(':').chars().take(MAX_DETAIL).collect();
         self.out.push(Decl {
             name: name.name.clone(),
             kind,
@@ -130,25 +135,26 @@ impl<'a> Walker<'a> {
             doc: String::new(),
             params: Vec::new(),
         });
-        let last = self.out.len() - 1;
-        &mut self.out[last]
+        self.out.last_mut()
     }
 
     /// A local of the statement at `stmt_line`: visible to the end of its block.
     fn local(&mut self, name: &Ident, kind: Kind, written: Option<&TypeExpr>) {
         let indent = indent_of(self.line(name.span.line));
         let end = block_end(&self.lines, name.span.line, indent, true);
-        let d = self.add(name, kind);
-        d.lines = (name.span.line, end);
-        d.written = written.map(type_text);
+        if let Some(d) = self.add(name, kind) {
+            d.lines = (name.span.line, end);
+            d.written = written.map(type_text);
+        }
     }
 
     /// A variable of a `for` or a parameter: visible in the block its statement opens.
     fn header_local(&mut self, name: &Ident, header_line: u32, kind: Kind, written: Option<&TypeExpr>) {
         let end = block_end(&self.lines, header_line, indent_of(self.line(header_line)), false);
-        let d = self.add(name, kind);
-        d.lines = (header_line, end);
-        d.written = written.map(type_text);
+        if let Some(d) = self.add(name, kind) {
+            d.lines = (header_line, end);
+            d.written = written.map(type_text);
+        }
     }
 
     fn func(&mut self, f: &FuncDecl, kind: Kind) {
@@ -158,15 +164,17 @@ impl<'a> Walker<'a> {
         let ret = f.ret.as_ref().map(type_text);
         let ret_text = ret.as_ref().map_or(String::new(), |r| format!(" -> {r}"));
         let detail = format!("func {}({}){ret_text}", f.name.name, params.join(", "));
+        let detail: String = detail.chars().take(MAX_DETAIL).collect();
         let doc = docstring(&f.body);
         let end = block_end(&self.lines, header, indent_of(self.line(header)), false);
-        let d = self.add(&f.name, kind);
-        d.detail = detail;
-        d.doc = doc;
-        d.params = params;
-        d.written = ret;
-        d.ty = None;
-        d.lines = (header, end);
+        if let Some(d) = self.add(&f.name, kind) {
+            d.detail = detail;
+            d.doc = doc;
+            d.params = params;
+            d.written = ret;
+            d.ty = None;
+            d.lines = (header, end);
+        }
         let outer = self.func.replace(f.name.name.clone());
         for p in &f.params {
             self.header_local(&p.name, header, Kind::Param, p.ty.as_ref());
@@ -181,6 +189,7 @@ impl<'a> Walker<'a> {
         }
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "only statements that declare a name are indexed")]
     fn stmt(&mut self, s: &Stmt) {
         match &s.kind {
             StmtKind::Var { name, ty, .. } => self.local(name, Kind::Var, ty.as_ref()),
@@ -213,15 +222,17 @@ impl<'a> Walker<'a> {
             StmtKind::Import { path, alias } => {
                 if let Some(last) = alias.as_ref().or_else(|| path.last()) {
                     let full = join(path);
-                    let d = self.add(last, Kind::Import);
-                    d.path = Some(full);
+                    if let Some(d) = self.add(last, Kind::Import) {
+                        d.path = Some(full);
+                    }
                 }
             }
             StmtKind::FromImport { path, items } => {
                 for it in items {
                     let full = format!("{}.{}", join(path), it.name.name);
-                    let d = self.add(it.alias.as_ref().unwrap_or(&it.name), Kind::Import);
-                    d.path = Some(full);
+                    if let Some(d) = self.add(it.alias.as_ref().unwrap_or(&it.name), Kind::Import) {
+                        d.path = Some(full);
+                    }
                 }
             }
             StmtKind::Func(f) => self.func(f, Kind::Func),
@@ -232,17 +243,19 @@ impl<'a> Walker<'a> {
 
     fn class_decl(&mut self, c: &ClassDecl) {
         let header = c.name.span.line;
-        let decorators: String = c.decorators.iter().map(|d| format!("@{} ", d.name.name)).collect();
+        let decorators = c.decorators.iter().fold(String::new(), |out, d| out + "@" + &d.name.name + " ");
         let detail = format!("{decorators}class {}", c.name.name);
         let end = block_end(&self.lines, header, indent_of(self.line(header)), false);
-        let d = self.add(&c.name, Kind::Class);
-        d.detail = detail;
-        d.doc = c.doc.clone().unwrap_or_default();
-        d.lines = (header, end);
+        if let Some(d) = self.add(&c.name, Kind::Class) {
+            d.detail = detail;
+            d.doc = c.doc.clone().unwrap_or_default();
+            d.lines = (header, end);
+        }
         self.class = Some(c.name.name.clone());
         for f in &c.fields {
-            let d = self.add(&f.name, Kind::Field);
-            d.written = f.ty.as_ref().map(type_text);
+            if let Some(d) = self.add(&f.name, Kind::Field) {
+                d.written = f.ty.as_ref().map(type_text);
+            }
         }
         for m in &c.methods {
             self.func(m, Kind::Method);

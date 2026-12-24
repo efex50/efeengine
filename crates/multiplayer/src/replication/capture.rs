@@ -15,12 +15,53 @@ struct Cached {
     changed: u32,
 }
 
-struct Tracked {
-    entity: Entity,
+pub(crate) struct Tracked {
+    pub entity: Entity,
     spawned: u32,
     components: BTreeMap<u32, Cached>,
-    /// Removed component ids and when.
+    /// Removed component ids and when. Bounded by the number of replicated types, so kept for
+    /// as long as the entity lives: a client may be behind by more than the expiry.
     removed: BTreeMap<u32, u32>,
+}
+
+impl Tracked {
+    /// The newest tick at which anything of this entity changed.
+    pub fn latest(&self) -> u32 {
+        self.components
+            .values()
+            .map(|c| c.changed)
+            .chain(self.removed.values().copied())
+            .fold(self.spawned, |a, b| if seq_newer(b, a) { b } else { a })
+    }
+
+    /// Everything (`baseline == None`) or what changed after `baseline`; `None` if nothing.
+    pub fn delta(&self, id: u64, baseline: Option<u32>) -> Option<EntityDelta> {
+        let newer = |t: u32| baseline.is_none_or(|b| seq_newer(t, b));
+        let components: Vec<_> = self
+            .components
+            .iter()
+            .filter(|(_, c)| newer(c.changed))
+            .map(|(&schema, c)| ComponentData { schema, data: c.data.clone() })
+            .collect();
+        let removed: Vec<u32> = match baseline {
+            Some(_) => self.removed.iter().filter(|&(_, &at)| newer(at)).map(|(&c, _)| c).collect(),
+            None => Vec::new(),
+        };
+        (newer(self.spawned) || !components.is_empty() || !removed.is_empty()).then_some(EntityDelta { id, removed, components })
+    }
+
+    /// Encoded size of [`delta`](Self::delta) for an entity that has something to send, found
+    /// without building it.
+    pub fn wire_len(&self, baseline: Option<u32>) -> usize {
+        let newer = |t: u32| baseline.is_none_or(|b| seq_newer(t, b));
+        let components: usize = self.components.values().filter(|c| newer(c.changed)).map(|c| 4 + 2 + c.data.len()).sum();
+        let removed = baseline.map_or(0, |_| self.removed.values().filter(|&&at| newer(at)).count());
+        8 + 2 + 4 * removed + 2 + components
+    }
+
+    pub fn has(&self, schema: u32) -> bool {
+        self.components.contains_key(&schema)
+    }
 }
 
 #[derive(Default)]
@@ -105,32 +146,18 @@ impl Capture {
             Some(_) => self.despawned.iter().filter(|&&(_, t)| newer(t)).map(|&(id, _)| id).collect(),
             None => Vec::new(),
         };
-        let entities = self
-            .entities
-            .iter()
-            .filter_map(|(&id, t)| {
-                let components: Vec<_> = t
-                    .components
-                    .iter()
-                    .filter(|(_, c)| newer(c.changed))
-                    .map(|(&schema, c)| ComponentData { schema, data: c.data.clone() })
-                    .collect();
-                let removed: Vec<u32> = match baseline {
-                    Some(_) => t.removed.iter().filter(|&(_, &at)| newer(at)).map(|(&c, _)| c).collect(),
-                    None => Vec::new(),
-                };
-                (newer(t.spawned) || !components.is_empty() || !removed.is_empty()).then_some(EntityDelta { id, removed, components })
-            })
-            .collect();
+        let entities = self.entities.iter().filter_map(|(&id, t)| t.delta(id, baseline)).collect();
         (despawned, entities)
     }
 
     /// Forget tombstones that no live baseline needs (older than `tick`).
     pub fn prune(&mut self, tick: u32) {
         self.despawned.retain(|&(_, t)| seq_newer(t, tick));
-        for t in self.entities.values_mut() {
-            t.removed.retain(|_, &mut at| seq_newer(at, tick));
-        }
+    }
+
+    /// Every tracked entity by network id.
+    pub fn tracked(&self) -> &BTreeMap<u64, Tracked> {
+        &self.entities
     }
 
     /// Entity bits of every tracked entity, for tests and tools.

@@ -29,7 +29,7 @@
 //! ([`EffectState::tail_frames`]), then are skipped again. Feedback paths flush denormals and the
 //! block guard resets a state that went non-finite.
 
-use crate::mixer::Ramp;
+use crate::ramp::Ramp;
 
 /// Frames between coefficient updates.
 pub const SUB_FRAMES: usize = 32;

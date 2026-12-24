@@ -1,9 +1,32 @@
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::as_conversions,
+        clippy::wildcard_enum_match_arm
+    ),
+    warn(clippy::pedantic),
+    // Pedantic lints that only ask for churn here:
+    allow(
+        clippy::must_use_candidate,      // nearly every getter and pure query
+        clippy::missing_errors_doc,      // the error types and messages name the reasons
+        clippy::too_many_lines,          // command, protocol and code generation tables
+        clippy::many_single_char_names,  // indices, spans and LSP positions
+        clippy::similar_names,           // `args`/`argv`, `sc`/`ec`
+        clippy::match_same_arms          // arms are listed per case on purpose
+    )
+)]
 use efescript::asm::AsmOptions;
+use efescript::escape::{inline, listed};
 use efescript::host_std::{std_registry, StdEnv, StdOptions};
 use efescript::prelude::StdHost;
 use efevm::api::ApiIndex;
 
-const USAGE: &str = r#"usage: efescript run   <file.efa|file.efvm> [--budget N] [--api FILE.efapi]... [--fs-root DIR]
+const USAGE: &str = r"usage: efescript run   <file.efa|file.efvm> [--budget N] [--api FILE.efapi]... [--fs-root DIR]
        efescript build <root.efa> [more.efa...] -o <out.efvm> [--api FILE.efapi]...
        efescript dis   <file.efvm|file.efa> [-o out.efa]
        efescript bundle <file.efa|file.efvm> -o <out> [--runner PATH]
@@ -69,9 +92,9 @@ const USAGE: &str = r#"usage: efescript run   <file.efa|file.efvm> [--budget N] 
   module appended. The runner is --runner PATH, else efescript-runner next to this
   executable, else this executable. An executable with an embedded module runs it
   and ignores the command line.
-"#;
+";
 
-fn fail(msg: String) -> ! {
+fn fail(msg: &str) -> ! {
     eprintln!("efescript: {msg}");
     std::process::exit(2);
 }
@@ -79,6 +102,11 @@ fn fail(msg: String) -> ! {
 fn v2_fail(msg: impl std::fmt::Display) -> ! {
     eprintln!("{msg}");
     std::process::exit(2);
+}
+
+/// `name.ext`, case-sensitive.
+fn has_extension(path: &str, ext: &str) -> bool {
+    path.strip_suffix(ext).is_some_and(|stem| stem.ends_with('.'))
 }
 
 /// The options of `run`, `build`, `dis` and `api-export`.
@@ -98,6 +126,7 @@ struct V2Args {
 
 /// Which options a subcommand accepts.
 #[derive(Clone, Copy, Default)]
+#[expect(clippy::struct_excessive_bools, reason = "one independent flag per option")]
 struct Allow {
     budget: bool,
     out: bool,
@@ -211,7 +240,7 @@ fn v2_build(args: &[String]) -> ! {
     let Some(out) = a.out else { v2_fail("error: build needs -o <out.efvm>") };
     let index = read_indices(&a.api);
     let opts = AsmOptions { api: index.as_ref(), ..Default::default() };
-    let module = if file.ends_with(".efa") {
+    let module = if has_extension(&file, "efa") {
         // Follow `use` below the root file's directory; more roots must lie there too.
         let (src, root) = efescript::asm::FsSource::for_file(&file);
         let dir = file.rsplit_once('/').map(|(d, _)| format!("{d}/"));
@@ -242,31 +271,32 @@ fn api_text(ix: &ApiIndex) -> String {
     use std::fmt::Write;
     let mut o = String::new();
     let game = if ix.game.is_empty() { "(unnamed)" } else { ix.game.as_str() };
+    let game = inline(game);
     let _ = writeln!(o, "API index of {game}, hash fnv1a64:{:016x}", ix.hash());
     let _ = writeln!(o, "\nnamespaces:");
     for n in &ix.namespaces {
-        let _ = writeln!(o, "  {} v{} (owner {})", n.name, n.version, n.owner);
+        let _ = writeln!(o, "  {} v{} (owner {})", inline(&n.name), n.version, inline(&n.owner));
         if !n.doc.is_empty() {
-            let _ = writeln!(o, "      {}", n.doc);
+            let _ = writeln!(o, "      {}", listed(&n.doc));
         }
     }
     let _ = writeln!(o, "\ntypes:");
     for t in &ix.types {
         let comp = t.component.map(|c| format!(", component id {c}")).unwrap_or_default();
-        let _ = writeln!(o, "  {} (size {}, align {}{comp}, owner {})", t.name, t.size, t.align, t.owner);
+        let _ = writeln!(o, "  {} (size {}, align {}{comp}, owner {})", inline(&t.name), t.size, t.align, inline(&t.owner));
         if !t.doc.is_empty() {
-            let _ = writeln!(o, "      {}", t.doc);
+            let _ = writeln!(o, "      {}", listed(&t.doc));
         }
         for f in &t.fields {
             let count = if f.count > 1 { format!(" x{}", f.count) } else { String::new() };
-            let doc = if f.doc.is_empty() { String::new() } else { format!("  {}", f.doc) };
-            let _ = writeln!(o, "      +{:<3} {}: {}{count}{doc}", f.offset, f.name, f.ty);
+            let doc = if f.doc.is_empty() { String::new() } else { format!("  {}", listed(&f.doc)) };
+            let _ = writeln!(o, "      +{:<3} {}: {}{count}{doc}", f.offset, inline(&f.name), f.ty);
         }
     }
     let _ = writeln!(o, "\nfunctions:");
     for f in &ix.functions {
-        let _ = writeln!(o, "  {}{}", f.qualified(), f.signature_text());
-        let _ = writeln!(o, "      {}", f.doc);
+        let _ = writeln!(o, "  {}", inline(&format!("{}{}", f.qualified(), f.signature_text())));
+        let _ = writeln!(o, "      {}", listed(&f.doc));
     }
     o
 }
@@ -306,14 +336,13 @@ fn v2_api_export(args: &[String]) -> ! {
         v2_api_export_bindings(args, true);
     }
     let a = v2_args(args, Allow { out: true, id: true, ..Allow::default() });
-    let json = match &a.file {
-        Some(f) => mod_api_json(f, a.id.as_deref()),
-        None => {
-            if a.id.is_some() {
-                v2_fail("error: --id needs a .efmod or .efvm file");
-            }
-            std_registry::<StdHost>(&StdOptions::default()).index().to_json()
+    let json = if let Some(f) = &a.file {
+        mod_api_json(f, a.id.as_deref())
+    } else {
+        if a.id.is_some() {
+            v2_fail("error: --id needs a .efmod or .efvm file");
         }
+        std_registry::<StdHost>(&StdOptions::default()).index().to_json()
     };
     match a.out {
         Some(o) => std::fs::write(&o, json).unwrap_or_else(|e| v2_fail(format!("error: {o}: {e}"))),
@@ -325,7 +354,7 @@ fn v2_api_export(args: &[String]) -> ! {
 /// The `.efapi` text of a `.efmod` (its own index) or a bare `.efvm` (needs `--id`).
 fn mod_api_json(file: &str, id: Option<&str>) -> String {
     use efescript::pack;
-    let bytes = std::fs::read(file).unwrap_or_else(|e| v2_fail(format!("error: {file}: {e}")));
+    let bytes = efescript::read::bytes(file, efescript::read::MAX_BINARY).unwrap_or_else(|e| v2_fail(format!("error: {file}: {e}")));
     if bytes.starts_with(b"7z") {
         if id.is_some() {
             v2_fail("error: --id is only for a bare module (a package has its own id)");
@@ -358,7 +387,7 @@ fn v2_pack(args: &[String]) -> ! {
 fn inspect_text(file: &str) -> String {
     use efemod::{Package, ReadLimits};
     use std::fmt::Write;
-    let bytes = std::fs::read(file).unwrap_or_else(|e| v2_fail(format!("error: {file}: {e}")));
+    let bytes = efescript::read::bytes(file, efescript::read::MAX_BINARY).unwrap_or_else(|e| v2_fail(format!("error: {file}: {e}")));
     let mut o = String::new();
     let pkg = if bytes.starts_with(b"7z") {
         Some(Package::read(&bytes, &ReadLimits::default()).unwrap_or_else(|e| v2_fail(format!("error: {file}: {e}"))))
@@ -371,28 +400,28 @@ fn inspect_text(file: &str) -> String {
     };
     if let Some(p) = &pkg {
         let m = &p.manifest;
-        let _ = writeln!(o, "package {} {} ({})", m.id, m.version, m.display_name());
+        let _ = writeln!(o, "package {} {} ({})", inline(&m.id), m.version, inline(m.display_name()));
         if let Some(d) = &m.description {
-            let _ = writeln!(o, "  description: {d}");
+            let _ = writeln!(o, "  description: {}", listed(d));
         }
         if !m.authors.is_empty() {
-            let _ = writeln!(o, "  authors: {}", m.authors.join(", "));
+            let _ = writeln!(o, "  authors: {}", inline(&m.authors.join(", ")));
         }
         if let Some(l) = &m.license {
-            let _ = writeln!(o, "  license: {l}");
+            let _ = writeln!(o, "  license: {}", inline(l));
         }
         if let Some(g) = &m.game {
-            let _ = writeln!(o, "  game: {g}");
+            let _ = writeln!(o, "  game: {}", inline(g));
         }
         let _ = writeln!(o, "  api_version: {}", m.api_version);
         let _ = writeln!(o, "\ndependencies:");
         for d in &m.dependencies {
-            let _ = writeln!(o, "  {} {}", d.id, d.req);
+            let _ = writeln!(o, "  {} {}", inline(&d.id), d.req);
         }
         let pm = &m.permissions;
         let _ = writeln!(o, "\npermissions (requested):");
         for n in &pm.namespaces {
-            let _ = writeln!(o, "  namespace {n}");
+            let _ = writeln!(o, "  namespace {}", inline(n));
         }
         if let Some(b) = pm.budget {
             let _ = writeln!(o, "  budget {b}");
@@ -401,50 +430,52 @@ fn inspect_text(file: &str) -> String {
             let _ = writeln!(o, "  memory_pages {n}");
         }
     } else {
-        let _ = writeln!(o, "bare module {file}");
+        let _ = writeln!(o, "bare module {}", inline(file));
     }
     let d = module.data();
     let _ = writeln!(o, "\nprovides:");
     if let Some(i) = &d.interface {
         for p in &i.provides {
-            let list = |ps: &[efevm::api::Param]| ps.iter().map(|p| format!("{}: {}", p.name, p.ty)).collect::<Vec<_>>().join(", ");
+            let list = |ps: &[efevm::api::Param]| {
+                ps.iter().map(|p| format!("{}: {}", inline(&p.name), inline(&p.ty.to_string()))).collect::<Vec<_>>().join(", ")
+            };
             let res = if p.results.is_empty() { String::new() } else { format!(" -> ({})", list(&p.results)) };
-            let _ = writeln!(o, "  {}({}){res}", p.name, list(&p.params));
-            let _ = writeln!(o, "      {}", p.doc);
+            let _ = writeln!(o, "  {}({}){res}", inline(&p.name), list(&p.params));
+            let _ = writeln!(o, "      {}", listed(&p.doc));
         }
         if let Some((off, len)) = i.scratch {
             let _ = writeln!(o, "\nscratch: {len} bytes at {off}");
         }
         let _ = writeln!(o, "\nstructs:");
         for s in &i.structs {
-            let owner = if s.owner.is_empty() { String::new() } else { format!(", from {}", s.owner) };
-            let _ = writeln!(o, "  {} (size {}, align {}{owner})", s.name, s.size, s.align);
+            let owner = if s.owner.is_empty() { String::new() } else { format!(", from {}", inline(&s.owner)) };
+            let _ = writeln!(o, "  {} (size {}, align {}{owner})", inline(&s.name), s.size, s.align);
             for f in &s.fields {
                 let count = if f.count > 1 { format!(" x{}", f.count) } else { String::new() };
-                let _ = writeln!(o, "      +{:<3} {}: {}{count}", f.offset, f.name, f.ty);
+                let _ = writeln!(o, "      +{:<3} {}: {}{count}", f.offset, inline(&f.name), f.ty);
             }
         }
         let _ = writeln!(o, "\nprovided events:");
         for e in &i.events {
-            let payload = e.payload.as_deref().map(|p| format!(" ({p})")).unwrap_or_default();
-            let _ = writeln!(o, "  {}{payload}  {}", e.name, e.doc);
+            let payload = e.payload.as_deref().map(|p| format!(" ({})", inline(p))).unwrap_or_default();
+            let _ = writeln!(o, "  {}{payload}  {}", inline(&e.name), listed(&e.doc));
         }
     }
     let _ = writeln!(o, "\nevent references:");
     for e in &d.events {
-        let payload = e.payload.as_ref().map(|(n, s)| format!(" ({n}, {s} bytes)")).unwrap_or_default();
-        let _ = writeln!(o, "  {}{payload}", e.qualified());
+        let payload = e.payload.as_ref().map(|(n, s)| format!(" ({}, {s} bytes)", inline(n))).unwrap_or_default();
+        let _ = writeln!(o, "  {}{payload}", inline(&e.qualified()));
     }
     let _ = writeln!(o, "\nimports:");
     for i in &d.imports {
-        let _ = writeln!(o, "  {}.{}", i.namespace, i.name);
+        let _ = writeln!(o, "  {}.{}", inline(&i.namespace), inline(&i.name));
     }
     let _ = writeln!(o, "\napi section:");
     match &d.api {
         Some(a) => {
             let _ = writeln!(o, "  index hash fnv1a64:{:016x}", a.hash);
             for (n, v) in &a.namespaces {
-                let _ = writeln!(o, "  {n} v{v}");
+                let _ = writeln!(o, "  {} v{v}", inline(n));
             }
         }
         None => {
@@ -454,10 +485,10 @@ fn inspect_text(file: &str) -> String {
     if let Some(p) = &pkg {
         let _ = writeln!(o, "\nassets:");
         for (n, data) in &p.assets {
-            let _ = writeln!(o, "  {n}  {} bytes", data.len());
+            let _ = writeln!(o, "  {}  {} bytes", inline(n), data.len());
         }
         for n in &p.ignored {
-            let _ = writeln!(o, "warning: ignored entry `{n}`");
+            let _ = writeln!(o, "warning: ignored entry `{}`", inline(n));
         }
     }
     o
@@ -484,14 +515,10 @@ fn v2_dis(args: &[String]) -> ! {
     let Some(file) = file else { v2_fail("error: dis needs a .efvm or .efa file") };
     let prog = run_v2::load_path(&file).unwrap_or_else(|e| v2_fail(e));
     let text = efescript::disasm::disassemble(&prog.module);
-    match out {
-        Some(o) => std::fs::write(&o, text).unwrap_or_else(|e| v2_fail(format!("error: {o}: {e}"))),
-        None => {
-            use std::io::Write;
-            let mut so = std::io::stdout();
-            let _ = so.write_all(text.as_bytes());
-            let _ = so.flush();
-        }
+    if let Some(o) = out {
+        std::fs::write(&o, text).unwrap_or_else(|e| v2_fail(format!("error: {o}: {e}")));
+    } else {
+        write_stdout(text.as_bytes());
     }
     std::process::exit(0);
 }
@@ -519,20 +546,18 @@ fn v2_bundle(args: &[String]) -> ! {
     let Some(out) = out else { v2_fail(format!("error: bundle needs -o <out>\n{USAGE}")) };
     let prog = run_v2::load_path(&file).unwrap_or_else(|e| v2_fail(e));
     let module = prog.module.encode();
-    let runner_path: std::path::PathBuf = match runner {
-        Some(r) => r.into(),
-        None => {
-            let me = std::env::current_exe().unwrap_or_else(|e| v2_fail(format!("error: cannot locate the executable: {e}")));
-            let name = format!("efescript-runner{}", std::env::consts::EXE_SUFFIX);
-            match me.parent().map(|d| d.join(&name)) {
-                Some(c) if c.is_file() => c,
-                _ => me,
-            }
+    let runner_path: std::path::PathBuf = if let Some(r) = runner {
+        r.into()
+    } else {
+        let me = std::env::current_exe().unwrap_or_else(|e| v2_fail(format!("error: cannot locate the executable: {e}")));
+        let name = format!("efescript-runner{}", std::env::consts::EXE_SUFFIX);
+        match me.parent().map(|d| d.join(&name)) {
+            Some(c) if c.is_file() => c,
+            _ => me,
         }
     };
-    let runner_len = std::fs::read(&runner_path)
-        .map(|b| bundle::strip_payload(&b).len())
-        .unwrap_or_else(|e| v2_fail(format!("error: {}: {e}", runner_path.display())));
+    let runner_len = efescript::read::bytes(&runner_path, 1024 * 1024 * 1024)
+        .map_or_else(|e| v2_fail(format!("error: {}: {e}", runner_path.display())), |b| bundle::strip_payload(&b).len());
     bundle::write_bundle(&runner_path, &module, std::path::Path::new(&out)).unwrap_or_else(|e| v2_fail(e));
     eprintln!("bundled {out} (runner {runner_len} bytes + module {} bytes)", module.len());
     std::process::exit(0);
@@ -543,37 +568,38 @@ fn main() {
         std::process::exit(code);
     }
     let argv: Vec<String> = std::env::args().skip(1).collect();
+    let rest = argv.get(1..).unwrap_or_default();
     match argv.first().map(String::as_str) {
-        Some("run") => v2_run(&argv[1..]),
-        Some("build") => v2_build(&argv[1..]),
-        Some("dis") => v2_dis(&argv[1..]),
-        Some("api") => v2_api(&argv[1..]),
-        Some("debug") => v2_debug(&argv[1..]),
-        Some("api-export") => v2_api_export(&argv[1..]),
-        Some("pack") => v2_pack(&argv[1..]),
-        Some("inspect") => v2_inspect(&argv[1..]),
-        Some("bundle") => v2_bundle(&argv[1..]),
+        Some("run") => v2_run(rest),
+        Some("build") => v2_build(rest),
+        Some("dis") => v2_dis(rest),
+        Some("api") => v2_api(rest),
+        Some("debug") => v2_debug(rest),
+        Some("api-export") => v2_api_export(rest),
+        Some("pack") => v2_pack(rest),
+        Some("inspect") => v2_inspect(rest),
+        Some("bundle") => v2_bundle(rest),
         Some("lsp") => {
-            let a = v2_args(&argv[1..], Allow { api: true, ..Allow::default() });
+            let a = v2_args(rest, Allow { api: true, ..Allow::default() });
             if let Some(extra) = a.file {
                 v2_fail(format!("error: unexpected argument `{extra}`"));
             }
             let apis: Vec<std::path::PathBuf> = a.api.into_iter().map(Into::into).collect();
             std::process::exit(efescript::lsp::run_stdio_code(apis));
         }
-        Some(f) if f.ends_with(".efa") => v2_run(&argv),
+        Some(f) if has_extension(f, "efa") => v2_run(&argv),
         _ => {}
     }
 
     match argv.first() {
-        Some(f) if f.ends_with(".efe") || f.ends_with(".efec") => {
+        Some(f) if has_extension(f, "efe") || has_extension(f, "efec") => {
             eprintln!("efescript: the legacy .efe/.efec format was removed; use .efa (see docs/efa-syntax.md)");
             std::process::exit(2);
         }
         Some(f) if f == "-h" || f == "--help" => {
             println!("{USAGE}");
         }
-        Some(f) => fail(format!("unknown command or file type `{f}`\n{USAGE}")),
+        Some(f) => fail(&format!("unknown command or file type `{f}`\n{USAGE}")),
         None => {
             eprintln!("{USAGE}");
             std::process::exit(1);

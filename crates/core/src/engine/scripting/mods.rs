@@ -273,7 +273,7 @@ impl Scripting {
                 }
             }
         }
-        self.attach_backend(&mut instance, name, jit);
+        let aot = self.attach_backend(&mut instance, name, jit);
         self.modules.push(ModuleSlot {
             name: name.to_string(),
             module,
@@ -283,6 +283,7 @@ impl Scripting {
             budget,
             memory_pages,
             jit,
+            aot,
             remaining: budget,
             allowed,
             pending_init: true,
@@ -320,6 +321,7 @@ impl Scripting {
             return Err(ScriptError::NoSuchModule(id));
         }
         let (mut instance, _) = self.link(name, &module, None, DEFAULT_MEMORY_PAGES, 1)?;
+        // REPL input is typed at run time, so there is never registered code for it.
         if jit {
             let saved = std::mem::replace(&mut self.backend, crate::engine::config::ScriptBackend::Jit);
             self.attach_backend(&mut instance, name, true);
@@ -347,6 +349,7 @@ impl Scripting {
                     budget,
                     memory_pages: DEFAULT_MEMORY_PAGES,
                     jit,
+                    aot: false,
                     remaining: budget,
                     allowed: None,
                     pending_init: false,
@@ -719,10 +722,11 @@ impl Scripting {
             }
         }
         let may_jit = self.modules[idx].jit;
-        self.attach_backend(&mut instance, &name, may_jit);
+        let aot = self.attach_backend(&mut instance, &name, may_jit);
         let slot = &mut self.modules[idx];
         slot.module = module;
         slot.instance = Some(instance);
+        slot.aot = aot;
         slot.version = version;
         slot.pending_init = true;
         // The new instance has fresh memory, so every handle of the old heap (and the old

@@ -43,6 +43,8 @@ pub struct Assets {
     pub ellipsis: HashMap<crate::id::WidgetId, Ellipsis>,
     /// The focused text input (the whole value is shown while it is focused).
     pub focus: Option<crate::id::WidgetId>,
+    /// The focused widget when the focus came from the keyboard (draw its ring).
+    pub ring: Option<crate::id::WidgetId>,
     pub editors: HashMap<crate::id::WidgetId, (String, iced_widget::text_editor::Content<iced_wgpu::Renderer>)>,
 }
 

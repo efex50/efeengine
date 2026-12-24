@@ -649,7 +649,7 @@ func frame(dt: float):
 | Calls across parts | Direct call, any type (List, objects) | Only `@provide` with copy types |
 | Events | Plain engine events | `@event` types that other mods read |
 | Loading / reloading | `engine.load` / `watch_source` | Mod loader, `[dependencies]` version check, unload cleanup |
-| Web | Embedded or fetched by the game | `mods/index.txt` (as today) |
+| Web | Embedded or fetched by the game | `mods/*.efmod` of the build, or imported by the player |
 
 Three rules apply after the table:
 

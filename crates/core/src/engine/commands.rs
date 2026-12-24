@@ -214,7 +214,7 @@ impl Commands {
     }
 
     /// Tell the OS where the text cursor is (logical pixels) so the IME popup appears next to
-    /// it. `cursor` is the caret offset in characters within the area.
+    /// it. `cursor` is the caret's distance in pixels from the left edge of the area.
     pub fn set_text_input_area(&mut self, x: i32, y: i32, w: i32, h: i32, cursor: i32) {
         self.list.push(EngineCommand::SetTextInputArea { x, y, w, h, cursor });
     }

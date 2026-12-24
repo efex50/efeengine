@@ -14,6 +14,9 @@ Page shell used by `scripts/web.sh` to publish an example as a wasm web app.
      it is missing or compressed) and instantiates it through the wasm-bindgen glue,
   3. optional "Click to start" overlay, then `__engine_start({ wasmJsPath, ... })`,
   4. error screens, fullscreen, pause on hidden tab.
+- `mods.js`: for games that take mods (`efeengine-storage` `add_mods`): the "Add mod" button, drag
+  and drop and the `launchQueue` of the installed app, all into `efeImportMod` (docs/STORAGE.md). A
+  build with packages in `mods/` gets the `.efmod` `file_handlers` entry in its manifest.
 - `audio-worklet.js`: the `AudioWorkletProcessor` (`efe-ring-player`) of `efeengine-audio`'s web backend; loaded with `audioWorklet.addModule` next to the page, unused by games without audio.
 - `sw.js`: the one service worker: offline cache, delta updates and COOP/COEP (see "PWA" and
   "COOP / COEP"). No third-party code.

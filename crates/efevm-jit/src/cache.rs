@@ -5,12 +5,10 @@ use std::sync::Arc;
 
 use efevm::{Instance, Module};
 
+use crate::abi::HELPER_ABI;
+use crate::aot::module_digest;
 use crate::backend::JitBackend;
 use crate::compile::{JitCode, JitError, JitOptions, MAX_JIT_REGISTERS, OptLevel, compile, host_isa};
-
-/// Version of the contract between generated code and this crate (the `JitCtx` layout, the
-/// function signature, status codes and helpers); part of the cache key.
-const HELPER_ABI: u32 = 1;
 
 /// Most modules (compiled or refused) a [`CodeCache`] remembers.
 pub const DEFAULT_MAX_ENTRIES: usize = 128;
@@ -62,10 +60,6 @@ impl Default for CodeCache {
     fn default() -> Self {
         CodeCache::new(DEFAULT_MAX_ENTRIES, DEFAULT_MAX_CODE_BYTES)
     }
-}
-
-fn module_digest(module: &Module) -> [u8; 32] {
-    *blake3::hash(&module.encode()).as_bytes()
 }
 
 /// Digest of the module bytes, the helper ABI, the Cranelift version, the target, its CPU

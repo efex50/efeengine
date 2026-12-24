@@ -3,7 +3,7 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use std::sync::{
-    Arc,
+    Arc, Mutex, MutexGuard,
     atomic::{AtomicUsize, Ordering},
 };
 
@@ -11,6 +11,13 @@ use efeengine_core::capture::{self, AudioTap, CaptureConfig, Script};
 use efeengine_core::input::{InputEventKind, WindowEvent};
 use efeengine_core::prelude::*;
 use efeengine_core::render::{Image, OffscreenGpu};
+
+/// Every offscreen engine has its own device, and the Vulkan loader can segfault when one is
+/// created or destroyed while another is in use: the tests that make engines take turns.
+fn one_engine_at_a_time() -> MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// Clears to blue; a red square appears in the centre while Space is held.
 fn game() -> Engine {
@@ -42,6 +49,7 @@ fn centre(path: std::path::PathBuf) -> [u8; 4] {
 
 #[test]
 fn scripted_input_shows_in_the_screenshots() {
+    let _turn = one_engine_at_a_time();
     if !has_gpu() {
         return;
     }
@@ -77,6 +85,7 @@ fn scripted_input_shows_in_the_screenshots() {
 
 #[test]
 fn a_resize_changes_the_target() {
+    let _turn = one_engine_at_a_time();
     if !has_gpu() {
         return;
     }

@@ -1,0 +1,18 @@
+[package]
+name = "efevm-aot-harness"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Test support: loads efevm-aot objects at run time so tests can execute modules built on the fly"
+publish = false
+
+# Only ever a dev-dependency: the engine and games never load native code from a file.
+[target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
+efevm = { path = "../efevm" }
+efevm-jit = { path = "../efevm-jit" }
+efevm-aot = { path = "../efevm-aot" }
+libloading = "0.8"
+
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"

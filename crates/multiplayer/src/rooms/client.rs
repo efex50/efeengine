@@ -55,14 +55,38 @@ struct Shared {
     inbox: VecDeque<TransportEvent>,
     /// The session disconnected by itself.
     ended: bool,
+    /// Lobby messages the transport would not take yet, and when each is given up.
+    unsent: VecDeque<(Message, Duration)>,
+    now: Duration,
+    retry_for: Duration,
 }
 
 impl Shared {
     fn send_lobby(&mut self, message: &Message) {
+        if self.server.is_some() {
+            self.unsent.push_back((message.clone(), self.now + self.retry_for));
+            self.send_unsent();
+        }
+    }
+
+    /// In order; what is refused with `WouldBlock` is tried again on the next call.
+    fn send_unsent(&mut self) {
         let Some(server) = self.server else { return };
-        let data = encode(&Header::default(), message).into();
-        if let Err(e) = self.transport.send(server, Channel::Control, data).and_then(|()| self.transport.flush()) {
-            log::warn!("room client transport: {e}");
+        while let Some((message, until)) = self.unsent.front() {
+            if self.now > *until {
+                log::warn!("room client: a lobby message could not be sent in time");
+            } else {
+                let data = encode(&Header::default(), message).into();
+                match self.transport.send(server, Channel::Control, data) {
+                    Err(TransportError::WouldBlock) => return,
+                    Err(e) => log::warn!("room client transport: {e}"),
+                    Ok(()) => {}
+                }
+            }
+            self.unsent.pop_front();
+            if let Err(e) = self.transport.flush() {
+                log::warn!("room client transport: {e}");
+            }
         }
     }
 }
@@ -136,6 +160,9 @@ impl RoomClient {
             epoch: None,
             inbox: VecDeque::new(),
             ended: false,
+            unsent: VecDeque::new(),
+            now: Duration::ZERO,
+            retry_for: config.limits.handshake_timeout,
         }));
         let rooms = Self {
             shared: shared.clone(),
@@ -196,6 +223,11 @@ impl RoomClient {
     fn update<I: NetInput>(&mut self, session: &mut ClientSession<I>, engine: &mut Engine) {
         self.now = Duration::from_secs_f64(engine.time().elapsed());
         let shared = self.shared.clone();
+        {
+            let mut s = lock(&shared);
+            s.now = self.now;
+            s.send_unsent();
+        }
         if std::mem::take(&mut lock(&shared).ended)
             && let Some(room) = self.room.take()
         {
@@ -216,6 +248,7 @@ impl RoomClient {
                 Ok(Some(TransportEvent::Disconnected(_))) => {
                     let mut s = lock(&shared);
                     s.server = None;
+                    s.unsent.clear();
                     if s.epoch.take().is_some() {
                         s.inbox.clear();
                     }
@@ -233,6 +266,8 @@ impl RoomClient {
         }
         if self.pending.as_ref().is_some_and(|(_, since)| self.now.saturating_sub(*since) > self.limits.handshake_timeout) {
             self.pending = None;
+            // a request that never left must not be answered later
+            lock(&shared).unsent.retain(|(m, _)| !matches!(m, Message::RoomJoin { .. }));
             self.events.push(RoomEvent::Refused(RoomReason::Timeout));
         }
         if lock(&shared).epoch.is_none() {

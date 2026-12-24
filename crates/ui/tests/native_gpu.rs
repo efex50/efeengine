@@ -4,17 +4,12 @@
 #![cfg(all(feature = "iced", not(target_arch = "wasm32")))]
 
 use efeengine_core::input::{ElementState, InputEvent, InputEventKind, Key, KeyCode, Modifiers, NamedKey};
-use efeengine_core::render::Gpu;
-use efeengine_core::wgpu;
+use efeengine_core::render::{ClearRenderer, Frame2D, OffscreenGpu, TextureChanges};
 use efeengine_ui::native::IcedBackend;
 use efeengine_ui::{Layer, UiBackend, UiBackendCx, UiSignal, UiSignalKind, UiTree, UiValue, WidgetId};
 
 struct Rig {
-    instance: wgpu::Instance,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    adapter: wgpu::Adapter,
-    target: wgpu::TextureView,
+    off: OffscreenGpu,
     be: IcedBackend,
     tree: UiTree,
 }
@@ -23,39 +18,12 @@ const SIZE: (u32, u32) = (640, 480);
 
 impl Rig {
     fn new(tree: UiTree) -> Rig {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::from_env().unwrap_or_default(),
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).expect("adapter");
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
-        let tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: None,
-            size: wgpu::Extent3d { width: SIZE.0, height: SIZE.1, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        });
-        let target = tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let off = OffscreenGpu::new(SIZE).expect("a GPU adapter");
         let mut be = IcedBackend::new();
         let mut cx = UiBackendCx::new((SIZE.0 as f32, SIZE.1 as f32), 1.0);
         be.init(&mut cx);
-        let gpu = Gpu {
-            window: 0,
-            device: &device,
-            queue: &queue,
-            adapter: &adapter,
-            instance: &instance,
-            backend: adapter.get_info().backend,
-            surface_format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            size: SIZE,
-            scale_factor: 1.0,
-        };
-        be.gpu_init(&gpu);
-        let mut rig = Rig { instance, device, queue, adapter, target, be, tree };
+        be.gpu_init(&off.gpu());
+        let mut rig = Rig { off, be, tree };
         rig.sync();
         rig
     }
@@ -68,18 +36,7 @@ impl Rig {
     }
 
     fn frame(&mut self) {
-        let gpu = Gpu {
-            window: 0,
-            device: &self.device,
-            queue: &self.queue,
-            adapter: &self.adapter,
-            instance: &self.instance,
-            backend: self.adapter.get_info().backend,
-            surface_format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            size: SIZE,
-            scale_factor: 1.0,
-        };
-        self.be.render(&gpu, &self.target);
+        self.be.render(&self.off.gpu(), self.off.view());
     }
 
     fn send(&mut self, kind: InputEventKind) {
@@ -190,24 +147,21 @@ fn focus_and_text_survive_a_layer_inserted_below_and_a_reorder() {
 fn idle_frames_do_not_rebuild() {
     let (t, ..) = two_inputs();
     let mut rig = Rig::new(t);
-    // Warm up (first draws shape text), then time the frames: an unchanged interface takes the
-    // present-only path.
+    // Warm up (first draws shape text), then count: an unchanged interface takes the present-only
+    // path. (Timing the two paths is no check: GPU submission dominates both.)
     for _ in 0..5 {
         rig.frame();
     }
-    let t0 = std::time::Instant::now();
-    for _ in 0..200 {
+    let warm = rig.be.rebuild_count();
+    for _ in 0..50 {
         rig.frame();
     }
-    let idle = t0.elapsed() / 200;
-    let t0 = std::time::Instant::now();
-    for _ in 0..200 {
+    assert_eq!(rig.be.rebuild_count(), warm, "an unchanged interface was rebuilt");
+    for _ in 0..50 {
         rig.sync_dirty();
         rig.frame();
     }
-    let active = t0.elapsed() / 200;
-    eprintln!("idle {idle:?} per frame, active {active:?} per frame");
-    assert!(idle < active, "idle {idle:?} should be cheaper than active {active:?}");
+    assert_eq!(rig.be.rebuild_count(), warm + 50, "a changed interface is rebuilt every frame");
 }
 
 impl Rig {
@@ -215,4 +169,24 @@ impl Rig {
     fn sync_dirty(&mut self) {
         self.be.resize((SIZE.0 as f32, SIZE.1 as f32), 1.0);
     }
+}
+
+#[test]
+#[ignore = "needs a GPU (wgpu adapter)"]
+fn the_placeholder_and_the_composition_are_drawn() {
+    let mut t = UiTree::new();
+    let top = t.layer("top", Layer::top_left(0));
+    let _ = t.text_input(top, "").placeholder("MMMM");
+    let mut rig = Rig::new(t);
+    // Light pixels where the text of the field is, above the underline.
+    let ink = |rig: &mut Rig| {
+        rig.off.render_2d(&mut ClearRenderer, &Frame2D::default(), &TextureChanges::default());
+        rig.frame();
+        let px = rig.off.read_rgba8();
+        (8..22).flat_map(|y| (10..80).map(move |x| (y * SIZE.0 + x) as usize * 4)).filter(|i| px[*i] > 90).count()
+    };
+    assert!(ink(&mut rig) > 40, "no placeholder");
+    rig.key(KeyCode::Tab, NamedKey::Tab, Modifiers::NONE);
+    rig.send(InputEventKind::TextEditing { text: "MMMM".into(), cursor: 4, len: 0 });
+    assert!(ink(&mut rig) > 40, "no preedit text");
 }

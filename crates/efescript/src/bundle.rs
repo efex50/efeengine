@@ -10,6 +10,9 @@ use std::path::Path;
 /// The last 8 bytes of a bundle.
 pub const MAGIC: [u8; 8] = *b"EFVMBNDL";
 const TRAILER: usize = 16;
+const TRAILER_LEN: u64 = 16;
+/// The largest runner executable `bundle` copies (debug builds are large).
+const MAX_RUNNER: u64 = 1024 * 1024 * 1024;
 
 #[derive(Debug)]
 pub enum BundleError {
@@ -39,19 +42,18 @@ impl fmt::Display for BundleError {
 
 impl std::error::Error for BundleError {}
 
-fn io_err(what: &str, e: std::io::Error) -> BundleError {
+fn io_err(what: &str, e: &std::io::Error) -> BundleError {
     BundleError::Io(format!("error: {what}: {e}"))
 }
 
 /// Interprets a 16-byte trailer for a file of `file_len` bytes.
 fn check_trailer(trailer: &[u8; TRAILER], file_len: u64) -> Result<Option<u64>, BundleError> {
-    if trailer[8..] != MAGIC {
+    let [l0, l1, l2, l3, l4, l5, l6, l7, magic @ ..] = *trailer;
+    if magic != MAGIC {
         return Ok(None);
     }
-    let mut l = [0u8; 8];
-    l.copy_from_slice(&trailer[..8]);
-    let len = u64::from_le_bytes(l);
-    let max = file_len - TRAILER as u64;
+    let len = u64::from_le_bytes([l0, l1, l2, l3, l4, l5, l6, l7]);
+    let max = file_len.saturating_sub(TRAILER_LEN);
     if len > max {
         return Err(BundleError::BadLength { len, max });
     }
@@ -61,20 +63,19 @@ fn check_trailer(trailer: &[u8; TRAILER], file_len: u64) -> Result<Option<u64>, 
 /// Finds the embedded module: `Ok(Some((start, len)))`, `Ok(None)` without a trailer magic,
 /// `Err` when the magic is present with an impossible length.
 pub fn find_payload(exe_bytes: &[u8]) -> Result<Option<(usize, usize)>, BundleError> {
-    let n = exe_bytes.len();
-    if n < TRAILER {
-        return Ok(None);
-    }
-    let mut t = [0u8; TRAILER];
-    t.copy_from_slice(&exe_bytes[n - TRAILER..]);
-    Ok(check_trailer(&t, n as u64)?.map(|len| (n - TRAILER - len as usize, len as usize)))
+    let Some((body, t)) = exe_bytes.split_last_chunk::<TRAILER>() else { return Ok(None) };
+    let file_len = u64::try_from(exe_bytes.len()).unwrap_or(u64::MAX);
+    let Some(len) = check_trailer(t, file_len)? else { return Ok(None) };
+    // `check_trailer` bounds the length by the bytes before the trailer.
+    let len = usize::try_from(len).unwrap_or(usize::MAX).min(body.len());
+    Ok(Some((body.len().saturating_sub(len), len)))
 }
 
 /// The runner part without an existing payload and trailer (identity when there is none or
 /// the trailer is corrupt).
 pub fn strip_payload(exe_bytes: &[u8]) -> &[u8] {
     match find_payload(exe_bytes) {
-        Ok(Some((start, _))) => &exe_bytes[..start],
+        Ok(Some((start, _))) => exe_bytes.get(..start).unwrap_or(exe_bytes),
         _ => exe_bytes,
     }
 }
@@ -82,10 +83,10 @@ pub fn strip_payload(exe_bytes: &[u8]) -> &[u8] {
 /// Builds a bundle; an existing payload of `runner` is dropped first.
 pub fn make_bundle(runner: &[u8], module: &[u8]) -> Vec<u8> {
     let runner = strip_payload(runner);
-    let mut out = Vec::with_capacity(runner.len() + module.len() + TRAILER);
+    let mut out = Vec::with_capacity(runner.len().saturating_add(module.len()).saturating_add(TRAILER));
     out.extend_from_slice(runner);
     out.extend_from_slice(module);
-    out.extend_from_slice(&(module.len() as u64).to_le_bytes());
+    out.extend_from_slice(&u64::try_from(module.len()).unwrap_or(u64::MAX).to_le_bytes());
     out.extend_from_slice(&MAGIC);
     out
 }
@@ -93,17 +94,17 @@ pub fn make_bundle(runner: &[u8], module: &[u8]) -> Vec<u8> {
 /// Writes `runner + module + trailer` to `out` (mode 0o755 on Unix). Refuses to overwrite
 /// the runner itself.
 pub fn write_bundle(runner_path: &Path, module: &[u8], out: &Path) -> Result<(), BundleError> {
-    let runner = std::fs::read(runner_path).map_err(|e| io_err(&format!("{}", runner_path.display()), e))?;
+    let runner = crate::read::bytes(runner_path, MAX_RUNNER).map_err(|e| io_err(&format!("{}", runner_path.display()), &e))?;
     if let (Ok(a), Ok(b)) = (std::fs::canonicalize(runner_path), std::fs::canonicalize(out)) {
         if a == b {
             return Err(BundleError::SameAsRunner(out.display().to_string()));
         }
     }
-    std::fs::write(out, make_bundle(&runner, module)).map_err(|e| io_err(&format!("{}", out.display()), e))?;
+    std::fs::write(out, make_bundle(&runner, module)).map_err(|e| io_err(&format!("{}", out.display()), &e))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(out, std::fs::Permissions::from_mode(0o755)).map_err(|e| io_err(&format!("{}", out.display()), e))?;
+        std::fs::set_permissions(out, std::fs::Permissions::from_mode(0o755)).map_err(|e| io_err(&format!("{}", out.display()), &e))?;
     }
     Ok(())
 }
@@ -111,21 +112,22 @@ pub fn write_bundle(runner_path: &Path, module: &[u8], out: &Path) -> Result<(),
 /// Reads the module embedded in the running executable, if any. Only the trailer is read
 /// first, so a normal start does not read the whole file.
 pub fn embedded_module_of_current_exe() -> Result<Option<Vec<u8>>, BundleError> {
-    let exe = std::env::current_exe().map_err(|e| io_err("cannot locate the executable", e))?;
+    let exe = std::env::current_exe().map_err(|e| io_err("cannot locate the executable", &e))?;
     let what = exe.display().to_string();
-    let mut f = std::fs::File::open(&exe).map_err(|e| io_err(&what, e))?;
-    let file_len = f.metadata().map_err(|e| io_err(&what, e))?.len();
-    if file_len < TRAILER as u64 {
-        return Ok(None);
-    }
+    let mut f = std::fs::File::open(&exe).map_err(|e| io_err(&what, &e))?;
+    let file_len = f.metadata().map_err(|e| io_err(&what, &e))?.len();
+    let Some(before_trailer) = file_len.checked_sub(TRAILER_LEN) else { return Ok(None) };
     let mut t = [0u8; TRAILER];
-    f.seek(SeekFrom::Start(file_len - TRAILER as u64)).map_err(|e| io_err(&what, e))?;
-    f.read_exact(&mut t).map_err(|e| io_err(&what, e))?;
+    f.seek(SeekFrom::Start(before_trailer)).map_err(|e| io_err(&what, &e))?;
+    f.read_exact(&mut t).map_err(|e| io_err(&what, &e))?;
     let Some(len) = check_trailer(&t, file_len)? else { return Ok(None) };
-    let start = file_len - TRAILER as u64 - len;
-    f.seek(SeekFrom::Start(start)).map_err(|e| io_err(&what, e))?;
-    let mut buf = vec![0u8; len as usize];
-    f.read_exact(&mut buf).map_err(|e| io_err(&what, e))?;
+    let start = before_trailer.saturating_sub(len);
+    f.seek(SeekFrom::Start(start)).map_err(|e| io_err(&what, &e))?;
+    let Some(len) = usize::try_from(len).ok().filter(|_| len <= crate::read::MAX_BINARY) else {
+        return Err(BundleError::BadLength { len, max: crate::read::MAX_BINARY });
+    };
+    let mut buf = vec![0u8; len];
+    f.read_exact(&mut buf).map_err(|e| io_err(&what, &e))?;
     Ok(Some(buf))
 }
 

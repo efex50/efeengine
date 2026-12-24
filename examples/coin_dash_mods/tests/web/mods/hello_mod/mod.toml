@@ -1,0 +1,7 @@
+[mod]
+id = "hello_mod"
+version = "1.0.0"
+game = "coin_dash_mods"
+
+[permissions]
+namespaces = ["engine.log"]

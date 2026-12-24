@@ -13,10 +13,13 @@ ron = "0.12.3"
 serde = "1.0.229"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3.107"
 wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4.80"
 
 [dev-dependencies]
+# the mod tests pack packages (the writer is behind this feature)
+efemod = { path = "../efemod", features = ["write"] }
 # The browser test game has a window.
 efeengine-core = { path = "../core" }
 

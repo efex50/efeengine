@@ -8,12 +8,15 @@
 | Path | `crates/efevm-jit` |
 | Kind | library (`src/lib.rs`), plus a benchmark example (`examples/bench.rs`) and integration tests |
 | Depends on (workspace) | `efevm` (`[dev-dependencies]`: `efescript`, `efa`) |
-| Used by | `efeengine-core` (optional, feature `jit`), `efevm` (dev-dependency for `EFEVM_TEST_BACKEND=jit`), `efe-wasm` (dev-dependency) |
+| Used by | `efevm-aot` (the same lowering, into objects), `efeengine-core` (optional, features `jit` / `aot`), `efevm` (dev-dependency for `EFEVM_TEST_BACKEND=jit`), `efe-wasm` (dev-dependency) |
 | Key external deps | `cranelift-codegen`, `cranelift-frontend`, `cranelift-jit`, `cranelift-module`, `cranelift-native` pinned to `=0.137.2` (only for `not(target_arch = "wasm32")`), `blake3` (cache keys) |
 | Features | none |
 | Targets | native 64-bit hosts with a Cranelift ISA. On `wasm32` the library body is `#![cfg(not(target_arch = "wasm32"))]`, so it is empty and Cranelift dependencies are not built. |
 | Safety | all `unsafe` lives here (calling generated code, raw context pointers, `JITModule::free_memory`); every block has a `// SAFETY:` comment. `efevm` stays `#![forbid(unsafe_code)]`. |
 | Tests | 10 integration test files in `tests/` (`cache`, `calls`, `charge_frames`, `debugger`, `examples`, `fuzz`, `limits`, `memory`, `ops`, `smoke`) plus shared helpers in `tests/common/` |
+
+## Modules
+`abi.rs` (the helper table `HELPERS`, `HELPER_ABI`, `helper_table_hash`) is below `lower.rs` and `compile.rs`; `aot.rs` (`AotModule`, `load_aot`, `enable_aot`, the refusal reasons `AotMismatch`) turns code linked into the application into a `JitCode` (docs/JIT.md, "AOT"). `tests/aot.rs` compares that code with the interpreter.
 
 ## Public API
 ```rust

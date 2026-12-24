@@ -123,6 +123,26 @@ fn worlds_stay_equal_over_random_changes() {
 }
 
 #[test]
+fn worlds_stay_equal_over_random_changes_under_a_budget() {
+    let config = Config { budget: Some(600), ..Config::default() };
+    let mut h = Harness::new(conditions(40, 30, 0.1), 2, config, Replicate::LATEST);
+    h.run_until_playing();
+    let mut r = Rng(1234);
+    for tick in 1..=1000 {
+        scramble(h.server.world_mut(), &mut r);
+        h.step();
+        if tick % 200 == 0 {
+            h.steps(400);
+            let want = expected(&h.server);
+            assert!(want.len() > 2, "the test must have something to compare");
+            for i in 0..2 {
+                assert_eq!(client_picture(&h, i), want, "client {i} at tick {tick}");
+            }
+        }
+    }
+}
+
+#[test]
 fn an_unchanged_world_sends_empty_deltas() {
     let mut h = Harness::new(conditions(10, 0, 0.0), 1, Config::default(), Replicate::LATEST);
     h.run_until_playing();

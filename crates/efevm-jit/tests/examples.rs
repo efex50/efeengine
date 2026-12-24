@@ -16,11 +16,20 @@ struct Run {
     cap: Cap,
 }
 
+/// The JIT, or with `EFEVM_TEST_BACKEND=aot` the ahead-of-time code.
+fn native<H: 'static>(inst: &mut Instance<H>, opts: &JitOptions) {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    if std::env::var("EFEVM_TEST_BACKEND").is_ok_and(|v| v.eq_ignore_ascii_case("aot")) {
+        return efevm_aot_harness::enable(inst, opts).expect("aot");
+    }
+    enable(inst, opts).expect("jit");
+}
+
 fn make(prog: &run_v2::Program, jit: bool, input: &[u8]) -> Run {
     let imports = std_registry::<Cap>(&StdOptions::default()).imports();
     let mut inst = Instance::new(&prog.module, &imports, Limits::default()).expect("link");
     if jit {
-        enable(&mut inst, &JitOptions { verify: true, ..Default::default() }).expect("jit");
+        native(&mut inst, &JitOptions { verify: true, ..Default::default() });
     }
     let cap = CaptureHost::shared();
     let env = StdEnv::with_input(cap.clone(), input.to_vec());

@@ -1,6 +1,6 @@
 //! The client. Move with WASD or the arrow keys, Esc quits.
 //!
-//! `net_game_client [--connect 127.0.0.1:7777] [--transport tcp] [--name NAME] [--bot]
+//! `net_game_client [--connect 127.0.0.1:7777] [--transport tcp|udp|ws] [--name NAME] [--bot]
 //! [--headless [--until-coins N]] [--seconds S]`
 
 use std::process::ExitCode;

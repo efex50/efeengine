@@ -1,10 +1,11 @@
-//! The per-frame system. It advances bar and floating animations, despawns finished labels, and
-//! copies what the overlay needs into a [`Snapshot`]: owned data, no world borrows, so drawing
-//! does not touch the ECS.
+//! The per-frame systems. [`animate`] advances bar and floating animations and despawns finished
+//! labels; [`run`] copies what the overlay needs into a [`Snapshot`]: owned data, no world borrows,
+//! so drawing does not touch the ECS.
 
 use std::collections::HashSet;
 
 use efeengine_core::prelude::*;
+use efeengine_core::render::{CameraView, RenderFrame};
 
 use crate::components::{Anchor, Anchor2D, Bar2D, Color, Container2D, Floating2D, Rect2D, Sprite2D, Text2D};
 
@@ -50,9 +51,8 @@ pub fn approach(value: f32, target: f32, step: f32) -> f32 {
     if value < target { (value + step).min(target) } else { (value - step).max(target) }
 }
 
-/// Advances bars and floating labels by `dt` seconds, despawns expired labels, and refreshes the
-/// snapshot. Runs in `PostUpdate`, after the game has moved things.
-pub fn run(cx: &mut Ctx<'_>, snap: &mut Snapshot) {
+/// Advances bars and floating labels and despawns expired labels. Runs in `PostUpdate`.
+pub fn animate(cx: &mut Ctx<'_>) {
     let dt = cx.time.delta().max(0.0);
 
     for bar in cx.world.query_mut::<&mut Bar2D>() {
@@ -75,8 +75,13 @@ pub fn run(cx: &mut Ctx<'_>, snap: &mut Snapshot) {
     for e in expired {
         cx.commands.despawn(e);
     }
+}
 
-    snap.cameras = active_cameras(cx.world);
+/// Refreshes the snapshot. Runs in `RenderExtract` after the engine's own extract, so anchors and
+/// cameras are read from the same state as the sprites of that frame: transforms are propagated and
+/// anything that adjusts `GlobalTransform` afterwards has run.
+pub fn run(cx: &mut Ctx<'_>, snap: &mut Snapshot) {
+    snap.cameras = cx.resources.get::<RenderFrame>().map(|f| cameras(&f)).unwrap_or_default();
 
     // Children of a container are drawn by it, never as roots of their own.
     let mut nested: HashSet<Entity> = HashSet::new();
@@ -115,23 +120,10 @@ pub fn pose(world: &World, e: Entity) -> Option<(Vec2, f32)> {
     world.get::<&Transform>(e).ok().map(|t| (t.position, t.rotation))
 }
 
-/// The active 2D camera of each window: among the cameras with `kind` 0 and `active` set that
-/// target that window, the one with the lowest entity id.
-fn active_cameras(world: &World) -> Vec<(u32, CamView)> {
-    let mut best: Vec<(u32, u32, CamView)> = Vec::new();
-    for (e, cam) in world.query::<(Entity, &Camera)>().iter() {
-        if cam.kind != Camera::ORTHOGRAPHIC || cam.active == 0 {
-            continue;
-        }
-        let Some((position, rotation)) = pose(world, e) else { continue };
-        let view = CamView { position, rotation, zoom: cam.zoom };
-        match best.iter_mut().find(|(w, _, _)| *w == cam.target) {
-            Some(slot) if e.id() < slot.1 => *slot = (cam.target, e.id(), view),
-            Some(_) => {}
-            None => best.push((cam.target, e.id(), view)),
-        }
-    }
-    best.into_iter().map(|(w, _, v)| (w, v)).collect()
+/// The 2D camera the renderer uses for each window.
+fn cameras(frame: &RenderFrame) -> Vec<(u32, CamView)> {
+    let view = |c: &CameraView| (c.target, CamView { position: c.position, rotation: c.rotation, zoom: c.zoom });
+    frame.d2.camera.iter().chain(frame.windows.iter().filter_map(|w| w.d2.camera.as_ref())).map(view).collect()
 }
 
 /// Copies an entity's element into an [`Item`]. A container copies its children too; `depth`

@@ -39,7 +39,9 @@ impl ModSource for VecSource {
 }
 
 fn load_packages(e: &mut Engine, packages: Vec<(String, Vec<u8>)>) -> LoadReport {
-    e.add_mod_source(VecSource(packages.into_iter().map(|(label, b)| ModItem { label, body: ModBody::Package(b) }).collect()));
+    e.add_mod_source(VecSource(
+        packages.into_iter().map(|(label, b)| ModItem { label, body: ModBody::Package(b), user_provided: false }).collect(),
+    ));
     e.load_mods()
 }
 
