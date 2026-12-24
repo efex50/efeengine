@@ -206,6 +206,8 @@ Goal: a 2D renderer first (4A), then 3D (4B). Each one renders, animates and res
 
 ### Phase 4B: 3D renderer (after 4A)
 
+Design: [`docs/reports/2026-12-25-3d-renderer.md`](docs/reports/2026-12-25-3d-renderer.md) (nothing built yet).
+
 Must keep working on WebGL2 (wasm). WebGL2 has downlevel limits: no storage buffers, no compute, small uniform buffers (16 KB minimum), and smaller texture sizes. Check each task against them.
 
 - [ ] 4B.1 **[S] Perspective camera.** A `Camera` component (view and projection, from `Transform`), with the aspect ratio kept on resize. _Done when_ a rotating cube keeps its shape after a window resize.
