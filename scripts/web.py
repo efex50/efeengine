@@ -186,9 +186,17 @@ def build(example, release=False, dry=False):
                 (out / rel).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(f, out / rel)
                 print(f"    override: {rel.as_posix()}")
+    brand(example, src, out)
     # Last: it hashes everything emitted above.
     finalize_pwa(out)
     return out
+
+
+def brand(example, example_dir, out):
+    """Apply the example's .efproj (web manifest, meta tags, icons). One implementation, in
+    xtask (xtask/src/branding.rs), so both frontends give the same bytes."""
+    if any(example_dir.glob("*.efproj")):
+        run(["cargo", "run", "-q", "-p", "xtask", "--", "pwa-meta", example, str(out)], cwd=ROOT)
 
 
 def copy_template(tpl, out, crate, title):

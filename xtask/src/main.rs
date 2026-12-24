@@ -4,6 +4,7 @@
 //! terminal to pick an example and run it native or on the web.
 
 mod api;
+mod branding;
 mod capture;
 mod content;
 mod mods;
@@ -85,6 +86,10 @@ enum Cmd {
         #[arg(long)]
         jit: bool,
     },
+    /// Apply examples/<example>/*.efproj (web app manifest, meta tags, icons) to an assembled
+    /// site. Part of every web build; scripts/web.py calls it.
+    #[command(hide = true)]
+    PwaMeta { example: String, out: PathBuf },
     /// Release web build ready to publish (dist/<example>/, with <example>.efapi and mods/).
     Dist { example: Option<String> },
     /// Pack examples/<example>/mods/*/ into .efmod packages (target/mods/<example>/).
@@ -233,6 +238,7 @@ fn real_main(cli: Cli) -> Result<()> {
             }
             api::api_export(&project, &ex, output, release, static_sdl, jit)
         }
+        Cmd::PwaMeta { example, out } => branding::apply(&root().join("examples").join(&example), &out, &example),
         Cmd::Dist { example } => {
             need_local("dist")?;
             let project = Project::load()?;
