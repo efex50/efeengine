@@ -8,9 +8,11 @@ Page shell used by `scripts/web.sh` to publish an example as a wasm web app.
   looks up), a fullscreen button, a notice area and the loading / click-to-start / error panels.
   Dark background, no page scroll, `touch-action: none`, context menu blocked on the canvas.
   `<div id="ui">` follows the canvas: the layer `efeengine-ui` builds its widgets in (see below).
+- `variant.js`: which wasm package runs (`pkg/mt` with threads, `pkg/st` without) and loading it.
+- `pwa.js`: service worker, install, update, wake lock. `embed.js`, `host.js`: inside a frame.
 - `main.js`: drives start-up (a `CONFIG` object at the top holds the switches):
-  1. environment checks (WebAssembly, WebGPU / WebGL2, cross-origin isolation),
-  2. downloads `pkg/{{CRATE}}_bg.wasm` with a progress bar (Content-Length; indeterminate when
+  1. environment checks (WebAssembly, WebGPU / WebGL2, a package that can run),
+  2. downloads `pkg/<mt|st>/{{CRATE}}_bg.wasm` with a progress bar (Content-Length; indeterminate when
      it is missing or compressed) and instantiates it through the wasm-bindgen glue,
   3. optional "Click to start" overlay, then `__engine_start({ wasmJsPath, ... })`,
   4. error screens, fullscreen, pause on hidden tab.
@@ -26,7 +28,7 @@ Page shell used by `scripts/web.sh` to publish an example as a wasm web app.
 - `manifest.webmanifest`, `icons/`: web app manifest and placeholder icons.
 - `embed.html`: documented iframe snippet for portals (not needed by the game itself).
 - `favicon.ico`
-- `_headers`: COOP/COEP/CORP and `no-cache` headers in Netlify / Cloudflare Pages format.
+- `_headers`: isolation, embedding and `no-cache` headers in Netlify / Cloudflare Pages format.
 
 ## Switches (top of `main.js`, or `data-*` on `<body>`)
 
@@ -37,6 +39,7 @@ Page shell used by `scripts/web.sh` to publish an example as a wasm web app.
 | `fullscreenShortcut` | `"Alt+Enter"` | | `""` disables it |
 | `pauseWhenHidden` | `true` | `data-pause-hidden="off"` | send `Message::Stop` / `Message::Start` on `visibilitychange` |
 | `serviceWorker` | `true` | `data-sw="off"` | register `sw.js` (offline, updates, COOP/COEP) |
+| `hostOrigins` | `[]` | `data-host-origin="https://..."` | pages that may pause and mute the game in a frame (docs/WEB_EMBEDDING.md) |
 | `coiFallback` | `true` | `data-coi-fallback="off"` | use `coi-serviceworker.min.js` when `sw.js` cannot install |
 
 The engine start-up config (`threads`, `canvasId`, `uiLayerId`, `graphicsBackend`, ...) is `ENGINE_CONFIG`.
@@ -64,9 +67,9 @@ The window's size follows the element's CSS size; the window's UI layer is creat
 
 ## Behaviour notes
 
-- Not cross-origin isolated: the wasm uses shared memory and cannot be instantiated, so the page
-  stops with an error screen that names the headers to send (or says why the service worker could
-  not add them). `data-require-isolation="off"` skips the check for a build without threads.
+- Not cross-origin isolated: the page runs the `pkg/st` package. A build with only `pkg/mt`
+  cannot (shared memory), and stops with an error screen that names the headers to send (or says
+  why the service worker could not add them).
 - No WebGPU: the engine falls back to WebGL2 (`graphicsBackend` `auto`/`webgpu`), shown as a
   notice. With neither WebGPU nor WebGL2 (or `webgl` requested without WebGL2) an error screen is shown.
 - Errors: wasm fetch / compile failure, `window.onerror`, `unhandledrejection` and Rust panics
@@ -151,7 +154,8 @@ against a server without COOP/COEP (Playwright; Firefox needs a display for WebG
 
 The web build writes `asset-manifest.json` (SHA-256 of every served file; not the two workers,
 itself or `_headers`) and stamps its `build_hash` into `sw.js`. `sw.js` caches those files in
-`efe-app:<scope>:<build_hash>`; an update downloads only changed files, then waits. The page shows
+`efe-app:<scope>:<build_hash>`, of the two wasm packages only the one the page asked for
+(`{type: "efe-variant"}`); an update downloads only changed files, then waits. The page shows
 "Update available" and switches on "Reload" (or after all its tabs are closed).
 
 A page keeps the build it was loaded from, its `asset-manifest.json` included, until it reloads.
@@ -191,12 +195,16 @@ The engine's thread pool needs `SharedArrayBuffer`, so every response should car
     Cross-Origin-Opener-Policy: same-origin
     Cross-Origin-Embedder-Policy: require-corp
 
+and, for frames and portals, `Document-Isolation-Policy`, `Cross-Origin-Resource-Policy:
+cross-origin` and `Content-Security-Policy: frame-ancestors *` (what that allows:
+docs/WEB_EMBEDDING.md).
+
 - Local: `scripts/serve.py` (used by `scripts/web.sh serve`) does this.
 - Netlify / Cloudflare Pages: `_headers` is picked up automatically.
 - Hosts without custom headers (GitHub Pages): `sw.js` serves same-origin responses with the
   headers. `main.js` waits for the first install and reloads the page once (needs https or
   localhost).
-- Without any of this the page shows the isolation error.
+- Without any of this the page runs without threads (or shows the isolation error, without `pkg/st`).
 
 ### Fallback worker
 
@@ -214,14 +222,12 @@ page anyway, and the next reload then hangs. A working `sw.js` is never replaced
 an installed game leaves the old version running.
 
 The fallback sends `Cross-Origin-Embedder-Policy: credentialless` to Chromium and Firefox and
-`require-corp` elsewhere; `sw.js` and `_headers` always send `require-corp`.
+`require-corp` elsewhere; `sw.js` and `_headers` always send `require-corp`. With a `pkg/st`
+package a worker that takes more than 20 seconds is not waited for.
 
 In a frame it is only used when the top page is same-origin and isolated: under a page that is not
-isolated no worker can isolate the frame, and the error screen says that the game is embedded.
+isolated no worker can isolate the frame.
 
 ## Embedding in an iframe
 
-See `embed.html`: `allow="fullscreen; gamepad; cross-origin-isolated; autoplay"`. For threads the
-parent page must be cross-origin isolated too, and a cross-origin game must send
-`Cross-Origin-Resource-Policy: cross-origin` (change `_headers`). Avoid `sandbox`; if used, give it
-`allow-scripts allow-same-origin allow-pointer-lock`, otherwise workers and SharedArrayBuffer break.
+`docs/WEB_EMBEDDING.md`: the snippet, what differs in a frame, the host page API and the headers.

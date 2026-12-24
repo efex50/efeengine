@@ -14,7 +14,7 @@ export const session = {
 }
 
 /** A frame whose embedding page is not known to be isolated: no worker here can change that. */
-function embeddedWithoutIsolation() {
+export function embeddedWithoutIsolation() {
     if (window.self === window.top) return false
     try { return window.top.crossOriginIsolated !== true } catch { return true } // cross-origin parent
 }

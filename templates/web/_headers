@@ -1,7 +1,9 @@
 /*
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: require-corp
-  Cross-Origin-Resource-Policy: same-origin
+  Cross-Origin-Resource-Policy: cross-origin
+  Document-Isolation-Policy: isolate-and-require-corp
+  Content-Security-Policy: frame-ancestors *
 /sw.js
   Cache-Control: no-cache
 /asset-manifest.json

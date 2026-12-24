@@ -60,7 +60,7 @@ extern "C" {
     pub(super) fn efeRemembered(key: &str) -> Option<String>;
     pub(super) fn efeRemember(key: &str, value: &str);
     #[wasm_bindgen(catch)]
-    pub(super) async fn efePwaHandshake(timeout_ms: f64) -> std::result::Result<JsValue, JsValue>;
+    pub(super) async fn efePwaHandshake(timeout_ms: f64, variant: &str) -> std::result::Result<JsValue, JsValue>;
 }
 
 /// Maps a JavaScript exception by its `name`.
