@@ -7,6 +7,7 @@
 use efevm::{ExportKind, FuncType, Inst, Module, ModuleData, Op, Shape, ValType};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use crate::escape::inline;
 use crate::num::{low_i32, to_u32, to_usize};
 
 const RESERVED: &[&str] = &[
@@ -30,8 +31,8 @@ pub fn disassemble_data(d: &ModuleData) -> String {
     for imp in &d.imports {
         let (text, changed) = import_name(&imp.namespace, &imp.name);
         if changed {
-            imports_group
-                .push(format!("; warning: import \"{}.{}\" is not a valid qualified name, printed as {}", imp.namespace, imp.name, text));
+            let written = inline(&format!("{}.{}", imp.namespace, imp.name)).into_owned();
+            imports_group.push(format!("; warning: import \"{written}\" is not a valid qualified name, printed as {text}"));
         }
         let sig = d.types.get(to_usize(imp.type_idx));
         imports_group.push(format!("import {}{}", text, sig_text(sig)));
@@ -54,7 +55,7 @@ pub fn disassemble_data(d: &ModuleData) -> String {
     for e in &d.exports {
         if let ExportKind::Func(f) = e.kind {
             if to_usize(f) < nimports {
-                imports_group.push(format!("; warning: export \"{}\" of an import cannot be expressed", e.name));
+                imports_group.push(format!("; warning: export \"{}\" of an import cannot be expressed", inline(&e.name)));
             }
         }
     }
@@ -99,7 +100,7 @@ pub fn disassemble_data(d: &ModuleData) -> String {
         let name = gnames.get(gi).cloned().unwrap_or_else(|| format!("g{gi}"));
         for e in &d.exports {
             if matches!(e.kind, ExportKind::Global(x) if to_usize(x) == gi) && e.name != name {
-                globals_group.push(format!("; warning: export \"{}\" of global {} cannot be expressed", e.name, name));
+                globals_group.push(format!("; warning: export \"{}\" of global {} cannot be expressed", inline(&e.name), name));
             }
         }
         let init = match g.ty {
@@ -147,7 +148,7 @@ pub fn disassemble_data(d: &ModuleData) -> String {
     // for modules that have the section (reassemble with the same index to get it back).
     let api_group: Vec<String> = match &d.api {
         Some(api) => {
-            let ns: Vec<String> = api.namespaces.iter().map(|(n, v)| format!("{n}@{v}")).collect();
+            let ns: Vec<String> = api.namespaces.iter().map(|(n, v)| format!("{}@{v}", inline(n))).collect();
             vec![format!("; api fnv1a64:{:016x} {}", api.hash, ns.join(" ")).trim_end().to_string()]
         }
         None => Vec::new(),
@@ -515,7 +516,7 @@ fn function_lines(d: &ModuleData, abs: u32, f: &efevm::Function, fnames: &[Strin
             if e.name == name && !exported {
                 exported = true;
             } else {
-                out.push(format!("; warning: export \"{}\" of function {} cannot be expressed", e.name, name));
+                out.push(format!("; warning: export \"{}\" of function {} cannot be expressed", inline(&e.name), name));
             }
         }
     }

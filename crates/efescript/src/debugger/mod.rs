@@ -12,6 +12,8 @@ use efevm::{ExportKind, FiberId, Instance, Limits, LineEntry, Module};
 
 /// The most instructions one `continue` or `next` runs.
 const MAX_STEPS: u64 = 100_000_000;
+/// The longest command line `run_script` reads.
+const MAX_COMMAND: u64 = 4096;
 /// The largest `mem` dump.
 const MAX_DUMP: u64 = 64 * 1024 * 1024;
 
@@ -143,10 +145,16 @@ impl<H: 'static> Debugger<H> {
         while !self.ended {
             write!(out, "(efdb) ")?;
             out.flush()?;
-            let mut line = String::new();
-            if input.read_line(&mut line)? == 0 {
+            let mut bytes = Vec::new();
+            if std::io::Read::take(&mut *input, MAX_COMMAND).read_until(b'\n', &mut bytes)? == 0 {
                 break;
             }
+            if !bytes.ends_with(b"\n") && u64::try_from(bytes.len()) == Ok(MAX_COMMAND) {
+                input.skip_until(b'\n')?;
+                writeln!(out, "command line too long")?;
+                continue;
+            }
+            let line = String::from_utf8(bytes).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
             let trimmed = line.trim();
             if trimmed.is_empty() {
                 continue;

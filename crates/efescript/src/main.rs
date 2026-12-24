@@ -21,6 +21,7 @@
     )
 )]
 use efescript::asm::AsmOptions;
+use efescript::escape::{inline, listed};
 use efescript::host_std::{std_registry, StdEnv, StdOptions};
 use efescript::prelude::StdHost;
 use efevm::api::ApiIndex;
@@ -270,31 +271,32 @@ fn api_text(ix: &ApiIndex) -> String {
     use std::fmt::Write;
     let mut o = String::new();
     let game = if ix.game.is_empty() { "(unnamed)" } else { ix.game.as_str() };
+    let game = inline(game);
     let _ = writeln!(o, "API index of {game}, hash fnv1a64:{:016x}", ix.hash());
     let _ = writeln!(o, "\nnamespaces:");
     for n in &ix.namespaces {
-        let _ = writeln!(o, "  {} v{} (owner {})", n.name, n.version, n.owner);
+        let _ = writeln!(o, "  {} v{} (owner {})", inline(&n.name), n.version, inline(&n.owner));
         if !n.doc.is_empty() {
-            let _ = writeln!(o, "      {}", n.doc);
+            let _ = writeln!(o, "      {}", listed(&n.doc));
         }
     }
     let _ = writeln!(o, "\ntypes:");
     for t in &ix.types {
         let comp = t.component.map(|c| format!(", component id {c}")).unwrap_or_default();
-        let _ = writeln!(o, "  {} (size {}, align {}{comp}, owner {})", t.name, t.size, t.align, t.owner);
+        let _ = writeln!(o, "  {} (size {}, align {}{comp}, owner {})", inline(&t.name), t.size, t.align, inline(&t.owner));
         if !t.doc.is_empty() {
-            let _ = writeln!(o, "      {}", t.doc);
+            let _ = writeln!(o, "      {}", listed(&t.doc));
         }
         for f in &t.fields {
             let count = if f.count > 1 { format!(" x{}", f.count) } else { String::new() };
-            let doc = if f.doc.is_empty() { String::new() } else { format!("  {}", f.doc) };
-            let _ = writeln!(o, "      +{:<3} {}: {}{count}{doc}", f.offset, f.name, f.ty);
+            let doc = if f.doc.is_empty() { String::new() } else { format!("  {}", listed(&f.doc)) };
+            let _ = writeln!(o, "      +{:<3} {}: {}{count}{doc}", f.offset, inline(&f.name), f.ty);
         }
     }
     let _ = writeln!(o, "\nfunctions:");
     for f in &ix.functions {
-        let _ = writeln!(o, "  {}{}", f.qualified(), f.signature_text());
-        let _ = writeln!(o, "      {}", f.doc);
+        let _ = writeln!(o, "  {}", inline(&format!("{}{}", f.qualified(), f.signature_text())));
+        let _ = writeln!(o, "      {}", listed(&f.doc));
     }
     o
 }
@@ -398,28 +400,28 @@ fn inspect_text(file: &str) -> String {
     };
     if let Some(p) = &pkg {
         let m = &p.manifest;
-        let _ = writeln!(o, "package {} {} ({})", m.id, m.version, m.display_name());
+        let _ = writeln!(o, "package {} {} ({})", inline(&m.id), m.version, inline(m.display_name()));
         if let Some(d) = &m.description {
-            let _ = writeln!(o, "  description: {d}");
+            let _ = writeln!(o, "  description: {}", listed(d));
         }
         if !m.authors.is_empty() {
-            let _ = writeln!(o, "  authors: {}", m.authors.join(", "));
+            let _ = writeln!(o, "  authors: {}", inline(&m.authors.join(", ")));
         }
         if let Some(l) = &m.license {
-            let _ = writeln!(o, "  license: {l}");
+            let _ = writeln!(o, "  license: {}", inline(l));
         }
         if let Some(g) = &m.game {
-            let _ = writeln!(o, "  game: {g}");
+            let _ = writeln!(o, "  game: {}", inline(g));
         }
         let _ = writeln!(o, "  api_version: {}", m.api_version);
         let _ = writeln!(o, "\ndependencies:");
         for d in &m.dependencies {
-            let _ = writeln!(o, "  {} {}", d.id, d.req);
+            let _ = writeln!(o, "  {} {}", inline(&d.id), d.req);
         }
         let pm = &m.permissions;
         let _ = writeln!(o, "\npermissions (requested):");
         for n in &pm.namespaces {
-            let _ = writeln!(o, "  namespace {n}");
+            let _ = writeln!(o, "  namespace {}", inline(n));
         }
         if let Some(b) = pm.budget {
             let _ = writeln!(o, "  budget {b}");
@@ -428,50 +430,52 @@ fn inspect_text(file: &str) -> String {
             let _ = writeln!(o, "  memory_pages {n}");
         }
     } else {
-        let _ = writeln!(o, "bare module {file}");
+        let _ = writeln!(o, "bare module {}", inline(file));
     }
     let d = module.data();
     let _ = writeln!(o, "\nprovides:");
     if let Some(i) = &d.interface {
         for p in &i.provides {
-            let list = |ps: &[efevm::api::Param]| ps.iter().map(|p| format!("{}: {}", p.name, p.ty)).collect::<Vec<_>>().join(", ");
+            let list = |ps: &[efevm::api::Param]| {
+                ps.iter().map(|p| format!("{}: {}", inline(&p.name), inline(&p.ty.to_string()))).collect::<Vec<_>>().join(", ")
+            };
             let res = if p.results.is_empty() { String::new() } else { format!(" -> ({})", list(&p.results)) };
-            let _ = writeln!(o, "  {}({}){res}", p.name, list(&p.params));
-            let _ = writeln!(o, "      {}", p.doc);
+            let _ = writeln!(o, "  {}({}){res}", inline(&p.name), list(&p.params));
+            let _ = writeln!(o, "      {}", listed(&p.doc));
         }
         if let Some((off, len)) = i.scratch {
             let _ = writeln!(o, "\nscratch: {len} bytes at {off}");
         }
         let _ = writeln!(o, "\nstructs:");
         for s in &i.structs {
-            let owner = if s.owner.is_empty() { String::new() } else { format!(", from {}", s.owner) };
-            let _ = writeln!(o, "  {} (size {}, align {}{owner})", s.name, s.size, s.align);
+            let owner = if s.owner.is_empty() { String::new() } else { format!(", from {}", inline(&s.owner)) };
+            let _ = writeln!(o, "  {} (size {}, align {}{owner})", inline(&s.name), s.size, s.align);
             for f in &s.fields {
                 let count = if f.count > 1 { format!(" x{}", f.count) } else { String::new() };
-                let _ = writeln!(o, "      +{:<3} {}: {}{count}", f.offset, f.name, f.ty);
+                let _ = writeln!(o, "      +{:<3} {}: {}{count}", f.offset, inline(&f.name), f.ty);
             }
         }
         let _ = writeln!(o, "\nprovided events:");
         for e in &i.events {
-            let payload = e.payload.as_deref().map(|p| format!(" ({p})")).unwrap_or_default();
-            let _ = writeln!(o, "  {}{payload}  {}", e.name, e.doc);
+            let payload = e.payload.as_deref().map(|p| format!(" ({})", inline(p))).unwrap_or_default();
+            let _ = writeln!(o, "  {}{payload}  {}", inline(&e.name), listed(&e.doc));
         }
     }
     let _ = writeln!(o, "\nevent references:");
     for e in &d.events {
-        let payload = e.payload.as_ref().map(|(n, s)| format!(" ({n}, {s} bytes)")).unwrap_or_default();
-        let _ = writeln!(o, "  {}{payload}", e.qualified());
+        let payload = e.payload.as_ref().map(|(n, s)| format!(" ({}, {s} bytes)", inline(n))).unwrap_or_default();
+        let _ = writeln!(o, "  {}{payload}", inline(&e.qualified()));
     }
     let _ = writeln!(o, "\nimports:");
     for i in &d.imports {
-        let _ = writeln!(o, "  {}.{}", i.namespace, i.name);
+        let _ = writeln!(o, "  {}.{}", inline(&i.namespace), inline(&i.name));
     }
     let _ = writeln!(o, "\napi section:");
     match &d.api {
         Some(a) => {
             let _ = writeln!(o, "  index hash fnv1a64:{:016x}", a.hash);
             for (n, v) in &a.namespaces {
-                let _ = writeln!(o, "  {n} v{v}");
+                let _ = writeln!(o, "  {} v{v}", inline(n));
             }
         }
         None => {
@@ -481,10 +485,10 @@ fn inspect_text(file: &str) -> String {
     if let Some(p) = &pkg {
         let _ = writeln!(o, "\nassets:");
         for (n, data) in &p.assets {
-            let _ = writeln!(o, "  {n}  {} bytes", data.len());
+            let _ = writeln!(o, "  {}  {} bytes", inline(n), data.len());
         }
         for n in &p.ignored {
-            let _ = writeln!(o, "warning: ignored entry `{n}`");
+            let _ = writeln!(o, "warning: ignored entry `{}`", inline(n));
         }
     }
     o

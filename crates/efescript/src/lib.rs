@@ -31,6 +31,7 @@ pub mod bindmodel;
 pub mod bundle;
 pub mod cgen;
 pub mod disasm;
+pub mod escape;
 pub mod host;
 pub mod host_std;
 pub mod lsp;
