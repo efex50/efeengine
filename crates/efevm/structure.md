@@ -28,6 +28,7 @@ crates/efevm/
 ├── src/
 │   ├── lib.rs               # `#![forbid(unsafe_code)]`, module declarations, and public re-exports
 │   ├── types.rs             # ValType, FuncType, Limits (embedder caps), PAGE_SIZE (64 KiB)
+│   ├── num.rs               # every `as` conversion of the crate, each with its reason (private)
 │   ├── op.rs                # Op enum (define_ops! macro), Shape (operand layout), opcodes_markdown()
 │   ├── module.rs            # Inst (16-byte decoded instruction), Function, Interface/Provide/ProvidedEvent, EventRef, ModuleData, Module (verified, Arc)
 │   ├── builder.rs           # ModuleBuilder, FunctionBuilder, Label (labels resolved at finish)
@@ -96,6 +97,15 @@ crates/efevm/
 - **Host calls in the loop** (`interp.rs`): a call whose target index is below the import count goes through `backend::invoke_host`, which builds a `Caller` over `host`, `memory`, `globals` and `gmut`, passes the argument slice, zeroes and fills a result buffer (the interpreter's scratch) and masks it per result type; the interpreter then copies it into the window on success. `HostOk::Yield` then returns `Exit::Yield`, and `Err(t)` traps the fiber.
 - **Traps and exits** (`trap.rs`): `Trap` has `OutOfBounds`, `DivideByZero`, `IntegerOverflow`, `InvalidConversion`, `Unreachable`, `StackOverflow`, `UndefinedElement`, `IndirectCallTypeMismatch` and `Host(String)`. `Exit` has `Done`, `Yield`, `OutOfBudget` and `Trap(Trap)`. A trapped fiber stays dead, but the instance remains usable (`instance.rs` test `host_yield_and_trap_and_link_errors`).
 - **Integer and float semantics** (`interp.rs`): i32 results are written zero-extended. Shifts and rotates use the count modulo the width. `div_s` of `MIN / -1` traps with `IntegerOverflow`, and `rem_s` of `MIN % -1` is 0. The trapping truncations (`t_i32_f32_s` and so on) return `InvalidConversion` for NaN and `IntegerOverflow` when out of range. The saturating forms never trap. `fmin`/`fmax` return NaN if either input is NaN, and handle signed zeros. `nearest` uses `round_ties_even`.
+
+## Lints (roadmap E9.1)
+
+`src/lib.rs` denies, outside `cfg(test)`: `unwrap_used`, `expect_used`, `panic`, `indexing_slicing`, `arithmetic_side_effects`, `as_conversions`, `wildcard_enum_match_arm` and a hand-picked part of `clippy::pedantic` (listed there with the reasons; `efemod` uses the same list). Rules when editing:
+
+- Conversions go through `num.rs`, `From`/`TryFrom` or `cast_signed`/`cast_unsigned`; wrapping VM semantics use the explicit `wrapping_*` form.
+- The interpreter reads and writes registers only through `reg`/`set_reg` (`interp.rs`). Their `#[expect(clippy::indexing_slicing)]` rests on the verifier's `Register` rule; a new operand shape must be checked in `verify::verify_inst` first.
+- Counts from a module never size an allocation directly (`RESERVE` in `binary/decode.rs`) and never drive a pairwise comparison unless a limit was checked first.
+- Lint with `cargo clippy -p efevm --lib -- -D warnings`; with `--all-targets` too, since test code is exempt.
 
 ## How to run
 - Tests: `cargo test -p efevm`.

@@ -16,7 +16,7 @@ pub const MAX_DEPTH: usize = 64;
 
 /// A JSON string literal.
 fn q(s: &str) -> String {
-    let mut o = String::with_capacity(s.len() + 2);
+    let mut o = String::with_capacity(s.len().saturating_add(2));
     o.push('"');
     for c in s.chars() {
         match c {
@@ -27,8 +27,8 @@ fn q(s: &str) -> String {
             '\t' => o.push_str("\\t"),
             '\u{8}' => o.push_str("\\b"),
             '\u{c}' => o.push_str("\\f"),
-            c if (c as u32) < 0x20 || c == '\u{7f}' => {
-                let _ = write!(o, "\\u{:04x}", c as u32);
+            c if c.is_ascii_control() => {
+                let _ = write!(o, "\\u{:04x}", u32::from(c));
             }
             c => o.push(c),
         }
@@ -165,7 +165,7 @@ impl Value {
     pub fn as_str(&self) -> Option<&str> {
         match self {
             Value::Str(s) => Some(s),
-            _ => None,
+            Value::Null | Value::Bool(_) | Value::Num(_) | Value::Arr(_) | Value::Obj(_) => None,
         }
     }
 
@@ -174,7 +174,7 @@ impl Value {
     pub fn as_u64(&self) -> Option<u64> {
         match self {
             Value::Num(n) if n.bytes().all(|c| c.is_ascii_digit()) => n.parse().ok(),
-            _ => None,
+            Value::Num(_) | Value::Null | Value::Bool(_) | Value::Str(_) | Value::Arr(_) | Value::Obj(_) => None,
         }
     }
 
@@ -183,7 +183,7 @@ impl Value {
     pub fn as_i64(&self) -> Option<i64> {
         match self {
             Value::Num(n) if n.bytes().all(|c| c.is_ascii_digit() || c == b'-') => n.parse().ok(),
-            _ => None,
+            Value::Num(_) | Value::Null | Value::Bool(_) | Value::Str(_) | Value::Arr(_) | Value::Obj(_) => None,
         }
     }
 
@@ -191,7 +191,7 @@ impl Value {
     pub fn as_bool(&self) -> Option<bool> {
         match self {
             Value::Bool(b) => Some(*b),
-            _ => None,
+            Value::Null | Value::Num(_) | Value::Str(_) | Value::Arr(_) | Value::Obj(_) => None,
         }
     }
 
@@ -199,7 +199,7 @@ impl Value {
     pub fn as_array(&self) -> Option<&[Value]> {
         match self {
             Value::Arr(a) => Some(a),
-            _ => None,
+            Value::Null | Value::Bool(_) | Value::Num(_) | Value::Str(_) | Value::Obj(_) => None,
         }
     }
 
@@ -207,7 +207,7 @@ impl Value {
     pub fn entries(&self) -> Option<&[(String, Value)]> {
         match self {
             Value::Obj(items) => Some(items),
-            _ => None,
+            Value::Null | Value::Bool(_) | Value::Num(_) | Value::Str(_) | Value::Arr(_) => None,
         }
     }
 
@@ -236,15 +236,25 @@ impl<'a> Parser<'a> {
         self.b.get(self.pos).copied()
     }
 
+    /// Advances past `n` bytes that were just looked at, so `pos` stays within the input.
+    fn bump(&mut self, n: usize) {
+        self.pos = self.pos.saturating_add(n);
+    }
+
+    /// The next `n` bytes, if there are that many.
+    fn ahead(&self, n: usize) -> Option<&'a [u8]> {
+        self.b.get(self.pos..self.pos.checked_add(n)?)
+    }
+
     fn ws(&mut self) {
         while matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
-            self.pos += 1;
+            self.bump(1);
         }
     }
 
     fn lit(&mut self, word: &str, v: Value) -> PResult<Value> {
-        if self.b.get(self.pos..self.pos + word.len()) == Some(word.as_bytes()) {
-            self.pos += word.len();
+        if self.ahead(word.len()) == Some(word.as_bytes()) {
+            self.bump(word.len());
             Ok(v)
         } else {
             self.err("invalid literal")
@@ -270,18 +280,18 @@ impl<'a> Parser<'a> {
         if self.depth >= MAX_DEPTH {
             return self.err("nesting too deep");
         }
-        self.depth += 1;
+        self.depth = self.depth.saturating_add(1);
         let v = f(self);
-        self.depth -= 1;
+        self.depth = self.depth.saturating_sub(1);
         v
     }
 
     fn object(&mut self) -> PResult<Value> {
-        self.pos += 1; // '{'
+        self.bump(1); // '{'
         let mut items: Vec<(String, Value)> = Vec::new();
         self.ws();
         if self.peek() == Some(b'}') {
-            self.pos += 1;
+            self.bump(1);
             return Ok(Value::Obj(items));
         }
         loop {
@@ -298,14 +308,14 @@ impl<'a> Parser<'a> {
             if self.peek() != Some(b':') {
                 return self.err("expected ':'");
             }
-            self.pos += 1;
+            self.bump(1);
             let v = self.value()?;
             items.push((k, v));
             self.ws();
             match self.peek() {
-                Some(b',') => self.pos += 1,
+                Some(b',') => self.bump(1),
                 Some(b'}') => {
-                    self.pos += 1;
+                    self.bump(1);
                     return Ok(Value::Obj(items));
                 }
                 _ => return self.err("expected ',' or '}'"),
@@ -314,20 +324,20 @@ impl<'a> Parser<'a> {
     }
 
     fn array(&mut self) -> PResult<Value> {
-        self.pos += 1; // '['
+        self.bump(1); // '['
         let mut items = Vec::new();
         self.ws();
         if self.peek() == Some(b']') {
-            self.pos += 1;
+            self.bump(1);
             return Ok(Value::Arr(items));
         }
         loop {
             items.push(self.value()?);
             self.ws();
             match self.peek() {
-                Some(b',') => self.pos += 1,
+                Some(b',') => self.bump(1),
                 Some(b']') => {
-                    self.pos += 1;
+                    self.bump(1);
                     return Ok(Value::Arr(items));
                 }
                 _ => return self.err("expected ',' or ']'"),
@@ -338,33 +348,33 @@ impl<'a> Parser<'a> {
     fn digits(&mut self) -> usize {
         let start = self.pos;
         while matches!(self.peek(), Some(b'0'..=b'9')) {
-            self.pos += 1;
+            self.bump(1);
         }
-        self.pos - start
+        self.pos.saturating_sub(start)
     }
 
     fn number(&mut self) -> PResult<Value> {
         let start = self.pos;
         if self.peek() == Some(b'-') {
-            self.pos += 1;
+            self.bump(1);
         }
         match self.peek() {
-            Some(b'0') => self.pos += 1,
+            Some(b'0') => self.bump(1),
             Some(b'1'..=b'9') => {
                 self.digits();
             }
             _ => return self.err("invalid number"),
         }
         if self.peek() == Some(b'.') {
-            self.pos += 1;
+            self.bump(1);
             if self.digits() == 0 {
                 return self.err("invalid number");
             }
         }
         if matches!(self.peek(), Some(b'e' | b'E')) {
-            self.pos += 1;
+            self.bump(1);
             if matches!(self.peek(), Some(b'+' | b'-')) {
-                self.pos += 1;
+                self.bump(1);
             }
             if self.digits() == 0 {
                 return self.err("invalid number");
@@ -377,23 +387,23 @@ impl<'a> Parser<'a> {
     }
 
     fn hex4(&mut self) -> PResult<u32> {
-        let Some(h) = self.s.get(self.pos..self.pos + 4) else {
+        let Some(h) = self.pos.checked_add(4).and_then(|end| self.s.get(self.pos..end)) else {
             return self.err("truncated \\u escape");
         };
         if !h.bytes().all(|c| c.is_ascii_hexdigit()) {
             return self.err("invalid \\u escape");
         }
-        self.pos += 4;
+        self.bump(4);
         u32::from_str_radix(h, 16).or_else(|_| self.err("invalid \\u escape"))
     }
 
     fn string(&mut self) -> PResult<String> {
-        self.pos += 1; // '"'
+        self.bump(1); // '"'
         let mut out = String::new();
         loop {
             let run = self.pos;
             while matches!(self.peek(), Some(c) if c != b'"' && c != b'\\' && c >= 0x20) {
-                self.pos += 1;
+                self.bump(1);
             }
             // `"`, `\` and control bytes are ASCII, so `run..pos` is on char boundaries.
             match self.s.get(run..self.pos) {
@@ -403,13 +413,13 @@ impl<'a> Parser<'a> {
             match self.peek() {
                 None => return self.err("unterminated string"),
                 Some(b'"') => {
-                    self.pos += 1;
+                    self.bump(1);
                     return Ok(out);
                 }
                 Some(b'\\') => {
-                    self.pos += 1;
+                    self.bump(1);
                     let Some(e) = self.peek() else { return self.err("unterminated string") };
-                    self.pos += 1;
+                    self.bump(1);
                     match e {
                         b'"' => out.push('"'),
                         b'\\' => out.push('\\'),
@@ -422,15 +432,16 @@ impl<'a> Parser<'a> {
                         b'u' => {
                             let hi = self.hex4()?;
                             let cp = if (0xD800..0xDC00).contains(&hi) {
-                                if self.b.get(self.pos..self.pos + 2) != Some(b"\\u") {
+                                if self.ahead(2) != Some(b"\\u") {
                                     return self.err("unpaired high surrogate");
                                 }
-                                self.pos += 2;
+                                self.bump(2);
                                 let lo = self.hex4()?;
                                 if !(0xDC00..0xE000).contains(&lo) {
                                     return self.err("invalid low surrogate");
                                 }
-                                0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00)
+                                // `hi` and `lo` are in the surrogate ranges checked above.
+                                0x10000u32.saturating_add(hi.saturating_sub(0xD800) << 10).saturating_add(lo.saturating_sub(0xDC00))
                             } else if (0xDC00..0xE000).contains(&hi) {
                                 return self.err("unpaired low surrogate");
                             } else {
@@ -442,7 +453,7 @@ impl<'a> Parser<'a> {
                             }
                         }
                         _ => {
-                            self.pos -= 1;
+                            self.pos = self.pos.saturating_sub(1);
                             return self.err("invalid escape");
                         }
                     }
@@ -485,7 +496,7 @@ impl<'v> Obj<'v> {
     fn of(v: &'v Value, path: String) -> Result<Obj<'v>, ApiError> {
         match v {
             Value::Obj(items) => Ok(Obj { items, path }),
-            _ => schema(&path, "expected an object"),
+            Value::Null | Value::Bool(_) | Value::Num(_) | Value::Str(_) | Value::Arr(_) => schema(&path, "expected an object"),
         }
     }
 
@@ -503,7 +514,7 @@ impl<'v> Obj<'v> {
     fn str(&self, key: &str) -> Result<String, ApiError> {
         match self.get(key)? {
             Value::Str(s) => Ok(s.clone()),
-            _ => schema(&self.sub(key), "expected a string"),
+            Value::Null | Value::Bool(_) | Value::Num(_) | Value::Arr(_) | Value::Obj(_) => schema(&self.sub(key), "expected a string"),
         }
     }
 
@@ -513,14 +524,14 @@ impl<'v> Obj<'v> {
                 Ok(v) if n.bytes().all(|c| c.is_ascii_digit()) => Ok(v),
                 _ => schema(&self.sub(key), "expected an integer from 0 to 4294967295"),
             },
-            _ => schema(&self.sub(key), "expected a number"),
+            Value::Null | Value::Bool(_) | Value::Str(_) | Value::Arr(_) | Value::Obj(_) => schema(&self.sub(key), "expected a number"),
         }
     }
 
     fn arr(&self, key: &str) -> Result<&'v [Value], ApiError> {
         match self.get(key)? {
             Value::Arr(a) => Ok(a),
-            _ => schema(&self.sub(key), "expected an array"),
+            Value::Null | Value::Bool(_) | Value::Num(_) | Value::Str(_) | Value::Obj(_) => schema(&self.sub(key), "expected an array"),
         }
     }
 
@@ -570,12 +581,14 @@ pub(crate) fn read(text: &str) -> Result<ApiIndex, ApiError> {
     match top.get("format")? {
         Value::Str(s) if s == "efapi" => {}
         Value::Str(s) => return Err(ApiError::Format(s.clone())),
-        _ => return Err(ApiError::Format("(not a string)".into())),
+        Value::Null | Value::Bool(_) | Value::Num(_) | Value::Arr(_) | Value::Obj(_) => {
+            return Err(ApiError::Format("(not a string)".into()));
+        }
     }
     match top.get("version")? {
         Value::Num(n) if n == "2" => {}
         Value::Num(n) => return Err(ApiError::Version(n.clone())),
-        _ => return schema("version", "expected a number"),
+        Value::Null | Value::Bool(_) | Value::Str(_) | Value::Arr(_) | Value::Obj(_) => return schema("version", "expected a number"),
     }
     let game = top.str("game")?;
     let hash_text = top.str("hash")?;
@@ -588,10 +601,7 @@ pub(crate) fn read(text: &str) -> Result<ApiIndex, ApiError> {
         ix.namespaces.push(NamespaceInfo { name: n.str("name")?, version: n.u32("version")?, owner: n.str("owner")?, doc: n.str("doc")? });
     }
     for t in top.each("types")? {
-        let component = match t.get("component")? {
-            Value::Null => None,
-            _ => Some(t.u32("component")?),
-        };
+        let component = if matches!(t.get("component")?, Value::Null) { None } else { Some(t.u32("component")?) };
         let mut fields = Vec::new();
         for f in t.each("fields")? {
             let ty = f.str("type")?;
@@ -625,10 +635,7 @@ pub(crate) fn read(text: &str) -> Result<ApiIndex, ApiError> {
         ix.functions.push(h);
     }
     for e in top.each("events")? {
-        let payload = match e.get("payload")? {
-            Value::Null => None,
-            _ => Some(e.str("payload")?),
-        };
+        let payload = if matches!(e.get("payload")?, Value::Null) { None } else { Some(e.str("payload")?) };
         ix.events.push(EventDesc {
             namespace: e.str("namespace")?,
             name: e.str("name")?,

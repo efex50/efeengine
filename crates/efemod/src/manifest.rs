@@ -47,7 +47,7 @@ const MAX_DEPS: usize = 64;
 const MAX_NAMESPACES: usize = 64;
 const MAX_AUTHORS: usize = 32;
 const MAX_BUDGET: u64 = 1_000_000_000_000;
-const MAX_PAGES: u64 = 65536;
+const MAX_PAGES: u32 = 65536;
 
 fn err<T>(m: impl Into<String>) -> Result<T, PackageError> {
     Err(PackageError::Manifest(m.into()))
@@ -73,9 +73,8 @@ fn show(s: &str) -> String {
 /// `[a-z][a-z0-9_]{0,63}`, not a reserved name.
 fn check_id(id: &str, path: &str) -> Result<(), PackageError> {
     let b = id.as_bytes();
-    let ok = !b.is_empty()
-        && b.len() <= 64
-        && b[0].is_ascii_lowercase()
+    let ok = b.len() <= 64
+        && b.first().is_some_and(u8::is_ascii_lowercase)
         && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_');
     if !ok {
         return err(format!("{path}: {} is not a mod id (`[a-z][a-z0-9_]{{0,63}}`)", show(id)));
@@ -91,7 +90,7 @@ fn check_text(s: &str, path: &str, min: usize, max: usize, controls: bool) -> Re
     if n < min || n > max {
         return err(format!("{path}: length {n} is not in {min}..={max} characters"));
     }
-    if controls && s.chars().any(|c| c.is_control()) {
+    if controls && s.chars().any(char::is_control) {
         return err(format!("{path}: contains a control character"));
     }
     Ok(())
@@ -193,7 +192,7 @@ impl Manifest {
             return err(format!("permissions.budget: {b} is not in 1..={MAX_BUDGET}"));
         }
         if let Some(m) = p.memory_pages
-            && !(1..=MAX_PAGES as u32).contains(&m)
+            && !(1..=MAX_PAGES).contains(&m)
         {
             return err(format!("permissions.memory_pages: {m} is not in 1..={MAX_PAGES}"));
         }
@@ -241,8 +240,10 @@ impl Manifest {
         }
         if let Some(v) = root.get("api_version") {
             match v.as_u64() {
-                Some(n) if (1..=u32::MAX as u64).contains(&n) => m.api_version = n as u32,
-                Some(n) => return err(format!("api_version: {n} is not in 1..={}", u32::MAX)),
+                Some(n) => match u32::try_from(n) {
+                    Ok(v) if v >= 1 => m.api_version = v,
+                    _ => return err(format!("api_version: {n} is not in 1..={}", u32::MAX)),
+                },
                 None => return err("api_version: must be an integer"),
             }
         }
@@ -284,10 +285,10 @@ impl Manifest {
             }
             if let Some(b) = v.get("memory_pages") {
                 let n = b.as_u64().ok_or_else(|| PackageError::Manifest("permissions.memory_pages: must be an integer".into()))?;
-                if n > u32::MAX as u64 {
+                let Ok(pages) = u32::try_from(n) else {
                     return err(format!("permissions.memory_pages: {n} is not in 1..={MAX_PAGES}"));
-                }
-                m.permissions.memory_pages = Some(n as u32);
+                };
+                m.permissions.memory_pages = Some(pages);
             }
         }
         m.meta = root.get("meta").cloned();
@@ -327,7 +328,7 @@ impl Manifest {
                     "    {{ \"id\": {}, \"req\": {} }}{}\n",
                     quote(&d.id),
                     quote(&d.req.to_string()),
-                    if i + 1 < self.dependencies.len() { "," } else { "" }
+                    if i.saturating_add(1) < self.dependencies.len() { "," } else { "" }
                 ));
             }
             s.push_str("  ]");
@@ -375,9 +376,9 @@ fn check_meta(meta: &Value) -> Result<(), PackageError> {
 /// Nesting depth: a scalar is 0, an array or object is 1 + its deepest element.
 fn depth(v: &Value) -> usize {
     match v {
-        Value::Arr(a) => 1 + a.iter().map(depth).max().unwrap_or(0),
-        Value::Obj(o) => 1 + o.iter().map(|(_, x)| depth(x)).max().unwrap_or(0),
-        _ => 0,
+        Value::Arr(a) => a.iter().map(depth).max().unwrap_or(0).saturating_add(1),
+        Value::Obj(o) => o.iter().map(|(_, x)| depth(x)).max().unwrap_or(0).saturating_add(1),
+        Value::Null | Value::Bool(_) | Value::Num(_) | Value::Str(_) => 0,
     }
 }
 
@@ -442,7 +443,7 @@ fn opt_str(root: &Value, key: &str) -> Result<Option<String>, PackageError> {
 
 /// A JSON string literal. Non-ASCII text is written as is; control characters as escapes.
 fn quote(s: &str) -> String {
-    let mut o = String::with_capacity(s.len() + 2);
+    let mut o = String::with_capacity(s.len().saturating_add(2));
     o.push('"');
     for c in s.chars() {
         match c {
@@ -451,7 +452,7 @@ fn quote(s: &str) -> String {
             '\n' => o.push_str("\\n"),
             '\r' => o.push_str("\\r"),
             '\t' => o.push_str("\\t"),
-            c if (c as u32) < 0x20 || c as u32 == 0x7f => o.push_str(&format!("\\u{:04x}", c as u32)),
+            c if c.is_ascii_control() => o.push_str(&format!("\\u{:04x}", u32::from(c))),
             c => o.push(c),
         }
     }
