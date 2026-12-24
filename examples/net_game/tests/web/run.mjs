@@ -1,4 +1,5 @@
-// The browser client against a native server and a native bot, in Chromium and Firefox.
+// The browser client against a native server and a native bot, in Chromium and Firefox; also in an
+// <iframe> of another site.
 //
 //   cd examples/net_game/tests/web && npm install && xvfb-run -a node run.mjs [chromium|firefox ...]
 //
@@ -40,6 +41,14 @@ const site = createServer((req, res) => {
 })
 await new Promise((resolve) => site.listen(0, "127.0.0.1", resolve))
 const origin = `http://localhost:${site.address().port}`
+// A page of another site that frames the game: 127.0.0.1 and localhost are two sites.
+let framed = ""
+const host = createServer((req, res) => {
+    res.writeHead(req.url === "/" ? 200 : 404, { "Content-Type": "text/html; charset=utf-8" })
+    res.end(req.url === "/" ? `<!DOCTYPE html><meta charset="utf-8"><body style="margin:0">
+<iframe id="game" src="${framed}" style="display:block;width:960px;height:680px;border:0"></iframe>` : "")
+})
+await new Promise((resolve) => host.listen(0, "127.0.0.1", resolve))
 
 const children = new Set()
 process.on("exit", () => children.forEach((c) => c.kill()))
@@ -75,18 +84,24 @@ function parseView(line) {
         coins: list(field("coins")).map(([x, y]) => ({ x: +x, y: +y })) }
 }
 
-async function open(context, query) {
+/** A page, its console and the newest view the game logged there. */
+async function watch(context) {
     const page = await context.newPage()
     const log = []
     page.on("console", (m) => log.push(m.text()))
     page.on("pageerror", (e) => log.push(`pageerror: ${e.message}`))
-    await page.goto(`${origin}/${query}`)
-    await page.click("#play", { timeout: 60_000 })
     const view = () => {
         const line = log.findLast((l) => l.includes("net_game view "))
         return line && parseView(line)
     }
     return { page, log, view }
+}
+
+async function open(context, query) {
+    const browser = await watch(context)
+    await browser.page.goto(`${origin}/${query}`)
+    await browser.page.click("#play", { timeout: 60_000 })
+    return browser
 }
 
 /** Hold exactly these keys. */
@@ -169,6 +184,39 @@ async function play(context, name) {
     await until("the browser to notice that the server is gone", () => browser.view().status.startsWith("Disconnected"))
 }
 
+async function inFrame(context, name) {
+    const server = start("net_game_server", ["--transport", "ws,tcp", "--listen", "127.0.0.1:0", "--seconds", "150"])
+    const [ws, tcp] = await until("the server to listen", () =>
+        server.lines.length >= 2 && server.lines.slice(0, 2).map((l) => l.split(" ")[1]))
+    framed = `${origin}/?server=ws://${ws}&name=framed`
+    const browser = await watch(context)
+    await browser.page.goto(`http://127.0.0.1:${host.address().port}/`)
+    const game = browser.page.frameLocator("#game")
+    await game.locator("#play").click({ timeout: 60_000 })
+    const own = () => browser.view()?.players.framed
+    await until("the framed player to join", () => browser.view()?.status === "Playing" && own()?.own, 60_000)
+
+    // a second client that stands still and reports how far it saw each player walk
+    const watcher = start("net_game_client", ["--headless", "--transport", "tcp", "--connect", tcp, "--name", "watcher",
+        "--seconds", "12"])
+    await until("the second client to see the framed player", () => browser.view()?.players.watcher)
+    await game.locator("canvas").click()
+    const held = new Set()
+    const from = { ...own() }
+    await hold(browser.page, held, ["d"])
+    await until("D to move the player right", () => own().x > from.x + 40)
+    await hold(browser.page, held, ["w"])
+    await until("W to move the player up", () => own().y > from.y + 30)
+    await hold(browser.page, held, [])
+    await browser.page.screenshot({ path: join(shots, `net_game_web_framed_${name}.png`) })
+
+    assert(await watcher.exit === 0, `the second client to succeed: ${watcher.lines}`)
+    const line = watcher.lines.find((l) => l.startsWith("player ") && l.includes("name=framed "))
+    const walked = +(line?.match(/walked=(\d+)/)?.[1] ?? 0)
+    console.log(`  the second client saw the framed player walk ${walked}`)
+    assert(walked > 60, `the second client to see the movement: ${watcher.lines}`)
+}
+
 const scenarios = {
     "a browser player and a native bot play on one server": play,
     async "an unreachable server ends in the error state"(context, name) {
@@ -176,6 +224,7 @@ const scenarios = {
         await until("the refusal", () => browser.view()?.status.startsWith("Disconnected"), 60_000)
         await browser.page.screenshot({ path: join(shots, `net_game_web_error_${name}.png`) })
     },
+    "a game framed by another site joins and moves with the keyboard": inFrame,
     async "without ?server the page's host is used"(context) {
         const browser = await open(context, "")
         await until("the default address", () => browser.log.some((l) => l.includes("net_game server=ws://localhost:7777")), 60_000)
@@ -211,5 +260,6 @@ for (const name of wanted.length ? wanted : ["chromium", "firefox"]) {
     await browser.close()
 }
 site.close()
+host.close()
 console.log(failures ? `\n${failures} failed` : "\nall passed")
 process.exit(failures ? 1 : 0)

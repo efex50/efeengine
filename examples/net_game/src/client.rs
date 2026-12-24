@@ -180,17 +180,43 @@ fn frame_uv(frame: usize, frames: usize) -> (Vec2, Vec2) {
 /// Seconds between a failed connection and the next try.
 const RETRY_AFTER: f64 = 5.0;
 
-/// A lost or refused-by-the-network connection is opened again, by itself or on demand.
+/// A lost or refused-by-the-network connection is opened again, by itself or on demand. One that
+/// was playing is tried again at once: the usual cause is that the server dropped a client that
+/// had stopped running (a hidden tab).
 pub(crate) struct Retry {
     url: String,
     at: Option<f64>,
     /// The last connection failed and no new one is playing yet.
     pub(crate) offline: bool,
+    /// The current connection got as far as playing.
+    played: bool,
 }
 
 impl Retry {
     fn new(url: String) -> Self {
-        Self { url, at: None, offline: false }
+        Self { url, at: None, offline: false, played: false }
+    }
+
+    /// Whether to open a new connection now.
+    fn due(&mut self, status: ClientStatus, now: f64, asked: bool) -> bool {
+        match status {
+            ClientStatus::Playing => {
+                (self.at, self.offline, self.played) = (None, false, true);
+                false
+            }
+            ClientStatus::Disconnected(_) => {
+                if std::mem::take(&mut self.played) {
+                    return true;
+                }
+                self.offline = true;
+                let due = asked || now >= *self.at.get_or_insert(now + RETRY_AFTER);
+                if due {
+                    self.at = None;
+                }
+                due
+            }
+            _ => false,
+        }
     }
 }
 
@@ -202,26 +228,16 @@ pub fn retry(cx: &mut Ctx<'_>) {
         || cx.input.mouse_just_pressed(MouseButton::Left)
         || cx.input.events().iter().any(|e| matches!(e.kind, InputEventKind::Touch { phase: TouchPhase::Started, .. }));
     let Some(retry) = cx.resources.get_mut::<Retry>() else { return };
-    match status {
-        ClientStatus::Playing => (retry.at, retry.offline) = (None, false),
-        ClientStatus::Disconnected(_) => {
-            retry.offline = true;
-            let at = *retry.at.get_or_insert(now + RETRY_AFTER);
-            if !asked && now < at {
-                return;
-            }
-            retry.at = None;
-            let transport = WebSocketClient::connect(&retry.url);
-            match transport {
-                Ok(transport) => {
-                    if let Some(session) = cx.resources.get_mut::<ClientSession<Input>>() {
-                        session.reconnect(cx.world, Box::new(transport));
-                    }
-                }
-                Err(e) => global_warn(&format!("net_game: cannot connect: {e}")),
+    if !retry.due(status, now, asked) {
+        return;
+    }
+    match WebSocketClient::connect(&retry.url) {
+        Ok(transport) => {
+            if let Some(session) = cx.resources.get_mut::<ClientSession<Input>>() {
+                session.reconnect(cx.world, Box::new(transport));
             }
         }
-        _ => {}
+        Err(e) => global_warn(&format!("net_game: cannot connect: {e}")),
     }
 }
 
@@ -402,6 +418,21 @@ pub fn report(cx: &mut Ctx<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lost_game_is_rejoined_at_once_and_after_that_every_few_seconds() {
+        let lost = ClientStatus::Disconnected(Reason::Timeout);
+        let mut retry = Retry::new(String::new());
+        assert!(!retry.due(ClientStatus::Playing, 0.0, false));
+        assert!(retry.due(lost, 1.0, false) && !retry.offline);
+        assert!(!retry.due(ClientStatus::Connecting, 1.1, false));
+        // that one failed
+        assert!(!retry.due(lost, 1.2, false) && retry.offline);
+        assert!(!retry.due(lost, 1.0 + RETRY_AFTER, false));
+        assert!(retry.due(lost, 1.3 + RETRY_AFTER, false));
+        assert!(!retry.due(lost, 1.4 + RETRY_AFTER, false));
+        assert!(retry.due(lost, 1.5 + RETRY_AFTER, true));
+    }
 
     #[test]
     fn a_bot_in_a_crowd_leaves_coins_to_those_closer() {

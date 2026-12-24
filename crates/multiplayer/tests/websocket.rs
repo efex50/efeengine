@@ -87,6 +87,22 @@ fn packets_travel_both_ways_and_disconnects_are_reported() {
 }
 
 #[test]
+fn a_client_reads_everything_that_waits_at_once() {
+    let (mut server, url) = bind(WebSocketConfig::default());
+    let (mut client, peer) = join(&mut server, &url);
+    // ends the run of polls `join` left open
+    while client.poll().unwrap().is_some() {}
+    for i in 0..600u16 {
+        server.send(peer, Channel::State, i.to_le_bytes().to_vec().into()).unwrap();
+        server.flush().unwrap();
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    // one run of polls, which is what a frame does
+    let got = std::iter::from_fn(|| client.poll().unwrap()).count();
+    assert_eq!(got, 600);
+}
+
+#[test]
 fn a_refused_connection_is_reported() {
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let mut client = WebSocketClient::connect(&format!("ws://127.0.0.1:{port}/")).unwrap();
