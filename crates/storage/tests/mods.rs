@@ -6,7 +6,7 @@ use efeengine_core::efa::asm::MemSource;
 use efeengine_core::efa::mod_folder::{BuildLimits, build_mod};
 use efeengine_core::efemod::{Package, ReadLimits};
 use efeengine_core::efevm::ApiIndex;
-use efeengine_core::mods::{Grant, ModRequest};
+use efeengine_core::mods::{Grant, LoadInput, ModRequest};
 use efeengine_core::prelude::*;
 use efeengine_platform::fs::{
     Backend, Capabilities, Key, MemoryAssets, MemoryStorage, Mounts, Persistence, UserStorage, native::DirStorage,
@@ -61,7 +61,7 @@ fn start_with(user: Arc<dyn UserStorage>, config: ModsConfig) -> (Engine, Mods) 
     engine.add_plugin(StoragePlugin::with_mounts(mounts)).unwrap();
     engine.define_namespace("taken", 1, "efeengine", "A namespace of the game.").unwrap();
     let mods = add_mods_with(&mut engine, config).unwrap();
-    engine.set_mod_policy(mods.restrict(policy));
+    engine.set_mod_policy(policy);
     // What a game does: the saved files are read before the first load.
     run_until(&mut engine, |e| e.resources().get::<StorageStatus>().unwrap().is_ready());
     engine.load_mods();
@@ -269,12 +269,32 @@ fn a_removed_mod_unloads_and_stays_gone() {
 
 #[test]
 fn imported_mods_never_get_the_jit() {
-    let (mut engine, mods) = start(&memory());
-    import(&mut engine, &simple("extra", "1.0.0"));
-    let jit = |id: &str| engine.package(engine.scripting().module_id(id).unwrap()).unwrap().grant.jit;
-    assert!(jit("base"), "the game's policy grants it to the bundled mod");
-    assert!(!jit("extra"));
-    assert!(mods.is_user_mod("extra"));
+    // `policy` grants the JIT to everything and knows nothing about imports.
+    let user = memory();
+    let (mut engine, mods) = start(&user);
+    let jit = |e: &Engine, id: &str| e.package(e.scripting().module_id(id).unwrap()).unwrap().grant.jit;
+    let check = |e: &Engine| {
+        assert!(jit(e, "base"), "the bundled mod keeps its grant");
+        assert!(!jit(e, "library") && !jit(e, "addon"), "imported mods, the library they pull in included");
+    };
+    import(&mut engine, &simple("library", "1.0.0"));
+    import(&mut engine, &depends("addon", "library", "^1"));
+    check(&engine);
+    assert!(mods.is_user_mod("addon"));
+
+    // An update of the library swaps it and loads its dependent again.
+    import(&mut engine, &simple("library", "1.1.0"));
+    assert_eq!(ran(&engine, "library 1.1.0 runs"), 1);
+    check(&engine);
+    // A version the game hands over itself does not say where it is from: the mark stays.
+    let bytes = simple("library", "1.2.0");
+    engine.reload_mod_input(LoadInput::Package { label: "library.efmod", bytes: &bytes }).expect("reloads");
+    assert_eq!(version(&engine, "library").as_deref(), Some("1.2.0"));
+    check(&engine);
+    drop(engine);
+
+    let (engine, _) = start(&user);
+    check(&engine);
 }
 
 #[test]
