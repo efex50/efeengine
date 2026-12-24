@@ -1,0 +1,15 @@
+[mod]
+id = "dash_coins"
+version = "1.0.0"
+name = "Dash Coins (Büke)"
+description = "The coins: spawned on every round, picked up by walking over them."
+game = "coin_dash_buke"
+
+[dependencies]
+dash_core = "^1"
+
+[permissions]
+namespaces = ["engine.world", "engine.events", "engine.random", "game"]
+
+[build]
+entry = "src/main.buke"

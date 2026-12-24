@@ -1,0 +1,25 @@
+[package]
+name = "coin_dash_buke"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "coin_dash_buke"
+path = "src/main.rs"
+
+
+[package.metadata.vcpkg]
+git = "https://github.com/microsoft/vcpkg"
+rev = "4c1db68"
+dependencies = ["sdl3"]
+
+
+[dependencies]
+efeengine-core = { path = "../../crates/core" }
+
+[dev-dependencies]
+# packs the mod folders into .efmod files (tests/gameplay.rs)
+efescript = { path = "../../crates/efescript" }

@@ -1,0 +1,48 @@
+# dash_coins: spawns the coins of a round and picks them up.
+from engine import world, events, random, Transform, Sprite
+from game import Hero
+from dash_core import Coin, RoundStarted, pickup, player_x, player_y
+
+const PICK_RADIUS2 := 144.0
+
+func spawn_coin():
+    var x := random.f32() * 600.0 - 300.0
+    var y := random.f32() * 440.0 - 220.0
+    var c := world.spawn()
+    world.insert(c, Transform(position = Vec2(x, y), scale = Vec2(1.0, 1.0)))
+    world.insert(c, Sprite(color = Vec4(1.0, 0.8, 0.2, 1.0), size = Vec2(10.0, 10.0), layer = 1))
+    world.insert(c, Coin(value = 1))
+
+func frame(dt: float):
+    for ev in events.read(RoundStarted):
+        for i in 0..ev.coins:
+            spawn_coin()
+
+    # pick up what the player touches and point the bot at the nearest of the others
+    var px := player_x()
+    var py := player_y()
+    var best := 1.0e18
+    var tx := 0.0
+    var ty := 0.0
+    var found := 0
+    for c in world.query(Coin):
+        var t := world.get(c, Transform)
+        if t == null:
+            continue
+        var dx := t.position.x - px
+        var dy := t.position.y - py
+        var d2 := dx * dx + dy * dy
+        if d2 < PICK_RADIUS2:
+            pickup(c)
+        elif d2 < best:
+            best = d2
+            tx = t.position.x
+            ty = t.position.y
+            found = 1
+
+    for h in world.query(Hero):
+        var hero := world.get(h, Hero)
+        if hero != null:
+            hero.target = Vec2(tx, ty)
+            hero.has_target = found
+            world.set(h, hero)

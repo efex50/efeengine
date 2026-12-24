@@ -1,0 +1,59 @@
+# dash_core: the score and the rounds. Other mods use what is declared here.
+from engine import world, events, Transform
+from game import Hero, score_add
+
+@component
+class Coin:
+    """A coin lying on the field."""
+    value: i32
+
+@event
+class RoundStarted:
+    """A round begins: its number and how many coins it has."""
+    number: i32
+    coins: i32
+
+var round := 0
+var left := 0
+
+func start_round(n: int):
+    round = n
+    left = min(5 + (n - 1) * 3, 30)
+    print("round " + str(round))
+    events.send(RoundStarted(number = round, coins = left))
+
+# The first round starts in a frame, when every mod that listens is loaded.
+func frame(dt: float):
+    if round == 0:
+        start_round(1)
+
+@provide
+func player_x() -> f32:
+    """The x position of the player, in world units."""
+    for e in world.query(Hero):
+        var t := world.get(e, Transform)
+        if t != null:
+            return t.position.x
+    return 0.0
+
+@provide
+func player_y() -> f32:
+    """The y position of the player, in world units."""
+    for e in world.query(Hero):
+        var t := world.get(e, Transform)
+        if t != null:
+            return t.position.y
+    return 0.0
+
+@provide
+func pickup(e: Entity) -> int:
+    """A coin was taken: despawn it and add its value. Returns the score, or -1 if `e` is no coin."""
+    var coin := world.get(e, Coin)
+    if coin == null:
+        return -1
+    world.despawn(e)
+    var total := score_add(coin.value)
+    left -= 1
+    if left <= 0:
+        start_round(round + 1)
+    return total

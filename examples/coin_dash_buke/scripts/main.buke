@@ -1,0 +1,62 @@
+# The game script of coin_dash_buke: spawns the player and steers it.
+from engine import world, script, input, Transform, Velocity, Sprite
+from game import Hero, autoplay
+
+const SPEED := 160.0
+const HALF_X := 312.0
+const HALF_Y := 232.0
+
+# -1, 0 or 1 from two pairs of keys.
+func axis(minus: str, minus_alt: str, plus: str, plus_alt: str) -> float:
+    var v := 0.0
+    if input.key_down(plus) or input.key_down(plus_alt):
+        v += 1.0
+    if input.key_down(minus) or input.key_down(minus_alt):
+        v -= 1.0
+    return v
+
+@script
+class Player:
+    func update(e: Entity, dt: float):
+        var t := world.get(e, Transform)
+        var hero := world.get(e, Hero)
+        if t == null or hero == null:
+            return
+        var dx := 0.0
+        var dy := 0.0
+        if autoplay():
+            if hero.has_target != 0:
+                dx = hero.target.x - t.position.x
+                dy = hero.target.y - t.position.y
+        else:
+            dx = axis("A", "Left", "D", "Right")
+            dy = axis("S", "Down", "W", "Up")
+        var length := (dx * dx + dy * dy) ** 0.5
+        if length > 0.0:
+            dx = dx / length
+            dy = dy / length
+        world.set(e, Velocity(linear = Vec2(dx * SPEED, dy * SPEED)))
+        # stay on the playfield
+        if t.position.x < -HALF_X or t.position.x > HALF_X or t.position.y < -HALF_Y or t.position.y > HALF_Y:
+            t.position.x = max(-HALF_X, min(HALF_X, t.position.x))
+            t.position.y = max(-HALF_Y, min(HALF_Y, t.position.y))
+            world.set(e, t)
+
+func init():
+    # the player stays in the world across a hot reload
+    if len(world.query(Hero)) > 0:
+        return
+    var p := world.spawn()
+    world.insert(p, Transform(scale = Vec2(1.0, 1.0)))
+    world.insert(p, Velocity())
+    world.insert(p, Sprite(color = Vec4(0.3, 0.8, 1.0, 1.0), size = Vec2(16.0, 16.0), layer = 4))
+    world.insert(p, Hero())
+    script.attach(p, "Player")
+    print("player ready")
+
+var shown := false
+
+func frame(dt: float):
+    if not shown:
+        shown = true
+        print("go")

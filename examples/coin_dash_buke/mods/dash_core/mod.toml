@@ -1,0 +1,12 @@
+[mod]
+id = "dash_core"
+version = "1.0.0"
+name = "Dash Core (Büke)"
+description = "The score and the rounds. Declares the coin component and the round event."
+game = "coin_dash_buke"
+
+[permissions]
+namespaces = ["engine.world", "engine.events", "game"]
+
+[build]
+entry = "src/main.buke"
