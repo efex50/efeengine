@@ -1,17 +1,24 @@
-//! Fonts, shaping (cosmic-text) and the CPU glyph atlas.
+//! Fonts, shaping (cosmic-text) and glyph drawing.
 //!
 //! One [`FontSystem`] with only the bundled Inter faces and the fonts the game loads (system
-//! fonts are opt-in), one [`SwashCache`] rasterising glyphs on the CPU, and an [`Atlas`]: an RGBA8
-//! image (white with the glyph coverage as alpha; colour glyphs keep their colours) that the host
-//! uploads as a texture of the engine's store. Glyphs are drawn as textured quads at integer
-//! pixel positions with nearest sampling, tinted by the vertex colour.
+//! fonts are opt-in), one [`SwashCache`] rasterising glyphs on the CPU into the [`Atlas`] that the
+//! host uploads as a texture, and an LRU of shaped texts shared by all cells. Glyphs are drawn as
+//! textured quads at integer pixel positions with nearest sampling, tinted by the vertex colour.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use cosmic_text::{Align, Attrs, Buffer, CacheKey, Family, FontSystem, Metrics, Shaping, SwashCache, SwashContent, Weight, Wrap, fontdb};
+#[path = "atlas.rs"]
+mod atlas;
+#[path = "cache.rs"]
+mod cache;
+
+use atlas::Entry;
+pub use atlas::{Atlas, AtlasUpdate};
+use cache::{Key, ShapeCache, Shaped};
+use cosmic_text::{Align, Attrs, Buffer, CacheKey, Family, FontSystem, Metrics, Shaping, SwashCache, Weight, Wrap, fontdb};
 use efeengine_core::prelude::TextureHandle;
-use efeengine_core::render::{Draw2D, Image, Vertex2D};
+use efeengine_core::render::{Draw2D, Vertex2D};
 
 use crate::style::{FontId, TextAlign};
 
@@ -36,126 +43,23 @@ pub struct TextSpec {
     pub wrap: bool,
 }
 
-/// A shaped text: the cosmic-text buffer plus what it was shaped from.
+/// A widget's view of a shaped text: the buffer is shared through the cache.
 pub struct TextCell {
-    pub buffer: Buffer,
-    spec: Option<TextSpec>,
-    /// The width the buffer is currently laid out for (`None` = unbounded), as bits.
-    width: Option<u32>,
-    shaped: bool,
+    pub buffer: Arc<Buffer>,
+    key: Option<Key>,
+    size: (f32, f32),
 }
 
 impl TextCell {
     pub fn new() -> Self {
-        Self { buffer: Buffer::new_empty(Metrics::new(16.0, 16.0 * LINE_HEIGHT)), spec: None, width: None, shaped: false }
+        let buffer = Arc::new(Buffer::new_empty(Metrics::new(16.0, 16.0 * LINE_HEIGHT)));
+        Self { buffer, key: None, size: (0.0, 0.0) }
     }
 }
 
 impl Default for TextCell {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-/// Where a glyph sits in the atlas.
-#[derive(Clone, Copy, Debug)]
-struct Entry {
-    x: u32,
-    y: u32,
-    w: u32,
-    h: u32,
-    /// Pixel offset of the bitmap's left edge from the pen position, and of its top edge above
-    /// the baseline.
-    left: i32,
-    top: i32,
-    /// Colour glyph (emoji): drawn untinted.
-    color: bool,
-}
-
-struct Shelf {
-    y: u32,
-    h: u32,
-    x: u32,
-}
-
-/// Shelf-packed glyph atlas.
-pub struct Atlas {
-    size: u32,
-    pixels: Vec<u8>,
-    shelves: Vec<Shelf>,
-    map: HashMap<CacheKey, Option<Entry>>,
-    dirty: bool,
-    /// A glyph did not fit: the atlas is cleared at the start of the next frame.
-    full: bool,
-    used: u64,
-}
-
-const ATLAS_SIZE: u32 = 1024;
-
-impl Atlas {
-    fn new() -> Self {
-        Self {
-            size: ATLAS_SIZE,
-            pixels: vec![0; (ATLAS_SIZE * ATLAS_SIZE * 4) as usize],
-            shelves: Vec::new(),
-            map: HashMap::new(),
-            dirty: true,
-            full: false,
-            used: 0,
-        }
-    }
-
-    fn clear(&mut self) {
-        self.pixels.iter_mut().for_each(|p| *p = 0);
-        self.shelves.clear();
-        self.map.clear();
-        self.dirty = true;
-        self.full = false;
-        self.used = 0;
-    }
-
-    /// Finds room for a `w` x `h` bitmap (plus one pixel of padding).
-    fn alloc(&mut self, w: u32, h: u32) -> Option<(u32, u32)> {
-        let (pw, ph) = (w + 1, h + 1);
-        if pw > self.size || ph > self.size {
-            return None;
-        }
-        for s in &mut self.shelves {
-            if s.h >= ph && s.h <= ph + ph / 2 + 2 && s.x + pw <= self.size {
-                let at = (s.x, s.y);
-                s.x += pw;
-                return Some(at);
-            }
-        }
-        let y = self.shelves.last().map_or(0, |s| s.y + s.h);
-        if y + ph > self.size {
-            return None;
-        }
-        self.shelves.push(Shelf { y, h: ph, x: pw });
-        Some((0, y))
-    }
-
-    /// Entries are used by about this share of the atlas pixels (for the clear-when-full policy).
-    pub fn usage(&self) -> f32 {
-        self.used as f32 / (self.size as f32 * self.size as f32)
-    }
-
-    /// The pixels as an image when something changed since the last call.
-    pub fn take_image(&mut self) -> Option<Arc<Image>> {
-        if !self.dirty {
-            return None;
-        }
-        self.dirty = false;
-        Some(Arc::new(Image::new(self.size, self.size, self.pixels.clone()).expect("atlas image")))
-    }
-
-    /// Number of glyph bitmaps in the atlas.
-    pub fn len(&self) -> usize {
-        self.map.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.map.is_empty()
     }
 }
 
@@ -166,6 +70,7 @@ pub struct TextSystem {
     /// Family name per loaded font id.
     families: HashMap<FontId, Arc<str>>,
     pub atlas: Atlas,
+    cache: ShapeCache,
 }
 
 impl TextSystem {
@@ -177,7 +82,7 @@ impl TextSystem {
         if system_fonts {
             fs.db_mut().load_system_fonts();
         }
-        Self { fs, swash: SwashCache::new(), families: HashMap::new(), atlas: Atlas::new() }
+        Self { fs, swash: SwashCache::new(), families: HashMap::new(), atlas: Atlas::new(), cache: ShapeCache::default() }
     }
 
     /// Registers font bytes under `id`; returns the family name, `None` when the bytes hold no face.
@@ -187,6 +92,7 @@ impl TextSystem {
         let family: Arc<str> =
             self.fs.db().faces().find(|f| !before.contains(&f.id)).and_then(|f| f.families.first().map(|(n, _)| n.as_str().into()))?;
         self.families.insert(id, family.clone());
+        self.cache.clear();
         Some(family)
     }
 
@@ -196,38 +102,67 @@ impl TextSystem {
     }
 
     /// Makes `cell` show `spec` laid out for `width` (logical px; `None` = unbounded) and returns
-    /// its size. Re-shapes only when the spec or the width changed.
+    /// its size. Shapes only what neither the cell nor the cache holds.
     pub fn layout(&mut self, cell: &mut TextCell, spec: &TextSpec, width: Option<f32>) -> (f32, f32) {
-        let respec = cell.spec.as_ref() != Some(spec);
-        if respec {
-            let m = Metrics::new(spec.size, spec.size * LINE_HEIGHT);
-            cell.buffer.set_metrics(m);
-            cell.buffer.set_wrap(if spec.wrap { Wrap::Word } else { Wrap::None });
-            let attrs = self.attrs(spec);
-            let align = match spec.align {
-                TextAlign::Start => None,
-                TextAlign::Center => Some(Align::Center),
-                TextAlign::End => Some(Align::End),
-            };
-            cell.buffer.set_text(&spec.text, &attrs, Shaping::Advanced, align);
-            cell.spec = Some(spec.clone());
-            cell.shaped = false;
+        let key = Key::new(spec, width);
+        if cell.key.as_ref() == Some(&key) {
+            return cell.size;
         }
-        let w = if spec.wrap || spec.align != TextAlign::Start { width } else { None };
-        let wbits = w.map(f32::to_bits);
-        if !cell.shaped || cell.width != wbits {
-            cell.buffer.set_size(w, None);
-            cell.buffer.shape_until_scroll(&mut self.fs, false);
-            cell.width = wbits;
-            cell.shaped = true;
-        }
-        let line_h = spec.size * LINE_HEIGHT;
+        let shaped = match self.cache.get(&key) {
+            Some(s) => s,
+            None => {
+                if let Some(s) = self.fits_unbounded(spec, key.width()) {
+                    self.cache.alias(key.clone(), s.clone());
+                    s
+                } else {
+                    let s = self.shape(spec, key.width());
+                    self.cache.insert(key.clone(), s.clone());
+                    s
+                }
+            }
+        };
+        cell.buffer = shaped.buffer;
+        cell.size = shaped.size;
+        cell.key = Some(key);
+        cell.size
+    }
+
+    /// Wrapping changes nothing when the unwrapped result already fits: a start-aligned,
+    /// left-to-right text is laid out the same at any width from its own width up.
+    fn fits_unbounded(&mut self, spec: &TextSpec, width: Option<f32>) -> Option<Shaped> {
+        let width = width.filter(|_| spec.wrap && spec.align == TextAlign::Start)?;
+        let s = self.cache.get(&Key::new(spec, None))?;
+        (s.size.0 <= width && s.buffer.layout_runs().all(|r| !r.rtl)).then_some(s)
+    }
+
+    /// Drops what `cell` remembers, so the next `layout` asks again (fonts changed).
+    pub fn forget(cell: &mut TextCell) {
+        cell.key = None;
+    }
+
+    /// Texts shaped so far; a rebuild that reuses the cache does not add to it.
+    pub fn shaped_count(&self) -> u64 {
+        self.cache.misses()
+    }
+
+    fn shape(&mut self, spec: &TextSpec, width: Option<f32>) -> Shaped {
+        let mut buffer = Buffer::new_empty(Metrics::new(spec.size, spec.size * LINE_HEIGHT));
+        buffer.set_wrap(if spec.wrap { Wrap::Word } else { Wrap::None });
+        let attrs = self.attrs(spec);
+        let align = match spec.align {
+            TextAlign::Start => None,
+            TextAlign::Center => Some(Align::Center),
+            TextAlign::End => Some(Align::End),
+        };
+        buffer.set_text(&spec.text, &attrs, Shaping::Advanced, align);
+        buffer.set_size(width, None);
+        buffer.shape_until_scroll(&mut self.fs, false);
         let (mut tw, mut bottom) = (0.0f32, 0.0f32);
-        for run in cell.buffer.layout_runs() {
+        for run in buffer.layout_runs() {
             tw = tw.max(run.line_w);
             bottom = bottom.max(run.line_top + run.line_height);
         }
-        (tw, bottom.max(line_h))
+        Shaped { buffer: Arc::new(buffer), size: (tw, bottom.max(spec.size * LINE_HEIGHT)) }
     }
 
     /// Draws a shaped cell with its top-left at `origin` (logical px), scaled by `scale` to
@@ -248,7 +183,7 @@ impl TextSystem {
             return;
         }
         let (ox, oy) = ((origin.0 * scale).round(), (origin.1 * scale).round());
-        let inv = 1.0 / self.atlas.size as f32;
+        let inv = 1.0 / self.atlas.side() as f32;
         let mut verts: Vec<Vertex2D> = Vec::new();
         let mut idx: Vec<u32> = Vec::new();
         let mut colored: Vec<(Vertex2D, Vertex2D, Vertex2D, Vertex2D)> = Vec::new();
@@ -305,60 +240,17 @@ impl TextSystem {
 
     /// The atlas entry of a glyph, rasterising it on first use.
     fn entry(&mut self, key: CacheKey) -> Option<Entry> {
-        if let Some(e) = self.atlas.map.get(&key) {
-            return *e;
+        if let Some(e) = self.atlas.get(&key) {
+            return e;
         }
         let img = self.swash.get_image(&mut self.fs, key).as_ref();
-        let entry = match img {
-            None => None,
-            Some(img) => {
-                let (w, h) = (img.placement.width, img.placement.height);
-                if w == 0 || h == 0 {
-                    Some(Entry { x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, color: false })
-                } else {
-                    match self.atlas.alloc(w, h) {
-                        None => {
-                            // No room: skip the glyph (not cached) and clear the atlas next frame.
-                            self.atlas.full = true;
-                            return None;
-                        }
-                        Some((x, y)) => {
-                            let size = self.atlas.size as usize;
-                            let color = matches!(img.content, SwashContent::Color);
-                            for row in 0..h as usize {
-                                for col in 0..w as usize {
-                                    let dst = ((y as usize + row) * size + x as usize + col) * 4;
-                                    let px: [u8; 4] = match img.content {
-                                        SwashContent::Mask => [255, 255, 255, img.data[row * w as usize + col]],
-                                        SwashContent::SubpixelMask => {
-                                            let s = (row * w as usize + col) * 4;
-                                            let a = ((img.data[s] as u32 + img.data[s + 1] as u32 + img.data[s + 2] as u32) / 3) as u8;
-                                            [255, 255, 255, a]
-                                        }
-                                        SwashContent::Color => {
-                                            let s = (row * w as usize + col) * 4;
-                                            [img.data[s], img.data[s + 1], img.data[s + 2], img.data[s + 3]]
-                                        }
-                                    };
-                                    self.atlas.pixels[dst..dst + 4].copy_from_slice(&px);
-                                }
-                            }
-                            self.atlas.dirty = true;
-                            self.atlas.used += (w as u64 + 1) * (h as u64 + 1);
-                            Some(Entry { x, y, w, h, left: img.placement.left, top: img.placement.top, color })
-                        }
-                    }
-                }
-            }
-        };
-        self.atlas.map.insert(key, entry);
-        entry
+        self.atlas.add(key, img)
     }
 
     /// Frame start: clears the atlas when a glyph did not fit last frame, or it is nearly full.
     /// Returns whether it cleared (every recorded frame is stale then).
     pub fn begin_frame(&mut self) -> bool {
-        if self.atlas.full || self.atlas.usage() > 0.9 {
+        if self.atlas.is_full() || self.atlas.usage() > 0.9 {
             self.atlas.clear();
             return true;
         }
@@ -367,7 +259,7 @@ impl TextSystem {
 
     /// A glyph did not fit into the atlas since the last clear.
     pub fn atlas_full(&self) -> bool {
-        self.atlas.full
+        self.atlas.is_full()
     }
 
     /// Whether the atlas holds this glyph, for tests.

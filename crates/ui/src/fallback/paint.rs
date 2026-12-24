@@ -8,9 +8,10 @@ use std::collections::HashMap;
 use efeengine_core::prelude::TextureHandle;
 
 use crate::backend::ImageIdExt;
-use efeengine_core::render::{Draw2D, DrawList, Filter, Rect, RectI};
+use efeengine_core::render::{Blend, Draw2D, Filter, Rect, RectI};
 
-use super::edit::{InputState, caret_x};
+use super::bidi::{caret_x, range_rects};
+use super::edit::InputState;
 use super::layout::{checkbox_box, text_spec};
 use super::model::{DISABLED, FOCUSED, HOVERED, LRect, NORMAL, PRESSED, VNode};
 use super::shapes::{Mesh, check_mark};
@@ -35,7 +36,7 @@ pub struct PaintState<'a> {
 }
 
 pub struct Painter<'a> {
-    pub out: &'a mut DrawList,
+    pub out: &'a mut dyn Draw2D,
     pub text: &'a mut TextSystem,
     pub cells: &'a mut HashMap<WidgetId, TextCell>,
     pub inputs: &'a mut HashMap<WidgetId, InputState>,
@@ -45,6 +46,10 @@ pub struct Painter<'a> {
     pub st: PaintState<'a>,
     pub scale: f32,
     pub atlas: Option<TextureHandle>,
+    /// The texture of each painted GPU view; `None` when nothing paints views (SDL mode, no GPU).
+    pub views: Option<&'a HashMap<WidgetId, TextureHandle>>,
+    /// Set when a view placeholder was painted.
+    pub placeholder: &'a mut bool,
 }
 
 fn col(c: Color, opacity: f32) -> [f32; 4] {
@@ -74,7 +79,7 @@ pub fn thumb_rect(r: LRect, content_h: f32, offset: f32) -> Option<LRect> {
 
 impl Painter<'_> {
     fn flush(&mut self) {
-        self.mesh.flush(self.out);
+        self.mesh.flush(&mut *self.out);
     }
 
     fn ph(&self, r: LRect) -> Rect {
@@ -131,7 +136,7 @@ impl Painter<'_> {
         self.flush();
         let clip = self.clip_px(clip);
         if let Some(cell) = self.cells.get(&id) {
-            self.text.draw(&cell.buffer, origin, self.scale, color, clip, atlas, self.out);
+            self.text.draw(&cell.buffer, origin, self.scale, color, clip, atlas, &mut *self.out);
         }
     }
 
@@ -142,20 +147,28 @@ impl Painter<'_> {
         self.text.layout(cell, &spec, width)
     }
 
-    pub fn node(&mut self, n: &VNode, origin: (f32, f32), clip: Option<LRect>) {
+    /// Paints `n` and its subtree. `alpha` is the opacity of the ancestors: like CSS `opacity`
+    /// it fades the whole subtree (each primitive on its own, not as a group).
+    pub fn node(&mut self, n: &VNode, origin: (f32, f32), clip: Option<LRect>, alpha: f32) {
         let r = n.rect.offset(origin.0, origin.1);
-        let is_container = matches!(n.kind, NodeKind::Container | NodeKind::Scroll { .. })
-            || (matches!(n.kind, NodeKind::Button { .. }) && !n.children.is_empty());
-        if !is_container
-            && clip.is_some_and(|c| {
-                let i = c.intersect(&r);
-                i.w <= 0.0 || i.h <= 0.0
-            })
-        {
+        // A slider handle may stick out of a low slider by its radius.
+        let reach = n.ext.offset(r.x, r.y);
+        let reach = LRect {
+            x: reach.x - SLIDER_HANDLE,
+            y: reach.y - SLIDER_HANDLE,
+            w: reach.w + 2.0 * SLIDER_HANDLE,
+            h: reach.h + 2.0 * SLIDER_HANDLE,
+        };
+        if clip.is_some_and(|c| {
+            let i = c.intersect(&reach);
+            i.w <= 0.0 || i.h <= 0.0
+        }) {
             return;
         }
         let base = *n.style();
-        let st = n.styles[self.state_index(n)];
+        let mut st = n.styles[self.state_index(n)];
+        let op = st.opacity.unwrap_or(1.0).clamp(0.0, 1.0) * alpha;
+        st.opacity = Some(op);
         let pad = padding(&base);
         let content = LRect {
             x: r.x + pad.left,
@@ -163,19 +176,18 @@ impl Painter<'_> {
             w: (r.w - pad.left - pad.right).max(0.0),
             h: (r.h - pad.top - pad.bottom).max(0.0),
         };
-        let op = st.opacity.unwrap_or(1.0);
         let tcol = col(st.text_color.unwrap_or(Color::WHITE), op);
         match &n.kind {
             NodeKind::Container => {
                 self.boxed(r, &st);
-                self.children(n, (r.x, r.y), clip);
+                self.children(n, (r.x, r.y), clip, op);
             }
             NodeKind::Scroll { .. } => {
                 self.boxed(r, &st);
                 let off = self.st.scroll.get(&n.id).copied().unwrap_or((0.0, 0.0));
                 let inner = clip.map_or(r, |c| c.intersect(&r));
                 self.set_clip(Some(inner));
-                self.children(n, (r.x - off.0, r.y - off.1), Some(inner));
+                self.children(n, (r.x - off.0, r.y - off.1), Some(inner), op);
                 self.flush();
                 if let Some(t) = thumb_rect(r, n.content.1, off.1) {
                     let hot = self.st.pressed == Some(n.id) || self.st.hovered == Some(n.id);
@@ -197,7 +209,7 @@ impl Painter<'_> {
                     let y = content.y + (content.h - th) * 0.5;
                     self.draw_buffer(n.id, (content.x, y), tcol, clip);
                 } else {
-                    self.children(n, (r.x, r.y), clip);
+                    self.children(n, (r.x, r.y), clip, op);
                 }
             }
             NodeKind::Checkbox { label, checked } => {
@@ -220,7 +232,7 @@ impl Painter<'_> {
                 self.mesh.stroke(rect, radius * self.scale, border_w * self.scale, col(border_c, op));
                 self.flush();
                 if *checked {
-                    check_mark(self.out, rect, tcol);
+                    check_mark(&mut *self.out, rect, tcol);
                 }
                 let lx = content.x + b + gap;
                 let (_, th) = self.shape(n.id, &base, label, true, Some((content.w - b - gap).max(0.0)));
@@ -260,20 +272,44 @@ impl Painter<'_> {
                 self.flush();
                 self.set_clip(clip.map_or(Some(r), |c| Some(c.intersect(&r))));
                 self.out.set_filter(Filter::Linear);
-                self.out.quad(Some(texture.texture()), self.ph(dest), uv, [1.0, 1.0, 1.0, op.clamp(0.0, 1.0)]);
+                self.out.quad(Some(texture.texture()), self.ph(dest), uv, [1.0, 1.0, 1.0, op]);
                 self.out.set_filter(Filter::Nearest);
                 self.set_clip(clip);
             }
-            NodeKind::GpuView { .. } => {
-                // A GPU view needs a wgpu pass of its own; this backend only marks the spot.
-                self.mesh.stroke(self.ph(r), 0.0, 1.0 * self.scale, [0.6, 0.65, 0.75, 0.35 * op]);
-            }
+            NodeKind::GpuView { .. } => self.gpu_view(n.id, r, op),
         }
     }
 
-    fn children(&mut self, n: &VNode, origin: (f32, f32), clip: Option<LRect>) {
-        for c in &n.children {
-            self.node(c, origin, clip);
+    /// The view's painted texture (premultiplied), or without any painting support a box with a
+    /// cross that marks where the view would be.
+    fn gpu_view(&mut self, id: WidgetId, r: LRect, op: f32) {
+        self.flush();
+        let rect = self.ph(r);
+        let Some(views) = self.views else {
+            *self.placeholder = true;
+            self.mesh.fill(rect, 0.0, [0.22, 0.24, 0.3, 0.6 * op]);
+            self.mesh.stroke(rect, 0.0, self.scale, [0.6, 0.65, 0.75, 0.8 * op]);
+            self.flush();
+            let line = [0.6, 0.65, 0.75, 0.5 * op];
+            let (x1, y1) = (rect.x + rect.w, rect.y + rect.h);
+            self.out.line([rect.x, rect.y], [x1, y1], self.scale, line);
+            self.out.line([rect.x, y1], [x1, rect.y], self.scale, line);
+            return;
+        };
+        // A view without a painter stays transparent (API.md 17.1).
+        let Some(&texture) = views.get(&id) else { return };
+        self.out.set_blend(Blend::Premultiplied);
+        self.out.set_filter(Filter::Linear);
+        self.out.quad(Some(texture), rect, [0.0, 0.0, 1.0, 1.0], [op; 4]);
+        self.out.set_filter(Filter::Nearest);
+        self.out.set_blend(Blend::Alpha);
+    }
+
+    fn children(&mut self, n: &VNode, origin: (f32, f32), clip: Option<LRect>, alpha: f32) {
+        let m = SLIDER_HANDLE;
+        let local = clip.map(|c| LRect { x: c.x - origin.0 - m, y: c.y - origin.1 - m, w: c.w + 2.0 * m, h: c.h + 2.0 * m });
+        for c in n.children_in(local) {
+            self.node(c, origin, clip, alpha);
         }
     }
 
@@ -329,20 +365,17 @@ impl Painter<'_> {
         self.set_clip(Some(clip_box));
         // selection
         let state = self.inputs.get(&n.id).expect("input state");
-        let mut sel_rect = None;
+        let mut selected = Vec::new();
         if focused && let Some((a, b)) = state.selection() {
             let (da, db) = (state.display_offset(a, password), state.display_offset(b, password));
-            let (xa, xb) = (caret_x(&state.display.buffer, da), caret_x(&state.display.buffer, db));
-            sel_rect = Some(Rect::new((origin.0 + xa) * s, y * s, (xb - xa) * s, line_h * s));
+            selected = range_rects(&state.display.buffer, da, db);
         }
         let show_placeholder = value.is_empty() && state.preedit.is_empty();
-        let preedit_span = (!state.preedit.is_empty()).then(|| {
-            let (a, b) = (cur_d, cur_d + state.preedit.len());
-            (caret_x(&state.display.buffer, a), caret_x(&state.display.buffer, b))
-        });
+        let underline =
+            if state.preedit.is_empty() { Vec::new() } else { range_rects(&state.display.buffer, cur_d, cur_d + state.preedit.len()) };
         let caret = (focused && self.st.caret_on).then_some(origin.0 + cx);
-        if let Some(r) = sel_rect {
-            self.mesh.fill(r, 0.0, [0.36, 0.62, 1.0, 0.4 * op]);
+        for (x, w) in selected {
+            self.mesh.fill(Rect::new((origin.0 + x) * s, y * s, w * s, line_h * s), 0.0, [0.36, 0.62, 1.0, 0.4 * op]);
         }
         self.flush();
         if show_placeholder {
@@ -355,10 +388,10 @@ impl Painter<'_> {
         } else if let Some(atlas) = self.atlas {
             let clip_px = self.clip_px(Some(clip_box));
             let state = self.inputs.get(&n.id).expect("input state");
-            self.text.draw(&state.display.buffer, origin, s, tcol, clip_px, atlas, self.out);
+            self.text.draw(&state.display.buffer, origin, s, tcol, clip_px, atlas, &mut *self.out);
         }
-        if let Some((a, b)) = preedit_span {
-            self.mesh.rect(Rect::new((origin.0 + a) * s, (y + line_h - 1.0) * s, (b - a) * s, s.max(1.0)), tcol);
+        for (x, w) in underline {
+            self.mesh.rect(Rect::new((origin.0 + x) * s, (y + line_h - 1.0) * s, w * s, s.max(1.0)), tcol);
         }
         if let Some(x) = caret {
             self.mesh.rect(Rect::new(x * s, (y + 1.0) * s, s.max(1.0), (line_h - 2.0) * s), tcol);
@@ -404,7 +437,7 @@ impl Painter<'_> {
         if let Some(atlas) = self.atlas {
             let clip_px = self.clip_px(Some(clip_box));
             let state = self.inputs.get(&n.id).expect("input state");
-            self.text.draw(&state.display.buffer, (inner.x, inner.y), s, tcol, clip_px, atlas, self.out);
+            self.text.draw(&state.display.buffer, (inner.x, inner.y), s, tcol, clip_px, atlas, &mut *self.out);
         }
         self.flush();
         self.set_clip(clip);

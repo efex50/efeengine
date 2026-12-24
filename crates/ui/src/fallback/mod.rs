@@ -14,9 +14,12 @@
 //!    [`FallbackBackend::draw`] onto its `Draw2D`.
 //!
 //! Positions and sizes: the tree and the layout are logical pixels, the list is physical pixels
-//! (`scale` from `resize`). `GpuView` nodes are not drawn (they need a wgpu pass); a faint
-//! outline marks the spot.
+//! (`scale` from `resize`). `GpuView` nodes need a wgpu pass of their own: the host paints them
+//! into textures ([`gpu_view_requests`](UiBackend::gpu_view_requests) /
+//! [`set_gpu_view_textures`](UiBackend::set_gpu_view_textures), done by the plugin in wgpu mode);
+//! without that a placeholder marks the spot.
 
+mod bidi;
 mod edit;
 mod input;
 mod layout;
@@ -24,6 +27,7 @@ mod model;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod offscreen;
 mod paint;
+mod premultiply;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -34,7 +38,7 @@ use efeengine_core::prelude::TextureHandle;
 use efeengine_core::render::{Draw2D, DrawList, Image};
 use efeengine_core::window::CursorIcon;
 
-use crate::backend::{TextInputArea, UiBackend, UiBackendCx};
+use crate::backend::{GpuViewRequest, TextInputArea, UiBackend, UiBackendCx};
 use crate::capture::UiCapture;
 use crate::id::WidgetId;
 use crate::journal::UiChange;
@@ -45,10 +49,11 @@ use crate::tree::UiTree;
 use edit::InputState;
 use input::Interaction;
 use layout::LayoutCx;
-use model::Model;
+use model::{LRect, Model, VNode};
 use paint::{PaintState, Painter};
+use premultiply::Premultiply;
 use shapes::Mesh;
-use text::{TextCell, TextSystem};
+use text::{AtlasUpdate, TextCell, TextSystem};
 
 pub use crate::text_kit::{shapes, text};
 pub use text::DEFAULT_FAMILY;
@@ -69,6 +74,32 @@ fn collect_followers(n: &model::VNode, out: &mut std::collections::HashSet<Widge
     }
 }
 
+/// The GPU views under `n`; `clip` is the visible area around it.
+fn collect_views(n: &VNode, origin: (f32, f32), clip: LRect, ui: &Interaction, scale: f32, out: &mut Vec<GpuViewRequest>) {
+    let r = n.rect.offset(origin.0, origin.1);
+    let (mut child_origin, mut child_clip) = ((r.x, r.y), clip);
+    match &n.kind {
+        crate::node::NodeKind::Scroll { .. } => {
+            let off = ui.scroll.get(&n.id).copied().unwrap_or((0.0, 0.0));
+            (child_origin, child_clip) = ((r.x - off.0, r.y - off.1), clip.intersect(&r));
+        }
+        crate::node::NodeKind::GpuView { painter, .. } => {
+            let seen = clip.intersect(&r);
+            out.push(GpuViewRequest {
+                widget: n.id,
+                painter: painter.clone(),
+                size: ((r.w * scale).round() as u32, (r.h * scale).round() as u32),
+                scale,
+                visible: seen.w > 0.0 && seen.h > 0.0,
+            });
+        }
+        _ => {}
+    }
+    for c in &n.children {
+        collect_views(c, child_origin, child_clip, ui, scale, out);
+    }
+}
+
 /// Caret blink half period.
 const BLINK_MS: u128 = 530;
 
@@ -86,7 +117,10 @@ pub struct FallbackBackend {
     logical: (f32, f32),
     scale: f32,
     atlas_tex: Option<TextureHandle>,
-    atlas_pending: Option<Arc<Image>>,
+    /// Draw for `Blend::Premultiplied`.
+    premultiplied: bool,
+    /// Textures of the painted GPU views; `None` until a host that paints them says so.
+    views: Option<HashMap<WidgetId, TextureHandle>>,
     list: DrawList,
     mesh: Mesh,
     /// The model or the window changed: lay out again.
@@ -105,6 +139,9 @@ pub struct FallbackBackend {
     last_caret_on: bool,
     layouts: u32,
     records: u32,
+    /// The last frames drew a GPU view placeholder; warned about it once.
+    placeholder: bool,
+    warned_placeholder: bool,
 }
 
 impl Default for FallbackBackend {
@@ -132,7 +169,8 @@ impl FallbackBackend {
             logical: (0.0, 0.0),
             scale: 1.0,
             atlas_tex: None,
-            atlas_pending: None,
+            premultiplied: false,
+            views: None,
             list: DrawList::new(),
             mesh: Mesh::new(),
             layout_dirty: true,
@@ -149,6 +187,8 @@ impl FallbackBackend {
             last_caret_on: true,
             layouts: 0,
             records: 0,
+            placeholder: false,
+            warned_placeholder: false,
         }
     }
 
@@ -157,8 +197,8 @@ impl FallbackBackend {
     pub fn set_atlas_texture(&mut self, handle: TextureHandle) {
         self.atlas_tex = Some(handle);
         self.dirty = true;
-        // The host's texture needs the current pixels.
-        self.atlas_pending = self.text.atlas.take_image().or_else(|| self.atlas_pending.take());
+        // The host's texture needs all the current pixels.
+        self.text.atlas.invalidate();
     }
 
     pub fn atlas_texture(&self) -> Option<TextureHandle> {
@@ -167,10 +207,26 @@ impl FallbackBackend {
 
     /// The atlas pixels when they changed since the last call (replace the whole texture).
     pub fn take_atlas_image(&mut self) -> Option<Arc<Image>> {
-        if let Some(img) = self.text.atlas.take_image() {
-            self.atlas_pending = Some(img);
-        }
-        self.atlas_pending.take()
+        self.text.atlas.take_image()
+    }
+
+    /// Like [`take_atlas_image`](Self::take_atlas_image) but only the changed rectangle when the
+    /// rest of the texture is still right.
+    pub fn take_atlas_update(&mut self) -> Option<AtlasUpdate> {
+        self.text.atlas.take_update()
+    }
+
+    /// Draw with `Blend::Premultiplied` and keep the glyph atlas premultiplied, for hosts that
+    /// composite the UI as a premultiplied image.
+    pub fn set_premultiplied(&mut self, on: bool) {
+        self.premultiplied = on;
+        self.text.atlas.set_premultiplied(on);
+        self.dirty = true;
+    }
+
+    /// Texts shaped so far (a rebuild that finds them in the cache adds none).
+    pub fn shaped_texts(&self) -> u64 {
+        self.text.shaped_count()
     }
 
     /// Switch the caret blink off (always visible): for tests and screenshots.
@@ -215,9 +271,16 @@ impl FallbackBackend {
         self.records += 1;
         self.list.clear();
         let model = std::mem::take(&mut self.model);
+        let mut premultiply;
+        let out: &mut dyn Draw2D = if self.premultiplied {
+            premultiply = Premultiply::new(&mut self.list, self.atlas_tex);
+            &mut premultiply
+        } else {
+            &mut self.list
+        };
         {
             let mut p = Painter {
-                out: &mut self.list,
+                out,
                 text: &mut self.text,
                 cells: &mut self.cells,
                 inputs: &mut self.inputs,
@@ -234,9 +297,11 @@ impl FallbackBackend {
                 },
                 scale: self.scale,
                 atlas: self.atlas_tex,
+                views: self.views.as_ref(),
+                placeholder: &mut self.placeholder,
             };
             for l in &model.layers {
-                p.node(&l.root, (0.0, 0.0), None);
+                p.node(&l.root, (0.0, 0.0), None, 1.0);
             }
             p.finish();
         }
@@ -244,9 +309,6 @@ impl FallbackBackend {
         if self.text.atlas_full() {
             // A glyph did not fit: record again next frame with a fresh atlas.
             self.dirty = true;
-        }
-        if let Some(img) = self.text.atlas.take_image() {
-            self.atlas_pending = Some(img);
         }
         self.update_ime_area();
         true
@@ -383,6 +445,7 @@ impl UiBackend for FallbackBackend {
                 }
                 // Shaped text must pick the new face up.
                 self.cells.clear();
+                self.inputs.values_mut().for_each(|s| TextSystem::forget(&mut s.display));
             }
         }
         self.model = Model::build(tree, self.window);
@@ -449,10 +512,35 @@ impl UiBackend for FallbackBackend {
             self.set_antialias(!cx.integer_vertices);
         }
         self.prepare();
-        if let (Some(h), Some(img)) = (self.atlas_tex, self.take_atlas_image()) {
-            cx.textures.upload(h, &img);
+        if self.placeholder && !self.warned_placeholder {
+            self.warned_placeholder = true;
+            efeengine_core::prelude::global_warn("[efeengine-ui] GPU views need wgpu; a placeholder is drawn instead");
+        }
+        if let Some(h) = self.atlas_tex {
+            match self.take_atlas_update() {
+                Some(AtlasUpdate::Full(img)) => cx.textures.upload(h, &img),
+                Some(AtlasUpdate::Patch { x, y, image }) => cx.textures.update(h, x, y, &image),
+                None => {}
+            }
         }
         self.draw(cx.draw);
+    }
+
+    fn gpu_view_requests(&mut self) -> Vec<GpuViewRequest> {
+        self.ensure_layout();
+        let window = LRect { x: 0.0, y: 0.0, w: self.logical.0, h: self.logical.1 };
+        let mut out = Vec::new();
+        for l in &self.model.layers {
+            collect_views(&l.root, (0.0, 0.0), window, &self.ui, self.scale, &mut out);
+        }
+        out
+    }
+
+    fn set_gpu_view_textures(&mut self, textures: &HashMap<WidgetId, TextureHandle>) {
+        if self.views.as_ref() != Some(textures) {
+            self.views = Some(textures.clone());
+            self.dirty = true;
+        }
     }
 
     fn take_text_input(&mut self) -> Option<Option<TextInputArea>> {

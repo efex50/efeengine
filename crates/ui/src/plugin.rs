@@ -251,14 +251,14 @@ impl Plugin for UiPlugin {
                         b.replay_main = true;
                     }
                     if backends.borrow().slots[0].be.draws_with_draw2d() {
-                        engine.add_draw2d_overlay(UiDraw2D { backends: backends.clone() });
+                        add_draw2d(engine, backends.clone());
                     } else {
                         engine.add_render_overlay(UiOverlay { backends: backends.clone() });
                     }
                 });
             }
         } else if backends.borrow().slots[0].be.draws_with_draw2d() {
-            engine.add_draw2d_overlay(UiDraw2D { backends: backends.clone() });
+            add_draw2d(engine, backends.clone());
         } else {
             engine.add_render_overlay(UiOverlay { backends: backends.clone() });
         }
@@ -607,5 +607,26 @@ impl efeengine_core::render::Draw2DOverlay for UiDraw2D {
         if let Some(slot) = self.backends.borrow_mut().slot_mut(cx.window) {
             slot.be.draw2d(cx);
         }
+    }
+}
+
+/// The overlay that draws a Draw2D backend and, in wgpu mode, the hook that paints its GPU views.
+fn add_draw2d(engine: &mut Engine, backends: Shared) {
+    engine.add_gpu_prepare(UiViewPrepare { backends: backends.clone(), host: Default::default() });
+    engine.add_draw2d_overlay(UiDraw2D { backends });
+}
+
+struct UiViewPrepare {
+    backends: Shared,
+    host: crate::gpu_views::GpuViewHost,
+}
+
+impl efeengine_core::render::GpuPrepare for UiViewPrepare {
+    fn prepare(&mut self, gpu: &Gpu, textures: &mut Textures, attach: &mut efeengine_core::render::GpuAttachments) {
+        let b = &mut *self.backends.borrow_mut();
+        for slot in &mut b.slots {
+            self.host.window(slot.window, slot.be.as_mut(), &b.painters, gpu, textures, attach);
+        }
+        self.host.finish(textures);
     }
 }

@@ -91,7 +91,7 @@ crates/core
 │       │   ├── sdl_draw2d.rs       native `SdlDraw2D` (also uploads `TextureChanges::yuv` into `IYUV` streaming textures with `SDL_UpdateYUVTexture`, colour space from the frame's matrix/range), `SdlSpriteRenderer`, `SdlMode` (2D fallback on `SDL_Renderer`)
 │       │   ├── offscreen.rs        native `OffscreenGpu`, `encode_png`, `write_png`
 │       │   ├── png.rs              pure-Rust PNG decoder (`Image::from_png`, `PngError`)
-│       │   └── textures.rs         `Image`, `YuvImage` (8-bit I420 frame), `Textures` (CPU images; ids + sizes only for GPU handles; `replace_yuv` queues planar YUV frames for SDL mode), `GpuAttachments` (main-thread staging of GPU textures from `GpuPrepare`, an `Engine` field; the engine forwards them via `attach_gpu_texture` to renderers and 2D overlays), `TextureChanges` (`added`/`updated`/`yuv`/`removed`; `yuv` is SDL-only), `TextureError`
+│       │   └── textures.rs         `Image`, `YuvImage` (8-bit I420 frame), `Textures` (CPU images; ids + sizes only for GPU handles; `replace_yuv` queues planar YUV frames for SDL mode), `GpuAttachments` (main-thread staging of GPU textures from `GpuPrepare`, an `Engine` field; the engine forwards them via `attach_gpu_texture` to renderers and 2D overlays), `TextureChanges` (`added`/`updated`/`yuv`/`patches`/`removed`; `yuv` is SDL-only, `patches` are `TexturePatch` sub-rectangles from overlays), `TextureError`
 │       ├── scripting
 │       │   ├── mod.rs              `Scripting`, `ModuleId`, `ScriptEvent`, `ScriptEventError`, `ScriptError`, JIT backend attachment, `Send`/`Sync` compile-time assertions
 │       │   ├── host.rs             `ScriptHost`, `ModuleSlot`, `LogLevel`, `LogLine`, take/run/restore re-entrancy guard

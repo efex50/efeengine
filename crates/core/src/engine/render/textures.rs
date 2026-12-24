@@ -180,6 +180,16 @@ impl GpuAttachments {
     }
 }
 
+/// New pixels for a rectangle of an existing texture (top-left at `x`, `y`; the size is the
+/// image's). A patch that does not fit inside the texture is ignored.
+#[derive(Clone, Debug)]
+pub struct TexturePatch {
+    pub handle: TextureHandle,
+    pub x: u32,
+    pub y: u32,
+    pub image: Arc<Image>,
+}
+
 /// What changed in the store since the last frame. Handed over once, in `RenderFrame`.
 #[derive(Clone, Debug, Default)]
 pub struct TextureChanges {
@@ -190,13 +200,16 @@ pub struct TextureChanges {
     /// YUV frames for the SDL renderer (`SDL_UpdateYUVTexture`), see [`Textures::replace_yuv`];
     /// the wgpu renderers ignore them. Processed before `removed`.
     pub yuv: Vec<(TextureHandle, Arc<YuvImage>)>,
+    /// Sub-rectangle updates, applied after `added` / `updated` (overlays use them for glyph
+    /// atlases; the store itself never produces them).
+    pub patches: Vec<TexturePatch>,
     /// Textures that are gone: drop their GPU resources.
     pub removed: Vec<TextureHandle>,
 }
 
 impl TextureChanges {
     pub fn is_empty(&self) -> bool {
-        self.added.is_empty() && self.updated.is_empty() && self.yuv.is_empty() && self.removed.is_empty()
+        self.added.is_empty() && self.updated.is_empty() && self.yuv.is_empty() && self.patches.is_empty() && self.removed.is_empty()
     }
 
     /// Append all changes from `other` into `self`.
@@ -204,6 +217,7 @@ impl TextureChanges {
         self.added.extend(other.added);
         self.updated.extend(other.updated);
         self.yuv.extend(other.yuv);
+        self.patches.extend(other.patches);
         self.removed.extend(other.removed);
     }
 }

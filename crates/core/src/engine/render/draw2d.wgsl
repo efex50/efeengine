@@ -31,19 +31,48 @@ fn srgb_to_linear(c : vec3<f32>) -> vec3<f32> {
     return select(hi, lo, c <= vec3<f32>(0.04045));
 }
 
-@vertex
-fn vs_main(v : Vertex) -> VsOut {
+fn transform(v : Vertex, rgb : vec3<f32>) -> VsOut {
     var out : VsOut;
     let ndc = vec2<f32>(v.pos.x / view.size.x * 2.0 - 1.0, 1.0 - v.pos.y / view.size.y * 2.0);
     out.position = vec4<f32>(ndc, 0.0, 1.0);
     out.uv = v.uv;
-    var rgb = v.color.rgb;
-    if (view.srgb != 0u) { rgb = srgb_to_linear(rgb); }
     out.color = vec4<f32>(rgb, v.color.a);
     return out;
+}
+
+@vertex
+fn vs_main(v : Vertex) -> VsOut {
+    var rgb = v.color.rgb;
+    if (view.srgb != 0u) { rgb = srgb_to_linear(rgb); }
+    return transform(v, rgb);
 }
 
 @fragment
 fn fs_main(in : VsOut) -> @location(0) vec4<f32> {
     return textureSample(tex, samp, in.uv) * in.color;
+}
+
+// Blend::Premultiplied. Colours and CPU-made textures are premultiplied on the sRGB-encoded
+// values (as SDL blends them), so converting to linear has to take the alpha out first. A texture
+// rendered on the GPU is already premultiplied in linear space and goes through `fs_main`.
+
+@vertex
+fn vs_premultiplied(v : Vertex) -> VsOut {
+    var rgb = v.color.rgb;
+    if (view.srgb != 0u && v.color.a > 0.0) { rgb = srgb_to_linear(rgb / v.color.a) * v.color.a; }
+    return transform(v, rgb);
+}
+
+fn linear_to_srgb(c : vec3<f32>) -> vec3<f32> {
+    let lo = c * 12.92;
+    let hi = 1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055);
+    return select(hi, lo, c <= vec3<f32>(0.0031308));
+}
+
+@fragment
+fn fs_premultiplied_upload(in : VsOut) -> @location(0) vec4<f32> {
+    let s = textureSample(tex, samp, in.uv);
+    var rgb = linear_to_srgb(s.rgb);
+    if (view.srgb != 0u && s.a > 0.0) { rgb = srgb_to_linear(rgb / s.a) * s.a; }
+    return vec4<f32>(rgb, s.a) * in.color;
 }
