@@ -42,3 +42,8 @@ fallback = ["efeengine-ui/fallback"]
 [dev-dependencies]
 # the tests pack the mod folders into .efmod files (the writer is behind this feature)
 efemod = { path = "../../crates/efemod", features = ["write"] }
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"
