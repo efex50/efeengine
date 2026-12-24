@@ -345,10 +345,11 @@ impl StageSystems {
         for i in 0..self.entries.len() {
             if !active[i] {
                 // Trailing inactive entries stay inside a parallel batch (run skips them).
-                if let Some(b) = self.batches.last_mut() {
-                    if !b.exclusive && b.end == i {
-                        b.end = i + 1;
-                    }
+                if let Some(b) = self.batches.last_mut()
+                    && !b.exclusive
+                    && b.end == i
+                {
+                    b.end = i + 1;
                 }
                 continue;
             }

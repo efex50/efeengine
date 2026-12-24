@@ -185,10 +185,10 @@ pub(crate) fn with_ui(e: &mut Engine, f: impl FnOnce(&mut EditorUi)) {
     let Some(cur) = e.resources().get::<EditorUi>().map(|u| (*u).clone()) else { return };
     let mut next = cur.clone();
     f(&mut next);
-    if next != cur {
-        if let Some(u) = e.resources_mut().get_mut::<EditorUi>() {
-            *u = next;
-        }
+    if next != cur
+        && let Some(u) = e.resources_mut().get_mut::<EditorUi>()
+    {
+        *u = next;
     }
     super::request_refresh(e);
 }
@@ -205,7 +205,7 @@ pub(crate) fn say(e: &mut Engine, msg: impl Into<String>, error: bool) {
     });
 }
 
-fn history<'a>(e: &'a mut Engine) -> Option<&'a mut EditorHistory> {
+fn history(e: &mut Engine) -> Option<&mut EditorHistory> {
     e.resources_mut().get_mut::<EditorHistory>()
 }
 
@@ -864,7 +864,7 @@ pub(crate) fn apply_prefab(e: &mut Engine) {
     };
     let Some(tag) = e.prefab_instance(root) else { return };
     let base = tag.base().clone();
-    write_prefab(e, root, &tag.prefab().to_string(), Some(&base));
+    write_prefab(e, root, tag.prefab(), Some(&base));
 }
 
 /// Revert: put the prefab's value back into an overridden field of the selected entity.

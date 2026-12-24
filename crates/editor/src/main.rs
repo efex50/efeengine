@@ -609,7 +609,7 @@ impl Editor {
         if !self.conn.is_connected() {
             return;
         }
-        if self.ticks % 3 == 0 {
+        if self.ticks.is_multiple_of(3) {
             self.worker.send(Request::Stats);
         }
         if let (0, Some(sel)) = (self.ticks % 5, &self.selected) {

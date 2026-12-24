@@ -367,10 +367,10 @@ impl Scripting {
                     }
                     _ => {}
                 }
-                if let Ok(entry) = types.component(*c) {
-                    if let Err(err) = entry.write(&mut view.world, *e, bytes) {
-                        ::log::debug!("script write on {e:?} component {c:#010x} failed at the merge: {err}");
-                    }
+                if let Ok(entry) = types.component(*c)
+                    && let Err(err) = entry.write(&mut view.world, *e, bytes)
+                {
+                    ::log::debug!("script write on {e:?} component {c:#010x} failed at the merge: {err}");
                 }
             }
         }

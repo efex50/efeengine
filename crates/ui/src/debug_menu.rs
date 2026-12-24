@@ -544,10 +544,11 @@ fn scripts_update(cx: &mut Ctx) {
     };
     if !shown || age < SCRIPTS_REFRESH {
         // Hidden: the next show reads at once (the view is woken when the tab or window changes).
-        if !shown && cx.resources.get::<ScriptsInfo>().is_some_and(|i| i.age.is_finite()) {
-            if let Some(info) = cx.resources.get_mut::<ScriptsInfo>() {
-                info.age = f32::INFINITY;
-            }
+        if !shown
+            && cx.resources.get::<ScriptsInfo>().is_some_and(|i| i.age.is_finite())
+            && let Some(info) = cx.resources.get_mut::<ScriptsInfo>()
+        {
+            info.age = f32::INFINITY;
         }
         return;
     }
@@ -579,10 +580,10 @@ fn fps_update(cx: &mut Ctx) {
     avg.0 = if avg.0 <= 0.0 { 1.0 / dt } else { avg.0 + (1.0 / dt - avg.0) * k };
     let now = avg.0;
     // `Fps` is written only when the shown (rounded) value changes: every write wakes the view.
-    if cx.resources.get::<Fps>().is_some_and(|f| f.0.round() != now.round()) {
-        if let Some(f) = cx.resources.get_mut::<Fps>() {
-            f.0 = now;
-        }
+    if cx.resources.get::<Fps>().is_some_and(|f| f.0.round() != now.round())
+        && let Some(f) = cx.resources.get_mut::<Fps>()
+    {
+        f.0 = now;
     }
 }
 
@@ -741,7 +742,7 @@ fn logs_tab(recent: &[Line], state: &DebugState) -> El<DebugMsg> {
         log = log.child(text("(no log lines yet)").class("muted").class("wire-row").key("log_empty"));
     }
     for l in recent {
-        log = log.child(log_row(l, state.expanded.contains(&l.id), state.truncated.contains(&l.id)).key(&format!("log{}", l.id)));
+        log = log.child(log_row(l, state.expanded.contains(&l.id), state.truncated.contains(&l.id)).key(format!("log{}", l.id)));
     }
     column![
         toolbar,
@@ -771,7 +772,7 @@ fn console_tab(c: &ConsoleState) -> El<DebugMsg> {
             let out = selectable_text(e.output.clone(), true).key("out").class("wire-text").width(Size::Fill);
             entry = entry.child(if e.is_error { out.bold(true) } else { out });
         }
-        log = log.child(entry.key(&format!("h{i}")));
+        log = log.child(entry.key(format!("h{i}")));
     }
     let field = text_input(c.input.clone())
         .class("wire-field")
@@ -876,7 +877,7 @@ fn scripts_tab(info: &ScriptsInfo) -> El<DebugMsg> {
         );
     }
     for m in &info.modules {
-        col = col.child(module_row(m).key(&format!("m{}", m.id.0)));
+        col = col.child(module_row(m).key(format!("m{}", m.id.0)));
     }
     scroll().width(Size::Fill).height(Size::Fill).key("scripts").child(col)
 }
@@ -913,7 +914,7 @@ fn menu_view(
     for t in extras {
         tabs = tabs
             .child(tab_button(t.title, &format!("tab_{}", t.id), DebugTab::Extra(t.id), state.tab))
-            .child(container().class("separator-v").key(&format!("tab_sep_{}", t.id)));
+            .child(container().class("separator-v").key(format!("tab_sep_{}", t.id)));
     }
     tabs = tabs.child(container().width(Size::Fill));
     column![
@@ -1116,7 +1117,7 @@ mod tests {
             t.step(1);
         }
         let runs = view_runs() - before;
-        assert!(runs >= 1 && runs <= 11, "60 frames (1 s) of 50 lines each: {runs} rebuilds");
+        assert!((1..=11).contains(&runs), "60 frames (1 s) of 50 lines each: {runs} rebuilds");
         // the last line shows up once the burst ends
         t.step(10);
         let last = lines().lock().unwrap().lines.back().unwrap().id;

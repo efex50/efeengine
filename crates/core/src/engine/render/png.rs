@@ -199,10 +199,10 @@ pub fn decode(bytes: &[u8]) -> Result<Image, PngError> {
                 header = Some(parse_header(data)?);
             }
             b"PLTE" => {
-                if data.len() % 3 != 0 || data.is_empty() || data.len() > 256 * 3 {
+                if !data.len().is_multiple_of(3) || data.is_empty() || data.len() > 256 * 3 {
                     return Err(PngError::Invalid("bad PLTE length"));
                 }
-                palette = data.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
+                palette = data.as_chunks::<3>().0.iter().map(|c| [c[0], c[1], c[2]]).collect();
             }
             b"tRNS" => trns = data.to_vec(),
             b"IDAT" => {
@@ -261,8 +261,8 @@ pub fn decode(bytes: &[u8]) -> Result<Image, PngError> {
                     }
                 }
             }
-            2 => row.chunks_exact(3).for_each(|p| out.extend_from_slice(&[p[0], p[1], p[2], 255])),
-            4 => row.chunks_exact(2).for_each(|p| out.extend_from_slice(&[p[0], p[0], p[0], p[1]])),
+            2 => row.as_chunks::<3>().0.iter().for_each(|p| out.extend_from_slice(&[p[0], p[1], p[2], 255])),
+            4 => row.as_chunks::<2>().0.iter().for_each(|p| out.extend_from_slice(&[p[0], p[0], p[0], p[1]])),
             _ => out.extend_from_slice(row),
         }
     }

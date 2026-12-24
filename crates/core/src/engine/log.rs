@@ -10,27 +10,25 @@ use crate::{
 };
 
 static GLOBAL_LOGGER: Lazy<LoggerHandle> = Lazy::new(|| {
-    {
-        let new_worker = new_worker_global();
+    let new_worker = new_worker_global();
 
-        let (tx, rx) = flume::unbounded();
-        new_worker.spawn(move || {
-            let mut logger: Box<dyn Logger> = Box::new(NewDefaultLogger());
-            while let Ok(cmd) = rx.recv() {
-                match cmd {
-                    LogCommand::Info(msg) => logger.info(&msg),
-                    LogCommand::Warn(msg) => logger.warn(&msg),
-                    LogCommand::Error(msg) => logger.error(&msg),
-                    LogCommand::Alert(msg) => logger.alert(&msg),
-                    LogCommand::Log(msg) => logger.log(&msg),
-                    LogCommand::Change(new_logger) => logger = new_logger,
-                    LogCommand::Shutdown => break,
-                }
+    let (tx, rx) = flume::unbounded();
+    new_worker.spawn(move || {
+        let mut logger: Box<dyn Logger> = Box::new(NewDefaultLogger());
+        while let Ok(cmd) = rx.recv() {
+            match cmd {
+                LogCommand::Info(msg) => logger.info(&msg),
+                LogCommand::Warn(msg) => logger.warn(&msg),
+                LogCommand::Error(msg) => logger.error(&msg),
+                LogCommand::Alert(msg) => logger.alert(&msg),
+                LogCommand::Log(msg) => logger.log(&msg),
+                LogCommand::Change(new_logger) => logger = new_logger,
+                LogCommand::Shutdown => break,
             }
-        });
+        }
+    });
 
-        return LoggerHandle { sender: tx };
-    };
+    LoggerHandle { sender: tx }
 });
 
 pub type LoggerHandle = LoggerSender;
@@ -59,27 +57,27 @@ impl LoggerSender {
         let _ = self.sender.send(com);
     }
     fn info(&self, log: &str) {
-        let _ = self.send_command(LogCommand::Info(log.to_string()));
+        self.send_command(LogCommand::Info(log.to_string()));
     }
 
     fn warn(&self, log: &str) {
-        let _ = self.send_command(LogCommand::Warn(log.to_string()));
+        self.send_command(LogCommand::Warn(log.to_string()));
     }
 
     fn error(&self, log: &str) {
-        let _ = self.send_command(LogCommand::Error(log.to_string()));
+        self.send_command(LogCommand::Error(log.to_string()));
     }
 
     fn alert(&self, log: &str) {
-        let _ = self.send_command(LogCommand::Alert(log.to_string()));
+        self.send_command(LogCommand::Alert(log.to_string()));
     }
 
     fn log(&self, log: &LogMsg) {
-        let _ = self.send_command(LogCommand::Log(log.clone()));
+        self.send_command(LogCommand::Log(log.clone()));
     }
 
     fn change(&self, new_logger: Box<dyn Logger>) {
-        let _ = self.send_command(LogCommand::Change(new_logger));
+        self.send_command(LogCommand::Change(new_logger));
     }
 }
 

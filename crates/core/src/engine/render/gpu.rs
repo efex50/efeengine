@@ -540,6 +540,11 @@ fn create_surface(instance: &Instance, window: &GameWindowManager) -> Result<Sur
     }
 }
 
+/// Scale factors that are not finite and positive count as 1.0.
+pub(crate) fn sanitize_scale(s: f64) -> f32 {
+    if s.is_finite() && s > 0.0 { s as f32 } else { 1.0 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -594,9 +599,4 @@ mod tests {
         assert_eq!(parse_present_mode("bogus"), None);
         assert_eq!(parse_present_mode(""), None);
     }
-}
-
-/// Scale factors that are not finite and positive count as 1.0.
-pub(crate) fn sanitize_scale(s: f64) -> f32 {
-    if s.is_finite() && s > 0.0 { s as f32 } else { 1.0 }
 }

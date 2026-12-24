@@ -445,9 +445,9 @@ mod tests {
                 bytes.push(rng.next() as u8);
             }
             // Bias toward continuation bytes so long encodings are exercised.
-            if rng.next() % 2 == 0 {
+            if rng.next().is_multiple_of(2) {
                 for b in bytes.iter_mut() {
-                    if rng.next() % 3 != 0 {
+                    if !rng.next().is_multiple_of(3) {
                         *b |= CONT;
                     }
                 }

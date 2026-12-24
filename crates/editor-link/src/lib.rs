@@ -165,10 +165,10 @@ mod native {
         // The editor names the game's window so it can find and place it (E7.1).
         let mut title = std::env::var("EFE_WINDOW_TITLE").ok().filter(|t| !t.is_empty());
         // The restart snapshot (E6.2) is restored by the shared `RestoreSnapshotPlugin`.
-        if let Some(path) = restore {
-            if let Err(e) = engine.add_plugin(efeengine_core::ecs::RestoreSnapshotPlugin::off().with_restore(path)) {
-                engine.logger.error(&format!("editor-link: {e}"));
-            }
+        if let Some(path) = restore
+            && let Err(e) = engine.add_plugin(efeengine_core::ecs::RestoreSnapshotPlugin::off().with_restore(path))
+        {
+            engine.logger.error(&format!("editor-link: {e}"));
         }
         engine
             .add_system(Stage::PostUpdate, move |ctx| {

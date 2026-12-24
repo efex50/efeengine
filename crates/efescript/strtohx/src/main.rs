@@ -28,7 +28,7 @@ macro_rules! as_le_bytes {
 }
 
 fn main() {
-    let args: Vec<String> = args().map(|d| d).collect();
+    let args: Vec<String> = args().collect();
     if args.len() < 2 {
         panic!("not enough args")
     }
@@ -60,7 +60,7 @@ fn handle_part(arg: String) {
             kalan -= 2;
             let k = ayıkla(str, 2, &mut counter);
             parts.push(k);
-        } else if kalan / 1 > 0 {
+        } else if kalan > 0 {
             kalan -= 1;
             let k = ayıkla(str, 1, &mut counter);
             parts.push(k);
@@ -91,7 +91,7 @@ fn handle_part(arg: String) {
 
 fn ayıkla(str: &[u8], reduce: u8, ctr: &mut i32) -> (KalanType, Vec<u8>) {
     let mut v = Vec::new();
-    for x in 0..reduce {
+    for _x in 0..reduce {
         v.push(str[*ctr as usize]);
         *ctr += 1;
     }

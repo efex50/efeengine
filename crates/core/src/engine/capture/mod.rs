@@ -148,7 +148,7 @@ pub fn screenshot(engine: &Engine) -> Option<(u32, u32, Vec<u8>)> {
     let texture = gpu.offscreen_texture()?;
     let mut rgba = crate::engine::render::read_rgba8_texture(&gpu.device, &gpu.queue, texture);
     // A window ignores the alpha blending leaves behind; so does the picture.
-    rgba.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+    rgba.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = 255);
     Some((texture.width(), texture.height(), rgba))
 }
 

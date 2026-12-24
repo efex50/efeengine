@@ -275,7 +275,7 @@ impl Engine {
         };
 
         let mut scripting = Scripting::new(cfg.script_cache.clone());
-        scripting.set_backend(cfg.script_backend, cfg.script_jit.clone());
+        scripting.set_backend(cfg.script_backend, cfg.script_jit);
         scripting.set_game(&cfg.title);
 
         let state = EngineState {
@@ -1534,11 +1534,11 @@ impl Engine {
                     o.resize(&gpu.gpu());
                 }
             }
-        } else if gpu.resize_window(window, size) {
-            if let Some(g) = gpu.gpu_for(window.0) {
-                for o in &mut self.overlays {
-                    o.resize(&g);
-                }
+        } else if gpu.resize_window(window, size)
+            && let Some(g) = gpu.gpu_for(window.0)
+        {
+            for o in &mut self.overlays {
+                o.resize(&g);
             }
         }
     }
@@ -1580,7 +1580,7 @@ impl Engine {
                 let g = gpu.gpu();
                 state.resources.get_mut::<Textures>().map(|mut textures| {
                     for p in gpu_prepares.iter_mut() {
-                        p.prepare(&g, &mut textures, gpu_attachments);
+                        p.prepare(&g, textures, gpu_attachments);
                     }
                     textures.drain_changes()
                 })
@@ -1704,13 +1704,13 @@ impl Engine {
                                 o.resize(&gpu.gpu());
                             }
                         }
-                    } else if let Some(sw) = gpu.windows.get_mut(&id.0) {
-                        if sw.scale_factor != s {
-                            sw.scale_factor = s;
-                            if let Some(g) = gpu.gpu_for(id.0) {
-                                for o in &mut self.overlays {
-                                    o.resize(&g);
-                                }
+                    } else if let Some(sw) = gpu.windows.get_mut(&id.0)
+                        && sw.scale_factor != s
+                    {
+                        sw.scale_factor = s;
+                        if let Some(g) = gpu.gpu_for(id.0) {
+                            for o in &mut self.overlays {
+                                o.resize(&g);
                             }
                         }
                     }
@@ -1992,10 +1992,10 @@ impl Engine {
                 std::thread::sleep(std::time::Duration::from_millis(16));
             }
             // Frame limiter. vsync pacing comes with the renderer in Phase 4.
-            if let Some(target) = frame_budget(self.max_fps) {
-                if let Some(rest) = target.checked_sub(frame_start.elapsed()) {
-                    std::thread::sleep(rest);
-                }
+            if let Some(target) = frame_budget(self.max_fps)
+                && let Some(rest) = target.checked_sub(frame_start.elapsed())
+            {
+                std::thread::sleep(rest);
             }
         }
     }

@@ -352,7 +352,7 @@ fn capture_follows_the_pointer_and_focus() {
     assert!(!captured, "empty corner passes");
     let (x, y, _, _) = h.rect("play");
     assert!(h.mouse(x + 2.0, y + 2.0));
-    assert_eq!(h.b.capture().pointer, true);
+    assert!(h.b.capture().pointer);
     // the panel (it has a background) blocks too
     let (px, py, _, _) = h.rect("title");
     assert!(h.mouse(px + 1.0, py - 3.0));

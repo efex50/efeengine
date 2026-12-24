@@ -50,7 +50,7 @@ pub fn class_class(name: &str) -> String {
     let mut idx = 0;
     while let Some(c) = chars.next() {
         let is_leading_digit = idx == 0 && c.is_ascii_digit();
-        let is_hyphen_before_digit = c == '-' && chars.peek().map_or(false, |next| next.is_ascii_digit());
+        let is_hyphen_before_digit = c == '-' && chars.peek().is_some_and(|next| next.is_ascii_digit());
         let keep = (c.is_ascii_alphanumeric() || c == '_' || c == '-') && !is_leading_digit && !is_hyphen_before_digit;
 
         if keep {

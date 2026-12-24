@@ -244,7 +244,7 @@ impl InnerWindow for SdlWindowManager {
 
     fn set_cursor_icon(&mut self, _window: WindowId, icon: CursorIcon) {
         use sdl3::mouse::{Cursor, SystemCursor as S};
-        if !self.cursors.contains_key(&icon) {
+        if let std::collections::hash_map::Entry::Vacant(e) = self.cursors.entry(icon) {
             let sys = match icon {
                 CursorIcon::Default => S::Arrow,
                 CursorIcon::Pointer | CursorIcon::Grab => S::Hand,
@@ -260,7 +260,7 @@ impl InnerWindow for SdlWindowManager {
             };
             match Cursor::from_system(sys) {
                 Ok(c) => {
-                    self.cursors.insert(icon, c);
+                    e.insert(c);
                 }
                 Err(_) => return,
             }

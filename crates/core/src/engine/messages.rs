@@ -26,8 +26,7 @@ pub fn send_message(msg: Message) {
 /// Take every message that is queued right now.
 /// Messages sent while the returned iterator is being consumed are kept for the next call.
 pub fn recv_messages() -> flume::Drain<'static, engine::messages::Message> {
-    let a = MESSAGE_SYSTEM.1.drain();
-    return a;
+    MESSAGE_SYSTEM.1.drain()
 }
 
 #[derive(Debug, Serialize, Deserialize)]

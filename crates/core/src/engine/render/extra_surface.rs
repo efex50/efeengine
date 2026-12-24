@@ -147,7 +147,7 @@ impl ExtraSurface {
                 config.width = size.0;
                 config.height = size.1;
                 if !zero {
-                    surface.configure(&gpu.device, config);
+                    surface.configure(gpu.device, config);
                 }
             }
             #[cfg(target_arch = "wasm32")]
@@ -170,13 +170,13 @@ impl ExtraSurface {
                     Cst::Success(t) => (t, false),
                     Cst::Suboptimal(t) => (t, true),
                     Cst::Outdated | Cst::Lost => {
-                        surface.configure(&gpu.device, config);
+                        surface.configure(gpu.device, config);
                         return None;
                     }
                     Cst::Timeout | Cst::Occluded | Cst::Validation => return None,
                 };
                 if suboptimal {
-                    surface.configure(&gpu.device, config);
+                    surface.configure(gpu.device, config);
                 }
                 let view = t.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(format), ..Default::default() });
                 Some(SurfaceFrame { view, format, size, surface_texture: Some(t) })
@@ -228,7 +228,7 @@ pub(crate) fn unpremultiply_rows(src: &[u8], width: u32, height: u32, out: &mut 
     for y in 0..height as usize {
         let s = &src[y * stride..y * stride + row];
         let d = &mut out[y * row..(y + 1) * row];
-        for (sp, dp) in s.chunks_exact(4).zip(d.chunks_exact_mut(4)) {
+        for (sp, dp) in s.as_chunks::<4>().0.iter().zip(d.chunks_exact_mut(4)) {
             let a = sp[3] as u32;
             if a == 255 {
                 dp.copy_from_slice(sp);

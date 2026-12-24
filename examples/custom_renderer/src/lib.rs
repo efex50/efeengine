@@ -21,7 +21,7 @@ fn checkerboard(cells: u32, cell_px: u32, a: [u8; 4], b: [u8; 4]) -> Image {
     let mut rgba = Vec::with_capacity((size * size * 4) as usize);
     for y in 0..size {
         for x in 0..size {
-            let on = ((x / cell_px) + (y / cell_px)) % 2 == 0;
+            let on = ((x / cell_px) + (y / cell_px)).is_multiple_of(2);
             rgba.extend_from_slice(if on { &a } else { &b });
         }
     }

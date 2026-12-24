@@ -258,7 +258,7 @@ pub fn fuzz_case(seed: u64) -> Result<Outcome, String> {
     let cfg = Cfg {
         limits: case.limits,
         jit: JitOptions {
-            verify: seed % 8 == 0,
+            verify: seed.is_multiple_of(8),
             opt_level: if case.opt_none { OptLevel::None } else { OptLevel::Speed },
             ..JitOptions::default()
         },

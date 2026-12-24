@@ -69,12 +69,12 @@ impl GpuMode {
     pub fn effective() -> Self {
         let cfg = startup_config().gpu_mode;
         #[cfg(not(target_arch = "wasm32"))]
-        if cfg == Self::Auto {
-            if let Ok(v) = std::env::var("EFE_GPU_MODE") {
-                match Self::parse(&v) {
-                    Some(m) => return m,
-                    None => crate::global_warn(&format!("EFE_GPU_MODE={v:?} is not one of auto, wgpu, wgpu-gl, sdl; using auto")),
-                }
+        if cfg == Self::Auto
+            && let Ok(v) = std::env::var("EFE_GPU_MODE")
+        {
+            match Self::parse(&v) {
+                Some(m) => return m,
+                None => crate::global_warn(&format!("EFE_GPU_MODE={v:?} is not one of auto, wgpu, wgpu-gl, sdl; using auto")),
             }
         }
         cfg
@@ -243,10 +243,10 @@ impl EngineConfig {
     /// Fill `threads` and `canvas_id` from the startup config (set from JS) where they are `None`.
     pub fn merged_with_startup(mut self) -> Self {
         let startup = startup_config();
-        if self.threads == Threads::Auto {
-            if let Some(n) = startup.threads {
-                self.threads = Threads::Fixed(n);
-            }
+        if self.threads == Threads::Auto
+            && let Some(n) = startup.threads
+        {
+            self.threads = Threads::Fixed(n);
         }
         if self.canvas_id.is_none() {
             self.canvas_id = startup.canvas_id.clone();

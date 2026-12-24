@@ -200,7 +200,7 @@ impl Rng {
     /// near-width counts.
     fn operand(&mut self, i: usize) -> u64 {
         let v = self.next();
-        if i % 3 == 0 { v % 70 } else { v }
+        if i.is_multiple_of(3) { v % 70 } else { v }
     }
 }
 

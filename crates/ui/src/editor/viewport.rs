@@ -401,15 +401,15 @@ fn set_cam(world: &mut World, res: &mut efeengine_core::engine::resources::Resou
 }
 
 fn write_cam(world: &mut World, cam: EditorCamera, pos: Vec2, zoom: f32) {
-    if let Ok(mut t) = world.get::<&mut Transform>(cam.entity) {
-        if t.position != pos {
-            t.position = pos;
-        }
+    if let Ok(mut t) = world.get::<&mut Transform>(cam.entity)
+        && t.position != pos
+    {
+        t.position = pos;
     }
-    if let Ok(mut c) = world.get::<&mut Camera>(cam.entity) {
-        if c.zoom != zoom {
-            c.zoom = zoom;
-        }
+    if let Ok(mut c) = world.get::<&mut Camera>(cam.entity)
+        && c.zoom != zoom
+    {
+        c.zoom = zoom;
     }
 }
 
@@ -477,10 +477,10 @@ fn set_view(e: &mut Engine, f: impl FnOnce(&mut EditorView)) {
     let Some(cur) = e.resources().get::<EditorView>().map(|v| (*v).clone()) else { return };
     let mut next = cur.clone();
     f(&mut next);
-    if next != cur {
-        if let Some(v) = e.resources_mut().get_mut::<EditorView>() {
-            *v = next;
-        }
+    if next != cur
+        && let Some(v) = e.resources_mut().get_mut::<EditorView>()
+    {
+        *v = next;
     }
 }
 
@@ -537,12 +537,11 @@ pub(crate) fn set_detached(e: &mut Engine, on: bool) {
 pub(super) fn window_watch(cx: &mut Ctx) {
     let Some(w) = cx.resources.get::<EditorView>().and_then(|v| v.window) else { return };
     // The panels are sized to the window: a resize changes the view (a write only on change).
-    if let Some(size) = cx.windows.get(WindowId(w)).map(|win| win.size) {
-        if cx.resources.get::<EditorView>().is_some_and(|v| v.window_size != size) {
-            if let Some(v) = cx.resources.get_mut::<EditorView>() {
-                v.window_size = size;
-            }
-        }
+    if let Some(size) = cx.windows.get(WindowId(w)).map(|win| win.size)
+        && cx.resources.get::<EditorView>().is_some_and(|v| v.window_size != size)
+        && let Some(v) = cx.resources.get_mut::<EditorView>()
+    {
+        v.window_size = size;
     }
     let closed = cx.input.events().iter().any(|ev| ev.window.0 == w && matches!(ev.kind, InputEventKind::Window(WindowEvent::Closed)));
     // A window the engine no longer has (closed behind our back) counts too.
@@ -616,23 +615,20 @@ pub(super) fn input(cx: &mut Ctx) {
         if gi.just_pressed(KeyCode::H) {
             new_view.handles = !new_view.handles;
         }
-        if gi.just_pressed(KeyCode::Home) {
-            if let Some(rt) = cx.resources.get::<ViewportRt>() {
-                new_cam = rt.home;
-            }
+        if gi.just_pressed(KeyCode::Home)
+            && let Some(rt) = cx.resources.get::<ViewportRt>()
+        {
+            new_cam = rt.home;
         }
-        if gi.just_pressed(KeyCode::F) {
-            if let Some(sel) = selected {
-                let textures = cx.resources.get::<Textures>();
-                let g = geometry(cx.world, textures.as_deref(), sel, px);
-                let corners = g.corners().map(|c| c.0);
-                let (lo, hi) = corners.iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(lo, hi), c| (lo.min(*c), hi.max(*c)));
-                new_cam = if cx.world.get::<&Sprite>(sel).is_ok() {
-                    frame_box((lo + hi) * 0.5, hi - lo, viewport, 0.5)
-                } else {
-                    (g.center, zoom)
-                };
-            }
+        if gi.just_pressed(KeyCode::F)
+            && let Some(sel) = selected
+        {
+            let textures = cx.resources.get::<Textures>();
+            let g = geometry(cx.world, textures.as_deref(), sel, px);
+            let corners = g.corners().map(|c| c.0);
+            let (lo, hi) = corners.iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(lo, hi), c| (lo.min(*c), hi.max(*c)));
+            new_cam =
+                if cx.world.get::<&Sprite>(sel).is_ok() { frame_box((lo + hi) * 0.5, hi - lo, viewport, 0.5) } else { (g.center, zoom) };
         }
     }
 
@@ -646,19 +642,19 @@ pub(super) fn input(cx: &mut Ctx) {
             }
         }
         let wheel = gi.wheel().1;
-        if wheel != 0.0 {
-            if let Some(c) = cursor {
-                new_cam = zoom_at(new_cam.0, new_cam.1, viewport, c, wheel);
-            }
+        if wheel != 0.0
+            && let Some(c) = cursor
+        {
+            new_cam = zoom_at(new_cam.0, new_cam.1, viewport, c, wheel);
         }
     }
     if new_cam != (cam_pos, zoom) {
         set_cam(cx.world, cx.resources, cam, new_cam.0, new_cam.1);
     }
-    if new_view != view {
-        if let Some(v) = cx.resources.get_mut::<EditorView>() {
-            *v = new_view.clone();
-        }
+    if new_view != view
+        && let Some(v) = cx.resources.get_mut::<EditorView>()
+    {
+        *v = new_view.clone();
     }
     let (cam_pos, zoom) = new_cam;
     let px = 1.0 / zoom;
@@ -683,10 +679,10 @@ pub(super) fn input(cx: &mut Ctx) {
     if let Some(d) = drag {
         if !cx.world.contains(d.entity) || cx.input.just_pressed(KeyCode::Escape) {
             // Gone, or cancelled: put the start back.
-            if cx.world.contains(d.entity) {
-                if let Ok(mut t) = cx.world.get::<&mut Transform>(d.entity) {
-                    *t = d.start;
-                }
+            if cx.world.contains(d.entity)
+                && let Ok(mut t) = cx.world.get::<&mut Transform>(d.entity)
+            {
+                *t = d.start;
             }
             if let Some(rt) = cx.resources.get_mut::<ViewportRt>() {
                 rt.drag = None;
@@ -694,10 +690,10 @@ pub(super) fn input(cx: &mut Ctx) {
         } else {
             if let Some(c) = cursor {
                 let t = drag_transform(&d, to_world(c), new_view.grid_step, mods.ctrl(), mods.shift());
-                if let Ok(mut cur) = cx.world.get::<&mut Transform>(d.entity) {
-                    if *cur != t {
-                        *cur = t;
-                    }
+                if let Ok(mut cur) = cx.world.get::<&mut Transform>(d.entity)
+                    && *cur != t
+                {
+                    *cur = t;
                 }
             }
             if !cx.input.mouse_pressed(MouseButton::Left) {

@@ -484,17 +484,17 @@ fn editor_update(cx: &mut Ctx) {
         match m {
             EditorMsg::Request(r) => cx.commands.engine_task(move |e| mode::apply(e, r)),
             EditorMsg::KeepChanges(on) => {
-                if cx.resources.get::<EditorState>().is_some_and(|s| s.keep_changes != on) {
-                    if let Some(s) = cx.resources.get_mut::<EditorState>() {
-                        s.keep_changes = on;
-                    }
+                if cx.resources.get::<EditorState>().is_some_and(|s| s.keep_changes != on)
+                    && let Some(s) = cx.resources.get_mut::<EditorState>()
+                {
+                    s.keep_changes = on;
                 }
             }
             EditorMsg::Filter(f) => {
-                if cx.resources.get::<EditorPanel>().is_some_and(|p| p.filter != f) {
-                    if let Some(p) = cx.resources.get_mut::<EditorPanel>() {
-                        p.filter = f;
-                    }
+                if cx.resources.get::<EditorPanel>().is_some_and(|p| p.filter != f)
+                    && let Some(p) = cx.resources.get_mut::<EditorPanel>()
+                {
+                    p.filter = f;
                 }
             }
             EditorMsg::Select(entity) => {
@@ -523,10 +523,10 @@ fn editor_update(cx: &mut Ctx) {
                 Ok(v) if v.is_finite() && v > 0.0 => {
                     ui.drafts.remove(&key);
                     ui.errors.remove(&key);
-                    if cx.resources.get::<EditorView>().is_some_and(|x| x.grid_step != v) {
-                        if let Some(x) = cx.resources.get_mut::<EditorView>() {
-                            x.grid_step = v;
-                        }
+                    if cx.resources.get::<EditorView>().is_some_and(|x| x.grid_step != v)
+                        && let Some(x) = cx.resources.get_mut::<EditorView>()
+                    {
+                        x.grid_step = v;
                     }
                 }
                 _ => {
@@ -574,17 +574,17 @@ fn editor_update(cx: &mut Ctx) {
             EditorMsg::Load(path) => cx.commands.engine_task(move |e| files::load(e, path)),
             EditorMsg::NewScene => cx.commands.engine_task(files::new_scene),
             EditorMsg::Tool(t) => {
-                if cx.resources.get::<EditorView>().is_some_and(|v| v.tool != t) {
-                    if let Some(v) = cx.resources.get_mut::<EditorView>() {
-                        v.tool = t;
-                    }
+                if cx.resources.get::<EditorView>().is_some_and(|v| v.tool != t)
+                    && let Some(v) = cx.resources.get_mut::<EditorView>()
+                {
+                    v.tool = t;
                 }
             }
             EditorMsg::Grid(on) => {
-                if cx.resources.get::<EditorView>().is_some_and(|v| v.grid != on) {
-                    if let Some(v) = cx.resources.get_mut::<EditorView>() {
-                        v.grid = on;
-                    }
+                if cx.resources.get::<EditorView>().is_some_and(|v| v.grid != on)
+                    && let Some(v) = cx.resources.get_mut::<EditorView>()
+                {
+                    v.grid = on;
                 }
             }
             EditorMsg::Detach(on) => cx.commands.engine_task(move |e| viewport::set_detached(e, on)),
@@ -605,10 +605,10 @@ fn editor_update(cx: &mut Ctx) {
             EditorMsg::RevertField(key) => cx.commands.engine_task(move |e| edit::revert_field(e, key)),
             EditorMsg::SceneSystem(name, on) => cx.commands.engine_task(move |e| edit::toggle_scene_system(e, name, on)),
             EditorMsg::Handles(on) => {
-                if cx.resources.get::<EditorView>().is_some_and(|v| v.handles != on) {
-                    if let Some(v) = cx.resources.get_mut::<EditorView>() {
-                        v.handles = on;
-                    }
+                if cx.resources.get::<EditorView>().is_some_and(|v| v.handles != on)
+                    && let Some(v) = cx.resources.get_mut::<EditorView>()
+                {
+                    v.handles = on;
                 }
             }
             EditorMsg::SplitterHover(on) => ui.splitter_hovered = on,
@@ -623,10 +623,10 @@ fn editor_update(cx: &mut Ctx) {
             EditorMsg::RebuildRestart => {}
         }
     }
-    if ui != before {
-        if let Some(u) = cx.resources.get_mut::<EditorUi>() {
-            *u = ui;
-        }
+    if ui != before
+        && let Some(u) = cx.resources.get_mut::<EditorUi>()
+    {
+        *u = ui;
     }
 }
 
@@ -652,10 +652,10 @@ fn splitter_hover_enable(cx: &mut Ctx) {
 fn splitter_update(cx: &mut Ctx) {
     let mut hover_changed: Option<bool> = None;
     for sig in cx.events::<crate::UiSignal>() {
-        if let crate::UiSignalKind::Hover(on) = sig.kind {
-            if matches!(sig.key.as_deref(), Some("debug_menu/editor/sep_mid" | "editor_panel/editor/sep_mid")) {
-                hover_changed = Some(on);
-            }
+        if let crate::UiSignalKind::Hover(on) = sig.kind
+            && matches!(sig.key.as_deref(), Some("debug_menu/editor/sep_mid" | "editor_panel/editor/sep_mid"))
+        {
+            hover_changed = Some(on);
         }
     }
     let Some(view) = cx.resources.get::<EditorView>().map(|v| (*v).clone()) else { return };
@@ -683,12 +683,13 @@ fn splitter_update(cx: &mut Ctx) {
         });
         match drag_start {
             None => {
-                if ui.splitter_hovered && cx.input.mouse_just_pressed(MouseButton::Left) {
-                    if let Some((mx, _)) = cx.input.mouse_pos_in(wid) {
-                        let cur_width = if view.detached { ui.left_width_detached } else { ui.left_width_main };
-                        drag_start = Some((mx / scale, cur_width));
-                        ui.splitter_dragging = true;
-                    }
+                if ui.splitter_hovered
+                    && cx.input.mouse_just_pressed(MouseButton::Left)
+                    && let Some((mx, _)) = cx.input.mouse_pos_in(wid)
+                {
+                    let cur_width = if view.detached { ui.left_width_detached } else { ui.left_width_main };
+                    drag_start = Some((mx / scale, cur_width));
+                    ui.splitter_dragging = true;
                 }
             }
             Some((start_x, start_w)) => {
@@ -714,15 +715,15 @@ fn splitter_update(cx: &mut Ctx) {
         ui.splitter_dragging = false;
     }
 
-    if cx.resources.get::<SplitterRt>().is_some_and(|rt| rt.drag_start != drag_start) {
-        if let Some(rt) = cx.resources.get_mut::<SplitterRt>() {
-            rt.drag_start = drag_start;
-        }
+    if cx.resources.get::<SplitterRt>().is_some_and(|rt| rt.drag_start != drag_start)
+        && let Some(rt) = cx.resources.get_mut::<SplitterRt>()
+    {
+        rt.drag_start = drag_start;
     }
-    if ui != before {
-        if let Some(u) = cx.resources.get_mut::<EditorUi>() {
-            *u = ui;
-        }
+    if ui != before
+        && let Some(u) = cx.resources.get_mut::<EditorUi>()
+    {
+        *u = ui;
     }
 }
 
@@ -808,12 +809,12 @@ fn refresh_panel(e: &mut Engine) {
     if entity.is_none() {
         entity = sel.editor_id.and_then(|id| e.entity_by_editor_id(id));
     }
-    if entity != sel.entity {
-        if let Some(s) = e.resources_mut().get_mut::<EditorSelection>() {
-            s.entity = entity;
-            if entity.is_none() {
-                s.editor_id = None;
-            }
+    if entity != sel.entity
+        && let Some(s) = e.resources_mut().get_mut::<EditorSelection>()
+    {
+        s.entity = entity;
+        if entity.is_none() {
+            s.editor_id = None;
         }
     }
     let rows = e.editable_entities();
@@ -840,17 +841,15 @@ fn refresh_panel(e: &mut Engine) {
             || p.overridden != overridden
             || p.systems != systems
     });
-    if stale {
-        if let Some(p) = e.resources_mut().get_mut::<EditorPanel>() {
-            p.rows = rows;
-            p.inspected = inspected;
-            p.selected_name = selected_name;
-            p.addable = addable;
-            p.scene = scene;
-            p.prefab = prefab;
-            p.overridden = overridden;
-            p.systems = systems;
-        }
+    if stale && let Some(p) = e.resources_mut().get_mut::<EditorPanel>() {
+        p.rows = rows;
+        p.inspected = inspected;
+        p.selected_name = selected_name;
+        p.addable = addable;
+        p.scene = scene;
+        p.prefab = prefab;
+        p.overridden = overridden;
+        p.systems = systems;
     }
 }
 

@@ -200,7 +200,7 @@ impl Worker {
                     }
                     Ok(Jobs::Kill) => {
                         // Stale kills (shrink was cancelled) are ignored.
-                        if kills.as_ref().map_or(true, |k| k.try_take()) {
+                        if kills.as_ref().is_none_or(|k| k.try_take()) {
                             break;
                         }
                     }

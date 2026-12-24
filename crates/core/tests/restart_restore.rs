@@ -45,7 +45,7 @@ const OLD: &str = r#"RestartSnapshot(
 )"#;
 
 fn find<T: efeengine_core::ecs::Component + Clone>(e: &Engine) -> Vec<T> {
-    e.world().query::<&T>().iter().map(|c| c.clone()).collect()
+    e.world().query::<&T>().iter().cloned().collect()
 }
 
 #[test]

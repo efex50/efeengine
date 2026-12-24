@@ -264,7 +264,7 @@ impl DrawList {
     }
 
     fn push(&mut self, state: DrawState, verts: &[Vertex2D], indices: &[u32]) {
-        if indices.is_empty() || indices.len() % 3 != 0 || indices.iter().any(|&i| i as usize >= verts.len()) {
+        if indices.is_empty() || !indices.len().is_multiple_of(3) || indices.iter().any(|&i| i as usize >= verts.len()) {
             return;
         }
         let mergeable = self.commands.last().is_some_and(|c| c.state == state);

@@ -350,7 +350,7 @@ fn a_mod_cannot_touch_the_games_widgets_or_forged_handles() {
     assert!(t.resource::<UiScripts>().violations().len() >= 12);
     // the refusal was logged once per function
     let warns = t.engine.scripting().log_lines().filter(|l| l.text.contains("refused")).count();
-    assert!(warns >= 1 && warns <= 4, "{warns}");
+    assert!((1..=4).contains(&warns), "{warns}");
     assert!(errors(&t).is_empty(), "{:?}", errors(&t));
 }
 
@@ -444,7 +444,7 @@ fn modal_layers_limits_and_mount_points() {
     t.resource::<UiScripts>().set_max_nodes(50);
     let r = run_cmd(&mut t, &probe, 7, 0);
     assert_eq!(r, vec![50], "the count stops at the limit");
-    assert_eq!(t.ui().nodes_of(&Owner::module("hudmod")).len(), 50 - 0);
+    assert_eq!(t.ui().nodes_of(&Owner::module("hudmod")).len(), 50);
     assert!(t.resource::<UiScripts>().violations().iter().any(|v| v.function == "text" && v.status == 3));
 }
 

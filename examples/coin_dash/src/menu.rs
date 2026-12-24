@@ -219,7 +219,7 @@ fn menu_update(cx: &mut Ctx) {
             efeengine_core::input::InputEventKind::Window(efeengine_core::input::WindowEvent::FullscreenChanged(on)) => Some(on),
             _ => None,
         })
-        .last();
+        .next_back();
     let Some(m) = cx.resources.get_mut::<Menu>() else { return };
     if let Some(on) = fullscreen_now {
         m.fullscreen = on;

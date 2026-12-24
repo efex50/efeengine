@@ -200,7 +200,7 @@ impl FallbackBackend {
     /// host must draw it again; a host that redraws every frame anyway may ignore this).
     pub fn prepare(&mut self) -> bool {
         self.ensure_layout();
-        let caret_on = !self.blink || self.ui.focus.is_none() || (self.blink_epoch.elapsed().as_millis() / BLINK_MS) % 2 == 0;
+        let caret_on = !self.blink || self.ui.focus.is_none() || (self.blink_epoch.elapsed().as_millis() / BLINK_MS).is_multiple_of(2);
         if caret_on != self.last_caret_on {
             self.last_caret_on = caret_on;
             self.dirty = true;

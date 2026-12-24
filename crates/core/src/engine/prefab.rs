@@ -268,10 +268,10 @@ impl Engine {
         if let Some(dir) = &self.scene_state.prefab_dir {
             for d in std::fs::read_dir(dir).into_iter().flatten().flatten() {
                 let p = d.path();
-                if p.extension().is_some_and(|x| x == "ron") {
-                    if let Some(stem) = p.file_stem().and_then(|s| s.to_str()).filter(|s| valid_prefab_name(s)) {
-                        out.insert(stem.to_string());
-                    }
+                if p.extension().is_some_and(|x| x == "ron")
+                    && let Some(stem) = p.file_stem().and_then(|s| s.to_str()).filter(|s| valid_prefab_name(s))
+                {
+                    out.insert(stem.to_string());
                 }
             }
         }
@@ -302,13 +302,13 @@ impl Engine {
     /// Delete the prefab file `name` and forget the in-memory one. Missing files are not an error.
     pub fn remove_prefab(&mut self, name: &str) -> Result<(), SceneError> {
         self.scene_state.prefabs.remove(name);
-        if valid_prefab_name(name) {
-            if let Some(path) = self.prefab_path(name) {
-                match std::fs::remove_file(&path) {
-                    Ok(()) => {}
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(e) => return Err(SceneError::Io { path: path.display().to_string(), msg: e.to_string() }),
-                }
+        if valid_prefab_name(name)
+            && let Some(path) = self.prefab_path(name)
+        {
+            match std::fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(SceneError::Io { path: path.display().to_string(), msg: e.to_string() }),
             }
         }
         Ok(())
@@ -660,10 +660,12 @@ impl Engine {
                     }
                     let cv = cf.get(f);
                     let ov = old_ent.and_then(|o| o.components.get(comp)).and_then(|c| c.get(f));
-                    if let (Some(cv), Some(ov)) = (cv, ov) {
-                        if cv == ov && cv != nv && self.set_component_field(e, comp, f, nv.clone()).is_ok() {
-                            rep.values.push((e, comp.clone(), f.clone(), cv.clone()));
-                        }
+                    if let (Some(cv), Some(ov)) = (cv, ov)
+                        && cv == ov
+                        && cv != nv
+                        && self.set_component_field(e, comp, f, nv.clone()).is_ok()
+                    {
+                        rep.values.push((e, comp.clone(), f.clone(), cv.clone()));
                     }
                 }
             }

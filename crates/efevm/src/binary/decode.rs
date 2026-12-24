@@ -1016,7 +1016,7 @@ mod tests {
                 }
             }
             // Re-seal half of the mutants so they get past the checksum into the sections.
-            if rng.next() % 2 == 0 {
+            if rng.next().is_multiple_of(2) {
                 crate::binary::seal(&mut b);
             }
             let _ = decode(&b);

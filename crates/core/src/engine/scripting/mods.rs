@@ -307,10 +307,10 @@ impl Scripting {
     #[cfg(feature = "buke")]
     pub(crate) fn install_repl(&mut self, id: Option<ModuleId>, module: Module, budget: u64, jit: bool) -> Result<ModuleId, ScriptError> {
         let name = super::repl::REPL_MODULE;
-        if let Some(id) = id {
-            if !self.modules.get(id.0 as usize).is_some_and(|m| m.loaded) {
-                return Err(ScriptError::NoSuchModule(id));
-            }
+        if let Some(id) = id
+            && !self.modules.get(id.0 as usize).is_some_and(|m| m.loaded)
+        {
+            return Err(ScriptError::NoSuchModule(id));
         }
         let (mut instance, _) = self.link(name, &module, None, DEFAULT_MEMORY_PAGES, 1)?;
         if jit {
@@ -888,12 +888,11 @@ fn newest_source_mtime(path: &Path) -> Option<std::time::SystemTime> {
             let p = e.path();
             if p.is_dir() {
                 walk(&p, want, best);
-            } else if p.extension().is_some_and(|x| x == want) {
-                if let Ok(m) = e.metadata().and_then(|m| m.modified()) {
-                    if best.is_none_or(|b| m > b) {
-                        *best = Some(m);
-                    }
-                }
+            } else if p.extension().is_some_and(|x| x == want)
+                && let Ok(m) = e.metadata().and_then(|m| m.modified())
+                && best.is_none_or(|b| m > b)
+            {
+                *best = Some(m);
             }
         }
     }

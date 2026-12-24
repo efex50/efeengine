@@ -236,7 +236,7 @@ fn menu_update(cx: &mut Ctx) {
             efeengine_core::input::InputEventKind::Window(efeengine_core::input::WindowEvent::FullscreenChanged(on)) => Some(on),
             _ => None,
         })
-        .last();
+        .next_back();
     let game_over = cx.resources.get::<Game>().is_some_and(|g| g.is_game_over());
     let mut trigger_restart = false;
 

@@ -574,7 +574,7 @@ mod tests {
         let g = s.game_input();
         assert!(g.pressed(KeyCode::A));
         assert!(!g.mouse_pressed(MouseButton::Left) && !g.mouse_just_pressed(MouseButton::Left));
-        assert_eq!((g.wheel(), g.mouse_delta(), g.mouse_pos()), (((0.0, 0.0)), (0.0, 0.0), None));
+        assert_eq!((g.wheel(), g.mouse_delta(), g.mouse_pos()), ((0.0, 0.0), (0.0, 0.0), None));
         assert!(s.mouse_pressed(MouseButton::Left), "raw unchanged");
 
         s.set_capture(InputCapture { pointer: false, keyboard: true });

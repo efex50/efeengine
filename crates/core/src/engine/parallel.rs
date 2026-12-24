@@ -76,7 +76,7 @@ impl Shared {
             // only one that ever dereferences slot `i`; `run` cannot have returned yet because
             // `done` counts this task only after it ran (see `Executor::run`).
             let task: &mut (dyn FnMut() + Send) = unsafe { &mut **self.tasks.add(i) };
-            if let Err(p) = catch_unwind(AssertUnwindSafe(|| task())) {
+            if let Err(p) = catch_unwind(AssertUnwindSafe(task)) {
                 record_panic(&self.panic, i, p);
             }
             self.done.fetch_add(1, Ordering::Release);
@@ -163,7 +163,7 @@ impl Executor {
             std::hint::spin_loop();
             spins = spins.wrapping_add(1);
             #[cfg(not(target_family = "wasm"))]
-            if spins % 64 == 0 {
+            if spins.is_multiple_of(64) {
                 std::thread::yield_now();
             }
         }

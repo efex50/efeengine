@@ -336,7 +336,7 @@ impl Draw2D for SdlDraw2D {
     }
 
     fn triangles(&mut self, texture: Option<TextureHandle>, verts: &[Vertex2D], indices: &[u32]) {
-        if self.clip_empty || indices.is_empty() || indices.len() % 3 != 0 || indices.iter().any(|&i| i as usize >= verts.len()) {
+        if self.clip_empty || indices.is_empty() || !indices.len().is_multiple_of(3) || indices.iter().any(|&i| i as usize >= verts.len()) {
             return;
         }
         let mode = blend_mode(self.blend);

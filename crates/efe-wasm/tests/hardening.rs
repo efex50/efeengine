@@ -217,7 +217,7 @@ fn malformed_input_never_panics() {
                 for _ in 0..xs(&mut st) % 48 {
                     junk.push(xs(&mut st) as u8);
                 }
-                let name = if xs(&mut st) % 2 == 0 { "efe.provide" } else { "efe.api" };
+                let name = if xs(&mut st).is_multiple_of(2) { "efe.provide" } else { "efe.api" };
                 b = with_custom(b, name, &junk);
             }
         }

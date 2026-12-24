@@ -152,11 +152,11 @@ impl ScriptCache {
             return Module::decode(bytes);
         }
         let key = *blake3::hash(bytes).as_bytes();
-        if let Some((stored, m)) = self.modules.get(&key) {
-            if stored.as_slice() == bytes {
-                self.stats.mem_hits += 1;
-                return Ok(m.clone());
-            }
+        if let Some((stored, m)) = self.modules.get(&key)
+            && stored.as_slice() == bytes
+        {
+            self.stats.mem_hits += 1;
+            return Ok(m.clone());
         }
         self.stats.mem_misses += 1;
         self.stats.decodes += 1;
@@ -173,11 +173,11 @@ impl ScriptCache {
             return Package::read(bytes, &ReadLimits::default());
         }
         let key = *blake3::hash(bytes).as_bytes();
-        if let Some((stored, p)) = self.packages.get(&key) {
-            if stored.as_slice() == bytes {
-                self.stats.mem_hits += 1;
-                return Ok(p.clone());
-            }
+        if let Some((stored, p)) = self.packages.get(&key)
+            && stored.as_slice() == bytes
+        {
+            self.stats.mem_hits += 1;
+            return Ok(p.clone());
         }
         self.stats.mem_misses += 1;
         self.stats.decodes += 1;

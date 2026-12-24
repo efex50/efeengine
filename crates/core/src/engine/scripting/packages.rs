@@ -673,7 +673,7 @@ impl Scripting {
         #[cfg(feature = "buke")]
         let old_quota = std::mem::replace(&mut slot.buke_quota, grant.buke_quota());
         let old = (
-            std::mem::replace(&mut slot.allowed, Some(allowed)),
+            slot.allowed.replace(allowed),
             std::mem::replace(&mut slot.budget, grant.budget),
             std::mem::replace(&mut slot.memory_pages, grant.memory_pages),
             std::mem::replace(&mut slot.doc, doc),

@@ -328,7 +328,7 @@ impl Painter<'_> {
         self.flush();
         self.set_clip(Some(clip_box));
         // selection
-        let state = &*self.inputs.get(&n.id).expect("input state");
+        let state = self.inputs.get(&n.id).expect("input state");
         let mut sel_rect = None;
         if focused && let Some((a, b)) = state.selection() {
             let (da, db) = (state.display_offset(a, password), state.display_offset(b, password));
@@ -340,7 +340,7 @@ impl Painter<'_> {
             let (a, b) = (cur_d, cur_d + state.preedit.len());
             (caret_x(&state.display.buffer, a), caret_x(&state.display.buffer, b))
         });
-        let caret = (focused && self.st.caret_on).then(|| origin.0 + cx);
+        let caret = (focused && self.st.caret_on).then_some(origin.0 + cx);
         if let Some(r) = sel_rect {
             self.mesh.fill(r, 0.0, [0.36, 0.62, 1.0, 0.4 * op]);
         }
@@ -385,7 +385,7 @@ impl Painter<'_> {
         let s = self.scale;
         self.flush();
         self.set_clip(Some(clip_box));
-        let state = &*self.inputs.get(&n.id).expect("input state");
+        let state = self.inputs.get(&n.id).expect("input state");
         if let Some((a, b)) = state.selection_cursors().filter(|_| focused) {
             for run in state.display.buffer.layout_runs() {
                 if run.line_i < a.line || run.line_i > b.line {

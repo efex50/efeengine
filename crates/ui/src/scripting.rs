@@ -947,10 +947,10 @@ fn register_all(engine: &mut Engine) -> Result<UiScripts, String> {
                 if !matches!(e.tag, KindTag::Text | KindTag::Button | KindTag::Checkbox | KindTag::TextInput) {
                     return g.deny(w, "set_text", STATUS_WRONG_KIND);
                 }
-                if let Some(en) = g.state(w).entries.get_mut(&local) {
-                    if matches!(en.cache, Cache::Text(_)) {
-                        en.cache = Cache::Text(text.clone());
-                    }
+                if let Some(en) = g.state(w).entries.get_mut(&local)
+                    && matches!(en.cache, Cache::Text(_))
+                {
+                    en.cache = Cache::Text(text.clone());
                 }
                 g.push(w, Op::Text { local, text });
                 STATUS_OK

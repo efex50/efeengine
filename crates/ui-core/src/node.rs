@@ -174,10 +174,8 @@ impl NodeKind {
                 }
                 *value = clamp_slider(lo, hi, *value);
             }
-            NodeKind::TextInput { value, max_len, .. } => {
-                if *max_len > 0 && value.chars().count() > *max_len as usize {
-                    *value = value.chars().take(*max_len as usize).collect();
-                }
+            NodeKind::TextInput { value, max_len, .. } if *max_len > 0 && value.chars().count() > *max_len as usize => {
+                *value = value.chars().take(*max_len as usize).collect();
             }
             _ => {}
         }

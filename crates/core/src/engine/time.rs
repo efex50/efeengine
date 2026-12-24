@@ -212,7 +212,7 @@ mod tests {
         assert_eq!(steps, 8);
 
         let alpha = time.alpha();
-        assert!(alpha >= 0.0 && alpha < 1.0, "alpha {alpha} not in [0, 1)");
+        assert!((0.0..1.0).contains(&alpha), "alpha {alpha} not in [0, 1)");
     }
 
     #[test]
