@@ -74,7 +74,8 @@ pub struct Header {
     /// Newest snapshot tick the sender has applied.
     pub ack: u32,
     pub tick: u32,
-    /// Delta messages: the tick the delta is relative to.
+    /// Delta messages: the tick the delta is relative to. Input messages: bit `i` set if
+    /// snapshot `ack - 1 - i` was applied.
     pub baseline: u32,
 }
 

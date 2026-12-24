@@ -9,6 +9,7 @@ use efeengine_core::engine::resources::Resources;
 
 pub(crate) mod capture;
 pub(crate) mod mirror;
+pub(crate) mod view;
 
 /// The network id of a replicated entity, assigned by the server and never reused. The hecs
 /// entity id never goes on the wire.
@@ -27,12 +28,15 @@ pub struct Replicate {
     pub predicted: bool,
     /// On other entities, the value is shown a little in the past, blended between snapshots.
     pub interpolated: bool,
+    /// Corrections of the predicted value are presented as a decaying offset
+    /// ([`Smoothing`](crate::Smoothing)); the simulation state itself jumps.
+    pub smoothed: bool,
 }
 
 impl Replicate {
-    pub const LATEST: Self = Self { predicted: false, interpolated: false };
-    pub const PREDICTED: Self = Self { predicted: true, interpolated: false };
-    pub const INTERPOLATED: Self = Self { predicted: false, interpolated: true };
+    pub const LATEST: Self = Self { predicted: false, interpolated: false, smoothed: false };
+    pub const PREDICTED: Self = Self { predicted: true, ..Self::LATEST };
+    pub const INTERPOLATED: Self = Self { interpolated: true, ..Self::LATEST };
 
     pub fn predicted(self) -> Self {
         Self { predicted: true, ..self }
@@ -40,6 +44,11 @@ impl Replicate {
 
     pub fn interpolated(self) -> Self {
         Self { interpolated: true, ..self }
+    }
+
+    /// Predicted, with smoothed corrections.
+    pub fn smoothed(self) -> Self {
+        Self { predicted: true, smoothed: true, ..self }
     }
 }
 

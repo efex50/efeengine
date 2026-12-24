@@ -18,9 +18,10 @@ use crate::client::{ClientSession, LocalInput};
 use crate::error::NetError;
 use crate::input::{InputInfo, NetInput};
 use crate::replication::{Replicate, Replication};
-use crate::server::ServerSession;
+use crate::server::{Relevance, ServerSession};
 use crate::side::Role;
 use crate::sim::SimStep;
+use crate::smoothing::Smoothing;
 use crate::transport::Transport;
 
 /// `PreUpdate`: packets are read and applied.
@@ -47,6 +48,15 @@ pub struct Config {
     /// Inputs sent in each input packet.
     pub redundancy: usize,
     pub idle_timeout: Duration,
+    /// Server: bytes of snapshot per client per tick. Entities that do not fit wait, the most
+    /// relevant and the longest waiting first. The client's avatar and one other entity are
+    /// sent even if they exceed it. `None`: everything that changed is sent.
+    pub budget: Option<usize>,
+    /// Server: entities farther than this from a client's avatar do not exist for that client
+    /// (they leave again 10% farther out). Entities without a `Transform` are always there.
+    pub interest_radius: Option<f32>,
+    /// Client: how corrections of [`Replicate::smoothed`](crate::Replicate) components are shown.
+    pub smoothing: Smoothing,
 }
 
 impl Default for Config {
@@ -61,6 +71,9 @@ impl Default for Config {
             interpolation_delay: 6,
             redundancy: 8,
             idle_timeout: Duration::from_secs(10),
+            budget: None,
+            interest_radius: None,
+            smoothing: Smoothing::default(),
         }
     }
 }
@@ -153,6 +166,15 @@ impl<I: NetInput> Plugin for MultiplayerPlugin<I> {
                     })
                     .order(NET_CAPTURE)
                     .name("net_capture");
+                engine
+                    .add_system(Stage::PostUpdate, |cx: &mut Ctx<'_>| {
+                        if let Some(mut s) = cx.resources.remove::<ClientSession<I>>() {
+                            s.present(cx.world, cx.types, cx.time.delta());
+                            cx.resources.insert(s);
+                        }
+                    })
+                    .order(order::TRANSFORM + 1)
+                    .name("net_present");
             }
         }
     }
@@ -176,6 +198,10 @@ pub trait NetAppExt {
         &mut self,
         f: impl FnMut(&mut Engine, crate::PeerId, Entity) + Send + Sync + 'static,
     ) -> Result<&mut Self, NetError>;
+    /// Server, with a budget or interest radius: how much each entity matters to a client.
+    /// Only ratios count (clamped to 0.01..=100); the avatar is always first. The default
+    /// falls with the distance to the avatar.
+    fn set_relevance<I: NetInput>(&mut self, f: impl Fn(&Relevance<'_>) -> f32 + Send + Sync + 'static) -> Result<&mut Self, NetError>;
     /// Server: check each input (ranges, rates) before it is simulated. Return `false` to
     /// treat it as no input; the value may also be clamped.
     fn set_input_validator<I: NetInput>(
@@ -240,6 +266,11 @@ impl NetAppExt for Engine {
         f: impl FnMut(&mut Engine, crate::PeerId, Entity) + Send + Sync + 'static,
     ) -> Result<&mut Self, NetError> {
         server_session::<I>(self)?.leave = Some(Box::new(f));
+        Ok(self)
+    }
+
+    fn set_relevance<I: NetInput>(&mut self, f: impl Fn(&Relevance<'_>) -> f32 + Send + Sync + 'static) -> Result<&mut Self, NetError> {
+        server_session::<I>(self)?.relevance = Some(Box::new(f));
         Ok(self)
     }
 
