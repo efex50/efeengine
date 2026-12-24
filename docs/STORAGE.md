@@ -58,8 +58,22 @@ and the bundled one is used. The damaged file is left in place until something o
 ## Persistence
 
 `StorageStatus::memory_only()` (and the `MemoryOnly` event) means nothing persistent is available:
-show the player a warning. Browsers may evict data of sites that did not ask for persistence
-(`storage.mounts().user.request_persistence()`); the plugin does not ask by itself.
+show the player a warning. Browsers may evict data of sites that did not ask for persistence, so
+the plugin asks once, after the first successful save (not at page load; Firefox shows a prompt).
+
+The `efeengine_platform::fs::StorageInfo` resource holds the storage kind, whether it is protected
+from eviction and the usage / quota estimate (in the browser: of the whole origin), refreshed after
+saves and deletes. The debug menu's "Edits" tab shows it (the debug menu does not open on the web
+yet).
+
+## Script cache (web)
+
+In the browser compiled `.efa` programs are kept in the cache store (`Mounts::cache`, apart from
+the saves). `efeStorageLoad` reads them before the game starts, `StoragePlugin` hands them to the
+engine's `ScriptCache`, and new programs are written back in the background. Every hit is verified
+as on disk; anything wrong with an entry is a miss. `CacheConfig::max_disk_bytes` bounds the total
+(oldest first), `CacheDir::Off` disables it and `ScriptCache::clear_disk` removes only cache
+entries. Scripts loaded before `add_plugin` and pages that skip `efeStorageLoad` compile as before.
 
 ## Web boot
 

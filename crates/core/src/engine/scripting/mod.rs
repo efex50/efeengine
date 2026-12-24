@@ -41,7 +41,7 @@ use efevm::{
 };
 use hecs::World;
 
-pub use cache::{CACHE_FORMAT, CacheConfig, CacheDir, CacheStats, ScriptCache};
+pub use cache::{CACHE_FORMAT, CacheConfig, CacheDir, CacheStats, STORE_PREFIX as CACHE_STORE_PREFIX, ScriptCache};
 pub use components::{ModComponent, SpawnedBy, component_name, parse_components};
 pub(crate) use host::ModuleSlot;
 pub use host::{LogLevel, LogLine, ScriptHost};

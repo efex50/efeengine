@@ -81,6 +81,12 @@ pub fn metadata(path: &Path) -> Result<Metadata> {
     Ok(Metadata { len: m.len(), modified_ms, is_file: m.is_file(), is_dir: m.is_dir() })
 }
 
+/// Whether `path` itself is a symbolic link ([`metadata`] follows links). `false` when it cannot
+/// be read.
+pub fn is_symlink(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+}
+
 /// The entries of a directory, sorted.
 pub fn read_dir(path: &Path) -> Result<Vec<PathBuf>> {
     let err = |e| Error::io("fs.native.read_dir", e);
