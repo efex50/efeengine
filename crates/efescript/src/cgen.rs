@@ -187,7 +187,7 @@ fn scalar_c(t: &ApiType) -> &'static str {
         ApiType::Bool => "bool",
         ApiType::Entity => "efe_entity",
         ApiType::Ptr => "void*",
-        _ => unreachable!("not a scalar"),
+        ApiType::Str | ApiType::Bytes | ApiType::Struct(_) => unreachable!("not a scalar"),
     }
 }
 
@@ -366,7 +366,9 @@ impl<'a> Gen<'a> {
                     (vec![format!("const uint8_t* {b}_ptr"), format!("size_t {b}_len")], vec![format!("{b}_ptr"), format!("{b}_len")])
                 }
                 ApiType::Struct(s) => (vec![format!("const {}* {n}", struct_c(s)?)], vec![n.clone()]),
-                t => (vec![format!("{} {n}", scalar_c(t))], vec![n.clone()]),
+                t @ (ApiType::I32 | ApiType::I64 | ApiType::F32 | ApiType::F64 | ApiType::Bool | ApiType::Entity | ApiType::Ptr) => {
+                    (vec![format!("{} {n}", scalar_c(t))], vec![n.clone()])
+                }
             };
             for u in used {
                 if !names.insert(u.clone()) {
@@ -375,7 +377,7 @@ impl<'a> Gen<'a> {
             }
             params.extend(decl);
         }
-        let ret = single_result(f)?.map(scalar_c).unwrap_or("void");
+        let ret = single_result(f)?.map_or("void", scalar_c);
         let o = &mut self.out;
         let _ = writeln!(o);
         doc(o, &f.doc, &[format!("Index signature: `{}`.", f.signature_text())]);

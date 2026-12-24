@@ -21,7 +21,7 @@ use std::rc::Rc;
 pub trait Host {
     /// Print / println output.
     fn write_out(&mut self, bytes: &[u8]);
-    /// PlaySound. `Err` carries the error text.
+    /// `PlaySound`. `Err` carries the error text.
     fn play_sound(&mut self, path: &str) -> Result<(), String>;
 }
 

@@ -12,7 +12,8 @@
 | Key external deps | `toml` 1, `lsp-server` 0.10, `lsp-types` 0.97, `serde_json` 1.0.154; dev-dep `wasmparser` 0.245 (`tests/guest_wasm.rs`) |
 | Features | none |
 | Targets | native (the `std` host, CLI, LSP, debugger, bundler, and packer are native-only; `efevm` and `efa` carry the portable VM/assembler core) |
-| Tests | 16 integration test files under `tests/`, plus unit tests in `src/main.rs`, `src/bundle.rs`, `src/host_std.rs`, `src/disasm.rs`, `src/run_v2.rs`, `src/lsp/{text,project}.rs`, and `src/compiler/ast/lexer/mod.rs` |
+| Lints | `unsafe_code` forbidden; non-test code denies `unwrap_used`, `expect_used`, `panic`, `indexing_slicing`, `arithmetic_side_effects`, `as_conversions`, `wildcard_enum_match_arm` and warns on `pedantic` (allow list with reasons at the top of `lib.rs`, `main.rs`, `bin/runner.rs`) |
+| Tests | 18 integration test files under `tests/`, plus unit tests in `src/lsp/framing.rs`, `src/main.rs`, `src/bundle.rs`, `src/host_std.rs`, `src/disasm.rs`, `src/run_v2.rs`, `src/lsp/{text,project}.rs`, and `src/compiler/ast/lexer/mod.rs` |
 
 ## Layout
 ```text
@@ -36,6 +37,8 @@ crates/efescript
 ├── src/
 │   ├── main.rs          CLI: `run`, `build`, `dis`, `bundle`, `api`, `api-export` (std host, `.efmod`/`.efvm`, or `--rust`/`--c` bindings), `pack`, `inspect`, `lsp`, `debug`, and `<file.efa>` shorthand
 │   ├── lib.rs           public module exports (re-exports `efa::{asm, link}`)
+│   ├── read.rs          bounded file reads (`MAX_TEXT` 16 MiB, `MAX_BINARY` 256 MiB)
+│   ├── num.rs           saturating integer conversions (private)
 │   ├── prelude.rs       common re-exports (`CaptureHost`, `Host`, `StdHost`)
 │   ├── host.rs          `Host` trait (output, sound), `StdHost` (process stdio; `play_sound` returns `Err`), `CaptureHost` (tests)
 │   ├── host_std.rs      `std_registry(&StdOptions)`: `HostRegistry` of `std`, `std.time`, `std.fs`; `StdEnv<H>`, `StdOptions`
@@ -49,6 +52,7 @@ crates/efescript
 │   ├── debugger/mod.rs  `Debugger<H>`: line-oriented `efescript debug` command loop over `efevm` stepping hooks
 │   ├── lsp/             `Server::handle(Message) -> Vec<Message>`, `run_stdio` / `run_stdio_code`; `buke/` is the `.buke` adapter (`index.rs` declarations, `query.rs` hover/completion/signature help/definition/symbols)
 │   │   ├── mod.rs       protocol loop, capabilities, `definition`, `completion`, `hover`, index reload
+│   │   ├── framing.rs   `Content-Length` framing with bounded headers and bodies (32 MiB)
 │   │   ├── analysis.rs  diagnostics and symbol tables from the last AST that parsed
 │   │   ├── project.rs   multi-file programs: buffer-first `BufSource`, program root from nearest `mod.toml` `[build] entry`, per-file diagnostics
 │   │   └── text.rs      UTF-16/line-column text helpers
@@ -61,6 +65,8 @@ crates/efescript
     ├── api_merge.rs         repeated `--api` flags merged via `ApiIndex::merge`
     ├── asm_lower.rs         `.efa` assembler/lowering tests (ops, immediates, call sugar, `ret`, data, memory, globals)
     ├── bindgen.rs           `rustgen`/`cgen` golden tests (`fixtures/guest_test.*`), determinism, CLI `--rust`/`--c`, name collision/error checks
+    ├── fuzz_tools.rs        deterministic fuzz of LSP sessions and streams, debugger, `.efapi` and bindgen; `EFESCRIPT_FUZZ=N` multiplies the iterations
+    ├── hostile_inputs.rs    regressions: inputs that used to panic, overflow the stack or allocate without bound
     ├── guest_common/mod.rs  shared `efe.provide` custom section decoder for guest wasm tests
     ├── guest_wasm.rs        builds Rust (`fixtures/guest_mod`) and C (`fixtures/guest_c/mod.c`) wasm guests and checks ABI with `wasmparser` (skips if toolchain missing)
     ├── fixtures/            `guest_test.efapi`, `guest_test.api.rs`, `guest_test.efe_api.h`, `guest_mod/`, `guest_c/mod.c`
@@ -80,7 +86,7 @@ crates/efescript
     └── v2_roundtrip.rs      `build` -> `dis` -> `build` byte-identical round trip across `examples/*.efa`
 ```
 
-`lib.rs` exports `prelude`, `compiler`, `debugger`, `host`, `host_std`, `disasm`, `run_v2`, `bundle`, `lsp`, `pack`, `bindmodel`, `rustgen`, `cgen`, and `pub use efa::{asm, link}` (whose implementation lives in `crates/efa`).
+`lib.rs` exports `read`, `prelude`, `compiler`, `debugger`, `host`, `host_std`, `disasm`, `run_v2`, `bundle`, `lsp`, `pack`, `bindmodel`, `rustgen`, `cgen`, and `pub use efa::{asm, link}` (whose implementation lives in `crates/efa`).
 
 ## Main concepts
 - **Pipeline.** `.efa` text goes through `efa::asm` (lexer and parser per file of the `use` graph) and `efa::link` (two-phase linking into `efevm::ModuleBuilder`) to an `efevm::Module`. `run_v2` checks imports against `host_std`'s `HostRegistry`, creates an `Instance`, and runs export `main` under an optional instruction budget. `disasm` prints a module back as `.efa`.
@@ -93,6 +99,7 @@ crates/efescript
   | `std.fs` (v1) | `read_file(path, buf) -> (len)`, `write_file(path, data) -> (status)` |
 
   `std.fs` is always registered but denied unless `fs_root` (`--fs-root`) is configured; denied calls return `-2` (`IO_ERROR` is `-1`). Paths must be relative without `..` and are resolved inside the canonicalized root.
+- **Untrusted input.** Project files, modules, `.efapi` indices, arguments and protocol messages end in an error or a diagnostic. Limits: source/`mod.toml`/`.efapi` files 16 MiB, modules and packages 256 MiB, protocol messages 32 MiB, open documents 16 MiB, 1000 published diagnostics per file, 16 namespace segments in bindings, `mem` dumps 64 MiB. `lsp::serve(server, input, output)` is the loop behind `run_stdio` for any `BufRead`/`Write` pair.
 - **API index.** `efescript api FILE` prints an index; `api-export [-o FILE]` writes the `std` index (or a `.efmod`/`.efvm` index with `FILE` and optional `--id ID` for bare `.efvm`). `build`, `run`, `debug`, `pack`, and `lsp` accept repeatable `--api` inputs (`.efapi` or `.efmod`), merged via `ApiIndex::merge`.
 - **Guest bindings (`--rust` / `--c`).** `bindmodel` validates and converts a merged `ApiIndex` into a sorted namespace tree (`Node`), padded struct `Layout`s, and wasm32 ABI types (`docs/e7.4-wasm-design.md`). `rustgen` emits a `no_std` Rust module targeting `efe-guest` (nested namespace modules, `raw` `wasm_import_module = "<ns>@<ver>"` externs, safe wrappers, `#[repr(C)]` structs with `size_of`/`align_of`/`offset_of!` assertions, event modules, and the `efe.api` custom section). `cgen` emits `efe_api.h` for `clang --target=wasm32` (with `EFE_API_IMPLEMENTATION` emitting `efe.api`). Invoked via `efescript api-export --rust|--c INPUT... [-o FILE]`.
 - **Mod packages.** `pack DIR` reads `DIR/mod.toml`, merges CLI `--api` inputs with `[build] api`, calls `efa::mod_folder::build_mod` and `Package::write`, writes `<id>-<version>.efmod` (or `-o FILE`), and writes the mod's API fragment `<out>.efapi` (`efemod::api_fragment`) alongside it. `inspect` dumps a `.efmod` or `.efvm`'s manifest, dependencies, permissions, interface, imports, events, API section, and assets.
