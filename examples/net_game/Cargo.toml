@@ -22,3 +22,8 @@ required-features = ["client"]
 efeengine-core = { path = "../../crates/core", default-features = false }
 efeengine-multiplayer = { path = "../../crates/multiplayer", default-features = false }
 efeengine-world-ui = { path = "../../crates/world-ui", optional = true }
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"
