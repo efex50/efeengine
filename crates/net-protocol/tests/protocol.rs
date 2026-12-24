@@ -337,6 +337,7 @@ fn room_targets_and_envelope() {
 /// cargo test -p efe-net-protocol -- --ignored write_fuzz_seeds` (absolute path).
 #[test]
 #[ignore = "writes files; run by hand when the wire format changes"]
+#[allow(clippy::disallowed_methods)] // a developer tool, not the protocol
 fn write_fuzz_seeds() {
     let root = std::path::PathBuf::from(std::env::var_os("EFE_FUZZ_SEEDS").expect("EFE_FUZZ_SEEDS"));
     let write = |target: &str, name: String, bytes: &[u8]| {

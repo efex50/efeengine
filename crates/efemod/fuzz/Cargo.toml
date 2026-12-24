@@ -21,5 +21,9 @@ test = false
 doc = false
 bench = false
 
+# Not runtime code, and libfuzzer's macro opens files (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+
 # Its own workspace: the fuzz crate is excluded from the root one.
 [workspace]

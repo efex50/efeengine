@@ -52,11 +52,8 @@ fn manifest_and_module(data: &[u8]) {
 }
 
 fn resolve_all(data: &[u8]) {
-    let manifests: Vec<Manifest> = data
-        .split(|b| *b == 0xFF)
-        .take(16)
-        .filter_map(|part| Manifest::from_json(std::str::from_utf8(part).ok()?).ok())
-        .collect();
+    let manifests: Vec<Manifest> =
+        data.split(|b| *b == 0xFF).take(16).filter_map(|part| Manifest::from_json(std::str::from_utf8(part).ok()?).ok()).collect();
     for m in &manifests {
         assert_eq!(Manifest::from_json(&m.to_json()).as_ref(), Ok(m), "manifest round trip");
     }
