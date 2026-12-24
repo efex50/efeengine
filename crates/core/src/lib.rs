@@ -17,6 +17,7 @@ pub mod math {
     pub use glam::*;
 }
 
+#[cfg(feature = "client")]
 pub mod render {
     //! Writing a renderer or touching the GPU: `Renderer2D`, `Renderer3D`, `CustomRenderer`, `Gpu`, `Target`, the `RenderFrame` and its parts, textures, `Draw2D` and its `DrawList` / wgpu backend, the `DebugDraw2D` resource, offscreen rendering and the SDL-mode 2D renderer `SdlDraw2D` / `SdlSpriteRenderer` (native), plus the `wgpu` and `bytemuck` crates.
     pub use crate::engine::render::{
@@ -32,7 +33,7 @@ pub mod render {
     pub use wgpu;
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(feature = "client", not(target_family = "wasm")))]
 pub mod capture {
     //! Offscreen capture: screenshots, video and sound of a game without a window (native).
     pub use crate::engine::capture::*;
@@ -85,6 +86,7 @@ pub mod ecs {
         SceneUnloaded, SceneValue, Snapshot,
     };
     pub use crate::engine::schedule::{PendingSystem, ScheduleCommands, ScheduleError};
+    pub use crate::engine::transform::HierarchyWarnings;
     pub use crate::engine::types::{CompError, ScriptField, TypeEntry, TypeError, TypeRegistry, entity_from_bits, entity_to_bits};
     pub use crate::engine::{EngineState, WindowActivity, WindowState, Windows};
     pub use hecs::*;
@@ -137,6 +139,7 @@ pub use glam;
 pub use hecs;
 #[cfg(target_arch = "wasm32")]
 pub use wasm_bindgen;
+#[cfg(feature = "client")]
 /// The GPU API the renderer traits is written against (re-exported so versions always match).
 pub use wgpu;
 
@@ -144,7 +147,6 @@ pub use wgpu;
 mod wasm {
 
     use wasm_bindgen::prelude::{Closure, wasm_bindgen};
-    use wgpu::web_sys;
     #[wasm_bindgen(js_namespace = console)]
     unsafe extern "C" {
         pub fn log(s: &str);

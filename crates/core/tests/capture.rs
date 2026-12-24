@@ -1,4 +1,5 @@
 //! Offscreen capture: a real renderer without a window, scripted input, screenshots, the audio tap.
+#![cfg(feature = "client")]
 #![cfg(not(target_arch = "wasm32"))]
 
 use std::sync::{

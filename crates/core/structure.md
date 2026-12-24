@@ -27,7 +27,19 @@ crates/core
 ├── src
 │   ├── lib.rs            `extern crate self as efeengine_core`, domain facades (`math`, `render`, `input`, `scripting`, `mods`, `cache`, `ecs`, `window`, `clipboard`, `thread`, `log`), crate re-exports, wasm `zort` export, `Message` JSON shape test
 │   ├── prelude.rs        everyday imports (`Engine`, `EngineConfig`, `Stage`, `Ctx`, `ParCtx`, `Plugin`, built-in components, `#[main]`, `#[script_component]`, `#[derive(Component)]`, `#[derive(ScriptType)]`, `hecs`, `glam`, input/log helpers, `wasm_bindgen` on wasm)
-│   ├── engine.rs         `Engine`, `EngineState`, `Lifecycle`, window/graphics/overlay hooks, `frame`/`tick`/`run_frames`/`game_loop`, API/schema export (`EFE_API_EXPORT`, `--efe-api-export`), `WASM_PATH`
+│   ├── engine.rs         `Engine`, `EngineState`, `Lifecycle`, `WASM_PATH`; the `impl Engine` blocks live in the files below
+│       ├── init.rs        `new` / `with_config`, built-in components and systems, `EFE_API_EXPORT` argument
+│       ├── systems.rs     systems, plugins, parallelism
+│       ├── registration.rs component / host function / event registration, API index export
+│       ├── mod_api.rs     script and mod load / reload / unload
+│       ├── access.rs      world, resources, textures, time, input, input filters
+│       ├── control.rs     lifecycle requests, messages, command application
+│       ├── frame.rs       `run_stage`, `frame`, `run_frames`, `tick`
+│       ├── loops.rs       `game_loop`: native loop, web rAF loop, capture entry
+│       ├── window_ops.rs  secondary windows and window events
+│       ├── render_api.rs  renderers, overlays, GPU hooks (`client`)
+│       ├── graphics.rs    `init_graphics` (`client`)
+│       ├── surface.rs     window surfaces and per-frame rendering (`client`)
 │   └── engine
 │       ├── config.rs     `EngineConfig`, `StartupConfig`, `Threads`, `GpuMode`, `GraphicsMode`, `GraphicsBackend`, `ScriptBackend`, `JitConfig`, `set_startup_config`, `startup_config`
 │       ├── capture/      offscreen capture (native): `run`, `screenshot`, `CaptureConfig` (`EFE_CAPTURE*`), input `Script`, video / WAV sinks, `AudioTap` (`docs/CAPTURE.md`)
@@ -145,7 +157,14 @@ crates/core
 
 ## Main concepts
 
-### Engine and frame loop (`src/engine.rs`)
+### Features: `client` and `server`
+`default = ["client", "efa", "buke"]`. `client` owns SDL3, wgpu, `raw-window-handle`, `pollster`, the SDL and web window backends, `render`, `capture`, the renderer methods of `Engine`, and the graphical components `Sprite`, `Camera`, `TextureHandle`, `MeshHandle`, `Visibility` (with their prelude exports). `static` implies `client`. `server` is a marker that adds nothing.
+
+Without `client`: the engine is always headless (`headless` forced on, `offscreen` off, no capture), logical input, window state, secondary (virtual) windows, ECS, time, schedule, transforms, scenes and scripting work as usual, the clipboard is an in-process store, and `game_loop` runs one frame per `fixed_dt` when `max_fps` is `None`. The API index and type registry do not contain the graphical components, so scripts and scene files that name them fail to load on a server: keep them out of shared simulation content.
+
+Parent-cycle warnings are latched in the `ecs::HierarchyWarnings` resource.
+
+### Engine and frame loop (`src/engine.rs`, `src/engine/`)
 `Engine` owns `windows: GameWindowManager`, `lifecycle: Lifecycle` (`Created`, `Running`, `Paused`, `ShuttingDown`, `Terminated`), `logger: Box<dyn Logger>`, `renderer: Renderers`, `overlays: Vec<Box<dyn RenderOverlay>>`, `overlays_2d: Overlays2D`, `world_overlays_2d: Overlays2D`, `graphics_hooks`, `input_filters`, `gpu: Option<GpuContext>`, native `sdl: Option<SdlMode>` (both declared before `windows` so surfaces/renderers drop before the window), `state: EngineState`, `event_buf`, `config`, `events: EventRegistry`, `schedule: Schedule`, `plugins`, `exec: Executor`, `commands: Commands`, `scene_state: SceneState`, `max_fps`, private message channel (`msg_tx`/`msg_rx`), `clock`, and native `api_export`.
 
 `EngineState` holds `world: hecs::World`, `types: TypeRegistry`, `windows: Windows`, `input: InputState`, `gamepads: GamepadState`, `time: Time`, `resources: Resources`, and `scripting: Scripting`.
@@ -153,7 +172,7 @@ crates/core
 `Engine::new(title)` calls `Engine::with_config(EngineConfig::new(title))`. `with_config`:
 1. Merges `EngineConfig` with `startup_config()`, validates (`fixed_dt > 0`, non-zero window size unless headless, `threads != 0`), and checks `EFE_API_EXPORT` / `--efe-api-export` (if enabled by `cfg.api_export`, forces headless mode).
 2. Unless `headless`: initializes the `log` crate backend (`env_logger` on native, `console_log` on wasm), initializes the global thread pool (`init_global_pool` or `init_global_pool_auto`), and installs `console_error_panic_hook` on wasm.
-3. Creates `GameWindowManager`, `Logger` (`LogCrateLogger` when headless, else `NewDefaultLogger()`), `Scripting` (forwarding `cfg.script_cache`, `cfg.script_backend`, `cfg.script_jit`, and `cfg.title`), `EngineState` (inserting `Textures`, `DebugDraw2D`, `RenderFrame`, `RenderWarnings`), `Executor`, and `Schedule` (pre-registering `script_system` in `Update`, `velocity_system` in `FixedUpdate`, `propagate_transforms` in `PostUpdate`, and `render_extract` in `RenderExtract`).
+3. Creates `GameWindowManager`, `Logger` (`LogCrateLogger` when headless, else `NewDefaultLogger()`), `Scripting` (forwarding `cfg.script_cache`, `cfg.script_backend`, `cfg.script_jit`, and `cfg.title`), `EngineState` (inserting `Textures`, `DebugDraw2D`, `RenderFrame`, `RenderWarnings` with `client`; `HierarchyWarnings`), `Executor`, and `Schedule` (pre-registering `script_system` in `Update`, `velocity_system` in `FixedUpdate`, `propagate_transforms` in `PostUpdate`, and `render_extract` in `RenderExtract`).
 4. Registers the 10 built-in script components via `Engine::register::<T>()`: `Transform`, `Velocity`, `MeshHandle`, `TextureHandle`, `Camera`, `Sprite`, `Visibility`, `Parent`, `GlobalTransform`, `EditorId`. (`EditorOnly`, `Children`, and `Name` are Rust-only.)
 
 `Engine::frame(now_secs)` runs one tick:

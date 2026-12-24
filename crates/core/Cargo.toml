@@ -22,9 +22,9 @@ install = ["sdl3:x86_64-windows"]
 bytemuck = { version = "1.25.2", features = ["derive"] }
 log = "0.4.35"
 once_cell = "1.21.4"
-raw-window-handle = "0.6.2"
+raw-window-handle = { version = "0.6.2", optional = true }
 serde = { version = "1.0.229", features = ["derive"] }
-wgpu = "30.0.2"
+wgpu = { version = "30.0.2", optional = true }
 efeengine-macros = { path = "./macros" }
 # `spin`: flume's internal channel lock is a spin lock. The std Mutex waits with Atomics.wait on wasm,
 # which throws on the browser main thread when a worker holds the lock during `send`.
@@ -59,7 +59,12 @@ efemod = { path = "../efemod", features = ["write"] }
 
 
 [features]
-default = ["efa", "buke"]
+default = ["client", "efa", "buke"]
+# Window, input devices, GPU, rendering, capture and the graphical components. Without it the
+# engine is always headless and the dependency tree has no SDL or wgpu.
+client = ["dep:wgpu", "dep:raw-window-handle", "dep:sdl3", "dep:sdl3-sys", "dep:pollster"]
+# Marks a dedicated server build (docs/MULTIPLAYER.md M0). Adds nothing by itself.
+server = []
 efa = ["dep:efa"]
 # Buke runtime support: `buke.*` host functions, BukeHeap and the yield-triggered precise GC
 buke = ["dep:buke", "efa?/buke"]
@@ -68,7 +73,7 @@ wasm-mods = ["efa", "efa/wasm", "dep:efe-wasm"]
 debug_log = []
 # Cranelift JIT for script code (native only; never built for wasm32, where the dependency is absent)
 jit = ["dep:efevm-jit"]
-static=["sdl3/build-from-source","sdl3/static-link"]
+static = ["client", "sdl3/build-from-source", "sdl3/static-link"]
 
 [target.'cfg(target_os = "windows")'.build-dependencies]
 vcpkg = "0.2.15"
@@ -76,15 +81,15 @@ vcpkg = "0.2.15"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 efevm-jit = { path = "../efevm-jit", optional = true }
 efe-wasm = { path = "../efe-wasm", optional = true }
-pollster = "1.0.2"
-sdl3-sys = "0.7.3"
-sdl3 = { version = "0.22.1", features = ["raw-window-handle"] }
+pollster = { version = "1.0.2", optional = true }
+sdl3-sys = { version = "0.7.3", optional = true }
+sdl3 = { version = "0.22.1", features = ["raw-window-handle"], optional = true }
 env_logger = "0.11.11"
 
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # WebGL2 fallback for browsers without WebGPU (webgpu is already a default feature)
-wgpu = { version = "30.0.2", features = ["webgl"] }
+wgpu = { version = "30.0.2", features = ["webgl"], optional = true }
 console_error_panic_hook = "0.1.7"
 console_log = "1.1.0"
 wasm-bindgen = "0.2.130"

@@ -83,12 +83,4 @@ impl Engine {
         self.gpu_prepares.push(Box::new(hook));
         self
     }
-
-    /// Add an [`InputFilter`]: asked about every raw input event (also in headless mode and for
-    /// injected events) before `InputState::apply`, in add order; any `Captured` marks the
-    /// event (`InputEvent::captured`).
-    pub fn add_input_filter(&mut self, f: impl InputFilter) -> &mut Self {
-        self.input_filters.push(Box::new(f));
-        self
-    }
 }

@@ -106,6 +106,7 @@ impl Engine {
 
         self.state.world.maybe_check_change_ticks();
         self.state.resources.check_ticks(self.state.world.change_tick());
+        #[cfg(feature = "client")]
         self.render_frame_to_surface();
     }
 
@@ -129,7 +130,6 @@ impl Engine {
         let now = self.start.elapsed().as_secs_f64();
         #[cfg(target_family = "wasm")]
         let now = {
-            use wgpu::web_sys;
             match web_sys::window().and_then(|w| w.performance()) {
                 Some(p) => p.now() / 1000.0,
                 None => self.clock + 1.0 / 60.0,

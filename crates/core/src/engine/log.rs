@@ -213,8 +213,10 @@ impl Logger for LogCrateLogger {
 pub fn NewDefaultLogger() -> impl Logger {
     #[cfg(target_family = "wasm")]
     let l = web::Log;
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(feature = "client", not(target_family = "wasm")))]
     let l = sdl3::Log;
+    #[cfg(all(not(feature = "client"), not(target_family = "wasm")))]
+    let l = LogCrateLogger;
     l
 }
 
@@ -278,7 +280,7 @@ mod web {
     unsafe impl Send for Log {}
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(feature = "client", not(target_family = "wasm")))]
 mod sdl3 {
     use crate::log::Logger;
     use sdl3_sys::log::SDL_Log;
@@ -332,7 +334,7 @@ mod sdl3 {
     unsafe impl Send for Log {}
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(feature = "client", not(target_family = "wasm")))]
 mod tests {
     use sdl3_sys::log::{SDL_LOG_CATEGORY_APPLICATION, SDL_Log, SDL_LogCritical};
     use std::ffi::CString;

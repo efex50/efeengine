@@ -145,8 +145,6 @@ pub struct RenderWarnings {
     pub multiple_cameras_3d: bool,
     /// A 3D camera is active but no `Renderer3D` is installed.
     pub no_renderer_3d: bool,
-    /// A `Parent` cycle was found (and broken).
-    pub hierarchy_cycle: bool,
     /// A secondary window's surface format differs from the main window's (it is not drawn).
     pub window_format_mismatch: bool,
 }

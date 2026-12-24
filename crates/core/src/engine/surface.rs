@@ -185,4 +185,27 @@ impl Engine {
             }
         }
     }
+
+    /// The scale factor of `window` changed: store it and let the overlays lay out again.
+    pub(super) fn rescale_surface(&mut self, id: WindowId, scale: f64) {
+        let Some(gpu) = &mut self.gpu else { return };
+        let s = crate::engine::render::gpu::sanitize_scale(scale);
+        if id.is_main() {
+            if gpu.scale_factor != s {
+                gpu.scale_factor = s;
+                for o in &mut self.overlays {
+                    o.resize(&gpu.gpu());
+                }
+            }
+        } else if let Some(sw) = gpu.windows.get_mut(&id.0)
+            && sw.scale_factor != s
+        {
+            sw.scale_factor = s;
+            if let Some(g) = gpu.gpu_for(id.0) {
+                for o in &mut self.overlays {
+                    o.resize(&g);
+                }
+            }
+        }
+    }
 }

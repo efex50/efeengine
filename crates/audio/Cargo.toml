@@ -12,7 +12,7 @@ opus = ["dep:opus"]      # native libopus; on wasm32 (with `web`) the browser's 
 vorbis = ["dep:lewton"]
 
 [dependencies]
-efeengine-core = { path = "../core", default-features = false }
+efeengine-core = { path = "../core", default-features = false, features = ["client"] }
 thiserror = "2.0.21"
 flume = { version = "0.12.0", default-features = false, features = ["spin"] }
 lewton = { version = "0.10.2", default-features = false, optional = true }

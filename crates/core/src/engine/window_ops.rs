@@ -9,12 +9,17 @@ impl Engine {
     /// cannot open the window, or in SDL mode (`docs/MULTI_WINDOW.md`).
     ///
     /// ```no_run
+    /// # #[cfg(feature = "client")]
+    /// # fn main() -> Result<(), efeengine_core::engine::error::EngineError> {
     /// use efeengine_core::prelude::*;
     /// use efeengine_core::window::WindowDesc;
     /// let mut engine = Engine::new("game")?;
     /// let map = engine.create_window(WindowDesc::new("Map").web_element("#sidebar").size(320, 240))?;
     /// engine.world_mut().spawn((Camera::new_2d().target(map), Transform::default()));
-    /// # Ok::<(), efeengine_core::engine::error::EngineError>(())
+    /// # Ok(())
+    /// # }
+    /// # #[cfg(not(feature = "client"))]
+    /// # fn main() {}
     /// ```
     pub fn create_window(&mut self, desc: WindowDesc) -> Result<WindowId, EngineError> {
         let id = self.commands.alloc_window();
@@ -23,7 +28,7 @@ impl Engine {
     }
 
     pub(super) fn open_window(&mut self, id: WindowId, desc: WindowDesc) -> Result<(), EngineError> {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(feature = "client", not(target_arch = "wasm32")))]
         if self.sdl.is_some() {
             return Err(EngineError::Window(
                 "SDL mode (SDL_Renderer) draws the main window only; use a wgpu GPU mode for more windows".into(),
@@ -39,10 +44,12 @@ impl Engine {
         self.windows.create_window(id, &desc)?;
         self.state.windows.insert(id, desc.size);
         self.windows.inject(InputEvent::with_time(InputEventKind::Window(WindowEvent::Created), 0, id));
+        #[cfg(feature = "client")]
         self.sync_window_surfaces();
         Ok(())
     }
 
+    #[cfg(feature = "client")]
     /// A [`CustomRenderer`] is installed: it draws the main window only (secondary windows are
     /// cleared), so tools that need a second window with content (the in-game editor) check this.
     pub fn has_custom_renderer(&self) -> bool {
@@ -56,6 +63,7 @@ impl Engine {
             return;
         }
         // The surface must go before the window it was created from.
+        #[cfg(feature = "client")]
         if let Some(gpu) = &mut self.gpu {
             gpu.remove_window(id);
         }
@@ -69,31 +77,12 @@ impl Engine {
         let id = ev.window;
         self.state.windows.apply(id, w);
         match *w {
-            WindowEvent::Resized { width, height } => {
-                self.resize_surface(id, (width, height));
-            }
-            WindowEvent::ScaleFactorChanged { scale } => {
-                if let Some(gpu) = &mut self.gpu {
-                    let s = crate::engine::render::gpu::sanitize_scale(scale);
-                    if id.is_main() {
-                        if gpu.scale_factor != s {
-                            gpu.scale_factor = s;
-                            for o in &mut self.overlays {
-                                o.resize(&gpu.gpu());
-                            }
-                        }
-                    } else if let Some(sw) = gpu.windows.get_mut(&id.0)
-                        && sw.scale_factor != s
-                    {
-                        sw.scale_factor = s;
-                        if let Some(g) = gpu.gpu_for(id.0) {
-                            for o in &mut self.overlays {
-                                o.resize(&g);
-                            }
-                        }
-                    }
-                }
-            }
+            #[cfg(feature = "client")]
+            WindowEvent::Resized { width, height } => self.resize_surface(id, (width, height)),
+            #[cfg(feature = "client")]
+            WindowEvent::ScaleFactorChanged { scale } => self.rescale_surface(id, scale),
+            #[cfg(not(feature = "client"))]
+            WindowEvent::Resized { .. } | WindowEvent::ScaleFactorChanged { .. } => {}
             WindowEvent::Focused(_)
             | WindowEvent::Hidden(_)
             | WindowEvent::FullscreenChanged(_)

@@ -197,8 +197,11 @@ fn add_component_default_uses_defaults_for_engine_types_and_zeros_for_the_rest()
     assert_eq!(e.world().get::<&Transform>(a).unwrap().scale, Vec2::ONE, "Default, not zeros");
     e.add_component_default(a, "Coin").unwrap();
     assert_eq!(e.world().get::<&Coin>(a).unwrap().value, 0);
-    e.add_component_default(a, "Sprite").unwrap();
-    assert_eq!(e.world().get::<&Sprite>(a).unwrap().color, [1.0; 4]);
+    #[cfg(feature = "client")]
+    {
+        e.add_component_default(a, "Sprite").unwrap();
+        assert_eq!(e.world().get::<&Sprite>(a).unwrap().color, [1.0; 4]);
+    }
     assert!(!e.addable_components(a).contains(&"Coin".to_string()), "now present");
     // errors change nothing
     let before = ron(&e);

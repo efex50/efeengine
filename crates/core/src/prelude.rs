@@ -7,10 +7,7 @@
 pub use crate::engine::{
     Engine,
     commands::Commands,
-    components::{
-        Camera, Children, EditorId, EditorOnly, GlobalTransform, MeshHandle, Name, Parent, Sprite, TextureHandle, Transform, Velocity,
-        Visibility,
-    },
+    components::{Children, EditorId, EditorOnly, GlobalTransform, Name, Parent, Transform, Velocity},
     config::{EngineConfig, Threads},
     events::Events,
     input::{InputState, Key, KeyCode, MouseButton},
@@ -18,11 +15,15 @@ pub use crate::engine::{
     order,
     parallel::{Access, ParCtx},
     plugin::Plugin,
-    render::{DebugDraw2D, SpriteRenderer, Textures},
     resources::{Res, ResMut},
     schedule::{Ctx, RunCtx, Stage, SystemEntry},
     time::Time,
     types::{ComponentInfo, ScriptBool, ScriptType},
+};
+#[cfg(feature = "client")]
+pub use crate::engine::{
+    components::{Camera, MeshHandle, Sprite, TextureHandle, Visibility},
+    render::{DebugDraw2D, SpriteRenderer, Textures},
 };
 pub use efeengine_macros::{Component, ScriptType, main, script_component};
 pub use glam::{Vec2, Vec3, Vec4, vec2, vec3, vec4};

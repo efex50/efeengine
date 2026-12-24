@@ -40,6 +40,12 @@ impl Engine {
     /// With `cfg.headless` no thread pool, panic hook, `log` backend or SDL logger is set up.
     pub fn with_config(cfg: EngineConfig) -> Result<Engine, EngineError> {
         let mut cfg = cfg.merged_with_startup();
+        // A build without `client` has no window or GPU code: it is always headless.
+        #[cfg(not(feature = "client"))]
+        {
+            cfg.headless = true;
+            cfg.offscreen = false;
+        }
         cfg.validate()?;
         // `EFE_API_EXPORT=<path>` or `--efe-api-export=<path>`: write the API index instead of
         // running; never opens a window. Off with `cfg.api_export = false`.
@@ -51,7 +57,7 @@ impl Engine {
             cfg.headless = true;
         }
         // `EFE_CAPTURE=<dir>`: no window; `game_loop` runs the capture (docs/CAPTURE.md).
-        #[cfg(not(target_family = "wasm"))]
+        #[cfg(all(feature = "client", not(target_family = "wasm")))]
         if !cfg.headless
             && let Some(c) = capture::CaptureConfig::from_env().map_err(EngineError::Config)?
         {
@@ -74,6 +80,9 @@ impl Engine {
                 std::panic::set_hook(Box::new(console_error_panic_hook::hook));
             }
         }
+        // A server has no other log backend, and its errors must not be silent.
+        #[cfg(not(feature = "client"))]
+        init_log_crate_logger();
         let w = GameWindowManager::new(&cfg)?;
         let logger: Box<dyn Logger> = if headless {
             Box::new(LogCrateLogger)
@@ -97,10 +106,15 @@ impl Engine {
             scripting,
         };
         let mut state = state;
+        #[cfg(feature = "client")]
         state.resources.insert(Textures::new());
+        #[cfg(feature = "client")]
         state.resources.insert(rendering::DebugDraw2D::new());
+        #[cfg(feature = "client")]
         state.resources.insert(RenderFrame::default());
+        #[cfg(feature = "client")]
         state.resources.insert(rendering::RenderWarnings::default());
+        state.resources.insert(transform::HierarchyWarnings::default());
         let (msg_tx, msg_rx) = flume::unbounded();
         let exec = Executor::new(resolve_threads(cfg.threads, headless));
         let mut schedule = Schedule::new();
@@ -116,26 +130,37 @@ impl Engine {
         schedule
             .add_par(Stage::PostUpdate, transform::propagate_access(), Box::new(transform::propagate_transforms), "propagate_transforms")
             .order(order::TRANSFORM);
+        #[cfg(feature = "client")]
         schedule.add(Stage::RenderExtract, Box::new(rendering::render_extract), "render_extract").order(order::USER);
 
         let mut engine = Self {
+            #[cfg(feature = "client")]
             renderer: Renderers::new(),
+            #[cfg(feature = "client")]
             overlays: Vec::new(),
+            #[cfg(feature = "client")]
             overlays_2d: Default::default(),
+            #[cfg(feature = "client")]
             world_overlays_2d: Default::default(),
+            #[cfg(feature = "client")]
             gpu_prepares: Vec::new(),
+            #[cfg(feature = "client")]
             gpu_attachments: Default::default(),
+            #[cfg(feature = "client")]
             graphics_hooks: Vec::new(),
             input_filters: Vec::new(),
+            #[cfg(feature = "client")]
             gpu: None,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(feature = "client", not(target_arch = "wasm32")))]
             sdl: None,
             windows: w,
             lifecycle: Lifecycle::Created,
             logger,
             state,
             event_buf: Vec::new(),
-            max_fps: cfg.max_fps.and_then(sanitize_fps),
+            // Without a window nothing else paces the native loop, so a server with no cap
+            // runs one frame per fixed step instead of spinning.
+            max_fps: cfg.max_fps.and_then(sanitize_fps).or(if cfg!(feature = "client") { None } else { Some((1.0 / cfg.fixed_dt) as f32) }),
             config: cfg,
             events: EventRegistry::new(),
             schedule,
@@ -153,10 +178,15 @@ impl Engine {
         };
         engine.register::<Transform>().expect("built-in components register");
         engine.register::<Velocity>().expect("built-in components register");
+        #[cfg(feature = "client")]
         engine.register::<MeshHandle>().expect("built-in components register");
+        #[cfg(feature = "client")]
         engine.register::<TextureHandle>().expect("built-in components register");
+        #[cfg(feature = "client")]
         engine.register::<Camera>().expect("built-in components register");
+        #[cfg(feature = "client")]
         engine.register::<Sprite>().expect("built-in components register");
+        #[cfg(feature = "client")]
         engine.register::<Visibility>().expect("built-in components register");
         engine.register::<Parent>().expect("built-in components register");
         engine.register::<GlobalTransform>().expect("built-in components register");

@@ -28,13 +28,14 @@ fn build(threads: Threads) -> Engine {
     let mut e = Engine::with_config(cfg).expect("headless engine");
     for i in 0..ENTITIES {
         let f = i as f32;
-        e.world_mut().spawn((
+        let _id = e.world_mut().spawn((
             Transform::from_position(Vec2::new(f % 100.0, f / 100.0)),
             Velocity { linear: Vec2::new(1.0, 0.5), angular: 0.0 },
-            Sprite::new(TextureHandle { id: 0 }),
             Wave(f),
             Decay(1.0 + f),
         ));
+        #[cfg(feature = "client")]
+        e.world_mut().insert_one(_id, Sprite::new(TextureHandle { id: 0 })).unwrap();
     }
     e.add_par_system(Stage::Update, Access::new().named("wave").write::<Wave>(), |ctx| {
         ctx.par_for_each::<&mut Wave, _>(512, |w| w.0 = crunch(w.0))

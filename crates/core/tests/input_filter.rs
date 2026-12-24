@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use efeengine_core::input::*;
 use efeengine_core::prelude::*;
+#[cfg(feature = "client")]
 use efeengine_core::render::{Gpu, RenderOverlay};
 
 const DT: f64 = 1.0 / 60.0;
@@ -164,6 +165,7 @@ fn set_text_input_area_reaches_the_window() {
     assert_eq!(e.windows.text_input_area(), Some((10, 20, 30, 40, 2)));
 }
 
+#[cfg(feature = "client")]
 #[test]
 fn overlays_are_never_called_without_a_gpu() {
     struct O(Rc<RefCell<Vec<&'static str>>>);
@@ -203,6 +205,7 @@ fn set_cursor_icon_reaches_the_window() {
     assert_eq!(e.windows.cursor_icon(), CursorIcon::Pointer);
 }
 
+#[cfg(feature = "client")]
 #[test]
 fn gpu_exposes_the_adapter() {
     // Compile-time check of the contract: `Gpu` carries the adapter next to the device.

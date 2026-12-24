@@ -23,6 +23,7 @@ impl Engine {
                 return;
             }
             self.close_api();
+            #[cfg(feature = "client")]
             match capture::CaptureConfig::from_env() {
                 Ok(Some(c)) if self.config.offscreen => {
                     let result = capture::run(&mut self, &c);
@@ -37,6 +38,8 @@ impl Engine {
                 }
                 _ => self.sdl_loop(),
             }
+            #[cfg(not(feature = "client"))]
+            self.sdl_loop();
         }
         #[cfg(target_family = "wasm")]
         self.wasm_loop_start();
@@ -47,6 +50,7 @@ impl Engine {
         // The browser can't block on async GPU init (no pollster here), so init
         // graphics on the JS event loop first and start ticking once it is done.
         wasm_bindgen_futures::spawn_local(async move {
+            #[cfg(feature = "client")]
             if !self.windows.is_headless() {
                 self.init_graphics().await;
             }
@@ -125,6 +129,7 @@ impl Engine {
 
     #[cfg(not(target_family = "wasm"))]
     pub(super) fn sdl_loop(&mut self) {
+        #[cfg(feature = "client")]
         if !self.config.headless {
             pollster::block_on(self.init_graphics());
         }
@@ -161,7 +166,6 @@ pub(super) fn frame_budget(max_fps: Option<f32>) -> Option<std::time::Duration> 
 #[cfg(target_family = "wasm")]
 pub(super) fn request_animation_frame(f: &Closure<dyn FnMut(f64)>) -> bool {
     use wasm_bindgen::JsCast;
-    use wgpu::web_sys;
 
     let Some(window) = web_sys::window() else {
         ::log::error!("no global `window` exists; the frame loop stops");

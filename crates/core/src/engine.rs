@@ -4,9 +4,10 @@ use once_cell::sync::{Lazy, OnceCell};
 #[cfg(target_family = "wasm")]
 use wasm_bindgen::prelude::*;
 
-use crate::engine::components::{
-    Camera, EditorId, GlobalTransform, MeshHandle, Parent, Sprite, TextureHandle, Transform, Velocity, Visibility,
-};
+#[cfg(feature = "client")]
+use crate::engine::components::{Camera, MeshHandle, Sprite, TextureHandle, Visibility};
+use crate::engine::components::{EditorId, GlobalTransform, Parent, Transform, Velocity};
+#[cfg(feature = "client")]
 use crate::engine::render::{
     self as rendering, CustomRenderer, RenderFrame, RenderOverlay, RenderWarnings, Renderer2D, Renderer3D, Renderers, Textures,
     gpu::{Acquired, GpuContext},
@@ -41,19 +42,22 @@ use crate::{
 mod access;
 mod control;
 mod frame;
+#[cfg(feature = "client")]
 mod graphics;
 mod init;
 mod loops;
 mod mod_api;
 mod registration;
+#[cfg(feature = "client")]
 mod render_api;
+#[cfg(feature = "client")]
 mod surface;
 mod systems;
 pub mod window;
 mod window_ops;
 pub mod windows;
 pub use windows::{WindowActivity, WindowState, Windows};
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(feature = "client", not(target_family = "wasm")))]
 pub mod capture;
 pub mod commands;
 pub mod components;
@@ -69,6 +73,7 @@ pub mod order;
 pub mod parallel;
 pub mod plugin;
 pub mod prefab;
+#[cfg(feature = "client")]
 pub mod render;
 pub mod resources;
 pub mod scene;
@@ -149,32 +154,41 @@ pub struct EngineState {
 }
 
 /// A one-shot hook for `Engine::on_graphics_ready`.
+#[cfg(feature = "client")]
 type GraphicsHook = Box<dyn FnOnce(&mut Engine, crate::config::GraphicsMode)>;
 
 pub struct Engine {
+    #[cfg(feature = "client")]
     // NOTE: field order matters. Fields drop in declaration order, and the surface inside
     // `gpu` was created from `windows`' raw window handle, so `renderer` and `gpu` must be
     // declared (and so dropped) before `windows`.
     renderer: Renderers,
+    #[cfg(feature = "client")]
     /// Drawn after the renderers, before present, in add order.
     overlays: Vec<Box<dyn RenderOverlay>>,
+    #[cfg(feature = "client")]
     /// Draw2D overlays (work in both rendering modes), drawn after `overlays`.
     overlays_2d: rendering::Overlays2D,
+    #[cfg(feature = "client")]
     /// World-space Draw2D overlays, drawn after the renderers and before `overlays`.
     world_overlays_2d: rendering::Overlays2D,
+    #[cfg(feature = "client")]
     /// Hooks run on the main thread right before rendering each frame (wgpu mode only).
     gpu_prepares: Vec<Box<dyn rendering::GpuPrepare>>,
+    #[cfg(feature = "client")]
     /// GPU textures staged by the `gpu_prepares` hooks; forwarded to the renderers each frame.
     /// A plain main-thread field, never a resource (wgpu objects must not reach worker threads).
     gpu_attachments: rendering::GpuAttachments,
+    #[cfg(feature = "client")]
     /// One-shot hooks run once graphics came up (see `on_graphics_ready`).
     graphics_hooks: Vec<GraphicsHook>,
     /// Run for every raw input event before `InputState::apply`, in add order.
     input_filters: Vec<Box<dyn InputFilter>>,
+    #[cfg(feature = "client")]
     gpu: Option<GpuContext>,
     /// SDL mode (native only): the window's `SDL_Renderer` instead of `gpu`. Exactly one of the
     /// two is set once graphics is up. Declared before `windows` (the renderer needs the window).
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "client", not(target_arch = "wasm32")))]
     sdl: Option<rendering::SdlMode>,
     pub windows: GameWindowManager,
     lifecycle: Lifecycle,

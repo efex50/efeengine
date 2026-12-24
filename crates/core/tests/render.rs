@@ -1,6 +1,8 @@
 //! Rendering data path, headless: camera selection, matrices, sprite gathering, transform
 //! propagation, velocity, texture changes, component layouts. No window, no GPU.
+#![cfg(feature = "client")]
 
+use efeengine_core::ecs::HierarchyWarnings;
 use efeengine_core::glam::{Mat4, Vec4};
 use efeengine_core::prelude::*;
 use efeengine_core::render::{Image, RenderFrame, RenderWarnings, TextureError};
@@ -239,9 +241,9 @@ fn parent_cycles_are_broken_and_warned_once() {
     e.world_mut().insert_one(a, Parent::new(b)).unwrap();
     let me = e.world_mut().spawn((Transform::from_position(Vec2::new(7.0, 0.0)),));
     e.world_mut().insert_one(me, Parent::new(me)).unwrap();
-    assert!(!e.resources().get::<RenderWarnings>().unwrap().hierarchy_cycle);
+    assert!(!e.resources().get::<HierarchyWarnings>().unwrap().cycle);
     e.run_frames(3, DT); // must terminate
-    assert!(e.resources().get::<RenderWarnings>().unwrap().hierarchy_cycle);
+    assert!(e.resources().get::<HierarchyWarnings>().unwrap().cycle);
     let ga = e.world().get::<&GlobalTransform>(a).unwrap().translation().x;
     let gb = e.world().get::<&GlobalTransform>(b).unwrap().translation().x;
     // a is the lowest id: the walk breaks the cycle at a, so a is a root and b hangs below it

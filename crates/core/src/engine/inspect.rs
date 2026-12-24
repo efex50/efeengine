@@ -13,7 +13,9 @@ use efevm::Prim;
 use hecs::Entity;
 
 use super::Engine;
-use super::components::{Camera, EditorId, Name, Parent, Sprite, Transform};
+#[cfg(feature = "client")]
+use super::components::{Camera, Sprite};
+use super::components::{EditorId, Name, Parent, Transform};
 use super::prefab::PrefabInstance;
 use super::scene::{SCENE_FORMAT, Scene, SceneEntity, SceneError, SceneOwned, SceneValue, decode_component, encode_component};
 use super::types::{TypeEntry, entity_to_bits};
@@ -69,7 +71,9 @@ fn default_bytes(entry: &TypeEntry) -> Vec<u8> {
     let size = entry.size() as usize;
     let known: Option<Vec<u8>> = match entry.name() {
         "Transform" => Some(bytemuck::bytes_of(&Transform::default()).to_vec()),
+        #[cfg(feature = "client")]
         "Sprite" => Some(bytemuck::bytes_of(&Sprite::default()).to_vec()),
+        #[cfg(feature = "client")]
         "Camera" => Some(bytemuck::bytes_of(&Camera::orthographic_2d()).to_vec()),
         _ => None,
     };

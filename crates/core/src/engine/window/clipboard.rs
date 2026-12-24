@@ -5,7 +5,7 @@
 //! `clipboard_text()` is `None` and `set_clipboard_text` is `false` (DOM inputs handle
 //! copy / paste themselves).
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(feature = "client", not(target_family = "wasm")))]
 mod imp {
     use std::sync::Mutex;
 
@@ -48,6 +48,22 @@ mod imp {
         } else {
             false
         }
+    }
+}
+
+/// No SDL without `client`: an in-process store.
+#[cfg(all(not(feature = "client"), not(target_family = "wasm")))]
+mod imp {
+    use std::sync::Mutex;
+
+    static STORE: Mutex<Option<String>> = Mutex::new(None);
+
+    pub fn get() -> Option<String> {
+        STORE.lock().ok().and_then(|g| g.clone()).filter(|s| !s.is_empty())
+    }
+
+    pub fn set(text: &str) -> bool {
+        STORE.lock().map(|mut g| *g = Some(text.to_owned())).is_ok()
     }
 }
 

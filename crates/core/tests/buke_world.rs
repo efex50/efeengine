@@ -247,6 +247,7 @@ fn unknown_and_misused_names_are_compile_errors() {
     for (src, want) in [
         ("from engine import world, Nope\n", "neither a namespace nor a function"),
         ("from engine import world\nvar t := world.get(world.spawn(), Nope)\n", "unknown name `Nope`"),
+        #[cfg(feature = "client")]
         (
             "from engine import world, Sprite\nfunc f(e: Entity):\n    world.insert(e, Sprite(layer = \"x\"))\n",
             "expected `int`, found `str`",
@@ -262,6 +263,7 @@ fn unknown_and_misused_names_are_compile_errors() {
 }
 
 #[test]
+#[cfg(feature = "client")]
 fn coin_dash_style_script_runs() {
     both(|b| {
         let src = "\

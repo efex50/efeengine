@@ -54,15 +54,18 @@ impl Engine {
         self.state.resources.is_changed::<T>(since, self.state.world.change_tick())
     }
 
+    #[cfg(feature = "client")]
     /// The texture store. Changes made here reach the renderer through `RenderFrame::textures`.
     pub fn textures(&self) -> Res<'_, Textures> {
         self.state.resources.get::<Textures>().expect("Textures resource")
     }
 
+    #[cfg(feature = "client")]
     pub fn textures_mut(&mut self) -> &mut Textures {
         self.state.resources.get_mut::<Textures>().expect("Textures resource")
     }
 
+    #[cfg(feature = "client")]
     /// The last built [`RenderFrame`] (rebuilt every frame in `Stage::RenderExtract`).
     pub fn render_frame(&self) -> Res<'_, RenderFrame> {
         self.state.resources.get::<RenderFrame>().expect("RenderFrame resource")
@@ -103,5 +106,13 @@ impl Engine {
 
     pub fn lifecycle(&self) -> Lifecycle {
         self.lifecycle
+    }
+
+    /// Add an [`InputFilter`]: asked about every raw input event (also in headless mode and for
+    /// injected events) before `InputState::apply`, in add order; any `Captured` marks the
+    /// event (`InputEvent::captured`).
+    pub fn add_input_filter(&mut self, f: impl InputFilter) -> &mut Self {
+        self.input_filters.push(Box::new(f));
+        self
     }
 }
