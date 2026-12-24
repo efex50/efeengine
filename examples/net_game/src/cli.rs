@@ -6,7 +6,7 @@ pub struct Args(Vec<String>);
 
 impl Args {
     pub fn from_env() -> Self {
-        Self(std::env::args().skip(1).collect())
+        Self(efeengine_platform::env::args_os().into_iter().skip(1).map(|a| a.to_string_lossy().into_owned()).collect())
     }
 
     /// Remove a flag without a value.

@@ -3126,7 +3126,9 @@ version = "0.1.0"
 dependencies = [
  "efeengine-core",
  "efeengine-multiplayer",
+ "efeengine-platform",
  "efeengine-world-ui",
+ "web-sys",
 ]
 
 [[package]]

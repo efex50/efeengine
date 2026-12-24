@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 default-run = "net_game_client"
 
+[lib]
+crate-type = ["cdylib", "rlib"]
+
 [features]
 default = ["client", "server"]
 # Window, input, rendering and HUD. The system macros expand to `cfg(feature = ..)` in this crate.
@@ -20,10 +23,14 @@ required-features = ["client"]
 
 [dependencies]
 efeengine-core = { path = "../../crates/core", default-features = false }
-efeengine-multiplayer = { path = "../../crates/multiplayer", default-features = false }
+efeengine-multiplayer = { path = "../../crates/multiplayer", default-features = false, features = ["websocket"] }
+efeengine-platform = { path = "../../crates/platform" }
 efeengine-world-ui = { path = "../../crates/world-ui", optional = true }
 
 # Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
 [lints.clippy]
 disallowed_methods = "allow"
 disallowed_types = "allow"
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+web-sys = { version = "0.3.107", features = ["Window", "Location", "UrlSearchParams"] }
