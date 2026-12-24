@@ -12,7 +12,9 @@ use web_sys::{
     PointerEvent, WheelEvent,
 };
 
-use super::web_impls::{event_ns, is_editable_target, keyboard_event, now_ns, physical_key, should_prevent_default, text_for_key};
+use super::web_impls::{
+    call_tolerated, embedded, event_ns, is_editable_target, keyboard_event, now_ns, physical_key, should_prevent_default, text_for_key,
+};
 use crate::{
     debug_warn,
     engine::error::EngineError,
@@ -541,7 +543,7 @@ impl WebWindow {
             let Ok(e) = e.dyn_into::<PointerEvent>() else { return };
             // Pointer lock needs user activation: retry a wanted grab that is not active.
             if shared.want_grab.get() && !is_pointer_locked(&el) {
-                el.request_pointer_lock();
+                call_tolerated(&el, "requestPointerLock");
             }
             if let Err(err) = el.set_pointer_capture(e.pointer_id()) {
                 debug_warn(&format!("setPointerCapture failed: {err:?}"));
@@ -567,7 +569,12 @@ impl WebWindow {
 
         // wheel must be non-passive, or preventDefault is ignored and the page scrolls.
         let shared = self.shared.clone();
+        let framed = embedded();
         added.extend(Listener::add(target.clone(), "wheel", Some(false), move |e: Event| {
+            // In a frame the wheel scrolls the host page until the game has been clicked into.
+            if framed && !document_focused() {
+                return;
+            }
             e.prevent_default();
             let time = event_ns(&e);
             let Ok(e) = e.dyn_into::<WheelEvent>() else { return };
@@ -988,17 +995,17 @@ impl InnerWindow for WebWindow {
     }
 
     /// The Fullscreen API needs a user gesture; a request outside one is refused by the browser
-    /// (a rejected promise, ignored here). The main window fullscreens the page, another window
+    /// (a refusal, only logged). The main window fullscreens the page, another window
     /// its canvas' wrapper. `FullscreenChanged` comes from the `fullscreenchange` event.
     fn set_fullscreen(&mut self, window: WindowId, on: bool) {
         let Some(doc) = web_sys::window().and_then(|w| w.document()) else { return };
         if on {
             self.shared.fs_window.set(window.0);
             if let Some(el) = self.fullscreen_element(window.0) {
-                let _ = el.request_fullscreen();
+                call_tolerated(&el, "requestFullscreen");
             }
         } else if doc.fullscreen_element().is_some() {
-            doc.exit_fullscreen();
+            call_tolerated(&doc, "exitFullscreen");
         }
     }
 
@@ -1006,7 +1013,7 @@ impl InnerWindow for WebWindow {
         self.shared.want_grab.set(grab);
         if grab {
             match self.canvas_of(window.0) {
-                Some(canvas) => canvas.request_pointer_lock(),
+                Some(canvas) => call_tolerated(&canvas, "requestPointerLock"),
                 None => debug_warn("set_cursor_grab: canvas not found"),
             }
         } else if let Some(doc) = web_sys::window().and_then(|w| w.document()) {

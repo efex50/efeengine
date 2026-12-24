@@ -395,6 +395,13 @@ impl Inner {
         self.listen("wheel", |sh, root, e| {
             let (id, _) = widget_at(sh, root, e.target(), |k| k == GpuView)?;
             let w = e.dyn_ref::<WheelEvent>()?;
+            // In a frame the wheel scrolls the host page until the game has been clicked into.
+            if let Some(page) = web_sys::window()
+                && page.top().ok().flatten().is_some_and(|top| top != page)
+                && !page.document().is_some_and(|d| d.has_focus().unwrap_or(true))
+            {
+                return None;
+            }
             e.prevent_default();
             let m: &MouseEvent = w.as_ref();
             // DOM deltaY grows downwards; the signal follows iced (positive = up).
