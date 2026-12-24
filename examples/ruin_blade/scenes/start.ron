@@ -1,0 +1,2 @@
+// The project file needs a start scene. The level itself is built in code (src/map.rs).
+Scene(format: 1, name: "start")

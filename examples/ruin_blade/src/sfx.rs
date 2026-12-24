@@ -42,6 +42,9 @@ pub fn play(ctx: &Ctx<'_>, pick: impl FnOnce(&Sfx) -> ClipHandle, volume: f32) {
     let (Some(audio), Some(sfx)) = (ctx.resources.get::<Audio>(), ctx.resources.get::<Sfx>()) else {
         return;
     };
+    if ctx.resources.get::<crate::settings::Settings>().is_some_and(|s| !s.sound) {
+        return;
+    }
     audio.play(pick(&sfx), PlayParams::new().bus(Bus::SFX).volume(volume));
 }
 

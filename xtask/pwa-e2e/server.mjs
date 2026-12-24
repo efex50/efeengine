@@ -8,8 +8,10 @@ const TYPES = {
     ".json": "application/json", ".webmanifest": "application/manifest+json", ".png": "image/png", ".ico": "image/x-icon",
 }
 
+/** "corrupt" flips a byte; "truncate" announces the whole file and drops the connection halfway. */
 export async function serve(root) {
     const log = []
+    const faults = new Map()
     const server = createServer(async (req, res) => {
         let path = decodeURIComponent(new URL(req.url, "http://x").pathname)
         if (path.endsWith("/")) path += "index.html"
@@ -19,7 +21,15 @@ export async function serve(root) {
             if (!file.startsWith(root + sep)) throw new Error("outside")
             const body = await readFile(file)
             log.push(rel)
-            res.writeHead(200, { "Content-Type": TYPES[extname(file)] || "application/octet-stream", "Cache-Control": "no-cache" })
+            const headers = { "Content-Type": TYPES[extname(file)] || "application/octet-stream", "Cache-Control": "no-cache" }
+            const fault = faults.get(rel)
+            if (fault === "corrupt") body[body.length >> 1] ^= 1
+            if (fault === "truncate") {
+                res.writeHead(200, { ...headers, "Content-Length": body.length })
+                res.write(body.subarray(0, body.length >> 1), () => res.destroy())
+                return
+            }
+            res.writeHead(200, headers)
             res.end(body)
         } catch {
             res.writeHead(404).end()
@@ -31,6 +41,7 @@ export async function serve(root) {
     return {
         url: `http://localhost:${port}/`,
         log,
+        faults,
         up,
         down: () => new Promise((ok) => { server.close(ok); server.closeAllConnections() }),
     }

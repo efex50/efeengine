@@ -11,6 +11,7 @@
 //! * A cozy **Merchant Shop** in the Sanctuary (`E` near the Merchant) selling Health Potions,
 //!   Sharpen Blade, Arcane Focus, Vitality Heart, and Wind Boots (Double Jump).
 //! * Textures generated with Nano Banana and bundled as embedded PNGs.
+//! * A sound setting that survives restarts, natively and in the browser ([`settings`]).
 //!
 //! Run: `cargo xtask run ruin_blade native` or `cargo run -p ruin_blade`.
 
@@ -21,6 +22,7 @@ use efeengine_core::prelude::*;
 use efeengine_world_ui::{Anchor2D, Bar2D, Floating2D, Text2D, WorldUiPlugin};
 
 pub mod map;
+pub mod settings;
 pub mod sfx;
 pub mod ui;
 
@@ -1124,6 +1126,7 @@ pub fn setup(engine: &mut Engine) {
         rng: 0x5EED_CAFE,
     });
 
+    settings::setup(engine);
     engine.add_system(Stage::Update, player_system).name("ruin_blade_player").run_if(ui::running);
     engine.add_system(Stage::Update, enemy_ai_system).name("ruin_blade_enemies").run_if(ui::running);
     engine.add_system(Stage::Update, combat_system).name("ruin_blade_combat").run_if(ui::running);
@@ -1142,6 +1145,15 @@ fn main() {
                 engine.insert_resource(sfx);
             }
 
+            // Without stores (an old web page that does not boot them) the game still plays.
+            match efeengine_storage::plugin!() {
+                Ok(plugin) => {
+                    if let Err(e) = engine.add_plugin(plugin) {
+                        global_warn(&format!("[ruin_blade] settings will not be saved: {e}"));
+                    }
+                }
+                Err(e) => global_warn(&format!("[ruin_blade] settings will not be saved: {e}")),
+            }
             setup(&mut engine);
 
             if let Err(e) = engine.add_plugin(ui::plugin()) {

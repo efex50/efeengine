@@ -249,3 +249,9 @@ fn claiming_relic_opens_victory_screen() {
     assert_eq!(t.resource::<Menu>().screen, Screen::Victory);
     assert!(visible(&t, "victory"));
 }
+
+#[test]
+fn project_file_is_complete() {
+    let issues = efeengine_project::check(std::path::Path::new(env!("CARGO_MANIFEST_DIR")));
+    assert!(issues.is_empty(), "{issues:?}");
+}

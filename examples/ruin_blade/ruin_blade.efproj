@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="efeengine/1">
+  <PropertyGroup>
+    <Name>Ruin Blade</Name>
+    <Package>ruin_blade</Package>
+    <Example></Example>
+    <StartScene>scenes/start.ron</StartScene>
+    <EngineVersion>1</EngineVersion>
+  </PropertyGroup>
+
+  <Pwa>
+    <ShortName>Ruin Blade</ShortName>
+    <Display>fullscreen</Display>
+    <Orientation>landscape</Orientation>
+    <ThemeColor>#1b1430</ThemeColor>
+    <BackgroundColor>#0a0b14</BackgroundColor>
+    <Icon>icon.png</Icon>
+  </Pwa>
+
+  <ItemGroup>
+    <Scene Include="scenes/start.ron" />
+  </ItemGroup>
+</Project>
