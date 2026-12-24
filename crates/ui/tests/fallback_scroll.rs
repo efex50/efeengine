@@ -118,3 +118,26 @@ fn bench_1000_rows() {
         median(rebuild)
     );
 }
+
+#[test]
+fn rebuilds_reuse_shaped_texts() {
+    let mut list = List::new(200);
+    list.b.prepare();
+    let shaped = list.b.shaped_texts();
+    // Every row is new to the model (a rebuild), but only the changed title is new text.
+    list.tree.set_text(list.title, "Inventory (changed)");
+    list.sync();
+    list.b.prepare();
+    let added = list.b.shaped_texts() - shaped;
+    assert!((1..=3).contains(&added), "{added}");
+    // The same rows built again with new ids shape nothing either.
+    let before = list.b.shaped_texts();
+    let l = list.tree.layer("again", Layer::fill(1));
+    for i in 0..50 {
+        let row = list.tree.container(l).style(Style::new().direction(Direction::Row).gap(8.0).padding(4.0)).id();
+        list.tree.text(row, format!("Item {i:04}"));
+    }
+    list.sync();
+    list.b.prepare();
+    assert_eq!(list.b.shaped_texts(), before);
+}

@@ -32,7 +32,7 @@ use sdl3::sys::surface::{SDL_CreateSurface, SDL_DestroySurface, SDL_SCALEMODE_LI
 
 use super::draw2d::{Blend, Draw2D, Filter, RectI, Vertex2D};
 use super::frame::{Frame2D, SpriteInstance};
-use super::textures::{TextureChanges, YuvImage};
+use super::textures::{TextureChanges, TexturePatch, YuvImage};
 use crate::engine::components::TextureHandle;
 
 fn sdl_error() -> String {
@@ -188,11 +188,29 @@ impl SdlDraw2D {
             };
             self.textures.insert(h.id, SdlTexture { ptr: tex, size: (w, hh), yuv: None });
         }
+        for p in &changes.patches {
+            self.patch(p);
+        }
         for (h, img) in &changes.yuv {
             self.sync_yuv(*h, img);
         }
         for h in &changes.removed {
             self.remove_texture(h.id);
+        }
+    }
+
+    /// Write a sub-rectangle of an RGBA texture; unknown ids, YUV textures and rectangles
+    /// outside the texture are ignored.
+    fn patch(&mut self, p: &TexturePatch) {
+        let Some(t) = self.textures.get(&p.handle.id).filter(|t| t.yuv.is_none()) else { return };
+        let (w, h) = p.image.size();
+        if p.x.checked_add(w).is_none_or(|r| r > t.size.0) || p.y.checked_add(h).is_none_or(|b| b > t.size.1) {
+            return;
+        }
+        let rect = SDL_Rect { x: p.x as c_int, y: p.y as c_int, w: w as c_int, h: h as c_int };
+        // SAFETY: valid texture; `rect` lies inside it and the pixels are `w * h * 4` bytes.
+        if !unsafe { SDL_UpdateTexture(t.ptr, &rect, p.image.rgba8().as_ptr() as *const c_void, (w * 4) as c_int) } {
+            crate::global_warn(&format!("SDL texture {} could not be updated: {}", p.handle.id, sdl_error()));
         }
     }
 
@@ -339,14 +357,22 @@ impl Draw2D for SdlDraw2D {
         if self.clip_empty || indices.is_empty() || !indices.len().is_multiple_of(3) || indices.iter().any(|&i| i as usize >= verts.len()) {
             return;
         }
-        let mode = blend_mode(self.blend);
         // Unknown handles draw as white (untextured), like the wgpu backend.
         let tex = texture.and_then(|t| self.textures.get(&t.id)).map_or(null_mut(), |t| t.ptr);
+        // SDL's software renderer multiplies untextured premultiplied rectangles by alpha a
+        // second time: hand it straight alpha instead, which blends to the same pixels. (It also
+        // ignores the mode for textured triangles that do not form a rectangle; no workaround.)
+        let straighten = tex.is_null() && self.blend == Blend::Premultiplied && self.name == "software";
+        let mode = blend_mode(if straighten { Blend::Alpha } else { self.blend });
         self.verts.clear();
-        self.verts.extend(verts.iter().map(|v| SDL_Vertex {
-            position: SDL_FPoint { x: v.pos[0], y: v.pos[1] },
-            color: SDL_FColor { r: v.color[0], g: v.color[1], b: v.color[2], a: v.color[3] },
-            tex_coord: SDL_FPoint { x: v.uv[0], y: v.uv[1] },
+        self.verts.extend(verts.iter().map(|v| {
+            let [r, g, b, a] = v.color;
+            let k = if straighten && a > 0.0 { 1.0 / a } else { 1.0 };
+            SDL_Vertex {
+                position: SDL_FPoint { x: v.pos[0], y: v.pos[1] },
+                color: SDL_FColor { r: r * k, g: g * k, b: b * k, a },
+                tex_coord: SDL_FPoint { x: v.uv[0], y: v.uv[1] },
+            }
         }));
         self.indices.clear();
         self.indices.extend(indices.iter().map(|&i| i as c_int));

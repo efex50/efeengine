@@ -1518,6 +1518,7 @@ dependencies = [
  "smallvec",
  "taffy",
  "thiserror 2.0.21",
+ "unicode-segmentation",
  "wasm-bindgen",
  "web-sys",
 ]

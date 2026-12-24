@@ -18,7 +18,8 @@ use efeengine_core::input::{
 use efeengine_core::window::CursorIcon;
 
 use super::FallbackBackend;
-use super::edit::{EditOp, offset_at};
+use super::bidi::offset_at;
+use super::edit::EditOp;
 use super::model::{LRect, Model, VNode};
 use super::paint::{padding, slider_track, thumb_rect};
 use crate::backend::TextInputArea;
@@ -144,7 +145,8 @@ fn hit_node(
         ((r.x, r.y), clip)
     };
     path.push(n.id);
-    for c in n.children.iter().rev() {
+    let at = LRect { x: p.0 - child_origin.0, y: p.1 - child_origin.1, w: 0.0, h: 0.0 };
+    for c in n.children_in(Some(at)).iter().rev() {
         if hit_node(c, child_origin, child_clip, scroll, p, path) {
             return true;
         }
@@ -156,35 +158,24 @@ fn hit_node(
     false
 }
 
-fn abs_rect_in(n: &VNode, origin: (f32, f32), scroll: &HashMap<WidgetId, (f32, f32)>, id: WidgetId) -> Option<LRect> {
-    let r = n.rect.offset(origin.0, origin.1);
-    if n.id == id {
-        return Some(r);
-    }
-    let off = if matches!(n.kind, NodeKind::Scroll { .. }) { scroll.get(&n.id).copied().unwrap_or((0.0, 0.0)) } else { (0.0, 0.0) };
-    n.children.iter().find_map(|c| abs_rect_in(c, (r.x - off.0, r.y - off.1), scroll, id))
-}
-
-/// Ancestors of `id` (outer to inner, not including it) and the node.
-fn chain<'a>(n: &'a VNode, id: WidgetId, out: &mut Vec<&'a VNode>) -> bool {
-    if n.id == id {
-        return true;
-    }
-    out.push(n);
-    if n.children.iter().any(|c| chain(c, id, out)) {
-        return true;
-    }
-    out.pop();
-    false
-}
-
 impl FallbackBackend {
     fn push(&mut self, widget: WidgetId, kind: UiSignalKind) {
         self.signals.push(UiSignal { widget, key: None, owner: Owner::Game, kind });
     }
 
     pub(super) fn abs_rect(&self, id: WidgetId) -> Option<LRect> {
-        self.model.layers.iter().find_map(|l| abs_rect_in(&l.root, (0.0, 0.0), &self.ui.scroll, id))
+        let mut origin = (0.0, 0.0);
+        let mut found = None;
+        for n in self.model.chain(id) {
+            let r = n.rect.offset(origin.0, origin.1);
+            let off = match n.kind {
+                NodeKind::Scroll { .. } => self.ui.scroll.get(&n.id).copied().unwrap_or((0.0, 0.0)),
+                _ => (0.0, 0.0),
+            };
+            origin = (r.x - off.0, r.y - off.1);
+            found = Some(r);
+        }
+        found
     }
 
     fn logical(&self, p: (f32, f32)) -> (f32, f32) {
@@ -590,15 +581,8 @@ impl FallbackBackend {
     }
 
     pub(crate) fn scroll_into_view(&mut self, id: WidgetId) {
-        let mut ancestors = Vec::new();
-        let found = self.model.layers.iter().any(|l| {
-            ancestors.clear();
-            chain(&l.root, id, &mut ancestors)
-        });
-        if !found {
-            return;
-        }
-        let Some(target) = self.model.find(id) else { return };
+        let mut ancestors = self.model.chain(id);
+        let Some(target) = ancestors.pop() else { return };
         let (tw, th) = (target.rect.w, target.rect.h);
         // Position of the target relative to each scroll ancestor's content origin.
         #[allow(clippy::type_complexity)] // local list of (scroll, position, size)

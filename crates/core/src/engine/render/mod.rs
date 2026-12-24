@@ -42,7 +42,7 @@ pub(crate) use sdl_draw2d::SdlMode;
 #[cfg(not(target_arch = "wasm32"))]
 pub use sdl_draw2d::{SdlDraw2D, SdlSpriteRenderer};
 pub use sprite_renderer::SpriteRenderer;
-pub use textures::{GpuAttachments, Image, TextureChanges, TextureError, Textures, YuvImage};
+pub use textures::{GpuAttachments, Image, TextureChanges, TextureError, TexturePatch, Textures, YuvImage};
 
 /// Borrowed GPU handles for a renderer call.
 pub struct Gpu<'a> {
@@ -177,6 +177,10 @@ pub trait RenderOverlay: 'static {
 /// rendering modes. Calling it again with the same handle replaces the texture.
 pub trait OverlayTextures {
     fn upload(&mut self, handle: crate::engine::components::TextureHandle, image: &Image);
+    /// Replace the pixels of the rectangle with top-left `(x, y)` and the size of `image` in the
+    /// texture `handle`, which an earlier [`upload`](Self::upload) created. A rectangle that does
+    /// not fit is ignored.
+    fn update(&mut self, handle: crate::engine::components::TextureHandle, x: u32, y: u32, image: &Image);
 }
 
 /// First texture id an overlay may use for its own textures.

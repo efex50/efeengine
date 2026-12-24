@@ -4,6 +4,8 @@
 //! truth); interaction state (hover, focus, scroll offsets, editors) lives outside, keyed by
 //! `WidgetId`, so it survives rebuilds.
 
+use std::collections::HashMap;
+
 use crate::id::WidgetId;
 use crate::node::{Layer, NodeKind};
 use crate::style::{Border, Style};
@@ -37,6 +39,12 @@ impl LRect {
         LRect { x: x0, y: y0, w: (x1 - x0).max(0.0), h: (y1 - y0).max(0.0) }
     }
 
+    pub fn union(&self, o: &LRect) -> LRect {
+        let (x0, y0) = (self.x.min(o.x), self.y.min(o.y));
+        let (x1, y1) = ((self.x + self.w).max(o.x + o.w), (self.y + self.h).max(o.y + o.h));
+        LRect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+    }
+
     pub fn offset(&self, dx: f32, dy: f32) -> LRect {
         LRect { x: self.x + dx, y: self.y + dy, ..*self }
     }
@@ -58,7 +66,19 @@ pub struct VNode {
     pub rect: LRect,
     /// Size of the children's extent (scrollable content), logical px, relative to the node.
     pub content: (f32, f32),
+    /// Everything the node and its descendants can paint or be hit in, relative to the node's
+    /// top-left corner (a `Scroll` clips, so it is its own box).
+    pub ext: LRect,
+    /// The axis along which the children's extents only move forwards, if any: the visible ones
+    /// of a long list are then found by binary search.
+    pub order: Option<Axis>,
     pub(crate) tn: Option<taffy::NodeId>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Axis {
+    X,
+    Y,
 }
 
 pub struct VLayer {
@@ -70,6 +90,8 @@ pub struct VLayer {
 pub struct Model {
     /// Ordered by z (lowest first, drawn first).
     pub layers: Vec<VLayer>,
+    /// Where each node is: the layer, then the child index at every level.
+    index: HashMap<WidgetId, Vec<u32>>,
 }
 
 impl Model {
@@ -88,15 +110,36 @@ impl Model {
                 layers.push(VLayer { layer, root: node });
             }
         }
-        Model { layers }
+        let mut index = HashMap::new();
+        for (i, l) in layers.iter().enumerate() {
+            index_node(&l.root, &mut vec![i as u32], &mut index);
+        }
+        Model { layers, index }
+    }
+
+    /// The nodes from the layer root down to `id` (the node itself last); empty when not shown.
+    pub fn chain(&self, id: WidgetId) -> Vec<&VNode> {
+        let Some(path) = self.index.get(&id) else { return Vec::new() };
+        let mut out = Vec::with_capacity(path.len());
+        let mut n = &self.layers[path[0] as usize].root;
+        out.push(n);
+        for &i in &path[1..] {
+            n = &n.children[i as usize];
+            out.push(n);
+        }
+        out
     }
 
     pub fn find(&self, id: WidgetId) -> Option<&VNode> {
-        self.layers.iter().find_map(|l| l.root.find(id))
+        let path = self.index.get(&id)?;
+        let root = &self.layers[path[0] as usize].root;
+        Some(path[1..].iter().fold(root, |n, &i| &n.children[i as usize]))
     }
 
     pub fn find_mut(&mut self, id: WidgetId) -> Option<&mut VNode> {
-        self.layers.iter_mut().find_map(|l| l.root.find_mut(id))
+        let path = self.index.get(&id)?;
+        let root = &mut self.layers[path[0] as usize].root;
+        Some(path[1..].iter().fold(root, |n, &i| &mut n.children[i as usize]))
     }
 
     pub fn modal(&self) -> bool {
@@ -133,22 +176,34 @@ impl Model {
 }
 
 impl VNode {
-    pub fn find(&self, id: WidgetId) -> Option<&VNode> {
-        if self.id == id {
-            return Some(self);
-        }
-        self.children.iter().find_map(|c| c.find(id))
-    }
-
-    pub fn find_mut(&mut self, id: WidgetId) -> Option<&mut VNode> {
-        if self.id == id {
-            return Some(self);
-        }
-        self.children.iter_mut().find_map(|c| c.find_mut(id))
+    /// The children that can reach into `clip` (given relative to this node's children origin);
+    /// all of them when they are not ordered along an axis.
+    pub fn children_in(&self, clip: Option<LRect>) -> &[VNode] {
+        let (Some(c), Some(axis)) = (clip, self.order) else { return &self.children };
+        let span = |n: &VNode| match axis {
+            Axis::X => (n.rect.x + n.ext.x, n.rect.x + n.ext.x + n.ext.w),
+            Axis::Y => (n.rect.y + n.ext.y, n.rect.y + n.ext.y + n.ext.h),
+        };
+        let (from, to) = match axis {
+            Axis::X => (c.x, c.x + c.w),
+            Axis::Y => (c.y, c.y + c.h),
+        };
+        let lo = self.children.partition_point(|n| span(n).1 <= from);
+        let hi = self.children.partition_point(|n| span(n).0 <= to);
+        &self.children[lo..hi.max(lo)]
     }
 
     pub fn style(&self) -> &Style {
         &self.styles[NORMAL]
+    }
+}
+
+fn index_node(n: &VNode, path: &mut Vec<u32>, out: &mut HashMap<WidgetId, Vec<u32>>) {
+    out.insert(n.id, path.clone());
+    for (i, c) in n.children.iter().enumerate() {
+        path.push(i as u32);
+        index_node(c, path, out);
+        path.pop();
     }
 }
 
@@ -199,6 +254,8 @@ fn build_node(tree: &UiTree, id: WidgetId, parent: Option<&[Style; 5]>) -> Optio
         children,
         rect: LRect::default(),
         content: (0.0, 0.0),
+        ext: LRect::default(),
+        order: None,
         tn: None,
     })
 }
