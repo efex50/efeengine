@@ -1,5 +1,6 @@
 //! Carrying the world over a restart of the game (docs/EDITOR.md E6.2).
 
+use crate::engine::scene_files::{SceneFiles, StdSceneFiles};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -151,7 +152,9 @@ pub struct RestoreSnapshotPlugin {
 impl RestoreSnapshotPlugin {
     /// Restore the file named by `EFE_RESTORE_SNAPSHOT`, if it is set and non-empty.
     pub fn from_env() -> Self {
-        RestoreSnapshotPlugin { restore: std::env::var_os("EFE_RESTORE_SNAPSHOT").filter(|v| !v.is_empty()).map(Into::into) }
+        RestoreSnapshotPlugin {
+            restore: efeengine_platform::env::var_os("EFE_RESTORE_SNAPSHOT").ok().flatten().filter(|v| !v.is_empty()).map(Into::into),
+        }
     }
 
     /// Restore `path` on the second frame.
@@ -202,7 +205,7 @@ impl crate::engine::plugin::Plugin for RestoreSnapshotPlugin {
 
 /// Read the restart snapshot at `path` and restore it; every outcome is logged, never fatal.
 pub fn restore_snapshot(e: &mut Engine, path: &Path) {
-    let text = match std::fs::read_to_string(path) {
+    let text = match StdSceneFiles.read_to_string(path) {
         Ok(t) => t,
         Err(err) => return e.logger.error(&format!("restore snapshot: cannot read {}: {err}", path.display())),
     };

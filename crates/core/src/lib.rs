@@ -1,3 +1,6 @@
+// Host access only through `efeengine_platform` (docs/PLATFORM.md, "Boundary").
+#![cfg_attr(not(test), deny(clippy::disallowed_methods, clippy::disallowed_types))]
+
 // Lets `#[derive(ScriptType)]` (which names `::efeengine_core::...`) work inside this crate.
 extern crate self as efeengine_core;
 
@@ -73,7 +76,7 @@ pub mod mods {
 
 pub mod cache {
     //! The compiled-script cache.
-    pub use crate::engine::scripting::{CACHE_FORMAT, CacheConfig, CacheDir, CacheStats, ScriptCache};
+    pub use crate::engine::scripting::{CACHE_FORMAT, CACHE_STORE_PREFIX, CacheConfig, CacheDir, CacheStats, ScriptCache};
 }
 
 pub mod ecs {

@@ -7,7 +7,11 @@
 //! efeengine_storage::save_scene(&mut engine, "scenes/level.ron")?;   // queued
 //! ```
 
+// Host access only through `efeengine_platform` (docs/PLATFORM.md, "Boundary").
+#![cfg_attr(not(test), deny(clippy::disallowed_methods, clippy::disallowed_types))]
+
 mod files;
+mod info;
 mod save;
 mod saves;
 mod state;
@@ -84,13 +88,15 @@ impl Storage {
 }
 
 /// Mounts the stores and makes `load_scene_file` and the prefab directory read the player's saved
-/// copies over the bundled files.
+/// copies over the bundled files. In the browser it also gives the script cache its store.
 ///
 /// Natively the content root is the current directory (or [`with_root`](Self::with_root)) and the
 /// synchronous `Engine::save_scene` / `save_prefab` keep writing those trusted files. In the
 /// browser they fail; use [`save_scene`] and [`save_prefab`].
 pub struct StoragePlugin {
     shared: Arc<Shared>,
+    /// The script cache's entries, when the web boot read them.
+    scripts: Option<Vec<(fs::Key, efeengine_platform::Bytes)>>,
 }
 
 impl StoragePlugin {
@@ -98,10 +104,10 @@ impl StoragePlugin {
     pub fn new(game_id: &str) -> Result<Self> {
         #[cfg(target_arch = "wasm32")]
         {
-            if let Some(shared) = web::take_loaded(game_id) {
-                return Ok(Self { shared });
+            if let Some((shared, scripts)) = web::take_loaded(game_id) {
+                return Ok(Self { shared, scripts });
             }
-            Ok(Self { shared: Shared::new(fs::mount(game_id, None)?, None) })
+            Ok(Self { shared: Shared::new(fs::mount(game_id, None)?, None), scripts: None })
         }
         #[cfg(not(target_arch = "wasm32"))]
         Self::with_root(game_id, ".")
@@ -116,19 +122,19 @@ impl StoragePlugin {
         loop {
             shared.poll();
             if shared.is_ready() {
-                return Ok(Self { shared });
+                return Ok(Self { shared, scripts: None });
             }
             if start.elapsed().as_secs() >= 10 {
                 log::warn!("the saved files are still loading; scene loads report NotReady until then");
-                return Ok(Self { shared });
+                return Ok(Self { shared, scripts: None });
             }
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            efeengine_platform::thread::sleep(std::time::Duration::from_millis(1));
         }
     }
 
     /// For tools and tests: any stores. Loading goes on in the background.
     pub fn with_mounts(mounts: Mounts) -> Self {
-        Self { shared: Shared::new(mounts, None) }
+        Self { shared: Shared::new(mounts, None), scripts: None }
     }
 }
 
@@ -149,6 +155,10 @@ impl Plugin for StoragePlugin {
         status.persistence = Some(persistence);
         status.ready = shared.is_ready();
         engine.insert_resource(status);
+        if let Some(scripts) = &self.scripts {
+            engine.cache().use_store(shared.mounts.cache.clone(), scripts.clone());
+        }
+        info::add(engine, shared.clone());
         engine.insert_resource(Storage(shared.clone()));
         engine.insert_resource(Saves(shared.clone()));
         engine.insert_resource(SceneFileSource::new(files::Files(shared.clone())));

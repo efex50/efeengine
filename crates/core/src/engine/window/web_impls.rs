@@ -45,6 +45,7 @@ pub(super) fn event_ns(e: &Event) -> u64 {
 /// Current time in nanoseconds on the same clock as `Event.timeStamp` (`performance.now()`).
 /// Not `platform::time`: its origin differs from the DOM event clock.
 pub(super) fn now_ns() -> u64 {
+    // platform-exception: has to be on the same clock as `Event.timeStamp`
     web_sys::window().and_then(|w| w.performance()).map_or(0, |p| (p.now().max(0.0) * 1_000_000.0) as u64)
 }
 

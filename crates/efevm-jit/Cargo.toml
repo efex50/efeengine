@@ -23,3 +23,8 @@ cranelift-native = "=0.137.2"
 [dev-dependencies]
 efescript = { path = "../efescript" }
 efa = { path = "../efa" }
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"

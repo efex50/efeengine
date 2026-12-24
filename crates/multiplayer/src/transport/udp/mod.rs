@@ -5,10 +5,14 @@
 //! bytes, so [`max_packet_len`](Transport::max_packet_len) is that minus the header.
 //!
 //! Before a server keeps anything about an address it has the client return a cookie (a keyed
-//! hash of address, port, client nonce and time slot), so the address is not spoofed. Handshake
+//! hash of address, port, client nonce and time), so the address is not spoofed. Handshake
 //! replies are never larger than the request, so the server cannot be used to amplify traffic.
 //! Each connection then has a random id; datagrams with another id or from another address are
 //! ignored.
+//!
+//! What a server keeps is bounded per address (IPv4 address or IPv6 /64) and in total. When the
+//! total is reached, a newcomer takes a place from the address holding the most, so one address
+//! cannot shut the others out. Someone with many addresses still can.
 //!
 //! **This is neither encryption nor authentication.** Everything travels in the clear, and whoever
 //! can see the traffic can read, forge or end a connection. The cookie only shows that a client
@@ -20,6 +24,7 @@
 
 #![cfg(not(target_arch = "wasm32"))]
 
+mod admission;
 mod reliable;
 mod wire;
 
@@ -32,6 +37,7 @@ use efeengine_platform::net::{Datagram, udp_bind};
 use efeengine_platform::time::Instant;
 use efeengine_platform::{ErrorKind, random_bytes};
 
+use self::admission::{Cookies, Room, Source};
 use self::reliable::Reliable;
 use self::wire::{Cookie, Packet};
 use super::{Channel, PeerId, Transport, TransportError, TransportEvent};
@@ -39,15 +45,20 @@ use super::{Channel, PeerId, Transport, TransportError, TransportEvent};
 /// The only peer a client transport knows.
 pub const SERVER: PeerId = PeerId(0);
 
-/// Cookies of accepted connections that are remembered until they expire.
-const MAX_USED_COOKIES: usize = 4096;
 /// How long a disconnected peer may take to acknowledge what was sent before the disconnect.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Copy)]
 pub struct UdpConfig {
-    /// Connections a server holds, closing ones included; further clients get no answer.
+    /// Connections a server holds, closing ones included. When full, only a client from an
+    /// address with fewer connections than the largest holder gets in, and takes its newest.
     pub max_peers: usize,
+    /// Connections from one IPv4 address or IPv6 /64.
+    pub max_peers_per_ip: usize,
+    /// Accepted handshakes a server remembers, against replay, until their cookies expire.
+    pub max_cookies: usize,
+    /// Of those, the ones from one IPv4 address or IPv6 /64: its handshakes per `cookie_lifetime`.
+    pub max_cookies_per_ip: usize,
     /// A client gives up connecting after this.
     pub handshake_timeout: Duration,
     /// Time between a client's handshake attempts.
@@ -60,21 +71,24 @@ pub struct UdpConfig {
     pub max_pending: usize,
     /// Datagrams read until `poll` returns `None` (and starts over).
     pub datagrams_per_poll: usize,
-    /// A cookie is accepted in the time slot it was made in and the following one.
-    pub cookie_slot: Duration,
+    /// How long after its Hello a client's cookie is accepted.
+    pub cookie_lifetime: Duration,
 }
 
 impl Default for UdpConfig {
     fn default() -> Self {
         Self {
             max_peers: 64,
+            max_peers_per_ip: 16,
+            max_cookies: 4096,
+            max_cookies_per_ip: 32,
             handshake_timeout: Duration::from_secs(5),
             handshake_retry: Duration::from_millis(200),
             idle_timeout: Duration::from_secs(10),
             keepalive: Duration::from_secs(1),
             max_pending: 512,
             datagrams_per_poll: 512,
-            cookie_slot: Duration::from_secs(5),
+            cookie_lifetime: Duration::from_secs(10),
         }
     }
 }
@@ -92,8 +106,8 @@ struct Conn {
 }
 
 impl Conn {
-    fn new(addr: SocketAddr, id: u64, nonce: u64, now: Instant) -> Self {
-        Self { addr, id, nonce, reliable: Reliable::default(), heard: now, sent: now, closing: None }
+    fn new(addr: SocketAddr, id: u64, nonce: u64, rtt: Option<Duration>, now: Instant) -> Self {
+        Self { addr, id, nonce, reliable: Reliable::new(rtt), heard: now, sent: now, closing: None }
     }
 
     fn data(&mut self, socket: &dyn Datagram, channel: u8, seq: u32, payload: &[u8], now: Instant) -> Result<(), TransportError> {
@@ -133,31 +147,8 @@ impl Conn {
 }
 
 struct Server {
-    secret: [u8; 32],
-    started: Instant,
-    used: HashMap<Cookie, u64>,
+    cookies: Cookies,
     next_peer: u64,
-}
-
-impl Server {
-    fn slot(&self, now: Instant, length: Duration) -> u64 {
-        ((now - self.started).as_nanos() / length.as_nanos().max(1)) as u64
-    }
-
-    fn cookie(&self, addr: SocketAddr, nonce: u64, slot: u64) -> Cookie {
-        let ip = match addr {
-            SocketAddr::V4(a) => a.ip().to_ipv6_mapped(),
-            SocketAddr::V6(a) => *a.ip(),
-        };
-        let mut hasher = blake3::Hasher::new_keyed(&self.secret);
-        hasher.update(&ip.octets());
-        hasher.update(&addr.port().to_le_bytes());
-        hasher.update(&nonce.to_le_bytes());
-        hasher.update(&slot.to_le_bytes());
-        let mut cookie = Cookie::default();
-        hasher.finalize_xof().fill(&mut cookie);
-        cookie
-    }
 }
 
 struct Connecting {
@@ -207,7 +198,7 @@ impl UdpTransport {
     pub fn listen(addr: SocketAddr, config: UdpConfig) -> Result<Self, TransportError> {
         let mut secret = [0; 32];
         random_bytes(&mut secret).map_err(io)?;
-        let server = Server { secret, started: Instant::now(), used: HashMap::new(), next_peer: 1 };
+        let server = Server { cookies: Cookies::new(secret), next_peer: 1 };
         Ok(Self::new(udp_bind(addr).map_err(io)?, config, Role::Server(server)))
     }
 
@@ -255,28 +246,30 @@ impl UdpTransport {
         match packet {
             Packet::Hello { nonce } => {
                 let Role::Server(server) = &self.role else { return };
-                let slot = server.slot(now, self.config.cookie_slot);
-                let cookie = server.cookie(from, nonce, slot);
-                let _ = self.socket.send_to(&wire::challenge(nonce, slot, &cookie), from);
+                let issued = server.cookies.time(now);
+                let cookie = server.cookies.cookie(from, nonce, issued);
+                let _ = self.socket.send_to(&wire::challenge(nonce, issued, &cookie), from);
             }
-            Packet::Response { nonce, slot, cookie } => self.validate(from, nonce, slot, cookie, now),
-            Packet::Challenge { nonce, slot, cookie } => {
+            Packet::Response { nonce, issued, cookie } => self.validate(from, nonce, issued, cookie, now),
+            Packet::Challenge { nonce, issued, cookie } => {
                 let Role::Connecting(c) = &mut self.role else { return };
                 if from != c.server || nonce != c.nonce || c.cookie.is_some() {
                     return;
                 }
-                c.cookie = Some((slot, cookie));
+                c.cookie = Some((issued, cookie));
                 c.sent = now;
                 c.responses = 0;
-                let _ = self.socket.send_to(&wire::response(nonce, slot, &cookie), from);
+                let _ = self.socket.send_to(&wire::response(nonce, issued, &cookie), from);
             }
             Packet::Accept { id, nonce } => {
                 let Role::Connecting(c) = &self.role else { return };
                 if from != c.server || nonce != c.nonce || id == 0 {
                     return;
                 }
+                // only an accept of a response sent once says how long the round trip takes
+                let rtt = (c.cookie.is_some() && c.responses == 0).then(|| now - c.sent);
                 self.role = Role::Client;
-                self.add(SERVER, Conn::new(from, id, nonce, now));
+                self.add(SERVER, Conn::new(from, id, nonce, rtt, now));
             }
             Packet::Data { id, channel, ack, bits, seq, payload } => {
                 let Some(&peer) = self.addresses.get(&from) else { return };
@@ -311,15 +304,10 @@ impl UdpTransport {
     }
 
     /// A cookie came back: accept the connection if it is ours, current and unused.
-    fn validate(&mut self, from: SocketAddr, nonce: u64, slot: u64, cookie: Cookie, now: Instant) {
+    fn validate(&mut self, from: SocketAddr, nonce: u64, issued: u64, cookie: Cookie, now: Instant) {
         let Role::Server(server) = &mut self.role else { return };
-        let current = server.slot(now, self.config.cookie_slot);
-        let expected = server.cookie(from, nonce, slot);
-        // no early exit, so timing does not tell how much of a guess was right
-        let differs = expected.iter().zip(cookie).fold(0, |acc, (a, b)| acc | (a ^ b));
-        if differs != 0 || slot > current || current - slot > 1 {
-            return;
-        }
+        let config = &self.config;
+        let Some(age) = server.cookies.age(from, nonce, issued, cookie, now, config.cookie_lifetime) else { return };
         let old = self.addresses.get(&from).copied();
         if let Some(conn) = old.and_then(|p| self.peers.get(&p))
             && conn.nonce == nonce
@@ -329,24 +317,51 @@ impl UdpTransport {
             }
             return;
         }
-        server.used.retain(|_, s| current - *s <= 1);
-        if server.used.contains_key(&cookie)
-            || server.used.len() >= MAX_USED_COOKIES
-            || (old.is_none() && self.peers.len() >= self.config.max_peers)
-        {
-            return;
+        let source = Source::of(from);
+        // the connection to drop to make room for this one
+        let mut evicted = None;
+        if old.is_none() {
+            let mut held = BTreeMap::new();
+            for conn in self.peers.values() {
+                *held.entry(Source::of(conn.addr)).or_insert(0) += 1;
+            }
+            let own = held.get(&source).copied().unwrap_or(0);
+            if own >= config.max_peers_per_ip {
+                return;
+            }
+            if self.peers.len() >= config.max_peers {
+                let Some(from) = admission::yielding(held, own) else { return };
+                // one that is closing anyway, else the newest: the established ones stay
+                evicted = self
+                    .peers
+                    .iter()
+                    .filter(|(_, c)| Source::of(c.addr) == from)
+                    .max_by_key(|&(&peer, c)| (c.closing.is_some(), peer))
+                    .map(|(&peer, _)| peer);
+            }
         }
         let Ok(id) = random_u64() else { return };
         let id = id.max(1);
-        server.used.insert(cookie, slot);
+        let room = Room { lifetime: config.cookie_lifetime, per_source: config.max_cookies_per_ip, total: config.max_cookies };
+        if !server.cookies.spend(source, issued, cookie, now, room) {
+            return;
+        }
         let peer = PeerId(server.next_peer);
         server.next_peer += 1;
         // the same address starting over replaces its old connection
-        if let Some(old) = old {
-            self.lost(old);
+        for gone in old.into_iter().chain(evicted) {
+            if let Some(conn) = self.peers.get(&gone)
+                && evicted == Some(gone)
+            {
+                conn.bye(&*self.socket);
+            }
+            self.lost(gone);
         }
         let _ = self.socket.send_to(&wire::accept(id, nonce), from);
-        self.add(peer, Conn::new(from, id, nonce, now));
+        // the cookie left with the challenge: unless the client had to repeat its response,
+        // its age is a round trip
+        let rtt = (age < self.config.handshake_retry).then_some(age);
+        self.add(peer, Conn::new(from, id, nonce, rtt, now));
     }
 
     /// Handshake attempts, resends, acknowledgements, keepalives and timeouts.
@@ -363,7 +378,7 @@ impl UdpTransport {
                     c.cookie = None;
                 }
                 let packet = match &c.cookie {
-                    Some((slot, cookie)) => wire::response(c.nonce, *slot, cookie),
+                    Some((issued, cookie)) => wire::response(c.nonce, *issued, cookie),
                     None => wire::hello(c.nonce),
                 };
                 let _ = self.socket.send_to(&packet, c.server);

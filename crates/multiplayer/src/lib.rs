@@ -5,6 +5,9 @@
 //!
 //! Everything lives in resources added by [`MultiplayerPlugin`]; see `structure.md`.
 
+// Host access only through `efeengine_platform` (docs/PLATFORM.md, "Boundary").
+#![cfg_attr(not(test), deny(clippy::disallowed_methods, clippy::disallowed_types))]
+
 mod client;
 mod error;
 mod history;

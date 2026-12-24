@@ -16,3 +16,8 @@ efescript = { path = "../crates/efescript" }
 png = "0.18"
 tiny_http = "0.12.0"
 toml = "1.2.1"
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"

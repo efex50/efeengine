@@ -25,8 +25,9 @@ use crate::{
         resources::{Res, Resources},
         schedule::{Access, Commands, Ctx, EngineCommand, ParCtx, Schedule, ScheduleError, Stage, SystemEntry},
         scripting::{
-            AssetHandler, CACHE_FORMAT, CacheConfig, CacheDir, CacheStats, LoadError, LoadInput, LoadReport, Loaded, ModError, ModOptions,
-            ModPolicy, ModSource, ModuleId, PackageInfo, Reloaded, ScriptCache, ScriptError, ScriptEvent, Scripting, UnloadReport,
+            AssetHandler, CACHE_FORMAT, CACHE_STORE_PREFIX, CacheConfig, CacheDir, CacheStats, LoadError, LoadInput, LoadReport, Loaded,
+            ModError, ModOptions, ModPolicy, ModSource, ModuleId, PackageInfo, Reloaded, ScriptCache, ScriptError, ScriptEvent, Scripting,
+            UnloadReport,
         },
         time::Time,
         types::{ScriptType, TypeError, TypeRegistry},
