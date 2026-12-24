@@ -31,6 +31,7 @@ crates/audio
 │   ├── types.rs        VoiceId, ClipHandle, Bus (incl. NOTIFY), Tag, Tags, BackgroundAction, BackgroundPolicy, PlayParams, AudioEvent
 │   ├── effects.rs      BusEffect (LowPass biquad, Reverb Freeverb), EffectState (built on the game thread), EffectSlot (fade in/out, per-bus)
 │   ├── spatial.rs      Spatial / Rolloff distance model, spatial_mix, AudioListener / AudioEmitter components, per-voice state of `Audio`
+│   ├── ramp.rs         Ramp: the linear gain ramp of the mixer and the effects
 │   ├── mixer.rs        voices, buses (with effect slots), pan, fades, resampling, VoicePositions
 │   ├── host.rs         MixerHost (commands -> mixer -> ring), MixerThread
 │   ├── ring.rs         lock-free SPSC f32 ring; underrun / output / played frame counters; `RawRingLayout` for an external reader

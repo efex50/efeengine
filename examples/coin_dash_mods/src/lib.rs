@@ -274,7 +274,7 @@ pub fn sweep_orphans(ctx: &ParCtx<'_>) {
 pub fn add_game_mods(engine: &mut Engine, storage: StoragePlugin, bundled: Option<Box<dyn ModSource>>) -> Mods {
     engine.add_plugin(storage).expect("StoragePlugin");
     let mods = add_mods_with(engine, ModsConfig { bundled, ..ModsConfig::default() }).expect("add_mods");
-    engine.set_mod_policy(mods.restrict(mod_policy));
+    engine.set_mod_policy(mod_policy);
     mods
 }
 

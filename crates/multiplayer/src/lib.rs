@@ -20,6 +20,7 @@ pub mod rooms;
 mod server;
 pub mod side;
 mod sim;
+mod smoothing;
 pub mod transport;
 
 pub use client::{ClientSession, ClientStats, ClientStatus, LocalInput};
@@ -33,7 +34,8 @@ pub use error::NetError;
 pub use input::{InputInfo, NetInput};
 pub use plugin::{Config, MultiplayerPlugin, NET_CAPTURE, NET_RECEIVE, NET_SIMULATE, NetAppExt};
 pub use replication::{NetId, Replicate, Replicated, Replication};
-pub use server::{PeerStats, ServerSession};
+pub use server::{PeerStats, Relevance, ServerSession};
 pub use side::Role;
 pub use sim::SimStep;
+pub use smoothing::Smoothing;
 pub use transport::{Channel, PeerId, Transport, TransportError, TransportEvent};

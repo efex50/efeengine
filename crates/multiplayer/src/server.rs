@@ -7,13 +7,16 @@ use std::time::Duration;
 use efe_net_protocol::{Header, Message, Reason, Snapshot, WireError, seq_diff, seq_newer};
 use efeengine_core::engine::Engine;
 use efeengine_core::engine::EngineState;
+use efeengine_core::engine::components::{GlobalTransform, Parent, Transform};
 use efeengine_core::engine::resources::Resources;
+use efeengine_core::glam::Vec2;
 use efeengine_core::hecs::{Entity, World};
 
 use crate::input::{InputBuffer, InputInfo, NetInput, from_bytes};
 use crate::link::{Link, Refused};
 use crate::plugin::Config;
 use crate::replication::capture::Capture;
+use crate::replication::view::{self, Candidate, PeerView};
 use crate::replication::{NetId, Replicated, Replication};
 use crate::sim::{SimFn, SimStep};
 use crate::transport::{Channel, PeerId, Transport, TransportEvent};
@@ -21,10 +24,36 @@ use crate::transport::{Channel, PeerId, Transport, TransportEvent};
 /// Bad packets or rate violations within [`STRIKE_WINDOW`] after which a client is dropped.
 const MAX_STRIKES: u32 = 64;
 const STRIKE_WINDOW: Duration = Duration::from_secs(10);
+/// A baseline that still advances may be this many times older than `expiry_ticks`: a slow link.
+const MAX_LAG: u32 = 8;
 
 pub(crate) type JoinFn = Box<dyn FnMut(&mut Engine, PeerId) -> Entity + Send + Sync>;
 pub(crate) type LeaveFn = Box<dyn FnMut(&mut Engine, PeerId, Entity) + Send + Sync>;
+pub(crate) type RelevanceFn = Box<dyn Fn(&Relevance<'_>) -> f32 + Send + Sync>;
 pub(crate) type ValidateFn<I> = Box<dyn FnMut(&InputInfo<'_, I>, &mut I) -> bool + Send + Sync>;
+
+/// What the relevance function ([`NetAppExt::set_relevance`](crate::NetAppExt::set_relevance))
+/// is asked about.
+pub struct Relevance<'a> {
+    pub world: &'a World,
+    pub peer: PeerId,
+    pub avatar: Option<Entity>,
+    pub entity: Entity,
+}
+
+/// An entity stays in interest until it is this much farther than the radius.
+const LEAVE_FACTOR: f32 = 1.1;
+/// The default relevance halves at this distance.
+const HALF_DISTANCE: f32 = 100.0;
+
+fn position(world: &World, e: Entity) -> Option<Vec2> {
+    if world.get::<&Parent>(e).is_ok()
+        && let Ok(g) = world.get::<&GlobalTransform>(e)
+    {
+        return Some(g.position());
+    }
+    world.get::<&Transform>(e).ok().map(|t| t.position)
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PeerStats {
@@ -37,6 +66,8 @@ pub struct PeerStats {
     /// Ticks simulated without that tick's input.
     pub missed_inputs: u64,
     pub full_snapshots: u64,
+    /// Snapshot payload and header bytes chosen under the budget (0 without one).
+    pub budgeted_bytes: u64,
 }
 
 struct Peer<I> {
@@ -45,12 +76,17 @@ struct Peer<I> {
     connected_at: Duration,
     acked: Option<u32>,
     pending_full: Option<u32>,
+    /// The tick at which `acked` last advanced.
+    progressed: u32,
     inputs: InputBuffer<I>,
     avatar: Option<Entity>,
     strikes: u32,
     strikes_since: Duration,
     invalid: u64,
     full_snapshots: u64,
+    /// Per-entity baselines, with a budget or an interest radius.
+    view: Option<PeerView>,
+    budgeted_bytes: u64,
 }
 
 /// Server resource of [`MultiplayerPlugin`](crate::MultiplayerPlugin).
@@ -65,6 +101,7 @@ pub struct ServerSession<I> {
     pub(crate) join: Option<JoinFn>,
     pub(crate) leave: Option<LeaveFn>,
     pub(crate) validate: Option<ValidateFn<I>>,
+    pub(crate) relevance: Option<RelevanceFn>,
 }
 
 fn transport(t: &mut Mutex<Box<dyn Transport>>) -> &mut dyn Transport {
@@ -84,6 +121,7 @@ impl<I: NetInput> ServerSession<I> {
             join: None,
             leave: None,
             validate: None,
+            relevance: None,
         }
     }
 
@@ -117,6 +155,7 @@ impl<I: NetInput> ServerSession<I> {
             invalid_inputs: p.invalid,
             missed_inputs: p.inputs.missed,
             full_snapshots: p.full_snapshots,
+            budgeted_bytes: p.budgeted_bytes,
         })
     }
 
@@ -138,12 +177,15 @@ impl<I: NetInput> ServerSession<I> {
                         connected_at: now,
                         acked: None,
                         pending_full: None,
+                        progressed: self.tick,
                         inputs: InputBuffer::default(),
                         avatar: None,
                         strikes: 0,
                         strikes_since: now,
                         invalid: 0,
                         full_snapshots: 0,
+                        view: (self.config.budget.is_some() || self.config.interest_radius.is_some()).then(PeerView::default),
+                        budgeted_bytes: 0,
                     };
                     self.peers.insert(id, peer);
                 }
@@ -175,10 +217,10 @@ impl<I: NetInput> ServerSession<I> {
         self.flush();
     }
 
-    fn send_control(&self, link: &mut Link, message: &Message) {
+    fn send_control(&mut self, link: &mut Link, message: &Message) {
         let header = Header { tick: self.tick, ..Header::default() };
-        // control messages from the server are small; the transport limit does not matter
-        link.send(Channel::Control, header, message, self.config.limits.max_datagram, &self.config.limits);
+        let max_packet = transport(&mut self.transport).max_packet_len().min(self.config.limits.max_datagram);
+        link.send(Channel::Control, header, message, max_packet, &self.config.limits);
     }
 
     fn packet(&mut self, engine: &mut Engine, id: PeerId, channel: Channel, data: &[u8], now: Duration) {
@@ -208,10 +250,18 @@ impl<I: NetInput> ServerSession<I> {
         };
         if header.ack != 0 && !seq_newer(header.ack, self.tick) && peer.acked.is_none_or(|a| seq_newer(header.ack, a)) {
             peer.acked = Some(header.ack);
+            peer.progressed = self.tick;
         }
         match message {
             Message::Hello { schema_hash, game } if !peer.ready => self.hello(engine, id, schema_hash, &game),
             Message::Input { inputs } if peer.ready => {
+                // an input packet's baseline field says which earlier snapshots were applied
+                if let Some(view) = &mut peer.view
+                    && header.ack != 0
+                    && !seq_newer(header.ack, self.tick)
+                {
+                    view.ack(header.ack, header.baseline);
+                }
                 for (age, bytes) in inputs.iter().enumerate() {
                     match from_bytes::<I>(bytes) {
                         Ok(input) => peer.inputs.accept(header.tick.wrapping_sub(age as u32), input, self.tick, &self.config.limits),
@@ -302,18 +352,85 @@ impl<I: NetInput> ServerSession<I> {
         let EngineState { world, types, resources, .. } = &mut engine.state;
         let Some(replication) = resources.get::<Replication>() else { return };
         self.capture.run(world, types, &replication, self.tick);
+        let schemas: Vec<u32> = replication.entries.iter().map(|e| e.id).collect();
         drop(replication);
+        let world = &*world;
 
         let expiry = self.config.expiry_ticks;
         let max_packet = transport(&mut self.transport).max_packet_len();
-        for peer in self.peers.values_mut().filter(|p| p.ready) {
+        let max_lag = expiry.saturating_mul(MAX_LAG);
+        // what is lost is found by acknowledgements; the age only bounds what is remembered
+        let limits = view::Limits {
+            budget: self.config.budget.unwrap_or(usize::MAX),
+            max_entities: self.config.limits.max_entities,
+            expiry_ticks: max_lag,
+        };
+        // the oldest tick a later delta may be relative to
+        let mut needed = self.tick.wrapping_sub(expiry);
+        let radius = self.config.interest_radius;
+        let budgeted = self.peers.values().any(|p| p.view.is_some());
+        let candidates: Vec<Candidate<'_>> = self
+            .capture
+            .tracked()
+            .iter()
+            .filter(|_| budgeted)
+            .map(|(&id, t)| Candidate { id, tracked: t, latest: t.latest(), position: position(world, t.entity) })
+            .collect();
+        for (&id, peer) in self.peers.iter_mut().filter(|(_, p)| p.ready) {
+            if let Some(view) = &mut peer.view {
+                let avatar = peer.avatar.filter(|&e| world.contains(e));
+                let center = avatar.and_then(|e| position(world, e));
+                let relevance = &self.relevance;
+                let weight = |c: &Candidate<'_>, present: bool| {
+                    let distance = center.zip(c.position).map(|(a, b)| a.distance(b));
+                    if let (Some(radius), Some(d)) = (radius, distance)
+                        && d > if present { radius * LEAVE_FACTOR } else { radius }
+                    {
+                        return None;
+                    }
+                    Some(match relevance {
+                        Some(f) => f(&Relevance { world, peer: id, avatar, entity: c.tracked.entity }),
+                        None => distance.map_or(1.0, |d| HALF_DISTANCE / (HALF_DISTANCE + d)),
+                    })
+                };
+                let avatar_id = avatar.and_then(|e| self.capture.id_of(e)).map_or(0, |id| id.0);
+                let chosen = view.select(self.tick, &candidates, &schemas, avatar_id, weight, &limits);
+                let baseline = view.baseline();
+                view.sent(self.tick, baseline.is_none(), &chosen);
+                peer.budgeted_bytes += chosen.bytes as u64;
+                let snapshot = Snapshot {
+                    newest_input: peer.inputs.newest.unwrap_or(0),
+                    input_margin: peer.inputs.margin(self.tick),
+                    avatar: avatar_id,
+                    despawned: chosen.despawned,
+                    entities: chosen.entities,
+                };
+                let header = Header { tick: self.tick, baseline: baseline.unwrap_or(0), ..Header::default() };
+                let (channel, message) = if baseline.is_some() {
+                    (Channel::State, Message::Delta(snapshot))
+                } else {
+                    peer.full_snapshots += 1;
+                    (Channel::Control, Message::Snapshot(snapshot))
+                };
+                peer.link.send(channel, header, &message, max_packet, &self.config.limits);
+                continue;
+            }
             if let (Some(full), Some(acked)) = (peer.pending_full, peer.acked)
                 && !seq_newer(full, acked)
             {
                 peer.pending_full = None;
             }
-            // a full snapshot in flight is reliable: build on it instead of sending another
-            let baseline = peer.pending_full.or(peer.acked).filter(|&b| seq_diff(self.tick, b) <= expiry as i32);
+            // A full snapshot in flight is reliable: build on it, however long it takes, rather
+            // than queueing another behind it. Without one, a baseline expires when the client
+            // stops confirming newer ticks.
+            let baseline = peer.pending_full.or_else(|| {
+                peer.acked.filter(|&b| seq_diff(self.tick, peer.progressed) <= expiry as i32 && seq_diff(self.tick, b) <= max_lag as i32)
+            });
+            if let Some(b) = baseline
+                && seq_newer(needed, b)
+            {
+                needed = b;
+            }
             let (despawned, entities) = self.capture.delta(baseline);
             if entities.len() > self.config.limits.max_entities {
                 log::error!("{} replicated entities are over the limit; clients will refuse the snapshot", entities.len());
@@ -336,9 +453,12 @@ impl<I: NetInput> ServerSession<I> {
             };
             peer.link.send(channel, header, &message, max_packet, &self.config.limits);
         }
-        if seq_diff(self.tick, expiry) > 1 {
-            self.capture.prune(self.tick - expiry - 1);
+        // a pending full older than the lag limit means a link that will never catch up
+        let floor = self.tick.wrapping_sub(max_lag);
+        if seq_newer(floor, needed) {
+            needed = floor;
         }
+        self.capture.prune(needed.wrapping_sub(1));
         let overflowed: Vec<PeerId> = self.peers.iter().filter(|(_, p)| p.link.overflowed).map(|(&id, _)| id).collect();
         for id in overflowed {
             self.drop_peer(engine, id, Some(Reason::Timeout));

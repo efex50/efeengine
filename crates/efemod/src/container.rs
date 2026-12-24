@@ -23,6 +23,8 @@ pub struct Entry {
 
 const SIGNATURE: [u8; 6] = [b'7', b'z', 0xBC, 0xAF, 0x27, 0x1C];
 const SIGNATURE_HEADER_SIZE: u64 = 32;
+#[cfg(feature = "write")]
+const SIGNATURE_LEN: usize = 32;
 
 // Property ids (7-Zip `7zFormat.txt`).
 const K_END: u8 = 0x00;
@@ -68,7 +70,7 @@ fn lzma2_dict_size(prop: u8) -> Option<u64> {
     match prop {
         p if p > LZMA2_PROP_MAX => None,
         LZMA2_PROP_MAX => Some(0xFFFF_FFFF),
-        p => Some((2 | (p as u64 & 1)) << (p / 2 + 11)),
+        p => u64::from(2 | (p & 1)).checked_shl(u32::from(p / 2).saturating_add(11)),
     }
 }
 
@@ -115,22 +117,20 @@ pub fn validate_entry_name(name: &str, limits: &ReadLimits) -> Result<(), String
         match c {
             '\\' => return Err("contains `\\`".into()),
             ':' => return Err("contains `:`".into()),
-            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
+            c if c.is_ascii_control() => {
                 return Err("contains a control character".into());
             }
             _ => {}
         }
     }
-    let mut n = 0usize;
     for seg in name.split('/') {
-        n += 1;
         match seg {
             "" => return Err("empty path segment".into()),
             "." | ".." => return Err(format!("`{seg}` path segment")),
             _ => {}
         }
     }
-    if n > limits.name_segments {
+    if name.split('/').count() > limits.name_segments {
         return Err(format!("more than {} path segments", limits.name_segments));
     }
     Ok(())
@@ -147,7 +147,7 @@ impl<'a> Walk<'a> {
         let Some(&v) = self.b.get(self.pos) else {
             return container("header ends early");
         };
-        self.pos += 1;
+        self.pos = self.pos.saturating_add(1);
         Ok(v)
     }
 
@@ -156,20 +156,21 @@ impl<'a> Walk<'a> {
         let Some(s) = end.and_then(|end| self.b.get(self.pos..end)) else {
             return container("header ends early");
         };
-        self.pos += s.len();
+        self.pos = self.pos.saturating_add(s.len());
         Ok(s)
     }
 
     /// A 7z NUMBER (the first byte's leading one bits count the extra bytes).
     fn num(&mut self) -> Result<u64, PackageError> {
-        let first = self.u8()? as u64;
+        let first = u64::from(self.u8()?);
         let mut mask = 0x80u64;
         let mut value = 0u64;
-        for i in 0..8 {
+        for i in 0..8u32 {
+            let shift = i.saturating_mul(8);
             if first & mask == 0 {
-                return Ok(value | ((first & (mask - 1)) << (8 * i)));
+                return Ok(value | (first & mask.saturating_sub(1)).wrapping_shl(shift));
             }
-            value |= (self.u8()? as u64) << (8 * i);
+            value |= u64::from(self.u8()?).wrapping_shl(shift);
             mask >>= 1;
         }
         Ok(value)
@@ -195,16 +196,26 @@ impl<'a> Walk<'a> {
     /// Digests for `n` streams; returns which are defined.
     fn digests(&mut self, n: u64) -> Result<Vec<bool>, PackageError> {
         let all = self.u8()? != 0;
+        let Ok(len) = usize::try_from(n) else { return container("header ends early") };
         let defined: Vec<bool> = if all {
-            vec![true; n as usize]
+            vec![true; len]
         } else {
             let bits = self.bytes(n.div_ceil(8))?;
-            (0..n as usize).map(|i| bits[i / 8] & (0x80 >> (i % 8)) != 0).collect()
+            bits.iter().flat_map(|&byte| (0..8u8).map(move |i| byte & (0x80u8 >> i) != 0)).take(len).collect()
         };
-        let k = defined.iter().filter(|d| **d).count() as u64;
-        self.bytes(k * 4)?;
+        self.bytes(count_of(&defined, true).saturating_mul(4))?;
         Ok(defined)
     }
+}
+
+/// How many of `flags` equal `value`.
+fn count_of(flags: &[bool], value: bool) -> u64 {
+    wide(flags.iter().filter(|f| **f == value).count())
+}
+
+/// A length as `u64` (`usize` is at most 64 bits).
+fn wide(n: usize) -> u64 {
+    u64::try_from(n).unwrap_or(u64::MAX)
 }
 
 /// Walk the plain header up to the file count, checking the profile on the way, before
@@ -216,7 +227,7 @@ fn precheck_header(header: &[u8], limits: &ReadLimits) -> Result<(), PackageErro
         K_ENCODED_HEADER => return container("encoded (compressed or encrypted) header is not supported"),
         x => return container(format!("expected a header (0x01), found 0x{x:02X}")),
     }
-    let max = limits.entries as u64;
+    let max = u64::from(limits.entries);
     let mut nid = w.u8()?;
     match nid {
         K_ARCHIVE_PROPERTIES => return container("archive properties are not supported"),
@@ -263,7 +274,7 @@ fn precheck_header(header: &[u8], limits: &ReadLimits) -> Result<(), PackageErro
             if flags & 0xC0 != 0 {
                 return container("alternative coder methods are not supported");
             }
-            let id = w.bytes((flags & 0x0F) as u64)?;
+            let id = w.bytes(u64::from(flags & 0x0F))?;
             let props = if flags & 0x20 != 0 {
                 let n = w.count(16, "coder property size")?;
                 w.bytes(n)?
@@ -277,7 +288,8 @@ fn precheck_header(header: &[u8], limits: &ReadLimits) -> Result<(), PackageErro
             w.num()?;
         }
         nid = w.u8()?;
-        let mut folder_crc = vec![false; n_folders as usize];
+        // `n_folders <= max`, a `u32`.
+        let mut folder_crc = vec![false; usize::try_from(n_folders).unwrap_or(0)];
         if nid == K_CRC {
             folder_crc = w.digests(n_folders)?;
             nid = w.u8()?;
@@ -301,8 +313,7 @@ fn precheck_header(header: &[u8], limits: &ReadLimits) -> Result<(), PackageErro
                 return container("substream sizes are not supported (solid archive)");
             }
             if nid == K_CRC {
-                let missing = folder_crc.iter().filter(|d| !**d).count() as u64;
-                w.digests(missing)?;
+                w.digests(count_of(&folder_crc, false))?;
                 nid = w.u8()?;
             }
             if nid != K_END {
@@ -340,8 +351,9 @@ fn is_crc_error(e: &(dyn std::error::Error + 'static)) -> bool {
             return true;
         }
         cur = match err.downcast_ref::<sevenz_rust2::Error>() {
-            Some(sevenz_rust2::Error::Io(io, _)) | Some(sevenz_rust2::Error::MaybeBadPassword(io)) => {
-                Some(io as &(dyn std::error::Error + 'static))
+            Some(sevenz_rust2::Error::Io(io, _) | sevenz_rust2::Error::MaybeBadPassword(io)) => {
+                let inner: &(dyn std::error::Error + 'static) = io;
+                Some(inner)
             }
             _ => err.source(),
         };
@@ -359,28 +371,30 @@ pub fn precheck(bytes: &[u8], limits: &ReadLimits) -> Result<(), PackageError> {
 
 /// Returns `next_header_offset` (the size of the packed streams).
 fn signature_and_header(bytes: &[u8], limits: &ReadLimits) -> Result<u64, PackageError> {
-    let flen = bytes.len() as u64;
+    let flen = wide(bytes.len());
     if flen > limits.file_size {
         return Err(too_large("package", flen, limits.file_size));
     }
 
     // Signature header. Checking its CRC here keeps sevenz-rust2 off its "damaged start
     // header" path (a backwards scan for a header).
-    let Some(sig) = bytes.get(..SIGNATURE_HEADER_SIZE as usize) else {
+    let Some((sig, _)) = bytes.split_first_chunk::<32>() else {
         return container("file is too short for a 7z archive");
     };
-    if sig[..6] != SIGNATURE {
+    let [s0, s1, s2, s3, s4, s5, major, minor, c0, c1, c2, c3, start @ ..] = *sig;
+    if [s0, s1, s2, s3, s4, s5] != SIGNATURE {
         return container("not a 7z archive (bad signature)");
     }
-    if sig[6] != 0 {
-        return container(format!("unsupported 7z version {}.{}", sig[6], sig[7]));
+    if major != 0 {
+        return container(format!("unsupported 7z version {major}.{minor}"));
     }
-    let u32_at = |i: usize| u32::from_le_bytes([sig[i], sig[i + 1], sig[i + 2], sig[i + 3]]);
-    let u64_at = |i: usize| u64::from_le_bytes(sig[i..i + 8].try_into().unwrap_or([0; 8]));
-    if crc32fast::hash(&sig[12..32]) != u32_at(8) {
+    if crc32fast::hash(&start) != u32::from_le_bytes([c0, c1, c2, c3]) {
         return container("start header CRC mismatch");
     }
-    let (next_off, next_size, next_crc) = (u64_at(12), u64_at(20), u32_at(28));
+    let [o0, o1, o2, o3, o4, o5, o6, o7, n0, n1, n2, n3, n4, n5, n6, n7, h0, h1, h2, h3] = start;
+    let next_off = u64::from_le_bytes([o0, o1, o2, o3, o4, o5, o6, o7]);
+    let next_size = u64::from_le_bytes([n0, n1, n2, n3, n4, n5, n6, n7]);
+    let next_crc = u32::from_le_bytes([h0, h1, h2, h3]);
     if next_size > limits.header_size {
         return Err(too_large("7z header", next_size, limits.header_size));
     }
@@ -389,8 +403,9 @@ fn signature_and_header(bytes: &[u8], limits: &ReadLimits) -> Result<u64, Packag
     if header_start.and_then(|s| s.checked_add(next_size)) != Some(flen) || next_size == 0 {
         return container("header does not end at the end of the file");
     }
-    let header_start = (SIGNATURE_HEADER_SIZE + next_off) as usize;
-    let header = &bytes[header_start..];
+    let Some(header) = header_start.and_then(|s| usize::try_from(s).ok()).and_then(|s| bytes.get(s..)) else {
+        return container("header does not end at the end of the file");
+    };
     if crc32fast::hash(header) != next_crc {
         return container("header CRC mismatch");
     }
@@ -407,7 +422,9 @@ pub fn read(bytes: &[u8], limits: &ReadLimits) -> Result<Vec<Entry>, PackageErro
 
     // Parse with sevenz-rust2. The memory limit (KiB) covers the dictionary check it makes
     // itself; the header is already bounded above.
-    let mem_kb = (limits.dictionary_size.max(limits.header_size) / 1024 + LZMA2_OVERHEAD_KIB) as usize;
+    // Both limits are clamped to `ReadLimits::HARD`, so this is far below `usize::MAX`.
+    let mem_kib = (limits.dictionary_size.max(limits.header_size) / 1024).saturating_add(LZMA2_OVERHEAD_KIB);
+    let mem_kb = usize::try_from(mem_kib).unwrap_or(usize::MAX);
     let password = Password::empty();
     let mut source = Cursor::new(bytes);
     let archive = Archive::read_with_memory_limit(&mut source, &password, mem_kb).map_err(|e| PackageError::Container(e.to_string()))?;
@@ -435,8 +452,8 @@ pub fn read(bytes: &[u8], limits: &ReadLimits) -> Result<Vec<Entry>, PackageErro
         };
         check_coder(coder.encoder_method_id(), coder.properties(), &limits)?;
     }
-    if archive.files.len() as u64 > limits.entries as u64 {
-        return Err(too_large("entry count", archive.files.len() as u64, limits.entries as u64));
+    if wide(archive.files.len()) > u64::from(limits.entries) {
+        return Err(too_large("entry count", wide(archive.files.len()), u64::from(limits.entries)));
     }
     let mut used_blocks = vec![false; archive.blocks.len()];
     let mut seen: HashSet<String> = HashSet::new();
@@ -459,8 +476,8 @@ pub fn read(bytes: &[u8], limits: &ReadLimits) -> Result<Vec<Entry>, PackageErro
             }
             continue;
         }
-        match block {
-            Some(b) if b < used_blocks.len() && !used_blocks[b] => used_blocks[b] = true,
+        match block.and_then(|b| used_blocks.get_mut(b)) {
+            Some(used) if !*used => *used = true,
             _ => return container(format!("`{name}` does not have a folder of its own")),
         }
         if !f.has_crc {
@@ -490,7 +507,7 @@ pub fn read(bytes: &[u8], limits: &ReadLimits) -> Result<Vec<Entry>, PackageErro
         if f.is_directory {
             continue;
         }
-        let Some(block) = archive.stream_map.file_block_index[i] else {
+        let Some(block) = archive.stream_map.file_block_index.get(i).copied().flatten() else {
             out.push(Entry { name: f.name.clone(), data: Vec::new() });
             continue;
         };
@@ -499,12 +516,12 @@ pub fn read(bytes: &[u8], limits: &ReadLimits) -> Result<Vec<Entry>, PackageErro
         let status = decoder.for_each_entries(&mut |entry, reader| {
             let name = entry.name.as_str();
             let mut data = Vec::new();
-            if data.try_reserve_exact(entry.size as usize).is_err() {
+            if usize::try_from(entry.size).map_or(true, |n| data.try_reserve_exact(n).is_err()) {
                 result = Some(container(format!("`{name}`: cannot allocate {} bytes", entry.size)));
                 return Err(std::io::Error::other("allocation failed").into());
             }
             match reader.take(entry.size.saturating_add(1)).read_to_end(&mut data) {
-                Ok(_) if data.len() as u64 == entry.size => {
+                Ok(_) if wide(data.len()) == entry.size => {
                     result = Some(Ok(data));
                     Ok(true)
                 }
@@ -538,25 +555,25 @@ pub fn read(bytes: &[u8], limits: &ReadLimits) -> Result<Vec<Entry>, PackageErro
 // Writer
 
 #[cfg(feature = "write")]
-fn put_num(v: &mut Vec<u8>, mut x: u64) {
+fn put_num(v: &mut Vec<u8>, x: u64) {
     // 7z NUMBER: the count of leading one bits in the first byte gives the extra bytes.
     let mut first = 0u8;
     let mut mask = 0x80u8;
-    let mut n = 0;
+    let mut n = 0usize;
     while n < 8 {
-        if x < (1u64 << (7 * (n + 1))) {
-            first |= (x >> (8 * n)) as u8;
+        // `n < 8`, so both shifts are below 64.
+        let bits = u32::try_from(n).unwrap_or(0);
+        if x < 1u64.wrapping_shl(bits.saturating_add(1).saturating_mul(7)) {
+            let [high, ..] = x.wrapping_shr(bits.saturating_mul(8)).to_le_bytes();
+            first |= high;
             break;
         }
         first |= mask;
         mask >>= 1;
-        n += 1;
+        n = n.saturating_add(1);
     }
     v.push(first);
-    for _ in 0..n {
-        v.push(x as u8);
-        x >>= 8;
-    }
+    v.extend(x.to_le_bytes().into_iter().take(n));
 }
 
 #[cfg(feature = "write")]
@@ -565,7 +582,7 @@ fn put_bits(v: &mut Vec<u8>, bits: &[bool]) {
         let mut b = 0u8;
         for (i, &set) in chunk.iter().enumerate() {
             if set {
-                b |= 0x80 >> i;
+                b |= 0x80u8.wrapping_shr(u32::try_from(i).unwrap_or(0));
             }
         }
         v.push(b);
@@ -576,7 +593,7 @@ fn put_bits(v: &mut Vec<u8>, bits: &[bool]) {
 /// (8 MiB, the dictionary of preset 6).
 #[cfg(feature = "write")]
 fn lzma2_prop_for(len: usize) -> u8 {
-    (0..=22u8).find(|&p| lzma2_dict_size(p).is_some_and(|d| d >= len as u64)).unwrap_or(22)
+    (0..=22u8).find(|&p| lzma2_dict_size(p).is_some_and(|d| d >= wide(len))).unwrap_or(22)
 }
 
 /// LZMA2 at preset 6 with the dictionary fitted to the data. `None` when not smaller.
@@ -586,7 +603,7 @@ fn lzma2(data: &[u8]) -> Option<(u8, Vec<u8>)> {
     use std::io::Write;
     let prop = lzma2_prop_for(data.len());
     let mut options = Lzma2Options::with_preset(6);
-    options.lzma_options.dict_size = lzma2_dict_size(prop)? as u32;
+    options.lzma_options.dict_size = u32::try_from(lzma2_dict_size(prop)?).ok()?;
     let mut w = Lzma2Writer::new(Vec::new(), options);
     w.write_all(data).ok()?;
     let packed = w.finish().ok()?;
@@ -607,7 +624,7 @@ type Folder<'a> = (&'a [u8], Vec<u8>, u64, u64, u32);
 /// than anything the format cannot express).
 #[cfg(feature = "write")]
 pub fn write(entries: &[(&str, &[u8])]) -> Vec<u8> {
-    let mut out = vec![0u8; SIGNATURE_HEADER_SIZE as usize];
+    let mut out = vec![0u8; SIGNATURE_LEN];
     let mut folders: Vec<Folder<'_>> = Vec::new();
     for &(_, data) in entries {
         if data.is_empty() {
@@ -617,22 +634,22 @@ pub fn write(entries: &[(&str, &[u8])]) -> Vec<u8> {
         match lzma2(data) {
             Some((prop, packed)) => {
                 out.extend_from_slice(&packed);
-                folders.push((ID_LZMA2, vec![prop], packed.len() as u64, data.len() as u64, crc));
+                folders.push((ID_LZMA2, vec![prop], wide(packed.len()), wide(data.len()), crc));
             }
             None => {
                 out.extend_from_slice(data);
-                folders.push((ID_COPY, Vec::new(), data.len() as u64, data.len() as u64, crc));
+                folders.push((ID_COPY, Vec::new(), wide(data.len()), wide(data.len()), crc));
             }
         }
     }
-    let next_off = out.len() as u64 - SIGNATURE_HEADER_SIZE;
+    let next_off = wide(out.len().saturating_sub(SIGNATURE_LEN));
 
     let mut h = vec![K_HEADER];
     if !folders.is_empty() {
         h.push(K_MAIN_STREAMS_INFO);
         h.push(K_PACK_INFO);
         put_num(&mut h, 0);
-        put_num(&mut h, folders.len() as u64);
+        put_num(&mut h, wide(folders.len()));
         h.push(K_SIZE);
         for f in &folders {
             put_num(&mut h, f.2);
@@ -640,15 +657,16 @@ pub fn write(entries: &[(&str, &[u8])]) -> Vec<u8> {
         h.push(K_END);
         h.push(K_UNPACK_INFO);
         h.push(K_FOLDER);
-        put_num(&mut h, folders.len() as u64);
+        put_num(&mut h, wide(folders.len()));
         h.push(0); // not external
         for (id, props, ..) in &folders {
             put_num(&mut h, 1); // one coder
             let attrs = if props.is_empty() { 0 } else { 0x20 };
-            h.push(id.len() as u8 | attrs);
+            // A coder id is 1 or 2 bytes.
+            h.push(u8::try_from(id.len()).unwrap_or(0) | attrs);
             h.extend_from_slice(id);
             if !props.is_empty() {
-                put_num(&mut h, props.len() as u64);
+                put_num(&mut h, wide(props.len()));
                 h.extend_from_slice(props);
             }
         }
@@ -667,20 +685,20 @@ pub fn write(entries: &[(&str, &[u8])]) -> Vec<u8> {
         h.push(K_END);
     }
     h.push(K_FILES_INFO);
-    put_num(&mut h, entries.len() as u64);
+    put_num(&mut h, wide(entries.len()));
     let empty: Vec<bool> = entries.iter().map(|(_, d)| d.is_empty()).collect();
     let n_empty = empty.iter().filter(|e| **e).count();
     if n_empty > 0 {
         let mut bits = Vec::new();
         put_bits(&mut bits, &empty);
         h.push(K_EMPTY_STREAM);
-        put_num(&mut h, bits.len() as u64);
+        put_num(&mut h, wide(bits.len()));
         h.extend_from_slice(&bits);
         // Every empty entry is a file, not a directory.
         let mut bits = Vec::new();
         put_bits(&mut bits, &vec![true; n_empty]);
         h.push(K_EMPTY_FILE);
-        put_num(&mut h, bits.len() as u64);
+        put_num(&mut h, wide(bits.len()));
         h.extend_from_slice(&bits);
     }
     let mut names = vec![0u8]; // not external
@@ -691,20 +709,24 @@ pub fn write(entries: &[(&str, &[u8])]) -> Vec<u8> {
         names.extend_from_slice(&[0, 0]);
     }
     h.push(K_NAME);
-    put_num(&mut h, names.len() as u64);
+    put_num(&mut h, wide(names.len()));
     h.extend_from_slice(&names);
     h.push(K_END);
     h.push(K_END);
 
     out.extend_from_slice(&h);
-    let mut start = [0u8; 20];
-    start[0..8].copy_from_slice(&next_off.to_le_bytes());
-    start[8..16].copy_from_slice(&(h.len() as u64).to_le_bytes());
-    start[16..20].copy_from_slice(&crc32fast::hash(&h).to_le_bytes());
-    out[0..6].copy_from_slice(&SIGNATURE);
-    out[6] = 0;
-    out[7] = 4;
-    out[8..12].copy_from_slice(&crc32fast::hash(&start).to_le_bytes());
-    out[12..32].copy_from_slice(&start);
+    let mut start = Vec::with_capacity(20);
+    start.extend_from_slice(&next_off.to_le_bytes());
+    start.extend_from_slice(&wide(h.len()).to_le_bytes());
+    start.extend_from_slice(&crc32fast::hash(&h).to_le_bytes());
+    let mut signature = Vec::with_capacity(SIGNATURE_LEN);
+    signature.extend_from_slice(&SIGNATURE);
+    signature.extend_from_slice(&[0, 4]);
+    signature.extend_from_slice(&crc32fast::hash(&start).to_le_bytes());
+    signature.extend_from_slice(&start);
+    // `out` was created with these bytes reserved at its start.
+    if let Some(slot) = out.get_mut(..SIGNATURE_LEN) {
+        slot.copy_from_slice(&signature);
+    }
     out
 }

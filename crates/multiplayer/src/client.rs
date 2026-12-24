@@ -5,10 +5,13 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use efe_net_protocol::{Header, Message, Reason, Snapshot, seq_diff, seq_newer};
+use efeengine_core::bytemuck;
 use efeengine_core::engine::Engine;
 use efeengine_core::engine::EngineState;
+use efeengine_core::engine::components::Transform;
 use efeengine_core::engine::resources::Resources;
-use efeengine_core::hecs::{Entity, World};
+use efeengine_core::engine::types::ScriptType;
+use efeengine_core::hecs::{Component, Entity, World};
 
 use crate::history::{History, State, read_state, restore_resources, save_resources};
 use crate::input::{NetInput, from_bytes, to_bytes};
@@ -19,6 +22,7 @@ use crate::replication::Replication;
 use crate::replication::mirror::Mirror;
 use crate::server::tick_rate;
 use crate::sim::{SimFn, SimStep};
+use crate::smoothing::Corrections;
 use crate::transport::{Channel, PeerId, Transport, TransportEvent};
 
 /// The game writes its current input here; each fixed step samples it.
@@ -60,10 +64,13 @@ pub struct ClientSession<I> {
     status: ClientStatus,
     started: Option<Duration>,
     pub(crate) mirror: Mirror,
+    corrections: Corrections,
     history: History<I>,
     interpolation: Interpolation,
     tick: u32,
     applied: Option<u32>,
+    /// Bit `i`: snapshot `applied - 1 - i` was applied too.
+    applied_before: u32,
     avatar: u64,
     rtt_ticks: u32,
     margins: VecDeque<i16>,
@@ -87,10 +94,12 @@ impl<I: NetInput> ClientSession<I> {
             status: ClientStatus::Connecting,
             started: None,
             mirror: Mirror::default(),
+            corrections: Corrections::default(),
             history: History::new(),
             interpolation: Interpolation::default(),
             tick: 0,
             applied: None,
+            applied_before: 0,
             avatar: 0,
             rtt_ticks: 0,
             margins: VecDeque::new(),
@@ -152,7 +161,9 @@ impl<I: NetInput> ClientSession<I> {
         self.mirror = Mirror::default();
         self.history = History::new();
         self.interpolation = Interpolation::default();
+        self.corrections = Corrections::default();
         (self.tick, self.applied, self.avatar) = (0, None, 0);
+        self.applied_before = 0;
         (self.rtt_ticks, self.cooldown, self.adjust) = (0, 0, 0);
         self.margins.clear();
     }
@@ -288,6 +299,11 @@ impl<I: NetInput> ClientSession<I> {
         self.mirror.sync_world(&changes, world, types, &replication, |id, schema| {
             replication.entry(schema).is_some_and(|e| if id == own { e.mode.predicted } else { e.mode.interpolated })
         });
+        if let Some(previous) = self.applied {
+            let age = seq_diff(header.tick, previous) as u32;
+            let bit = 1u32.checked_shl(age - 1).unwrap_or(0);
+            self.applied_before = self.applied_before.checked_shl(age).unwrap_or(0) | bit;
+        }
         self.applied = Some(header.tick);
         self.stats.snapshots += 1;
         self.stats.full_snapshots += u64::from(full);
@@ -320,6 +336,10 @@ impl<I: NetInput> ClientSession<I> {
         let frame = self.history.position(at);
         let agreed = frame.is_some_and(|i| self.history.frames[i].state == server);
         if !agreed {
+            // a first state or a resync is no correction of something shown before
+            let shown = frame
+                .filter(|&i| !self.history.frames[i].state.is_empty())
+                .map(|_| read_state(world, types, replication, avatar, |e| self.mirror.id_of(e)));
             if let Some(i) = frame {
                 let frame = &self.history.frames[i];
                 if !frame.state.is_empty() {
@@ -348,10 +368,39 @@ impl<I: NetInput> ClientSession<I> {
                 f.state = read_state(world, types, replication, avatar, |e| self.mirror.id_of(e));
                 f.resources = save_resources(replication, resources);
             }
+            if let Some(before) = shown {
+                let after = read_state(world, types, replication, avatar, |e| self.mirror.id_of(e));
+                let transform = types.of::<Transform>().map(|t| t.id());
+                self.corrections.add(replication, &before, &after, transform, self.config.smoothing.snap_distance);
+            }
         }
         // ticks up to `at` are settled
         while self.history.frames.front().is_some_and(|f| seq_newer(at, f.tick)) {
             self.history.frames.pop_front();
+        }
+    }
+
+    /// The value of a predicted component of the avatar as it should be drawn: the simulated
+    /// value plus what is left of earlier corrections ([`Replicate::smoothed`]). For
+    /// `Transform` the engine does this to `GlobalTransform` by itself.
+    ///
+    /// [`Replicate::smoothed`]: crate::Replicate::smoothed
+    pub fn presented<T: ScriptType + Component>(&self, engine: &Engine) -> Option<T> {
+        let ty = engine.types().of::<T>()?;
+        let mut value: T = *engine.world().get::<&T>(self.avatar()?).ok()?;
+        let replication = engine.resources().get::<Replication>()?;
+        if let Some(entry) = replication.entry(ty.id()) {
+            self.corrections.apply(ty.id(), &entry.schema, bytemuck::bytes_of_mut(&mut value));
+        }
+        Some(value)
+    }
+
+    /// After transform propagation: let the corrections decay and draw the avatar with them.
+    pub(crate) fn present(&mut self, world: &mut World, types: &efeengine_core::engine::types::TypeRegistry, dt: f32) {
+        self.corrections.decay(dt, self.config.smoothing.half_life);
+        let (Some(avatar), Some(ty)) = (self.mirror.entity(self.avatar), types.of::<Transform>()) else { return };
+        if let Some(offset) = self.corrections.transform(ty.id()) {
+            crate::smoothing::offset_global(world, avatar, offset);
         }
     }
 
@@ -426,7 +475,7 @@ impl<I: NetInput> ClientSession<I> {
                 .take_while(|(age, f)| *age < max && seq_diff(self.tick, f.tick) == *age as i32)
                 .map(|(_, f)| to_bytes(&f.input))
                 .collect();
-            let header = Header { tick: self.tick, ack: self.applied.unwrap_or(0), ..Header::default() };
+            let header = Header { tick: self.tick, ack: self.applied.unwrap_or(0), baseline: self.applied_before, ..Header::default() };
             self.send(Channel::Input, header, &Message::Input { inputs });
         }
     }

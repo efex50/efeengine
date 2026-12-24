@@ -16,6 +16,7 @@ use crate::imports::{Caller, HostFunc, HostOk};
 use crate::instance::FiberId;
 use crate::memory::Memory;
 use crate::module::Module;
+use crate::num::index;
 use crate::trap::{Exit, Trap};
 use crate::types::Limits;
 
@@ -151,8 +152,8 @@ pub(crate) fn invoke_host<H>(
     results: &mut [u64],
     charged: &mut u64,
 ) -> Result<HostOk, Trap> {
-    let Some(hf) = hosts.get(import as usize) else { return Err(Trap::Unreachable) };
-    let Some(masks) = res_masks.get(import as usize).filter(|m| m.len() == results.len()) else {
+    let Some(hf) = hosts.get(index(import)) else { return Err(Trap::Unreachable) };
+    let Some(masks) = res_masks.get(index(import)).filter(|m| m.len() == results.len()) else {
         return Err(Trap::Unreachable);
     };
     results.fill(0);

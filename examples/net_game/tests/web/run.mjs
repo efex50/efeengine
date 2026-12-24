@@ -1,0 +1,215 @@
+// The browser client against a native server and a native bot, in Chromium and Firefox.
+//
+//   cd examples/net_game/tests/web && npm install && xvfb-run -a node run.mjs [chromium|firefox ...]
+//
+// NET_GAME_NO_BUILD=1 reuses the last builds; NET_GAME_SHOTS=DIR is where the screenshots go.
+import { execFileSync, spawn } from "node:child_process"
+import { mkdirSync, readFileSync } from "node:fs"
+import { createServer } from "node:http"
+import { dirname, extname, join, normalize } from "node:path"
+import { createInterface } from "node:readline"
+import { fileURLToPath } from "node:url"
+import * as playwright from "playwright-core"
+
+const here = dirname(fileURLToPath(import.meta.url))
+const root = join(here, "../../../..")
+const target = process.env.CARGO_TARGET_DIR ?? join(root, "target")
+const dist = join(root, "dist/net_game")
+const shots = process.env.NET_GAME_SHOTS ?? join(target, "net_game-web-test")
+const cargo = (args) => execFileSync("cargo", args, { cwd: root, stdio: "inherit" })
+
+if (!process.env.NET_GAME_NO_BUILD) {
+    cargo(["xtask", "build", "net_game", "web", "--release"])
+    cargo(["build", "-p", "net_game"])
+}
+mkdirSync(shots, { recursive: true })
+
+const COINS = 14
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".json": "application/json",
+    ".webmanifest": "application/manifest+json", ".png": "image/png", ".ico": "image/x-icon" }
+const site = createServer((req, res) => {
+    let path = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname))
+    if (path.endsWith("/")) path += "index.html"
+    try {
+        const body = readFileSync(join(dist, path))
+        res.writeHead(200, { "Content-Type": TYPES[extname(path)] ?? "application/octet-stream",
+            "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" }).end(body)
+    } catch {
+        res.writeHead(404).end()
+    }
+})
+await new Promise((resolve) => site.listen(0, "127.0.0.1", resolve))
+const origin = `http://localhost:${site.address().port}`
+
+const children = new Set()
+process.on("exit", () => children.forEach((c) => c.kill()))
+/** A native process and the lines it has printed. */
+function start(name, args) {
+    const child = spawn(join(target, "debug", name), args, { stdio: ["ignore", "pipe", "inherit"] })
+    children.add(child)
+    const lines = []
+    createInterface({ input: child.stdout }).on("line", (l) => lines.push(l))
+    const exit = new Promise((resolve) => child.on("close", (code) => { children.delete(child); resolve(code) }))
+    return { child, lines, exit }
+}
+
+const assert = (ok, what) => { if (!ok) throw new Error(`expected ${what}`) }
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+async function until(what, condition, ms = 30_000) {
+    const deadline = Date.now() + ms
+    for (;;) {
+        const value = condition()
+        if (value) return value
+        assert(Date.now() < deadline, what)
+        await sleep(20)
+    }
+}
+
+/** A `net_game view` console line of the browser client. */
+function parseView(line) {
+    const field = (key) => line.match(new RegExp(` ${key}=(\\S*)`))?.[1] ?? ""
+    const list = (text) => text ? text.split(",").map((item) => item.split(":")) : []
+    const players = Object.fromEntries(list(field("players")).map(([name, score, x, y, own]) =>
+        [name, { score: +score, x: +x, y: +y, own: own === "1" }]))
+    return { status: field("status"), corrections: +field("corrections"), players,
+        coins: list(field("coins")).map(([x, y]) => ({ x: +x, y: +y })) }
+}
+
+async function open(context, query) {
+    const page = await context.newPage()
+    const log = []
+    page.on("console", (m) => log.push(m.text()))
+    page.on("pageerror", (e) => log.push(`pageerror: ${e.message}`))
+    await page.goto(`${origin}/${query}`)
+    await page.click("#play", { timeout: 60_000 })
+    const view = () => {
+        const line = log.findLast((l) => l.includes("net_game view "))
+        return line && parseView(line)
+    }
+    return { page, log, view }
+}
+
+/** Hold exactly these keys. */
+async function hold(page, held, wanted) {
+    for (const key of held) if (!wanted.includes(key)) { await page.keyboard.up(key); held.delete(key) }
+    for (const key of wanted) if (!held.has(key)) { await page.keyboard.down(key); held.add(key) }
+}
+
+async function play(context, name) {
+    const server = start("net_game_server", ["--transport", "ws,tcp", "--listen", "127.0.0.1:0", "--coins", `${COINS}`,
+        "--seconds", "150"])
+    const [ws, tcp] = await until("the server to listen", () =>
+        server.lines.length >= 2 && server.lines.slice(0, 2).map((l) => l.split(" ")[1]))
+
+    const browser = await open(context, `?server=ws://${ws}&name=web`)
+    const own = () => browser.view()?.players.web
+    await until("the browser player to join", () => browser.view()?.status === "Playing" && own()?.own, 60_000)
+
+    // key presses move the player: right, then up
+    const held = new Set()
+    const from = { ...own() }
+    await hold(browser.page, held, ["d"])
+    await until("D to move the player right", () => own().x > from.x + 40)
+    await hold(browser.page, held, ["w"])
+    await until("W to move the player up", () => own().y > from.y + 30)
+    await hold(browser.page, held, [])
+
+    const bot = start("net_game_client", ["--headless", "--transport", "tcp", "--connect", tcp, "--name", "bot", "--bot",
+        "--until-coins", `${COINS}`, "--seconds", "90"])
+    let done = false
+    bot.exit.then(() => { done = true })
+    let shot = false
+    let final
+    const deadline = Date.now() + 90_000
+    while (!done) {
+        assert(Date.now() < deadline, "the coins to be collected")
+        const view = browser.view()
+        const { web, bot: other } = view.players
+        if (web && other) {
+            const total = web.score + other.score
+            if (total === COINS) final = view
+            if (!shot && total >= 4 && view.coins.length >= 3) {
+                await browser.page.screenshot({ path: join(shots, `net_game_web${name === "chromium" ? "" : "_" + name}.png`) })
+                shot = true
+            }
+        }
+        // the browser player goes for the nearest coin, with the keyboard
+        const distance = (c) => Math.hypot(c.x - web.x, c.y - web.y)
+        const coin = web && view.coins.toSorted((a, b) => distance(a) - distance(b))[0]
+        const keys = []
+        if (coin) {
+            if (coin.x - web.x > 6) keys.push("d")
+            if (web.x - coin.x > 6) keys.push("a")
+            if (coin.y - web.y > 6) keys.push("w")
+            if (web.y - coin.y > 6) keys.push("s")
+        }
+        await hold(browser.page, held, keys)
+        await sleep(100)
+    }
+    await hold(browser.page, held, [])
+    assert(await bot.exit === 0, `the bot to succeed: ${bot.lines}`)
+    assert(shot, "a screenshot with both players")
+
+    // both saw both players, and agree with each other and with the server on the scores
+    const atBot = Object.fromEntries(bot.lines.filter((l) => l.startsWith("player ")).map((l) =>
+        [l.match(/name=(\S+)/)[1], +l.match(/score=(\d+)/)[1]]))
+    const counted = { bot: 0, web: 0 }
+    for (const line of server.lines.filter((l) => l.startsWith("coin "))) {
+        counted[line.match(/name=(\S+)/)[1]] = +line.match(/score=(\d+)/)[1]
+    }
+    assert(final, "the browser to see all coins collected")
+    const atBrowser = { bot: final.players.bot.score, web: final.players.web.score }
+    console.log(`  scores: server ${JSON.stringify(counted)}, browser ${JSON.stringify(atBrowser)}, `
+        + `bot ${JSON.stringify({ bot: atBot.bot, web: atBot.web })}; browser corrections ${final.corrections}`)
+    assert(counted.bot === atBot.bot && counted.web === atBot.web, "the bot to agree with the server")
+    assert(counted.bot === atBrowser.bot && counted.web === atBrowser.web, "the browser to agree with the server")
+    assert(counted.bot + counted.web === COINS, `${COINS} coins`)
+
+    server.child.kill()
+    await until("the browser to notice that the server is gone", () => browser.view().status.startsWith("Disconnected"))
+}
+
+const scenarios = {
+    "a browser player and a native bot play on one server": play,
+    async "an unreachable server ends in the error state"(context, name) {
+        const browser = await open(context, "?server=ws://127.0.0.1:1")
+        await until("the refusal", () => browser.view()?.status.startsWith("Disconnected"), 60_000)
+        await browser.page.screenshot({ path: join(shots, `net_game_web_error_${name}.png`) })
+    },
+    async "without ?server the page's host is used"(context) {
+        const browser = await open(context, "")
+        await until("the default address", () => browser.log.some((l) => l.includes("net_game server=ws://localhost:7777")), 60_000)
+    },
+}
+
+const LAUNCH = {
+    chromium: { args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] },
+    // headless Firefox has no WebGL: run it in a window (xvfb-run)
+    firefox: { headless: !process.env.DISPLAY, firefoxUserPrefs: { "webgl.force-enabled": true } },
+}
+const wanted = process.argv.slice(2)
+let failures = 0
+for (const name of wanted.length ? wanted : ["chromium", "firefox"]) {
+    const browser = await playwright[name].launch(LAUNCH[name])
+    console.log(`\n${name} ${browser.version()}`)
+    for (const [title, scenario] of Object.entries(scenarios)) {
+        const context = await browser.newContext({ viewport: { width: 960, height: 720 } })
+        const log = []
+        context.on("console", (m) => log.push(`${m.type()}: ${m.text()}`))
+        try {
+            await scenario(context, name)
+            console.log(`  ok    ${title}`)
+        } catch (e) {
+            failures++
+            console.log(`  FAIL  ${title}: ${e.message}`)
+            console.log(log.slice(-15).map((l) => `        ${l.slice(0, 300)}`).join("\n"))
+        } finally {
+            await context.close()
+            children.forEach((c) => c.kill())
+        }
+    }
+    await browser.close()
+}
+site.close()
+console.log(failures ? `\n${failures} failed` : "\nall passed")
+process.exit(failures ? 1 : 0)

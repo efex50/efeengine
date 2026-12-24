@@ -270,9 +270,7 @@ fn copy_dir(from: &Path, to: &Path) -> Result<()> {
 }
 
 /// For `dist` (web): packs the mods of `ex` against the game index at `index` and copies
-/// the packages into `dest`, plus `dest/index.txt` (the copied file names, sorted, one per line:
-/// the web build downloads that list and then each package). Does nothing when the example has no
-/// mods.
+/// the packages into `dest`. Does nothing when the example has no mods.
 pub fn pack_into(project: &Project, ex: &Example, index: &Path, dest: &Path) -> Result<()> {
     let mods = mod_folders(ex)?;
     if mods.is_empty() {
@@ -289,17 +287,11 @@ pub fn pack_into(project: &Project, ex: &Example, index: &Path, dest: &Path) -> 
     let out = project.target_dir.join("mods").join(&ex.dir);
     let written = pack_all(index, &mods, &out)?;
     std::fs::create_dir_all(dest).with_context(|| format!("creating {}", dest.display()))?;
-    let mut names = Vec::new();
     for p in written {
         let name = p.file_name().unwrap_or_default();
         let to = dest.join(name);
         std::fs::copy(&p, &to).with_context(|| format!("copying to {}", to.display()))?;
-        names.push(name.to_string_lossy().into_owned());
     }
-    names.sort();
-    let index_txt = dest.join("index.txt");
-    std::fs::write(&index_txt, names.iter().map(|n| format!("{n}\n")).collect::<String>())
-        .with_context(|| format!("writing {}", index_txt.display()))?;
     println!("mod packages: {}", dest.display());
     Ok(())
 }

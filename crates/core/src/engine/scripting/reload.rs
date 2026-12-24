@@ -50,6 +50,7 @@ enum Kind {
         files: Box<dyn efa::asm::FileSource>,
         assets: Vec<String>,
         hash: String,
+        user_provided: bool,
     },
 }
 
@@ -271,7 +272,7 @@ impl Scripting {
             };
             let old = remaining.remove(pos);
             let step = (|| -> Result<(ModuleId, FolderKept), ModError> {
-                let (built, folder) = match pending.remove(&old) {
+                let (mut built, folder) = match pending.remove(&old) {
                     Some(t) => match prepared.remove(&old) {
                         Some(b) => b,
                         None => (t.build)(self)?,
@@ -283,11 +284,24 @@ impl Scripting {
                             None => None,
                         };
                         match rebuilt {
-                            Some(r) => (r?, None),
-                            None => (Built { pkg: s.built.pkg.clone(), label: s.built.label.clone(), hash: s.built.hash.clone() }, None),
+                            Some(r) => (Built { user_provided: s.built.user_provided, ..r? }, None),
+                            None => (
+                                Built {
+                                    pkg: s.built.pkg.clone(),
+                                    label: s.built.label.clone(),
+                                    hash: s.built.hash.clone(),
+                                    user_provided: s.built.user_provided,
+                                },
+                                None,
+                            ),
                         }
                     }
                 };
+                // A version from a source says itself who provided it; one handed to
+                // `reload_mod_input` does not, so it keeps what the replaced mod was.
+                if matches!(target_info.get(&old), Some((None, _))) {
+                    built.user_provided |= saved.iter().any(|s| s.idx == old && s.built.user_provided);
+                }
                 let id = self.load_package_item(built, res, world, types)?;
                 Ok((id, folder))
             })();
@@ -386,8 +400,8 @@ impl Scripting {
         let r: Result<(ModuleId, FolderKept), ModError> = match kind {
             Kind::Pkg(b) => self.load_package_item(b, res, world, types).map(|id| (id, None)),
             #[cfg(feature = "efa")]
-            Kind::Folder { files, assets, hash } => match self.build_folder(&label, &*files, &assets, Some(hash)) {
-                Ok(b) => self.load_package_item(b, res, world, types).map(|id| (id, Some((files, assets)))),
+            Kind::Folder { files, assets, hash, user_provided } => match self.build_folder(&label, &*files, &assets, Some(hash)) {
+                Ok(b) => self.load_package_item(Built { user_provided, ..b }, res, world, types).map(|id| (id, Some((files, assets)))),
                 Err(e) => Err(e),
             },
         };
@@ -421,7 +435,7 @@ impl Scripting {
         let mut read: Vec<Cand> = Vec::new();
         for (si, src) in sources.iter_mut().enumerate() {
             let mut labels = BTreeSet::new();
-            for ModItem { label, body } in src.list() {
+            for ModItem { label, body, user_provided } in src.list() {
                 labels.insert(label.clone());
                 match body {
                     ModBody::Package(bytes) => match self.read_built(&label, &bytes) {
@@ -430,14 +444,15 @@ impl Scripting {
                             label,
                             manifest: b.pkg.manifest.clone(),
                             hash: b.hash.clone(),
-                            kind: Kind::Pkg(b),
+                            kind: Kind::Pkg(Built { user_provided, ..b }),
                         }),
                         Err(e) => report.failed.push((label, e)),
                     },
                     #[cfg(feature = "efa")]
                     ModBody::Folder { files, assets } => match Self::peek_folder(&*files) {
                         Ok((manifest, hash)) => {
-                            read.push(Cand { source: si, label, manifest, hash: hash.clone(), kind: Kind::Folder { files, assets, hash } })
+                            let kind = Kind::Folder { files, assets, hash: hash.clone(), user_provided };
+                            read.push(Cand { source: si, label, manifest, hash, kind })
                         }
                         Err(e) => report.failed.push((label, e)),
                     },
@@ -548,8 +563,8 @@ impl Scripting {
             let build: Build<'_> = Box::new(move |s: &mut Scripting| match kind {
                 Kind::Pkg(b) => Ok((b, None)),
                 #[cfg(feature = "efa")]
-                Kind::Folder { files, assets, hash } => {
-                    let b = s.build_folder(&blabel, &*files, &assets, Some(hash))?;
+                Kind::Folder { files, assets, hash, user_provided } => {
+                    let b = Built { user_provided, ..s.build_folder(&blabel, &*files, &assets, Some(hash))? };
                     Ok((b, Some((files, assets))))
                 }
             });

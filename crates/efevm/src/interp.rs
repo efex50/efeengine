@@ -3,6 +3,10 @@
 use crate::backend::{FiberStack, Frame, RunCx, invoke_host};
 use crate::imports::HostOk;
 use crate::module::Inst;
+use crate::num::{
+    f32_to_i32, f32_to_i64, f32_to_u32, f32_to_u64, f64_to_f32, f64_to_i32, f64_to_i64, f64_to_u32, f64_to_u64, i32_to_f32, i64_to_f32,
+    i64_to_f64, index, lo8, lo16, lo32, narrow, u32_to_f32, u64_to_f32, u64_to_f64, wide,
+};
 use crate::op::Op;
 use crate::trap::{Exit, Trap};
 use crate::types::PAGE_SIZE;
@@ -10,9 +14,27 @@ use crate::types::PAGE_SIZE;
 /// Bytes per extra budget unit for `memory.copy`, `memory.fill` and `memory.grow`.
 pub(crate) const BULK_UNIT_BYTES: u64 = 256;
 
+/// Register read. The verifier's `Register` rule makes the index valid.
+#[inline(always)]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "verify::verify_inst (VerifyError::Register): every register operand is < nregs, and a frame owns max(nregs, nparams) slots"
+)]
+fn reg(f: &[u64], r: u32) -> u64 {
+    f[index(r)]
+}
+/// Register write; same rule as [`reg`].
+#[inline(always)]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "verify::verify_inst (VerifyError::Register): every register operand is < nregs, and a frame owns max(nregs, nparams) slots"
+)]
+fn set_reg(f: &mut [u64], r: u32, v: u64) {
+    f[index(r)] = v;
+}
 #[inline(always)]
 fn f32v(x: u64) -> f32 {
-    f32::from_bits(x as u32)
+    f32::from_bits(lo32(x))
 }
 #[inline(always)]
 fn f64v(x: u64) -> f64 {
@@ -20,7 +42,7 @@ fn f64v(x: u64) -> f64 {
 }
 #[inline(always)]
 fn pf32(x: f32) -> u64 {
-    x.to_bits() as u64
+    u64::from(x.to_bits())
 }
 #[inline(always)]
 fn pf64(x: f64) -> u64 {
@@ -77,7 +99,7 @@ fn t_i32_f32_s(x: f32) -> Result<u64, Trap> {
     if x.is_nan() {
         Err(Trap::InvalidConversion)
     } else if x > -2147483904.0 && x < 2147483648.0 {
-        Ok(x as i32 as u32 as u64)
+        Ok(u64::from(f32_to_i32(x).cast_unsigned()))
     } else {
         Err(Trap::IntegerOverflow)
     }
@@ -86,7 +108,7 @@ fn t_i32_f32_u(x: f32) -> Result<u64, Trap> {
     if x.is_nan() {
         Err(Trap::InvalidConversion)
     } else if x > -1.0 && x < 4294967296.0 {
-        Ok(x as u32 as u64)
+        Ok(u64::from(f32_to_u32(x)))
     } else {
         Err(Trap::IntegerOverflow)
     }
@@ -95,7 +117,7 @@ fn t_i32_f64_s(x: f64) -> Result<u64, Trap> {
     if x.is_nan() {
         Err(Trap::InvalidConversion)
     } else if x > -2147483649.0 && x < 2147483648.0 {
-        Ok(x as i32 as u32 as u64)
+        Ok(u64::from(f64_to_i32(x).cast_unsigned()))
     } else {
         Err(Trap::IntegerOverflow)
     }
@@ -104,7 +126,7 @@ fn t_i32_f64_u(x: f64) -> Result<u64, Trap> {
     if x.is_nan() {
         Err(Trap::InvalidConversion)
     } else if x > -1.0 && x < 4294967296.0 {
-        Ok(x as u32 as u64)
+        Ok(u64::from(f64_to_u32(x)))
     } else {
         Err(Trap::IntegerOverflow)
     }
@@ -113,7 +135,7 @@ fn t_i64_f32_s(x: f32) -> Result<u64, Trap> {
     if x.is_nan() {
         Err(Trap::InvalidConversion)
     } else if (-9223372036854775808.0..9223372036854775808.0).contains(&x) {
-        Ok(x as i64 as u64)
+        Ok(f32_to_i64(x).cast_unsigned())
     } else {
         Err(Trap::IntegerOverflow)
     }
@@ -122,7 +144,7 @@ fn t_i64_f32_u(x: f32) -> Result<u64, Trap> {
     if x.is_nan() {
         Err(Trap::InvalidConversion)
     } else if x > -1.0 && x < 18446744073709551616.0 {
-        Ok(x as u64)
+        Ok(f32_to_u64(x))
     } else {
         Err(Trap::IntegerOverflow)
     }
@@ -131,7 +153,7 @@ fn t_i64_f64_s(x: f64) -> Result<u64, Trap> {
     if x.is_nan() {
         Err(Trap::InvalidConversion)
     } else if (-9223372036854775808.0..9223372036854775808.0).contains(&x) {
-        Ok(x as i64 as u64)
+        Ok(f64_to_i64(x).cast_unsigned())
     } else {
         Err(Trap::IntegerOverflow)
     }
@@ -140,7 +162,7 @@ fn t_i64_f64_u(x: f64) -> Result<u64, Trap> {
     if x.is_nan() {
         Err(Trap::InvalidConversion)
     } else if x > -1.0 && x < 18446744073709551616.0 {
-        Ok(x as u64)
+        Ok(f64_to_u64(x))
     } else {
         Err(Trap::IntegerOverflow)
     }
@@ -167,11 +189,11 @@ pub(crate) fn run<H, const STEP: bool>(cx: &mut RunCx<'_, H>, st: &mut FiberStac
     let (hosts, gmut, gmask, res_masks) = (*hosts, *gmut, *gmask, *res_masks);
     let nimports = data.imports.len();
     let mut func = *st_func;
-    let mut pc = *st_pc as usize;
-    let mut fp = *st_fp as usize;
+    let mut pc = index(*st_pc);
+    let mut fp = index(*st_fp);
 
     let empty: &[Inst] = &[];
-    let mut code: &[Inst] = match (func as usize).checked_sub(nimports).and_then(|i| data.functions.get(i)) {
+    let mut code: &[Inst] = match index(func).checked_sub(nimports).and_then(|i| data.functions.get(i)) {
         Some(f) => &f.code,
         None => empty,
     };
@@ -185,15 +207,15 @@ pub(crate) fn run<H, const STEP: bool>(cx: &mut RunCx<'_, H>, st: &mut FiberStac
     macro_rules! save {
         () => {{
             *st_func = func;
-            *st_pc = pc as u32;
-            *st_fp = fp as u32;
+            *st_pc = narrow(pc);
+            *st_fp = narrow(fp);
         }};
     }
     macro_rules! trap {
         ($t:expr) => {{
             let t: Trap = $t;
             trace.clear();
-            trace.push((func, (pc as u32).saturating_sub(1)));
+            trace.push((func, narrow(pc).saturating_sub(1)));
             for fr in frames.iter().rev() {
                 trace.push((fr.func, fr.pc.saturating_sub(1)));
             }
@@ -205,7 +227,7 @@ pub(crate) fn run<H, const STEP: bool>(cx: &mut RunCx<'_, H>, st: &mut FiberStac
     macro_rules! charge {
         ($units:expr) => {{
             let units: u64 = $units;
-            budget = budget.saturating_sub(units.min(i64::MAX as u64) as i64);
+            budget = budget.saturating_sub(i64::try_from(units).unwrap_or(i64::MAX));
         }};
     }
     macro_rules! tr {
@@ -216,79 +238,85 @@ pub(crate) fn run<H, const STEP: bool>(cx: &mut RunCx<'_, H>, st: &mut FiberStac
             }
         };
     }
-    macro_rules! ra {
-        ($i:expr) => {
-            f[$i.a as usize]
+    macro_rules! get {
+        ($r:expr) => {
+            reg(f, $r)
         };
+    }
+    macro_rules! set {
+        ($r:expr, $v:expr) => {{
+            let v = $v;
+            set_reg(f, $r, v);
+        }};
     }
     // d=a, x=b, y=c
     macro_rules! i32b {
         ($i:ident, |$x:ident, $y:ident| $e:expr) => {{
-            let $x = f[$i.b as usize] as u32;
-            let $y = f[$i.c as usize] as u32;
-            f[$i.a as usize] = ($e) as u64;
+            let $x = lo32(get!($i.b));
+            let $y = lo32(get!($i.c));
+            set!($i.a, u64::from($e));
         }};
     }
     macro_rules! i64b {
         ($i:ident, |$x:ident, $y:ident| $e:expr) => {{
-            let $x = f[$i.b as usize];
-            let $y = f[$i.c as usize];
-            f[$i.a as usize] = ($e) as u64;
+            let $x = get!($i.b);
+            let $y = get!($i.c);
+            set!($i.a, u64::from($e));
         }};
     }
     macro_rules! f32b {
         ($i:ident, |$x:ident, $y:ident| $e:expr) => {{
-            let $x = f32v(f[$i.b as usize]);
-            let $y = f32v(f[$i.c as usize]);
-            f[$i.a as usize] = ($e) as u64;
+            let $x = f32v(get!($i.b));
+            let $y = f32v(get!($i.c));
+            set!($i.a, u64::from($e));
         }};
     }
     macro_rules! f64b {
         ($i:ident, |$x:ident, $y:ident| $e:expr) => {{
-            let $x = f64v(f[$i.b as usize]);
-            let $y = f64v(f[$i.c as usize]);
-            f[$i.a as usize] = ($e) as u64;
+            let $x = f64v(get!($i.b));
+            let $y = f64v(get!($i.c));
+            set!($i.a, u64::from($e));
         }};
     }
     macro_rules! u32u {
         ($i:ident, |$x:ident| $e:expr) => {{
-            let $x = f[$i.b as usize] as u32;
-            f[$i.a as usize] = ($e) as u64;
+            let $x = lo32(get!($i.b));
+            set!($i.a, u64::from($e));
         }};
     }
     macro_rules! u64u {
         ($i:ident, |$x:ident| $e:expr) => {{
-            let $x = f[$i.b as usize];
-            f[$i.a as usize] = ($e) as u64;
+            let $x = get!($i.b);
+            set!($i.a, u64::from($e));
         }};
     }
     macro_rules! f32u {
         ($i:ident, |$x:ident| $e:expr) => {{
-            let $x = f32v(f[$i.b as usize]);
-            f[$i.a as usize] = ($e) as u64;
+            let $x = f32v(get!($i.b));
+            set!($i.a, u64::from($e));
         }};
     }
     macro_rules! f64u {
         ($i:ident, |$x:ident| $e:expr) => {{
-            let $x = f64v(f[$i.b as usize]);
-            f[$i.a as usize] = ($e) as u64;
+            let $x = f64v(get!($i.b));
+            set!($i.a, u64::from($e));
         }};
     }
     macro_rules! load {
         ($i:ident, $n:literal, |$x:ident| $e:expr) => {{
-            let $x = tr!(memory.load::<$n>(f[$i.b as usize], $i.c));
-            f[$i.a as usize] = $e;
+            let $x = tr!(memory.load::<$n>(get!($i.b), $i.c));
+            set!($i.a, $e);
         }};
     }
     macro_rules! store {
         ($i:ident, $n:literal, |$x:ident| $e:expr) => {{
-            let $x = f[$i.a as usize];
-            tr!(memory.store::<$n>(f[$i.b as usize], $i.c, $e));
+            let $x = get!($i.a);
+            tr!(memory.store::<$n>(get!($i.b), $i.c, $e));
         }};
     }
     macro_rules! jump {
         ($l:expr) => {{
-            pc = $l as usize;
+            pc = index($l);
         }};
     }
 
@@ -302,17 +330,19 @@ pub(crate) fn run<H, const STEP: bool>(cx: &mut RunCx<'_, H>, st: &mut FiberStac
                     save!();
                     return (Exit::OutOfBudget, budget);
                 }
-                budget -= c as i64;
+                // `budget > 0` and `c < 2^32`: cannot wrap.
+                budget = budget.wrapping_sub(i64::from(c));
             }
         }
         let inst: Inst = match code.get(pc) {
             Some(i) => *i,
             None => {
-                pc += 1;
+                pc = pc.wrapping_add(1);
                 trap!(Trap::Unreachable)
             }
         };
-        pc += 1;
+        // `code.get(pc)` succeeded, so `pc < code.len()`.
+        pc = pc.wrapping_add(1);
         match inst.op {
             Op::Nop => {}
             Op::Unreachable => trap!(Trap::Unreachable),
@@ -321,26 +351,27 @@ pub(crate) fn run<H, const STEP: bool>(cx: &mut RunCx<'_, H>, st: &mut FiberStac
                 return (Exit::Yield, budget);
             }
             Op::Ret => {
-                let base = inst.a as usize;
-                let nr = infos.get(func as usize).map_or(0, |i| i.nr as usize);
-                if base + nr > f.len() {
-                    trap!(Trap::OutOfBounds);
-                }
+                let base = index(inst.a);
+                let nr = infos.get(index(func)).map_or(0, |i| index(i.nr));
+                let Some(end) = base.checked_add(nr).filter(|&end| end <= f.len()) else { trap!(Trap::OutOfBounds) };
                 match frames.pop() {
                     None => {
                         results.clear();
-                        results.extend_from_slice(&f[base..base + nr]);
+                        results.extend_from_slice(f.get(base..end).unwrap_or_default());
                         save!();
                         return (Exit::Done, budget);
                     }
                     Some(fr) => {
-                        let dst = fr.fp as usize + fr.base as usize;
-                        regs.copy_within(fp + base..fp + base + nr, dst);
+                        // The caller's call window holds the results (`VerifyError::CallWindow`),
+                        // so source and destination lie inside `regs`; the sums are far below
+                        // `usize::MAX` because `regs.len() <= max_registers`.
+                        let dst = index(fr.fp).wrapping_add(index(fr.base));
+                        regs.copy_within(fp.wrapping_add(base)..fp.wrapping_add(end), dst);
                         regs.truncate(fp);
                         func = fr.func;
-                        pc = fr.pc as usize;
-                        fp = fr.fp as usize;
-                        code = match (func as usize).checked_sub(nimports).and_then(|i| data.functions.get(i)) {
+                        pc = index(fr.pc);
+                        fp = index(fr.fp);
+                        code = match index(func).checked_sub(nimports).and_then(|i| data.functions.get(i)) {
                             Some(fun) => &fun.code,
                             None => trap!(Trap::Unreachable),
                         };
@@ -354,50 +385,51 @@ pub(crate) fn run<H, const STEP: bool>(cx: &mut RunCx<'_, H>, st: &mut FiberStac
             }
             Op::Jmp => jump!(inst.a),
             Op::BrIf => {
-                if f[inst.a as usize] as u32 != 0 {
+                if lo32(get!(inst.a)) != 0 {
                     jump!(inst.b);
                 }
             }
             Op::BrIfz => {
-                if f[inst.a as usize] as u32 == 0 {
+                if lo32(get!(inst.a)) == 0 {
                     jump!(inst.b);
                 }
             }
             Op::BrTable => {
-                let idx = f[inst.a as usize] as u32 as usize;
-                let tab =
-                    match data.functions.get((func as usize).wrapping_sub(nimports)).and_then(|fun| fun.br_tables.get(inst.b as usize)) {
-                        Some(t) => t,
-                        None => trap!(Trap::Unreachable),
-                    };
+                let idx = index(lo32(get!(inst.a)));
+                let Some(tab) = data.functions.get(index(func).wrapping_sub(nimports)).and_then(|fun| fun.br_tables.get(index(inst.b)))
+                else {
+                    trap!(Trap::Unreachable)
+                };
                 let l = tab.targets.get(idx).copied().unwrap_or(tab.default);
                 jump!(l);
             }
             Op::Call | Op::CallIndirect => {
                 let (g, base) = if inst.op == Op::Call {
-                    (inst.a, inst.b as usize)
+                    (inst.a, index(inst.b))
                 } else {
-                    let idx = f[inst.b as usize] as u32 as usize;
+                    let idx = index(lo32(get!(inst.b)));
                     let g = match data.table.get(idx) {
                         Some(Some(g)) => *g,
                         _ => trap!(Trap::UndefinedElement),
                     };
-                    let want = type_canon.get(inst.a as usize).copied();
-                    let have = infos.get(g as usize).map(|i| i.canon);
+                    let want = type_canon.get(index(inst.a)).copied();
+                    let have = infos.get(index(g)).map(|i| i.canon);
                     if want.is_none() || want != have {
                         trap!(Trap::IndirectCallTypeMismatch);
                     }
-                    (g, inst.c as usize)
+                    (g, index(inst.c))
                 };
-                let info = match infos.get(g as usize) {
+                let info = match infos.get(index(g)) {
                     Some(i) => *i,
                     None => trap!(Trap::Unreachable),
                 };
-                let (np, nr) = (info.np as usize, info.nr as usize);
-                if base + np.max(nr) > f.len() {
+                let (np, nr) = (index(info.np), index(info.nr));
+                if base.checked_add(np.max(nr)).is_none_or(|end| end > f.len()) {
                     trap!(Trap::OutOfBounds);
                 }
-                if (g as usize) < nimports {
+                // `base + max(np, nr) <= f.len()`, checked just above.
+                let (args, rets) = (base..base.wrapping_add(np), base..base.wrapping_add(nr));
+                if index(g) < nimports {
                     // Host call.
                     scratch.clear();
                     scratch.resize(nr, 0);
@@ -411,14 +443,16 @@ pub(crate) fn run<H, const STEP: bool>(cx: &mut RunCx<'_, H>, st: &mut FiberStac
                         gmask,
                         fiber,
                         g,
-                        &f[base..base + np],
-                        &mut scratch[..],
+                        f.get(args).unwrap_or_default(),
+                        scratch,
                         &mut *charged_units,
                     );
                     charge!(std::mem::take(&mut *charged_units));
                     match r {
                         Ok(k) => {
-                            f[base..base + nr].copy_from_slice(&scratch[..nr]);
+                            if let Some(out) = f.get_mut(rets) {
+                                out.copy_from_slice(scratch);
+                            }
                             if k == HostOk::Yield {
                                 save!();
                                 return (Exit::Yield, budget);
@@ -427,25 +461,27 @@ pub(crate) fn run<H, const STEP: bool>(cx: &mut RunCx<'_, H>, st: &mut FiberStac
                         Err(t) => trap!(t),
                     }
                 } else {
-                    if frames.len() as u64 + 2 > limits.max_call_depth as u64 {
+                    if wide(frames.len()).saturating_add(2) > u64::from(limits.max_call_depth) {
                         trap!(Trap::StackOverflow);
                     }
-                    let size = (info.nregs as usize).max(np);
-                    let new_fp = fp + f.len();
-                    let total = new_fp + size;
-                    if total as u64 > limits.max_registers as u64 {
+                    let size = index(info.nregs).max(np);
+                    let new_fp = fp.saturating_add(f.len());
+                    let total = new_fp.saturating_add(size);
+                    if wide(total) > u64::from(limits.max_registers) {
                         trap!(Trap::StackOverflow);
                     }
                     if total > regs.capacity() && regs.try_reserve(total.saturating_sub(regs.len())).is_err() {
                         trap!(Trap::StackOverflow);
                     }
-                    frames.push(Frame { func, pc: pc as u32, fp: fp as u32, base: base as u32 });
+                    frames.push(Frame { func, pc: narrow(pc), fp: narrow(fp), base: narrow(base) });
                     regs.resize(total, 0);
-                    regs.copy_within(fp + base..fp + base + np, new_fp);
+                    // The arguments lie inside the caller's frame (checked above) and the
+                    // callee's frame starts after it, with at least `np` slots.
+                    regs.copy_within(fp.wrapping_add(args.start)..fp.wrapping_add(args.end), new_fp);
                     func = g;
                     fp = new_fp;
                     pc = 0;
-                    code = match data.functions.get(g as usize - nimports) {
+                    code = match data.functions.get(index(g).wrapping_sub(nimports)) {
                         Some(fun) => &fun.code,
                         None => trap!(Trap::Unreachable),
                     };
@@ -456,40 +492,39 @@ pub(crate) fn run<H, const STEP: bool>(cx: &mut RunCx<'_, H>, st: &mut FiberStac
                     };
                 }
             }
-            Op::ConstI32 | Op::ConstF32 => ra!(inst) = inst.b as u64,
-            Op::ConstI64 | Op::ConstF64 => ra!(inst) = inst.const_i64_value(),
-            Op::Mov => f[inst.a as usize] = f[inst.b as usize],
+            Op::ConstI32 | Op::ConstF32 => set!(inst.a, u64::from(inst.b)),
+            Op::ConstI64 | Op::ConstF64 => set!(inst.a, inst.const_i64_value()),
+            Op::Mov => set!(inst.a, get!(inst.b)),
             Op::Select => {
                 let (x, y) = inst.select_regs();
-                let v = if f[inst.b as usize] as u32 != 0 { f[x as usize] } else { f[y as usize] };
-                ra!(inst) = v;
+                set!(inst.a, if lo32(get!(inst.b)) != 0 { get!(x) } else { get!(y) });
             }
-            Op::GlobalGet => match globals.get(inst.b as usize) {
-                Some(v) => ra!(inst) = *v,
+            Op::GlobalGet => match globals.get(index(inst.b)) {
+                Some(v) => set!(inst.a, *v),
                 None => trap!(Trap::OutOfBounds),
             },
             Op::GlobalSet => {
-                let v = f[inst.b as usize];
-                match globals.get_mut(inst.a as usize) {
+                let v = get!(inst.b);
+                match globals.get_mut(index(inst.a)) {
                     Some(g) => *g = v,
                     None => trap!(Trap::OutOfBounds),
                 }
             }
-            Op::MemorySize => ra!(inst) = memory.size_pages(),
+            Op::MemorySize => set!(inst.a, memory.size_pages()),
             Op::MemoryGrow => {
-                let delta = f[inst.b as usize];
-                ra!(inst) = memory.grow(delta).unwrap_or(u64::MAX);
+                let delta = get!(inst.b);
+                set!(inst.a, memory.grow(delta).unwrap_or(u64::MAX));
                 // Cost 1 + pages * 65536 / 256, charged even when the grow fails.
                 charge!(delta.saturating_mul(PAGE_SIZE / BULK_UNIT_BYTES));
             }
             Op::MemoryCopy => {
-                let len = f[inst.c as usize];
-                tr!(memory.copy(ra!(inst), f[inst.b as usize], len));
+                let len = get!(inst.c);
+                tr!(memory.copy(get!(inst.a), get!(inst.b), len));
                 charge!(len / BULK_UNIT_BYTES);
             }
             Op::MemoryFill => {
-                let len = f[inst.c as usize];
-                tr!(memory.fill(ra!(inst), f[inst.b as usize] as u8, len));
+                let len = get!(inst.c);
+                tr!(memory.fill(get!(inst.a), lo8(get!(inst.b)), len));
                 charge!(len / BULK_UNIT_BYTES);
             }
 
@@ -498,41 +533,33 @@ pub(crate) fn run<H, const STEP: bool>(cx: &mut RunCx<'_, H>, st: &mut FiberStac
             Op::I32Sub => i32b!(inst, |x, y| x.wrapping_sub(y)),
             Op::I32Mul => i32b!(inst, |x, y| x.wrapping_mul(y)),
             Op::I32DivS => {
-                let (x, y) = (f[inst.b as usize] as u32 as i32, f[inst.c as usize] as u32 as i32);
-                if y == 0 {
-                    trap!(Trap::DivideByZero);
-                }
-                if x == i32::MIN && y == -1 {
-                    trap!(Trap::IntegerOverflow);
-                }
-                ra!(inst) = (x / y) as u32 as u64;
+                let (x, y) = (lo32(get!(inst.b)).cast_signed(), lo32(get!(inst.c)).cast_signed());
+                // `checked_div` is `None` for a zero divisor and for `MIN / -1`.
+                let Some(q) = x.checked_div(y) else { trap!(if y == 0 { Trap::DivideByZero } else { Trap::IntegerOverflow }) };
+                set!(inst.a, u64::from(q.cast_unsigned()));
             }
             Op::I32DivU => {
-                let (x, y) = (f[inst.b as usize] as u32, f[inst.c as usize] as u32);
-                if y == 0 {
-                    trap!(Trap::DivideByZero);
-                }
-                ra!(inst) = (x / y) as u64;
+                let Some(q) = lo32(get!(inst.b)).checked_div(lo32(get!(inst.c))) else { trap!(Trap::DivideByZero) };
+                set!(inst.a, u64::from(q));
             }
             Op::I32RemS => {
-                let (x, y) = (f[inst.b as usize] as u32 as i32, f[inst.c as usize] as u32 as i32);
+                let (x, y) = (lo32(get!(inst.b)).cast_signed(), lo32(get!(inst.c)).cast_signed());
                 if y == 0 {
                     trap!(Trap::DivideByZero);
                 }
-                ra!(inst) = x.wrapping_rem(y) as u32 as u64;
+                // `None` only for `MIN % -1`, whose remainder is 0.
+                let q = x.checked_rem(y).unwrap_or(0);
+                set!(inst.a, u64::from(q.cast_unsigned()));
             }
             Op::I32RemU => {
-                let (x, y) = (f[inst.b as usize] as u32, f[inst.c as usize] as u32);
-                if y == 0 {
-                    trap!(Trap::DivideByZero);
-                }
-                ra!(inst) = (x % y) as u64;
+                let Some(q) = lo32(get!(inst.b)).checked_rem(lo32(get!(inst.c))) else { trap!(Trap::DivideByZero) };
+                set!(inst.a, u64::from(q));
             }
             Op::I32And => i32b!(inst, |x, y| x & y),
             Op::I32Or => i32b!(inst, |x, y| x | y),
             Op::I32Xor => i32b!(inst, |x, y| x ^ y),
             Op::I32Shl => i32b!(inst, |x, y| x.wrapping_shl(y)),
-            Op::I32ShrS => i32b!(inst, |x, y| (x as i32).wrapping_shr(y) as u32),
+            Op::I32ShrS => i32b!(inst, |x, y| x.cast_signed().wrapping_shr(y).cast_unsigned()),
             Op::I32ShrU => i32b!(inst, |x, y| x.wrapping_shr(y)),
             Op::I32Rotl => i32b!(inst, |x, y| x.rotate_left(y & 31)),
             Op::I32Rotr => i32b!(inst, |x, y| x.rotate_right(y & 31)),
@@ -542,13 +569,13 @@ pub(crate) fn run<H, const STEP: bool>(cx: &mut RunCx<'_, H>, st: &mut FiberStac
             Op::I32Eqz => u32u!(inst, |x| x == 0),
             Op::I32Eq => i32b!(inst, |x, y| x == y),
             Op::I32Ne => i32b!(inst, |x, y| x != y),
-            Op::I32LtS => i32b!(inst, |x, y| (x as i32) < (y as i32)),
+            Op::I32LtS => i32b!(inst, |x, y| x.cast_signed() < y.cast_signed()),
             Op::I32LtU => i32b!(inst, |x, y| x < y),
-            Op::I32GtS => i32b!(inst, |x, y| (x as i32) > (y as i32)),
+            Op::I32GtS => i32b!(inst, |x, y| x.cast_signed() > y.cast_signed()),
             Op::I32GtU => i32b!(inst, |x, y| x > y),
-            Op::I32LeS => i32b!(inst, |x, y| (x as i32) <= (y as i32)),
+            Op::I32LeS => i32b!(inst, |x, y| x.cast_signed() <= y.cast_signed()),
             Op::I32LeU => i32b!(inst, |x, y| x <= y),
-            Op::I32GeS => i32b!(inst, |x, y| (x as i32) >= (y as i32)),
+            Op::I32GeS => i32b!(inst, |x, y| x.cast_signed() >= y.cast_signed()),
             Op::I32GeU => i32b!(inst, |x, y| x >= y),
 
             // ---- i64 ----
@@ -556,76 +583,68 @@ pub(crate) fn run<H, const STEP: bool>(cx: &mut RunCx<'_, H>, st: &mut FiberStac
             Op::I64Sub => i64b!(inst, |x, y| x.wrapping_sub(y)),
             Op::I64Mul => i64b!(inst, |x, y| x.wrapping_mul(y)),
             Op::I64DivS => {
-                let (x, y) = (f[inst.b as usize] as i64, f[inst.c as usize] as i64);
-                if y == 0 {
-                    trap!(Trap::DivideByZero);
-                }
-                if x == i64::MIN && y == -1 {
-                    trap!(Trap::IntegerOverflow);
-                }
-                ra!(inst) = (x / y) as u64;
+                let (x, y) = (get!(inst.b).cast_signed(), get!(inst.c).cast_signed());
+                // `checked_div` is `None` for a zero divisor and for `MIN / -1`.
+                let Some(q) = x.checked_div(y) else { trap!(if y == 0 { Trap::DivideByZero } else { Trap::IntegerOverflow }) };
+                set!(inst.a, q.cast_unsigned());
             }
             Op::I64DivU => {
-                let (x, y) = (f[inst.b as usize], f[inst.c as usize]);
-                if y == 0 {
-                    trap!(Trap::DivideByZero);
-                }
-                ra!(inst) = x / y;
+                let Some(q) = get!(inst.b).checked_div(get!(inst.c)) else { trap!(Trap::DivideByZero) };
+                set!(inst.a, q);
             }
             Op::I64RemS => {
-                let (x, y) = (f[inst.b as usize] as i64, f[inst.c as usize] as i64);
+                let (x, y) = (get!(inst.b).cast_signed(), get!(inst.c).cast_signed());
                 if y == 0 {
                     trap!(Trap::DivideByZero);
                 }
-                ra!(inst) = x.wrapping_rem(y) as u64;
+                // `None` only for `MIN % -1`, whose remainder is 0.
+                let q = x.checked_rem(y).unwrap_or(0);
+                set!(inst.a, q.cast_unsigned());
             }
             Op::I64RemU => {
-                let (x, y) = (f[inst.b as usize], f[inst.c as usize]);
-                if y == 0 {
-                    trap!(Trap::DivideByZero);
-                }
-                ra!(inst) = x % y;
+                let Some(q) = get!(inst.b).checked_rem(get!(inst.c)) else { trap!(Trap::DivideByZero) };
+                set!(inst.a, q);
             }
             Op::I64And => i64b!(inst, |x, y| x & y),
             Op::I64Or => i64b!(inst, |x, y| x | y),
             Op::I64Xor => i64b!(inst, |x, y| x ^ y),
-            Op::I64Shl => i64b!(inst, |x, y| x.wrapping_shl(y as u32)),
-            Op::I64ShrS => i64b!(inst, |x, y| (x as i64).wrapping_shr(y as u32) as u64),
-            Op::I64ShrU => i64b!(inst, |x, y| x.wrapping_shr(y as u32)),
-            Op::I64Rotl => i64b!(inst, |x, y| x.rotate_left((y & 63) as u32)),
-            Op::I64Rotr => i64b!(inst, |x, y| x.rotate_right((y & 63) as u32)),
+            Op::I64Shl => i64b!(inst, |x, y| x.wrapping_shl(lo32(y))),
+            Op::I64ShrS => i64b!(inst, |x, y| x.cast_signed().wrapping_shr(lo32(y)).cast_unsigned()),
+            Op::I64ShrU => i64b!(inst, |x, y| x.wrapping_shr(lo32(y))),
+            Op::I64Rotl => i64b!(inst, |x, y| x.rotate_left(lo32(y & 63))),
+            Op::I64Rotr => i64b!(inst, |x, y| x.rotate_right(lo32(y & 63))),
             Op::I64Clz => u64u!(inst, |x| x.leading_zeros()),
             Op::I64Ctz => u64u!(inst, |x| x.trailing_zeros()),
             Op::I64Popcnt => u64u!(inst, |x| x.count_ones()),
             Op::I64Eqz => u64u!(inst, |x| x == 0),
             Op::I64Eq => i64b!(inst, |x, y| x == y),
             Op::I64Ne => i64b!(inst, |x, y| x != y),
-            Op::I64LtS => i64b!(inst, |x, y| (x as i64) < (y as i64)),
+            Op::I64LtS => i64b!(inst, |x, y| x.cast_signed() < y.cast_signed()),
             Op::I64LtU => i64b!(inst, |x, y| x < y),
-            Op::I64GtS => i64b!(inst, |x, y| (x as i64) > (y as i64)),
+            Op::I64GtS => i64b!(inst, |x, y| x.cast_signed() > y.cast_signed()),
             Op::I64GtU => i64b!(inst, |x, y| x > y),
-            Op::I64LeS => i64b!(inst, |x, y| (x as i64) <= (y as i64)),
+            Op::I64LeS => i64b!(inst, |x, y| x.cast_signed() <= y.cast_signed()),
             Op::I64LeU => i64b!(inst, |x, y| x <= y),
-            Op::I64GeS => i64b!(inst, |x, y| (x as i64) >= (y as i64)),
+            Op::I64GeS => i64b!(inst, |x, y| x.cast_signed() >= y.cast_signed()),
             Op::I64GeU => i64b!(inst, |x, y| x >= y),
 
             // ---- loads / stores ----
-            Op::I32Load | Op::F32Load => load!(inst, 4, |b| u32::from_le_bytes(b) as u64),
+            Op::I32Load | Op::F32Load => load!(inst, 4, |b| u64::from(u32::from_le_bytes(b))),
             Op::I64Load | Op::F64Load => load!(inst, 8, |b| u64::from_le_bytes(b)),
             Op::I32Store | Op::F32Store | Op::I64Store32 => {
-                store!(inst, 4, |v| (v as u32).to_le_bytes())
+                store!(inst, 4, |v| lo32(v).to_le_bytes());
             }
             Op::I64Store | Op::F64Store => store!(inst, 8, |v| v.to_le_bytes()),
-            Op::I32Load8S => load!(inst, 1, |b| b[0] as i8 as i32 as u32 as u64),
-            Op::I32Load8U | Op::I64Load8U => load!(inst, 1, |b| b[0] as u64),
-            Op::I32Load16S => load!(inst, 2, |b| i16::from_le_bytes(b) as i32 as u32 as u64),
-            Op::I32Load16U | Op::I64Load16U => load!(inst, 2, |b| u16::from_le_bytes(b) as u64),
-            Op::I64Load8S => load!(inst, 1, |b| b[0] as i8 as i64 as u64),
-            Op::I64Load16S => load!(inst, 2, |b| i16::from_le_bytes(b) as i64 as u64),
-            Op::I64Load32S => load!(inst, 4, |b| i32::from_le_bytes(b) as i64 as u64),
-            Op::I64Load32U => load!(inst, 4, |b| u32::from_le_bytes(b) as u64),
-            Op::I32Store8 | Op::I64Store8 => store!(inst, 1, |v| [v as u8]),
-            Op::I32Store16 | Op::I64Store16 => store!(inst, 2, |v| (v as u16).to_le_bytes()),
+            Op::I32Load8S => load!(inst, 1, |b| u64::from(i32::from(i8::from_le_bytes(b)).cast_unsigned())),
+            Op::I32Load8U | Op::I64Load8U => load!(inst, 1, |b| u64::from(u8::from_le_bytes(b))),
+            Op::I32Load16S => load!(inst, 2, |b| u64::from(i32::from(i16::from_le_bytes(b)).cast_unsigned())),
+            Op::I32Load16U | Op::I64Load16U => load!(inst, 2, |b| u64::from(u16::from_le_bytes(b))),
+            Op::I64Load8S => load!(inst, 1, |b| i64::from(i8::from_le_bytes(b)).cast_unsigned()),
+            Op::I64Load16S => load!(inst, 2, |b| i64::from(i16::from_le_bytes(b)).cast_unsigned()),
+            Op::I64Load32S => load!(inst, 4, |b| i64::from(i32::from_le_bytes(b)).cast_unsigned()),
+            Op::I64Load32U => load!(inst, 4, |b| u64::from(u32::from_le_bytes(b))),
+            Op::I32Store8 | Op::I64Store8 => store!(inst, 1, |v| [lo8(v)]),
+            Op::I32Store16 | Op::I64Store16 => store!(inst, 2, |v| lo16(v).to_le_bytes()),
 
             // ---- f32 ----
             Op::F32Add => f32b!(inst, |x, y| pf32(x + y)),
@@ -672,44 +691,44 @@ pub(crate) fn run<H, const STEP: bool>(cx: &mut RunCx<'_, H>, st: &mut FiberStac
             Op::F64Ge => f64b!(inst, |x, y| x >= y),
 
             // ---- width conversions ----
-            Op::I32WrapI64 => u64u!(inst, |x| x as u32),
-            Op::I64ExtendI32S => u32u!(inst, |x| x as i32 as i64),
+            Op::I32WrapI64 => u64u!(inst, |x| lo32(x)),
+            Op::I64ExtendI32S => u32u!(inst, |x| i64::from(x.cast_signed()).cast_unsigned()),
             Op::I64ExtendI32U => u32u!(inst, |x| x),
-            Op::I32Extend8S => u32u!(inst, |x| x as i8 as i32 as u32),
-            Op::I32Extend16S => u32u!(inst, |x| x as i16 as i32 as u32),
-            Op::I64Extend8S => u64u!(inst, |x| x as i8 as i64),
-            Op::I64Extend16S => u64u!(inst, |x| x as i16 as i64),
-            Op::I64Extend32S => u64u!(inst, |x| x as i32 as i64),
+            Op::I32Extend8S => u32u!(inst, |x| i32::from(lo8(u64::from(x)).cast_signed()).cast_unsigned()),
+            Op::I32Extend16S => u32u!(inst, |x| i32::from(lo16(u64::from(x)).cast_signed()).cast_unsigned()),
+            Op::I64Extend8S => u64u!(inst, |x| i64::from(lo8(x).cast_signed()).cast_unsigned()),
+            Op::I64Extend16S => u64u!(inst, |x| i64::from(lo16(x).cast_signed()).cast_unsigned()),
+            Op::I64Extend32S => u64u!(inst, |x| i64::from(lo32(x).cast_signed()).cast_unsigned()),
 
             // ---- trunc ----
-            Op::I32TruncF32S => ra!(inst) = tr!(t_i32_f32_s(f32v(f[inst.b as usize]))),
-            Op::I32TruncF32U => ra!(inst) = tr!(t_i32_f32_u(f32v(f[inst.b as usize]))),
-            Op::I32TruncF64S => ra!(inst) = tr!(t_i32_f64_s(f64v(f[inst.b as usize]))),
-            Op::I32TruncF64U => ra!(inst) = tr!(t_i32_f64_u(f64v(f[inst.b as usize]))),
-            Op::I64TruncF32S => ra!(inst) = tr!(t_i64_f32_s(f32v(f[inst.b as usize]))),
-            Op::I64TruncF32U => ra!(inst) = tr!(t_i64_f32_u(f32v(f[inst.b as usize]))),
-            Op::I64TruncF64S => ra!(inst) = tr!(t_i64_f64_s(f64v(f[inst.b as usize]))),
-            Op::I64TruncF64U => ra!(inst) = tr!(t_i64_f64_u(f64v(f[inst.b as usize]))),
-            Op::I32TruncSatF32S => f32u!(inst, |x| x as i32 as u32),
-            Op::I32TruncSatF32U => f32u!(inst, |x| x as u32),
-            Op::I32TruncSatF64S => f64u!(inst, |x| x as i32 as u32),
-            Op::I32TruncSatF64U => f64u!(inst, |x| x as u32),
-            Op::I64TruncSatF32S => f32u!(inst, |x| x as i64),
-            Op::I64TruncSatF32U => f32u!(inst, |x| x as u64),
-            Op::I64TruncSatF64S => f64u!(inst, |x| x as i64),
-            Op::I64TruncSatF64U => f64u!(inst, |x| x as u64),
+            Op::I32TruncF32S => set!(inst.a, tr!(t_i32_f32_s(f32v(get!(inst.b))))),
+            Op::I32TruncF32U => set!(inst.a, tr!(t_i32_f32_u(f32v(get!(inst.b))))),
+            Op::I32TruncF64S => set!(inst.a, tr!(t_i32_f64_s(f64v(get!(inst.b))))),
+            Op::I32TruncF64U => set!(inst.a, tr!(t_i32_f64_u(f64v(get!(inst.b))))),
+            Op::I64TruncF32S => set!(inst.a, tr!(t_i64_f32_s(f32v(get!(inst.b))))),
+            Op::I64TruncF32U => set!(inst.a, tr!(t_i64_f32_u(f32v(get!(inst.b))))),
+            Op::I64TruncF64S => set!(inst.a, tr!(t_i64_f64_s(f64v(get!(inst.b))))),
+            Op::I64TruncF64U => set!(inst.a, tr!(t_i64_f64_u(f64v(get!(inst.b))))),
+            Op::I32TruncSatF32S => f32u!(inst, |x| f32_to_i32(x).cast_unsigned()),
+            Op::I32TruncSatF32U => f32u!(inst, |x| f32_to_u32(x)),
+            Op::I32TruncSatF64S => f64u!(inst, |x| f64_to_i32(x).cast_unsigned()),
+            Op::I32TruncSatF64U => f64u!(inst, |x| f64_to_u32(x)),
+            Op::I64TruncSatF32S => f32u!(inst, |x| f32_to_i64(x).cast_unsigned()),
+            Op::I64TruncSatF32U => f32u!(inst, |x| f32_to_u64(x)),
+            Op::I64TruncSatF64S => f64u!(inst, |x| f64_to_i64(x).cast_unsigned()),
+            Op::I64TruncSatF64U => f64u!(inst, |x| f64_to_u64(x)),
 
             // ---- convert / demote / promote / reinterpret ----
-            Op::F32ConvertI32S => u32u!(inst, |x| pf32(x as i32 as f32)),
-            Op::F32ConvertI32U => u32u!(inst, |x| pf32(x as f32)),
-            Op::F32ConvertI64S => u64u!(inst, |x| pf32(x as i64 as f32)),
-            Op::F32ConvertI64U => u64u!(inst, |x| pf32(x as f32)),
-            Op::F64ConvertI32S => u32u!(inst, |x| pf64(x as i32 as f64)),
-            Op::F64ConvertI32U => u32u!(inst, |x| pf64(x as f64)),
-            Op::F64ConvertI64S => u64u!(inst, |x| pf64(x as i64 as f64)),
-            Op::F64ConvertI64U => u64u!(inst, |x| pf64(x as f64)),
-            Op::F32DemoteF64 => f64u!(inst, |x| pf32(x as f32)),
-            Op::F64PromoteF32 => f32u!(inst, |x| pf64(x as f64)),
+            Op::F32ConvertI32S => u32u!(inst, |x| pf32(i32_to_f32(x.cast_signed()))),
+            Op::F32ConvertI32U => u32u!(inst, |x| pf32(u32_to_f32(x))),
+            Op::F32ConvertI64S => u64u!(inst, |x| pf32(i64_to_f32(x.cast_signed()))),
+            Op::F32ConvertI64U => u64u!(inst, |x| pf32(u64_to_f32(x))),
+            Op::F64ConvertI32S => u32u!(inst, |x| pf64(f64::from(x.cast_signed()))),
+            Op::F64ConvertI32U => u32u!(inst, |x| pf64(f64::from(x))),
+            Op::F64ConvertI64S => u64u!(inst, |x| pf64(i64_to_f64(x.cast_signed()))),
+            Op::F64ConvertI64U => u64u!(inst, |x| pf64(u64_to_f64(x))),
+            Op::F32DemoteF64 => f64u!(inst, |x| pf32(f64_to_f32(x))),
+            Op::F64PromoteF32 => f32u!(inst, |x| pf64(f64::from(x))),
             Op::I32ReinterpretF32 | Op::F32ReinterpretI32 => u64u!(inst, |x| x & 0xFFFF_FFFF),
             Op::I64ReinterpretF64 | Op::F64ReinterpretI64 => u64u!(inst, |x| x),
         }

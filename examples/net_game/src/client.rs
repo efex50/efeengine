@@ -1,29 +1,36 @@
 //! The client: input (keyboard or bot), sprites for what the server sends, and the HUD.
 
 use std::collections::BTreeMap;
-use std::net::{SocketAddr, ToSocketAddrs};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use efeengine_core::prelude::*;
 use efeengine_multiplayer::protocol::Reason;
+#[cfg(not(target_family = "wasm"))]
 use efeengine_multiplayer::transport::tcp::TcpClient;
-use efeengine_multiplayer::{ClientSession, ClientStatus, LocalInput, MultiplayerPlugin, client_system, register_systems};
+#[cfg(not(target_family = "wasm"))]
+use efeengine_multiplayer::transport::udp::{UdpConfig, UdpTransport};
+use efeengine_multiplayer::transport::websocket::WebSocketClient;
+use efeengine_multiplayer::{ClientSession, ClientStatus, LocalInput, MultiplayerPlugin, Transport, client_system, register_systems};
 use efeengine_world_ui::{Anchor2D, Text2D, WorldUiPlugin};
 
+use crate::hud::{Hud, TAG_LIFT, TAG_SIZE, name_tags};
 use crate::{Clock, Coin, HALF, Input, NAME_LEN, Player};
 
 const TILE: f32 = 16.0;
+/// Ticks a bot keeps its place before it picks the next.
+const WANDER_EVERY: u64 = 240;
 pub const ZOOM: f32 = 2.0;
-/// Window size in pixels: the arena plus a strip for the HUD above and below.
-pub const WINDOW: (u32, u32) = (960, 720);
+/// Window size in pixels: the arena and the strip below it.
+pub const WINDOW: (u32, u32) = (960, 680);
 /// How long a headless client stays after the last coin, so that the others see it too.
 const LINGER: f64 = 1.0;
 const COLOURS: [[f32; 4]; 4] = [[1.0, 1.0, 1.0, 1.0], [1.0, 0.55, 0.45, 1.0], [0.55, 1.0, 0.55, 1.0], [1.0, 0.85, 0.3, 1.0]];
 
 pub struct Options {
+    /// `tcp`, `udp` or `ws`; only `ws` in the browser.
     pub transport: String,
-    /// `host:port`.
+    /// `host:port`, or a `ws://` URL for `ws`.
     pub connect: String,
     pub name: String,
     /// Walk to the coins by itself.
@@ -33,6 +40,9 @@ pub struct Options {
     /// Quit after this long; 0 = never.
     pub seconds: f64,
 }
+
+/// A direction that replaces the keyboard and the bot while this resource exists (tests).
+pub struct Steer(pub Vec2);
 
 /// Set when a headless client could not finish.
 #[derive(Clone, Default)]
@@ -44,8 +54,8 @@ impl Failed {
     }
 }
 
-struct Settings {
-    address: String,
+pub(crate) struct Settings {
+    pub(crate) address: String,
     name: [u8; NAME_LEN],
     bot: bool,
     headless: bool,
@@ -60,23 +70,18 @@ struct Assets {
     coins: TextureHandle,
 }
 
-#[derive(Clone, Copy)]
-struct Hud {
-    scores: Entity,
-    status: Entity,
-    message: Entity,
-}
-
 /// What this client has seen, for the report of a headless run.
 #[derive(Default)]
-struct Seen {
+pub(crate) struct Seen {
     /// By slot: name, score, path length walked and last position.
     players: BTreeMap<u32, (String, u32, f32, Vec2)>,
-    played: bool,
+    pub(crate) played: bool,
     done_since: Option<f64>,
 }
 
-fn resolve(address: &str) -> Result<SocketAddr, String> {
+#[cfg(not(target_family = "wasm"))]
+fn resolve(address: &str) -> Result<std::net::SocketAddr, String> {
+    use std::net::ToSocketAddrs;
     address
         .to_socket_addrs()
         .map_err(|e| format!("bad address {address:?}: {e}"))?
@@ -84,17 +89,25 @@ fn resolve(address: &str) -> Result<SocketAddr, String> {
         .ok_or_else(|| format!("{address:?} has no address"))
 }
 
-fn connect(engine: &mut Engine, options: &Options) -> Result<(), String> {
-    let addr = resolve(&options.connect)?;
-    let config = crate::config(1);
-    match options.transport.as_str() {
-        "tcp" => {
-            let transport = TcpClient::connect(addr).map_err(|e| format!("cannot connect to {addr}: {e}"))?;
-            engine.add_plugin(MultiplayerPlugin::<Input>::client(transport, config)).map_err(|e| e.to_string())?;
-        }
-        other => return Err(format!("unknown transport {other:?} (available: tcp)")),
-    }
+fn add<T: Transport + 'static>(engine: &mut Engine, transport: T) -> Result<(), String> {
+    engine.add_plugin(MultiplayerPlugin::<Input>::client(transport, crate::config(1))).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+fn connect(engine: &mut Engine, options: &Options) -> Result<(), String> {
+    let server = &options.connect;
+    let failed = |e: &dyn std::fmt::Display| format!("cannot connect to {server}: {e}");
+    match options.transport.as_str() {
+        "ws" => {
+            let url = if server.contains("://") { server.clone() } else { format!("ws://{server}/") };
+            add(engine, WebSocketClient::connect(&url).map_err(|e| failed(&e))?)
+        }
+        #[cfg(not(target_family = "wasm"))]
+        "tcp" => add(engine, TcpClient::connect(resolve(server)?).map_err(|e| failed(&e))?),
+        #[cfg(not(target_family = "wasm"))]
+        "udp" => add(engine, UdpTransport::connect(resolve(server)?, UdpConfig::default()).map_err(|e| failed(&e))?),
+        other => Err(format!("unknown transport {other:?} (available: tcp, udp, ws)")),
+    }
 }
 
 /// Set up a client engine, windowed or headless.
@@ -115,7 +128,7 @@ pub fn setup(engine: &mut Engine, options: &Options, headless: bool) -> Result<F
     register_systems!(engine, [read_input, report, quit_on_escape]);
     if !headless {
         setup_scene(engine)?;
-        register_systems!(engine, [dress, update_hud]);
+        register_systems!(engine, [dress, crate::hud::update_hud, fit_camera]);
     }
     Ok(failed)
 }
@@ -143,8 +156,7 @@ fn setup_scene(engine: &mut Engine) -> Result<(), String> {
             world.spawn((Transform::from_position(at), sprite));
         }
     }
-    let mut line = |y: f32, size: f32| world.spawn((Anchor2D::point(vec2(0.0, y)), Text2D { size, bold: true, ..Default::default() }));
-    let hud = Hud { scores: line(HALF.y + 10.0, 22.0), status: line(-HALF.y - 10.0, 16.0), message: line(0.0, 30.0) };
+    let hud = Hud::spawn(world);
     engine.insert_resource(hud);
     engine.add_plugin(WorldUiPlugin).map_err(|e| e.to_string())?;
     engine.set_renderer_2d(SpriteRenderer::new());
@@ -163,7 +175,10 @@ pub fn read_input(cx: &mut Ctx<'_>) {
     let Some(settings) = cx.resources.get::<Settings>() else { return };
     let (name, bot) = (settings.name, settings.bot);
     drop(settings);
-    let dir = if bot {
+    let steer = cx.resources.get::<Steer>().map(|s| s.0);
+    let dir = if let Some(dir) = steer {
+        dir
+    } else if bot {
         bot_direction(cx)
     } else {
         let input = cx.game_input();
@@ -176,21 +191,62 @@ pub fn read_input(cx: &mut Ctx<'_>) {
     cx.resources.insert(LocalInput(Input { dir: dir.normalize_or_zero(), name }));
 }
 
-/// Towards the nearest coin that no other player is closer to, else the nearest one.
+/// Where a bot walks. Only its direction goes to the server, as with a keyboard.
 fn bot_direction(cx: &Ctx<'_>) -> Vec2 {
     let Some(avatar) = cx.resources.get::<ClientSession<Input>>().and_then(|s| s.avatar()) else { return Vec2::ZERO };
     let Ok(from) = cx.world.get::<&Transform>(avatar).map(|t| t.position) else { return Vec2::ZERO };
-    let others: Vec<Vec2> =
-        cx.world.query::<(Entity, &Transform, &Player)>().iter().filter(|(e, ..)| *e != avatar).map(|(_, t, _)| t.position).collect();
-    cx.world
-        .query::<(&Transform, &Coin)>()
+    let Ok(slot) = cx.world.get::<&Player>(avatar).map(|p| p.slot) else { return Vec2::ZERO };
+    let others: Vec<(Vec2, u32)> = cx
+        .world
+        .query::<(Entity, &Transform, &Player)>()
         .iter()
-        .map(|(t, _)| t.position)
-        .min_by_key(|c| {
-            let lost = others.iter().any(|o| o.distance(*c) < from.distance(*c));
-            (lost, from.distance(*c) as u32)
-        })
-        .map_or(Vec2::ZERO, |c| c - from)
+        .filter(|(e, ..)| *e != avatar)
+        .map(|(_, t, p)| (t.position, p.slot))
+        .collect();
+    let coins: Vec<Vec2> = cx.world.query::<(&Transform, &Coin)>().iter().map(|(t, _)| t.position).collect();
+    // A new place every few seconds, at a different moment for each bot.
+    let turn = cx.resources.get::<Clock>().map_or(0, |c| c.0.wrapping_add(u64::from(slot) * 37) / WANDER_EVERY);
+    let spot = spread_point(slot.wrapping_add((turn % 97) as u32 * 61));
+    bot_target((from, slot), &others, &coins, spot) - from
+}
+
+/// The nearest coin nobody else is closer to (the lower slot wins a tie). Without one, a bot in
+/// a crowd goes to `spot`, a place of its own, so that bots do not chase one coin in a clump; with at
+/// least as many coins as other players it goes for the nearest coin all the same.
+fn bot_target((from, slot): (Vec2, u32), others: &[(Vec2, u32)], coins: &[Vec2], spot: Vec2) -> Vec2 {
+    let nearest = |mine_only: bool| {
+        coins
+            .iter()
+            .copied()
+            .filter(|c| {
+                let mine = (from.distance(*c), slot);
+                !mine_only || others.iter().all(|&(at, other)| (at.distance(*c), other) > mine)
+            })
+            .min_by(|a, b| from.distance(*a).total_cmp(&from.distance(*b)))
+    };
+    let few_players = others.len() <= coins.len();
+    nearest(true).or_else(|| nearest(false).filter(|_| few_players)).unwrap_or(if from.distance(spot) < 3.0 { from } else { spot })
+}
+
+/// Points spread evenly over the arena (a low-discrepancy sequence).
+fn spread_point(index: u32) -> Vec2 {
+    let n = index as f32 + 1.0;
+    let unit = vec2((n * 0.754_877_7).fract(), (n * 0.569_840_3).fract());
+    (unit * 2.0 - Vec2::ONE) * (HALF - Vec2::splat(16.0))
+}
+
+/// Keep the whole arena in view whatever the size of the window or canvas, its top at the top
+/// edge: space left over is below, with the status line.
+#[client_system]
+pub fn fit_camera(cx: &mut Ctx<'_>) {
+    let (width, height) = cx.window.size;
+    let zoom = ZOOM * (width as f32 / WINDOW.0 as f32).min(height as f32 / WINDOW.1 as f32);
+    if zoom > 0.0 {
+        for (camera, transform) in cx.world.query_mut::<(&mut Camera, &mut Transform)>() {
+            camera.zoom = zoom;
+            transform.position.y = HALF.y - height as f32 / (2.0 * zoom);
+        }
+    }
 }
 
 /// Give replicated entities their looks. Components added here are the client's own.
@@ -204,12 +260,10 @@ pub fn dress(cx: &mut Ctx<'_>) {
     for (e, slot) in new_players {
         let color = COLOURS[slot as usize % COLOURS.len()];
         let sprite = Sprite { color, layer: 2, ..Sprite::new(assets.player) }.with_size(Vec2::splat(TILE));
-        let label = Text2D { size: 14.0, color, bold: true, ..Default::default() };
-        let _ = cx.world.insert(e, (sprite, label, Anchor2D::entity(e).with_offset(vec2(0.0, -24.0))));
+        let label = Text2D { size: TAG_SIZE, color, bold: true, ..Default::default() };
+        let _ = cx.world.insert(e, (sprite, label, Anchor2D::entity(e).with_offset(vec2(0.0, -TAG_LIFT))));
     }
-    for (p, text) in cx.world.query_mut::<(&Player, &mut Text2D)>() {
-        text.text = p.display_name();
-    }
+    name_tags(cx);
 
     let new_coins: Vec<Entity> = cx.world.query::<(Entity, &Coin)>().without::<&Sprite>().iter().map(|(e, _)| e).collect();
     for e in new_coins {
@@ -220,15 +274,8 @@ pub fn dress(cx: &mut Ctx<'_>) {
     }
 }
 
-/// The round trip, estimated from how far the client runs ahead of the newest server state it
-/// has: that is the round trip plus the two ticks of margin it keeps.
-fn ping_ms(session: &ClientSession<Input>, dt: f32) -> u32 {
-    let lead = session.server_tick().map_or(0, |s| session.tick().wrapping_sub(s) as i32);
-    ((lead - 2).max(0) as f32 * dt * 1000.0).round() as u32
-}
-
 /// What to tell the player when not playing.
-fn message(status: ClientStatus, played: bool, address: &str) -> Option<String> {
+pub(crate) fn message(status: ClientStatus, played: bool, address: &str) -> Option<String> {
     match status {
         ClientStatus::Playing => None,
         ClientStatus::Connecting => Some(format!("Connecting to {address} ...")),
@@ -238,33 +285,6 @@ fn message(status: ClientStatus, played: bool, address: &str) -> Option<String> 
         ClientStatus::Disconnected(Reason::Quit) => Some("The server closed the connection".into()),
         ClientStatus::Disconnected(reason) => Some(format!("Disconnected ({reason:?})")),
     }
-}
-
-#[client_system(stage = PostUpdate)]
-pub fn update_hud(cx: &mut Ctx<'_>) {
-    let Some(hud) = cx.resources.get::<Hud>().map(|h| *h) else { return };
-    let dt = cx.time.fixed_delta();
-    let Some((session_status, tick, corrections, ping)) =
-        cx.resources.get::<ClientSession<Input>>().map(|s| (s.status(), s.tick(), s.stats().corrections, ping_ms(&s, dt)))
-    else {
-        return;
-    };
-    let text = cx.resources.get::<Seen>().and_then(|seen| {
-        let address = cx.resources.get::<Settings>()?.address.clone();
-        message(session_status, seen.played, &address)
-    });
-    let mut players: Vec<(u32, String, u32)> = cx.world.query::<&Player>().iter().map(|p| (p.slot, p.display_name(), p.score)).collect();
-    players.sort_by_key(|p| p.0);
-    let scores: Vec<String> = players.iter().map(|(_, name, score)| format!("{name}: {score}")).collect();
-
-    let set = |e: Entity, value: String| {
-        if let Ok(mut t) = cx.world.get::<&mut Text2D>(e) {
-            t.text = value;
-        }
-    };
-    set(hud.scores, scores.join("     "));
-    set(hud.status, format!("ping ~{ping} ms  |  tick {tick}  |  corrections {corrections}"));
-    set(hud.message, text.map_or_else(String::new, |t| format!("{t}  -  Esc quits")));
 }
 
 #[client_system]
@@ -319,4 +339,26 @@ pub fn report(cx: &mut Ctx<'_>) {
     }
     drop(settings);
     cx.resources.insert(seen);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bot_in_a_crowd_leaves_coins_to_those_closer() {
+        let coins = [vec2(10.0, 0.0)];
+        let spot = vec2(-100.0, 50.0);
+        let crowd = [(vec2(8.0, 0.0), 1), (vec2(-50.0, 0.0), 2)];
+        assert_eq!(bot_target((Vec2::ZERO, 0), &crowd, &coins, spot), spot);
+        assert_eq!(bot_target((vec2(9.0, 0.0), 0), &crowd, &coins, spot), coins[0]);
+        // alone against one, it chases the coin anyway
+        assert_eq!(bot_target((Vec2::ZERO, 0), &crowd[..1], &coins, spot), coins[0]);
+        // two bots on one spot: only the lower slot goes
+        let twin = [(Vec2::ZERO, 0), (vec2(-50.0, 0.0), 2)];
+        assert_eq!(bot_target((Vec2::ZERO, 1), &twin, &coins, spot), spot);
+        for index in 0..6000 {
+            assert!(spread_point(index).abs().cmple(HALF).all(), "{index}");
+        }
+    }
 }

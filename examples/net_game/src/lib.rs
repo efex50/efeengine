@@ -3,18 +3,26 @@
 //! * Shared (both sides): the components, the input, [`simulate`] (predicted movement, replayed
 //!   by the client after a correction) and the [`tick_clock`] hybrid system.
 //! * `server`: spawning, scoring and input validation ([`server`]).
-//! * `client`: input, sprites and the HUD ([`client`]).
+//! * `client`: input, sprites and the HUD ([`client`]); in the browser the same client is the
+//!   library's web build.
 
 use efeengine_core::prelude::*;
 use efeengine_multiplayer::{
     Config, NetAppExt, NetError, NetInput, Reader, Replicate, Role, SimStep, WireError, Writer, hybrid_system, register_systems,
 };
 
+#[cfg(not(target_family = "wasm"))]
 pub mod cli;
 #[cfg(feature = "client")]
 pub mod client;
-#[cfg(feature = "server")]
+#[cfg(feature = "client")]
+mod hud;
+#[cfg(all(feature = "server", not(target_family = "wasm")))]
+pub mod mux;
+#[cfg(all(feature = "server", not(target_family = "wasm")))]
 pub mod server;
+#[cfg(all(feature = "client", target_family = "wasm"))]
+mod web;
 
 /// Half the size of the arena in world units.
 pub const HALF: Vec2 = Vec2::new(240.0, 160.0);

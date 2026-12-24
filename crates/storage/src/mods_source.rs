@@ -51,7 +51,7 @@ impl ModSource for AssetMods {
                 continue;
             }
             match self.assets.get_bytes(&entry.key) {
-                Ok(bytes) => out.push(ModItem { label: file.to_string(), body: ModBody::Package(bytes.to_vec()) }),
+                Ok(bytes) => out.push(ModItem { label: file.to_string(), body: ModBody::Package(bytes.to_vec()), user_provided: false }),
                 Err(e) => log::warn!("mods: skipping {}: {e}", entry.key),
             }
         }
@@ -110,7 +110,7 @@ impl ModSource for Source {
                 }
                 _ => {}
             }
-            out.push(ModItem { label, body: ModBody::Package(data.to_vec()) });
+            out.push(ModItem { label, body: ModBody::Package(data.to_vec()), user_provided: true });
         }
         out
     }
@@ -134,7 +134,7 @@ pub fn add_mods(engine: &mut Engine) -> Result<Mods> {
 
 /// Registers the game's mod source (after [`StoragePlugin`](crate::StoragePlugin), before
 /// `load_mods`) and inserts the [`Mods`] resource. The policy and asset handlers stay the game's;
-/// wrap the policy with [`Mods::restrict`].
+/// imported mods are listed as [`ModItem::user_provided`], so no policy can put them on the JIT.
 pub fn add_mods_with(engine: &mut Engine, config: ModsConfig) -> Result<Mods> {
     let shared = engine.resources().get::<crate::Storage>().map(|s| s.0.clone());
     let shared = shared.ok_or_else(|| error(ErrorKind::NotReady, "storage.mods", "add StoragePlugin first"))?;

@@ -7,6 +7,7 @@ use crate::error::LinkError;
 use crate::instance::FiberId;
 use crate::memory::Memory;
 use crate::module::Module;
+use crate::num::{index, wide};
 use crate::trap::Trap;
 use crate::types::FuncType;
 use std::collections::BTreeMap;
@@ -81,13 +82,13 @@ impl<'a, H> Caller<'a, H> {
     }
 
     pub fn global(&self, idx: u32) -> Option<u64> {
-        self.globals.get(idx as usize).copied()
+        self.globals.get(index(idx)).copied()
     }
 
     /// `Trap::Host` on a bad index or an immutable global. The upper 32 bits of the value are
     /// cleared when the global is `i32` or `f32`.
     pub fn set_global(&mut self, idx: u32, v: u64) -> Result<(), Trap> {
-        let i = idx as usize;
+        let i = index(idx);
         match (self.globals.get_mut(i), self.mutable.get(i)) {
             (Some(slot), Some(true)) => {
                 *slot = v & self.gmask.get(i).copied().unwrap_or(u64::MAX);
@@ -101,7 +102,7 @@ impl<'a, H> Caller<'a, H> {
     /// Checks that `[ptr, ptr+len)` lies in memory. Values with bit 63 set (negative as `i64`)
     /// are out of bounds.
     fn span(&self, ptr: u64, len: u64) -> Result<usize, Trap> {
-        if ptr > i64::MAX as u64 || len > i64::MAX as u64 {
+        if ptr > i64::MAX.unsigned_abs() || len > i64::MAX.unsigned_abs() {
             return Err(Trap::OutOfBounds);
         }
         match ptr.checked_add(len) {
@@ -124,30 +125,30 @@ impl<'a, H> Caller<'a, H> {
     }
 
     pub fn write_bytes(&mut self, ptr: u64, data: &[u8]) -> Result<(), Trap> {
-        self.span(ptr, data.len() as u64)?;
+        self.span(ptr, wide(data.len()))?;
         self.memory.write(ptr, data)
     }
 
     /// Reads `desc.size` bytes at `ptr`.
     pub fn read_struct(&self, ptr: u64, desc: &StructDesc) -> Result<Vec<u8>, Trap> {
-        self.read_bytes(GuestSlice::new(ptr, desc.size as u64))
+        self.read_bytes(GuestSlice::new(ptr, u64::from(desc.size)))
     }
 
     /// Writes a struct; `bytes.len()` must equal `desc.size` (else `Trap::Host`).
     pub fn write_struct(&mut self, ptr: u64, desc: &StructDesc, bytes: &[u8]) -> Result<(), Trap> {
-        if bytes.len() as u64 != desc.size as u64 {
+        if wide(bytes.len()) != u64::from(desc.size) {
             return Err(Trap::Host(format!("struct `{}` is {} bytes, got {}", desc.name, desc.size, bytes.len())));
         }
         self.write_bytes(ptr, bytes)
     }
 
     fn read_n<const N: usize>(&self, ptr: u64) -> Result<[u8; N], Trap> {
-        self.span(ptr, N as u64)?;
+        self.span(ptr, wide(N))?;
         self.memory.load::<N>(ptr, 0)
     }
 
     fn write_n<const N: usize>(&mut self, ptr: u64, b: [u8; N]) -> Result<(), Trap> {
-        self.span(ptr, N as u64)?;
+        self.span(ptr, wide(N))?;
         self.memory.store::<N>(ptr, 0, b)
     }
 
@@ -270,7 +271,7 @@ impl<H> Imports<H> {
             }
         }
         for imp in &data.imports {
-            let want = data.types.get(imp.type_idx as usize);
+            let want = data.types.get(index(imp.type_idx));
             match (self.get(&imp.namespace, &imp.name), want) {
                 (Some((have, _)), Some(want)) if have == want => {}
                 (Some((have, _)), Some(want)) => errs.push(LinkError::ImportTypeMismatch {

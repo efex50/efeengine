@@ -8,6 +8,8 @@ nothing is added to core. Wire format: `efe-net-protocol`.
 | `src/plugin.rs` | `MultiplayerPlugin`, `Config`, `NetAppExt`, system orders |
 | `src/server.rs` / `src/client.rs` | `ServerSession` / `ClientSession` |
 | `src/replication/` | registry and schemas, server capture and deltas, client mirror |
+| `src/replication/view.rs` | per-client baselines per entity: byte budget, priority, interest (below) |
+| `src/smoothing.rs` | decaying presentation offset for prediction corrections |
 | `src/input.rs`, `src/sim.rs`, `src/history.rs`, `src/interpolation.rs` | inputs, shared step, prediction history, remote smoothing |
 | `src/link.rs` | per-peer sequence, fragmentation, outbox, rate limit |
 | `src/rooms/` | `RoomServer` / `RoomClient`: independent worlds behind one transport (below) |
@@ -17,6 +19,9 @@ nothing is added to core. Wire format: `efe-net-protocol`.
 | `examples/websocket_*`, `tests/web/` | browser test: wasm client against a native server |
 | `src/transport/udp/` | `UdpTransport` (native): `mod` connections and handshake, `admission` cookie and per-address shares, `wire` datagram format, `reliable` ordered stream |
 | `src/side.rs` | `Role` and what the system macros call (macros: `crates/core/macros/src/side.rs`) |
+
+Packets carrying control messages are at most `min(Limits::max_datagram,
+Transport::max_packet_len)`; larger messages are fragmented.
 
 Order in a frame: `PreUpdate` receives and applies; each `FixedUpdate` step simulates avatars first
 and captures (server) or records (client) last, through `Commands::engine_task`.
@@ -52,8 +57,42 @@ transport, so a `Welcome` above 1,171 bytes (about 35 content hashes) does not g
 
 `tests/udp.rs` runs it through a lossy in-process proxy.
 
-Not here yet: bandwidth
-budget, smoothing of corrections.
+`examples/net_game` uses all three transports: its server can listen on several at once through a
+small multiplexing `Transport` of its own, and its client also runs in the browser.
+
+## Bandwidth and interest
+
+`Config::budget` (snapshot bytes per client per tick) and `Config::interest_radius` switch the
+server from one baseline per client to one per entity and client (`replication/view.rs`);
+without them everything that changed is sent.
+
+- Priority is `NetAppExt::set_relevance` (default: `100 / (100 + distance to the avatar)`),
+  accumulated while an entity waits, so nothing starves. The avatar always goes first, with one
+  other entity, even over the budget. The budget counts packet header and payload, not the
+  headers of fragments.
+- An entity outside the radius (or despawned) is a despawn on the client until it is confirmed;
+  one that comes back is sent whole, with the components it lacks listed as removed. It leaves
+  10% farther out than it entered. Entities without a `Transform` are always in.
+- Loss is found by acknowledgement: an input packet's header `ack` is the newest applied
+  snapshot and its `baseline` has a bit for each of the 32 before it.
+- A far or unimportant entity is updated rarely; interpolation then holds its old value and
+  moves to the new one within a tick.
+
+A pending reliable full snapshot (the first, or after a client stopped confirming for
+`expiry_ticks`) is never replaced by another.
+
+## Smoothing
+
+`Replicate::PREDICTED.smoothed()` keeps a correction as an offset beside the simulation state
+that halves every `Smoothing::half_life`; errors over `snap_distance` show at once. The offset of
+a `Transform` is applied to the avatar's `GlobalTransform` (and its children's) after
+propagation, so sprites follow it; for other components read `ClientSession::presented`.
+Simulation code must read `Transform`.
+
+## Load test
+
+`examples/bot_load.rs` (`sim` or `tcp`): N bots against a headless server, reporting server tick
+time, traffic per client and corrections. Its module doc lists the options.
 
 ## Rooms
 
@@ -73,4 +112,6 @@ client uses `RoomClient::install` instead of `MultiplayerPlugin::client`, then `
 - A panic or a stopped engine closes that room only. Empty rooms close after `empty_timeout`.
 - `Engine` is not `Send`: rooms are stepped in turn on the thread that calls
   `RoomServer::update`. A factory with many rooms should limit `EngineConfig::threads`.
-- Create limits are per connection; a peer that reconnects starts over.
+- Create limits are per connection (`max_creates`), so `max_total_creates` bounds all peers
+  together within `create_window`.
+- A join or leave the transport refuses with `WouldBlock` is retried until the handshake timeout.
