@@ -30,10 +30,47 @@ fn protocol_config(config: &WsConfig) -> WebSocketConfig {
         .write_buffer_size(0)
 }
 
+/// Counts the bytes the kernel took: tungstenite does not tell how much of its queue a flush that
+/// would block has written.
+struct Counted {
+    stream: TcpStream,
+    written: u64,
+}
+
+impl io::Read for Counted {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.stream.read(buf)
+    }
+}
+
+impl io::Write for Counted {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let n = self.stream.write(buf)?;
+        self.written += n as u64;
+        Ok(n)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+/// The frame header of a message of `len` bytes, plus the mask a client adds.
+fn overhead(len: usize, client: bool) -> usize {
+    let header = match len {
+        0..126 => 2,
+        126..=0xffff => 4,
+        _ => 10,
+    };
+    header + if client { 4 } else { 0 }
+}
+
 struct Socket {
-    ws: tungstenite::WebSocket<TcpStream>,
+    ws: tungstenite::WebSocket<Counted>,
+    client: bool,
     max_buffered: usize,
+    /// Frame bytes queued and not yet written when `Counted::written` was `counted`.
     pending: usize,
+    counted: u64,
     closed: bool,
     binary_only: bool,
 }
@@ -53,8 +90,22 @@ fn failed(operation: &'static str, e: WsError) -> Error {
 }
 
 impl Socket {
-    fn boxed(ws: tungstenite::WebSocket<TcpStream>, config: &WsConfig) -> Box<dyn WebSocket> {
-        Box::new(Socket { ws, max_buffered: config.max_buffered, pending: 0, closed: false, binary_only: config.binary_only })
+    fn boxed(ws: tungstenite::WebSocket<Counted>, client: bool, config: &WsConfig) -> Box<dyn WebSocket> {
+        let counted = ws.get_ref().written;
+        let WsConfig { max_buffered, binary_only, .. } = *config;
+        Box::new(Socket { ws, client, max_buffered, pending: 0, counted, closed: false, binary_only })
+    }
+
+    /// Takes what has been written since off the queue. Control frames the library adds are counted
+    /// as written too, which underestimates the queue by a few bytes.
+    fn settle(&mut self) {
+        self.pending = self.queued();
+        self.counted = self.ws.get_ref().written;
+    }
+
+    fn queued(&self) -> usize {
+        let written = self.ws.get_ref().written - self.counted;
+        self.pending.saturating_sub(usize::try_from(written).unwrap_or(usize::MAX))
     }
 
     fn flush(&mut self) -> Result<()> {
@@ -63,6 +114,7 @@ impl Socket {
             Err(e) if would_block(&e) => {}
             Err(e) => return Err(failed("net.ws_send", e)),
         }
+        self.settle();
         Ok(())
     }
 }
@@ -74,20 +126,21 @@ impl WebSocket for Socket {
             return Err(Error::new(ErrorKind::Disconnected, OP, "closed"));
         }
         // An empty queue takes any message, so one larger than the limit can still be sent.
+        self.settle();
         if self.pending > 0 && self.pending + data.len() > self.max_buffered {
             self.flush()?;
             if self.pending > 0 {
                 return Err(Error::new(ErrorKind::WouldBlock, OP, "send buffer is full"));
             }
         }
-        let len = data.len();
+        // Before the write, which already writes out what it can.
+        self.pending += data.len() + overhead(data.len(), self.client);
         match self.ws.write(Message::Binary(data.to_vec().into())) {
             Ok(()) => {}
             // The message is queued, only writing it out has to wait.
             Err(e) if would_block(&e) => {}
             Err(e) => return Err(failed(OP, e)),
         }
-        self.pending += len;
         self.flush()
     }
 
@@ -119,7 +172,7 @@ impl WebSocket for Socket {
     }
 
     fn buffered_bytes(&self) -> usize {
-        self.pending
+        self.queued()
     }
 
     fn close(&mut self) -> Result<()> {
@@ -156,12 +209,13 @@ fn connect_blocking(url: &str, config: &WsConfig) -> Result<Box<dyn WebSocket>> 
     stream.set_nodelay(true).map_err(io)?;
     stream.set_read_timeout(Some(config.timeout)).map_err(io)?;
     stream.set_write_timeout(Some(config.timeout)).map_err(io)?;
+    let stream = Counted { stream, written: 0 };
     let (ws, _) = tungstenite::client::client_with_config(url, stream, Some(protocol_config(config))).map_err(|e| match e {
         HandshakeError::Failure(e) => failed(OP, e),
         HandshakeError::Interrupted(_) => Error::new(ErrorKind::TimedOut, OP, "handshake timed out"),
     })?;
-    ws.get_ref().set_nonblocking(true).map_err(io)?;
-    Ok(Socket::boxed(ws, config))
+    ws.get_ref().stream.set_nonblocking(true).map_err(io)?;
+    Ok(Socket::boxed(ws, true, config))
 }
 
 pub(super) fn connect(url: &str, config: WsConfig) -> Result<Request<Box<dyn WebSocket>>> {
@@ -189,7 +243,7 @@ impl Callback for CheckOrigin {
     }
 }
 
-type Handshake = MidHandshake<ServerHandshake<TcpStream, CheckOrigin>>;
+type Handshake = MidHandshake<ServerHandshake<Counted, CheckOrigin>>;
 
 /// A native WebSocket server (plain `ws://`).
 pub struct WsListener {
@@ -226,7 +280,11 @@ impl WsListener {
             if self.pending.len() >= MAX_PENDING || stream.set_nonblocking(true).and_then(|()| stream.set_nodelay(true)).is_err() {
                 continue;
             }
-            let started = tungstenite::accept_hdr_with_config(stream, self.origins.clone(), Some(protocol_config(&self.config)));
+            let started = tungstenite::accept_hdr_with_config(
+                Counted { stream, written: 0 },
+                self.origins.clone(),
+                Some(protocol_config(&self.config)),
+            );
             ready = self.settle(Instant::now(), started);
         }
         if ready.is_none() {
@@ -247,10 +305,10 @@ impl WsListener {
     fn settle(
         &mut self,
         since: Instant,
-        result: std::result::Result<tungstenite::WebSocket<TcpStream>, HandshakeError<ServerHandshake<TcpStream, CheckOrigin>>>,
+        result: std::result::Result<tungstenite::WebSocket<Counted>, HandshakeError<ServerHandshake<Counted, CheckOrigin>>>,
     ) -> Option<Box<dyn WebSocket>> {
         match result {
-            Ok(ws) => return Some(Socket::boxed(ws, &self.config)),
+            Ok(ws) => return Some(Socket::boxed(ws, false, &self.config)),
             Err(HandshakeError::Interrupted(handshake)) => self.pending.push((since, handshake)),
             Err(HandshakeError::Failure(e)) => log::debug!("websocket handshake refused: {e}"),
         }

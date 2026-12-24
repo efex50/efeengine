@@ -79,6 +79,32 @@ fn send_buffer_is_bounded() {
     assert!(client.buffered_bytes() <= 2 << 18);
 }
 
+#[test]
+fn a_queue_that_drains_only_partly_is_counted_by_what_was_written() {
+    const CHUNK: usize = 1 << 20;
+    let (mut listener, url) = server(WsConfig::default());
+    let connecting = connect(&url, WsConfig { max_buffered: 32 * CHUNK, ..WsConfig::default() }).unwrap();
+    let mut server = until(|| listener.accept()).unwrap();
+    let mut client = connecting.wait().unwrap();
+    // The server is not reading yet: fill the kernel buffers and then the queue to its limit.
+    let chunk: Bytes = vec![0; CHUNK].into();
+    let full = (0..1000).find_map(|_| client.send(chunk.clone()).err());
+    assert_eq!(full.unwrap().kind, ErrorKind::WouldBlock);
+    let before = client.buffered_bytes();
+    // It now reads a part, far less than what is queued.
+    for _ in 0..8 {
+        until(|| {
+            let _ = client.recv();
+            server.recv()
+        })
+        .unwrap();
+    }
+    let after = client.buffered_bytes();
+    assert!(after + 4 * CHUNK < before, "{before} queued before, {after} after the server read 8 MiB");
+    assert!(after > 0, "the queue never emptied");
+    client.send(chunk).expect("there is room again");
+}
+
 /// The status line the server answers a handshake carrying `origin` with.
 fn handshake(listener: &mut WsListener, origin: &str) -> String {
     let mut stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();

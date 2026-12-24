@@ -15,7 +15,7 @@ src/
   fs/mod.rs       AssetStore, ByteStream, UserStorage, Mounts, mount
   fs/path.rs      Key
   fs/memory.rs    in-memory stores (fallback and fakes)
-  fs/native.rs    trusted path functions, DirAssets, DirStorage, native mount
+  fs/native.rs    trusted path functions, DirAssets, DirStorage, native mount; `StorageInfo` (debug data) is in fs/mod.rs
   fs/confine.rs   no-symlink file operations below a storage root
   fs/browser.rs   (wasm) bindings, asset index, WebStorage; browser.js is the JS side
   fs/pwa.rs       (wasm) service worker handshake
