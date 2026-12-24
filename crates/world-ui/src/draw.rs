@@ -56,9 +56,11 @@ impl Draw2DOverlay for WorldUiOverlay {
         let snap = shared.borrow();
         if let Some((_, cam)) = snap.cameras.iter().find(|(w, _)| *w == cx.window) {
             let viewport = Vec2::new(cx.size.0 as f32 / scale, cx.size.1 as f32 / scale);
+            // the camera's zoom is in physical pixels, the layout here in logical ones
+            let cam = CamView { zoom: cam.zoom / scale, ..*cam };
             let mut used = HashSet::new();
             for root in &snap.roots {
-                let anchor = to_screen(*cam, root.world, viewport) + root.offset;
+                let anchor = to_screen(cam, root.world, viewport) + root.offset;
                 let size = self.measure(&root.item, &mut used);
                 let origin = anchor - size * 0.5;
                 if origin.x > viewport.x || origin.y > viewport.y || origin.x + size.x < 0.0 || origin.y + size.y < 0.0 {
