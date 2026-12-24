@@ -361,6 +361,12 @@ impl GlobalTransform {
         Affine2::from_cols(self.x_axis, self.y_axis, self.translation)
     }
 
+    /// Move where the entity is presented, until the next propagation recomputes it. For
+    /// systems after `order::TRANSFORM`; `Transform` is not changed.
+    pub fn pre_transform(&mut self, by: Affine2) {
+        *self = Self::from_affine(by * self.affine());
+    }
+
     /// World position of the origin.
     pub fn position(&self) -> Vec2 {
         self.translation

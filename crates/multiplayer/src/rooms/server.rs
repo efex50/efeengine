@@ -37,6 +37,9 @@ pub struct RoomsConfig {
     /// Rooms one peer may create within `create_window`.
     pub max_creates: usize,
     pub create_window: Duration,
+    /// Rooms all peers together may create within `create_window`: a peer that reconnects
+    /// starts its own count over, not this one.
+    pub max_total_creates: usize,
     /// An empty room is closed after this.
     pub empty_timeout: Duration,
     /// A peer that stays outside every room this long is disconnected.
@@ -54,6 +57,7 @@ impl Default for RoomsConfig {
             max_peers: 256,
             max_creates: 3,
             create_window: Duration::from_secs(60),
+            max_total_creates: 32,
             empty_timeout: Duration::from_secs(30),
             lobby_timeout: Duration::from_secs(60),
             seed: 0,
@@ -111,6 +115,8 @@ pub struct RoomServer<I> {
     peers: BTreeMap<PeerId, Peer>,
     next_room: RoomId,
     next_epoch: u32,
+    /// When players created rooms, within the window.
+    creates: VecDeque<Duration>,
     now: Duration,
     input: PhantomData<fn() -> I>,
 }
@@ -131,6 +137,7 @@ impl<I: NetInput> RoomServer<I> {
             peers: BTreeMap::new(),
             next_room: 1,
             next_epoch: 0,
+            creates: VecDeque::new(),
             now: Duration::ZERO,
             input: PhantomData,
         }
@@ -426,10 +433,14 @@ impl<I: NetInput> RoomServer<I> {
         while p.creates.front().is_some_and(|&at| now - at >= window) {
             p.creates.pop_front();
         }
-        if p.creates.len() >= self.config.max_creates {
+        while self.creates.front().is_some_and(|&at| now - at >= window) {
+            self.creates.pop_front();
+        }
+        if p.creates.len() >= self.config.max_creates || self.creates.len() >= self.config.max_total_creates {
             return Err(RoomReason::RateLimit);
         }
         p.creates.push_back(now);
+        self.creates.push_back(now);
         self.create_room(&kind, &scene)
     }
 
