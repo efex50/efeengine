@@ -22,3 +22,6 @@ buke = ["dep:buke"]
 [lints.clippy]
 disallowed_methods = "allow"
 disallowed_types = "allow"
+
+[lints.rust]
+unsafe_code = "forbid"

@@ -67,7 +67,7 @@ pub fn prim_type(p: Prim) -> Type {
         Prim::F32 | Prim::F64 => Type::Float,
         Prim::Bool => Type::Bool,
         Prim::Entity => Type::Entity,
-        _ => Type::Int,
+        Prim::U8 | Prim::I8 | Prim::U16 | Prim::I16 | Prim::U32 | Prim::I32 | Prim::U64 | Prim::I64 => Type::Int,
     }
 }
 
@@ -79,12 +79,12 @@ impl StructLayout {
         for f in &desc.fields {
             let kind = match (f.count, f.ty) {
                 (1, p) => FieldKind::Scalar(prim_type(p)),
-                (2..=4, Prim::F32) => FieldKind::Vec(f.count as u8),
+                (2..=4, Prim::F32) => FieldKind::Vec(crate::num::u8_of(f.count)),
                 _ => FieldKind::Opaque,
             };
             fields.push(FieldLayout { name: f.name.clone(), prim: f.ty, count: f.count, offset: f.offset, first: elems.len(), kind });
             for k in 0..f.count {
-                elems.push(ElemLayout { prim: f.ty, offset: f.offset + k * f.ty.size() });
+                elems.push(ElemLayout { prim: f.ty, offset: f.offset.saturating_add(k.saturating_mul(f.ty.size())) });
             }
             covered = covered.saturating_add(f.size());
         }

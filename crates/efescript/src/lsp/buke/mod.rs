@@ -31,7 +31,7 @@ pub fn is_buke(uri: &str, language: Option<&str>) -> bool {
 /// `[mod] id` of the nearest `mod.toml` above `file`: the file is then compiled as that mod.
 pub fn mod_id_of(file: &Path) -> Option<String> {
     let manifest = file.ancestors().skip(1).map(|d| d.join("mod.toml")).find(|p| p.is_file())?;
-    manifest_id(&std::fs::read_to_string(manifest).ok()?)
+    manifest_id(&crate::read::text(manifest).ok()?)
 }
 
 fn manifest_id(text: &str) -> Option<String> {
@@ -90,11 +90,11 @@ fn range(lines: &[&str], s: Span) -> Value {
     if s.line == 0 {
         return text::range_json(0, 0, 0, 0);
     }
-    let li = s.line - 1;
-    let line = lines.get(li as usize).copied().unwrap_or("");
+    let li = s.line.saturating_sub(1);
+    let line = lines.get(text::to_usize(li)).copied().unwrap_or("");
     let n = line.chars().count();
-    let start = (s.col.saturating_sub(1) as usize).min(n);
-    let end = start.saturating_add(s.len.max(1) as usize).min(n);
+    let start = text::to_usize(s.col.saturating_sub(1)).min(n);
+    let end = start.saturating_add(text::to_usize(s.len.max(1))).min(n);
     text::range_json(li, text::utf16_col(line, start), li, text::utf16_col(line, end))
 }
 

@@ -27,11 +27,11 @@ crates/buke/
 │   ├── diag.rs              # `Span`, `Diagnostic`, caret rendering, `BukeError`
 │   ├── lexer.rs             # indentation-aware lexer (INDENT / DEDENT / NEWLINE tokens)
 │   ├── ast.rs               # syntax tree types
-│   ├── parser.rs            # error-recovering parser (keeps going after a bad statement and reports every error it finds)
+│   ├── parser/              # error-recovering parser (keeps going after a bad statement and reports every error it finds) (`mod.rs`: state and recovery; `stmt.rs`, `expr.rs`)
 │   ├── class.rs             # lowers classes before checking: `@script` to plain functions, `@component`/`@event` to records, `@provide` signatures
 │   ├── mod_decls.rs         # a mod's declarations: augmented API index, section 13 interface, `meta.component` records
 │   ├── structs.rs           # engine structs as scalar-replaced value types; the 1 KiB marshal scratch
-│   ├── check.rs             # resolver and gradual type checker (`Checked`); REPL `SessionEnv` (names and types that survive between inputs)
+│   ├── check/                # resolver and gradual type checker (`Checked`); REPL `SessionEnv` (names and types that survive between inputs) (`mod.rs`, `types.rs`, `fold.rs`, `stmt.rs`, `expr.rs`, `call.rs`)
 │   ├── compile.rs           # `compile` / `compile_with(.., CompileOptions { mod_id }) -> CompiledBuke { module, roots, components }`; exports `init`, `frame`, one per `@script` class
 │   ├── repl.rs              # `ReplCompiler`, `ReplHost`, `ReplUnit`: the append-only session module
 │   └── codegen/
@@ -57,10 +57,14 @@ crates/buke/
 - **Value representation** (`abi.rs`): every value is one 64-bit NaN-box. `0xFFF8` null, `0xFFF9` bool, `0xFFFA` i48 int, `0xFFFB` symbol, `0xFFFC` FuncRef, `0xFFFE` weak handle, `0xFFFF` strong handle (a 20-bit slot and a 28-bit generation, matching `BukeHeap` in `crates/core`). Float results are NaN-canonicalized (`codegen/ops.rs`).
 - **Uniform ABI** (`codegen/`): at the VM level every Büke function has the same signature, `(i64 x n) -> i64`, with the `Any` representation on every register and argument. The static types the checker infers are used for diagnostics and for choosing operations, not for the call ABI. Structs and vectors are typed locals only (they cannot be stored in dynamic values). A `@provide` function additionally gets a wrapper `name$provide` with the typed section 13 signature, which boxes the arguments (copying `str` out of the scratch first) and unboxes the result.
 - **Lowering** (`codegen/`): two register pools (locals and temporaries) per function. Every call site gets a root map entry, keyed by `(function, pc after the call)`, so the host's precise GC (`crates/core`, yield-triggered) knows which registers hold handles at that point. Integer `+`, `-` and `*` have an inline overflow check that traps instead of wrapping.
-- **Gradual checking** (`check.rs`): a resolver followed by a gradual type checker, so code can mix typed and untyped parts. The parser recovers from errors (`parser.rs`), so one run can report several problems.
+- **Gradual checking** (`check/`): a resolver followed by a gradual type checker, so code can mix typed and untyped parts. The parser recovers from errors (`parser/`), so one run can report several problems.
 - **Diagnostics** (`diag.rs`): every error carries a `Span` (file, line, column, length). `BukeError` renders the source line with a caret under the span. The same `file:line:col` form is what `efevm` traps print on the host side (through the `lines` section of the module).
 - **REPL** (`repl.rs`): `ReplCompiler` keeps one session module that only grows. Each new input becomes a `ReplUnit` appended to it, and it binds names late, through the session `Dict` (the host keeps that `Dict` pinned), so a function defined in one input is visible in the next. `ReplHost` supplies the host functions and the imports. The imports are fixed at the first input, to the whole API index.
 - **Modules** (`compile.rs`): the output module exports `init` (runs once at load) and `frame` (runs per frame). A `@script class Name` adds the export `Name: (entity, dt, state) -> state`. With a `mod_id`, `@component` records go to `CompiledBuke::components`, `@event` and `@provide` into the module's section 13 interface.
+
+## Limits for untrusted input
+
+Each is a diagnostic. Nesting of blocks, brackets, prefix operators, `**` and type arguments: 96 (`parser::MAX_DEPTH`). Height of an expression tree, which long chains such as `a + b + ...`, `a.b.c` or `f()()` build: 200 (`parser::MAX_HEIGHT`). Folded string constants of one program: 8 MiB. Rendered compile errors: the first 100, long lines cut to 200 characters. Non-test code denies `unwrap`, `expect`, `panic`, indexing, unchecked arithmetic, `as` and wildcard arms on enums; each `#[expect]` names the invariant it relies on. Regression tests: `tests/hardening.rs`.
 
 ## How to run
 - Tests: `cargo test -p buke`.

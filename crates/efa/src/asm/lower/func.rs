@@ -61,7 +61,7 @@ fn scan_raw(op: &Operand, hi: &mut Option<usize>) {
     match op {
         Operand::Name(id) => {
             if let Some(n) = raw_reg(&id.name) {
-                if n <= usize::from(u16::MAX) {
+                if u16::try_from(n).is_ok() {
                     *hi = Some(hi.map_or(n, |h| h.max(n)));
                 }
             }
@@ -77,7 +77,13 @@ fn scan_raw(op: &Operand, hi: &mut Option<usize>) {
                 scan_raw(a, hi);
             }
         }
-        _ => {}
+        Operand::Int(..)
+        | Operand::Float(..)
+        | Operand::Char(..)
+        | Operand::Str(..)
+        | Operand::Labels(..)
+        | Operand::Signature(_)
+        | Operand::Expr(_) => {}
     }
 }
 
@@ -116,7 +122,7 @@ pub(super) fn lower_func(env: &Env, mb: &mut ModuleBuilder, file_id: u32, decl: 
         match raw_reg(&id.name) {
             Some(n) if n == pos => {} // an unnamed parameter
             Some(_) => {
-                errs.push(env.err(id.span, format!("parameter `{}` at position {pos} must be named `r{pos}` or a plain name", id.name)))
+                errs.push(env.err(id.span, format!("parameter `{}` at position {pos} must be named `r{pos}` or a plain name", id.name)));
             }
             None => {
                 if env.check_name(id, "parameter", &mut errs) {
@@ -131,7 +137,7 @@ pub(super) fn lower_func(env: &Env, mb: &mut ModuleBuilder, file_id: u32, decl: 
             StmtKind::Reg(ids) => {
                 for id in ids {
                     if env.check_name(id, "register", &mut errs) && declare(env, &mut errs, id, next) {
-                        next += 1;
+                        next = next.saturating_add(1);
                     }
                 }
             }
@@ -142,7 +148,7 @@ pub(super) fn lower_func(env: &Env, mb: &mut ModuleBuilder, file_id: u32, decl: 
                     errs.push(env.first_defined(d, *first));
                 }
             },
-            _ => {}
+            StmtKind::Label(_) | StmtKind::Inst(_) => {}
         }
     }
     let declared = next;
@@ -171,7 +177,7 @@ pub(super) fn lower_func(env: &Env, mb: &mut ModuleBuilder, file_id: u32, decl: 
             }
         }
     }
-    let base = hi.map_or(declared, |h| declared.max(h + 1));
+    let base = hi.map_or(declared, |h| declared.max(h.saturating_add(1)));
 
     let mut fl = Fl {
         env,
@@ -196,7 +202,7 @@ pub(super) fn lower_func(env: &Env, mb: &mut ModuleBuilder, file_id: u32, decl: 
     FuncOut { body: fl.fb, spans: fl.spans, reg_names }
 }
 
-impl<'a, 'm> Fl<'a, 'm> {
+impl Fl<'_, '_> {
     fn run(&mut self, decl: &FuncDecl, nregs_decl: Option<(Operand, Span)>) {
         let mut last_stmt = decl.name.span;
         for s in &decl.body {
@@ -248,7 +254,7 @@ impl<'a, 'm> Fl<'a, 'm> {
         if let Some((op, _)) = nregs_decl {
             match self.env.int_known(&op) {
                 Ok(v) => match usize::try_from(v) {
-                    Ok(n) if n <= usize::from(u16::MAX) => {
+                    Ok(n) if u16::try_from(n).is_ok() => {
                         if n < required && self.errs.is_empty() {
                             let d = self.d(op.span(), format!("`nregs {n}` is too small, this function needs {required}"));
                             self.errs.push(d);
@@ -294,7 +300,7 @@ impl<'a, 'm> Fl<'a, 'm> {
     /// A register index that counts as a used register operand (`nregs` is at least `n + 1`).
     fn reg_of(&mut self, n: usize, span: Span) -> Res<u16> {
         let r = self.reg_u16(n, span)?;
-        self.touch_to(n + 1);
+        self.touch_to(n.saturating_add(1));
         Ok(r)
     }
 
@@ -327,6 +333,7 @@ impl<'a, 'm> Fl<'a, 'm> {
     }
 
     /// A destination (or any plain register) operand.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other operand is the reported error")]
     fn dst(&mut self, op: &Operand) -> Res<u16> {
         match op {
             Operand::Name(id) => match self.lookup_reg(id, true) {
@@ -341,6 +348,7 @@ impl<'a, 'm> Fl<'a, 'm> {
     }
 
     /// The base register of a call or ret window: not counted as a register operand.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other operand is the reported error")]
     fn window_base(&mut self, op: &Operand) -> Res<u16> {
         match op {
             Operand::Name(id) => match self.lookup_reg(id, false) {
@@ -355,18 +363,21 @@ impl<'a, 'm> Fl<'a, 'm> {
     fn imm(&self, op: &Operand) -> Res<Val> {
         match op {
             Operand::Int(v, _) => Ok(Val::Int(*v)),
-            Operand::Char(c, _) => Ok(Val::Int(*c as i128)),
+            Operand::Char(c, _) => Ok(Val::Int(i128::from(u32::from(*c)))),
             Operand::Float(t, _) => Ok(Val::Float(t.clone())),
             Operand::Name(id) => match self.env.values.get(&id.name) {
                 Some(v) => Ok(v.val.clone()),
                 None => Err(self.unknown_reg(id)),
             },
             Operand::Expr(ce) => self.env.eval_known(ce),
-            other => Err(self.d(other.span(), format!("expected a register or an immediate, found {}", describe(other)))),
+            other @ (Operand::Str(..) | Operand::Call(_) | Operand::Labels(..) | Operand::Tuple(..) | Operand::Signature(_)) => {
+                Err(self.d(other.span(), format!("expected a register or an immediate, found {}", describe(other))))
+            }
         }
     }
 
     /// An immediate that is never a register (`const.*` values, load/store offsets).
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other operand is the reported error")]
     fn imm_only(&self, op: &Operand) -> Res<Val> {
         match op {
             Operand::Name(id) => match self.env.values.get(&id.name) {
@@ -390,13 +401,20 @@ impl<'a, 'm> Fl<'a, 'm> {
             Operand::Name(id) => {
                 !self.regs.contains_key(&id.name) && matches!(self.env.values.get(&id.name), Some(v) if matches!(v.val, Val::Float(_)))
             }
-            _ => false,
+            Operand::Int(..)
+            | Operand::Char(..)
+            | Operand::Str(..)
+            | Operand::Call(_)
+            | Operand::Labels(..)
+            | Operand::Tuple(..)
+            | Operand::Signature(_)
+            | Operand::Expr(_) => false,
         }
     }
 
     fn temp(&mut self, span: Span) -> Res<u16> {
-        let n = self.base + self.temp;
-        self.temp += 1;
+        let n = self.base.saturating_add(self.temp);
+        self.temp = self.temp.saturating_add(1);
         self.reg_of(n, span)
     }
 
@@ -436,6 +454,7 @@ impl<'a, 'm> Fl<'a, 'm> {
         }
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other operand is the reported error")]
     fn label(&self, op: &Operand) -> Res<Label> {
         match op {
             Operand::Name(id) => self.label_id(id),
@@ -443,6 +462,7 @@ impl<'a, 'm> Fl<'a, 'm> {
         }
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other operand is the reported error")]
     fn global(&self, op: &Operand) -> Res<(u32, Ty)> {
         match op {
             Operand::Name(id) => match self.env.globals.get(&id.name) {
@@ -510,6 +530,7 @@ impl<'a, 'm> Fl<'a, 'm> {
 
     // ---- instructions ----
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "only the named shapes differ")]
     fn inst(&mut self, i: &Inst) -> Res<()> {
         let op = match self.env.ops.get(i.mnemonic.as_str()) {
             Some(op) => *op,
@@ -652,6 +673,7 @@ impl<'a, 'm> Fl<'a, 'm> {
         Ok(())
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other operand is the reported error")]
     fn callee(&self, op: &Operand) -> Res<(Ident, u32, Vec<Ty>, Vec<Ty>)> {
         match op {
             Operand::Name(id) => match self.env.funcs.get(&id.name) {
@@ -664,7 +686,7 @@ impl<'a, 'm> Fl<'a, 'm> {
 
     /// Argument `k` of a window starting at `w`: `mov` of a register or `const.T` of an immediate.
     fn window_arg(&mut self, w: usize, k: usize, op: &Operand, ty: Ty) -> Res<()> {
-        let dst = self.reg_of(w + k, op.span())?;
+        let dst = self.reg_of(w.saturating_add(k), op.span())?;
         if let Operand::Name(id) = op {
             if let Some(r) = self.lookup_reg(id, true) {
                 let r = r?;
@@ -691,7 +713,7 @@ impl<'a, 'm> Fl<'a, 'm> {
 
     fn result_moves(&mut self, w: usize, regs: &[u16], span: Span) -> Res<()> {
         for (k, r) in regs.iter().enumerate() {
-            let src = self.reg_of(w + k, span)?;
+            let src = self.reg_of(w.saturating_add(k), span)?;
             self.e_mov(*r, src);
         }
         Ok(())
@@ -708,7 +730,7 @@ impl<'a, 'm> Fl<'a, 'm> {
                     self.window_arg(w, k, a, *ty)?;
                 }
                 let wr = self.reg_u16(w, i.mnemonic_span)?;
-                self.touch_to(w + params.len().max(results.len()));
+                self.touch_to(w.saturating_add(params.len().max(results.len())));
                 self.mark(Op::Call);
                 self.fb.call(index, wr);
                 self.result_moves(w, &res, i.mnemonic_span)
@@ -716,7 +738,7 @@ impl<'a, 'm> Fl<'a, 'm> {
             [f @ Operand::Name(_), b] => {
                 let (_, index, params, results) = self.callee(f)?;
                 let base = self.window_base(b)?;
-                self.touch_to(usize::from(base) + params.len().max(results.len()));
+                self.touch_to(usize::from(base).saturating_add(params.len().max(results.len())));
                 self.mark(Op::Call);
                 self.fb.call(index, base);
                 Ok(())
@@ -725,6 +747,7 @@ impl<'a, 'm> Fl<'a, 'm> {
         }
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other operand is the reported error")]
     fn call_indirect(&mut self, i: &Inst) -> Res<()> {
         match i.operands.as_slice() {
             [Operand::Signature(sig), Operand::Call(cs)] => {
@@ -752,14 +775,14 @@ impl<'a, 'm> Fl<'a, 'm> {
                 let idx_reg = match (reg_idx, imm_idx) {
                     (Some(r), _) => r,
                     (None, Some(k)) => {
-                        let t = self.reg_of(w + wsize, i.mnemonic_span)?;
+                        let t = self.reg_of(w.saturating_add(wsize), i.mnemonic_span)?;
                         self.e_const(t, k);
                         t
                     }
                     (None, None) => return Ok(()),
                 };
                 let wr = self.reg_u16(w, i.mnemonic_span)?;
-                self.touch_to(w + wsize);
+                self.touch_to(w.saturating_add(wsize));
                 let ty = self.mb.add_type(func_type_of(&params, &results));
                 self.mark(Op::CallIndirect);
                 self.fb.call_indirect(ty, idx_reg, wr);
@@ -770,7 +793,7 @@ impl<'a, 'm> Fl<'a, 'm> {
                 let results: Vec<Ty> = sig.results.iter().map(|t| t.ty).collect();
                 let idx_reg = self.src(idx, Ty::I32)?;
                 let base = self.window_base(b)?;
-                self.touch_to(usize::from(base) + params.len().max(results.len()));
+                self.touch_to(usize::from(base).saturating_add(params.len().max(results.len())));
                 let ty = self.mb.add_type(func_type_of(&params, &results));
                 self.mark(Op::CallIndirect);
                 self.fb.call_indirect(ty, idx_reg, base);
@@ -805,7 +828,7 @@ impl<'a, 'm> Fl<'a, 'm> {
                     self.window_arg(w, k, a, *ty)?;
                 }
                 let wr = self.reg_u16(w, i.mnemonic_span)?;
-                self.touch_to(w + nres);
+                self.touch_to(w.saturating_add(nres));
                 self.mark(Op::Ret);
                 self.fb.ret(wr);
             }
@@ -813,7 +836,7 @@ impl<'a, 'm> Fl<'a, 'm> {
                 if let Operand::Name(id) = op {
                     if let Some(r) = self.lookup_reg(id, false) {
                         let r = r?;
-                        self.touch_to(usize::from(r) + nres);
+                        self.touch_to(usize::from(r).saturating_add(nres));
                         self.mark(Op::Ret);
                         self.fb.ret(r);
                         return Ok(());

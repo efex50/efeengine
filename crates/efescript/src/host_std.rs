@@ -101,16 +101,24 @@ fn checked_relative(path: &str) -> Result<&Path, i32> {
     for c in p.components() {
         match c {
             Component::Normal(_) | Component::CurDir => {}
-            _ => return Err(DENIED),
+            Component::Prefix(_) | Component::RootDir | Component::ParentDir => return Err(DENIED),
         }
     }
     Ok(p)
+}
+
+fn length(bytes: &[u8]) -> i64 {
+    i64::try_from(bytes.len()).unwrap_or(i64::MAX)
 }
 
 /// Builds the `std` registry: namespaces `std`, `std.time`, `std.fs` (version 1, owner
 /// `std`) and their functions. `std.fs` is always registered (the index does not depend on
 /// options) but every call returns -2 unless `opts.fs_root` is set. The index's game name is
 /// `std`.
+///
+/// # Panics
+/// Never: the registered names and signatures are fixed and valid.
+#[expect(clippy::expect_used, reason = "fixed names and signatures: every test of the std host registers them")]
 pub fn std_registry<H: Host + 'static>(opts: &StdOptions) -> HostRegistry<StdEnv<H>> {
     let mut reg = HostRegistry::new();
     reg.set_game("std");
@@ -174,7 +182,7 @@ fn register_all<H: Host + 'static>(
             .doc("Write the Unicode character with code point `c` as UTF-8; an invalid code point traps.")
             .param("c", ApiType::I32),
         |caller, args, _| {
-            let Some(ch) = char::from_u32(args.i32(0)? as u32) else {
+            let Some(ch) = char::from_u32(args.i32(0)?.cast_unsigned()) else {
                 return Err(Trap::Host("std.print_char: invalid character".into()));
             };
             let mut buf = [0u8; 4];
@@ -192,7 +200,7 @@ fn register_all<H: Host + 'static>(
             .result("len", ApiType::I64),
         |caller, args, res| {
             let buf = args.bytes(0)?;
-            if buf.ptr > i64::MAX as u64 || buf.len > i64::MAX as u64 {
+            if buf.ptr > i64::MAX.cast_unsigned() || buf.len > i64::MAX.cast_unsigned() {
                 return Err(Trap::OutOfBounds);
             }
             let mut line = Vec::new();
@@ -206,8 +214,9 @@ fn register_all<H: Host + 'static>(
                         }
                     }
                     let n = line.len().min(usize::try_from(buf.len).unwrap_or(usize::MAX));
-                    caller.write_bytes(buf.ptr, &line[..n])?;
-                    res.set_i64(0, n as i64)?;
+                    let line = line.get(..n).unwrap_or(&line);
+                    caller.write_bytes(buf.ptr, line)?;
+                    res.set_i64(0, length(line))?;
                 }
             }
             Ok(HostOk::Continue)
@@ -255,7 +264,7 @@ fn register_all<H: Host + 'static>(
             .doc("Wall-clock milliseconds since 1970-01-01 UTC (0 if the clock is before that).")
             .result("ms", ApiType::I64),
         |_, _, res| {
-            let ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+            let ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
             res.set_i64(0, i64::try_from(ms).unwrap_or(i64::MAX))?;
             Ok(HostOk::Continue)
         },
@@ -274,12 +283,12 @@ fn register_all<H: Host + 'static>(
             .result("len", ApiType::I64),
         move |caller, args, res| {
             let Some(root) = root.as_deref() else {
-                res.set_i64(0, DENIED as i64)?;
+                res.set_i64(0, i64::from(DENIED))?;
                 return Ok(HostOk::Continue);
             };
             let path = caller.read_str(args.str(0)?)?;
             let buf = args.bytes(1)?;
-            if buf.ptr > i64::MAX as u64 || buf.len > i64::MAX as u64 {
+            if buf.ptr > i64::MAX.cast_unsigned() || buf.len > i64::MAX.cast_unsigned() {
                 return Err(Trap::OutOfBounds);
             }
             let want = buf.len.min(caller.memory().len());
@@ -292,9 +301,9 @@ fn register_all<H: Host + 'static>(
             match out {
                 Ok(data) => {
                     caller.write_bytes(buf.ptr, &data)?;
-                    res.set_i64(0, data.len() as i64)?;
+                    res.set_i64(0, length(&data))?;
                 }
-                Err(code) => res.set_i64(0, code as i64)?,
+                Err(code) => res.set_i64(0, i64::from(code))?,
             }
             Ok(HostOk::Continue)
         },
@@ -318,7 +327,7 @@ fn register_all<H: Host + 'static>(
             let path = caller.read_str(args.str(0)?)?;
             let data = caller.read_bytes(args.bytes(1)?)?;
             let status = match resolve_for_write(root, &path) {
-                Ok(full) => std::fs::write(full, data).map_or(IO_ERROR, |_| 0),
+                Ok(full) => std::fs::write(full, data).map_or(IO_ERROR, |()| 0),
                 Err(code) => code,
             };
             res.set_i32(0, status)?;

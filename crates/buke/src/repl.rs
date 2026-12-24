@@ -74,7 +74,7 @@ impl ReplCompiler {
         let mut names = Names::default();
         for (i, (ns, name, ty)) in imports.entries.iter().enumerate() {
             let type_idx = types.add(ty.clone());
-            names.funcs.push((i as u32, format!("{ns}.{name}")));
+            names.funcs.push((crate::num::u32_of(i), format!("{ns}.{name}")));
             import_list.push(Import { namespace: ns.clone(), name: name.clone(), type_idx });
         }
         let state = SessionState {
@@ -122,12 +122,12 @@ impl ReplCompiler {
         let ck = crate::check_session(src, &self.api, &self.state.env)?;
         let mut st = self.state.clone();
         let k = st.counter;
-        let file_id = st.lines.files.len() as u32;
+        let file_id = crate::num::u32_of(st.lines.files.len());
         st.lines.files.push(format!("<repl:{k}>"));
         let session = host.session_dict();
-        let table_base = st.table.len() as u32;
-        let fbase = st.functions.len() as u32;
-        let nimp = st.import_list.len() as u32;
+        let table_base = crate::num::u32_of(st.table.len());
+        let fbase = crate::num::u32_of(st.functions.len());
+        let nimp = crate::num::u32_of(st.import_list.len());
         let defaults = st.defaults.clone();
         let wrap = |d: Diagnostic| BukeError::compile(src, vec![d]);
 
@@ -141,7 +141,7 @@ impl ReplCompiler {
                 repl: Some(ReplCx { host, session, interned: HashMap::new(), table_base, defaults: &defaults }),
                 file_id,
                 events: st.events.clone(),
-                unit_events: Default::default(),
+                unit_events: std::collections::BTreeSet::new(),
             };
             for i in 0..ck.funcs.len() {
                 outs.push(codegen::gen_function(&mut sh, &ck, Body::User(i)).map_err(wrap)?);
@@ -154,8 +154,8 @@ impl ReplCompiler {
         let final_of: HashMap<u32, u32> = (0..nimp).map(|i| (i, i)).collect();
         let nfuncs = ck.funcs.len();
         for (pos, mut out) in outs.into_iter().enumerate() {
-            patch_calls(&mut out, &final_of, nimp + fbase);
-            let findex = nimp + fbase + pos as u32;
+            patch_calls(&mut out, &final_of, nimp.saturating_add(fbase));
+            let findex = nimp.saturating_add(fbase).saturating_add(crate::num::u32_of(pos));
             add_sites(&mut st.roots, findex, &out);
             st.names.funcs.push((findex, out.name.clone()));
             for (r, n) in &out.regs {
@@ -170,7 +170,10 @@ impl ReplCompiler {
             st.functions.push(out.func);
         }
         let export = format!("$repl_eval_{k}");
-        st.exports.push(Export { name: export.clone(), kind: ExportKind::Func(nimp + fbase + nfuncs as u32) });
+        st.exports.push(Export {
+            name: export.clone(),
+            kind: ExportKind::Func(nimp.saturating_add(fbase).saturating_add(crate::num::u32_of(nfuncs))),
+        });
 
         // the names this input defined
         st.env.apply(&ck.session_defs);
@@ -186,7 +189,7 @@ impl ReplCompiler {
                 }
             }
         }
-        st.counter += 1;
+        st.counter = st.counter.saturating_add(1);
 
         let md = ModuleData {
             types: st.types.types.clone(),

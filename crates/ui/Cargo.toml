@@ -30,7 +30,7 @@ text = ["dep:cosmic-text"]
 fallback = ["text", "dep:taffy", "dep:unicode-segmentation"]
 # The in-game scene editor plugin (`EditorPlugin`, docs/IN_GAME_EDITOR.md): an "Editor" tab in the Debug menu.
 editor = ["dep:efeengine-project"]
-iced = ["dep:iced_wgpu", "dep:iced_widget", "dep:iced_runtime", "dep:iced_core", "dep:pollster"]
+iced = ["dep:unicode-segmentation", "dep:iced_wgpu", "dep:iced_widget", "dep:iced_runtime", "dep:iced_core", "dep:pollster"]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # iced main, pinned to a commit whose workspace uses wgpu 30 (same as the engine).

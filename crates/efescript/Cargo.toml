@@ -31,8 +31,14 @@ default = []
 [dev-dependencies]
 # Inspects the .wasm built from the guest example (tests/guest_wasm.rs). Test only.
 wasmparser = "0.245"
+# Parse the generated Rust bindings (tests/hostile_efapi.rs). Test only.
+syn = { version = "2", features = ["full"] }
+quote = "1"
 
 # Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
 [lints.clippy]
 disallowed_methods = "allow"
 disallowed_types = "allow"
+
+[lints.rust]
+unsafe_code = "forbid"
