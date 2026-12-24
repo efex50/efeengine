@@ -312,4 +312,10 @@ mod tests{
         assert_eq!(p.write(0, vec![1; 1]), Err(MaxPagesError));
         assert!(p.page.is_empty());
     }
+
+    #[test]
+    #[should_panic(expected = "page size must not be 0")]
+    fn test_n_zero_pagesize_is_refused_at_construction() {
+        let _ = Page::new_with_custom_pagesize(0);
+    }
 }

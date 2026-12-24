@@ -6,7 +6,10 @@ use super::{MaxPagesError, Page, PageMap};
 
 
 impl Page {
+    /// # Panics
+    /// If `pagesize` is 0.
     pub fn new_with_custom_pagesize(pagesize:usize) -> Self{
+        assert!(pagesize > 0, "page size must not be 0");
         let page:PageMap =
         HashMap::with_capacity_and_hasher(2, BuildHasherDefault::default());
         Self { page, pagesize ,..Default::default()}

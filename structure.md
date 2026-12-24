@@ -161,4 +161,4 @@ Each crate's `structure.md` lists current details and known gaps. High-level sum
 - **UI:** `efeui-core` + `efeengine-ui` have working web DOM, native `iced`, and Draw2D fallback backends, plus `efeengine-world-ui` for world-space panels.
 - **Editor & Projects:** `efeengine-project` (`.efproj`), `efeengine-editor-link` (IPC), and `efeengine-editor` (`efe-editor`) are in the workspace for standalone editing alongside in-game editor panels.
 - **Scripting & Mods:** `efevm` (with optional `efevm-jit` Cranelift backend), `efa`, `efemod`, `efe-wasm`, `efe-guest`, and `efescript` support `.efa` assembly and Rust/C `.wasm` guest mods. `efescript`'s high-level `compiler/` front end is still a stub.
-- **Standalone / legacy:** `efepages` (`set_max_pages` is `todo!()`), `efescript/proc_macros`, and `efescript/strtohx` remain standalone/legacy crates.
+- **Standalone / legacy:** `efepages`, `efescript/proc_macros`, and `efescript/strtohx` remain standalone/legacy crates.

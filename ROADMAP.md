@@ -15,7 +15,7 @@ native window and headless unit tests, not through rendering.
 ## Where to focus now
 
 **Phases 1–3 and 4A are done; scripting (Phase 5) is done up to the JIT and wasm mods.** Next:
-1. **In-game editor** (Phase 7, [`docs/IN_GAME_EDITOR.md`](docs/IN_GAME_EDITOR.md)): done: modes, hierarchy, inspector, editing, undo/redo, scene save/load, editor camera, picking, gizmos, detached window, prefabs, the scene system list. Open: scroll-to in the hierarchy (needs a UI scroll API), nested prefabs, rebuild-and-restart (7.7).
+1. **In-game editor** (Phase 7, [`docs/IN_GAME_EDITOR.md`](docs/IN_GAME_EDITOR.md)): done: modes, hierarchy, inspector, editing, undo/redo, scene save/load, editor camera, picking, gizmos, detached window, prefabs, the scene system list, scroll-to in the hierarchy, rebuild-and-restart (7.7). Open: nested prefabs.
 2. **Make a game on the engine** and let it decide the next engine work (prefabs, 2D text 4A.16, physics, audio).
 3. **Manual checks still open:** input paths by hand (`input_test` native and web, with a gamepad), `script_demo` in a window and as a web dist, the cross-platform render check (4A.18).
 4. Bigger blocks only if a game needs them: 3D (4B), multiplayer ([`docs/MULTIPLAYER.md`](docs/MULTIPLAYER.md)), native mods ([`docs/NATIVE_MODS.md`](docs/NATIVE_MODS.md)), the efescript language (5.6).
@@ -190,7 +190,7 @@ Goal: a 2D renderer first (4A), then 3D (4B). Each one renders, animates and res
   - `OutOfMemory`: exit.
   - Also reconfigure when the frame is `suboptimal`.
   - Remove the `expect`/`unwrap` calls on adapter, device and surface.
-- [ ] 4A.6 **[S] Timing and present mode.** Use the `Time` resource from 2.2 instead of the renderer's `time += 0.005`, which runs once per object per frame. Prefer `Fifo` explicitly instead of `present_modes[0]`, and let vsync pace native frames. _Half done: frames use `Time`; the present mode is still `present_modes.first()` (`gpu.rs`, `extra_surface.rs`), not an explicit `Fifo`._
+- [x] 4A.6 **[S] Timing and present mode.** Use the `Time` resource from 2.2 instead of the renderer's `time += 0.005`, which runs once per object per frame. Prefer `Fifo` explicitly instead of `present_modes[0]`, and let vsync pace native frames. _Done: frames use `Time`; `pick_present_mode` (`render/gpu.rs`, also used by `extra_surface.rs`) prefers `Fifo`, with the `EFE_PRESENT_MODE` override natively._
 - [x] 4A.7 **[W] Colour format.** Choose the surface format deliberately (sRGB view format or gamma in the shader), so colours match between native, WebGPU and WebGL. _Done: sRGB surface or view format chosen deliberately (`gpu.rs`, `extra_surface.rs::srgb_variant`), sRGB flag in `draw2d.wgsl`._
 - [x] 4A.8 **[S] Vertex buffer.** Add a `Vertex { pos, color }` type, its buffer layout, and a shader that reads vertex attributes. That removes the vertex array hard-coded in WGSL. _Done: `Vertex2D` (`render/draw2d.rs`) and its WGSL layout._
 - [x] 4A.9 **[S] Per-object drawing.** Today every object writes the *same* uniform buffer before submit, so all objects draw at the last one's position (`renderer/mod.rs` ~365). Use an instance buffer or dynamic offsets. Switch to `TriangleList`. _Done: the old renderer is gone; `SpriteRenderer` draws instanced `TriangleList` quads._
@@ -215,7 +215,7 @@ Must keep working on WebGL2 (wasm). WebGL2 has downlevel limits: no storage buff
 - [ ] 4B.5 **[S] Lights (directional, point).** Lights in a uniform array with a fixed maximum count, since WebGL2 has no storage buffers. _Done when_ a lit sphere shades correctly with one of each.
 - [ ] 4B.6 **[S] Shadow maps for the directional light.** A depth-only pass from the light, sampled with a comparison sampler and PCF. Keep the shadow map within downlevel texture limits. _Done when_ a cast shadow lines up with its object natively and on WebGL2.
 - [ ] 4B.7 **[S] Frustum culling.** Test each mesh's bounding sphere against the camera frustum before drawing. _Done when_ off-screen meshes are not submitted (counted in the debug stats).
-- [ ] 4B.8 **[S] Render graph or pass list.** Ordered passes (shadow, 3D scene, 2D sprites, UI) so 2D sprites and UI draw on top of 3D. The UI slot is reserved for 6.2. _Done when_ a sprite draws over a 3D scene in the right order. _Superseded by Phase 4C (pass order: 3D cameras, 2D cameras, overlays)._
+- [x] 4B.8 **[S] Render graph or pass list.** Ordered passes (shadow, 3D scene, 2D sprites, UI) so 2D sprites and UI draw on top of 3D. The UI slot is reserved for 6.2. _Done when_ a sprite draws over a 3D scene in the right order. _Superseded by Phase 4C (pass order: 3D cameras, 2D cameras, overlays)._
 - [ ] 4B.9 **[S] Skybox and environment.** A cube-map skybox drawn after the opaque pass at maximum depth. Cube maps work on WebGL2. _Done when_ the sky stays behind geometry and fixed while the camera rotates.
 - [ ] 4B.10 **[S] Skinned meshes (later).** glTF skins with joint matrices. WebGL2 limits uniform size, so cap the joint count or move joints into a texture. _Done when_ a sample animated character plays natively and in both browsers.
 
@@ -332,13 +332,13 @@ Open questions carried from `ui-roadmap.md`: iced maturity on the web and on mob
 - [x] 7.2 **[S] Component schema export.** _Done: `engine/schema.rs` writes `<index>.efschema.json` next to the API index._ (Less important now: the in-game editor reads the registry directly.)
 - [x] 7.3 **[S] Scene format and snapshots.** _Done as SCENES.md S1–S3: versioned RON scenes, `snapshot()` / `restore()`, `restart_snapshot()` / `restore_lenient()`._
 - [x] 7.4 ~~Editor protocol (socket)~~. _Dropped with the separate editor app._
-- [ ] 7.5 **[S] In-game editor** ([`docs/IN_GAME_EDITOR.md`](docs/IN_GAME_EDITOR.md)).
+- [x] 7.5 **[S] In-game editor** ([`docs/IN_GAME_EDITOR.md`](docs/IN_GAME_EDITOR.md)). _Done: all four steps below._
   - [x] Step 1: Edit / Play / Pause / Step / Stop (Play snapshots, Stop restores unless "keep changes"), hierarchy, read-only inspector, selection outline.
   - [x] Step 2: editable fields, add / remove components, new / duplicate / delete / rename, undo / redo, scene save / load / new.
   - [x] Step 3: editor camera (pan, zoom, frame), click picking, move / rotate / scale gizmos with grid snapping, reparenting, optional separate editor window.
   - [x] Step 4: prefabs (SCENES.md S5), the scene's system list (S4.3), polish.
 - [ ] 7.6 **[N] Hot-patching systems with Subsecond (Dioxus).** Run the scheduler's system calls through `subsecond::HotFn`, so systems registered with `add_system` pick up new code on the next frame. Only function bodies of the game crate can be patched; struct layouts, statics and engine crates cannot. Native first. **Start with a small test:** hot-patch one script_demo system and measure the cost per call. _Done when_ editing a system body changes the running game in under a second.
-- [ ] 7.7 **[S] Seamless restart.** When a change cannot be patched (a component layout, a new type), snapshot the scene, rebuild, restart the game and restore it, mapping fields by name, with added fields set to their defaults. The core part exists (`restart_snapshot`, `restore_lenient`, `EFE_RESTORE_SNAPSHOT`); the in-game editor still needs a "rebuild and restart" action. _Done when_ adding a field to a component keeps the scene and the editor camera position.
+- [x] 7.7 **[S] Seamless restart.** When a change cannot be patched (a component layout, a new type), snapshot the scene, rebuild, restart the game and restore it, mapping fields by name, with added fields set to their defaults. The core part exists (`restart_snapshot`, `restore_lenient`, `EFE_RESTORE_SNAPSHOT`). _Done when_ adding a field to a component keeps the scene and the editor camera position. _Done: the in-game editor's "Rebuild & Restart" (`crates/ui/src/editor/restart.rs`, `EditorPlugin::rebuild_package`)._
 
 ## Later: multiple windows (done)
 
@@ -367,7 +367,7 @@ Open questions carried from `ui-roadmap.md`: iced maturity on the web and on mob
 
 ## Bugs to fix along the way
 
-- efepages: a read or write that ends exactly on a page boundary across several pages drops the last page (verified: writing 8192 bytes and reading them back returns 4096).
+- ~~efepages: a read or write that ends exactly on a page boundary across several pages drops the last page~~ fixed (regression tests in `crates/efepages/src/lib.rs`).
 - ~~efescript: operand-decoding bugs and `todo!()` opcodes~~ gone with the legacy VM (efescript E3.6).
 - ~~calc: integer division by zero panics~~ fixed (returns `DivisionByZero`; regression tests added).
 - ~~Renderer bugs (shared uniform buffer, missing `webgl` feature, no surface-error handling)~~ fixed (4A.2–4A.9).

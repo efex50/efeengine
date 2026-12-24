@@ -42,8 +42,10 @@ fn engine() -> (Engine, Arc<AtomicI32>) {
     (e, marks)
 }
 
-fn watched(e: &mut Engine, id: efeengine_core::scripting::ModuleId, bytes: &[u8]) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("efe_reload_policy_{}_{}", std::process::id(), id.0));
+/// `test` keeps the directory private to one test: they run in parallel in one process, and
+/// their module ids are equal, so pid and id alone would make them share (and rewrite) one file.
+fn watched(e: &mut Engine, id: efeengine_core::scripting::ModuleId, bytes: &[u8], test: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("efe_reload_policy_{}_{test}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("m.efvm");
     std::fs::write(&path, bytes).unwrap();
@@ -58,7 +60,7 @@ fn a_watched_module_reloads_without_init_while_deferred_and_runs_it_on_play() {
     let id = e.load_module("m", &bytes).unwrap();
     assert_eq!(marks.load(Ordering::SeqCst), 1, "load_module runs init at once");
 
-    let path = watched(&mut e, id, &bytes);
+    let path = watched(&mut e, id, &bytes, "deferred");
     marks.store(0, Ordering::SeqCst);
     e.insert_resource(ScriptReloadPolicy { defer_init: true });
     // The first reload check runs on the first frame (the throttle starts at 0).
@@ -89,7 +91,7 @@ fn a_watched_module_reloads_and_runs_init_immediately_without_deferral() {
     let id = e.load_module("m", &bytes).unwrap();
     assert_eq!(marks.load(Ordering::SeqCst), 1);
 
-    let path = watched(&mut e, id, &bytes);
+    let path = watched(&mut e, id, &bytes, "immediate");
     marks.store(0, Ordering::SeqCst);
     e.run_frames(2, 1.0 / 60.0);
     std::fs::write(&path, &bytes).unwrap();
