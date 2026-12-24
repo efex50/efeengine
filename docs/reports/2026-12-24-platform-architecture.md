@@ -1,6 +1,6 @@
 # Platform, storage, network and JIT architecture (2026-12-24)
 
-> Status: accepted as the plan for the `platform-and-roadmap` work. Written by the architecture reviewer (GPT 6.3 Astra)
+> Status: accepted as the plan for the `platform-and-roadmap` work. Built on the branch: the platform std layer (`crates/platform`, `crates/storage`, `docs/PLATFORM.md`, `docs/STORAGE.md`, `scripts/check_platform_boundary.sh`), the PWA and multiplayer work. What is still open is listed in `docs/PWA_PLAN.md`, `docs/MULTIPLAYER.md` and `docs/JIT.md`. Written by the architecture reviewer (GPT 6.3 Astra)
 > from a read-only review of this repository. Where it differs from `docs/PWA_PLAN.md`, `docs/MULTIPLAYER.md`,
 > `docs/JIT.md` or `crates/efescript/ROADMAP.md`, this file wins. The APIs and limits are proposals: an implementer may
 > change a detail with a reason noted here.

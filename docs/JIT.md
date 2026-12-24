@@ -178,7 +178,7 @@ Original design, not built (AOT needs no cache: its code is in the executable). 
 ## Milestones added
 
 - [ ] J4.1 **[S] Function-level JIT.** Only whole functions are compiled; unsupported functions use the interpreter. _Partly: only whole functions are compiled and all ops are supported, but there is no per-function fallback; one function over `MAX_JIT_REGISTERS` (or a codegen error) leaves the whole module interpreted (`crates/efevm-jit/src/compile.rs`)._
-- [ ] J4.2 **[M] Cache** as above, with a test that a changed module byte gives a new key and a corrupted entry is recompiled. _Not built._
+- [ ] J4.2 **[M] Cache** as above, with a test that a changed module byte gives a new key and a corrupted entry is recompiled. _Partly: in-memory reuse is built (`crates/efevm-jit/src/cache.rs`, commit f4cbb4a; `crates/efevm-jit/tests/cache.rs` has two tests: equal modules share code, and least-recently-used eviction). The on-disk cache was dropped, so the corrupted-entry test does not apply. No test for a changed module byte giving a new key was found._
 - [x] J4.3 **[M] AOT feature** (`aot`): Cranelift object, linked into the application, versioned helper table, undefined-symbol check, module-hash table. _Done for Linux x86-64; see "AOT" above._
 - _Done when_ the AOT build of a module gives the same output as the interpreter (checked). The "from cache on the second run" criterion was dropped with the on-disk cache.
 

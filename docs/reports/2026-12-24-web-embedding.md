@@ -1,6 +1,6 @@
-# Embedding web builds in other sites (design, not built)
+# Embedding web builds in other sites (design, built)
 
-Status: planned. Starts after the coi-serviceworker fallback is merged. Design by ChatGPT Astra 6.3; the measurements below are our own.
+Status: built (merge 8d20800): the single-threaded variant, page selection and the host API. Not checked: Safari, Android, two real https domains. How it works now: `docs/WEB_EMBEDDING.md` and `docs/WEB_VARIANTS.md`. Design by ChatGPT Astra 6.3; the measurements below are our own.
 
 ## Measured: cross-site iframe (2026-12-24)
 
