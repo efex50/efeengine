@@ -79,8 +79,10 @@ pub enum Blend {
     /// `src * a + dst` (`SDL_BLENDMODE_ADD`).
     Add,
     /// Colour already multiplied by alpha: `src + dst * (1 - a)` (`SDL_BLENDMODE_BLEND_PREMULTIPLIED`).
-    /// For textures or vertex colours stored premultiplied; the sampled texture is straight alpha, so
-    /// premultiply in the vertex colour only when the texture is opaque white or premultiplied itself.
+    /// Both the vertex colour and the texture must be premultiplied (on the sRGB-encoded values,
+    /// as SDL blends them); engine images are straight alpha, so premultiply them before upload.
+    /// A texture rendered on the GPU (attached by a `GpuPrepare` hook) is premultiplied in linear
+    /// space, which wgpu composites as is.
     Premultiplied,
 }
 

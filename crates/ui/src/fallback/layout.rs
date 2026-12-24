@@ -15,7 +15,7 @@ use crate::backend::ImageIdExt;
 use taffy::prelude::*;
 use taffy::{AlignItems, JustifyContent, Overflow};
 
-use super::model::{LRect, Model, VNode};
+use super::model::{Axis, LRect, Model, VNode};
 use super::text::{LINE_HEIGHT, TextCell, TextSpec, TextSystem};
 use crate::id::WidgetId;
 use crate::node::{Anchor, NodeKind};
@@ -231,6 +231,22 @@ fn read(n: &mut VNode, tree: &TaffyTree<Leaf>) {
         ch = ch.max(c.rect.y + c.rect.h + pad.bottom);
     }
     n.content = (cw, ch);
+    let mut ext = LRect { x: 0.0, y: 0.0, w: n.rect.w, h: n.rect.h };
+    if !matches!(n.kind, NodeKind::Scroll { .. }) {
+        for c in &n.children {
+            ext = ext.union(&c.ext.offset(c.rect.x, c.rect.y));
+        }
+    }
+    n.ext = ext;
+    let forwards =
+        |span: fn(&VNode) -> (f32, f32)| n.children.windows(2).all(|p| span(&p[0]).0 <= span(&p[1]).0 && span(&p[0]).1 <= span(&p[1]).1);
+    n.order = if forwards(|c| (c.rect.y + c.ext.y, c.rect.y + c.ext.y + c.ext.h)) {
+        Some(Axis::Y)
+    } else if forwards(|c| (c.rect.x + c.ext.x, c.rect.x + c.ext.x + c.ext.w)) {
+        Some(Axis::X)
+    } else {
+        None
+    };
 }
 
 fn measure(leaf: &Leaf, known: taffy::Size<Option<f32>>, avail: taffy::Size<AvailableSpace>, cx: &mut LayoutCx) -> taffy::Size<f32> {

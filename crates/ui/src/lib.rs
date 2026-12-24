@@ -14,7 +14,8 @@ pub mod editor;
 pub use efeui_core::dom_plan;
 #[cfg(feature = "fallback")]
 pub mod fallback;
-pub mod headless;
+pub mod gpu_views;
+mod headless;
 #[cfg(feature = "text")]
 pub mod text_kit;
 pub use efeui_core::id;

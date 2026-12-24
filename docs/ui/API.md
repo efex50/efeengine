@@ -233,7 +233,7 @@ pub struct Style {
 | min/max | `min-width` ... | `Length::min(v)` / `Length::max(v)` on the width / height (iced main's bounded lengths; spike: works for both axes) | `min_size`, `max_size` |
 | background, border, radius | `background`, `border`, `border-radius` | `container::Style` | quad pipeline |
 | text color, size, bold, align | `color`, `font-size`, `font-weight`, `text-align` | `text` style | glyphon attrs |
-| opacity | `opacity` | folded into every colour's alpha of the node (background, border, text); a child does not inherit it (the theme puts it on the node that needs it, e.g. disabled) | multiply alpha |
+| opacity | `opacity` | iced: folded into every colour's alpha of the node (background, border, text); a child does not inherit it. Fallback: the whole subtree, multiplied into each primitive (not composited as a group, so overlapping children show through each other) | multiply alpha |
 
 ### Per-backend notes (web vs iced)
 
@@ -250,7 +250,7 @@ Checked property by property with an offscreen render of `examples/ui_demo` (`ca
 | `background`, `border`, `radius` | CSS | `container::Style`; button, text input, checkbox, slider have their own style closures | a checkbox paints its box, not the whole row; on web the row element has the background |
 | `text_color`, `font_size`, `bold`, `font`, `text_align` | CSS (inherited by children) | per node; the backend copies unset values of `bold`, `font`, `text_color`, `font_size`, `text_align` from the parent's resolved style (per state) | built-in theme sets colour, size and alignment on every node, so in practice only `bold` and `font` inherit |
 | `font` | `font-family: var(--efui-font-N)` | family name read from the font file | web font loading: separate change |
-| `opacity` | whole subtree (CSS `opacity`) | folded into the node's own colours (background, border, text); children do not inherit it | known difference; put `opacity` on leaf nodes |
+| `opacity` | whole subtree (CSS `opacity`) | iced: the node's own colours only; fallback: the whole subtree, per primitive | known difference in iced; put `opacity` on leaf nodes |
 | state styles | `:hover`, `:active`, `:focus`, `[disabled]` | button, text input, checkbox, slider through iced status closures | focus style only on text inputs (iced buttons, checkboxes and sliders are not focusable) |
 | focus navigation | browser Tab order | Tab / Shift+Tab move between text inputs, Escape blurs the focused one (the key is captured) | buttons are not in the native tab order |
 | mouse cursor | CSS `cursor` | iced's `mouse::Interaction` mapped to `CursorIcon`, sent when it changes | the UI also resets the cursor to `Default` when the pointer leaves an interactive widget |
@@ -826,7 +826,7 @@ gpu_view("minimap").on_pointer(Msg::Map)                     // view layer
 | Timing | `paint` runs at most once per frame per shown node, after the game renderer, in that frame. Never for hidden nodes; it may run for a node scrolled out of sight. No order between views is promised. |
 | Size | Physical px; `resize` is called before the first `paint` and on every size or scale change. Zero-size views are not painted. |
 | Limits | The device's limits apply (WebGL2: no compute, no storage buffers); `gpu.limits()` tells the painter. |
-| No wgpu | Headless: never painted, layout only. SDL render mode (no wgpu): never painted, warning once. |
+| No wgpu | Headless: never painted, layout only. SDL render mode (no wgpu, fallback backend): never painted, a crossed box marks the place, warning once. |
 
 Native (iced) as built: `ViewTarget.format` is always `Rgba8UnormSrgb` (not the window surface's format); the view's texture is `round(logical size * scale)` physical px. Painters also
 run on frames where the rest of the UI is unchanged (they animate), once per frame per view.
@@ -837,6 +837,7 @@ Draw order follows iced's layers: a view is above the quads of its own layer, be
 | Backend | Implementation |
 |---|---|
 | Native (iced) | iced's `shader` widget: the painter draws into an offscreen texture the size of the view, which the widget composites (premultiplied) in UI order, clipped. |
+| Native (fallback, wgpu mode) | The plugin's `GpuPrepare` hook paints each view in sight into its own `Rgba8UnormSrgb` texture and attaches it; the backend draws it as a premultiplied quad in tree order. |
 | Web, WebGPU | Each GPU view node is its own `<canvas>` in the DOM tree. The painter renders to that canvas's surface on the shared device (no copies; DOM z-order and clipping). |
 | Web, WebGL2 | The GL context cannot be shared between canvases, so each view canvas gets a 2D context and core's copy path feeds it: the painter draws into an internal `Rgba8UnormSrgb` texture, `present` reads it back (buffer map) and `putImageData`s the pixels, un-premultiplied in linear space (decode, divide by alpha, encode; opaque pixels unchanged). One frame of latency; costs a GPU->CPU readback plus a CPU un-premultiply per view per frame, so keep GPU views small on WebGL2. |
 

@@ -1453,6 +1453,7 @@ name = "efeengine-audio"
 version = "0.1.0"
 dependencies = [
  "efeengine-core",
+ "efeengine-platform",
  "flume",
  "js-sys",
  "lewton",
@@ -1591,6 +1592,7 @@ version = "0.1.0"
 dependencies = [
  "cosmic-text",
  "efeengine-core",
+ "efeengine-platform",
  "efeengine-project",
  "efeui-core",
  "iced_core",
@@ -1604,6 +1606,7 @@ dependencies = [
  "smallvec",
  "taffy",
  "thiserror 2.0.21",
+ "unicode-segmentation",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -1615,6 +1618,7 @@ dependencies = [
  "bytemuck",
  "efeengine-audio",
  "efeengine-core",
+ "efeengine-platform",
  "flume",
  "js-sys",
  "rav1d-safe",
@@ -1688,6 +1692,7 @@ dependencies = [
 name = "efevm-jit"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "cranelift-codegen",
  "cranelift-frontend",
  "cranelift-jit",

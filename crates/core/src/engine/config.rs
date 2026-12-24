@@ -70,7 +70,7 @@ impl GpuMode {
         let cfg = startup_config().gpu_mode;
         #[cfg(not(target_arch = "wasm32"))]
         if cfg == Self::Auto
-            && let Ok(v) = std::env::var("EFE_GPU_MODE")
+            && let Ok(Some(v)) = efeengine_platform::env::var("EFE_GPU_MODE")
         {
             match Self::parse(&v) {
                 Some(m) => return m,

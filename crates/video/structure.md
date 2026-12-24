@@ -7,7 +7,7 @@ In-game video playback for the engine (plan: `docs/VIDEO_PLAN.md`). Plays WebM c
 |---|---|
 | Path | `crates/video` (package `efeengine-video`) |
 | Kind | library (rlib) |
-| Depends on (workspace) | `efeengine-core` (`default-features = false`), `efeengine-audio` (`opus`, `vorbis`, no SDL) |
+| Depends on (workspace) | `efeengine-core` (`default-features = false`), `efeengine-audio` (`opus`, `vorbis`, no SDL), `efeengine-platform` (decode threads, native files) |
 | External deps | `thiserror`, `flume` (`spin`), `wgpu`, `bytemuck`, `rav1d-safe` (feature `native`, non-wasm), `wasm-bindgen` / `js-sys` / `web-sys` (feature `web`, wasm32) |
 | Features | default = `native`, `web` |
 | Targets | native (wgpu GPU YUV shader + SDL CPU fallback); `wasm32-unknown-unknown` (`HTMLVideoElement` + `copy_external_image_to_texture`) |
@@ -34,6 +34,9 @@ crates/video
     ├── video.rs           integration tests (audio decode/seek, offscreen GPU sprite render, headless plugin, VM script e2e, 1080p30 benchmark)
     └── fixtures/          ffmpeg-generated WebM test clips (av1_opus, av1_vorbis, av1_red, av1_10bit, vp9_reject)
 ```
+
+## Host access
+Decode threads and native files go through `efeengine_platform` (`docs/PLATFORM.md`). A game script's native video path is read with `platform::fs::native::read`, at most 512 MiB (larger is not found, with a warning). `web_backend.rs` uses the browser media APIs (`HTMLVideoElement`, `Blob` URL, Web Audio) directly; the platform does not cover them. Tests use `std`.
 
 ## Flow
 - **Registration & playback:** `Videos::add_bytes` validates the WebM container synchronously via `WebmFile::parse`. `Videos::play` pops a pre-allocated `TextureHandle` from the pool (replenished every frame in `PreUpdate`) so `Videos::texture(player)` is immediately valid for sprites/UI on the same frame.

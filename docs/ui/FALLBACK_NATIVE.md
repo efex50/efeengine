@@ -76,13 +76,14 @@ frames).
   rasterises on integer vertices) gives hard edges at whole-pixel coordinates instead.
 - **Text:** glyph quads (`Nearest`, integer positions, sub-pixel bins) from the atlas texture,
   tinted by the vertex colour; colour glyphs (emoji) are drawn untinted. One `triangles` call per
-  text. Glyphs that do not fit are skipped and the atlas is cleared and re-recorded on the next
+  text. New glyphs are uploaded as one sub-rectangle. Glyphs that do not fit are skipped and the atlas is cleared and re-recorded on the next
   frame (also when it is 90% used).
 - **Images:** one textured quad (`Filter::Linear`) with uv cropped for `Cover` / `None`, clipped
   to the node.
 - **Clipping:** `Scroll` and text inputs use `Draw2D::set_clip` (the clip is flushed between
   geometry and text so draw order is kept); the scrollbar thumb is drawn over the content.
-- **Colours** are the style's sRGB values, straight alpha, `opacity` folded into the alpha.
+- **Colours** are the style's sRGB values, straight alpha, `opacity` (own and ancestors') folded
+  into the alpha.
   wgpu blends the feathered edges in linear space and SDL in encoded space, so borders look a
   little brighter on wgpu (measured: 0.7% of the pixels of the demo menu differ by more than 64
   between the two modes, mean 0.9/255).
@@ -103,7 +104,7 @@ frames).
 | TextInput | `cosmic_text::Editor`: cursor, selection, scroll offset, IME preedit | `Changed(Text)` per edit, `Submit` on Enter, `Focus` |
 | Scroll | offset per node; thumb drag | none |
 | Container, Text, Image | none | `Hover` if opted in |
-| GpuView | not drawn | `Pointer` signals when `pointer` is set |
+| GpuView | painted by the host in wgpu mode, placeholder otherwise | `Pointer` signals when `pointer` is set |
 
 - **Hit testing:** layers from the top (a modal layer ends the walk), children in reverse tree
   order, `Scroll` nodes clip and shift. A node blocks the pointer when it is not a plain
@@ -146,7 +147,7 @@ frames).
 - **Frame cost:** layout only when the model or window changed; the frame is recorded only when
   something visible changed (hover, press, focus, edit, scroll, caret phase, new model); one
   `triangles` call per box mesh run and one per text; atlas uploads only when glyphs were added
-  (whole texture replace, 4 MB; a sub-rect update would cut that).
+  (a sub-rectangle when only glyphs were added).
 - **Code:** about 2.8k lines in `crates/ui/src/fallback` and 750 lines of tests.
 
 ## 7. API of the backend (what a host calls)
@@ -196,7 +197,7 @@ slider rail drawn the full width (as iced), and the GPU view shown as an outline
    for SDL's software renderer.
 2. **Overlay textures:** the overlay picks the handle itself, ids from `OVERLAY_TEXTURE_BASE`
    (0xFFFF_0000) up (the fallback uses base + window), and `OverlayTextures::upload(handle, &Image)`
-   replaces the texture at once (whole texture; a sub-rect update is still the optimisation).
+   replaces the texture; `update` writes a sub-rectangle.
 3. **Backend trait:** `UiBackend::draws_with_draw2d()` and `UiBackend::draw2d(&mut Overlay2D)`. The
    plugin registers a Draw2D overlay (instead of the wgpu `RenderOverlay`) when the main backend
    draws with Draw2D, and routes it to the window's backend instance. The fallback reads
@@ -249,14 +250,30 @@ slider rail drawn the full width (as iced), and the GPU view shown as an outline
   `set_text_input_area` that the plugin already forwards).
 - [x] Scroll with clipping, wheel, thumb drag, scroll-into-view.
 
-### F4: polish (open)
+### F4: polish (done 2026-12-24)
 
-- [ ] Opacity on images in a scroll, per-widget font loading at runtime is done (journal `Font`).
-- [ ] Shaped-text cache across rebuilds for very large lists (cells are kept per node already).
-- [ ] 1000-row scroll performance check (layout is O(n) per change; painting culls by clip).
-- [ ] Sub-rect atlas update; premultiplied atlas to blend correctly in `Premultiplied` mode.
-- [ ] RTL caret placement (caret x uses the first glyph of the cluster).
-- [ ] `GpuView` through a render-to-texture path (needs wgpu; not available in SDL mode).
+- [x] Opacity: applies to the whole subtree (images in a faded scroll included), per primitive.
+- [x] Shaped-text LRU across rebuilds (`cache.rs`: 8192 entries / 4 MB of text), keyed by text,
+  size, font, bold, align, wrap and the width where it matters.
+- [x] 1000-row scroll: a scroll step neither lays out nor visits rows out of sight (binary search
+  over the children's extents, `model.rs`). Release build, 1000 rows of two texts and a button
+  (`tests/fallback_scroll.rs`), before -> after: first frame 205 -> 136 ms, wheel event 71 -> 1.3 us,
+  repaint after a step 213 -> 137 us, rebuild after one text change 114 -> 33 ms.
+- [x] Sub-rect atlas updates (`OverlayTextures::update`, `TextureChanges::patches`) and
+  `set_premultiplied` (premultiplied atlas and colours).
+- [x] Caret, hit testing and selection in right-to-left and mixed lines (`bidi.rs`). Tested with
+  Inter's missing-glyph boxes (same direction runs); the lam-alef ligature with an installed
+  Arabic face.
+- [x] `GpuView` in wgpu mode (`gpu_views.rs`); SDL mode keeps a placeholder.
+
+Known limits:
+
+- SDL's software renderer mishandles `Blend::Premultiplied`; `SdlDraw2D` works around it for
+  untextured geometry and textured rectangles (all the backend draws), not for other textured
+  triangles. Hardware SDL renderers were not checked.
+- The first frame and every rebuild are still O(n) in the number of nodes.
+- `Left` / `Right` follow the paragraph direction (cosmic-text), not the direction of the run
+  under the caret.
 
 ## 12. Risks
 
@@ -264,5 +281,5 @@ slider rail drawn the full width (as iced), and the GPU view shown as an outline
 |---|---|
 | SDL's software renderer rasterises on integer vertices | `set_antialias(false)`: hard-edged shapes, text and images unaffected |
 | Look differs from web and iced | Same theme resolution; screenshot comparison in section 8 |
-| Atlas re-upload cost | Whole-texture replace only when glyphs were added; sub-rect update is the planned fix |
+| Atlas re-upload cost | Sub-rectangle upload of the new glyphs; whole texture only after a clear |
 | cosmic-text fork pinned to iced's rev | Same rev, compiled once with iced on; move both together |

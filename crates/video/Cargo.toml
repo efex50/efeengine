@@ -11,6 +11,7 @@ web = ["dep:wasm-bindgen", "dep:js-sys", "dep:web-sys"]
 
 [dependencies]
 efeengine-core = { path = "../core", default-features = false, features = ["client"] }
+efeengine-platform = { path = "../platform" }
 efeengine-audio = { path = "../audio", default-features = false, features = ["opus", "vorbis"] }
 thiserror = "2.0.21"
 flume = { version = "0.12.0", default-features = false, features = ["spin"] }

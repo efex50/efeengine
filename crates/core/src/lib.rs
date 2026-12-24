@@ -24,8 +24,8 @@ pub mod render {
         Blend, CameraView, ClearRenderer, CustomRenderer, DebugDraw2D, Draw2D, Draw2DOverlay, DrawCommand, DrawList, DrawState,
         ExtraSurface, Filter, Frame2D, Frame3D, Gpu, GpuAttachments, GpuPrepare, GpuTextures, Image, MeshInstance, OVERLAY_TEXTURE_BASE,
         Overlay2D, OverlayTextures, PngError, Rect, RectI, RenderFrame, RenderOverlay, RenderWarnings, Renderer2D, Renderer3D,
-        SpriteInstance, SpriteRenderer, SurfaceFrame, Target, TextureChanges, TextureError, Textures, Vertex2D, WgpuDraw2D, WindowFrame,
-        YuvImage,
+        SpriteInstance, SpriteRenderer, SurfaceFrame, Target, TextureChanges, TextureError, TexturePatch, Textures, Vertex2D, WgpuDraw2D,
+        WindowFrame, YuvImage,
     };
     #[cfg(not(target_arch = "wasm32"))]
     pub use crate::engine::render::{OffscreenGpu, SdlDraw2D, SdlSpriteRenderer, encode_png, write_png};
@@ -53,12 +53,12 @@ pub mod scripting {
     pub use crate::engine::config::{JitConfig, ScriptBackend};
     #[cfg(feature = "buke")]
     pub use crate::engine::scripting::buke_rt::{self, BukeHeap, BukeQuota, BukeStats, RootMaps};
+    pub use crate::engine::scripting::{
+        CodeStats, LogLevel, LogLine, ModuleId, ModuleInfo, Script, ScriptError, ScriptEvent, ScriptEventError, ScriptHost,
+        ScriptReloadPolicy, ScriptStats, Scripting,
+    };
     #[cfg(feature = "buke")]
     pub use crate::engine::scripting::{DEFAULT_REPL_BUDGET, LoadBukeError, REPL_MODULE, ReplSession};
-    pub use crate::engine::scripting::{
-        LogLevel, LogLine, ModuleId, ModuleInfo, Script, ScriptError, ScriptEvent, ScriptEventError, ScriptHost, ScriptReloadPolicy,
-        ScriptStats, Scripting,
-    };
 }
 
 pub mod mods {

@@ -29,12 +29,13 @@ pub use offscreen::{Screenshot, encode_png, render_offscreen, render_offscreen_r
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::Instant as StdInstant;
 
 use efeengine_core::input::{Filter, InputEvent, InputEventKind, WindowEvent};
 use efeengine_core::render::Gpu;
+use efeengine_platform::time::Instant as HostInstant;
 use iced_core::clipboard;
 use iced_core::event::Status;
+// iced's own type (`std::time::Instant` natively): its redraw events and requests carry it.
 use iced_core::time::Instant;
 use iced_core::widget::Operation;
 use iced_core::widget::operation::{Focusable, Outcome, focusable};
@@ -135,7 +136,7 @@ pub struct IcedBackend {
     /// What the plugin was last told.
     text_sent: Option<TextInputArea>,
     stats: Stats,
-    stats_t0: StdInstant,
+    stats_t0: HostInstant,
     stats_on: bool,
 }
 
@@ -172,8 +173,8 @@ impl IcedBackend {
             text_request: None,
             text_sent: None,
             stats: Stats::default(),
-            stats_t0: StdInstant::now(),
-            stats_on: std::env::var_os("EFE_UI_STATS").is_some(),
+            stats_t0: HostInstant::now(),
+            stats_on: matches!(efeengine_platform::env::var_os("EFE_UI_STATS"), Ok(Some(_))),
         }
     }
 
@@ -816,7 +817,7 @@ impl UiBackend for IcedBackend {
         if self.model.is_empty() || self.gpu.is_none() {
             return;
         }
-        let t0 = StdInstant::now();
+        let t0 = HostInstant::now();
         self.stats_t0 = t0;
         let due = match self.redraw {
             window::RedrawRequest::NextFrame => true,

@@ -169,7 +169,7 @@ pub fn encode_png(width: u32, height: u32, rgba8: &[u8]) -> Vec<u8> {
 
 /// Write RGBA8 pixels to a PNG file.
 pub fn write_png(path: impl AsRef<std::path::Path>, width: u32, height: u32, rgba8: &[u8]) -> std::io::Result<()> {
-    std::fs::write(path, encode_png(width, height, rgba8))
+    efeengine_platform::fs::native::write_atomic(path.as_ref(), &encode_png(width, height, rgba8)).map_err(std::io::Error::other)
 }
 
 #[cfg(test)]

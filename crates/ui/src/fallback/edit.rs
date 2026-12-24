@@ -7,6 +7,7 @@
 
 use cosmic_text::{Action, Buffer, Cursor, Edit, Editor, Metrics, Motion, Selection, Shaping};
 
+use super::bidi;
 use super::text::{LINE_HEIGHT, TextCell, TextSpec, TextSystem};
 
 const BULLET: char = '\u{2022}';
@@ -130,6 +131,8 @@ impl InputState {
             _ => None,
         };
         if let Some(m) = motion {
+            // In a right-to-left line the left arrow goes forwards in the text.
+            let rtl = bidi::is_rtl(&self.display.buffer);
             if select {
                 if matches!(self.editor.selection(), Selection::None) {
                     self.editor.set_selection(Selection::Normal(self.editor.cursor()));
@@ -137,8 +140,8 @@ impl InputState {
             } else if let Some((a, b)) = self.selection() {
                 // A plain arrow collapses the selection to its edge.
                 let c = match m {
-                    Motion::Left | Motion::LeftWord => Some(Cursor::new(0, a)),
-                    Motion::Right | Motion::RightWord => Some(Cursor::new(0, b)),
+                    Motion::Left | Motion::LeftWord => Some(Cursor::new(0, if rtl { b } else { a })),
+                    Motion::Right | Motion::RightWord => Some(Cursor::new(0, if rtl { a } else { b })),
                     _ => None,
                 };
                 self.editor.set_selection(Selection::None);
@@ -312,35 +315,6 @@ impl InputState {
             d.min(text.len())
         }
     }
-}
-
-/// X (logical px, from the text origin) of display byte offset `idx` in a single-line buffer.
-pub fn caret_x(buf: &Buffer, idx: usize) -> f32 {
-    let Some(run) = buf.layout_runs().next() else { return 0.0 };
-    let mut x = 0.0;
-    for g in run.glyphs {
-        if idx <= g.start {
-            return g.x;
-        }
-        if idx < g.end {
-            return g.x;
-        }
-        x = g.x + g.w;
-    }
-    x
-}
-
-/// Display byte offset nearest to `x` (logical px from the text origin).
-pub fn offset_at(buf: &Buffer, x: f32) -> usize {
-    let Some(run) = buf.layout_runs().next() else { return 0 };
-    let mut last_end = 0;
-    for g in run.glyphs {
-        if x < g.x + g.w * 0.5 {
-            return g.start;
-        }
-        last_end = g.end;
-    }
-    last_end
 }
 
 #[cfg(test)]

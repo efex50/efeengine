@@ -6,18 +6,27 @@ use std::sync::Arc;
 
 use super::draw2d::DrawList;
 use super::draw2d_wgpu::{GpuTextures, WgpuDraw2D};
-use super::textures::{Image, TextureChanges};
+use super::textures::{Image, TextureChanges, TexturePatch};
 use super::{Draw2DOverlay, Gpu, Overlay2D, OverlayTextures};
 use crate::engine::components::TextureHandle;
 
 /// Uploads collected while the overlays record.
 #[derive(Default)]
-struct Pending(Vec<(TextureHandle, Arc<Image>)>);
+struct Pending {
+    full: Vec<(TextureHandle, Arc<Image>)>,
+    /// Applied after `full`, in order.
+    patches: Vec<TexturePatch>,
+}
 
 impl OverlayTextures for Pending {
     fn upload(&mut self, handle: TextureHandle, image: &Image) {
-        self.0.retain(|(h, _)| *h != handle);
-        self.0.push((handle, Arc::new(image.clone())));
+        self.full.retain(|(h, _)| *h != handle);
+        self.patches.retain(|p| p.handle != handle);
+        self.full.push((handle, Arc::new(image.clone())));
+    }
+
+    fn update(&mut self, handle: TextureHandle, x: u32, y: u32, image: &Image) {
+        self.patches.push(TexturePatch { handle, x, y, image: Arc::new(image.clone()) });
     }
 }
 
@@ -79,8 +88,11 @@ impl Overlays2D {
         let pending = self.record(gpu.window, gpu.size, gpu.scale_factor, false);
         let list = std::mem::take(&mut self.list);
         let (tex, draw) = self.wgpu(gpu);
-        for (h, img) in &pending.0 {
+        for (h, img) in &pending.full {
             tex.upload(gpu, h.id, img.width(), img.height(), img.rgba8());
+        }
+        for p in &pending.patches {
+            tex.patch(gpu, p);
         }
         draw.render(gpu, tex, view, &list);
         self.list = list;
@@ -95,7 +107,7 @@ impl Overlays2D {
         let size = d.output_size();
         let software = d.renderer_name() == "software";
         let pending = self.record(0, size, scale, software);
-        let changes = TextureChanges { updated: pending.0, ..Default::default() };
+        let changes = TextureChanges { updated: pending.full, patches: pending.patches, ..Default::default() };
         d.sync(&changes);
         self.list.replay(d);
     }

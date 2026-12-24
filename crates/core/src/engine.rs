@@ -215,8 +215,7 @@ pub struct Engine {
     msg_rx: flume::Receiver<Message>,
     /// Synthetic clock of `run_frames` (seconds); also the last wasm clock reading.
     clock: f64,
-    #[cfg(not(target_family = "wasm"))]
-    start: std::time::Instant,
+    start: efeengine_platform::time::Instant,
     /// `EFE_API_EXPORT` (or `set_api_export_path`): `game_loop` writes the API index there
     /// and returns without running frames.
     #[cfg(not(target_family = "wasm"))]

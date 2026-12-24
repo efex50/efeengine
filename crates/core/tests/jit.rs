@@ -213,3 +213,57 @@ fn changing_the_backend_re_applies_to_loaded_modules() {
     assert!(native_runs() > before);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn the_same_module_is_compiled_once() {
+    let _g = lock();
+    let (mut e, got) = engine();
+    e.set_mod_policy(policy(true));
+    let files = mod_files("again", 3);
+    let first = load_mod_files(&mut e, &files);
+    assert_eq!(e.scripting().stats().code.compiles, 1);
+    assert!(e.scripting().stats().code.code_bytes > 0);
+    e.unload_module(first).unwrap();
+    let second = load_mod_files(&mut e, &files);
+    let code = e.scripting().stats().code;
+    assert_eq!((code.compiles, code.hits, code.entries), (1, 1, 1));
+    // the cached code runs the new instance natively, not through the interpreter
+    assert!(e.scripting().runs_on_jit(second));
+    take(&got);
+    let before = native_runs();
+    e.run_frames(2, 1.0 / 60.0);
+    assert_eq!(take(&got), [1003, 1003]);
+    assert!(native_runs() >= before + 2);
+    // switching the backend off and on again reuses it too
+    e.scripting_mut().set_backend(ScriptBackend::Interpreter, JitConfig::default());
+    e.scripting_mut().set_backend(ScriptBackend::Jit, JitConfig::default());
+    let code = e.scripting().stats().code;
+    assert_eq!((code.compiles, code.hits), (1, 2));
+    // other bytes compile
+    load_mod_files(&mut e, &mod_files("other", 4));
+    assert_eq!(e.scripting().stats().code.compiles, 2);
+}
+
+#[test]
+fn a_refused_module_is_logged_once_with_the_function_and_runs_interpreted() {
+    let _g = lock();
+    let (mut e, got) = engine();
+    let regs: Vec<String> = (0..efeengine_core::efevm_jit::MAX_JIT_REGISTERS).map(|i| format!("v{i}")).collect();
+    let src = format!(
+        "import test.report\nexport fn init() {{\n    reg x, {}\n    const.i64 x, 9\n    call test.report(x)\n    ret\n}}\n",
+        regs.join(", ")
+    );
+    let dir = temp("refused");
+    std::fs::write(dir.join("big.efa"), src).unwrap();
+    let id = e.load(dir.join("big.efa")).unwrap().id();
+    assert!(!e.scripting().runs_on_jit(id));
+    assert_eq!(take(&got), [9], "it ran in the interpreter");
+    e.scripting_mut().set_backend(ScriptBackend::Jit, JitConfig::default());
+    let warnings: Vec<String> =
+        e.scripting().log_lines().filter(|l| l.text.contains("JIT could not compile")).map(|l| l.text.clone()).collect();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("`init`") && warnings[0].contains("4098 registers"), "{}", warnings[0]);
+    let code = e.scripting().stats().code;
+    assert_eq!((code.compiles, code.failures, code.hits), (0, 1, 1));
+    let _ = std::fs::remove_dir_all(dir);
+}
