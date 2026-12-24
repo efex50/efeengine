@@ -8,3 +8,8 @@ description = "The efeengine project file (.efproj): parse, write, find, check a
 [dependencies]
 quick-xml = "0.41.0"
 toml = "1.2.1"
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"

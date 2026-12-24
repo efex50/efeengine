@@ -7,6 +7,9 @@
 //! efeengine_storage::save_scene(&mut engine, "scenes/level.ron")?;   // queued
 //! ```
 
+// Host access only through `efeengine_platform` (docs/PLATFORM.md, "Boundary").
+#![cfg_attr(not(test), deny(clippy::disallowed_methods, clippy::disallowed_types))]
+
 mod files;
 mod mods;
 #[cfg(target_arch = "wasm32")]
@@ -128,7 +131,7 @@ impl StoragePlugin {
                 log::warn!("the saved files are still loading; scene loads report NotReady until then");
                 return Ok(Self { shared });
             }
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            efeengine_platform::thread::sleep(std::time::Duration::from_millis(1));
         }
     }
 

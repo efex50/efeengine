@@ -1,0 +1,29 @@
+[package]
+name = "net_game"
+version = "0.1.0"
+edition = "2024"
+default-run = "net_game_client"
+
+[features]
+default = ["client", "server"]
+# Window, input, rendering and HUD. The system macros expand to `cfg(feature = ..)` in this crate.
+client = ["efeengine-core/client", "efeengine-multiplayer/client", "dep:efeengine-world-ui"]
+server = ["efeengine-core/server", "efeengine-multiplayer/server"]
+
+[[bin]]
+name = "net_game_server"
+required-features = ["server"]
+
+[[bin]]
+name = "net_game_client"
+required-features = ["client"]
+
+[dependencies]
+efeengine-core = { path = "../../crates/core", default-features = false }
+efeengine-multiplayer = { path = "../../crates/multiplayer", default-features = false }
+efeengine-world-ui = { path = "../../crates/world-ui", optional = true }
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"

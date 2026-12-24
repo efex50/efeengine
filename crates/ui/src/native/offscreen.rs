@@ -106,6 +106,10 @@ fn render(
 
     let mut ui = UserInterface::build(view(&model, &assets), viewport.logical_size(), user_interface::Cache::new(), &mut renderer);
     let mut bus = shell::Bus::new();
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        expect(clippy::disallowed_methods, reason = "iced redraw events and requests carry iced's own `Instant`")
+    )]
     let events = [iced_core::Event::Window(window::Event::RedrawRequested(Instant::now()))];
     let _ = ui.update(&window::Headless, &shell::Waker::noop(), &events, mouse::Cursor::Unavailable, &mut renderer, &mut bus);
     let views = assets.views.clone();

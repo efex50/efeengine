@@ -4,6 +4,9 @@
 //! [`UiBackend`] trait and a headless backend with the [`UiTest`] helper. Backends (web, iced,
 //! fallback) and the Elm-style view layer build on this API.
 
+// Host access only through `efeengine_platform` (docs/PLATFORM.md, "Boundary").
+#![cfg_attr(not(test), deny(clippy::disallowed_methods, clippy::disallowed_types))]
+
 pub mod backend;
 pub mod bindings;
 pub mod capture;
