@@ -125,6 +125,8 @@ pub struct IcedBackend {
     redraw: window::RedrawRequest,
     /// The renderer holds a drawn frame that can be presented again.
     drawn: bool,
+    /// Frames that rebuilt and drew the interface (see [`IcedBackend::rebuild_count`]).
+    rebuilds: u64,
     /// Mouse cursor the UI wants, and the last one reported to the plugin.
     icon: CursorIcon,
     icon_sent: CursorIcon,
@@ -141,6 +143,12 @@ pub struct IcedBackend {
 }
 
 impl IcedBackend {
+    /// How many rendered frames rebuilt the interface; the others only presented the last one.
+    #[doc(hidden)]
+    pub fn rebuild_count(&self) -> u64 {
+        self.rebuilds
+    }
+
     pub fn new() -> Self {
         Self {
             window: 0,
@@ -166,6 +174,7 @@ impl IcedBackend {
             dirty: true,
             redraw: window::RedrawRequest::NextFrame,
             drawn: false,
+            rebuilds: 0,
             icon: CursorIcon::Default,
             icon_sent: CursorIcon::Default,
             icon_request: None,
@@ -840,6 +849,7 @@ impl UiBackend for IcedBackend {
             )]
             let _ = self.update(&[Event::Window(window::Event::RedrawRequested(Instant::now()))], Some((gpu, target)), None);
             self.drawn = true;
+            self.rebuilds += 1;
             self.refresh_text_request();
         } else if self.gpu.is_some() {
             // Nothing changed: no rebuild, no layout, no draw; the renderer still holds the
