@@ -976,7 +976,7 @@ mod tests {
         let full = full_module();
         assert!(decode(&full).is_ok());
         let mut errs = 0;
-        for n in (0..full.len()).step_by(if cfg!(miri) { 37 } else { 1 }) {
+        for n in 0..full.len() {
             if decode(&full[..n]).is_err() {
                 errs += 1;
             }

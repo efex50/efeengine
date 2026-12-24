@@ -160,6 +160,7 @@ fn plain_sevenz_reader_reads_writer_output() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "compresses 8 MiB, hours when interpreted")]
 fn dictionary_fits_the_entry() {
     let (b, p) = lzma2_archive();
     // 5000 bytes: dictionary 6 KiB (property 1).

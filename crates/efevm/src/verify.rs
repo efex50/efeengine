@@ -553,7 +553,7 @@ mod tests {
     #[test]
     fn many_api_namespaces_verify_quickly() {
         let mut m = base();
-        let names = (0..200_000).map(|i| (format!("n{i}"), 1)).collect();
+        let names = (0..if cfg!(miri) { 500 } else { 200_000 }).map(|i| (format!("n{i}"), 1)).collect();
         m.api = Some(crate::module::ApiRef { hash: 0, namespaces: names });
         assert!(Module::new(m.clone()).is_ok());
         if let Some(api) = &mut m.api {
