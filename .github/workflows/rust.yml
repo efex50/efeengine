@@ -30,10 +30,15 @@ jobs:
         with:
           components: rust-src
       - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
       - name: Check
         run: cargo check --workspace --all-targets
       - name: Test
-        run: cargo test --workspace
+        run: cargo nextest run --workspace --profile ci
+      - name: Doc tests (nextest does not run them)
+        run: cargo test --workspace --doc
       - name: Platform library with WebSocket
         run: cargo test -p efeengine-platform --features websocket
 
