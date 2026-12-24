@@ -6,7 +6,7 @@ use efeengine_core::ecs::{Scene, SceneEntity, SceneError};
 use efeengine_core::engine::prefab::{PREFAB_FORMAT, Prefab};
 use efeengine_core::prelude::*;
 use efeengine_platform::fs::{
-    Backend, Capabilities, Entry, Estimate, Key, MemoryAssets, MemoryStorage, Mounts, Persistence, UserStorage,
+    Backend, Capabilities, Entry, Estimate, Key, MemoryAssets, MemoryStorage, Mounts, Persistence, StorageInfo, UserStorage,
     native::{self, DirStorage},
 };
 use efeengine_platform::{Bytes, Completer, ErrorKind, Request, Result};
@@ -305,4 +305,60 @@ fn native_saves_of_trusted_paths_stay_synchronous() {
         let _ = std::fs::remove_dir_all(made.unwrap());
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A store that counts the persistence requests and grants them.
+struct Persisting(MemoryStorage, Mutex<u32>);
+
+impl UserStorage for Persisting {
+    fn read(&self, key: &Key) -> Result<Request<Bytes>> {
+        self.0.read(key)
+    }
+    fn write(&self, key: &Key, data: Bytes) -> Result<Request<()>> {
+        self.0.write(key, data)
+    }
+    fn delete(&self, key: &Key) -> Result<Request<()>> {
+        self.0.delete(key)
+    }
+    fn list(&self, prefix: Option<&Key>) -> Result<Request<Vec<Entry>>> {
+        self.0.list(prefix)
+    }
+    fn estimate(&self) -> Result<Request<Estimate>> {
+        self.0.estimate()
+    }
+    fn request_persistence(&self) -> Result<Request<bool>> {
+        *self.1.lock().unwrap() += 1;
+        Ok(Request::ready(Ok(true)))
+    }
+    fn flush(&self) -> Result<Request<()>> {
+        self.0.flush()
+    }
+}
+
+#[test]
+fn persistence_is_requested_once_after_the_first_save() {
+    let store = Arc::new(Persisting(MemoryStorage::with_quota(1000), Mutex::new(0)));
+    let mut engine = engine_with(store.clone());
+    settle(&mut engine);
+    engine.run_frames(3, 1.0 / 60.0);
+    let info = |e: &Engine| *e.resources().get::<StorageInfo>().unwrap();
+    assert_eq!(*store.1.lock().unwrap(), 0, "not before there is something to keep");
+    assert!(!info(&engine).eviction_protected);
+    assert_eq!(info(&engine).estimate, Some(Estimate { used: 0, quota: Some(1000) }));
+
+    let saves = engine.resources().get::<Saves>().unwrap().clone();
+    // A failed save is nothing to keep either.
+    saves.set_ron("big", &vec![7_u8; 2000]).unwrap();
+    settle(&mut engine);
+    engine.run_frames(3, 1.0 / 60.0);
+    assert_eq!(*store.1.lock().unwrap(), 0);
+
+    for n in [1_u32, 2] {
+        saves.set_ron("slot", &n).unwrap();
+        settle(&mut engine);
+        engine.run_frames(3, 1.0 / 60.0);
+    }
+    assert_eq!(*store.1.lock().unwrap(), 1);
+    assert!(info(&engine).eviction_protected);
+    assert!(info(&engine).estimate.unwrap().used > 0);
 }

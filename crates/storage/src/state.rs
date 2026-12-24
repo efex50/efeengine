@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
 use efeengine_core::ecs::Scene;
@@ -45,6 +46,9 @@ pub(crate) struct Shared {
     /// The content root: paths below it are bundle keys. `None` in the browser.
     pub(crate) root: Option<PathBuf>,
     state: Mutex<State>,
+    /// Acknowledged writes and deletes so far.
+    pub(crate) saved: AtomicU64,
+    pub(crate) deleted: AtomicU64,
 }
 
 /// Never waits with `Atomics.wait`, which throws on the browser main thread.
@@ -104,7 +108,7 @@ impl Shared {
                 Err(e) => state.events.push(StorageEvent::LoadFailed { target: None, reason: e.to_string() }),
             }
         }
-        Arc::new(Self { mounts, root, state: Mutex::new(state) })
+        Arc::new(Self { mounts, root, state: Mutex::new(state), saved: AtomicU64::new(0), deleted: AtomicU64::new(0) })
     }
 
     /// `path` as a bundle key, or `None` when it lies outside the content root.
@@ -148,10 +152,12 @@ impl Shared {
             state.events.push(match (result, done.data) {
                 (Ok(()), Some(data)) => {
                     state.entries.insert(done.key, data);
+                    self.saved.fetch_add(1, Ordering::Relaxed);
                     StorageEvent::Saved(target)
                 }
                 (Ok(()), None) => {
                     state.entries.remove(&done.key);
+                    self.deleted.fetch_add(1, Ordering::Relaxed);
                     StorageEvent::Deleted(target)
                 }
                 (Err(e), _) => {

@@ -56,6 +56,17 @@ pub struct Estimate {
     pub quota: Option<u64>,
 }
 
+/// The state of a game's user storage, for debug displays. Plain data: whoever owns the stores
+/// keeps it current.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StorageInfo {
+    pub persistence: Persistence,
+    /// See [`Capabilities::eviction_protected`]; also true once the system granted a later request.
+    pub eviction_protected: bool,
+    /// `None` until the first estimate arrives (or when there is none).
+    pub estimate: Option<Estimate>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Entry {
     pub key: Key,
