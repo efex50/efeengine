@@ -158,11 +158,9 @@ pub fn name_tags(cx: &mut Ctx<'_>) {
     }
 }
 
-/// The round trip, estimated from how far the client runs ahead of the newest server state it
-/// has: that is the round trip plus the two ticks of margin it keeps.
-fn ping_ms(session: &ClientSession<Input>, dt: f32) -> u32 {
-    let lead = session.server_tick().map_or(0, |s| session.tick().wrapping_sub(s) as i32);
-    ((lead - 2).max(0) as f32 * dt * 1000.0).round() as u32
+/// The measured round trip ([`ClientSession::round_trip`]), once there is one.
+fn ping_text(session: &ClientSession<Input>) -> String {
+    session.round_trip().map_or_else(|| "-".to_owned(), |t| format!("{} ms", t.as_millis()))
 }
 
 fn set_text(world: &World, entity: Entity, value: String, color: [f32; 4]) {
@@ -207,9 +205,8 @@ fn update_board(world: &World, hud: &Hud, own: Option<u32>) {
 #[client_system(stage = PostUpdate)]
 pub fn update_hud(cx: &mut Ctx<'_>) {
     let Some(hud) = cx.resources.get::<Hud>().map(|h| *h) else { return };
-    let dt = cx.time.fixed_delta();
     let Some((status, tick, corrections, ping, avatar)) =
-        cx.resources.get::<ClientSession<Input>>().map(|s| (s.status(), s.tick(), s.stats().corrections, ping_ms(&s, dt), s.avatar()))
+        cx.resources.get::<ClientSession<Input>>().map(|s| (s.status(), s.tick(), s.stats().corrections, ping_text(&s), s.avatar()))
     else {
         return;
     };
@@ -219,7 +216,7 @@ pub fn update_hud(cx: &mut Ctx<'_>) {
     });
     let own = avatar.and_then(|e| cx.world.get::<&Player>(e).ok().map(|p| p.slot));
     update_board(cx.world, &hud, own);
-    set_text(cx.world, hud.status, format!("ping ~{ping} ms  |  tick {tick}  |  corrections {corrections}"), TEXT);
+    set_text(cx.world, hud.status, format!("ping {ping}  |  tick {tick}  |  corrections {corrections}"), TEXT);
     let offline = cx.resources.get::<Retry>().is_some_and(|r| r.offline);
     let (text, hint) = if offline && !matches!(status, ClientStatus::Playing | ClientStatus::Rejected(_)) {
         (OFFLINE.to_owned(), "Retrying every few seconds. Tap, click or press Enter to retry now.".to_owned())

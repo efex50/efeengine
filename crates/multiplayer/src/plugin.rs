@@ -160,7 +160,8 @@ impl<I: NetInput> Plugin for MultiplayerPlugin<I> {
                 engine
                     .add_system(Stage::FixedUpdate, |cx: &mut Ctx<'_>| {
                         if let Some(mut s) = cx.resources.remove::<ClientSession<I>>() {
-                            s.simulate(cx.world, cx.resources, cx.time.fixed_delta(), cx.types);
+                            let now = Duration::from_secs_f64(cx.time.elapsed());
+                            s.simulate(cx.world, cx.resources, cx.time.fixed_delta(), cx.types, now);
                             cx.resources.insert(s);
                         }
                     })

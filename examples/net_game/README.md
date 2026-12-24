@@ -10,7 +10,7 @@ cargo run -p net_game --bin net_game_client -- --connect 127.0.0.1:7777 --name a
 
 Move with WASD or the arrow keys (on a touch screen, drag anywhere), Esc quits. The box in the top right lists the best eight by score (and the own rank
 below them when it is not among them); name tags that would cover each other or the box are left out. The strip at the
-bottom shows the estimated ping, the client tick and the number of prediction corrections.
+bottom shows the measured round trip (`ClientSession::round_trip`), the client tick and the number of prediction corrections.
 
 ## Transports
 
