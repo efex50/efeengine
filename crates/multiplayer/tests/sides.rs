@@ -9,6 +9,7 @@ use efeengine_multiplayer::{Role, client_system, hybrid_system, register_systems
 #[derive(Default)]
 struct Ran(Vec<&'static str>);
 
+#[cfg(any(feature = "server", feature = "client"))]
 fn mark(cx: &mut Ctx<'_>, name: &'static str) {
     cx.resources.get_or_insert_with(Ran::default).0.push(name);
 }
@@ -66,13 +67,17 @@ fn expect(role: Option<Role>) {
         listed.push(("spawn_coins", Side::Server));
         ran.push("spawn_coins");
     }
-    listed.push(("animate", Side::Hybrid));
+    // hybrid systems are compiled with either side; a build with neither has none
+    let hybrid = cfg!(any(feature = "server", feature = "client"));
+    if hybrid {
+        listed.push(("animate", Side::Hybrid));
+    }
     listed.sort_by_key(|&(n, _)| n);
     let (mut got, got_ran, phase) = run(role);
     got.sort_by_key(|&(n, _)| n);
     assert_eq!(got, listed, "{role:?}");
     assert_eq!(got_ran, ran, "{role:?}");
-    assert_eq!(phase, 2, "the hybrid system runs every fixed step");
+    assert_eq!(phase, if hybrid { 2 } else { 0 }, "the hybrid system runs every fixed step");
 }
 
 #[test]
