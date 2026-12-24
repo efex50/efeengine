@@ -116,7 +116,7 @@ crates/core
 │       │   ├── sdl_backend.rs      native `SdlWindowManager` (multi-window, event pump, text input, cursors)
 │       │   ├── sdl_impls.rs        SDL scancode/keycode/modifier/button conversions
 │       │   ├── web_backend.rs      wasm `WebWindow` (multi-canvas DOM listeners, DPR & size sync, `canvas_of`, `ResizeObserver`, pointer lock)
-│       │   └── web_impls.rs        DOM `KeyboardEvent` conversions, `preventDefault` policy, `is_editable_target` (skips inputs and `[data-efui-layer]`)
+│       │   └── web_impls.rs        DOM `KeyboardEvent` conversions, `preventDefault` policy, `is_editable_target` (skips inputs and `[data-efui-layer]`); in a frame (`embedded`) the wheel is left to the host page until the game has focus, and `call_tolerated` swallows refused fullscreen / pointer lock requests
 │       └── thread_pool.rs          sizing and event-worker adapter over `efeengine_platform::thread`
 └── tests
     ├── api_index.rs                registered host fns/types/events/mods appear in `ApiIndex`

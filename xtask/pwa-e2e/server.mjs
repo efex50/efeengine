@@ -8,8 +8,17 @@ const TYPES = {
     ".json": "application/json", ".webmanifest": "application/manifest+json", ".png": "image/png", ".ico": "image/x-icon",
 }
 
-/** "corrupt" flips a byte; "truncate" announces the whole file and drops the connection halfway. */
-export async function serve(root) {
+/** The headers `templates/web/_headers` gives every file of a build. */
+export async function shippedHeaders(root) {
+    const block = (await readFile(join(root, "_headers"), "utf8")).split(/^(?=\/)/m).find((b) => b.startsWith("/*\n"))
+    return Object.fromEntries([...block.matchAll(/^ {2}([\w-]+): (.*)$/gm)].map((m) => [m[1], m[2]]))
+}
+
+/**
+ * "corrupt" flips a byte; "truncate" announces the whole file and drops the connection halfway.
+ * `extra`: headers added to every response (none by default, like a plain static host).
+ */
+export async function serve(root, extra = {}) {
     const log = []
     const faults = new Map()
     const server = createServer(async (req, res) => {
@@ -21,7 +30,9 @@ export async function serve(root) {
             if (!file.startsWith(root + sep)) throw new Error("outside")
             const body = await readFile(file)
             log.push(rel)
-            const headers = { "Content-Type": TYPES[extname(file)] || "application/octet-stream", "Cache-Control": "no-cache" }
+            const headers = {
+                "Content-Type": TYPES[extname(file)] || "application/octet-stream", "Cache-Control": "no-cache", ...extra,
+            }
             const fault = faults.get(rel)
             if (fault === "corrupt") body[body.length >> 1] ^= 1
             if (fault === "truncate") {

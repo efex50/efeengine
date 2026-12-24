@@ -2,8 +2,11 @@
 //   * offline cache of every file listed in asset-manifest.json, updated by content hash,
 //   * each page keeps the build it was loaded from until it is reloaded, also after a newer worker
 //     took over (two tabs during an update),
-//   * COOP / COEP / CORP headers on every same-origin response (network and cache), so the page is
-//     cross-origin isolated (SharedArrayBuffer, wasm threads) offline and on hosts without headers.
+//   * COOP / COEP / Document-Isolation-Policy headers on every same-origin response (network and
+//     cache), so the page is cross-origin isolated (SharedArrayBuffer, wasm threads) offline, on
+//     hosts without headers and, in browsers with Document-Isolation-Policy, inside a plain frame,
+//   * a build may hold two wasm variants (asset-manifest.json `variants`: "mt" and "st"). Only the
+//     files common to both and the variant a page runs are downloaded and cached.
 // The web build (xtask / scripts/web.py) writes asset-manifest.json and stamps BUILD_HASH. See
 // docs/PWA_PLAN.md.
 const BUILD_HASH = "__EFE_BUILD_HASH__"
@@ -20,11 +23,15 @@ const urlFor = (path) => new URL(path.split("/").map(encodeURIComponent).join("/
 const MANIFEST_URL = urlFor("asset-manifest.json") // stored last: marks a complete cache
 const OWNER_URL = urlFor(".efe-owner")             // stored first: tells legacy caches of scopes apart
 const clientKey = (id) => urlFor(".efe-client/" + id)
+const VARIANT_KEY = urlFor(".efe-variant")         // in META: the variant the last page asked for
 
 const ISOLATION = {
     "Cross-Origin-Opener-Policy": "same-origin",
     "Cross-Origin-Embedder-Policy": "require-corp",
-    "Cross-Origin-Resource-Policy": "same-origin",
+    // The files are public: a portal may embed the game from another origin.
+    "Cross-Origin-Resource-Policy": "cross-origin",
+    // Isolates a frame whose embedding page is not isolated (Chromium).
+    "Document-Isolation-Policy": "isolate-and-require-corp",
 }
 
 /** A copy of `res` with the isolation headers (also drops the `redirected` flag). */
@@ -32,6 +39,8 @@ function isolate(res) {
     if (res.status === 0) return res // opaque / error responses cannot be rewrapped
     const headers = new Headers(res.headers)
     for (const [k, v] of Object.entries(ISOLATION)) headers.set(k, v)
+    // A policy of the host stays: who may frame the game is its decision.
+    if (!headers.has("Content-Security-Policy")) headers.set("Content-Security-Policy", "frame-ancestors *")
     const body = [101, 204, 205, 304].includes(res.status) ? null : res.body
     return new Response(body, { status: res.status, statusText: res.statusText, headers })
 }
@@ -73,6 +82,7 @@ async function cleanup() {
     const used = new Set([CACHE])
     const meta = await caches.open(META)
     for (const req of await meta.keys()) {
+        if (req.url === VARIANT_KEY) continue
         const record = await (await meta.match(req))?.json()
         if (record && live.has(record.owner)) used.add(record.cache)
         else await meta.delete(req)
@@ -82,44 +92,76 @@ async function cleanup() {
     }
 }
 
-/** The files of the complete caches of earlier builds: `path\nhash` -> the cache holding it. */
+async function manifestOf(cache) {
+    const res = await cache.match(MANIFEST_URL)
+    return res ? res.json() : null
+}
+
+/** The paths a page running `variant` needs: the common ones and its own (all, without variants). */
+function needed(manifest, variant) {
+    const paths = Object.keys(manifest.files)
+    if (!manifest.variants) return paths
+    const own = new Set(manifest.variants[variant])
+    const other = new Set(Object.values(manifest.variants).flat())
+    return paths.filter((path) => own.has(path) || !other.has(path))
+}
+
+/** The files of the caches of earlier builds: hash -> [[cache, path]], and what they tell. */
 async function previousEntries() {
     const have = new Map()
+    let threadedLegacy = false
     for (const { cache } of await ownCaches()) {
-        const res = await cache.match(MANIFEST_URL)
-        if (!res) continue
         try {
-            for (const [path, hash] of Object.entries((await res.json()).files)) have.set(path + "\n" + hash, cache)
+            const manifest = await manifestOf(cache)
+            if (!manifest) continue
+            // Builds from before the variants were all threaded.
+            if (!manifest.variants && Object.keys(manifest.files).some((p) => /^pkg\/[^/]+_bg\.wasm$/.test(p))) {
+                threadedLegacy = true
+            }
+            for (const [path, hash] of Object.entries(manifest.files)) {
+                if (!have.has(hash)) have.set(hash, [])
+                have.get(hash).push([cache, path])
+            }
         } catch (e) {
             console.warn("sw: unreadable manifest in an old cache", e)
         }
     }
-    return have
+    return { have, threadedLegacy }
 }
 
-async function precache() {
-    const res = await fetch(MANIFEST_URL, { cache: "no-store" })
-    if (!res.ok) throw new Error(`asset-manifest.json: ${res.status}`)
-    const text = await res.text()
-    const manifest = JSON.parse(text)
-    // sw.js and the manifest must come from the same deployment.
-    if (manifest.build_hash !== BUILD_HASH) throw new Error("asset-manifest.json is from another build")
+/** The variants an update has to bring along: those of the open pages and of the last one. */
+async function variantsInUse() {
+    const meta = await caches.open(META)
+    const live = new Set((await windows()).map((c) => c.id))
+    const used = new Set()
+    for (const req of await meta.keys()) {
+        if (req.url === VARIANT_KEY) used.add(await (await meta.match(req)).text())
+        else {
+            const record = await (await meta.match(req))?.json()
+            if (record?.variant && live.has(record.owner)) used.add(record.variant)
+        }
+    }
+    return used
+}
 
-    const previous = await previousEntries()
-    const cache = await caches.open(CACHE)
-    await cache.put(OWNER_URL, new Response(""))
-
-    let reused = 0, fetched = 0
-    const queue = Object.entries(manifest.files)
+/** Puts `paths` of `manifest` into `cache`, verified, reusing what any cache already holds. */
+async function store(cache, manifest, paths, previous) {
+    const stats = { reused: 0, fetched: 0 }
+    const queue = [...paths]
     const worker = async () => {
-        for (let next = queue.shift(); next; next = queue.shift()) {
-            const [path, hash] = next
+        for (let path = queue.shift(); path !== undefined; path = queue.shift()) {
+            const hash = manifest.files[path]
             const url = urlFor(path)
-            const old = previous.get(path + "\n" + hash)
-            const kept = old && await old.match(url)
+            let kept
+            for (const [old, oldPath] of previous.get(hash) ?? []) {
+                kept = await old.match(urlFor(oldPath))
+                // The type goes with the name, and an identical file can have had another one.
+                if (kept && oldPath.split(".").pop() === path.split(".").pop()) break
+                kept = undefined
+            }
             if (kept) {
                 await cache.put(url, kept)
-                reused++
+                stats.reused++
                 continue
             }
             // "no-cache": revalidate with the server, never trust a stale HTTP cache entry.
@@ -130,10 +172,31 @@ async function precache() {
             if (await sha256(body) !== hash) throw new Error(`${path}: content does not match the manifest`)
             const headers = new Headers(net.headers)
             await cache.put(url, isolate(new Response(body, { status: 200, headers })))
-            fetched++
+            stats.fetched++
         }
     }
     await Promise.all(Array.from({ length: 4 }, worker))
+    return stats
+}
+
+async function precache() {
+    const res = await fetch(MANIFEST_URL, { cache: "no-store" })
+    if (!res.ok) throw new Error(`asset-manifest.json: ${res.status}`)
+    const text = await res.text()
+    const manifest = JSON.parse(text)
+    // sw.js and the manifest must come from the same deployment.
+    if (manifest.build_hash !== BUILD_HASH) throw new Error("asset-manifest.json is from another build")
+
+    const { have, threadedLegacy } = await previousEntries()
+    const cache = await caches.open(CACHE)
+    await cache.put(OWNER_URL, new Response(""))
+
+    const used = await variantsInUse()
+    if (!used.size && threadedLegacy) used.add("mt")
+    const known = [...used].filter((v) => manifest.variants?.[v])
+    // A first install knows no page yet: the common files now, a variant when the page asks.
+    const paths = new Set([needed(manifest), ...known.map((v) => needed(manifest, v))].flat())
+    const { reused, fetched } = await store(cache, manifest, paths, have)
     await cache.put(MANIFEST_URL, new Response(text, { headers: { "Content-Type": "application/json", ...ISOLATION } }))
     console.log(`sw: build ${BUILD_HASH.slice(0, 12)} cached (${fetched} downloaded, ${reused} reused)`)
 }
@@ -168,33 +231,83 @@ self.addEventListener("activate", (e) => e.waitUntil((async () => {
     await self.clients.claim()
 })()))
 
-/** The build hash of `name` if every file of its manifest is in the cache, else null. */
-async function completeBuild(name) {
-    if (!await caches.has(name)) return null
+/**
+ * The build hash of `name` if the cache holds every file a page of `variant` needs (any variant
+ * when unknown: pages from before the variants), else null. `variants` lists the complete ones.
+ */
+async function completeBuild(name, variant) {
+    const nothing = { build: null, variants: [] }
+    if (!await caches.has(name)) return nothing
     const cache = await caches.open(name)
-    const res = await cache.match(MANIFEST_URL)
-    if (!res) return null
-    const manifest = await res.json()
+    const manifest = await manifestOf(cache)
+    if (!manifest) return nothing
     const have = new Set((await cache.keys()).map((r) => r.url))
-    return Object.keys(manifest.files).every((path) => have.has(urlFor(path))) ? manifest.build_hash : null
+    const full = (v) => needed(manifest, v).every((path) => have.has(urlFor(path)))
+    if (!manifest.variants) return full() ? { build: manifest.build_hash, variants: [] } : nothing
+    const variants = Object.keys(manifest.variants).filter(full)
+    const complete = variant ? variants.includes(variant) : variants.length > 0
+    return { build: complete ? manifest.build_hash : null, variants }
 }
 
-// Messages from main.js:
-//   { type: "SKIP_WAITING" }  activate this waiting worker now
-//   { type: "efe-hello" }     reply on ports[0] with { build, complete, cache } of the page's own
-//                             cache (main.js and crates/platform/src/fs/pwa.rs)
+/** Downloads one variant into a cache that has its manifest. Concurrent calls share one run. */
+const filling = new Map()
+function fill(name, variant) {
+    const key = `${name} ${variant}`
+    if (!filling.has(key)) {
+        filling.set(key, (async () => {
+            if (!await caches.has(name)) throw new Error("the cache is gone")
+            const cache = await caches.open(name)
+            const manifest = await manifestOf(cache)
+            if (!manifest) throw new Error("the build is not installed")
+            if (manifest.variants && !manifest.variants[variant]) throw new Error(`the build has no ${variant} variant`)
+            const have = new Set((await cache.keys()).map((r) => r.url))
+            const missing = needed(manifest, variant).filter((path) => !have.has(urlFor(path)))
+            if (missing.length) await store(cache, manifest, missing, (await previousEntries()).have)
+        })().finally(() => filling.delete(key)))
+    }
+    return filling.get(key)
+}
+
+/** The record of a page with the variant it names; `create` one for a page seen first. */
+async function recordOf(id, variant, create) {
+    if (variant) await (await caches.open(META)).put(VARIANT_KEY, new Response(variant))
+    let record = await clientRecord(id)
+    if (record ? variant && record.variant !== variant : create) {
+        record = { ...(record || { cache: CACHE, owner: id }), ...(variant && { variant }) }
+        await setClientRecord(id, record)
+    }
+    return record || { cache: CACHE, owner: id }
+}
+
+// Messages from the page:
+//   { type: "SKIP_WAITING" }            activate this waiting worker now
+//   { type: "efe-hello", variant }      reply on ports[0] with { build, complete, cache, variants }
+//                                       of the page's own cache (main.js and
+//                                       crates/platform/src/fs/pwa.rs)
+//   { type: "efe-variant", variant }    cache that variant's files, then reply { ok, reason }
 self.addEventListener("message", (e) => {
     const type = e.data && e.data.type
     if (type === "SKIP_WAITING") self.skipWaiting()
-    if (type !== "efe-hello" || !e.source) return
+    if ((type !== "efe-hello" && type !== "efe-variant") || !e.source) return
+    const variant = ["mt", "st"].includes(e.data.variant) ? e.data.variant : undefined
     e.waitUntil((async () => {
-        let record = await clientRecord(e.source.id)
-        if (!record) {
-            record = { cache: CACHE, owner: e.source.id }
-            await setClientRecord(e.source.id, record)
+        // Only hello pins a page to a build: efe-variant also goes to a worker that is still waiting.
+        const record = await recordOf(e.source.id, variant, type === "efe-hello")
+        if (type === "efe-variant") {
+            let reason = null
+            try {
+                await fill(CACHE, variant)
+                // A page still on an earlier build: best effort, the server has moved on.
+                if (record.cache !== CACHE) await fill(record.cache, variant).catch(() => {})
+            } catch (err) {
+                reason = String(err.message || err)
+                console.warn(`sw: ${variant} not cached`, err)
+            }
+            e.ports[0]?.postMessage({ ok: !reason, reason })
+        } else {
+            const { build, variants } = await completeBuild(record.cache, variant ?? record.variant)
+            e.ports[0]?.postMessage({ build, complete: build !== null, cache: record.cache, variants })
         }
-        const build = await completeBuild(record.cache)
-        e.ports[0]?.postMessage({ build, complete: build !== null, cache: record.cache })
         await cleanup()
     })())
 })

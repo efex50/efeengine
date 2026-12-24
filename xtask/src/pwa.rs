@@ -11,6 +11,7 @@ use crate::util::step;
 
 const MANIFEST: &str = "asset-manifest.json";
 const PLACEHOLDER: &str = "__EFE_BUILD_HASH__";
+const VARIANTS: [&str; 2] = ["mt", "st"];
 /// Top-level files that are not precached: the workers (the browser fetches them itself; a host that
 /// damages the fallback must not stop sw.js from installing), the manifest itself, and `_headers`
 /// (host configuration; hosts that read it do not serve it).
@@ -72,7 +73,21 @@ pub(crate) fn json_string(s: &str) -> String {
 
 fn manifest_json(build: &str, files: &BTreeMap<String, String>) -> String {
     let entries: Vec<String> = files.iter().map(|(p, h)| format!("    {}: {}", json_string(p), json_string(h))).collect();
-    format!("{{\n  \"build_hash\": \"{build}\",\n  \"files\": {{\n{}\n  }}\n}}\n", entries.join(",\n"))
+    let variants = variants_json(files);
+    format!("{{\n  \"build_hash\": \"{build}\",\n  \"files\": {{\n{}\n  }},\n  \"variants\": {variants}\n}}\n", entries.join(",\n"))
+}
+
+/// The files that belong to one variant only (`pkg/<variant>/`); every other file is common.
+fn variants_json(files: &BTreeMap<String, String>) -> String {
+    let lists: Vec<String> = VARIANTS
+        .iter()
+        .filter_map(|variant| {
+            let prefix = format!("pkg/{variant}/");
+            let paths: Vec<String> = files.keys().filter(|p| p.starts_with(&prefix)).map(|p| format!("      {}", json_string(p))).collect();
+            (!paths.is_empty()).then(|| format!("    \"{variant}\": [\n{}\n    ]", paths.join(",\n")))
+        })
+        .collect();
+    if lists.is_empty() { "{}".into() } else { format!("{{\n{}\n  }}", lists.join(",\n")) }
 }
 
 /// SHA-256 (FIPS 180-4) as lowercase hex. Written here to keep xtask's dependencies small.
@@ -183,6 +198,19 @@ mod tests {
             assert!(!json.contains(&format!("\"{name}\"")), "{name} listed: {json}");
         }
         assert_eq!(d.read("sw.js"), format!("const BUILD_HASH = \"{build}\";\n"));
+    }
+
+    #[test]
+    fn manifest_lists_the_files_of_each_variant() {
+        let d = Dir::new("variants", &[("index.html", "abc"), ("pkg/mt/g.js", "a"), ("pkg/st/g.js", "b"), ("pkg/st/g_bg.wasm", "c")]);
+        finalize(&d.0).unwrap();
+        let json = d.read(MANIFEST);
+        let expected = "  \"variants\": {\n    \"mt\": [\n      \"pkg/mt/g.js\"\n    ],\n    \"st\": [\n      \"pkg/st/g.js\",\n      \
+                        \"pkg/st/g_bg.wasm\"\n    ]\n  }\n}\n";
+        assert!(json.ends_with(expected), "{json}");
+        let single = Dir::new("one-variant", &[("index.html", "abc")]);
+        finalize(&single.0).unwrap();
+        assert!(single.read(MANIFEST).ends_with("  \"variants\": {}\n}\n"));
     }
 
     #[test]

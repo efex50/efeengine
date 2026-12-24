@@ -276,10 +276,17 @@ export function efeRemember(key, value) {
     try { localStorage.setItem(key, value) } catch (e) { console.warn("storage choice not remembered:", e.message) }
 }
 
-/** [cache name, build hash] when the controlling service worker says the build is complete. */
-export function efePwaHandshake(timeoutMs) {
-    const controller = globalThis.navigator?.serviceWorker?.controller
-    if (!controller || !globalThis.caches) return Promise.resolve(null)
+/** [cache name, build hash] when the controlling service worker says the build is complete for a
+ *  page running the wasm package `variant`. */
+export function efePwaHandshake(timeoutMs, variant) {
+    let controller
+    try {
+        // Some sandboxed frames throw on either of these instead of not having them.
+        controller = globalThis.caches && globalThis.navigator?.serviceWorker?.controller
+    } catch {
+        return Promise.resolve(null)
+    }
+    if (!controller) return Promise.resolve(null)
     return new Promise((resolve) => {
         const channel = new MessageChannel()
         const finish = (value) => { clearTimeout(timer); channel.port1.close(); resolve(value) }
@@ -288,6 +295,6 @@ export function efePwaHandshake(timeoutMs) {
             const ok = data?.complete === true && typeof data.cache === "string" && typeof data.build === "string"
             finish(ok ? [data.cache, data.build] : null)
         }
-        controller.postMessage({ type: "efe-hello" }, [channel.port2])
+        controller.postMessage({ type: "efe-hello", variant }, [channel.port2])
     })
 }

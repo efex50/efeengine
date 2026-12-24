@@ -12,8 +12,8 @@ static GLOBAL_LOGGER: Lazy<LoggerHandle> = Lazy::new(|| {
 
 pub type LoggerHandle = LoggerSender;
 
-/// Queues messages for the logger, which runs on a dedicated worker once one can start and on the
-/// logging thread until then (a browser page before, or without, its pool).
+/// Queues messages for the logger, which runs on a dedicated worker once there is a thread pool and
+/// on the logging thread until then (and for good without one).
 pub struct LoggerSender {
     sender: flume::Sender<LogCommand>,
     /// The other end of `sender`, to see what is still queued.
@@ -73,7 +73,8 @@ impl LoggerSender {
                 Err(TryLockError::WouldBlock) => return,
             };
             let Some(sink) = inline.as_mut() else { return };
-            let Ok(worker) = pool::dedicated_worker() else {
+            // A logger never creates the pool: an engine with `Threads::Single` has none.
+            let Some(Ok(worker)) = pool::global().map(|p| p.dedicated()) else {
                 sink.drain();
                 continue;
             };

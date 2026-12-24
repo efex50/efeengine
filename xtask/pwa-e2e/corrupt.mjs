@@ -13,7 +13,7 @@ export const corrupt = (opts) => withSite("damaged update", opts, { "assets/e2e.
         await openMenu(page, server.url)
         await toggleSound(page, logs)
 
-        const wasm = Object.keys((await readManifest(work)).files).find((p) => p.endsWith(".wasm"))
+        const wasm = Object.keys((await readManifest(work)).files).find((p) => p.endsWith(".wasm") && !p.startsWith("pkg/st/"))
         const second = await deploy(work, {
             [wasm]: Buffer.concat([await readFile(join(work, wasm)), SECTION]),
             "assets/e2e.txt": "build two",

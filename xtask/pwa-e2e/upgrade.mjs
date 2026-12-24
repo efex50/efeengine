@@ -1,7 +1,7 @@
 // From the previous service worker and page (previous/, templates/web as of commit 3505cbc) to the
 // current ones. That page does not boot the platform stores, so it cannot save by itself: the
 // setting is written by the current page before, and has to survive the whole way.
-import { readFile, rm, writeFile } from "node:fs/promises"
+import { cp, readFile, readdir, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { check, fetchText, here, openMenu, ready, soundLabel, state, toggleSound, withSite } from "./lib.mjs"
 import { deploy, readManifest } from "./site.mjs"
@@ -9,8 +9,9 @@ import { deploy, readManifest } from "./site.mjs"
 export const upgrade = (opts) => withSite("upgrade from the previous worker", opts, { "assets/e2e.txt": "current" },
     async ({ context, server, work, logs, shot }) => {
         const current = {}
-        for (const file of ["sw.js", "main.js", "boot.js"]) current[file] = await readFile(join(work, file), "utf8")
-        const crate = current["main.js"].match(/"\.\/pkg\/([^"/]+)\.js"/)[1]
+        const added = ["pwa.js", "variant.js", "embed.js", "host.js"] // the previous build has none
+        for (const file of ["sw.js", "main.js", "boot.js", ...added]) current[file] = await readFile(join(work, file), "utf8")
+        const crate = (await readdir(join(work, "pkg/mt"))).find((f) => f.endsWith("_bg.wasm")).replace("_bg.wasm", "")
 
         const seed = await context.newPage()
         await openMenu(seed, server.url)
@@ -20,6 +21,10 @@ export const upgrade = (opts) => withSite("upgrade from the previous worker", op
             for (const name of await caches.keys()) await caches.delete(name)
         })
         await seed.close()
+
+        const packages = `${work}-pkg`
+        await rm(packages, { recursive: true, force: true })
+        await cp(join(work, "pkg"), packages, { recursive: true })
 
         /** Puts another template's scripts on the server, stamped with the build they are part of. */
         const publish = async (files, marker) => {
@@ -31,7 +36,10 @@ export const upgrade = (opts) => withSite("upgrade from the previous worker", op
         for (const file of ["sw.js", "main.js"]) {
             previous[file] = (await readFile(join(here, "previous", file), "utf8")).replaceAll("{{CRATE}}", crate)
         }
-        await rm(join(work, "boot.js"))
+        // The previous layout: one threaded package, directly in pkg/.
+        for (const file of ["boot.js", ...added]) await rm(join(work, file))
+        await rm(join(work, "pkg"), { recursive: true })
+        await cp(join(packages, "mt"), join(work, "pkg"), { recursive: true })
         const old = await publish(previous, "old")
 
         const tabA = await context.newPage()
@@ -45,6 +53,9 @@ export const upgrade = (opts) => withSite("upgrade from the previous worker", op
         await ready(tabB)
         await tabB.click("#start")
 
+        await rm(join(work, "pkg"), { recursive: true })
+        await cp(packages, join(work, "pkg"), { recursive: true })
+        server.log.length = 0
         const next = await publish(current, "new")
         await tabA.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update())
         await tabA.waitForFunction(() => window.__efePwa.hasUpdate(), null, { timeout: 60000 })
@@ -74,6 +85,8 @@ export const upgrade = (opts) => withSite("upgrade from the previous worker", op
         const label = await soundLabel(tabA)
         await tabA.screenshot({ path: shot("upgraded") })
         check("the saved setting is kept", label === "Sound: Off", label)
+        const single = server.log.filter((p) => p.startsWith("pkg/st/"))
+        check("the update never downloads the single-threaded package", single.length === 0, single.join(", "))
         await server.down()
         check("and the new build works offline with it", await openMenu(tabA) === "Sound: Off"
             && (await state(tabA)).build === next)

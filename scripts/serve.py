@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static file server with COOP/COEP headers (stdlib only).
+"""Static file server with the isolation and embedding headers of templates/web/_headers (stdlib only).
 
 Usage: python3 -I scripts/serve.py <dir> [--port N]
 """
@@ -21,7 +21,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def end_headers(self):
         self.send_header("Cross-Origin-Opener-Policy", "same-origin")
         self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
-        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Cross-Origin-Resource-Policy", "cross-origin")
+        self.send_header("Document-Isolation-Policy", "isolate-and-require-corp")
+        self.send_header("Content-Security-Policy", "frame-ancestors *")
         self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
         self.send_header("Pragma", "no-cache")
         self.send_header("Expires", "0")

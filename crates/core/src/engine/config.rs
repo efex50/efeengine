@@ -127,7 +127,8 @@ pub fn wasm_js_path() -> Option<&'static str> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Threads {
     /// Pool size from the core count (`worker_count`), or `EFE_THREADS`. Headless: `Single`.
-    /// wasm without crossOriginIsolated: `Single`.
+    /// wasm without crossOriginIsolated: `Single`. A wasm build without atomics has no threads:
+    /// every value behaves as `Single`.
     #[default]
     Auto,
     /// `n` participants in total (the calling thread plus `n - 1` pool workers).

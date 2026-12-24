@@ -216,7 +216,7 @@ pub async fn boot(config: BootConfig, mut progress: impl FnMut(Progress)) -> Res
     if let Some(path) = &config.wasm_js {
         thread::set_wasm_js(path);
         // Without isolation there is no shared memory for a worker to use.
-        if cross_origin_isolated()
+        if thread::can_spawn()
             && let Err(e) = web_rt::start_io_worker(IO_WORKER_TIMEOUT).await
         {
             log::warn!("no I/O worker, storage runs on the main thread: {e}");
@@ -305,10 +305,6 @@ pub async fn boot(config: BootConfig, mut progress: impl FnMut(Progress)) -> Res
 fn base_path(url: &str) -> String {
     let after_scheme = url.split_once("://").map_or(url, |(_, rest)| rest);
     after_scheme.find('/').map_or_else(|| "/".into(), |i| after_scheme[i..].to_owned())
-}
-
-fn cross_origin_isolated() -> bool {
-    js_sys::Reflect::get(&js_sys::global(), &"crossOriginIsolated".into()).ok().and_then(|v| v.as_bool()).unwrap_or(false)
 }
 
 fn options_config(options: &JsValue) -> Result<BootConfig> {

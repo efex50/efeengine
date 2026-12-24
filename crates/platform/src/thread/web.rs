@@ -26,6 +26,10 @@ fn global_property(object: &str, property: &str) -> Option<JsValue> {
     js_sys::Reflect::get(&object, &property.into()).ok()
 }
 
+pub(super) fn available_to_page() -> bool {
+    cross_origin_isolated()
+}
+
 fn cross_origin_isolated() -> bool {
     js_sys::Reflect::get(&js_sys::global(), &"crossOriginIsolated".into()).ok().and_then(|v| v.as_bool()).unwrap_or(false)
 }

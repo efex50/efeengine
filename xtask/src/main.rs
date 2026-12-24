@@ -14,6 +14,7 @@ mod remote;
 mod serve;
 mod toolchain;
 mod util;
+mod wasm_check;
 mod web;
 
 use std::path::PathBuf;
@@ -91,7 +92,14 @@ enum Cmd {
     #[command(hide = true)]
     PwaMeta { example: String, out: PathBuf },
     /// Release web build ready to publish (dist/<example>/, with <example>.efapi and mods/).
-    Dist { example: Option<String> },
+    Dist {
+        example: Option<String>,
+        #[command(flatten)]
+        web: WebArgs,
+    },
+    /// Check that a wasm module has unshared memory and no atomics. scripts/web.py calls it.
+    #[command(hide = true)]
+    WasmCheck { wasm: PathBuf },
     /// Pack examples/<example>/mods/*/ into .efmod packages (target/mods/<example>/).
     /// Mods are packed against the game's API index and against each other, in passes.
     Mods { example: Option<String> },
@@ -150,7 +158,20 @@ struct BuildArgs {
     #[arg(long)]
     jit: bool,
     #[command(flatten)]
+    web: WebArgs,
+    #[command(flatten)]
     server: ServerArgs,
+}
+
+/// Which web variants to build. Release builds make both, debug builds only the threaded one.
+#[derive(Args, Clone, Copy, Default)]
+struct WebArgs {
+    /// Web: build only the variant without threads (pkg/st).
+    #[arg(long, conflicts_with = "threads_only")]
+    single_threaded: bool,
+    /// Web: build only the threaded variant (pkg/mt).
+    #[arg(long)]
+    threads_only: bool,
 }
 
 #[derive(Args, Clone)]
@@ -238,12 +259,13 @@ fn real_main(cli: Cli) -> Result<()> {
             }
             api::api_export(&project, &ex, output, release, static_sdl, jit)
         }
+        Cmd::WasmCheck { wasm } => wasm_check::single_threaded(&wasm),
         Cmd::PwaMeta { example, out } => branding::apply(&root().join("examples").join(&example), &out, &example),
-        Cmd::Dist { example } => {
+        Cmd::Dist { example, web: flags } => {
             need_local("dist")?;
             let project = Project::load()?;
             let ex = pick_example(&project, example.as_deref())?;
-            let out = web::build(&project, &ex, true)?;
+            let out = web::build(&project, &ex, true, web::variants(true, flags.single_threaded, flags.threads_only)?)?;
             println!("Publish-ready folder: {}", out.display());
             Ok(())
         }
@@ -338,7 +360,7 @@ fn interactive(preflight: bool) -> Result<()> {
     let target = pick_target(&ex, None)?;
     let action = [Action::Run, Action::Build][choose("What to do?", &["run", "build only"])?];
     let server = ServerArgs { port: 8080, host: "127.0.0.1".into() };
-    dispatch(&project, &ex, target, action, false, false, false, &server, preflight)
+    dispatch(&project, &ex, target, action, false, false, false, WebArgs::default(), &server, preflight)
 }
 
 fn build_or_run(action: Action, mut a: BuildArgs, preflight: bool) -> Result<()> {
@@ -353,7 +375,7 @@ fn build_or_run(action: Action, mut a: BuildArgs, preflight: bool) -> Result<()>
     }
     let ex = pick_example(&project, a.example.as_deref())?;
     let target = pick_target(&ex, a.target)?;
-    dispatch(&project, &ex, target, action, a.release, a.static_sdl, a.jit, &a.server, preflight)
+    dispatch(&project, &ex, target, action, a.release, a.static_sdl, a.jit, a.web, &a.server, preflight)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -365,6 +387,7 @@ fn dispatch(
     release: bool,
     static_sdl: bool,
     jit: bool,
+    flags: WebArgs,
     server: &ServerArgs,
     preflight: bool,
 ) -> Result<()> {
@@ -379,7 +402,8 @@ fn dispatch(
                 warn("--jit is ignored for web (the browser always uses the interpreter)");
             }
             step(format!("web {}: {}", if action == Action::Run { "run" } else { "build" }, ex.dir));
-            let out = web::build(project, ex, release)?;
+            let variants = web::variants(release, flags.single_threaded, flags.threads_only)?;
+            let out = web::build(project, ex, release, variants)?;
             match action {
                 Action::Build => {
                     println!("Built: {}", out.display());
@@ -577,7 +601,7 @@ fn editor_cmd(a: EditorArgs, preflight: bool) -> Result<()> {
         );
     }
     let server = ServerArgs { port: 8080, host: "127.0.0.1".into() };
-    dispatch(&project, &ex, Target::Native, Action::Editor, a.release, a.static_sdl, a.jit, &server, preflight)
+    dispatch(&project, &ex, Target::Native, Action::Editor, a.release, a.static_sdl, a.jit, WebArgs::default(), &server, preflight)
 }
 
 // -------------------------------------------------------------- other commands --
@@ -612,6 +636,11 @@ fn check() -> Result<()> {
     step(format!("cargo check for {WASM_TARGET} ({})", pkgs.join(" ")));
     let mut c = util::cargo_nightly();
     c.arg("check").args(&pkgs).args(["--lib", "--target", WASM_TARGET, "-Z", "build-std=panic_abort,std"]);
+    run(c)?;
+    step("cargo check for the single-threaded web variant");
+    let mut c = util::cargo_nightly();
+    c.arg("check").args(&pkgs).args(["--lib", "--target", WASM_TARGET]).arg("--target-dir").arg(project.target_dir.join("web-st"));
+    c.env("CARGO_ENCODED_RUSTFLAGS", "-Ctarget-feature=-atomics,+bulk-memory");
     run(c)
 }
 

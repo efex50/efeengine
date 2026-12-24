@@ -75,8 +75,10 @@ impl Engine {
 
             // init thread pool
             match cfg.threads {
+                _ if !efeengine_platform::thread::BUILT_WITH_THREADS => {}
+                Threads::Single | Threads::Fixed(1) => {}
                 Threads::Fixed(n) => init_global_pool(n),
-                Threads::Auto | Threads::Single => init_global_pool_auto(),
+                Threads::Auto => init_global_pool_auto(),
             }
 
             #[cfg(target_family = "wasm")]

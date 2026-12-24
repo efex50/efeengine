@@ -9,7 +9,7 @@ import { deploy } from "./site.mjs"
 export const here = dirname(fileURLToPath(import.meta.url))
 export const out = join(here, "out")
 
-const LAUNCH = {
+export const LAUNCH = {
     chromium: { args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] },
     firefox: { firefoxUserPrefs: { "webgl.force-enabled": true } },
 }

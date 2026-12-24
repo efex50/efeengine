@@ -3,7 +3,7 @@
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { check, fetchText, here, ready, startGame, state, withSite } from "./lib.mjs"
-import { deploy, readManifest } from "./site.mjs"
+import { builtVariants, deploy, readManifest, threadsOnly } from "./site.mjs"
 
 // Content the boot preload has to pick up, added to the copy so that every example has some.
 const EXTRA = {
@@ -58,6 +58,8 @@ export const core = (opts, branding) => withSite("install, offline, update", opt
     let s = await state(tabA)
     check("service worker controls the page and it is cross-origin isolated", s.controlled && s.isolated, JSON.stringify(s))
     check("complete offline bundle reported", s.offline && s.bootOffline && s.build === first)
+    const unused = server.log.filter((p) => p.startsWith("pkg/st/"))
+    check("a visitor of an isolated page never downloads the single-threaded package", unused.length === 0, unused.join(", "))
     await installability(tabA, opts.name, await readManifest(work))
     if (branding) await branded(tabA, work, branding)
     await preloadCheck(tabA, work)
@@ -119,7 +121,22 @@ export const core = (opts, branding) => withSite("install, offline, update", opt
     check("the new build boots offline", s.build === second && s.isolated && await fetchText(tabB, "assets/e2e.txt") === "build two")
     await server.up()
 
-    // ---- no isolation possible: an actionable message
+    // ---- no isolation possible: the single-threaded package, where the build has one
+    if ((await builtVariants(work)).includes("st")) {
+        const single = await browser.newContext({ serviceWorkers: "block" })
+        const page = await single.newPage()
+        server.log.length = 0
+        await page.goto(server.url)
+        await ready(page)
+        check("without isolation the page runs the single-threaded package and never asks for the other",
+            await page.evaluate(() => window.__efeVariant.variant === "st" && !window.__efeVariant.shared && !self.crossOriginIsolated)
+            && !server.log.some((p) => p.startsWith("pkg/mt/")), server.log.filter((p) => p.startsWith("pkg/")).join(", "))
+        await startGame(page, shot("single"), logs)
+        await single.close()
+        await threadsOnly(work)
+    }
+
+    // ---- no isolation possible and only the threaded package: an actionable message
     const bare = await browser.newContext({ serviceWorkers: "block" })
     const page = await bare.newPage()
     await page.goto(server.url)
@@ -151,11 +168,19 @@ async function installability(page, name, manifest) {
         check("Chromium reports no installability errors", real.length === 0, JSON.stringify(installabilityErrors))
         await cdp.detach()
     }
-    check("every file of the build is precached", await page.evaluate(async (paths) => {
+    const unused = new Set(manifest.variants?.st ?? [])
+    const wanted = Object.keys(manifest.files).filter((path) => !unused.has(path))
+    check("every common and threaded file is precached", await page.evaluate(async (paths) => {
         for (const path of paths) {
             const url = new URL(path.split("/").map(encodeURIComponent).join("/"), location.href)
             if (!await caches.match(url.href)) return false
         }
         return true
-    }, Object.keys(manifest.files)), `${Object.keys(manifest.files).length} files`)
+    }, wanted), `${wanted.length} files`)
+    const extra = await page.evaluate(async (paths) => {
+        const out = []
+        for (const path of paths) if (await caches.match(new URL(path, location.href).href)) out.push(path)
+        return out
+    }, [...unused])
+    check("and nothing of the single-threaded package", extra.length === 0, extra.join(", "))
 }
