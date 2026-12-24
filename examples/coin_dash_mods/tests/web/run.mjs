@@ -94,6 +94,15 @@ async function run(name) {
             .catch(async () => { throw new Error(`notice is "${await page.textContent("#notice")}", not "${text}"`) })
     }
 
+    // What happened to the mods on the page a step failed on.
+    const diagnose = async () => {
+        const show = async (label, get) => console.log(`  ${label}: ${await get().catch((e) => `unavailable: ${e.message}`)}`)
+        await show("notice", () => page.textContent("#notice", { timeout: 5000 }))
+        await show("listed mods", async () => (await mods()).join(", "))
+        const lines = logs.filter((l) => /mod|pageerror/i.test(l.replaceAll("coin_dash_mods", "")))
+        console.log(`  log lines about mods:\n${lines.map((l) => "    " + l).join("\n")}`)
+    }
+
     try {
         await page.goto(server.url)
         await start()
@@ -161,6 +170,7 @@ async function run(name) {
         check("a file from the launch queue runs", true)
     } catch (e) {
         check("scenario", false, String(e.stack || e))
+        await diagnose()
     } finally {
         await browser.close()
         await server.down()
