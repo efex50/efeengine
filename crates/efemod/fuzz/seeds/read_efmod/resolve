@@ -1,0 +1,97 @@
+{
+  "format": "efmod",
+  "format_version": 1,
+  "id": "dash_coins",
+  "version": "1.1.0",
+  "name": "Dash Coins",
+  "description": "Spinning, bobbing coins. A round event from dash_core brings a new batch.",
+  "game": "coin_dash_mods",
+  "api_version": 1,
+  "dependencies": [
+    { "id": "dash_core", "req": "^1" }
+  ],
+  "permissions": {
+    "namespaces": ["engine.world", "engine.random", "engine.math", "engine.time", "engine.events", "engine.log", "game"]
+  },
+  "meta": {"author":"someone else","category":"pickups","coins":{"value":1}}
+}
+ÿ{
+  "format": "efmod",
+  "format_version": 1,
+  "id": "dash_core",
+  "version": "1.0.0",
+  "name": "Dash Core",
+  "description": "The player, the score and the rounds. Provides the functions the other dash mods call.",
+  "game": "coin_dash_mods",
+  "api_version": 1,
+  "permissions": {
+    "namespaces": ["engine.world", "engine.input", "engine.log", "engine.time", "engine.events", "game"]
+  },
+  "meta": {"category":"core","coins_per_round":3,"max_coins":30,"start_coins":5}
+}
+ÿ{
+  "format": "efmod",
+  "format_version": 1,
+  "id": "dash_enemies",
+  "version": "1.2.0",
+  "name": "Dash Enemies",
+  "description": "Enemies that patrol along lanes; touching one resets the score.",
+  "game": "coin_dash_mods",
+  "api_version": 1,
+  "dependencies": [
+    { "id": "dash_core", "req": "^1" }
+  ],
+  "permissions": {
+    "namespaces": ["engine.world", "engine.log", "engine.mods", "game"]
+  },
+  "meta": {"author":"someone else","category":"hazards","difficulty":{"enemy_count":3,"enemy_speed":1.0}}
+}
+ÿ{
+  "format": "efmod",
+  "format_version": 1,
+  "id": "dash_hud",
+  "version": "1.0.0",
+  "name": "Dash HUD",
+  "description": "A small score panel (top right) with a Reset button, built with the ui host functions.",
+  "game": "coin_dash_mods",
+  "api_version": 1,
+  "dependencies": [
+    { "id": "dash_core", "req": "^1" }
+  ],
+  "permissions": {
+    "namespaces": ["ui", "engine.events", "engine.log", "game"]
+  },
+  "meta": {"author":"someone else","category":"interface"}
+}
+ÿ{
+  "format": "efmod",
+  "format_version": 1,
+  "id": "dash_sfx",
+  "version": "1.0.0",
+  "name": "Dash Sounds",
+  "description": "Plays a coin sound whenever the score goes up.",
+  "game": "coin_dash_mods",
+  "api_version": 1,
+  "permissions": {
+    "namespaces": ["audio", "game", "engine.events", "engine.log"]
+  },
+  "meta": {"category":"sound"}
+}
+ÿ{
+  "format": "efmod",
+  "format_version": 1,
+  "id": "dash_tiles",
+  "version": "1.0.0",
+  "name": "Dash Tiles",
+  "description": "The ground: a 40 x 30 tilemap read from assets/map.txt, drawn with tiles.png.",
+  "game": "coin_dash_mods",
+  "api_version": 1,
+  "dependencies": [
+    { "id": "dash_core", "req": "^1" }
+  ],
+  "permissions": {
+    "namespaces": ["engine.log", "engine.mods", "game"]
+  },
+  "meta": {"category":"scenery","map":{"height":30,"tile":16,"width":40}}
+}
+ÿ

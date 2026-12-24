@@ -1,0 +1,12 @@
+{
+  "format": "efapi",
+  "version": 2,
+  "game": "dash_tiles",
+  "hash": "fnv1a64:84745dd5455c10cf",
+  "namespaces": [
+    { "name": "dash_tiles", "version": 1, "owner": "dash_tiles", "doc": "The ground: a 40 x 30 tilemap read from assets/map.txt, drawn with tiles.png." }
+  ],
+  "types": [],
+  "functions": [],
+  "events": []
+}

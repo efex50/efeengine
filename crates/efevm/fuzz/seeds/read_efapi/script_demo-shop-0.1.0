@@ -1,0 +1,20 @@
+{
+  "format": "efapi",
+  "version": 2,
+  "game": "shop",
+  "hash": "fnv1a64:d2ddbc5a1619a21a",
+  "namespaces": [
+    { "name": "shop", "version": 1, "owner": "shop", "doc": "Calls inventory.give and reads the inventory.given event." }
+  ],
+  "types": [],
+  "functions": [
+    {
+      "namespace": "shop", "name": "last_status", "owner": "shop",
+      "doc": "The status of the last inventory.give call.",
+      "params": [],
+      "results": [ { "name": "v", "type": "i64" } ],
+      "signature": "() -> i64"
+    }
+  ],
+  "events": []
+}

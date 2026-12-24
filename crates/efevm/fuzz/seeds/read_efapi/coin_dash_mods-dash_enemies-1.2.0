@@ -1,0 +1,12 @@
+{
+  "format": "efapi",
+  "version": 2,
+  "game": "dash_enemies",
+  "hash": "fnv1a64:746d964bd468dbcf",
+  "namespaces": [
+    { "name": "dash_enemies", "version": 1, "owner": "dash_enemies", "doc": "Enemies that patrol along lanes; touching one resets the score." }
+  ],
+  "types": [],
+  "functions": [],
+  "events": []
+}

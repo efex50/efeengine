@@ -33,7 +33,7 @@ members = [
     "examples/*",
     "xtask",
 ]
-exclude = ["crates/efa/fuzz", "crates/efecs/tests/no-std-test-crates", "examples/script_demo/wasm_mods/rust_mod", "examples/coin_dash_wasm/mods/dash_rust"]
+exclude = ["crates/efa/fuzz", "crates/efevm/fuzz", "crates/efemod/fuzz", "crates/net-protocol/fuzz", "crates/efecs/tests/no-std-test-crates", "examples/script_demo/wasm_mods/rust_mod", "examples/coin_dash_wasm/mods/dash_rust"]
 
 [profile.optimize]
 inherits = "release"

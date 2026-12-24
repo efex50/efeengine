@@ -1,0 +1,12 @@
+{
+  "format": "efapi",
+  "version": 2,
+  "game": "dash_coins",
+  "hash": "fnv1a64:83d6314ae14579dd",
+  "namespaces": [
+    { "name": "dash_coins", "version": 1, "owner": "dash_coins", "doc": "Spinning, bobbing coins. A round event from dash_core brings a new batch." }
+  ],
+  "types": [],
+  "functions": [],
+  "events": []
+}
