@@ -219,3 +219,35 @@ fn a_welcome_larger_than_a_packet_is_fragmented() {
     assert_eq!(picture(&h.clients[0]), picture(&h.server));
     assert!(largest.load(Ordering::Relaxed) <= 200, "something over the limit was sent");
 }
+
+#[test]
+fn a_slow_link_gets_one_full_snapshot() {
+    // one way 1.5 s: the round trip is longer than the 128 tick expiry
+    let config = Config { idle_timeout: Duration::from_secs(60), ..Config::default() };
+    let net = SimNetwork::new(conditions(1500, 0, 0.0), 9);
+    let server = server(&net, config.clone(), Replicate::LATEST);
+    let mut h = Harness { server, clients: vec![client_with(net.connect(), config, Replicate::LATEST)], net };
+    let kept = h.server.world_mut().spawn((Replicated, Transform::default()));
+    let doomed = h.server.world_mut().spawn((Replicated, Transform::default()));
+    // the full snapshot is on its way; the world changes meanwhile
+    h.steps(120);
+    h.server.world_mut().despawn(doomed).unwrap();
+    h.server.world_mut().get::<&mut Transform>(kept).unwrap().position.x = 5.0;
+    h.steps(600);
+    let peer = h.session().clients().next().unwrap();
+    assert_eq!(h.session().peer_stats(peer).unwrap().full_snapshots, 1);
+    assert_eq!(h.client(0).stats().full_snapshots, 1);
+    assert_eq!(picture(&h.clients[0]), picture(&h.server));
+}
+
+#[test]
+fn a_slow_link_converges_under_a_budget() {
+    let config = Config { budget: Some(300), idle_timeout: Duration::from_secs(60), ..Config::default() };
+    let (mut h, _) = measured(conditions(1500, 0, 0.0), config);
+    h.steps(600);
+    let all = scatter(&mut h, 40, 1.0);
+    drift(&mut h, &all[..10], 1.0);
+    h.steps(1200);
+    assert_eq!(picture(&h.clients[0]), picture(&h.server));
+    assert_eq!(h.client(0).stats().full_snapshots, 1);
+}

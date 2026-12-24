@@ -24,6 +24,8 @@ use crate::transport::{Channel, PeerId, Transport, TransportEvent};
 /// Bad packets or rate violations within [`STRIKE_WINDOW`] after which a client is dropped.
 const MAX_STRIKES: u32 = 64;
 const STRIKE_WINDOW: Duration = Duration::from_secs(10);
+/// A baseline that still advances may be this many times older than `expiry_ticks`: a slow link.
+const MAX_LAG: u32 = 8;
 
 pub(crate) type JoinFn = Box<dyn FnMut(&mut Engine, PeerId) -> Entity + Send + Sync>;
 pub(crate) type LeaveFn = Box<dyn FnMut(&mut Engine, PeerId, Entity) + Send + Sync>;
@@ -74,6 +76,8 @@ struct Peer<I> {
     connected_at: Duration,
     acked: Option<u32>,
     pending_full: Option<u32>,
+    /// The tick at which `acked` last advanced.
+    progressed: u32,
     inputs: InputBuffer<I>,
     avatar: Option<Entity>,
     strikes: u32,
@@ -173,6 +177,7 @@ impl<I: NetInput> ServerSession<I> {
                         connected_at: now,
                         acked: None,
                         pending_full: None,
+                        progressed: self.tick,
                         inputs: InputBuffer::default(),
                         avatar: None,
                         strikes: 0,
@@ -245,6 +250,7 @@ impl<I: NetInput> ServerSession<I> {
         };
         if header.ack != 0 && !seq_newer(header.ack, self.tick) && peer.acked.is_none_or(|a| seq_newer(header.ack, a)) {
             peer.acked = Some(header.ack);
+            peer.progressed = self.tick;
         }
         match message {
             Message::Hello { schema_hash, game } if !peer.ready => self.hello(engine, id, schema_hash, &game),
@@ -352,11 +358,15 @@ impl<I: NetInput> ServerSession<I> {
 
         let expiry = self.config.expiry_ticks;
         let max_packet = transport(&mut self.transport).max_packet_len();
+        let max_lag = expiry.saturating_mul(MAX_LAG);
+        // what is lost is found by acknowledgements; the age only bounds what is remembered
         let limits = view::Limits {
             budget: self.config.budget.unwrap_or(usize::MAX),
             max_entities: self.config.limits.max_entities,
-            expiry_ticks: expiry,
+            expiry_ticks: max_lag,
         };
+        // the oldest tick a later delta may be relative to
+        let mut needed = self.tick.wrapping_sub(expiry);
         let radius = self.config.interest_radius;
         for (&id, peer) in self.peers.iter_mut().filter(|(_, p)| p.ready) {
             if let Some(view) = &mut peer.view {
@@ -402,8 +412,17 @@ impl<I: NetInput> ServerSession<I> {
             {
                 peer.pending_full = None;
             }
-            // a full snapshot in flight is reliable: build on it instead of sending another
-            let baseline = peer.pending_full.or(peer.acked).filter(|&b| seq_diff(self.tick, b) <= expiry as i32);
+            // A full snapshot in flight is reliable: build on it, however long it takes, rather
+            // than queueing another behind it. Without one, a baseline expires when the client
+            // stops confirming newer ticks.
+            let baseline = peer.pending_full.or_else(|| {
+                peer.acked.filter(|&b| seq_diff(self.tick, peer.progressed) <= expiry as i32 && seq_diff(self.tick, b) <= max_lag as i32)
+            });
+            if let Some(b) = baseline
+                && seq_newer(needed, b)
+            {
+                needed = b;
+            }
             let (despawned, entities) = self.capture.delta(baseline);
             if entities.len() > self.config.limits.max_entities {
                 log::error!("{} replicated entities are over the limit; clients will refuse the snapshot", entities.len());
@@ -426,9 +445,12 @@ impl<I: NetInput> ServerSession<I> {
             };
             peer.link.send(channel, header, &message, max_packet, &self.config.limits);
         }
-        if seq_diff(self.tick, expiry) > 1 {
-            self.capture.prune(self.tick - expiry - 1);
+        // a pending full older than the lag limit means a link that will never catch up
+        let floor = self.tick.wrapping_sub(max_lag);
+        if seq_newer(floor, needed) {
+            needed = floor;
         }
+        self.capture.prune(needed.wrapping_sub(1));
         let overflowed: Vec<PeerId> = self.peers.iter().filter(|(_, p)| p.link.overflowed).map(|(&id, _)| id).collect();
         for id in overflowed {
             self.drop_peer(engine, id, Some(Reason::Timeout));

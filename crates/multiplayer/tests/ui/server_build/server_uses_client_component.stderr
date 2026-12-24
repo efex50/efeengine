@@ -1,0 +1,10 @@
+error[E0425]: cannot find type `Sprite` in this scope
+ --> tests/ui/server_build/server_uses_client_component.rs:7:41
+  |
+7 |     for sprite in cx.world.query::<&mut Sprite>().iter() {
+  |                                         ^^^^^^ not found in this scope
+  |
+help: you might be missing a type parameter
+  |
+6 | fn hide_dead<Sprite>(cx: &mut Ctx<'_>) {
+  |             ++++++++

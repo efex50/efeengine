@@ -197,16 +197,18 @@ impl PeerView {
         let mut others = 0;
         for (is_avatar, _, id) in waiting {
             let (Some(k), Some(t)) = (self.known.get_mut(&id), tracked.get(&id)) else { continue };
-            let Some(mut delta) = t.delta(id, k.acked) else { continue };
-            if k.acked.is_none() && k.seen {
-                // the client may hold components from before; say which ones are gone
-                delta.removed = schemas.iter().copied().filter(|&s| !t.has(s)).collect();
-            }
-            let size = wire_len(&delta);
+            // the client may hold components from before; say which ones are gone
+            let replace = k.acked.is_none() && k.seen;
+            let gone = || schemas.iter().copied().filter(|&s| !t.has(s));
+            let size = t.wire_len(k.acked) + if replace { 4 * gone().count() } else { 0 };
             let fits = bytes.saturating_add(size) <= limits.budget && out.entities.len() < limits.max_entities;
             // one entity besides the avatar always goes, or one too big would wait for ever
             if !(fits || is_avatar || others == 0) {
                 continue;
+            }
+            let Some(mut delta) = t.delta(id, k.acked) else { continue };
+            if replace {
+                delta.removed = gone().collect();
             }
             others += usize::from(!is_avatar);
             bytes += size;
@@ -238,8 +240,4 @@ impl PeerView {
             });
         }
     }
-}
-
-fn wire_len(e: &EntityDelta) -> usize {
-    8 + 2 + 4 * e.removed.len() + 2 + e.components.iter().map(|c| 4 + 2 + c.data.len()).sum::<usize>()
 }

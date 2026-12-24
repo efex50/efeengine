@@ -50,6 +50,15 @@ impl Tracked {
         (newer(self.spawned) || !components.is_empty() || !removed.is_empty()).then_some(EntityDelta { id, removed, components })
     }
 
+    /// Encoded size of [`delta`](Self::delta) for an entity that has something to send, found
+    /// without building it.
+    pub fn wire_len(&self, baseline: Option<u32>) -> usize {
+        let newer = |t: u32| baseline.is_none_or(|b| seq_newer(t, b));
+        let components: usize = self.components.values().filter(|c| newer(c.changed)).map(|c| 4 + 2 + c.data.len()).sum();
+        let removed = baseline.map_or(0, |_| self.removed.values().filter(|&&at| newer(at)).count());
+        8 + 2 + 4 * removed + 2 + components
+    }
+
     pub fn has(&self, schema: u32) -> bool {
         self.components.contains_key(&schema)
     }
