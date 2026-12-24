@@ -57,9 +57,9 @@ The window's size follows the element's CSS size; the window's UI layer is creat
 
 ## Behaviour notes
 
-- Not cross-origin isolated: the engine still runs, with a thread pool of size 1
-  (`docs/THREADING.md`); the page shows a notice. If the shared-memory wasm cannot be
-  instantiated at all, the error screen says so and points at the headers.
+- Not cross-origin isolated: the wasm uses shared memory and cannot be instantiated, so the page
+  stops with an error screen that names the headers to send (or says why the service worker could
+  not add them). `data-require-isolation="off"` skips the check for a build without threads.
 - No WebGPU: the engine falls back to WebGL2 (`graphicsBackend` `auto`/`webgpu`), shown as a
   notice. With neither WebGPU nor WebGL2 (or `webgl` requested without WebGL2) an error screen is shown.
 - Errors: wasm fetch / compile failure, `window.onerror`, `unhandledrejection` and Rust panics
@@ -77,7 +77,7 @@ The window's size follows the element's CSS size; the window's UI layer is creat
 Substituted when the site is assembled (UTF-8 files only):
 
 - `{{CRATE}}`: Rust lib name (package name with `-` replaced by `_`).
-- `{{TITLE}}`: page title (the example name).
+- `{{TITLE}}`: page title (the example name; an `.efproj` replaces it with its `Name`).
 
 ## Per-example overrides
 
@@ -110,12 +110,44 @@ target, plus `wasm-bindgen-cli` matching the version in `Cargo.lock`):
 Output goes to `dist/<example>/` (gitignored). Set `WASM_BINDGEN` to use a
 specific wasm-bindgen binary.
 
+## Startup content (`boot.js`)
+
+Before `__engine_start` the page downloads `scenes/`, `prefabs/`, `scripts/*.efvm` and
+`mods/*.efmod` (6 at a time, progress bar, checked against the manifest hashes, 64 MB budget:
+`data-boot-budget="128"` in MB) and sets `window.__efeBoot`:
+
+| Member | Meaning |
+|---|---|
+| `version` | `1` |
+| `build` | `build_hash`, or `null` when there is no `asset-manifest.json` |
+| `offlineBundle` | `true` when the service worker confirmed a complete offline copy of this build at boot |
+| `manifest` | `{ path: sha256 }` of every file of the build, or `null` |
+| `take()` | `Map<path, Uint8Array>` of the preloaded files, once; `null` afterwards |
+
+`offlineBundle` is `false` on the very first visit to a host that already sends COOP/COEP (the
+worker does not control the page yet). The engine does not read `__efeBoot` yet.
+
+## PWA checks
+
+`xtask/pwa-e2e` runs the install, offline, update and two-tab checks in Chromium and Firefox
+against a server without COOP/COEP (Playwright; Firefox needs a display for WebGL):
+
+    cargo xtask build coin_dash web --release
+    cd xtask/pwa-e2e && npm install
+    node --test boot.test.mjs
+    xvfb-run -a -s "-screen 0 1280x800x24 +extension GLX" node run.mjs coin_dash --headed
+
 ## PWA: offline and updates
 
 The web build writes `asset-manifest.json` (SHA-256 of every served file; not `sw.js`, itself or
 `_headers`) and stamps its `build_hash` into `sw.js`. `sw.js` caches those files in
-`efe-app-<build_hash>`; an update downloads only changed files, then waits. The page shows "Update
-available" and switches on "Reload" (or after all its tabs are closed).
+`efe-app:<scope>:<build_hash>`; an update downloads only changed files, then waits. The page shows
+"Update available" and switches on "Reload" (or after all its tabs are closed).
+
+A page keeps the build it was loaded from, its `asset-manifest.json` included, until it reloads.
+When one tab applies an update, that tab reloads; other tabs keep running on the old cache and show
+the same "Reload" toast. An old cache is deleted once no open page reads from it (checked when a
+worker activates and when a page reports in).
 
 While developing: after a rebuild, a normal reload still shows the cached version until you press
 "Reload" in the toast. Use `data-sw="off"`, or DevTools "Update on reload".
@@ -127,7 +159,8 @@ Hand editing a file in `dist/` breaks its hash and the next install; rebuild ins
 | Method | Meaning |
 |---|---|
 | `canInstall()` / `isInstallable()`, `install()` | install prompt (Chromium) |
-| `hasUpdate()`, `applyUpdate()` | waiting service-worker update |
+| `hasUpdate()`, `applyUpdate()` | a waiting service-worker update, or one another tab applied |
+| `offlineBundle()`, `buildHash()` | a complete offline copy of this page's build is active; its `build_hash` (`null` without a manifest) |
 | `displayMode()` | `"fullscreen"`, `"standalone"`, `"minimal-ui"` or `"browser"` |
 | `isStandalone()` | running as an installed app |
 | `lockOrientation(mode)`, `unlockOrientation()` | `screen.orientation`; resolve / return `false` when unsupported or refused |
@@ -136,8 +169,9 @@ Hand editing a file in `dist/` breaks its hash and the next install; rebuild ins
 Events on `window`: `efepwachange` (install / update) and `efe:pwa-state` (`detail`: `installable`,
 `displayMode`, `standalone`). The engine has no wasm bridge to these yet.
 
-`#ui` and the UI layers in it keep out of the safe-area insets (notch, home indicator). To brand a game, put `manifest.webmanifest` and
-`icons/*.png` in `examples/<example>/web/`. An example that overrides `index.html` must add the
+`#ui` and the UI layers in it keep out of the safe-area insets (notch, home indicator). To brand a game, add a `<Pwa>` section to
+`examples/<example>/*.efproj` (`docs/PROJECT_FILE.md`), or put `manifest.webmanifest` and
+`icons/*.png` in `examples/<example>/web/` (these win). An example that overrides `index.html` must add the
 manifest / apple-touch-icon links and the `#pwa-install` / `#pwa-update` elements itself.
 
 ## COOP / COEP
@@ -152,7 +186,7 @@ The engine's thread pool needs `SharedArrayBuffer`, so every response should car
 - Hosts without custom headers (GitHub Pages): `sw.js` serves same-origin responses with the
   headers. `main.js` waits for the first install and reloads the page once (needs https or
   localhost).
-- Without any of this the game runs single-threaded.
+- Without any of this the page shows the isolation error.
 
 ## Embedding in an iframe
 
