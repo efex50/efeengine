@@ -12,6 +12,7 @@ src/
   random.rs       random_bytes: OS source / crypto.getRandomValues
   time/{mod,native,web}.rs
   thread/{mod,pool,native,web}.rs, pool/tests.rs, worker.js, worker_event.js
+  thread/web_single.rs   (wasm without atomics) stands in for web.rs: one thread, every spawn `Unsupported`
   net/{mod,native,websocket,web}.rs
   fs/mod.rs       AssetStore, ByteStream, UserStorage, Mounts, mount
   fs/path.rs      Key

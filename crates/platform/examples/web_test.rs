@@ -201,7 +201,7 @@ mod web {
         check!(start.elapsed() >= Duration::from_millis(29));
         check!(time::unix_millis().map_err(fail)? > 1_600_000_000_000);
 
-        if !isolated {
+        if !isolated || !thread::BUILT_WITH_THREADS {
             check!(thread::available_parallelism() == 1);
             check!(kind(thread::init_pool(2, Some("./pkg/web_test.js"))) == Some(ErrorKind::Unsupported));
             check!(kind(thread::spawn(|| 1)) == Some(ErrorKind::NotReady));

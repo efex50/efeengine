@@ -278,8 +278,12 @@ export function efeRemember(key, value) {
 
 /** [cache name, build hash] when the controlling service worker says the build is complete. */
 export function efePwaHandshake(timeoutMs) {
-    const controller = globalThis.navigator?.serviceWorker?.controller
-    if (!controller || !globalThis.caches) return Promise.resolve(null)
+    let controller
+    try {
+        // Both getters throw SecurityError in a sandboxed frame.
+        controller = globalThis.caches && navigator.serviceWorker?.controller
+    } catch {}
+    if (!controller) return Promise.resolve(null)
     return new Promise((resolve) => {
         const channel = new MessageChannel()
         const finish = (value) => { clearTimeout(timer); channel.port1.close(); resolve(value) }

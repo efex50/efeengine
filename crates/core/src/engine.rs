@@ -132,6 +132,7 @@ pub enum Lifecycle {
 /// core count or `EFE_THREADS`), and `Single` headless.
 fn resolve_threads(threads: Threads, headless: bool) -> usize {
     match threads {
+        _ if !efeengine_platform::thread::BUILT_WITH_THREADS => 1,
         Threads::Single => 1,
         Threads::Fixed(n) => n.max(1),
         Threads::Auto if headless => 1,

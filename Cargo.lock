@@ -6281,6 +6281,7 @@ dependencies = [
  "png",
  "tiny_http",
  "toml",
+ "wasmparser 0.245.1",
 ]
 
 [[package]]

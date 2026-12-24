@@ -8,7 +8,7 @@
 //!   `setInterval(5 ms)` plus a "kick" `MessagePort` the worklet pings when its ring runs low. The
 //!   worklet reads the ring straight from the wasm memory with `Atomics`. The main thread never
 //!   waits and never touches the ring or the host after attach.
-//! - **post** (fallback: not isolated, no worker, or the worker could not start): the mixer runs
+//! - **post** (fallback: a build without threads, not isolated, no worker, or the worker could not start): the mixer runs
 //!   on the main thread from [`AudioBackend::update`] (once per frame), keeping about 100 ms queued
 //!   at the worklet, which receives the samples with `postMessage`. Limitation: a hidden tab runs
 //!   no frames, so it is silent and its voices freeze.
@@ -34,7 +34,7 @@ use efeengine_core::{
     ecs::WindowActivity,
     prelude::{global_error, global_info, global_warn},
 };
-use efeengine_platform::time::Instant;
+use efeengine_platform::{thread, time::Instant};
 use js_sys::{Array, Float32Array, Function, Object, Reflect};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
@@ -412,10 +412,6 @@ impl WebBackend {
     }
 }
 
-fn is_cross_origin_isolated() -> bool {
-    Reflect::get(&js_sys::global(), &JsValue::from_str("crossOriginIsolated")).ok().and_then(|v| v.as_bool()).unwrap_or(false)
-}
-
 /// `?efe_audio=post` in the page URL forces the post fallback (testing it on an isolated page).
 fn post_forced() -> bool {
     web_sys::window()
@@ -453,7 +449,7 @@ impl AudioBackend for WebBackend {
         }
         let rate = (ctx.sample_rate().round() as u32).max(8000);
         let shared =
-            !post_forced() && is_cross_origin_isolated() && memory_is_shared() && efeengine_core::engine::config::wasm_js_path().is_some();
+            !post_forced() && thread::can_spawn() && memory_is_shared() && efeengine_core::engine::config::wasm_js_path().is_some();
         let ahead = (((2048.0 * rate as f64 / 48_000.0).ceil() as u32).div_ceil(128) * 128) as usize;
         self.shared_wanted = shared;
         self.ahead = ahead;
@@ -570,7 +566,9 @@ impl AudioBackend for WebBackend {
         if reason.is_empty() {
             reason = if post_forced() {
                 "forced by ?efe_audio=post".into()
-            } else if !is_cross_origin_isolated() {
+            } else if !thread::BUILT_WITH_THREADS {
+                "the build has no threads".into()
+            } else if !thread::can_spawn() {
                 "page is not cross-origin isolated".into()
             } else if !memory_is_shared() {
                 "wasm memory is not shared".into()
