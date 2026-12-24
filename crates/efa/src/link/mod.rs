@@ -379,6 +379,9 @@ pub struct UnitSyms {
     pub events: Vec<u32>,
 }
 
+/// `(namespace, name, payload (struct name, size))` of one event.
+pub type EventSym = (String, String, Option<(String, u32)>);
+
 /// The result of phase 1: every index and address of the program.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SymbolMap {
@@ -387,7 +390,7 @@ pub struct SymbolMap {
     pub imports: Vec<(String, String, FuncType)>,
     /// Section 14: `(namespace, name, payload (struct name, size))` by event id, merged
     /// across units in order of first appearance.
-    pub events: Vec<(String, String, Option<(String, u32)>)>,
+    pub events: Vec<EventSym>,
     /// `(min, max)` pages.
     pub memory: (u32, Option<u32>),
     /// `(offset, size)` of the scratch region, if there is one.
@@ -742,5 +745,5 @@ pub(crate) fn interface_value(
     provides: Vec<Provide>,
     events: Vec<efevm::ProvidedEvent>,
 ) -> Interface {
-    Interface { scratch, structs, provides, events, ..Default::default() }
+    Interface { scratch, structs, provides, events }
 }

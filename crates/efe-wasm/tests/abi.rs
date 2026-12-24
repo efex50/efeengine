@@ -51,6 +51,9 @@ fn run_go(m: &efevm::Module, name: &str) -> (Result<Vec<u64>, efevm::CallError>,
     (r, host.log)
 }
 
+/// Namespace, name, payload `(struct, size)`.
+type Event = (String, String, Option<(String, u32)>);
+
 #[test]
 fn imports_events_and_sections() {
     let ix = fixture_index();
@@ -65,7 +68,7 @@ fn imports_events_and_sections() {
         "{imports:?}"
     );
     // Section 14: sorted by (namespace, name); the id is the position.
-    let events: Vec<(String, String, Option<(String, u32)>)> = d.events.iter().map(|e| (e.namespace.clone(), e.name.clone(), e.payload.clone())).collect();
+    let events: Vec<Event> = d.events.iter().map(|e| (e.namespace.clone(), e.name.clone(), e.payload.clone())).collect();
     assert_eq!(
         events,
         [
@@ -345,7 +348,7 @@ fn efe_scratch_must_be_an_immutable_i32_global() {
     let ix = fixture_index();
     for g in ["(global (export \"efe_scratch\") (mut i32) (i32.const 8))", "(global (export \"efe_scratch\") f32 (f32.const 1.0))", "(global (export \"efe_scratch\") i64 (i64.const 8))"] {
         let w = with_custom(wasm(&format!("(module (memory 1) {g})")), "efe.provide", &scratch(16));
-        let e = tr_with(&w, &ix).err().expect("rejected").to_string();
+        let e = tr_with(&w, &ix).expect_err("rejected").to_string();
         assert!(e.contains("immutable i32 global"), "{g}: {e}");
     }
     let w = with_custom(wasm("(module (memory 1) (global (export \"efe_scratch\") i32 (i32.const 8)))"), "efe.provide", &scratch(16));

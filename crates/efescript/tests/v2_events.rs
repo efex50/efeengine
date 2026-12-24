@@ -55,11 +55,13 @@ fn err_text(r: Result<Module, Vec<Diagnostic>>) -> String {
     }
 }
 
-fn evs(m: &Module) -> Vec<(String, String, Option<(String, u32)>)> {
+type Event = (String, String, Option<(String, u32)>);
+
+fn evs(m: &Module) -> Vec<Event> {
     m.data().events.iter().map(|e| (e.namespace.clone(), e.name.clone(), e.payload.clone())).collect()
 }
 
-fn ev(ns: &str, name: &str, p: Option<(&str, u32)>) -> (String, String, Option<(String, u32)>) {
+fn ev(ns: &str, name: &str, p: Option<(&str, u32)>) -> Event {
     (ns.to_string(), name.to_string(), p.map(|(s, n)| (s.to_string(), n)))
 }
 

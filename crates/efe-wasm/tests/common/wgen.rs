@@ -232,10 +232,10 @@ pub fn gen_module(seed: u64) -> Gen {
 
     let mut m = Module { r, sigs: sigs.clone(), gtypes: gtypes.clone(), table, unbounded: mem_kind == 1 };
     let mut funcs = Vec::new();
-    for i in 0..nf {
+    for (i, sig) in sigs.iter().enumerate().take(nf) {
         let body = gen_func(&mut m, i);
         wat.push_str(&body);
-        funcs.push((format!("f{i}"), sigs[i].clone()));
+        funcs.push((format!("f{i}"), sig.clone()));
     }
     // A start function (run at instantiation by wasmi, lazily by the translation): it only
     // sets globals and memory to constants, so it cannot trap and leaves the fuel alone.

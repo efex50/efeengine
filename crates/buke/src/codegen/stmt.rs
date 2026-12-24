@@ -51,7 +51,7 @@ impl FnGen<'_, '_, '_> {
                 }
                 None => internal(s.span, "`continue` outside of a loop"),
             },
-            StmtKind::Pass | StmtKind::Import { .. } | StmtKind::FromImport { .. } | StmtKind::Func(_) => Ok(()),
+            StmtKind::Pass | StmtKind::Import { .. } | StmtKind::FromImport { .. } | StmtKind::Func(_) | StmtKind::Class(_) => Ok(()),
             StmtKind::Expr(e) => {
                 self.lower(e)?;
                 Ok(())
@@ -118,6 +118,11 @@ impl FnGen<'_, '_, '_> {
                     return internal(s.span, "loop variable without a local");
                 };
                 let slot = *slot;
+                if let ExprKind::Call { callee, .. } = &iter.kind
+                    && matches!(ck.symbol(callee.id), Some(Symbol::EngineFn { namespace, name }) if namespace == "engine.events" && name == "read")
+                {
+                    return self.gen_events_loop(s, slot, iter, body);
+                }
                 let slot2 = match var2 {
                     Some(v2) => match ck.symbol(v2.id) {
                         Some(Symbol::Local(s2)) => Some(*s2),
@@ -314,6 +319,32 @@ impl FnGen<'_, '_, '_> {
                 self.b.mov(dy, ty);
                 Ok(())
             }
+            (Home::Multi(db, n), V::M(sb, _)) => {
+                if db != sb {
+                    for i in 0..n as u16 {
+                        self.b.mov(db + i, sb + i);
+                    }
+                }
+                Ok(())
+            }
+            (Home::Struct(db, n, df), V::S(sb, sf)) => {
+                if db != sb {
+                    for i in 0..n {
+                        self.b.mov(db + i, sb + i);
+                    }
+                }
+                match (df != NOFLAG, sf != NOFLAG) {
+                    (true, true) => {
+                        if df != sf {
+                            self.b.mov(df, sf);
+                        }
+                    }
+                    (true, false) => self.b.const_i32(df, 1),
+                    (false, true) => return internal(self.span, "an optional struct does not fit a struct variable"),
+                    (false, false) => {}
+                }
+                Ok(())
+            }
             _ => internal(self.span, "value does not fit the variable"),
         }
     }
@@ -331,6 +362,15 @@ impl FnGen<'_, '_, '_> {
                 let y = self.cf64(0.0)?;
                 V::W(x, y)
             }
+            Type::VecN(n) => {
+                let base = self.raw_n(*n as usize)?;
+                for i in 0..*n as u16 {
+                    self.b.const_f64(base + i, 0.0);
+                }
+                V::M(base, *n)
+            }
+            Type::Struct(n) => self.zero_struct(n, None)?,
+            Type::OptStruct(n) => self.zero_struct(n, Some(false))?,
             _ => V::A(self.boxed_const(&ConstValue::Null)?),
         })
     }
@@ -391,6 +431,8 @@ impl FnGen<'_, '_, '_> {
             V::F(_) => Type::Float,
             V::B(_) => Type::Bool,
             V::W(..) => Type::Vec2,
+            V::M(_, n) => Type::VecN(n),
+            V::S(..) => hint.clone(),
             V::A(_) => {
                 if matches!(hint, Type::Str | Type::List(_) | Type::Dict(..)) {
                     hint.clone()
@@ -472,6 +514,23 @@ impl FnGen<'_, '_, '_> {
                     self.host("set_item", &[HArg::R(o), HArg::R(key), HArg::R(b)])?;
                 }
                 Ok(())
+            }
+            ExprKind::Attr(..) => {
+                // a field of a local struct or vector: the place is the element registers
+                let place = self.lower(target)?;
+                let new = match op.binop() {
+                    None => self.gen_as(value, &tt)?,
+                    Some(bop) => {
+                        let vt = ck.ty(value.id).clone();
+                        let rv = self.lower(value)?;
+                        let ct = Self::v_ty(place, &tt);
+                        let nv = self.arith(bop, place, &ct, rv, &vt, &Type::Any, target.span)?;
+                        let nt = Self::v_ty(nv, &tt);
+                        self.coerce(nv, &nt, &tt)?
+                    }
+                };
+                self.span = target.span;
+                self.store_place(place, new)
             }
             _ => internal(target.span, "invalid assignment target"),
         }

@@ -62,7 +62,7 @@ efemod = { path = "../efemod", features = ["write"] }
 default = ["efa", "buke"]
 efa = ["dep:efa"]
 # Buke runtime support: `buke.*` host functions, BukeHeap and the yield-triggered precise GC
-buke = ["dep:buke"]
+buke = ["dep:buke", "efa?/buke"]
 # Dev-time translation of `.wasm` mod folders (native only; off by default).
 wasm-mods = ["efa", "efa/wasm", "dep:efe-wasm"]
 debug_log = []

@@ -21,6 +21,27 @@ pub struct Heap {
     pub out: String,
     pub logs: Vec<String>,
     pub calls: Vec<String>,
+    /// The fake world: component bytes by `(entity, component id)`.
+    pub comps: std::collections::BTreeMap<(u64, u32), Vec<u8>>,
+    /// Entities `engine.world.spawn` handed out.
+    pub ents: Vec<u64>,
+    /// Events sent: `(event id, first 32 bytes of the payload scratch)`.
+    pub sent: Vec<(i32, Vec<u8>)>,
+    /// Events `engine.events.read` can return (every event id reads from the same inbox).
+    pub inbox: Vec<Vec<u8>>,
+    /// Byte sizes of components beyond the fake engine's own (a mod's `@component`).
+    pub sizes: std::collections::BTreeMap<u32, usize>,
+}
+
+/// Byte size of the fake components: 1 Transform, 2 Mixed, 3 Tint, 4 Huge.
+fn comp_size(id: u32) -> Option<usize> {
+    match id {
+        1 => Some(20),
+        2 => Some(40),
+        3 => Some(16),
+        4 => Some(2000),
+        _ => None,
+    }
 }
 
 type R = Result<HostOk, Trap>;
@@ -757,6 +778,7 @@ pub fn registry() -> HostRegistry<Heap> {
         },
     )
     .unwrap();
+    register_fake_engine(&mut r);
     r.register(
         HostFn::new("engine.test", "index_of").doc("Index of an entity.").param("e", ApiType::Entity).result("n", ApiType::I64),
         |_c, a, res| {
@@ -804,5 +826,170 @@ pub fn trap_msg(src: &str) -> String {
     match run(src) {
         Ok(h) => panic!("expected a trap, output was {:?}\n{src}", h.out),
         Err(e) => e,
+    }
+}
+
+/// Structs, components, an event and a tiny `engine.world` / `engine.events` for the struct tests.
+fn register_fake_engine(r: &mut HostRegistry<Heap>) {
+    use efevm::{EventDesc, FieldDesc, Prim, StructDesc};
+    r.define_namespace("engine.world", 1, "engine", "World (test host).").unwrap();
+    r.define_namespace("engine.events", 1, "engine", "Events (test host).").unwrap();
+    r.define_namespace("game", 1, "test", "Game events (test host).").unwrap();
+    let mut t = StructDesc::new("Transform", 20, 4)
+        .field(FieldDesc::new("position", 0, Prim::F32, 2))
+        .field(FieldDesc::new("rotation", 8, Prim::F32, 1))
+        .field(FieldDesc::new("scale", 12, Prim::F32, 2));
+    t.component = Some(1);
+    r.register_type(t).unwrap();
+    let mut m = StructDesc::new("Mixed", 40, 8)
+        .field(FieldDesc::new("a", 0, Prim::U8, 1))
+        .field(FieldDesc::new("ai", 1, Prim::I8, 1))
+        .field(FieldDesc::new("b", 2, Prim::I16, 1))
+        .field(FieldDesc::new("c", 4, Prim::I32, 1))
+        .field(FieldDesc::new("d", 8, Prim::I64, 1))
+        .field(FieldDesc::new("e", 16, Prim::F64, 1))
+        .field(FieldDesc::new("f", 24, Prim::Bool, 1))
+        .field(FieldDesc::new("h", 26, Prim::U16, 1))
+        .field(FieldDesc::new("u", 28, Prim::U32, 1))
+        .field(FieldDesc::new("g", 32, Prim::Entity, 1));
+    m.component = Some(2);
+    r.register_type(m).unwrap();
+    let mut c = StructDesc::new("Tint", 16, 4).field(FieldDesc::new("rgba", 0, Prim::F32, 4));
+    c.component = Some(3);
+    r.register_type(c).unwrap();
+    let mut h = StructDesc::new("Huge", 2000, 1).field(FieldDesc::new("bytes", 0, Prim::U8, 2000));
+    h.component = Some(4);
+    r.register_type(h).unwrap();
+    r.register_type(StructDesc::new("Plain", 4, 4).field(FieldDesc::new("x", 0, Prim::F32, 1))).unwrap();
+    r.register_type(
+        StructDesc::new("Ping", 8, 4).field(FieldDesc::new("n", 0, Prim::I32, 1)).field(FieldDesc::new("x", 4, Prim::F32, 1)),
+    )
+    .unwrap();
+    r.register_event(EventDesc::new("game", "ping").payload("Ping").doc("A ping.")).unwrap();
+
+    use efevm::ApiType as T;
+    r.register(HostFn::new("engine.world", "spawn").doc("Spawns.").result("entity", T::Entity), |c, _a, res| {
+        let h = c.host();
+        let e = 0x1_0000_0000 | (h.ents.len() as u64 + 1);
+        h.ents.push(e);
+        res.set_entity(0, e)?;
+        Ok(HostOk::Continue)
+    })
+    .unwrap();
+    r.register(
+        HostFn::new("engine.world", "get").doc("Gets.").param("entity", T::Entity).param("component", T::I32).param("out", T::Ptr).result("status", T::I32),
+        |c, a, res| {
+            let (e, id, out) = (a.entity(0)?, a.i32(1)? as u32, a.ptr(2)?);
+            let bytes = c.host().comps.get(&(e, id)).cloned();
+            match bytes {
+                Some(b) => {
+                    c.write_bytes(out, &b)?;
+                    res.set_i32(0, 0)?;
+                }
+                None => res.set_i32(0, 2)?,
+            }
+            Ok(HostOk::Continue)
+        },
+    )
+    .unwrap();
+    for name in ["set", "insert"] {
+        r.register(
+            HostFn::new("engine.world", name).doc("Writes.").param("entity", T::Entity).param("component", T::I32).param("src", T::Ptr).result("status", T::I32),
+            |c, a, res| {
+                let (e, id, src) = (a.entity(0)?, a.i32(1)? as u32, a.ptr(2)?);
+                let Some(size) = comp_size(id).or_else(|| c.host().sizes.get(&id).copied()) else {
+                    res.set_i32(0, 3)?;
+                    return Ok(HostOk::Continue);
+                };
+                let bytes = c.read_bytes(GuestSlice::new(src, size as u64))?;
+                c.host().comps.insert((e, id), bytes);
+                res.set_i32(0, 0)?;
+                Ok(HostOk::Continue)
+            },
+        )
+        .unwrap();
+    }
+    r.register(
+        HostFn::new("engine.world", "remove").doc("Removes.").param("entity", T::Entity).param("component", T::I32).result("status", T::I32),
+        |c, a, res| {
+            let (e, id) = (a.entity(0)?, a.i32(1)? as u32);
+            c.host().comps.remove(&(e, id));
+            res.set_i32(0, 0)?;
+            Ok(HostOk::Continue)
+        },
+    )
+    .unwrap();
+    r.register(
+        HostFn::new("engine.world", "has").doc("Has.").param("entity", T::Entity).param("component", T::I32).result("has", T::Bool),
+        |c, a, res| {
+            let (e, id) = (a.entity(0)?, a.i32(1)? as u32);
+            let has = c.host().comps.contains_key(&(e, id));
+            res.set_bool(0, has)?;
+            Ok(HostOk::Continue)
+        },
+    )
+    .unwrap();
+    r.register(
+        HostFn::new("engine.world", "query").doc("Queries.").param("component", T::I32).param("out", T::Ptr).param("cap", T::I64).result("count", T::I64),
+        |c, a, res| {
+            let (id, out, cap) = (a.i32(0)? as u32, a.ptr(1)?, a.i64(2)?.max(0) as usize);
+            let found: Vec<u64> = c.host().comps.keys().filter(|k| k.1 == id).map(|k| k.0).take(cap).collect();
+            let bytes: Vec<u8> = found.iter().flat_map(|e| e.to_le_bytes()).collect();
+            if !bytes.is_empty() {
+                c.write_bytes(out, &bytes)?;
+            }
+            res.set_i64(0, found.len() as i64)?;
+            Ok(HostOk::Continue)
+        },
+    )
+    .unwrap();
+    r.register(HostFn::new("engine.events", "send").doc("Sends.").param("ev", T::I32).param("payload", T::Ptr), |c, a, _res| {
+        let (ev, p) = (a.i32(0)?, a.ptr(1)?);
+        let b = c.read_bytes(GuestSlice::new(p, 32))?;
+        c.host().sent.push((ev, b));
+        Ok(HostOk::Continue)
+    })
+    .unwrap();
+    r.register(HostFn::new("engine.events", "count").doc("Counts.").param("ev", T::I32).result("count", T::I32), |c, _a, res| {
+        let n = c.host().inbox.len() as i32;
+        res.set_i32(0, n)?;
+        Ok(HostOk::Continue)
+    })
+    .unwrap();
+    r.register(
+        HostFn::new("engine.events", "read").doc("Reads.").param("ev", T::I32).param("index", T::I32).param("out", T::Ptr).result("status", T::I32),
+        |c, a, res| {
+            let (i, out) = (a.i32(1)?, a.ptr(2)?);
+            let b = usize::try_from(i).ok().and_then(|i| c.host().inbox.get(i).cloned());
+            match b {
+                Some(b) => {
+                    c.write_bytes(out, &b)?;
+                    res.set_i32(0, 0)?;
+                }
+                None => res.set_i32(0, -1)?,
+            }
+            Ok(HostOk::Continue)
+        },
+    )
+    .unwrap();
+}
+
+/// Like [`run`] with a primed fake world / inbox.
+pub fn run_with(src: &str, setup: impl FnOnce(&mut Heap)) -> Result<Heap, String> {
+    let (reg, ix) = api();
+    let compiled = buke::compile(src, "test.buke", &ix).map_err(|e| e.to_string())?;
+    let mut inst = Instance::new(&compiled.module, &reg.imports(), Limits::default()).map_err(|e| format!("link: {e}"))?;
+    let mut heap = Heap::default();
+    setup(&mut heap);
+    inst.call("init", &[], &mut heap, 50_000_000).map_err(|e| e.to_string())?;
+    Ok(heap)
+}
+
+/// The compile error text of `src` (panics if it compiles).
+pub fn compile_err(src: &str) -> String {
+    let (_reg, ix) = api();
+    match buke::compile(src, "test.buke", &ix) {
+        Ok(_) => panic!("expected a compile error\n{src}"),
+        Err(e) => e.to_string(),
     }
 }

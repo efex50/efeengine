@@ -190,16 +190,14 @@ impl Manifest {
                 return err(format!("permissions.namespaces[{i}]: `{n}` is listed twice"));
             }
         }
-        if let Some(b) = p.budget {
-            if !(1..=MAX_BUDGET).contains(&b) {
+        if let Some(b) = p.budget
+            && !(1..=MAX_BUDGET).contains(&b) {
                 return err(format!("permissions.budget: {b} is not in 1..={MAX_BUDGET}"));
             }
-        }
-        if let Some(m) = p.memory_pages {
-            if !(1..=MAX_PAGES as u32).contains(&m) {
+        if let Some(m) = p.memory_pages
+            && !(1..=MAX_PAGES as u32).contains(&m) {
                 return err(format!("permissions.memory_pages: {m} is not in 1..={MAX_PAGES}"));
             }
-        }
         Ok(())
     }
 

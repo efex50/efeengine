@@ -20,6 +20,7 @@ pub enum Tok {
     Var,
     Const,
     Func,
+    Class,
     Return,
     If,
     Elif,
@@ -91,6 +92,7 @@ impl Tok {
             Tok::Var => "var",
             Tok::Const => "const",
             Tok::Func => "func",
+            Tok::Class => "class",
             Tok::Return => "return",
             Tok::If => "if",
             Tok::Elif => "elif",
@@ -179,13 +181,14 @@ pub struct Lexed {
 }
 
 /// Words that are reserved for later steps; using one is an error.
-const RESERVED: &[&str] = &["class", "fn", "await", "self", "super", "yield", "lambda"];
+const RESERVED: &[&str] = &["fn", "await", "super", "yield", "lambda"];
 
 fn keyword(s: &str) -> Option<Tok> {
     Some(match s {
         "var" => Tok::Var,
         "const" => Tok::Const,
         "func" => Tok::Func,
+        "class" => Tok::Class,
         "return" => Tok::Return,
         "if" => Tok::If,
         "elif" => Tok::Elif,
@@ -326,8 +329,12 @@ impl Lexer {
                 '"' | '\'' => {
                     let start = self.i;
                     self.i += 1;
+                    // a `"""` string may end on a later line: the token's position is where it opens
+                    let open = self.span(start, self.i);
                     let (tok, ok) = self.string(start, c);
-                    if ok { self.push(tok, self.span(start, self.i)) } else { self.push(Tok::Error, self.span(start, self.i)) }
+                    let end = self.i.min(self.chars.len());
+                    let span = Span { len: (end - start) as u32, hi: self.offs[end], ..open };
+                    self.push(if ok { tok } else { Tok::Error }, span);
                 }
                 c if c.is_ascii_digit() => self.number(),
                 c if is_ident_start(c) => self.ident(),
@@ -528,11 +535,29 @@ impl Lexer {
 
     /// Lexes the rest of a string whose opening quote (at `self.i - 1`) is consumed. `start` is
     /// where the token began (for error spans). Returns the token and whether it is valid.
+    /// Three quotes open a string that may span lines (docstrings); its text is kept verbatim,
+    /// with `\r\n` as `\n`.
     fn string(&mut self, start: usize, quote: char) -> (Tok, bool) {
         let mut out = String::new();
         let mut ok = true;
+        let triple = self.peek() == Some(quote) && self.peek_at(1) == Some(quote);
+        let open = self.span(start, start + if triple { 3 } else { 1 });
+        if triple {
+            self.i += 2;
+        }
         loop {
             match self.peek() {
+                None if triple => {
+                    self.error(open, "unterminated string literal");
+                    return (Tok::Error, false);
+                }
+                Some('\r') if triple && self.peek_at(1) == Some('\n') => self.i += 1,
+                Some('\n') if triple => {
+                    out.push('\n');
+                    self.i += 1;
+                    self.line += 1;
+                    self.line_start = self.i;
+                }
                 None | Some('\n') => {
                     let sp = self.span(start, self.i);
                     self.error(sp, "unterminated string literal");
@@ -543,8 +568,8 @@ impl Lexer {
                     self.error(sp, "unterminated string literal");
                     return (Tok::Error, false);
                 }
-                Some(c) if c == quote => {
-                    self.i += 1;
+                Some(c) if c == quote && (!triple || (self.peek_at(1) == Some(quote) && self.peek_at(2) == Some(quote))) => {
+                    self.i += if triple { 3 } else { 1 };
                     return (Tok::Str(out), ok);
                 }
                 Some('\\') => {
@@ -809,6 +834,15 @@ mod tests {
     }
 
     #[test]
+    fn triple_quoted_strings() {
+        let k = kinds("\"\"\"a \"b\" ''\r\n  c\"\"\"");
+        assert_eq!(k[0], Tok::Str("a \"b\" ''\n  c".into()));
+        assert_eq!(kinds("''''''")[0], Tok::Str(String::new()));
+        assert_eq!(kinds("\"\"")[0], Tok::Str(String::new()));
+        assert_eq!(kinds("\"\"\"never closed\n")[0], Tok::Error);
+    }
+
+    #[test]
     fn string_errors() {
         let e = errs("x = \"abc\ny = 1");
         assert_eq!(e[0], (1, 5, 4, "unterminated string literal".to_string()));
@@ -858,9 +892,10 @@ mod tests {
             Tok::In
         ]);
         let l = lex("class Foo:\n    pass\n");
-        assert_eq!(l.diagnostics[0].message, "`class` is reserved and not supported yet");
-        assert_eq!(l.tokens[0].tok, Tok::Error);
-        for w in ["fn", "await", "self", "super", "yield", "lambda"] {
+        assert!(l.diagnostics.is_empty());
+        assert_eq!(l.tokens[0].tok, Tok::Class);
+        assert_eq!(kinds("self")[0], Tok::Ident("self".into()));
+        for w in ["fn", "await", "super", "yield", "lambda"] {
             assert_eq!(errs(w).len(), 1, "{w}");
         }
     }

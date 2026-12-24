@@ -369,7 +369,43 @@ pub struct StructDesc {
     pub readonly: bool,
 }
 
+/// Largest size of a layout built by [`StructDesc::repr_c`] (one mod component).
+pub const MAX_COMPONENT_BYTES: u32 = 64 * 1024;
+
 impl StructDesc {
+    /// Lays out `fields` (`(name, type, count, doc)`, in declaration order) as `#[repr(C)]`
+    /// does: each field aligned to its primitive size, the struct to its widest primitive, the
+    /// size rounded up to that alignment. The result has no component id and passes
+    /// [`StructDesc::validate`]. Mod components (`mod.toml` and Buke) are laid out by this one
+    /// function.
+    ///
+    /// Errors: larger than [`MAX_COMPONENT_BYTES`], or any rule of `validate`.
+    pub fn repr_c(
+        name: impl Into<String>,
+        owner: impl Into<String>,
+        doc: impl Into<String>,
+        fields: &[(String, Prim, u32, String)],
+    ) -> Result<StructDesc, String> {
+        let mut desc = StructDesc::new(name, 0, 1).doc(doc);
+        desc.owner = owner.into();
+        let (mut offset, mut align) = (0u64, 1u32);
+        for (fname, ty, count, fdoc) in fields {
+            let tsize = ty.size() as u64;
+            offset = offset.div_ceil(tsize) * tsize;
+            let end = offset + tsize * *count as u64;
+            if end > MAX_COMPONENT_BYTES as u64 {
+                return Err(format!("larger than {MAX_COMPONENT_BYTES} bytes"));
+            }
+            desc.fields.push(FieldDesc::new(fname.as_str(), offset as u32, *ty, *count).with_doc(fdoc.as_str()));
+            offset = end;
+            align = align.max(tsize as u32);
+        }
+        desc.size = (offset as u32).div_ceil(align) * align;
+        desc.align = align;
+        desc.validate()?;
+        Ok(desc)
+    }
+
     pub fn new(name: impl Into<String>, size: u32, align: u32) -> Self {
         StructDesc {
             name: name.into(),
@@ -412,7 +448,7 @@ impl StructDesc {
         if self.align == 0 || !self.align.is_power_of_two() {
             return Err(format!("struct `{}`: alignment {} is not a power of two", self.name, self.align));
         }
-        if self.size % self.align != 0 {
+        if !self.size.is_multiple_of(self.align) {
             return Err(format!("struct `{}`: size {} is not a multiple of alignment {}", self.name, self.size, self.align));
         }
         let mut spans: Vec<(u32, u32, &str)> = Vec::new();

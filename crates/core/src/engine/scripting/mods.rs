@@ -761,10 +761,15 @@ impl Scripting {
     /// swaps the module in place, like [`watch`](Self::watch): the module id stays, `init` runs
     /// again and the `state` of its `Script`s resets to 0. A compile or link error is logged and
     /// the old version keeps running.
-    #[cfg(feature = "efa")]
+    ///
+    /// A `.buke` path (feature `buke`) works the same way over the `.buke` files of that
+    /// directory tree: the file is recompiled through `compile_buke`, swapped in with
+    /// `reload_module` and its new GC root maps are set; on any failure the old module (with its
+    /// maps) keeps running.
+    #[cfg(any(feature = "efa", feature = "buke"))]
     pub fn watch_source(&mut self, id: ModuleId, path: impl AsRef<Path>) -> Result<(), ScriptError> {
         let path = path.as_ref().to_path_buf();
-        let mtime = newest_efa_mtime(&path).ok_or_else(|| ScriptError::Io(format!("{}: not readable", path.display())))?;
+        let mtime = newest_source_mtime(&path).ok_or_else(|| ScriptError::Io(format!("{}: not readable", path.display())))?;
         let slot = self.modules.get_mut(id.0 as usize).filter(|m| m.loaded).ok_or(ScriptError::NoSuchModule(id))?;
         slot.watch = Some(super::host::Watch { package: false, source: true, path, mtime: Some(mtime) });
         Ok(())
@@ -778,7 +783,7 @@ impl Scripting {
             let seen = w.mtime;
             let is_source = w.source;
             let now = if is_source {
-                newest_efa_mtime(&path)
+                newest_source_mtime(&path)
             } else {
                 std::fs::metadata(&path).and_then(|m| m.modified()).ok()
             };
@@ -822,8 +827,29 @@ impl Scripting {
         }
     }
 
-    #[cfg(feature = "efa")]
     fn reload_source(&mut self, idx: usize, path: &Path) -> Result<(), ScriptError> {
+        #[cfg(feature = "buke")]
+        if path.extension().is_some_and(|e| e == "buke") {
+            return self.reload_buke_source(idx, path);
+        }
+        self.reload_efa_source(idx, path)
+    }
+
+    #[cfg(feature = "buke")]
+    fn reload_buke_source(&mut self, idx: usize, path: &Path) -> Result<(), ScriptError> {
+        let display = path.display().to_string();
+        let src = std::fs::read_to_string(path).map_err(|e| ScriptError::Io(format!("{display}: {e}")))?;
+        let (name, version) = (self.modules[idx].name.clone(), self.modules[idx].version);
+        let index = self.registry().index();
+        let (module, roots) = self.cache.compile_buke(&name, &src, &index).map_err(|e| ScriptError::Io(format!("{display}: {e}")))?;
+        self.reload_module(idx, module, version)?;
+        // `reload_module` cleared the root maps of the old code.
+        self.set_buke_roots(ModuleId(idx as u32), roots);
+        Ok(())
+    }
+
+    #[cfg(feature = "efa")]
+    fn reload_efa_source(&mut self, idx: usize, path: &Path) -> Result<(), ScriptError> {
         let display = path.display().to_string();
         let (files, root) = efa::asm::FsSource::for_file(&display);
         let index = self.registry().index();
@@ -837,7 +863,7 @@ impl Scripting {
     }
 
     #[cfg(not(feature = "efa"))]
-    fn reload_source(&mut self, _idx: usize, _path: &Path) -> Result<(), ScriptError> {
+    fn reload_efa_source(&mut self, _idx: usize, _path: &Path) -> Result<(), ScriptError> {
         Err(ScriptError::Io("the efa feature is off".into()))
     }
 
@@ -849,16 +875,18 @@ impl Scripting {
     }
 }
 
-/// The newest modification time of the `.efa` files under the directory of `path`.
+/// The newest modification time of the source files (`.efa`, or `.buke` when `path` is one)
+/// under the directory of `path`.
 #[cfg(not(target_family = "wasm"))]
-fn newest_efa_mtime(path: &Path) -> Option<std::time::SystemTime> {
-    fn walk(dir: &Path, best: &mut Option<std::time::SystemTime>) {
+fn newest_source_mtime(path: &Path) -> Option<std::time::SystemTime> {
+    let want = if path.extension().is_some_and(|e| e == "buke") { "buke" } else { "efa" };
+    fn walk(dir: &Path, want: &str, best: &mut Option<std::time::SystemTime>) {
         let Ok(rd) = std::fs::read_dir(dir) else { return };
         for e in rd.flatten() {
             let p = e.path();
             if p.is_dir() {
-                walk(&p, best);
-            } else if p.extension().is_some_and(|x| x == "efa") {
+                walk(&p, want, best);
+            } else if p.extension().is_some_and(|x| x == want) {
                 if let Ok(m) = e.metadata().and_then(|m| m.modified()) {
                     if best.is_none_or(|b| m > b) {
                         *best = Some(m);
@@ -868,6 +896,6 @@ fn newest_efa_mtime(path: &Path) -> Option<std::time::SystemTime> {
         }
     }
     let mut best = None;
-    walk(path.parent()?, &mut best);
+    walk(path.parent()?, want, &mut best);
     best
 }

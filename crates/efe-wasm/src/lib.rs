@@ -141,11 +141,10 @@ pub fn translate(wasm: &[u8], index: &ApiIndex, opts: &TranslateOptions) -> Resu
         if index.namespace(ns).is_none() {
             return Err(TranslateError::UnknownNamespace { namespace: ns.to_string(), module: imp.module.clone() });
         }
-        if let Some(prev) = versions.insert(ns.to_string(), ver) {
-            if prev != ver {
+        if let Some(prev) = versions.insert(ns.to_string(), ver)
+            && prev != ver {
                 return Err(bad(format!("namespace `{ns}` is imported both as version {prev} and {ver}")));
             }
-        }
         let wasm_ty = &p.types[imp.type_idx as usize];
         if let Some((ev, kind)) = imp.name.rsplit_once('.') {
             let Some(e) = index.event(ns, ev) else {
@@ -205,11 +204,10 @@ pub fn translate(wasm: &[u8], index: &ApiIndex, opts: &TranslateOptions) -> Resu
         });
         ev_fn[k] = Some(idx);
     }
-    if !events.is_empty() {
-        if let Some(n) = index.namespace("engine.events") {
+    if !events.is_empty()
+        && let Some(n) = index.namespace("engine.events") {
             versions.entry("engine.events".to_string()).or_insert(n.version);
         }
-    }
     let hosts: Vec<Host> = pending
         .into_iter()
         .map(|x| match x {
@@ -426,13 +424,12 @@ fn unsupported_at(what: String, f: u32, names: &HashMap<u32, String>) -> Transla
 
 fn verify_error(e: &LoadError, cx: &Ctx, nimports: u32, ndefined: u32) -> TranslateError {
     let mut msg = e.to_string();
-    if let LoadError::Verify { func: Some(f), .. } = e {
-        if *f >= cx.def_base && *f < cx.def_base + ndefined {
+    if let LoadError::Verify { func: Some(f), .. } = e
+        && *f >= cx.def_base && *f < cx.def_base + ndefined {
             let w = nimports + (*f - cx.def_base);
             let name = cx.names.get(&w).map(|n| format!(" `{n}`")).unwrap_or_default();
             msg = format!("{msg} (wasm function {w}{name})");
         }
-    }
     TranslateError::Verify(msg)
 }
 

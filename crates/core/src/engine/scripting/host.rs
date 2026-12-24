@@ -208,6 +208,8 @@ pub struct ScriptHost {
     pub(crate) writes: Vec<(Entity, u32, Vec<u8>)>,
     /// Latest entry of `writes` per `(entity, component)`, for read-your-own-writes.
     pub(crate) write_index: HashMap<(Entity, u32), usize>,
+    /// While true, pending `init`s stay pending (the editor is frozen in Edit / Pause).
+    pub(crate) defer_init: bool,
     pub(crate) commands: Commands,
     /// New `Script.state` values, applied at the merge.
     pub(crate) script_state: Vec<(Entity, i64)>,
@@ -224,12 +226,13 @@ pub struct ScriptHost {
 }
 
 impl ScriptHost {
-    pub(crate) fn lane(frame: Arc<FrameView>, modules: Vec<Option<ModuleSlot>>) -> Self {
+    pub(crate) fn lane(frame: Arc<FrameView>, modules: Vec<Option<ModuleSlot>>, defer_init: bool) -> Self {
         ScriptHost {
             frame,
             modules,
             writes: Vec::new(),
             write_index: HashMap::new(),
+            defer_init,
             commands: Commands::new(),
             script_state: Vec::new(),
             events_out: Vec::new(),

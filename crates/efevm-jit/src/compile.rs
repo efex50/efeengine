@@ -250,7 +250,7 @@ pub fn compile(module: &VmModule, opts: &JitOptions) -> Result<Arc<JitCode>, Jit
     let mut fbc = FunctionBuilderContext::new();
     let mut ctx = jm.make_context();
     // Import thunks.
-    for g in 0..nimports {
+    for (g, &id) in ids.iter().enumerate().take(nimports) {
         ctx.func.signature = sig_fn.clone();
         {
             let mut b = FunctionBuilder::new(&mut ctx.func, &mut fbc);
@@ -267,7 +267,7 @@ pub fn compile(module: &VmModule, opts: &JitOptions) -> Result<Arc<JitCode>, Jit
             b.ins().return_(&[r]);
             b.finalize(fc);
         }
-        jm.define_function(ids[g], &mut ctx).map_err(|e| cg_err(g as u32, e))?;
+        jm.define_function(id, &mut ctx).map_err(|e| cg_err(g as u32, e))?;
         jm.clear_context(&mut ctx);
     }
 

@@ -411,3 +411,86 @@ results = ["r: i32"]
     let wentry = pack_dir(&s.path("wentry"), &[]).expect("entry = mod.wasm");
     assert_eq!(wentry.module.data().interface.as_ref().unwrap().provides[0].name, "dbl");
 }
+
+const BUKE_MOD: &str = r#"[mod]
+id = "gems"
+version = "0.3.0"
+
+[build]
+entry = "src/main.buke"
+"#;
+
+const BUKE_MAIN: &str = r#"
+@component
+class Gem:
+    value: i32
+
+@event
+class Found:
+    value: i32
+
+var total := 0
+
+@provide
+func add(value: i32) -> int:
+    """Add to the total and return it."""
+    total += value
+    return total
+"#;
+
+/// A `.buke` mod folder packs into a package with `module.roots`, and its API fragment holds
+/// the `@component`, the `@event` and the `@provide`.
+#[test]
+fn packs_a_buke_mod() {
+    let dir = Scratch::new("buke");
+    dir.write("mod.toml", BUKE_MOD);
+    dir.write("src/main.buke", BUKE_MAIN);
+    let packed = pack_dir(&dir.0, &[]).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(packed.file_name, "gems-0.3.0.efmod");
+    let pkg = Package::read(&packed.bytes, &ReadLimits::default()).expect("read back");
+    assert!(pkg.roots.as_deref().is_some_and(|r| r.starts_with(b"BKRM")), "{:?}", pkg.roots);
+    let api = efemod::api_fragment(&pkg.manifest, &pkg.module).expect("fragment");
+    assert_eq!(api, packed.api);
+    let gem = api.struct_type("mod:gems/Gem").expect("component");
+    assert!(gem.component.is_some() && gem.owner == "mod:gems");
+    assert!(api.event("gems", "Found").is_some());
+    assert!(api.struct_type("Found").is_some());
+    let add = api.function("gems", "add").expect("provide");
+    assert_eq!(add.doc, "Add to the total and return it.");
+}
+
+/// A dependency passed as a `.efmod` (`--api dep.efmod`) brings its declared components, so
+/// both `.efa` and `.buke` mods can be built against them.
+#[test]
+fn efmod_api_input_includes_components() {
+    let s = Scratch::new("efmod-components");
+    // A Buke `@component` and a mod.toml `[[meta.component]]` in the same dependency.
+    let toml = format!(
+        "{BUKE_MOD}\n[[meta.component]]\nname = \"Chest\"\nfields = [{{ name = \"gold\", type = \"i32\" }}]\n"
+    );
+    s.write("gems/mod.toml", &toml);
+    s.write("gems/src/main.buke", BUKE_MAIN);
+    let packed = pack_dir(&s.path("gems"), &[]).unwrap_or_else(|e| panic!("{e}"));
+    let dep = s.path("gems.efmod");
+    std::fs::write(&dep, &packed.bytes).expect("write package");
+
+    let ix = pack::read_api_input(&dep).expect("efmod as api input");
+    assert_eq!(ix, packed.api);
+    for name in ["mod:gems/Gem", "mod:gems/Chest"] {
+        let t = ix.struct_type(name).unwrap_or_else(|| panic!("{name} missing"));
+        assert!(t.component.is_some() && t.owner == "mod:gems", "{t:?}");
+    }
+
+    // The same through `[build] api`, which is how a mod folder names a dependency package.
+    s.write(
+        "user/mod.toml",
+        "[mod]\nid = \"user\"\nversion = \"0.1.0\"\n[dependencies]\ngems = \"^0.3\"\n[build]\napi = [\"gems.efmod\"]\n",
+    );
+    std::fs::copy(&dep, s.path("user/gems.efmod")).expect("copy package");
+    s.write("user/src/main.efa", "export fn main() {\n    ret\n}\n");
+    pack_dir(&s.path("user"), &[]).unwrap_or_else(|e| panic!("{e}"));
+    let out = efescript(&["api-export", &s.s("gems.efmod")]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let exported = ApiIndex::from_json(&stdout(&out)).expect("json");
+    assert!(exported.struct_type("mod:gems/Chest").is_some());
+}

@@ -48,6 +48,25 @@ fn check_sig(module: &Module, name: &str, params: &[ValType], results: &[ValType
     }
 }
 
+/// The reload check (native watched files, mod sources): a separate system of `Stage::PreUpdate`
+/// so it keeps running while the game is frozen in the editor (the editor never freezes it; see
+/// `docs/IN_GAME_EDITOR.md`). Throttled by real wall-clock time, not `cx.time.elapsed()`, which
+/// does not advance while the game is frozen.
+pub(crate) fn script_reload(cx: &mut Ctx<'_>) {
+    let scripting = &mut *cx.scripting;
+    if !scripting.is_active() {
+        return;
+    }
+    let reloaded = scripting.check_reload(super::monotonic_now(), cx.resources);
+    if !reloaded.is_empty() {
+        for s in cx.world.query_mut::<&mut Script>() {
+            if reloaded.contains(&s.module) {
+                s.state = 0;
+            }
+        }
+    }
+}
+
 /// The script system: first system of `Stage::Update`. Exclusive; the lanes run in parallel
 /// inside it (through the engine's executor).
 pub(crate) fn script_system(cx: &mut Ctx<'_>) {
@@ -55,16 +74,7 @@ pub(crate) fn script_system(cx: &mut Ctx<'_>) {
     if !scripting.is_active() {
         return;
     }
-    {
-        let reloaded = scripting.check_reload(cx.time.elapsed(), cx.resources);
-        if !reloaded.is_empty() {
-            for s in cx.world.query_mut::<&mut Script>() {
-                if reloaded.contains(&s.module) {
-                    s.state = 0;
-                }
-            }
-        }
-    }
+    scripting.defer_init = cx.resources.get::<super::ScriptReloadPolicy>().is_some_and(|p| p.defer_init);
     let events: Vec<super::ScriptEvent> = cx.events::<super::ScriptEvent>().iter().cloned().collect();
     let events_to: Vec<(u32, ScriptEvent)> =
         cx.events::<super::TargetedScriptEvent>().iter().map(|t| (t.module.0, t.event.clone())).collect();
@@ -143,6 +153,11 @@ impl ScriptHost {
             let id = ModuleId(idx as u32);
             let slot = self.modules[idx].as_mut().expect("lane member");
             if !slot.pending_init {
+                continue;
+            }
+            if self.defer_init {
+                // Deferred (the editor is frozen): the init stays pending and runs on the first
+                // frame after `defer_init` goes false.
                 continue;
             }
             slot.pending_init = false;
@@ -275,6 +290,7 @@ impl Scripting {
         let mut master: Vec<Option<ModuleSlot>> = std::mem::take(&mut self.modules).into_iter().map(Some).collect();
         let jobs = view.jobs.clone();
         let arc = Arc::new(view);
+        let defer_init = self.defer_init;
         let mut hosts: Vec<ScriptHost> = lanes
             .iter()
             .map(|lane| {
@@ -282,7 +298,7 @@ impl Scripting {
                 for &i in lane {
                     slots[i] = master[i].take();
                 }
-                ScriptHost::lane(arc.clone(), slots)
+                ScriptHost::lane(arc.clone(), slots, defer_init)
             })
             .collect();
         {
@@ -309,7 +325,7 @@ impl Scripting {
         }
         let mut outs: Vec<LaneOut> = Vec::with_capacity(hosts.len());
         for (host, lane) in hosts.into_iter().zip(&lanes) {
-            let ScriptHost { frame, mut modules, writes, write_index, commands, script_state, events_out, dropped_events, logs, warns, overflow, current: _ } = host;
+            let ScriptHost { frame, mut modules, writes, write_index, commands, script_state, events_out, dropped_events, logs, warns, overflow, current: _, defer_init: _ } = host;
             drop(frame);
             for &i in lane {
                 master[i] = modules[i].take();

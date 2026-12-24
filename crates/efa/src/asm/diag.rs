@@ -233,7 +233,7 @@ where
             continue;
         }
         let d = edit_distance(name, c);
-        if d <= limit && best.as_ref().map_or(true, |(bd, _)| d < *bd) {
+        if d <= limit && best.as_ref().is_none_or(|(bd, _)| d < *bd) {
             best = Some((d, c.to_string()));
         }
     }
@@ -351,7 +351,7 @@ mod tests {
         assert_eq!(did_you_mean("abc", ["abc"]), None);
         assert_eq!(did_you_mean("abc", ["abd", "abe"]), Some("abd".to_string()));
         assert_eq!(did_you_mean("abcd", ["abxx", "abcx"]), Some("abcx".to_string()));
-        let owned = vec!["loop".to_string(), "done".to_string()];
+        let owned = ["loop".to_string(), "done".to_string()];
         assert_eq!(did_you_mean("lop", owned.iter()), Some("loop".to_string()));
         assert_eq!(did_you_mean("", ["a"]), None);
     }

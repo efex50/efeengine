@@ -321,7 +321,7 @@ fn v2_api_export(args: &[String]) -> ! {
 fn mod_api_json(file: &str, id: Option<&str>) -> String {
     use efescript::pack;
     let bytes = std::fs::read(file).unwrap_or_else(|e| v2_fail(format!("error: {file}: {e}")));
-    if bytes.starts_with(&[b'7', b'z']) {
+    if bytes.starts_with(b"7z") {
         if id.is_some() {
             v2_fail("error: --id is only for a bare module (a package has its own id)");
         }
@@ -355,7 +355,7 @@ fn inspect_text(file: &str) -> String {
     use std::fmt::Write;
     let bytes = std::fs::read(file).unwrap_or_else(|e| v2_fail(format!("error: {file}: {e}")));
     let mut o = String::new();
-    let pkg = if bytes.starts_with(&[b'7', b'z']) {
+    let pkg = if bytes.starts_with(b"7z") {
         Some(Package::read(&bytes, &ReadLimits::default()).unwrap_or_else(|e| v2_fail(format!("error: {file}: {e}"))))
     } else {
         None
@@ -567,7 +567,6 @@ fn main() {
         }
         Some(f) if f == "-h" || f == "--help" => {
             println!("{USAGE}");
-            return;
         }
         Some(f) => fail(format!("unknown command or file type `{f}`\n{USAGE}")),
         None => {
@@ -577,7 +576,7 @@ fn main() {
     }
 }
 
-#[allow(warnings)]
+#[allow(warnings, clippy::unused_io_amount)]
 mod tests{
     use std::io::{stdout, BufWriter, Write};
 

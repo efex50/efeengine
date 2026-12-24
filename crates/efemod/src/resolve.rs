@@ -99,22 +99,20 @@ pub fn resolve(candidates: &[Candidate<'_>], loaded: &[(&str, &Version)]) -> Res
             if is_loaded(dep.id.as_str()) {
                 continue;
             }
-            if let Some([j]) = by_id.get(dep.id.as_str()).map(Vec::as_slice) {
-                if !edges[i].contains(j) {
+            if let Some([j]) = by_id.get(dep.id.as_str()).map(Vec::as_slice)
+                && !edges[i].contains(j) {
                     edges[i].push(*j);
                 }
-            }
         }
     }
 
     // 2. Cycles, for candidates without a problem of their own.
-    for i in 0..n {
-        if problem[i].is_none() {
-            if let Some(cycle) = cycle_through(i, &edges) {
+    for (i, slot) in problem.iter_mut().enumerate() {
+        if slot.is_none()
+            && let Some(cycle) = cycle_through(i, &edges) {
                 let path = cycle.iter().map(|&j| candidates[j].id.to_owned()).collect();
-                problem[i] = Some(ResolveProblem::Cycle { path });
+                *slot = Some(ResolveProblem::Cycle { path });
             }
-        }
     }
 
     // 3. Failed dependencies, transitively. Each round uses the failures of the previous

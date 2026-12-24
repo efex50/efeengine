@@ -4,6 +4,8 @@ use crate::abi::{self, RootMaps};
 use crate::check::{Checked, Type};
 use crate::codegen::{self, Body, FuncOut, ImportSet, Shared, StrPool, TypeTable, DATA_BASE, IMPORT_FLAG};
 use crate::diag::{BukeError, Diagnostic, Span};
+use crate::mod_decls;
+use efevm::api::json::Value;
 use efevm::{
     ApiIndex, ApiRef, DataSegment, Export, ExportKind, FuncLines, Global, Import, Lines, MemoryType, Module, ModuleData, Names, Op,
     ValType, PAGE_SIZE,
@@ -13,10 +15,72 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 /// A compiled file module.
 pub struct CompiledBuke {
     /// The verified module. Exports `init: () -> ()` and, if the source defines `func frame`,
-    /// `frame: (f32) -> ()`.
+    /// `frame: (f32) -> ()`. Every `@script class Name` adds the export `Name: (i64 entity, f32 dt,
+    /// i64 state) -> i64`.
     pub module: Module,
     /// Precise GC roots, to be handed to the engine next to the module.
     pub roots: RootMaps,
+    /// The `@component` classes in declaration order, for `meta.component` of the mod's
+    /// manifest (the module binary does not carry them). `@event` classes are in the module's
+    /// section 13 interface, as are the `@provide`
+    /// functions.
+    pub components: Vec<ComponentDecl>,
+}
+
+/// How to compile a file module.
+#[derive(Clone, Debug, Default)]
+pub struct CompileOptions {
+    /// The id of the mod the module belongs to; `None` for a game script. `@component`,
+    /// `@event` and `@provide` need it.
+    pub mod_id: Option<String>,
+}
+
+/// One field of a [`ComponentDecl`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ComponentFieldDecl {
+    pub name: String,
+    /// The `type` string of `mod.toml` (`i32`, `f32`, `entity`, ...).
+    pub prim_name: String,
+    /// 1, or N for a `VecN`.
+    pub count: u32,
+    pub doc: String,
+}
+
+/// One `@component` class.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ComponentDecl {
+    /// The class name, without the `mod:<id>/` prefix.
+    pub name: String,
+    pub tracked: bool,
+    /// The class docstring, or empty.
+    pub doc: String,
+    pub fields: Vec<ComponentFieldDecl>,
+}
+
+impl ComponentDecl {
+    /// One entry of `meta.component`, as `efemod::components::parse_components_raw` reads it.
+    pub fn to_json_value(&self) -> Value {
+        let s = |v: &str| Value::Str(v.to_string());
+        let pair = |k: &str, v: Value| (k.to_string(), v);
+        let fields = self
+            .fields
+            .iter()
+            .map(|f| {
+                Value::Obj(vec![
+                    pair("name", s(&f.name)),
+                    pair("type", s(&f.prim_name)),
+                    pair("count", Value::Num(f.count.to_string())),
+                    pair("doc", s(&f.doc)),
+                ])
+            })
+            .collect();
+        Value::Obj(vec![
+            pair("name", s(&self.name)),
+            pair("doc", s(&self.doc)),
+            pair("tracked", Value::Bool(self.tracked)),
+            pair("fields", Value::Arr(fields)),
+        ])
+    }
 }
 
 pub(crate) fn internal_error(src: &str, msg: impl std::fmt::Display) -> BukeError {
@@ -55,13 +119,30 @@ pub(crate) fn add_sites(roots: &mut RootMaps, findex: u32, out: &FuncOut) {
     }
 }
 
-/// Compiles a file module.
+/// Compiles a file module that is not part of a mod.
 pub fn compile(src: &str, file_name: &str, api: &ApiIndex) -> Result<CompiledBuke, BukeError> {
-    let ck = crate::check_source(src, api)?;
-    compile_checked(src, file_name, api, &ck)
+    compile_with(src, file_name, api, &CompileOptions::default())
 }
 
-fn compile_checked(src: &str, file_name: &str, api: &ApiIndex, ck: &Checked) -> Result<CompiledBuke, BukeError> {
+/// Compiles a file module. With a `mod_id` the module may declare `@component` and `@event`
+/// classes (and use them itself) and `@provide` functions.
+pub fn compile_with(src: &str, file_name: &str, api: &ApiIndex, opts: &CompileOptions) -> Result<CompiledBuke, BukeError> {
+    let mod_id = opts.mod_id.as_deref();
+    let (analysis, local) = crate::analyze_in(src, api, None, mod_id);
+    let ck = crate::finish(src, analysis)?;
+    compile_checked(src, file_name, api, local.as_ref().unwrap_or(api), mod_id, &ck)
+}
+
+/// `host` is the index the module links against; `api` is the one it was checked against
+/// (`host` plus the mod's own declarations).
+fn compile_checked(
+    src: &str,
+    file_name: &str,
+    host: &ApiIndex,
+    api: &ApiIndex,
+    mod_id: Option<&str>,
+    ck: &Checked,
+) -> Result<CompiledBuke, BukeError> {
     let wrap = |d: Diagnostic| BukeError::compile(src, vec![d]);
     let mut sh = Shared {
         api,
@@ -70,6 +151,8 @@ fn compile_checked(src: &str, file_name: &str, api: &ApiIndex, ck: &Checked) -> 
         pool: StrPool::default(),
         repl: None,
         file_id: 0,
+        events: Vec::new(),
+        unit_events: mod_decls::unit_events(&ck.program),
     };
     let user_init = ck.func_by_name("init");
     let user_frame = ck.func_by_name("frame");
@@ -86,6 +169,18 @@ fn compile_checked(src: &str, file_name: &str, api: &ApiIndex, ck: &Checked) -> 
         }
         None => None,
     };
+
+    let mut script_pos = Vec::new();
+    for k in 0..ck.program.scripts.len() {
+        outs.push(codegen::gen_function(&mut sh, ck, Body::Script(k)).map_err(wrap)?);
+        script_pos.push(outs.len() - 1);
+    }
+
+    let mut provide_pos = Vec::new();
+    for k in 0..ck.program.provides.len() {
+        outs.push(codegen::gen_function(&mut sh, ck, Body::Provide(k)).map_err(wrap)?);
+        provide_pos.push(outs.len() - 1);
+    }
 
     // imports: only what is used, in canonical order
     let order = sh.imports.order();
@@ -136,10 +231,20 @@ fn compile_checked(src: &str, file_name: &str, api: &ApiIndex, ck: &Checked) -> 
     if let Some(p) = frame_pos {
         exports.push(Export { name: "frame".into(), kind: ExportKind::Func(nimp + p as u32) });
     }
+    for (k, p) in script_pos.iter().enumerate() {
+        exports.push(Export { name: ck.program.scripts[k].class.clone(), kind: ExportKind::Func(nimp + *p as u32) });
+    }
     let data_end = DATA_BASE + sh.pool.bytes.len() as u64;
     let min_pages = data_end.div_ceil(PAGE_SIZE).max(1) as u32;
     let data = if sh.pool.bytes.is_empty() { Vec::new() } else { vec![DataSegment { offset: DATA_BASE, bytes: sh.pool.bytes.clone() }] };
-    let api_section = api_ref(api, &imports);
+    let api_section = api_ref(host, &imports);
+    let interface = match mod_id {
+        Some(id) => {
+            let wrappers: Vec<u32> = provide_pos.iter().map(|p| nimp + *p as u32).collect();
+            mod_decls::interface(&ck.program, id, &wrappers).map_err(|e| internal_error(src, e))?
+        }
+        None => None,
+    };
     let md = ModuleData {
         types: sh.types.types.clone(),
         imports,
@@ -152,9 +257,9 @@ fn compile_checked(src: &str, file_name: &str, api: &ApiIndex, ck: &Checked) -> 
         names,
         lines,
         api: Some(api_section),
-        interface: None,
-        events: Vec::new(),
+        interface,
+        events: sh.events.clone(),
     };
     let module = Module::new(md).map_err(|e| internal_error(src, format!("the generated module does not verify: {e}")))?;
-    Ok(CompiledBuke { module, roots })
+    Ok(CompiledBuke { module, roots, components: mod_decls::components(&ck.program) })
 }

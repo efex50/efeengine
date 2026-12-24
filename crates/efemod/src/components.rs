@@ -2,14 +2,14 @@
 //! Shared by the engine (registration) and the build tools (the mod's `.efapi` fragment).
 
 use efevm::api::json::Value;
-use efevm::{FieldDesc, Prim, StructDesc};
+use efevm::{Prim, StructDesc};
 
 /// Most components one mod may declare, whatever the grant says.
 pub const MAX_COMPONENTS_PER_MOD: usize = 256;
 /// Most fields one component may have.
 pub const MAX_FIELDS: usize = 64;
 /// Largest size of one component, whatever the grant says.
-pub const MAX_COMPONENT_BYTES: u32 = 64 * 1024;
+pub use efevm::api::MAX_COMPONENT_BYTES;
 
 /// One component a mod declares.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -104,10 +104,7 @@ pub fn parse_components_raw(mod_id: &str, meta: Option<&Value>) -> Result<Vec<Mo
         if fields.len() > MAX_FIELDS {
             return bad(mod_id, &name, format!("{} fields, at most {MAX_FIELDS}", fields.len()));
         }
-        let full = component_name(mod_id, &name);
-        let mut desc = StructDesc::new(full, 0, 1).doc(doc);
-        desc.owner = format!("mod:{mod_id}");
-        let (mut offset, mut align) = (0u64, 1u32);
+        let mut layout: Vec<(String, Prim, u32, String)> = Vec::new();
         for (j, f) in fields.iter().enumerate() {
             let Some(fe) = f.entries() else { return bad(mod_id, &name, format!("field #{j} must be a table")) };
             let Some(fname) = f.get("name").and_then(Value::as_str) else {
@@ -121,7 +118,7 @@ pub fn parse_components_raw(mod_id: &str, meta: Option<&Value>) -> Result<Vec<Mo
             if !efevm::api::is_ident(fname) {
                 return bad(mod_id, &name, format!("field name `{fname}` is not an identifier"));
             }
-            if desc.fields.iter().any(|g| g.name == fname) {
+            if layout.iter().any(|g| g.0 == fname) {
                 return bad(mod_id, &name, format!("duplicate field `{fname}`"));
             }
             let Some(tname) = f.get("type").and_then(Value::as_str) else {
@@ -145,22 +142,12 @@ pub fn parse_components_raw(mod_id: &str, meta: Option<&Value>) -> Result<Vec<Mo
                     None => return bad(mod_id, &name, format!("field `{fname}`: `doc` must be a string")),
                 },
             };
-            let tsize = ty.size() as u64;
-            offset = offset.div_ceil(tsize) * tsize;
-            let end = offset + tsize * count as u64;
-            if end > MAX_COMPONENT_BYTES as u64 {
-                return bad(mod_id, &name, format!("larger than {MAX_COMPONENT_BYTES} bytes"));
-            }
-            desc.fields.push(FieldDesc::new(fname, offset as u32, ty, count).with_doc(fdoc));
-            offset = end;
-            align = align.max(tsize as u32);
+            layout.push((fname.to_string(), ty, count, fdoc));
         }
-        let size = (offset as u32).div_ceil(align) * align;
-        desc.size = size;
-        desc.align = align;
-        if let Err(e) = desc.validate() {
-            return bad(mod_id, &name, e);
-        }
+        let desc = match StructDesc::repr_c(component_name(mod_id, &name), format!("mod:{mod_id}"), doc, &layout) {
+            Ok(d) => d,
+            Err(e) => return bad(mod_id, &name, e),
+        };
         out.push(ModComponent { name, tracked, desc });
     }
     Ok(out)

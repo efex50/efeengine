@@ -13,15 +13,18 @@
 pub mod abi;
 pub mod ast;
 pub mod check;
+pub mod class;
 pub mod codegen;
 pub mod compile;
 pub mod diag;
 pub mod lexer;
+mod mod_decls;
 pub mod parser;
 pub mod repl;
+pub mod structs;
 
 pub use check::{Checked, SessionEnv};
-pub use compile::{compile, CompiledBuke};
+pub use compile::{compile, compile_with, CompileOptions, CompiledBuke, ComponentDecl, ComponentFieldDecl};
 pub use diag::{BukeError, Diagnostic, Span};
 pub use repl::{ReplCompiler, ReplHost, ReplUnit};
 
@@ -36,14 +39,35 @@ pub struct Analysis {
 
 /// Parses and checks `src`; `session` selects REPL session mode.
 pub fn analyze(src: &str, api: &ApiIndex, session: Option<&SessionEnv>) -> Analysis {
-    let parsed = parser::parse(src);
+    analyze_in(src, api, session, None).0
+}
+
+/// [`analyze`] for a module of the mod `mod_id`. The second value is the API index the module
+/// was checked against when it differs from `api` (a mod: plus its own declarations).
+fn analyze_in(src: &str, api: &ApiIndex, session: Option<&SessionEnv>, mod_id: Option<&str>) -> (Analysis, Option<ApiIndex>) {
+    let mut parsed = parser::parse(src);
+    let failed = |diagnostics| (Analysis { checked: None, diagnostics }, None);
     if parsed.diagnostics.iter().any(Diagnostic::is_error) {
-        return Analysis { checked: None, diagnostics: parsed.diagnostics };
+        return failed(parsed.diagnostics);
     }
-    let (checked, mut diagnostics) = check::check_program(parsed.program, api, session);
+    let mut diagnostics = class::lower(&mut parsed.program, mod_id);
+    let mut local = None;
+    if let Some(id) = mod_id
+        && !diagnostics.iter().any(Diagnostic::is_error)
+    {
+        match mod_decls::augment(api, &parsed.program, id) {
+            Ok(ix) => local = Some(ix),
+            Err(d) => diagnostics.extend(d),
+        }
+    }
     let mut all = parsed.diagnostics;
+    if diagnostics.iter().any(Diagnostic::is_error) {
+        all.extend(diagnostics);
+        return failed(all);
+    }
+    let (checked, mut diagnostics) = check::check_program(parsed.program, local.as_ref().unwrap_or(api), session);
     all.append(&mut diagnostics);
-    Analysis { checked: Some(checked), diagnostics: all }
+    (Analysis { checked: Some(checked), diagnostics: all }, local)
 }
 
 fn finish(src: &str, a: Analysis) -> Result<Checked, BukeError> {

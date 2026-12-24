@@ -37,7 +37,7 @@ pub mod input {
 
 pub mod scripting {
     //! Running scripts: the VM host, script components, events and errors.
-    pub use crate::engine::scripting::{Scripting, ScriptHost, ScriptStats, Script, ScriptEvent, ScriptEventError, ScriptError, ModuleId, ModuleInfo, LogLevel, LogLine};
+    pub use crate::engine::scripting::{Scripting, ScriptHost, ScriptStats, Script, ScriptEvent, ScriptEventError, ScriptError, ModuleId, ModuleInfo, LogLevel, LogLine, ScriptReloadPolicy};
     pub use crate::engine::config::{ScriptBackend, JitConfig};
     #[cfg(feature = "buke")]
     pub use crate::engine::scripting::buke_rt::{self, BukeHeap, BukeQuota, BukeStats, RootMaps};
@@ -66,7 +66,7 @@ pub mod ecs {
     pub use crate::engine::types::{TypeRegistry, TypeEntry, ScriptField, CompError, TypeError, entity_to_bits, entity_from_bits};
     pub use crate::engine::schedule::{ScheduleCommands, PendingSystem, ScheduleError};
     pub use crate::engine::plugin::PluginError;
-    pub use crate::engine::scene::{Scene, SceneEntity, SceneValue, SceneError, SceneOwned, Snapshot, RestartSnapshot, RestoreReport, SceneLoaded, SceneUnloaded, SCENE_FORMAT};
+    pub use crate::engine::scene::{Scene, SceneEntity, SceneValue, SceneError, SceneOwned, Snapshot, RestartSnapshot, RestoreReport, RestoreSnapshotPlugin, SceneLoaded, SceneUnloaded, SCENE_FORMAT};
     pub use crate::engine::resources::Resources;
     pub use crate::engine::commands::{EngineCommands, ParCommands};
     pub use crate::engine::{EngineState, WindowActivity, WindowState, Windows};

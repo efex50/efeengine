@@ -521,13 +521,13 @@ fn hot_reload_in_place_with_changed_declarations_is_refused() {
     let mut s2 = script();
     s2.push_str("; v2\n");
     let b2 = efeengine_core::efa::mod_folder::build_mod(&hp_mod_with(&health_decl(""), &s2), Some(&e.api_index()), &[], &Default::default()).unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(30));
+    std::thread::sleep(std::time::Duration::from_millis(300));
     std::fs::write(&path, efeengine_core::efemod::Package::write(&b2.manifest, &b2.module.encode(), &b2.assets).unwrap()).unwrap();
     e.run_frames(20, 0.05);
     assert!(errors(&e).is_empty(), "{:?}", errors(&e));
     // changed declarations: refused, the old version keeps running
     let b3 = efeengine_core::efa::mod_folder::build_mod(&hp_mod_with(&health_decl(", { name = \"z\", type = \"u8\" }"), &s2), Some(&e.api_index()), &[], &Default::default()).unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(30));
+    std::thread::sleep(std::time::Duration::from_millis(300));
     std::fs::write(&path, efeengine_core::efemod::Package::write(&b3.manifest, &b3.module.encode(), &b3.assets).unwrap()).unwrap();
     e.run_frames(20, 0.05);
     assert!(errors(&e).iter().any(|l| l.contains("declared components changed")), "{:?}", errors(&e));

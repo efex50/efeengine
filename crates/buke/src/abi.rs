@@ -273,6 +273,10 @@ pub const TRAP_WRONG_ARITY: i32 = 2;
 pub const TRAP_STR_TOO_LONG: i32 = 3;
 pub const TRAP_NOT_BOOL: i32 = 4;
 pub const TRAP_UNDEFINED_NAME: i32 = 5;
+/// A field of an optional struct (`world.get` result) was used while it was absent.
+pub const TRAP_ABSENT_STRUCT: i32 = 6;
+/// A `@provide` function returned an `int` outside the range of its declared `i32`/`u32`.
+pub const TRAP_PROVIDE_RANGE: i32 = 7;
 
 /// The trap message of `buke.trap(code)`.
 pub fn trap_message(code: i32) -> String {
@@ -282,6 +286,8 @@ pub fn trap_message(code: i32) -> String {
         TRAP_STR_TOO_LONG => "buke: string is too long to pass to the engine (the limit is the 8 KiB bridge buffer)".into(),
         TRAP_NOT_BOOL => "buke: expected a bool".into(),
         TRAP_UNDEFINED_NAME => "buke: undefined name (not defined in this session)".into(),
+        TRAP_ABSENT_STRUCT => "buke: the struct is absent (world.get found no such component; compare the result with `null` first)".into(),
+        TRAP_PROVIDE_RANGE => "buke: the result of a @provide function does not fit its declared i32/u32 type".into(),
         other => format!("buke: trap (code {other})"),
     }
 }
@@ -522,7 +528,7 @@ impl RootMaps {
             let pc = r.u32()?;
             let n = r.u16()? as usize;
             let raw = r.take(n * 2)?;
-            let regs: Vec<u16> = raw.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            let regs: Vec<u16> = raw.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
             if sites.insert((func, pc), regs).is_some() {
                 return Err("root maps: duplicate site".into());
             }

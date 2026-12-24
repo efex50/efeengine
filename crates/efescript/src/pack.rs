@@ -27,7 +27,8 @@ pub struct Packed {
     pub api: ApiIndex,
 }
 
-/// Packs the mod folder `dir`: reads `dir/mod.toml`, assembles `[build] entry` against the
+/// Packs the mod folder `dir`: reads `dir/mod.toml`, assembles (`.efa`), translates (`.wasm`)
+/// or compiles (`.buke`) `[build] entry` against the
 /// merge of `extra_apis` and the `[build] api` files, checks the manifest against the module,
 /// collects the assets and writes the canonical package.
 pub fn pack_dir(dir: &Path, extra_apis: &[&ApiIndex]) -> Result<Packed, String> {
@@ -51,14 +52,15 @@ pub fn pack_dir(dir: &Path, extra_apis: &[&ApiIndex]) -> Result<Packed, String> 
     let built = build_mod(&src, merged.as_ref(), &assets, &BuildLimits::default())?;
 
     let module_bytes = built.module.encode();
-    let bytes = Package::write(&built.manifest, &module_bytes, &built.assets).map_err(|e| e.to_string())?;
+    let bytes = Package::write_with_roots(&built.manifest, &module_bytes, built.roots.as_deref(), &built.assets).map_err(|e| e.to_string())?;
     let file_name = format!("{}-{}.efmod", built.manifest.id, built.manifest.version);
     let api = efemod::api_fragment(&built.manifest, &built.module)
         .map_err(|e| format!("mod `{}`: component `{}`: {}", built.manifest.id, e.component, e.reason))?;
     Ok(Packed { manifest: built.manifest, module: built.module, bytes, file_name, api })
 }
 
-/// Reads an API input: `.efapi` (JSON index) or `.efmod` (the package's own index). Other
+/// Reads an API input: `.efapi` (JSON index) or `.efmod` (the package's API fragment: its own
+/// index plus its `[[meta.component]]` components, see [`efemod::api_fragment`]). Other
 /// extensions are told apart by content (the 7z signature, or JSON).
 pub fn read_api_input(path: &Path) -> Result<ApiIndex, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -72,7 +74,8 @@ pub fn read_api_input(path: &Path) -> Result<ApiIndex, String> {
     };
     if is_pkg {
         let pkg = Package::read(&bytes, &ReadLimits::default()).map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(pkg.index())
+        efemod::api_fragment(&pkg.manifest, &pkg.module)
+            .map_err(|e| format!("{}: component `{}`: {}", path.display(), e.component, e.reason))
     } else {
         let text = std::str::from_utf8(&bytes).map_err(|_| format!("{}: not valid UTF-8", path.display()))?;
         ApiIndex::from_json(text).map_err(|e| format!("{}: {e}", path.display()))

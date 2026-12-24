@@ -47,12 +47,11 @@ pub fn registry(ix: &ApiIndex) -> HostRegistry<Mock> {
     }
     for f in &ix.functions {
         let (ns, name) = (f.namespace.clone(), f.name.clone());
-        let nres = f.results.len();
         let ptr_res: Vec<bool> = f.results.iter().map(|q| q.ty == ApiType::Ptr).collect();
         r.register(f.clone(), move |c: &mut Caller<'_, Mock>, a: &Args<'_>, res: &mut Results<'_>| {
             c.host().log.push(format!("{ns}.{name}{:?}", a.raw()));
-            for k in 0..nres {
-                res.raw()[k] = if ptr_res[k] { PTR_RESULT } else { 0 };
+            for (out, &is_ptr) in res.raw().iter_mut().zip(&ptr_res) {
+                *out = if is_ptr { PTR_RESULT } else { 0 };
             }
             Ok(HostOk::Continue)
         })

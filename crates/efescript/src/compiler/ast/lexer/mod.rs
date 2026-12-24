@@ -183,17 +183,20 @@ impl LexerTokens {
     pub fn len(&self) -> u64{
         self.pos.end.column.saturating_sub(self.pos.start.column)
     }
+    pub fn is_empty(&self) -> bool{
+        self.len() == 0
+    }
 
     pub fn str_to_token<S:Into<String>>(str:S) -> Vec<Self>{
         let str:String = str.into();
         Self::get_tokens_merged(&str)
     }
-    pub fn string_to_token(str:&String) -> Vec<Self>{
+    pub fn string_to_token(str:&str) -> Vec<Self>{
         Self::get_tokens_merged(str)
     }
 
     // does the space merging
-    fn get_tokens_merged(str:&String) -> Vec<Self>{
+    fn get_tokens_merged(str:&str) -> Vec<Self>{
         let tokens = Self::to_token_inner(str);
         Self::merge_spaces(tokens)
     }
@@ -211,7 +214,7 @@ impl LexerTokens {
     /// * `"..."` produces one `Str` token (escapes `\n \t \r \0 \\ \" \xNN`); a malformed
     ///   literal produces a `StrErr` token.
     /// * a run of other characters is a `Number` (decimal) or an `Ident`.
-    fn to_token_inner(str:&String) -> Vec<LexerTokens>{
+    fn to_token_inner(str:&str) -> Vec<LexerTokens>{
         let chars: Vec<char> = str.chars().collect();
         let mut i = 0usize;
         let (mut line, mut column) = (1u64, 1u64);
@@ -335,7 +338,7 @@ impl LexerTokens {
                 column += 1;
             }
             let end = LineColumn { line, column };
-            let tt = match i64::from_str_radix(&s, 10) {
+            let tt = match s.parse::<i64>() {
                 Ok(n) if !s.starts_with('+') && !s.starts_with('-') => LexerTokenType::Number(n),
                 _ => LexerTokenType::Ident(s),
             };

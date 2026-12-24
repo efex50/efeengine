@@ -5,6 +5,7 @@ use super::*;
 use crate::abi;
 use crate::ast::Arg as AstArg;
 use crate::check::{ArgSource, Builtin, Method, Symbol};
+use crate::structs;
 use efevm::ApiType;
 
 impl<'c> FnGen<'_, '_, 'c> {
@@ -55,6 +56,8 @@ impl<'c> FnGen<'_, '_, 'c> {
             (Home::Raw(r), Type::Bool) => V::B(r),
             (Home::Raw(r), _) => V::I(r),
             (Home::Vec2(x, y), _) => V::W(x, y),
+            (Home::Multi(b, n), _) => V::M(b, n),
+            (Home::Struct(b, _, f), _) => V::S(b, f),
         })
     }
 
@@ -144,17 +147,59 @@ impl<'c> FnGen<'_, '_, 'c> {
             ExprKind::Binary(op, l, r) => self.gen_binary(e, *op, l, r),
             ExprKind::Call { callee, args } => self.gen_call(e, callee, args),
             ExprKind::Index(obj, idx) => self.gen_index(e, obj, idx),
-            ExprKind::Attr(obj, field) => {
-                let ot = ck.ty(obj.id).clone();
-                let v = self.lower(obj)?;
-                match (v, field.name.as_str()) {
-                    (V::W(x, _), "x") => Ok(V::F(x)),
-                    (V::W(_, y), "y") => Ok(V::F(y)),
-                    _ => err(e.span, format!("attribute `{}` of `{ot}` is not supported", field.name)),
-                }
-            }
+            ExprKind::Attr(obj, field) => self.gen_attr(e, obj, field),
             _ => internal(e.span, "unexpected literal without a constant value"),
         }
+    }
+
+    /// `obj.field` on a Vec2/Vec3/Vec4 or a struct: the element registers themselves (no copy);
+    /// a field of an optional struct traps while the struct is absent.
+    fn gen_attr(&mut self, e: &Expr, obj: &Expr, field: &Ident) -> CResult<V> {
+        let ck = self.ck;
+        let ot = ck.ty(obj.id).clone();
+        let v = self.lower(obj)?;
+        self.span = e.span;
+        let name = field.name.as_str();
+        match (v, name) {
+            (V::W(x, _), "x") => Ok(V::F(x)),
+            (V::W(_, y), "y") => Ok(V::F(y)),
+            (V::M(b, n), c @ ("x" | "y" | "z" | "w")) => {
+                let i = ["x", "y", "z", "w"].iter().position(|x| *x == c).unwrap_or(0) as u8;
+                if i < n {
+                    Ok(V::F(b + i as u16))
+                } else {
+                    err(e.span, format!("attribute `{name}` of `{ot}` is not supported"))
+                }
+            }
+            (V::S(b, flag), _) => {
+                let (Type::Struct(sn) | Type::OptStruct(sn)) = &ot else {
+                    return internal(e.span, "struct value without a struct type");
+                };
+                let lay = self.layout(sn, e.span)?;
+                let Some((_, f)) = lay.field(name) else {
+                    return err(field.span, format!("struct `{sn}` has no field `{name}`"));
+                };
+                if flag != NOFLAG {
+                    self.check_present(flag);
+                }
+                let r = b + f.first as u16;
+                match &f.kind {
+                    structs::FieldKind::Scalar(Type::Float) => Ok(V::F(r)),
+                    structs::FieldKind::Scalar(Type::Bool) => Ok(V::B(r)),
+                    structs::FieldKind::Scalar(_) => Ok(V::I(r)),
+                    structs::FieldKind::Vec(2) => Ok(V::W(r, r + 1)),
+                    structs::FieldKind::Vec(n) => Ok(V::M(r, *n)),
+                    structs::FieldKind::Opaque => err(e.span, format!("field `{name}` of `{sn}` cannot be accessed")),
+                }
+            }
+            _ => err(e.span, format!("attribute `{name}` of `{ot}` is not supported")),
+        }
+    }
+
+    /// Traps (`TRAP_ABSENT_STRUCT`) unless the present flag register `flag` is non-zero.
+    pub fn check_present(&mut self, flag: u16) {
+        let l = self.defer(TrapKind::Code(abi::TRAP_ABSENT_STRUCT), 0, 0);
+        self.b.br_ifz(flag, l);
     }
 
     fn gen_list(&mut self, e: &Expr, items: &[Expr]) -> CResult<V> {
@@ -237,6 +282,16 @@ impl<'c> FnGen<'_, '_, 'c> {
         let (lt, rt) = (ck.ty(l.id).clone(), ck.ty(r.id).clone());
         match op {
             BinOp::And | BinOp::Or => return self.gen_andor(e, op, l, r),
+            BinOp::Eq | BinOp::Ne | BinOp::Is | BinOp::IsNot
+                if (matches!(lt, Type::OptStruct(_) | Type::Struct(_)) && rt == Type::Null)
+                    || (matches!(rt, Type::OptStruct(_) | Type::Struct(_)) && lt == Type::Null) =>
+            {
+                let (side, sty) = if rt == Type::Null { (l, &lt) } else { (r, &rt) };
+                let _ = sty;
+                let v = self.lower(side)?;
+                self.span = e.span;
+                return self.gen_null_test(op, v);
+            }
             BinOp::Is | BinOp::IsNot => {
                 let a = self.gen_boxed(l, &lt)?;
                 self.lower(r)?;
@@ -332,6 +387,7 @@ impl<'c> FnGen<'_, '_, 'c> {
             Some(Symbol::Builtin(b)) => self.gen_builtin(e, *b, args),
             Some(Symbol::Method(m)) => self.gen_method(e, callee, *m, args),
             Some(Symbol::EngineFn { namespace, name }) => self.gen_engine(e, namespace, name, args),
+            Some(Symbol::StructType(name)) => self.gen_struct_ctor(e, name, args),
             Some(Symbol::Func(i)) => self.gen_user_call(e, *i as usize, args),
             Some(Symbol::Session(name)) => self.gen_session_call(e, name, args),
             _ => internal(e.span, "unresolved callee"),
@@ -434,6 +490,9 @@ impl<'c> FnGen<'_, '_, 'c> {
             return err(e.span, format!("unknown engine function `{ns}.{name}`"));
         };
         let f: HostFn = f.clone();
+        if structs::is_binder(ns, name) {
+            return self.gen_binder(e, ns, name, args);
+        }
         let key = self.sh.imports.api_key(ns, name, e.span)?;
         let nstr = f.params.iter().filter(|p| p.ty == ApiType::Str).count().max(1) as i64;
         let cap = BRIDGE_CAP / nstr;
@@ -526,6 +585,11 @@ impl<'c> FnGen<'_, '_, 'c> {
     pub fn stringify(&mut self, v: V, ty: &Type) -> CResult<u16> {
         match (v, ty) {
             (V::W(x, y), _) => self.vec2_str(x, y),
+            (V::M(b, n), _) => {
+                let regs: Vec<u16> = (0..n as u16).map(|i| b + i).collect();
+                self.vecn_str(&regs)
+            }
+            (V::S(b, flag), Type::Struct(n) | Type::OptStruct(n)) => self.struct_str(n, b, flag),
             (V::A(r), Type::Str) => Ok(r),
             _ => {
                 let b = self.box_v(v, ty)?;
@@ -546,8 +610,8 @@ impl<'c> FnGen<'_, '_, 'c> {
                 if args.len() == 1 {
                     let t = ty_of(0);
                     let v = self.lower(&args[0].value)?;
-                    let s = match (v, &t) {
-                        (V::W(x, y), _) => self.vec2_str(x, y)?,
+                    let s = match v {
+                        V::W(..) | V::M(..) | V::S(..) => self.stringify(v, &t)?,
                         _ => self.box_v(v, &t)?,
                     };
                     self.loc(sp);
@@ -579,8 +643,8 @@ impl<'c> FnGen<'_, '_, 'c> {
             Builtin::Repr => {
                 let t = ty_of(0);
                 let v = self.lower(&args[0].value)?;
-                if let V::W(x, y) = v {
-                    return Ok(V::A(self.vec2_str(x, y)?));
+                if matches!(v, V::W(..) | V::M(..) | V::S(..)) {
+                    return Ok(V::A(self.stringify(v, &t)?));
                 }
                 let a = self.box_v(v, &t)?;
                 self.loc(sp);
@@ -738,6 +802,15 @@ impl<'c> FnGen<'_, '_, 'c> {
                 let y = self.gen_as(&args[1].value, &Type::Float)?.reg(sp)?;
                 Ok(V::W(x, y))
             }
+            Builtin::Vec3 | Builtin::Vec4 => {
+                let n = if b == Builtin::Vec3 { 3 } else { 4 };
+                let base = self.raw_n(n)?;
+                for (i, a) in args.iter().enumerate().take(n) {
+                    let r = self.gen_as(&a.value, &Type::Float)?.reg(sp)?;
+                    self.b.mov(base + i as u16, r);
+                }
+                Ok(V::M(base, n as u8))
+            }
         }
     }
 
@@ -751,14 +824,42 @@ impl<'c> FnGen<'_, '_, 'c> {
         };
         let rt = ck.ty(callee.id).clone();
         let recv = self.lower(obj)?;
-        if m == Method::Vec2Length {
+        if matches!(m, Method::Vec2Length | Method::Vec2Normalized | Method::Vec2Dot) {
             let V::W(x, y) = recv else {
-                return internal(sp, "Vec2.length on a non-Vec2");
+                return internal(sp, "a Vec2 method on a non-Vec2");
             };
-            let xx = self.bin(Op::F64Mul, x, x)?;
-            let yy = self.bin(Op::F64Mul, y, y)?;
-            let s = self.bin(Op::F64Add, xx, yy)?;
-            return Ok(V::F(self.un(Op::F64Sqrt, s)?));
+            return match m {
+                Method::Vec2Length => {
+                    let xx = self.bin(Op::F64Mul, x, x)?;
+                    let yy = self.bin(Op::F64Mul, y, y)?;
+                    let s = self.bin(Op::F64Add, xx, yy)?;
+                    Ok(V::F(self.un(Op::F64Sqrt, s)?))
+                }
+                Method::Vec2Dot => {
+                    let Some(a) = args.first() else { return internal(sp, "missing method argument") };
+                    let V::W(ox, oy) = self.lower(&a.value)? else {
+                        return internal(sp, "Vec2.dot of a non-Vec2");
+                    };
+                    let xx = self.bin(Op::F64Mul, x, ox)?;
+                    let yy = self.bin(Op::F64Mul, y, oy)?;
+                    Ok(V::F(self.bin(Op::F64Add, xx, yy)?))
+                }
+                _ => {
+                    // zero-safe: the zero vector stays zero (0 / 1 = 0)
+                    let xx = self.bin(Op::F64Mul, x, x)?;
+                    let yy = self.bin(Op::F64Mul, y, y)?;
+                    let s = self.bin(Op::F64Add, xx, yy)?;
+                    let len = self.un(Op::F64Sqrt, s)?;
+                    let zero = self.cf64(0.0)?;
+                    let pos = self.bin(Op::F64Gt, len, zero)?;
+                    let one = self.cf64(1.0)?;
+                    let den = self.raw()?;
+                    self.b.select(den, pos, len, one);
+                    let nx = self.bin(Op::F64Div, x, den)?;
+                    let ny = self.bin(Op::F64Div, y, den)?;
+                    Ok(V::W(nx, ny))
+                }
+            };
         }
         let r = recv.reg(sp)?;
         let elem = match &rt {
@@ -834,7 +935,7 @@ impl<'c> FnGen<'_, '_, 'c> {
                 self.loc(sp);
                 Ok(V::B(self.host_raw("dict_remove", &[HArg::R(r), HArg::R(k)])?))
             }
-            Method::Vec2Length => internal(sp, "unreachable"),
+            Method::Vec2Length | Method::Vec2Normalized | Method::Vec2Dot => internal(sp, "unreachable"),
         }
     }
 

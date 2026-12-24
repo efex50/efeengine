@@ -98,7 +98,7 @@ fn published(out: &[Message], u: &str) -> Option<Vec<Value>> {
             }
             _ => None,
         })
-        .last()
+        .next_back()
 }
 
 fn position(text: &str, needle: &str, nth_char: usize) -> Value {

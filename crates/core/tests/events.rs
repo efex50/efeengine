@@ -635,6 +635,7 @@ mod reload {
 
         // dropping the event the dependent uses is refused, the old version keeps running
         replace(&path, &flagger(&["done"], false), 2);
+        std::thread::sleep(std::time::Duration::from_millis(300));
         e.run_frames(1, 0.3);
         let errs = errors(&e);
         assert_eq!(errs.iter().filter(|l| l.contains("reload failed")).count(), 1, "{errs:?}");
@@ -644,6 +645,7 @@ mod reload {
 
         // changing its payload (Flag grows to 8 bytes) is refused too
         replace(&path, &flagger(&["ready"], true), 3);
+        std::thread::sleep(std::time::Duration::from_millis(300));
         e.run_frames(1, 0.3);
         let errs = errors(&e);
         assert_eq!(errs.iter().filter(|l| l.contains("reload failed")).count(), 2, "{errs:?}");
@@ -652,6 +654,7 @@ mod reload {
 
         // an unchanged event with an added one is accepted
         replace(&path, &flagger(&["ready", "done"], false), 4);
+        std::thread::sleep(std::time::Duration::from_millis(300));
         e.run_frames(1, 0.3);
         assert_eq!(errors(&e).len(), 2, "{:?}", errors(&e));
         assert!(e.api_index().event("emit", "done").is_some());

@@ -280,8 +280,8 @@ pub fn read_mod_toml(text: &str) -> Result<ModToml, String> {
 
     if let Some(p) = get_table(&root, "permissions")? {
         no_unknown(p, &["namespaces", "budget", "memory_pages"], "permissions")?;
-        let mut perms = Permissions::default();
-        perms.namespaces = get_strs(p, "namespaces", "permissions")?.unwrap_or_default();
+        let namespaces = get_strs(p, "namespaces", "permissions")?.unwrap_or_default();
+        let mut perms = Permissions { namespaces, ..Permissions::default() };
         if let Some(n) = get_int(p, "budget", "permissions")? {
             perms.budget =
                 Some(u64::try_from(n).map_err(|_| "mod.toml: `budget` in [permissions] is out of range".to_string())?);
@@ -383,6 +383,9 @@ pub struct BuiltMod {
     pub manifest: Manifest,
     pub module: efevm::Module,
     pub assets: BTreeMap<String, Vec<u8>>,
+    /// The encoded GC root maps of a Buke entry (the package's `module.roots`); `None` for
+    /// `.efa` and `.wasm`.
+    pub roots: Option<Vec<u8>>,
 }
 
 /// Wraps a source and fails a read once `max_files` or `max_total_bytes` would be exceeded.
@@ -541,11 +544,49 @@ pub fn finish_mod(
         }
         out.insert(rel.clone(), data);
     }
-    Ok(BuiltMod { manifest: p.manifest, module, assets: out })
+    Ok(BuiltMod { manifest: p.manifest, module, assets: out, roots: None })
 }
 
-/// `prepare_mod`, assemble (or translate if `[build] wasm` / `.wasm` entry) the entry (the
-/// folder is the source root), then `finish_mod`. `api` is the index the entry is built against;
+/// Adds the `@component` classes of a compiled Buke entry to the manifest's `meta.component`
+/// (next to the `[[meta.component]]` tables of `mod.toml`; a name declared in both places is an
+/// error) and validates the merged manifest. Call it before [`finish_mod`].
+#[cfg(feature = "buke")]
+pub fn apply_buke(prep: &mut PreparedMod, compiled: &buke::CompiledBuke) -> Result<(), String> {
+    if compiled.components.is_empty() {
+        return Ok(());
+    }
+    let meta = prep.manifest.meta.get_or_insert_with(|| Value::Obj(Vec::new()));
+    let Value::Obj(pairs) = meta else {
+        return Err("mod.toml: `[meta]` must be a table".to_string());
+    };
+    let at = match pairs.iter().position(|(k, _)| k == "component") {
+        Some(i) => i,
+        None => {
+            pairs.push(("component".to_string(), Value::Arr(Vec::new())));
+            pairs.len() - 1
+        }
+    };
+    let Value::Arr(list) = &mut pairs[at].1 else {
+        return Err("mod.toml: `meta.component` must be an array of tables (`[[meta.component]]`)".to_string());
+    };
+    for c in &compiled.components {
+        let declared = list.iter().any(|v| match v {
+            Value::Obj(o) => o.iter().any(|(k, v)| k == "name" && matches!(v, Value::Str(n) if *n == c.name)),
+            _ => false,
+        });
+        if declared {
+            return Err(format!(
+                "component `{}` is declared twice: by `@component` in `{}` and by `[[meta.component]]` in mod.toml",
+                c.name, prep.entry
+            ));
+        }
+        list.push(c.to_json_value());
+    }
+    prep.manifest.validate().map_err(|e| format!("mod `{}`: {e}", prep.manifest.id))
+}
+
+/// `prepare_mod`, assemble (or translate if `[build] wasm` / `.wasm` entry, or compile with
+/// feature `buke` if `.buke`) the entry (the folder is the source root), then `finish_mod`. `api` is the index the entry is built against;
 /// `[build] api` entries are ignored.
 pub fn build_mod(
     src: &dyn FileSource,
@@ -556,10 +597,23 @@ pub fn build_mod(
     let ls = LimitedSource::new(src, limits);
     let p = prepare_mod(&ls, limits)?;
     if p.build.is_buke() {
-        return Err(format!(
-            "`{}` is a Buke entry: compile it with the Buke compiler (buke), not the .efa assembler",
-            p.entry
-        ));
+        #[cfg(feature = "buke")]
+        {
+            let mut p = p;
+            let text = ls.read(&p.entry).map_err(|e| format!("{}: {e}", ls.display_name(&p.entry)))?;
+            let empty = ApiIndex::default();
+            let opts = buke::CompileOptions { mod_id: Some(p.manifest.id.clone()) };
+            let compiled = buke::compile_with(&text, &p.entry, api.unwrap_or(&empty), &opts).map_err(|e| e.to_string())?;
+            apply_buke(&mut p, &compiled)?;
+            let roots = compiled.roots.encode();
+            let mut built = finish_mod(p, compiled.module, &ls, assets, limits)?;
+            built.roots = Some(roots);
+            return Ok(built);
+        }
+        #[cfg(not(feature = "buke"))]
+        {
+            return Err(format!("`{}` is a Buke entry, which requires the `buke` feature", p.entry));
+        }
     }
     let module = if p.build.is_wasm() {
         #[cfg(feature = "wasm")]
@@ -894,9 +948,11 @@ doc = "No payload."
         let p = prepare_mod(&src, &BuildLimits::default()).unwrap();
         assert!(p.build.is_buke() && !p.build.is_wasm());
         assert_eq!(p.entry, "src/main.buke");
-        // build_mod refuses to assemble it as .efa, with a clear message.
+        // build_mod never assembles it as .efa: without the `buke` feature it says so, with it
+        // the Buke compiler rejects this text.
         let e = build_mod(&src, None, &[], &BuildLimits::default()).unwrap_err();
-        assert!(e.contains("Buke"), "{e}");
+        let want = if cfg!(feature = "buke") { "error:" } else { "Buke" };
+        assert!(e.contains(want), "{e}");
         // other entries are not Buke
         let efa = MemSource::new().with("mod.toml", TOML);
         assert!(!prepare_mod(&efa, &BuildLimits::default()).unwrap().build.is_buke());
@@ -950,5 +1006,24 @@ results = ["r: i32"]
         assert_eq!(iface.provides.len(), 1);
         assert_eq!(iface.provides[0].name, "dbl");
         assert_eq!(built.assets["hi.txt"], b"hello");
+    }
+
+    #[cfg(feature = "buke")]
+    #[test]
+    fn buke_components_merge_into_the_manifest() {
+        let toml = format!(
+            "{TOML}[build]\nentry = \"main.buke\"\n\n[[meta.component]]\nname = \"Old\"\nfields = [{{ name = \"x\", type = \"f32\" }}]\n"
+        );
+        let build = |src: &str| {
+            let files = MemSource::new().with("mod.toml", &toml).with("main.buke", src);
+            build_mod(&files, None, &[], &BuildLimits::default())
+        };
+        let built = build("@component\nclass New:\n    n: i32\n").unwrap();
+        assert!(built.roots.is_some());
+        let comps = efemod::components::parse_components_raw(&built.manifest.id, built.manifest.meta.as_ref()).unwrap();
+        let names: Vec<&str> = comps.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["Old", "New"]);
+        let e = build("@component\nclass Old:\n    n: i32\n").unwrap_err();
+        assert!(e.contains("`Old` is declared twice"), "{e}");
     }
 }

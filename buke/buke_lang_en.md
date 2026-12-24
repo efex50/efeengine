@@ -6,6 +6,8 @@ Status: Design and Verified Architecture Specification (v1.2, 2026-11-25: GC and
 Target: a safe (sandboxed), high-performance, **general-purpose** language with Python and GDScript syntax, running on `efeengine` (`efevm` + `efevm-jit` + `efemod` + `wasm32`); also the game/mod language and the language of the **REPL developer console**.  
 File extension: `.buke`
 
+> **Implementation status (2026-12-04): B2 is complete** (`@script`, `@component`, `@event`, `@provide`, `LoadInput::Buke`, `ScriptCache::compile_buke`, `efescript pack`, `examples/coin_dash_buke`). B3 and later are not started.
+
 ---
 
 ## 1. Motivation and Design Principles
@@ -459,6 +461,9 @@ The engine registers the `buke` (v1, owner `engine`) namespace in `HostRegistry<
 ### Phased Implementation Plan (B0 – B6, v1.2: REPL first)
 
 > **Status (2026-11-25):** B0 and B1 are implemented. B0: `fiber_frames`, `Caller::charge`, `BukeHeap`, the `buke.*` namespace and the yield-triggered precise GC (`crates/core/src/engine/scripting/buke_rt.rs`, `buke_api.rs`). B1: `crates/buke` (lexer, parser, gradual checker, codegen, REPL compiler), `ReplSession` and `Engine::load_buke` (`repl.rs`), and the Console tab in the debug menu. Differences from this document in B1: every function uses a uniform `Any` ABI at the VM level; `Vec2` is a typed local only (no printing or storing); the REPL fixes its imports (whole API index) at the first input; `Script.state` roots are not traced yet (B2).
+>
+> **B2 (complete, 2026-12-04):** what `@provide` accepts today, where it differs from Section 5:
+> parameters are `int`/`i32`/`i64`/`u32`/`float`/`f32`/`f64`/`bool`/`Entity`/`str`; the result is one of those except `str`, or nothing (efevm allows scalar results only). `bytes` and struct parameters and struct results are deferred to B3. `u32` crosses as `i32`; an `i32`/`u32` result that does not fit traps. `str` arguments share the 1 KiB scratch at `0x0100` (not the `0x4500` region of Section 5.4). A docstring (also `"""..."""`, which may span lines) becomes the provide's doc. Another mod's component is imported with `from <mod id> import Name`.
 
 - **B0 — `efevm` Hooks and `BukeHeap` (`crates/efevm`, `crates/core`):** Add `Instance::fiber_frames` + `Caller::charge`; 64-bit NaN-box helpers (20-bit slot / 28-bit generation), `BukeHeap` (generational slots, `str`/`List`/`Dict`, quota checks), yield-triggered precise GC (Section 4.2), the `"buke"` permission exemption, and unit + JIT panic-freedom tests of the `buke.*` host functions.
 - **B1 — `crates/buke` Core Compiler + REPL (first milestone):** Indentation-aware error-recovering lexer/parser; `Any` + static types (including NaN canonicalization); `str`, `List`, `Dict`; functions; `if`/`while`/`for`/`match`; `print`/`repr`; `engine.*` calls; GC root maps; `ReplSession` (Section 5.6) and the console in the debug menu. No classes, closures, `@provide` or coroutines yet.
@@ -480,11 +485,11 @@ The code references in the document were checked against the repository.
 
 **Corrected:** `drive()` is at `host.rs:522-549` and deletes the fiber on every exit; `link()` is `mods.rs:125`; `negotiate()` is `packages.rs:397`; `Caller` is at `efevm/src/imports.rs:24` (only `invoke_host` is in `backend.rs`); the `api_fragment` path is `efemod::components::api_fragment`; `ScriptHost::current` is a `pub(crate)` field (`host.rs:196`), not a method.
 
-**Does not exist yet (to be added):** `crates/buke`, `buke_rt.rs`, `BukeHeap`, `ModuleSlot::buke_heap` / `waiting_fibers`, `Instance::fiber_frames`, `Caller::charge`, the `Grant` memory quotas (`max_heap_bytes`, `max_objects`, `max_string_bytes`, `max_collection_len`; `Grant` is at `packages.rs:60`), `LoadInput::Buke`, `ScriptCache::compile_buke`, `examples/coin_dash_buke`.
+**Does not exist yet (to be added):** `crates/buke`, `buke_rt.rs`, `BukeHeap`, `ModuleSlot::buke_heap` / `waiting_fibers`, `Instance::fiber_frames`, `Caller::charge`, the `Grant` memory quotas (`max_heap_bytes`, `max_objects`, `max_string_bytes`, `max_collection_len`; `Grant` is at `packages.rs:60`), `LoadInput::Buke`, `ScriptCache::compile_buke`, `examples/coin_dash_buke` (all of these exist as of B2, except `waiting_fibers`).
 
 ## 9. Example: coin_dash (Script and Mod Paths)
 
-Büke does not exist yet; this section shows how coin_dash would look in the v1.2 design, compared with today's .efa examples (`examples/coin_dash_scripts`, `examples/coin_dash_mods`). `examples/coin_dash_buke` is the target of the milestone (B2).
+This section shows how coin_dash looks in the v1.2 design, compared with the .efa examples (`examples/coin_dash_scripts`, `examples/coin_dash_mods`). The listings are design sketches (some use B3 features such as imports of the mod's own files or `Vec2` methods); the runnable B2 version is `examples/coin_dash_buke`.
 
 ### 9.1 Script path (game scripts, like coin_dash_scripts)
 
@@ -580,9 +585,14 @@ var round := 0
 var needed := 0
 
 @provide
-func player_pos() -> Vec2:
-    """Where the player is, in world units."""
-    return world.get(player.entity, Transform).position
+func player_x() -> f32:
+    """The x position of the player, in world units."""
+    return world.get(player.entity, Transform).position.x
+
+@provide
+func player_y() -> f32:
+    """The y position of the player, in world units."""
+    return world.get(player.entity, Transform).position.y
 
 @provide
 func pickup(value: int):
@@ -605,7 +615,7 @@ func init():
 # mods/dash_coins/src/main.buke: a different author's mod
 from engine import world, events, random, Transform, Sprite
 from game import texture
-from dash_core import player_pos, pickup, RoundStarted   # needs [dependencies] dash_core = "^1"
+from dash_core import player_x, player_y, pickup, RoundStarted   # needs [dependencies] dash_core = "^1"
 
 var coins: List[Entity] = []          # lives in dash_coins' own heap
 
@@ -616,13 +626,15 @@ func frame(dt: float):
             world.insert(e, Transform(position = Vec2(random.f32() * 300.0, random.f32() * 200.0)))
             world.insert(e, Sprite(texture("coin_sheet.png"), size = Vec2(12.0, 12.0)))
             coins.push(e)
-    var p := player_pos()             # a call into dash_core; Vec2 is copied back
+    var p := Vec2(player_x(), player_y())   # two calls into dash_core
     for c in coins.copy():
         if (world.get(c, Transform).position - p).length() < 10.0:
             world.despawn(c)
             coins.remove(c)
             pickup(1)
 ```
+
+`@provide` returns scalars only, so the position is two functions; a struct-returning `@provide` (`player_pos() -> Vec2`) is deferred to B3.
 
 ### 9.3 Differences
 

@@ -1,5 +1,5 @@
 
-use super::Page;
+use super::{MaxPagesError, Page};
 
 
 #[derive(Debug)]
@@ -22,11 +22,11 @@ impl Page{
     /// ```
     /// use efepages::page::Page;
     /// let mut p = Page::default();
-    /// p.write(20,vec![255;500]);
+    /// p.write(20,vec![255;500]).unwrap();
     /// ```
-    pub fn write(&mut self,start:usize,mut write:Vec<u8>){
+    pub fn write(&mut self,start:usize,mut write:Vec<u8>) -> Result<(), MaxPagesError>{
         if write.is_empty() {
-            return;
+            return Ok(());
         }
         let tail = start.saturating_add(write.len());
         let write_len = tail - start;
@@ -34,7 +34,7 @@ impl Page{
             write.truncate(write_len);
         }
         if write.is_empty() {
-            return;
+            return Ok(());
         }
         let v = self.get_writepages(start, write);
         for x in v {
@@ -47,7 +47,7 @@ impl Page{
                     ctr += 1;
                 }
             }else{
-                self.create_new_page(x.sector);
+                self.create_new_page(x.sector)?;
                 
                 let v = self.page.get_mut(&x.sector).unwrap();
                 
@@ -57,7 +57,7 @@ impl Page{
                 }
             }
         }
-        
+        Ok(())
     }
     fn get_writepages(&self,start:usize, write:Vec<u8>) -> Vec<WritePages>{
         if write.is_empty() {

@@ -359,16 +359,14 @@ impl Comparator {
         if v.major != self.major {
             return false;
         }
-        if let Some(minor) = self.minor {
-            if v.minor != minor {
+        if let Some(minor) = self.minor
+            && v.minor != minor {
                 return false;
             }
-        }
-        if let Some(patch) = self.patch {
-            if v.patch != patch {
+        if let Some(patch) = self.patch
+            && v.patch != patch {
                 return false;
             }
-        }
         v.pre == self.pre
     }
 
@@ -422,16 +420,14 @@ impl Comparator {
         if v.major != self.major {
             return false;
         }
-        if let Some(minor) = self.minor {
-            if v.minor != minor {
+        if let Some(minor) = self.minor
+            && v.minor != minor {
                 return false;
             }
-        }
-        if let Some(patch) = self.patch {
-            if v.patch != patch {
+        if let Some(patch) = self.patch
+            && v.patch != patch {
                 return v.patch > patch;
             }
-        }
         cmp_pre(&v.pre, &self.pre) != Ordering::Less
     }
 

@@ -254,7 +254,7 @@ fn a_mod_without_audio_in_its_grant_cannot_import_it() {
     match err {
         ScriptError::Disallowed { module, namespaces } => {
             assert_eq!(module, "no_audio");
-            assert!(namespaces.contains(&"audio".to_string()), "{namespaces:?}");
+            assert!(namespaces.iter().any(|i: &String| i == "audio"), "{namespaces:?}");
         }
         other => panic!("{other}"),
     }

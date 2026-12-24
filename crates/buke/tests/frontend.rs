@@ -298,8 +298,8 @@ fn engine_calls_by_full_path_alias_and_from_import() {
     let c = ok("import engine.world as w\nfrom engine import log\nfrom engine.world import count as cnt\nfunc f():\n    engine.log.info(\"a\")\n    log.info(\"b\")\n    var e: Entity = w.spawn(1.0, 2)\n    w.set_hp(e, cnt())\n    engine.world.flag(true)\n");
     let f = c.func_decl(0).unwrap();
     let want = Symbol::EngineFn { namespace: "engine.log".into(), name: "info".into() };
-    for i in 0..2 {
-        let StmtKind::Expr(e) = &f.body.stmts[i].kind else { panic!() };
+    for st in f.body.stmts.iter().take(2) {
+        let StmtKind::Expr(e) = &st.kind else { panic!() };
         let ExprKind::Call { callee, .. } = &e.kind else { panic!() };
         assert_eq!(c.symbol(callee.id), Some(&want));
     }

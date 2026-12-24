@@ -243,6 +243,7 @@ pub fn diff_all(m: &Module, reg: &HostRegistry<Hs>, entry: &str, args: &[u64]) -
 /// Cross-backend resume: a reference interpreter run, and a second instance that switches
 /// between the JIT and the interpreter at every resume following `pattern` (cycled; `true` =
 /// JIT). Both use `budgets`; all observations must match the reference after every resume.
+#[allow(clippy::too_many_arguments)] // test driver: each input is independent
 pub fn cross(
     code: &Arc<efevm_jit::JitCode>,
     m: &Module,
@@ -262,7 +263,7 @@ pub fn cross(
         let budget = budgets[k % budgets.len()];
         let jit = pattern[k % pattern.len()];
         b.set_backend(if jit {
-            Some(Box::new(JitBackend::<Hs>::new(Arc::clone(&code))))
+            Some(Box::new(JitBackend::<Hs>::new(Arc::clone(code))))
         } else {
             None
         });

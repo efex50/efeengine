@@ -28,7 +28,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::any::{Any, TypeId};
 use std::sync::Arc;
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use efevm::Prim;
 use hecs::Entity;
@@ -1311,5 +1311,85 @@ impl Engine {
         let spawned = self.spawn_decoded(&snap.scene, &decoded, &owners, &tags)?;
         self.scene_state.next_id = next;
         Ok(RestoreReport { entities: spawned.len(), warnings })
+    }
+}
+
+/// Restores a restart snapshot on the second frame (after the game's own setup), tolerating a
+/// changed component layout (see [`Engine::restore_lenient`]). The snapshot path comes from the
+/// `EFE_RESTORE_SNAPSHOT` environment variable ([`RestoreSnapshotPlugin::from_env`], the default)
+/// or [`RestoreSnapshotPlugin::with_restore`]. Its system is a global system, so it runs even
+/// while the in-game editor is frozen in Edit mode. Add it after the game's setup plugins; it is
+/// a no-op without a snapshot path. Also replaces the standalone editor link's restore
+/// (docs/EDITOR.md E6.2).
+pub struct RestoreSnapshotPlugin {
+    restore: Option<PathBuf>,
+}
+
+impl RestoreSnapshotPlugin {
+    /// Restore the file named by `EFE_RESTORE_SNAPSHOT`, if it is set and non-empty.
+    pub fn from_env() -> Self {
+        RestoreSnapshotPlugin { restore: std::env::var_os("EFE_RESTORE_SNAPSHOT").filter(|v| !v.is_empty()).map(Into::into) }
+    }
+
+    /// Restore `path` on the second frame.
+    pub fn with_restore(mut self, path: impl Into<PathBuf>) -> Self {
+        self.restore = Some(path.into());
+        self
+    }
+
+    /// The disabled plugin (adds nothing).
+    pub fn off() -> Self {
+        RestoreSnapshotPlugin { restore: None }
+    }
+}
+
+impl Default for RestoreSnapshotPlugin {
+    fn default() -> Self {
+        Self::from_env()
+    }
+}
+
+impl super::plugin::Plugin for RestoreSnapshotPlugin {
+    fn name(&self) -> &str {
+        "efeengine-restore-snapshot"
+    }
+
+    fn build(&self, engine: &mut Engine) {
+        let Some(path) = self.restore.clone() else { return };
+        let mut restore = Some((path, 0u32));
+        engine
+            .add_system(Stage::PostUpdate, move |ctx| {
+                if let Some((path, frames)) = &mut restore {
+                    *frames += 1;
+                    if *frames == 2 {
+                        let path = path.clone();
+                        restore = None;
+                        ctx.commands.engine_task(move |e| restore_snapshot(e, &path));
+                    }
+                }
+            })
+            .order(super::order::LATE + 100)
+            .name("restore_snapshot");
+        // The restore must run while the editor freezes the game (Edit mode): keep it running.
+        if let Err(e) = engine.set_global_system("restore_snapshot") {
+            engine.logger.error(&format!("restore snapshot: {e}"));
+        }
+    }
+}
+
+/// Read the restart snapshot at `path` and restore it; every outcome is logged, never fatal.
+pub fn restore_snapshot(e: &mut Engine, path: &Path) {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(err) => return e.logger.error(&format!("restore snapshot: cannot read {}: {err}", path.display())),
+    };
+    match RestartSnapshot::from_ron(&text).and_then(|s| e.restore_lenient(&s)) {
+        Ok(report) => {
+            for w in &report.warnings {
+                e.logger.warn(&format!("restart restore: {w}"));
+            }
+            e.logger.info(&format!("restart restore: {} entities restored, {} warnings", report.entities, report.warnings.len()));
+        }
+        Err(err) => e.logger.error(&format!("restart restore failed, world left as the game set it up: {err}")),
     }
 }

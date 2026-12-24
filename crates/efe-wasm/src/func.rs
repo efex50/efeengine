@@ -865,12 +865,11 @@ pub(crate) fn translate_body(cx: &Ctx, fidx: u32, body: &FunctionBody<'_>) -> Re
     f.e.fb.set_nregs((nlocals + 2) as u16);
     f.frames.push(Frame { kind: Kind::Fn, h0: 0, nparams: 0, nresults: ty.results.len() as u32, label: f.e.fb.new_label(), else_label: None });
 
-    if cx.prologue.contains(&fidx) {
-        if let Some(init) = &cx.init {
+    if cx.prologue.contains(&fidx)
+        && let Some(init) = &cx.init {
             let target = init.target_funcs.contains(&fidx);
             emit_prologue(&mut f.e, init, f.scratch, f.scratch + 1, target);
         }
-    }
 
     // Translate.
     let ops = body.get_operators_reader().map_err(werr)?;

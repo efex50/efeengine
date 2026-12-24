@@ -145,7 +145,7 @@ fn doc_text_cannot_break_the_output() {
     let r = rustgen::generate(&ix).unwrap();
     assert!(!r.contains("\n/// ```") && !r.contains("///     indented"));
     let c = cgen::generate(&ix).unwrap();
-    assert_eq!(c.matches("*/").count(), c.matches("/*").count() + 0, "comment delimiters stay balanced:\n{c}");
+    assert_eq!(c.matches("*/").count(), c.matches("/*").count(), "comment delimiters stay balanced:\n{c}");
 }
 
 fn tool(name: &str) -> bool {

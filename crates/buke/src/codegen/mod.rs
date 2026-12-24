@@ -28,13 +28,15 @@
 mod expr;
 mod ops;
 mod stmt;
+mod binder;
 
 use crate::abi;
 use crate::ast::*;
 use crate::check::{Checked, ConstValue, LocalInfo, Type};
 use crate::diag::{Diagnostic, Span};
 use crate::repl::ReplHost;
-use efevm::{ApiIndex, FuncType, Function, FunctionBuilder, HostFn, Label, LineEntry, Op, ValType};
+use crate::structs::{self, StructLayout};
+use efevm::{ApiIndex, EventRef, FuncType, Function, FunctionBuilder, HostFn, Label, LineEntry, Op, ValType};
 use std::collections::{BTreeSet, HashMap};
 
 /// Start of the 8 KiB string bridge buffer for `engine.*` string arguments.
@@ -47,6 +49,8 @@ pub const DATA_BASE: u64 = 0x5500;
 pub(crate) const IMPORT_FLAG: u32 = 0x8000_0000;
 /// Registers per function the JIT accepts.
 pub const MAX_REGS: u32 = 4096;
+
+pub use binder::QUERY_CAP;
 
 const PROBE_RAW: u16 = 20_000;
 const PROBE_WIN: u16 = 40_000;
@@ -189,6 +193,10 @@ pub(crate) struct Shared<'a> {
     pub pool: StrPool,
     pub repl: Option<ReplCx<'a>>,
     pub file_id: u32,
+    /// Section 14 of the module: the events used so far (id = index; append-only).
+    pub events: Vec<EventRef>,
+    /// Struct names of the module's own events without payload.
+    pub unit_events: BTreeSet<String>,
 }
 
 // =========================================================================================
@@ -210,13 +218,21 @@ pub(crate) enum V {
     A(u16),
     /// Two raw f64 registers.
     W(u16, u16),
+    /// `n` (3 or 4) consecutive raw f64 registers: a `Vec3`/`Vec4`.
+    M(u16, u8),
+    /// A struct: its element registers are consecutive from the first; the second is the
+    /// "present" flag register of an optional struct, or [`NOFLAG`].
+    S(u16, u16),
 }
+
+/// "No present flag": the struct value is always present.
+pub(crate) const NOFLAG: u16 = u16::MAX;
 
 impl V {
     pub fn reg(self, span: Span) -> CResult<u16> {
         match self {
             V::I(r) | V::F(r) | V::B(r) | V::A(r) => Ok(r),
-            V::Void | V::W(..) => internal(span, "expected a single register value"),
+            V::Void | V::W(..) | V::M(..) | V::S(..) => internal(span, "expected a single register value"),
         }
     }
 }
@@ -234,6 +250,10 @@ pub(crate) enum Home {
     Any(u16),
     Raw(u16),
     Vec2(u16, u16),
+    /// `Vec3`/`Vec4`: consecutive registers.
+    Multi(u16, u8),
+    /// Struct elements (first register, count) and the present flag (or [`NOFLAG`]).
+    Struct(u16, u16, u16),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -282,6 +302,11 @@ pub(crate) enum Body {
     Frame { user: usize },
     /// REPL `$repl_eval_k`.
     Eval,
+    /// Entry export of `@script` class `Checked::program.scripts[k]`:
+    /// `(entity: i64, dt: f32, state: i64) -> i64`.
+    Script(usize),
+    /// The section 13 wrapper of `Checked::program.provides[k]`, with the typed signature.
+    Provide(usize),
 }
 
 pub(crate) struct Measure {
@@ -365,6 +390,23 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
         self.any_top += 1;
         self.any_max = self.any_max.max(self.any_top);
         Ok(r)
+    }
+
+    /// `n` consecutive raw registers; the first one.
+    pub fn raw_n(&mut self, n: usize) -> CResult<u16> {
+        let first = self.lay.raw_base + self.raw_top;
+        for _ in 0..n {
+            self.raw()?;
+        }
+        Ok(first)
+    }
+
+    /// The layout of struct `name`.
+    pub fn layout(&self, name: &str, span: Span) -> CResult<StructLayout> {
+        match structs::layout_of(self.sh.api, name) {
+            Some(l) => Ok(l),
+            None => err(span, format!("unknown struct `{name}`")),
+        }
     }
 
     pub fn raw(&mut self) -> CResult<u16> {
@@ -617,6 +659,21 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
             Body::Init { .. } => (&ck.top_locals, 0, "$init".into(), self.sh.types.add(FuncType::new([], []))),
             Body::Frame { .. } => (&[], 1, "$frame".into(), self.sh.types.add(FuncType::new([ValType::F32], []))),
             Body::Eval => (&ck.top_locals, 0, "$repl_eval".into(), self.sh.types.add(FuncType::new([], [ValType::I64]))),
+            Body::Script(k) => {
+                let name = ck.program.scripts.get(k).map(|s| format!("{}$entry", s.class)).unwrap_or_default();
+                let ty = FuncType::new([ValType::I64, ValType::F32, ValType::I64], [ValType::I64]);
+                (&[], 3, name, self.sh.types.add(ty))
+            }
+            Body::Provide(k) => {
+                let Some(p) = ck.program.provides.get(k) else {
+                    return internal(self.span, "unknown provide");
+                };
+                self.span = p.span;
+                let params: Vec<ValType> = p.params.iter().flat_map(|(_, t)| t.api().lower().iter().copied()).collect();
+                let results: Vec<ValType> = p.ret.iter().flat_map(|t| t.api().lower().iter().copied()).collect();
+                let n = params.len();
+                (&[], n, format!("{}$provide", p.name), self.sh.types.add(FuncType::new(params, results)))
+            }
         };
         self.setup_locals(locals, nparams)?;
         match self.body {
@@ -624,6 +681,8 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
             Body::Init { user_init } => self.gen_init(user_init)?,
             Body::Frame { user } => self.gen_frame(user)?,
             Body::Eval => self.gen_eval()?,
+            Body::Script(k) => self.gen_script(k)?,
+            Body::Provide(k) => self.gen_provide(k)?,
         }
         self.flush_deferred()?;
         let nregs = self.lay.win_base as u32 + self.win_max as u32;
@@ -650,6 +709,13 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
                     let y = self.raw()?;
                     Home::Vec2(x, y)
                 }
+                Type::VecN(n) => Home::Multi(self.raw_n(*n as usize)?, *n),
+                Type::Struct(name) | Type::OptStruct(name) => {
+                    let n = self.layout(name, l.span)?.len();
+                    let base = self.raw_n(n)?;
+                    let flag = if matches!(l.ty, Type::OptStruct(_)) { self.raw()? } else { NOFLAG };
+                    Home::Struct(base, n as u16, flag)
+                }
                 _ => {
                     if l.is_param && slot < nparams {
                         Home::Any(self.lay.any_base + slot as u16)
@@ -663,6 +729,27 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
                 Home::Vec2(x, y) => {
                     self.reg_names.push((x, format!("{}.x", l.name)));
                     self.reg_names.push((y, format!("{}.y", l.name)));
+                }
+                Home::Multi(b, n) => {
+                    for (i, c) in ["x", "y", "z", "w"].iter().enumerate().take(n as usize) {
+                        self.reg_names.push((b + i as u16, format!("{}.{c}", l.name)));
+                    }
+                }
+                Home::Struct(b, n, flag) => {
+                    if let Type::Struct(sn) | Type::OptStruct(sn) = &l.ty
+                        && let Some(lay) = structs::layout_of(self.sh.api, sn)
+                    {
+                        for f in &lay.fields {
+                            for k in 0..f.count as usize {
+                                let suffix = if f.count == 1 { String::new() } else { format!("[{k}]") };
+                                self.reg_names.push((b + (f.first + k) as u16, format!("{}.{}{suffix}", l.name, f.name)));
+                            }
+                        }
+                    }
+                    let _ = n;
+                    if flag != NOFLAG {
+                        self.reg_names.push((flag, format!("{}?", l.name)));
+                    }
                 }
             }
             self.homes.push(home);
@@ -742,6 +829,131 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
         Ok(())
     }
 
+    /// The `@script` entry `Class(entity, dt, state) -> state`.
+    ///
+    /// `state == 0`: creates the instance (`Class$$new`), calls `ready(self, entity)` if the
+    /// class has one, and returns the instance handle; `update` is NOT called in that frame.
+    /// `state != 0` is the instance handle: calls `update(self, entity, dt)` if defined and
+    /// returns the handle unchanged. The handle lives in the arrival register 2 (an Any pool
+    /// register, so every call site's root map covers it).
+    fn gen_script(&mut self, k: usize) -> CResult<()> {
+        let ck = self.ck;
+        let Some(info) = ck.program.scripts.get(k) else {
+            return internal(self.span, "unknown script class");
+        };
+        let find = |n: &str| ck.func_by_name(n).map(|i| i as u32);
+        let Some(new_pos) = find(&info.new_fn) else {
+            return internal(self.span, "missing generated class constructor");
+        };
+        let ready_pos = info.ready_fn.as_deref().and_then(find);
+        let update_pos = info.update_fn.as_deref().and_then(find);
+        let (a_ent, a_dt, state) = (self.lay.any_base, self.lay.any_base + 1, self.lay.any_base + 2);
+        let ent = self.box_entity(a_ent)?;
+        // the raw entity must not stay in an Any register
+        self.b.const_i64(a_ent, abi::NULL as i64);
+        let dt64 = self.un(Op::F64PromoteF32, a_dt)?;
+        let dt = self.box_float(dt64)?;
+        let is_new = self.un(Op::I64Eqz, state)?;
+        let later = self.b.new_label();
+        self.b.br_ifz(is_new, later);
+        let obj = self.call_func(new_pos, &[])?;
+        self.b.mov(state, obj);
+        if let Some(r) = ready_pos {
+            self.call_func(r, &[state, ent])?;
+        }
+        self.b.ret(state);
+        self.b.bind(later);
+        if let Some(u) = update_pos {
+            self.call_func(u, &[state, ent, dt])?;
+        }
+        self.b.ret(state);
+        Ok(())
+    }
+
+    /// The `@provide` wrapper: boxes the typed arguments, calls the Buke function and unboxes
+    /// its result. `str` arguments arrive as `(ptr, len)` into the scratch region, which the
+    /// function's own struct marshalling reuses, so they are copied into the heap first.
+    fn gen_provide(&mut self, k: usize) -> CResult<()> {
+        let ck = self.ck;
+        let Some(info) = ck.program.provides.get(k) else {
+            return internal(self.span, "unknown provide");
+        };
+        let Some(pos) = ck.func_by_name(&info.name) else {
+            return internal(self.span, "missing provided function");
+        };
+        self.loc(info.span);
+        // the raw arguments must not stay in Any registers
+        let nslots: usize = info.params.iter().map(|(_, t)| t.api().lower().len()).sum();
+        let mut slots = Vec::with_capacity(nslots);
+        for i in 0..nslots {
+            let arrival = self.lay.any_base + i as u16;
+            let r = self.raw()?;
+            self.b.mov(r, arrival);
+            self.b.const_i64(arrival, abi::NULL as i64);
+            slots.push(r);
+        }
+        let mut boxed = vec![0u16; info.params.len()];
+        for strings in [true, false] {
+            let mut s = 0;
+            for (i, (_, ty)) in info.params.iter().enumerate() {
+                let at = s;
+                s += ty.api().lower().len();
+                if (*ty == AbiTy::Str) != strings {
+                    continue;
+                }
+                let r = slots[at];
+                boxed[i] = match ty {
+                    AbiTy::Str => self.host_any("str_lit", &[HArg::R(r), HArg::R(slots[at + 1])])?,
+                    AbiTy::I64 => self.box_int(r)?,
+                    AbiTy::I32 => {
+                        let x = self.un(Op::I64ExtendI32S, r)?;
+                        self.box_int(x)?
+                    }
+                    AbiTy::U32 => {
+                        let x = self.un(Op::I64ExtendI32U, r)?;
+                        self.box_int(x)?
+                    }
+                    AbiTy::F64 => self.box_float(r)?,
+                    AbiTy::F32 => {
+                        let x = self.un(Op::F64PromoteF32, r)?;
+                        self.box_float(x)?
+                    }
+                    AbiTy::Bool => {
+                        let zero = self.c32(0)?;
+                        let x = self.bin(Op::I32Ne, r, zero)?;
+                        self.box_bool(x)?
+                    }
+                    AbiTy::Entity => self.box_entity(r)?,
+                };
+            }
+        }
+        let res = self.call_func(pos as u32, &boxed)?;
+        let out = match info.ret {
+            None => 0,
+            Some(AbiTy::I64) => self.unbox_int(res)?,
+            Some(t @ (AbiTy::I32 | AbiTy::U32)) => {
+                let v = self.unbox_int(res)?;
+                let low = self.un(Op::I32WrapI64, v)?;
+                let extend = if t == AbiTy::I32 { Op::I64ExtendI32S } else { Op::I64ExtendI32U };
+                let back = self.un(extend, low)?;
+                let differs = self.bin(Op::I64Ne, back, v)?;
+                let l = self.defer(TrapKind::Code(abi::TRAP_PROVIDE_RANGE), 0, 0);
+                self.b.br_if(differs, l);
+                low
+            }
+            Some(AbiTy::F64) => self.unbox_float(res)?,
+            Some(AbiTy::F32) => {
+                let v = self.unbox_float(res)?;
+                self.un(Op::F32DemoteF64, v)?
+            }
+            Some(AbiTy::Bool) => self.unbox_bool(res)?,
+            Some(AbiTy::Entity) => self.unbox_entity(res)?,
+            Some(AbiTy::Str) => return internal(self.span, "a provide cannot return a str"),
+        };
+        self.b.ret(out);
+        Ok(())
+    }
+
     fn gen_eval(&mut self) -> CResult<()> {
         let ck = self.ck;
         // hoisted: every function of this input is bound in the session dict first
@@ -773,7 +985,8 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
                 let t = ck.ty(e.id).clone();
                 let v = self.lower(e)?;
                 if v != V::Void {
-                    let r = self.box_v(v, &t)?;
+                    // vectors and structs show as their text
+                    let r = if matches!(v, V::W(..) | V::M(..) | V::S(..)) { self.stringify(v, &t)? } else { self.box_v(v, &t)? };
                     self.b.mov(res, r);
                     result = Some(res);
                 }

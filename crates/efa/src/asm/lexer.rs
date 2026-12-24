@@ -212,11 +212,11 @@ impl<'a> Lexer<'a> {
         }
         let mut i = from;
         loop {
-            while self.chars.get(i).map_or(false, |&c| is_ident_char(c)) {
+            while self.chars.get(i).is_some_and(|&c| is_ident_char(c)) {
                 i += 1;
             }
             if self.chars.get(i) == Some(&'.')
-                && self.chars.get(i + 1).map_or(false, |&c| is_ident_start(c))
+                && self.chars.get(i + 1).is_some_and(|&c| is_ident_start(c))
             {
                 i += 1;
             } else {
@@ -365,7 +365,7 @@ impl<'a> Lexer<'a> {
             }
         };
         digits(self, &mut text);
-        if self.peek(0) == Some('.') && self.peek(1).map_or(false, |c| c.is_ascii_digit()) {
+        if self.peek(0) == Some('.') && self.peek(1).is_some_and(|c| c.is_ascii_digit()) {
             is_float = true;
             text.push('.');
             self.bump();
@@ -374,7 +374,7 @@ impl<'a> Lexer<'a> {
         if matches!(self.peek(0), Some('e') | Some('E')) {
             let has_exp = match self.peek(1) {
                 Some(d) if d.is_ascii_digit() => true,
-                Some('+') | Some('-') => self.peek(2).map_or(false, |c| c.is_ascii_digit()),
+                Some('+') | Some('-') => self.peek(2).is_some_and(|c| c.is_ascii_digit()),
                 _ => false,
             };
             if has_exp {
@@ -388,8 +388,8 @@ impl<'a> Lexer<'a> {
                 digits(self, &mut text);
             }
         }
-        if self.peek(0).map_or(false, is_ident_char) {
-            while self.peek(0).map_or(false, is_ident_char) {
+        if self.peek(0).is_some_and(is_ident_char) {
+            while self.peek(0).is_some_and(is_ident_char) {
                 self.bump();
             }
             self.error_from(line, col, "invalid number literal");

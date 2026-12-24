@@ -554,9 +554,23 @@ impl Scripting {
         assets: &BTreeMap<String, Vec<u8>>,
         routes: &[(String, usize)],
         ignored: Vec<String>,
+        roots: Option<Vec<u8>>,
     ) -> Package {
         let handled = routes.iter().filter_map(|(p, _)| assets.get(p).map(|b| (p.clone(), b.clone()))).collect();
-        Package { manifest: manifest.clone(), module: module.clone(), module_bytes, assets: handled, roots: None, ignored }
+        Package { manifest: manifest.clone(), module: module.clone(), module_bytes, assets: handled, roots, ignored }
+    }
+
+    /// Decodes a package's `module.roots` entry. A bad entry is logged and ignored (collections
+    /// of that module are then skipped, never unsound).
+    #[cfg(feature = "buke")]
+    fn decode_roots(&mut self, id: &str, bytes: Option<&[u8]>) -> Option<std::sync::Arc<super::buke_rt::RootMaps>> {
+        match super::buke_rt::RootMaps::decode(bytes?) {
+            Ok(m) => Some(std::sync::Arc::new(m)),
+            Err(e) => {
+                self.log(LogLevel::Warn, format!("[{id}] module.roots is unusable ({e}); its garbage collection is disabled"));
+                None
+            }
+        }
     }
 
     /// Steps 2 to 5 of the load sequence for a package that was read (or built from a folder).
@@ -570,7 +584,9 @@ impl Scripting {
         types: &mut TypeRegistry,
     ) -> Result<ModuleId, ModError> {
         let Built { pkg, label, hash } = b;
-        let Package { manifest, module, module_bytes, assets, ignored, roots: _ } = pkg;
+        let Package { manifest, module, module_bytes, assets, ignored, roots } = pkg;
+        #[cfg(feature = "buke")]
+        let buke_roots = self.decode_roots(&manifest.id, roots.as_deref());
         self.check_already(&manifest.id, &hash)?;
         self.check_game(&manifest)?;
         self.check_id_clash(&manifest.id)?;
@@ -578,7 +594,7 @@ impl Scripting {
         let components = parse_components(&manifest.id, manifest.meta.as_ref())?;
         let Negotiated { grant, allowed } = self.negotiate(&manifest, &module, &components)?;
         let routes = self.route_assets(&manifest, &assets)?;
-        let retained = Self::retain(&manifest, &module, module_bytes, &assets, &routes, ignored);
+        let retained = Self::retain(&manifest, &module, module_bytes, &assets, &routes, ignored, roots);
         // Components first: the mod's `init` (run by the engine after this) may use them.
         self.register_components(&manifest.id, &components, world, types)?;
         let opts = ModOptions {
@@ -601,6 +617,9 @@ impl Scripting {
         #[cfg(feature = "buke")]
         {
             self.modules[id.0 as usize].buke_quota = grant.buke_quota();
+            if let Some(maps) = buke_roots {
+                self.set_buke_roots(id, maps);
+            }
         }
         self.modules[id.0 as usize].package = Some(PackageInfo { manifest, grant, assets, components, hash, source: label, retained });
         Ok(id)
@@ -613,8 +632,11 @@ impl Scripting {
     /// the old version keeps running.
     pub(crate) fn reload_package_parsed(&mut self, idx: usize, b: Built, res: &mut Resources) -> Result<(), ModError> {
         let Built { pkg, label, hash } = b;
-        let Package { manifest, module, module_bytes, assets, ignored, roots: _ } = pkg;
+        let Package { manifest, module, module_bytes, assets, ignored, roots } = pkg;
         let name = self.modules[idx].name.clone();
+        #[cfg(feature = "buke")]
+        let buke_roots = self.decode_roots(&name, roots.as_deref());
+
         if manifest.id != name {
             return Err(PackageError::Manifest(format!("id: the package is now `{}`, it was loaded as `{name}`", manifest.id)).into());
         }
@@ -643,7 +665,7 @@ impl Scripting {
         }
         let Negotiated { grant, allowed } = self.negotiate(&manifest, &module, &components)?;
         let routes = self.route_assets(&manifest, &assets)?;
-        let retained = Self::retain(&manifest, &module, module_bytes, &assets, &routes, ignored);
+        let retained = Self::retain(&manifest, &module, module_bytes, &assets, &routes, ignored, roots);
         let doc = manifest.namespace_doc();
         let version = manifest.api_version;
         let slot = &mut self.modules[idx];
@@ -661,6 +683,11 @@ impl Scripting {
                 let slot = &mut self.modules[idx];
                 slot.remaining = slot.budget;
                 let id = ModuleId(idx as u32);
+                // `reload_module` cleared the old code's root maps; the new code brings its own.
+                #[cfg(feature = "buke")]
+                if let Some(maps) = buke_roots {
+                    self.set_buke_roots(id, maps);
+                }
                 self.release_assets(id, res);
                 let assets = self.commit_assets(id, &manifest, assets, routes, res);
                 self.modules[idx].package = Some(PackageInfo { manifest, grant, assets, components, hash, source: label, retained });
@@ -771,12 +798,38 @@ impl Scripting {
         };
         let limits = BuildLimits::default();
         let src = LimitedSource::new(files, &limits);
-        let prep = prepare_mod(&src, &limits).map_err(ModError::Build)?;
+        #[allow(unused_mut)]
+        let mut prep = prepare_mod(&src, &limits).map_err(ModError::Build)?;
         self.check_game(&prep.manifest)?;
         self.check_deps(&prep.manifest)?;
         let api = self.folder_index(&prep.manifest)?;
         let game = self.registry.game().to_string();
-        let (module, bytes) = if prep.build.is_wasm() {
+        // The encoded GC root maps of a Buke entry (`module.roots`).
+        #[allow(unused_mut)]
+        let mut roots: Option<Vec<u8>> = None;
+        let (module, bytes) = if prep.build.is_buke() {
+            #[cfg(feature = "buke")]
+            {
+                use efa::asm::FileSource;
+                let text = src.read(&prep.entry).map_err(|e| ModError::Build(format!("{}: {e}", prep.entry)))?;
+                let compiled = self
+                    .cache
+                    .compile_buke_with(&prep.manifest.id, &text, &api, Some(&prep.manifest.id))
+                    .map_err(|e| ModError::Build(e.to_string()))?;
+                efa::mod_folder::apply_buke(&mut prep, &compiled).map_err(ModError::Build)?;
+                roots = Some(compiled.roots.encode());
+                let module = compiled.module.clone();
+                let bytes = module.encode();
+                (module, bytes)
+            }
+            #[cfg(not(feature = "buke"))]
+            {
+                return Err(ModError::Build(format!(
+                    "mod `{}` has a Buke entry (`{}`), which requires the `buke` feature",
+                    prep.manifest.id, prep.entry
+                )));
+            }
+        } else if prep.build.is_wasm() {
             #[cfg(all(feature = "wasm-mods", not(target_family = "wasm")))]
             {
                 let opts = efe_wasm::TranslateOptions {
@@ -798,7 +851,7 @@ impl Scripting {
                 .map_err(|d| ModError::Build(d.to_string()))?
         };
         let built = finish_mod(prep, module, &src, assets, &limits).map_err(ModError::Build)?;
-        let pkg = Package { manifest: built.manifest, module: built.module, module_bytes: bytes, assets: built.assets, roots: None, ignored: Vec::new() };
+        let pkg = Package { manifest: built.manifest, module: built.module, module_bytes: bytes, assets: built.assets, roots, ignored: Vec::new() };
         Ok(Built { pkg, label: label.to_string(), hash })
     }
 

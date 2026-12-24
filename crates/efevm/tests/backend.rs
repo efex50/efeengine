@@ -91,9 +91,12 @@ fn instance() -> Instance<u64> {
     Instance::new(&program(), &reg.imports(), Limits::default()).unwrap()
 }
 
+/// `(exit, fuel, position)` after one resume.
+type Step = (Exit, u64, Option<(u32, u32)>);
+
 #[derive(Debug, PartialEq)]
 struct Trace {
-    steps: Vec<(Exit, u64, Option<(u32, u32)>)>,
+    steps: Vec<Step>,
     results: Option<Vec<u64>>,
     memory: Vec<u8>,
     count: Option<u64>,
@@ -222,7 +225,8 @@ fn backend_can_be_removed_and_reports_state() {
 /// A backend that calls a host function through `RunCx::call_host` gets masked results.
 #[test]
 fn call_host_masks_results() {
-    struct Probe(Arc<Mutex<Option<(Result<HostOk, Trap>, u64)>>>);
+    type Seen = Arc<Mutex<Option<(Result<HostOk, Trap>, u64)>>>;
+    struct Probe(Seen);
     impl Backend<u64> for Probe {
         fn run(&mut self, cx: &mut RunCx<'_, u64>, stack: &mut FiberStack, budget: i64) -> (Exit, i64) {
             let mut res = [0xFFFF_FFFF_FFFF_FFFFu64];

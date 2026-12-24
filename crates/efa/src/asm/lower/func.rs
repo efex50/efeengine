@@ -137,11 +137,10 @@ pub(super) fn lower_func(
         match &s.kind {
             StmtKind::Reg(ids) => {
                 for id in ids {
-                    if env.check_name(id, "register", &mut errs) {
-                        if declare(env, &mut errs, id, next) {
+                    if env.check_name(id, "register", &mut errs)
+                        && declare(env, &mut errs, id, next) {
                             next += 1;
                         }
-                    }
                 }
             }
             StmtKind::Nregs(op) => match &nregs_decl {

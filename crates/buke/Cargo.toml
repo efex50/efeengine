@@ -10,3 +10,7 @@ path = "src/lib.rs"
 
 [dependencies]
 efevm = { path = "../efevm" }
+
+[dev-dependencies]
+# only to test that `@component` layouts equal the ones of `mod.toml` components
+efemod = { path = "../efemod" }

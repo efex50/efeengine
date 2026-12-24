@@ -17,6 +17,14 @@ pub enum LoadInput<'a> {
     /// index.
     #[cfg(feature = "efa")]
     Efa { name: &'a str, files: &'a dyn efa::asm::FileSource, root: &'a str },
+    /// A game script in Buke source (`.buke`): compiled through the cache's memory layer
+    /// against the full registry index, loaded with its GC root maps. Single file for now: only
+    /// `root` is read from `files`. It needs `FileSource`, which lives in `efa`, so this variant
+    /// exists with both features `buke` and `efa` (`Scripting::load_buke` takes plain text and
+    /// needs only `buke`). A module with a section 13 interface (`@provide`) is refused with
+    /// [`ScriptError::NotAMod`](super::ScriptError::NotAMod): only mod folders provide.
+    #[cfg(all(feature = "buke", feature = "efa"))]
+    Buke { name: &'a str, files: &'a dyn efa::asm::FileSource, root: &'a str },
     /// A compiled game module.
     Efvm { name: &'a str, bytes: &'a [u8] },
     /// A `.efmod` package.
@@ -47,6 +55,9 @@ pub enum LoadError {
     Io(String),
     #[cfg(feature = "efa")]
     Compile(efa::asm::Diagnostics),
+    /// A `.buke` source did not compile.
+    #[cfg(feature = "buke")]
+    Buke(buke::BukeError),
     Script(ScriptError),
     Mod(ModError),
     /// The path needs the compiler (`.efa`, mod folder) and the `efa` feature is off.
@@ -63,6 +74,8 @@ impl fmt::Display for LoadError {
             LoadError::Io(e) => f.write_str(e),
             #[cfg(feature = "efa")]
             LoadError::Compile(d) => write!(f, "{d}"),
+            #[cfg(feature = "buke")]
+            LoadError::Buke(e) => write!(f, "{e}"),
             LoadError::Script(e) => write!(f, "{e}"),
             LoadError::Mod(e) => write!(f, "{e}"),
             LoadError::CompilerDisabled => f.write_str("the .efa compiler is not part of this build (feature `efa`)"),
@@ -329,6 +342,9 @@ mod tests {
         let logs: Vec<_> = e.scripting().log_lines().map(|l| (l.level, l.text.clone())).collect();
         assert!(logs.iter().any(|(l, t)| *l == LogLevel::Info && t.starts_with("[a] reloaded")), "{logs:?}");
         std::fs::write(&main, "export fn main() {\n    oops oops\n}\n").unwrap();
+        // The reload check is throttled by real wall-clock time (it must keep running while the
+        // game is frozen in the editor), so wait past the 0.25 s throttle before the next check.
+        std::thread::sleep(std::time::Duration::from_millis(300));
         e.run_frames(2, 0.3);
         assert!(e.scripting().log_lines().any(|l| l.text.contains("reload failed, keeping the old version")));
         assert!(e.scripting().is_loaded(id));

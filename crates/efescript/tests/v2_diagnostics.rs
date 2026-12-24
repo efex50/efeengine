@@ -19,12 +19,9 @@ fn first(src: &str) -> Diagnostic {
 fn check(d: &Diagnostic, msg: &str, line: u32, col: u32, note: Option<&str>) {
     assert!(d.message.contains(msg), "message {:?} lacks {:?}", d.message, msg);
     assert_eq!((d.line, d.column), (line, col), "position of {d}");
-    match note {
-        Some(n) => {
-            let got = d.note.as_deref().unwrap_or("");
-            assert!(got.contains(n), "note {:?} lacks {:?}", d.note, n);
-        }
-        None => {}
+    if let Some(n) = note {
+        let got = d.note.as_deref().unwrap_or("");
+        assert!(got.contains(n), "note {:?} lacks {:?}", d.note, n);
     }
 }
 

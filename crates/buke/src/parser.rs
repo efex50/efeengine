@@ -235,7 +235,7 @@ impl Parser {
                 _ => self.stmt_into(&mut stmts),
             }
         }
-        Program { stmts, node_count: self.next_id }
+        Program { stmts, node_count: self.next_id, scripts: Vec::new(), components: Vec::new(), events: Vec::new(), provides: Vec::new() }
     }
 
     fn stmt_into(&mut self, out: &mut Vec<Stmt>) {
@@ -251,18 +251,14 @@ impl Parser {
     }
 
     fn statement(&mut self) -> PResult<Option<Stmt>> {
-        let start = self.span();
         match self.peek() {
             Tok::Func => self.func_stmt(),
             Tok::If => self.if_stmt().map(Some),
             Tok::While => self.while_stmt().map(Some),
             Tok::For => self.for_stmt().map(Some),
             Tok::Match => self.match_stmt().map(Some),
-            Tok::At => {
-                self.note(start, "decorators are not supported yet");
-                self.skip_line();
-                Ok(None)
-            }
+            Tok::Class => self.class_stmt(Vec::new()),
+            Tok::At => self.decorated_stmt(),
             Tok::Error => {
                 // Already reported by the lexer (reserved word, bad literal): drop the line.
                 self.sync();
@@ -395,8 +391,7 @@ impl Parser {
             self.bump();
             let value = self.expr()?;
             return match &e.kind {
-                ExprKind::Name(_) | ExprKind::Index(..) => Ok(StmtKind::Assign { target: e, op, value }),
-                ExprKind::Attr(..) => self.error_at(e.span, "assigning to attributes is not supported yet"),
+                ExprKind::Name(_) | ExprKind::Index(..) | ExprKind::Attr(..) => Ok(StmtKind::Assign { target: e, op, value }),
                 _ => self.error_at(e.span, "invalid assignment target"),
             };
         }
@@ -486,7 +481,166 @@ impl Parser {
             return Ok(None);
         }
         let span = kw.join(self.prev_span());
-        Ok(Some(Stmt { span, kind: StmtKind::Func(FuncDecl { name, params, ret, body }) }))
+        Ok(Some(Stmt { span, kind: StmtKind::Func(FuncDecl { decorators: Vec::new(), name, params, ret, body }) }))
+    }
+
+    /// `@name` lines followed by a `class` or `func`.
+    fn decorated_stmt(&mut self) -> PResult<Option<Stmt>> {
+        let mut decorators = Vec::new();
+        while self.at(&Tok::At) {
+            self.bump();
+            let name = self.ident("a decorator name")?;
+            let span = name.span;
+            let args = if self.at(&Tok::LParen) {
+                self.bump();
+                Some(self.call_args()?.0)
+            } else {
+                None
+            };
+            decorators.push(Decorator { name, args, span });
+            match self.peek() {
+                Tok::Newline => {
+                    self.bump();
+                }
+                _ => return self.unexpected("end of line after the decorator"),
+            }
+        }
+        match self.peek() {
+            Tok::Class => self.class_stmt(decorators),
+            Tok::Func => {
+                let st = self.func_stmt()?;
+                Ok(st.map(|mut s| {
+                    if let StmtKind::Func(f) = &mut s.kind {
+                        f.decorators = decorators;
+                    }
+                    s
+                }))
+            }
+            _ => self.unexpected("`class` or `func` after the decorator"),
+        }
+    }
+
+    /// `class Name:` with fields, methods and a docstring.
+    fn class_stmt(&mut self, decorators: Vec<Decorator>) -> PResult<Option<Stmt>> {
+        let kw = self.bump();
+        if self.nest > 0 {
+            self.note(kw, "`class` is only allowed at the top level");
+        }
+        let name = self.ident("a class name")?;
+        if self.at(&Tok::LParen) {
+            let sp = self.span();
+            return self.error_at(sp, "class inheritance is not supported yet");
+        }
+        self.expect(&Tok::Colon)?;
+        let mut decl = ClassDecl { name, decorators, doc: None, fields: Vec::new(), methods: Vec::new(), span: kw };
+        if !self.at(&Tok::Newline) {
+            let sp = self.span();
+            return self.error_at(sp, "expected an indented class body");
+        }
+        self.bump();
+        if !self.at(&Tok::Indent) {
+            let sp = self.span();
+            self.note(sp, "expected an indented block");
+            return Ok(None);
+        }
+        self.bump();
+        self.enter()?;
+        let outer_nest = self.nest;
+        loop {
+            match self.peek() {
+                Tok::Dedent => {
+                    self.bump();
+                    break;
+                }
+                Tok::Eof => break,
+                Tok::Newline => {
+                    self.bump();
+                }
+                Tok::Indent => {
+                    let sp = self.span();
+                    self.note(sp, "unexpected indent");
+                    self.skip_block();
+                }
+                _ => {
+                    let start = self.pos;
+                    if self.class_member(&mut decl).is_err() {
+                        self.sync();
+                    }
+                    if self.pos == start && !self.at(&Tok::Eof) {
+                        self.bump();
+                    }
+                }
+            }
+        }
+        self.nest = outer_nest;
+        self.leave();
+        decl.span = kw.join(self.prev_span());
+        let span = decl.span;
+        Ok(Some(Stmt { span, kind: StmtKind::Class(decl) }))
+    }
+
+    fn class_member(&mut self, decl: &mut ClassDecl) -> PResult<()> {
+        let start = self.span();
+        match self.peek().clone() {
+            Tok::Func => {
+                // a method: parsed as a top-level function (the class body is not a block of
+                // statements), with the implicit `self` added by the lowering
+                let saved = self.nest;
+                self.nest = 0;
+                let r = self.func_stmt();
+                self.nest = saved;
+                if let Some(Stmt { kind: StmtKind::Func(f), .. }) = r? {
+                    decl.methods.push(f);
+                }
+                Ok(())
+            }
+            Tok::At => {
+                self.note(start, "decorators on methods are not supported");
+                self.skip_line();
+                Ok(())
+            }
+            Tok::Var => {
+                self.bump();
+                let name = self.ident("a field name")?;
+                let (ty, init, infer) = if self.eat(&Tok::ColonEq) {
+                    (None, Some(self.expr()?), true)
+                } else {
+                    let ty = if self.eat(&Tok::Colon) { Some(self.type_expr()?) } else { None };
+                    let init = if self.eat(&Tok::Assign) { Some(self.expr()?) } else { None };
+                    (ty, init, false)
+                };
+                self.end_of_line()?;
+                decl.fields.push(ClassField { name, ty, init, infer, has_var: true, span: start.join(self.prev_span()) });
+                Ok(())
+            }
+            Tok::Pass => {
+                self.bump();
+                self.end_of_line()
+            }
+            Tok::Str(s) => {
+                self.bump();
+                self.end_of_line()?;
+                if decl.doc.is_none() && decl.fields.is_empty() && decl.methods.is_empty() {
+                    decl.doc = Some(s);
+                } else {
+                    self.note(start, "a docstring must come first in the class body");
+                }
+                Ok(())
+            }
+            Tok::Ident(_) => {
+                let name = self.ident("a field name")?;
+                if !self.at(&Tok::Colon) {
+                    return self.unexpected("`:` and a type in a field declaration");
+                }
+                self.bump();
+                let ty = Some(self.type_expr()?);
+                let init = if self.eat(&Tok::Assign) { Some(self.expr()?) } else { None };
+                self.end_of_line()?;
+                decl.fields.push(ClassField { name, ty, init, infer: false, has_var: false, span: start.join(self.prev_span()) });
+                Ok(())
+            }
+            _ => self.unexpected("a field, a method or `pass` in a class body"),
+        }
     }
 
     fn if_stmt(&mut self) -> PResult<Stmt> {
@@ -651,6 +805,8 @@ impl Parser {
             "str" => TypeKind::Str,
             "Entity" => TypeKind::Entity,
             "Vec2" => TypeKind::Vec2,
+            "Vec3" => TypeKind::Vec3,
+            "Vec4" => TypeKind::Vec4,
             "Any" => TypeKind::Any,
             "List" => {
                 if self.eat(&Tok::LBracket) {
@@ -672,10 +828,7 @@ impl Parser {
                     TypeKind::Dict(None)
                 }
             }
-            other => {
-                self.note(start, format!("unknown type `{other}`"));
-                TypeKind::Any
-            }
+            other => TypeKind::Named(other.to_string()),
         };
         Ok(TypeExpr { kind, span: start.join(self.prev_span()) })
     }
@@ -825,28 +978,34 @@ impl Parser {
         Ok(base)
     }
 
+    /// The arguments after a consumed `(`, through the `)`; also returns the span of the `)`.
+    fn call_args(&mut self) -> PResult<(Vec<Arg>, Span)> {
+        let mut args = Vec::new();
+        while !self.at(&Tok::RParen) {
+            let name = if matches!(self.peek(), Tok::Ident(_)) && matches!(self.tok_at(1), Tok::Assign) {
+                let n = self.ident("an argument name")?;
+                self.bump();
+                Some(n)
+            } else {
+                None
+            };
+            let value = self.expr()?;
+            args.push(Arg { name, value });
+            if !self.eat(&Tok::Comma) {
+                break;
+            }
+        }
+        let close = self.expect(&Tok::RParen)?;
+        Ok((args, close))
+    }
+
     fn postfix_expr(&mut self) -> PResult<Expr> {
         let mut e = self.atom()?;
         loop {
             match self.peek() {
                 Tok::LParen => {
                     self.bump();
-                    let mut args = Vec::new();
-                    while !self.at(&Tok::RParen) {
-                        let name = if matches!(self.peek(), Tok::Ident(_)) && matches!(self.tok_at(1), Tok::Assign) {
-                            let n = self.ident("an argument name")?;
-                            self.bump();
-                            Some(n)
-                        } else {
-                            None
-                        };
-                        let value = self.expr()?;
-                        args.push(Arg { name, value });
-                        if !self.eat(&Tok::Comma) {
-                            break;
-                        }
-                    }
-                    let close = self.expect(&Tok::RParen)?;
+                    let (args, close) = self.call_args()?;
                     let span = e.span.join(close);
                     e = self.mk(span, ExprKind::Call { callee: Box::new(e), args });
                 }
@@ -1063,7 +1222,7 @@ mod tests {
         let TypeKind::Dict(Some(kv)) = &t.kind else { panic!() };
         assert_eq!(kv.0.kind, TypeKind::Str);
         assert!(matches!(&kv.1.kind, TypeKind::List(Some(_))));
-        assert_eq!(msgs("var a: Foo\n"), vec![(1, 8, "unknown type `Foo`".to_string())]);
+        assert!(msgs("var a: Foo\n").is_empty());
     }
 
     #[test]
@@ -1097,7 +1256,6 @@ mod tests {
     fn bad_assignment_targets() {
         assert_eq!(msgs("1 = 2\n")[0].2, "invalid assignment target");
         assert_eq!(msgs("f() = 2\n")[0].2, "invalid assignment target");
-        assert_eq!(msgs("a.b = 2\n")[0].2, "assigning to attributes is not supported yet");
     }
 
     #[test]
@@ -1270,7 +1428,7 @@ var z = 3
                 _ => None,
             })
             .collect();
-        assert!(names.contains(&"good".to_string()), "{names:?}");
+        assert!(names.iter().any(|i| i == "good"), "{names:?}");
         assert!(p.program.stmts.iter().any(|s| matches!(s.kind, StmtKind::Var { .. })));
     }
 
@@ -1304,16 +1462,33 @@ var z = 3
 
     #[test]
     fn unsupported_constructs() {
-        assert_eq!(msgs("@component\nfunc f():\n    pass\n")[0].2, "decorators are not supported yet");
-        let m = msgs("class A:\n    var x\nvar y = 1\n");
-        assert_eq!(m.len(), 1, "{m:?}");
-        assert!(m[0].2.contains("`class`"));
+        assert!(msgs("@component\nfunc f():\n    pass\n").is_empty());
+        assert!(msgs("class A(B):\n    var x\n")[0].2.contains("inheritance"));
+        assert!(msgs("if x:\n    class A:\n        pass\n")[0].2.contains("only allowed at the top level"));
         let m = msgs("func f():\n    func g():\n        pass\n    return 1\n");
         assert_eq!(m.len(), 1, "{m:?}");
         assert_eq!((m[0].0, m[0].1), (2, 5));
         assert!(m[0].2.contains("closures"));
         assert!(msgs("if x:\n    func g():\n        pass\n")[0].2.contains("only allowed at the top level"));
         assert!(msgs("if x:\n    import engine\n")[0].2.contains("top level"));
+    }
+
+    #[test]
+    fn class_declarations() {
+        let p = ok("@script\n@component\nclass A:\n    \"doc\"\n    var x: int = 1\n    var y := 2.0\n    z: float\n    w: str = \"a\"\n    func ready(e: Entity):\n        self.x = 2\n\n    func update(e: Entity, dt: float):\n        pass\nvar after = 1\n");
+        assert_eq!(p.stmts.len(), 2);
+        let StmtKind::Class(c) = &p.stmts[0].kind else { panic!() };
+        assert_eq!(c.name.name, "A");
+        assert_eq!(c.decorators.iter().map(|d| d.name.name.as_str()).collect::<Vec<_>>(), vec!["script", "component"]);
+        assert_eq!(c.doc.as_deref(), Some("doc"));
+        assert_eq!(c.fields.len(), 4);
+        assert!(c.fields[0].has_var && c.fields[1].infer && !c.fields[2].has_var && c.fields[2].init.is_none());
+        assert_eq!(c.methods.len(), 2);
+        assert_eq!(c.methods[0].name.name, "ready");
+        assert!(msgs("class A:\n    x = 1\n")[0].2.contains("`:`"));
+        let p = ok("@provide\nfunc f():\n    pass\n");
+        let StmtKind::Func(f) = &p.stmts[0].kind else { panic!() };
+        assert_eq!(f.decorators[0].name.name, "provide");
     }
 
     #[test]

@@ -14,7 +14,6 @@ struct Breakpoint {
     id: u32,
     func: u32,
     inst: u32,
-    desc: String,
 }
 
 /// A line-oriented debugger for efevm bytecode execution.
@@ -454,7 +453,7 @@ impl<H: 'static> Debugger<H> {
                 if let Some((func, inst, desc)) = self.resolve_line_breakpoint(Some(file.trim()), line) {
                     let id = self.next_bp_id;
                     self.next_bp_id += 1;
-                    self.breakpoints.push(Breakpoint { id, func, inst, desc: desc.clone() });
+                    self.breakpoints.push(Breakpoint { id, func, inst });
                     writeln!(out, "breakpoint {id} at {desc}")?;
                     return Ok(());
                 } else {
@@ -468,7 +467,7 @@ impl<H: 'static> Debugger<H> {
             if let Some((func, inst, desc)) = self.resolve_line_breakpoint(None, line) {
                 let id = self.next_bp_id;
                 self.next_bp_id += 1;
-                self.breakpoints.push(Breakpoint { id, func, inst, desc: desc.clone() });
+                self.breakpoints.push(Breakpoint { id, func, inst });
                 writeln!(out, "breakpoint {id} at {desc}")?;
                 return Ok(());
             } else {
@@ -480,7 +479,7 @@ impl<H: 'static> Debugger<H> {
         if let Some((func, inst, desc)) = self.resolve_func_breakpoint(arg) {
             let id = self.next_bp_id;
             self.next_bp_id += 1;
-            self.breakpoints.push(Breakpoint { id, func, inst, desc: desc.clone() });
+            self.breakpoints.push(Breakpoint { id, func, inst });
             writeln!(out, "breakpoint {id} at {desc}")?;
             return Ok(());
         }
@@ -618,7 +617,7 @@ impl<H: 'static> Debugger<H> {
                 .entries
                 .iter()
                 .filter(|e| {
-                    file_idx.map_or(true, |idx| e.file as usize == idx) && e.line == line
+                    file_idx.is_none_or(|idx| e.file as usize == idx) && e.line == line
                 })
                 .collect();
             if !matching.is_empty() {
@@ -754,7 +753,7 @@ impl<H: 'static> Debugger<H> {
             Shape::CallIndirect => format!("{m} type_{}, r{}, r{}", inst.a, inst.b, inst.c),
             Shape::Ret => {
                 let ty = self.module.data().func_type(func);
-                if ty.map_or(true, |t| t.results.is_empty()) {
+                if ty.is_none_or(|t| t.results.is_empty()) {
                     "ret".to_string()
                 } else {
                     format!("{m} r{}", inst.a)

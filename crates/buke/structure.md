@@ -8,7 +8,7 @@
 | Path | `crates/buke` |
 | Kind | library (`src/lib.rs`), plus integration tests |
 | Depends on (workspace) | `efevm` (`[dependencies]`); used by `efeengine-core` (optional, feature `buke`) |
-| Used by | `efeengine-core` (`engine::scripting`: `load_buke`, `ReplSession`, `buke_rt.rs`, `buke_api.rs`) |
+| Used by | `efeengine-core` (`engine::scripting`: `load_buke`, `ReplSession`, `buke_rt.rs`, `buke_api.rs`, mod folders), `efa` (feature `buke`: `.buke` mod folders), `efescript pack` through `efa` |
 | Key external deps | none |
 | Features | none |
 | Targets | native and `wasm32-unknown-unknown`. The crate has no target-specific code and no file system access. |
@@ -23,40 +23,49 @@ crates/buke/
 ├── structure.md             # this file
 ├── src/
 │   ├── lib.rs               # entry points: `compile`, `check_source`, `check_session`, `analyze`; module list and re-exports
-│   ├── abi.rs               # NaN-box `Any` layout, type and operator codes, `RootMaps` (GC root maps), `HOST_FUNCS` (lowered signatures of the 38 `buke.*` host functions)
+│   ├── abi.rs               # NaN-box `Any` layout, type and operator codes, `RootMaps` (GC root maps), `HOST_FUNCS` (lowered signatures of the 44 `buke.*` host functions), trap codes
 │   ├── diag.rs              # `Span`, `Diagnostic`, caret rendering, `BukeError`
 │   ├── lexer.rs             # indentation-aware lexer (INDENT / DEDENT / NEWLINE tokens)
 │   ├── ast.rs               # syntax tree types
 │   ├── parser.rs            # error-recovering parser (keeps going after a bad statement and reports every error it finds)
+│   ├── class.rs             # lowers classes before checking: `@script` to plain functions, `@component`/`@event` to records, `@provide` signatures
+│   ├── mod_decls.rs         # a mod's declarations: augmented API index, section 13 interface, `meta.component` records
+│   ├── structs.rs           # engine structs as scalar-replaced value types; the 1 KiB marshal scratch
 │   ├── check.rs             # resolver and gradual type checker (`Checked`); REPL `SessionEnv` (names and types that survive between inputs)
-│   ├── compile.rs           # `compile(src, file_name, &ApiIndex) -> CompiledBuke { module, roots }`; exports `init` and `frame`
+│   ├── compile.rs           # `compile` / `compile_with(.., CompileOptions { mod_id }) -> CompiledBuke { module, roots, components }`; exports `init`, `frame`, one per `@script` class
 │   ├── repl.rs              # `ReplCompiler`, `ReplHost`, `ReplUnit`: the append-only session module
 │   └── codegen/
 │       ├── mod.rs           # function lowering driver, two register pools, root maps recorded at every call site
 │       ├── expr.rs          # expression lowering
 │       ├── stmt.rs          # statement lowering (`if`, `while`, `for`, `match`, `return`)
+│       ├── binder.rs        # struct values and the `world.*` / `events.*` binder
 │       └── ops.rs           # operators: NaN canonicalization of float results, inline integer-overflow checks
 └── tests/
     ├── common/mod.rs        # toy host: registers a few `engine.*` / `buke.*` functions for the tests
     ├── frontend.rs          # lexer indentation rules, error recovery, checker diagnostics
     ├── codegen.rs           # compiled programs run on efevm: values, control flow, calls, overflow traps, GC root maps
+    ├── b2_d0.rs             # B2: `buke.trap` and the D0 host functions
+    ├── b2_d1.rs             # B2: struct value types and the engine binder
+    ├── b2_d2.rs             # B2: `@script` classes
+    ├── b2_d3_d4.rs          # B2: `@component` and `@event`
+    ├── b2_d5.rs             # B2: `@provide` wrappers and the section 13 interface
     └── repl.rs              # REPL sessions: late binding through the session Dict, state across inputs
 ```
 
 ## Main concepts
 - **Entry points** (`lib.rs`): `compile` parses, checks and lowers one source file against an `ApiIndex` and returns `CompiledBuke { module, roots }`, where `roots` are the GC root maps. `check_source` runs only the frontend and returns diagnostics. `check_session` checks one REPL input against the session's `SessionEnv`. `analyze` is the analysis entry point for tooling.
 - **Value representation** (`abi.rs`): every value is one 64-bit NaN-box. `0xFFF8` null, `0xFFF9` bool, `0xFFFA` i48 int, `0xFFFB` symbol, `0xFFFC` FuncRef, `0xFFFE` weak handle, `0xFFFF` strong handle (a 20-bit slot and a 28-bit generation, matching `BukeHeap` in `crates/core`). Float results are NaN-canonicalized (`codegen/ops.rs`).
-- **Uniform ABI** (`codegen/`): at the VM level every Büke function has the same signature, `(i64 x n) -> i64`, with the `Any` representation on every register and argument. The static types the checker infers are used for diagnostics and for choosing operations, not for the call ABI. `Vec2` is a typed local only (it cannot be printed or stored yet).
+- **Uniform ABI** (`codegen/`): at the VM level every Büke function has the same signature, `(i64 x n) -> i64`, with the `Any` representation on every register and argument. The static types the checker infers are used for diagnostics and for choosing operations, not for the call ABI. Structs and vectors are typed locals only (they cannot be stored in dynamic values). A `@provide` function additionally gets a wrapper `name$provide` with the typed section 13 signature, which boxes the arguments (copying `str` out of the scratch first) and unboxes the result.
 - **Lowering** (`codegen/`): two register pools (locals and temporaries) per function. Every call site gets a root map entry, keyed by `(function, pc after the call)`, so the host's precise GC (`crates/core`, yield-triggered) knows which registers hold handles at that point. Integer `+`, `-` and `*` have an inline overflow check that traps instead of wrapping.
 - **Gradual checking** (`check.rs`): a resolver followed by a gradual type checker, so code can mix typed and untyped parts. The parser recovers from errors (`parser.rs`), so one run can report several problems.
 - **Diagnostics** (`diag.rs`): every error carries a `Span` (file, line, column, length). `BukeError` renders the source line with a caret under the span. The same `file:line:col` form is what `efevm` traps print on the host side (through the `lines` section of the module).
 - **REPL** (`repl.rs`): `ReplCompiler` keeps one session module that only grows. Each new input becomes a `ReplUnit` appended to it, and it binds names late, through the session `Dict` (the host keeps that `Dict` pinned), so a function defined in one input is visible in the next. `ReplHost` supplies the host functions and the imports. The imports are fixed at the first input, to the whole API index.
-- **Modules** (`compile.rs`): the output module exports `init` (runs once at load) and `frame` (runs per frame). A `@script` binder and the `Script.state` bridge come in B2 and are not here yet.
+- **Modules** (`compile.rs`): the output module exports `init` (runs once at load) and `frame` (runs per frame). A `@script class Name` adds the export `Name: (entity, dt, state) -> state`. With a `mod_id`, `@component` records go to `CompiledBuke::components`, `@event` and `@provide` into the module's section 13 interface.
 
 ## How to run
 - Tests: `cargo test -p buke`.
 - wasm check: `cargo check -p buke --target wasm32-unknown-unknown`.
 
 ## Notes
-- The language is at milestone B1 of the phased plan in `buke/buke_lang_en.md` (section 7): no classes, closures, `@provide`, coroutines, or `Script.state` roots yet (those are B2-B5).
+- The language is at milestone B2 of the phased plan in `buke/buke_lang_en.md` (section 7): no inheritance or plain classes, closures or coroutines yet (B3-B5); `@provide` takes scalars and `str` and returns scalars.
 - Compiled code runs on the `efevm` interpreter and on `efevm-jit` without changes, since the bytecode is an ordinary `.efvm` module.

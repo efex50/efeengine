@@ -62,7 +62,24 @@ const _: fn() = || {
     sync::<efevm::Imports<ScriptHost>>();
     send::<ScriptHost>();
 };
-pub(crate) use system::script_system;
+pub(crate) use system::{script_reload, script_system};
+
+/// A monotonic clock in seconds that advances even while the game is frozen (the in-game
+/// editor's Edit and Pause modes freeze game time, but hot reload must still notice file
+/// changes). `std::time::Instant` on native, `performance.now()` on wasm; the origin is
+/// arbitrary, only differences matter.
+pub(crate) fn monotonic_now() -> f64 {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        use std::sync::OnceLock;
+        static START: OnceLock<std::time::Instant> = OnceLock::new();
+        START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        web_sys::window().and_then(|w| w.performance()).map(|p| p.now() / 1000.0).unwrap_or(0.0)
+    }
+}
 
 use crate::engine::config::{JitConfig, ScriptBackend};
 use crate::engine::{input::InputState, time::Time, types::TypeRegistry};
@@ -229,6 +246,18 @@ pub struct ModuleInfo {
 
 const HISTORY: usize = 256;
 
+/// How script and mod hot reload behaves while the game runs. A resource; the default keeps the
+/// historical behaviour (reload runs `init` at once). The in-game editor sets `defer_init` while
+/// the game is frozen in Edit / Pause mode, so a reloaded script or mod compiles and swaps in
+/// place without running `init` (or spawning entities) into the frozen world; the pending `init`s
+/// run on the next frame after `defer_init` becomes false.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ScriptReloadPolicy {
+    /// While `true`, a reload compiles and swaps the module in place (resetting `Script.state`)
+    /// but leaves its `init` pending instead of running it.
+    pub defer_init: bool,
+}
+
 /// What the most recent run of scripts did (see [`Scripting::stats`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ScriptStats {
@@ -276,6 +305,9 @@ pub struct Scripting {
     pub(crate) sources: Vec<Box<dyn ModSource>>,
     pub(crate) origins: Vec<packages::Origin>,
     pub(crate) next_watch_check: f64,
+    /// `ScriptReloadPolicy::defer_init`: while true, a reloaded module's `init` stays pending
+    /// (the script system skips it) until this becomes false. Set from the resource each frame.
+    pub(crate) defer_init: bool,
     /// Component registrations kept in the world across a swap (see `components.rs`).
     pub(crate) stash: components::StashMap,
     /// Layout changes to apply when the running swap succeeds.
@@ -311,6 +343,7 @@ impl Scripting {
             sources: Vec::new(),
             origins: Vec::new(),
             next_watch_check: 0.0,
+            defer_init: false,
             stash: Default::default(),
             migrations: Vec::new(),
             backend: ScriptBackend::default(),

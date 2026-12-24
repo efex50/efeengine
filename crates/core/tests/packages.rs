@@ -708,6 +708,7 @@ mod files {
 
         // a changed id is refused, the old version keeps running
         replace(&path, &pk("other", "9.0.0", 99, "Other."), 2);
+        std::thread::sleep(std::time::Duration::from_millis(300));
         e.run_frames(1, 0.3);
         let errs = errors(&e);
         assert!(errs.iter().any(|t| t.contains("[p] reload failed") && t.contains("`other`")), "{errs:?}");
@@ -718,6 +719,7 @@ mod files {
         // a new version that the policy denies keeps the old one too
         e.set_mod_policy(|_: &ModRequest<'_>| Err("no more".to_string()));
         replace(&path, &pk("p", "1.2.0", 5, "Third."), 3);
+        std::thread::sleep(std::time::Duration::from_millis(300));
         e.run_frames(1, 0.3);
         assert!(errors(&e).iter().any(|t| t.contains("no more")));
         assert_eq!(e.package(id).unwrap().manifest.version.to_string(), "1.1.0");

@@ -756,6 +756,7 @@ mod reload {
 
         // 1. a provide the dependent imports disappears
         replace(&path, &prov(&[("other", 5)], "Doc."), 1);
+        std::thread::sleep(std::time::Duration::from_millis(300));
         e.run_frames(1, 0.3);
         let errs = errors(&e);
         assert_eq!(errs.iter().filter(|l| l.contains("reload failed")).count(), 1, "{errs:?}");
@@ -774,6 +775,7 @@ mod reload {
             ..Default::default()
         });
         replace(&path, &mb.finish().unwrap(), 2);
+        std::thread::sleep(std::time::Duration::from_millis(300));
         e.run_frames(1, 0.3);
         let errs = errors(&e);
         assert_eq!(errs.iter().filter(|l| l.contains("reload failed")).count(), 2, "{errs:?}");
@@ -782,12 +784,14 @@ mod reload {
 
         // 3. a compatible reload (same signature, other code, extra provide) is accepted
         replace(&path, &prov(&[("inc", 1000), ("extra", 1)], "Doc."), 3);
+        std::thread::sleep(std::time::Duration::from_millis(300));
         e.run_frames(2, 0.3);
         assert_eq!(errors(&e).len(), 2);
         assert_eq!(got.lock().unwrap().last(), Some(&1100));
         assert!(e.api_index().function("m", "extra").is_some());
         // and dropping a provide nobody imports (`extra`) is accepted too
         replace(&path, &prov(&[("inc", 1000)], "Doc."), 4);
+        std::thread::sleep(std::time::Duration::from_millis(300));
         e.run_frames(1, 0.3);
         assert_eq!(errors(&e).len(), 2, "{:?}", errors(&e));
         assert!(e.api_index().function("m", "extra").is_none());

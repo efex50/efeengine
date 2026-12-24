@@ -20,8 +20,10 @@
 //! the suspended fiber ([`gc_at_yield`]), and traces precisely through the root maps. If any frame
 //! has no root map entry the collection is skipped (precise or nothing).
 //!
-//! `Script.state` roots are not traced yet (B2); a module that keeps `Any` values there must
-//! not rely on them surviving.
+//! `Script.state` values are roots too: a `@script class` keeps its instance handle in the
+//! `state` of its `Script`. [`gc_at_yield`] adds the `state` of every `Script` of the running
+//! module that decodes as a strong heap handle, taken from the frame's world snapshot and from
+//! the lane's pending (not yet merged) `script_state` values.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -1596,11 +1598,15 @@ impl ScriptHost {
 /// the budget units to charge; `None` for any other yield.
 pub(crate) fn gc_at_yield(inst: &Instance<ScriptHost>, fiber: FiberId, host: &mut ScriptHost) -> Option<u64> {
     let id = host.current?;
+    // Collected before the mutable slot borrow (and only when a collection is requested).
+    let pending = host.modules.get(id.0 as usize).and_then(Option::as_ref).is_some_and(|s| s.buke.as_ref().is_some_and(|h| h.gc_pending()));
+    let state_roots = if pending { script_state_roots(host, id) } else { Vec::new() };
     let slot = host.modules.get_mut(id.0 as usize).and_then(Option::as_mut)?;
     let maps = slot.buke_roots.clone();
     let heap = slot.buke.as_mut().filter(|h| h.gc_pending())?;
     match gather_roots(inst, fiber, maps.as_deref()) {
-        Some(roots) => {
+        Some(mut roots) => {
+            roots.extend(state_roots);
             heap.collect(roots);
             Some(heap.last_gc_cost())
         }
@@ -1609,6 +1615,27 @@ pub(crate) fn gc_at_yield(inst: &Instance<ScriptHost>, fiber: FiberId, host: &mu
             Some(0)
         }
     }
+}
+
+/// The `Script.state` values of module `id` that are strong heap handles: the snapshot's (the
+/// states at the start of the phase) and this lane's pending ones (not merged yet).
+fn script_state_roots(host: &ScriptHost, id: ModuleId) -> Vec<u64> {
+    use super::Script;
+    let is_handle = |v: i64| matches!(decode(v as u64), Value::Obj { .. });
+    let mut out: Vec<u64> = host
+        .frame
+        .world
+        .query::<&Script>()
+        .iter()
+        .filter(|s| s.module == id && is_handle(s.state))
+        .map(|s| s.state as u64)
+        .collect();
+    for &(e, v) in &host.script_state {
+        if is_handle(v) && host.frame.world.get::<&Script>(e).is_ok_and(|s| s.module == id) {
+            out.push(v as u64);
+        }
+    }
+    out
 }
 
 /// Every root of the fiber (registers named by the maps at each frame's site, the maps'

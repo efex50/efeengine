@@ -57,9 +57,9 @@ fn i32_bins() -> Vec<Bin<u32>> {
         ("sub", Box::new(|a, b| Ok(a.wrapping_sub(b)))),
         ("mul", Box::new(|a, b| Ok(a.wrapping_mul(b)))),
         ("div_s", Box::new(move |a, b| if b == 0 { Err(Trap::DivideByZero) } else if s(a) == i32::MIN && s(b) == -1 { Err(Trap::IntegerOverflow) } else { Ok((s(a) / s(b)) as u32) })),
-        ("div_u", Box::new(|a, b| if b == 0 { Err(Trap::DivideByZero) } else { Ok(a / b) })),
+        ("div_u", Box::new(|a, b| a.checked_div(b).ok_or(Trap::DivideByZero))),
         ("rem_s", Box::new(move |a, b| if b == 0 { Err(Trap::DivideByZero) } else { Ok(s(a).wrapping_rem(s(b)) as u32) })),
-        ("rem_u", Box::new(|a, b| if b == 0 { Err(Trap::DivideByZero) } else { Ok(a % b) })),
+        ("rem_u", Box::new(|a, b| a.checked_rem(b).ok_or(Trap::DivideByZero))),
         ("and", Box::new(|a, b| Ok(a & b))),
         ("or", Box::new(|a, b| Ok(a | b))),
         ("xor", Box::new(|a, b| Ok(a ^ b))),
@@ -88,9 +88,9 @@ fn i64_bins() -> Vec<Bin<u64>> {
         ("sub", Box::new(|a, b| Ok(a.wrapping_sub(b)))),
         ("mul", Box::new(|a, b| Ok(a.wrapping_mul(b)))),
         ("div_s", Box::new(move |a, b| if b == 0 { Err(Trap::DivideByZero) } else if s(a) == i64::MIN && s(b) == -1 { Err(Trap::IntegerOverflow) } else { Ok((s(a) / s(b)) as u64) })),
-        ("div_u", Box::new(|a, b| if b == 0 { Err(Trap::DivideByZero) } else { Ok(a / b) })),
+        ("div_u", Box::new(|a, b| a.checked_div(b).ok_or(Trap::DivideByZero))),
         ("rem_s", Box::new(move |a, b| if b == 0 { Err(Trap::DivideByZero) } else { Ok(s(a).wrapping_rem(s(b)) as u64) })),
-        ("rem_u", Box::new(|a, b| if b == 0 { Err(Trap::DivideByZero) } else { Ok(a % b) })),
+        ("rem_u", Box::new(|a, b| a.checked_rem(b).ok_or(Trap::DivideByZero))),
         ("and", Box::new(|a, b| Ok(a & b))),
         ("or", Box::new(|a, b| Ok(a | b))),
         ("xor", Box::new(|a, b| Ok(a ^ b))),
@@ -119,8 +119,7 @@ fn i32_binary() {
     let ops = i32_bins();
     let mut wat = String::from("(module\n");
     for (n, _) in &ops {
-        let rt = if CMP.contains(n) { "i32" } else { "i32" };
-        writeln!(wat, "(func (export \"{n}\") (param i32 i32) (result {rt}) local.get 0 local.get 1 i32.{n})").unwrap();
+        writeln!(wat, "(func (export \"{n}\") (param i32 i32) (result i32) local.get 0 local.get 1 i32.{n})").unwrap();
     }
     wat.push(')');
     let mut p = Pair::new(&tr_wat(&wat));

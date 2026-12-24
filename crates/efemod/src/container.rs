@@ -601,6 +601,10 @@ fn lzma2(data: &[u8]) -> Option<(u8, Vec<u8>)> {
     (packed.len() < data.len()).then_some((prop, packed))
 }
 
+/// (coder id, properties, packed size, unpack size, crc) of one non-empty entry.
+#[cfg(feature = "write")]
+type Folder<'a> = (&'a [u8], Vec<u8>, u64, u64, u32);
+
 /// Canonical writer: entries are stored in the given order (the caller passes them in
 /// canonical order). One folder per non-empty entry with one coder, LZMA2 (preset 6,
 /// dictionary fitted to the entry, at most 8 MiB) unless COPY is not larger; empty entries
@@ -612,8 +616,7 @@ fn lzma2(data: &[u8]) -> Option<(u8, Vec<u8>)> {
 #[cfg(feature = "write")]
 pub fn write(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut out = vec![0u8; SIGNATURE_HEADER_SIZE as usize];
-    // (coder id, properties, packed size, unpack size, crc) per non-empty entry.
-    let mut folders: Vec<(&[u8], Vec<u8>, u64, u64, u32)> = Vec::new();
+    let mut folders: Vec<Folder<'_>> = Vec::new();
     for &(_, data) in entries {
         if data.is_empty() {
             continue;

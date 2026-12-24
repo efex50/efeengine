@@ -96,6 +96,7 @@ impl FnGen<'_, '_, '_> {
             V::F(r) => self.box_float(r),
             V::B(r) => self.box_bool(r),
             V::W(..) => err(self.span, "a Vec2 cannot be stored in a dynamic value in B1 (Vec2 only lives in typed locals)"),
+            V::M(..) | V::S(..) => err(self.span, "a struct or vector cannot be stored in a dynamic value (it only lives in typed locals)"),
             V::Void => err(self.span, "this expression has no value"),
         }
     }
@@ -199,8 +200,17 @@ impl FnGen<'_, '_, '_> {
                 Ok(V::F(self.un(Op::F64ConvertI64S, r)?))
             }
             (Type::Vec2, Type::Vec2) => Ok(v),
+            (Type::Struct(_), Type::OptStruct(_)) => {
+                let V::S(base, _) = v else { return internal(sp, "struct value expected") };
+                let flag = self.c32(1)?;
+                Ok(V::S(base, flag))
+            }
+            (Type::Null, Type::OptStruct(n)) => self.zero_struct(n, Some(false)),
             (Type::Vec2, _) | (_, Type::Vec2) => {
                 err(sp, "a Vec2 cannot be converted to or from a dynamic value in B1 (Vec2 only lives in typed locals)")
+            }
+            (f, t) if f.is_value() || t.is_value() => {
+                err(sp, format!("a `{f}` cannot be converted to `{t}` (structs and vectors only live in typed locals)"))
             }
             (_, Type::Any | Type::Null) => Ok(V::A(self.box_v(v, from)?)),
             (Type::Any | Type::Null, Type::Int) => Ok(V::I(self.unbox_int(v.reg(sp)?)?)),
@@ -479,6 +489,12 @@ impl FnGen<'_, '_, '_> {
     fn vec2_arith(&mut self, op: BinOp, l: V, lt: &Type, r: V, rt: &Type) -> CResult<V> {
         let sp = self.span;
         match (l, r, op) {
+            (V::W(ax, ay), s, BinOp::Div) if !matches!(s, V::W(..)) => {
+                let k = self.float_reg(s, rt)?;
+                let x = self.bin(Op::F64Div, ax, k)?;
+                let y = self.bin(Op::F64Div, ay, k)?;
+                Ok(V::W(x, y))
+            }
             (V::W(ax, ay), V::W(bx, by), BinOp::Add | BinOp::Sub) => {
                 let o = if op == BinOp::Add { Op::F64Add } else { Op::F64Sub };
                 let x = self.bin(o, ax, bx)?;
@@ -594,7 +610,7 @@ impl FnGen<'_, '_, '_> {
                 self.bin(Op::F64Ne, r, z)
             }
             V::A(r) => self.host_raw("truthy", &[HArg::R(r)]),
-            V::W(..) => err(self.span, "a Vec2 has no truth value"),
+            V::W(..) | V::M(..) | V::S(..) => err(self.span, "a vector or struct has no truth value"),
             V::Void => err(self.span, "this expression has no value"),
         }
     }

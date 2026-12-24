@@ -25,6 +25,7 @@
 
 use crate::ast::*;
 use crate::diag::{Diagnostic, Span};
+use crate::structs::{self, FieldKind, PRELUDE_NAMESPACES};
 use efevm::{ApiIndex, ApiType};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -45,6 +46,13 @@ pub enum Type {
     Str,
     Entity,
     Vec2,
+    /// `Vec3` (3) or `Vec4` (4): an `f32` array field of an engine struct.
+    VecN(u8),
+    /// An engine struct or component by name (a value type: SROA'd into raw registers).
+    Struct(String),
+    /// A struct that may be absent (the result of `world.get`): the registers plus a hidden
+    /// "present" flag.
+    OptStruct(String),
     List(Box<Type>),
     Dict(Box<Type>, Box<Type>),
 }
@@ -52,6 +60,12 @@ pub enum Type {
 impl Type {
     pub fn is_numeric(&self) -> bool {
         matches!(self, Type::Int | Type::Float)
+    }
+
+    /// Value types that live only in typed locals (raw registers): `Vec2`, `Vec3`/`Vec4`,
+    /// structs and optional structs.
+    pub fn is_value(&self) -> bool {
+        matches!(self, Type::Vec2 | Type::VecN(_) | Type::Struct(_) | Type::OptStruct(_))
     }
 
     /// Strings, lists and dicts: an `Any`-class register holding a heap handle.
@@ -72,6 +86,9 @@ impl fmt::Display for Type {
             Type::Str => f.write_str("str"),
             Type::Entity => f.write_str("Entity"),
             Type::Vec2 => f.write_str("Vec2"),
+            Type::VecN(n) => write!(f, "Vec{n}"),
+            Type::Struct(n) => f.write_str(n),
+            Type::OptStruct(n) => write!(f, "{n}?"),
             Type::List(t) if **t == Type::Any => f.write_str("List"),
             Type::List(t) => write!(f, "List[{t}]"),
             Type::Dict(k, v) if **k == Type::Any && **v == Type::Any => f.write_str("Dict"),
@@ -129,6 +146,10 @@ pub enum Builtin {
     GcCollect,
     /// The `Vec2(x, y)` constructor.
     Vec2,
+    /// The `Vec3(x, y, z)` constructor.
+    Vec3,
+    /// The `Vec4(x, y, z, w)` constructor.
+    Vec4,
 }
 
 impl Builtin {
@@ -146,6 +167,8 @@ impl Builtin {
             Builtin::Abs => "abs",
             Builtin::GcCollect => "gc_collect",
             Builtin::Vec2 => "Vec2",
+            Builtin::Vec3 => "Vec3",
+            Builtin::Vec4 => "Vec4",
         }
     }
 
@@ -163,6 +186,8 @@ impl Builtin {
             "abs" => Builtin::Abs,
             "gc_collect" => Builtin::GcCollect,
             "Vec2" => Builtin::Vec2,
+            "Vec3" => Builtin::Vec3,
+            "Vec4" => Builtin::Vec4,
             _ => return None,
         })
     }
@@ -194,6 +219,10 @@ pub enum Method {
     /// `len()` on an `Any` receiver.
     Len,
     Vec2Length,
+    /// `normalized()`: zero-safe (the zero vector stays zero).
+    Vec2Normalized,
+    /// `dot(v)`.
+    Vec2Dot,
 }
 
 /// What a name refers to.
@@ -216,6 +245,9 @@ pub enum Symbol {
     /// A folded constant (`const X = 1` used as `X`).
     Const(ConstValue),
     Method(Method),
+    /// An engine struct type name (`Transform`): a constructor when called, a type argument of
+    /// the binder calls (`world.get(e, Transform)`).
+    StructType(String),
 }
 
 /// Where the value of a parameter comes from in a call to a user function.
@@ -343,6 +375,9 @@ pub struct Checked {
     pub consts: Vec<Option<ConstValue>>,
     /// Per call expression of a user function: one entry per parameter.
     pub calls: HashMap<ExprId, Vec<ArgSource>>,
+    /// Per struct constructor call: for every field of the struct, the index of the call
+    /// argument that sets it (`None` = zero).
+    pub ctors: HashMap<ExprId, Vec<Option<usize>>>,
     /// Session mode: the names this input defines.
     pub session_defs: Vec<SessionDef>,
     pub session: bool,
@@ -393,12 +428,14 @@ pub fn check_program(program: Program, api: &ApiIndex, session: Option<&SessionE
         symbols: vec![None; n],
         consts: vec![None; n],
         calls: HashMap::new(),
+        ctors: HashMap::new(),
         funcs: Vec::new(),
         globals: Vec::new(),
         module: HashMap::new(),
         scopes: Vec::new(),
         ctx: Ctx::top(),
         session_defs: Vec::new(),
+        own_types: HashMap::new(),
     };
     ck.run(&program);
     let mut diags = ck.diags;
@@ -412,6 +449,7 @@ pub fn check_program(program: Program, api: &ApiIndex, session: Option<&SessionE
         symbols: ck.symbols,
         consts: ck.consts,
         calls: ck.calls,
+        ctors: ck.ctors,
         session_defs: ck.session_defs,
         session: ck.is_session,
     };
@@ -428,6 +466,7 @@ enum BKind {
     PendingConst,
     Namespace(String),
     EngineFn(String, String),
+    StructType(String),
     SessionVar,
     SessionFunc(usize, usize),
     Builtin(Builtin),
@@ -479,12 +518,15 @@ struct Checker<'a> {
     symbols: Vec<Option<Symbol>>,
     consts: Vec<Option<ConstValue>>,
     calls: HashMap<ExprId, Vec<ArgSource>>,
+    ctors: HashMap<ExprId, Vec<Option<usize>>>,
     funcs: Vec<FuncInfo>,
     globals: Vec<GlobalInfo>,
     module: HashMap<String, Binding>,
     scopes: Vec<HashMap<String, Binding>>,
     ctx: Ctx,
     session_defs: Vec<SessionDef>,
+    /// The module's own `@component` / `@event` classes: source name to struct name.
+    own_types: HashMap<String, String>,
 }
 
 fn is_int_like(t: &Type) -> bool {
@@ -660,6 +702,7 @@ impl<'a> Checker<'a> {
             BKind::PendingConst => return None,
             BKind::Namespace(p) => Symbol::Namespace(p.clone()),
             BKind::EngineFn(ns, n) => Symbol::EngineFn { namespace: ns.clone(), name: n.clone() },
+            BKind::StructType(n) => Symbol::StructType(n.clone()),
             BKind::SessionVar | BKind::SessionFunc(..) => Symbol::Session(name.to_string()),
             BKind::Builtin(b) => Symbol::Builtin(*b),
         })
@@ -693,6 +736,22 @@ impl<'a> Checker<'a> {
         }
         if name == "engine" && self.ns_exists("engine") {
             return Some(Binding { kind: BKind::Namespace("engine".into()), ty: Type::Any, mutable: false, declared: true, span: Span::default() });
+        }
+        if self.is_session {
+            // the console needs no imports: `world`, `events`, ... and every engine struct are in scope
+            let full = format!("engine.{name}");
+            if PRELUDE_NAMESPACES.contains(&name) && self.ns_exists(&full) {
+                return Some(Binding { kind: BKind::Namespace(full), ty: Type::Any, mutable: false, declared: true, span: Span::default() });
+            }
+            if self.api.struct_type(name).is_some() {
+                return Some(Binding {
+                    kind: BKind::StructType(name.to_string()),
+                    ty: Type::Any,
+                    mutable: false,
+                    declared: true,
+                    span: Span::default(),
+                });
+            }
         }
         None
     }
@@ -745,6 +804,18 @@ impl<'a> Checker<'a> {
             TypeKind::Entity => Type::Entity,
             TypeKind::Any => Type::Any,
             TypeKind::Vec2 => Type::Vec2,
+            TypeKind::Vec3 => Type::VecN(3),
+            TypeKind::Vec4 => Type::VecN(4),
+            TypeKind::Named(n) => {
+                if let Some(own) = self.own_types.get(n) {
+                    Type::Struct(own.clone())
+                } else if self.api.struct_type(n).is_some() {
+                    Type::Struct(n.clone())
+                } else {
+                    self.error(t.span, format!("unknown type `{n}`"));
+                    return Type::Any;
+                }
+            }
             TypeKind::List(None) => Type::List(Box::new(Type::Any)),
             TypeKind::List(Some(inner)) => Type::List(Box::new(self.resolve_type(inner, TyCtx::Element))),
             TypeKind::Dict(None) => Type::Dict(Box::new(Type::Any), Box::new(Type::Any)),
@@ -754,11 +825,12 @@ impl<'a> Checker<'a> {
                 Type::Dict(Box::new(k), Box::new(v))
             }
         };
-        if ty == Type::Vec2 {
+        if ty.is_value() {
+            let n = ty.to_string();
             match cx {
-                TyCtx::Param => self.error(t.span, "Vec2 is not supported as a parameter type in B1 (only in typed locals)"),
-                TyCtx::Ret => self.error(t.span, "Vec2 is not supported as a return type in B1 (only in typed locals)"),
-                TyCtx::Element => self.error(t.span, "Vec2 is not supported as a List/Dict element type in B1 (only in typed locals)"),
+                TyCtx::Param => self.error(t.span, format!("{n} is not supported as a parameter type in B1 (only in typed locals)")),
+                TyCtx::Ret => self.error(t.span, format!("{n} is not supported as a return type in B1 (only in typed locals)")),
+                TyCtx::Element => self.error(t.span, format!("{n} is not supported as a List/Dict element type in B1 (only in typed locals)")),
                 TyCtx::Var => {}
             }
             if cx != TyCtx::Var {
@@ -772,7 +844,9 @@ impl<'a> Checker<'a> {
     fn assignable(from: &Type, to: &Type) -> bool {
         match (from, to) {
             (Type::Void, _) => false,
-            (Type::Vec2, Type::Any) | (Type::Any, Type::Vec2) => false,
+            (Type::Null, Type::OptStruct(_)) => true,
+            (Type::Struct(a), Type::OptStruct(b)) => a == b,
+            (v, Type::Any) | (Type::Any, v) if v.is_value() => false,
             (_, Type::Any) | (Type::Any, _) => true,
             (Type::Int, Type::Float) => true,
             (Type::List(a), Type::List(b)) => Self::elem_consistent(a, b),
@@ -800,6 +874,11 @@ impl<'a> Checker<'a> {
         let msg = match (from, to) {
             (Type::Vec2, Type::Any) => "a Vec2 cannot be stored in a dynamic value in B1 (Vec2 only lives in typed locals)".to_string(),
             (Type::Any, Type::Vec2) => "a dynamic value cannot be converted to Vec2 in B1".to_string(),
+            (v, Type::Any) if v.is_value() => format!("a {v} cannot be stored in a dynamic value (structs and vectors only live in typed locals)"),
+            (Type::Any, v) if v.is_value() => format!("a dynamic value cannot be converted to {v} (structs and vectors only live in typed locals)"),
+            (Type::OptStruct(n), Type::Struct(m)) if n == m => {
+                format!("`{from}` may be absent; compare it with `null` first, or use `:=` to keep it optional")
+            }
             _ => format!("mismatched types: expected `{to}`, found `{from}`"),
         };
         self.error(e.span, msg);
@@ -815,7 +894,18 @@ impl<'a> Checker<'a> {
 
     // ---- driver -------------------------------------------------------------------------
 
+    /// Binds the `@component` and `@event` class names as struct types.
+    fn declare_own_types(&mut self, program: &Program) {
+        for r in program.components.iter().map(|c| &c.record).chain(&program.events) {
+            let name = Ident { id: ExprId(0), name: r.name.clone(), span: r.span };
+            let kind = BKind::StructType(r.struct_name.clone());
+            self.define_module(&name, Binding { kind, ty: Type::Any, mutable: false, declared: true, span: r.span });
+            self.own_types.insert(r.name.clone(), r.struct_name.clone());
+        }
+    }
+
     fn run(&mut self, program: &Program) {
+        self.declare_own_types(program);
         // Pass 1: functions and module variables are visible everywhere.
         for (i, s) in program.stmts.iter().enumerate() {
             match &s.kind {
@@ -982,8 +1072,8 @@ impl<'a> Checker<'a> {
             }
             (None, None) => Type::Any,
         };
-        if global && result == Type::Vec2 {
-            self.error(name.span, "Vec2 is not supported for module-level variables in B1 (only in typed locals)");
+        if global && result.is_value() {
+            self.error(name.span, format!("{result} is not supported for module-level variables in B1 (only in typed locals)"));
             return Type::Any;
         }
         result
@@ -1112,6 +1202,8 @@ impl<'a> Checker<'a> {
         let t = self.value_with(e, None);
         if t == Type::Vec2 {
             self.error(e.span, "a Vec2 cannot be used as a condition");
+        } else if t.is_value() {
+            self.error(e.span, format!("a {t} cannot be used as a condition (compare it with `null`)"));
         }
     }
 
@@ -1148,7 +1240,7 @@ impl<'a> Checker<'a> {
             }
             StmtKind::Import { path, alias } => self.import(path, alias.as_ref()),
             StmtKind::FromImport { path, items } => self.import_from(path, items),
-            StmtKind::Func(_) => {}
+            StmtKind::Func(_) | StmtKind::Class(_) => {}
             StmtKind::If { arms, else_body } => {
                 for (c, b) in arms {
                     self.cond(c);
@@ -1180,6 +1272,19 @@ impl<'a> Checker<'a> {
                 self.pop_scope();
             }
             StmtKind::ForIn { var, var2, iter, body } => {
+                if let Some(payload) = self.events_read_loop(iter) {
+                    if let Some(v2) = var2 {
+                        self.error(v2.span, "`for ev in events.read(T)` has a single loop variable");
+                    }
+                    self.push_scope();
+                    let ty = payload.map(Type::Struct).unwrap_or(Type::Any);
+                    self.declare_local(var, ty, true, false);
+                    self.ctx.loops += 1;
+                    self.block(body);
+                    self.ctx.loops -= 1;
+                    self.pop_scope();
+                    return;
+                }
                 let it = self.value_with(iter, None);
                 let (elem, val) = match &it {
                     Type::List(t) => ((**t).clone(), Type::Any),
@@ -1272,17 +1377,29 @@ impl<'a> Checker<'a> {
         let Some(last) = path.last() else { return };
         let base = path.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(".");
         let span = path.first().map(|f| f.span.join(last.span)).unwrap_or(last.span);
-        if !self.ns_exists(&base) {
+        // a mod that declares only components has no namespace
+        if !self.ns_exists(&base) && !items.iter().all(|it| self.mod_component(&base, &it.name.name).is_some()) {
             self.error(span, format!("unknown namespace `{base}`"));
             return;
         }
         for it in items {
             let full = format!("{base}.{}", it.name.name);
             let bind = it.alias.as_ref().unwrap_or(&it.name);
+            if let Some(name) = self.mod_component(&base, &it.name.name) {
+                self.own_types.insert(bind.name.clone(), name.clone());
+                let kind = BKind::StructType(name);
+                if let Some(sym) = self.binding_symbol(&bind.name, &kind) {
+                    self.set_sym(bind.id, sym);
+                }
+                self.define_module(bind, Binding { kind, ty: Type::Any, mutable: false, declared: true, span: bind.span });
+                continue;
+            }
             let kind = if self.ns_exists(&full) {
                 BKind::Namespace(full)
             } else if self.api.function(&base, &it.name.name).is_some() {
                 BKind::EngineFn(base.clone(), it.name.name.clone())
+            } else if self.api.struct_type(&it.name.name).is_some() {
+                BKind::StructType(it.name.name.clone())
             } else {
                 self.error(it.name.span, format!("`{}` is neither a namespace nor a function of `{base}`", it.name.name));
                 continue;
@@ -1292,6 +1409,13 @@ impl<'a> Checker<'a> {
             }
             self.define_module(bind, Binding { kind, ty: Type::Any, mutable: false, declared: true, span: bind.span });
         }
+    }
+
+    /// The struct name of the `@component` `name` of the mod `id`, if it is registered:
+    /// `from <id> import <name>` binds it.
+    fn mod_component(&self, id: &str, name: &str) -> Option<String> {
+        let full = format!("mod:{id}/{name}");
+        self.api.struct_type(&full).is_some().then_some(full)
     }
 
     fn assign(&mut self, target: &Expr, op: AssignOp, value: &Expr) {
@@ -1329,6 +1453,11 @@ impl<'a> Checker<'a> {
                 } else {
                     self.index_type(&ot, idx, &it, target.span)
                 }
+            }
+            ExprKind::Attr(obj, field) => {
+                let t = self.attr_expr(target, obj, field);
+                self.check_place(target);
+                t
             }
             _ => {
                 self.error(target.span, "invalid assignment target");
@@ -1440,6 +1569,10 @@ impl<'a> Checker<'a> {
                 self.error(e.span, format!("`{name}` is a namespace, not a value"));
                 Type::Any
             }
+            BKind::StructType(_) => {
+                self.error(e.span, format!("`{name}` is a type, not a value (construct one with `{name}(...)`)"));
+                Type::Any
+            }
         }
     }
 
@@ -1449,6 +1582,11 @@ impl<'a> Checker<'a> {
             _ => None,
         };
         let tys: Vec<Type> = items.iter().map(|it| self.value_with(it, want.as_ref())).collect();
+        for (it, t) in items.iter().zip(&tys) {
+            if t.is_value() {
+                self.error(it.span, format!("a {t} cannot be stored in a dynamic value (structs and vectors only live in typed locals)"));
+            }
+        }
         let elem = want.unwrap_or_else(|| Self::join_types(&tys));
         for (it, t) in items.iter().zip(&tys) {
             self.coerce(it, t, &elem);
@@ -1465,11 +1603,15 @@ impl<'a> Checker<'a> {
         let mut vts = Vec::new();
         for (k, v) in pairs {
             let kt = self.value_with(k, wk.as_ref());
-            if matches!(kt, Type::List(_) | Type::Dict(..) | Type::Vec2) {
+            if matches!(kt, Type::List(_) | Type::Dict(..)) || kt.is_value() {
                 self.error(k.span, format!("`{kt}` cannot be used as a dict key (unhashable)"));
             }
             kts.push(kt);
-            vts.push(self.value_with(v, wv.as_ref()));
+            let vt = self.value_with(v, wv.as_ref());
+            if vt.is_value() {
+                self.error(v.span, format!("a {vt} cannot be stored in a dynamic value (structs and vectors only live in typed locals)"));
+            }
+            vts.push(vt);
         }
         let kt = wk.unwrap_or_else(|| Self::join_types(&kts));
         let vt = wv.unwrap_or_else(|| Self::join_types(&vts));
@@ -1483,8 +1625,8 @@ impl<'a> Checker<'a> {
     fn unary(&mut self, e: &Expr, op: UnOp, t: &Type, c: Option<ConstValue>) -> Type {
         match op {
             UnOp::Not => {
-                if *t == Type::Vec2 {
-                    self.error(e.span, "a Vec2 has no truth value");
+                if t.is_value() {
+                    self.error(e.span, format!("a {t} has no truth value"));
                 }
                 if let Some(c) = c {
                     self.set_const(e.id, Some(ConstValue::Bool(!c.truthy())));
@@ -1518,8 +1660,11 @@ impl<'a> Checker<'a> {
 
     fn binary(&mut self, e: &Expr, op: BinOp, l: &Expr, r: &Expr) -> Type {
         if matches!(op, BinOp::Is | BinOp::IsNot) {
-            self.value_with(l, None);
+            let lt = self.value_with(l, None);
             self.value_with(r, None);
+            if lt.is_value() && !matches!(lt, Type::OptStruct(_)) {
+                self.error(l.span, format!("a {lt} is never null"));
+            }
             if !matches!(r.kind, ExprKind::Null) {
                 self.error(r.span, "only `is null` and `is not null` are supported yet");
             }
@@ -1543,12 +1688,18 @@ impl<'a> Checker<'a> {
     fn binop_type(&mut self, op: BinOp, l: &Type, r: &Type, span: Span, rconst: Option<&ConstValue>) -> Type {
         match op {
             BinOp::And | BinOp::Or => {
-                if *l == Type::Vec2 || *r == Type::Vec2 {
-                    self.error(span, "a Vec2 has no truth value");
+                if let Some(v) = [l, r].into_iter().find(|t| t.is_value()) {
+                    self.error(span, format!("a {v} has no truth value"));
                 }
                 if *l == Type::Bool && *r == Type::Bool { Type::Bool } else { Type::Any }
             }
             BinOp::Eq | BinOp::Ne => {
+                let null_test = (matches!(l, Type::OptStruct(_) | Type::Struct(_)) && *r == Type::Null)
+                    || (matches!(r, Type::OptStruct(_) | Type::Struct(_)) && *l == Type::Null);
+                if !null_test && (matches!(l, Type::Struct(_) | Type::OptStruct(_) | Type::VecN(_)) || matches!(r, Type::Struct(_) | Type::OptStruct(_) | Type::VecN(_))) {
+                    self.error(span, format!("`{}` is not supported between `{l}` and `{r}` (compare the fields, or a struct with `null`)", op.symbol()));
+                    return Type::Bool;
+                }
                 let ok = matches!(l, Type::Any | Type::Null)
                     || matches!(r, Type::Any | Type::Null)
                     || (l.is_numeric() && r.is_numeric())
@@ -1559,8 +1710,8 @@ impl<'a> Checker<'a> {
                 Type::Bool
             }
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                let ok = *l == Type::Any && *r != Type::Vec2
-                    || *r == Type::Any && *l != Type::Vec2
+                let ok = *l == Type::Any && !r.is_value()
+                    || *r == Type::Any && !l.is_value()
                     || (l.is_numeric() && r.is_numeric())
                     || (*l == Type::Str && *r == Type::Str);
                 if !ok {
@@ -1570,7 +1721,7 @@ impl<'a> Checker<'a> {
             }
             BinOp::In | BinOp::NotIn => {
                 let ok = match r {
-                    Type::Any | Type::List(_) | Type::Dict(..) => *l != Type::Vec2,
+                    Type::Any | Type::List(_) | Type::Dict(..) => !l.is_value(),
                     Type::Str => matches!(l, Type::Str | Type::Any),
                     _ => false,
                 };
@@ -1588,8 +1739,8 @@ impl<'a> Checker<'a> {
 
     fn arith_type(&mut self, op: BinOp, l: &Type, r: &Type, span: Span, rconst: Option<&ConstValue>) -> Type {
         if *l == Type::Any || *r == Type::Any {
-            if *l == Type::Vec2 || *r == Type::Vec2 {
-                self.error(span, "a Vec2 cannot be combined with a dynamic value in B1");
+            if let Some(v) = [l, r].into_iter().find(|t| t.is_value()) {
+                self.error(span, format!("a {v} cannot be combined with a dynamic value in B1"));
             }
             return Type::Any;
         }
@@ -1613,6 +1764,7 @@ impl<'a> Checker<'a> {
             (Type::List(a), Type::Int) | (Type::Int, Type::List(a)) if op == BinOp::Mul => Some(Type::List(a.clone())),
             (Type::Vec2, Type::Vec2) if add_sub => Some(Type::Vec2),
             (Type::Vec2, b) | (b, Type::Vec2) if op == BinOp::Mul && b.is_numeric() => Some(Type::Vec2),
+            (Type::Vec2, b) if op == BinOp::Div && b.is_numeric() => Some(Type::Vec2),
             _ => None,
         };
         match res {
@@ -1659,8 +1811,35 @@ impl<'a> Checker<'a> {
             return Type::Any;
         }
         let ot = self.value_with(obj, None);
-        match (&ot, field.name.as_str()) {
+        self.field_type(&ot, field)
+    }
+
+    /// The type of `obj.field` for an `obj` of type `ot` (reports an error at the field).
+    fn field_type(&mut self, ot: &Type, field: &Ident) -> Type {
+        let elem = |n: &str| ["x", "y", "z", "w"].iter().position(|x| *x == n);
+        match (ot, field.name.as_str()) {
             (Type::Vec2, "x" | "y") => Type::Float,
+            (Type::VecN(n), f) if elem(f).is_some_and(|i| i < *n as usize) => Type::Float,
+            (Type::Struct(n) | Type::OptStruct(n), f) => {
+                let Some(lay) = structs::layout_of(self.api, n) else {
+                    self.error(field.span, format!("unknown struct `{n}`"));
+                    return Type::Any;
+                };
+                match lay.field(f) {
+                    None => {
+                        let names: Vec<&str> = lay.fields.iter().map(|x| x.name.as_str()).collect();
+                        self.error(field.span, format!("struct `{n}` has no field `{f}` (fields: {})", names.join(", ")));
+                        Type::Any
+                    }
+                    Some((_, fl)) => match Self::field_value_type(&fl.kind) {
+                        Some(t) => t,
+                        None => {
+                            self.error(field.span, format!("field `{f}` of `{n}` is an array of {} {} that Buke cannot access yet", fl.count, fl.prim));
+                            Type::Any
+                        }
+                    },
+                }
+            }
             (Type::Any, _) => {
                 self.error(field.span, "attribute access on dynamic values is not supported yet");
                 Type::Any
@@ -1669,6 +1848,34 @@ impl<'a> Checker<'a> {
                 self.error(field.span, format!("type `{ot}` has no attribute `{}`", field.name));
                 Type::Any
             }
+        }
+    }
+
+    /// The Buke type of a struct field (`None`: opaque array).
+    fn field_value_type(kind: &FieldKind) -> Option<Type> {
+        match kind {
+            FieldKind::Scalar(t) => Some(t.clone()),
+            FieldKind::Vec(2) => Some(Type::Vec2),
+            FieldKind::Vec(n) => Some(Type::VecN(*n)),
+            FieldKind::Opaque => None,
+        }
+    }
+
+    /// An assignment to `target` (an attribute chain): the root must be a mutable local.
+    fn check_place(&mut self, target: &Expr) {
+        let mut cur = target;
+        while let ExprKind::Attr(o, _) = &cur.kind {
+            cur = o;
+        }
+        match &cur.kind {
+            ExprKind::Name(n) => match self.lookup(n) {
+                Some(Binding { kind: BKind::Local(_), mutable: true, .. }) => {}
+                Some(Binding { kind: BKind::Local(_), .. } | Binding { kind: BKind::Const(_), .. }) => {
+                    self.error(target.span, format!("cannot assign to a field of the constant `{n}`"));
+                }
+                _ => self.error(target.span, format!("cannot assign to a field of `{n}` (only fields of local variables can be assigned)")),
+            },
+            _ => self.error(target.span, "cannot assign to a field of a temporary value (store it in a variable first)"),
         }
     }
 
@@ -1732,6 +1939,7 @@ impl<'a> Checker<'a> {
                     }
                     BKind::Builtin(bi) => self.call_builtin(e, bi, args),
                     BKind::EngineFn(ns, name) => self.call_engine(e, &ns, &name, args),
+                    BKind::StructType(sn) => self.call_struct_ctor(e, &sn, args),
                     BKind::Namespace(_) => {
                         self.error(callee.span, format!("`{n}` is a namespace, not a function"));
                         self.check_args_loosely(args);
@@ -1767,6 +1975,253 @@ impl<'a> Checker<'a> {
                 Type::Any
             }
         }
+    }
+
+    // ---- structs and the engine binder -----------------------------------------------------
+
+    /// `Name(args)` for an engine struct: positional in field order and/or keywords.
+    fn call_struct_ctor(&mut self, e: &Expr, name: &str, args: &[Arg]) -> Type {
+        let ty = Type::Struct(name.to_string());
+        let Some(lay) = structs::layout_of(self.api, name) else {
+            self.error(e.span, format!("unknown struct `{name}`"));
+            self.check_args_loosely(args);
+            return Type::Any;
+        };
+        let nf = lay.fields.len();
+        let mut slot: Vec<Option<usize>> = vec![None; nf];
+        let mut ok = true;
+        let mut positional = 0usize;
+        for (i, a) in args.iter().enumerate() {
+            let field = match &a.name {
+                None => {
+                    let k = positional;
+                    positional += 1;
+                    if k < nf {
+                        Some(k)
+                    } else {
+                        self.error(a.value.span, format!("too many arguments: `{name}` has {nf} field{}", if nf == 1 { "" } else { "s" }));
+                        None
+                    }
+                }
+                Some(kw) => match lay.field(&kw.name) {
+                    Some((k, _)) => Some(k),
+                    None => {
+                        let names: Vec<&str> = lay.fields.iter().map(|x| x.name.as_str()).collect();
+                        self.error(kw.span, format!("struct `{name}` has no field `{}` (fields: {})", kw.name, names.join(", ")));
+                        None
+                    }
+                },
+            };
+            match field {
+                Some(k) if slot[k].is_some() => {
+                    let at = a.name.as_ref().map(|n| n.span).unwrap_or(a.value.span);
+                    self.error(at, format!("`{}` was given twice", lay.fields[k].name));
+                    ok = false;
+                }
+                Some(k) => slot[k] = Some(i),
+                None => ok = false,
+            }
+        }
+        for (i, a) in args.iter().enumerate() {
+            let fi = slot.iter().position(|s| *s == Some(i));
+            let fty = fi.and_then(|k| Self::field_value_type(&lay.fields[k].kind));
+            match (fi, fty) {
+                (_, Some(t)) => {
+                    let at = self.value_with(&a.value, Some(&t));
+                    self.coerce(&a.value, &at, &t);
+                }
+                (Some(k), None) => {
+                    self.value_with(&a.value, None);
+                    let f = &lay.fields[k];
+                    self.error(a.value.span, format!("field `{}` of `{name}` is an array of {} {} that Buke cannot set yet", f.name, f.count, f.prim));
+                    ok = false;
+                }
+                (None, None) => {
+                    self.value_with(&a.value, None);
+                }
+            }
+        }
+        if ok {
+            self.ctors.insert(e.id, slot);
+        }
+        ty
+    }
+
+    /// The `(namespace, function)` an engine call's callee refers to.
+    fn engine_callee(&self, callee: &Expr) -> Option<(String, String)> {
+        match &callee.kind {
+            ExprKind::Name(n) => match self.lookup(n)?.kind {
+                BKind::EngineFn(a, b) => Some((a, b)),
+                _ => None,
+            },
+            ExprKind::Attr(..) => match self.try_path(callee)? {
+                PathRes::Func(a, b) => Some((a, b)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// A struct-type argument (`Transform` in `world.get(e, Transform)`): the struct name.
+    fn type_arg(&mut self, a: &Arg, q: &str) -> Option<String> {
+        if let ExprKind::Name(n) = &a.value.kind
+            && let Some(Binding { kind: BKind::StructType(s), .. }) = self.lookup(n)
+        {
+            self.set_sym(a.value.id, Symbol::StructType(s.clone()));
+            return Some(s);
+        }
+        self.value_with(&a.value, None);
+        self.error(a.value.span, format!("`{q}` expects a struct type here (for example `Transform`), not a value"));
+        None
+    }
+
+    /// `name` must be a component (it has an id) and fit the marshal scratch.
+    fn check_component(&mut self, span: Span, name: &str, q: &str) -> bool {
+        let Some(lay) = structs::layout_of(self.api, name) else {
+            self.error(span, format!("unknown struct `{name}`"));
+            return false;
+        };
+        if lay.component.is_none() {
+            self.error(span, format!("`{name}` is not a component (it has no component id), so `{q}` cannot use it"));
+            return false;
+        }
+        self.check_scratch(span, name)
+    }
+
+    fn check_scratch(&mut self, span: Span, name: &str) -> bool {
+        match structs::layout_of(self.api, name) {
+            Some(l) if l.size > structs::SCRATCH_CAP => {
+                self.error(span, format!("struct `{name}` is {} bytes, more than the {} byte marshal scratch", l.size, structs::SCRATCH_CAP));
+                false
+            }
+            _ => true,
+        }
+    }
+
+    /// The event whose payload is `name` must exist.
+    fn check_event(&mut self, span: Span, name: &str) -> bool {
+        if !self.check_scratch(span, name) {
+            return false;
+        }
+        match structs::event_for_struct(self.api, name) {
+            Ok(_) => true,
+            Err(m) => {
+                self.error(span, m);
+                false
+            }
+        }
+    }
+
+    /// The high-level `engine.world.*` / `engine.events.*` calls (the binder): struct values
+    /// and type names instead of component ids and pointers.
+    fn call_binder(&mut self, e: &Expr, ns: &str, name: &str, args: &[Arg]) -> Type {
+        let q = format!("{ns}.{name}");
+        let fallback = match (ns, name) {
+            ("engine.world", "get") => Type::Any,
+            ("engine.world", "has") => Type::Bool,
+            ("engine.world", "query") => Type::List(Box::new(Type::Entity)),
+            ("engine.events", "send") => Type::Void,
+            _ => Type::Int,
+        };
+        if let Some(a) = args.iter().find(|a| a.name.is_some()) {
+            let sp = a.name.as_ref().map(|n| n.span).unwrap_or(e.span);
+            self.error(sp, format!("keyword arguments are not supported for engine function `{q}`"));
+        }
+        let want = match name {
+            "get" | "set" | "insert" | "remove" | "has" => 2,
+            "read" => 1,
+            _ => 1,
+        };
+        if args.len() != want {
+            let hint = if matches!(name, "get" | "set" | "insert" | "remove" | "has" | "query" | "send" | "count" | "read") {
+                " (raw component ids and pointers are not supported; pass the struct type or value)"
+            } else {
+                ""
+            };
+            self.error(e.span, format!("`{q}` takes {} but {} {} given{hint}", arity_text(want, want), args.len(), was_were(args.len())));
+            self.check_args_loosely(args);
+            return fallback;
+        }
+        let entity_arg = |this: &mut Self, a: &Arg| {
+            let t = this.value_with(&a.value, Some(&Type::Entity));
+            this.coerce(&a.value, &t, &Type::Entity);
+        };
+        match (ns, name) {
+            ("engine.world", "get") => {
+                entity_arg(self, &args[0]);
+                match self.type_arg(&args[1], &q) {
+                    Some(n) if self.check_component(args[1].value.span, &n, &q) => Type::OptStruct(n),
+                    _ => Type::Any,
+                }
+            }
+            ("engine.world", "has" | "remove") => {
+                entity_arg(self, &args[0]);
+                if let Some(n) = self.type_arg(&args[1], &q) {
+                    self.check_component(args[1].value.span, &n, &q);
+                }
+                if name == "has" { Type::Bool } else { Type::Int }
+            }
+            ("engine.world", "set" | "insert") => {
+                entity_arg(self, &args[0]);
+                let t = self.value_with(&args[1].value, None);
+                match &t {
+                    Type::Struct(n) | Type::OptStruct(n) => {
+                        let n = n.clone();
+                        self.check_component(args[1].value.span, &n, &q);
+                    }
+                    other => self.error(args[1].value.span, format!("`{q}` expects a component value (for example `Transform(...)`), found `{other}`")),
+                }
+                Type::Int
+            }
+            ("engine.world", "query") => {
+                if let Some(n) = self.type_arg(&args[0], &q) {
+                    self.check_component(args[0].value.span, &n, &q);
+                }
+                Type::List(Box::new(Type::Entity))
+            }
+            ("engine.events", "send") => {
+                let t = self.value_with(&args[0].value, None);
+                match &t {
+                    Type::Struct(n) => {
+                        let n = n.clone();
+                        self.check_event(args[0].value.span, &n);
+                    }
+                    other => self.error(args[0].value.span, format!("`{q}` expects an event value (for example `Score(points = 1)`), found `{other}`")),
+                }
+                Type::Void
+            }
+            ("engine.events", "count") => {
+                if let Some(n) = self.type_arg(&args[0], &q) {
+                    self.check_event(args[0].value.span, &n);
+                }
+                Type::Int
+            }
+            _ => {
+                self.check_args_loosely(args);
+                self.error(e.span, "`events.read(T)` can only be used as `for ev in events.read(T):`");
+                Type::Any
+            }
+        }
+    }
+
+    /// `for ev in events.read(T):` — returns the event payload struct.
+    fn events_read_loop(&mut self, iter: &Expr) -> Option<Option<String>> {
+        let ExprKind::Call { callee, args } = &iter.kind else { return None };
+        let (ns, name) = self.engine_callee(callee)?;
+        if (ns.as_str(), name.as_str()) != ("engine.events", "read") {
+            return None;
+        }
+        self.set_sym(callee.id, Symbol::EngineFn { namespace: ns, name });
+        if args.len() != 1 || args[0].name.is_some() {
+            self.error(iter.span, "`events.read` takes exactly one argument, the event struct (for example `events.read(Score)`)");
+            self.check_args_loosely(args);
+            return Some(None);
+        }
+        let Some(n) = self.type_arg(&args[0], "engine.events.read") else { return Some(None) };
+        if !self.check_event(args[0].value.span, &n) {
+            return Some(None);
+        }
+        Some(Some(n))
     }
 
     fn arity_error(&mut self, e: &Expr, name: &str, min: usize, max: usize, given: usize) {
@@ -1858,6 +2313,9 @@ impl<'a> Checker<'a> {
             self.check_args_loosely(args);
             return Type::Any;
         };
+        if structs::is_binder(ns, name) {
+            return self.call_binder(e, ns, name, args);
+        }
         let params = f.params.clone();
         let results = f.results.clone();
         let q = format!("{ns}.{name}");
@@ -1913,6 +2371,8 @@ impl<'a> Checker<'a> {
         let want = match b {
             Builtin::Print => None,
             Builtin::Max | Builtin::Min | Builtin::Vec2 => Some(2),
+            Builtin::Vec3 => Some(3),
+            Builtin::Vec4 => Some(4),
             Builtin::GcCollect => Some(0),
             _ => Some(1),
         };
@@ -1932,6 +2392,8 @@ impl<'a> Checker<'a> {
                 Builtin::Int | Builtin::Len | Builtin::TypeOf => Type::Int,
                 Builtin::Float => Type::Float,
                 Builtin::Vec2 => Type::Vec2,
+                Builtin::Vec3 => Type::VecN(3),
+                Builtin::Vec4 => Type::VecN(4),
                 Builtin::Max | Builtin::Min | Builtin::Abs => Type::Any,
             };
         }
@@ -1940,12 +2402,17 @@ impl<'a> Checker<'a> {
             Builtin::GcCollect => Type::Void,
             Builtin::Print => {
                 for (a, t) in args.iter().zip(&tys) {
-                    self.coerce(&a.value, t, &Type::Any);
+                    // value types print as their text
+                    if !t.is_value() {
+                        self.coerce(&a.value, t, &Type::Any);
+                    }
                 }
                 Type::Void
             }
             Builtin::Repr | Builtin::Str | Builtin::TypeOf => {
-                if let Some(a) = a0 {
+                if let Some(a) = a0
+                    && (b == Builtin::TypeOf || !tys[0].is_value())
+                {
                     self.coerce(a, &tys[0], &Type::Any);
                 }
                 if b == Builtin::TypeOf { Type::Int } else { Type::Str }
@@ -1988,11 +2455,15 @@ impl<'a> Checker<'a> {
                     Type::Any
                 }
             },
-            Builtin::Vec2 => {
+            Builtin::Vec2 | Builtin::Vec3 | Builtin::Vec4 => {
                 for (a, t) in args.iter().zip(&tys) {
                     self.coerce(&a.value, t, &Type::Float);
                 }
-                Type::Vec2
+                match b {
+                    Builtin::Vec2 => Type::Vec2,
+                    Builtin::Vec3 => Type::VecN(3),
+                    _ => Type::VecN(4),
+                }
             }
         }
     }
@@ -2019,6 +2490,8 @@ impl<'a> Checker<'a> {
             (Type::Dict(..), "len") => Some((Method::DictLen, vec![], 0, Type::Int)),
             (Type::Str, "len") => Some((Method::StrLen, vec![], 0, Type::Int)),
             (Type::Vec2, "length") => Some((Method::Vec2Length, vec![], 0, Type::Float)),
+            (Type::Vec2, "normalized") => Some((Method::Vec2Normalized, vec![], 0, Type::Vec2)),
+            (Type::Vec2, "dot") => Some((Method::Vec2Dot, vec![Type::Vec2], 1, Type::Float)),
             (Type::Any, "push") => Some((Method::ListPush, vec![Type::Any], 1, Type::Void)),
             (Type::Any, "pop") => Some((Method::ListPop, vec![Type::Int], 0, Type::Any)),
             (Type::Any, "copy") => Some((Method::ListCopy, vec![], 0, Type::Any)),

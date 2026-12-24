@@ -71,6 +71,9 @@ pub struct ScriptCache {
     stats: CacheStats,
     modules: HashMap<[u8; 32], (Vec<u8>, Module)>,
     packages: HashMap<[u8; 32], (Vec<u8>, Package)>,
+    /// Compiled Buke programs, memory only. See [`ScriptCache::compile_buke_with`].
+    #[cfg(feature = "buke")]
+    buke: HashMap<[u8; 32], std::sync::Arc<buke::CompiledBuke>>,
     mem_bytes: usize,
     #[cfg(not(target_family = "wasm"))]
     disk: Disk,
@@ -83,6 +86,8 @@ impl ScriptCache {
             stats: CacheStats::default(),
             modules: HashMap::new(),
             packages: HashMap::new(),
+            #[cfg(feature = "buke")]
+            buke: HashMap::new(),
             mem_bytes: 0,
             #[cfg(not(target_family = "wasm"))]
             disk: Disk::Unresolved,
@@ -109,6 +114,8 @@ impl ScriptCache {
     pub fn clear_memory(&mut self) {
         self.modules.clear();
         self.packages.clear();
+        #[cfg(feature = "buke")]
+        self.buke.clear();
         self.mem_bytes = 0;
     }
 
@@ -178,6 +185,76 @@ impl ScriptCache {
         self.charge(bytes.len());
         self.packages.insert(key, (bytes.to_vec(), p.clone()));
         Ok(p)
+    }
+}
+
+/// Identifies the Buke compiler's output format in cache keys. Bump it whenever the `buke`
+/// crate changes what it generates (the crate's own version is not reachable from here); the
+/// cache is memory only, so a stale value can only matter within one process.
+#[cfg(feature = "buke")]
+const BUKE_COMPILER_VERSION: &str = "buke-b2-2";
+
+#[cfg(feature = "buke")]
+impl ScriptCache {
+    /// [`compile_buke_with`](Self::compile_buke_with) for a game script (no mod id): the
+    /// verified module and its GC root maps.
+    pub fn compile_buke(
+        &mut self,
+        name: &str,
+        src: &str,
+        api: &efevm::api::ApiIndex,
+    ) -> Result<(Module, std::sync::Arc<buke::abi::RootMaps>), buke::BukeError> {
+        let c = self.compile_buke_with(name, src, api, None)?;
+        Ok((c.module.clone(), std::sync::Arc::new(c.roots.clone())))
+    }
+
+    /// Memory-cached compile of the Buke program `src` (module name `name`) against `api`, as
+    /// part of the mod `mod_id` if given. The whole [`buke::CompiledBuke`] is cached, so a hit
+    /// keeps the `@component` declarations.
+    ///
+    /// The key is blake3 over a `buke-cache` prefix, [`CACHE_FORMAT`], the compiler version,
+    /// `name`, the mod id, the text and `api.hash()`. There is deliberately no disk entry: a
+    /// Buke compile is fast, so a `.roots` sidecar would only add a second file to keep in step
+    /// with the `.efvm` and to account in the size-cap eviction (which scans the
+    /// `.efvm`/`.deps` pairs). With `CacheConfig::memory == false` every call compiles.
+    pub fn compile_buke_with(
+        &mut self,
+        name: &str,
+        src: &str,
+        api: &efevm::api::ApiIndex,
+        mod_id: Option<&str>,
+    ) -> Result<std::sync::Arc<buke::CompiledBuke>, buke::BukeError> {
+        let key = if self.config.memory {
+            let mut h = blake3::Hasher::new();
+            h.update(b"buke-cache\0");
+            h.update(&CACHE_FORMAT.to_le_bytes());
+            h.update(BUKE_COMPILER_VERSION.as_bytes());
+            h.update(b"\0");
+            h.update(name.as_bytes());
+            h.update(b"\0");
+            // a mod id is never empty, so "no mod" has its own spelling
+            h.update(mod_id.unwrap_or("").as_bytes());
+            h.update(b"\0");
+            h.update(src.as_bytes());
+            h.update(&api.hash().to_le_bytes());
+            let key = *h.finalize().as_bytes();
+            if let Some(c) = self.buke.get(&key) {
+                self.stats.mem_hits += 1;
+                return Ok(c.clone());
+            }
+            self.stats.mem_misses += 1;
+            Some(key)
+        } else {
+            None
+        };
+        self.stats.compiles += 1;
+        let opts = buke::CompileOptions { mod_id: mod_id.map(str::to_string) };
+        let compiled = std::sync::Arc::new(buke::compile_with(src, &format!("{name}.buke"), api, &opts)?);
+        if let Some(key) = key {
+            self.charge(src.len() * 16 + 4096);
+            self.buke.insert(key, compiled.clone());
+        }
+        Ok(compiled)
     }
 }
 

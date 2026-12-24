@@ -6,6 +6,8 @@ Durum: Tasarım ve Doğrulanmış Mimari Spesifikasyonu (v1.2, 2026-11-25: GC ve
 Hedef: `efeengine` (`efevm` + `efevm-jit` + `efemod` + `wasm32`) üzerinde çalışan, Python ve GDScript sözdizimine sahip, güvenli (sandboxed), yüksek performanslı **genel amaçlı** dil; aynı zamanda oyun/mod dili ve **REPL geliştirici konsolu** dili.  
 Dosya uzantısı: `.buke`
 
+> **Uygulama durumu (2026-12-04): B2 tamamlandı** (`@script`, `@component`, `@event`, `@provide`, `LoadInput::Buke`, `ScriptCache::compile_buke`, `efescript pack`, `examples/coin_dash_buke`). B3 ve sonrası başlamadı.
+
 ---
 
 ## 1. Motivasyon ve Tasarım İlkeleri
@@ -460,6 +462,9 @@ Motor, `HostRegistry<ScriptHost>` içine `buke` (v1, owner `engine`) ad alanın�
 
 > **Durum (2026-11-25):** B0 ve B1 uygulandı. B0: `fiber_frames`, `Caller::charge`, `BukeHeap`, `buke.*` ad alanı ve yield ile tetiklenen kesin GC (`crates/core/src/engine/scripting/buke_rt.rs`, `buke_api.rs`). B1: `crates/buke` (lexer, parser, kademeli tip denetleyici, kod üretici, REPL derleyicisi), `ReplSession` ve `Engine::load_buke` (`repl.rs`) ve hata ayıklama menüsündeki Console sekmesi. B1'de bu belgeden farklar: her fonksiyon VM düzeyinde tek tip bir `Any` ABI kullanır; `Vec2` yalnızca tipli yerel değişkendir (yazdırılamaz, saklanamaz); REPL içe aktarımlarını (tüm API dizini) ilk girdide sabitler; `Script.state` kökleri henüz izlenmez (B2).
 
+> **B2 (tamamlandı, 2026-12-04):** `@provide`'ın bugün kabul ettikleri ve Bölüm 5'ten farkları:
+> parametreler `int`/`i32`/`i64`/`u32`/`float`/`f32`/`f64`/`bool`/`Entity`/`str`; sonuç `str` dışında bunlardan biri ya da hiç (efevm yalnızca skaler sonuca izin verir). `bytes` ve struct parametreleri ile struct sonuçları B3'e ertelendi. `u32` modüller arasında `i32` olarak geçer; `i32`/`u32`'ye sığmayan bir sonuç trap verir. `str` argümanları `0x0100` adresindeki 1 KiB scratch'i paylaşır (Bölüm 5.4'teki `0x4500` bölgesi değil). Docstring (satırlara yayılabilen `"""..."""` de olur) provide'ın doc alanı olur. Başka bir modun bileşeni `from <mod id> import Ad` ile içe aktarılır.
+
 - **B0 — `efevm` Kancaları ve `BukeHeap` (`crates/efevm`, `crates/core`):** `Instance::fiber_frames` + `Caller::charge` eklenmesi; 64-bit NaN-box yardımcıları (20-bit slot / 28-bit jenerasyon), `BukeHeap` (jenerasyonlu slotlar, `str`/`List`/`Dict`, kota kontrolü), yield tetiklemeli kesin GC (Bölüm 4.2), `"buke"` izin muafiyeti ve `buke.*` host fonksiyonlarının birim + JIT paniksizlik testleri.
 - **B1 — `crates/buke` Çekirdek Derleyici + REPL (ilk kilometre taşı):** Girinti duyarlı hata kurtarmalı lexer/parser; `Any` + statik tipler (NaN kanonikleştirme dahil); `str`, `List`, `Dict`; fonksiyonlar; `if`/`while`/`for`/`match`; `print`/`repr`; `engine.*` çağrıları; GC kök haritaları; `ReplSession` (Bölüm 5.6) ve debug menüsünde konsol. Sınıflar, kapanışlar, `@provide` ve coroutine'ler henüz yok.
 - **B2 — `@script` ve Mod'lar:** `.efapi` bağlayıcı, `@script` (`Script.state` köprüsü), `@component`, `@event`, `@provide` (Section 13/14 kopya ABI sarmalayıcıları), `LoadInput::Buke`, `ScriptCache::compile_buke`, `efescript pack` ve `examples/coin_dash_buke`.
@@ -484,7 +489,7 @@ Belgedeki kod referansları depoya karşı kontrol edildi.
 
 ## 9. Örnek: coin_dash (script ve mod yolu)
 
-Büke henüz yok; bu bölüm coin_dash'in v1.2 tasarımında nasıl görüneceğini, bugünkü .efa örnekleriyle (`examples/coin_dash_scripts`, `examples/coin_dash_mods`) karşılaştırarak gösterir. `examples/coin_dash_buke` kilometre taşının (B2) hedefidir.
+Bu bölüm coin_dash'in v1.2 tasarımında nasıl göründüğünü .efa örnekleriyle (`examples/coin_dash_scripts`, `examples/coin_dash_mods`) karşılaştırarak gösterir. Listeler tasarım taslağıdır (bazıları modun kendi dosyalarını içe aktarma ya da `Vec2` metotları gibi B3 özelliklerini kullanır); çalışan B2 sürümü `examples/coin_dash_buke`'dir.
 
 ### 9.1 Script yolu (oyun script'leri, coin_dash_scripts gibi)
 
@@ -580,9 +585,14 @@ var round := 0
 var needed := 0
 
 @provide
-func player_pos() -> Vec2:
-    """Where the player is, in world units."""
-    return world.get(player.entity, Transform).position
+func player_x() -> f32:
+    """The x position of the player, in world units."""
+    return world.get(player.entity, Transform).position.x
+
+@provide
+func player_y() -> f32:
+    """The y position of the player, in world units."""
+    return world.get(player.entity, Transform).position.y
 
 @provide
 func pickup(value: int):
@@ -605,7 +615,7 @@ func init():
 # mods/dash_coins/src/main.buke: a different author's mod
 from engine import world, events, random, Transform, Sprite
 from game import texture
-from dash_core import player_pos, pickup, RoundStarted   # needs [dependencies] dash_core = "^1"
+from dash_core import player_x, player_y, pickup, RoundStarted   # needs [dependencies] dash_core = "^1"
 
 var coins: List[Entity] = []          # lives in dash_coins' own heap
 
@@ -616,13 +626,15 @@ func frame(dt: float):
             world.insert(e, Transform(position = Vec2(random.f32() * 300.0, random.f32() * 200.0)))
             world.insert(e, Sprite(texture("coin_sheet.png"), size = Vec2(12.0, 12.0)))
             coins.push(e)
-    var p := player_pos()             # a call into dash_core; Vec2 is copied back
+    var p := Vec2(player_x(), player_y())   # two calls into dash_core
     for c in coins.copy():
         if (world.get(c, Transform).position - p).length() < 10.0:
             world.despawn(c)
             coins.remove(c)
             pickup(1)
 ```
+
+`@provide` yalnızca skaler döndürür, bu yüzden konum iki fonksiyondur; struct döndüren `@provide` (`player_pos() -> Vec2`) B3'e ertelendi.
 
 ### 9.3 Farklar
 

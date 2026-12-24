@@ -265,6 +265,9 @@ impl Engine {
         let (msg_tx, msg_rx) = flume::unbounded();
         let exec = Executor::new(resolve_threads(cfg.threads, headless));
         let mut schedule = Schedule::new();
+        // The reload check runs in `PreUpdate` so it keeps running while the game is frozen in the
+        // editor (`docs/IN_GAME_EDITOR.md`); it drives the throttle by real wall-clock time.
+        schedule.add(Stage::PreUpdate, Box::new(scripting::script_reload), "script_reload").order(order::INPUT + 20);
         // The script system runs first in `Update`; game systems added later run after it.
         schedule.add(Stage::Update, Box::new(scripting::script_system), "script_system").order(order::SCRIPTS);
         // Built-in systems: motion, hierarchy, render extract.
@@ -649,6 +652,17 @@ impl Engine {
                     .map_err(LoadError::Compile)?;
                 Loaded::Module(scripting.load_module_decoded(name, module)?)
             }
+            #[cfg(all(feature = "buke", feature = "efa"))]
+            LoadInput::Buke { name, files, root } => {
+                let src = files.read(root).map_err(LoadError::Io)?;
+                let scripting = &mut self.state.scripting;
+                let index = scripting.registry().index();
+                let (module, roots) = scripting.cache.compile_buke(name, &src, &index).map_err(LoadError::Buke)?;
+                // A module with an interface is refused here (`ScriptError::NotAMod`).
+                let id = scripting.load_module_decoded(name, module)?;
+                scripting.set_buke_roots(id, roots);
+                Loaded::Module(id)
+            }
             LoadInput::Efvm { name, bytes } => Loaded::Module(self.state.scripting.load_module(name, bytes)?),
             LoadInput::Package { label, bytes } => {
                 let b = self.state.scripting.read_built(label, bytes)?;
@@ -719,6 +733,14 @@ impl Engine {
                 #[cfg(not(feature = "efa"))]
                 Err(LoadError::CompilerDisabled)
             }
+            #[cfg(all(feature = "buke", feature = "efa"))]
+            "buke" => {
+                let (files, root) = efa::asm::FsSource::for_file(&display);
+                if !path.is_file() {
+                    return Err(LoadError::Io(format!("{display}: not a file")));
+                }
+                f(self, LoadInput::Buke { name: &stem, files: &files, root: &root })
+            }
             "efvm" => {
                 let bytes = std::fs::read(path).map_err(io)?;
                 f(self, LoadInput::Efvm { name: &stem, bytes: &bytes })
@@ -750,6 +772,8 @@ impl Engine {
         let reloaded = match input {
             #[cfg(feature = "efa")]
             LoadInput::Efa { name, .. } => return Err(LoadError::NotAMod(name.to_string())),
+            #[cfg(all(feature = "buke", feature = "efa"))]
+            LoadInput::Buke { name, .. } => return Err(LoadError::NotAMod(name.to_string())),
             LoadInput::Efvm { name, .. } => return Err(LoadError::NotAMod(name.to_string())),
             LoadInput::Package { label, bytes } => {
                 let b = scripting.read_built(label, bytes)?;
@@ -821,8 +845,8 @@ impl Engine {
         self.state.scripting.package_asset(id, path)
     }
 
-    /// Hot reload the game script `id` from its `.efa` source `path` (see [`Scripting::watch_source`]).
-    #[cfg(all(not(target_family = "wasm"), feature = "efa"))]
+    /// Hot reload the game script `id` from its `.efa` (or `.buke`) source `path` (see [`Scripting::watch_source`]).
+    #[cfg(all(not(target_family = "wasm"), any(feature = "efa", feature = "buke")))]
     pub fn watch_source(&mut self, id: ModuleId, path: impl AsRef<std::path::Path>) -> Result<(), ScriptError> {
         self.state.scripting.watch_source(id, path)
     }

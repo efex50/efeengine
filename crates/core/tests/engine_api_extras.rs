@@ -127,6 +127,7 @@ fn watch_source_recompiles_an_efa_script_with_its_use_files_in_place() {
     // a broken edit is logged and the old version keeps running
     std::fs::write(&main, "this is not efa\n").unwrap();
     set_mtime_ahead(&main, 20);
+    std::thread::sleep(std::time::Duration::from_millis(300));
     e.run_frames(30, 1.0 / 60.0);
     assert_eq!(*got.lock().unwrap(), [1, 2]);
     assert!(e.scripting().log_lines().any(|l| l.level == LogLevel::Error && l.text.contains("keeping the old version")));
@@ -135,6 +136,7 @@ fn watch_source_recompiles_an_efa_script_with_its_use_files_in_place() {
     // fixed again: reloaded under the same module id
     std::fs::write(&main, script("3")).unwrap();
     set_mtime_ahead(&main, 30);
+    std::thread::sleep(std::time::Duration::from_millis(300));
     e.run_frames(30, 1.0 / 60.0);
     assert_eq!(*got.lock().unwrap(), [1, 2, 3]);
     let _ = std::fs::remove_dir_all(dir);

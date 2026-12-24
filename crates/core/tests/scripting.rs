@@ -499,6 +499,7 @@ fn hot_reload_swaps_the_module_and_resets_script_state() {
     let touch = |t: std::time::SystemTime| std::fs::File::options().write(true).open(&path).unwrap().set_modified(t).unwrap();
     std::fs::write(&path, b"not a module").unwrap();
     touch(later);
+    std::thread::sleep(std::time::Duration::from_millis(300));
     e.run_frames(3, 0.3);
     assert_eq!(e.world().get::<&Transform>(ent).unwrap().position.x, 6.0);
     assert_eq!(errors(&e).iter().filter(|l| l.contains("reload failed")).count(), 1, "{:?}", errors(&e));
@@ -506,6 +507,7 @@ fn hot_reload_swaps_the_module_and_resets_script_state() {
     // a good file: swapped, state reset to 0, new behaviour (+10)
     std::fs::write(&path, mover(&e, 10.0).encode()).unwrap();
     touch(later + std::time::Duration::from_secs(60));
+    std::thread::sleep(std::time::Duration::from_millis(300));
     e.run_frames(1, 0.3);
     assert_eq!(e.world().get::<&Transform>(ent).unwrap().position.x, 16.0);
     assert_eq!(e.world().get::<&Script>(ent).unwrap().state, 1, "reset to 0, then one call");

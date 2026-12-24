@@ -4,6 +4,7 @@
 //! id (see `check::Checked`).
 
 use crate::diag::Span;
+use efevm::Prim;
 
 /// Dense node id. Index side tables with [`ExprId::idx`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -27,6 +28,102 @@ pub struct Program {
     pub stmts: Vec<Stmt>,
     /// Ids are `0..node_count`.
     pub node_count: u32,
+    /// `@script` classes found by [`crate::class::lower`] (empty until it ran).
+    pub scripts: Vec<ScriptInfo>,
+    /// `@component` classes found by [`crate::class::lower`]. They generate no code.
+    pub components: Vec<ComponentInfo>,
+    /// `@event` classes found by [`crate::class::lower`]. They generate no code.
+    pub events: Vec<RecordInfo>,
+    /// `@provide` functions found by [`crate::class::lower`] (mods only).
+    pub provides: Vec<ProvideInfo>,
+}
+
+/// A type that can cross modules in the signature of a `@provide` function.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AbiTy {
+    I64,
+    I32,
+    /// Lowered like `i32`; the value is zero-extended.
+    U32,
+    F64,
+    F32,
+    Bool,
+    Entity,
+    /// `(ptr, len)`; parameters only.
+    Str,
+}
+
+impl AbiTy {
+    /// The type as efevm's interface spells it (`u32` crosses as `i32`).
+    pub fn api(self) -> efevm::ApiType {
+        use efevm::ApiType;
+        match self {
+            AbiTy::I64 => ApiType::I64,
+            AbiTy::I32 | AbiTy::U32 => ApiType::I32,
+            AbiTy::F64 => ApiType::F64,
+            AbiTy::F32 => ApiType::F32,
+            AbiTy::Bool => ApiType::Bool,
+            AbiTy::Entity => ApiType::Entity,
+            AbiTy::Str => ApiType::Str,
+        }
+    }
+}
+
+/// A `@provide` function. The function itself stays an ordinary function of the same name; the
+/// code generator adds the wrapper with the typed signature.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProvideInfo {
+    pub name: String,
+    pub params: Vec<(String, AbiTy)>,
+    /// `None`: no result.
+    pub ret: Option<AbiTy>,
+    /// The docstring, or a generated one; never blank.
+    pub doc: String,
+    /// The span of the function name.
+    pub span: Span,
+}
+
+/// The data of a `@component` or `@event` class: a name and typed fields.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecordInfo {
+    /// The class name.
+    pub name: String,
+    /// The struct the name stands for in code: `mod:<id>/<Name>` for a component, `<Name>`
+    /// for an event.
+    pub struct_name: String,
+    pub doc: Option<String>,
+    pub fields: Vec<RecordField>,
+    /// The span of the class name.
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecordField {
+    pub name: String,
+    pub prim: Prim,
+    /// 1, or 2..=4 for `Vec2`/`Vec3`/`Vec4`.
+    pub count: u32,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ComponentInfo {
+    pub record: RecordInfo,
+    pub tracked: bool,
+}
+
+/// A lowered `@script` class: the names of the generated functions (see `class.rs`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScriptInfo {
+    /// The class name; also the name of the exported entry function.
+    pub class: String,
+    /// `Class$$new() -> List`: creates the instance (field initializers).
+    pub new_fn: String,
+    /// `Class$ready(self, entity)`, if the class defines `ready`.
+    pub ready_fn: Option<String>,
+    /// `Class$update(self, entity, dt)`, if the class defines `update`.
+    pub update_fn: Option<String>,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -85,6 +182,8 @@ pub enum StmtKind {
     /// `from a.b import x [as y], ...`.
     FromImport { path: Vec<Ident>, items: Vec<ImportItem> },
     Func(FuncDecl),
+    /// `[@decorator]* class Name:` (removed by [`crate::class::lower`] before checking).
+    Class(ClassDecl),
     /// `if`/`elif` arms in order, then the optional `else`.
     If { arms: Vec<(Expr, Block)>, else_body: Option<Block> },
     While { cond: Expr, body: Block },
@@ -104,10 +203,49 @@ pub struct ImportItem {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct FuncDecl {
+    /// `@name` lines above the `func` (`@provide`).
+    pub decorators: Vec<Decorator>,
     pub name: Ident,
     pub params: Vec<Param>,
     pub ret: Option<TypeExpr>,
     pub body: Block,
+}
+
+/// `@name` or `@name(args)`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Decorator {
+    pub name: Ident,
+    /// `None` without parentheses.
+    pub args: Option<Vec<Arg>>,
+    /// The span of the name.
+    pub span: Span,
+}
+
+/// `@script class Player:` and friends.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClassDecl {
+    pub name: Ident,
+    /// The decorators in source order (`script`, `component`, `event`, `provide`).
+    pub decorators: Vec<Decorator>,
+    /// The docstring (a string literal statement first in the body).
+    pub doc: Option<String>,
+    pub fields: Vec<ClassField>,
+    /// Methods have an implicit `self` (it is not in `params`).
+    pub methods: Vec<FuncDecl>,
+    pub span: Span,
+}
+
+/// `var name[: T][ := / = init]` or `name: T [= init]` in a class body.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClassField {
+    pub name: Ident,
+    pub ty: Option<TypeExpr>,
+    pub init: Option<Expr>,
+    /// `var x := e`.
+    pub infer: bool,
+    /// Declared with the `var` keyword.
+    pub has_var: bool,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -155,7 +293,11 @@ pub enum TypeKind {
     Str,
     Entity,
     Vec2,
+    Vec3,
+    Vec4,
     Any,
+    /// An engine struct or component by name (`Transform`); the checker resolves it.
+    Named(String),
     /// `List` (None) or `List[T]`.
     List(Option<Box<TypeExpr>>),
     /// `Dict` (None) or `Dict[K, V]`.

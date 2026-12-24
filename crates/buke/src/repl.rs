@@ -15,7 +15,7 @@ use crate::check::{ConstValue, SessionDefKind, SessionEnv};
 use crate::codegen::{self, Body, FuncOut, ImportSet, ReplCx, Shared, StrPool, TypeTable};
 use crate::compile::{add_sites, api_ref, internal_error, patch_calls};
 use crate::diag::{BukeError, Diagnostic};
-use efevm::{ApiIndex, Export, ExportKind, FuncLines, Function, Import, Lines, MemoryType, Module, ModuleData, Names};
+use efevm::{ApiIndex, EventRef, Export, ExportKind, FuncLines, Function, Import, Lines, MemoryType, Module, ModuleData, Names};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -53,6 +53,8 @@ struct SessionState {
     exports: Vec<Export>,
     roots: RootMaps,
     env: SessionEnv,
+    /// Section 14 of the session module (append-only: event ids stay stable).
+    events: Vec<EventRef>,
     defaults: HashMap<String, Vec<Option<ConstValue>>>,
     counter: u32,
 }
@@ -86,6 +88,7 @@ impl ReplCompiler {
             exports: Vec::new(),
             roots: RootMaps::default(),
             env: SessionEnv::new(),
+            events: Vec::new(),
             defaults: HashMap::new(),
             counter: 0,
         };
@@ -137,12 +140,15 @@ impl ReplCompiler {
                 pool: StrPool::default(),
                 repl: Some(ReplCx { host, session, interned: HashMap::new(), table_base, defaults: &defaults }),
                 file_id,
+                events: st.events.clone(),
+                unit_events: Default::default(),
             };
             for i in 0..ck.funcs.len() {
                 outs.push(codegen::gen_function(&mut sh, &ck, Body::User(i)).map_err(wrap)?);
             }
             outs.push(codegen::gen_function(&mut sh, &ck, Body::Eval).map_err(wrap)?);
             st.types = sh.types;
+            st.events = sh.events;
         }
 
         let final_of: HashMap<u32, u32> = (0..nimp).map(|i| (i, i)).collect();
@@ -195,7 +201,7 @@ impl ReplCompiler {
             lines: st.lines.clone(),
             api: Some(api_ref(&self.api, &st.import_list)),
             interface: None,
-            events: Vec::new(),
+            events: st.events.clone(),
         };
         let module = Module::new(md).map_err(|e| internal_error(src, format!("the generated module does not verify: {e}")))?;
         let roots = Arc::new(st.roots.clone());

@@ -64,9 +64,11 @@ impl Scripting {
     /// module `name` (trusted: every namespace may be imported), with its GC root maps. `init`
     /// runs at the next script-system run; [`Engine::load_buke`] runs it at once.
     pub fn load_buke(&mut self, name: &str, src: &str) -> Result<ModuleId, LoadBukeError> {
-        let compiled = buke::compile(src, &format!("{name}.buke"), &self.registry.index())?;
-        let id = self.load_module_decoded(name, compiled.module)?;
-        self.set_buke_roots(id, std::sync::Arc::new(compiled.roots));
+        let index = self.registry.index();
+        let (module, roots) = self.cache.compile_buke(name, src, &index)?;
+        // A module with an interface is refused by `load_module_decoded` (`ScriptError::NotAMod`).
+        let id = self.load_module_decoded(name, module)?;
+        self.set_buke_roots(id, roots);
         Ok(id)
     }
 }
@@ -80,9 +82,10 @@ impl Scripting {
         let idx = id.0 as usize;
         let slot = self.modules.get(idx).filter(|m| m.loaded).ok_or(ScriptError::NoSuchModule(id))?;
         let (name, version) = (slot.name.clone(), slot.version);
-        let compiled = buke::compile(src, &format!("{name}.buke"), &self.registry.index())?;
-        self.reload_module(idx, compiled.module, version)?;
-        self.set_buke_roots(id, std::sync::Arc::new(compiled.roots));
+        let index = self.registry.index();
+        let (module, roots) = self.cache.compile_buke(&name, src, &index)?;
+        self.reload_module(idx, module, version)?;
+        self.set_buke_roots(id, roots);
         Ok(())
     }
 }
