@@ -548,6 +548,7 @@ impl<'a> ParCtx<'a> {
 mod tests {
     use super::*;
     use efeengine_platform::thread;
+    use efeengine_platform::time::Instant;
     use std::sync::atomic::AtomicBool;
     use std::time::Duration;
 
@@ -573,7 +574,7 @@ mod tests {
             })
             .collect();
         let mut tasks: Vec<&mut (dyn FnMut() + Send)> = closures.iter_mut().map(|c| c as &mut (dyn FnMut() + Send)).collect();
-        let t = efeengine_platform::time::Instant::now();
+        let t = Instant::now();
         for _ in 0..20 {
             ex.run(&mut tasks);
         }
@@ -587,12 +588,18 @@ mod tests {
     fn lock_nb_spins_and_recovers_poison() {
         let m = Arc::new(Mutex::new(0u32));
         let m2 = m.clone();
+        let locked = Arc::new(AtomicBool::new(false));
+        let locked2 = locked.clone();
         let h = std::thread::spawn(move || {
             let mut g = m2.lock().unwrap();
+            locked2.store(true, Ordering::Release);
             thread::sleep(Duration::from_millis(50));
             *g = 7;
         });
-        thread::sleep(Duration::from_millis(10));
+        // Under load the holder may start late: lock only once it has the lock.
+        while !locked.load(Ordering::Acquire) {
+            thread::yield_now();
+        }
         assert_eq!(*crate::thread_pool::lock_nb(&m), 7);
         h.join().unwrap();
         let m3 = m.clone();
@@ -786,7 +793,13 @@ mod tests {
                 exec.run(&mut tasks);
                 let m = max.load(Ordering::SeqCst);
                 assert!(m <= threads, "max concurrent {m} > threads {threads}");
-                assert_eq!(exec.helpers.load(Ordering::SeqCst), 0, "all helper slots released");
+                // A helper releases its slot after its last task counted as done, so `run` may
+                // return first. A slot that is never released still fails.
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while exec.helpers.load(Ordering::SeqCst) != 0 {
+                    assert!(Instant::now() < deadline, "all helper slots released");
+                    thread::yield_now();
+                }
             }
         }
     }
