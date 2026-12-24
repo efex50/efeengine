@@ -256,7 +256,7 @@ fn off_has_no_disk() {
 
 #[test]
 fn game_names_are_sanitised() {
-    assert_eq!(disk::sanitize("My Game/1"), "My_Game_1");
+    assert_eq!(disk::files::sanitize("My Game/1"), "My_Game_1");
 }
 
 /// Runs `damage` on a fresh entry and expects a recompile that leaves a good entry behind.
@@ -313,4 +313,127 @@ fn another_compiler_build_misses() {
     compile(&mut b, &f, &api).unwrap();
     assert_eq!((b.stats().compiles, b.stats().disk_hits), (1, 0));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---- the user-storage backend ----
+
+use efeengine_platform::Bytes;
+use efeengine_platform::fs::{Key, MemoryStorage, UserStorage};
+use std::sync::Arc;
+
+fn contents(store: &MemoryStorage) -> Vec<(Key, Bytes)> {
+    let entries = store.list(None).unwrap().wait().unwrap();
+    entries.into_iter().map(|e| (e.key.clone(), store.read(&e.key).unwrap().wait().unwrap())).collect()
+}
+
+/// A cache as after a boot: everything below `efa/` of `store` is prewarmed.
+fn booted(store: &Arc<MemoryStorage>, max_disk_bytes: u64) -> ScriptCache {
+    let mut c = ScriptCache::new(CacheConfig { max_disk_bytes, ..CacheConfig::default() });
+    let prefix = Key::parse(STORE_PREFIX).unwrap();
+    let prewarmed = contents(store).into_iter().filter(|(k, _)| k.starts_with(&prefix)).collect();
+    c.use_store(store.clone(), prewarmed);
+    c
+}
+
+#[test]
+fn store_miss_write_then_verified_hit_after_a_restart() {
+    let store = Arc::new(MemoryStorage::new());
+    let (api, f) = (index(false), files(100));
+    let mut a = booted(&store, 1 << 20);
+    let (_, first) = compile(&mut a, &f, &api).unwrap();
+    assert_eq!((a.stats().compiles, a.stats().disk_misses, a.stats().disk_writes), (1, 1, 1));
+    assert_eq!(contents(&store).len(), 2);
+
+    let mut b = booted(&store, 1 << 20);
+    let (_, second) = compile(&mut b, &f, &api).unwrap();
+    assert_eq!((b.stats().compiles, b.stats().disk_hits), (0, 1));
+    assert_eq!(first, second);
+
+    // A changed dependency is verified as on disk.
+    let mut c = booted(&store, 1 << 20);
+    compile(&mut c, &files(200), &api).unwrap();
+    assert_eq!((c.stats().compiles, c.stats().disk_hits), (1, 0));
+}
+
+#[test]
+fn damaged_store_entries_are_recompiled_and_replaced() {
+    let (api, f) = (index(false), files(100));
+    for damaged in ["efvm", "deps"] {
+        for truncate in [false, true] {
+            let store = Arc::new(MemoryStorage::new());
+            compile(&mut booted(&store, 1 << 20), &f, &api).unwrap();
+            let (key, value) = contents(&store).into_iter().find(|(k, _)| k.as_str().ends_with(damaged)).unwrap();
+            let mut value = value.to_vec();
+            if truncate {
+                value.truncate(3);
+            } else {
+                *value.last_mut().unwrap() ^= 1;
+            }
+            store.write(&key, value.into()).unwrap();
+
+            let mut c = booted(&store, 1 << 20);
+            compile(&mut c, &f, &api).unwrap();
+            assert_eq!((c.stats().compiles, c.stats().disk_hits, c.stats().disk_writes), (1, 0, 1), "{damaged} {truncate}");
+            let mut again = booted(&store, 1 << 20);
+            compile(&mut again, &f, &api).unwrap();
+            assert_eq!(again.stats().disk_hits, 1, "{damaged} {truncate}");
+        }
+    }
+}
+
+#[test]
+fn store_is_bounded_and_only_its_own_keys_are_touched() {
+    let store = Arc::new(MemoryStorage::new());
+    let save = Key::parse("saves/slot").unwrap();
+    store.write(&save, b"player".to_vec().into()).unwrap();
+    let stale = Key::parse("efa/v0/aa/old.efvm").unwrap();
+    store.write(&stale, b"old".to_vec().into()).unwrap();
+    let api = index(false);
+    let size = |store: &MemoryStorage| contents(store).iter().filter(|(k, _)| k != &save).map(|(_, v)| v.len() as u64).sum::<u64>();
+
+    let mut probe = booted(&store, 1 << 20);
+    assert!(store.read(&stale).unwrap().wait().is_err(), "another format is deleted at boot");
+    compile(&mut probe, &files(1), &api).unwrap();
+    let one = size(&store);
+
+    let cap = one * 2 + one / 2;
+    let mut c = booted(&store, cap);
+    for limit in 2..6 {
+        compile(&mut c, &files(limit), &api).unwrap();
+        assert!(size(&store) <= cap, "{} > {cap}", size(&store));
+    }
+    // `files(n)` differ only in the dependency, so they share one key and replace each other; other
+    // roots are what fill the store.
+    for name in ["a.efa", "b.efa", "c.efa"] {
+        let f = MemSource::new().with(name, "export fn main() {\n    ret\n}\n");
+        c.compile("g", name, &f, &api, &AsmOptions::default()).unwrap();
+        assert!(size(&store) <= cap, "{} > {cap}", size(&store));
+    }
+    assert!(c.stats().disk_evicted > 0);
+    // A smaller cap is enforced at boot.
+    booted(&store, one);
+    assert!(size(&store) <= one);
+
+    let mut c = booted(&store, cap);
+    compile(&mut c, &files(9), &api).unwrap();
+    c.clear_disk().unwrap();
+    assert_eq!(size(&store), 0);
+    assert_eq!(&*store.read(&save).unwrap().wait().unwrap(), b"player");
+}
+
+#[test]
+fn a_failing_or_disabled_store_only_misses() {
+    let (api, f) = (index(false), files(100));
+    let store = Arc::new(MemoryStorage::with_quota(1));
+    let mut c = booted(&store, 1 << 20);
+    compile(&mut c, &f, &api).unwrap();
+    c.clear_memory();
+    assert!(contents(&store).is_empty());
+
+    let store = Arc::new(MemoryStorage::new());
+    let mut off = ScriptCache::new(CacheConfig { disk: CacheDir::Off, ..CacheConfig::default() });
+    off.use_store(store.clone(), Vec::new());
+    compile(&mut off, &f, &api).unwrap();
+    assert!(contents(&store).is_empty());
+    assert_eq!(off.stats().disk_misses, 0);
 }

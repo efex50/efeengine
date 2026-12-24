@@ -2,14 +2,21 @@
 //!
 //! - A memory cache over `Module::decode` and `Package::read` (key: blake3 of the bytes, a hit is
 //!   confirmed by comparing the full bytes).
-//! - A disk cache of compiled `.efa` programs (feature `efa`, not on wasm): `<base>/efa/v{N}/<xx>/<key>.efvm`
-//!   next to `<key>.deps`, the files the compile read with their blake3 hashes.
+//! - A persistent cache of compiled `.efa` programs (feature `efa`): `<base>/efa/v{N}/<xx>/<key>.efvm`
+//!   next to `<key>.deps`, the files the compile read with their blake3 hashes. Natively these are
+//!   files; in the browser they live in a [`UserStorage`] handed over with
+//!   [`use_store`](ScriptCache::use_store), which the storage crate calls.
 //! - Every key covers [`COMPILER_ID`], so a changed compiler never answers with an old program.
 //!
 //! The cache is best effort: whatever goes wrong with it is a miss.
 
-use std::collections::HashMap;
+mod disk;
+mod store;
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use efeengine_platform::{Bytes, fs::Key, fs::UserStorage};
 use efemod::{Package, PackageError, ReadLimits};
 use efevm::{LoadError, Module};
 
@@ -19,10 +26,13 @@ pub const CACHE_FORMAT: u32 = 4;
 /// Hash of the compiler sources (`efa`, `buke`, `efevm`, ...), computed by `build.rs`.
 const COMPILER_ID: &str = env!("EFE_COMPILER_ID");
 
-/// Largest cached module and `.deps` list read from (or written to) disk.
-#[cfg(all(feature = "efa", not(target_family = "wasm")))]
+/// First key segment of the entries in a [`UserStorage`]; whoever prewarms the cache lists this.
+pub const STORE_PREFIX: &str = "efa";
+
+/// Largest cached module and `.deps` list read from (or written to) the persistent cache.
+#[cfg(feature = "efa")]
 const MAX_MODULE_BYTES: u64 = ReadLimits::HARD.module_size;
-#[cfg(all(feature = "efa", not(target_family = "wasm")))]
+#[cfg(feature = "efa")]
 const MAX_DEPS_BYTES: u64 = 1024 * 1024;
 
 /// Total bytes the memory cache holds before it is cleared.
@@ -71,11 +81,15 @@ pub struct CacheStats {
     pub compiles: u64,
 }
 
-#[cfg(not(target_family = "wasm"))]
+/// Where compiled programs persist.
 enum Disk {
     Unresolved,
-    /// Resolved: the base directory, or none (off / no platform directory).
-    Resolved(Option<std::path::PathBuf>),
+    /// Off, or no platform directory.
+    Off,
+    /// The base directory.
+    #[cfg(not(target_family = "wasm"))]
+    Files(std::path::PathBuf),
+    Store(store::StoreCache),
 }
 
 pub struct ScriptCache {
@@ -90,7 +104,6 @@ pub struct ScriptCache {
     #[cfg(feature = "buke")]
     buke: HashMap<[u8; 32], std::sync::Arc<buke::CompiledBuke>>,
     mem_bytes: usize,
-    #[cfg(not(target_family = "wasm"))]
     disk: Disk,
 }
 
@@ -106,7 +119,6 @@ impl ScriptCache {
             #[cfg(feature = "buke")]
             buke: HashMap::new(),
             mem_bytes: 0,
-            #[cfg(not(target_family = "wasm"))]
             disk: Disk::Unresolved,
         }
     }
@@ -122,10 +134,23 @@ impl ScriptCache {
     /// The resolved disk directory (`<dir>/efa/v{CACHE_FORMAT}` lives under it), if any yet.
     pub fn disk_dir(&self) -> Option<&std::path::Path> {
         #[cfg(not(target_family = "wasm"))]
-        if let Disk::Resolved(Some(p)) = &self.disk {
+        if let Disk::Files(p) = &self.disk {
             return Some(p.as_path());
         }
         None
+    }
+
+    /// Persists compiled programs in `store` instead of files. `prewarmed` is what the store holds
+    /// below [`STORE_PREFIX`], read ahead because compiles cannot wait for it; later changes are
+    /// written back in the background. [`CacheConfig::max_disk_bytes`] bounds the total, and
+    /// `CacheDir::Off` keeps the cache off.
+    pub fn use_store(&mut self, store: Arc<dyn UserStorage>, prewarmed: Vec<(Key, Bytes)>) {
+        if self.config.disk == CacheDir::Off {
+            return;
+        }
+        let (store, evicted) = store::StoreCache::new(store, prewarmed, self.config.max_disk_bytes);
+        self.stats.disk_evicted += evicted;
+        self.disk = Disk::Store(store);
     }
 
     pub fn clear_memory(&mut self) {
@@ -136,20 +161,22 @@ impl ScriptCache {
         self.mem_bytes = 0;
     }
 
-    /// Delete every cached program on disk (the `efa` directory of the resolved base).
+    /// Delete every cached program on disk (the `efa` directory of the resolved base, or the
+    /// `efa/` entries of the store).
     pub fn clear_disk(&mut self) -> efeengine_platform::Result<()> {
+        // A `Path` base needs no game name, so it can be resolved here.
+        if matches!(self.disk, Disk::Unresolved) {
+            self.resolve(None);
+        }
+        if let Disk::Store(store) = &mut self.disk {
+            store.clear();
+        }
         #[cfg(not(target_family = "wasm"))]
-        {
-            // A `Path` base needs no game name, so it can be resolved here.
-            if matches!(self.disk, Disk::Unresolved) {
-                self.resolve(None);
-            }
-            if let Some(base) = self.disk_dir() {
-                match efeengine_platform::fs::native::remove_dir_all(&base.join("efa")) {
-                    Ok(()) => {}
-                    Err(e) if e.kind == efeengine_platform::ErrorKind::NotFound => {}
-                    Err(e) => return Err(e),
-                }
+        if let Some(base) = self.disk_dir() {
+            match efeengine_platform::fs::native::remove_dir_all(&base.join(STORE_PREFIX)) {
+                Ok(()) => {}
+                Err(e) if e.kind == efeengine_platform::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
             }
         }
         Ok(())
@@ -279,207 +306,6 @@ fn hex(bytes: &[u8]) -> String {
     s
 }
 
-#[cfg(not(target_family = "wasm"))]
-mod disk {
-    use super::*;
-    use efeengine_platform::fs::native;
-    use std::path::{Path, PathBuf};
-
-    fn format_dir(base: &Path) -> PathBuf {
-        base.join("efa").join(format!("v{CACHE_FORMAT}"))
-    }
-
-    /// Characters outside `[A-Za-z0-9_-]` become `_`.
-    pub(super) fn sanitize(game: &str) -> String {
-        let s: String = game.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
-        if s.is_empty() { "_".to_string() } else { s }
-    }
-
-    /// `(paths, size, mtime)` of the files in the format directory, grouped by key stem.
-    fn scan(dir: &Path) -> HashMap<String, (Vec<PathBuf>, u64, u64)> {
-        let mut pairs: HashMap<String, (Vec<PathBuf>, u64, u64)> = HashMap::new();
-        for sub in native::read_dir(dir).unwrap_or_default() {
-            for path in native::read_dir(&sub).unwrap_or_default() {
-                let Ok(meta) = native::metadata(&path) else { continue };
-                if !meta.is_file {
-                    continue;
-                }
-                let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-                let mtime = meta.modified_ms.unwrap_or(0);
-                let e = pairs.entry(stem).or_default();
-                if path.extension().is_some_and(|x| x == "efvm") || e.2 == 0 {
-                    e.2 = mtime;
-                }
-                e.1 += meta.len;
-                e.0.push(path);
-            }
-        }
-        pairs
-    }
-
-    impl ScriptCache {
-        /// Resolve the directory (once): choose the base, delete old format directories and
-        /// enforce the size cap.
-        pub(super) fn resolve(&mut self, game: Option<&str>) {
-            if !matches!(self.disk, Disk::Unresolved) {
-                return;
-            }
-            let base = match &self.config.disk {
-                CacheDir::Off => None,
-                CacheDir::Path(p) => Some(p.clone()),
-                CacheDir::Platform => match game {
-                    Some(g) => native::cache_dir("efeengine").ok().map(|b| b.join(sanitize(g))),
-                    // Without a game name the platform directory cannot be chosen yet.
-                    None => return,
-                },
-            };
-            if let Some(base) = &base {
-                self.tidy(base);
-            }
-            self.disk = Disk::Resolved(base);
-        }
-
-        fn tidy(&mut self, base: &Path) {
-            let efa = base.join("efa");
-            let current = format!("v{CACHE_FORMAT}");
-            for path in native::read_dir(&efa).unwrap_or_default() {
-                let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                if name.starts_with('v') && name != current {
-                    let _ = native::remove_dir_all(&path);
-                }
-            }
-            let dir = format_dir(base);
-            let pairs = scan(&dir);
-            let mut total: u64 = pairs.values().map(|p| p.1).sum();
-            if total <= self.config.max_disk_bytes {
-                return;
-            }
-            let mut order: Vec<_> = pairs.into_values().collect();
-            order.sort_by_key(|p| p.2);
-            for (files, size, _) in order {
-                if total <= self.config.max_disk_bytes {
-                    break;
-                }
-                for f in files {
-                    let _ = native::remove_file(&f);
-                }
-                total = total.saturating_sub(size);
-                self.stats.disk_evicted += 1;
-            }
-        }
-
-        #[cfg(feature = "efa")]
-        fn paths(&self, key: &str) -> Option<(PathBuf, PathBuf)> {
-            let base = self.disk_dir()?;
-            let dir = format_dir(base).join(&key[..2]);
-            Some((dir.join(format!("{key}.efvm")), dir.join(format!("{key}.deps"))))
-        }
-
-        /// A verified hit: the module bytes, or `None` (a stale pair is deleted).
-        #[cfg(feature = "efa")]
-        fn lookup(&mut self, key: &str, root: &str, files: &dyn efa::asm::FileSource, api_hash: u64) -> Option<(Module, Vec<u8>)> {
-            let (efvm, deps) = self.paths(key)?;
-            let deps_bytes = native::read(&deps, MAX_DEPS_BYTES);
-            // No entry at all: nothing to delete.
-            if deps_bytes.as_ref().is_err_and(|e| e.kind == efeengine_platform::ErrorKind::NotFound) {
-                return None;
-            }
-            let result = deps_bytes.ok().and_then(|d| self.verify(&efvm, std::str::from_utf8(&d).ok()?, root, files, api_hash));
-            if result.is_none() {
-                let _ = native::remove_file(&efvm);
-                let _ = native::remove_file(&deps);
-            }
-            result
-        }
-
-        #[cfg(feature = "efa")]
-        fn verify(
-            &mut self,
-            efvm: &Path,
-            deps_text: &str,
-            root: &str,
-            files: &dyn efa::asm::FileSource,
-            api_hash: u64,
-        ) -> Option<(Module, Vec<u8>)> {
-            let mut lines = deps_text.lines();
-            let stored = lines.next()?.strip_prefix("efa-deps 2 ")?;
-            // The compile reads the root first: a list without it (truncated or forged) is no
-            // proof that the files of the use graph are unchanged.
-            let mut first = true;
-            for line in lines {
-                let (h, path) = line.split_once(' ')?;
-                if std::mem::take(&mut first) && path != root {
-                    return None;
-                }
-                let bytes = files.read_bytes(path).ok()?;
-                if hex(blake3::hash(&bytes).as_bytes()) != h {
-                    return None;
-                }
-            }
-            if first {
-                return None;
-            }
-            let bytes = native::read(efvm, MAX_MODULE_BYTES).ok()?;
-            // Damage that still decodes and verifies would otherwise run as the program.
-            if hex(blake3::hash(&bytes).as_bytes()) != stored {
-                return None;
-            }
-            let module = self.decode(&bytes).ok()?;
-            if module.data().api.as_ref().map(|a| a.hash) != Some(api_hash) {
-                return None;
-            }
-            Some((module, bytes.to_vec()))
-        }
-
-        #[cfg(feature = "efa")]
-        fn store(&mut self, key: &str, bytes: &[u8], deps: &str) {
-            let Some((efvm, depsp)) = self.paths(key) else { return };
-            let deps = format!("efa-deps 2 {}\n{deps}", hex(blake3::hash(bytes).as_bytes()));
-            // An entry that could never be read back is not worth writing.
-            if bytes.len() as u64 > MAX_MODULE_BYTES || deps.len() as u64 > MAX_DEPS_BYTES {
-                return;
-            }
-            let write = |path: &Path, data: &[u8]| {
-                if let Some(parent) = path.parent() {
-                    native::create_dir_all(parent)?;
-                }
-                native::write_atomic(path, data)
-            };
-            match write(&efvm, bytes).and_then(|_| write(&depsp, deps.as_bytes())) {
-                Ok(()) => self.stats.disk_writes += 1,
-                Err(e) => log::warn!("script cache: cannot write {}: {e}", efvm.display()),
-            }
-        }
-
-        #[cfg(feature = "efa")]
-        pub(super) fn compile_disk(
-            &mut self,
-            game: &str,
-            key: Option<&str>,
-            root: &str,
-            files: &dyn efa::asm::FileSource,
-            api_hash: u64,
-        ) -> Option<(Module, Vec<u8>)> {
-            self.resolve(Some(game));
-            let key = key?;
-            self.disk_dir()?;
-            let hit = self.lookup(key, root, files, api_hash);
-            match &hit {
-                Some(_) => self.stats.disk_hits += 1,
-                None => self.stats.disk_misses += 1,
-            }
-            hit
-        }
-
-        #[cfg(feature = "efa")]
-        pub(super) fn compile_store(&mut self, key: &str, bytes: &[u8], deps: &str) {
-            if self.disk_dir().is_some() {
-                self.store(key, bytes, deps);
-            }
-        }
-    }
-}
-
 #[cfg(feature = "efa")]
 mod compile {
     use super::*;
@@ -538,18 +364,14 @@ mod compile {
             opts: &AsmOptions,
         ) -> Result<(Module, Vec<u8>), Diagnostics> {
             let key = key(self.compiler, root, files, api, opts);
-            #[cfg(not(target_family = "wasm"))]
             if let Some(hit) = self.compile_disk(game, key.as_deref(), root, files, api.hash()) {
                 return Ok(hit);
             }
-            #[cfg(target_family = "wasm")]
-            let _ = game;
             self.stats.compiles += 1;
             let rec = Recording { inner: files, seen: RefCell::new(Vec::new()) };
             let opts = AsmOptions { api: Some(api), ..*opts };
             let module = assemble_program(root, &rec, &opts)?;
             let bytes = module.encode();
-            #[cfg(not(target_family = "wasm"))]
             if let Some(key) = &key {
                 let mut deps = String::new();
                 for (path, h) in rec.seen.borrow().iter() {

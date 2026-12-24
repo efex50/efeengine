@@ -76,8 +76,7 @@ pub(crate) fn tree(dir: &Path, follow_links: bool, wanted: &dyn Fn(&Path) -> boo
     fn walk(dir: &Path, depth: u32, follow_links: bool, wanted: &dyn Fn(&Path) -> bool, seen: &[FileStamp], out: &mut Stamp) {
         let Ok(entries) = native::read_dir(dir) else { return };
         for path in entries {
-            // `fs::native::metadata` follows links.
-            if !follow_links && path.is_symlink() {
+            if !follow_links && native::is_symlink(&path) {
                 continue;
             }
             let Ok(meta) = native::metadata(&path) else { continue };

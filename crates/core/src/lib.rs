@@ -73,7 +73,7 @@ pub mod mods {
 
 pub mod cache {
     //! The compiled-script cache.
-    pub use crate::engine::scripting::{CACHE_FORMAT, CacheConfig, CacheDir, CacheStats, ScriptCache};
+    pub use crate::engine::scripting::{CACHE_FORMAT, CACHE_STORE_PREFIX, CacheConfig, CacheDir, CacheStats, ScriptCache};
 }
 
 pub mod ecs {
