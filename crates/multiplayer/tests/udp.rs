@@ -82,7 +82,7 @@ impl Proxy {
             self.dropped += 1;
             return;
         }
-        for _ in 0..1 + u64::from(self.rng.chance(c.duplicate)) {
+        for _ in 0..=u64::from(self.rng.chance(c.duplicate)) {
             let mut delay = c.delay + Duration::from_micros(self.rng.next() % (c.jitter.as_micros() as u64 + 1));
             if self.rng.chance(c.reorder) {
                 delay += Duration::from_millis(20);

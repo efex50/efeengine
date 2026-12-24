@@ -23,6 +23,9 @@ pub(crate) struct GpuContext {
     pub scale_factor: f32,
     /// Surfaces of the secondary windows, on the same device (`docs/MULTI_WINDOW.md`).
     pub windows: std::collections::BTreeMap<u32, WindowSurface>,
+    /// The main window, for `target`'s raw handles. Last field: dropped after everything above.
+    #[cfg(not(target_arch = "wasm32"))]
+    _window: Option<crate::engine::window::WindowKeepAlive>,
 }
 
 /// What the main window's frames are drawn into.
@@ -69,6 +72,9 @@ pub(crate) struct WindowSurface {
     pub surface: ExtraSurface,
     pub size: (u32, u32),
     pub scale_factor: f32,
+    /// The window `surface` was made from; declared after it, so dropped after it.
+    #[cfg(not(target_arch = "wasm32"))]
+    _window: Option<crate::engine::window::WindowKeepAlive>,
 }
 
 /// What a resize event asks of the surface.
@@ -215,6 +221,8 @@ impl GpuContext {
             suspended: false,
             scale_factor: sanitize_scale(window.scale_factor(WindowId::MAIN)),
             windows: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            _window: window.keepalive(WindowId::MAIN),
         })
     }
 
@@ -249,10 +257,9 @@ impl GpuContext {
         #[cfg(not(target_arch = "wasm32"))]
         let surface = {
             let (rw, rd) = windows.raw_handles(id).ok_or_else(|| format!("window {} has no native handles", id.0))?;
-            // SAFETY: the surface lives in `self.windows`, which `Engine` drops before the
-            // window manager (declared earlier in `Engine`); a closed window's surface is
-            // removed (`remove_window`) before the window is destroyed.
             let target = wgpu::SurfaceTargetUnsafe::RawHandle { raw_display_handle: Some(rd), raw_window_handle: rw };
+            // SAFETY: the handles are of a live window, and the surface is stored next to a
+            // keep-alive of that window (`WindowSurface::_window`), so the window outlives it.
             let s = unsafe { self.instance.create_surface_unsafe(target) }.map_err(|e| format!("could not create surface: {e}"))?;
             let mut es = ExtraSurface::from_surface(&self.gpu(), s)?;
             es.resize(&self.gpu(), size);
@@ -265,7 +272,16 @@ impl GpuContext {
             es.resize(&self.gpu(), size);
             es
         };
-        self.windows.insert(id.0, WindowSurface { surface, size, scale_factor: sanitize_scale(scale) });
+        self.windows.insert(
+            id.0,
+            WindowSurface {
+                surface,
+                size,
+                scale_factor: sanitize_scale(scale),
+                #[cfg(not(target_arch = "wasm32"))]
+                _window: windows.keepalive(id),
+            },
+        );
         Ok(())
     }
 
@@ -426,18 +442,21 @@ async fn request_adapter(instance: &Instance, surface: &Surface<'static>) -> Res
 #[derive(Debug)]
 struct DisplayOwner(raw_window_handle::RawDisplayHandle);
 
-// SAFETY: the raw display handle (wl_display / X11 Display pointer) is only ever handed to
-// wgpu's EGL setup, and stays valid for as long as the SDL video subsystem, which outlives the
-// GPU context (`Engine` drops `gpu` before `windows`). The engine uses it from the main thread.
+// SAFETY: the value is an opaque pointer (wl_display / X11 Display) that no Rust code here
+// dereferences; it only reaches wgpu's EGL setup. Both libwayland and libX11 (thread support is
+// on by default since libX11 1.8) accept it from any thread, and it stays valid while the SDL
+// video subsystem is up, which the `GpuContext`'s window keep-alive ensures.
 #[cfg(not(target_arch = "wasm32"))]
 unsafe impl Send for DisplayOwner {}
+// SAFETY: as for `Send`; `&DisplayOwner` only allows copying the handle.
 #[cfg(not(target_arch = "wasm32"))]
 unsafe impl Sync for DisplayOwner {}
 
 #[cfg(not(target_arch = "wasm32"))]
 impl raw_window_handle::HasDisplayHandle for DisplayOwner {
     fn display_handle(&self) -> Result<raw_window_handle::DisplayHandle<'_>, raw_window_handle::HandleError> {
-        // SAFETY: see the `Send` impl above.
+        // SAFETY: the handle came from the live SDL video subsystem, still up while the instance
+        // that holds this value is used by the engine (see the `Send` impl above).
         Ok(unsafe { raw_window_handle::DisplayHandle::borrow_raw(self.0) })
     }
 }
@@ -527,11 +546,8 @@ fn create_surface(instance: &Instance, window: &GameWindowManager) -> Result<Sur
             .ok_or_else(|| format!("canvas element with id \"{}\" not found (or not a <canvas>)", window.canvas_id()))?;
         instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas)).map_err(|e| format!("could not create surface: {e}"))
     }
-    // SAFETY: the returned surface is stored in `Engine::gpu`, which `Engine`
-    // declares before (and so drops before) `Engine::windows`, whose inner window's raw
-    // handles it uses. The window never moves out of
-    // its owner while the surface exists, and is not `Send`, so both stay on
-    // the main thread.
+    // SAFETY: both handles are of the live main window. The surface is returned to
+    // `GpuContext::new`, which stores it with a keep-alive of that window, declared after it.
     #[cfg(not(target_arch = "wasm32"))]
     unsafe {
         // wgpu 30 wants the display handle either on the instance or on the surface target

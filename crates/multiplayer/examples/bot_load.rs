@@ -119,7 +119,7 @@ fn server_engine(transport: impl Transport + 'static, options: &Options) -> Engi
     }
     e.add_system(Stage::FixedUpdate, move |cx: &mut Ctx<'_>| {
         let dt = cx.time.fixed_delta();
-        for (t, npc) in cx.world.query::<(&mut Transform, &mut Npc)>().iter() {
+        for (t, npc) in &mut cx.world.query::<(&mut Transform, &mut Npc)>() {
             t.position += npc.0 * dt;
             if t.position.x < 0.0 || t.position.x > arena {
                 npc.0.x = -npc.0.x;

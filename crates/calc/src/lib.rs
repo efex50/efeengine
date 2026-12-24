@@ -7,6 +7,35 @@
 //! vars.set("x", 4i128);
 //! assert_eq!(eval(&e, &vars).unwrap(), Value::Int(18));
 //! ```
+//!
+//! Source text may come from anyone: parsing never panics, and more than 200 levels of nesting
+//! or a tree taller than 1000 nodes (a chain such as `a + b + c` adds a level per operator) is a
+//! [`CalcErrorKind::TooDeep`] error. So walking an [`Expr`] the parser returned is safe, on a
+//! 2 MiB thread too.
+// Source text is untrusted: no panics, no unchecked arithmetic.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::as_conversions,
+        clippy::wildcard_enum_match_arm
+    ),
+    warn(clippy::pedantic)
+)]
+// Pedantic lints that do not help here.
+#![allow(
+    clippy::enum_glob_use,          // `use BinOp::*` inside a match over all of them
+    clippy::must_use_candidate,     // getters and constructors all over the public AST
+    clippy::missing_errors_doc,     // the errors are `CalcError`, documented there
+    clippy::match_same_arms,        // arms are kept apart where their reasons differ
+    clippy::many_single_char_names, // operands are `a`, `b`, `l`, `r`
+    clippy::single_match_else,      // style only
+    clippy::return_self_not_must_use // builders
+)]
 
 pub mod ast;
 pub mod error;

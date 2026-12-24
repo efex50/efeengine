@@ -12,18 +12,23 @@ fn f32_value(v: f32) -> f64 {
     format!("{v}").parse().unwrap_or(f64::from(v))
 }
 
+/// The first `N` bytes of a field's slice.
+fn head<const N: usize>(b: &[u8]) -> [u8; N] {
+    *b.first_chunk().expect("a field's bytes hold at least one value of its Prim")
+}
+
 fn read_prim(p: Prim, b: &[u8]) -> SceneValue {
     match p {
         Prim::U8 => SceneValue::UInt(u64::from(b[0])),
         Prim::I8 => SceneValue::Int(i64::from(b[0] as i8)),
         Prim::U16 => SceneValue::UInt(u64::from(u16::from_le_bytes([b[0], b[1]]))),
         Prim::I16 => SceneValue::Int(i64::from(i16::from_le_bytes([b[0], b[1]]))),
-        Prim::U32 => SceneValue::UInt(u64::from(u32::from_le_bytes(b[..4].try_into().unwrap()))),
-        Prim::I32 => SceneValue::Int(i64::from(i32::from_le_bytes(b[..4].try_into().unwrap()))),
-        Prim::U64 | Prim::Entity => SceneValue::UInt(u64::from_le_bytes(b[..8].try_into().unwrap())),
-        Prim::I64 => SceneValue::Int(i64::from_le_bytes(b[..8].try_into().unwrap())),
-        Prim::F32 => SceneValue::Float(f32_value(f32::from_le_bytes(b[..4].try_into().unwrap()))),
-        Prim::F64 => SceneValue::Float(f64::from_le_bytes(b[..8].try_into().unwrap())),
+        Prim::U32 => SceneValue::UInt(u64::from(u32::from_le_bytes(head(b)))),
+        Prim::I32 => SceneValue::Int(i64::from(i32::from_le_bytes(head(b)))),
+        Prim::U64 | Prim::Entity => SceneValue::UInt(u64::from_le_bytes(head(b))),
+        Prim::I64 => SceneValue::Int(i64::from_le_bytes(head(b))),
+        Prim::F32 => SceneValue::Float(f32_value(f32::from_le_bytes(head(b)))),
+        Prim::F64 => SceneValue::Float(f64::from_le_bytes(head(b))),
         Prim::Bool => SceneValue::Bool(b[0] != 0),
     }
 }
@@ -179,7 +184,7 @@ pub(in crate::engine) fn remap_entities(entry: &TypeEntry, bytes: &mut [u8], map
         }
         for i in 0..f.count as usize {
             let at = f.offset as usize + i * 8;
-            let old = u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+            let old = u64::from_le_bytes(head(&bytes[at..]));
             if let Some(new) = map.get(&old) {
                 bytes[at..at + 8].copy_from_slice(&new.to_le_bytes());
             }

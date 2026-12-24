@@ -19,7 +19,7 @@ impl Rng {
 fn scramble(world: &mut World, r: &mut Rng) {
     let all: Vec<Entity> = world.query::<(Entity, &Replicated)>().iter().map(|(e, _)| e).collect();
     let any = |r: &mut Rng| all.get(r.below(all.len())).copied();
-    for _ in 0..1 + r.below(4) {
+    for _ in 0..=r.below(4) {
         match r.below(14) {
             0 | 9..=13 if all.len() < 40 => {
                 let e = world.spawn((Replicated, Transform::from_position(vec2(r.below(100) as f32, 0.0))));

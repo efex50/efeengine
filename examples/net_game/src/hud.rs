@@ -2,10 +2,10 @@
 //! connection message. Sizes are logical pixels, so they do not change with the zoom.
 
 use efeengine_core::prelude::*;
-use efeengine_multiplayer::{ClientSession, client_system};
+use efeengine_multiplayer::{ClientSession, ClientStatus, client_system};
 use efeengine_world_ui::{Anchor2D, Container2D, Rect2D, Text2D};
 
-use crate::client::{Seen, Settings, ZOOM, message};
+use crate::client::{Retry, Seen, Settings, ZOOM, message};
 use crate::{HALF, Input, Player};
 
 pub const TAG_SIZE: f32 = 14.0;
@@ -27,6 +27,8 @@ const INSET: f32 = 8.0;
 /// The web page has its fullscreen button in the same corner, 10 px from the top and 36 px high.
 const INSET_TOP: f32 = if cfg!(target_family = "wasm") { 10.0 + 36.0 + INSET } else { INSET };
 
+const OFFLINE: &str = "This game needs a connection, and its server cannot be reached.";
+
 const TEXT: [f32; 4] = [0.92, 0.94, 0.96, 1.0];
 const OWN_TEXT: [f32; 4] = [1.0, 0.9, 0.35, 1.0];
 const OWN_BACK: [f32; 4] = [1.0, 0.85, 0.2, 0.25];
@@ -47,6 +49,7 @@ pub struct Hud {
     divider: Entity,
     status: Entity,
     message: Entity,
+    hint: Entity,
 }
 
 impl Hud {
@@ -72,7 +75,7 @@ impl Hud {
         let divider = world.spawn((strut(ROW_WIDTH, [1.0, 1.0, 1.0, 0.3], 1.0),));
         let board = world.spawn((Anchor2D::point(HALF), Container2D { vertical: true, gap: GAP, padding: PAD, ..Default::default() }));
         let mut line = |y: f32, size: f32| world.spawn((Anchor2D::point(vec2(0.0, y)), text(size)));
-        Self { board, title, rows, divider, status: line(-HALF.y - 10.0, 16.0), message: line(0.0, 30.0) }
+        Self { board, title, rows, divider, status: line(-HALF.y - 10.0, 16.0), message: line(10.0, 22.0), hint: line(-20.0, 16.0) }
     }
 }
 
@@ -217,7 +220,14 @@ pub fn update_hud(cx: &mut Ctx<'_>) {
     let own = avatar.and_then(|e| cx.world.get::<&Player>(e).ok().map(|p| p.slot));
     update_board(cx.world, &hud, own);
     set_text(cx.world, hud.status, format!("ping ~{ping} ms  |  tick {tick}  |  corrections {corrections}"), TEXT);
-    set_text(cx.world, hud.message, text.map_or_else(String::new, |t| format!("{t}  -  Esc quits")), TEXT);
+    let offline = cx.resources.get::<Retry>().is_some_and(|r| r.offline);
+    let (text, hint) = if offline && !matches!(status, ClientStatus::Playing | ClientStatus::Rejected(_)) {
+        (OFFLINE.to_owned(), "Retrying every few seconds. Tap, click or press Enter to retry now.".to_owned())
+    } else {
+        (text.unwrap_or_default(), String::new())
+    };
+    set_text(cx.world, hud.message, text, TEXT);
+    set_text(cx.world, hud.hint, hint, TEXT);
 }
 
 #[cfg(test)]

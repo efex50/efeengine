@@ -374,7 +374,7 @@ fn spatial_system(cx: &mut Ctx<'_>, had_listener: &mut bool) {
         }
         None => {}
     }
-    for (emitter, g, t) in cx.query::<(&AudioEmitter, Option<&GlobalTransform>, &Transform)>().iter() {
+    for (emitter, g, t) in &mut cx.query::<(&AudioEmitter, Option<&GlobalTransform>, &Transform)>() {
         if let Some(voice) = emitter.voice {
             audio.set_voice_spatial(voice, pose(g, t).0, emitter.spatial);
         }

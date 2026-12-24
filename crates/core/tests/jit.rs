@@ -144,7 +144,7 @@ fn a_mod_without_the_grant_runs_interpreted_and_with_it_natively() {
     let mid = native_runs();
     e.run_frames(2, 1.0 / 60.0);
     let mut v = take(&got);
-    v.sort();
+    v.sort_unstable();
     assert_eq!(v, [2, 1001, 1001, 1002, 1002]);
     assert!(native_runs() >= mid + 2, "the granted mod ran natively");
     assert!(errors(&e).is_empty());

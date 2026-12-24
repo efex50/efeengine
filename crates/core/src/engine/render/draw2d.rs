@@ -355,8 +355,8 @@ mod tests {
         let mut l = DrawList::new();
         l.line([0.0, 10.0], [4.0, 10.0], 2.0, W);
         let ys: Vec<f32> = l.vertices().iter().map(|v| v.pos[1]).collect();
-        assert_eq!(ys.iter().cloned().fold(f32::MAX, f32::min), 9.0);
-        assert_eq!(ys.iter().cloned().fold(f32::MIN, f32::max), 11.0);
+        assert_eq!(ys.iter().copied().fold(f32::MAX, f32::min), 9.0);
+        assert_eq!(ys.iter().copied().fold(f32::MIN, f32::max), 11.0);
     }
 
     #[test]

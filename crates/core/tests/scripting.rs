@@ -591,22 +591,22 @@ fn targeted_script_events_reach_only_their_module() {
         .chunks(4)
         .map(|c| {
             let mut v = c.to_vec();
-            v.sort();
+            v.sort_unstable();
             v
         })
         .collect();
     // frame 0: nothing for anybody (the payload report is `tag * 1000 - 1`: read of a missing event gives -1 and loads 0)
     let none = |tag: i64| (tag * 10, tag * 1000);
     let mut expect0 = vec![none(1).0, none(1).1, none(2).0, none(2).1];
-    expect0.sort();
+    expect0.sort_unstable();
     assert_eq!(frames.remove(0), expect0);
     // frame 1: only beta (module 2) got the targeted ping with payload 7
     let mut expect1 = vec![10, 1000, 21, 2007];
-    expect1.sort();
+    expect1.sort_unstable();
     assert_eq!(frames.remove(0), expect1);
     // frame 2: the broadcast ping reaches both
     let mut expect2 = vec![11, 1009, 21, 2009];
-    expect2.sort();
+    expect2.sort_unstable();
     assert_eq!(frames.remove(0), expect2);
     // Rust-side readers only ever see the broadcast event (once, in frame 2)
     assert_eq!(*seen_by_rust.lock().unwrap(), 1);

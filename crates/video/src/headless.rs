@@ -312,7 +312,7 @@ mod tests {
         Arc::from(std::fs::read(&path).unwrap_or_else(|e| panic!("failed to read {path}: {e}")))
     }
 
-    fn cx<'a>(dt: f64, elapsed: f64, textures: &'a mut Textures) -> VideoBackendCx<'a> {
+    fn cx(dt: f64, elapsed: f64, textures: &mut Textures) -> VideoBackendCx<'_> {
         VideoBackendCx { dt, elapsed, textures, audio: None }
     }
 

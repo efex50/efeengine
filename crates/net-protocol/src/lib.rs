@@ -6,6 +6,10 @@
 //! there before it allocates.
 
 #![forbid(unsafe_code)]
+// Host access only through `efeengine_platform` (docs/PLATFORM.md, "Boundary").
+#![cfg_attr(not(test), deny(clippy::disallowed_methods, clippy::disallowed_types))]
+// A panic takes the game down: handle the case, or `expect` with the invariant named.
+#![cfg_attr(not(test), deny(clippy::unwrap_used))]
 
 pub mod fragment;
 pub mod header;

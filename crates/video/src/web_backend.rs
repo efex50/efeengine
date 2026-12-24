@@ -118,12 +118,9 @@ mod web_impl {
             };
             let media: &web_sys::HtmlMediaElement = video;
             let source = ctx.create_media_element_source(media).ok()?;
-            let gain = match ctx.create_gain() {
-                Ok(g) => g,
-                Err(_) => {
-                    let _ = source.disconnect();
-                    return None;
-                }
+            let Ok(gain) = ctx.create_gain() else {
+                let _ = source.disconnect();
+                return None;
             };
             gain.gain().set_value(gain_value);
             let destination = ctx.destination();

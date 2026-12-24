@@ -121,13 +121,22 @@ impl Expr {
 
     /// For `a.b.c` (a `Var` followed by fields) returns the dotted path `"a.b.c"`.
     pub fn dotted_path(&self) -> Option<String> {
-        match &self.kind {
-            ExprKind::Var(n) => Some(n.clone()),
-            ExprKind::Field(b, f) => Some(format!("{}.{}", b.dotted_path()?, f)),
-            _ => None,
+        let mut fields = Vec::new();
+        let mut e = self;
+        while let ExprKind::Field(base, field) = &e.kind {
+            fields.push(field.as_str());
+            e = base;
         }
+        let ExprKind::Var(name) = &e.kind else { return None };
+        let mut path = name.clone();
+        for field in fields.iter().rev() {
+            path.push('.');
+            path.push_str(field);
+        }
+        Some(path)
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "only the kinds that bind looser than an atom are named")]
     fn prec(&self) -> u8 {
         match &self.kind {
             ExprKind::Binary(op, ..) => op.precedence(),
@@ -156,7 +165,7 @@ impl Expr {
                 let p = op.precedence();
                 l.fmt_prec(f, p)?;
                 write!(f, " {} ", op.symbol())?;
-                r.fmt_prec(f, p + 1)?;
+                r.fmt_prec(f, p.saturating_add(1))?;
             }
             ExprKind::Field(b, name) => {
                 b.fmt_prec(f, POSTFIX_PREC)?;

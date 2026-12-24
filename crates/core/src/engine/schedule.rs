@@ -414,7 +414,7 @@ pub struct SystemEntry<'a> {
     index: usize,
 }
 
-impl<'a> SystemEntry<'a> {
+impl SystemEntry<'_> {
     /// Run position inside the stage: lower numbers run first, ties keep registration order
     /// (see [`order`](crate::engine::order)). Default: [`order::USER`](crate::engine::order::USER).
     pub fn order(self, order: i32) -> Self {

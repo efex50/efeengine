@@ -85,7 +85,7 @@ pub fn run(cx: &mut Ctx<'_>, snap: &mut Snapshot) {
 
     // Children of a container are drawn by it, never as roots of their own.
     let mut nested: HashSet<Entity> = HashSet::new();
-    for container in cx.world.query::<&Container2D>().iter() {
+    for container in &mut cx.world.query::<&Container2D>() {
         nested.extend(container.children.iter().copied());
     }
 

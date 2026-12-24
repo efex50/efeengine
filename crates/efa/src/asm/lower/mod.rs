@@ -25,7 +25,7 @@ use super::ast::{
     self, AType, DataDecl, DataKind, EventForm, EventImportDecl, FuncDecl, GlobalDecl, Ident, ImportDecl, Item, Operand, ProvideEventDecl,
     Span, TableDecl, TableEntry, Ty,
 };
-use super::diag::{did_you_mean, Diagnostic};
+use super::diag::{Diagnostic, Suggester};
 use crate::link::{self, layout::MAX_SCRATCH, DefineCx, ProvideType, ResolveCx, Resolved, Space, SymRef, Symbol};
 use consts::{Fail, Fold};
 use value::{raw_reg, type_val, Konst, Val};
@@ -104,6 +104,8 @@ struct Env<'a> {
     pub structs: HashMap<String, Span>,
     /// `alias.item` of private items of used files: (file, declaration).
     pub private: HashMap<(Space, String), (String, Span)>,
+    /// "Did you mean" for unknown names, shared by all of them.
+    pub suggester: Suggester,
 }
 
 fn idx(n: usize) -> u32 {
@@ -155,6 +157,7 @@ impl<'a> Env<'a> {
             api_consts: HashSet::new(),
             structs: HashMap::new(),
             private: HashMap::new(),
+            suggester: Suggester::default(),
         }
     }
 
@@ -226,7 +229,7 @@ impl<'a> Env<'a> {
             return d;
         }
         let d = self.err(id.span, format!("unknown constant `{}`", id.name));
-        match did_you_mean(&id.name, self.value_names.iter()) {
+        match self.suggester.suggest(&id.name, self.value_names.iter()) {
             Some(s) => d.with_note(format!("did you mean `{s}`?")),
             None => d,
         }
@@ -237,7 +240,7 @@ impl<'a> Env<'a> {
             return d;
         }
         let d = self.err(id.span, format!("unknown function `{}`", id.name));
-        match did_you_mean(&id.name, self.func_names.iter()) {
+        match self.suggester.suggest(&id.name, self.func_names.iter()) {
             Some(s) => d.with_note(format!("did you mean `{s}`?")),
             None => d,
         }
@@ -248,7 +251,7 @@ impl<'a> Env<'a> {
             return d;
         }
         let d = self.err(id.span, format!("unknown global `{}`", id.name));
-        match did_you_mean(&id.name, self.global_names.iter()) {
+        match self.suggester.suggest(&id.name, self.global_names.iter()) {
             Some(s) => d.with_note(format!("did you mean `{s}`?")),
             None => d,
         }
@@ -609,7 +612,7 @@ impl<'a> Unit<'a> {
                     None => {
                         let q = &imp.qualified.name;
                         let mut d = env.err(imp.qualified.span, format!("unknown host function `{q}`"));
-                        if let Some(s) = did_you_mean(q, api.qualified_names()) {
+                        if let Some(s) = env.suggester.suggest(q, api.qualified_names()) {
                             d = d.with_note(format!("did you mean `{s}`?"));
                         }
                         diags.push(d);
@@ -978,7 +981,7 @@ impl<'a> Unit<'a> {
                     None => continue,
                 },
             };
-            let hint = api.and_then(|a| did_you_mean(&full, a.events.iter().map(|e| format!("{}.{}", e.namespace, e.name))));
+            let hint = api.and_then(|a| env.suggester.suggest(&full, a.events.iter().map(|e| format!("{}.{}", e.namespace, e.name))));
             let (payload, unindexed) = match (api, api.and_then(|a| a.event(&ns, &name)), explicit) {
                 (Some(_), Some(e), exp) => {
                     let from_index = match &e.payload {

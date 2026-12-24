@@ -46,7 +46,7 @@ crates/efa
 
 ## Limits for untrusted input
 
-Each is a diagnostic. Nesting of operands: 64; a constant expression: 1000 tokens; a chain of constants, data sizes or struct layouts that refer to each other forwards: 128; errors kept per file by the lexer and by the parser: 1000 each; a source line over 4096 characters is cut to 240 around the column in a diagnostic; a file read by `FsSource`: 16 MiB. `use` depth and bracket nesting are set by `AsmOptions` (`build_mod`: `BuildLimits`). Non-test code denies `unwrap`, `expect`, `panic`, indexing, unchecked arithmetic, `as` and wildcard arms on enums. Regression tests: `tests/hardening.rs`.
+Each is a diagnostic. Nesting of operands: 64; a constant expression: 1000 tokens; a chain of constants, data sizes or struct layouts that refer to each other forwards: 128; "did you mean" suggestions: a fixed amount of work per file (`asm::diag::Suggester`), enough for every reported error at tens of thousands of names; errors kept per file by the lexer and by the parser: 1000 each; a source line over 4096 characters is cut to 240 around the column in a diagnostic; a file read by `FsSource`: 16 MiB. `use` depth and bracket nesting are set by `AsmOptions` (`build_mod`: `BuildLimits`). Non-test code denies `unwrap`, `expect`, `panic`, indexing, unchecked arithmetic, `as` and wildcard arms on enums. Regression tests: `tests/hardening.rs`.
 
 ## Tests
 `cargo test -p efa` runs the unit tests in `lexer.rs`, `parser/tests.rs`, `diag.rs`, `link/tests.rs` and `mod_folder.rs`, plus `tests/const_expr.rs` and `tests/never_panics.rs`. The assembler's end-to-end tests are in `crates/efescript/tests`. `cargo fuzz run build_mod` from `crates/efa/fuzz` needs `cargo-fuzz`. The engine's load tests are in `crates/core/tests/load.rs`.

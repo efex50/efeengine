@@ -98,13 +98,13 @@ impl VoicePositions {
         for v in voices {
             let (id, secs) = (&self.ids[v.slot], &self.secs[v.slot]);
             let bits = v.position_secs().to_bits();
-            if id.load(Ordering::Relaxed) != v.id.0 {
+            if id.load(Ordering::Relaxed) == v.id.0 {
+                secs.store(bits, Ordering::Relaxed);
+            } else {
                 id.store(0, Ordering::Relaxed);
                 fence(Ordering::Release);
                 secs.store(bits, Ordering::Relaxed);
                 id.store(v.id.0, Ordering::Release);
-            } else {
-                secs.store(bits, Ordering::Relaxed);
             }
         }
     }

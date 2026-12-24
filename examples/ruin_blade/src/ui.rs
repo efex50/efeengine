@@ -5,7 +5,10 @@ use efeengine_ui::view::*;
 use efeengine_ui::{Align, Color, Justify, Layer, Size, Style, TextAlign, UiPlugin, UiViews, column, row};
 
 use crate::settings::{self, Settings};
+use crate::touch::{Button, TouchPad};
 use crate::{Game, POTION_COST, POTION_HEAL, PlayerStats, WIND_BOOTS_COST, sfx};
+
+const GREETING: &str = "Spend your coins on steel, magic, or Wind Boots.";
 
 /// Active screen/overlay state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,11 +30,7 @@ pub struct Menu {
 
 impl Menu {
     pub fn new(start_playing: bool) -> Self {
-        Self {
-            screen: if start_playing { Screen::Playing } else { Screen::Main },
-            shop_notice: "Spend your coins on steel, magic, or Wind Boots.".into(),
-            show_shop_hint: false,
-        }
+        Self { screen: if start_playing { Screen::Playing } else { Screen::Main }, shop_notice: GREETING.into(), show_shop_hint: false }
     }
 
     pub fn is_running(&self) -> bool {
@@ -88,23 +87,27 @@ fn sound_button(cx: &ViewCx) -> El<UiMsg> {
     wide(button(label).key("sound").on_click(UiMsg::ToggleSound))
 }
 
+/// Whether the window is too low for the full menus.
+fn short(cx: &ViewCx) -> bool {
+    cx.res::<TouchPad>().is_some_and(|p| p.short)
+}
+
 fn main_menu(cx: &ViewCx) -> El<UiMsg> {
-    modal_screen(
-        "Ruin Blade",
-        360.0,
-        column![
-            text("A mini Metroidvania of sword, magic, and gold.").class("muted").width(Size::Fill).text_align(TextAlign::Center),
+    let mut body =
+        column![text("A mini Metroidvania of sword, magic, and gold.").class("muted").width(Size::Fill).text_align(TextAlign::Center)];
+    if !short(cx) {
+        body = body.child(
             text("Explore the ruins, slay Stalkers & Void Wisps, upgrade at the Merchant, and claim the Relic Crown.")
                 .class("muted")
                 .width(Size::Fill)
                 .text_align(TextAlign::Center),
-            wide(button("Play").key("play").on_click(UiMsg::Play)),
-            sound_button(cx),
-            wide(button("Quit").key("quit").on_click(UiMsg::Quit)),
-        ]
-        .gap(10.0)
-        .width(Size::Fill),
-    )
+        );
+    }
+    body = body
+        .child(wide(button("Play").key("play").on_click(UiMsg::Play)))
+        .child(sound_button(cx))
+        .child(wide(button("Quit").key("quit").on_click(UiMsg::Quit)));
+    modal_screen("Ruin Blade", 360.0, body.gap(10.0).width(Size::Fill))
 }
 
 fn pause_menu(cx: &ViewCx) -> El<UiMsg> {
@@ -194,31 +197,44 @@ fn shop_view(cx: &ViewCx) -> El<UiMsg> {
         if stats.double_jump { "Wind Boots" } else { "No Double Jump" }
     );
 
-    modal_screen(
-        "Merchant's Lantern",
-        470.0,
-        column![
-            text(header).key("header").width(Size::Fill).text_align(TextAlign::Center),
-            text(gear).class("muted").key("gear").width(Size::Fill).text_align(TextAlign::Center),
-            text(notice).class("muted").key("notice").width(Size::Fill).text_align(TextAlign::Center),
-            wide(button(potion_label).key("buy_potion").enabled(can_potion).on_click(UiMsg::BuyPotion)),
-            wide(button(sword_label).key("buy_sword").enabled(can_sword).on_click(UiMsg::BuySword)),
-            wide(button(magic_label).key("buy_magic").enabled(can_magic).on_click(UiMsg::BuyMagic)),
-            wide(button(vit_label).key("buy_vitality").enabled(can_vit).on_click(UiMsg::BuyVitality)),
-            wide(button(boots_label).key("buy_boots").enabled(can_boots).on_click(UiMsg::BuyBoots)),
-            row![
-                wide(button("Rest & Respawn Foes (Free)").key("rest").on_click(UiMsg::RestSanctuary)),
-                wide(button("Leave Shop [E/Esc]").key("close").on_click(UiMsg::CloseShop)),
-            ]
-            .gap(8.0)
-            .width(Size::Fill),
-        ]
-        .gap(8.0)
-        .width(Size::Fill),
-    )
+    let short = short(cx);
+    let leave = if cx.res::<TouchPad>().is_some_and(|p| p.visible) { "Leave Shop" } else { "Leave Shop [E/Esc]" };
+    let offers = [
+        wide(button(potion_label).key("buy_potion").enabled(can_potion).on_click(UiMsg::BuyPotion)),
+        wide(button(sword_label).key("buy_sword").enabled(can_sword).on_click(UiMsg::BuySword)),
+        wide(button(magic_label).key("buy_magic").enabled(can_magic).on_click(UiMsg::BuyMagic)),
+        wide(button(vit_label).key("buy_vitality").enabled(can_vit).on_click(UiMsg::BuyVitality)),
+        wide(button(boots_label).key("buy_boots").enabled(can_boots).on_click(UiMsg::BuyBoots)),
+    ];
+    let mut body = column![text(header).key("header").width(Size::Fill).text_align(TextAlign::Center)];
+    if !short {
+        body = body.child(text(gear).class("muted").key("gear").width(Size::Fill).text_align(TextAlign::Center));
+    }
+    // a low window has room for what a purchase said, not for the greeting
+    if !short || notice != GREETING {
+        body = body.child(text(notice).class("muted").key("notice").width(Size::Fill).text_align(TextAlign::Center));
+    }
+    let rest = wide(button("Rest & Respawn Foes (Free)").key("rest").on_click(UiMsg::RestSanctuary));
+    let close = wide(button(leave).key("close").on_click(UiMsg::CloseShop));
+    if short {
+        let mut entries = offers.into_iter().chain([rest]);
+        while let Some(first) = entries.next() {
+            let pair = std::iter::once(first).chain(entries.next());
+            body = body.child(pair.fold(row![], El::child).gap(8.0).width(Size::Fill));
+        }
+        body = body.child(close);
+    } else {
+        for offer in offers {
+            body = body.child(offer);
+        }
+        body = body.child(row![rest, close].gap(8.0).width(Size::Fill));
+    }
+
+    modal_screen("Merchant's Lantern", if short { 720.0 } else { 470.0 }, body.gap(8.0).width(Size::Fill))
 }
 
 fn hud_view(cx: &ViewCx) -> El<UiMsg> {
+    let touch = cx.res::<TouchPad>().is_some_and(|p| p.visible);
     let (stats_line, gear_line, zone_line) = match cx.res::<Game>() {
         Some(g) => {
             let s = &g.stats;
@@ -231,22 +247,19 @@ fn hud_view(cx: &ViewCx) -> El<UiMsg> {
                 s.magic_damage(),
                 if s.double_jump { "Double Jump: ON" } else { "Double Jump: Shop (40G)" }
             );
-            let shop_prompt = if g.near_merchant { "   |   [E] Open Shop" } else { "" };
+            let shop_prompt = if g.near_merchant && !touch { "   |   [E] Open Shop" } else { "" };
             let zone = format!("Zone: {}   Foes: {}/{}{}", g.current_zone, g.enemies_alive, g.enemies_total, shop_prompt);
             (stats, gear, zone)
         }
         None => (String::new(), String::new(), String::new()),
     };
 
-    column![
-        text(stats_line).key("stats"),
-        text(gear_line).class("muted").key("gear"),
-        text(zone_line).class("muted").key("zone"),
-        text("A/D Move  Space Jump  J/LMB Sword  K/RMB Magic  E Shop  Esc Pause").class("muted").key("controls"),
-    ]
-    .class("panel")
-    .gap(3.0)
-    .style(Style::new().opacity(0.82))
+    let mut lines =
+        column![text(stats_line).key("stats"), text(gear_line).class("muted").key("gear"), text(zone_line).class("muted").key("zone"),];
+    if !touch {
+        lines = lines.child(text("A/D Move  Space Jump  J/LMB Sword  K/RMB Magic  E Shop  Esc Pause").class("muted").key("controls"));
+    }
+    lines.class("panel").gap(3.0).style(Style::new().opacity(0.82))
 }
 
 fn apply_purchase(stats: &mut PlayerStats, msg: &UiMsg) -> Option<String> {
@@ -308,8 +321,9 @@ fn apply_purchase(stats: &mut PlayerStats, msg: &UiMsg) -> Option<String> {
 /// Process menu/shop button messages and Esc/E shortcuts.
 fn menu_update(cx: &mut Ctx<'_>) {
     let msgs: Vec<UiMsg> = cx.events::<UiMsg>().iter().cloned().collect();
-    let esc = cx.input.just_pressed(KeyCode::Escape);
-    let e_key = cx.input.just_pressed(KeyCode::E);
+    let tapped = |b| cx.resources.get::<TouchPad>().is_some_and(|p| p.just_pressed(b));
+    let esc = cx.input.just_pressed(KeyCode::Escape) || tapped(Button::Pause);
+    let e_key = cx.input.just_pressed(KeyCode::E) || tapped(Button::Shop);
 
     let near_merchant = cx.resources.get::<Game>().is_some_and(|g| g.near_merchant);
     let victory_triggered = cx.resources.get_mut::<Game>().is_some_and(|g| {
@@ -351,7 +365,7 @@ fn menu_update(cx: &mut Ctx<'_>) {
                 need_new_run = true;
                 if let Some(m) = cx.resources.get_mut::<Menu>() {
                     m.screen = Screen::Playing;
-                    m.shop_notice = "Spend your coins on steel, magic, or Wind Boots.".into();
+                    m.shop_notice = GREETING.into();
                 }
             }
             purchase @ (UiMsg::BuyPotion | UiMsg::BuySword | UiMsg::BuyMagic | UiMsg::BuyVitality | UiMsg::BuyBoots) => {

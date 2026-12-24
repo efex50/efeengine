@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="efeengine/1">
+  <PropertyGroup>
+    <Name>Net Game</Name>
+    <Package>net_game</Package>
+    <Example></Example>
+    <StartScene>scenes/start.ron</StartScene>
+    <EngineVersion>1</EngineVersion>
+  </PropertyGroup>
+
+  <Pwa>
+    <ShortName>Net Game</ShortName>
+    <Display>fullscreen</Display>
+    <Orientation>landscape</Orientation>
+    <ThemeColor>#12324a</ThemeColor>
+    <BackgroundColor>#05080d</BackgroundColor>
+    <Icon>icon.png</Icon>
+  </Pwa>
+
+  <ItemGroup>
+    <Scene Include="scenes/start.ron" />
+  </ItemGroup>
+</Project>

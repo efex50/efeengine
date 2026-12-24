@@ -441,8 +441,7 @@ impl AudioBackend for WebBackend {
 
     fn init(&mut self, _cx: &mut AudioBackendCx) -> Result<OutputFormat, AudioError> {
         let ctx = make_context()?;
-        let worklet_missing =
-            Reflect::get(&ctx, &JsValue::from_str("audioWorklet")).map(|v| v.is_undefined() || v.is_null()).unwrap_or(true);
+        let worklet_missing = Reflect::get(&ctx, &JsValue::from_str("audioWorklet")).map_or(true, |v| v.is_undefined() || v.is_null());
         if worklet_missing {
             let _ = ctx.close();
             return Err(AudioError::Device("AudioWorklet is not available (is the page served over https or localhost?)".into()));

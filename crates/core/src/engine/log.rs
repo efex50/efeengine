@@ -177,19 +177,19 @@ pub enum LogMsg {
 impl LogMsg {
     pub fn get_msg(&self) -> String {
         match self {
-            LogMsg::Info(a) => format!("info:{}", a),
-            LogMsg::Warn(a) => format!("warn:{}", a),
-            LogMsg::Alert(a) => format!("alert:{}", a),
-            LogMsg::Error(a) => format!("error:{}", a),
+            LogMsg::Info(a) => format!("info:{a}"),
+            LogMsg::Warn(a) => format!("warn:{a}"),
+            LogMsg::Alert(a) => format!("alert:{a}"),
+            LogMsg::Error(a) => format!("error:{a}"),
         }
     }
 
     pub fn get_inner(&self) -> String {
         match self {
-            LogMsg::Info(a) => a.to_string(),
-            LogMsg::Warn(a) => a.to_string(),
-            LogMsg::Alert(a) => a.to_string(),
-            LogMsg::Error(a) => a.to_string(),
+            LogMsg::Info(a) => a.clone(),
+            LogMsg::Warn(a) => a.clone(),
+            LogMsg::Alert(a) => a.clone(),
+            LogMsg::Error(a) => a.clone(),
         }
     }
 }
@@ -271,31 +271,23 @@ mod web {
         }
 
         fn info(&mut self, logmsg: &str) {
-            unsafe {
-                bindings::log(logmsg);
-            }
+            bindings::log(logmsg);
         }
 
         fn warn(&mut self, log: &str) {
-            unsafe {
-                bindings::warn(log);
-            }
+            bindings::warn(log);
         }
 
         fn error(&mut self, log: &str) {
-            unsafe {
-                bindings::error(log);
-            }
+            bindings::error(log);
         }
 
         fn alert(&mut self, log: &str) {
             // Workers have no `alert`.
-            unsafe {
-                if efeengine_platform::thread::is_main_thread() {
-                    bindings::alert(log);
-                } else {
-                    bindings::error(log);
-                }
+            if efeengine_platform::thread::is_main_thread() {
+                bindings::alert(log);
+            } else {
+                bindings::error(log);
             }
         }
 
@@ -308,8 +300,6 @@ mod web {
             }
         }
     }
-
-    unsafe impl Send for Log {}
 }
 
 #[cfg(all(feature = "client", not(target_family = "wasm")))]
@@ -320,37 +310,36 @@ mod sdl3 {
 
     pub struct Log;
 
+    /// Send `text` to `SDL_Log` as data: its first argument is a printf format.
+    pub(super) fn sdl_log(text: &str) {
+        // A script or a mod can log a NUL, which a C string cannot hold.
+        let msg = CString::new(text).unwrap_or_else(|_| CString::new(text.replace('\0', "\\0")).expect("every NUL was replaced"));
+        // SAFETY: the format is `%s` and `msg` is its one argument, a NUL-terminated string that
+        // lives across the call.
+        unsafe {
+            SDL_Log(c"%s".as_ptr(), msg.as_ptr());
+        }
+    }
+
     impl Logger for Log {
         fn logger_name(&self) -> &str {
             "default sdl logger"
         }
 
         fn info(&mut self, log: &str) {
-            let msg = CString::new(log).unwrap();
-            unsafe {
-                SDL_Log(msg.as_ptr());
-            }
+            sdl_log(log);
         }
 
         fn warn(&mut self, log: &str) {
-            let msg = CString::new(log).unwrap();
-            unsafe {
-                SDL_Log(msg.as_ptr());
-            }
+            sdl_log(log);
         }
 
         fn error(&mut self, log: &str) {
-            let msg = CString::new(log).unwrap();
-            unsafe {
-                SDL_Log(msg.as_ptr());
-            }
+            sdl_log(log);
         }
 
         fn alert(&mut self, log: &str) {
-            let msg = CString::new(log).unwrap();
-            unsafe {
-                SDL_Log(msg.as_ptr());
-            }
+            sdl_log(log);
         }
 
         fn log(&mut self, log: &super::LogMsg) {
@@ -362,8 +351,6 @@ mod sdl3 {
             }
         }
     }
-
-    unsafe impl Send for Log {}
 }
 
 #[cfg(all(feature = "client", not(target_family = "wasm")))]
@@ -377,11 +364,18 @@ mod tests {
         // `SDL_Quit`, which frees SDL's global state under the renderer tests running beside this
         // one (failed texture creation, black pixels, segfaults).
         let msg = CString::new("Hello from SDL3 Log!").unwrap();
+        // SAFETY: a format without conversions, then one whose `%d` gets an `int`.
         unsafe {
             SDL_Log(msg.as_ptr());
 
             let error_msg = CString::new("Critical error code: %d").unwrap();
             SDL_LogCritical(SDL_LOG_CATEGORY_APPLICATION.0, error_msg.as_ptr(), 404);
         }
+    }
+
+    #[test]
+    fn log_text_is_neither_a_format_nor_cut_at_nul() {
+        // As a format these would read missing arguments and write through `%n`.
+        super::sdl3::sdl_log("100% done %s %s %s %n\0 after the NUL");
     }
 }

@@ -172,7 +172,7 @@ fn random_round_trips_and_mutations_never_panic() {
         let header = Header { session: r.next(), sequence: r.next() as u32, ack: 1, tick: 2, baseline: 3 };
         let mut bytes = encode(&header, &m);
         assert_eq!(decode(&bytes, &limits), Ok((header, m)));
-        for _ in 0..1 + r.below(8) {
+        for _ in 0..=r.below(8) {
             let at = r.below(bytes.len());
             bytes[at] = r.next() as u8;
         }

@@ -226,11 +226,11 @@ impl RingStats {
             buf: s.buf.as_ptr() as usize,
             capacity_samples: s.capacity_samples(),
             channels: s.channels as u32,
-            head: &s.head as *const _ as usize,
-            tail: &s.tail as *const _ as usize,
-            underruns: &s.underruns as *const _ as usize,
-            output_frames: &s.output_frames as *const _ as usize,
-            played_frames: &s.played_frames as *const _ as usize,
+            head: &raw const s.head as usize,
+            tail: &raw const s.tail as usize,
+            underruns: &raw const s.underruns as usize,
+            output_frames: &raw const s.output_frames as usize,
+            played_frames: &raw const s.played_frames as usize,
         }
     }
 }

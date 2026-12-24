@@ -250,7 +250,7 @@ impl EngineConfig {
             self.threads = Threads::Fixed(n);
         }
         if self.canvas_id.is_none() {
-            self.canvas_id = startup.canvas_id.clone();
+            self.canvas_id.clone_from(&startup.canvas_id);
         }
         self
     }

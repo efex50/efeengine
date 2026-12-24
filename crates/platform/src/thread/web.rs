@@ -48,7 +48,7 @@ pub fn is_main_thread() -> bool {
 
 /// Workers cannot yield to the scheduler; this is only a spin hint.
 pub fn yield_now() {
-    std::hint::spin_loop()
+    std::hint::spin_loop();
 }
 
 fn js_error(operation: &'static str, value: JsValue) -> Error {
