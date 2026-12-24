@@ -16,7 +16,11 @@ server = []
 efeengine-core = { path = "../core", default-features = false }
 efeengine-macros = { path = "../core/macros" }
 efe-net-protocol = { path = "../net-protocol" }
+efeengine-platform = { path = "../platform" }
 log = "0.4.35"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+blake3 = { version = "1.8.7", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 trybuild = "1"

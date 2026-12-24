@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 pub mod simulated;
+pub mod udp;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PeerId(pub u64);
