@@ -211,7 +211,7 @@ impl AssetStore for WebAssets {
             spawn_local(async move {
                 let result = this.0.source.load(&wanted, hash.as_deref()).await;
                 this.finish(&wanted, result);
-            })
+            });
         });
         if let Err(e) = queued {
             self.finish(key, Err(e));
@@ -233,7 +233,7 @@ impl AssetStore for WebAssets {
             spawn_local(async move {
                 let end = download(source, key, &task, wanted).await;
                 *lock_nb(&task.end) = Some(end);
-            })
+            });
         })?;
         Ok(Box::new(WebStream { shared, more: Some(more) }))
     }
@@ -388,7 +388,7 @@ impl WebStorage {
                     perform(&opened, op).await;
                     store = opened.ok();
                 }
-            })
+            });
         })?;
         Ok(Self { ops })
     }
@@ -422,7 +422,7 @@ impl UserStorage for WebStorage {
         web_rt::run_main("fs.persist", move || {
             spawn_local(async move {
                 done.complete(efePersist().await.map(|v| v.is_truthy()).map_err(|e| js_error("fs.persist", e)));
-            })
+            });
         })?;
         Ok(request)
     }

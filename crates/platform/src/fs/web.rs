@@ -155,7 +155,7 @@ async fn select_storage(config: &BootConfig, namespace: &str) -> Result<Persiste
         web_rt::run("fs.probe", move || {
             wasm_bindgen_futures::spawn_local(async move {
                 done.complete(efeStoreProbe(kind, &probe_namespace).await.map(drop).map_err(|e| js_error("fs.probe", e)));
-            })
+            });
         })?;
         match result.await {
             Ok(()) => {}
@@ -336,7 +336,7 @@ fn options_config(options: &JsValue) -> Result<BootConfig> {
     config.build = string("build")?;
     if let Some(map) = get("preloaded") {
         let map = map.dyn_into::<js_sys::Map>().map_err(|_| invalid("preloaded"))?;
-        for entry in map.entries().into_iter() {
+        for entry in map.entries() {
             let pair = js_sys::Array::from(&entry.map_err(|_| invalid("preloaded"))?);
             let path = pair.get(0).as_string().ok_or_else(|| invalid("preloaded"))?;
             let data = pair.get(1).dyn_into::<js_sys::Uint8Array>().map_err(|_| invalid("preloaded"))?;

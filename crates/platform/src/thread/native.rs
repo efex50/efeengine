@@ -12,11 +12,11 @@ pub fn is_main_thread() -> bool {
 }
 
 pub fn yield_now() {
-    std::thread::yield_now()
+    std::thread::yield_now();
 }
 
 pub fn sleep(duration: Duration) {
-    std::thread::sleep(duration)
+    std::thread::sleep(duration);
 }
 
 pub fn spawn_named<T: Send + 'static>(name: &str, job: impl FnOnce() -> T + Send + 'static) -> Result<JoinHandle<T>> {
