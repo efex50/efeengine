@@ -26,6 +26,11 @@ fn samples() -> Vec<Message> {
         Message::Ack,
         Message::Disconnect { reason: Reason::Quit },
         Message::Fragment(Fragment { message: 3, index: 0, count: 2, total: 8, data: vec![1, 2, 3, 4] }),
+        Message::RoomJoin { game: "g".into(), target: JoinTarget::AnyOrCreate { kind: "k".into(), scene: "s".into() } },
+        Message::RoomJoined { epoch: 5, room: 6, kind: "k".into(), scene: "s".into() },
+        Message::RoomRefused { reason: RoomReason::UnknownScene },
+        Message::RoomClosed { epoch: 5, reason: RoomReason::Crashed },
+        Message::RoomLeave { epoch: 5 },
     ]
 }
 
@@ -70,6 +75,11 @@ fn golden_vectors() {
     golden(&s[6], 7, &[]);
     golden(&s[7], 8, &[1]);
     golden(&s[8], 9, &[3, 0, 0, 0, 0, 0, 2, 0, 8, 0, 0, 0, 4, 0, 1, 2, 3, 4]);
+    golden(&s[9], 10, &[1, 0, b'g', 4, 1, 0, b'k', 1, 0, b's']);
+    golden(&s[10], 11, &[5, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 1, 0, b'k', 1, 0, b's']);
+    golden(&s[11], 12, &[4]);
+    golden(&s[12], 13, &[5, 0, 0, 0, 11]);
+    golden(&s[13], 14, &[5, 0, 0, 0]);
 }
 
 #[test]
@@ -295,4 +305,30 @@ fn schema_codec_uses_fields_not_memory() {
     moved[1..5].copy_from_slice(&3.5f32.to_le_bytes());
     let mid = s.lerp(&wire, &moved, 0.5);
     assert_eq!(f32::from_le_bytes(mid[1..5].try_into().unwrap()), 2.5);
+}
+
+#[test]
+fn room_targets_and_envelope() {
+    let targets = [
+        (JoinTarget::Id(7), vec![1, 7, 0, 0, 0, 0, 0, 0, 0]),
+        (JoinTarget::Any { kind: "k".into() }, vec![2, 1, 0, b'k']),
+        (JoinTarget::Create { kind: "k".into(), scene: "s".into() }, vec![3, 1, 0, b'k', 1, 0, b's']),
+    ];
+    for (target, bytes) in targets {
+        let m = Message::RoomJoin { game: String::new(), target };
+        let packet = encode(&H, &m);
+        assert_eq!(packet[HEADER_LEN + 2..], bytes[..]);
+        assert_eq!(decode(&packet, &Limits::default()), Ok((H, m)));
+    }
+    let limits = Limits { max_room_kind: 2, ..Limits::default() };
+    let long = Message::RoomJoin { game: "g".into(), target: JoinTarget::Any { kind: "abc".into() } };
+    assert_eq!(decode(&encode(&H, &long), &limits), Err(WireError::Limit("room kind")));
+    let mut bad = encode(&H, &Message::RoomJoin { game: String::new(), target: JoinTarget::Id(0) });
+    bad[HEADER_LEN + 2] = 9;
+    assert_eq!(decode(&bad, &Limits::default()), Err(WireError::Invalid("join target")));
+
+    assert_eq!(wrap_room(0x0403_0201, b"xy"), b"EFER\x01\x02\x03\x04xy");
+    assert_eq!(unwrap_room(b"EFER\x01\x02\x03\x04xy"), Some((0x0403_0201, &b"xy"[..])));
+    assert_eq!(unwrap_room(b"EFER\x01"), None);
+    assert_eq!(unwrap_room(b"EFEN\x01\x02\x03\x04"), None);
 }
