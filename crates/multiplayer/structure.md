@@ -11,6 +11,7 @@ nothing is added to core. Wire format: `efe-net-protocol`.
 | `src/input.rs`, `src/sim.rs`, `src/history.rs`, `src/interpolation.rs` | inputs, shared step, prediction history, remote smoothing |
 | `src/link.rs` | per-peer sequence, fragmentation, outbox, rate limit |
 | `src/transport/` | `Transport` trait and `SimulatedTransport` |
+| `src/transport/tcp.rs` | native `TcpServer` / `TcpClient`: `u32` length + channel byte frames, bounded queues (state dropped, full control queue disconnects), connection, accept-rate and first-frame limits (`TcpConfig`) |
 | `src/side.rs` | `Role` and what the system macros call (macros: `crates/core/macros/src/side.rs`) |
 
 Order in a frame: `PreUpdate` receives and applies; each `FixedUpdate` step simulates avatars first
