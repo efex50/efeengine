@@ -7,6 +7,8 @@ license = "MIT"
 [dependencies]
 efeengine-core = { path = "../core" }
 efeui-core = { path = "../ui-core" }
+# Every host access (files, clock, threads, environment, processes) goes through it.
+efeengine-platform = { path = "../platform" }
 smallvec = "1.16.5"
 thiserror = "2.0.21"
 # The editor restart sidecar (`EditorRestoreState`) is a RON file, like the restart snapshot.

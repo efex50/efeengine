@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use efeengine_core::prelude::TextureHandle;
 use efeengine_core::render::Image;
+// iced's own type (`std::time::Instant` natively): `RedrawRequested` carries it.
 use iced_core::time::Instant;
 use iced_core::{Color, Size, Theme, mouse, renderer, shell, window};
 use iced_runtime::user_interface::{self, UserInterface};
