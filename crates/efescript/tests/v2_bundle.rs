@@ -1,7 +1,9 @@
 //! CLI tests for `efescript bundle` and the standalone executables it produces.
 
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::time::{Duration, Instant};
 
 const BIN: &str = env!("CARGO_BIN_EXE_efescript");
 const RUNNER: &str = env!("CARGO_BIN_EXE_efescript-runner");
@@ -33,8 +35,19 @@ impl Drop for Dir {
     }
 }
 
+/// Runs `exe`, which may be a file a test has only just written. A test on another thread that
+/// forks while the file is open for writing holds that descriptor until its `exec`, and
+/// spawning the file meanwhile fails with "text file busy": retry for a while.
 fn run(exe: &str, args: &[&str]) -> Output {
-    Command::new(exe).args(args).current_dir(ROOT).output().expect("spawn")
+    let start = Instant::now();
+    loop {
+        match Command::new(exe).args(args).current_dir(ROOT).output() {
+            Err(e) if e.kind() == ErrorKind::ExecutableFileBusy && start.elapsed() < Duration::from_secs(10) => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            r => return r.expect("spawn"),
+        }
+    }
 }
 
 fn s(p: &Path) -> &str {

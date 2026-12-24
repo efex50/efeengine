@@ -8,7 +8,7 @@ use efevm::{FunctionBuilder, Label, ModuleBuilder, Op, Shape};
 use super::value::{describe, raw_reg, type_val, Konst, Val};
 use super::{func_type_of, Env, Res};
 use crate::asm::ast::{FuncDecl, Ident, Inst, Operand, Span, StmtKind, Ty};
-use crate::asm::diag::{did_you_mean, Diagnostic};
+use crate::asm::diag::Diagnostic;
 
 /// What the module level needs back from one lowered function.
 pub(super) struct FuncOut {
@@ -326,7 +326,7 @@ impl Fl<'_, '_> {
         let what = if id.name.contains('.') { "name" } else { "register" };
         let d = self.d(id.span, format!("unknown {what} `{}`", id.name));
         let cands = self.reg_list.iter().chain(self.env.value_names.iter());
-        match did_you_mean(&id.name, cands) {
+        match self.env.suggester.suggest(&id.name, cands) {
             Some(s) => d.with_note(format!("did you mean `{s}`?")),
             None => d,
         }
@@ -443,10 +443,12 @@ impl Fl<'_, '_> {
             Some((l, _)) => Ok(*l),
             None => {
                 let d = self.d(id.span, format!("unknown label `{}`", id.name));
-                let names: Vec<&String> = self.labels.keys().collect();
-                let mut names = names;
-                names.sort();
-                Err(match did_you_mean(&id.name, names) {
+                let mut names: Vec<&String> = Vec::new();
+                if !self.env.suggester.exhausted() {
+                    names = self.labels.keys().collect();
+                    names.sort();
+                }
+                Err(match self.env.suggester.suggest(&id.name, names) {
                     Some(s) => d.with_note(format!("did you mean `{s}`?")),
                     None => d,
                 })
@@ -536,7 +538,7 @@ impl Fl<'_, '_> {
             Some(op) => *op,
             None => {
                 let d = self.d(i.mnemonic_span, format!("unknown instruction `{}`", i.mnemonic));
-                return Err(match did_you_mean(&i.mnemonic, Op::ALL.iter().map(|o| o.name())) {
+                return Err(match self.env.suggester.suggest(&i.mnemonic, Op::ALL.iter().map(|o| o.name())) {
                     Some(s) => d.with_note(format!("did you mean `{s}`?")),
                     None => d,
                 });

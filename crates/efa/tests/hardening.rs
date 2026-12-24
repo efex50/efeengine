@@ -44,3 +44,12 @@ fn an_error_far_along_a_huge_line_shows_the_text_around_it() {
     let e = errors(format!("fn f() {{\n    {}zzz $\n}}\n", " ".repeat(500_000)));
     assert!(e.contains("zzz $") && e.len() < 2_000, "{} bytes", e.len());
 }
+
+/// Comparing every unknown name with every declared one would take hours here.
+#[test]
+fn many_unknown_names_against_many_known_ones_finish() {
+    let funcs: String = (0..20_000).map(|i| format!("fn known_{i}() {{\n    ret\n}}\n")).collect();
+    let calls: String = (0..20_000).map(|i| format!("    call knovn_{i}()\n")).collect();
+    let e = errors(format!("{funcs}export fn main() {{\n{calls}    ret\n}}\n"));
+    assert!(e.contains("did you mean `known_0`?"), "{}", &e[..e.len().min(600)]);
+}

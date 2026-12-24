@@ -547,16 +547,16 @@ pub fn apply_buke(prep: &mut PreparedMod, compiled: &buke::CompiledBuke) -> Resu
         Some(i) => i,
         None => {
             pairs.push(("component".to_string(), Value::Arr(Vec::new())));
-            pairs.len() - 1
+            pairs.len().saturating_sub(1)
         }
     };
-    let Value::Arr(list) = &mut pairs[at].1 else {
+    let Some((_, Value::Arr(list))) = pairs.get_mut(at) else {
         return Err("mod.toml: `meta.component` must be an array of tables (`[[meta.component]]`)".to_string());
     };
     for c in &compiled.components {
-        let declared = list.iter().any(|v| match v {
-            Value::Obj(o) => o.iter().any(|(k, v)| k == "name" && matches!(v, Value::Str(n) if *n == c.name)),
-            _ => false,
+        let declared = list.iter().any(|v| {
+            let Value::Obj(o) = v else { return false };
+            o.iter().any(|(k, v)| k == "name" && matches!(v, Value::Str(n) if *n == c.name))
         });
         if declared {
             return Err(format!(

@@ -19,6 +19,9 @@ path = "src/bin/cli.rs"
 required-features = ["cli"]
 
 
+[lints.rust]
+unsafe_code = "forbid"
+
 # Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
 [lints.clippy]
 disallowed_methods = "allow"

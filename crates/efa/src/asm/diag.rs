@@ -10,6 +10,7 @@
 //! ```
 
 use super::ast::Span;
+use std::cell::Cell;
 use std::fmt;
 
 /// Width of a tab in the rendered source line.
@@ -217,23 +218,117 @@ impl fmt::Display for Diagnostics {
 
 impl std::error::Error for Diagnostics {}
 
-/// Levenshtein distance over chars.
-fn edit_distance(a: &str, b: &str) -> usize {
-    let a: Vec<char> = a.chars().collect();
-    let b: Vec<char> = b.chars().collect();
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    for (i, ca) in a.iter().enumerate() {
-        let mut cur = Vec::with_capacity(b.len().saturating_add(1));
-        cur.push(i.saturating_add(1));
-        for (j, cb) in b.iter().enumerate() {
-            let sub = prev.get(j).copied().unwrap_or(0).saturating_add(usize::from(ca != cb));
-            let del = prev.get(j.saturating_add(1)).copied().unwrap_or(0).saturating_add(1);
-            let ins = cur.get(j).copied().unwrap_or(0).saturating_add(1);
-            cur.push(sub.min(del).min(ins));
-        }
-        prev = cur;
+/// Largest edit distance of a suggestion.
+const MAX_DISTANCE: usize = 2;
+/// Work (bytes of candidates read plus cells computed) one [`Suggester`] may do. Every unknown
+/// name is compared with every declared one, so a file with many of both would take minutes.
+/// At a thousand names this is enough for the first several hundred errors; only the first
+/// hundred are reported.
+const SUGGEST_BUDGET: u64 = 100_000_000;
+
+/// The Levenshtein distance of `a` and `b` over chars, if it is at most `limit`. Only the cells
+/// within `limit` of the diagonal are computed, so the time is linear in the lengths.
+/// `prev` and `cur` are scratch.
+fn distance_within(a: &[char], b: &[char], limit: usize, prev: &mut Vec<usize>, cur: &mut Vec<usize>) -> Option<usize> {
+    if a.len().abs_diff(b.len()) > limit {
+        return None;
     }
-    prev.last().copied().unwrap_or(0)
+    let far = limit.saturating_add(1);
+    let set = |row: &mut [usize], j: usize, v: usize| {
+        if let Some(cell) = row.get_mut(j) {
+            *cell = v;
+        }
+    };
+    let get = |row: &[usize], j: usize| row.get(j).copied().unwrap_or(far);
+    for row in [&mut *prev, &mut *cur] {
+        row.clear();
+        row.resize(b.len().saturating_add(1), far);
+    }
+    for j in 0..=limit.min(b.len()) {
+        set(prev, j, j);
+    }
+    for (row, ca) in a.iter().enumerate() {
+        let i = row.saturating_add(1);
+        let lo = i.saturating_sub(limit).max(1);
+        // the cell left of the band
+        let left = if lo == 1 { i.min(far) } else { far };
+        set(cur, lo.saturating_sub(1), left);
+        let mut smallest = left;
+        for j in lo..=i.saturating_add(limit).min(b.len()) {
+            let before = j.saturating_sub(1);
+            let sub = get(prev, before).saturating_add(usize::from(b.get(before) != Some(ca)));
+            let v = sub.min(get(prev, j).saturating_add(1)).min(get(cur, before).saturating_add(1)).min(far);
+            set(cur, j, v);
+            smallest = smallest.min(v);
+        }
+        if smallest > limit {
+            return None;
+        }
+        std::mem::swap(prev, cur);
+    }
+    Some(get(prev, b.len())).filter(|d| *d <= limit)
+}
+
+/// Finds "did you mean" candidates within a fixed amount of work; once that is used up there
+/// are no more suggestions.
+#[derive(Debug)]
+pub struct Suggester {
+    left: Cell<u64>,
+}
+
+impl Default for Suggester {
+    fn default() -> Suggester {
+        Suggester { left: Cell::new(SUGGEST_BUDGET) }
+    }
+}
+
+impl Suggester {
+    /// True once no more suggestions are made.
+    pub fn exhausted(&self) -> bool {
+        self.left.get() == 0
+    }
+
+    fn spend(&self, work: usize) {
+        self.left.set(self.left.get().saturating_sub(crate::num::u64_of(work)));
+    }
+
+    /// The closest candidate to `name`, as [`did_you_mean`].
+    pub fn suggest<I>(&self, name: &str, candidates: I) -> Option<String>
+    where
+        I: IntoIterator,
+        I::Item: AsRef<str>,
+    {
+        if self.exhausted() {
+            return None;
+        }
+        let a: Vec<char> = name.chars().collect();
+        let limit = MAX_DISTANCE.min(a.len().saturating_sub(1));
+        let (mut b, mut prev, mut cur) = (Vec::new(), Vec::new(), Vec::new());
+        let mut best: Option<(usize, String)> = None;
+        for c in candidates {
+            // out of work: a partial search could prefer the wrong name
+            if self.exhausted() {
+                return None;
+            }
+            let c = c.as_ref();
+            self.spend(c.len().saturating_add(1));
+            // a longer candidate than this has more than `limit` extra chars
+            if c == name || c.len() > name.len().saturating_add(limit).saturating_mul(4) {
+                continue;
+            }
+            b.clear();
+            b.extend(c.chars());
+            if a.len().abs_diff(b.len()) > limit {
+                continue;
+            }
+            self.spend(a.len().saturating_mul(limit.saturating_mul(2).saturating_add(1)));
+            let found = distance_within(&a, &b, limit, &mut prev, &mut cur);
+            if let Some(d) = found.filter(|d| best.as_ref().is_none_or(|(bd, _)| d < bd)) {
+                best = Some((d, c.to_string()));
+            }
+        }
+        best.map(|(_, s)| s)
+    }
 }
 
 /// The closest candidate to `name`, if one is within edit distance 2 (and the distance is
@@ -244,19 +339,7 @@ where
     I: IntoIterator,
     I::Item: AsRef<str>,
 {
-    let limit = 2usize.min(name.chars().count().saturating_sub(1));
-    let mut best: Option<(usize, String)> = None;
-    for c in candidates {
-        let c = c.as_ref();
-        if c == name {
-            continue;
-        }
-        let d = edit_distance(name, c);
-        if d <= limit && best.as_ref().is_none_or(|(bd, _)| d < *bd) {
-            best = Some((d, c.to_string()));
-        }
-    }
-    best.map(|(_, s)| s)
+    Suggester::default().suggest(name, candidates)
 }
 
 #[cfg(test)]
@@ -371,11 +454,58 @@ mod tests {
         assert_eq!(did_you_mean("", ["a"]), None);
     }
 
+    /// The textbook full table, to check the banded one against.
+    fn edit_distance(a: &str, b: &str) -> usize {
+        let b: Vec<char> = b.chars().collect();
+        let mut prev: Vec<usize> = (0..=b.len()).collect();
+        for (i, ca) in a.chars().enumerate() {
+            let mut cur = vec![i + 1];
+            for (j, cb) in b.iter().enumerate() {
+                cur.push((prev[j] + usize::from(ca != *cb)).min(prev[j + 1] + 1).min(cur[j] + 1));
+            }
+            prev = cur;
+        }
+        prev[b.len()]
+    }
+
     #[test]
     fn edit_distance_values() {
         assert_eq!(edit_distance("", ""), 0);
         assert_eq!(edit_distance("abc", ""), 3);
         assert_eq!(edit_distance("kitten", "sitting"), 3);
         assert_eq!(edit_distance("acx", "acc"), 1);
+    }
+
+    #[test]
+    fn banded_distance_agrees_with_the_full_table() {
+        // every string over {a, b, é} up to length 4, in the same scratch buffers
+        let mut words = vec![String::new()];
+        for from in 0..40 {
+            for c in ['a', 'b', 'é'] {
+                let w = format!("{}{c}", words[from]);
+                words.push(w);
+            }
+        }
+        let (mut prev, mut cur) = (Vec::new(), Vec::new());
+        for a in &words {
+            for b in &words {
+                for limit in 0..=2 {
+                    let (x, y): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+                    let want = Some(edit_distance(a, b)).filter(|d| *d <= limit);
+                    assert_eq!(distance_within(&x, &y, limit, &mut prev, &mut cur), want, "{a} {b} {limit}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn suggestions_stop_when_the_work_is_used_up() {
+        let s = Suggester::default();
+        let long = "a".repeat(1 << 20);
+        assert_eq!(s.suggest(&format!("{long}x"), [&long]), Some(long.clone()));
+        while !s.exhausted() {
+            let _ = s.suggest(&format!("{long}x"), [&long]);
+        }
+        assert_eq!(s.suggest("acx", ["acc"]), None);
     }
 }
