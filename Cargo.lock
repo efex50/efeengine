@@ -1478,6 +1478,7 @@ dependencies = [
  "efe-wasm",
  "efecs",
  "efeengine-macros",
+ "efeengine-platform",
  "efemod",
  "efevm",
  "efevm-jit",

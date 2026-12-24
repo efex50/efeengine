@@ -26,6 +26,8 @@ raw-window-handle = { version = "0.6.2", optional = true }
 serde = { version = "1.0.229", features = ["derive"] }
 wgpu = { version = "30.0.2", optional = true }
 efeengine-macros = { path = "./macros" }
+# files, network, clocks, threads, environment: every host operation goes through it (docs/PLATFORM.md)
+efeengine-platform = { path = "../platform" }
 # `spin`: flume's internal channel lock is a spin lock. The std Mutex waits with Atomics.wait on wasm,
 # which throws on the browser main thread when a worker holds the lock during `send`.
 flume = { version = "0.12.0", default-features = false, features = ["spin"] }
