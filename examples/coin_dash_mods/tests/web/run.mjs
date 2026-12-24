@@ -99,7 +99,7 @@ async function run(name) {
         await start()
         check("the six bundled mods run", has("load report: 6 loaded, 0 skipped, 0 failed"), logs.find((l) => l.includes("load report:")))
         await waitLog("tilemap rows drawn: 30")
-        check("the bundled mods draw", !has("pageerror"))
+        check("their scripts run without page errors", !has("pageerror"))
         const manifest = await (await page.request.get(server.url + "manifest.webmanifest")).json()
         check("the manifest takes .efmod files", manifest.file_handlers?.[0]?.accept?.["application/x-efmod"]?.[0] === ".efmod")
 
