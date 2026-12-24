@@ -62,6 +62,10 @@ crates/buke/
 - **REPL** (`repl.rs`): `ReplCompiler` keeps one session module that only grows. Each new input becomes a `ReplUnit` appended to it, and it binds names late, through the session `Dict` (the host keeps that `Dict` pinned), so a function defined in one input is visible in the next. `ReplHost` supplies the host functions and the imports. The imports are fixed at the first input, to the whole API index.
 - **Modules** (`compile.rs`): the output module exports `init` (runs once at load) and `frame` (runs per frame). A `@script class Name` adds the export `Name: (entity, dt, state) -> state`. With a `mod_id`, `@component` records go to `CompiledBuke::components`, `@event` and `@provide` into the module's section 13 interface.
 
+## Limits for untrusted input
+
+Each is a diagnostic. Nesting of blocks, brackets, prefix operators, `**` and type arguments: 96 (`parser::MAX_DEPTH`). Height of an expression tree, which long chains such as `a + b + ...`, `a.b.c` or `f()()` build: 200 (`parser::MAX_HEIGHT`). Folded string constants of one program: 8 MiB. Rendered compile errors: the first 100, long lines cut to 200 characters. Non-test code denies `unwrap`, `expect`, `panic`, indexing, unchecked arithmetic, `as` and wildcard arms on enums; each `#[expect]` names the invariant it relies on. Regression tests: `tests/hardening.rs`.
+
 ## How to run
 - Tests: `cargo test -p buke`.
 - wasm check: `cargo check -p buke --target wasm32-unknown-unknown`.

@@ -1,5 +1,7 @@
 //! Regression tests: hostile source text gives diagnostics, not a stack overflow or unbounded memory.
 
+#![allow(clippy::disallowed_methods)] // a test may start a thread
+
 use efevm::ApiIndex;
 
 fn compile(src: &str) -> Result<(), String> {
@@ -31,6 +33,25 @@ fn long_operator_and_postfix_chains_are_diagnostics() {
     rejected(format!("var a = 1\na{}\n", "[0]".repeat(200_000)), "nested too deeply");
     rejected(format!("var a = 2{}\n", " ** 2".repeat(200_000)), "nested too deeply");
     rejected(format!("var a: {}int{}\n", "List[".repeat(200_000), "]".repeat(200_000)), "nested too deeply");
+    rejected(format!("var a: {}int{}\n", "Dict[int, ".repeat(200_000), "]".repeat(200_000)), "nested too deeply");
+}
+
+#[test]
+fn deep_prefix_operators_and_brackets_are_diagnostics() {
+    for (open, close) in [("not ", ""), ("- ", ""), ("(", ")"), ("[", "]"), ("{1: ", "}"), ("f(", ")")] {
+        let src = format!("var a = {}1{}\n", open.repeat(200_000), close.repeat(200_000));
+        rejected(src, "nested too deeply");
+    }
+}
+
+/// The language server analyses what `compile` would reject; a long `elif` chain is a list,
+/// not a nesting.
+#[test]
+fn analysis_of_a_long_elif_chain_does_not_recurse() {
+    on_small_stack(|| {
+        let src = format!("var x = 0\nif x == 1:\n    pass\n{}", "elif x == 2:\n    pass\n".repeat(200_000));
+        buke::analyze_module(&src, &ApiIndex::default(), Some("m"));
+    });
 }
 
 /// The tallest trees the parser accepts must get through every later stage, code generation too.

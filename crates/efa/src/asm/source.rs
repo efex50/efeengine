@@ -123,7 +123,16 @@ impl FsSource {
         if md.len() > MAX_FILE_BYTES {
             return Err(format!("the file is larger than {MAX_FILE_BYTES} bytes"));
         }
-        std::fs::read(&full).map_err(|e| e.to_string())
+        // The length of the metadata is not a bound: the file may grow, and special file systems
+        // report 0.
+        let mut data = Vec::new();
+        let file = std::fs::File::open(&full).map_err(|e| e.to_string())?;
+        std::io::Read::read_to_end(&mut std::io::Read::take(file, MAX_FILE_BYTES.saturating_add(1)), &mut data)
+            .map_err(|e| e.to_string())?;
+        if crate::num::u64_of(data.len()) > MAX_FILE_BYTES {
+            return Err(format!("the file is larger than {MAX_FILE_BYTES} bytes"));
+        }
+        Ok(data)
     }
 }
 

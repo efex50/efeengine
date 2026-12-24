@@ -5,6 +5,12 @@
 //! (sources come in as strings) and builds for `wasm32-unknown-unknown`. It contains no
 //! `unsafe` code.
 //!
+//! Source text is untrusted: nothing panics or recurses without bound on it. The limits, each
+//! reported as a diagnostic: blocks, brackets, prefix operators, `**` and type arguments nest at
+//! most 96 deep; an expression tree (`a + b + ...`, `a.b.c`, `f()()`, `x[0][0]`) is at most 200
+//! high; the folded string constants of a program take at most 8 MiB. A compile error renders
+//! the first 100 diagnostics.
+//!
 //! [`abi`] is the single source of truth for the value representation (NaN-boxing), the type
 //! codes, the operator codes, the GC root maps and the lowered signatures of the `buke.*` host
 //! functions. The engine side (`efeengine-core`) re-exports it.

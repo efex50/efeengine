@@ -448,6 +448,10 @@ The engine registers the `buke` (v1, owner `engine`) namespace in `HostRegistry<
 
 ---
 
+### Compiler limits
+
+Source files are untrusted, so the compiler reports a diagnostic instead of recursing or allocating without bound: blocks, brackets, prefix operators, `**` and type arguments nest at most 96 deep; a long chain (`a + b + ...`, `a.b.c`, `f()()`, `x[0][0]`) is at most 200 high (split it into several statements); the folded string constants of one program take at most 8 MiB.
+
 ## 7. Crate Layout and Implementation Roadmap
 
 | Crate / File | Role |
