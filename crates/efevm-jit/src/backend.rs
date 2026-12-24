@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use efevm::backend::{Backend, FiberStack, Frame, RunCx, run_interpreter};
 use efevm::memory::Memory;
-use efevm::{Exit, Instance, Trap};
+use efevm::{Exit, Instance, Module, Trap};
 
 use crate::compile::{JitCode, JitError, JitOptions, compile};
 use crate::ctx::*;
@@ -37,12 +37,21 @@ pub fn native_stack_resume_fallbacks() -> u64 {
 /// delegated to the interpreter.
 pub struct JitBackend<H> {
     code: Arc<JitCode>,
+    /// The module of the instance this backend is installed on.
+    module: Module,
     _h: PhantomData<fn() -> H>,
 }
 
 impl<H: 'static> JitBackend<H> {
     pub fn new(code: Arc<JitCode>) -> Self {
-        JitBackend { code, _h: PhantomData }
+        let module = code.module.clone();
+        JitBackend::bound(code, module)
+    }
+
+    /// `code` for an instance of `module`, which the caller knows has the same bytes as the
+    /// module `code` was compiled from (see [`crate::CodeCache`]).
+    pub(crate) fn bound(code: Arc<JitCode>, module: Module) -> Self {
+        JitBackend { code, module, _h: PhantomData }
     }
 }
 
@@ -72,7 +81,7 @@ impl<H: 'static> Backend<H> for JitBackend<H> {
         let code = &*self.code;
         let nimports = cx.module.data().imports.len() as u32;
         let outer = stack.frames.first().map_or(stack.func, |f| f.func);
-        let ok = std::ptr::eq(cx.module.data(), code.module.data())
+        let ok = std::ptr::eq(cx.module.data(), self.module.data())
             && cx.module.is_leader(stack.func, stack.pc)
             && outer >= nimports
             && (outer as usize) < code.entries.len();
