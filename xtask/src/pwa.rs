@@ -156,7 +156,8 @@ mod tests {
 
     const SW: &str = "const BUILD_HASH = \"__EFE_BUILD_HASH__\";\n";
     const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-    const FILES: &[(&str, &str)] = &[("sw.js", SW), ("_headers", "/*\n"), ("coi-serviceworker.min.js", "x"), ("pkg/g_bg.wasm", "wasm"), ("index.html", "abc")];
+    const FILES: &[(&str, &str)] =
+        &[("sw.js", SW), ("_headers", "/*\n"), ("coi-serviceworker.min.js", "x"), ("pkg/g_bg.wasm", "wasm"), ("index.html", "abc")];
 
     #[test]
     fn sha256_known_vectors() {
