@@ -102,7 +102,8 @@ thread::init_pool(n, Some("./pkg/game.js"))?;   // the path is ignored natively
 let square = thread::spawn(|| 6 * 6)?;          // Request<u32>
 ```
 
-Keep polling `recv`: natively it also answers pings and flushes queued data. In the browser,
+Keep polling `recv`: natively it also answers pings and flushes queued data. With
+`WsConfig::binary_only` a text frame is `InvalidData` instead of arriving as bytes. In the browser,
 `init_pool` fails without cross-origin isolation and `spawn` then returns `NotReady`: run the work
 inline. Workers are started from the main thread and are never `terminate()`d.
 

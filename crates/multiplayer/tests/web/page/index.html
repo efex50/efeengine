@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>efeengine-multiplayer browser test</title>
+<script type="module">
+import init, * as api from "./pkg/websocket_client.js"
+await init()
+window.api = api
+// The game loop.
+window.play = (url) => {
+    api.start(url)
+    let last = performance.now()
+    window.loop = setInterval(() => {
+        const now = performance.now()
+        api.step(Math.min((now - last) / 1000, 0.25))
+        last = now
+    }, 1000 / 60)
+}
+</script>

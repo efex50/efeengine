@@ -1545,8 +1545,10 @@ dependencies = [
  "efe-net-protocol",
  "efeengine-core",
  "efeengine-macros",
+ "efeengine-platform",
  "log",
  "trybuild",
+ "wasm-bindgen",
 ]
 
 [[package]]

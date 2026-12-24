@@ -11,6 +11,8 @@ nothing is added to core. Wire format: `efe-net-protocol`.
 | `src/input.rs`, `src/sim.rs`, `src/history.rs`, `src/interpolation.rs` | inputs, shared step, prediction history, remote smoothing |
 | `src/link.rs` | per-peer sequence, fragmentation, outbox, rate limit |
 | `src/transport/` | `Transport` trait and `SimulatedTransport` |
+| `src/transport/websocket.rs` | feature `websocket`: `WebSocketServer` (native), `WebSocketClient` (native and browser) |
+| `examples/websocket_*`, `tests/web/` | browser test: wasm client against a native server |
 | `src/side.rs` | `Role` and what the system macros call (macros: `crates/core/macros/src/side.rs`) |
 
 Order in a frame: `PreUpdate` receives and applies; each `FixedUpdate` step simulates avatars first
@@ -22,5 +24,10 @@ must be changed there, not in other systems (this includes core's velocity syste
 The sides test has feature-specific cases: run it also with
 `--no-default-features --features server` and `--features client`.
 
-Not here yet: TCP / UDP / WebSocket transports (and UDP address validation), rooms, bandwidth
+WebSocket: one binary message is a channel byte and a packet. The server is plain `ws://`; pages
+served over `https:` need `wss://` from an external TLS proxy. Tests:
+`cargo test -p efeengine-multiplayer --features websocket`, and for Chromium and Firefox
+`cd crates/multiplayer/tests/web && npm install && node run.mjs`.
+
+Not here yet: TCP / UDP transports (and UDP address validation), rooms, bandwidth
 budget, smoothing of corrections.

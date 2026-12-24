@@ -35,6 +35,8 @@ struct Shared {
     inbox_bytes: AtomicUsize,
     closed: AtomicBool,
     too_large: AtomicBool,
+    /// A text frame arrived on a `binary_only` socket.
+    text: AtomicBool,
     /// Bytes on their way to the I/O thread.
     queued: AtomicUsize,
     /// `WebSocket.bufferedAmount` as last seen.
@@ -94,8 +96,15 @@ fn open(id: u64, url: &str, config: &WsConfig, shared: Arc<Shared>, done: Comple
     let on_message = {
         let shared = shared.clone();
         let (max_message, limit) = (config.max_message, config.max_message.saturating_mul(INBOX_FACTOR));
+        let binary_only = config.binary_only;
         Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |event: web_sys::MessageEvent| {
             let data = event.data();
+            if binary_only && data.is_string() {
+                shared.text.store(true, Ordering::SeqCst);
+                shared.closed.store(true, Ordering::SeqCst);
+                with_socket(id, |s| drop(s.close()));
+                return;
+            }
             let bytes: Bytes = match data.dyn_ref::<js_sys::ArrayBuffer>() {
                 Some(buffer) => js_sys::Uint8Array::new(buffer).to_vec().into(),
                 None => data.as_string().unwrap_or_default().into_bytes().into(),
@@ -177,7 +186,9 @@ impl WebSocket for Proxy {
             self.shared.inbox_bytes.fetch_sub(message.len(), Ordering::SeqCst);
             return Ok(message);
         }
-        if self.shared.too_large.load(Ordering::SeqCst) {
+        if self.shared.text.load(Ordering::SeqCst) {
+            Err(Error::new(ErrorKind::InvalidData, OP, "text message"))
+        } else if self.shared.too_large.load(Ordering::SeqCst) {
             Err(Error::new(ErrorKind::TooLarge, OP, "message or backlog over the limit"))
         } else if self.shared.closed.load(Ordering::SeqCst) {
             Err(Error::new(ErrorKind::Disconnected, OP, "closed"))

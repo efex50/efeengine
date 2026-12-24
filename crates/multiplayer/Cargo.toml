@@ -11,12 +11,28 @@ description = "Server-authoritative replication, prediction and system sides for
 default = ["client", "server"]
 client = []
 server = []
+# `transport::websocket`: the browser and native client, the native server.
+websocket = ["dep:efeengine-platform", "efeengine-platform/websocket"]
 
 [dependencies]
 efeengine-core = { path = "../core", default-features = false }
 efeengine-macros = { path = "../core/macros" }
 efe-net-protocol = { path = "../net-protocol" }
 log = "0.4.35"
+efeengine-platform = { path = "../platform", optional = true }
 
 [dev-dependencies]
 trybuild = "1"
+
+# The browser test: `tests/web/run.mjs`.
+[target.'cfg(target_family = "wasm")'.dev-dependencies]
+wasm-bindgen = "0.2.130"
+
+[[example]]
+name = "websocket_server"
+required-features = ["websocket", "server"]
+
+[[example]]
+name = "websocket_client"
+crate-type = ["cdylib"]
+required-features = ["websocket", "client"]
