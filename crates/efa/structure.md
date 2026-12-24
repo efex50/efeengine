@@ -12,7 +12,7 @@
 | Used by | `efeengine-core` (optional feature `efa`, enabled by default, re-exported as `efeengine_core::efa`; `wasm-mods` enables `efa/wasm`), `efescript` (enables `efa/wasm`, re-exports `asm` and `link`), `efevm-jit` (`dev-dependencies`), and `efa-fuzz` (`crates/efa/fuzz`) |
 | Features | `wasm` (`dep:efe-wasm`; enables `.wasm` translation in `mod_folder::build_mod` and `mod_folder::to_fallback`) |
 | Targets | `wasm32-unknown-unknown` as well as native; the file-system helpers (`FsSource`, `MAX_FILE_BYTES`, `list_assets`, `collect_files`) are native-only |
-| Tests | unit tests in `src/asm/{lexer.rs, parser.rs, diag.rs}`, `src/link/tests.rs`, and `src/mod_folder.rs`; integration tests `tests/const_expr.rs` and `tests/never_panics.rs`; fuzz target `fuzz/fuzz_targets/build_mod.rs` |
+| Tests | unit tests in `src/asm/{lexer.rs, parser/tests.rs, diag.rs}`, `src/link/tests.rs`, and `src/mod_folder.rs`; integration tests `tests/const_expr.rs` and `tests/never_panics.rs`; fuzz target `fuzz/fuzz_targets/build_mod.rs` |
 
 ## Layout
 ```text
@@ -21,7 +21,7 @@ crates/efa
 ├── src/
 │   ├── lib.rs           `pub mod asm, link, mod_folder`; `VERSION` (the engine's disk cache key includes it)
 │   ├── asm/             the assembler (moved from efescript with limits and `read_bytes`)
-│   │   ├── lexer.rs, parser.rs, ast.rs   tokens, syntax tree (`use`, `pub`, `provide`, `struct`, `scratch`, `import event` / `provide event`, `ConstExpr`)
+│   │   ├── lexer.rs, parser/, ast.rs     tokens, syntax tree (`use`, `pub`, `provide`, `struct`, `scratch`, `import event` / `provide event`, `ConstExpr`)
 │   │   ├── diag.rs      diagnostics (`Diagnostic`, `Diagnostics`, `did_you_mean`): file, line, column and a caret under the span
 │   │   ├── source.rs    `FileSource` (`read`, `read_bytes`, `display_name`, `list`: the engine hashes a mod folder from it), `MemSource`, `FsSource` (native: `new`, `for_file`, `with_prefix`, `MAX_FILE_BYTES`; refuses escapes and symlinks out of the root)
 │   │   ├── lower/       one file as `asm::Unit`: `mod.rs` (`declare`, `resolve`, `define`), `func.rs`, `value.rs`, `consts.rs` (constant expressions, `Fold`: lazy evaluation of consts, struct layouts and data sizes)
@@ -45,4 +45,4 @@ crates/efa
 - **Diagnostics name the file.** `FsSource::with_prefix` sets the display name of a mod folder, so errors name the folder.
 
 ## Tests
-`cargo test -p efa` runs the unit tests in `lexer.rs`, `parser.rs`, `diag.rs`, `link/tests.rs` and `mod_folder.rs`, plus `tests/const_expr.rs` and `tests/never_panics.rs`. The assembler's end-to-end tests are in `crates/efescript/tests`. `cargo fuzz run build_mod` from `crates/efa/fuzz` needs `cargo-fuzz`. The engine's load tests are in `crates/core/tests/load.rs`.
+`cargo test -p efa` runs the unit tests in `lexer.rs`, `parser/tests.rs`, `diag.rs`, `link/tests.rs` and `mod_folder.rs`, plus `tests/const_expr.rs` and `tests/never_panics.rs`. The assembler's end-to-end tests are in `crates/efescript/tests`. `cargo fuzz run build_mod` from `crates/efa/fuzz` needs `cargo-fuzz`. The engine's load tests are in `crates/core/tests/load.rs`.
