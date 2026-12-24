@@ -313,6 +313,7 @@ define_ops! {
 
 impl Op {
     /// The opcode number.
+    #[expect(clippy::as_conversions, reason = "fieldless repr(u16) enum: the discriminant is the opcode")]
     pub fn code(self) -> u16 {
         self as u16
     }

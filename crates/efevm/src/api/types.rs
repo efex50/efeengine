@@ -176,12 +176,12 @@ impl HostFn {
 
     /// For each parameter, the index of its first value slot in the lowered argument list.
     pub fn param_slots(&self) -> Vec<usize> {
-        let mut at = 0;
+        let mut at = 0usize;
         self.params
             .iter()
             .map(|p| {
                 let s = at;
-                at += p.ty.lower().len();
+                at = at.saturating_add(p.ty.lower().len());
                 s
             })
             .collect()
@@ -388,19 +388,18 @@ impl StructDesc {
     ) -> Result<StructDesc, String> {
         let mut desc = StructDesc::new(name, 0, 1).doc(doc);
         desc.owner = owner.into();
-        let (mut offset, mut align) = (0u64, 1u32);
+        let (mut offset, mut align) = (0u32, 1u32);
+        let too_large = || format!("larger than {MAX_COMPONENT_BYTES} bytes");
         for (fname, ty, count, fdoc) in fields {
-            let tsize = ty.size() as u64;
-            offset = offset.div_ceil(tsize) * tsize;
-            let end = offset + tsize * *count as u64;
-            if end > MAX_COMPONENT_BYTES as u64 {
-                return Err(format!("larger than {MAX_COMPONENT_BYTES} bytes"));
-            }
-            desc.fields.push(FieldDesc::new(fname.as_str(), offset as u32, *ty, *count).with_doc(fdoc.as_str()));
-            offset = end;
-            align = align.max(tsize as u32);
+            let tsize = ty.size();
+            // `offset` stays at most `MAX_COMPONENT_BYTES`, so rounding it up cannot wrap.
+            offset = offset.checked_next_multiple_of(tsize).ok_or_else(too_large)?;
+            let end = tsize.checked_mul(*count).and_then(|len| offset.checked_add(len)).filter(|end| *end <= MAX_COMPONENT_BYTES);
+            desc.fields.push(FieldDesc::new(fname.as_str(), offset, *ty, *count).with_doc(fdoc.as_str()));
+            offset = end.ok_or_else(too_large)?;
+            align = align.max(tsize);
         }
-        desc.size = (offset as u32).div_ceil(align) * align;
+        desc.size = offset.checked_next_multiple_of(align).ok_or_else(too_large)?;
         desc.align = align;
         desc.validate()?;
         Ok(desc)
@@ -456,13 +455,13 @@ impl StructDesc {
             if !is_ident(&f.name) {
                 return Err(format!("struct `{}`: field name `{}` is not an identifier", self.name, f.name));
             }
-            if self.fields[..i].iter().any(|g| g.name == f.name) {
+            if self.fields.iter().take(i).any(|g| g.name == f.name) {
                 return Err(format!("struct `{}`: duplicate field `{}`", self.name, f.name));
             }
             if f.count == 0 {
                 return Err(format!("struct `{}`: field `{}` has count 0", self.name, f.name));
             }
-            if f.offset % f.ty.size() != 0 {
+            if !f.offset.is_multiple_of(f.ty.size()) {
                 return Err(format!("struct `{}`: field `{}` at offset {} is not aligned to {}", self.name, f.name, f.offset, f.ty.size()));
             }
             if f.ty.size() > self.align {
@@ -474,8 +473,8 @@ impl StructDesc {
                     self.align
                 ));
             }
-            let end = match (f.ty.size() as u64).checked_mul(f.count as u64).map(|s| s + f.offset as u64) {
-                Some(e) if e <= self.size as u64 => e as u32,
+            let end = match f.ty.size().checked_mul(f.count).and_then(|len| len.checked_add(f.offset)) {
+                Some(end) if end <= self.size => end,
                 _ => return Err(format!("struct `{}`: field `{}` ends past size {}", self.name, f.name, self.size)),
             };
             if let Some((_, _, other)) = spans.iter().find(|(s, e, _)| f.offset < *e && *s < end) {
@@ -516,7 +515,7 @@ pub fn is_namespace(s: &str) -> bool {
 pub fn fnv1a64(bytes: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for &b in bytes {
-        h ^= b as u64;
+        h ^= u64::from(b);
         h = h.wrapping_mul(0x0000_0100_0000_01b3);
     }
     h
@@ -526,7 +525,7 @@ pub fn fnv1a64(bytes: &[u8]) -> u64 {
 pub fn fnv1a32(bytes: &[u8]) -> u32 {
     let mut h: u32 = 0x811c_9dc5;
     for &b in bytes {
-        h ^= b as u32;
+        h ^= u32::from(b);
         h = h.wrapping_mul(0x0100_0193);
     }
     h

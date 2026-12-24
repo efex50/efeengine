@@ -35,6 +35,10 @@ crates/efemod/
     └── resolve.rs      resolver problems, cycles, priority between problems, load order
 ```
 
+## Lints (roadmap E9.1)
+
+`src/lib.rs` denies the same list as `crates/efevm` outside `cfg(test)` (see `crates/efevm/structure.md`). The writer is behind a feature, so lint it too: `cargo clippy -p efemod --lib --features write -- -D warnings`.
+
 ## Main concepts
 - **Package format.** `Package::read(bytes, &ReadLimits)` checks in the order of MOD_PACKAGE section 7 and returns a `Package { manifest, module, module_bytes, assets, roots, ignored }`. `manifest.json` and `module.efvm` are required; the optional `module.roots` entry (opaque bytes, a Buke `RootMaps::encode`; same size limit as the module) goes into `roots`; `assets/<path>` entries go into `assets` (keyed without the prefix); any other entry goes into `ignored`. The module is decoded and verified by `efevm::Module::decode`, then `check_module` runs.
 - **Container checks before the decoder** (`container.rs`). `sevenz-rust2` is only given bytes that already passed: the start-header CRC, a plain (not encoded) header of at most 4 MiB, at most 4096 files, folders and streams, one folder per packed stream with one coder, and only COPY or LZMA2 (dictionary at most 64 MiB). Entry names follow the section 2 rules. Each decoded entry is CRC-checked. Every read is bounded by `ReadLimits`, so a hostile archive cannot make the crate allocate more than the caps.

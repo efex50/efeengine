@@ -132,7 +132,7 @@ impl ApiIndex {
                 if !is_ident(&p.name) {
                     return bad(format!("{q}: `{}` is not an identifier", p.name));
                 }
-                if all[..i].iter().any(|o| o.name == p.name) {
+                if all.iter().take(i).any(|o| o.name == p.name) {
                     return bad(format!("{q}: duplicate parameter or result `{}`", p.name));
                 }
                 if let ApiType::Struct(s) = &p.ty

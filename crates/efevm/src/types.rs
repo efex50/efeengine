@@ -13,6 +13,12 @@ pub enum ValType {
 }
 
 impl ValType {
+    /// The binary-format byte.
+    #[expect(clippy::as_conversions, reason = "fieldless repr(u8) enum: the discriminant is the format byte")]
+    pub(crate) const fn byte(self) -> u8 {
+        self as u8
+    }
+
     /// Decodes the binary-format byte.
     pub fn from_byte(b: u8) -> Option<ValType> {
         match b {
@@ -64,7 +70,7 @@ impl fmt::Display for FuncType {
         write!(f, "({})", list(&self.params))?;
         match self.results.len() {
             0 => Ok(()),
-            1 => write!(f, " -> {}", self.results[0]),
+            1 => write!(f, " -> {}", list(&self.results)),
             _ => write!(f, " -> ({})", list(&self.results)),
         }
     }
