@@ -5,13 +5,9 @@
 //! directory (the project dir when the game runs from it); the list shows the `*.ron` files of
 //! the plugin's scenes directory ([`EditorPlugin::scenes_dir`](super::EditorPlugin::scenes_dir)).
 
-#[cfg(not(target_arch = "wasm32"))]
-use std::io;
 use std::path::{Path, PathBuf};
 
 use efeengine_core::ecs::Scene;
-#[cfg(not(target_arch = "wasm32"))]
-use efeengine_core::ecs::{SceneFileSource, SceneFiles, StdSceneFiles};
 use efeengine_core::prelude::*;
 #[cfg(not(target_arch = "wasm32"))]
 use efeengine_platform::fs::native;
@@ -24,38 +20,6 @@ pub const SCENES_DIR: &str = "scenes";
 
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_SCENE_BYTES: u64 = 64 << 20;
-
-/// The engine's host scene files with atomic writes, so a crash or a full disk during Save or a
-/// prefab write leaves the previous file whole.
-#[cfg(not(target_arch = "wasm32"))]
-struct AtomicSceneFiles;
-
-#[cfg(not(target_arch = "wasm32"))]
-impl SceneFiles for AtomicSceneFiles {
-    fn read_to_string(&self, path: &Path) -> io::Result<String> {
-        StdSceneFiles.read_to_string(path)
-    }
-    fn write(&self, path: &Path, data: &[u8]) -> io::Result<()> {
-        native::write_atomic(path, data).map_err(io::Error::other)
-    }
-    fn create_dir_all(&self, dir: &Path) -> io::Result<()> {
-        StdSceneFiles.create_dir_all(dir)
-    }
-    fn remove_file(&self, path: &Path) -> io::Result<()> {
-        StdSceneFiles.remove_file(path)
-    }
-    fn list(&self, dir: &Path) -> io::Result<Vec<PathBuf>> {
-        StdSceneFiles.list(dir)
-    }
-}
-
-/// Installs [`AtomicSceneFiles`] unless a storage plugin already provides the scene files.
-#[cfg(not(target_arch = "wasm32"))]
-pub(super) fn install_atomic_writes(e: &mut Engine) {
-    if e.resources().get::<SceneFileSource>().is_none() {
-        e.resources_mut().insert(SceneFileSource::new(AtomicSceneFiles));
-    }
-}
 
 /// The `.ron` files of `dir`, sorted, as path text (`scenes/demo.ron`).
 pub fn list_scenes(dir: impl AsRef<Path>) -> Vec<String> {
@@ -220,7 +184,7 @@ mod tests {
         std::fs::write(&path, "previous").unwrap();
         std::fs::hard_link(&path, &old).unwrap();
 
-        let t = UiTest::new(install_atomic_writes);
+        let t = UiTest::new(|_| {});
         save_to(&t.engine, &path).unwrap();
 
         assert!(std::fs::read_to_string(&path).unwrap().contains("format"));

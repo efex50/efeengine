@@ -1548,6 +1548,7 @@ dependencies = [
  "efeengine-platform",
  "log",
  "trybuild",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -1571,6 +1572,19 @@ version = "0.1.0"
 dependencies = [
  "quick-xml",
  "toml",
+]
+
+[[package]]
+name = "efeengine-storage"
+version = "0.1.0"
+dependencies = [
+ "efeengine-core",
+ "efeengine-platform",
+ "log",
+ "ron",
+ "serde",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]

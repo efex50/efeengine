@@ -177,7 +177,8 @@ async function completeBuild(name) {
 
 // Messages from main.js:
 //   { type: "SKIP_WAITING" }  activate this waiting worker now
-//   { type: "efe-hello" }     reply on ports[0] with { build, complete } of the page's own cache
+//   { type: "efe-hello" }     reply on ports[0] with { build, complete, cache } of the page's own
+//                             cache (main.js and crates/platform/src/fs/pwa.rs)
 self.addEventListener("message", (e) => {
     const type = e.data && e.data.type
     if (type === "SKIP_WAITING") self.skipWaiting()
@@ -189,7 +190,7 @@ self.addEventListener("message", (e) => {
             await setClientRecord(e.source.id, record)
         }
         const build = await completeBuild(record.cache)
-        e.ports[0]?.postMessage({ build, complete: build !== null })
+        e.ports[0]?.postMessage({ build, complete: build !== null, cache: record.cache })
         await cleanup()
     })())
 })

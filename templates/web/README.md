@@ -125,7 +125,10 @@ Before `__engine_start` the page downloads `scenes/`, `prefabs/`, `scripts/*.efv
 | `take()` | `Map<path, Uint8Array>` of the preloaded files, once; `null` afterwards |
 
 `offlineBundle` is `false` on the very first visit to a host that already sends COOP/COEP (the
-worker does not control the page yet). The engine does not read `__efeBoot` yet.
+worker does not control the page yet). For a game that uses
+`efeengine-storage` (or with `<body data-platform="on">`), `main.js` then calls
+`efePlatformBoot` with these files as `preloaded`, and `efeStorageLoad`, before `__engine_start`; the
+resulting capabilities are in `window.__efePlatform` (docs/STORAGE.md).
 
 ## PWA checks
 

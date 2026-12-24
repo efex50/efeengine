@@ -15,11 +15,11 @@ self.addEventListener("install", (e) => e.waitUntil((async () => {
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()))
 
 self.addEventListener("message", (e) => {
-    if (e.data?.type !== "efe-build-info") return
+    if (e.data?.type !== "efe-hello") return
     e.waitUntil((async () => {
         const hit = await (await caches.open(CACHE)).match("asset-manifest.json")
         build ??= (await hit.json()).build_hash
-        e.ports[0].postMessage({ type: "efe-build-info", protocol: 1, complete: !incomplete, cache: CACHE, build_hash: build })
+        e.ports[0].postMessage({ complete: !incomplete, cache: CACHE, build })
     })())
 })
 

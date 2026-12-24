@@ -77,15 +77,19 @@ is not cross-origin isolated or `wasmJsPath` is missing.
 
 ### Service worker handshake (PWA backend)
 
-On `{type: "efe-build-info", protocol: 1}` with a port, the controlling service worker replies on it:
+The platform and `main.js` use one message. On `{type: "efe-hello"}` with a port, the controlling
+service worker (`templates/web/sw.js`) replies on it for the requesting page's own build:
 
 ```js
-{ type: "efe-build-info", protocol: 1, complete: true, cache: "<cache name>", build_hash: "<hash>" }
+{ build: "<hash>", complete: true, cache: "<cache name>" }
 ```
 
-`cache` holds the files and `asset-manifest.json` under their scope URLs; `build_hash` must equal the
-manifest's. No reply within 2 s, or `complete: false`, selects the plain web backend.
-`templates/web/sw.js` does not answer this yet.
+`cache` holds the files and `asset-manifest.json` under their scope URLs. The PWA backend is chosen
+only when `complete` is true and `build` equals the `build` option of the boot (the hash the page was
+loaded from), if given. No reply within 2 s selects the plain web backend.
+
+`main.js` runs this boot, with the files `boot.js` already downloaded as `preloaded`, for games that
+use `efeengine-storage` (see `docs/STORAGE.md`) or set `<body data-platform="on">`.
 
 ## Network and threads
 
@@ -102,14 +106,15 @@ thread::init_pool(n, Some("./pkg/game.js"))?;   // the path is ignored natively
 let square = thread::spawn(|| 6 * 6)?;          // Request<u32>
 ```
 
-Keep polling `recv`: natively it also answers pings and flushes queued data. In the browser,
+Keep polling `recv`: natively it also answers pings and flushes queued data. With
+`WsConfig::binary_only` a text frame is `InvalidData` instead of arriving as bytes. In the browser,
 `init_pool` fails without cross-origin isolation and `spawn` then returns `NotReady`: run the work
 inline. Workers are started from the main thread and are never `terminate()`d.
 
 ## Boundary
 
-The runtime crates (`core`, `audio`, `video`, `ui`, `world-ui`, `multiplayer`, and `storage` once it
-exists) reach the host only through this library. Forbidden there, outside tests: `std::fs` and
+The runtime crates (`core`, `audio`, `video`, `ui`, `world-ui`, `multiplayer`, `storage`)
+reach the host only through this library. Forbidden there, outside tests: `std::fs` and
 `File`, `Path` queries (`exists`, `is_file`, `read_dir`, `metadata`, ...), `std::net` sockets,
 `Instant::now` and `SystemTime::now`, spawning or sleeping `std::thread`s, `std::env`,
 `Command::new`, `process::exit`/`id`, and in the browser `fetch`, `performance.now`, `localStorage`,

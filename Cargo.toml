@@ -4,6 +4,7 @@ members = [
     "crates/core",
     "crates/core/macros",
     "crates/platform",
+    "crates/storage",
     "crates/ui",
     "crates/ui-core",
     "crates/audio",

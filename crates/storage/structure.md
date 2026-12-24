@@ -1,0 +1,21 @@
+# efeengine-storage
+
+A plugin and resources that connect the platform stores to the engine's scene and prefab files.
+User guide: `docs/STORAGE.md`.
+
+```text
+src/
+  status.rs   StorageEvent, StorageStatus
+  state.rs    the acknowledged copy of saved files and slots, queued writes, startup load,
+              resolution order
+  files.rs    SceneFiles over it
+  saves.rs    Saves (named slots)
+  save.rs     save_scene / save_prefab / delete_overlay
+  web.rs      (wasm) efeStorageLoad
+  lib.rs      StoragePlugin, Storage, plugin! / web_game_id!
+examples/save_game.rs   the game of the browser test
+tests/storage.rs        headless native tests
+tests/web/run.mjs       Playwright: reload, offline, update
+```
+
+`status` <- `state` <- `files`, `saves`, `save`, `web` <- `lib`.

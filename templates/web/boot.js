@@ -9,7 +9,8 @@
 //   manifest       { path: sha256 hex } of every file of the build, or null
 //   take()         the preloaded files as Map<path, Uint8Array> (paths as in the manifest,
 //                  e.g. "scenes/level_1.ron"). It returns them once and then null; the page keeps
-//                  no reference, so the caller owns the memory.
+//                  no reference, so the caller owns the memory. For a game that uses
+//                  efeengine-storage, main.js takes them and hands them to the platform boot.
 
 export const BOOT_CONCURRENCY = 6
 export const BOOT_BUDGET = 64 * 1024 * 1024
