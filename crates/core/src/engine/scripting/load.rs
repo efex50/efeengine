@@ -148,19 +148,21 @@ pub use dir::DirSource;
 mod dir {
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
-    use std::time::SystemTime;
+
+    use efeengine_platform::{ErrorKind, fs::native};
+    use efemod::ReadLimits;
 
     use super::{ModBody, ModItem, ModSource};
-
-    type Fp = Vec<(String, u64, Option<SystemTime>)>;
+    use crate::engine::scripting::stamp::{self, Stamp};
 
     /// A directory of mods: `*.efmod` files (label = file name) and sub-folders that contain
     /// a `mod.toml` (label = folder name), sorted by name. Unreadable entries are skipped
-    /// with a warning; a missing directory is empty. `changed` compares fingerprints (length
-    /// and modification time; folders: every file below, symlinks skipped).
+    /// with a warning; a missing directory is empty. `changed` compares length and
+    /// modification time, and the content of files written in the last two seconds (folders:
+    /// every file below, symlinks skipped).
     pub struct DirSource {
         dir: PathBuf,
-        seen: BTreeMap<String, Fp>,
+        seen: BTreeMap<String, Stamp>,
     }
 
     impl DirSource {
@@ -170,25 +172,24 @@ mod dir {
 
         /// `(label, path, is_folder)` sorted by label.
         fn scan(&self) -> Vec<(String, PathBuf, bool)> {
-            let rd = match std::fs::read_dir(&self.dir) {
-                Ok(rd) => rd,
+            let entries = match native::read_dir(&self.dir) {
+                Ok(entries) => entries,
                 Err(e) => {
-                    if e.kind() != std::io::ErrorKind::NotFound {
+                    if e.kind != ErrorKind::NotFound {
                         log::warn!("mods: cannot read {}: {e}", self.dir.display());
                     }
                     return Vec::new();
                 }
             };
             let mut out = Vec::new();
-            for e in rd {
-                let Ok(e) = e else { continue };
-                let path = e.path();
-                let label = e.file_name().to_string_lossy().into_owned();
-                if path.is_file() {
+            for path in entries {
+                let Some(label) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else { continue };
+                let Ok(meta) = native::metadata(&path) else { continue };
+                if meta.is_file {
                     if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("efmod")) {
                         out.push((label, path, false));
                     }
-                } else if path.is_dir() && path.join("mod.toml").is_file() {
+                } else if meta.is_dir && native::metadata(&path.join("mod.toml")).is_ok_and(|m| m.is_file) {
                     out.push((label, path, true));
                 }
             }
@@ -197,31 +198,8 @@ mod dir {
         }
     }
 
-    fn walk(dir: &Path, rel: &str, out: &mut Fp) {
-        let Ok(rd) = std::fs::read_dir(dir) else { return };
-        for e in rd.flatten() {
-            let Ok(md) = std::fs::symlink_metadata(e.path()) else { continue };
-            let name = format!("{rel}{}", e.file_name().to_string_lossy());
-            if md.file_type().is_symlink() {
-                continue;
-            }
-            if md.is_dir() {
-                walk(&e.path(), &format!("{name}/"), out);
-            } else if md.is_file() {
-                out.push((name, md.len(), md.modified().ok()));
-            }
-        }
-    }
-
-    fn fingerprint(path: &Path, folder: bool) -> Fp {
-        let mut fp = Vec::new();
-        if folder {
-            walk(path, "", &mut fp);
-            fp.sort();
-        } else if let Ok(md) = std::fs::metadata(path) {
-            fp.push((String::new(), md.len(), md.modified().ok()));
-        }
-        fp
+    fn fingerprint(path: &Path, folder: bool, seen: &[stamp::FileStamp]) -> Stamp {
+        if folder { stamp::tree(path, false, &|_| true, seen) } else { stamp::file(path, seen) }
     }
 
     impl ModSource for DirSource {
@@ -229,7 +207,7 @@ mod dir {
             let mut items = Vec::new();
             let mut seen = BTreeMap::new();
             for (label, path, folder) in self.scan() {
-                seen.insert(label.clone(), fingerprint(&path, folder));
+                seen.insert(label.clone(), fingerprint(&path, folder, &[]));
                 if folder {
                     #[cfg(feature = "efa")]
                     {
@@ -244,8 +222,8 @@ mod dir {
                     #[cfg(not(feature = "efa"))]
                     log::warn!("mods: skipping folder {}: the compiler is not part of this build", path.display());
                 } else {
-                    match std::fs::read(&path) {
-                        Ok(bytes) => items.push(ModItem { label, body: ModBody::Package(bytes) }),
+                    match native::read(&path, ReadLimits::default().file_size) {
+                        Ok(bytes) => items.push(ModItem { label, body: ModBody::Package(bytes.to_vec()) }),
                         Err(e) => log::warn!("mods: skipping {}: {e}", path.display()),
                     }
                 }
@@ -258,11 +236,14 @@ mod dir {
             let mut out = Vec::new();
             let mut seen = BTreeMap::new();
             for (label, path, folder) in self.scan() {
-                let fp = fingerprint(&path, folder);
-                if self.seen.get(&label) != Some(&fp) {
+                let previous = self.seen.remove(&label);
+                let now = fingerprint(&path, folder, previous.as_deref().unwrap_or_default());
+                let new = previous.is_none();
+                let mut kept = previous.unwrap_or_default();
+                if stamp::update(&mut kept, now) || new {
                     out.push(label.clone());
                 }
-                seen.insert(label, fp);
+                seen.insert(label, kept);
             }
             self.seen = seen;
             out
@@ -312,6 +293,12 @@ mod tests {
         std::fs::write(d.join("b.efmod"), b"changed contents").unwrap();
         assert_eq!(s.changed(), vec!["b.efmod".to_string()]);
         assert!(s.changed().is_empty());
+        // Same length and modification time: only the content tells.
+        let package = d.join("b.efmod");
+        let modified = std::fs::metadata(&package).unwrap().modified().unwrap();
+        std::fs::write(&package, b"CHANGED CONTENTS").unwrap();
+        std::fs::File::options().write(true).open(&package).unwrap().set_modified(modified).unwrap();
+        assert_eq!(s.changed(), vec!["b.efmod".to_string()]);
         if cfg!(feature = "efa") {
             std::fs::write(d.join("a_mod/src/main.efa"), "export fn main() {\n    ret\n}\n\n").unwrap();
             assert_eq!(s.changed(), vec!["a_mod".to_string()]);

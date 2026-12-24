@@ -26,12 +26,15 @@ mod provides;
 mod reload;
 #[cfg(feature = "buke")]
 mod repl;
+#[cfg(not(target_family = "wasm"))]
+mod stamp;
 mod system;
 
 use std::collections::{HashSet, VecDeque};
 use std::fmt;
 use std::sync::Arc;
 
+use efeengine_platform::time::Instant;
 use efevm::{
     Args, Caller, EventDesc, HostFn, HostOk, HostRegistry, Instance, LinkError, LoadError as VmLoadError, RegistryError, Results,
     StructDesc, Trap,
@@ -67,19 +70,11 @@ pub(crate) use system::{script_reload, script_system};
 
 /// A monotonic clock in seconds that advances even while the game is frozen (the in-game
 /// editor's Edit and Pause modes freeze game time, but hot reload must still notice file
-/// changes). `std::time::Instant` on native, `performance.now()` on wasm; the origin is
-/// arbitrary, only differences matter.
+/// changes). The origin is arbitrary, only differences matter.
 pub(crate) fn monotonic_now() -> f64 {
-    #[cfg(not(target_family = "wasm"))]
-    {
-        use std::sync::OnceLock;
-        static START: OnceLock<std::time::Instant> = OnceLock::new();
-        START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
-    }
-    #[cfg(target_family = "wasm")]
-    {
-        web_sys::window().and_then(|w| w.performance()).map(|p| p.now() / 1000.0).unwrap_or(0.0)
-    }
+    use std::sync::OnceLock;
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_secs_f64()
 }
 
 use crate::engine::config::{JitConfig, ScriptBackend};

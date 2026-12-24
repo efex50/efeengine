@@ -48,7 +48,7 @@ pub(crate) struct Watch {
     /// a change recompiles it through the cache.
     pub source: bool,
     pub path: std::path::PathBuf,
-    pub mtime: Option<std::time::SystemTime>,
+    pub stamp: super::stamp::Stamp,
 }
 
 /// A loaded (or unloaded: `loaded == false`) module. Slots are never reused, so a

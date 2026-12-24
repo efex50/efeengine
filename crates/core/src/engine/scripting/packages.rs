@@ -984,7 +984,7 @@ pub(crate) struct Origin {
 
 #[cfg(not(target_family = "wasm"))]
 impl Scripting {
-    /// Hot reload of a package: whenever the modification time of `path` changes, the script
+    /// Hot reload of a package: whenever `path` changes, the script
     /// system re-reads the package (the id must be unchanged, the dependencies must still
     /// resolve against loaded packages, the policy is asked again, and every loaded dependent
     /// must still accept the version), then reloads like [`watch`](Scripting::watch) does
@@ -1006,7 +1006,8 @@ impl Scripting {
     }
 
     pub(crate) fn reload_package(&mut self, idx: usize, path: &std::path::Path, res: &mut Resources) -> Result<(), ModError> {
-        let bytes = std::fs::read(path).map_err(|e| ScriptError::Io(format!("{}: {e}", path.display())))?;
+        let bytes = efeengine_platform::fs::native::read(path, efemod::ReadLimits::default().file_size)
+            .map_err(|e| ScriptError::Io(format!("{}: {e}", path.display())))?;
         let label = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let b = self.read_built(&label, &bytes)?;
         self.reload_package_parsed(idx, b, res)
