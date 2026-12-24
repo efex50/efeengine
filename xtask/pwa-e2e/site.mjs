@@ -4,7 +4,7 @@ import { createHash } from "node:crypto"
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises"
 import { dirname, join, relative, sep } from "node:path"
 
-const EXCLUDED = ["sw.js", "asset-manifest.json", "_headers"]
+const EXCLUDED = ["sw.js", "coi-serviceworker.min.js", "asset-manifest.json", "_headers"]
 const sha = (data) => createHash("sha256").update(data).digest("hex")
 
 export const readManifest = async (site) => JSON.parse(await readFile(join(site, "asset-manifest.json"), "utf8"))

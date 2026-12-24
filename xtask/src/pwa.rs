@@ -11,9 +11,10 @@ use crate::util::step;
 
 const MANIFEST: &str = "asset-manifest.json";
 const PLACEHOLDER: &str = "__EFE_BUILD_HASH__";
-/// Top-level files that are not precached: the worker, the manifest itself, and `_headers`
+/// Top-level files that are not precached: the workers (the browser fetches them itself; a host that
+/// damages the fallback must not stop sw.js from installing), the manifest itself, and `_headers`
 /// (host configuration; hosts that read it do not serve it).
-const EXCLUDED: &[&str] = &["sw.js", MANIFEST, "_headers"];
+const EXCLUDED: &[&str] = &["sw.js", "coi-serviceworker.min.js", MANIFEST, "_headers"];
 
 /// Writes `out/asset-manifest.json` and stamps its build hash into `out/sw.js`. Call it after
 /// every other file is in place. Returns the build hash.
@@ -155,7 +156,7 @@ mod tests {
 
     const SW: &str = "const BUILD_HASH = \"__EFE_BUILD_HASH__\";\n";
     const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-    const FILES: &[(&str, &str)] = &[("sw.js", SW), ("_headers", "/*\n"), ("pkg/g_bg.wasm", "wasm"), ("index.html", "abc")];
+    const FILES: &[(&str, &str)] = &[("sw.js", SW), ("_headers", "/*\n"), ("coi-serviceworker.min.js", "x"), ("pkg/g_bg.wasm", "wasm"), ("index.html", "abc")];
 
     #[test]
     fn sha256_known_vectors() {
