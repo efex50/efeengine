@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use efe_net_protocol::{EntityDelta, HEADER_LEN, seq_diff, seq_newer};
+use efeengine_core::glam::Vec2;
 
 use super::capture::Tracked;
 
@@ -17,6 +18,16 @@ use super::capture::Tracked;
 const WEIGHT: (f32, f32) = (0.01, 100.0);
 /// Snapshot payload bytes besides the lists, and the packet header.
 const FIXED_BYTES: usize = HEADER_LEN + 4 + 2 + 8 + 2 + 2;
+/// The smallest entity on the wire: an id, one removal.
+const MIN_ENTITY_BYTES: usize = 8 + 2 + 4 + 2;
+
+/// A tracked entity, with what does not depend on the client looked up once per tick.
+pub(crate) struct Candidate<'a> {
+    pub id: u64,
+    pub tracked: &'a Tracked,
+    pub latest: u32,
+    pub position: Option<Vec2>,
+}
 
 struct Known {
     /// Acknowledgements of snapshots before this tick are about an earlier life of the entry.
@@ -30,11 +41,13 @@ struct Known {
     /// It was despawned or left the interest radius, and the client is still to be told.
     leaving: bool,
     urgency: f32,
+    /// The last tick it was in interest.
+    listed: u32,
 }
 
 impl Known {
     fn new(since: u32) -> Self {
-        Self { since, acked: None, sent: None, seen: false, leaving: false, urgency: 0.0 }
+        Self { since, acked: None, sent: None, seen: false, leaving: false, urgency: 0.0, listed: since }
     }
 }
 
@@ -121,15 +134,16 @@ impl PeerView {
         }
     }
 
-    /// Choose what snapshot `tick` carries. `weight` is asked for each entity in interest and
-    /// returns `None` for those outside; `known` tells it whether the client has the entity.
+    /// Choose what snapshot `tick` carries. `candidates` are in id order; `weight` is asked for
+    /// each and returns `None` for those outside the client's interest; it is told whether the
+    /// client has the entity.
     pub fn select(
         &mut self,
         tick: u32,
-        tracked: &BTreeMap<u64, Tracked>,
+        candidates: &[Candidate<'_>],
         schemas: &[u32],
         avatar: u64,
-        mut weight: impl FnMut(u64, &Tracked, bool) -> Option<f32>,
+        mut weight: impl FnMut(&Candidate<'_>, bool) -> Option<f32>,
         limits: &Limits,
     ) -> Selection {
         // also bounds what a client that never acknowledges can pile up
@@ -143,21 +157,35 @@ impl PeerView {
             }
         }
 
-        let mut weights = BTreeMap::new();
-        for (&id, t) in tracked {
-            let present = self.known.get(&id).is_some_and(|k| !k.leaving);
-            let w = weight(id, t, present);
-            let w = if id == avatar { Some(WEIGHT.1) } else { w };
+        // (is the avatar, urgency, candidate)
+        let mut waiting: Vec<(bool, f32, usize)> = Vec::new();
+        for (index, c) in candidates.iter().enumerate() {
+            let is_avatar = c.id == avatar;
+            let present = self.known.get(&c.id).is_some_and(|k| !k.leaving);
+            let w = weight(c, present);
+            let w = if is_avatar { Some(WEIGHT.1) } else { w };
             let Some(w) = w else { continue };
             let w = if w.is_finite() { w.clamp(WEIGHT.0, WEIGHT.1) } else { WEIGHT.0 };
-            weights.insert(id, w);
-            let k = self.known.entry(id).or_insert_with(|| Known::new(tick));
+            let k = self.known.entry(c.id).or_insert_with(|| Known::new(tick));
             if k.leaving {
                 *k = Known { seen: true, ..Known::new(tick) };
             }
+            k.listed = tick;
+            // The avatar is repeated until confirmed: every snapshot the client applies must
+            // hold its current state, or reconciliation would compare against an old one.
+            let have = match k.sent {
+                Some(sent) if !is_avatar && k.acked.is_none_or(|a| seq_newer(sent, a)) => Some(sent),
+                _ => k.acked,
+            };
+            if have.is_some_and(|h| !seq_newer(c.latest, h)) {
+                k.urgency = 0.0;
+                continue;
+            }
+            k.urgency += w;
+            waiting.push((is_avatar, k.urgency, index));
         }
-        self.known.retain(|id, k| {
-            if !weights.contains_key(id) && !k.leaving {
+        self.known.retain(|_, k| {
+            if k.listed != tick && !k.leaving {
                 *k = Known { seen: k.seen, leaving: true, ..Known::new(tick) };
             }
             !k.leaving || k.seen
@@ -176,27 +204,16 @@ impl PeerView {
             }
         }
 
-        let mut waiting: Vec<(bool, f32, u64)> = Vec::new();
-        for (&id, &w) in &weights {
-            let (Some(k), Some(t)) = (self.known.get_mut(&id), tracked.get(&id)) else { continue };
-            // The avatar is repeated until confirmed: every snapshot the client applies must
-            // hold its current state, or reconciliation would compare against an old one.
-            let have = match k.sent {
-                Some(sent) if id != avatar && k.acked.is_none_or(|a| seq_newer(sent, a)) => Some(sent),
-                _ => k.acked,
-            };
-            if have.is_some_and(|h| !seq_newer(t.latest(), h)) {
-                k.urgency = 0.0;
-                continue;
-            }
-            k.urgency += w;
-            waiting.push((id == avatar, k.urgency, id));
-        }
-        waiting.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.total_cmp(&a.1)).then(a.2.cmp(&b.2)));
-
+        waiting.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(b.1.total_cmp(&a.1)).then(a.2.cmp(&b.2)));
         let mut others = 0;
-        for (is_avatar, _, id) in waiting {
-            let (Some(k), Some(t)) = (self.known.get_mut(&id), tracked.get(&id)) else { continue };
+        for (is_avatar, _, index) in waiting {
+            // full: nothing further down the list can fit either
+            if others > 0 && (bytes.saturating_add(MIN_ENTITY_BYTES) > limits.budget || out.entities.len() >= limits.max_entities) {
+                break;
+            }
+            let c = &candidates[index];
+            let (t, id) = (c.tracked, c.id);
+            let Some(k) = self.known.get_mut(&id) else { continue };
             // the client may hold components from before; say which ones are gone
             let replace = k.acked.is_none() && k.seen;
             let gone = || schemas.iter().copied().filter(|&s| !t.has(s));

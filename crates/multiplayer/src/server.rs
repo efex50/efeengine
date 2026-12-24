@@ -15,8 +15,8 @@ use efeengine_core::hecs::{Entity, World};
 use crate::input::{InputBuffer, InputInfo, NetInput, from_bytes};
 use crate::link::{Link, Refused};
 use crate::plugin::Config;
-use crate::replication::capture::{Capture, Tracked};
-use crate::replication::view::{self, PeerView};
+use crate::replication::capture::Capture;
+use crate::replication::view::{self, Candidate, PeerView};
 use crate::replication::{NetId, Replicated, Replication};
 use crate::sim::{SimFn, SimStep};
 use crate::transport::{Channel, PeerId, Transport, TransportEvent};
@@ -368,25 +368,33 @@ impl<I: NetInput> ServerSession<I> {
         // the oldest tick a later delta may be relative to
         let mut needed = self.tick.wrapping_sub(expiry);
         let radius = self.config.interest_radius;
+        let budgeted = self.peers.values().any(|p| p.view.is_some());
+        let candidates: Vec<Candidate<'_>> = self
+            .capture
+            .tracked()
+            .iter()
+            .filter(|_| budgeted)
+            .map(|(&id, t)| Candidate { id, tracked: t, latest: t.latest(), position: position(world, t.entity) })
+            .collect();
         for (&id, peer) in self.peers.iter_mut().filter(|(_, p)| p.ready) {
             if let Some(view) = &mut peer.view {
                 let avatar = peer.avatar.filter(|&e| world.contains(e));
                 let center = avatar.and_then(|e| position(world, e));
                 let relevance = &self.relevance;
-                let weight = |_: u64, t: &Tracked, present: bool| {
-                    let distance = center.zip(position(world, t.entity)).map(|(a, b)| a.distance(b));
+                let weight = |c: &Candidate<'_>, present: bool| {
+                    let distance = center.zip(c.position).map(|(a, b)| a.distance(b));
                     if let (Some(radius), Some(d)) = (radius, distance)
                         && d > if present { radius * LEAVE_FACTOR } else { radius }
                     {
                         return None;
                     }
                     Some(match relevance {
-                        Some(f) => f(&Relevance { world, peer: id, avatar, entity: t.entity }),
+                        Some(f) => f(&Relevance { world, peer: id, avatar, entity: c.tracked.entity }),
                         None => distance.map_or(1.0, |d| HALF_DISTANCE / (HALF_DISTANCE + d)),
                     })
                 };
                 let avatar_id = avatar.and_then(|e| self.capture.id_of(e)).map_or(0, |id| id.0);
-                let chosen = view.select(self.tick, self.capture.tracked(), &schemas, avatar_id, weight, &limits);
+                let chosen = view.select(self.tick, &candidates, &schemas, avatar_id, weight, &limits);
                 let baseline = view.baseline();
                 view.sent(self.tick, baseline.is_none(), &chosen);
                 peer.budgeted_bytes += chosen.bytes as u64;
