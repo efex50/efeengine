@@ -10,7 +10,7 @@ nothing is added to core. Wire format: `efe-net-protocol`.
 | `src/replication/` | registry and schemas, server capture and deltas, client mirror |
 | `src/replication/view.rs` | per-client baselines per entity: byte budget, priority, interest (below) |
 | `src/smoothing.rs` | decaying presentation offset for prediction corrections |
-| `src/input.rs`, `src/sim.rs`, `src/history.rs`, `src/interpolation.rs` | inputs, shared step, prediction history, remote smoothing |
+| `src/input.rs`, `src/sim.rs`, `src/history.rs`, `src/interpolation.rs` | inputs, shared step, prediction history, remote interpolation (below) |
 | `src/link.rs` | per-peer sequence, fragmentation, outbox, rate limit |
 | `src/rooms/` | `RoomServer` / `RoomClient`: independent worlds behind one transport (below) |
 | `src/transport/` | `Transport` trait and `SimulatedTransport` |
@@ -80,6 +80,31 @@ without them everything that changed is sent.
 
 A pending reliable full snapshot (the first, or after a client stopped confirming for
 `expiry_ticks`) is never replaced by another.
+
+## Interpolation delay
+
+Remote entities are drawn between two received states, `Config::interpolation_delay` ticks
+(`2..=30` by default; `6..=6` fixes it) behind the best the link does.
+
+- Each fixed step the client notes how old its newest snapshot is, counted in its own steps.
+  The smallest age of the last 5 s is the link at its best; the rest is lateness. A server that
+  sends nothing and a late packet look the same, and are covered the same way.
+- The delay covers the second worst spike of those 5 s (worst ones half a second apart), plus one
+  tick. Jitter therefore raises it within half a second; a lone spike does not, because playback
+  has already waited through it, and it catches up afterwards.
+- Lateness over 7 ticks is a spike. For 30 s after one the delay is at least 6 ticks, and
+  playback slows down, to a quarter of its speed at worst, while a snapshot is unusually late
+  instead of running into a stop. A fixed delay keeps its value but slows down the same way.
+- It grows at once and comes back at 3 ticks a second. Playback runs at most 15 % fast or slow to
+  follow, never backwards; more than half a second behind, it jumps.
+- `ClientSession::interpolation_delay` is the current value.
+
+The client's input clock reads the margin of each snapshot only if the server reports a newer
+input than before, or did so at most 4 snapshots ago: through a longer gap the margin falls by
+one a tick whatever the clock does. After moving the clock it waits for the server to report an
+input sent since.
+
+`SimNetwork::set_in_order` and `::stall` imitate a TCP link and its latency spikes in tests.
 
 ## Smoothing
 

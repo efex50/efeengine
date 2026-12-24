@@ -2,6 +2,7 @@
 
 use std::any::Any;
 use std::marker::PhantomData;
+use std::ops::RangeInclusive;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -43,8 +44,13 @@ pub struct Config {
     pub max_clients: usize,
     /// A baseline older than this gets a full snapshot again.
     pub expiry_ticks: u32,
-    /// How far in the past remote entities are shown, in ticks.
-    pub interpolation_delay: u32,
+    /// Client: how far in the past remote entities are shown, in ticks (at most 60). The delay
+    /// stays at the start of the range while snapshots arrive evenly, grows at once towards its
+    /// end when they are late, and comes back slowly. After a latency spike it is at least 6 for
+    /// 30 s, if the range allows. A range of one value, `6..=6`, fixes it.
+    /// [`ClientSession::interpolation_delay`](crate::ClientSession::interpolation_delay) is the
+    /// current one.
+    pub interpolation_delay: RangeInclusive<u32>,
     /// Inputs sent in each input packet.
     pub redundancy: usize,
     pub idle_timeout: Duration,
@@ -68,7 +74,7 @@ impl Default for Config {
             limits: Limits::default(),
             max_clients: 32,
             expiry_ticks: 128,
-            interpolation_delay: 6,
+            interpolation_delay: 2..=30,
             redundancy: 8,
             idle_timeout: Duration::from_secs(10),
             budget: None,

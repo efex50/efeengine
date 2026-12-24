@@ -43,6 +43,27 @@ fn the_server_applies_an_input_at_its_tick() {
 }
 
 #[test]
+fn a_clean_link_gives_back_the_tick_it_does_not_need() {
+    let mut h = Harness::new(conditions(0, 0, 0.0), 1, Config::default(), Replicate::LATEST);
+    h.run_until_playing();
+    h.steps(300);
+    let peer = h.session().clients().next().unwrap();
+    let missed = |h: &Harness| h.session().peer_stats(peer).unwrap().missed_inputs;
+    // those of the join, before the first input could arrive
+    let joining = missed(&h);
+    h.input(0, go(RIGHT));
+    let mut steps = 0;
+    while server_position(&h, 0).x == 0.0 {
+        h.step();
+        steps += 1;
+    }
+    // sampled, then delivered, then the two ticks of margin
+    assert_eq!(steps, 4);
+    h.steps(300);
+    assert_eq!(missed(&h), joining);
+}
+
+#[test]
 fn the_server_validates_inputs() {
     let mut h = Harness::new(conditions(20, 0, 0.0), 1, Config::default(), Replicate::LATEST);
     // range: clamp long directions; rate: one shot per 10 ticks
