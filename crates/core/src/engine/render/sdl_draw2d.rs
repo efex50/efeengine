@@ -117,6 +117,9 @@ impl SdlDraw2D {
     }
 
     /// A software renderer on a `size` RGBA32 surface: no window, no video driver needed.
+    ///
+    /// Needs no `SDL_Init`, but as everywhere in SDL, `SDL_Quit` (dropping the last `sdl3::Sdl`)
+    /// must not run while another thread still uses the renderer.
     pub fn offscreen(size: (u32, u32)) -> Result<Self, String> {
         // SAFETY: plain creation calls; the surface is owned by the result and freed in `Drop`.
         unsafe {

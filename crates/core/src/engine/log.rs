@@ -372,7 +372,9 @@ mod tests {
 
     #[test]
     fn sdl_print() {
-        let sdl = sdl3::init().unwrap();
+        // No `sdl3::init` here: SDL logging needs none, and dropping the context calls
+        // `SDL_Quit`, which frees SDL's global state under the renderer tests running beside this
+        // one (failed texture creation, black pixels, segfaults).
         let msg = CString::new("Hello from SDL3 Log!").unwrap();
         unsafe {
             SDL_Log(msg.as_ptr());

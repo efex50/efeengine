@@ -80,7 +80,7 @@ entries. Scripts loaded before `add_plugin` and pages that skip `efeStorageLoad`
 ```rust
 engine.add_plugin(efeengine_storage::plugin!()?)?;
 let mods = efeengine_storage::add_mods(&mut engine)?;    // before load_mods
-engine.set_mod_policy(mods.restrict(my_policy));         // imported mods never run on the JIT
+engine.set_mod_policy(my_policy);                        // imported mods never run on the JIT
 engine.load_mods();
 
 efeengine_storage::import_mod(&mut engine, &bytes, "cool.efmod")?;   // native: import_mod_file
@@ -112,8 +112,12 @@ and enables it.
 
 **Rights.** An imported mod is an ordinary mod: it goes through the game's policy, never as game
 code. A policy that grants by manifest id also grants it to an imported mod with that id when the
-game ships none, so grant unknown ids little (`coin_dash_mods`: log and clock), and use
-`Mods::restrict` (or `Mods::is_user_mod`) so that no answer puts an import on the JIT.
+game ships none, so grant unknown ids little (`coin_dash_mods`: log and clock). The JIT is the
+exception that needs nothing from the game: the source lists imports as
+[`ModItem::user_provided`](MOD_LOADING.md#mod-sources), and the engine clears `Grant::jit` for them,
+on every load and reload, libraries imported for them included. A bundled library that an imported
+mod depends on keeps its grant. A policy that wants to give imports less of other things asks
+`Mods::is_user_mod`.
 
 **In the browser** `templates/web/mods.js` feeds the same import: an "Add mod" button, drag and
 drop onto the page, and, for the installed app, opening an `.efmod` file (`file_handlers` in the

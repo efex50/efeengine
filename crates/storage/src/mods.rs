@@ -10,7 +10,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
 use efeengine_core::efemod::{Candidate, Manifest, Package, ReadLimits, Version, resolve};
-use efeengine_core::mods::{Grant, ModPolicy, ModRequest};
 use efeengine_core::prelude::{Engine, global_info, global_warn};
 use efeengine_platform::{Bytes, Error, ErrorKind, Request, Result, fs::Key};
 
@@ -160,16 +159,6 @@ impl Mods {
         let mut catalog = self.catalog();
         !catalog.bundled_ids().contains(id)
             && packages(files).any(|(key, _, data)| catalog.manifest_of(&key, &data).is_ok_and(|m| m.id == id))
-    }
-
-    /// `policy`, with the guarantee that imported mods never run on the JIT, whatever it answers.
-    pub fn restrict<P: ModPolicy>(&self, mut policy: P) -> impl FnMut(&ModRequest<'_>) -> std::result::Result<Grant, String> + use<P> {
-        let mods = self.clone();
-        move |request: &ModRequest<'_>| {
-            let mut grant = policy.grant(request)?;
-            grant.jit &= !mods.is_user_mod(&request.manifest.id);
-            Ok(grant)
-        }
     }
 
     /// Deletes an imported mod. A bundled one cannot be removed, only disabled.

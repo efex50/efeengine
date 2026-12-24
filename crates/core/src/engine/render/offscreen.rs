@@ -1,18 +1,61 @@
 //! Offscreen rendering (native only): a GPU context without a window and a render target
 //! texture, for tests and screenshots.
 //!
-//! [`OffscreenGpu::new`] creates its own wgpu device (no surface), [`OffscreenGpu::gpu`] hands out
+//! [`OffscreenGpu::new`] uses a surface-less wgpu device shared by the whole process,
+//! [`OffscreenGpu::gpu`] hands out
 //! the [`Gpu`] a renderer expects (surface format `Rgba8UnormSrgb`, like a typical window
 //! surface), [`OffscreenGpu::render_2d`] runs any [`Renderer2D`] on a [`Frame2D`] and
 //! [`OffscreenGpu::read_rgba8`] / [`write_png`] get the pixels out. `SpriteRenderer` frames
 //! rendered this way are what the SDL backend (4C.4) is compared against.
+
+use std::sync::{OnceLock, mpsc};
 
 use super::textures::TextureChanges;
 use super::{Frame2D, Gpu, Renderer2D, Target};
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
-/// A window-less GPU with one `size` render target.
+/// The wgpu objects every [`OffscreenGpu`] of the process uses (cheap handles to clone).
+#[derive(Clone)]
+struct SharedGpu {
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+}
+
+/// Created on first use and never destroyed. The Vulkan loader walks its instance and device
+/// lists without a lock (`loader_get_icd_and_device`), so creating or destroying a device on one
+/// thread while another uses one can segfault: parallel tests did exactly that.
+fn shared_gpu() -> Result<SharedGpu, String> {
+    static GPU: OnceLock<Result<SharedGpu, String>> = OnceLock::new();
+    GPU.get_or_init(create_gpu).clone()
+}
+
+fn create_gpu() -> Result<SharedGpu, String> {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY),
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
+    });
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::default(),
+        compatible_surface: None,
+        force_fallback_adapter: false,
+        apply_limit_buckets: false,
+    }))
+    .map_err(|e| format!("no graphics adapter: {e}"))?;
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("offscreen device"),
+        required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
+        ..Default::default()
+    }))
+    .map_err(|e| format!("could not create device: {e}"))?;
+    Ok(SharedGpu { instance, adapter, device, queue })
+}
+
+/// A window-less GPU with one `size` render target. All of them share one device, so code that
+/// needs a device without a window (tests, screenshots) should take it from here (`WGPU_BACKEND`
+/// picks the backend).
 pub struct OffscreenGpu {
     instance: wgpu::Instance,
     adapter: wgpu::Adapter,
@@ -25,26 +68,10 @@ pub struct OffscreenGpu {
 }
 
 impl OffscreenGpu {
-    /// Create the device and an `Rgba8UnormSrgb` target of `size` pixels. Errors when no adapter
-    /// is available (a machine without a GPU).
+    /// Create an `Rgba8UnormSrgb` target of `size` pixels on the shared device. Errors when no
+    /// adapter is available (a machine without a GPU).
     pub fn new(size: (u32, u32)) -> Result<Self, String> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::PRIMARY,
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::default(),
-            compatible_surface: None,
-            force_fallback_adapter: false,
-            apply_limit_buckets: false,
-        }))
-        .map_err(|e| format!("no graphics adapter: {e}"))?;
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("offscreen device"),
-            required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
-            ..Default::default()
-        }))
-        .map_err(|e| format!("could not create device: {e}"))?;
+        let SharedGpu { instance, adapter, device, queue } = shared_gpu()?;
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("offscreen target"),
             size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
@@ -120,8 +147,13 @@ pub(crate) fn read_rgba8_texture(device: &wgpu::Device, queue: &wgpu::Queue, tex
     );
     queue.submit(std::iter::once(encoder.finish()));
     let slice = buffer.slice(..);
-    slice.map_async(wgpu::MapMode::Read, |r| r.expect("map readback buffer"));
+    let (mapped_tx, mapped_rx) = mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |r| {
+        let _ = mapped_tx.send(r);
+    });
     let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    // On a shared device another thread's poll may be the one that runs the callback.
+    mapped_rx.recv().expect("map callback").expect("map readback buffer");
     let data = slice.get_mapped_range().expect("mapped range");
     let mut out = Vec::with_capacity(row * h as usize);
     for y in 0..h as usize {

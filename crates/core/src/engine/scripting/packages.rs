@@ -31,7 +31,7 @@ use std::fmt;
 use efemod::{Manifest, Package, PackageError, ResolveProblem, Version};
 
 use super::components::{ModComponent, parse_components, same_declarations};
-use super::load::{AssetHandler, FolderKept, ModBody, ModSource};
+use super::load::{AssetHandler, FolderKept, ModBody, ModItem, ModSource};
 use super::mods::ModOptions;
 use super::{DEFAULT_BUDGET, DEFAULT_MEMORY_PAGES, LogLevel, ModuleId, ScriptError, Scripting};
 use crate::engine::resources::Resources;
@@ -72,6 +72,7 @@ pub struct Grant {
     /// Whether the mod's code may run on the JIT (when the engine's `ScriptBackend` and the
     /// `jit` feature allow it). Default `false`: mods are untrusted input, and a lowering bug
     /// in the JIT is a host memory-safety bug where an interpreter bug is only a wrong result.
+    /// Always cleared for a user-provided mod ([`ModItem::user_provided`](super::ModItem)).
     pub jit: bool,
     /// Most bytes of the mod's Buke heap (default 16 MiB; see `BukeQuota`).
     pub max_heap_bytes: u64,
@@ -168,6 +169,8 @@ pub struct PackageInfo {
     pub hash: String,
     /// The label the mod was loaded under (file or folder name, or what the source gave).
     pub source: String,
+    /// [`ModItem::user_provided`](super::ModItem) of the source item it was loaded from.
+    pub user_provided: bool,
     /// What a reload needs to put this version back: the module and the assets a handler
     /// took (the others are in `assets`).
     pub(crate) retained: Package,
@@ -178,7 +181,7 @@ impl PackageInfo {
     pub(crate) fn rebuilt(&self) -> Built {
         let mut pkg = self.retained.clone();
         pkg.assets.extend(self.assets.iter().map(|(k, v)| (k.clone(), v.clone())));
-        Built { pkg, label: self.source.clone(), hash: self.hash.clone() }
+        Built { pkg, label: self.source.clone(), hash: self.hash.clone(), user_provided: self.user_provided }
     }
 }
 
@@ -187,6 +190,7 @@ pub(crate) struct Built {
     pub pkg: Package,
     pub label: String,
     pub hash: String,
+    pub user_provided: bool,
 }
 
 /// The outcome of `Engine::load_mods`. Labels are the ones the sources gave (file or folder
@@ -431,13 +435,21 @@ impl Scripting {
         Ok(())
     }
 
-    /// Ask the policy, intersect, and check the imports.
-    fn negotiate(&mut self, manifest: &Manifest, module: &efevm::Module, components: &[ModComponent]) -> Result<Negotiated, ModError> {
+    /// Ask the policy, intersect, and check the imports. A user-provided mod loses `jit` here,
+    /// the one place a grant comes from.
+    fn negotiate(
+        &mut self,
+        manifest: &Manifest,
+        module: &efevm::Module,
+        components: &[ModComponent],
+        user_provided: bool,
+    ) -> Result<Negotiated, ModError> {
         let imports = imports_of(module);
         let events: Vec<String> =
             module.data().event_namespaces().into_iter().filter(|ns| *ns != manifest.id).map(str::to_string).collect();
         let req = ModRequest { manifest, imports: &imports, events: &events, components };
         let mut grant = self.policy.grant(&req).map_err(|reason| ModError::Denied { id: manifest.id.clone(), reason })?;
+        grant.jit &= !user_provided;
         grant.namespaces = intersect(&grant.namespaces, &manifest.permissions.namespaces);
         let mut allowed = grant.namespaces.clone();
         allowed.extend(manifest.dependencies.iter().map(|d| d.id.clone()));
@@ -478,7 +490,7 @@ impl Scripting {
             self.check_id_clash(&manifest.id)?;
         }
         let components = parse_components(&manifest.id, manifest.meta.as_ref())?;
-        self.negotiate(&manifest, &module, &components)?;
+        self.negotiate(&manifest, &module, &components, false)?;
         self.route_assets(&manifest, &assets)?;
         Ok(manifest)
     }
@@ -560,7 +572,7 @@ impl Scripting {
     /// Read the `.efmod` bytes (through the cache) and hash them.
     pub(crate) fn read_built(&mut self, label: &str, bytes: &[u8]) -> Result<Built, ModError> {
         let pkg = self.cache.read_package(bytes)?;
-        Ok(Built { pkg, label: label.to_string(), hash: blake3::hash(bytes).to_hex().to_string() })
+        Ok(Built { pkg, label: label.to_string(), hash: blake3::hash(bytes).to_hex().to_string(), user_provided: false })
     }
 
     /// What a reload keeps of the version it loads.
@@ -600,7 +612,7 @@ impl Scripting {
         world: &mut World,
         types: &mut TypeRegistry,
     ) -> Result<ModuleId, ModError> {
-        let Built { pkg, label, hash } = b;
+        let Built { pkg, label, hash, user_provided } = b;
         let Package { manifest, module, module_bytes, assets, ignored, roots } = pkg;
         #[cfg(feature = "buke")]
         let buke_roots = self.decode_roots(&manifest.id, roots.as_deref());
@@ -609,7 +621,7 @@ impl Scripting {
         self.check_id_clash(&manifest.id)?;
         self.check_deps(&manifest)?;
         let components = parse_components(&manifest.id, manifest.meta.as_ref())?;
-        let Negotiated { grant, allowed } = self.negotiate(&manifest, &module, &components)?;
+        let Negotiated { grant, allowed } = self.negotiate(&manifest, &module, &components, user_provided)?;
         let routes = self.route_assets(&manifest, &assets)?;
         let retained = Self::retain(&manifest, &module, module_bytes, &assets, &routes, ignored, roots);
         // Components first: the mod's `init` (run by the engine after this) may use them.
@@ -638,7 +650,8 @@ impl Scripting {
                 self.set_buke_roots(id, maps);
             }
         }
-        self.modules[id.0 as usize].package = Some(PackageInfo { manifest, grant, assets, components, hash, source: label, retained });
+        let info = PackageInfo { manifest, grant, assets, components, hash, source: label, user_provided, retained };
+        self.modules[id.0 as usize].package = Some(info);
         Ok(id)
     }
 
@@ -648,8 +661,11 @@ impl Scripting {
     /// the handlers get `unload` then `commit` and the [`PackageInfo`] is replaced; on failure
     /// the old version keeps running.
     pub(crate) fn reload_package_parsed(&mut self, idx: usize, b: Built, res: &mut Resources) -> Result<(), ModError> {
-        let Built { pkg, label, hash } = b;
+        let Built { pkg, label, hash, user_provided } = b;
         let Package { manifest, module, module_bytes, assets, ignored, roots } = pkg;
+        // A replacement in place keeps what the loaded one was: a folder rebuild or a watched
+        // path does not say.
+        let user_provided = user_provided || self.modules[idx].package.as_ref().is_some_and(|p| p.user_provided);
         let name = self.modules[idx].name.clone();
         #[cfg(feature = "buke")]
         let buke_roots = self.decode_roots(&name, roots.as_deref());
@@ -680,7 +696,7 @@ impl Scripting {
                 reason: "the declared components changed; a hot reload in place cannot migrate them (use Engine::reload_mod, or the engine's reload_mods)".to_string(),
             });
         }
-        let Negotiated { grant, allowed } = self.negotiate(&manifest, &module, &components)?;
+        let Negotiated { grant, allowed } = self.negotiate(&manifest, &module, &components, user_provided)?;
         let routes = self.route_assets(&manifest, &assets)?;
         let retained = Self::retain(&manifest, &module, module_bytes, &assets, &routes, ignored, roots);
         let doc = manifest.namespace_doc();
@@ -707,7 +723,8 @@ impl Scripting {
                 }
                 self.release_assets(id, res);
                 let assets = self.commit_assets(id, &manifest, assets, routes, res);
-                self.modules[idx].package = Some(PackageInfo { manifest, grant, assets, components, hash, source: label, retained });
+                let info = PackageInfo { manifest, grant, assets, components, hash, source: label, user_provided, retained };
+                self.modules[idx].package = Some(info);
                 Ok(())
             }
             Err(e) => {
@@ -871,20 +888,23 @@ impl Scripting {
             roots,
             ignored: Vec::new(),
         };
-        Ok(Built { pkg, label: label.to_string(), hash })
+        Ok(Built { pkg, label: label.to_string(), hash, user_provided: false })
     }
 
     /// Reload module `idx` from a source item. Returns what to keep of a folder.
-    fn reload_body(&mut self, idx: usize, label: &str, body: ModBody, res: &mut Resources) -> Result<FolderKept, ModError> {
+    fn reload_body(&mut self, idx: usize, item: ModItem, res: &mut Resources) -> Result<FolderKept, ModError> {
+        let ModItem { label, body, user_provided } = item;
         match body {
             ModBody::Package(bytes) => {
-                let b = self.read_built(label, &bytes)?;
+                let mut b = self.read_built(&label, &bytes)?;
+                b.user_provided = user_provided;
                 self.reload_package_parsed(idx, b, res)?;
                 Ok(None)
             }
             #[cfg(feature = "efa")]
             ModBody::Folder { files, assets } => {
-                let b = self.build_folder(label, &*files, &assets, None)?;
+                let mut b = self.build_folder(&label, &*files, &assets, None)?;
+                b.user_provided = user_provided;
                 self.reload_package_parsed(idx, b, res)?;
                 Ok(Some((files, assets)))
             }
@@ -926,7 +946,7 @@ impl Scripting {
                 let Some(pos) = items.iter().position(|i| i.label == label) else { continue };
                 let item = items.swap_remove(pos);
                 let name = self.modules[id.0 as usize].name.clone();
-                match self.reload_body(id.0 as usize, &label, item.body, res) {
+                match self.reload_body(id.0 as usize, item, res) {
                     Ok(kept) => {
                         if let Some(o) = self.origins.iter_mut().find(|o| o.id == id) {
                             o.folder = kept;

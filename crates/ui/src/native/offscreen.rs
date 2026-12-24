@@ -13,7 +13,7 @@ use iced_runtime::user_interface::{self, UserInterface};
 use iced_wgpu::graphics::{Shell, Viewport};
 use iced_wgpu::{Engine, Renderer, wgpu};
 
-use efeengine_core::render::Gpu;
+use efeengine_core::render::{Gpu, OffscreenGpu};
 
 use crate::painter::UiPainters;
 use crate::tree::UiTree;
@@ -81,17 +81,13 @@ fn render(
     passes: usize,
     painters: Option<&UiPainters>,
 ) -> Result<Screenshot, String> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::from_env().unwrap_or_default(),
-        ..wgpu::InstanceDescriptor::new_without_display_handle()
-    });
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-        .map_err(|e| format!("no wgpu adapter: {e}"))?;
-    let (device, queue) =
-        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).map_err(|e| format!("no wgpu device: {e}"))?;
+    // The process-wide device: one per call would let parallel tests crash in the Vulkan loader.
+    let off = OffscreenGpu::new((1, 1)).map_err(|e| format!("no wgpu device: {e}"))?;
+    let shared = off.gpu();
+    let (device, queue) = (shared.device.clone(), shared.queue.clone());
     let format = wgpu::TextureFormat::Rgba8UnormSrgb;
 
-    let engine = Engine::new(&adapter, device.clone(), queue.clone(), format, None, Shell::headless());
+    let engine = Engine::new(shared.adapter, device.clone(), queue.clone(), format, None, Shell::headless());
     let mut renderer = Renderer::new(engine, renderer::Settings::default());
     let viewport = Viewport::with_physical_size(Size::new(size.0, size.1), renderer::Scale { window: scale, application: 1.0 });
 
@@ -116,9 +112,9 @@ fn render(
     views.begin_draw();
     ui.draw(&mut renderer, &Theme::Dark, &renderer::Style { text_color: Color::WHITE }, mouse::Cursor::Unavailable);
     let gpu = Gpu {
-        adapter: &adapter,
-        instance: &instance,
-        backend: adapter.get_info().backend,
+        adapter: shared.adapter,
+        instance: shared.instance,
+        backend: shared.backend,
         device: &device,
         queue: &queue,
         surface_format: format,

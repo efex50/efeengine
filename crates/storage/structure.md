@@ -14,7 +14,7 @@ src/
   save.rs     save_scene / save_prefab / delete_overlay
   info.rs     the StorageInfo resource; asks for persistence after the first save
   web.rs      (wasm) efeStorageLoad: the saves, and the script cache's entries
-  mods.rs     import_mod, Mods (list, remove, enable, restrict)
+  mods.rs     import_mod, Mods (list, remove, enable)
   mods_web.rs (wasm) efeImportMod, efeListMods, efeRemoveMod, efeSetModEnabled
   mods_source.rs  add_mods: the ModSource over bundled and imported packages
   lib.rs      StoragePlugin, Storage, plugin! / web_game_id!
