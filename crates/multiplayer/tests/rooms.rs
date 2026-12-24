@@ -1,5 +1,6 @@
 mod common;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -49,7 +50,7 @@ fn secret(room: u64) -> i32 {
 }
 
 /// Keeps a copy of everything a client receives.
-struct Tap(SimTransport, Arc<Mutex<Vec<Vec<u8>>>>);
+struct Tap(SimTransport, Arc<Mutex<Vec<Vec<u8>>>>, Arc<AtomicUsize>);
 
 impl Transport for Tap {
     fn poll(&mut self) -> Result<Option<TransportEvent>, TransportError> {
@@ -60,6 +61,10 @@ impl Transport for Tap {
         Ok(event)
     }
     fn send(&mut self, peer: PeerId, channel: Channel, data: Arc<[u8]>) -> Result<(), TransportError> {
+        if self.2.load(Ordering::Relaxed) > 0 {
+            self.2.fetch_sub(1, Ordering::Relaxed);
+            return Err(TransportError::WouldBlock);
+        }
         self.0.send(peer, channel, data)
     }
     fn disconnect(&mut self, peer: PeerId) -> Result<(), TransportError> {
@@ -78,6 +83,8 @@ struct Client {
     peer: PeerId,
     received: Arc<Mutex<Vec<Vec<u8>>>>,
     events: Vec<RoomEvent>,
+    /// This many sends are refused with `WouldBlock`.
+    blocked: Arc<AtomicUsize>,
 }
 
 impl Client {
@@ -125,10 +132,11 @@ impl World {
         let transport = self.net.connect();
         let peer = transport.peer_id();
         let received = Arc::new(Mutex::new(Vec::new()));
+        let blocked = Arc::new(AtomicUsize::new(0));
         let mut engine = headless();
-        RoomClient::install::<Move>(&mut engine, Tap(transport, received.clone()), config, catalogue).unwrap();
+        RoomClient::install::<Move>(&mut engine, Tap(transport, received.clone(), blocked.clone()), config, catalogue).unwrap();
         register(&mut engine, Replicate::PREDICTED);
-        self.clients.push(Client { engine, peer, received, events: Vec::new() });
+        self.clients.push(Client { engine, peer, received, events: Vec::new(), blocked });
         self.clients.len() - 1
     }
 
@@ -483,4 +491,51 @@ fn hostile_packets_do_no_harm() {
     w.steps(60);
     assert!((0..4).all(|i| w.playing(i)));
     assert_eq!(w.clients[0].healths(), [secret(a); 2]);
+}
+
+#[test]
+fn a_blocked_transport_delays_room_requests_but_does_not_lose_them() {
+    let mut w = World::new(conditions(10, 0, 0.0), RoomsConfig::default());
+    let i = w.client();
+    w.steps(5);
+    w.clients[i].blocked.store(30, Ordering::Relaxed);
+    let a = w.joined(i, create("duel"));
+    w.steps(60);
+    assert!(w.playing(i));
+    w.clients[i].blocked.store(10, Ordering::Relaxed);
+    w.clients[i].engine.resources_mut().get_mut::<RoomClient>().unwrap().leave();
+    w.steps(60);
+    assert_eq!(w.clients[i].room(), None);
+    assert!(w.server.players(a).next().is_none());
+}
+
+#[test]
+fn a_request_that_never_leaves_times_out_and_is_not_sent_later() {
+    let mut w = World::new(conditions(10, 0, 0.0), RoomsConfig::default());
+    let i = w.client();
+    w.steps(5);
+    w.clients[i].blocked.store(usize::MAX, Ordering::Relaxed);
+    w.clients[i].join(create("duel"));
+    // the handshake timeout, five seconds by default
+    w.steps(360);
+    assert!(w.clients[i].events.contains(&RoomEvent::Refused(RoomReason::Timeout)));
+    w.clients[i].blocked.store(0, Ordering::Relaxed);
+    w.steps(60);
+    assert_eq!(w.server.rooms().count(), 0);
+    w.joined(i, create("duel"));
+}
+
+#[test]
+fn reconnecting_does_not_get_around_the_overall_create_limit() {
+    let config = RoomsConfig { max_total_creates: 3, create_window: Duration::from_secs(20), ..Default::default() };
+    let mut w = World::new(conditions(10, 0, 0.0), config);
+    for _ in 0..3 {
+        let i = w.client();
+        w.joined(i, create("duel"));
+    }
+    let fresh = w.client();
+    assert_eq!(w.join(fresh, create("duel")), Some(RoomEvent::Refused(RoomReason::RateLimit)));
+    w.joined(fresh, any_or_create("duel"));
+    w.steps(20 * 60);
+    w.joined(fresh, create("duel"));
 }
