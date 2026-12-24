@@ -30,11 +30,14 @@ cargo test -p coin_dash_mods                  # headless; run it on its own (eve
 relative to the executable. No xtask change was needed. Try `COIN_DASH_MODS=/some/dir` with one `.efmod` truncated:
 the load report lists it as FAILED and the game runs with the rest.
 
-**Web.** The page fetches `mods/index.txt` (one `.efmod` file name per line; blank lines and `#` ignored; `cargo xtask`
-writes it next to the packages when it packs a web dist) and then each listed package, into a `SharedSource` (in
-`src/lib.rs`); when the downloads are done a system calls `reload_mods`, which loads them. Failures are logged as
-warnings. `?autoplay=1` in the page URL turns the bot on (`game.set_autoplay(true)`), so a headless browser run collects
-coins and hears the coin sound. `BytesSource` turns `(label, bytes)` pairs into a mod source on every target (the tests).
+**Web.** The `mods/*.efmod` of the build are the packages that ship with the game (preloaded by the page, so they work
+offline). `?autoplay=1` in the page URL turns the bot on (`game.set_autoplay(true)`), so a headless browser run collects
+coins and hears the coin sound.
+
+**Adding mods.** Through `efeengine-storage` (docs/STORAGE.md, "Mods"): in the browser with the "Add mod" button, by
+dropping an `.efmod` file onto the page, or by opening one with the installed app. An imported mod is kept in the
+player's storage, gets the grant of an unknown mod (`engine.log`, `engine.time`, plus its dependencies' functions) and
+cannot replace one that ships with the game.
 
 **Sound.** `dash_sfx` plays `coin.ogg` through the `audio` namespace (`AudioPlugin`, granted only to `dash_sfx`) whenever
 the score goes up, natively and on the web (the browser keeps audio locked until a click or key press). The game logs
@@ -44,7 +47,7 @@ the score goes up, natively and on the web (the browser keeps audio locked until
 
 ```
 src/lib.rs                      base game: game.* API (texture/score/autoplay), ModPolicy, PngTextures asset handler,
-                                orphan sweep, DirSource over the packages, R / U keys, BytesSource
+                                orphan sweep, the storage mods (add_game_mods), R / U keys
 mods/dash_core/                 player, score, rounds; provides pickup/hit/spawn_sprite/player_pos/set_target/round/
   mod.toml                      format_i64 and the event round_started (struct Round)
   src/{main,common,sprites,player,rules}.efa
@@ -63,6 +66,8 @@ mods/dash_sfx/                  [no deps] coin sound: plays assets/coin.ogg (aud
 mods/dash_coins/                [deps: dash_core] coins: reads round_started, spins/bobs, reports pickups to dash_core
   src/{main,common,coins}.efa
   assets/coin_sheet.png
+tests/web/run.mjs              browser test: the bundled mods, imports (file input, drop, launch queue), reload,
+                                offline, removal (node examples/coin_dash_mods/tests/web/run.mjs)
 tests/headless.rs               packs the folders with the efa/efemod APIs, loads the packages under the game policy,
                                 runs frames, checks entities and score, reload (skipped), unload (cleanup),
                                 a corrupt package, a broken PNG, the default grant, the coin sound (HeadlessHandle) and the audio grant

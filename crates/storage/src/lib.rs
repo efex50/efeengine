@@ -12,6 +12,7 @@
 
 mod files;
 mod mods;
+mod mods_source;
 #[cfg(target_arch = "wasm32")]
 mod mods_web;
 mod save;
@@ -30,7 +31,8 @@ use efeengine_platform::{Error, ErrorKind, Result, fs, fs::Capabilities, fs::Mou
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use mods::import_mod_file;
-pub use mods::{BUNDLED_MODS, Import, ModInfo, ModOrigin, Mods, ModsConfig, add_mods, add_mods_with, import_mod};
+pub use mods::{Import, ModInfo, ModOrigin, Mods, import_mod};
+pub use mods_source::{BUNDLED_MODS, ModsConfig, add_mods, add_mods_with};
 pub use save::{delete_overlay, save_prefab, save_scene, save_scene_data};
 pub use saves::Saves;
 pub use status::{SaveState, StorageEvent, StorageStatus, Target};

@@ -1,4 +1,4 @@
-# Saved scenes, prefabs and slots (`efeengine-storage`)
+# Saved scenes, prefabs, slots and imported mods (`efeengine-storage`)
 
 ```rust
 let mut engine = Engine::new("my game")?;
@@ -61,6 +61,52 @@ and the bundled one is used. The damaged file is left in place until something o
 show the player a warning. Browsers may evict data of sites that did not ask for persistence
 (`storage.mounts().user.request_persistence()`); the plugin does not ask by itself.
 
+## Mods
+
+```rust
+engine.add_plugin(efeengine_storage::plugin!()?)?;
+let mods = efeengine_storage::add_mods(&mut engine)?;    // before load_mods
+engine.set_mod_policy(mods.restrict(my_policy));         // imported mods never run on the JIT
+engine.load_mods();
+
+efeengine_storage::import_mod(&mut engine, &bytes, "cool.efmod")?;   // native: import_mod_file
+mods.list()?;                          // bundled and imported: id, version, enabled, problem
+mods.set_enabled("cool", false)?;      // kept over restarts
+mods.remove("cool")?;                  // imported ones only
+```
+
+`add_mods` registers one [`ModSource`](MOD_LOADING.md#mod-sources): the packages that ship with the
+game (`mods/*.efmod` of the asset store, or the source given in `ModsConfig::bundled`, for example a
+`DirSource` for hot reload) plus the imported ones (`mods/<id>.efmod` in the user store, native and
+web alike). The disabled ids are in `mods/disabled.ron`.
+
+**Import checks** happen before anything is stored: the size and package limits
+(`ModsConfig::limits`, at most `ReadLimits::HARD`), the package reader, the game name, id clashes,
+the game's `ModPolicy` and grant, the asset handlers' `check`, and dependency resolution against
+the bundled and the enabled imported mods. An import that would stop a mod that loads now (an
+incompatible new version of a library) is refused too. The error message says why. Linking errors
+only show when the mod loads, in the load report.
+
+The write is queued: `Import::stored` completes, and `StorageEvent::Saved(Target::Mod(..))` is sent,
+once the store has it. The plugin then queues `reload_mods` (`ModsConfig::auto_reload`). The same
+goes for removals and enable changes.
+
+**Same id.** A mod that ships with the game wins: importing its id is refused, and an imported mod
+that a later build of the game turned into a duplicate is not loaded (`list` says why). So an import
+cannot take over the grant a policy gives a bundled id. Importing an imported id again replaces it
+and enables it.
+
+**Rights.** An imported mod is an ordinary mod: it goes through the game's policy, never as game
+code. A policy that grants by manifest id also grants it to an imported mod with that id when the
+game ships none, so grant unknown ids little (`coin_dash_mods`: log and clock), and use
+`Mods::restrict` (or `Mods::is_user_mod`) so that no answer puts an import on the JIT.
+
+**In the browser** `templates/web/mods.js` feeds the same import: an "Add mod" button, drag and
+drop onto the page, and, for the installed app, opening an `.efmod` file (`file_handlers` in the
+manifest, added to builds that ship mods; `launchQueue`). It appears only for games that called
+`add_mods`. The exports are `efeImportMod(name, bytes)`, `efeListMods()`, `efeRemoveMod(id)`,
+`efeSetModEnabled(id, on)` and `efeModsEnabled()`.
+
 ## Web boot
 
 `templates/web/main.js` boots the platform stores for builds that contain this crate: it calls
@@ -76,6 +122,8 @@ updates.
 ```sh
 (cd xtask/pwa-e2e && npm ci) && node crates/storage/tests/web/run.mjs
 ```
+
+Imported mods have their own test, `node examples/coin_dash_mods/tests/web/run.mjs`.
 
 Headless Firefox has no WebGL on some Linux hosts; there run it as
 `HEADED=1 xvfb-run -a node crates/storage/tests/web/run.mjs firefox`.

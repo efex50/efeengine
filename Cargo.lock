@@ -837,11 +837,11 @@ version = "0.1.0"
 dependencies = [
  "efeengine-audio",
  "efeengine-core",
+ "efeengine-platform",
+ "efeengine-storage",
  "efeengine-ui",
  "efemod",
- "js-sys",
  "wasm-bindgen",
- "wasm-bindgen-futures",
  "web-sys",
 ]
 

@@ -4,6 +4,7 @@
 //! Run on its own: `cargo test -p coin_dash_mods`.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use coin_dash_mods::*;
 use efeengine_core::cache::{CacheConfig, CacheDir};
@@ -14,6 +15,8 @@ use efeengine_core::efevm::ApiIndex;
 use efeengine_core::mods::{LoadError, LoadInput, LoadReport, ModError};
 use efeengine_core::prelude::*;
 use efeengine_core::scripting::{LogLevel, ModuleId};
+use efeengine_platform::fs::{Backend, Capabilities, Key, MemoryAssets, MemoryStorage, Mounts, Persistence};
+use efeengine_storage::StoragePlugin;
 
 const DT: f64 = 1.0 / 60.0;
 
@@ -76,12 +79,30 @@ fn packages() -> Vec<(String, Vec<u8>)> {
     pack_all(&index)
 }
 
+/// Packages that ship with the game, served from an in-memory asset store (the web's case), with
+/// the player's storage in memory too.
+fn add_packages(e: &mut Engine, items: Vec<(String, Vec<u8>)>) {
+    let assets = items.into_iter().map(|(n, b)| (Key::parse(&format!("mods/{n}")).expect("key"), b.into()));
+    let mounts = Mounts {
+        assets: Arc::new(MemoryAssets::new(assets)),
+        user: Arc::new(MemoryStorage::new()),
+        cache: Arc::new(MemoryStorage::new()),
+        capabilities: Capabilities {
+            backend: Backend::Native,
+            persistence: Persistence::Memory,
+            offline_bundle: true,
+            eviction_protected: false,
+        },
+    };
+    add_game_mods(e, StoragePlugin::with_mounts(mounts), None);
+}
+
 /// An engine with the packages loaded through `load_mods`.
 fn running() -> (Engine, Game, LoadReport) {
     let (mut e, game) = engine();
     let items = packages();
     assert_eq!(items.len(), 6, "{:?}", items.iter().map(|i| &i.0).collect::<Vec<_>>());
-    e.add_mod_source(BytesSource { items });
+    add_packages(&mut e, items);
     let report = e.load_mods();
     (e, game, report)
 }
@@ -282,7 +303,7 @@ fn a_corrupt_package_fails_alone_and_the_others_run() {
     let i = items.iter().position(|(n, _)| n.starts_with("dash_enemies")).unwrap();
     let half = items[i].1.len() / 2;
     items[i].1.truncate(half);
-    e.add_mod_source(BytesSource { items });
+    add_packages(&mut e, items);
     let report = e.load_mods();
     assert_eq!(report.loaded.len(), 5, "{report:?}");
     assert_eq!(report.failed.len(), 1);
