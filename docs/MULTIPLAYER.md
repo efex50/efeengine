@@ -115,58 +115,58 @@ Each phase ends with something that runs. Phases M0–M1 do not need a network.
 
 ### M0: headless builds (prerequisite)
 
-- [ ] M0.1 **[S] Feature split.** `client` and `server` features in `crates/core`. SDL3, wgpu, window, render and audio code behind `client`. _Done when_ `cargo check -p efeengine-core --no-default-features --features server` passes.
-- [ ] M0.2 **[S] Render and window components behind `client`.** `Sprite`, `Camera`, `TextureHandle`, `Visibility` are gated; the server build does not reference them. Engine systems that need them are gated the same way.
-- [ ] M0.3 **[S] CI dependency test.** A script or test that asserts the server build's dependency tree has no `sdl3` or `wgpu`.
-- [ ] M0.4 **[S] `Role` resource.** `Role::Server`, `Role::Client`, set by the game at startup from its build side.
+- [x] M0.1 **[S] Feature split.** `client` and `server` features in `crates/core`. SDL3, wgpu, window, render and audio code behind `client`. _Done when_ `cargo check -p efeengine-core --no-default-features --features server` passes. _Done: features `client` and `server` in `crates/core/Cargo.toml`. Run on 2026-12-25: `cargo check -p efeengine-core --no-default-features --features server` passes._
+- [x] M0.2 **[S] Render and window components behind `client`.** `Sprite`, `Camera`, `TextureHandle`, `Visibility` are gated; the server build does not reference them. Engine systems that need them are gated the same way. _Done: `Camera`, `Sprite`, `Visibility`, `MeshHandle` and `TextureHandle` are `#[cfg(feature = "client")]` in `crates/core/src/engine/components.rs`._
+- [x] M0.3 **[S] CI dependency test.** A script or test that asserts the server build's dependency tree has no `sdl3` or `wgpu`. _Done: `scripts/check_server_deps.sh`, run by `.github/workflows/rust.yml`. It passed locally on 2026-12-25 (CI itself has not run for this branch)._
+- [x] M0.4 **[S] `Role` resource.** `Role::Server`, `Role::Client`, set by the game at startup from its build side. _Done: `Role` in `crates/multiplayer/src/side.rs`, passed to `MultiplayerPlugin` and read by `examples/net_game`. It lives in `efeengine-multiplayer`, not in `efeengine-core`._
 - _Done when_ a headless example (no window, no GPU) runs a fixed-step simulation and prints the world's state each second.
 
 ### M1: system sides (the macros)
 
-- [ ] M1.1 **[S] `#[server_system]`, `#[client_system]`, `#[hybrid_system]`** in `efeengine-macros`. Each emits the function and a `SystemDesc` only for the sides it applies to.
-- [ ] M1.2 **[S] `register_systems!`** explicit registration, with a test that every tagged function is listed.
-- [ ] M1.3 **Compile-fail tests (trybuild).** A client-only component used in a server system fails to compile; a hybrid system that calls a client-only function fails to compile.
-- [ ] M1.4 **[S] Server example.** The same game built with `--features server` has no client systems in its binary's system list.
+- [x] M1.1 **[S] `#[server_system]`, `#[client_system]`, `#[hybrid_system]`** in `efeengine-macros`. Each emits the function and a `SystemDesc` only for the sides it applies to. _Done: `crates/core/macros/src/side.rs`._
+- [x] M1.2 **[S] `register_systems!`** explicit registration, with a test that every tagged function is listed. _Done: `register_systems!` in `crates/core/macros/src/side.rs`; an unlisted tagged system is a compile error (`crates/multiplayer/tests/ui/unlisted_system.rs`). `crates/multiplayer/tests/sides.rs` passes on 2026-12-25._
+- [x] M1.3 **Compile-fail tests (trybuild).** A client-only component used in a server system fails to compile; a hybrid system that calls a client-only function fails to compile. _Done: trybuild cases in `crates/multiplayer/tests/ui/server_build/` and `crates/multiplayer/tests/ui/hybrid_without_access.rs`; they pass in `crates/multiplayer/tests/sides.rs` on 2026-12-25._
+- [ ] M1.4 **[S] Server example.** The same game built with `--features server` has no client systems in its binary's system list. _Open: `crates/multiplayer/tests/sides.rs` checks the engine's system list with and without a role. Nothing builds a game binary with `--features server` and checks its system list._
 - _Done when_ a game with one of each macro builds in three configurations (client, server, both), and the server build's system list has no client systems.
 
 ### M2: replication (no network yet)
 
-- [ ] M2.1 **[S] `NetId` and `#[replicated]`.** Stable ids assigned by the server; replicated components are marked in the registry.
-- [ ] M2.2 **[M] Delta encoding.** A serializer that writes the components changed since a tick, and a decoder that applies them, using `Changed<T>` and the registry layout. Despawns are included.
-- [ ] M2.3 **Tests.** Encode then decode gives the same world; a second delta after no change is empty; a despawn is replicated.
+- [x] M2.1 **[S] `NetId` and `#[replicated]`.** Stable ids assigned by the server; replicated components are marked in the registry. _Done: `NetId` in `crates/multiplayer/src/replication/mod.rs`. Replicated components are marked by their registration in the replication registry; there is no `#[replicated]` attribute._
+- [x] M2.2 **[M] Delta encoding.** A serializer that writes the components changed since a tick, and a decoder that applies them, using `Changed<T>` and the registry layout. Despawns are included. _Done: `crates/multiplayer/src/replication/capture.rs` filters by change tick against a baseline and includes despawns; `Delta` in `crates/net-protocol/src/message.rs`._
+- [x] M2.3 **Tests.** Encode then decode gives the same world; a second delta after no change is empty; a despawn is replicated. _Done: `crates/multiplayer/tests/replication.rs` (`worlds_stay_equal_over_random_changes`, `an_unchanged_world_sends_empty_deltas`); passes on 2026-12-25._
 - _Done when_ a server world and a client world stay equal over 1000 simulated ticks with random changes.
 
 ### M3: transport
 
-- [ ] M3.1 **[M] Native transport.** UDP with a reliable channel for state and an unreliable one for inputs, or TCP for the prototype. Connection handshake with protocol version (as the editor link does).
-- [ ] M3.2 **[S] Simulated network.** Latency, jitter and packet loss in tests.
-- [ ] M3.3 **[S] Join and leave.** Client connects, receives a full snapshot, then deltas; disconnects clean up its entities.
+- [x] M3.1 **[M] Native transport.** UDP with a reliable channel for state and an unreliable one for inputs, or TCP for the prototype. Connection handshake with protocol version (as the editor link does). _Done: TCP, UDP and WebSocket transports in `crates/multiplayer/src/transport/`; `PROTOCOL_VERSION` in `crates/net-protocol/src/header.rs`. `crates/multiplayer/tests/tcp.rs`, `crates/multiplayer/tests/udp.rs` and `crates/multiplayer/tests/websocket.rs` (with `--features websocket`) pass on 2026-12-25._
+- [x] M3.2 **[S] Simulated network.** Latency, jitter and packet loss in tests. _Done: `crates/multiplayer/src/transport/simulated.rs`; `crates/multiplayer/tests/delay.rs` passes. `examples/net_game/tests/rough_network.rs` was not run on 2026-12-25._
+- [x] M3.3 **[S] Join and leave.** Client connects, receives a full snapshot, then deltas; disconnects clean up its entities. _Done: `leaving_removes_the_avatar_everywhere` and `an_expired_baseline_gets_a_full_snapshot` in `crates/multiplayer/tests/replication.rs`; they pass on 2026-12-25._
 - _Done when_ two clients and one headless server run on localhost and both see the same world.
 
 ### M4: inputs and ticks
 
-- [ ] M4.1 **[S] Input messages tagged by tick.** Client sends inputs for future ticks; server buffers them.
-- [ ] M4.2 **[S] Server validation.** Hybrid and server systems read validated inputs only (rate, range, cooldown checks).
+- [x] M4.1 **[S] Input messages tagged by tick.** Client sends inputs for future ticks; server buffers them. _Done: `InputBuffer` in `crates/multiplayer/src/input.rs`, used by `server.rs`; `the_server_applies_an_input_at_its_tick` in `crates/multiplayer/tests/prediction.rs` passes on 2026-12-25._
+- [ ] M4.2 **[S] Server validation.** Hybrid and server systems read validated inputs only (rate, range, cooldown checks). _Open: the engine has a `validate` hook and an inbound rate limit (`crates/multiplayer/src/server.rs`, `link.rs`), and `the_server_validates_inputs` tests the hook. Range and cooldown checks are not in the engine or in `examples/net_game`._
 - _Done when_ a client's input moves its avatar on the server with the correct tick.
 
 ### M5: prediction and reconciliation
 
-- [ ] M5.1 **[M] Client prediction.** The client runs hybrid systems ahead, keeping a state history per tick.
-- [ ] M5.2 **[M] Reconciliation.** On a server correction, restore the state for that tick (partial snapshot), replay later inputs.
-- [ ] M5.3 **[S] Interpolation** for remote entities.
+- [x] M5.1 **[M] Client prediction.** The client runs hybrid systems ahead, keeping a state history per tick. _Done: `crates/multiplayer/src/history.rs` and `client.rs`; `the_predicted_avatar_moves_at_once_and_converges` in `crates/multiplayer/tests/prediction.rs` passes on 2026-12-25._
+- [x] M5.2 **[M] Reconciliation.** On a server correction, restore the state for that tick (partial snapshot), replay later inputs. _Done: `a_server_correction_replays_and_side_effects_run_once` in `crates/multiplayer/tests/prediction.rs` passes on 2026-12-25._
+- [x] M5.3 **[S] Interpolation** for remote entities. _Done: `crates/multiplayer/src/interpolation.rs` and `remote_avatars_move_smoothly` in `crates/multiplayer/tests/prediction.rs` (passes on 2026-12-25)._
 - _Done when_ with 150 ms simulated latency and 5% loss, a client's own avatar follows its input without visible snapping, and remote avatars move smoothly.
 
 ### M6: rooms and scenes
 
-- [ ] M6.1 **[S] Scene sync.** Server and clients load the same scene by name (S1–S2); the server sends the scene name and requirements on join.
-- [ ] M6.2 **[S] Rooms.** One server, several independent worlds (rooms), each with its own set of clients.
+- [x] M6.1 **[S] Scene sync.** Server and clients load the same scene by name (S1–S2); the server sends the scene name and requirements on join. _Done: `Scene` message in `crates/net-protocol/src/message.rs`; `handshake_refuses_a_different_game_schema_or_scene` in `crates/multiplayer/tests/replication.rs` passes on 2026-12-25._
+- [x] M6.2 **[S] Rooms.** One server, several independent worlds (rooms), each with its own set of clients. _Done: `crates/multiplayer/src/rooms/`; `crates/multiplayer/tests/rooms.rs` (14 tests) passes on 2026-12-25._
 - _Done when_ two rooms run on one headless server without seeing each other's entities.
 
 ### M7: hardening
 
-- [ ] M7.1 **[S] Bandwidth budget.** Per-client byte budget per tick; priority for nearby entities.
-- [ ] M7.2 **[M] Load test.** A headless server with N simulated bots, reporting tick time and bandwidth.
-- [ ] M7.3 **[S] Browser transport.** WebSocket or WebTransport so a web client can join (see Transport).
+- [x] M7.1 **[S] Bandwidth budget.** Per-client byte budget per tick; priority for nearby entities. _Done: byte budget and interest radius; `crates/multiplayer/tests/budget.rs` (8 tests) passes on 2026-12-25._
+- [x] M7.2 **[M] Load test.** A headless server with N simulated bots, reporting tick time and bandwidth. _Done: `crates/multiplayer/examples/bot_load.rs` reports the tick times and traffic. Run on 2026-12-25 in release mode with `cargo run --release -p efeengine-multiplayer --example bot_load -- sim`: 50 of 50 clients, 1200 ticks, 150 entities; server tick mean 3.02 ms, p99 9.19 ms, max 19.83 ms (16.67 ms allowed); 354.7 KiB/s down and 6.8 KiB/s up per client; 0 corrections. Not checked: the "one core" part of the done-when (the run was not pinned to one core), and this is one run on one machine._
+- [x] M7.3 **[S] Browser transport.** WebSocket or WebTransport so a web client can join (see Transport). _Done: WebSocket transport (see M3.1). The browser client test `crates/multiplayer/tests/web/` was not run on 2026-12-25._
 - _Done when_ a headless server holds 50 bots at the target tick rate on one core, and a browser client joins a native server.
 
 ## Dependencies on the roadmap
@@ -175,6 +175,14 @@ Each phase ends with something that runs. Phases M0–M1 do not need a network.
 - S1–S3 (scenes and snapshots): done. M5 relies on partial snapshots, which need a small extension to S3.
 - Phase 4 (renderer): only the `client` side. M0 must not wait for it.
 - The editor (E-phases) is independent; the editor link is a client-side tool and stays behind `client`.
+
+## Scheduling note
+
+A system in `Stage::PostUpdate` that reads `GlobalTransform` must run after `order::TRANSFORM`
+(`crates/core/src/engine/order.rs`, value 900): transform propagation writes `GlobalTransform` at that order.
+With network smoothing on, the client's presentation system `net_present` runs at `order::TRANSFORM + 1`
+(`crates/multiplayer/src/plugin.rs`), so a system that reads the smoothed positions needs an order after that,
+for example `order::LATE` (1000).
 
 ## Open questions
 

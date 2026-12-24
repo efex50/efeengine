@@ -14,6 +14,10 @@ Monorepo for the efe game engine.
 | `crates/world-ui` | `efeengine-world-ui` | UI panels and billboards anchored in the world |
 | `crates/audio` | `efeengine-audio` | Opus / Vorbis decoding, mixer, buses and effects; SDL3, web and headless output |
 | `crates/video` | `efeengine-video` | In-game video (WebM with AV1 and Opus / Vorbis) as a texture |
+| `crates/platform` | `efeengine-platform` | The engine's std-like library: files, network, time, threads, environment, processes; native or web |
+| `crates/storage` | `efeengine-storage` | User storage for saved scenes, prefabs, save slots and imported mods |
+| `crates/net-protocol` | `efe-net-protocol` | Multiplayer wire format (codecs and messages) |
+| `crates/multiplayer` | `efeengine-multiplayer` | Multiplayer: replication, prediction, interpolation, rooms; TCP, UDP and WebSocket |
 
 ### Editor and projects
 
@@ -30,6 +34,7 @@ Monorepo for the efe game engine.
 | `crates/efevm` | `efevm` | Bytecode VM for scripts: verified `.efvm` modules, interpreter, fibers, budgets, host registry and API index (`.efapi`); no dependencies |
 | `crates/efevm-jit` | `efevm-jit` | Optional Cranelift JIT backend for `efevm` (native only) |
 | `crates/buke` | `buke` | Compiler of the Büke language ([spec](buke/buke_lang_en.md)) |
+| `crates/efevm-aot` | `efevm-aot` | Build-time AOT compiler for `efevm` modules (code for Linux x86-64 only) |
 | `crates/efa` | `efa` | `.efa` assembler, linker and mod-folder builder |
 | `crates/efemod` | `efemod` | `.efmod` mod packages: container, manifest, dependency resolution |
 | `crates/efe-wasm` | `efe-wasm` | Translates `.wasm` modules to `efevm`, for mods in Rust or C |
@@ -46,7 +51,7 @@ Monorepo for the efe game engine.
 
 ## Examples
 
-Each directory under `examples/` is a game or demo with a native binary and a wasm library.
+Each directory under `examples/` is a game or demo. Most have a native binary and a wasm library.
 
 | Example | Shows |
 |---|---|
@@ -65,9 +70,21 @@ Each directory under `examples/` is a game or demo with a native binary and a wa
 | `coin_dash_mods` | The same game loading `.efmod` packages |
 | `coin_dash_wasm` | The same game with Rust and C mods through wasm |
 | `ruin_blade` | 2D Metroidvania: combat, shop, audio, world UI |
+| `aot_demo` | A script compiled ahead of time (`aot` feature, Linux x86-64), timed against the interpreter and the JIT |
+| `net_game` | Multiplayer arena: server and clients, TCP, UDP or WebSocket, browser client (see Multiplayer below) |
+| `server_demo` | Dedicated server without a window: prints the world state each second |
 
 The core crate is named `efeengine-core` rather than `core` because a crate called
 `core` would clash with Rust's built-in `core` library.
+
+## What works now
+
+- Native (SDL3) and web builds of the examples. The web build is a PWA with a service worker, a manifest and offline reload.
+- Scripts run in the `efevm` interpreter (`.efa` and Büke). A JIT (`--jit`) is available on native builds, and AOT only on Linux x86-64.
+- Multiplayer: `net_game` runs over TCP, UDP and WebSocket. Its tests pass locally with `cargo test -p efeengine-multiplayer --features websocket` (the WebSocket tests need the feature).
+- Not checked: Safari, Android, iOS, and AOT on Windows and macOS. The in-game editor is work in progress. CI has never run on GitHub for this branch.
+
+The roadmap with the state of each item is in [ROADMAP.md](ROADMAP.md).
 
 ## Branches
 
@@ -134,6 +151,18 @@ Netlify / Cloudflare Pages. The build is also a PWA: its service worker caches t
 offline play and adds those headers on hosts that cannot set them (GitHub Pages). See
 [docs/PWA_PLAN.md](docs/PWA_PLAN.md) and
 [templates/web/README.md](templates/web/README.md).
+
+## Multiplayer
+
+```sh
+cargo run -p net_game --no-default-features --features server --bin net_game_server
+cargo run -p net_game --bin net_game_client -- --connect 127.0.0.1:7777 --name alice
+cargo run -p server_demo                              # headless server, no window
+cargo test -p efeengine-multiplayer
+```
+
+The server takes `--transport tcp,udp,ws`; the browser client and the options are in
+[examples/net_game/README.md](examples/net_game/README.md). Design and open items: [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md).
 
 ## Scripting and the API index
 
