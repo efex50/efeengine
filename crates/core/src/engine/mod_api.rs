@@ -190,7 +190,8 @@ impl Engine {
         let stem = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         use efeengine_platform::fs::native;
         let is_file = |p: &std::path::Path| native::metadata(p).is_ok_and(|m| m.is_file);
-        let read = |p: &std::path::Path| native::read(p, u64::MAX).map_err(|e| LoadError::Io(format!("{display}: {e}")));
+        let read =
+            |p: &std::path::Path| native::read(p, efemod::ReadLimits::HARD.file_size).map_err(|e| LoadError::Io(format!("{display}: {e}")));
         if native::metadata(path).is_ok_and(|m| m.is_dir) {
             if !is_file(&path.join("mod.toml")) {
                 return Err(LoadError::UnknownKind(display));
