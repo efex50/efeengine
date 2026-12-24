@@ -114,8 +114,7 @@ fn main() {
 
     // serialize and save our world to disk:
     let mut buffer: Vec<u8> = Vec::new();
-    let options = bincode::options();
-    let mut serializer = bincode::Serializer::new(&mut buffer, options);
+    let mut serializer = serde_json::Serializer::new(&mut buffer);
     hecs::serialize::column::serialize(&world, &mut SaveContextSerialize::default(), &mut serializer).expect("Failed to serialize");
     let path = Path::new(save_file_name);
     let mut file = match File::create(path) {
@@ -128,7 +127,7 @@ fn main() {
     // load our world from disk and deserialize it back as world:
     let open = File::open(path).expect("not found!");
     let reader = BufReader::new(open);
-    let mut deserializer = bincode::Deserializer::with_reader(reader, options);
+    let mut deserializer = serde_json::Deserializer::from_reader(reader);
     match hecs::serialize::column::deserialize(&mut SaveContextDeserialize::default(), &mut deserializer) {
         Ok(world) => {
             // we loaded world from disk successfully, let us confirm that its data is still
