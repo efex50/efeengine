@@ -31,8 +31,11 @@ pub struct Diagnostic {
     pub len: u32,
     pub message: String,
     pub note: Option<String>,
-    /// The text of line `line` (without the line terminator); empty when `line == 0`.
+    /// The text of line `line` (without the line terminator); empty when `line == 0`. Of a line
+    /// longer than 4096 characters, only the part around `column`.
     pub source_line: String,
+    /// Characters of the line before `source_line` (0 unless the line was cut).
+    skipped: u32,
 }
 
 impl Diagnostic {
@@ -48,6 +51,16 @@ impl Diagnostic {
 
     /// Like [`Diagnostic::new`] with the source line already at hand (no scan of the source).
     pub fn with_line(file: &str, source_line: &str, span: Span, message: impl Into<String>) -> Diagnostic {
+        // One huge line must not be copied whole into every error on it.
+        let (source_line, skipped) = if span.line == 0 {
+            (String::new(), 0)
+        } else if source_line.chars().nth(MAX_KEPT).is_none() {
+            (source_line.to_string(), 0)
+        } else {
+            let skipped = span.column.saturating_sub(1).saturating_sub(crate::num::u32_of(MAX_SHOWN));
+            let kept = source_line.chars().skip(crate::num::usize_of(skipped)).take(MAX_SHOWN.saturating_mul(2));
+            (kept.collect(), skipped)
+        };
         Diagnostic {
             file: file.to_string(),
             line: span.line,
@@ -55,18 +68,23 @@ impl Diagnostic {
             len: span.len,
             message: message.into(),
             note: None,
-            // Cut well past the column: one huge line must not be copied whole into every error.
-            source_line: if span.line == 0 {
-                String::new()
-            } else {
-                source_line.chars().take(crate::num::usize_of(span.column).saturating_add(MAX_SHOWN).min(MAX_KEPT)).collect()
-            },
+            source_line,
+            skipped,
         }
     }
 
     /// A diagnostic with no location (`line == 0`), e.g. an error about the whole file.
     pub fn without_location(file: &str, message: impl Into<String>) -> Diagnostic {
-        Diagnostic { file: file.to_string(), line: 0, column: 0, len: 0, message: message.into(), note: None, source_line: String::new() }
+        Diagnostic {
+            file: file.to_string(),
+            line: 0,
+            column: 0,
+            len: 0,
+            message: message.into(),
+            note: None,
+            source_line: String::new(),
+            skipped: 0,
+        }
     }
 
     /// Adds the note shown after the carets ("did you mean ...", "declared here", ...).
@@ -112,7 +130,7 @@ impl fmt::Display for Diagnostic {
         write!(f, "\n{gutter}|")?;
 
         let chars: Vec<char> = self.source_line.trim_end().chars().collect();
-        let start = crate::num::usize_of(self.column.max(1).saturating_sub(1));
+        let start = crate::num::usize_of(self.column.max(1).saturating_sub(1).saturating_sub(self.skipped));
         let (lo, hi) = if chars.len() > MAX_SHOWN {
             let c = start.min(chars.len());
             let lo = c.saturating_sub(MAX_SHOWN / 3);
@@ -121,10 +139,11 @@ impl fmt::Display for Diagnostic {
         } else {
             (0, chars.len())
         };
-        let truncated = lo > 0 || hi < chars.len();
+        let cut_before = lo > 0 || self.skipped > 0;
+        let truncated = cut_before || hi < chars.len();
         let window: String = chars.get(lo..hi).unwrap_or(&[]).iter().collect();
         let mut shown = window.replace('\t', &" ".repeat(TAB_WIDTH));
-        if lo > 0 {
+        if cut_before {
             shown.insert(0, '…');
         }
         if hi < chars.len() {
@@ -136,7 +155,7 @@ impl fmt::Display for Diagnostic {
             write!(f, "\n {} | {}", self.line, shown)?;
         }
 
-        let lead = usize::from(lo > 0);
+        let lead = usize::from(cut_before);
         let offset = lead.saturating_add(visual_width(&chars, lo, start.saturating_sub(lo)));
         let want = crate::num::usize_of(self.len.max(1));
         let want = if truncated { want.min(hi.saturating_sub(start).max(1)) } else { want };

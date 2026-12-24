@@ -38,3 +38,9 @@ fn many_errors_are_capped() {
     let src = format!("fn f() {{\n{}}}\n", "    ???\n".repeat(50_000));
     assert!(errors(src).len() < 1_000_000);
 }
+
+#[test]
+fn an_error_far_along_a_huge_line_shows_the_text_around_it() {
+    let e = errors(format!("fn f() {{\n    {}zzz $\n}}\n", " ".repeat(500_000)));
+    assert!(e.contains("zzz $") && e.len() < 2_000, "{} bytes", e.len());
+}
