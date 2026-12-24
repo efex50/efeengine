@@ -7,18 +7,20 @@ use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
 use efeengine_core::ecs::Scene;
 use efeengine_core::engine::prefab::Prefab;
-use efeengine_platform::{Bytes, Error, ErrorKind, Request, Result, fs::Entry, fs::Key, fs::Mounts};
+use efeengine_platform::{Bytes, Completer, Error, ErrorKind, Request, Result, fs::Entry, fs::Key, fs::Mounts};
 
 use crate::status::{StorageEvent, Target};
 
 const OVERLAY: &str = "overlay";
 const SAVES: &str = "saves";
+pub(crate) const MODS: &str = "mods";
 
 struct Pending {
     key: Key,
     /// `None` for a delete.
     data: Option<Bytes>,
     request: Request<()>,
+    notify: Option<Completer<()>>,
 }
 
 #[derive(Default)]
@@ -33,6 +35,8 @@ struct State {
     reads: Vec<(Key, Request<Bytes>)>,
     ready: bool,
     events: Vec<StorageEvent>,
+    /// Counts the stored changes below `mods/`.
+    mods_revision: u64,
 }
 
 /// Shared by the resources and the scene file source of one game.
@@ -62,6 +66,10 @@ pub(crate) fn overlay_key(path: &Key) -> Result<Key> {
     namespace(OVERLAY).join(path.as_str())
 }
 
+pub(crate) fn mod_key(file: &str) -> Result<Key> {
+    namespace(MODS).join(file)
+}
+
 pub(crate) fn slot_key(name: &str) -> Result<Key> {
     if name.contains('/') {
         return Err(Error::new(ErrorKind::InvalidPath, "storage.saves", format!("a slot name has no `/`: {name:?}")));
@@ -73,6 +81,7 @@ fn target(key: &Key) -> Target {
     let (space, rest) = key.as_str().split_once('/').unwrap_or(("", key.as_str()));
     match Key::parse(rest) {
         Ok(path) if space == OVERLAY => Target::File(path),
+        _ if space == MODS => Target::Mod(rest.into()),
         _ => Target::Slot(rest.into()),
     }
 }
@@ -89,7 +98,7 @@ fn check_overlay(data: &[u8]) -> std::result::Result<(), String> {
 impl Shared {
     pub(crate) fn new(mounts: Mounts, root: Option<PathBuf>) -> Arc<Self> {
         let mut state = State::default();
-        for prefix in [OVERLAY, SAVES] {
+        for prefix in [OVERLAY, SAVES, MODS] {
             match mounts.user.list(Some(&namespace(prefix))) {
                 Ok(request) => state.lists.push(request),
                 Err(e) => state.events.push(StorageEvent::LoadFailed { target: None, reason: e.to_string() }),
@@ -129,6 +138,12 @@ impl Shared {
             let target = target(&done.key);
             if result.is_ok() && !state.ready {
                 state.superseded.insert(done.key.clone());
+            }
+            if result.is_ok() && matches!(target, Target::Mod(_)) {
+                state.mods_revision += 1;
+            }
+            if let Some(notify) = done.notify {
+                notify.complete(result.clone());
             }
             state.events.push(match (result, done.data) {
                 (Ok(()), Some(data)) => {
@@ -207,15 +222,53 @@ impl Shared {
 
     /// Queues a write (`Some`) or delete (`None`) of a user-store key.
     pub(crate) fn submit(&self, key: Key, data: Option<Bytes>) -> Result<Target> {
+        self.queue(key, data, None)
+    }
+
+    /// Like [`submit`](Self::submit), plus a request that completes when the store answered
+    /// (noticed by [`poll`](Self::poll)).
+    pub(crate) fn submit_tracked(&self, key: Key, data: Option<Bytes>) -> Result<Request<()>> {
+        let (done, request) = Request::pending();
+        self.queue(key, data, Some(done))?;
+        Ok(request)
+    }
+
+    fn queue(&self, key: Key, data: Option<Bytes>, notify: Option<Completer<()>>) -> Result<Target> {
         let mut state = lock(&self.state);
         let request = match &data {
             Some(data) => self.mounts.user.write(&key, data.clone())?,
             None => self.mounts.user.delete(&key)?,
         };
         let target = target(&key);
-        state.pending.push_back(Pending { key, data, request });
+        state.pending.push_back(Pending { key, data, request, notify });
         state.events.push(StorageEvent::Saving(target.clone()));
         Ok(target)
+    }
+
+    pub(crate) fn mods_revision(&self) -> u64 {
+        lock(&self.state).mods_revision
+    }
+
+    /// The files directly below `mods/`, as acknowledged.
+    pub(crate) fn mod_files(&self) -> Result<BTreeMap<Key, Bytes>> {
+        let state = lock(&self.state);
+        Self::loaded(&state)?;
+        let mods = namespace(MODS);
+        Ok(state.entries.iter().filter(|(k, _)| k.starts_with(&mods)).map(|(k, v)| (k.clone(), v.clone())).collect())
+    }
+
+    /// Like [`mod_files`](Self::mod_files) with the queued writes and deletes applied, for
+    /// decisions that must count what was just asked for.
+    pub(crate) fn mod_files_queued(&self) -> Result<BTreeMap<Key, Bytes>> {
+        let mut files = self.mod_files()?;
+        let mods = namespace(MODS);
+        for p in lock(&self.state).pending.iter().filter(|p| p.key.starts_with(&mods)) {
+            match &p.data {
+                Some(data) => files.insert(p.key.clone(), data.clone()),
+                None => files.remove(&p.key),
+            };
+        }
+        Ok(files)
     }
 
     fn loaded(state: &State) -> Result<()> {

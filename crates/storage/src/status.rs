@@ -12,6 +12,8 @@ pub enum Target {
     File(Key),
     /// A [`Saves`](crate::Saves) slot.
     Slot(String),
+    /// A file of the user's mods (`<id>.efmod`, or the disabled list).
+    Mod(String),
 }
 
 impl fmt::Display for Target {
@@ -19,6 +21,7 @@ impl fmt::Display for Target {
         match self {
             Target::File(key) => key.fmt(f),
             Target::Slot(name) => write!(f, "slot {name}"),
+            Target::Mod(file) => write!(f, "mod file {file}"),
         }
     }
 }

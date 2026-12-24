@@ -1,5 +1,5 @@
-//! Saved scenes, prefabs and save slots in the player's storage, natively and in the browser
-//! (docs/STORAGE.md).
+//! Saved scenes, prefabs, save slots and imported mods in the player's storage, natively and in
+//! the browser (docs/STORAGE.md).
 //!
 //! ```ignore
 //! engine.add_plugin(efeengine_storage::plugin!()?)?;
@@ -8,6 +8,9 @@
 //! ```
 
 mod files;
+mod mods;
+#[cfg(target_arch = "wasm32")]
+mod mods_web;
 mod save;
 mod saves;
 mod state;
@@ -22,6 +25,9 @@ use efeengine_core::ecs::{Scene, SceneFileSource};
 use efeengine_core::prelude::{Engine, Plugin, Stage, global_warn};
 use efeengine_platform::{Error, ErrorKind, Result, fs, fs::Capabilities, fs::Mounts};
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use mods::import_mod_file;
+pub use mods::{BUNDLED_MODS, Import, ModInfo, ModOrigin, Mods, ModsConfig, add_mods, add_mods_with, import_mod};
 pub use save::{delete_overlay, save_prefab, save_scene, save_scene_data};
 pub use saves::Saves;
 pub use status::{SaveState, StorageEvent, StorageStatus, Target};
@@ -62,8 +68,8 @@ impl Storage {
         self.0.mounts.capabilities
     }
 
-    /// The raw stores (assets, user data, cache). Keys below `overlay/` and `saves/` of the user
-    /// store belong to this crate.
+    /// The raw stores (assets, user data, cache). Keys below `overlay/`, `saves/` and `mods/` of
+    /// the user store belong to this crate.
     pub fn mounts(&self) -> &Mounts {
         &self.0.mounts
     }

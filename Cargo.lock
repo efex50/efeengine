@@ -1580,6 +1580,8 @@ version = "0.1.0"
 dependencies = [
  "efeengine-core",
  "efeengine-platform",
+ "efemod",
+ "js-sys",
  "log",
  "ron",
  "serde",
