@@ -49,6 +49,9 @@ address can use up the 4,096 remembered cookies and delay others' handshakes unt
 
 `tests/udp.rs` runs it through a lossy in-process proxy.
 
+`examples/net_game` uses all three transports: its server can listen on several at once through a
+small multiplexing `Transport` of its own, and its client also runs in the browser.
+
 Not here yet: bandwidth
 budget, smoothing of corrections.
 

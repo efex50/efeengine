@@ -1,6 +1,21 @@
 # Multiplayer: design and roadmap
 
-Status: planned. Nothing of multiplayer exists yet. This document is the plan; nothing here is built.
+Status: built in `crates/multiplayer` (replication, inputs, prediction, system sides, rooms; TCP, UDP and
+WebSocket transports). Its `structure.md` describes what exists. The rest of this document is the original
+plan: the roadmap boxes and "what the engine lacks" were not revised item by item.
+
+## The example
+
+`examples/net_game` (see its README) is a server-authoritative arena with a native and a browser client. What
+was measured with it, on one machine:
+
+- Over UDP with 150 ms delay each way, 30 ms jitter and 5% loss (`tests/rough_network.rs`): the own player
+  moves in the first frame after an input, both clients end at the server's positions, and there were no
+  corrections after joining. Players do not collide, so nothing but lost input can make one.
+- 50 native bots and one rendering client on one server: the server used 22-30% of one core and about 20 MB.
+- A browser player (Chromium, Firefox) and a native bot agree on the scores (`tests/web/run.mjs`).
+
+Not built: a per-client bandwidth budget, smoothing of corrections, encryption or authentication, WebTransport.
 
 ## The idea
 

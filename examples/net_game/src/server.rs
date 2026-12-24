@@ -6,8 +6,13 @@ use std::net::SocketAddr;
 
 use efeengine_core::prelude::*;
 use efeengine_multiplayer::transport::tcp::TcpServer;
-use efeengine_multiplayer::{InputInfo, MultiplayerPlugin, NetAppExt, PeerId, Replicated, ServerSession, register_systems, server_system};
+use efeengine_multiplayer::transport::udp::{UdpConfig, UdpTransport};
+use efeengine_multiplayer::transport::websocket::{WebSocketConfig, WebSocketServer};
+use efeengine_multiplayer::{
+    InputInfo, MultiplayerPlugin, NetAppExt, PeerId, Replicated, ServerSession, Transport, register_systems, server_system,
+};
 
+use crate::mux::Mux;
 use crate::{COIN_R, Clock, Coin, HALF, Input, PLAYER_R, Player};
 
 /// Coins lying around at most.
@@ -17,8 +22,8 @@ const SPAWN_EVERY: u64 = 20;
 const RENAME_EVERY: u32 = 60;
 
 pub struct Options {
-    pub transport: String,
-    pub listen: SocketAddr,
+    /// What to listen on, at least one.
+    pub listen: Vec<Endpoint>,
     pub max_players: usize,
     /// Coins spawned in total; 0 = no end.
     pub coins: u32,
@@ -43,6 +48,49 @@ impl Coins {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Tcp,
+    Udp,
+    Ws,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Endpoint {
+    pub kind: Kind,
+    pub addr: SocketAddr,
+}
+
+impl std::fmt::Display for Kind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Tcp => "tcp",
+            Self::Udp => "udp",
+            Self::Ws => "ws",
+        })
+    }
+}
+
+/// `--transport`: a comma-separated list of `kind` or `kind=address`; `listen` is the address of
+/// those without one.
+pub fn endpoints(list: &str, listen: SocketAddr) -> Result<Vec<Endpoint>, String> {
+    list.split(',')
+        .map(|item| {
+            let (kind, addr) = match item.split_once('=') {
+                Some((kind, addr)) => (kind, addr.parse().map_err(|e| format!("bad address {addr:?}: {e}"))?),
+                None => (item, listen),
+            };
+            let kind = match kind {
+                "tcp" => Kind::Tcp,
+                "udp" => Kind::Udp,
+                "ws" => Kind::Ws,
+                other => return Err(format!("unknown transport {other:?} (available: tcp, udp, ws)")),
+            };
+            Ok(Endpoint { kind, addr })
+        })
+        .collect()
+}
+
 struct Deadline(f64);
 
 /// Range check of an input. The speed comes from [`crate::simulate`], so a client cannot move
@@ -58,24 +106,48 @@ pub fn check_input(input: &mut Input) -> bool {
     true
 }
 
-/// Add the plugin for the chosen transport and return the address it listens on.
-fn listen(engine: &mut Engine, options: &Options) -> Result<SocketAddr, String> {
-    let config = crate::config(options.max_players);
-    let text = |e: &dyn std::fmt::Display| e.to_string();
-    match options.transport.as_str() {
-        "tcp" => {
-            let transport = TcpServer::listen(options.listen).map_err(|e| format!("cannot listen on {}: {e}", options.listen))?;
-            let addr = transport.local_addr().map_err(|e| text(&e))?;
-            engine.add_plugin(MultiplayerPlugin::<Input>::server(transport, config)).map_err(|e| text(&e))?;
-            Ok(addr)
+fn open(endpoint: Endpoint) -> Result<(Box<dyn Transport>, SocketAddr), String> {
+    let Endpoint { kind, addr } = endpoint;
+    let failed = |e: &dyn std::fmt::Display| format!("cannot listen on {addr} ({kind}): {e}");
+    Ok(match kind {
+        Kind::Tcp => {
+            let transport = TcpServer::listen(addr).map_err(|e| failed(&e))?;
+            let addr = transport.local_addr().map_err(|e| failed(&e))?;
+            (Box::new(transport), addr)
         }
-        other => Err(format!("unknown transport {other:?} (available: tcp)")),
-    }
+        Kind::Udp => {
+            let transport = UdpTransport::listen(addr, UdpConfig::default()).map_err(|e| failed(&e))?;
+            let addr = transport.local_addr().map_err(|e| failed(&e))?;
+            (Box::new(transport), addr)
+        }
+        Kind::Ws => {
+            let transport = WebSocketServer::bind(addr, WebSocketConfig::default()).map_err(|e| failed(&e))?;
+            let addr = transport.local_addr().map_err(|e| failed(&e))?;
+            (Box::new(transport), addr)
+        }
+    })
 }
 
-/// Set up a server engine; returns the listening address.
-pub fn setup(engine: &mut Engine, options: &Options) -> Result<SocketAddr, String> {
-    let addr = listen(engine, options)?;
+/// Add the plugin over all endpoints and return the addresses they listen on.
+fn listen(engine: &mut Engine, options: &Options) -> Result<Vec<Endpoint>, String> {
+    let mut parts = Vec::new();
+    let mut bound = Vec::new();
+    for &endpoint in &options.listen {
+        let (transport, addr) = open(endpoint)?;
+        parts.push(transport);
+        bound.push(Endpoint { addr, ..endpoint });
+    }
+    if parts.is_empty() {
+        return Err("nothing to listen on".into());
+    }
+    let config = crate::config(options.max_players);
+    engine.add_plugin(MultiplayerPlugin::<Input>::server(Mux::new(parts), config)).map_err(|e| e.to_string())?;
+    Ok(bound)
+}
+
+/// Set up a server engine; returns what it listens on.
+pub fn setup(engine: &mut Engine, options: &Options) -> Result<Vec<Endpoint>, String> {
+    let bound = listen(engine, options)?;
     crate::register(engine).map_err(|e| e.to_string())?;
     engine.insert_resource(Coins { left_to_spawn: (options.coins > 0).then_some(options.coins), rng: options.seed | 1 });
     if options.seconds > 0.0 {
@@ -109,7 +181,7 @@ pub fn setup(engine: &mut Engine, options: &Options) -> Result<SocketAddr, Strin
         })
         .map_err(|e| e.to_string())?;
     register_systems!(engine, [spawn_coins, collect_coins, stop_at_deadline]);
-    Ok(addr)
+    Ok(bound)
 }
 
 /// A line on stdout, flushed: scripts and the tests read it through a pipe.
