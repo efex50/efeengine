@@ -109,6 +109,7 @@ run it native or on the web, and whether to run or just build:
 ./build.py run   test_example web    [--release] [--port 8080]
 ./build.py build test_example native|web [--release]
 ./build.py dist  test_example                # web publish folder
+./build.py build test_example android [--release] [--abi ABI] [--podman]  # signed APK (docs/ANDROID.md)
 ./build.py list | check | test | doctor
 ./build.py dev linux|web|windows|<triple>    # rust-analyzer target (.vscode/settings.json)
 ./build.py clean [test_example]

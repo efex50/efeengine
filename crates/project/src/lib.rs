@@ -1,6 +1,7 @@
 //! The `.efproj` project file (docs/PROJECT_FILE.md): parse, write, find, check, scaffold.
 //! No dependency on the engine or the editor.
 
+mod android;
 mod check;
 mod create;
 mod format;
@@ -8,6 +9,7 @@ mod pwa;
 
 pub mod build;
 
+pub use android::{ANDROID_ORIENTATIONS, Android};
 pub use check::{CheckIssue, check, check_project};
 pub use create::{ENGINE_GIT_URL, create};
 pub use format::{parse, write};
@@ -36,6 +38,8 @@ pub struct Project {
     pub assets: Vec<String>,
     /// The `<Pwa>` section: how the web build installs as an app.
     pub pwa: Option<Pwa>,
+    /// The `<Android>` section: how the Android APK build configures the manifest.
+    pub android: Option<Android>,
 }
 
 /// Why a project file could not be read or created.

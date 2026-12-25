@@ -60,6 +60,7 @@ fn example_and_empty_lists_round_trip() {
         mods: vec![],
         assets: vec![],
         pwa: None,
+        android: None,
     };
     let t = write(&p);
     assert!(t.ends_with("</Project>\n"));
@@ -327,4 +328,77 @@ fn check_reports_missing_prefabs_assets_and_icon() {
         assert!(issues.iter().any(|i| i.field == field), "{field}: {issues:?}");
     }
     let _ = fs::remove_dir_all(&d);
+}
+
+const ANDROID_CANON: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="efeengine/1">
+  <PropertyGroup>
+    <Name>coin_dash</Name>
+    <Package>coin_dash</Package>
+    <Example></Example>
+    <StartScene>scenes/start.ron</StartScene>
+    <EngineVersion>1</EngineVersion>
+  </PropertyGroup>
+
+  <Android>
+    <ApplicationId>com.efe.coindash</ApplicationId>
+    <VersionCode>3</VersionCode>
+    <VersionName>1.2.0</VersionName>
+    <Orientation>landscape</Orientation>
+    <Internet>true</Internet>
+  </Android>
+
+  <ItemGroup>
+    <Scene Include="scenes/start.ron" />
+    <Scene Include="scenes/level_1.ron" />
+    <Mod Include="mods/inventory.efmod" />
+  </ItemGroup>
+</Project>
+"#;
+
+#[test]
+fn android_section_round_trips() {
+    let p = parse(ANDROID_CANON).unwrap();
+    let a = p.android.as_ref().unwrap();
+    assert_eq!(a.application_id.as_deref(), Some("com.efe.coindash"));
+    assert_eq!(a.version_code, Some(3));
+    assert_eq!(a.version_name.as_deref(), Some("1.2.0"));
+    assert_eq!(a.orientation.as_deref(), Some("landscape"));
+    assert_eq!(a.internet, Some(true));
+    assert_eq!(write(&p), ANDROID_CANON);
+    assert_eq!(parse(&write(&p)).unwrap(), p);
+}
+
+#[test]
+fn an_empty_android_section_is_kept() {
+    let p = parse(&CANON.replace("  <ItemGroup>", "  <Android />\n\n  <ItemGroup>")).unwrap();
+    assert_eq!(p.android, Some(Android::default()));
+    assert_eq!(parse(&write(&p)).unwrap(), p);
+}
+
+#[test]
+fn android_errors_name_the_problem_and_the_line() {
+    let with_android =
+        |body: &str| err(&CANON.replace("  <ItemGroup>", &format!("  <Android>\n    {body}\n  </Android>\n\n  <ItemGroup>")));
+    for (body, needle) in [
+        ("<ApplicationId>coindash</ApplicationId>", "valid Android application id"),
+        ("<ApplicationId>com.1bad</ApplicationId>", "valid Android application id"),
+        ("<ApplicationId>com.a-b</ApplicationId>", "valid Android application id"),
+        ("<ApplicationId>com..b</ApplicationId>", "valid Android application id"),
+        ("<VersionCode>0</VersionCode>", "at least 1"),
+        ("<VersionCode>-1</VersionCode>", "positive integer"),
+        ("<VersionCode>+3</VersionCode>", "positive integer"),
+        ("<VersionCode>abc</VersionCode>", "positive integer"),
+        ("<VersionName></VersionName>", "must not be empty"),
+        ("<Orientation>natural</Orientation>", "not one of any"),
+        ("<Internet>yes</Internet>", "true or false"),
+        ("<Unknown>x</Unknown>", "unknown element <Unknown>"),
+        ("<Internet Attr=\"1\">true</Internet>", "unknown attribute `Attr`"),
+        ("<Internet>false</Internet><Internet>true</Internet>", "appears twice"),
+    ] {
+        let e = with_android(body);
+        assert!(e.contains(needle) && e.starts_with("line "), "{body}: {e}");
+    }
+    let twice = CANON.replace("  <ItemGroup>", "  <Android></Android>\n  <Android></Android>\n  <ItemGroup>");
+    assert!(err(&twice).contains("<Android> appears twice"));
 }

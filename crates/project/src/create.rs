@@ -84,6 +84,7 @@ pub fn create(parent: &Path, name: &str) -> Result<PathBuf, ProjectError> {
         mods: vec![],
         assets: vec![],
         pwa: None,
+        android: None,
     };
     let efproj = dir.join(format!("{name}.efproj"));
     let files: [(PathBuf, String); 4] = [
