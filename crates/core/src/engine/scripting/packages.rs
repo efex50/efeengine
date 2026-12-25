@@ -550,19 +550,6 @@ impl Scripting {
         Package { manifest: manifest.clone(), module: module.clone(), module_bytes, assets: handled, roots, ignored }
     }
 
-    /// Decodes a package's `module.roots` entry. A bad entry is logged and ignored (collections
-    /// of that module are then skipped, never unsound).
-    #[cfg(feature = "buke")]
-    fn decode_roots(&mut self, id: &str, bytes: Option<&[u8]>) -> Option<std::sync::Arc<super::buke_rt::RootMaps>> {
-        match super::buke_rt::RootMaps::decode(bytes?) {
-            Ok(m) => Some(std::sync::Arc::new(m)),
-            Err(e) => {
-                self.log(LogLevel::Warn, format!("[{id}] module.roots is unusable ({e}); its garbage collection is disabled"));
-                None
-            }
-        }
-    }
-
     /// Steps 2 to 5 of the load sequence for a package that was read (or built from a folder).
     /// `init` has not run (it is pending; the engine runs it right after). A mod with the same
     /// id that is loaded is `AlreadyLoaded`.
@@ -576,7 +563,7 @@ impl Scripting {
         let Built { pkg, label, hash, user_provided } = b;
         let Package { manifest, module, module_bytes, assets, ignored, roots } = pkg;
         #[cfg(feature = "buke")]
-        let buke_roots = self.decode_roots(&manifest.id, roots.as_deref());
+        let buke_meta = self.decode_and_validate_meta(&manifest.id, &module, &module_bytes, roots.as_deref())?;
         self.check_already(&manifest.id, &hash)?;
         self.check_game(&manifest)?;
         self.check_id_clash(&manifest.id)?;
@@ -607,8 +594,9 @@ impl Scripting {
         #[cfg(feature = "buke")]
         {
             self.modules[id.0 as usize].buke_quota = grant.buke_quota();
-            if let Some(maps) = buke_roots {
-                self.set_buke_roots(id, maps);
+            if let Some(bm) = buke_meta {
+                self.modules[id.0 as usize].buke_roots = Some(bm.roots);
+                self.modules[id.0 as usize].buke_meta = bm.meta;
             }
         }
         let info = PackageInfo { manifest, grant, assets, components, hash, source: label, user_provided, retained };
@@ -629,7 +617,7 @@ impl Scripting {
         let user_provided = user_provided || self.modules[idx].package.as_ref().is_some_and(|p| p.user_provided);
         let name = self.modules[idx].name.clone();
         #[cfg(feature = "buke")]
-        let buke_roots = self.decode_roots(&name, roots.as_deref());
+        let buke_meta = self.decode_and_validate_meta(&name, &module, &module_bytes, roots.as_deref())?;
 
         if manifest.id != name {
             return Err(PackageError::Manifest(format!("id: the package is now `{}`, it was loaded as `{name}`", manifest.id)).into());
@@ -672,16 +660,15 @@ impl Scripting {
             std::mem::replace(&mut slot.doc, doc),
             std::mem::replace(&mut slot.jit, grant.jit),
         );
-        match self.reload_module(idx, module, version) {
+        #[cfg(feature = "buke")]
+        let reload = self.reload_module_buke(idx, module, version, buke_meta);
+        #[cfg(not(feature = "buke"))]
+        let reload = self.reload_module(idx, module, version);
+        match reload {
             Ok(()) => {
                 let slot = &mut self.modules[idx];
                 slot.remaining = slot.budget;
                 let id = ModuleId(idx as u32);
-                // `reload_module` cleared the old code's root maps; the new code brings its own.
-                #[cfg(feature = "buke")]
-                if let Some(maps) = buke_roots {
-                    self.set_buke_roots(id, maps);
-                }
                 self.release_assets(id, res);
                 let assets = self.commit_assets(id, &manifest, &grant, assets, routes, res);
                 let info = PackageInfo { manifest, grant, assets, components, hash, source: label, user_provided, retained };
@@ -812,9 +799,10 @@ impl Scripting {
                     .compile_buke_with(&prep.manifest.id, &text, &api, Some(&prep.manifest.id))
                     .map_err(|e| ModError::Build(e.to_string()))?;
                 efa::mod_folder::apply_buke(&mut prep, &compiled).map_err(ModError::Build)?;
-                roots = Some(compiled.roots.encode());
                 let module = compiled.module.clone();
                 let bytes = module.encode();
+                let digest = *blake3::hash(&bytes).as_bytes();
+                roots = Some(compiled.metadata.encode_v2(Some(digest)));
                 (module, bytes)
             }
             #[cfg(not(feature = "buke"))]

@@ -32,6 +32,11 @@ impl BukeHost for ScriptHost {
         self.modules.get(id.0 as usize).and_then(Option::as_ref)?.buke_roots.clone()
     }
 
+    fn buke_meta(&self) -> Option<Arc<buke::metadata::RuntimeMeta>> {
+        let id = self.current?;
+        self.modules.get(id.0 as usize).and_then(Option::as_ref)?.buke_meta.clone()
+    }
+
     fn allow_gc_collect(&self) -> bool {
         !self.current_module().is_some_and(|id| self.is_mod(id))
     }
@@ -84,16 +89,36 @@ fn script_state_roots(host: &ScriptHost, id: ModuleId) -> Vec<u64> {
 
 impl Scripting {
     /// Sets the GC root maps of module `id`'s compiled code (see [`RootMaps`]); without them a
-    /// collection request is skipped. Cleared by unload and by a hot reload (the new code needs
-    /// its own maps).
+    /// collection request is skipped. Clears any previously installed v2 runtime metadata.
+    /// Cleared by unload and by a hot reload (the new code needs its own maps).
     pub fn set_buke_roots(&mut self, id: ModuleId, maps: Arc<RootMaps>) -> bool {
         match self.modules.get_mut(id.0 as usize) {
             Some(s) => {
                 s.buke_roots = Some(maps);
+                s.buke_meta = None;
                 true
             }
             None => false,
         }
+    }
+
+    /// Sets the complete runtime metadata (and matching GC root maps) of module `id`'s compiled
+    /// code. Cleared by unload and by a hot reload.
+    pub fn set_buke_meta(&mut self, id: ModuleId, meta: Arc<buke::metadata::RuntimeMeta>) -> bool {
+        match self.modules.get_mut(id.0 as usize) {
+            Some(s) => {
+                s.buke_roots = Some(Arc::new(meta.roots.clone()));
+                s.buke_meta = Some(meta);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The complete runtime metadata of module `id`, if loaded with `BKRM` v2 metadata or
+    /// compiled in memory.
+    pub fn buke_meta(&self, id: ModuleId) -> Option<Arc<buke::metadata::RuntimeMeta>> {
+        self.modules.get(id.0 as usize)?.buke_meta.clone()
     }
 
     /// The heap counters of module `id` (`None` before its first `buke.*` call, or when

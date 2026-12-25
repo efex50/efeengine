@@ -140,10 +140,10 @@ impl Engine {
                 let src = files.read(root).map_err(LoadError::Io)?;
                 let scripting = &mut self.state.scripting;
                 let index = scripting.registry().index();
-                let (module, roots) = scripting.cache.compile_buke(name, &src, &index).map_err(LoadError::Buke)?;
+                let (module, meta) = scripting.cache.compile_buke_meta(name, &src, &index).map_err(LoadError::Buke)?;
                 // A module with an interface is refused here (`ScriptError::NotAMod`).
                 let id = scripting.load_module_decoded(name, module)?;
-                scripting.set_buke_roots(id, roots);
+                scripting.set_buke_meta(id, meta);
                 Loaded::Module(id)
             }
             LoadInput::Efvm { name, bytes } => Loaded::Module(self.state.scripting.load_module(name, bytes)?),

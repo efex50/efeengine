@@ -19,7 +19,8 @@ pub enum LoadInput<'a> {
     #[cfg(feature = "efa")]
     Efa { name: &'a str, files: &'a dyn efa::asm::FileSource, root: &'a str },
     /// A game script in Buke source (`.buke`): compiled through the cache's memory layer
-    /// against the full registry index, loaded with its GC root maps. Single file for now: only
+    /// against the full registry index, loaded with its runtime metadata (including GC root maps).
+    /// Single file for now: only
     /// `root` is read from `files`. It needs `FileSource`, which lives in `efa`, so this variant
     /// exists with both features `buke` and `efa` (`Scripting::load_buke` takes plain text and
     /// needs only `buke`). A module with a section 13 interface (`@provide`) is refused with

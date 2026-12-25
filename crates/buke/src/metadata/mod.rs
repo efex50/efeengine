@@ -14,6 +14,7 @@ mod validate;
 mod tests;
 
 pub use codec::{DecodedMeta, META_MAGIC, META_VERSION_V1, META_VERSION_V2, decode, encode_v2};
+pub use validate::{missing_required_meta_import, validate_decoded_for_module, validate_for_module, validate_roots_for_module};
 
 use crate::abi::RootMaps;
 use efevm::{Prim, StructDesc};
@@ -53,6 +54,11 @@ impl RuntimeMeta {
     /// Validates all internal bounds, invariants, IDs and class ancestry.
     pub fn validate(&self) -> Result<(), String> {
         validate::validate_meta(self)
+    }
+
+    /// Validates all internal invariants and binds roots and dynamic call targets to `module`.
+    pub fn validate_for_module(&self, module: &efevm::Module) -> Result<(), String> {
+        validate::validate_for_module(self, module)
     }
 }
 

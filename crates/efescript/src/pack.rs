@@ -28,7 +28,8 @@ pub struct Packed {
 }
 
 /// Packs the mod folder `dir`: reads `dir/mod.toml`, assembles (`.efa`), translates (`.wasm`)
-/// or compiles (`.buke`) `[build] entry` against the
+/// or compiles (`.buke`, emitting `module.roots` as a `BKRM` v2 envelope with the blake3 module
+/// digest) `[build] entry` against the
 /// merge of `extra_apis` and the `[build] api` files, checks the manifest against the module,
 /// collects the assets and writes the canonical package.
 pub fn pack_dir(dir: &Path, extra_apis: &[&ApiIndex]) -> Result<Packed, String> {

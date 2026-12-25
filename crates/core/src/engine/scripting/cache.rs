@@ -21,7 +21,7 @@ use efemod::{Package, PackageError, ReadLimits};
 use efevm::{LoadError, Module};
 
 /// Version of the disk layout and key derivation. Older `efa/v*` directories are deleted.
-pub const CACHE_FORMAT: u32 = 4;
+pub const CACHE_FORMAT: u32 = 5;
 
 /// Hash of the compiler sources (`efa`, `buke`, `efevm`, ...), computed by `build.rs`.
 const COMPILER_ID: &str = env!("EFE_COMPILER_ID");
@@ -234,6 +234,18 @@ impl ScriptCache {
 
 #[cfg(feature = "buke")]
 impl ScriptCache {
+    /// [`compile_buke_with`](Self::compile_buke_with) for a game script (no mod id): the
+    /// verified module and its complete runtime metadata.
+    pub fn compile_buke_meta(
+        &mut self,
+        name: &str,
+        src: &str,
+        api: &efevm::api::ApiIndex,
+    ) -> Result<(Module, std::sync::Arc<buke::metadata::RuntimeMeta>), buke::BukeError> {
+        let c = self.compile_buke_with(name, src, api, None)?;
+        Ok((c.module.clone(), c.metadata.clone()))
+    }
+
     /// [`compile_buke_with`](Self::compile_buke_with) for a game script (no mod id): the
     /// verified module and its GC root maps.
     pub fn compile_buke(

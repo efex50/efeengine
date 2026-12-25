@@ -350,3 +350,131 @@ fn garbage_and_mutated_never_panic_or_overallocate() {
         }
     }
 }
+
+#[test]
+fn validate_decoded_for_module_checks_digest_roots_targets_and_required_imports() {
+    use efevm::{FuncType, Function, Global, Import, Inst, Module, ModuleData, Op, ValType};
+
+    let md = ModuleData {
+        types: vec![
+            FuncType::new([ValType::I64], [ValType::I64]),
+            FuncType::new([ValType::I64, ValType::I64], [ValType::I64]),
+            FuncType::new([ValType::I32], [ValType::I32]),
+        ],
+        imports: vec![
+            Import { namespace: "buke".into(), name: "box_i64".into(), type_idx: 0 },
+            Import { namespace: "buke".into(), name: "needs_meta_synth".into(), type_idx: 0 },
+        ],
+        functions: vec![
+            Function {
+                type_idx: 1,
+                nregs: 4,
+                code: vec![Inst::new(Op::Call, 0, 0, 0), Inst::new(Op::Ret, 0, 0, 0)],
+                br_tables: Vec::new(),
+            },
+            Function { type_idx: 2, nregs: 2, code: vec![Inst::new(Op::Ret, 0, 0, 0)], br_tables: Vec::new() },
+        ],
+        table: vec![Some(2)],
+        globals: vec![Global { ty: ValType::I64, mutable: true, init: 0 }, Global { ty: ValType::I32, mutable: true, init: 0 }],
+        ..ModuleData::default()
+    };
+    let module = Module::new(md).expect("valid module");
+    let digest = [0x42u8; 32];
+
+    let mut base_roots = RootMaps::default();
+    base_roots.sites.insert((2, 1), vec![0, 3]);
+    base_roots.globals = vec![0];
+    let base_meta = RuntimeMeta {
+        roots: base_roots.clone(),
+        targets: vec![CallTarget { function: 2, min_args: 1, max_args: 2, context: ContextKind::None, captures: 0 }],
+        ..RuntimeMeta::default()
+    };
+
+    let v2 = decode(&base_meta.encode_v2(Some(digest))).unwrap();
+    assert!(validate_decoded_for_module(&v2, &module, Some(digest), true, &["needs_meta_synth"]).is_ok());
+
+    // Wrong digest or missing digest (when required) is rejected.
+    let err = validate_decoded_for_module(&v2, &module, Some([0x99u8; 32]), true, &[]).unwrap_err();
+    assert!(err.contains("digest mismatch"), "{err}");
+    let v2_no_digest = decode(&base_meta.encode_v2(None)).unwrap();
+    let err = validate_decoded_for_module(&v2_no_digest, &module, Some(digest), true, &[]).unwrap_err();
+    assert!(err.contains("missing module digest"), "{err}");
+    assert!(validate_decoded_for_module(&v2_no_digest, &module, Some(digest), false, &[]).is_ok());
+
+    // v1 succeeds without required imports, fails with a synthetic required import.
+    let v1 = decode(&base_roots.encode()).unwrap();
+    assert!(validate_decoded_for_module(&v1, &module, Some(digest), true, crate::abi::META_REQUIRED_FUNCS).is_ok());
+    let err = validate_decoded_for_module(&v1, &module, Some(digest), true, &["needs_meta_synth"]).unwrap_err();
+    assert!(err.contains("needs_meta_synth") && err.contains("v2"), "{err}");
+    assert_eq!(missing_required_meta_import(&module, &["needs_meta_synth"]).as_deref(), Some("buke.needs_meta_synth"));
+
+    // Root map binding checks.
+    let reject = |m: RuntimeMeta, needle: &str| {
+        let err = validate_for_module(&m, &module).unwrap_err();
+        assert!(err.contains(needle), "expected `{needle}` in `{err}`");
+    };
+    let mut m = base_meta.clone();
+    m.roots.sites.insert((0, 1), vec![]);
+    reject(m, "import");
+
+    let mut m = base_meta.clone();
+    m.roots.sites.insert((9, 1), vec![]);
+    reject(m, "out of range");
+
+    let mut m = base_meta.clone();
+    m.roots.sites.insert((2, 0), vec![]);
+    reject(m, "pc 0");
+
+    let mut m = base_meta.clone();
+    m.roots.sites.insert((2, 3), vec![]);
+    reject(m, "pc 3");
+
+    let mut m = base_meta.clone();
+    m.roots.sites.insert((2, 1), vec![4]);
+    reject(m, "register 4");
+
+    let mut m = base_meta.clone();
+    m.roots.globals = vec![2];
+    reject(m, "global root 2");
+
+    let mut m = base_meta.clone();
+    m.roots.globals = vec![0, 0];
+    reject(m, "duplicate global root");
+
+    let mut m = base_meta.clone();
+    m.roots.globals = vec![1];
+    reject(m, "expected I64");
+
+    // Target table and signature checks.
+    let mut m = base_meta.clone();
+    m.targets.clear();
+    reject(m, "target count");
+
+    let mut m = base_meta.clone();
+    m.targets[0].function = 3;
+    reject(m, "does not match table slot");
+
+    let mut md_bad_table = module.data().clone();
+    md_bad_table.table = vec![Some(0)];
+    let mod_imp_table = Module::new(md_bad_table).unwrap();
+    let mut m = base_meta.clone();
+    m.targets[0].function = 0;
+    assert!(validate_for_module(&m, &mod_imp_table).unwrap_err().contains("import"));
+
+    let mut md_bad_sig = module.data().clone();
+    md_bad_sig.table = vec![Some(3)];
+    let mod_bad_sig = Module::new(md_bad_sig).unwrap();
+    let mut m = base_meta.clone();
+    m.targets[0].function = 3;
+    assert!(validate_for_module(&m, &mod_bad_sig).unwrap_err().contains("incompatible signature"));
+
+    // Receiver context requires DYN_SIG `(i64, i64) -> i64`, while `(i64) -> i64` must be rejected.
+    let mut md_one_arg = module.data().clone();
+    md_one_arg.functions[0].type_idx = 0;
+    let mod_one_arg = Module::new(md_one_arg).unwrap();
+    let mut m = base_meta.clone();
+    m.targets[0] = CallTarget { function: 2, min_args: 1, max_args: 1, context: ContextKind::Receiver, captures: 0 };
+    assert!(validate_for_module(&m, &mod_one_arg).unwrap_err().contains("incompatible signature"));
+    m.targets[0] = CallTarget { function: 2, min_args: 1, max_args: 1, context: ContextKind::None, captures: 0 };
+    assert!(validate_for_module(&m, &mod_one_arg).is_ok());
+}

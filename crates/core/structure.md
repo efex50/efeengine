@@ -111,6 +111,7 @@ crates/core
 │       │   ├── load.rs             `Engine::load`, `load_input`, `LoadInput`, `Loaded`, `LoadError`, `ModSource`, `ModItem`, `ModBody`, native `DirSource`, `AssetHandler` (`check_package`, `commit_granted` defaults)
 │       │   ├── reload.rs           `reload_mods`, `reload_mod`, `unload_mods`, transitive dependent swap & rollback
 │       │   ├── cache.rs            `ScriptCache`, `CacheConfig`, `CacheDir`, `CacheStats`, `CACHE_FORMAT` (memory + persistent `.efvm`/`.deps` caches: `cache/disk.rs` verification, `cache/disk/files.rs` native files, `cache/store.rs` a prewarmed `UserStorage`; unit tests in `cache/tests.rs`)
+│       │   ├── buke_meta.rs     # `module.roots` (BKRM v1/v2) decoding, validation and the hot reload that checks it first
 │       │   ├── buke_rt.rs          thin adapter over `buke-rt`: re-exports, `BukeHost` for `ScriptHost`, `Script.state` roots, `drive_host_gc`, log flushing, `Scripting` accessors
 │       │   ├── buke_api.rs         thin adapter calling `buke_rt::register_with_owner(r, OWNER)` (`buke` namespace v1, owner `engine`)
 │       │   └── repl.rs             `ReplSession` (session-owned heap moved into `$repl` while an eval runs, pinned session `Dict`), `eval(cx, src)` / `eval_engine(engine, src)`

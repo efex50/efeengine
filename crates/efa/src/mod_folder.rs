@@ -405,8 +405,8 @@ pub struct BuiltMod {
     pub manifest: Manifest,
     pub module: efevm::Module,
     pub assets: BTreeMap<String, Vec<u8>>,
-    /// The encoded GC root maps of a Buke entry (the package's `module.roots`); `None` for
-    /// `.efa` and `.wasm`.
+    /// The encoded `BKRM` v2 runtime metadata envelope (with the blake3 module digest) of a
+    /// Buke entry (the package's `module.roots`); `None` for `.efa` and `.wasm`.
     pub roots: Option<Vec<u8>>,
 }
 
@@ -606,7 +606,9 @@ pub fn build_mod(src: &dyn FileSource, api: Option<&ApiIndex>, assets: &[String]
             let opts = buke::CompileOptions { mod_id: Some(p.manifest.id.clone()) };
             let compiled = buke::compile_with(&text, &p.entry, api.unwrap_or(&empty), &opts).map_err(|e| e.to_string())?;
             apply_buke(&mut p, &compiled)?;
-            let roots = compiled.roots.encode();
+            let module_bytes = compiled.module.encode();
+            let digest = *blake3::hash(&module_bytes).as_bytes();
+            let roots = compiled.metadata.encode_v2(Some(digest));
             let mut built = finish_mod(p, compiled.module, &ls, assets, limits)?;
             built.roots = Some(roots);
             return Ok(built);
