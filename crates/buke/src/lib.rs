@@ -57,6 +57,7 @@ pub mod metadata;
 mod mod_decls;
 mod num;
 pub mod parser;
+mod prelude;
 pub mod repl;
 pub mod structs;
 

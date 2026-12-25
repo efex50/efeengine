@@ -23,9 +23,23 @@ pub struct Parsed {
 
 /// Parses a whole source text (a file or one REPL input). Never panics.
 pub fn parse(src: &str) -> Parsed {
+    parse_from(src, 0)
+}
+
+/// Parses `src` with node IDs starting at `base_id` (used to merge synthetic prelude ASTs).
+pub(crate) fn parse_from(src: &str, base_id: u32) -> Parsed {
     let lexed = lex(src);
-    let mut p =
-        Parser { toks: lexed.tokens, pos: 0, diags: lexed.diagnostics, next_id: 0, heights: Vec::new(), depth: 0, nest: 0, func_depth: 0 };
+    let mut p = Parser {
+        toks: lexed.tokens,
+        pos: 0,
+        diags: lexed.diagnostics,
+        next_id: base_id,
+        heights: Vec::new(),
+        height_base: base_id,
+        depth: 0,
+        nest: 0,
+        ended_suite: false,
+    };
     let program = p.program();
     let mut diagnostics = p.diags;
     diagnostics.sort_by_key(|d| (d.span.line, d.span.col));
@@ -46,12 +60,14 @@ struct Parser {
     pos: usize,
     diags: Vec<Diagnostic>,
     next_id: u32,
-    /// Height of each expression, indexed by its id (0 for ids of identifiers).
+    /// Height of each expression, indexed by `id - height_base`.
     heights: Vec<u32>,
+    height_base: u32,
     depth: u32,
     /// Number of enclosing blocks (0 at the top level).
     nest: u32,
-    func_depth: u32,
+    /// True when the statement currently being parsed ended with an indented `fn` suite (`Dedent` already consumed).
+    ended_suite: bool,
 }
 
 #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]

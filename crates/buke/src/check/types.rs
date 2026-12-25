@@ -190,6 +190,8 @@ pub enum Method {
     ListLen,
     /// `copy()`: a new list with the same elements.
     ListCopy,
+    /// `sort(key = null)`: stable in-place merge sort returning `null`.
+    ListSort,
     /// `is_empty()` on a list, dict or string.
     IsEmpty,
     /// `keys()`: a new list of the keys in insertion order.
@@ -260,6 +262,14 @@ pub enum Symbol {
     DynMethod {
         builtin: Option<Method>,
     },
+    /// A binding captured from an enclosing activation (`Checked::closures[closure].captures[index]`).
+    Capture {
+        closure: super::ClosureId,
+        index: u32,
+        by_cell: bool,
+    },
+    /// A closure expression (`ExprKind::Fn`) referencing `Checked::closures[id]`.
+    Closure(super::ClosureId),
 }
 
 /// Where the value of a parameter comes from in a call to a user function.
@@ -272,12 +282,22 @@ pub enum ArgSource {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+#[expect(clippy::struct_excessive_bools, reason = "independent local storage and capture flags")]
 pub struct LocalInfo {
     pub name: String,
     pub ty: Type,
     pub span: Span,
     pub is_param: bool,
     pub mutable: bool,
+    /// True when promoted to a `HeapObj::Cell` (mutable local/param captured by a closure, or a
+    /// recursive local `func`).
+    pub in_cell: bool,
+    /// True when a closure may assign to this local (disables flow-sensitive narrowing survival).
+    pub captured_by_closure: bool,
+    /// True when this local is a loop iteration variable (fresh cell allocated each iteration).
+    pub is_loop_var: bool,
+    /// For a nested named `func` declaration: its entry in [`Checked::closures`].
+    pub local_func: Option<super::ClosureId>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -295,7 +315,7 @@ pub struct FuncInfo {
     /// Id of the name identifier in the `FuncDecl`.
     pub decl: ExprId,
     pub span: Span,
-    /// Index into `Checked::program.stmts` of the `StmtKind::Func`.
+    /// Index into `Checked::program.stmts` (or `Checked::prelude_decls` when `is_prelude`).
     pub stmt: usize,
     pub params: Vec<ParamInfo>,
     /// The declared return type, `Any` when none is declared (the function may then return any
@@ -303,6 +323,8 @@ pub struct FuncInfo {
     pub ret: Type,
     pub ret_declared: bool,
     pub locals: Vec<LocalInfo>,
+    /// True when linked from `prelude.buke` (marked synthetic in debug metadata).
+    pub is_prelude: bool,
 }
 
 /// A module-level variable (file mode): initialised by the top-level statement `stmt` in
@@ -345,6 +367,8 @@ pub struct SessionEnv {
     pub funcs: HashMap<String, SessionFunc>,
     /// Append-only classes defined by earlier REPL inputs (`by_name` tracks the latest binding).
     pub classes: super::ClassTable,
+    /// Prelude function names still unshadowed in this session (e.g. allows `sorted(..., key = ...)`).
+    pub prelude_funcs: HashSet<String>,
 }
 
 impl SessionEnv {
@@ -356,6 +380,7 @@ impl SessionEnv {
     /// also across kinds).
     pub fn apply(&mut self, defs: &[SessionDef]) {
         for d in defs {
+            self.prelude_funcs.remove(&d.name);
             match &d.kind {
                 SessionDefKind::Var => {
                     self.funcs.remove(&d.name);
@@ -400,6 +425,16 @@ pub struct Checked {
     pub type_tests: HashMap<ExprId, super::TypeTestTarget>,
     /// Capture-free top-level function indices used as values (file mode only).
     pub value_funcs: Vec<u32>,
+    /// Nested named `func` declarations and `fn` expressions.
+    pub closures: Vec<super::ClosureInfo>,
+    /// Direct calls to immutable nested named `func` bindings (supporting defaults and keywords).
+    pub local_func_calls: HashMap<ExprId, super::ClosureId>,
+    /// Reachable prelude `FuncDecl`s linked in file mode (empty when prelude is unused).
+    pub prelude_decls: Vec<FuncDecl>,
+    /// Function index of `__buke_list_sort` in `funcs`, if linked.
+    pub prelude_sort_func: Option<u32>,
+    /// True when any prelude function was linked into this module.
+    pub uses_prelude: bool,
     /// Session mode: the names this input defines.
     pub session_defs: Vec<SessionDef>,
     pub session: bool,
@@ -419,13 +454,16 @@ impl Checked {
     }
 
     pub fn func_by_name(&self, name: &str) -> Option<usize> {
-        self.funcs.iter().position(|f| f.name == name)
+        self.funcs.iter().position(|f| !f.is_prelude && f.name == name)
     }
 
-    /// The syntax of user function `idx`.
+    /// The syntax of user or prelude function `idx`.
     #[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
     pub fn func_decl(&self, idx: usize) -> Option<&FuncDecl> {
         let f = self.funcs.get(idx)?;
+        if f.is_prelude {
+            return self.prelude_decls.get(f.stmt);
+        }
         match &self.program.stmts.get(f.stmt)?.kind {
             StmtKind::Func(d) => Some(d),
             _ => None,

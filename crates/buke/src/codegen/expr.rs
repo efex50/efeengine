@@ -36,6 +36,35 @@ impl<'c> FnGen<'_, '_, 'c, '_> {
         {
             return self.global_get_any(*g);
         }
+        // Captured value locals live boxed inside their cell; avoid unpack+rebox when `to` fits.
+        if let ExprKind::Name(_) = &e.kind {
+            match self.ck.symbol(e.id) {
+                Some(Symbol::Local(slot))
+                    if self.local_info(*slot).is_ok_and(|l| {
+                        l.in_cell
+                            && l.ty.is_value()
+                            && (matches!(to, Type::Any)
+                                || *to == l.ty
+                                || matches!((&l.ty, to), (Type::Struct(a), Type::OptStruct(b)) if a == b))
+                    }) =>
+                {
+                    return self.read_local_cell_boxed(*slot);
+                }
+                Some(Symbol::Capture { closure, index, by_cell })
+                    if self.ck.closures.get(closure.idx()).and_then(|c| c.captures.get(crate::num::usize_of(*index))).is_some_and(
+                        |cap| {
+                            cap.ty.is_value()
+                                && (matches!(to, Type::Any)
+                                    || *to == cap.ty
+                                    || matches!((&cap.ty, to), (Type::Struct(a), Type::OptStruct(b)) if a == b))
+                        },
+                    ) =>
+                {
+                    return self.read_capture_boxed(*index, *by_cell);
+                }
+                _ => {}
+            }
+        }
         let v = self.gen_as(e, to)?;
         self.box_v(v, to)
     }
@@ -55,6 +84,10 @@ impl<'c> FnGen<'_, '_, 'c, '_> {
                     None => &[],
                 }
             }
+            Body::Closure(cid) => match ck.closures.get(cid.idx()) {
+                Some(c) => &c.locals,
+                None => &[],
+            },
             Body::Init { .. }
             | Body::Frame { .. }
             | Body::Eval
@@ -70,9 +103,15 @@ impl<'c> FnGen<'_, '_, 'c, '_> {
         }
     }
 
-    /// The value held by local `slot` (its home register(s), no copy).
+    /// The value held by local `slot` (reads through `HeapObj::Cell` when promoted to a cell).
     pub fn home_v(&mut self, slot: u32) -> CResult<V> {
-        let ty = self.local_info(slot)?.ty.clone();
+        let (ty, in_cell) = {
+            let li = self.local_info(slot)?;
+            (li.ty.clone(), li.in_cell)
+        };
+        if in_cell {
+            return self.read_local_cell(slot, &ty);
+        }
         let Some(h) = self.homes.get(crate::num::usize_of(slot)).copied() else {
             return internal(self.span, "local without a register");
         };
@@ -176,6 +215,10 @@ impl<'c> FnGen<'_, '_, 'c, '_> {
                         let ety = ck.ty(e.id).clone();
                         if hty != ety && !matches!(ety, Type::Any) { self.coerce(hv, &hty, &ety) } else { Ok(hv) }
                     }
+                    Some(Symbol::Capture { index, by_cell, .. }) => {
+                        let ety = ck.ty(e.id).clone();
+                        self.read_capture(*index, *by_cell, &ety)
+                    }
                     Some(Symbol::Global(g)) => self.global_get(*g),
                     Some(Symbol::Session(name)) => self.session_get(name),
                     Some(Symbol::Func(i)) => {
@@ -199,6 +242,10 @@ impl<'c> FnGen<'_, '_, 'c, '_> {
             ExprKind::Attr(obj, field) => self.gen_attr(e, obj, field),
             ExprKind::FStr(parts) => self.gen_fstr(e, parts),
             ExprKind::Super => err(e.span, "`super` can only be used in a method call `super.method(...)`"),
+            ExprKind::Fn(_) => match ck.symbol(e.id) {
+                Some(Symbol::Closure(cid)) => Ok(V::A(self.emit_build_closure(*cid)?)),
+                _ => internal(e.span, "closure expression without a resolved closure id"),
+            },
             ExprKind::TypeTest { value, negated, .. } => self.gen_type_test(e, value, *negated),
             ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Null | ExprKind::Error => {
                 internal(e.span, "unexpected literal without a constant value")
@@ -473,6 +520,9 @@ impl<'c> FnGen<'_, '_, 'c, '_> {
         if ck.super_calls.contains_key(&e.id) {
             return self.gen_super_call(e, args);
         }
+        if let Some(&cid) = ck.local_func_calls.get(&e.id) {
+            return self.gen_local_func_call(e, callee, cid, args);
+        }
         match ck.symbol(callee.id) {
             Some(Symbol::Builtin(b)) => self.gen_builtin(e, *b, args),
             Some(Symbol::Method(m)) => self.gen_method(e, callee, *m, args),
@@ -499,7 +549,8 @@ impl<'c> FnGen<'_, '_, 'c, '_> {
             }
             Some(Symbol::Func(i)) => self.gen_user_call(e, crate::num::usize_of(*i), args),
             Some(Symbol::Session(name)) => self.gen_session_call(e, name, args),
-            Some(Symbol::Local(_) | Symbol::Global(_) | Symbol::BoundMethod { .. }) | None => {
+            Some(Symbol::Local(_) | Symbol::Capture { .. } | Symbol::Global(_) | Symbol::BoundMethod { .. } | Symbol::Closure(_))
+            | None => {
                 if matches!(ck.ty(callee.id), Type::Any | Type::Callable) {
                     self.gen_dyn_call_expr(e, callee, args)
                 } else {

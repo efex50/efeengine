@@ -159,15 +159,15 @@ fn operators_longest_match() {
 #[test]
 fn keywords_and_reserved() {
     assert_eq!(
-        kinds("true false null and or not is in")[..8].to_vec(),
-        vec![Tok::True, Tok::False, Tok::Null, Tok::And, Tok::Or, Tok::Not, Tok::Is, Tok::In]
+        kinds("true false null and or not is in fn")[..9].to_vec(),
+        vec![Tok::True, Tok::False, Tok::Null, Tok::And, Tok::Or, Tok::Not, Tok::Is, Tok::In, Tok::Fn]
     );
     let l = lex("class Foo:\n    pass\n");
     assert!(l.diagnostics.is_empty());
     assert_eq!(l.tokens[0].tok, Tok::Class);
     assert_eq!(kinds("self")[0], Tok::Ident("self".into()));
     assert_eq!(kinds("super")[0], Tok::Super);
-    for w in ["fn", "await", "yield", "lambda"] {
+    for w in ["await", "yield", "lambda"] {
         assert_eq!(errs(w).len(), 1, "{w}");
     }
 }

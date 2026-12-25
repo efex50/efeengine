@@ -34,6 +34,7 @@ use std::collections::{HashMap, HashSet};
 const MAX_CONST_BYTES: usize = 8 << 20;
 
 mod call;
+mod capture;
 mod class_table;
 mod classes;
 mod expr;
@@ -42,6 +43,7 @@ mod stmt;
 mod type_test;
 mod types;
 
+pub use capture::*;
 pub use class_table::*;
 use fold::*;
 pub use types::*;
@@ -82,6 +84,18 @@ pub fn check_program(program: Program, api: &ApiIndex, session: Option<&SessionE
         value_funcs: Vec::new(),
         value_func_set: HashSet::new(),
         narrowed: HashMap::new(),
+        frames: vec![Frame::new(FrameKind::Top, 0)],
+        closures: Vec::new(),
+        local_func_calls: HashMap::new(),
+        closure_mutated: HashSet::new(),
+        prelude_parsed: None,
+        prelude_next_id: program.node_count,
+        prelude_decls: Vec::new(),
+        prelude_map: HashMap::new(),
+        pending_prelude: Vec::new(),
+        prelude_sort_func: None,
+        uses_prelude: false,
+        checking_prelude: false,
     };
     ck.run(&program);
     let mut diags = ck.diags;
@@ -100,6 +114,11 @@ pub fn check_program(program: Program, api: &ApiIndex, session: Option<&SessionE
         super_calls: ck.super_calls,
         type_tests: ck.type_tests,
         value_funcs: ck.value_funcs,
+        closures: ck.closures,
+        local_func_calls: ck.local_func_calls,
+        prelude_decls: ck.prelude_decls,
+        prelude_sort_func: ck.prelude_sort_func,
+        uses_prelude: ck.uses_prelude,
         session_defs: ck.session_defs,
         session: ck.is_session,
     };
@@ -192,6 +211,23 @@ struct Checker<'a> {
     value_func_set: HashSet<u32>,
     /// Flow-sensitive narrowing of local variable slots inside `if x is T` / `else` branches.
     narrowed: HashMap<u32, Type>,
+    /// Active activation stack (frame 0 is top-level `init` / `$repl_eval`).
+    frames: Vec<Frame>,
+    /// All nested named `func` declarations and `fn` expressions checked so far.
+    closures: Vec<ClosureInfo>,
+    /// Direct calls to immutable nested named `func` bindings.
+    local_func_calls: HashMap<ExprId, ClosureId>,
+    /// `(origin_frame, origin_slot)` locals that a closure may assign (prevents narrowing survival).
+    closure_mutated: HashSet<(u32, u32)>,
+    /// Lazily parsed `prelude.buke` declarations (file mode only).
+    prelude_parsed: Option<Vec<FuncDecl>>,
+    prelude_next_id: u32,
+    prelude_decls: Vec<FuncDecl>,
+    prelude_map: HashMap<String, u32>,
+    pending_prelude: Vec<u32>,
+    prelude_sort_func: Option<u32>,
+    uses_prelude: bool,
+    checking_prelude: bool,
 }
 
 impl Checker<'_> {
@@ -266,66 +302,85 @@ impl Checker<'_> {
     }
 
     fn lookup(&self, name: &str) -> Option<Binding> {
-        for s in self.scopes.iter().rev() {
+        self.lookup_with_frame(name).map(|(b, _)| b)
+    }
+
+    fn lookup_with_frame(&self, name: &str) -> Option<(Binding, u32)> {
+        for (si, s) in self.scopes.iter().enumerate().rev() {
             if let Some(b) = s.get(name) {
-                return Some(b.clone());
+                return Some((b.clone(), self.frame_for_scope(si)));
             }
         }
+        if self.checking_prelude {
+            if let Some(&fidx) = self.prelude_map.get(name) {
+                return Some((
+                    Binding { kind: BKind::Func(fidx), ty: Type::Any, mutable: false, declared: true, span: Span::default() },
+                    0,
+                ));
+            }
+            if let Some(b) = Builtin::by_name(name) {
+                return Some((
+                    Binding { kind: BKind::Builtin(b), ty: Type::Any, mutable: false, declared: true, span: Span::default() },
+                    0,
+                ));
+            }
+            return None;
+        }
         if let Some(b) = self.module.get(name) {
-            return Some(b.clone());
+            return Some((b.clone(), 0));
         }
         if self.is_session
             && let Some(&cid) = self.classes.by_name.get(name)
             && !self.env.is_some_and(|e| e.vars.contains(name) || e.funcs.contains_key(name))
         {
-            return Some(Binding { kind: BKind::Class(cid), ty: Type::Any, mutable: false, declared: true, span: Span::default() });
+            return Some((Binding { kind: BKind::Class(cid), ty: Type::Any, mutable: false, declared: true, span: Span::default() }, 0));
         }
         if let Some(env) = self.env {
             if env.vars.contains(name) {
-                return Some(Binding { kind: BKind::SessionVar, ty: Type::Any, mutable: true, declared: true, span: Span::default() });
+                return Some((Binding { kind: BKind::SessionVar, ty: Type::Any, mutable: true, declared: true, span: Span::default() }, 0));
             }
             if let Some(f) = env.funcs.get(name) {
-                return Some(Binding {
-                    kind: BKind::SessionFunc(f.min_args, f.max_args),
-                    ty: Type::Any,
-                    mutable: false,
-                    declared: true,
-                    span: Span::default(),
-                });
+                return Some((
+                    Binding {
+                        kind: BKind::SessionFunc(f.min_args, f.max_args),
+                        ty: Type::Any,
+                        mutable: false,
+                        declared: true,
+                        span: Span::default(),
+                    },
+                    0,
+                ));
             }
         }
         if let Some(b) = Builtin::by_name(name) {
-            return Some(Binding { kind: BKind::Builtin(b), ty: Type::Any, mutable: false, declared: true, span: Span::default() });
+            return Some((Binding { kind: BKind::Builtin(b), ty: Type::Any, mutable: false, declared: true, span: Span::default() }, 0));
         }
         if name == "engine" && self.ns_exists("engine") {
-            return Some(Binding {
-                kind: BKind::Namespace("engine".into()),
-                ty: Type::Any,
-                mutable: false,
-                declared: true,
-                span: Span::default(),
-            });
+            return Some((
+                Binding { kind: BKind::Namespace("engine".into()), ty: Type::Any, mutable: false, declared: true, span: Span::default() },
+                0,
+            ));
         }
         if self.is_session {
             // the console needs no imports: `world`, `events`, ... and every engine struct are in scope
             let full = format!("engine.{name}");
             if PRELUDE_NAMESPACES.contains(&name) && self.ns_exists(&full) {
-                return Some(Binding {
-                    kind: BKind::Namespace(full),
-                    ty: Type::Any,
-                    mutable: false,
-                    declared: true,
-                    span: Span::default(),
-                });
+                return Some((
+                    Binding { kind: BKind::Namespace(full), ty: Type::Any, mutable: false, declared: true, span: Span::default() },
+                    0,
+                ));
             }
             if self.api.struct_type(name).is_some() {
-                return Some(Binding {
-                    kind: BKind::StructType(name.to_string()),
-                    ty: Type::Any,
-                    mutable: false,
-                    declared: true,
-                    span: Span::default(),
-                });
+                return Some((
+                    Binding {
+                        kind: BKind::StructType(name.to_string()),
+                        ty: Type::Any,
+                        mutable: false,
+                        declared: true,
+                        span: Span::default(),
+                    },
+                    0,
+                ));
             }
         }
         None
@@ -343,7 +398,17 @@ impl Checker<'_> {
     /// line up with parameter positions even after a duplicate-name error.
     fn declare_local(&mut self, name: &Ident, ty: Type, mutable: bool, is_param: bool) -> u32 {
         let slot = crate::num::u32_of(self.ctx.locals.len());
-        self.ctx.locals.push(LocalInfo { name: name.name.clone(), ty: ty.clone(), span: name.span, is_param, mutable });
+        self.ctx.locals.push(LocalInfo {
+            name: name.name.clone(),
+            ty: ty.clone(),
+            span: name.span,
+            is_param,
+            mutable,
+            in_cell: false,
+            captured_by_closure: false,
+            is_loop_var: false,
+            local_func: None,
+        });
         self.set_ty(name.id, ty.clone());
         self.set_sym(name.id, Symbol::Local(slot));
         let dup = self.scopes.last().and_then(|s| s.get(&name.name)).map(|b| b.span);

@@ -4,7 +4,7 @@
 //! BEFORE either register-measurement pass runs, so the probe and real runs emit identical IDs.
 
 use super::Body;
-use crate::check::{Checked, ParamInfo};
+use crate::check::{Checked, ClosureId, ParamInfo};
 use crate::metadata::{ClassId, ClassKind, ContextKind, TargetId};
 use std::collections::HashMap;
 
@@ -19,10 +19,12 @@ pub(crate) struct TrampolineSpec {
     /// Defined position (relative to `nimp + fbase`) or `ABS_FUNC_FLAG | abs_func_idx`.
     pub target_pos: u32,
     pub context: ContextKind,
-    /// Source parameters (excluding implicit `self` for `ContextKind::Receiver`).
+    /// Source parameters (excluding implicit `self` for `ContextKind::Receiver` and `$env` for `ContextKind::Closure`).
     pub params: Vec<ParamInfo>,
     pub min_args: u16,
     pub max_args: u16,
+    /// Number of captured environment slots (`0` unless `context == ContextKind::Closure`).
+    pub captures: u16,
 }
 
 /// Prior REPL inputs' absolute positions and emitted table target IDs (append-only).
@@ -60,27 +62,36 @@ pub(crate) struct LinkPlan {
     pub method_pos: HashMap<TargetId, u32>,
     /// Function index in `Checked::funcs` -> emitted `TargetId` (file value-funcs and REPL funcs).
     pub func_targets: HashMap<u32, TargetId>,
+    /// Closure id -> defined position of `Body::Closure`.
+    pub closure_pos: HashMap<ClosureId, u32>,
+    /// Closure id -> emitted dynamic `TargetId`.
+    pub closure_targets: HashMap<ClosureId, TargetId>,
+    /// Defined position (or `ABS_FUNC_FLAG | abs_idx` in REPL) of `__buke_list_sort`, if available.
+    pub prelude_sort_pos: Option<u32>,
+    /// Prelude public bindings to seed into the session dict on the first REPL eval: `(name, tid, max_args)`.
+    pub prelude_exports: Vec<(String, TargetId, u16)>,
     pub class_ctor_targets: HashMap<ClassId, TargetId>,
     pub class_method_targets: HashMap<TargetId, TargetId>,
     /// Dynamic call trampolines for this compile unit, in exact `table_base + i` order.
     pub trampolines: Vec<TrampolineSpec>,
-    /// True when the unit introduces any class, `@script` or dynamic call target.
+    /// True when the unit introduces any class, `@script`, closure or dynamic call target.
     pub needs_class_meta: bool,
 }
 
 impl LinkPlan {
     /// Builds the linking plan for a file module.
     ///
-    /// Programs without classes, `@script`s or functions used as values get zero trampolines and
-    /// zero extra functions so their code and budget stay unchanged.
+    /// Programs without classes, `@script`s, closures or functions used as values get zero
+    /// trampolines and zero extra functions so their code and budget stay unchanged.
     pub fn for_file(ck: &Checked) -> LinkPlan {
         let user_init = ck.func_by_name("init");
         let user_frame = ck.func_by_name("frame");
-        let mut plan = LinkPlan::empty(0, 0, 0, !ck.classes.is_empty() || !ck.program.scripts.is_empty());
+        let mut plan = LinkPlan::empty(0, 0, 0, !ck.classes.is_empty() || !ck.program.scripts.is_empty() || !ck.closures.is_empty());
 
         for i in 0..ck.funcs.len() {
             plan.bodies.push(Body::User(i));
         }
+        plan.prelude_sort_pos = ck.prelude_sort_func;
         plan.init_pos = Some(crate::num::u32_of(plan.bodies.len()));
         plan.bodies.push(Body::Init { user_init });
         if let Some(u) = user_frame {
@@ -97,26 +108,38 @@ impl LinkPlan {
         }
 
         plan.add_classes(ck, 0, false);
+        plan.add_closures(ck);
 
         for &fi in &ck.value_funcs {
             if let Some(f) = ck.funcs.get(crate::num::usize_of(fi)) {
-                let tid = plan.push_trampoline(f.name.clone(), fi, ContextKind::None, f.params.clone());
+                let tid = plan.push_trampoline(f.name.clone(), fi, ContextKind::None, f.params.clone(), 0);
                 plan.func_targets.insert(fi, tid);
             }
         }
         plan.add_class_trampolines(ck, 0);
+        plan.add_closure_trampolines(ck);
         plan
     }
 
     /// Builds the append-only linking plan for one REPL input.
-    pub fn for_repl(ck: &Checked, table_base: u32, fbase: u32, class_base: usize, prior: &PriorClassLinks) -> LinkPlan {
-        let mut plan = LinkPlan::empty(table_base, fbase, class_base, ck.classes.classes.len() > class_base);
+    pub fn for_repl(
+        ck: &Checked,
+        table_base: u32,
+        fbase: u32,
+        class_base: usize,
+        prior: &PriorClassLinks,
+        prelude_sort_pos: Option<u32>,
+        prelude_exports: Vec<(String, TargetId, u16)>,
+    ) -> LinkPlan {
+        let mut plan = LinkPlan::empty(table_base, fbase, class_base, ck.classes.classes.len() > class_base || !ck.closures.is_empty());
         plan.class_ctor_pos.clone_from(&prior.ctor_pos);
         plan.class_fields_pos.clone_from(&prior.fields_pos);
         plan.class_init_pos.clone_from(&prior.init_pos);
         plan.method_pos.clone_from(&prior.method_pos);
         plan.class_ctor_targets.clone_from(&prior.ctor_targets);
         plan.class_method_targets.clone_from(&prior.method_targets);
+        plan.prelude_sort_pos = prelude_sort_pos;
+        plan.prelude_exports = prelude_exports;
 
         for i in 0..ck.funcs.len() {
             plan.bodies.push(Body::User(i));
@@ -125,14 +148,16 @@ impl LinkPlan {
         plan.bodies.push(Body::Eval);
 
         plan.add_classes(ck, class_base, true);
+        plan.add_closures(ck);
 
         // Every REPL function gets a `$dyn` trampoline so the session dict holds uniform targets.
         for (i, f) in ck.funcs.iter().enumerate() {
             let fi = crate::num::u32_of(i);
-            let tid = plan.push_trampoline(f.name.clone(), fi, ContextKind::None, f.params.clone());
+            let tid = plan.push_trampoline(f.name.clone(), fi, ContextKind::None, f.params.clone(), 0);
             plan.func_targets.insert(fi, tid);
         }
         plan.add_class_trampolines(ck, class_base);
+        plan.add_closure_trampolines(ck);
         plan
     }
 
@@ -152,10 +177,36 @@ impl LinkPlan {
             class_init_pos: HashMap::new(),
             method_pos: HashMap::new(),
             func_targets: HashMap::new(),
+            closure_pos: HashMap::new(),
+            closure_targets: HashMap::new(),
+            prelude_sort_pos: None,
+            prelude_exports: Vec::new(),
             class_ctor_targets: HashMap::new(),
             class_method_targets: HashMap::new(),
             trampolines: Vec::new(),
             needs_class_meta,
+        }
+    }
+
+    fn add_closures(&mut self, ck: &Checked) {
+        for c in &ck.closures {
+            let pos = crate::num::u32_of(self.bodies.len());
+            self.closure_pos.insert(c.id, pos);
+            self.bodies.push(Body::Closure(c.id));
+        }
+    }
+
+    fn add_closure_trampolines(&mut self, ck: &Checked) {
+        for c in &ck.closures {
+            if let Some(&pos) = self.closure_pos.get(&c.id) {
+                let (ctx, captures) = if c.captures.is_empty() {
+                    (ContextKind::None, 0)
+                } else {
+                    (ContextKind::Closure, crate::num::u16_of(c.captures.len()))
+                };
+                let tid = self.push_trampoline(c.name.clone(), pos, ctx, c.params.clone(), captures);
+                self.closure_targets.insert(c.id, tid);
+            }
         }
     }
 
@@ -192,7 +243,7 @@ impl LinkPlan {
         for cls in ck.classes.classes.iter().skip(class_base) {
             if let Some(&ctor_pos) = self.class_ctor_pos.get(&cls.id) {
                 let params = cls.init.as_ref().map_or_else(Vec::new, |i| i.params.clone());
-                let tid = self.push_trampoline(cls.constructor_name.clone(), ctor_pos, ContextKind::None, params);
+                let tid = self.push_trampoline(cls.constructor_name.clone(), ctor_pos, ContextKind::None, params, 0);
                 self.class_ctor_targets.insert(cls.id, tid);
             }
             for rm in &cls.methods {
@@ -200,19 +251,19 @@ impl LinkPlan {
                     continue;
                 }
                 if let Some(&mpos) = self.method_pos.get(&rm.target) {
-                    let tid = self.push_trampoline(rm.mangled.clone(), mpos, ContextKind::Receiver, rm.params.clone());
+                    let tid = self.push_trampoline(rm.mangled.clone(), mpos, ContextKind::Receiver, rm.params.clone(), 0);
                     self.class_method_targets.insert(rm.target, tid);
                 }
             }
         }
     }
 
-    fn push_trampoline(&mut self, name: String, target_pos: u32, context: ContextKind, params: Vec<ParamInfo>) -> TargetId {
+    fn push_trampoline(&mut self, name: String, target_pos: u32, context: ContextKind, params: Vec<ParamInfo>, captures: u16) -> TargetId {
         let idx = self.trampolines.len();
         let tid = TargetId(self.table_base.saturating_add(crate::num::u32_of(idx)));
         let max_args = crate::num::u16_of(params.len());
         let min_args = crate::num::u16_of(params.iter().take_while(|p| p.default.is_none()).count());
-        self.trampolines.push(TrampolineSpec { name, target_pos, context, params, min_args, max_args });
+        self.trampolines.push(TrampolineSpec { name, target_pos, context, params, min_args, max_args, captures });
         self.bodies.push(Body::Trampoline(idx));
         tid
     }

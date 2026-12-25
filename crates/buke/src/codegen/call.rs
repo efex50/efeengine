@@ -358,6 +358,14 @@ impl FnGen<'_, '_, '_, '_> {
                 Ok(V::Void)
             }
             Method::ListCopy => Ok(V::A(self.host_any("list_copy", &[HArg::R(r)])?)),
+            Method::ListSort => {
+                let params = [crate::check::ParamInfo { name: "key".into(), ty: Type::Any, default: Some(ConstValue::Null), span: sp }];
+                let mapped = self.mapped_args(e, args, &params)?;
+                let Some(&key_reg) = mapped.first() else {
+                    return internal(sp, "missing mapped key argument for sort");
+                };
+                Ok(V::A(self.emit_list_sort(r, key_reg, sp)?))
+            }
             Method::DictKeys => Ok(V::A(self.host_any("dict_keys", &[HArg::R(r)])?)),
             Method::IsEmpty => {
                 let name = match &rt {

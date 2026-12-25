@@ -60,7 +60,8 @@ impl FnGen<'_, '_, '_, '_> {
                 }
                 None => internal(s.span, "`continue` outside of a loop"),
             },
-            StmtKind::Pass | StmtKind::Import { .. } | StmtKind::FromImport { .. } | StmtKind::Func(_) | StmtKind::Class(_) => Ok(()),
+            StmtKind::Pass | StmtKind::Import { .. } | StmtKind::FromImport { .. } | StmtKind::Class(_) => Ok(()),
+            StmtKind::Func(d) => self.gen_local_func_stmt(d),
             StmtKind::Expr(e) => {
                 self.lower(e)?;
                 Ok(())
@@ -110,7 +111,7 @@ impl FnGen<'_, '_, '_, '_> {
                 self.b.bind(top);
                 let done = self.bin(Op::I64GeS, ctr, lim)?;
                 self.b.br_if(done, exit);
-                self.store_home(slot, V::I(ctr), &Type::Int)?;
+                self.init_local_home(slot, V::I(ctr), &Type::Int)?;
                 self.debug_scope_enter();
                 self.debug_declare_local(slot);
                 self.loops.push((exit, cont));
@@ -176,13 +177,13 @@ impl FnGen<'_, '_, '_, '_> {
                     self.b.mov(kr, w.saturating_add(1));
                     self.b.mov(vr, w.saturating_add(2));
                     let k = self.coerce(V::A(kr), &Type::Any, &elem)?;
-                    self.store_home(slot, k, &elem)?;
+                    self.init_local_home(slot, k, &elem)?;
                     let v = self.coerce(V::A(vr), &Type::Any, &val_ty)?;
-                    self.store_home(slot2, v, &val_ty)?;
+                    self.init_local_home(slot2, v, &val_ty)?;
                 } else {
                     let x = self.host_any(at_fn, &[HArg::R(obj), HArg::R(idx)])?;
                     let v = self.coerce(V::A(x), &Type::Any, &elem)?;
-                    self.store_home(slot, v, &elem)?;
+                    self.init_local_home(slot, v, &elem)?;
                 }
                 self.debug_scope_enter();
                 self.debug_declare_local(slot);
@@ -408,7 +409,7 @@ impl FnGen<'_, '_, '_, '_> {
                     Some(e) => self.gen_as(e, &ty)?,
                     None => self.zero_value(&ty)?,
                 };
-                self.store_home(slot, v, &ty)?;
+                self.init_local_home(slot, v, &ty)?;
                 self.debug_declare_local(slot);
                 Ok(())
             }
@@ -473,13 +474,23 @@ impl FnGen<'_, '_, '_, '_> {
         let tt = ck.ty(target.id).clone();
         match &target.kind {
             ExprKind::Name(_) => {
+                // Capture the cell handle before evaluating RHS on compound assignment so writes
+                // always hit the binding's cell even if the RHS runs arbitrary code.
+                let cap_cell = match ck.symbol(target.id) {
+                    Some(Symbol::Capture { index, by_cell: true, .. }) => Some(self.read_capture_slot(*index)?),
+                    _ => None,
+                };
                 let new = match op.binop() {
                     None => self.gen_as(value, &tt)?,
                     Some(bop) => {
-                        let cur = match ck.symbol(target.id) {
-                            Some(Symbol::Local(slot)) => self.home_v(*slot)?,
-                            Some(Symbol::Global(g)) => self.global_get(*g)?,
-                            Some(Symbol::Session(n)) => self.session_get(n)?,
+                        let cur = match (cap_cell, ck.symbol(target.id)) {
+                            (Some(cell_r), _) => {
+                                let boxed = self.host_any("cell_get", &[HArg::R(cell_r)])?;
+                                self.coerce(V::A(boxed), &Type::Any, &tt)?
+                            }
+                            (None, Some(Symbol::Local(slot))) => self.home_v(*slot)?,
+                            (None, Some(Symbol::Global(g))) => self.global_get(*g)?,
+                            (None, Some(Symbol::Session(n))) => self.session_get(n)?,
                             _ => return internal(target.span, "assignment to an unresolved name"),
                         };
                         let vt = ck.ty(value.id).clone();
@@ -491,10 +502,15 @@ impl FnGen<'_, '_, '_, '_> {
                         self.coerce(nv, &nt, &tt)?
                     }
                 };
-                match ck.symbol(target.id) {
-                    Some(Symbol::Local(slot)) => self.store_home(*slot, new, &tt),
-                    Some(Symbol::Global(g)) => self.store_global(*g, new, &tt),
-                    Some(Symbol::Session(n)) => {
+                match (cap_cell, ck.symbol(target.id)) {
+                    (Some(cell_r), _) => {
+                        let b = self.box_v(new, &tt)?;
+                        self.host("cell_set", &[HArg::R(cell_r), HArg::R(b)])?;
+                        Ok(())
+                    }
+                    (None, Some(Symbol::Local(slot))) => self.assign_local_home(*slot, new, &tt),
+                    (None, Some(Symbol::Global(g))) => self.store_global(*g, new, &tt),
+                    (None, Some(Symbol::Session(n))) => {
                         let b = self.box_v(new, &tt)?;
                         self.store_session(n, b)
                     }

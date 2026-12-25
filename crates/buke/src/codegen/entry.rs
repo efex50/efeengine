@@ -8,21 +8,21 @@ impl FnGen<'_, '_, '_, '_> {
     #[expect(clippy::indexing_slicing, reason = "function indices are handed out by the checker for this list")]
     pub(super) fn run(mut self) -> CResult<(FuncOut, Measure)> {
         let ck = self.ck;
-        let (locals, nparams, name, type_idx): (&[LocalInfo], usize, String, u32) = match self.body {
+        let (locals, nparams, env_prefix, name, type_idx): (&[LocalInfo], usize, usize, String, u32) = match self.body {
             Body::User(i) => {
                 let f = &ck.funcs[i];
                 self.ret_ty = f.ret.clone();
                 self.span = f.span;
-                (&f.locals, f.params.len(), f.name.clone(), self.sh.types.uniform(f.params.len()))
+                (&f.locals, f.params.len(), 0, f.name.clone(), self.sh.types.uniform(f.params.len()))
             }
-            Body::Init { .. } => (&ck.top_locals, 0, "$init".into(), self.sh.types.add(FuncType::new([], []))),
-            Body::Frame { .. } => (&[], 0, "$frame".into(), self.sh.types.add(FuncType::new([ValType::F32], []))),
-            Body::Eval => (&ck.top_locals, 0, "$repl_eval".into(), self.sh.types.add(FuncType::new([], [ValType::I64]))),
+            Body::Init { .. } => (&ck.top_locals, 0, 0, "$init".into(), self.sh.types.add(FuncType::new([], []))),
+            Body::Frame { .. } => (&[], 0, 0, "$frame".into(), self.sh.types.add(FuncType::new([ValType::F32], []))),
+            Body::Eval => (&ck.top_locals, 0, 0, "$repl_eval".into(), self.sh.types.add(FuncType::new([], [ValType::I64]))),
             Body::Script(k) => {
                 let name = ck.program.scripts.get(k).map(|s| format!("{}$entry", s.class)).unwrap_or_default();
                 let ty = FuncType::new([ValType::I64, ValType::F32, ValType::I64], [ValType::I64]);
                 // entity (r0) and dt (r1) are raw arrivals; only state (r2) is an Any root.
-                (&[], 1, name, self.sh.types.add(ty))
+                (&[], 1, 0, name, self.sh.types.add(ty))
             }
             Body::Provide(k) => {
                 if let Some(p) = ck.program.provides.get(k) {
@@ -30,7 +30,7 @@ impl FnGen<'_, '_, '_, '_> {
                 }
                 let (name, ty) = self.provide_func_type(k)?;
                 // All provide arrival registers are raw (never in Any pool).
-                (&[], 0, name, self.sh.types.add(ty))
+                (&[], 0, 0, name, self.sh.types.add(ty))
             }
             Body::ClassCtor(cid) => {
                 let Some(cls) = ck.classes.get(cid) else {
@@ -38,14 +38,14 @@ impl FnGen<'_, '_, '_, '_> {
                 };
                 self.span = cls.span;
                 let n = cls.init.as_ref().map_or(0, |i| i.params.len());
-                (&[], n, cls.constructor_name.clone(), self.sh.types.uniform(n))
+                (&[], n, 0, cls.constructor_name.clone(), self.sh.types.uniform(n))
             }
             Body::ClassFields(cid) => {
                 let Some(cls) = ck.classes.get(cid) else {
                     return internal(self.span, "unknown class fields helper");
                 };
                 self.span = cls.span;
-                (&[], 1, format!("{}$$fields", cls.name), self.sh.types.uniform(1))
+                (&[], 1, 0, format!("{}$$fields", cls.name), self.sh.types.uniform(1))
             }
             Body::ClassInit(cid) => {
                 let Some(cls) = ck.classes.get(cid) else {
@@ -57,7 +57,7 @@ impl FnGen<'_, '_, '_, '_> {
                 self.ret_ty = Type::Any;
                 self.span = init.span;
                 let n = init.params.len().saturating_add(1);
-                (&init.locals, n, init.mangled.clone(), self.sh.types.uniform(n))
+                (&init.locals, n, 0, init.mangled.clone(), self.sh.types.uniform(n))
             }
             Body::ClassMethod { class, slot } => {
                 let Some(cls) = ck.classes.get(class) else {
@@ -69,19 +69,59 @@ impl FnGen<'_, '_, '_, '_> {
                 self.ret_ty = rm.ret.clone();
                 self.span = rm.span;
                 let n = rm.params.len().saturating_add(1);
-                (&rm.locals, n, rm.mangled.clone(), self.sh.types.uniform(n))
+                (&rm.locals, n, 0, rm.mangled.clone(), self.sh.types.uniform(n))
+            }
+            Body::Closure(cid) => {
+                let Some(c) = ck.closures.get(cid.idx()) else {
+                    return internal(self.span, "unknown closure");
+                };
+                self.ret_ty = c.ret.clone();
+                self.span = c.span;
+                let env_p = usize::from(!c.captures.is_empty());
+                let total = c.params.len().saturating_add(env_p);
+                (&c.locals, c.params.len(), env_p, c.name.clone(), self.sh.types.uniform(total))
             }
             Body::Trampoline(idx) => {
                 let Some(spec) = self.link.trampolines.get(idx) else {
                     return internal(self.span, "unknown trampoline");
                 };
                 let ty = self.sh.types.add(super::dispatch::dyn_func_type());
-                (&[], 2, format!("{}$dyn", spec.name), ty)
+                (&[], 2, 0, format!("{}$dyn", spec.name), ty)
             }
         };
-        self.setup_locals(locals, nparams)?;
-        let synthetic = !matches!(self.body, Body::User(_) | Body::ClassInit(_) | Body::ClassMethod { .. });
-        self.debug_begin_func(&name, synthetic, locals, nparams);
+        self.setup_locals(locals, nparams, env_prefix)?;
+        let synthetic = match self.body {
+            Body::User(i) => ck.funcs.get(i).is_none_or(|f| f.is_prelude),
+            Body::Closure(cid) => ck.closures.get(cid.idx()).is_none_or(|c| c.is_prelude),
+            Body::ClassInit(_) | Body::ClassMethod { .. } => false,
+            Body::Init { .. }
+            | Body::Frame { .. }
+            | Body::Eval
+            | Body::Script(_)
+            | Body::Provide(_)
+            | Body::ClassCtor(_)
+            | Body::ClassFields(_)
+            | Body::Trampoline(_) => true,
+        };
+        let (captures, env_reg): (&[crate::check::CaptureSpec], Option<u16>) = match self.body {
+            Body::Closure(cid) if env_prefix == 1 => {
+                let caps = ck.closures.get(cid.idx()).map_or(&[][..], |c| c.captures.as_slice());
+                (caps, Some(self.lay.any_base))
+            }
+            Body::Closure(_)
+            | Body::User(_)
+            | Body::Init { .. }
+            | Body::Frame { .. }
+            | Body::Eval
+            | Body::Script(_)
+            | Body::Provide(_)
+            | Body::ClassCtor(_)
+            | Body::ClassFields(_)
+            | Body::ClassInit(_)
+            | Body::ClassMethod { .. }
+            | Body::Trampoline(_) => (&[], None),
+        };
+        self.debug_begin_func(&name, synthetic, locals, nparams, captures, env_reg);
         match self.body {
             Body::User(i) => self.gen_user(i)?,
             Body::Init { user_init } => self.gen_init(user_init)?,
@@ -93,6 +133,7 @@ impl FnGen<'_, '_, '_, '_> {
             Body::ClassFields(cid) => self.gen_class_fields_fn(cid)?,
             Body::ClassInit(cid) => self.gen_class_init(cid)?,
             Body::ClassMethod { class, slot } => self.gen_class_method(class, slot)?,
+            Body::Closure(cid) => self.gen_closure(cid)?,
             Body::Trampoline(idx) => self.gen_trampoline(idx)?,
         }
         let mut debug = self.debug_end_func();
@@ -113,39 +154,51 @@ impl FnGen<'_, '_, '_, '_> {
     }
 
     #[expect(clippy::indexing_slicing, reason = "indices were produced from this list, or it was sized to match")]
-    fn setup_locals(&mut self, locals: &[LocalInfo], nparams: usize) -> CResult<()> {
-        // arrival registers of the parameters: the first Any registers
+    fn setup_locals(&mut self, locals: &[LocalInfo], nparams: usize, env_prefix: usize) -> CResult<()> {
+        // arrival registers: optional hidden `$env` followed by parameters (the first Any registers)
+        if env_prefix == 1 {
+            let env_r = self.any()?;
+            self.reg_names.push((env_r, "$env".into()));
+        }
         for _ in 0..nparams {
             self.any()?;
         }
         for (slot, l) in locals.iter().enumerate() {
-            let home = match &l.ty {
-                Type::Int | Type::Entity | Type::Float | Type::Bool => Home::Raw(self.raw()?),
-                Type::Vec2 => {
-                    let x = self.raw()?;
-                    let y = self.raw()?;
-                    Home::Vec2(x, y)
+            let home = if l.in_cell {
+                if l.is_param && slot < nparams {
+                    Home::Any(self.lay.any_base.saturating_add(crate::num::u16_of(env_prefix.saturating_add(slot))))
+                } else {
+                    Home::Any(self.any()?)
                 }
-                Type::VecN(n) => Home::Multi(self.raw_n(crate::num::usize_of(*n))?, *n),
-                Type::Struct(name) | Type::OptStruct(name) => {
-                    let n = self.layout(name, l.span)?.len();
-                    let base = self.raw_n(n)?;
-                    let flag = if matches!(l.ty, Type::OptStruct(_)) { self.raw()? } else { NOFLAG };
-                    Home::Struct(base, crate::num::u16_of(n), flag)
-                }
-                Type::Any
-                | Type::Null
-                | Type::Void
-                | Type::Str
-                | Type::Bytes
-                | Type::List(_)
-                | Type::Dict(..)
-                | Type::Class(_)
-                | Type::Callable => {
-                    if l.is_param && slot < nparams {
-                        Home::Any(self.lay.any_base.saturating_add(crate::num::u16_of(slot)))
-                    } else {
-                        Home::Any(self.any()?)
+            } else {
+                match &l.ty {
+                    Type::Int | Type::Entity | Type::Float | Type::Bool => Home::Raw(self.raw()?),
+                    Type::Vec2 => {
+                        let x = self.raw()?;
+                        let y = self.raw()?;
+                        Home::Vec2(x, y)
+                    }
+                    Type::VecN(n) => Home::Multi(self.raw_n(crate::num::usize_of(*n))?, *n),
+                    Type::Struct(name) | Type::OptStruct(name) => {
+                        let n = self.layout(name, l.span)?.len();
+                        let base = self.raw_n(n)?;
+                        let flag = if matches!(l.ty, Type::OptStruct(_)) { self.raw()? } else { NOFLAG };
+                        Home::Struct(base, crate::num::u16_of(n), flag)
+                    }
+                    Type::Any
+                    | Type::Null
+                    | Type::Void
+                    | Type::Str
+                    | Type::Bytes
+                    | Type::List(_)
+                    | Type::Dict(..)
+                    | Type::Class(_)
+                    | Type::Callable => {
+                        if l.is_param && slot < nparams {
+                            Home::Any(self.lay.any_base.saturating_add(crate::num::u16_of(env_prefix.saturating_add(slot))))
+                        } else {
+                            Home::Any(self.any()?)
+                        }
                     }
                 }
             };
@@ -182,10 +235,19 @@ impl FnGen<'_, '_, '_, '_> {
             }
             self.homes.push(home);
         }
-        // typed parameters: unbox (checked) into their raw home / check the handle kind
+        // typed parameters: unbox (checked) into their raw home / check the handle kind / promote to cell
         for (slot, l) in locals.iter().enumerate().take(nparams) {
-            let arrival = self.lay.any_base.saturating_add(crate::num::u16_of(slot));
+            let arrival = self.lay.any_base.saturating_add(crate::num::u16_of(env_prefix.saturating_add(slot)));
             let m = self.mark();
+            if l.in_cell {
+                let ty = l.ty.clone();
+                let v = self.coerce(V::A(arrival), &Type::Any, &ty)?;
+                let boxed = self.box_v(v, &ty)?;
+                let cell = self.host_any("cell_new", &[HArg::R(boxed)])?;
+                self.b.mov(arrival, cell);
+                self.release(m);
+                continue;
+            }
             match (&l.ty, self.homes[slot]) {
                 (Type::Any | Type::Null, _) => {}
                 (ty, Home::Raw(h)) => {
@@ -317,8 +379,21 @@ impl FnGen<'_, '_, '_, '_> {
 
     fn gen_eval(&mut self) -> CResult<()> {
         let ck = self.ck;
-        // hoisted: every function of this input is bound in the session dict first
+        // Seed prelude bindings once before hoisting this input's functions (so user names may shadow them).
         let session = self.sh.repl.as_ref().map_or(0, |r| r.session);
+        for (pname, tid, arity) in &self.link.prelude_exports {
+            let m = self.mark();
+            let key = self.intern(pname);
+            let k = self.any()?;
+            self.b.const_i64(k, key.cast_signed());
+            let s = self.any()?;
+            self.b.const_i64(s, session.cast_signed());
+            let fr = self.any()?;
+            self.b.const_i64(fr, abi::box_func(tid.0, *arity).cast_signed());
+            self.host("dict_set", &[HArg::R(s), HArg::R(k), HArg::R(fr)])?;
+            self.release(m);
+        }
+        // hoisted: every function of this input is bound in the session dict first
         for (i, f) in ck.funcs.iter().enumerate() {
             let Some(&tid) = self.link.func_targets.get(&crate::num::u32_of(i)) else {
                 return internal(f.span, "missing REPL target id for function");

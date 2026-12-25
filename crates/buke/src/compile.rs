@@ -163,9 +163,17 @@ fn compile_checked(
         pre_intern_class_meta(&mut sh, ck, 0).map_err(wrap)?;
     }
     let mut outs: Vec<FuncOut> = Vec::with_capacity(link.bodies.len());
+    let prelude_file_id = if ck.uses_prelude { Some(1u32) } else { None };
     for &body in &link.bodies {
+        let is_prelude = match body {
+            codegen::Body::User(i) => ck.funcs.get(i).is_some_and(|f| f.is_prelude),
+            codegen::Body::Closure(cid) => ck.closures.get(cid.idx()).is_some_and(|c| c.is_prelude),
+            _ => false,
+        };
+        sh.file_id = if is_prelude { prelude_file_id.unwrap_or(0) } else { 0 };
         outs.push(codegen::gen_function(&mut sh, ck, &link, body).map_err(wrap)?);
     }
+    sh.file_id = 0;
     let init_pos = link.init_pos.ok_or_else(|| internal_error(src, "missing init position"))?;
     let frame_pos = link.frame_pos;
     let script_pos = &link.script_pos;
@@ -186,7 +194,11 @@ fn compile_checked(
 
     let mut roots = RootMaps::default();
     let mut debug = DebugInfo { layouts: sh.layouts.clone(), ..DebugInfo::default() };
-    let mut lines = Lines { files: vec![file_name.to_string()], funcs: Vec::new() };
+    let mut files = vec![file_name.to_string()];
+    if ck.uses_prelude {
+        files.push(crate::prelude::PRELUDE_FILE_NAME.to_string());
+    }
+    let mut lines = Lines { files, funcs: Vec::new() };
     let mut functions = Vec::with_capacity(outs.len());
     for (pos, mut out) in outs.into_iter().enumerate() {
         patch_calls(&mut out, &final_of, nimp).map_err(|e| internal_error(src, e))?;
@@ -235,7 +247,13 @@ fn compile_checked(
         };
         let findex = nimp.saturating_add(tpos);
         table.push(Some(findex));
-        targets.push(CallTarget { function: findex, min_args: spec.min_args, max_args: spec.max_args, context: spec.context, captures: 0 });
+        targets.push(CallTarget {
+            function: findex,
+            min_args: spec.min_args,
+            max_args: spec.max_args,
+            context: spec.context,
+            captures: spec.captures,
+        });
     }
     let classes = if link.needs_class_meta { emit_class_meta(&mut sh, ck, &link, 0).map_err(wrap)? } else { Vec::new() };
     let data_end = DATA_BASE.saturating_add(crate::num::u64_of(sh.pool.bytes.len()));

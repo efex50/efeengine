@@ -89,7 +89,10 @@ impl Checker<'_> {
         match &cond.kind {
             ExprKind::TypeTest { value, negated, .. } if *negated != want => {
                 let ExprKind::Name(name) = &value.kind else { return };
-                let Some(Binding { kind: BKind::Local(slot), ty, .. }) = self.lookup(name) else { return };
+                let Some((Binding { kind: BKind::Local(slot), ty, .. }, owner_frame)) = self.lookup_with_frame(name) else { return };
+                if owner_frame != self.current_frame() || self.closure_mutated.contains(&(owner_frame, slot)) {
+                    return;
+                }
                 let cur = self.narrowed.get(&slot).unwrap_or(&ty);
                 if let Some(tt) = self.type_tests.get(&cond.id)
                     && let Some(target_ty) = self.type_of_test_target(tt)
@@ -118,6 +121,7 @@ impl Checker<'_> {
             | ExprKind::Index(..)
             | ExprKind::Attr(..)
             | ExprKind::Super
+            | ExprKind::Fn(_)
             | ExprKind::TypeTest { .. }
             | ExprKind::Error => {}
         }
@@ -139,32 +143,97 @@ impl Checker<'_> {
     }
 }
 
-#[expect(clippy::wildcard_enum_match_arm, reason = "only statements that assign or nest blocks matter")]
+#[expect(clippy::wildcard_enum_match_arm, reason = "only statements that assign or nest blocks/closures matter")]
 fn collect_assigned_names(block: &Block, out: &mut HashSet<String>) {
     for s in &block.stmts {
         match &s.kind {
-            StmtKind::Assign { target, .. } => {
-                if let ExprKind::Name(n) = &target.kind {
+            StmtKind::Var { init: Some(e), .. } | StmtKind::Const { init: e, .. } | StmtKind::Return(Some(e)) | StmtKind::Expr(e) => {
+                collect_expr_assigned_names(e, out);
+            }
+            StmtKind::Assign { target, value, .. } => {
+                let mut root = target;
+                while let ExprKind::Attr(o, _) = &root.kind {
+                    root = o;
+                }
+                if let ExprKind::Name(n) = &root.kind {
                     out.insert(n.clone());
                 }
+                collect_expr_assigned_names(target, out);
+                collect_expr_assigned_names(value, out);
             }
+            StmtKind::Func(f) => collect_assigned_names(&f.body, out),
             StmtKind::If { arms, else_body } => {
-                for (_, b) in arms {
+                for (c, b) in arms {
+                    collect_expr_assigned_names(c, out);
                     collect_assigned_names(b, out);
                 }
                 if let Some(b) = else_body {
                     collect_assigned_names(b, out);
                 }
             }
-            StmtKind::While { body, .. } | StmtKind::ForRange { body, .. } | StmtKind::ForIn { body, .. } => {
+            StmtKind::While { cond, body } => {
+                collect_expr_assigned_names(cond, out);
                 collect_assigned_names(body, out);
             }
-            StmtKind::Match { arms, .. } => {
+            StmtKind::ForRange { start, end, body, .. } => {
+                collect_expr_assigned_names(start, out);
+                collect_expr_assigned_names(end, out);
+                collect_assigned_names(body, out);
+            }
+            StmtKind::ForIn { iter, body, .. } => {
+                collect_expr_assigned_names(iter, out);
+                collect_assigned_names(body, out);
+            }
+            StmtKind::Match { scrutinee, arms } => {
+                collect_expr_assigned_names(scrutinee, out);
                 for a in arms {
                     collect_assigned_names(&a.body, out);
                 }
             }
             _ => {}
         }
+    }
+}
+
+fn collect_expr_assigned_names(e: &Expr, out: &mut HashSet<String>) {
+    match &e.kind {
+        ExprKind::Fn(f) => collect_assigned_names(&f.body, out),
+        ExprKind::Call { callee, args } => {
+            collect_expr_assigned_names(callee, out);
+            for a in args {
+                collect_expr_assigned_names(&a.value, out);
+            }
+        }
+        ExprKind::Unary(_, a) | ExprKind::Attr(a, _) | ExprKind::TypeTest { value: a, .. } => collect_expr_assigned_names(a, out),
+        ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
+            collect_expr_assigned_names(a, out);
+            collect_expr_assigned_names(b, out);
+        }
+        ExprKind::List(items) => {
+            for it in items {
+                collect_expr_assigned_names(it, out);
+            }
+        }
+        ExprKind::Dict(pairs) => {
+            for (k, v) in pairs {
+                collect_expr_assigned_names(k, out);
+                collect_expr_assigned_names(v, out);
+            }
+        }
+        ExprKind::FStr(parts) => {
+            for p in parts {
+                if let FStrPart::Expr { expr, .. } = p {
+                    collect_expr_assigned_names(expr, out);
+                }
+            }
+        }
+        ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::Str(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Null
+        | ExprKind::Name(_)
+        | ExprKind::Super
+        | ExprKind::Error => {}
     }
 }

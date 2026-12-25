@@ -91,7 +91,32 @@ func durum_metni(kod: int) -> str:   # durum_metni = state text, kod = code
 
 - Logical operators: `and`, `or`, `not`, `in`, `is` (type check: `if x is Dusman:`).
 - Loops: `while kosul:`, `for i in 0..10:` (allocation-free integer range), `for oge in liste:`, `for anahtar, deger in sozluk:`, `break`, `continue`, `pass`. (`kosul` = condition, `oge` = item, `liste` = list, `anahtar` = key, `deger` = value, `sozluk` = dictionary)
-- Anonymous functions: `var filtre := fn(x: int) -> bool: return x > 10`. (`filtre` = filter)
+- **Anonymous functions (`fn`) and nested `func` (closures):**
+  - Inline expression/statement: `var filtre := fn(x: int) -> bool: x > 10` or `var artir := fn(x: int) -> int: return x + 1`.
+  - Indented suite (when used as a statement RHS, `return` value, or field initializer):
+    ```python
+    func sayac_uret(baslangic: int):   # sayac_uret = make counter, baslangic = start
+        var n := baslangic
+        func ilerlet(adim: int = 1) -> int:
+            n += adim
+            return n
+        return ilerlet
+
+    var s := sayac_uret(10)
+    s()        # 11
+    s(5)       # 16
+    ```
+  - **Capture by cell:** Mutable captured locals and parameters (including captured struct/vector locals) live in a shared `HeapObj::Cell` across the defining function and every closure that reads or writes them; immutable locals and `self` are captured by value; transitive captures forward through intermediate closures.
+  - **Fresh cell per loop iteration:** Captured loop variables (`for` range, `for-in`, two-variable `for`, `events.read`, and `while`-body locals) get a new cell each iteration:
+    ```python
+    var fns: List[Callable] = []
+    for i in 0..3:
+        fns.push(fn() -> int: i)
+    # fns[0]() == 0, fns[1]() == 1, fns[2]() == 2
+    ```
+  - **Recursive local `func` and `super`:** A nested named `func` reserves its cell before constructing the closure so self-recursion works (and cyclic `Closure -> Cell -> Closure` graphs are GC-collected). Closures inside methods retain `self` and the declaring class for `super.method(...)`. Closures work in `@script` methods, field initializers and REPL inputs.
+  - **Narrowing safety:** Flow-sensitive `is` type narrowing does not survive for a captured local that a closure may assign.
+  - **Multi-line REPL:** `check_input` accepts nested `func` definitions and indented `fn` suites. (Inside `()`, `[]` or `{}`, newlines are suppressed, so bind a multi-line `fn` suite to a variable before passing it as a call argument.)
 
 ### 2.3. Classes (`class`) and Inheritance
 
@@ -414,7 +439,23 @@ Every console input is one line of mostly untyped code (`world.get(e, Transform)
 
 ### 5.7. Standard Library and Prelude
 
-Because of the re-entry ban, built-in functions that call back into script code (`list.sort(key=...)`, `map`, `filter`, a user-defined `__eq__`/`__hash__` on `Dict` keys) **cannot** be host functions. These are linked into every module/session as a **prelude** written in Büke and compiled to bytecode. For general-purpose use, `std.*` (file, time, math, string methods) is offered as a trusted namespace in the standalone runner (`efescript run`).
+Because of the re-entry ban, built-in functions that call back into script code (`list.sort(key = ...)`, `sorted`, `map`, `filter`, a user-defined `__eq__`/`__hash__` on `Dict` keys) **cannot** be host functions. These are linked as a **prelude** (`crates/buke/src/prelude.buke`) written in Büke and compiled to bytecode:
+
+- `map(f, items: List) -> List` — returns a new list with `f(x)` for each element.
+- `filter(f, items: List) -> List` — returns a new list with elements where `f(x)` is truthy.
+- `sorted(items: List, key = null) -> List` — returns a new sorted list using a stable bottom-up merge sort.
+- `items.sort(key = null)` — sorts `items` in place with the same stable bottom-up merge sort; returns `null`.
+
+Both `sorted` and `items.sort` evaluate `key` once per element and leave `items` unchanged if `key` or comparison traps (aside from explicit side effects performed inside `key`). In compiled files, only reachable prelude helpers are linked (modules that do not use the prelude produce identical encoded bytes, with no `<prelude>` file entry). In the REPL, the prelude is installed once on the first input; user definitions may shadow `map`, `filter` or `sorted` without breaking previously saved bindings. Prelude functions are marked `synthetic: true` in debug metadata; backtraces point from `<prelude>` back into the caller.
+
+```python
+var kareler := map(fn(x: int) -> int: x * x, [1, 2, 3, 4])      # [1, 4, 9, 16]
+var ciftler := filter(fn(x: int) -> bool: x % 2 == 0, kareler)   # [4, 16]
+var azalan := sorted(kareler, key = fn(x: int) -> int: -x)       # [16, 9, 4, 1]
+ciftler.sort(key = fn(x: int) -> int: -x)                        # ciftler == [16, 4]
+```
+
+For general-purpose use, `std.*` (file, time, math, string methods) is offered as a trusted namespace in the standalone runner (`efescript run`).
 
 ---
 

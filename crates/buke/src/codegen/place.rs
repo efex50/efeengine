@@ -13,9 +13,17 @@ use crate::abi;
 use crate::check::Symbol;
 use crate::metadata::SymbolId;
 
+/// Source of a cell-backed value root (`Local` in the active frame or `Capture` in `$env`).
+#[derive(Clone, Copy)]
+enum CellSource {
+    Local(u32),
+    Capture(u32),
+}
+
 /// Root storage or field projection of a writeback assignment chain.
 enum Place<'e> {
     Local(u32),
+    Cell(CellSource),
     Global(u32),
     Session(String),
     /// A statically typed class instance expression (mutable anchor; receiver evaluated once).
@@ -40,6 +48,7 @@ enum Place<'e> {
 #[derive(Clone, Copy)]
 enum RootHandle {
     Local(u16),
+    Cell(u16),
     Global(u32),
     Session(u16, u16),
     Item { col: u16, key: u16, is_list: bool },
@@ -92,7 +101,14 @@ impl FnGen<'_, '_, '_, '_> {
         } else {
             match &cur.kind {
                 ExprKind::Name(_) => match ck.symbol(cur.id) {
-                    Some(Symbol::Local(slot)) => Place::Local(*slot),
+                    Some(Symbol::Local(slot)) => {
+                        if self.local_info(*slot)?.in_cell {
+                            Place::Cell(CellSource::Local(*slot))
+                        } else {
+                            Place::Local(*slot)
+                        }
+                    }
+                    Some(Symbol::Capture { index, by_cell: true, .. }) => Place::Cell(CellSource::Capture(*index)),
                     Some(Symbol::Global(g)) => Place::Global(*g),
                     Some(Symbol::Session(name)) => Place::Session(name.clone()),
                     _ => return internal(cur.span, "assignment to an unresolved name"),
@@ -111,6 +127,7 @@ impl FnGen<'_, '_, '_, '_> {
                 | ExprKind::Call { .. }
                 | ExprKind::Attr(..)
                 | ExprKind::Super
+                | ExprKind::Fn(_)
                 | ExprKind::TypeTest { .. }
                 | ExprKind::Error => Place::TempAny(cur),
             }
@@ -206,6 +223,15 @@ impl FnGen<'_, '_, '_, '_> {
                 Some(Home::Any(r)) => Ok((RootHandle::Local(r), r)),
                 _ => internal(span, "expected an Any local for value writeback"),
             },
+            Place::Cell(src) => {
+                let cell_reg = match src {
+                    CellSource::Local(slot) => self.home_any_reg(slot, span)?,
+                    CellSource::Capture(idx) => self.read_capture_slot(idx)?,
+                };
+                self.loc(span);
+                let val = self.host_any("cell_get", &[HArg::R(cell_reg)])?;
+                Ok((RootHandle::Cell(cell_reg), val))
+            }
             Place::Global(g) => {
                 let r = self.global_get_any(g)?;
                 Ok((RootHandle::Global(g), r))
@@ -267,6 +293,10 @@ impl FnGen<'_, '_, '_, '_> {
                 if r != val {
                     self.b.mov(r, val);
                 }
+                Ok(())
+            }
+            RootHandle::Cell(cell_reg) => {
+                self.host("cell_set", &[HArg::R(cell_reg), HArg::R(val)])?;
                 Ok(())
             }
             RootHandle::Global(g) => {
