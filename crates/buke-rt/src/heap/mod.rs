@@ -1,18 +1,22 @@
 //! Per-module object heap: generational slots, quotas, pins, stats and scalar boxing.
 
 mod collection;
+pub(crate) mod object;
 mod operator;
 mod text;
 pub(crate) mod value;
 
+use std::sync::Arc;
+
 use buke::abi::{
-    MAX_SLOTS, T_BOOL, T_BYTES, T_DICT, T_ENTITY, T_FLOAT, T_FUNC, T_INT, T_LIST, T_NULL, T_STR, T_SYMBOL, T_VALUE, T_WEAK, Value, box_obj,
-    decode,
+    MAX_SLOTS, T_BOOL, T_BYTES, T_CELL, T_DICT, T_ENTITY, T_FLOAT, T_FUNC, T_INSTANCE, T_INT, T_LIST, T_NULL, T_STR, T_SYMBOL, T_VALUE,
+    T_WEAK, Value, box_obj, decode,
 };
-use buke::metadata::LayoutId;
+use buke::metadata::{ClassId, LayoutId, RuntimeMeta, TargetId};
 use efevm::Trap;
 
 pub use collection::{DictEntry, DictKey, DictObj};
+pub use object::{ClassEntry, ClassTables, InspectTarget};
 
 pub(crate) type R<T> = Result<T, Trap>;
 
@@ -72,6 +76,30 @@ pub enum HeapObj {
         layout: LayoutId,
         lanes: Box<[u64]>,
     },
+    /// Plain class instance; every field holds a traceable `Any`.
+    Instance {
+        class: ClassId,
+        fields: Box<[u64]>,
+    },
+    /// `@script` class instance with List-compatible storage (§4.5); every entry holds a traceable `Any`.
+    ScriptInstance {
+        class: ClassId,
+        fields: Vec<u64>,
+    },
+    /// Mutable lexical capture cell shared between an activation and closures.
+    Cell {
+        value: u64,
+    },
+    /// Function closure carrying its dynamic call target and traceable capture slots.
+    Closure {
+        target: TargetId,
+        captures: Box<[u64]>,
+    },
+    /// Instance method bound to a strong receiver handle.
+    BoundMethod {
+        receiver: u64,
+        target: TargetId,
+    },
 }
 
 fn obj_size(o: &HeapObj) -> usize {
@@ -82,6 +110,11 @@ fn obj_size(o: &HeapObj) -> usize {
         HeapObj::List(l) => OBJ_BASE + 8 * l.len(),
         HeapObj::Dict(d) => 2 * OBJ_BASE + 64 * d.len() + d.key_bytes(),
         HeapObj::Value { lanes, .. } => OBJ_BASE.saturating_add(lanes.len().saturating_mul(8)),
+        HeapObj::Instance { fields, .. } => OBJ_BASE.saturating_add(fields.len().saturating_mul(8)),
+        HeapObj::ScriptInstance { fields, .. } => OBJ_BASE.saturating_add(fields.len().saturating_mul(8)),
+        HeapObj::Cell { .. } => OBJ_BASE.saturating_add(8),
+        HeapObj::Closure { captures, .. } => OBJ_BASE.saturating_add(captures.len().saturating_mul(8)),
+        HeapObj::BoundMethod { .. } => OBJ_BASE.saturating_add(8),
     }
 }
 
@@ -132,6 +165,8 @@ pub struct BukeHeap {
     pub(crate) skipped: u64,
     pub(crate) retired: usize,
     pub(crate) freed_total: u64,
+    /// Cached symbol-to-slot class tables keyed by `Arc::ptr_eq` on the installed `RuntimeMeta`.
+    pub(crate) meta_cache: Option<(Arc<RuntimeMeta>, Arc<ClassTables>)>,
 }
 
 impl BukeHeap {
@@ -155,6 +190,7 @@ impl BukeHeap {
             skipped: 0,
             retired: 0,
             freed_total: 0,
+            meta_cache: None,
         };
         h.rearm();
         h
@@ -325,7 +361,7 @@ impl BukeHeap {
 
     pub(super) fn list_at_mut(&mut self, idx: u32) -> R<&mut Vec<u64>> {
         match self.obj_at_mut(idx)? {
-            HeapObj::List(l) => Ok(l),
+            HeapObj::List(l) | HeapObj::ScriptInstance { fields: l, .. } => Ok(l),
             _ => err("not a list"),
         }
     }
@@ -339,7 +375,7 @@ impl BukeHeap {
 
     pub(super) fn list_ref(&self, bits: u64) -> R<(u32, &Vec<u64>)> {
         match self.view(bits)? {
-            View::Obj(i, HeapObj::List(l)) => Ok((i, l)),
+            View::Obj(i, HeapObj::List(l) | HeapObj::ScriptInstance { fields: l, .. }) => Ok((i, l)),
             _ => err("not a list"),
         }
     }
@@ -377,8 +413,20 @@ impl BukeHeap {
             Ok(T_FUNC) => "function",
             Ok(T_WEAK) => "weak reference",
             Ok(T_VALUE) => "value",
+            Ok(T_INSTANCE) => "instance",
+            Ok(T_CELL) => "cell",
             _ => "invalid value",
         }
+    }
+
+    /// Display name for the type of `a`, resolving class names from `meta` when available.
+    pub fn type_name_with_meta(&self, a: u64, meta: Option<&RuntimeMeta>) -> String {
+        if let Ok(View::Obj(_, HeapObj::Instance { class, .. } | HeapObj::ScriptInstance { class, .. })) = self.view(a)
+            && let Some(name) = self.class_name(*class, meta)
+        {
+            return name.to_string();
+        }
+        self.type_name(a).to_string()
     }
 
     pub fn box_entity(&mut self, e: u64) -> R<u64> {
@@ -411,6 +459,9 @@ impl BukeHeap {
             View::Obj(_, HeapObj::List(_)) => T_LIST,
             View::Obj(_, HeapObj::Dict(_)) => T_DICT,
             View::Obj(_, HeapObj::Value { .. }) => T_VALUE,
+            View::Obj(_, HeapObj::Instance { .. } | HeapObj::ScriptInstance { .. }) => T_INSTANCE,
+            View::Obj(_, HeapObj::Cell { .. }) => T_CELL,
+            View::Obj(_, HeapObj::Closure { .. } | HeapObj::BoundMethod { .. }) => T_FUNC,
         })
     }
 
@@ -429,6 +480,9 @@ impl BukeHeap {
             View::Obj(_, HeapObj::List(l)) => !l.is_empty(),
             View::Obj(_, HeapObj::Dict(d)) => !d.is_empty(),
             View::Obj(_, HeapObj::Value { .. }) => true,
+            View::Obj(_, HeapObj::Instance { .. }) => true,
+            View::Obj(_, HeapObj::ScriptInstance { fields, .. }) => !fields.is_empty(),
+            View::Obj(_, HeapObj::Cell { .. } | HeapObj::Closure { .. } | HeapObj::BoundMethod { .. }) => true,
         })
     }
 }

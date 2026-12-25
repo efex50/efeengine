@@ -120,7 +120,7 @@ impl BukeHeap {
                 Ok(n as i64)
             }
             View::Obj(_, HeapObj::Bytes(b)) => Ok(b.len() as i64),
-            View::Obj(_, HeapObj::List(l)) => Ok(l.len() as i64),
+            View::Obj(_, HeapObj::List(l) | HeapObj::ScriptInstance { fields: l, .. }) => Ok(l.len() as i64),
             View::Obj(_, HeapObj::Dict(d)) => Ok(d.len() as i64),
             _ => err("object has no length"),
         }
@@ -128,7 +128,7 @@ impl BukeHeap {
 
     pub fn get_item(&mut self, a: u64, k: u64) -> R<u64> {
         match self.view(a)? {
-            View::Obj(_, HeapObj::List(l)) => {
+            View::Obj(_, HeapObj::List(l) | HeapObj::ScriptInstance { fields: l, .. }) => {
                 let i = self.expect_int(k, "list index")?;
                 match norm_index(i, l.len()).and_then(|j| l.get(j)) {
                     Some(&v) => Ok(v),
@@ -169,7 +169,7 @@ impl BukeHeap {
 
     pub fn set_item(&mut self, a: u64, k: u64, v: u64) -> R<()> {
         match self.view(a)? {
-            View::Obj(_, HeapObj::List(_)) => {
+            View::Obj(_, HeapObj::List(_) | HeapObj::ScriptInstance { .. }) => {
                 let i = self.expect_int(k, "list index")?;
                 self.list_set(a, i, v)
             }

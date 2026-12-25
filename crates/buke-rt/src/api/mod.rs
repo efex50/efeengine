@@ -7,6 +7,7 @@
 //! heap is over its soft threshold: [`crate::drive_gc`] then collects and resumes the same fiber.
 
 mod collection;
+mod object;
 mod scalar;
 mod text;
 mod value;
@@ -39,5 +40,6 @@ pub fn register_with_owner<H: BukeHost + 'static>(r: &mut HostRegistry<H>, owner
     collection::register_lists(r)?;
     collection::register_dicts(r)?;
     scalar::register_misc(r)?;
-    value::register(r)
+    value::register(r)?;
+    object::register(r)
 }

@@ -104,14 +104,14 @@ pub(super) fn register<H: BukeHost + 'static>(r: &mut HostRegistry<H>) -> Result
     reg(
         r,
         "get_attr",
-        "Read field `symbol` from a boxed value, boxing scalar or vector results.",
+        "Read field `symbol` from a boxed value or class instance; reading a method on an instance returns a bound method.",
         &[("value", T::I64), ("symbol", T::I32)],
         &[("result", T::I64)],
         |c, a, res| {
             let meta = c.host().buke_meta();
             let val = bits(a, 0)?;
             let sym = symbol_id_arg(a.i32(1)?)?;
-            let (v, ok) = call(c, |h| h.value_get_attr(val, sym, meta.as_deref()))?;
+            let (v, ok) = call(c, |h| h.get_attr(val, sym, meta.as_ref()))?;
             res.set_i64(0, v as i64)?;
             Ok(ok)
         },

@@ -235,6 +235,13 @@ impl BukeHeap {
         self.alloc(HeapObj::Str(s.into()))
     }
 
+    /// A new byte-buffer object (bounded by `max_string_bytes`).
+    pub fn alloc_bytes(&mut self, bytes: &[u8]) -> R<u64> {
+        self.check_str_len(bytes.len())?;
+        self.charge_n(bytes.len());
+        self.alloc(HeapObj::Bytes(bytes.to_vec()))
+    }
+
     pub(super) fn alloc_string(&mut self, s: String) -> R<u64> {
         self.check_str_len(s.len())?;
         self.charge_n(s.len());
@@ -355,7 +362,7 @@ impl BukeHeap {
                 out.push(&q)
             }
             View::Obj(_, HeapObj::Value { layout, lanes }) => fmt_value_into(meta, *layout, lanes, &mut |t| out.push(t), fmt_float),
-            View::Obj(i, HeapObj::List(l)) => {
+            View::Obj(i, HeapObj::List(l) | HeapObj::ScriptInstance { fields: l, .. }) => {
                 if path.contains(&i) || path.len() as u32 >= MAX_DEPTH {
                     return out.push("[...]");
                 }
@@ -387,6 +394,25 @@ impl BukeHeap {
                 path.pop();
                 out.push("}")
             }
+            View::Obj(_, HeapObj::Instance { class, .. }) => match self.class_name(*class, meta) {
+                Some(name) => {
+                    out.push("<")?;
+                    out.push(name)?;
+                    out.push(">")
+                }
+                None => out.push(&format!("<instance {}>", class.0)),
+            },
+            View::Obj(i, HeapObj::Cell { value }) => {
+                if path.contains(&i) || path.len() as u32 >= MAX_DEPTH {
+                    return out.push("<cell ...>");
+                }
+                path.push(i);
+                out.push("<cell ")?;
+                self.repr_into(*value, out, path, meta)?;
+                path.pop();
+                out.push(">")
+            }
+            View::Obj(_, HeapObj::Closure { .. } | HeapObj::BoundMethod { .. }) => out.push("<function>"),
         }
     }
 

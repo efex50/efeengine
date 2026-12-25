@@ -49,8 +49,24 @@ impl BukeHeap {
                     }
                 }
                 // Raw value lanes are never heap references, so the collector only marks the slot.
-                HeapObj::Value { .. } => {}
-                _ => {}
+                HeapObj::Value { .. } | HeapObj::Int64(_) | HeapObj::Entity(_) | HeapObj::Str(_) | HeapObj::Bytes(_) => {}
+                HeapObj::Instance { fields, .. } => {
+                    for &f in fields {
+                        self.mark_bits(f, &mut work);
+                    }
+                }
+                HeapObj::ScriptInstance { fields, .. } => {
+                    for &f in fields {
+                        self.mark_bits(f, &mut work);
+                    }
+                }
+                HeapObj::Cell { value } => self.mark_bits(*value, &mut work),
+                HeapObj::Closure { captures, .. } => {
+                    for &c in captures {
+                        self.mark_bits(c, &mut work);
+                    }
+                }
+                HeapObj::BoundMethod { receiver, .. } => self.mark_bits(*receiver, &mut work),
             }
             if let Some(s) = self.slots.get_mut(i as usize) {
                 s.obj = Some(obj);

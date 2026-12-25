@@ -7,7 +7,10 @@
 use std::sync::{Arc, Mutex};
 
 use efeengine_core::buke::abi::{self, *};
-use efeengine_core::buke::metadata::{LayoutId, RuntimeMeta, ValueLayout};
+use efeengine_core::buke::metadata::{
+    self as md, CallTarget, ClassDesc, ClassId, ClassKind, ContextKind, LayoutId, MethodDesc, RuntimeMeta, RuntimeType, SymbolId, TargetId,
+    ValueLayout,
+};
 use efeengine_core::efevm::ValType::{F32, I32, I64};
 use efeengine_core::efevm::*;
 use efeengine_core::prelude::*;
@@ -34,8 +37,12 @@ struct Gen {
     meta: Arc<RuntimeMeta>,
 }
 
+/// The one `$dyn` trampoline of every fuzz module, after its three imports and `frame`.
+const DYN_FUNC: u32 = 4;
+
 /// Real metadata for every module, so garbage also reaches the code behind the lookups: the
-/// vector layouts and a component with every kind of field.
+/// vector layouts, a component with every kind of field, a class with a subclass, a `@script`
+/// class, and a call target of every context kind.
 fn meta() -> Arc<RuntimeMeta> {
     let mut desc = StructDesc::new("Mixed", 32, 8)
         .field(FieldDesc::new("position", 0, Prim::F32, 2))
@@ -48,7 +55,25 @@ fn meta() -> Arc<RuntimeMeta> {
     let mut layouts = ValueLayout::synthetic_vecs().to_vec();
     layouts.push(ValueLayout::from_struct_desc(&desc));
     let symbols = ["x", "position", "hp", "alive", "tiles", "target", "speed", "nope"].map(String::from).to_vec();
-    Arc::new(RuntimeMeta { symbols, layouts, ..RuntimeMeta::default() })
+    let target = |context, captures| CallTarget { function: DYN_FUNC, min_args: 0, max_args: 2, context, captures };
+    let targets = vec![target(ContextKind::None, 0), target(ContextKind::Receiver, 0), target(ContextKind::Closure, 2)];
+    let field = |sym, slot, ty| md::FieldDesc { name: SymbolId(sym), ty, slot };
+    let base = vec![field(0, 0, RuntimeType::Any), field(2, 1, RuntimeType::Int), field(5, 2, RuntimeType::Class(ClassId(0)))];
+    let derived = [base.clone(), vec![field(1, 3, RuntimeType::Value(LayoutId(0))), field(6, 4, RuntimeType::Callable)]].concat();
+    let class = |parent, kind, fields| ClassDesc {
+        name: SymbolId(7),
+        parent,
+        kind,
+        fields,
+        methods: vec![MethodDesc { name: SymbolId(3), slot: 0, target: TargetId(1), declaring_class: ClassId(0) }],
+        constructor: TargetId(0),
+    };
+    let classes = vec![
+        class(None, ClassKind::Plain, base.clone()),
+        class(Some(ClassId(0)), ClassKind::Plain, derived),
+        class(None, ClassKind::Script, base),
+    ];
+    Arc::new(RuntimeMeta { symbols, layouts, classes, targets, ..RuntimeMeta::default() })
 }
 
 impl Gen {
@@ -74,7 +99,7 @@ impl Gen {
             let i = (self.rng.next() % self.pool.len() as u64) as usize;
             return self.pool[i];
         }
-        let kind = self.rng.next() % 7;
+        let kind = self.rng.next() % 11;
         let (a, b) = (self.rng.next(), self.rng.next());
         let Ok(h) = c.host().buke_heap() else { return NULL };
         let made = (|| -> Result<u64, Trap> {
@@ -106,6 +131,20 @@ impl Gen {
                     let id = (a % 4) as u32;
                     let lanes = self.meta.layouts[id as usize].elems.len();
                     h.value_box(LayoutId(id), &b.to_le_bytes().repeat(lanes), Some(&self.meta))?
+                }
+                6 | 7 => {
+                    let o = h.new_obj(ClassId((a % 3) as u32), Some(&self.meta))?;
+                    h.set_slot(o, 0, o, Some(&self.meta))?;
+                    o
+                }
+                8 => {
+                    let cl = h.closure_new(TargetId(2), 2, Some(&self.meta))?;
+                    h.closure_set(cl, (a % 2) as u32, cl)?;
+                    cl
+                }
+                9 => {
+                    let o = h.new_obj(ClassId((a % 3) as u32), Some(&self.meta))?;
+                    if b.is_multiple_of(2) { h.bind_method(o, SymbolId(3), Some(&self.meta))? } else { h.cell_new(o)? }
                 }
                 _ => {
                     let s = h.alloc_str("key")?;
@@ -142,6 +181,11 @@ fn fuzz_module(name: &str, params: &[ValType], results: &[ValType]) -> Module {
     f.ret(0);
     let id = mb.add_func(FuncType::new([F32], []), f);
     mb.export_func("frame", id);
+    let mut dynf = FunctionBuilder::new(2);
+    dynf.ret(0);
+    let dynf = mb.add_func(FuncType::new([I64, I64], [I64]), dynf);
+    assert_eq!(dynf, DYN_FUNC);
+    mb.table(vec![Some(dynf); 3]);
     mb.finish().unwrap()
 }
 
