@@ -9,6 +9,7 @@ use efevm::*;
 
 pub enum Obj {
     Str(String),
+    Bytes(Vec<u8>),
     List(Vec<u64>),
     Dict(Vec<(u64, u64)>),
     Int64(i64),
@@ -119,6 +120,7 @@ impl Heap {
             Value::Reserved(_) => -1,
             Value::Obj { .. } => match self.get(bits) {
                 Some(Obj::Str(_)) => abi::T_STR,
+                Some(Obj::Bytes(_)) => abi::T_BYTES,
                 Some(Obj::List(_)) => abi::T_LIST,
                 Some(Obj::Dict(_)) => abi::T_DICT,
                 Some(Obj::Int64(_)) => abi::T_INT,
@@ -153,6 +155,23 @@ impl Heap {
                         s.clone()
                     }
                 }
+                Some(Obj::Bytes(b)) => {
+                    if repr {
+                        let mut q = String::from("b'");
+                        for &x in b {
+                            match x {
+                                b'\\' => q.push_str("\\\\"),
+                                b'\'' => q.push_str("\\'"),
+                                0x20..=0x7e => q.push(x as char),
+                                _ => q.push_str(&format!("\\x{x:02x}")),
+                            }
+                        }
+                        q.push('\'');
+                        q
+                    } else {
+                        std::str::from_utf8(b).map(str::to_string).unwrap_or_else(|_| "<invalid utf-8>".into())
+                    }
+                }
                 Some(Obj::Int64(i)) => i.to_string(),
                 Some(Obj::Entity(e)) => format!("<entity {e:#x}>"),
                 Some(Obj::List(v)) => format!("[{}]", v.iter().map(|x| self.fmt(*x, true)).collect::<Vec<_>>().join(", ")),
@@ -175,6 +194,7 @@ impl Heap {
             Value::Int(i) => i != 0,
             Value::Obj { .. } => match self.get(bits) {
                 Some(Obj::Str(s)) => !s.is_empty(),
+                Some(Obj::Bytes(b)) => !b.is_empty(),
                 Some(Obj::List(v)) => !v.is_empty(),
                 Some(Obj::Dict(v)) => !v.is_empty(),
                 Some(Obj::Int64(i)) => *i != 0,
@@ -192,6 +212,7 @@ impl Heap {
         }
         match (self.get(a), self.get(b)) {
             (Some(Obj::Str(x)), Some(Obj::Str(y))) => x == y,
+            (Some(Obj::Bytes(x)), Some(Obj::Bytes(y))) => x == y,
             (Some(Obj::List(x)), Some(Obj::List(y))) => x.len() == y.len() && x.iter().zip(y).all(|(p, q)| self.eq(*p, *q)),
             (Some(Obj::Entity(x)), Some(Obj::Entity(y))) => x == y,
             (None, None) => a == b,
@@ -479,6 +500,13 @@ pub fn registry() -> HostRegistry<Heap> {
         None => trap("expected a str"),
     });
     reg(&mut r, "to_str", |h, _, a, o| {
+        if let Some(Obj::Bytes(b)) = h.get(a[0]) {
+            let Ok(s) = std::str::from_utf8(b).map(str::to_string) else {
+                return trap("bytes value is not valid UTF-8");
+            };
+            o[0] = h.new_str(s);
+            return Ok(HostOk::Continue);
+        }
         let s = h.fmt(a[0], false);
         o[0] = h.new_str(s);
         Ok(HostOk::Continue)
@@ -527,6 +555,10 @@ pub fn registry() -> HostRegistry<Heap> {
             o[0] = s.chars().count() as u64;
             Ok(HostOk::Continue)
         }
+        Some(Obj::Bytes(b)) => {
+            o[0] = b.len() as u64;
+            Ok(HostOk::Continue)
+        }
         Some(Obj::List(v)) => {
             o[0] = v.len() as u64;
             Ok(HostOk::Continue)
@@ -554,6 +586,10 @@ pub fn registry() -> HostRegistry<Heap> {
                 let c: String = s.chars().skip(i).take(1).collect();
                 h.new_str(c)
             }
+            Some(Obj::Bytes(b)) => {
+                let i = idx(h, b.len())?;
+                h.box_int(i64::from(b[i]))
+            }
             _ => return trap("cannot index this value"),
         };
         Ok(HostOk::Continue)
@@ -564,7 +600,22 @@ pub fn registry() -> HostRegistry<Heap> {
             _ => Vec::new(),
         };
         let i = h.as_int(a[1]);
+        let byte_val = h.as_int(a[2]);
         match h.objs.get_mut(abi_slot(a[0])) {
+            Some(Obj::Bytes(b)) => {
+                let n = b.len() as i64;
+                let (Some(i), Some(v)) = (i, byte_val) else {
+                    return trap("bytes index and value must be ints");
+                };
+                if !(-n..n).contains(&i) {
+                    return trap("bytes index out of range");
+                }
+                if !(0..=255).contains(&v) {
+                    return trap("bytes value must be in 0..=255");
+                }
+                b[((i + n) % n) as usize] = v as u8;
+                Ok(HostOk::Continue)
+            }
             Some(Obj::List(v)) => {
                 let n = v.len() as i64;
                 match i {
@@ -588,6 +639,10 @@ pub fn registry() -> HostRegistry<Heap> {
     reg(&mut r, "iter_len", |h, _, a, o| match h.get(a[0]) {
         Some(Obj::Str(s)) => {
             o[0] = s.chars().count() as u64;
+            Ok(HostOk::Continue)
+        }
+        Some(Obj::Bytes(b)) => {
+            o[0] = b.len() as u64;
             Ok(HostOk::Continue)
         }
         Some(Obj::List(v)) => {
@@ -615,6 +670,10 @@ pub fn registry() -> HostRegistry<Heap> {
                 let c: String = s.chars().skip(i).take(1).collect();
                 h.new_str(c)
             }
+            Some(Obj::Bytes(b)) => match b.get(i) {
+                Some(&x) => h.box_int(i64::from(x)),
+                None => return trap("index out of range"),
+            },
             _ => return trap("not iterable"),
         };
         Ok(HostOk::Continue)
@@ -926,6 +985,63 @@ pub fn registry() -> HostRegistry<Heap> {
     reg(&mut r, "closure_get", |_, _, _, _| trap("closure_get not implemented in toy host"));
     reg(&mut r, "resolve_call", |_, _, _, _| trap("resolve_call not implemented in toy host"));
     reg(&mut r, "resolve_attr_call", |_, _, _, _| trap("resolve_attr_call not implemented in toy host"));
+    reg(&mut r, "bytes_new", |h, _, a, o| {
+        let n = a[0] as i64;
+        if n < 0 {
+            return trap("bytes length cannot be negative");
+        }
+        o[0] = h.alloc(Obj::Bytes(vec![0u8; n as usize]));
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "bytes_from_str", |h, _, a, o| match h.str_of(a[0]) {
+        Some(s) => {
+            let data = s.as_bytes().to_vec();
+            o[0] = h.alloc(Obj::Bytes(data));
+            Ok(HostOk::Continue)
+        }
+        None => trap("not a str"),
+    });
+    reg(&mut r, "bytes_import", |h, c, a, o| {
+        let n = a[1] as i64;
+        if n < 0 {
+            return trap("bytes length cannot be negative");
+        }
+        let data = c.read_bytes(GuestSlice::new(a[0], n as u64))?;
+        o[0] = h.alloc(Obj::Bytes(data));
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "bytes_export", |h, c, a, o| {
+        let cap = a[2] as i64;
+        if cap < 0 {
+            return trap("bytes capacity cannot be negative");
+        }
+        let Some(Obj::Bytes(b)) = h.get(a[0]) else {
+            return trap("not bytes");
+        };
+        let full = b.len();
+        if (full as u64) <= (cap as u64) {
+            let data = b.clone();
+            c.write_bytes(a[1], &data)?;
+        } else {
+            c.write_bytes(a[1], &[])?;
+        }
+        o[0] = full as u64;
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "bytes_update", |h, c, a, _| {
+        let n = a[2] as i64;
+        if n < 0 {
+            return trap("bytes length cannot be negative");
+        }
+        let data = c.read_bytes(GuestSlice::new(a[1], n as u64))?;
+        match h.objs.get_mut(abi_slot(a[0])) {
+            Some(Obj::Bytes(b)) => {
+                *b = data;
+                Ok(HostOk::Continue)
+            }
+            _ => trap("not bytes"),
+        }
+    });
 
     // engine.test.*
     r.register(
@@ -1076,6 +1192,7 @@ fn register_fake_engine(r: &mut HostRegistry<Heap>) {
         .field(FieldDesc::new("position", 0, Prim::F32, 2))
         .field(FieldDesc::new("rotation", 8, Prim::F32, 1))
         .field(FieldDesc::new("scale", 12, Prim::F32, 2));
+    t.owner = "engine".into();
     t.component = Some(1);
     r.register_type(t).unwrap();
     let mut m = StructDesc::new("Mixed", 40, 8)

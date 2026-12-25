@@ -244,7 +244,7 @@ fn compile_checked(
     let interface = match mod_id {
         Some(id) => {
             let wrappers: Vec<u32> = provide_pos.iter().map(|p| nimp.saturating_add(crate::num::u32_of(*p))).collect();
-            mod_decls::interface(&ck.program, id, &wrappers).map_err(|e| internal_error(src, e))?
+            mod_decls::interface(&ck.program, api, id, &wrappers).map_err(|e| internal_error(src, e))?
         }
         None => None,
     };

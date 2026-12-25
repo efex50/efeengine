@@ -700,12 +700,25 @@ impl Scripting {
         game.types = full.types.iter().filter(|t| !owners.contains(t.owner.as_str())).cloned().collect();
         game.functions = full.functions.iter().filter(|f| keep.contains(f.namespace.as_str())).cloned().collect();
         game.events = full.events.iter().filter(|e| keep.contains(e.namespace.as_str())).cloned().collect();
-        let deps: Vec<ApiIndex> = m
+        let mut deps: Vec<ApiIndex> = m
             .dependencies
             .iter()
             .filter_map(|d| self.modules.iter().find(|x| x.loaded && x.name == d.id))
             .map(|x| efa::mod_folder::mod_index(&x.module, &x.name, x.version, &x.doc))
             .collect();
+        // Reuse the live registry's canonical `BukeVec2`/`3`/`4` descriptor when independent mods
+        // each emitted their own identical copy, so `ApiIndex::merge` does not treat them as a clash.
+        for dep in &mut deps {
+            for ty in &mut dep.types {
+                if super::mods::is_canonical_wire_vec(ty)
+                    && let Some(reg) = self.registry.struct_type(&ty.name)
+                    && super::mods::is_canonical_wire_vec(reg)
+                    && super::mods::same_layout(reg, ty)
+                {
+                    *ty = reg.clone();
+                }
+            }
+        }
         let mut parts: Vec<&ApiIndex> = vec![&game];
         parts.extend(deps.iter());
         ApiIndex::merge(&parts).map_err(|e| ModError::Build(e.to_string()))

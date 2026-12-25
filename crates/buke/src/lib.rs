@@ -101,7 +101,10 @@ fn analyze_in(src: &str, api: &ApiIndex, session: Option<&SessionEnv>, mod_id: O
         && !diagnostics.iter().any(Diagnostic::is_error)
     {
         match mod_decls::augment(api, &parsed.program, id) {
-            Ok(ix) => local = Some(ix),
+            Ok(ix) => {
+                diagnostics.extend(mod_decls::validate_provides(&parsed.program, &ix, id));
+                local = Some(ix);
+            }
             Err(d) => diagnostics.extend(d),
         }
     }

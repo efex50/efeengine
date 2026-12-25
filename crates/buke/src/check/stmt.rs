@@ -400,9 +400,10 @@ impl Checker<'_> {
                     Type::List(t) => ((**t).clone(), Type::Any),
                     Type::Dict(k, v) => ((**k).clone(), (**v).clone()),
                     Type::Str => (Type::Str, Type::Any),
+                    Type::Bytes => (Type::Int, Type::Any),
                     Type::Any => (Type::Any, Type::Any),
                     other => {
-                        self.error(iter.span, format!("`{other}` is not iterable (expected a List, Dict or str)"));
+                        self.error(iter.span, format!("`{other}` is not iterable (expected a List, Dict, str or bytes)"));
                         (Type::Any, Type::Any)
                     }
                 };

@@ -66,6 +66,37 @@ impl FnGen<'_, '_, '_> {
                 self.loc(sp);
                 Ok(V::A(self.stringify(v, &t)?))
             }
+            Builtin::Bytes => {
+                let t = ty_of(0);
+                let v = self.lower(&args[0].value)?;
+                self.loc(sp);
+                match (&t, v) {
+                    (Type::Int, V::I(n)) => Ok(V::A(self.host_any("bytes_new", &[HArg::R(n)])?)),
+                    (Type::Str, V::A(s)) => Ok(V::A(self.host_any("bytes_from_str", &[HArg::R(s)])?)),
+                    (Type::Any, V::A(a)) => {
+                        let d = self.any()?;
+                        self.b.const_i64(d, abi::NULL.cast_signed());
+                        let m = self.mark();
+                        let is_str = self.b.new_label();
+                        let done = self.b.new_label();
+                        let ty = self.host_raw("type_of", &[HArg::R(a)])?;
+                        let ti = self.c32(abi::T_INT)?;
+                        let cmp = self.bin(Op::I32Ne, ty, ti)?;
+                        self.b.br_if(cmp, is_str);
+                        let n = self.unbox_int(a)?;
+                        let b1 = self.host_any("bytes_new", &[HArg::R(n)])?;
+                        self.b.mov(d, b1);
+                        self.b.jmp(done);
+                        self.b.bind(is_str);
+                        let b2 = self.host_any("bytes_from_str", &[HArg::R(a)])?;
+                        self.b.mov(d, b2);
+                        self.b.bind(done);
+                        self.release(m);
+                        Ok(V::A(d))
+                    }
+                    _ => err(sp, format!("`bytes` expects an int or str, found `{t}`")),
+                }
+            }
             Builtin::Int => {
                 let t = ty_of(0);
                 let v = self.lower(&args[0].value)?;
@@ -122,6 +153,7 @@ impl FnGen<'_, '_, '_> {
                     Type::Int => Some(abi::T_INT),
                     Type::Float => Some(abi::T_FLOAT),
                     Type::Str => Some(abi::T_STR),
+                    Type::Bytes => Some(abi::T_BYTES),
                     Type::List(_) => Some(abi::T_LIST),
                     Type::Dict(..) => Some(abi::T_DICT),
                     Type::Entity => Some(abi::T_ENTITY),

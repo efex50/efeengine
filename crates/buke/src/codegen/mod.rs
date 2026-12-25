@@ -26,12 +26,14 @@
 //!   `select`), which covers every f64 operation whose result is boxed.
 
 mod binder;
+mod bridge;
 mod call;
 mod entry;
 mod expr;
 mod fstr;
 mod ops;
 mod place;
+mod provide;
 mod shared;
 mod stmt;
 
@@ -382,6 +384,11 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
                     let name = match code {
                         abi::T_STR => "str_len",
                         abi::T_LIST => "list_len",
+                        abi::T_BYTES => {
+                            self.host("bytes_export", &[HArg::R(d.a), HArg::I64(0), HArg::I64(0)])?;
+                            self.b.unreachable();
+                            continue;
+                        }
                         _ => "dict_len",
                     };
                     self.host(name, &[HArg::R(d.a)])?;

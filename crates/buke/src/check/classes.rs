@@ -10,7 +10,7 @@ use crate::metadata::{ClassId, ClassKind, SymbolId, TargetId};
 use std::collections::HashSet;
 
 /// Reserved type names that cannot be shadowed by a plain class declaration.
-const BUILTIN_TYPE_NAMES: &[&str] = &["int", "float", "bool", "str", "Entity", "Vec2", "Vec3", "Vec4", "Any", "List", "Dict"];
+const BUILTIN_TYPE_NAMES: &[&str] = &["int", "float", "bool", "str", "bytes", "Entity", "Vec2", "Vec3", "Vec4", "Any", "List", "Dict"];
 
 /// Resolved table of all plain classes in a program, ready for P7 lowering.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -187,6 +187,7 @@ pub enum TypeTestTarget {
     Float,
     Bool,
     Str,
+    Bytes,
     Entity,
     Vec2,
     VecN(u8),
@@ -956,6 +957,7 @@ impl Checker<'_> {
             TypeKind::Float => Some(TypeTestTarget::Float),
             TypeKind::Bool => Some(TypeTestTarget::Bool),
             TypeKind::Str => Some(TypeTestTarget::Str),
+            TypeKind::Bytes => Some(TypeTestTarget::Bytes),
             TypeKind::Entity => Some(TypeTestTarget::Entity),
             TypeKind::Vec2 => Some(TypeTestTarget::Vec2),
             TypeKind::Vec3 => Some(TypeTestTarget::VecN(3)),

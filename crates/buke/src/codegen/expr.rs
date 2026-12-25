@@ -6,7 +6,6 @@ use crate::abi;
 use crate::ast::Arg as AstArg;
 use crate::check::{ArgSource, Symbol};
 use crate::structs;
-use efevm::ApiType;
 
 impl<'c> FnGen<'_, '_, 'c> {
     // ---- entry points ----------------------------------------------------------------------
@@ -42,7 +41,7 @@ impl<'c> FnGen<'_, '_, 'c> {
     }
 
     #[expect(clippy::indexing_slicing, reason = "function indices are handed out by the checker for this list")]
-    fn local_info(&self, slot: u32) -> CResult<&'c LocalInfo> {
+    pub(super) fn local_info(&self, slot: u32) -> CResult<&'c LocalInfo> {
         let ck = self.ck;
         let locals: &'c [LocalInfo] = match self.body {
             Body::User(i) => &ck.funcs[i].locals,
@@ -403,6 +402,12 @@ impl<'c> FnGen<'_, '_, 'c> {
                 self.loc(e.span);
                 Ok(V::A(self.host_any("get_item", &[HArg::R(o), HArg::R(kb)])?))
             }
+            Type::Bytes => {
+                let kb = self.gen_boxed(idx, &Type::Int)?;
+                self.loc(e.span);
+                let x = self.host_any("get_item", &[HArg::R(o), HArg::R(kb)])?;
+                Ok(V::I(self.unbox_int(x)?))
+            }
             _ => {
                 let kb = self.gen_boxed(idx, &Type::Any)?;
                 self.loc(e.span);
@@ -516,81 +521,10 @@ impl<'c> FnGen<'_, '_, 'c> {
     }
 
     fn gen_engine(&mut self, e: &Expr, ns: &str, name: &str, args: &[AstArg]) -> CResult<V> {
-        let Some(f) = self.sh.api.function(ns, name) else {
-            return err(e.span, format!("unknown engine function `{ns}.{name}`"));
-        };
-        let f: HostFn = f.clone();
         if structs::is_binder(ns, name) {
             return self.gen_binder(e, ns, name, args);
         }
-        let key = self.sh.imports.api_key(ns, name, e.span)?;
-        let nstr = crate::num::i64_of(f.params.iter().filter(|p| p.ty == ApiType::Str).count().max(1));
-        let cap = BRIDGE_CAP.checked_div(nstr).unwrap_or(0);
-        let mut str_seen = 0i64;
-        let mut slots: Vec<HArg> = Vec::new();
-        for (p, a) in f.params.iter().zip(args) {
-            let ex = &a.value;
-            match &p.ty {
-                ApiType::I32 => {
-                    let r = self.gen_as(ex, &Type::Int)?.reg(e.span)?;
-                    slots.push(HArg::R(self.un(Op::I32WrapI64, r)?));
-                }
-                ApiType::I64 => slots.push(HArg::R(self.gen_as(ex, &Type::Int)?.reg(e.span)?)),
-                ApiType::Entity => slots.push(HArg::R(self.gen_as(ex, &Type::Entity)?.reg(e.span)?)),
-                ApiType::Bool => slots.push(HArg::R(self.gen_as(ex, &Type::Bool)?.reg(e.span)?)),
-                ApiType::F32 => {
-                    let r = self.gen_as(ex, &Type::Float)?.reg(e.span)?;
-                    slots.push(HArg::R(self.un(Op::F32DemoteF64, r)?));
-                }
-                ApiType::F64 => slots.push(HArg::R(self.gen_as(ex, &Type::Float)?.reg(e.span)?)),
-                ApiType::Str => {
-                    let s = self.gen_as(ex, &Type::Str)?.reg(e.span)?;
-                    let base = BRIDGE_PTR.saturating_add(str_seen.saturating_mul(cap));
-                    str_seen = str_seen.saturating_add(1);
-                    self.loc(e.span);
-                    let n = self.host_raw("str_export", &[HArg::R(s), HArg::I64(base), HArg::I64(cap)])?;
-                    let m = self.mark();
-                    let capr = self.c64(cap)?;
-                    let big = self.bin(Op::I64GtU, n, capr)?;
-                    let l = self.defer(TrapKind::Code(abi::TRAP_STR_TOO_LONG), 0, 0);
-                    self.b.br_if(big, l);
-                    self.release(m);
-                    slots.push(HArg::I64(base));
-                    slots.push(HArg::R(n));
-                }
-                ApiType::Ptr | ApiType::Bytes | ApiType::Struct(_) => {
-                    return err(e.span, format!("parameter `{}` of `{ns}.{name}` is not supported in B1", p.name));
-                }
-            }
-        }
-        self.loc(e.span);
-        let nres: usize = f.results.iter().map(|r| r.ty.lower().len()).sum();
-        let w = self.call_import(key, &slots, nres, &[]);
-        match f.results.first() {
-            None => Ok(V::Void),
-            Some(r) => match &r.ty {
-                ApiType::I32 => Ok(V::I(self.un(Op::I64ExtendI32S, w)?)),
-                ApiType::F32 => Ok(V::F(self.un(Op::F64PromoteF32, w)?)),
-                ApiType::F64 => {
-                    let d = self.raw()?;
-                    self.b.mov(d, w);
-                    Ok(V::F(d))
-                }
-                ApiType::Bool => {
-                    let d = self.raw()?;
-                    self.b.mov(d, w);
-                    Ok(V::B(d))
-                }
-                ApiType::I64 | ApiType::Entity => {
-                    let d = self.raw()?;
-                    self.b.mov(d, w);
-                    Ok(V::I(d))
-                }
-                ApiType::Ptr | ApiType::Str | ApiType::Bytes | ApiType::Struct(_) => {
-                    err(e.span, format!("`{ns}.{name}` returns a type that is not supported in B1"))
-                }
-            },
-        }
+        self.gen_engine_call(e, ns, name, args)
     }
 
     /// Unused helper kept private to this module so the binop mapping stays in one place.

@@ -24,14 +24,12 @@ impl FnGen<'_, '_, '_> {
                 (&[], 3, name, self.sh.types.add(ty))
             }
             Body::Provide(k) => {
-                let Some(p) = ck.program.provides.get(k) else {
-                    return internal(self.span, "unknown provide");
-                };
-                self.span = p.span;
-                let params: Vec<ValType> = p.params.iter().flat_map(|(_, t)| t.api().lower().iter().copied()).collect();
-                let results: Vec<ValType> = p.ret.iter().flat_map(|t| t.api().lower().iter().copied()).collect();
-                let n = params.len();
-                (&[], n, format!("{}$provide", p.name), self.sh.types.add(FuncType::new(params, results)))
+                if let Some(p) = ck.program.provides.get(k) {
+                    self.span = p.span;
+                }
+                let (name, ty) = self.provide_func_type(k)?;
+                let n = ty.params.len();
+                (&[], n, name, self.sh.types.add(ty))
             }
         };
         self.setup_locals(locals, nparams)?;
@@ -77,7 +75,7 @@ impl FnGen<'_, '_, '_> {
                     let flag = if matches!(l.ty, Type::OptStruct(_)) { self.raw()? } else { NOFLAG };
                     Home::Struct(base, crate::num::u16_of(n), flag)
                 }
-                Type::Any | Type::Null | Type::Void | Type::Str | Type::List(_) | Type::Dict(..) | Type::Class(_) => {
+                Type::Any | Type::Null | Type::Void | Type::Str | Type::Bytes | Type::List(_) | Type::Dict(..) | Type::Class(_) => {
                     if l.is_param && slot < nparams {
                         Home::Any(self.lay.any_base.saturating_add(crate::num::u16_of(slot)))
                     } else {
@@ -137,7 +135,7 @@ impl FnGen<'_, '_, '_> {
                     // Drop the boxed handle now that raw lanes hold the value.
                     self.b.const_i64(arrival, abi::NULL.cast_signed());
                 }
-                (ty @ (Type::Str | Type::List(_) | Type::Dict(..)), _) => {
+                (ty @ (Type::Str | Type::Bytes | Type::List(_) | Type::Dict(..)), _) => {
                     let ty = ty.clone();
                     self.coerce(V::A(arrival), &Type::Any, &ty)?;
                 }
@@ -169,6 +167,7 @@ impl FnGen<'_, '_, '_> {
             let m = self.mark();
             let v = match &gi.ty {
                 Type::Str => Some(self.str_const("")?),
+                Type::Bytes => Some(self.host_any("bytes_new", &[HArg::I64(0)])?),
                 Type::List(_) => Some(self.host_any("list_new", &[HArg::I64(0)])?),
                 Type::Dict(..) => Some(self.host_any("dict_new", &[HArg::I64(0)])?),
                 Type::Vec2 | Type::VecN(_) | Type::Struct(_) => {
@@ -243,94 +242,6 @@ impl FnGen<'_, '_, '_> {
             self.call_func(u, &[state, ent, dt])?;
         }
         self.b.ret(state);
-        Ok(())
-    }
-
-    #[expect(
-        clippy::indexing_slicing,
-        reason = "positions are bounded by the list `slots` was sized from; indices were produced from this list, or it was sized to match"
-    )]
-    /// The `@provide` wrapper: boxes the typed arguments, calls the Buke function and unboxes
-    /// its result. `str` arguments arrive as `(ptr, len)` into the scratch region, which the
-    /// function's own struct marshalling reuses, so they are copied into the heap first.
-    fn gen_provide(&mut self, k: usize) -> CResult<()> {
-        let ck = self.ck;
-        let Some(info) = ck.program.provides.get(k) else {
-            return internal(self.span, "unknown provide");
-        };
-        let Some(pos) = ck.func_by_name(&info.name) else {
-            return internal(self.span, "missing provided function");
-        };
-        self.loc(info.span);
-        // the raw arguments must not stay in Any registers
-        let nslots: usize = info.params.iter().map(|(_, t)| t.api().lower().len()).sum();
-        let mut slots = Vec::with_capacity(nslots);
-        for i in 0..nslots {
-            let arrival = self.lay.any_base.saturating_add(crate::num::u16_of(i));
-            let r = self.raw()?;
-            self.b.mov(r, arrival);
-            self.b.const_i64(arrival, abi::NULL.cast_signed());
-            slots.push(r);
-        }
-        let mut boxed = vec![0u16; info.params.len()];
-        for strings in [true, false] {
-            let mut s: usize = 0;
-            for (i, (_, ty)) in info.params.iter().enumerate() {
-                let at = s;
-                s = s.saturating_add(ty.api().lower().len());
-                if (*ty == AbiTy::Str) != strings {
-                    continue;
-                }
-                let r = slots[at];
-                boxed[i] = match ty {
-                    AbiTy::Str => self.host_any("str_lit", &[HArg::R(r), HArg::R(slots[at.saturating_add(1)])])?,
-                    AbiTy::I64 => self.box_int(r)?,
-                    AbiTy::I32 => {
-                        let x = self.un(Op::I64ExtendI32S, r)?;
-                        self.box_int(x)?
-                    }
-                    AbiTy::U32 => {
-                        let x = self.un(Op::I64ExtendI32U, r)?;
-                        self.box_int(x)?
-                    }
-                    AbiTy::F64 => self.box_float(r)?,
-                    AbiTy::F32 => {
-                        let x = self.un(Op::F64PromoteF32, r)?;
-                        self.box_float(x)?
-                    }
-                    AbiTy::Bool => {
-                        let zero = self.c32(0)?;
-                        let x = self.bin(Op::I32Ne, r, zero)?;
-                        self.box_bool(x)?
-                    }
-                    AbiTy::Entity => self.box_entity(r)?,
-                };
-            }
-        }
-        let res = self.call_func(crate::num::u32_of(pos), &boxed)?;
-        let out = match info.ret {
-            None => 0,
-            Some(AbiTy::I64) => self.unbox_int(res)?,
-            Some(t @ (AbiTy::I32 | AbiTy::U32)) => {
-                let v = self.unbox_int(res)?;
-                let low = self.un(Op::I32WrapI64, v)?;
-                let extend = if t == AbiTy::I32 { Op::I64ExtendI32S } else { Op::I64ExtendI32U };
-                let back = self.un(extend, low)?;
-                let differs = self.bin(Op::I64Ne, back, v)?;
-                let l = self.defer(TrapKind::Code(abi::TRAP_PROVIDE_RANGE), 0, 0);
-                self.b.br_if(differs, l);
-                low
-            }
-            Some(AbiTy::F64) => self.unbox_float(res)?,
-            Some(AbiTy::F32) => {
-                let v = self.unbox_float(res)?;
-                self.un(Op::F32DemoteF64, v)?
-            }
-            Some(AbiTy::Bool) => self.unbox_bool(res)?,
-            Some(AbiTy::Entity) => self.unbox_entity(res)?,
-            Some(AbiTy::Str) => return internal(self.span, "a provide cannot return a str"),
-        };
-        self.b.ret(out);
         Ok(())
     }
 

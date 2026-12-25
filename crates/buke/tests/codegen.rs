@@ -155,6 +155,7 @@ fn nan_is_canonicalized_when_boxed() {
         .map(|o| match o {
             Obj::List(v) => format!("list{}", v.len()),
             Obj::Str(_) => "str".into(),
+            Obj::Bytes(_) => "bytes".into(),
             Obj::Dict(_) => "dict".into(),
             Obj::Int64(_) => "i64".into(),
             Obj::Entity(_) => "ent".into(),

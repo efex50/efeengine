@@ -136,6 +136,7 @@ impl FnGen<'_, '_, '_> {
                     Type::List(t) => (**t).clone(),
                     Type::Dict(k, _) => (**k).clone(),
                     Type::Str => Type::Str,
+                    Type::Bytes => Type::Int,
                     _ => Type::Any,
                 };
                 let val_ty = match &it {
@@ -357,6 +358,7 @@ impl FnGen<'_, '_, '_> {
             Type::Float => V::F(self.cf64(0.0)?),
             Type::Bool => V::B(self.c32(0)?),
             Type::Str => V::A(self.str_const("")?),
+            Type::Bytes => V::A(self.host_any("bytes_new", &[HArg::I64(0)])?),
             Type::List(_) => V::A(self.host_any("list_new", &[HArg::I64(0)])?),
             Type::Dict(..) => V::A(self.host_any("dict_new", &[HArg::I64(0)])?),
             Type::Vec2 => {
@@ -412,7 +414,7 @@ impl FnGen<'_, '_, '_> {
         }
     }
 
-    fn store_global(&mut self, g: u32, v: V, ty: &Type) -> CResult<()> {
+    pub(super) fn store_global(&mut self, g: u32, v: V, ty: &Type) -> CResult<()> {
         let r = if ty.is_value() { self.box_v(v, ty)? } else { v.reg(self.span)? };
         self.b.global_set(g, r);
         Ok(())
@@ -436,7 +438,7 @@ impl FnGen<'_, '_, '_> {
             V::M(_, n) => Type::VecN(n),
             V::S(..) => hint.clone(),
             V::A(_) => {
-                if matches!(hint, Type::Str | Type::List(_) | Type::Dict(..)) {
+                if matches!(hint, Type::Str | Type::Bytes | Type::List(_) | Type::Dict(..)) {
                     hint.clone()
                 } else {
                     Type::Any

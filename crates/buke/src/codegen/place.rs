@@ -173,6 +173,7 @@ impl FnGen<'_, '_, '_> {
                     | Type::Float
                     | Type::Bool
                     | Type::Str
+                    | Type::Bytes
                     | Type::Entity
                     | Type::Vec2
                     | Type::VecN(_)

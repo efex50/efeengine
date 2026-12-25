@@ -310,6 +310,7 @@ impl FnGen<'_, '_, '_> {
                 | Type::Float
                 | Type::Bool
                 | Type::Str
+                | Type::Bytes
                 | Type::Entity
                 | Type::Vec2
                 | Type::VecN(_)
@@ -438,6 +439,11 @@ impl FnGen<'_, '_, '_> {
             (Type::Any | Type::Null, Type::Str) => {
                 let r = v.reg(sp)?;
                 self.check_kind(r, abi::T_STR)?;
+                Ok(v)
+            }
+            (Type::Any | Type::Null, Type::Bytes) => {
+                let r = v.reg(sp)?;
+                self.check_kind(r, abi::T_BYTES)?;
                 Ok(v)
             }
             (Type::Any | Type::Null, Type::List(_)) => {

@@ -392,6 +392,10 @@ impl Checker<'_> {
                 self.coerce(idx, idx_ty, &Type::Int);
                 Type::Str
             }
+            Type::Bytes => {
+                self.coerce(idx, idx_ty, &Type::Int);
+                Type::Int
+            }
             Type::Any => {
                 self.coerce(idx, idx_ty, &Type::Any);
                 Type::Any

@@ -23,7 +23,7 @@ crates/buke/
 ├── structure.md             # this file
 ├── src/
 │   ├── lib.rs               # entry points: `compile`, `check_source`, `check_session`, `analyze`, `check_input`; module list and re-exports
-│   ├── abi.rs               # NaN-box `Any` layout, type (`T_VALUE`) and operator codes, lane buffer constants (`LANE_BUF_PTR`/`LANE_BUF_CAP`/`MAX_VALUE_LANES`), `RootMaps` (GC root maps), `HostFuncDesc` / `HOST_FUNCS` / `HOST_FUNC_SIGS` (lowered signatures and result-root masks of the 51 `buke.*` host functions), trap codes
+│   ├── abi.rs               # NaN-box `Any` layout, type (`T_VALUE`) and operator codes, lane buffer constants (`LANE_BUF_PTR`/`LANE_BUF_CAP`/`MAX_VALUE_LANES`), `RootMaps` (GC root maps), `HostFuncDesc` / `HOST_FUNCS` / `HOST_FUNC_SIGS` (lowered signatures and result-root masks of the 72 `buke.*` host functions), trap codes
 │   ├── metadata/            # shared runtime/debug metadata below `check` and `codegen` (`mod.rs`: ID newtypes, `RuntimeMeta`, `ValueLayout` for `Vec2`/`Vec3`/`Vec4` and `StructDesc`, `ClassDesc`, `CallTarget`, `DebugInfo`; `codec.rs`: `BKRM` v1/v2 encoder/decoder; `validate.rs`: bounds and class-graph checks)
 │   ├── completeness.rs      # `InputStatus` and `check_input`: lexer-based completeness and auto-indent check for multi-line REPL input
 │   ├── diag.rs              # `Span`, `Diagnostic`, caret rendering, `BukeError`
@@ -31,9 +31,9 @@ crates/buke/
 │   ├── lexer/               # indentation-aware lexer (`mod.rs`: tokens and main scanner; `fstr.rs`: f-string scanning; `tests.rs`)
 │   ├── ast.rs               # syntax tree types (including `ClassDecl.base`, `ExprKind::Super`, `ExprKind::TypeTest`)
 │   ├── parser/              # error-recovering parser (keeps going after a bad statement and reports every error it finds) (`mod.rs`: state and recovery; `stmt.rs`: statements, `class A(B):`; `expr.rs`: expressions, `super`, `is`/`is not` type tests)
-│   ├── class/               # class passes before checking (`mod.rs`: dispatch and tests; `plain.rs`: plain-class hierarchy, cycle/depth checks and limits; `script.rs`: `@script` to plain functions; `record.rs`: `@component`/`@event` to records; `provide.rs`: `@provide` signatures)
-│   ├── mod_decls.rs         # a mod's declarations: augmented API index, section 13 interface, `meta.component` records
-│   ├── structs.rs           # engine structs as scalar-replaced value types; the 1 KiB marshal scratch; validated `ValueLayout` builders (`checked_lane_count`, `synthetic_value_layouts`, `value_layout_of_desc`, `value_layout_of`, `value_layouts_of`) enforcing `MAX_VALUE_LANES` before expansion
+│   ├── class/               # class passes before checking (`mod.rs`: dispatch and tests; `plain.rs`: plain-class hierarchy, cycle/depth checks and limits; `script.rs`: `@script` to plain functions; `record.rs`: `@component`/`@event` to records; `provide.rs`: `@provide` copy-ABI signatures, `__buke_out_` prefix check and physical param cap)
+│   ├── mod_decls.rs         # a mod's declarations: augmented API index, `validate_provides` (struct/wire-vec/`mod:<id>/Name` checks), section 13 interface (`PROVIDE_SCRATCH` `0x4500..=0x54FF`, deduplicated structs, `BukeVec2`/`3`/`4`, `__buke_out_*` results), `meta.component` records
+│   ├── structs.rs           # engine structs as scalar-replaced value types; 1 KiB engine scratch (`SCRATCH`) and 4 KiB provider scratch (`PROVIDE_SCRATCH`); canonical wire-vector (`BukeVec2`/`3`/`4`) and `logical_provide_sig` helpers; validated `ValueLayout` builders (`checked_lane_count`, `synthetic_value_layouts`, `value_layout_of_desc`, `value_layout_of`, `value_layouts_of`) enforcing `MAX_VALUE_LANES` before expansion
 │   ├── check/                # resolver and gradual type checker (`Checked`); REPL `SessionEnv` (names and types that survive between inputs) (`mod.rs`, `types.rs`, `classes.rs`: `ClassTable`, flattening, overrides, `super`, `is T`; `fold.rs`, `stmt.rs`, `expr.rs`, `call.rs`)
 │   ├── compile.rs           # `compile` / `compile_with(.., CompileOptions { mod_id }) -> CompiledBuke { module, roots, metadata, components }`; exports `init`, `frame`, one per `@script` class
 │   ├── repl.rs              # `ReplCompiler`, `ReplHost`, `ReplUnit { module, roots, metadata, export }`: the append-only session module
@@ -41,6 +41,8 @@ crates/buke/
 │       ├── mod.rs           # `FnGen` core, two register pools, root maps recorded at every call site
 │       ├── shared.rs        # `TypeTable`, `ImportSet`, `StrPool`, `ReplCx`, `Shared` (append-only `symbols` and `layouts` interning)
 │       ├── entry.rs         # function driver and entry-point lowering (`user`, `init`, `frame`, `@script`, `@provide`, REPL eval)
+│       ├── provide.rs       # `@provide` section 13 wrappers (imports `str`/`bytes`/structs/wire vectors, exports mutable `bytes`, writes `__buke_out_*` results)
+│       ├── bridge.rs        # outgoing copy-ABI calls (evaluates all args first, disjoint 8-byte-aligned bridge ranges, zeroed hidden output buffers, validated result import before writeback)
 │       ├── expr.rs          # expression lowering
 │       ├── fstr.rs          # f-string and value-formatting lowering
 │       ├── call.rs          # built-in and method call lowering

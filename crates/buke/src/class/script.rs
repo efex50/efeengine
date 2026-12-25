@@ -148,6 +148,10 @@ pub(super) fn lower_class(c: ClassDecl, ids: &mut Ids, diags: &mut Vec<Diagnosti
                     Some(TypeKind::Float) => ExprKind::Float(0.0),
                     Some(TypeKind::Bool) => ExprKind::Bool(false),
                     Some(TypeKind::Str) => ExprKind::Str(String::new()),
+                    Some(TypeKind::Bytes) => ExprKind::Call {
+                        callee: Box::new(ids.expr(f.name.span, ExprKind::Name("bytes".into()))),
+                        args: vec![Arg { name: None, value: ids.expr(f.name.span, ExprKind::Int(0)) }],
+                    },
                     Some(TypeKind::List(_)) => ExprKind::List(Vec::new()),
                     Some(TypeKind::Dict(_)) => ExprKind::Dict(Vec::new()),
                     _ => ExprKind::Null,

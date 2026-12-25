@@ -107,32 +107,31 @@ impl FnGen<'_, '_, '_> {
 
     // ---- marshalling ---------------------------------------------------------------------------
 
-    /// Stores the elements at `base..` into the scratch (zeroing the padding first).
-    #[expect(clippy::wildcard_enum_match_arm, reason = "only the named opcodes differ")]
+    /// Stores the elements at `base..` into the scratch at [`SCRATCH`] (zeroing padding first).
     pub fn marshal_store(&mut self, lay: &StructLayout, base: u16, span: Span) -> CResult<()> {
         if lay.size > SCRATCH_CAP {
             return err(span, format!("struct `{}` is {} bytes, more than the {SCRATCH_CAP} byte marshal scratch", lay.name, lay.size));
         }
         let p = self.c64(SCRATCH)?;
+        self.marshal_store_at_reg(lay, base, p, span)
+    }
+
+    /// Stores the elements at `base..` into guest memory at raw `i64` register `p` (zeroing padding first).
+    pub fn marshal_store_at_reg(&mut self, lay: &StructLayout, base: u16, p: u16, _span: Span) -> CResult<()> {
         if lay.padded {
-            let z = self.c64(0)?;
+            let z64 = self.c64(0)?;
+            let z32 = self.c32(0)?;
             let mut off = 0u32;
             while off < lay.size {
                 let left = lay.size.saturating_sub(off);
-                let op = if left >= 8 {
-                    Op::I64Store
+                let (op, z, step) = if left >= 8 {
+                    (Op::I64Store, z64, 8)
                 } else if left >= 4 {
-                    Op::I32Store
+                    (Op::I32Store, z32, 4)
                 } else if left >= 2 {
-                    Op::I32Store16
+                    (Op::I32Store16, z32, 2)
                 } else {
-                    Op::I32Store8
-                };
-                let step = match op {
-                    Op::I64Store => 8,
-                    Op::I32Store => 4,
-                    Op::I32Store16 => 2,
-                    _ => 1,
+                    (Op::I32Store8, z32, 1)
                 };
                 self.b.store(op, z, p, off);
                 off = off.saturating_add(step);
@@ -156,12 +155,17 @@ impl FnGen<'_, '_, '_> {
         Ok(())
     }
 
-    /// Loads the elements from the scratch into the registers at `base..`.
+    /// Loads the elements from the scratch at [`SCRATCH`] into the registers at `base..`.
     pub fn marshal_load(&mut self, lay: &StructLayout, base: u16, span: Span) -> CResult<()> {
         if lay.size > SCRATCH_CAP {
             return err(span, format!("struct `{}` is {} bytes, more than the {SCRATCH_CAP} byte marshal scratch", lay.name, lay.size));
         }
         let p = self.c64(SCRATCH)?;
+        self.marshal_load_at_reg(lay, base, p, span)
+    }
+
+    /// Loads the elements from guest memory at raw `i64` register `p` into the registers at `base..`.
+    pub fn marshal_load_at_reg(&mut self, lay: &StructLayout, base: u16, p: u16, _span: Span) -> CResult<()> {
         for (i, el) in lay.elems.iter().enumerate() {
             let d = base.saturating_add(crate::num::u16_of(i));
             match el.prim {
