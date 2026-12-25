@@ -1,4 +1,5 @@
-//! model_viewer: a model on a turntable under a fixed sun and a moving lamp, with a sprite and a
+//! model_viewer: a model on a turntable under a fixed, shadow casting sun and a moving lamp, with a
+//! sky around it, a sprite and a
 //! world label in front of it, debug lines around the sprite and a UI panel over everything. A small
 //! model on the crate is fetched from the game's assets while the rest is built in.
 //!
@@ -7,7 +8,9 @@
 
 use efeengine_core::glam::Quat;
 use efeengine_core::prelude::*;
-use efeengine_render3d::{Assets3D, DirectionalLight, PointLight, Render3DPlugin, fixtures};
+use efeengine_render3d::{
+    Assets3D, CubemapHandle, DirectionalLight, PointLight, Render3DPlugin, Render3DSettings, ShadowCaster, ShadowLight, Sky, fixtures,
+};
 use efeengine_ui::{UiPlugin, UiTree};
 use efeengine_world_ui::{Anchor2D, Text2D, WorldUiPlugin};
 
@@ -16,6 +19,7 @@ pub mod controls;
 pub mod orbit;
 pub mod panel;
 pub mod remote;
+pub mod sky;
 
 pub use controls::Controls;
 pub use orbit::Orbit;
@@ -33,6 +37,9 @@ pub struct Viewer {
     pub model: Option<MeshHandle>,
     pub sun: bool,
     pub lamp: bool,
+    pub shadows: bool,
+    pub sky: bool,
+    cubemap: CubemapHandle,
     /// Scene time that never moves ([`Controls::freeze`]).
     frozen: Option<f64>,
     paused_at: Option<f64>,
@@ -50,6 +57,11 @@ impl Viewer {
             Some(since) => self.paused_for += now - since,
             None => self.paused_at = Some(now),
         }
+    }
+
+    /// What the renderer is to draw behind everything.
+    pub fn sky_setting(&self) -> Sky {
+        if self.sky { Sky::Cube { cubemap: self.cubemap, intensity: 1.0 } } else { Sky::None }
     }
 
     /// The model's rotation about +Y at engine time `now`.
@@ -122,7 +134,33 @@ pub fn install_with(engine: &mut Engine, controls: &Controls) {
     let badge = engine.resources_mut().get_mut::<Textures>().map(|t| t.add(content::badge()));
     let fetched = engine.resources_mut().get_mut::<Assets3D>().and_then(|assets| remote::request(assets, &controls.fetch));
 
-    let orbit = Orbit::default();
+    let cubemap = engine.resources_mut().get_mut::<Assets3D>().and_then(|assets| match assets.add_cubemap(sky::cubemap()) {
+        Ok(handle) => Some(handle),
+        Err(error) => {
+            global_error(&format!("[model_viewer] sky: {error}"));
+            None
+        }
+    });
+    let viewer = Viewer {
+        model,
+        sun: true,
+        lamp: true,
+        shadows: controls.shadows,
+        sky: controls.sky,
+        cubemap: cubemap.unwrap_or_default(),
+        frozen: controls.freeze,
+        paused_at: None,
+        paused_for: 0.0,
+    };
+    if let Some(settings) = engine.resources_mut().get_mut::<Render3DSettings>() {
+        // a little sky light, so that what the sun does not reach keeps its colour
+        settings.frame.ambient = [0.05, 0.06, 0.08];
+        settings.frame.shadows.map_size = 2048;
+        settings.frame.sky = viewer.sky_setting();
+    }
+
+    let mut orbit = Orbit::default();
+    orbit.yaw = controls.yaw;
     let world = engine.world_mut();
     world.spawn((Camera { near: 0.1, far: 100.0, ..Camera::perspective_3d() }.clear_color([0.015, 0.02, 0.035, 1.0]), orbit.pose(1.0)));
     world.spawn((Camera::new_2d(), Transform::default()));
@@ -134,11 +172,14 @@ pub fn install_with(engine: &mut Engine, controls: &Controls) {
         world.spawn((fetched.model, Transform3D::from_position(remote::PLACE.into()), Turning));
     }
     let mut sun = Transform3D::default();
-    sun.set_rotation(Quat::from_rotation_y(0.6) * Quat::from_rotation_x(-0.9));
-    world.spawn((DirectionalLight { color: [1.0, 0.96, 0.9], intensity: 2.5, enabled: 1 }, sun));
+    sun.set_rotation(sky::sun_rotation());
+    let shadows = ShadowLight { enabled: u32::from(controls.shadows) };
+    world.spawn((DirectionalLight { color: [1.0, 0.96, 0.9], intensity: 2.6, enabled: 1 }, shadows, sun));
     world.spawn((
-        PointLight { color: [1.0, 0.75, 0.4], intensity: 5.0, range: 8.0, enabled: 1 },
+        PointLight { color: [1.0, 0.75, 0.4], intensity: 3.0, range: 8.0, enabled: 1 },
         marker.unwrap_or(none),
+        // it stands for the light, not for a thing that could be in the sun's way
+        ShadowCaster { enabled: 0 },
         Transform3D::from_position(vec3(1.9, 1.3, 0.0)),
         Visibility { visible: 1 },
         Lamp,
@@ -153,7 +194,7 @@ pub fn install_with(engine: &mut Engine, controls: &Controls) {
     }
 
     engine.insert_resource(orbit);
-    engine.insert_resource(Viewer { model, sun: true, lamp: true, frozen: controls.freeze, paused_at: None, paused_for: 0.0 });
+    engine.insert_resource(viewer);
     if let Some(fetched) = fetched {
         engine.insert_resource(fetched);
     }

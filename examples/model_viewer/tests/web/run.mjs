@@ -1,7 +1,7 @@
 // model_viewer in browsers: Chromium on WebGPU and WebGL2, Firefox on WebGL2, each with the
 // threaded (mt) and the single-threaded (st) package. Proves which backend, package and isolation
 // state ran, compares the frozen scene with the native capture and fixed samples, and drives
-// resize, device pixel ratio, tab hiding, the panel, orbit and a late and a large model.
+// shadows, the sky and their buttons, resize, device pixel ratio, tab hiding, the panel, orbit and a late and a large model.
 //
 //   cd examples/model_viewer/tests/web && npm install && node run.mjs [webgpu|webgl|firefox ...]
 //
@@ -29,16 +29,17 @@ if (!process.env.VIEWER_NO_BUILD) {
     execFileSync("cargo", ["xtask", "build", "model_viewer", "web", "--release"], { cwd: root, stdio: "inherit" })
 }
 
-/** The native capture of the frozen scene at `width` x `height`, made once per run. */
+/** The native capture of the frozen scene at `width` x `height` with `switches`, made once per run. */
 const references = new Map()
-function reference(width, height) {
-    const size = `${width}x${height}`
+function reference(width, height, switches = {}) {
+    const size = `${width}x${height}` + Object.entries(switches).map(([name, value]) => `-${name}-${value}`).join("")
     if (!references.has(size)) {
         let out = process.env.VIEWER_REFERENCE && join(process.env.VIEWER_REFERENCE, `native-${size}`)
         if (!out) {
             out = join(shots, `native-${size}`)
-            execFileSync("cargo", ["xtask", "capture", "model_viewer", "--software", "--size", size, "--seconds", "1", "-o", out],
-                { cwd: root, stdio: ["ignore", "ignore", "inherit"], env: { ...process.env, MODEL_VIEWER_FREEZE: "1.5", MODEL_VIEWER_UI: "none" } })
+            execFileSync("cargo", ["xtask", "capture", "model_viewer", "--software", "--size", `${width}x${height}`, "--seconds", "1", "-o", out],
+                { cwd: root, stdio: ["ignore", "ignore", "inherit"], env: { ...process.env, MODEL_VIEWER_FREEZE: "1.5", MODEL_VIEWER_UI: "none",
+                    ...Object.fromEntries(Object.entries(switches).map(([name, value]) => [`MODEL_VIEWER_${name.toUpperCase()}`, value])) } })
         }
         references.set(size, readFileSync(join(out, "end.png")))
     }
@@ -64,6 +65,13 @@ const TARGETS = {
         launch: { headless: false, firefoxUserPrefs: { "webgl.force-enabled": true } },
     },
 }
+
+/**
+ * Firefox says this once of any linear comparison sampler on a depth texture, which WebGL2 allows
+ * and the shadows use: a driver may filter it as nearest, which makes shadow edges harder. The
+ * `shadows` scenario checks where the shadow is all the same.
+ */
+const DEPTH_FILTER = /Depth texture comparison requests \(e\.g\. `LINEAR`\) Filtering/
 
 const wantedTargets = process.argv.slice(2)
 const variants = process.env.VIEWER_VARIANTS?.split(",") ?? ["mt", "st"]
@@ -138,7 +146,7 @@ for (const name of wantedTargets.length ? wantedTargets : Object.keys(TARGETS)) 
             console.log(`\n${label}: ${spec.browser} ${browser.version()}`)
             try {
                 await run({ open, shot, note, reference, state: site.state, target: name, variant, shots, label })
-                const bad = logs.flat().filter((l) => l.startsWith("pageerror") || l.startsWith("error:") ||
+                const bad = logs.flat().filter((l) => !DEPTH_FILTER.test(l)).filter((l) => l.startsWith("pageerror") || l.startsWith("error:") ||
                     (/^warning:/.test(l) && /wgpu|validation|WebGL warning|WebGL: |INVALID_|panicked/i.test(l)))
                 if (bad.length) throw new Error(`console errors:\n${bad.slice(0, 8).join("\n")}`)
                 const warnings = [...new Set(logs.flat().filter((l) => l.startsWith("warning:")))]

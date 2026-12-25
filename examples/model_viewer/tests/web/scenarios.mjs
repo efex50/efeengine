@@ -4,18 +4,21 @@ const FROZEN = "freeze=1.5&ui=fallback"
 
 /** As examples/model_viewer/tests/pixels.rs: name, spot at 640x480, colour, tolerance. */
 const SAMPLES = [
-    ["clear colour", 600, 60, [33, 39, 53], 4],
-    ["lit ground", 312, 372, [80, 73, 66], 8],
-    ["red sphere", 280, 296, [244, 65, 56], 8],
-    ["blue sphere", 404, 232, [62, 92, 176], 8],
-    ["normal-mapped panel", 283, 200, [50, 113, 100], 8],
-    ["unlit lamp marker", 248, 231, [255, 225, 149], 4],
+    ["sky", 600, 60, [89, 111, 147], 8],
+    ["lit ground", 265, 337, [183, 170, 155], 8],
+    ["red sphere", 275, 270, [246, 78, 68], 8],
+    ["blue sphere", 411, 225, [45, 75, 155], 8],
+    ["chrome sphere under the sky", 400, 267, [76, 92, 124], 8],
+    ["normal-mapped panel", 262, 172, [52, 121, 109], 8],
+    ["unlit lamp marker", 247, 222, [255, 225, 149], 4],
     ["translucent sprite over the ground", 385, 328, [203, 74, 136], 4],
     ["debug line over the sprite", 385, 341, [26, 255, 26], 4],
     ["UI panel", 215, 100, [37, 42, 52], 4],
 ]
 /** The ones that show the 3D scene alone, at the same place at any device pixel ratio. */
-const SCENE_SAMPLES = SAMPLES.slice(0, 6)
+const SCENE_SAMPLES = SAMPLES.slice(0, 7)
+/** What is behind everything when the sky is off. */
+const CLEAR = [33, 39, 53]
 
 /** Run `body(pixels, width, height, ...)` in the page over the decoded PNGs. */
 async function decode(page, pngs, body, arg) {
@@ -82,7 +85,7 @@ const redBall = (page, png) => decode(page, [png], ([image]) => {
     for (let y = 0; y < image.height; y++) {
         for (let x = 0; x < image.width; x++) {
             const [r, g, b] = image.data.subarray((y * image.width + x) * 4)
-            if (r > 70 && r > 2 * g && r > 1.8 * b) {
+            if (r > 40 && r > 2 * g && r > 1.8 * b) {
                 min = [Math.min(min[0], x), Math.min(min[1], y)]
                 max = [Math.max(max[0], x), Math.max(max[1], y)]
                 count++
@@ -132,6 +135,139 @@ async function pixelRatio({ open, shot, note, target }) {
     const ball = await redBall(page, png)
     note(`device pixel ratio 2: canvas ${size.join("x")}, red sphere ${ball.w} x ${ball.h} px, scene samples right`)
     if (ball.w / ball.h < 0.9 || ball.w / ball.h > 1.12) throw new Error("the sphere is not round")
+}
+
+/**
+ * The pixels a switch changes, from the frame with it on and the one with it off: in the browser
+ * and natively. `darker` counts only what the switch darkens (a shadow), else any change.
+ * `unmatched` is the share of one side's pixels with none of the other side's within a pixel.
+ */
+const changes = (page, pngs, darker) => decode(page, pngs, (images, darker) => {
+    const { width, height } = images[0]
+    let brighter = 0
+    const mask = (on, off) => {
+        const out = new Uint8Array(width * height)
+        for (let p = 0; p < out.length; p++) {
+            const d = [0, 1, 2].map((c) => off.data[p * 4 + c] - on.data[p * 4 + c])
+            out[p] = darker ? d[0] + d[1] + d[2] > 12 : Math.max(...d.map(Math.abs)) > 8
+            if (darker && Math.min(...d) < -2) brighter++
+        }
+        return out
+    }
+    const browser = mask(images[0], images[1])
+    const inBrowser = brighter
+    const native = mask(images[2], images[3])
+    const unmatched = (a, b) => {
+        let count = 0, lone = 0
+        for (let y = 0; y < height; y++) {
+            for (let x = 0; x < width; x++) {
+                if (!a[y * width + x]) continue
+                count++
+                let near = false
+                for (let v = Math.max(y - 1, 0); v <= Math.min(y + 1, height - 1); v++)
+                    for (let u = Math.max(x - 1, 0); u <= Math.min(x + 1, width - 1); u++) near ||= b[v * width + u]
+                if (!near) lone++
+            }
+        }
+        return { count, lone: lone / Math.max(count, 1) }
+    }
+    const [a, b] = [unmatched(browser, native), unmatched(native, browser)]
+    return { browser: a.count, native: b.count, unmatched: Math.max(a.lone, b.lone), brighter: inBrowser }
+}, darker)
+
+/** The frozen scene without the panel, with a switch on and off, against the native pair. */
+async function switched({ open, shot, note, reference }, what, name, darker) {
+    const frames = []
+    for (const query of ["", `&${name}=off`]) {
+        const { page } = await open({ query: `freeze=1.5&ui=none${query}` })
+        frames.push({ page, png: await shot(page, `${name}-${query ? "off" : "on"}`) })
+        // a page that goes on drawing starves the next one of a software adapter
+        await setHidden(page, true)
+    }
+    const natives = [reference(640, 480), reference(640, 480, { [name]: "off" })]
+    await expectLikeNative(frames[1].page, frames[1].png, natives[1], note, `${name} off`)
+    const d = await changes(frames[0].page, [frames[0].png, frames[1].png, ...natives], darker)
+    note(`${what}: ${d.browser} px (native ${d.native}), ${(100 * d.unmatched).toFixed(2)}% without a native neighbour`)
+    if (d.native < 1500 || d.unmatched > 0.02) throw new Error(`${what} is not where the native capture has it`)
+    if (d.brighter) throw new Error(`${d.brighter} pixels are brighter with shadows`)
+    return d
+}
+
+const shadows = (run) => switched(run, "shadow", "shadows", true)
+
+/** Where the sky shows and what takes its colour; then that it turns with an orbiting camera. */
+async function sky(run) {
+    const { open, shot, note, reference } = run
+    await switched(run, "changed by the sky", "sky", false)
+    const turned = await open({ query: "freeze=1.5&ui=none&yaw=0.9" })
+    await expectLikeNative(turned.page, await shot(turned.page, "sky-turned"), reference(640, 480, { yaw: "0.9" }), note, "camera turned by 0.9 rad")
+    await setHidden(turned.page, true)
+
+    const { page } = await open({ query: "freeze=1.5" })
+    const before = await shot(page, "sky-before-drag")
+    await page.mouse.move(500, 120)
+    await page.mouse.down()
+    await page.mouse.move(580, 120, { steps: 8 })
+    await page.mouse.up()
+    await page.waitForTimeout(800)
+    const on = await shot(page, "sky-dragged")
+    await page.locator("#ui").getByRole("button", { name: "Sky: on" }).click()
+    await page.mouse.move(500, 120)
+    await page.waitForTimeout(800)
+    const off = await shot(page, "sky-dragged-off")
+    // right of the panel: where the frame without the sky shows the clear colour, and elsewhere
+    const d = await decode(page, [before, on, off], ([before, on, off], clear) => {
+        const far = (a, b, i, by) => [0, 1, 2].some((c) => Math.abs(a.data[i + c] - b[c]) > by)
+        const at = (image, i) => image.data.subarray(i, i + 3)
+        let background = 0, turned = 0, geometry = 0, tinted = 0
+        for (let y = 0; y < on.height; y++) {
+            for (let x = 270; x < on.width; x++) {
+                const i = (y * on.width + x) * 4
+                if (!far(off, clear, i, 2)) {
+                    background++
+                    turned += far(before, at(on, i), i, 6)
+                } else {
+                    geometry++
+                    tinted += far(on, at(off, i), i, 2)
+                }
+            }
+        }
+        return { background, turned: turned / background, geometry, tinted }
+    }, CLEAR)
+    note(`after a drag: ${d.background} px of sky, ${(100 * d.turned).toFixed(0)}% of them changed by the turn; ` +
+        `${d.tinted} of ${d.geometry} px of geometry take the sky's colour`)
+    // only the two polished spheres may differ: at this size under 4000 px together
+    if (d.background < 50_000 || d.turned < 0.3 || d.tinted > 4000 || d.tinted < 500)
+        throw new Error("the sky does not turn behind the geometry")
+}
+
+/** The panel's buttons give the very frame a page started with the switch has. */
+async function switches({ open, shot, note }) {
+    const { page } = await open({ query: "freeze=1.5" })
+    const button = (name) => page.locator("#ui").getByRole("button", { name })
+    // right of the panel, whose buttons show hover and focus
+    const settled = async (page) => {
+        await page.mouse.move(500, 120)
+        await page.waitForTimeout(800)
+        return page.screenshot({ clip: { x: 270, y: 0, width: 370, height: 480 } })
+    }
+    const start = await settled(page)
+    for (const [label, name] of [["Shadows", "shadows"], ["Sky", "sky"]]) {
+        await button(`${label}: on`).click()
+        await button(`${label}: off`).waitFor()
+        const clicked = await settled(page)
+        const other = await open({ query: `freeze=1.5&${name}=off` })
+        const wanted = await settled(other.page)
+        await other.page.close()
+        if (await same(page, start, clicked)) throw new Error(`the ${label} button changes nothing`)
+        if (!await same(page, clicked, wanted)) throw new Error(`${label} off differs from ${name}=off`)
+        await page.bringToFront()
+        await button(`${label}: off`).click()
+        await button(`${label}: on`).waitFor()
+        if (!await same(page, start, await settled(page))) throw new Error(`${label} on again differs from the start`)
+    }
+    await shot(page, "switches")
+    note("the Shadows and Sky buttons switch exactly what shadows=off and sky=off do, and back")
 }
 
 /** The page's own visibility handling: main.js pauses the game while `document.hidden`. */
@@ -325,4 +461,4 @@ async function large({ open, note, state, shot }) {
     }
 }
 
-export const SCENARIOS = { frozen, resize, pixelRatio, tab, panel, orbit, culled, delayed, large }
+export const SCENARIOS = { frozen, shadows, sky, switches, resize, pixelRatio, tab, panel, orbit, culled, delayed, large }

@@ -6,7 +6,7 @@ use efeengine_core::glam::Mat4;
 use efeengine_core::prelude::*;
 use efeengine_core::render::{MeshInstance, RenderFrame};
 use efeengine_render3d::contract::{AssetSnapshot, PublishedModel, Scene3DFrame};
-use efeengine_render3d::{PrepareScratch, prepare_view};
+use efeengine_render3d::{PrepareScratch, Sky, prepare_view};
 use efeengine_ui::testing::UiTest;
 use model_viewer::{Viewer, content, controls};
 
@@ -58,6 +58,29 @@ fn the_buttons_pause_the_turntable_and_switch_the_lights() {
     ui.click("pause");
     ui.step(30);
     assert!(angle(&ui) > stopped);
+}
+
+#[test]
+fn the_buttons_switch_the_shadows_and_the_sky() {
+    let mut ui = UiTest::new(model_viewer::install);
+    ui.step(3);
+    let drawn = |ui: &UiTest| {
+        let frame = ui.engine.resources().get::<RenderFrame>().unwrap();
+        let scene = frame.d3.data::<Scene3DFrame>().expect("payload");
+        (scene.shadow_light.is_some(), matches!(scene.settings.sky, Sky::Cube { .. }), scene.non_casters.len())
+    };
+    // the lamp's marker casts nothing
+    assert_eq!(drawn(&ui), (true, true, 1));
+    ui.click("shadows");
+    ui.step(2);
+    assert_eq!((drawn(&ui), ui.text("shadows").as_str()), ((false, true, 1), "Shadows: off"));
+    ui.click("sky");
+    ui.step(2);
+    assert_eq!((drawn(&ui), ui.text("sky").as_str()), ((false, false, 1), "Sky: off"));
+    ui.click("shadows");
+    ui.click("sky");
+    ui.step(2);
+    assert_eq!((drawn(&ui), ui.text("sky").as_str()), ((true, true, 1), "Sky: on"));
 }
 
 /// `assets/gem.glb` is `content::gem` written out. `MODEL_VIEWER_WRITE_ASSETS=1` writes it anew.
