@@ -43,7 +43,7 @@ pub const DEFAULT_CALL_DEPTH: u32 = 512;
 /// Default per-fiber register cap (design §7.2).
 pub const DEFAULT_MAX_REGISTERS: u32 = 65_536;
 /// Logical 60 Hz frame step used when pacing frame waiters alongside active timers (§8.3).
-const FRAME_STEP: Duration = Duration::from_nanos(16_666_667);
+pub(crate) const FRAME_STEP: Duration = Duration::from_nanos(16_666_667);
 
 /// Resource limits for standalone Buke execution (design §7.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -187,6 +187,31 @@ impl<H: Host> BukeEnv<H> {
     /// Whether combined output was truncated by `max_output_bytes`.
     pub fn is_output_truncated(&self) -> bool {
         self.std_env.is_output_truncated()
+    }
+
+    /// Read-only access to the Buke heap (if created).
+    pub fn heap(&self) -> Option<&BukeHeap> {
+        self.heap.as_ref()
+    }
+
+    /// Read-only access to installed runtime metadata (if any).
+    pub fn meta(&self) -> Option<&RuntimeMeta> {
+        self.meta.as_deref()
+    }
+
+    /// Read-only access to cooperative task scheduler state.
+    pub fn tasks(&self) -> &TaskState {
+        &self.tasks
+    }
+
+    /// Mutable access to cooperative task scheduler state.
+    pub fn tasks_mut(&mut self) -> &mut TaskState {
+        &mut self.tasks
+    }
+
+    /// Monotonic clock origin installed when preparing the instance.
+    pub fn clock_start(&self) -> Instant {
+        self.clock_start
     }
 }
 
@@ -363,7 +388,7 @@ pub fn load_buke_source(src: &str, file_name: &str, extra_api: Option<&ApiIndex>
     Ok(LoadedBuke { compiled, source_name: file_name.to_string(), source_text: src.to_string(), api })
 }
 
-fn fail(code: i32, msg: String) -> Outcome {
+pub(crate) fn fail(code: i32, msg: String) -> Outcome {
     Outcome { exit_code: code, error: Some(msg) }
 }
 
@@ -375,51 +400,64 @@ fn link_report(problems: &[efevm::LinkError]) -> String {
     out
 }
 
-/// Runs a loaded standalone Buke program through `$main: () -> i32` with validated metadata and
-/// `buke_rt::drive_gc`.
-pub fn run_buke<H: Host + 'static>(prog: &LoadedBuke, env: &mut BukeEnv<H>, opts: &BukeRunOptions) -> Outcome {
+/// Validates, links, installs metadata and spawns `$main: () -> i32` without executing it.
+/// Shared by [`run_buke`] and the Buke debugger so both observe identical setup and limits.
+pub fn buke_prepare_instance<H: Host + 'static>(
+    prog: &LoadedBuke,
+    env: &mut BukeEnv<H>,
+    opts: &BukeRunOptions,
+) -> Result<(Instance<BukeEnv<H>>, FiberId), Outcome> {
     let module = &prog.compiled.module;
     let Some(main_idx) = module.export_func("$main") else {
-        return fail(2, "error: the module has no exported function `$main`".into());
+        return Err(fail(2, "error: the module has no exported function `$main`".into()));
     };
     let ok_sig = module.func_type(main_idx).is_some_and(|t| t.params.is_empty() && t.results == [ValType::I32]);
     if !ok_sig {
-        return fail(2, "error: `$main` must have signature () -> i32".into());
+        return Err(fail(2, "error: `$main` must have signature () -> i32".into()));
     }
     if module.data().memory.min_pages > opts.limits.memory_pages {
-        return fail(
+        return Err(fail(
             2,
             format!(
                 "error: module requires {} memory pages, exceeding configured limit {}",
                 module.data().memory.min_pages,
                 opts.limits.memory_pages
             ),
-        );
+        ));
     }
     if let Err(e) = prog.compiled.metadata.validate_for_module(module) {
-        return fail(2, format!("error: invalid runtime metadata: {e}"));
+        return Err(fail(2, format!("error: invalid runtime metadata: {e}")));
     }
     let std_opts = StdOptions { fs_root: opts.fs_root.clone() };
     let imports = buke_registry::<H>(&std_opts).imports();
     let problems = imports.check_module(module);
     if !problems.is_empty() {
-        return fail(2, link_report(&problems));
+        return Err(fail(2, link_report(&problems)));
     }
-    let mut inst = match Instance::new(module, &imports, opts.limits.to_vm_limits()) {
-        Ok(i) => i,
-        Err(e) => return fail(2, format!("error: {e}")),
-    };
+    let mut inst = Instance::new(module, &imports, opts.limits.to_vm_limits()).map_err(|e| fail(2, format!("error: {e}")))?;
     env.tasks.clear();
     env.clock_start = Instant::now();
     env.install_metadata(Arc::clone(&prog.compiled.metadata));
-    let fiber = match inst.spawn("$main", &[]) {
-        Ok(f) => f,
-        Err(e) => return fail(2, format!("error: cannot start `$main`: {e}")),
-    };
-    drive_standalone(prog, &mut inst, fiber, env, opts.limits.budget)
+    let fiber = inst.spawn("$main", &[]).map_err(|e| fail(2, format!("error: cannot start `$main`: {e}")))?;
+    Ok((inst, fiber))
 }
 
-fn sleep_until(start: Instant, deadline_secs: f64) {
+/// Runs a loaded standalone Buke program through `$main: () -> i32` with validated metadata and
+/// `buke_rt::drive_gc`.
+pub fn run_buke<H: Host + 'static>(prog: &LoadedBuke, env: &mut BukeEnv<H>, opts: &BukeRunOptions) -> Outcome {
+    run_buke_metered(prog, env, opts).0
+}
+
+/// Like [`run_buke`], also returning the total instruction/host/GC budget units consumed.
+pub fn run_buke_metered<H: Host + 'static>(prog: &LoadedBuke, env: &mut BukeEnv<H>, opts: &BukeRunOptions) -> (Outcome, u64) {
+    let (mut inst, fiber) = match buke_prepare_instance(prog, env, opts) {
+        Ok(pair) => pair,
+        Err(outcome) => return (outcome, 0),
+    };
+    drive_standalone_metered(prog, &mut inst, fiber, env, opts.limits.budget)
+}
+
+pub(crate) fn sleep_until(start: Instant, deadline_secs: f64) {
     let Ok(target) = Duration::try_from_secs_f64(deadline_secs) else {
         return;
     };
@@ -490,6 +528,17 @@ pub fn drive_standalone<H: Host>(
     env: &mut BukeEnv<H>,
     budget: u64,
 ) -> Outcome {
+    drive_standalone_metered(prog, inst, fiber, env, budget).0
+}
+
+/// Like [`drive_standalone`], also returning the total instruction/host/GC budget units consumed.
+pub fn drive_standalone_metered<H: Host>(
+    prog: &LoadedBuke,
+    inst: &mut Instance<BukeEnv<H>>,
+    fiber: FiberId,
+    env: &mut BukeEnv<H>,
+    budget: u64,
+) -> (Outcome, u64) {
     let uses_tasks = env.meta.as_ref().is_some_and(|m| m.task_dispatcher.is_some());
     let mut remaining = budget;
     let mut main_exit: Option<i32> = None;
@@ -504,13 +553,13 @@ pub fn drive_standalone<H: Host>(
     env.tasks.restore_context(prev_ctx);
     remaining = remaining.saturating_sub(spent);
     if let Some(done) = handle_outcome(prog, inst, env, true, outcome, budget, &mut main_exit) {
-        return done;
+        return (done, budget.saturating_sub(remaining));
     }
 
     while env.tasks.has_work() {
         if remaining == 0 {
             env.tasks.cancel_all(inst);
-            return fail(3, format!("error: instruction budget exhausted ({budget})"));
+            return (fail(3, format!("error: instruction budget exhausted ({budget})")), budget);
         }
         env.tasks.advance_tick();
         let now = env.clock_start.elapsed().as_secs_f64();
@@ -518,7 +567,7 @@ pub fn drive_standalone<H: Host>(
         if env.tasks.ready_count() == 0 {
             let Some(deadline) = env.tasks.next_deadline() else {
                 env.tasks.cancel_all(inst);
-                return fail(3, "error: task scheduler stalled with no wake deadline".into());
+                return (fail(3, "error: task scheduler stalled with no wake deadline".into()), budget.saturating_sub(remaining));
             };
             sleep_until(env.clock_start, deadline);
             let now = env.clock_start.elapsed().as_secs_f64();
@@ -530,7 +579,7 @@ pub fn drive_standalone<H: Host>(
         while resumed < max_resumes {
             if remaining == 0 {
                 env.tasks.cancel_all(inst);
-                return fail(3, format!("error: instruction budget exhausted ({budget})"));
+                return (fail(3, format!("error: instruction budget exhausted ({budget})")), budget);
             }
             let Some(item) = env.tasks.pop_ready() else { break };
             let dispatcher = env.meta.as_ref().and_then(|m| m.task_dispatcher);
@@ -539,13 +588,13 @@ pub fn drive_standalone<H: Host>(
                 ReadyItem::Spawn(s) => {
                     let Some(disp) = dispatcher else {
                         env.tasks.cancel_all(inst);
-                        return fail(3, "error: missing `$task` dispatcher in runtime metadata".into());
+                        return (fail(3, "error: missing `$task` dispatcher in runtime metadata".into()), budget.saturating_sub(remaining));
                     };
                     match inst.spawn_func(disp, &[s.callable, s.argv]) {
                         Ok(f) => (f, s.owner, s.sequence),
                         Err(e) => {
                             env.tasks.cancel_all(inst);
-                            return fail(3, format!("error: cannot start task: {e}"));
+                            return (fail(3, format!("error: cannot start task: {e}")), budget.saturating_sub(remaining));
                         }
                     }
                 }
@@ -559,7 +608,7 @@ pub fn drive_standalone<H: Host>(
             remaining = remaining.saturating_sub(spent);
             resumed = resumed.saturating_add(1);
             if let Some(done) = handle_outcome(prog, inst, env, task_fiber == fiber, outcome, budget, &mut main_exit) {
-                return done;
+                return (done, budget.saturating_sub(remaining));
             }
         }
         env.tasks.defer_remaining_ready();
@@ -576,7 +625,7 @@ pub fn drive_standalone<H: Host>(
         }
     }
 
-    Outcome { exit_code: env.exit_code().or(main_exit).unwrap_or(0), error: None }
+    (Outcome { exit_code: env.exit_code().or(main_exit).unwrap_or(0), error: None }, budget.saturating_sub(remaining))
 }
 
 const HEAD_FRAMES: usize = 16;

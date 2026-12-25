@@ -40,7 +40,8 @@ const USAGE: &str = r"usage: efescript run   <file.efa|file.efvm|file.buke> [--b
        efescript api-export --rust <file.efapi|file.efmod>... [-o api.rs]
        efescript api-export --c    <file.efapi|file.efmod>... [-o efe_api.h]
        efescript lsp   [--api FILE.efapi]...  (language server on stdin/stdout)
-       efescript debug <file.efa|file.efvm|file.buke> [--api FILE.efapi]... [--fs-root DIR]
+       efescript debug <file.efa|file.efvm|file.buke> [--budget N] [--api FILE.efapi]... [--fs-root DIR]
+                       [--memory-pages N] [--heap-bytes N]   (--budget/--memory-pages/--heap-bytes: .buke only)
                                              (debugger; commands on stdin, `help` lists them)
        efescript <file.efa> [--budget N]      (shorthand for run)
 
@@ -289,13 +290,46 @@ fn v2_run(args: &[String]) -> ! {
     std::process::exit(outcome.exit_code);
 }
 
+fn buke_debug(args: &[String]) -> ! {
+    use efescript::debugger::BukeDebugger;
+    use efescript::run_buke::{self, BukeEnv};
+    let (file, opts) = parse_buke_args(args, false);
+    let api_strs: Vec<String> = opts.api_paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+    let extra = read_indices(&api_strs);
+    let prog = run_buke::load_buke_path(&file, extra.as_ref()).unwrap_or_else(|e| v2_fail(e));
+    let mut env = BukeEnv::new(StdHost, &opts.limits);
+    let mut dbg = BukeDebugger::new(prog, &mut env, &opts).unwrap_or_else(|o| {
+        if let Some(e) = o.error {
+            eprintln!("{e}");
+        }
+        std::process::exit(o.exit_code);
+    });
+    let stdin = std::io::stdin();
+    let mut input = stdin.lock();
+    let mut out = std::io::stdout();
+    if let Err(e) = dbg.run_script(&mut env, &mut input, &mut out) {
+        v2_fail(format!("error: {e}"));
+    }
+    {
+        use std::io::Write;
+        let _ = out.flush();
+    }
+    if let Some(outcome) = dbg.outcome() {
+        // The session already showed the whole report.
+        if let Some(e) = outcome.error.as_deref().and_then(|e| e.lines().next()) {
+            eprintln!("{e}");
+        }
+        std::process::exit(outcome.exit_code);
+    }
+    std::process::exit(0);
+}
+
 /// `efescript debug`: the line debugger over the std host. Debugger commands come from
 /// stdin, so the program's `std.read_line` sees end of input.
 fn v2_debug(args: &[String]) -> ! {
     use efescript::{debugger::Debugger, run_v2};
     if first_positional(args).is_some_and(|f| has_extension(f, "buke")) {
-        let (_file, _opts) = parse_buke_args(args, false);
-        v2_fail("error: debugging .buke programs is not implemented yet (planned for P14)");
+        buke_debug(args);
     }
     let a = v2_args(args, Allow { api: true, fs_root: true, ..Allow::default() });
     let Some(file) = a.file else { v2_fail("error: debug needs a file (.efa or .efvm)") };

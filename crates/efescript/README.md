@@ -27,7 +27,8 @@ efescript api-export <file.efmod|file.efvm> [--id ID] [-o FILE.efapi]
 efescript pack  <DIR> [--api F]... [-o out.efmod]
 efescript inspect <file.efmod|file.efvm>
 efescript lsp   [--api FILE.efapi]          (language server on stdin/stdout)
-efescript debug <file.efa|file.efvm|file.buke> [--api FILE.efapi] [--fs-root DIR]
+efescript debug <file.efa|file.efvm|file.buke> [--budget N] [--api FILE.efapi]... [--fs-root DIR]
+                [--memory-pages N] [--heap-bytes N]   (--budget/--memory-pages/--heap-bytes: .buke only)
 efescript <file.efa> [--budget N]           (shorthand for run)
 ```
 
@@ -40,8 +41,9 @@ efescript <file.efa> [--budget N]           (shorthand for run)
   by default: stdin returns EOF unless `--allow-stdin` is passed, and `std.fs` returns `-2` unless
   `--fs-root DIR` is passed. Extra `--api` inputs on `.buke` provide declarations only; unresolved
   engine imports fail linking.
-- `efescript debug program.buke` is not implemented yet (planned for P14); `--allow-stdin` is
-  rejected because debugger stdin is reserved for commands.
+- `debug` accepts the same limits and `--fs-root` / `--api` options as `run` for `.buke` files, and
+  rejects `--allow-stdin` because debugger stdin is reserved for commands (program `std.read_line`
+  always sees EOF).
 - `build` writes the encoded module to `-o`.
 - `dis` prints a module as `.efa` (names come from the `names` section when present; otherwise
   `f0`, `r0`, `data0`, ...).
@@ -211,10 +213,20 @@ labels, functions, data and constants, completion of host functions (`ns.name` w
 doc), mnemonics and local names, hover for host functions, struct constants and mnemonics.
 The `.efapi` file is reloaded when it changes.
 
-`efescript debug FILE [--api FILE] [--fs-root DIR]` is a line-oriented debugger on stdin and
-stdout. Commands: `break LINE|FUNC`, `delete N`, `step`, `next`, `continue`, `regs`, `mem ADDR LEN`,
-`bt`, `list`, `quit`; `help` lists them. A call to an import is shown by name with its parameters
+`efescript debug FILE [--budget N] [--api FILE]... [--fs-root DIR] [--memory-pages N] [--heap-bytes N]`
+is a line-oriented debugger on stdin and stdout (the limit flags apply to `.buke`). For `.efa`/`.efvm`,
+commands are: `break LINE|FUNC`, `delete N`, `step`, `next`, `continue`, `regs`, `mem ADDR LEN`, `bt`,
+`list`, `where`, `quit`; `help` lists them. A call to an import is shown by name with its parameters
 (`call std.println(text = r0..r1)`).
+
+For `.buke`, execution runs strictly via `Instance::step_units` under the same remaining budget,
+limits, sandbox options, GC transparency and cooperative task scheduler as `run` (no collection at
+inspection pauses, breakpoints never alter output, budget usage or scheduling order). Synthetic and
+prelude frames are hidden by default (`bt all` shows them). Commands: `break LINE|FILE:LINE|FUNC`,
+`delete N`, `continue`, `step`, `next`, `finish`, `stepi`, `bt [all]`, `frame [N]`, `locals`,
+`print NAME` (dotted/indexed paths supported), `buke_inspect NAME` (bounded read-only tree: depth 4,
+64 children, 16 KiB, cycle detection), `tasks`, `task [N]` (inspect suspended tasks without unfreezing
+them), `list`, `where`, `regs`, `mem ADDR LEN`, `quit`, `help`.
 
 ## Try it
 
