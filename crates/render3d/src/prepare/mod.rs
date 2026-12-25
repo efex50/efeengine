@@ -4,18 +4,27 @@
 mod batches;
 mod cull;
 mod lights;
+mod shadow;
 
-use efeengine_core::glam::Mat4;
+use efeengine_core::glam::{Mat4, Vec3};
 use efeengine_core::prelude::global_warn;
 use efeengine_core::render::{CameraView, MeshInstance};
 
-use crate::contract::{Batch, InstanceGpu, PrepareError, PreparedView, Render3DStats, Scene3DFrame, ViewGpu};
+use crate::contract::{
+    Batch, InstanceGpu, LightKind, MAX_LIGHTS, PrepareError, PreparedShadow, PreparedView, Render3DStats, Scene3DFrame, Sky, ViewGpu,
+};
 
 pub use cull::Frustum;
 
+/// Larger shadow maps are not made, whatever the settings say.
+const MAX_SHADOW_MAP: u32 = 4096;
+
 /// Buffers and warn-once latches kept between frames.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct PrepareScratch {
+    /// The largest shadow map the device can make.
+    pub(crate) max_shadow_map: u32,
+    shadow_batches: Vec<Batch>,
     records: batches::Records,
     lights: lights::Ranked,
     instances: Vec<InstanceGpu>,
@@ -24,7 +33,29 @@ pub struct PrepareScratch {
     warned_degenerate: bool,
 }
 
+impl Default for PrepareScratch {
+    fn default() -> Self {
+        Self {
+            max_shadow_map: u32::MAX,
+            shadow_batches: Vec::new(),
+            records: Default::default(),
+            lights: Default::default(),
+            instances: Vec::new(),
+            batches: Vec::new(),
+            warned_lights: false,
+            warned_degenerate: false,
+        }
+    }
+}
+
 impl PrepareScratch {
+    /// Instances the next view can hold without allocating, 0 if a view's buffers were not
+    /// given back.
+    #[doc(hidden)]
+    pub fn instance_capacity(&self) -> usize {
+        self.instances.capacity()
+    }
+
     /// Give the buffers of a drawn view back, so that the next [`prepare_view`] does not
     /// allocate. Without this it still works, with two allocations per view.
     pub fn recycle(&mut self, view: PreparedView) {
@@ -33,6 +64,11 @@ impl PrepareScratch {
         }
         if view.batches.capacity() > self.batches.capacity() {
             self.batches = view.batches;
+        }
+        if let Some(shadow) = view.shadow
+            && shadow.batches.capacity() > self.shadow_batches.capacity()
+        {
+            self.shadow_batches = shadow.batches;
         }
     }
 }
@@ -48,7 +84,13 @@ pub fn prepare_view(
 ) -> Result<PreparedView, PrepareError> {
     let mut stats = Render3DStats::default();
     let frustum = Frustum::new(Mat4::from_cols_array_2d(&camera.view_projection));
-    scratch.records.collect(&frustum, meshes, scene, &mut stats);
+    let caster = shadow_light(scene);
+    let mut fit = caster.and_then(|(direction, _)| {
+        let settings = &scene.settings.shadows;
+        let map_size = settings.map_size.clamp(16, MAX_SHADOW_MAP).min(scratch.max_shadow_map);
+        shadow::Fit::new(camera, direction, settings, map_size)
+    });
+    scratch.records.collect(&frustum, fit.as_mut(), meshes, scene, &mut stats);
 
     let needed = scratch.records.len() as u64 * size_of::<InstanceGpu>() as u64;
     let limit = scene.settings.max_instance_bytes;
@@ -58,9 +100,22 @@ pub fn prepare_view(
 
     let mut instances = std::mem::take(&mut scratch.instances);
     let mut draws = std::mem::take(&mut scratch.batches);
-    scratch.records.batch(&mut instances, &mut draws);
-    stats.instances = instances.len() as u32;
+    let mut casters = std::mem::take(&mut scratch.shadow_batches);
+    scratch.records.batch(&mut instances, &mut draws, &mut casters);
+    stats.shadow_instances = casters.iter().map(|b| b.instance_count).sum();
+    stats.shadow_draw_calls = casters.len() as u32;
+    stats.instances = instances.len() as u32 - stats.shadow_instances;
     stats.draw_calls = draws.len() as u32;
+    let shadow = match (fit, caster) {
+        (Some(fit), Some((_, slot))) if !casters.is_empty() => {
+            let uniform = fit.uniform(&scene.settings.shadows, slot);
+            Some(PreparedShadow { uniform, map_size: fit.map_size, batches: casters })
+        }
+        _ => {
+            scratch.shadow_batches = casters;
+            None
+        }
+    };
 
     let view = Mat4::from_cols_array_2d(&camera.view);
     let eye = view.inverse().w_axis.truncate();
@@ -69,6 +124,7 @@ pub fn prepare_view(
         view: camera.view,
         eye_exposure: eye.extend(scene.settings.exposure).to_array(),
         ambient: [scene.settings.ambient[0], scene.settings.ambient[1], scene.settings.ambient[2], 0.0],
+        sky: sky_ambient(scene),
         ..ViewGpu::default()
     };
     let (selected, dropped) = scratch.lights.select(&scene.lights, eye, &mut uniform.lights);
@@ -78,12 +134,45 @@ pub fn prepare_view(
 
     if dropped > 0 && !scratch.warned_lights {
         scratch.warned_lights = true;
-        global_warn(&format!("3D: {dropped} light(s) over the limit of {} are not drawn", crate::contract::MAX_LIGHTS));
+        global_warn(&format!("3D: {dropped} light(s) over the limit of {MAX_LIGHTS} are not drawn"));
     }
     if stats.degenerate_parts > 0 && !scratch.warned_degenerate {
         scratch.warned_degenerate = true;
         global_warn(&format!("3D: {} mesh part(s) with a flattened or non-finite transform are not drawn", stats.degenerate_parts));
     }
 
-    Ok(PreparedView { uniform, instances, batches: draws, stats })
+    Ok(PreparedView { uniform, instances, batches: draws, stats, shadow })
+}
+
+/// Where the casting light goes and its slot among the view's lights, if it gets one.
+fn shadow_light(scene: &Scene3DFrame) -> Option<(Vec3, u32)> {
+    let casting = scene.shadow_light?;
+    let (mut direction, mut slot) = (None, 0);
+    // directional lights take the first slots, by entity id
+    for light in &scene.lights {
+        if let LightKind::Directional { direction: d } = light.kind {
+            if light.entity == casting {
+                direction = Some(Vec3::from_array(d));
+            } else if light.entity.id() < casting.id() {
+                slot += 1;
+            }
+        }
+    }
+    direction.filter(|_| (slot as usize) < MAX_LIGHTS).map(|d| (d, slot))
+}
+
+/// [`ViewGpu::sky`]: the mean colour of the sky that metals reflect.
+fn sky_ambient(scene: &Scene3DFrame) -> [f32; 4] {
+    match scene.settings.sky {
+        Sky::None => [0.0; 4],
+        // the height of a uniformly spread direction is uniform, so the mean is the middle
+        Sky::Gradient { top, bottom } => {
+            let [r, g, b] = std::array::from_fn(|i| f32::midpoint(top[i], bottom[i]));
+            [r, g, b, 1.0]
+        }
+        Sky::Cube { cubemap, intensity } => scene.assets.cubemaps.get(&cubemap.id).map_or([0.0; 4], |c| {
+            let [r, g, b] = c.average.map(|v| v * intensity);
+            [r, g, b, 1.0]
+        }),
+    }
 }

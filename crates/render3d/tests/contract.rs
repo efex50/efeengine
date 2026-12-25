@@ -26,7 +26,7 @@ fn uniform_layouts() {
         [offset_of!(LightGpu, position_kind), offset_of!(LightGpu, direction_range), offset_of!(LightGpu, color_intensity)],
         [0, 16, 32]
     );
-    assert_eq!((size_of::<ViewGpu>(), align_of::<ViewGpu>()), (944, 16));
+    assert_eq!((size_of::<ViewGpu>(), align_of::<ViewGpu>()), (960, 16));
     assert_eq!(
         [
             offset_of!(ViewGpu, view_projection),
@@ -35,8 +35,9 @@ fn uniform_layouts() {
             offset_of!(ViewGpu, ambient),
             offset_of!(ViewGpu, counts),
             offset_of!(ViewGpu, lights),
+            offset_of!(ViewGpu, sky),
         ],
-        [0, 64, 128, 144, 160, 176]
+        [0, 64, 128, 144, 160, 176, 944]
     );
     assert_eq!((size_of::<MaterialGpu>(), align_of::<MaterialGpu>()), (48, 16));
     assert_eq!([offset_of!(MaterialGpu, base_color), offset_of!(MaterialGpu, factors), offset_of!(MaterialGpu, flags)], [0, 16, 32]);

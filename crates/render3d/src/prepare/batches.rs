@@ -4,6 +4,7 @@ use efeengine_core::glam::{Mat3, Mat4};
 use efeengine_core::render::MeshInstance;
 
 use super::cull::{Frustum, world_bounds};
+use super::shadow::Fit;
 use crate::contract::{
     AlphaMode, Batch, CullMode, DrawKey, GeometryKey, InstanceGpu, MaterialAsset, MaterialKey, Render3DStats, Scene3DFrame, Shading,
     VertexKind,
@@ -23,24 +24,83 @@ struct SortKey {
     part: u32,
 }
 
+/// The parts to draw in one pass.
 #[derive(Debug, Default)]
-pub(super) struct Records {
+struct List {
     /// Key, then the index into `instances` and `index_counts`.
     order: Vec<(SortKey, u32)>,
     instances: Vec<InstanceGpu>,
     index_counts: Vec<u32>,
 }
 
-impl Records {
-    pub(super) fn len(&self) -> usize {
-        self.order.len()
-    }
-
-    pub(super) fn collect(&mut self, frustum: &Frustum, meshes: &[MeshInstance], scene: &Scene3DFrame, stats: &mut Render3DStats) {
+impl List {
+    fn clear(&mut self) {
         self.order.clear();
         self.instances.clear();
         self.index_counts.clear();
+    }
+
+    fn push(&mut self, key: SortKey, instance: InstanceGpu, index_count: u32) {
+        self.order.push((key, self.instances.len() as u32));
+        self.instances.push(instance);
+        self.index_counts.push(index_count);
+    }
+
+    /// Append the sorted instances to `instances` and their batches to `batches`.
+    fn batch(&mut self, instances: &mut Vec<InstanceGpu>, batches: &mut Vec<Batch>) {
+        // In place; the record index settles the order even of duplicated meshes.
+        self.order.sort_unstable();
+        let own = batches.len();
+        for &(key, record) in &self.order {
+            let same =
+                batches[own..].last().is_some_and(|b| b.pipeline == key.draw && b.material == key.material && b.geometry == key.geometry);
+            match batches.last_mut() {
+                Some(batch) if same => batch.instance_count += 1,
+                _ => batches.push(Batch {
+                    pipeline: key.draw,
+                    geometry: key.geometry,
+                    material: key.material,
+                    first_instance: instances.len() as u32,
+                    instance_count: 1,
+                    index_count: self.index_counts[record as usize],
+                }),
+            }
+            instances.push(self.instances[record as usize]);
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Records {
+    /// What the camera sees.
+    seen: List,
+    /// What the light sees.
+    casters: List,
+}
+
+impl Records {
+    /// Instances of both passes.
+    pub(super) fn len(&self) -> usize {
+        self.seen.order.len() + self.casters.order.len()
+    }
+
+    /// With a `shadow`, also collect the casters, whether the camera sees them or not.
+    pub(super) fn collect(
+        &mut self,
+        frustum: &Frustum,
+        mut shadow: Option<&mut Fit>,
+        meshes: &[MeshInstance],
+        scene: &Scene3DFrame,
+        stats: &mut Render3DStats,
+    ) {
+        self.seen.clear();
+        self.casters.clear();
         for mesh in meshes {
+            let casts = scene
+                .non_casters
+                .binary_search_by_key(&mesh.entity.id(), |e| e.id())
+                .ok()
+                .is_none_or(|at| scene.non_casters[at] != mesh.entity);
             let Some(published) = scene.assets.models.get(&mesh.mesh.id) else {
                 stats.missing_assets += 1;
                 continue;
@@ -74,10 +134,6 @@ impl Records {
                     continue;
                 };
                 let (center, radius) = world_bounds(&matrix, &linear, geometry.bounds);
-                if !frustum.intersects(center, radius) {
-                    stats.culled_parts += 1;
-                    continue;
-                }
                 let sort = SortKey {
                     draw: draw_key(material, normal[0][3] < 0.0),
                     material: key,
@@ -85,34 +141,38 @@ impl Records {
                     entity: mesh.entity.id(),
                     part: part_index as u32,
                 };
-                self.order.push((sort, self.instances.len() as u32));
-                self.instances.push(InstanceGpu { model: matrix.to_cols_array_2d(), normal });
-                self.index_counts.push(geometry.indices.len() as u32);
+                let instance = InstanceGpu { model: matrix.to_cols_array_2d(), normal };
+                let index_count = geometry.indices.len() as u32;
+                if casts && shadow.as_deref_mut().is_some_and(|fit| fit.cast(center, radius)) {
+                    self.casters.push(caster_key(sort), instance, index_count);
+                }
+                if !frustum.intersects(center, radius) {
+                    stats.culled_parts += 1;
+                    continue;
+                }
+                self.seen.push(sort, instance, index_count);
             }
         }
     }
 
-    pub(super) fn batch(&mut self, instances: &mut Vec<InstanceGpu>, batches: &mut Vec<Batch>) {
+    /// The camera's instances and batches, then the casters' behind them in `instances`.
+    pub(super) fn batch(&mut self, instances: &mut Vec<InstanceGpu>, batches: &mut Vec<Batch>, casters: &mut Vec<Batch>) {
         instances.clear();
         batches.clear();
-        // In place; the record index settles the order even of duplicated meshes.
-        self.order.sort_unstable();
-        for &(key, record) in &self.order {
-            let same = batches.last().is_some_and(|b| b.pipeline == key.draw && b.material == key.material && b.geometry == key.geometry);
-            match batches.last_mut() {
-                Some(batch) if same => batch.instance_count += 1,
-                _ => batches.push(Batch {
-                    pipeline: key.draw,
-                    geometry: key.geometry,
-                    material: key.material,
-                    first_instance: instances.len() as u32,
-                    instance_count: 1,
-                    index_count: self.index_counts[record as usize],
-                }),
-            }
-            instances.push(self.instances[record as usize]);
-        }
+        casters.clear();
+        self.seen.batch(instances, batches);
+        self.casters.batch(instances, casters);
     }
+}
+
+/// Depth alone: shading does not matter, and an opaque caster not even its material, so casters
+/// batch by geometry.
+fn caster_key(mut key: SortKey) -> SortKey {
+    key.draw.shading = Shading::Unlit;
+    if key.draw.alpha == AlphaMode::Opaque {
+        key.material = MaterialKey::default();
+    }
+    key
 }
 
 /// The entity's standalone material, if it has one that is ready.

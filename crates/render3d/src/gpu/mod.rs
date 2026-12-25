@@ -1,9 +1,11 @@
-//! The forward renderer in the engine's `Renderer3D` slot: one pass with a depth buffer per
-//! window, before the 2D pass. Only what WebGL2 can do: uniform buffers, sliced instance
-//! buffers, base vertex and first instance 0.
+//! The forward renderer in the engine's `Renderer3D` slot: per window a shadow pass if something
+//! casts, then one pass with a depth buffer (surfaces, then the sky), before the 2D pass. Only
+//! what WebGL2 can do: uniform buffers, sliced instance buffers, base vertex and first instance 0.
 
 mod cache;
 mod pipelines;
+mod shadow;
+mod sky;
 mod targets;
 
 use std::collections::BTreeMap;
@@ -16,9 +18,14 @@ use efeengine_core::wgpu;
 use cache::Cache;
 pub use cache::Residency;
 use pipelines::Pipelines;
+use shadow::Shadows;
+use sky::SkyPass;
 use targets::Targets;
 
-use crate::contract::{DEPTH_FORMAT, InstanceGpu, PassKind, PreparedView, Render3DStats, RenderError, Scene3DFrame, ViewGpu};
+use crate::contract::{
+    AlphaMode, Batch, DEPTH_FORMAT, InstanceGpu, PassKind, PipelineKey, PreparedView, Render3DStats, RenderError, Scene3DFrame, Shading,
+    ViewGpu,
+};
 use crate::prepare::{PrepareScratch, prepare_view};
 use crate::settings::{Diagnostics, Render3DStatus};
 
@@ -30,6 +37,8 @@ struct State {
     pipelines: Pipelines,
     cache: Cache,
     targets: Targets,
+    shadows: Shadows,
+    sky: SkyPass,
     view_uniform: wgpu::Buffer,
     view_group: wgpu::BindGroup,
     instances: Option<wgpu::Buffer>,
@@ -49,7 +58,83 @@ impl State {
             layout: &pipelines.view_layout,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: view_uniform.as_entire_binding() }],
         });
-        Self { cache: Cache::new(gpu.device, gpu.queue), targets: Targets::default(), pipelines, view_uniform, view_group, instances: None }
+        Self {
+            cache: Cache::new(gpu.device, gpu.queue),
+            targets: Targets::default(),
+            shadows: Shadows::new(gpu.device, &pipelines),
+            sky: SkyPass::new(gpu.device),
+            pipelines,
+            view_uniform,
+            view_group,
+            instances: None,
+        }
+    }
+
+    /// Upload what `batches` need and make their pipelines; the drawable ones and their keys.
+    fn upload_batches<'b>(
+        &mut self,
+        gpu: &Gpu<'_>,
+        scene: &Scene3DFrame,
+        view: &PreparedView,
+        batches: &'b [Batch],
+        key: impl Fn(&Batch) -> PipelineKey,
+        missing: &mut u32,
+        error: &mut Option<String>,
+    ) -> Vec<(PipelineKey, &'b Batch)> {
+        let mut ready = Vec::with_capacity(batches.len());
+        for batch in batches {
+            let end = batch.first_instance.checked_add(batch.instance_count);
+            if batch.instance_count == 0 || end.is_none_or(|end| end as usize > view.instances.len()) {
+                continue;
+            }
+            let key = key(batch);
+            let geometry = scene.assets.geometry(batch.geometry);
+            // an opaque caster binds no material
+            let bare = key.pass == PassKind::Shadow && key.alpha == AlphaMode::Opaque;
+            let material = if bare { None } else { scene.assets.material(batch.material) };
+            let Some(geometry) = geometry.filter(|_| bare || material.is_some()) else {
+                *missing += 1;
+                continue;
+            };
+            let mut uploaded = self.cache.geometry(gpu.device, batch.geometry, geometry);
+            if let Some(material) = material {
+                let layout = &self.pipelines.material_layout;
+                uploaded =
+                    uploaded.and_then(|()| self.cache.material(gpu.device, gpu.queue, layout, &scene.assets, batch.material, material));
+            }
+            match uploaded {
+                Ok(()) => {
+                    self.pipelines.get(gpu.device, key);
+                    ready.push((key, batch));
+                }
+                Err(e) => *error = error.take().or(Some(e.to_string())),
+            }
+        }
+        ready
+    }
+
+    /// Record the draws of `ready`; the number of instances drawn.
+    fn draw_batches(&mut self, gpu: &Gpu<'_>, pass: &mut wgpu::RenderPass<'_>, ready: &[(PipelineKey, &Batch)]) -> (u32, u32) {
+        let (mut draws, mut instances) = (0, 0);
+        for &(key, batch) in ready {
+            let bare = key.pass == PassKind::Shadow && key.alpha == AlphaMode::Opaque;
+            let (Some(geometry), Some(buffer)) = (self.cache.get_geometry(batch.geometry), self.instances.as_ref()) else { continue };
+            if !bare {
+                let Some(material) = self.cache.get_material(batch.material) else { continue };
+                pass.set_bind_group(1, material, &[]);
+            }
+            let stride = size_of::<InstanceGpu>() as u64;
+            let start = u64::from(batch.first_instance) * stride;
+            let end = start + u64::from(batch.instance_count) * stride;
+            pass.set_pipeline(self.pipelines.get(gpu.device, key));
+            pass.set_vertex_buffer(0, geometry.vertices.slice(..));
+            pass.set_vertex_buffer(1, buffer.slice(start..end));
+            pass.set_index_buffer(geometry.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..batch.index_count.min(geometry.index_count), 0, 0..batch.instance_count);
+            draws += 1;
+            instances += batch.instance_count;
+        }
+        (draws, instances)
     }
 
     /// Write the view's instances, growing the buffer geometrically up to `limit` bytes.
@@ -104,6 +189,12 @@ impl ForwardRenderer {
         &self.diagnostics
     }
 
+    /// The instances the preparation buffers hold without growing.
+    #[doc(hidden)]
+    pub fn scratch_capacity(&self) -> usize {
+        self.scratch.instance_capacity()
+    }
+
     /// What is on the device now.
     pub fn residency(&self) -> Residency {
         let Some(s) = &self.state else { return Residency::default() };
@@ -111,6 +202,7 @@ impl ForwardRenderer {
             pipelines: s.pipelines.len(),
             targets: s.targets.len(),
             instance_capacity: s.instances.as_ref().map_or(0, wgpu::Buffer::size),
+            shadow_map: s.shadows.map.as_ref().map_or(0, |m| m.size),
             ..s.cache.residency()
         }
     }
@@ -145,72 +237,94 @@ impl ForwardRenderer {
         };
         gpu.queue.write_buffer(&state.view_uniform, 0, bytemuck::bytes_of(&view.uniform));
 
-        // Uploads first: the pass borrows the caches.
-        let mut ready = Vec::with_capacity(view.batches.len());
-        for batch in view.batches.iter().filter(|_| instance_bytes.is_some()) {
-            let end = batch.first_instance.checked_add(batch.instance_count);
-            if batch.instance_count == 0 || end.is_none_or(|end| end as usize > view.instances.len()) {
-                continue;
-            }
-            let (Some(geometry), Some(material)) = (scene.assets.geometry(batch.geometry), scene.assets.material(batch.material)) else {
-                stats.missing_assets += 1;
-                continue;
-            };
-            let layout = &state.pipelines.material_layout;
-            let uploaded = state
-                .cache
-                .geometry(gpu.device, batch.geometry, geometry)
-                .and_then(|()| state.cache.material(gpu.device, gpu.queue, layout, &scene.assets, batch.material, material));
-            match uploaded {
-                Ok(()) => {
-                    let key = batch.pipeline.pipeline(gpu.surface_format, DEPTH_FORMAT, 1, PassKind::Color);
-                    state.pipelines.get(gpu.device, key);
-                    ready.push((key, batch));
-                }
-                Err(e) => error = error.or(Some(e.to_string())),
-            }
+        // Uploads first: the passes borrow the caches.
+        if scene.shadow_light.is_none() {
+            state.shadows.map = None;
         }
+        let drawable = instance_bytes.is_some();
+        let shadow = view.shadow.as_ref().filter(|_| drawable);
+        if let Some(shadow) = shadow {
+            let size = shadow.map_size.min(gpu.device.limits().max_texture_dimension_2d);
+            state.shadows.prepare(gpu.device, gpu.queue, &state.pipelines, size, &shadow.uniform);
+        }
+        let casters = shadow.map_or(&[][..], |s| &s.batches);
+        let casters = state.upload_batches(
+            gpu,
+            scene,
+            view,
+            casters,
+            |batch| PipelineKey {
+                color: wgpu::TextureFormat::Rgba8Unorm,
+                ..batch.pipeline.pipeline(gpu.surface_format, DEPTH_FORMAT, 1, PassKind::Shadow)
+            },
+            &mut stats.missing_assets,
+            &mut error,
+        );
+        let surfaces = if drawable { &view.batches[..] } else { &[] };
+        let surfaces = state.upload_batches(
+            gpu,
+            scene,
+            view,
+            surfaces,
+            |batch| PipelineKey {
+                shadows: shadow.is_some() && batch.pipeline.shading == Shading::Pbr,
+                ..batch.pipeline.pipeline(gpu.surface_format, DEPTH_FORMAT, 1, PassKind::Color)
+            },
+            &mut stats.missing_assets,
+            &mut error,
+        );
+        let sky = match state.sky.prepare(
+            gpu.device,
+            gpu.queue,
+            &mut state.cache,
+            gpu.surface_format,
+            scene.settings.sky,
+            &scene.assets,
+            &view.uniform,
+            &mut stats.missing_assets,
+        ) {
+            Ok(sky) => sky,
+            Err(e) => {
+                error = error.or(Some(e.to_string()));
+                None
+            }
+        };
 
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("render3d") });
-        let (mut draws, mut instances) = (0, 0);
+        (stats.shadow_draw_calls, stats.shadow_instances) = (0, 0);
+        // taken out while the passes borrow `state` mutably
+        let map = state.shadows.map.take();
+        if let (Some(map), Some(_)) = (&map, shadow) {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("render3d shadow"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(depth_attachment(&map.view, wgpu::StoreOp::Store)),
+                ..Default::default()
+            });
+            pass.set_bind_group(0, &state.shadows.caster, &[]);
+            (stats.shadow_draw_calls, stats.shadow_instances) = state.draw_batches(gpu, &mut pass, &casters);
+        }
         {
-            let State { pipelines, cache, targets, view_group, instances: buffer, .. } = state;
-            let depth = targets.depth(gpu.device, gpu.window, gpu.size);
+            let depth = state.targets.depth(gpu.device, gpu.window, gpu.size).clone();
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("render3d forward"),
                 color_attachments: &[Some(color_attachment(target, clear_color))],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: depth,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
-                    stencil_ops: None,
-                }),
+                depth_stencil_attachment: Some(depth_attachment(&depth, wgpu::StoreOp::Discard)),
                 ..Default::default()
             });
-            pass.set_bind_group(0, &*view_group, &[]);
-            for (key, batch) in ready {
-                let (Some(geometry), Some(material), Some(buffer)) =
-                    (cache.get_geometry(batch.geometry), cache.get_material(batch.material), buffer.as_ref())
-                else {
-                    continue;
-                };
-                let stride = size_of::<InstanceGpu>() as u64;
-                let start = u64::from(batch.first_instance) * stride;
-                let end = start + u64::from(batch.instance_count) * stride;
-                pass.set_pipeline(pipelines.get(gpu.device, key));
-                pass.set_bind_group(1, material, &[]);
-                pass.set_vertex_buffer(0, geometry.vertices.slice(..));
-                pass.set_vertex_buffer(1, buffer.slice(start..end));
-                pass.set_index_buffer(geometry.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..batch.index_count.min(geometry.index_count), 0, 0..batch.instance_count);
-                draws += 1;
-                instances += batch.instance_count;
+            pass.set_bind_group(0, &state.view_group, &[]);
+            if let (Some(map), Some(_)) = (&map, shadow) {
+                pass.set_bind_group(2, &map.receive, &[]);
+            }
+            (stats.draw_calls, stats.instances) = state.draw_batches(gpu, &mut pass, &surfaces);
+            if let Some(sky) = sky {
+                state.sky.draw(&mut pass, &state.cache, sky);
             }
         }
+        state.shadows.map = map;
         // Submitted per window, so the next one may overwrite the shared buffers.
         gpu.queue.submit([encoder.finish()]);
 
-        stats.draw_calls = draws;
-        stats.instances = instances;
         stats.uploaded_bytes = instance_bytes.unwrap_or(0) + size_of::<ViewGpu>() as u64 + state.cache.uploaded;
         self.diagnostics.publish(gpu.window, stats);
         self.report(gpu.window, error);
@@ -233,6 +347,15 @@ impl ForwardRenderer {
             None => Render3DStatus::Ready,
         };
         self.diagnostics.set_status(status);
+    }
+}
+
+/// Cleared to the far plane.
+fn depth_attachment(view: &wgpu::TextureView, store: wgpu::StoreOp) -> wgpu::RenderPassDepthStencilAttachment<'_> {
+    wgpu::RenderPassDepthStencilAttachment {
+        view,
+        depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store }),
+        stencil_ops: None,
     }
 }
 
@@ -260,6 +383,7 @@ impl Renderer3D for ForwardRenderer {
     fn init(&mut self, gpu: &Gpu<'_>) {
         // A new device: nothing made on the old one survives.
         self.state = Some(State::new(gpu));
+        self.scratch.max_shadow_map = gpu.device.limits().max_texture_dimension_2d;
         self.failed.clear();
         self.diagnostics.set_status(Render3DStatus::Ready);
     }
@@ -285,7 +409,10 @@ impl Renderer3D for ForwardRenderer {
             return;
         };
         match prepare_view(camera, &frame.meshes, scene, &mut self.scratch) {
-            Ok(view) => self.draw(gpu, target, clear_color, scene, &view),
+            Ok(view) => {
+                self.draw(gpu, target, clear_color, scene, &view);
+                self.scratch.recycle(view);
+            }
             Err(e) => {
                 clear(gpu, target, clear_color);
                 self.diagnostics.publish(gpu.window, Render3DStats::default());

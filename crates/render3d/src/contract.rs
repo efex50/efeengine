@@ -25,6 +25,9 @@ pub const MAX_LIGHTS: usize = 16;
 /// The depth attachment format, supported on every target (design section 14).
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
+mod environment;
+pub use environment::{Cubemap, CubemapHandle, PreparedShadow, PublishedCubemap, ShadowGpu, ShadowSettings, Sky, SkyGpu};
+
 // ---- CPU assets ----
 
 /// One vertex; 48 bytes, shader locations 0 to 3.
@@ -205,6 +208,8 @@ pub struct AssetSnapshot {
     pub models: BTreeMap<u32, Arc<PublishedModel>>,
     /// By `MaterialHandle::id`.
     pub materials: BTreeMap<u32, Arc<PublishedMaterial>>,
+    /// By `CubemapHandle::id`.
+    pub cubemaps: BTreeMap<u32, Arc<PublishedCubemap>>,
 }
 
 impl AssetSnapshot {
@@ -253,7 +258,7 @@ pub struct LightGpu {
     pub color_intensity: [f32; 4],
 }
 
-/// Group 0, binding 0. 944 bytes.
+/// Group 0, binding 0. 960 bytes.
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 #[bytemuck(crate = "efeengine_core::bytemuck")]
@@ -267,6 +272,8 @@ pub struct ViewGpu {
     /// x: number of lights, the rest 0.
     pub counts: [u32; 4],
     pub lights: [LightGpu; MAX_LIGHTS],
+    /// rgb: what metals reflect of the sky, w: 1 if there is a sky (else they reflect `ambient`).
+    pub sky: [f32; 4],
 }
 
 /// Group 1, binding 0. 48 bytes.
@@ -296,6 +303,8 @@ impl MaterialGpu {
 pub enum PassKind {
     #[default]
     Color,
+    /// Depth only, from the light.
+    Shadow,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -340,7 +349,7 @@ impl DrawKey {
     /// The pipeline that draws this into a target.
     pub fn pipeline(self, color: wgpu::TextureFormat, depth: wgpu::TextureFormat, samples: u32, pass: PassKind) -> PipelineKey {
         let DrawKey { shading, alpha, cull, mirrored, vertex } = self;
-        PipelineKey { color, depth, samples, pass, shading, alpha, cull, mirrored, vertex }
+        PipelineKey { color, depth, samples, pass, shading, alpha, cull, mirrored, vertex, shadows: false }
     }
 }
 
@@ -356,6 +365,8 @@ pub struct PipelineKey {
     pub cull: CullMode,
     pub mirrored: bool,
     pub vertex: VertexKind,
+    /// The surface receives the shadow map (group 2).
+    pub shadows: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -397,6 +408,8 @@ pub struct PreparedView {
     /// In draw order.
     pub batches: Vec<Batch>,
     pub stats: Render3DStats,
+    /// `None`: nothing casts, and nothing of the shadow path runs.
+    pub shadow: Option<PreparedShadow>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -412,6 +425,9 @@ pub struct Render3DStats {
     pub selected_lights: u32,
     pub dropped_lights: u32,
     pub uploaded_bytes: u64,
+    /// Of the shadow pass, not counted in `instances` and `draw_calls`.
+    pub shadow_instances: u32,
+    pub shadow_draw_calls: u32,
 }
 
 // ---- the frame payload ----
@@ -447,11 +463,20 @@ pub struct FrameSettings {
     pub max_instance_bytes: u64,
     /// Cap on resident geometry and textures.
     pub max_gpu_bytes: u64,
+    pub shadows: ShadowSettings,
+    pub sky: Sky,
 }
 
 impl Default for FrameSettings {
     fn default() -> Self {
-        Self { ambient: [0.03; 3], exposure: 1.0, max_instance_bytes: 64 << 20, max_gpu_bytes: 512 << 20 }
+        Self {
+            ambient: [0.03; 3],
+            exposure: 1.0,
+            max_instance_bytes: 64 << 20,
+            max_gpu_bytes: 512 << 20,
+            shadows: ShadowSettings::default(),
+            sky: Sky::None,
+        }
     }
 }
 
@@ -468,6 +493,10 @@ pub struct Scene3DFrame {
     pub settings: FrameSettings,
     /// Ids of the open windows (0 included), to drop the resources of closed ones.
     pub live_windows: Vec<u32>,
+    /// The directional light that casts, one of `lights`.
+    pub shadow_light: Option<Entity>,
+    /// Entities that cast no shadow, sorted by entity id.
+    pub non_casters: Vec<Entity>,
 }
 
 // ---- import limits ----
@@ -655,6 +684,8 @@ pub enum AssetError {
     HandlesExhausted,
     #[error("invalid material: {0}")]
     InvalidMaterial(&'static str),
+    #[error("invalid cube map: {0}")]
+    InvalidCubemap(&'static str),
     #[error("not implemented: {0}")]
     NotImplemented(&'static str),
 }

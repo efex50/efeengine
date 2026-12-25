@@ -39,6 +39,7 @@ fn a_warm_scratch_prepares_without_allocating() {
         .map(|(i, &e)| mesh(e, if i % 2 == 0 { CUBE } else { TEST_MODEL }, Mat4::from_translation(Vec3::X * (i as f32 * 0.01))))
         .collect();
     let mut scene = scene();
+    let sun = e[500];
     scene.lights = e[500..]
         .iter()
         .map(|&entity| ExtractedLight {
@@ -48,17 +49,23 @@ fn a_warm_scratch_prepares_without_allocating() {
             kind: LightKind::Point { position: [0.0; 3], range: 5.0 },
         })
         .collect();
+    scene.lights[0].kind = LightKind::Directional { direction: [0.0, -1.0, 0.0] };
     let camera = camera(Vec3::new(0.0, 0.0, 8.0));
     let mut scratch = PrepareScratch::default();
-    let mut frame = || {
-        let view = prepare_view(&camera, &meshes, &scene, &mut scratch).unwrap();
-        assert!(view.stats.instances > 500);
-        scratch.recycle(view);
-    };
-    frame();
-    let warm = ALLOCATIONS.with(Cell::get);
-    for _ in 0..10 {
+    // without a shadow and with one: the casters' buffers are kept too
+    for casting in [None, Some(sun)] {
+        scene.shadow_light = casting;
+        let mut frame = || {
+            let view = prepare_view(&camera, &meshes, &scene, &mut scratch).unwrap();
+            assert!(view.stats.instances > 500);
+            assert_eq!(view.stats.shadow_instances > 500, casting.is_some());
+            scratch.recycle(view);
+        };
         frame();
+        let warm = ALLOCATIONS.with(Cell::get);
+        for _ in 0..10 {
+            frame();
+        }
+        assert_eq!(ALLOCATIONS.with(Cell::get), warm, "casting: {casting:?}");
     }
-    assert_eq!(ALLOCATIONS.with(Cell::get), warm);
 }

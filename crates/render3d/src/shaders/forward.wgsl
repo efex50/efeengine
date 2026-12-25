@@ -1,5 +1,5 @@
 // Forward pass: the vertex stage, the material inputs and the two fragment entry points. The
-// lighting (lighting.wgsl) is appended to this file. Layouts: `contract.rs`, design section 5.
+// lighting (lighting.wgsl) and the shadow receiver (receive.wgsl) are appended to this file. Layouts: `contract.rs`, design section 5.
 // Output is linear; the target is an sRGB view.
 
 struct Light {
@@ -14,6 +14,8 @@ struct View {
     ambient: vec4<f32>,
     counts: vec4<u32>,
     lights: array<Light, 16>,
+    // what metals reflect of the sky; w: 0 without one
+    sky: vec4<f32>,
 }
 struct Material {
     base_color: vec4<f32>,
@@ -106,8 +108,15 @@ fn surface_normal(in: VertexOut, sampled: vec3<f32>, front: bool) -> vec3<f32> {
     return select(-result, result, front);
 }
 
-@fragment
-fn fs_pbr(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+struct Surface {
+    base: vec3<f32>,
+    metallic: f32,
+    roughness: f32,
+    normal: vec3<f32>,
+}
+
+// Samples the material; masked texels are discarded.
+fn sample_surface(in: VertexOut, front: bool) -> Surface {
     let base = textureSample(base_texture, base_sampler, in.uv) * material.base_color;
     let mr = textureSample(mr_texture, mr_sampler, in.uv);
     let sampled_normal = textureSample(normal_texture, normal_sampler, in.uv).xyz;
@@ -116,7 +125,15 @@ fn fs_pbr(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec
     }
     let metallic = clamp(material.factors.x * mr.b, 0.0, 1.0);
     let roughness = clamp(material.factors.y * mr.g, MIN_ROUGHNESS, 1.0);
-    let normal = surface_normal(in, sampled_normal, front);
-    let lit = lighting(base.rgb, metallic, roughness, normal, in.world);
+    return Surface(base.rgb, metallic, roughness, surface_normal(in, sampled_normal, front));
+}
+
+fn shaded(s: Surface, world: vec3<f32>, shadowed: u32, visibility: f32) -> vec4<f32> {
+    let lit = lighting(s.base, s.metallic, s.roughness, s.normal, world, shadowed, visibility);
     return vec4<f32>(pbr_neutral(lit * view.eye_exposure.w), 1.0);
+}
+
+@fragment
+fn fs_pbr(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    return shaded(sample_surface(in, front), in.world, NO_LIGHT, 1.0);
 }

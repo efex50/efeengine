@@ -2,10 +2,12 @@
 
 mod prepare_common;
 
+use std::sync::Arc;
+
 use efeengine_core::glam::{Mat4, Quat, Vec3, Vec4};
 use efeengine_core::hecs::Entity;
 use efeengine_render3d::contract::*;
-use efeengine_render3d::{PrepareScratch, prepare_view};
+use efeengine_render3d::{MaterialHandle, PrepareScratch, prepare_view};
 use prepare_common::*;
 
 fn point(entity: Entity, x: f32, intensity: f32, range: f32) -> ExtractedLight {
@@ -120,4 +122,31 @@ fn nothing_visible_is_culled_under_scale_rotation_and_shear() {
         culled += view.stats.culled_parts;
     }
     assert!(visible > 200 && culled > 500, "{visible} in view, {culled} culled");
+}
+
+#[test]
+fn casters_batch_by_geometry_whatever_the_camera_sees() {
+    let e = entities(4);
+    let mut scene = Scene3DFrame { lights: vec![sun(e[0])], ..scene() };
+    let mut assets = (*scene.assets).clone();
+    assets.materials.insert(9, Arc::new(PublishedMaterial { revision: 1, material: MaterialAsset::default() }));
+    scene.assets = Arc::new(assets);
+    scene.overrides = vec![(e[2], MaterialHandle { id: 9 })];
+    let at = |x, y, z| Mat4::from_translation(Vec3::new(x, y, z));
+    // seen, seen with another material, and behind the camera between the sun and the view
+    let meshes = [mesh(e[1], CUBE, at(0.0, 0.0, -5.0)), mesh(e[2], CUBE, at(1.0, 0.0, -5.0)), mesh(e[3], CUBE, at(0.0, 30.0, 2.0))];
+    let mut scratch = PrepareScratch::default();
+    let camera = camera(Vec3::ZERO);
+
+    let off = prepare_view(&camera, &meshes, &scene, &mut scratch).unwrap();
+    assert!(off.shadow.is_none());
+    assert_eq!((off.instances.len(), off.batches.len(), off.stats.culled_parts, off.stats.shadow_instances), (2, 2, 1, 0));
+
+    scene.shadow_light = Some(e[0]);
+    let on = prepare_view(&camera, &meshes, &scene, &mut scratch).unwrap();
+    // the camera's part is the same
+    assert_eq!((&on.batches, &on.instances[..2], on.stats.instances), (&off.batches, &off.instances[..], 2));
+    let shadow = on.shadow.unwrap();
+    assert_eq!((on.stats.shadow_instances, on.stats.shadow_draw_calls, on.instances.len()), (3, 1, 5));
+    assert_eq!((shadow.batches[0].first_instance, shadow.batches[0].instance_count, shadow.uniform.light[0]), (2, 3, 0));
 }
