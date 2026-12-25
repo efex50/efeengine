@@ -101,6 +101,19 @@ pub(super) fn draw_standalone_quad(scene: &mut Scene, model_id: u32, mat_id: u32
     });
 }
 
+fn depth_extra(canvas: &super::harness::Canvas) -> usize {
+    use efeengine_core::wgpu;
+    let gpu = canvas.gpu();
+    usize::from(
+        gpu.backend == wgpu::Backend::Gl
+            && gpu
+                .adapter
+                .get_texture_format_features(wgpu::TextureFormat::R32Float)
+                .allowed_usages
+                .contains(wgpu::TextureUsages::RENDER_ATTACHMENT),
+    )
+}
+
 pub fn custom_identity_effect(device: &Device) {
     let size = (160, 120);
     let canvas = device.canvas(0, size);
@@ -141,7 +154,7 @@ pub fn custom_identity_effect(device: &Device) {
     let effected = canvas.read();
 
     assert_eq!(reg.status(id), ShaderStatus::Ready);
-    assert_eq!(r.residency().post_targets, 2);
+    assert_eq!(r.residency().post_targets, 2 + depth_extra(&canvas));
     assert_eq!(r.diagnostics().status(), Render3DStatus::Ready);
     for y in 0..size.1 {
         for x in 0..size.0 {
@@ -229,6 +242,7 @@ pub fn custom_depth_read(device: &Device) {
     let near_px = scene.pixel(Vec3::new(-0.8, 0.3, 1.0), size);
     let far_px = scene.pixel(Vec3::new(1.2, 0.5, -2.0), size);
     assert_eq!(reg.status(id), ShaderStatus::Ready);
+    assert_eq!(r.residency().post_targets, 2 + depth_extra(&canvas));
     assert_near(px.at(near_px.0, near_px.1), [255, 0, 0], 1, "near depth red");
     assert_near(px.at(far_px.0, far_px.1), [0, 255, 0], 1, "far depth green");
     assert_near(px.at(size.0 / 2, size.1 - 5), [0, 0, 255], 1, "background depth blue");
@@ -274,7 +288,7 @@ pub fn custom_one_and_three_effects_order(device: &Device) {
 
     scene.frame.shaders = reg.snapshot();
     scene.draw_with(&mut r, &canvas);
-    assert_eq!(r.residency().post_targets, 2, "one effect allocates A and depth only");
+    assert_eq!(r.residency().post_targets, 2 + depth_extra(&canvas), "one effect allocates A and depth (plus GL R32Float copy)");
     let one = canvas.read().at(size.0 / 2, size.1 / 2);
     assert_near(one, linear([0.3, 0.4, 0.6]), 2, "single effect e1");
 
@@ -285,7 +299,7 @@ pub fn custom_one_and_three_effects_order(device: &Device) {
     assert_eq!(reg.status(e1), ShaderStatus::Ready);
     assert_eq!(reg.status(e2), ShaderStatus::Ready);
     assert_eq!(reg.status(e3), ShaderStatus::Ready);
-    assert_eq!(r.residency().post_targets, 3, "three effects allocate A, B and depth");
+    assert_eq!(r.residency().post_targets, 3 + depth_extra(&canvas), "three effects allocate A, B and depth (plus GL R32Float copy)");
     // e1: (0.3, 0.4, 0.6) -> e2: (0.4, 0.3, 0.6) -> e3: (0.4, 0.15, 0.65)
     let three = canvas.read().at(size.0 / 2, size.1 / 2);
     assert_near(three, linear([0.4, 0.15, 0.65]), 2, "ordered e3(e2(e1(scene)))");
@@ -365,7 +379,7 @@ pub fn custom_resize(device: &Device) {
         assert_near(px.at(20, 20), [0, 0, 255], 1, &format!("{size:?} top-left"));
         assert_near(px.at(size.0 - 20, 20), [255, 0, 0], 1, &format!("{size:?} top-right"));
         assert_near(px.at(20, size.1 - 20), [0, 255, 0], 1, &format!("{size:?} bottom-left"));
-        assert_eq!(r.residency().post_targets, 3);
+        assert_eq!(r.residency().post_targets, 3 + depth_extra(&canvas));
     }
 }
 
@@ -398,13 +412,13 @@ pub fn custom_two_windows(device: &Device) {
     green.draw_with(&mut r, &second);
     assert_near(main.read().at(80, 60), [0, 255, 0], 1, "main swapped red->green");
     assert_near(second.read().at(48, 48), [255, 0, 0], 1, "second swapped green->red");
-    assert_eq!(r.residency().post_targets, 4);
+    assert_eq!(r.residency().post_targets, 4 + 2 * depth_extra(&main));
 
     let two_win_bytes = r.residency().bytes;
     // Close window 3.
     red.frame.live_windows = vec![0];
     red.draw_with(&mut r, &main);
-    assert_eq!(r.residency().post_targets, 2);
+    assert_eq!(r.residency().post_targets, 2 + depth_extra(&main));
     assert!(r.residency().bytes < two_win_bytes, "closing window frees post-target bytes");
 }
 
@@ -437,6 +451,6 @@ pub fn custom_budget_fallback(device: &Device) {
     // Restore budget: effect takes over.
     scene.frame.settings.max_gpu_bytes = 64 << 20;
     scene.draw_with(&mut r, &canvas);
-    assert_eq!(r.residency().post_targets, 2);
+    assert_eq!(r.residency().post_targets, 2 + depth_extra(&canvas));
     assert_near(canvas.read().at(32, 32), [0, 255, 255], 1, "effect active cyan");
 }
