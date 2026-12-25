@@ -3,7 +3,7 @@
 //
 //   cd examples/colour_check/tests/web && npm install && node run.mjs [webgpu|webgl|firefox ...]
 //
-// Firefox has no headless WebGL: without a display, `node run.mjs firefox` needs xvfb-run.
+// Firefox has no headless WebGL: without a display, run it as `scripts/with_xvfb.sh node run.mjs firefox`.
 // COLOUR_NO_BUILD=1 reuses the last build; COLOUR_SHOTS=DIR is where the screenshots go.
 import { execFileSync } from "node:child_process"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"

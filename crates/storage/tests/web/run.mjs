@@ -4,7 +4,7 @@
 //
 //   (cd xtask/pwa-e2e && npm ci) && node crates/storage/tests/web/run.mjs [chromium firefox ...]
 //
-// Headless Firefox has no WebGL on some Linux hosts: HEADED=1 xvfb-run -a node .../run.mjs firefox
+// Headless Firefox has no WebGL on some Linux hosts: HEADED=1 scripts/with_xvfb.sh node .../run.mjs firefox
 import { execFileSync } from "node:child_process"
 import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"

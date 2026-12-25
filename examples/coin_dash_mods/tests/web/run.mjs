@@ -3,7 +3,7 @@
 //
 //   (cd xtask/pwa-e2e && npm ci) && node examples/coin_dash_mods/tests/web/run.mjs [chromium firefox ...]
 //
-// Headless Firefox has no WebGL on some Linux hosts: HEADED=1 xvfb-run -a node .../run.mjs firefox
+// Headless Firefox has no WebGL on some Linux hosts: HEADED=1 scripts/with_xvfb.sh node .../run.mjs firefox
 // SKIP_BUILD=1 reuses dist/coin_dash_mods.
 import { execFileSync } from "node:child_process"
 import { cp, mkdir, readFile, rm } from "node:fs/promises"

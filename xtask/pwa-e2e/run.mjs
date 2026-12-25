@@ -2,6 +2,7 @@
 //
 //   node run.mjs [example] [--build] [--frontend xtask,web.py] [--dist DIR]
 //                [--only core,saves,upgrade,corrupt,fallback,embed] [--browser chromium,firefox] [--headed]
+//   --headed shows Firefox in a window (Chromium stays headless); run it under scripts/with_xvfb.sh
 import { execFileSync } from "node:child_process"
 import { cp, rm, readFile } from "node:fs/promises"
 import { existsSync } from "node:fs"
@@ -77,9 +78,12 @@ if (dists.length > 1) {
     }
 }
 
+// --headed is for Firefox, which has no headless WebGL on some Linux hosts. Chromium stays headless:
+// in a window its driver sends synthetic touches to a cross-site frame at the wrong position.
 for (const name of opts.browser.split(",")) {
+    const headed = !!opts.headed && name === "firefox"
     for (const [frontend, dist] of dists) {
-        const run = { name, dist, headed: opts.headed, label: `${example}-${frontend}` }
+        const run = { name, dist, headed, label: `${example}-${frontend}` }
         console.log(`\n==== ${name}, ${example}, built by ${frontend}`)
         if (only.includes("core")) await core(run, BRANDING[example])
         // The other scenarios test the page and worker, which every frontend ships unchanged.
@@ -89,7 +93,7 @@ for (const name of opts.browser.split(",")) {
         if (only.includes("corrupt")) await corrupt(run)
         if (only.includes("fallback")) await fallback(run)
         if (only.includes("embed")) {
-            const input = { name, dist: inputDist, headed: opts.headed, label: `input_test-${frontend}` }
+            const input = { name, dist: inputDist, headed, label: `input_test-${frontend}` }
             await matrix(run)
             await frameBehaviour(run)
             await sandboxLink(run)
