@@ -5,7 +5,7 @@ use std::sync::Arc;
 use efeengine_core::glam::{Mat4, Vec3};
 use efeengine_core::scripting::ModuleId;
 use efeengine_render3d::contract::{MaterialAsset, PublishedMaterial};
-use efeengine_render3d::{MaterialHandle, Render3DStatus, ShaderDesc, ShaderKind, ShaderRegistry, ShaderStatus, Stages};
+use efeengine_render3d::{MaterialHandle, Render3DStatus, ShaderAccess, ShaderDesc, ShaderKind, ShaderRegistry, ShaderStatus, Stages};
 
 use crate::custom::{draw_standalone_quad, effect_desc, filled, linear, register_effect};
 use crate::harness::{Device, assert_near};
@@ -395,7 +395,7 @@ pub fn custom_untrusted_one_per_frame(device: &Device) {
             ModuleId(1),
             1,
             "mod_a",
-            Stages::FRAGMENT,
+            ShaderAccess::stages(Stages::FRAGMENT),
             effect_desc(
                 "u1",
                 10,
@@ -409,7 +409,7 @@ pub fn custom_untrusted_one_per_frame(device: &Device) {
             ModuleId(1),
             1,
             "mod_a",
-            Stages::FRAGMENT,
+            ShaderAccess::stages(Stages::FRAGMENT),
             effect_desc(
                 "u2",
                 20,

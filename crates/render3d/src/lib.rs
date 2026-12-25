@@ -45,7 +45,8 @@ pub use prepare::{PrepareScratch, prepare_view};
 pub use settings::{Diagnostics, Render3DSettings, Render3DStatus};
 #[cfg(feature = "shader-registry")]
 pub use shader::{
-    ShaderDesc, ShaderDraw, ShaderError, ShaderFrame, ShaderId, ShaderKind, ShaderOwner, ShaderParams, ShaderRegistry, ShaderStatus, Stages,
+    ShaderAccess, ShaderDesc, ShaderDraw, ShaderError, ShaderFrame, ShaderId, ShaderKind, ShaderOwner, ShaderParams, ShaderRegistry,
+    ShaderStatus, Stages,
 };
 
 /// The code of the user guide, compiled.

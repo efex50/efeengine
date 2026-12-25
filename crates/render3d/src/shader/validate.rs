@@ -7,7 +7,7 @@ use naga::valid::{Capabilities, ValidationFlags, Validator};
 use naga::{AddressSpace, ArraySize, Block, Function, Handle, ImageClass, Module, ShaderStage, Statement, Type, TypeInner, VectorSize};
 
 use super::abi::{ShaderBinding, check_bindings, check_stage_io};
-use super::types::{MAX_PARAM_SLOTS, ShaderDesc, ShaderError, ShaderKind, ShaderLimits, Stages, TrustLevel, check_name};
+use super::types::{MAX_PARAM_SLOTS, ShaderAccess, ShaderDesc, ShaderError, ShaderKind, ShaderLimits, Stages, TrustLevel, check_name};
 
 const MAX_COMPUTE_INVOCATIONS_PER_WORKGROUP: u64 = 256;
 
@@ -20,6 +20,9 @@ pub struct ValidatedShader {
     pub wgsl_bytes: usize,
     /// Stages reflected from the actual Naga entry points in the module.
     pub stages: Stages,
+    /// True when any function or entry point in the parsed module contains a loop
+    /// (`for`, `while`, or `loop`), reachable or not.
+    pub uses_loops: bool,
     pub vertex: Option<String>,
     pub fragment: Option<String>,
     pub compute: Option<String>,
@@ -27,6 +30,13 @@ pub struct ValidatedShader {
     pub bindings: Vec<ShaderBinding>,
     /// Number of writable parameter slots defined by `ShaderDesc::params.len()`.
     pub param_count: usize,
+}
+
+impl ValidatedShader {
+    /// Permissions required to enable this shader, derived solely from the parsed module.
+    pub const fn required_access(&self) -> ShaderAccess {
+        ShaderAccess { stages: self.stages, loops: self.uses_loops }
+    }
 }
 
 /// Validate a shader descriptor with the default [`ShaderLimits`].
@@ -60,6 +70,7 @@ pub fn validate_shader_with_limits(desc: &ShaderDesc, trust: TrustLevel, limits:
         check_untrusted_quotas(&module, limits)?;
     }
 
+    let uses_loops = module_has_loops(&module);
     let stages = check_entry_points(&module, desc)?;
     let bindings = check_bindings(&module, &info, desc.kind)?;
     check_stage_io(&module, desc.kind)?;
@@ -70,6 +81,7 @@ pub fn validate_shader_with_limits(desc: &ShaderDesc, trust: TrustLevel, limits:
         wgsl: Arc::clone(&desc.wgsl),
         wgsl_bytes,
         stages,
+        uses_loops,
         vertex: desc.vertex.clone(),
         fragment: desc.fragment.clone(),
         compute: desc.compute.clone(),
@@ -198,14 +210,6 @@ fn check_block_forbidden(block: &Block, fn_name: &str) -> Result<(), ShaderError
 }
 
 fn check_untrusted_quotas(module: &Module, limits: &ShaderLimits) -> Result<(), ShaderError> {
-    // Reject loops in every function (including unreachable helpers) before deeper analysis.
-    for (_, func) in module.functions.iter() {
-        check_no_loops(&func.body, func.name.as_deref().unwrap_or("<helper>"))?;
-    }
-    for ep in &module.entry_points {
-        check_no_loops(&ep.function.body, &ep.name)?;
-    }
-
     let fn_count = module.functions.len().saturating_add(module.entry_points.len());
     if fn_count > limits.max_functions {
         return Err(ShaderError::Limit { what: "functions", value: fn_count as u64, limit: limits.max_functions as u64 });
@@ -262,26 +266,19 @@ fn check_untrusted_quotas(module: &Module, limits: &ShaderLimits) -> Result<(), 
     Ok(())
 }
 
-fn check_no_loops(block: &Block, fn_name: &str) -> Result<(), ShaderError> {
-    for stmt in block {
-        match stmt {
-            Statement::Loop { .. } => {
-                return Err(ShaderError::forbidden(format!("loop in `{fn_name}` is not allowed in untrusted shader")));
-            }
-            Statement::Block(b) => check_no_loops(b, fn_name)?,
-            Statement::If { accept, reject, .. } => {
-                check_no_loops(accept, fn_name)?;
-                check_no_loops(reject, fn_name)?;
-            }
-            Statement::Switch { cases, .. } => {
-                for case in cases {
-                    check_no_loops(&case.body, fn_name)?;
-                }
-            }
-            _ => {}
-        }
-    }
-    Ok(())
+fn module_has_loops(module: &Module) -> bool {
+    module.functions.iter().any(|(_, func)| block_has_loops(&func.body))
+        || module.entry_points.iter().any(|ep| block_has_loops(&ep.function.body))
+}
+
+fn block_has_loops(block: &Block) -> bool {
+    block.iter().any(|stmt| match stmt {
+        Statement::Loop { .. } => true,
+        Statement::Block(b) => block_has_loops(b),
+        Statement::If { accept, reject, .. } => block_has_loops(accept) || block_has_loops(reject),
+        Statement::Switch { cases, .. } => cases.iter().any(|case| block_has_loops(&case.body)),
+        _ => false,
+    })
 }
 
 fn checked_local_bytes(

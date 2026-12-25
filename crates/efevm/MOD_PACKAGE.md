@@ -137,7 +137,7 @@ omitted.
 | `permissions.namespaces` | array of strings | no | at most 64 namespace prefixes (`is_namespace`), unique. These are **requests**: the game's policy decides what is granted |
 | `permissions.budget` | integer | no | requested VM units per frame, `1 ..= 10^12`; default: the engine default (1 000 000) |
 | `permissions.memory_pages` | integer | no | requested maximum memory in 64 KiB pages, `1 ..= 65536`; default: the engine default (1024) |
-| `permissions.shader` | object | no | optional object with strict boolean stage keys `vertex`, `fragment`, `compute` (default all `false`; unknown keys, duplicates and non-booleans are errors; an all-false group is omitted when written) |
+| `permissions.shader` | object | no | optional object with strict boolean keys `vertex`, `fragment`, `compute`, `loops` (default all `false`; unknown keys, duplicates and non-booleans are errors; an all-false group is omitted when written, and individual `false` keys are omitted). `loops` lets shaders contain `for`/`while`/`loop`; a long or endless loop can freeze the GPU for the whole machine (wgpu 30's `force_loop_bounding` is a `2^64`-iteration UB-prevention counter on Vulkan/Metal/DX12, absent in Naga 30's GLSL backend, and bypassed for WGSL on WebGPU), so grant it only to trusted mods |
 | `meta` | object | no | free-form data for the game (tags, display data, limits). The engine stores it and never reads it. Must be a JSON object; at most 64 KiB of canonical JSON (no spaces, keys in the order written); nesting depth at most 16 (the object itself is depth 1). Written last |
 
 Rules checked against the module by the reader (`PackageError::Manifest`):
@@ -148,8 +148,8 @@ Rules checked against the module by the reader (`PackageError::Manifest`):
   declaring it as a dependency, which is what makes load order correct;
 - the module may not import from its own namespace `id`.
 - exact `buke` and `engine.shader` (not prefixes such as `engine.shaders` or `engine.shader.x`;
-  `efemod::is_shader_ns`) need no declaration or namespace grant. Shader stage grants are
-  checked via `permissions.shader` and never refuse a package at load time.
+  `efemod::is_shader_ns`) need no declaration or namespace grant. Shader permissions (stages and
+  `loops`) are checked via `permissions.shader` and never refuse a package at load time.
 
 There is no "built against" key: section 12 of the module already records the index hash and
 namespace versions, and the loader reports incompatibilities from there by name.
@@ -190,7 +190,7 @@ namespaces = ["engine.log", "engine.world"]
 budget = 2_000_000          # optional
 memory_pages = 64           # optional
 
-[permissions.shader]        # optional; strict boolean keys vertex, fragment, compute
+[permissions.shader]        # optional; strict boolean keys vertex, fragment, compute, loops
 fragment = true
 
 [build]                     # optional, not copied into the package

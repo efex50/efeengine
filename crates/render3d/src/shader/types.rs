@@ -111,6 +111,62 @@ impl fmt::Display for Stages {
     }
 }
 
+/// Non-stage permissions plus pipeline stages required by a shader or granted to a mod.
+/// Kept separate from [`Stages`] so loop execution is never mixed into a stage set.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub struct ShaderAccess {
+    pub stages: Stages,
+    /// Allows loops (`for`, `while`, `loop`) in shader code.
+    ///
+    /// A long or endless loop can freeze the GPU for the whole machine, so grant this only to
+    /// trusted mods.
+    pub loops: bool,
+}
+
+impl ShaderAccess {
+    pub const NONE: Self = Self { stages: Stages::NONE, loops: false };
+    pub const ALL: Self = Self { stages: Stages::ALL, loops: true };
+
+    /// Access for `stages` without loop permission.
+    pub const fn stages(stages: Stages) -> Self {
+        Self { stages, loops: false }
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.stages.is_empty() && !self.loops
+    }
+
+    pub const fn contains(self, required: Self) -> bool {
+        self.stages.contains(required.stages) && (!required.loops || self.loops)
+    }
+
+    /// Permissions set in `required` that are not set in `self`.
+    pub const fn missing(self, required: Self) -> Self {
+        Self { stages: self.stages.missing(required.stages), loops: required.loops && !self.loops }
+    }
+}
+
+impl fmt::Display for ShaderAccess {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut first = true;
+        for (present, label) in
+            [(self.stages.vertex, "vertex"), (self.stages.fragment, "fragment"), (self.stages.compute, "compute"), (self.loops, "loops")]
+        {
+            if present {
+                if !first {
+                    f.write_str(", ")?;
+                }
+                f.write_str(label)?;
+                first = false;
+            }
+        }
+        if first {
+            f.write_str("none")?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum ShaderKind {
     Effect { order: i16 },

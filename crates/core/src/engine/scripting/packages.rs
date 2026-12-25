@@ -84,8 +84,10 @@ pub struct Grant {
     pub max_string_bytes: u32,
     /// Most elements of one list or dict (default 65_536).
     pub max_collection_len: u32,
-    /// Shader stages the mod may register (default all false). Intersected with the manifest's
-    /// requested `permissions.shader`; missing stages never refuse the package.
+    /// Shader permissions the mod may use: stages plus `loops` (default all false). Intersected
+    /// with the manifest's requested `permissions.shader`; missing permissions never refuse the
+    /// package. Grant `loops` only to trusted mods: a long or endless loop can freeze the GPU for
+    /// the whole machine.
     pub shader: ShaderPermissions,
 }
 

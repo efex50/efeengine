@@ -91,7 +91,7 @@ fn black_hole_packs_deterministically_with_compiled_wgsl_only() {
     let pkg = Package::read(&first.bytes, &ReadLimits::default()).expect("package reads back");
     assert_eq!(pkg.manifest.id, mods::MOD_ID);
     assert_eq!(pkg.manifest.game.as_deref(), Some(mods::GAME));
-    assert_eq!(pkg.manifest.permissions.shader, ShaderPermissions { vertex: false, fragment: true, compute: false });
+    assert_eq!(pkg.manifest.permissions.shader, ShaderPermissions { vertex: false, fragment: true, compute: false, loops: false });
 
     let wgsl = std::str::from_utf8(pkg.asset("shaders/black_hole.wgsl").expect("compiled wgsl")).expect("utf8");
     assert!(wgsl.contains("fn fs_main"), "missing fragment entry point");

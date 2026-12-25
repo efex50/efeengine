@@ -9,6 +9,7 @@
 3. The render3d registry takes the granted stages as its own small `Stages` type; the loader's `ShaderPermissions` is converted in the asset handler. So the registry does not wait for the loader.
 4. The order is: shader build and features, loader, registry and validation in parallel; then renderer, and handler with script bridge; then the mod.
 5. `scene_depth` is a `texture_2d<f32>` (sample type unfilterable float), read with `textureLoad(...).x`: naga 30 cannot load from `texture_depth_2d` on GL and WebGL2.
+6. Loops in mod shaders are a separate permission, `permissions.shader.loops` (`[permissions.shader] loops = true`), replacing "Reject loops entirely in mod ABI v1" in section 7. Validation no longer refuses loops at load; it records `uses_loops` from the parsed Naga module (any `for`, `while`, or `loop` in any function or entry point, reachable or not), and enabling without the effective `loops` grant returns `Denied` (4) with `shader.loops` in the report. A long or endless loop can freeze the GPU for the whole machine, and wgpu 30's checked `force_loop_bounding` (64-bit countdown on Vulkan/Metal/DX12, absent on GLSL/GL/WebGL2, delegated on WebGPU) does not prevent that; grant it only to trusted mods.
 
 **Recommendation:** adopt the proposal with three changes. Keep WESL entirely in build and authoring tools, give asset handlers access to the effective grant, and make shader activation an asynchronous operation with an observable status.
 

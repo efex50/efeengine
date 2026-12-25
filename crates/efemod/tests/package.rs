@@ -594,32 +594,51 @@ fn dependency_namespace_import_is_accepted() {
 #[test]
 fn shader_permissions_ops_and_round_trip() {
     let none = ShaderPermissions::default();
-    assert!(!none.vertex && !none.fragment && !none.compute && !none.any());
+    assert!(!none.vertex && !none.fragment && !none.compute && !none.loops && !none.any());
     let frag = ShaderPermissions { fragment: true, ..ShaderPermissions::default() };
-    let vf = ShaderPermissions { vertex: true, fragment: true, compute: false };
-    let all = ShaderPermissions { vertex: true, fragment: true, compute: true };
-    assert!(frag.any() && all.contains(vf) && !vf.contains(all) && frag.contains(none));
-    assert_eq!(vf.intersect(ShaderPermissions { fragment: true, compute: true, ..none }), frag);
+    let loops = ShaderPermissions { loops: true, ..ShaderPermissions::default() };
+    let vf = ShaderPermissions { vertex: true, fragment: true, compute: false, loops: false };
+    let all = ShaderPermissions { vertex: true, fragment: true, compute: true, loops: true };
+    assert!(
+        frag.any()
+            && loops.any()
+            && all.contains(vf)
+            && all.contains(loops)
+            && !vf.contains(all)
+            && !vf.contains(loops)
+            && frag.contains(none)
+    );
+    assert_eq!(vf.intersect(ShaderPermissions { fragment: true, compute: true, loops: true, ..none }), frag);
+    assert_eq!(all.intersect(loops), loops);
     assert_eq!(all.intersect(none), none);
 
-    // JSON parsing and canonical output: all-false group is omitted so existing bytes stay identical.
+    // JSON parsing and canonical output: all-false group and false flags are omitted so existing bytes stay identical.
     let t = with(|s| s.replace("\"memory_pages\": 64\n", "\"memory_pages\": 64,\n    \"shader\": { \"fragment\": true }\n"));
     let m = Manifest::from_json(&t).unwrap();
     assert_eq!(m.permissions.shader, frag);
     assert_eq!(m.to_json(), t);
     assert_eq!(Manifest::from_json(&m.to_json()).unwrap(), m);
 
+    let frag_false_loops =
+        with(|s| s.replace("\"memory_pages\": 64\n", "\"memory_pages\": 64,\n    \"shader\": { \"fragment\": true, \"loops\": false }\n"));
+    assert_eq!(Manifest::from_json(&frag_false_loops).unwrap().to_json(), t);
+
+    let loops_json = with(|s| s.replace("\"memory_pages\": 64\n", "\"memory_pages\": 64,\n    \"shader\": { \"loops\": true }\n"));
+    let m_loops = Manifest::from_json(&loops_json).unwrap();
+    assert_eq!(m_loops.permissions.shader, loops);
+    assert_eq!(m_loops.to_json(), loops_json);
+
     let all_json = with(|s| {
         s.replace(
             "\"memory_pages\": 64\n",
-            "\"memory_pages\": 64,\n    \"shader\": { \"vertex\": true, \"fragment\": true, \"compute\": true }\n",
+            "\"memory_pages\": 64,\n    \"shader\": { \"vertex\": true, \"fragment\": true, \"compute\": true, \"loops\": true }\n",
         )
     });
     let m_all = Manifest::from_json(&all_json).unwrap();
     assert_eq!(m_all.permissions.shader, all);
     assert_eq!(m_all.to_json(), all_json);
 
-    for empty in ["{}", "{ \"vertex\": false, \"fragment\": false, \"compute\": false }"] {
+    for empty in ["{}", "{ \"vertex\": false, \"fragment\": false, \"compute\": false, \"loops\": false }"] {
         let j = with(|s| s.replace("\"memory_pages\": 64\n", &format!("\"memory_pages\": 64,\n    \"shader\": {empty}\n")));
         let m_empty = Manifest::from_json(&j).unwrap();
         assert_eq!(m_empty.permissions.shader, none);
@@ -637,6 +656,8 @@ fn rejects_bad_shader_permissions() {
         ("{ \"vertex\": \"yes\" }", "permissions.shader.vertex: must be a boolean"),
         ("{ \"fragment\": 1 }", "permissions.shader.fragment: must be a boolean"),
         ("{ \"compute\": null }", "permissions.shader.compute: must be a boolean"),
+        ("{ \"loops\": \"yes\" }", "permissions.shader.loops: must be a boolean"),
+        ("{ \"loops\": 1 }", "permissions.shader.loops: must be a boolean"),
         ("{ \"fragment\": false, \"fragment\": true }", "not valid JSON:"),
     ] {
         let t = with(|s| s.replace("\"memory_pages\": 64\n", &format!("\"memory_pages\": 64,\n    \"shader\": {bad}\n")));

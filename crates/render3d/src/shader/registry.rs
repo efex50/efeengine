@@ -10,8 +10,8 @@ use crate::components::MaterialHandle;
 
 use super::frame::{ShaderDraw, ShaderFrame};
 use super::types::{
-    MAX_ERROR_BYTES, MAX_QUEUED_REPORTS, ShaderDesc, ShaderError, ShaderId, ShaderKind, ShaderLimits, ShaderOwner, ShaderParams,
-    ShaderStatus, Stages, TrustLevel, check_name, truncate_utf8,
+    MAX_ERROR_BYTES, MAX_QUEUED_REPORTS, ShaderAccess, ShaderDesc, ShaderError, ShaderId, ShaderKind, ShaderLimits, ShaderOwner,
+    ShaderParams, ShaderStatus, TrustLevel, check_name, truncate_utf8,
 };
 use super::validate::{ValidatedShader, validate_shader_with_limits};
 
@@ -35,7 +35,7 @@ struct ShaderEntry {
     stable_owner: String,
     name: String,
     trust: TrustLevel,
-    granted: Stages,
+    granted: ShaderAccess,
     kind: ShaderKind,
     source: Arc<ValidatedShader>,
     params: ShaderParams,
@@ -45,13 +45,13 @@ struct ShaderEntry {
     status: ShaderStatus,
     /// Last renderer-reported outcome (`Ready`, `Pipeline` or `Unsupported`) for `revision`.
     prepared: Option<ShaderStatus>,
-    /// Missing-stage set already emitted as a denial report for this registration.
-    reported_denial: Option<Stages>,
+    /// Missing permission set already emitted as a denial report for this registration.
+    reported_denial: Option<ShaderAccess>,
 }
 
 impl ShaderEntry {
     fn is_authorized(&self) -> bool {
-        self.granted.contains(self.source.stages)
+        self.granted.contains(self.source.required_access())
     }
 
     fn visible_in_snapshot(&self, supported: bool) -> bool {
@@ -180,18 +180,18 @@ impl ShaderRegistry {
         check_name("plugin owner", plugin)?;
         let validated = Arc::new(validate_shader_with_limits(&desc, TrustLevel::Trusted, &self.limits)?);
         let owner = ShaderOwner::Plugin(plugin);
-        self.insert_entry(owner, plugin.to_owned(), Stages::ALL, TrustLevel::Trusted, desc.params, validated, desc.name)
+        self.insert_entry(owner, plugin.to_owned(), ShaderAccess::ALL, TrustLevel::Trusted, desc.params, validated, desc.name)
     }
 
-    /// Register an untrusted mod shader with the loader's owner generation and granted stages.
+    /// Register an untrusted mod shader with the loader's owner generation and granted access.
     /// Scripts must never pass `module`, `generation`, `stable_name` or `granted` directly.
-    /// Missing stage grants still register; denial happens on `enable`.
+    /// Missing stage or loop grants still register; denial happens on `enable`.
     pub fn register_mod(
         &self,
         module: ModuleId,
         generation: u64,
         stable_name: impl Into<String>,
-        granted: Stages,
+        granted: ShaderAccess,
         desc: ShaderDesc,
     ) -> Result<ShaderId, ShaderError> {
         let stable_name = stable_name.into();
@@ -209,7 +209,7 @@ impl ShaderRegistry {
         module: ModuleId,
         generation: u64,
         stable_name: String,
-        granted: Stages,
+        granted: ShaderAccess,
         initial_params: Vec<[f32; 4]>,
         validated: Arc<ValidatedShader>,
         name: String,
@@ -231,7 +231,7 @@ impl ShaderRegistry {
         &self,
         owner: ShaderOwner,
         stable_owner: String,
-        granted: Stages,
+        granted: ShaderAccess,
         trust: TrustLevel,
         initial_params: Vec<[f32; 4]>,
         validated: Arc<ValidatedShader>,
@@ -313,7 +313,7 @@ impl ShaderRegistry {
                 e.owner.clone(),
                 e.trust,
                 e.kind,
-                e.granted.missing(e.source.stages),
+                e.granted.missing(e.source.required_access()),
                 e.enabled,
                 e.status,
                 e.prepared,
@@ -690,16 +690,19 @@ impl ShaderRegistry {
     }
 }
 
-fn format_denial_report(owner: &ShaderOwner, stable_owner: &str, name: &str, missing: Stages) -> String {
-    let mut perms = Vec::with_capacity(3);
-    if missing.vertex {
+fn format_denial_report(owner: &ShaderOwner, stable_owner: &str, name: &str, missing: ShaderAccess) -> String {
+    let mut perms = Vec::with_capacity(4);
+    if missing.stages.vertex {
         perms.push("shader.vertex");
     }
-    if missing.fragment {
+    if missing.stages.fragment {
         perms.push("shader.fragment");
     }
-    if missing.compute {
+    if missing.stages.compute {
         perms.push("shader.compute");
+    }
+    if missing.loops {
+        perms.push("shader.loops");
     }
     let noun = if perms.len() == 1 { "permission" } else { "permissions" };
     let perms_str = perms.join(", ");

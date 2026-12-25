@@ -24,7 +24,7 @@ crates/efemod/
 │   ├── container.rs    7z profile: `Entry`, `read` (pre-checks, then `sevenz-rust2`, CRC per entry), `precheck`, `validate_entry_name`, `write` (feature `write`)
 │   ├── limits.rs       `ReadLimits` (MOD_PACKAGE section 6): file, entry, header, dictionary, name and per-entry sizes; `HARD` caps; `clamped()`
 │   ├── error.rs        `PackageError`: `TooLarge`, `Container`, `BadEntryName`, `Missing`, `Crc`, `Manifest`, `Module`, `UndeclaredImport`
-│   ├── manifest.rs     `Manifest` (with `meta`, `display_name`, `from_json`, `to_json`, `validate`, `namespace_doc`), `Permissions` and `ShaderPermissions` (`any`, `intersect`, `contains`; strict JSON object, omitted when all false); `MAX_META_BYTES`, `MAX_META_DEPTH`
+│   ├── manifest.rs     `Manifest` (with `meta`, `display_name`, `from_json`, `to_json`, `validate`, `namespace_doc`), `Permissions` and `ShaderPermissions` (`vertex`, `fragment`, `compute`, `loops`; `any`, `intersect`, `contains`; strict JSON object, omitted when all false); `MAX_META_BYTES`, `MAX_META_DEPTH`
 │   ├── package.rs      `Package` (`manifest`, decoded `module`, `module_bytes`, `assets`, `roots`, `ignored`), `Package::read`, `write` and `write_with_roots` (feature `write`), `index`, `asset`; `check_module`, `is_shader_ns` (exact `engine.shader` exemption)
 │   ├── version.rs      `Version` (SemVer, no build metadata), `PreId`, `VersionReq` (Cargo's matching rules, no wildcards), `VersionError`
 │   └── resolve.rs      `resolve()` over `Candidate`s: duplicate ids, missing and mismatched deps, cycles, failed deps; topological load order

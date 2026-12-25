@@ -12,7 +12,7 @@ use efeengine_core::efemod::ShaderPermissions;
 use efeengine_core::prelude::*;
 use efeengine_core::scripting::ModuleId;
 
-use crate::shader::{ShaderId, ShaderOwner, ShaderRegistry, Stages};
+use crate::shader::{ShaderAccess, ShaderId, ShaderOwner, ShaderRegistry, Stages};
 
 /// Script namespace registered by this bridge (exempt from namespace grants by the loader).
 pub const NS: &str = "engine.shader";
@@ -78,8 +78,8 @@ impl ShaderModState {
     }
 }
 
-pub(crate) const fn stages_from_permissions(p: ShaderPermissions) -> Stages {
-    Stages { vertex: p.vertex, fragment: p.fragment, compute: p.compute }
+pub(crate) const fn access_from_permissions(p: ShaderPermissions) -> ShaderAccess {
+    ShaderAccess { stages: Stages { vertex: p.vertex, fragment: p.fragment, compute: p.compute }, loops: p.loops }
 }
 
 /// Register the `engine.shader` v1 namespace and install the `shaders/` mod asset handler.
