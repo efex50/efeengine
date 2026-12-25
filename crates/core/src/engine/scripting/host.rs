@@ -74,6 +74,9 @@ pub(crate) struct ModuleSlot {
     /// Import namespace prefixes this module may use; `None` = all (game modules).
     pub allowed: Option<Vec<String>>,
     pub pending_init: bool,
+    /// Set by an explicit in-place reload; `run_phase` resets this module's `Script.state` to 0
+    /// before building the next frame snapshot.
+    pub state_reset_pending: bool,
     /// State of `engine.random` of this module (xorshift64*, never 0).
     pub rng: u64,
     /// Entities reserved for `engine.world.spawn` this frame.
@@ -98,6 +101,9 @@ pub(crate) struct ModuleSlot {
     /// `None` for legacy v1 or metadata-less modules.
     #[cfg(feature = "buke")]
     pub buke_meta: Option<Arc<buke::metadata::RuntimeMeta>>,
+    /// Cooperative task scheduler state and whether this module imports task host functions.
+    #[cfg(feature = "buke")]
+    pub buke_tasks: super::buke_tasks::SlotTasks,
     /// REPL session slot: the export to run once at the next phase (after the pending inits).
     #[cfg(feature = "buke")]
     pub repl_call: Option<String>,
@@ -172,7 +178,101 @@ fn source_position(module: &Module, func: u32, inst: u32) -> Option<String> {
     Some(format!("{file}:{}:{}", e.line, e.column))
 }
 
-fn format_trap(module: &Module, trap: &Trap, trace: &[(u32, u32)]) -> String {
+impl ModuleSlot {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn new(
+        name: String,
+        module: Module,
+        instance: Instance<ScriptHost>,
+        version: u32,
+        budget: u64,
+        memory_pages: u32,
+        jit: bool,
+        aot: bool,
+        allowed: Option<Vec<String>>,
+        doc: String,
+        pending_init: bool,
+    ) -> Self {
+        #[cfg(feature = "buke")]
+        let buke_tasks = super::buke_tasks::SlotTasks::for_module(&module);
+        let rng = seed_for(&name);
+        ModuleSlot {
+            name,
+            module,
+            instance: Some(instance),
+            loaded: true,
+            version,
+            budget,
+            memory_pages,
+            jit,
+            aot,
+            remaining: budget,
+            allowed,
+            pending_init,
+            state_reset_pending: false,
+            rng,
+            spawn_pool: Default::default(),
+            pool_size: MIN_POOL,
+            doc,
+            package: None,
+            #[cfg(feature = "buke")]
+            buke: None,
+            #[cfg(feature = "buke")]
+            buke_quota: super::buke_rt::BukeQuota::default(),
+            #[cfg(feature = "buke")]
+            buke_roots: None,
+            #[cfg(feature = "buke")]
+            buke_meta: None,
+            #[cfg(feature = "buke")]
+            buke_tasks,
+            #[cfg(feature = "buke")]
+            repl_call: None,
+            #[cfg(feature = "buke")]
+            repl_result: None,
+            #[cfg(not(target_family = "wasm"))]
+            watch: None,
+        }
+    }
+
+    pub(super) fn clear_for_unload(&mut self) {
+        self.loaded = false;
+        self.instance = None;
+        self.package = None;
+        self.state_reset_pending = false;
+        #[cfg(feature = "buke")]
+        {
+            self.buke = None;
+            self.buke_roots = None;
+            self.buke_meta = None;
+            self.buke_tasks.clear();
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.watch = None;
+        }
+    }
+
+    pub(super) fn clear_for_reload(&mut self, module: Module, instance: Instance<ScriptHost>, aot: bool, version: u32) {
+        #[cfg(feature = "buke")]
+        self.buke_tasks.reset_for_module(&module);
+        self.module = module;
+        self.instance = Some(instance);
+        self.aot = aot;
+        self.version = version;
+        self.pending_init = true;
+        self.state_reset_pending = true;
+        // The new instance has fresh memory, so every handle of the old heap (and the old
+        // module's root maps) is meaningless: both are replaced, only now that linking succeeded.
+        #[cfg(feature = "buke")]
+        {
+            self.buke = None;
+            self.buke_roots = None;
+            self.buke_meta = None;
+        }
+    }
+}
+
+pub(crate) fn format_trap(module: &Module, trap: &Trap, trace: &[(u32, u32)]) -> String {
     let mut s = trap.to_string();
     for (func, pc) in trace {
         match source_position(module, *func, *pc) {
@@ -458,14 +558,27 @@ impl ScriptHost {
     /// remaining budget. The instance is taken out of its slot while it runs, so calling a
     /// module that is already running (directly or through another module) is a clean error.
     pub(crate) fn run_export(&mut self, id: ModuleId, export: &str, args: &[u64]) -> Result<Vec<u64>, RunError> {
-        self.run_inner(id, Target::Export(export), args, 0, &[]).map(|(r, _)| r)
+        #[cfg(feature = "buke")]
+        let ctx: RunCtx = Some(super::buke_rt::ExecutionContext::sync_spawn());
+        #[cfg(not(feature = "buke"))]
+        let ctx: RunCtx = ();
+        self.run_inner(id, Target::Export(export), args, 0, &[], ctx).map(|(r, _)| r)
+    }
+
+    #[cfg(feature = "buke")]
+    pub(crate) fn run_export_with_ctx(&mut self, id: ModuleId, export: &str, args: &[u64], ctx: RunCtx) -> Result<Vec<u64>, RunError> {
+        self.run_inner(id, Target::Export(export), args, 0, &[], ctx).map(|(r, _)| r)
     }
 
     /// Call function `func` (module index space) of module `id`: the same as
     /// [`run_export`](Self::run_export) but by index, for provides, which need not be exports.
     #[allow(dead_code)]
     pub(crate) fn run_func(&mut self, id: ModuleId, func: u32, args: &[u64]) -> Result<Vec<u64>, RunError> {
-        self.run_inner(id, Target::Func(func), args, 0, &[]).map(|(r, _)| r)
+        #[cfg(feature = "buke")]
+        let ctx: RunCtx = Some(super::buke_rt::ExecutionContext::sync_spawn());
+        #[cfg(not(feature = "buke"))]
+        let ctx: RunCtx = ();
+        self.run_inner(id, Target::Func(func), args, 0, &[], ctx).map(|(r, _)| r)
     }
 
     /// Run a provide for a call from another module (the copy ABI, e8-design section 7):
@@ -473,7 +586,11 @@ impl ScriptHost {
     /// the module's memory, run `call.func` and, only after a normal return, read the ranges
     /// marked `back` out again (in order).
     pub(crate) fn run_provide(&mut self, id: ModuleId, call: &ProvideCall) -> Result<(Vec<u64>, Vec<Vec<u8>>), RunError> {
-        self.run_inner(id, Target::Func(call.func), &call.args, call.units, &call.copies)
+        #[cfg(feature = "buke")]
+        let ctx: RunCtx = Some(super::buke_rt::ExecutionContext::sync_none());
+        #[cfg(not(feature = "buke"))]
+        let ctx: RunCtx = ();
+        self.run_inner(id, Target::Func(call.func), &call.args, call.units, &call.copies, ctx)
     }
 
     fn run_inner(
@@ -483,6 +600,7 @@ impl ScriptHost {
         args: &[u64],
         units: u64,
         copies: &[CopyIn],
+        #[cfg_attr(not(feature = "buke"), allow(unused_variables))] ctx: RunCtx,
     ) -> Result<(Vec<u64>, Vec<Vec<u8>>), RunError> {
         let idx = id.0 as usize;
         self.slot_checked(id)?;
@@ -508,9 +626,22 @@ impl ScriptHost {
         }
         let (result, spent) = match written {
             Ok(()) => {
+                #[cfg(feature = "buke")]
+                let saved_ctx = {
+                    let slot = self.modules[idx].as_mut().expect("slot stays in the lane");
+                    let prev_ctx = slot.buke_tasks.tasks.replace_context(ctx.unwrap_or_else(super::buke_rt::ExecutionContext::sync_none));
+                    let prev_active = slot.buke_tasks.tasks.replace_active(None);
+                    (prev_ctx, prev_active)
+                };
                 let prev = self.current.replace(id);
                 let r = drive(&mut inst, target, args, self, budget);
                 self.current = prev;
+                #[cfg(feature = "buke")]
+                {
+                    let slot = self.modules[idx].as_mut().expect("slot stays in the lane");
+                    slot.buke_tasks.tasks.replace_active(saved_ctx.1);
+                    slot.buke_tasks.tasks.restore_context(saved_ctx.0);
+                }
                 r
             }
             Err(e) => (Err(e), 0),
@@ -546,6 +677,11 @@ enum Target<'a> {
     Func(u32),
 }
 
+#[cfg(feature = "buke")]
+type RunCtx = Option<super::buke_rt::ExecutionContext>;
+#[cfg(not(feature = "buke"))]
+type RunCtx = ();
+
 /// One argument range copied into a provider's scratch region.
 pub(crate) struct CopyIn {
     /// Address in the provider's memory.
@@ -580,23 +716,45 @@ fn drive(
         Ok(f) => f,
         Err(e) => return (Err(RunError::Spawn(e)), 0),
     };
-    // A Yield that a `buke.*` allocation asked for (its heap is over the soft threshold) is a
-    // garbage collection request: trace, sweep and resume the same fiber with the budget that
-    // is left. Any other Yield keeps the old meaning (the call ends, `RunError::Yielded`).
     #[cfg(feature = "buke")]
-    let (exit, units) = super::buke_rt::drive_host_gc(inst, fiber, host, budget);
-    #[cfg(not(feature = "buke"))]
-    let (exit, units) = inst.resume_units(fiber, host, budget);
-    let result = match exit {
-        Exit::Done => Ok(inst.results(fiber).map(<[u64]>::to_vec).unwrap_or_default()),
-        Exit::Trap(trap) => {
-            let trace = inst.backtrace(fiber).map(<[(u32, u32)]>::to_vec).unwrap_or_default();
-            Err(RunError::Trap(format_trap(inst.module(), &trap, &trace)))
-        }
-        Exit::OutOfBudget => Err(RunError::OutOfBudget),
-        Exit::Yield => Err(RunError::Yielded),
+    let (result, units) = {
+        let (outcome, units) = super::buke_tasks::drive_host_buke(inst, fiber, host, budget);
+        let result = match outcome {
+            ::buke_rt::DriveOutcome::Done(r) => Ok(r),
+            ::buke_rt::DriveOutcome::Trap(trap, trace) => Err(RunError::Trap(format_trap(inst.module(), &trap, &trace))),
+            ::buke_rt::DriveOutcome::OutOfBudget => Err(RunError::OutOfBudget),
+            ::buke_rt::DriveOutcome::UnrecognizedYield => Err(RunError::Yielded),
+            ::buke_rt::DriveOutcome::Waiting(w) => {
+                inst.remove_fiber(w.fiber);
+                Err(RunError::Yielded)
+            }
+            ::buke_rt::DriveOutcome::Exit(code) => {
+                if let Some(id) = host.current
+                    && let Some(slot) = host.modules.get_mut(id.0 as usize).and_then(Option::as_mut)
+                {
+                    slot.buke_tasks.tasks.cancel_all(inst);
+                }
+                Err(RunError::Trap(format!("buke: exited with code {code}")))
+            }
+            ::buke_rt::DriveOutcome::TaskLimit(msg) => Err(RunError::Trap(format!("buke: {msg}"))),
+        };
+        (result, units)
     };
-    inst.remove_fiber(fiber);
+    #[cfg(not(feature = "buke"))]
+    let (result, units) = {
+        let (exit, units) = inst.resume_units(fiber, host, budget);
+        let result = match exit {
+            Exit::Done => Ok(inst.results(fiber).map(<[u64]>::to_vec).unwrap_or_default()),
+            Exit::Trap(trap) => {
+                let trace = inst.backtrace(fiber).map(<[(u32, u32)]>::to_vec).unwrap_or_default();
+                Err(RunError::Trap(format_trap(inst.module(), &trap, &trace)))
+            }
+            Exit::OutOfBudget => Err(RunError::OutOfBudget),
+            Exit::Yield => Err(RunError::Yielded),
+        };
+        inst.remove_fiber(fiber);
+        (result, units)
+    };
     #[cfg(feature = "buke")]
     host.buke_flush_output();
     (result, units)

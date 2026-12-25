@@ -224,7 +224,7 @@ fn fixture_meta() -> Arc<RuntimeMeta> {
         },
     ];
 
-    Arc::new(RuntimeMeta { roots: RootMaps::default(), symbols, layouts, classes, targets })
+    Arc::new(RuntimeMeta { roots: RootMaps::default(), symbols, layouts, classes, targets, task_dispatcher: None })
 }
 
 struct ObjHost {

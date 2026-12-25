@@ -442,6 +442,7 @@ fn forged_child_layout_rejected() {
             },
         ],
         roots: buke::abi::RootMaps::default(),
+        task_dispatcher: None,
     };
     base_meta.validate().unwrap();
     decode(&base_meta.encode_v2(None)).unwrap();

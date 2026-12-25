@@ -293,39 +293,7 @@ impl Scripting {
             }
         }
         let aot = self.attach_backend(&mut instance, name, jit);
-        self.modules.push(ModuleSlot {
-            name: name.to_string(),
-            module,
-            instance: Some(instance),
-            loaded: true,
-            version,
-            budget,
-            memory_pages,
-            jit,
-            aot,
-            remaining: budget,
-            allowed,
-            pending_init: true,
-            rng: super::host::seed_for(name),
-            spawn_pool: Default::default(),
-            pool_size: super::host::MIN_POOL,
-            doc,
-            package: None,
-            #[cfg(feature = "buke")]
-            buke: None,
-            #[cfg(feature = "buke")]
-            buke_quota: super::buke_rt::BukeQuota::default(),
-            #[cfg(feature = "buke")]
-            buke_roots: None,
-            #[cfg(feature = "buke")]
-            buke_meta: None,
-            #[cfg(feature = "buke")]
-            repl_call: None,
-            #[cfg(feature = "buke")]
-            repl_result: None,
-            #[cfg(not(target_family = "wasm"))]
-            watch: None,
-        });
+        self.modules.push(ModuleSlot::new(name.to_string(), module, instance, version, budget, memory_pages, jit, aot, allowed, doc, true));
         Ok(id)
     }
 
@@ -369,37 +337,27 @@ impl Scripting {
                 s.version += 1;
                 s.buke_roots = Some(roots);
                 s.buke_meta = Some(meta);
+                s.buke_tasks.clear();
                 Ok(id)
             }
             None => {
                 let id = ModuleId(self.modules.len() as u32);
-                self.modules.push(ModuleSlot {
-                    name: name.to_string(),
+                let mut slot = ModuleSlot::new(
+                    name.to_string(),
                     module,
-                    instance: Some(instance),
-                    loaded: true,
-                    version: 1,
+                    instance,
+                    1,
                     budget,
-                    memory_pages: DEFAULT_MEMORY_PAGES,
+                    DEFAULT_MEMORY_PAGES,
                     jit,
-                    aot: false,
-                    remaining: budget,
-                    allowed: None,
-                    pending_init: false,
-                    rng: super::host::seed_for(name),
-                    spawn_pool: Default::default(),
-                    pool_size: super::host::MIN_POOL,
-                    doc: String::new(),
-                    package: None,
-                    buke: None,
-                    buke_quota: super::buke_rt::BukeQuota::default(),
-                    buke_roots: Some(roots),
-                    buke_meta: Some(meta),
-                    repl_call: None,
-                    repl_result: None,
-                    #[cfg(not(target_family = "wasm"))]
-                    watch: None,
-                });
+                    false,
+                    None,
+                    String::new(),
+                    false,
+                );
+                slot.buke_roots = Some(roots);
+                slot.buke_meta = Some(meta);
+                self.modules.push(slot);
                 Ok(id)
             }
         }
@@ -630,19 +588,7 @@ impl Scripting {
         let name = self.modules[idx].name.clone();
         self.registry.unregister_owner(&name)?;
         let slot = &mut self.modules[idx];
-        slot.loaded = false;
-        slot.instance = None;
-        slot.package = None;
-        #[cfg(feature = "buke")]
-        {
-            slot.buke = None;
-            slot.buke_roots = None;
-            slot.buke_meta = None;
-        }
-        #[cfg(not(target_family = "wasm"))]
-        {
-            slot.watch = None;
-        }
+        slot.clear_for_unload();
         Ok(name)
     }
 
@@ -790,19 +736,7 @@ impl Scripting {
         let may_jit = self.modules[idx].jit;
         let aot = self.attach_backend(&mut instance, &name, may_jit);
         let slot = &mut self.modules[idx];
-        slot.module = module;
-        slot.instance = Some(instance);
-        slot.aot = aot;
-        slot.version = version;
-        slot.pending_init = true;
-        // The new instance has fresh memory, so every handle of the old heap (and the old
-        // module's root maps) is meaningless: both are replaced, only now that linking succeeded.
-        #[cfg(feature = "buke")]
-        {
-            slot.buke = None;
-            slot.buke_roots = None;
-            slot.buke_meta = None;
-        }
+        slot.clear_for_reload(module, instance, aot, version);
         Ok(())
     }
 }

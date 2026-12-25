@@ -77,7 +77,7 @@ fn sample_meta() -> RuntimeMeta {
             constructor: TargetId(0),
         },
     ];
-    RuntimeMeta { roots, symbols, layouts, classes, targets }
+    RuntimeMeta { roots, symbols, layouts, classes, targets, task_dispatcher: None }
 }
 
 #[test]
@@ -297,8 +297,12 @@ fn metadata_rejects_bad_indices() {
     assert!(decode(b"BAD!\x02\x00\x00\x00").is_err());
     assert!(decode(b"BKRM\x03\x00\x00\x00").is_err());
     let mut bad_flags = base.encode_v2(None);
-    bad_flags[6] = 0x02;
+    bad_flags[6] = 0x04;
     assert!(decode(&bad_flags).is_err());
+    // Flag bit 2 without its trailing u32 dispatcher index must be rejected as truncated.
+    let mut missing_dispatcher = base.encode_v2(None);
+    missing_dispatcher[6] = 0x02;
+    assert!(decode(&missing_dispatcher).is_err());
     let mut trailing = base.encode_v2(None);
     trailing.push(0);
     assert!(decode(&trailing).is_err());
@@ -477,4 +481,82 @@ fn validate_decoded_for_module_checks_digest_roots_targets_and_required_imports(
     assert!(validate_for_module(&m, &mod_one_arg).unwrap_err().contains("incompatible signature"));
     m.targets[0] = CallTarget { function: 2, min_args: 1, max_args: 1, context: ContextKind::None, captures: 0 };
     assert!(validate_for_module(&m, &mod_one_arg).unwrap_err().contains("incompatible signature"));
+}
+
+#[test]
+fn task_dispatcher_metadata_compat_and_validation() {
+    use efevm::{FuncType, Function, Import, Inst, MemoryType, Module, ModuleData, Op, ValType};
+
+    // Function 0: import buke.task_spawn (i64, i64) -> ()
+    // Function 1: defined (i64, i64) -> ()   (valid $task dispatcher)
+    // Function 2: defined (i64, i64) -> i64  (wrong result signature)
+    let mut md = ModuleData {
+        types: vec![FuncType::new([ValType::I64, ValType::I64], []), FuncType::new([ValType::I64, ValType::I64], [ValType::I64])],
+        imports: vec![Import { namespace: "buke".into(), name: "task_spawn".into(), type_idx: 0 }],
+        functions: vec![
+            Function {
+                type_idx: 0,
+                nregs: 2,
+                code: vec![Inst::new(Op::Call, 0, 0, 0), Inst::new(Op::Ret, 0, 0, 0)],
+                br_tables: Vec::new(),
+            },
+            Function { type_idx: 1, nregs: 2, code: vec![Inst::new(Op::Ret, 0, 0, 0)], br_tables: Vec::new() },
+        ],
+        memory: MemoryType { min_pages: 1, max_pages: None },
+        ..ModuleData::default()
+    };
+    let module = Module::new(md.clone()).expect("valid module");
+
+    // Roundtrip with task_dispatcher = Some(1) and digest.
+    let meta = RuntimeMeta { task_dispatcher: Some(1), ..RuntimeMeta::default() };
+    let digest = [0x11u8; 32];
+    let enc = meta.encode_v2(Some(digest));
+    let dec = decode(&enc).unwrap();
+    assert_eq!(dec.meta.task_dispatcher, Some(1));
+    assert_eq!(dec.module_digest, Some(digest));
+    assert!(validate_decoded_for_module(&dec, &module, Some(digest), true, crate::abi::META_REQUIRED_FUNCS).is_ok());
+    // Trailing byte after dispatcher index rejected.
+    let mut trailing = enc.clone();
+    trailing.push(0);
+    assert!(decode(&trailing).is_err());
+    // Truncated dispatcher index rejected.
+    for i in 0..enc.len() {
+        assert!(decode(&enc[..i]).is_err(), "accepted truncated len {i}");
+    }
+
+    // Legacy v2 payload (flag bit 1 clear, no trailing u32) decodes with task_dispatcher = None.
+    let legacy_enc = RuntimeMeta { task_dispatcher: None, ..RuntimeMeta::default() }.encode_v2(Some(digest));
+    assert_eq!(legacy_enc[6] & 0x02, 0);
+    let legacy_dec = decode(&legacy_enc).unwrap();
+    assert_eq!(legacy_dec.meta.task_dispatcher, None);
+    // Legacy v2 without $task is rejected if module calls buke.task_spawn.
+    let err = validate_for_module(&legacy_dec.meta, &module).unwrap_err();
+    assert!(err.contains("task_spawn") && err.contains("$task"), "{err}");
+
+    // An eager importer that declares `buke.task_spawn` without calling it (the REPL) is accepted.
+    let mut uncalled_md = md.clone();
+    uncalled_md.functions[0].code = vec![Inst::new(Op::Ret, 0, 0, 0)];
+    let uncalled = Module::new(uncalled_md).expect("valid uncalled module");
+    assert!(validate_for_module(&legacy_dec.meta, &uncalled).is_ok());
+
+    // Bad dispatcher indices: import, out of range, incompatible signature.
+    assert!(
+        validate_for_module(&RuntimeMeta { task_dispatcher: Some(0), ..RuntimeMeta::default() }, &module).unwrap_err().contains("import")
+    );
+    assert!(
+        validate_for_module(&RuntimeMeta { task_dispatcher: Some(9), ..RuntimeMeta::default() }, &module)
+            .unwrap_err()
+            .contains("out of range")
+    );
+    assert!(
+        validate_for_module(&RuntimeMeta { task_dispatcher: Some(2), ..RuntimeMeta::default() }, &module)
+            .unwrap_err()
+            .contains("incompatible signature")
+    );
+
+    // Module without buke.task_spawn accepts task_dispatcher = None, still validates Some(_).
+    md.imports.clear();
+    let plain = Module::new(md).expect("valid module without task_spawn");
+    assert!(validate_for_module(&RuntimeMeta::default(), &plain).is_ok());
+    assert!(validate_for_module(&RuntimeMeta { task_dispatcher: Some(1), ..RuntimeMeta::default() }, &plain).is_err());
 }

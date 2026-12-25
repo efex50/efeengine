@@ -76,6 +76,7 @@ fn sample_meta() -> Arc<RuntimeMeta> {
             CallTarget { function: 1, min_args: 0, max_args: 0, context: ContextKind::Receiver, captures: 0 },
             CallTarget { function: 2, min_args: 0, max_args: 1, context: ContextKind::Closure, captures: 2 },
         ],
+        task_dispatcher: None,
     })
 }
 

@@ -16,6 +16,8 @@ pub const META_VERSION_V1: u16 = ROOTS_VERSION;
 pub const META_VERSION_V2: u16 = 2;
 
 const FLAG_HAS_DIGEST: u16 = 1;
+const FLAG_HAS_TASK_DISPATCHER: u16 = 2;
+const KNOWN_FLAGS: u16 = FLAG_HAS_DIGEST | FLAG_HAS_TASK_DISPATCHER;
 const DIGEST_LEN: usize = 32;
 
 const MAX_SYMBOLS: usize = 1024 * 1024;
@@ -49,7 +51,13 @@ pub fn encode_v2(meta: &RuntimeMeta, module_digest: Option<[u8; 32]>) -> Vec<u8>
     let mut out = Vec::with_capacity(64);
     out.extend_from_slice(META_MAGIC);
     out.extend_from_slice(&META_VERSION_V2.to_le_bytes());
-    let flags = if module_digest.is_some() { FLAG_HAS_DIGEST } else { 0 };
+    let mut flags = 0u16;
+    if module_digest.is_some() {
+        flags |= FLAG_HAS_DIGEST;
+    }
+    if meta.task_dispatcher.is_some() {
+        flags |= FLAG_HAS_TASK_DISPATCHER;
+    }
     out.extend_from_slice(&flags.to_le_bytes());
     if let Some(d) = module_digest {
         out.extend_from_slice(&d);
@@ -133,6 +141,10 @@ pub fn encode_v2(meta: &RuntimeMeta, module_digest: Option<[u8; 32]>) -> Vec<u8>
             put_u32(&mut out, m.declaring_class.0);
         }
     }
+    // Appended behind a flag bit so earlier BKRM v2 payloads keep decoding with `task_dispatcher: None`.
+    if let Some(func) = meta.task_dispatcher {
+        put_u32(&mut out, func);
+    }
     out
 }
 
@@ -159,7 +171,7 @@ pub fn decode(bytes: &[u8]) -> Result<DecodedMeta, String> {
 
 fn decode_v2(r: &mut Rd<'_>) -> Result<DecodedMeta, String> {
     let flags = r.u16()?;
-    if flags & !FLAG_HAS_DIGEST != 0 {
+    if flags & !KNOWN_FLAGS != 0 {
         return Err(format!("metadata: unknown flags {flags:#x}"));
     }
     let module_digest = if flags & FLAG_HAS_DIGEST != 0 { Some(r.array::<DIGEST_LEN>()?) } else { None };
@@ -245,10 +257,11 @@ fn decode_v2(r: &mut Rd<'_>) -> Result<DecodedMeta, String> {
         classes.push(ClassDesc { name, parent, kind, fields, methods, constructor });
     }
 
+    let task_dispatcher = if flags & FLAG_HAS_TASK_DISPATCHER != 0 { Some(r.u32()?) } else { None };
     if !r.0.is_empty() {
         return Err("metadata: trailing bytes".into());
     }
-    let meta = RuntimeMeta { roots, symbols, layouts, classes, targets };
+    let meta = RuntimeMeta { roots, symbols, layouts, classes, targets, task_dispatcher };
     validate::validate_meta(&meta)?;
     Ok(DecodedMeta { version: META_VERSION_V2, module_digest, meta })
 }

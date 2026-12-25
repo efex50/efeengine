@@ -43,6 +43,19 @@ impl Scripting {
         Ok(id)
     }
 
+    /// [`load_module_with_meta`](Self::load_module_with_meta) as an in-place hot reload: validates
+    /// `meta` against `module` before linking or touching the live module slot. On failure the
+    /// live module, heap, metadata and waiting tasks stay intact; on success the old runtime is
+    /// discarded and `Script.state` is queued for reset before the next script phase.
+    pub fn reload_module_with_meta(&mut self, id: ModuleId, bytes: &[u8], meta: Arc<RuntimeMeta>) -> Result<(), ScriptError> {
+        let idx = id.0 as usize;
+        let name = self.modules.get(idx).filter(|m| m.loaded).ok_or(ScriptError::NoSuchModule(id))?.name.clone();
+        let version = self.modules[idx].version;
+        let module = self.cache.decode(bytes).map_err(ScriptError::Load)?;
+        meta.validate_for_module(&module).map_err(|e| ScriptError::ReloadRefused { module: name, reasons: vec![e] })?;
+        self.reload_module_buke(idx, module, version, Some(LoadedBukeMeta::from_meta(meta)))
+    }
+
     /// Decodes and validates a package's `module.roots` entry against `module` and `module_bytes`.
     ///
     /// - Absent `module.roots` keeps the collection-skipping fallback unless the module imports a
