@@ -25,8 +25,15 @@ pub const MAX_LIGHTS: usize = 16;
 /// The depth attachment format, supported on every target (design section 14).
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
+mod animation;
+pub use animation::{
+    Channel, ChannelValues, Clip, Interpolation, JointGpu, MAX_JOINTS, PALETTE_ALIGN, Palette, Pose, Poses, Rig, Skin, SkinData,
+    SkinVertex, SkinnedPart, Target, Trs,
+};
 mod environment;
 pub use environment::{Cubemap, CubemapHandle, PreparedShadow, PublishedCubemap, ShadowGpu, ShadowSettings, Sky, SkyGpu};
+mod limits;
+pub use limits::ImportLimits;
 
 // ---- CPU assets ----
 
@@ -54,6 +61,8 @@ pub struct ModelAsset {
     pub parts: Vec<ModelPart>,
     pub materials: Vec<MaterialAsset>,
     pub images: Vec<Arc<Image>>,
+    /// Skins and clips; empty for a static model.
+    pub rig: Rig,
 }
 
 /// One indexed triangle list.
@@ -62,7 +71,10 @@ pub struct Geometry {
     pub vertices: Vec<Vertex>,
     /// Triples, counter-clockwise from the front; local to `vertices`.
     pub indices: Vec<u32>,
+    /// Of the bind pose.
     pub bounds: Sphere,
+    /// The joints and weights of each vertex, or empty.
+    pub skin: Vec<SkinVertex>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -177,6 +189,7 @@ pub struct PublishedModel {
     pub model: ModelAsset,
     /// Node -> model space, one per node.
     pub node_globals: Vec<Mat4Cols>,
+    pub skin: SkinData,
 }
 
 impl PublishedModel {
@@ -190,7 +203,8 @@ impl PublishedModel {
             };
             node_globals.push(global.to_cols_array_2d());
         }
-        Self { revision, model, node_globals }
+        let skin = SkinData::new(&model);
+        Self { revision, model, node_globals, skin }
     }
 }
 
@@ -332,6 +346,8 @@ pub enum CullMode {
 pub enum VertexKind {
     #[default]
     Static,
+    /// A second vertex stream of [`SkinVertex`] and a joint palette.
+    Skinned,
 }
 
 /// The part of a pipeline that preparation decides, independent of device and target.
@@ -398,6 +414,8 @@ pub struct Batch {
     pub first_instance: u32,
     pub instance_count: u32,
     pub index_count: u32,
+    /// First joint of the palette in [`Poses::joints`]; 0 for [`VertexKind::Static`].
+    pub joints: u32,
 }
 
 /// One view ready to upload and draw.
@@ -497,85 +515,8 @@ pub struct Scene3DFrame {
     pub shadow_light: Option<Entity>,
     /// Entities that cast no shadow, sorted by entity id.
     pub non_casters: Vec<Entity>,
-}
-
-// ---- import limits ----
-
-/// What one imported model may use. Both presets get the same validation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ImportLimits {
-    pub glb_bytes: usize,
-    pub json_bytes: usize,
-    /// Nesting of arrays and objects.
-    pub json_depth: u32,
-    pub nodes: u32,
-    pub node_depth: u32,
-    /// Primitives over all meshes.
-    pub primitives: u32,
-    /// [`ModelAsset::parts`] after instancing meshes over nodes.
-    pub parts: u32,
-    pub accessors: u32,
-    pub buffer_views: u32,
-    /// Over all geometries.
-    pub vertices: u32,
-    pub indices: u32,
-    pub materials: u32,
-    pub images: u32,
-    /// Width and height of an image.
-    pub image_dimension: u32,
-    /// Decoded RGBA over all images.
-    pub decoded_image_bytes: u64,
-    /// Everything the decoded model keeps in memory.
-    pub model_bytes: u64,
-    pub concurrent_imports: u32,
-}
-
-impl ImportLimits {
-    /// For input from outside the game: mods, files a player opens (design section 9).
-    pub const fn untrusted() -> Self {
-        Self {
-            glb_bytes: 16 << 20,
-            json_bytes: 1 << 20,
-            json_depth: 64,
-            nodes: 2048,
-            node_depth: 64,
-            primitives: 1024,
-            parts: 4096,
-            accessors: 4096,
-            buffer_views: 4096,
-            vertices: 500_000,
-            indices: 1_500_000,
-            materials: 256,
-            images: 32,
-            image_dimension: 2048,
-            decoded_image_bytes: 32 << 20,
-            model_bytes: 64 << 20,
-            concurrent_imports: 2,
-        }
-    }
-
-    /// For content the game ships or embeds (design section 0).
-    pub const fn trusted() -> Self {
-        Self {
-            glb_bytes: 256 << 20,
-            json_bytes: 16 << 20,
-            json_depth: 64,
-            nodes: 65_536,
-            node_depth: 256,
-            primitives: 16_384,
-            parts: 65_536,
-            accessors: 65_536,
-            buffer_views: 65_536,
-            vertices: 8_000_000,
-            indices: 24_000_000,
-            materials: 4096,
-            images: 512,
-            image_dimension: 8192,
-            decoded_image_bytes: 512 << 20,
-            model_bytes: 768 << 20,
-            concurrent_imports: 2,
-        }
-    }
+    /// Of the drawn entities whose model has a skin, or is being animated.
+    pub poses: Poses,
 }
 
 // ---- errors ----
@@ -595,6 +536,8 @@ pub enum Location {
     Image(u32),
     Material(u32),
     Sampler(u32),
+    Skin(u32),
+    Animation(u32),
 }
 
 impl fmt::Display for Location {
@@ -608,6 +551,8 @@ impl fmt::Display for Location {
             Location::Image(i) => write!(f, "image {i}"),
             Location::Material(i) => write!(f, "material {i}"),
             Location::Sampler(i) => write!(f, "sampler {i}"),
+            Location::Skin(i) => write!(f, "skin {i}"),
+            Location::Animation(i) => write!(f, "animation {i}"),
         }
     }
 }

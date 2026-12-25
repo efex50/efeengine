@@ -13,6 +13,7 @@ mod images;
 mod limits;
 mod materials;
 mod nodes;
+mod rig;
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -25,7 +26,7 @@ use self::images::ImagePlan;
 use self::limits::{Result, invalid};
 use crate::contract::{
     Geometry, ImportError, ImportErrorKind, ImportLimits, ImportWarningKind, ImportedModel, Location, MaterialAsset, ModelAsset, ModelNode,
-    ModelPart, Vertex,
+    ModelPart, Rig, SkinVertex, Vertex,
 };
 
 /// Validate and decode one binary glTF 2.0 file. Safe on hostile input: everything is checked
@@ -63,14 +64,19 @@ struct Assembled {
     materials: Vec<MaterialAsset>,
     images: ImagePlan,
     decoded: Vec<Arc<Image>>,
+    rig: Rig,
 }
 
 /// What a decoded model keeps in memory: what [`ImportLimits::model_bytes`] and the asset store's
 /// budget count.
 pub(crate) fn model_bytes(model: &ModelAsset) -> u64 {
-    let geometry: u64 = model.geometries.iter().map(|g| geometry_bytes(g.vertices.len(), g.indices.len())).sum();
+    let geometry: u64 = model.geometries.iter().map(geometry_size).sum();
     let images: u64 = model.images.iter().map(|i| i.rgba8().len() as u64).sum();
-    geometry + images + structure_bytes(model.nodes.len(), model.parts.len(), model.materials.len())
+    geometry + images + structure_bytes(model.nodes.len(), model.parts.len(), model.materials.len()) + model.rig.bytes()
+}
+
+fn geometry_size(g: &Geometry) -> u64 {
+    geometry_bytes(g.vertices.len(), g.indices.len()) + (g.skin.len() * size_of::<SkinVertex>()) as u64
 }
 
 fn geometry_bytes(vertices: usize, indices: usize) -> u64 {
@@ -119,6 +125,7 @@ impl<B: AsRef<[u8]>> ImportJob<B> {
             parts: std::mem::take(&mut assembled.parts),
             materials: std::mem::take(&mut assembled.materials),
             images: std::mem::take(&mut assembled.decoded),
+            rig: std::mem::take(&mut assembled.rig),
         };
         Ok(Some(ImportedModel { model, warnings: std::mem::take(&mut state.warnings.list) }))
     }
@@ -160,11 +167,12 @@ fn assemble(state: &mut State, bin: &[u8], limits: &ImportLimits) -> Result<Asse
         }
     }
 
-    let geometry: u64 = state.decoded.iter().map(|d| geometry_bytes(d.geometry.vertices.len(), d.geometry.indices.len())).sum();
-    let other = geometry.saturating_add(structure_bytes(nodes.len(), parts.len(), materials.len()));
+    let rig = rig::decode(&state.document, bin, &state.plan.rig, &state.plan.nodes)?;
+    let geometry: u64 = state.decoded.iter().map(|d| geometry_size(&d.geometry)).sum();
+    let other = geometry.saturating_add(structure_bytes(nodes.len(), parts.len(), materials.len())).saturating_add(rig.bytes());
     limits::limit(Location::File, "model bytes", other, limits.model_bytes)?;
     let images = images::plan(&mut materials, &state.plan.images, bin, limits, other, &mut state.warnings)?;
-    Ok(Assembled { nodes, parts, materials, images, decoded: Vec::new() })
+    Ok(Assembled { nodes, parts, materials, images, decoded: Vec::new(), rig })
 }
 
 /// The material of every geometry. Appends the default material if one is missing, and takes the

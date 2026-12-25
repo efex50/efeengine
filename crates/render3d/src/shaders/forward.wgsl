@@ -63,6 +63,10 @@ struct VertexOut {
 
 @vertex
 fn vs_main(v: VertexIn) -> VertexOut {
+    return transform(v);
+}
+
+fn transform(v: VertexIn) -> VertexOut {
     let model = mat4x4<f32>(v.model0, v.model1, v.model2, v.model3);
     let world = model * vec4<f32>(v.position, 1.0);
     var out: VertexOut;

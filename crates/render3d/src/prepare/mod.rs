@@ -4,6 +4,7 @@
 mod batches;
 mod cull;
 mod lights;
+mod pose;
 mod shadow;
 
 use efeengine_core::glam::{Mat4, Vec3};
@@ -15,6 +16,7 @@ use crate::contract::{
 };
 
 pub use cull::Frustum;
+pub use pose::{PoseBuilder, clip_time};
 
 /// Larger shadow maps are not made, whatever the settings say.
 const MAX_SHADOW_MAP: u32 = 4096;

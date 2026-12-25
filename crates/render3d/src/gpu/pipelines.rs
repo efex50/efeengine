@@ -6,18 +6,31 @@ use std::collections::HashMap;
 use efeengine_core::wgpu;
 
 use crate::contract::{
-    AlphaMode, CullMode, InstanceGpu, MaterialGpu, PassKind, PipelineKey, Shading, ShadowGpu, Vertex, VertexKind, ViewGpu,
+    AlphaMode, CullMode, InstanceGpu, JointGpu, MAX_JOINTS, MaterialGpu, PassKind, PipelineKey, Shading, ShadowGpu, SkinVertex, Vertex,
+    VertexKind, ViewGpu,
 };
 
-/// The whole forward shader: `forward.wgsl` with the lighting and the shadow receiver appended.
-pub(super) const SHADER: &str =
-    concat!(include_str!("../shaders/forward.wgsl"), include_str!("../shaders/lighting.wgsl"), include_str!("../shaders/receive.wgsl"));
-const CASTER: &str = include_str!("../shaders/caster.wgsl");
+/// The whole forward shader: `forward.wgsl` with the lighting, the shadow receiver and the
+/// skinned vertex stage appended.
+const SHADER: &str = concat!(
+    include_str!("../shaders/forward.wgsl"),
+    include_str!("../shaders/lighting.wgsl"),
+    include_str!("../shaders/receive.wgsl"),
+    include_str!("../shaders/skin.wgsl"),
+    include_str!("../shaders/skin_forward.wgsl")
+);
+const CASTER: &str =
+    concat!(include_str!("../shaders/caster.wgsl"), include_str!("../shaders/skin.wgsl"), include_str!("../shaders/skin_caster.wgsl"));
+
+/// The part of the palette buffer one draw sees.
+pub(super) const PALETTE_BYTES: u64 = (MAX_JOINTS * size_of::<JointGpu>()) as u64;
 
 const VERTEX: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x4];
 const INSTANCE: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
     4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4, 10 => Float32x4
 ];
+
+const SKIN: [wgpu::VertexAttribute; 2] = wgpu::vertex_attr_array![11 => Uint16x4, 12 => Float32x4];
 
 /// Device-bound: dropped and rebuilt with the device.
 pub(super) struct Pipelines {
@@ -33,6 +46,10 @@ pub(super) struct Pipelines {
     receiving: wgpu::PipelineLayout,
     casting: wgpu::PipelineLayout,
     casting_masked: wgpu::PipelineLayout,
+    /// Group 3 of skinned draws: the palette, at a dynamic offset.
+    pub(super) joints_layout: wgpu::BindGroupLayout,
+    /// The four layouts above with group 3, in the same order.
+    skinned: [wgpu::PipelineLayout; 4],
     cache: HashMap<PipelineKey, wgpu::RenderPipeline>,
 }
 
@@ -115,7 +132,36 @@ impl Pipelines {
                 },
             ],
         );
+        let joints_layout = group_layout(
+            device,
+            "render3d joints",
+            &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: wgpu::BufferSize::new(PALETTE_BYTES),
+                },
+                count: None,
+            }],
+        );
+        let skinned = [
+            [Some(&view_layout), Some(&material_layout), None],
+            [Some(&view_layout), Some(&material_layout), Some(&receive_layout)],
+            [Some(&caster_layout), None, None],
+            [Some(&caster_layout), Some(&material_layout), None],
+        ]
+        .map(|[a, b, c]| {
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("render3d skinned"),
+                bind_group_layouts: &[a, b, c, Some(&joints_layout)],
+                immediate_size: 0,
+            })
+        });
         Self {
+            joints_layout,
+            skinned,
             forward: module("render3d forward", SHADER),
             caster: module("render3d caster", CASTER),
             plain: pipeline_layout(device, &[&view_layout, &material_layout]),
@@ -144,9 +190,6 @@ impl Pipelines {
 
     fn create(&self, device: &wgpu::Device, key: PipelineKey) -> wgpu::RenderPipeline {
         let PipelineKey { color, depth, samples, pass, shading, alpha, cull, mirrored, vertex, shadows } = key;
-        match vertex {
-            VertexKind::Static => {}
-        }
         // In the forward pass the alpha test is a flag of the material uniform, so both modes
         // share their code; the shadow pass has a fragment stage only for masked casters.
         let (module, layout, vertex_entry, fragment_entry) = match (pass, shading, shadows) {
@@ -157,6 +200,18 @@ impl Pipelines {
                 AlphaMode::Opaque => (&self.caster, &self.casting, "vs_caster", None),
                 AlphaMode::Mask => (&self.caster, &self.casting_masked, "vs_caster", Some("fs_caster_masked")),
             },
+        };
+        let skinned = vertex == VertexKind::Skinned;
+        let (layout, vertex_entry) = if skinned {
+            let [plain, receiving, casting, masked] = &self.skinned;
+            match (pass, shading, shadows, alpha) {
+                (PassKind::Color, Shading::Pbr, true, _) => (receiving, "vs_skinned"),
+                (PassKind::Color, ..) => (plain, "vs_skinned"),
+                (PassKind::Shadow, _, _, AlphaMode::Opaque) => (casting, "vs_caster_skinned"),
+                (PassKind::Shadow, _, _, AlphaMode::Mask) => (masked, "vs_caster_skinned"),
+            }
+        } else {
+            (layout, vertex_entry)
         };
         let buffer =
             |stride: usize, step_mode, attributes| Some(wgpu::VertexBufferLayout { array_stride: stride as u64, step_mode, attributes });
@@ -175,7 +230,8 @@ impl Pipelines {
                 buffers: &[
                     buffer(size_of::<Vertex>(), wgpu::VertexStepMode::Vertex, &VERTEX),
                     buffer(size_of::<InstanceGpu>(), wgpu::VertexStepMode::Instance, &INSTANCE),
-                ],
+                    buffer(size_of::<SkinVertex>(), wgpu::VertexStepMode::Vertex, &SKIN),
+                ][..if skinned { 3 } else { 2 }],
             },
             primitive: wgpu::PrimitiveState {
                 // a mirroring transform reverses the winding

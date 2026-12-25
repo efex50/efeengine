@@ -4,15 +4,17 @@ use efeengine_core::engine::config::GraphicsMode;
 use efeengine_core::prelude::*;
 
 use crate::assets::{Assets3D, loading_system};
-use crate::components::{DirectionalLight, MaterialHandle, PointLight, ShadowCaster, ShadowLight};
+use crate::components::{AnimationPlayer, DirectionalLight, MaterialHandle, PointLight, ShadowCaster, ShadowLight};
 use crate::extract::scene_extract;
 use crate::gpu::ForwardRenderer;
 use crate::settings::{Diagnostics, Render3DSettings, Render3DStatus};
 
+mod playback;
+
 /// 3D rendering for a game: `engine.add_plugin(Render3DPlugin::default())`, during setup.
 ///
 /// Registers [`MaterialHandle`], [`DirectionalLight`], [`PointLight`],
-/// [`ShadowLight`] and [`ShadowCaster`], inserts [`Assets3D`],
+/// [`ShadowLight`], [`ShadowCaster`] and [`AnimationPlayer`], inserts [`Assets3D`],
 /// [`Render3DSettings`], [`Render3DStatus`] and [`Diagnostics`], and installs the
 /// [`ForwardRenderer`] once graphics are up. In SDL mode the status says `Unavailable` and the
 /// game keeps running in 2D.
@@ -34,6 +36,7 @@ impl Plugin for Render3DPlugin {
             engine.register_component_owned::<PointLight>(self.name()),
             engine.register_component_owned::<ShadowLight>(self.name()),
             engine.register_component_owned::<ShadowCaster>(self.name()),
+            engine.register_component_owned::<AnimationPlayer>(self.name()),
         ];
         for error in registered.into_iter().filter_map(Result::err) {
             global_error(&format!("3D: component registration failed: {error}"));
@@ -49,6 +52,7 @@ impl Plugin for Render3DPlugin {
 
         engine.add_system(Stage::PreUpdate, loading_system()).name("render3d_loading").order(order::EARLY);
         engine.add_system(Stage::PreUpdate, sync).name("render3d_sync").order(order::EARLY);
+        engine.add_system(Stage::PostUpdate, playback::advance_animations).name("render3d_animation");
         engine.add_system(Stage::RenderExtract, scene_extract).name("render3d_extract").order(order::USER + 100);
         engine.on_graphics_ready(move |engine, mode| graphics_ready(engine, mode, diagnostics));
     }

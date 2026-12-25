@@ -6,7 +6,9 @@ use efeengine_core::glam::{Affine3A, Mat3, Mat4, Vec3};
 use efeengine_core::hecs::{Entity, World};
 use efeengine_core::prelude::{Camera, MeshHandle};
 use efeengine_core::render::{CameraView, Image, MeshInstance, Renderer3D, Target, camera_matrices_3d};
+use efeengine_render3d::components::AnimationPlayer;
 use efeengine_render3d::contract::*;
+use efeengine_render3d::prepare::PoseBuilder;
 use efeengine_render3d::{ForwardRenderer, PrepareScratch, Render3DStatus, prepare_view};
 
 use crate::harness::{Canvas, Device, Pixels};
@@ -20,6 +22,7 @@ pub struct Rig {
     pub scene: Scene3DFrame,
     pub camera: CameraView,
     pub size: (u32, u32),
+    poses: PoseBuilder,
 }
 
 pub fn camera(entity: Entity, eye: Vec3, look_at: Vec3, up: Vec3, fov_y: f32, size: (u32, u32)) -> CameraView {
@@ -53,7 +56,7 @@ impl Rig {
         let camera = camera(entity, eye, look_at, Vec3::Y, 0.8, SIZE);
         let mut scene = Scene3DFrame::default();
         scene.settings.shadows.distance = 30.0;
-        Self { world, meshes: Vec::new(), scene, camera, size: SIZE }
+        Self { world, meshes: Vec::new(), scene, camera, size: SIZE, poses: PoseBuilder::default() }
     }
 
     /// Model `id`: one geometry with one material.
@@ -64,8 +67,22 @@ impl Rig {
             parts: vec![ModelPart { node: 0, geometry: 0, material: 0 }],
             materials: vec![material],
             images: images.into_iter().map(Arc::new).collect(),
+            ..ModelAsset::default()
         };
         Arc::make_mut(&mut self.scene.assets).models.insert(id, Arc::new(PublishedModel::new(1, model)));
+    }
+
+    pub fn asset(&mut self, id: u32, model: ModelAsset) {
+        Arc::make_mut(&mut self.scene.assets).models.insert(id, Arc::new(PublishedModel::new(1, model)));
+    }
+
+    /// Place a rigged model and pose it, as extraction does.
+    pub fn play(&mut self, id: u32, world: Mat4, player: Option<&AnimationPlayer>) -> Entity {
+        let entity = self.place(id, world);
+        let published = self.scene.assets.models[&id].clone();
+        self.poses.add(&mut self.scene.poses, entity, id, &published, player);
+        self.poses.finish(&mut self.scene.poses);
+        entity
     }
 
     pub fn place(&mut self, model: u32, world: Mat4) -> Entity {

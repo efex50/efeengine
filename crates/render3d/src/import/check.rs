@@ -7,11 +7,12 @@ use std::ops::Range;
 use serde_json::Value;
 
 use super::limits::{Result, array, index, integer, invalid, limit, optional_index, required, unsupported};
+use super::rig::{self, RigPlan};
 use crate::contract::{ImportLimits, ImportWarning, ImportWarningKind, Location};
 
-const FLOAT: u64 = 5126;
-const UNSIGNED_BYTE: u64 = 5121;
-const UNSIGNED_SHORT: u64 = 5123;
+pub(super) const FLOAT: u64 = 5126;
+pub(super) const UNSIGNED_BYTE: u64 = 5121;
+pub(super) const UNSIGNED_SHORT: u64 = 5123;
 const UNSIGNED_INT: u64 = 5125;
 
 /// Warnings without repeats, however often the file gives the same reason.
@@ -40,6 +41,16 @@ pub(super) struct Primitive {
     pub index: u32,
     pub vertices: usize,
     pub indices: usize,
+    /// Joints and weights, if a skinned node draws this.
+    pub skin: Option<SkinAttributes>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct SkinAttributes {
+    pub joints: Accessor,
+    pub weights: Accessor,
+    /// The fewest joints of any skin that draws the mesh.
+    pub joint_count: usize,
 }
 
 pub(super) struct SceneNode {
@@ -48,6 +59,8 @@ pub(super) struct SceneNode {
     /// Index in `Plan::nodes`, lower than this node's.
     pub parent: Option<u32>,
     pub mesh: Option<usize>,
+    /// Index in the file.
+    pub skin: Option<usize>,
 }
 
 pub(super) struct ImageSource {
@@ -67,6 +80,7 @@ pub(super) struct Plan {
     pub meshes: Vec<(usize, usize)>,
     pub images: Vec<ImageSource>,
     pub parts: usize,
+    pub rig: RigPlan,
 }
 
 struct View {
@@ -75,20 +89,25 @@ struct View {
     stride: Option<u64>,
 }
 
-struct Accessor {
-    component: u64,
-    components: u64,
-    count: u64,
-    normalized: bool,
+#[derive(Clone, Copy)]
+pub(super) struct Accessor {
+    pub component: u64,
+    pub components: u64,
+    pub count: u64,
+    pub normalized: bool,
+    pub matrix: bool,
+    /// Of the first element, in the BIN chunk.
+    pub offset: u64,
+    pub stride: u64,
 }
 
-fn capped<'a>(root: &'a Value, key: &'static str, max: u32) -> Result<&'a [Value]> {
+pub(super) fn capped<'a>(root: &'a Value, key: &'static str, max: u32) -> Result<&'a [Value]> {
     let items = array(root, key, Location::File)?;
     limit(Location::File, key, items.len() as u64, u64::from(max))?;
     Ok(items)
 }
 
-fn id(i: usize) -> u32 {
+pub(super) fn id(i: usize) -> u32 {
     // collection sizes are capped by `u32` limits before any index is made
     u32::try_from(i).unwrap_or(u32::MAX)
 }
@@ -169,7 +188,9 @@ fn accessors(root: &Value, limits: &ImportLimits, views: &[View]) -> Result<Vec<
             UNSIGNED_INT | FLOAT => 4,
             _ => return Err(invalid(at, "unknown componentType")),
         };
-        let components: u64 = match a.get("type").and_then(Value::as_str) {
+        let kind = a.get("type").and_then(Value::as_str);
+        let matrix = kind.is_some_and(|k| k.starts_with("MAT"));
+        let components: u64 = match kind {
             Some("SCALAR") => 1,
             Some("VEC2") => 2,
             Some("VEC3") => 3,
@@ -195,7 +216,8 @@ fn accessors(root: &Value, limits: &ImportLimits, views: &[View]) -> Result<Vec<
             return Err(invalid(at, "outside its buffer view"));
         }
         let normalized = a.get("normalized").and_then(Value::as_bool).unwrap_or(false);
-        out.push(Accessor { component, components, count, normalized });
+        let offset = offset.saturating_add(view.offset);
+        out.push(Accessor { component, components, count, normalized, matrix, offset, stride });
     }
     Ok(out)
 }
@@ -254,7 +276,14 @@ fn textures(root: &Value, limits: &ImportLimits, images: usize) -> Result<()> {
 }
 
 /// Checks one primitive and removes the attributes that are not imported.
-fn primitive(p: &mut Value, at: Location, accessors: &[Accessor], materials: usize, warnings: &mut Warnings) -> Result<(u64, u64)> {
+fn primitive(
+    p: &mut Value,
+    at: Location,
+    accessors: &[Accessor],
+    materials: usize,
+    skinned: bool,
+    warnings: &mut Warnings,
+) -> Result<Size> {
     if integer(p, "mode", at)?.unwrap_or(4) != 4 {
         return Err(unsupported(at, "primitive mode other than triangles"));
     }
@@ -274,6 +303,7 @@ fn primitive(p: &mut Value, at: Location, accessors: &[Accessor], materials: usi
     let mut vertices = None;
     let mut position = None;
     let mut bad = None;
+    let (mut joints, mut weights) = (None, None);
     attributes.retain(|name, value| {
         let ignored = match name.as_str() {
             "POSITION" | "NORMAL" | "TEXCOORD_0" => None,
@@ -281,6 +311,8 @@ fn primitive(p: &mut Value, at: Location, accessors: &[Accessor], materials: usi
             "TANGENT" => (!has_normal).then_some("tangents without normals"),
             n if n.starts_with("TEXCOORD_") => Some("additional UV set"),
             n if n.starts_with("COLOR_") => Some("vertex colours"),
+            "JOINTS_0" | "WEIGHTS_0" if skinned => None,
+            n if skinned && (n.starts_with("JOINTS_") || n.starts_with("WEIGHTS_")) => Some("more than four joints per vertex"),
             n if n.starts_with("JOINTS_") || n.starts_with("WEIGHTS_") => Some("skin attributes"),
             _ => Some("vertex attribute"),
         };
@@ -296,7 +328,10 @@ fn primitive(p: &mut Value, at: Location, accessors: &[Accessor], materials: usi
             return false;
         }
         let float = a.component == FLOAT && !a.normalized;
+        let unit = a.normalized && matches!(a.component, UNSIGNED_BYTE | UNSIGNED_SHORT);
         let shape = match name.as_str() {
+            "JOINTS_0" => !a.normalized && a.components == 4 && !a.matrix && matches!(a.component, UNSIGNED_BYTE | UNSIGNED_SHORT),
+            "WEIGHTS_0" => a.components == 4 && !a.matrix && (float || unit),
             "POSITION" | "NORMAL" => float && a.components == 3,
             "TANGENT" => float && a.components == 4,
             _ => a.components == 2 && (float || (a.normalized && matches!(a.component, UNSIGNED_BYTE | UNSIGNED_SHORT))),
@@ -307,10 +342,14 @@ fn primitive(p: &mut Value, at: Location, accessors: &[Accessor], materials: usi
         if *vertices.get_or_insert(a.count) != a.count {
             bad.get_or_insert_with(|| invalid(at, "attributes have different counts"));
         }
-        if name == "POSITION" {
-            position = Some(i);
+        match name.as_str() {
+            "POSITION" => position = Some(i),
+            // read by the rig's own reader: `gltf` does not need them
+            "JOINTS_0" => joints = Some(*a),
+            "WEIGHTS_0" => weights = Some(*a),
+            _ => return true,
         }
-        true
+        name == "POSITION"
     });
     if let Some(error) = bad {
         return Err(error);
@@ -330,11 +369,22 @@ fn primitive(p: &mut Value, at: Location, accessors: &[Accessor], materials: usi
     if !index_count.is_multiple_of(3) {
         return Err(invalid(at, "the triangle list is not a multiple of 3 long"));
     }
-    Ok((vertices, index_count))
+    let skin = match (joints, weights) {
+        (Some(joints), Some(weights)) => Some((joints, weights)),
+        (None, None) => None,
+        _ => return Err(invalid(at, "joints without weights or weights without joints")),
+    };
+    Ok(Size { vertices, indices: index_count, skin })
 }
 
-/// The file's primitives per mesh, as (vertices, indices).
-fn meshes(root: &mut Value, limits: &ImportLimits, accessors: &[Accessor], warnings: &mut Warnings) -> Result<Vec<Vec<(u64, u64)>>> {
+struct Size {
+    vertices: u64,
+    indices: u64,
+    skin: Option<(Accessor, Accessor)>,
+}
+
+/// The file's primitives per mesh.
+fn meshes(root: &mut Value, limits: &ImportLimits, accessors: &[Accessor], warnings: &mut Warnings) -> Result<Vec<Vec<Size>>> {
     let materials = array(root, "materials", Location::File)?.len();
     // gltf requires `min` and `max` on positions; check before the typed parse for a clear error
     let bounds: Vec<bool> = array(root, "accessors", Location::File)?
@@ -346,6 +396,13 @@ fn meshes(root: &mut Value, limits: &ImportLimits, accessors: &[Accessor], warni
         })
         .collect();
     let count = capped(root, "meshes", limits.primitives)?.len();
+    let mut skinned = vec![false; count];
+    for node in array(root, "nodes", Location::File)?.iter().filter(|n| n.get("skin").is_some()) {
+        let mesh = node.get("mesh").and_then(Value::as_u64).and_then(|m| usize::try_from(m).ok());
+        if let Some(s) = mesh.and_then(|m| skinned.get_mut(m)) {
+            *s = true;
+        }
+    }
     let mut out = Vec::new();
     let mut total = 0u64;
     for m in 0..count {
@@ -358,7 +415,7 @@ fn meshes(root: &mut Value, limits: &ImportLimits, accessors: &[Accessor], warni
         let mut sizes = Vec::with_capacity(primitives.len());
         for (i, p) in primitives.iter_mut().enumerate() {
             let at = Location::Primitive { mesh: id(m), primitive: id(i) };
-            let size = primitive(p, at, accessors, materials, warnings)?;
+            let size = primitive(p, at, accessors, materials, skinned.get(m) == Some(&true), warnings)?;
             let position = p.get("attributes").and_then(|a| a.get("POSITION")).and_then(Value::as_u64);
             if !position.and_then(|i| usize::try_from(i).ok()).and_then(|i| bounds.get(i)).is_some_and(|&b| b) {
                 return Err(invalid(at, "POSITION has no min and max"));
@@ -372,18 +429,21 @@ fn meshes(root: &mut Value, limits: &ImportLimits, accessors: &[Accessor], warni
 
 /// The nodes of the default (or first) scene, parents first and otherwise in file order.
 fn nodes(root: &Value, limits: &ImportLimits, meshes: usize, warnings: &mut Warnings) -> Result<Vec<SceneNode>> {
+    let skins = capped(root, "skins", limits.skins)?.len();
+    let mut skin = Vec::new();
     let nodes = capped(root, "nodes", limits.nodes)?;
     let mut parent: Vec<Option<usize>> = vec![None; nodes.len()];
     let mut mesh = Vec::with_capacity(nodes.len());
     for (i, node) in nodes.iter().enumerate() {
         let at = Location::Node(id(i));
-        if node.get("skin").is_some() {
-            return Err(unsupported(at, "skin"));
-        }
+        skin.push(optional_index(node, "skin", skins, at)?);
         if node.get("camera").is_some() {
             warnings.ignored(at, "camera");
         }
         mesh.push(optional_index(node, "mesh", meshes, at)?);
+        if skin.last().copied().flatten().is_some() && mesh.last().copied().flatten().is_none() {
+            return Err(invalid(at, "a skin without a mesh"));
+        }
         for child in array(node, "children", at)? {
             let child = index(child, nodes.len(), "child", at)?;
             let slot = parent.get_mut(child).ok_or_else(|| invalid(at, "child index is out of range"))?;
@@ -439,7 +499,8 @@ fn nodes(root: &Value, limits: &ImportLimits, meshes: usize, warnings: &mut Warn
             if let Some(slot) = new_index.get_mut(i) {
                 *slot = Some(id(out.len()));
             }
-            out.push(SceneNode { source: i, parent: up, mesh: mesh.get(i).copied().flatten() });
+            let (mesh, skin) = (mesh.get(i).copied().flatten(), skin.get(i).copied().flatten());
+            out.push(SceneNode { source: i, parent: up, mesh, skin });
         }
     }
     Ok(out)
@@ -486,10 +547,9 @@ pub(super) fn check(root: &mut Value, bin_len: usize, limits: &ImportLimits, war
     let sizes = meshes(root, limits, &accessors, warnings)?;
     let nodes = nodes(root, limits, sizes.len(), warnings)?;
 
-    for (key, what) in [("animations", "animation"), ("skins", "skin"), ("cameras", "camera")] {
-        if !array(root, key, Location::File)?.is_empty() {
-            warnings.ignored(Location::File, what);
-        }
+    let rig = rig::check(root, &nodes, &accessors, limits, warnings)?;
+    if !array(root, "cameras", Location::File)?.is_empty() {
+        warnings.ignored(Location::File, "camera");
     }
     if let Some(map) = root.as_object_mut() {
         map.remove("animations");
@@ -498,6 +558,7 @@ pub(super) fn check(root: &mut Value, bin_len: usize, limits: &ImportLimits, war
         for node in map.get_mut("nodes").and_then(Value::as_array_mut).into_iter().flatten() {
             if let Some(node) = node.as_object_mut() {
                 node.remove("camera");
+                node.remove("skin");
             }
         }
     }
@@ -509,23 +570,36 @@ pub(super) fn check(root: &mut Value, bin_len: usize, limits: &ImportLimits, war
         }
     }
     let mut plan = Plan { images, meshes: vec![(0, 0); sizes.len()], ..Plan::default() };
+    // the fewest joints any skin of a mesh has; every skinned node needs the attributes
+    let mut joint_counts: Vec<Option<usize>> = vec![None; sizes.len()];
+    for (n, node) in (0u32..).zip(&nodes) {
+        let (Some(count), Some(mesh)) = (rig.joints_of(n), node.mesh) else { continue };
+        if let Some(had) = joint_counts.get_mut(mesh) {
+            *had = Some(had.map_or(count, |h| h.min(count)));
+        }
+        if sizes.get(mesh).is_some_and(|m| m.iter().any(|p| p.skin.is_none())) {
+            return Err(invalid(Location::Node(id(node.source)), "a skinned mesh without joints and weights"));
+        }
+    }
     let (mut vertices, mut indices) = (0u64, 0u64);
     for (m, mesh) in sizes.iter().enumerate().filter(|(m, _)| used.get(*m) == Some(&true)) {
         if let Some(range) = plan.meshes.get_mut(m) {
             *range = (plan.primitives.len(), mesh.len());
         }
-        for (p, &(v, i)) in mesh.iter().enumerate() {
+        for (p, size) in mesh.iter().enumerate() {
             // accessors may be shared, so what is bounded is the sum of what gets expanded
-            vertices = vertices.saturating_add(v);
-            indices = indices.saturating_add(i);
+            vertices = vertices.saturating_add(size.vertices);
+            indices = indices.saturating_add(size.indices);
             limit(Location::File, "vertices", vertices, u64::from(limits.vertices))?;
             limit(Location::File, "indices", indices, u64::from(limits.indices))?;
             let too_large = |_| invalid(Location::File, "geometry does not fit in memory");
+            let joint_count = joint_counts.get(m).copied().flatten();
             plan.primitives.push(Primitive {
                 mesh: id(m),
                 index: id(p),
-                vertices: usize::try_from(v).map_err(too_large)?,
-                indices: usize::try_from(i).map_err(too_large)?,
+                vertices: usize::try_from(size.vertices).map_err(too_large)?,
+                indices: usize::try_from(size.indices).map_err(too_large)?,
+                skin: size.skin.zip(joint_count).map(|((joints, weights), joint_count)| SkinAttributes { joints, weights, joint_count }),
             });
         }
     }
@@ -536,5 +610,6 @@ pub(super) fn check(root: &mut Value, bin_len: usize, limits: &ImportLimits, war
     }
     plan.parts = usize::try_from(parts).map_err(|_| invalid(Location::File, "too many parts"))?;
     plan.nodes = nodes;
+    plan.rig = rig;
     Ok(plan)
 }

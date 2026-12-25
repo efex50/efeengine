@@ -3,6 +3,7 @@
 //! what WebGL2 can do: uniform buffers, sliced instance buffers, base vertex and first instance 0.
 
 mod cache;
+mod joints;
 mod pipelines;
 mod shadow;
 mod sky;
@@ -17,6 +18,7 @@ use efeengine_core::wgpu;
 
 use cache::Cache;
 pub use cache::Residency;
+use joints::Joints;
 use pipelines::Pipelines;
 use shadow::Shadows;
 use sky::SkyPass;
@@ -24,7 +26,7 @@ use targets::Targets;
 
 use crate::contract::{
     AlphaMode, Batch, DEPTH_FORMAT, InstanceGpu, PassKind, PipelineKey, PreparedView, Render3DStats, RenderError, Scene3DFrame, Shading,
-    ViewGpu,
+    VertexKind, ViewGpu,
 };
 use crate::prepare::{PrepareScratch, prepare_view};
 use crate::settings::{Diagnostics, Render3DStatus};
@@ -39,6 +41,7 @@ struct State {
     targets: Targets,
     shadows: Shadows,
     sky: SkyPass,
+    joints: Joints,
     view_uniform: wgpu::Buffer,
     view_group: wgpu::BindGroup,
     instances: Option<wgpu::Buffer>,
@@ -63,6 +66,7 @@ impl State {
             targets: Targets::default(),
             shadows: Shadows::new(gpu.device, &pipelines),
             sky: SkyPass::new(gpu.device),
+            joints: Joints::default(),
             pipelines,
             view_uniform,
             view_group,
@@ -92,7 +96,9 @@ impl State {
             // an opaque caster binds no material
             let bare = key.pass == PassKind::Shadow && key.alpha == AlphaMode::Opaque;
             let material = if bare { None } else { scene.assets.material(batch.material) };
-            let Some(geometry) = geometry.filter(|_| bare || material.is_some()) else {
+            let skinned = key.vertex == VertexKind::Skinned;
+            let posed = !skinned || (self.joints.holds(batch.joints) && geometry.is_some_and(|g| !g.skin.is_empty()));
+            let Some(geometry) = geometry.filter(|_| posed && (bare || material.is_some())) else {
                 *missing += 1;
                 continue;
             };
@@ -126,6 +132,13 @@ impl State {
             let stride = size_of::<InstanceGpu>() as u64;
             let start = u64::from(batch.first_instance) * stride;
             let end = start + u64::from(batch.instance_count) * stride;
+            if key.vertex == VertexKind::Skinned {
+                let Some(skin) = &geometry.skin else { continue };
+                if !self.joints.bind(pass, batch.joints) {
+                    continue;
+                }
+                pass.set_vertex_buffer(2, skin.slice(..));
+            }
             pass.set_pipeline(self.pipelines.get(gpu.device, key));
             pass.set_vertex_buffer(0, geometry.vertices.slice(..));
             pass.set_vertex_buffer(1, buffer.slice(start..end));
@@ -236,6 +249,14 @@ impl ForwardRenderer {
             }
         };
         gpu.queue.write_buffer(&state.view_uniform, 0, bytemuck::bytes_of(&view.uniform));
+        let casting = view.shadow.iter().flat_map(|s| &s.batches);
+        let skinned = view.batches.iter().chain(casting).any(|b| b.pipeline.vertex == VertexKind::Skinned);
+        let palettes = if skinned { &scene.poses.joints[..] } else { &[] };
+        let joint_bytes = state.joints.upload(gpu, &state.pipelines.joints_layout, palettes, scene.settings.max_instance_bytes);
+        let joint_bytes = joint_bytes.unwrap_or_else(|e| {
+            error = error.take().or(Some(e.to_string()));
+            0
+        });
 
         // Uploads first: the passes borrow the caches.
         if scene.shadow_light.is_none() {
@@ -325,7 +346,7 @@ impl ForwardRenderer {
         // Submitted per window, so the next one may overwrite the shared buffers.
         gpu.queue.submit([encoder.finish()]);
 
-        stats.uploaded_bytes = instance_bytes.unwrap_or(0) + size_of::<ViewGpu>() as u64 + state.cache.uploaded;
+        stats.uploaded_bytes = instance_bytes.unwrap_or(0) + joint_bytes + size_of::<ViewGpu>() as u64 + state.cache.uploaded;
         self.diagnostics.publish(gpu.window, stats);
         self.report(gpu.window, error);
     }

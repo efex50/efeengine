@@ -11,11 +11,17 @@ use efeengine_core::glam::{Mat4, Quat, Vec3};
 use efeengine_core::render::Image;
 use serde_json::{Value, json};
 
-use crate::contract::{Geometry, MaterialAsset, ModelAsset, ModelNode, ModelPart, Sampler, Sphere, TexFilter, TextureRef, Vertex, Wrap};
+use crate::contract::{
+    Geometry, MaterialAsset, ModelAsset, ModelNode, ModelPart, Rig, Sampler, Sphere, TexFilter, TextureRef, Vertex, Wrap,
+};
+
+mod character;
+mod rig;
+pub use character::{chain, character};
 
 fn geometry(vertices: Vec<Vertex>, indices: Vec<u32>) -> Geometry {
     let bounds = Sphere::of(&vertices);
-    Geometry { vertices, indices, bounds }
+    Geometry { vertices, indices, bounds, skin: Vec::new() }
 }
 
 /// A unit cube around the origin: 24 vertices, each face with the whole image upright on it.
@@ -130,6 +136,7 @@ pub fn test_model() -> ModelAsset {
             MaterialAsset { base_color: [0.2, 0.6, 1.0, 1.0], roughness: 0.3, ..MaterialAsset::default() },
         ],
         images: vec![Arc::new(test_image())],
+        rig: Rig::default(),
     }
 }
 
@@ -201,6 +208,9 @@ impl Buffer {
         if g.vertices.iter().any(|v| v.tangent != [0.0; 4]) {
             attributes["TANGENT"] = json!(self.floats(g.vertices.iter().map(|v| v.tangent), "VEC4"));
         }
+        if !g.skin.is_empty() {
+            rig::attributes(self, &g.skin, &mut attributes);
+        }
         let short = u16::try_from(g.vertices.len()).is_ok();
         let bytes: Vec<u8> = if short {
             g.indices.iter().flat_map(|&i| (i as u16).to_le_bytes()).collect()
@@ -232,7 +242,7 @@ pub fn write_glb(model: &ModelAsset) -> Vec<u8> {
     let geometries: Vec<(Value, usize)> = model.geometries.iter().map(|g| buffer.geometry(g)).collect();
 
     let mut meshes: Vec<Vec<(u32, u32)>> = Vec::new();
-    let nodes: Vec<Value> = model
+    let mut nodes: Vec<Value> = model
         .nodes
         .iter()
         .enumerate()
@@ -308,6 +318,8 @@ pub fn write_glb(model: &ModelAsset) -> Vec<u8> {
         model.images.iter().map(|image| json!({ "bufferView": buffer.view(&png(image)), "mimeType": "image/png" })).collect();
     let roots: Vec<usize> = (0..model.nodes.len()).filter(|&i| model.nodes[i].parent.is_none()).collect();
 
+    let mut rig_json = json!({});
+    rig::write(&mut buffer, model, &mut nodes, &mut rig_json);
     let mut doc = json!({
         "asset": { "version": "2.0" },
         "scene": 0,
@@ -319,6 +331,11 @@ pub fn write_glb(model: &ModelAsset) -> Vec<u8> {
         "bufferViews": buffer.views,
         "buffers": [{ "byteLength": buffer.bytes.len() }],
     });
+    for key in ["skins", "animations"] {
+        if let Some(value) = rig_json.get(key) {
+            doc[key] = value.clone();
+        }
+    }
     if !textures.is_empty() {
         doc["samplers"] = textures.iter().map(|t| sampler_json(t.sampler)).collect();
         doc["textures"] = textures.iter().enumerate().map(|(i, t)| json!({ "source": t.image, "sampler": i })).collect();

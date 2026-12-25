@@ -6,8 +6,8 @@ use efeengine_core::render::MeshInstance;
 use super::cull::{Frustum, world_bounds};
 use super::shadow::Fit;
 use crate::contract::{
-    AlphaMode, Batch, CullMode, DrawKey, GeometryKey, InstanceGpu, MaterialAsset, MaterialKey, Render3DStats, Scene3DFrame, Shading,
-    VertexKind,
+    AlphaMode, Batch, CullMode, DrawKey, GeometryKey, InstanceGpu, Mat4Cols, MaterialAsset, MaterialKey, PublishedModel, Render3DStats,
+    Scene3DFrame, Shading, VertexKind,
 };
 
 /// A matrix whose determinant is this small against the product of its column lengths (1 when
@@ -20,7 +20,9 @@ struct SortKey {
     draw: DrawKey,
     material: MaterialKey,
     geometry: GeometryKey,
-    entity: u32,
+    /// The first joint of the palette above the entity id: only equal poses share a batch. One
+    /// word, so that sorting static parts (palette 0) costs what it did with the id alone.
+    order: u64,
     part: u32,
 }
 
@@ -52,8 +54,9 @@ impl List {
         self.order.sort_unstable();
         let own = batches.len();
         for &(key, record) in &self.order {
-            let same =
-                batches[own..].last().is_some_and(|b| b.pipeline == key.draw && b.material == key.material && b.geometry == key.geometry);
+            let same = batches[own..].last().is_some_and(|b| {
+                b.pipeline == key.draw && b.material == key.material && b.geometry == key.geometry && b.joints == joints(key.order)
+            });
             match batches.last_mut() {
                 Some(batch) if same => batch.instance_count += 1,
                 _ => batches.push(Batch {
@@ -63,11 +66,24 @@ impl List {
                     first_instance: instances.len() as u32,
                     instance_count: 1,
                     index_count: self.index_counts[record as usize],
+                    joints: joints(key.order),
                 }),
             }
             instances.push(self.instances[record as usize]);
         }
     }
+}
+
+fn joints(order: u64) -> u32 {
+    (order >> 32) as u32
+}
+
+/// One entity with its model, resolved.
+struct Drawn<'a> {
+    mesh: &'a MeshInstance,
+    published: &'a PublishedModel,
+    casts: bool,
+    replacement: Option<(MaterialKey, &'a MaterialAsset)>,
 }
 
 #[derive(Debug, Default)]
@@ -105,53 +121,90 @@ impl Records {
                 stats.missing_assets += 1;
                 continue;
             };
-            let replacement = material_override(scene, mesh, stats);
-            let world = Mat4::from_cols_array_2d(&mesh.world);
-            let model = &published.model;
-            for (part_index, part) in model.parts.iter().enumerate() {
-                let (Some(geometry), Some(node)) =
-                    (model.geometries.get(part.geometry as usize), published.node_globals.get(part.node as usize))
-                else {
-                    continue;
-                };
-                let (key, material) = match replacement {
-                    Some((key, material)) => (key, material),
-                    None => {
-                        let Some(material) = model.materials.get(part.material as usize) else { continue };
-                        let key =
-                            MaterialKey { owner: mesh.mesh.id, revision: published.revision, material: part.material, standalone: false };
-                        (key, material)
-                    }
-                };
-                if geometry.indices.is_empty() {
-                    continue;
-                }
-                stats.submitted_parts += 1;
-                let matrix = world * Mat4::from_cols_array_2d(node);
-                let linear = Mat3::from_mat4(matrix);
-                let Some(normal) = normal_matrix(&matrix, &linear) else {
-                    stats.degenerate_parts += 1;
-                    continue;
-                };
-                let (center, radius) = world_bounds(&matrix, &linear, geometry.bounds);
-                let sort = SortKey {
-                    draw: draw_key(material, normal[0][3] < 0.0),
-                    material: key,
-                    geometry: GeometryKey { model: mesh.mesh.id, revision: published.revision, geometry: part.geometry },
-                    entity: mesh.entity.id(),
-                    part: part_index as u32,
-                };
-                let instance = InstanceGpu { model: matrix.to_cols_array_2d(), normal };
-                let index_count = geometry.indices.len() as u32;
-                if casts && shadow.as_deref_mut().is_some_and(|fit| fit.cast(center, radius)) {
-                    self.casters.push(caster_key(sort), instance, index_count);
-                }
-                if !frustum.intersects(center, radius) {
-                    stats.culled_parts += 1;
+            let entity = Drawn { mesh, published, casts, replacement: material_override(scene, mesh, stats) };
+            self.parts(&entity, frustum, shadow.as_deref_mut(), scene, stats);
+        }
+    }
+
+    #[allow(clippy::inline_always, reason = "measured: as a call it costs a tenth of preparation")]
+    #[inline(always)]
+    fn parts(
+        &mut self,
+        drawn: &Drawn<'_>,
+        frustum: &Frustum,
+        mut shadow: Option<&mut Fit>,
+        scene: &Scene3DFrame,
+        stats: &mut Render3DStats,
+    ) {
+        let &Drawn { mesh, published, casts, replacement } = drawn;
+        let world = Mat4::from_cols_array_2d(&mesh.world);
+        let model = &published.model;
+        let poses = &scene.poses;
+        // only rigged models have poses
+        let rigged = !model.rig.is_empty();
+        let pose = if rigged { poses.of(mesh.entity, mesh.mesh.id, published.revision) } else { None };
+        let node_globals: &[Mat4Cols] = match pose.and_then(|p| p.nodes) {
+            Some(start) => poses.node_globals.get(start as usize..).unwrap_or_default(),
+            None => &published.node_globals,
+        };
+        for (part_index, part) in model.parts.iter().enumerate() {
+            let (Some(geometry), Some(node)) = (model.geometries.get(part.geometry as usize), node_globals.get(part.node as usize)) else {
+                continue;
+            };
+            let mut palette = None;
+            if rigged && let Some(skinned) = published.skin.parts.get(part_index).copied().flatten() {
+                // a skinned part cannot be drawn without the palette of its pose
+                palette = pose.and_then(|pose| {
+                    let palette = *poses.skins.get((pose.skins + skinned.skin) as usize)?;
+                    Some((palette, *poses.bounds.get((pose.bounds + skinned.ordinal) as usize)?))
+                });
+                if palette.is_none() {
+                    stats.missing_assets += 1;
                     continue;
                 }
-                self.seen.push(sort, instance, index_count);
             }
+            let (key, material) = match replacement {
+                Some((key, material)) => (key, material),
+                None => {
+                    let Some(material) = model.materials.get(part.material as usize) else { continue };
+                    let key = MaterialKey { owner: mesh.mesh.id, revision: published.revision, material: part.material, standalone: false };
+                    (key, material)
+                }
+            };
+            if geometry.indices.is_empty() {
+                continue;
+            }
+            stats.submitted_parts += 1;
+            // the joints carry a skinned mesh into model space: its own node does not place it
+            let matrix = match palette {
+                Some(_) => world,
+                None => world * Mat4::from_cols_array_2d(node),
+            };
+            let linear = Mat3::from_mat4(matrix);
+            let finite = palette.is_none_or(|(p, _)| p.finite);
+            let Some(normal) = normal_matrix(&matrix, &linear).filter(|_| finite) else {
+                stats.degenerate_parts += 1;
+                continue;
+            };
+            let (center, radius) = world_bounds(&matrix, &linear, palette.map_or(geometry.bounds, |(_, bounds)| bounds));
+            let vertex = if palette.is_some() { VertexKind::Skinned } else { VertexKind::Static };
+            let sort = SortKey {
+                draw: DrawKey { vertex, ..draw_key(material, normal[0][3] < 0.0) },
+                material: key,
+                geometry: GeometryKey { model: mesh.mesh.id, revision: published.revision, geometry: part.geometry },
+                order: u64::from(palette.map_or(0, |(p, _)| p.start)) << 32 | u64::from(mesh.entity.id()),
+                part: part_index as u32,
+            };
+            let instance = InstanceGpu { model: matrix.to_cols_array_2d(), normal };
+            let index_count = geometry.indices.len() as u32;
+            if casts && shadow.as_deref_mut().is_some_and(|fit| fit.cast(center, radius)) {
+                self.casters.push(caster_key(sort), instance, index_count);
+            }
+            if !frustum.intersects(center, radius) {
+                stats.culled_parts += 1;
+                continue;
+            }
+            self.seen.push(sort, instance, index_count);
         }
     }
 
@@ -206,6 +259,9 @@ fn draw_key(material: &MaterialAsset, mirrored: bool) -> DrawKey {
 
 /// The inverse transpose of the linear part with the determinant's sign in `[0][3]`, or `None`
 /// for a flattened or non-finite transform.
+// written out and always inlined: preparation's time goes here
+#[allow(clippy::inline_always, reason = "measured")]
+#[inline(always)]
 fn normal_matrix(matrix: &Mat4, linear: &Mat3) -> Option<[[f32; 4]; 3]> {
     let [x, y, z] = [linear.x_axis, linear.y_axis, linear.z_axis];
     // The columns of the inverse transpose are the cofactors over the determinant.
@@ -215,7 +271,9 @@ fn normal_matrix(matrix: &Mat4, linear: &Mat3) -> Option<[[f32; 4]; 3]> {
     if !(matrix.is_finite() && det.is_normal() && det.abs() > size * SINGULAR) {
         return None;
     }
-    let mut out = cofactors.map(|c| (c / det).extend(0.0).to_array());
+    let column = |c: efeengine_core::glam::Vec3| (c / det).extend(0.0).to_array();
+    let [a, b, c] = cofactors;
+    let mut out = [column(a), column(b), column(c)];
     if !out.iter().flatten().all(|v| v.is_finite()) {
         return None;
     }

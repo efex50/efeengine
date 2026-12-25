@@ -16,6 +16,8 @@ pub(super) struct GpuGeometry {
     pub(super) vertices: wgpu::Buffer,
     pub(super) indices: wgpu::Buffer,
     pub(super) index_count: u32,
+    /// The joints and weights, for a skinned geometry.
+    pub(super) skin: Option<wgpu::Buffer>,
     bytes: u64,
     used: u64,
 }
@@ -171,11 +173,12 @@ impl Cache {
         }
         let vertex_bytes: &[u8] = bytemuck::cast_slice(&geometry.vertices);
         let index_bytes: &[u8] = bytemuck::cast_slice(&geometry.indices);
-        let largest = vertex_bytes.len().max(index_bytes.len()) as u64;
+        let skin_bytes: &[u8] = bytemuck::cast_slice(&geometry.skin);
+        let largest = vertex_bytes.len().max(index_bytes.len()).max(skin_bytes.len()) as u64;
         if largest > device.limits().max_buffer_size {
             return Err(RenderError::Unsupported(format!("a geometry buffer of {largest} bytes")));
         }
-        let bytes = (vertex_bytes.len() + index_bytes.len()) as u64;
+        let bytes = (vertex_bytes.len() + index_bytes.len() + skin_bytes.len()) as u64;
         self.reserve("geometry", bytes)?;
         let buffer = |contents, usage| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("render3d geometry"), contents, usage })
@@ -183,6 +186,7 @@ impl Cache {
         let entry = GpuGeometry {
             vertices: buffer(vertex_bytes, wgpu::BufferUsages::VERTEX),
             indices: buffer(index_bytes, wgpu::BufferUsages::INDEX),
+            skin: (geometry.skin.len() == geometry.vertices.len()).then(|| buffer(skin_bytes, wgpu::BufferUsages::VERTEX)),
             index_count: geometry.indices.len() as u32,
             bytes,
             used: self.now,
