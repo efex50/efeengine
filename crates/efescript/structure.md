@@ -43,7 +43,7 @@ crates/efescript
 │   ├── prelude.rs       common re-exports (`CaptureHost`, `Host`, `StdHost`)
 │   ├── host.rs          `Host` trait (output, sound), `StdHost` (process stdio; `play_sound` returns `Err`), `CaptureHost` (tests)
 │   ├── host_std/        `StdEnv<H>`, `StdHostEnv<H>`, `StdOptions`, `FsLimits`, `std_registry` (fixed 12 v2 functions), `register_std`, `register_math` (`std.math`); `fs.rs` implements directory-handle-relative `openat`/`fstat` confinement (`O_NOFOLLOW`, `O_NONBLOCK`, no `O_TRUNC` before `fstat`, no check-then-open fallback) with 1 MiB/op and 16 MiB cumulative caps; `tests.rs` holds unit tests
-│   ├── run_buke.rs      standalone `.buke` runner: `BukeLimits`, `BukeRunOptions`, `BukeEnv<H>` (implements `StdHostEnv` + `BukeHost` including `TaskState` and monotonic clock), `buke_registry` (replaces `buke.print` for shared 1 MiB cap + exact interleaving and `std.exit` for `Suspend::Exit`), `load_buke_path`/`load_buke_source`, `run_buke`, `drive_standalone` (cooperative task scheduler over `buke_rt::resume_buke`, sleeps until next deadline, shared budget), `trap_report`
+│   ├── run_buke.rs      standalone `.buke` runner: `BukeLimits`, `BukeRunOptions`, `BukeEnv<H>` (implements `StdHostEnv` + `BukeHost` including `TaskState` and monotonic clock; exposes read-only/scheduler seams for the debugger), `buke_registry` (replaces `buke.print` for shared 1 MiB cap + exact interleaving and `std.exit` for `Suspend::Exit`), `load_buke_path`/`load_buke_source`, `buke_prepare_instance`, `run_buke`/`run_buke_metered`, `drive_standalone`/`drive_standalone_metered` (cooperative task scheduler over `buke_rt::resume_buke`, sleeps until next deadline, shared budget), `trap_report`
 │   ├── run_v2.rs        `load_path`/`load_path_with`/`load_bytes`, `run`/`run_with`/`run_embedded`, trap reports
 │   ├── disasm.rs        `.efvm` -> `.efa` disassembler (`disassemble`, `disassemble_data`); uses `names` section
 │   ├── pack.rs          mod packaging: `pack_dir` -> `Packed` (`.efmod` + `.api` `ApiIndex` fragment), `read_api_input` (`.efapi`/`.efmod`), and re-exports from `efa::mod_folder`
@@ -51,7 +51,12 @@ crates/efescript
 │   ├── rustgen.rs       `generate(&ApiIndex)` for `api-export --rust` (`#![no_std]` `wasm32` bindings using `efe-guest` + `efe.api` custom section)
 │   ├── cgen.rs          `generate(&ApiIndex)` for `api-export --c` (`efe_api.h` header for clang `wasm32` + `EFE_API_IMPLEMENTATION` `efe.api` section)
 │   ├── bundle.rs        standalone executables: runner + module bytes + 16-byte `EFVMBNDL` trailer
-│   ├── debugger/mod.rs  `Debugger<H>`: line-oriented `efescript debug` command loop over `efevm` stepping hooks
+│   ├── debugger/        line-oriented `efescript debug` adapters
+│   │   ├── mod.rs       `Debugger<H>` (`.efa`/`.efvm` stepping loop over `efevm` with JIT disabled); shared `MAX_COMMAND` / `MAX_DUMP` / `parse_u64`
+│   │   ├── buke.rs      `BukeDebugger<H>`: metered standalone `.buke` stepping over `Instance::step_units`, transparent GC yields, mirrored cooperative task scheduler preserving `perm_stack`
+│   │   ├── buke_step.rs executable-statement breakpoint resolution and `continue`/`step`/`next`/`finish`/`stepi` loops
+│   │   ├── buke_cmd.rs  command dispatch, backtrace/frame/task selection, `locals`/`print`/`buke_inspect`, `list`/`where`/`regs`/`mem`
+│   │   └── inspect.rs   read-only variable/path lookup and bounded tree/summary formatting over `buke::metadata::debug` and `buke_rt::inspect`
 │   ├── lsp/             `Server::handle(Message) -> Vec<Message>`, `run_stdio` / `run_stdio_code`; `buke/` is the `.buke` adapter (`index.rs` declarations, `query.rs` hover/completion/signature help/definition/symbols)
 │   │   ├── mod.rs       protocol loop, capabilities, `definition`, `completion`, `hover`, index reload
 │   │   ├── framing.rs   `Content-Length` framing with bounded headers and bodies (32 MiB)
@@ -67,6 +72,7 @@ crates/efescript
     ├── api_merge.rs         repeated `--api` flags merged via `ApiIndex::merge`
     ├── asm_lower.rs         `.efa` assembler/lowering tests (ops, immediates, call sugar, `ret`, data, memory, globals)
     ├── bindgen.rs           `rustgen`/`cgen` golden tests (`fixtures/guest_test.*`), determinism, CLI `--rust`/`--c`, name collision/error checks
+    ├── buke_debugger.rs     standalone `.buke` debugger acceptance tests (`debug_break_step_next_finish`, `debug_shadowed_locals`, `debug_optional_struct`, `debug_wait_gc`, `debug_budget_exhaustion`, parity with `run`, recursion, lambdas/tasks, hostile commands)
     ├── fuzz_tools.rs        deterministic fuzz of LSP sessions and streams, debugger, `.efapi` and bindgen; `EFESCRIPT_FUZZ=N` multiplies the iterations
     ├── hostile_efapi.rs     a hostile index generates the same Rust and C declarations as a plain one (`syn`, `cc` when present); debugger command cap
     ├── hostile_inputs.rs    regressions: inputs that used to panic, overflow the stack or allocate without bound
@@ -111,11 +117,10 @@ crates/efescript
 - **Mod packages.** `pack DIR` reads `DIR/mod.toml`, merges CLI `--api` inputs with `[build] api`, calls `efa::mod_folder::build_mod` and `Package::write`, writes `<id>-<version>.efmod` (or `-o FILE`), and writes the mod's API fragment `<out>.efapi` (`efemod::api_fragment`) alongside it. `inspect` dumps a `.efmod` or `.efvm`'s manifest, dependencies, permissions (including requested shader permissions — stages and `loops` — when any are set), interface, imports, events, API section, and assets.
 - **Standalone executables.** `bundle` appends an encoded `.efvm` and a 16-byte trailer (`[module_len: u64 LE][b"EFVMBNDL"]`) to `efescript-runner` (or `--runner PATH` / current exe). When started with an embedded module, `run_embedded()` executes it with `std.fs` denied and ignores CLI arguments.
 - **Büke in the LSP.** Documents with language id or extension `buke` are analysed with `buke::analyze_module` (a file under a `mod.toml` as that mod) against the same `.efapi` index: diagnostics, completion (locals, module names, host functions, engine struct fields, `self.`, imports), hover, signature help, definition, document symbols. While the text does not parse, queries resolve names from the current text against the last analysis that parsed. Without an index only syntax errors are reported. Each file is its own module (no multi-file `use`).
-- **LSP & Debugger.** `lsp` runs a synchronous `lsp-server` loop over stdio with buffer-first multi-file analysis (`BufSource`), diagnostics, go-to-definition, completion, hover, and mtime/size-based `.efapi` reload. `debug` runs `Debugger` over stdin/stdout (`break`, `delete`, `step`, `next`, `continue`, `regs`, `mem`, `bt`, `list`, `quit`) with the JIT backend explicitly disabled (`instance.set_backend(None)`).
-- **Exit codes.** `run`: `main`'s return value or `std.exit` code; `2` for CLI/load/assembly/API-index errors or `.efe`/`.efec` input; `3` for VM trap or exhausted `--budget`.
+- **LSP & Debugger.** `lsp` runs a synchronous `lsp-server` loop over stdio with buffer-first multi-file analysis (`BufSource`), diagnostics, go-to-definition, completion, hover, and mtime/size-based `.efapi` reload. `debug` runs `Debugger` for `.efa`/`.efvm` (`break`, `delete`, `step`, `next`, `continue`, `regs`, `mem`, `bt`, `list`, `quit`) and `BukeDebugger` for `.buke` (`break file:line`/`line`/`func`, `delete`, `continue`, `step`, `next`, `finish`, `stepi`, `bt [all]`, `frame [N]`, `locals`, `print`, `buke_inspect`, `tasks`, `task [N]`, `list`, `where`, `regs`, `mem`, `quit`, `help`) over stdin/stdout with the JIT backend explicitly disabled. `BukeDebugger` executes strictly via `Instance::step_units` against the runner's remaining budget, keeps GC yields transparent without collecting at inspection pauses, hides synthetic and prelude frames by default, freezes suspended tasks while paused mid-turn, preserves `perm_stack` across steps/pauses, and matches `run`'s output, budget usage and task scheduling order.
+- **Exit codes.** `run`: `main`'s return value or `std.exit` code; `2` for CLI/load/assembly/API-index errors or `.efe`/`.efec` input; `3` for VM trap or exhausted `--budget`. `debug` on `.buke` exits with the program/error exit code once ended, or `0` after `quit`/EOF.
 
 ## Known gaps
-- `efescript debug program.buke` (P14) and cooperative `await`/task scheduling in standalone runs (P12) are not implemented yet; option parsing, loading, and `drive_standalone` provide seams for them.
 - `std.print_char` traps on an invalid Unicode scalar value; `std.play_sound` returns `1` on non-UTF-8 paths or always in the standalone host (no playback).
 - `dis` -> `asm` without `--api` drops section 12 (API hash/version provenance); with the matching `--api` index the round trip is byte-identical (excluding `lines`).
 - LSP `definition` and `completion` fall back to the last parsed AST when the current buffer has syntax errors.

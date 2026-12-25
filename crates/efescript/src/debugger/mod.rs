@@ -1,5 +1,12 @@
 //! Line-oriented debugger library for the efevm bytecode VM (design: e3-design.md section 8).
 
+pub mod buke;
+mod buke_cmd;
+mod buke_step;
+pub mod inspect;
+
+pub use buke::BukeDebugger;
+
 use std::collections::HashMap;
 use std::io::{BufRead, Result as IoResult, Write};
 
@@ -13,9 +20,9 @@ use efevm::{ExportKind, FiberId, Instance, Limits, LineEntry, Module};
 /// The most instructions one `continue` or `next` runs.
 const MAX_STEPS: u64 = 100_000_000;
 /// The longest command line `run_script` reads.
-const MAX_COMMAND: u64 = 4096;
+pub(crate) const MAX_COMMAND: u64 = 4096;
 /// The largest `mem` dump.
-const MAX_DUMP: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_DUMP: u64 = 64 * 1024 * 1024;
 
 /// A breakpoint in a module.
 #[derive(Clone, Debug)]
@@ -683,7 +690,7 @@ impl<H: 'static> Debugger<H> {
     }
 }
 
-fn parse_u64(s: &str) -> Option<u64> {
+pub(crate) fn parse_u64(s: &str) -> Option<u64> {
     let s = s.trim();
     if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
         u64::from_str_radix(hex, 16).ok()
