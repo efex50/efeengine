@@ -122,7 +122,7 @@ impl Engine {
                 }
             };
             if let Some(output) = output {
-                let view = output.view();
+                let view = gpu.view(&output);
                 {
                     let frame = state.resources.get::<RenderFrame>().expect("RenderFrame resource");
                     renderer.render(&gpu.gpu(), &view, &frame, &frame.textures, &mut warnings);
@@ -151,12 +151,13 @@ impl Engine {
             let Some(mut w) = gpu.windows.remove(&id) else { continue };
             let g =
                 rendering::Gpu { surface_format: w.surface.format(), size: w.size, scale_factor: w.scale_factor, window: id, ..gpu.gpu() };
-            if g.surface_format != gpu.config.format {
+            let main_format = gpu.gpu().surface_format;
+            if g.surface_format != main_format {
                 if !warnings.window_format_mismatch {
                     warnings.window_format_mismatch = true;
                     logger.error(&format!(
                         "window {id}: surface format {:?} differs from the main window's {:?}; secondary windows are not drawn",
-                        g.surface_format, gpu.config.format
+                        g.surface_format, main_format
                     ));
                 }
             } else if let Some(sf) = w.surface.acquire(&g) {

@@ -2,6 +2,7 @@
 
 use wgpu::{Adapter, Device, Instance, Queue, Surface, SurfaceConfiguration};
 
+use super::surface_format::{main_formats, view_formats_supported};
 use super::{ExtraSurface, Gpu};
 use crate::engine::input::WindowId;
 use crate::engine::window::GameWindowManager;
@@ -16,6 +17,8 @@ pub(crate) struct GpuContext {
     pub queue: Queue,
     target: MainTarget,
     pub config: SurfaceConfiguration,
+    /// The format rendered through: `config.format` or its sRGB view (`surface_format.rs`).
+    view_format: wgpu::TextureFormat,
     /// The window has a zero side (minimized): no texture is acquired and nothing is
     /// reconfigured until a non-zero size arrives.
     suspended: bool,
@@ -47,13 +50,13 @@ pub(crate) enum MainFrame {
 }
 
 impl MainFrame {
-    pub fn view(&self) -> wgpu::TextureView {
+    fn view(&self, format: wgpu::TextureFormat) -> wgpu::TextureView {
         let t = match self {
             Self::Surface { texture, .. } => &texture.texture,
             #[cfg(not(target_arch = "wasm32"))]
             Self::Offscreen(t) => t,
         };
-        t.create_view(&wgpu::TextureViewDescriptor::default())
+        t.create_view(&wgpu::TextureViewDescriptor { format: Some(format), ..Default::default() })
     }
 }
 
@@ -180,22 +183,20 @@ impl GpuContext {
             || wgpu::SurfaceCapabilities { formats: vec![wgpu::TextureFormat::Rgba8UnormSrgb], ..Default::default() },
             |s| s.get_capabilities(&adapter),
         );
-        let format = caps
-            .formats
-            .iter()
-            .copied()
-            .find(|f| f.is_srgb())
-            .or_else(|| caps.formats.first().copied())
+        let formats = main_formats(&caps.formats, view_formats_supported(&adapter))
             .ok_or_else(|| "the surface supports no texture format".to_string())?;
+        if !formats.view.is_srgb() {
+            crate::global_warn(&format!("the surface offers no sRGB format or view ({:?}): colours are displayed too dark", formats.view));
+        }
         let size = window.size(WindowId::MAIN);
         let config = SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
+            format: formats.storage,
             width: size.0.max(1),
             height: size.1.max(1),
             present_mode: pick_present_mode(&caps),
             alpha_mode: caps.alpha_modes.first().copied().unwrap_or(wgpu::CompositeAlphaMode::Auto),
-            view_formats: vec![],
+            view_formats: formats.view_formats(),
             desired_maximum_frame_latency: 2,
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
@@ -218,12 +219,18 @@ impl GpuContext {
             queue,
             target,
             config,
+            view_format: formats.view,
             suspended: false,
             scale_factor: sanitize_scale(window.scale_factor(WindowId::MAIN)),
             windows: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             _window: window.keepalive(WindowId::MAIN),
         })
+    }
+
+    /// The view of `frame` every pass draws into, in the format [`Self::gpu`] reports.
+    pub fn view(&self, frame: &MainFrame) -> wgpu::TextureView {
+        frame.view(self.view_format)
     }
 
     /// The borrowed view handed to the renderer.
@@ -234,7 +241,7 @@ impl GpuContext {
             backend: self.backend,
             device: &self.device,
             queue: &self.queue,
-            surface_format: self.config.format,
+            surface_format: self.view_format,
             size: (self.config.width, self.config.height),
             scale_factor: self.scale_factor,
             window: 0,
@@ -398,16 +405,17 @@ fn offscreen_texture(device: &Device, config: &SurfaceConfiguration) -> wgpu::Te
         dimension: wgpu::TextureDimension::D2,
         format: config.format,
         usage: config.usage | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
+        view_formats: &config.view_formats,
     })
 }
 
-/// An adapter without a window or display. `EFE_CAPTURE_SOFTWARE=1` takes the software one
+/// An adapter without a window or display (`WGPU_BACKEND` picks the backend, like
+/// [`super::OffscreenGpu`]). `EFE_CAPTURE_SOFTWARE=1` takes the software one
 /// (llvmpipe, WARP), which draws the same picture on every machine.
 #[cfg(not(target_arch = "wasm32"))]
 async fn offscreen_adapter() -> Result<(Instance, Adapter), String> {
     let instance = Instance::new(wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::PRIMARY,
+        backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY),
         ..wgpu::InstanceDescriptor::new_without_display_handle()
     });
     let adapter = instance

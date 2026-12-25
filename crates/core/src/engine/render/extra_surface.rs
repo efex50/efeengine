@@ -13,6 +13,7 @@ use wgpu::{CompositeAlphaMode, TextureFormat};
 
 use super::Gpu;
 use super::gpu::pick_present_mode;
+use super::surface_format::{extra_formats, view_formats_supported};
 
 /// A target to draw one frame into; hand it back to [`ExtraSurface::present`].
 pub struct SurfaceFrame {
@@ -43,21 +44,6 @@ enum Backing {
     Copy(CopyPath),
 }
 
-/// Choose the surface format (the *storage* format): the main surface's format when the surface
-/// supports it, else the first non-sRGB (canvases take bgra8unorm / rgba8unorm), else the first.
-/// Frames are always handed out through the sRGB variant of it, see [`srgb_variant`].
-pub(crate) fn pick_format(supported: &[TextureFormat], preferred: TextureFormat) -> Option<TextureFormat> {
-    if supported.contains(&preferred) {
-        return Some(preferred);
-    }
-    supported.iter().copied().find(|f| !f.is_srgb()).or_else(|| supported.first().copied())
-}
-
-/// The sRGB variant of a format (itself when it is sRGB already or has none).
-pub(crate) fn srgb_variant(f: TextureFormat) -> TextureFormat {
-    f.add_srgb_suffix()
-}
-
 /// Premultiplied if supported, else Inherit (page compositing decides), else the first mode.
 /// Without premultiplied support transparent pixels may composite wrongly (often opaque).
 pub(crate) fn pick_alpha(modes: &[CompositeAlphaMode]) -> CompositeAlphaMode {
@@ -74,21 +60,21 @@ impl ExtraSurface {
     #[allow(dead_code)]
     pub(crate) fn from_surface(gpu: &Gpu, surface: wgpu::Surface<'static>) -> Result<Self, String> {
         let caps = surface.get_capabilities(gpu.adapter);
-        let format = pick_format(&caps.formats, gpu.surface_format).ok_or_else(|| "the surface supports no texture format".to_string())?;
-        let srgb = srgb_variant(format);
+        let formats = extra_formats(&caps.formats, gpu.surface_format, view_formats_supported(gpu.adapter))
+            .ok_or_else(|| "the surface supports no texture format".to_string())?;
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
+            format: formats.storage,
             width: 1,
             height: 1,
             present_mode: pick_present_mode(&caps),
             alpha_mode: pick_alpha(&caps.alpha_modes),
-            view_formats: if srgb == format { vec![] } else { vec![srgb] },
+            view_formats: formats.view_formats(),
             desired_maximum_frame_latency: 2,
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
         Ok(Self {
-            format: srgb,
+            format: formats.view,
             size: (0, 0),
             backing: Backing::Direct { surface, config },
             #[cfg(target_arch = "wasm32")]
@@ -461,14 +447,13 @@ mod tests {
     #[test]
     fn format_and_alpha_choice() {
         use TextureFormat::*;
-        assert_eq!(pick_format(&[Bgra8Unorm, Rgba8Unorm], Rgba8Unorm), Some(Rgba8Unorm));
-        assert_eq!(pick_format(&[Bgra8UnormSrgb, Bgra8Unorm], Rgba8UnormSrgb), Some(Bgra8Unorm));
-        assert_eq!(pick_format(&[], Rgba8Unorm), None);
+        let storage = |s: &[TextureFormat], main| extra_formats(s, main, true).map(|f| f.storage);
+        assert_eq!(storage(&[Bgra8Unorm, Rgba8Unorm], Rgba8Unorm), Some(Rgba8Unorm));
+        assert_eq!(storage(&[Bgra8UnormSrgb, Bgra8Unorm], Rgba8UnormSrgb), Some(Bgra8Unorm));
+        assert_eq!(storage(&[], Rgba8Unorm), None);
         use CompositeAlphaMode::*;
         assert_eq!(pick_alpha(&[Opaque, PreMultiplied]), PreMultiplied);
         assert_eq!(pick_alpha(&[Opaque, Inherit]), Inherit);
         assert_eq!(pick_alpha(&[Opaque]), Opaque);
-        assert_eq!(srgb_variant(Bgra8Unorm), Bgra8UnormSrgb);
-        assert_eq!(srgb_variant(Rgba8Unorm), Rgba8UnormSrgb);
     }
 }
