@@ -24,10 +24,13 @@ export async function deploy(site, changes) {
         await mkdir(dirname(join(site, path)), { recursive: true })
         await writeFile(join(site, path), content)
     }
-    const entries = []
+    const entries = [], sizes = new Map()
     for (const e of await readdir(site, { recursive: true, withFileTypes: true })) {
         const path = relative(site, join(e.parentPath, e.name)).split(sep).join("/")
-        if (e.isFile() && !EXCLUDED.includes(path)) entries.push([path, sha(await readFile(join(site, path)))])
+        if (!e.isFile() || EXCLUDED.includes(path)) continue
+        const data = await readFile(join(site, path))
+        entries.push([path, sha(data)])
+        sizes.set(path, data.length)
     }
     entries.sort(([a], [b]) => Buffer.compare(Buffer.from(a), Buffer.from(b)))
     const build = sha(entries.map(([p, h]) => `${p}\0${h}\n`).join(""))
@@ -37,7 +40,8 @@ export async function deploy(site, changes) {
         .filter(([, paths]) => paths.length)
     const variants = lists.length ? Object.fromEntries(lists) : undefined
     await writeFile(join(site, "asset-manifest.json"),
-        JSON.stringify({ build_hash: build, files: Object.fromEntries(entries), variants }, null, 2) + "\n")
+        JSON.stringify({ build_hash: build, files: Object.fromEntries(entries),
+            sizes: Object.fromEntries(entries.map(([p]) => [p, sizes.get(p)])), variants }, null, 2) + "\n")
     const sw = join(site, "sw.js")
     await writeFile(sw, (await readFile(sw, "utf8")).replace(old, build))
     return build

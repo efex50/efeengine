@@ -5,7 +5,7 @@ import { createHash } from "node:crypto"
 import { readFile } from "node:fs/promises"
 
 const source = await readFile(new URL("../../templates/web/boot.js", import.meta.url))
-const { bootContext, bootPaths, loadManifest, preload } = await import("data:text/javascript;base64," + source.toString("base64"))
+const { bootContext, bootPaths, bootProgress, loadManifest, preload } = await import("data:text/javascript;base64," + source.toString("base64"))
 
 const site = (files) => {
     const manifest = { build_hash: "b", files: {} }
@@ -60,4 +60,36 @@ test("no manifest is no content; the context hands the files over once", async (
     assert.equal(ctx.build, null)
     assert.equal(ctx.take(), files)
     assert.equal(ctx.take(), null)
+})
+
+test("one progress over wasm and content, never going back, only with known sizes", async () => {
+    const manifest = { files: { "scenes/a.ron": "", "pkg/st/g_bg.wasm": "" },
+        sizes: { "scenes/a.ron": 40, "pkg/mt/g_bg.wasm": 100, "pkg/st/g_bg.wasm": 60 } }
+    let seen
+    const p = bootProgress(manifest, (s) => { seen = s })
+    p.startWasm("pkg/mt/g_bg.wasm", 7)
+    p.wasm(70)
+    assert.deepEqual(seen, { loaded: 70, total: 140, fraction: 0.5 })
+    // The second package is tried: the numbers are its own, the bar stays.
+    p.startWasm("pkg/st/g_bg.wasm")
+    assert.deepEqual(seen, { loaded: 0, total: 100, fraction: 0.5 })
+    p.wasm(60)
+    p.content(40)
+    assert.deepEqual(seen, { loaded: 100, total: 100, fraction: 1 })
+
+    // No sizes: the Content-Length counts only when the wasm is all there is to load.
+    const old = bootProgress({ files: manifest.files }, (s) => { seen = s })
+    old.startWasm("pkg/st/g_bg.wasm", 60)
+    assert.deepEqual(seen, { loaded: 0, total: null, fraction: null })
+    const bare = bootProgress(null, (s) => { seen = s })
+    bare.startWasm("pkg/st/g_bg.wasm", 60)
+    bare.wasm(30)
+    assert.deepEqual(seen, { loaded: 30, total: 60, fraction: 0.5 })
+    bare.wasm(40)
+    assert.deepEqual(seen, { loaded: 70, total: null, fraction: null }, "more than announced")
+
+    const chunks = []
+    const s = site({ "scenes/a.ron": "x".repeat(30) })
+    await preload(s.manifest, { fetchFn: s.fetchFn, onBytes: (n) => chunks.push(n) })
+    assert.equal(chunks.reduce((a, b) => a + b), 30)
 })

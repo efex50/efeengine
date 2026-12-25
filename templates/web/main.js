@@ -1,7 +1,7 @@
 // Web page driver: loading screen, error screens, click-to-start, fullscreen, pause, and which of
 // the two wasm packages runs (variant.js). Plain JS, no dependencies. {{CRATE}} is replaced when
 // the site is assembled. pwa.js: service worker and install; embed.js, host.js: inside a frame.
-import { BOOT_BUDGET, bootContext, loadManifest, preload } from "./boot.js"
+import { BOOT_BUDGET, bootContext, bootProgress, loadManifest, preload } from "./boot.js"
 import { embedded, newTabLink, setupEmbed } from "./embed.js"
 import { createHostApi } from "./host.js"
 import { setupMods } from "./mods.js"
@@ -127,34 +127,29 @@ console.error = (...args) => {
 
 // ---- Loading UI ----
 const setStatus = (t) => { $("status").textContent = t }
-function setProgress(loaded, total) {
+function showProgress({ loaded, total, fraction }) {
     const bar = $("bar")
-    if (total > 0 && loaded <= total) {
-        bar.classList.remove("indeterminate")
-        bar.firstElementChild.style.width = (100 * loaded / total).toFixed(1) + "%"
-        setStatus(`Downloading ${(loaded / 1048576).toFixed(1)} / ${(total / 1048576).toFixed(1)} MB`)
-    } else {
-        // No (usable) Content-Length, e.g. compressed transfer: show bytes only.
-        bar.classList.add("indeterminate")
-        setStatus(`Downloading ${(loaded / 1048576).toFixed(1)} MB`)
-    }
+    const mb = (bytes) => (bytes / 1048576).toFixed(1)
+    bar.classList.toggle("indeterminate", fraction === null)
+    bar.firstElementChild.style.width = fraction === null ? "" : (100 * fraction).toFixed(1) + "%"
+    setStatus(total === null ? `Loading ${mb(loaded)} MB` : `Loading ${mb(loaded)} / ${mb(total)} MB`)
 }
+let progress = null // bootProgress, once the manifest is known
 
 /** Fetch the wasm with progress; returns a Response for init(). Falls back to plain fetch. */
 async function fetchWasm(url) {
     const res = await fetch(url)
     if (!res.ok) throw new Error(`GET ${url} failed: ${res.status} ${res.statusText}`)
     if (!res.body || !res.body.getReader) return res
-    const total = Number(res.headers.get("Content-Length")) || 0
-    let loaded = 0
+    // Of a compressed transfer it is the compressed size, while the stream counts decoded bytes.
+    const length = res.headers.get("Content-Encoding") ? 0 : Number(res.headers.get("Content-Length")) || 0
     const reader = res.body.getReader()
-    setProgress(0, total)
+    progress.startWasm(url.replace(/^\.\//, ""), length)
     const stream = new ReadableStream({
         async pull(ctl) {
             const { done, value } = await reader.read()
             if (done) { ctl.close(); return }
-            loaded += value.byteLength
-            setProgress(loaded, total)
+            progress.wasm(value.byteLength)
             ctl.enqueue(value)
         },
         cancel: (r) => reader.cancel(r),
@@ -256,12 +251,7 @@ function setupFullscreen() {
 async function loadContent(manifest) {
     const files = await preload(manifest, {
         budget: CONFIG.bootBudget,
-        onProgress: (done, total) => {
-            const bar = $("bar")
-            bar.classList.remove("indeterminate")
-            bar.firstElementChild.style.width = (100 * done / total).toFixed(1) + "%"
-            setStatus(`Loading content ${done} / ${total}`)
-        },
+        onBytes: (bytes) => progress.content(bytes),
     })
     window.__efeBoot = bootContext(manifest, files, await pwa.handshake())
 }
@@ -329,7 +319,8 @@ async function run() {
     if (!checkEnvironment(variants)) return
 
     try {
-        setStatus("Downloading...")
+        setStatus("Loading...")
+        progress = bootProgress(manifest, showProgress)
         const loaded = await loadVariant(variants, "{{CRATE}}", {
             known,
             fetchWasm,
