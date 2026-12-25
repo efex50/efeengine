@@ -289,7 +289,7 @@ impl FnGen<'_, '_, '_, '_> {
         let Some(st) = self.ck.super_calls.get(&e.id).cloned() else {
             return internal(e.span, "missing resolved super call target");
         };
-        let self_reg = self.home_v(0)?.reg(e.span)?;
+        let self_reg = self.resolve_self_reg(e.span)?;
         let (pos, params, ret) = match st.slot {
             None => {
                 let Some(init) = self.ck.classes.get(st.parent_class).and_then(|p| p.init.clone()) else {

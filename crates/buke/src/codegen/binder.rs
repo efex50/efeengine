@@ -379,7 +379,7 @@ impl FnGen<'_, '_, '_, '_> {
         self.call_import(read_key, &[HArg::I32(ev), HArg::R(i32idx), HArg::I64(SCRATCH)], 1, &[]);
         let base = self.raw_n(lay.len())?;
         self.marshal_load(&lay, base, s.span)?;
-        self.store_home(slot, V::S(base, NOFLAG), &Type::Struct(sn))?;
+        self.init_local_home(slot, V::S(base, NOFLAG), &Type::Struct(sn))?;
         self.debug_scope_enter();
         self.debug_declare_local(slot);
         self.loops.push((exit, cont));

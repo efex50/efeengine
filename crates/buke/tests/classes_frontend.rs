@@ -115,6 +115,7 @@ fn collect_expr_calls<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
                 }
             }
         }
+        ExprKind::Fn(f) => collect_calls(&f.body.stmts, out),
         ExprKind::Int(_)
         | ExprKind::Float(_)
         | ExprKind::Str(_)

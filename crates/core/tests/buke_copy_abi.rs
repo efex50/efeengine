@@ -474,3 +474,44 @@ func frame(dt: float):
         );
     }
 }
+
+#[test]
+fn struct_arguments_held_by_closures() {
+    let lib_src = "\
+@event
+class Pair:
+    a: i32
+    b: f32
+
+@provide
+func total(p: Pair, v: Vec2) -> float:
+    return p.a + p.b + v.x
+";
+    // The copy back into a captured variable goes through its cell, never over it.
+    let app_src = "\
+from lib import Pair, total
+
+var ran := false
+
+func frame(dt: float):
+    if not ran:
+        ran = true
+        var p := Pair(a = 1, b = 0.1)
+        var v := Vec2(2.0, 0.0)
+        var bump = fn():
+            p.a += 1
+            v.x += 1.0
+            return total(p, v)
+        print(total(p, v) > 3.0, bump() > 5.0, total(p, v) > 5.0)
+        p.a = 10
+        print(bump() > 14.0, p.a, p.b, v.x)
+";
+    let lib = buke_mod("lib", &[], &[], lib_src);
+    let app = buke_mod("app", &["lib"], &[], app_src);
+    for backend in backends() {
+        let mut e = load_two(backend, &lib, &app);
+        e.run_frames(2, DT);
+        assert_eq!(errors(&e), Vec::<String>::new(), "{backend:?}: {:?}", lines(&e));
+        assert_eq!(infos(&e, "[app]"), ["[app] true true true", "[app] true 11 0.1 4.0"], "{backend:?}");
+    }
+}

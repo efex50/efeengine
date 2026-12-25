@@ -499,7 +499,16 @@ impl Checker<'_> {
                 let ty = if decl_cls == cid {
                     let Some(df) = decl.fields.get(decl_index) else { continue };
                     let Some(init) = &df.init else { continue };
+                    let saved_scopes = std::mem::take(&mut self.scopes);
+                    let saved_narrow = std::mem::take(&mut self.narrowed);
+                    let saved_ctx = std::mem::replace(&mut self.ctx, Ctx::top());
+                    let saved_frames = std::mem::take(&mut self.frames);
+                    self.frames.push(Frame::new(FrameKind::FieldInit, 0));
                     let it = self.value_with(init, None);
+                    self.frames = saved_frames;
+                    self.ctx = saved_ctx;
+                    self.narrowed = saved_narrow;
+                    self.scopes = saved_scopes;
                     let inferred = if it == Type::Null { Type::Any } else { it };
                     self.set_ty(df.name.id, inferred.clone());
                     inferred
@@ -541,8 +550,17 @@ impl Checker<'_> {
                 if !f.infer
                     && let Some(init) = &df.init
                 {
+                    let saved_scopes = std::mem::take(&mut self.scopes);
+                    let saved_narrow = std::mem::take(&mut self.narrowed);
+                    let saved_ctx = std::mem::replace(&mut self.ctx, Ctx::top());
+                    let saved_frames = std::mem::take(&mut self.frames);
+                    self.frames.push(Frame::new(FrameKind::FieldInit, 0));
                     let it = self.value_with(init, Some(&f.ty));
                     self.coerce(init, &it, &f.ty);
+                    self.frames = saved_frames;
+                    self.ctx = saved_ctx;
+                    self.narrowed = saved_narrow;
+                    self.scopes = saved_scopes;
                 }
             }
 
@@ -584,6 +602,9 @@ impl Checker<'_> {
             Ctx { locals: Vec::new(), ret: ret.clone(), ret_declared, in_func: true, loops: 0, current_class: Some(cid) },
         );
         let prev_narrow = std::mem::take(&mut self.narrowed);
+        let prev_scopes = std::mem::take(&mut self.scopes);
+        let prev_frames = std::mem::take(&mut self.frames);
+        self.frames.push(Frame::new(FrameKind::Func, 0));
         self.push_scope();
         // Use an out-of-range id so declaring implicit `self` never overwrites AST node 0's side tables.
         let self_ident = Ident { id: ExprId(u32::MAX), name: "self".into(), span: m.name.span };
@@ -608,6 +629,8 @@ impl Checker<'_> {
             self.error(m.name.span, format!("method `{}` may fall off the end without returning a `{}`", m.name.name, self.fmt_type(ret)));
         }
         self.pop_scope();
+        self.frames = prev_frames;
+        self.scopes = prev_scopes;
         self.narrowed = prev_narrow;
         let done = std::mem::replace(&mut self.ctx, prev);
         done.locals
@@ -687,6 +710,7 @@ impl Checker<'_> {
             return Type::Any;
         };
         self.check_param_list(e, &format!("{pname}.{}", method.name), &pm.params, args);
+        let _ = self.capture_enclosing_self();
         self.super_calls.insert(
             e.id,
             SuperTarget {
@@ -795,8 +819,8 @@ impl Checker<'_> {
         let _ = e;
     }
 
-    /// Shared positional/keyword/default checking for constructors, methods and `super` calls.
-    fn check_param_list(&mut self, e: &Expr, name: &str, params: &[ParamInfo], args: &[Arg]) {
+    /// Shared positional/keyword/default checking for constructors, methods, local functions and `super` calls.
+    pub(super) fn check_param_list(&mut self, e: &Expr, name: &str, params: &[ParamInfo], args: &[Arg]) {
         let n = params.len();
         let min = params.iter().filter(|p| p.default.is_none()).count();
         let mut slots: Vec<Option<usize>> = vec![None; n];

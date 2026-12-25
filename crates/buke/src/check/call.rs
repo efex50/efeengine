@@ -13,19 +13,34 @@ impl Checker<'_> {
     pub(super) fn call_expr(&mut self, e: &Expr, callee: &Expr, args: &[Arg]) -> Type {
         match &callee.kind {
             ExprKind::Name(n) => {
-                let Some(b) = self.lookup(n) else {
+                let Some((b, owner_frame)) = self.lookup_with_frame(n) else {
+                    if !self.is_session
+                        && !self.checking_prelude
+                        && crate::prelude::is_public(n)
+                        && let Some(idx) = self.ensure_prelude_func(n)
+                    {
+                        self.set_sym(callee.id, Symbol::Func(idx));
+                        return self.call_user(e, crate::num::usize_of(idx), args);
+                    }
                     self.error(callee.span, format!("unknown name `{n}`"));
                     self.check_args_loosely(args);
                     return Type::Any;
                 };
-                if let Some(sym) = self.binding_symbol(n, &b.kind) {
+                if !matches!(b.kind, BKind::Local(_))
+                    && let Some(sym) = self.binding_symbol(n, &b.kind)
+                {
                     self.set_sym(callee.id, sym);
                 }
                 match b.kind {
                     BKind::Func(i) => self.call_user(e, crate::num::usize_of(i), args),
                     BKind::SessionFunc(min, max) => {
+                        let has_kw = args.iter().any(|a| a.name.is_some());
+                        let is_prelude_sorted = n == "sorted" && self.env.is_some_and(|env| env.prelude_funcs.contains("sorted"));
+                        if has_kw && is_prelude_sorted {
+                            return self.check_sorted_kw_call(e, args);
+                        }
                         let given = args.len();
-                        if args.iter().any(|a| a.name.is_some()) {
+                        if has_kw {
                             self.error(e.span, format!("keyword arguments are not supported when calling the session function `{n}`"));
                         } else if given < min || given > max {
                             self.error(e.span, format!("`{n}` takes {} but {given} {} given", arity_text(min, max), was_were(given)));
@@ -46,8 +61,27 @@ impl Checker<'_> {
                         Type::Any
                     }
                     BKind::Local(slot) => {
-                        let eff = self.narrowed.get(&slot).cloned().unwrap_or(b.ty);
-                        self.set_ty(callee.id, eff.clone());
+                        let local_func = self.local_info_in(owner_frame, slot).and_then(|l| l.local_func);
+                        if owner_frame < self.current_frame() {
+                            if let Some((cid, idx, by_cell)) = self.capture_local(owner_frame, slot, false) {
+                                self.record_capture_sym(callee.id, cid, idx, by_cell);
+                            }
+                            self.set_ty(callee.id, b.ty.clone());
+                        } else {
+                            self.set_sym(callee.id, Symbol::Local(slot));
+                            let eff = self.narrowed.get(&slot).cloned().unwrap_or(b.ty.clone());
+                            self.set_ty(callee.id, eff);
+                        }
+                        if let Some(cid) = local_func {
+                            let (fname, params, ret) = match self.closures.get(cid.idx()) {
+                                Some(info) => (info.name.clone(), info.params.clone(), info.ret.clone()),
+                                None => return Type::Any,
+                            };
+                            self.local_func_calls.insert(e.id, cid);
+                            self.check_param_list(e, &fname, &params, args);
+                            return ret;
+                        }
+                        let eff = if owner_frame < self.current_frame() { b.ty } else { self.narrowed.get(&slot).cloned().unwrap_or(b.ty) };
                         if matches!(eff, Type::Any | Type::Callable) {
                             self.check_dyn_args(e, args);
                         } else {
@@ -668,6 +702,15 @@ impl Checker<'_> {
             return self.call_class_method(e, callee, cid, field, args);
         }
         if ot == Type::Any {
+            if field.name == "sort" {
+                self.set_sym(callee.id, Symbol::DynMethod { builtin: Some(Method::ListSort) });
+                self.set_ty(callee.id, Type::Any);
+                self.check_list_sort_args(e, args);
+                if !self.is_session {
+                    self.ensure_prelude_func(crate::prelude::PRELUDE_SORT_HELPER);
+                }
+                return Type::Any;
+            }
             let builtin = match field.name.as_str() {
                 "push" => Some(Method::ListPush),
                 "pop" => Some(Method::ListPop),
@@ -684,7 +727,32 @@ impl Checker<'_> {
             self.check_dyn_args(e, args);
             return Type::Any;
         }
+        if matches!(ot, Type::List(_)) && field.name == "sort" {
+            self.set_sym(callee.id, Symbol::Method(Method::ListSort));
+            self.set_ty(callee.id, ot);
+            self.check_list_sort_args(e, args);
+            if !self.is_session {
+                self.ensure_prelude_func(crate::prelude::PRELUDE_SORT_HELPER);
+            }
+            return Type::Null;
+        }
         self.call_builtin_method(e, callee, &ot, field, args)
+    }
+
+    /// Validates `items.sort()` / `items.sort(key_fn)` / `items.sort(key = key_fn)`.
+    fn check_list_sort_args(&mut self, e: &Expr, args: &[Arg]) {
+        let params = [ParamInfo { name: "key".into(), ty: Type::Any, default: Some(ConstValue::Null), span: e.span }];
+        self.check_param_list(e, "sort", &params, args);
+    }
+
+    /// Validates keyword calls to unshadowed REPL prelude `sorted(items, key = ...)`.
+    fn check_sorted_kw_call(&mut self, e: &Expr, args: &[Arg]) -> Type {
+        let params = [
+            ParamInfo { name: "items".into(), ty: Type::Any, default: None, span: e.span },
+            ParamInfo { name: "key".into(), ty: Type::Any, default: Some(ConstValue::Null), span: e.span },
+        ];
+        self.check_param_list(e, "sorted", &params, args);
+        Type::Any
     }
 
     pub(super) fn call_builtin_method(&mut self, e: &Expr, callee: &Expr, ot: &Type, field: &Ident, args: &[Arg]) -> Type {

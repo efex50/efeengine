@@ -367,8 +367,11 @@ fn debug_repl_is_append_only_with_file_ids() {
 
     let u1 = repl.compile_input("func f(s: Solo) -> float:\n    return s.y\n", &mut host).unwrap();
     verify_debug_invariants(&u1.module, &u1.metadata, &u1.debug);
+    // File 0 is the synthetic `<prelude>` installed once on the first REPL input.
+    let prelude_hits = u1.debug.stmts_for_file_line(0, 2);
+    assert!(!prelude_hits.is_empty() && prelude_hits.iter().all(|h| h.synthetic));
     let f1 = find_fn(&u1.debug, "f");
-    assert_eq!(f1.file_id, 0);
+    assert_eq!(f1.file_id, 1);
     assert!(!f1.synthetic);
 
     let prev_funcs = u1.debug.functions.clone();
@@ -377,13 +380,13 @@ fn debug_repl_is_append_only_with_file_ids() {
     assert_eq!(&u2.debug.functions[..prev_funcs.len()], prev_funcs.as_slice());
 
     // Same line numbers across different REPL inputs are disambiguated by file_id.
-    let f0_hits = u2.debug.stmts_for_file_line(0, 2);
     let f1_hits = u2.debug.stmts_for_file_line(1, 2);
-    assert_eq!(f0_hits.len(), 1);
+    let f2_hits = u2.debug.stmts_for_file_line(2, 2);
     assert_eq!(f1_hits.len(), 1);
-    assert_ne!(f0_hits[0].func, f1_hits[0].func);
-    assert_eq!(u2.debug.stmts_for_line(2).len(), 2);
-    assert!(f1_hits[0].synthetic);
+    assert_eq!(f2_hits.len(), 1);
+    assert_ne!(f1_hits[0].func, f2_hits[0].func);
+    assert_eq!(u2.debug.stmts_for_line(2).iter().filter(|h| !h.synthetic).count(), 1);
+    assert!(f2_hits[0].synthetic);
 }
 
 #[test]

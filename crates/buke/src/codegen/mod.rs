@@ -29,6 +29,7 @@ mod binder;
 mod bridge;
 mod call;
 mod classes;
+mod closure;
 pub(crate) mod debug;
 mod dispatch;
 mod entry;
@@ -199,6 +200,8 @@ pub(crate) enum Body {
     ClassInit(crate::metadata::ClassId),
     /// Own or overriding method `Class$method(self, ...)`.
     ClassMethod { class: crate::metadata::ClassId, slot: u32 },
+    /// Nested named `func` or `fn` expression body `Checked::closures[id]`.
+    Closure(crate::check::ClosureId),
     /// Uniform dynamic call trampoline `$dyn(context, argv) -> i64`.
     Trampoline(usize),
 }
@@ -260,6 +263,7 @@ fn raw_arrival_count(ck: &Checked, body: Body) -> usize {
         | Body::ClassFields(_)
         | Body::ClassInit(_)
         | Body::ClassMethod { .. }
+        | Body::Closure(_)
         | Body::Trampoline(_) => 0,
     }
 }

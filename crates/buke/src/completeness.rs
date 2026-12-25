@@ -305,4 +305,26 @@ mod tests {
         let deep = "(".repeat(256);
         assert_eq!(check_input(&deep), InputStatus::NeedsMore { indent: 4 });
     }
+
+    #[test]
+    fn nested_functions_and_fn_suites() {
+        assert_eq!(check_input("var f = fn(x: int) -> int: x + 1"), InputStatus::Complete);
+        assert_eq!(check_input("var f = fn(x: int): return x"), InputStatus::Complete);
+        assert_eq!(check_input("var f = fn(x):"), InputStatus::NeedsMore { indent: 4 });
+        assert_eq!(check_input("var f = fn(x) -> int:"), InputStatus::NeedsMore { indent: 4 });
+        assert_eq!(check_input("var f = fn(x):\n    return x + 1"), InputStatus::NeedsMore { indent: 4 });
+        assert_eq!(check_input("var f = fn(x):\n    return x + 1\n\n"), InputStatus::Complete);
+        assert_eq!(check_input("var f = fn(x:\n"), InputStatus::NeedsMore { indent: 4 });
+        assert_eq!(check_input("var f = fn"), InputStatus::Complete);
+        assert_eq!(check_input("var f = fn(x) -> int"), InputStatus::Complete);
+        assert_eq!(check_input("func outer():\n    func inner():"), InputStatus::NeedsMore { indent: 8 });
+        assert_eq!(check_input("func outer():\n    func inner():\n        return 1"), InputStatus::NeedsMore { indent: 8 });
+        assert_eq!(
+            check_input("func outer():\n    func inner():\n        return 1\n    return inner"),
+            InputStatus::NeedsMore { indent: 4 }
+        );
+        assert_eq!(check_input("func outer():\n    func inner():\n        return 1\n    return inner\n\n"), InputStatus::Complete);
+        assert_eq!(check_input("var f = fn():\n    var g = fn(x):"), InputStatus::NeedsMore { indent: 8 });
+        assert_eq!(check_input("var f = fn():\n    var g = fn(x):\n        return x\n    return g\n\n"), InputStatus::Complete);
+    }
 }

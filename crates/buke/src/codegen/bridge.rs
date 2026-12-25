@@ -26,6 +26,10 @@ enum EvalArg {
 enum PlaceTarget {
     Local(u32, Type),
     Global(u32, Type),
+    /// Cell-backed capture slot of the running closure.
+    Capture(u32, Type),
+    /// Session variable of the REPL (always `Any`).
+    Session(String),
 }
 
 struct BytesBack {
@@ -70,6 +74,11 @@ impl FnGen<'_, '_, '_, '_> {
                 let info = self.ck.globals.get(crate::num::usize_of(*g))?;
                 info.mutable.then(|| PlaceTarget::Global(*g, info.ty.clone()))
             }
+            Some(Symbol::Capture { closure, index, by_cell: true }) => {
+                let cap = self.ck.closures.get(closure.idx())?.captures.get(crate::num::usize_of(*index))?;
+                Some(PlaceTarget::Capture(*index, cap.ty.clone()))
+            }
+            Some(Symbol::Session(name)) => Some(PlaceTarget::Session(name.clone())),
             _ => None,
         }
     }
@@ -394,7 +403,17 @@ impl FnGen<'_, '_, '_, '_> {
             match target {
                 PlaceTarget::Local(slot, declared) => {
                     let v = self.coerce(v, &ty, &declared)?;
-                    self.store_home(slot, v, &declared)?;
+                    self.assign_local_home(slot, v, &declared)?;
+                }
+                PlaceTarget::Capture(index, declared) => {
+                    let v = self.coerce(v, &ty, &declared)?;
+                    let boxed = self.box_v(v, &declared)?;
+                    let cell = self.read_capture_slot(index)?;
+                    self.host("cell_set", &[HArg::R(cell), HArg::R(boxed)])?;
+                }
+                PlaceTarget::Session(name) => {
+                    let boxed = self.box_v(v, &ty)?;
+                    self.store_session(&name, boxed)?;
                 }
                 PlaceTarget::Global(g, declared) => {
                     let v = self.coerce(v, &ty, &declared)?;

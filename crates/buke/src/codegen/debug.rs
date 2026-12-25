@@ -94,24 +94,56 @@ impl DebugTracker {
         self.ranges.push(PendingRange { slot, start_pc, end_pc });
     }
 
-    fn begin_func(&mut self, name: &str, synthetic: bool, locals: &[LocalInfo], homes: &[Home], nparams: usize, pc: u32) {
+    #[expect(clippy::too_many_arguments, reason = "captures and env_reg extend the function debug header directly")]
+    fn begin_func(
+        &mut self,
+        name: &str,
+        synthetic: bool,
+        locals: &[LocalInfo],
+        homes: &[Home],
+        nparams: usize,
+        captures: &[crate::check::CaptureSpec],
+        env_reg: Option<u16>,
+        pc: u32,
+    ) {
         if !self.active {
             return;
         }
         self.name = name.to_string();
         self.synthetic = synthetic;
-        self.local_meta.reserve(locals.len());
+        self.local_meta.reserve(locals.len().saturating_add(captures.len()));
         for (l, home) in locals.iter().zip(homes.iter()) {
             let (ty, layout_name) = debug_type_of(&l.ty);
-            let Some(location) = debug_location_of(*home) else {
+            let location = if l.in_cell {
+                match *home {
+                    Home::Any(r) => Some(DebugLocation::Cell(r)),
+                    Home::Raw(_) | Home::Vec2(..) | Home::Multi(..) | Home::Struct(..) => None,
+                }
+            } else {
+                debug_location_of(*home)
+            };
+            let Some(location) = location else {
                 // Keep slot indices aligned with `locals` even if a home is skipped.
                 self.local_meta.push(LocalMeta { name: l.name.clone(), ty, layout_name: None, location: DebugLocation::Any(u16::MAX) });
                 continue;
             };
             self.local_meta.push(LocalMeta { name: l.name.clone(), ty, layout_name, location });
         }
+        let cap_base = self.local_meta.len();
+        if let Some(env) = env_reg {
+            for (i, cap) in captures.iter().enumerate() {
+                let (ty, layout_name) = debug_type_of(&cap.ty);
+                let location = DebugLocation::Capture { env, index: crate::num::u16_of(i), by_cell: cap.by_cell };
+                self.local_meta.push(LocalMeta { name: cap.name.clone(), ty, layout_name, location });
+            }
+        }
         self.scope_enter();
-        for slot in 0..nparams.min(self.local_meta.len()) {
+        if env_reg.is_some() {
+            for i in 0..captures.len() {
+                self.declare_local(cap_base.saturating_add(i), pc);
+            }
+        }
+        for slot in 0..nparams.min(locals.len()) {
             self.declare_local(slot, pc);
         }
     }
@@ -356,9 +388,17 @@ pub(crate) fn build_globals(ck: &Checked, api: &ApiIndex, layouts: &mut Vec<Valu
 }
 
 impl FnGen<'_, '_, '_, '_> {
-    pub(super) fn debug_begin_func(&mut self, name: &str, synthetic: bool, locals: &[LocalInfo], nparams: usize) {
+    pub(super) fn debug_begin_func(
+        &mut self,
+        name: &str,
+        synthetic: bool,
+        locals: &[LocalInfo],
+        nparams: usize,
+        captures: &[crate::check::CaptureSpec],
+        env_reg: Option<u16>,
+    ) {
         let pc = self.b.len();
-        self.debug.begin_func(name, synthetic, locals, &self.homes, nparams, pc);
+        self.debug.begin_func(name, synthetic, locals, &self.homes, nparams, captures, env_reg, pc);
     }
 
     pub(super) fn debug_end_func(&mut self) -> Option<PendingDebugFunc> {

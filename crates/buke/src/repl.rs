@@ -17,7 +17,7 @@ use crate::codegen::{
 };
 use crate::compile::{add_sites, api_ref, internal_error, patch_calls};
 use crate::diag::{BukeError, Diagnostic};
-use crate::metadata::{CallTarget, DebugInfo, RuntimeMeta};
+use crate::metadata::{CallTarget, DebugInfo, RuntimeMeta, TargetId};
 use efevm::{ApiIndex, EventRef, Export, ExportKind, FuncLines, Function, Import, Lines, MemoryType, Module, ModuleData, Names};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -66,6 +66,9 @@ struct SessionState {
     /// Section 14 of the session module (append-only: event ids stay stable).
     events: Vec<EventRef>,
     class_links: PriorClassLinks,
+    prelude_installed: bool,
+    prelude_sort_pos: Option<u32>,
+    pending_prelude_exports: Vec<(String, TargetId, u16)>,
     counter: u32,
 }
 
@@ -101,6 +104,9 @@ impl ReplCompiler {
             env: SessionEnv::new(),
             events: Vec::new(),
             class_links: PriorClassLinks::default(),
+            prelude_installed: false,
+            prelude_sort_pos: None,
+            pending_prelude_exports: Vec::new(),
             counter: 0,
         };
         ReplCompiler { api: api.clone(), state }
@@ -136,15 +142,109 @@ impl ReplCompiler {
         &self.state.debug
     }
 
+    /// Compiles and appends `prelude.buke` once into candidate session state `st`.
+    fn install_prelude(&self, st: &mut SessionState, host: &mut dyn ReplHost) -> Result<(), BukeError> {
+        let wrap = |d: Diagnostic| BukeError::compile(crate::prelude::PRELUDE_SRC, vec![d]);
+        let pck = crate::prelude::check_full_for_repl(&self.api).map_err(wrap)?;
+        let file_id = crate::num::u32_of(st.lines.files.len());
+        st.lines.files.push(crate::prelude::PRELUDE_FILE_NAME.to_string());
+        let session = host.session_dict();
+        let table_base = crate::num::u32_of(st.table.len());
+        let fbase = crate::num::u32_of(st.functions.len());
+        let nimp = crate::num::u32_of(st.import_list.len());
+        let link = LinkPlan::for_file(&pck);
+        let mut outs: Vec<FuncOut> = Vec::with_capacity(link.bodies.len());
+        {
+            let mut sh = Shared::new(
+                &self.api,
+                st.imports.clone(),
+                Some(ReplCx { host, session, interned: HashMap::new() }),
+                file_id,
+                st.events.clone(),
+                std::collections::BTreeSet::new(),
+            )
+            .with_types(st.types.clone())
+            .with_meta(st.meta.symbols.clone(), st.meta.layouts.clone());
+            // Skip synthetic `$init` wrapper: prelude defines only functions (no globals or top-level statements).
+            for &body in &link.bodies {
+                if matches!(body, codegen::Body::Init { .. }) {
+                    continue;
+                }
+                outs.push(codegen::gen_function(&mut sh, &pck, &link, body).map_err(wrap)?);
+            }
+            st.types = sh.types;
+            st.events = sh.events;
+            st.meta.symbols = sh.symbols;
+            st.meta.layouts = sh.layouts;
+        }
+        // Adjust positions because `$init` was skipped in `outs` above.
+        let init_pos = link.init_pos.unwrap_or(u32::MAX);
+        let remap = |pos: u32| if pos > init_pos { pos.saturating_sub(1) } else { pos };
+        let final_of: HashMap<u32, u32> = (0..nimp).map(|i| (i, i)).collect();
+        for (pos, mut out) in outs.into_iter().enumerate() {
+            for inst in &mut out.func.code {
+                if inst.op == efevm::Op::Call && inst.a & codegen::IMPORT_FLAG == 0 && inst.a & codegen::ABS_FUNC_FLAG == 0 {
+                    inst.a = remap(inst.a);
+                }
+            }
+            patch_calls(&mut out, &final_of, nimp.saturating_add(fbase)).map_err(|e| internal_error(crate::prelude::PRELUDE_SRC, e))?;
+            let findex = nimp.saturating_add(fbase).saturating_add(crate::num::u32_of(pos));
+            add_sites(&mut st.meta.roots, findex, &out);
+            st.names.funcs.push((findex, out.name.clone()));
+            for (r, n) in &out.regs {
+                st.names.regs.push((findex, u32::from(*r), n.clone()));
+            }
+            if !out.lines.is_empty() {
+                st.lines.funcs.push(FuncLines { func: findex, entries: out.lines.clone() });
+            }
+            if let Some(pending) = out.debug.take() {
+                st.debug.functions.push(codegen::debug::finalize_func(pending, findex, &self.api, &mut st.debug.layouts));
+            }
+            st.functions.push(out.func);
+        }
+        for (i, spec) in link.trampolines.iter().enumerate() {
+            let Some(tpos) = link.trampoline_pos(i) else {
+                return Err(internal_error(crate::prelude::PRELUDE_SRC, format!("missing prelude trampoline position {i}")));
+            };
+            let findex = nimp.saturating_add(fbase).saturating_add(remap(tpos));
+            let tid = TargetId(table_base.saturating_add(crate::num::u32_of(i)));
+            st.table.push(Some(findex));
+            st.meta.targets.push(CallTarget {
+                function: findex,
+                min_args: spec.min_args,
+                max_args: spec.max_args,
+                context: spec.context,
+                captures: spec.captures,
+            });
+            if crate::prelude::is_public(&spec.name) {
+                st.pending_prelude_exports.push((spec.name.clone(), tid, spec.max_args));
+                st.env.funcs.insert(
+                    spec.name.clone(),
+                    crate::check::SessionFunc { min_args: usize::from(spec.min_args), max_args: usize::from(spec.max_args) },
+                );
+                st.env.prelude_funcs.insert(spec.name.clone());
+            }
+        }
+        if let Some(sort_idx) = pck.prelude_sort_func {
+            let abs_sort = nimp.saturating_add(fbase).saturating_add(remap(sort_idx));
+            st.prelude_sort_pos = Some(codegen::ABS_FUNC_FLAG | abs_sort);
+        }
+        st.prelude_installed = true;
+        Ok(())
+    }
+
     /// Compiles one input and appends it to the session. On a compile error the session is
     /// unchanged. (`host.intern_str` may already have been called for the input's strings;
     /// those pinned strings stay interned.)
     pub fn compile_input(&mut self, src: &str, host: &mut dyn ReplHost) -> Result<ReplUnit, BukeError> {
-        let ck = crate::check_session(src, &self.api, &self.state.env)?;
+        let mut st = self.state.clone();
+        if !st.prelude_installed {
+            self.install_prelude(&mut st, host)?;
+        }
+        let ck = crate::check_session(src, &self.api, &st.env)?;
         if let Some(first) = ck.program.scripts.first() {
             return Err(BukeError::compile(src, vec![Diagnostic::error(first.span, "`@script` classes are not supported in the REPL")]));
         }
-        let mut st = self.state.clone();
         let k = st.counter;
         let file_id = crate::num::u32_of(st.lines.files.len());
         st.lines.files.push(format!("<repl:{k}>"));
@@ -156,7 +256,8 @@ impl ReplCompiler {
         let wrap = |d: Diagnostic| BukeError::compile(src, vec![d]);
 
         // Fix all function, trampoline and table IDs before either register-measurement pass (§5.2).
-        let link = LinkPlan::for_repl(&ck, table_base, fbase, class_base, &st.class_links);
+        let prelude_exports = std::mem::take(&mut st.pending_prelude_exports);
+        let link = LinkPlan::for_repl(&ck, table_base, fbase, class_base, &st.class_links, st.prelude_sort_pos, prelude_exports);
         let mut outs: Vec<FuncOut> = Vec::with_capacity(link.bodies.len());
         let new_classes;
         {
@@ -212,7 +313,7 @@ impl ReplCompiler {
                 min_args: spec.min_args,
                 max_args: spec.max_args,
                 context: spec.context,
-                captures: 0,
+                captures: spec.captures,
             });
         }
         st.meta.classes.extend(new_classes);

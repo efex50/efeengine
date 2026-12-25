@@ -4,8 +4,11 @@ use super::*;
 
 impl Parser {
     pub(super) fn mk(&mut self, span: Span, kind: ExprKind) -> PResult<Expr> {
-        let tallest =
-            |it: &mut dyn Iterator<Item = &Expr>| it.map(|e| self.heights.get(e.id.idx()).copied().unwrap_or(0)).max().unwrap_or(0);
+        let tallest = |it: &mut dyn Iterator<Item = &Expr>| {
+            it.map(|e| self.heights.get(e.id.idx().saturating_sub(crate::num::usize_of(self.height_base))).copied().unwrap_or(0))
+                .max()
+                .unwrap_or(0)
+        };
         let below = match &kind {
             ExprKind::Unary(_, a) | ExprKind::Attr(a, _) | ExprKind::TypeTest { value: a, .. } => tallest(&mut std::iter::once(&**a)),
             ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => tallest(&mut [&**a, &**b].into_iter()),
@@ -16,6 +19,7 @@ impl Parser {
                 FStrPart::Lit(_) => None,
                 FStrPart::Expr { expr, .. } => Some(expr),
             })),
+            ExprKind::Fn(f) => tallest(&mut f.params.iter().filter_map(|p| p.default.as_ref())),
             ExprKind::Int(_)
             | ExprKind::Float(_)
             | ExprKind::Str(_)
@@ -30,7 +34,8 @@ impl Parser {
             return self.error_at(span, "this expression is nested too deeply (split it into several statements)");
         }
         let id = self.id();
-        self.heights.resize(id.idx(), 0);
+        let hidx = id.idx().saturating_sub(crate::num::usize_of(self.height_base));
+        self.heights.resize(hidx, 0);
         self.heights.push(height);
         Ok(Expr { id, span, kind })
     }
@@ -270,6 +275,7 @@ impl Parser {
             Tok::Null => ExprKind::Null,
             Tok::Ident(n) => ExprKind::Name(n),
             Tok::Super => ExprKind::Super,
+            Tok::Fn => return self.fn_expr(),
             Tok::Error => ExprKind::Error,
             Tok::LParen => {
                 self.bump();
@@ -308,6 +314,74 @@ impl Parser {
         };
         self.bump();
         self.mk(sp, kind)
+    }
+
+    /// Parses `fn(params) [-> T]: expr | simple_stmt | indented suite`.
+    fn fn_expr(&mut self) -> PResult<Expr> {
+        let kw = self.bump();
+        self.enter()?;
+        let r = self.fn_expr_inner(kw);
+        self.leave();
+        r
+    }
+
+    #[expect(clippy::wildcard_enum_match_arm, reason = "only suite delimiters and compound starters need custom closure messages")]
+    fn fn_expr_inner(&mut self, kw: Span) -> PResult<Expr> {
+        if !self.eat(&Tok::LParen) {
+            let found = self.peek().describe();
+            let sp = self.span();
+            return self.error_at(sp, format!("expected `(` after `fn` to start parameter list, found {found}"));
+        }
+        let (params, ret) = self.func_params_and_ret()?;
+        let colon = self.span();
+        if !self.eat(&Tok::Colon) {
+            let found = self.peek().describe();
+            let sp = self.span();
+            return self.error_at(sp, format!("expected `:` after `fn` signature, found {found}"));
+        }
+        let (body, expr_body) = match self.peek() {
+            Tok::Newline => {
+                self.bump();
+                if !self.at(&Tok::Indent) {
+                    let sp = self.span();
+                    let msg = if self.at(&Tok::Eof) || self.at(&Tok::Dedent) {
+                        "expected a body (expression, statement or indented block) after `:` in `fn`"
+                    } else {
+                        "expected an indented block for `fn` body"
+                    };
+                    return self.error_at(sp, msg);
+                }
+                let block = self.indented_block()?;
+                self.ended_suite = true;
+                (block, false)
+            }
+            Tok::Eof | Tok::Dedent | Tok::RParen | Tok::RBracket | Tok::RBrace | Tok::Comma => {
+                let sp = self.span();
+                return self.error_at(sp, "expected a body (expression, statement or indented block) after `:` in `fn`");
+            }
+            Tok::If | Tok::While | Tok::For | Tok::Match | Tok::Func | Tok::Class => {
+                let sp = self.span();
+                return self.error_at(sp, "compound statements in `fn` require an indented block after `:`");
+            }
+            _ => {
+                self.nest = self.nest.saturating_add(1);
+                let s = self.simple_stmt();
+                self.nest = self.nest.saturating_sub(1);
+                let s = s?;
+                // Brackets suppress newlines, so an indented body arrives as loose tokens.
+                let more = !matches!(self.peek(), Tok::Comma | Tok::RParen | Tok::RBracket | Tok::RBrace | Tok::Newline | Tok::Eof);
+                if more && s.span.line > colon.line {
+                    return self.error_at(
+                        s.span,
+                        "a `fn` body of several lines cannot be written inside brackets; assign the `fn` to a variable first",
+                    );
+                }
+                let expr_body = matches!(s.kind, StmtKind::Expr(_));
+                (Block { span: s.span, stmts: vec![s] }, expr_body)
+            }
+        };
+        let span = kw.join(self.prev_span());
+        self.mk(span, ExprKind::Fn(Box::new(FnExpr { params, ret, body, expr_body })))
     }
 
     #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the f-string")]

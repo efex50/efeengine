@@ -41,10 +41,7 @@ impl FnGen<'_, '_, '_, '_> {
         let mut arg_regs: Vec<u16> = Vec::with_capacity(spec.params.len().saturating_add(1));
         match spec.context {
             ContextKind::None => {}
-            ContextKind::Receiver => arg_regs.push(ctx),
-            ContextKind::Closure => {
-                return internal(self.span, "closure trampolines are not implemented yet (P8)");
-            }
+            ContextKind::Receiver | ContextKind::Closure => arg_regs.push(ctx),
         }
 
         for (i, p) in spec.params.iter().enumerate() {
@@ -152,10 +149,17 @@ impl FnGen<'_, '_, '_, '_> {
         // Keyword arguments are only accepted for a function of this same input, whose parameters are
         // known here; positional calls leave the defaults to the (possibly redefined) target.
         let arg_regs = if args.iter().any(|a| a.name.is_some()) {
-            let Some(f) = self.ck.funcs.iter().rev().find(|f| f.name == name) else {
+            if let Some(f) = self.ck.funcs.iter().rev().find(|f| f.name == name) {
+                self.mapped_args(e, args, &f.params)?
+            } else if name == "sorted" && self.ck.calls.contains_key(&e.id) {
+                let params = [
+                    crate::check::ParamInfo { name: "items".into(), ty: Type::Any, default: None, span: e.span },
+                    crate::check::ParamInfo { name: "key".into(), ty: Type::Any, default: Some(ConstValue::Null), span: e.span },
+                ];
+                self.mapped_args(e, args, &params)?
+            } else {
                 return internal(e.span, "keyword call of an unknown session function");
-            };
-            self.mapped_args(e, args, &f.params)?
+            }
         } else {
             self.eval_boxed_args(args)?
         };
@@ -232,8 +236,45 @@ impl FnGen<'_, '_, '_, '_> {
             return internal(e.span, "dynamic method call without receiver");
         };
         let recv = self.gen_boxed(obj, &Type::Any)?;
-        let arg_regs = self.eval_boxed_args(args)?;
         let sym = self.sh.intern_symbol(&field.name);
+        if builtin == Some(Method::ListSort) {
+            let params = [crate::check::ParamInfo { name: "key".into(), ty: Type::Any, default: Some(ConstValue::Null), span: e.span }];
+            let mapped = self.mapped_args(e, args, &params)?;
+            let Some(&key_reg) = mapped.first() else {
+                return internal(e.span, "missing mapped key argument for dynamic sort");
+            };
+            self.loc(e.span);
+            if args.iter().any(|a| a.name.is_some()) {
+                let out = self.emit_list_sort(recv, key_reg, e.span)?;
+                let ret = self.ck.ty(e.id).clone();
+                return self.coerce(V::A(out), &Type::Any, &ret);
+            }
+            let ty_code = self.host_raw("type_of", &[HArg::R(recv)])?;
+            let inst_code = self.c32(abi::T_INSTANCE)?;
+            let is_inst = self.bin(Op::I32Eq, ty_code, inst_code)?;
+            let on_inst = self.b.new_label();
+            let done = self.b.new_label();
+            let res = self.any()?;
+            self.b.br_if(is_inst, on_inst);
+
+            let m = self.mark();
+            let sv = self.emit_list_sort(recv, key_reg, e.span)?;
+            self.b.mov(res, sv);
+            self.release(m);
+            self.b.jmp(done);
+
+            self.b.bind(on_inst);
+            let m = self.mark();
+            let iv =
+                if args.is_empty() { self.emit_dyn_attr_call(recv, sym, &[])? } else { self.emit_dyn_attr_call(recv, sym, &[key_reg])? };
+            self.b.mov(res, iv);
+            self.release(m);
+            self.b.bind(done);
+
+            let ret = self.ck.ty(e.id).clone();
+            return self.coerce(V::A(res), &Type::Any, &ret);
+        }
+        let arg_regs = self.eval_boxed_args(args)?;
         self.loc(e.span);
 
         let Some(bm) = builtin.filter(|m| Self::builtin_arity_matches(*m, arg_regs.len())) else {
@@ -275,7 +316,7 @@ impl FnGen<'_, '_, '_, '_> {
             Method::ListPop => argc <= 1,
             Method::DictGet => matches!(argc, 1 | 2),
             Method::ListCopy | Method::IsEmpty | Method::DictKeys | Method::Len => argc == 0,
-            Method::ListRemove | Method::ListLen | Method::DictRemove | Method::DictLen | Method::StrLen => false,
+            Method::ListRemove | Method::ListLen | Method::ListSort | Method::DictRemove | Method::DictLen | Method::StrLen => false,
             Method::Vec2Length | Method::Vec2Normalized | Method::Vec2Dot => false,
         }
     }

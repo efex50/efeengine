@@ -32,6 +32,7 @@ pub enum Tok {
     Var,
     Const,
     Func,
+    Fn,
     Class,
     Super,
     Return,
@@ -106,6 +107,7 @@ impl Tok {
             Tok::Var => "var",
             Tok::Const => "const",
             Tok::Func => "func",
+            Tok::Fn => "fn",
             Tok::Class => "class",
             Tok::Super => "super",
             Tok::Return => "return",
@@ -204,13 +206,14 @@ pub struct Lexed {
 }
 
 /// Words that are reserved for later steps; using one is an error.
-const RESERVED: &[&str] = &["fn", "await", "yield", "lambda"];
+const RESERVED: &[&str] = &["await", "yield", "lambda"];
 
 fn keyword(s: &str) -> Option<Tok> {
     Some(match s {
         "var" => Tok::Var,
         "const" => Tok::Const,
         "func" => Tok::Func,
+        "fn" => Tok::Fn,
         "class" => Tok::Class,
         "super" => Tok::Super,
         "return" => Tok::Return,

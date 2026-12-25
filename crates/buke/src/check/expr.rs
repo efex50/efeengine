@@ -64,6 +64,7 @@ impl Checker<'_> {
                 self.error(e.span, "`super` can only be used in a method call `super.method(...)`");
                 Type::Any
             }
+            ExprKind::Fn(f) => self.check_fn_expr(e, f),
             ExprKind::TypeTest { value, target, negated: _ } => self.check_type_test(e, value, target),
         }
     }
@@ -141,7 +142,18 @@ impl Checker<'_> {
     }
 
     pub(super) fn name_expr(&mut self, e: &Expr, name: &str) -> Type {
-        let Some(b) = self.lookup(name) else {
+        let Some((b, owner_frame)) = self.lookup_with_frame(name) else {
+            if !self.is_session
+                && !self.checking_prelude
+                && crate::prelude::is_public(name)
+                && let Some(idx) = self.ensure_prelude_func(name)
+            {
+                self.set_sym(e.id, Symbol::Func(idx));
+                if self.value_func_set.insert(idx) {
+                    self.value_funcs.push(idx);
+                }
+                return Type::Callable;
+            }
             self.error(e.span, format!("unknown name `{name}`"));
             return Type::Any;
         };
@@ -150,8 +162,17 @@ impl Checker<'_> {
         }
         match &b.kind {
             BKind::Local(slot) => {
-                self.set_sym(e.id, Symbol::Local(*slot));
-                self.narrowed.get(slot).cloned().unwrap_or(b.ty)
+                if owner_frame < self.current_frame() {
+                    let is_self = name == "self"
+                        && self.local_info_in(owner_frame, *slot).is_some_and(|l| matches!(l.ty, Type::Class(_)) && !l.mutable);
+                    if let Some((cid, idx, by_cell)) = self.capture_local(owner_frame, *slot, is_self) {
+                        self.record_capture_sym(e.id, cid, idx, by_cell);
+                    }
+                    b.ty
+                } else {
+                    self.set_sym(e.id, Symbol::Local(*slot));
+                    self.narrowed.get(slot).cloned().unwrap_or(b.ty)
+                }
             }
             BKind::Global(_) | BKind::SessionVar => {
                 if let Some(sym) = self.binding_symbol(name, &b.kind) {

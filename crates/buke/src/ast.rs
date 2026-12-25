@@ -468,6 +468,16 @@ pub enum FStrPart {
     Expr { expr: Expr, conv: FStrConv, spec: Option<String>, spec_span: Span },
 }
 
+/// An anonymous closure expression: `fn(params) [-> T]: expr | stmt | suite`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FnExpr {
+    pub params: Vec<Param>,
+    pub ret: Option<TypeExpr>,
+    pub body: Block,
+    /// True when the inline body is an expression (`fn(x): x + 1`), returning its value implicitly.
+    pub expr_body: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum ExprKind {
     Int(i64),
@@ -489,6 +499,8 @@ pub enum ExprKind {
     Attr(Box<Expr>, Ident),
     /// `super`, only valid as the receiver of `super.method(...)` inside a class method.
     Super,
+    /// `fn(params) [-> T]: expr | stmt | suite`.
+    Fn(Box<FnExpr>),
     /// `value is T` / `value is not T` (`is null` stays `Binary(BinOp::Is | IsNot, .., Null)`).
     TypeTest {
         value: Box<Expr>,

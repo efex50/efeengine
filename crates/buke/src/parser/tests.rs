@@ -54,6 +54,10 @@ fn sx(e: &Expr) -> String {
         ExprKind::Index(a, b) => format!("(idx {} {})", sx(a), sx(b)),
         ExprKind::Attr(a, n) => format!("(. {} {})", sx(a), n.name),
         ExprKind::Super => "super".into(),
+        ExprKind::Fn(f) => {
+            let ps = f.params.iter().map(|p| p.name.name.as_str()).collect::<Vec<_>>().join(" ");
+            format!("(fn ({ps}) {})", f.body.stmts.len())
+        }
         ExprKind::TypeTest { value, target, negated } => {
             format!("({} {} {:?})", if *negated { "is_not" } else { "is" }, sx(value), target.kind)
         }
@@ -409,12 +413,32 @@ fn unsupported_constructs() {
     assert_eq!(s("x is not List"), "(is_not x List(None))");
     assert_eq!(s("x is not null"), "(is not x null)");
     assert!(msgs("if x:\n    class A:\n        pass\n")[0].2.contains("only allowed at the top level"));
-    let m = msgs("func f():\n    func g():\n        pass\n    return 1\n");
-    assert_eq!(m.len(), 1, "{m:?}");
-    assert_eq!((m[0].0, m[0].1), (2, 5));
-    assert!(m[0].2.contains("closures"));
-    assert!(msgs("if x:\n    func g():\n        pass\n")[0].2.contains("only allowed at the top level"));
+    let p = ok("func f():\n    func g():\n        pass\n    return 1\n");
+    let StmtKind::Func(f) = &p.stmts[0].kind else { panic!() };
+    assert!(matches!(f.body.stmts[0].kind, StmtKind::Func(_)));
+    let p2 = ok("if x:\n    func g():\n        pass\n");
+    assert!(matches!(p2.stmts[0].kind, StmtKind::If { .. }));
     assert!(msgs("if x:\n    import engine\n")[0].2.contains("top level"));
+}
+
+#[test]
+fn fn_expressions_and_incomplete_errors() {
+    let p =
+        ok("var a = fn(x: int) -> int: x + 1\nvar b = fn(x): return x\nvar c = fn(x):\n    var y := x + 1\n    return y\nvar d = c(1)\n");
+    assert_eq!(p.stmts.len(), 4);
+    assert!(msgs("var xs = map(fn(x): x * 2, [1, 2])\n").is_empty());
+    assert!(msgs("var xs = [fn(): return, fn(x): x + 1]\n").is_empty());
+    assert!(msgs("var r = (fn(x: int) -> int: x + 1)(5)\n").is_empty());
+    assert!(msgs("var f = fn():\n    var g = fn(x):\n        return x\n    return g(1)\n").is_empty());
+    assert!(msgs("func f():\n    @provide\n    func g():\n        pass\n")[0].2.contains("decorators are not supported"));
+    assert!(msgs("var f = fn")[0].2.contains("expected `(` after `fn`"));
+    assert!(msgs("var f = fn(x) -> int")[0].2.contains("expected `:` after `fn` signature"));
+    assert!(msgs("var f = fn(x):")[0].2.contains("expected a body"));
+    assert!(msgs("var f = fn(x):\nvar y = 1\n")[0].2.contains("expected an indented block for `fn` body"));
+    assert!(msgs("var f = fn(x): if x: pass\n")[0].2.contains("require an indented block"));
+    assert!(msgs("var xs = map(fn(x):, [1])")[0].2.contains("expected a body"));
+    let deep = format!("var f = {}1", "fn(): ".repeat(110));
+    assert!(msgs(&deep).iter().any(|d| d.2.contains("nested too deeply")));
 }
 
 #[test]

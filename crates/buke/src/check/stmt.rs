@@ -44,6 +44,7 @@ impl Checker<'_> {
                 next_func = next_func.saturating_add(1);
             }
         }
+        self.check_pending_prelude();
     }
 
     pub(super) fn register_func(&mut self, stmt: usize, span: Span, d: &FuncDecl) {
@@ -76,7 +77,17 @@ impl Checker<'_> {
         let idx = crate::num::u32_of(self.funcs.len());
         let min = params.iter().filter(|p| p.default.is_none()).count();
         let max = params.len();
-        self.funcs.push(FuncInfo { name: d.name.name.clone(), decl: d.name.id, span, stmt, params, ret, ret_declared, locals: Vec::new() });
+        self.funcs.push(FuncInfo {
+            name: d.name.name.clone(),
+            decl: d.name.id,
+            span,
+            stmt,
+            params,
+            ret,
+            ret_declared,
+            locals: Vec::new(),
+            is_prelude: false,
+        });
         self.set_sym(d.name.id, Symbol::Func(idx));
         let b = Binding { kind: BKind::Func(idx), ty: Type::Any, mutable: false, declared: true, span: d.name.span };
         if self.define_module(&d.name, b) && self.is_session {
@@ -272,6 +283,8 @@ impl Checker<'_> {
         );
         let saved_scopes = std::mem::take(&mut self.scopes);
         let saved_narrow = std::mem::take(&mut self.narrowed);
+        let saved_frames = std::mem::take(&mut self.frames);
+        self.frames.push(Frame::new(FrameKind::Func, 0));
         self.push_scope();
         for (p, info) in d.params.iter().zip(&params) {
             self.declare_local(&p.name, info.ty.clone(), true, true);
@@ -282,7 +295,7 @@ impl Checker<'_> {
         if ret_declared && ret != Type::Any && !block_returns(&d.body) {
             self.error(d.name.span, format!("function `{}` may reach its end without returning a `{ret}`", d.name.name));
         }
-        if !self.is_session {
+        if !self.is_session && !self.checking_prelude {
             match d.name.name.as_str() {
                 "init" if !d.params.is_empty() => self.error(d.name.span, "`init` must take no parameters"),
                 "frame" => {
@@ -294,6 +307,7 @@ impl Checker<'_> {
                 _ => {}
             }
         }
+        self.frames = saved_frames;
         let done = std::mem::replace(&mut self.ctx, saved);
         self.narrowed = saved_narrow;
         self.scopes = saved_scopes;
@@ -353,7 +367,12 @@ impl Checker<'_> {
             }
             StmtKind::Import { path, alias } => self.import(path, alias.as_ref()),
             StmtKind::FromImport { path, items } => self.import_from(path, items),
-            StmtKind::Func(_) | StmtKind::Class(_) => {}
+            StmtKind::Func(d) => {
+                if self.ctx.in_func || !self.scopes.is_empty() {
+                    self.check_local_func(s.span, d);
+                }
+            }
+            StmtKind::Class(_) => {}
             StmtKind::If { arms, else_body } => {
                 let saved = self.narrowed.clone();
                 for (c, b) in arms {
@@ -366,6 +385,7 @@ impl Checker<'_> {
                     }
                     self.block(b);
                     self.narrowed = before_arm;
+                    self.strip_closure_mutated_narrowing();
                 }
                 if let Some(b) = else_body {
                     if arms.len() == 1
@@ -380,6 +400,7 @@ impl Checker<'_> {
                     self.block(b);
                 }
                 self.narrowed = saved;
+                self.strip_closure_mutated_narrowing();
                 for (_, b) in arms {
                     self.invalidate_mutated_locals(b);
                 }
@@ -404,7 +425,10 @@ impl Checker<'_> {
                 }
                 self.invalidate_mutated_locals(body);
                 self.push_scope();
-                self.declare_local(var, Type::Int, true, false);
+                let vslot = self.declare_local(var, Type::Int, true, false);
+                if let Some(l) = self.ctx.locals.get_mut(crate::num::usize_of(vslot)) {
+                    l.is_loop_var = true;
+                }
                 self.ctx.loops = self.ctx.loops.saturating_add(1);
                 self.block(body);
                 self.ctx.loops = self.ctx.loops.saturating_sub(1);
@@ -415,9 +439,13 @@ impl Checker<'_> {
                     if let Some(v2) = var2 {
                         self.error(v2.span, "`for ev in events.read(T)` has a single loop variable");
                     }
+                    self.invalidate_mutated_locals(body);
                     self.push_scope();
                     let ty = payload.map_or(Type::Any, Type::Struct);
-                    self.declare_local(var, ty, true, false);
+                    let vslot = self.declare_local(var, ty, true, false);
+                    if let Some(l) = self.ctx.locals.get_mut(crate::num::usize_of(vslot)) {
+                        l.is_loop_var = true;
+                    }
                     self.ctx.loops = self.ctx.loops.saturating_add(1);
                     self.block(body);
                     self.ctx.loops = self.ctx.loops.saturating_sub(1);
@@ -442,9 +470,15 @@ impl Checker<'_> {
                 }
                 self.invalidate_mutated_locals(body);
                 self.push_scope();
-                self.declare_local(var, elem, true, false);
+                let vslot = self.declare_local(var, elem, true, false);
+                if let Some(l) = self.ctx.locals.get_mut(crate::num::usize_of(vslot)) {
+                    l.is_loop_var = true;
+                }
                 if let Some(v2) = var2 {
-                    self.declare_local(v2, val, true, false);
+                    let val_slot = self.declare_local(v2, val, true, false);
+                    if let Some(l) = self.ctx.locals.get_mut(crate::num::usize_of(val_slot)) {
+                        l.is_loop_var = true;
+                    }
                 }
                 self.ctx.loops = self.ctx.loops.saturating_add(1);
                 self.block(body);
@@ -573,21 +607,38 @@ impl Checker<'_> {
     pub(super) fn assign(&mut self, target: &Expr, op: AssignOp, value: &Expr) {
         let mut invalidate_slot: Option<u32> = None;
         let target_ty = match &target.kind {
-            ExprKind::Name(n) => match self.lookup(n) {
+            ExprKind::Name(n) => match self.lookup_with_frame(n) {
                 None => {
                     self.error(target.span, format!("unknown name `{n}`"));
                     Type::Any
                 }
-                Some(b) => match &b.kind {
-                    BKind::Local(_) | BKind::Global(_) | BKind::SessionVar | BKind::Const(_) | BKind::PendingConst => {
+                Some((b, owner_frame)) => match &b.kind {
+                    BKind::Local(slot) => {
                         if !b.declared {
                             self.error(target.span, format!("`{n}` is used before its declaration"));
                         }
                         if !b.mutable {
                             self.error(target.span, format!("cannot assign to the constant `{n}`"));
                         }
-                        if let BKind::Local(slot) = b.kind {
-                            invalidate_slot = Some(slot);
+                        if owner_frame < self.current_frame() {
+                            if let Some((cid, idx, by_cell)) = self.capture_local(owner_frame, *slot, false) {
+                                self.record_capture_sym(target.id, cid, idx, by_cell);
+                            }
+                            if b.mutable {
+                                self.mark_closure_mutation(owner_frame, *slot);
+                            }
+                        } else {
+                            invalidate_slot = Some(*slot);
+                            self.set_sym(target.id, Symbol::Local(*slot));
+                        }
+                        b.ty.clone()
+                    }
+                    BKind::Global(_) | BKind::SessionVar | BKind::Const(_) | BKind::PendingConst => {
+                        if !b.declared {
+                            self.error(target.span, format!("`{n}` is used before its declaration"));
+                        }
+                        if !b.mutable {
+                            self.error(target.span, format!("cannot assign to the constant `{n}`"));
                         }
                         if let Some(sym) = self.binding_symbol(n, &b.kind) {
                             self.set_sym(target.id, sym);
@@ -630,6 +681,22 @@ impl Checker<'_> {
                     } else {
                         let t = self.field_type(&ot, field);
                         self.check_place(target);
+                        // Writing a field of a captured outer local (e.g. `v.x = 1` on `v: Any`)
+                        // may alter its value through the shared cell, so invalidate narrowing.
+                        let mut root = target;
+                        while let ExprKind::Attr(o, _) = &root.kind {
+                            root = o;
+                        }
+                        if let ExprKind::Name(rn) = &root.kind
+                            && let Some((rb, owner_frame)) = self.lookup_with_frame(rn)
+                            && let BKind::Local(slot) = rb.kind
+                        {
+                            if owner_frame < self.current_frame() && rb.mutable {
+                                self.mark_closure_mutation(owner_frame, slot);
+                            } else {
+                                invalidate_slot = Some(slot);
+                            }
+                        }
                         t
                     }
                 }

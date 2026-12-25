@@ -91,7 +91,32 @@ func durum_metni(kod: int) -> str:
 
 - Mantıksal operatörler: `and`, `or`, `not`, `in`, `is` (tür kontrolü: `if x is Dusman:`).
 - Döngüler: `while kosul:`, `for i in 0..10:` (tahsisatsız tamsayı aralığı), `for oge in liste:`, `for anahtar, deger in sozluk:`, `break`, `continue`, `pass`.
-- Anonim fonksiyonlar: `var filtre := fn(x: int) -> bool: return x > 10`.
+- **Anonim fonksiyonlar (`fn`) ve iç içe `func` (kapanışlar / closures):**
+  - Tek satırlık ifade/deyim: `var filtre := fn(x: int) -> bool: x > 10` veya `var artir := fn(x: int) -> int: return x + 1`.
+  - Girintili blok (bir atama sağ tarafı, `return` değeri veya alan başlatıcısında):
+    ```python
+    func sayac_uret(baslangic: int):
+        var n := baslangic
+        func ilerlet(adim: int = 1) -> int:
+            n += adim
+            return n
+        return ilerlet
+
+    var s := sayac_uret(10)
+    s()        # 11
+    s(5)       # 16
+    ```
+  - **Hücre (cell) ile yakalama:** Değiştirilebilir yakalanmış yerel değişkenler ve parametreler (struct/vektör yerelleri dahil), tanımlayan fonksiyon ve bunlara erişen tüm kapanışlar arasında paylaşılan bir `HeapObj::Cell` içinde yaşar; değişmez yereller ve `self` değer olarak yakalanır; geçişli (transitive) yakalamalar ara kapanışlardan iletilir.
+  - **Her döngü turunda taze hücre:** Yakalanan döngü değişkenleri (`for` aralığı, `for-in`, iki değişkenli `for`, `events.read` ve `while` gövdesi yerelleri) her turda yeni bir hücre alır:
+    ```python
+    var fns: List[Callable] = []
+    for i in 0..3:
+        fns.push(fn() -> int: i)
+    # fns[0]() == 0, fns[1]() == 1, fns[2]() == 2
+    ```
+  - **Özyinelemeli yerel `func` ve `super`:** İç içe adlandırılmış `func`, kapanış oluşturulmadan önce hücresini ayırır; bu sayede kendi kendini çağırabilir (`Closure -> Cell -> Closure` döngüleri GC tarafından toplanır). Metot içindeki kapanışlar `self` değerini ve `super.method(...)` için tanımlayan sınıfı korur. Kapanışlar `@script` metotlarında, alan başlatıcılarında ve REPL girişlerinde çalışır.
+  - **Daraltma güvenliği:** Bir kapanışın atama yapabileceği yakalanmış yerellerde akış duyarlı `is` tip daraltması korunmaz.
+  - **Çok satırlı REPL:** `check_input`, iç içe `func` tanımlarını ve girintili `fn` bloklarını kabul eder. (`()`, `[]` ve `{}` içinde satır sonları bastırıldığı için çok satırlı bir `fn` bloğunu çağrı argümanı olarak geçmeden önce bir değişkene atayın.)
 
 ### 2.3. Sınıflar (`class`) ve Kalıtım
 
@@ -414,7 +439,23 @@ Konsol her girişi tek satırlık, çoğunlukla tipsiz koddur (`world.get(e, Tra
 
 ### 5.7. Standart Kütüphane ve Prelude
 
-Re-entry yasağı yüzünden script kodunu geri çağıran yerleşik fonksiyonlar (`list.sort(key=...)`, `map`, `filter`, `Dict` anahtarlarında kullanıcı tanımlı `__eq__`/`__hash__`) host fonksiyonu **olamaz**. Bunlar Büke ile yazılıp bytecode'a derlenen bir **prelude** olarak her modüle/oturuma bağlanır. Genel amaçlı kullanım için `std.*` (dosya, zaman, matematik, string metotları) bağımsız çalıştırıcıda (`efescript run`) güvenilir ad alanı olarak sunulur.
+Re-entry yasağı yüzünden script kodunu geri çağıran yerleşik fonksiyonlar (`list.sort(key = ...)`, `sorted`, `map`, `filter`, `Dict` anahtarlarında kullanıcı tanımlı `__eq__`/`__hash__`) host fonksiyonu **olamaz**. Bunlar Büke ile yazılıp bytecode'a derlenen bir **prelude** (`crates/buke/src/prelude.buke`) olarak bağlanır:
+
+- `map(f, items: List) -> List` — her eleman için `f(x)` sonuçlarından yeni bir liste döndürür.
+- `filter(f, items: List) -> List` — `f(x)` doğru olan elemanlardan yeni bir liste döndürür.
+- `sorted(items: List, key = null) -> List` — kararlı (stable) aşağıdan yukarı birleştirmeli sıralama (merge sort) ile yeni bir sıralı liste döndürür.
+- `items.sort(key = null)` — `items` listesini aynı kararlı birleştirmeli sıralama ile yerinde sıralar; `null` döndürür.
+
+Hem `sorted` hem `items.sort`, `key` fonksiyonunu her eleman için tam bir kez çalıştırır ve hata (trap) durumunda `items` listesini değiştirilmemiş bırakır (`key` içindeki açık yan etkiler hariç). Derlenmiş dosyalarda yalnızca erişilen prelude yardımcıları bağlanır (prelude kullanmayan modüllerde kodlanmış baytlar değişmez ve `<prelude>` dosya kaydı eklenmez). REPL'de prelude ilk girişte bir kez kurulur; kullanıcı tanımları `map`, `filter` veya `sorted` adlarını gölgeleyebilir ve önceden kaydedilmiş bağlamalar bozulmaz. Prelude fonksiyonları hata ayıklama (debug) üstverisinde `synthetic: true` olarak işaretlenir; yığın izleri `<prelude>` içinden çağırana geri döner.
+
+```python
+var kareler := map(fn(x: int) -> int: x * x, [1, 2, 3, 4])      # [1, 4, 9, 16]
+var ciftler := filter(fn(x: int) -> bool: x % 2 == 0, kareler)   # [4, 16]
+var azalan := sorted(kareler, key = fn(x: int) -> int: -x)       # [16, 9, 4, 1]
+ciftler.sort(key = fn(x: int) -> int: -x)                        # ciftler == [16, 4]
+```
+
+Genel amaçlı kullanım için `std.*` (dosya, zaman, matematik, string metotları) bağımsız çalıştırıcıda (`efescript run`) güvenilir ad alanı olarak sunulur.
 
 ---
 

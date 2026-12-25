@@ -37,6 +37,7 @@ impl Parser {
 
     #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
     pub(super) fn statement(&mut self) -> PResult<Option<Stmt>> {
+        self.ended_suite = false;
         match self.peek() {
             Tok::Func => self.func_stmt(),
             Tok::If => self.if_stmt().map(Some),
@@ -52,7 +53,10 @@ impl Parser {
             }
             _ => {
                 let s = self.simple_stmt()?;
-                self.end_of_line()?;
+                // An inline `var f = fn():\n    ...` already consumed its suite's closing `Dedent`.
+                if !std::mem::take(&mut self.ended_suite) {
+                    self.end_of_line()?;
+                }
                 Ok(Some(s))
             }
         }
@@ -78,7 +82,7 @@ impl Parser {
             Tok::Const => self.const_stmt()?,
             Tok::Return => {
                 self.bump();
-                if matches!(self.peek(), Tok::Newline | Tok::Eof | Tok::Dedent) {
+                if matches!(self.peek(), Tok::Newline | Tok::Eof | Tok::Dedent | Tok::Comma | Tok::RParen | Tok::RBracket | Tok::RBrace) {
                     StmtKind::Return(None)
                 } else {
                     StmtKind::Return(Some(self.expr()?))
@@ -188,6 +192,35 @@ impl Parser {
     }
 
     #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
+    pub(super) fn indented_block(&mut self) -> PResult<Block> {
+        let first = self.bump();
+        self.enter()?;
+        self.nest = self.nest.saturating_add(1);
+        let mut stmts = Vec::new();
+        loop {
+            match self.peek() {
+                Tok::Dedent => {
+                    self.bump();
+                    break;
+                }
+                Tok::Eof => break,
+                Tok::Newline => {
+                    self.bump();
+                }
+                Tok::Indent => {
+                    let sp = self.span();
+                    self.note(sp, "unexpected indent");
+                    self.skip_block();
+                }
+                _ => self.stmt_into(&mut stmts),
+            }
+        }
+        self.nest = self.nest.saturating_sub(1);
+        self.leave();
+        let span = stmts.first().zip(stmts.last()).map_or(first, |(a, b)| a.span.join(b.span));
+        Ok(Block { stmts, span })
+    }
+
     pub(super) fn suite(&mut self) -> PResult<Block> {
         if self.at(&Tok::Newline) {
             self.bump();
@@ -196,38 +229,15 @@ impl Parser {
                 self.note(sp, "expected an indented block");
                 return Ok(Block { stmts: Vec::new(), span: sp });
             }
-            let first = self.bump();
-            self.enter()?;
-            self.nest = self.nest.saturating_add(1);
-            let mut stmts = Vec::new();
-            loop {
-                match self.peek() {
-                    Tok::Dedent => {
-                        self.bump();
-                        break;
-                    }
-                    Tok::Eof => break,
-                    Tok::Newline => {
-                        self.bump();
-                    }
-                    Tok::Indent => {
-                        let sp = self.span();
-                        self.note(sp, "unexpected indent");
-                        self.skip_block();
-                    }
-                    _ => self.stmt_into(&mut stmts),
-                }
-            }
-            self.nest = self.nest.saturating_sub(1);
-            self.leave();
-            let span = stmts.first().zip(stmts.last()).map_or(first, |(a, b)| a.span.join(b.span));
-            Ok(Block { stmts, span })
+            self.indented_block()
         } else {
             self.nest = self.nest.saturating_add(1);
             let s = self.simple_stmt();
             self.nest = self.nest.saturating_sub(1);
             let s = s?;
-            self.end_of_line()?;
+            if !std::mem::take(&mut self.ended_suite) {
+                self.end_of_line()?;
+            }
             Ok(Block { span: s.span, stmts: vec![s] })
         }
     }
@@ -237,19 +247,8 @@ impl Parser {
         self.suite()
     }
 
-    pub(super) fn func_stmt(&mut self) -> PResult<Option<Stmt>> {
-        let kw = self.bump();
-        let nested = self.nest > 0;
-        if nested {
-            let msg = if self.func_depth > 0 {
-                "closures are not supported yet (functions cannot be nested)"
-            } else {
-                "`func` is only allowed at the top level"
-            };
-            self.note(kw, msg);
-        }
-        let name = self.ident("a function name")?;
-        self.expect(&Tok::LParen)?;
+    /// Parses `(params) [-> T]` after an already-consumed `(` (shared by `func` and `fn`).
+    pub(super) fn func_params_and_ret(&mut self) -> PResult<(Vec<Param>, Option<TypeExpr>)> {
         let mut params = Vec::new();
         while !self.at(&Tok::RParen) {
             let pname = self.ident("a parameter name")?;
@@ -262,14 +261,16 @@ impl Parser {
         }
         self.expect(&Tok::RParen)?;
         let ret = if self.eat(&Tok::Arrow) { Some(self.type_expr()?) } else { None };
+        Ok((params, ret))
+    }
+
+    pub(super) fn func_stmt(&mut self) -> PResult<Option<Stmt>> {
+        let kw = self.bump();
+        let name = self.ident("a function name")?;
+        self.expect(&Tok::LParen)?;
+        let (params, ret) = self.func_params_and_ret()?;
         self.expect(&Tok::Colon)?;
-        self.func_depth = self.func_depth.saturating_add(1);
-        let body = self.suite();
-        self.func_depth = self.func_depth.saturating_sub(1);
-        let body = body?;
-        if nested {
-            return Ok(None);
-        }
+        let body = self.suite()?;
         let span = kw.join(self.prev_span());
         Ok(Some(Stmt { span, kind: StmtKind::Func(FuncDecl { decorators: Vec::new(), name, params, ret, body }) }))
     }
@@ -299,9 +300,16 @@ impl Parser {
         match self.peek() {
             Tok::Class => self.class_stmt(decorators),
             Tok::Func => {
+                if self.nest > 0 {
+                    for d in &decorators {
+                        self.note(d.span, "decorators are not supported on nested functions");
+                    }
+                }
                 let st = self.func_stmt()?;
                 Ok(st.map(|mut s| {
-                    if let StmtKind::Func(f) = &mut s.kind {
+                    if let StmtKind::Func(f) = &mut s.kind
+                        && self.nest == 0
+                    {
                         f.decorators = decorators;
                     }
                     s
@@ -402,6 +410,7 @@ impl Parser {
             Tok::Var => {
                 self.bump();
                 let name = self.ident("a field name")?;
+                self.ended_suite = false;
                 let (ty, init, infer) = if self.eat(&Tok::ColonEq) {
                     (None, Some(self.expr()?), true)
                 } else {
@@ -409,7 +418,9 @@ impl Parser {
                     let init = if self.eat(&Tok::Assign) { Some(self.expr()?) } else { None };
                     (ty, init, false)
                 };
-                self.end_of_line()?;
+                if !std::mem::take(&mut self.ended_suite) {
+                    self.end_of_line()?;
+                }
                 decl.fields.push(ClassField { name, ty, init, infer, has_var: true, span: start.join(self.prev_span()) });
                 Ok(())
             }
@@ -433,9 +444,12 @@ impl Parser {
                     return self.unexpected("`:` and a type in a field declaration");
                 }
                 self.bump();
+                self.ended_suite = false;
                 let ty = Some(self.type_expr()?);
                 let init = if self.eat(&Tok::Assign) { Some(self.expr()?) } else { None };
-                self.end_of_line()?;
+                if !std::mem::take(&mut self.ended_suite) {
+                    self.end_of_line()?;
+                }
                 decl.fields.push(ClassField { name, ty, init, infer: false, has_var: false, span: start.join(self.prev_span()) });
                 Ok(())
             }
