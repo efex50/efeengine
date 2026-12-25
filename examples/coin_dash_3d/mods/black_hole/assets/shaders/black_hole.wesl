@@ -168,7 +168,7 @@ fn fs_main(input: EffectIn) -> @location(0) vec4<f32> {
     // Preserve geometry standing in front of the black hole (WebGPU depth: smaller is nearer).
     let hole_d = ndc.z;
     let px_coord = clamp(vec2<i32>(input.position.xy), vec2<i32>(0), dims_i - vec2<i32>(1));
-    let scene_d = textureLoad(scene_depth, px_coord, 0);
+    let scene_d = textureLoad(scene_depth, px_coord, 0).x;
     let depth_bias = 0.00008;
     if (scene_d < hole_d - depth_bias) {
         return base;
@@ -187,7 +187,7 @@ fn fs_main(input: EffectIn) -> @location(0) vec4<f32> {
 
     // Avoid duplicating foreground geometry that lies in front of the black hole.
     let src_coord = clamp(vec2<i32>(src_uv * dims), vec2<i32>(0), dims_i - vec2<i32>(1));
-    let src_d = textureLoad(scene_depth, src_coord, 0);
+    let src_d = textureLoad(scene_depth, src_coord, 0).x;
     let lensed_ok = smoothstep(hole_d - 0.00045, hole_d - 0.00005, src_d);
     let lensed_sample = textureSampleLevel(scene_color, scene_sampler, src_uv, 0.0).rgb;
     var col = mix(base.rgb, lensed_sample, lensed_ok);

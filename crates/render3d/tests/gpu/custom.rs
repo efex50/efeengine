@@ -20,7 +20,7 @@ struct Params {
     slots: array<vec4<f32>, 16>,
 }
 @group(1) @binding(0) var scene_color: texture_2d<f32>;
-@group(1) @binding(1) var scene_depth: texture_depth_2d;
+@group(1) @binding(1) var scene_depth: texture_2d<f32>;
 @group(1) @binding(2) var scene_sampler: sampler;
 @group(1) @binding(3) var<uniform> params: Params;
 ";
@@ -216,7 +216,7 @@ pub fn custom_depth_read(device: &Device) {
         "depth_viz",
         0,
         r"@fragment fn fs_main(input: EffectIn) -> @location(0) vec4<f32> {
-            let d = textureLoad(scene_depth, vec2<i32>(input.position.xy), 0);
+            let d = textureLoad(scene_depth, vec2<i32>(input.position.xy), 0).x;
             if (d >= 0.9999) { return vec4<f32>(0.0, 0.0, 1.0, 1.0); }
             if (d > params.slots[0].x) { return vec4<f32>(0.0, 1.0, 0.0, 1.0); }
             return vec4<f32>(1.0, 0.0, 0.0, 1.0);
@@ -228,19 +228,10 @@ pub fn custom_depth_read(device: &Device) {
     let px = canvas.read();
     let near_px = scene.pixel(Vec3::new(-0.8, 0.3, 1.0), size);
     let far_px = scene.pixel(Vec3::new(1.2, 0.5, -2.0), size);
-    if device.adapter.get_info().backend == efeengine_core::wgpu::Backend::Gl {
-        // naga 30.0.2 GLSL backend rejects `textureLoad` from `texture_depth_2d` (ABI v1);
-        // verify clean Pipeline failure and direct-draw fallback (no panic).
-        assert_eq!(reg.status(id), ShaderStatus::Pipeline);
-        assert_eq!(r.diagnostics().status(), Render3DStatus::Ready);
-        assert_eq!(r.residency().post_targets, 0);
-        assert_near(px.at(near_px.0, near_px.1), linear([0.5, 0.5, 0.5]), 1, "GL fallback draws direct scene");
-    } else {
-        assert_eq!(reg.status(id), ShaderStatus::Ready);
-        assert_near(px.at(near_px.0, near_px.1), [255, 0, 0], 1, "near depth red");
-        assert_near(px.at(far_px.0, far_px.1), [0, 255, 0], 1, "far depth green");
-        assert_near(px.at(size.0 / 2, size.1 - 5), [0, 0, 255], 1, "background depth blue");
-    }
+    assert_eq!(reg.status(id), ShaderStatus::Ready);
+    assert_near(px.at(near_px.0, near_px.1), [255, 0, 0], 1, "near depth red");
+    assert_near(px.at(far_px.0, far_px.1), [0, 255, 0], 1, "far depth green");
+    assert_near(px.at(size.0 / 2, size.1 - 5), [0, 0, 255], 1, "background depth blue");
 }
 
 pub fn custom_one_and_three_effects_order(device: &Device) {

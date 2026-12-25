@@ -252,11 +252,9 @@ colours and intensities linear.
   polled non-blocking via `Waker::noop()` (no `Send` bound, works on native and wasm). At most one
   new untrusted compilation starts per frame; failed `(id, revision)` pairs are never retried.
   `Residency` reports `custom_pipelines` and `post_targets`. Skinned meshes with a custom material
-  override fall back to the built-in material with a one-shot warning. Note: `naga 30.0.2`'s GLSL
-  backend rejects `textureLoad` (and `textureSampleLevel`) on `texture_depth_2d`, so GL/WebGL2
-  effects that read depth currently fail cleanly to `ShaderStatus::Pipeline` unless ABI v1 switches
-  `scene_depth` to `texture_2d<f32>` (`Float { filterable: false }`), which is verified to work on
-  both Vulkan and GL.
+  override fall back to the built-in material with a one-shot warning.
+  `scene_depth` is bound as an unfilterable float texture, because naga cannot load from
+  `texture_depth_2d` on GL and WebGL2.
 
 ## Plugin, extraction and preparation
 

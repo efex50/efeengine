@@ -8,6 +8,7 @@
 2. Compute: the permission, the manifest key and the reflected stage exist now; activating a compute shader returns `Denied` or `Unsupported`.
 3. The render3d registry takes the granted stages as its own small `Stages` type; the loader's `ShaderPermissions` is converted in the asset handler. So the registry does not wait for the loader.
 4. The order is: shader build and features, loader, registry and validation in parallel; then renderer, and handler with script bridge; then the mod.
+5. `scene_depth` is a `texture_2d<f32>` (sample type unfilterable float), read with `textureLoad(...).x`: naga 30 cannot load from `texture_depth_2d` on GL and WebGL2.
 
 **Recommendation:** adopt the proposal with three changes. Keep WESL entirely in build and authoring tools, give asset handlers access to the effective grant, and make shader activation an asynchronous operation with an observable status.
 
@@ -250,7 +251,7 @@ struct Params {
 |---|---:|---|---|
 | 0 | 0 | `View` uniform | vertex, fragment |
 | 1 | 0 | `texture_2d<f32>` scene colour | fragment |
-| 1 | 1 | `texture_depth_2d` scene depth | fragment |
+| 1 | 1 | `texture_2d<f32>` scene depth, not filterable | fragment |
 | 1 | 2 | filtering, clamp-to-edge sampler | fragment |
 | 1 | 3 | `Params` uniform | fragment |
 

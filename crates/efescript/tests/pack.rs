@@ -498,7 +498,7 @@ fn shader_mod_compiles_wesl_resolves_efe_strips_private_and_is_deterministic() {
              @fragment\n\
              fn fs_main(input: EffectIn) -> @location(0) vec4<f32> {\n\
                  let c = textureSampleLevel(scene_color, scene_sampler, input.uv, 0.0);\n\
-                 let d = textureLoad(scene_depth, vec2<i32>(input.position.xy), 0);\n\
+                 let d = textureLoad(scene_depth, vec2<i32>(input.position.xy), 0).x;\n\
                  return vec4<f32>(c.rgb * tint_a(d) * tint_b(view.eye_exposure.w + params.slots[0].x), 1.0);\n\
              }\n",
         );

@@ -116,7 +116,7 @@ impl SharedResources {
             "render3d effect",
             &[
                 tex_entry(0, wgpu::TextureSampleType::Float { filterable: true }),
-                tex_entry(1, wgpu::TextureSampleType::Depth),
+                tex_entry(1, wgpu::TextureSampleType::Float { filterable: false }),
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,

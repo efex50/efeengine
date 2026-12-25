@@ -212,11 +212,8 @@ materials and full-screen post-processing effects via `ShaderRegistry`.
   revisions are reported as `ShaderStatus::Pipeline` and not retried until re-registered or given a
   new revision. Parameter updates write only that shader's distinct uniform region and never create
   pipelines. `ForwardRenderer::residency()` exposes `custom_pipelines` and `post_targets`.
-- **GL / WebGL2 depth-read note:** in wgpu/naga 30.0.2, the GLSL backend rejects `textureLoad` (and
-  cannot compile `textureSampleLevel`) on `texture_depth_2d`, so effects that read `scene_depth`
-  under ABI v1 report `ShaderStatus::Pipeline` and fall back to direct drawing on GL/WebGL2.
-  Vulkan reads depth normally; portable GL/WebGL2 depth reads require `texture_2d<f32>` bound as
-  unfilterable float (`TextureSampleType::Float { filterable: false }`).
+- **Reading depth:** `textureLoad(scene_depth, pixel, 0).x`, 1 is the far plane. It is a
+  `texture_2d<f32>` that cannot be filtered: sampling it with `scene_sampler` fails the pipeline.
 
 ## What a file may hold
 

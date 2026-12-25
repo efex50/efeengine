@@ -16,7 +16,7 @@ import package::d_help::d_fn;
 @fragment
 fn fs_main(input: EffectIn) -> @location(0) vec4<f32> {
     let base = textureSampleLevel(scene_color, scene_sampler, input.uv, 0.0);
-    let d = textureLoad(scene_depth, vec2<i32>(input.position.xy), 0);
+    let d = textureLoad(scene_depth, vec2<i32>(input.position.xy), 0).x;
     let s = a_fn(d) + b_fn(view.eye_exposure.w) + c_fn(params.slots[0].x) + d_fn(0.5);
     return vec4<f32>(base.rgb * s, 1.0);
 }

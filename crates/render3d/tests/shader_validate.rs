@@ -47,7 +47,7 @@ struct Params {
 }
 @group(0) @binding(0) var<uniform> view: View;
 @group(1) @binding(0) var scene_color: texture_2d<f32>;
-@group(1) @binding(1) var scene_depth: texture_depth_2d;
+@group(1) @binding(1) var scene_depth: texture_2d<f32>;
 @group(1) @binding(2) var scene_sampler: sampler;
 @group(1) @binding(3) var<uniform> params: Params;
 
@@ -60,7 +60,7 @@ struct EffectIn {
 fn fs_main(input: EffectIn) -> @location(0) vec4<f32> {
     let dims = vec2<f32>(textureDimensions(scene_color));
     let px = clamp(vec2<i32>(input.uv * dims), vec2<i32>(0), vec2<i32>(dims) - vec2<i32>(1));
-    let d = textureLoad(scene_depth, px, 0);
+    let d = textureLoad(scene_depth, px, 0).x;
     let c = textureSampleLevel(scene_color, scene_sampler, input.uv, 0.0);
     return vec4<f32>(c.rgb * (0.5 + d * 0.5) + params.slots[0].rgb + view.ambient.rgb * 0.0, 1.0);
 }

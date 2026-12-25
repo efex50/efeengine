@@ -26,7 +26,6 @@ enum BindingKind {
     Params,
     Material,
     Texture2dF32,
-    TextureDepth2d,
     FilteringSampler,
 }
 
@@ -54,7 +53,7 @@ fn expected_binding(kind: ShaderKind, group: u32, binding: u32) -> Option<(Bindi
         ShaderKind::Effect { .. } => match (group, binding) {
             (0, 0) => Some((BindingKind::View, vf)),
             (1, 0) => Some((BindingKind::Texture2dF32, Stages::FRAGMENT)),
-            (1, 1) => Some((BindingKind::TextureDepth2d, Stages::FRAGMENT)),
+            (1, 1) => Some((BindingKind::Texture2dF32, Stages::FRAGMENT)),
             (1, 2) => Some((BindingKind::FilteringSampler, Stages::FRAGMENT)),
             (1, 3) => Some((BindingKind::Params, Stages::FRAGMENT)),
             _ => None,
@@ -168,14 +167,6 @@ fn check_binding_type(
                 )
             {
                 return Err(ShaderError::abi(format!("{where_str} must be texture_2d<f32>")));
-            }
-            Ok(())
-        }
-        BindingKind::TextureDepth2d => {
-            if gv.space != AddressSpace::Handle
-                || !matches!(ty, TypeInner::Image { dim: ImageDimension::D2, arrayed: false, class: ImageClass::Depth { multi: false } })
-            {
-                return Err(ShaderError::abi(format!("{where_str} must be texture_depth_2d")));
             }
             Ok(())
         }
