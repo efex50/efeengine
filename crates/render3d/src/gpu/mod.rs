@@ -466,7 +466,8 @@ impl ForwardRenderer {
                 false
             } else {
                 let need_b = ready_effects.len() >= 2;
-                let total_extra = state.post.projected_bytes(gpu.window, gpu.size, need_b).saturating_add(param_needed);
+                let copy_depth = PostTargets::needs_depth_copy(gpu.adapter, gpu.backend);
+                let total_extra = state.post.projected_bytes(gpu.window, gpu.size, need_b, copy_depth).saturating_add(param_needed);
                 match state.cache.try_set_extra_bytes("post-processing targets", total_extra) {
                     Ok(()) => {
                         state.custom.upload_params(gpu.device, gpu.queue, &scene.shaders);
@@ -490,6 +491,7 @@ impl ForwardRenderer {
                                     gpu.size,
                                     gpu.surface_format,
                                     need_b,
+                                    copy_depth,
                                     layout,
                                     sampler,
                                     buf,
@@ -671,6 +673,7 @@ impl ForwardRenderer {
         }
         #[cfg(feature = "shader-registry")]
         if forward_to_post && let Some((color_a, _, color_b)) = state.post.views(gpu.window) {
+            state.post.copy_depth(&mut encoder, gpu.window);
             for (pos, &eff_idx) in ready_effects.iter().enumerate() {
                 let draw = &scene.shaders.effects[eff_idx];
                 let is_final = pos + 1 == ready_effects.len();

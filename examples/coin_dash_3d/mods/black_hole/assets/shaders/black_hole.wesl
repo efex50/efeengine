@@ -15,17 +15,27 @@ fn dither(pos: vec2<f32>) -> f32 {
 }
 
 // Smooth analytic Keplerian spiral streaks using integer angular harmonics (no atan2 seam, no loops).
-fn spiral_pattern(angle: f32, radius: f32, phase: f32) -> f32 {
-    let shear = phase * (1.35 / (radius + 0.35));
+// Higher frequencies are faded by their analytic phase change per pixel (px_scale) so disc detail
+// stays crisp with no shimmer and no non-uniform derivative calls.
+fn spiral_pattern(angle: f32, radius: f32, phase: f32, px_scale: f32) -> f32 {
+    let shear = phase * (1.15 / (radius + 0.35));
     let log_r = log(max(radius, 0.25));
-    let a1 = 2.0 * (angle - shear) + log_r * 5.2;
-    let a2 = 3.0 * (angle - shear * 1.15) - log_r * 3.8 + phase * 0.25;
-    let a3 = 5.0 * (angle - shear * 0.85) + log_r * 7.0;
+    let a1 = 2.0 * (angle - shear) + log_r * 5.6;
+    let a2 = 3.0 * (angle - shear * 1.15) - log_r * 4.4 + phase * 0.22;
+    let a3 = 5.0 * (angle - shear * 0.85) + log_r * 8.2;
+    let a4 = 7.0 * (angle - shear * 0.70) - log_r * 10.5 + phase * 0.14;
+
+    let inv_r = px_scale / max(radius, 0.25);
+    let w2 = 1.0 - smoothstep(0.6, 2.0, 5.33 * inv_r);
+    let w3 = 1.0 - smoothstep(0.5, 1.7, 9.60 * inv_r);
+    let w4 = 1.0 - smoothstep(0.4, 1.4, 12.62 * inv_r);
+
     let band1 = 0.5 + 0.5 * sin(a1);
     let band2 = 0.5 + 0.5 * cos(a2);
     let band3 = 0.5 + 0.5 * sin(a3);
-    // Keep frequencies gentle to avoid shimmering at 1280x720.
-    return 0.52 + 0.28 * band1 + 0.14 * band2 + 0.06 * band3;
+    let band4 = 0.5 + 0.5 * cos(a4);
+    let fine = mix(0.5, band2, w2) * 0.17 + mix(0.5, band3, w3) * 0.11 + mix(0.5, band4, w4) * 0.06;
+    return 0.44 + 0.28 * band1 + fine;
 }
 
 // Linear-space blackbody ramp for the accretion plasma.
@@ -42,15 +52,15 @@ fn plasma_color(heat: f32) -> vec3<f32> {
 
 // Evaluate the thin equatorial accretion band in tilted disc coordinates `q` (units: horizon radii).
 // Returns (linear_rgb_premul, alpha).
-fn eval_disc(q: vec2<f32>, phase: f32, aa_r: f32, side_sign: f32) -> vec4<f32> {
-    let squash = 0.23;
+fn eval_disc(q: vec2<f32>, phase: f32, aa_r: f32, radius_px: f32, side_sign: f32) -> vec4<f32> {
+    let squash = 0.19;
     let disc_p = vec2<f32>(q.x, q.y / squash);
     let r_disc = length(disc_p);
-    let inner = 1.08;
-    let outer = 2.75;
+    let inner = 1.06;
+    let outer = 2.38;
 
-    let fade_in = smoothstep(inner - 0.12 - aa_r, inner + 0.10, r_disc);
-    let fade_out = 1.0 - smoothstep(outer - 0.85, outer, r_disc);
+    let fade_in = smoothstep(inner - 0.08 - aa_r, inner + 0.08, r_disc);
+    let fade_out = 1.0 - smoothstep(outer - 0.68, outer, r_disc);
     let radial = fade_in * fade_out;
     if (radial <= 0.001) {
         return vec4<f32>(0.0);
@@ -58,40 +68,45 @@ fn eval_disc(q: vec2<f32>, phase: f32, aa_r: f32, side_sign: f32) -> vec4<f32> {
 
     let safe_x = select(disc_p.x, 1e-4, abs(disc_p.x) < 1e-4 && abs(disc_p.y) < 1e-4);
     let angle = atan2(disc_p.y, safe_x);
-    let swirl = spiral_pattern(angle, r_disc, phase);
+    let px_scale = 1.0 / max(radius_px * squash, 1.0);
+    let swirl = spiral_pattern(angle, r_disc, phase, px_scale);
 
-    // Subtle radial rings (low frequency so nothing shimmers).
-    let rings = 0.82 + 0.18 * sin(r_disc * 9.0 - phase * 0.7);
+    // Subtle concentric plasma filaments with analytic Nyquist fade.
+    let ring_arg1 = r_disc * 11.0 - phase * 0.55;
+    let ring_arg2 = r_disc * 21.0 - phase * 0.80;
+    let rw1 = 1.0 - smoothstep(0.6, 2.0, 11.0 * px_scale);
+    let rw2 = 1.0 - smoothstep(0.5, 1.6, 21.0 * px_scale);
+    let rings = 0.78 + 0.14 * sin(ring_arg1) * rw1 + 0.08 * cos(ring_arg2) * rw2;
     let profile = radial * swirl * rings;
 
     // Relativistic Doppler beaming: approaching side (q.x < 0) is hotter and brighter.
     let doppler_t = clamp((-q.x * side_sign) / max(r_disc, 0.45), -1.0, 1.0);
-    let boost = 0.48 + 0.72 * smoothstep(-1.0, 1.0, doppler_t) / (0.8 + 0.28 * r_disc);
+    let boost = 0.46 + 0.72 * smoothstep(-1.0, 1.0, doppler_t) / (0.82 + 0.28 * r_disc);
 
-    // Inner edge glows white-gold; outer edge cools to deep ember orange.
-    let heat_base = 1.0 - smoothstep(inner, outer - 0.15, r_disc);
-    let heat = clamp(heat_base * 0.78 + boost * 0.28 + (swirl - 0.5) * 0.22 - 0.08, 0.0, 1.0);
-    let col = plasma_color(heat) * (0.42 + 0.92 * boost);
-    let alpha = clamp(profile * (0.68 + 0.30 * heat_base), 0.0, 0.96);
+    // Inner edge glows white-gold; outer edge cools to deep ember orange without flat white clipping.
+    let heat_base = 1.0 - smoothstep(inner, outer - 0.12, r_disc);
+    let heat = clamp(heat_base * 0.78 + boost * 0.24 + (swirl - 0.5) * 0.28 - 0.08, 0.0, 1.0);
+    let col = plasma_color(heat) * (0.36 + 0.78 * boost);
+    let alpha = clamp(profile * (0.72 + 0.26 * heat_base), 0.0, 0.94);
     return vec4<f32>(col * alpha, alpha);
 }
 
 // Gravitationally lensed warp of the back half of the disc bending over/under the horizon shadow.
-fn eval_lensed_arch(q: vec2<f32>, r: f32, phase: f32, aa_r: f32) -> vec4<f32> {
-    // Upper arch is stronger (q.y < 0 in top-left UV); subtle lower secondary arch below.
-    let is_upper = smoothstep(0.30, -0.18, q.y);
-    let is_lower = smoothstep(-0.30, 0.20, q.y);
-    let span = 1.0 - smoothstep(1.05, 2.35, abs(q.x));
+fn eval_lensed_arch(q: vec2<f32>, r: f32, phase: f32, aa_r: f32, radius_px: f32) -> vec4<f32> {
+    // Upper arch hugs the photon ring tightly so the bent scene around it stays clear.
+    let is_upper = smoothstep(0.24, -0.16, q.y);
+    let is_lower = smoothstep(-0.24, 0.18, q.y);
+    let span = 1.0 - smoothstep(0.95, 1.98, abs(q.x));
 
-    let target_upper = 1.09 + 0.26 * smoothstep(0.0, 1.5, abs(q.x));
-    let target_lower = 1.06 + 0.18 * smoothstep(0.0, 1.3, abs(q.x));
-    let w_upper = max(0.16, aa_r * 1.4);
-    let w_lower = max(0.11, aa_r * 1.2);
+    let target_upper = 1.07 + 0.19 * smoothstep(0.0, 1.4, abs(q.x));
+    let target_lower = 1.04 + 0.13 * smoothstep(0.0, 1.2, abs(q.x));
+    let w_upper = max(0.115, aa_r * 1.25);
+    let w_lower = max(0.085, aa_r * 1.05);
 
     let d_upper = (r - target_upper) / w_upper;
     let d_lower = (r - target_lower) / w_lower;
     let arch_u = exp(-d_upper * d_upper) * is_upper;
-    let arch_l = exp(-d_lower * d_lower) * is_lower * 0.48;
+    let arch_l = exp(-d_lower * d_lower) * is_lower * 0.44;
     let arch = (arch_u + arch_l) * span;
     if (arch <= 0.002) {
         return vec4<f32>(0.0);
@@ -99,12 +114,12 @@ fn eval_lensed_arch(q: vec2<f32>, r: f32, phase: f32, aa_r: f32) -> vec4<f32> {
 
     let safe_x = select(q.x, 1e-4, abs(q.x) < 1e-4 && abs(q.y) < 1e-4);
     let ang = atan2(q.y, safe_x);
-    let swirl = spiral_pattern(ang, r + 0.5, phase * 0.9);
+    let swirl = spiral_pattern(ang, r + 0.45, phase * 0.85, 1.0 / max(radius_px, 1.0));
     let doppler_t = clamp(-q.x / max(r, 0.45), -1.0, 1.0);
-    let boost = 0.52 + 0.62 * smoothstep(-1.0, 1.0, doppler_t);
-    let heat = clamp(0.42 + 0.40 * arch_u + 0.22 * boost + (swirl - 0.5) * 0.20, 0.0, 1.0);
-    let col = plasma_color(heat) * (0.38 + 0.78 * boost);
-    let alpha = clamp(arch * swirl * 0.85, 0.0, 0.88);
+    let boost = 0.50 + 0.66 * smoothstep(-1.0, 1.0, doppler_t);
+    let heat = clamp(0.45 + 0.38 * arch_u + 0.22 * boost + (swirl - 0.5) * 0.24, 0.0, 1.0);
+    let col = plasma_color(heat) * (0.34 + 0.68 * boost);
+    let alpha = clamp(arch * swirl * 0.82, 0.0, 0.86);
     return vec4<f32>(col * alpha, alpha);
 }
 
@@ -174,16 +189,24 @@ fn fs_main(input: EffectIn) -> @location(0) vec4<f32> {
         return base;
     }
 
-    // Smooth radial envelope hitting 0 value and 0 derivative at r = infl_mul.
-    let t_edge = clamp((infl_mul - r) / (infl_mul - 1.0), 0.0, 1.0);
-    let env = t_edge * t_edge * (3.0 - 2.0 * t_edge);
+    // Smooth radial weight hitting 0 value and 0 derivative at r = infl_mul (no visible border).
+    let u_edge = clamp(r / infl_mul, 0.0, 1.0);
+    let one_minus_u2 = 1.0 - u_edge * u_edge;
+    let edge_w = one_minus_u2 * one_minus_u2;
+    let t_glow = clamp((infl_mul - r) / (infl_mul - 1.0), 0.0, 1.0);
+    let env = t_glow * t_glow * (3.0 - 2.0 * t_glow);
     let env_soft = env * env;
 
-    // Gravitational lensing: pull sample coordinate radially inward toward centre.
+    // Physically inspired gravitational lensing: r_src = r - (k / r) * edge_w.
+    // Smoothly crosses 0 near the Einstein ring (~1.5 R) to smear background arcs around the ring,
+    // and converges continuously (value and slope) to r_src = r at r = infl_mul.
     let dir = delta_px / max(dist_px, 1e-4);
-    let shift_px = 0.92 * env * (radius_px / (r * r + 0.22));
+    let lens_k = 2.65;
+    let deflect_r = (lens_k / max(r, 0.25)) * edge_w;
+    let r_src = r - deflect_r;
     let half_texel = vec2<f32>(0.5) / dims;
-    let src_uv = clamp(input.uv - (dir * shift_px) / dims, half_texel, vec2<f32>(1.0) - half_texel);
+    let raw_src_uv = center_uv + dir * (r_src * radius_px) / dims;
+    let src_uv = clamp(raw_src_uv, half_texel, vec2<f32>(1.0) - half_texel);
 
     // Avoid duplicating foreground geometry that lies in front of the black hole.
     let src_coord = clamp(vec2<i32>(src_uv * dims), vec2<i32>(0), dims_i - vec2<i32>(1));
@@ -192,10 +215,10 @@ fn fs_main(input: EffectIn) -> @location(0) vec4<f32> {
     let lensed_sample = textureSampleLevel(scene_color, scene_sampler, src_uv, 0.0).rgb;
     var col = mix(base.rgb, lensed_sample, lensed_ok);
 
-    // Subtle light-extinction halo just outside the event horizon.
-    let aa_r = max(1.4 / radius_px, 0.018);
-    let halo_t = exp(-max(r - 1.0, 0.0) * 3.1) * env;
-    col *= 1.0 - 0.26 * halo_t;
+    // Very tight light-extinction rim right next to the event horizon so bent arcs stay bright.
+    let aa_r = max(1.4 / radius_px, 0.016);
+    let halo_t = exp(-max(r - 1.0, 0.0) * 6.0) * env;
+    col *= 1.0 - 0.10 * halo_t;
 
     // Tilted local coordinates for the accretion disc and lensed arches.
     let p = delta_px / radius_px;
@@ -203,14 +226,15 @@ fn fs_main(input: EffectIn) -> @location(0) vec4<f32> {
     let st = sin(tilt);
     let q = vec2<f32>(p.x * ct - p.y * st, p.x * st + p.y * ct);
 
-    // Soft warm glow around the shadow from scattered accretion light.
-    let doppler_glow = 0.65 + 0.35 * clamp(-q.x / max(r, 0.4), -1.0, 1.0);
-    let glow = exp(-max(r - 1.0, 0.0) * 2.8) * env_soft * doppler_glow * 0.26;
-    col += vec3<f32>(1.0, 0.28, 0.03) * glow;
+    // Tight warm scatter hugging the photon ring, clipped cleanly outside the event horizon.
+    let outside_halo = smoothstep(0.96, 1.02, r);
+    let doppler_glow = 0.68 + 0.32 * clamp(-q.x / max(r, 0.4), -1.0, 1.0);
+    let glow = exp(-max(r - 1.0, 0.0) * 4.5) * env_soft * doppler_glow * 0.18 * outside_halo;
+    col += vec3<f32>(1.0, 0.30, 0.04) * glow;
 
     // Back lensed arch and back equatorial half of the accretion disc (occluded by event horizon).
-    let arch = eval_lensed_arch(q, r, phase, aa_r);
-    let disc = eval_disc(q, phase, aa_r, 1.0);
+    let arch = eval_lensed_arch(q, r, phase, aa_r, radius_px);
+    let disc = eval_disc(q, phase, aa_r, radius_px, 1.0);
     let back_mask = smoothstep(aa_r, -aa_r, q.y);
     let outside_shadow = smoothstep(1.0 - aa_r, 1.0 + aa_r, r);
 
@@ -223,16 +247,16 @@ fn fs_main(input: EffectIn) -> @location(0) vec4<f32> {
     let core_col = vec3<f32>(0.002, 0.001, 0.003);
     col = mix(col, core_col, shadow_mask);
 
-    // Thin incandescent photon ring hugging the shadow rim.
-    let pr_sigma = max(0.042, 1.5 / radius_px);
+    // Thin incandescent photon ring hugging the outside of the crisp dark shadow rim.
+    let pr_sigma = max(0.030, 1.25 / radius_px);
     let pr_d = (r - 1.02) / pr_sigma;
-    let photon_core = exp(-pr_d * pr_d);
-    let pr_halo_d = (r - 1.04) / max(0.14, 4.0 / radius_px);
-    let photon_halo = exp(-pr_halo_d * pr_halo_d) * 0.32;
-    let pr_doppler = 0.78 + 0.38 * smoothstep(-1.0, 1.0, clamp(-q.x / max(r, 0.4), -1.0, 1.0));
-    let photon_rgb = (vec3<f32>(1.0, 0.84, 0.56) * photon_core + vec3<f32>(1.0, 0.36, 0.05) * photon_halo)
+    let photon_core = exp(-pr_d * pr_d) * smoothstep(0.97, 1.01, r);
+    let pr_halo_d = (r - 1.04) / max(0.10, 3.0 / radius_px);
+    let photon_halo = exp(-pr_halo_d * pr_halo_d) * 0.24 * outside_halo;
+    let pr_doppler = 0.76 + 0.36 * smoothstep(-1.0, 1.0, clamp(-q.x / max(r, 0.4), -1.0, 1.0));
+    let photon_rgb = (vec3<f32>(1.0, 0.78, 0.42) * photon_core + vec3<f32>(1.0, 0.30, 0.04) * photon_halo)
         * pr_doppler * env;
-    col += photon_rgb * 0.92;
+    col += photon_rgb * 0.88;
 
     // Front equatorial half of the accretion disc sweeps in front of the dark centre.
     let front_mask = smoothstep(-aa_r * 0.6, aa_r * 0.8, q.y);

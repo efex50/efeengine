@@ -214,6 +214,9 @@ materials and full-screen post-processing effects via `ShaderRegistry`.
   pipelines. `ForwardRenderer::residency()` exposes `custom_pipelines` and `post_targets`.
 - **Reading depth:** `textureLoad(scene_depth, pixel, 0).x`, 1 is the far plane. It is a
   `texture_2d<f32>` that cannot be filtered: sampling it with `scene_sampler` fails the pipeline.
+  On GL and WebGL2, when `R32Float` supports `RENDER_ATTACHMENT`, the renderer copies `Depth32Float`
+  into an `R32Float` target with a nearest non-filtering sampler first so `textureLoad` returns the
+  depth instead of 0.
 
 ## What a file may hold
 
@@ -258,4 +261,5 @@ keeps, `frame.max_gpu_bytes` what stays on the GPU. WebGL2 devices may allow tex
 Enable the `shader-mods` feature on `efeengine-render3d` to let mods declare fullscreen effects and
 materials in `[[meta.shader]]` (see [MOD_LOADING.md](MOD_LOADING.md#shaders)).
 [`examples/coin_dash_3d/mods/black_hole`](../examples/coin_dash_3d/mods/black_hole) is the reference
-effect mod.
+effect mod (with Vulkan/GL pixel tests in `examples/coin_dash_3d/tests/pixels.rs` and WebGL2/WebGPU
+browser tests in `examples/coin_dash_3d/tests/web/run.mjs`).

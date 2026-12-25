@@ -1,5 +1,5 @@
-; black_hole: sets the world position and radius, enables the fullscreen lensing effect,
-; checks status, and advances the accretion disc phase with each frame's dt.
+; black_hole: drifts the black hole along a closed 40 s figure-eight path over the stone paths,
+; sets radius and lensing parameters with set4, logs Ready once, and advances disc phase.
 import engine.shader.enable
 import engine.shader.set4
 import engine.shader.status
@@ -8,24 +8,85 @@ import engine.log.warn
 
 s_name db "black_hole"
 s_enabled db "black hole effect enabled"
+s_ready db "black hole effect ready"
 s_denied db "shader.fragment permission denied; black hole disabled"
 s_unavail db "black hole effect unavailable"
 
+global mut elapsed: f32 = 0.0
 global mut phase: f32 = 0.0
 global mut active: i32 = 0
 global mut warned: i32 = 0
+global mut ready_logged: i32 = 0
 
-fn write_params(t: f32) {
-    reg st, x, y, z, r, infl, tilt, gain
-    const.f32 x, 4.4
-    const.f32 y, 2.0
-    const.f32 z, -2.0
-    const.f32 r, 0.85
+; sin(2 * pi * u) using range reduction to [-pi/2, pi/2] and a degree-7 Taylor polynomial.
+fn sin_turns(u: f32) -> f32 {
+    reg t, f, w, x, x2, p, c
+    const.f32 c, 0.25
+    f32.sub t, u, c
+    f32.floor f, t
+    f32.sub t, t, f
+
+    const.f32 c, 2.0
+    f32.mul w, t, c
+    const.f32 c, 1.0
+    f32.sub w, w, c
+    f32.abs w, w
+    const.f32 c, 2.0
+    f32.mul w, w, c
+    const.f32 c, 1.0
+    f32.sub w, w, c
+
+    const.f32 c, 1.5707964
+    f32.mul x, w, c
+    f32.mul x2, x, x
+
+    const.f32 p, -0.0001984127
+    f32.mul p, p, x2
+    const.f32 c, 0.008333333
+    f32.add p, p, c
+    f32.mul p, p, x2
+    const.f32 c, -0.16666667
+    f32.add p, p, c
+    f32.mul p, p, x2
+    const.f32 c, 1.0
+    f32.add p, p, c
+    f32.mul p, x, p
+    ret p
+}
+
+fn write_params(t_sec: f32, disc_phase: f32) {
+    reg st, u, u2, s1, s2, x, y, z, r, infl, tilt, gain, c
+    ; Period 40 s, phase offset 0.375 so the hole enters cleanly across the stone cross.
+    const.f32 c, 40.0
+    f32.div u, t_sec, c
+    const.f32 c, 0.375
+    f32.add u, u, c
+    const.f32 c, 2.0
+    f32.mul u2, u, c
+
+    call sin_turns(u) -> s1
+    call sin_turns(u2) -> s2
+
+    const.f32 c, 2.8
+    f32.mul x, s1, c
+
+    const.f32 c, 0.12
+    f32.mul y, s2, c
+    const.f32 c, 2.68
+    f32.add y, y, c
+
+    const.f32 c, 1.8
+    f32.mul z, s2, c
+    const.f32 c, 1.0
+    f32.add z, z, c
+
+    const.f32 r, 1.05
     call engine.shader.set4(s_name, s_name.len, 0, x, y, z, r) -> st
-    const.f32 infl, 3.6
-    const.f32 tilt, -0.30
+
+    const.f32 infl, 5.2
+    const.f32 tilt, -0.26
     const.f32 gain, 1.0
-    call engine.shader.set4(s_name, s_name.len, 1, t, infl, tilt, gain) -> st
+    call engine.shader.set4(s_name, s_name.len, 1, disc_phase, infl, tilt, gain) -> st
     ret
 }
 
@@ -40,15 +101,28 @@ done:
     ret
 }
 
+fn log_ready_once() {
+    reg logged
+    global.get logged, ready_logged
+    br_if logged, done
+    const.i32 logged, 1
+    global.set ready_logged, logged
+    call engine.log.info(s_ready, s_ready.len)
+done:
+    ret
+}
+
 export fn init() {
     reg st, cur, is_denied, is_ready, is_pending, flag, t
     const.f32 t, 0.0
+    global.set elapsed, t
     global.set phase, t
     const.i32 flag, 0
     global.set active, flag
     global.set warned, flag
+    global.set ready_logged, flag
 
-    call write_params(t)
+    call write_params(t, t)
     call engine.shader.enable(s_name, s_name.len) -> st
 
     i32.eq is_denied, st, 4
@@ -64,6 +138,10 @@ export fn init() {
     const.i32 flag, 1
     global.set active, flag
     call engine.log.info(s_enabled, s_enabled.len)
+    i32.eq is_ready, cur, 0
+    br_ifz is_ready, done
+    call log_ready_once()
+done:
     ret
 
 denied:
@@ -78,7 +156,7 @@ unavailable:
 }
 
 export fn frame(dt: f32) {
-    reg on, st, is_denied, bad, p, step, infl, tilt, gain
+    reg on, st, is_denied, is_ready, bad, t, p, step
     global.get on, active
     br_ifz on, done
 
@@ -87,7 +165,11 @@ export fn frame(dt: f32) {
     br_if is_denied, denied
     i32.gt_s bad, st, 1
     br_if bad, stop
+    i32.eq is_ready, st, 0
+    br_ifz is_ready, step_time
+    call log_ready_once()
 
+step_time:
     f32.lt bad, dt, 0.0
     br_ifz bad, clamp_hi
     const.f32 dt, 0.0
@@ -96,15 +178,16 @@ clamp_hi:
     br_ifz bad, advance
     const.f32 dt, 0.1
 advance:
+    global.get t, elapsed
+    f32.add t, t, dt
+    global.set elapsed, t
+
     global.get p, phase
-    f32.mul step, dt, 0.65
+    f32.mul step, dt, 0.55
     f32.add p, p, step
     global.set phase, p
 
-    const.f32 infl, 3.6
-    const.f32 tilt, -0.30
-    const.f32 gain, 1.0
-    call engine.shader.set4(s_name, s_name.len, 1, p, infl, tilt, gain) -> st
+    call write_params(t, p)
 done:
     ret
 

@@ -293,7 +293,19 @@ pub fn custom_removal_frees_targets(device: &Device) {
     );
     scene.frame.shaders = reg.snapshot();
     scene.draw_with(&mut r, &canvas);
-    assert_eq!(r.residency().post_targets, 3);
+    let extra = {
+        use efeengine_core::wgpu;
+        let gpu = canvas.gpu();
+        usize::from(
+            gpu.backend == wgpu::Backend::Gl
+                && gpu
+                    .adapter
+                    .get_texture_format_features(wgpu::TextureFormat::R32Float)
+                    .allowed_usages
+                    .contains(wgpu::TextureUsages::RENDER_ATTACHMENT),
+        )
+    };
+    assert_eq!(r.residency().post_targets, 3 + extra);
     assert_eq!(r.residency().custom_pipelines, 2);
     assert!(r.residency().bytes > base_bytes);
 
