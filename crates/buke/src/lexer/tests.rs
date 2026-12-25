@@ -167,7 +167,8 @@ fn keywords_and_reserved() {
     assert_eq!(l.tokens[0].tok, Tok::Class);
     assert_eq!(kinds("self")[0], Tok::Ident("self".into()));
     assert_eq!(kinds("super")[0], Tok::Super);
-    for w in ["await", "yield", "lambda"] {
+    assert_eq!(kinds("await")[0], Tok::Await);
+    for w in ["yield", "lambda"] {
         assert_eq!(errs(w).len(), 1, "{w}");
     }
 }

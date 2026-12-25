@@ -88,6 +88,14 @@ impl Parser {
                     StmtKind::Return(Some(self.expr()?))
                 }
             }
+            Tok::Await => {
+                self.bump();
+                if matches!(self.peek(), Tok::Newline | Tok::Eof | Tok::Dedent) {
+                    let sp = self.span();
+                    return self.error_at(sp, "`await` must be followed by `time.sleep(seconds)`, `next_frame()` or `time.next_frame()`");
+                }
+                StmtKind::Await(self.expr()?)
+            }
             Tok::Break => {
                 self.bump();
                 StmtKind::Break

@@ -41,6 +41,7 @@ mod place;
 mod provide;
 mod shared;
 mod stmt;
+mod task;
 
 use crate::abi;
 use crate::ast::*;
@@ -204,6 +205,8 @@ pub(crate) enum Body {
     Closure(crate::check::ClosureId),
     /// Uniform dynamic call trampoline `$dyn(context, argv) -> i64`.
     Trampoline(usize),
+    /// Non-exported cooperative task dispatcher `$task(callable, argv) -> ()`.
+    Task,
 }
 
 pub(crate) struct Measure {
@@ -264,7 +267,8 @@ fn raw_arrival_count(ck: &Checked, body: Body) -> usize {
         | Body::ClassInit(_)
         | Body::ClassMethod { .. }
         | Body::Closure(_)
-        | Body::Trampoline(_) => 0,
+        | Body::Trampoline(_)
+        | Body::Task => 0,
     }
 }
 

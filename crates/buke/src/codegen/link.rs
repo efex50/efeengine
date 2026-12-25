@@ -54,6 +54,7 @@ pub(crate) struct LinkPlan {
     pub init_pos: Option<u32>,
     pub frame_pos: Option<u32>,
     pub eval_pos: Option<u32>,
+    pub task_pos: Option<u32>,
     pub script_pos: Vec<u32>,
     pub provide_pos: Vec<u32>,
     pub class_ctor_pos: HashMap<ClassId, u32>,
@@ -105,6 +106,10 @@ impl LinkPlan {
         for k in 0..ck.program.provides.len() {
             plan.provide_pos.push(crate::num::u32_of(plan.bodies.len()));
             plan.bodies.push(Body::Provide(k));
+        }
+        if ck.uses_tasks {
+            plan.task_pos = Some(crate::num::u32_of(plan.bodies.len()));
+            plan.bodies.push(Body::Task);
         }
 
         plan.add_classes(ck, 0, false);
@@ -170,6 +175,7 @@ impl LinkPlan {
             init_pos: None,
             frame_pos: None,
             eval_pos: None,
+            task_pos: None,
             script_pos: Vec::new(),
             provide_pos: Vec::new(),
             class_ctor_pos: HashMap::new(),

@@ -220,6 +220,8 @@ pub enum StmtKind {
         value: Expr,
     },
     Return(Option<Expr>),
+    /// `await time.sleep(seconds)`, `await next_frame()` or `await time.next_frame()`.
+    Await(Expr),
     Break,
     Continue,
     Pass,

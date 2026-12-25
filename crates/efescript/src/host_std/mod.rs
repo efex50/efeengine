@@ -97,6 +97,11 @@ impl<H: Host> StdEnv<H> {
         self.exit_code
     }
 
+    /// Records the exit code requested by `std.exit`.
+    pub(crate) fn set_exit_code(&mut self, code: i32) {
+        self.exit_code = Some(code);
+    }
+
     /// Remaining bytes allowed before output hits `output_cap` (`None` when uncapped).
     pub fn output_remaining(&self) -> Option<usize> {
         self.output_cap.map(|cap| if self.output_truncated { 0 } else { cap.saturating_sub(self.output_written) })

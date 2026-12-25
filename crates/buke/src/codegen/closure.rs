@@ -28,7 +28,8 @@ impl FnGen<'_, '_, '_, '_> {
             | Body::ClassFields(_)
             | Body::ClassInit(_)
             | Body::ClassMethod { .. }
-            | Body::Trampoline(_) => None,
+            | Body::Trampoline(_)
+            | Body::Task => None,
         }
     }
 

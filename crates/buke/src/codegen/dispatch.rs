@@ -83,7 +83,11 @@ impl FnGen<'_, '_, '_, '_> {
         let w = self.host("resolve_call", &[HArg::R(callable), HArg::I32(nargs)])?;
         self.b.mov(target_reg, w);
         self.b.mov(ctx_reg, w.saturating_add(1));
-        self.emit_call_indirect_dyn(target_reg, ctx_reg, argv)
+        if self.in_prelude_fn() {
+            self.with_perm(abi::EXEC_PERM_NONE, |this| this.emit_call_indirect_dyn(target_reg, ctx_reg, argv))
+        } else {
+            self.emit_call_indirect_dyn(target_reg, ctx_reg, argv)
+        }
     }
 
     /// Steps 3–7 of §5.2 for `resolve_attr_call(receiver, symbol, argc)`.
@@ -95,10 +99,14 @@ impl FnGen<'_, '_, '_, '_> {
         let w = self.host("resolve_attr_call", &[HArg::R(receiver), HArg::I32(crate::num::i32_of(sym.0)), HArg::I32(nargs)])?;
         self.b.mov(target_reg, w);
         self.b.mov(ctx_reg, w.saturating_add(1));
-        self.emit_call_indirect_dyn(target_reg, ctx_reg, argv)
+        if self.in_prelude_fn() {
+            self.with_perm(abi::EXEC_PERM_NONE, |this| this.emit_call_indirect_dyn(target_reg, ctx_reg, argv))
+        } else {
+            self.emit_call_indirect_dyn(target_reg, ctx_reg, argv)
+        }
     }
 
-    fn pack_argv(&mut self, arg_regs: &[u16]) -> CResult<u16> {
+    pub(super) fn pack_argv(&mut self, arg_regs: &[u16]) -> CResult<u16> {
         let argv = self.host_any("list_new", &[HArg::I64(crate::num::i64_of(arg_regs.len()))])?;
         for &r in arg_regs {
             self.host("list_push", &[HArg::R(argv), HArg::R(r)])?;
@@ -106,7 +114,7 @@ impl FnGen<'_, '_, '_, '_> {
         Ok(argv)
     }
 
-    fn emit_call_indirect_dyn(&mut self, target_reg: u16, ctx_reg: u16, argv: u16) -> CResult<u16> {
+    pub(super) fn emit_call_indirect_dyn(&mut self, target_reg: u16, ctx_reg: u16, argv: u16) -> CResult<u16> {
         let ty = self.sh.types.add(dyn_func_type());
         let w = self.fill_window(&[HArg::R(ctx_reg), HArg::R(argv)], 1);
         let pc = self.b.len();

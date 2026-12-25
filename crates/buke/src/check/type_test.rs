@@ -84,7 +84,9 @@ impl Checker<'_> {
     }
 
     /// Collects `(local_slot, narrowed_type)` facts for a branch entered when `cond` is `want`.
-    /// Only bare local names are narrowed; globals, session entries and attributes are excluded (§4.4).
+    /// Only bare local names are narrowed; globals, session entries, attributes and captured
+    /// variables mutated by closures are excluded (§4.4, §8.2) so a local narrowing stays valid
+    /// across `await` while globals and captured variables may change while suspended.
     pub(super) fn extract_narrowing(&self, cond: &Expr, want: bool, out: &mut Vec<(u32, Type)>) {
         match &cond.kind {
             ExprKind::TypeTest { value, negated, .. } if *negated != want => {
@@ -147,7 +149,11 @@ impl Checker<'_> {
 fn collect_assigned_names(block: &Block, out: &mut HashSet<String>) {
     for s in &block.stmts {
         match &s.kind {
-            StmtKind::Var { init: Some(e), .. } | StmtKind::Const { init: e, .. } | StmtKind::Return(Some(e)) | StmtKind::Expr(e) => {
+            StmtKind::Var { init: Some(e), .. }
+            | StmtKind::Const { init: e, .. }
+            | StmtKind::Return(Some(e))
+            | StmtKind::Await(e)
+            | StmtKind::Expr(e) => {
                 collect_expr_assigned_names(e, out);
             }
             StmtKind::Assign { target, value, .. } => {

@@ -176,7 +176,7 @@ impl FnGen<'_, '_, '_, '_> {
             }
         }
 
-        let res = self.call_func(crate::num::u32_of(pos), &boxed)?;
+        let res = self.with_perm(abi::EXEC_PERM_NONE, |this| this.call_func(crate::num::u32_of(pos), &boxed))?;
 
         // Export any mutable `bytes` parameters back to their original provider scratch ranges.
         // Struct and vector parameters are value-copied, leaving scratch untouched.

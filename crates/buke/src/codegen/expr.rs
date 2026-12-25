@@ -95,7 +95,8 @@ impl<'c> FnGen<'_, '_, 'c, '_> {
             | Body::Provide(_)
             | Body::ClassCtor(_)
             | Body::ClassFields(_)
-            | Body::Trampoline(_) => &ck.top_locals,
+            | Body::Trampoline(_)
+            | Body::Task => &ck.top_locals,
         };
         match locals.get(crate::num::usize_of(slot)) {
             Some(l) => Ok(l),

@@ -7,7 +7,7 @@
 use efevm::{ApiType as T, HostOk, HostRegistry, RegistryError, Trap};
 
 use crate::host::{BukeHost, bits, call, reg};
-use crate::task::{Suspend, Wake, compute_sleep_wake};
+use crate::task::{ExecPerm, Suspend, Wake, compute_sleep_wake};
 
 pub(super) fn register<H: BukeHost + 'static>(r: &mut HostRegistry<H>) -> Result<(), RegistryError> {
     reg(
@@ -71,5 +71,29 @@ pub(super) fn register<H: BukeHost + 'static>(r: &mut HostRegistry<H>) -> Result
         let next = tasks.tick().saturating_add(1);
         tasks.set_suspend(Suspend::Wait(Wake::Frame(next)))?;
         Ok(HostOk::Yield)
+    })?;
+    reg(
+        r,
+        "perm_push",
+        "Restrict the active task permission mask by bitwise AND and push the previous mask.",
+        &[("mask", T::I32)],
+        &[],
+        |c, a, _res| {
+            let raw = a.i32(0)?;
+            if raw < 0 || raw > i32::from(ExecPerm::BOTH.bits()) {
+                return Err(Trap::Host("buke: invalid permission mask".into()));
+            }
+            let mask = ExecPerm::from_bits(u8::try_from(raw).unwrap_or(0));
+            if let Some(tasks) = c.host().buke_tasks() {
+                tasks.push_perm(mask)?;
+            }
+            Ok(HostOk::Continue)
+        },
+    )?;
+    reg(r, "perm_pop", "Restore the permission mask saved by the matching `perm_push`.", &[], &[], |c, _a, _res| {
+        if let Some(tasks) = c.host().buke_tasks() {
+            tasks.pop_perm()?;
+        }
+        Ok(HostOk::Continue)
     })
 }

@@ -132,6 +132,7 @@ impl FnGen<'_, '_, '_, '_> {
                 self.host("gc_collect", &[])?;
                 Ok(V::Void)
             }
+            Builtin::SpawnTask => self.gen_spawn_task(e, args),
             Builtin::Len => {
                 let t = ty_of(0);
                 let a = self.lower(&args[0].value)?.reg(sp)?;

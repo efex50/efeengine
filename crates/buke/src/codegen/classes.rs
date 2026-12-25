@@ -122,37 +122,40 @@ impl FnGen<'_, '_, '_, '_> {
         let param_regs: Vec<u16> = (0..nparams).map(|i| self.lay.any_base.saturating_add(crate::num::u16_of(i))).collect();
 
         let obj = self.host_any("new_obj", &[HArg::I32(crate::num::i32_of(cid.0))])?;
-        if self.ck.session {
-            // Walk base-first and call each class's own `$$fields` helper so inherited REPL
-            // classes run prior inputs' field initializers in their original lexical scope.
-            let mut chain = Vec::new();
-            let mut cur = Some(cid);
-            while let Some(c) = cur {
-                chain.push(c);
-                if chain.len() > crate::class::plain::MAX_INHERITANCE_DEPTH.saturating_add(1) {
-                    return internal(cls.span, "inheritance depth exceeded while building constructor");
+        self.with_perm(abi::EXEC_PERM_NONE, |this| {
+            if this.ck.session {
+                // Walk base-first and call each class's own `$$fields` helper so inherited REPL
+                // classes run prior inputs' field initializers in their original lexical scope.
+                let mut chain = Vec::new();
+                let mut cur = Some(cid);
+                while let Some(c) = cur {
+                    chain.push(c);
+                    if chain.len() > crate::class::plain::MAX_INHERITANCE_DEPTH.saturating_add(1) {
+                        return internal(cls.span, "inheritance depth exceeded while building constructor");
+                    }
+                    cur = this.ck.classes.get(c).and_then(|rc| rc.parent);
                 }
-                cur = self.ck.classes.get(c).and_then(|rc| rc.parent);
+                for anc in chain.into_iter().rev() {
+                    let Some(&fpos) = this.link.class_fields_pos.get(&anc) else {
+                        return internal(cls.span, format!("missing fields initializer position for class {}", anc.0));
+                    };
+                    this.call_func(fpos, &[obj])?;
+                }
+            } else {
+                this.init_fields_slice(obj, &cls.fields)?;
             }
-            for anc in chain.into_iter().rev() {
-                let Some(&fpos) = self.link.class_fields_pos.get(&anc) else {
-                    return internal(cls.span, format!("missing fields initializer position for class {}", anc.0));
-                };
-                self.call_func(fpos, &[obj])?;
-            }
-        } else {
-            self.init_fields_slice(obj, &cls.fields)?;
-        }
 
-        if let Some(init) = &cls.init {
-            let Some(&init_pos) = self.link.class_init_pos.get(&init.declaring_class) else {
-                return internal(cls.span, format!("missing init function position for class `{}`", cls.name));
-            };
-            let mut full = Vec::with_capacity(nparams.saturating_add(1));
-            full.push(obj);
-            full.extend_from_slice(&param_regs);
-            self.call_func(init_pos, &full)?;
-        }
+            if let Some(init) = &cls.init {
+                let Some(&init_pos) = this.link.class_init_pos.get(&init.declaring_class) else {
+                    return internal(cls.span, format!("missing init function position for class `{}`", cls.name));
+                };
+                let mut full = Vec::with_capacity(nparams.saturating_add(1));
+                full.push(obj);
+                full.extend_from_slice(&param_regs);
+                this.call_func(init_pos, &full)?;
+            }
+            Ok(())
+        })?;
         self.b.ret(obj);
         Ok(())
     }

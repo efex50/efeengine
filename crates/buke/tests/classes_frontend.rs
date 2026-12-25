@@ -31,7 +31,11 @@ fn check_errs(src: &str) -> Vec<String> {
 fn collect_calls<'a>(stmts: &'a [Stmt], out: &mut Vec<&'a Expr>) {
     for s in stmts {
         match &s.kind {
-            StmtKind::Var { init: Some(e), .. } | StmtKind::Const { init: e, .. } | StmtKind::Return(Some(e)) | StmtKind::Expr(e) => {
+            StmtKind::Var { init: Some(e), .. }
+            | StmtKind::Const { init: e, .. }
+            | StmtKind::Return(Some(e))
+            | StmtKind::Await(e)
+            | StmtKind::Expr(e) => {
                 collect_expr_calls(e, out);
             }
             StmtKind::Assign { target, value, .. } => {

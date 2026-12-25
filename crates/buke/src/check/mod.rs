@@ -37,6 +37,7 @@ mod call;
 mod capture;
 mod class_table;
 mod classes;
+mod effects;
 mod expr;
 mod fold;
 mod stmt;
@@ -45,6 +46,7 @@ mod types;
 
 pub use capture::*;
 pub use class_table::*;
+pub use effects::AwaitKind;
 use fold::*;
 pub use types::*;
 
@@ -96,6 +98,8 @@ pub fn check_program(program: Program, api: &ApiIndex, session: Option<&SessionE
         prelude_sort_func: None,
         uses_prelude: false,
         checking_prelude: false,
+        uses_tasks: false,
+        awaits: HashMap::new(),
     };
     ck.run(&program);
     let mut diags = ck.diags;
@@ -119,6 +123,8 @@ pub fn check_program(program: Program, api: &ApiIndex, session: Option<&SessionE
         prelude_decls: ck.prelude_decls,
         prelude_sort_func: ck.prelude_sort_func,
         uses_prelude: ck.uses_prelude,
+        uses_tasks: ck.uses_tasks,
+        awaits: ck.awaits,
         session_defs: ck.session_defs,
         session: ck.is_session,
     };
@@ -180,6 +186,7 @@ enum TyCtx {
     Element,
 }
 
+#[expect(clippy::struct_excessive_bools, reason = "independent checker mode flags")]
 struct Checker<'a> {
     api: &'a ApiIndex,
     env: Option<&'a SessionEnv>,
@@ -228,6 +235,8 @@ struct Checker<'a> {
     prelude_sort_func: Option<u32>,
     uses_prelude: bool,
     checking_prelude: bool,
+    uses_tasks: bool,
+    awaits: HashMap<ExprId, AwaitKind>,
 }
 
 impl Checker<'_> {

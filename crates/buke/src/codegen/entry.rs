@@ -88,6 +88,10 @@ impl FnGen<'_, '_, '_, '_> {
                 let ty = self.sh.types.add(super::dispatch::dyn_func_type());
                 (&[], 2, 0, format!("{}$dyn", spec.name), ty)
             }
+            Body::Task => {
+                let ty = self.sh.types.add(FuncType::new([ValType::I64, ValType::I64], []));
+                (&[], 2, 0, "$task".into(), ty)
+            }
         };
         self.setup_locals(locals, nparams, env_prefix)?;
         let synthetic = match self.body {
@@ -101,7 +105,8 @@ impl FnGen<'_, '_, '_, '_> {
             | Body::Provide(_)
             | Body::ClassCtor(_)
             | Body::ClassFields(_)
-            | Body::Trampoline(_) => true,
+            | Body::Trampoline(_)
+            | Body::Task => true,
         };
         let (captures, env_reg): (&[crate::check::CaptureSpec], Option<u16>) = match self.body {
             Body::Closure(cid) if env_prefix == 1 => {
@@ -119,7 +124,8 @@ impl FnGen<'_, '_, '_, '_> {
             | Body::ClassFields(_)
             | Body::ClassInit(_)
             | Body::ClassMethod { .. }
-            | Body::Trampoline(_) => (&[], None),
+            | Body::Trampoline(_)
+            | Body::Task => (&[], None),
         };
         self.debug_begin_func(&name, synthetic, locals, nparams, captures, env_reg);
         match self.body {
@@ -135,6 +141,7 @@ impl FnGen<'_, '_, '_, '_> {
             Body::ClassMethod { class, slot } => self.gen_class_method(class, slot)?,
             Body::Closure(cid) => self.gen_closure(cid)?,
             Body::Trampoline(idx) => self.gen_trampoline(idx)?,
+            Body::Task => self.gen_task()?,
         }
         let mut debug = self.debug_end_func();
         self.flush_deferred()?;
@@ -311,16 +318,19 @@ impl FnGen<'_, '_, '_, '_> {
             }
             self.release(m);
         }
-        for s in &ck.program.stmts {
-            if matches!(s.kind, StmtKind::Func(_)) {
-                continue;
+        self.with_perm(abi::EXEC_PERM_SPAWN, |this| {
+            for s in &ck.program.stmts {
+                if matches!(s.kind, StmtKind::Func(_)) {
+                    continue;
+                }
+                this.gen_stmt(s)?;
             }
-            self.gen_stmt(s)?;
-        }
-        if let Some(u) = user_init {
-            let r = self.call_func(crate::num::u32_of(u), &[])?;
-            let _ = r;
-        }
+            if let Some(u) = user_init {
+                let r = this.call_func(crate::num::u32_of(u), &[])?;
+                let _ = r;
+            }
+            Ok(())
+        })?;
         self.b.ret(0);
         Ok(())
     }
@@ -329,7 +339,10 @@ impl FnGen<'_, '_, '_, '_> {
         // register 0 holds the raw f32 dt (below `any_base`, never in a root map).
         let dt64 = self.un(Op::F64PromoteF32, 0)?;
         let boxed = self.box_float(dt64)?;
-        self.call_func(crate::num::u32_of(user), &[boxed])?;
+        self.with_perm(abi::EXEC_PERM_SPAWN, |this| {
+            this.call_func(crate::num::u32_of(user), &[boxed])?;
+            Ok(())
+        })?;
         self.b.ret(0);
         Ok(())
     }
@@ -366,12 +379,18 @@ impl FnGen<'_, '_, '_, '_> {
         let obj = self.call_func(new_pos, &[])?;
         self.b.mov(state, obj);
         if let Some(r) = ready_pos {
-            self.call_func(r, &[state, ent])?;
+            self.with_perm(abi::EXEC_PERM_SPAWN, |this| {
+                this.call_func(r, &[state, ent])?;
+                Ok(())
+            })?;
         }
         self.b.ret(state);
         self.b.bind(later);
         if let Some(u) = update_pos {
-            self.call_func(u, &[state, ent, dt])?;
+            self.with_perm(abi::EXEC_PERM_SPAWN, |this| {
+                this.call_func(u, &[state, ent, dt])?;
+                Ok(())
+            })?;
         }
         self.b.ret(state);
         Ok(())

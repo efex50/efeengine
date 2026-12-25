@@ -533,3 +533,13 @@ fn never_panics_on_garbage() {
         let _ = parse(&format!("func f():\n    {src}\n"));
     }
 }
+
+#[test]
+fn await_statement_and_expression_rejection() {
+    let ok = parse("func f():\n    await next_frame()\n    await time.sleep(0.25)\n    await time.next_frame()\n");
+    assert!(ok.diagnostics.is_empty(), "{:?}", ok.diagnostics);
+    for bad in ["var x = await next_frame()\n", "func f():\n    return await next_frame()\n", "func f():\n    await\n"] {
+        let p = parse(bad);
+        assert!(p.diagnostics.iter().any(|d| d.is_error()), "expected error for `{bad}`");
+    }
+}

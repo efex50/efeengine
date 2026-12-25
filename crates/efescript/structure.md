@@ -43,7 +43,7 @@ crates/efescript
 │   ├── prelude.rs       common re-exports (`CaptureHost`, `Host`, `StdHost`)
 │   ├── host.rs          `Host` trait (output, sound), `StdHost` (process stdio; `play_sound` returns `Err`), `CaptureHost` (tests)
 │   ├── host_std/        `StdEnv<H>`, `StdHostEnv<H>`, `StdOptions`, `FsLimits`, `std_registry` (fixed 12 v2 functions), `register_std`, `register_math` (`std.math`); `fs.rs` implements directory-handle-relative `openat`/`fstat` confinement (`O_NOFOLLOW`, `O_NONBLOCK`, no `O_TRUNC` before `fstat`, no check-then-open fallback) with 1 MiB/op and 16 MiB cumulative caps; `tests.rs` holds unit tests
-│   ├── run_buke.rs      standalone `.buke` runner: `BukeLimits`, `BukeRunOptions`, `BukeEnv<H>` (implements `StdHostEnv` + `BukeHost`), `buke_registry` (replaces `buke.print` for shared 1 MiB cap + exact interleaving), `load_buke_path`/`load_buke_source`, `run_buke`, `drive_standalone` (uses `buke_rt::drive_gc`, P12 seam), `trap_report`
+│   ├── run_buke.rs      standalone `.buke` runner: `BukeLimits`, `BukeRunOptions`, `BukeEnv<H>` (implements `StdHostEnv` + `BukeHost` including `TaskState` and monotonic clock), `buke_registry` (replaces `buke.print` for shared 1 MiB cap + exact interleaving and `std.exit` for `Suspend::Exit`), `load_buke_path`/`load_buke_source`, `run_buke`, `drive_standalone` (cooperative task scheduler over `buke_rt::resume_buke`, sleeps until next deadline, shared budget), `trap_report`
 │   ├── run_v2.rs        `load_path`/`load_path_with`/`load_bytes`, `run`/`run_with`/`run_embedded`, trap reports
 │   ├── disasm.rs        `.efvm` -> `.efa` disassembler (`disassemble`, `disassemble_data`); uses `names` section
 │   ├── pack.rs          mod packaging: `pack_dir` -> `Packed` (`.efmod` + `.api` `ApiIndex` fragment), `read_api_input` (`.efapi`/`.efmod`), and re-exports from `efa::mod_folder`
@@ -75,6 +75,7 @@ crates/efescript
     ├── fixtures/            `guest_test.efapi`, `guest_test.api.rs`, `guest_test.efe_api.h`, `guest_mod/`, `guest_c/mod.c`
     ├── pack.rs              `pack_dir`, `.efmod` determinism, manifest checks, `.efapi` fragment output, CLI `pack`/`inspect`/`api-export`
     ├── run_buke.rs          standalone `.buke` CLI and security tests (`run_buke_main_and_init`, `runner_gc`, `runner_budget`, `fs_symlink_escape`, `fs_replace_race`, `fs_special_file_denied`, `stdin_denied`, `no_core_dependency`, output/FS caps, exit codes, bad options, adversarial edge cases)
+    ├── run_buke_tasks.rs    standalone cooperative task tests (`sleep_zero_next_tick`, `standalone_task_exit`, shared budget, per-frame resume cap, runtime permission guards, narrowing across `await`, invalid sleeps, closures, bound methods)
     ├── v2_backtrace.rs      trap backtraces with source lines
     ├── v2_bundle.rs         `bundle` and embedded execution
     ├── v2_cli.rs            CLI options, exit codes, `.efe`/`.efec` rejection
