@@ -86,6 +86,7 @@ pub fn type_text(t: &TypeExpr) -> String {
         TypeKind::Float => "float".into(),
         TypeKind::Bool => "bool".into(),
         TypeKind::Str => "str".into(),
+        TypeKind::Bytes => "bytes".into(),
         TypeKind::Entity => "Entity".into(),
         TypeKind::Vec2 => "Vec2".into(),
         TypeKind::Vec3 => "Vec3".into(),

@@ -137,10 +137,24 @@ pub fn compile(src: &str, file_name: &str, api: &ApiIndex) -> Result<CompiledBuk
 /// Compiles a file module. With a `mod_id` the module may declare `@component` and `@event`
 /// classes (and use them itself) and `@provide` functions.
 pub fn compile_with(src: &str, file_name: &str, api: &ApiIndex, opts: &CompileOptions) -> Result<CompiledBuke, BukeError> {
+    compile_with_mode(src, file_name, api, opts, false)
+}
+
+/// Shared entry point for [`compile_with`] and [`crate::standalone::compile_standalone`].
+pub(crate) fn compile_with_mode(
+    src: &str,
+    file_name: &str,
+    api: &ApiIndex,
+    opts: &CompileOptions,
+    standalone: bool,
+) -> Result<CompiledBuke, BukeError> {
     let mod_id = opts.mod_id.as_deref();
     let (analysis, local) = crate::analyze_in(src, api, None, mod_id);
     let ck = crate::finish(src, analysis)?;
-    compile_checked(src, file_name, api, local.as_ref().unwrap_or(api), mod_id, &ck)
+    if standalone {
+        crate::standalone::validate(src, &ck, mod_id)?;
+    }
+    compile_checked(src, file_name, api, local.as_ref().unwrap_or(api), mod_id, standalone, &ck)
 }
 
 #[expect(clippy::indexing_slicing, reason = "indices were produced from this list, or it was sized to match")]
@@ -153,6 +167,7 @@ fn compile_checked(
     host: &ApiIndex,
     api: &ApiIndex,
     mod_id: Option<&str>,
+    standalone: bool,
     ck: &Checked,
 ) -> Result<CompiledBuke, BukeError> {
     let wrap = |d: Diagnostic| BukeError::compile(src, vec![d]);
@@ -171,6 +186,7 @@ fn compile_checked(
     let script_pos = &link.script_pos;
     let provide_pos = &link.provide_pos;
 
+    let main_plan = if standalone { Some(crate::standalone::prepare_imports(&mut sh, ck).map_err(wrap)?) } else { None };
     // imports: only what is used, in canonical order
     let order = sh.imports.order();
     let final_of: HashMap<u32, u32> = order.iter().enumerate().map(|(i, k)| (*k, crate::num::u32_of(i))).collect();
@@ -226,6 +242,10 @@ fn compile_checked(
     }
     for (k, p) in script_pos.iter().enumerate() {
         exports.push(Export { name: ck.program.scripts[k].class.clone(), kind: ExportKind::Func(nimp.saturating_add(*p)) });
+    }
+    if let Some(plan) = main_plan {
+        let out = crate::standalone::MainOut { functions: &mut functions, exports: &mut exports, roots: &mut roots, names: &mut names };
+        crate::standalone::append_main(src, &mut sh, &final_of, nimp, init_pos, &plan, out)?;
     }
     let mut table = Vec::with_capacity(link.trampolines.len());
     let mut targets = Vec::with_capacity(link.trampolines.len());

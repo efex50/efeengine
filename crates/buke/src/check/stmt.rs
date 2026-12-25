@@ -506,6 +506,10 @@ impl Checker<'_> {
         let Some(last) = path.last() else { return };
         let full = path.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(".");
         let span = path.first().map_or(last.span, |f| f.span.join(last.span));
+        if full == "buke" || full.starts_with("buke.") {
+            self.error(span, "the internal `buke` namespace cannot be imported directly");
+            return;
+        }
         if !self.ns_exists(&full) {
             self.error(span, format!("unknown namespace `{full}`"));
             return;
@@ -520,6 +524,10 @@ impl Checker<'_> {
         let Some(last) = path.last() else { return };
         let base = path.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(".");
         let span = path.first().map_or(last.span, |f| f.span.join(last.span));
+        if base == "buke" || base.starts_with("buke.") {
+            self.error(span, "the internal `buke` namespace cannot be imported directly");
+            return;
+        }
         // a mod that declares only components has no namespace
         if !self.ns_exists(&base) && !items.iter().all(|it| self.mod_component(&base, &it.name.name).is_some()) {
             self.error(span, format!("unknown namespace `{base}`"));

@@ -39,5 +39,6 @@ pub mod lsp;
 mod num;
 pub mod pack;
 pub mod read;
+pub mod run_buke;
 pub mod run_v2;
 pub mod rustgen;

@@ -21,10 +21,16 @@ efevm = { path = "../efevm" }
 efa = { path = "../efa", features = ["wasm", "buke"] }
 efemod = { path = "../efemod", features = ["write"] }
 buke = { path = "../buke" }
+buke-rt = { path = "../buke-rt" }
 toml = "1"
 lsp-server = "0.10"
 lsp-types = "0.97"
 serde_json = "1.0.154"
+cap-std = "4.0.3"
+
+[target.'cfg(unix)'.dependencies]
+# `O_NONBLOCK` and `ENXIO` for the FIFO handling of `std.fs`.
+rustix = { version = "1.1", features = ["fs"] }
 
 [features]
 default = []

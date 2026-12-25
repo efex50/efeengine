@@ -239,6 +239,9 @@ impl Checker<'_> {
     }
 
     fn ns_exists(&self, path: &str) -> bool {
+        if path == "buke" || path.starts_with("buke.") {
+            return false;
+        }
         let prefix = format!("{path}.");
         self.api.namespaces.iter().any(|n| n.name == path || n.name.starts_with(&prefix))
     }

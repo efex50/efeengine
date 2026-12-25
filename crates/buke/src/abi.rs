@@ -428,6 +428,8 @@ pub const TRAP_PROVIDE_RESULT_SIZE: i32 = 11;
 pub const TRAP_PROVIDE_UTF8: i32 = 12;
 /// A dynamic value did not match a declared class type.
 pub const TRAP_TYPE_MISMATCH: i32 = 13;
+/// A standalone `main` function returned a value other than `null` or an `int` fitting signed `i32`.
+pub const TRAP_MAIN_RESULT: i32 = 14;
 
 /// The trap message of `buke.trap(code)`.
 pub fn trap_message(code: i32) -> String {
@@ -445,6 +447,7 @@ pub fn trap_message(code: i32) -> String {
         TRAP_PROVIDE_RESULT_SIZE => "buke: provider returned a negative, oversized or inconsistent str/bytes length".into(),
         TRAP_PROVIDE_UTF8 => "buke: provider returned invalid UTF-8 for a str result".into(),
         TRAP_TYPE_MISMATCH => "buke: value does not match the expected class type".into(),
+        TRAP_MAIN_RESULT => "buke: main must return null or an int fitting signed i32".into(),
         other => format!("buke: trap (code {other})"),
     }
 }
