@@ -18,6 +18,8 @@ mod buke_api;
 mod buke_meta;
 #[cfg(feature = "buke")]
 pub mod buke_rt;
+#[cfg(feature = "buke")]
+mod buke_tasks;
 mod cache;
 mod components;
 mod host;

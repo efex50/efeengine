@@ -10,6 +10,7 @@ mod bytes;
 mod collection;
 mod object;
 mod scalar;
+mod task;
 mod text;
 mod value;
 
@@ -43,5 +44,6 @@ pub fn register_with_owner<H: BukeHost + 'static>(r: &mut HostRegistry<H>, owner
     scalar::register_misc(r)?;
     value::register(r)?;
     object::register(r)?;
-    bytes::register(r)
+    bytes::register(r)?;
+    task::register(r)
 }

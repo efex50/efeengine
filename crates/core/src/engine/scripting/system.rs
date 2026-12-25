@@ -181,7 +181,8 @@ impl ScriptHost {
             let slot = self.modules[idx].as_mut().expect("lane member");
             let Some(export) = slot.repl_call.take() else { continue };
             slot.remaining = slot.budget;
-            let r = self.run_export(id, &export, &[]).map_err(|e| e.to_string());
+            let ctx = Some(super::buke_rt::ExecutionContext::sync_none());
+            let r = self.run_export_with_ctx(id, &export, &[], ctx).map_err(|e| e.to_string());
             self.modules[idx].as_mut().expect("lane member").repl_result = Some(r);
         }
         if !frame {
@@ -195,18 +196,23 @@ impl ScriptHost {
         for &idx in lane {
             let id = ModuleId(idx as u32);
             let name = self.modules[idx].as_ref().expect("lane member").name.clone();
+            #[cfg(feature = "buke")]
+            let mut exhausted = self.run_module_tasks(id);
+            #[cfg(not(feature = "buke"))]
             let mut exhausted = false;
 
-            let frame_sig = check_sig(&self.modules[idx].as_ref().expect("lane member").module, "frame", &[ValType::F32], &[]);
-            match frame_sig {
-                Sig::Ok => {
-                    if let Err(e) = self.run_export(id, "frame", &[dt.to_bits() as u64]) {
-                        exhausted = matches!(e, RunError::OutOfBudget);
-                        self.report(id, "frame", e);
+            if !exhausted {
+                let frame_sig = check_sig(&self.modules[idx].as_ref().expect("lane member").module, "frame", &[ValType::F32], &[]);
+                match frame_sig {
+                    Sig::Ok => {
+                        if let Err(e) = self.run_export(id, "frame", &[dt.to_bits() as u64]) {
+                            exhausted = matches!(e, RunError::OutOfBudget);
+                            self.report(id, "frame", e);
+                        }
                     }
+                    Sig::Mismatch(m) => self.warn_once(format!("frame:{idx}"), format!("[{name}] frame is not run: {m}")),
+                    Sig::Missing => {}
                 }
-                Sig::Mismatch(m) => self.warn_once(format!("frame:{idx}"), format!("[{name}] frame is not run: {m}")),
-                Sig::Missing => {}
             }
 
             for &(_, e) in view.jobs.iter().filter(|j| j.0 == idx as u32) {
@@ -236,8 +242,11 @@ impl ScriptHost {
                         continue;
                     }
                 }
-                let args = [entity_to_bits(e), dt.to_bits() as u64, state as u64];
-                match self.run_export(id, &entry, &args) {
+                #[cfg(feature = "buke")]
+                let run = self.run_script_entry(id, e, &entry, dt, state);
+                #[cfg(not(feature = "buke"))]
+                let run = self.run_export(id, &entry, &[entity_to_bits(e), dt.to_bits() as u64, state as u64]);
+                match run {
                     Ok(r) => {
                         if let Some(&v) = r.first() {
                             self.script_state.push((e, v as i64));
@@ -276,6 +285,21 @@ impl Scripting {
 
     fn run_phase(&mut self, exec: &Executor, frame: bool) {
         let mut view = self.frame.take().expect("Scripting::enter before running scripts");
+        // Explicit reloads (`reload_buke`, `reload_module`) cannot mutate `World` directly;
+        // clear matching `Script.state` before snapshotting so stale handles never reach new code.
+        let reset_ids: Vec<ModuleId> = self
+            .modules
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(i, m)| (m.loaded && std::mem::take(&mut m.state_reset_pending)).then_some(ModuleId(i as u32)))
+            .collect();
+        if !reset_ids.is_empty() {
+            for s in view.world.query_mut::<&mut Script>() {
+                if reset_ids.contains(&s.module) {
+                    s.state = 0;
+                }
+            }
+        }
         view.module_names = self.modules.iter().map(|m| m.name.clone()).collect();
         if frame {
             let mut jobs: Vec<(u32, Entity)> = view.world.query::<(Entity, &Script)>().iter().map(|(e, s)| (s.module.0, e)).collect();

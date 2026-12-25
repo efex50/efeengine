@@ -39,6 +39,8 @@ struct Gen {
 
 /// The one `$dyn` trampoline of every fuzz module, after its three imports and `frame`.
 const DYN_FUNC: u32 = 4;
+/// The no-op `$task` dispatcher `(i64, i64) -> ()` right after `$dyn`.
+const TASK_FUNC: u32 = 5;
 
 /// Real metadata for every module, so garbage also reaches the code behind the lookups: the
 /// vector layouts, a component with every kind of field, a class with a subclass, a `@script`
@@ -73,7 +75,7 @@ fn meta() -> Arc<RuntimeMeta> {
         class(Some(ClassId(0)), ClassKind::Plain, derived),
         class(None, ClassKind::Script, base),
     ];
-    Arc::new(RuntimeMeta { symbols, layouts, classes, targets, ..RuntimeMeta::default() })
+    Arc::new(RuntimeMeta { symbols, layouts, classes, targets, task_dispatcher: Some(TASK_FUNC), ..RuntimeMeta::default() })
 }
 
 impl Gen {
@@ -185,6 +187,10 @@ fn fuzz_module(name: &str, params: &[ValType], results: &[ValType]) -> Module {
     dynf.ret(0);
     let dynf = mb.add_func(FuncType::new([I64, I64], [I64]), dynf);
     assert_eq!(dynf, DYN_FUNC);
+    let mut taskf = FunctionBuilder::new(2);
+    taskf.ret(0);
+    let taskf = mb.add_func(FuncType::new([I64, I64], []), taskf);
+    assert_eq!(taskf, TASK_FUNC);
     mb.table(vec![Some(dynf); 3]);
     mb.finish().unwrap()
 }

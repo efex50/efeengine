@@ -5,6 +5,7 @@ use efevm::{FiberId, Instance};
 
 use crate::heap::{BukeHeap, GC_START_BYTES, GC_START_OBJECTS, HeapObj, R, err};
 use crate::host::BukeHost;
+use crate::task::TaskState;
 
 impl BukeHeap {
     fn mark_bits(&mut self, bits: u64, work: &mut Vec<u32>) {
@@ -24,26 +25,32 @@ impl BukeHeap {
     /// returns how many objects were freed. Weak handles are not followed.
     pub fn collect(&mut self, roots: impl IntoIterator<Item = u64>) -> usize {
         let mut work: Vec<u32> = Vec::new();
+        let mut roots_scanned = 0u64;
         for r in roots {
+            roots_scanned = roots_scanned.saturating_add(1);
             self.mark_bits(r, &mut work);
         }
         for i in 0..self.pinned.len() {
             let Some(&p) = self.pinned.get(i) else { break };
+            roots_scanned = roots_scanned.saturating_add(1);
             self.mark_bits(p, &mut work);
         }
         let mut marked = 0u64;
+        let mut edges = 0u64;
         while let Some(i) = work.pop() {
-            marked += 1;
+            marked = marked.saturating_add(1);
             // Take the object out so its children can be marked through `&mut self`.
             let Some(obj) = self.slots.get_mut(i as usize).and_then(|s| s.obj.take()) else { continue };
             match &obj {
                 HeapObj::List(l) => {
                     for &e in l {
+                        edges = edges.saturating_add(1);
                         self.mark_bits(e, &mut work);
                     }
                 }
                 HeapObj::Dict(d) => {
                     for e in d.entries() {
+                        edges = edges.saturating_add(2);
                         self.mark_bits(e.kbits, &mut work);
                         self.mark_bits(e.val, &mut work);
                     }
@@ -52,21 +59,30 @@ impl BukeHeap {
                 HeapObj::Value { .. } | HeapObj::Int64(_) | HeapObj::Entity(_) | HeapObj::Str(_) | HeapObj::Bytes(_) => {}
                 HeapObj::Instance { fields, .. } => {
                     for &f in fields {
+                        edges = edges.saturating_add(1);
                         self.mark_bits(f, &mut work);
                     }
                 }
                 HeapObj::ScriptInstance { fields, .. } => {
                     for &f in fields {
+                        edges = edges.saturating_add(1);
                         self.mark_bits(f, &mut work);
                     }
                 }
-                HeapObj::Cell { value } => self.mark_bits(*value, &mut work),
+                HeapObj::Cell { value } => {
+                    edges = edges.saturating_add(1);
+                    self.mark_bits(*value, &mut work);
+                }
                 HeapObj::Closure { captures, .. } => {
                     for &c in captures {
+                        edges = edges.saturating_add(1);
                         self.mark_bits(c, &mut work);
                     }
                 }
-                HeapObj::BoundMethod { receiver, .. } => self.mark_bits(*receiver, &mut work),
+                HeapObj::BoundMethod { receiver, .. } => {
+                    edges = edges.saturating_add(1);
+                    self.mark_bits(*receiver, &mut work);
+                }
             }
             if let Some(s) = self.slots.get_mut(i as usize) {
                 s.obj = Some(obj);
@@ -99,7 +115,7 @@ impl BukeHeap {
         self.freed_total += freed as u64;
         self.collections += 1;
         self.pending_gc = false;
-        self.last_gc_cost = marked.saturating_add(n as u64) / 16;
+        self.last_gc_cost = marked.saturating_add(edges).saturating_add(roots_scanned).saturating_add(n as u64) / 16;
         self.rearm();
         freed
     }
@@ -129,17 +145,50 @@ impl BukeHeap {
     }
 }
 
+fn push_fiber_roots<H>(inst: &Instance<H>, fiber: FiberId, maps: &RootMaps, out: &mut Vec<u64>) -> Option<()> {
+    let frames = inst.fiber_frames(fiber)?;
+    for f in &frames {
+        let regs = maps.sites.get(&(f.func, f.pc))?;
+        for &r in regs {
+            out.push(*f.regs.get(r as usize)?);
+        }
+    }
+    Some(())
+}
+
 /// Every root of the fiber (registers named by the maps at each frame's site, the maps'
 /// globals), or `None` if a frame has no map entry.
 pub fn gather_roots<H>(inst: &Instance<H>, fiber: FiberId, maps: Option<&RootMaps>) -> Option<Vec<u64>> {
     let maps = maps?;
-    let frames = inst.fiber_frames(fiber)?;
     let mut roots = Vec::new();
-    for f in &frames {
-        let regs = maps.sites.get(&(f.func, f.pc))?;
-        for &r in regs {
-            roots.push(*f.regs.get(r as usize)?);
+    push_fiber_roots(inst, fiber, maps, &mut roots)?;
+    for &g in &maps.globals {
+        roots.push(inst.global(g)?);
+    }
+    Some(roots)
+}
+
+/// Complete GC root set for a module (§8.6): active fiber frames, every waiting and
+/// ready-but-unresumed fiber in `tasks`, queued/ready/staged spawn callables and argument lists,
+/// strong `TaskOwner::Script.state` handles (including the active owner), and VM globals once.
+///
+/// Returns `None` if `maps` is missing or any fiber lacks a root map entry at any frame.
+pub fn gather_all_roots<H>(
+    inst: &Instance<H>,
+    active_fiber: FiberId,
+    tasks: Option<&TaskState>,
+    maps: Option<&RootMaps>,
+) -> Option<Vec<u64>> {
+    let maps = maps?;
+    let mut roots = Vec::new();
+    push_fiber_roots(inst, active_fiber, maps, &mut roots)?;
+    if let Some(tasks) = tasks {
+        for f in tasks.iter_fibers() {
+            if f != active_fiber {
+                push_fiber_roots(inst, f, maps, &mut roots)?;
+            }
         }
+        tasks.push_root_handles(&mut roots);
     }
     for &g in &maps.globals {
         roots.push(inst.global(g)?);
@@ -148,8 +197,8 @@ pub fn gather_roots<H>(inst: &Instance<H>, fiber: FiberId, maps: Option<&RootMap
 }
 
 /// Called on `Exit::Yield`. If the yield is a collection request of the running heap, collects
-/// (or skips, when the root maps do not cover every frame) and returns the budget units to
-/// charge; `None` for any other yield.
+/// (or skips, when root maps do not cover every frame of every live fiber) and returns the budget
+/// units to charge; `None` for any other yield.
 ///
 /// `extra_roots` is only called when a collection is pending, before borrowing the heap mutably.
 pub fn gc_at_yield<H: BukeHost>(inst: &Instance<H>, fiber: FiberId, host: &mut H, extra_roots: impl FnOnce(&H) -> Vec<u64>) -> Option<u64> {
@@ -158,8 +207,9 @@ pub fn gc_at_yield<H: BukeHost>(inst: &Instance<H>, fiber: FiberId, host: &mut H
     }
     let extra = extra_roots(host);
     let maps = host.buke_roots();
+    let gathered = gather_all_roots(inst, fiber, host.buke_tasks_ref(), maps.as_deref());
     let heap = host.buke_heap().ok().filter(|h| h.gc_pending())?;
-    match gather_roots(inst, fiber, maps.as_deref()) {
+    match gathered {
         Some(mut roots) => {
             roots.extend(extra);
             heap.collect(roots);

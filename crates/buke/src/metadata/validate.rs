@@ -100,6 +100,35 @@ pub fn validate_for_module(meta: &RuntimeMeta, module: &Module) -> Result<(), St
     for (i, target) in meta.targets.iter().enumerate() {
         validate_target_for_module(i, target, data, nimp)?;
     }
+    if let Some(func) = meta.task_dispatcher {
+        validate_task_dispatcher_for_module(func, data, nimp)?;
+    } else if module_calls_buke_import(module, "task_spawn") {
+        // Check actual call sites rather than imports alone so eager importers (the REPL) pass.
+        return Err("metadata: module calls `buke.task_spawn` but has no $task dispatcher".into());
+    }
+    Ok(())
+}
+
+fn module_calls_buke_import(module: &Module, name: &str) -> bool {
+    let data = module.data();
+    let Some(imp_idx) = data.imports.iter().position(|i| i.namespace == "buke" && i.name == name) else {
+        return false;
+    };
+    let target = crate::num::u32_of(imp_idx);
+    data.functions.iter().any(|f| f.code.iter().any(|inst| inst.op == efevm::Op::Call && inst.a == target))
+}
+
+fn validate_task_dispatcher_for_module(func: u32, data: &efevm::ModuleData, nimp: u32) -> Result<(), String> {
+    if func < nimp {
+        return Err(format!("metadata: task dispatcher function {func} is an import, not a defined function"));
+    }
+    let Some(fty) = data.func_type(func) else {
+        return Err(format!("metadata: task dispatcher function {func} out of range"));
+    };
+    let is_task_sig = fty.params.as_ref() == [ValType::I64, ValType::I64] && fty.results.is_empty();
+    if !is_task_sig {
+        return Err(format!("metadata: task dispatcher function {func} has incompatible signature {fty}, expected (i64, i64) -> ()"));
+    }
     Ok(())
 }
 

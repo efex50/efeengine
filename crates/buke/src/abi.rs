@@ -309,6 +309,7 @@ pub const META_REQUIRED_FUNCS: &[&str] = &[
     "closure_new",
     "resolve_call",
     "resolve_attr_call",
+    "task_spawn",
 ];
 
 /// Whether `buke.<name>` requires `BKRM` v2 runtime metadata (checks [`META_REQUIRED_FUNCS`]).
@@ -403,6 +404,10 @@ define_host_funcs! {
     "bytes_import", &[A, A], &[A], 0b001;
     "bytes_export", &[A, A, A], &[A], 0;
     "bytes_update", &[A, A, A], &[], 0;
+    // B5.1 cooperative tasks (appended so earlier indices stay put)
+    "task_spawn", &[A, A], &[], 0;
+    "sleep", &[ValType::F64], &[], 0;
+    "next_frame", &[], &[], 0;
 }
 
 /// `buke.trap` codes: failures of generated code that have no host function with a fitting
@@ -578,7 +583,7 @@ mod tests {
 
     #[test]
     fn host_table() {
-        assert_eq!(HOST_FUNCS.len(), 72);
+        assert_eq!(HOST_FUNCS.len(), 75);
         let mut names: Vec<_> = HOST_FUNCS.iter().map(|d| d.name).collect();
         names.sort_unstable();
         names.dedup();
@@ -597,6 +602,9 @@ mod tests {
         assert_eq!(host_sig("bytes_import"), Some((&[A, A][..], &[A][..])));
         assert_eq!(host_sig("bytes_export"), Some((&[A, A, A][..], &[A][..])));
         assert_eq!(host_sig("bytes_update"), Some((&[A, A, A][..], &[][..])));
+        assert_eq!(host_sig("task_spawn"), Some((&[A, A][..], &[][..])));
+        assert_eq!(host_sig("sleep"), Some((&[ValType::F64][..], &[][..])));
+        assert_eq!(host_sig("next_frame"), Some((&[][..], &[][..])));
         assert_eq!(host_sig("nope"), None);
     }
 
@@ -675,6 +683,9 @@ mod tests {
             "bytes_import",
             "bytes_export",
             "bytes_update",
+            "task_spawn",
+            "sleep",
+            "next_frame",
         ];
         fn expected_result_is_any(name: &str, j: usize) -> bool {
             matches!(

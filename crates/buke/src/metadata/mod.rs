@@ -45,6 +45,9 @@ pub struct RuntimeMeta {
     pub layouts: Vec<ValueLayout>,
     pub classes: Vec<ClassDesc>,
     pub targets: Vec<CallTarget>,
+    /// Absolute function index of the generated non-exported `$task: (i64, i64) -> ()` dispatcher.
+    /// `None` when the module does not use tasks (and when decoding older `BKRM` v2 metadata).
+    pub task_dispatcher: Option<u32>,
 }
 
 impl RuntimeMeta {

@@ -1213,6 +1213,9 @@ pub fn registry() -> HostRegistry<Heap> {
             _ => trap("not bytes"),
         }
     });
+    reg(&mut r, "task_spawn", |_h, _c, _a, _| trap("tasks are not supported in the compiler test stub"));
+    reg(&mut r, "sleep", |_h, _c, _a, _| trap("tasks are not supported in the compiler test stub"));
+    reg(&mut r, "next_frame", |_h, _c, _a, _| trap("tasks are not supported in the compiler test stub"));
 
     // engine.test.*
     r.register(

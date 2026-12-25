@@ -388,6 +388,64 @@ impl BukeHeap {
         }
     }
 
+    /// Validates `task_spawn(callable, argv)` arguments without allocating.
+    ///
+    /// Rejects weak handles, `null`, stale handles, non-callables, non-`List` argument containers
+    /// (including `@script` instances) and callables whose target metadata does not match.
+    pub fn validate_task_args(&mut self, callable: u64, argv: u64, meta: &RuntimeMeta) -> R<()> {
+        use buke::metadata::ContextKind;
+        self.charge = self.charge.saturating_add(1);
+        match decode(argv) {
+            Value::Obj { slot, gen_ } if matches!(self.live(slot, gen_), Some(HeapObj::List(_))) => {}
+            Value::Obj { slot, gen_ } if self.live(slot, gen_).is_none() => return stale(),
+            _ => return err("task argv must be a list"),
+        }
+        match decode(callable) {
+            Value::Func { table, arity } => {
+                let Some(desc) = usize::try_from(table).ok().and_then(|i| meta.targets.get(i)) else {
+                    return err(format!("unknown call target {table}"));
+                };
+                if desc.context != ContextKind::None {
+                    return err(format!("call target {table} requires a closure or receiver context"));
+                }
+                if arity != desc.max_args {
+                    return err(format!("forged function arity for target {table}: expected {}, got {arity}", desc.max_args));
+                }
+                Ok(())
+            }
+            Value::Obj { slot, gen_ } => match self.live(slot, gen_) {
+                Some(HeapObj::Closure { target, captures }) => {
+                    let Some(desc) = usize::try_from(target.0).ok().and_then(|i| meta.targets.get(i)) else {
+                        return err(format!("unknown call target {}", target.0));
+                    };
+                    if desc.context != ContextKind::Closure || usize::from(desc.captures) != captures.len() {
+                        return err(format!("invalid closure target {}", target.0));
+                    }
+                    Ok(())
+                }
+                Some(HeapObj::BoundMethod { receiver, target }) => {
+                    let Some(desc) = usize::try_from(target.0).ok().and_then(|i| meta.targets.get(i)) else {
+                        return err(format!("unknown call target {}", target.0));
+                    };
+                    if desc.context != ContextKind::Receiver || desc.captures != 0 {
+                        return err(format!("invalid method target {}", target.0));
+                    }
+                    match decode(*receiver) {
+                        Value::Obj { slot: rs, gen_: rg }
+                            if matches!(self.live(rs, rg), Some(HeapObj::Instance { .. } | HeapObj::ScriptInstance { .. })) =>
+                        {
+                            Ok(())
+                        }
+                        _ => err("bound method receiver is invalid or stale"),
+                    }
+                }
+                Some(_) => err("task callable must be a function, closure or bound method"),
+                None => stale(),
+            },
+            _ => err("task callable must be a function, closure or bound method"),
+        }
+    }
+
     // ---- scalars -----------------------------------------------------------------------
 
     /// Boxes an `i64`: a small int when it fits, else an `Int64` cell.

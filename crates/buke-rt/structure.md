@@ -19,9 +19,10 @@ crates/buke-rt/
 ├── Cargo.toml
 ├── structure.md
 ├── src/
-│   ├── lib.rs              Public re-exports (`buke::abi::*`, heap types, `ClassEntry`, `ClassTables`, `InspectTarget`, `inspect_*`, `InspectedValue`, `InspectedChild`, `MAX_INSPECT_*`, `BukeHost`, `drive_gc`, `gc_at_yield`, `gather_roots`, `register*`)
-│   ├── host.rs             `BukeHost` trait, generic registration/charge helpers (`call`, `reg`, `any`, `unit`, `boolean`), `drive_gc`
-│   ├── gc.rs               Mark-sweep collector (`collect`, `skip_collection`, `last_gc_cost`, `weak_of`) tracing lists, dicts, instances, script instances, cells, closures and bound methods; `gather_roots`, `gc_at_yield`
+│   ├── lib.rs              Public re-exports (`buke::abi::*`, heap types, `ClassEntry`, `ClassTables`, `InspectTarget`, `inspect_*`, `InspectedValue`, `InspectedChild`, `MAX_INSPECT_*`, `BukeHost`, `drive_gc`, `gc_at_yield`, `gather_roots`, `gather_all_roots`, `TaskState`, `TaskLimits`, `TaskOwner`, `ExecPerm`, `ExecutionContext`, `Wake`, `Suspend`, `WaitingFiber`, `QueuedSpawn`, `ReadyItem`, `ActiveTask`, `DriveOutcome`, `compute_sleep_wake`, `resume_buke`, `register*`)
+│   ├── host.rs             `BukeHost` trait (including optional `buke_tasks`, `buke_tasks_ref`, `buke_now`), generic registration/charge helpers (`call`, `reg`, `any`, `unit`, `boolean`), `drive_gc`
+│   ├── gc.rs               Mark-sweep collector (`collect`, `skip_collection`, `last_gc_cost` charging scanned roots, visited edges and slots, `weak_of`) tracing lists, dicts, instances, script instances, cells, closures and bound methods; `gather_roots`, `gather_all_roots` (all waiting/ready fibers, queued/staged/ready spawns, strong owner states, globals once), `gc_at_yield`
+│   ├── task.rs             Cooperative task scheduler state (`TaskState`, `TaskLimits`, `ExecPerm`, `ExecutionContext`, `Wake`, `Suspend`, `WaitingFiber`, `QueuedSpawn`, `ReadyItem`, `ActiveTask`), duration validation (`compute_sleep_wake`), rooted ready batch, owner cancellation, stack-limit checks via `fiber_frames`, unified GC + wait/exit resume loop (`resume_buke`)
 │   ├── inspect.rs          Read-only bounded debugger inspector (`inspect_value`, `inspect_location`, `inspect_local`, `inspect_global`, `inspect_unavailable`): depth 4, 64 children, 16 KiB text, cycle detection, stale/dead-weak/unavailable reporting, strict declared-type decoding for raw/vector/struct/capture/global locations
 │   ├── api/
 │   │   ├── mod.rs          `NS`, `NS_VERSION`, `DEFAULT_OWNER`, `register`, `register_with_owner`
@@ -30,9 +31,10 @@ crates/buke-rt/
 │   │   ├── collection.rs   `eq`, `binop`, `unop`, generic container helpers, `list_*`, `dict_*` (passes `buke_meta()` for boxed-value equality)
 │   │   ├── value.rs        `value_box`, `value_unpack`, `value_layout`, `value_marshal`, `get_attr` (values, instances and bound methods), `with_attr`
 │   │   ├── object.rs       `new_obj`, `get_slot`, `set_slot`, `set_attr`, `is_instance`, `is_type`, `resolve_method`, `bind_method`, `cell_*`, `closure_*`, `resolve_call`, `resolve_attr_call`
-│   │   └── bytes.rs        `bytes_new`, `bytes_from_str`, `bytes_import`, `bytes_export`, `bytes_update` (checked lengths, quotas, charges, no partial writes)
+│   │   ├── bytes.rs        `bytes_new`, `bytes_from_str`, `bytes_import`, `bytes_export`, `bytes_update` (checked lengths, quotas, charges, no partial writes)
+│   │   └── task.rs         `task_spawn`, `sleep`, `next_frame` (permission checks, duration validation, strong-handle checks, deterministic limits, no clock/thread access)
 │   ├── heap/
-│   │   ├── mod.rs          `BukeHeap` (including `Arc::ptr_eq`-keyed `ClassTables` cache), `BukeQuota`, `BukeStats`, `HeapObj` (`Value`, `Instance`, `ScriptInstance`, `Cell`, `Closure`, `BoundMethod`), `Slot`, `OUTPUT_CAP`, allocation, quotas, pins, output buffer, scalars
+│   │   ├── mod.rs          `BukeHeap` (including `Arc::ptr_eq`-keyed `ClassTables` cache and `validate_task_args`), `BukeQuota`, `BukeStats`, `HeapObj` (`Value`, `Instance`, `ScriptInstance`, `Cell`, `Closure`, `BoundMethod`), `Slot`, `OUTPUT_CAP`, allocation, quotas, pins, output buffer, scalars
 │   │   ├── bytes.rs        `bytes` allocation, UTF-8 encoding, import/export (no partial writes on overflow), atomic update, `0..=255` indexed writes
 │   │   ├── value.rs        Boxed value storage, lane-buffer checks, layout lookup, `value_marshal`, IEEE equality, bounded formatting, `value_get_attr`/`value_with_attr`
 │   │   ├── object.rs       `ClassTables`/`ClassEntry` validation and lookup cache, instance/cell/closure/bound-method operations, `is_instance`/`is_type`, `get_attr` dispatch, dynamic call resolvers, read-only P13 inspection helpers (`InspectTarget`, `inspect_any`, `class_name`, `field_name`, `target_method_name`, `inspect_children`)
@@ -47,7 +49,8 @@ crates/buke-rt/
     ├── runtime.rs          Standalone `BukeHost` tests: ABI descriptor parity, `drive_gc`, budget exhaustion, non-GC yield, missing roots, `allow_gc_collect`, error-path charging
     ├── values.rs           Standalone `buke_meta()` tests: `value_f64_precision`, `value_opaque_roundtrip`, `value_nan_equality`, `raw_lanes_are_not_roots`, formatting/quota, malformed inputs
     ├── objects.rs          Standalone object/callable/resolver tests: `closure_cycle_collected`, `bound_receiver_survives`, `script_self_list_compat`, `forged_target_traps`, `drive_gc` context rooting, inspection helpers, malformed inputs for every host function
-    └── inspect.rs          P13b inspector tests: `inspect_cycle_bounded`, depth/children/text caps, vectors/structs/optional structs/opaque arrays, captures/cells/globals/stale/weak, garbage registers and read-only invariants
+    ├── inspect.rs          P13b inspector tests: `inspect_cycle_bounded`, depth/children/text caps, vectors/structs/optional structs/opaque arrays, captures/cells/globals/stale/weak, garbage registers and read-only invariants
+    └── tasks.rs            P11 standalone task tests: `sleep` duration validation, `task_spawn` strong-handle/meta/perm/limit checks, GC + wait at same safepoint, missing waiter root map skipping, stack limits, `std.exit` yield, GC root/edge cost charging
 ```
 
 ## 3. Core Architecture

@@ -266,7 +266,15 @@ fn compile_checked(
     };
     let module = Module::new(md).map_err(|e| internal_error(src, format!("the generated module does not verify: {e}")))?;
     debug.globals = codegen::debug::build_globals(ck, api, &mut debug.layouts);
-    let metadata = Arc::new(RuntimeMeta { roots: roots.clone(), symbols: sh.symbols, layouts: sh.layouts, classes, targets });
+    let metadata = Arc::new(RuntimeMeta {
+        roots: roots.clone(),
+        symbols: sh.symbols,
+        layouts: sh.layouts,
+        classes,
+        targets,
+        // Emitted only when `task_spawn` is used (wired by P12).
+        task_dispatcher: None,
+    });
     metadata.validate_for_module(&module).map_err(|e| internal_error(src, format!("generated metadata failed validation: {e}")))?;
     Ok(CompiledBuke { module, roots, metadata, debug: Arc::new(debug), components: mod_decls::components(&ck.program) })
 }

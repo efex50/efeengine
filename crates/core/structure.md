@@ -111,8 +111,9 @@ crates/core
 │       │   ├── load.rs             `Engine::load`, `load_input`, `LoadInput`, `Loaded`, `LoadError`, `ModSource`, `ModItem`, `ModBody`, native `DirSource`, `AssetHandler` (`check_package`, `commit_granted` defaults)
 │       │   ├── reload.rs           `reload_mods`, `reload_mod`, `unload_mods`, transitive dependent swap & rollback
 │       │   ├── cache.rs            `ScriptCache`, `CacheConfig`, `CacheDir`, `CacheStats`, `CACHE_FORMAT` (memory + persistent `.efvm`/`.deps` caches: `cache/disk.rs` verification, `cache/disk/files.rs` native files, `cache/store.rs` a prewarmed `UserStorage`; unit tests in `cache/tests.rs`)
-│       │   ├── buke_meta.rs     # `module.roots` (BKRM v1/v2) decoding, validation and the hot reload that checks it first
-│       │   ├── buke_rt.rs          thin adapter over `buke-rt`: re-exports, `BukeHost` for `ScriptHost`, `Script.state` roots, `drive_host_gc`, log flushing, `Scripting` accessors
+│       │   ├── buke_meta.rs     # `module.roots` (BKRM v1/v2) decoding, validation, `load_module_with_meta`, `reload_module_with_meta` and hot reload checking metadata first
+│       │   ├── buke_rt.rs          thin adapter over `buke-rt`: re-exports, `BukeHost` (heap, roots, meta, tasks, logical time) for `ScriptHost`, `Script.state` roots, `drive_host_gc`, log flushing, `Scripting` accessors
+│       │   ├── buke_tasks.rs       thin adapter for cooperative tasks (§8.3-§8.7): `SlotTasks`, `module_uses_tasks` (call-site check), `run_module_tasks` (cancel invalid owners, rooted ready batch, shared budget), `run_script_entry` (staged spawns), `drive_host_buke`
 │       │   ├── buke_api.rs         thin adapter calling `buke_rt::register_with_owner(r, OWNER)` (`buke` namespace v1, owner `engine`)
 │       │   └── repl.rs             `ReplSession` (session-owned heap moved into `$repl` while an eval runs, pinned session `Dict`), `eval(cx, src)` / `eval_engine(engine, src)`
 │       ├── window
@@ -131,6 +132,7 @@ crates/core
     ├── buke_fuzz.rs                Büke frontend and codegen fuzzing
     ├── buke_gc.rs                  `BukeHeap` quotas and the yield-triggered precise GC
     ├── buke_rt_parity.rs           `runtime_engine_parity`: standalone `buke-rt` vs `Engine` (interpreter and JIT)
+    ├── buke_tasks.rs               P11 cooperative task and lifecycle tests (GC roots, ready batch, frame ordering, shared budget, script cancellation, reloads, permissions, paused time, caps, missing waiter maps, interpreter/JIT)
     ├── buke_repl.rs                `ReplSession` evaluations across inputs
     ├── change_detection.rs         `Changed`/`Added` via `Ctx::query` & `ParCtx::query`, command ticks, `engine.world.changed`/`tick`
     ├── components_derive.rs        `#[script_component]` and `#[derive(Component)]`

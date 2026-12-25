@@ -37,6 +37,21 @@ pub trait BukeHost {
     fn allow_gc_collect(&self) -> bool {
         true
     }
+
+    /// The running module's cooperative task scheduler state (`None` disables task host calls).
+    fn buke_tasks(&mut self) -> Option<&mut crate::task::TaskState> {
+        None
+    }
+
+    /// Read-only view of the running module's cooperative task scheduler state.
+    fn buke_tasks_ref(&self) -> Option<&crate::task::TaskState> {
+        None
+    }
+
+    /// Current logical time in seconds used by `buke.sleep`.
+    fn buke_now(&self) -> f64 {
+        0.0
+    }
 }
 
 /// Runs `f` on the running module's heap; charges the O(n) work it did (including on error paths)

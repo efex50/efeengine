@@ -9,8 +9,9 @@ use std::sync::Arc;
 use efevm::{Exit, FiberId, Instance, Trap};
 
 pub use ::buke_rt::{
-    BukeHeap, BukeHost, BukeQuota, BukeStats, DictEntry, DictKey, DictObj, HeapObj, OUTPUT_CAP, drive_gc, gather_roots, gc_at_yield,
-    register, register_with_owner,
+    ActiveTask, BukeHeap, BukeHost, BukeQuota, BukeStats, DictEntry, DictKey, DictObj, DriveOutcome, ExecPerm, ExecutionContext, HeapObj,
+    NS, OUTPUT_CAP, QueuedSpawn, ReadyItem, Suspend, TaskLimits, TaskOwner, TaskState, WaitingFiber, Wake, drive_gc, gather_all_roots,
+    gather_roots, gc_at_yield, register, register_with_owner, resume_buke,
 };
 pub use buke::abi::*;
 
@@ -39,6 +40,20 @@ impl BukeHost for ScriptHost {
 
     fn allow_gc_collect(&self) -> bool {
         !self.current_module().is_some_and(|id| self.is_mod(id))
+    }
+
+    fn buke_tasks(&mut self) -> Option<&mut ::buke_rt::TaskState> {
+        let id = self.current?;
+        Some(&mut self.modules.get_mut(id.0 as usize).and_then(Option::as_mut)?.buke_tasks.tasks)
+    }
+
+    fn buke_tasks_ref(&self) -> Option<&::buke_rt::TaskState> {
+        let id = self.current?;
+        Some(&self.modules.get(id.0 as usize).and_then(Option::as_ref)?.buke_tasks.tasks)
+    }
+
+    fn buke_now(&self) -> f64 {
+        self.frame.time.elapsed()
     }
 }
 
@@ -74,7 +89,7 @@ pub(crate) fn drive_host_gc(inst: &mut Instance<ScriptHost>, fiber: FiberId, hos
 
 /// The `Script.state` values of module `id` that are strong heap handles: the snapshot's (the
 /// states at the start of the phase) and this lane's pending ones (not merged yet).
-fn script_state_roots(host: &ScriptHost, id: ModuleId) -> Vec<u64> {
+pub(crate) fn script_state_roots(host: &ScriptHost, id: ModuleId) -> Vec<u64> {
     use super::Script;
     let is_handle = |v: i64| matches!(decode(v as u64), Value::Obj { .. });
     let mut out: Vec<u64> =
