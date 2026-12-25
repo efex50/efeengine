@@ -21,6 +21,9 @@ fn on_off(name: &str, on: bool) -> String {
     format!("{name}: {}", if on { "on" } else { "off" })
 }
 
+/// Resource: the counts last written to the log.
+struct Logged(String);
+
 /// Build the panel. Needs the UI plugin.
 pub fn build(ui: &mut UiTree) -> Panel {
     let layer = ui.layer("viewer", Layer::top_left(0).offset(8.0, 8.0));
@@ -89,6 +92,11 @@ pub fn refresh(cx: &mut Ctx<'_>) {
         Some(s) => format!("Drawn {}, culled {}, draws {}", s.instances, s.culled_parts, s.draw_calls),
         None => "Drawn -, culled -".into(),
     };
+    // for the console and the browser tests, when it changes, with or without a panel
+    if cx.resources.get::<Logged>().is_none_or(|l| l.0 != counts) {
+        global_info(&format!("[model_viewer] {counts}"));
+        cx.resources.insert(Logged(counts.clone()));
+    }
     let fetched = {
         let fetched = cx.resources.get::<remote::Fetched>();
         remote::state_line(cx.resources.get::<Assets3D>().as_deref(), fetched.as_deref())
@@ -102,10 +110,7 @@ pub fn refresh(cx: &mut Ctx<'_>) {
     ui.set_text(state_id, state);
     ui.set_text(fetched_id, fetched);
     // for the console and the browser tests, when it changes
-    if ui.text_of(counts_id) != Some(counts.as_str()) {
-        global_info(&format!("[model_viewer] {counts}"));
-        ui.set_text(counts_id, counts);
-    }
+    ui.set_text(counts_id, counts);
     ui.set_text(pause, if paused { "Resume" } else { "Pause" });
     ui.set_text(sun_id, on_off("Sun", sun));
     ui.set_text(lamp_id, on_off("Lamp", lamp));

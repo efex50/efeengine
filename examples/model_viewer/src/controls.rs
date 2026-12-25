@@ -10,13 +10,15 @@ pub struct Controls {
     pub freeze: Option<f64>,
     /// The asset to load, empty for none.
     pub fetch: String,
-    /// The engine-drawn UI instead of iced or HTML, the same pixels natively and in a browser.
+    /// The engine-drawn UI instead of iced or HTML (`ui=fallback`).
     pub fallback_ui: bool,
+    /// No panel (`ui=none`): the frame is then the same natively and in a browser, whose fonts differ.
+    pub panel: bool,
 }
 
 impl Default for Controls {
     fn default() -> Self {
-        Self { freeze: None, fetch: FETCHED.to_owned(), fallback_ui: false }
+        Self { freeze: None, fetch: FETCHED.to_owned(), fallback_ui: false, panel: true }
     }
 }
 
@@ -27,7 +29,8 @@ impl Controls {
         Self {
             freeze: get("freeze").and_then(|v| v.parse().ok()).filter(|v: &f64| v.is_finite()),
             fetch: get("fetch").unwrap_or(default.fetch),
-            fallback_ui: get("ui").is_some_and(|v| v == "fallback"),
+            fallback_ui: get("ui").is_some_and(|v| v == "fallback" || v == "none"),
+            panel: get("ui").is_none_or(|v| v != "none"),
         }
     }
 

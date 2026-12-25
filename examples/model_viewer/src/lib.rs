@@ -157,7 +157,9 @@ pub fn install_with(engine: &mut Engine, controls: &Controls) {
     if let Some(fetched) = fetched {
         engine.insert_resource(fetched);
     }
-    if let Some(panel) = engine.resources_mut().get_mut::<UiTree>().map(panel::build) {
+    if controls.panel
+        && let Some(panel) = engine.resources_mut().get_mut::<UiTree>().map(panel::build)
+    {
         engine.insert_resource(panel);
     }
     engine.add_system(Stage::Update, panel::clicks);
