@@ -5,7 +5,7 @@ sections 0 and 14 win over the rest.
 
 **State:** importer, asset store, preparation, plugin and forward renderer are in place, with
 directional shadows (4B.6), a skybox (4B.9) and skinned and animated models (4B.10).
-`examples/model_viewer` uses none of the last three yet.
+`examples/model_viewer` uses all of them. The user guide is `docs/RENDER3D.md`.
 
 ## Modules and owners
 
@@ -85,6 +85,9 @@ an image's chunks or 128 KiB of its rows (`efeengine_core::render::PngDecoder`).
 - Limits: `skins`, `joints`, `clips`, `channels`, `keyframes` (summed over channels, so shared
   accessors cannot expand past it). Untrusted 64 / 128 / 256 / 4096 / 500,000; trusted 1024 / 128
   / 4096 / 65,536 / 4,000,000. Chains of joints also count against `node_depth` (64 untrusted).
+- `skinned_vertices` (1,000,000 untrusted, 16,000,000 trusted) bounds the vertices of a skinned
+  mesh times the skins that draw it: `SkinData::new` goes over each of those on the thread that
+  publishes the model, so a large mesh under many skins would stall a frame.
 - A file without skins and animations gives the same model as before, with `Rig` empty.
 
 ## Asset store (`assets/`)

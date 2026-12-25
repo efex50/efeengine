@@ -442,3 +442,40 @@ fn check(model: &ModelAsset) {
         assert!(channel.times.windows(2).all(|w| w[0] < w[1]) && channel.times.iter().all(|t| t.is_finite()));
     }
 }
+
+/// One mesh drawn under `skins` skins (copies of its own), and once more under the first.
+fn under_skins(mesh_sides: u32, skins: u32) -> Glb {
+    let mut glb = Glb::parse(&fixtures::write_glb(&fixtures::chain(32, mesh_sides)));
+    let skin = glb.json["skins"][0].clone();
+    for n in 1..=skins {
+        let used = if n < skins {
+            glb.json["skins"].as_array_mut().unwrap().push(skin.clone());
+            n
+        } else {
+            0
+        };
+        let node = glb.push("nodes", json!({ "mesh": 0, "skin": used }));
+        glb.json["scenes"][0]["nodes"].as_array_mut().unwrap().push(json!(node));
+    }
+    glb
+}
+
+/// Publishing a model visits every vertex once per skin that draws it, on the calling thread.
+#[test]
+fn a_mesh_under_many_skins_is_bounded() {
+    let vertices = fixtures::chain(32, 255).geometries[0].vertices.len() as u32;
+    let base = ImportLimits::untrusted();
+    let limits = |skinned_vertices| ImportLimits { skinned_vertices, ..base };
+    // four skins, the first of them twice: four passes over the mesh
+    let glb = under_skins(255, 4);
+    import_glb(&glb.bytes(), &limits(4 * vertices)).unwrap();
+    let e = error(&glb, &limits(4 * vertices - 1));
+    assert!(matches!(e.kind, Kind::Limit { what: "skinned vertices", value, .. } if value == u64::from(4 * vertices)), "{e}");
+
+    // a small file that would cost over a million: refused by the preset for outside input
+    let glb = under_skins(255, 64);
+    assert!(64 * vertices > base.skinned_vertices && glb.bytes().len() < 2 << 20);
+    let e = error(&glb, &base);
+    assert!(matches!(e.kind, Kind::Limit { what: "skinned vertices", limit: 1_000_000, .. }), "{e}");
+    assert!(import_glb(&glb.bytes(), &ImportLimits::trusted()).is_ok());
+}

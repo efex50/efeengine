@@ -29,6 +29,9 @@ pub struct ImportLimits {
     pub channels: u32,
     /// Key times over all channels.
     pub keyframes: u32,
+    /// Vertices of a skinned mesh times the skins that draw it, summed over meshes. Publishing
+    /// visits each of those on the calling thread (`SkinData::new`).
+    pub skinned_vertices: u32,
     /// Width and height of an image.
     pub image_dimension: u32,
     /// Decoded RGBA over all images.
@@ -60,6 +63,7 @@ impl ImportLimits {
             clips: 256,
             channels: 4096,
             keyframes: 500_000,
+            skinned_vertices: 1_000_000,
             image_dimension: 2048,
             decoded_image_bytes: 32 << 20,
             model_bytes: 64 << 20,
@@ -88,6 +92,7 @@ impl ImportLimits {
             clips: 4096,
             channels: 65_536,
             keyframes: 4_000_000,
+            skinned_vertices: 16_000_000,
             image_dimension: 8192,
             decoded_image_bytes: 512 << 20,
             model_bytes: 768 << 20,

@@ -2,6 +2,7 @@
 //! JSON. What passes is cut down to what is imported and only then given to `gltf`, which panics
 //! on much of what is rejected here (design section 14, probe 6).
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use serde_json::Value;
@@ -579,6 +580,17 @@ pub(super) fn check(root: &mut Value, bin_len: usize, limits: &ImportLimits, war
         }
         if sizes.get(mesh).is_some_and(|m| m.iter().any(|p| p.skin.is_none())) {
             return Err(invalid(Location::Node(id(node.source)), "a skinned mesh without joints and weights"));
+        }
+    }
+    // publishing goes over a mesh's vertices once for every skin that draws it
+    let mut drawn = BTreeSet::new();
+    let mut skinned_vertices = 0u64;
+    for (n, node) in (0u32..).zip(&nodes) {
+        let (Some(skin), Some(mesh)) = (rig.skin_of(n), node.mesh) else { continue };
+        if drawn.insert((mesh, skin)) {
+            let in_mesh = sizes.get(mesh).map_or(0, |m| m.iter().fold(0u64, |sum, p| sum.saturating_add(p.vertices)));
+            skinned_vertices = skinned_vertices.saturating_add(in_mesh);
+            limit(Location::File, "skinned vertices", skinned_vertices, u64::from(limits.skinned_vertices))?;
         }
     }
     let (mut vertices, mut indices) = (0u64, 0u64);

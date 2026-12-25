@@ -29,13 +29,18 @@ pub mod prepare;
 pub mod settings;
 
 pub use assets::{AssetState, Assets3D};
-pub use components::{DirectionalLight, MaterialHandle, PointLight, ShadowCaster, ShadowLight};
+pub use components::{AnimationPlayer, DirectionalLight, MaterialHandle, PointLight, ShadowCaster, ShadowLight};
 pub use contract::{
-    AssetError, Cubemap, CubemapHandle, FrameSettings, ImportError, ImportLimits, ImportWarning, ImportedModel, MaterialAsset, ModelAsset,
-    ShadowSettings, Sky,
+    AssetError, Clip, Cubemap, CubemapHandle, FrameSettings, ImportError, ImportLimits, ImportWarning, ImportedModel, MaterialAsset,
+    ModelAsset, ShadowSettings, Sky,
 };
 pub use gpu::ForwardRenderer;
 pub use import::import_glb;
 pub use plugin::Render3DPlugin;
 pub use prepare::{PrepareScratch, prepare_view};
 pub use settings::{Diagnostics, Render3DSettings, Render3DStatus};
+
+/// The code of the user guide, compiled.
+#[cfg(doctest)]
+#[doc = include_str!("../../../docs/RENDER3D.md")]
+pub struct UserGuide;
