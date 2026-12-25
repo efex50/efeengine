@@ -70,6 +70,7 @@ pub fn main(_attr: TokenStream, item: TokenStream) -> TokenStream {
         // --- Android Entry Point ---
         #[cfg(target_os = "android")]
         #[unsafe(no_mangle)]
+        #[allow(clippy::not_unsafe_ptr_arg_deref)] // SDL passes a valid argv
         pub extern "C" fn SDL_main(
             argc: ::core::ffi::c_int,
             argv: *mut *mut ::core::ffi::c_char,
