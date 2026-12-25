@@ -825,6 +825,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "coin_dash_3d"
+version = "0.1.0"
+dependencies = [
+ "efeengine-audio",
+ "efeengine-core",
+ "efeengine-platform",
+ "efeengine-project",
+ "efeengine-render3d",
+ "efeengine-storage",
+ "efeengine-ui",
+ "efeengine-world-ui",
+ "web-sys",
+]
+
+[[package]]
 name = "coin_dash_buke"
 version = "0.1.0"
 dependencies = [
