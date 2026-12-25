@@ -42,7 +42,7 @@ crates/core
 │       ├── graphics.rs    `init_graphics` (`client`)
 │       ├── surface.rs     window surfaces and per-frame rendering (`client`)
 │   └── engine
-│       ├── config.rs     `EngineConfig`, `StartupConfig`, `Threads`, `GpuMode`, `GraphicsMode`, `GraphicsBackend`, `ScriptBackend`, `JitConfig`, `set_startup_config`, `startup_config`
+│       ├── config.rs     `EngineConfig`, `StartupConfig`, `Threads`, `GpuMode`, `GraphicsMode`, `GraphicsBackend`, `ScriptBackend`, `JitConfig`, `set_startup_config`, `startup_config`, Android `__start_from_android`
 │       ├── capture/      offscreen capture (native): `run`, `screenshot`, `CaptureConfig` (`EFE_CAPTURE*`), input `Script`, video / WAV sinks, `AudioTap` (`docs/CAPTURE.md`)
 │       ├── error.rs      `EngineError` (`Window`, `Graphics`, `Config`, `ThreadPool`), `EngineResult`
 │       ├── time.rs       `Time`: clamped delta (`MAX_DELTA` = 0.25 s), elapsed, frame counter, fixed-step accumulator & alpha
@@ -64,9 +64,9 @@ crates/core
 │       ├── schema.rs     JSON component schema export (`"format": "efe-schema"`, `Engine::schema`, `export_schema`, `schema_path`)
 │       ├── flags.rs      `enum Flags { Flag(String) }` unused placeholder
 │       ├── messages.rs   global `MESSAGE_SYSTEM` flume channel, `Message` enum, `send_message`, `message_sender`, `recv_messages`, wasm `send_message` export
-│       ├── log.rs        `Logger` trait, `LogMsg`, dedicated-worker global logger (`global_*`, `debug_*`, `set_global_logger`), SDL / console / `LogCrateLogger` backends
+│       ├── log.rs        `Logger` trait, `LogMsg`, dedicated-worker global logger (`global_*`, `debug_*`, `set_global_logger`), SDL / console / `LogCrateLogger` (also Android logcat) backends
 │       ├── transform.rs  `velocity_system` (`FixedUpdate`), `propagate_transforms` (`PostUpdate`, 2D and 3D); `transform/hierarchy.rs`: the shared `Parent` walk and `Children`
-│       ├── windows.rs    `Windows` and `WindowState` (per-window size, scale_factor, focused, fullscreen, hidden; `WindowActivity` Focused/Unfocused/Hidden via `WindowState::activity()` / `Windows::activity()`, fed by `WindowEvent::Hidden`)
+│       ├── windows.rs    `Windows` and `WindowState` (per-window size, scale_factor, focused, fullscreen, hidden, `safe_insets`; `WindowActivity` Focused/Unfocused/Hidden via `WindowState::activity()` / `Windows::activity()`, fed by `WindowEvent::Hidden`)
 │       ├── input.rs      declares and re-exports `input/*`
 │       ├── input
 │       │   ├── capture.rs  `InputCapture` (`pointer`/`keyboard` UI capture flags), `GameInput` (filtered view respecting capture and per-press ownership)
@@ -78,7 +78,8 @@ crates/core
 │       ├── render
 │       │   ├── mod.rs              `Gpu`, `Target`, `Renderer2D`, `Renderer3D`, `CustomRenderer`, `RenderOverlay`, `Draw2DOverlay`, `Overlay2D`, `OverlayTextures`, `OVERLAY_TEXTURE_BASE`, `ClearRenderer`
 │       │   ├── renderers.rs        `Renderers` slot container and pass order (custom, or 3D then 2D; secondary window clear fallback)
-│       │   ├── gpu.rs              `GpuContext` (wgpu `Instance`, `Adapter`, `Device`, `Queue`, main + secondary surfaces)
+│       │   ├── android_surface.rs  (android) `AndroidSurface`: owns an `ANativeWindow` ref alongside `wgpu::Surface`
+│       │   ├── gpu.rs              `GpuContext` (wgpu `Instance`, `Adapter`, `Device`, `Queue`, main + secondary surfaces; Android surface drop/recreate; `base_limits_for`)
 │       │   ├── extra_surface.rs    `ExtraSurface` / `SurfaceFrame` (secondary window surfaces; Direct `wgpu::Surface` or WebGL2 CPU-readback Copy path)
 │       │   ├── surface_format.rs   which surface format is configured and which view is rendered through (always sRGB where the backend allows)
 │       │   ├── frame.rs            `RenderFrame`, `WindowFrame`, `Frame2D`, `Frame3D`, `CameraView`, `SpriteInstance`, `MeshInstance`, `Frame3DData`, `RenderWarnings`
@@ -216,7 +217,7 @@ Without `client`: the engine is always headless (`headless` forced on, `offscree
 - `transform.rs`: `velocity_system` (`FixedUpdate`) integrates `Transform` from `Velocity`; `propagate_transforms` (`PostUpdate`, `order::TRANSFORM`) computes `GlobalTransform` from `Transform` and `GlobalTransform3D` from `Transform3D` along the same `Parent` chains, removes a derived component whose local one is gone, and rebuilds `Children` from the union of both dimensions' edges. The two dimensions are independent: a parent without the dimension's transform makes the child a root there, and an entity may carry both. Stale parents and cycles are handled (cycle and bad quaternion are each warned once, `HierarchyWarnings`). The 3D steps run only when the archetype list has a 3D component.
 - `extract.rs`: `render_extract` builds `RenderFrame` (`d2`/`d3` for the main window plus `windows: Vec<WindowFrame>` for secondary windows). Per window, picks the active camera of each kind (`ORTHOGRAPHIC`/`PERSPECTIVE`) preferring `EditorOnly` cameras, then lowest entity id; gathers visible `Sprite`s sorted by `(layer, entity id)` and `MeshHandle`s, plus `DebugDraw2D` commands and drained `TextureChanges`.
 - 3D poses: a perspective camera or a mesh uses `GlobalTransform3D`, else `Transform3D`, else the 2D transform lifted to 4x4 (the previous behaviour). A 3D-posed camera goes through `camera_matrices_3d` (near/far/FOV are validated, not clamped; on error it draws nothing and warns once); singular or non-finite 3D mesh poses are skipped. `Frame3D.data` is the installed 3D renderer's payload (`Frame3D::data::<T>()`), cleared by every extraction; `efeengine-render3d` fills it in `RenderExtract` after `order::USER`.
-- `GpuContext` (`gpu.rs`) + `ExtraSurface` (`extra_surface.rs`), with the format choice in `surface_format.rs` (`Gpu::surface_format` is the view format rendered through: an sRGB surface format, else the sRGB view of the surface's format, as on a WebGPU canvas): manages wgpu `Instance`, `Adapter`, `Device`, `Queue`, main surface, and secondary window surfaces (Direct `wgpu::Surface` or WebGL2 CPU-readback `ImageData` copy path). On native `GpuMode::Auto` falls back to `SdlMode` (`sdl_draw2d.rs`) if no wgpu adapter exists (or when `GpuMode::Sdl` is selected); `Engine::on_graphics_ready` notifies plugins of `GraphicsMode::{Wgpu, Sdl}`.
+- `GpuContext` (`gpu.rs`) + `ExtraSurface` (`extra_surface.rs`), with the format choice in `surface_format.rs` (`Gpu::surface_format` is the view format rendered through: an sRGB surface format, else the sRGB view of the surface's format, as on a WebGPU canvas): manages wgpu `Instance`, `Adapter`, `Device`, `Queue`, main surface (on Android wrapped in `AndroidSurface` so it can be dropped on `Hidden(true)` and recreated on resume/`Lost`), and secondary window surfaces (Direct `wgpu::Surface` or WebGL2 CPU-readback `ImageData` copy path). GL adapters without `COMPUTE_SHADERS` (GLES 3.0) and WebGL2 use `Limits::downlevel_webgl2_defaults()`. On native `GpuMode::Auto` falls back to `SdlMode` (`sdl_draw2d.rs`) if no wgpu adapter exists (or when `GpuMode::Sdl` is selected); `Engine::on_graphics_ready` notifies plugins of `GraphicsMode::{Wgpu, Sdl}`.
 - Built-in renderers & overlays: `SpriteRenderer` (`Renderer2D`, instanced quads + `WgpuDraw2D` for `Frame2D::draw`), `ClearRenderer`, `Overlays2D` (`Draw2DOverlay` working on both wgpu and SDL modes with `OVERLAY_TEXTURE_BASE` texture uploads), `RenderOverlay` (raw wgpu overlay), `DebugDraw2D` resource, `Textures` + `Image::from_png` (`png.rs`), and native `OffscreenGpu` + `encode_png`/`write_png` (`offscreen.rs`; every `OffscreenGpu` shares one never-destroyed device, because the Vulkan loader can segfault when devices are created or destroyed beside one in use).
 
 ### Types, scripting, mods, and cache (`types.rs`, `scripting/`)

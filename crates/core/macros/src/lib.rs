@@ -67,6 +67,19 @@ pub fn main(_attr: TokenStream, item: TokenStream) -> TokenStream {
             run()
         }
 
+        // --- Android Entry Point ---
+        #[cfg(target_os = "android")]
+        #[unsafe(no_mangle)]
+        pub extern "C" fn SDL_main(
+            argc: ::core::ffi::c_int,
+            argv: *mut *mut ::core::ffi::c_char,
+        ) -> ::core::ffi::c_int {
+            #[allow(clippy::undocumented_unsafe_blocks)]
+            unsafe {
+                ::efeengine_core::engine::config::__start_from_android(argc, argv, run)
+            }
+        }
+
         // --- WASM Entry Point ---
         #[cfg(target_arch = "wasm32")]
         use wasm_bindgen::prelude::*;

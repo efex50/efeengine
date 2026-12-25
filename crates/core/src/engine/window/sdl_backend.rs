@@ -42,6 +42,9 @@ struct SdlWin {
     last_scale: f64,
     /// Why the window counts as hidden (the engine's `Hidden` is their OR).
     hidden: HiddenFlags,
+    /// Last reported safe-area insets (Android only).
+    #[cfg(target_os = "android")]
+    last_safe_insets: [f32; 4],
 }
 
 /// SDL window events that change whether a window is hidden.
@@ -90,7 +93,27 @@ fn hidden_transition(flags: &mut HiddenFlags, ev: HiddenEvent) -> Option<bool> {
 
 impl SdlWin {
     fn new(window: sdl3::video::Window) -> Self {
-        Self { window, sent_initial_state: false, last_scale: 0.0, hidden: HiddenFlags::default() }
+        Self {
+            window,
+            sent_initial_state: false,
+            last_scale: 0.0,
+            hidden: HiddenFlags::default(),
+            #[cfg(target_os = "android")]
+            last_safe_insets: [0.0; 4],
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn safe_insets(&self) -> [f32; 4] {
+        let mut rect = sdl3::sys::rect::SDL_Rect { x: 0, y: 0, w: 0, h: 0 };
+        // SAFETY: `self.window.raw()` is a live window owned by `self` on the main thread.
+        let ok = unsafe { sdl3::sys::video::SDL_GetWindowSafeArea(self.window.raw(), &raw mut rect) };
+        if !ok {
+            return [0.0; 4];
+        }
+        let (lw, lh) = self.window.size();
+        let (sx, sy) = pixel_ratio_of(&self.window);
+        safe_insets_from_rect(lw, lh, rect.x, rect.y, rect.w, rect.h, sx, sy)
     }
 
     /// Display scale. `SDL_GetWindowDisplayScale` returns 0.0 on failure, which would collapse
@@ -125,13 +148,20 @@ impl SdlWindowManager {
         // The UI draws the IME composition inline; without this Windows and X11 (XIM, IBus) keep
         // it in the input method's own window and send no `TextEditing`.
         sdl3::hint::set("SDL_IME_IMPLEMENTED_UI", "composition");
+        // Route Android Back button as AC_BACK instead of finishing the activity.
+        #[cfg(target_os = "android")]
+        sdl3::hint::set("SDL_ANDROID_TRAP_BACK_BUTTON", "1");
         sdl3::log::set_log_priorities(sdl3::log::Priority::Verbose);
 
         let werr = |e: &dyn std::fmt::Display| EngineError::Window(e.to_string());
         let s = sdl3::init().map_err(|e| werr(&e))?;
         let video = s.video().map_err(|e| werr(&e))?;
-        let window: sdl3::video::Window =
-            video.window(title, size.0, size.1).position_centered().resizable().build().map_err(|e| werr(&e))?;
+        let mut builder = video.window(title, size.0, size.1);
+        #[cfg(target_os = "android")]
+        builder.fullscreen().resizable().high_pixel_density();
+        #[cfg(not(target_os = "android"))]
+        builder.position_centered().resizable();
+        let window: sdl3::video::Window = builder.build().map_err(|e| werr(&e))?;
         let pump = s.event_pump().map_err(|e| werr(&e))?;
         let mouse = s.mouse();
 
@@ -178,15 +208,23 @@ impl SdlWindowManager {
 
 impl InnerWindow for SdlWindowManager {
     fn create_window(&mut self, id: WindowId, desc: &WindowDesc) -> Result<(), EngineError> {
-        let werr = |e: &dyn std::fmt::Display| EngineError::Window(e.to_string());
-        let mut b = self.video.window(&desc.title, desc.size.0.max(1), desc.size.1.max(1));
-        if desc.resizable {
-            b.resizable();
+        #[cfg(target_os = "android")]
+        {
+            let _ = (id, desc);
+            Err(EngineError::Window("secondary windows are not supported on Android".into()))
         }
-        let window = b.build().map_err(|e| werr(&e))?;
-        self.by_sdl.insert(window.id(), id.0);
-        self.windows.insert(id.0, SdlWin::new(window));
-        Ok(())
+        #[cfg(not(target_os = "android"))]
+        {
+            let werr = |e: &dyn std::fmt::Display| EngineError::Window(e.to_string());
+            let mut b = self.video.window(&desc.title, desc.size.0.max(1), desc.size.1.max(1));
+            if desc.resizable {
+                b.resizable();
+            }
+            let window = b.build().map_err(|e| werr(&e))?;
+            self.by_sdl.insert(window.id(), id.0);
+            self.windows.insert(id.0, SdlWin::new(window));
+            Ok(())
+        }
     }
 
     fn close_window(&mut self, id: WindowId) {
@@ -208,8 +246,17 @@ impl InnerWindow for SdlWindowManager {
     }
 
     fn raw_handles(&self, window: WindowId) -> Option<(raw_window_handle::RawWindowHandle, raw_window_handle::RawDisplayHandle)> {
-        let w = &self.windows.get(&window.0)?.window;
-        Some((w.window_handle().ok()?.as_raw(), w.display_handle().ok()?.as_raw()))
+        // sdl3's `window_handle()` is UB on Android when the native window pointer is null.
+        #[cfg(target_os = "android")]
+        {
+            let _ = window;
+            None
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let w = &self.windows.get(&window.0)?.window;
+            Some((w.window_handle().ok()?.as_raw(), w.display_handle().ok()?.as_raw()))
+        }
     }
 
     fn set_title(&mut self, window: WindowId, title: String) {
@@ -307,6 +354,12 @@ impl InnerWindow for SdlWindowManager {
                 ts,
                 WindowId(*id),
             ));
+            #[cfg(target_os = "android")]
+            {
+                let insets = w.safe_insets();
+                w.last_safe_insets = insets;
+                out.push(InputEvent::with_time(InputEventKind::Window(EngineWindowEvent::SafeAreaChanged { insets }), ts, WindowId(*id)));
+            }
         }
 
         let mut close_sent = false;
@@ -314,6 +367,8 @@ impl InnerWindow for SdlWindowManager {
         // reported by sdl3 0.14.42 as DISPLAY_SCALE_CHANGED, so the scale is re-read once
         // at the end of the poll.
         let mut scale_dirty: Vec<WindowId> = Vec::new();
+        #[cfg(target_os = "android")]
+        let mut safe_area_dirty: Vec<WindowId> = Vec::new();
         // Drain the pump (also keeps the OS from deeming the window frozen).
         // Collected first: handling needs `&self` while the pump borrows `&mut self`.
         let events: Vec<SdlEvent> = self.event_pump.poll_iter().collect();
@@ -365,6 +420,10 @@ impl InnerWindow for SdlWindowManager {
                             let changed = self.windows.get_mut(&raw).and_then(|w| hidden_transition(&mut w.hidden, ev));
                             if let Some(hidden) = changed {
                                 push(timestamp, window, InputEventKind::Window(EngineWindowEvent::Hidden(hidden)));
+                                #[cfg(target_os = "android")]
+                                if !hidden {
+                                    safe_area_dirty.push(window);
+                                }
                             }
                         }
                         WindowEvent::EnterFullscreen => {
@@ -381,6 +440,8 @@ impl InnerWindow for SdlWindowManager {
                                 InputEventKind::Window(EngineWindowEvent::Resized { width: w.max(0) as u32, height: h.max(0) as u32 }),
                             );
                             scale_dirty.push(window);
+                            #[cfg(target_os = "android")]
+                            safe_area_dirty.push(window);
                         }
                         WindowEvent::DisplayChanged(_) => {
                             if let Some(sw) = self.windows.get_mut(&window.0) {
@@ -525,6 +586,10 @@ impl InnerWindow for SdlWindowManager {
                 SdlEvent::GamepadRemoved { which, .. } => {
                     self.open_pads.retain(|(id, _)| *id != which);
                 }
+                #[cfg(target_os = "android")]
+                SdlEvent::Unknown { type_, .. } if type_ == sdl3::sys::events::SDL_EVENT_WINDOW_SAFE_AREA_CHANGED.0 => {
+                    safe_area_dirty.push(WindowId::MAIN);
+                }
                 _ => {}
             }
         }
@@ -536,6 +601,20 @@ impl InnerWindow for SdlWindowManager {
                     sw.last_scale = scale;
                     out.push(InputEvent::with_time(
                         InputEventKind::Window(EngineWindowEvent::ScaleFactorChanged { scale }),
+                        now_ns(),
+                        window,
+                    ));
+                }
+            }
+        }
+        #[cfg(target_os = "android")]
+        for window in safe_area_dirty {
+            if let Some(sw) = self.windows.get_mut(&window.0) {
+                let insets = sw.safe_insets();
+                if insets != sw.last_safe_insets {
+                    sw.last_safe_insets = insets;
+                    out.push(InputEvent::with_time(
+                        InputEventKind::Window(EngineWindowEvent::SafeAreaChanged { insets }),
                         now_ns(),
                         window,
                     ));
@@ -608,6 +687,20 @@ fn pixel_ratio_of(w: &sdl3::video::Window) -> (f32, f32) {
     (r(pw, lw), r(ph, lh))
 }
 
+/// Convert an `SDL_GetWindowSafeArea` rect in window coordinates into `[left, top, right, bottom]`
+/// physical-pixel insets.
+#[cfg(any(target_os = "android", test))]
+fn safe_insets_from_rect(window_w: u32, window_h: u32, x: i32, y: i32, w: i32, h: i32, sx: f32, sy: f32) -> [f32; 4] {
+    if window_w == 0 || window_h == 0 || w <= 0 || h <= 0 {
+        return [0.0; 4];
+    }
+    let left = x.max(0) as f32 * sx;
+    let top = y.max(0) as f32 * sy;
+    let right = (i64::from(window_w) - i64::from(x) - i64::from(w)).max(0) as f32 * sx;
+    let bottom = (i64::from(window_h) - i64::from(y) - i64::from(h)).max(0) as f32 * sy;
+    [left, top, right, bottom]
+}
+
 impl HasDisplayHandle for SdlWindowManager {
     fn display_handle(&self) -> Result<raw_window_handle::DisplayHandle<'_>, raw_window_handle::HandleError> {
         self.main_window().display_handle()
@@ -616,6 +709,10 @@ impl HasDisplayHandle for SdlWindowManager {
 
 impl HasWindowHandle for SdlWindowManager {
     fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
+        // sdl3's Android `window_handle()` calls `NonNull::new_unchecked`, which is UB when null.
+        #[cfg(target_os = "android")]
+        return Err(raw_window_handle::HandleError::Unavailable);
+        #[cfg(not(target_os = "android"))]
         self.main_window().window_handle()
     }
 }
@@ -688,5 +785,14 @@ mod tests {
         let (f, out) = run(&[Hidden, Minimized, Restored]);
         assert!(f.is_hidden());
         assert_eq!(out, [true]);
+    }
+
+    #[test]
+    fn safe_insets_converts_rect_to_physical_pixels() {
+        assert_eq!(super::safe_insets_from_rect(1080, 2400, 12, 80, 1056, 2270, 1.0, 1.0), [12.0, 80.0, 12.0, 50.0]);
+        assert_eq!(super::safe_insets_from_rect(540, 1200, 10, 20, 520, 1150, 2.0, 2.0), [20.0, 40.0, 20.0, 60.0]);
+        assert_eq!(super::safe_insets_from_rect(1080, 2400, 0, 0, 1080, 2400, 1.0, 1.0), [0.0; 4]);
+        assert_eq!(super::safe_insets_from_rect(0, 2400, 10, 10, 100, 100, 1.0, 1.0), [0.0; 4]);
+        assert_eq!(super::safe_insets_from_rect(1080, 2400, 0, 0, 0, 0, 1.0, 1.0), [0.0; 4]);
     }
 }

@@ -13,15 +13,16 @@ per frame, `.await`, or natively `wait`); errors are `platform::Error` with an `
 
 | Module | Native | Browser |
 |---|---|---|
-| `fs` assets and user data | disk | fetch / Cache Storage, OPFS / IndexedDB / memory |
+| `fs` assets and user data | disk (Android: `assets/` in the APK for default root) | fetch / Cache Storage, OPFS / IndexedDB / memory |
 | `fs::native` trusted host paths | `std::fs`, atomic replace | absent |
 | `net` UDP, TCP | nonblocking `std::net` | `Unsupported` |
 | `net` WebSocket | `tungstenite`, feature `websocket`, `ws://` only; server `ws_listen` | `ws://` and `wss://`, no server |
 | `time` | `std::time`, one timer thread | `performance.timeOrigin + now()`, `setTimeout` |
-| `thread` | OS threads | module Web Workers on shared memory |
+| `thread` | OS threads (Android: `android::init` marks SDL's game thread as main) | module Web Workers on shared memory |
 | `env` | the process environment | the variables given to the boot; no args or directories |
 | `process` | `id`, `command`, `exit` | `Unsupported` |
 | `random_bytes` | the operating system (`getrandom`) | `crypto.getRandomValues` |
+| `android` | (Android only) `init`, APK/files/cache paths, logcat `log` backend, panic hook, startup env helper | absent |
 
 ## Files
 
@@ -35,10 +36,10 @@ manifest with such a pair.
 | | Native | Plain web | PWA |
 |---|---|---|---|
 | Selected when | native target | no service worker with a complete build answers | the controlling one confirms it |
-| Assets from | `root`, default the current directory | manifest + HTTP | Cache Storage |
+| Assets from | `root`, default the current directory (Android: `STORED` entries below `assets/` in the APK) | manifest + HTTP | Cache Storage |
 | `get_bytes` | reads the file | preloaded or fetched only, else `NotReady` | same |
 | `stream` | 64 KiB reads | fetch stream, pauses when 1 MiB is unread | cached response stream |
-| User data | `<data dir>/<game>/user` | OPFS, else IndexedDB, else memory | same namespace as plain web |
+| User data | `<data dir>/<game>/user` (Android: `<files_dir>/<game>/user`) | OPFS, else IndexedDB, else memory | same namespace as plain web |
 
 `UserStorage` operations on one store run in the order issued. A key cannot be both a value and a
 directory, on every backend. Deleting a missing key succeeds.

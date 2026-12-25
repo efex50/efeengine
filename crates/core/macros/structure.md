@@ -29,6 +29,7 @@ crates/core/macros
 2. Renames the function to `__engine_user_main`, keeping its original signature and body.
 3. Emits the renamed function plus target-selected wrappers:
    - Native (`not(target_arch = "wasm32")`): `pub fn run() { __engine_user_main() }` (called by binary `src/main.rs` crates wrapping a game library) and `#[allow(dead_code)] fn main() { run() }` (so a standalone binary works directly).
+   - Android (`target_os = "android"`): also emits `#[unsafe(no_mangle)] pub extern "C" fn SDL_main(argc, argv) -> c_int`, calling `efeengine_core::engine::config::__start_from_android(argc, argv, run)`.
    - Wasm (`target_arch = "wasm32"`): `use wasm_bindgen::prelude::*;`, then:
      - `#[wasm_bindgen] pub fn __engine_start(config: JsValue) -> Result<(), JsValue>`, the real game entry point called explicitly by JS (e.g. `__engine_start({ wasmJsPath: "./pkg/<crate>.js" })`). Calls `efeengine_core::engine::config::__start_from_js(config)?` and then `__engine_user_main()`.
      - `#[wasm_bindgen(start)] pub fn main() {}`, an intentionally empty start function so Web Workers instantiating the same shared-memory wasm module do not start the game loop.
@@ -57,7 +58,7 @@ Derive macro with optional `#[component(name = "...", tracked)]` (`readonly` is 
 - `#[derive(ScriptType)]` with helper `#[script(name = "...", readonly, entity)]`.
 - `#[script_component]` / `#[script_component(name = "...", tracked, readonly)]` — attribute macro generating `#[repr(C)]`, `Clone`/`Copy`/`Pod`/`Zeroable`/`ScriptType`, and `ComponentInfo` (`SCRIPT = true`).
 - `#[derive(Component)]` with helper `#[component(name = "...", tracked)]` — implements `ComponentInfo` (`SCRIPT = false`).
-- Generated items from `#[main]`: `__engine_user_main`, native `pub fn run()` and `fn main()`, wasm exports `__engine_start` and `main`.
+- Generated items from `#[main]`: `__engine_user_main`, native `pub fn run()` and `fn main()`, Android `SDL_main`, wasm exports `__engine_start` and `main`.
 - On wasm, `#[main]` expands `use wasm_bindgen::prelude::*;`, so `wasm_bindgen` must be in scope where `#[main]` is used (`efeengine_core::prelude::*` re-exports `wasm_bindgen` on wasm32).
 
 ## Platform notes

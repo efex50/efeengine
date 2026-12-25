@@ -5,6 +5,8 @@
 mod memory;
 mod path;
 
+#[cfg(any(target_os = "android", all(test, unix)))]
+mod apk_zip;
 #[cfg(not(target_family = "wasm"))]
 mod confine;
 #[cfg(not(target_family = "wasm"))]
@@ -122,7 +124,8 @@ pub struct Mounts {
 /// The stores of one game. `game_id` names its user and cache directories and must be a single
 /// key segment.
 ///
-/// Native: assets are read below `root` (default: the current directory). Web: returns what
+/// Native: assets are read below `root` (default: the current directory; on Android, `assets/`
+/// inside the APK passed to [`crate::android::init`]). Web: returns what
 /// [`web::boot`](self::web) prepared ([`NotReady`](crate::ErrorKind::NotReady) before it), and
 /// `root`, if given, is a key prefix inside the bundle.
 pub fn mount(game_id: &str, root: Option<&std::path::Path>) -> Result<Mounts> {

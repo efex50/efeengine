@@ -33,10 +33,43 @@ pub(crate) struct GpuContext {
 
 /// What the main window's frames are drawn into.
 enum MainTarget {
+    #[cfg(not(target_os = "android"))]
     Surface(Surface<'static>),
+    /// On Android the surface is dropped while hidden / lost and owns its `ANativeWindow` ref.
+    #[cfg(target_os = "android")]
+    Surface(Option<super::android_surface::AndroidSurface>),
     /// No window (`EngineConfig::offscreen`): a texture that keeps the last frame.
     #[cfg(not(target_arch = "wasm32"))]
     Offscreen(wgpu::Texture),
+}
+
+/// Outcome of ensuring the Android main surface exists before acquiring a frame.
+#[cfg(target_os = "android")]
+pub(crate) enum EnsureSurface {
+    Ready,
+    /// A new surface was created and the drawable size changed (`renderer.resize` needed).
+    Recreated,
+    /// No native window is available right now: skip the frame quietly.
+    Missing,
+}
+
+#[cfg(not(target_os = "android"))]
+type MainSurface = Surface<'static>;
+#[cfg(target_os = "android")]
+type MainSurface = super::android_surface::AndroidSurface;
+
+/// Base device limits for an adapter. WebGL2 and native GL without compute shaders (GLES 3.0)
+/// cannot satisfy `downlevel_defaults()` and must use `downlevel_webgl2_defaults()`.
+pub(crate) fn base_limits_for(backend: wgpu::Backend, downlevel_flags: wgpu::DownlevelFlags, is_wasm: bool) -> wgpu::Limits {
+    if backend == wgpu::Backend::Gl {
+        if is_wasm || !downlevel_flags.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS) {
+            wgpu::Limits::downlevel_webgl2_defaults()
+        } else {
+            wgpu::Limits::downlevel_defaults()
+        }
+    } else {
+        wgpu::Limits::default()
+    }
 }
 
 /// The main target's texture for one frame; give it back with [`GpuContext::present`].
@@ -160,14 +193,9 @@ impl GpuContext {
         let info = adapter.get_info();
         crate::global_info(&format!("graphics backend: {:?} ({})", info.backend, info.name));
 
-        // WebGL2 cannot meet wgpu's default limits. Take the max texture size from
-        // the adapter, so large / HiDPI canvases are not capped at the defaults.
-        // Native GL (3.3+ / GLES 3.0) gets the downlevel limits, WebGL2 the stricter ones.
-        let base_limits = if info.backend == wgpu::Backend::Gl {
-            if cfg!(target_arch = "wasm32") { wgpu::Limits::downlevel_webgl2_defaults() } else { wgpu::Limits::downlevel_defaults() }
-        } else {
-            wgpu::Limits::default()
-        };
+        // WebGL2 and native GL without compute (GLES 3.0) cannot meet wgpu's default or downlevel
+        // limits. Take the max texture size from the adapter so large / HiDPI displays are not capped.
+        let base_limits = base_limits_for(info.backend, adapter.get_downlevel_capabilities().flags, cfg!(target_arch = "wasm32"));
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("efeengine device"),
@@ -179,10 +207,13 @@ impl GpuContext {
             .map_err(|e| format!("could not create device: {e}"))?;
 
         // Without a surface: what a typical window has, so colours match.
-        let caps = surface.as_ref().map_or_else(
-            || wgpu::SurfaceCapabilities { formats: vec![wgpu::TextureFormat::Rgba8UnormSrgb], ..Default::default() },
-            |s| s.get_capabilities(&adapter),
-        );
+        let caps = match &surface {
+            #[cfg(not(target_os = "android"))]
+            Some(s) => s.get_capabilities(&adapter),
+            #[cfg(target_os = "android")]
+            Some(s) => s.surface.get_capabilities(&adapter),
+            None => wgpu::SurfaceCapabilities { formats: vec![wgpu::TextureFormat::Rgba8UnormSrgb], ..Default::default() },
+        };
         let formats = main_formats(&caps.formats, view_formats_supported(&adapter))
             .ok_or_else(|| "the surface supports no texture format".to_string())?;
         crate::global_info(&format!("surface format: {:?}, rendered as {:?}", formats.storage, formats.view));
@@ -202,9 +233,15 @@ impl GpuContext {
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
         let target = match surface {
+            #[cfg(not(target_os = "android"))]
             Some(s) => {
                 s.configure(&device, &config);
                 MainTarget::Surface(s)
+            }
+            #[cfg(target_os = "android")]
+            Some(s) => {
+                s.surface.configure(&device, &config);
+                MainTarget::Surface(Some(s))
             }
             #[cfg(not(target_arch = "wasm32"))]
             None => MainTarget::Offscreen(offscreen_texture(&device, &config)),
@@ -334,9 +371,58 @@ impl GpuContext {
         self.configure();
     }
 
+    /// Drop the Android main surface (keeping instance, device, pipelines and buffers alive).
+    #[cfg(target_os = "android")]
+    pub fn drop_surface(&mut self) {
+        if let MainTarget::Surface(slot) = &mut self.target {
+            *slot = None;
+        }
+    }
+
+    /// Recreate the Android main surface on the same `Instance` when absent.
+    #[cfg(target_os = "android")]
+    pub fn ensure_main_surface(&mut self, windows: &GameWindowManager) -> EnsureSurface {
+        let MainTarget::Surface(slot) = &mut self.target else {
+            return EnsureSurface::Ready;
+        };
+        if slot.is_some() {
+            return EnsureSurface::Ready;
+        }
+        let (w, h) = windows.size(WindowId::MAIN);
+        let mut resized = false;
+        if w > 0 && h > 0 {
+            if self.config.width != w || self.config.height != h {
+                self.config.width = w;
+                self.config.height = h;
+                resized = true;
+            }
+            self.suspended = false;
+        }
+        if self.suspended || self.config.width == 0 || self.config.height == 0 {
+            return EnsureSurface::Missing;
+        }
+        match super::android_surface::AndroidSurface::create(&self.instance, windows.sdl_window_ptr(WindowId::MAIN)) {
+            Ok(Some(s)) => {
+                s.surface.configure(&self.device, &self.config);
+                *slot = Some(s);
+                if resized { EnsureSurface::Recreated } else { EnsureSurface::Ready }
+            }
+            Ok(None) => EnsureSurface::Missing,
+            Err(e) => {
+                crate::global_warn(&format!("could not recreate Android surface: {e}"));
+                EnsureSurface::Missing
+            }
+        }
+    }
+
     fn configure(&mut self) {
         match &mut self.target {
+            #[cfg(not(target_os = "android"))]
             MainTarget::Surface(s) => s.configure(&self.device, &self.config),
+            #[cfg(target_os = "android")]
+            MainTarget::Surface(Some(s)) => s.surface.configure(&self.device, &self.config),
+            #[cfg(target_os = "android")]
+            MainTarget::Surface(None) => {}
             #[cfg(not(target_arch = "wasm32"))]
             MainTarget::Offscreen(t) => {
                 if (t.width(), t.height()) != (self.config.width, self.config.height) {
@@ -351,16 +437,33 @@ impl GpuContext {
     pub fn acquire(&mut self) -> Acquired {
         use wgpu::CurrentSurfaceTexture as Cst;
         let surface = match &self.target {
+            #[cfg(not(target_os = "android"))]
             MainTarget::Surface(s) => s,
+            #[cfg(target_os = "android")]
+            MainTarget::Surface(Some(s)) => &s.surface,
+            #[cfg(target_os = "android")]
+            MainTarget::Surface(None) => return Acquired::Skip,
             #[cfg(not(target_arch = "wasm32"))]
             MainTarget::Offscreen(t) => return Acquired::Frame(MainFrame::Offscreen(t.clone())),
         };
         match surface.get_current_texture() {
             Cst::Success(texture) => Acquired::Frame(MainFrame::Surface { texture, suboptimal: false }),
             Cst::Suboptimal(texture) => Acquired::Frame(MainFrame::Surface { texture, suboptimal: true }),
-            Cst::Outdated | Cst::Lost => {
+            Cst::Outdated => {
                 self.reconfigure();
                 Acquired::Reconfigured
+            }
+            Cst::Lost => {
+                #[cfg(target_os = "android")]
+                {
+                    self.drop_surface();
+                    Acquired::Skip
+                }
+                #[cfg(not(target_os = "android"))]
+                {
+                    self.reconfigure();
+                    Acquired::Reconfigured
+                }
             }
             Cst::Timeout | Cst::Occluded => Acquired::Skip,
             Cst::Validation => Acquired::Invalid,
@@ -475,7 +578,7 @@ impl raw_window_handle::HasDisplayHandle for DisplayOwner {
 /// type, not by backend, so one `PRIMARY | GL` instance could not guarantee GL comes last):
 /// `PRIMARY` (Vulkan / Metal / DX12), then `GL`. `wgpu-gl` tries only `GL`.
 #[cfg(not(target_arch = "wasm32"))]
-async fn native_adapter(window: &GameWindowManager) -> Result<(Instance, Surface<'static>, Adapter), String> {
+async fn native_adapter(window: &GameWindowManager) -> Result<(Instance, MainSurface, Adapter), String> {
     use crate::config::GpuMode;
     // Test hook: pretend no adapter exists (this is how the `auto` -> SDL fallback is tested on
     // a machine that has a GPU). `wgpu` / `wgpu-gl` then fail, `auto` falls back to SDL mode.
@@ -502,7 +605,13 @@ async fn native_adapter(window: &GameWindowManager) -> Result<(Instance, Surface
         };
         let instance = Instance::new(wgpu::InstanceDescriptor { backends, ..desc });
         let attempt = match create_surface(&instance, window) {
-            Ok(surface) => request_adapter(&instance, &surface).await.map(|a| (surface, a)),
+            Ok(surface) => {
+                #[cfg(not(target_os = "android"))]
+                let raw = &surface;
+                #[cfg(target_os = "android")]
+                let raw = &surface.surface;
+                request_adapter(&instance, raw).await.map(|a| (surface, a))
+            }
             Err(e) => Err(e),
         };
         match attempt {
@@ -547,7 +656,7 @@ fn is_desktop_linux_browser() -> bool {
     ua.contains("Linux") && !ua.contains("Android") && !ua.contains("CrOS")
 }
 
-fn create_surface(instance: &Instance, window: &GameWindowManager) -> Result<Surface<'static>, String> {
+fn create_surface(instance: &Instance, window: &GameWindowManager) -> Result<MainSurface, String> {
     #[cfg(target_arch = "wasm32")]
     {
         let canvas = window
@@ -555,9 +664,14 @@ fn create_surface(instance: &Instance, window: &GameWindowManager) -> Result<Sur
             .ok_or_else(|| format!("canvas element with id \"{}\" not found (or not a <canvas>)", window.canvas_id()))?;
         instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas)).map_err(|e| format!("could not create surface: {e}"))
     }
+    #[cfg(target_os = "android")]
+    {
+        super::android_surface::AndroidSurface::create(instance, window.sdl_window_ptr(WindowId::MAIN))?
+            .ok_or_else(|| "no native window".to_string())
+    }
     // SAFETY: both handles are of the live main window. The surface is returned to
     // `GpuContext::new`, which stores it with a keep-alive of that window, declared after it.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     unsafe {
         // wgpu 30 wants the display handle either on the instance or on the surface target
         // (`SurfaceTargetUnsafe::from_window` leaves it empty, which fails on Wayland / X11).
@@ -628,5 +742,15 @@ mod tests {
         assert_eq!(parse_present_mode("fifoRelaxed"), Some(FifoRelaxed));
         assert_eq!(parse_present_mode("bogus"), None);
         assert_eq!(parse_present_mode(""), None);
+    }
+
+    #[test]
+    fn base_limits_picks_webgl2_for_gl_without_compute_or_wasm() {
+        use wgpu::{Backend, DownlevelFlags, Limits};
+        assert_eq!(base_limits_for(Backend::Gl, DownlevelFlags::empty(), false), Limits::downlevel_webgl2_defaults());
+        assert_eq!(base_limits_for(Backend::Gl, DownlevelFlags::COMPUTE_SHADERS, false), Limits::downlevel_defaults());
+        assert_eq!(base_limits_for(Backend::Gl, DownlevelFlags::COMPUTE_SHADERS, true), Limits::downlevel_webgl2_defaults());
+        assert_eq!(base_limits_for(Backend::Vulkan, DownlevelFlags::empty(), false), Limits::default());
+        assert_eq!(base_limits_for(Backend::Metal, DownlevelFlags::COMPUTE_SHADERS, false), Limits::default());
     }
 }

@@ -8,7 +8,12 @@ pub fn available_parallelism() -> usize {
 }
 
 pub fn is_main_thread() -> bool {
-    std::thread::current().name() == Some("main")
+    #[cfg(target_os = "android")]
+    return crate::android::is_main_thread();
+    #[cfg(not(target_os = "android"))]
+    {
+        std::thread::current().name() == Some("main")
+    }
 }
 
 pub fn yield_now() {
