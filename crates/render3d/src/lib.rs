@@ -27,6 +27,8 @@ pub mod import;
 pub mod plugin;
 pub mod prepare;
 pub mod settings;
+#[cfg(feature = "shader-registry")]
+pub mod shader;
 
 pub use assets::{AssetState, Assets3D};
 pub use components::{AnimationPlayer, DirectionalLight, MaterialHandle, PointLight, ShadowCaster, ShadowLight};
@@ -39,6 +41,10 @@ pub use import::import_glb;
 pub use plugin::Render3DPlugin;
 pub use prepare::{PrepareScratch, prepare_view};
 pub use settings::{Diagnostics, Render3DSettings, Render3DStatus};
+#[cfg(feature = "shader-registry")]
+pub use shader::{
+    ShaderDesc, ShaderDraw, ShaderError, ShaderFrame, ShaderId, ShaderKind, ShaderOwner, ShaderParams, ShaderRegistry, ShaderStatus, Stages,
+};
 
 /// The code of the user guide, compiled.
 #[cfg(doctest)]
