@@ -7,6 +7,7 @@
 use std::sync::{Arc, Mutex};
 
 use efeengine_core::buke::abi::{self, *};
+use efeengine_core::buke::metadata::{LayoutId, RuntimeMeta, ValueLayout};
 use efeengine_core::efevm::ValType::{F32, I32, I64};
 use efeengine_core::efevm::*;
 use efeengine_core::prelude::*;
@@ -30,6 +31,24 @@ struct Gen {
     rng: Rng,
     /// Handles the generator made (they go stale as the heap collects, which is the point).
     pool: Vec<u64>,
+    meta: Arc<RuntimeMeta>,
+}
+
+/// Real metadata for every module, so garbage also reaches the code behind the lookups: the
+/// vector layouts and a component with every kind of field.
+fn meta() -> Arc<RuntimeMeta> {
+    let mut desc = StructDesc::new("Mixed", 32, 8)
+        .field(FieldDesc::new("position", 0, Prim::F32, 2))
+        .field(FieldDesc::new("hp", 8, Prim::I16, 1))
+        .field(FieldDesc::new("alive", 10, Prim::Bool, 1))
+        .field(FieldDesc::new("tiles", 12, Prim::U8, 3))
+        .field(FieldDesc::new("target", 16, Prim::Entity, 1))
+        .field(FieldDesc::new("speed", 24, Prim::F64, 1));
+    desc.component = Some(3);
+    let mut layouts = ValueLayout::synthetic_vecs().to_vec();
+    layouts.push(ValueLayout::from_struct_desc(&desc));
+    let symbols = ["x", "position", "hp", "alive", "tiles", "target", "speed", "nope"].map(String::from).to_vec();
+    Arc::new(RuntimeMeta { symbols, layouts, ..RuntimeMeta::default() })
 }
 
 impl Gen {
@@ -55,7 +74,7 @@ impl Gen {
             let i = (self.rng.next() % self.pool.len() as u64) as usize;
             return self.pool[i];
         }
-        let kind = self.rng.next() % 6;
+        let kind = self.rng.next() % 7;
         let (a, b) = (self.rng.next(), self.rng.next());
         let Ok(h) = c.host().buke_heap() else { return NULL };
         let made = (|| -> Result<u64, Trap> {
@@ -83,6 +102,11 @@ impl Gen {
                 }
                 3 => h.box_i64(a as i64)?,
                 4 => h.box_entity(a)?,
+                5 => {
+                    let id = (a % 4) as u32;
+                    let lanes = self.meta.layouts[id as usize].elems.len();
+                    h.value_box(LayoutId(id), &b.to_le_bytes().repeat(lanes), Some(&self.meta))?
+                }
                 _ => {
                     let s = h.alloc_str("key")?;
                     h.weak_of(s)?
@@ -125,7 +149,7 @@ fn run(backend: ScriptBackend, rounds: usize, seed: u64) {
     let mut e = Engine::with_config(EngineConfig { fixed_dt: 1.0 / 60.0, ..EngineConfig::headless() }).expect("headless engine");
     e.scripting_mut().set_backend(backend, JitConfig::default());
     e.define_namespace("fz", 1, "testgame", "Garbage for the fuzz test.").unwrap();
-    let garbage = Arc::new(Mutex::new(Gen { rng: Rng(seed), pool: Vec::new() }));
+    let garbage = Arc::new(Mutex::new(Gen { rng: Rng(seed), pool: Vec::new(), meta: meta() }));
     let g = garbage.clone();
     e.register_host_fn(HostFn::new("fz", "arg").doc("A garbage Any or raw i64.").result("v", ApiType::I64), move |c, _a, r| {
         let v = g.lock().unwrap().value(c);
@@ -136,13 +160,14 @@ fn run(backend: ScriptBackend, rounds: usize, seed: u64) {
     let g = garbage.clone();
     e.register_host_fn(HostFn::new("fz", "arg32").doc("A garbage i32.").result("v", ApiType::I32), move |_c, _a, r| {
         let v = g.lock().unwrap().rng.next();
-        r.set_i32(0, v as i32)?;
+        // half of them small: ids, counts and operator codes that exist
+        r.set_i32(0, if v >> 63 == 0 { v as i32 } else { (v % 9) as i32 })?;
         Ok(HostOk::Continue)
     })
     .unwrap();
     for (name, params, results) in abi::HOST_FUNC_SIGS {
         let m = fuzz_module(name, params, results);
-        e.load_module(&format!("fz_{name}"), &m.encode()).unwrap();
+        e.scripting_mut().load_module_with_meta(&format!("fz_{name}"), &m.encode(), meta()).unwrap();
     }
     let mut traps = 0usize;
     for _ in 0..rounds / 5 {

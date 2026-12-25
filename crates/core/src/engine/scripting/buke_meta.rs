@@ -7,7 +7,7 @@ use buke::metadata::RuntimeMeta;
 use efevm::Module;
 
 use super::packages::ModError;
-use super::{ScriptError, Scripting};
+use super::{ModuleId, ScriptError, Scripting};
 
 /// Validated Buke metadata ready to attach to a module slot.
 pub(crate) struct LoadedBukeMeta {
@@ -32,6 +32,17 @@ pub(super) fn check_meta_required(name: &str, module: &Module) -> Result<(), Scr
 }
 
 impl Scripting {
+    /// [`load_module`](Self::load_module) for compiled Buke code with its runtime metadata, which
+    /// is validated against the module first. Modules that use boxed values load only this way
+    /// (or from a package or source).
+    pub fn load_module_with_meta(&mut self, name: &str, bytes: &[u8], meta: Arc<RuntimeMeta>) -> Result<ModuleId, ScriptError> {
+        let module = self.cache.decode(bytes).map_err(ScriptError::Load)?;
+        meta.validate_for_module(&module).map_err(|e| ScriptError::Io(format!("module `{name}` has invalid runtime metadata: {e}")))?;
+        let id = self.load_module_decoded(name, module)?;
+        self.set_buke_meta(id, meta);
+        Ok(id)
+    }
+
     /// Decodes and validates a package's `module.roots` entry against `module` and `module_bytes`.
     ///
     /// - Absent `module.roots` keeps the collection-skipping fallback unless the module imports a

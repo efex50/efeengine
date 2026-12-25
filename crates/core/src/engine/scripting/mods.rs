@@ -628,10 +628,12 @@ impl Scripting {
     pub(crate) fn reload_module(&mut self, idx: usize, module: Module, version: u32) -> Result<(), ScriptError> {
         #[cfg(feature = "buke")]
         {
-            return self.reload_module_buke(idx, module, version, None);
+            self.reload_module_buke(idx, module, version, None)
         }
         #[cfg(not(feature = "buke"))]
-        self.reload_module_inner(idx, module, version)
+        {
+            self.reload_module_inner(idx, module, version)
+        }
     }
 
     pub(super) fn reload_module_inner(&mut self, idx: usize, module: Module, version: u32) -> Result<(), ScriptError> {
