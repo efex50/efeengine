@@ -3,7 +3,8 @@
 `efeengine-render3d` is an opt-in plugin: glTF binary (`.glb`) models, unlit and PBR
 metallic-roughness materials, directional and point lights, one directional shadow, a sky, and
 skinned and animated models. It runs on wgpu natively (Vulkan, Metal, DX12, GL) and in browsers
-(WebGPU and WebGL2). [`examples/model_viewer`](../examples/model_viewer) uses all of it; the design
+(WebGPU and WebGL2). [`examples/model_viewer`](../examples/model_viewer) uses all of it, and
+[`examples/coin_dash_3d`](../examples/coin_dash_3d) is a small game on it; the design
 and the module map are in
 [`crates/render3d/structure.md`](../crates/render3d/structure.md).
 
