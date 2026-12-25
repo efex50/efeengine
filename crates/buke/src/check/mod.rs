@@ -34,13 +34,15 @@ use std::collections::{HashMap, HashSet};
 const MAX_CONST_BYTES: usize = 8 << 20;
 
 mod call;
+mod class_table;
 mod classes;
 mod expr;
 mod fold;
 mod stmt;
+mod type_test;
 mod types;
 
-pub use classes::*;
+pub use class_table::*;
 use fold::*;
 pub use types::*;
 
@@ -49,6 +51,9 @@ pub use types::*;
 /// input: top-level `var`/`const`/`func` define late-bound session names.
 pub fn check_program(program: Program, api: &ApiIndex, session: Option<&SessionEnv>) -> (Checked, Vec<Diagnostic>) {
     let n = crate::num::usize_of(program.node_count);
+    let seeded_classes = session.map_or_else(ClassTable::default, |s| s.classes.clone());
+    let class_base = crate::num::u32_of(seeded_classes.classes.len());
+    let class_ok = vec![true; seeded_classes.classes.len()];
     let mut ck = Checker {
         api,
         env: session,
@@ -67,12 +72,16 @@ pub fn check_program(program: Program, api: &ApiIndex, session: Option<&SessionE
         ctx: Ctx::top(),
         session_defs: Vec::new(),
         own_types: HashMap::new(),
-        classes: ClassTable::default(),
-        class_ok: Vec::new(),
+        classes: seeded_classes,
+        class_base,
+        class_ok,
         class_unresolved: Vec::new(),
         script_names: HashSet::new(),
         super_calls: HashMap::new(),
         type_tests: HashMap::new(),
+        value_funcs: Vec::new(),
+        value_func_set: HashSet::new(),
+        narrowed: HashMap::new(),
     };
     ck.run(&program);
     let mut diags = ck.diags;
@@ -90,6 +99,7 @@ pub fn check_program(program: Program, api: &ApiIndex, session: Option<&SessionE
         classes: ck.classes,
         super_calls: ck.super_calls,
         type_tests: ck.type_tests,
+        value_funcs: ck.value_funcs,
         session_defs: ck.session_defs,
         session: ck.is_session,
     };
@@ -172,11 +182,16 @@ struct Checker<'a> {
     /// The module's own `@component` / `@event` classes: source name to struct name.
     own_types: HashMap<String, String>,
     classes: ClassTable,
+    class_base: u32,
     class_ok: Vec<bool>,
     class_unresolved: Vec<Ident>,
     script_names: HashSet<String>,
     super_calls: HashMap<ExprId, SuperTarget>,
     type_tests: HashMap<ExprId, TypeTestTarget>,
+    value_funcs: Vec<u32>,
+    value_func_set: HashSet<u32>,
+    /// Flow-sensitive narrowing of local variable slots inside `if x is T` / `else` branches.
+    narrowed: HashMap<u32, Type>,
 }
 
 impl Checker<'_> {
@@ -258,6 +273,12 @@ impl Checker<'_> {
         }
         if let Some(b) = self.module.get(name) {
             return Some(b.clone());
+        }
+        if self.is_session
+            && let Some(&cid) = self.classes.by_name.get(name)
+            && !self.env.is_some_and(|e| e.vars.contains(name) || e.funcs.contains_key(name))
+        {
+            return Some(Binding { kind: BKind::Class(cid), ty: Type::Any, mutable: false, declared: true, span: Span::default() });
         }
         if let Some(env) = self.env {
             if env.vars.contains(name) {
@@ -361,7 +382,9 @@ impl Checker<'_> {
             TypeKind::Vec3 => Type::VecN(3),
             TypeKind::Vec4 => Type::VecN(4),
             TypeKind::Named(n) => {
-                if let Some(own) = self.own_types.get(n) {
+                if n == "Callable" {
+                    Type::Callable
+                } else if let Some(own) = self.own_types.get(n) {
                     Type::Struct(own.clone())
                 } else if let Some(cid) = self.classes.id_of(n) {
                     Type::Class(cid)
@@ -395,9 +418,10 @@ impl Checker<'_> {
     fn is_assignable(&self, from: &Type, to: &Type) -> bool {
         match (from, to) {
             (Type::Void, _) => false,
-            (Type::Null, Type::OptStruct(_) | Type::Class(_)) => true,
+            (Type::Null, Type::OptStruct(_) | Type::Class(_) | Type::Callable) => true,
             (Type::Struct(a), Type::OptStruct(b)) => a == b,
             (Type::Class(sub), Type::Class(sup)) => self.classes.is_subclass(*sub, *sup),
+            (Type::Class(cid), Type::List(inner)) if self.classes.is_script(*cid) && **inner == Type::Any => true,
             (_, Type::Any) | (Type::Any, _) => true,
             (Type::Int, Type::Float) => true,
             (Type::List(a), Type::List(b)) => Self::elem_consistent(a, b),

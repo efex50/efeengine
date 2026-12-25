@@ -14,6 +14,8 @@ pub enum Obj {
     Int64(i64),
     Entity(u64),
     Value { layout: u32, lanes: Vec<u64> },
+    Instance { class: u32, fields: Vec<u64> },
+    BoundMethod { receiver: u64, target: u32 },
 }
 
 #[derive(Default)]
@@ -124,6 +126,8 @@ impl Heap {
                 Some(Obj::Int64(_)) => abi::T_INT,
                 Some(Obj::Entity(_)) => abi::T_ENTITY,
                 Some(Obj::Value { .. }) => abi::T_VALUE,
+                Some(Obj::Instance { .. }) => abi::T_INSTANCE,
+                Some(Obj::BoundMethod { .. }) => abi::T_FUNC,
                 None => -1,
             },
         }
@@ -161,6 +165,8 @@ impl Heap {
                     v.iter().map(|(k, x)| format!("{}: {}", self.fmt(*k, true), self.fmt(*x, true))).collect::<Vec<_>>().join(", ")
                 ),
                 Some(Obj::Value { layout, lanes }) => fmt_toy_value(self.meta.as_deref(), *layout, lanes),
+                Some(Obj::Instance { class, .. }) => format!("<instance#{class}>"),
+                Some(Obj::BoundMethod { target, .. }) => format!("<bound#{target}>"),
                 None => "<dead>".into(),
             },
             other => format!("{other:?}"),
@@ -909,23 +915,188 @@ pub fn registry() -> HostRegistry<Heap> {
         o[0] = h.alloc(Obj::Value { layout: lid, lanes: updated });
         Ok(HostOk::Continue)
     });
-    // P6 object, closure and dynamic call stubs so the toy host links modules that import all `HOST_FUNCS`.
-    reg(&mut r, "new_obj", |_, _, _, _| trap("new_obj not implemented in toy host"));
-    reg(&mut r, "get_slot", |_, _, _, _| trap("get_slot not implemented in toy host"));
-    reg(&mut r, "set_slot", |_, _, _, _| trap("set_slot not implemented in toy host"));
-    reg(&mut r, "set_attr", |_, _, _, _| trap("set_attr not implemented in toy host"));
-    reg(&mut r, "is_instance", |_, _, _, _| trap("is_instance not implemented in toy host"));
-    reg(&mut r, "is_type", |_, _, _, _| trap("is_type not implemented in toy host"));
-    reg(&mut r, "resolve_method", |_, _, _, _| trap("resolve_method not implemented in toy host"));
-    reg(&mut r, "bind_method", |_, _, _, _| trap("bind_method not implemented in toy host"));
+    // Minimal P6/P7 object and dynamic call stubs for toy-host tests (real semantics live in `buke-rt`).
+    reg(&mut r, "new_obj", |h, _, a, o| {
+        let cid = a[0] as u32;
+        let nf = h.meta.as_ref().and_then(|m| m.classes.get(cid as usize)).map_or(0, |c| c.fields.len());
+        o[0] = h.alloc(Obj::Instance { class: cid, fields: vec![abi::NULL; nf] });
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "get_slot", |h, _, a, o| {
+        let slot = a[1] as u32 as usize;
+        match h.get(a[0]) {
+            Some(Obj::Instance { fields, .. }) => {
+                o[0] = *fields.get(slot).ok_or_else(|| Trap::Host("buke: slot out of range".into()))?;
+                Ok(HostOk::Continue)
+            }
+            _ => trap("expected instance"),
+        }
+    });
+    reg(&mut r, "set_slot", |h, _, a, _| {
+        let slot = a[1] as u32 as usize;
+        match h.objs.get_mut(abi_slot(a[0])) {
+            Some(Obj::Instance { fields, .. }) => {
+                *fields.get_mut(slot).ok_or_else(|| Trap::Host("buke: slot out of range".into()))? = a[2];
+                Ok(HostOk::Continue)
+            }
+            _ => trap("expected instance"),
+        }
+    });
+    reg(&mut r, "set_attr", |h, _, a, _| {
+        let sym = a[1] as u32;
+        let Some(Obj::Instance { class, .. }) = h.get(a[0]) else { return trap("expected instance") };
+        let class = *class;
+        let slot = h
+            .meta
+            .as_ref()
+            .and_then(|m| m.classes.get(class as usize))
+            .and_then(|c| c.fields.iter().find(|f| f.name.0 == sym))
+            .map(|f| f.slot as usize);
+        let Some(slot) = slot else { return trap("unknown field") };
+        if let Some(Obj::Instance { fields, .. }) = h.objs.get_mut(abi_slot(a[0])) {
+            fields[slot] = a[2];
+        }
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "is_instance", |h, _, a, o| {
+        let want = a[1] as u32;
+        let mut cur = match h.get(a[0]) {
+            Some(Obj::Instance { class, .. }) => Some(*class),
+            _ => None,
+        };
+        let mut matched = false;
+        let mut steps = 0;
+        while let Some(cid) = cur {
+            if cid == want {
+                matched = true;
+                break;
+            }
+            steps += 1;
+            if steps > 65 {
+                break;
+            }
+            cur = h.meta.as_ref().and_then(|m| m.classes.get(cid as usize)).and_then(|c| c.parent.map(|p| p.0));
+        }
+        o[0] = matched as u64;
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "is_type", |h, _, a, o| {
+        let kind = a[1] as u32 as i32;
+        let id = a[2] as u32;
+        let ok = match kind {
+            abi::TY_ANY => true,
+            abi::TY_NULL => a[0] == abi::NULL,
+            abi::TY_BOOL => matches!(abi::decode(a[0]), Value::Bool(_)),
+            abi::TY_INT => matches!(abi::decode(a[0]), Value::Int(_)) || matches!(h.get(a[0]), Some(Obj::Int64(_))),
+            abi::TY_FLOAT => matches!(abi::decode(a[0]), Value::F64(_)),
+            abi::TY_STR => matches!(h.get(a[0]), Some(Obj::Str(_))),
+            abi::TY_LIST => matches!(h.get(a[0]), Some(Obj::List(_))),
+            abi::TY_DICT => matches!(h.get(a[0]), Some(Obj::Dict(_))),
+            abi::TY_ENTITY => matches!(h.get(a[0]), Some(Obj::Entity(_))),
+            abi::TY_CALLABLE => matches!(abi::decode(a[0]), Value::Func { .. }) || matches!(h.get(a[0]), Some(Obj::BoundMethod { .. })),
+            abi::TY_VALUE => matches!(h.get(a[0]), Some(Obj::Value { layout, .. }) if *layout == id),
+            _ => false,
+        };
+        o[0] = ok as u64;
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "resolve_method", |h, _, a, o| {
+        let slot = a[1] as u32 as usize;
+        let Some(Obj::Instance { class, .. }) = h.get(a[0]) else { return trap("expected instance") };
+        let tgt = h.meta.as_ref().and_then(|m| m.classes.get(*class as usize)).and_then(|c| c.methods.get(slot)).map(|m| m.target.0);
+        o[0] = tgt.ok_or_else(|| Trap::Host("buke: missing method".into()))? as u64;
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "bind_method", |h, _, a, o| {
+        let sym = a[1] as u32;
+        let Some(Obj::Instance { class, .. }) = h.get(a[0]) else { return trap("expected instance") };
+        let tgt = h
+            .meta
+            .as_ref()
+            .and_then(|m| m.classes.get(*class as usize))
+            .and_then(|c| c.methods.iter().find(|m| m.name.0 == sym))
+            .map(|m| m.target.0);
+        let tgt = tgt.ok_or_else(|| Trap::Host("buke: missing method".into()))?;
+        o[0] = h.alloc(Obj::BoundMethod { receiver: a[0], target: tgt });
+        Ok(HostOk::Continue)
+    });
     reg(&mut r, "cell_new", |_, _, _, _| trap("cell_new not implemented in toy host"));
     reg(&mut r, "cell_get", |_, _, _, _| trap("cell_get not implemented in toy host"));
     reg(&mut r, "cell_set", |_, _, _, _| trap("cell_set not implemented in toy host"));
     reg(&mut r, "closure_new", |_, _, _, _| trap("closure_new not implemented in toy host"));
     reg(&mut r, "closure_set", |_, _, _, _| trap("closure_set not implemented in toy host"));
     reg(&mut r, "closure_get", |_, _, _, _| trap("closure_get not implemented in toy host"));
-    reg(&mut r, "resolve_call", |_, _, _, _| trap("resolve_call not implemented in toy host"));
-    reg(&mut r, "resolve_attr_call", |_, _, _, _| trap("resolve_attr_call not implemented in toy host"));
+    reg(&mut r, "resolve_call", |h, _, a, o| {
+        let argc = a[1] as u32 as u16;
+        let check_target = |t: u32, want_ctx: buke::metadata::ContextKind| -> Result<(), Trap> {
+            if let Some(meta) = &h.meta {
+                let d = meta.targets.get(t as usize).ok_or_else(|| Trap::Host("buke: bad target".into()))?;
+                if d.context != want_ctx {
+                    return trap("bad context");
+                }
+                if !(d.min_args..=d.max_args).contains(&argc) {
+                    return trap("wrong number of arguments in the call");
+                }
+            }
+            Ok(())
+        };
+        match abi::decode(a[0]) {
+            Value::Func { table, .. } => {
+                check_target(table, buke::metadata::ContextKind::None)?;
+                o[0] = table as u64;
+                o[1] = abi::NULL;
+                Ok(HostOk::Continue)
+            }
+            Value::Obj { .. } => match h.get(a[0]) {
+                Some(Obj::BoundMethod { receiver, target }) => {
+                    check_target(*target, buke::metadata::ContextKind::Receiver)?;
+                    o[0] = *target as u64;
+                    o[1] = *receiver;
+                    Ok(HostOk::Continue)
+                }
+                _ => trap("call of a value that is not a function"),
+            },
+            _ => trap("call of a value that is not a function"),
+        }
+    });
+    reg(&mut r, "resolve_attr_call", |h, _, a, o| {
+        let sym = a[1] as u32;
+        let argc = a[2] as u32 as u16;
+        let Some(Obj::Instance { class, fields }) = h.get(a[0]) else { return trap("expected instance") };
+        let class = *class;
+        let fields = fields.clone();
+        let meta = h.meta.as_ref().ok_or_else(|| Trap::Host("buke: missing metadata".into()))?;
+        let cls = meta.classes.get(class as usize).ok_or_else(|| Trap::Host("buke: unknown class".into()))?;
+        if let Some(m) = cls.methods.iter().find(|m| m.name.0 == sym) {
+            let d = meta.targets.get(m.target.0 as usize).ok_or_else(|| Trap::Host("buke: bad target".into()))?;
+            if !(d.min_args..=d.max_args).contains(&argc) {
+                return trap("wrong number of arguments in the call");
+            }
+            o[0] = m.target.0 as u64;
+            o[1] = a[0];
+            Ok(HostOk::Continue)
+        } else if let Some(f) = cls.fields.iter().find(|f| f.name.0 == sym) {
+            let callable = fields[f.slot as usize];
+            match abi::decode(callable) {
+                Value::Func { table, .. } => {
+                    o[0] = table as u64;
+                    o[1] = abi::NULL;
+                    Ok(HostOk::Continue)
+                }
+                Value::Obj { .. } => match h.get(callable) {
+                    Some(Obj::BoundMethod { receiver, target }) => {
+                        o[0] = *target as u64;
+                        o[1] = *receiver;
+                        Ok(HostOk::Continue)
+                    }
+                    _ => trap("not callable"),
+                },
+                _ => trap("not callable"),
+            }
+        } else {
+            trap("unknown attribute")
+        }
+    });
 
     // engine.test.*
     r.register(

@@ -2,9 +2,11 @@
 
 use crate::abi::{self, RootMaps};
 use crate::check::{Checked, Type};
-use crate::codegen::{self, Body, DATA_BASE, FuncOut, IMPORT_FLAG, ImportSet, Shared};
+use crate::codegen::{
+    self, ABS_FUNC_FLAG, DATA_BASE, FuncOut, IMPORT_FLAG, ImportSet, LinkPlan, Shared, emit_class_meta, pre_intern_class_meta,
+};
 use crate::diag::{BukeError, Diagnostic, Span};
-use crate::metadata::RuntimeMeta;
+use crate::metadata::{CallTarget, RuntimeMeta};
 use crate::mod_decls;
 use efevm::api::json::Value;
 use efevm::{
@@ -99,6 +101,8 @@ pub(crate) fn patch_calls(out: &mut FuncOut, final_of: &HashMap<u32, u32>, nimpo
             if inst.a & IMPORT_FLAG != 0 {
                 let key = inst.a & !IMPORT_FLAG;
                 inst.a = final_of.get(&key).copied().ok_or_else(|| format!("missing import index for call key {key}"))?;
+            } else if inst.a & ABS_FUNC_FLAG != 0 {
+                inst.a &= !ABS_FUNC_FLAG;
             } else {
                 inst.a = inst.a.saturating_add(nimports);
             }
@@ -150,37 +154,20 @@ fn compile_checked(
     ck: &Checked,
 ) -> Result<CompiledBuke, BukeError> {
     let wrap = |d: Diagnostic| BukeError::compile(src, vec![d]);
-    if let Some(first) = ck.classes.classes.first() {
-        return Err(wrap(Diagnostic::error(first.name_span, "plain classes are not compiled yet")));
-    }
     let mut sh = Shared::new(api, ImportSet::new(api, false), None, 0, Vec::new(), mod_decls::unit_events(&ck.program));
-    let user_init = ck.func_by_name("init");
-    let user_frame = ck.func_by_name("frame");
-    let mut outs: Vec<FuncOut> = Vec::new();
-    for i in 0..ck.funcs.len() {
-        outs.push(codegen::gen_function(&mut sh, ck, Body::User(i)).map_err(wrap)?);
+    // Assign all function, trampoline and table IDs before either register-measurement pass (§5.2).
+    let link = LinkPlan::for_file(ck);
+    if link.needs_class_meta {
+        pre_intern_class_meta(&mut sh, ck, 0).map_err(wrap)?;
     }
-    let init_pos = outs.len();
-    outs.push(codegen::gen_function(&mut sh, ck, Body::Init { user_init }).map_err(wrap)?);
-    let frame_pos = match user_frame {
-        Some(u) => {
-            outs.push(codegen::gen_function(&mut sh, ck, Body::Frame { user: u }).map_err(wrap)?);
-            Some(outs.len().saturating_sub(1))
-        }
-        None => None,
-    };
-
-    let mut script_pos = Vec::new();
-    for k in 0..ck.program.scripts.len() {
-        outs.push(codegen::gen_function(&mut sh, ck, Body::Script(k)).map_err(wrap)?);
-        script_pos.push(outs.len().saturating_sub(1));
+    let mut outs: Vec<FuncOut> = Vec::with_capacity(link.bodies.len());
+    for &body in &link.bodies {
+        outs.push(codegen::gen_function(&mut sh, ck, &link, body).map_err(wrap)?);
     }
-
-    let mut provide_pos = Vec::new();
-    for k in 0..ck.program.provides.len() {
-        outs.push(codegen::gen_function(&mut sh, ck, Body::Provide(k)).map_err(wrap)?);
-        provide_pos.push(outs.len().saturating_sub(1));
-    }
+    let init_pos = link.init_pos.ok_or_else(|| internal_error(src, "missing init position"))?;
+    let frame_pos = link.frame_pos;
+    let script_pos = &link.script_pos;
+    let provide_pos = &link.provide_pos;
 
     // imports: only what is used, in canonical order
     let order = sh.imports.order();
@@ -227,23 +214,31 @@ fn compile_checked(
         globals.push(Global { ty, mutable: true, init });
     }
 
-    let mut exports = vec![Export { name: "init".into(), kind: ExportKind::Func(nimp.saturating_add(crate::num::u32_of(init_pos))) }];
+    let mut exports = vec![Export { name: "init".into(), kind: ExportKind::Func(nimp.saturating_add(init_pos)) }];
     if let Some(p) = frame_pos {
-        exports.push(Export { name: "frame".into(), kind: ExportKind::Func(nimp.saturating_add(crate::num::u32_of(p))) });
+        exports.push(Export { name: "frame".into(), kind: ExportKind::Func(nimp.saturating_add(p)) });
     }
     for (k, p) in script_pos.iter().enumerate() {
-        exports.push(Export {
-            name: ck.program.scripts[k].class.clone(),
-            kind: ExportKind::Func(nimp.saturating_add(crate::num::u32_of(*p))),
-        });
+        exports.push(Export { name: ck.program.scripts[k].class.clone(), kind: ExportKind::Func(nimp.saturating_add(*p)) });
     }
+    let mut table = Vec::with_capacity(link.trampolines.len());
+    let mut targets = Vec::with_capacity(link.trampolines.len());
+    for (i, spec) in link.trampolines.iter().enumerate() {
+        let Some(tpos) = link.trampoline_pos(i) else {
+            return Err(internal_error(src, format!("missing trampoline position {i}")));
+        };
+        let findex = nimp.saturating_add(tpos);
+        table.push(Some(findex));
+        targets.push(CallTarget { function: findex, min_args: spec.min_args, max_args: spec.max_args, context: spec.context, captures: 0 });
+    }
+    let classes = if link.needs_class_meta { emit_class_meta(&mut sh, ck, &link, 0).map_err(wrap)? } else { Vec::new() };
     let data_end = DATA_BASE.saturating_add(crate::num::u64_of(sh.pool.bytes.len()));
     let min_pages = crate::num::u32_of(data_end.div_ceil(PAGE_SIZE).max(1));
     let data = if sh.pool.bytes.is_empty() { Vec::new() } else { vec![DataSegment { offset: DATA_BASE, bytes: sh.pool.bytes.clone() }] };
     let api_section = api_ref(host, &imports);
     let interface = match mod_id {
         Some(id) => {
-            let wrappers: Vec<u32> = provide_pos.iter().map(|p| nimp.saturating_add(crate::num::u32_of(*p))).collect();
+            let wrappers: Vec<u32> = provide_pos.iter().map(|p| nimp.saturating_add(*p)).collect();
             mod_decls::interface(&ck.program, id, &wrappers).map_err(|e| internal_error(src, e))?
         }
         None => None,
@@ -252,7 +247,7 @@ fn compile_checked(
         types: sh.types.types.clone(),
         imports,
         functions,
-        table: Vec::new(),
+        table,
         memory: MemoryType { min_pages, max_pages: None },
         globals,
         exports,
@@ -264,7 +259,8 @@ fn compile_checked(
         events: sh.events.clone(),
     };
     let module = Module::new(md).map_err(|e| internal_error(src, format!("the generated module does not verify: {e}")))?;
-    let metadata = Arc::new(RuntimeMeta { roots: roots.clone(), symbols: sh.symbols, layouts: sh.layouts, ..RuntimeMeta::default() });
+    let metadata = Arc::new(RuntimeMeta { roots: roots.clone(), symbols: sh.symbols, layouts: sh.layouts, classes, targets });
+    metadata.validate_for_module(&module).map_err(|e| internal_error(src, format!("generated metadata failed validation: {e}")))?;
     Ok(CompiledBuke { module, roots, metadata, components: mod_decls::components(&ck.program) })
 }
 

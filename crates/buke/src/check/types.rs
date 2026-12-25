@@ -2,7 +2,7 @@
 
 use crate::ast::*;
 use crate::diag::Span;
-use crate::metadata::{ClassId, TargetId};
+use crate::metadata::{ClassId, SymbolId, TargetId};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
@@ -29,6 +29,8 @@ pub enum Type {
     Dict(Box<Type>, Box<Type>),
     /// A plain class instance (heap handle, reference semantics).
     Class(ClassId),
+    /// A dynamic callable value (function reference, closure or bound method).
+    Callable,
 }
 
 impl Type {
@@ -44,7 +46,7 @@ impl Type {
 
     /// Strings, lists, dicts and class instances: an `Any`-class register holding a heap handle.
     pub fn is_handle(&self) -> bool {
-        matches!(self, Type::Str | Type::List(_) | Type::Dict(..) | Type::Class(_))
+        matches!(self, Type::Str | Type::List(_) | Type::Dict(..) | Type::Class(_) | Type::Callable)
     }
 }
 
@@ -68,6 +70,7 @@ impl fmt::Display for Type {
             Type::Dict(k, v) if **k == Type::Any && **v == Type::Any => f.write_str("Dict"),
             Type::Dict(k, v) => write!(f, "Dict[{k}, {v}]"),
             Type::Class(id) => write!(f, "class#{}", id.0),
+            Type::Callable => f.write_str("Callable"),
         }
     }
 }
@@ -240,6 +243,18 @@ pub enum Symbol {
         target: TargetId,
         declaring_class: ClassId,
     },
+    /// A bound method value `obj.method` (without calling it).
+    BoundMethod {
+        class: ClassId,
+        slot: u32,
+        target: TargetId,
+        symbol: SymbolId,
+    },
+    /// A method call on a dynamic (`Any`) receiver, resolved at runtime between built-in
+    /// list/dict/str methods and user methods via `resolve_attr_call`.
+    DynMethod {
+        builtin: Option<Method>,
+    },
 }
 
 /// Where the value of a parameter comes from in a call to a user function.
@@ -323,6 +338,8 @@ pub struct SessionFunc {
 pub struct SessionEnv {
     pub vars: HashSet<String>,
     pub funcs: HashMap<String, SessionFunc>,
+    /// Append-only classes defined by earlier REPL inputs (`by_name` tracks the latest binding).
+    pub classes: super::ClassTable,
 }
 
 impl SessionEnv {
@@ -376,6 +393,8 @@ pub struct Checked {
     pub super_calls: HashMap<ExprId, super::SuperTarget>,
     /// Resolved targets of `x is T` / `x is not T` type tests.
     pub type_tests: HashMap<ExprId, super::TypeTestTarget>,
+    /// Capture-free top-level function indices used as values (file mode only).
+    pub value_funcs: Vec<u32>,
     /// Session mode: the names this input defines.
     pub session_defs: Vec<SessionDef>,
     pub session: bool,

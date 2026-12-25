@@ -45,8 +45,29 @@ impl Checker<'_> {
                         self.check_args_loosely(args);
                         Type::Any
                     }
-                    BKind::Local(_) | BKind::Global(_) | BKind::Const(_) | BKind::PendingConst | BKind::SessionVar => {
-                        self.error(callee.span, format!("`{n}` is not a function (calling values is not supported yet)"));
+                    BKind::Local(slot) => {
+                        let eff = self.narrowed.get(&slot).cloned().unwrap_or(b.ty);
+                        self.set_ty(callee.id, eff.clone());
+                        if matches!(eff, Type::Any | Type::Callable) {
+                            self.check_dyn_args(e, args);
+                        } else {
+                            self.error(callee.span, format!("`{n}` of type `{}` is not callable", self.fmt_type(&eff)));
+                            self.check_args_loosely(args);
+                        }
+                        Type::Any
+                    }
+                    BKind::Global(_) | BKind::SessionVar => {
+                        self.set_ty(callee.id, b.ty.clone());
+                        if matches!(b.ty, Type::Any | Type::Callable) {
+                            self.check_dyn_args(e, args);
+                        } else {
+                            self.error(callee.span, format!("`{n}` of type `{}` is not callable", self.fmt_type(&b.ty)));
+                            self.check_args_loosely(args);
+                        }
+                        Type::Any
+                    }
+                    BKind::Const(_) | BKind::PendingConst => {
+                        self.error(callee.span, format!("`{n}` is not a function"));
                         self.check_args_loosely(args);
                         Type::Any
                     }
@@ -71,8 +92,13 @@ impl Checker<'_> {
                 None => self.call_method(e, callee, obj, field, args),
             },
             _ => {
-                self.error(callee.span, "this expression is not callable");
-                self.check_args_loosely(args);
+                let ct = self.value_with(callee, None);
+                if matches!(ct, Type::Any | Type::Callable) {
+                    self.check_dyn_args(e, args);
+                } else {
+                    self.error(callee.span, format!("this expression of type `{}` is not callable", self.fmt_type(&ct)));
+                    self.check_args_loosely(args);
+                }
                 Type::Any
             }
         }
@@ -559,7 +585,9 @@ impl Checker<'_> {
                 if b == Builtin::Int { Type::Int } else { Type::Float }
             }
             Builtin::Len => {
-                if !matches!(tys[0], Type::Str | Type::List(_) | Type::Dict(..) | Type::Any)
+                let is_script = matches!(tys[0], Type::Class(cid) if self.classes.is_script(cid));
+                if !is_script
+                    && !matches!(tys[0], Type::Str | Type::List(_) | Type::Dict(..) | Type::Any)
                     && let Some(a) = a0
                 {
                     self.error(a.span, format!("a value of type `{}` has no length", tys[0]));
@@ -607,13 +635,34 @@ impl Checker<'_> {
         if let Type::Class(cid) = ot {
             return self.call_class_method(e, callee, cid, field, args);
         }
+        if ot == Type::Any {
+            let builtin = match field.name.as_str() {
+                "push" => Some(Method::ListPush),
+                "pop" => Some(Method::ListPop),
+                "copy" => Some(Method::ListCopy),
+                "is_empty" => Some(Method::IsEmpty),
+                "keys" => Some(Method::DictKeys),
+                "len" => Some(Method::Len),
+                "get" => Some(Method::DictGet),
+                "has" => Some(Method::DictHas),
+                _ => None,
+            };
+            self.set_sym(callee.id, Symbol::DynMethod { builtin });
+            self.set_ty(callee.id, Type::Any);
+            self.check_dyn_args(e, args);
+            return Type::Any;
+        }
+        self.call_builtin_method(e, callee, &ot, field, args)
+    }
+
+    pub(super) fn call_builtin_method(&mut self, e: &Expr, callee: &Expr, ot: &Type, field: &Ident, args: &[Arg]) -> Type {
         let name = field.name.as_str();
         if let Some(a) = args.iter().find(|a| a.name.is_some()) {
             let sp = a.name.as_ref().map_or(e.span, |n| n.span);
             self.error(sp, format!("method `{name}` does not take keyword arguments"));
         }
         // (kind, parameter types, min args, result type)
-        let spec: Option<(Method, Vec<Type>, usize, Type)> = match (&ot, name) {
+        let spec: Option<(Method, Vec<Type>, usize, Type)> = match (ot, name) {
             (Type::List(t), "push") => Some((Method::ListPush, vec![(**t).clone()], 1, Type::Void)),
             (Type::List(t), "pop") => Some((Method::ListPop, vec![Type::Int], 0, (**t).clone())),
             (Type::List(t), "remove") => Some((Method::ListRemove, vec![(**t).clone()], 1, Type::Void)),
@@ -640,19 +689,12 @@ impl Checker<'_> {
             _ => None,
         };
         let Some((kind, params, min, result)) = spec else {
-            let msg = if ot == Type::Any && name == "remove" {
-                "`remove` on a dynamic value is ambiguous (list index or dict key); give the variable a List or Dict type".to_string()
-            } else if ot == Type::Any {
-                format!("unknown method `{name}` (dynamic values support push, pop, len, get, has, keys, copy and is_empty)")
-            } else {
-                format!("type `{ot}` has no method `{name}`")
-            };
-            self.error(field.span, msg);
+            self.error(field.span, format!("type `{}` has no method `{name}`", self.fmt_type(ot)));
             self.check_args_loosely(args);
             return Type::Any;
         };
         self.set_sym(callee.id, Symbol::Method(kind));
-        self.set_ty(callee.id, ot);
+        self.set_ty(callee.id, ot.clone());
         if args.len() < min || args.len() > params.len() {
             self.error(
                 e.span,

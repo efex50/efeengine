@@ -1,10 +1,12 @@
-//! Writable `Place` lowering for boxed values and dynamic (`Any`) attribute chains (design 3.2).
+//! Writable `Place` lowering for boxed values, class fields and dynamic (`Any`) attribute chains
+//! (design §3.2, §4.3).
 //!
-//! Nested value assignments evaluate receivers and indices once, save intermediate boxed values in
-//! rooted `Any` registers, evaluate the right-hand side once (preserving source order for compound
-//! assignments), rebuild immutable parents from the leaf outward with `buke.with_attr`, and finish
-//! with one write to the root storage location. Raw scalar-replaced locals keep their fast path in
-//! `stmt.rs`. `Cell` and class `Field` variants arrive with P7/P8.
+//! Nested assignments evaluate receivers and indices once, save intermediate values in rooted
+//! `Any` registers, evaluate the right-hand side once (preserving source order for compound
+//! assignments), rebuild immutable parents from the leaf outward with `buke.with_attr`, and stop
+//! at the innermost mutable instance anchor (`set_slot` for statically typed classes, `set_attr`
+//! when a dynamic parent turns out to be an instance). Raw scalar-replaced locals keep their fast
+//! path in `stmt.rs`.
 
 use super::*;
 use crate::abi;
@@ -16,17 +18,21 @@ enum Place<'e> {
     Local(u32),
     Global(u32),
     Session(String),
+    /// A statically typed class instance expression (mutable anchor; receiver evaluated once).
+    ClassObj(&'e Expr),
     Item {
         collection: &'e Expr,
         key: &'e Expr,
         col_ty: Type,
     },
-    /// A dynamic temporary expression; traps at runtime if writeback is needed.
+    /// A dynamic temporary expression; legal if it turns out to be an instance, else traps.
     TempAny(&'e Expr),
-    ValueField {
+    Field {
         parent: Box<Place<'e>>,
         field: SymbolId,
         parent_ty: Type,
+        /// `Some(slot)` when `parent_ty` is statically `Type::Class`.
+        slot: Option<u32>,
     },
 }
 
@@ -37,10 +43,18 @@ enum RootHandle {
     Global(u32),
     Session(u16, u16),
     Item { col: u16, key: u16, is_list: bool },
+    ClassAnchor,
     TempAny,
 }
 
-impl FnGen<'_, '_, '_> {
+/// One unwrapped root-to-leaf segment in a writeback chain.
+struct Segment {
+    sym: SymbolId,
+    parent_ty: Type,
+    slot: Option<u32>,
+}
+
+impl FnGen<'_, '_, '_, '_> {
     /// True when `target` is an attribute chain rooted at a raw scalar-replaced local
     /// (`Vec2`, `Vec3`/`Vec4`, `Struct`, `OptStruct`), which keeps its direct register path.
     pub(super) fn is_raw_local_attr_chain(&self, target: &Expr) -> bool {
@@ -53,69 +67,87 @@ impl FnGen<'_, '_, '_> {
         matches!(self.homes.get(crate::num::usize_of(*slot)), Some(Home::Vec2(..) | Home::Multi(..) | Home::Struct(..)))
     }
 
-    /// Lowers an assignment to a boxed-value or dynamic attribute chain using [`Place`].
+    /// Lowers an assignment to a boxed-value, class-field or dynamic attribute chain using [`Place`].
     pub(super) fn gen_place_assign(&mut self, target: &Expr, op: AssignOp, value: &Expr, leaf_ty: &Type) -> CResult<()> {
         let ck = self.ck;
-        // Collect fields from leaf to root, then fold iteratively from root to leaf.
-        let mut fields: Vec<(&Ident, Type)> = Vec::new();
+        // Collect fields from leaf to root, stopping at the innermost statically typed class receiver.
+        let mut fields: Vec<(&Ident, Type, Option<u32>)> = Vec::new();
         let mut cur = target;
+        let mut stopped_at_class = false;
         while let ExprKind::Attr(obj, field) = &cur.kind {
-            fields.push((field, ck.ty(obj.id).clone()));
+            let parent_ty = ck.ty(obj.id).clone();
+            let slot = match ck.symbol(cur.id) {
+                Some(Symbol::ClassField { slot, .. }) => Some(*slot),
+                _ => None,
+            };
+            fields.push((field, parent_ty.clone(), slot));
             cur = obj;
+            if matches!(parent_ty, Type::Class(_)) && slot.is_some() {
+                stopped_at_class = true;
+                break;
+            }
         }
-        let root_place = match &cur.kind {
-            ExprKind::Name(_) => match ck.symbol(cur.id) {
-                Some(Symbol::Local(slot)) => Place::Local(*slot),
-                Some(Symbol::Global(g)) => Place::Global(*g),
-                Some(Symbol::Session(name)) => Place::Session(name.clone()),
-                _ => return internal(cur.span, "assignment to an unresolved name"),
-            },
-            ExprKind::Index(col, key) => Place::Item { collection: col, key, col_ty: ck.ty(col.id).clone() },
-            ExprKind::Int(_)
-            | ExprKind::Float(_)
-            | ExprKind::Str(_)
-            | ExprKind::FStr(_)
-            | ExprKind::Bool(_)
-            | ExprKind::Null
-            | ExprKind::List(_)
-            | ExprKind::Dict(_)
-            | ExprKind::Unary(..)
-            | ExprKind::Binary(..)
-            | ExprKind::Call { .. }
-            | ExprKind::Attr(..)
-            | ExprKind::Super
-            | ExprKind::TypeTest { .. }
-            | ExprKind::Error => Place::TempAny(cur),
+        let root_place = if stopped_at_class {
+            Place::ClassObj(cur)
+        } else {
+            match &cur.kind {
+                ExprKind::Name(_) => match ck.symbol(cur.id) {
+                    Some(Symbol::Local(slot)) => Place::Local(*slot),
+                    Some(Symbol::Global(g)) => Place::Global(*g),
+                    Some(Symbol::Session(name)) => Place::Session(name.clone()),
+                    _ => return internal(cur.span, "assignment to an unresolved name"),
+                },
+                ExprKind::Index(col, key) => Place::Item { collection: col, key, col_ty: ck.ty(col.id).clone() },
+                ExprKind::Int(_)
+                | ExprKind::Float(_)
+                | ExprKind::Str(_)
+                | ExprKind::FStr(_)
+                | ExprKind::Bool(_)
+                | ExprKind::Null
+                | ExprKind::List(_)
+                | ExprKind::Dict(_)
+                | ExprKind::Unary(..)
+                | ExprKind::Binary(..)
+                | ExprKind::Call { .. }
+                | ExprKind::Attr(..)
+                | ExprKind::Super
+                | ExprKind::TypeTest { .. }
+                | ExprKind::Error => Place::TempAny(cur),
+            }
         };
         let mut place = root_place;
-        for (field, parent_ty) in fields.into_iter().rev() {
+        for (field, parent_ty, slot) in fields.into_iter().rev() {
             let sym = self.sh.intern_symbol(&field.name);
-            place = Place::ValueField { parent: Box::new(place), field: sym, parent_ty };
+            place = Place::Field { parent: Box::new(place), field: sym, parent_ty, slot };
         }
 
-        // Unwrap iteratively into root + root-to-leaf field chain (no unbounded recursion).
-        let mut chain: Vec<(SymbolId, Type)> = Vec::new();
+        // Unwrap iteratively into root + root-to-leaf segment list (no unbounded recursion).
+        let mut chain: Vec<Segment> = Vec::new();
         let mut node = place;
-        while let Place::ValueField { parent, field, parent_ty } = node {
-            chain.push((field, parent_ty));
+        while let Place::Field { parent, field, parent_ty, slot } = node {
+            chain.push(Segment { sym: field, parent_ty, slot });
             node = *parent;
         }
         chain.reverse();
 
         let (root_handle, mut cur_val) = self.eval_place_root(node, target.span)?;
         let is_compound = op.binop().is_some();
-        let mut parents: Vec<(u16, SymbolId)> = Vec::with_capacity(chain.len());
+        let mut parents: Vec<(u16, Segment)> = Vec::with_capacity(chain.len());
         let last_idx = chain.len().saturating_sub(1);
-        for (i, (sym, parent_ty)) in chain.into_iter().enumerate() {
-            if matches!(parent_ty, Type::OptStruct(_)) {
+        for (i, seg) in chain.into_iter().enumerate() {
+            if matches!(seg.parent_ty, Type::OptStruct(_)) {
                 self.loc(target.span);
                 self.check_boxed_present(cur_val)?;
             }
-            parents.push((cur_val, sym));
+            let parent_reg = cur_val;
             if i < last_idx || is_compound {
                 self.loc(target.span);
-                cur_val = self.host_any("get_attr", &[HArg::R(cur_val), HArg::I32(crate::num::i32_of(sym.0))])?;
+                cur_val = match seg.slot {
+                    Some(slot) => self.host_any("get_slot", &[HArg::R(parent_reg), HArg::I32(crate::num::i32_of(slot))])?,
+                    None => self.host_any("get_attr", &[HArg::R(parent_reg), HArg::I32(crate::num::i32_of(seg.sym.0))])?,
+                };
             }
+            parents.push((parent_reg, seg));
         }
 
         // Evaluate the RHS exactly once after all receivers, indices and old values are saved.
@@ -133,12 +165,39 @@ impl FnGen<'_, '_, '_> {
             }
         };
 
-        // Rebuild immutable value parents from the leaf outward.
+        // Walk outward from leaf: values rebuild with `with_attr`, instances mutate in place and stop.
+        let done_all = self.b.new_label();
+        let mut stopped_statically = false;
         self.loc(target.span);
-        for (parent_reg, sym) in parents.into_iter().rev() {
-            new_val = self.host_any("with_attr", &[HArg::R(parent_reg), HArg::I32(crate::num::i32_of(sym.0)), HArg::R(new_val)])?;
+        for (parent_reg, seg) in parents.into_iter().rev() {
+            if let Some(slot) = seg.slot {
+                self.host("set_slot", &[HArg::R(parent_reg), HArg::I32(crate::num::i32_of(slot)), HArg::R(new_val)])?;
+                stopped_statically = true;
+                break;
+            }
+            if seg.parent_ty == Type::Any {
+                let m = self.mark();
+                let ty_code = self.host_raw("type_of", &[HArg::R(parent_reg)])?;
+                let inst_code = self.c32(abi::T_INSTANCE)?;
+                let is_inst = self.bin(Op::I32Eq, ty_code, inst_code)?;
+                let as_value = self.b.new_label();
+                self.b.br_ifz(is_inst, as_value);
+                self.host("set_attr", &[HArg::R(parent_reg), HArg::I32(crate::num::i32_of(seg.sym.0)), HArg::R(new_val)])?;
+                self.b.jmp(done_all);
+                self.b.bind(as_value);
+                self.release(m);
+                let updated =
+                    self.host_any("with_attr", &[HArg::R(parent_reg), HArg::I32(crate::num::i32_of(seg.sym.0)), HArg::R(new_val)])?;
+                new_val = updated;
+            } else {
+                new_val = self.host_any("with_attr", &[HArg::R(parent_reg), HArg::I32(crate::num::i32_of(seg.sym.0)), HArg::R(new_val)])?;
+            }
         }
-        self.store_place_root(root_handle, new_val)
+        if !stopped_statically {
+            self.store_place_root(root_handle, new_val)?;
+        }
+        self.b.bind(done_all);
+        Ok(())
     }
 
     fn eval_place_root(&mut self, root: Place<'_>, span: Span) -> CResult<(RootHandle, u16)> {
@@ -156,6 +215,10 @@ impl FnGen<'_, '_, '_> {
                 self.session_check(s, k)?;
                 let r = self.host_any("get_item", &[HArg::R(s), HArg::R(k)])?;
                 Ok((RootHandle::Session(s, k), r))
+            }
+            Place::ClassObj(expr) => {
+                let r = self.lower(expr)?.reg(expr.span)?;
+                Ok((RootHandle::ClassAnchor, r))
             }
             Place::Item { collection, key, col_ty } => {
                 let col = self.lower(collection)?.reg(collection.span)?;
@@ -178,7 +241,8 @@ impl FnGen<'_, '_, '_> {
                     | Type::VecN(_)
                     | Type::Struct(_)
                     | Type::OptStruct(_)
-                    | Type::Class(_) => self.gen_boxed(key, &Type::Any)?,
+                    | Type::Class(_)
+                    | Type::Callable => self.gen_boxed(key, &Type::Any)?,
                 };
                 self.loc(span);
                 let r = if is_list {
@@ -192,7 +256,7 @@ impl FnGen<'_, '_, '_> {
                 let r = self.gen_boxed(expr, &Type::Any)?;
                 Ok((RootHandle::TempAny, r))
             }
-            Place::ValueField { .. } => internal(span, "nested ValueField left after unwrapping"),
+            Place::Field { .. } => internal(span, "nested Field left after unwrapping"),
         }
     }
 
@@ -220,6 +284,7 @@ impl FnGen<'_, '_, '_> {
                 }
                 Ok(())
             }
+            RootHandle::ClassAnchor => Ok(()),
             RootHandle::TempAny => {
                 // `with_attr` already validated the dynamic target is a value; writeback has no home.
                 self.host("trap", &[HArg::I32(abi::TRAP_TEMP_WRITEBACK)])?;

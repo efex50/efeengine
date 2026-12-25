@@ -18,7 +18,9 @@ fn rig(src: &str) -> Rig {
     let (reg, ix) = common::api();
     let compiled = buke::compile(src, "test.buke", &ix).unwrap_or_else(|e| panic!("compile failed: {e}\n{src}"));
     let inst = Instance::new(&compiled.module, &reg.imports(), Limits::default()).expect("link");
-    Rig { inst, heap: Heap::default() }
+    let mut heap = Heap::default();
+    heap.meta = Some(compiled.metadata.clone());
+    Rig { inst, heap }
 }
 
 impl Rig {
@@ -172,9 +174,10 @@ fn bad_classes_are_diagnosed() {
     assert!(diag("@component\nclass P:\n    x: int\n").contains("`@component` can only be used in a mod"));
     assert!(diag("@event\nclass P:\n    x: int\n").contains("`@event` can only be used in a mod"));
     assert!(diag("@provide\nfunc f():\n    pass\n").contains("`@provide` can only be used in a mod"));
-    assert!(diag("class P:\n    var a = 1\n").contains("plain classes are not compiled yet"));
-    assert!(diag("@script\nclass P:\n    var v := Vec2(0.0, 0.0)\n").contains("vector and struct fields"));
-    assert!(diag("@script\nclass P:\n    v: Vec2\n").contains("vector and struct fields"));
+    let (_reg, ix) = common::api();
+    assert!(buke::compile("class P:\n    var a = 1\n", "test.buke", &ix).is_ok());
+    assert!(buke::compile("@script\nclass P:\n    var v := Vec2(0.0, 0.0)\n", "test.buke", &ix).is_ok());
+    assert!(buke::compile("@script\nclass P:\n    v: Vec2\n", "test.buke", &ix).is_ok());
     assert!(diag("@script\nclass P:\n    func update(e: Entity):\n        pass\n").contains("update(e: Entity, dt: float)"));
     assert!(diag("@script\nclass P:\n    func ready(e: int):\n        pass\n").contains("ready(e: Entity)"));
     assert!(diag("@script\nclass P:\n    func ready(e: Entity):\n        self.nope = 1\n").contains("class `P` has no field `nope`"));

@@ -70,6 +70,18 @@ pub struct ClassGraph {
 /// Collects every plain `class` statement in `program`, resolves parent names (allowing forward
 /// references), detects cycles iteratively and enforces [`MAX_INHERITANCE_DEPTH`].
 pub fn resolve_hierarchy(program: &Program, diags: &mut Vec<Diagnostic>) -> ClassGraph {
+    resolve_hierarchy_in(program, 0, &HashMap::new(), &HashMap::new(), diags)
+}
+
+/// Like [`resolve_hierarchy`], assigning IDs starting at `base_id` and allowing parent references
+/// to previously defined REPL classes (redeclaring a name from `existing` creates a new class ID).
+pub fn resolve_hierarchy_in<S1: std::hash::BuildHasher, S2: std::hash::BuildHasher>(
+    program: &Program,
+    base_id: u32,
+    existing: &HashMap<String, ClassId, S1>,
+    existing_depths: &HashMap<ClassId, usize, S2>,
+    diags: &mut Vec<Diagnostic>,
+) -> ClassGraph {
     let mut classes = Vec::new();
     let mut by_name: HashMap<String, ClassId> = HashMap::new();
     for (stmt_idx, stmt) in program.stmts.iter().enumerate() {
@@ -81,7 +93,7 @@ pub fn resolve_hierarchy(program: &Program, diags: &mut Vec<Diagnostic>) -> Clas
             diags.push(Diagnostic::error(decl.name.span, format!("class `{}` is defined twice", decl.name.name)));
             continue;
         }
-        let id = ClassId(crate::num::u32_of(classes.len()));
+        let id = ClassId(base_id.saturating_add(crate::num::u32_of(classes.len())));
         by_name.insert(decl.name.name.clone(), id);
         classes.push(RawClass {
             id,
@@ -108,7 +120,7 @@ pub fn resolve_hierarchy(program: &Program, diags: &mut Vec<Diagnostic>) -> Clas
             c.parent = ParentRes::None;
             continue;
         };
-        if let Some(&pid) = by_name.get(&base.name) {
+        if let Some(&pid) = by_name.get(&base.name).or_else(|| existing.get(&base.name)) {
             c.parent = ParentRes::Class(pid);
         } else if scripts.contains(base.name.as_str()) {
             diags.push(Diagnostic::error(base.span, format!("cannot inherit from `@script` class `{}`", base.name)));
@@ -164,7 +176,13 @@ pub fn resolve_hierarchy(program: &Program, diags: &mut Vec<Diagnostic>) -> Clas
             }
             chain.push(idx);
             cur = match classes.get(idx).map(|c| c.parent) {
-                Some(ParentRes::Class(pid)) => Some(crate::num::usize_of(pid.0)),
+                Some(ParentRes::Class(pid)) => {
+                    if pid.0 < base_id {
+                        base_depth = existing_depths.get(&pid).copied();
+                        break;
+                    }
+                    Some(crate::num::usize_of(pid.0.saturating_sub(base_id)))
+                }
                 Some(ParentRes::None) => {
                     stopped_at_root = true;
                     base_depth = None;
@@ -189,7 +207,7 @@ pub fn resolve_hierarchy(program: &Program, diags: &mut Vec<Diagnostic>) -> Clas
                         c.depth = depth;
                         c.hierarchy_ok = true;
                     }
-                    topo_order.push(ClassId(crate::num::u32_of(idx)));
+                    topo_order.push(ClassId(base_id.saturating_add(crate::num::u32_of(idx))));
                     parent_ok_depth = Some(depth);
                 }
                 Some(depth) => {

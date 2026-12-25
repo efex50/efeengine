@@ -618,11 +618,10 @@ var t8 := x is Dict
     assert!(check_errs("var a = [1]\nvar b := a is a[0]\n").iter().any(|m| m.contains("null` or a type name")));
     assert!(check_errs("@script\nclass S:\n    pass\nvar x: Any = 1\nvar b := x is S\n").iter().any(|m| m.contains("`@script` class `S`")));
 
-    // Valid plain class passes analysis, then compile/REPL emit ONE clear diagnostic.
+    // Valid plain class compiles in both file modules and the REPL.
     let valid_cls = "class A:\n    var x: int = 1\nclass B(A):\n    var y: int = 2\n";
-    let err = compile(valid_cls, "t.buke", &api()).err().unwrap().to_string();
-    assert!(err.contains("plain classes are not compiled yet"), "{err}");
-    assert_eq!(err.matches("plain classes are not compiled yet").count(), 1, "{err}");
+    let compiled = compile(valid_cls, "t.buke", &api()).expect("plain classes compile");
+    assert_eq!(compiled.metadata.classes.len(), 2);
 
     struct DummyHost;
     impl ReplHost for DummyHost {
@@ -634,17 +633,15 @@ var t8 := x is Dict
         }
     }
     let mut repl = ReplCompiler::new(&api());
-    let rerr = repl.compile_input(valid_cls, &mut DummyHost).err().unwrap().to_string();
-    assert!(rerr.contains("plain classes are not compiled yet"), "{rerr}");
+    let unit = repl.compile_input(valid_cls, &mut DummyHost).expect("plain classes compile in REPL");
+    assert_eq!(unit.metadata.classes.len(), 2);
 
-    // Frontend errors are reported before the compile gate.
+    // Frontend errors are still reported.
     let cycle_err = compile("class A(B):\n    pass\nclass B(A):\n    pass\n", "t.buke", &api()).err().unwrap().to_string();
     assert!(cycle_err.contains("inheritance cycle"), "{cycle_err}");
-    assert!(!cycle_err.contains("plain classes are not compiled yet"), "{cycle_err}");
 
-    // Type test without classes still does not half-compile.
-    let tt_err = compile("var x: Any = 1\nvar b := x is int\n", "t.buke", &api()).err().unwrap().to_string();
-    assert!(tt_err.contains("not compiled yet"), "{tt_err}");
+    // Type tests now compile too.
+    assert!(compile("var x: Any = 1\nvar b := x is int\n", "t.buke", &api()).is_ok());
 
     // Decorated classes keep working in mod mode and reject inheritance.
     let mod_opts = CompileOptions { mod_id: Some("mymod".into()) };

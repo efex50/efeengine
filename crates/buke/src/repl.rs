@@ -11,11 +11,13 @@
 //! with the right arity, and called with `call_indirect`.
 
 use crate::abi::RootMaps;
-use crate::check::{ConstValue, SessionDefKind, SessionEnv};
-use crate::codegen::{self, Body, FuncOut, ImportSet, ReplCx, Shared, TypeTable};
+use crate::check::SessionEnv;
+use crate::codegen::{
+    self, FuncOut, ImportSet, LinkPlan, PriorClassLinks, ReplCx, Shared, TypeTable, emit_class_meta, pre_intern_class_meta,
+};
 use crate::compile::{add_sites, api_ref, internal_error, patch_calls};
 use crate::diag::{BukeError, Diagnostic};
-use crate::metadata::{CallTarget, ContextKind, RuntimeMeta};
+use crate::metadata::{CallTarget, RuntimeMeta};
 use efevm::{ApiIndex, EventRef, Export, ExportKind, FuncLines, Function, Import, Lines, MemoryType, Module, ModuleData, Names};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -59,7 +61,7 @@ struct SessionState {
     env: SessionEnv,
     /// Section 14 of the session module (append-only: event ids stay stable).
     events: Vec<EventRef>,
-    defaults: HashMap<String, Vec<Option<ConstValue>>>,
+    class_links: PriorClassLinks,
     counter: u32,
 }
 
@@ -93,7 +95,7 @@ impl ReplCompiler {
             meta: RuntimeMeta::default(),
             env: SessionEnv::new(),
             events: Vec::new(),
-            defaults: HashMap::new(),
+            class_links: PriorClassLinks::default(),
             counter: 0,
         };
         ReplCompiler { api: api.clone(), state }
@@ -129,8 +131,8 @@ impl ReplCompiler {
     /// those pinned strings stay interned.)
     pub fn compile_input(&mut self, src: &str, host: &mut dyn ReplHost) -> Result<ReplUnit, BukeError> {
         let ck = crate::check_session(src, &self.api, &self.state.env)?;
-        if let Some(first) = ck.classes.classes.first() {
-            return Err(BukeError::compile(src, vec![Diagnostic::error(first.name_span, "plain classes are not compiled yet")]));
+        if let Some(first) = ck.program.scripts.first() {
+            return Err(BukeError::compile(src, vec![Diagnostic::error(first.span, "`@script` classes are not supported in the REPL")]));
         }
         let mut st = self.state.clone();
         let k = st.counter;
@@ -139,26 +141,32 @@ impl ReplCompiler {
         let session = host.session_dict();
         let table_base = crate::num::u32_of(st.table.len());
         let fbase = crate::num::u32_of(st.functions.len());
+        let class_base = st.env.classes.classes.len();
         let nimp = crate::num::u32_of(st.import_list.len());
-        let defaults = st.defaults.clone();
         let wrap = |d: Diagnostic| BukeError::compile(src, vec![d]);
 
-        let mut outs: Vec<FuncOut> = Vec::new();
+        // Fix all function, trampoline and table IDs before either register-measurement pass (§5.2).
+        let link = LinkPlan::for_repl(&ck, table_base, fbase, class_base, &st.class_links);
+        let mut outs: Vec<FuncOut> = Vec::with_capacity(link.bodies.len());
+        let new_classes;
         {
             let mut sh = Shared::new(
                 &self.api,
                 st.imports.clone(),
-                Some(ReplCx { host, session, interned: HashMap::new(), table_base, defaults: &defaults }),
+                Some(ReplCx { host, session, interned: HashMap::new() }),
                 file_id,
                 st.events.clone(),
                 std::collections::BTreeSet::new(),
             )
             .with_types(st.types.clone())
             .with_meta(st.meta.symbols.clone(), st.meta.layouts.clone());
-            for i in 0..ck.funcs.len() {
-                outs.push(codegen::gen_function(&mut sh, &ck, Body::User(i)).map_err(wrap)?);
+            if link.needs_class_meta {
+                pre_intern_class_meta(&mut sh, &ck, class_base).map_err(wrap)?;
             }
-            outs.push(codegen::gen_function(&mut sh, &ck, Body::Eval).map_err(wrap)?);
+            for &body in &link.bodies {
+                outs.push(codegen::gen_function(&mut sh, &ck, &link, body).map_err(wrap)?);
+            }
+            new_classes = if link.needs_class_meta { emit_class_meta(&mut sh, &ck, &link, class_base).map_err(wrap)? } else { Vec::new() };
             st.types = sh.types;
             st.events = sh.events;
             st.meta.symbols = sh.symbols;
@@ -166,7 +174,6 @@ impl ReplCompiler {
         }
 
         let final_of: HashMap<u32, u32> = (0..nimp).map(|i| (i, i)).collect();
-        let nfuncs = ck.funcs.len();
         for (pos, mut out) in outs.into_iter().enumerate() {
             patch_calls(&mut out, &final_of, nimp.saturating_add(fbase)).map_err(|e| internal_error(src, e))?;
             let findex = nimp.saturating_add(fbase).saturating_add(crate::num::u32_of(pos));
@@ -178,36 +185,44 @@ impl ReplCompiler {
             if !out.lines.is_empty() {
                 st.lines.funcs.push(FuncLines { func: findex, entries: out.lines.clone() });
             }
-            if pos < nfuncs {
-                let Some(f) = ck.funcs.get(pos) else {
-                    return Err(internal_error(src, format!("missing checked function {pos} for table target")));
-                };
-                st.table.push(Some(findex));
-                let max_args = crate::num::u16_of(f.params.len());
-                let min_args = crate::num::u16_of(f.params.iter().take_while(|p| p.default.is_none()).count());
-                st.meta.targets.push(CallTarget { function: findex, min_args, max_args, context: ContextKind::None, captures: 0 });
-            }
             st.functions.push(out.func);
         }
+        // Append uniform `$dyn` trampoline targets and new class descriptors (append-only).
+        for (i, spec) in link.trampolines.iter().enumerate() {
+            let Some(tpos) = link.trampoline_pos(i) else {
+                return Err(internal_error(src, format!("missing REPL trampoline position {i}")));
+            };
+            let findex = nimp.saturating_add(fbase).saturating_add(tpos);
+            st.table.push(Some(findex));
+            st.meta.targets.push(CallTarget {
+                function: findex,
+                min_args: spec.min_args,
+                max_args: spec.max_args,
+                context: spec.context,
+                captures: 0,
+            });
+        }
+        st.meta.classes.extend(new_classes);
+        link.record_repl_classes(&ck, nimp, &mut st.class_links);
+        let Some(eval_pos) = link.eval_pos else {
+            return Err(internal_error(src, "missing REPL eval position"));
+        };
         let export = format!("$repl_eval_{k}");
-        st.exports.push(Export {
-            name: export.clone(),
-            kind: ExportKind::Func(nimp.saturating_add(fbase).saturating_add(crate::num::u32_of(nfuncs))),
-        });
+        st.exports.push(Export { name: export.clone(), kind: ExportKind::Func(nimp.saturating_add(fbase).saturating_add(eval_pos)) });
 
-        // the names this input defined
+        // Update session bindings only in candidate state (committed after verify + validate).
         st.env.apply(&ck.session_defs);
+        for cls in ck.classes.classes.iter().skip(class_base) {
+            st.env.vars.remove(&cls.name);
+            st.env.funcs.remove(&cls.name);
+        }
+        st.env.classes = ck.classes;
+        for cls in &mut st.env.classes.classes {
+            cls.stmt = usize::MAX;
+        }
+        // Keep `by_name` consistent if this input also defined a var/func shadowing an older class.
         for d in &ck.session_defs {
-            match &d.kind {
-                SessionDefKind::Var => {
-                    st.defaults.remove(&d.name);
-                }
-                SessionDefKind::Func { .. } => {
-                    if let Some(f) = ck.funcs.iter().rev().find(|f| f.name == d.name) {
-                        st.defaults.insert(d.name.clone(), f.params.iter().map(|p| p.default.clone()).collect());
-                    }
-                }
-            }
+            st.env.classes.by_name.remove(&d.name);
         }
         st.counter = st.counter.saturating_add(1);
 
@@ -227,6 +242,7 @@ impl ReplCompiler {
             events: st.events.clone(),
         };
         let module = Module::new(md).map_err(|e| internal_error(src, format!("the generated module does not verify: {e}")))?;
+        st.meta.validate_for_module(&module).map_err(|e| internal_error(src, format!("generated REPL metadata failed validation: {e}")))?;
         let roots = Arc::new(st.meta.roots.clone());
         let metadata = Arc::new(st.meta.clone());
         self.state = st;

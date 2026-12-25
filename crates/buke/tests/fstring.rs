@@ -258,6 +258,7 @@ class Hud:
     let (reg, _) = common::api();
     let mut inst = Instance::new(&c.module, &reg.imports(), Limits::default()).unwrap();
     let mut heap = Heap::default();
+    heap.meta = Some(c.metadata.clone());
     inst.call("Hud", &[1, 0.0f32.to_bits() as u64, 0], &mut heap, 5_000_000).unwrap();
     assert_eq!(heap.out, "hp=007\n");
 
@@ -275,6 +276,7 @@ class Hud:
     let mut heap = Heap::default();
     let dict = heap.alloc(common::Obj::Dict(Vec::new()));
     let u1 = repl.compile_input("var n = 12\n", &mut TestRepl(&mut heap, dict)).unwrap();
+    heap.meta = Some(u1.metadata.clone());
     let mut inst = Instance::new(&u1.module, &reg.imports(), Limits::default()).unwrap();
     inst.call(&u1.export, &[], &mut heap, 5_000_000).unwrap();
 

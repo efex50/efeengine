@@ -4,7 +4,7 @@ use super::*;
 use crate::abi;
 use crate::check::Symbol;
 
-impl FnGen<'_, '_, '_> {
+impl FnGen<'_, '_, '_, '_> {
     pub fn gen_block(&mut self, b: &Block) -> CResult<()> {
         for s in &b.stmts {
             self.gen_stmt(s)?;
@@ -373,7 +373,7 @@ impl FnGen<'_, '_, '_> {
             }
             Type::Struct(n) => self.zero_struct(n, None)?,
             Type::OptStruct(n) => self.zero_struct(n, Some(false))?,
-            Type::Any | Type::Null | Type::Void | Type::Class(_) => V::A(self.boxed_const(&ConstValue::Null)?),
+            Type::Any | Type::Null | Type::Void | Type::Class(_) | Type::Callable => V::A(self.boxed_const(&ConstValue::Null)?),
         })
     }
 
@@ -483,9 +483,10 @@ impl FnGen<'_, '_, '_> {
             ExprKind::Index(obj, idx) => {
                 let ot = ck.ty(obj.id).clone();
                 let o = self.lower(obj)?.reg(target.span)?;
-                let is_list = matches!(ot, Type::List(_));
+                let is_list = matches!(ot, Type::List(_)) || matches!(ot, Type::Class(cid) if ck.classes.is_script(cid));
                 let key = match &ot {
                     Type::List(_) => self.gen_as(idx, &Type::Int)?.reg(target.span)?,
+                    Type::Class(cid) if ck.classes.is_script(*cid) => self.gen_as(idx, &Type::Int)?.reg(target.span)?,
                     Type::Dict(k, _) => self.gen_boxed(idx, k)?,
                     _ => self.gen_boxed(idx, &Type::Any)?,
                 };

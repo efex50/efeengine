@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl FnGen<'_, '_, '_> {
+impl FnGen<'_, '_, '_, '_> {
     // ---- strings of values -------------------------------------------------------------------
 
     /// `Vec2(x, y)` as a string.

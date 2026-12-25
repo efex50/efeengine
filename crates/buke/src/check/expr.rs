@@ -149,7 +149,11 @@ impl Checker<'_> {
             self.error(e.span, format!("`{name}` is used before its declaration"));
         }
         match &b.kind {
-            BKind::Local(_) | BKind::Global(_) | BKind::SessionVar => {
+            BKind::Local(slot) => {
+                self.set_sym(e.id, Symbol::Local(*slot));
+                self.narrowed.get(slot).cloned().unwrap_or(b.ty)
+            }
+            BKind::Global(_) | BKind::SessionVar => {
                 if let Some(sym) = self.binding_symbol(name, &b.kind) {
                     self.set_sym(e.id, sym);
                 }
@@ -161,8 +165,26 @@ impl Checker<'_> {
                 b.ty
             }
             BKind::PendingConst => Type::Any,
-            BKind::Func(_) | BKind::SessionFunc(..) | BKind::Builtin(_) | BKind::EngineFn(..) => {
-                self.error(e.span, format!("`{name}` is a function; functions cannot be used as values yet (call it with `{name}(...)`)"));
+            BKind::Func(i) => {
+                if self.is_session {
+                    self.set_sym(e.id, Symbol::Session(name.to_string()));
+                } else {
+                    self.set_sym(e.id, Symbol::Func(*i));
+                    if self.value_func_set.insert(*i) {
+                        self.value_funcs.push(*i);
+                    }
+                }
+                Type::Callable
+            }
+            BKind::SessionFunc(..) => {
+                self.set_sym(e.id, Symbol::Session(name.to_string()));
+                Type::Callable
+            }
+            BKind::Builtin(_) | BKind::EngineFn(..) => {
+                self.error(
+                    e.span,
+                    format!("`{name}` is a built-in or engine function and cannot be used as a value (call it with `{name}(...)`)"),
+                );
                 Type::Any
             }
             BKind::Namespace(_) => {
@@ -394,6 +416,10 @@ impl Checker<'_> {
             }
             Type::Any => {
                 self.coerce(idx, idx_ty, &Type::Any);
+                Type::Any
+            }
+            Type::Class(cid) if self.classes.is_script(*cid) => {
+                self.coerce(idx, idx_ty, &Type::Int);
                 Type::Any
             }
             other => {
