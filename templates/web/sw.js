@@ -204,12 +204,12 @@ async function precache() {
 // No skipWaiting() here: a running game keeps its version until the page asks (see `message`).
 // The first install has nothing to wait for and activates at once.
 self.addEventListener("install", (e) => e.waitUntil((async () => {
-    const existed = await caches.has(CACHE)
     try {
         await precache()
     } catch (err) {
-        // The old version keeps working. Never delete a cache an active worker may be using.
-        if (!existed) await caches.delete(CACHE)
+        // The old version keeps working. Only a complete cache can have a reader (a new sw.js of
+        // the same build), so an incomplete one goes, also one an interrupted install left.
+        if (!await (await caches.open(CACHE)).match(MANIFEST_URL)) await caches.delete(CACHE)
         console.error("sw: install failed", err)
         // The pages report it: main.js names the reason when it has to use the fallback worker.
         for (const client of await windows()) {

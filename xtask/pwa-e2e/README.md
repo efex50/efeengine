@@ -25,7 +25,7 @@ Screenshots are written to `out/`. CI runs the Chromium half: `.github/workflows
 | `core` | `core.mjs` | manifest, icons, installability (Chromium), precache, offline reload, delta update with two tabs, isolation error; for an example with a `.efproj`, its branding (the expected values are in `run.mjs`) |
 | `saves` | `saves.mjs` | ruin_blade's sound setting over a reload, offline and an update |
 | `upgrade` | `upgrade.mjs` | from the previous worker and page (`previous/`, `templates/web` at commit 3505cbc) to the current ones: no mixed versions, old cache removed, setting kept |
-| `corrupt` | `corrupt.mjs` | a corrupted or cut off wasm during an update leaves the old version running; the update installs once the server is repaired |
+| `corrupt` | `corrupt.mjs` | a corrupted or cut off wasm during an update leaves the old version running and no partial cache, also none of an interrupted install; the update installs once the server is repaired |
 | `fallback` | `fallback.mjs` | a build file missing, rewritten or no manifest: the fallback worker isolates and `sw.js` takes over on a later visit; healthy build, broken update, `data-coi-fallback="off"`, both workers failing, embedded in a page that is not isolated |
 
 | `embed` | `embed.mjs` | the game framed by another site (`127.0.0.1` around `localhost`): the matrix of headers, `allow`, sandbox, blocked storage and workers; scrolling, focus, keys, resize; prompts and new tab; the host API; standalone offline and update with both wasm packages |
