@@ -8,7 +8,20 @@ cargo run -p net_game --no-default-features --features server --bin net_game_ser
 cargo run -p net_game --bin net_game_client -- --connect 127.0.0.1:7777 --name alice
 ```
 
-Move with WASD or the arrow keys (on a touch screen, drag anywhere), Esc quits.
+Move with WASD or the arrow keys (on a touch screen, drag anywhere), dash with Space (on a touch screen, a second
+finger while dragging), Esc quits. A dash is three times the speed for 8 ticks, once a second at most.
+
+## What the server accepts
+
+A client sends a direction, buttons and a name each tick, never a position. `check_input` (`src/server.rs`) refuses a
+direction longer than 1 or not finite, unknown button bits and unprintable names; a refused input counts as none. The
+dash cooldown is counted in ticks in the predicted step (`simulate`), so the client predicts it and the server enforces
+it. One input per tick is applied however many arrive.
+
+A client built before a change of the replicated components is refused at the handshake and not retried. A current
+build then says to reload or reopen the game. Builds from before the dash say `The server refused the connection
+(Schema)`: their text cannot be changed from the server. A PWA gets the new build through its update button or after
+all of its tabs are closed.
 
 ## HUD
 
@@ -68,7 +81,7 @@ as a new player (score 0).
 | `--connect` | `127.0.0.1:7777` | `host:port`, or a `ws://` URL with `--transport ws` |
 | `--transport` | `tcp` | |
 | `--name` | `playerN` | up to 12 printable ASCII characters |
-| `--bot` | | walks by itself: to coins nobody is closer to, else (in a crowd) to places of its own |
+| `--bot` | | walks by itself: to coins nobody is closer to, else (in a crowd) to places of its own; dashes when far |
 | `--headless` | | no window; prints what it saw and exits with a failure if cut off |
 | `--until-coins` | 0 | headless: quit once this many coins were collected in total |
 | `--seconds` | 0 | headless: quit after this long |
@@ -88,10 +101,14 @@ as a new player (score 0).
 | `src/web.rs` | the browser entry: page parameters, HUD roles and pointer pass-through, a console line of what is shown |
 | `tests/processes.rs` | the two binaries as processes over each transport, and all three at once |
 | `tests/rough_network.rs` | 150 ms each way, jitter and 5% loss over UDP (`--nocapture` prints the numbers) |
+| `tests/sides.rs` | the systems each binary registers: run it with each feature set below |
+| `tests/validation.rs` | hostile clients over the simulated network: range, rate, dash cooldown, and prediction of the dash |
 | `tests/web/run.mjs` | a browser player and a native bot on one server, the offline message and Retry, and a player in another site's frame, in Chromium and Firefox |
 
 ```bash
 cargo test -p net_game
+cargo test -p net_game --no-default-features --features server
+cargo test -p net_game --no-default-features --features client
 cd examples/net_game/tests/web && npm install && xvfb-run -a node run.mjs
 ```
 

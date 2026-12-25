@@ -1,5 +1,5 @@
 //! A virtual stick for touch screens: put a finger down anywhere and drag. It steers like the
-//! keys do, in any direction.
+//! keys do, in any direction. A second finger is the dash button.
 
 use efeengine_core::input::{InputEventKind, TouchPhase};
 use efeengine_core::prelude::*;
@@ -15,6 +15,9 @@ const DEAD: f32 = 8.0;
 pub(crate) struct Stick {
     /// The finger that steers, where it went down and where it is.
     finger: Option<(u64, Vec2, Vec2)>,
+    /// The second finger while it is down, and whether one went down since the last events.
+    second: Option<u64>,
+    tapped: bool,
     /// The base and the knob, spawned on first use.
     shapes: Option<[Entity; 2]>,
 }
@@ -27,12 +30,19 @@ impl Stick {
         if drag.length() < DEAD { Vec2::ZERO } else { vec2(drag.x, -drag.y).normalize_or_zero() }
     }
 
+    pub(crate) fn dash(&self) -> bool {
+        self.second.is_some() || self.tapped
+    }
+
     pub(crate) fn follow(&mut self, events: impl Iterator<Item = (u64, TouchPhase, Vec2)>) {
+        self.tapped = false;
         for (id, phase, at) in events {
             match (phase, &mut self.finger) {
                 (TouchPhase::Started, None) => self.finger = Some((id, at, at)),
                 (TouchPhase::Moved, Some(f)) if f.0 == id => f.2 = at,
                 (TouchPhase::Ended | TouchPhase::Cancelled, Some(f)) if f.0 == id => self.finger = None,
+                (TouchPhase::Started, Some(f)) if f.0 != id => (self.second, self.tapped) = (Some(id), true),
+                (TouchPhase::Ended | TouchPhase::Cancelled, _) if self.second == Some(id) => self.second = None,
                 _ => {}
             }
         }
@@ -109,6 +119,12 @@ mod tests {
         touch(&mut stick, 2, TouchPhase::Moved, 600.0, 100.0);
         touch(&mut stick, 2, TouchPhase::Ended, 600.0, 100.0);
         assert_eq!(stick.direction(2.0), vec2(0.0, 1.0));
+        assert!(!stick.dash(), "that finger has lifted");
+        // down and up within one frame still counts
+        stick.follow([(3, TouchPhase::Started, Vec2::ZERO), (3, TouchPhase::Ended, Vec2::ZERO)].into_iter());
+        assert!(stick.dash());
+        stick.follow(std::iter::empty());
+        assert!(!stick.dash());
         touch(&mut stick, 1, TouchPhase::Moved, 160.0, 160.0);
         assert!(stick.direction(2.0).distance(vec2(1.0, -1.0).normalize()) < 1e-6);
         touch(&mut stick, 1, TouchPhase::Cancelled, 160.0, 160.0);

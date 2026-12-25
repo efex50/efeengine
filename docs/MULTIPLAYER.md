@@ -128,7 +128,7 @@ Each phase ends with something that runs. Phases M0–M1 do not need a network.
 - [x] M1.1 **[S] `#[server_system]`, `#[client_system]`, `#[hybrid_system]`** in `efeengine-macros`. Each emits the function and a `SystemDesc` only for the sides it applies to. _Done: `crates/core/macros/src/side.rs`._
 - [x] M1.2 **[S] `register_systems!`** explicit registration, with a test that every tagged function is listed. _Done: `register_systems!` in `crates/core/macros/src/side.rs`; an unlisted tagged system is a compile error (`crates/multiplayer/tests/ui/unlisted_system.rs`). `crates/multiplayer/tests/sides.rs` passes on 2026-12-25._
 - [x] M1.3 **Compile-fail tests (trybuild).** A client-only component used in a server system fails to compile; a hybrid system that calls a client-only function fails to compile. _Done: trybuild cases in `crates/multiplayer/tests/ui/server_build/` and `crates/multiplayer/tests/ui/hybrid_without_access.rs`; they pass in `crates/multiplayer/tests/sides.rs` on 2026-12-25._
-- [ ] M1.4 **[S] Server example.** The same game built with `--features server` has no client systems in its binary's system list. _Open: `crates/multiplayer/tests/sides.rs` checks the engine's system list with and without a role. Nothing builds a game binary with `--features server` and checks its system list._
+- [x] M1.4 **[S] Server example.** The same game built with `--features server` has no client systems in its binary's system list. _Done: `examples/net_game/tests/sides.rs` runs each binary's own engine setup and compares the registered tagged systems; with `--no-default-features --features server` (CI: `scripts/check_server_deps.sh`) and `--features client` the other side's systems do not exist._
 - _Done when_ a game with one of each macro builds in three configurations (client, server, both), and the server build's system list has no client systems.
 
 ### M2: replication (no network yet)
@@ -148,7 +148,7 @@ Each phase ends with something that runs. Phases M0–M1 do not need a network.
 ### M4: inputs and ticks
 
 - [x] M4.1 **[S] Input messages tagged by tick.** Client sends inputs for future ticks; server buffers them. _Done: `InputBuffer` in `crates/multiplayer/src/input.rs`, used by `server.rs`; `the_server_applies_an_input_at_its_tick` in `crates/multiplayer/tests/prediction.rs` passes on 2026-12-25._
-- [ ] M4.2 **[S] Server validation.** Hybrid and server systems read validated inputs only (rate, range, cooldown checks). _Open: the engine has a `validate` hook and an inbound rate limit (`crates/multiplayer/src/server.rs`, `link.rs`), and `the_server_validates_inputs` tests the hook. Range and cooldown checks are not in the engine or in `examples/net_game`._
+- [x] M4.2 **[S] Server validation.** Hybrid and server systems read validated inputs only (rate, range, cooldown checks). _Done: inputs pass the `set_input_validator` hook before anything reads them, and `examples/net_game` checks range and buttons there and counts its dash cooldown in ticks in the predicted step; `tests/validation.rs` plays hostile clients against it over the simulated network (a game that sets no validator gets only the decoder's checks)._
 - _Done when_ a client's input moves its avatar on the server with the correct tick.
 
 ### M5: prediction and reconciliation

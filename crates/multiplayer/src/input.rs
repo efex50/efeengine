@@ -40,7 +40,7 @@ const REPEAT_TICKS: u32 = 30;
 /// Inputs of one client, by the tick they apply to.
 #[derive(Debug)]
 pub(crate) struct InputBuffer<I> {
-    pending: BTreeMap<u32, I>,
+    pub pending: BTreeMap<u32, I>,
     pub last: I,
     missing: u32,
     pub newest: Option<u32>,
@@ -65,6 +65,9 @@ impl<I: NetInput> InputBuffer<I> {
         if ahead > limits.input_ahead as i32 || -ahead > limits.input_late as i32 {
             self.rejected_window += 1;
         } else if ahead > 0 {
+            // the bound holds whether or not anyone takes: only ticks after `now` stay, and the
+            // window has `input_ahead` of them
+            self.pending.retain(|&t, _| seq_diff(t, now) > 0);
             // the first value for a tick wins: redundant copies cannot change it
             self.pending.entry(tick).or_insert(input);
         }
@@ -124,6 +127,18 @@ mod tests {
         assert_eq!(b.take(102), None);
         assert_eq!(b.take(104), Some(B(104)), "a later copy does not replace the first");
         assert_eq!(b.missed, 1);
+    }
+
+    #[test]
+    fn inputs_nobody_takes_stay_within_the_window() {
+        let limits = Limits::default();
+        let mut b = InputBuffer::<B>::default();
+        for now in 0..1000 {
+            for tick in now..now + 8 {
+                b.accept(tick, B(1), now, &limits);
+            }
+            assert!(b.pending.len() <= limits.input_ahead as usize, "{}", b.pending.len());
+        }
     }
 
     #[test]
