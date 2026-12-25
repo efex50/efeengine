@@ -4,9 +4,11 @@ use buke::abi::{
     BINOP_ADD, BINOP_DIV, BINOP_EQ, BINOP_FLOORDIV, BINOP_GE, BINOP_GT, BINOP_IN, BINOP_LE, BINOP_LT, BINOP_MOD, BINOP_MUL, BINOP_NE,
     BINOP_POW, BINOP_SUB, UNOP_NEG, UNOP_NOT, UNOP_POS, Value, box_bool, box_f64, decode,
 };
+use buke::metadata::RuntimeMeta;
 use efevm::Trap;
 
 use super::text::{clip, fmt_float};
+use super::value::values_eq;
 use super::{BukeHeap, CHARGE_DIV, HeapObj, MAX_DEPTH, MAX_EQ_STEPS, R, View, err};
 
 #[derive(Clone, Copy)]
@@ -147,7 +149,7 @@ impl BukeHeap {
         }
     }
 
-    fn eq_deep(&self, a: u64, b: u64, depth: u32, steps: &mut u64) -> R<bool> {
+    fn eq_deep(&self, a: u64, b: u64, depth: u32, steps: &mut u64, meta: Option<&RuntimeMeta>) -> R<bool> {
         if *steps == 0 {
             return err("comparison too large");
         }
@@ -162,6 +164,10 @@ impl BukeHeap {
         match (va, vb) {
             (View::Prim(x), View::Prim(y)) => Ok(x == y),
             (View::Obj(sa, oa), View::Obj(sb, ob)) => {
+                // Value equality runs before the same-slot shortcut because NaN != NaN.
+                if let (HeapObj::Value { layout: la, lanes: xa }, HeapObj::Value { layout: lb, lanes: xb }) = (oa, ob) {
+                    return values_eq(meta, *la, xa, *lb, xb, steps);
+                }
                 if sa == sb {
                     return Ok(true);
                 }
@@ -174,7 +180,7 @@ impl BukeHeap {
                             return Ok(false);
                         }
                         for (&p, &q) in x.iter().zip(y.iter()) {
-                            if !self.eq_deep(p, q, depth + 1, steps)? {
+                            if !self.eq_deep(p, q, depth + 1, steps, meta)? {
                                 return Ok(false);
                             }
                         }
@@ -187,7 +193,7 @@ impl BukeHeap {
                         for e in x.entries() {
                             let Some(j) = y.find(&e.key) else { return Ok(false) };
                             let Some(f) = y.entries().get(j) else { return Ok(false) };
-                            if !self.eq_deep(e.val, f.val, depth + 1, steps)? {
+                            if !self.eq_deep(e.val, f.val, depth + 1, steps, meta)? {
                                 return Ok(false);
                             }
                         }
@@ -201,13 +207,17 @@ impl BukeHeap {
     }
 
     pub fn eq(&mut self, a: u64, b: u64) -> R<bool> {
+        self.eq_with_meta(a, b, None)
+    }
+
+    pub fn eq_with_meta(&mut self, a: u64, b: u64, meta: Option<&RuntimeMeta>) -> R<bool> {
         let mut steps = MAX_EQ_STEPS;
-        let r = self.eq_deep(a, b, 0, &mut steps);
+        let r = self.eq_deep(a, b, 0, &mut steps, meta);
         self.charge = self.charge.saturating_add((MAX_EQ_STEPS - steps) / CHARGE_DIV as u64);
         r
     }
 
-    fn contains(&mut self, needle: u64, hay: u64) -> R<bool> {
+    fn contains(&mut self, needle: u64, hay: u64, meta: Option<&RuntimeMeta>) -> R<bool> {
         match self.view(hay)? {
             View::Obj(_, HeapObj::Str(h)) => {
                 let n = self.str_of(needle).map_err(|_| Trap::Host("buke: 'in <str>' needs a str on the left".into()))?;
@@ -220,7 +230,7 @@ impl BukeHeap {
                 let items = l.clone();
                 self.charge_n(items.len());
                 for e in items {
-                    if self.eq(needle, e)? {
+                    if self.eq_with_meta(needle, e, meta)? {
                         return Ok(true);
                     }
                 }
@@ -365,11 +375,16 @@ impl BukeHeap {
 
     /// `buke.binop`: the result of `a <op> b`.
     pub fn binop(&mut self, op: i32, a: u64, b: u64) -> R<u64> {
+        self.binop_with_meta(op, a, b, None)
+    }
+
+    /// `buke.binop` with runtime metadata for boxed-value equality and containment.
+    pub fn binop_with_meta(&mut self, op: i32, a: u64, b: u64, meta: Option<&RuntimeMeta>) -> R<u64> {
         match op {
-            BINOP_EQ => return Ok(box_bool(self.eq(a, b)?)),
-            BINOP_NE => return Ok(box_bool(!self.eq(a, b)?)),
+            BINOP_EQ => return Ok(box_bool(self.eq_with_meta(a, b, meta)?)),
+            BINOP_NE => return Ok(box_bool(!self.eq_with_meta(a, b, meta)?)),
             BINOP_LT | BINOP_LE | BINOP_GT | BINOP_GE => return Ok(box_bool(self.compare(op, a, b)?)),
-            BINOP_IN => return Ok(box_bool(self.contains(a, b)?)),
+            BINOP_IN => return Ok(box_bool(self.contains(a, b, meta)?)),
             BINOP_ADD..=BINOP_POW => {}
             _ => return err("unknown operator"),
         }

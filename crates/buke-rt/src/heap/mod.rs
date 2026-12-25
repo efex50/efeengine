@@ -3,10 +3,13 @@
 mod collection;
 mod operator;
 mod text;
+pub(crate) mod value;
 
 use buke::abi::{
-    MAX_SLOTS, T_BOOL, T_BYTES, T_DICT, T_ENTITY, T_FLOAT, T_FUNC, T_INT, T_LIST, T_NULL, T_STR, T_SYMBOL, T_WEAK, Value, box_obj, decode,
+    MAX_SLOTS, T_BOOL, T_BYTES, T_DICT, T_ENTITY, T_FLOAT, T_FUNC, T_INT, T_LIST, T_NULL, T_STR, T_SYMBOL, T_VALUE, T_WEAK, Value, box_obj,
+    decode,
 };
+use buke::metadata::LayoutId;
 use efevm::Trap;
 
 pub use collection::{DictEntry, DictKey, DictObj};
@@ -64,6 +67,11 @@ pub enum HeapObj {
     Bytes(Vec<u8>),
     List(Vec<u64>),
     Dict(DictObj),
+    /// Immutable boxed struct or vector; `lanes` are raw registers and are never scanned by GC.
+    Value {
+        layout: LayoutId,
+        lanes: Box<[u64]>,
+    },
 }
 
 fn obj_size(o: &HeapObj) -> usize {
@@ -73,6 +81,7 @@ fn obj_size(o: &HeapObj) -> usize {
         HeapObj::Bytes(b) => OBJ_BASE + b.len(),
         HeapObj::List(l) => OBJ_BASE + 8 * l.len(),
         HeapObj::Dict(d) => 2 * OBJ_BASE + 64 * d.len() + d.key_bytes(),
+        HeapObj::Value { lanes, .. } => OBJ_BASE.saturating_add(lanes.len().saturating_mul(8)),
     }
 }
 
@@ -367,6 +376,7 @@ impl BukeHeap {
             Ok(T_SYMBOL) => "symbol",
             Ok(T_FUNC) => "function",
             Ok(T_WEAK) => "weak reference",
+            Ok(T_VALUE) => "value",
             _ => "invalid value",
         }
     }
@@ -400,6 +410,7 @@ impl BukeHeap {
             View::Obj(_, HeapObj::Bytes(_)) => T_BYTES,
             View::Obj(_, HeapObj::List(_)) => T_LIST,
             View::Obj(_, HeapObj::Dict(_)) => T_DICT,
+            View::Obj(_, HeapObj::Value { .. }) => T_VALUE,
         })
     }
 
@@ -417,6 +428,7 @@ impl BukeHeap {
             View::Obj(_, HeapObj::Bytes(b)) => !b.is_empty(),
             View::Obj(_, HeapObj::List(l)) => !l.is_empty(),
             View::Obj(_, HeapObj::Dict(d)) => !d.is_empty(),
+            View::Obj(_, HeapObj::Value { .. }) => true,
         })
     }
 }

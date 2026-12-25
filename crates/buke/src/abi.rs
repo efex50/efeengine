@@ -78,6 +78,15 @@ pub const T_SYMBOL: i32 = 9;
 pub const T_FUNC: i32 = 10;
 /// A weak handle (a dead weak reads as null).
 pub const T_WEAK: i32 = 11;
+/// A boxed struct or vector value (its layout id is returned by `buke.value_layout`).
+pub const T_VALUE: i32 = 12;
+
+/// Start of the 8 KiB raw lane transfer buffer: `0x0500 ..= 0x24FF`.
+pub const LANE_BUF_PTR: u64 = 0x0500;
+/// Size of the raw lane transfer buffer in bytes (1024 lanes of 8 bytes).
+pub const LANE_BUF_CAP: u64 = 8192;
+/// Maximum number of 64-bit scalar lanes in a boxed value layout.
+pub const MAX_VALUE_LANES: u32 = 1024;
 
 /// `buke.binop` operator codes.
 pub const BINOP_ADD: i32 = 0;
@@ -308,6 +317,13 @@ define_host_funcs! {
     "dict_keys", &[A], &[A], 0b001;
     // f-string formatting (appended so earlier indices stay put)
     "str_format", &[A, A], &[A], 0b001;
+    // B3.1 boxed values (appended so earlier indices stay put)
+    "value_box", &[I, A, I], &[A], 0b001;
+    "value_unpack", &[A, I, A], &[], 0;
+    "value_layout", &[A], &[I], 0;
+    "value_marshal", &[A, A, A], &[I], 0;
+    "get_attr", &[A, I], &[A], 0b001;
+    "with_attr", &[A, I, A], &[A], 0b001;
 }
 
 /// `buke.trap` codes: failures of generated code that have no host function with a fitting
@@ -465,7 +481,7 @@ mod tests {
 
     #[test]
     fn host_table() {
-        assert_eq!(HOST_FUNCS.len(), 45);
+        assert_eq!(HOST_FUNCS.len(), 51);
         let mut names: Vec<_> = HOST_FUNCS.iter().map(|d| d.name).collect();
         names.sort_unstable();
         names.dedup();
@@ -473,6 +489,12 @@ mod tests {
         assert_eq!(host_sig("binop"), Some((&[I, A, A][..], &[I, A][..])));
         assert_eq!(host_sig("to_f64"), Some((&[A][..], &[ValType::F64][..])));
         assert_eq!(host_sig("dict_iter_at").map(|s| s.1.len()), Some(3));
+        assert_eq!(host_sig("value_box"), Some((&[I, A, I][..], &[A][..])));
+        assert_eq!(host_sig("value_unpack"), Some((&[A, I, A][..], &[][..])));
+        assert_eq!(host_sig("value_layout"), Some((&[A][..], &[I][..])));
+        assert_eq!(host_sig("value_marshal"), Some((&[A, A, A][..], &[I][..])));
+        assert_eq!(host_sig("get_attr"), Some((&[A, I][..], &[A][..])));
+        assert_eq!(host_sig("with_attr"), Some((&[A, I, A][..], &[A][..])));
         assert_eq!(host_sig("nope"), None);
     }
 
@@ -524,6 +546,12 @@ mod tests {
             "list_remove_value",
             "dict_keys",
             "str_format",
+            "value_box",
+            "value_unpack",
+            "value_layout",
+            "value_marshal",
+            "get_attr",
+            "with_attr",
         ];
         fn expected_result_is_any(name: &str, j: usize) -> bool {
             matches!(
@@ -548,7 +576,10 @@ mod tests {
                         | "int_of"
                         | "float_of"
                         | "list_copy"
-                        | "dict_keys",
+                        | "dict_keys"
+                        | "value_box"
+                        | "get_attr"
+                        | "with_attr",
                     0
                 ) | ("binop" | "unop", 1)
                     | ("dict_iter_at", 1 | 2)
