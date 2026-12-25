@@ -46,7 +46,8 @@ Order: container and JSON nesting, parse to `serde_json::Value`, check, strip wh
 (unknown vertex attributes, cameras, animations, skins, `extras`), then `gltf`'s
 `Document::from_json`. `gltf` panics on much of what `check` rejects, so nothing may reach it
 unchecked (design section 14). One step of `ImportJob` is the parse, one primitive, the node and
-material pass, or one image.
+material pass, or
+an image's chunks or 128 KiB of its rows (`efeengine_core::render::PngDecoder`).
 
 - Refused: external and data URIs, sparse accessors, accessors without a buffer view, a second
   buffer, primitive modes other than triangles, morph targets, skins, `BLEND`, required extensions
@@ -70,8 +71,8 @@ without a worker one import is stepped for about 2 ms (at least one step). At mo
 is on a worker keeps its slot until the job ends. `add_glb` and `replace_glb` import on the calling
 thread. Also: `last_error`, `used_bytes`, `use_workers`, `pending_requests`.
 
-A single step cannot be split: a 2048x2048 PNG takes about 120 ms in core's decoder (release,
-x86-64), which is a visible stall in a single-threaded web build.
+Images decode a band of rows per step, so a large texture takes several frames without a worker
+instead of stalling one.
 
 ## Conventions
 

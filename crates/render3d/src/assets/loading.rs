@@ -7,6 +7,7 @@ use std::fmt;
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
+use efeengine_core::prelude::global_info;
 use efeengine_platform::fs::{AssetStore, ByteStream, Key};
 use efeengine_platform::time::Instant;
 use efeengine_platform::{ErrorKind, Request, thread};
@@ -96,7 +97,11 @@ impl Pending {
                 return None;
             }
             Stage::Read(bytes) => {
-                self.stage = Some(start(bytes, self.limits, workers));
+                let size = bytes.len();
+                let stage = start(bytes, self.limits, workers);
+                let how = if matches!(stage, Stage::Worker(_)) { "on a worker" } else { "in steps on the frame's thread" };
+                global_info(&format!("3D: decoding {} ({size} bytes) {how}", self.key.as_str()));
+                self.stage = Some(stage);
                 return match self.stage {
                     Some(Stage::Here(_)) => self.advance(workers, decode_here),
                     _ => None,
