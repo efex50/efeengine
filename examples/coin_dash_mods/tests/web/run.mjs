@@ -56,20 +56,37 @@ async function run(name) {
     // A stand-in for the queue of an installed app: the browser cannot be made to open a file here.
     await context.addInitScript(() => Object.defineProperty(window, "launchQueue",
         { configurable: true, value: { setConsumer: (f) => { window.__consumer = f } } }))
+    // Firefox under Playwright now and then loses a console event, so what the page's thread printed
+    // is also read from the page. The engine's logger thread is only seen through the events.
+    await context.addInitScript(() => {
+        window.__printed = []
+        for (const level of ["log", "info", "warn", "error"]) {
+            const print = console[level]
+            console[level] = (...args) => {
+                window.__printed.push(args.join(" "))
+                print.apply(console, args)
+            }
+        }
+    })
     const page = await context.newPage()
     let logs = []
     page.on("console", (m) => logs.push(m.text()))
     page.on("pageerror", (e) => logs.push("pageerror " + e.message))
 
+    const lines = async () => logs.concat(await page.evaluate(() => window.__printed))
+    const forget = async () => {
+        logs = []
+        await page.evaluate(() => { window.__printed = [] })
+    }
     const waitLog = async (text) => {
         for (let i = 0; i < 600; i++) {
-            const line = logs.find((l) => l.includes(text))
+            const line = (await lines()).find((l) => l.includes(text))
             if (line) return line
             await page.waitForTimeout(100)
         }
-        throw new Error(`no log "${text}"; last: ${logs.slice(-15).join("\n")}`)
+        throw new Error(`no log "${text}"; last: ${(await lines()).slice(-15).join("\n")}`)
     }
-    const has = (text) => logs.some((l) => l.includes(text))
+    const has = async (text) => (await lines()).some((l) => l.includes(text))
     const start = async () => {
         await page.waitForFunction(() => {
             const start = document.getElementById("start"), error = document.getElementById("error")
@@ -82,9 +99,11 @@ async function run(name) {
         await page.waitForSelector("#efe-mod-add")
     }
     const reload = async () => { logs = []; await page.reload(); await start() }
-    const mods = () => page.evaluate(async () => (await import("./pkg/coin_dash_mods.js")).efeListMods()
+    // The module the page runs: importing its URL again gives the same instance.
+    const game = () => page.evaluateHandle(() => import(`./pkg/${window.__efeVariant.variant}/coin_dash_mods.js`))
+    const mods = async () => (await game()).evaluate((g) => g.efeListMods()
         .map((m) => `${m.id}${m.user ? "*" : ""}${m.enabled ? "" : " off"}`))
-    const call = (fn, ...args) => page.evaluate(async ([f, a]) => (await import("./pkg/coin_dash_mods.js"))[f](...a), [fn, args])
+    const call = async (fn, ...args) => (await game()).evaluate((g, [f, a]) => g[f](...a), [fn, args])
     const pick = async (name, buffer) => {
         await page.setInputFiles("#efe-mod-file", file(name, buffer))
         await page.waitForTimeout(100)
@@ -99,22 +118,23 @@ async function run(name) {
         const show = async (label, get) => console.log(`  ${label}: ${await get().catch((e) => `unavailable: ${e.message}`)}`)
         await show("notice", () => page.textContent("#notice", { timeout: 5000 }))
         await show("listed mods", async () => (await mods()).join(", "))
-        const lines = logs.filter((l) => /mod|pageerror/i.test(l.replaceAll("coin_dash_mods", "")))
-        console.log(`  log lines about mods:\n${lines.map((l) => "    " + l).join("\n")}`)
+        const about = (l) => /mod|pageerror/i.test(l.replaceAll("coin_dash_mods", ""))
+        console.log(`  console events about mods:\n${logs.filter(about).map((l) => "    " + l).join("\n")}`)
+        await show("printed by the page's thread", async () => "\n" + (await page.evaluate(() => window.__printed)).filter(about).join("\n"))
     }
 
     try {
         await page.goto(server.url)
         await start()
-        check("the six bundled mods run", has("load report: 6 loaded, 0 skipped, 0 failed"), logs.find((l) => l.includes("load report:")))
+        check("the six bundled mods run", await has("load report: 6 loaded, 0 skipped, 0 failed"), logs.find((l) => l.includes("load report:")))
         await waitLog("tilemap rows drawn: 30")
-        check("their scripts run without page errors", !has("pageerror"))
+        check("their scripts run without page errors", !await has("pageerror"))
         const manifest = await (await page.request.get(server.url + "manifest.webmanifest")).json()
         check("the manifest takes .efmod files", manifest.file_handlers?.[0]?.accept?.["application/x-efmod"]?.[0] === ".efmod")
 
         await pick("hello_mod.efmod", hello)
         await waitLog("hello_mod runs")
-        check("a package from the file input runs", has("mods: imported hello_mod.efmod: hello_mod 1.0.0"))
+        check("a package from the file input runs", await has("mods: imported hello_mod.efmod: hello_mod 1.0.0"))
         await notice("Mod added: hello_mod")
 
         const bytes = Array.from(drop)
@@ -139,31 +159,31 @@ async function run(name) {
 
         await reload()
         await waitLog("hello_mod runs")
-        check("the imports are back after a reload", has("load report: 8 loaded") && has("drop_mod runs"), logs.find((l) => l.includes("load report:")))
+        check("the imports are back after a reload", await has("load report: 8 loaded") && await has("drop_mod runs"), logs.find((l) => l.includes("load report:")))
 
         await server.down()
         await reload()
         await waitLog("hello_mod runs")
-        check("and offline", has("load report: 8 loaded") && has("drop_mod runs"), logs.find((l) => l.includes("load report:")))
+        check("and offline", await has("load report: 8 loaded") && await has("drop_mod runs"), logs.find((l) => l.includes("load report:")))
         check("from the installed build", await page.evaluate(() => window.__efePlatform.offlineBundle === true))
 
-        logs = []
+        await forget()
         await call("efeRemoveMod", "hello_mod")
         await waitLog("mods: unloaded hello_mod")
         check("a removed mod unloads", true)
         await reload()
         list = await mods()
-        check("and stays removed", has("load report: 7 loaded") && !has("hello_mod runs") && !list.includes("hello_mod*"), list.join(", "))
+        check("and stays removed", await has("load report: 7 loaded") && !await has("hello_mod runs") && !list.includes("hello_mod*"), list.join(", "))
 
-        logs = []
+        await forget()
         await call("efeSetModEnabled", "drop_mod", false)
         await waitLog("mods: unloaded drop_mod")
         await reload()
         list = await mods()
-        check("a disabled mod stays off after a reload", has("load report: 6 loaded") && list.includes("drop_mod* off"), list.join(", "))
+        check("a disabled mod stays off after a reload", await has("load report: 6 loaded") && list.includes("drop_mod* off"), list.join(", "))
         await server.up()
 
-        logs = []
+        await forget()
         await page.evaluate((b) => window.__consumer({ files: [{ getFile: async () => new File([new Uint8Array(b)], "hello_mod.efmod") }] }),
             Array.from(hello))
         await waitLog("hello_mod runs")
