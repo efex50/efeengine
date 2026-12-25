@@ -274,6 +274,8 @@ pub const HOST_FUNCS: &[(&str, &[ValType], &[ValType])] = &[
     ("list_copy", &[A], &[A]),
     ("list_remove_value", &[A, A], &[]),
     ("dict_keys", &[A], &[A]),
+    // f-string formatting (appended so earlier indices stay put)
+    ("str_format", &[A, A], &[A]),
 ];
 
 /// `buke.trap` codes: failures of generated code that have no host function with a fitting
@@ -426,7 +428,7 @@ mod tests {
 
     #[test]
     fn host_table() {
-        assert_eq!(HOST_FUNCS.len(), 44);
+        assert_eq!(HOST_FUNCS.len(), 45);
         let mut names: Vec<_> = HOST_FUNCS.iter().map(|f| f.0).collect();
         names.sort_unstable();
         names.dedup();

@@ -527,17 +527,61 @@ impl Query<'_> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CursorCtx {
+    Normal,
+    InFStrExpr,
+    InFStrNonExpr,
+}
+
+#[expect(clippy::wildcard_enum_match_arm, reason = "only f-string delimiters change expression context")]
+fn fstr_cursor_state(toks: &[Token], off: usize) -> CursorCtx {
+    let mut stack: Vec<bool> = Vec::new();
+    for t in toks {
+        let lo = text::to_usize(t.span.lo);
+        let hi = text::to_usize(t.span.hi);
+        if matches!(t.tok, Tok::Str(_) | Tok::FStrText(_)) && lo < off && off < hi {
+            return CursorCtx::InFStrNonExpr;
+        }
+        if matches!(t.tok, Tok::FStrSpec(_)) && lo <= off && off <= hi {
+            return CursorCtx::InFStrNonExpr;
+        }
+        if hi > off {
+            break;
+        }
+        match t.tok {
+            Tok::FStrExprStart => stack.push(true),
+            Tok::FStrConv(_) | Tok::FStrSpec(_) => {
+                if let Some(top) = stack.last_mut() {
+                    *top = false;
+                }
+            }
+            Tok::FStrExprEnd => {
+                stack.pop();
+            }
+            _ => {}
+        }
+    }
+    match stack.last().copied() {
+        Some(true) => CursorCtx::InFStrExpr,
+        Some(false) => CursorCtx::InFStrNonExpr,
+        None => CursorCtx::Normal,
+    }
+}
+
 pub fn completion(state: &State, api: Option<&ApiIndex>, src: &str, line: u32, character: u32) -> Value {
     let q = Query::new(state, api, src, line, character);
     let here = q.lines.get(text::to_usize(line)).copied().unwrap_or("");
     let cursor = text::char_col(here, character);
     let before: String = here.chars().take(cursor).collect();
     let off = offset(src, line, character);
-    let in_string = lexer::lex(src)
-        .tokens
-        .iter()
-        .any(|t| matches!(t.tok, Tok::Str(_)) && text::to_usize(t.span.lo) < off && off < text::to_usize(t.span.hi));
-    if in_string || in_comment_or_string(&before) {
+    let toks = lexer::lex(src).tokens;
+    let blocked = match fstr_cursor_state(&toks, off) {
+        CursorCtx::InFStrNonExpr => true,
+        CursorCtx::InFStrExpr => false,
+        CursorCtx::Normal => in_comment_or_string(&before),
+    };
+    if blocked {
         return json!([]);
     }
     let typed_len = before.chars().rev().take_while(|&c| ident_char(c)).count();
@@ -613,11 +657,11 @@ fn open_call(toks: &[Token]) -> Option<(usize, usize, Option<String>)> {
     let (mut depth, mut commas, mut keyword) = (0usize, 0usize, None);
     for (i, tok) in toks.iter().enumerate().rev() {
         match &tok.tok {
-            Tok::RParen | Tok::RBracket | Tok::RBrace => depth = depth.saturating_add(1),
+            Tok::RParen | Tok::RBracket | Tok::RBrace | Tok::FStrExprEnd => depth = depth.saturating_add(1),
             Tok::LParen if depth == 0 => return Some((i, commas, keyword)),
-            // inside a list or dict literal: its commas do not count
-            Tok::LBracket | Tok::LBrace if depth == 0 => (commas, keyword) = (0, None),
-            Tok::LParen | Tok::LBracket | Tok::LBrace => depth = depth.saturating_sub(1),
+            // inside a list, dict literal or f-string expression: its commas do not count
+            Tok::LBracket | Tok::LBrace | Tok::FStrExprStart if depth == 0 => (commas, keyword) = (0, None),
+            Tok::LParen | Tok::LBracket | Tok::LBrace | Tok::FStrExprStart => depth = depth.saturating_sub(1),
             Tok::Comma if depth == 0 => commas = commas.saturating_add(1),
             Tok::Assign if depth == 0 && commas == 0 => {
                 if let Some(Token { tok: Tok::Ident(n), .. }) = i.checked_sub(1).and_then(|p| toks.get(p)) {

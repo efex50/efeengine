@@ -176,17 +176,23 @@ impl Checker<'_> {
         }
     }
 
-    fn set_const(&mut self, id: ExprId, mut v: Option<ConstValue>) {
-        if let Some(ConstValue::Str(s)) = &v {
-            let before = self.const_bytes;
-            self.const_bytes = before.saturating_add(s.len());
-            if self.const_bytes > MAX_CONST_BYTES {
-                if before <= MAX_CONST_BYTES {
-                    let span = Span::default();
-                    self.error(span, format!("string constants of this program take more than {} MiB", MAX_CONST_BYTES >> 20));
-                }
-                v = None;
+    fn account_const_bytes(&mut self, bytes: usize, span: Span) -> bool {
+        let before = self.const_bytes;
+        self.const_bytes = before.saturating_add(bytes);
+        if self.const_bytes > MAX_CONST_BYTES {
+            if before <= MAX_CONST_BYTES {
+                self.error(span, format!("string constants of this program take more than {} MiB", MAX_CONST_BYTES >> 20));
             }
+            return false;
+        }
+        true
+    }
+
+    fn set_const(&mut self, id: ExprId, mut v: Option<ConstValue>) {
+        if let Some(ConstValue::Str(s)) = &v
+            && !self.account_const_bytes(s.len(), Span::default())
+        {
+            v = None;
         }
         if let Some(s) = self.consts.get_mut(id.idx()) {
             *s = v;

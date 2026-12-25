@@ -23,9 +23,10 @@ crates/buke/
 ├── structure.md             # this file
 ├── src/
 │   ├── lib.rs               # entry points: `compile`, `check_source`, `check_session`, `analyze`; module list and re-exports
-│   ├── abi.rs               # NaN-box `Any` layout, type and operator codes, `RootMaps` (GC root maps), `HOST_FUNCS` (lowered signatures of the 44 `buke.*` host functions), trap codes
+│   ├── abi.rs               # NaN-box `Any` layout, type and operator codes, `RootMaps` (GC root maps), `HOST_FUNCS` (lowered signatures of the 45 `buke.*` host functions), trap codes
 │   ├── diag.rs              # `Span`, `Diagnostic`, caret rendering, `BukeError`
-│   ├── lexer.rs             # indentation-aware lexer (INDENT / DEDENT / NEWLINE tokens)
+│   ├── fmt_spec.rs          # strict f-string format specifier parser (`[[fill]align][0][width][.precision][type]`, width/precision <= 1000)
+│   ├── lexer.rs             # indentation-aware lexer (INDENT / DEDENT / NEWLINE and f-string tokens)
 │   ├── ast.rs               # syntax tree types
 │   ├── parser/              # error-recovering parser (keeps going after a bad statement and reports every error it finds) (`mod.rs`: state and recovery; `stmt.rs`, `expr.rs`)
 │   ├── class.rs             # lowers classes before checking: `@script` to plain functions, `@component`/`@event` to records, `@provide` signatures
@@ -49,6 +50,7 @@ crates/buke/
     ├── b2_d2.rs             # B2: `@script` classes
     ├── b2_d3_d4.rs          # B2: `@component` and `@event`
     ├── b2_d5.rs             # B2: `@provide` wrappers and the section 13 interface
+    ├── fstring.rs           # f-strings: lexer/parser/checker diagnostics, escapes, nesting, format specs, balanced joins, `@script`, REPL
     └── repl.rs              # REPL sessions: late binding through the session Dict, state across inputs
 ```
 

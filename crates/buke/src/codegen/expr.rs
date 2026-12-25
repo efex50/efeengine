@@ -150,6 +150,7 @@ impl<'c> FnGen<'_, '_, 'c> {
             ExprKind::Call { callee, args } => self.gen_call(e, callee, args),
             ExprKind::Index(obj, idx) => self.gen_index(e, obj, idx),
             ExprKind::Attr(obj, field) => self.gen_attr(e, obj, field),
+            ExprKind::FStr(parts) => self.gen_fstr(e, parts),
             ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Null | ExprKind::Error => {
                 internal(e.span, "unexpected literal without a constant value")
             }
@@ -605,6 +606,94 @@ impl<'c> FnGen<'_, '_, 'c> {
                 self.host_any("to_str", &[HArg::R(b)])
             }
         }
+    }
+
+    fn gen_fstr_part(&mut self, part: &FStrPart) -> CResult<u16> {
+        let ck = self.ck;
+        match part {
+            FStrPart::Lit(s) => self.str_const(s),
+            FStrPart::Expr { expr, conv, spec, spec_span } => {
+                let t = ck.ty(expr.id).clone();
+                let v = self.lower(expr)?;
+                self.loc(expr.span);
+                match spec {
+                    None => match conv {
+                        FStrConv::None => self.stringify(v, &t),
+                        FStrConv::Repr => {
+                            if matches!(v, V::W(..) | V::M(..) | V::S(..)) {
+                                self.stringify(v, &t)
+                            } else {
+                                let a = self.box_v(v, &t)?;
+                                self.host_any("repr", &[HArg::R(a)])
+                            }
+                        }
+                    },
+                    Some(spec_str) => {
+                        let val = if matches!(v, V::W(..) | V::M(..) | V::S(..)) {
+                            self.stringify(v, &t)?
+                        } else if *conv == FStrConv::Repr {
+                            let a = self.box_v(v, &t)?;
+                            self.host_any("repr", &[HArg::R(a)])?
+                        } else {
+                            self.box_v(v, &t)?
+                        };
+                        let spec_reg = self.str_const(spec_str)?;
+                        self.loc(*spec_span);
+                        self.host_any("str_format", &[HArg::R(val), HArg::R(spec_reg)])
+                    }
+                }
+            }
+        }
+    }
+
+    /// Lowers an f-string using a binary-counter merge stack so joining stays balanced
+    /// (`O(log n)` live registers) while evaluating parts strictly left-to-right.
+    fn gen_fstr(&mut self, e: &Expr, parts: &[FStrPart]) -> CResult<V> {
+        self.loc(e.span);
+        let out = self.any()?;
+        self.b.const_i64(out, abi::NULL.cast_signed());
+        let outer = self.mark();
+        let mut stack: Vec<(u32, u16, Mark)> = Vec::new();
+        for part in parts {
+            let slot_mark = self.mark();
+            let slot = self.any()?;
+            self.b.const_i64(slot, abi::NULL.cast_signed());
+            let inner = self.mark();
+            let piece = self.gen_fstr_part(part)?;
+            self.b.mov(slot, piece);
+            self.release(inner);
+            let mut cur_lvl = 0u32;
+            let mut cur_reg = slot;
+            let mut cur_mark = slot_mark;
+            while let Some(&(top_lvl, top_reg, top_mark)) = stack.last() {
+                if top_lvl != cur_lvl {
+                    break;
+                }
+                stack.pop();
+                let merged = self.host_any("str_concat", &[HArg::R(top_reg), HArg::R(cur_reg)])?;
+                self.b.mov(top_reg, merged);
+                self.release(cur_mark);
+                cur_reg = top_reg;
+                cur_mark = top_mark;
+                cur_lvl = cur_lvl.saturating_add(1);
+            }
+            stack.push((cur_lvl, cur_reg, cur_mark));
+        }
+        while stack.len() > 1 {
+            let Some((_, r_reg, r_mark)) = stack.pop() else { break };
+            let Some(&(_, l_reg, _)) = stack.last() else { break };
+            let merged = self.host_any("str_concat", &[HArg::R(l_reg), HArg::R(r_reg)])?;
+            self.b.mov(l_reg, merged);
+            self.release(r_mark);
+        }
+        if let Some((_, final_reg, _)) = stack.pop() {
+            self.b.mov(out, final_reg);
+        } else {
+            let empty = self.str_const("")?;
+            self.b.mov(out, empty);
+        }
+        self.release(outer);
+        Ok(V::A(out))
     }
 
     // ---- built-ins -----------------------------------------------------------------------------

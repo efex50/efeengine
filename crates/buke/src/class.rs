@@ -779,6 +779,14 @@ fn rewrite_expr(e: &mut Expr, cx: &mut Cx) {
             }
             ExprKind::Dict(pairs)
         }
+        ExprKind::FStr(mut parts) => {
+            for p in &mut parts {
+                if let FStrPart::Expr { expr, .. } = p {
+                    rewrite_expr(expr, cx);
+                }
+            }
+            ExprKind::FStr(parts)
+        }
         other @ (ExprKind::Int(_)
         | ExprKind::Float(_)
         | ExprKind::Str(_)

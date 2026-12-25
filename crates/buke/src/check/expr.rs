@@ -34,6 +34,7 @@ impl Checker<'_> {
                 self.set_const(e.id, Some(ConstValue::Str(s.clone())));
                 Type::Str
             }
+            ExprKind::FStr(parts) => self.fstr_expr(e, parts),
             ExprKind::Bool(b) => {
                 self.set_const(e.id, Some(ConstValue::Bool(*b)));
                 Type::Bool
@@ -59,6 +60,78 @@ impl Checker<'_> {
                 self.index_type(&ot, idx, &it, e.span)
             }
             ExprKind::Attr(obj, field) => self.attr_expr(e, obj, field),
+        }
+    }
+
+    pub(super) fn fstr_expr(&mut self, e: &Expr, parts: &[FStrPart]) -> Type {
+        let mut all_lit = true;
+        let mut lit_bytes = 0usize;
+        for part in parts {
+            match part {
+                FStrPart::Lit(s) => lit_bytes = lit_bytes.saturating_add(s.len()),
+                FStrPart::Expr { expr, conv, spec, spec_span } => {
+                    all_lit = false;
+                    let t = self.value_with(expr, None);
+                    if !t.is_value() {
+                        self.coerce(expr, &t, &Type::Any);
+                    }
+                    if let Some(s) = spec {
+                        let eff_ty = if *conv == FStrConv::Repr { Type::Str } else { t };
+                        self.check_fmt_spec(s, *spec_span, &eff_ty);
+                    }
+                }
+            }
+        }
+        if all_lit {
+            if self.account_const_bytes(lit_bytes, e.span) {
+                let mut joined = String::with_capacity(lit_bytes);
+                for part in parts {
+                    if let FStrPart::Lit(s) = part {
+                        joined.push_str(s);
+                    }
+                }
+                if let Some(slot) = self.consts.get_mut(e.id.idx()) {
+                    *slot = Some(ConstValue::Str(joined));
+                }
+            }
+        } else if lit_bytes > 0 {
+            self.account_const_bytes(lit_bytes, e.span);
+        }
+        Type::Str
+    }
+
+    fn check_fmt_spec(&mut self, spec: &str, span: Span, ty: &Type) {
+        let parsed = match crate::fmt_spec::parse_spec(spec) {
+            Ok(p) => p,
+            Err(msg) => {
+                self.error(span, msg);
+                return;
+            }
+        };
+        if *ty == Type::Any {
+            return;
+        }
+        match parsed.ty {
+            Some(crate::fmt_spec::FmtType::Dec) => {
+                if *ty != Type::Int {
+                    self.error(span, format!("format specifier `d` expects an `int`, found `{ty}`"));
+                }
+            }
+            Some(crate::fmt_spec::FmtType::Hex) => {
+                if *ty != Type::Int {
+                    self.error(span, format!("format specifier `x` expects an `int`, found `{ty}`"));
+                }
+            }
+            Some(crate::fmt_spec::FmtType::Float) => {
+                if !ty.is_numeric() {
+                    self.error(span, format!("format specifier `f` expects an `int` or `float`, found `{ty}`"));
+                }
+            }
+            None => {
+                if parsed.zero && !ty.is_numeric() {
+                    self.error(span, format!("zero padding in format specifier expects an `int` or `float`, found `{ty}`"));
+                }
+            }
         }
     }
 
