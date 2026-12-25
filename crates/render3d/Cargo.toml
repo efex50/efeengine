@@ -24,11 +24,6 @@ naga = { version = "30.0.2", features = ["wgsl-in"], optional = true }
 # the importer's preflight parses the JSON chunk itself before `gltf` sees it
 serde_json = "1.0.145"
 thiserror = "2.0.21"
-naga = { version = "30.0.2", features = ["wgsl-in"], optional = true }
-
-[features]
-shader-registry = ["dep:naga"]
-shader-mods = ["shader-registry"]
 
 [build-dependencies]
 efeengine-shader-build = { path = "../shader-build" }
