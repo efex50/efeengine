@@ -7,6 +7,12 @@
 mod bench;
 #[path = "gpu/cpu.rs"]
 mod cpu;
+#[cfg(feature = "shader-registry")]
+#[path = "gpu/custom.rs"]
+mod custom;
+#[cfg(feature = "shader-registry")]
+#[path = "gpu/custom_materials.rs"]
+mod custom_materials;
 #[path = "gpu/harness.rs"]
 mod harness;
 #[path = "gpu/images.rs"]
@@ -98,6 +104,36 @@ gpu_tests!(
     sky::cube_maps_are_cached,
     #[cfg(all(feature = "sky", feature = "pbr"))]
     sky::metals_reflect_the_sky,
+    #[cfg(feature = "shader-registry")]
+    custom::custom_identity_effect,
+    #[cfg(feature = "shader-registry")]
+    custom::custom_uv_orientation,
+    #[cfg(feature = "shader-registry")]
+    custom::custom_depth_read,
+    #[cfg(feature = "shader-registry")]
+    custom::custom_one_and_three_effects_order,
+    #[cfg(feature = "shader-registry")]
+    custom::custom_params_no_new_pipelines,
+    #[cfg(feature = "shader-registry")]
+    custom::custom_resize,
+    #[cfg(feature = "shader-registry")]
+    custom::custom_two_windows,
+    #[cfg(feature = "shader-registry")]
+    custom::custom_budget_fallback,
+    #[cfg(feature = "shader-registry")]
+    custom_materials::custom_pipeline_failure_fallback,
+    #[cfg(feature = "shader-registry")]
+    custom_materials::custom_material_with_and_without_vertex,
+    #[cfg(all(feature = "shader-registry", feature = "shadows"))]
+    custom_materials::custom_mixed_with_shadows,
+    #[cfg(feature = "shader-registry")]
+    custom_materials::custom_removal_frees_targets,
+    #[cfg(all(feature = "shader-registry", feature = "skinning"))]
+    custom_materials::custom_skinned_fallback,
+    #[cfg(feature = "shader-registry")]
+    custom_materials::custom_untrusted_one_per_frame,
+    #[cfg(feature = "shader-registry")]
+    custom_materials::depth32float_unfilterable_float_read,
 );
 
 /// Measurements: in release with `--ignored --nocapture`.

@@ -3,9 +3,13 @@
 //! what WebGL2 can do: uniform buffers, sliced instance buffers, base vertex and first instance 0.
 
 mod cache;
+#[cfg(feature = "shader-registry")]
+mod custom;
 #[cfg(feature = "skinning")]
 mod joints;
 mod pipelines;
+#[cfg(feature = "shader-registry")]
+mod post;
 #[cfg(feature = "shadows")]
 mod shadow;
 #[cfg(feature = "sky")]
@@ -32,9 +36,13 @@ use efeengine_core::wgpu;
 
 use cache::Cache;
 pub use cache::Residency;
+#[cfg(feature = "shader-registry")]
+use custom::{CustomShaders, MaterialRequest};
 #[cfg(feature = "skinning")]
 use joints::Joints;
 use pipelines::Pipelines;
+#[cfg(feature = "shader-registry")]
+use post::{DepthSlot, PostTargets, SCENE_COLOR_FORMAT, clear_color_attachment, prepare_post_groups, run_effect_pass};
 #[cfg(feature = "shadows")]
 use shadow::Shadows;
 #[cfg(feature = "sky")]
@@ -47,15 +55,36 @@ use crate::contract::{
 };
 use crate::prepare::{PrepareScratch, prepare_view};
 use crate::settings::{Diagnostics, Render3DStatus};
+#[cfg(feature = "shader-registry")]
+use crate::shader::ShaderId;
 
 /// Instances the buffer holds at least.
 const MIN_INSTANCES: u64 = 64;
+
+#[cfg(feature = "shader-registry")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BoundGroup2 {
+    None,
+    Shadow,
+    Custom(ShaderId),
+}
+
+struct ReadyBatch<'b> {
+    key: PipelineKey,
+    batch: &'b Batch,
+    #[cfg(feature = "shader-registry")]
+    custom: Option<ShaderId>,
+}
 
 /// Everything that belongs to one device.
 struct State {
     pipelines: Pipelines,
     cache: Cache,
     targets: Targets,
+    #[cfg(feature = "shader-registry")]
+    post: PostTargets,
+    #[cfg(feature = "shader-registry")]
+    custom: CustomShaders,
     #[cfg(feature = "shadows")]
     shadows: Shadows,
     #[cfg(feature = "sky")]
@@ -84,6 +113,10 @@ impl State {
         Self {
             cache: Cache::new(gpu.device, gpu.queue),
             targets: Targets::default(),
+            #[cfg(feature = "shader-registry")]
+            post: PostTargets::default(),
+            #[cfg(feature = "shader-registry")]
+            custom: CustomShaders::default(),
             #[cfg(feature = "shadows")]
             shadows: Shadows::new(gpu.device, &pipelines),
             #[cfg(feature = "sky")]
@@ -107,7 +140,7 @@ impl State {
         key: impl Fn(&Batch) -> PipelineKey,
         missing: &mut u32,
         error: &mut Option<String>,
-    ) -> Vec<(PipelineKey, &'b Batch)> {
+    ) -> Vec<ReadyBatch<'b>> {
         let mut ready = Vec::with_capacity(batches.len());
         for batch in batches {
             let end = batch.first_instance.checked_add(batch.instance_count);
@@ -146,8 +179,20 @@ impl State {
             }
             match uploaded {
                 Ok(()) => {
+                    #[cfg(feature = "shader-registry")]
+                    let custom = self.pick_custom_material(scene, batch, key);
+                    #[cfg(feature = "shader-registry")]
+                    if custom.is_none() {
+                        self.pipelines.get(gpu.device, key);
+                    }
+                    #[cfg(not(feature = "shader-registry"))]
                     self.pipelines.get(gpu.device, key);
-                    ready.push((key, batch));
+                    ready.push(ReadyBatch {
+                        key,
+                        batch,
+                        #[cfg(feature = "shader-registry")]
+                        custom,
+                    });
                 }
                 Err(e) => *error = error.take().or(Some(e.to_string())),
             }
@@ -155,10 +200,35 @@ impl State {
         ready
     }
 
+    #[cfg(feature = "shader-registry")]
+    fn pick_custom_material(&mut self, scene: &Scene3DFrame, batch: &Batch, key: PipelineKey) -> Option<ShaderId> {
+        if key.pass != PassKind::Color || !batch.material.standalone {
+            return None;
+        }
+        let draw = scene.shaders.materials.get(&batch.material.owner)?;
+        if key.vertex == VertexKind::Skinned {
+            self.custom.warn_skinned_material(draw.id, draw.revision);
+            return None;
+        }
+        let _ = self.custom.material_pipeline(draw, key)?;
+        let _ = self.custom.material_group(draw.id)?;
+        Some(draw.id)
+    }
+
     /// Record the draws of `ready`; the number of instances drawn.
-    fn draw_batches(&mut self, gpu: &Gpu<'_>, pass: &mut wgpu::RenderPass<'_>, ready: &[(PipelineKey, &Batch)]) -> (u32, u32) {
+    fn draw_batches(
+        &mut self,
+        gpu: &Gpu<'_>,
+        pass: &mut wgpu::RenderPass<'_>,
+        ready: &[ReadyBatch<'_>],
+        #[cfg(feature = "shader-registry")] scene: &Scene3DFrame,
+        #[cfg(feature = "shader-registry")] shadow_receive: Option<&wgpu::BindGroup>,
+    ) -> (u32, u32) {
         let (mut draws, mut instances) = (0, 0);
-        for &(key, batch) in ready {
+        #[cfg(feature = "shader-registry")]
+        let mut bound_group2 = if shadow_receive.is_some() { BoundGroup2::Shadow } else { BoundGroup2::None };
+        for item in ready {
+            let (key, batch) = (item.key, item.batch);
             let bare = key.pass == PassKind::Shadow && key.alpha == AlphaMode::Opaque;
             let (Some(geometry), Some(buffer)) = (self.cache.get_geometry(batch.geometry), self.instances.as_ref()) else { continue };
             if !bare {
@@ -176,6 +246,28 @@ impl State {
                 }
                 pass.set_vertex_buffer(2, skin.slice(..));
             }
+            #[cfg(feature = "shader-registry")]
+            if let Some(id) = item.custom
+                && let Some(draw) = scene.shaders.materials.get(&batch.material.owner)
+                && let Some(pipeline) = self.custom.material_pipeline(draw, key)
+                && let Some(group) = self.custom.material_group(id)
+            {
+                if bound_group2 != BoundGroup2::Custom(id) {
+                    pass.set_bind_group(2, group, &[]);
+                    bound_group2 = BoundGroup2::Custom(id);
+                }
+                pass.set_pipeline(pipeline);
+            } else {
+                if key.shadows
+                    && let Some(receive) = shadow_receive
+                    && bound_group2 != BoundGroup2::Shadow
+                {
+                    pass.set_bind_group(2, receive, &[]);
+                    bound_group2 = BoundGroup2::Shadow;
+                }
+                pass.set_pipeline(self.pipelines.get(gpu.device, key));
+            }
+            #[cfg(not(feature = "shader-registry"))]
             pass.set_pipeline(self.pipelines.get(gpu.device, key));
             pass.set_vertex_buffer(0, geometry.vertices.slice(..));
             pass.set_vertex_buffer(1, buffer.slice(start..end));
@@ -248,14 +340,22 @@ impl ForwardRenderer {
     /// What is on the device now.
     pub fn residency(&self) -> Residency {
         let Some(s) = &self.state else { return Residency::default() };
+        #[cfg(feature = "shader-registry")]
+        let custom_pipelines = s.custom.pipeline_count();
+        #[cfg(not(feature = "shader-registry"))]
+        let custom_pipelines = 0;
         Residency {
-            pipelines: s.pipelines.len(),
+            pipelines: s.pipelines.len() + custom_pipelines,
             targets: s.targets.len(),
             instance_capacity: s.instances.as_ref().map_or(0, wgpu::Buffer::size),
             #[cfg(feature = "shadows")]
             shadow_map: s.shadows.map.as_ref().map_or(0, |m| m.size),
             #[cfg(not(feature = "shadows"))]
             shadow_map: 0,
+            #[cfg(feature = "shader-registry")]
+            custom_pipelines,
+            #[cfg(feature = "shader-registry")]
+            post_targets: s.post.texture_count(),
             ..s.cache.residency()
         }
     }
@@ -305,6 +405,121 @@ impl ForwardRenderer {
 
         // Uploads first: the passes borrow the caches.
         let drawable = instance_bytes.is_some();
+        #[cfg(feature = "shader-registry")]
+        let (ready_effects, use_post) = {
+            state.post.note_window(gpu.window, gpu.surface_format, live);
+            state.custom.poll_and_purge(&scene.shaders, &state.post.active_formats());
+            state.post.retain_shaders(|id| scene.shaders.effects.iter().any(|d| d.id == id));
+            let tentative_format = if state.custom.ready_effects(&scene.shaders, gpu.surface_format).is_empty() {
+                gpu.surface_format
+            } else {
+                SCENE_COLOR_FORMAT
+            };
+            let mut material_requests = Vec::new();
+            let mut seen_requests = std::collections::HashSet::new();
+            if drawable && !scene.shaders.materials.is_empty() {
+                for batch in &view.batches {
+                    if batch.material.standalone
+                        && batch.pipeline.vertex == VertexKind::Static
+                        && let Some(draw) = scene.shaders.materials.get(&batch.material.owner)
+                    {
+                        let req = MaterialRequest {
+                            id: draw.id,
+                            color: tentative_format,
+                            cull: batch.pipeline.cull,
+                            mirrored: batch.pipeline.mirrored,
+                        };
+                        if seen_requests.insert(req) {
+                            material_requests.push(req);
+                        }
+                    }
+                }
+            }
+            state.custom.reconcile(
+                gpu.device,
+                &state.pipelines,
+                scene.frame,
+                gpu.window,
+                &scene.shaders,
+                gpu.surface_format,
+                tentative_format,
+                &material_requests,
+            );
+            let ready_effects = state.custom.ready_effects(&scene.shaders, gpu.surface_format);
+            let param_needed = state.custom.needed_param_bytes(gpu.device, &scene.shaders);
+            let try_params = |cache: &mut Cache, custom: &mut CustomShaders, base: u64| {
+                if cache.try_set_extra_bytes("shader params", base.saturating_add(param_needed)).is_ok() {
+                    custom.upload_params(gpu.device, gpu.queue, &scene.shaders);
+                } else {
+                    custom.drop_params_for_budget(param_needed, scene.settings.max_gpu_bytes);
+                }
+            };
+            let use_post = if ready_effects.is_empty() {
+                state.post.clear_targets();
+                try_params(&mut state.cache, &mut state.custom, 0);
+                false
+            } else if let Err(msg) = PostTargets::check_dimensions(gpu.device, gpu.size) {
+                state.post.drop_window(gpu.window);
+                state.post.warn_once(gpu.window, gpu.size, &msg);
+                let others = state.post.bytes();
+                try_params(&mut state.cache, &mut state.custom, others);
+                false
+            } else {
+                let need_b = ready_effects.len() >= 2;
+                let total_extra = state.post.projected_bytes(gpu.window, gpu.size, need_b).saturating_add(param_needed);
+                match state.cache.try_set_extra_bytes("post-processing targets", total_extra) {
+                    Ok(()) => {
+                        state.custom.upload_params(gpu.device, gpu.queue, &scene.shaders);
+                        if let (Some(buf), Some(layout), Some(sampler)) =
+                            (state.custom.param_buffer(), state.custom.effect_layout(), state.custom.effect_sampler())
+                        {
+                            let mut effects = Vec::with_capacity(ready_effects.len());
+                            let mut ok = true;
+                            for (pos, &eff_idx) in ready_effects.iter().enumerate() {
+                                let id = scene.shaders.effects[eff_idx].id;
+                                match state.custom.param_offset(id) {
+                                    Some(offset) => effects.push((id, offset, pos % 2 == 1)),
+                                    None => ok = false,
+                                }
+                            }
+                            if ok {
+                                prepare_post_groups(
+                                    gpu.device,
+                                    &mut state.post,
+                                    gpu.window,
+                                    gpu.size,
+                                    gpu.surface_format,
+                                    need_b,
+                                    layout,
+                                    sampler,
+                                    buf,
+                                    size_of::<crate::shader::ShaderParams>() as u64,
+                                    effects,
+                                );
+                                state.targets.retain(|w| w != gpu.window);
+                            }
+                            ok
+                        } else {
+                            state.post.drop_window(gpu.window);
+                            false
+                        }
+                    }
+                    Err(e) => {
+                        state.post.drop_window(gpu.window);
+                        state.post.warn_once(gpu.window, gpu.size, &format!("{e}; drawing directly"));
+                        let others = state.post.bytes();
+                        try_params(&mut state.cache, &mut state.custom, others);
+                        false
+                    }
+                }
+            };
+            state.cache.set_extra_bytes(state.post.bytes().saturating_add(state.custom.param_bytes()));
+            (ready_effects, use_post)
+        };
+        #[cfg(feature = "shader-registry")]
+        let scene_color_format = if use_post { SCENE_COLOR_FORMAT } else { gpu.surface_format };
+        #[cfg(not(feature = "shader-registry"))]
+        let scene_color_format = gpu.surface_format;
         #[cfg(feature = "shadows")]
         let (shadow, casters) = {
             if scene.shadow_light.is_none() {
@@ -341,7 +556,7 @@ impl ForwardRenderer {
             view,
             surfaces,
             |batch| {
-                let mut key = batch.pipeline.pipeline(gpu.surface_format, DEPTH_FORMAT, 1, PassKind::Color);
+                let mut key = batch.pipeline.pipeline(scene_color_format, DEPTH_FORMAT, 1, PassKind::Color);
                 #[cfg(not(feature = "pbr"))]
                 {
                     key.shading = Shading::Unlit;
@@ -357,7 +572,7 @@ impl ForwardRenderer {
             gpu.device,
             gpu.queue,
             &mut state.cache,
-            gpu.surface_format,
+            scene_color_format,
             scene.settings.sky,
             &scene.assets,
             &view.uniform,
@@ -384,10 +599,43 @@ impl ForwardRenderer {
                 ..Default::default()
             });
             pass.set_bind_group(0, &state.shadows.caster, &[]);
-            (stats.shadow_draw_calls, stats.shadow_instances) = state.draw_batches(gpu, &mut pass, &casters);
+            (stats.shadow_draw_calls, stats.shadow_instances) = state.draw_batches(
+                gpu,
+                &mut pass,
+                &casters,
+                #[cfg(feature = "shader-registry")]
+                scene,
+                #[cfg(feature = "shader-registry")]
+                None,
+            );
         }
+        #[cfg(feature = "shader-registry")]
+        let post_views = if use_post { state.post.views(gpu.window) } else { None };
+        #[cfg(feature = "shader-registry")]
+        let forward_to_post = post_views.is_some();
+        #[cfg(not(feature = "shader-registry"))]
+        let forward_to_post = false;
         {
+            #[cfg(feature = "shader-registry")]
+            let (color_att, depth_att) = match post_views {
+                Some((color_a, depth, _)) => {
+                    (clear_color_attachment(color_a, clear_color), DepthSlot::Borrowed(depth, wgpu::StoreOp::Store))
+                }
+                None => {
+                    let depth = state.targets.depth(gpu.device, gpu.window, gpu.size).clone();
+                    (color_attachment(target, clear_color), DepthSlot::Owned(depth))
+                }
+            };
+            #[cfg(not(feature = "shader-registry"))]
             let depth = state.targets.depth(gpu.device, gpu.window, gpu.size).clone();
+            #[cfg(feature = "shader-registry")]
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("render3d forward"),
+                color_attachments: &[Some(color_att)],
+                depth_stencil_attachment: Some(depth_att.as_attachment()),
+                ..Default::default()
+            });
+            #[cfg(not(feature = "shader-registry"))]
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("render3d forward"),
                 color_attachments: &[Some(color_attachment(target, clear_color))],
@@ -396,15 +644,50 @@ impl ForwardRenderer {
             });
             pass.set_bind_group(0, &state.view_group, &[]);
             #[cfg(feature = "shadows")]
-            if let (Some(map), Some(_)) = (&map, shadow) {
-                pass.set_bind_group(2, &map.receive, &[]);
-            }
-            (stats.draw_calls, stats.instances) = state.draw_batches(gpu, &mut pass, &surfaces);
+            let shadow_receive = match (&map, shadow) {
+                (Some(map), Some(_)) => {
+                    pass.set_bind_group(2, &map.receive, &[]);
+                    Some(&map.receive)
+                }
+                _ => None,
+            };
+            #[cfg(not(feature = "shadows"))]
+            let shadow_receive: Option<&wgpu::BindGroup> = None;
+            #[cfg(not(feature = "shader-registry"))]
+            let _ = shadow_receive;
+            (stats.draw_calls, stats.instances) = state.draw_batches(
+                gpu,
+                &mut pass,
+                &surfaces,
+                #[cfg(feature = "shader-registry")]
+                scene,
+                #[cfg(feature = "shader-registry")]
+                shadow_receive,
+            );
             #[cfg(feature = "sky")]
             if let Some(sky) = sky {
                 state.sky.draw(&mut pass, &state.cache, sky);
             }
         }
+        #[cfg(feature = "shader-registry")]
+        if forward_to_post && let Some((color_a, _, color_b)) = state.post.views(gpu.window) {
+            for (pos, &eff_idx) in ready_effects.iter().enumerate() {
+                let draw = &scene.shaders.effects[eff_idx];
+                let is_final = pos + 1 == ready_effects.len();
+                let src_is_b = pos % 2 == 1;
+                let dst_format = if is_final { gpu.surface_format } else { SCENE_COLOR_FORMAT };
+                let Some(pipeline) = state.custom.effect_pipeline(draw, dst_format) else { continue };
+                let Some(group) = state.post.effect_group(gpu.window, draw.id, src_is_b) else { continue };
+                let dst_attachment = if is_final {
+                    color_attachment(target, clear_color)
+                } else {
+                    clear_color_attachment(if src_is_b { color_a } else { color_b.unwrap_or(color_a) }, [0.0, 0.0, 0.0, 1.0])
+                };
+                run_effect_pass(&mut encoder, dst_attachment, pipeline, &state.view_group, group);
+            }
+        }
+        #[cfg(not(feature = "shader-registry"))]
+        let _ = forward_to_post;
         #[cfg(feature = "shadows")]
         {
             state.shadows.map = map;
@@ -438,6 +721,7 @@ impl ForwardRenderer {
 }
 
 /// Cleared to the far plane.
+#[cfg(any(feature = "shadows", not(feature = "shader-registry")))]
 fn depth_attachment(view: &wgpu::TextureView, store: wgpu::StoreOp) -> wgpu::RenderPassDepthStencilAttachment<'_> {
     wgpu::RenderPassDepthStencilAttachment {
         view,
@@ -478,6 +762,11 @@ impl Renderer3D for ForwardRenderer {
     fn resize(&mut self, gpu: &Gpu<'_>) {
         if let Some(s) = &mut self.state {
             s.targets.retain(|w| w != gpu.window);
+            #[cfg(feature = "shader-registry")]
+            {
+                s.post.drop_window(gpu.window);
+                s.cache.set_extra_bytes(s.post.bytes().saturating_add(s.custom.param_bytes()));
+            }
         }
     }
 

@@ -38,7 +38,7 @@ const SKIN: [wgpu::VertexAttribute; 2] = wgpu::vertex_attr_array![11 => Uint16x4
 
 /// Device-bound: dropped and rebuilt with the device.
 pub(super) struct Pipelines {
-    forward: wgpu::ShaderModule,
+    pub(super) forward: wgpu::ShaderModule,
     #[cfg(feature = "shadows")]
     caster: wgpu::ShaderModule,
     pub(super) view_layout: wgpu::BindGroupLayout,
@@ -94,6 +94,47 @@ pub(super) fn pipeline_layout(device: &wgpu::Device, groups: &[&wgpu::BindGroupL
         bind_group_layouts: &groups,
         immediate_size: 0,
     })
+}
+
+pub(super) fn static_vertex_buffers() -> [Option<wgpu::VertexBufferLayout<'static>>; 2] {
+    [
+        Some(wgpu::VertexBufferLayout {
+            array_stride: size_of::<Vertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &VERTEX,
+        }),
+        Some(wgpu::VertexBufferLayout {
+            array_stride: size_of::<InstanceGpu>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &INSTANCE,
+        }),
+    ]
+}
+
+pub(super) fn forward_primitive(cull: CullMode, mirrored: bool) -> wgpu::PrimitiveState {
+    wgpu::PrimitiveState {
+        // a mirroring transform reverses the winding
+        front_face: if mirrored { wgpu::FrontFace::Cw } else { wgpu::FrontFace::Ccw },
+        cull_mode: match cull {
+            CullMode::Back => Some(wgpu::Face::Back),
+            CullMode::None => None,
+        },
+        ..wgpu::PrimitiveState::default()
+    }
+}
+
+pub(super) fn forward_depth(depth: wgpu::TextureFormat) -> wgpu::DepthStencilState {
+    wgpu::DepthStencilState {
+        format: depth,
+        depth_write_enabled: Some(true),
+        depth_compare: Some(wgpu::CompareFunction::Less),
+        stencil: wgpu::StencilState::default(),
+        bias: wgpu::DepthBiasState::default(),
+    }
+}
+
+pub(super) fn color_target(format: wgpu::TextureFormat) -> wgpu::ColorTargetState {
+    wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL }
 }
 
 impl Pipelines {
@@ -280,25 +321,23 @@ impl Pipelines {
         } else {
             (layout, vertex_entry)
         };
-        let buffer =
-            |stride: usize, step_mode, attributes| Some(wgpu::VertexBufferLayout { array_stride: stride as u64, step_mode, attributes });
-        let vertex_buffers = [
-            buffer(size_of::<Vertex>(), wgpu::VertexStepMode::Vertex, &VERTEX),
-            buffer(size_of::<InstanceGpu>(), wgpu::VertexStepMode::Instance, &INSTANCE),
-        ];
+        let vertex_buffers = static_vertex_buffers();
         #[cfg(feature = "skinning")]
-        let skinned_buffers =
-            [vertex_buffers[0].clone(), vertex_buffers[1].clone(), buffer(size_of::<SkinVertex>(), wgpu::VertexStepMode::Vertex, &SKIN)];
+        let skinned_buffers = [
+            vertex_buffers[0].clone(),
+            vertex_buffers[1].clone(),
+            Some(wgpu::VertexBufferLayout {
+                array_stride: size_of::<SkinVertex>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &SKIN,
+            }),
+        ];
         #[cfg(feature = "skinning")]
         let buffers: &[Option<wgpu::VertexBufferLayout<'_>>] = if skinned { &skinned_buffers } else { &vertex_buffers };
         #[cfg(not(feature = "skinning"))]
         let buffers: &[Option<wgpu::VertexBufferLayout<'_>>] = &vertex_buffers;
         let _ = skinned;
-        let targets = [(pass == PassKind::Color).then_some(wgpu::ColorTargetState {
-            format: color,
-            blend: None,
-            write_mask: wgpu::ColorWrites::ALL,
-        })];
+        let targets = [(pass == PassKind::Color).then_some(color_target(color))];
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("render3d mesh"),
             layout: Some(layout),
@@ -308,22 +347,8 @@ impl Pipelines {
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 buffers,
             },
-            primitive: wgpu::PrimitiveState {
-                // a mirroring transform reverses the winding
-                front_face: if mirrored { wgpu::FrontFace::Cw } else { wgpu::FrontFace::Ccw },
-                cull_mode: match cull {
-                    CullMode::Back => Some(wgpu::Face::Back),
-                    CullMode::None => None,
-                },
-                ..wgpu::PrimitiveState::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: depth,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
+            primitive: forward_primitive(cull, mirrored),
+            depth_stencil: Some(forward_depth(depth)),
             multisample: wgpu::MultisampleState { count: samples, ..wgpu::MultisampleState::default() },
             fragment: fragment_entry.map(|entry| wgpu::FragmentState {
                 module,

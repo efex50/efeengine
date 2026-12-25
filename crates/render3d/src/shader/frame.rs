@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use super::registry::ShaderReporter;
 use super::types::{ShaderId, ShaderParams};
 use super::validate::ValidatedShader;
 
@@ -22,4 +23,6 @@ pub struct ShaderFrame {
     pub effects: Vec<ShaderDraw>,
     /// Keyed by standalone `MaterialHandle::id`.
     pub materials: BTreeMap<u32, ShaderDraw>,
+    /// Weak channel back to the originating [`ShaderRegistry`](super::ShaderRegistry).
+    pub(crate) reporter: Option<ShaderReporter>,
 }

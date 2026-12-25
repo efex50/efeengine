@@ -65,12 +65,18 @@ pub struct Residency {
     pub cubemaps: usize,
     /// Side of the shadow map, 0 without one.
     pub shadow_map: u32,
-    /// Geometry and texture bytes, what the budget counts.
+    /// Geometry, texture (and active post-target / shader-param) bytes counted against the budget.
     pub bytes: u64,
     pub pipelines: usize,
     /// Depth targets.
     pub targets: usize,
     pub instance_capacity: u64,
+    /// Compiled custom effect and material pipelines.
+    #[cfg(feature = "shader-registry")]
+    pub custom_pipelines: usize,
+    /// Intermediate post-processing attachments (colour A, sampled depth, optional colour B).
+    #[cfg(feature = "shader-registry")]
+    pub post_targets: usize,
 }
 
 pub(super) struct Cache {
@@ -86,6 +92,8 @@ pub(super) struct Cache {
     #[cfg(feature = "pbr")]
     flat_normal: wgpu::TextureView,
     bytes: u64,
+    #[cfg(feature = "shader-registry")]
+    extra_bytes: u64,
     /// One per draw; an entry with this stamp is needed now and is never evicted.
     now: u64,
     budget: u64,
@@ -109,6 +117,8 @@ impl Cache {
             #[cfg(feature = "pbr")]
             flat_normal: pixel(wgpu::TextureFormat::Rgba8Unorm, [128, 128, 255, 255]),
             bytes: 0,
+            #[cfg(feature = "shader-registry")]
+            extra_bytes: 0,
             now: 0,
             budget: 0,
             uploaded: 0,
@@ -124,6 +134,9 @@ impl Cache {
             cubemaps: self.cubemaps.len(),
             #[cfg(not(feature = "sky"))]
             cubemaps: 0,
+            #[cfg(feature = "shader-registry")]
+            bytes: self.bytes.saturating_add(self.extra_bytes),
+            #[cfg(not(feature = "shader-registry"))]
             bytes: self.bytes,
             ..Residency::default()
         }
@@ -148,9 +161,39 @@ impl Cache {
         self.materials.retain(|&k, _| assets.material(k).is_some());
     }
 
+    #[cfg(feature = "shader-registry")]
+    fn extra_bytes(&self) -> u64 {
+        self.extra_bytes
+    }
+
+    #[cfg(not(feature = "shader-registry"))]
+    fn extra_bytes(&self) -> u64 {
+        0
+    }
+
+    /// Replace the budget charge for renderer-owned post targets and shader parameter buffers,
+    /// evicting unused cache entries if needed. Leaves the previous charge intact on failure.
+    #[cfg(feature = "shader-registry")]
+    pub(super) fn try_set_extra_bytes(&mut self, what: &'static str, new_total: u64) -> Result<(), RenderError> {
+        let prev = self.extra_bytes;
+        self.extra_bytes = 0;
+        let result = self.reserve(what, new_total);
+        if result.is_ok() {
+            self.extra_bytes = new_total;
+        } else {
+            self.extra_bytes = prev;
+        }
+        result
+    }
+
+    #[cfg(feature = "shader-registry")]
+    pub(super) fn set_extra_bytes(&mut self, bytes: u64) {
+        self.extra_bytes = bytes;
+    }
+
     /// Make room for `needed` more bytes.
     fn reserve(&mut self, what: &'static str, needed: u64) -> Result<(), RenderError> {
-        while self.bytes.saturating_add(needed) > self.budget {
+        while self.bytes.saturating_add(self.extra_bytes()).saturating_add(needed) > self.budget {
             // a sky that is no longer drawn goes first
             #[cfg(feature = "sky")]
             if let Some((&id, _)) = self.cubemaps.iter().find(|(_, c)| c.used < self.now) {
@@ -171,7 +214,11 @@ impl Cache {
                     self.materials.retain(|_, m| !m.textures.contains(&Some(t)));
                 }
                 _ => {
-                    return Err(RenderError::Budget { what, needed: self.bytes.saturating_add(needed), limit: self.budget });
+                    return Err(RenderError::Budget {
+                        what,
+                        needed: self.bytes.saturating_add(self.extra_bytes()).saturating_add(needed),
+                        limit: self.budget,
+                    });
                 }
             }
         }
