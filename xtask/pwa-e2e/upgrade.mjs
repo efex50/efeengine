@@ -81,6 +81,28 @@ export const upgrade = (opts) => withSite("upgrade from the previous worker", op
         check("the previous worker's cache is gone", names.length === 1 && names[0].startsWith("efe-app:")
             && names[0].endsWith(next), names.join(", "))
 
+        // Several tabs reporting in at once clean up side by side. A cleanup must not bring back a
+        // cache another one just deleted: empty, it would not be recognized as ours ever again.
+        const left = await tabA.evaluate(async () => {
+            const legacy = async () => (await caches.keys()).filter((n) => n.startsWith("efe-app-leftover"))
+            for (let i = 0; i < 20; i++) {
+                await (await caches.open(`efe-app-leftover${i}`)).put(".efe-owner", new Response(""))
+            }
+            // Staggered, so that some are still looking while others delete.
+            await Promise.all(Array.from({ length: 40 }, (_, i) => new Promise((done) => setTimeout(() => {
+                const channel = new MessageChannel()
+                channel.port1.onmessage = done
+                navigator.serviceWorker.controller.postMessage({ type: "efe-hello" }, [channel.port2])
+            }, i * 5))))
+            // The replies come before the cleanups.
+            await new Promise((done) => setTimeout(done, 5000))
+            const names = await legacy()
+            const entries = []
+            for (const name of names) entries.push(`${name}: ${(await (await caches.open(name)).keys()).length}`)
+            return entries
+        })
+        check("cleanups side by side bring no deleted cache back", left.length === 0, left.join(", "))
+
         await tabA.click("#start")
         const label = await soundLabel(tabA)
         await tabA.screenshot({ path: shot("upgraded") })
