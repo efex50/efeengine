@@ -1,7 +1,7 @@
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 
-use crate::{ENGINE_VERSION, Project, ProjectError, Pwa, SDK, path_problem};
+use crate::{Android, ENGINE_VERSION, Project, ProjectError, Pwa, SDK, path_problem};
 
 fn line_at(text: &str, pos: usize) -> usize {
     let end = pos.min(text.len());
@@ -62,6 +62,7 @@ pub fn parse(text: &str) -> Result<Project, ProjectError> {
     let mut mods = Vec::new();
     let mut assets = Vec::new();
     let mut pwa: Option<Pwa> = None;
+    let mut android: Option<Android> = None;
     let mut root_seen = false;
     let mut root_closed = false;
 
@@ -133,6 +134,20 @@ pub fn parse(text: &str) -> Result<Project, ProjectError> {
                     }
                     cur_text.clear();
                 }
+                (1, Some("Project"), "Android") => {
+                    if let Some((k, _)) = at.first() {
+                        return c.err(format!("unknown attribute `{k}` on <{n}>"));
+                    }
+                    if android.replace(Android::default()).is_some() {
+                        return c.err("<Android> appears twice");
+                    }
+                }
+                (2, Some("Android"), _) => {
+                    if let Some((k, _)) = at.first() {
+                        return c.err(format!("unknown attribute `{k}` on <{n}>"));
+                    }
+                    cur_text.clear();
+                }
                 (2, Some("ItemGroup"), "Scene" | "Prefab" | "Mod" | "Asset") => {
                     let mut inc = None;
                     for (k, v) in &at {
@@ -164,6 +179,9 @@ pub fn parse(text: &str) -> Result<Project, ProjectError> {
                 if depth == 2 && parent == Some("Pwa") {
                     set_pwa(&c, &mut pwa, &n, "")?;
                 }
+                if depth == 2 && parent == Some("Android") {
+                    set_android(&c, &mut android, &n, "")?;
+                }
                 if depth == 0 {
                     root_closed = true;
                 }
@@ -186,6 +204,10 @@ pub fn parse(text: &str) -> Result<Project, ProjectError> {
                 }
                 if stack.len() == 2 && stack[1] == "Pwa" {
                     set_pwa(&c, &mut pwa, &n, cur_text.trim())?;
+                    cur_text.clear();
+                }
+                if stack.len() == 2 && stack[1] == "Android" {
+                    set_android(&c, &mut android, &n, cur_text.trim())?;
                     cur_text.clear();
                 }
                 if stack.is_empty() {
@@ -243,16 +265,23 @@ pub fn parse(text: &str) -> Result<Project, ProjectError> {
         Some(v) => v,
         None => return c.err("missing required property <EngineVersion>"),
     };
-    Ok(Project { name, package, example: example.flatten(), start_scene, engine_version, scenes, prefabs, mods, assets, pwa })
+    Ok(Project { name, package, example: example.flatten(), start_scene, engine_version, scenes, prefabs, mods, assets, pwa, android })
 }
 
-/// Inside a property element of `<PropertyGroup>` or `<Pwa>`.
+/// Inside a property element of `<PropertyGroup>`, `<Pwa>` or `<Android>`.
 fn holds_text(stack: &[String]) -> bool {
-    stack.len() == 3 && matches!(stack[1].as_str(), "PropertyGroup" | "Pwa")
+    stack.len() == 3 && matches!(stack[1].as_str(), "PropertyGroup" | "Pwa" | "Android")
 }
 
 fn set_pwa(c: &Ctx, pwa: &mut Option<Pwa>, name: &str, value: &str) -> Result<(), ProjectError> {
     match pwa.get_or_insert_default().set(name, value) {
+        Ok(()) => Ok(()),
+        Err(m) => c.err(m),
+    }
+}
+
+fn set_android(c: &Ctx, android: &mut Option<Android>, name: &str, value: &str) -> Result<(), ProjectError> {
+    match android.get_or_insert_default().set(name, value) {
         Ok(()) => Ok(()),
         Err(m) => c.err(m),
     }
@@ -331,6 +360,13 @@ pub fn write(p: &Project) -> String {
             s.push_str(&format!("    <{name}>{}</{name}>\n", esc(value)));
         }
         s.push_str("  </Pwa>\n");
+    }
+    if let Some(android) = &p.android {
+        s.push_str("\n  <Android>\n");
+        for (name, value) in android.properties() {
+            s.push_str(&format!("    <{name}>{}</{name}>\n", esc(&value)));
+        }
+        s.push_str("  </Android>\n");
     }
     let groups = [("Scene", &p.scenes), ("Prefab", &p.prefabs), ("Mod", &p.mods), ("Asset", &p.assets)];
     if groups.iter().any(|(_, items)| !items.is_empty()) {

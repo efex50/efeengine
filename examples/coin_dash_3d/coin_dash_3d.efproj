@@ -17,6 +17,10 @@
     <Icon>icon.png</Icon>
   </Pwa>
 
+  <Android>
+    <ApplicationId>com.efe.coindash3d</ApplicationId>
+  </Android>
+
   <ItemGroup>
     <Scene Include="scenes/start.ron" />
   </ItemGroup>
