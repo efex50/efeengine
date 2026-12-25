@@ -21,7 +21,7 @@ use crate::backend::{
 };
 use crate::webm::{WebmDemuxer, WebmFile};
 
-const DEFAULT_DECODE_THREADS: u32 = 1;
+const DEFAULT_DECODE_THREADS: u32 = 2;
 const FRAME_QUEUE_CAPACITY: usize = 6;
 const SEND_RETRY_TIMEOUT: Duration = Duration::from_millis(10);
 const FRAME_LEAD_EPSILON_SECS: f64 = 0.002;
