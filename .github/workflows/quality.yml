@@ -118,3 +118,86 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: cargo miri test
         run: cargo miri test ${{ matrix.args }}
+
+  # examples/colour_check on the software drivers. A backend without an adapter is skipped by the
+  # test, so a skip here is a failure: the job would otherwise pass without checking anything.
+  colour-native:
+    name: Colour check (native, Mesa software drivers)
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    steps:
+      - name: Install SDL3, Mesa and build tools
+        run: dnf install -y --setopt=install_weak_deps=False SDL3-devel gcc gcc-c++ pkgconf-pkg-config git curl mesa-dri-drivers mesa-vulkan-drivers mesa-libEGL mesa-libGL vulkan-loader
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+      - name: Colour check on Vulkan and GL
+        shell: bash
+        run: |
+          set -o pipefail
+          LIBGL_ALWAYS_SOFTWARE=1 cargo test -p colour_check -- --nocapture 2>&1 | tee colour.log
+          if grep -q skipped colour.log; then
+            echo "::error::a backend had no adapter and was skipped"
+            exit 1
+          fi
+
+  # examples/colour_check/tests/web: the same cells in Chromium (WebGPU, WebGL2) and Firefox.
+  colour-browser:
+    name: Colour check (browser, ${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [webgpu, webgl, firefox]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          targets: wasm32-unknown-unknown
+          components: rust-src
+      - uses: Swatinem/rust-cache@v2
+      - name: wasm-bindgen CLI matching Cargo.lock
+        run: |
+          version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/version = "\(.*\)"/\1/p}' Cargo.lock)
+          wasm-bindgen --version 2>/dev/null | grep -qx "wasm-bindgen $version" ||
+            cargo install wasm-bindgen-cli --version "$version" --locked --force
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: examples/colour_check/tests/web/package-lock.json
+      - name: Harness dependencies
+        working-directory: examples/colour_check/tests/web
+        run: npm ci
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ matrix.target }}-${{ hashFiles('examples/colour_check/tests/web/package-lock.json') }}
+      - name: Browser and its system libraries
+        working-directory: examples/colour_check/tests/web
+        run: |
+          case "${{ matrix.target }}" in
+            firefox) npx playwright-core install --with-deps firefox ;;
+            *) npx playwright-core install --with-deps chromium ;;
+          esac
+      - name: Firefox needs a display
+        if: matrix.target == 'firefox'
+        run: sudo apt-get install -y xvfb
+      - name: Build and check the colours
+        working-directory: examples/colour_check/tests/web
+        env:
+          COLOUR_SHOTS: ${{ github.workspace }}/colour-shots
+        run: |
+          if [ "${{ matrix.target }}" = firefox ]; then
+            xvfb-run -a node run.mjs firefox
+          else
+            node run.mjs ${{ matrix.target }}
+          fi
+      - name: Screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: colour-shots-${{ matrix.target }}
+          path: colour-shots/*.png
+          if-no-files-found: ignore

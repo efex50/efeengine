@@ -13,6 +13,20 @@ cargo test -p efeengine-ui -- --ignored    # tests that need a real GPU
 (groups `gpu` and `sdl`); `cargo nextest show-config test-groups` lists what is in them. CI uses
 `--profile ci`.
 
+## Colour check
+
+`examples/colour_check` draws a fixed scene (sprites, Draw2D, the fallback UI) with known greys
+and checks the colours that reach the screen.
+
+- Native: `cargo test -p colour_check` checks Vulkan and GL, each in a child process. A backend
+  without an adapter is skipped and the test says so. CI runs
+  `LIBGL_ALWAYS_SOFTWARE=1 cargo test -p colour_check -- --nocapture` on Mesa's software drivers
+  and fails if the output says "skipped".
+- Browser: `cd examples/colour_check/tests/web && npm install && node run.mjs [webgpu|webgl|firefox]`
+  builds the example for the web and checks the same cells in Chromium (WebGPU, WebGL2) or Firefox
+  (WebGL2). Firefox needs a display: start `Xvfb -displayfd N` yourself and set `DISPLAY` to the
+  number it reports; `xvfb-run -a` may attach to a foreign X server.
+
 ## Fuzzing
 
 The deterministic fuzz tests inside the test suites run everywhere. The `cargo-fuzz` targets go
