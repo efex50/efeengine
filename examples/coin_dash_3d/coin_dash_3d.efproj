@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="efeengine/1">
+  <PropertyGroup>
+    <Name>Coin Dash 3D</Name>
+    <Package>coin_dash_3d</Package>
+    <Example></Example>
+    <StartScene>scenes/start.ron</StartScene>
+    <EngineVersion>1</EngineVersion>
+  </PropertyGroup>
+
+  <Pwa>
+    <ShortName>Coin Dash 3D</ShortName>
+    <Display>fullscreen</Display>
+    <Orientation>any</Orientation>
+    <ThemeColor>#4f9e3c</ThemeColor>
+    <BackgroundColor>#16301c</BackgroundColor>
+    <Icon>icon.png</Icon>
+  </Pwa>
+
+  <ItemGroup>
+    <Scene Include="scenes/start.ron" />
+  </ItemGroup>
+</Project>

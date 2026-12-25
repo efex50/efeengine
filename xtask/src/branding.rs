@@ -82,11 +82,12 @@ fn background(pwa: &Pwa) -> &str {
     pwa.background_color.as_deref().unwrap_or(DEFAULT_COLOR)
 }
 
+/// Without an `id`, so that it defaults to the resolved `start_url`: a relative `id` resolves against
+/// the origin, not the manifest, and would make every game of a site the same installed app.
 fn web_manifest(project: &ProjectFile, pwa: &Pwa) -> String {
     let mut fields = vec![
         ("name", json_string(&project.name)),
         ("short_name", json_string(pwa.short_name.as_deref().unwrap_or(&project.name))),
-        ("id", json_string("./")),
         ("start_url", json_string("./")),
         ("scope", json_string("./")),
         ("display", json_string(pwa.display.as_deref().unwrap_or("fullscreen"))),
@@ -303,6 +304,10 @@ mod tests {
         let d = Dir::new("full", Some(EFPROJ));
         apply(&d.0, &d.0.join("dist"), "coin_dash").unwrap();
         let manifest = d.read("manifest.webmanifest");
+        // a relative id would be the same app for every game of a site
+        for text in [manifest.as_str(), include_str!("../../templates/web/manifest.webmanifest")] {
+            assert!(!text.contains("\"id\""), "{text}");
+        }
         for part in [
             r#""name": "Coin & \"Dash\"""#,
             r#""short_name": "Coins""#,
