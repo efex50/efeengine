@@ -59,6 +59,14 @@ jobs:
             done
             cd ../..
           done
+          # The GLB importer: its seeds are one flat folder, and it takes a dictionary.
+          cd crates/render3d
+          for target in import_glb import_json; do
+            mkdir -p "fuzz/corpus/$target"
+            seeds=()
+            [ "$target" = import_glb ] && seeds=(fuzz/seeds)
+            cargo fuzz run "$target" "fuzz/corpus/$target" "${seeds[@]}" -- -max_total_time=60 -timeout=10 -rss_limit_mb=2048 -max_len=65536 -dict="$PWD/fuzz/gltf.dict"
+          done
       - name: Failing inputs
         if: failure()
         uses: actions/upload-artifact@v4
@@ -200,4 +208,130 @@ jobs:
         with:
           name: colour-shots-${{ matrix.target }}
           path: colour-shots/*.png
+          if-no-files-found: ignore
+
+  # crates/render3d's GPU tests and examples/model_viewer's frames on the software drivers, plus the
+  # captures the browser job compares with. As above, a skipped backend is a failure.
+  render3d-native:
+    name: 3D (native, Mesa software drivers)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container: fedora:latest
+    steps:
+      - name: Install SDL3, Mesa and build tools
+        run: dnf install -y --setopt=install_weak_deps=False SDL3-devel gcc gcc-c++ pkgconf-pkg-config git curl mesa-dri-drivers mesa-vulkan-drivers mesa-libEGL mesa-libGL vulkan-loader
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+      - name: Renderer and viewer tests on Vulkan and GL
+        shell: bash
+        run: |
+          set -o pipefail
+          LIBGL_ALWAYS_SOFTWARE=1 cargo test -p efeengine-render3d -p model_viewer -- --nocapture 2>&1 | tee render3d.log
+          if grep -q 'adapter here, skipped\|no adapter' render3d.log; then
+            echo "::error::a backend had no adapter and was skipped"
+            exit 1
+          fi
+      - name: Captures for the browser job
+        run: |
+          for size in 640x480 480x480 800x400 400x800; do
+            LIBGL_ALWAYS_SOFTWARE=1 MODEL_VIEWER_FREEZE=1.5 MODEL_VIEWER_UI=none \
+              cargo xtask capture model_viewer --software --size "$size" --seconds 1 -o "captures/native-$size"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: render3d-captures
+          path: captures/*/end.png
+          if-no-files-found: error
+
+  # The importer's refusals on wasm32, where a panic would abort the game.
+  render3d-wasm:
+    name: 3D importer (wasm32)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: wasm-bindgen CLI matching Cargo.lock
+        run: |
+          version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/version = "\(.*\)"/\1/p}' Cargo.lock)
+          wasm-bindgen --version 2>/dev/null | grep -qx "wasm-bindgen $version" ||
+            cargo install wasm-bindgen-cli --version "$version" --locked --force
+      - name: Hostile input
+        env:
+          RUSTFLAGS: ""
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+        run: cargo test --target wasm32-unknown-unknown -p efeengine-render3d --test import_hostile
+
+  # examples/model_viewer/tests/web: Chromium (WebGPU, WebGL2) and Firefox, mt and st.
+  render3d-browser:
+    name: 3D (browser, ${{ matrix.target }})
+    needs: render3d-native
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [webgpu, webgl, firefox]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          targets: wasm32-unknown-unknown
+          components: rust-src
+      - uses: Swatinem/rust-cache@v2
+      - name: wasm-bindgen CLI matching Cargo.lock
+        run: |
+          version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/version = "\(.*\)"/\1/p}' Cargo.lock)
+          wasm-bindgen --version 2>/dev/null | grep -qx "wasm-bindgen $version" ||
+            cargo install wasm-bindgen-cli --version "$version" --locked --force
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: examples/model_viewer/tests/web/package-lock.json
+      - name: Harness dependencies
+        working-directory: examples/model_viewer/tests/web
+        run: npm ci
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ matrix.target }}-${{ hashFiles('examples/model_viewer/tests/web/package-lock.json') }}
+      - name: Browser and its system libraries
+        working-directory: examples/model_viewer/tests/web
+        run: |
+          case "${{ matrix.target }}" in
+            firefox) npx playwright-core install --with-deps firefox ;;
+            *) npx playwright-core install --with-deps chromium ;;
+          esac
+      - name: Firefox needs a display
+        if: matrix.target == 'firefox'
+        run: sudo apt-get install -y xvfb
+      - uses: actions/download-artifact@v4
+        with:
+          name: render3d-captures
+          path: captures
+      - name: Build and check
+        working-directory: examples/model_viewer/tests/web
+        env:
+          VIEWER_SHOTS: ${{ github.workspace }}/viewer-shots
+          VIEWER_REFERENCE: ${{ github.workspace }}/captures
+        run: |
+          if [ "${{ matrix.target }}" = firefox ]; then
+            ../../../../scripts/with_xvfb.sh node run.mjs firefox
+          else
+            node run.mjs ${{ matrix.target }}
+          fi
+      - name: Screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: viewer-shots-${{ matrix.target }}
+          path: viewer-shots/**/*.png
           if-no-files-found: ignore
