@@ -20,6 +20,7 @@ fn compile_ok(src: &str) -> buke::CompiledBuke {
 /// Every call has a site, every site follows a call, registers are in range and sorted, and
 /// every parameter register of the function is listed.
 fn check_roots(c: &buke::CompiledBuke) {
+    assert_eq!(c.metadata.roots, c.roots);
     let data = c.module.data();
     let nimp = data.imports.len();
     let roots: &RootMaps = &c.roots;

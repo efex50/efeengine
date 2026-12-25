@@ -53,6 +53,7 @@ pub mod completeness;
 pub mod diag;
 pub mod fmt_spec;
 pub mod lexer;
+pub mod metadata;
 mod mod_decls;
 mod num;
 pub mod parser;

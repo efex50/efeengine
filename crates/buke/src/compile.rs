@@ -4,6 +4,7 @@ use crate::abi::{self, RootMaps};
 use crate::check::{Checked, Type};
 use crate::codegen::{self, Body, DATA_BASE, FuncOut, IMPORT_FLAG, ImportSet, Shared, StrPool, TypeTable};
 use crate::diag::{BukeError, Diagnostic, Span};
+use crate::metadata::RuntimeMeta;
 use crate::mod_decls;
 use efevm::api::json::Value;
 use efevm::{
@@ -11,6 +12,7 @@ use efevm::{
     PAGE_SIZE, ValType,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 /// A compiled file module.
 pub struct CompiledBuke {
@@ -20,6 +22,8 @@ pub struct CompiledBuke {
     pub module: Module,
     /// Precise GC roots, to be handed to the engine next to the module.
     pub roots: RootMaps,
+    /// Shared compiler metadata (carries `roots`; remaining tables are populated in later passes).
+    pub metadata: Arc<RuntimeMeta>,
     /// The `@component` classes in declaration order, for `meta.component` of the mod's
     /// manifest (the module binary does not carry them). `@event` classes are in the module's
     /// section 13 interface, as are the `@provide`
@@ -89,16 +93,18 @@ pub(crate) fn internal_error(src: &str, msg: impl std::fmt::Display) -> BukeErro
 
 /// Resolves the placeholder call operands emitted by the code generator: import keys to final
 /// import indices, defined positions to `nimports + position`.
-pub(crate) fn patch_calls(out: &mut FuncOut, final_of: &HashMap<u32, u32>, nimports: u32) {
+pub(crate) fn patch_calls(out: &mut FuncOut, final_of: &HashMap<u32, u32>, nimports: u32) -> Result<(), String> {
     for inst in &mut out.func.code {
         if inst.op == Op::Call {
             if inst.a & IMPORT_FLAG != 0 {
-                inst.a = final_of.get(&(inst.a & !IMPORT_FLAG)).copied().unwrap_or(0);
+                let key = inst.a & !IMPORT_FLAG;
+                inst.a = final_of.get(&key).copied().ok_or_else(|| format!("missing import index for call key {key}"))?;
             } else {
                 inst.a = inst.a.saturating_add(nimports);
             }
         }
     }
+    Ok(())
 }
 
 /// `(namespace, version)` of every namespace the imports come from that the index knows.
@@ -199,7 +205,7 @@ fn compile_checked(
     let mut lines = Lines { files: vec![file_name.to_string()], funcs: Vec::new() };
     let mut functions = Vec::with_capacity(outs.len());
     for (pos, mut out) in outs.into_iter().enumerate() {
-        patch_calls(&mut out, &final_of, nimp);
+        patch_calls(&mut out, &final_of, nimp).map_err(|e| internal_error(src, e))?;
         let findex = nimp.saturating_add(crate::num::u32_of(pos));
         add_sites(&mut roots, findex, &out);
         names.funcs.push((findex, out.name.clone()));
@@ -264,5 +270,41 @@ fn compile_checked(
         events: sh.events.clone(),
     };
     let module = Module::new(md).map_err(|e| internal_error(src, format!("the generated module does not verify: {e}")))?;
-    Ok(CompiledBuke { module, roots, components: mod_decls::components(&ck.program) })
+    let metadata = Arc::new(RuntimeMeta { roots: roots.clone(), ..RuntimeMeta::default() });
+    Ok(CompiledBuke { module, roots, metadata, components: mod_decls::components(&ck.program) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use efevm::{Function, Inst};
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
+
+    fn dummy_out(code: Vec<Inst>) -> FuncOut {
+        FuncOut {
+            name: "f".into(),
+            func: Function { type_idx: 0, nregs: 1, code, br_tables: Vec::new() },
+            regs: Vec::new(),
+            lines: Vec::new(),
+            sites: Vec::new(),
+            any_regs: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn patch_calls_rejects_missing_import_key() {
+        let mut out = dummy_out(vec![Inst { op: Op::Call, a: IMPORT_FLAG | 7, b: 0, c: 0 }]);
+        let err = patch_calls(&mut out, &HashMap::new(), 3).unwrap_err();
+        assert!(err.contains("missing import index") && err.contains('7'), "{err}");
+    }
+
+    #[test]
+    fn patch_calls_resolves_imports_and_defined_functions() {
+        let mut out = dummy_out(vec![Inst { op: Op::Call, a: IMPORT_FLAG | 4, b: 0, c: 0 }, Inst { op: Op::Call, a: 2, b: 0, c: 0 }]);
+        let map = HashMap::from([(4, 1)]);
+        patch_calls(&mut out, &map, 5).unwrap();
+        assert_eq!(out.func.code[0].a, 1);
+        assert_eq!(out.func.code[1].a, 7);
+    }
 }

@@ -215,7 +215,7 @@ pub fn decode(bits: u64) -> Value {
 /// A site key is `(function index in the whole index space, pc)` where `pc` is the instruction
 /// index AFTER a call (`Frame::pc` of a caller; the innermost `pc` after a host yield). The
 /// value lists the frame-relative registers that hold an `Any` at that site.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RootMaps {
     pub sites: BTreeMap<(u32, u32), Vec<u16>>,
     /// Indices of the globals that hold an `Any`.
@@ -225,58 +225,90 @@ pub struct RootMaps {
 const A: ValType = ValType::I64;
 const I: ValType = ValType::I32;
 
-/// Every `buke.*` host function with its lowered efevm signature `(name, params, results)`.
-/// `Any`, `i64`, entities, pointers and `str` (ptr, len) lower to `I64`; `i32` and `bool` to `I32`.
-pub const HOST_FUNCS: &[(&str, &[ValType], &[ValType])] = &[
-    ("box_i64", &[A], &[A]),
-    ("unbox_i64", &[A], &[A]),
-    ("box_entity", &[A], &[A]),
-    ("unbox_entity", &[A], &[A]),
-    ("to_f64", &[A], &[ValType::F64]),
-    ("type_of", &[A], &[I]),
-    ("truthy", &[A], &[I]),
+/// Lowered signature and GC result-root mask of one `buke.*` host function.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HostFuncDesc {
+    pub name: &'static str,
+    pub params: &'static [ValType],
+    pub results: &'static [ValType],
+    /// Bit `j` is set when result `j` holds a boxed `Any` (a GC root right after the call).
+    pub result_root_mask: u32,
+}
+
+impl HostFuncDesc {
+    /// Whether result `j` holds a boxed `Any`.
+    #[inline]
+    pub fn result_is_any(self, j: usize) -> bool {
+        u32::try_from(j).ok().and_then(|shift| 1u32.checked_shl(shift)).is_some_and(|bit| (self.result_root_mask & bit) != 0)
+    }
+}
+
+macro_rules! define_host_funcs {
+    ($($name:literal, $params:expr, $results:expr, $mask:expr;)*) => {
+        /// Every `buke.*` host function with its lowered efevm signature and result-root mask.
+        /// `Any`, `i64`, entities, pointers and `str` (ptr, len) lower to `I64`; `i32` and `bool` to `I32`.
+        /// Append-only so earlier indices remain stable.
+        pub const HOST_FUNCS: &[HostFuncDesc] = &[
+            $(HostFuncDesc { name: $name, params: $params, results: $results, result_root_mask: $mask },)*
+        ];
+
+        /// Tuple signature view `(name, params, results)` generated from [`HOST_FUNCS`].
+        pub const HOST_FUNC_SIGS: &[(&str, &[ValType], &[ValType])] = &[
+            $(($name, $params, $results),)*
+        ];
+    };
+}
+
+define_host_funcs! {
+    "box_i64", &[A], &[A], 0b001;
+    "unbox_i64", &[A], &[A], 0;
+    "box_entity", &[A], &[A], 0b001;
+    "unbox_entity", &[A], &[A], 0;
+    "to_f64", &[A], &[ValType::F64], 0;
+    "type_of", &[A], &[I], 0;
+    "truthy", &[A], &[I], 0;
     // str: (ptr, len)
-    ("str_lit", &[A, A], &[A]),
-    ("str_concat", &[A, A], &[A]),
-    ("str_len", &[A], &[A]),
-    ("str_slice", &[A, A, A], &[A]),
-    ("str_export", &[A, A, A], &[A]),
-    ("to_str", &[A], &[A]),
-    ("repr", &[A], &[A]),
-    ("print", &[A], &[]),
-    ("eq", &[A, A], &[I]),
-    ("binop", &[I, A, A], &[I, A]),
-    ("unop", &[I, A], &[I, A]),
-    ("len", &[A], &[A]),
-    ("get_item", &[A, A], &[A]),
-    ("set_item", &[A, A, A], &[]),
-    ("iter_len", &[A], &[A]),
-    ("iter_at", &[A, A], &[A]),
-    ("list_new", &[A], &[A]),
-    ("list_len", &[A], &[A]),
-    ("list_get", &[A, A], &[A]),
-    ("list_set", &[A, A, A], &[]),
-    ("list_push", &[A, A], &[]),
-    ("list_pop", &[A], &[A]),
-    ("list_remove", &[A, A], &[A]),
-    ("dict_new", &[A], &[A]),
-    ("dict_len", &[A], &[A]),
-    ("dict_get", &[A, A, A], &[A]),
-    ("dict_set", &[A, A, A], &[]),
-    ("dict_has", &[A, A], &[I]),
-    ("dict_remove", &[A, A], &[I]),
-    ("dict_iter_at", &[A, A], &[I, A, A]),
-    ("gc_collect", &[], &[]),
+    "str_lit", &[A, A], &[A], 0b001;
+    "str_concat", &[A, A], &[A], 0b001;
+    "str_len", &[A], &[A], 0;
+    "str_slice", &[A, A, A], &[A], 0b001;
+    "str_export", &[A, A, A], &[A], 0;
+    "to_str", &[A], &[A], 0b001;
+    "repr", &[A], &[A], 0b001;
+    "print", &[A], &[], 0;
+    "eq", &[A, A], &[I], 0;
+    "binop", &[I, A, A], &[I, A], 0b010;
+    "unop", &[I, A], &[I, A], 0b010;
+    "len", &[A], &[A], 0;
+    "get_item", &[A, A], &[A], 0b001;
+    "set_item", &[A, A, A], &[], 0;
+    "iter_len", &[A], &[A], 0;
+    "iter_at", &[A, A], &[A], 0b001;
+    "list_new", &[A], &[A], 0b001;
+    "list_len", &[A], &[A], 0;
+    "list_get", &[A, A], &[A], 0b001;
+    "list_set", &[A, A, A], &[], 0;
+    "list_push", &[A, A], &[], 0;
+    "list_pop", &[A], &[A], 0b001;
+    "list_remove", &[A, A], &[A], 0b001;
+    "dict_new", &[A], &[A], 0b001;
+    "dict_len", &[A], &[A], 0;
+    "dict_get", &[A, A, A], &[A], 0b001;
+    "dict_set", &[A, A, A], &[], 0;
+    "dict_has", &[A, A], &[I], 0;
+    "dict_remove", &[A, A], &[I], 0;
+    "dict_iter_at", &[A, A], &[I, A, A], 0b110;
+    "gc_collect", &[], &[], 0;
     // B2 (D0): appended so the earlier indices stay put
-    ("trap", &[I], &[]),
-    ("int_of", &[A], &[A]),
-    ("float_of", &[A], &[A]),
-    ("list_copy", &[A], &[A]),
-    ("list_remove_value", &[A, A], &[]),
-    ("dict_keys", &[A], &[A]),
+    "trap", &[I], &[], 0;
+    "int_of", &[A], &[A], 0b001;
+    "float_of", &[A], &[A], 0b001;
+    "list_copy", &[A], &[A], 0b001;
+    "list_remove_value", &[A, A], &[], 0;
+    "dict_keys", &[A], &[A], 0b001;
     // f-string formatting (appended so earlier indices stay put)
-    ("str_format", &[A, A], &[A]),
-];
+    "str_format", &[A, A], &[A], 0b001;
+}
 
 /// `buke.trap` codes: failures of generated code that have no host function with a fitting
 /// message of their own.
@@ -304,9 +336,14 @@ pub fn trap_message(code: i32) -> String {
     }
 }
 
+/// The descriptor of `buke.<name>`, if it exists.
+pub fn host_desc(name: &str) -> Option<&'static HostFuncDesc> {
+    HOST_FUNCS.iter().find(|d| d.name == name)
+}
+
 /// The lowered signature of `buke.<name>`, if it exists.
 pub fn host_sig(name: &str) -> Option<(&'static [ValType], &'static [ValType])> {
-    HOST_FUNCS.iter().find(|(n, _, _)| *n == name).map(|(_, p, r)| (*p, *r))
+    host_desc(name).map(|d| (d.params, d.results))
 }
 
 #[cfg(test)]
@@ -429,7 +466,7 @@ mod tests {
     #[test]
     fn host_table() {
         assert_eq!(HOST_FUNCS.len(), 45);
-        let mut names: Vec<_> = HOST_FUNCS.iter().map(|f| f.0).collect();
+        let mut names: Vec<_> = HOST_FUNCS.iter().map(|d| d.name).collect();
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), HOST_FUNCS.len(), "duplicate names");
@@ -437,6 +474,109 @@ mod tests {
         assert_eq!(host_sig("to_f64"), Some((&[A][..], &[ValType::F64][..])));
         assert_eq!(host_sig("dict_iter_at").map(|s| s.1.len()), Some(3));
         assert_eq!(host_sig("nope"), None);
+    }
+
+    #[test]
+    fn abi_descriptor_parity() {
+        const EXPECTED_ORDER: &[&str] = &[
+            "box_i64",
+            "unbox_i64",
+            "box_entity",
+            "unbox_entity",
+            "to_f64",
+            "type_of",
+            "truthy",
+            "str_lit",
+            "str_concat",
+            "str_len",
+            "str_slice",
+            "str_export",
+            "to_str",
+            "repr",
+            "print",
+            "eq",
+            "binop",
+            "unop",
+            "len",
+            "get_item",
+            "set_item",
+            "iter_len",
+            "iter_at",
+            "list_new",
+            "list_len",
+            "list_get",
+            "list_set",
+            "list_push",
+            "list_pop",
+            "list_remove",
+            "dict_new",
+            "dict_len",
+            "dict_get",
+            "dict_set",
+            "dict_has",
+            "dict_remove",
+            "dict_iter_at",
+            "gc_collect",
+            "trap",
+            "int_of",
+            "float_of",
+            "list_copy",
+            "list_remove_value",
+            "dict_keys",
+            "str_format",
+        ];
+        fn expected_result_is_any(name: &str, j: usize) -> bool {
+            matches!(
+                (name, j),
+                (
+                    "box_i64"
+                        | "box_entity"
+                        | "str_lit"
+                        | "str_concat"
+                        | "str_slice"
+                        | "str_format"
+                        | "to_str"
+                        | "repr"
+                        | "get_item"
+                        | "iter_at"
+                        | "list_new"
+                        | "list_get"
+                        | "list_pop"
+                        | "list_remove"
+                        | "dict_new"
+                        | "dict_get"
+                        | "int_of"
+                        | "float_of"
+                        | "list_copy"
+                        | "dict_keys",
+                    0
+                ) | ("binop" | "unop", 1)
+                    | ("dict_iter_at", 1 | 2)
+            )
+        }
+        assert_eq!(HOST_FUNCS.len(), EXPECTED_ORDER.len());
+        assert_eq!(HOST_FUNC_SIGS.len(), HOST_FUNCS.len());
+        for (i, (desc, &(name, params, results))) in HOST_FUNCS.iter().zip(HOST_FUNC_SIGS.iter()).enumerate() {
+            assert_eq!(desc.name, EXPECTED_ORDER[i], "append-only order changed at {i}");
+            assert_eq!(desc.name, name);
+            assert_eq!(desc.params, params);
+            assert_eq!(desc.results, results);
+            assert_eq!(host_desc(name), Some(desc));
+            assert_eq!(host_sig(name), Some((params, results)));
+            for (j, &res_ty) in results.iter().enumerate() {
+                let any = expected_result_is_any(name, j);
+                assert_eq!(desc.result_is_any(j), any, "result root bit mismatch for {name}[{j}]");
+                if any {
+                    assert_eq!(res_ty, ValType::I64, "non-i64 result root for {name}[{j}]");
+                }
+            }
+            // No stray root bits beyond `results.len()` (including past bit 31).
+            let valid_mask = if results.len() >= 32 { u32::MAX } else { (1u32 << results.len()) - 1 };
+            assert_eq!(desc.result_root_mask & !valid_mask, 0, "out-of-range mask bit for {name}");
+            assert!(!desc.result_is_any(results.len()));
+            assert!(!desc.result_is_any(64));
+        }
+        assert_eq!(host_desc("nope"), None);
     }
 
     #[test]
@@ -473,21 +613,16 @@ mod tests {
 // trailing bytes are rejected.
 // ---------------------------------------------------------------------------------------------
 
-const ROOTS_MAGIC: &[u8; 4] = b"BKRM";
-const ROOTS_VERSION: u16 = 1;
-/// Upper bounds applied by `RootMaps::decode`.
-const ROOTS_MAX_SITES: usize = 8 * 1024 * 1024;
-const ROOTS_MAX_GLOBALS: usize = 1024 * 1024;
+pub(crate) const ROOTS_MAGIC: &[u8; 4] = b"BKRM";
+pub(crate) const ROOTS_VERSION: u16 = 1;
+/// Upper bounds applied by `RootMaps::decode` and `metadata::decode`.
+pub(crate) const ROOTS_MAX_SITES: usize = 8 * 1024 * 1024;
+pub(crate) const ROOTS_MAX_GLOBALS: usize = 1024 * 1024;
 
 impl RootMaps {
-    /// Serialize to the compact versioned format described above.
+    /// Appends the version-independent body (sites + globals) of the `BKRM` format.
     #[expect(clippy::indexing_slicing, reason = "`n` is at most `regs.len()`")]
-    pub fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(
-            (self.sites.len().saturating_mul(12).saturating_add(16)).saturating_add(self.globals.len().saturating_mul(4)),
-        );
-        out.extend_from_slice(ROOTS_MAGIC);
-        out.extend_from_slice(&ROOTS_VERSION.to_le_bytes());
+    pub(crate) fn encode_body_into(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&crate::num::u32_of(self.sites.len()).to_le_bytes());
         for (&(func, pc), regs) in &self.sites {
             out.extend_from_slice(&func.to_le_bytes());
@@ -502,11 +637,21 @@ impl RootMaps {
         for g in &self.globals {
             out.extend_from_slice(&g.to_le_bytes());
         }
+    }
+
+    /// Serialize to the compact versioned format described above.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(
+            (self.sites.len().saturating_mul(12).saturating_add(16)).saturating_add(self.globals.len().saturating_mul(4)),
+        );
+        out.extend_from_slice(ROOTS_MAGIC);
+        out.extend_from_slice(&ROOTS_VERSION.to_le_bytes());
+        self.encode_body_into(&mut out);
         out
     }
 
-    /// Parse bytes produced by [`RootMaps::encode`]. Never panics; any malformed input is an `Err`.
-    pub fn decode(bytes: &[u8]) -> Result<RootMaps, String> {
+    /// Parses the version-independent `BKRM` roots body and returns the remaining slice.
+    pub(crate) fn decode_body(bytes: &[u8]) -> Result<(RootMaps, &[u8]), String> {
         struct Rd<'a>(&'a [u8]);
         impl<'a> Rd<'a> {
             fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
@@ -528,13 +673,6 @@ impl RootMaps {
             }
         }
         let mut r = Rd(bytes);
-        if r.take(4)? != ROOTS_MAGIC {
-            return Err("root maps: bad magic".into());
-        }
-        let ver = r.u16()?;
-        if ver != ROOTS_VERSION {
-            return Err(format!("root maps: unsupported version {ver}"));
-        }
         let nsites = crate::num::usize_of(r.u32()?);
         // each site is at least 10 bytes
         if nsites > ROOTS_MAX_SITES || nsites > r.0.len() / 10 {
@@ -545,7 +683,8 @@ impl RootMaps {
             let func = r.u32()?;
             let pc = r.u32()?;
             let n = crate::num::usize_of(r.u16()?);
-            let raw = r.take(n.saturating_mul(2))?;
+            let byte_len = n.checked_mul(2).ok_or_else(|| "root maps: truncated".to_string())?;
+            let raw = r.take(byte_len)?;
             let regs: Vec<u16> = raw.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
             if sites.insert((func, pc), regs).is_some() {
                 return Err("root maps: duplicate site".into());
@@ -559,10 +698,29 @@ impl RootMaps {
         for _ in 0..ng {
             globals.push(r.u32()?);
         }
-        if !r.0.is_empty() {
+        Ok((RootMaps { sites, globals }, r.0))
+    }
+
+    /// Parse bytes produced by [`RootMaps::encode`]. Never panics; any malformed input is an `Err`.
+    pub fn decode(bytes: &[u8]) -> Result<RootMaps, String> {
+        let Some((magic, rest)) = bytes.split_first_chunk::<4>() else {
+            return Err("root maps: truncated".into());
+        };
+        if magic != ROOTS_MAGIC {
+            return Err("root maps: bad magic".into());
+        }
+        let Some((ver_bytes, body)) = rest.split_first_chunk::<2>() else {
+            return Err("root maps: truncated".into());
+        };
+        let ver = u16::from_le_bytes(*ver_bytes);
+        if ver != ROOTS_VERSION {
+            return Err(format!("root maps: unsupported version {ver}"));
+        }
+        let (roots, tail) = RootMaps::decode_body(body)?;
+        if !tail.is_empty() {
             return Err("root maps: trailing bytes".into());
         }
-        Ok(RootMaps { sites, globals })
+        Ok(roots)
     }
 }
 

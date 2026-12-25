@@ -140,7 +140,7 @@ fn run(backend: ScriptBackend, rounds: usize, seed: u64) {
         Ok(HostOk::Continue)
     })
     .unwrap();
-    for (name, params, results) in abi::HOST_FUNCS {
+    for (name, params, results) in abi::HOST_FUNC_SIGS {
         let m = fuzz_module(name, params, results);
         e.load_module(&format!("fz_{name}"), &m.encode()).unwrap();
     }

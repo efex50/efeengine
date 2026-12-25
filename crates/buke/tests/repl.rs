@@ -52,6 +52,7 @@ impl Session {
 }
 
 fn check_sites(u: &ReplUnit) {
+    assert_eq!(u.metadata.roots, *u.roots);
     let d = u.module.data();
     let nimp = d.imports.len();
     for (fi, f) in d.functions.iter().enumerate() {
