@@ -4,7 +4,7 @@ use efeengine_core::prelude::*;
 use efeengine_render3d::{AssetState, Assets3D, Diagnostics, DirectionalLight, PointLight, Render3DSettings, Render3DStatus, ShadowLight};
 use efeengine_ui::{Layer, UiCtxExt, UiSignalKind, UiTree, WidgetId};
 
-use crate::{Viewer, content::MODEL_NAME, remote};
+use crate::{Viewer, character::CLIPS, content::MODEL_NAME, remote};
 
 /// Resource: the labels that change.
 #[derive(Debug)]
@@ -17,6 +17,11 @@ pub struct Panel {
     lamp: WidgetId,
     shadows: WidgetId,
     sky: WidgetId,
+    clip: WidgetId,
+}
+
+fn clip_label(clip: u32) -> String {
+    format!("Clip: {}", CLIPS.get(clip as usize).copied().unwrap_or("-"))
 }
 
 fn on_off(name: &str, on: bool) -> String {
@@ -39,7 +44,8 @@ pub fn build(ui: &mut UiTree) -> Panel {
     let lamp = ui.button(panel, on_off("Lamp", true)).key("lamp").id();
     let shadows = ui.button(panel, on_off("Shadows", true)).key("shadows").id();
     let sky = ui.button(panel, on_off("Sky", true)).key("sky").id();
-    Panel { state, fetched, counts, pause, sun, lamp, shadows, sky }
+    let clip = ui.button(panel, clip_label(0)).key("clip").id();
+    Panel { state, fetched, counts, pause, sun, lamp, shadows, sky, clip }
 }
 
 /// Button clicks.
@@ -74,6 +80,7 @@ pub fn clicks(cx: &mut Ctx<'_>) {
                     light.enabled = enabled;
                 }
             }
+            "clip" => viewer.clip = (viewer.clip + 1) % CLIPS.len() as u32,
             "sky" => {
                 viewer.sky = !viewer.sky;
                 let sky = viewer.sky_setting();
@@ -103,8 +110,8 @@ fn state_line(cx: &Ctx<'_>, model: Option<MeshHandle>) -> String {
 
 /// Keep the labels current; an unchanged text costs no UI work.
 pub fn refresh(cx: &mut Ctx<'_>) {
-    let Some((model, paused, sun, lamp, shadows, sky)) =
-        cx.resources.get::<Viewer>().map(|v| (v.model, v.paused(), v.sun, v.lamp, v.shadows, v.sky))
+    let Some((model, paused, sun, lamp, shadows, sky, clip)) =
+        cx.resources.get::<Viewer>().map(|v| (v.model, v.paused(), v.sun, v.lamp, v.shadows, v.sky, v.clip))
     else {
         return;
     };
@@ -132,6 +139,7 @@ pub fn refresh(cx: &mut Ctx<'_>) {
         lamp: lamp_id,
         shadows: shadows_id,
         sky: sky_id,
+        clip: clip_id,
     }) = cx.resources.get::<Panel>().as_deref()
     else {
         return;
@@ -146,4 +154,5 @@ pub fn refresh(cx: &mut Ctx<'_>) {
     ui.set_text(lamp_id, on_off("Lamp", lamp));
     ui.set_text(shadows_id, on_off("Shadows", shadows));
     ui.set_text(sky_id, on_off("Sky", sky));
+    ui.set_text(clip_id, clip_label(clip));
 }

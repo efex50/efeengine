@@ -244,6 +244,13 @@ jobs:
             env LIBGL_ALWAYS_SOFTWARE=1 MODEL_VIEWER_FREEZE=1.5 MODEL_VIEWER_UI=none "MODEL_VIEWER_${name^^}=$value" \
               cargo xtask capture model_viewer --software --size 640x480 --seconds 1 -o "captures/native-640x480-$name-$value"
           done
+          # and the figure at two times of both clips
+          for clip in walk wave; do
+            for anim in 0.25 0.75; do
+              LIBGL_ALWAYS_SOFTWARE=1 MODEL_VIEWER_FREEZE=1.5 MODEL_VIEWER_UI=none MODEL_VIEWER_ANIM=$anim MODEL_VIEWER_CLIP=$clip \
+                cargo xtask capture model_viewer --software --size 640x480 --seconds 1 -o "captures/native-640x480-anim-$anim-clip-$clip"
+            done
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: render3d-captures

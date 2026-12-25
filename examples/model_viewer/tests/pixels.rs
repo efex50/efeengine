@@ -1,7 +1,7 @@
 //! What the viewer puts on screen through an offscreen engine's real frame, on Vulkan and on GL:
 //! fixed samples of the frozen scene, the order of the layers, culled counts, shapes at square,
-//! wide and portrait sizes, where the shadows fall and that the sky is fixed in the world, behind
-//! everything. A backend without an adapter is skipped. The browser half is
+//! wide and portrait sizes, where the shadows fall, that the sky is fixed in the world, behind
+//! everything, and that the figure stands as its clips say and its shadow moves with it. A backend without an adapter is skipped. The browser half is
 //! `web/run.mjs`.
 #![cfg(not(target_arch = "wasm32"))]
 
@@ -14,7 +14,7 @@ use efeengine_core::render::OffscreenGpu;
 use efeengine_render3d::contract::{MaterialAsset, ModelAsset, ModelNode, ModelPart};
 use efeengine_render3d::{Assets3D, Diagnostics, Render3DPlugin, fixtures};
 use efeengine_ui::UiTree;
-use model_viewer::{Controls, Orbit, sky};
+use model_viewer::{Controls, Orbit, character, sky};
 
 const CHILD: &str = "EFE_VIEWER_PIXELS_CHILD";
 
@@ -79,11 +79,13 @@ const SAMPLES: &[(&str, u32, u32, [u8; 3], u8)] = &[
     ("blue sphere", 411, 225, [45, 75, 155], 8),
     ("chrome sphere under the sky", 400, 267, [76, 92, 124], 8),
     ("normal-mapped panel", 262, 172, [52, 121, 109], 8),
-    ("unlit lamp marker", 247, 222, [255, 225, 149], 4),
+    ("the figure's shirt", 456, 236, [19, 73, 7], 8),
     ("translucent sprite over the ground", 385, 328, [203, 74, 136], 4),
     ("debug line over the sprite", 385, 341, [26, 255, 26], 4),
     ("UI panel", 215, 100, [37, 42, 52], 4),
 ];
+
+const MARKER: [u8; 3] = [255, 225, 149];
 
 fn samples_and_order(backend: &str) {
     let mut e = viewer((640, 480));
@@ -102,17 +104,20 @@ fn samples_and_order(backend: &str) {
     let label = shot.count(315..480, 280..298, |c| c.iter().all(|&v| v > 235));
     assert!(label > 100, "world label: {label} pixels");
     let stats = e.resources().get::<Diagnostics>().and_then(|d| d.stats(0)).unwrap();
-    assert_eq!((stats.instances, stats.culled_parts), (9, 0));
+    assert_eq!((stats.instances, stats.culled_parts), (13, 0));
 
-    // under the panel there is mesh: without the panel the same spot shows it
+    // under the panel there is mesh, the lamp's unlit marker among it: without the panel the same
+    // spots show them
     let mut e = viewer((640, 480));
     let ui = e.resources_mut().get_mut::<UiTree>().unwrap();
     let layer = ui.layer("viewer", efeengine_ui::Layer::top_left(0));
     ui.set_visible(layer, false);
     let bare = shoot(&mut e, backend);
-    let under = bare.at(235, 200);
+    let marker = bare.at(247, 222);
+    assert!(marker.iter().zip(MARKER).all(|(g, w)| g.abs_diff(w) <= 4), "unlit lamp marker: {marker:?}");
+    let under = bare.at(246, 200);
     assert!(under[1] > under[0] + 30, "the panel mesh is under the UI: {under:?}");
-    assert_eq!(shot.at(235, 200), [37, 42, 52]);
+    assert_eq!(shot.at(246, 200), [37, 42, 52]);
 }
 
 /// Zoomed all the way in and then looking past the table, parts leave the view and are not drawn.
@@ -124,7 +129,7 @@ fn culling(backend: &str) {
         orbit.zoom(100.0);
         shoot(&mut e, backend);
         let stats = e.resources().get::<Diagnostics>().and_then(|d| d.stats(0)).unwrap();
-        assert_eq!(stats.instances + stats.culled_parts, 9);
+        assert_eq!(stats.instances + stats.culled_parts, 13);
         assert_eq!(stats.draw_calls, stats.instances);
         stats.culled_parts
     };
@@ -132,7 +137,7 @@ fn culling(backend: &str) {
     let aside = counts(3.0);
     let away = counts(60.0);
     assert!(near < aside && aside < away, "culled: {near}, {aside}, {away}");
-    assert_eq!(away, 9);
+    assert_eq!(away, 13);
 }
 
 /// A red cube seen face on, turned about the view axis, keeps equal sides at any window shape.
@@ -302,7 +307,53 @@ fn sky_stays(backend: &str) {
     assert!(seen[0] != seen[1] && seen[1] != seen[2], "the sky does not turn with the camera");
 }
 
+fn skin_coloured([r, g, b]: [u8; 3]) -> bool {
+    r > 70 && u16::from(r) * 4 > u16::from(g) * 5 && g > b
+}
+
+/// The shirt and the shoes.
+fn green([r, g, b]: [u8; 3]) -> bool {
+    g > 30 && u16::from(g) * 2 > u16::from(r) * 3 && u16::from(g) * 2 > u16::from(b) * 3
+}
+
+/// At two times of each clip a hand or a foot is where the clip puts it, and not at the other time;
+/// on the ground and on what stands on it, where nothing else moved, the shadow did.
+fn figure(backend: &str) {
+    let view = Projection::new(0.0);
+    let phases = [0.25, 0.75];
+    // the clip, what to look for, and the limb to find it at in either phase
+    let limbs: [(&str, fn([u8; 3]) -> bool, _); 2] = [
+        ("walk", green, [character::LEFT_FOOT, character::RIGHT_FOOT]),
+        ("wave", skin_coloured, [character::LEFT_HAND, character::LEFT_HAND]),
+    ];
+    for (clip, (name, wanted, marks)) in (0u32..).zip(limbs) {
+        let [on, off] = [true, false]
+            .map(|shadows| phases.map(|t| scene(backend, Controls { clip, anim: Some(t), shadows, ..Controls::default() }, None)));
+        for (i, &(joint, point)) in marks.iter().enumerate() {
+            let at = view.pixel(character::world(name, phases[i] as f32, joint, point)).0;
+            let (x, y) = (at.x as u32, at.y as u32);
+            let (here, other) = (off[i].at(x, y), off[1 - i].at(x, y));
+            assert!(wanted(here) && !wanted(other), "{name} at {}: ({x}, {y}) is {here:?}, {other:?} at the other time", phases[i]);
+        }
+        // pixels that look alike without shadows but not with them
+        let mut moved = [0, 0];
+        for y in 0..480 {
+            for x in 0..640 {
+                if off[0].at(x, y) == off[1].at(x, y) {
+                    let change = brightness(on[1].at(x, y)) - brightness(on[0].at(x, y));
+                    moved[0] += usize::from(change > 25);
+                    moved[1] += usize::from(change < -25);
+                }
+            }
+        }
+        println!("{name}: the shadow left {} pixels and reached {}", moved[0], moved[1]);
+        // a waving forearm is a few pixels wide: its shadow is some dozens
+        assert!(moved[0] > 20 && moved[1] > 20, "{name}: the shadow does not move: {moved:?}");
+    }
+}
+
 fn check(backend: &str) {
+    figure(backend);
     shadows(backend);
     sky_stays(backend);
     samples_and_order(backend);

@@ -10,7 +10,7 @@ const SAMPLES = [
     ["blue sphere", 411, 225, [45, 75, 155], 8],
     ["chrome sphere under the sky", 400, 267, [76, 92, 124], 8],
     ["normal-mapped panel", 262, 172, [52, 121, 109], 8],
-    ["unlit lamp marker", 247, 222, [255, 225, 149], 4],
+    ["the figure's shirt", 456, 236, [19, 73, 7], 8],
     ["translucent sprite over the ground", 385, 328, [203, 74, 136], 4],
     ["debug line over the sprite", 385, 341, [26, 255, 26], 4],
     ["UI panel", 215, 100, [37, 42, 52], 4],
@@ -270,6 +270,91 @@ async function switches({ open, shot, note }) {
     note("the Shadows and Sky buttons switch exactly what shadows=off and sky=off do, and back")
 }
 
+/**
+ * The frozen figure at two times of both clips against the native captures. The figure is too small
+ * for the whole-frame thresholds to notice it, so what differs between the two times (the limbs and
+ * their shadow) is compared by itself as well.
+ */
+async function figure({ open, shot, note, reference }) {
+    for (const clip of ["walk", "wave"]) {
+        const frames = [], natives = []
+        for (const anim of ["0.25", "0.75"]) {
+            const { page } = await open({ query: `freeze=1.5&ui=none&anim=${anim}&clip=${clip}` })
+            const png = await shot(page, `figure-${clip}-${anim}`)
+            const native = reference(640, 480, { anim, clip })
+            await expectLikeNative(page, png, native, note, `${clip} at ${anim} s`)
+            await setHidden(page, true)
+            frames.push({ page, png })
+            natives.push(native)
+        }
+        const d = await changes(frames[0].page, [...frames.map((f) => f.png), ...natives], false)
+        note(`${clip}: ${d.browser} px differ between the two times (native ${d.native}), ${(100 * d.unmatched).toFixed(2)}% without a native neighbour`)
+        if (d.native < 300 || d.unmatched > 0.02) throw new Error(`the figure does not ${clip} as the native captures have it`)
+    }
+}
+
+/** The pixels of the figure's green, which nothing else has, as indices. */
+const greenPixels = (page, png) => decode(page, [png], ([image]) => {
+    const found = []
+    for (let p = 0; p < image.width * image.height; p++) {
+        const [r, g, b] = image.data.subarray(p * 4)
+        if (g > 30 && g > 1.5 * r && g > 1.5 * b && p % image.width > 300) found.push(p)
+    }
+    return found
+})
+
+/** The most green pixels by which one of a second's worth of frames differs from the first. */
+async function stirs(page) {
+    const first = new Set(await greenPixels(page, await page.screenshot()))
+    if (first.size < 200) throw new Error(`the figure is not there: ${first.size} green pixels`)
+    let most = 0
+    for (let i = 0; i < 5; i++) {
+        await page.waitForTimeout(230)
+        const now = await greenPixels(page, await page.screenshot())
+        const kept = now.filter((p) => first.has(p)).length
+        most = Math.max(most, now.length + first.size - 2 * kept)
+    }
+    return most
+}
+
+/** The figure plays, Pause holds it, and the clip button gives the frame `clip=wave` starts with. */
+async function animation({ open, shot, note }) {
+    const { page } = await open({})
+    const button = (name) => page.locator("#ui").getByRole("button", { name })
+    const playing = await stirs(page)
+    await button("Pause").click()
+    await button("Resume").waitFor()
+    await page.waitForTimeout(500)
+    const paused = await stirs(page)
+    await button("Resume").click()
+    await button("Pause").waitFor()
+    const resumed = await stirs(page)
+    note(`figure pixels changing within a second: ${playing} playing, ${paused} paused, ${resumed} resumed`)
+    // the circling lamp still changes the light on a figure that stands
+    if (!(playing > 100 && resumed > 100 && paused < 30)) throw new Error("the figure does not play and pause")
+    await setHidden(page, true)
+
+    const frozen = await open({ query: "freeze=1.5&anim=0.25" })
+    const settled = async (page) => {
+        await page.mouse.move(600, 60)
+        await page.waitForTimeout(1500)
+        return page.screenshot({ clip: { x: 270, y: 0, width: 370, height: 480 } })
+    }
+    const walk = await settled(frozen.page)
+    await frozen.page.locator("#ui").getByRole("button", { name: "Clip: walk" }).click()
+    await frozen.page.locator("#ui").getByRole("button", { name: "Clip: wave" }).waitFor()
+    const clicked = await settled(frozen.page)
+    const bottom = await frozen.page.locator("#ui").getByRole("button", { name: "Clip: wave" }).boundingBox()
+    if (bottom.y + bottom.height > 480) throw new Error(`the panel does not fit 640x480: ${JSON.stringify(bottom)}`)
+    await setHidden(frozen.page, true)
+    const wave = await open({ query: "freeze=1.5&anim=0.25&clip=wave" })
+    const wanted = await settled(wave.page)
+    await shot(wave.page, "clip-wave")
+    if (await same(wave.page, walk, clicked)) throw new Error("the Clip button changes nothing")
+    if (!await same(wave.page, clicked, wanted)) throw new Error("the clicked clip differs from clip=wave")
+    note(`the Clip button blends to exactly what clip=wave shows; the panel ends at y = ${(bottom.y + bottom.height).toFixed(0)}`)
+}
+
 /** The page's own visibility handling: main.js pauses the game while `document.hidden`. */
 const setHidden = (page, hidden) => page.evaluate((hidden) => {
     Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden })
@@ -399,7 +484,7 @@ async function culled({ open, shot, note }) {
     const { page, until } = await open({ query: FROZEN })
     await page.mouse.move(500, 120)
     for (let i = 0; i < 20; i++) await page.mouse.wheel(0, -200)
-    const line = await until(/Drawn \d, culled [1-9]/)
+    const line = await until(/Drawn \d+, culled [1-9]/)
     await shot(page, "zoomed-in")
     note(line.replace(/^.*\[model_viewer\] /, ""))
 }
@@ -410,12 +495,12 @@ async function delayed({ open, shot, note, state, variant }) {
     const { page, until, log } = await open({ ready: false })
     const ui = page.locator("#ui")
     await ui.getByText("Fetched: loading").waitFor()
-    await ui.getByText("Drawn 8, culled 0").waitFor()
+    await ui.getByText("Drawn 12, culled 0").waitFor()
     const a = await shot(page, "loading")
     await page.waitForTimeout(500)
     if (await same(page, a, await page.screenshot())) throw new Error("no frames while the model loads")
     const line = await until(/Fetched: ready/)
-    await ui.getByText("Drawn 9, culled 0").waitFor()
+    await ui.getByText("Drawn 13, culled 0").waitFor()
     await shot(page, "arrived")
     const decoding = log.find((l) => l.includes("3D: decoding assets/gem.glb"))
     const wanted = variant === "mt" ? "on a worker" : "in steps"
@@ -431,7 +516,7 @@ async function large({ open, note, state, shot }) {
         const sent = new Promise((resolve) => released = resolve)
         state.onGlb = () => released()
         const { page, until, log } = await open({ query: `fetch=assets/big${size}.glb`, ready: false })
-        await until(/Drawn 8, culled 0/)
+        await until(/Drawn 12, culled 0/)
         await page.evaluate(() => {
             window.__frames = []
             let last = performance.now()
@@ -447,7 +532,7 @@ async function large({ open, note, state, shot }) {
         const arrival = await page.evaluate(() => performance.now())
         await until(/Fetched: ready/)
         const ready = await page.evaluate(() => performance.now())
-        await until(/Drawn 9, culled 0/)
+        await until(/Drawn 13, culled 0/)
         await page.waitForTimeout(1500)
         const frames = await page.evaluate(() => window.__frames)
         const gaps = (from, to) => frames.filter(([t]) => t > from && t <= to).map(([, d]) => d)
@@ -461,4 +546,4 @@ async function large({ open, note, state, shot }) {
     }
 }
 
-export const SCENARIOS = { frozen, shadows, sky, switches, resize, pixelRatio, tab, panel, orbit, culled, delayed, large }
+export const SCENARIOS = { frozen, shadows, sky, switches, figure, animation, resize, pixelRatio, tab, panel, orbit, culled, delayed, large }
