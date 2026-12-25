@@ -804,6 +804,16 @@ pub fn registry() -> HostRegistry<Heap> {
         }
         _ => trap("expected a Dict"),
     });
+    // P3 value host stubs so the toy host links modules that import all `HOST_FUNCS`.
+    reg(&mut r, "value_box", |_, _, _, _| trap("value_box not implemented in toy host"));
+    reg(&mut r, "value_unpack", |_, _, _, _| trap("value_unpack not implemented in toy host"));
+    reg(&mut r, "value_layout", |_, _, _, o| {
+        o[0] = (-1i32) as u32 as u64;
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "value_marshal", |_, _, _, _| trap("value_marshal not implemented in toy host"));
+    reg(&mut r, "get_attr", |_, _, _, _| trap("get_attr not implemented in toy host"));
+    reg(&mut r, "with_attr", |_, _, _, _| trap("with_attr not implemented in toy host"));
 
     // engine.test.*
     r.register(

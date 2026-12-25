@@ -4,8 +4,10 @@ use std::fmt::{self, Write as _};
 
 use buke::abi::Value;
 use buke::fmt_spec::{FmtAlign, FmtType, FormatSpec, parse_spec};
+use buke::metadata::RuntimeMeta;
 use efevm::Trap;
 
+use super::value::fmt_value_into;
 use super::{BukeHeap, HeapObj, MAX_DEPTH, R, View, err};
 
 /// Python-like text of a float.
@@ -45,10 +47,12 @@ fn quote_str(s: &str, out: &mut String) {
 struct Out {
     s: String,
     limit: usize,
+    work: usize,
 }
 
 impl Out {
     fn push(&mut self, t: &str) -> R<()> {
+        self.work = self.work.saturating_add(t.len());
         if self.s.len().saturating_add(t.len()) > self.limit {
             return err("string too long");
         }
@@ -82,34 +86,34 @@ where
     Ok(b.s)
 }
 
-enum ValKind<'a> {
+enum ValKind {
     Int(i64),
     Float(f64),
-    Str(&'a str),
+    Str(String),
     Other,
 }
 
-fn format_body(heap: &BukeHeap, val: u64, spec: FormatSpec) -> R<(String, bool, bool, bool)> {
+fn format_body(heap: &mut BukeHeap, val: u64, spec: FormatSpec, meta: Option<&RuntimeMeta>) -> R<(String, bool, bool, bool)> {
     let limit = heap.quota().max_string_bytes;
     let kind = match heap.view(val)? {
         View::Prim(Value::Int(i)) => ValKind::Int(i),
         View::Obj(_, HeapObj::Int64(i)) => ValKind::Int(*i),
         View::Prim(Value::F64(f)) => ValKind::Float(f),
-        View::Obj(_, HeapObj::Str(s)) => ValKind::Str(s),
+        View::Obj(_, HeapObj::Str(s)) => ValKind::Str(s.to_string()),
         _ => ValKind::Other,
     };
-    let name = || heap.type_name(val);
+    let name = |h: &BukeHeap| h.type_name(val);
     match spec.ty {
         Some(FmtType::Dec) => {
             let ValKind::Int(i) = kind else {
-                return err(format!("format specifier `d` expects an int, got {}", name()));
+                return err(format!("format specifier `d` expects an int, got {}", name(heap)));
             };
             let s = fmt_with(limit, |w| write!(w, "{i}"))?;
             Ok((s, true, true, false))
         }
         Some(FmtType::Hex) => {
             let ValKind::Int(i) = kind else {
-                return err(format!("format specifier `x` expects an int, got {}", name()));
+                return err(format!("format specifier `x` expects an int, got {}", name(heap)));
             };
             let s = fmt_with(limit, |w| if i < 0 { write!(w, "-{:x}", i.unsigned_abs()) } else { write!(w, "{i:x}") })?;
             Ok((s, true, true, false))
@@ -118,7 +122,7 @@ fn format_body(heap: &BukeHeap, val: u64, spec: FormatSpec) -> R<(String, bool, 
             let f = match kind {
                 ValKind::Float(f) => f,
                 ValKind::Int(i) => i as f64,
-                _ => return err(format!("format specifier `f` expects an int or float, got {}", name())),
+                _ => return err(format!("format specifier `f` expects an int or float, got {}", name(heap))),
             };
             if f.is_nan() {
                 heap.check_str_len(3)?;
@@ -135,7 +139,7 @@ fn format_body(heap: &BukeHeap, val: u64, spec: FormatSpec) -> R<(String, bool, 
         }
         None => {
             if spec.zero && !matches!(kind, ValKind::Int(_) | ValKind::Float(_)) {
-                return err(format!("zero padding expects an int or float, got {}", name()));
+                return err(format!("zero padding expects an int or float, got {}", name(heap)));
             }
             match kind {
                 ValKind::Int(i) => {
@@ -147,9 +151,9 @@ fn format_body(heap: &BukeHeap, val: u64, spec: FormatSpec) -> R<(String, bool, 
                     heap.check_str_len(s.len())?;
                     Ok((s, true, f.is_finite(), false))
                 }
-                ValKind::Str(s) => Ok((s.to_string(), false, false, true)),
+                ValKind::Str(s) => Ok((s, false, false, true)),
                 ValKind::Other => {
-                    let s = heap.text_of(val)?;
+                    let s = heap.repr_charged(val, limit, meta)?;
                     Ok((s, false, false, false))
                 }
             }
@@ -280,6 +284,11 @@ impl BukeHeap {
 
     /// Formats `val` according to the strict f-string format spec `spec`.
     pub fn str_format(&mut self, val: u64, spec: u64) -> R<u64> {
+        self.str_format_with_meta(val, spec, None)
+    }
+
+    /// Formats `val` according to `spec`, using `meta` for boxed values.
+    pub fn str_format_with_meta(&mut self, val: u64, spec: u64, meta: Option<&RuntimeMeta>) -> R<u64> {
         let spec_str = self.str_of(spec)?;
         let spec_len = spec_str.len();
         let parsed = parse_spec(spec_str).map_err(|m| Trap::Host(format!("buke: {m}")))?;
@@ -297,7 +306,7 @@ impl BukeHeap {
                 return Ok(val);
             }
         }
-        let (body, is_numeric, finite_num, was_str) = format_body(self, val, parsed)?;
+        let (body, is_numeric, finite_num, was_str) = format_body(self, val, parsed, meta)?;
         let padded = pad_formatted(&body, parsed, is_numeric, finite_num, self.quota().max_string_bytes)?;
         match padded {
             Some(out) => {
@@ -313,7 +322,7 @@ impl BukeHeap {
         }
     }
 
-    fn repr_into(&self, bits: u64, out: &mut Out, path: &mut Vec<u32>) -> R<()> {
+    fn repr_into(&self, bits: u64, out: &mut Out, path: &mut Vec<u32>, meta: Option<&RuntimeMeta>) -> R<()> {
         match self.view(bits)? {
             View::Prim(Value::F64(f)) => out.push(&fmt_float(f)),
             View::Prim(Value::Null) => out.push("null"),
@@ -345,6 +354,7 @@ impl BukeHeap {
                 q.push('\'');
                 out.push(&q)
             }
+            View::Obj(_, HeapObj::Value { layout, lanes }) => fmt_value_into(meta, *layout, lanes, &mut |t| out.push(t), fmt_float),
             View::Obj(i, HeapObj::List(l)) => {
                 if path.contains(&i) || path.len() as u32 >= MAX_DEPTH {
                     return out.push("[...]");
@@ -355,7 +365,7 @@ impl BukeHeap {
                     if k > 0 {
                         out.push(", ")?;
                     }
-                    self.repr_into(e, out, path)?;
+                    self.repr_into(e, out, path, meta)?;
                 }
                 path.pop();
                 out.push("]")
@@ -370,9 +380,9 @@ impl BukeHeap {
                     if k > 0 {
                         out.push(", ")?;
                     }
-                    self.repr_into(e.kbits, out, path)?;
+                    self.repr_into(e.kbits, out, path, meta)?;
                     out.push(": ")?;
-                    self.repr_into(e.val, out, path)?;
+                    self.repr_into(e.val, out, path, meta)?;
                 }
                 path.pop();
                 out.push("}")
@@ -380,16 +390,33 @@ impl BukeHeap {
         }
     }
 
+    fn repr_charged(&mut self, a: u64, limit: usize, meta: Option<&RuntimeMeta>) -> R<String> {
+        let mut out = Out { s: String::new(), limit, work: 0 };
+        let res = self.repr_into(a, &mut out, &mut Vec::new(), meta);
+        self.charge_n(out.work);
+        res.map(|()| out.s)
+    }
+
     /// `repr(a)` as a Rust string, at most `limit` bytes (else a trap).
     pub fn repr_limited(&self, a: u64, limit: usize) -> R<String> {
-        let mut out = Out { s: String::new(), limit };
-        self.repr_into(a, &mut out, &mut Vec::new())?;
+        self.repr_limited_with_meta(a, limit, None)
+    }
+
+    /// `repr(a)` as a Rust string with runtime metadata, at most `limit` bytes (else a trap).
+    pub fn repr_limited_with_meta(&self, a: u64, limit: usize, meta: Option<&RuntimeMeta>) -> R<String> {
+        let mut out = Out { s: String::new(), limit, work: 0 };
+        self.repr_into(a, &mut out, &mut Vec::new(), meta)?;
         Ok(out.s)
     }
 
     /// `repr(a)` for display (the REPL): never fails; a problem shows as `<error: ...>`.
     pub fn repr(&self, a: u64) -> String {
-        match self.repr_limited(a, self.quota.max_string_bytes) {
+        self.repr_with_meta(a, None)
+    }
+
+    /// `repr(a)` for display with runtime metadata: never fails; a problem shows as `<error: ...>`.
+    pub fn repr_with_meta(&self, a: u64, meta: Option<&RuntimeMeta>) -> String {
+        match self.repr_limited_with_meta(a, self.quota.max_string_bytes, meta) {
             Ok(s) => s,
             Err(Trap::Host(m)) => format!("<error: {m}>"),
             Err(t) => format!("<error: {t}>"),
@@ -398,29 +425,47 @@ impl BukeHeap {
 
     /// `str(a)`: a string is itself, everything else its repr.
     pub fn text_of(&self, a: u64) -> R<String> {
+        self.text_of_with_meta(a, None)
+    }
+
+    /// `str(a)` with runtime metadata: a string is itself, everything else its repr.
+    pub fn text_of_with_meta(&self, a: u64, meta: Option<&RuntimeMeta>) -> R<String> {
         match self.view(a)? {
             View::Obj(_, HeapObj::Str(s)) => Ok(s.to_string()),
-            _ => self.repr_limited(a, self.quota.max_string_bytes),
+            _ => self.repr_limited_with_meta(a, self.quota.max_string_bytes, meta),
         }
     }
 
     pub fn to_str(&mut self, a: u64) -> R<u64> {
+        self.to_str_with_meta(a, None)
+    }
+
+    pub fn to_str_with_meta(&mut self, a: u64, meta: Option<&RuntimeMeta>) -> R<u64> {
         if let View::Obj(_, HeapObj::Str(_)) = self.view(a)? {
             return Ok(a);
         }
-        let s = self.repr_limited(a, self.quota.max_string_bytes)?;
-        self.charge_n(s.len());
+        let s = self.repr_charged(a, self.quota.max_string_bytes, meta)?;
         self.alloc_string(s)
     }
 
     pub fn repr_obj(&mut self, a: u64) -> R<u64> {
-        let s = self.repr_limited(a, self.quota.max_string_bytes)?;
-        self.charge_n(s.len());
+        self.repr_obj_with_meta(a, None)
+    }
+
+    pub fn repr_obj_with_meta(&mut self, a: u64, meta: Option<&RuntimeMeta>) -> R<u64> {
+        let s = self.repr_charged(a, self.quota.max_string_bytes, meta)?;
         self.alloc_string(s)
     }
 
     pub fn print(&mut self, a: u64) -> R<()> {
-        let mut t = self.text_of(a)?;
+        self.print_with_meta(a, None)
+    }
+
+    pub fn print_with_meta(&mut self, a: u64, meta: Option<&RuntimeMeta>) -> R<()> {
+        let mut t = match self.view(a)? {
+            View::Obj(_, HeapObj::Str(s)) => s.to_string(),
+            _ => self.repr_charged(a, self.quota.max_string_bytes, meta)?,
+        };
         t.push('\n');
         self.charge_n(t.len());
         self.write_output(&t);

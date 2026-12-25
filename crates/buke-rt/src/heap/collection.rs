@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use buke::abi::{NULL, Value, box_f64, box_int48};
+use buke::metadata::RuntimeMeta;
 
 use super::{BukeHeap, HeapObj, R, View, err};
 
@@ -270,11 +271,16 @@ impl BukeHeap {
 
     /// `l.remove(v)`: removes the first element equal to `v`; traps if there is none.
     pub fn list_remove_value(&mut self, l: u64, v: u64) -> R<()> {
+        self.list_remove_value_with_meta(l, v, None)
+    }
+
+    /// `l.remove(v)` with runtime metadata for boxed-value equality.
+    pub fn list_remove_value_with_meta(&mut self, l: u64, v: u64, meta: Option<&RuntimeMeta>) -> R<()> {
         let items = self.list_ref(l)?.1.clone();
         self.charge_n(items.len());
         let mut found = None;
         for (j, &x) in items.iter().enumerate() {
-            if self.eq(x, v)? {
+            if self.eq_with_meta(x, v, meta)? {
                 found = Some(j);
                 break;
             }

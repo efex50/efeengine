@@ -2,7 +2,7 @@
 
 use efevm::{ApiType as T, HostRegistry, RegistryError, Trap};
 
-use crate::host::{BukeHost, any, bits, call, reg, unit};
+use crate::host::{BukeHost, any, bits, call, reg};
 
 pub(super) fn register<H: BukeHost + 'static>(r: &mut HostRegistry<H>) -> Result<(), RegistryError> {
     reg(
@@ -24,12 +24,18 @@ pub(super) fn register<H: BukeHost + 'static>(r: &mut HostRegistry<H>) -> Result
         },
     )?;
     any(r, "str_concat", "`a + b` of two strings.", &[("a", T::I64), ("b", T::I64)], |h, a| h.str_concat(bits(a, 0)?, bits(a, 1)?))?;
-    any(
+    reg(
         r,
         "str_format",
         "Format `a` according to the strict f-string format spec `spec` (`[[fill]align][0][width][.precision][type]`, width/precision <= 1000).",
         &[("a", T::I64), ("spec", T::I64)],
-        |h, a| h.str_format(bits(a, 0)?, bits(a, 1)?),
+        &[("value", T::I64)],
+        |c, a, res| {
+            let meta = c.host().buke_meta();
+            let (v, ok) = call(c, |h| h.str_format_with_meta(bits(a, 0)?, bits(a, 1)?, meta.as_deref()))?;
+            res.set_i64(0, v as i64)?;
+            Ok(ok)
+        },
     )?;
     any(r, "str_len", "Length of a string in characters.", &[("s", T::I64)], |h, a| Ok(h.str_len(bits(a, 0)?)? as u64))?;
     any(
@@ -54,15 +60,34 @@ pub(super) fn register<H: BukeHost + 'static>(r: &mut HostRegistry<H>) -> Result
             Ok(ok)
         },
     )?;
-    any(r, "to_str", "`str(a)`: a string is itself, anything else its text.", &[("a", T::I64)], |h, a| h.to_str(bits(a, 0)?))?;
-    any(r, "repr", "`repr(a)`: strings quoted, lists and dicts recursive (a cycle prints as `[...]`).", &[("a", T::I64)], |h, a| {
-        h.repr_obj(bits(a, 0)?)
+    reg(r, "to_str", "`str(a)`: a string is itself, anything else its text.", &[("a", T::I64)], &[("value", T::I64)], |c, a, res| {
+        let meta = c.host().buke_meta();
+        let (v, ok) = call(c, |h| h.to_str_with_meta(bits(a, 0)?, meta.as_deref()))?;
+        res.set_i64(0, v as i64)?;
+        Ok(ok)
     })?;
-    unit(
+    reg(
+        r,
+        "repr",
+        "`repr(a)`: strings quoted, lists and dicts recursive (a cycle prints as `[...]`).",
+        &[("a", T::I64)],
+        &[("value", T::I64)],
+        |c, a, res| {
+            let meta = c.host().buke_meta();
+            let (v, ok) = call(c, |h| h.repr_obj_with_meta(bits(a, 0)?, meta.as_deref()))?;
+            res.set_i64(0, v as i64)?;
+            Ok(ok)
+        },
+    )?;
+    reg(
         r,
         "print",
         "Append `str(a)` and a newline to the module's output (the engine log, or the REPL's output; capped).",
         &[("a", T::I64)],
-        |h, a| h.print(bits(a, 0)?),
+        &[],
+        |c, a, _res| {
+            let meta = c.host().buke_meta();
+            Ok(call(c, |h| h.print_with_meta(bits(a, 0)?, meta.as_deref()))?.1)
+        },
     )
 }

@@ -5,12 +5,18 @@ use efevm::{ApiType as T, HostRegistry, RegistryError};
 use crate::host::{BukeHost, any, bits, boolean, call, reg, unit};
 
 pub(super) fn register_operators<H: BukeHost + 'static>(r: &mut HostRegistry<H>) -> Result<(), RegistryError> {
-    boolean(
+    reg(
         r,
         "eq",
-        "Value equality: `1 == 1.0`, strings by content, lists and dicts deeply.",
+        "Value equality: `1 == 1.0`, strings by content, lists and dicts deeply, boxed values by IEEE element equality.",
         &[("a", T::I64), ("b", T::I64)],
-        |h, a| h.eq(bits(a, 0)?, bits(a, 1)?),
+        &[("value", T::Bool)],
+        |c, a, res| {
+            let meta = c.host().buke_meta();
+            let (v, ok) = call(c, |h| h.eq_with_meta(bits(a, 0)?, bits(a, 1)?, meta.as_deref()))?;
+            res.set_bool(0, v)?;
+            Ok(ok)
+        },
     )?;
     reg(
         r,
@@ -19,8 +25,9 @@ pub(super) fn register_operators<H: BukeHost + 'static>(r: &mut HostRegistry<H>)
         &[("op", T::I32), ("a", T::I64), ("b", T::I64)],
         &[("status", T::I32), ("value", T::I64)],
         |c, a, res| {
+            let meta = c.host().buke_meta();
             let op = a.i32(0)?;
-            let (v, ok) = call(c, |h| h.binop(op, bits(a, 1)?, bits(a, 2)?))?;
+            let (v, ok) = call(c, |h| h.binop_with_meta(op, bits(a, 1)?, bits(a, 2)?, meta.as_deref()))?;
             res.set_i32(0, 0)?;
             res.set_i64(1, v as i64)?;
             Ok(ok)
@@ -87,12 +94,16 @@ pub(super) fn register_lists<H: BukeHost + 'static>(r: &mut HostRegistry<H>) -> 
         |h, a| h.list_remove(bits(a, 0)?, a.i64(1)?),
     )?;
     any(r, "list_copy", "`l.copy()`: a new list with the same elements.", &[("l", T::I64)], |h, a| h.list_copy(bits(a, 0)?))?;
-    unit(
+    reg(
         r,
         "list_remove_value",
         "`l.remove(v)`: remove the first element equal to `v`; traps if there is none (O(n), charged to the budget).",
         &[("l", T::I64), ("v", T::I64)],
-        |h, a| h.list_remove_value(bits(a, 0)?, bits(a, 1)?),
+        &[],
+        |c, a, _res| {
+            let meta = c.host().buke_meta();
+            Ok(call(c, |h| h.list_remove_value_with_meta(bits(a, 0)?, bits(a, 1)?, meta.as_deref()))?.1)
+        },
     )
 }
 

@@ -25,18 +25,21 @@ crates/buke-rt/
 │   ├── api/
 │   │   ├── mod.rs          `NS`, `NS_VERSION`, `DEFAULT_OWNER`, `register`, `register_with_owner`
 │   │   ├── scalar.rs       Scalar boxing/unboxing, `type_of`, `truthy`, `int_of`, `float_of`, `trap`, `gc_collect`
-│   │   ├── text.rs         `str_lit`, `str_concat`, `str_format`, `str_len`, `str_slice`, `str_export`, `to_str`, `repr`, `print`
-│   │   └── collection.rs   `eq`, `binop`, `unop`, generic container helpers, `list_*`, `dict_*`
+│   │   ├── text.rs         `str_lit`, `str_concat`, `str_format`, `str_len`, `str_slice`, `str_export`, `to_str`, `repr`, `print` (passes `buke_meta()` for boxed values)
+│   │   ├── collection.rs   `eq`, `binop`, `unop`, generic container helpers, `list_*`, `dict_*` (passes `buke_meta()` for boxed-value equality)
+│   │   └── value.rs        `value_box`, `value_unpack`, `value_layout`, `value_marshal`, `get_attr`, `with_attr`
 │   ├── heap/
-│   │   ├── mod.rs          `BukeHeap`, `BukeQuota`, `BukeStats`, `HeapObj`, `Slot`, `OUTPUT_CAP`, allocation, quotas, pins, output buffer, scalars
-│   │   ├── text.rs         Strings, bounded `repr`/`str`, `print`, `str_format` (re-validates specs, respects `max_string_bytes`, charges work)
+│   │   ├── mod.rs          `BukeHeap`, `BukeQuota`, `BukeStats`, `HeapObj` (including immutable `Value`), `Slot`, `OUTPUT_CAP`, allocation, quotas, pins, output buffer, scalars
+│   │   ├── value.rs        Boxed value storage, lane-buffer checks, layout lookup, `value_marshal`, IEEE equality, bounded formatting, `get_attr`/`with_attr`
+│   │   ├── text.rs         Strings, bounded `repr`/`str`, `print`, `str_format` (re-validates specs, respects `max_string_bytes`, charges work including error paths)
 │   │   ├── collection.rs   `DictKey`, `DictEntry`, `DictObj`, lists, dicts, indexing, iteration
-│   │   └── operator.rs     Numeric conversion, deep bounded equality, ordering, unary/binary operators
+│   │   └── operator.rs     Numeric conversion, deep bounded equality (value IEEE check before same-slot shortcut), ordering, unary/binary operators
 │   └── tests/
 │       ├── mod.rs
 │       └── heap.rs         Unit tests for slots, generation retirement, GC, quotas, dicts, strings, operators, output cap and charges
 └── tests/
-    └── runtime.rs          Standalone `BukeHost` tests: ABI descriptor parity, `drive_gc`, budget exhaustion, non-GC yield, missing roots, `allow_gc_collect`, error-path charging
+    ├── runtime.rs          Standalone `BukeHost` tests: ABI descriptor parity, `drive_gc`, budget exhaustion, non-GC yield, missing roots, `allow_gc_collect`, error-path charging
+    └── values.rs           Standalone `buke_meta()` tests: `value_f64_precision`, `value_opaque_roundtrip`, `value_nan_equality`, `raw_lanes_are_not_roots`, formatting/quota, malformed inputs
 ```
 
 ## 3. Core Architecture
@@ -45,4 +48,4 @@ crates/buke-rt/
 - **Host registration** (`api/`): `register` defines namespace `buke` v1 with owner `"buke"`, and `register_with_owner` lets the engine keep owner `"engine"`. Every heap-backed call flows through `host::call`, which transfers `BukeHeap::take_charge()` into `Caller::charge` even on error paths and returns `HostOk::Yield` when `gc_pending()` is set.
 - **Generational heap & quotas** (`heap/`): `BukeHeap` stores objects in generational slots (20-bit slot, 28-bit generation from `buke::abi`). Freeing bumps the generation; reaching `MAX_GEN` retires the slot so stale handles always trap.
 - **Precise yield-triggered GC** (`gc.rs`, `host.rs`): `gc_at_yield` checks `gc_pending()` before calling `extra_roots` (e.g. `Script.state` roots in core), gathers all fiber frame roots and globals via `gather_roots`, and either sweeps or skips cleanly if any frame lacks a root map entry. `drive_gc` loops across GC yields, charges the collection cost to the caller's budget, and returns `Exit::OutOfBudget` without resuming when no budget remains (preventing a free mid-block resume at budget 0).
-- **Module graph**: `api` -> `host` -> `gc` -> `heap` (acyclic DAG; `heap::{text, collection, operator}` sit below `gc`).
+- **Module graph**: `api` -> `host` -> `gc` -> `heap` (acyclic DAG; `heap::{text, operator}` -> `heap::value` -> `heap::mod`).
