@@ -18,8 +18,7 @@ fn rig(src: &str) -> Rig {
     let (reg, ix) = common::api();
     let compiled = buke::compile(src, "test.buke", &ix).unwrap_or_else(|e| panic!("compile failed: {e}\n{src}"));
     let inst = Instance::new(&compiled.module, &reg.imports(), Limits::default()).expect("link");
-    let mut heap = Heap::default();
-    heap.meta = Some(compiled.metadata.clone());
+    let heap = Heap { meta: Some(compiled.metadata.clone()), ..Default::default() };
     Rig { inst, heap }
 }
 
