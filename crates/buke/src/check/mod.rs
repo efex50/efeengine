@@ -27,17 +27,19 @@ use crate::ast::*;
 use crate::diag::{Diagnostic, Span};
 use crate::structs::{self, FieldKind, PRELUDE_NAMESPACES};
 use efevm::{ApiIndex, ApiType};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Most bytes of folded string constants of one program: `const b = a + a` doubles each time.
 const MAX_CONST_BYTES: usize = 8 << 20;
 
 mod call;
+mod classes;
 mod expr;
 mod fold;
 mod stmt;
 mod types;
 
+pub use classes::*;
 use fold::*;
 pub use types::*;
 
@@ -64,6 +66,12 @@ pub fn check_program(program: Program, api: &ApiIndex, session: Option<&SessionE
         ctx: Ctx::top(),
         session_defs: Vec::new(),
         own_types: HashMap::new(),
+        classes: ClassTable::default(),
+        class_ok: Vec::new(),
+        class_unresolved: Vec::new(),
+        script_names: HashSet::new(),
+        super_calls: HashMap::new(),
+        type_tests: HashMap::new(),
     };
     ck.run(&program);
     let mut diags = ck.diags;
@@ -78,6 +86,9 @@ pub fn check_program(program: Program, api: &ApiIndex, session: Option<&SessionE
         consts: ck.consts,
         calls: ck.calls,
         ctors: ck.ctors,
+        classes: ck.classes,
+        super_calls: ck.super_calls,
+        type_tests: ck.type_tests,
         session_defs: ck.session_defs,
         session: ck.is_session,
     };
@@ -95,6 +106,7 @@ enum BKind {
     Namespace(String),
     EngineFn(String, String),
     StructType(String),
+    Class(crate::metadata::ClassId),
     SessionVar,
     SessionFunc(usize, usize),
     Builtin(Builtin),
@@ -115,11 +127,12 @@ struct Ctx {
     ret_declared: bool,
     in_func: bool,
     loops: u32,
+    current_class: Option<crate::metadata::ClassId>,
 }
 
 impl Ctx {
     fn top() -> Ctx {
-        Ctx { locals: Vec::new(), ret: Type::Any, ret_declared: false, in_func: false, loops: 0 }
+        Ctx { locals: Vec::new(), ret: Type::Any, ret_declared: false, in_func: false, loops: 0, current_class: None }
     }
 }
 
@@ -157,6 +170,12 @@ struct Checker<'a> {
     session_defs: Vec<SessionDef>,
     /// The module's own `@component` / `@event` classes: source name to struct name.
     own_types: HashMap<String, String>,
+    classes: ClassTable,
+    class_ok: Vec<bool>,
+    class_unresolved: Vec<Ident>,
+    script_names: HashSet<String>,
+    super_calls: HashMap<ExprId, SuperTarget>,
+    type_tests: HashMap<ExprId, TypeTestTarget>,
 }
 
 impl Checker<'_> {
@@ -224,6 +243,7 @@ impl Checker<'_> {
             BKind::Namespace(p) => Symbol::Namespace(p.clone()),
             BKind::EngineFn(ns, n) => Symbol::EngineFn { namespace: ns.clone(), name: n.clone() },
             BKind::StructType(n) => Symbol::StructType(n.clone()),
+            BKind::Class(id) => Symbol::Class(*id),
             BKind::SessionVar | BKind::SessionFunc(..) => Symbol::Session(name.to_string()),
             BKind::Builtin(b) => Symbol::Builtin(*b),
         })
@@ -342,8 +362,13 @@ impl Checker<'_> {
             TypeKind::Named(n) => {
                 if let Some(own) = self.own_types.get(n) {
                     Type::Struct(own.clone())
+                } else if let Some(cid) = self.classes.id_of(n) {
+                    Type::Class(cid)
                 } else if self.api.struct_type(n).is_some() {
                     Type::Struct(n.clone())
+                } else if self.script_names.contains(n) {
+                    self.error(t.span, format!("`@script` class `{n}` cannot be used as a type"));
+                    return Type::Any;
                 } else {
                     self.error(t.span, format!("unknown type `{n}`"));
                     return Type::Any;
@@ -376,11 +401,12 @@ impl Checker<'_> {
     }
 
     /// Whether a value of type `from` may be used where `to` is expected.
-    fn assignable(from: &Type, to: &Type) -> bool {
+    fn is_assignable(&self, from: &Type, to: &Type) -> bool {
         match (from, to) {
             (Type::Void, _) => false,
-            (Type::Null, Type::OptStruct(_)) => true,
+            (Type::Null, Type::OptStruct(_) | Type::Class(_)) => true,
             (Type::Struct(a), Type::OptStruct(b)) => a == b,
+            (Type::Class(sub), Type::Class(sup)) => self.classes.is_subclass(*sub, *sup),
             (v, Type::Any) | (Type::Any, v) if v.is_value() => false,
             (_, Type::Any) | (Type::Any, _) => true,
             (Type::Int, Type::Float) => true,
@@ -403,7 +429,7 @@ impl Checker<'_> {
 
     /// Checks that `from` (the type of the expression `e`) can be used as `to`; reports at `e`.
     fn coerce(&mut self, e: &Expr, from: &Type, to: &Type) -> bool {
-        if Self::assignable(from, to) {
+        if self.is_assignable(from, to) {
             return true;
         }
         let msg = match (from, to) {
@@ -418,7 +444,7 @@ impl Checker<'_> {
             (Type::OptStruct(n), Type::Struct(m)) if n == m => {
                 format!("`{from}` may be absent; compare it with `null` first, or use `:=` to keep it optional")
             }
-            _ => format!("mismatched types: expected `{to}`, found `{from}`"),
+            _ => format!("mismatched types: expected `{}`, found `{}`", self.fmt_type(to), self.fmt_type(from)),
         };
         self.error(e.span, msg);
         false

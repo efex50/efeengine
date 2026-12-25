@@ -151,6 +151,8 @@ impl<'c> FnGen<'_, '_, 'c> {
             ExprKind::Index(obj, idx) => self.gen_index(e, obj, idx),
             ExprKind::Attr(obj, field) => self.gen_attr(e, obj, field),
             ExprKind::FStr(parts) => self.gen_fstr(e, parts),
+            ExprKind::Super => Err(Diagnostic::error(e.span, "`super` is not compiled yet")),
+            ExprKind::TypeTest { .. } => Err(Diagnostic::error(e.span, "type tests (`is T`) are not compiled yet")),
             ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Null | ExprKind::Error => {
                 internal(e.span, "unexpected literal without a constant value")
             }

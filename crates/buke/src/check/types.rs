@@ -2,6 +2,7 @@
 
 use crate::ast::*;
 use crate::diag::Span;
+use crate::metadata::{ClassId, TargetId};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
@@ -26,6 +27,8 @@ pub enum Type {
     OptStruct(String),
     List(Box<Type>),
     Dict(Box<Type>, Box<Type>),
+    /// A plain class instance (heap handle, reference semantics).
+    Class(ClassId),
 }
 
 impl Type {
@@ -39,9 +42,9 @@ impl Type {
         matches!(self, Type::Vec2 | Type::VecN(_) | Type::Struct(_) | Type::OptStruct(_))
     }
 
-    /// Strings, lists and dicts: an `Any`-class register holding a heap handle.
+    /// Strings, lists, dicts and class instances: an `Any`-class register holding a heap handle.
     pub fn is_handle(&self) -> bool {
-        matches!(self, Type::Str | Type::List(_) | Type::Dict(..))
+        matches!(self, Type::Str | Type::List(_) | Type::Dict(..) | Type::Class(_))
     }
 }
 
@@ -64,6 +67,7 @@ impl fmt::Display for Type {
             Type::List(t) => write!(f, "List[{t}]"),
             Type::Dict(k, v) if **k == Type::Any && **v == Type::Any => f.write_str("Dict"),
             Type::Dict(k, v) => write!(f, "Dict[{k}, {v}]"),
+            Type::Class(id) => write!(f, "class#{}", id.0),
         }
     }
 }
@@ -222,6 +226,20 @@ pub enum Symbol {
     /// An engine struct type name (`Transform`): a constructor when called, a type argument of
     /// the binder calls (`world.get(e, Transform)`).
     StructType(String),
+    /// A plain class name: a constructor when called, a type in annotations and `is T`.
+    Class(ClassId),
+    /// A resolved field access or declaration on a plain class instance.
+    ClassField {
+        class: ClassId,
+        slot: u32,
+    },
+    /// A resolved virtual method call on a plain class instance.
+    ClassMethod {
+        class: ClassId,
+        slot: u32,
+        target: TargetId,
+        declaring_class: ClassId,
+    },
 }
 
 /// Where the value of a parameter comes from in a call to a user function.
@@ -352,6 +370,12 @@ pub struct Checked {
     /// Per struct constructor call: for every field of the struct, the index of the call
     /// argument that sets it (`None` = zero).
     pub ctors: HashMap<ExprId, Vec<Option<usize>>>,
+    /// Resolved plain classes, flattened layouts, IDs and reserved targets for P7 lowering.
+    pub classes: super::ClassTable,
+    /// Resolved lexical targets of `super.method(...)` and `super.init(...)` calls.
+    pub super_calls: HashMap<ExprId, super::SuperTarget>,
+    /// Resolved targets of `x is T` / `x is not T` type tests.
+    pub type_tests: HashMap<ExprId, super::TypeTestTarget>,
     /// Session mode: the names this input defines.
     pub session_defs: Vec<SessionDef>,
     pub session: bool,

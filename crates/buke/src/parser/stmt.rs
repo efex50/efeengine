@@ -319,12 +319,19 @@ impl Parser {
             self.note(kw, "`class` is only allowed at the top level");
         }
         let name = self.ident("a class name")?;
-        if self.at(&Tok::LParen) {
-            let sp = self.span();
-            return self.error_at(sp, "class inheritance is not supported yet");
-        }
+        let base = if self.eat(&Tok::LParen) {
+            let parent = self.ident("a base class name")?;
+            if self.eat(&Tok::Comma) {
+                let sp = self.span();
+                return self.error_at(sp, "multiple inheritance is not supported");
+            }
+            self.expect(&Tok::RParen)?;
+            Some(parent)
+        } else {
+            None
+        };
         self.expect(&Tok::Colon)?;
-        let mut decl = ClassDecl { name, decorators, doc: None, fields: Vec::new(), methods: Vec::new(), span: kw };
+        let mut decl = ClassDecl { name, base, decorators, doc: None, fields: Vec::new(), methods: Vec::new(), span: kw };
         if !self.at(&Tok::Newline) {
             let sp = self.span();
             return self.error_at(sp, "expected an indented class body");

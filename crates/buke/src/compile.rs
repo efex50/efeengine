@@ -150,6 +150,9 @@ fn compile_checked(
     ck: &Checked,
 ) -> Result<CompiledBuke, BukeError> {
     let wrap = |d: Diagnostic| BukeError::compile(src, vec![d]);
+    if let Some(first) = ck.classes.classes.first() {
+        return Err(wrap(Diagnostic::error(first.name_span, "plain classes are not compiled yet")));
+    }
     let mut sh = Shared {
         api,
         imports: ImportSet::new(api, false),

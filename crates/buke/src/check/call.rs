@@ -39,6 +39,7 @@ impl Checker<'_> {
                     BKind::Builtin(bi) => self.call_builtin(e, bi, args),
                     BKind::EngineFn(ns, name) => self.call_engine(e, &ns, &name, args),
                     BKind::StructType(sn) => self.call_struct_ctor(e, &sn, args),
+                    BKind::Class(cid) => self.call_class_ctor(e, cid, args),
                     BKind::Namespace(_) => {
                         self.error(callee.span, format!("`{n}` is a namespace, not a function"));
                         self.check_args_loosely(args);
@@ -51,6 +52,7 @@ impl Checker<'_> {
                     }
                 }
             }
+            ExprKind::Attr(obj, field) if matches!(obj.kind, ExprKind::Super) => self.call_super_method(e, field, args),
             ExprKind::Attr(obj, field) => match self.try_path(callee) {
                 Some(PathRes::Func(ns, name)) => {
                     self.set_sym(callee.id, Symbol::EngineFn { namespace: ns.clone(), name: name.clone() });
@@ -600,6 +602,9 @@ impl Checker<'_> {
 
     pub(super) fn call_method(&mut self, e: &Expr, callee: &Expr, obj: &Expr, field: &Ident, args: &[Arg]) -> Type {
         let ot = self.value_with(obj, None);
+        if let Type::Class(cid) = ot {
+            return self.call_class_method(e, callee, cid, field, args);
+        }
         let name = field.name.as_str();
         if let Some(a) = args.iter().find(|a| a.name.is_some()) {
             let sp = a.name.as_ref().map_or(e.span, |n| n.span);

@@ -16,6 +16,7 @@ impl Checker<'_> {
     #[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
     pub(super) fn run(&mut self, program: &Program) {
         self.declare_own_types(program);
+        self.collect_class_hierarchy(program);
         // Pass 1: functions and module variables are visible everywhere.
         for (i, s) in program.stmts.iter().enumerate() {
             match &s.kind {
@@ -25,12 +26,15 @@ impl Checker<'_> {
                 _ => {}
             }
         }
+        self.report_unresolved_bases();
+        self.flatten_classes(program);
         // Pass 2a: top-level code in order.
         for (i, s) in program.stmts.iter().enumerate() {
-            if !matches!(s.kind, StmtKind::Func(_)) {
+            if !matches!(s.kind, StmtKind::Func(_) | StmtKind::Class(_)) {
                 self.top_stmt(i, s);
             }
         }
+        self.check_class_bodies(program);
         // Pass 2b: function bodies.
         let mut next_func = 0usize;
         for s in &program.stmts {
@@ -266,7 +270,10 @@ impl Checker<'_> {
             let f = &self.funcs[idx];
             (f.ret.clone(), f.ret_declared, f.params.clone())
         };
-        let saved = std::mem::replace(&mut self.ctx, Ctx { locals: Vec::new(), ret: ret.clone(), ret_declared, in_func: true, loops: 0 });
+        let saved = std::mem::replace(
+            &mut self.ctx,
+            Ctx { locals: Vec::new(), ret: ret.clone(), ret_declared, in_func: true, loops: 0, current_class: None },
+        );
         let saved_scopes = std::mem::take(&mut self.scopes);
         self.push_scope();
         for (p, info) in d.params.iter().zip(&params) {
@@ -552,6 +559,7 @@ impl Checker<'_> {
                     | BKind::Namespace(_)
                     | BKind::EngineFn(..)
                     | BKind::StructType(_)
+                    | BKind::Class(_)
                     | BKind::SessionFunc(..)
                     | BKind::Builtin(_) => {
                         self.error(target.span, format!("cannot assign to `{n}`"));
@@ -570,9 +578,22 @@ impl Checker<'_> {
                 }
             }
             ExprKind::Attr(obj, field) => {
-                let t = self.attr_expr(target, obj, field);
-                self.check_place(target);
-                t
+                if matches!(obj.kind, ExprKind::Super) {
+                    self.error(target.span, "cannot assign to `super`");
+                    Type::Any
+                } else if self.try_path(target).is_some() {
+                    self.attr_expr(target, obj, field)
+                } else {
+                    let ot = self.value_with(obj, None);
+                    if let Type::Class(cid) = ot {
+                        // Class instances are mutable references, so field writes bypass `check_place`.
+                        self.class_field_type(target, cid, field, true)
+                    } else {
+                        let t = self.field_type(&ot, field);
+                        self.check_place(target);
+                        t
+                    }
+                }
             }
             _ => {
                 self.error(target.span, "invalid assignment target");

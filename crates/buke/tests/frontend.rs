@@ -225,7 +225,7 @@ fn operators() {
     assert_eq!(one("var a = 1 < \"s\"\n").3, "`<` is not supported between `int` and `str`");
     assert_eq!(one("var a = 1 == \"s\"\n").3, "cannot compare `int` with `str` (they are never equal)");
     ok("var a = 1 == 1.0\nvar b = null == 1\n");
-    assert_eq!(one("var a = 1 is 2\n").3, "only `is null` and `is not null` are supported yet");
+    assert_eq!(one("var a = 1 is 2\n").3, "the right side of `is` must be `null` or a type name");
     ok("var a = 1 is null\nvar b = 1 is not null\n");
     assert_eq!(one("var a = -\"s\"\n").3, "unary `-` is not supported for `str`");
 }

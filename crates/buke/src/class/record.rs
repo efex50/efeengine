@@ -84,6 +84,9 @@ pub(super) fn lower_record(c: ClassDecl, kind: DataKind, mod_id: Option<&str>, d
             }
         }
     }
+    if let Some(base) = &c.base {
+        diags.push(Diagnostic::error(base.span, format!("`{what}` classes do not support inheritance")));
+    }
     if diags.len() > errs_before {
         return None;
     }

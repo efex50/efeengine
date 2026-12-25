@@ -60,6 +60,11 @@ impl Checker<'_> {
                 self.index_type(&ot, idx, &it, e.span)
             }
             ExprKind::Attr(obj, field) => self.attr_expr(e, obj, field),
+            ExprKind::Super => {
+                self.error(e.span, "`super` can only be used in a method call `super.method(...)`");
+                Type::Any
+            }
+            ExprKind::TypeTest { value, target, negated: _ } => self.check_type_test(e, value, target),
         }
     }
 
@@ -168,6 +173,10 @@ impl Checker<'_> {
                 self.error(e.span, format!("`{name}` is a type, not a value (construct one with `{name}(...)`)"));
                 Type::Any
             }
+            BKind::Class(_) => {
+                self.error(e.span, format!("`{name}` is a class, not a value (construct one with `{name}(...)`)"));
+                Type::Any
+            }
         }
     }
 
@@ -261,7 +270,7 @@ impl Checker<'_> {
                 self.error(l.span, format!("a {lt} is never null"));
             }
             if !matches!(r.kind, ExprKind::Null) {
-                self.error(r.span, "only `is null` and `is not null` are supported yet");
+                self.error(r.span, "the right side of `is` must be `null` or a type name");
             }
             return Type::Bool;
         }
@@ -305,9 +314,12 @@ impl Checker<'_> {
                 let ok = matches!(l, Type::Any | Type::Null)
                     || matches!(r, Type::Any | Type::Null)
                     || (l.is_numeric() && r.is_numeric())
-                    || Self::elem_consistent(l, r);
+                    || match (l, r) {
+                        (Type::Class(a), Type::Class(b)) => self.classes.is_subclass(*a, *b) || self.classes.is_subclass(*b, *a),
+                        _ => Self::elem_consistent(l, r),
+                    };
                 if !ok {
-                    self.error(span, format!("cannot compare `{l}` with `{r}` (they are never equal)"));
+                    self.error(span, format!("cannot compare `{}` with `{}` (they are never equal)", self.fmt_type(l), self.fmt_type(r)));
                 }
                 Type::Bool
             }
@@ -410,6 +422,10 @@ impl Checker<'_> {
     }
 
     pub(super) fn attr_expr(&mut self, e: &Expr, obj: &Expr, field: &Ident) -> Type {
+        if matches!(obj.kind, ExprKind::Super) {
+            self.error(e.span, "`super` can only be used in a method call `super.method(...)`");
+            return Type::Any;
+        }
         if let Some(res) = self.try_path(e) {
             match res {
                 PathRes::Missing(msg) => self.error(e.span, msg),
@@ -420,6 +436,9 @@ impl Checker<'_> {
             return Type::Any;
         }
         let ot = self.value_with(obj, None);
+        if let Type::Class(cid) = ot {
+            return self.class_field_type(e, cid, field, false);
+        }
         self.field_type(&ot, field)
     }
 
@@ -478,6 +497,10 @@ impl Checker<'_> {
     pub(super) fn check_place(&mut self, target: &Expr) {
         let mut cur = target;
         while let ExprKind::Attr(o, _) = &cur.kind {
+            // A struct/vector field reached through a class instance lives on the heap object.
+            if matches!(self.types.get(o.id.idx()), Some(Type::Class(_))) {
+                return;
+            }
             cur = o;
         }
         match &cur.kind {

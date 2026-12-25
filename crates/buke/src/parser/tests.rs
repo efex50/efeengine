@@ -53,6 +53,10 @@ fn sx(e: &Expr) -> String {
         }
         ExprKind::Index(a, b) => format!("(idx {} {})", sx(a), sx(b)),
         ExprKind::Attr(a, n) => format!("(. {} {})", sx(a), n.name),
+        ExprKind::Super => "super".into(),
+        ExprKind::TypeTest { value, target, negated } => {
+            format!("({} {} {:?})", if *negated { "is_not" } else { "is" }, sx(value), target.kind)
+        }
         ExprKind::Error => "<error>".into(),
     }
 }
@@ -396,7 +400,14 @@ fn stray_else_and_elif() {
 #[test]
 fn unsupported_constructs() {
     assert!(msgs("@component\nfunc f():\n    pass\n").is_empty());
-    assert!(msgs("class A(B):\n    var x\n")[0].2.contains("inheritance"));
+    let p = ok("class A(B):\n    var x\n");
+    let StmtKind::Class(c) = &p.stmts[0].kind else { panic!() };
+    assert_eq!(c.base.as_ref().map(|b| b.name.as_str()), Some("B"));
+    assert!(msgs("class A(B, C):\n    var x\n")[0].2.contains("multiple inheritance"));
+    assert_eq!(s("super.foo(1)"), "(call (. super foo) 1)");
+    assert_eq!(s("x is Player"), "(is x Named(\"Player\"))");
+    assert_eq!(s("x is not List"), "(is_not x List(None))");
+    assert_eq!(s("x is not null"), "(is not x null)");
     assert!(msgs("if x:\n    class A:\n        pass\n")[0].2.contains("only allowed at the top level"));
     let m = msgs("func f():\n    func g():\n        pass\n    return 1\n");
     assert_eq!(m.len(), 1, "{m:?}");

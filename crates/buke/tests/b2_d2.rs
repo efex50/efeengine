@@ -172,7 +172,7 @@ fn bad_classes_are_diagnosed() {
     assert!(diag("@component\nclass P:\n    x: int\n").contains("`@component` can only be used in a mod"));
     assert!(diag("@event\nclass P:\n    x: int\n").contains("`@event` can only be used in a mod"));
     assert!(diag("@provide\nfunc f():\n    pass\n").contains("`@provide` can only be used in a mod"));
-    assert!(diag("class P:\n    var a = 1\n").contains("without a decorator"));
+    assert!(diag("class P:\n    var a = 1\n").contains("plain classes are not compiled yet"));
     assert!(diag("@script\nclass P:\n    var v := Vec2(0.0, 0.0)\n").contains("vector and struct fields"));
     assert!(diag("@script\nclass P:\n    v: Vec2\n").contains("vector and struct fields"));
     assert!(diag("@script\nclass P:\n    func update(e: Entity):\n        pass\n").contains("update(e: Entity, dt: float)"));

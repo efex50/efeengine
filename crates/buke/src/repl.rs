@@ -123,6 +123,9 @@ impl ReplCompiler {
     /// those pinned strings stay interned.)
     pub fn compile_input(&mut self, src: &str, host: &mut dyn ReplHost) -> Result<ReplUnit, BukeError> {
         let ck = crate::check_session(src, &self.api, &self.state.env)?;
+        if let Some(first) = ck.classes.classes.first() {
+            return Err(BukeError::compile(src, vec![Diagnostic::error(first.name_span, "plain classes are not compiled yet")]));
+        }
         let mut st = self.state.clone();
         let k = st.counter;
         let file_id = crate::num::u32_of(st.lines.files.len());
