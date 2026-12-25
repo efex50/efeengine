@@ -280,7 +280,15 @@ impl Checker<'_> {
         };
         let saved = std::mem::replace(
             &mut self.ctx,
-            Ctx { locals: Vec::new(), ret: ret.clone(), ret_declared, in_func: true, loops: 0, current_class: None },
+            Ctx {
+                locals: Vec::new(),
+                ret: ret.clone(),
+                ret_declared,
+                in_func: true,
+                loops: 0,
+                current_class: None,
+                owner: TraceOwner::Func(crate::num::u32_of(idx)),
+            },
         );
         let saved_scopes = std::mem::take(&mut self.scopes);
         let saved_narrow = std::mem::take(&mut self.narrowed);
@@ -382,6 +390,12 @@ impl Checker<'_> {
                     let mut arm_narrow = Vec::new();
                     self.extract_narrowing(c, true, &mut arm_narrow);
                     let before_arm = self.narrowed.clone();
+                    if let Some(trace) = self.trace.as_mut() {
+                        let owner = self.ctx.owner;
+                        for (slot, ty) in &arm_narrow {
+                            trace.narrowings.push(TraceNarrowing { owner, span: b.span, slot: *slot, ty: ty.clone() });
+                        }
+                    }
                     for (slot, ty) in arm_narrow {
                         self.narrowed.insert(slot, ty);
                     }
@@ -395,6 +409,12 @@ impl Checker<'_> {
                     {
                         let mut else_narrow = Vec::new();
                         self.extract_narrowing(c, false, &mut else_narrow);
+                        if let Some(trace) = self.trace.as_mut() {
+                            let owner = self.ctx.owner;
+                            for (slot, ty) in &else_narrow {
+                                trace.narrowings.push(TraceNarrowing { owner, span: b.span, slot: *slot, ty: ty.clone() });
+                            }
+                        }
                         for (slot, ty) in else_narrow {
                             self.narrowed.insert(slot, ty);
                         }

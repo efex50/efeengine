@@ -13,7 +13,7 @@
 | Features | none |
 | Targets | native (the `std` host, CLI, LSP, debugger, bundler, and packer are native-only; `efevm` and `efa` carry the portable VM/assembler core) |
 | Lints | `unsafe_code` forbidden; non-test code denies `unwrap_used`, `expect_used`, `panic`, `indexing_slicing`, `arithmetic_side_effects`, `as_conversions`, `wildcard_enum_match_arm` and warns on `pedantic` (allow list with reasons at the top of `lib.rs`, `main.rs`, `bin/runner.rs`) |
-| Tests | 20 integration test files under `tests/` (including `tests/run_buke.rs`), plus unit tests in `src/lsp/framing.rs`, `src/main.rs`, `src/bundle.rs`, `src/host_std/tests.rs`, `src/disasm.rs`, `src/run_v2.rs`, `src/lsp/{text,project}.rs`, and `src/compiler/ast/lexer/mod.rs` |
+| Tests | 21 integration test files under `tests/` (including `tests/run_buke.rs`, `tests/buke_lsp.rs`, `tests/buke_lsp_b6.rs`), plus unit tests in `src/lsp/framing.rs`, `src/lsp/buke/mod.rs`, `src/main.rs`, `src/bundle.rs`, `src/host_std/tests.rs`, `src/disasm.rs`, `src/run_v2.rs`, `src/lsp/{text,project}.rs`, and `src/compiler/ast/lexer/mod.rs` |
 
 ## Layout
 ```text
@@ -57,7 +57,7 @@ crates/efescript
 │   │   ├── buke_step.rs executable-statement breakpoint resolution and `continue`/`step`/`next`/`finish`/`stepi` loops
 │   │   ├── buke_cmd.rs  command dispatch, backtrace/frame/task selection, `locals`/`print`/`buke_inspect`, `list`/`where`/`regs`/`mem`
 │   │   └── inspect.rs   read-only variable/path lookup and bounded tree/summary formatting over `buke::metadata::debug` and `buke_rt::inspect`
-│   ├── lsp/             `Server::handle(Message) -> Vec<Message>`, `run_stdio` / `run_stdio_code`; `buke/` is the `.buke` adapter (`index.rs` declarations, `query.rs` hover/completion/signature help/definition/symbols)
+│   ├── lsp/             `Server::handle(Message) -> Vec<Message>`, `run_stdio` / `run_stdio_code`; `buke/` is the `.buke` adapter backed by `buke::analysis::SemanticIndex` (`mod.rs` state & standalone `std.*` fallback, `resolve.rs` cursor/scope/item resolution, `completion.rs` completion including safe `Any` ops & `await` intrinsics, `format.rs` markdown hover & document symbols, `query.rs` hover/definition/signature help)
 │   │   ├── mod.rs       protocol loop, capabilities, `definition`, `completion`, `hover`, index reload
 │   │   ├── framing.rs   `Content-Length` framing with bounded headers and bodies (32 MiB)
 │   │   ├── analysis.rs  diagnostics and symbol tables from the last AST that parsed

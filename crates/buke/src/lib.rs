@@ -44,6 +44,7 @@
 )]
 
 pub mod abi;
+pub mod analysis;
 pub mod ast;
 pub mod check;
 pub mod class;
