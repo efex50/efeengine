@@ -257,8 +257,7 @@ class Hud:
     let c = compile_ok(script_src);
     let (reg, _) = common::api();
     let mut inst = Instance::new(&c.module, &reg.imports(), Limits::default()).unwrap();
-    let mut heap = Heap::default();
-    heap.meta = Some(c.metadata.clone());
+    let mut heap = Heap { meta: Some(c.metadata.clone()), ..Default::default() };
     inst.call("Hud", &[1, 0.0f32.to_bits() as u64, 0], &mut heap, 5_000_000).unwrap();
     assert_eq!(heap.out, "hp=007\n");
 
