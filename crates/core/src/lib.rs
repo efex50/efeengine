@@ -28,9 +28,9 @@ pub mod render {
     pub use crate::engine::render::{
         Blend, CameraError, CameraView, ClearRenderer, CustomRenderer, DebugDraw2D, Draw2D, Draw2DOverlay, DrawCommand, DrawList,
         DrawState, ExtraSurface, Filter, Frame2D, Frame3D, Frame3DData, Gpu, GpuAttachments, GpuPrepare, GpuTextures, Image, MeshInstance,
-        OVERLAY_TEXTURE_BASE, Overlay2D, OverlayTextures, PngError, Rect, RectI, RenderFrame, RenderOverlay, RenderWarnings, Renderer2D,
-        Renderer3D, SpriteInstance, SpriteRenderer, SurfaceFrame, Target, TextureChanges, TextureError, TexturePatch, Textures, Vertex2D,
-        WgpuDraw2D, WindowFrame, YuvImage, camera_matrices_3d,
+        OVERLAY_TEXTURE_BASE, Overlay2D, OverlayTextures, PngDecoder, PngError, Rect, RectI, RenderFrame, RenderOverlay, RenderWarnings,
+        Renderer2D, Renderer3D, SpriteInstance, SpriteRenderer, SurfaceFrame, Target, TextureChanges, TextureError, TexturePatch, Textures,
+        Vertex2D, WgpuDraw2D, WindowFrame, YuvImage, camera_matrices_3d,
     };
     #[cfg(not(target_arch = "wasm32"))]
     pub use crate::engine::render::{OffscreenGpu, SdlDraw2D, SdlSpriteRenderer, encode_png, write_png};

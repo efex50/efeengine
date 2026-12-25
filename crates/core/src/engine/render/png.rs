@@ -7,6 +7,14 @@
 //! alpha types (not legal PNG anyway), bad signature, CRC mismatch, truncation, oversize.
 //! Gray and RGB `tRNS` colour keys are ignored (only palette transparency is applied).
 //! The decoder never panics on malformed input; it returns a [`PngError`].
+//!
+//! [`Image::from_png`] decodes in one call. [`PngDecoder`] does the same work a few rows at a
+//! time, for a caller on the frame's thread that must not stall it.
+
+use std::ops::Range;
+
+use miniz_oxide::inflate::stream::{self, InflateState};
+use miniz_oxide::{DataFormat, MZError, MZFlush, MZStatus};
 
 use super::textures::Image;
 
@@ -112,12 +120,13 @@ fn parse_header(d: &[u8]) -> Result<Header, PngError> {
     Ok(Header { width, height, depth, color_type })
 }
 
-/// Reverse the scanline filters in place. `raw` is `height` rows of `1 + row_bytes` bytes;
-/// afterwards the filter bytes are still there (the caller skips them).
-fn unfilter(raw: &mut [u8], row_bytes: usize, bpp: usize) -> Result<(), PngError> {
+/// Reverse the scanline filters of `rows` in place. `raw` holds rows of `1 + row_bytes` bytes, the
+/// ones before `rows` already reversed; the filter bytes stay (the caller skips them).
+fn unfilter(raw: &mut [u8], rows: Range<usize>, row_bytes: usize, bpp: usize) -> Result<(), PngError> {
     let stride = row_bytes + 1;
-    let mut prev_start: Option<usize> = None;
-    for start in (0..raw.len()).step_by(stride) {
+    for row in rows {
+        let start = row * stride;
+        let prev_start = row.checked_sub(1).map(|r| r * stride);
         let ft = raw[start];
         let cur = start + 1;
         for i in 0..row_bytes {
@@ -134,7 +143,6 @@ fn unfilter(raw: &mut [u8], row_bytes: usize, bpp: usize) -> Result<(), PngError
             };
             raw[cur + i] = raw[cur + i].wrapping_add(add);
         }
-        prev_start = Some(start);
     }
     Ok(())
 }
@@ -152,121 +160,237 @@ fn paeth(a: u8, b: u8, c: u8) -> u8 {
     }
 }
 
-/// Decode a PNG file into an RGBA8 image.
-pub fn decode(bytes: &[u8]) -> Result<Image, PngError> {
-    if bytes.len() < 8 || bytes[..8] != SIGNATURE {
-        return Err(PngError::BadSignature);
+/// Bytes [`decode`] works on per step: the buffers grow with the data that is really there, not
+/// with what the header claims.
+const DECODE_STEP: usize = 1 << 20;
+/// Most a buffer is reserved ahead of the data.
+const RESERVE: usize = 64 << 20;
+
+/// A PNG being decoded in steps. [`new`](Self::new) reads and checks the chunks;
+/// each [`step`](Self::step) inflates, unfilters and expands a bounded part of the image.
+pub struct PngDecoder {
+    hdr: Header,
+    palette: Vec<[u8; 3]>,
+    trns: Vec<u8>,
+    idat: Vec<u8>,
+    consumed: usize,
+    inflate: Box<InflateState>,
+    ended: bool,
+    /// Filtered scanlines, `filled` bytes of them inflated so far.
+    raw: Vec<u8>,
+    filled: usize,
+    /// Rows unfiltered and expanded into `out`.
+    rows: usize,
+    out: Vec<u8>,
+}
+
+impl std::fmt::Debug for PngDecoder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "PngDecoder {}x{}, {} rows done", self.hdr.width, self.hdr.height, self.rows)
     }
-    let mut pos = 8usize;
-    let mut header: Option<Header> = None;
-    let mut palette: Vec<[u8; 3]> = Vec::new();
-    let mut trns: Vec<u8> = Vec::new();
-    let mut idat: Vec<u8> = Vec::new();
-    let mut saw_idat = false;
-    let mut ended = false;
+}
 
-    // ---- chunks: length, type, data, CRC(type + data) ----
-    while pos < bytes.len() {
-        if bytes.len() - pos < 12 {
-            return Err(PngError::Truncated("chunk header"));
+impl PngDecoder {
+    pub fn new(bytes: &[u8]) -> Result<Self, PngError> {
+        if bytes.len() < 8 || bytes[..8] != SIGNATURE {
+            return Err(PngError::BadSignature);
         }
-        let len = u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]) as usize;
-        let kind: [u8; 4] = [bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]];
-        let data_start = pos + 8;
-        // `len` may be up to 4 GiB: compare without overflow on 32-bit targets
-        if len > bytes.len() - data_start || bytes.len() - data_start - len < 4 {
-            return Err(PngError::Truncated("chunk data"));
-        }
-        let data = &bytes[data_start..data_start + len];
-        let crc_at = data_start + len;
-        let stored = u32::from_be_bytes([bytes[crc_at], bytes[crc_at + 1], bytes[crc_at + 2], bytes[crc_at + 3]]);
-        let mut h = crc32fast::Hasher::new();
-        h.update(&kind);
-        h.update(data);
-        if h.finalize() != stored {
-            return Err(PngError::BadCrc(String::from_utf8_lossy(&kind).into_owned()));
-        }
-        pos = crc_at + 4;
+        let mut pos = 8usize;
+        let mut header: Option<Header> = None;
+        let mut palette: Vec<[u8; 3]> = Vec::new();
+        let mut trns: Vec<u8> = Vec::new();
+        let mut idat: Vec<u8> = Vec::new();
+        let mut saw_idat = false;
+        let mut ended = false;
 
-        if header.is_none() && &kind != b"IHDR" {
-            return Err(PngError::Invalid("the first chunk is not IHDR"));
-        }
-        match &kind {
-            b"IHDR" => {
-                if header.is_some() {
-                    return Err(PngError::Invalid("duplicate IHDR"));
+        // ---- chunks: length, type, data, CRC(type + data) ----
+        while pos < bytes.len() {
+            if bytes.len() - pos < 12 {
+                return Err(PngError::Truncated("chunk header"));
+            }
+            let len = u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]) as usize;
+            let kind: [u8; 4] = [bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]];
+            let data_start = pos + 8;
+            // `len` may be up to 4 GiB: compare without overflow on 32-bit targets
+            if len > bytes.len() - data_start || bytes.len() - data_start - len < 4 {
+                return Err(PngError::Truncated("chunk data"));
+            }
+            let data = &bytes[data_start..data_start + len];
+            let crc_at = data_start + len;
+            let stored = u32::from_be_bytes([bytes[crc_at], bytes[crc_at + 1], bytes[crc_at + 2], bytes[crc_at + 3]]);
+            let mut h = crc32fast::Hasher::new();
+            h.update(&kind);
+            h.update(data);
+            if h.finalize() != stored {
+                return Err(PngError::BadCrc(String::from_utf8_lossy(&kind).into_owned()));
+            }
+            pos = crc_at + 4;
+
+            if header.is_none() && &kind != b"IHDR" {
+                return Err(PngError::Invalid("the first chunk is not IHDR"));
+            }
+            match &kind {
+                b"IHDR" => {
+                    if header.is_some() {
+                        return Err(PngError::Invalid("duplicate IHDR"));
+                    }
+                    header = Some(parse_header(data)?);
                 }
-                header = Some(parse_header(data)?);
-            }
-            b"PLTE" => {
-                if !data.len().is_multiple_of(3) || data.is_empty() || data.len() > 256 * 3 {
-                    return Err(PngError::Invalid("bad PLTE length"));
+                b"PLTE" => {
+                    if !data.len().is_multiple_of(3) || data.is_empty() || data.len() > 256 * 3 {
+                        return Err(PngError::Invalid("bad PLTE length"));
+                    }
+                    palette = data.as_chunks::<3>().0.iter().map(|c| [c[0], c[1], c[2]]).collect();
                 }
-                palette = data.as_chunks::<3>().0.iter().map(|c| [c[0], c[1], c[2]]).collect();
+                b"tRNS" => trns = data.to_vec(),
+                b"IDAT" => {
+                    saw_idat = true;
+                    idat.extend_from_slice(data);
+                }
+                b"IEND" => {
+                    ended = true;
+                    break;
+                }
+                // unknown critical chunks (first letter uppercase) cannot be skipped safely
+                k if k[0].is_ascii_uppercase() => return Err(PngError::Invalid("unknown critical chunk")),
+                _ => {}
             }
-            b"tRNS" => trns = data.to_vec(),
-            b"IDAT" => {
-                saw_idat = true;
-                idat.extend_from_slice(data);
-            }
-            b"IEND" => {
-                ended = true;
-                break;
-            }
-            // unknown critical chunks (first letter uppercase) cannot be skipped safely
-            k if k[0].is_ascii_uppercase() => return Err(PngError::Invalid("unknown critical chunk")),
-            _ => {}
         }
-    }
-    let hdr = header.ok_or(PngError::Truncated("no IHDR"))?;
-    if !saw_idat {
-        return Err(PngError::Truncated("no IDAT"));
-    }
-    if !ended {
-        return Err(PngError::Truncated("no IEND"));
-    }
-    if hdr.color_type == 3 && palette.is_empty() {
-        return Err(PngError::Invalid("palette image without PLTE"));
+        let hdr = header.ok_or(PngError::Truncated("no IHDR"))?;
+        if !saw_idat {
+            return Err(PngError::Truncated("no IDAT"));
+        }
+        if !ended {
+            return Err(PngError::Truncated("no IEND"));
+        }
+        if hdr.color_type == 3 && palette.is_empty() {
+            return Err(PngError::Invalid("palette image without PLTE"));
+        }
+
+        let expected =
+            (hdr.row_bytes() + 1).checked_mul(hdr.height as usize).ok_or(PngError::TooLarge { width: hdr.width, height: hdr.height })?;
+        let pixels = hdr.width as usize * hdr.height as usize * 4;
+        Ok(Self {
+            hdr,
+            palette,
+            trns,
+            idat,
+            consumed: 0,
+            inflate: InflateState::new_boxed(DataFormat::Zlib),
+            ended: false,
+            raw: Vec::with_capacity(expected.min(RESERVE)),
+            filled: 0,
+            rows: 0,
+            out: Vec::with_capacity(pixels.min(RESERVE)),
+        })
     }
 
-    // ---- inflate: exactly height * (1 + row_bytes) bytes (the limit stops decompression bombs) ----
-    let row_bytes = hdr.row_bytes();
-    let stride = row_bytes + 1;
-    let expected = stride.checked_mul(hdr.height as usize).ok_or(PngError::TooLarge { width: hdr.width, height: hdr.height })?;
-    let mut raw = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&idat, expected)
-        .map_err(|e| PngError::Inflate(format!("{:?}", e.status)))?;
-    if raw.len() != expected {
-        return Err(PngError::Truncated("image data"));
+    pub fn size(&self) -> (u32, u32) {
+        (self.hdr.width, self.hdr.height)
     }
-    unfilter(&mut raw, row_bytes, hdr.filter_bpp())?;
 
-    // ---- expand every row to RGBA8 ----
-    let mut out = Vec::with_capacity(hdr.width as usize * hdr.height as usize * 4);
-    let depth = hdr.depth as usize;
-    let mask = (1u16 << depth) - 1;
-    for row in raw.chunks_exact(stride) {
-        let row = &row[1..];
-        match hdr.color_type {
-            0 | 3 => {
-                for x in 0..hdr.width as usize {
-                    // sub-byte samples are packed most significant bits first
-                    let bit = x * depth;
-                    let v = ((row[bit / 8] as u16 >> (8 - depth - bit % 8)) & mask) as usize;
-                    if hdr.color_type == 0 {
-                        let g = (v * 255 / mask as usize) as u8;
-                        out.extend_from_slice(&[g, g, g, 255]);
-                    } else {
-                        let rgb = palette.get(v).ok_or(PngError::Invalid("palette index out of range"))?;
-                        out.extend_from_slice(&[rgb[0], rgb[1], rgb[2], trns.get(v).copied().unwrap_or(255)]);
+    /// Inflate up to `max_bytes` more of the image data (at least one scanline's worth) and finish
+    /// the rows that are then complete. `Some` when the image is done; do not call again after
+    /// that or after an error.
+    pub fn step(&mut self, max_bytes: usize) -> Result<Option<Image>, PngError> {
+        let row_bytes = self.hdr.row_bytes();
+        let stride = row_bytes + 1;
+        // checked in `new`
+        let expected = stride * self.hdr.height as usize;
+
+        let end = self.filled.saturating_add(max_bytes.max(stride)).min(expected);
+        self.raw.resize(end, 0);
+        while self.filled < end {
+            let (read, written) = self.inflate_into(self.filled..end)?;
+            self.filled += written;
+            if self.ended && self.filled < expected {
+                return Err(PngError::Truncated("image data"));
+            }
+            if read == 0 && written == 0 && !self.ended {
+                return Err(PngError::Truncated("image data"));
+            }
+        }
+
+        let done = self.filled / stride;
+        unfilter(&mut self.raw, self.rows..done, row_bytes, self.hdr.filter_bpp())?;
+        self.expand(done)?;
+        self.rows = done;
+        if self.filled < expected {
+            return Ok(None);
+        }
+
+        // The stream has to end here: more data is refused (a decompression bomb), and reaching
+        // the end also checks the checksum.
+        while !self.ended {
+            let mut extra = [0; 1];
+            let result = stream::inflate(&mut self.inflate, &self.idat[self.consumed..], &mut extra, MZFlush::None);
+            self.consumed += result.bytes_consumed;
+            match result.status {
+                _ if result.bytes_written > 0 => return Err(PngError::Inflate("more data than the image holds".into())),
+                Ok(MZStatus::StreamEnd) => self.ended = true,
+                Ok(_) if result.bytes_consumed > 0 => {}
+                status => return Err(PngError::Inflate(format!("{status:?}"))),
+            }
+        }
+        let out = std::mem::take(&mut self.out);
+        Ok(Some(Image::new(self.hdr.width, self.hdr.height, out)?))
+    }
+
+    /// One call of the inflater into `raw[into]`: bytes read and written.
+    fn inflate_into(&mut self, into: Range<usize>) -> Result<(usize, usize), PngError> {
+        if self.ended {
+            return Ok((0, 0));
+        }
+        let result = stream::inflate(&mut self.inflate, &self.idat[self.consumed..], &mut self.raw[into], MZFlush::None);
+        self.consumed += result.bytes_consumed;
+        match result.status {
+            Ok(MZStatus::StreamEnd) => self.ended = true,
+            Ok(_) | Err(MZError::Buf) => {}
+            Err(e) => return Err(PngError::Inflate(format!("{e:?}"))),
+        }
+        Ok((result.bytes_consumed, result.bytes_written))
+    }
+
+    /// The rows from `self.rows` up to `done` as RGBA8.
+    fn expand(&mut self, done: usize) -> Result<(), PngError> {
+        let Self { hdr, palette, trns, raw, rows, out, .. } = self;
+        let stride = hdr.row_bytes() + 1;
+        let depth = hdr.depth as usize;
+        let mask = (1u16 << depth) - 1;
+        for row in raw[*rows * stride..done * stride].chunks_exact(stride) {
+            let row = &row[1..];
+            match hdr.color_type {
+                0 | 3 => {
+                    for x in 0..hdr.width as usize {
+                        // sub-byte samples are packed most significant bits first
+                        let bit = x * depth;
+                        let v = ((row[bit / 8] as u16 >> (8 - depth - bit % 8)) & mask) as usize;
+                        if hdr.color_type == 0 {
+                            let g = (v * 255 / mask as usize) as u8;
+                            out.extend_from_slice(&[g, g, g, 255]);
+                        } else {
+                            let rgb = palette.get(v).ok_or(PngError::Invalid("palette index out of range"))?;
+                            out.extend_from_slice(&[rgb[0], rgb[1], rgb[2], trns.get(v).copied().unwrap_or(255)]);
+                        }
                     }
                 }
+                2 => row.as_chunks::<3>().0.iter().for_each(|p| out.extend_from_slice(&[p[0], p[1], p[2], 255])),
+                4 => row.as_chunks::<2>().0.iter().for_each(|p| out.extend_from_slice(&[p[0], p[0], p[0], p[1]])),
+                _ => out.extend_from_slice(row),
             }
-            2 => row.as_chunks::<3>().0.iter().for_each(|p| out.extend_from_slice(&[p[0], p[1], p[2], 255])),
-            4 => row.as_chunks::<2>().0.iter().for_each(|p| out.extend_from_slice(&[p[0], p[0], p[0], p[1]])),
-            _ => out.extend_from_slice(row),
+        }
+        Ok(())
+    }
+}
+
+/// Decode a PNG file into an RGBA8 image.
+pub fn decode(bytes: &[u8]) -> Result<Image, PngError> {
+    let mut decoder = PngDecoder::new(bytes)?;
+    loop {
+        if let Some(image) = decoder.step(DECODE_STEP)? {
+            return Ok(image);
         }
     }
-    Ok(Image::new(hdr.width, hdr.height, out)?)
 }
 
 impl Image {
@@ -454,6 +578,36 @@ mod tests {
         let mut s = Spec::new(2, 1, 4, 3, vec![vec![0x10]]);
         s.plte = Some(&[1, 2, 3, 4, 5, 6]);
         assert_eq!(&Image::from_png(&s.encode()).unwrap().rgba8()[..4], &[4, 5, 6, 255]);
+    }
+
+    #[test]
+    fn steps_give_the_same_image_and_the_same_errors() {
+        for filter in 0..=4 {
+            let mut spec = Spec::new(97, 61, 8, 6, rows_of(61, 97 * 4, 7));
+            (spec.filter, spec.idat_parts) = (filter, 3);
+            let png = spec.encode();
+            let whole = decode(&png).unwrap();
+            // one row at a time, and steps that end inside a row
+            for max_bytes in [1, 1000] {
+                let mut decoder = PngDecoder::new(&png).unwrap();
+                let mut steps = 1;
+                let image = loop {
+                    match decoder.step(max_bytes).unwrap() {
+                        Some(image) => break image,
+                        None => steps += 1,
+                    }
+                };
+                assert_eq!(image.rgba8(), whole.rgba8());
+                assert!(steps >= 61 * (97 * 4 + 1) / max_bytes.max(97 * 4 + 1), "{steps}");
+            }
+        }
+        // a stream that holds more or less than the header says
+        let spec = Spec::new(8, 8, 8, 6, rows_of(8, 32, 1));
+        for (height, ok) in [(8u32, true), (7, false), (9, false)] {
+            let mut chunks = split(&spec.encode());
+            chunks[0].1[4..8].copy_from_slice(&height.to_be_bytes());
+            assert_eq!(decode(&rebuild(&chunks)).is_ok(), ok, "height {height}");
+        }
     }
 
     #[test]

@@ -38,7 +38,7 @@ pub(crate) use offscreen::read_rgba8_texture;
 #[cfg(not(target_arch = "wasm32"))]
 pub use offscreen::{OffscreenGpu, encode_png, write_png};
 pub(crate) use overlay2d::Overlays2D;
-pub use png::PngError;
+pub use png::{PngDecoder, PngError};
 pub(crate) use renderers::Renderers;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use sdl_draw2d::SdlMode;
