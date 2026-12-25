@@ -112,6 +112,7 @@ crates/core
 │       │   ├── reload.rs           `reload_mods`, `reload_mod`, `unload_mods`, transitive dependent swap & rollback
 │       │   ├── cache.rs            `ScriptCache`, `CacheConfig`, `CacheDir`, `CacheStats`, `CACHE_FORMAT` (memory + persistent `.efvm`/`.deps` caches: `cache/disk.rs` verification, `cache/disk/files.rs` native files, `cache/store.rs` a prewarmed `UserStorage`; unit tests in `cache/tests.rs`)
 │       │   ├── buke_rt.rs          `BukeHeap` (generational slots, `str`/`bytes`/`List`/`Dict`/`Int64`/`Entity`), quotas, mark-sweep GC run in `drive()` on the yield threshold with precise root maps, `pin`/`unpin`, output buffer
+│       │   ├── buke_fmt.rs         `BukeHeap::str_format` for f-string format specifiers (re-validates spec, checks `max_string_bytes`, charges work)
 │       │   ├── buke_api.rs         `buke` namespace v1 (owner `engine`), exempt from the grant intersection in `link()` / `negotiate()`
 │       │   └── repl.rs             `ReplSession` (session-owned heap moved into `$repl` while an eval runs, pinned session `Dict`), `eval(cx, src)` / `eval_engine(engine, src)`
 │       ├── window
@@ -126,6 +127,7 @@ crates/core
 └── tests
     ├── api_index.rs                registered host fns/types/events/mods appear in `ApiIndex`
     ├── buke_e2e.rs                 Büke end to end: `.buke` programs compiled, loaded and run on efevm
+    ├── buke_fstring.rs             f-strings end to end (file modules, `@script`, REPL, format specs, quotas, budget, GC stress)
     ├── buke_fuzz.rs                Büke frontend and codegen fuzzing
     ├── buke_gc.rs                  `BukeHeap` quotas and the yield-triggered precise GC
     ├── buke_repl.rs                `ReplSession` evaluations across inputs

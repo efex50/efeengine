@@ -51,6 +51,7 @@ pub mod codegen;
 pub mod compile;
 pub mod completeness;
 pub mod diag;
+pub mod fmt_spec;
 pub mod lexer;
 mod mod_decls;
 mod num;

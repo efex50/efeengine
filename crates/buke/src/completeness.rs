@@ -96,9 +96,11 @@ fn classify_diag(norm: &str, d: &Diagnostic) -> DiagKind {
     if d.message.starts_with("unclosed `") {
         return DiagKind::UnclosedBracket;
     }
-    if d.message == "unterminated string literal" {
+    if matches!(d.message.as_str(), "unterminated string literal" | "unterminated f-string literal") {
         let lo = usize::try_from(d.span.lo).unwrap_or(norm.len());
-        if norm.get(lo..).is_some_and(|rest| rest.starts_with("\"\"\"") || rest.starts_with("'''")) {
+        // An f-string's span starts at its `f` prefix.
+        let open = norm.get(lo..).map(|rest| rest.strip_prefix('f').unwrap_or(rest));
+        if open.is_some_and(|rest| rest.starts_with("\"\"\"") || rest.starts_with("'''")) {
             return DiagKind::UnterminatedTripleQuote;
         }
     }
@@ -240,6 +242,16 @@ mod tests {
         assert_eq!(check_input("\"\""), InputStatus::Complete);
         assert_eq!(check_input("\"\"\"\""), InputStatus::NeedsMore { indent: 0 });
         assert_eq!(check_input("var a = \"oops\n\"\"\"still open"), InputStatus::Complete);
+    }
+
+    #[test]
+    fn f_strings_follow_the_same_rules() {
+        assert_eq!(check_input("print(f\"a: {x:>4} [\")"), InputStatus::Complete);
+        assert_eq!(check_input("var s = f\"\"\"hello {x}"), InputStatus::NeedsMore { indent: 0 });
+        assert_eq!(check_input("var s = f'''a {foo(1,"), InputStatus::NeedsMore { indent: 0 });
+        assert_eq!(check_input("var s = f\"\"\"hello\n{x}\"\"\""), InputStatus::Complete);
+        assert_eq!(check_input("f\"hello {x"), InputStatus::Complete);
+        assert_eq!(check_input("f\"hello"), InputStatus::Complete);
     }
 
     #[test]

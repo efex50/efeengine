@@ -1028,6 +1028,7 @@ pub(crate) fn result_is_any(name: &str, j: usize) -> bool {
                 | "str_lit"
                 | "str_concat"
                 | "str_slice"
+                | "str_format"
                 | "to_str"
                 | "repr"
                 | "get_item"

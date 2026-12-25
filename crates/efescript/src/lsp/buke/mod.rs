@@ -107,4 +107,21 @@ mod tests {
         assert_eq!(manifest_id("[mod]\nid = \"a\" # c\n[build]\n"), Some("a".into()));
         assert_eq!(manifest_id("[build]\nid = \"a\"\n"), None);
     }
+
+    #[test]
+    fn hover_and_completion_inside_fstring() {
+        let src = "var alpha: int = 7\nvar msg := f\"value={alpha:d}\"\n";
+        let mut st = State::default();
+        let diags = st.update(src, None, None);
+        assert!(diags.is_empty(), "{diags:?}");
+        // Hover over `alpha` inside `{alpha:d}` (line 1, col 21).
+        let h = hover(&st, None, src, 1, 21);
+        assert!(h.to_string().contains("alpha"), "{h}");
+        // Completion inside `{...}` offers `alpha`.
+        let c = completion(&st, None, "var alpha: int = 7\nvar msg := f\"value={al}\"\n", 1, 22);
+        assert!(c.to_string().contains("alpha"), "{c}");
+        // Completion inside literal text and format spec is suppressed.
+        assert_eq!(completion(&st, None, src, 1, 15), json!([]));
+        assert_eq!(completion(&st, None, src, 1, 26), json!([]));
+    }
 }

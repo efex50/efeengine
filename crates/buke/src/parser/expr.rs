@@ -12,6 +12,10 @@ impl Parser {
             ExprKind::Call { callee, args } => tallest(&mut std::iter::once(&**callee).chain(args.iter().map(|a| &a.value))),
             ExprKind::List(items) => tallest(&mut items.iter()),
             ExprKind::Dict(pairs) => tallest(&mut pairs.iter().flat_map(|(k, v)| [k, v])),
+            ExprKind::FStr(parts) => tallest(&mut parts.iter().filter_map(|p| match p {
+                FStrPart::Lit(_) => None,
+                FStrPart::Expr { expr, .. } => Some(expr),
+            })),
             ExprKind::Int(_)
             | ExprKind::Float(_)
             | ExprKind::Str(_)
@@ -233,6 +237,10 @@ impl Parser {
             Tok::Int(v) => ExprKind::Int(v),
             Tok::Float(v) => ExprKind::Float(v),
             Tok::Str(s) => ExprKind::Str(s),
+            Tok::FStrStart => {
+                self.bump();
+                return self.parse_fstr(sp);
+            }
             Tok::True => ExprKind::Bool(true),
             Tok::False => ExprKind::Bool(false),
             Tok::Null => ExprKind::Null,
@@ -275,5 +283,115 @@ impl Parser {
         };
         self.bump();
         self.mk(sp, kind)
+    }
+
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the f-string")]
+    fn parse_fstr(&mut self, open: Span) -> PResult<Expr> {
+        let mut parts = Vec::new();
+        let mut end = open;
+        loop {
+            match self.peek().clone() {
+                Tok::FStrText(s) => {
+                    end = self.bump();
+                    parts.push(FStrPart::Lit(s));
+                }
+                Tok::FStrExprStart => {
+                    let lb = self.bump();
+                    if self.at(&Tok::FStrExprEnd) {
+                        let rb = self.bump();
+                        end = rb;
+                        self.note(lb.join(rb), "empty expression `{}` in f-string");
+                        continue;
+                    }
+                    if matches!(self.peek(), Tok::FStrConv(_) | Tok::FStrSpec(_)) {
+                        self.note(lb, "empty expression in f-string");
+                        self.skip_fstr_expr_tail();
+                        if self.at(&Tok::FStrExprEnd) {
+                            end = self.bump();
+                        }
+                        continue;
+                    }
+                    let Ok(expr) = self.expr() else {
+                        self.skip_fstr_expr_tail();
+                        if self.at(&Tok::FStrExprEnd) {
+                            end = self.bump();
+                        }
+                        let sp = lb.join(end);
+                        let err_e = self.mk(sp, ExprKind::Error)?;
+                        parts.push(FStrPart::Expr { expr: err_e, conv: FStrConv::None, spec: None, spec_span: Span::default() });
+                        continue;
+                    };
+                    let mut conv = FStrConv::None;
+                    match self.peek().clone() {
+                        Tok::FStrConv('r') => {
+                            self.bump();
+                            conv = FStrConv::Repr;
+                        }
+                        Tok::FStrConv(other) => {
+                            let sp = self.bump();
+                            self.note(sp, format!("unsupported f-string conversion `!{other}`"));
+                        }
+                        Tok::Error => {
+                            self.bump();
+                        }
+                        _ => {}
+                    }
+                    let (spec, spec_span) = if let Tok::FStrSpec(s) = self.peek().clone() {
+                        let sp = self.bump();
+                        (Some(s), sp)
+                    } else {
+                        (None, Span::default())
+                    };
+                    if self.at(&Tok::FStrExprEnd) {
+                        end = self.bump();
+                    } else {
+                        let _ = self.unexpected::<()>("`}` in f-string");
+                        self.skip_fstr_expr_tail();
+                        if self.at(&Tok::FStrExprEnd) {
+                            end = self.bump();
+                        }
+                    }
+                    parts.push(FStrPart::Expr { expr, conv, spec, spec_span });
+                }
+                Tok::FStrEnd => {
+                    end = self.bump();
+                    break;
+                }
+                Tok::Error => {
+                    end = self.bump();
+                }
+                Tok::Eof => break,
+                _ => {
+                    let _ = self.unexpected::<()>("f-string text or closing quote");
+                    self.bump();
+                }
+            }
+        }
+        self.mk(open.join(end), ExprKind::FStr(parts))
+    }
+
+    #[expect(clippy::wildcard_enum_match_arm, reason = "skip tokens until the enclosing f-string expression ends")]
+    fn skip_fstr_expr_tail(&mut self) {
+        let mut depth = 0u32;
+        loop {
+            match self.peek() {
+                Tok::FStrExprStart => {
+                    depth = depth.saturating_add(1);
+                    self.bump();
+                }
+                Tok::FStrExprEnd => {
+                    if depth == 0 {
+                        return;
+                    }
+                    depth = depth.saturating_sub(1);
+                    self.bump();
+                }
+                Tok::FStrEnd if depth == 0 => return,
+                Tok::Eof => return,
+                _ => {
+                    self.bump();
+                }
+            }
+        }
     }
 }

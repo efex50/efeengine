@@ -16,6 +16,13 @@ pub enum Tok {
     Int(i64),
     Float(f64),
     Str(String),
+    FStrStart,
+    FStrText(String),
+    FStrExprStart,
+    FStrConv(char),
+    FStrSpec(String),
+    FStrExprEnd,
+    FStrEnd,
     // keywords
     Var,
     Const,
@@ -160,6 +167,13 @@ impl Tok {
             Tok::Int(_) => "an integer literal".into(),
             Tok::Float(_) => "a float literal".into(),
             Tok::Str(_) => "a string literal".into(),
+            Tok::FStrStart => "an f-string".into(),
+            Tok::FStrText(_) => "f-string text".into(),
+            Tok::FStrExprStart => "`{`".into(),
+            Tok::FStrConv(_) => "an f-string conversion".into(),
+            Tok::FStrSpec(_) => "a format specifier".into(),
+            Tok::FStrExprEnd => "`}`".into(),
+            Tok::FStrEnd => "end of f-string".into(),
             Tok::Newline => "end of line".into(),
             Tok::Indent => "an indent".into(),
             Tok::Dedent => "a dedent".into(),
@@ -223,6 +237,29 @@ pub fn lex(src: &str) -> Lexed {
     Lexed { tokens: lx.toks, diagnostics: lx.diags }
 }
 
+/// Maximum nesting of f-strings (`parser::MAX_DEPTH`).
+const MAX_FSTR_DEPTH: usize = 96;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FStrMode {
+    Text,
+    Expr,
+}
+
+struct FStrFrame {
+    quote: char,
+    triple: bool,
+    open_span: Span,
+    base_brackets: usize,
+    mode: FStrMode,
+}
+
+enum EscapeRes {
+    Ok,
+    Bad,
+    Eof,
+}
+
 struct Lexer {
     chars: Vec<char>,
     /// Byte offset of every char index (one extra entry at the end).
@@ -233,6 +270,7 @@ struct Lexer {
     toks: Vec<Token>,
     diags: Vec<Diagnostic>,
     brackets: Vec<(char, Span)>,
+    fstr: Vec<FStrFrame>,
     indents: Vec<usize>,
     at_line_start: bool,
     line_has_tokens: bool,
@@ -264,6 +302,7 @@ impl Lexer {
             toks: Vec::new(),
             diags: Vec::new(),
             brackets: Vec::new(),
+            fstr: Vec::new(),
             indents: vec![0],
             at_line_start: true,
             line_has_tokens: false,
@@ -301,16 +340,67 @@ impl Lexer {
         self.line_has_tokens = true;
     }
 
+    fn in_fstr_text(&self) -> bool {
+        self.fstr.last().is_some_and(|f| f.mode == FStrMode::Text)
+    }
+
+    fn at_fstr_expr_top(&self) -> bool {
+        self.fstr.last().is_some_and(|f| f.mode == FStrMode::Expr && self.brackets.len() == f.base_brackets)
+    }
+
+    /// True when reusing the immediately enclosing f-string's delimiter inside `{...}`.
+    fn same_fstr_quote(&self, q: char, is_triple: bool) -> bool {
+        self.fstr.last().is_some_and(|f| f.mode == FStrMode::Expr && q == f.quote && (!f.triple || is_triple))
+    }
+
+    fn quote_delim(q: char, triple: bool) -> &'static str {
+        match (q, triple) {
+            ('"', true) => "\"\"\"",
+            ('"', false) => "\"",
+            (_, true) => "'''",
+            (_, false) => "'",
+        }
+    }
+
+    fn close_unterminated_fstr(&mut self) {
+        let Some(frame) = self.fstr.pop() else { return };
+        while self.brackets.len() > frame.base_brackets {
+            if let Some((c, sp)) = self.brackets.pop() {
+                self.error(sp, format!("unclosed `{c}`"));
+            }
+        }
+        self.error(frame.open_span, "unterminated f-string literal");
+        let here = self.span(self.i, self.i);
+        if frame.mode == FStrMode::Expr {
+            self.push(Tok::FStrExprEnd, here);
+        }
+        self.push(Tok::FStrEnd, here);
+    }
+
     #[expect(clippy::indexing_slicing, reason = "`start <= i <= chars.len()` and `offs` has one more entry than `chars`")]
     fn run(&mut self) {
         while self.i < self.chars.len() {
-            if self.at_line_start && self.brackets.is_empty() {
+            if self.in_fstr_text() {
+                self.lex_fstr_text();
+                continue;
+            }
+            if self.at_line_start && self.brackets.is_empty() && self.fstr.is_empty() {
                 self.handle_indent();
                 continue;
             }
             let c = self.chars[self.i];
             match c {
                 '\n' => {
+                    if let Some(frame) = self.fstr.last() {
+                        if !frame.triple {
+                            self.close_unterminated_fstr();
+                            continue;
+                        }
+                        self.i = self.i.saturating_add(1);
+                        self.line = self.line.saturating_add(1);
+                        self.line_start = self.i;
+                        continue;
+                    }
                     self.i = self.i.saturating_add(1);
                     if self.brackets.is_empty() && self.line_has_tokens {
                         let sp = self.span(self.i.saturating_sub(1), self.i);
@@ -332,13 +422,33 @@ impl Lexer {
                 }
                 '"' | '\'' => {
                     let start = self.i;
+                    let is_triple = self.peek_at(1) == Some(c) && self.peek_at(2) == Some(c);
+                    let bad_quote = self.same_fstr_quote(c, is_triple);
+                    if bad_quote {
+                        let qsp = self.span(start, start.saturating_add(if is_triple { 3 } else { 1 }));
+                        let delim = Self::quote_delim(c, is_triple);
+                        self.error(
+                            qsp,
+                            format!("cannot reuse enclosing f-string quote `{delim}` inside `{{...}}` (use the other quote kind)"),
+                        );
+                    }
                     self.i = self.i.saturating_add(1);
                     // a `"""` string may end on a later line: the token's position is where it opens
                     let open = self.span(start, self.i);
                     let (tok, ok) = self.string(start, c);
                     let end = self.i.min(self.chars.len());
                     let span = Span { len: crate::num::u32_of(end.saturating_sub(start)), hi: self.offs[end], ..open };
-                    self.push(if ok { tok } else { Tok::Error }, span);
+                    self.push(if ok && !bad_quote { tok } else { Tok::Error }, span);
+                }
+                '!' if self.at_fstr_expr_top() && self.peek_at(1) != Some('=') => self.lex_fstr_conv(),
+                ':' if self.at_fstr_expr_top() => self.lex_fstr_spec_after_colon(),
+                '}' if self.at_fstr_expr_top() => {
+                    let sp = self.span(self.i, self.i.saturating_add(1));
+                    self.i = self.i.saturating_add(1);
+                    self.push(Tok::FStrExprEnd, sp);
+                    if let Some(frame) = self.fstr.last_mut() {
+                        frame.mode = FStrMode::Text;
+                    }
                 }
                 c if c.is_ascii_digit() => self.number(),
                 c if is_ident_start(c) => self.ident(),
@@ -346,6 +456,9 @@ impl Lexer {
             }
         }
         // End of input.
+        while !self.fstr.is_empty() {
+            self.close_unterminated_fstr();
+        }
         if !self.brackets.is_empty() {
             let open = std::mem::take(&mut self.brackets);
             for (c, sp) in open {
@@ -416,14 +529,31 @@ impl Lexer {
             self.i = self.i.saturating_add(1);
         }
         let text: String = self.chars[start..self.i].iter().collect();
-        // f"..." strings are not supported yet.
+        // f"...", f'...', f"""...""", f'''...'''
         if text == "f" && matches!(self.peek(), Some('"' | '\'')) {
             let q = self.chars[self.i];
-            self.i = self.i.saturating_add(1);
-            let _ = self.string(start, q);
-            let sp = self.span(start, self.i);
-            self.error(sp, "f-strings are not supported yet");
-            self.push(Tok::Error, sp);
+            let triple = self.peek_at(1) == Some(q) && self.peek_at(2) == Some(q);
+            let qlen = if triple { 3 } else { 1 };
+            let open_span = self.span(start, self.i.saturating_add(qlen));
+            if self.same_fstr_quote(q, triple) {
+                let delim = Self::quote_delim(q, triple);
+                self.error(
+                    open_span,
+                    format!("cannot reuse enclosing f-string quote `{delim}` inside `{{...}}` (use the other quote kind)"),
+                );
+            }
+            if self.fstr.len() >= MAX_FSTR_DEPTH {
+                self.error(open_span, "f-strings are nested too deeply");
+                // Stop scanning so we do not emit a cascade of unmatched errors.
+                self.fstr.clear();
+                self.brackets.clear();
+                self.i = self.chars.len();
+                self.push(Tok::Error, open_span);
+                return;
+            }
+            self.i = self.i.saturating_add(qlen);
+            self.push(Tok::FStrStart, open_span);
+            self.fstr.push(FStrFrame { quote: q, triple, open_span, base_brackets: self.brackets.len(), mode: FStrMode::Text });
             return;
         }
         let sp = self.span(start, self.i);
@@ -543,7 +673,6 @@ impl Lexer {
     /// where the token began (for error spans). Returns the token and whether it is valid.
     /// Three quotes open a string that may span lines (docstrings); its text is kept verbatim,
     /// with `\r\n` as `\n`.
-    #[expect(clippy::indexing_slicing, reason = "`start <= i <= chars.len()` and `offs` has one more entry than `chars`")]
     fn string(&mut self, start: usize, quote: char) -> (Tok, bool) {
         let mut out = String::new();
         let mut ok = true;
@@ -579,66 +708,300 @@ impl Lexer {
                     self.i = self.i.saturating_add(if triple { 3 } else { 1 });
                     return (Tok::Str(out), ok);
                 }
-                Some('\\') => {
-                    let esc = self.i;
-                    self.i = self.i.saturating_add(1);
-                    let Some(n) = self.peek() else {
-                        let sp = self.span(start, self.i);
-                        self.error(sp, "unterminated string literal");
-                        return (Tok::Error, false);
-                    };
-                    self.i = self.i.saturating_add(1);
-                    match n {
-                        'n' => out.push('\n'),
-                        't' => out.push('\t'),
-                        'r' => out.push('\r'),
-                        '0' => out.push('\0'),
-                        '\\' => out.push('\\'),
-                        '"' => out.push('"'),
-                        '\'' => out.push('\''),
-                        'u' => {
-                            if self.peek() != Some('{') {
-                                let sp = self.span(esc, self.i);
-                                self.error(sp, "expected `{` after `\\u`");
-                                ok = false;
-                                continue;
-                            }
-                            self.i = self.i.saturating_add(1);
-                            let hs = self.i;
-                            while self.peek().is_some_and(|c| c.is_ascii_hexdigit()) {
-                                self.i = self.i.saturating_add(1);
-                            }
-                            let hex: String = self.chars[hs..self.i].iter().collect();
-                            let closed = self.peek() == Some('}');
-                            if closed {
-                                self.i = self.i.saturating_add(1);
-                            }
-                            let sp = self.span(esc, self.i);
-                            if !closed || hex.is_empty() || hex.len() > 6 {
-                                self.error(sp, "invalid unicode escape, expected `\\u{XXXX}` with 1 to 6 hex digits");
-                                ok = false;
-                            } else {
-                                match u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
-                                    Some(ch) => out.push(ch),
-                                    None => {
-                                        self.error(sp, "invalid unicode scalar value in escape");
-                                        ok = false;
-                                    }
-                                }
-                            }
-                        }
-                        other => {
-                            let sp = self.span(esc, self.i);
-                            self.error(sp, format!("unknown escape sequence `\\{other}`"));
-                            ok = false;
-                            out.push(other);
-                        }
-                    }
-                }
+                Some('\\') => match self.decode_escape(start, &mut out, true) {
+                    EscapeRes::Ok => {}
+                    EscapeRes::Bad => ok = false,
+                    EscapeRes::Eof => return (Tok::Error, false),
+                },
                 Some(c) => {
                     out.push(c);
                     self.i = self.i.saturating_add(1);
                 }
+            }
+        }
+    }
+
+    #[expect(clippy::indexing_slicing, reason = "`start <= i <= chars.len()` and `offs` has one more entry than `chars`")]
+    fn decode_escape(&mut self, start: usize, out: &mut String, emit_eof: bool) -> EscapeRes {
+        let esc = self.i;
+        self.i = self.i.saturating_add(1);
+        let Some(n) = self.peek() else {
+            if emit_eof {
+                let sp = self.span(start, self.i);
+                self.error(sp, "unterminated string literal");
+            }
+            return EscapeRes::Eof;
+        };
+        self.i = self.i.saturating_add(1);
+        match n {
+            'n' => out.push('\n'),
+            't' => out.push('\t'),
+            'r' => out.push('\r'),
+            '0' => out.push('\0'),
+            '\\' => out.push('\\'),
+            '"' => out.push('"'),
+            '\'' => out.push('\''),
+            'u' => {
+                if self.peek() != Some('{') {
+                    let sp = self.span(esc, self.i);
+                    self.error(sp, "expected `{` after `\\u`");
+                    return EscapeRes::Bad;
+                }
+                self.i = self.i.saturating_add(1);
+                let hs = self.i;
+                while self.peek().is_some_and(|c| c.is_ascii_hexdigit()) {
+                    self.i = self.i.saturating_add(1);
+                }
+                let hex: String = self.chars[hs..self.i].iter().collect();
+                let closed = self.peek() == Some('}');
+                if closed {
+                    self.i = self.i.saturating_add(1);
+                }
+                let sp = self.span(esc, self.i);
+                if !closed || hex.is_empty() || hex.len() > 6 {
+                    self.error(sp, "invalid unicode escape, expected `\\u{XXXX}` with 1 to 6 hex digits");
+                    return EscapeRes::Bad;
+                }
+                match u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
+                    Some(ch) => out.push(ch),
+                    None => {
+                        self.error(sp, "invalid unicode scalar value in escape");
+                        return EscapeRes::Bad;
+                    }
+                }
+            }
+            other => {
+                let sp = self.span(esc, self.i);
+                self.error(sp, format!("unknown escape sequence `\\{other}`"));
+                out.push(other);
+                return EscapeRes::Bad;
+            }
+        }
+        EscapeRes::Ok
+    }
+
+    #[expect(clippy::indexing_slicing, reason = "`start <= i <= chars.len()` and `offs` has one more entry than `chars`")]
+    fn lex_fstr_text(&mut self) {
+        let Some((quote, triple)) = self.fstr.last().map(|f| (f.quote, f.triple)) else { return };
+        let seg_start = self.i;
+        let seg_open = self.span(seg_start, seg_start);
+        let mut buf = String::new();
+        let emit_buf = |lx: &mut Lexer, buf: String| {
+            if !buf.is_empty() {
+                let end = lx.i.min(lx.chars.len());
+                let len = if lx.line == seg_open.line { crate::num::u32_of(end.saturating_sub(seg_start)) } else { 1 };
+                let sp = Span { len, hi: lx.offs[end], ..seg_open };
+                lx.push(Tok::FStrText(buf), sp);
+            }
+        };
+        loop {
+            match self.peek() {
+                None => {
+                    emit_buf(self, buf);
+                    self.close_unterminated_fstr();
+                    return;
+                }
+                Some('\r') if triple && self.peek_at(1) == Some('\n') => self.i = self.i.saturating_add(1),
+                Some('\n') if triple => {
+                    buf.push('\n');
+                    self.i = self.i.saturating_add(1);
+                    self.line = self.line.saturating_add(1);
+                    self.line_start = self.i;
+                }
+                Some('\n') => {
+                    emit_buf(self, buf);
+                    self.close_unterminated_fstr();
+                    return;
+                }
+                Some('\r') if self.peek_at(1) == Some('\n') => {
+                    emit_buf(self, buf);
+                    self.close_unterminated_fstr();
+                    return;
+                }
+                Some(c) if c == quote && (!triple || (self.peek_at(1) == Some(quote) && self.peek_at(2) == Some(quote))) => {
+                    emit_buf(self, buf);
+                    let qlen = if triple { 3 } else { 1 };
+                    let sp = self.span(self.i, self.i.saturating_add(qlen));
+                    self.i = self.i.saturating_add(qlen);
+                    self.push(Tok::FStrEnd, sp);
+                    self.fstr.pop();
+                    return;
+                }
+                Some('{') => {
+                    if self.peek_at(1) == Some('{') {
+                        buf.push('{');
+                        self.i = self.i.saturating_add(2);
+                    } else {
+                        emit_buf(self, buf);
+                        let sp = self.span(self.i, self.i.saturating_add(1));
+                        self.i = self.i.saturating_add(1);
+                        self.push(Tok::FStrExprStart, sp);
+                        let base = self.brackets.len();
+                        if let Some(frame) = self.fstr.last_mut() {
+                            frame.base_brackets = base;
+                            frame.mode = FStrMode::Expr;
+                        }
+                        return;
+                    }
+                }
+                Some('}') => {
+                    if self.peek_at(1) == Some('}') {
+                        buf.push('}');
+                        self.i = self.i.saturating_add(2);
+                    } else {
+                        let sp = self.span(self.i, self.i.saturating_add(1));
+                        self.error(sp, "single `}` is not allowed in f-string (escape it as `}}`)");
+                        self.i = self.i.saturating_add(1);
+                    }
+                }
+                Some('\\') => {
+                    if matches!(self.decode_escape(self.i, &mut buf, false), EscapeRes::Eof) {
+                        emit_buf(self, buf);
+                        self.close_unterminated_fstr();
+                        return;
+                    }
+                }
+                Some(c) => {
+                    buf.push(c);
+                    self.i = self.i.saturating_add(1);
+                }
+            }
+        }
+    }
+
+    fn lex_fstr_conv(&mut self) {
+        let bang = self.i;
+        let triple = self.fstr.last().is_some_and(|f| f.triple);
+        self.i = self.i.saturating_add(1);
+        match self.peek() {
+            Some('r') => {
+                self.i = self.i.saturating_add(1);
+                let sp = self.span(bang, self.i);
+                self.push(Tok::FStrConv('r'), sp);
+            }
+            Some(c) if c.is_alphabetic() => {
+                self.i = self.i.saturating_add(1);
+                let sp = self.span(bang, self.i);
+                self.error(sp, format!("unsupported f-string conversion `!{c}` (only `!r` is supported)"));
+                self.push(Tok::Error, sp);
+            }
+            _ => {
+                let sp = self.span(bang, self.i);
+                self.error(sp, "expected `r` after `!` in f-string conversion");
+                self.push(Tok::Error, sp);
+            }
+        }
+        match self.peek() {
+            Some(':') => self.lex_fstr_spec_after_colon(),
+            Some('}') => {
+                let sp = self.span(self.i, self.i.saturating_add(1));
+                self.i = self.i.saturating_add(1);
+                self.push(Tok::FStrExprEnd, sp);
+                if let Some(frame) = self.fstr.last_mut() {
+                    frame.mode = FStrMode::Text;
+                }
+            }
+            None => self.close_unterminated_fstr(),
+            Some('\n') if !triple => self.close_unterminated_fstr(),
+            Some('\r') if !triple && self.peek_at(1) == Some('\n') => self.close_unterminated_fstr(),
+            Some(_) => {
+                let sp = self.span(self.i, self.i.saturating_add(1));
+                self.error(sp, "expected `:` or `}` after f-string conversion");
+                loop {
+                    match self.peek() {
+                        None => {
+                            self.close_unterminated_fstr();
+                            return;
+                        }
+                        Some('\n') if !triple => {
+                            self.close_unterminated_fstr();
+                            return;
+                        }
+                        Some('\r') if !triple && self.peek_at(1) == Some('\n') => {
+                            self.close_unterminated_fstr();
+                            return;
+                        }
+                        Some('\n') => {
+                            self.i = self.i.saturating_add(1);
+                            self.line = self.line.saturating_add(1);
+                            self.line_start = self.i;
+                        }
+                        Some('}') => {
+                            let rb = self.span(self.i, self.i.saturating_add(1));
+                            self.i = self.i.saturating_add(1);
+                            self.push(Tok::FStrExprEnd, rb);
+                            if let Some(frame) = self.fstr.last_mut() {
+                                frame.mode = FStrMode::Text;
+                            }
+                            return;
+                        }
+                        Some(_) => self.i = self.i.saturating_add(1),
+                    }
+                }
+            }
+        }
+    }
+
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "`colon <= spec_start <= spec_end <= chars.len()` and `offs` has one more entry than `chars`"
+    )]
+    fn lex_fstr_spec_after_colon(&mut self) {
+        let colon = self.i;
+        let triple = self.fstr.last().is_some_and(|f| f.triple);
+        self.i = self.i.saturating_add(1);
+        let spec_start = self.i;
+        let spec_open = self.span(spec_start, spec_start);
+        loop {
+            match self.peek() {
+                None => {
+                    self.close_unterminated_fstr();
+                    return;
+                }
+                Some('\r') if !triple && self.peek_at(1) == Some('\n') => {
+                    self.close_unterminated_fstr();
+                    return;
+                }
+                Some('\n') if !triple => {
+                    self.close_unterminated_fstr();
+                    return;
+                }
+                Some('\n') => {
+                    self.i = self.i.saturating_add(1);
+                    self.line = self.line.saturating_add(1);
+                    self.line_start = self.i;
+                }
+                Some('}') => {
+                    let spec_end = self.i;
+                    let spec: String = self.chars[spec_start..spec_end].iter().collect();
+                    let len = crate::num::u32_of(spec_end.saturating_sub(spec_start));
+                    let sp = if spec.is_empty() {
+                        Span {
+                            line: spec_open.line,
+                            col: spec_open.col.saturating_sub(1).max(1),
+                            len: 1,
+                            lo: self.offs[colon],
+                            hi: self.offs[spec_start],
+                        }
+                    } else {
+                        Span {
+                            line: spec_open.line,
+                            col: spec_open.col,
+                            len: if self.line == spec_open.line { len } else { 1 },
+                            lo: self.offs[spec_start],
+                            hi: self.offs[spec_end],
+                        }
+                    };
+                    self.push(Tok::FStrSpec(spec), sp);
+                    let rb = self.span(self.i, self.i.saturating_add(1));
+                    self.i = self.i.saturating_add(1);
+                    self.push(Tok::FStrExprEnd, rb);
+                    if let Some(frame) = self.fstr.last_mut() {
+                        frame.mode = FStrMode::Text;
+                    }
+                    return;
+                }
+                Some(_) => self.i = self.i.saturating_add(1),
             }
         }
     }
@@ -896,9 +1259,24 @@ mod tests {
     }
 
     #[test]
-    fn fstring_is_an_error() {
-        let e = errs("x = f\"a{b}\"");
-        assert_eq!(e, vec![(1, 5, 7, "f-strings are not supported yet".to_string())]);
+    fn fstring_tokens() {
+        let l = lex("x = f\"a{b}\"");
+        assert!(l.diagnostics.is_empty(), "{:?}", l.diagnostics);
+        assert_eq!(
+            l.tokens.into_iter().map(|t| t.tok).collect::<Vec<_>>(),
+            vec![
+                Tok::Ident("x".into()),
+                Tok::Assign,
+                Tok::FStrStart,
+                Tok::FStrText("a".into()),
+                Tok::FStrExprStart,
+                Tok::Ident("b".into()),
+                Tok::FStrExprEnd,
+                Tok::FStrEnd,
+                Tok::Newline,
+                Tok::Eof,
+            ]
+        );
         // A plain identifier `f` is fine.
         assert!(errs("f(1)").is_empty());
     }

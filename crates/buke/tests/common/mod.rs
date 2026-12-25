@@ -380,6 +380,81 @@ pub fn registry() -> HostRegistry<Heap> {
         }
         _ => trap("str_concat needs two strings"),
     });
+    reg(&mut r, "str_format", |h, _, a, o| {
+        let Some(spec_str) = h.str_of(a[1]) else { return trap("str_format spec must be a string") };
+        let parsed = buke::fmt_spec::parse_spec(spec_str).map_err(|m| Trap::Host(format!("buke: {m}")))?;
+        use buke::fmt_spec::{FmtAlign, FmtType};
+        let as_int = || -> Option<i64> {
+            if matches!(abi::decode(a[0]), Value::Bool(_)) {
+                return None;
+            }
+            h.as_int(a[0])
+        };
+        let as_float = || -> Option<f64> {
+            match abi::decode(a[0]) {
+                Value::F64(f) => Some(f),
+                _ => as_int().map(|i| i as f64),
+            }
+        };
+        let (body, is_num, finite_num) = match parsed.ty {
+            Some(FmtType::Dec) => {
+                let Some(i) = as_int() else { return trap("format specifier `d` expects an int") };
+                (i.to_string(), true, true)
+            }
+            Some(FmtType::Hex) => {
+                let Some(i) = as_int() else { return trap("format specifier `x` expects an int") };
+                let s = if i < 0 { format!("-{:x}", i.unsigned_abs()) } else { format!("{i:x}") };
+                (s, true, true)
+            }
+            Some(FmtType::Float) => {
+                let Some(f) = as_float() else { return trap("format specifier `f` expects an int or float") };
+                if f.is_nan() {
+                    ("nan".into(), true, false)
+                } else if f.is_infinite() {
+                    ((if f > 0.0 { "inf" } else { "-inf" }).into(), true, false)
+                } else {
+                    let p = parsed.precision.unwrap_or(6) as usize;
+                    (format!("{f:.p$}"), true, true)
+                }
+            }
+            None => {
+                if parsed.zero && as_float().is_none() {
+                    return trap("zero padding expects an int or float");
+                }
+                let is_n = as_float().is_some();
+                let finite = as_float().is_some_and(f64::is_finite);
+                (h.fmt(a[0], false), is_n, finite)
+            }
+        };
+        let pad = (parsed.width.unwrap_or(0) as usize).saturating_sub(body.chars().count());
+        let out = if pad == 0 {
+            body
+        } else if parsed.zero && finite_num {
+            if let Some(rest) = body.strip_prefix('-') {
+                format!("-{}{rest}", "0".repeat(pad))
+            } else {
+                format!("{}{body}", "0".repeat(pad))
+            }
+        } else {
+            let fill = if parsed.zero { ' ' } else { parsed.fill.unwrap_or(' ') };
+            let align = if parsed.zero {
+                FmtAlign::Right
+            } else {
+                parsed.align.unwrap_or(if is_num || parsed.ty.is_some() { FmtAlign::Right } else { FmtAlign::Left })
+            };
+            let fill_s = |n: usize| std::iter::repeat_n(fill, n).collect::<String>();
+            match align {
+                FmtAlign::Left => format!("{body}{}", fill_s(pad)),
+                FmtAlign::Right => format!("{}{body}", fill_s(pad)),
+                FmtAlign::Center => {
+                    let l = pad / 2;
+                    format!("{}{body}{}", fill_s(l), fill_s(pad - l))
+                }
+            }
+        };
+        o[0] = h.new_str(out);
+        Ok(HostOk::Continue)
+    });
     reg(&mut r, "str_len", |h, _, a, o| match h.str_of(a[0]) {
         Some(s) => {
             o[0] = s.chars().count() as u64;

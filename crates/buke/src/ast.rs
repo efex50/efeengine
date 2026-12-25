@@ -417,11 +417,27 @@ pub struct Arg {
     pub value: Expr,
 }
 
+/// Conversion applied to an f-string expression before formatting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FStrConv {
+    None,
+    /// `!r`: convert via `repr`.
+    Repr,
+}
+
+/// One piece of an f-string literal.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FStrPart {
+    Lit(String),
+    Expr { expr: Expr, conv: FStrConv, spec: Option<String>, spec_span: Span },
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum ExprKind {
     Int(i64),
     Float(f64),
     Str(String),
+    FStr(Vec<FStrPart>),
     Bool(bool),
     Null,
     Name(String),

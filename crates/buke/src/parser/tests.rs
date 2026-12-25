@@ -26,6 +26,21 @@ fn sx(e: &Expr) -> String {
         ExprKind::Int(v) => v.to_string(),
         ExprKind::Float(v) => v.to_string(),
         ExprKind::Str(s) => format!("{s:?}"),
+        ExprKind::FStr(parts) => format!(
+            "(fstr {})",
+            parts
+                .iter()
+                .map(|p| match p {
+                    FStrPart::Lit(s) => format!("{s:?}"),
+                    FStrPart::Expr { expr, conv, spec, .. } => {
+                        let c = if *conv == FStrConv::Repr { "!r" } else { "" };
+                        let sp = spec.as_deref().map_or_else(String::new, |s| format!(":{s}"));
+                        format!("{{{}{c}{sp}}}", sx(expr))
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        ),
         ExprKind::Bool(b) => b.to_string(),
         ExprKind::Null => "null".into(),
         ExprKind::Name(n) => n.clone(),

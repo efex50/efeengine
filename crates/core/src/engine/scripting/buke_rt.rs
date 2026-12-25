@@ -37,7 +37,7 @@ use super::{ModuleId, Scripting};
 
 type R<T> = Result<T, Trap>;
 
-fn err<T>(msg: impl AsRef<str>) -> R<T> {
+pub(super) fn err<T>(msg: impl AsRef<str>) -> R<T> {
     Err(Trap::Host(format!("buke: {}", msg.as_ref())))
 }
 
@@ -207,7 +207,7 @@ impl Num {
     }
 }
 
-enum View<'a> {
+pub(super) enum View<'a> {
     Prim(Value),
     Obj(u32, &'a HeapObj),
 }
@@ -268,7 +268,7 @@ fn num_cmp(x: Num, y: Num) -> Option<std::cmp::Ordering> {
 }
 
 /// Python-like text of a float.
-fn fmt_float(f: f64) -> String {
+pub(super) fn fmt_float(f: f64) -> String {
     if f.is_nan() {
         "nan".into()
     } else if f.is_infinite() {
@@ -417,7 +417,7 @@ impl BukeHeap {
         std::mem::take(&mut self.charge)
     }
 
-    fn charge_n(&mut self, n: usize) {
+    pub(super) fn charge_n(&mut self, n: usize) {
         self.charge = self.charge.saturating_add((n / CHARGE_DIV) as u64);
     }
 
@@ -484,7 +484,7 @@ impl BukeHeap {
         if s.gen_ == gen_ && !s.retired { s.obj.as_ref() } else { None }
     }
 
-    fn view(&self, bits: u64) -> R<View<'_>> {
+    pub(super) fn view(&self, bits: u64) -> R<View<'_>> {
         match decode(bits) {
             Value::Obj { slot, gen_ } => match self.live(slot, gen_) {
                 Some(o) => Ok(View::Obj(slot, o)),
@@ -724,7 +724,7 @@ impl BukeHeap {
 
     // ---- strings -----------------------------------------------------------------------
 
-    fn check_str_len(&self, n: usize) -> R<()> {
+    pub(super) fn check_str_len(&self, n: usize) -> R<()> {
         if n > self.quota.max_string_bytes {
             return err("string too long");
         }
@@ -738,7 +738,7 @@ impl BukeHeap {
         self.alloc(HeapObj::Str(s.into()))
     }
 
-    fn alloc_string(&mut self, s: String) -> R<u64> {
+    pub(super) fn alloc_string(&mut self, s: String) -> R<u64> {
         self.check_str_len(s.len())?;
         self.charge_n(s.len());
         self.alloc(HeapObj::Str(s.into_boxed_str()))

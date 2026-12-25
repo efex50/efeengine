@@ -176,6 +176,13 @@ fn strings(r: &mut HostRegistry<ScriptHost>) -> Result<(), RegistryError> {
         },
     )?;
     any(r, "str_concat", "`a + b` of two strings.", &[("a", T::I64), ("b", T::I64)], |h, a| h.str_concat(bits(a, 0)?, bits(a, 1)?))?;
+    any(
+        r,
+        "str_format",
+        "Format `a` according to the strict f-string format spec `spec` (`[[fill]align][0][width][.precision][type]`, width/precision <= 1000).",
+        &[("a", T::I64), ("spec", T::I64)],
+        |h, a| h.str_format(bits(a, 0)?, bits(a, 1)?),
+    )?;
     any(r, "str_len", "Length of a string in characters.", &[("s", T::I64)], |h, a| Ok(h.str_len(bits(a, 0)?)? as u64))?;
     any(
         r,
