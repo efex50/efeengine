@@ -814,6 +814,23 @@ pub fn registry() -> HostRegistry<Heap> {
     reg(&mut r, "value_marshal", |_, _, _, _| trap("value_marshal not implemented in toy host"));
     reg(&mut r, "get_attr", |_, _, _, _| trap("get_attr not implemented in toy host"));
     reg(&mut r, "with_attr", |_, _, _, _| trap("with_attr not implemented in toy host"));
+    // P6 object, closure and dynamic call stubs so the toy host links modules that import all `HOST_FUNCS`.
+    reg(&mut r, "new_obj", |_, _, _, _| trap("new_obj not implemented in toy host"));
+    reg(&mut r, "get_slot", |_, _, _, _| trap("get_slot not implemented in toy host"));
+    reg(&mut r, "set_slot", |_, _, _, _| trap("set_slot not implemented in toy host"));
+    reg(&mut r, "set_attr", |_, _, _, _| trap("set_attr not implemented in toy host"));
+    reg(&mut r, "is_instance", |_, _, _, _| trap("is_instance not implemented in toy host"));
+    reg(&mut r, "is_type", |_, _, _, _| trap("is_type not implemented in toy host"));
+    reg(&mut r, "resolve_method", |_, _, _, _| trap("resolve_method not implemented in toy host"));
+    reg(&mut r, "bind_method", |_, _, _, _| trap("bind_method not implemented in toy host"));
+    reg(&mut r, "cell_new", |_, _, _, _| trap("cell_new not implemented in toy host"));
+    reg(&mut r, "cell_get", |_, _, _, _| trap("cell_get not implemented in toy host"));
+    reg(&mut r, "cell_set", |_, _, _, _| trap("cell_set not implemented in toy host"));
+    reg(&mut r, "closure_new", |_, _, _, _| trap("closure_new not implemented in toy host"));
+    reg(&mut r, "closure_set", |_, _, _, _| trap("closure_set not implemented in toy host"));
+    reg(&mut r, "closure_get", |_, _, _, _| trap("closure_get not implemented in toy host"));
+    reg(&mut r, "resolve_call", |_, _, _, _| trap("resolve_call not implemented in toy host"));
+    reg(&mut r, "resolve_attr_call", |_, _, _, _| trap("resolve_attr_call not implemented in toy host"));
 
     // engine.test.*
     r.register(

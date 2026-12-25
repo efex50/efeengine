@@ -175,7 +175,10 @@ impl BukeHeap {
                     (HeapObj::Str(x), HeapObj::Str(y)) => Ok(x == y),
                     (HeapObj::Bytes(x), HeapObj::Bytes(y)) => Ok(x == y),
                     (HeapObj::Entity(x), HeapObj::Entity(y)) => Ok(x == y),
-                    (HeapObj::List(x), HeapObj::List(y)) => {
+                    (
+                        HeapObj::List(x) | HeapObj::ScriptInstance { fields: x, .. },
+                        HeapObj::List(y) | HeapObj::ScriptInstance { fields: y, .. },
+                    ) => {
                         if x.len() != y.len() {
                             return Ok(false);
                         }
@@ -226,7 +229,7 @@ impl BukeHeap {
                 self.charge_n(len);
                 Ok(r)
             }
-            View::Obj(_, HeapObj::List(l)) => {
+            View::Obj(_, HeapObj::List(l) | HeapObj::ScriptInstance { fields: l, .. }) => {
                 let items = l.clone();
                 self.charge_n(items.len());
                 for e in items {
@@ -393,7 +396,7 @@ impl BukeHeap {
         }
         match op {
             BINOP_ADD => {
-                let is_list = |h: &Self, v| matches!(h.view(v), Ok(View::Obj(_, HeapObj::List(_))));
+                let is_list = |h: &Self, v| matches!(h.view(v), Ok(View::Obj(_, HeapObj::List(_) | HeapObj::ScriptInstance { .. })));
                 if is_list(self, a) && is_list(self, b) {
                     let (x, y) = (self.list_ref(a)?.1, self.list_ref(b)?.1);
                     let n = x.len().saturating_add(y.len());
@@ -420,7 +423,7 @@ impl BukeHeap {
                         let out = s.repeat(k);
                         self.alloc_string(out)
                     }
-                    View::Obj(_, HeapObj::List(l)) => {
+                    View::Obj(_, HeapObj::List(l) | HeapObj::ScriptInstance { fields: l, .. }) => {
                         let k = self.repeat_count(n, l.len(), self.quota.max_collection_len)?;
                         let mut v = Vec::with_capacity(l.len() * k);
                         for _ in 0..k {

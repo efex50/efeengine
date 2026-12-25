@@ -80,6 +80,26 @@ pub const T_FUNC: i32 = 10;
 pub const T_WEAK: i32 = 11;
 /// A boxed struct or vector value (its layout id is returned by `buke.value_layout`).
 pub const T_VALUE: i32 = 12;
+/// A plain or `@script` class instance.
+pub const T_INSTANCE: i32 = 13;
+/// An internal mutable capture cell.
+pub const T_CELL: i32 = 14;
+
+/// Type-test kind codes for `buke.is_type(value, kind, id)` (matches `metadata::RuntimeType`).
+pub const TY_ANY: i32 = 0;
+pub const TY_NULL: i32 = 1;
+pub const TY_BOOL: i32 = 2;
+pub const TY_INT: i32 = 3;
+pub const TY_FLOAT: i32 = 4;
+pub const TY_STR: i32 = 5;
+pub const TY_BYTES: i32 = 6;
+pub const TY_LIST: i32 = 7;
+pub const TY_DICT: i32 = 8;
+pub const TY_ENTITY: i32 = 9;
+pub const TY_CALLABLE: i32 = 10;
+pub const TY_VALUE: i32 = 11;
+pub const TY_OPT_VALUE: i32 = 12;
+pub const TY_CLASS: i32 = 13;
 
 /// Start of the 8 KiB raw lane transfer buffer: `0x0500 ..= 0x24FF`.
 pub const LANE_BUF_PTR: u64 = 0x0500;
@@ -272,7 +292,24 @@ macro_rules! define_host_funcs {
 ///
 /// Modules importing any function listed here without valid v2 metadata are refused before
 /// installation; extend alongside [`HOST_FUNCS`].
-pub const META_REQUIRED_FUNCS: &[&str] = &["value_box", "value_unpack", "value_marshal", "get_attr", "with_attr"];
+pub const META_REQUIRED_FUNCS: &[&str] = &[
+    "value_box",
+    "value_unpack",
+    "value_marshal",
+    "get_attr",
+    "with_attr",
+    "new_obj",
+    "get_slot",
+    "set_slot",
+    "set_attr",
+    "is_instance",
+    "is_type",
+    "resolve_method",
+    "bind_method",
+    "closure_new",
+    "resolve_call",
+    "resolve_attr_call",
+];
 
 /// Whether `buke.<name>` requires `BKRM` v2 runtime metadata (checks [`META_REQUIRED_FUNCS`]).
 #[inline]
@@ -343,6 +380,23 @@ define_host_funcs! {
     "value_marshal", &[A, A, A], &[I], 0;
     "get_attr", &[A, I], &[A], 0b001;
     "with_attr", &[A, I, A], &[A], 0b001;
+    // B3.2/B3.3 objects, closures and dynamic calls (appended so earlier indices stay put)
+    "new_obj", &[I], &[A], 0b001;
+    "get_slot", &[A, I], &[A], 0b001;
+    "set_slot", &[A, I, A], &[], 0;
+    "set_attr", &[A, I, A], &[], 0;
+    "is_instance", &[A, I], &[I], 0;
+    "is_type", &[A, I, I], &[I], 0;
+    "resolve_method", &[A, I], &[I], 0;
+    "bind_method", &[A, I], &[A], 0b001;
+    "cell_new", &[A], &[A], 0b001;
+    "cell_get", &[A], &[A], 0b001;
+    "cell_set", &[A, A], &[], 0;
+    "closure_new", &[I, I], &[A], 0b001;
+    "closure_set", &[A, I, A], &[], 0;
+    "closure_get", &[A, I], &[A], 0b001;
+    "resolve_call", &[A, I], &[I, A], 0b010;
+    "resolve_attr_call", &[A, I, I], &[I, A], 0b010;
 }
 
 /// `buke.trap` codes: failures of generated code that have no host function with a fitting
@@ -500,7 +554,7 @@ mod tests {
 
     #[test]
     fn host_table() {
-        assert_eq!(HOST_FUNCS.len(), 51);
+        assert_eq!(HOST_FUNCS.len(), 67);
         let mut names: Vec<_> = HOST_FUNCS.iter().map(|d| d.name).collect();
         names.sort_unstable();
         names.dedup();
@@ -571,6 +625,22 @@ mod tests {
             "value_marshal",
             "get_attr",
             "with_attr",
+            "new_obj",
+            "get_slot",
+            "set_slot",
+            "set_attr",
+            "is_instance",
+            "is_type",
+            "resolve_method",
+            "bind_method",
+            "cell_new",
+            "cell_get",
+            "cell_set",
+            "closure_new",
+            "closure_set",
+            "closure_get",
+            "resolve_call",
+            "resolve_attr_call",
         ];
         fn expected_result_is_any(name: &str, j: usize) -> bool {
             matches!(
@@ -598,9 +668,16 @@ mod tests {
                         | "dict_keys"
                         | "value_box"
                         | "get_attr"
-                        | "with_attr",
+                        | "with_attr"
+                        | "new_obj"
+                        | "get_slot"
+                        | "bind_method"
+                        | "cell_new"
+                        | "cell_get"
+                        | "closure_new"
+                        | "closure_get",
                     0
-                ) | ("binop" | "unop", 1)
+                ) | ("binop" | "unop" | "resolve_call" | "resolve_attr_call", 1)
                     | ("dict_iter_at", 1 | 2)
             )
         }

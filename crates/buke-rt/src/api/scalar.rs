@@ -39,7 +39,7 @@ pub(super) fn register_scalars<H: BukeHost + 'static>(r: &mut HostRegistry<H>) -
     reg(
         r,
         "type_of",
-        "The type code of `a`: 0 null, 1 bool, 2 int, 3 float, 4 str, 5 bytes, 6 list, 7 dict, 8 entity, 9 symbol, 10 func, 11 weak (a dead weak reads as null), 12 value.",
+        "The type code of `a`: 0 null, 1 bool, 2 int, 3 float, 4 str, 5 bytes, 6 list, 7 dict, 8 entity, 9 symbol, 10 func, 11 weak (a dead weak reads as null), 12 value, 13 instance, 14 cell.",
         &[("a", T::I64)],
         &[("code", T::I32)],
         |c, a, res| {

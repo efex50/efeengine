@@ -64,5 +64,5 @@ mod tests;
 pub use api::{DEFAULT_OWNER, NS, NS_VERSION, register, register_with_owner};
 pub use buke::abi::*;
 pub use gc::{gather_roots, gc_at_yield};
-pub use heap::{BukeHeap, BukeQuota, BukeStats, DictEntry, DictKey, DictObj, HeapObj, OUTPUT_CAP};
+pub use heap::{BukeHeap, BukeQuota, BukeStats, ClassEntry, ClassTables, DictEntry, DictKey, DictObj, HeapObj, InspectTarget, OUTPUT_CAP};
 pub use host::{BukeHost, drive_gc};
