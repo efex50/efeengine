@@ -52,8 +52,8 @@ pub(super) fn lower_class(c: ClassDecl, ids: &mut Ids, diags: &mut Vec<Diagnosti
             other => diags.push(Diagnostic::error(d.span, format!("unknown decorator `@{other}`"))),
         }
     }
-    if c.decorators.is_empty() {
-        diags.push(Diagnostic::error(c.name.span, "classes without a decorator are not supported yet (use `@script`)"));
+    if let Some(base) = &c.base {
+        diags.push(Diagnostic::error(base.span, "`@script` classes do not support inheritance"));
     }
     if diags.len() > errs_before {
         return None;
@@ -353,12 +353,17 @@ fn rewrite_expr(e: &mut Expr, cx: &mut Cx) {
             }
             ExprKind::FStr(parts)
         }
+        ExprKind::TypeTest { mut value, target, negated } => {
+            rewrite_expr(&mut value, cx);
+            ExprKind::TypeTest { value, target, negated }
+        }
         other @ (ExprKind::Int(_)
         | ExprKind::Float(_)
         | ExprKind::Str(_)
         | ExprKind::Bool(_)
         | ExprKind::Null
         | ExprKind::Name(_)
+        | ExprKind::Super
         | ExprKind::Error) => other,
     };
 }

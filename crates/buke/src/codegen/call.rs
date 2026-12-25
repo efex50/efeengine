@@ -125,7 +125,7 @@ impl FnGen<'_, '_, '_> {
                     Type::List(_) => Some(abi::T_LIST),
                     Type::Dict(..) => Some(abi::T_DICT),
                     Type::Entity => Some(abi::T_ENTITY),
-                    Type::Any | Type::Void | Type::Vec2 | Type::VecN(_) | Type::Struct(_) | Type::OptStruct(_) => None,
+                    Type::Any | Type::Void | Type::Vec2 | Type::VecN(_) | Type::Struct(_) | Type::OptStruct(_) | Type::Class(_) => None,
                 };
                 match code {
                     Some(c) => Ok(V::I(self.c64(i64::from(c))?)),

@@ -260,10 +260,12 @@ pub struct Decorator {
     pub span: Span,
 }
 
-/// `@script class Player:` and friends.
+/// `@script class Player:` and friends, and plain `class A:` / `class A(B):`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClassDecl {
     pub name: Ident,
+    /// Optional base class in `class A(B):`.
+    pub base: Option<Ident>,
     /// The decorators in source order (`script`, `component`, `event`, `provide`).
     pub decorators: Vec<Decorator>,
     /// The docstring (a string literal statement first in the body).
@@ -451,6 +453,14 @@ pub enum ExprKind {
     },
     Index(Box<Expr>, Box<Expr>),
     Attr(Box<Expr>, Ident),
+    /// `super`, only valid as the receiver of `super.method(...)` inside a class method.
+    Super,
+    /// `value is T` / `value is not T` (`is null` stays `Binary(BinOp::Is | IsNot, .., Null)`).
+    TypeTest {
+        value: Box<Expr>,
+        target: TypeExpr,
+        negated: bool,
+    },
     /// A construct the parser already reported (an invalid token, a missing operand).
     Error,
 }

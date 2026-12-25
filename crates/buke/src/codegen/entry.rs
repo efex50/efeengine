@@ -77,7 +77,7 @@ impl FnGen<'_, '_, '_> {
                     let flag = if matches!(l.ty, Type::OptStruct(_)) { self.raw()? } else { NOFLAG };
                     Home::Struct(base, crate::num::u16_of(n), flag)
                 }
-                Type::Any | Type::Null | Type::Void | Type::Str | Type::List(_) | Type::Dict(..) => {
+                Type::Any | Type::Null | Type::Void | Type::Str | Type::List(_) | Type::Dict(..) | Type::Class(_) => {
                     if l.is_param && slot < nparams {
                         Home::Any(self.lay.any_base.saturating_add(crate::num::u16_of(slot)))
                     } else {

@@ -32,7 +32,8 @@ fn sample_meta() -> RuntimeMeta {
     let mut layouts = ValueLayout::synthetic_vecs().to_vec();
     layouts.push(ValueLayout::from_struct_desc(&sample_struct_desc()));
 
-    let symbols = vec!["Base".into(), "Derived".into(), "Script".into(), "hp".into(), "pos".into(), "peer".into(), "hit".into()];
+    let symbols =
+        vec!["Base".into(), "Derived".into(), "Script".into(), "hp".into(), "pos".into(), "peer".into(), "hit".into(), "extra".into()];
     let targets = vec![
         CallTarget { function: 10, min_args: 0, max_args: 0, context: ContextKind::None, captures: 0 },
         CallTarget { function: 11, min_args: 1, max_args: 2, context: ContextKind::Receiver, captures: 0 },
@@ -55,8 +56,10 @@ fn sample_meta() -> RuntimeMeta {
             parent: Some(ClassId(0)),
             kind: ClassKind::Plain,
             fields: vec![
-                FieldDesc { name: SymbolId(3), ty: RuntimeType::OptValue(LayoutId(1)), slot: 0 },
-                FieldDesc { name: SymbolId(5), ty: RuntimeType::Class(ClassId(0)), slot: 1 },
+                FieldDesc { name: SymbolId(3), ty: RuntimeType::Int, slot: 0 },
+                FieldDesc { name: SymbolId(4), ty: RuntimeType::Value(LayoutId(3)), slot: 1 },
+                FieldDesc { name: SymbolId(7), ty: RuntimeType::OptValue(LayoutId(1)), slot: 2 },
+                FieldDesc { name: SymbolId(5), ty: RuntimeType::Class(ClassId(0)), slot: 3 },
             ],
             methods: vec![MethodDesc { name: SymbolId(6), slot: 0, target: TargetId(2), declaring_class: ClassId(1) }],
             constructor: TargetId(0),
@@ -232,11 +235,11 @@ fn metadata_rejects_bad_indices() {
     reject(m, "field value layout oob");
 
     let mut m = base.clone();
-    m.classes[1].fields[0].ty = RuntimeType::OptValue(LayoutId(99));
+    m.classes[1].fields[2].ty = RuntimeType::OptValue(LayoutId(99));
     reject(m, "field optvalue layout oob");
 
     let mut m = base.clone();
-    m.classes[1].fields[1].ty = RuntimeType::Class(ClassId(99));
+    m.classes[1].fields[3].ty = RuntimeType::Class(ClassId(99));
     reject(m, "field class oob");
 
     let mut m = base.clone();

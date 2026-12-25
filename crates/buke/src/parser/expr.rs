@@ -7,7 +7,7 @@ impl Parser {
         let tallest =
             |it: &mut dyn Iterator<Item = &Expr>| it.map(|e| self.heights.get(e.id.idx()).copied().unwrap_or(0)).max().unwrap_or(0);
         let below = match &kind {
-            ExprKind::Unary(_, a) | ExprKind::Attr(a, _) => tallest(&mut std::iter::once(&**a)),
+            ExprKind::Unary(_, a) | ExprKind::Attr(a, _) | ExprKind::TypeTest { value: a, .. } => tallest(&mut std::iter::once(&**a)),
             ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => tallest(&mut [&**a, &**b].into_iter()),
             ExprKind::Call { callee, args } => tallest(&mut std::iter::once(&**callee).chain(args.iter().map(|a| &a.value))),
             ExprKind::List(items) => tallest(&mut items.iter()),
@@ -22,6 +22,7 @@ impl Parser {
             | ExprKind::Bool(_)
             | ExprKind::Null
             | ExprKind::Name(_)
+            | ExprKind::Super
             | ExprKind::Error => 0,
         };
         let height = below.saturating_add(1);
@@ -97,6 +98,23 @@ impl Parser {
         })
     }
 
+    /// Whether the token stream after `is` / `is not` starts a type operand rather than a value
+    /// expression. `List[T]` and `Dict[K, V]` are included so the checker can report erased types;
+    /// expressions like `a + b`, `a.b`, `f()` and `a[0]` stay `Binary` so the checker rejects them.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token ends the type name")]
+    fn at_type_operand(&self) -> bool {
+        let Tok::Ident(name) = self.peek() else {
+            return false;
+        };
+        match self.tok_at(1) {
+            Tok::LBracket => matches!(name.as_str(), "List" | "Dict"),
+            Tok::Plus | Tok::Minus | Tok::Star | Tok::Slash | Tok::SlashSlash | Tok::Percent | Tok::StarStar | Tok::LParen | Tok::Dot => {
+                false
+            }
+            _ => true,
+        }
+    }
+
     pub(super) fn cmp_expr(&mut self) -> PResult<Expr> {
         let mut l = self.add_expr()?;
         let mut seen = false;
@@ -109,8 +127,14 @@ impl Parser {
                 self.note(op_span, "comparisons cannot be chained; combine them with `and`");
             }
             seen = true;
-            let r = self.add_expr()?;
-            l = self.binary(op, l, r)?;
+            if matches!(op, BinOp::Is | BinOp::IsNot) && !self.at(&Tok::Null) && self.at_type_operand() {
+                let target = self.type_expr()?;
+                let span = l.span.join(target.span);
+                l = self.mk(span, ExprKind::TypeTest { value: Box::new(l), target, negated: op == BinOp::IsNot })?;
+            } else {
+                let r = self.add_expr()?;
+                l = self.binary(op, l, r)?;
+            }
         }
         Ok(l)
     }
@@ -245,6 +269,7 @@ impl Parser {
             Tok::False => ExprKind::Bool(false),
             Tok::Null => ExprKind::Null,
             Tok::Ident(n) => ExprKind::Name(n),
+            Tok::Super => ExprKind::Super,
             Tok::Error => ExprKind::Error,
             Tok::LParen => {
                 self.bump();

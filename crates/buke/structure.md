@@ -29,12 +29,12 @@ crates/buke/
 │   ├── diag.rs              # `Span`, `Diagnostic`, caret rendering, `BukeError`
 │   ├── fmt_spec.rs          # strict f-string format specifier parser (`[[fill]align][0][width][.precision][type]`, width/precision <= 1000)
 │   ├── lexer/               # indentation-aware lexer (`mod.rs`: tokens and main scanner; `fstr.rs`: f-string scanning; `tests.rs`)
-│   ├── ast.rs               # syntax tree types
-│   ├── parser/              # error-recovering parser (keeps going after a bad statement and reports every error it finds) (`mod.rs`: state and recovery; `stmt.rs`, `expr.rs`)
-│   ├── class/               # lowers classes before checking (`mod.rs`: dispatch and tests; `script.rs`: `@script` to plain functions; `record.rs`: `@component`/`@event` to records; `provide.rs`: `@provide` signatures)
+│   ├── ast.rs               # syntax tree types (including `ClassDecl.base`, `ExprKind::Super`, `ExprKind::TypeTest`)
+│   ├── parser/              # error-recovering parser (keeps going after a bad statement and reports every error it finds) (`mod.rs`: state and recovery; `stmt.rs`: statements, `class A(B):`; `expr.rs`: expressions, `super`, `is`/`is not` type tests)
+│   ├── class/               # class passes before checking (`mod.rs`: dispatch and tests; `plain.rs`: plain-class hierarchy, cycle/depth checks and limits; `script.rs`: `@script` to plain functions; `record.rs`: `@component`/`@event` to records; `provide.rs`: `@provide` signatures)
 │   ├── mod_decls.rs         # a mod's declarations: augmented API index, section 13 interface, `meta.component` records
 │   ├── structs.rs           # engine structs as scalar-replaced value types; the 1 KiB marshal scratch
-│   ├── check/                # resolver and gradual type checker (`Checked`); REPL `SessionEnv` (names and types that survive between inputs) (`mod.rs`, `types.rs`, `fold.rs`, `stmt.rs`, `expr.rs`, `call.rs`)
+│   ├── check/                # resolver and gradual type checker (`Checked`); REPL `SessionEnv` (names and types that survive between inputs) (`mod.rs`, `types.rs`, `classes.rs`: `ClassTable`, flattening, overrides, `super`, `is T`; `fold.rs`, `stmt.rs`, `expr.rs`, `call.rs`)
 │   ├── compile.rs           # `compile` / `compile_with(.., CompileOptions { mod_id }) -> CompiledBuke { module, roots, metadata, components }`; exports `init`, `frame`, one per `@script` class
 │   ├── repl.rs              # `ReplCompiler`, `ReplHost`, `ReplUnit { module, roots, metadata, export }`: the append-only session module
 │   └── codegen/
@@ -57,6 +57,7 @@ crates/buke/
     ├── b2_d3_d4.rs          # B2: `@component` and `@event`
     ├── b2_d5.rs             # B2: `@provide` wrappers and the section 13 interface
     ├── fstring.rs           # f-strings: lexer/parser/checker diagnostics, escapes, nesting, format specs, balanced joins, `@script`, REPL
+    ├── classes_frontend.rs  # P5: plain class parsing, inheritance cycles/limits, overrides, stable parent slots, `super` lexical target, type tests, forged metadata layout checks
     └── repl.rs              # REPL sessions: late binding through the session Dict, state across inputs
 ```
 
@@ -79,5 +80,5 @@ Each is a diagnostic. Nesting of blocks, brackets, prefix operators, `**` and ty
 - wasm check: `cargo check -p buke --target wasm32-unknown-unknown`.
 
 ## Notes
-- The language is at milestone B2 of the phased plan in `buke/buke_lang_en.md` (section 7): no inheritance or plain classes, closures or coroutines yet (B3-B5); `@provide` takes scalars and `str` and returns scalars.
+- The language is at milestone B2 of the phased plan in `buke/buke_lang_en.md` (section 7), plus the B3.2 class frontend (`class A(B):`, `super.method(...)`, `is`/`is not` type tests, `ClassTable` resolution and metadata prefix validation); plain class and type-test codegen are not implemented yet (P7), nor are closures or coroutines (B3-B5); `@provide` takes scalars and `str` and returns scalars.
 - Compiled code runs on the `efevm` interpreter and on `efevm-jit` without changes, since the bytecode is an ordinary `.efvm` module.

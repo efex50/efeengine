@@ -373,7 +373,7 @@ impl FnGen<'_, '_, '_> {
             }
             Type::Struct(n) => self.zero_struct(n, None)?,
             Type::OptStruct(n) => self.zero_struct(n, Some(false))?,
-            Type::Any | Type::Null | Type::Void => V::A(self.boxed_const(&ConstValue::Null)?),
+            Type::Any | Type::Null | Type::Void | Type::Class(_) => V::A(self.boxed_const(&ConstValue::Null)?),
         })
     }
 

@@ -144,31 +144,79 @@ fn validate_class(i: usize, cls: &ClassDesc, meta: &RuntimeMeta, nsym: u32, nlay
     }
 
     let nf = crate::num::u32_of(cls.fields.len());
-    let mut fslots = BTreeSet::new();
+    let mut fnames = BTreeSet::new();
     for (fi, f) in cls.fields.iter().enumerate() {
         if f.name.0 >= nsym {
             return Err(format!("metadata: class {i} field {fi} name symbol {} out of range", f.name.0));
         }
-        if f.slot >= nf || !fslots.insert(f.slot) {
-            return Err(format!("metadata: class {i} field {fi} has invalid or duplicate slot {}", f.slot));
+        if f.slot >= nf || f.slot != crate::num::u32_of(fi) {
+            return Err(format!("metadata: class {i} field {fi} has invalid or out-of-order slot {}", f.slot));
+        }
+        if !fnames.insert(f.name) {
+            return Err(format!("metadata: class {i} field {fi} duplicates field name symbol {}", f.name.0));
         }
         validate_runtime_type(i, fi, f.ty, nlay, ncls)?;
     }
 
     let nm = crate::num::u32_of(cls.methods.len());
-    let mut mslots = BTreeSet::new();
+    let mut mnames = BTreeSet::new();
     for (mi, m) in cls.methods.iter().enumerate() {
         if m.name.0 >= nsym {
             return Err(format!("metadata: class {i} method {mi} name symbol {} out of range", m.name.0));
         }
-        if m.slot >= nm || !mslots.insert(m.slot) {
-            return Err(format!("metadata: class {i} method {mi} has invalid or duplicate slot {}", m.slot));
+        if m.slot >= nm || m.slot != crate::num::u32_of(mi) {
+            return Err(format!("metadata: class {i} method {mi} has invalid or out-of-order slot {}", m.slot));
+        }
+        if !mnames.insert(m.name) {
+            return Err(format!("metadata: class {i} method {mi} duplicates method name symbol {}", m.name.0));
+        }
+        if fnames.contains(&m.name) {
+            return Err(format!("metadata: class {i} method {mi} collides with field name symbol {}", m.name.0));
         }
         if m.target.0 >= ntgt {
             return Err(format!("metadata: class {i} method {mi} target {} out of range", m.target.0));
         }
         if m.declaring_class.0 >= ncls {
             return Err(format!("metadata: class {i} method {mi} declaring_class {} out of range", m.declaring_class.0));
+        }
+    }
+
+    // A child's flattened field and method tables must start with its parent's exact slots,
+    // names and (for fields) runtime types so forged metadata cannot confuse layouts.
+    if let Some(pid) = cls.parent
+        && let Some(parent) = meta.classes.get(crate::num::usize_of(pid.0))
+    {
+        if cls.fields.len() < parent.fields.len() {
+            return Err(format!(
+                "metadata: class {i} has {} fields, fewer than parent {} ({})",
+                cls.fields.len(),
+                pid.0,
+                parent.fields.len()
+            ));
+        }
+        for (fi, pf) in parent.fields.iter().enumerate() {
+            let Some(cf) = cls.fields.get(fi) else {
+                return Err(format!("metadata: class {i} missing inherited field slot {fi}"));
+            };
+            if pf.slot != crate::num::u32_of(fi) || cf.slot != pf.slot || cf.name != pf.name || cf.ty != pf.ty {
+                return Err(format!("metadata: class {i} field slot {fi} does not match parent {} layout", pid.0));
+            }
+        }
+        if cls.methods.len() < parent.methods.len() {
+            return Err(format!(
+                "metadata: class {i} has {} methods, fewer than parent {} ({})",
+                cls.methods.len(),
+                pid.0,
+                parent.methods.len()
+            ));
+        }
+        for (mi, pm) in parent.methods.iter().enumerate() {
+            let Some(cm) = cls.methods.get(mi) else {
+                return Err(format!("metadata: class {i} missing inherited method slot {mi}"));
+            };
+            if pm.slot != crate::num::u32_of(mi) || cm.slot != pm.slot || cm.name != pm.name {
+                return Err(format!("metadata: class {i} method slot {mi} does not match parent {} layout", pid.0));
+            }
         }
     }
     Ok(())
