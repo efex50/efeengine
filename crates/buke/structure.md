@@ -22,8 +22,9 @@ crates/buke/
 ├── Cargo.toml               # package `buke` (edition 2024, v0.1.0), `efevm` dependency
 ├── structure.md             # this file
 ├── src/
-│   ├── lib.rs               # entry points: `compile`, `check_source`, `check_session`, `analyze`; module list and re-exports
+│   ├── lib.rs               # entry points: `compile`, `check_source`, `check_session`, `analyze`, `check_input`; module list and re-exports
 │   ├── abi.rs               # NaN-box `Any` layout, type and operator codes, `RootMaps` (GC root maps), `HOST_FUNCS` (lowered signatures of the 44 `buke.*` host functions), trap codes
+│   ├── completeness.rs      # `InputStatus` and `check_input`: lexer-based completeness and auto-indent check for multi-line REPL input
 │   ├── diag.rs              # `Span`, `Diagnostic`, caret rendering, `BukeError`
 │   ├── lexer.rs             # indentation-aware lexer (INDENT / DEDENT / NEWLINE tokens)
 │   ├── ast.rs               # syntax tree types

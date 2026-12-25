@@ -10,8 +10,10 @@
 pub mod backend;
 pub mod bindings;
 pub mod capture;
+pub mod console;
 pub use efeui_core::css;
 pub mod debug_menu;
+mod debug_types;
 #[cfg(feature = "editor")]
 pub mod editor;
 pub use efeui_core::dom_plan;
