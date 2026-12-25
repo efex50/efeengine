@@ -29,6 +29,8 @@ pub mod prepare;
 pub mod settings;
 #[cfg(feature = "shader-registry")]
 pub mod shader;
+#[cfg(feature = "shader-mods")]
+mod shader_mods;
 
 pub use assets::{AssetState, Assets3D};
 pub use components::{AnimationPlayer, DirectionalLight, MaterialHandle, PointLight, ShadowCaster, ShadowLight};

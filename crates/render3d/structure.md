@@ -31,6 +31,9 @@ The module graph is a DAG; an arrow means "imports".
 | `tests/prepare*.rs`, `tests/plugin*.rs` | | | preparation and plugin |
 | `gpu/**`, `shaders/**` | `ForwardRenderer`, caches, targets, WGSL | contract, settings, prepare | GPU |
 | `tests/gpu*.rs` | | | GPU |
+| `shader/**` | feature `shader-registry`: `ShaderRegistry`, ABI v1 validation, `ShaderFrame` snapshot | components, contract | shader registry |
+| `shader_mods/**` | feature `shader-mods`: strict `[[meta.shader]]` parser, `shaders/` `AssetHandler` with bounded validation cache, `engine.shader` v1 script bridge | shader | shader mods |
+| `tests/shader_*.rs` | | | shader registry / mods |
 
 The "contract" files are shared: a change there is kept additive and reported. New submodules go inside the owner's directory and need no `lib.rs` change. A new
 dependency is a change to `Cargo.toml`. The mod `AssetHandler` (`assets/mod_handler.rs`),

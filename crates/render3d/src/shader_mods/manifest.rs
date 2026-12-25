@@ -1,0 +1,274 @@
+//! Strict parser for `[[meta.shader]]` declarations in a mod manifest (design section 4).
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use efeengine_core::efevm::api::json::Value;
+
+use crate::shader::{MAX_NAME_BYTES, MAX_PARAM_SLOTS, ShaderDesc, ShaderKind, ShaderLimits};
+
+/// Runtime shader ABI version accepted by this renderer.
+pub(crate) const SHADER_ABI_VERSION: u64 = 1;
+
+const ALLOWED_KEYS: &[&str] = &["abi", "name", "kind", "path", "vertex", "fragment", "compute", "order", "params"];
+
+#[derive(Clone, Debug)]
+pub(crate) struct ShaderDecl {
+    pub(crate) name: String,
+    pub(crate) kind: ShaderKind,
+    pub(crate) path: String,
+    pub(crate) vertex: Option<String>,
+    pub(crate) fragment: Option<String>,
+    pub(crate) compute: Option<String>,
+    pub(crate) params: Vec<[f32; 4]>,
+}
+
+impl ShaderDecl {
+    pub(crate) fn to_desc(&self, wgsl: &str) -> ShaderDesc {
+        ShaderDesc {
+            name: self.name.clone(),
+            kind: self.kind,
+            wgsl: Arc::from(wgsl),
+            vertex: self.vertex.clone(),
+            fragment: self.fragment.clone(),
+            compute: self.compute.clone(),
+            params: self.params.clone(),
+        }
+    }
+
+    /// Compare every field that affects validation and initial parameters (using bit equality for floats).
+    pub(crate) fn same_for_cache(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.kind == other.kind
+            && self.path == other.path
+            && self.vertex == other.vertex
+            && self.fragment == other.fragment
+            && self.compute == other.compute
+            && self.params.len() == other.params.len()
+            && self.params.iter().zip(other.params.iter()).all(|(a, b)| a.iter().zip(b.iter()).all(|(x, y)| x.to_bits() == y.to_bits()))
+    }
+}
+
+/// Parse and strictly validate `[[meta.shader]]`. Unrelated keys in `[meta]` are ignored.
+pub(crate) fn parse_shader_decls(meta: Option<&Value>, limits: &ShaderLimits) -> Result<Vec<ShaderDecl>, String> {
+    let Some(meta) = meta else {
+        return Ok(Vec::new());
+    };
+    let Some(raw_list) = meta.get("shader") else {
+        return Ok(Vec::new());
+    };
+    let list = raw_list.as_array().ok_or_else(|| "meta.shader: expected an array of shader tables".to_string())?;
+    if list.len() > limits.max_mod_shaders {
+        return Err(format!("meta.shader: declared {} shaders, limit is {}", list.len(), limits.max_mod_shaders));
+    }
+
+    let mut decls = Vec::with_capacity(list.len());
+    let mut names = HashSet::with_capacity(list.len());
+    let mut paths = HashSet::with_capacity(list.len());
+    for (idx, item) in list.iter().enumerate() {
+        let decl = parse_one(idx, item, limits)?;
+        if !names.insert(decl.name.clone()) {
+            return Err(format!("meta.shader[{idx}]: duplicate shader name `{}`", decl.name));
+        }
+        if !paths.insert(decl.path.clone()) {
+            return Err(format!("meta.shader[{idx}] (`{}`): duplicate shader path `{}`", decl.name, decl.path));
+        }
+        decls.push(decl);
+    }
+    Ok(decls)
+}
+
+fn parse_one(idx: usize, value: &Value, limits: &ShaderLimits) -> Result<ShaderDecl, String> {
+    let entries = value.entries().ok_or_else(|| format!("meta.shader[{idx}]: expected a table"))?;
+    for (key, _) in entries {
+        if !ALLOWED_KEYS.contains(&key.as_str()) {
+            return Err(format!("meta.shader[{idx}]: unknown key `{key}`"));
+        }
+    }
+
+    let name = required_ident(value, idx, "name", "shader")?;
+    let ctx = format!("meta.shader[{idx}] (`{name}`)");
+
+    let abi = value
+        .get("abi")
+        .ok_or_else(|| format!("{ctx}: missing required field `abi`"))?
+        .as_u64()
+        .ok_or_else(|| format!("{ctx}: `abi` must be an integer"))?;
+    if abi != SHADER_ABI_VERSION {
+        return Err(format!("{ctx}: unsupported shader ABI {abi} (expected {SHADER_ABI_VERSION})"));
+    }
+
+    let kind_str = value
+        .get("kind")
+        .ok_or_else(|| format!("{ctx}: missing required field `kind`"))?
+        .as_str()
+        .ok_or_else(|| format!("{ctx}: `kind` must be a string"))?;
+    let order_val = match value.get("order") {
+        Some(v) => {
+            let n = v.as_i64().ok_or_else(|| format!("{ctx}: `order` must be an integer"))?;
+            Some(i16::try_from(n).map_err(|_| format!("{ctx}: `order` {n} is out of range ({}..={})", i16::MIN, i16::MAX))?)
+        }
+        None => None,
+    };
+    let kind = match kind_str {
+        "effect" => ShaderKind::Effect { order: order_val.unwrap_or(0) },
+        "material" => {
+            if order_val.is_some() {
+                return Err(format!("{ctx}: `order` is only allowed when kind = \"effect\""));
+            }
+            ShaderKind::Material
+        }
+        "compute" => {
+            if order_val.is_some() {
+                return Err(format!("{ctx}: `order` is only allowed when kind = \"effect\""));
+            }
+            ShaderKind::Compute
+        }
+        other => {
+            return Err(format!("{ctx}: invalid kind `{other}` (expected \"effect\", \"material\" or \"compute\")"));
+        }
+    };
+
+    let path = value
+        .get("path")
+        .ok_or_else(|| format!("{ctx}: missing required field `path`"))?
+        .as_str()
+        .ok_or_else(|| format!("{ctx}: `path` must be a string"))?;
+    check_shader_path(&ctx, path)?;
+
+    let vertex = optional_ident(value, &ctx, "vertex")?;
+    let fragment = optional_ident(value, &ctx, "fragment")?;
+    let compute = optional_ident(value, &ctx, "compute")?;
+    check_stage_entries(&ctx, kind, vertex.as_deref(), fragment.as_deref(), compute.as_deref())?;
+
+    let params = parse_params(value, &ctx, limits)?;
+
+    Ok(ShaderDecl { name, kind, path: path.to_owned(), vertex, fragment, compute, params })
+}
+
+fn required_ident(obj: &Value, idx: usize, key: &str, label: &str) -> Result<String, String> {
+    let raw = obj
+        .get(key)
+        .ok_or_else(|| format!("meta.shader[{idx}]: missing required field `{key}`"))?
+        .as_str()
+        .ok_or_else(|| format!("meta.shader[{idx}]: `{key}` must be a string"))?;
+    check_ident(&format!("meta.shader[{idx}]"), label, raw)?;
+    Ok(raw.to_owned())
+}
+
+fn optional_ident(obj: &Value, ctx: &str, key: &str) -> Result<Option<String>, String> {
+    let Some(val) = obj.get(key) else {
+        return Ok(None);
+    };
+    let raw = val.as_str().ok_or_else(|| format!("{ctx}: `{key}` must be a string"))?;
+    check_ident(ctx, key, raw)?;
+    Ok(Some(raw.to_owned()))
+}
+
+fn check_ident(ctx: &str, field: &str, s: &str) -> Result<(), String> {
+    if s.is_empty() {
+        return Err(format!("{ctx}: `{field}` must not be empty"));
+    }
+    if s.len() > MAX_NAME_BYTES {
+        return Err(format!("{ctx}: `{field}` is {} bytes, limit is {MAX_NAME_BYTES}", s.len()));
+    }
+    if s.chars().any(char::is_control) {
+        return Err(format!("{ctx}: `{field}` must not contain control characters"));
+    }
+    Ok(())
+}
+
+fn check_shader_path(ctx: &str, path: &str) -> Result<(), String> {
+    if path.chars().any(char::is_control) || path.contains('\\') {
+        return Err(format!("{ctx}: invalid shader path `{path}`"));
+    }
+    let Some(rest) = path.strip_prefix("shaders/") else {
+        return Err(format!("{ctx}: shader path `{path}` must start with `shaders/`"));
+    };
+    if rest.is_empty() || rest.ends_with('/') {
+        return Err(format!("{ctx}: invalid shader path `{path}`"));
+    }
+    for seg in rest.split('/') {
+        if seg.is_empty() || seg == "." || seg == ".." {
+            return Err(format!("{ctx}: invalid segment in shader path `{path}`"));
+        }
+    }
+    if !path.ends_with(".wgsl") {
+        return Err(format!("{ctx}: shader path `{path}` must end with `.wgsl` (packages carry compiled WGSL only)"));
+    }
+    Ok(())
+}
+
+fn check_stage_entries(
+    ctx: &str,
+    kind: ShaderKind,
+    vertex: Option<&str>,
+    fragment: Option<&str>,
+    compute: Option<&str>,
+) -> Result<(), String> {
+    match kind {
+        ShaderKind::Effect { .. } => {
+            if fragment.is_none() {
+                return Err(format!("{ctx}: effect shader must declare a `fragment` entry point"));
+            }
+            if vertex.is_some() {
+                return Err(format!("{ctx}: effect shader must not declare a `vertex` entry point"));
+            }
+            if compute.is_some() {
+                return Err(format!("{ctx}: effect shader must not declare a `compute` entry point"));
+            }
+        }
+        ShaderKind::Material => {
+            if fragment.is_none() {
+                return Err(format!("{ctx}: material shader must declare a `fragment` entry point"));
+            }
+            if compute.is_some() {
+                return Err(format!("{ctx}: material shader must not declare a `compute` entry point"));
+            }
+        }
+        ShaderKind::Compute => {
+            if compute.is_none() {
+                return Err(format!("{ctx}: compute shader must declare a `compute` entry point"));
+            }
+            if vertex.is_some() {
+                return Err(format!("{ctx}: compute shader must not declare a `vertex` entry point"));
+            }
+            if fragment.is_some() {
+                return Err(format!("{ctx}: compute shader must not declare a `fragment` entry point"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn parse_params(obj: &Value, ctx: &str, limits: &ShaderLimits) -> Result<Vec<[f32; 4]>, String> {
+    let Some(raw) = obj.get("params") else {
+        return Ok(Vec::new());
+    };
+    let rows = raw.as_array().ok_or_else(|| format!("{ctx}: `params` must be an array of [x, y, z, w] arrays"))?;
+    let max_slots = limits.max_param_slots.min(MAX_PARAM_SLOTS);
+    if rows.len() > max_slots {
+        return Err(format!("{ctx}: `params` has {} slots, limit is {max_slots}", rows.len()));
+    }
+    let mut out = Vec::with_capacity(rows.len());
+    for (r, row) in rows.iter().enumerate() {
+        let cols = row.as_array().ok_or_else(|| format!("{ctx}: params[{r}] must be an array of 4 numbers"))?;
+        if cols.len() != 4 {
+            return Err(format!("{ctx}: params[{r}] must have 4 numbers, got {}", cols.len()));
+        }
+        let mut slot = [0.0f32; 4];
+        for (c, cell) in cols.iter().enumerate() {
+            let Value::Num(text) = cell else {
+                return Err(format!("{ctx}: params[{r}][{c}] must be a number"));
+            };
+            let parsed = text.parse::<f64>().map_err(|_| format!("{ctx}: params[{r}][{c}] is not a valid number ({text})"))?;
+            let val = parsed as f32;
+            if !val.is_finite() {
+                return Err(format!("{ctx}: params[{r}][{c}] is not a finite float ({text})"));
+            }
+            slot[c] = val;
+        }
+        out.push(slot);
+    }
+    Ok(out)
+}

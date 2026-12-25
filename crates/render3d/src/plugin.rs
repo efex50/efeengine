@@ -54,18 +54,79 @@ impl Plugin for Render3DPlugin {
         engine.add_system(Stage::PreUpdate, sync).name("render3d_sync").order(order::EARLY);
         engine.add_system(Stage::PostUpdate, playback::advance_animations).name("render3d_animation");
         engine.add_system(Stage::RenderExtract, scene_extract).name("render3d_extract").order(order::USER + 100);
+        #[cfg(feature = "shader-registry")]
+        {
+            let shaders = crate::shader::ShaderRegistry::default();
+            engine.insert_resource(shaders.clone());
+            engine.add_system(Stage::PostUpdate, shader_system(shaders.clone())).name("render3d_shaders");
+            #[cfg(feature = "shader-mods")]
+            crate::shader_mods::install(engine, shaders.clone());
+            engine.on_graphics_ready(move |engine, mode| graphics_ready(engine, mode, diagnostics, shaders));
+        }
+        #[cfg(not(feature = "shader-registry"))]
         engine.on_graphics_ready(move |engine, mode| graphics_ready(engine, mode, diagnostics));
     }
 }
 
-fn graphics_ready(engine: &mut Engine, mode: GraphicsMode, diagnostics: Diagnostics) {
+fn graphics_ready(
+    engine: &mut Engine,
+    mode: GraphicsMode,
+    diagnostics: Diagnostics,
+    #[cfg(feature = "shader-registry")] shaders: crate::shader::ShaderRegistry,
+) {
     if mode == GraphicsMode::Sdl {
         let status = Render3DStatus::Unavailable("the SDL graphics mode draws 2D only");
         diagnostics.set_status(status.clone());
         engine.insert_resource(status);
+        #[cfg(feature = "shader-registry")]
+        shaders.set_supported(false);
         global_warn("3D is not available in the SDL graphics mode; meshes are not drawn");
     } else {
         engine.set_renderer_3d(ForwardRenderer::new(diagnostics));
+    }
+}
+
+/// Drains queued shader denial reports once each into `global_warn`, gives every enabled material
+/// shader a standalone fallback material in [`Assets3D`], and releases handles whose shader is gone.
+#[cfg(feature = "shader-registry")]
+fn shader_system(shaders: crate::shader::ShaderRegistry) -> impl FnMut(&mut Ctx<'_>) + 'static {
+    let mut owned: Vec<(crate::shader::ShaderId, MaterialHandle)> = Vec::new();
+    let mut failed_warned: Vec<crate::shader::ShaderId> = Vec::new();
+    move |cx| {
+        for report in shaders.drain_reports() {
+            global_warn(&report);
+        }
+        let Some(assets) = cx.resources.get_mut::<Assets3D>() else { return };
+        let (needing, gone) = shaders.sync_materials(&owned);
+        if !gone.is_empty() {
+            owned.retain(|&(id, handle)| {
+                if gone.contains(&id) {
+                    assets.remove_material(handle);
+                    false
+                } else {
+                    true
+                }
+            });
+            failed_warned.retain(|id| !gone.contains(id));
+        }
+        for id in needing {
+            if failed_warned.contains(&id) {
+                continue;
+            }
+            match assets.add_material(crate::contract::MaterialAsset::default()) {
+                Ok(handle) => {
+                    if shaders.set_material(id, handle) {
+                        owned.push((id, handle));
+                    } else {
+                        assets.remove_material(handle);
+                    }
+                }
+                Err(e) => {
+                    failed_warned.push(id);
+                    global_warn(&format!("3D: could not allocate fallback material for shader {id}: {e}"));
+                }
+            }
+        }
     }
 }
 
@@ -101,9 +162,35 @@ mod tests {
     fn sdl_mode_is_reported_unavailable() {
         let mut engine = engine();
         let diagnostics = engine.resources().get::<Diagnostics>().unwrap().clone();
-        graphics_ready(&mut engine, GraphicsMode::Sdl, diagnostics.clone());
+        #[cfg(feature = "shader-registry")]
+        let shaders = engine.resources().get::<crate::shader::ShaderRegistry>().unwrap().clone();
+        graphics_ready(
+            &mut engine,
+            GraphicsMode::Sdl,
+            diagnostics.clone(),
+            #[cfg(feature = "shader-registry")]
+            shaders.clone(),
+        );
         assert!(matches!(diagnostics.status(), Render3DStatus::Unavailable(_)));
         assert!(matches!(*engine.resources().get::<Render3DStatus>().unwrap(), Render3DStatus::Unavailable(_)));
+        #[cfg(feature = "shader-registry")]
+        {
+            let id = shaders
+                .register(
+                    "test",
+                    crate::shader::ShaderDesc {
+                        name: "fx".into(),
+                        kind: crate::shader::ShaderKind::Effect { order: 0 },
+                        wgsl: std::sync::Arc::from("@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }"),
+                        vertex: None,
+                        fragment: Some("fs_main".into()),
+                        compute: None,
+                        params: Vec::new(),
+                    },
+                )
+                .unwrap();
+            assert_eq!(shaders.enable(id), crate::shader::ShaderStatus::Unsupported);
+        }
     }
 
     #[test]
