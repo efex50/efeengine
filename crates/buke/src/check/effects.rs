@@ -172,8 +172,12 @@ impl Checker<'_> {
         graph.build(program);
         let suspend_w = graph.propagate(true);
         let spawn_w = graph.propagate(false);
+        let recorded = if self.trace.is_some() { Some(graph.collect_trace(&suspend_w, &spawn_w)) } else { None };
         let mut reports: Vec<(Span, String)> = Vec::new();
         graph.check_roots(program, &suspend_w, &spawn_w, &mut reports);
+        if let (Some(trace), Some(effects)) = (self.trace.as_mut(), recorded) {
+            trace.effects = effects;
+        }
         for (sp, msg) in reports {
             self.error(sp, msg);
         }
@@ -298,6 +302,44 @@ impl EffectGraph<'_, '_> {
                 self.reverse.entry(callee).or_default().push((caller, call_span));
             }
         }
+    }
+
+    fn effect_key(node: EffectNode) -> TraceEffectKey {
+        match node {
+            EffectNode::TopLevel => TraceEffectKey::TopLevel,
+            EffectNode::Func(i) => TraceEffectKey::Func(crate::num::u32_of(i)),
+            EffectNode::Closure(cid) => TraceEffectKey::Closure(cid),
+            EffectNode::ClassField(cid, slot) => TraceEffectKey::ClassField(cid, slot),
+            EffectNode::ClassCtor(cid) => TraceEffectKey::ClassCtor(cid),
+            EffectNode::ClassInit(cid) => TraceEffectKey::ClassInit(cid),
+            EffectNode::ClassMethod(cid, slot) => TraceEffectKey::ClassMethod(cid, slot),
+        }
+    }
+
+    fn collect_trace(
+        &self,
+        suspend_w: &HashMap<EffectNode, Witness>,
+        spawn_w: &HashMap<EffectNode, Witness>,
+    ) -> BTreeMap<TraceEffectKey, TraceEffectInfo> {
+        let mut out = BTreeMap::new();
+        for (&node, info) in &self.nodes {
+            let sw = suspend_w.get(&node);
+            let pw = spawn_w.get(&node);
+            let suspend_chain = sw.map(|w| self.format_chain(node, None, suspend_w, "await", *w));
+            let spawn_chain = pw.map(|w| self.format_chain(node, None, spawn_w, "spawn_task", *w));
+            out.insert(
+                Self::effect_key(node),
+                TraceEffectInfo {
+                    direct_suspend: info.direct_suspend.is_some(),
+                    direct_spawn: info.direct_spawn.is_some(),
+                    may_suspend: sw.is_some(),
+                    may_spawn: pw.is_some(),
+                    suspend_chain,
+                    spawn_chain,
+                },
+            );
+        }
+        out
     }
 
     fn propagate(&self, suspend: bool) -> HashMap<EffectNode, Witness> {

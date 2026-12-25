@@ -181,6 +181,8 @@ engine runs them in its script system (`crates/core`, `engine::scripting`). Host
 registered in one `HostRegistry`, and that registry is the only way to make a function callable.
 The registry is also written out as the API index, a JSON `.efapi` file. The index is the
 contract between the game, the assembler (`efescript build --api`) and the editor (`efescript lsp --api`).
+Without `--api`, the Büke language server checks ordinary Büke, the prelude (`map`, `filter`, `sorted`)
+and standalone `std.*` namespaces while suppressing cascading unresolved-engine diagnostics.
 
 ```sh
 cargo xtask api-export script_demo                    # writes target/efapi/script_demo.efapi

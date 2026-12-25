@@ -41,6 +41,7 @@ mod effects;
 mod expr;
 mod fold;
 mod stmt;
+mod trace;
 mod type_test;
 mod types;
 
@@ -48,12 +49,30 @@ pub use capture::*;
 pub use class_table::*;
 pub use effects::AwaitKind;
 use fold::*;
+pub use trace::*;
 pub use types::*;
 
 /// Checks a parsed program. Always returns a (best effort) `Checked`; the program is fine to
 /// compile only if no returned diagnostic is an error. With `session` the program is a REPL
 /// input: top-level `var`/`const`/`func` define late-bound session names.
 pub fn check_program(program: Program, api: &ApiIndex, session: Option<&SessionEnv>) -> (Checked, Vec<Diagnostic>) {
+    let (checked, diags, _) = check_program_inner(program, api, session, false);
+    (checked, diags)
+}
+
+/// Checks a parsed program and also returns extra semantic facts (effects and branch narrowing)
+/// used by [`crate::analysis`].
+pub fn check_program_with_trace(program: Program, api: &ApiIndex, session: Option<&SessionEnv>) -> (Checked, Vec<Diagnostic>, CheckTrace) {
+    let (checked, diags, trace) = check_program_inner(program, api, session, true);
+    (checked, diags, trace.unwrap_or_default())
+}
+
+fn check_program_inner(
+    program: Program,
+    api: &ApiIndex,
+    session: Option<&SessionEnv>,
+    record_trace: bool,
+) -> (Checked, Vec<Diagnostic>, Option<CheckTrace>) {
     let n = crate::num::usize_of(program.node_count);
     let seeded_classes = session.map_or_else(ClassTable::default, |s| s.classes.clone());
     let class_base = crate::num::u32_of(seeded_classes.classes.len());
@@ -100,6 +119,7 @@ pub fn check_program(program: Program, api: &ApiIndex, session: Option<&SessionE
         checking_prelude: false,
         uses_tasks: false,
         awaits: HashMap::new(),
+        trace: record_trace.then(CheckTrace::default),
     };
     ck.run(&program);
     let mut diags = ck.diags;
@@ -128,7 +148,7 @@ pub fn check_program(program: Program, api: &ApiIndex, session: Option<&SessionE
         session_defs: ck.session_defs,
         session: ck.is_session,
     };
-    (checked, diags)
+    (checked, diags, ck.trace)
 }
 
 #[derive(Clone, Debug)]
@@ -164,11 +184,20 @@ struct Ctx {
     in_func: bool,
     loops: u32,
     current_class: Option<crate::metadata::ClassId>,
+    owner: TraceOwner,
 }
 
 impl Ctx {
     fn top() -> Ctx {
-        Ctx { locals: Vec::new(), ret: Type::Any, ret_declared: false, in_func: false, loops: 0, current_class: None }
+        Ctx {
+            locals: Vec::new(),
+            ret: Type::Any,
+            ret_declared: false,
+            in_func: false,
+            loops: 0,
+            current_class: None,
+            owner: TraceOwner::TopLevel,
+        }
     }
 }
 
@@ -237,6 +266,7 @@ struct Checker<'a> {
     checking_prelude: bool,
     uses_tasks: bool,
     awaits: HashMap<ExprId, AwaitKind>,
+    trace: Option<CheckTrace>,
 }
 
 impl Checker<'_> {

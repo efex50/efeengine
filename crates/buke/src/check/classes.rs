@@ -568,7 +568,7 @@ impl Checker<'_> {
                 && init.has_own_init
                 && let Some(m) = decl.methods.get(init.method_index)
             {
-                let locals = self.check_method_body(cid, parent_id, m, &init.params, &Type::Any, false, true);
+                let locals = self.check_method_body(cid, parent_id, m, &init.params, &Type::Any, false, None);
                 if let Some(ri) = self.classes.classes.get_mut(idx).and_then(|c| c.init.as_mut()) {
                     ri.locals = locals;
                 }
@@ -578,7 +578,7 @@ impl Checker<'_> {
                     continue;
                 }
                 let Some(m) = decl.methods.get(rm.method_index) else { continue };
-                let locals = self.check_method_body(cid, parent_id, m, &rm.params, &rm.ret, rm.ret_declared, false);
+                let locals = self.check_method_body(cid, parent_id, m, &rm.params, &rm.ret, rm.ret_declared, Some(rm.slot));
                 if let Some(dst) = self.classes.classes.get_mut(idx).and_then(|c| c.methods.get_mut(crate::num::usize_of(rm.slot))) {
                     dst.locals = locals;
                 }
@@ -595,11 +595,13 @@ impl Checker<'_> {
         params: &[ParamInfo],
         ret: &Type,
         ret_declared: bool,
-        is_init: bool,
+        method_slot: Option<u32>,
     ) -> Vec<LocalInfo> {
+        let is_init = method_slot.is_none();
+        let owner = method_slot.map_or(TraceOwner::ClassInit(cid), |slot| TraceOwner::ClassMethod(cid, slot));
         let prev = std::mem::replace(
             &mut self.ctx,
-            Ctx { locals: Vec::new(), ret: ret.clone(), ret_declared, in_func: true, loops: 0, current_class: Some(cid) },
+            Ctx { locals: Vec::new(), ret: ret.clone(), ret_declared, in_func: true, loops: 0, current_class: Some(cid), owner },
         );
         let prev_narrow = std::mem::take(&mut self.narrowed);
         let prev_scopes = std::mem::take(&mut self.scopes);

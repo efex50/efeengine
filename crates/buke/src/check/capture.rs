@@ -398,7 +398,15 @@ impl Checker<'_> {
         let current_class = self.ctx.current_class;
         let saved_ctx = std::mem::replace(
             &mut self.ctx,
-            Ctx { locals: Vec::new(), ret: ret.clone(), ret_declared, in_func: true, loops: 0, current_class },
+            Ctx {
+                locals: Vec::new(),
+                ret: ret.clone(),
+                ret_declared,
+                in_func: true,
+                loops: 0,
+                current_class,
+                owner: TraceOwner::Closure(cid),
+            },
         );
         let saved_narrow = std::mem::take(&mut self.narrowed);
         let scope_base = self.scopes.len();

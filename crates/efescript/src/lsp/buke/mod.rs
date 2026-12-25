@@ -1,25 +1,39 @@
-//! The Büke adapter of the language server: per-document state (kept from the last text that
-//! parsed), diagnostics, and the queries of [`query`].
+//! The Büke adapter of the language server: per-document state backed by the compiler-owned
+//! [`buke::analysis::SemanticIndex`], diagnostics, completion, hover, definition, signature help
+//! and document symbols.
 
-mod index;
+mod completion;
+mod format;
 mod query;
+mod resolve;
 
 use super::text;
-use buke::diag::{Diagnostic, Severity, Span};
+use buke::analysis::{self, SemanticIndex};
+use buke::diag::{Severity, Span};
 use efevm::api::ApiIndex;
-use index::Index;
 use serde_json::{json, Value};
 use std::path::Path;
+use std::sync::OnceLock;
 
-pub use query::{completion, definition, document_symbols, hover, signature_help};
+pub use completion::completion;
+pub use format::document_symbols;
+pub use query::{definition, hover, signature_help};
+
+/// Lazily constructed standalone `std.*` API index used when no engine `.efapi` is supplied.
+fn standalone_api() -> &'static ApiIndex {
+    static STANDALONE: OnceLock<ApiIndex> = OnceLock::new();
+    STANDALONE.get_or_init(|| crate::run_buke::standalone_api(None).unwrap_or_default())
+}
 
 /// What is kept of the last analysis of a document.
 #[derive(Default)]
 pub struct State {
-    index: Index,
+    semantic: SemanticIndex,
     /// The API index plus the module's own declarations, when the two differ.
     local_api: Option<ApiIndex>,
-    /// The index comes from the current text (else from the last one that parsed).
+    /// True when `local_api` was derived from a server-supplied engine `.efapi` index.
+    used_server_api: bool,
+    /// The semantic index comes from the current text (else from the last one that parsed).
     fresh: bool,
     parsed_once: bool,
 }
@@ -51,22 +65,25 @@ fn manifest_id(text: &str) -> Option<String> {
 }
 
 impl State {
-    /// Analyses `text` and returns its diagnostics. Without an API index only syntax is
-    /// reported: every engine name would be unknown.
+    /// Analyses `text` against the engine API index (or the standalone `std.*` index when none
+    /// is supplied, suppressing cascading unresolved-engine diagnostics).
     pub fn update(&mut self, text: &str, api: Option<&ApiIndex>, mod_id: Option<&str>) -> Vec<Value> {
-        let parsed = buke::parser::parse(text);
-        let parses = !parsed.diagnostics.iter().any(Diagnostic::is_error);
-        let (diagnostics, checked, local_api) = match api {
-            Some(api) => {
-                let (a, local) = buke::analyze_module(text, api, mod_id);
-                (a.diagnostics, a.checked, local)
-            }
-            None => (parsed.diagnostics, None, None),
+        let active = match api {
+            Some(a) => a,
+            None => standalone_api(),
+        };
+        let res = analysis::analyze_module(text, active, mod_id);
+        let parses = !res.has_parse_error;
+        let diagnostics = if api.is_none() {
+            analysis::filter_missing_engine_diagnostics(res.diagnostics, &res.index.engine_aliases)
+        } else {
+            res.diagnostics
         };
         self.fresh = parses;
         if parses || !self.parsed_once {
-            self.index = Index::build(text, &parsed.program, checked.as_ref());
-            self.local_api = local_api;
+            self.semantic = res.index;
+            self.local_api = res.local_api;
+            self.used_server_api = api.is_some();
             self.parsed_once |= parses;
         }
         let lines = text::lines(text);
@@ -79,14 +96,31 @@ impl State {
             .collect()
     }
 
-    fn api<'a>(&'a self, server: Option<&'a ApiIndex>) -> Option<&'a ApiIndex> {
-        // `server` first decides availability: a removed index must not stay in use.
-        server.map(|s| self.local_api.as_ref().unwrap_or(s))
+    pub(super) fn api<'a>(&'a self, server: Option<&'a ApiIndex>) -> &'a ApiIndex {
+        match server {
+            Some(s) => {
+                if self.used_server_api {
+                    self.local_api.as_ref().unwrap_or(s)
+                } else {
+                    s
+                }
+            }
+            None => {
+                if self.used_server_api {
+                    standalone_api()
+                } else {
+                    match self.local_api.as_ref() {
+                        Some(a) => a,
+                        None => standalone_api(),
+                    }
+                }
+            }
+        }
     }
 }
 
 /// The LSP range of a Büke span (columns count characters).
-fn range(lines: &[&str], s: Span) -> Value {
+pub(super) fn range(lines: &[&str], s: Span) -> Value {
     if s.line == 0 {
         return text::range_json(0, 0, 0, 0);
     }
