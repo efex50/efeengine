@@ -23,22 +23,27 @@ crates/buke/
 ├── structure.md             # this file
 ├── src/
 │   ├── lib.rs               # entry points: `compile`, `check_source`, `check_session`, `analyze`, `check_input`; module list and re-exports
-│   ├── abi.rs               # NaN-box `Any` layout, type and operator codes, `RootMaps` (GC root maps), `HOST_FUNCS` (lowered signatures of the 45 `buke.*` host functions), trap codes
+│   ├── abi.rs               # NaN-box `Any` layout, type and operator codes, `RootMaps` (GC root maps), `HostFuncDesc` / `HOST_FUNCS` / `HOST_FUNC_SIGS` (lowered signatures and result-root masks of the 45 `buke.*` host functions), trap codes
+│   ├── metadata/            # shared runtime/debug metadata below `check` and `codegen` (`mod.rs`: ID newtypes, `RuntimeMeta`, `ValueLayout` for `Vec2`/`Vec3`/`Vec4` and `StructDesc`, `ClassDesc`, `CallTarget`, `DebugInfo`; `codec.rs`: `BKRM` v1/v2 encoder/decoder; `validate.rs`: bounds and class-graph checks)
 │   ├── completeness.rs      # `InputStatus` and `check_input`: lexer-based completeness and auto-indent check for multi-line REPL input
 │   ├── diag.rs              # `Span`, `Diagnostic`, caret rendering, `BukeError`
 │   ├── fmt_spec.rs          # strict f-string format specifier parser (`[[fill]align][0][width][.precision][type]`, width/precision <= 1000)
-│   ├── lexer.rs             # indentation-aware lexer (INDENT / DEDENT / NEWLINE and f-string tokens)
+│   ├── lexer/               # indentation-aware lexer (`mod.rs`: tokens and main scanner; `fstr.rs`: f-string scanning; `tests.rs`)
 │   ├── ast.rs               # syntax tree types
 │   ├── parser/              # error-recovering parser (keeps going after a bad statement and reports every error it finds) (`mod.rs`: state and recovery; `stmt.rs`, `expr.rs`)
-│   ├── class.rs             # lowers classes before checking: `@script` to plain functions, `@component`/`@event` to records, `@provide` signatures
+│   ├── class/               # lowers classes before checking (`mod.rs`: dispatch and tests; `script.rs`: `@script` to plain functions; `record.rs`: `@component`/`@event` to records; `provide.rs`: `@provide` signatures)
 │   ├── mod_decls.rs         # a mod's declarations: augmented API index, section 13 interface, `meta.component` records
 │   ├── structs.rs           # engine structs as scalar-replaced value types; the 1 KiB marshal scratch
 │   ├── check/                # resolver and gradual type checker (`Checked`); REPL `SessionEnv` (names and types that survive between inputs) (`mod.rs`, `types.rs`, `fold.rs`, `stmt.rs`, `expr.rs`, `call.rs`)
-│   ├── compile.rs           # `compile` / `compile_with(.., CompileOptions { mod_id }) -> CompiledBuke { module, roots, components }`; exports `init`, `frame`, one per `@script` class
-│   ├── repl.rs              # `ReplCompiler`, `ReplHost`, `ReplUnit`: the append-only session module
+│   ├── compile.rs           # `compile` / `compile_with(.., CompileOptions { mod_id }) -> CompiledBuke { module, roots, metadata, components }`; exports `init`, `frame`, one per `@script` class
+│   ├── repl.rs              # `ReplCompiler`, `ReplHost`, `ReplUnit { module, roots, metadata, export }`: the append-only session module
 │   └── codegen/
-│       ├── mod.rs           # function lowering driver, two register pools, root maps recorded at every call site
+│       ├── mod.rs           # `FnGen` core, two register pools, root maps recorded at every call site
+│       ├── shared.rs        # `TypeTable`, `ImportSet`, `StrPool`, `ReplCx`, `Shared`
+│       ├── entry.rs         # function driver and entry-point lowering (`user`, `init`, `frame`, `@script`, `@provide`, REPL eval)
 │       ├── expr.rs          # expression lowering
+│       ├── fstr.rs          # f-string and value-formatting lowering
+│       ├── call.rs          # built-in and method call lowering
 │       ├── stmt.rs          # statement lowering (`if`, `while`, `for`, `match`, `return`)
 │       ├── binder.rs        # struct values and the `world.*` / `events.*` binder
 │       └── ops.rs           # operators: NaN canonicalization of float results, inline integer-overflow checks

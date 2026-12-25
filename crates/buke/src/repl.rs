@@ -15,6 +15,7 @@ use crate::check::{ConstValue, SessionDefKind, SessionEnv};
 use crate::codegen::{self, Body, FuncOut, ImportSet, ReplCx, Shared, StrPool, TypeTable};
 use crate::compile::{add_sites, api_ref, internal_error, patch_calls};
 use crate::diag::{BukeError, Diagnostic};
+use crate::metadata::RuntimeMeta;
 use efevm::{ApiIndex, EventRef, Export, ExportKind, FuncLines, Function, Import, Lines, MemoryType, Module, ModuleData, Names};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -36,6 +37,8 @@ pub struct ReplUnit {
     pub module: Module,
     /// The GC root maps of the whole session module.
     pub roots: Arc<RootMaps>,
+    /// Shared compiler metadata for the whole session module so far.
+    pub metadata: Arc<RuntimeMeta>,
     /// The export that runs this input: `$repl_eval_<k>: () -> (i64)`; it returns the boxed
     /// value of the last expression statement, or null.
     pub export: String,
@@ -154,7 +157,7 @@ impl ReplCompiler {
         let final_of: HashMap<u32, u32> = (0..nimp).map(|i| (i, i)).collect();
         let nfuncs = ck.funcs.len();
         for (pos, mut out) in outs.into_iter().enumerate() {
-            patch_calls(&mut out, &final_of, nimp.saturating_add(fbase));
+            patch_calls(&mut out, &final_of, nimp.saturating_add(fbase)).map_err(|e| internal_error(src, e))?;
             let findex = nimp.saturating_add(fbase).saturating_add(crate::num::u32_of(pos));
             add_sites(&mut st.roots, findex, &out);
             st.names.funcs.push((findex, out.name.clone()));
@@ -208,7 +211,8 @@ impl ReplCompiler {
         };
         let module = Module::new(md).map_err(|e| internal_error(src, format!("the generated module does not verify: {e}")))?;
         let roots = Arc::new(st.roots.clone());
+        let metadata = Arc::new(RuntimeMeta { roots: st.roots.clone(), ..RuntimeMeta::default() });
         self.state = st;
-        Ok(ReplUnit { module, roots, export })
+        Ok(ReplUnit { module, roots, metadata, export })
     }
 }

@@ -358,7 +358,7 @@ fn unloading_drops_the_heap_and_a_reload_starts_fresh() {
 fn every_host_function_is_registered_with_the_shared_signature() {
     let (e, _) = engine();
     let idx = e.api_index();
-    for (name, params, results) in abi::HOST_FUNCS {
+    for (name, params, results) in abi::HOST_FUNC_SIGS {
         let f = idx.function("buke", name).unwrap_or_else(|| panic!("buke.{name} is not registered"));
         let t = f.func_type();
         assert_eq!((t.params.as_slice(), t.results.as_slice()), (*params, *results), "buke.{name}");
