@@ -1,0 +1,64 @@
+FROM registry.fedoraproject.org/fedora:43
+
+ARG RUST_TOOLCHAIN=nightly
+ARG ACCEPT_LICENSES=0
+ARG CMDLINE_TOOLS_ZIP=commandlinetools-linux-17093898_latest.zip
+ARG CMDLINE_TOOLS_SHA256=c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3
+
+ENV LC_ALL=C \
+    JAVA_HOME=/usr/lib/jvm/java-21-openjdk \
+    ANDROID_HOME=/opt/android-sdk \
+    ANDROID_SDK_ROOT=/opt/android-sdk \
+    ANDROID_NDK_HOME=/opt/android-sdk/ndk/28.2.13676358 \
+    RUSTUP_HOME=/opt/rustup \
+    CARGO_HOME=/opt/cargo-dist \
+    CARGO_TARGET_DIR=/target \
+    HOME=/android-home \
+    PATH=/opt/cargo-dist/bin:/usr/lib/jvm/java-21-openjdk/bin:/opt/android-sdk/cmdline-tools/latest/bin:/opt/android-sdk/platform-tools:/usr/local/bin:/usr/bin:/bin
+
+RUN dnf install -y --setopt=install_weak_deps=False \
+        java-21-openjdk-devel \
+        cmake \
+        ninja-build \
+        gcc \
+        gcc-c++ \
+        pkgconf-pkg-config \
+        SDL3-devel \
+        python3 \
+        curl \
+        unzip \
+        git \
+        ca-certificates \
+    && dnf clean all
+
+RUN curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs \
+        | sh -s -- -y --no-modify-path --profile minimal --default-toolchain "${RUST_TOOLCHAIN}" \
+    && rustup target add aarch64-linux-android x86_64-linux-android
+
+RUN set -eu; \
+    if [ "${ACCEPT_LICENSES}" != "1" ]; then \
+        echo "Android SDK licences were not accepted; rebuild with --build-arg ACCEPT_LICENSES=1 (or pass --accept-licenses to build.py)." >&2; \
+        exit 1; \
+    fi; \
+    mkdir -p "${ANDROID_HOME}/cmdline-tools" /tmp/sdk-dl; \
+    curl -fsSL "https://dl.google.com/android/repository/${CMDLINE_TOOLS_ZIP}" -o "/tmp/sdk-dl/${CMDLINE_TOOLS_ZIP}"; \
+    echo "${CMDLINE_TOOLS_SHA256}  /tmp/sdk-dl/${CMDLINE_TOOLS_ZIP}" | sha256sum -c -; \
+    unzip -q "/tmp/sdk-dl/${CMDLINE_TOOLS_ZIP}" -d /tmp/sdk-dl; \
+    mv /tmp/sdk-dl/cmdline-tools "${ANDROID_HOME}/cmdline-tools/latest"; \
+    rm -rf /tmp/sdk-dl; \
+    (yes || true) | sdkmanager --licenses >/dev/null; \
+    sdkmanager --install \
+        "platform-tools" \
+        "platforms;android-36" \
+        "build-tools;36.0.0" \
+        "ndk;28.2.13676358"; \
+    rm -rf "${ANDROID_HOME}/.temp"; \
+    chmod -R a+rX "${ANDROID_HOME}" "${RUSTUP_HOME}" /opt/cargo-dist
+
+# Keep CARGO_HOME on a mountable volume separate from rustup/cargo binaries in /opt/cargo-dist/bin.
+ENV CARGO_HOME=/cargo
+# sdkmanager left root-owned files in HOME; a new volume copies them
+RUN rm -rf /android-home && mkdir -p /cargo /target /android-home /work && chmod 1777 /cargo /target /android-home
+
+WORKDIR /work
+CMD ["python3", "build.py", "--help"]
