@@ -29,6 +29,9 @@ resolve in this order:
 Natively the content root is the current directory, or the argument of `StoragePlugin::with_root`.
 Paths outside it are plain files. The prefab directory is `prefabs` unless the game set one.
 
+In the browser a bundled scene or prefab must be under `scenes/` or `prefabs/`: the page loads only
+those before the game starts (`templates/web/boot.js`), and a file elsewhere reads as `NotReady`.
+
 ## Saving
 
 `save_scene`, `save_scene_data`, `save_prefab` and `delete_overlay` serialize at once and queue the

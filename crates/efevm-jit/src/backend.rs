@@ -12,7 +12,7 @@ use efevm::{Exit, Instance, Module, Trap};
 
 use crate::compile::{JitCode, JitError, JitOptions, compile};
 use crate::ctx::*;
-use crate::helpers::h_host_call;
+use crate::helpers::{h_host_call, h_interp_call};
 
 static NATIVE_RUNS: AtomicU64 = AtomicU64::new(0);
 static FALLBACKS: AtomicU64 = AtomicU64::new(0);
@@ -84,7 +84,8 @@ impl<H: 'static> Backend<H> for JitBackend<H> {
         let ok = std::ptr::eq(cx.module.data(), self.module.data())
             && cx.module.is_leader(stack.func, stack.pc)
             && outer >= nimports
-            && (outer as usize) < code.entries.len();
+            && (outer as usize) < code.entries.len()
+            && !code.is_interpreted(outer);
         if !ok {
             return run_interpreter(cx, stack, budget);
         }
@@ -130,6 +131,7 @@ impl<H: 'static> Backend<H> for JitBackend<H> {
             table: code.table.as_ptr(),
             table_len: code.table.len() as u64,
             host_call: h_host_call::<H> as *const () as usize,
+            interp_call: h_interp_call::<H> as *const () as usize,
             rt: &mut rt as *mut Rt as *mut c_void,
             resume_inner: 0,
             suspend_kind: 0,

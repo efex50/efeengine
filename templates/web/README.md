@@ -12,8 +12,8 @@ Page shell used by `scripts/web.sh` to publish an example as a wasm web app.
 - `pwa.js`: service worker, install, update, wake lock. `embed.js`, `host.js`: inside a frame.
 - `main.js`: drives start-up (a `CONFIG` object at the top holds the switches):
   1. environment checks (WebAssembly, WebGPU / WebGL2, a package that can run),
-  2. downloads `pkg/<mt|st>/{{CRATE}}_bg.wasm` with a progress bar (Content-Length; indeterminate when
-     it is missing or compressed) and instantiates it through the wasm-bindgen glue,
+  2. downloads `pkg/<mt|st>/{{CRATE}}_bg.wasm` and instantiates it through the wasm-bindgen glue,
+     One progress bar covers this download and the startup content (below), in bytes,
   3. optional "Click to start" overlay, then `__engine_start({ wasmJsPath, ... })`,
   4. error screens, fullscreen, pause on hidden tab.
 - `mods.js`: for games that take mods (`efeengine-storage` `add_mods`): the "Add mod" button, drag
@@ -123,8 +123,13 @@ specific wasm-bindgen binary.
 ## Startup content (`boot.js`)
 
 Before `__engine_start` the page downloads `scenes/`, `prefabs/`, `scripts/*.efvm` and
-`mods/*.efmod` (6 at a time, progress bar, checked against the manifest hashes, 64 MB budget:
-`data-boot-budget="128"` in MB) and sets `window.__efeBoot`:
+`mods/*.efmod` (6 at a time, checked against the manifest hashes, 64 MB budget:
+`data-boot-budget="128"` in MB) and sets `window.__efeBoot`.
+
+The progress bar's total comes from `sizes` in `asset-manifest.json` (`bootProgress`): the wasm
+package plus these files, `assets/` excluded. It does not go back when the second package is tried.
+Without sizes the bar is indeterminate and shows the bytes loaded (a build without startup content
+falls back to the wasm's Content-Length). The object:
 
 | Member | Meaning |
 |---|---|
@@ -152,8 +157,8 @@ against a server without COOP/COEP (Playwright; Firefox needs a display for WebG
 
 ## PWA: offline and updates
 
-The web build writes `asset-manifest.json` (SHA-256 of every served file; not the two workers,
-itself or `_headers`) and stamps its `build_hash` into `sw.js`. `sw.js` caches those files in
+The web build writes `asset-manifest.json` (SHA-256 and size of every served file; not the two
+workers, itself or `_headers`) and stamps its `build_hash` into `sw.js`. `sw.js` caches those files in
 `efe-app:<scope>:<build_hash>`, of the two wasm packages only the one the page asked for
 (`{type: "efe-variant"}`); an update downloads only changed files, then waits. The page shows
 "Update available" and switches on "Reload" (or after all its tabs are closed).

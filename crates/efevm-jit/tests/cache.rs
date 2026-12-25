@@ -65,3 +65,21 @@ fn the_least_recently_used_entry_is_evicted() {
     small.get(&b, &opts).unwrap();
     assert_eq!((small.stats().entries, small.stats().evictions), (1, 1));
 }
+
+#[test]
+fn one_changed_module_byte_gives_new_code() {
+    let (old, new) = (other_module(1), other_module(2));
+    // One constant differs: one byte of code in the encoded module, and the checksum over it.
+    let (a, b) = (old.encode(), new.encode());
+    assert_eq!(a.len(), b.len());
+    let changed = a.iter().zip(&b).filter(|(x, y)| x != y).count();
+    assert!((1..=5).contains(&changed), "{changed} bytes differ");
+    let mut cache = CodeCache::default();
+    let opts = JitOptions::default();
+    for (module, expected) in [(&old, 1), (&new, 2)] {
+        let mut inst = instance(module);
+        cache.enable(&mut inst, &opts).unwrap();
+        assert_eq!(inst.call("main", &[], &mut Hs::default(), u64::MAX), Ok(vec![expected]));
+    }
+    assert_eq!((cache.stats().compiles, cache.stats().hits), (2, 0));
+}

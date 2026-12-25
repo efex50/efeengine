@@ -45,7 +45,11 @@ pub fn emit(module: &Module, prefix: &str) -> Result<Emitted, AotError> {
     let prefix = format!("{prefix}_{}", digest[..12].iter().map(|b| format!("{b:02x}")).collect::<String>());
     let builder = ObjectBuilder::new(isa, prefix.clone(), cranelift_module::default_libcall_names()).map_err(backend)?;
     let mut om = ObjectModule::new(builder);
-    efevm_jit::lower(module, &mut om, &prefix, Linkage::Export).map_err(AotError::Compile)?;
+    let lowered = efevm_jit::lower(module, &mut om, &prefix, Linkage::Export, efevm_jit::MAX_JIT_REGISTERS).map_err(AotError::Compile)?;
+    // A build is strict where the JIT would interpret one function: the author can act on it.
+    if let Some(e) = lowered.interpreted.into_iter().next() {
+        return Err(AotError::Compile(e));
+    }
     let mut product = om.finish();
     // Without this marker GNU ld gives the whole program an executable stack.
     product.object.add_section(Vec::new(), b".note.GNU-stack".to_vec(), cranelift_object::object::SectionKind::Metadata);

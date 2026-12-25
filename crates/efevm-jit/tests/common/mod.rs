@@ -271,7 +271,20 @@ pub fn fuzz_case(seed: u64) -> Result<Outcome, String> {
     fuzz_case_on(seed, env_aot())
 }
 
+/// [`fuzz_case`] on a module split between compiled and interpreted functions, by a register
+/// limit that some but not all of its functions exceed. `None` when they are all the same size.
+pub fn fuzz_case_mixed(seed: u64) -> Option<Result<Outcome, String>> {
+    let case = randmod::gen_case(seed);
+    let regs = || case.module.data().functions.iter().map(|f| u32::from(f.nregs));
+    let (lo, hi) = (regs().min()?, regs().max()?);
+    (lo < hi).then(|| fuzz_case_with(seed, false, randmod::Rng::new(seed).range(lo.into(), u64::from(hi) - 1) as u32))
+}
+
 pub fn fuzz_case_on(seed: u64, aot: bool) -> Result<Outcome, String> {
+    fuzz_case_with(seed, aot, efevm_jit::MAX_JIT_REGISTERS)
+}
+
+fn fuzz_case_with(seed: u64, aot: bool, max_registers: u32) -> Result<Outcome, String> {
     use efevm_jit::OptLevel;
     let mut case = randmod::gen_case(seed);
     let reg = prog::registry();
@@ -281,6 +294,7 @@ pub fn fuzz_case_on(seed: u64, aot: bool) -> Result<Outcome, String> {
         jit: JitOptions {
             verify: seed.is_multiple_of(8),
             opt_level: if case.opt_none { OptLevel::None } else { OptLevel::Speed },
+            max_registers,
             ..JitOptions::default()
         },
         nan: false,

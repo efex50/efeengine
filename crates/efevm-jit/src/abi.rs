@@ -70,6 +70,7 @@ pub fn helper_table_hash() -> [u8; 32] {
         JitCtx::OFF_TABLE,
         JitCtx::OFF_TABLE_LEN,
         JitCtx::OFF_HOST_CALL,
+        JitCtx::OFF_INTERP_CALL,
         JitCtx::OFF_RESUME_INNER,
         std::mem::size_of::<JitCtx>() as i32,
         TableEntry::OFF_CODE,

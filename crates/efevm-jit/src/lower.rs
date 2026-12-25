@@ -114,17 +114,26 @@ pub struct Lowered {
     pub funcs: Vec<FuncId>,
     /// Total machine code size.
     pub code_bytes: usize,
+    /// Functions whose entry hands the call to the interpreter, and why.
+    pub interpreted: Vec<JitError>,
 }
 
 /// Declares and defines every function of `module` in `jm`, as `{prefix}_{index}` with
 /// `linkage`. The only symbols the code imports are those of [`crate::HELPERS`]; `jm`'s ISA
-/// decides the target. A function over [`MAX_JIT_REGISTERS`] refuses the whole module.
-pub fn lower<M: CrModule>(module: &VmModule, jm: &mut M, prefix: &str, linkage: Linkage) -> Result<Lowered, JitError> {
+/// decides the target.
+///
+/// A function over `max_registers` (at most [`MAX_JIT_REGISTERS`]), or one Cranelift fails on,
+/// gets a stub that runs it in the interpreter ([`Lowered::interpreted`]). When that would be
+/// every function of the module, the first error is returned instead.
+pub fn lower<M: CrModule>(module: &VmModule, jm: &mut M, prefix: &str, linkage: Linkage, max_registers: u32) -> Result<Lowered, JitError> {
+    let max_registers = max_registers.min(MAX_JIT_REGISTERS);
     let nimports = module.data().imports.len();
-    for (i, f) in module.data().functions.iter().enumerate() {
-        if u32::from(f.nregs) > MAX_JIT_REGISTERS {
-            return Err(JitError::TooManyRegisters { func: (nimports + i) as u32, nregs: u32::from(f.nregs) });
-        }
+    let too_big = |i: usize, f: &efevm::Function| {
+        (u32::from(f.nregs) > max_registers).then(|| JitError::TooManyRegisters { func: (nimports + i) as u32, nregs: u32::from(f.nregs) })
+    };
+    let refused: Vec<_> = module.data().functions.iter().enumerate().map(|(i, f)| too_big(i, f)).collect();
+    if let (Some(Some(first)), true) = (refused.first(), refused.iter().all(Option::is_some)) {
+        return Err(first.clone());
     }
     if jm.isa().pointer_bits() != 64 {
         return Err(JitError::UnsupportedHost("not a 64-bit target".into()));
@@ -186,7 +195,13 @@ pub fn lower<M: CrModule>(module: &VmModule, jm: &mut M, prefix: &str, linkage: 
         jm.clear_context(&mut ctx);
     }
 
-    for g in nimports..nfuncs {
+    let mut interpreted = Vec::new();
+    for (g, refusal) in (nimports..nfuncs).zip(refused) {
+        if let Some(e) = refusal {
+            code_bytes += interp_stub(jm, &mut ctx, &mut fbc, ids[g], g as u32, &sig_fn)?;
+            interpreted.push(e);
+            continue;
+        }
         ctx.func.signature = sig_fn.clone();
         let f = &data.functions[g - nimports];
         let href = |jm: &mut M, func: &mut ir::Function| HelperRefs {
@@ -207,7 +222,7 @@ pub fn lower<M: CrModule>(module: &VmModule, jm: &mut M, prefix: &str, linkage: 
                 callees.entry(i.a).or_insert_with(|| jm.declare_func_in_func(ids[i.a as usize], &mut ctx.func));
             }
         }
-        {
+        let built = {
             let b = FunctionBuilder::new(&mut ctx.func, &mut fbc);
             let np = infos[g].np as usize;
             let nregs = f.nregs as usize;
@@ -235,14 +250,62 @@ pub fn lower<M: CrModule>(module: &VmModule, jm: &mut M, prefix: &str, linkage: 
                 sites: Vec::new(),
                 idx: 0,
             };
-            c.build(f)?;
-            c.b.finalize(fc);
+            c.build(f).map(|()| c.b.finalize(fc))
+        };
+        match built.and_then(|()| jm.define_function(ids[g], &mut ctx).map_err(|e| cg_err(g as u32, e))) {
+            Ok(()) => {
+                code_bytes += compiled_size(&ctx);
+                jm.clear_context(&mut ctx);
+            }
+            Err(e) => {
+                // An abandoned builder leaves its context dirty.
+                fbc = FunctionBuilderContext::new();
+                jm.clear_context(&mut ctx);
+                code_bytes += interp_stub(jm, &mut ctx, &mut fbc, ids[g], g as u32, &sig_fn)?;
+                interpreted.push(e);
+            }
         }
-        jm.define_function(ids[g], &mut ctx).map_err(|e| cg_err(g as u32, e))?;
-        code_bytes += compiled_size(&ctx);
-        jm.clear_context(&mut ctx);
     }
-    Ok(Lowered { funcs: ids, code_bytes })
+    if interpreted.len() == nfuncs - nimports
+        && let Some(first) = interpreted.first()
+    {
+        return Err(first.clone());
+    }
+    Ok(Lowered { funcs: ids, code_bytes, interpreted })
+}
+
+/// The body of a function that is not compiled: `(ctx, window, mode)` to the context's
+/// `interp_call`. Returns its code size.
+fn interp_stub<M: CrModule>(
+    jm: &mut M,
+    ctx: &mut Context,
+    fbc: &mut FunctionBuilderContext,
+    id: FuncId,
+    g: u32,
+    sig_fn: &Signature,
+) -> Result<usize, JitError> {
+    ctx.func.signature = sig_fn.clone();
+    {
+        let mut b = FunctionBuilder::new(&mut ctx.func, fbc);
+        let e = b.create_block();
+        b.append_block_params_for_function_params(e);
+        b.switch_to_block(e);
+        b.seal_block(e);
+        let (c, w, mode) = (b.block_params(e)[0], b.block_params(e)[1], b.block_params(e)[2]);
+        let target = b.ins().load(I64, MemFlagsData::trusted(), c, JitCtx::OFF_INTERP_CALL);
+        let mut s = sig_fn.clone();
+        s.params = [I64, I32, I64, I32].map(AbiParam::new).to_vec();
+        let s = b.import_signature(s);
+        let func = b.ins().iconst(I32, g as i64);
+        let call = b.ins().call_indirect(s, target, &[c, func, w, mode]);
+        let r = b.inst_results(call)[0];
+        b.ins().return_(&[r]);
+        b.finalize(jm.isa().frontend_config());
+    }
+    jm.define_function(id, ctx).map_err(|e| cg_err(g, e))?;
+    let size = compiled_size(ctx);
+    jm.clear_context(ctx);
+    Ok(size)
 }
 
 /// Per-function code generator.
