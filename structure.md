@@ -17,6 +17,9 @@ efeengine/
 │   ├── web.sh                  thin wrapper around web.py
 │   ├── serve.py                local HTTP server with COOP/COEP headers
 │   ├── remote.py               remote build helper
+│   ├── check_platform_boundary.sh  checks that runtime crates reach the host only through efeengine-platform
+│   ├── check_server_deps.sh    checks that the server build has no sdl3 or wgpu
+│   ├── test_wasm_vm.sh         wasm32 check and tests of efevm
 │   └── sync_efescript.py       efescript sync helper
 ├── templates/web/              page shell copied into every web build (index.html, main.js, sw.js, manifest.webmanifest, icons/, embed.html, _headers)
 ├── crates/
@@ -34,6 +37,12 @@ efeengine/
 │   ├── project/                efeengine-project: `.efproj` XML project format, validation and scaffolding
 │   ├── efevm/                  efevm: v1 core VM (verified `.efvm` modules, register interpreter, fibers, budget, host imports)
 │   ├── efevm-jit/              efevm-jit: optional Cranelift JIT backend for efevm (native only)
+│   ├── efevm-aot/              efevm-aot: build-time AOT compiler for efevm modules (Linux x86-64 native code, J4.3)
+│   ├── efevm-aot-harness/      efevm-aot-harness: test support that loads efevm-aot objects at run time
+│   ├── platform/               efeengine-platform: std-like library (files, network, time, threads, env, processes), native or web
+│   ├── storage/                efeengine-storage: user storage for saved scenes, prefabs, save slots and web mods
+│   ├── net-protocol/           efe-net-protocol: multiplayer wire format (codecs and messages)
+│   ├── multiplayer/            efeengine-multiplayer: replication, prediction, system sides, rooms; TCP, UDP and WebSocket
 │   ├── buke/                   buke: Büke language compiler (lexer, parser, gradual checker, efevm codegen, REPL compiler); wasm32-compatible
 │   ├── efa/                    efa: `.efa` assembler, linker, and mod-folder builder (optional `.wasm` translation)
 │   ├── efemod/                 efemod: `.efmod` mod package reader/writer, manifest, components, dependency resolution
@@ -45,11 +54,11 @@ efeengine/
 │   ├── calc/                   calc: expression lexer/parser/printer/evaluator/simplifier (+ optional CLI), used by `efa`
 │   └── efepages/               efepages: standalone sparse paged byte memory
 │       └── page_size_macro/    build-time PAGE_SIZE constant for efepages
-├── examples/                   15 example games/demos (native bin + wasm lib): audio_demo, coin_dash*, custom_renderer, editor_demo, input_test, multi_window, ruin_blade, script_demo, test_example, ui_demo, video_demo
+├── examples/                   18 example games/demos: aot_demo, audio_demo, coin_dash*, custom_renderer, editor_demo, input_test, multi_window, net_game, ruin_blade, script_demo, server_demo, test_example, ui_demo, video_demo
 ├── buke/                       Büke language spec (buke_lang_en.md / buke_lang_tr.md)
 ├── docs/                       design notes and specs (rendering, threading, scenes, editor, UI, JIT, mod loading, etc.)
 ├── dist/                       generated web builds (gitignored)
-└── .github/workflows/          CI: cargo build + cargo test
+└── .github/workflows/          CI: rust.yml and pwa.yml (they have not run on GitHub for this branch yet)
 ```
 
 ## Crates
@@ -81,11 +90,20 @@ efeengine/
 | `calc` | `crates/calc` | lib + optional bin `cli` | Expression front end (lexer, Pratt parser, infix printer, checked `i128`/`f64`/`bool` evaluator, constant folder). Used by `efa` for `.efa` constant expressions. | [crates/calc/structure.md](crates/calc/structure.md) |
 | `efepages` | `crates/efepages` | lib | Standalone sparse paged byte memory (unwritten memory reads as zeros); no longer depended on by `efescript`. | [crates/efepages/structure.md](crates/efepages/structure.md) |
 | `page_size_macro` | `crates/efepages/page_size_macro` | proc-macro | Emits compile-time `PAGE_SIZE` from `efepage_size` env var (default `4096`) for `efepages`. | [crates/efepages/page_size_macro/structure.md](crates/efepages/page_size_macro/structure.md) |
+| `efeengine-platform` | `crates/platform` | lib | The engine's std-like library: files (`AssetStore`, `UserStorage`), network, time, threads, environment and processes, native or web. Runtime crates reach the host only through it. | [crates/platform/structure.md](crates/platform/structure.md) |
+| `efeengine-storage` | `crates/storage` | lib | Connects the platform's user storage to the engine: saved scenes, prefabs, save slots, mods imported on the web. | [crates/storage/structure.md](crates/storage/structure.md) |
+| `efe-net-protocol` | `crates/net-protocol` | lib | Wire format of multiplayer: pure codecs and message types (no I/O). | [crates/net-protocol/structure.md](crates/net-protocol/structure.md) |
+| `efeengine-multiplayer` | `crates/multiplayer` | lib | Server-authoritative replication, input ticks, prediction and reconciliation, interpolation, system sides (`#[server_system]` etc.), rooms; TCP, UDP and WebSocket transports. | [crates/multiplayer/structure.md](crates/multiplayer/structure.md) |
+| `efevm-aot` | `crates/efevm-aot` | lib | Build-time AOT compiler for `efevm` modules, used from a game's build script (feature `aot`; code only on Linux x86-64). | [crates/efevm-aot/structure.md](crates/efevm-aot/structure.md) |
+| `efevm-aot-harness` | `crates/efevm-aot-harness` | lib | Test support: loads `efevm-aot` objects at run time so tests can run modules built on the fly. | [crates/efevm-aot-harness/structure.md](crates/efevm-aot-harness/structure.md) |
 | `xtask` | `xtask` | bin | Workspace automation CLI (`cargo xtask`) for native/web builds, serving, API export, mod packing, script checking, and project commands. | — |
 
 ### Examples (`examples/`)
 
-All 15 examples build as a `lib` (for wasm) plus a `native` binary:
+Most examples build as a `lib` (for wasm) plus a `native` binary. `net_game` has a server and a client binary instead (`net_game_server`, `net_game_client`).
+- `aot_demo` — a script compiled ahead of time by the build script (`aot` feature, Linux x86-64); it times the same module on the interpreter, the JIT and the AOT code.
+- `net_game` — multiplayer arena: server-authoritative, with a native and a browser client over TCP, UDP or WebSocket; it is a PWA.
+- `server_demo` — a dedicated server with no window or GPU: balls bounce in a box on the fixed step, and the state is printed each second.
 - `test_example` — minimal sample game running the engine loop.
 - `audio_demo` — `efeengine-audio` demo: looping music, panned effects, bus mute and master volume keys, a positional emitter (WASD) around the listener, F low-pass / R reverb bus effects; `AUDIO_DEMO_SECS=<n>` for automated runs (native); on the web `?efe_audio=post` forces the single-thread fallback.
 - `input_test` — manual input test logging keyboard, mouse, wheel, text, touch, focus, and resize changes.
@@ -99,7 +117,7 @@ All 15 examples build as a `lib` (for wasm) plus a `native` binary:
 - `coin_dash` — full sample game using `efeengine-core`, `efeengine-ui`, and `efeengine-world-ui`.
 - `coin_dash_scripts` — `coin_dash` variant driven by `.efa` scripts.
 - `coin_dash_buke` — `coin_dash` written in Büke: a game script and two mods sharing a component, an event and provided functions.
-- `coin_dash_mods` — `coin_dash` variant loading `.efmod` mod packages (natively from `target/mods/`, on the web from `mods/index.txt`); the `dash_sfx` mod plays a coin sound through the `audio` namespace (`?autoplay=1` on the web lets the bot play).
+- `coin_dash_mods` — `coin_dash` variant loading `.efmod` mod packages (natively from `target/mods/`, on the web from the bundled `.efmod` files); the `dash_sfx` mod plays a coin sound through the `audio` namespace (`?autoplay=1` on the web lets the bot play).
 - `coin_dash_wasm` — `coin_dash` variant loading Rust/WASM mods via `efe-wasm` and `efe-guest`.
 
 ## How the crates depend on each other
@@ -122,6 +140,9 @@ examples/* ──┬─► efeengine-core ──► efeengine-macros
              └─► efeengine-editor-link ──► efeengine-core
 
 efeengine-editor ──► efeengine-editor-link, efeengine-project
+
+efeengine-multiplayer ──► efeengine-core, efe-net-protocol, efeengine-platform
+efeengine-storage ──► efeengine-platform, efeengine-core
 
 xtask ──► efescript ──► efa (with `wasm`, `buke`), efevm, efemod (with `write`), efe-wasm
 
@@ -157,6 +178,7 @@ Requirements:
 ## Where things stand
 
 Each crate's `structure.md` lists current details and known gaps. High-level summary:
+- **Platform, storage & multiplayer:** `efeengine-platform` and `efeengine-storage` are used by the engine and the examples on native and web; `efeengine-multiplayer` runs over TCP, UDP and WebSocket (see `docs/MULTIPLAYER.md`).
 - **Engine & ECS:** `efeengine-core` runs on forked `efecs` (`hecs`) with dynamic components and change-detection ticks, fixed-timestep hybrid sequential/parallel schedules, scenes/prefabs/schema reflection, multi-window `RenderFrame` (`Renderer2D`/`Renderer3D`/`CustomRenderer` + overlays), and native SDL3 / web DOM / headless backends.
 - **UI:** `efeui-core` + `efeengine-ui` have working web DOM, native `iced`, and Draw2D fallback backends, plus `efeengine-world-ui` for world-space panels.
 - **Editor & Projects:** `efeengine-project` (`.efproj`), `efeengine-editor-link` (IPC), and `efeengine-editor` (`efe-editor`) are in the workspace for standalone editing alongside in-game editor panels.

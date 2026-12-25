@@ -1,0 +1,34 @@
+{
+  "format": "efapi",
+  "version": 2,
+  "game": "inventory",
+  "hash": "fnv1a64:9db59596cc02d609",
+  "namespaces": [
+    { "name": "inventory", "version": 1, "owner": "inventory", "doc": "Gives items; announces each gift with the inventory.given event." }
+  ],
+  "types": [
+    {
+      "name": "Item", "owner": "inventory", "doc": "One stack of items.",
+      "size": 8, "align": 4, "component": null,
+      "fields": [
+        { "name": "id", "type": "u32", "count": 1, "offset": 0, "doc": "" },
+        { "name": "count", "type": "i32", "count": 1, "offset": 4, "doc": "" }
+      ]
+    }
+  ],
+  "functions": [
+    {
+      "namespace": "inventory", "name": "give", "owner": "inventory",
+      "doc": "Give the stack `item` under `name`: returns len(name) + the old count and adds 1 to item.count.",
+      "params": [
+        { "name": "name", "type": "str" },
+        { "name": "item", "type": "&Item" }
+      ],
+      "results": [ { "name": "status", "type": "i32" } ],
+      "signature": "(i64, i64, i64) -> i32"
+    }
+  ],
+  "events": [
+    { "namespace": "inventory", "name": "given", "owner": "inventory", "payload": "Item", "doc": "A stack was given; the payload is the stack after the gift." }
+  ]
+}

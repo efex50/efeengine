@@ -1,0 +1,29 @@
+[package]
+name = "efemod-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+license = "MIT"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+crc32fast = "1.5"
+efemod = { path = ".." }
+efevm = { path = "../../efevm" }
+
+[[bin]]
+name = "read_efmod"
+path = "fuzz_targets/read_efmod.rs"
+test = false
+doc = false
+bench = false
+
+# Not runtime code, and libfuzzer's macro opens files (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+
+# Its own workspace: the fuzz crate is excluded from the root one.
+[workspace]

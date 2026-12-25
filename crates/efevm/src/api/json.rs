@@ -874,7 +874,7 @@ mod tests {
         // Every proper prefix is rejected, except the one that only drops the final newline
         // (the same content, so the canonical hash still matches).
         assert!(ApiIndex::from_json(&j[..j.len() - 1]).is_ok());
-        for n in 0..b.len() - 1 {
+        for n in (0..b.len() - 1).step_by(if cfg!(miri) { 37 } else { 1 }) {
             if let Ok(s) = std::str::from_utf8(&b[..n]) {
                 assert!(ApiIndex::from_json(s).is_err(), "prefix {n} accepted");
             }
@@ -887,7 +887,7 @@ mod tests {
             rng
         };
         const PICK: &[u8] = b"{}[]\":,\\0123456789-+.eEtrufalsn \n\tu\x01\xc3\xa9";
-        for _ in 0..4000 {
+        for _ in 0..if cfg!(miri) { 50 } else { 4000 } {
             let mut m = b.to_vec();
             for _ in 0..1 + next() % 4 {
                 let i = (next() as usize) % m.len();

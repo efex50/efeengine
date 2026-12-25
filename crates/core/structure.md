@@ -18,6 +18,7 @@ The core library of the efeengine game engine. It provides `Engine` (windowing, 
 ```text
 crates/core
 ├── Cargo.toml            package metadata, features, per-target deps, Windows vcpkg metadata
+├── benches/mods.rs       `harness = false` bench: mod dispatch, host calls, cross-mod calls, `.efmod` loading, frame and resource lookups; `--check` limits run by `.github/workflows/bench.yml` (`cargo bench -p efeengine-core --no-default-features --features efa,buke --bench mods -- --check`)
 ├── build.rs              Windows only: locates SDL3 via vcpkg (`VCPKGRS_DYNAMIC=1`); no-op elsewhere
 ├── LICENSE
 ├── structure.md          this file

@@ -576,7 +576,7 @@ mod tests {
     fn large_burst_completes_without_blocking() {
         let ex = Executor::new(2);
         let hits = AtomicUsize::new(0);
-        let n = 20_000;
+        let (n, rounds) = if cfg!(miri) { (100, 2) } else { (20_000, 20) };
         let mut closures: Vec<_> = (0..n)
             .map(|_| {
                 || {
@@ -586,11 +586,11 @@ mod tests {
             .collect();
         let mut tasks: Vec<&mut (dyn FnMut() + Send)> = closures.iter_mut().map(|c| c as &mut (dyn FnMut() + Send)).collect();
         let t = Instant::now();
-        for _ in 0..20 {
+        for _ in 0..rounds {
             ex.run(&mut tasks);
         }
-        assert_eq!(hits.load(Ordering::Relaxed), n * 20);
-        assert!(t.elapsed() < Duration::from_secs(20));
+        assert_eq!(hits.load(Ordering::Relaxed), n * rounds);
+        assert!(cfg!(miri) || t.elapsed() < Duration::from_secs(20));
     }
 
     /// The panic slot lock is taken by the main thread while a helper may hold it: `lock_nb`
@@ -975,14 +975,14 @@ mod tests {
     fn velocity_is_the_same_for_every_thread_count() {
         let run = |threads: Threads| -> Vec<(f32, f32, f32)> {
             let mut e = engine(threads);
-            for i in 0..5000u32 {
+            for i in 0..if cfg!(miri) { 40u32 } else { 5000 } {
                 let f = i as f32;
                 e.world_mut().spawn((
                     Transform { position: glam::Vec2::new(f, -f), ..Default::default() },
                     Velocity { linear: glam::Vec2::new(1.0 + f * 0.001, 2.0), angular: 0.1 },
                 ));
             }
-            e.run_frames(30, 1.0 / 60.0);
+            e.run_frames(if cfg!(miri) { 3 } else { 30 }, 1.0 / 60.0);
             let mut out: Vec<(u32, (f32, f32, f32))> = e
                 .state
                 .world

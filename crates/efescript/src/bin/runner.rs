@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! `efescript-runner`: a slim executable that runs the module embedded in itself.
 #![cfg_attr(
     not(test),

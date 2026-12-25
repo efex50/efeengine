@@ -477,7 +477,7 @@ fn i32_results_have_zero_upper_bits() {
     let mut rng = Rng(0x2545_F491_4F6C_DD1D);
     for name in BIN_MNEMONICS.iter().map(|m| format!("i32.{m}")) {
         let o = op(&name);
-        for i in 0..50 {
+        for i in 0..if cfg!(miri) { 2 } else { 50 } {
             let (a, b) = (rng.operand(i), rng.operand(i + 1));
             if let Ok(v) = bin(o, a, b) {
                 assert_eq!(v >> 32, 0, "{name} a={a:#x} b={b:#x} gave {v:#x}");
@@ -486,7 +486,7 @@ fn i32_results_have_zero_upper_bits() {
     }
     for name in UN_MNEMONICS.iter().map(|m| format!("i32.{m}")) {
         let o = op(&name);
-        for i in 0..50 {
+        for i in 0..if cfg!(miri) { 2 } else { 50 } {
             let a = rng.operand(i);
             let v = un(o, a).expect("unary ops never trap");
             assert_eq!(v >> 32, 0, "{name} a={a:#x} gave {v:#x}");
@@ -501,7 +501,7 @@ fn random_binary_ops_match_reference() {
         for ty in ["i32", "i64"] {
             let name = format!("{ty}.{m}");
             let o = op(&name);
-            for i in 0..200 {
+            for i in 0..if cfg!(miri) { 4 } else { 200 } {
                 let (a, b) = (rng.operand(i), rng.operand(i + 1));
                 let got = bin(o, a, b);
                 let want = reference_bin(&name, a, b);
@@ -518,7 +518,7 @@ fn random_unary_ops_match_reference() {
         for ty in ["i32", "i64"] {
             let name = format!("{ty}.{m}");
             let o = op(&name);
-            for i in 0..200 {
+            for i in 0..if cfg!(miri) { 4 } else { 200 } {
                 let a = rng.operand(i);
                 let got = un(o, a);
                 let want = Ok(reference_un(&name, a));

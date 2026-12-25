@@ -15,15 +15,16 @@ use efeengine_multiplayer::transport::websocket::WebSocketClient;
 use efeengine_multiplayer::{ClientSession, ClientStatus, LocalInput, MultiplayerPlugin, Transport, client_system, register_systems};
 use efeengine_world_ui::{Anchor2D, Text2D, WorldUiPlugin};
 
-use crate::hud::{Hud, TAG_LIFT, TAG_SIZE, name_tags};
+use crate::hud::HudMsg;
 use crate::stick::Stick;
+use crate::tags::{TAG_LIFT, TAG_SIZE, name_tags};
 use crate::{Clock, Coin, HALF, Input, NAME_LEN, Player};
 
 const TILE: f32 = 16.0;
 /// Ticks a bot keeps its place before it picks the next.
 const WANDER_EVERY: u64 = 240;
 pub const ZOOM: f32 = 2.0;
-/// Window size in pixels: the arena and the strip below it.
+/// Window size in pixels: the arena and the strip below it for the status line.
 pub const WINDOW: (u32, u32) = (960, 680);
 /// How long a headless client stays after the last coin, so that the others see it too.
 const LINGER: f64 = 1.0;
@@ -164,8 +165,7 @@ fn setup_scene(engine: &mut Engine) -> Result<(), String> {
             world.spawn((Transform::from_position(at), sprite));
         }
     }
-    let hud = Hud::spawn(world);
-    engine.insert_resource(hud);
+    crate::hud::setup(engine)?;
     engine.add_plugin(WorldUiPlugin).map_err(|e| e.to_string())?;
     engine.set_renderer_2d(SpriteRenderer::new());
     Ok(())
@@ -180,17 +180,43 @@ fn frame_uv(frame: usize, frames: usize) -> (Vec2, Vec2) {
 /// Seconds between a failed connection and the next try.
 const RETRY_AFTER: f64 = 5.0;
 
-/// A lost or refused-by-the-network connection is opened again, by itself or on demand.
+/// A lost or refused-by-the-network connection is opened again, by itself or on demand. One that
+/// was playing is tried again at once: the usual cause is that the server dropped a client that
+/// had stopped running (a hidden tab).
 pub(crate) struct Retry {
     url: String,
     at: Option<f64>,
     /// The last connection failed and no new one is playing yet.
     pub(crate) offline: bool,
+    /// The current connection got as far as playing.
+    played: bool,
 }
 
 impl Retry {
     fn new(url: String) -> Self {
-        Self { url, at: None, offline: false }
+        Self { url, at: None, offline: false, played: false }
+    }
+
+    /// Whether to open a new connection now.
+    fn due(&mut self, status: ClientStatus, now: f64, asked: bool) -> bool {
+        match status {
+            ClientStatus::Playing => {
+                (self.at, self.offline, self.played) = (None, false, true);
+                false
+            }
+            ClientStatus::Disconnected(_) => {
+                if std::mem::take(&mut self.played) {
+                    return true;
+                }
+                self.offline = true;
+                let due = asked || now >= *self.at.get_or_insert(now + RETRY_AFTER);
+                if due {
+                    self.at = None;
+                }
+                due
+            }
+            _ => false,
+        }
     }
 }
 
@@ -200,28 +226,20 @@ pub fn retry(cx: &mut Ctx<'_>) {
     let now = cx.time.elapsed();
     let asked = cx.input.just_pressed(KeyCode::Enter)
         || cx.input.mouse_just_pressed(MouseButton::Left)
-        || cx.input.events().iter().any(|e| matches!(e.kind, InputEventKind::Touch { phase: TouchPhase::Started, .. }));
+        || cx.input.events().iter().any(|e| matches!(e.kind, InputEventKind::Touch { phase: TouchPhase::Started, .. }))
+        // the button: in the browser its clicks do not reach the canvas
+        || cx.events::<HudMsg>().iter().any(|m| *m == HudMsg::Retry);
     let Some(retry) = cx.resources.get_mut::<Retry>() else { return };
-    match status {
-        ClientStatus::Playing => (retry.at, retry.offline) = (None, false),
-        ClientStatus::Disconnected(_) => {
-            retry.offline = true;
-            let at = *retry.at.get_or_insert(now + RETRY_AFTER);
-            if !asked && now < at {
-                return;
-            }
-            retry.at = None;
-            let transport = WebSocketClient::connect(&retry.url);
-            match transport {
-                Ok(transport) => {
-                    if let Some(session) = cx.resources.get_mut::<ClientSession<Input>>() {
-                        session.reconnect(cx.world, Box::new(transport));
-                    }
-                }
-                Err(e) => global_warn(&format!("net_game: cannot connect: {e}")),
+    if !retry.due(status, now, asked) {
+        return;
+    }
+    match WebSocketClient::connect(&retry.url) {
+        Ok(transport) => {
+            if let Some(session) = cx.resources.get_mut::<ClientSession<Input>>() {
+                session.reconnect(cx.world, Box::new(transport));
             }
         }
-        _ => {}
+        Err(e) => global_warn(&format!("net_game: cannot connect: {e}")),
     }
 }
 
@@ -402,6 +420,21 @@ pub fn report(cx: &mut Ctx<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lost_game_is_rejoined_at_once_and_after_that_every_few_seconds() {
+        let lost = ClientStatus::Disconnected(Reason::Timeout);
+        let mut retry = Retry::new(String::new());
+        assert!(!retry.due(ClientStatus::Playing, 0.0, false));
+        assert!(retry.due(lost, 1.0, false) && !retry.offline);
+        assert!(!retry.due(ClientStatus::Connecting, 1.1, false));
+        // that one failed
+        assert!(!retry.due(lost, 1.2, false) && retry.offline);
+        assert!(!retry.due(lost, 1.0 + RETRY_AFTER, false));
+        assert!(retry.due(lost, 1.3 + RETRY_AFTER, false));
+        assert!(!retry.due(lost, 1.4 + RETRY_AFTER, false));
+        assert!(retry.due(lost, 1.5 + RETRY_AFTER, true));
+    }
 
     #[test]
     fn a_bot_in_a_crowd_leaves_coins_to_those_closer() {

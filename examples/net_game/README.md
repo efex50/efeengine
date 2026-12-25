@@ -8,9 +8,22 @@ cargo run -p net_game --no-default-features --features server --bin net_game_ser
 cargo run -p net_game --bin net_game_client -- --connect 127.0.0.1:7777 --name alice
 ```
 
-Move with WASD or the arrow keys (on a touch screen, drag anywhere), Esc quits. The box in the top right lists the best eight by score (and the own rank
-below them when it is not among them); name tags that would cover each other or the box are left out. The strip at the
-bottom shows the estimated ping, the client tick and the number of prediction corrections.
+Move with WASD or the arrow keys (on a touch screen, drag anywhere), Esc quits.
+
+## HUD
+
+The screen-space HUD is `efeengine-ui`: HTML in the browser, iced natively, the fallback backend where iced is not
+available. Name tags and the touch stick belong to the scene and are drawn in the canvas (`efeengine-world-ui`).
+
+- **Leaderboard** (top right, below the page's fullscreen button): the best eight by score and the own row, marked;
+  the own rank below them when it is not among them. A window lower than 320 px shows five.
+- **Status line** (bottom): measured round trip (`ClientSession::round_trip`), client tick and prediction
+  corrections, rewritten four times a second.
+- **Message** (middle, while not playing): connecting, rejected, or that the server cannot be reached, then with a
+  "Retry now" button.
+
+Only the button takes the pointer. In the browser the leaderboard is a `list` with the own row `aria-current`, and
+the message a polite live region; the status line is not announced.
 
 ## Transports
 
@@ -33,7 +46,11 @@ host. An `https:` page connects to `wss://` its own host and port, its directory
 without a query. The server accepts any `Origin` and path.
 
 The build is a PWA (`net_game.efproj`, `icon.png` from `make_icon.py`). Offline the page still starts, says that the
-game needs a connection and retries every few seconds, at once on a tap or Enter.
+game needs a connection and retries every few seconds, at once on the button, a tap or Enter.
+
+A hidden browser tab runs no frames. Up to 10 s the player stays in the game, standing still after half a second, and
+on return is playing again within a round trip. After that the server drops it; on return the page joins again at once,
+as a new player (score 0).
 
 ## Options
 
@@ -65,12 +82,13 @@ game needs a connection and retries every few seconds, at once on a tap or Enter
 | `src/mux.rs` | several server transports behind one `Transport` |
 | `src/client.rs` | connecting, input and bot, sprites, connection messages |
 | `src/stick.rs` | the touch screen's virtual stick |
-| `src/hud.rs` | leaderboard, name tags, status line |
+| `src/hud.rs` | leaderboard, status line and connection message (`efeengine-ui`) |
+| `src/tags.rs` | name tags |
 | `src/address.rs` | the browser's default server address |
-| `src/web.rs` | the browser entry: page parameters and a console line of what is shown |
+| `src/web.rs` | the browser entry: page parameters, HUD roles and pointer pass-through, a console line of what is shown |
 | `tests/processes.rs` | the two binaries as processes over each transport, and all three at once |
 | `tests/rough_network.rs` | 150 ms each way, jitter and 5% loss over UDP (`--nocapture` prints the numbers) |
-| `tests/web/run.mjs` | a browser player and a native bot on one server, in Chromium and Firefox |
+| `tests/web/run.mjs` | a browser player and a native bot on one server, the offline message and Retry, and a player in another site's frame, in Chromium and Firefox |
 
 ```bash
 cargo test -p net_game
@@ -84,4 +102,5 @@ EFE_CAPTURE=target/capture/net_game EFE_CAPTURE_REALTIME=1 EFE_CAPTURE_INPUT="1 
     cargo run -p net_game --bin net_game_client -- --name alice
 ```
 
-`scripts/check_server_deps.sh` checks that the server build has no SDL or GPU crate.
+`scripts/check_server_deps.sh` checks that the server build has no SDL or GPU crate. Cargo features `iced` and
+`fallback` (default) pick the native HUD backends.

@@ -1,0 +1,12 @@
+{
+  "format": "efapi",
+  "version": 2,
+  "game": "dash_sfx",
+  "hash": "fnv1a64:65c2b82478cdc9b1",
+  "namespaces": [
+    { "name": "dash_sfx", "version": 1, "owner": "dash_sfx", "doc": "Plays a coin sound whenever the score goes up." }
+  ],
+  "types": [],
+  "functions": [],
+  "events": []
+}

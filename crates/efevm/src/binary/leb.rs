@@ -252,7 +252,7 @@ mod tests {
     #[test]
     fn round_trip_random() {
         let mut rng = XorShift(0x9E37_79B9_7F4A_7C15);
-        for _ in 0..4000 {
+        for _ in 0..if cfg!(miri) { 50 } else { 4000 } {
             check_u32(rng.next() as u32);
             check_u64(rng.next());
             check_i32(rng.next() as i32);
@@ -442,7 +442,7 @@ mod tests {
     #[test]
     fn fuzz_readers_never_panic() {
         let mut rng = XorShift(0xDEAD_BEEF_CAFE_F00D);
-        for _ in 0..20_000 {
+        for _ in 0..if cfg!(miri) { 200 } else { 20_000 } {
             let len = (rng.next() % 13) as usize;
             let mut bytes = Vec::with_capacity(len);
             for _ in 0..len {

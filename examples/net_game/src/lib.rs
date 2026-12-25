@@ -24,6 +24,8 @@ pub mod mux;
 pub mod server;
 #[cfg(feature = "client")]
 mod stick;
+#[cfg(feature = "client")]
+mod tags;
 #[cfg(all(feature = "client", target_family = "wasm"))]
 mod web;
 

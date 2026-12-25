@@ -352,7 +352,7 @@ fn section_14_decode_errors() {
     p[5] = 2;
     assert_eq!(decode_err(&section14(&p)), DecodeError::BadFlag(2));
     // Every strict prefix fails.
-    for n in 0..good.len() {
+    for n in (0..good.len()).step_by(if cfg!(miri) { 37 } else { 1 }) {
         let e = decode_err(&section14(&good[..n]));
         assert!(matches!(e, DecodeError::UnexpectedEnd | DecodeError::CountTooLarge), "prefix {n}: {e:?}");
     }
@@ -392,7 +392,7 @@ fn mutated_section_14_never_panics() {
         x
     };
     let imports = registry().imports();
-    for _ in 0..20_000 {
+    for _ in 0..if cfg!(miri) { 100 } else { 20_000 } {
         let mut b = seed.clone();
         for _ in 0..1 + next() % 3 {
             let i = (next() as usize) % b.len();

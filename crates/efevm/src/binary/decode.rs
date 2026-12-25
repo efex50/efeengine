@@ -1000,12 +1000,12 @@ mod tests {
     #[test]
     fn never_panics() {
         let full = full_module();
-        for n in 0..=full.len() {
+        for n in (0..=full.len()).step_by(if cfg!(miri) { 37 } else { 1 }) {
             let _ = decode(&full[..n]);
             let _ = crate::Module::decode(&full[..n]);
         }
         let mut rng = XorShift(0x1234_5678_9ABC_DEF1);
-        for _ in 0..20_000 {
+        for _ in 0..if cfg!(miri) { 50 } else { 20_000 } {
             let mut b = full.clone();
             let muts = 1 + rng.next() % 4;
             for _ in 0..muts {

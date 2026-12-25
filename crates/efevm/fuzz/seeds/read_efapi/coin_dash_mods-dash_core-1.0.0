@@ -1,0 +1,91 @@
+{
+  "format": "efapi",
+  "version": 2,
+  "game": "dash_core",
+  "hash": "fnv1a64:0d409ad3a4537e7e",
+  "namespaces": [
+    { "name": "dash_core", "version": 1, "owner": "dash_core", "doc": "The player, the score and the rounds. Provides the functions the other dash mods call." }
+  ],
+  "types": [
+    {
+      "name": "Round", "owner": "dash_core", "doc": "A round begins.",
+      "size": 8, "align": 4, "component": null,
+      "fields": [
+        { "name": "n", "type": "i32", "count": 1, "offset": 0, "doc": "" },
+        { "name": "coins", "type": "i32", "count": 1, "offset": 4, "doc": "" }
+      ]
+    }
+  ],
+  "functions": [
+    {
+      "namespace": "dash_core", "name": "format_i64", "owner": "dash_core",
+      "doc": "Write the decimal digits of `v` into `out` (24 bytes are enough) and return how many were written; scripts have no number formatting of their own.",
+      "params": [
+        { "name": "v", "type": "i64" },
+        { "name": "out", "type": "bytes" }
+      ],
+      "results": [ { "name": "len", "type": "i64" } ],
+      "signature": "(i64, i64, i64) -> i64"
+    },
+    {
+      "namespace": "dash_core", "name": "hit", "owner": "dash_core",
+      "doc": "An enemy touched the player: the score is lost and the player goes back to the start. Returns the lost score, or -1 while the player is immune.",
+      "params": [],
+      "results": [ { "name": "lost", "type": "i64" } ],
+      "signature": "() -> i64"
+    },
+    {
+      "namespace": "dash_core", "name": "pickup", "owner": "dash_core",
+      "doc": "A coin was taken: despawn `e`, add `points` to the score and return the total; the last coin starts the next round.",
+      "params": [
+        { "name": "e", "type": "entity" },
+        { "name": "points", "type": "i32" }
+      ],
+      "results": [ { "name": "total", "type": "i64" } ],
+      "signature": "(i64, i32) -> i64"
+    },
+    {
+      "namespace": "dash_core", "name": "player_pos", "owner": "dash_core",
+      "doc": "Where the player is: (x, y) in world units.",
+      "params": [],
+      "results": [ { "name": "x", "type": "f32" }, { "name": "y", "type": "f32" } ],
+      "signature": "() -> (f32, f32)"
+    },
+    {
+      "namespace": "dash_core", "name": "round", "owner": "dash_core",
+      "doc": "The number of the current round, starting at 1.",
+      "params": [],
+      "results": [ { "name": "n", "type": "i32" } ],
+      "signature": "() -> i32"
+    },
+    {
+      "namespace": "dash_core", "name": "set_target", "owner": "dash_core",
+      "doc": "Tell the autoplay bot where to walk: the nearest coin, or `found` = false when there is none.",
+      "params": [
+        { "name": "x", "type": "f32" },
+        { "name": "y", "type": "f32" },
+        { "name": "found", "type": "bool" }
+      ],
+      "results": [],
+      "signature": "(f32, f32, i32)"
+    },
+    {
+      "namespace": "dash_core", "name": "spawn_sprite", "owner": "dash_core",
+      "doc": "Spawn a square sprite of `size` at (x, y) showing frame `frame` of an atlas of `frames` frames side by side (1 = the whole texture); returns the entity.",
+      "params": [
+        { "name": "tex", "type": "i32" },
+        { "name": "x", "type": "f32" },
+        { "name": "y", "type": "f32" },
+        { "name": "size", "type": "f32" },
+        { "name": "layer", "type": "i32" },
+        { "name": "frame", "type": "i32" },
+        { "name": "frames", "type": "i32" }
+      ],
+      "results": [ { "name": "e", "type": "entity" } ],
+      "signature": "(i32, f32, f32, f32, i32, i32, i32) -> i64"
+    }
+  ],
+  "events": [
+    { "namespace": "dash_core", "name": "round_started", "owner": "dash_core", "payload": "Round", "doc": "A round begins: its number and how many coins it has." }
+  ]
+}

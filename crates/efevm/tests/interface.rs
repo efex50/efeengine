@@ -451,7 +451,7 @@ fn mutated_interface_never_panics() {
         x ^= x << 17;
         x
     };
-    for it in 0..20_000 {
+    for it in 0..if cfg!(miri) { 100 } else { 20_000 } {
         let mut b = seeds[it % 2].clone();
         for _ in 0..1 + next() % 3 {
             let n = b.len();

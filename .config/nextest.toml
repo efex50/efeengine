@@ -1,0 +1,30 @@
+# `cargo nextest run --workspace` (docs/TESTING.md). nextest runs every test in its own process,
+# so the in-process locks of the tests (and SDL's global state) are not shared between them; what
+# still is shared is the machine's GPU driver and display, which these groups take one at a time.
+# Doc tests are not run by nextest: `cargo test --workspace --doc`.
+
+[profile.default]
+slow-timeout = { period = "60s", terminate-after = 5 }
+
+[profile.ci]
+fail-fast = false
+
+[test-groups]
+# Creates a wgpu adapter and device: the Vulkan loader and software drivers have crashed when
+# several were set up at once.
+gpu = { max-threads = 1 }
+# Initialises SDL's video or renderer, which opens a connection to the display when there is one.
+sdl = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = """
+  (package(efeengine-core) & (binary(=capture) | test(/^engine::(render::(gpu|offscreen|extra_surface|textures)|capture)::/)))
+  | (package(efeengine-video) & (test(/^native_backend::/) | test(/offscreen/)))
+  | (package(efeengine-ui) & (binary(=native_gpu) | binary(=fallback_pixels) | test(/(gpu_views|tests_viewport)::|^native::/)))
+  | binary(/_screenshot$/)
+"""
+test-group = "gpu"
+
+[[profile.default.overrides]]
+filter = "package(efeengine-core) & test(/^engine::(render::sdl_draw2d|window|log|init|config|loops)::/)"
+test-group = "sdl"

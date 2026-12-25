@@ -1,0 +1,48 @@
+# `cargo deny check` (docs/TESTING.md). Every exception needs a reason; a real advisory or
+# licence conflict is fixed or left failing, not ignored.
+
+[graph]
+all-features = true
+
+[advisories]
+ignore = []
+# A yanked version is reported, not fatal: it is still what Cargo.lock pins.
+yanked = "warn"
+
+[licenses]
+# Permissive licences only, compatible with shipping under MIT. A crate offered under a choice
+# ("X OR Y") passes when one side is listed.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",      # clipboard-win, error-code (Windows clipboard)
+    "CC0-1.0",      # to_method (under rav1d-safe); a public-domain dedication
+    "ISC",          # libloading
+    "0BSD",         # doctest-file, recvmsg
+    "Unicode-3.0",  # unicode-ident's tables
+    "Zlib",
+]
+
+[licenses.private]
+# The examples are `publish = false` and carry no licence field of their own.
+ignore = true
+
+[bans]
+# Duplicates come from upstream crates (windows-*, syn, thiserror, ...) that we cannot unify
+# from here: listed on every run, not fatal.
+multiple-versions = "warn"
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+# The iced 0.15 development line and its forks, each pinned to a `rev` in the manifests.
+allow-git = [
+    "https://github.com/iced-rs/iced",
+    "https://github.com/iced-rs/cryoglyph.git",
+    "https://github.com/iced-rs/winit.git",
+    "https://github.com/hecrj/cosmic-text.git",
+]

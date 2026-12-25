@@ -1,6 +1,6 @@
 # Project file (`.efproj`): design
 
-Status: designed, not built. Roadmap items E8.1–E8.3 in `EDITOR.md`.
+Status: built in `crates/project` (`efeengine-project`): parse, write, `check`, `find`, the `Pwa` section and the `Scene`, `Prefab`, `Mod` and `Asset` items. The editor side (what the editor does with it) is WIP. Roadmap items E8.1–E8.3 in `EDITOR.md` track the format.
 
 ## Why an XML project file
 

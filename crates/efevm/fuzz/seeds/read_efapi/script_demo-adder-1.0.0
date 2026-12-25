@@ -1,0 +1,23 @@
+{
+  "format": "efapi",
+  "version": 2,
+  "game": "adder",
+  "hash": "fnv1a64:c3004ba5c7d3601c",
+  "namespaces": [
+    { "name": "adder", "version": 1, "owner": "adder", "doc": "Provides adder.add, used by scripts/mod_user.efa (checked against this mod's .efapi by `cargo xtask check-scripts`)." }
+  ],
+  "types": [],
+  "functions": [
+    {
+      "namespace": "adder", "name": "add", "owner": "adder",
+      "doc": "Add two numbers.",
+      "params": [
+        { "name": "a", "type": "i64" },
+        { "name": "b", "type": "i64" }
+      ],
+      "results": [ { "name": "sum", "type": "i64" } ],
+      "signature": "(i64, i64) -> i64"
+    }
+  ],
+  "events": []
+}

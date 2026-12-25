@@ -54,6 +54,9 @@ crates/efevm/
 │       └── decode.rs        # .efvm bytes -> unverified ModuleData (hardened readers)
 ├── examples/
 │   └── bench.rs             # counting loop; reports ns per instruction (SPEC section 10 target: under 10 ns)
+├── benches/
+│   ├── vm.rs                # `harness = false`: interpreter ns per instruction and host calls, with `--check` limits
+│   └── support/mod.rs       # the bench harness (calibration loop, allocation counter); core's `benches/mods.rs` includes it
 └── tests/
     ├── common/mod.rs        # test helper: HostRegistry registration + `new_instance` (enables `efevm-jit` when `EFEVM_TEST_BACKEND=jit`)
     ├── api.rs               # registry, index = imports, section 12, namespace-version linking, Caller helpers, single-step
@@ -110,6 +113,7 @@ crates/efevm/
 ## How to run
 - Tests: `cargo test -p efevm`.
 - Benchmark: `cargo run -p efevm --release --example bench`, with an optional iteration count argument. `examples/bench.rs` constants: default 100 000 000 iterations, `REPS = 5`, resume budget 10 000, target 10 ns per instruction.
+- Regression limits: `cargo bench -p efevm --bench vm -- --check` (CI: `.github/workflows/bench.yml`).
 - Regenerate the opcode table: `cargo test -p efevm --test opcodes`. This rewrites `OPCODES.md` if it differs.
 - wasm check: `cargo check -p efevm --target wasm32-unknown-unknown` (with the target installed; otherwise `-Z build-std=panic_abort,std` on nightly).
 - Tests on wasm32, executed in node: `scripts/test_wasm_vm.sh` (efevm, efemod, buke; needs `wasm-bindgen-test-runner`). On wasm32 `#[test]` is `wasm_bindgen_test` through an alias in each test module; `tests/opcodes.rs` (writes a file), the wall-clock test in `review_runtime.rs` and the JIT backend are native only.

@@ -8,7 +8,7 @@
 //! ([`TypeRegistry::register_struct`], e.g. from a mod) have no hecs component behind them.
 
 use std::any::TypeId;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use efevm::{Prim, StructDesc};
 use hecs::{Component, ComponentError, ComponentId, DynRef, DynRefMut, DynamicError, Entity, World};
@@ -587,7 +587,9 @@ pub const ENGINE_OWNER: &str = "engine";
 #[derive(Debug, Default, Clone)]
 pub struct TypeRegistry {
     entries: Vec<TypeEntry>,
-    by_id: HashMap<u32, usize>,
+    /// Ordered, not hashed: scripts look a component up on every host call and SipHash was about
+    /// a tenth of that call. Ids come from mod-chosen names, so no weaker hasher will do.
+    by_id: BTreeMap<u32, usize>,
     by_name: HashMap<String, usize>,
     /// Bumped on every change; lets the scripting host see that its copy is stale.
     generation: u64,
