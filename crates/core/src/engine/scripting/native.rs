@@ -56,7 +56,22 @@ impl Scripting {
         if self.attach_aot(inst, name, &opts) {
             return true;
         }
-        let Err(refused) = self.jit_cache.enable(inst, &opts) else { return false };
+        let refused = match self.jit_cache.enable(inst, &opts) {
+            Ok(code) => {
+                // Partly compiled: the listed functions run in the interpreter, the rest natively.
+                if let Some(first) = code.interpreted().first() {
+                    let text = format!(
+                        "[{name}] the JIT left {} function(s) to the interpreter, the rest runs natively; first reason: {first}",
+                        code.interpreted().len()
+                    );
+                    if self.warned.insert(format!("jit-partial-{name}")) {
+                        self.log(LogLevel::Info, text);
+                    }
+                }
+                return false;
+            }
+            Err(refused) => refused,
+        };
         let function = refused.function.map(|f| format!(" (function `{f}`)")).unwrap_or_default();
         let text = format!("[{name}] the JIT could not compile the module, running it in the interpreter{function}: {}", refused.error);
         if refused.error.func().is_none() {

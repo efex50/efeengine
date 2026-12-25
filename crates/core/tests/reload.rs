@@ -1,6 +1,7 @@
 //! Mod reload and unload: content hashes and `AlreadyLoaded`, `reload_mod` (unchanged,
 //! changed, cascading to dependents, failing with a restore), `reload_mods` over sources and
 //! `unload_mods`. Headless; the script cache is off.
+#![cfg(feature = "efa")]
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

@@ -267,3 +267,33 @@ fn a_refused_module_is_logged_once_with_the_function_and_runs_interpreted() {
     assert_eq!((code.compiles, code.failures, code.hits), (0, 1, 1));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_partly_compiled_module_is_logged_once_and_its_other_functions_run_natively() {
+    let _g = lock();
+    let (mut e, got) = engine();
+    let regs: Vec<String> = (0..efeengine_core::efevm_jit::MAX_JIT_REGISTERS).map(|i| format!("v{i}")).collect();
+    let src = format!(
+        "import test.report\nexport fn init() {{\n    reg x, {}\n    const.i64 x, 9\n    call test.report(x)\n    ret\n}}\n\
+         export fn frame(dt: f32) {{\n    reg x\n    const.i64 x, 1009\n    call test.report(x)\n    ret\n}}\n",
+        regs.join(", ")
+    );
+    let dir = temp("partly");
+    std::fs::write(dir.join("big.efa"), src).unwrap();
+    let id = e.load(dir.join("big.efa")).unwrap().id();
+    assert_eq!(take(&got), [9], "init ran in the interpreter");
+    e.scripting_mut().set_backend(ScriptBackend::Jit, JitConfig::default());
+    assert!(e.scripting().runs_on_jit(id), "the module compiled apart from init");
+    let infos: Vec<String> =
+        e.scripting().log_lines().filter(|l| l.level == LogLevel::Info && l.text.contains("JIT left")).map(|l| l.text.clone()).collect();
+    assert_eq!(infos.len(), 1, "{infos:?}");
+    assert!(infos[0].starts_with("[big] the JIT left 1 function(s)"), "{}", infos[0]);
+    assert!(infos[0].contains("4098 registers"), "{}", infos[0]);
+    let code = e.scripting().stats().code;
+    assert_eq!((code.compiles, code.failures), (1, 0));
+    let before = native_runs();
+    e.run_frames(1, 1.0 / 60.0);
+    assert_eq!(take(&got), [1009]);
+    assert!(native_runs() > before, "frame ran natively");
+    let _ = std::fs::remove_dir_all(dir);
+}

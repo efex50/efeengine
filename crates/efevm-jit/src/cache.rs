@@ -116,14 +116,15 @@ impl CodeCache {
         result.map_err(|error| refusal(module, error, true))
     }
 
-    /// Installs a backend for the instance's module, or says why it stays interpreted.
-    pub fn enable<H: 'static>(&mut self, inst: &mut Instance<H>, opts: &JitOptions) -> Result<(), Refusal> {
+    /// Installs a backend for the instance's module, or says why it stays interpreted. The
+    /// returned code tells which functions were left to the interpreter ([`JitCode::interpreted`]).
+    pub fn enable<H: 'static>(&mut self, inst: &mut Instance<H>, opts: &JitOptions) -> Result<Arc<JitCode>, Refusal> {
         let code = self.get(inst.module(), opts)?;
         // The code may come from an equal module decoded separately: the backend is bound to
         // this instance's, whose bytes the key matched.
-        let backend = JitBackend::<H>::bound(code, inst.module().clone());
+        let backend = JitBackend::<H>::bound(code.clone(), inst.module().clone());
         inst.set_backend(Some(Box::new(backend)));
-        Ok(())
+        Ok(code)
     }
 
     /// Evicts the least recently used entries over either bound, keeping the newest one.
