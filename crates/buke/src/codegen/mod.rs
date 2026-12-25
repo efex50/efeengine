@@ -28,6 +28,7 @@
 mod binder;
 mod call;
 mod classes;
+pub(crate) mod debug;
 mod dispatch;
 mod entry;
 mod expr;
@@ -216,6 +217,7 @@ pub(crate) struct FuncOut {
     /// Registers of the Any pool.
     pub any_regs: Vec<u16>,
     pub regs: Vec<(u16, String)>,
+    pub debug: Option<debug::PendingDebugFunc>,
 }
 
 pub(crate) struct FnGen<'s, 'a, 'c, 'l> {
@@ -237,6 +239,7 @@ pub(crate) struct FnGen<'s, 'a, 'c, 'l> {
     pub ret_ty: Type,
     pub span: Span,
     pub reg_names: Vec<(u16, String)>,
+    pub debug: debug::DebugTracker,
 }
 
 /// Number of leading raw parameter arrival registers for `body` (never entered in GC root maps).
@@ -261,13 +264,22 @@ fn raw_arrival_count(ck: &Checked, body: Body) -> usize {
 /// The pre-built [`LinkPlan`] fixes all function, trampoline and table IDs before either pass, and
 /// both passes are asserted to produce identical symbol, layout, type and pool counts.
 pub(crate) fn gen_function(sh: &mut Shared<'_>, ck: &Checked, link: &LinkPlan, body: Body) -> CResult<FuncOut> {
+    gen_function_with(sh, ck, link, body, true)
+}
+
+#[cfg(test)]
+pub(crate) fn gen_function_without_debug(sh: &mut Shared<'_>, ck: &Checked, link: &LinkPlan, body: Body) -> CResult<FuncOut> {
+    gen_function_with(sh, ck, link, body, false)
+}
+
+fn gen_function_with(sh: &mut Shared<'_>, ck: &Checked, link: &LinkPlan, body: Body, track_debug: bool) -> CResult<FuncOut> {
     let raw_arrivals = raw_arrival_count(ck, body);
     let any_base = crate::num::u16_of(raw_arrivals);
     let probe = Layout { any_base, raw_base: PROBE_RAW, win_base: PROBE_WIN };
-    let (probe_out, m) = FnGen::new(&mut *sh, ck, link, body, probe).run()?;
+    let (probe_out, m) = FnGen::new(&mut *sh, ck, link, body, probe, false).run()?;
     let meta_mid = (sh.symbols.len(), sh.layouts.len(), sh.types.types.len(), sh.pool.bytes.len(), sh.events.len());
     let lay = Layout { any_base, raw_base: any_base.saturating_add(m.any), win_base: any_base.saturating_add(m.any).saturating_add(m.raw) };
-    let (out, m2) = FnGen::new(&mut *sh, ck, link, body, lay).run()?;
+    let (out, m2) = FnGen::new(&mut *sh, ck, link, body, lay, track_debug).run()?;
     let meta_after = (sh.symbols.len(), sh.layouts.len(), sh.types.types.len(), sh.pool.bytes.len(), sh.events.len());
     if m2.any != m.any || m2.raw != m.raw || m2.win != m.win || meta_mid != meta_after {
         return internal(Span::default(), "probe and emit passes diverged in layout or metadata IDs");
@@ -285,7 +297,8 @@ pub(crate) fn gen_function(sh: &mut Shared<'_>, ck: &Checked, link: &LinkPlan, b
 }
 
 impl<'s, 'a, 'c, 'l> FnGen<'s, 'a, 'c, 'l> {
-    pub fn new(sh: &'s mut Shared<'a>, ck: &'c Checked, link: &'l LinkPlan, body: Body, lay: Layout) -> Self {
+    pub fn new(sh: &'s mut Shared<'a>, ck: &'c Checked, link: &'l LinkPlan, body: Body, lay: Layout, track_debug: bool) -> Self {
+        let file_id = sh.file_id;
         FnGen {
             sh,
             ck,
@@ -305,6 +318,7 @@ impl<'s, 'a, 'c, 'l> FnGen<'s, 'a, 'c, 'l> {
             ret_ty: Type::Any,
             span: Span::default(),
             reg_names: Vec::new(),
+            debug: debug::DebugTracker::new(track_debug, file_id),
         }
     }
 

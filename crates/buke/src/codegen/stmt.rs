@@ -6,17 +6,25 @@ use crate::check::Symbol;
 
 impl FnGen<'_, '_, '_, '_> {
     pub fn gen_block(&mut self, b: &Block) -> CResult<()> {
+        self.debug_scope_enter();
+        let mut r = Ok(());
         for s in &b.stmts {
-            self.gen_stmt(s)?;
+            if let Err(e) = self.gen_stmt(s) {
+                r = Err(e);
+                break;
+            }
         }
-        Ok(())
+        self.debug_scope_leave();
+        r
     }
 
     pub fn gen_stmt(&mut self, s: &Stmt) -> CResult<()> {
         self.loc(s.span);
+        let ds = self.debug_stmt_enter(s);
         let m = self.mark();
         let r = self.gen_stmt_inner(s);
         self.release(m);
+        self.debug_stmt_leave(ds);
         r
     }
 
@@ -103,9 +111,12 @@ impl FnGen<'_, '_, '_, '_> {
                 let done = self.bin(Op::I64GeS, ctr, lim)?;
                 self.b.br_if(done, exit);
                 self.store_home(slot, V::I(ctr), &Type::Int)?;
+                self.debug_scope_enter();
+                self.debug_declare_local(slot);
                 self.loops.push((exit, cont));
                 let r = self.gen_block(body);
                 self.loops.pop();
+                self.debug_scope_leave();
                 r?;
                 self.b.bind(cont);
                 let one = self.c64(1)?;
@@ -172,9 +183,15 @@ impl FnGen<'_, '_, '_, '_> {
                     let v = self.coerce(V::A(x), &Type::Any, &elem)?;
                     self.store_home(slot, v, &elem)?;
                 }
+                self.debug_scope_enter();
+                self.debug_declare_local(slot);
+                if let Some(slot2) = slot2 {
+                    self.debug_declare_local(slot2);
+                }
                 self.loops.push((exit, cont));
                 let r = self.gen_block(body);
                 self.loops.pop();
+                self.debug_scope_leave();
                 r?;
                 self.b.bind(cont);
                 let one = self.c64(1)?;
@@ -389,7 +406,9 @@ impl FnGen<'_, '_, '_, '_> {
                     Some(e) => self.gen_as(e, &ty)?,
                     None => self.zero_value(&ty)?,
                 };
-                self.store_home(slot, v, &ty)
+                self.store_home(slot, v, &ty)?;
+                self.debug_declare_local(slot);
+                Ok(())
             }
             Some(Symbol::Global(g)) => {
                 let g = *g;

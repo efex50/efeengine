@@ -8,12 +8,14 @@
 //! plus an optional 32-byte module digest computed by packaging/loading adapters.
 
 pub mod codec;
+mod debug;
 mod validate;
 
 #[cfg(test)]
 mod tests;
 
 pub use codec::{DecodedMeta, META_MAGIC, META_VERSION_V1, META_VERSION_V2, decode, encode_v2};
+pub use debug::*;
 pub use validate::{missing_required_meta_import, validate_decoded_for_module, validate_for_module, validate_roots_for_module};
 
 use crate::abi::RootMaps;
@@ -251,71 +253,4 @@ pub struct CallTarget {
     pub max_args: u16,
     pub context: ContextKind,
     pub captures: u16,
-}
-
-/// Source-local debugging metadata kept in memory for `run` and `debug`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DebugInfo {
-    pub functions: Vec<DebugFunction>,
-    pub globals: Vec<DebugGlobal>,
-}
-
-/// Debugging metadata for one compiled function.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DebugFunction {
-    pub func: u32,
-    pub name: String,
-    pub synthetic: bool,
-    pub locals: Vec<DebugLocal>,
-    pub stmt_pcs: Vec<u32>,
-}
-
-/// Debugging metadata for one module global.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DebugGlobal {
-    pub index: u32,
-    pub name: String,
-    pub ty: DebugType,
-}
-
-/// Lexical live range and storage location of one local variable.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DebugLocal {
-    pub name: String,
-    pub ty: DebugType,
-    pub start_pc: u32,
-    pub end_pc: u32,
-    pub location: DebugLocation,
-}
-
-/// Static type tag recorded for debugger formatting of raw and boxed values.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum DebugType {
-    Any,
-    Null,
-    Bool,
-    Int,
-    Float,
-    Str,
-    Bytes,
-    List,
-    Dict,
-    Entity,
-    Callable,
-    Vec(u8),
-    Struct(LayoutId),
-    OptStruct(LayoutId),
-    Class(ClassId),
-}
-
-/// Register, capture or global location of a [`DebugLocal`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum DebugLocation {
-    Any(u16),
-    Raw(u16),
-    Vector { first: u16, count: u8 },
-    Struct { first: u16, layout: LayoutId, flag: Option<u16> },
-    Cell(u16),
-    Capture { env: u16, index: u16, by_cell: bool },
-    Global(u32),
 }

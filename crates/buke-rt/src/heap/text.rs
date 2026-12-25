@@ -11,7 +11,7 @@ use super::value::fmt_value_into;
 use super::{BukeHeap, HeapObj, MAX_DEPTH, R, View, err};
 
 /// Python-like text of a float.
-pub(super) fn fmt_float(f: f64) -> String {
+pub(crate) fn fmt_float(f: f64) -> String {
     if f.is_nan() {
         "nan".into()
     } else if f.is_infinite() {

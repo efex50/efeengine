@@ -17,7 +17,7 @@ use crate::codegen::{
 };
 use crate::compile::{add_sites, api_ref, internal_error, patch_calls};
 use crate::diag::{BukeError, Diagnostic};
-use crate::metadata::{CallTarget, RuntimeMeta};
+use crate::metadata::{CallTarget, DebugInfo, RuntimeMeta};
 use efevm::{ApiIndex, EventRef, Export, ExportKind, FuncLines, Function, Import, Lines, MemoryType, Module, ModuleData, Names};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -41,6 +41,8 @@ pub struct ReplUnit {
     pub roots: Arc<RootMaps>,
     /// Shared compiler metadata for the whole session module so far.
     pub metadata: Arc<RuntimeMeta>,
+    /// Source-local debugging metadata for the whole session module so far.
+    pub debug: Arc<DebugInfo>,
     /// The export that runs this input: `$repl_eval_<k>: () -> (i64)`; it returns the boxed
     /// value of the last expression statement, or null.
     pub export: String,
@@ -58,6 +60,8 @@ struct SessionState {
     exports: Vec<Export>,
     /// Append-only runtime metadata (root maps, symbols, layouts, classes, dynamic call targets).
     meta: RuntimeMeta,
+    /// Append-only source-local debugging metadata for the session.
+    debug: DebugInfo,
     env: SessionEnv,
     /// Section 14 of the session module (append-only: event ids stay stable).
     events: Vec<EventRef>,
@@ -93,6 +97,7 @@ impl ReplCompiler {
             lines: Lines::default(),
             exports: Vec::new(),
             meta: RuntimeMeta::default(),
+            debug: DebugInfo::default(),
             env: SessionEnv::new(),
             events: Vec::new(),
             class_links: PriorClassLinks::default(),
@@ -124,6 +129,11 @@ impl ReplCompiler {
     /// The append-only runtime metadata accumulated by this session so far.
     pub fn metadata(&self) -> &RuntimeMeta {
         &self.state.meta
+    }
+
+    /// The append-only debugging metadata accumulated by this session so far.
+    pub fn debug(&self) -> &DebugInfo {
+        &self.state.debug
     }
 
     /// Compiles one input and appends it to the session. On a compile error the session is
@@ -185,6 +195,9 @@ impl ReplCompiler {
             if !out.lines.is_empty() {
                 st.lines.funcs.push(FuncLines { func: findex, entries: out.lines.clone() });
             }
+            if let Some(pending) = out.debug.take() {
+                st.debug.functions.push(codegen::debug::finalize_func(pending, findex, &self.api, &mut st.debug.layouts));
+            }
             st.functions.push(out.func);
         }
         // Append uniform `$dyn` trampoline targets and new class descriptors (append-only).
@@ -245,7 +258,8 @@ impl ReplCompiler {
         st.meta.validate_for_module(&module).map_err(|e| internal_error(src, format!("generated REPL metadata failed validation: {e}")))?;
         let roots = Arc::new(st.meta.roots.clone());
         let metadata = Arc::new(st.meta.clone());
+        let debug = Arc::new(st.debug.clone());
         self.state = st;
-        Ok(ReplUnit { module, roots, metadata, export })
+        Ok(ReplUnit { module, roots, metadata, debug, export })
     }
 }

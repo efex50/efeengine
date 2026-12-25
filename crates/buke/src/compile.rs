@@ -6,7 +6,7 @@ use crate::codegen::{
     self, ABS_FUNC_FLAG, DATA_BASE, FuncOut, IMPORT_FLAG, ImportSet, LinkPlan, Shared, emit_class_meta, pre_intern_class_meta,
 };
 use crate::diag::{BukeError, Diagnostic, Span};
-use crate::metadata::{CallTarget, RuntimeMeta};
+use crate::metadata::{CallTarget, DebugInfo, RuntimeMeta};
 use crate::mod_decls;
 use efevm::api::json::Value;
 use efevm::{
@@ -26,6 +26,8 @@ pub struct CompiledBuke {
     pub roots: RootMaps,
     /// Shared compiler metadata (carries `roots`, interned `symbols` and `layouts`).
     pub metadata: Arc<RuntimeMeta>,
+    /// Source-local debugging metadata for `run` and `debug`.
+    pub debug: Arc<DebugInfo>,
     /// The `@component` classes in declaration order, for `meta.component` of the mod's
     /// manifest (the module binary does not carry them). `@event` classes are in the module's
     /// section 13 interface, as are the `@provide`
@@ -183,6 +185,7 @@ fn compile_checked(
     }
 
     let mut roots = RootMaps::default();
+    let mut debug = DebugInfo { layouts: sh.layouts.clone(), ..DebugInfo::default() };
     let mut lines = Lines { files: vec![file_name.to_string()], funcs: Vec::new() };
     let mut functions = Vec::with_capacity(outs.len());
     for (pos, mut out) in outs.into_iter().enumerate() {
@@ -195,6 +198,9 @@ fn compile_checked(
         }
         if !out.lines.is_empty() {
             lines.funcs.push(FuncLines { func: findex, entries: out.lines.clone() });
+        }
+        if let Some(pending) = out.debug.take() {
+            debug.functions.push(codegen::debug::finalize_func(pending, findex, api, &mut debug.layouts));
         }
         functions.push(out.func);
     }
@@ -259,9 +265,10 @@ fn compile_checked(
         events: sh.events.clone(),
     };
     let module = Module::new(md).map_err(|e| internal_error(src, format!("the generated module does not verify: {e}")))?;
+    debug.globals = codegen::debug::build_globals(ck, api, &mut debug.layouts);
     let metadata = Arc::new(RuntimeMeta { roots: roots.clone(), symbols: sh.symbols, layouts: sh.layouts, classes, targets });
     metadata.validate_for_module(&module).map_err(|e| internal_error(src, format!("generated metadata failed validation: {e}")))?;
-    Ok(CompiledBuke { module, roots, metadata, components: mod_decls::components(&ck.program) })
+    Ok(CompiledBuke { module, roots, metadata, debug: Arc::new(debug), components: mod_decls::components(&ck.program) })
 }
 
 #[cfg(test)]
@@ -279,6 +286,7 @@ mod tests {
             lines: Vec::new(),
             sites: Vec::new(),
             any_regs: Vec::new(),
+            debug: None,
         }
     }
 

@@ -3,7 +3,7 @@
 mod collection;
 pub(crate) mod object;
 mod operator;
-mod text;
+pub(crate) mod text;
 pub(crate) mod value;
 
 use std::sync::Arc;

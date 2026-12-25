@@ -24,7 +24,7 @@ crates/buke/
 ├── src/
 │   ├── lib.rs               # entry points: `compile`, `check_source`, `check_session`, `analyze`, `check_input`; module list and re-exports
 │   ├── abi.rs               # NaN-box `Any` layout, type (`T_VALUE`) and operator codes, lane buffer constants (`LANE_BUF_PTR`/`LANE_BUF_CAP`/`MAX_VALUE_LANES`), `RootMaps` (GC root maps), `HostFuncDesc` / `HOST_FUNCS` / `HOST_FUNC_SIGS` (lowered signatures and result-root masks of the 51 `buke.*` host functions), trap codes
-│   ├── metadata/            # shared runtime/debug metadata below `check` and `codegen` (`mod.rs`: ID newtypes, `RuntimeMeta`, `ValueLayout` for `Vec2`/`Vec3`/`Vec4` and `StructDesc`, `ClassDesc`, `CallTarget`, `DebugInfo`; `codec.rs`: `BKRM` v1/v2 encoder/decoder; `validate.rs`: bounds and class-graph checks)
+│   ├── metadata/            # shared runtime/debug metadata below `check` and `codegen` (`mod.rs`: ID newtypes, `RuntimeMeta`, `ValueLayout` for `Vec2`/`Vec3`/`Vec4` and `StructDesc`, `ClassDesc`, `CallTarget`; `debug.rs`: `DebugInfo`, `DebugFunction`, `DebugStmt`, `DebugStmtHit`, `DebugGlobal`, `DebugLocal`, `DebugType`, `DebugLocation` and P14 lookup methods; `codec.rs`: `BKRM` v1/v2 encoder/decoder; `validate.rs`: bounds and class-graph checks)
 │   ├── completeness.rs      # `InputStatus` and `check_input`: lexer-based completeness and auto-indent check for multi-line REPL input
 │   ├── diag.rs              # `Span`, `Diagnostic`, caret rendering, `BukeError`
 │   ├── fmt_spec.rs          # strict f-string format specifier parser (`[[fill]align][0][width][.precision][type]`, width/precision <= 1000)
@@ -35,11 +35,12 @@ crates/buke/
 │   ├── mod_decls.rs         # a mod's declarations: augmented API index, section 13 interface, `meta.component` records
 │   ├── structs.rs           # engine structs as scalar-replaced value types; the 1 KiB marshal scratch; validated `ValueLayout` builders (`checked_lane_count`, `synthetic_value_layouts`, `value_layout_of_desc`, `value_layout_of`, `value_layouts_of`) enforcing `MAX_VALUE_LANES` before expansion
 │   ├── check/                # resolver and gradual type checker (`Checked`); REPL `SessionEnv` (names, types and append-only `ClassTable` across inputs) (`mod.rs`, `types.rs`: `Type::Callable`, `Symbol::BoundMethod`, `Symbol::DynMethod`, `Checked::value_funcs`; `class_table.rs`: `ClassTable` and resolved descriptors; `classes.rs`: flattening, overrides, `super`; `type_test.rs`: `is T`/`is not T` and local narrowing; `fold.rs`, `stmt.rs`, `expr.rs`, `call.rs`)
-│   ├── compile.rs           # `compile` / `compile_with(.., CompileOptions { mod_id }) -> CompiledBuke { module, roots, metadata, components }`; exports `init`, `frame`, one per `@script` class
-│   ├── repl.rs              # `ReplCompiler`, `ReplHost`, `ReplUnit { module, roots, metadata, export }`: the append-only session module
+│   ├── compile.rs           # `compile` / `compile_with(.., CompileOptions { mod_id }) -> CompiledBuke { module, roots, metadata, debug, components }`; exports `init`, `frame`, one per `@script` class
+│   ├── repl.rs              # `ReplCompiler`, `ReplHost`, `ReplUnit { module, roots, metadata, debug, export }`: the append-only session module
 │   └── codegen/
 │       ├── mod.rs           # `FnGen` core, two register pools, root maps recorded at every call site
 │       ├── shared.rs        # `TypeTable`, `ImportSet`, `StrPool`, `ReplCx`, `Shared` (append-only `symbols` and `layouts` interning)
+│       ├── debug.rs         # side-effect-free `DebugInfo` collector (real pass only): statement starts, disjoint lexical live ranges with shadowing, post-codegen layout resolution for debug-only structs and globals
 │       ├── link.rs          # pre-emission `LinkPlan` fixing all function, trampoline and table IDs before probe/emit passes; `ABS_FUNC_FLAG` for prior REPL classes
 │       ├── classes.rs       # `ClassDesc` emission, constructors (`Class$$new`, REPL `Class$$fields`), `init`, methods, `super`, `bind_method`, `is T`/`is not T`, class/callable coercions and `@script`-as-`List` checks
 │       ├── dispatch.rs      # uniform `DYN_SIG = (i64, i64) -> i64` `$dyn` trampolines, caller lowering steps 1-7 (`resolve_call` / `resolve_attr_call`), virtual dispatch and `Any` receiver dispatch
@@ -62,6 +63,7 @@ crates/buke/
     ├── b2_d5.rs             # B2: `@provide` wrappers and the section 13 interface
     ├── fstring.rs           # f-strings: lexer/parser/checker diagnostics, escapes, nesting, format specs, balanced joins, `@script`, REPL
     ├── classes_frontend.rs  # P5/P7: plain class parsing, inheritance cycles/limits, overrides, stable parent slots, `super` lexical target, type tests, compile checks
+    ├── debug_info.rs        # P13b: `debug_scope_ranges`, shadowing, loops, vectors/structs/optional structs, globals, nonexecutable/multi-function lines, append-only REPL `DebugInfo` and P14 lookups
     └── repl.rs              # REPL sessions: late binding through the session Dict, state across inputs
 ```
 

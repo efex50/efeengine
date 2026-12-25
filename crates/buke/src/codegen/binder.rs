@@ -376,9 +376,12 @@ impl FnGen<'_, '_, '_, '_> {
         let base = self.raw_n(lay.len())?;
         self.marshal_load(&lay, base, s.span)?;
         self.store_home(slot, V::S(base, NOFLAG), &Type::Struct(sn))?;
+        self.debug_scope_enter();
+        self.debug_declare_local(slot);
         self.loops.push((exit, cont));
         let r = self.gen_block(body);
         self.loops.pop();
+        self.debug_scope_leave();
         r?;
         self.b.bind(cont);
         let one = self.c64(1)?;

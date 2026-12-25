@@ -258,7 +258,9 @@ impl FnGen<'_, '_, '_, '_> {
             return internal(self.span, "missing method AST");
         };
         self.span = decl.name.span;
-        self.gen_block(&decl.body)?;
+        for s in &decl.body.stmts {
+            self.gen_stmt(s)?;
+        }
         let n = self.any()?;
         self.b.const_i64(n, abi::NULL.cast_signed());
         self.b.ret(n);
