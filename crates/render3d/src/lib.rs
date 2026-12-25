@@ -29,8 +29,11 @@ pub mod prepare;
 pub mod settings;
 
 pub use assets::{AssetState, Assets3D};
-pub use components::{DirectionalLight, MaterialHandle, PointLight};
-pub use contract::{AssetError, ImportError, ImportLimits, ImportWarning, ImportedModel, MaterialAsset, ModelAsset};
+pub use components::{DirectionalLight, MaterialHandle, PointLight, ShadowCaster, ShadowLight};
+pub use contract::{
+    AssetError, Cubemap, CubemapHandle, FrameSettings, ImportError, ImportLimits, ImportWarning, ImportedModel, MaterialAsset, ModelAsset,
+    ShadowSettings, Sky,
+};
 pub use gpu::ForwardRenderer;
 pub use import::import_glb;
 pub use plugin::Render3DPlugin;
