@@ -98,12 +98,12 @@ fn global_transform_is_readonly_in_the_index() {
     let (e, _) = engine();
     let idx = e.api_index();
     let ro = |n: &str| idx.types.iter().find(|t| t.name == n).unwrap().readonly;
-    assert!(ro("GlobalTransform") && ro("Locked"));
+    assert!(ro("GlobalTransform") && ro("GlobalTransform3D") && ro("Locked"));
     assert!(!ro("Transform"));
     #[cfg(feature = "client")]
     assert!(!ro("Sprite"));
     let json = idx.to_json();
-    assert_eq!(json.matches("\"readonly\": true").count(), 2, "{json}");
+    assert_eq!(json.matches("\"readonly\": true").count(), 3, "{json}");
     let back = ApiIndex::from_json(&json).unwrap();
     assert!(back.types.iter().find(|t| t.name == "Locked").unwrap().readonly);
     assert!(e.types().by_name("GlobalTransform").unwrap().readonly());

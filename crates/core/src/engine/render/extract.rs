@@ -1,11 +1,14 @@
 //! The render extract system: world -> [`RenderFrame`].
 
-use glam::{Affine2, Mat4, Vec2};
+use glam::{Affine2, Affine3A, Mat4, Vec2};
 use hecs::Entity;
 
+use super::camera3d::{camera_matrices_3d, perspective};
 use super::frame::{CameraView, MeshInstance, RenderFrame, RenderWarnings, SpriteInstance, WindowFrame};
 use super::textures::Textures;
-use crate::engine::components::{Camera, EditorOnly, GlobalTransform, MeshHandle, Sprite, TextureHandle, Transform, Visibility};
+use crate::engine::components::{
+    Camera, EditorOnly, GlobalTransform, GlobalTransform3D, MeshHandle, Sprite, TextureHandle, Transform, Transform3D, Visibility,
+};
 use crate::engine::input::WindowId;
 use crate::engine::schedule::Ctx;
 
@@ -21,6 +24,18 @@ fn world_affine(g: Option<&GlobalTransform>, t: Option<&Transform>) -> Affine2 {
     }
 }
 
+/// The pose of an entity that lives in 3D, `None` for a 2D one.
+fn world_3d(g: Option<&GlobalTransform3D>, t: Option<&Transform3D>) -> Option<Affine3A> {
+    g.map(GlobalTransform3D::affine).or_else(|| t.map(Transform3D::affine))
+}
+
+/// Where a camera is: the lifted 2D pose, or a real 3D one (perspective cameras only).
+#[derive(Clone, Copy)]
+enum Pose {
+    Flat(Affine2),
+    Spatial(Affine3A),
+}
+
 fn lift(a: Affine2) -> [[f32; 4]; 4] {
     mat(GlobalTransform::from_affine(a).to_mat4())
 }
@@ -34,17 +49,6 @@ fn orthographic(hw: f32, hh: f32, near: f32, far: f32) -> Mat4 {
         glam::vec4(0.0, 1.0 / hh, 0.0, 0.0),
         glam::vec4(0.0, 0.0, -1.0 / d, 0.0),
         glam::vec4(0.0, 0.0, -near / d, 1.0),
-    )
-}
-
-/// Right-handed perspective, clip depth [0, 1].
-fn perspective(fov_y: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
-    let f = 1.0 / (fov_y * 0.5).tan();
-    Mat4::from_cols(
-        glam::vec4(f / aspect, 0.0, 0.0, 0.0),
-        glam::vec4(0.0, f, 0.0, 0.0),
-        glam::vec4(0.0, 0.0, far / (near - far), -1.0),
-        glam::vec4(0.0, 0.0, near * far / (near - far), 0.0),
     )
 }
 
@@ -72,19 +76,26 @@ pub fn render_extract(cx: &mut Ctx<'_>) {
     frame.d2.sprites.clear();
     frame.d2.draw.clear();
     frame.d3.meshes.clear();
+    frame.d3.data = None;
     frame.frame = cx.time.frame();
     frame.time = cx.time.elapsed();
 
     // ---- cameras: per window and kind, the active one with the lowest entity id ----
     // Index 0 = the main window, then the secondary windows in id order.
     let ids: Vec<WindowId> = cx.windows.iter().map(|(id, _)| id).collect();
-    let mut chosen: Vec<[Option<(Entity, Camera, Affine2)>; 2]> = ids.iter().map(|_| [None, None]).collect();
+    let mut chosen: Vec<[Option<(Entity, Camera, Pose)>; 2]> = ids.iter().map(|_| [None, None]).collect();
     let mut active: Vec<[usize; 2]> = ids.iter().map(|_| [0, 0]).collect();
     // An `EditorOnly` camera (the in-game editor's) beats the game's cameras of its window.
     let mut editor_won: Vec<[bool; 2]> = ids.iter().map(|_| [false, false]).collect();
-    for (e, cam, g, t, tool) in
-        &mut cx.world.query::<(Entity, &Camera, Option<&GlobalTransform>, Option<&Transform>, Option<&EditorOnly>)>()
-    {
+    for (e, cam, g, t, g3, t3, tool) in &mut cx.world.query::<(
+        Entity,
+        &Camera,
+        Option<&GlobalTransform>,
+        Option<&Transform>,
+        Option<&GlobalTransform3D>,
+        Option<&Transform3D>,
+        Option<&EditorOnly>,
+    )>() {
         if cam.active == 0 {
             continue;
         }
@@ -96,7 +107,8 @@ pub fn render_extract(cx: &mut Ctx<'_>) {
         let better =
             chosen[w][k].as_ref().is_none_or(|(c, _, _)| (tool && !editor_won[w][k]) || (tool == editor_won[w][k] && e.id() < c.id()));
         if better {
-            chosen[w][k] = Some((e, *cam, world_affine(g, t)));
+            let spatial = if k == 1 { world_3d(g3, t3) } else { None };
+            chosen[w][k] = Some((e, *cam, spatial.map_or_else(|| Pose::Flat(world_affine(g, t)), Pose::Spatial)));
             editor_won[w][k] = tool;
         }
     }
@@ -116,11 +128,26 @@ pub fn render_extract(cx: &mut Ctx<'_>) {
             }
         }
     }
-    let view_of = |viewport: (u32, u32), (entity, cam, a): (Entity, Camera, Affine2)| {
-        let g = GlobalTransform::from_affine(a);
-        let (position, rotation) = (g.position(), g.rotation());
-        let (view, projection) = camera_matrices(&cam, position, rotation, viewport);
-        CameraView {
+    let mut invalid = None;
+    let mut view_of = |viewport: (u32, u32), (entity, cam, pose): (Entity, Camera, Pose)| {
+        let (position, rotation, view, projection) = match pose {
+            Pose::Flat(a) => {
+                let g = GlobalTransform::from_affine(a);
+                let (view, projection) = camera_matrices(&cam, g.position(), g.rotation(), viewport);
+                (g.position(), g.rotation(), view, projection)
+            }
+            // A viewport not known yet counts as 1x1, as for the 2D pose.
+            Pose::Spatial(world) => match camera_matrices_3d(&cam, world, (viewport.0.max(1), viewport.1.max(1))) {
+                Ok((view, projection)) => {
+                    (Vec2::new(world.translation.x, world.translation.y), view.y_axis.x.atan2(view.x_axis.x), view, projection)
+                }
+                Err(error) => {
+                    invalid = Some((entity, error));
+                    return None;
+                }
+            },
+        };
+        Some(CameraView {
             entity,
             position,
             rotation,
@@ -135,17 +162,23 @@ pub fn render_extract(cx: &mut Ctx<'_>) {
             view: mat(view),
             projection: mat(projection),
             view_projection: mat(projection * view),
-        }
+        })
     };
     let mut per_window: Vec<(Option<CameraView>, usize, Option<CameraView>, usize)> = Vec::with_capacity(ids.len());
     for (w, [c2, c3]) in chosen.into_iter().enumerate() {
         let viewport = cx.windows.get(ids[w]).map_or((0, 0), |s| s.size);
         per_window.push((
-            c2.map(|c| view_of(viewport, c)),
+            c2.and_then(|c| view_of(viewport, c)),
             active[w][0].saturating_sub(1),
-            c3.map(|c| view_of(viewport, c)),
+            c3.and_then(|c| view_of(viewport, c)),
             active[w][1].saturating_sub(1),
         ));
+    }
+    if let Some((e, error)) = invalid
+        && !warnings.invalid_camera_3d
+    {
+        warnings.invalid_camera_3d = true;
+        crate::global_warn(&format!("3D camera {e:?} draws nothing: {error}"));
     }
     {
         let (c2, i2, c3, i3) = per_window.remove(0);
@@ -209,12 +242,25 @@ pub fn render_extract(cx: &mut Ctx<'_>) {
     }
 
     // ---- meshes ----
-    for (e, m, g, t, v) in &mut cx.world.query::<(Entity, &MeshHandle, Option<&GlobalTransform>, Option<&Transform>, Option<&Visibility>)>()
-    {
+    for (e, m, g, t, g3, t3, v) in &mut cx.world.query::<(
+        Entity,
+        &MeshHandle,
+        Option<&GlobalTransform>,
+        Option<&Transform>,
+        Option<&GlobalTransform3D>,
+        Option<&Transform3D>,
+        Option<&Visibility>,
+    )>() {
         if v.is_some_and(|v| v.visible == 0) {
             continue;
         }
-        frame.d3.meshes.push(MeshInstance { entity: e, mesh: *m, world: lift(world_affine(g, t)) });
+        let world = match world_3d(g3, t3) {
+            // Flattened (a zero scale) or not finite: no normal matrix exists, so it is not drawn.
+            Some(a) if !(a.is_finite() && a.matrix3.determinant().is_normal()) => continue,
+            Some(a) => mat(Mat4::from(a)),
+            None => lift(world_affine(g, t)),
+        };
+        frame.d3.meshes.push(MeshInstance { entity: e, mesh: *m, world });
     }
     frame.d3.meshes.sort_by_key(|m| m.entity.id());
     for w in &mut frame.windows {

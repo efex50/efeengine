@@ -7,6 +7,7 @@
 //! [`RenderOverlay`]s. A game that wants the whole frame and the whole surface installs a
 //! [`CustomRenderer`] instead. See `docs/RENDERER_PLAN.md` and `docs/RENDERING.md`.
 
+mod camera3d;
 mod debug_draw;
 mod draw2d;
 mod draw2d_wgpu;
@@ -25,12 +26,13 @@ mod sprite_renderer;
 mod surface_format;
 mod textures;
 
+pub use camera3d::{CameraError, camera_matrices_3d};
 pub use debug_draw::DebugDraw2D;
 pub use draw2d::{Blend, Draw2D, DrawCommand, DrawList, DrawState, Filter, Rect, RectI, Vertex2D};
 pub use draw2d_wgpu::{GpuTextures, WgpuDraw2D};
 pub use extra_surface::{ExtraSurface, SurfaceFrame};
 pub use extract::{camera_matrices, render_extract};
-pub use frame::{CameraView, Frame2D, Frame3D, MeshInstance, RenderFrame, RenderWarnings, SpriteInstance, WindowFrame};
+pub use frame::{CameraView, Frame2D, Frame3D, Frame3DData, MeshInstance, RenderFrame, RenderWarnings, SpriteInstance, WindowFrame};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use offscreen::read_rgba8_texture;
 #[cfg(not(target_arch = "wasm32"))]

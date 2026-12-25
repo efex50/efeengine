@@ -7,6 +7,9 @@ use glam::{Affine2, Mat4, Vec2};
 
 use crate::engine::types::ScriptField;
 
+mod spatial;
+pub use spatial::{GlobalTransform3D, Transform3D};
+
 /// Position, rotation and scale of an entity in 2D world space.
 #[script_component(tracked)]
 #[derive(Debug, PartialEq)]
@@ -258,8 +261,9 @@ pub struct EditorId {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EditorOnly;
 
-/// The entity this one is attached to: its `Transform` is relative to the parent's. A parent
-/// that is gone (or has no `Transform`) makes this entity a root.
+/// The entity this one is attached to: its `Transform` (and `Transform3D`) is relative to the
+/// parent's. A parent that is gone, or lacks the transform of that dimension, makes this entity a
+/// root in that dimension.
 #[script_component]
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Parent {
@@ -278,8 +282,8 @@ impl Parent {
     }
 }
 
-/// The entities whose `Parent` is this one, in entity-id order. Rust-only; rebuilt every
-/// frame by the transform propagation system. Read-only: the list is private, game code reads
+/// The entities whose `Parent` is this one (2D or 3D hierarchy), in entity-id order. Rust-only;
+/// rebuilt every frame by the transform propagation system. Read-only: the list is private, game code reads
 /// it with [`entities`](Self::entities) and cannot build or change one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Children(Vec<hecs::Entity>);

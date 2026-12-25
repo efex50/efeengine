@@ -7,7 +7,7 @@
 pub use crate::engine::{
     Engine,
     commands::Commands,
-    components::{Children, EditorId, EditorOnly, GlobalTransform, Name, Parent, Transform, Velocity},
+    components::{Children, EditorId, EditorOnly, GlobalTransform, GlobalTransform3D, Name, Parent, Transform, Transform3D, Velocity},
     config::{EngineConfig, Threads},
     events::Events,
     input::{InputState, Key, KeyCode, MouseButton},

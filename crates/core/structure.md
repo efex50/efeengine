@@ -53,7 +53,7 @@ crates/core
 │       ├── order.rs      stage order constants (`INPUT` -1000, `EARLY`, `SCRIPTS`, `USER` 0, `PHYSICS` 500, `TRANSFORM` 900, `LATE`)
 │       ├── plugin.rs     `Plugin` trait (`name`, `dependencies`, `build`), `PluginError`
 │       ├── commands.rs   `Commands` (`EngineCommands` alias), `EngineCommand`, `EngineTask`, queued `WorldOp`s and `ScheduleOp`s, `apply`, `append`
-│       ├── components.rs built-in components: `Transform`, `Velocity`, `MeshHandle`, `TextureHandle`, `Camera`, `Sprite`, `Visibility`, `EditorId`, `Parent`, `GlobalTransform` (all `#[script_component]`), plus Rust-only `EditorOnly`, `Children`, `Name`
+│       ├── components.rs built-in components: `Transform`, `Velocity`, `MeshHandle`, `TextureHandle`, `Camera`, `Sprite`, `Visibility`, `EditorId`, `Parent`, `GlobalTransform`, `Transform3D`, `GlobalTransform3D` (the last two in `components/spatial.rs`) (all `#[script_component]`), plus Rust-only `EditorOnly`, `Children`, `Name`
 │       ├── types.rs      `ScriptType`, `ComponentInfo`, `ScriptField`, `ScriptBool`, `TypeRegistry`, `TypeEntry`, `DynComponent`/`DynView`/`DynComponentMut`/`DynViewMut`, `CompError`, `TypeError`, `entity_to_bits`/`entity_from_bits`
 │       ├── inspect.rs    tool/editor reflection: `EntityRow`, `EntityData`, `InspectedComponent`, `editable_entities`, `inspect_entity`, `set_component_field`, `addable_components`, entity tree capture/spawn/duplicate/delete
 │       ├── scene.rs      facade of the scene modules: global systems, scene capture/load/switch/restore
@@ -65,7 +65,7 @@ crates/core
 │       ├── flags.rs      `enum Flags { Flag(String) }` unused placeholder
 │       ├── messages.rs   global `MESSAGE_SYSTEM` flume channel, `Message` enum, `send_message`, `message_sender`, `recv_messages`, wasm `send_message` export
 │       ├── log.rs        `Logger` trait, `LogMsg`, dedicated-worker global logger (`global_*`, `debug_*`, `set_global_logger`), SDL / console / `LogCrateLogger` backends
-│       ├── transform.rs  `velocity_system` (`FixedUpdate`), `propagate_transforms` (`PostUpdate`)
+│       ├── transform.rs  `velocity_system` (`FixedUpdate`), `propagate_transforms` (`PostUpdate`, 2D and 3D); `transform/hierarchy.rs`: the shared `Parent` walk and `Children`
 │       ├── windows.rs    `Windows` and `WindowState` (per-window size, scale_factor, focused, fullscreen, hidden; `WindowActivity` Focused/Unfocused/Hidden via `WindowState::activity()` / `Windows::activity()`, fed by `WindowEvent::Hidden`)
 │       ├── input.rs      declares and re-exports `input/*`
 │       ├── input
@@ -81,7 +81,8 @@ crates/core
 │       │   ├── gpu.rs              `GpuContext` (wgpu `Instance`, `Adapter`, `Device`, `Queue`, main + secondary surfaces)
 │       │   ├── extra_surface.rs    `ExtraSurface` / `SurfaceFrame` (secondary window surfaces; Direct `wgpu::Surface` or WebGL2 CPU-readback Copy path)
 │       │   ├── surface_format.rs   which surface format is configured and which view is rendered through (always sRGB where the backend allows)
-│       │   ├── frame.rs            `RenderFrame`, `WindowFrame`, `Frame2D`, `Frame3D`, `CameraView`, `SpriteInstance`, `MeshInstance`, `RenderWarnings`
+│       │   ├── frame.rs            `RenderFrame`, `WindowFrame`, `Frame2D`, `Frame3D`, `CameraView`, `SpriteInstance`, `MeshInstance`, `Frame3DData`, `RenderWarnings`
+│       │   ├── camera3d.rs         `camera_matrices_3d`, `CameraError` (3D-posed perspective cameras)
 │       │   ├── extract.rs          `render_extract` system, `camera_matrices`, per-window camera selection (`EditorOnly` cameras preferred)
 │       │   ├── draw2d.rs           `Draw2D` trait, `DrawList`, `DrawCommand`, `DrawState`, `Vertex2D`, `Rect`, `RectI`, `Blend`, `Filter`
 │       │   ├── draw2d_wgpu.rs      `GpuTextures` shared texture table, `WgpuDraw2D`
@@ -145,6 +146,7 @@ crates/core
     ├── provides.rs                 mod `provide`s, copy ABI, dependents, unload cascade, hot-reload compatibility rules
     ├── readonly.rs                 `#[script_component(readonly)]` read/write enforcement (status 5)
     ├── reload.rs                   content-hash skip, `reload_mod`, cascading swaps, failure rollback, `reload_mods`, `unload_mods`
+    ├── transform3d.rs              `Transform3D` propagation beside 2D, scene/prefab round trips, 3D extraction and `Frame3D.data`
     ├── render.rs                   headless camera selection, matrices, sprite gathering, `Transform`/`GlobalTransform`, textures
     ├── resource_ticks.rs           resource change ticks (`Ctx`/`ParCtx`/`Engine::res_changed`) and `GameInput` capture
     ├── restart_restore.rs          `RestartSnapshot` and lenient `restore_lenient` (`RestoreReport`)
@@ -176,7 +178,7 @@ Without `client`: the engine is always headless (`headless` forced on, `offscree
 1. Merges `EngineConfig` with `startup_config()`, validates (`fixed_dt > 0`, non-zero window size unless headless, `threads != 0`), and checks `EFE_API_EXPORT` / `--efe-api-export` (if enabled by `cfg.api_export`, forces headless mode).
 2. Unless `headless`: initializes the `log` crate backend (`env_logger` on native, `console_log` on wasm), initializes the global thread pool (`init_global_pool` or `init_global_pool_auto`), and installs `console_error_panic_hook` on wasm.
 3. Creates `GameWindowManager`, `Logger` (`LogCrateLogger` when headless, else `NewDefaultLogger()`), `Scripting` (forwarding `cfg.script_cache`, `cfg.script_backend`, `cfg.script_jit`, and `cfg.title`), `EngineState` (inserting `Textures`, `DebugDraw2D`, `RenderFrame`, `RenderWarnings` with `client`; `HierarchyWarnings`), `Executor`, and `Schedule` (pre-registering `script_system` in `Update`, `velocity_system` in `FixedUpdate`, `propagate_transforms` in `PostUpdate`, and `render_extract` in `RenderExtract`).
-4. Registers the 10 built-in script components via `Engine::register::<T>()`: `Transform`, `Velocity`, `MeshHandle`, `TextureHandle`, `Camera`, `Sprite`, `Visibility`, `Parent`, `GlobalTransform`, `EditorId`. (`EditorOnly`, `Children`, and `Name` are Rust-only.)
+4. Registers the 12 built-in script components via `Engine::register::<T>()`: `Transform`, `Velocity`, `MeshHandle`, `TextureHandle`, `Camera`, `Sprite`, `Visibility`, `Parent`, `GlobalTransform`, `Transform3D`, `GlobalTransform3D`, `EditorId`. (`EditorOnly`, `Children`, and `Name` are Rust-only.)
 
 `Engine::frame(now_secs)` runs one tick:
 1. `time.advance(now_secs)` computes clamped delta (`<= 0.25 s`) and up to 8 fixed steps (larger backlogs are dropped).
@@ -210,8 +212,9 @@ Without `client`: the engine is always headless (`headless` forced on, `offscree
 - `GameWindowManager` wraps `InnerWindow`: `HeadlessWindow` (all targets), `SdlWindowManager` (native), `WebWindow` (wasm, supports `WebTarget::{Body, Element, Canvas}`; `Popup` returns unsupported). `clipboard` provides `clipboard_text` / `set_clipboard_text`.
 
 ### Rendering (`render/`, `transform.rs`)
-- `transform.rs`: `velocity_system` (`FixedUpdate`) integrates `Transform` from `Velocity`; `propagate_transforms` (`PostUpdate`) computes `GlobalTransform` and rebuilds `Children` from `Parent` chains (handling stale parents and cycles).
+- `transform.rs`: `velocity_system` (`FixedUpdate`) integrates `Transform` from `Velocity`; `propagate_transforms` (`PostUpdate`, `order::TRANSFORM`) computes `GlobalTransform` from `Transform` and `GlobalTransform3D` from `Transform3D` along the same `Parent` chains, removes a derived component whose local one is gone, and rebuilds `Children` from the union of both dimensions' edges. The two dimensions are independent: a parent without the dimension's transform makes the child a root there, and an entity may carry both. Stale parents and cycles are handled (cycle and bad quaternion are each warned once, `HierarchyWarnings`). The 3D steps run only when the archetype list has a 3D component.
 - `extract.rs`: `render_extract` builds `RenderFrame` (`d2`/`d3` for the main window plus `windows: Vec<WindowFrame>` for secondary windows). Per window, picks the active camera of each kind (`ORTHOGRAPHIC`/`PERSPECTIVE`) preferring `EditorOnly` cameras, then lowest entity id; gathers visible `Sprite`s sorted by `(layer, entity id)` and `MeshHandle`s, plus `DebugDraw2D` commands and drained `TextureChanges`.
+- 3D poses: a perspective camera or a mesh uses `GlobalTransform3D`, else `Transform3D`, else the 2D transform lifted to 4x4 (the previous behaviour). A 3D-posed camera goes through `camera_matrices_3d` (near/far/FOV are validated, not clamped; on error it draws nothing and warns once); singular or non-finite 3D mesh poses are skipped. `Frame3D.data` is the installed 3D renderer's payload (`Frame3D::data::<T>()`), cleared by every extraction; `efeengine-render3d` fills it in `RenderExtract` after `order::USER`.
 - `GpuContext` (`gpu.rs`) + `ExtraSurface` (`extra_surface.rs`), with the format choice in `surface_format.rs` (`Gpu::surface_format` is the view format rendered through: an sRGB surface format, else the sRGB view of the surface's format, as on a WebGPU canvas): manages wgpu `Instance`, `Adapter`, `Device`, `Queue`, main surface, and secondary window surfaces (Direct `wgpu::Surface` or WebGL2 CPU-readback `ImageData` copy path). On native `GpuMode::Auto` falls back to `SdlMode` (`sdl_draw2d.rs`) if no wgpu adapter exists (or when `GpuMode::Sdl` is selected); `Engine::on_graphics_ready` notifies plugins of `GraphicsMode::{Wgpu, Sdl}`.
 - Built-in renderers & overlays: `SpriteRenderer` (`Renderer2D`, instanced quads + `WgpuDraw2D` for `Frame2D::draw`), `ClearRenderer`, `Overlays2D` (`Draw2DOverlay` working on both wgpu and SDL modes with `OVERLAY_TEXTURE_BASE` texture uploads), `RenderOverlay` (raw wgpu overlay), `DebugDraw2D` resource, `Textures` + `Image::from_png` (`png.rs`), and native `OffscreenGpu` + `encode_png`/`write_png` (`offscreen.rs`; every `OffscreenGpu` shares one never-destroyed device, because the Vulkan loader can segfault when devices are created or destroyed beside one in use).
 

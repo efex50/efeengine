@@ -6,6 +6,10 @@
 //! so it can be uploaded as-is. Vectors are columns (`p' = M * p`). World space is y up,
 //! x right, rotation counter-clockwise. Clip space is wgpu's: x, y in [-1, 1] (y up), z in [0, 1].
 
+use std::any::Any;
+use std::fmt::Debug;
+use std::sync::Arc;
+
 use glam::Vec2;
 use hecs::Entity;
 
@@ -18,9 +22,11 @@ use crate::engine::components::{MeshHandle, TextureHandle};
 pub struct CameraView {
     /// The camera entity.
     pub entity: Entity,
-    /// World position (from the entity's `GlobalTransform`, else `Transform`).
+    /// World position (from the entity's `GlobalTransform`, else `Transform`). For a camera with
+    /// a 3D pose: the eye's x and y; take the real pose from `view`.
     pub position: Vec2,
-    /// World rotation in radians, counter-clockwise.
+    /// World rotation in radians, counter-clockwise. For a camera with a 3D pose: the angle of
+    /// its right axis in the xy plane.
     pub rotation: f32,
     pub zoom: f32,
     /// `Camera::kind`: 0 = orthographic 2D, 1 = perspective. A 2D camera lands in
@@ -68,7 +74,8 @@ pub struct SpriteInstance {
 pub struct MeshInstance {
     pub entity: Entity,
     pub mesh: MeshHandle,
-    /// Local -> world, column-major (the 2D transform lifted to 4x4).
+    /// Local -> world, column-major: from `GlobalTransform3D` (else `Transform3D`), else the 2D
+    /// transform lifted to 4x4.
     pub world: [[f32; 4]; 4],
 }
 
@@ -87,8 +94,21 @@ pub struct Frame2D {
     pub draw: DrawList,
 }
 
-/// What a [`Renderer3D`](super::Renderer3D) draws: the active perspective camera and the meshes.
-/// Later also lights and materials.
+/// What one [`Renderer3D`](super::Renderer3D) needs beyond the camera and the meshes (lights,
+/// materials, asset snapshots), attached to [`Frame3D::data`] by its plugin so a copy of the
+/// frame is enough to draw it. Implemented for every `Send + Sync + Debug` type.
+pub trait Frame3DData: Any + Send + Sync + Debug {
+    fn as_any(&self) -> &dyn Any;
+}
+
+impl<T: Any + Send + Sync + Debug> Frame3DData for T {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// What a [`Renderer3D`](super::Renderer3D) draws: the active perspective camera and the meshes,
+/// plus the installed renderer's own payload.
 #[derive(Clone, Debug, Default)]
 pub struct Frame3D {
     /// The 3D camera used, or `None` when no entity has an active perspective `Camera`.
@@ -97,6 +117,17 @@ pub struct Frame3D {
     pub ignored_cameras: usize,
     /// Mesh entities, by entity id.
     pub meshes: Vec<MeshInstance>,
+    /// The renderer plugin's payload. Cleared by every core extraction; attach it in
+    /// `Stage::RenderExtract` after `order::USER`.
+    pub data: Option<Arc<dyn Frame3DData>>,
+}
+
+impl Frame3D {
+    /// The payload, if it is a `T`.
+    pub fn data<T: Frame3DData>(&self) -> Option<&T> {
+        // `as_deref` first: the `Arc` itself also implements `Frame3DData`.
+        self.data.as_deref().and_then(|d| d.as_any().downcast_ref())
+    }
 }
 
 /// The 2D and 3D parts of one SECONDARY window (see [`RenderFrame::windows`]).
@@ -143,6 +174,8 @@ pub struct RenderWarnings {
     pub multiple_cameras: bool,
     /// More than one active 3D camera was found.
     pub multiple_cameras_3d: bool,
+    /// A 3D camera with a 3D transform had an unusable projection or pose (it draws nothing).
+    pub invalid_camera_3d: bool,
     /// A 3D camera is active but no `Renderer3D` is installed.
     pub no_renderer_3d: bool,
     /// A secondary window's surface format differs from the main window's (it is not drawn).

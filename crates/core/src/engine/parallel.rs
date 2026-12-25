@@ -419,6 +419,11 @@ impl<'a> ParCtx<'a> {
         self.world.query::<Q>().with_ticks(self.last_run, self.this_run)
     }
 
+    /// The non-empty archetypes' component sets, to rule a query out without running it.
+    pub(crate) fn archetypes(&self) -> impl Iterator<Item = &'a hecs::Archetype> {
+        self.world.archetypes().filter(|a| !a.is_empty())
+    }
+
     /// Query one entity (checked like [`query`](Self::query)).
     pub fn query_one<Q: Query>(&self, e: Entity) -> QueryOne<'_, Q> {
         self.check_query::<Q>();
