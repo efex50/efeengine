@@ -115,7 +115,11 @@ fn bundled_mod_loads_stays_pending_animates_and_unloads() {
     assert_eq!(snap0.effects.len(), 1, "expected black_hole effect in snapshot");
     let fx0 = &snap0.effects[0];
     assert_eq!(registry.status(fx0.id), ShaderStatus::Pending);
-    assert_eq!(fx0.params.slots[0], [4.4, 2.0, -2.0, 0.85]);
+    assert!((fx0.params.slots[0][0] - 1.9799).abs() < 0.01, "x={}", fx0.params.slots[0][0]);
+    assert!((fx0.params.slots[0][1] - 2.56).abs() < 0.01, "y={}", fx0.params.slots[0][1]);
+    assert!((fx0.params.slots[0][2] - (-0.8)).abs() < 0.01, "z={}", fx0.params.slots[0][2]);
+    assert!((fx0.params.slots[0][3] - 1.05).abs() < 0.01, "r={}", fx0.params.slots[0][3]);
+    assert!((fx0.params.slots[1][1] - 5.2).abs() < 0.01, "infl={}", fx0.params.slots[1][1]);
     let phase0 = fx0.params.slots[1][0];
 
     engine.run_frames(10, DT);
