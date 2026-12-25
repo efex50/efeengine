@@ -9,10 +9,13 @@ default-run = "net_game_client"
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["client", "server"]
+default = ["client", "server", "iced", "fallback"]
 # Window, input, rendering and HUD. The system macros expand to `cfg(feature = ..)` in this crate.
-client = ["efeengine-core/client", "efeengine-multiplayer/client", "dep:efeengine-world-ui"]
+client = ["efeengine-core/client", "efeengine-multiplayer/client", "dep:efeengine-ui", "dep:efeengine-world-ui"]
 server = ["efeengine-core/server", "efeengine-multiplayer/server"]
+# Native HUD backends; in the browser the HUD is HTML either way.
+iced = ["efeengine-ui?/iced"]
+fallback = ["efeengine-ui?/fallback"]
 
 [[bin]]
 name = "net_game_server"
@@ -26,6 +29,7 @@ required-features = ["client"]
 efeengine-core = { path = "../../crates/core", default-features = false }
 efeengine-multiplayer = { path = "../../crates/multiplayer", default-features = false, features = ["websocket"] }
 efeengine-platform = { path = "../../crates/platform" }
+efeengine-ui = { path = "../../crates/ui", default-features = false, optional = true }
 efeengine-world-ui = { path = "../../crates/world-ui", optional = true }
 
 # Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
@@ -34,4 +38,4 @@ disallowed_methods = "allow"
 disallowed_types = "allow"
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-web-sys = { version = "0.3.107", features = ["Window", "Location", "UrlSearchParams"] }
+web-sys = { version = "0.3.107", features = ["Window", "Location", "UrlSearchParams", "Document", "Element", "HtmlHeadElement", "Node", "NodeList"] }

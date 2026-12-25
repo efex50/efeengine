@@ -1,161 +1,245 @@
-//! What is drawn over the arena: the leaderboard, the name tags, the status line and the
-//! connection message. Sizes are logical pixels, so they do not change with the zoom.
+//! The screen-space HUD, built with `efeengine-ui` (HTML in the browser, iced or the fallback
+//! backend natively): the leaderboard, the status line and the connection message.
+//!
+//! [`update_hud`] writes [`Board`], [`Status`] and [`Message`] only when they differ, and each
+//! view runs only when its resource changed. Sizes are logical pixels.
 
+use efeengine_core::ecs::PluginError;
 use efeengine_core::prelude::*;
 use efeengine_multiplayer::{ClientSession, ClientStatus, client_system};
-use efeengine_world_ui::{Anchor2D, Container2D, Rect2D, Text2D};
+use efeengine_ui::view::*;
+use efeengine_ui::{Align, Color, Justify, Layer, Size, TextAlign, UiPlugin, column, row};
 
-use crate::client::{Retry, Seen, Settings, ZOOM, message};
-use crate::{HALF, Input, Player};
+use crate::client::{Retry, Seen, Settings, message};
+use crate::{Input, Player};
 
-pub const TAG_SIZE: f32 = 14.0;
-/// How far above its player a name tag sits.
-pub const TAG_LIFT: f32 = 24.0;
-/// Rows of the leaderboard, not counting the own one below them.
-const ROWS: usize = 8;
-const SIZE: f32 = 15.0;
-/// The height of a line of text of [`SIZE`].
-const LINE: f32 = SIZE * 1.3;
-const GAP: f32 = 2.0;
-const PAD: f32 = 8.0;
-/// Widths of the rank, name and score columns and the space between them.
-const COLUMNS: [f32; 3] = [28.0, 124.0, 28.0];
-const COLUMN_GAP: f32 = 6.0;
-const ROW_WIDTH: f32 = COLUMNS[0] + COLUMNS[1] + COLUMNS[2] + 2.0 * COLUMN_GAP;
-const WIDTH: f32 = ROW_WIDTH + 2.0 * PAD;
+/// Seconds between two updates of the status line: it is for reading.
+const STATUS_EVERY: f64 = 0.25;
 const INSET: f32 = 8.0;
 /// The web page has its fullscreen button in the same corner, 10 px from the top and 36 px high.
 const INSET_TOP: f32 = if cfg!(target_family = "wasm") { 10.0 + 36.0 + INSET } else { INSET };
+const GAP: f32 = 1.0;
+const PAD: f32 = 6.0;
+const COLUMN_GAP: f32 = 4.0;
+const MESSAGE_WIDTH: f32 = 440.0;
 
 const OFFLINE: &str = "This game needs a connection, and its server cannot be reached.";
 
-const TEXT: [f32; 4] = [0.92, 0.94, 0.96, 1.0];
-const OWN_TEXT: [f32; 4] = [1.0, 0.9, 0.35, 1.0];
-const OWN_BACK: [f32; 4] = [1.0, 0.85, 0.2, 0.25];
-const BACK: [f32; 4] = [0.02, 0.03, 0.06, 0.62];
+const TEXT: Color = Color::rgba(0.92, 0.94, 0.96, 1.0);
+const OWN_TEXT: Color = Color::rgba(1.0, 0.9, 0.35, 1.0);
+const OWN_BACK: Color = Color::rgba(1.0, 0.85, 0.2, 0.25);
+const BACK: Color = Color::rgba(0.02, 0.03, 0.06, 0.62);
 
-#[derive(Clone, Copy)]
-struct BoardRow {
-    row: Entity,
-    texts: [Entity; 3],
+/// The HUD's sizes for a window of some size.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Look {
+    size: f32,
+    /// Rows of the leaderboard, not counting the own one below them.
+    rows: usize,
+    window: (f32, f32),
 }
 
-#[derive(Clone, Copy)]
-pub struct Hud {
-    board: Entity,
-    title: Entity,
-    /// The top rows, then the own one.
-    rows: [BoardRow; ROWS + 1],
-    divider: Entity,
-    status: Entity,
-    message: Entity,
-    hint: Entity,
-}
+impl Look {
+    pub(crate) fn of(window: (f32, f32)) -> Self {
+        let (width, height) = window;
+        let (size, rows) = if height < 320.0 {
+            (11.0, 5)
+        } else if height < 600.0 || width < 900.0 {
+            (11.0, 8)
+        } else {
+            (15.0, 8)
+        };
+        Self { size, rows, window }
+    }
 
-impl Hud {
-    pub fn spawn(world: &mut World) -> Self {
-        let text = |size: f32| Text2D { size, color: TEXT, bold: true, ..Default::default() };
-        let strut = |width: f32, color: [f32; 4], height: f32| Rect2D { size: vec2(width, height), color, ..Default::default() };
-        let title = world.spawn((text(SIZE),));
-        let rows = std::array::from_fn(|_| {
-            let mut texts = [title; 3];
-            // a column as wide as its strut, so that the rows line up
-            let cells: Vec<Entity> = texts
-                .iter_mut()
-                .zip(COLUMNS)
-                .map(|(t, width)| {
-                    *t = world.spawn((text(SIZE),));
-                    let strut = world.spawn((strut(width, [0.0; 4], 0.0),));
-                    world.spawn((Container2D { children: vec![*t, strut], vertical: true, ..Default::default() },))
-                })
-                .collect();
-            let row = world.spawn((Container2D { children: cells, gap: COLUMN_GAP, ..Default::default() },));
-            BoardRow { row, texts }
-        });
-        let divider = world.spawn((strut(ROW_WIDTH, [1.0, 1.0, 1.0, 0.3], 1.0),));
-        let board = world.spawn((Anchor2D::point(HALF), Container2D { vertical: true, gap: GAP, padding: PAD, ..Default::default() }));
-        let mut line = |y: f32, size: f32| world.spawn((Anchor2D::point(vec2(0.0, y)), text(size)));
-        Self { board, title, rows, divider, status: line(-HALF.y - 10.0, 16.0), message: line(10.0, 22.0), hint: line(-20.0, 16.0) }
+    /// Widths of the rank, name and score columns.
+    fn columns(self) -> [f32; 3] {
+        [1.75, 7.6, 1.75].map(|em| (self.size * em).round())
+    }
+
+    fn row_width(self) -> f32 {
+        self.columns().iter().sum::<f32>() + 2.0 * COLUMN_GAP
+    }
+
+    fn line(self) -> f32 {
+        self.size * 1.3
     }
 }
 
 /// A player's line on the leaderboard.
 #[derive(Debug, Clone, PartialEq)]
-struct Standing {
+pub(crate) struct Standing {
     rank: usize,
     name: String,
     score: u32,
     own: bool,
 }
 
-/// The best [`ROWS`] by score (ties by slot), and the own line when it is not among them.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Board {
+    players: usize,
+    top: Vec<Standing>,
+    /// The own line, when it is not among `top`.
+    own: Option<Standing>,
+    look: Look,
+}
+
+impl Board {
+    fn new(players: Vec<(u32, String, u32)>, own: Option<u32>, look: Look) -> Self {
+        let count = players.len();
+        let (top, own) = standings(players, own, look.rows);
+        Self { players: count, top, own, look }
+    }
+
+    /// Width and height on screen; `None` while there is nothing to show.
+    fn size(&self) -> Option<Vec2> {
+        if self.players == 0 {
+            return None;
+        }
+        let lines = 1 + self.top.len() + usize::from(self.own.is_some());
+        let divider = if self.own.is_some() { 1.0 + GAP } else { 0.0 };
+        let height = 2.0 * PAD + lines as f32 * (self.look.line() + GAP) - GAP + divider;
+        Some(vec2(self.look.row_width() + 2.0 * PAD, height))
+    }
+
+    /// The area covered, as its left and bottom edges from the window's top left corner.
+    pub(crate) fn covers(&self) -> Option<(f32, f32)> {
+        self.size().map(|size| (self.look.window.0 - INSET - size.x, INSET_TOP + size.y))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Status {
+    line: String,
+    size: f32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Message {
+    text: String,
+    /// The connection failed and is retried: say so and offer to try now.
+    offline: bool,
+    width: f32,
+    size: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum HudMsg {
+    Retry,
+}
+
+/// The best `rows` by score (ties by slot), and the own line when it is not among them.
 /// `players` is `(slot, name, score)`.
-fn standings(mut players: Vec<(u32, String, u32)>, own: Option<u32>) -> (Vec<Standing>, Option<Standing>) {
+fn standings(mut players: Vec<(u32, String, u32)>, own: Option<u32>, rows: usize) -> (Vec<Standing>, Option<Standing>) {
     players.sort_by_key(|p| (std::cmp::Reverse(p.2), p.0));
     let mut all =
         players.into_iter().enumerate().map(|(i, (slot, name, score))| Standing { rank: i + 1, name, score, own: Some(slot) == own });
-    let top: Vec<Standing> = all.by_ref().take(ROWS).collect();
+    let top: Vec<Standing> = all.by_ref().take(rows).collect();
     (top, all.find(|s| s.own))
 }
 
-fn board_height(players: usize, extra: bool) -> f32 {
-    let lines = 1 + players.min(ROWS) + usize::from(extra);
-    let divider = if extra { 1.0 + GAP } else { 0.0 };
-    2.0 * PAD + lines as f32 * (LINE + GAP) - GAP + divider
+/// As wide as it may be without reaching under a leaderboard of the given size.
+fn message_width(look: Look, board: Option<Vec2>) -> f32 {
+    let side = board.map_or(INSET, |size| size.x + 2.0 * INSET);
+    (look.window.0 - 2.0 * side).clamp(160.0, MESSAGE_WIDTH)
 }
 
-fn everyone(world: &World) -> Vec<(u32, String, u32)> {
-    world.query::<&Player>().iter().map(|p| (p.slot, p.display_name(), p.score)).collect()
+fn board_row(look: Look, key: String, standing: &Standing) -> El<HudMsg> {
+    let color = if standing.own { OWN_TEXT } else { TEXT };
+    let cell = |value: String, width: f32| text(value).width(Size::Px(width)).font_size(look.size).bold(true).text_color(color);
+    let [rank, name, score] = look.columns();
+    let line = row![
+        cell(format!("{}.", standing.rank), rank),
+        cell(standing.name.clone(), name),
+        cell(standing.score.to_string(), score).text_align(TextAlign::End),
+    ]
+    .gap(COLUMN_GAP)
+    .key(key)
+    .class("hud-row");
+    if standing.own { line.class("hud-own").background(OWN_BACK) } else { line }
 }
 
-fn avatar(cx: &Ctx<'_>) -> Option<Entity> {
-    cx.resources.get::<ClientSession<Input>>().and_then(|s| s.avatar())
+fn board_view(board: &Board) -> El<HudMsg> {
+    if board.players == 0 {
+        return column().key("board");
+    }
+    let look = board.look;
+    let title = format!("{} player{}", board.players, if board.players == 1 { "" } else { "s" });
+    let mut list = column()
+        .key("list")
+        .class("hud-list")
+        .gap(GAP)
+        .children(board.top.iter().enumerate().map(|(i, standing)| board_row(look, format!("row{i}"), standing)));
+    if let Some(standing) = &board.own {
+        let divider = container().key("divider").class("hud-divider").width(Size::Px(look.row_width())).height(Size::Px(1.0));
+        list = list.child(divider.background(Color::rgba(1.0, 1.0, 1.0, 0.3))).child(board_row(look, "own".into(), standing));
+    }
+    column![text(title).key("title").font_size(look.size).bold(true).text_color(TEXT), list]
+        .key("board")
+        .class("hud-board")
+        .class("hud-pass")
+        .gap(GAP)
+        .padding(PAD)
+        .background(BACK)
 }
 
-/// Screen pixels (logical) per world unit.
-fn pixels_per_unit(cx: &Ctx<'_>) -> f32 {
-    let zoom = cx.world.query::<&Camera>().iter().next().map_or(ZOOM, |c| c.zoom);
-    zoom / (cx.window.scale_factor as f32).max(0.01)
+/// A full-window box that puts its child at the bottom or in the middle and takes no input.
+fn placed(justify: Justify, child: El<HudMsg>) -> El<HudMsg> {
+    container().width(Size::Fill).height(Size::Fill).align(Align::Center).justify(justify).child(child)
 }
 
-/// Name the players, leaving out tags that would cover the leaderboard or a tag already placed:
-/// the own player's first, then by slot.
-pub fn name_tags(cx: &mut Ctx<'_>) {
-    let avatar = avatar(cx);
-    let zoom = pixels_per_unit(cx);
-    let own = avatar.and_then(|e| cx.world.get::<&Player>(e).ok().map(|p| p.slot));
-    let players = everyone(cx.world);
-    let count = players.len();
-    let height = board_height(count, standings(players, own).1.is_some());
-    // screen coordinates around the world's origin, y down
-    let corner = vec2(HALF.x, -HALF.y) * zoom;
-    let board_left = corner.x - INSET - WIDTH;
-    let board_bottom = corner.y + INSET_TOP + height;
+fn status_view(status: &Status) -> El<HudMsg> {
+    let line = text(status.line.clone())
+        .key("status")
+        .class("hud-status")
+        .class("hud-pass")
+        .font_size(status.size)
+        .bold(true)
+        .text_color(TEXT)
+        .background(BACK)
+        .padding((6.0, 0.0));
+    placed(Justify::End, line)
+}
 
-    let mut tags: Vec<(bool, u32, Entity, String, Vec2)> = cx
-        .world
-        .query::<(Entity, &Player, &Transform)>()
-        .iter()
-        .map(|(e, p, t)| {
-            let at = vec2(t.position.x, -t.position.y) * zoom - vec2(0.0, TAG_LIFT);
-            (Some(e) != avatar, p.slot, e, p.display_name(), at)
-        })
-        .collect();
-    tags.sort_by_key(|t| (t.0, t.1));
-    let mut placed: Vec<(Vec2, f32)> = Vec::new();
-    for (_, _, entity, name, at) in tags {
-        // about the width of the bold face
-        let width = name.len() as f32 * TAG_SIZE * 0.6;
-        let under_board = at.x + width / 2.0 > board_left && at.y - TAG_SIZE / 2.0 < board_bottom;
-        let free =
-            !under_board && placed.iter().all(|&(other, w)| (other.x - at.x).abs() * 2.0 > width + w || (other.y - at.y).abs() > TAG_SIZE);
-        if free {
-            placed.push((at, width));
-        }
-        if let Ok(mut text) = cx.world.get::<&mut Text2D>(entity) {
-            text.text = if free { name } else { String::new() };
+fn message_view(message: &Message) -> El<HudMsg> {
+    let width = message.width;
+    let line = |key: &str, value: &str, size: f32| {
+        text(value).key(key).width(Size::Px(width - 4.0 * PAD)).font_size(size).bold(true).text_color(TEXT).text_align(TextAlign::Center)
+    };
+    // The box for screen readers is there even while empty, so that they notice what appears in it.
+    let mut said = column().key("live").class("hud-live").gap(4.0).align(Align::Center);
+    if !message.text.is_empty() {
+        said = said.child(line("text", &message.text, message.size));
+        if message.offline {
+            said = said.child(line("hint", "Retrying every few seconds.", message.size * 0.75));
         }
     }
+    let mut panel = column![said].key("panel").class("hud-pass").gap(8.0).align(Align::Center);
+    if !message.text.is_empty() {
+        panel = panel.padding(2.0 * PAD).background(BACK);
+    }
+    if message.offline {
+        panel = panel.child(
+            button("Retry now")
+                .key("retry")
+                .class("hud-retry")
+                .font_size(message.size)
+                .bold(true)
+                .padding((18.0, 6.0))
+                .on_click(HudMsg::Retry),
+        );
+    }
+    placed(Justify::Center, panel)
+}
+
+pub(crate) fn setup(engine: &mut Engine) -> Result<(), String> {
+    let added = |e: PluginError| e.to_string();
+    engine.add_plugin(UiPlugin::new()).map_err(added)?;
+    let board = UiView::new("hud-board", board_view).layer(Layer::top_right(1).offset(INSET, INSET_TOP)).when(changed::<Board>());
+    engine.add_plugin(board).map_err(added)?;
+    engine.add_plugin(UiView::new("hud-status", status_view).layer(Layer::fill(0)).when(changed::<Status>())).map_err(added)?;
+    engine.add_plugin(UiView::new("hud-message", message_view).layer(Layer::fill(2)).when(changed::<Message>())).map_err(added)?;
+    Ok(())
 }
 
 /// The measured round trip ([`ClientSession::round_trip`]), once there is one.
@@ -163,68 +247,49 @@ fn ping_text(session: &ClientSession<Input>) -> String {
     session.round_trip().map_or_else(|| "-".to_owned(), |t| format!("{} ms", t.as_millis()))
 }
 
-fn set_text(world: &World, entity: Entity, value: String, color: [f32; 4]) {
-    if let Ok(mut t) = world.get::<&mut Text2D>(entity) {
-        (t.text, t.color) = (value, color);
+/// Insert `value` unless it is what is there already, which would rebuild its view.
+fn publish<T: PartialEq + Send + Sync + 'static>(cx: &mut Ctx<'_>, value: T) {
+    if cx.resources.get::<T>().is_none_or(|old| *old != value) {
+        cx.resources.insert(value);
     }
 }
 
-fn update_board(world: &World, hud: &Hud, own: Option<u32>) {
-    let players = everyone(world);
-    let count = players.len();
-    let (top, extra) = standings(players, own);
-    set_text(world, hud.title, format!("{count} player{}", if count == 1 { "" } else { "s" }), TEXT);
-    let mut children = vec![hud.title];
-    let fill = |slot: &BoardRow, standing: &Standing| {
-        let color = if standing.own { OWN_TEXT } else { TEXT };
-        let values = [format!("{}.", standing.rank), standing.name.clone(), standing.score.to_string()];
-        for (entity, value) in slot.texts.into_iter().zip(values) {
-            set_text(world, entity, value, color);
-        }
-        if let Ok(mut row) = world.get::<&mut Container2D>(slot.row) {
-            row.background = standing.own.then_some(OWN_BACK);
-        }
-        slot.row
-    };
-    children.extend(hud.rows.iter().zip(&top).map(|(slot, standing)| fill(slot, standing)));
-    if let Some(standing) = &extra {
-        children.push(hud.divider);
-        children.push(fill(&hud.rows[ROWS], standing));
-    }
-    if count == 0 {
-        children.clear();
-    }
-    let height = board_height(count, extra.is_some());
-    if let Ok((anchor, board)) = world.query_one::<(&mut Anchor2D, &mut Container2D)>(hud.board).get() {
-        anchor.offset = vec2(-WIDTH / 2.0 - INSET, height / 2.0 + INSET_TOP);
-        board.background = (count > 0).then_some(BACK);
-        board.children = children;
-    }
-}
+/// When the status line was last written.
+struct StatusAt(f64);
 
 #[client_system(stage = PostUpdate)]
 pub fn update_hud(cx: &mut Ctx<'_>) {
-    let Some(hud) = cx.resources.get::<Hud>().map(|h| *h) else { return };
     let Some((status, tick, corrections, ping, avatar)) =
         cx.resources.get::<ClientSession<Input>>().map(|s| (s.status(), s.tick(), s.stats().corrections, ping_text(&s), s.avatar()))
     else {
         return;
     };
-    let text = cx.resources.get::<Seen>().and_then(|seen| {
-        let address = cx.resources.get::<Settings>()?.address.clone();
-        message(status, seen.played, &address)
-    });
+    let look = Look::of(cx.window.logical_size());
+    let players = cx.world.query::<&Player>().iter().map(|p| (p.slot, p.display_name(), p.score)).collect();
     let own = avatar.and_then(|e| cx.world.get::<&Player>(e).ok().map(|p| p.slot));
-    update_board(cx.world, &hud, own);
-    set_text(cx.world, hud.status, format!("ping {ping}  |  tick {tick}  |  corrections {corrections}"), TEXT);
-    let offline = cx.resources.get::<Retry>().is_some_and(|r| r.offline);
-    let (text, hint) = if offline && !matches!(status, ClientStatus::Playing | ClientStatus::Rejected(_)) {
-        (OFFLINE.to_owned(), "Retrying every few seconds. Tap, click or press Enter to retry now.".to_owned())
+    let board = Board::new(players, own, look);
+
+    let offline =
+        cx.resources.get::<Retry>().is_some_and(|r| r.offline) && !matches!(status, ClientStatus::Playing | ClientStatus::Rejected(_));
+    let text = if offline {
+        OFFLINE.to_owned()
     } else {
-        (text.unwrap_or_default(), String::new())
+        cx.resources
+            .get::<Seen>()
+            .and_then(|seen| message(status, seen.played, &cx.resources.get::<Settings>()?.address))
+            .unwrap_or_default()
     };
-    set_text(cx.world, hud.message, text, TEXT);
-    set_text(cx.world, hud.hint, hint, TEXT);
+    let size = if look.size < 15.0 { 14.0 } else { 22.0 };
+    let width = message_width(look, board.size());
+    publish(cx, board);
+    publish(cx, Message { text, offline, width, size });
+
+    let now = cx.time.elapsed();
+    if cx.resources.get::<StatusAt>().is_none_or(|at| now - at.0 >= STATUS_EVERY) {
+        cx.resources.insert(StatusAt(now));
+        let line = format!("ping {ping}  |  tick {tick}  |  corrections {corrections}");
+        publish(cx, Status { line, size: if look.size < 15.0 { 11.0 } else { 16.0 } });
+    }
 }
 
 #[cfg(test)]
@@ -241,20 +306,32 @@ mod tests {
 
     #[test]
     fn the_leaderboard_is_the_best_by_score_and_the_own_rank_below() {
-        let (top, own) = standings(players(51), Some(0));
-        assert_eq!(top.len(), ROWS);
+        let (top, own) = standings(players(51), Some(0), 8);
+        assert_eq!(top.len(), 8);
         assert_eq!(line(&top[0]), (1, "p9", 9, false));
         assert_eq!(line(&top[7]), (8, "p28", 8, false));
         assert_eq!(own.as_ref().map(line), Some((46, "p0", 0, true)));
 
-        let (top, own) = standings(players(2), Some(0));
+        let (top, own) = standings(players(2), Some(0), 8);
         assert_eq!(top.iter().map(line).collect::<Vec<_>>(), [(1, "p1", 1, false), (2, "p0", 0, true)]);
         assert_eq!(own, None);
     }
 
     #[test]
-    fn the_board_is_about_square_when_full() {
-        let ratio = board_height(51, false) / WIDTH;
-        assert!((0.8..1.2).contains(&ratio), "{ratio}");
+    fn a_full_board_leaves_the_middle_and_the_bottom_of_any_window_free() {
+        for window in [(960.0, 680.0), (800.0, 360.0), (480.0, 270.0)] {
+            let board = Board::new(players(51), Some(0), Look::of(window));
+            let (left, bottom) = board.covers().unwrap();
+            // 46 px of the page's fullscreen button are kept free above it in the browser
+            let below = bottom - INSET_TOP + 54.0;
+            assert!(left > window.0 / 2.0 + 60.0 && below < window.1 * 0.85, "{window:?}: {left} {below}");
+            let message = message_width(board.look, board.size());
+            assert!((window.0 + message) / 2.0 <= left || message <= 160.0, "{window:?}: the message is under the board");
+        }
+    }
+
+    #[test]
+    fn an_empty_arena_has_no_board() {
+        assert_eq!(Board::new(Vec::new(), None, Look::of((960.0, 680.0))).covers(), None);
     }
 }

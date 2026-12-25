@@ -15,15 +15,16 @@ use efeengine_multiplayer::transport::websocket::WebSocketClient;
 use efeengine_multiplayer::{ClientSession, ClientStatus, LocalInput, MultiplayerPlugin, Transport, client_system, register_systems};
 use efeengine_world_ui::{Anchor2D, Text2D, WorldUiPlugin};
 
-use crate::hud::{Hud, TAG_LIFT, TAG_SIZE, name_tags};
+use crate::hud::HudMsg;
 use crate::stick::Stick;
+use crate::tags::{TAG_LIFT, TAG_SIZE, name_tags};
 use crate::{Clock, Coin, HALF, Input, NAME_LEN, Player};
 
 const TILE: f32 = 16.0;
 /// Ticks a bot keeps its place before it picks the next.
 const WANDER_EVERY: u64 = 240;
 pub const ZOOM: f32 = 2.0;
-/// Window size in pixels: the arena and the strip below it.
+/// Window size in pixels: the arena and the strip below it for the status line.
 pub const WINDOW: (u32, u32) = (960, 680);
 /// How long a headless client stays after the last coin, so that the others see it too.
 const LINGER: f64 = 1.0;
@@ -164,8 +165,7 @@ fn setup_scene(engine: &mut Engine) -> Result<(), String> {
             world.spawn((Transform::from_position(at), sprite));
         }
     }
-    let hud = Hud::spawn(world);
-    engine.insert_resource(hud);
+    crate::hud::setup(engine)?;
     engine.add_plugin(WorldUiPlugin).map_err(|e| e.to_string())?;
     engine.set_renderer_2d(SpriteRenderer::new());
     Ok(())
@@ -226,7 +226,9 @@ pub fn retry(cx: &mut Ctx<'_>) {
     let now = cx.time.elapsed();
     let asked = cx.input.just_pressed(KeyCode::Enter)
         || cx.input.mouse_just_pressed(MouseButton::Left)
-        || cx.input.events().iter().any(|e| matches!(e.kind, InputEventKind::Touch { phase: TouchPhase::Started, .. }));
+        || cx.input.events().iter().any(|e| matches!(e.kind, InputEventKind::Touch { phase: TouchPhase::Started, .. }))
+        // the button: in the browser its clicks do not reach the canvas
+        || cx.events::<HudMsg>().iter().any(|m| *m == HudMsg::Retry);
     let Some(retry) = cx.resources.get_mut::<Retry>() else { return };
     if !retry.due(status, now, asked) {
         return;

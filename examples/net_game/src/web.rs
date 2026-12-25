@@ -1,10 +1,12 @@
 //! The browser client: `?server=ws://host:port&name=alice`. The page calls [`main`].
 
+use efeengine_core::prelude::wasm_bindgen::JsCast;
 use efeengine_core::prelude::*;
 use efeengine_multiplayer::{ClientSession, client_system, register_systems};
 
 use crate::address::default_server;
 use crate::client::{Options, WINDOW, setup};
+use crate::hud::{Board, Message};
 use crate::{Coin, Input, Player};
 
 /// Seconds between two console lines.
@@ -56,6 +58,41 @@ pub fn log_view(cx: &mut Ctx<'_>) {
     ));
 }
 
+/// What the UI tree cannot say: list and live-region roles, and that the HUD's boxes let the
+/// pointer through to the canvas, where the game's touches and clicks are read (only the button
+/// takes them).
+#[client_system(stage = PostUpdate, order = order::LATE + 25)]
+pub fn describe_hud(cx: &mut Ctx<'_>) {
+    if !cx.res_changed::<Board>() && !cx.res_changed::<Message>() {
+        return;
+    }
+    let Some(document) = web_sys::window().and_then(|w| w.document()) else { return };
+    if document.get_element_by_id("net_game-hud").is_none()
+        && let (Some(head), Ok(style)) = (document.head(), document.create_element("style"))
+    {
+        style.set_id("net_game-hud");
+        style.set_text_content(Some(
+            "[data-efui-layer] .efui-c-hud-pass, [data-efui-layer] .efui-c-hud-pass .efui:not(button) \
+             { pointer-events: none !important; user-select: none; -webkit-user-select: none; }",
+        ));
+        let _ = head.append_child(&style);
+    }
+    let set = |class: &str, attributes: &[(&str, &str)]| {
+        let Ok(found) = document.query_selector_all(&format!("[data-efui-layer] .efui-c-{class}")) else { return };
+        for i in 0..found.length() {
+            let Some(element) = found.item(i).and_then(|n| n.dyn_into::<web_sys::Element>().ok()) else { continue };
+            for (name, value) in attributes {
+                let _ = element.set_attribute(name, value);
+            }
+        }
+    };
+    set("hud-list", &[("role", "list"), ("aria-label", "Leaderboard")]);
+    set("hud-row", &[("role", "listitem"), ("aria-current", "false")]);
+    set("hud-own", &[("aria-current", "true")]);
+    set("hud-divider", &[("aria-hidden", "true")]);
+    set("hud-live", &[("role", "status"), ("aria-live", "polite")]);
+}
+
 #[main]
 fn main() {
     let options = options();
@@ -66,6 +103,6 @@ fn main() {
         panic!("net_game: {e}");
     }
     engine.insert_resource(Logged::default());
-    register_systems!(&mut engine, [log_view]);
+    register_systems!(&mut engine, [log_view, describe_hud]);
     engine.game_loop();
 }

@@ -7,6 +7,7 @@
 import { execFileSync, spawn } from "node:child_process"
 import { mkdirSync, readFileSync } from "node:fs"
 import { createServer } from "node:http"
+import { createServer as createTcpServer } from "node:net"
 import { dirname, extname, join, normalize } from "node:path"
 import { createInterface } from "node:readline"
 import { fileURLToPath } from "node:url"
@@ -104,6 +105,18 @@ async function open(context, query) {
     return browser
 }
 
+const OFFLINE = "This game needs a connection, and its server cannot be reached."
+
+/** The leaderboard as the page has it: each row's cells, and whether it is the own one. */
+const board = (page) => page.getByRole("list", { name: "Leaderboard" }).getByRole("listitem").evaluateAll((rows) =>
+    rows.map((row) => ({ cells: [...row.children].map((c) => c.textContent), own: row.getAttribute("aria-current") === "true" })))
+
+/** What is under the middle of an element: the canvas, if the element lets the pointer through. */
+const under = (locator) => locator.evaluate((element) => {
+    const r = element.getBoundingClientRect()
+    return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.id
+})
+
 /** Hold exactly these keys. */
 async function hold(page, held, wanted) {
     for (const key of held) if (!wanted.includes(key)) { await page.keyboard.up(key); held.delete(key) }
@@ -128,6 +141,11 @@ async function play(context, name) {
     await hold(browser.page, held, ["w"])
     await until("W to move the player up", () => own().y > from.y + 30)
     await hold(browser.page, held, [])
+
+    // the leaderboard is in the DOM, and does not take the pointer away from the game
+    const alone = await board(browser.page)
+    assert(alone.length === 1 && alone[0].own && alone[0].cells.join() === "1.,web,0", `the own row: ${JSON.stringify(alone)}`)
+    assert(await under(browser.page.getByRole("list", { name: "Leaderboard" })) === "canvas", "clicks to pass the board")
 
     const bot = start("net_game_client", ["--headless", "--transport", "tcp", "--connect", tcp, "--name", "bot", "--bot",
         "--until-coins", `${COINS}`, "--seconds", "90"])
@@ -184,6 +202,67 @@ async function play(context, name) {
     await until("the browser to notice that the server is gone", () => browser.view().status.startsWith("Disconnected"))
 }
 
+/** A port nothing listens on, for a server that starts later. */
+async function freePort() {
+    const probe = createTcpServer()
+    await new Promise((resolve) => probe.listen(0, "127.0.0.1", resolve))
+    const { port } = probe.address()
+    await new Promise((resolve) => probe.close(resolve))
+    return port
+}
+
+async function offline(context, name) {
+    const port = await freePort()
+    const browser = await watch(context)
+    // count the connections the page opens and see when each has ended
+    await browser.page.addInitScript(() => {
+        window.tries = []
+        window.WebSocket = class extends WebSocket {
+            constructor(...args) {
+                super(...args)
+                window.tries.push(this)
+            }
+        }
+    })
+    await browser.page.goto(`${origin}/?server=ws://127.0.0.1:${port}&name=late`)
+    await browser.page.click("#play", { timeout: 60_000 })
+    const message = browser.page.getByRole("status")
+    await message.getByText(OFFLINE).waitFor({ timeout: 60_000 })
+    const retry = browser.page.getByRole("button", { name: "Retry now" })
+    await retry.waitFor()
+    await browser.page.screenshot({ path: join(shots, `net_game_web_offline_${name}.png`) })
+
+    // Enter, a click beside the button and the button each try at once, long before the next
+    // try by itself (5 s after a failure)
+    const failed = () => browser.page.waitForFunction(() => window.tries.at(-1).readyState === WebSocket.CLOSED, null,
+        { timeout: 30_000 })
+    const triesAtOnce = async (what, act) => {
+        await failed()
+        await sleep(300)
+        const count = await browser.page.evaluate(() => window.tries.length)
+        await act()
+        await browser.page.waitForFunction((n) => window.tries.length > n, count, { timeout: 2_000 })
+            .catch(() => assert(false, `${what} to try again at once`))
+    }
+    await triesAtOnce("Enter", () => browser.page.keyboard.press("Enter"))
+    await triesAtOnce("a click on the message", async () => {
+        const box = await message.boundingBox()
+        await browser.page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    })
+    await triesAtOnce("the button", () => retry.click())
+
+    await failed()
+    const server = start("net_game_server", ["--transport", "ws", "--listen", `127.0.0.1:${port}`, "--seconds", "60"])
+    await until("the server to listen", () => server.lines.length >= 1)
+    await retry.click()
+    await until("the button to reconnect", () => browser.view()?.status === "Playing", 3_000)
+    await retry.waitFor({ state: "detached" })
+    await until("the own row", () => browser.view()?.players.late?.own)
+    const rows = await board(browser.page)
+    assert(rows.length === 1 && rows[0].own && rows[0].cells[1] === "late", `the own row: ${JSON.stringify(rows)}`)
+    assert(await message.getByText(OFFLINE).count() === 0, "the message to be gone")
+}
+
 async function inFrame(context, name) {
     const server = start("net_game_server", ["--transport", "ws,tcp", "--listen", "127.0.0.1:0", "--seconds", "150"])
     const [ws, tcp] = await until("the server to listen", () =>
@@ -219,11 +298,7 @@ async function inFrame(context, name) {
 
 const scenarios = {
     "a browser player and a native bot play on one server": play,
-    async "an unreachable server ends in the error state"(context, name) {
-        const browser = await open(context, "?server=ws://127.0.0.1:1")
-        await until("the refusal", () => browser.view()?.status.startsWith("Disconnected"), 60_000)
-        await browser.page.screenshot({ path: join(shots, `net_game_web_error_${name}.png`) })
-    },
+    "an unreachable server is said so, and Retry connects once it is there": offline,
     "a game framed by another site joins and moves with the keyboard": inFrame,
     async "without ?server the page's host is used"(context) {
         const browser = await open(context, "")
