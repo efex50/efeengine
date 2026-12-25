@@ -23,7 +23,7 @@ crates/buke/
 ├── structure.md             # this file
 ├── src/
 │   ├── lib.rs               # entry points: `compile`, `check_source`, `check_session`, `analyze`, `check_input`; module list and re-exports
-│   ├── abi.rs               # NaN-box `Any` layout, type (`T_VALUE`) and operator codes, lane buffer constants (`LANE_BUF_PTR`/`LANE_BUF_CAP`/`MAX_VALUE_LANES`), `RootMaps` (GC root maps), `HostFuncDesc` / `HOST_FUNCS` / `HOST_FUNC_SIGS` (lowered signatures and result-root masks of the 72 `buke.*` host functions), trap codes
+│   ├── abi.rs               # NaN-box `Any` layout, type (`T_VALUE`) and operator codes, lane buffer constants (`LANE_BUF_PTR`/`LANE_BUF_CAP`/`MAX_VALUE_LANES`), `RootMaps` (GC root maps), `HostFuncDesc` / `HOST_FUNCS` / `HOST_FUNC_SIGS` (lowered signatures and result-root masks of the 72 `buke.*` host functions), trap codes (`TRAP_MAIN_RESULT = 14`)
 │   ├── metadata/            # shared runtime/debug metadata below `check` and `codegen` (`mod.rs`: ID newtypes, `RuntimeMeta`, `ValueLayout` for `Vec2`/`Vec3`/`Vec4` and `StructDesc`, `ClassDesc`, `CallTarget`; `debug.rs`: `DebugInfo`, `DebugFunction`, `DebugStmt`, `DebugStmtHit`, `DebugGlobal`, `DebugLocal`, `DebugType`, `DebugLocation` and P14 lookup methods; `codec.rs`: `BKRM` v1/v2 encoder/decoder; `validate.rs`: bounds and class-graph checks)
 │   ├── completeness.rs      # `InputStatus` and `check_input`: lexer-based completeness and auto-indent check for multi-line REPL input
 │   ├── diag.rs              # `Span`, `Diagnostic`, caret rendering, `BukeError`
@@ -35,7 +35,8 @@ crates/buke/
 │   ├── mod_decls.rs         # a mod's declarations: augmented API index, `validate_provides` (struct/wire-vec/`mod:<id>/Name` checks), section 13 interface (`PROVIDE_SCRATCH` `0x4500..=0x54FF`, deduplicated structs, `BukeVec2`/`3`/`4`, `__buke_out_*` results), `meta.component` records
 │   ├── structs.rs           # engine structs as scalar-replaced value types; 1 KiB engine scratch (`SCRATCH`) and 4 KiB provider scratch (`PROVIDE_SCRATCH`); canonical wire-vector (`BukeVec2`/`3`/`4`) and `logical_provide_sig` helpers; validated `ValueLayout` builders (`checked_lane_count`, `synthetic_value_layouts`, `value_layout_of_desc`, `value_layout_of`, `value_layouts_of`) enforcing `MAX_VALUE_LANES` before expansion
 │   ├── check/                # resolver and gradual type checker (`Checked`); REPL `SessionEnv` (names, types and append-only `ClassTable` across inputs) (`mod.rs`, `types.rs`: `Type::Callable`, `Symbol::BoundMethod`, `Symbol::DynMethod`, `Checked::value_funcs`; `class_table.rs`: `ClassTable` and resolved descriptors; `classes.rs`: flattening, overrides, `super`; `type_test.rs`: `is T`/`is not T` and local narrowing; `fold.rs`, `stmt.rs`, `expr.rs`, `call.rs`)
-│   ├── compile.rs           # `compile` / `compile_with(.., CompileOptions { mod_id }) -> CompiledBuke { module, roots, metadata, debug, components }`; exports `init`, `frame`, one per `@script` class
+│   ├── compile.rs           # `compile` / `compile_with(.., CompileOptions { mod_id }) -> CompiledBuke { module, roots, metadata, debug, components }`; exports `init`, `frame`, one per `@script` class; shares `compile_with_mode` with `standalone.rs`
+│   ├── standalone.rs        # `compile_standalone`: rejects `frame`, `@script`, mod decorators, required `main` params and non-`int`/`Any` declared `main` returns; emits `$main: () -> i32` directly without altering `Body`/`LinkPlan`
 │   ├── repl.rs              # `ReplCompiler`, `ReplHost`, `ReplUnit { module, roots, metadata, debug, export }`: the append-only session module
 │   └── codegen/
 │       ├── mod.rs           # `FnGen` core, two register pools, root maps recorded at every call site

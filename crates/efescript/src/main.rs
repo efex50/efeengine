@@ -27,7 +27,8 @@ use efescript::host_std::{std_registry, StdEnv, StdOptions};
 use efescript::prelude::StdHost;
 use efevm::api::ApiIndex;
 
-const USAGE: &str = r"usage: efescript run   <file.efa|file.efvm> [--budget N] [--api FILE.efapi]... [--fs-root DIR]
+const USAGE: &str = r"usage: efescript run   <file.efa|file.efvm|file.buke> [--budget N] [--api FILE.efapi]... [--fs-root DIR]
+                       [--memory-pages N] [--heap-bytes N] [--allow-stdin]   (last three: .buke only)
        efescript build <root.efa> [more.efa...] -o <out.efvm> [--api FILE.efapi]...
        efescript dis   <file.efvm|file.efa> [-o out.efa]
        efescript bundle <file.efa|file.efvm> -o <out> [--runner PATH]
@@ -39,13 +40,20 @@ const USAGE: &str = r"usage: efescript run   <file.efa|file.efvm> [--budget N] [
        efescript api-export --rust <file.efapi|file.efmod>... [-o api.rs]
        efescript api-export --c    <file.efapi|file.efmod>... [-o efe_api.h]
        efescript lsp   [--api FILE.efapi]...  (language server on stdin/stdout)
-       efescript debug <file.efa|file.efvm> [--api FILE.efapi]... [--fs-root DIR]
+       efescript debug <file.efa|file.efvm|file.buke> [--api FILE.efapi]... [--fs-root DIR]
                                              (debugger; commands on stdin, `help` lists them)
        efescript <file.efa> [--budget N]      (shorthand for run)
 
-  v2 programs: run exits with main's code or the std.exit code, 2 for a load or
-  assembly error, 3 for a trap or an exhausted --budget. The OS takes exit codes
-  modulo 256.
+  v2 and .buke programs: run exits with main's code or the std.exit code, 2 for a load,
+  compile, link or option error, 3 for a trap or an exhausted --budget. The OS takes exit
+  codes modulo 256.
+
+  Standalone .buke defaults: --budget 10000000, --memory-pages 64, --heap-bytes 16777216
+  (16 MiB), 262144 live objects, 1 MiB strings/bytes, 65536 collection elements, call depth
+  512, 65536 registers per fiber, 1 MiB total output, 1 MiB per std.fs operation and 16 MiB
+  cumulative std.fs I/O. Everything external is denied unless granted: stdin returns EOF
+  unless --allow-stdin is given, and std.fs returns -2 unless --fs-root DIR is given.
+  Additional --api inputs provide declarations only; unresolved engine imports fail linking.
 
   --api FILE.efapi assembles against an API index (the file a game exports, see
   `api-export`): imports are checked by name and signature, `import ns.name` may leave
@@ -188,8 +196,82 @@ fn read_indices(paths: &[String]) -> Option<ApiIndex> {
     Some(ApiIndex::merge(&refs).unwrap_or_else(|e| v2_fail(format!("error: {e}"))))
 }
 
+/// Returns the first positional argument, skipping values attached to known options.
+fn first_positional(args: &[String]) -> Option<&str> {
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "-o" | "--budget" | "--memory-pages" | "--heap-bytes" | "--api" | "--id" | "--fs-root" | "--runner" => {
+                let _ = it.next();
+            }
+            "--allow-stdin" => {}
+            _ if a.starts_with('-') && a.len() > 1 => {}
+            _ => return Some(a.as_str()),
+        }
+    }
+    None
+}
+
+/// Shared `.buke` option parser for `efescript run` and future `efescript debug` (P14 seam).
+fn parse_buke_args(args: &[String], allow_stdin_flag: bool) -> (String, efescript::run_buke::BukeRunOptions) {
+    let mut file: Option<String> = None;
+    let mut opts = efescript::run_buke::BukeRunOptions::default();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--budget" => match it.next().and_then(|n| n.parse::<u64>().ok()) {
+                Some(n) => opts.limits.budget = n,
+                None => v2_fail("error: --budget needs a non-negative integer"),
+            },
+            "--memory-pages" => match it.next().and_then(|n| n.parse::<u32>().ok()) {
+                Some(n) => opts.limits.memory_pages = n,
+                None => v2_fail("error: --memory-pages needs a non-negative integer"),
+            },
+            "--heap-bytes" => match it.next().and_then(|n| n.parse::<usize>().ok()) {
+                Some(n) => opts.limits.max_heap_bytes = n,
+                None => v2_fail("error: --heap-bytes needs a non-negative integer"),
+            },
+            "--fs-root" => match it.next() {
+                Some(d) => opts.fs_root = Some(d.into()),
+                None => v2_fail("error: --fs-root needs a directory"),
+            },
+            "--api" => match it.next() {
+                Some(f) => opts.api_paths.push(f.into()),
+                None => v2_fail("error: --api needs a .efapi or .efmod file"),
+            },
+            "--allow-stdin" if allow_stdin_flag => opts.allow_stdin = true,
+            _ if a.starts_with('-') && a.len() > 1 => v2_fail(format!("error: unknown or misplaced option `{a}`")),
+            _ if file.is_none() => file = Some(a.clone()),
+            _ => v2_fail(format!("error: unexpected argument `{a}`")),
+        }
+    }
+    let Some(file) = file else { v2_fail("error: expected a .buke file") };
+    (file, opts)
+}
+
+fn buke_run(args: &[String]) -> ! {
+    use efescript::run_buke::{self, BukeEnv};
+    let (file, opts) = parse_buke_args(args, true);
+    let api_strs: Vec<String> = opts.api_paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+    let extra = read_indices(&api_strs);
+    let prog = run_buke::load_buke_path(&file, extra.as_ref()).unwrap_or_else(|e| v2_fail(e));
+    let mut env = if opts.allow_stdin { BukeEnv::with_stdin(StdHost, &opts.limits) } else { BukeEnv::new(StdHost, &opts.limits) };
+    let outcome = run_buke::run_buke(&prog, &mut env, &opts);
+    {
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
+    }
+    if let Some(e) = outcome.error {
+        eprintln!("{e}");
+    }
+    std::process::exit(outcome.exit_code);
+}
+
 fn v2_run(args: &[String]) -> ! {
     use efescript::run_v2;
+    if first_positional(args).is_some_and(|f| has_extension(f, "buke")) {
+        buke_run(args);
+    }
     let a = v2_args(args, Allow { budget: true, api: true, fs_root: true, ..Allow::default() });
     let Some(file) = a.file else { v2_fail("error: run needs a file (.efa or .efvm)") };
     let index = read_indices(&a.api);
@@ -211,6 +293,10 @@ fn v2_run(args: &[String]) -> ! {
 /// stdin, so the program's `std.read_line` sees end of input.
 fn v2_debug(args: &[String]) -> ! {
     use efescript::{debugger::Debugger, run_v2};
+    if first_positional(args).is_some_and(|f| has_extension(f, "buke")) {
+        let (_file, _opts) = parse_buke_args(args, false);
+        v2_fail("error: debugging .buke programs is not implemented yet (planned for P14)");
+    }
     let a = v2_args(args, Allow { api: true, fs_root: true, ..Allow::default() });
     let Some(file) = a.file else { v2_fail("error: debug needs a file (.efa or .efvm)") };
     let index = read_indices(&a.api);

@@ -7,13 +7,13 @@
 |---|---|
 | Path | `crates/efescript` |
 | Kind | library (`efescript`) plus two binaries: `efescript` (`src/main.rs`, `default-run`) and `efescript-runner` (`src/bin/runner.rs`, runs an embedded module) |
-| Depends on (workspace) | `efevm`, `efa` (with `wasm` feature), `efemod` (with `write` feature) |
+| Depends on (workspace) | `efevm`, `efa` (with `wasm`, `buke` features), `efemod` (with `write` feature), `buke`, `buke-rt` |
 | Used by | `xtask` (`[dependencies]`); `[dev-dependencies]` of `efevm-jit`, `examples/script_demo`, and `examples/coin_dash_wasm` |
-| Key external deps | `toml` 1, `lsp-server` 0.10, `lsp-types` 0.97, `serde_json` 1.0.154; dev-dep `wasmparser` 0.245 (`tests/guest_wasm.rs`) |
+| Key external deps | `toml` 1, `lsp-server` 0.10, `lsp-types` 0.97, `serde_json` 1.0.154, Unix `rustix` 1.1 (`fs`, for `std.fs` directory-handle confinement); dev-dep `wasmparser` 0.245 (`tests/guest_wasm.rs`) |
 | Features | none |
 | Targets | native (the `std` host, CLI, LSP, debugger, bundler, and packer are native-only; `efevm` and `efa` carry the portable VM/assembler core) |
 | Lints | `unsafe_code` forbidden; non-test code denies `unwrap_used`, `expect_used`, `panic`, `indexing_slicing`, `arithmetic_side_effects`, `as_conversions`, `wildcard_enum_match_arm` and warns on `pedantic` (allow list with reasons at the top of `lib.rs`, `main.rs`, `bin/runner.rs`) |
-| Tests | 19 integration test files under `tests/`, plus unit tests in `src/lsp/framing.rs`, `src/main.rs`, `src/bundle.rs`, `src/host_std.rs`, `src/disasm.rs`, `src/run_v2.rs`, `src/lsp/{text,project}.rs`, and `src/compiler/ast/lexer/mod.rs` |
+| Tests | 20 integration test files under `tests/` (including `tests/run_buke.rs`), plus unit tests in `src/lsp/framing.rs`, `src/main.rs`, `src/bundle.rs`, `src/host_std/tests.rs`, `src/disasm.rs`, `src/run_v2.rs`, `src/lsp/{text,project}.rs`, and `src/compiler/ast/lexer/mod.rs` |
 
 ## Layout
 ```text
@@ -35,14 +35,15 @@ crates/efescript
 │   │                    `jumps`, `recursion`, `floats`, `sound` + `ominous_worse.ogg`, `exit`, `echo`,
 │   │                    `write_file`), plus legacy `main.sfe`
 ├── src/
-│   ├── main.rs          CLI: `run`, `build`, `dis`, `bundle`, `api`, `api-export` (std host, `.efmod`/`.efvm`, or `--rust`/`--c` bindings), `pack`, `inspect`, `lsp`, `debug`, and `<file.efa>` shorthand
+│   ├── main.rs          CLI: `run` (`.efa`, `.efvm`, `.buke`), `build`, `dis`, `bundle`, `api`, `api-export` (std host, `.efmod`/`.efvm`, or `--rust`/`--c` bindings), `pack`, `inspect`, `lsp`, `debug` (`.buke` option parser seam for P14), and `<file.efa>` shorthand
 │   ├── lib.rs           public module exports (re-exports `efa::{asm, link}`)
 │   ├── escape.rs        keeps index, package and module strings inside the comment, literal or listing entry they are written into
 │   ├── read.rs          bounded file reads (`MAX_TEXT` 16 MiB, `MAX_BINARY` 256 MiB)
 │   ├── num.rs           saturating integer conversions (private)
 │   ├── prelude.rs       common re-exports (`CaptureHost`, `Host`, `StdHost`)
 │   ├── host.rs          `Host` trait (output, sound), `StdHost` (process stdio; `play_sound` returns `Err`), `CaptureHost` (tests)
-│   ├── host_std.rs      `std_registry(&StdOptions)`: `HostRegistry` of `std`, `std.time`, `std.fs`; `StdEnv<H>`, `StdOptions`
+│   ├── host_std/        `StdEnv<H>`, `StdHostEnv<H>`, `StdOptions`, `FsLimits`, `std_registry` (fixed 12 v2 functions), `register_std`, `register_math` (`std.math`); `fs.rs` implements directory-handle-relative `openat`/`fstat` confinement (`O_NOFOLLOW`, `O_NONBLOCK`, no `O_TRUNC` before `fstat`, no check-then-open fallback) with 1 MiB/op and 16 MiB cumulative caps; `tests.rs` holds unit tests
+│   ├── run_buke.rs      standalone `.buke` runner: `BukeLimits`, `BukeRunOptions`, `BukeEnv<H>` (implements `StdHostEnv` + `BukeHost`), `buke_registry` (replaces `buke.print` for shared 1 MiB cap + exact interleaving), `load_buke_path`/`load_buke_source`, `run_buke`, `drive_standalone` (uses `buke_rt::drive_gc`, P12 seam), `trap_report`
 │   ├── run_v2.rs        `load_path`/`load_path_with`/`load_bytes`, `run`/`run_with`/`run_embedded`, trap reports
 │   ├── disasm.rs        `.efvm` -> `.efa` disassembler (`disassemble`, `disassemble_data`); uses `names` section
 │   ├── pack.rs          mod packaging: `pack_dir` -> `Packed` (`.efmod` + `.api` `ApiIndex` fragment), `read_api_input` (`.efapi`/`.efmod`), and re-exports from `efa::mod_folder`
@@ -73,6 +74,7 @@ crates/efescript
     ├── guest_wasm.rs        builds Rust (`fixtures/guest_mod`) and C (`fixtures/guest_c/mod.c`) wasm guests and checks ABI with `wasmparser` (skips if toolchain missing)
     ├── fixtures/            `guest_test.efapi`, `guest_test.api.rs`, `guest_test.efe_api.h`, `guest_mod/`, `guest_c/mod.c`
     ├── pack.rs              `pack_dir`, `.efmod` determinism, manifest checks, `.efapi` fragment output, CLI `pack`/`inspect`/`api-export`
+    ├── run_buke.rs          standalone `.buke` CLI and security tests (`run_buke_main_and_init`, `runner_gc`, `runner_budget`, `fs_symlink_escape`, `fs_replace_race`, `fs_special_file_denied`, `stdin_denied`, `no_core_dependency`, output/FS caps, exit codes, bad options, adversarial edge cases)
     ├── v2_backtrace.rs      trap backtraces with source lines
     ├── v2_bundle.rs         `bundle` and embedded execution
     ├── v2_cli.rs            CLI options, exit codes, `.efe`/`.efec` rejection
@@ -88,7 +90,7 @@ crates/efescript
     └── v2_roundtrip.rs      `build` -> `dis` -> `build` byte-identical round trip across `examples/*.efa`
 ```
 
-`lib.rs` exports `read`, `prelude`, `compiler`, `debugger`, `host`, `host_std`, `disasm`, `run_v2`, `bundle`, `lsp`, `pack`, `bindmodel`, `rustgen`, `cgen`, and `pub use efa::{asm, link}` (whose implementation lives in `crates/efa`).
+`lib.rs` exports `read`, `prelude`, `compiler`, `debugger`, `host`, `host_std`, `disasm`, `run_buke`, `run_v2`, `bundle`, `lsp`, `pack`, `bindmodel`, `rustgen`, `cgen`, and `pub use efa::{asm, link}` (whose implementation lives in `crates/efa`).
 
 ## Main concepts
 - **Pipeline.** `.efa` text goes through `efa::asm` (lexer and parser per file of the `use` graph) and `efa::link` (two-phase linking into `efevm::ModuleBuilder`) to an `efevm::Module`. `run_v2` checks imports against `host_std`'s `HostRegistry`, creates an `Instance`, and runs export `main` under an optional instruction budget. `disasm` prints a module back as `.efa`.
@@ -100,7 +102,8 @@ crates/efescript
   | `std.time` (v1) | `now_ms() -> (ms)` (monotonic since `StdEnv` creation), `unix_ms() -> (ms)` |
   | `std.fs` (v1) | `read_file(path, buf) -> (len)`, `write_file(path, data) -> (status)` |
 
-  `std.fs` is always registered but denied unless `fs_root` (`--fs-root`) is configured; denied calls return `-2` (`IO_ERROR` is `-1`). Paths must be relative without `..` and are resolved inside the canonicalized root.
+  `std.fs` is always registered but denied unless `fs_root` (`--fs-root`) is configured; denied calls return `-2` (`IO_ERROR` is `-1`). Paths are resolved by `cap-std` relative to an open handle of the root (relative links inside the root work; absolute paths and links, `..`, backslashes, trailing slashes, NUL and `.` are denied), leaves are opened with `O_NONBLOCK` on Unix and must be regular files before anything is truncated. Per-operation cap is 1 MiB and cumulative cap is 16 MiB. Standalone `.buke` runs additionally register `std.math` (pure scalar functions: `sqrt`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `floor`, `ceil`, `round`, `trunc`, `pow`, `exp`, `log`, `log10`, `clamp`, `lerp`, `pi`, `tau`) and `buke.*` (replacing `buke.print` so total output across Buke `print` and `std.*` shares the 1 MiB cap without truncating early at `buke_rt::OUTPUT_CAP`).
+- **Standalone Büke runner.** `efescript run program.buke [--budget N] [--memory-pages N] [--heap-bytes N] [--fs-root DIR] [--allow-stdin] [--api FILE]...` compiles through `buke::compile_standalone` (`$main: () -> i32`), installs validated `RuntimeMeta`, runs through `buke_rt::drive_gc`, and denies stdin (`EOF`) and `std.fs` (`-2`) by default. Defaults: 10,000,000 budget units, 64 memory pages, 16 MiB heap, 262,144 live objects, 1 MiB strings/bytes, 65,536 collection elements, call depth 512, 65,536 registers per fiber, 1 MiB total output, 1 MiB per `std.fs` op, 16 MiB cumulative `std.fs` I/O. Additional `--api` inputs provide declarations only; unresolved engine imports fail linking (exit 2). `efescript debug program.buke` shares `parse_buke_args` (rejecting `--allow-stdin`) and `load_buke_path` as the P14 seam.
 - **Untrusted input.** Project files, modules, `.efapi` indices, arguments and protocol messages end in an error or a diagnostic. Limits: source/`mod.toml`/`.efapi` files 16 MiB, modules and packages 256 MiB, protocol messages 32 MiB, open documents 16 MiB, 1000 published diagnostics per file, 16 namespace segments in bindings, `mem` dumps 64 MiB, debugger command lines 4 KiB. Free strings (game, owners, docs) are escaped where they are written; names C reserves get a `_` suffix or are an error. `lsp::serve(server, input, output)` is the loop behind `run_stdio` for any `BufRead`/`Write` pair.
 - **API index.** `efescript api FILE` prints an index; `api-export [-o FILE]` writes the `std` index (or a `.efmod`/`.efvm` index with `FILE` and optional `--id ID` for bare `.efvm`). `build`, `run`, `debug`, `pack`, and `lsp` accept repeatable `--api` inputs (`.efapi` or `.efmod`), merged via `ApiIndex::merge`.
 - **Guest bindings (`--rust` / `--c`).** `bindmodel` validates and converts a merged `ApiIndex` into a sorted namespace tree (`Node`), padded struct `Layout`s, and wasm32 ABI types (`docs/e7.4-wasm-design.md`). `rustgen` emits a `no_std` Rust module targeting `efe-guest` (nested namespace modules, `raw` `wasm_import_module = "<ns>@<ver>"` externs, safe wrappers, `#[repr(C)]` structs with `size_of`/`align_of`/`offset_of!` assertions, event modules, and the `efe.api` custom section). `cgen` emits `efe_api.h` for `clang --target=wasm32` (with `EFE_API_IMPLEMENTATION` emitting `efe.api`). Invoked via `efescript api-export --rust|--c INPUT... [-o FILE]`.
@@ -111,7 +114,7 @@ crates/efescript
 - **Exit codes.** `run`: `main`'s return value or `std.exit` code; `2` for CLI/load/assembly/API-index errors or `.efe`/`.efec` input; `3` for VM trap or exhausted `--budget`.
 
 ## Known gaps
-- `std.fs.write_file` checks paths before writing, so concurrent symlink swaps are not prevented (TOCTOU).
+- `efescript debug program.buke` (P14) and cooperative `await`/task scheduling in standalone runs (P12) are not implemented yet; option parsing, loading, and `drive_standalone` provide seams for them.
 - `std.print_char` traps on an invalid Unicode scalar value; `std.play_sound` returns `1` on non-UTF-8 paths or always in the standalone host (no playback).
 - `dis` -> `asm` without `--api` drops section 12 (API hash/version provenance); with the matching `--api` index the round trip is byte-identical (excluding `lines`).
 - LSP `definition` and `completion` fall back to the last parsed AST when the current buffer has syntax errors.

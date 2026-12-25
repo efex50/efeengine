@@ -16,7 +16,8 @@ See `structure.md` for the code layout, `docs/e2-design.md` (assembler and runne
 ## CLI
 
 ```text
-efescript run   <file.efa|file.efvm> [--budget N] [--api FILE.efapi] [--fs-root DIR]
+efescript run   <file.efa|file.efvm|file.buke> [--budget N] [--api FILE.efapi]... [--fs-root DIR]
+                [--memory-pages N] [--heap-bytes N] [--allow-stdin]   (last three: .buke only)
 efescript build <file.efa> -o <out.efvm> [--api FILE.efapi]
 efescript dis   <file.efvm|file.efa> [-o out.efa]
 efescript bundle <file.efa|file.efvm> -o <out> [--runner PATH]
@@ -26,12 +27,21 @@ efescript api-export <file.efmod|file.efvm> [--id ID] [-o FILE.efapi]
 efescript pack  <DIR> [--api F]... [-o out.efmod]
 efescript inspect <file.efmod|file.efvm>
 efescript lsp   [--api FILE.efapi]          (language server on stdin/stdout)
-efescript debug <file.efa|file.efvm> [--api FILE.efapi] [--fs-root DIR]
+efescript debug <file.efa|file.efvm|file.buke> [--api FILE.efapi] [--fs-root DIR]
 efescript <file.efa> [--budget N]           (shorthand for run)
 ```
 
-- `run` assembles if needed and runs the exported `main`. `--budget N` limits the number of
-  instructions (unlimited by default). `--fs-root DIR` lets `std.fs` read and write below `DIR`.
+- `run` assembles `.efa`, decodes `.efvm`, or compiles `.buke` in standalone mode and runs `main`
+  (`$main: () -> i32` for `.buke`). For `.efa`/`.efvm`, `--budget N` limits instructions
+  (unlimited by default). For `.buke`, defaults are 10,000,000 budget units, 64 memory pages,
+  16 MiB heap, 262,144 live objects, 1 MiB strings/bytes, 65,536 collection elements, call depth
+  512, 65,536 registers per fiber, 1 MiB total output (shared across Buke `print` and `std.*`),
+  1 MiB per `std.fs` operation, and 16 MiB cumulative `std.fs` I/O. Everything external is denied
+  by default: stdin returns EOF unless `--allow-stdin` is passed, and `std.fs` returns `-2` unless
+  `--fs-root DIR` is passed. Extra `--api` inputs on `.buke` provide declarations only; unresolved
+  engine imports fail linking.
+- `efescript debug program.buke` is not implemented yet (planned for P14); `--allow-stdin` is
+  rejected because debugger stdin is reserved for commands.
 - `build` writes the encoded module to `-o`.
 - `dis` prints a module as `.efa` (names come from the `names` section when present; otherwise
   `f0`, `r0`, `data0`, ...).
@@ -94,7 +104,14 @@ imports nothing but `std`. Modules that import game functions run inside the eng
 | `std.fs` | `std.fs.read_file(i64, i64, i64, i64) -> i64` | read `path` into `buf`; returns the bytes copied (at most the buffer size); -1 on error, -2 when denied |
 | `std.fs` | `std.fs.write_file(i64, i64, i64, i64) -> i32` | write `data` to `path`; 0 ok, -1 I/O error, -2 denied or escaping the root |
 
-`std.fs` is denied unless `--fs-root DIR` is given. Paths are relative and may not contain `..`.
+`std.fs` is denied unless `--fs-root DIR` is given. Paths must be relative without `..`,
+backslashes, trailing slashes or NUL bytes, and must name a regular file (no devices or FIFOs).
+Every open goes through `cap-std`, relative to an open handle of the root directory: relative
+symbolic links work as long as they stay inside the root, absolute ones are denied. Operations are capped at 1 MiB each and 16 MiB cumulative.
+
+Standalone `.buke` runs additionally register `std.math` (`sqrt`, `sin`, `cos`, `tan`, `asin`,
+`acos`, `atan`, `atan2`, `floor`, `ceil`, `round`, `trunc`, `pow`, `exp`, `log`, `log10`, `clamp`,
+`lerp`, `pi`, `tau`). Direct source imports of the internal `buke` namespace are rejected.
 
 ## Language reference (short)
 
