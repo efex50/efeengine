@@ -50,11 +50,10 @@ pub const SEED: u32 = 0x2545_F491;
 pub struct SafeInsets(pub [f32; 4]);
 
 /// Logical-pixel safe-area insets `[left, top, right, bottom]` of the main window.
-///
-/// Returns zeros until `WindowState::safe_insets` (physical pixels) is wired in here.
+/// Zeros except on Android (cutouts, system bars).
 pub fn insets(cx: &Ctx<'_>) -> [f32; 4] {
-    let _ = cx;
-    [0.0; 4]
+    let scale = (cx.window.scale_factor as f32).max(0.01);
+    cx.window.safe_insets.map(|v| v / scale)
 }
 
 /// Play a sound if there is audio, the sounds are registered and the player wants them.
