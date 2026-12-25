@@ -15,5 +15,10 @@ gltf = { version = "1.4.1", default-features = false, features = ["utils", "KHR_
 serde_json = "1.0.145"
 thiserror = "2.0.21"
 
+[dev-dependencies]
+# tests/gpu*.rs: a device limited to WebGL2, and the WGSL layouts reflected against the Rust ones
+naga = { version = "30.0.2", features = ["wgsl-in"] }
+pollster = "1.0.2"
+
 [lints]
 workspace = true

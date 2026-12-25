@@ -2,7 +2,7 @@
 //! installed in the engine's `Renderer3D` slot. See `structure.md` for the module map and
 //! `docs/reports/2026-12-25-3d-renderer.md` for the design.
 //!
-//! The interfaces are in place; importing, preparation and drawing are not implemented yet.
+//! The interfaces and the renderer are in place; importing and preparation are not implemented yet.
 //!
 //! Conventions, everywhere: right-handed, +Y up, cameras and directional lights face their local
 //! -Z, matrices are column-major ([`contract::Mat4Cols`]) and multiply column vectors, clip depth
