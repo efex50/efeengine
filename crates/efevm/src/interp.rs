@@ -173,8 +173,9 @@ fn t_i64_f64_u(x: f64) -> Result<u64, Trap> {
 /// The budget is a signed counter charged per basic block (SPEC section 5): at a leader,
 /// a counter `<= 0` exits `OutOfBudget` there, otherwise the block's cost is subtracted.
 ///
-/// With `STEP` the run executes exactly one instruction without charging anything and returns
-/// `OutOfBudget` if the fiber is still runnable.
+/// With `STEP` the run executes exactly one instruction, accumulating its cost (1 base unit plus
+/// any host or bulk-operation extra, saturating `u64`) in `cx.charged` without touching `budget`,
+/// and returns `OutOfBudget` if the fiber is still runnable.
 ///
 /// On `Exit::Done` the results are in `st.results`. On `Yield`/`OutOfBudget` the position is
 /// saved in `st` so the fiber can be resumed.
@@ -222,12 +223,16 @@ pub(crate) fn run<H, const STEP: bool>(cx: &mut RunCx<'_, H>, st: &mut FiberStac
             return (Exit::Trap(t), budget);
         }};
     }
-    // Subtracts the extra units of a bulk operation (beyond its block cost). No immediate
-    // exit: a counter that goes negative stops the fiber at the next leader.
+    // Subtracts the extra units of a bulk or host operation (beyond its block or base cost).
+    // Normal runs have no immediate exit: a counter that goes negative stops at the next leader.
     macro_rules! charge {
         ($units:expr) => {{
             let units: u64 = $units;
-            budget = budget.saturating_sub(i64::try_from(units).unwrap_or(i64::MAX));
+            if STEP {
+                *charged_units = charged_units.saturating_add(units);
+            } else {
+                budget = budget.saturating_sub(i64::try_from(units).unwrap_or(i64::MAX));
+            }
         }};
     }
     macro_rules! tr {
@@ -341,6 +346,9 @@ pub(crate) fn run<H, const STEP: bool>(cx: &mut RunCx<'_, H>, st: &mut FiberStac
                 trap!(Trap::Unreachable)
             }
         };
+        if STEP {
+            *charged_units = charged_units.saturating_add(1);
+        }
         // `code.get(pc)` succeeded, so `pc < code.len()`.
         pc = pc.wrapping_add(1);
         match inst.op {
@@ -447,7 +455,9 @@ pub(crate) fn run<H, const STEP: bool>(cx: &mut RunCx<'_, H>, st: &mut FiberStac
                         scratch,
                         &mut *charged_units,
                     );
-                    charge!(std::mem::take(&mut *charged_units));
+                    if !STEP {
+                        charge!(std::mem::take(&mut *charged_units));
+                    }
                     match r {
                         Ok(k) => {
                             if let Some(out) = f.get_mut(rets) {
