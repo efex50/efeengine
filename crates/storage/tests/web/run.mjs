@@ -35,7 +35,10 @@ for (const name of await readdir(template)) {
 }
 const entity = `(components: { "Transform": { "position": [0.0, 0.0], "rotation": 0.0, "scale": [1.0, 1.0] } })`
 await writeFile(join(site, "asset-manifest.json"), JSON.stringify({ build_hash: "__EFE_BUILD_HASH__", files: {} }))
-const first = await deploy(site, { "scenes/level.ron": `Scene(format: 1, name: "level", entities: [${entity}])\n` })
+const first = await deploy(site, {
+    "scenes/level.ron": `Scene(format: 1, name: "level", entities: [${entity}])\n`,
+    "prefabs/Crate.ron": `Prefab(format: 1, name: "Crate", entities: [${entity}])\n`,
+})
 
 // ---- scenarios ----
 const LAUNCH = {
@@ -130,6 +133,7 @@ async function run(name) {
         await page.goto(server.url)
         let report = await start()
         check("first start reads the bundle", report.includes("scene=1 ") && report.includes("slot=Some(Ok(None))"), report)
+        check("a bundled prefab loads through the store", report.includes("prefab=1 "), report)
         check("persistent storage, ready before the game", !report.includes("Memory") && report.includes("status=Some((true, []))"))
         check("first visit compiles the script and caches it", compiled(), script())
         await page.waitForTimeout(1000)

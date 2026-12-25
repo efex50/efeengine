@@ -168,7 +168,7 @@ Started by the Phase 0 spike (`crates/ui/src/native/`); what is ticked works, th
 - [x] Clipboard (copy, cut, paste) and mouse cursor icons through core's `clipboard` and `CursorIcon`.
 - [x] Style subset mapped to iced styles and checked property by property against the web backend; remaining differences are in `docs/ui/API.md` ("Per-backend notes"). Layer placement and `Auto` sizes fixed (see below).
 - [x] Screenshot comparison: `render_offscreen` renders a tree on the real GPU into a PNG (`cargo test -p ui_demo --test native_screenshot -- --ignored`); the demo menu is a centred panel, the HUD sits top-left, the Play button has its natural height, as on the web.
-- [ ] IME preedit drawn inline (the preedit reaches iced's editor, the OS popup works), focus style / tab stops for buttons, checkboxes and sliders, subtree opacity.
+- [x] IME preedit drawn inline (underlined at the caret, `crates/ui/src/native/field.rs`), keyboard focus with a focus style and tab stops for buttons, checkboxes and sliders (`keys.rs`, `focusable.rs`), subtree opacity. Left out: `opacity` is folded into each primitive, not composited as a group as CSS does (a render-to-texture pass per node; `docs/ui/API.md`, "Per-backend notes").
 - [x] DPI and resize through the engine's scale factor (`Viewport` from `Gpu.size` / `scale_factor`, events divided by the scale).
 
 **Frame cost with the Phase 3 work** (release, `EFE_UI_STATS=1`, Intel UHD 620 Vulkan, ui_demo menu + HUD):
