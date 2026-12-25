@@ -3116,9 +3116,11 @@ name = "model_viewer"
 version = "0.1.0"
 dependencies = [
  "efeengine-core",
+ "efeengine-platform",
  "efeengine-render3d",
  "efeengine-ui",
  "efeengine-world-ui",
+ "web-sys",
 ]
 
 [[package]]

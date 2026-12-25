@@ -12,12 +12,30 @@ pub const MODEL_NAME: &str = "Turntable";
 
 const CUBE: u32 = 0;
 const SPHERE: u32 = 1;
+const GROUND: u32 = 2;
+const PANEL: u32 = 3;
+
+const GROUND_SIZE: Vec3 = Vec3::new(3.6, 0.2, 3.6);
+const PANEL_SIZE: Vec3 = Vec3::new(1.8, 1.5, 0.15);
 const TEXTURE_SIZE: u32 = 128;
 
 fn image(pixel: impl Fn(u32, u32) -> [u8; 4]) -> Image {
     let n = TEXTURE_SIZE;
     let rgba = (0..n * n).flat_map(|i| pixel(i % n, i / n)).collect();
     Image::new(n, n, rgba).expect("width * height * 4 bytes")
+}
+
+/// A unit cube that is to be scaled to `size`, its UVs stretched by the same amounts: a texture
+/// covers `tile` world units on every face, so the thin sides show a strip of it instead of the
+/// whole picture squeezed.
+pub fn slab(size: Vec3, tile: f32) -> Geometry {
+    let mut cube = fixtures::cube();
+    for vertex in &mut cube.vertices {
+        let (normal, tangent) = (Vec3::from(vertex.normal), Vec3::from_slice(&vertex.tangent));
+        let extent = |axis: Vec3| (axis.abs() * size).element_sum() / tile;
+        vertex.uv = [vertex.uv[0] * extent(tangent), vertex.uv[1] * extent(normal.cross(tangent))];
+    }
+    cube
 }
 
 /// Eight by eight tiles in two greys.
@@ -67,15 +85,28 @@ pub fn turntable() -> ModelAsset {
         (SPHERE, material(base, metallic, roughness), Vec3::new(x, 0.3, z), still, Vec3::splat(0.6))
     };
     let objects = vec![
-        (CUBE, ground, Vec3::new(0.0, -0.1, 0.0), still, Vec3::new(3.6, 0.2, 3.6)),
+        (GROUND, ground, Vec3::new(0.0, -0.1, 0.0), still, GROUND_SIZE),
         (CUBE, wood, Vec3::new(0.0, 0.4, 0.0), Quat::from_rotation_y(0.5), Vec3::splat(0.8)),
-        (CUBE, panel, Vec3::new(0.0, 0.75, -1.45), still, Vec3::new(1.8, 1.5, 0.15)),
+        (PANEL, panel, Vec3::new(0.0, 0.75, -1.45), still, PANEL_SIZE),
         ball([0.8, 0.05, 0.05], 0.0, 0.3, -1.2, 0.6),
-        ball([1.0, 0.72, 0.3], 1.0, 0.2, -0.45, 1.2),
-        ball([0.9, 0.9, 0.92], 1.0, 0.55, 0.45, 1.2),
+        // no sky surrounds the metals: rough enough that the sun and the lamp cover them
+        ball([1.0, 0.76, 0.28], 0.3, 0.38, -0.45, 1.2),
+        ball([0.95, 0.95, 0.97], 0.4, 0.45, 0.45, 1.2),
         ball([0.1, 0.2, 0.8], 0.0, 0.8, 1.2, 0.6),
     ];
-    single_model(objects, vec![fixtures::cube(), fixtures::sphere(48, 24)], vec![checker(), studs()])
+    let geometries = vec![fixtures::cube(), fixtures::sphere(48, 24), slab(GROUND_SIZE, GROUND_SIZE.x), slab(PANEL_SIZE, PANEL_SIZE.x)];
+    single_model(objects, geometries, vec![checker(), studs()])
+}
+
+/// The model that is not built into the game but loaded from its assets
+/// (`assets/gem.glb`, which is this, written out): a small textured crystal.
+pub fn gem() -> ModelAsset {
+    let stripes = image(|x, y| if (x + y) / 16 % 2 == 0 { [40, 210, 190, 255] } else { [235, 245, 245, 255] });
+    let material =
+        MaterialAsset { base_image: Some(TextureRef { image: 0, sampler: Sampler::default() }), ..material([1.0, 1.0, 1.0], 0.0, 0.35) };
+    let tilt = Quat::from_rotation_x(std::f32::consts::FRAC_PI_4) * Quat::from_rotation_z(std::f32::consts::FRAC_PI_4);
+    let objects = vec![(CUBE, material, Vec3::ZERO, tilt, Vec3::splat(0.34))];
+    single_model(objects, vec![fixtures::cube()], vec![stripes])
 }
 
 /// The small unlit cube that shows where the point light is.

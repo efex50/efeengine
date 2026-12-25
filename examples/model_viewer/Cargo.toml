@@ -18,9 +18,13 @@ dependencies = ["sdl3"]
 
 [dependencies]
 efeengine-core = { path = "../../crates/core" }
+efeengine-platform = { path = "../../crates/platform" }
 efeengine-render3d = { path = "../../crates/render3d" }
 efeengine-ui = { path = "../../crates/ui", default-features = false }
 efeengine-world-ui = { path = "../../crates/world-ui" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-sys = { version = "0.3.107", features = ["Location", "UrlSearchParams", "Window"] }
 
 [features]
 default = ["iced", "fallback"]
