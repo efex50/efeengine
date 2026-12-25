@@ -42,6 +42,37 @@ served over `https:` need `wss://` from an external TLS proxy. Tests:
 `cargo test -p efeengine-multiplayer --features websocket`, and for Chromium and Firefox
 `cd crates/multiplayer/tests/web && npm install && node run.mjs`.
 
+## Input validation and cooldowns
+
+A client is not trusted: it may send any bytes, at any rate, without running this crate.
+
+- **Range**: `set_input_validator` is the one check between the wire and the game. It runs once per
+  client and tick on the input that arrived for that tick, before the simulation function; it may
+  clamp the value or return `false`, which applies `I::default()` instead. A tick without input
+  repeats the last value it passed. Buffered raw inputs are private to the server, so no system,
+  room or hook can read one. `NetInput::decode` runs first: `Reader::f32` / `f64` refuse
+  non-finite numbers, and trailing or missing bytes are refused.
+- **Rate**: one input per client and tick is applied, the first to arrive; inputs outside
+  `Limits::input_late` / `input_ahead` are dropped, and a client past
+  `Limits::max_messages_per_second` or `max_bytes_per_second` is disconnected.
+- **Cooldowns**: keep them in the simulation function, in ticks, in a component replicated as
+  `Replicate::PREDICTED`. Compare with `SimStep::tick`, which is the same number on both sides and
+  in replays; do not use time, frames or a resource that `predict_resource` does not save.
+
+```rust
+// ready_at: the first tick at which the next one may start
+let left = dash.ready_at.wrapping_sub(step.tick) as i32;
+if left <= 0 && step.input.buttons & DASH != 0 {
+    dash.ready_at = step.tick.wrapping_add(COOLDOWN);
+}
+```
+
+`examples/net_game` does both (`check_input`, `simulate`); its `tests/validation.rs` plays hostile
+clients against it.
+
+The handshake compares the replicated components (`Replication::schema_hash`) and `Config::game`,
+not the encoding of the input: change `game` when only that changes.
+
 ## UDP
 
 `UdpTransport::listen(addr, UdpConfig)` / `::connect(server, UdpConfig)`; hand either to

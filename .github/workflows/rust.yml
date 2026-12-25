@@ -39,6 +39,8 @@ jobs:
         run: cargo nextest run --workspace --profile ci
       - name: Doc tests (nextest does not run them)
         run: cargo test --workspace --doc
+      - name: The client-only build of the multiplayer example has no server systems
+        run: cargo test -p net_game --no-default-features --features client
       - name: Platform library with WebSocket
         run: cargo test -p efeengine-platform --features websocket
 

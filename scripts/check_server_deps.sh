@@ -28,4 +28,6 @@ net_game=(--no-default-features --features server)
 check net_game "${net_game[@]}"
 cargo build -p net_game "${net_game[@]}" --bin net_game_server
 cargo run -q -p net_game "${net_game[@]}" --bin net_game_server -- --listen 127.0.0.1:0 --seconds 1 | grep -q '^listening 127.0.0.1:'
+# no client systems in the server binary's system list (M1.4), and the hostile-client tests
+cargo test -q -p net_game "${net_game[@]}"
 echo "server dependency check passed"

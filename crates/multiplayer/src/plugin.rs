@@ -210,8 +210,10 @@ pub trait NetAppExt {
     /// Only ratios count (clamped to 0.01..=100); the avatar is always first. The default
     /// falls with the distance to the avatar.
     fn set_relevance<I: NetInput>(&mut self, f: impl Fn(&Relevance<'_>) -> f32 + Send + Sync + 'static) -> Result<&mut Self, NetError>;
-    /// Server: check each input (ranges, rates) before it is simulated. Return `false` to
-    /// treat it as no input; the value may also be clamped.
+    /// Server: check each input (ranges, allowed buttons) before it is simulated. Return `false`
+    /// to apply `I::default()` instead; the value may also be clamped. Nothing on the server
+    /// sees an input that did not pass. Cooldowns belong in the simulation function, which the
+    /// client predicts (`structure.md`, "Input validation and cooldowns").
     fn set_input_validator<I: NetInput>(
         &mut self,
         f: impl FnMut(&InputInfo<'_, I>, &mut I) -> bool + Send + Sync + 'static,

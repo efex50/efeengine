@@ -36,6 +36,15 @@ pub const COIN_R: f32 = 6.0;
 pub const SPEED: f32 = 140.0;
 pub const NAME_LEN: usize = 12;
 
+/// Bit of [`Input::buttons`]: burst forward, if the cooldown allows.
+pub const DASH: u8 = 1;
+/// Every bit of [`Input::buttons`] that means something; the server refuses the others.
+pub const BUTTONS: u8 = DASH;
+pub const DASH_SPEED: f32 = SPEED * 3.0;
+/// How long a dash lasts, and the ticks from its start to the next one.
+pub const DASH_TICKS: u32 = 8;
+pub const DASH_COOLDOWN: u32 = 60;
+
 /// A connected player.
 #[script_component]
 #[derive(Debug, Default, PartialEq)]
@@ -54,6 +63,15 @@ pub struct Coin {
     pub phase: f32,
 }
 
+/// The cooldown of a player's dash, counted in ticks: the server and the client's prediction,
+/// replays included, get the same answer from [`SimStep::tick`].
+#[script_component]
+#[derive(Debug, Default, PartialEq)]
+pub struct Dash {
+    /// The first tick at which the next dash may start.
+    pub ready_at: u32,
+}
+
 /// Fixed steps since this engine started.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Clock(pub u64);
@@ -63,6 +81,8 @@ pub struct Clock(pub u64);
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Input {
     pub dir: Vec2,
+    /// [`DASH`] while the button is held.
+    pub buttons: u8,
     pub name: [u8; NAME_LEN],
 }
 
@@ -70,11 +90,12 @@ impl NetInput for Input {
     fn encode(&self, w: &mut Writer) {
         w.f32(self.dir.x);
         w.f32(self.dir.y);
+        w.u8(self.buttons);
         w.bytes(&self.name);
     }
 
     fn decode(r: &mut Reader<'_>) -> Result<Self, WireError> {
-        Ok(Self { dir: vec2(r.f32()?, r.f32()?), name: r.array()? })
+        Ok(Self { dir: vec2(r.f32()?, r.f32()?), buttons: r.u8()?, name: r.array()? })
     }
 }
 
@@ -96,9 +117,21 @@ impl Player {
 
 /// One player's step, the same on the server and in the client's prediction.
 pub fn simulate(step: &mut SimStep<'_, Input>) {
+    let dir = step.input.dir.clamp_length_max(1.0);
+    let mut speed = SPEED;
+    if let Ok(mut dash) = step.world.get::<&mut Dash>(step.entity) {
+        let mut left = dash.ready_at.wrapping_sub(step.tick) as i32;
+        if left <= 0 && step.input.buttons & DASH != 0 && dir != Vec2::ZERO {
+            dash.ready_at = step.tick.wrapping_add(DASH_COOLDOWN);
+            left = DASH_COOLDOWN as i32;
+        }
+        if left > (DASH_COOLDOWN - DASH_TICKS) as i32 {
+            speed = DASH_SPEED;
+        }
+    }
     if let Ok(mut t) = step.world.get::<&mut Transform>(step.entity) {
         let limit = HALF - Vec2::splat(PLAYER_R);
-        t.position = (t.position + step.input.dir.clamp_length_max(1.0) * SPEED * step.dt).clamp(-limit, limit);
+        t.position = (t.position + dir * speed * step.dt).clamp(-limit, limit);
     }
     let server = step.resources.get::<Role>().is_some_and(|r| *r == Role::Server);
     if server && step.input.name != [0; NAME_LEN] {
@@ -114,6 +147,8 @@ pub fn tick_clock(cx: &ParCtx<'_>) {
     cx.res_mut::<Clock>().0 += 1;
 }
 
+/// The handshake refuses a peer whose replicated components differ. It cannot see the encoding
+/// of [`Input`]: a change of that alone needs a new `game` string.
 pub fn config(max_players: usize) -> Config {
     Config { game: "net_game".into(), scene: "arena".into(), max_clients: max_players, ..Config::default() }
 }
@@ -123,6 +158,7 @@ pub fn register(engine: &mut Engine) -> Result<(), NetError> {
     engine.replicate::<Transform>(Replicate::PREDICTED.interpolated())?;
     engine.replicate::<Player>(Replicate::LATEST)?;
     engine.replicate::<Coin>(Replicate::LATEST)?;
+    engine.replicate::<Dash>(Replicate::PREDICTED)?;
     engine.set_simulation::<Input>(simulate)?;
     engine.insert_resource(Clock::default());
     register_systems!(engine, [tick_clock]);

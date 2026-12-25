@@ -13,7 +13,7 @@ use efeengine_multiplayer::{
 };
 
 use crate::mux::Mux;
-use crate::{COIN_R, Clock, Coin, HALF, Input, PLAYER_R, Player};
+use crate::{BUTTONS, COIN_R, Clock, Coin, Dash, HALF, Input, PLAYER_R, Player};
 
 /// Coins lying around at most.
 const ON_FIELD: usize = 8;
@@ -93,10 +93,14 @@ pub fn endpoints(list: &str, listen: SocketAddr) -> Result<Vec<Endpoint>, String
 
 struct Deadline(f64);
 
-/// Range check of an input. The speed comes from [`crate::simulate`], so a client cannot move
-/// faster or elsewhere than a direction of length 1 allows.
+/// Range check of an input: refuse what no honest client sends. The speed and the dash cooldown
+/// come from [`crate::simulate`], so a client cannot move faster or elsewhere than a direction
+/// of length 1 and the buttons allow.
 pub fn check_input(input: &mut Input) -> bool {
     if !input.dir.is_finite() || input.dir.length() > 1.01 {
+        return false;
+    }
+    if input.buttons & !BUTTONS != 0 {
         return false;
     }
     if input.name.iter().any(|&c| c != 0 && !c.is_ascii_graphic()) {
@@ -148,6 +152,19 @@ fn listen(engine: &mut Engine, options: &Options) -> Result<Vec<Endpoint>, Strin
 /// Set up a server engine; returns what it listens on.
 pub fn setup(engine: &mut Engine, options: &Options) -> Result<Vec<Endpoint>, String> {
     let bound = listen(engine, options)?;
+    install(engine, options)?;
+    Ok(bound)
+}
+
+/// [`setup`] over a transport of the caller's instead of `options.listen`.
+pub fn setup_with(engine: &mut Engine, transport: impl Transport + 'static, options: &Options) -> Result<(), String> {
+    let config = crate::config(options.max_players);
+    engine.add_plugin(MultiplayerPlugin::<Input>::server(transport, config)).map_err(|e| e.to_string())?;
+    install(engine, options)
+}
+
+/// The game on an engine that has the multiplayer plugin.
+fn install(engine: &mut Engine, options: &Options) -> Result<(), String> {
     crate::register(engine).map_err(|e| e.to_string())?;
     engine.insert_resource(Coins { left_to_spawn: (options.coins > 0).then_some(options.coins), rng: options.seed | 1 });
     if options.seconds > 0.0 {
@@ -181,7 +198,7 @@ pub fn setup(engine: &mut Engine, options: &Options) -> Result<Vec<Endpoint>, St
         })
         .map_err(|e| e.to_string())?;
     register_systems!(engine, [spawn_coins, collect_coins, stop_at_deadline]);
-    Ok(bound)
+    Ok(())
 }
 
 /// A line on stdout, flushed: scripts and the tests read it through a pipe.
@@ -198,7 +215,7 @@ fn join(engine: &mut Engine, peer: PeerId) -> Entity {
     let row = if (slot / 2) % 2 == 0 { 0.0 } else { 0.6 };
     let start = vec2(side * HALF.x * 0.6, row * HALF.y);
     say(&format!("join client={} slot={slot}", peer.0));
-    world.spawn((Transform::from_position(start), Player { slot, ..Default::default() }))
+    world.spawn((Transform::from_position(start), Player { slot, ..Default::default() }, Dash::default()))
 }
 
 #[server_system(fixed)]
@@ -269,7 +286,7 @@ mod tests {
 
     #[test]
     fn inputs_out_of_range_are_refused() {
-        let input = |dir| Input { dir, name: crate::name_bytes("a") };
+        let input = |dir| Input { dir, buttons: 0, name: crate::name_bytes("a") };
         for bad in [vec2(3.0, 0.0), vec2(1.0, 1.0), vec2(f32::NAN, 0.0), vec2(0.0, f32::INFINITY)] {
             assert!(!check_input(&mut input(bad)), "{bad}");
         }
@@ -279,5 +296,10 @@ mod tests {
         let mut control = input(Vec2::X);
         control.name[0] = 7;
         assert!(!check_input(&mut control));
+        let mut buttons = input(Vec2::X);
+        buttons.buttons = BUTTONS;
+        assert!(check_input(&mut buttons));
+        buttons.buttons = BUTTONS | 0x80;
+        assert!(!check_input(&mut buttons));
     }
 }

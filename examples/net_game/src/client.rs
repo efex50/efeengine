@@ -18,11 +18,13 @@ use efeengine_world_ui::{Anchor2D, Text2D, WorldUiPlugin};
 use crate::hud::HudMsg;
 use crate::stick::Stick;
 use crate::tags::{TAG_LIFT, TAG_SIZE, name_tags};
-use crate::{Clock, Coin, HALF, Input, NAME_LEN, Player};
+use crate::{Clock, Coin, DASH, HALF, Input, NAME_LEN, Player};
 
 const TILE: f32 = 16.0;
 /// Ticks a bot keeps its place before it picks the next.
 const WANDER_EVERY: u64 = 240;
+/// A bot dashes while its target is farther than this.
+const BOT_DASH_FROM: f32 = 80.0;
 pub const ZOOM: f32 = 2.0;
 /// Window size in pixels: the arena and the strip below it for the status line.
 pub const WINDOW: (u32, u32) = (960, 680);
@@ -243,17 +245,20 @@ pub fn retry(cx: &mut Ctx<'_>) {
     }
 }
 
-/// The keyboard, or the bot, into the input the next fixed steps send.
+/// The keyboard or touch screen, or the bot, into the input the next fixed steps send.
 #[client_system(stage = PreUpdate, order = order::LATE)]
 pub fn read_input(cx: &mut Ctx<'_>) {
     let Some(settings) = cx.resources.get::<Settings>() else { return };
     let (name, bot) = (settings.name, settings.bot);
     drop(settings);
     let steer = cx.resources.get::<Steer>().map(|s| s.0);
+    let mut dash = false;
     let dir = if let Some(dir) = steer {
         dir
     } else if bot {
-        bot_direction(cx)
+        let to_target = bot_direction(cx);
+        dash = to_target.length() > BOT_DASH_FROM;
+        to_target
     } else {
         let input = cx.game_input();
         let held = |a: KeyCode, b: KeyCode| f32::from(u8::from(input.pressed(a) || input.pressed(b)));
@@ -262,9 +267,12 @@ pub fn read_input(cx: &mut Ctx<'_>) {
             held(KeyCode::W, KeyCode::Up) - held(KeyCode::S, KeyCode::Down),
         );
         let scale = (cx.window.scale_factor as f32).max(0.01);
+        // a tap can be over before the frame reads it
+        dash = input.pressed(KeyCode::Space) || input.just_pressed(KeyCode::Space) || cx.resources.get::<Stick>().is_some_and(|s| s.dash());
         if keys != Vec2::ZERO { keys } else { cx.resources.get::<Stick>().map_or(Vec2::ZERO, |s| s.direction(scale)) }
     };
-    cx.resources.insert(LocalInput(Input { dir: dir.normalize_or_zero(), name }));
+    let buttons = if dash { DASH } else { 0 };
+    cx.resources.insert(LocalInput(Input { dir: dir.normalize_or_zero(), buttons, name }));
 }
 
 /// Where a bot walks. Only its direction goes to the server, as with a keyboard.
@@ -350,12 +358,17 @@ pub fn dress(cx: &mut Ctx<'_>) {
     }
 }
 
+/// A cached web build or installed app against a newer server, or the other way round. A plain
+/// reload keeps a PWA's old build while the new one waits.
+const OUTDATED: &str = "The game and its server are different versions. Reload to update it, or close it completely and open it again.";
+
 /// What to tell the player when not playing.
 pub(crate) fn message(status: ClientStatus, played: bool, address: &str) -> Option<String> {
     match status {
         ClientStatus::Playing => None,
         ClientStatus::Connecting => Some(format!("Connecting to {address} ...")),
         ClientStatus::Rejected(Reason::Full) => Some("The server is full".into()),
+        ClientStatus::Rejected(Reason::Schema | Reason::Version) => Some(OUTDATED.into()),
         ClientStatus::Rejected(reason) => Some(format!("The server refused the connection ({reason:?})")),
         ClientStatus::Disconnected(_) if !played => Some(format!("Cannot reach the server at {address}")),
         ClientStatus::Disconnected(Reason::Quit) => Some("The server closed the connection".into()),
@@ -434,6 +447,17 @@ mod tests {
         assert!(retry.due(lost, 1.3 + RETRY_AFTER, false));
         assert!(!retry.due(lost, 1.4 + RETRY_AFTER, false));
         assert!(retry.due(lost, 1.5 + RETRY_AFTER, true));
+    }
+
+    #[test]
+    fn a_version_mismatch_says_to_update_and_is_not_retried() {
+        let mut retry = Retry::new(String::new());
+        for reason in [Reason::Schema, Reason::Version] {
+            let status = ClientStatus::Rejected(reason);
+            assert_eq!(message(status, false, "x").as_deref(), Some(OUTDATED));
+            assert!(!retry.due(status, 1.0, false) && !retry.due(status, 1.0 + 2.0 * RETRY_AFTER, true));
+            assert!(!retry.offline);
+        }
     }
 
     #[test]
