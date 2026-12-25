@@ -156,3 +156,25 @@ fn damaged_metadata_never_panics() {
         }
     }
 }
+
+/// A module that uses boxed values cannot run on root maps alone: every way in refuses it.
+#[test]
+fn value_functions_need_v2_metadata() {
+    use efeengine_core::efevm::ModuleBuilder;
+    let api = engine().api_index();
+    let ty = api.function("buke", "get_attr").expect("registered").func_type();
+    let mut mb = ModuleBuilder::new();
+    mb.import("buke", "get_attr", ty);
+    let module = mb.finish().unwrap();
+    let mut e = engine();
+    let err = e.load_module("plain", &module.encode()).unwrap_err().to_string();
+    assert!(err.contains("buke.get_attr") && err.contains("v2"), "{err}");
+
+    let built = build("x");
+    let v1 = buke::abi::RootMaps::default().encode();
+    for roots in [None, Some(&v1[..])] {
+        let bytes = Package::write_with_roots(&built.manifest, &module.encode(), roots, &built.assets).unwrap();
+        let err = load(&mut e, &bytes).unwrap_err();
+        assert!(err.contains("requires BKRM v2"), "{err}");
+    }
+}

@@ -271,9 +271,8 @@ macro_rules! define_host_funcs {
 /// Names of `buke.*` host functions that require decoded `BKRM` v2 runtime metadata.
 ///
 /// Modules importing any function listed here without valid v2 metadata are refused before
-/// installation. Empty until value/object runtime functions are added; extend alongside
-/// [`HOST_FUNCS`].
-pub const META_REQUIRED_FUNCS: &[&str] = &[];
+/// installation; extend alongside [`HOST_FUNCS`].
+pub const META_REQUIRED_FUNCS: &[&str] = &["value_box", "value_unpack", "value_marshal", "get_attr", "with_attr"];
 
 /// Whether `buke.<name>` requires `BKRM` v2 runtime metadata (checks [`META_REQUIRED_FUNCS`]).
 #[inline]
