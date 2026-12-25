@@ -3,8 +3,9 @@
 The opt-in 3D renderer plugin (Phase 4B). Design: `docs/reports/2026-12-25-3d-renderer.md`;
 sections 0 and 14 win over the rest.
 
-**State:** importer, asset store, preparation, plugin and forward renderer are in place;
-`examples/model_viewer` uses all of them.
+**State:** importer, asset store, preparation, plugin and forward renderer are in place, with
+directional shadows (4B.6) and a skybox (4B.9). `examples/model_viewer` uses neither of the two
+last ones yet.
 
 ## Modules and owners
 
@@ -12,8 +13,9 @@ The module graph is a DAG; an arrow means "imports".
 
 | File | Content | Imports | Owner |
 |---|---|---|---|
-| `components.rs` | `MaterialHandle`, `DirectionalLight`, `PointLight` | - | contract |
+| `components.rs` | `MaterialHandle`, `DirectionalLight`, `PointLight`, `ShadowLight`, `ShadowCaster` | - | contract |
 | `contract.rs` | CPU assets, snapshot, GPU layouts, keys, prepared view, frame payload, limits, errors | components | contract |
+| `contract/environment.rs` | `ShadowSettings`, `Sky`, `CubemapHandle`, `Cubemap` (layouts, mean colour), shadow and sky uniforms | (part of contract) | contract |
 | `settings.rs` | `Render3DSettings`, `Render3DStatus`, `Diagnostics` | contract | contract |
 | `fixtures.rs` | procedural cube and sphere, test image, `test_model`, `test_glb`, `write_glb`, `glb_container`, `png` | contract | contract |
 | `lib.rs`, `Cargo.toml`, `structure.md`, `tests/contract.rs` | | | contract |
@@ -22,13 +24,12 @@ The module graph is a DAG; an arrow means "imports".
 | `tests/import*.rs`, `tests/assets*.rs`, `tests/common/`, `fuzz/` | | | importer |
 | `plugin.rs` | `Render3DPlugin` | all of the above, gpu, extract | preparation and plugin |
 | `extract.rs` | `scene_extract` | assets, components, contract, settings | preparation and plugin |
-| `prepare/**` | `prepare_view`, `PrepareScratch`; `batches` (expand, sort, batch), `cull` (`Frustum`), `lights` (selection) | contract | preparation and plugin |
+| `prepare/**` | `prepare_view`, `PrepareScratch`; `batches` (expand, sort, batch), `cull` (`Frustum`), `lights` (selection), `shadow` (the light's box) | contract | preparation and plugin |
 | `tests/prepare*.rs`, `tests/plugin*.rs` | | | preparation and plugin |
 | `gpu/**`, `shaders/**` | `ForwardRenderer`, caches, targets, WGSL | contract, settings, prepare | GPU |
 | `tests/gpu*.rs` | | | GPU |
 
-The "contract" files are frozen: an agent that needs a change there makes the smallest one and
-reports it. New submodules go inside the owner's directory and need no `lib.rs` change. A new
+The "contract" files are shared: a change there is kept additive and reported. New submodules go inside the owner's directory and need no `lib.rs` change. A new
 dependency is a change to `Cargo.toml`. The mod `AssetHandler` (`assets/mod_handler.rs`),
 tangent generation and `interpolate_transform_3d` are not in the first milestone.
 
@@ -119,7 +120,10 @@ colours and intensities linear.
 | `gpu/pipelines.rs` | bind group layouts and the `PipelineKey` cache |
 | `gpu/cache.rs` | geometry, textures (by model, revision, image, sRGB or not), materials, samplers, fallbacks, budget |
 | `gpu/targets.rs` | one `Depth32Float` attachment per window |
-| `shaders/forward.wgsl`, `shaders/lighting.wgsl` | concatenated into one module |
+| `gpu/shadow.rs` | shadow map, comparison sampler, its two bind groups |
+| `gpu/sky.rs` | sky pipelines and uniform (cube textures are in the cache) |
+| `shaders/forward.wgsl`, `lighting.wgsl`, `receive.wgsl` | concatenated into one module; `fs_pbr_shadowed` is in the last |
+| `shaders/caster.wgsl`, `shaders/sky.wgsl` | the shadow pass and the sky |
 
 - The target is initialised on every call with a non-zero size, errors included. A batch that does
   not fit a budget or a device limit is left out; the status is then `Failed` until that window
@@ -132,9 +136,49 @@ colours and intensities linear.
 - No mipmaps, one sample. The device's `max_texture_dimension_2d` applies (WebGL2 may stop at
   2048, below the trusted import limit).
 
+## Shadows
+
+- **Which light:** the `DirectionalLight` whose entity also has a `ShadowLight` (lowest entity id
+  if several). A component rather than a field, and opt in: scenes without it are unchanged, and
+  there is no pass, no texture and no other shader. `ShadowCaster { enabled: 0 }` opts a mesh out.
+- **Settings:** `Render3DSettings::frame.shadows` (`distance` 40, `map_size` 1024, capped at 4096
+  and the device limit, and three biases in texels).
+- **Fit** (`prepare/shadow.rs`): a box around the bounding sphere of the camera frustum up to
+  `distance`, so its size depends on the projection only; its centre moves in whole texels, so
+  edges do not crawl. It does not shrink to the meshes. Depth runs from the nearest caster that
+  overlaps the box (seen by the camera or not) to the far side of the sphere. Beyond the box
+  everything is lit, with a hard edge: there are no cascades and no fade.
+- **Casters** are collected apart from the camera's draws, without camera culling, and batched by
+  geometry; masked ones also by material. Their instances follow the camera's in the same buffer
+  and count against `max_instance_bytes`. Culling follows the material, as in the forward pass: a
+  single-sided surface facing away from the light casts nothing.
+- **Receivers** are the PBR materials (unlit ones are never darkened). 3x3 comparisons a texel
+  apart with a linear comparison sampler; some GL drivers may filter these as nearest (Firefox
+  warns), which makes edges harder. Bias: along the normal (times sine), towards the light
+  (constant plus tangent, capped at 8).
+- One map serves all windows; its bytes are not counted in `max_gpu_bytes`.
+
+## Sky
+
+- `Render3DSettings::frame.sky`: `Sky::None` (the camera's clear colour), `Sky::Gradient { top,
+  bottom }` or `Sky::Cube { cubemap, intensity }`. Both windows share it.
+- Cube maps: `Assets3D::add_cubemap(Cubemap::from_faces(..) | Cubemap::from_image(..))`,
+  `remove_cubemap`. Faces are given in world directions +X, -X, +Y, -Y, +Z, -Z as seen from
+  inside; images may be a 4:3 cross or a 6:1 / 1:6 strip. Face size is limited by
+  `ImportLimits::image_dimension` and the bytes count against the asset and GPU budgets. No
+  mipmaps. A cube map not (yet) in the snapshot leaves the clear colour and counts in
+  `missing_assets`.
+- **Colour:** like the clear colour and unlit materials, the sky is shown as written: no exposure,
+  no tone curve (PBR Neutral's toe would darken an already graded image). `intensity` above 1
+  clips.
+- Drawn after the opaque surfaces at depth 1 (`LessEqual`, no depth writes), rotation only.
+- **Metals** have no diffuse term; they now add `F0 * metallic * surroundings`, where the
+  surroundings are the sky's mean colour (times `intensity`), or `ambient` without a sky. Not a
+  reflection: no directions, no roughness. Surfaces with `metallic` 0 are unchanged.
+
 ## Plugin, extraction and preparation
 
-- `Render3DPlugin`: registers the three components; `render3d_loading` and `render3d_sync` (status
+- `Render3DPlugin`: registers the five components; `render3d_loading` and `render3d_sync` (status
   to `Render3DStatus`, asset budget to the store) in `PreUpdate`; `render3d_extract` in
   `RenderExtract` at `order::USER + 100`. The renderer is installed from `on_graphics_ready`; in
   SDL mode the status is `Unavailable` and one warning is logged.
@@ -147,8 +191,8 @@ colours and intensities linear.
   model's material. Frustum culling (design 4B.7) uses the bounding sphere with an upper bound of
   the transform's stretch that is exact without shear. Lights: directionals by entity id, then
   point lights by contribution at the eye, then by the same without the range cutoff, then id.
-- **Allocation:** call `PrepareScratch::recycle(view)` after uploading; a warm scratch then
-  prepares without heap allocation (`tests/prepare_alloc.rs`). `uploaded_bytes` is the
+- **Allocation:** call `PrepareScratch::recycle(view)` after uploading (`ForwardRenderer::render`
+  does); a warm scratch then prepares without heap allocation (`tests/prepare_alloc.rs`). `uploaded_bytes` is the
   renderer's to fill.
 
 ## Tests
@@ -161,7 +205,8 @@ compares with a CPU version of the lighting; a backend without an adapter is ski
 `EFE_RENDER3D_OUT=<dir>` keeps images. Software GL and Vulkan:
 `LIBGL_ALWAYS_SOFTWARE=1 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`. Frame time
 of 10,000 cubes: `cargo test --release -p efeengine-render3d --test gpu ten_thousand -- --ignored
---nocapture`.
+--nocapture`. `gpu/shadows.rs` and `gpu/sky.rs` go through `prepare_view` (`gpu/rig.rs`) and
+compare with rays cast on the CPU; `tests/sky.rs` covers cube map layouts and their store.
 `tests/prepare*.rs` and `tests/plugin.rs` cover preparation (batching, transforms,
 lights, culling, allocation) and the plugin on a headless engine.
 `import.rs` (accepted files), `import_hostile.rs` (every refusal and limit,
