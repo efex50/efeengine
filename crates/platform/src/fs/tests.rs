@@ -225,3 +225,49 @@ fn mounting() {
     assert!(data_dir("my-game").unwrap().ends_with("my-game"));
     assert_ne!(data_dir("my-game").unwrap(), cache_dir("my-game").unwrap());
 }
+
+#[cfg(unix)]
+#[test]
+fn apk_assets_store() {
+    let dir = TempDir::new();
+    let apk = dir.join("game.apk");
+    let big: Vec<u8> = (0..150_000).map(|i| (i % 251) as u8).collect();
+    let bytes = super::apk_zip::build_test_zip(
+        &[
+            ("AndroidManifest.xml", 8, b"", b"xml"),
+            ("assets/", 0, b"", b""),
+            ("assets/mods/x.efmod", 0, b"aligned", b"hello"),
+            ("assets/big.bin", 0, b"pad", &big),
+            ("assets/packed.dat", 8, b"", b"deflated"),
+        ],
+        b"apk comment",
+    );
+    std::fs::write(&apk, bytes).unwrap();
+
+    let assets = ApkAssets::open(&apk).unwrap();
+    assert_eq!(&*assets.get_str(&key("mods/x.efmod")).unwrap(), "hello");
+    assert_eq!(assets.get_bytes(&key("missing")).unwrap_err().kind, ErrorKind::NotFound);
+    let err = assets.get_bytes(&key("packed.dat")).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Unsupported);
+    assert!(err.message.contains("packed.dat"), "{err}");
+    assert!(assets.stream(&key("packed.dat")).is_err());
+
+    let names = |prefix: Option<&str>| {
+        let prefix = prefix.map(key);
+        assets.list(prefix.as_ref()).unwrap().into_iter().map(|e| e.key.to_string()).collect::<Vec<_>>()
+    };
+    assert_eq!(names(None), ["big.bin", "mods/x.efmod", "packed.dat"]);
+    assert_eq!(names(Some("mods")), ["mods/x.efmod"]);
+    assert!(names(Some("mod")).is_empty());
+
+    assert_eq!(&*assets.fetch(&key("big.bin")).unwrap().wait().unwrap(), big);
+    let mut stream = assets.stream(&key("big.bin")).unwrap();
+    let mut got = Vec::new();
+    let mut chunks = 0;
+    while let Some(chunk) = stream.try_next().unwrap() {
+        got.extend_from_slice(&chunk);
+        chunks += 1;
+    }
+    assert!(chunks > 1);
+    assert_eq!(got, big);
+}

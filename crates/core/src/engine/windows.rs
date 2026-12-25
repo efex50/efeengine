@@ -27,11 +27,14 @@ pub struct WindowState {
     pub fullscreen: bool,
     /// Minimized or hidden (on the web: the tab is hidden). Default false.
     pub hidden: bool,
+    /// Insets of cutouts and system bars: `[left, top, right, bottom]` in physical pixels.
+    /// Zero on every backend except Android.
+    pub safe_insets: [f32; 4],
 }
 
 impl Default for WindowState {
     fn default() -> Self {
-        Self { size: (0, 0), scale_factor: 1.0, focused: true, fullscreen: false, hidden: false }
+        Self { size: (0, 0), scale_factor: 1.0, focused: true, fullscreen: false, hidden: false, safe_insets: [0.0; 4] }
     }
 }
 
@@ -135,6 +138,7 @@ impl Windows {
             WindowEvent::Focused(f) => w.focused = f,
             WindowEvent::FullscreenChanged(f) => w.fullscreen = f,
             WindowEvent::Hidden(h) => w.hidden = h,
+            WindowEvent::SafeAreaChanged { insets } => w.safe_insets = insets,
             WindowEvent::CloseRequested | WindowEvent::Created | WindowEvent::Closed => {}
         }
     }
@@ -161,5 +165,13 @@ mod tests {
         assert!(w.remove(WindowId(1)));
         assert!(!w.remove(WindowId::MAIN));
         assert_eq!(w.len(), 1);
+    }
+
+    #[test]
+    fn safe_insets_default_to_zero_and_update_on_event() {
+        let mut w = Windows::new();
+        assert_eq!(w.main().safe_insets, [0.0; 4]);
+        w.apply(WindowId::MAIN, &WindowEvent::SafeAreaChanged { insets: [12.0, 48.0, 12.0, 24.0] });
+        assert_eq!(w.main().safe_insets, [12.0, 48.0, 12.0, 24.0]);
     }
 }

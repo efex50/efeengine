@@ -13,6 +13,8 @@ mod sync;
 #[cfg(target_arch = "wasm32")]
 mod web_rt;
 
+#[cfg(target_os = "android")]
+pub mod android;
 pub mod env;
 pub mod fs;
 pub mod net;

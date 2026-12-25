@@ -221,22 +221,16 @@ impl InputState {
                     if !self.focused.is_empty() {
                         return;
                     }
-                    for k in &self.held {
-                        if !self.captured_keys.contains(k) {
-                            self.game_just_released.insert(*k);
+                    self.release_all();
+                }
+                WindowEvent::Hidden(true) => {
+                    // Android can pause without FocusLost; release held inputs on the way out.
+                    if ev.window.is_main() {
+                        self.touches.clear();
+                        if !self.focused.iter().any(|&w| w != ev.window.0) {
+                            self.release_all();
                         }
                     }
-                    for b in &self.mouse_held {
-                        if !self.captured_buttons.contains(b) {
-                            self.game_mouse_just_released.insert(*b);
-                        }
-                    }
-                    self.captured_keys.clear();
-                    self.captured_buttons.clear();
-                    self.just_released.extend(self.held.drain());
-                    self.mouse_just_released.extend(self.mouse_held.drain());
-                    self.modifiers = Modifiers::NONE;
-                    self.touches.clear();
                 }
                 WindowEvent::Closed => {
                     self.focused.remove(&ev.window.0);
@@ -253,9 +247,29 @@ impl InputState {
                 | WindowEvent::CloseRequested
                 | WindowEvent::Created
                 | WindowEvent::FullscreenChanged(_)
-                | WindowEvent::Hidden(_) => {}
+                | WindowEvent::Hidden(false)
+                | WindowEvent::SafeAreaChanged { .. } => {}
             },
         }
+    }
+
+    fn release_all(&mut self) {
+        for k in &self.held {
+            if !self.captured_keys.contains(k) {
+                self.game_just_released.insert(*k);
+            }
+        }
+        for b in &self.mouse_held {
+            if !self.captured_buttons.contains(b) {
+                self.game_mouse_just_released.insert(*b);
+            }
+        }
+        self.captured_keys.clear();
+        self.captured_buttons.clear();
+        self.just_released.extend(self.held.drain());
+        self.mouse_just_released.extend(self.mouse_held.drain());
+        self.modifiers = Modifiers::NONE;
+        self.touches.clear();
     }
 
     /// The UI capture flags (default: nothing captured). Persist until set again; a UI plugin
@@ -602,5 +616,32 @@ mod tests {
         assert!(s.events().is_empty());
         assert_eq!(s.mouse_pos(), Some((3.0, 3.0)));
         assert_eq!(s.touches().count(), 1);
+    }
+
+    #[test]
+    fn hidden_main_window_releases_held_inputs_and_touches() {
+        let mut s = InputState::new();
+        s.apply(&press(KeyCode::A));
+        s.apply(&mbtn(MouseButton::Left, ElementState::Pressed));
+        s.apply(&ev(InputEventKind::Touch { id: 7, phase: TouchPhase::Started, pos: (10.0, 20.0) }));
+        s.apply(&ev(InputEventKind::Window(WindowEvent::Hidden(true))));
+        assert!(!s.pressed(KeyCode::A) && s.just_released(KeyCode::A));
+        assert!(s.game_input().just_released(KeyCode::A));
+        assert!(!s.mouse_pressed(MouseButton::Left) && s.mouse_just_released(MouseButton::Left));
+        assert_eq!(s.touches().count(), 0);
+        assert_eq!(s.modifiers(), Modifiers::NONE);
+
+        // Hiding a secondary window does not drop keys held in the focused main window.
+        s.begin_frame();
+        s.apply(&press(KeyCode::B));
+        s.apply(&InputEvent::with_time(InputEventKind::Window(WindowEvent::Hidden(true)), 0, WindowId(1)));
+        assert!(s.pressed(KeyCode::B));
+
+        // Hiding main while a secondary window has focus keeps keys held for the secondary window.
+        s.apply(&InputEvent::with_time(InputEventKind::Window(WindowEvent::Focused(true)), 0, WindowId(1)));
+        s.apply(&ev(InputEventKind::Touch { id: 8, phase: TouchPhase::Started, pos: (1.0, 2.0) }));
+        s.apply(&ev(InputEventKind::Window(WindowEvent::Hidden(true))));
+        assert!(s.pressed(KeyCode::B));
+        assert_eq!(s.touches().count(), 0);
     }
 }

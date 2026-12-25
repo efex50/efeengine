@@ -34,6 +34,11 @@ impl Engine {
                 "SDL mode (SDL_Renderer) draws the main window only; use a wgpu GPU mode for more windows".into(),
             ));
         }
+        #[cfg(target_os = "android")]
+        {
+            let _ = &desc;
+            return Err(EngineError::Window("secondary windows are not supported on Android".into()));
+        }
         // TODO(web windows): secondary windows are Not Supported on the web for now. Re-enable with
         // docs/MULTI_WINDOW.md "Web" and docs/WEB_POPUP_PLAN.md.
         #[cfg(target_arch = "wasm32")]
@@ -83,9 +88,16 @@ impl Engine {
             WindowEvent::ScaleFactorChanged { scale } => self.rescale_surface(id, scale),
             #[cfg(not(feature = "client"))]
             WindowEvent::Resized { .. } | WindowEvent::ScaleFactorChanged { .. } => {}
+            #[cfg(all(feature = "client", target_os = "android"))]
+            WindowEvent::Hidden(true) if id.is_main() => {
+                if let Some(gpu) = &mut self.gpu {
+                    gpu.drop_surface();
+                }
+            }
             WindowEvent::Focused(_)
             | WindowEvent::Hidden(_)
             | WindowEvent::FullscreenChanged(_)
+            | WindowEvent::SafeAreaChanged { .. }
             | WindowEvent::Created
             | WindowEvent::Closed => {}
             WindowEvent::CloseRequested => {

@@ -7,6 +7,8 @@
 //! [`RenderOverlay`]s. A game that wants the whole frame and the whole surface installs a
 //! [`CustomRenderer`] instead. See `docs/RENDERER_PLAN.md` and `docs/RENDERING.md`.
 
+#[cfg(target_os = "android")]
+mod android_surface;
 mod camera3d;
 mod debug_draw;
 mod draw2d;

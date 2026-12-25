@@ -282,6 +282,73 @@ pub fn __start_from_js(config: wasm_bindgen::JsValue) -> Result<(), wasm_bindgen
     Ok(())
 }
 
+/// Used by the `#[main]` macro's generated `SDL_main` on Android. Not public API.
+///
+/// # Safety
+/// When `argc > 0` and `argv` is non-null, `argv` must point to `argc` valid pointers (each null
+/// or a NUL-terminated C string) that stay alive for this call.
+#[doc(hidden)]
+#[cfg(target_os = "android")]
+pub unsafe fn __start_from_android(argc: core::ffi::c_int, argv: *mut *mut core::ffi::c_char, run: fn()) -> core::ffi::c_int {
+    use std::{
+        ffi::{CStr, OsStr},
+        os::unix::ffi::OsStrExt,
+        path::PathBuf,
+    };
+
+    if argc < 4 || argv.is_null() {
+        efeengine_platform::android::log_error(&format!(
+            "SDL_main expected at least 4 arguments (prog, apk, files_dir, cache_dir), got {argc}"
+        ));
+        return 1;
+    }
+    let arg_cstr = |i: usize| -> Option<&CStr> {
+        // SAFETY: caller guarantees `argv` has `argc` slots and `i < argc`.
+        let ptr = unsafe { *argv.add(i) };
+        if ptr.is_null() {
+            None
+        } else {
+            // SAFETY: caller guarantees non-null `argv[i]` points to a NUL-terminated C string.
+            Some(unsafe { CStr::from_ptr(ptr) })
+        }
+    };
+    let path_arg = |i: usize| arg_cstr(i).map(|s| PathBuf::from(OsStr::from_bytes(s.to_bytes())));
+    let (Some(apk), Some(files_dir), Some(cache_dir)) = (path_arg(1), path_arg(2), path_arg(3)) else {
+        efeengine_platform::android::log_error("SDL_main received a null path argument");
+        return 1;
+    };
+
+    // Apply `KEY=VALUE` env overrides before `android::init` reads `RUST_LOG`, and before any
+    // Rust threads are spawned.
+    let mut bad_env = Vec::new();
+    for i in 4..(argc as usize) {
+        let Some(raw) = arg_cstr(i) else { continue };
+        match raw.to_str().ok().and_then(|s| s.split_once('=')) {
+            Some((key, val)) => {
+                // SAFETY: called synchronously in `SDL_main` before any Rust thread exists.
+                if let Err(e) = unsafe { efeengine_platform::android::set_env_var(key, val) } {
+                    bad_env.push(e.message);
+                }
+            }
+            None => bad_env.push(format!("ignored invalid env arg: {:?}", raw.to_string_lossy())),
+        }
+    }
+
+    efeengine_platform::android::init(apk, files_dir, cache_dir);
+    for msg in bad_env {
+        efeengine_platform::android::log_warn(&msg);
+    }
+
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
+        Ok(()) => 0,
+        Err(_) => {
+            // The panic hook already wrote the full panic info and location to logcat.
+            efeengine_platform::android::log_error("game exited due to panic");
+            1
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

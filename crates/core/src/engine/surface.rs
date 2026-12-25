@@ -71,7 +71,9 @@ impl Engine {
             }
             return;
         }
-        let Engine { renderer, overlays, overlays_2d, world_overlays_2d, gpu_prepares, gpu_attachments, gpu, state, logger, .. } = self;
+        let Engine {
+            renderer, overlays, overlays_2d, world_overlays_2d, gpu_prepares, gpu_attachments, gpu, state, logger, windows, ..
+        } = self;
         let Some(gpu) = gpu else { return };
         if !state.resources.contains::<RenderFrame>() {
             return;
@@ -104,44 +106,64 @@ impl Engine {
         // The frame's texture changes go to the first window that gets drawn; later windows get none.
         let mut delivered = false;
         let mut warnings = state.resources.remove::<RenderWarnings>().unwrap_or_default();
-        let size = (gpu.config.width, gpu.config.height);
-        if !gpu.is_suspended() && size.0 > 0 && size.1 > 0 {
-            let output = match gpu.acquire() {
-                Acquired::Frame(f) => Some(f),
-                Acquired::Reconfigured => {
+        let main_hidden = cfg!(target_os = "android") && state.windows.main().hidden;
+        if !main_hidden {
+            #[cfg(target_os = "android")]
+            let surface_ready = match gpu.ensure_main_surface(windows) {
+                crate::engine::render::gpu::EnsureSurface::Ready => true,
+                crate::engine::render::gpu::EnsureSurface::Recreated => {
                     renderer.resize(&gpu.gpu());
                     for o in overlays.iter_mut() {
                         o.resize(&gpu.gpu());
                     }
-                    None
+                    true
                 }
-                Acquired::Skip => None,
-                Acquired::Invalid => {
-                    logger.error("Render error: surface texture validation failed");
-                    None
-                }
+                crate::engine::render::gpu::EnsureSurface::Missing => false,
             };
-            if let Some(output) = output {
-                let view = gpu.view(&output);
-                {
-                    let frame = state.resources.get::<RenderFrame>().expect("RenderFrame resource");
-                    renderer.render(&gpu.gpu(), &view, &frame, &frame.textures, &mut warnings);
+            #[cfg(not(target_os = "android"))]
+            let surface_ready = {
+                let _ = windows;
+                true
+            };
+            let size = (gpu.config.width, gpu.config.height);
+            if surface_ready && !gpu.is_suspended() && size.0 > 0 && size.1 > 0 {
+                let output = match gpu.acquire() {
+                    Acquired::Frame(f) => Some(f),
+                    Acquired::Reconfigured => {
+                        renderer.resize(&gpu.gpu());
+                        for o in overlays.iter_mut() {
+                            o.resize(&gpu.gpu());
+                        }
+                        None
+                    }
+                    Acquired::Skip => None,
+                    Acquired::Invalid => {
+                        logger.error("Render error: surface texture validation failed");
+                        None
+                    }
+                };
+                if let Some(output) = output {
+                    let view = gpu.view(&output);
+                    {
+                        let frame = state.resources.get::<RenderFrame>().expect("RenderFrame resource");
+                        renderer.render(&gpu.gpu(), &view, &frame, &frame.textures, &mut warnings);
+                    }
+                    {
+                        let frame = state.resources.get::<RenderFrame>().expect("RenderFrame resource");
+                        world_overlays_2d.sync_textures(&gpu.gpu(), &frame.textures);
+                    }
+                    world_overlays_2d.render_wgpu(&gpu.gpu(), &view);
+                    for o in overlays.iter_mut() {
+                        o.render(&gpu.gpu(), &view);
+                    }
+                    {
+                        let frame = state.resources.get::<RenderFrame>().expect("RenderFrame resource");
+                        overlays_2d.sync_textures(&gpu.gpu(), &frame.textures);
+                    }
+                    overlays_2d.render_wgpu(&gpu.gpu(), &view);
+                    delivered = true;
+                    gpu.present(output);
                 }
-                {
-                    let frame = state.resources.get::<RenderFrame>().expect("RenderFrame resource");
-                    world_overlays_2d.sync_textures(&gpu.gpu(), &frame.textures);
-                }
-                world_overlays_2d.render_wgpu(&gpu.gpu(), &view);
-                for o in overlays.iter_mut() {
-                    o.render(&gpu.gpu(), &view);
-                }
-                {
-                    let frame = state.resources.get::<RenderFrame>().expect("RenderFrame resource");
-                    overlays_2d.sync_textures(&gpu.gpu(), &frame.textures);
-                }
-                overlays_2d.render_wgpu(&gpu.gpu(), &view);
-                delivered = true;
-                gpu.present(output);
             }
         }
         // Secondary windows (same device, one surface each).

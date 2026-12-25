@@ -9,6 +9,7 @@ src/
   sync.rs         lock_nb: a Mutex lock that never Atomics.waits
   web_rt.rs       (wasm) job queues of the main thread and the I/O worker
   env.rs, process.rs
+  android.rs      (android) init, APK/files/cache paths, logcat logger, panic hook, startup env helper
   random.rs       random_bytes: OS source / crypto.getRandomValues
   time/{mod,native,web}.rs
   thread/{mod,pool,native,web}.rs, pool/tests.rs, worker.js, worker_event.js
@@ -17,7 +18,8 @@ src/
   fs/mod.rs       AssetStore, ByteStream, UserStorage, Mounts, mount
   fs/path.rs      Key
   fs/memory.rs    in-memory stores (fallback and fakes)
-  fs/native.rs    trusted path functions, DirAssets, DirStorage, native mount; `StorageInfo` (debug data) is in fs/mod.rs
+  fs/native.rs    trusted path functions, DirAssets, ApkAssets (android/test), DirStorage, native mount; `StorageInfo` (debug data) is in fs/mod.rs
+  fs/apk_zip.rs   (android/test) bounds-checked APK (`assets/`) zip index parser and positioned reader
   fs/confine.rs   no-symlink file operations below a storage root
   fs/browser.rs   (wasm) bindings, asset index, WebStorage; browser.js is the JS side
   fs/pwa.rs       (wasm) service worker handshake

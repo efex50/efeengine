@@ -146,6 +146,11 @@ pub enum WindowEvent {
     /// The window was minimized or hidden (`true`), or restored / shown again (`false`). On the web: the tab's
     /// `document.visibilitychange`.
     Hidden(bool),
+    /// Insets of cutouts and system bars changed (`[left, top, right, bottom]` in physical pixels).
+    /// Emitted on Android only.
+    SafeAreaChanged {
+        insets: [f32; 4],
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

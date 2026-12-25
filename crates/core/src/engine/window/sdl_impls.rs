@@ -539,4 +539,10 @@ mod tests {
         assert_eq!(mouse_button(S::X2), MouseButton::Forward);
         assert_eq!(mouse_button(S::Unknown), MouseButton::Other(0));
     }
+
+    #[test]
+    fn android_back_maps_to_browser_back() {
+        assert_eq!(physical_key(Some(Scancode::AcBack)), KeyCode::BrowserBack);
+        assert_eq!(logical_key(Some(Keycode::AcBack), Some(Scancode::AcBack), Mod::empty()), Key::Named(NamedKey::BrowserBack));
+    }
 }

@@ -98,11 +98,11 @@ pub fn set_wasmjs_path(path: String) {
 }
 
 /// Route the `log` crate (used by wgpu, naga and `config.rs`) somewhere visible:
-/// the terminal on native (filter with `RUST_LOG`, default `warn`), the browser
-/// console on the web. Without this, wgpu validation errors are silently dropped.
-/// Calling it more than once is harmless.
+/// the terminal on native (filter with `RUST_LOG`, default `warn`), logcat on Android
+/// (installed earlier by `efeengine_platform::android::init`), the browser console on the web.
+/// Without this, wgpu validation errors are silently dropped. Calling it more than once is harmless.
 fn init_log_crate_logger() {
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(not(target_family = "wasm"), not(target_os = "android")))]
     let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).try_init();
     #[cfg(target_family = "wasm")]
     let _ = console_log::init_with_level(::log::Level::Warn);
