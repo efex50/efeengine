@@ -274,7 +274,20 @@ impl<H> Instance<H> {
     /// next leader. Steps always run in the interpreter, and so does the resume of such a
     /// fiber (a backend only runs fibers at leaders).
     pub fn step(&mut self, fiber: FiberId, host: &mut H) -> Exit {
-        self.resume_inner(fiber, host, 0, true).0
+        self.step_units(fiber, host).0
+    }
+
+    /// Like [`step`](Self::step), also returning the budget units that instruction costs: 1 base
+    /// unit plus any host [`Caller::charge`](crate::Caller::charge) and bulk memory extra
+    /// (`memory.copy`/`memory.fill`: `len / 256`; `memory.grow`: `pages * 65536 / 256`, even when
+    /// the grow fails), saturating at `u64::MAX`. A trapping `memory.copy`/`memory.fill` adds no
+    /// bulk extra; a trapping host call keeps whatever it charged before returning `Err`. Does not
+    /// pay or clear debt, and returns 0 when nothing executes (`Done`, `Trapped` or invalid fiber).
+    ///
+    /// Always runs in the interpreter, including on a fiber previously suspended by a backend
+    /// (such as the JIT).
+    pub fn step_units(&mut self, fiber: FiberId, host: &mut H) -> (Exit, u64) {
+        self.resume_inner(fiber, host, 0, true)
     }
 
     /// Returns `(exit, budget units consumed)`.
@@ -319,7 +332,7 @@ impl<H> Instance<H> {
         };
         // The one place a negative counter (an overrun) becomes debt, for every backend.
         let used = if step {
-            0
+            cx.charged
         } else if counter < 0 {
             fib.stack.debt = fib.stack.debt.saturating_add(counter.unsigned_abs());
             start.unsigned_abs()
