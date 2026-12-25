@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use efeengine_core::glam::{Mat4, Vec3};
 use efeengine_core::render::{Frame3D, Image, Renderer3D, Target, TextureChanges};
-use efeengine_render3d::contract::{MaterialAsset, PublishedModel, Scene3DFrame};
+use efeengine_render3d::contract::{MaterialAsset, ModelNode, ModelPart, PublishedModel, Scene3DFrame};
 use efeengine_render3d::{ForwardRenderer, Render3DStatus};
 
 use crate::harness::{Canvas, Device, assert_near};
@@ -247,4 +247,51 @@ pub fn device_recreation(device: &Device) {
     scene.draw_with(&mut r, &canvas);
     assert_eq!(centre(&canvas), [255, 0, 0]);
     assert_eq!(r.diagnostics().status(), Render3DStatus::Ready);
+}
+
+/// `render` gives the view's buffers back to the preparation, so a warm frame reuses them.
+pub fn warm_frames_reuse_the_view(device: &Device) {
+    use efeengine_core::prelude::{Camera, MeshHandle};
+    use efeengine_core::render::{CameraView, MeshInstance, camera_matrices_3d};
+
+    let canvas = device.canvas(0, (64, 64));
+    let mut r = renderer(&canvas);
+    let camera = Camera::perspective_3d();
+    let eye = efeengine_core::glam::Affine3A::from_translation(Vec3::Z * 3.0);
+    let (view, projection) = camera_matrices_3d(&camera, eye, canvas.size).unwrap();
+    let mut world = efeengine_core::hecs::World::new();
+    let entity = world.spawn(());
+    let mut scene = Scene3DFrame::default();
+    let mut cube = model(vec![efeengine_render3d::fixtures::cube()], vec![unlit([1.0; 4])], Vec::new());
+    cube.nodes = vec![ModelNode { parent: None, local: Mat4::IDENTITY.to_cols_array_2d() }];
+    cube.parts = vec![ModelPart { node: 0, geometry: 0, material: 0 }];
+    Arc::make_mut(&mut scene.assets).models.insert(1, Arc::new(PublishedModel::new(1, cube)));
+    let frame = Frame3D {
+        camera: Some(CameraView {
+            entity,
+            position: efeengine_core::glam::Vec2::ZERO,
+            rotation: 0.0,
+            zoom: 1.0,
+            kind: camera.kind,
+            target: 0,
+            near: camera.near,
+            far: camera.far,
+            fov_y: camera.fov_y,
+            clear_color: camera.clear_color,
+            viewport: canvas.size,
+            view: view.to_cols_array_2d(),
+            projection: projection.to_cols_array_2d(),
+            view_projection: (projection * view).to_cols_array_2d(),
+        }),
+        meshes: vec![MeshInstance { entity, mesh: MeshHandle { id: 1 }, world: Mat4::IDENTITY.to_cols_array_2d() }],
+        data: Some(Arc::new(scene)),
+        ..Frame3D::default()
+    };
+    let target = Target { view: &canvas.view, clear: true };
+    r.render(&canvas.gpu(), &target, &frame, &TextureChanges::default());
+    let warm = r.scratch_capacity();
+    assert!(warm > 0, "the view was not recycled");
+    r.render(&canvas.gpu(), &target, &frame, &TextureChanges::default());
+    assert_eq!(r.scratch_capacity(), warm);
+    assert_eq!(r.diagnostics().stats(0).map(|s| s.instances), Some(1));
 }

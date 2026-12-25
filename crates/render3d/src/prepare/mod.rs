@@ -25,6 +25,13 @@ pub struct PrepareScratch {
 }
 
 impl PrepareScratch {
+    /// Instances the next view can hold without allocating, 0 if a view's buffers were not
+    /// given back.
+    #[doc(hidden)]
+    pub fn instance_capacity(&self) -> usize {
+        self.instances.capacity()
+    }
+
     /// Give the buffers of a drawn view back, so that the next [`prepare_view`] does not
     /// allocate. Without this it still works, with two allocations per view.
     pub fn recycle(&mut self, view: PreparedView) {

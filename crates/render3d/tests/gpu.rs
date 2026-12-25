@@ -51,6 +51,7 @@ gpu_tests!(
     resources::caches_follow_the_snapshot,
     resources::instances_grow,
     resources::device_recreation,
+    resources::warm_frames_reuse_the_view,
 );
 
 mod ten_thousand_cubes {

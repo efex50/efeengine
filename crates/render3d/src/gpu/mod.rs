@@ -104,6 +104,12 @@ impl ForwardRenderer {
         &self.diagnostics
     }
 
+    /// The instances the preparation buffers hold without growing.
+    #[doc(hidden)]
+    pub fn scratch_capacity(&self) -> usize {
+        self.scratch.instance_capacity()
+    }
+
     /// What is on the device now.
     pub fn residency(&self) -> Residency {
         let Some(s) = &self.state else { return Residency::default() };
@@ -285,7 +291,10 @@ impl Renderer3D for ForwardRenderer {
             return;
         };
         match prepare_view(camera, &frame.meshes, scene, &mut self.scratch) {
-            Ok(view) => self.draw(gpu, target, clear_color, scene, &view),
+            Ok(view) => {
+                self.draw(gpu, target, clear_color, scene, &view);
+                self.scratch.recycle(view);
+            }
             Err(e) => {
                 clear(gpu, target, clear_color);
                 self.diagnostics.publish(gpu.window, Render3DStats::default());
