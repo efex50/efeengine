@@ -223,7 +223,7 @@ fn registry_has_builtin_components_with_valid_layouts() {
     assert_eq!(tr.field_named("scale").unwrap().offset as usize, std::mem::offset_of!(Transform, scale));
     assert_eq!(tr.field_named("scale").unwrap().ty, Prim::F32);
     // the graphical components exist only with `client`
-    assert_eq!(t.entries().len(), if cfg!(feature = "client") { 10 } else { 5 });
+    assert_eq!(t.entries().len(), if cfg!(feature = "client") { 12 } else { 7 });
 }
 
 #[test]

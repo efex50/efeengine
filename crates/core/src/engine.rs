@@ -6,7 +6,7 @@ use wasm_bindgen::prelude::*;
 
 #[cfg(feature = "client")]
 use crate::engine::components::{Camera, MeshHandle, Sprite, TextureHandle, Visibility};
-use crate::engine::components::{EditorId, GlobalTransform, Parent, Transform, Velocity};
+use crate::engine::components::{EditorId, GlobalTransform, GlobalTransform3D, Parent, Transform, Transform3D, Velocity};
 #[cfg(feature = "client")]
 use crate::engine::render::{
     self as rendering, CustomRenderer, RenderFrame, RenderOverlay, RenderWarnings, Renderer2D, Renderer3D, Renderers, Textures,

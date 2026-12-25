@@ -162,7 +162,7 @@ fn every_registered_component_is_in_the_index_with_its_layout() {
 
     let idx = e.api_index();
     // the built-ins (the graphical ones only with `client`) + Follow + ModStat
-    assert_eq!(e.types().entries().len(), if cfg!(feature = "client") { 12 } else { 7 });
+    assert_eq!(e.types().entries().len(), if cfg!(feature = "client") { 14 } else { 9 });
     for entry in e.types().entries() {
         let t = idx.struct_type(entry.name()).unwrap_or_else(|| panic!("{} is registered but not in the index", entry.name()));
         assert_eq!(t, entry.desc());
@@ -198,7 +198,7 @@ fn every_registered_component_is_in_the_index_with_its_layout() {
     assert_eq!(idx.struct_type("ModStat").unwrap().owner, "somemod");
     // a duplicate does not leave a half-registered type behind
     assert!(e.register_component::<Follow>().is_err());
-    assert_eq!(e.api_index().types.len(), if cfg!(feature = "client") { 12 } else { 7 });
+    assert_eq!(e.api_index().types.len(), if cfg!(feature = "client") { 14 } else { 9 });
 }
 
 #[test]

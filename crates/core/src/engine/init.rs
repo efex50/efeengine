@@ -195,6 +195,8 @@ impl Engine {
         engine.register::<Visibility>().expect("built-in components register");
         engine.register::<Parent>().expect("built-in components register");
         engine.register::<GlobalTransform>().expect("built-in components register");
+        engine.register::<Transform3D>().expect("built-in components register");
+        engine.register::<GlobalTransform3D>().expect("built-in components register");
         engine.register::<EditorId>().expect("built-in components register");
         Ok(engine)
     }
