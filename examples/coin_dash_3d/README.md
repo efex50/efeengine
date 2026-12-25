@@ -1,13 +1,15 @@
 # coin_dash_3d
 
-[`examples/coin_dash`](../coin_dash) as a 3D game on `efeengine-render3d`, for desktop and phone
-browsers: collect the coins, keep away from the three patrols, and go round what is in the way. A
-hit takes the score and puts you back at the start; a cleared field starts a round with more coins.
-Everything is made in code.
+[`examples/coin_dash`](../coin_dash) as a 3D game on `efeengine-render3d`, for desktop, Android
+and phone browsers: collect the coins, keep away from the three patrols, and go round what is in
+the way. A hit takes the score and puts you back at the start; a cleared field starts a round with
+more coins. Everything is made in code.
 
-Move with WASD, the arrows, a gamepad stick or a finger dragged in the lower part of the screen.
-Esc or P pauses. The words are Turkish or English, after the system or browser language, and the
-sound switch and best score are kept.
+Move with WASD, the arrows, a gamepad stick or the floating touch joystick in the lower part of
+the screen (appears under the thumb, follows past full reach, and eases back to the lower left on
+release). Esc or P pauses. On Android, Back pauses during play, returns to the main menu from pause,
+and exits from the main menu (on the web, Back stays the browser's). The words are Turkish or
+English, after the system or browser language, and the sound switch and best score are kept.
 
 ```sh
 cargo xtask run coin_dash_3d native

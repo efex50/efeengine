@@ -166,16 +166,72 @@ fn the_stick_is_analog_with_a_dead_zone() {
     assert!(touch::takes_stick(Vec2::new(10.0, 600.0), size));
     assert!(!touch::takes_stick(Vec2::new(10.0, 100.0), size));
 
-    use efeengine_core::input::TouchPhase::{Ended, Moved, Started};
+    use efeengine_core::input::TouchPhase::{Cancelled, Ended, Moved, Started};
     let mut stick = touch::Stick::default();
+    let reach = touch::reach_for(size);
     stick.finger(1, Started, o, size);
+    assert_eq!(stick.base(), Some(o));
     stick.finger(2, Started, o + Vec2::X, size);
     stick.finger(2, Moved, o + Vec2::splat(90.0), size);
     assert_eq!(stick.value(), Vec2::ZERO, "the second finger does nothing");
-    stick.finger(1, Moved, o + Vec2::new(90.0, 0.0), size);
+    stick.finger(1, Moved, o + Vec2::new(reach + 40.0, 0.0), size);
     assert_eq!(stick.value(), Vec2::X);
-    stick.finger(1, Ended, o, size);
+    assert!((stick.base().unwrap() - (o + Vec2::new(40.0, 0.0))).length() < 1e-4, "base follows past reach");
+    assert!((stick.offset().length() - reach).abs() < 1e-4, "knob stays on ring");
+    stick.finger(1, Ended, o + Vec2::new(reach + 40.0, 0.0), size);
     assert_eq!(stick.value(), Vec2::ZERO);
+    assert!(stick.base().is_some(), "keeps centre until eased back");
+    let rest = touch::rest_pos(size, [0.0; 4], reach);
+    stick.step(0.05, rest);
+    let mid = stick.base().unwrap();
+    assert!(mid.distance(rest) < (o + Vec2::new(40.0, 0.0)).distance(rest), "eases toward rest");
+    stick.step(1.0, rest);
+    assert_eq!(stick.base(), Some(rest));
+    assert_eq!(stick.offset(), Vec2::ZERO);
+
+    stick.finger(1, Started, o, size);
+    stick.finger(1, Moved, o + Vec2::new(reach, 0.0), size);
+    stick.finger(1, Cancelled, o, size);
+    assert!(!stick.is_held());
+    assert_eq!(stick.base(), None);
+    assert_eq!(stick.offset(), Vec2::ZERO);
+    assert_eq!(stick.value(), Vec2::ZERO);
+}
+
+#[test]
+fn floating_stick_geometry_and_inset_layout() {
+    let portrait = Vec2::new(390.0, 844.0);
+    let landscape = Vec2::new(844.0, 390.0);
+    let rp = touch::reach_for(portrait);
+    assert!(rp > touch::REACH && rp <= touch::MAX_REACH, "bigger on phones: {rp}");
+    assert_eq!(rp, touch::reach_for(landscape), "uses shorter side");
+    assert_eq!(touch::reach_for(Vec2::new(1280.0, 720.0)), touch::MAX_REACH);
+
+    let origin = Vec2::new(100.0, 500.0);
+    assert_eq!(touch::follow_base(origin, origin + Vec2::new(30.0, 0.0), rp), origin);
+    let dragged = origin + Vec2::new(rp + 50.0, 0.0);
+    let moved = touch::follow_base(origin, dragged, rp);
+    assert!((moved - (origin + Vec2::new(50.0, 0.0))).length() < 1e-4);
+    assert!((dragged.distance(moved) - rp).abs() < 1e-4);
+    assert_eq!(touch::pull(Vec2::ZERO, rp), 0.0);
+    assert_eq!(touch::pull(Vec2::new(rp * 2.0, 0.0), rp), 1.0);
+    assert!((touch::value_with_reach(origin, origin + Vec2::new(rp, 0.0), rp) - Vec2::X).length() < 1e-5);
+
+    let insets = [44.0, 28.0, 32.0, 34.0];
+    for size in [portrait, landscape] {
+        let rest = touch::rest_pos(size, insets, rp);
+        assert!(rest.x - rp >= insets[0], "left edge clears left inset on {size}: {rest}");
+        assert!(rest.y + rp <= size.y - insets[3], "bottom edge clears bottom inset on {size}: {rest}");
+        assert!(rest.x < size.x * 0.5 && rest.y > size.y * 0.5, "lower left on {size}: {rest}");
+    }
+
+    let hud = coin_dash_3d::hud::hud_padding(insets);
+    assert_eq!((hud.top, hud.left), (insets[1] + 10.0, insets[0] + 10.0));
+    let pause = coin_dash_3d::hud::pause_padding(insets);
+    assert_eq!(pause.right, insets[2] + 10.0);
+    assert!(pause.top >= insets[1] + 10.0);
+    let banner = coin_dash_3d::hud::banner_padding(insets);
+    assert_eq!((banner.left, banner.top, banner.right), (insets[0], insets[1] + 130.0, insets[2]));
 }
 
 #[test]

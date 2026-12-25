@@ -45,6 +45,18 @@ impl Session {
 
 pub const SEED: u32 = 0x2545_F491;
 
+/// Safe-area insets in logical pixels: `[left, top, right, bottom]`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SafeInsets(pub [f32; 4]);
+
+/// Logical-pixel safe-area insets `[left, top, right, bottom]` of the main window.
+///
+/// Returns zeros until `WindowState::safe_insets` (physical pixels) is wired in here.
+pub fn insets(cx: &Ctx<'_>) -> [f32; 4] {
+    let _ = cx;
+    [0.0; 4]
+}
+
 /// Play a sound if there is audio, the sounds are registered and the player wants them.
 pub fn play(cx: &Ctx<'_>, pick: impl FnOnce(&Sfx) -> ClipHandle) {
     let wanted = !cx.resources.get::<Session>().is_some_and(|s| s.mute) && cx.resources.get::<Settings>().is_none_or(|s| s.sound);

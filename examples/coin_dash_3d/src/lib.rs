@@ -14,7 +14,7 @@ pub mod camera;
 pub mod controls;
 mod effects;
 mod game;
-mod hud;
+pub mod hud;
 pub mod level;
 pub mod look;
 pub mod menu;

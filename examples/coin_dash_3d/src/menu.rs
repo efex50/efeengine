@@ -78,8 +78,24 @@ fn pause_menu(cx: &ViewCx) -> El<Msg> {
     )
 }
 
+/// Handle the Android Back key on `session`; returns `true` when the game should quit.
+pub fn handle_back(session: &mut Session) -> bool {
+    match session.screen {
+        Screen::Playing => {
+            session.screen = Screen::Paused;
+            false
+        }
+        Screen::Paused => {
+            session.screen = Screen::Main;
+            session.reset();
+            false
+        }
+        Screen::Main => true,
+    }
+}
+
 /// The window lost the player's eyes: another window, another tab, minimised.
-fn lost_focus(cx: &Ctx<'_>) -> bool {
+pub(crate) fn lost_focus(cx: &Ctx<'_>) -> bool {
     cx.input.events().iter().any(|e| matches!(e.kind, InputEventKind::Window(WindowEvent::Focused(false) | WindowEvent::Hidden(true))))
 }
 
@@ -87,12 +103,14 @@ fn update(cx: &mut Ctx<'_>) {
     let msgs: Vec<Msg> = cx.events::<Msg>().iter().copied().collect();
     let raw = |k| cx.input.just_pressed(k);
     let pad = |b| cx.gamepads.pads().any(|p| p.just_pressed(b));
+    let back = !cfg!(target_arch = "wasm32") && raw(KeyCode::BrowserBack);
     let toggle = raw(KeyCode::Escape) || raw(KeyCode::P) || pad(GamepadButton::Start);
     let confirm = raw(KeyCode::Enter) || raw(KeyCode::Space) || pad(GamepadButton::South);
     let lost = lost_focus(cx);
     let Some(session) = cx.resources.get_mut::<Session>() else { return };
     let before = session.screen;
     let mut sound = false;
+    let mut quit = false;
     for &msg in &msgs {
         match msg {
             Msg::Play | Msg::Resume => session.screen = Screen::Playing,
@@ -104,7 +122,9 @@ fn update(cx: &mut Ctx<'_>) {
             Msg::ToggleSound => sound = !sound,
         }
     }
-    if toggle {
+    if back {
+        quit = handle_back(session);
+    } else if toggle {
         session.screen = match session.screen {
             Screen::Playing => Screen::Paused,
             Screen::Paused => Screen::Playing,
@@ -120,6 +140,9 @@ fn update(cx: &mut Ctx<'_>) {
     let now = session.screen;
     if now != before {
         global_info(&format!("[coin_dash_3d] screen {now:?}"));
+    }
+    if quit {
+        cx.commands.quit();
     }
     if sound && let Some(settings) = cx.resources.get_mut::<Settings>() {
         settings.toggle_sound();

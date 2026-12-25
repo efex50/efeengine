@@ -146,3 +146,78 @@ fn autoplay_reaches_round_two_and_the_view_follows() {
     assert_eq!(t.resource::<View>().coins.len(), coins);
     assert_eq!(t.resource::<Settings>().best, 0, "the bot sets no record");
 }
+
+#[test]
+fn back_key_walks_out_of_each_screen_and_quits_from_main() {
+    let mut t = game(Controls::default());
+    t.step(2);
+    t.click("main_menu/play");
+    t.step(2);
+    send(&mut t, InputEventKind::key_pressed(KeyCode::D));
+    t.step(20);
+    assert!(player(&t).x > 0.5);
+    send(&mut t, InputEventKind::key_released(KeyCode::D));
+    t.step(1);
+
+    tap(&mut t, KeyCode::BrowserBack);
+    assert_eq!(t.resource::<Session>().screen, Screen::Paused);
+    tap(&mut t, KeyCode::BrowserBack);
+    assert_eq!(t.resource::<Session>().screen, Screen::Main);
+    assert_eq!(player(&t), Vec2::ZERO, "returning to main resets the run");
+    assert!(t.engine.is_running());
+    tap(&mut t, KeyCode::BrowserBack);
+    assert!(!t.engine.is_running(), "back on main menu quits the engine");
+}
+
+#[test]
+fn stick_ignores_captured_touch_and_resets_on_focus_loss_and_menu() {
+    let mut t = game(Controls::default());
+    t.step(2);
+    t.click("main_menu/play");
+    t.step(2);
+    let (w, h) = (800.0, 600.0);
+    send(&mut t, InputEventKind::Window(WindowEvent::Resized { width: w as u32, height: h as u32 }));
+    t.step(1);
+    let start = (w / 2.0, h * 0.8);
+    // Simulate a UI button capturing touch id 1 on start; frame processing sets `ev.captured`.
+    struct CaptureTouch(u64);
+    impl efeengine_core::input::InputFilter for CaptureTouch {
+        fn filter(&mut self, ev: &InputEvent) -> efeengine_core::input::Filter {
+            match ev.kind {
+                InputEventKind::Touch { id, phase: TouchPhase::Started, .. } if id == self.0 => efeengine_core::input::Filter::Captured,
+                _ => efeengine_core::input::Filter::Pass,
+            }
+        }
+    }
+    t.engine.add_input_filter(CaptureTouch(1));
+    send(&mut t, InputEventKind::Touch { id: 1, phase: TouchPhase::Started, pos: start });
+    t.step(1);
+    send(&mut t, InputEventKind::Touch { id: 1, phase: TouchPhase::Moved, pos: (start.0 + 90.0, start.1) });
+    t.step(1);
+    assert!(!t.resource::<coin_dash_3d::touch::Stick>().is_held());
+    assert_eq!(t.resource::<coin_dash_3d::touch::Stick>().value(), Vec2::ZERO);
+    let pause_id = t.id("pause_button/button");
+    let pause_style = t.ui().resolve(pause_id, efeengine_ui::WidgetState::default()).expect("pause style");
+    assert_eq!(pause_style.min_height, Some(coin_dash_3d::hud::TOUCH_BUTTON_HEIGHT));
+
+    send(&mut t, InputEventKind::Touch { id: 2, phase: TouchPhase::Started, pos: start });
+    t.step(1);
+    send(&mut t, InputEventKind::Touch { id: 2, phase: TouchPhase::Moved, pos: (start.0 + 90.0, start.1) });
+    t.step(1);
+    assert!(t.resource::<coin_dash_3d::touch::Stick>().is_held());
+    send(&mut t, InputEventKind::Window(WindowEvent::Focused(false)));
+    t.step(2);
+    assert_eq!(t.resource::<Session>().screen, Screen::Paused);
+    assert!(!t.resource::<coin_dash_3d::touch::Stick>().is_held());
+    assert_eq!(t.resource::<coin_dash_3d::touch::Stick>().base(), None);
+
+    t.click("pause/resume");
+    t.step(2);
+    send(&mut t, InputEventKind::Touch { id: 3, phase: TouchPhase::Started, pos: start });
+    t.step(1);
+    assert!(t.resource::<coin_dash_3d::touch::Stick>().is_held());
+    tap(&mut t, KeyCode::Escape);
+    assert_eq!(t.resource::<Session>().screen, Screen::Paused);
+    assert!(!t.resource::<coin_dash_3d::touch::Stick>().is_held());
+    assert_eq!(t.resource::<coin_dash_3d::touch::Stick>().base(), None);
+}
