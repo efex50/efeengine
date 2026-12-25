@@ -13,15 +13,15 @@ struct Sky {
 @group(0) @binding(1) var sky_map: texture_cube<f32>;
 @group(0) @binding(2) var sky_sampler: sampler;
 
-struct VertexOut {
+struct SkyOut {
     @builtin(position) position: vec4<f32>,
     @location(0) direction: vec3<f32>,
 }
 
 @vertex
-fn vs_sky(@builtin(vertex_index) i: u32) -> VertexOut {
+fn vs_sky(@builtin(vertex_index) i: u32) -> SkyOut {
     let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
-    var out: VertexOut;
+    var out: SkyOut;
     out.position = vec4<f32>(p, 1.0, 1.0);
     // affine across the screen: the far plane's w does not depend on x or y
     let far = sky.inverse_view_projection * vec4<f32>(p, 1.0, 1.0);
@@ -30,13 +30,13 @@ fn vs_sky(@builtin(vertex_index) i: u32) -> VertexOut {
 }
 
 @fragment
-fn fs_gradient(in: VertexOut) -> @location(0) vec4<f32> {
+fn fs_gradient(in: SkyOut) -> @location(0) vec4<f32> {
     let height = normalize(in.direction).y * 0.5 + 0.5;
     return vec4<f32>(mix(sky.bottom.rgb, sky.top.rgb, height), 1.0);
 }
 
 @fragment
-fn fs_cube(in: VertexOut) -> @location(0) vec4<f32> {
+fn fs_cube(in: SkyOut) -> @location(0) vec4<f32> {
     // cube map faces are left-handed: with z negated they read unmirrored from inside
     let d = in.direction * vec3<f32>(1.0, 1.0, -1.0);
     return vec4<f32>(textureSampleLevel(sky_map, sky_sampler, d, 0.0).rgb * sky.top.rgb, 1.0);

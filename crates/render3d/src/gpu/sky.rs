@@ -27,11 +27,15 @@ pub(super) struct SkyDraw {
     cube: Option<CubemapHandle>,
 }
 
+/// Generated sky WGSL.
+#[doc(hidden)]
+pub const SKY_WGSL: &str = include_str!(concat!(env!("OUT_DIR"), "/sky.wgsl"));
+
 impl SkyPass {
     pub(super) fn new(device: &wgpu::Device) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("render3d sky"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/sky.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(SKY_WGSL.into()),
         });
         let entry = uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT, size_of::<SkyGpu>());
         let gradient_layout = group_layout(device, "render3d sky gradient", &[entry]);

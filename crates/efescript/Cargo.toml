@@ -16,6 +16,7 @@ name = "efescript-runner"
 path = "src/bin/runner.rs"
 
 [dependencies]
+efeengine-shader-build = { path = "../shader-build" }
 efevm = { path = "../efevm" }
 efa = { path = "../efa", features = ["wasm", "buke"] }
 efemod = { path = "../efemod", features = ["write"] }

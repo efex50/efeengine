@@ -1,5 +1,7 @@
 // Metallic-roughness direct lighting (GGX, height-correlated Smith, Schlick), constant ambient,
-// for metals the sky's mean colour, and the Khronos PBR Neutral curve. Appended to forward.wgsl.
+// for metals the sky's mean colour, and the Khronos PBR Neutral curve.
+
+import efe::view::view;
 
 const PI: f32 = 3.14159265358979;
 const MIN_ROUGHNESS: f32 = 0.045;

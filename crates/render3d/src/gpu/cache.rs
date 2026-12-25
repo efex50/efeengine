@@ -7,16 +7,20 @@ use std::collections::{BTreeMap, HashMap};
 use efeengine_core::bytemuck;
 use efeengine_core::wgpu::{self, util::DeviceExt};
 
+#[cfg(feature = "sky")]
+use crate::contract::PublishedCubemap;
 use crate::contract::{
-    AssetSnapshot, Geometry, GeometryKey, MaterialAsset, MaterialGpu, MaterialKey, PublishedCubemap, RenderError, Sampler, TexFilter,
-    TextureRef, Wrap,
+    AssetSnapshot, Geometry, GeometryKey, MaterialAsset, MaterialGpu, MaterialKey, RenderError, Sampler, TexFilter, TextureRef, Wrap,
 };
+
+const MATERIAL_SLOTS: usize = if cfg!(feature = "pbr") { 3 } else { 1 };
 
 pub(super) struct GpuGeometry {
     pub(super) vertices: wgpu::Buffer,
     pub(super) indices: wgpu::Buffer,
     pub(super) index_count: u32,
     /// The joints and weights, for a skinned geometry.
+    #[cfg(feature = "skinning")]
     pub(super) skin: Option<wgpu::Buffer>,
     bytes: u64,
     used: u64,
@@ -38,6 +42,7 @@ struct GpuTexture {
 }
 
 /// The group holds the texture.
+#[cfg(feature = "sky")]
 struct GpuCubemap {
     revision: u64,
     group: wgpu::BindGroup,
@@ -47,7 +52,7 @@ struct GpuCubemap {
 
 struct GpuMaterial {
     group: wgpu::BindGroup,
-    textures: [Option<TextureKey>; 3],
+    textures: [Option<TextureKey>; MATERIAL_SLOTS],
     used: u64,
 }
 
@@ -72,10 +77,13 @@ pub(super) struct Cache {
     geometries: BTreeMap<GeometryKey, GpuGeometry>,
     textures: BTreeMap<TextureKey, GpuTexture>,
     materials: BTreeMap<MaterialKey, GpuMaterial>,
+    #[cfg(feature = "sky")]
     cubemaps: BTreeMap<u32, GpuCubemap>,
     samplers: HashMap<Sampler, wgpu::Sampler>,
     white_srgb: wgpu::TextureView,
+    #[cfg(feature = "pbr")]
     white: wgpu::TextureView,
+    #[cfg(feature = "pbr")]
     flat_normal: wgpu::TextureView,
     bytes: u64,
     /// One per draw; an entry with this stamp is needed now and is never evicted.
@@ -92,10 +100,13 @@ impl Cache {
             geometries: BTreeMap::new(),
             textures: BTreeMap::new(),
             materials: BTreeMap::new(),
+            #[cfg(feature = "sky")]
             cubemaps: BTreeMap::new(),
             samplers: HashMap::new(),
             white_srgb: pixel(wgpu::TextureFormat::Rgba8UnormSrgb, [255; 4]),
+            #[cfg(feature = "pbr")]
             white: pixel(wgpu::TextureFormat::Rgba8Unorm, [255; 4]),
+            #[cfg(feature = "pbr")]
             flat_normal: pixel(wgpu::TextureFormat::Rgba8Unorm, [128, 128, 255, 255]),
             bytes: 0,
             now: 0,
@@ -109,7 +120,10 @@ impl Cache {
             geometries: self.geometries.len(),
             textures: self.textures.len(),
             materials: self.materials.len(),
+            #[cfg(feature = "sky")]
             cubemaps: self.cubemaps.len(),
+            #[cfg(not(feature = "sky"))]
+            cubemaps: 0,
             bytes: self.bytes,
             ..Residency::default()
         }
@@ -129,6 +143,7 @@ impl Cache {
         };
         self.geometries.retain(|k, g| keep(assets.model(k.model, k.revision).is_some(), g.bytes));
         self.textures.retain(|k, t| keep(assets.model(k.model, k.revision).is_some(), t.bytes));
+        #[cfg(feature = "sky")]
         self.cubemaps.retain(|id, c| keep(assets.cubemaps.get(id).is_some_and(|p| p.revision == c.revision), c.bytes));
         self.materials.retain(|&k, _| assets.material(k).is_some());
     }
@@ -137,6 +152,7 @@ impl Cache {
     fn reserve(&mut self, what: &'static str, needed: u64) -> Result<(), RenderError> {
         while self.bytes.saturating_add(needed) > self.budget {
             // a sky that is no longer drawn goes first
+            #[cfg(feature = "sky")]
             if let Some((&id, _)) = self.cubemaps.iter().find(|(_, c)| c.used < self.now) {
                 self.bytes -= self.cubemaps.remove(&id).map_or(0, |c| c.bytes);
                 continue;
@@ -173,7 +189,10 @@ impl Cache {
         }
         let vertex_bytes: &[u8] = bytemuck::cast_slice(&geometry.vertices);
         let index_bytes: &[u8] = bytemuck::cast_slice(&geometry.indices);
+        #[cfg(feature = "skinning")]
         let skin_bytes: &[u8] = bytemuck::cast_slice(&geometry.skin);
+        #[cfg(not(feature = "skinning"))]
+        let skin_bytes: &[u8] = &[];
         let largest = vertex_bytes.len().max(index_bytes.len()).max(skin_bytes.len()) as u64;
         if largest > device.limits().max_buffer_size {
             return Err(RenderError::Unsupported(format!("a geometry buffer of {largest} bytes")));
@@ -186,6 +205,7 @@ impl Cache {
         let entry = GpuGeometry {
             vertices: buffer(vertex_bytes, wgpu::BufferUsages::VERTEX),
             indices: buffer(index_bytes, wgpu::BufferUsages::INDEX),
+            #[cfg(feature = "skinning")]
             skin: (geometry.skin.len() == geometry.vertices.len()).then(|| buffer(skin_bytes, wgpu::BufferUsages::VERTEX)),
             index_count: geometry.indices.len() as u32,
             bytes,
@@ -201,11 +221,13 @@ impl Cache {
         self.geometries.get(&key)
     }
 
+    #[cfg(feature = "sky")]
     pub(super) fn get_cubemap(&self, id: u32) -> Option<&wgpu::BindGroup> {
         self.cubemaps.get(&id).map(|c| &c.group)
     }
 
     /// Upload a cube map and make its sky bind group, unless resident.
+    #[cfg(feature = "sky")]
     #[allow(clippy::too_many_arguments)]
     pub(super) fn cubemap(
         &mut self,
@@ -316,8 +338,11 @@ impl Cache {
             return Ok(());
         }
         // a standalone material has no images
-        let refs = if key.standalone { [None; 3] } else { [material.base_image, material.mr_image, material.normal_image] };
-        let textures = [0, 1, 2].map(|slot| {
+        #[cfg(feature = "pbr")]
+        let refs = if key.standalone { [None; MATERIAL_SLOTS] } else { [material.base_image, material.mr_image, material.normal_image] };
+        #[cfg(not(feature = "pbr"))]
+        let refs = if key.standalone { [None; MATERIAL_SLOTS] } else { [material.base_image] };
+        let textures: [Option<TextureKey>; MATERIAL_SLOTS] = std::array::from_fn(|slot| {
             refs[slot].map(|r: TextureRef| TextureKey { model: key.owner, revision: key.revision, image: r.image, srgb: slot == 0 })
         });
         for t in textures.into_iter().flatten() {
@@ -328,15 +353,22 @@ impl Cache {
             self.samplers.entry(s).or_insert_with(|| sampler(device, s));
         }
 
+        #[cfg(feature = "pbr")]
+        let has = refs.map(|r| r.is_some());
+        #[cfg(not(feature = "pbr"))]
+        let has = [refs[0].is_some(), false, false];
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("render3d material"),
-            contents: bytemuck::bytes_of(&uniform_of(material, refs.map(|r| r.is_some()))),
+            contents: bytemuck::bytes_of(&uniform_of(material, has)),
             usage: wgpu::BufferUsages::UNIFORM,
         });
         self.uploaded += size_of::<MaterialGpu>() as u64;
+        #[cfg(feature = "pbr")]
         let fallbacks = [&self.white_srgb, &self.white, &self.flat_normal];
+        #[cfg(not(feature = "pbr"))]
+        let fallbacks = [&self.white_srgb];
         let mut entries = vec![wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }];
-        for slot in 0..3 {
+        for slot in 0..MATERIAL_SLOTS {
             let view = textures[slot].and_then(|t| self.textures.get(&t)).map_or(fallbacks[slot], |t| &t.view);
             let binding = 1 + 2 * slot as u32;
             entries.push(wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) });

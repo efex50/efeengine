@@ -5,20 +5,26 @@ mod batches;
 mod cull;
 mod lights;
 mod pose;
+#[cfg(feature = "shadows")]
 mod shadow;
 
-use efeengine_core::glam::{Mat4, Vec3};
+use efeengine_core::glam::Mat4;
+#[cfg(feature = "shadows")]
+use efeengine_core::glam::Vec3;
 use efeengine_core::prelude::global_warn;
 use efeengine_core::render::{CameraView, MeshInstance};
 
-use crate::contract::{
-    Batch, InstanceGpu, LightKind, MAX_LIGHTS, PrepareError, PreparedShadow, PreparedView, Render3DStats, Scene3DFrame, Sky, ViewGpu,
-};
+#[cfg(feature = "sky")]
+use crate::contract::Sky;
+use crate::contract::{Batch, InstanceGpu, MAX_LIGHTS, PrepareError, PreparedView, Render3DStats, Scene3DFrame, ViewGpu};
+#[cfg(feature = "shadows")]
+use crate::contract::{LightKind, PreparedShadow};
 
 pub use cull::Frustum;
 pub use pose::{PoseBuilder, clip_time};
 
 /// Larger shadow maps are not made, whatever the settings say.
+#[cfg(feature = "shadows")]
 const MAX_SHADOW_MAP: u32 = 4096;
 
 /// Buffers and warn-once latches kept between frames.
@@ -33,6 +39,8 @@ pub struct PrepareScratch {
     batches: Vec<Batch>,
     warned_lights: bool,
     warned_degenerate: bool,
+    #[cfg(not(feature = "skinning"))]
+    warned_skinning: bool,
 }
 
 impl Default for PrepareScratch {
@@ -46,6 +54,8 @@ impl Default for PrepareScratch {
             batches: Vec::new(),
             warned_lights: false,
             warned_degenerate: false,
+            #[cfg(not(feature = "skinning"))]
+            warned_skinning: false,
         }
     }
 }
@@ -86,13 +96,18 @@ pub fn prepare_view(
 ) -> Result<PreparedView, PrepareError> {
     let mut stats = Render3DStats::default();
     let frustum = Frustum::new(Mat4::from_cols_array_2d(&camera.view_projection));
+    #[cfg(feature = "shadows")]
     let caster = shadow_light(scene);
+    #[cfg(feature = "shadows")]
     let mut fit = caster.and_then(|(direction, _)| {
         let settings = &scene.settings.shadows;
         let map_size = settings.map_size.clamp(16, MAX_SHADOW_MAP).min(scratch.max_shadow_map);
         shadow::Fit::new(camera, direction, settings, map_size)
     });
+    #[cfg(feature = "shadows")]
     scratch.records.collect(&frustum, fit.as_mut(), meshes, scene, &mut stats);
+    #[cfg(not(feature = "shadows"))]
+    scratch.records.collect(&frustum, meshes, scene, &mut stats);
 
     let needed = scratch.records.len() as u64 * size_of::<InstanceGpu>() as u64;
     let limit = scene.settings.max_instance_bytes;
@@ -108,6 +123,7 @@ pub fn prepare_view(
     stats.shadow_draw_calls = casters.len() as u32;
     stats.instances = instances.len() as u32 - stats.shadow_instances;
     stats.draw_calls = draws.len() as u32;
+    #[cfg(feature = "shadows")]
     let shadow = match (fit, caster) {
         (Some(fit), Some((_, slot))) if !casters.is_empty() => {
             let uniform = fit.uniform(&scene.settings.shadows, slot);
@@ -117,6 +133,11 @@ pub fn prepare_view(
             scratch.shadow_batches = casters;
             None
         }
+    };
+    #[cfg(not(feature = "shadows"))]
+    let shadow = {
+        scratch.shadow_batches = casters;
+        None
     };
 
     let view = Mat4::from_cols_array_2d(&camera.view);
@@ -142,11 +163,17 @@ pub fn prepare_view(
         scratch.warned_degenerate = true;
         global_warn(&format!("3D: {} mesh part(s) with a flattened or non-finite transform are not drawn", stats.degenerate_parts));
     }
+    #[cfg(not(feature = "skinning"))]
+    if scratch.records.skipped_skinned > 0 && !scratch.warned_skinning {
+        scratch.warned_skinning = true;
+        global_warn(&format!("3D: {} skinned mesh part(s) skipped (the `skinning` feature is disabled)", scratch.records.skipped_skinned));
+    }
 
     Ok(PreparedView { uniform, instances, batches: draws, stats, shadow })
 }
 
 /// Where the casting light goes and its slot among the view's lights, if it gets one.
+#[cfg(feature = "shadows")]
 fn shadow_light(scene: &Scene3DFrame) -> Option<(Vec3, u32)> {
     let casting = scene.shadow_light?;
     let (mut direction, mut slot) = (None, 0);
@@ -164,6 +191,7 @@ fn shadow_light(scene: &Scene3DFrame) -> Option<(Vec3, u32)> {
 }
 
 /// [`ViewGpu::sky`]: the mean colour of the sky that metals reflect.
+#[cfg(feature = "sky")]
 fn sky_ambient(scene: &Scene3DFrame) -> [f32; 4] {
     match scene.settings.sky {
         Sky::None => [0.0; 4],
@@ -177,4 +205,9 @@ fn sky_ambient(scene: &Scene3DFrame) -> [f32; 4] {
             [r, g, b, 1.0]
         }),
     }
+}
+
+#[cfg(not(feature = "sky"))]
+fn sky_ambient(_scene: &Scene3DFrame) -> [f32; 4] {
+    [0.0; 4]
 }

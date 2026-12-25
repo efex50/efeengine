@@ -162,7 +162,8 @@ fn material_overrides_replace_every_part_and_missing_ones_fall_back() {
         assert!(scene.assets.material(b.material).is_some());
     }
     let own = view.batches.iter().find(|b| !b.material.standalone).unwrap();
-    assert_eq!((own.material.owner, own.pipeline.shading, own.pipeline.cull), (CUBE, Shading::Pbr, CullMode::Back));
+    let expected_shading = if cfg!(feature = "pbr") { Shading::Pbr } else { Shading::Unlit };
+    assert_eq!((own.material.owner, own.pipeline.shading, own.pipeline.cull), (CUBE, expected_shading, CullMode::Back));
 }
 
 #[test]
