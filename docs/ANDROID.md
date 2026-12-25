@@ -15,14 +15,14 @@
 `build.py` builds plain, signed Android APKs without Gradle or Google Play. Target API is 36, minimum API is 26, and supported ABIs are `arm64-v8a` (phones, default) and `x86_64` (emulator). Output is written to `dist/android/<example>.apk` so it does not collide with the web folder `dist/<example>/`.
 
 ```sh
-./build.py build coin_dash_3d android                         # arm64-v8a, debuggable, opt-level 2
+./build.py build coin_dash_3d android                         # arm64-v8a, debuggable
 ./build.py build coin_dash_3d android --abi all               # arm64-v8a + x86_64
-./build.py build coin_dash_3d android --release               # release profile, not debuggable
+./build.py build coin_dash_3d android --release               # not debuggable, for publishing
 ./build.py build coin_dash_3d android --podman                # build inside localhost/efeengine-android
 ./build.py run   coin_dash_3d android                         # build for device ABI, adb install -r, start, logcat
 ```
 
-Without `--release`, the Cargo build uses the `dev` profile with `CARGO_PROFILE_DEV_OPT_LEVEL=2`, `CARGO_PROFILE_DEV_DEBUG=0` and `CARGO_PROFILE_DEV_DEBUG_ASSERTIONS=false`, so debuggable APKs run fast enough to play on phones; set any of them in the environment to override. With debug assertions on, wgpu embeds the shader source in the SPIR-V, which crashes the emulator's SwiftShader. `MainActivity` passes the phone's language as `LANG` (for example `tr-TR`). Without `--release`, `android:debuggable="true"` is set and `MainActivity` forwards intent extra `"env"` entries (`KEY=VALUE;KEY2=VALUE2`) into `SDL_main`. With `--release`, the Cargo `release` profile is used, `d8 --release` runs, `android:debuggable` is omitted, and intent extras are ignored.
+The library is always built with Cargo's `release` profile and stripped. (A build with debug assertions would make wgpu embed the shader source in the SPIR-V, which crashes the emulator's SwiftShader.) `MainActivity` passes the phone's language as `LANG` (for example `tr-TR`). Without `--release`, `android:debuggable="true"` is set and `MainActivity` forwards intent extra `"env"` entries (`KEY=VALUE;KEY2=VALUE2`) into `SDL_main`. With `--release`, `d8 --release` runs, `android:debuggable` is omitted, and intent extras are ignored.
 
 Examples that declare a `fallback` Cargo feature are built with `--no-default-features --features fallback`; other examples use their default features.
 

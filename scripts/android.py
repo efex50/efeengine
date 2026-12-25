@@ -280,7 +280,7 @@ def build(example, release=False, abis=None, dry=False):
 
     sdl_ver, sdl_dir = sdl3_src_info(dry=dry)
     base_target = Path("<target-dir>") if dry else target_dir()
-    profile = "release" if release else "debug"
+    profile = "release"  # always; `release` only decides debuggable and signing
     stage = base_target / "android/stage" / example
     apk_stage, cls_stage, res_stage, java_stage, assets_stage = (stage / n for n in ("apk", "cls", "res", "java", "assets"))
     if not dry:
@@ -290,7 +290,7 @@ def build(example, release=False, abis=None, dry=False):
 
     tc, bt = tools["ndk_bin"], tools["build_tools"]
     feat_args = ["--no-default-features", "--features", "fallback"] if has_fallback else []
-    log(f"android build: {example} ({meta['application_id']}, {profile}, {', '.join(abis)})")
+    log(f"android build: {example} ({meta['application_id']}, {"not debuggable" if release else "debuggable"}, {', '.join(abis)})")
     for abi in abis:
         triple = ABIS[abi]
         sdl_out = base_target / "android" / f"sdl-{sdl_ver}-{abi}"
@@ -303,14 +303,8 @@ def build(example, release=False, abis=None, dry=False):
             f"CC_{low}": str(cc), f"CXX_{low}": str(cxx), f"AR_{low}": str(ar),
             f"CARGO_TARGET_{low.upper()}_LINKER": str(cc), f"CARGO_TARGET_{low.upper()}_RUSTFLAGS": f"-L {sdl_out}",
         }
-        if not release:
-            # with debug assertions wgpu validates every call and embeds the WGSL source in the SPIR-V
-            # (the emulator's SwiftShader crashes on that)
-            for name, value in (("OPT_LEVEL", "2"), ("DEBUG", "0"), ("DEBUG_ASSERTIONS", "false")):
-                name = f"CARGO_PROFILE_DEV_{name}"
-                cenv[name] = os.environ.get(name, value)
         log(f"cargo build ({profile}, {abi}): {pkg}")
-        run(["cargo", "build", "--lib", "-p", pkg, "--target", triple] + feat_args + (["--release"] if release else []),
+        run(["cargo", "build", "--lib", "-p", pkg, "--target", triple] + feat_args + ["--release"],
             dry=dry, cwd=ROOT, env=cenv)
         built_so, lib_out = base_target / triple / profile / f"lib{crate}.so", apk_stage / "lib" / abi
         if not dry:
