@@ -21,6 +21,10 @@ mod scene;
 mod shading;
 #[path = "gpu/shadows.rs"]
 mod shadows;
+#[path = "gpu/skin.rs"]
+mod skin;
+#[path = "common/skin.rs"]
+mod skin_reference;
 #[path = "gpu/sky.rs"]
 mod sky;
 
@@ -65,6 +69,10 @@ gpu_tests!(
     shadows::masked_and_double_sided_casters,
     shadows::mirrored_and_opted_out_casters,
     shadows::off_costs_nothing,
+    skin::bent_arms_match_the_reference,
+    skin::a_long_chain_matches_the_reference,
+    skin::normals_follow_uneven_joint_scales,
+    skin::the_shadow_bends_with_the_arm,
     sky::six_faces,
     sky::behind_geometry,
     sky::cube_maps_are_cached,
@@ -90,4 +98,19 @@ macro_rules! benches {
     )+};
 }
 
-benches!(ten_thousand_cubes, ten_thousand_cubes_shadows);
+benches!(ten_thousand_cubes, ten_thousand_cubes_shadows, hundred_characters);
+
+/// A skinned file from elsewhere (`skin::external_file`).
+mod external_file {
+    #[test]
+    #[ignore = "needs EFE_RENDER3D_GLB; run with --ignored --nocapture"]
+    fn vulkan() {
+        crate::harness::on("vulkan", "external_file", crate::skin::external_file);
+    }
+
+    #[test]
+    #[ignore = "needs EFE_RENDER3D_GLB; run with --ignored --nocapture"]
+    fn gl() {
+        crate::harness::on("gl", "external_file", crate::skin::external_file);
+    }
+}

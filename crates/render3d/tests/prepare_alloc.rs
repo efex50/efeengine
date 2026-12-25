@@ -6,8 +6,10 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use efeengine_core::glam::{Mat4, Vec3};
-use efeengine_render3d::contract::{ExtractedLight, LightKind};
-use efeengine_render3d::{PrepareScratch, prepare_view};
+use efeengine_render3d::components::AnimationPlayer;
+use efeengine_render3d::contract::{ExtractedLight, LightKind, PublishedModel};
+use efeengine_render3d::prepare::PoseBuilder;
+use efeengine_render3d::{PrepareScratch, fixtures, prepare_view};
 use prepare_common::*;
 
 thread_local!(static ALLOCATIONS: Cell<usize> = const { Cell::new(0) });
@@ -68,4 +70,36 @@ fn a_warm_scratch_prepares_without_allocating() {
         }
         assert_eq!(ALLOCATIONS.with(Cell::get), warm, "casting: {casting:?}");
     }
+}
+
+#[test]
+fn warm_poses_are_evaluated_without_allocating() {
+    let e = entities(50);
+    let mut scene = scene();
+    let assets = std::sync::Arc::make_mut(&mut scene.assets);
+    assets.models.insert(3, std::sync::Arc::new(PublishedModel::new(1, fixtures::character())));
+    let published = scene.assets.models[&3].clone();
+    let meshes: Vec<_> = e.iter().map(|&e| mesh(e, 3, Mat4::IDENTITY)).collect();
+    let camera = camera(Vec3::new(0.0, 0.0, 8.0));
+    let (mut builder, mut scratch) = (PoseBuilder::default(), PrepareScratch::default());
+    let mut frame = |tick: u32| {
+        builder.begin(&mut scene.poses);
+        for (i, &entity) in e.iter().enumerate() {
+            let time = (tick + i as u32) as f32 * 0.01;
+            let player = AnimationPlayer { time, blend: 0.5, blend_clip: 1, blend_time: time, ..AnimationPlayer::default() };
+            builder.add(&mut scene.poses, entity, 3, &published, Some(&player));
+        }
+        builder.finish(&mut scene.poses);
+        let view = prepare_view(&camera, &meshes, &scene, &mut scratch).unwrap();
+        assert_eq!(view.stats.instances, 100);
+        scratch.recycle(view);
+    };
+    for tick in 0..3 {
+        frame(tick);
+    }
+    let warm = ALLOCATIONS.with(Cell::get);
+    for tick in 3..40 {
+        frame(tick);
+    }
+    assert_eq!(ALLOCATIONS.with(Cell::get), warm);
 }

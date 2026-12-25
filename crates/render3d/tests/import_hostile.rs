@@ -114,7 +114,8 @@ fn unsupported_features() {
         }),
         PRIMITIVE,
     );
-    unsupported(
+    // skins are imported; one the file does not have is an error
+    invalid(
         edit(|g| {
             g.set("/nodes/1", "skin", json!(0));
         }),

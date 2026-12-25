@@ -14,7 +14,7 @@ use efeengine_platform::fs::{AssetStore, Key};
 
 use crate::components::MaterialHandle;
 use crate::contract::{
-    AssetError, AssetSnapshot, Cubemap, CubemapHandle, ImportError, ImportLimits, ImportWarning, ImportedModel, MaterialAsset,
+    AssetError, AssetSnapshot, Clip, Cubemap, CubemapHandle, ImportError, ImportLimits, ImportWarning, ImportedModel, MaterialAsset,
     PublishedCubemap, PublishedMaterial, PublishedModel,
 };
 use crate::import::{import_glb, model_bytes};
@@ -277,6 +277,17 @@ impl Assets3D {
     /// Why the last load or replacement of a model failed, until one succeeds.
     pub fn last_error(&self, handle: MeshHandle) -> Option<&Arc<AssetError>> {
         self.models.get(&handle.id)?.last_error.as_ref()
+    }
+
+    /// The animation clips of the current revision: names and lengths, in file order.
+    pub fn clips(&self, handle: MeshHandle) -> &[Clip] {
+        self.snapshot.models.get(&handle.id).map_or(&[], |m| &m.model.rig.clips)
+    }
+
+    /// The index of the first clip called `name`, for
+    /// [`AnimationPlayer::clip`](crate::components::AnimationPlayer::clip).
+    pub fn find_clip(&self, handle: MeshHandle, name: &str) -> Option<u32> {
+        self.clips(handle).iter().position(|c| c.name == name).map(|i| i as u32)
     }
 
     /// The warnings of the import of the current revision.

@@ -1,5 +1,6 @@
 //! World -> [`Scene3DFrame`], attached to `Frame3D.data` of the main and the secondary windows.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use efeengine_core::glam::{Affine3A, Vec3};
@@ -7,13 +8,20 @@ use efeengine_core::prelude::*;
 use efeengine_core::render::{Frame3DData, RenderFrame};
 
 use crate::assets::Assets3D;
-use crate::components::{DirectionalLight, MaterialHandle, PointLight, ShadowCaster, ShadowLight};
+use crate::components::{AnimationPlayer, DirectionalLight, MaterialHandle, PointLight, ShadowCaster, ShadowLight};
 use crate::contract::{ExtractedLight, LightKind, Scene3DFrame};
+use crate::prepare::PoseBuilder;
 use crate::settings::Render3DSettings;
 
-/// The last payload, so that its vectors are reused once the frame has let go of it.
+/// The last payload, so that its vectors are reused once the frame has let go of it, and the
+/// pose evaluation's buffers.
 #[derive(Default)]
-struct PayloadCache(Arc<Scene3DFrame>);
+struct PayloadCache {
+    scene: Arc<Scene3DFrame>,
+    poses: PoseBuilder,
+    /// Entities posed already: the windows list the same meshes.
+    posed: HashSet<Entity>,
+}
 
 /// Runs in `RenderExtract` after the core extraction (`order::USER + 100`). It must not drain or
 /// consume `TextureChanges`: the asset snapshot is all the renderer needs.
@@ -28,14 +36,15 @@ pub fn scene_extract(cx: &mut Ctx<'_>) {
     }
 
     let mut cache = cx.resources.remove::<PayloadCache>().unwrap_or_default();
-    if Arc::get_mut(&mut cache.0).is_none() {
-        cache.0 = Arc::default();
+    if Arc::get_mut(&mut cache.scene).is_none() {
+        cache.scene = Arc::default();
     }
-    if let Some(scene) = Arc::get_mut(&mut cache.0) {
+    if let Some(scene) = Arc::get_mut(&mut cache.scene) {
         fill(cx, scene);
+        pose(cx, scene, &mut cache.poses, &mut cache.posed);
     }
 
-    let data: Arc<dyn Frame3DData> = cache.0.clone();
+    let data: Arc<dyn Frame3DData> = cache.scene.clone();
     if let Some(frame) = cx.resources.get_mut::<RenderFrame>() {
         if frame.d3.camera.is_some() {
             frame.d3.data = Some(data.clone());
@@ -96,6 +105,26 @@ fn fill(cx: &mut Ctx<'_>, scene: &mut Scene3DFrame) {
         push(&mut scene.lights, entity, light.color, light.intensity, kind);
     }
     scene.lights.sort_unstable_by_key(|l| l.entity.id());
+}
+
+/// The poses of the meshes the core extraction listed, which are the visible ones.
+fn pose(cx: &mut Ctx<'_>, scene: &mut Scene3DFrame, builder: &mut PoseBuilder, posed: &mut HashSet<Entity>) {
+    builder.begin(&mut scene.poses);
+    posed.clear();
+    // static models cost nothing here
+    if scene.assets.models.values().all(|m| m.model.rig.is_empty()) {
+        return;
+    }
+    let Some(frame) = cx.resources.get::<RenderFrame>() else { return };
+    let meshes = frame.d3.meshes.iter().chain(frame.windows.iter().flat_map(|w| &w.d3.meshes));
+    for mesh in meshes {
+        let Some(published) = scene.assets.models.get(&mesh.mesh.id).filter(|m| !m.model.rig.is_empty()) else { continue };
+        if posed.insert(mesh.entity) {
+            let player = cx.world.get::<&AnimationPlayer>(mesh.entity).ok();
+            builder.add(&mut scene.poses, mesh.entity, mesh.mesh.id, published, player.as_deref());
+        }
+    }
+    builder.finish(&mut scene.poses);
 }
 
 /// The components that can place a light, best first.

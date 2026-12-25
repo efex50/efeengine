@@ -13,6 +13,37 @@ pub struct MaterialHandle {
     pub id: u32,
 }
 
+/// Plays one of its model's animation clips on an entity with a `MeshHandle`; without it a model
+/// stands in its rest pose. The plugin's system advances the times with the engine's frame time;
+/// clips are listed by [`Assets3D::clips`](crate::Assets3D::clips) and found by name with
+/// [`Assets3D::find_clip`](crate::Assets3D::find_clip).
+#[script_component]
+#[derive(Debug, PartialEq)]
+pub struct AnimationPlayer {
+    /// Index of the clip. One the model does not have shows the rest pose.
+    pub clip: u32,
+    /// Seconds into the clip.
+    pub time: f32,
+    /// Seconds of the clip per second; may be negative.
+    pub speed: f32,
+    /// Non-zero: starts over at the end. Otherwise the last pose stays and `playing` becomes 0.
+    pub looping: u32,
+    /// Non-zero: the times advance.
+    pub playing: u32,
+    /// A second clip, mixed in by `blend`.
+    pub blend_clip: u32,
+    /// Seconds into the second clip; advances like `time`.
+    pub blend_time: f32,
+    /// 0: only `clip`, 1: only `blend_clip`. Not changed by the system: ramp it for a cross-fade.
+    pub blend: f32,
+}
+
+impl Default for AnimationPlayer {
+    fn default() -> Self {
+        Self { clip: 0, time: 0.0, speed: 1.0, looping: 1, playing: 1, blend_clip: 0, blend_time: 0.0, blend: 0.0 }
+    }
+}
+
 /// A light from infinitely far away, shining along its entity's local -Z.
 #[script_component]
 #[derive(Debug, PartialEq)]

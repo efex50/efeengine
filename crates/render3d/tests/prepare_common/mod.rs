@@ -48,6 +48,7 @@ pub fn cube_model(material: MaterialAsset) -> ModelAsset {
         parts: vec![ModelPart { node: 0, geometry: 0, material: 0 }],
         materials: vec![material],
         images: Vec::new(),
+        ..ModelAsset::default()
     }
 }
 

@@ -35,6 +35,10 @@ struct VertexOut {
 
 @vertex
 fn vs_caster(v: VertexIn) -> VertexOut {
+    return cast_vertex(v);
+}
+
+fn cast_vertex(v: VertexIn) -> VertexOut {
     let model = mat4x4<f32>(v.model0, v.model1, v.model2, v.model3);
     var out: VertexOut;
     out.position = shadow.light_view_projection * (model * vec4<f32>(v.position, 1.0));

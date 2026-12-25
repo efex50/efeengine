@@ -39,7 +39,7 @@ pub(super) fn world_bounds(model: &Mat4, linear: &Mat3, local: Sphere) -> (Vec3,
 
 /// An upper bound of the largest factor by which `m` lengthens a vector. Exact for rotation and
 /// scale, never too small under shear (the longest column alone can be).
-fn max_stretch(m: &Mat3) -> f32 {
+pub(super) fn max_stretch(m: &Mat3) -> f32 {
     // Gershgorin on transpose(m) * m, whose largest eigenvalue is the square of the answer; the
     // trace (Frobenius norm) is a second bound.
     let c = [m.x_axis, m.y_axis, m.z_axis];

@@ -70,7 +70,7 @@ pub fn crossing(size: (u32, u32), angle: f32, reversed: bool) -> Scene {
         .map(|points| {
             let vertices: Vec<Vertex> = points.iter().map(|p| Vertex { position: p.to_array(), ..Vertex::default() }).collect();
             let bounds = Sphere::of(&vertices);
-            Geometry { vertices, indices: vec![0, 1, 2], bounds }
+            Geometry { vertices, indices: vec![0, 1, 2], bounds, skin: Vec::new() }
         })
         .to_vec();
     let materials = vec![

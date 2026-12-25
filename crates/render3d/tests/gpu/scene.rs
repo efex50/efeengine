@@ -20,7 +20,7 @@ pub fn quad() -> Geometry {
         .map(|(x, y)| Vertex { position: [x, y, 0.0], normal: [0.0, 0.0, 1.0], uv: [x + 0.5, 0.5 - y], tangent: [1.0, 0.0, 0.0, 1.0] })
         .collect();
     let bounds = Sphere::of(&vertices);
-    Geometry { vertices, indices: vec![0, 1, 2, 0, 2, 3], bounds }
+    Geometry { vertices, indices: vec![0, 1, 2, 0, 2, 3], bounds, skin: Vec::new() }
 }
 
 pub fn unlit(color: [f32; 4]) -> MaterialAsset {
@@ -96,6 +96,7 @@ impl Scene {
             first_instance: self.view.instances.len() as u32,
             instance_count: transforms.len() as u32,
             index_count: published.model.geometries[geometry as usize].indices.len() as u32,
+            joints: 0,
         });
         self.view.instances.extend(transforms.iter().map(|&t| instance(t)));
     }

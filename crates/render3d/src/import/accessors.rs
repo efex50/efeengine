@@ -4,6 +4,7 @@ use efeengine_core::glam::{DVec3, Vec3, Vec4};
 
 use super::check::{Primitive, Warnings};
 use super::limits::{Result, invalid};
+use super::rig;
 use crate::contract::{Geometry, ImportError, ImportErrorKind, ImportWarningKind, Location, Sphere, Vertex};
 
 /// Positions and node translations beyond this are refused: `f32` is useless there.
@@ -16,7 +17,7 @@ pub(super) struct Decoded {
     pub material: Option<usize>,
 }
 
-fn reserve<T>(len: usize, at: Location) -> Result<Vec<T>> {
+pub(super) fn reserve<T>(len: usize, at: Location) -> Result<Vec<T>> {
     let mut v = Vec::new();
     v.try_reserve_exact(len).map_err(|_| ImportError::new(at, ImportErrorKind::OutOfMemory))?;
     Ok(v)
@@ -105,7 +106,11 @@ pub(super) fn geometry(document: &gltf::Document, bin: &[u8], wanted: &Primitive
     }
 
     let bounds = Sphere::of(&vertices);
-    Ok(Decoded { geometry: Geometry { vertices, indices, bounds }, tangents: has_tangents, material: primitive.material().index() })
+    let skin = match &wanted.skin {
+        Some(s) => rig::skin_vertices(bin, &s.joints, &s.weights, vertices.len(), s.joint_count, at, warnings)?,
+        None => Vec::new(),
+    };
+    Ok(Decoded { geometry: Geometry { vertices, indices, bounds, skin }, tangents: has_tangents, material: primitive.material().index() })
 }
 
 /// `v` normalized (left exactly as it is if already unit length), or `fallback` and `false`.
