@@ -413,10 +413,49 @@ Mevcut motor fonksiyonları (`engine.world.get/set`, `engine.events.send/read`, 
 ### 5.5. `@script` ve Coroutine (`await`) Entegrasyonu
 
 - **`@script` Varlık Bağlantısı:** Derleyici `@script class Oyuncu` için `Oyuncu$entry(entity: entity, dt: f32, state: i64) -> i64` export fonksiyonunu üretir (`state == 0` ise `Oyuncu` örneği oluşturup `ready` çağırır, sonraki karelerde `state` doğrudan `self` handle'ıdır). `update` her karede senkron çalışır (`await` içeremez; arka plan akışı için `spawn_task` başlatabilir).
-- **Coroutine (`await`) ve `ModuleSlot::waiting_fibers`:**
-  - Mevcut `ScriptHost::drive()` (`host.rs:522-549`) **her çıkıştan sonra** (yalnızca `Exit::Yield`'de değil) fiber'i koşulsuz siler (`inst.remove_fiber(fiber)`, `host.rs:547`). Coroutine desteği bu davranışın değiştirilmesini gerektirir: `Yield` ile bekleyen fiber silinmemeli, `Done`/`Trap`/bütçe çıkışlarında silinmelidir.
-  - Büke coroutine desteği için: `buke.sleep(sn)` / `buke.next_frame()` çağrısı `ScriptHost` üzerindeki geçici `pending_wait` alanını doldurup `Ok(HostOk::Yield)` döner; `drive()` fiber'i silmeden `FiberId` döndürür ve `run_inner` bu fiber'i kalıcı **`ModuleSlot::waiting_fibers`** listesine ekler (`ScriptHost` her kare başında lane başına yeniden oluşturulduğu için bekleyen fiber'ler `ModuleSlot` içinde tutulur).
-  - Her karede `run_lane` zamanı gelen bekleyen fiber'leri `inst.resume_units` ile sürdürür; `Done` veya `Trap` olduğunda `inst.remove_fiber(fiber)` çağrılır.
+- **Coroutine (`await`) ve `TaskState`:**
+  - Kooperatif görevler `buke_rt::TaskState` tarafından yönetilen ve `buke_rt::resume_buke` ile sürdürülen `efevm::FiberId` değerlerine dayanır. `buke.sleep(sn)` / `buke.next_frame()` çağrısı `Suspend::Wait(Wake)` kaydedip `Ok(HostOk::Yield)` döner; `DriveOutcome::Waiting` fiber'i `TaskState::waiters` içinde tutarken `Done`, `Exit`, `Trap`, `OutOfBudget` ve `TaskLimit` çıkışları fiber'i hemen siler.
+  - Her karede `ScriptHost::run_module_tasks`, geçersiz script sahipli görevleri iptal eder, hazır yığını köklenmiş biçimde `TaskState` içinde oluşturur (böylece GC bekleyen ve başlamamış her kökü izler) ve görevleri modülün ortak kare bütçesi altında oluşturulma sırasıyla sürdürür.
+
+### 5.5.1. Kooperatif Görevler (`await` ve `spawn_task`)
+
+Desteklenen işlemler derleyici içseli (*intrinsic*) olarak tanınır:
+
+```python
+from std import time  # veya motor script'lerinde `from engine import time`
+
+func flash():
+    print("acik")
+    await time.sleep(0.25)
+    print("kapali")
+    await next_frame()
+    await time.next_frame()
+
+func main() -> int:
+    spawn_task(flash)
+    return 0
+```
+
+- `await` bir deyimdir (*statement*), değer üretmez. `time.sleep` içe aktarılmış `engine.time` veya `std.time` ad alanını kullanır, negatif/sonlu olmayan/temsil edilemeyen süreleri çalışma zamanında reddeder ve `0.0` değerini bir sonraki zamanlayıcı tikinde uyanma olarak yorumlar.
+- `spawn_task(callable, ...args)`, çağrılabilir değeri (fonksiyon, closure veya bağlı metot) ve kutulanmış argüman `List`'ini kuyruğa ekler ve `null` döner. Başlatılan görevler bir sonraki tikte çalışmaya uygun hâle gelir.
+- Bir modül `await` veya `spawn_task` kullandığında derleyici `LinkPlan` içinde dışa aktarılmayan, sentetik `$task: (i64 callable, i64 argv) -> ()` dağıtıcısını üretir ve indeksini `RuntimeMeta::task_dispatcher` alanına kaydeder. Görev kullanmayan modüller `$task` ve görev host importlarını üretmez.
+- **Etki kısıtlamaları:** derleyici `may_suspend` ve `may_spawn` etkilerini doğrudan çağrılar, sanal geçersiz kılmalar (*override*), yapıcılar, alan ilkleyicileri, üretilen giriş noktaları ve prelude çağrıları üzerinde sabit noktaya (*fixed point*) kadar hesaplar ve yasak geçişli çağrıları çağrı zinciriyle birlikte bildirir:
+
+| Bağlam | `await` | `spawn_task` |
+|---|---|---|
+| Görev gövdesi ve sıradan yardımcılar | Evet | Evet |
+| Bağımsız (`standalone`) `main` | Evet | Evet |
+| Motor `init`, `frame`, üst düzey ilkleyici | Hayır | Evet |
+| `@script.ready`, `@script.update` | Hayır | Evet |
+| `@provide` ve çağrı ağacı | Hayır | Hayır |
+| Alan ilkleyicileri ve yapıcılar | Hayır | Hayır |
+| Prelude geri çağrıları (`map`, `filter`, `sorted`, `list.sort`) | Hayır | Hayır |
+| REPL | Hayır | Hayır |
+
+- **Dinamik denetim:** bilinmeyen dinamik hedefler çalışma zamanında çağrı izin maskesiyle denetlenir. Görev kullanılan modüllerde yapıcılar, `@provide` sarmalayıcıları ve prelude dinamik çağrıları çalışmayı `buke.perm_push(0)` / `buke.perm_pop()` ile sarar; giriş sarmalayıcıları (`$init`, `$frame`, `@script`) maskeyi `SPAWN` ile sınırlar. İzin yığını yalnızca daraltma yapabilir (asla yetki yükseltmez) ve trap dâhil bağlam her geri yüklendiğinde temizlenir.
+- **`await` boyunca yerel tip daraltma:** `if x is T:` daraltması yakalanıp değiştirilmeyen yerel değişkenlerde `await` boyunca korunur; globaller, öznitelikler ve closure tarafından değiştirilen yakalanmış değişkenler askı sırasında başka bir görevce değiştirilebileceğinden dışlanır.
+- **Bağımsız zamanlayıcı:** `efescript run`, `main`'i bir görev olarak çalıştırır (`$main` bekleyebilir), monotonik saat kullanır (boşta dönmek yerine en erken son zamana kadar iş parçacığını uyutur), aktif zamanlayıcılarla birlikte kare bekleyicileri 60 Hz hızında dengeler, program `main`'in dönüş koduyla bitmeden önce tüm görevleri tamamlar, tek bir talimat bütçesini tüm görevlerle paylaşır ve `std.exit(code)`, trap veya bütçe bitiminde kalan tüm görevleri derhâl iptal eder.
+- **Varsayılan sınırlar:** modül başına 64 canlı/kuyrukta görev, tik başına 32 başlatma/sürdürme, görev başına 16.384 kayıt ve 256 çağrı çerçevesi, modül başına toplam 1.048.576 tutulmuş görev kaydı yuvası. Bkz. `examples/coin_dash_buke/scripts/tasks_demo.buke`.
 
 ### 5.6. REPL Geliştirici Konsolu (`ReplSession`)
 

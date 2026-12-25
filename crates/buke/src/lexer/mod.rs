@@ -36,6 +36,7 @@ pub enum Tok {
     Class,
     Super,
     Return,
+    Await,
     If,
     Elif,
     Else,
@@ -111,6 +112,7 @@ impl Tok {
             Tok::Class => "class",
             Tok::Super => "super",
             Tok::Return => "return",
+            Tok::Await => "await",
             Tok::If => "if",
             Tok::Elif => "elif",
             Tok::Else => "else",
@@ -206,7 +208,7 @@ pub struct Lexed {
 }
 
 /// Words that are reserved for later steps; using one is an error.
-const RESERVED: &[&str] = &["await", "yield", "lambda"];
+const RESERVED: &[&str] = &["yield", "lambda"];
 
 fn keyword(s: &str) -> Option<Tok> {
     Some(match s {
@@ -217,6 +219,7 @@ fn keyword(s: &str) -> Option<Tok> {
         "class" => Tok::Class,
         "super" => Tok::Super,
         "return" => Tok::Return,
+        "await" => Tok::Await,
         "if" => Tok::If,
         "elif" => Tok::Elif,
         "else" => Tok::Else,

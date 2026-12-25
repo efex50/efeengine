@@ -413,10 +413,49 @@ Since the existing engine functions (`engine.world.get/set`, `engine.events.send
 ### 5.5. `@script` and Coroutine (`await`) Integration
 
 - **`@script` Entity Binding:** For `@script class Oyuncu` the compiler generates the export function `Oyuncu$entry(entity: entity, dt: f32, state: i64) -> i64` (if `state == 0` it creates the `Oyuncu` instance and calls `ready`; in later frames `state` is directly the `self` handle). `update` runs synchronously every frame (it cannot contain `await`; for a background flow it can start `spawn_task`).
-- **Coroutine (`await`) and `ModuleSlot::waiting_fibers`:**
-  - The existing `ScriptHost::drive()` (`host.rs:522-549`) deletes the fiber unconditionally **after every exit** (not only on `Exit::Yield`) (`inst.remove_fiber(fiber)`, `host.rs:547`). Coroutine support requires changing this behavior: a fiber waiting via `Yield` must not be deleted; it must be deleted on `Done`/`Trap`/budget exits.
-  - For Büke coroutine support: a `buke.sleep(sn)` / `buke.next_frame()` call fills the temporary `pending_wait` field on `ScriptHost` and returns `Ok(HostOk::Yield)`; `drive()` returns the `FiberId` without deleting the fiber, and `run_inner` adds this fiber to the persistent **`ModuleSlot::waiting_fibers`** list (since `ScriptHost` is recreated per lane at the start of every frame, waiting fibers are kept in `ModuleSlot`). (`sn` = seconds)
-  - Every frame, `run_lane` resumes the waiting fibers whose time has come with `inst.resume_units`; when one reaches `Done` or `Trap`, `inst.remove_fiber(fiber)` is called.
+- **Coroutine (`await`) and `TaskState`:**
+  - Cooperative tasks are backed by `efevm::FiberId` values managed by `buke_rt::TaskState` and driven through `buke_rt::resume_buke`. A `buke.sleep(s)` / `buke.next_frame()` call records `Suspend::Wait(Wake)` and returns `Ok(HostOk::Yield)`; `DriveOutcome::Waiting` retains the fiber in `TaskState::waiters`, while `Done`, `Exit`, `Trap`, `OutOfBudget` and `TaskLimit` remove it immediately.
+  - Every frame, `ScriptHost::run_module_tasks` cancels invalid script-owned tasks, prepares the rooted ready batch (keeping unresumed fibers and queued spawns inside `TaskState` so GC traces every root), and resumes tasks in creation-sequence order under the module's shared frame budget.
+
+### 5.5.1. Cooperative Tasks (`await` and `spawn_task`)
+
+Supported operations are recognized as compiler intrinsics:
+
+```python
+from std import time  # or `from engine import time` in engine scripts
+
+func flash():
+    print("on")
+    await time.sleep(0.25)
+    print("off")
+    await next_frame()
+    await time.next_frame()
+
+func main() -> int:
+    spawn_task(flash)
+    return 0
+```
+
+- `await` is a statement (it produces no value). `time.sleep` uses the imported `engine.time` or `std.time` namespace, rejects negative/non-finite/unrepresentable durations at run time, and treats `0.0` as waking on the next scheduling tick.
+- `spawn_task(callable, ...args)` queues a request containing the callable (function, closure or bound method) and boxed argument `List` and returns `null`. Spawned tasks become eligible on the next tick.
+- When a module uses `await` or `spawn_task`, the compiler emits a non-exported, synthetic `$task: (i64 callable, i64 argv) -> ()` dispatcher inside `LinkPlan` and records its index in `RuntimeMeta::task_dispatcher`. Modules that do not use tasks omit `$task` and task host imports.
+- **Effect restrictions:** the compiler computes `may_suspend` and `may_spawn` to a fixed point over direct calls, virtual overrides, constructors, field initializers, generated entry points and prelude calls, reporting forbidden transitive calls with their call chain:
+
+| Context | `await` | `spawn_task` |
+|---|---|---|
+| Task body and ordinary helpers | Yes | Yes |
+| Standalone `main` | Yes | Yes |
+| Engine `init`, `frame`, top-level init | No | Yes |
+| `@script.ready`, `@script.update` | No | Yes |
+| `@provide` and its call tree | No | No |
+| Field initializers and constructors | No | No |
+| Prelude callbacks (`map`, `filter`, `sorted`, `list.sort`) | No | No |
+| REPL | No | No |
+
+- **Dynamic enforcement:** unknown dynamic targets are checked at run time through the invocation permission mask. When tasks are used, constructors, `@provide` wrappers and prelude dynamic calls bracket execution with `buke.perm_push(0)` / `buke.perm_pop()`; entry wrappers (`$init`, `$frame`, `@script`) restrict to `SPAWN`. The permission stack can only narrow permissions (never escalate) and is cleared whenever a context is restored, including after traps.
+- **Local narrowing across `await`:** narrowing from `if x is T:` survives `await` for uncaptured/unmutated local variables; globals, attributes and closure-mutated captured variables are excluded because another task may change them while suspended.
+- **Standalone scheduler:** `efescript run` treats `main` as a task (`$main` may `await`), uses a monotonic clock (sleeping the thread until the earliest deadline without busy looping), paces frame waiters alongside active timers at 60 Hz, runs all remaining tasks before exiting with `main`'s code, shares one instruction budget across all tasks, and cancels all remaining tasks immediately on `std.exit(code)`, trap or budget exhaustion.
+- **Default limits:** 64 live/queued tasks per module, 32 starts/resumes per tick, 16,384 registers and 256 call frames per task, and 1,048,576 retained task register slots per module. See `examples/coin_dash_buke/scripts/tasks_demo.buke`.
 
 ### 5.6. REPL Developer Console (`ReplSession`)
 

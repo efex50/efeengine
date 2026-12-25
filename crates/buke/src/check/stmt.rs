@@ -45,6 +45,7 @@ impl Checker<'_> {
             }
         }
         self.check_pending_prelude();
+        self.check_effects(program);
     }
 
     pub(super) fn register_func(&mut self, stmt: usize, span: Span, d: &FuncDecl) {
@@ -351,6 +352,7 @@ impl Checker<'_> {
             }
             StmtKind::Assign { target, op, value } => self.assign(target, *op, value),
             StmtKind::Return(e) => self.return_stmt(s, e.as_ref()),
+            StmtKind::Await(e) => self.check_await(s.span, e),
             StmtKind::Break => {
                 if self.ctx.loops == 0 {
                     self.error(s.span, "`break` outside of a loop");

@@ -131,6 +131,8 @@ pub enum Builtin {
     Vec3,
     /// The `Vec4(x, y, z, w)` constructor.
     Vec4,
+    /// `spawn_task(callable, ...args)`: queues a cooperative task and returns `null`.
+    SpawnTask,
 }
 
 impl Builtin {
@@ -151,6 +153,7 @@ impl Builtin {
             Builtin::Vec2 => "Vec2",
             Builtin::Vec3 => "Vec3",
             Builtin::Vec4 => "Vec4",
+            Builtin::SpawnTask => "spawn_task",
         }
     }
 
@@ -171,6 +174,7 @@ impl Builtin {
             "Vec2" => Builtin::Vec2,
             "Vec3" => Builtin::Vec3,
             "Vec4" => Builtin::Vec4,
+            "spawn_task" => Builtin::SpawnTask,
             _ => return None,
         })
     }
@@ -435,6 +439,10 @@ pub struct Checked {
     pub prelude_sort_func: Option<u32>,
     /// True when any prelude function was linked into this module.
     pub uses_prelude: bool,
+    /// True when the program uses `await` or `spawn_task` (emits `$task` and runtime perm guards).
+    pub uses_tasks: bool,
+    /// Resolved `await` intrinsics keyed by the awaited call expression's `ExprId`.
+    pub awaits: HashMap<ExprId, super::AwaitKind>,
     /// Session mode: the names this input defines.
     pub session_defs: Vec<SessionDef>,
     pub session: bool,

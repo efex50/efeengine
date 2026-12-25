@@ -1,20 +1,25 @@
 //! Standalone runner for `.buke` programs (design §7).
 //!
 //! Compiles in standalone mode (`$main: () -> i32`), installs validated [`RuntimeMeta`], enforces
-//! capability-denied-by-default limits, executes through `buke_rt::drive_gc`, and shares one
-//! output cap across Buke `print` and `std.*`.
+//! capability-denied-by-default limits, executes through `buke_rt::resume_buke` with a monotonic
+//! cooperative-task scheduler (60 Hz logical pacing when timers and frame waiters coexist), and
+//! shares one output cap across Buke `print` and `std.*`.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use buke::abi::{RootMaps, T_STR};
 use buke::metadata::RuntimeMeta;
 use buke::CompiledBuke;
-use buke_rt::{drive_gc, BukeHeap, BukeHost, BukeQuota, BukeStats};
+use buke_rt::{
+    resume_buke, ActiveTask, BukeHeap, BukeHost, BukeQuota, BukeStats, DriveOutcome, ExecutionContext, ReadyItem, Suspend, TaskLimits,
+    TaskOwner, TaskState,
+};
 use efevm::api::{ApiIndex, ApiType, HostFn, HostRegistry, RegistryError};
-use efevm::{Exit, FiberId, HostOk, Instance, Limits, Trap, ValType};
+use efevm::{FiberId, HostOk, Instance, Limits, Trap, ValType};
 
 use crate::host_std::{register_math, register_std, StdEnv, StdHostEnv, StdOptions, MAX_FS_OP_BYTES, MAX_FS_TOTAL_BYTES, MAX_OUTPUT_BYTES};
 use crate::num::{low_i32, to_usize};
@@ -37,6 +42,8 @@ pub const DEFAULT_MAX_COLLECTION_LEN: usize = 65_536;
 pub const DEFAULT_CALL_DEPTH: u32 = 512;
 /// Default per-fiber register cap (design §7.2).
 pub const DEFAULT_MAX_REGISTERS: u32 = 65_536;
+/// Logical 60 Hz frame step used when pacing frame waiters alongside active timers (§8.3).
+const FRAME_STEP: Duration = Duration::from_nanos(16_666_667);
 
 /// Resource limits for standalone Buke execution (design §7.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,6 +123,8 @@ pub struct BukeEnv<H: Host> {
     quota: BukeQuota,
     meta: Option<Arc<RuntimeMeta>>,
     roots: Option<Arc<RootMaps>>,
+    tasks: TaskState,
+    clock_start: Instant,
 }
 
 impl<H: Host> BukeEnv<H> {
@@ -138,7 +147,15 @@ impl<H: Host> BukeEnv<H> {
     }
 
     fn from_std(std_env: StdEnv<H>, limits: &BukeLimits) -> Self {
-        Self { std_env, heap: None, quota: limits.to_heap_quota(), meta: None, roots: None }
+        Self {
+            std_env,
+            heap: None,
+            quota: limits.to_heap_quota(),
+            meta: None,
+            roots: None,
+            tasks: TaskState::new(TaskLimits::default()),
+            clock_start: Instant::now(),
+        }
     }
 
     /// Installs validated runtime metadata and GC root maps prior to execution.
@@ -202,6 +219,18 @@ impl<H: Host> BukeHost for BukeEnv<H> {
 
     fn allow_gc_collect(&self) -> bool {
         true
+    }
+
+    fn buke_tasks(&mut self) -> Option<&mut TaskState> {
+        Some(&mut self.tasks)
+    }
+
+    fn buke_tasks_ref(&self) -> Option<&TaskState> {
+        Some(&self.tasks)
+    }
+
+    fn buke_now(&self) -> f64 {
+        self.clock_start.elapsed().as_secs_f64()
     }
 }
 
@@ -287,6 +316,19 @@ fn register_standalone_registry<H: Host + 'static>(opts: &StdOptions) -> Result<
     )?;
     register_std(&mut reg, opts)?;
     register_math(&mut reg)?;
+    // Wire `std.exit` into `Suspend::Exit` so `resume_buke` handles GC-then-exit atomically and
+    // cancels every remaining cooperative task immediately.
+    reg.replace(
+        HostFn::new("std", "exit").doc("Stop the program with exit code `code`.").param("code", ApiType::I32),
+        |caller, args, _| {
+            let code = args.i32(0)?;
+            caller.host().std_env().set_exit_code(code);
+            if let Some(tasks) = caller.host().buke_tasks() {
+                tasks.set_suspend(Suspend::Exit(code))?;
+            }
+            Ok(HostOk::Yield)
+        },
+    )?;
     Ok(reg)
 }
 
@@ -367,6 +409,8 @@ pub fn run_buke<H: Host + 'static>(prog: &LoadedBuke, env: &mut BukeEnv<H>, opts
         Ok(i) => i,
         Err(e) => return fail(2, format!("error: {e}")),
     };
+    env.tasks.clear();
+    env.clock_start = Instant::now();
     env.install_metadata(Arc::clone(&prog.compiled.metadata));
     let fiber = match inst.spawn("$main", &[]) {
         Ok(f) => f,
@@ -375,10 +419,70 @@ pub fn run_buke<H: Host + 'static>(prog: &LoadedBuke, env: &mut BukeEnv<H>, opts
     drive_standalone(prog, &mut inst, fiber, env, opts.limits.budget)
 }
 
-/// Execution loop over [`drive_gc`].
-///
-/// P12 seam: cooperative `await` / task scheduling plugs into the `Exit::Yield` arm (rooting all
-/// waiting fibers during GC and cancelling pending tasks when `env.exit_code()` is set).
+fn sleep_until(start: Instant, deadline_secs: f64) {
+    let Ok(target) = Duration::try_from_secs_f64(deadline_secs) else {
+        return;
+    };
+    while let Some(rem) = target.checked_sub(start.elapsed()) {
+        if rem.is_zero() {
+            break;
+        }
+        std::thread::sleep(rem);
+    }
+}
+
+fn handle_outcome<H: Host>(
+    prog: &LoadedBuke,
+    inst: &mut Instance<BukeEnv<H>>,
+    env: &mut BukeEnv<H>,
+    is_main: bool,
+    outcome: DriveOutcome,
+    budget: u64,
+    main_exit: &mut Option<i32>,
+) -> Option<Outcome> {
+    match outcome {
+        DriveOutcome::Done(vals) => {
+            if is_main {
+                *main_exit = Some(vals.first().map_or(0, |v| low_i32(*v)));
+            }
+            None
+        }
+        DriveOutcome::Waiting(w) => {
+            env.tasks.push_waiter(w);
+            None
+        }
+        DriveOutcome::Exit(code) => {
+            env.tasks.cancel_all(inst);
+            Some(Outcome { exit_code: code, error: None })
+        }
+        DriveOutcome::UnrecognizedYield => {
+            env.tasks.cancel_all(inst);
+            if let Some(code) = env.exit_code() {
+                return Some(Outcome { exit_code: code, error: None });
+            }
+            Some(fail(3, "error: unexpected yield in standalone mode".into()))
+        }
+        DriveOutcome::OutOfBudget => {
+            env.tasks.cancel_all(inst);
+            if let Some(code) = env.exit_code() {
+                return Some(Outcome { exit_code: code, error: None });
+            }
+            Some(fail(3, format!("error: instruction budget exhausted ({budget})")))
+        }
+        DriveOutcome::Trap(t, bt) => {
+            env.tasks.cancel_all(inst);
+            Some(fail(3, trap_report(prog, &t, &bt)))
+        }
+        DriveOutcome::TaskLimit(msg) => {
+            env.tasks.cancel_all(inst);
+            Some(fail(3, format!("error: task limit: {msg}")))
+        }
+    }
+}
+
+/// Execution loop over [`resume_buke`]: treats `$main` as a cooperative task, drives all waiting
+/// fibers and queued spawns with a real monotonic clock under one shared instruction budget, and
+/// stops immediately when `std.exit`, a trap, or budget exhaustion occurs.
 pub fn drive_standalone<H: Host>(
     prog: &LoadedBuke,
     inst: &mut Instance<BukeEnv<H>>,
@@ -386,30 +490,93 @@ pub fn drive_standalone<H: Host>(
     env: &mut BukeEnv<H>,
     budget: u64,
 ) -> Outcome {
-    let (exit, _used) = drive_gc(inst, fiber, env, budget, |_| Vec::new());
+    let uses_tasks = env.meta.as_ref().is_some_and(|m| m.task_dispatcher.is_some());
+    let mut remaining = budget;
+    let mut main_exit: Option<i32> = None;
+
+    let main_seq = env.tasks.reserve_sequence().unwrap_or(0);
+    let main_ctx = if uses_tasks { ExecutionContext::task(TaskOwner::Module) } else { ExecutionContext::sync_none() };
+    let prev_ctx = env.tasks.replace_context(main_ctx);
+    let prev_active = env.tasks.replace_active(Some(ActiveTask { owner: TaskOwner::Module, sequence: main_seq, is_task: uses_tasks }));
+    let (outcome, spent) = resume_buke(inst, fiber, env, remaining, |_| Vec::new());
     env.flush_output();
-    match exit {
-        Exit::Yield => {
-            if let Some(code) = env.exit_code() {
-                return Outcome { exit_code: code, error: None };
+    env.tasks.replace_active(prev_active);
+    env.tasks.restore_context(prev_ctx);
+    remaining = remaining.saturating_sub(spent);
+    if let Some(done) = handle_outcome(prog, inst, env, true, outcome, budget, &mut main_exit) {
+        return done;
+    }
+
+    while env.tasks.has_work() {
+        if remaining == 0 {
+            env.tasks.cancel_all(inst);
+            return fail(3, format!("error: instruction budget exhausted ({budget})"));
+        }
+        env.tasks.advance_tick();
+        let now = env.clock_start.elapsed().as_secs_f64();
+        env.tasks.prepare_ready_batch(now);
+        if env.tasks.ready_count() == 0 {
+            let Some(deadline) = env.tasks.next_deadline() else {
+                env.tasks.cancel_all(inst);
+                return fail(3, "error: task scheduler stalled with no wake deadline".into());
+            };
+            sleep_until(env.clock_start, deadline);
+            let now = env.clock_start.elapsed().as_secs_f64();
+            env.tasks.prepare_ready_batch(now);
+        }
+
+        let max_resumes = env.tasks.limits.max_resumes_per_frame;
+        let mut resumed = 0usize;
+        while resumed < max_resumes {
+            if remaining == 0 {
+                env.tasks.cancel_all(inst);
+                return fail(3, format!("error: instruction budget exhausted ({budget})"));
             }
-            fail(3, "error: unexpected yield in standalone mode".into())
-        }
-        Exit::Done => {
-            let code = env.exit_code().unwrap_or_else(|| inst.results(fiber).and_then(|r| r.first()).map_or(0, |v| low_i32(*v)));
-            Outcome { exit_code: code, error: None }
-        }
-        Exit::OutOfBudget => {
-            if let Some(code) = env.exit_code() {
-                return Outcome { exit_code: code, error: None };
+            let Some(item) = env.tasks.pop_ready() else { break };
+            let dispatcher = env.meta.as_ref().and_then(|m| m.task_dispatcher);
+            let (task_fiber, owner, seq) = match item {
+                ReadyItem::Fiber(w) => (w.fiber, w.owner, w.sequence),
+                ReadyItem::Spawn(s) => {
+                    let Some(disp) = dispatcher else {
+                        env.tasks.cancel_all(inst);
+                        return fail(3, "error: missing `$task` dispatcher in runtime metadata".into());
+                    };
+                    match inst.spawn_func(disp, &[s.callable, s.argv]) {
+                        Ok(f) => (f, s.owner, s.sequence),
+                        Err(e) => {
+                            env.tasks.cancel_all(inst);
+                            return fail(3, format!("error: cannot start task: {e}"));
+                        }
+                    }
+                }
+            };
+            let prev_ctx = env.tasks.replace_context(ExecutionContext::task(owner.clone()));
+            let prev_active = env.tasks.replace_active(Some(ActiveTask { owner, sequence: seq, is_task: true }));
+            let (outcome, spent) = resume_buke(inst, task_fiber, env, remaining, |_| Vec::new());
+            env.flush_output();
+            env.tasks.replace_active(prev_active);
+            env.tasks.restore_context(prev_ctx);
+            remaining = remaining.saturating_sub(spent);
+            resumed = resumed.saturating_add(1);
+            if let Some(done) = handle_outcome(prog, inst, env, task_fiber == fiber, outcome, budget, &mut main_exit) {
+                return done;
             }
-            fail(3, format!("error: instruction budget exhausted ({budget})"))
         }
-        Exit::Trap(t) => {
-            let bt = inst.backtrace(fiber).map(<[(u32, u32)]>::to_vec).unwrap_or_default();
-            fail(3, trap_report(prog, &t, &bt))
+        env.tasks.defer_remaining_ready();
+        // Pace logical ticks at 60 Hz only when frame/spawn work runs alongside an active timer.
+        if env.tasks.has_non_time_work() {
+            if let Some(deadline) = env.tasks.next_deadline() {
+                if let Ok(target) = Duration::try_from_secs_f64(deadline) {
+                    let elapsed = env.clock_start.elapsed();
+                    if target > elapsed {
+                        sleep_until(env.clock_start, elapsed.saturating_add(FRAME_STEP).min(target).as_secs_f64());
+                    }
+                }
+            }
         }
     }
+
+    Outcome { exit_code: env.exit_code().or(main_exit).unwrap_or(0), error: None }
 }
 
 const HEAD_FRAMES: usize = 16;

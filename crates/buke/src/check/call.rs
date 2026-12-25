@@ -22,6 +22,15 @@ impl Checker<'_> {
                         self.set_sym(callee.id, Symbol::Func(idx));
                         return self.call_user(e, crate::num::usize_of(idx), args);
                     }
+                    if n == "next_frame" {
+                        if self.is_session {
+                            self.error(callee.span, "`next_frame` is not supported in the REPL");
+                        } else {
+                            self.error(callee.span, "`next_frame` must be called with `await` (write `await next_frame()`)");
+                        }
+                        self.check_args_loosely(args);
+                        return Type::Void;
+                    }
                     self.error(callee.span, format!("unknown name `{n}`"));
                     self.check_args_loosely(args);
                     return Type::Any;
@@ -119,6 +128,21 @@ impl Checker<'_> {
                     Type::Any
                 }
                 Some(PathRes::Missing(m)) => {
+                    if let Some(PathRes::Namespace(ns)) = self.try_path(obj)
+                        && matches!(ns.as_str(), "engine.time" | "std.time")
+                        && matches!(field.name.as_str(), "sleep" | "next_frame")
+                    {
+                        if self.is_session {
+                            self.error(e.span, format!("`{ns}.{}` is not supported in the REPL", field.name));
+                        } else {
+                            self.error(
+                                e.span,
+                                format!("`{ns}.{}` must be called with `await` (write `await time.{}(...)`)", field.name, field.name),
+                            );
+                        }
+                        self.check_args_loosely(args);
+                        return Type::Void;
+                    }
                     self.error(callee.span, m);
                     self.check_args_loosely(args);
                     Type::Any
@@ -579,7 +603,7 @@ impl Checker<'_> {
             self.error(sp, format!("`{name}` does not take keyword arguments"));
         }
         let want = match b {
-            Builtin::Print => None,
+            Builtin::Print | Builtin::SpawnTask => None,
             Builtin::Max | Builtin::Min | Builtin::Vec2 => Some(2),
             Builtin::Vec3 => Some(3),
             Builtin::Vec4 => Some(4),
@@ -597,6 +621,29 @@ impl Checker<'_> {
             Some(n) => args.len() == n,
             None => !args.is_empty(),
         };
+        if b == Builtin::SpawnTask {
+            if self.is_session {
+                self.error(e.span, "`spawn_task` is not supported in the REPL");
+                self.check_args_loosely(args);
+                return Type::Null;
+            }
+            self.uses_tasks = true;
+            if args.is_empty() {
+                self.error(e.span, "`spawn_task` needs at least one argument (the callable)");
+                return Type::Null;
+            }
+            let tys: Vec<Type> = args.iter().map(|a| self.value_with(&a.value, None)).collect();
+            if !matches!(tys[0], Type::Any | Type::Callable) {
+                self.error(
+                    args[0].value.span,
+                    format!("`spawn_task` expects a callable (function, closure or bound method), found `{}`", self.fmt_type(&tys[0])),
+                );
+            }
+            for (a, t) in args.iter().zip(&tys).skip(1) {
+                self.coerce(&a.value, t, &Type::Any);
+            }
+            return Type::Null;
+        }
         let tys: Vec<Type> = args.iter().map(|a| self.value_with(&a.value, None)).collect();
         if !count_ok {
             match want {
@@ -605,6 +652,7 @@ impl Checker<'_> {
             }
             return match b {
                 Builtin::Print | Builtin::GcCollect => Type::Void,
+                Builtin::SpawnTask => Type::Null,
                 Builtin::Repr | Builtin::Str => Type::Str,
                 Builtin::Bytes => Type::Bytes,
                 Builtin::Int | Builtin::Len | Builtin::TypeOf => Type::Int,
@@ -618,6 +666,7 @@ impl Checker<'_> {
         let a0 = args.first().map(|a| &a.value);
         match b {
             Builtin::GcCollect => Type::Void,
+            Builtin::SpawnTask => Type::Null,
             Builtin::Print => {
                 for (a, t) in args.iter().zip(&tys) {
                     // value types print as their text

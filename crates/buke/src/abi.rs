@@ -408,7 +408,15 @@ define_host_funcs! {
     "task_spawn", &[A, A], &[], 0;
     "sleep", &[ValType::F64], &[], 0;
     "next_frame", &[], &[], 0;
+    "perm_push", &[I], &[], 0;
+    "perm_pop", &[], &[], 0;
 }
+
+/// Bitmask values for `buke.perm_push` (shared with `buke_rt::ExecPerm`).
+pub const EXEC_PERM_NONE: u8 = 0;
+pub const EXEC_PERM_AWAIT: u8 = 1 << 0;
+pub const EXEC_PERM_SPAWN: u8 = 1 << 1;
+pub const EXEC_PERM_BOTH: u8 = EXEC_PERM_AWAIT | EXEC_PERM_SPAWN;
 
 /// `buke.trap` codes: failures of generated code that have no host function with a fitting
 /// message of their own.
@@ -586,7 +594,7 @@ mod tests {
 
     #[test]
     fn host_table() {
-        assert_eq!(HOST_FUNCS.len(), 75);
+        assert_eq!(HOST_FUNCS.len(), 77);
         let mut names: Vec<_> = HOST_FUNCS.iter().map(|d| d.name).collect();
         names.sort_unstable();
         names.dedup();
@@ -608,6 +616,8 @@ mod tests {
         assert_eq!(host_sig("task_spawn"), Some((&[A, A][..], &[][..])));
         assert_eq!(host_sig("sleep"), Some((&[ValType::F64][..], &[][..])));
         assert_eq!(host_sig("next_frame"), Some((&[][..], &[][..])));
+        assert_eq!(host_sig("perm_push"), Some((&[I][..], &[][..])));
+        assert_eq!(host_sig("perm_pop"), Some((&[][..], &[][..])));
         assert_eq!(host_sig("nope"), None);
     }
 
@@ -689,6 +699,8 @@ mod tests {
             "task_spawn",
             "sleep",
             "next_frame",
+            "perm_push",
+            "perm_pop",
         ];
         fn expected_result_is_any(name: &str, j: usize) -> bool {
             matches!(

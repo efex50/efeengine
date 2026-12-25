@@ -44,6 +44,7 @@ impl FnGen<'_, '_, '_, '_> {
                 self.b.ret(r);
                 Ok(())
             }
+            StmtKind::Await(e) => self.gen_await(e),
             StmtKind::Break => match self.loops.last() {
                 Some((brk, _)) => {
                     let l = *brk;

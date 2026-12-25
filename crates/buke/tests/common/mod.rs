@@ -1216,6 +1216,8 @@ pub fn registry() -> HostRegistry<Heap> {
     reg(&mut r, "task_spawn", |_h, _c, _a, _| trap("tasks are not supported in the compiler test stub"));
     reg(&mut r, "sleep", |_h, _c, _a, _| trap("tasks are not supported in the compiler test stub"));
     reg(&mut r, "next_frame", |_h, _c, _a, _| trap("tasks are not supported in the compiler test stub"));
+    reg(&mut r, "perm_push", |_h, _c, _a, _| Ok(HostOk::Continue));
+    reg(&mut r, "perm_pop", |_h, _c, _a, _| Ok(HostOk::Continue));
 
     // engine.test.*
     r.register(

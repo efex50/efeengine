@@ -24,6 +24,8 @@ pub const DEFAULT_MAX_TASK_REGS: usize = 16_384;
 pub const DEFAULT_MAX_TASK_FRAMES: usize = 256;
 /// Default aggregate retained register slots across all parked/ready tasks in a module (§8.5).
 pub const DEFAULT_MAX_MODULE_TASK_REGS: usize = 1_048_576;
+/// Maximum nesting depth of `buke.perm_push` / `buke.perm_pop` scopes.
+const MAX_PERM_DEPTH: usize = 4_096;
 
 /// Configurable scheduler limits for one module (§8.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,10 +54,10 @@ impl Default for TaskLimits {
 pub struct ExecPerm(u8);
 
 impl ExecPerm {
-    pub const NONE: ExecPerm = ExecPerm(0);
-    pub const AWAIT: ExecPerm = ExecPerm(1 << 0);
-    pub const SPAWN: ExecPerm = ExecPerm(1 << 1);
-    pub const BOTH: ExecPerm = ExecPerm(Self::AWAIT.0 | Self::SPAWN.0);
+    pub const NONE: ExecPerm = ExecPerm(buke::abi::EXEC_PERM_NONE);
+    pub const AWAIT: ExecPerm = ExecPerm(buke::abi::EXEC_PERM_AWAIT);
+    pub const SPAWN: ExecPerm = ExecPerm(buke::abi::EXEC_PERM_SPAWN);
+    pub const BOTH: ExecPerm = ExecPerm(buke::abi::EXEC_PERM_BOTH);
 
     pub const fn can_await(self) -> bool {
         (self.0 & Self::AWAIT.0) != 0
@@ -219,6 +221,8 @@ pub struct TaskState {
     next_sequence: u64,
     tick: u64,
     context: ExecutionContext,
+    /// Saved permission masks pushed by `buke.perm_push` during the active invocation.
+    perm_stack: Vec<ExecPerm>,
     active: Option<ActiveTask>,
     pending_suspend: Option<Suspend>,
 }
@@ -241,6 +245,7 @@ impl TaskState {
             next_sequence: 0,
             tick: 0,
             context: ExecutionContext::sync_none(),
+            perm_stack: Vec::new(),
             active: None,
             pending_suspend: None,
         }
@@ -262,11 +267,42 @@ impl TaskState {
     }
 
     pub fn replace_context(&mut self, ctx: ExecutionContext) -> ExecutionContext {
+        self.perm_stack.clear();
         std::mem::replace(&mut self.context, ctx)
     }
 
     pub fn restore_context(&mut self, prev: ExecutionContext) {
+        // Clear any unpopped scopes left behind when a fiber exited via trap or yield.
+        self.perm_stack.clear();
         self.context = prev;
+    }
+
+    /// Narrows the active permission mask via bitwise AND and saves the previous mask so
+    /// [`pop_perm`] can restore it. Never escalates permissions.
+    pub fn push_perm(&mut self, mask: ExecPerm) -> Result<(), Trap> {
+        if self.perm_stack.len() >= MAX_PERM_DEPTH {
+            return Err(Trap::Host("buke: permission mask nesting limit exceeded".into()));
+        }
+        self.perm_stack.push(self.context.perm);
+        self.context.perm = self.context.perm.restrict(mask);
+        Ok(())
+    }
+
+    /// Restores the permission mask saved by the matching [`push_perm`].
+    pub fn pop_perm(&mut self) -> Result<(), Trap> {
+        let Some(prev) = self.perm_stack.pop() else {
+            return Err(Trap::Host("buke: permission mask stack underflow".into()));
+        };
+        self.context.perm = prev;
+        Ok(())
+    }
+
+    /// Reserves the next creation-sequence number (used by standalone `$main`).
+    pub fn reserve_sequence(&mut self) -> Result<u64, Trap> {
+        let seq = self.next_sequence;
+        let next = seq.checked_add(1).ok_or_else(|| Trap::Host("buke: task sequence overflow".into()))?;
+        self.next_sequence = next;
+        Ok(seq)
     }
 
     pub fn restrict_perm(&mut self, mask: ExecPerm) -> ExecPerm {
@@ -552,6 +588,14 @@ impl TaskState {
         best
     }
 
+    /// True when any frame waiter, queued spawn, staged spawn or ready item exists.
+    pub fn has_non_time_work(&self) -> bool {
+        !self.queued.is_empty()
+            || !self.staging.is_empty()
+            || !self.ready.is_empty()
+            || self.waiters.iter().any(|w| matches!(w.wake, Wake::Frame(_)))
+    }
+
     /// Every waiting or ready-but-unresumed fiber belonging to this module.
     pub fn iter_fibers(&self) -> impl Iterator<Item = FiberId> + '_ {
         self.waiters.iter().map(|w| w.fiber).chain(self.ready.iter().filter_map(|item| match item {
@@ -601,6 +645,7 @@ impl TaskState {
         self.next_sequence = 0;
         self.tick = 0;
         self.context = ExecutionContext::sync_none();
+        self.perm_stack.clear();
         self.active = None;
         self.pending_suspend = None;
     }

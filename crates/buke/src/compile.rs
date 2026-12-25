@@ -310,8 +310,7 @@ fn compile_checked(
         layouts: sh.layouts,
         classes,
         targets,
-        // Emitted only when `task_spawn` is used (wired by P12).
-        task_dispatcher: None,
+        task_dispatcher: link.task_pos.map(|p| nimp.saturating_add(p)),
     });
     metadata.validate_for_module(&module).map_err(|e| internal_error(src, format!("generated metadata failed validation: {e}")))?;
     Ok(CompiledBuke { module, roots, metadata, debug: Arc::new(debug), components: mod_decls::components(&ck.program) })
