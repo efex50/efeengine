@@ -62,6 +62,10 @@ fn fill(cx: &mut Ctx<'_>, scene: &mut Scene3DFrame) {
     scene.frame = cx.time.frame();
     scene.assets = cx.resources.get::<Assets3D>().map(|a| a.snapshot()).unwrap_or_default();
     scene.settings = cx.resources.get::<Render3DSettings>().map(|s| s.frame).unwrap_or_default();
+    #[cfg(feature = "shader-registry")]
+    {
+        scene.shaders = cx.resources.get::<crate::shader::ShaderRegistry>().map(|r| r.snapshot()).unwrap_or_default();
+    }
     scene.live_windows.clear();
     scene.live_windows.extend(cx.windows.iter().map(|(id, _)| id.0));
 

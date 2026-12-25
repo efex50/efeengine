@@ -517,6 +517,9 @@ pub struct Scene3DFrame {
     pub non_casters: Vec<Entity>,
     /// Of the drawn entities whose model has a skin, or is being animated.
     pub poses: Poses,
+    /// The active custom materials and effects.
+    #[cfg(feature = "shader-registry")]
+    pub shaders: Arc<crate::shader::ShaderFrame>,
 }
 
 // ---- errors ----
