@@ -3,11 +3,25 @@
 //! what WebGL2 can do: uniform buffers, sliced instance buffers, base vertex and first instance 0.
 
 mod cache;
+#[cfg(feature = "skinning")]
 mod joints;
 mod pipelines;
+#[cfg(feature = "shadows")]
 mod shadow;
+#[cfg(feature = "sky")]
 mod sky;
 mod targets;
+
+/// Generated WGSL shader sources for the active Cargo features (used by ABI tests).
+#[doc(hidden)]
+pub mod shaders {
+    pub const FORWARD: &str = super::pipelines::FORWARD_WGSL;
+    #[cfg(feature = "shadows")]
+    pub const CASTER: &str = super::pipelines::CASTER_WGSL;
+    #[cfg(feature = "sky")]
+    pub const SKY: &str = super::sky::SKY_WGSL;
+    pub const FULLSCREEN: &str = super::pipelines::FULLSCREEN_WGSL;
+}
 
 use std::collections::BTreeMap;
 
@@ -18,9 +32,12 @@ use efeengine_core::wgpu;
 
 use cache::Cache;
 pub use cache::Residency;
+#[cfg(feature = "skinning")]
 use joints::Joints;
 use pipelines::Pipelines;
+#[cfg(feature = "shadows")]
 use shadow::Shadows;
+#[cfg(feature = "sky")]
 use sky::SkyPass;
 use targets::Targets;
 
@@ -39,8 +56,11 @@ struct State {
     pipelines: Pipelines,
     cache: Cache,
     targets: Targets,
+    #[cfg(feature = "shadows")]
     shadows: Shadows,
+    #[cfg(feature = "sky")]
     sky: SkyPass,
+    #[cfg(feature = "skinning")]
     joints: Joints,
     view_uniform: wgpu::Buffer,
     view_group: wgpu::BindGroup,
@@ -64,8 +84,11 @@ impl State {
         Self {
             cache: Cache::new(gpu.device, gpu.queue),
             targets: Targets::default(),
+            #[cfg(feature = "shadows")]
             shadows: Shadows::new(gpu.device, &pipelines),
+            #[cfg(feature = "sky")]
             sky: SkyPass::new(gpu.device),
+            #[cfg(feature = "skinning")]
             joints: Joints::default(),
             pipelines,
             view_uniform,
@@ -92,12 +115,25 @@ impl State {
                 continue;
             }
             let key = key(batch);
+            #[cfg(not(feature = "shadows"))]
+            if key.pass == PassKind::Shadow {
+                continue;
+            }
             let geometry = scene.assets.geometry(batch.geometry);
             // an opaque caster binds no material
             let bare = key.pass == PassKind::Shadow && key.alpha == AlphaMode::Opaque;
             let material = if bare { None } else { scene.assets.material(batch.material) };
             let skinned = key.vertex == VertexKind::Skinned;
+            #[cfg(not(feature = "skinning"))]
+            if skinned {
+                *missing += 1;
+                *error = error.take().or(Some("skinned draw skipped (the `skinning` feature is disabled)".into()));
+                continue;
+            }
+            #[cfg(feature = "skinning")]
             let posed = !skinned || (self.joints.holds(batch.joints) && geometry.is_some_and(|g| !g.skin.is_empty()));
+            #[cfg(not(feature = "skinning"))]
+            let posed = true;
             let Some(geometry) = geometry.filter(|_| posed && (bare || material.is_some())) else {
                 *missing += 1;
                 continue;
@@ -132,6 +168,7 @@ impl State {
             let stride = size_of::<InstanceGpu>() as u64;
             let start = u64::from(batch.first_instance) * stride;
             let end = start + u64::from(batch.instance_count) * stride;
+            #[cfg(feature = "skinning")]
             if key.vertex == VertexKind::Skinned {
                 let Some(skin) = &geometry.skin else { continue };
                 if !self.joints.bind(pass, batch.joints) {
@@ -215,7 +252,10 @@ impl ForwardRenderer {
             pipelines: s.pipelines.len(),
             targets: s.targets.len(),
             instance_capacity: s.instances.as_ref().map_or(0, wgpu::Buffer::size),
+            #[cfg(feature = "shadows")]
             shadow_map: s.shadows.map.as_ref().map_or(0, |m| m.size),
+            #[cfg(not(feature = "shadows"))]
+            shadow_map: 0,
             ..s.cache.residency()
         }
     }
@@ -249,51 +289,70 @@ impl ForwardRenderer {
             }
         };
         gpu.queue.write_buffer(&state.view_uniform, 0, bytemuck::bytes_of(&view.uniform));
-        let casting = view.shadow.iter().flat_map(|s| &s.batches);
-        let skinned = view.batches.iter().chain(casting).any(|b| b.pipeline.vertex == VertexKind::Skinned);
-        let palettes = if skinned { &scene.poses.joints[..] } else { &[] };
-        let joint_bytes = state.joints.upload(gpu, &state.pipelines.joints_layout, palettes, scene.settings.max_instance_bytes);
-        let joint_bytes = joint_bytes.unwrap_or_else(|e| {
-            error = error.take().or(Some(e.to_string()));
-            0
-        });
+        #[cfg(feature = "skinning")]
+        let joint_bytes = {
+            let casting = view.shadow.iter().flat_map(|s| &s.batches);
+            let skinned = view.batches.iter().chain(casting).any(|b| b.pipeline.vertex == VertexKind::Skinned);
+            let palettes = if skinned { &scene.poses.joints[..] } else { &[] };
+            let joint_bytes = state.joints.upload(gpu, &state.pipelines.joints_layout, palettes, scene.settings.max_instance_bytes);
+            joint_bytes.unwrap_or_else(|e| {
+                error = error.take().or(Some(e.to_string()));
+                0
+            })
+        };
+        #[cfg(not(feature = "skinning"))]
+        let joint_bytes = 0u64;
 
         // Uploads first: the passes borrow the caches.
-        if scene.shadow_light.is_none() {
-            state.shadows.map = None;
-        }
         let drawable = instance_bytes.is_some();
-        let shadow = view.shadow.as_ref().filter(|_| drawable);
-        if let Some(shadow) = shadow {
-            let size = shadow.map_size.min(gpu.device.limits().max_texture_dimension_2d);
-            state.shadows.prepare(gpu.device, gpu.queue, &state.pipelines, size, &shadow.uniform);
-        }
-        let casters = shadow.map_or(&[][..], |s| &s.batches);
-        let casters = state.upload_batches(
-            gpu,
-            scene,
-            view,
-            casters,
-            |batch| PipelineKey {
-                color: wgpu::TextureFormat::Rgba8Unorm,
-                ..batch.pipeline.pipeline(gpu.surface_format, DEPTH_FORMAT, 1, PassKind::Shadow)
-            },
-            &mut stats.missing_assets,
-            &mut error,
-        );
+        #[cfg(feature = "shadows")]
+        let (shadow, casters) = {
+            if scene.shadow_light.is_none() {
+                state.shadows.map = None;
+            }
+            let shadow = view.shadow.as_ref().filter(|_| drawable);
+            if let Some(shadow) = shadow {
+                let size = shadow.map_size.min(gpu.device.limits().max_texture_dimension_2d);
+                state.shadows.prepare(gpu.device, gpu.queue, &state.pipelines, size, &shadow.uniform);
+            }
+            let casters = shadow.map_or(&[][..], |s| &s.batches);
+            let casters = state.upload_batches(
+                gpu,
+                scene,
+                view,
+                casters,
+                |batch| PipelineKey {
+                    color: wgpu::TextureFormat::Rgba8Unorm,
+                    ..batch.pipeline.pipeline(gpu.surface_format, DEPTH_FORMAT, 1, PassKind::Shadow)
+                },
+                &mut stats.missing_assets,
+                &mut error,
+            );
+            (shadow, casters)
+        };
+        #[cfg(feature = "shadows")]
+        let has_shadow = shadow.is_some();
+        #[cfg(not(feature = "shadows"))]
+        let has_shadow = false;
         let surfaces = if drawable { &view.batches[..] } else { &[] };
         let surfaces = state.upload_batches(
             gpu,
             scene,
             view,
             surfaces,
-            |batch| PipelineKey {
-                shadows: shadow.is_some() && batch.pipeline.shading == Shading::Pbr,
-                ..batch.pipeline.pipeline(gpu.surface_format, DEPTH_FORMAT, 1, PassKind::Color)
+            |batch| {
+                let mut key = batch.pipeline.pipeline(gpu.surface_format, DEPTH_FORMAT, 1, PassKind::Color);
+                #[cfg(not(feature = "pbr"))]
+                {
+                    key.shading = Shading::Unlit;
+                }
+                key.shadows = has_shadow && key.shading == Shading::Pbr;
+                key
             },
             &mut stats.missing_assets,
             &mut error,
         );
+        #[cfg(feature = "sky")]
         let sky = match state.sky.prepare(
             gpu.device,
             gpu.queue,
@@ -314,7 +373,9 @@ impl ForwardRenderer {
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("render3d") });
         (stats.shadow_draw_calls, stats.shadow_instances) = (0, 0);
         // taken out while the passes borrow `state` mutably
+        #[cfg(feature = "shadows")]
         let map = state.shadows.map.take();
+        #[cfg(feature = "shadows")]
         if let (Some(map), Some(_)) = (&map, shadow) {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("render3d shadow"),
@@ -334,15 +395,20 @@ impl ForwardRenderer {
                 ..Default::default()
             });
             pass.set_bind_group(0, &state.view_group, &[]);
+            #[cfg(feature = "shadows")]
             if let (Some(map), Some(_)) = (&map, shadow) {
                 pass.set_bind_group(2, &map.receive, &[]);
             }
             (stats.draw_calls, stats.instances) = state.draw_batches(gpu, &mut pass, &surfaces);
+            #[cfg(feature = "sky")]
             if let Some(sky) = sky {
                 state.sky.draw(&mut pass, &state.cache, sky);
             }
         }
-        state.shadows.map = map;
+        #[cfg(feature = "shadows")]
+        {
+            state.shadows.map = map;
+        }
         // Submitted per window, so the next one may overwrite the shared buffers.
         gpu.queue.submit([encoder.finish()]);
 

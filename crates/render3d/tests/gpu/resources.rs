@@ -160,7 +160,11 @@ pub fn caches_follow_the_snapshot(device: &Device) {
     let first = uploaded(&r);
     let one = r.residency();
     let geometry = 4 * 48 + 6 * 4;
-    assert_eq!((one.geometries, one.textures, one.materials, one.bytes), (1, 2, 1, geometry + 2 * 1024));
+    let expected_textures = if cfg!(feature = "pbr") { 2 } else { 1 };
+    assert_eq!(
+        (one.geometries, one.textures, one.materials, one.bytes),
+        (1, expected_textures, 1, geometry + expected_textures as u64 * 1024)
+    );
     scene.draw_with(&mut r, &canvas);
     assert_eq!(uploaded(&r), 112 + 960, "only the instance and the view the second time");
     assert!(first > uploaded(&r) + one.bytes);

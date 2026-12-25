@@ -29,7 +29,8 @@ mod skin_reference;
 mod sky;
 
 macro_rules! gpu_tests {
-    ($($module:ident :: $name:ident),+ $(,)?) => {$(
+    ($($(#[$meta:meta])* $module:ident :: $name:ident),+ $(,)?) => {$(
+        $(#[$meta])*
         mod $name {
             #[test]
             fn vulkan() {
@@ -50,10 +51,15 @@ gpu_tests!(
     images::uv_orientation,
     images::alpha_mask_edges,
     images::sprites_on_top,
+    #[cfg(feature = "pbr")]
     shading::normal_mapped_planes,
+    #[cfg(feature = "pbr")]
     shading::double_sided_faces,
+    #[cfg(feature = "pbr")]
     shading::spheres_under_lights,
+    #[cfg(feature = "pbr")]
     shading::metallic_roughness_grid,
+    #[cfg(feature = "pbr")]
     shading::range_cuts_off,
     resources::resizing,
     resources::two_windows,
@@ -62,20 +68,35 @@ gpu_tests!(
     resources::instances_grow,
     resources::device_recreation,
     resources::warm_frames_reuse_the_view,
+    #[cfg(feature = "shadows")]
     shadows::projected_shadows_follow_the_caster,
+    #[cfg(feature = "shadows")]
     shadows::no_acne,
+    #[cfg(feature = "shadows")]
     shadows::no_detached_shadows,
+    #[cfg(feature = "shadows")]
     shadows::casters_behind_the_camera,
+    #[cfg(feature = "shadows")]
     shadows::masked_and_double_sided_casters,
+    #[cfg(feature = "shadows")]
     shadows::mirrored_and_opted_out_casters,
+    #[cfg(feature = "shadows")]
     shadows::off_costs_nothing,
+    #[cfg(feature = "skinning")]
     skin::bent_arms_match_the_reference,
+    #[cfg(feature = "skinning")]
     skin::a_long_chain_matches_the_reference,
+    #[cfg(all(feature = "skinning", feature = "pbr"))]
     skin::normals_follow_uneven_joint_scales,
+    #[cfg(all(feature = "skinning", feature = "shadows"))]
     skin::the_shadow_bends_with_the_arm,
+    #[cfg(feature = "sky")]
     sky::six_faces,
+    #[cfg(feature = "sky")]
     sky::behind_geometry,
+    #[cfg(feature = "sky")]
     sky::cube_maps_are_cached,
+    #[cfg(all(feature = "sky", feature = "pbr"))]
     sky::metals_reflect_the_sky,
 );
 

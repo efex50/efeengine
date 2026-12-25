@@ -60,7 +60,7 @@ fn a_warm_scratch_prepares_without_allocating() {
         let mut frame = || {
             let view = prepare_view(&camera, &meshes, &scene, &mut scratch).unwrap();
             assert!(view.stats.instances > 500);
-            assert_eq!(view.stats.shadow_instances > 500, casting.is_some());
+            assert_eq!(view.stats.shadow_instances > 500, casting.is_some() && cfg!(feature = "shadows"));
             scratch.recycle(view);
         };
         frame();
@@ -72,6 +72,7 @@ fn a_warm_scratch_prepares_without_allocating() {
     }
 }
 
+#[cfg(feature = "skinning")]
 #[test]
 fn warm_poses_are_evaluated_without_allocating() {
     let e = entities(50);

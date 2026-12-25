@@ -4,6 +4,7 @@ use efeengine_core::glam::{Mat3, Mat4};
 use efeengine_core::render::MeshInstance;
 
 use super::cull::{Frustum, world_bounds};
+#[cfg(feature = "shadows")]
 use super::shadow::Fit;
 use crate::contract::{
     AlphaMode, Batch, CullMode, DrawKey, GeometryKey, InstanceGpu, Mat4Cols, MaterialAsset, MaterialKey, PublishedModel, Render3DStats,
@@ -82,6 +83,7 @@ fn joints(order: u64) -> u32 {
 struct Drawn<'a> {
     mesh: &'a MeshInstance,
     published: &'a PublishedModel,
+    #[cfg(feature = "shadows")]
     casts: bool,
     replacement: Option<(MaterialKey, &'a MaterialAsset)>,
 }
@@ -92,6 +94,8 @@ pub(super) struct Records {
     seen: List,
     /// What the light sees.
     casters: List,
+    #[cfg(not(feature = "skinning"))]
+    pub(super) skipped_skinned: u32,
 }
 
 impl Records {
@@ -104,14 +108,19 @@ impl Records {
     pub(super) fn collect(
         &mut self,
         frustum: &Frustum,
-        mut shadow: Option<&mut Fit>,
+        #[cfg(feature = "shadows")] mut shadow: Option<&mut Fit>,
         meshes: &[MeshInstance],
         scene: &Scene3DFrame,
         stats: &mut Render3DStats,
     ) {
         self.seen.clear();
         self.casters.clear();
+        #[cfg(not(feature = "skinning"))]
+        {
+            self.skipped_skinned = 0;
+        }
         for mesh in meshes {
+            #[cfg(feature = "shadows")]
             let casts = scene
                 .non_casters
                 .binary_search_by_key(&mesh.entity.id(), |e| e.id())
@@ -121,8 +130,17 @@ impl Records {
                 stats.missing_assets += 1;
                 continue;
             };
-            let entity = Drawn { mesh, published, casts, replacement: material_override(scene, mesh, stats) };
+            let entity = Drawn {
+                mesh,
+                published,
+                #[cfg(feature = "shadows")]
+                casts,
+                replacement: material_override(scene, mesh, stats),
+            };
+            #[cfg(feature = "shadows")]
             self.parts(&entity, frustum, shadow.as_deref_mut(), scene, stats);
+            #[cfg(not(feature = "shadows"))]
+            self.parts(&entity, frustum, scene, stats);
         }
     }
 
@@ -132,11 +150,17 @@ impl Records {
         &mut self,
         drawn: &Drawn<'_>,
         frustum: &Frustum,
-        mut shadow: Option<&mut Fit>,
+        #[cfg(feature = "shadows")] mut shadow: Option<&mut Fit>,
         scene: &Scene3DFrame,
         stats: &mut Render3DStats,
     ) {
-        let &Drawn { mesh, published, casts, replacement } = drawn;
+        let &Drawn {
+            mesh,
+            published,
+            #[cfg(feature = "shadows")]
+            casts,
+            replacement,
+        } = drawn;
         let world = Mat4::from_cols_array_2d(&mesh.world);
         let model = &published.model;
         let poses = &scene.poses;
@@ -151,16 +175,29 @@ impl Records {
             let (Some(geometry), Some(node)) = (model.geometries.get(part.geometry as usize), node_globals.get(part.node as usize)) else {
                 continue;
             };
+            #[cfg(feature = "skinning")]
             let mut palette = None;
+            #[cfg(not(feature = "skinning"))]
+            let palette: Option<(crate::contract::Palette, crate::contract::Sphere)> = None;
             if rigged && let Some(skinned) = published.skin.parts.get(part_index).copied().flatten() {
-                // a skinned part cannot be drawn without the palette of its pose
-                palette = pose.and_then(|pose| {
-                    let palette = *poses.skins.get((pose.skins + skinned.skin) as usize)?;
-                    Some((palette, *poses.bounds.get((pose.bounds + skinned.ordinal) as usize)?))
-                });
-                if palette.is_none() {
+                #[cfg(not(feature = "skinning"))]
+                {
+                    let _ = skinned;
                     stats.missing_assets += 1;
+                    self.skipped_skinned += 1;
                     continue;
+                }
+                #[cfg(feature = "skinning")]
+                {
+                    // a skinned part cannot be drawn without the palette of its pose
+                    palette = pose.and_then(|pose| {
+                        let palette = *poses.skins.get((pose.skins + skinned.skin) as usize)?;
+                        Some((palette, *poses.bounds.get((pose.bounds + skinned.ordinal) as usize)?))
+                    });
+                    if palette.is_none() {
+                        stats.missing_assets += 1;
+                        continue;
+                    }
                 }
             }
             let (key, material) = match replacement {
@@ -197,6 +234,7 @@ impl Records {
             };
             let instance = InstanceGpu { model: matrix.to_cols_array_2d(), normal };
             let index_count = geometry.indices.len() as u32;
+            #[cfg(feature = "shadows")]
             if casts && shadow.as_deref_mut().is_some_and(|fit| fit.cast(center, radius)) {
                 self.casters.push(caster_key(sort), instance, index_count);
             }
@@ -220,6 +258,7 @@ impl Records {
 
 /// Depth alone: shading does not matter, and an opaque caster not even its material, so casters
 /// batch by geometry.
+#[cfg(feature = "shadows")]
 fn caster_key(mut key: SortKey) -> SortKey {
     key.draw.shading = Shading::Unlit;
     if key.draw.alpha == AlphaMode::Opaque {
@@ -249,7 +288,7 @@ fn material_override<'a>(
 
 fn draw_key(material: &MaterialAsset, mirrored: bool) -> DrawKey {
     DrawKey {
-        shading: if material.unlit { Shading::Unlit } else { Shading::Pbr },
+        shading: if cfg!(feature = "pbr") && !material.unlit { Shading::Pbr } else { Shading::Unlit },
         alpha: if material.alpha_cutoff.is_some() { AlphaMode::Mask } else { AlphaMode::Opaque },
         cull: if material.double_sided { CullMode::None } else { CullMode::Back },
         mirrored,

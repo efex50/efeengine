@@ -146,7 +146,12 @@ fn casters_batch_by_geometry_whatever_the_camera_sees() {
     let on = prepare_view(&camera, &meshes, &scene, &mut scratch).unwrap();
     // the camera's part is the same
     assert_eq!((&on.batches, &on.instances[..2], on.stats.instances), (&off.batches, &off.instances[..], 2));
-    let shadow = on.shadow.unwrap();
-    assert_eq!((on.stats.shadow_instances, on.stats.shadow_draw_calls, on.instances.len()), (3, 1, 5));
-    assert_eq!((shadow.batches[0].first_instance, shadow.batches[0].instance_count, shadow.uniform.light[0]), (2, 3, 0));
+    #[cfg(feature = "shadows")]
+    {
+        let shadow = on.shadow.unwrap();
+        assert_eq!((on.stats.shadow_instances, on.stats.shadow_draw_calls, on.instances.len()), (3, 1, 5));
+        assert_eq!((shadow.batches[0].first_instance, shadow.batches[0].instance_count, shadow.uniform.light[0]), (2, 3, 0));
+    }
+    #[cfg(not(feature = "shadows"))]
+    assert!(on.shadow.is_none());
 }

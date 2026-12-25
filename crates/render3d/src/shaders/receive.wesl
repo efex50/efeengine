@@ -1,6 +1,7 @@
-// The receiving side of the directional shadow (group 2), and the fragment entry point of the
-// surfaces that get it. Appended after forward.wgsl and lighting.wgsl; pipelines without
-// shadows use entry points that touch none of this.
+// The receiving side of the directional shadow (group 2).
+
+import efe::view::view;
+import package::lighting::safe_normalize;
 
 struct Shadow {
     light_view_projection: mat4x4<f32>,
@@ -41,12 +42,4 @@ fn light_visibility(world: vec3<f32>, n: vec3<f32>) -> f32 {
         }
     }
     return lit / 9.0;
-}
-
-@fragment
-fn fs_pbr_shadowed(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    let surface = sample_surface(in, front);
-    let face = safe_normalize(in.normal, vec3<f32>(0.0, 0.0, 1.0));
-    let visibility = light_visibility(in.world, select(-face, face, front));
-    return shaded(surface, in.world, shadow.light.x, visibility);
 }

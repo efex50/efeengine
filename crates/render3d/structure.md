@@ -152,9 +152,11 @@ colours and intensities linear.
 | `gpu/shadow.rs` | shadow map, comparison sampler, its two bind groups |
 | `gpu/sky.rs` | sky pipelines and uniform (cube textures are in the cache) |
 | `gpu/joints.rs` | the palette buffer and its bind group |
-| `shaders/skin*.wgsl` | palette and joint blend, the skinned vertex stages of both passes |
-| `shaders/forward.wgsl`, `lighting.wgsl`, `receive.wgsl` | concatenated into one module; `fs_pbr_shadowed` is in the last |
-| `shaders/caster.wgsl`, `shaders/sky.wgsl` | the shadow pass and the sky |
+| `build.rs` | compiles `src/shaders/*.wesl` into `OUT_DIR/*.wgsl` via `efeengine-shader-build` for the active Cargo features |
+| `shaders/forward.wesl`, `lighting.wesl`, `receive.wesl`, `skin.wesl` | WESL modules compiled to `forward.wgsl` with `@if` for `pbr`, `shadows`, `skinning` |
+| `shaders/caster.wesl`, `shaders/sky.wesl`, `shaders/fullscreen.wesl` | shadow caster (gated on `shadows`), sky (gated on `sky`), and fullscreen vertex shader |
+
+- **Cargo features:** `default = ["pbr", "shadows", "skinning", "sky"]`; `shadows` enables `pbr`. `shader-registry = ["dep:naga"]` and `shader-mods = ["shader-registry"]` are reserved here for the registry and mod bridge. Disabling a feature strips its WGSL declarations and skips its layouts, pipelines, and uploads (missing `pbr` falls back to unlit; missing `shadows` and `sky` disable those passes; missing `skinning` skips skinned draws with a diagnostic).
 
 - The target is initialised on every call with a non-zero size, errors included. A batch that does
   not fit a budget or a device limit is left out; the status is then `Failed` until that window

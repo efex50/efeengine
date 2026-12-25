@@ -1,6 +1,6 @@
-// The joint palette (group 3) of skinned meshes, appended to the forward and to the caster
-// module. One joint is the first three rows of `joint global * inverse bind`, held as the
-// columns of a mat3x4, so that a point transforms as `vec4(p, 1) * joint`.
+// The joint palette (group 3) of skinned meshes. One joint is the first three rows of
+// `joint global * inverse bind`, held as the columns of a mat3x4, so that a point transforms as
+// `vec4(p, 1) * joint`.
 
 @group(3) @binding(0) var<uniform> joints: array<mat3x4<f32>, 128>;
 

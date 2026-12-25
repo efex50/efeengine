@@ -49,7 +49,8 @@ pub fn pack_dir(dir: &Path, extra_apis: &[&ApiIndex]) -> Result<Packed, String> 
 
     let assets = list_assets(dir)?;
     let src = FsSource::with_prefix(dir, "");
-    let built = build_mod(&src, merged.as_ref(), &assets, &BuildLimits::default())?;
+    let mut built = build_mod(&src, merged.as_ref(), &assets, &BuildLimits::default())?;
+    efeengine_shader_build::compile_mod_assets(&mut built.assets).map_err(|e| e.to_string())?;
 
     let module_bytes = built.module.encode();
     let bytes =

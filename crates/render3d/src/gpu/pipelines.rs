@@ -5,24 +5,27 @@ use std::collections::HashMap;
 
 use efeengine_core::wgpu;
 
-use crate::contract::{
-    AlphaMode, CullMode, InstanceGpu, JointGpu, MAX_JOINTS, MaterialGpu, PassKind, PipelineKey, Shading, ShadowGpu, SkinVertex, Vertex,
-    VertexKind, ViewGpu,
-};
+#[cfg(feature = "pbr")]
+use crate::contract::Shading;
+#[cfg(feature = "shadows")]
+use crate::contract::{AlphaMode, ShadowGpu};
+use crate::contract::{CullMode, InstanceGpu, MaterialGpu, PassKind, PipelineKey, Vertex, VertexKind, ViewGpu};
+#[cfg(feature = "skinning")]
+use crate::contract::{JointGpu, MAX_JOINTS, SkinVertex};
 
-/// The whole forward shader: `forward.wgsl` with the lighting, the shadow receiver and the
-/// skinned vertex stage appended.
-const SHADER: &str = concat!(
-    include_str!("../shaders/forward.wgsl"),
-    include_str!("../shaders/lighting.wgsl"),
-    include_str!("../shaders/receive.wgsl"),
-    include_str!("../shaders/skin.wgsl"),
-    include_str!("../shaders/skin_forward.wgsl")
-);
-const CASTER: &str =
-    concat!(include_str!("../shaders/caster.wgsl"), include_str!("../shaders/skin.wgsl"), include_str!("../shaders/skin_caster.wgsl"));
+/// Generated forward WGSL for the active Cargo features.
+#[doc(hidden)]
+pub const FORWARD_WGSL: &str = include_str!(concat!(env!("OUT_DIR"), "/forward.wgsl"));
+/// Generated shadow caster WGSL.
+#[cfg(feature = "shadows")]
+#[doc(hidden)]
+pub const CASTER_WGSL: &str = include_str!(concat!(env!("OUT_DIR"), "/caster.wgsl"));
+/// Generated fullscreen effect vertex WGSL.
+#[doc(hidden)]
+pub const FULLSCREEN_WGSL: &str = include_str!(concat!(env!("OUT_DIR"), "/fullscreen.wgsl"));
 
 /// The part of the palette buffer one draw sees.
+#[cfg(feature = "skinning")]
 pub(super) const PALETTE_BYTES: u64 = (MAX_JOINTS * size_of::<JointGpu>()) as u64;
 
 const VERTEX: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x4];
@@ -30,26 +33,40 @@ const INSTANCE: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
     4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4, 10 => Float32x4
 ];
 
+#[cfg(feature = "skinning")]
 const SKIN: [wgpu::VertexAttribute; 2] = wgpu::vertex_attr_array![11 => Uint16x4, 12 => Float32x4];
 
 /// Device-bound: dropped and rebuilt with the device.
 pub(super) struct Pipelines {
     forward: wgpu::ShaderModule,
+    #[cfg(feature = "shadows")]
     caster: wgpu::ShaderModule,
     pub(super) view_layout: wgpu::BindGroupLayout,
     pub(super) material_layout: wgpu::BindGroupLayout,
     /// Group 0 of the shadow pass.
+    #[cfg(feature = "shadows")]
     pub(super) caster_layout: wgpu::BindGroupLayout,
     /// Group 2 of the forward pass: uniform, map, comparison sampler.
+    #[cfg(feature = "shadows")]
     pub(super) receive_layout: wgpu::BindGroupLayout,
     plain: wgpu::PipelineLayout,
+    #[cfg(feature = "shadows")]
     receiving: wgpu::PipelineLayout,
+    #[cfg(feature = "shadows")]
     casting: wgpu::PipelineLayout,
+    #[cfg(feature = "shadows")]
     casting_masked: wgpu::PipelineLayout,
     /// Group 3 of skinned draws: the palette, at a dynamic offset.
+    #[cfg(feature = "skinning")]
     pub(super) joints_layout: wgpu::BindGroupLayout,
-    /// The four layouts above with group 3, in the same order.
-    skinned: [wgpu::PipelineLayout; 4],
+    #[cfg(feature = "skinning")]
+    skinned_plain: wgpu::PipelineLayout,
+    #[cfg(all(feature = "skinning", feature = "shadows"))]
+    skinned_receiving: wgpu::PipelineLayout,
+    #[cfg(all(feature = "skinning", feature = "shadows"))]
+    skinned_casting: wgpu::PipelineLayout,
+    #[cfg(all(feature = "skinning", feature = "shadows"))]
+    skinned_casting_masked: wgpu::PipelineLayout,
     cache: HashMap<PipelineKey, wgpu::RenderPipeline>,
 }
 
@@ -88,7 +105,8 @@ impl Pipelines {
         let view_layout =
             group_layout(device, "render3d view", &[uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT, size_of::<ViewGpu>())]);
         let mut entries = vec![uniform_entry(0, wgpu::ShaderStages::FRAGMENT, size_of::<MaterialGpu>())];
-        for map in 0..3 {
+        let map_count = if cfg!(feature = "pbr") { 3 } else { 1 };
+        for map in 0..map_count {
             entries.push(wgpu::BindGroupLayoutEntry {
                 binding: 1 + 2 * map,
                 visibility: wgpu::ShaderStages::FRAGMENT,
@@ -107,8 +125,10 @@ impl Pipelines {
             });
         }
         let material_layout = group_layout(device, "render3d material", &entries);
+        #[cfg(feature = "shadows")]
         let caster_layout =
             group_layout(device, "render3d caster", &[uniform_entry(0, wgpu::ShaderStages::VERTEX, size_of::<ShadowGpu>())]);
+        #[cfg(feature = "shadows")]
         let receive_layout = group_layout(
             device,
             "render3d receive",
@@ -132,6 +152,7 @@ impl Pipelines {
                 },
             ],
         );
+        #[cfg(feature = "skinning")]
         let joints_layout = group_layout(
             device,
             "render3d joints",
@@ -146,31 +167,48 @@ impl Pipelines {
                 count: None,
             }],
         );
-        let skinned = [
-            [Some(&view_layout), Some(&material_layout), None],
-            [Some(&view_layout), Some(&material_layout), Some(&receive_layout)],
-            [Some(&caster_layout), None, None],
-            [Some(&caster_layout), Some(&material_layout), None],
-        ]
-        .map(|[a, b, c]| {
+        #[cfg(feature = "skinning")]
+        let skinned_layout = |a: &wgpu::BindGroupLayout, b: Option<&wgpu::BindGroupLayout>, c: Option<&wgpu::BindGroupLayout>| {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("render3d skinned"),
-                bind_group_layouts: &[a, b, c, Some(&joints_layout)],
+                bind_group_layouts: &[Some(a), b, c, Some(&joints_layout)],
                 immediate_size: 0,
             })
-        });
+        };
+        #[cfg(feature = "skinning")]
+        let skinned_plain = skinned_layout(&view_layout, Some(&material_layout), None);
+        #[cfg(all(feature = "skinning", feature = "shadows"))]
+        let skinned_receiving = skinned_layout(&view_layout, Some(&material_layout), Some(&receive_layout));
+        #[cfg(all(feature = "skinning", feature = "shadows"))]
+        let skinned_casting = skinned_layout(&caster_layout, None, None);
+        #[cfg(all(feature = "skinning", feature = "shadows"))]
+        let skinned_casting_masked = skinned_layout(&caster_layout, Some(&material_layout), None);
         Self {
-            joints_layout,
-            skinned,
-            forward: module("render3d forward", SHADER),
-            caster: module("render3d caster", CASTER),
+            forward: module("render3d forward", FORWARD_WGSL),
+            #[cfg(feature = "shadows")]
+            caster: module("render3d caster", CASTER_WGSL),
             plain: pipeline_layout(device, &[&view_layout, &material_layout]),
+            #[cfg(feature = "shadows")]
             receiving: pipeline_layout(device, &[&view_layout, &material_layout, &receive_layout]),
+            #[cfg(feature = "shadows")]
             casting: pipeline_layout(device, &[&caster_layout]),
+            #[cfg(feature = "shadows")]
             casting_masked: pipeline_layout(device, &[&caster_layout, &material_layout]),
+            #[cfg(feature = "skinning")]
+            joints_layout,
+            #[cfg(feature = "skinning")]
+            skinned_plain,
+            #[cfg(all(feature = "skinning", feature = "shadows"))]
+            skinned_receiving,
+            #[cfg(all(feature = "skinning", feature = "shadows"))]
+            skinned_casting,
+            #[cfg(all(feature = "skinning", feature = "shadows"))]
+            skinned_casting_masked,
             view_layout,
             material_layout,
+            #[cfg(feature = "shadows")]
             caster_layout,
+            #[cfg(feature = "shadows")]
             receive_layout,
             cache: HashMap::new(),
         }
@@ -190,31 +228,72 @@ impl Pipelines {
 
     fn create(&self, device: &wgpu::Device, key: PipelineKey) -> wgpu::RenderPipeline {
         let PipelineKey { color, depth, samples, pass, shading, alpha, cull, mirrored, vertex, shadows } = key;
+        let _ = (alpha, shading, shadows, vertex);
         // In the forward pass the alpha test is a flag of the material uniform, so both modes
         // share their code; the shadow pass has a fragment stage only for masked casters.
-        let (module, layout, vertex_entry, fragment_entry) = match (pass, shading, shadows) {
-            (PassKind::Color, Shading::Unlit, _) => (&self.forward, &self.plain, "vs_main", Some("fs_unlit")),
-            (PassKind::Color, Shading::Pbr, false) => (&self.forward, &self.plain, "vs_main", Some("fs_pbr")),
-            (PassKind::Color, Shading::Pbr, true) => (&self.forward, &self.receiving, "vs_main", Some("fs_pbr_shadowed")),
-            (PassKind::Shadow, ..) => match alpha {
-                AlphaMode::Opaque => (&self.caster, &self.casting, "vs_caster", None),
-                AlphaMode::Mask => (&self.caster, &self.casting_masked, "vs_caster", Some("fs_caster_masked")),
-            },
+        let (module, layout, vertex_entry, fragment_entry) = match pass {
+            PassKind::Color => {
+                #[cfg(feature = "pbr")]
+                match (shading, shadows) {
+                    (Shading::Unlit, _) => (&self.forward, &self.plain, "vs_main", Some("fs_unlit")),
+                    #[cfg(feature = "shadows")]
+                    (Shading::Pbr, true) => (&self.forward, &self.receiving, "vs_main", Some("fs_pbr_shadowed")),
+                    (Shading::Pbr, _) => (&self.forward, &self.plain, "vs_main", Some("fs_pbr")),
+                }
+                #[cfg(not(feature = "pbr"))]
+                (&self.forward, &self.plain, "vs_main", Some("fs_unlit"))
+            }
+            PassKind::Shadow => {
+                #[cfg(feature = "shadows")]
+                match alpha {
+                    AlphaMode::Opaque => (&self.caster, &self.casting, "vs_caster", None),
+                    AlphaMode::Mask => (&self.caster, &self.casting_masked, "vs_caster", Some("fs_caster_masked")),
+                }
+                #[cfg(not(feature = "shadows"))]
+                (&self.forward, &self.plain, "vs_main", None)
+            }
         };
-        let skinned = vertex == VertexKind::Skinned;
+        let skinned = cfg!(feature = "skinning") && vertex == VertexKind::Skinned;
+        #[cfg(feature = "skinning")]
         let (layout, vertex_entry) = if skinned {
-            let [plain, receiving, casting, masked] = &self.skinned;
-            match (pass, shading, shadows, alpha) {
-                (PassKind::Color, Shading::Pbr, true, _) => (receiving, "vs_skinned"),
-                (PassKind::Color, ..) => (plain, "vs_skinned"),
-                (PassKind::Shadow, _, _, AlphaMode::Opaque) => (casting, "vs_caster_skinned"),
-                (PassKind::Shadow, _, _, AlphaMode::Mask) => (masked, "vs_caster_skinned"),
+            match pass {
+                PassKind::Color => {
+                    #[cfg(feature = "shadows")]
+                    if shading == Shading::Pbr && shadows {
+                        (&self.skinned_receiving, "vs_skinned")
+                    } else {
+                        (&self.skinned_plain, "vs_skinned")
+                    }
+                    #[cfg(not(feature = "shadows"))]
+                    (&self.skinned_plain, "vs_skinned")
+                }
+                PassKind::Shadow => {
+                    #[cfg(feature = "shadows")]
+                    match alpha {
+                        AlphaMode::Opaque => (&self.skinned_casting, "vs_caster_skinned"),
+                        AlphaMode::Mask => (&self.skinned_casting_masked, "vs_caster_skinned"),
+                    }
+                    #[cfg(not(feature = "shadows"))]
+                    (&self.skinned_plain, "vs_skinned")
+                }
             }
         } else {
             (layout, vertex_entry)
         };
         let buffer =
             |stride: usize, step_mode, attributes| Some(wgpu::VertexBufferLayout { array_stride: stride as u64, step_mode, attributes });
+        let vertex_buffers = [
+            buffer(size_of::<Vertex>(), wgpu::VertexStepMode::Vertex, &VERTEX),
+            buffer(size_of::<InstanceGpu>(), wgpu::VertexStepMode::Instance, &INSTANCE),
+        ];
+        #[cfg(feature = "skinning")]
+        let skinned_buffers =
+            [vertex_buffers[0].clone(), vertex_buffers[1].clone(), buffer(size_of::<SkinVertex>(), wgpu::VertexStepMode::Vertex, &SKIN)];
+        #[cfg(feature = "skinning")]
+        let buffers: &[Option<wgpu::VertexBufferLayout<'_>>] = if skinned { &skinned_buffers } else { &vertex_buffers };
+        #[cfg(not(feature = "skinning"))]
+        let buffers: &[Option<wgpu::VertexBufferLayout<'_>>] = &vertex_buffers;
+        let _ = skinned;
         let targets = [(pass == PassKind::Color).then_some(wgpu::ColorTargetState {
             format: color,
             blend: None,
@@ -227,11 +306,7 @@ impl Pipelines {
                 module,
                 entry_point: Some(vertex_entry),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[
-                    buffer(size_of::<Vertex>(), wgpu::VertexStepMode::Vertex, &VERTEX),
-                    buffer(size_of::<InstanceGpu>(), wgpu::VertexStepMode::Instance, &INSTANCE),
-                    buffer(size_of::<SkinVertex>(), wgpu::VertexStepMode::Vertex, &SKIN),
-                ][..if skinned { 3 } else { 2 }],
+                buffers,
             },
             primitive: wgpu::PrimitiveState {
                 // a mirroring transform reverses the winding

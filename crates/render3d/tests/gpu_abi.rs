@@ -1,26 +1,20 @@
-//! The WGSL declares the layouts the Rust side fills. Reflected with naga; needs no adapter.
+//! The generated WGSL declares the layouts the Rust side fills, and omits disabled features.
+//! Reflected with naga; needs no adapter.
 
 use std::mem::offset_of;
 
-use efeengine_render3d::contract::{JointGpu, LightGpu, MAX_JOINTS, MaterialGpu, ShadowGpu, SkyGpu, ViewGpu};
+#[cfg(feature = "shadows")]
+use efeengine_render3d::contract::ShadowGpu;
+#[cfg(feature = "sky")]
+use efeengine_render3d::contract::SkyGpu;
+#[cfg(feature = "skinning")]
+use efeengine_render3d::contract::{JointGpu, MAX_JOINTS};
+use efeengine_render3d::contract::{LightGpu, MaterialGpu, ViewGpu};
+use efeengine_render3d::gpu::shaders;
 use naga::{Binding, TypeInner};
 
-const SHADER: &str = concat!(
-    include_str!("../src/shaders/forward.wgsl"),
-    include_str!("../src/shaders/lighting.wgsl"),
-    include_str!("../src/shaders/receive.wgsl"),
-    include_str!("../src/shaders/skin.wgsl"),
-    include_str!("../src/shaders/skin_forward.wgsl")
-);
-const CASTER: &str = concat!(
-    include_str!("../src/shaders/caster.wgsl"),
-    include_str!("../src/shaders/skin.wgsl"),
-    include_str!("../src/shaders/skin_caster.wgsl")
-);
-const SKY: &str = include_str!("../src/shaders/sky.wgsl");
-
 fn module() -> naga::Module {
-    parse(SHADER)
+    parse(shaders::FORWARD)
 }
 
 fn parse(source: &str) -> naga::Module {
@@ -100,7 +94,61 @@ fn vertex_inputs_cover_locations_0_to_10() {
 }
 
 #[test]
-fn shadow_and_sky_structs_match() {
+fn fullscreen_vertex_contract_matches() {
+    let module = parse(shaders::FULLSCREEN);
+    let vertex = module.entry_points.iter().find(|e| e.name == "vs_fullscreen").expect("vs_fullscreen");
+    let result = vertex.function.result.as_ref().expect("result");
+    let TypeInner::Struct { members, .. } = &module.types[result.ty].inner else { panic!("EffectIn struct") };
+    assert_eq!(members.len(), 2);
+    assert_eq!(members[0].binding, Some(Binding::BuiltIn(naga::BuiltIn::Position { invariant: false })));
+    assert!(matches!(members[1].binding, Some(Binding::Location { location: 0, .. })));
+    assert_eq!(module.types[members[1].ty].inner.size(module.to_ctx()), 8);
+}
+
+#[test]
+fn entry_points_and_bindings_match_features() {
+    let forward = module();
+    let has_entry = |m: &naga::Module, name: &str| m.entry_points.iter().any(|e| e.name == name);
+    let has_binding = |m: &naga::Module, group: u32, binding: u32| {
+        m.global_variables.iter().any(|(_, v)| v.binding.as_ref().is_some_and(|b| b.group == group && b.binding == binding))
+    };
+
+    assert!(has_entry(&forward, "vs_main"));
+    assert!(has_entry(&forward, "fs_unlit"));
+    assert!(has_binding(&forward, 0, 0));
+    assert!(has_binding(&forward, 1, 0));
+    assert!(has_binding(&forward, 1, 1));
+    assert!(has_binding(&forward, 1, 2));
+
+    assert_eq!(has_entry(&forward, "fs_pbr"), cfg!(feature = "pbr"));
+    for binding in 3..=6 {
+        assert_eq!(has_binding(&forward, 1, binding), cfg!(feature = "pbr"), "material binding {binding}");
+    }
+    if !cfg!(feature = "pbr") {
+        assert!(!shaders::FORWARD.contains("pbr_neutral"));
+        assert!(!shaders::FORWARD.contains("fn lighting("));
+    }
+
+    assert_eq!(has_entry(&forward, "fs_pbr_shadowed"), cfg!(feature = "shadows"));
+    for binding in 0..=2 {
+        assert_eq!(has_binding(&forward, 2, binding), cfg!(feature = "shadows"), "shadow binding {binding}");
+    }
+    if !cfg!(feature = "shadows") {
+        assert!(!shaders::FORWARD.contains("light_visibility"));
+        assert!(!shaders::FORWARD.contains("struct Shadow"));
+    }
+
+    assert_eq!(has_entry(&forward, "vs_skinned"), cfg!(feature = "skinning"));
+    assert_eq!(has_binding(&forward, 3, 0), cfg!(feature = "skinning"));
+    if !cfg!(feature = "skinning") {
+        assert!(!shaders::FORWARD.contains("joint_blend"));
+        assert!(!shaders::FORWARD.contains("struct SkinIn"));
+    }
+}
+
+#[cfg(feature = "shadows")]
+#[test]
+fn shadow_structs_match() {
     let shadow = [
         ("light_view_projection", offset_of!(ShadowGpu, light_view_projection)),
         ("params", offset_of!(ShadowGpu, params)),
@@ -109,9 +157,19 @@ fn shadow_and_sky_structs_match() {
     ];
     // the receiver and the caster read the same buffer
     expect(&module(), "Shadow", size_of::<ShadowGpu>(), &shadow);
-    expect(&parse(CASTER), "Shadow", size_of::<ShadowGpu>(), &shadow);
+    let caster = parse(shaders::CASTER);
+    expect(&caster, "Shadow", size_of::<ShadowGpu>(), &shadow);
+    if !cfg!(feature = "skinning") {
+        assert!(!shaders::CASTER.contains("vs_caster_skinned"));
+        assert!(!shaders::CASTER.contains("joint_blend"));
+    }
+}
+
+#[cfg(feature = "sky")]
+#[test]
+fn sky_struct_matches() {
     expect(
-        &parse(SKY),
+        &parse(shaders::SKY),
         "Sky",
         size_of::<SkyGpu>(),
         &[
@@ -123,9 +181,14 @@ fn shadow_and_sky_structs_match() {
     );
 }
 
+#[cfg(feature = "skinning")]
 #[test]
 fn skinned_stages_read_the_skin_stream_and_a_whole_palette() {
-    for (source, entry) in [(SHADER, "vs_skinned"), (CASTER, "vs_caster_skinned")] {
+    #[allow(unused_mut)]
+    let mut checks = vec![(shaders::FORWARD, "vs_skinned")];
+    #[cfg(feature = "shadows")]
+    checks.push((shaders::CASTER, "vs_caster_skinned"));
+    for (source, entry) in checks {
         let module = parse(source);
         let vertex = module.entry_points.iter().find(|e| e.name == entry).expect(entry);
         let mut skin = Vec::new();

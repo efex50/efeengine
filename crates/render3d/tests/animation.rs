@@ -193,6 +193,7 @@ fn scene(poses: impl FnOnce(&mut PoseBuilder, &mut Poses, &AssetSnapshot)) -> Sc
     scene
 }
 
+#[cfg(feature = "skinning")]
 #[test]
 fn only_equal_poses_share_a_batch() {
     let e = entities(4);
@@ -255,6 +256,7 @@ fn bounds_hold_every_skinned_vertex() {
     }
 }
 
+#[cfg(feature = "skinning")]
 #[test]
 fn culling_follows_the_pose() {
     let e = entities(1)[0];
