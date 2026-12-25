@@ -24,13 +24,18 @@ impl FnGen<'_, '_, '_> {
         }
     }
 
+    /// Writes zero values into every element register of `lay` starting at `base`.
+    pub(super) fn zero_struct_into(&mut self, lay: &StructLayout, base: u16) {
+        for (i, el) in lay.elems.iter().enumerate() {
+            self.zero_elem(el.prim, base.saturating_add(crate::num::u16_of(i)));
+        }
+    }
+
     /// A struct with every element zero (`flag`: the present flag value of an optional one).
     pub fn zero_struct(&mut self, name: &str, flag: Option<bool>) -> CResult<V> {
         let lay = self.layout(name, self.span)?;
         let base = self.raw_n(lay.len())?;
-        for (i, el) in lay.elems.iter().enumerate() {
-            self.zero_elem(el.prim, base.saturating_add(crate::num::u16_of(i)));
-        }
+        self.zero_struct_into(&lay, base);
         let f = match flag {
             Some(p) => {
                 let r = self.raw()?;
@@ -241,6 +246,14 @@ impl FnGen<'_, '_, '_> {
                 let ent = self.gen_as(&args[0].value, &Type::Entity)?.reg(sp)?;
                 let t = ck.ty(args[1].value.id).clone();
                 let v = self.lower(&args[1].value)?;
+                if t == Type::Any {
+                    let val = v.reg(sp)?;
+                    self.loc(sp);
+                    let cid = self.host_raw("value_marshal", &[HArg::R(val), HArg::I64(SCRATCH), HArg::I64(i64::from(SCRATCH_CAP))])?;
+                    let key = self.sh.imports.api_key(ns, name, sp)?;
+                    let w = self.call_import(key, &[HArg::R(ent), HArg::R(cid), HArg::I64(SCRATCH)], 1, &[]);
+                    return Ok(V::I(self.un(Op::I64ExtendI32S, w)?));
+                }
                 let (Type::Struct(sn) | Type::OptStruct(sn)) = &t else {
                     return internal(sp, "set/insert of a non-struct");
                 };
@@ -308,6 +321,10 @@ impl FnGen<'_, '_, '_> {
             ("engine.events", "send") => {
                 let t = ck.ty(args[0].value.id).clone();
                 let v = self.lower(&args[0].value)?;
+                if t == Type::Any {
+                    let val = v.reg(sp)?;
+                    return self.gen_dynamic_event_send(val, ns, name, sp);
+                }
                 let (Type::Struct(sn), V::S(base, _)) = (&t, v) else {
                     return internal(sp, "events.send of a non-struct");
                 };
@@ -371,9 +388,57 @@ impl FnGen<'_, '_, '_> {
         Ok(())
     }
 
+    /// Dispatches `events.send(val: Any)` by layout ID to its unique section 14 event ID,
+    /// unpacks and marshals into `SCRATCH`, then calls the ordinary permission-checked import.
+    fn gen_dynamic_event_send(&mut self, val: u16, ns: &str, name: &str, sp: Span) -> CResult<V> {
+        let mut payload_names: Vec<String> = Vec::new();
+        for ed in &self.sh.api.events {
+            let Some(sn) = ed.payload.as_deref() else { continue };
+            if structs::event_for_struct(self.sh.api, sn).is_ok() && !payload_names.iter().any(|x| x == sn) {
+                payload_names.push(sn.to_string());
+            }
+        }
+        payload_names.sort();
+        let mut cases = Vec::new();
+        for sn in payload_names {
+            let lay = self.layout(&sn, sp)?;
+            if lay.size > SCRATCH_CAP {
+                continue;
+            }
+            let lid = self.sh.intern_layout(&sn, sp)?;
+            let ev = self.event_id(&sn, sp)?;
+            cases.push((lid, ev, lay));
+        }
+        let send_key = self.sh.imports.api_key(ns, name, sp)?;
+        self.loc(sp);
+        let got_lid = self.host_raw("value_layout", &[HArg::R(val)])?;
+        let done = self.b.new_label();
+        for (lid, ev, lay) in cases {
+            let next = self.b.new_label();
+            let lm = self.mark();
+            let c = self.c32(crate::num::i32_of(lid.0))?;
+            let ne = self.bin(Op::I32Ne, got_lid, c)?;
+            self.b.br_if(ne, next);
+            let base = self.raw_n(lay.len())?;
+            if !lay.elems.is_empty() {
+                self.unpack_struct_into(val, &lay.name, base)?;
+            }
+            self.marshal_store(&lay, base, sp)?;
+            self.call_import(send_key, &[HArg::I32(ev), HArg::I64(SCRATCH)], 0, &[]);
+            self.release(lm);
+            self.b.jmp(done);
+            self.b.bind(next);
+        }
+        let trap_l = self.defer(TrapKind::Code(abi::TRAP_NOT_EVENT), 0, 0);
+        self.b.jmp(trap_l);
+        self.b.bind(done);
+        Ok(V::Void)
+    }
+
     // ---- null tests ----------------------------------------------------------------------------------
 
-    /// `x == null`, `x != null`, `x is null`, `x is not null` on a struct: tests the present flag.
+    /// `x == null`, `x != null`, `x is null`, `x is not null` on a struct: tests the present flag
+    /// (or compares a boxed `Any` handle against `abi::NULL`).
     pub fn gen_null_test(&mut self, op: BinOp, v: V) -> CResult<V> {
         let want_null = matches!(op, BinOp::Eq | BinOp::Is);
         match v {
@@ -386,8 +451,13 @@ impl FnGen<'_, '_, '_> {
                     Ok(V::B(d))
                 }
             }
+            V::A(r) => {
+                let n = self.c64(abi::NULL.cast_signed())?;
+                let eq = self.bin(Op::I64Eq, r, n)?;
+                if want_null { Ok(V::B(eq)) } else { Ok(V::B(self.un(Op::I32Eqz, eq)?)) }
+            }
             // a struct that is always present is never null
-            V::Void | V::I(_) | V::F(_) | V::B(_) | V::A(_) | V::W(..) | V::M(..) | V::S(..) => Ok(V::B(self.c32(i32::from(!want_null))?)),
+            V::Void | V::I(_) | V::F(_) | V::B(_) | V::W(..) | V::M(..) | V::S(..) => Ok(V::B(self.c32(i32::from(!want_null))?)),
         }
     }
 

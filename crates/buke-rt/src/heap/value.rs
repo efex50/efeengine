@@ -284,7 +284,9 @@ impl BukeHeap {
         let Some(cid) = layout.component else {
             return err(format!("value layout `{}` is not a component", short_layout_name(&layout.name)));
         };
-        let cid_i32 = i32::try_from(cid).map_err(|_| efevm::Trap::Host("buke: component id out of range".into()))?;
+        // Engine component IDs are full `u32` values (often FNV-1a hashes with bit 31 set),
+        // passed across the VM `I32` ABI via two's-complement bitcast (`binder.rs`, `api_engine.rs`).
+        let cid_i32 = cid.cast_signed();
         if layout.size > MAX_COMPONENT_BYTES {
             return err(format!(
                 "component `{}` is {} bytes, more than the {MAX_COMPONENT_BYTES} byte limit",

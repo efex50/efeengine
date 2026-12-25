@@ -82,6 +82,210 @@ impl FnGen<'_, '_, '_> {
         Ok(d)
     }
 
+    /// Stores one raw scalar register into the lane transfer buffer at lane `idx` without
+    /// demoting `f32` elements (preserves full `f64` precision).
+    fn store_lane(&mut self, ptr: u16, idx: usize, prim: efevm::Prim, src: u16) -> CResult<()> {
+        let off = crate::num::u32_of(idx).saturating_mul(8);
+        match prim {
+            efevm::Prim::F32 | efevm::Prim::F64 => self.b.store(Op::F64Store, src, ptr, off),
+            efevm::Prim::Bool => {
+                let lm = self.mark();
+                let ext = self.un(Op::I64ExtendI32U, src)?;
+                self.b.store(Op::I64Store, ext, ptr, off);
+                self.release(lm);
+            }
+            efevm::Prim::I8
+            | efevm::Prim::U8
+            | efevm::Prim::I16
+            | efevm::Prim::U16
+            | efevm::Prim::I32
+            | efevm::Prim::U32
+            | efevm::Prim::I64
+            | efevm::Prim::U64
+            | efevm::Prim::Entity => self.b.store(Op::I64Store, src, ptr, off),
+        }
+        Ok(())
+    }
+
+    /// Loads one raw scalar register from the lane transfer buffer at lane `idx`.
+    fn load_lane(&mut self, ptr: u16, idx: usize, prim: efevm::Prim, dst: u16) -> CResult<()> {
+        let off = crate::num::u32_of(idx).saturating_mul(8);
+        match prim {
+            efevm::Prim::F32 | efevm::Prim::F64 => self.b.load(Op::F64Load, dst, ptr, off),
+            efevm::Prim::Bool => {
+                let lm = self.mark();
+                let tmp = self.raw()?;
+                self.b.load(Op::I64Load, tmp, ptr, off);
+                let z = self.c64(0)?;
+                self.b.op3(Op::I64Ne, dst, tmp, z);
+                self.release(lm);
+            }
+            efevm::Prim::I8
+            | efevm::Prim::U8
+            | efevm::Prim::I16
+            | efevm::Prim::U16
+            | efevm::Prim::I32
+            | efevm::Prim::U32
+            | efevm::Prim::I64
+            | efevm::Prim::U64
+            | efevm::Prim::Entity => self.b.load(Op::I64Load, dst, ptr, off),
+        }
+        Ok(())
+    }
+
+    /// Boxes a raw `Vec2` (`x`, `y` as `f64`) via the lane transfer buffer.
+    pub fn box_vec2(&mut self, x: u16, y: u16) -> CResult<u16> {
+        let lid = self.sh.intern_layout("Vec2", self.span)?;
+        let d = self.any()?;
+        let m = self.mark();
+        let p = self.c64(abi::LANE_BUF_PTR.cast_signed())?;
+        self.b.store(Op::F64Store, x, p, 0);
+        self.b.store(Op::F64Store, y, p, 8);
+        let w =
+            self.host("value_box", &[HArg::I32(crate::num::i32_of(lid.0)), HArg::I64(abi::LANE_BUF_PTR.cast_signed()), HArg::I32(2)])?;
+        self.b.mov(d, w);
+        self.release(m);
+        Ok(d)
+    }
+
+    /// Boxes `n` (3 or 4) consecutive raw `f64` vector registers via the lane transfer buffer.
+    pub fn box_vecn(&mut self, base: u16, n: u8) -> CResult<u16> {
+        let name = format!("Vec{n}");
+        let lid = self.sh.intern_layout(&name, self.span)?;
+        let d = self.any()?;
+        let m = self.mark();
+        let p = self.c64(abi::LANE_BUF_PTR.cast_signed())?;
+        for i in 0..usize::from(n) {
+            let src = base.saturating_add(crate::num::u16_of(i));
+            self.b.store(Op::F64Store, src, p, crate::num::u32_of(i).saturating_mul(8));
+        }
+        let w = self.host(
+            "value_box",
+            &[HArg::I32(crate::num::i32_of(lid.0)), HArg::I64(abi::LANE_BUF_PTR.cast_signed()), HArg::I32(i32::from(n))],
+        )?;
+        self.b.mov(d, w);
+        self.release(m);
+        Ok(d)
+    }
+
+    /// Boxes a present struct's raw lanes (`base..`) into an immutable `HeapObj::Value`.
+    pub fn box_struct_lanes(&mut self, name: &str, base: u16) -> CResult<u16> {
+        let lid = self.sh.intern_layout(name, self.span)?;
+        let lay = self.layout(name, self.span)?;
+        let count = lay.elems.len();
+        let d = self.any()?;
+        let m = self.mark();
+        let p = self.c64(abi::LANE_BUF_PTR.cast_signed())?;
+        // No intervening call may happen between filling the transfer buffer and `value_box`.
+        for (i, el) in lay.elems.iter().enumerate() {
+            let src = base.saturating_add(crate::num::u16_of(i));
+            self.store_lane(p, i, el.prim, src)?;
+        }
+        let w = self.host(
+            "value_box",
+            &[HArg::I32(crate::num::i32_of(lid.0)), HArg::I64(abi::LANE_BUF_PTR.cast_signed()), HArg::I32(crate::num::i32_of(count))],
+        )?;
+        self.b.mov(d, w);
+        self.release(m);
+        Ok(d)
+    }
+
+    /// Boxes a struct or optional struct (`flag == 0` becomes `abi::NULL`).
+    pub fn box_struct(&mut self, name: &str, base: u16, flag: u16) -> CResult<u16> {
+        if flag == NOFLAG {
+            return self.box_struct_lanes(name, base);
+        }
+        let d = self.any()?;
+        let m = self.mark();
+        let absent = self.b.new_label();
+        let done = self.b.new_label();
+        self.b.br_ifz(flag, absent);
+        let boxed = self.box_struct_lanes(name, base)?;
+        self.b.mov(d, boxed);
+        self.b.jmp(done);
+        self.b.bind(absent);
+        self.b.const_i64(d, abi::NULL.cast_signed());
+        self.b.bind(done);
+        self.release(m);
+        Ok(d)
+    }
+
+    /// Unpacks a boxed `Vec2` into two fresh raw `f64` registers (traps on mismatch or null).
+    pub fn unpack_vec2(&mut self, a: u16) -> CResult<V> {
+        let lid = self.sh.intern_layout("Vec2", self.span)?;
+        let x = self.raw()?;
+        let y = self.raw()?;
+        let m = self.mark();
+        self.host("value_unpack", &[HArg::R(a), HArg::I32(crate::num::i32_of(lid.0)), HArg::I64(abi::LANE_BUF_PTR.cast_signed())])?;
+        let p = self.c64(abi::LANE_BUF_PTR.cast_signed())?;
+        self.b.load(Op::F64Load, x, p, 0);
+        self.b.load(Op::F64Load, y, p, 8);
+        self.release(m);
+        Ok(V::W(x, y))
+    }
+
+    /// Unpacks a boxed `Vec3`/`Vec4` into `n` consecutive raw `f64` registers.
+    pub fn unpack_vecn(&mut self, a: u16, n: u8) -> CResult<V> {
+        let name = format!("Vec{n}");
+        let lid = self.sh.intern_layout(&name, self.span)?;
+        let base = self.raw_n(usize::from(n))?;
+        let m = self.mark();
+        self.host("value_unpack", &[HArg::R(a), HArg::I32(crate::num::i32_of(lid.0)), HArg::I64(abi::LANE_BUF_PTR.cast_signed())])?;
+        let p = self.c64(abi::LANE_BUF_PTR.cast_signed())?;
+        for i in 0..usize::from(n) {
+            let dst = base.saturating_add(crate::num::u16_of(i));
+            self.b.load(Op::F64Load, dst, p, crate::num::u32_of(i).saturating_mul(8));
+        }
+        self.release(m);
+        Ok(V::M(base, n))
+    }
+
+    /// Unpacks a boxed struct of exact layout `name` into preallocated raw registers `base..`.
+    pub fn unpack_struct_into(&mut self, a: u16, name: &str, base: u16) -> CResult<()> {
+        let lid = self.sh.intern_layout(name, self.span)?;
+        let lay = self.layout(name, self.span)?;
+        let m = self.mark();
+        // Consume the transfer buffer immediately with no intervening call.
+        self.host("value_unpack", &[HArg::R(a), HArg::I32(crate::num::i32_of(lid.0)), HArg::I64(abi::LANE_BUF_PTR.cast_signed())])?;
+        let p = self.c64(abi::LANE_BUF_PTR.cast_signed())?;
+        for (i, el) in lay.elems.iter().enumerate() {
+            let dst = base.saturating_add(crate::num::u16_of(i));
+            self.load_lane(p, i, el.prim, dst)?;
+        }
+        self.release(m);
+        Ok(())
+    }
+
+    /// Unpacks a boxed struct of exact layout `name` (rejecting null) into fresh raw registers.
+    pub fn unpack_struct(&mut self, a: u16, name: &str) -> CResult<V> {
+        let lay = self.layout(name, self.span)?;
+        let base = self.raw_n(lay.len())?;
+        self.unpack_struct_into(a, name, base)?;
+        Ok(V::S(base, NOFLAG))
+    }
+
+    /// Unpacks a boxed optional struct: `abi::NULL` yields zeroed raw lanes with `flag = 0`.
+    pub fn unpack_opt_struct(&mut self, a: u16, name: &str) -> CResult<V> {
+        let lay = self.layout(name, self.span)?;
+        let base = self.raw_n(lay.len())?;
+        let flag = self.raw()?;
+        let m = self.mark();
+        let is_null_lbl = self.b.new_label();
+        let done = self.b.new_label();
+        let null_c = self.c64(abi::NULL.cast_signed())?;
+        let is_null = self.bin(Op::I64Eq, a, null_c)?;
+        self.b.br_if(is_null, is_null_lbl);
+        self.unpack_struct_into(a, name, base)?;
+        self.b.const_i32(flag, 1);
+        self.b.jmp(done);
+        self.b.bind(is_null_lbl);
+        self.zero_struct_into(&lay, base);
+        self.b.const_i32(flag, 0);
+        self.b.bind(done);
+        self.release(m);
+        Ok(V::S(base, flag))
+    }
+
     /// Any value of static type `ty` as a boxed `Any` register.
     pub fn box_v(&mut self, v: V, ty: &Type) -> CResult<u16> {
         match v {
@@ -95,8 +299,24 @@ impl FnGen<'_, '_, '_> {
             }
             V::F(r) => self.box_float(r),
             V::B(r) => self.box_bool(r),
-            V::W(..) => err(self.span, "a Vec2 cannot be stored in a dynamic value in B1 (Vec2 only lives in typed locals)"),
-            V::M(..) | V::S(..) => err(self.span, "a struct or vector cannot be stored in a dynamic value (it only lives in typed locals)"),
+            V::W(x, y) => self.box_vec2(x, y),
+            V::M(base, n) => self.box_vecn(base, n),
+            V::S(base, flag) => match ty {
+                Type::Struct(name) | Type::OptStruct(name) => self.box_struct(name, base, flag),
+                Type::Any
+                | Type::Null
+                | Type::Void
+                | Type::Int
+                | Type::Float
+                | Type::Bool
+                | Type::Str
+                | Type::Entity
+                | Type::Vec2
+                | Type::VecN(_)
+                | Type::List(_)
+                | Type::Dict(..)
+                | Type::Class(_) => internal(self.span, "struct value without a struct type"),
+            },
             V::Void => err(self.span, "this expression has no value"),
         }
     }
@@ -200,19 +420,17 @@ impl FnGen<'_, '_, '_> {
                 Ok(V::F(self.un(Op::F64ConvertI64S, r)?))
             }
             (Type::Vec2, Type::Vec2) => Ok(v),
-            (Type::Struct(_), Type::OptStruct(_)) => {
+            (Type::Struct(a), Type::OptStruct(b)) if a == b => {
                 let V::S(base, _) = v else { return internal(sp, "struct value expected") };
                 let flag = self.c32(1)?;
                 Ok(V::S(base, flag))
             }
             (Type::Null, Type::OptStruct(n)) => self.zero_struct(n, Some(false)),
-            (Type::Vec2, _) | (_, Type::Vec2) => {
-                err(sp, "a Vec2 cannot be converted to or from a dynamic value in B1 (Vec2 only lives in typed locals)")
-            }
-            (f, t) if f.is_value() || t.is_value() => {
-                err(sp, format!("a `{f}` cannot be converted to `{t}` (structs and vectors only live in typed locals)"))
-            }
             (_, Type::Any | Type::Null) => Ok(V::A(self.box_v(v, from)?)),
+            (Type::Any | Type::Null, Type::Vec2) => self.unpack_vec2(v.reg(sp)?),
+            (Type::Any | Type::Null, Type::VecN(n)) => self.unpack_vecn(v.reg(sp)?, *n),
+            (Type::Any | Type::Null, Type::Struct(n)) => self.unpack_struct(v.reg(sp)?, n),
+            (Type::Any, Type::OptStruct(n)) => self.unpack_opt_struct(v.reg(sp)?, n),
             (Type::Any | Type::Null, Type::Int) => Ok(V::I(self.unbox_int(v.reg(sp)?)?)),
             (Type::Any | Type::Null, Type::Float) => Ok(V::F(self.unbox_float(v.reg(sp)?)?)),
             (Type::Any | Type::Null, Type::Bool) => Ok(V::B(self.unbox_bool(v.reg(sp)?)?)),

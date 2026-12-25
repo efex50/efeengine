@@ -125,7 +125,21 @@ impl FnGen<'_, '_, '_> {
                     Type::List(_) => Some(abi::T_LIST),
                     Type::Dict(..) => Some(abi::T_DICT),
                     Type::Entity => Some(abi::T_ENTITY),
-                    Type::Any | Type::Void | Type::Vec2 | Type::VecN(_) | Type::Struct(_) | Type::OptStruct(_) | Type::Class(_) => None,
+                    Type::Vec2 | Type::VecN(_) | Type::Struct(_) => Some(abi::T_VALUE),
+                    Type::OptStruct(_) => {
+                        let V::S(_, flag) = v else { return internal(sp, "optional struct value expected") };
+                        if flag == NOFLAG {
+                            return Ok(V::I(self.c64(i64::from(abi::T_VALUE))?));
+                        }
+                        let d = self.raw()?;
+                        let m = self.mark();
+                        let tv = self.c64(i64::from(abi::T_VALUE))?;
+                        let tn = self.c64(i64::from(abi::T_NULL))?;
+                        self.b.select(d, flag, tv, tn);
+                        self.release(m);
+                        return Ok(V::I(d));
+                    }
+                    Type::Any | Type::Void | Type::Class(_) => None,
                 };
                 match code {
                     Some(c) => Ok(V::I(self.c64(i64::from(c))?)),

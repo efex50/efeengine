@@ -12,7 +12,7 @@
 
 use crate::abi::RootMaps;
 use crate::check::{ConstValue, SessionDefKind, SessionEnv};
-use crate::codegen::{self, Body, FuncOut, ImportSet, ReplCx, Shared, StrPool, TypeTable};
+use crate::codegen::{self, Body, FuncOut, ImportSet, ReplCx, Shared, TypeTable};
 use crate::compile::{add_sites, api_ref, internal_error, patch_calls};
 use crate::diag::{BukeError, Diagnostic};
 use crate::metadata::{CallTarget, ContextKind, RuntimeMeta};
@@ -145,22 +145,24 @@ impl ReplCompiler {
 
         let mut outs: Vec<FuncOut> = Vec::new();
         {
-            let mut sh = Shared {
-                api: &self.api,
-                imports: st.imports.clone(),
-                types: st.types.clone(),
-                pool: StrPool::default(),
-                repl: Some(ReplCx { host, session, interned: HashMap::new(), table_base, defaults: &defaults }),
+            let mut sh = Shared::new(
+                &self.api,
+                st.imports.clone(),
+                Some(ReplCx { host, session, interned: HashMap::new(), table_base, defaults: &defaults }),
                 file_id,
-                events: st.events.clone(),
-                unit_events: std::collections::BTreeSet::new(),
-            };
+                st.events.clone(),
+                std::collections::BTreeSet::new(),
+            )
+            .with_types(st.types.clone())
+            .with_meta(st.meta.symbols.clone(), st.meta.layouts.clone());
             for i in 0..ck.funcs.len() {
                 outs.push(codegen::gen_function(&mut sh, &ck, Body::User(i)).map_err(wrap)?);
             }
             outs.push(codegen::gen_function(&mut sh, &ck, Body::Eval).map_err(wrap)?);
             st.types = sh.types;
             st.events = sh.events;
+            st.meta.symbols = sh.symbols;
+            st.meta.layouts = sh.layouts;
         }
 
         let final_of: HashMap<u32, u32> = (0..nimp).map(|i| (i, i)).collect();

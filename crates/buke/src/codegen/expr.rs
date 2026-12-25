@@ -28,6 +28,15 @@ impl<'c> FnGen<'_, '_, 'c> {
 
     /// Generates `e`, converts it to `to` and boxes it into an `Any` register.
     pub fn gen_boxed(&mut self, e: &Expr, to: &Type) -> CResult<u16> {
+        // Value globals are already stored boxed; skip unpack+rebox when the handle fits `to`.
+        if let ExprKind::Name(_) = &e.kind
+            && let Some(Symbol::Global(g)) = self.ck.symbol(e.id)
+            && let Some(gi) = self.ck.globals.get(crate::num::usize_of(*g))
+            && gi.ty.is_value()
+            && (matches!(to, Type::Any) || *to == gi.ty || matches!((&gi.ty, to), (Type::Struct(a), Type::OptStruct(b)) if a == b))
+        {
+            return self.global_get_any(*g);
+        }
         let v = self.gen_as(e, to)?;
         self.box_v(v, to)
     }
@@ -74,7 +83,7 @@ impl<'c> FnGen<'_, '_, 'c> {
     }
 
     /// Traps with `TRAP_UNDEFINED_NAME` unless the session dict has key `k`.
-    fn session_check(&mut self, s: u16, k: u16) -> CResult<()> {
+    pub(super) fn session_check(&mut self, s: u16, k: u16) -> CResult<()> {
         let m = self.mark();
         let has = self.host_raw("dict_has", &[HArg::R(s), HArg::R(k)])?;
         let l = self.defer(TrapKind::Code(abi::TRAP_UNDEFINED_NAME), 0, 0);
@@ -94,13 +103,21 @@ impl<'c> FnGen<'_, '_, 'c> {
         Ok(V::A(d))
     }
 
+    /// Reads a boxed/Any global directly into a fresh `Any` register (no unpacking).
+    pub fn global_get_any(&mut self, g: u32) -> CResult<u16> {
+        let d = self.any()?;
+        self.b.global_get(d, g);
+        Ok(d)
+    }
+
     #[expect(clippy::wildcard_enum_match_arm, reason = "the types not named here share one rule")]
     pub fn global_get(&mut self, g: u32) -> CResult<V> {
         let ck = self.ck;
         let Some(gi) = ck.globals.get(crate::num::usize_of(g)) else {
             return internal(self.span, "unknown global");
         };
-        Ok(match &gi.ty {
+        let ty = gi.ty.clone();
+        Ok(match &ty {
             Type::Int | Type::Entity => {
                 let d = self.raw()?;
                 self.b.global_get(d, g);
@@ -116,11 +133,11 @@ impl<'c> FnGen<'_, '_, 'c> {
                 self.b.global_get(d, g);
                 V::B(d)
             }
-            _ => {
-                let d = self.any()?;
-                self.b.global_get(d, g);
-                V::A(d)
+            Type::Vec2 | Type::VecN(_) | Type::Struct(_) | Type::OptStruct(_) => {
+                let d = self.global_get_any(g)?;
+                self.coerce(V::A(d), &Type::Any, &ty)?
             }
+            _ => V::A(self.global_get_any(g)?),
         })
     }
 
@@ -198,6 +215,11 @@ impl<'c> FnGen<'_, '_, 'c> {
                     structs::FieldKind::Vec(n) => Ok(V::M(r, *n)),
                     structs::FieldKind::Opaque => err(e.span, format!("field `{name}` of `{sn}` cannot be accessed")),
                 }
+            }
+            (V::A(r), _) if ot == Type::Any => {
+                let sym = self.sh.intern_symbol(name);
+                self.loc(e.span);
+                Ok(V::A(self.host_any("get_attr", &[HArg::R(r), HArg::I32(crate::num::i32_of(sym.0))])?))
             }
             _ => err(e.span, format!("attribute `{name}` of `{ot}` is not supported")),
         }

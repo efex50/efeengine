@@ -31,6 +31,7 @@ mod entry;
 mod expr;
 mod fstr;
 mod ops;
+mod place;
 mod shared;
 mod stmt;
 
@@ -70,7 +71,7 @@ fn internal<T>(span: Span, msg: impl Into<String>) -> CResult<T> {
     Err(Diagnostic::error(span, format!("internal compiler error: {}", msg.into())))
 }
 
-pub(crate) use shared::{ImportSet, ReplCx, Shared, StrPool, TypeTable};
+pub(crate) use shared::{ImportSet, ReplCx, Shared, TypeTable};
 
 // =========================================================================================
 // Per function state

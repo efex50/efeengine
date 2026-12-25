@@ -329,7 +329,7 @@ impl ReplSession {
             Some(Ok(bits)) => {
                 let v = bits.first().copied().unwrap_or(buke::abi::NULL);
                 if v != buke::abi::NULL {
-                    out.push_str(&heap.repr(v));
+                    out.push_str(&heap.repr_with_meta(v, slot.buke_meta.as_deref()));
                 }
                 Ok(out)
             }

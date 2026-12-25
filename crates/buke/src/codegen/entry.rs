@@ -130,6 +130,13 @@ impl FnGen<'_, '_, '_> {
                     let r = v.reg(l.span)?;
                     self.b.mov(h, r);
                 }
+                (ty, Home::Vec2(..) | Home::Multi(..) | Home::Struct(..)) => {
+                    let ty = ty.clone();
+                    let v = self.coerce(V::A(arrival), &Type::Any, &ty)?;
+                    self.store_home(crate::num::u32_of(slot), v, &ty)?;
+                    // Drop the boxed handle now that raw lanes hold the value.
+                    self.b.const_i64(arrival, abi::NULL.cast_signed());
+                }
                 (ty @ (Type::Str | Type::List(_) | Type::Dict(..)), _) => {
                     let ty = ty.clone();
                     self.coerce(V::A(arrival), &Type::Any, &ty)?;
@@ -164,6 +171,10 @@ impl FnGen<'_, '_, '_> {
                 Type::Str => Some(self.str_const("")?),
                 Type::List(_) => Some(self.host_any("list_new", &[HArg::I64(0)])?),
                 Type::Dict(..) => Some(self.host_any("dict_new", &[HArg::I64(0)])?),
+                Type::Vec2 | Type::VecN(_) | Type::Struct(_) => {
+                    let z = self.zero_value(&gi.ty)?;
+                    Some(self.box_v(z, &gi.ty)?)
+                }
                 _ => None,
             };
             if let Some(r) = v {
@@ -357,8 +368,7 @@ impl FnGen<'_, '_, '_> {
                 let t = ck.ty(e.id).clone();
                 let v = self.lower(e)?;
                 if v != V::Void {
-                    // vectors and structs show as their text
-                    let r = if matches!(v, V::W(..) | V::M(..) | V::S(..)) { self.stringify(v, &t)? } else { self.box_v(v, &t)? };
+                    let r = self.box_v(v, &t)?;
                     self.b.mov(res, r);
                     result = Some(res);
                 }
