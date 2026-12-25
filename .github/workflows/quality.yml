@@ -1,12 +1,16 @@
 name: Quality
 
 # cargo-deny, a short fuzz run and Miri (docs/TESTING.md). The tests themselves are in rust.yml.
+# The slow Miri jobs run nightly and on workflow_dispatch only.
 
 on:
   push:
     branches: [ "main" ]
   pull_request:
     branches: [ "main" ]
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
@@ -63,8 +67,6 @@ jobs:
           path: crates/*/fuzz/artifacts
           if-no-files-found: ignore
 
-  # Interpreting is slow (the longest job took an hour and a half on a developer machine), so the crates
-  # run side by side.
   miri:
     name: Miri (${{ matrix.name }})
     runs-on: ubuntu-latest
@@ -73,11 +75,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: VM
-            args: -p efevm
-          # lzma-rust2 decodes with inline assembly on x86_64, which Miri cannot interpret.
-          - name: packages, interpreted for riscv64
-            args: -p efemod --target riscv64gc-unknown-linux-gnu
           - name: wire format
             args: -p efe-net-protocol
           # The unsafe code of core that needs no SDL, GPU or browser. The global thread pool's
@@ -94,4 +91,30 @@ jobs:
       - name: cargo miri test
         env:
           MIRIFLAGS: ${{ matrix.flags }}
+        run: cargo miri test ${{ matrix.args }}
+
+  # Interpreting is slow (the VM job took about 1.5 hours and the packages job about 70 minutes on a
+  # developer machine), so these run only on the nightly schedule and by hand, not on every push.
+  # The crates run side by side.
+  miri-slow:
+    name: Miri, slow (${{ matrix.name }})
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: VM
+            args: -p efevm
+          # lzma-rust2 decodes with inline assembly on x86_64, which Miri cannot interpret.
+          - name: packages, interpreted for riscv64
+            args: -p efemod --target riscv64gc-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src, miri
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo miri test
         run: cargo miri test ${{ matrix.args }}

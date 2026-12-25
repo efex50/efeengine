@@ -68,7 +68,11 @@ cargo miri test -p efemod --target riscv64gc-unknown-linux-gnu
 
 The fuzz and exhaustive loops run far fewer rounds under Miri (`cfg!(miri)`), and tests that
 start programs, touch the repository or take hours interpreted are ignored there. Even so, `efevm`
-takes about an hour and a half and `efemod` over an hour (measured on a developer machine).
+takes about an hour and a half and `efemod` about 70 minutes (measured on a developer machine).
+
+In CI (`.github/workflows/quality.yml`), the wire-format and parallel-executor Miri jobs run on
+every push and pull request. The `efevm` and `efemod` jobs are slow, so they run only on the
+nightly schedule (03:17 UTC) and on manual `workflow_dispatch`.
 
 `unsafe` in `core` and `platform` that Miri cannot run:
 

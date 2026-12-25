@@ -15,7 +15,8 @@ was measured with it, on one machine:
 - 50 native bots and one rendering client on one server: the server used 22-30% of one core and about 20 MB.
 - A browser player (Chromium, Firefox) and a native bot agree on the scores (`tests/web/run.mjs`).
 
-Not built: a per-client bandwidth budget, smoothing of corrections, encryption or authentication, WebTransport.
+Not built: encryption or authentication, WebTransport. The per-client byte budget and interest radius, and
+smoothing of corrections, are built (see `crates/multiplayer/structure.md`).
 
 ## The idea
 
@@ -39,10 +40,9 @@ Has, and useful here:
 - **Parallel execution that gives the same world for any thread count** (2.8, tested). Same inputs give the same result on server and client.
 - **Scenes** (S1–S2): both sides can load the same scene file by name.
 
-Lacks, and must be added:
-- **The engine links SDL3 and wgpu on native unconditionally** (`crates/core/Cargo.toml`: `sdl3`, `sdl3-sys`, `wgpu`, not optional). A headless server build cannot be made today. This is milestone M0.
-- **Render and window components** (`Sprite`, `Camera`, `TextureHandle`) live in the core crate with no feature gate.
-- **No networking, no replicated-component marker, no stable network ids.**
+What was lacking when the plan was written (the bullets say what is built since):
+- Built since (M0): the `client` feature gates SDL3, wgpu and the render components, and a headless server build exists.
+- Built since: `NetId`, replication, the transports and prediction (M2 to M5). Replicated components are marked by registration, not by a `#[replicated]` attribute.
 
 ## The side model
 
@@ -97,16 +97,18 @@ Not recommended for the first version: **lockstep** (every peer simulates the sa
 
 Components:
 - **`NetId`**: a stable network id per replicated entity, assigned by the server (not the hecs id). Same role as `EditorId`.
-- **`#[replicated]`**: a registry flag on a component type. The registry's byte layout is the wire format; a component's fields are written in declared order, little-endian.
+- **Replicated components**: marked by their registration in the replication registry (there is no `#[replicated]` attribute). The registry's byte layout is the wire format; a component's fields are written in declared order, little-endian.
 - **Delta snapshots**: each client has a last acknowledged tick; the server sends the components whose `Changed<T>` tick is newer than that, plus despawns.
 - **Input**: each client sends its inputs tagged with the tick they apply to. The server keeps a small input buffer per client.
 - **Prediction and reconciliation**: the client runs the hybrid systems ahead of the server, keeps a history of its own states, and on a server correction it restores the state for that tick (`restore` from a partial snapshot) and replays the later inputs.
 - **Interpolation**: remote entities are shown a little in the past, between two received states, so motion looks smooth.
+- **Round trip**: `ClientSession::round_trip()` gives the smoothed round trip, the link's plus the wait for the next frame on both sides. No new packet fields (`crates/multiplayer/structure.md`, `tests/round_trip.rs`).
+- **Resync after a pause**: a client that stops running, such as a hidden browser tab, is dropped by the server after `Config::idle_timeout`. When it runs again it jumps ahead as after the handshake (`ClientStats::resyncs`); a game that should rejoin calls `reconnect` (`tests/absence.rs`).
 
 ## Transport
 
-- **Native dev transport:** UDP with a small reliable layer, or TCP for the first prototype. Loopback tests first, then real sockets.
-- **Browser clients:** browsers cannot open raw UDP. The web build needs WebSocket or WebTransport, which means the server needs a second transport. Plan it, do not build it first.
+- **Native dev transport:** UDP with a small reliable layer, or TCP for the first prototype. Built: TCP, UDP and WebSocket (`crates/multiplayer/src/transport/`).
+- **Browser clients:** browsers cannot open raw UDP, so they use WebSocket, which is built. WebTransport is not.
 - **Simulated network:** a test layer that adds latency, jitter and loss, so prediction is tested without a real network.
 
 ## Roadmap

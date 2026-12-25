@@ -26,6 +26,11 @@ Transport::max_packet_len)`; larger messages are fragmented.
 Order in a frame: `PreUpdate` receives and applies; each `FixedUpdate` step simulates avatars first
 and captures (server) or records (client) last, through `Commands::engine_task`.
 
+Order numbers are in `crates/core/src/engine/order.rs`. A `PostUpdate` system that reads
+`GlobalTransform` runs after `order::TRANSFORM` (900). With network smoothing, the client's
+`net_present` (`src/plugin.rs`) runs at `order::TRANSFORM + 1`, so a system that reads the smoothed
+positions must run later still, for example at `order::LATE` (1000).
+
 Only the function given to `set_simulation` is replayed after a correction: predicted components
 must be changed there, not in other systems (this includes core's velocity system).
 
