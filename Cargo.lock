@@ -1667,6 +1667,7 @@ dependencies = [
  "efeengine-core",
  "efeengine-platform",
  "efeengine-shader-build",
+ "efemod",
  "gltf",
  "naga",
  "pollster",

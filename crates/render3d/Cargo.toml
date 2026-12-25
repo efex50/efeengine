@@ -29,6 +29,8 @@ thiserror = "2.0.21"
 efeengine-shader-build = { path = "../shader-build" }
 
 [dev-dependencies]
+# tests/shader_mods*.rs: write real .efmod packages for Engine::load_input
+efemod = { path = "../efemod", features = ["write"] }
 # tests/gpu*.rs: a device limited to WebGL2, and the WGSL layouts reflected against the Rust ones
 naga = { version = "30.0.2", features = ["wgsl-in"] }
 pollster = "1.0.2"

@@ -122,7 +122,7 @@ impl ShaderRegistry {
     /// Register a trusted plugin shader. Validation runs outside the registry lock.
     pub fn register(&self, plugin: &'static str, desc: ShaderDesc) -> Result<ShaderId, ShaderError> {
         check_name("plugin owner", plugin)?;
-        let validated = validate_shader_with_limits(&desc, TrustLevel::Trusted, &self.limits)?;
+        let validated = Arc::new(validate_shader_with_limits(&desc, TrustLevel::Trusted, &self.limits)?);
         let owner = ShaderOwner::Plugin(plugin);
         self.insert_entry(owner, plugin.to_owned(), Stages::ALL, TrustLevel::Trusted, desc.params, validated, desc.name)
     }
@@ -140,11 +140,37 @@ impl ShaderRegistry {
     ) -> Result<ShaderId, ShaderError> {
         let stable_name = stable_name.into();
         check_name("mod owner", &stable_name)?;
-        let validated = validate_shader_with_limits(&desc, TrustLevel::Untrusted, &self.limits)?;
+        let validated = Arc::new(validate_shader_with_limits(&desc, TrustLevel::Untrusted, &self.limits)?);
         let owner = ShaderOwner::Mod { module, generation };
         self.insert_entry(owner, stable_name, granted, TrustLevel::Untrusted, desc.params, validated, desc.name)
     }
 
+    /// Register an already-validated untrusted mod shader (used by the asset handler commit cache).
+    #[cfg(feature = "shader-mods")]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn insert_validated_mod(
+        &self,
+        module: ModuleId,
+        generation: u64,
+        stable_name: String,
+        granted: Stages,
+        initial_params: Vec<[f32; 4]>,
+        validated: Arc<ValidatedShader>,
+        name: String,
+    ) -> Result<ShaderId, ShaderError> {
+        check_name("mod owner", &stable_name)?;
+        check_name("shader", &name)?;
+        if validated.trust != TrustLevel::Untrusted {
+            return Err(ShaderError::invalid("mod shader must be validated as untrusted"));
+        }
+        if initial_params.len() != validated.param_count || initial_params.iter().any(|s| s.iter().any(|v| !v.is_finite())) {
+            return Err(ShaderError::invalid("initial params do not match validated shader"));
+        }
+        let owner = ShaderOwner::Mod { module, generation };
+        self.insert_entry(owner, stable_name, granted, TrustLevel::Untrusted, initial_params, validated, name)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn insert_entry(
         &self,
         owner: ShaderOwner,
@@ -152,7 +178,7 @@ impl ShaderRegistry {
         granted: Stages,
         trust: TrustLevel,
         initial_params: Vec<[f32; 4]>,
-        validated: ValidatedShader,
+        validated: Arc<ValidatedShader>,
         name: String,
     ) -> Result<ShaderId, ShaderError> {
         let mut params = ShaderParams::default();
@@ -207,7 +233,7 @@ impl ShaderRegistry {
                 trust,
                 granted,
                 kind,
-                source: Arc::new(validated),
+                source: validated,
                 params,
                 param_count,
                 material: None,
@@ -249,10 +275,7 @@ impl ShaderRegistry {
                 entry.status = ShaderStatus::Denied;
                 if had_report != Some(missing) {
                     entry.reported_denial = Some(missing);
-                    emit = Some(truncate_utf8(
-                        &format!("shader `{}` ({}, id {}) denied: missing stage grant [{missing}]", entry.name, entry.owner, entry.id),
-                        MAX_ERROR_BYTES,
-                    ));
+                    emit = Some(format_denial_report(&entry.owner, &entry.stable_owner, &entry.name, missing));
                 }
             }
             if let Some(msg) = emit
@@ -394,6 +417,52 @@ impl ShaderRegistry {
             return None;
         }
         entry.material
+    }
+
+    /// Standalone material handle for `id`, or the status explaining why no handle is available.
+    #[cfg(feature = "shader-mods")]
+    pub(crate) fn material_status(&self, id: ShaderId) -> Result<MaterialHandle, ShaderStatus> {
+        let state = self.lock();
+        let Some(entry) = state.entries.get(&id) else {
+            return Err(ShaderStatus::Unknown);
+        };
+        if !matches!(entry.kind, ShaderKind::Material) {
+            return Err(ShaderStatus::BadArgument);
+        }
+        if !entry.is_authorized() {
+            return Err(ShaderStatus::Denied);
+        }
+        if let Some(handle) = entry.material {
+            return Ok(handle);
+        }
+        Err(if entry.status == ShaderStatus::Ready { ShaderStatus::Pending } else { entry.status })
+    }
+
+    /// Reconcile plugin-owned fallback material handles against current entries.
+    /// Returns `(needing_handle, gone)` with `needing_handle` sorted by id.
+    pub(crate) fn sync_materials(&self, owned: &[(ShaderId, MaterialHandle)]) -> (Vec<ShaderId>, Vec<ShaderId>) {
+        let state = self.lock();
+        let mut gone = Vec::new();
+        for &(id, handle) in owned {
+            if !state.entries.get(&id).is_some_and(|e| e.material == Some(handle)) {
+                gone.push(id);
+            }
+        }
+        let mut needing = Vec::new();
+        if state.supported {
+            for entry in state.entries.values() {
+                if entry.enabled
+                    && entry.is_authorized()
+                    && matches!(entry.kind, ShaderKind::Material)
+                    && entry.material.is_none()
+                    && !matches!(entry.status, ShaderStatus::Pipeline | ShaderStatus::Unsupported | ShaderStatus::Denied)
+                {
+                    needing.push(entry.id);
+                }
+            }
+            needing.sort();
+        }
+        (needing, gone)
     }
 
     /// Bind a standalone [`MaterialHandle`] (id != 0) allocated by `Assets3D::add_material` to a
@@ -581,4 +650,26 @@ impl ShaderRegistry {
         state.dirty = false;
         arc
     }
+}
+
+fn format_denial_report(owner: &ShaderOwner, stable_owner: &str, name: &str, missing: Stages) -> String {
+    let mut perms = Vec::with_capacity(3);
+    if missing.vertex {
+        perms.push("shader.vertex");
+    }
+    if missing.fragment {
+        perms.push("shader.fragment");
+    }
+    if missing.compute {
+        perms.push("shader.compute");
+    }
+    let noun = if perms.len() == 1 { "permission" } else { "permissions" };
+    let perms_str = perms.join(", ");
+    let msg = match owner {
+        ShaderOwner::Mod { .. } => format!(
+            "mod `{stable_owner}` shader `{name}` denied: missing {noun} {perms_str}; grant it in the game's mod policy (and request it under [permissions.shader] in mod.toml) to enable it"
+        ),
+        ShaderOwner::Plugin(_) => format!("plugin `{stable_owner}` shader `{name}` denied: missing {noun} {perms_str}"),
+    };
+    truncate_utf8(&msg, MAX_ERROR_BYTES)
 }

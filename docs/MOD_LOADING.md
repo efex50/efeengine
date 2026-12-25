@@ -252,6 +252,48 @@ tracked = true   # optional, default true: change ticks on
 - **Determinism.** Spawn, despawn and migration order comes from query order and sorted maps,
   never from hash iteration; one thread and four threads give identical worlds.
 
+## Shaders
+
+When `efeengine-render3d` is built with the `shader-mods` feature (which implies `shader-registry`),
+`Render3DPlugin` installs a `shaders/` `AssetHandler` and registers the `engine.shader` v1 script
+namespace (owner `render3d`).
+
+```toml
+[permissions.shader]
+vertex = true
+fragment = true
+compute = false
+
+[[meta.shader]]
+abi = 1
+name = "glow"
+kind = "effect"          # "effect", "material" or "compute"
+path = "shaders/glow.wgsl"
+fragment = "fs_main"     # "effect": fragment only; "material": fragment + optional vertex; "compute": compute only
+order = 100              # optional i16, effects only (default 0)
+params = [[1.0, 0.0, 0.0, 1.0]] # optional defaults; length sets writable vec4 slots (max 16)
+```
+
+- **Strict checks before commit.** `[[meta.shader]]` rejects unknown keys, unsupported `abi`,
+  duplicate names or paths, invalid paths (must be under `shaders/` and end in `.wgsl`), mismatched
+  or undeclared entry points, bad WGSL, forbidden constructs and quota violations (8 shaders, 64 KiB
+  each, 256 KiB total per mod). Every file under `shaders/` must match a declaration one-to-one.
+- **Permissions.** `engine.shader` is exempt from namespace grants so even `DefaultPolicy` mods
+  load and get a runtime status instead of a link error. Each shader stage is intersected against the
+  policy's `Grant::shader`; a missing stage does not refuse the package, it makes `enable` return
+  `Denied` (4) and emits one warning naming the mod, shader and missing `shader.<stage>` permission.
+- **Script API (`engine.shader`, version 1).** All calls are scoped to the calling mod; anything
+  else returns `Unknown` (3) and ordinary failures never trap:
+  `enable(name) -> i32`, `disable(name) -> i32`,
+  `set4(name, slot: i32, x: f32, y: f32, z: f32, w: f32) -> i32`,
+  `status(name) -> i32`, `material_id(name) -> i64` (positive `MaterialHandle.id` or negative status).
+- **Status codes.** `0` Ready, `1` Pending, `2` Disabled, `3` Unknown, `4` Denied, `5` Unsupported,
+  `6` BadArgument, `7` Limit, `8` Pipeline, `9` DeviceLost. Compute shaders validate and register
+  but return `Denied` or `Unsupported` on activation.
+- **Reload and unload.** Unloading removes the mod's shaders and releases their fallback materials.
+  A failed in-place reload leaves the previous generation active; a successful reload registers a
+  new generation with the newly negotiated grant.
+
 ## The `.efapi` of a mod
 
 A mod's API fragment is built from its declaration, without running the game: its namespace
