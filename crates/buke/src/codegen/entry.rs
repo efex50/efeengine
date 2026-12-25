@@ -35,6 +35,8 @@ impl FnGen<'_, '_, '_> {
             }
         };
         self.setup_locals(locals, nparams)?;
+        let synthetic = !matches!(self.body, Body::User(_));
+        self.debug_begin_func(&name, synthetic, locals, nparams);
         match self.body {
             Body::User(i) => self.gen_user(i)?,
             Body::Init { user_init } => self.gen_init(user_init)?,
@@ -43,6 +45,7 @@ impl FnGen<'_, '_, '_> {
             Body::Script(k) => self.gen_script(k)?,
             Body::Provide(k) => self.gen_provide(k)?,
         }
+        let mut debug = self.debug_end_func();
         self.flush_deferred()?;
         let nregs = u32::from(self.lay.win_base).saturating_add(u32::from(self.win_max));
         if self.lay.win_base < PROBE_RAW && nregs > MAX_REGS {
@@ -53,7 +56,10 @@ impl FnGen<'_, '_, '_> {
         let any_regs: Vec<u16> = (0..self.any_max).map(|i| self.lay.any_base.saturating_add(i)).collect();
         let (func, lines) =
             self.b.finish(type_idx).map_err(|e| Diagnostic::error(Span::default(), format!("internal compiler error: {e}")))?;
-        Ok((FuncOut { name, func, lines, sites: self.sites, any_regs, regs: self.reg_names }, measure))
+        if let Some(d) = &mut debug {
+            d.code_len = crate::num::u32_of(func.code.len());
+        }
+        Ok((FuncOut { name, func, lines, sites: self.sites, any_regs, regs: self.reg_names, debug }, measure))
     }
 
     #[expect(clippy::indexing_slicing, reason = "indices were produced from this list, or it was sized to match")]
@@ -153,7 +159,9 @@ impl FnGen<'_, '_, '_> {
         let Some(decl) = ck.func_decl(i) else {
             return internal(self.span, "missing function declaration");
         };
-        self.gen_block(&decl.body)?;
+        for s in &decl.body.stmts {
+            self.gen_stmt(s)?;
+        }
         let n = self.any()?;
         self.b.const_i64(n, abi::NULL.cast_signed());
         self.b.ret(n);
@@ -364,6 +372,7 @@ impl FnGen<'_, '_, '_> {
                 && let StmtKind::Expr(e) = &s.kind
             {
                 self.loc(s.span);
+                let ds = self.debug_stmt_enter_span(s.span);
                 let m = self.mark();
                 let t = ck.ty(e.id).clone();
                 let v = self.lower(e)?;
@@ -373,6 +382,7 @@ impl FnGen<'_, '_, '_> {
                     result = Some(res);
                 }
                 self.release(m);
+                self.debug_stmt_leave(ds);
                 continue;
             }
             self.gen_stmt(s)?;

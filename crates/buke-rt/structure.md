@@ -19,9 +19,10 @@ crates/buke-rt/
 ├── Cargo.toml
 ├── structure.md
 ├── src/
-│   ├── lib.rs              Public re-exports (`buke::abi::*`, heap types, `ClassEntry`, `ClassTables`, `InspectTarget`, `BukeHost`, `drive_gc`, `gc_at_yield`, `gather_roots`, `register*`)
+│   ├── lib.rs              Public re-exports (`buke::abi::*`, heap types, `ClassEntry`, `ClassTables`, `InspectTarget`, `inspect_*`, `InspectedValue`, `InspectedChild`, `MAX_INSPECT_*`, `BukeHost`, `drive_gc`, `gc_at_yield`, `gather_roots`, `register*`)
 │   ├── host.rs             `BukeHost` trait, generic registration/charge helpers (`call`, `reg`, `any`, `unit`, `boolean`), `drive_gc`
 │   ├── gc.rs               Mark-sweep collector (`collect`, `skip_collection`, `last_gc_cost`, `weak_of`) tracing lists, dicts, instances, script instances, cells, closures and bound methods; `gather_roots`, `gc_at_yield`
+│   ├── inspect.rs          Read-only bounded debugger inspector (`inspect_value`, `inspect_location`, `inspect_local`, `inspect_global`, `inspect_unavailable`): depth 4, 64 children, 16 KiB text, cycle detection, stale/dead-weak/unavailable reporting, strict declared-type decoding for raw/vector/struct/capture/global locations
 │   ├── api/
 │   │   ├── mod.rs          `NS`, `NS_VERSION`, `DEFAULT_OWNER`, `register`, `register_with_owner`
 │   │   ├── scalar.rs       Scalar boxing/unboxing, `type_of`, `truthy`, `int_of`, `float_of`, `trap`, `gc_collect`
@@ -42,7 +43,8 @@ crates/buke-rt/
 └── tests/
     ├── runtime.rs          Standalone `BukeHost` tests: ABI descriptor parity, `drive_gc`, budget exhaustion, non-GC yield, missing roots, `allow_gc_collect`, error-path charging
     ├── values.rs           Standalone `buke_meta()` tests: `value_f64_precision`, `value_opaque_roundtrip`, `value_nan_equality`, `raw_lanes_are_not_roots`, formatting/quota, malformed inputs
-    └── objects.rs          Standalone object/callable/resolver tests: `closure_cycle_collected`, `bound_receiver_survives`, `script_self_list_compat`, `forged_target_traps`, `drive_gc` context rooting, inspection helpers, malformed inputs for every host function
+    ├── objects.rs          Standalone object/callable/resolver tests: `closure_cycle_collected`, `bound_receiver_survives`, `script_self_list_compat`, `forged_target_traps`, `drive_gc` context rooting, inspection helpers, malformed inputs for every host function
+    └── inspect.rs          P13b inspector tests: `inspect_cycle_bounded`, depth/children/text caps, vectors/structs/optional structs/opaque arrays, captures/cells/globals/stale/weak, garbage registers and read-only invariants
 ```
 
 ## 3. Core Architecture

@@ -27,6 +27,7 @@
 
 mod binder;
 mod call;
+pub(crate) mod debug;
 mod entry;
 mod expr;
 mod fstr;
@@ -200,6 +201,7 @@ pub(crate) struct FuncOut {
     /// Registers of the Any pool.
     pub any_regs: Vec<u16>,
     pub regs: Vec<(u16, String)>,
+    pub debug: Option<debug::PendingDebugFunc>,
 }
 
 pub(crate) struct FnGen<'s, 'a, 'c> {
@@ -220,20 +222,31 @@ pub(crate) struct FnGen<'s, 'a, 'c> {
     pub ret_ty: Type,
     pub span: Span,
     pub reg_names: Vec<(u16, String)>,
+    pub debug: debug::DebugTracker,
 }
 
 /// Generates one function (probe run, then the real run).
 pub(crate) fn gen_function(sh: &mut Shared<'_>, ck: &Checked, body: Body) -> CResult<FuncOut> {
+    gen_function_with(sh, ck, body, true)
+}
+
+#[cfg(test)]
+pub(crate) fn gen_function_without_debug(sh: &mut Shared<'_>, ck: &Checked, body: Body) -> CResult<FuncOut> {
+    gen_function_with(sh, ck, body, false)
+}
+
+fn gen_function_with(sh: &mut Shared<'_>, ck: &Checked, body: Body, track_debug: bool) -> CResult<FuncOut> {
     let probe = Layout { any_base: 0, raw_base: PROBE_RAW, win_base: PROBE_WIN };
-    let (_, m) = FnGen::new(&mut *sh, ck, body, probe).run()?;
+    let (_, m) = FnGen::new(&mut *sh, ck, body, probe, false).run()?;
     let lay = Layout { any_base: 0, raw_base: m.any, win_base: m.any.saturating_add(m.raw) };
-    let (out, m2) = FnGen::new(&mut *sh, ck, body, lay).run()?;
+    let (out, m2) = FnGen::new(&mut *sh, ck, body, lay, track_debug).run()?;
     debug_assert!(m2.any == m.any && m2.raw == m.raw && m2.win == m.win);
     Ok(out)
 }
 
 impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
-    pub fn new(sh: &'s mut Shared<'a>, ck: &'c Checked, body: Body, lay: Layout) -> Self {
+    pub fn new(sh: &'s mut Shared<'a>, ck: &'c Checked, body: Body, lay: Layout, track_debug: bool) -> Self {
+        let file_id = sh.file_id;
         FnGen {
             sh,
             ck,
@@ -252,6 +265,7 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
             ret_ty: Type::Any,
             span: Span::default(),
             reg_names: Vec::new(),
+            debug: debug::DebugTracker::new(track_debug, file_id),
         }
     }
 

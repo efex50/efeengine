@@ -64,14 +64,14 @@ fn find_vec_layout(meta: &RuntimeMeta, n: u8) -> R<LayoutId> {
     Ok(LayoutId(id))
 }
 
-fn check_layout_lanes(layout: &ValueLayout, lane_len: usize) -> R<()> {
+pub(crate) fn check_layout_lanes(layout: &ValueLayout, lane_len: usize) -> R<()> {
     if layout.elems.len() != lane_len {
         return err(format!("value layout `{}` expects {} lanes, got {lane_len}", short_layout_name(&layout.name), layout.elems.len()));
     }
     Ok(())
 }
 
-fn field_lane_range(layout: &ValueLayout, field: &ValueFieldDesc, lane_len: usize) -> R<(usize, usize)> {
+pub(crate) fn field_lane_range(layout: &ValueLayout, field: &ValueFieldDesc, lane_len: usize) -> R<(usize, usize)> {
     match field.kind {
         ValueFieldKind::Scalar if field.count != 1 => {
             return err(format!("malformed scalar field `{}` in `{}`", field.name, short_layout_name(&layout.name)));

@@ -57,6 +57,7 @@ pub mod api;
 pub mod gc;
 pub mod heap;
 pub mod host;
+pub mod inspect;
 
 #[cfg(test)]
 mod tests;
@@ -66,3 +67,7 @@ pub use buke::abi::*;
 pub use gc::{gather_roots, gc_at_yield};
 pub use heap::{BukeHeap, BukeQuota, BukeStats, ClassEntry, ClassTables, DictEntry, DictKey, DictObj, HeapObj, InspectTarget, OUTPUT_CAP};
 pub use host::{BukeHost, drive_gc};
+pub use inspect::{
+    InspectedChild, InspectedValue, MAX_INSPECT_BYTES, MAX_INSPECT_CHILDREN, MAX_INSPECT_DEPTH, inspect_global, inspect_global_with_debug,
+    inspect_local, inspect_local_with_debug, inspect_location, inspect_location_with_debug, inspect_unavailable, inspect_value,
+};
