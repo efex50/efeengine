@@ -16,8 +16,15 @@ cargo xtask capture coin_dash_3d --input "1 key Enter 0.1; 2 key D 1.5"
 ```
 
 `autoplay=1` lets a bot play, `ui=fallback` picks the engine-drawn UI (native), `mute=1` silences,
-`lang=tr|en` sets the language and `trace=1` logs the player's position: query parameters in a
-browser, `COIN_DASH_3D_AUTOPLAY=1` and so on natively.
+`lang=tr|en` sets the language, `trace=1` logs the player's position, `mods=0` turns the bundled
+black hole shader mod off and `shader_grant=0` denies its `shader.fragment` permission: query
+parameters in a browser, `COIN_DASH_3D_AUTOPLAY=1` and so on natively.
+
+## Shader mod
+
+`mods/black_hole/` is a bundled shader mod (WESL compiled to WGSL by `cargo xtask mods coin_dash_3d`,
+`cargo xtask build coin_dash_3d native`, or `cargo xtask build coin_dash_3d web`). Only the bundled
+package is loaded and granted `shader.fragment`; player-imported mods are not exposed.
 
 ## Tests
 

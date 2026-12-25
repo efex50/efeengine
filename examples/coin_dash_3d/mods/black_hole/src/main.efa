@@ -1,0 +1,117 @@
+; black_hole: sets the world position and radius, enables the fullscreen lensing effect,
+; checks status, and advances the accretion disc phase with each frame's dt.
+import engine.shader.enable
+import engine.shader.set4
+import engine.shader.status
+import engine.log.info
+import engine.log.warn
+
+s_name db "black_hole"
+s_enabled db "black hole effect enabled"
+s_denied db "shader.fragment permission denied; black hole disabled"
+s_unavail db "black hole effect unavailable"
+
+global mut phase: f32 = 0.0
+global mut active: i32 = 0
+global mut warned: i32 = 0
+
+fn write_params(t: f32) {
+    reg st, x, y, z, r, infl, tilt, gain
+    const.f32 x, 4.4
+    const.f32 y, 2.0
+    const.f32 z, -2.0
+    const.f32 r, 0.85
+    call engine.shader.set4(s_name, s_name.len, 0, x, y, z, r) -> st
+    const.f32 infl, 3.6
+    const.f32 tilt, -0.30
+    const.f32 gain, 1.0
+    call engine.shader.set4(s_name, s_name.len, 1, t, infl, tilt, gain) -> st
+    ret
+}
+
+fn log_denied_once() {
+    reg w
+    global.get w, warned
+    br_if w, done
+    const.i32 w, 1
+    global.set warned, w
+    call engine.log.warn(s_denied, s_denied.len)
+done:
+    ret
+}
+
+export fn init() {
+    reg st, cur, is_denied, is_ready, is_pending, flag, t
+    const.f32 t, 0.0
+    global.set phase, t
+    const.i32 flag, 0
+    global.set active, flag
+    global.set warned, flag
+
+    call write_params(t)
+    call engine.shader.enable(s_name, s_name.len) -> st
+
+    i32.eq is_denied, st, 4
+    br_if is_denied, denied
+    i32.eq is_ready, st, 0
+    i32.eq is_pending, st, 1
+    i32.or flag, is_ready, is_pending
+    br_ifz flag, unavailable
+
+    call engine.shader.status(s_name, s_name.len) -> cur
+    i32.eq is_denied, cur, 4
+    br_if is_denied, denied
+    const.i32 flag, 1
+    global.set active, flag
+    call engine.log.info(s_enabled, s_enabled.len)
+    ret
+
+denied:
+    call log_denied_once()
+    ret
+
+unavailable:
+    const.i32 flag, 1
+    global.set warned, flag
+    call engine.log.warn(s_unavail, s_unavail.len)
+    ret
+}
+
+export fn frame(dt: f32) {
+    reg on, st, is_denied, bad, p, step, infl, tilt, gain
+    global.get on, active
+    br_ifz on, done
+
+    call engine.shader.status(s_name, s_name.len) -> st
+    i32.eq is_denied, st, 4
+    br_if is_denied, denied
+    i32.gt_s bad, st, 1
+    br_if bad, stop
+
+    f32.lt bad, dt, 0.0
+    br_ifz bad, clamp_hi
+    const.f32 dt, 0.0
+clamp_hi:
+    f32.gt bad, dt, 0.1
+    br_ifz bad, advance
+    const.f32 dt, 0.1
+advance:
+    global.get p, phase
+    f32.mul step, dt, 0.65
+    f32.add p, p, step
+    global.set phase, p
+
+    const.f32 infl, 3.6
+    const.f32 tilt, -0.30
+    const.f32 gain, 1.0
+    call engine.shader.set4(s_name, s_name.len, 1, p, infl, tilt, gain) -> st
+done:
+    ret
+
+denied:
+    call log_denied_once()
+stop:
+    const.i32 on, 0
+    global.set active, on
+    ret
+}
