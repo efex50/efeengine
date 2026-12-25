@@ -29,7 +29,7 @@ The module graph is a DAG; an arrow means "imports".
 | `plugin/playback.rs` | the system that advances `AnimationPlayer` | assets, components, prepare | preparation and plugin |
 | `prepare/**` | `prepare_view`, `PrepareScratch`; `batches` (expand, sort, batch), `cull` (`Frustum`), `lights` (selection), `shadow` (the light's box), `pose` (`PoseBuilder`, `clip_time`) | components, contract | preparation and plugin |
 | `tests/prepare*.rs`, `tests/plugin*.rs` | | | preparation and plugin |
-| `gpu/**`, `shaders/**` | `ForwardRenderer`, caches, targets, WGSL | contract, settings, prepare | GPU |
+| `gpu/**`, `shaders/**` | `ForwardRenderer`, caches, targets, custom shader pipelines (`gpu/custom.rs`), post-processing targets (`gpu/post.rs`), WGSL | contract, settings, prepare, shader | GPU |
 | `tests/gpu*.rs` | | | GPU |
 
 The "contract" files are shared: a change there is kept additive and reported. New submodules go inside the owner's directory and need no `lib.rs` change. A new
@@ -239,6 +239,21 @@ colours and intensities linear.
   skinned vertex. The shadow pass uses the same bound.
 - Static geometry keeps its 48-byte vertex; joints and weights are a second stream (24 bytes,
   locations 11 and 12).
+- **Custom shaders (`shader-registry`):** `ShaderFrame` carries a weak `ShaderReporter` back to
+  `ShaderRegistry` so the renderer reports `Ready` / `Pipeline` and purges removed ids without
+  owning a strong cycle or altering `plugin.rs`. Intermediate targets (colour A, sampled depth,
+  lazy colour B) live in `gpu/post.rs`, keyed per window, size and format and charged alongside
+  shader parameter uniform regions against `max_gpu_bytes`. Without `shader-registry`, or with no
+  ready effect, the render path and allocations are unchanged. Custom pipelines compile via safe
+  `create_shader_module` inside `Internal`/`OutOfMemory`/`Validation` error scopes popped at once,
+  polled non-blocking via `Waker::noop()` (no `Send` bound, works on native and wasm). At most one
+  new untrusted compilation starts per frame; failed `(id, revision)` pairs are never retried.
+  `Residency` reports `custom_pipelines` and `post_targets`. Skinned meshes with a custom material
+  override fall back to the built-in material with a one-shot warning. Note: `naga 30.0.2`'s GLSL
+  backend rejects `textureLoad` (and `textureSampleLevel`) on `texture_depth_2d`, so GL/WebGL2
+  effects that read depth currently fail cleanly to `ShaderStatus::Pipeline` unless ABI v1 switches
+  `scene_depth` to `texture_2d<f32>` (`Float { filterable: false }`), which is verified to work on
+  both Vulkan and GL.
 
 ## Plugin, extraction and preparation
 

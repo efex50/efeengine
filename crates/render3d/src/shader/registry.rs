@@ -1,7 +1,8 @@
 //! Thread-safe, browser-safe shader registry (design sections 2, 5, 7 and 9).
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError, Weak};
 
 use efeengine_core::scripting::ModuleId;
 
@@ -97,6 +98,70 @@ impl Default for RegistryState {
     }
 }
 
+/// Weak feedback channel carried in [`ShaderFrame`] so the renderer can report compilation
+/// results and purge removed shaders without owning a strong reference cycle to the registry.
+#[derive(Clone)]
+pub(crate) struct ShaderReporter(Weak<Mutex<RegistryState>>);
+
+impl fmt::Debug for ShaderReporter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ShaderReporter")
+    }
+}
+
+impl ShaderReporter {
+    pub(crate) fn report_status(&self, id: ShaderId, revision: u64, status: ShaderStatus) -> bool {
+        if !matches!(status, ShaderStatus::Ready | ShaderStatus::Pipeline | ShaderStatus::Unsupported) {
+            return false;
+        }
+        let Some(inner) = self.0.upgrade() else { return false };
+        let mut state = lock_state(&inner);
+        report_status_in(&mut state, id, revision, status)
+    }
+
+    pub(crate) fn is_live(&self, id: ShaderId, revision: u64) -> bool {
+        let Some(inner) = self.0.upgrade() else { return false };
+        let state = lock_state(&inner);
+        state.entries.get(&id).is_some_and(|e| e.revision == revision)
+    }
+}
+
+// Never blocks in the OS: a contended std `Mutex` waits with `Atomics.wait`, which throws on
+// the browser main thread. Sections only update small in-memory maps; never validate, log or
+// call wgpu while holding this lock.
+fn lock_state(inner: &Mutex<RegistryState>) -> MutexGuard<'_, RegistryState> {
+    loop {
+        match inner.try_lock() {
+            Ok(g) => return g,
+            Err(TryLockError::Poisoned(e)) => return e.into_inner(),
+            Err(TryLockError::WouldBlock) => std::hint::spin_loop(),
+        }
+    }
+}
+
+fn report_status_in(state: &mut RegistryState, id: ShaderId, revision: u64, status: ShaderStatus) -> bool {
+    let supported = state.supported;
+    let Some(entry) = state.entries.get_mut(&id) else {
+        return false;
+    };
+    if entry.revision != revision || !entry.is_authorized() {
+        return false;
+    }
+    if !supported && status == ShaderStatus::Ready {
+        return false;
+    }
+    let was_visible = entry.visible_in_snapshot(supported);
+    entry.prepared = Some(status);
+    if entry.enabled && supported && !matches!(entry.kind, ShaderKind::Compute) {
+        entry.status = status;
+    }
+    let now_visible = entry.visible_in_snapshot(supported);
+    if was_visible != now_visible {
+        state.dirty = true;
+    }
+    true
+}
+
 impl ShaderRegistry {
     pub fn with_limits(limits: ShaderLimits) -> Self {
         Self { inner: Arc::new(Mutex::new(RegistryState::default())), limits }
@@ -106,17 +171,8 @@ impl ShaderRegistry {
         self.limits
     }
 
-    // Never blocks in the OS: a contended std `Mutex` waits with `Atomics.wait`, which throws on
-    // the browser main thread. Sections only update small in-memory maps; never validate, log or
-    // call wgpu while holding this lock.
     fn lock(&self) -> MutexGuard<'_, RegistryState> {
-        loop {
-            match self.inner.try_lock() {
-                Ok(g) => return g,
-                Err(TryLockError::Poisoned(e)) => return e.into_inner(),
-                Err(TryLockError::WouldBlock) => std::hint::spin_loop(),
-            }
-        }
+        lock_state(&self.inner)
     }
 
     /// Register a trusted plugin shader. Validation runs outside the registry lock.
@@ -485,26 +541,7 @@ impl ShaderRegistry {
             return false;
         }
         let mut state = self.lock();
-        let supported = state.supported;
-        let Some(entry) = state.entries.get_mut(&id) else {
-            return false;
-        };
-        if entry.revision != revision || !entry.is_authorized() {
-            return false;
-        }
-        if !supported && status == ShaderStatus::Ready {
-            return false;
-        }
-        let was_visible = entry.visible_in_snapshot(supported);
-        entry.prepared = Some(status);
-        if entry.enabled && supported && !matches!(entry.kind, ShaderKind::Compute) {
-            entry.status = status;
-        }
-        let now_visible = entry.visible_in_snapshot(supported);
-        if was_visible != now_visible {
-            state.dirty = true;
-        }
-        true
+        report_status_in(&mut state, id, revision, status)
     }
 
     /// Mark whether the active renderer supports custom shaders (`false` for SDL mode).
@@ -575,6 +612,7 @@ impl ShaderRegistry {
             ))
         });
         frame.effects = effects.into_iter().map(|(_, entry)| entry.to_draw()).collect();
+        frame.reporter = Some(ShaderReporter(Arc::downgrade(&self.inner)));
 
         let arc = Arc::new(frame);
         state.cached_frame = Arc::clone(&arc);

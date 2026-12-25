@@ -190,6 +190,34 @@ fn cross_fade(cx: &mut Ctx<'_>) {
 `speed` scales or reverses the clip, `looping: 0` stops on the last pose and sets `playing` to 0,
 and `playing: 0` with a `time` holds a pose.
 
+## Custom shaders (`shader-registry`)
+
+Enable the `shader-registry` feature (or `shader-mods` for mod packages) to register custom
+materials and full-screen post-processing effects via `ShaderRegistry`.
+
+- **Effects** run after the forward and sky passes and before 2D/UI, sorted by
+  `(order, stable_owner_name, local_name)`. With one ready effect the scene renders into an
+  `Rgba8UnormSrgb` colour target `A` plus a sampled `Depth32Float` buffer and the effect writes
+  directly to the window target; additional effects lazily allocate `B` and ping-pong while every
+  effect reads the original scene depth. Targets are charged to `frame.max_gpu_bytes`; if they
+  cannot fit or exceed device dimensions, the renderer draws directly and logs once.
+- **Materials** replace the forward pipeline for draws whose standalone `MaterialHandle` id is in
+  `ShaderFrame::materials`, using group 0 (`View`), group 1 (`Material` and textures) and group 2
+  (`Params`). When no vertex entry is given, the engine's `vs_main` is used. Shadows are still cast
+  by the engine caster. Skinned meshes, pending shaders and failed pipelines fall back to the
+  built-in material.
+- **Compilation and parameters:** pipelines are created through safe `create_shader_module` inside
+  `Internal`, `OutOfMemory` and `Validation` wgpu error scopes, popped immediately and polled
+  without blocking (native and wasm). At most one untrusted compilation starts per frame. Failed
+  revisions are reported as `ShaderStatus::Pipeline` and not retried until re-registered or given a
+  new revision. Parameter updates write only that shader's distinct uniform region and never create
+  pipelines. `ForwardRenderer::residency()` exposes `custom_pipelines` and `post_targets`.
+- **GL / WebGL2 depth-read note:** in wgpu/naga 30.0.2, the GLSL backend rejects `textureLoad` (and
+  cannot compile `textureSampleLevel`) on `texture_depth_2d`, so effects that read `scene_depth`
+  under ABI v1 report `ShaderStatus::Pipeline` and fall back to direct drawing on GL/WebGL2.
+  Vulkan reads depth normally; portable GL/WebGL2 depth reads require `texture_2d<f32>` bound as
+  unfilterable float (`TextureSampleType::Float { filterable: false }`).
+
 ## What a file may hold
 
 Triangle meshes, metallic-roughness materials and `KHR_materials_unlit`, PNG textures embedded in
