@@ -7,13 +7,10 @@ use efeengine_core::prelude::*;
 use efeengine_render3d::AnimationPlayer;
 
 use crate::camera;
-use crate::look::{ENEMY_WALK, Look, PLAYER_IDLE, PLAYER_RUN};
+use crate::look::{ENEMY_WALK, ENEMY_WALK_SPEED, Look, PLAYER_IDLE, PLAYER_RUN, PLAYER_RUN_SPEED};
 use crate::rules::Sim;
 use crate::session::Session;
 
-// The speeds, in m/s, at which the clips play at their own pace.
-pub const PLAYER_RUN_FIT_SPEED: f32 = 4.6;
-pub const ENEMY_WALK_FIT_SPEED: f32 = 1.8;
 /// Slower than this the player stands.
 const MOVING: f32 = 0.5;
 const BLEND_SECONDS: f32 = 0.15;
@@ -97,13 +94,13 @@ pub(crate) fn sync(cx: &mut Ctx<'_>) {
             blend_to(anim, if speed > MOVING { PLAYER_RUN } else { PLAYER_IDLE }, dt);
         }
         let running = anim.clip == PLAYER_RUN || (anim.blend > 0.0 && anim.blend_clip == PLAYER_RUN);
-        anim.speed = if running { (speed / PLAYER_RUN_FIT_SPEED).clamp(0.4, 1.4) } else { 1.0 };
+        anim.speed = if running { (speed / PLAYER_RUN_SPEED).clamp(0.4, 1.4) } else { 1.0 };
     }
     for (enemy, &entity) in sim.enemies.iter().zip(&view.enemies) {
         if let Ok((t, anim)) = world.query_one_mut::<(&mut Transform3D, &mut AnimationPlayer)>(entity) {
             *t = standing(enemy.pos(), 0.0, enemy.yaw);
             anim.playing = u32::from(playing);
-            anim.speed = (enemy.speed.abs() / ENEMY_WALK_FIT_SPEED).max(0.4);
+            anim.speed = (enemy.speed.abs() / ENEMY_WALK_SPEED).max(0.4);
         }
     }
 

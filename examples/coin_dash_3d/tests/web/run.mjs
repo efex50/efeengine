@@ -3,7 +3,9 @@
 //
 //   cd examples/coin_dash_3d/tests/web && npm install && node run.mjs
 //
-// COIN_NO_BUILD=1 reuses the last web build; COIN_SHOTS=DIR is where the screenshots go.
+// It prints the time until the menu is up and the frame times (median and 95th percentile).
+// COIN_NO_BUILD=1 reuses the last web build; COIN_SHOTS=DIR is where the screenshots go;
+// COIN_GPU=1 renders on the machine's GPU instead of SwiftShader.
 import { execFileSync } from "node:child_process"
 import { mkdirSync } from "node:fs"
 import { dirname, join } from "node:path"
@@ -21,10 +23,27 @@ if (!process.env.COIN_NO_BUILD) {
 
 const site = await serve(join(root, "dist/coin_dash_3d"))
 site.state.graphicsBackend = "webgl"
-const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] })
+const renderer = process.env.COIN_GPU ? ["--use-angle=gl-egl", "--enable-gpu"] : ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
+const browser = await chromium.launch({ args: [...renderer, "--ignore-gpu-blocklist"] })
 const failures = []
 
 const check = (ok, what) => { if (!ok) throw new Error(what) }
+
+/** Median and 95th percentile of the time between frames, over three seconds. */
+const frameTimes = (page) => page.evaluate(() => new Promise((resolve) => {
+    const gaps = []
+    let first, last
+    const frame = (now) => {
+        if (last !== undefined) gaps.push(now - last)
+        first ??= now
+        last = now
+        if (now - first < 3000) return requestAnimationFrame(frame)
+        gaps.sort((a, b) => a - b)
+        const at = (q) => gaps[Math.floor(q * (gaps.length - 1))].toFixed(1)
+        resolve(`frame ${at(0.5)} ms median, ${at(0.95)} ms p95`)
+    }
+    requestAnimationFrame(frame)
+}))
 
 /** A page of the game in `context` with the log it wrote, up and in the wanted package. */
 async function open(context, query, variant) {
@@ -33,6 +52,7 @@ async function open(context, query, variant) {
     page.on("console", (m) => log.push(`${m.type()}: ${m.text()}`))
     page.on("pageerror", (e) => log.push(`pageerror: ${e.message}`))
     page.on("crash", () => log.push("pageerror: the page crashed"))
+    const started = Date.now()
     await page.goto(`${site.url}?lang=en&${query}`)
     const until = async (pattern, ms = 120_000) => {
         const end = Date.now() + ms
@@ -58,14 +78,17 @@ async function open(context, query, variant) {
             await page.waitForTimeout(50)
         }
     }
-    return { page, log, until, at }
+    /** Milliseconds from navigation until now. */
+    const since = () => Date.now() - started
+    return { page, log, until, at, since }
 }
 
 const SCENARIOS = {
     async desktop(context, shot, variant) {
-        const { page, log, until, at } = await open(context, "trace=1", variant)
+        const { page, log, until, at, since } = await open(context, "trace=1", variant)
         const play = page.getByRole("button", { name: "Play" })
         await play.waitFor()
+        console.log(`  menu up after ${since()} ms`)
         await page.waitForTimeout(1000)
         await shot(page, "menu")
         await play.click()
@@ -77,6 +100,7 @@ const SCENARIOS = {
         const [x1] = await at()
         check(x1 > x0 + 1, `D moved the player from ${x0} to ${x1}`)
         await shot(page, "moved")
+        console.log(`  desktop 960x600: ${await frameTimes(page)}`)
         await page.keyboard.press("Escape")
         await page.getByRole("button", { name: "Resume" }).waitFor()
         await shot(page, "paused")
@@ -96,6 +120,7 @@ const SCENARIOS = {
         await finger("touchEnd")
         const [x1] = await at()
         check(x1 < x0 - 1, `the stick moved the player from ${x0} to ${x1}`)
+        console.log(`  phone 390x844 at 2x: ${await frameTimes(page)}`)
         await page.getByRole("button", { name: "Pause" }).tap()
         await page.getByRole("button", { name: "Resume" }).waitFor()
         return log

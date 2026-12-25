@@ -14,7 +14,7 @@ fn hud(cx: &ViewCx) -> El<Msg> {
     let best = cx.res::<Settings>().map_or(0, |s| s.best);
     column![
         text(format!("{}: {}", w.score, s.sim.score)).key("score").font_size(22.0).bold(true),
-        text(format!("{}: {}   {}: {}", w.round, s.sim.round, w.coins, s.sim.coins.len())).key("round").font_size(14.0),
+        text(format!("{}: {}  ·  {}: {}", w.round, s.sim.round, w.coins, s.sim.coins.len())).key("round").font_size(14.0),
         text(format!("{}: {}", w.best, best)).class("muted").key("best").font_size(14.0),
     ]
     .class("panel")

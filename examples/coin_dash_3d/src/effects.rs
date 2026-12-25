@@ -13,6 +13,8 @@ use crate::view::{SHAKE, View};
 const SPARKS: u32 = 10;
 const SPARK_LIFE: f32 = 0.55;
 const GRAVITY: f32 = 9.0;
+/// The model is tiny from this far up.
+const SPARK_SCALE: f32 = 1.8;
 const BANNER_SECONDS: f32 = 1.8;
 
 pub struct Spark {
@@ -92,7 +94,7 @@ pub(crate) fn update(cx: &mut Ctx<'_>) {
         spark.age += dt;
         spark.velocity.y -= GRAVITY * dt;
         t.position = (Vec3::from_array(t.position) + spark.velocity * dt).to_array();
-        t.scale = [(1.0 - spark.age / SPARK_LIFE).max(0.0); 3];
+        t.scale = [SPARK_SCALE * (1.0 - spark.age / SPARK_LIFE).max(0.0); 3];
         if spark.age >= SPARK_LIFE {
             dead.push(entity);
         }

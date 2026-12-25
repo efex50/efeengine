@@ -41,7 +41,7 @@ fn screen(title: &str, body: El<Msg>) -> El<Msg> {
 }
 
 fn wide(b: El<Msg>) -> El<Msg> {
-    b.width(Size::Fill)
+    b.width(Size::Fill).text_align(TextAlign::Center)
 }
 
 fn sound_button(cx: &ViewCx) -> El<Msg> {
