@@ -4,22 +4,12 @@
 
 use std::collections::HashMap;
 
-use efevm::{ApiIndex, Export, ExportKind, FuncType, Function, FunctionBuilder, Names, Op, ValType};
+use efevm::{Export, ExportKind, FuncType, Function, FunctionBuilder, Names, Op, ValType};
 
 use crate::abi::{self, RootMaps};
 use crate::check::{Checked, ConstValue, Type};
 use crate::codegen::Shared;
-use crate::compile::{CompileOptions, CompiledBuke, compile_with_mode, internal_error};
-use crate::diag::{BukeError, Diagnostic, Span};
-
-/// Compiles a standalone Buke program exporting `$main: () -> i32`.
-///
-/// Rejects engine-only entry points (`frame`), `@script`, mod decorators (`@component`,
-/// `@event`, `@provide`), required `main` parameters, and non-`int`/`Any` declared `main` return
-/// types.
-pub fn compile_standalone(src: &str, file_name: &str, api: &ApiIndex) -> Result<CompiledBuke, BukeError> {
-    compile_with_mode(src, file_name, api, &CompileOptions::default(), true)
-}
+use crate::diag::{BukeError, Diagnostic, Span, internal_error};
 
 /// Checks standalone-only restrictions on the checked program before codegen.
 pub(crate) fn validate(src: &str, ck: &Checked, mod_id: Option<&str>) -> Result<(), BukeError> {

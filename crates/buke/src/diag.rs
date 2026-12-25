@@ -172,6 +172,11 @@ impl BukeError {
     }
 }
 
+/// An error of the compiler itself, not of the source.
+pub(crate) fn internal_error(src: &str, msg: impl std::fmt::Display) -> BukeError {
+    BukeError::compile(src, vec![Diagnostic::error(Span::default(), format!("internal compiler error: {msg}"))])
+}
+
 impl fmt::Display for BukeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

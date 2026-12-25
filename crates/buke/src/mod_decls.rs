@@ -14,12 +14,60 @@
 //!   results to trailing `__buke_out_*` parameters.
 
 use crate::ast::{AbiTy, Program, RecordInfo};
-use crate::compile::{ComponentDecl, ComponentFieldDecl};
 use crate::diag::{Diagnostic, Span};
 use crate::structs::{PROVIDE_SCRATCH, PROVIDE_SCRATCH_CAP, is_canonical_wire_vec, same_struct_layout, wire_vec_desc};
 use efevm::api::fnv1a32;
+use efevm::api::json::Value;
 use efevm::{ApiIndex, ApiType, EventDesc, Interface, NamespaceInfo, Param, Prim, Provide, ProvidedEvent, StructDesc};
 use std::collections::BTreeSet;
+
+/// One field of a [`ComponentDecl`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ComponentFieldDecl {
+    pub name: String,
+    /// The `type` string of `mod.toml` (`i32`, `f32`, `entity`, ...).
+    pub prim_name: String,
+    /// 1, or N for a `VecN`.
+    pub count: u32,
+    pub doc: String,
+}
+
+/// One `@component` class.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ComponentDecl {
+    /// The class name, without the `mod:<id>/` prefix.
+    pub name: String,
+    pub tracked: bool,
+    /// The class docstring, or empty.
+    pub doc: String,
+    pub fields: Vec<ComponentFieldDecl>,
+}
+
+impl ComponentDecl {
+    /// One entry of `meta.component`, as `efemod::components::parse_components_raw` reads it.
+    pub fn to_json_value(&self) -> Value {
+        let s = |v: &str| Value::Str(v.to_string());
+        let pair = |k: &str, v: Value| (k.to_string(), v);
+        let fields = self
+            .fields
+            .iter()
+            .map(|f| {
+                Value::Obj(vec![
+                    pair("name", s(&f.name)),
+                    pair("type", s(&f.prim_name)),
+                    pair("count", Value::Num(f.count.to_string())),
+                    pair("doc", s(&f.doc)),
+                ])
+            })
+            .collect();
+        Value::Obj(vec![
+            pair("name", s(&self.name)),
+            pair("doc", s(&self.doc)),
+            pair("tracked", Value::Bool(self.tracked)),
+            pair("fields", Value::Arr(fields)),
+        ])
+    }
+}
 
 fn layout(r: &RecordInfo, owner: &str) -> Result<StructDesc, String> {
     let fields: Vec<(String, Prim, u32, String)> = r.fields.iter().map(|f| (f.name.clone(), f.prim, f.count, String::new())).collect();

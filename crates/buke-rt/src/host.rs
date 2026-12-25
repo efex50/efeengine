@@ -4,11 +4,12 @@ use std::sync::Arc;
 
 use buke::abi::RootMaps;
 use buke::metadata::RuntimeMeta;
-use efevm::{ApiType as T, Args, Caller, Exit, FiberId, HostFn, HostOk, HostRegistry, Instance, RegistryError, Results, Trap};
+use efevm::{ApiType as T, Args, Caller, HostFn, HostOk, HostRegistry, RegistryError, Results, Trap};
 
-use crate::api::NS;
-use crate::gc::gc_at_yield;
 use crate::heap::BukeHeap;
+
+/// Namespace name of the Buke runtime host functions.
+pub const NS: &str = "buke";
 
 pub(crate) type R<T> = Result<T, Trap>;
 pub(crate) type Params<'a> = &'a [(&'a str, T)];
@@ -138,35 +139,4 @@ where
         res.set_bool(0, v)?;
         Ok(ok)
     })
-}
-
-/// Resumes `fiber` until it exits for a reason other than a pending GC yield on `BukeHost`'s
-/// heap, collecting (or skipping when root maps are incomplete) at each GC yield and charging the
-/// collection cost to `budget`.
-///
-/// Any other `Exit::Yield` stops the loop and is returned unchanged. If a collection consumes the
-/// remaining budget, the fiber is not resumed again (resuming with budget 0 after a host call
-/// leaves `pc` off a block leader, so the interpreter would run the rest of the block for free)
-/// and `Exit::OutOfBudget` is returned.
-pub fn drive_gc<H: BukeHost>(
-    inst: &mut Instance<H>,
-    fiber: FiberId,
-    host: &mut H,
-    budget: u64,
-    mut extra_roots: impl FnMut(&H) -> Vec<u64>,
-) -> (Exit, u64) {
-    let (mut exit, mut units) = inst.resume_units(fiber, host, budget);
-    while matches!(exit, Exit::Yield) {
-        let Some(cost) = gc_at_yield(inst, fiber, host, &mut extra_roots) else { break };
-        units = units.saturating_add(cost);
-        let remaining = budget.saturating_sub(units);
-        if remaining == 0 {
-            exit = Exit::OutOfBudget;
-            break;
-        }
-        let (e, u) = inst.resume_units(fiber, host, remaining);
-        exit = e;
-        units = units.saturating_add(u);
-    }
-    (exit, units)
 }

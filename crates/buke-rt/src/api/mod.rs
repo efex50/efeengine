@@ -17,9 +17,8 @@ mod value;
 use efevm::{HostRegistry, RegistryError};
 
 use crate::host::BukeHost;
+pub use crate::host::NS;
 
-/// Namespace name of the Buke runtime host functions.
-pub const NS: &str = "buke";
 /// Namespace version of the Buke runtime host functions.
 pub const NS_VERSION: u32 = 1;
 /// Default namespace owner for standalone hosts (the engine registers with `"engine"`).

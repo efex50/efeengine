@@ -5,10 +5,10 @@ use crate::check::{Checked, Type};
 use crate::codegen::{
     self, ABS_FUNC_FLAG, DATA_BASE, FuncOut, IMPORT_FLAG, ImportSet, LinkPlan, Shared, emit_class_meta, pre_intern_class_meta,
 };
-use crate::diag::{BukeError, Diagnostic, Span};
+use crate::diag::{BukeError, Diagnostic, internal_error};
 use crate::metadata::{CallTarget, DebugInfo, RuntimeMeta};
 use crate::mod_decls;
-use efevm::api::json::Value;
+pub use crate::mod_decls::{ComponentDecl, ComponentFieldDecl};
 use efevm::{
     ApiIndex, ApiRef, DataSegment, Export, ExportKind, FuncLines, Global, Import, Lines, MemoryType, Module, ModuleData, Names, Op,
     PAGE_SIZE, ValType,
@@ -41,58 +41,6 @@ pub struct CompileOptions {
     /// The id of the mod the module belongs to; `None` for a game script. `@component`,
     /// `@event` and `@provide` need it.
     pub mod_id: Option<String>,
-}
-
-/// One field of a [`ComponentDecl`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ComponentFieldDecl {
-    pub name: String,
-    /// The `type` string of `mod.toml` (`i32`, `f32`, `entity`, ...).
-    pub prim_name: String,
-    /// 1, or N for a `VecN`.
-    pub count: u32,
-    pub doc: String,
-}
-
-/// One `@component` class.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ComponentDecl {
-    /// The class name, without the `mod:<id>/` prefix.
-    pub name: String,
-    pub tracked: bool,
-    /// The class docstring, or empty.
-    pub doc: String,
-    pub fields: Vec<ComponentFieldDecl>,
-}
-
-impl ComponentDecl {
-    /// One entry of `meta.component`, as `efemod::components::parse_components_raw` reads it.
-    pub fn to_json_value(&self) -> Value {
-        let s = |v: &str| Value::Str(v.to_string());
-        let pair = |k: &str, v: Value| (k.to_string(), v);
-        let fields = self
-            .fields
-            .iter()
-            .map(|f| {
-                Value::Obj(vec![
-                    pair("name", s(&f.name)),
-                    pair("type", s(&f.prim_name)),
-                    pair("count", Value::Num(f.count.to_string())),
-                    pair("doc", s(&f.doc)),
-                ])
-            })
-            .collect();
-        Value::Obj(vec![
-            pair("name", s(&self.name)),
-            pair("doc", s(&self.doc)),
-            pair("tracked", Value::Bool(self.tracked)),
-            pair("fields", Value::Arr(fields)),
-        ])
-    }
-}
-
-pub(crate) fn internal_error(src: &str, msg: impl std::fmt::Display) -> BukeError {
-    BukeError::compile(src, vec![Diagnostic::error(Span::default(), format!("internal compiler error: {msg}"))])
 }
 
 /// Resolves the placeholder call operands emitted by the code generator: import keys to final
@@ -140,7 +88,16 @@ pub fn compile_with(src: &str, file_name: &str, api: &ApiIndex, opts: &CompileOp
     compile_with_mode(src, file_name, api, opts, false)
 }
 
-/// Shared entry point for [`compile_with`] and [`crate::standalone::compile_standalone`].
+/// Compiles a standalone Buke program exporting `$main: () -> i32`.
+///
+/// Rejects engine-only entry points (`frame`), `@script`, mod decorators (`@component`,
+/// `@event`, `@provide`), required `main` parameters, and non-`int`/`Any` declared `main` return
+/// types.
+pub fn compile_standalone(src: &str, file_name: &str, api: &ApiIndex) -> Result<CompiledBuke, BukeError> {
+    compile_with_mode(src, file_name, api, &CompileOptions::default(), true)
+}
+
+/// Shared entry point for [`compile_with`] and [`compile_standalone`].
 pub(crate) fn compile_with_mode(
     src: &str,
     file_name: &str,

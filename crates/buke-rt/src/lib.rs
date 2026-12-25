@@ -54,6 +54,7 @@
 )]
 
 pub mod api;
+pub mod drive;
 pub mod gc;
 pub mod heap;
 pub mod host;
@@ -65,15 +66,16 @@ mod tests;
 
 pub use api::{DEFAULT_OWNER, NS, NS_VERSION, register, register_with_owner};
 pub use buke::abi::*;
+pub use drive::{DriveOutcome, drive_gc, resume_buke};
 pub use gc::{gather_all_roots, gather_roots, gc_at_yield};
 pub use heap::{BukeHeap, BukeQuota, BukeStats, ClassEntry, ClassTables, DictEntry, DictKey, DictObj, HeapObj, InspectTarget, OUTPUT_CAP};
-pub use host::{BukeHost, drive_gc};
+pub use host::BukeHost;
 pub use inspect::{
     InspectedChild, InspectedValue, MAX_INSPECT_BYTES, MAX_INSPECT_CHILDREN, MAX_INSPECT_DEPTH, inspect_global, inspect_global_with_debug,
     inspect_local, inspect_local_with_debug, inspect_location, inspect_location_with_debug, inspect_unavailable, inspect_value,
 };
 pub use task::{
     ActiveTask, DEFAULT_MAX_MODULE_TASK_REGS, DEFAULT_MAX_RESUMES_PER_FRAME, DEFAULT_MAX_TASK_FRAMES, DEFAULT_MAX_TASK_REGS,
-    DEFAULT_MAX_TASKS, DriveOutcome, ExecPerm, ExecutionContext, QueuedSpawn, ReadyItem, Suspend, TaskLimits, TaskOwner, TaskState,
-    WaitingFiber, Wake, compute_sleep_wake, resume_buke,
+    DEFAULT_MAX_TASKS, ExecPerm, ExecutionContext, QueuedSpawn, ReadyItem, Suspend, TaskLimits, TaskOwner, TaskState, WaitingFiber, Wake,
+    compute_sleep_wake,
 };

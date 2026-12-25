@@ -47,10 +47,20 @@ use crate::abi;
 use crate::ast::*;
 use crate::check::{Checked, ConstValue, LocalInfo, Type};
 use crate::diag::{Diagnostic, Span};
-use crate::repl::ReplHost;
 use crate::structs::{self, StructLayout};
 use efevm::{ApiIndex, EventRef, FuncType, Function, FunctionBuilder, HostFn, Label, LineEntry, Op, ValType};
 use std::collections::{BTreeSet, HashMap};
+
+/// What the compiler needs from the engine side of a session. Both handles are pinned heap
+/// objects (GC roots for the lifetime of the session) and are baked into the code as
+/// constants.
+pub trait ReplHost {
+    /// The session dict (a `Dict` handle as NaN-box bits).
+    fn session_dict(&mut self) -> u64;
+    /// A pinned `str` object with this text (NaN-box bits). Used for dict keys and string
+    /// literals.
+    fn intern_str(&mut self, s: &str) -> u64;
+}
 
 /// Start of the 8 KiB string bridge buffer for `engine.*` string arguments.
 pub const BRIDGE_PTR: i64 = 0x2500;

@@ -11,27 +11,21 @@
 //! with the right arity, and called with `call_indirect`.
 
 use crate::abi::RootMaps;
-use crate::check::SessionEnv;
+use crate::ast::StmtKind;
+use crate::check::{self, Checked, SessionEnv};
 use crate::codegen::{
     self, FuncOut, ImportSet, LinkPlan, PriorClassLinks, ReplCx, Shared, TypeTable, emit_class_meta, pre_intern_class_meta,
 };
-use crate::compile::{add_sites, api_ref, internal_error, patch_calls};
-use crate::diag::{BukeError, Diagnostic};
+use crate::compile::{add_sites, api_ref, patch_calls};
+use crate::diag::{BukeError, Diagnostic, Span, internal_error};
 use crate::metadata::{CallTarget, DebugInfo, RuntimeMeta, TargetId};
+use crate::parser;
+use crate::prelude::{PRELUDE_SORT_HELPER, PRELUDE_SRC, is_public};
 use efevm::{ApiIndex, EventRef, Export, ExportKind, FuncLines, Function, Import, Lines, MemoryType, Module, ModuleData, Names};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// What the compiler needs from the engine side of a session. Both handles are pinned heap
-/// objects (GC roots for the lifetime of the session) and are baked into the code as
-/// constants.
-pub trait ReplHost {
-    /// The session dict (a `Dict` handle as NaN-box bits).
-    fn session_dict(&mut self) -> u64;
-    /// A pinned `str` object with this text (NaN-box bits). Used for dict keys and string
-    /// literals.
-    fn intern_str(&mut self, s: &str) -> u64;
-}
+pub use crate::codegen::ReplHost;
 
 /// The result of one successful input.
 pub struct ReplUnit {
@@ -46,6 +40,40 @@ pub struct ReplUnit {
     /// The export that runs this input: `$repl_eval_<k>: () -> (i64)`; it returns the boxed
     /// value of the last expression statement, or null.
     pub export: String,
+}
+
+/// Compiles and checks the full prelude in file mode for one-time REPL installation.
+///
+/// Marks `map`, `filter` and `sorted` as value functions so the linker emits uniform `$dyn`
+/// trampolines for them in the session function table.
+fn check_full_prelude(api: &ApiIndex) -> Result<Checked, Diagnostic> {
+    let parsed = parser::parse(PRELUDE_SRC);
+    if let Some(d) = parsed.diagnostics.into_iter().find(Diagnostic::is_error) {
+        return Err(Diagnostic::error(Span::default(), format!("internal compiler error in prelude: {}", d.message)));
+    }
+    let (mut ck, diags) = check::check_program(parsed.program, api, None);
+    if let Some(d) = diags.into_iter().find(Diagnostic::is_error) {
+        return Err(Diagnostic::error(Span::default(), format!("internal compiler error in prelude: {}", d.message)));
+    }
+    for f in &mut ck.funcs {
+        let decl_idx = ck.prelude_decls.len();
+        if let Some(StmtKind::Func(d)) = ck.program.stmts.get(f.stmt).map(|s| &s.kind) {
+            ck.prelude_decls.push(d.clone());
+        }
+        f.stmt = decl_idx;
+        f.is_prelude = true;
+    }
+    for c in &mut ck.closures {
+        c.is_prelude = true;
+    }
+    ck.prelude_sort_func = ck.funcs.iter().position(|f| f.name == PRELUDE_SORT_HELPER).map(crate::num::u32_of);
+    ck.uses_prelude = true;
+    for (i, f) in ck.funcs.iter().enumerate() {
+        if is_public(&f.name) {
+            ck.value_funcs.push(crate::num::u32_of(i));
+        }
+    }
+    Ok(ck)
 }
 
 #[derive(Clone)]
@@ -145,7 +173,7 @@ impl ReplCompiler {
     /// Compiles and appends `prelude.buke` once into candidate session state `st`.
     fn install_prelude(&self, st: &mut SessionState, host: &mut dyn ReplHost) -> Result<(), BukeError> {
         let wrap = |d: Diagnostic| BukeError::compile(crate::prelude::PRELUDE_SRC, vec![d]);
-        let pck = crate::prelude::check_full_for_repl(&self.api).map_err(wrap)?;
+        let pck = check_full_prelude(&self.api).map_err(wrap)?;
         let file_id = crate::num::u32_of(st.lines.files.len());
         st.lines.files.push(crate::prelude::PRELUDE_FILE_NAME.to_string());
         let session = host.session_dict();

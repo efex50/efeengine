@@ -5,10 +5,8 @@
 //! the complete prelude once under `<prelude>`.
 
 use crate::ast::{FuncDecl, StmtKind};
-use crate::check::{self, Checked};
 use crate::diag::{Diagnostic, Span};
 use crate::parser;
-use efevm::ApiIndex;
 
 /// Synthetic line-table file name assigned to embedded prelude functions.
 pub const PRELUDE_FILE_NAME: &str = "<prelude>";
@@ -46,38 +44,4 @@ pub(crate) fn parse_decls(base_id: u32) -> Result<(Vec<FuncDecl>, u32), Diagnost
         }
     }
     Ok((decls, parsed.program.node_count))
-}
-
-/// Compiles and checks the full prelude in file mode for one-time REPL installation.
-///
-/// Marks `map`, `filter` and `sorted` as value functions so the linker emits uniform `$dyn`
-/// trampolines for them in the session function table.
-pub(crate) fn check_full_for_repl(api: &ApiIndex) -> Result<Checked, Diagnostic> {
-    let parsed = parser::parse(PRELUDE_SRC);
-    if let Some(d) = parsed.diagnostics.into_iter().find(Diagnostic::is_error) {
-        return Err(Diagnostic::error(Span::default(), format!("internal compiler error in prelude: {}", d.message)));
-    }
-    let (mut ck, diags) = check::check_program(parsed.program, api, None);
-    if let Some(d) = diags.into_iter().find(Diagnostic::is_error) {
-        return Err(Diagnostic::error(Span::default(), format!("internal compiler error in prelude: {}", d.message)));
-    }
-    for f in &mut ck.funcs {
-        let decl_idx = ck.prelude_decls.len();
-        if let Some(StmtKind::Func(d)) = ck.program.stmts.get(f.stmt).map(|s| &s.kind) {
-            ck.prelude_decls.push(d.clone());
-        }
-        f.stmt = decl_idx;
-        f.is_prelude = true;
-    }
-    for c in &mut ck.closures {
-        c.is_prelude = true;
-    }
-    ck.prelude_sort_func = ck.funcs.iter().position(|f| f.name == PRELUDE_SORT_HELPER).map(crate::num::u32_of);
-    ck.uses_prelude = true;
-    for (i, f) in ck.funcs.iter().enumerate() {
-        if is_public(&f.name) {
-            ck.value_funcs.push(crate::num::u32_of(i));
-        }
-    }
-    Ok(ck)
 }

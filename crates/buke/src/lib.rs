@@ -64,11 +64,10 @@ pub mod standalone;
 pub mod structs;
 
 pub use check::{Checked, SessionEnv};
-pub use compile::{CompileOptions, CompiledBuke, ComponentDecl, ComponentFieldDecl, compile, compile_with};
+pub use compile::{CompileOptions, CompiledBuke, ComponentDecl, ComponentFieldDecl, compile, compile_standalone, compile_with};
 pub use completeness::{INDENT_WIDTH, InputStatus, check_input};
 pub use diag::{BukeError, Diagnostic, Span};
 pub use repl::{ReplCompiler, ReplHost, ReplUnit};
-pub use standalone::compile_standalone;
 
 use efevm::ApiIndex;
 
