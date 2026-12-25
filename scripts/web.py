@@ -339,17 +339,18 @@ def assemble_scripts(scripts, out, index):
 
 def finalize_pwa(out):
     """Write out/asset-manifest.json and stamp BUILD_HASH into out/sw.js (same as xtask/src/pwa.rs)."""
-    files = {}
+    files, sizes = {}, {}
     for f in out.rglob("*"):
         rel = f.relative_to(out).as_posix()
         if f.is_file() and rel not in NOT_PRECACHED:
-            files[rel] = hashlib.sha256(f.read_bytes()).hexdigest()
-    files = dict(sorted(files.items()))
+            data = f.read_bytes()
+            files[rel], sizes[rel] = hashlib.sha256(data).hexdigest(), len(data)
+    files, sizes = dict(sorted(files.items())), dict(sorted(sizes.items()))
     entries = "".join(f"{p}\0{h}\n" for p, h in files.items())
     build_hash = hashlib.sha256(entries.encode("utf-8")).hexdigest()
     variants = {v: [p for p in files if p.startswith(f"pkg/{v}/")] for v in VARIANTS}
     variants = {v: paths for v, paths in variants.items() if paths}
-    manifest = {"build_hash": build_hash, "files": files, "variants": variants}
+    manifest = {"build_hash": build_hash, "files": files, "sizes": sizes, "variants": variants}
     manifest = json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
     (out / ASSET_MANIFEST).write_text(manifest, encoding="utf-8", newline="")
     sw = out / "sw.js"

@@ -20,11 +20,11 @@ const EXCLUDED: &[&str] = &["sw.js", "coi-serviceworker.min.js", MANIFEST, "_hea
 /// Writes `out/asset-manifest.json` and stamps its build hash into `out/sw.js`. Call it after
 /// every other file is in place. Returns the build hash.
 pub fn finalize(out: &Path) -> Result<String> {
-    let mut files = BTreeMap::new();
-    hash_tree(out, "", &mut files)?;
+    let (mut files, mut sizes) = (BTreeMap::new(), BTreeMap::new());
+    hash_tree(out, "", &mut files, &mut sizes)?;
     let build = build_hash(&files);
     let path = out.join(MANIFEST);
-    fs::write(&path, manifest_json(&build, &files)).with_context(|| format!("writing {}", path.display()))?;
+    fs::write(&path, manifest_json(&build, &files, &sizes)).with_context(|| format!("writing {}", path.display()))?;
     let sw = out.join("sw.js");
     if sw.is_file() {
         let text = fs::read_to_string(&sw).with_context(|| format!("reading {}", sw.display()))?;
@@ -34,8 +34,8 @@ pub fn finalize(out: &Path) -> Result<String> {
     Ok(build)
 }
 
-/// `relative/path` (always `/`) -> SHA-256 of every precached file below `dir`.
-fn hash_tree(dir: &Path, prefix: &str, files: &mut BTreeMap<String, String>) -> Result<()> {
+/// `relative/path` (always `/`) -> SHA-256, and -> size in bytes, of every precached file below `dir`.
+fn hash_tree(dir: &Path, prefix: &str, files: &mut BTreeMap<String, String>, sizes: &mut BTreeMap<String, usize>) -> Result<()> {
     for e in fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
         let e = e?;
         let path = e.path();
@@ -43,9 +43,10 @@ fn hash_tree(dir: &Path, prefix: &str, files: &mut BTreeMap<String, String>) -> 
         let name = name.to_str().with_context(|| format!("not a UTF-8 file name: {}", path.display()))?;
         let rel = format!("{prefix}{name}");
         if path.is_dir() {
-            hash_tree(&path, &format!("{rel}/"), files)?;
+            hash_tree(&path, &format!("{rel}/"), files, sizes)?;
         } else if !EXCLUDED.contains(&rel.as_str()) {
             let data = fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+            sizes.insert(rel.clone(), data.len());
             files.insert(rel, sha256_hex(&data));
         }
     }
@@ -71,10 +72,16 @@ pub(crate) fn json_string(s: &str) -> String {
     out
 }
 
-fn manifest_json(build: &str, files: &BTreeMap<String, String>) -> String {
+/// `files` are the hashes, `sizes` what the boot screen adds up.
+fn manifest_json(build: &str, files: &BTreeMap<String, String>, sizes: &BTreeMap<String, usize>) -> String {
+    let sizes: Vec<String> = sizes.iter().map(|(p, n)| format!("    {}: {n}", json_string(p))).collect();
+    let sizes = sizes.join(",\n");
     let entries: Vec<String> = files.iter().map(|(p, h)| format!("    {}: {}", json_string(p), json_string(h))).collect();
     let variants = variants_json(files);
-    format!("{{\n  \"build_hash\": \"{build}\",\n  \"files\": {{\n{}\n  }},\n  \"variants\": {variants}\n}}\n", entries.join(",\n"))
+    format!(
+        "{{\n  \"build_hash\": \"{build}\",\n  \"files\": {{\n{}\n  }},\n  \"sizes\": {{\n{sizes}\n  }},\n  \"variants\": {variants}\n}}\n",
+        entries.join(",\n")
+    )
 }
 
 /// The files that belong to one variant only (`pkg/<variant>/`); every other file is common.
@@ -192,6 +199,8 @@ mod tests {
         let json = d.read(MANIFEST);
         assert!(json.contains(&format!("\"build_hash\": \"{build}\"")), "{json}");
         assert!(json.contains(&format!("\"index.html\": \"{ABC}\"")), "{json}");
+        // "abc", for the boot screen's total
+        assert!(json.contains("\"sizes\": {\n    \"index.html\": 3"), "{json}");
         // sorted by path, subdirectories with `/`
         assert!(json.find("\"index.html\"").unwrap() < json.find("\"pkg/g_bg.wasm\"").unwrap(), "{json}");
         for name in EXCLUDED {

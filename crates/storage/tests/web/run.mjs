@@ -24,7 +24,7 @@ execFileSync("cargo", ["build", "--release", "-p", "efeengine-storage", "--examp
     "--target", "wasm32-unknown-unknown", "-Z", "build-std=panic_abort,std"], { cwd: root, stdio: "inherit" })
 await rm(site, { recursive: true, force: true })
 await mkdir(site, { recursive: true })
-execFileSync("wasm-bindgen", ["--target", "web", "--out-dir", join(site, "pkg"), "--out-name", "save_game",
+execFileSync("wasm-bindgen", ["--target", "web", "--out-dir", join(site, "pkg/mt"), "--out-name", "save_game",
     join(target, "wasm32-unknown-unknown/release/examples/save_game.wasm")], { stdio: "inherit" })
 const template = join(root, "templates/web")
 await cp(template, site, { recursive: true, filter: (from) => !from.endsWith("README.md") })
@@ -35,7 +35,10 @@ for (const name of await readdir(template)) {
 }
 const entity = `(components: { "Transform": { "position": [0.0, 0.0], "rotation": 0.0, "scale": [1.0, 1.0] } })`
 await writeFile(join(site, "asset-manifest.json"), JSON.stringify({ build_hash: "__EFE_BUILD_HASH__", files: {} }))
-const first = await deploy(site, { "scenes/level.ron": `Scene(format: 1, name: "level", entities: [${entity}])\n` })
+const first = await deploy(site, {
+    "scenes/level.ron": `Scene(format: 1, name: "level", entities: [${entity}])\n`,
+    "prefabs/Crate.ron": `Prefab(format: 1, name: "Crate", entities: [${entity.replace("(", "(id: Some(1), ")}])\n`,
+})
 
 // ---- scenarios ----
 const LAUNCH = {
@@ -119,7 +122,7 @@ async function run(name) {
         return waitLog("E2E boot")
     }
     const reload = async () => { logs = []; await page.reload(); return start() }
-    const say = (what) => page.evaluate(async (w) => (await import("./pkg/save_game.js")).send_message({ Say: w }), what)
+    const say = (what) => page.evaluate(async (w) => (await import("./pkg/mt/save_game.js")).send_message({ Say: w }), what)
     const saved = (line) => line.includes("scene=2 ") && line.includes("slot=Some(Ok(Some(7)))")
     const script = () => logs.find((l) => l.includes("E2E script")) ?? "no script report"
     const cached = () => /ok=true .*disk_hits: 1, disk_misses: 0, disk_writes: 0, .*compiles: 0/.test(script())
@@ -130,6 +133,7 @@ async function run(name) {
         await page.goto(server.url)
         let report = await start()
         check("first start reads the bundle", report.includes("scene=1 ") && report.includes("slot=Some(Ok(None))"), report)
+        check("a bundled prefab loads through the store", report.includes("prefab=1 "), report)
         check("persistent storage, ready before the game", !report.includes("Memory") && report.includes("status=Some((true, []))"))
         check("first visit compiles the script and caches it", compiled(), script())
         await page.waitForTimeout(1000)

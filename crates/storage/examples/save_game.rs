@@ -18,7 +18,8 @@ fn report(engine: &mut Engine) {
     let slot = engine.resources().get::<Saves>().map(|s| s.get_ron::<u32>("slot"));
     let backend = engine.resources().get::<Storage>().map(|s| s.capabilities());
     let status = engine.resources().get::<StorageStatus>().map(|s| (s.is_ready(), s.load_errors().to_vec()));
-    global_info(&format!("E2E boot scene={scene} slot={slot:?} caps={backend:?} status={status:?}"));
+    let prefab = engine.load_prefab("Crate").map_or_else(|e| e.to_string(), |p| p.entities.len().to_string());
+    global_info(&format!("E2E boot scene={scene} prefab={prefab} slot={slot:?} caps={backend:?} status={status:?}"));
 }
 
 fn load_script(engine: &mut Engine) {

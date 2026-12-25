@@ -32,15 +32,23 @@ pub struct JitOptions {
     pub max_native_stack: usize,
     /// Run Cranelift's IR verifier (default: only in debug builds).
     pub verify: bool,
+    /// Most registers a function may have to be compiled; above it the function is
+    /// interpreted. Default and ceiling: [`MAX_JIT_REGISTERS`].
+    pub max_registers: u32,
 }
 
 impl Default for JitOptions {
     fn default() -> Self {
-        JitOptions { opt_level: OptLevel::Speed, max_native_stack: 1 << 20, verify: cfg!(debug_assertions) }
+        JitOptions {
+            opt_level: OptLevel::Speed,
+            max_native_stack: 1 << 20,
+            verify: cfg!(debug_assertions),
+            max_registers: MAX_JIT_REGISTERS,
+        }
     }
 }
 
-/// Why compilation failed. The caller falls back to the interpreter.
+/// Why a function, or the whole module, was not compiled. It runs in the interpreter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JitError {
     /// The host has no Cranelift ISA, or is not a 64-bit host.
@@ -53,8 +61,7 @@ pub enum JitError {
     Module(String),
     /// A function has more registers than [`MAX_JIT_REGISTERS`]: every register is an SSA
     /// variable (a block parameter of every join point), so compile time and frame size grow
-    /// with it, and Cranelift's block-parameter count is capped at 65535. The module stays on
-    /// the interpreter.
+    /// with it, and Cranelift's block-parameter count is capped at 65535.
     TooManyRegisters { func: u32, nregs: u32 },
 }
 
@@ -96,6 +103,7 @@ pub struct JitCode {
     pub(crate) table: Vec<TableEntry>,
     pub(crate) max_native_stack: usize,
     code_bytes: usize,
+    interpreted: Vec<JitError>,
 }
 
 impl JitCode {
@@ -104,11 +112,21 @@ impl JitCode {
         self.code_bytes
     }
 
+    /// The functions that were not compiled, one error each, in function index order. Compiled
+    /// callers run them in the interpreter.
+    pub fn interpreted(&self) -> &[JitError] {
+        &self.interpreted
+    }
+
+    pub(crate) fn is_interpreted(&self, func: u32) -> bool {
+        self.interpreted.iter().any(|e| e.func() == Some(func))
+    }
+
     /// Code that lives as long as the program: `entries` must be the lowering of `module`
     /// (checked by the caller, [`crate::load_aot`]).
     pub(crate) fn from_static(module: &VmModule, entries: Vec<*const u8>, max_native_stack: usize) -> Arc<JitCode> {
         let table = call_table(module, &entries);
-        Arc::new(JitCode { module: module.clone(), jit: None, entries, table, max_native_stack, code_bytes: 0 })
+        Arc::new(JitCode { module: module.clone(), jit: None, entries, table, max_native_stack, code_bytes: 0, interpreted: Vec::new() })
     }
 }
 
@@ -183,14 +201,15 @@ pub fn helper_addresses() -> [(&'static str, *const u8); HELPERS.len()] {
     std::array::from_fn(|i| (HELPERS[i].name, addresses[i]))
 }
 
-/// Compiles every function of `module`.
+/// Compiles the functions of `module`. One that cannot be compiled is left to the interpreter
+/// ([`JitCode::interpreted`]); it is an error only when none can be.
 pub fn compile(module: &VmModule, opts: &JitOptions) -> Result<Arc<JitCode>, JitError> {
     let mut jb = JITBuilder::with_isa(host_isa(opts)?, cranelift_module::default_libcall_names());
     for (name, address) in helper_addresses() {
         jb.symbol(name, address);
     }
     let mut jm = JITModule::new(jb);
-    let lowered = lower(module, &mut jm, "f", Linkage::Local)?;
+    let lowered = lower(module, &mut jm, "f", Linkage::Local, opts.max_registers)?;
     jm.finalize_definitions().map_err(|e| JitError::Module(e.to_string()))?;
     let entries: Vec<*const u8> = lowered.funcs.iter().map(|id| jm.get_finalized_function(*id)).collect();
     let table = call_table(module, &entries);
@@ -201,5 +220,6 @@ pub fn compile(module: &VmModule, opts: &JitOptions) -> Result<Arc<JitCode>, Jit
         table,
         max_native_stack: opts.max_native_stack,
         code_bytes: lowered.code_bytes,
+        interpreted: lowered.interpreted,
     }))
 }

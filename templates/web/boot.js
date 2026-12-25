@@ -20,6 +20,36 @@ const BOOT_FILES = [/^scenes\//, /^prefabs\//, /^scripts\/.*\.efvm$/, /^mods\/.*
 /** The paths of the manifest that are loaded at boot, sorted. */
 export const bootPaths = (files) => Object.keys(files).filter((p) => BOOT_FILES.some((re) => re.test(p))).sort()
 
+/**
+ * The one progress of the boot: the wasm package, then the startup content. `render({ loaded,
+ * total, fraction })` gets bytes; `total` and `fraction` are null unless every size is known
+ * (`manifest.sizes`, or the wasm's Content-Length when there is no startup content). `fraction`
+ * never goes back, also when a second wasm package is tried.
+ */
+export function bootProgress(manifest, render) {
+    const sizes = manifest?.sizes ?? {}
+    const paths = manifest ? bootPaths(manifest.files) : []
+    const contentSize = paths.every((p) => p in sizes) ? paths.reduce((sum, p) => sum + sizes[p], 0) : null
+    let wasm = 0, wasmSize = null, content = 0, shown = 0
+    const report = () => {
+        const loaded = wasm + content
+        let total = wasmSize !== null && contentSize !== null ? wasmSize + contentSize : null
+        if (total !== null && (total === 0 || loaded > total)) total = null // not the files the sizes are of
+        if (total !== null) shown = Math.max(shown, loaded / total)
+        render({ loaded, total, fraction: total === null ? null : shown })
+    }
+    return {
+        /** A wasm download begins; `contentLength` is 0 when the server's figure is unusable. */
+        startWasm(path, contentLength = 0) {
+            wasm = 0
+            wasmSize = sizes[path] ?? (paths.length === 0 && contentLength > 0 ? contentLength : null)
+            report()
+        },
+        wasm(bytes) { wasm += bytes; report() },
+        content(bytes) { content += bytes; report() },
+    }
+}
+
 /** asset-manifest.json next to the page, or null when the server has none. */
 export async function loadManifest(fetchFn = fetch, base = "./") {
     const res = await fetchFn(base + "asset-manifest.json", { cache: "no-cache" })
@@ -36,10 +66,11 @@ async function sha256(bytes) {
 /**
  * Downloads bootPaths(manifest.files) with at most `concurrency` requests at once.
  * Fails on a missing file, on content that does not match its hash (only checked in a secure
- * context) and when the files together exceed `budget` bytes. `onProgress(done, total)` counts files.
+ * context) and when the files together exceed `budget` bytes. `onProgress(done, total)` counts files,
+ * `onBytes(n)` reports each chunk as it arrives.
  */
 export async function preload(manifest, { fetchFn = fetch, base = "./", concurrency = BOOT_CONCURRENCY,
-    budget = BOOT_BUDGET, onProgress = () => {} } = {}) {
+    budget = BOOT_BUDGET, onProgress = () => {}, onBytes = () => {} } = {}) {
     const paths = manifest ? bootPaths(manifest.files) : []
     const files = new Map()
     const abort = new AbortController()
@@ -61,6 +92,7 @@ export async function preload(manifest, { fetchFn = fetch, base = "./", concurre
                 throw new Error(`startup content exceeds the boot budget of ${(budget / 1048576).toFixed(0)} MB (at ${path})`)
             }
             chunks.push(value)
+            onBytes(value.byteLength)
         }
         const data = new Uint8Array(size)
         let at = 0

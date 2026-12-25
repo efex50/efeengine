@@ -30,8 +30,10 @@ pub fn import_table(&efevm::Module) -> Vec<ImportDesc>;  // imports in module or
 pub struct CodeCache;                     // bounded LRU reuse of compiled code, see "Code cache"
     // new(max_entries, max_code_bytes) / default() (128 entries, 32 MiB); get(&Module, &JitOptions) -> Result<Arc<JitCode>, Refusal>
     // enable(&mut Instance<H>, &JitOptions) -> Result<(), Refusal>; stats() -> CodeCacheStats
+// JitCode::interpreted() -> &[JitError]: the functions left to the interpreter; JitOptions also has
+// max_registers: u32 /* MAX_JIT_REGISTERS */, above which a function is interpreted
 pub enum JitError { UnsupportedHost(String), Unsupported { func: u32, op: Op }, Codegen { func: u32, message: String }, Module(String), TooManyRegisters { func: u32, nregs: u32 } }  // Display + Error
-pub const MAX_JIT_REGISTERS: u32 = 4096;  // a function with more registers is refused (the module stays interpreted)
+pub const MAX_JIT_REGISTERS: u32 = 4096;  // a function with more registers is interpreted
 // diagnostics (process-wide AtomicU64 counters): native_runs(), native_stack_fallbacks(), native_stack_resume_fallbacks()
 ```
 `JitBackend::run` checks that `cx.module.data()` is the module the backend was made for (the compiled one, or the instance's equal module when `CodeCache` installed it), that `stack.func`/`stack.pc` is a block leader, and that the outermost function index is a compiled module function (not an import and in range of `code.entries`). Otherwise it delegates to `run_interpreter`.
@@ -69,6 +71,9 @@ crates/efevm-jit/
     ├── fuzz.rs                 # J6 differential fuzzing (`fuzz_short` 150 cases, `#[ignore]` `fuzz_long` and `fuzz_stats`)
     └── examples.rs             # runs `crates/efescript/examples/*.efa` with the real `std` host on both backends
 ```
+
+## Interpreted functions
+A function over `max_registers`, or one whose lowering or Cranelift compile fails, is lowered to a stub that calls `h_interp_call` through `JitCtx::interp_call` (no new exported helper). It runs the callee, and everything the callee calls, with `run_interpreter` on a `FiberStack` of its own, under what is left of the budget, call depth and register limits. A yield or budget stop saves those activations like native frames and the callers add theirs, so the fiber has the interpreter's layout; resuming re-enters the callers natively and the stub takes the rest of the stack. A trap appends to the same backtrace. An interpreted outermost function is not entered natively at all. Only `compile` and `CodeCache` do this: `efevm-aot` refuses the module. An error is returned only when no function of the module can be compiled.
 
 ## Code cache
 `CodeCache` keeps `Arc<JitCode>` in memory only; native code is never written to or read from disk. The key is blake3 over the module's encoded bytes, the helper ABI version, `cranelift_codegen::VERSION`, the target triple, ISA and shared flags (so CPU features), `opt_level`, `max_native_stack` and `MAX_JIT_REGISTERS`. Least recently used entries go first when either bound is exceeded (the newest always stays); instances keep their own `Arc`. Refusals are cached too, so a module that cannot be compiled is tried once; `Refusal` carries the function name and `first`. `efeengine-core` keeps one per `Scripting` and reports it in `ScriptStats::code`.

@@ -81,7 +81,7 @@ fn cache_key(module: &Module, opts: &JitOptions) -> Result<[u8; 32], JitError> {
     }
     field(&[u8::from(opts.opt_level == OptLevel::Speed)]);
     field(&(opts.max_native_stack as u64).to_le_bytes());
-    field(&MAX_JIT_REGISTERS.to_le_bytes());
+    field(&opts.max_registers.min(MAX_JIT_REGISTERS).to_le_bytes());
     Ok(*h.finalize().as_bytes())
 }
 

@@ -1,9 +1,9 @@
 # Native script compilation (Cranelift): design and roadmap
 
-Status (verified 2026-12-04): **the JIT is built** (`crates/efevm-jit`, feature `jit` of `efeengine-core`): J1–J3 are done. Run in release on x86-64 that day: `cargo test -p efevm-jit` (23 passed, 2 `#[ignore]`d long fuzz runs not run), the `efevm` tests on the JIT backend (483 passed, 1 ignored), and `cargo test -p efeengine-core --features jit --test jit` (5 passed). **AOT (J4.3) is built** for Linux x86-64 (2026-12-24, "AOT" below). **Not built:** the flat host-table export (J0.3), the per-function interpreter fallback (J4.1) and the on-disk cache of the old J4.2 (compiled code is reused in memory only, `CodeCache`). The interpreter (`crates/efevm`) stays the portable path, including on the web.
+Status: **the JIT is built** (`crates/efevm-jit`, feature `jit` of `efeengine-core`): J1–J3 are done, with the per-function interpreter fallback (J4.1, 2026-12-25). **AOT (J4.3) is built** for Linux x86-64 (2026-12-24, "AOT" below). **Dropped:** the on-disk cache of the old J4.2 (compiled code is reused in memory only, `CodeCache`); J0.1 and J0.3 are superseded by the design that was built. The interpreter (`crates/efevm`) stays the portable path, including on the web.
 
 The sections from "Decision" to "Cache" are the original design. Where the code differs:
-- Compilation is per module, not per function. All ops are lowered; a module that cannot be compiled stays wholly on the interpreter.
+- A module is compiled as a whole. A function that cannot be compiled (over `MAX_JIT_REGISTERS`, or a Cranelift error) gets a stub that runs it in the interpreter; the module stays wholly interpreted only when no function can be compiled (`crates/efevm-jit/structure.md`, "Interpreted functions").
 - Fibers **do** run in native code: they suspend and resume at block leaders, and either backend can resume the other (`crates/efevm-jit/structure.md`, "Suspension and resume").
 - `efevm` keeps `#![forbid(unsafe_code)]`; all JIT `unsafe` is in `efevm-jit`.
 - There is no cache on disk: modules are compiled in memory at load, and the code is reused while the process lives.
@@ -54,9 +54,9 @@ mod source ──► efescript ──► efevm Module (bytecode, unchanged)
 
 ### J0: boundary (no codegen yet)
 
-- [ ] J0.1 **[S] Unlock `efevm` unsafe.** Replace `#![forbid(unsafe_code)]` with `#![deny(unsafe_code)]`; the interpreter keeps a `#![deny]` so no unsafe creeps in by accident. _Done when_ `cargo test -p efevm` passes unchanged. _Not done, on purpose: `crates/efevm/src/lib.rs` still has `#![forbid(unsafe_code)]`; the JIT needed no unsafe in `efevm`._
+- [x] J0.1 **[S] Unlock `efevm` unsafe.** _Superseded, not to be done: the JIT needed no `unsafe` in `efevm`, so `crates/efevm/src/lib.rs` keeps `#![forbid(unsafe_code)]` and all JIT `unsafe` is in `efevm-jit`._
 - [x] J0.2 **[S] Backend trait.** `efevm` defines the execution entry points as a trait (`ExecBackend`) that the interpreter implements; `efevm-jit` implements the same trait. _Done when_ the existing `efevm` tests run through the trait. _Done as `efevm::backend::Backend` (`crates/efevm/src/backend.rs`, `Instance::set_backend`; seam tests `crates/efevm/tests/backend.rs`). The interpreter is the free function `run_interpreter`, not an implementor; `EFEVM_TEST_BACKEND=jit` (`crates/efevm/tests/common/mod.rs`) runs the `efevm` tests with the JIT behind the trait._
-- [ ] J0.3 **[S] Host table export.** A function that turns `Imports<H>` into a flat table of `(namespace, name, FuncType, trampoline)` the JIT can index. _Done when_ a test lists every import of `script_demo` in the table. _Not built as described: generated code calls imports by index through one thunk per import and `RunCx::call_host` (`crates/efevm-jit/src/compile.rs`, `helpers.rs` `h_host_call`); nothing exports a `(namespace, name, type, trampoline)` table._
+- [x] J0.3 **[S] Host table export.** _Superseded, not to be done: generated code calls imports by index through one thunk per import and `RunCx::call_host` (`crates/efevm-jit/src/lower.rs`, `helpers.rs` `h_host_call`), so no `(namespace, name, type, trampoline)` table is needed. `efevm_jit::import_table` lists a module's imports._
 
 ### J1: Cranelift spike
 
@@ -178,8 +178,8 @@ The bytecode cache on disk is a different cache: the script cache of `efeengine-
 
 ## Milestones added
 
-- [ ] J4.1 **[S] Function-level JIT.** Only whole functions are compiled; unsupported functions use the interpreter. _Partly: only whole functions are compiled and all ops are supported, but there is no per-function fallback; one function over `MAX_JIT_REGISTERS` (or a codegen error) leaves the whole module interpreted (`crates/efevm-jit/src/compile.rs`)._
-- [ ] J4.2 **[M] Cache** as above, with a test that a changed module byte gives a new key and a corrupted entry is recompiled. _Partly: in-memory reuse is built (`crates/efevm-jit/src/cache.rs`, commit f4cbb4a; `crates/efevm-jit/tests/cache.rs` has two tests: equal modules share code, and least-recently-used eviction). The on-disk cache was dropped, so the corrupted-entry test does not apply. No test for a changed module byte giving a new key was found._
+- [x] J4.1 **[S] Function-level JIT.** Only whole functions are compiled; unsupported functions use the interpreter. _Done: compiled and interpreted functions call each other (`lower` in `crates/efevm-jit/src/lower.rs`, `h_interp_call` in `helpers.rs`), with results, traps, backtraces, budget, yields and depth and register limits equal to the interpreter's (`crates/efevm-jit/tests/mixed.rs`). Code between compiled functions is unchanged. An interpreted function runs its own callees interpreted too, compiled ones included, and an interpreted entry function runs the whole call that way. AOT builds still refuse such a module. `efeengine-core` logs only the refusal of a whole module, not single interpreted functions (`JitCode::interpreted`)._
+- [x] J4.2 **[M] Cache** as above, with a test that a changed module byte gives a new key. _Done: in-memory reuse (`crates/efevm-jit/src/cache.rs`; `tests/cache.rs`, `one_changed_module_byte_gives_new_code`). The on-disk cache, and with it the corrupted-entry test, was dropped by decision: native code never comes from a file._
 - [x] J4.3 **[M] AOT feature** (`aot`): Cranelift object, linked into the application, versioned helper table, undefined-symbol check, module-hash table. _Done for Linux x86-64; see "AOT" above._
 - _Done when_ the AOT build of a module gives the same output as the interpreter (checked). The "from cache on the second run" criterion was dropped with the on-disk cache.
 
