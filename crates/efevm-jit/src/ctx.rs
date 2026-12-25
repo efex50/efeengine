@@ -70,6 +70,9 @@ pub struct JitCtx {
     pub table_len: u64,
     /// `extern "C" fn(*mut JitCtx, u32, *mut u64) -> i32`, monomorphized per host state type.
     pub host_call: usize,
+    /// `extern "C" fn(*mut JitCtx, u32, *mut u64, i32) -> i32`: a call into a function that was
+    /// not compiled, monomorphized per host state type.
+    pub interp_call: usize,
     /// `*mut Rt`.
     pub rt: *mut c_void,
     /// Set by `h_resume_frame`: 1 when the resumed activation is the innermost.
@@ -126,6 +129,7 @@ impl JitCtx {
     pub const OFF_TABLE: i32 = std::mem::offset_of!(JitCtx, table) as i32;
     pub const OFF_TABLE_LEN: i32 = std::mem::offset_of!(JitCtx, table_len) as i32;
     pub const OFF_HOST_CALL: i32 = std::mem::offset_of!(JitCtx, host_call) as i32;
+    pub const OFF_INTERP_CALL: i32 = std::mem::offset_of!(JitCtx, interp_call) as i32;
     pub const OFF_RESUME_INNER: i32 = std::mem::offset_of!(JitCtx, resume_inner) as i32;
 }
 

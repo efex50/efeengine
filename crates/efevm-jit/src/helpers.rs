@@ -11,9 +11,9 @@
 
 use std::slice;
 
-use efevm::backend::RunCx;
+use efevm::backend::{FiberStack, Frame, RunCx, run_interpreter};
 use efevm::imports::HostOk;
-use efevm::{PAGE_SIZE, Trap};
+use efevm::{Exit, PAGE_SIZE, Trap};
 
 use crate::ctx::*;
 
@@ -228,6 +228,77 @@ pub unsafe extern "C" fn h_host_call<H: 'static>(ctx: *mut JitCtx, import: u32, 
     };
     rt.scratch = results;
     status
+}
+
+/// A call into a function that was not compiled: the callee and everything it calls run in the
+/// interpreter on a stack of their own, under what is left of the depth, register and budget
+/// limits. In resume mode (1) that stack is the rest of the fiber's. Returns the status of a
+/// compiled function: 0 returned, 1 suspended (its activations are saved, the native callers
+/// add theirs), 2 trapped.
+pub unsafe extern "C" fn h_interp_call<H: 'static>(ctx: *mut JitCtx, func: u32, window: *mut u64, mode: i32) -> i32 {
+    // SAFETY: module docs.
+    let rt = unsafe { rt(ctx) };
+    // SAFETY: `cx` is the `RunCx<H>` of this run (set by `JitBackend::run`).
+    let cx = unsafe { &mut *(rt.cx as *mut RunCx<'_, H>) };
+    // SAFETY: `infos` is alive for the run.
+    let (np, nr) = unsafe { &*rt.infos }.get(func as usize).map_or((0, 0), |i| (i.np as usize, i.nr as usize));
+    let size = size_of_func(rt, func);
+    let mut sub = FiberStack::default();
+    if mode == 0 {
+        // SAFETY: the caller's window slot holds `np` arguments.
+        sub.regs.extend_from_slice(unsafe { slice::from_raw_parts(window, np) });
+        sub.regs.resize(size, 0);
+        sub.func = func;
+    } else {
+        // SAFETY: `stack` is the run's fiber stack, not otherwise accessed during the native call.
+        let st = unsafe { &*rt.stack };
+        let frames = st.frames.get(rt.cursor..).unwrap_or_default();
+        let (first, fp0) = frames.first().map_or((st.func, st.fp), |f| (f.func, f.fp));
+        if first != func {
+            rt.pending = Some(Trap::Unreachable);
+            return 2;
+        }
+        sub.regs.extend_from_slice(st.regs.get(fp0 as usize..).unwrap_or_default());
+        sub.frames.extend(frames.iter().map(|f| Frame { fp: f.fp - fp0, ..*f }));
+        (sub.func, sub.pc, sub.fp) = (st.func, st.pc, st.fp - fp0);
+    }
+    // SAFETY: ctx is valid (module docs). `depth` and `regs_used` include the callee.
+    let (depth, used, budget) = unsafe { ((*ctx).depth, (*ctx).regs_used, (*ctx).budget) };
+    let limits = cx.limits;
+    cx.limits.max_call_depth = limits.max_call_depth.saturating_sub(depth.saturating_sub(1));
+    cx.limits.max_registers = limits.max_registers.saturating_sub(u32::try_from(used - size as u64).unwrap_or(u32::MAX));
+    let (exit, left) = run_interpreter(cx, &mut sub, budget);
+    cx.limits = limits;
+    // SAFETY: ctx is valid; the interpreter may have grown memory.
+    unsafe {
+        (*ctx).budget = left;
+        refresh_mem(ctx, rt);
+    }
+    let kind = match exit {
+        Exit::Done => {
+            // SAFETY: the window slot holds `max(np, nr)` u64s.
+            unsafe { slice::from_raw_parts_mut(window, nr) }.copy_from_slice(&sub.results);
+            return 0;
+        }
+        Exit::Trap(t) => {
+            rt.trace.append(&mut sub.trace);
+            rt.pending = Some(t);
+            return 2;
+        }
+        Exit::Yield => SUSPEND_YIELD,
+        Exit::OutOfBudget => SUSPEND_BUDGET,
+    };
+    // Innermost first, as the native frames save themselves.
+    let mut end = sub.regs.len();
+    let inner = Frame { func: sub.func, pc: sub.pc, fp: sub.fp, base: 0 };
+    for f in std::iter::once(&inner).chain(sub.frames.iter().rev()) {
+        let regs = &sub.regs[f.fp as usize..end];
+        push_saved(rt, f.func, f.pc, f.base, regs.as_ptr(), regs.len() as u32);
+        end = f.fp as usize;
+    }
+    // SAFETY: ctx is valid (module docs).
+    unsafe { (*ctx).suspend_kind = kind };
+    1
 }
 
 /// Used by tests of the trap mapping.
