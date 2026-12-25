@@ -240,8 +240,8 @@ impl GpuContext {
             }
             #[cfg(target_os = "android")]
             Some(s) => {
-                s.surface.configure(&device, &config);
-                MainTarget::Surface(Some(s))
+                // on an error `ensure_main_surface` makes a new one
+                MainTarget::Surface(s.configure(&device, &config).is_ok().then_some(s))
             }
             #[cfg(not(target_arch = "wasm32"))]
             None => MainTarget::Offscreen(offscreen_texture(&device, &config)),
@@ -403,7 +403,10 @@ impl GpuContext {
         }
         match super::android_surface::AndroidSurface::create(&self.instance, windows.sdl_window_ptr(WindowId::MAIN)) {
             Ok(Some(s)) => {
-                s.surface.configure(&self.device, &self.config);
+                if let Err(e) = s.configure(&self.device, &self.config) {
+                    crate::global_info(&format!("the Android surface went away: {e}"));
+                    return EnsureSurface::Missing;
+                }
                 *slot = Some(s);
                 if resized { EnsureSurface::Recreated } else { EnsureSurface::Ready }
             }
@@ -420,9 +423,12 @@ impl GpuContext {
             #[cfg(not(target_os = "android"))]
             MainTarget::Surface(s) => s.configure(&self.device, &self.config),
             #[cfg(target_os = "android")]
-            MainTarget::Surface(Some(s)) => s.surface.configure(&self.device, &self.config),
-            #[cfg(target_os = "android")]
-            MainTarget::Surface(None) => {}
+            MainTarget::Surface(slot) => {
+                if let Some(Err(e)) = slot.as_ref().map(|s| s.configure(&self.device, &self.config)) {
+                    crate::global_info(&format!("the Android surface went away: {e}"));
+                    *slot = None;
+                }
+            }
             #[cfg(not(target_arch = "wasm32"))]
             MainTarget::Offscreen(t) => {
                 if (t.width(), t.height()) != (self.config.width, self.config.height) {
@@ -446,7 +452,18 @@ impl GpuContext {
             #[cfg(not(target_arch = "wasm32"))]
             MainTarget::Offscreen(t) => return Acquired::Frame(MainFrame::Offscreen(t.clone())),
         };
-        match surface.get_current_texture() {
+        #[cfg(not(target_os = "android"))]
+        let current = surface.get_current_texture();
+        #[cfg(target_os = "android")]
+        let current = match super::android_surface::guarded(&self.device, || surface.get_current_texture()) {
+            Ok(t) => t,
+            Err(e) => {
+                crate::global_info(&format!("the Android surface went away: {e}"));
+                self.drop_surface();
+                return Acquired::Skip;
+            }
+        };
+        match current {
             Cst::Success(texture) => Acquired::Frame(MainFrame::Surface { texture, suboptimal: false }),
             Cst::Suboptimal(texture) => Acquired::Frame(MainFrame::Surface { texture, suboptimal: true }),
             Cst::Outdated => {
@@ -473,7 +490,14 @@ impl GpuContext {
     pub fn present(&mut self, frame: MainFrame) {
         match frame {
             MainFrame::Surface { texture, suboptimal } => {
+                #[cfg(not(target_os = "android"))]
                 self.queue.present(texture);
+                #[cfg(target_os = "android")]
+                if let Err(e) = super::android_surface::guarded(&self.device, || self.queue.present(texture)) {
+                    crate::global_info(&format!("the Android surface went away: {e}"));
+                    self.drop_surface();
+                    return;
+                }
                 if suboptimal {
                     self.reconfigure();
                 }

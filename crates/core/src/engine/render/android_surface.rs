@@ -10,7 +10,7 @@ use std::ptr::NonNull;
 use raw_window_handle::{AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle};
 use sdl3_sys::properties::{SDL_GetPointerProperty, SDL_LockProperties, SDL_UnlockProperties};
 use sdl3_sys::video::{SDL_GetWindowProperties, SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, SDL_Window};
-use wgpu::{Instance, Surface, SurfaceTargetUnsafe};
+use wgpu::{Device, ErrorFilter, Instance, Surface, SurfaceConfiguration, SurfaceTargetUnsafe};
 
 #[link(name = "android")]
 unsafe extern "C" {
@@ -73,4 +73,20 @@ impl AndroidSurface {
         let surface = unsafe { instance.create_surface_unsafe(target) }.map_err(|e| format!("could not create surface: {e}"))?;
         Ok(Some(Self { surface, _window: native }))
     }
+
+    /// Configure for `config`; an error means the native window went away meanwhile.
+    pub(crate) fn configure(&self, device: &Device, config: &SurfaceConfiguration) -> Result<(), String> {
+        guarded(device, || self.surface.configure(device, config))
+    }
+}
+
+/// Run a surface operation. The UI thread can abandon the native window in the middle of it; wgpu
+/// reports that as an uncaptured error, which panics. Here it is an `Err`: drop the surface.
+pub(crate) fn guarded<T>(device: &Device, op: impl FnOnce() -> T) -> Result<T, String> {
+    let internal = device.push_error_scope(ErrorFilter::Internal);
+    let validation = device.push_error_scope(ErrorFilter::Validation);
+    let out = op();
+    let error = pollster::block_on(validation.pop());
+    let error = pollster::block_on(internal.pop()).or(error);
+    error.map_or(Ok(out), |e| Err(e.to_string()))
 }

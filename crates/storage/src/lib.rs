@@ -100,7 +100,8 @@ impl Storage {
 /// Mounts the stores and makes `load_scene_file` and the prefab directory read the player's saved
 /// copies over the bundled files. In the browser it also gives the script cache its store.
 ///
-/// Natively the content root is the current directory (or [`with_root`](Self::with_root)) and the
+/// On Android the bundled files are the APK's assets. On a desktop
+/// the content root is the current directory (or [`with_root`](Self::with_root)) and the
 /// synchronous `Engine::save_scene` / `save_prefab` keep writing those trusted files. In the
 /// browser they fail; use [`save_scene`] and [`save_prefab`].
 pub struct StoragePlugin {
@@ -119,7 +120,10 @@ impl StoragePlugin {
             }
             Ok(Self { shared: Shared::new(fs::mount(game_id, None)?, None), scripts: None })
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        // the bundled files are inside the APK, there is no content directory
+        #[cfg(target_os = "android")]
+        return Ok(Self::loaded(Shared::new(fs::mount(game_id, None)?, None)));
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
         Self::with_root(game_id, ".")
     }
 
@@ -127,16 +131,21 @@ impl StoragePlugin {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn with_root(game_id: &str, root: impl AsRef<Path>) -> Result<Self> {
         let root = std::path::absolute(root.as_ref()).map_err(|e| Error::io("storage.root", e))?;
-        let shared = Shared::new(fs::mount(game_id, Some(&root))?, Some(root));
+        Ok(Self::loaded(Shared::new(fs::mount(game_id, Some(&root))?, Some(root))))
+    }
+
+    /// Waits (at most 10 s) until the saved files are read.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn loaded(shared: Arc<Shared>) -> Self {
         let start = efeengine_platform::time::Instant::now();
         loop {
             shared.poll();
             if shared.is_ready() {
-                return Ok(Self { shared, scripts: None });
+                return Self { shared, scripts: None };
             }
             if start.elapsed().as_secs() >= 10 {
                 log::warn!("the saved files are still loading; scene loads report NotReady until then");
-                return Ok(Self { shared, scripts: None });
+                return Self { shared, scripts: None };
             }
             efeengine_platform::thread::sleep(std::time::Duration::from_millis(1));
         }

@@ -8,6 +8,7 @@ use efeengine_ui::{Align, Color, Justify, Layer, Size, Style, TextAlign, UiViews
 use crate::session::{Screen, Session, play};
 use crate::settings::Settings;
 use crate::text::Words;
+use crate::touch::Stick;
 
 /// What the buttons send.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,12 +53,13 @@ fn sound_button(cx: &ViewCx) -> El<Msg> {
 
 fn main_menu(cx: &ViewCx) -> El<Msg> {
     let w = words(cx);
+    let how = if cx.res::<Stick>().is_some_and(|s| s.visible) { w.how_touch } else { w.how };
     screen(
         w.title,
         column![
             wide(button(w.play).key("play").on_click(Msg::Play)),
             sound_button(cx),
-            text(w.how).class("muted").key("how").width(Size::Fill).text_align(TextAlign::Center),
+            text(how).class("muted").key("how").width(Size::Fill).text_align(TextAlign::Center),
         ]
         .gap(10.0)
         .width(Size::Fill),
