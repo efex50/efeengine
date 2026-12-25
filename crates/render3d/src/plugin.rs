@@ -4,14 +4,15 @@ use efeengine_core::engine::config::GraphicsMode;
 use efeengine_core::prelude::*;
 
 use crate::assets::{Assets3D, loading_system};
-use crate::components::{DirectionalLight, MaterialHandle, PointLight};
+use crate::components::{DirectionalLight, MaterialHandle, PointLight, ShadowCaster, ShadowLight};
 use crate::extract::scene_extract;
 use crate::gpu::ForwardRenderer;
 use crate::settings::{Diagnostics, Render3DSettings, Render3DStatus};
 
 /// 3D rendering for a game: `engine.add_plugin(Render3DPlugin::default())`, during setup.
 ///
-/// Registers [`MaterialHandle`], [`DirectionalLight`] and [`PointLight`], inserts [`Assets3D`],
+/// Registers [`MaterialHandle`], [`DirectionalLight`], [`PointLight`],
+/// [`ShadowLight`] and [`ShadowCaster`], inserts [`Assets3D`],
 /// [`Render3DSettings`], [`Render3DStatus`] and [`Diagnostics`], and installs the
 /// [`ForwardRenderer`] once graphics are up. In SDL mode the status says `Unavailable` and the
 /// game keeps running in 2D.
@@ -31,6 +32,8 @@ impl Plugin for Render3DPlugin {
             engine.register_component_owned::<MaterialHandle>(self.name()),
             engine.register_component_owned::<DirectionalLight>(self.name()),
             engine.register_component_owned::<PointLight>(self.name()),
+            engine.register_component_owned::<ShadowLight>(self.name()),
+            engine.register_component_owned::<ShadowCaster>(self.name()),
         ];
         for error in registered.into_iter().filter_map(Result::err) {
             global_error(&format!("3D: component registration failed: {error}"));

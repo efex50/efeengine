@@ -14,7 +14,8 @@ use efeengine_platform::fs::{AssetStore, Key};
 
 use crate::components::MaterialHandle;
 use crate::contract::{
-    AssetError, AssetSnapshot, ImportError, ImportLimits, ImportWarning, ImportedModel, MaterialAsset, PublishedMaterial, PublishedModel,
+    AssetError, AssetSnapshot, Cubemap, CubemapHandle, ImportError, ImportLimits, ImportWarning, ImportedModel, MaterialAsset,
+    PublishedCubemap, PublishedMaterial, PublishedModel,
 };
 use crate::import::{import_glb, model_bytes};
 
@@ -45,7 +46,7 @@ impl Entry {
     }
 }
 
-/// Resource: the models and materials of the game.
+/// Resource: the models, materials and cube maps of the game.
 #[derive(Debug)]
 pub struct Assets3D {
     limits: ImportLimits,
@@ -56,9 +57,11 @@ pub struct Assets3D {
     snapshot: Arc<AssetSnapshot>,
     models: BTreeMap<u32, Entry>,
     materials: BTreeMap<u32, u64>,
+    cubemaps: BTreeMap<u32, u64>,
     /// The next ids; 0 once used up.
     next_model: u32,
     next_material: u32,
+    next_cubemap: u32,
     /// A `Mutex` only because streams are not `Sync`: always reached through `&mut self`.
     pending: Mutex<Vec<Pending>>,
 }
@@ -74,8 +77,10 @@ impl Default for Assets3D {
             snapshot: Arc::default(),
             models: BTreeMap::new(),
             materials: BTreeMap::new(),
+            cubemaps: BTreeMap::new(),
             next_model: 1,
             next_material: 1,
+            next_cubemap: 1,
             pending: Mutex::default(),
         }
     }
@@ -129,7 +134,7 @@ impl Assets3D {
         self.budget
     }
 
-    /// Retained bytes of the published models and materials.
+    /// Retained bytes of the published models, materials and cube maps.
     pub fn used_bytes(&self) -> u64 {
         self.used
     }
@@ -238,6 +243,31 @@ impl Assets3D {
         self.materials.insert(id, bytes);
         Arc::make_mut(&mut self.snapshot).materials.insert(id, Arc::new(PublishedMaterial { revision: 1, material }));
         Ok(MaterialHandle { id })
+    }
+
+    /// A sky for [`Sky::Cube`](crate::contract::Sky): [`Cubemap::from_faces`] or
+    /// [`Cubemap::from_image`]. A face may be as large as an imported image
+    /// ([`ImportLimits::image_dimension`]).
+    pub fn add_cubemap(&mut self, cubemap: Cubemap) -> Result<CubemapHandle, AssetError> {
+        if cubemap.size() > self.limits.image_dimension {
+            return Err(AssetError::InvalidCubemap("a face is larger than the image limit"));
+        }
+        let bytes = cubemap.bytes();
+        let used = self.fits(bytes, 0)?;
+        let id = take_id(&mut self.next_cubemap)?;
+        self.used = used;
+        self.cubemaps.insert(id, bytes);
+        let average = cubemap.average();
+        Arc::make_mut(&mut self.snapshot).cubemaps.insert(id, Arc::new(PublishedCubemap { revision: 1, cubemap, average }));
+        Ok(CubemapHandle { id })
+    }
+
+    /// `false` if there was no such cube map.
+    pub fn remove_cubemap(&mut self, handle: CubemapHandle) -> bool {
+        let Some(bytes) = self.cubemaps.remove(&handle.id) else { return false };
+        self.used = self.used.saturating_sub(bytes);
+        Arc::make_mut(&mut self.snapshot).cubemaps.remove(&handle.id);
+        true
     }
 
     pub fn state(&self, handle: MeshHandle) -> Option<&AssetState> {

@@ -1,9 +1,11 @@
-// Metallic-roughness direct lighting (GGX, height-correlated Smith, Schlick), constant ambient
-// and the Khronos PBR Neutral curve. Appended to forward.wgsl.
+// Metallic-roughness direct lighting (GGX, height-correlated Smith, Schlick), constant ambient,
+// for metals the sky's mean colour, and the Khronos PBR Neutral curve. Appended to forward.wgsl.
 
 const PI: f32 = 3.14159265358979;
 const MIN_ROUGHNESS: f32 = 0.045;
 const DIELECTRIC_F0: f32 = 0.04;
+// a light slot that no light has
+const NO_LIGHT: u32 = 0xffffffffu;
 
 fn safe_normalize(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
     let length2 = dot(v, v);
@@ -13,15 +15,27 @@ fn safe_normalize(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
     return fallback;
 }
 
-// Radiance leaving towards the eye, before exposure.
-fn lighting(base: vec3<f32>, metallic: f32, roughness: f32, n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+// Radiance leaving towards the eye, before exposure. The light in slot `shadowed` is scaled by
+// `visibility`.
+fn lighting(
+    base: vec3<f32>,
+    metallic: f32,
+    roughness: f32,
+    n: vec3<f32>,
+    world: vec3<f32>,
+    shadowed: u32,
+    visibility: f32,
+) -> vec3<f32> {
     let v = safe_normalize(view.eye_exposure.xyz - world, n);
     let n_v = max(dot(n, v), 1e-4);
     let alpha = roughness * roughness;
     let alpha2 = alpha * alpha;
     let f0 = mix(vec3<f32>(DIELECTRIC_F0), base, metallic);
     let diffuse = base * (1.0 - metallic);
-    var color = view.ambient.rgb * diffuse;
+    // Metals have no diffuse term: they reflect the sky's mean colour, or the ambient radiance
+    // where there is no sky.
+    let surroundings = select(view.ambient.rgb, view.sky.rgb, view.sky.w > 0.5);
+    var color = view.ambient.rgb * diffuse + surroundings * f0 * metallic;
 
     let count = min(view.counts.x, 16u);
     for (var i = 0u; i < count; i += 1u) {
@@ -39,6 +53,9 @@ fn lighting(base: vec3<f32>, metallic: f32, roughness: f32, n: vec3<f32>, world:
         } else {
             l = safe_normalize(-light.direction_range.xyz, n);
         }
+        if (i == shadowed) {
+            radiance *= visibility;
+        }
         let n_l = dot(n, l);
         if (n_l <= 0.0) {
             continue;
@@ -52,9 +69,9 @@ fn lighting(base: vec3<f32>, metallic: f32, roughness: f32, n: vec3<f32>, world:
         let d = alpha2 / (PI * max(denominator * denominator, 1e-20));
         let smith_v = n_l * sqrt(n_v * n_v * (1.0 - alpha2) + alpha2);
         let smith_l = n_v * sqrt(n_l * n_l * (1.0 - alpha2) + alpha2);
-        let visibility = 0.5 / max(smith_v + smith_l, 1e-7);
+        let masking = 0.5 / max(smith_v + smith_l, 1e-7);
         let fresnel = f0 + (1.0 - f0) * pow(1.0 - v_h, 5.0);
-        let specular = fresnel * (d * visibility);
+        let specular = fresnel * (d * masking);
         color += ((1.0 - fresnel) * diffuse / PI + specular) * radiance * n_l;
     }
     return color;

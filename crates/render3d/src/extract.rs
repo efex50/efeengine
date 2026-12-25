@@ -7,7 +7,7 @@ use efeengine_core::prelude::*;
 use efeengine_core::render::{Frame3DData, RenderFrame};
 
 use crate::assets::Assets3D;
-use crate::components::{DirectionalLight, MaterialHandle, PointLight};
+use crate::components::{DirectionalLight, MaterialHandle, PointLight, ShadowCaster, ShadowLight};
 use crate::contract::{ExtractedLight, LightKind, Scene3DFrame};
 use crate::settings::Render3DSettings;
 
@@ -64,13 +64,28 @@ fn fill(cx: &mut Ctx<'_>, scene: &mut Scene3DFrame) {
     }
     scene.overrides.sort_unstable_by_key(|(e, _)| e.id());
 
+    scene.non_casters.clear();
+    for (entity, caster) in &mut cx.world.query::<(Entity, &ShadowCaster)>() {
+        if caster.enabled == 0 {
+            scene.non_casters.push(entity);
+        }
+    }
+    scene.non_casters.sort_unstable_by_key(|e| e.id());
+
     scene.lights.clear();
-    for (entity, light, pose, visibility) in &mut cx.world.query::<(Entity, &DirectionalLight, Pose<'_>, Option<&Visibility>)>() {
+    scene.shadow_light = None;
+    for (entity, light, casts, pose, visibility) in
+        &mut cx.world.query::<(Entity, &DirectionalLight, Option<&ShadowLight>, Pose<'_>, Option<&Visibility>)>()
+    {
         if light.enabled == 0 || hidden(visibility) {
             continue;
         }
         let Some(direction) = world(pose).transform_vector3(Vec3::NEG_Z).try_normalize() else { continue };
-        push(&mut scene.lights, entity, light.color, light.intensity, LightKind::Directional { direction: direction.to_array() });
+        let kind = LightKind::Directional { direction: direction.to_array() };
+        let shines = push(&mut scene.lights, entity, light.color, light.intensity, kind);
+        if shines && casts.is_some_and(|c| c.enabled != 0) && scene.shadow_light.is_none_or(|had| entity.id() < had.id()) {
+            scene.shadow_light = Some(entity);
+        }
     }
     for (entity, light, pose, visibility) in &mut cx.world.query::<(Entity, &PointLight, Pose<'_>, Option<&Visibility>)>() {
         let position = Vec3::from(world(pose).translation);
@@ -100,8 +115,10 @@ fn hidden(v: Option<&Visibility>) -> bool {
 }
 
 /// Lights that add nothing (or garbage) do not take a slot.
-fn push(lights: &mut Vec<ExtractedLight>, entity: Entity, color: [f32; 3], intensity: f32, kind: LightKind) {
-    if intensity > 0.0 && intensity.is_finite() && color.iter().all(|c| c.is_finite()) {
+fn push(lights: &mut Vec<ExtractedLight>, entity: Entity, color: [f32; 3], intensity: f32, kind: LightKind) -> bool {
+    let shines = intensity > 0.0 && intensity.is_finite() && color.iter().all(|c| c.is_finite());
+    if shines {
         lights.push(ExtractedLight { entity, color, intensity, kind });
     }
+    shines
 }

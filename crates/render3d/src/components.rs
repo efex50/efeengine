@@ -32,6 +32,35 @@ impl Default for DirectionalLight {
     }
 }
 
+/// Makes the [`DirectionalLight`] of its entity cast shadows. One light casts at a time: of
+/// several, the one with the lowest entity id. Without one there is no shadow pass at all.
+#[script_component]
+#[derive(Debug, PartialEq)]
+pub struct ShadowLight {
+    /// Non-zero: it casts.
+    pub enabled: u32,
+}
+
+impl Default for ShadowLight {
+    fn default() -> Self {
+        Self { enabled: 1 }
+    }
+}
+
+/// Whether a mesh casts a shadow. Without the component it does; `enabled: 0` opts out.
+#[script_component]
+#[derive(Debug, PartialEq)]
+pub struct ShadowCaster {
+    /// Non-zero: it casts.
+    pub enabled: u32,
+}
+
+impl Default for ShadowCaster {
+    fn default() -> Self {
+        Self { enabled: 1 }
+    }
+}
+
 /// A light at its entity's world position, fading with the inverse square of the distance and
 /// reaching zero at `range`.
 #[script_component]

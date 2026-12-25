@@ -162,7 +162,7 @@ pub fn caches_follow_the_snapshot(device: &Device) {
     let geometry = 4 * 48 + 6 * 4;
     assert_eq!((one.geometries, one.textures, one.materials, one.bytes), (1, 2, 1, geometry + 2 * 1024));
     scene.draw_with(&mut r, &canvas);
-    assert_eq!(uploaded(&r), 112 + 944, "only the instance and the view the second time");
+    assert_eq!(uploaded(&r), 112 + 960, "only the instance and the view the second time");
     assert!(first > uploaded(&r) + one.bytes);
 
     // a new revision replaces the old one

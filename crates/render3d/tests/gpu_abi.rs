@@ -52,6 +52,7 @@ fn uniform_structs_match() {
             ("ambient", offset_of!(ViewGpu, ambient)),
             ("counts", offset_of!(ViewGpu, counts)),
             ("lights", offset_of!(ViewGpu, lights)),
+            ("sky", offset_of!(ViewGpu, sky)),
         ],
     );
     expect(

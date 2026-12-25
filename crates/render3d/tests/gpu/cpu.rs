@@ -13,6 +13,11 @@ pub struct Surface {
 
 /// The displayed (sRGB-encoded) bytes of a lit surface point.
 pub fn shade(view: &ViewGpu, s: &Surface) -> [u8; 3] {
+    shade_in_shadow(view, s, None)
+}
+
+/// [`shade`] with the light in slot `shadowed` blocked entirely.
+pub fn shade_in_shadow(view: &ViewGpu, s: &Surface, shadowed: Option<usize>) -> [u8; 3] {
     let v3 = |a: [f32; 4]| DVec3::new(f64::from(a[0]), f64::from(a[1]), f64::from(a[2]));
     let (n, world) = (s.normal.as_dvec3().normalize(), s.world.as_dvec3());
     let base = Vec3::from_array(s.base).as_dvec3();
@@ -22,9 +27,13 @@ pub fn shade(view: &ViewGpu, s: &Surface) -> [u8; 3] {
     let a2 = roughness.powi(4);
     let f0 = DVec3::splat(0.04).lerp(base, metallic);
     let diffuse = base * (1.0 - metallic);
-    let mut color = v3(view.ambient) * diffuse;
-    for light in &view.lights[..view.counts[0] as usize] {
+    let surroundings = if view.sky[3] > 0.5 { v3(view.sky) } else { v3(view.ambient) };
+    let mut color = v3(view.ambient) * diffuse + surroundings * f0 * metallic;
+    for (slot, light) in view.lights[..view.counts[0] as usize].iter().enumerate() {
         let mut radiance = v3(light.color_intensity) * f64::from(light.color_intensity[3]);
+        if shadowed == Some(slot) {
+            continue;
+        }
         let l = if light.position_kind[3] > 0.5 {
             let delta = v3(light.position_kind) - world;
             let d2 = delta.length_squared().max(1e-4);
