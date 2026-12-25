@@ -29,6 +29,9 @@
 //!   interpreted for lack of a `Grant::jit`. The data is a [`ScriptsInfo`] snapshot copied from `engine.scripting()` by an
 //!   Update system at most twice a second, and only while the window shows this tab.
 //!
+//! - **Console**: a Büke REPL tab implemented in [`crate::console`] (input history with Up/Down,
+//!   multi-line blocks with `...` prompt, built-in commands and `:` commands).
+//!
 //! - **Extra tabs**: other plugins add tabs with [`DebugExtraTabs`] (the in-game editor's "Editor"
 //!   tab does): a title, a view function returning `El<DebugMsg>` and a wake check that says when
 //!   the body must be rebuilt. The tab's widgets send [`DebugMsg::Ext`] messages (a tag plus any
@@ -46,14 +49,17 @@
 //! the last [`MAX_LINES`] lines and still forwards everything to the default logger, so
 //! `global_info` and friends show up both in the terminal and in the window.
 
-use std::any::Any;
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use efeengine_core::log::{LogMsg, Logger, NewDefaultLogger, set_global_logger};
 use efeengine_core::prelude::*;
-use efeengine_core::scripting::{ModuleInfo, ReplSession, ScriptBackend, ScriptStats, Scripting};
+use efeengine_core::scripting::{ModuleInfo, ScriptBackend, ScriptStats, Scripting};
 
+use crate::console::{self, console_tab, console_update};
+pub use crate::console::{ConsoleEntry, ConsoleState};
+use crate::debug_types::DEBUG_MENU_VIEW;
+pub use crate::debug_types::{DebugMsg, DebugState, DebugTab, ExtMsg};
 use crate::view::*;
 use crate::{Align, Edges, Layer, Size, TextAlign, UiTree, UiViews, column, row};
 use efeengine_core::input::{InputEventKind, WindowEvent, WindowId};
@@ -146,53 +152,6 @@ impl Logger for Capture {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Fps(pub f32);
 
-/// The tabs of the window.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum DebugTab {
-    /// The captured log lines.
-    #[default]
-    Logs,
-    /// Settings, one [`setting_row`] each.
-    Edits,
-    /// Scripts, mods and the JIT (read-only, a [`ScriptsInfo`] snapshot).
-    Scripts,
-    /// A one-line Buke REPL: input line plus the scrollable history ([`ConsoleState`]).
-    Console,
-    /// A tab added through [`DebugExtraTabs`], by its id.
-    Extra(&'static str),
-}
-
-/// A message from an extra tab: a tag naming the plugin and a payload only that plugin knows.
-/// Two messages are equal when they are the same message value (`Arc` identity), which is all the
-/// view layer needs to tell "unchanged" apart.
-#[derive(Clone)]
-pub struct ExtMsg {
-    pub tag: &'static str,
-    payload: Arc<dyn Any + Send + Sync>,
-}
-
-impl ExtMsg {
-    pub fn new<T: Any + Send + Sync>(tag: &'static str, payload: T) -> Self {
-        ExtMsg { tag, payload: Arc::new(payload) }
-    }
-    /// The payload as `T`, if that is what it is.
-    pub fn payload<T: Any>(&self) -> Option<&T> {
-        self.payload.downcast_ref::<T>()
-    }
-}
-
-impl std::fmt::Debug for ExtMsg {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "ExtMsg({})", self.tag)
-    }
-}
-
-impl PartialEq for ExtMsg {
-    fn eq(&self, other: &Self) -> bool {
-        self.tag == other.tag && Arc::ptr_eq(&self.payload, &other.payload)
-    }
-}
-
 type ExtraView = Arc<dyn Fn(&ViewCx) -> El<DebugMsg> + Send + Sync>;
 type ExtraWake = Arc<dyn for<'a> Fn(&Ctx<'a>) -> bool + Send + Sync>;
 
@@ -268,75 +227,6 @@ impl ScriptsInfo {
     /// Loaded modules that run on the JIT.
     pub fn on_jit(&self) -> usize {
         self.modules.iter().filter(|m| m.loaded && m.jit).count()
-    }
-}
-
-/// What the widgets send.
-#[derive(Clone, Debug, PartialEq)]
-pub enum DebugMsg {
-    Tab(DebugTab),
-    /// Expand or collapse a long log line.
-    Toggle(u64),
-    CopyAll,
-    /// The Auto scroll checkbox.
-    AutoScroll(bool),
-    /// The user scrolled the log: `true` at the bottom. Away from the bottom turns auto scroll off,
-    /// back to the bottom turns it on.
-    Scrolled(bool),
-    /// A collapsed line does not fit its row (`true`) or fits.
-    Truncated(u64, bool),
-    /// The FPS limit field changed (every edit; the update keeps digits only).
-    FpsInput(String),
-    /// Enter in the FPS limit field.
-    FpsSubmit(String),
-    /// The FPS limit field gained or lost keyboard focus.
-    FpsFocus(bool),
-    /// The Console input line changed (every edit).
-    ConsoleInput(String),
-    /// Enter in the Console input line.
-    ConsoleSubmit(String),
-    /// A backend button of the Scripts tab: switch the scripting backend (applied by `menu_update`).
-    SetBackend(ScriptBackend),
-    /// A widget of an extra tab (see [`DebugExtraTabs`]); the owning plugin reads it.
-    Ext(ExtMsg),
-}
-
-/// What the window remembers. A resource.
-#[derive(Clone, Debug, PartialEq)]
-pub struct DebugState {
-    pub expanded: HashSet<u64>,
-    pub tab: DebugTab,
-    /// The log view stays at the bottom while lines arrive. On by default.
-    pub auto_scroll: bool,
-    /// Log lines (by id) whose one-line text is cut: they get an expand button.
-    pub truncated: HashSet<u64>,
-    /// The text of the FPS limit field (digits only).
-    pub fps_text: String,
-    /// The frame-rate cap last applied (0 = unlimited). The engine's own value when the plugin
-    /// was built (60 by default).
-    pub fps_limit: u32,
-    /// The FPS limit field has keyboard focus (so Escape means "leave it").
-    pub fps_focused: bool,
-}
-
-impl Default for DebugState {
-    fn default() -> Self {
-        DebugState {
-            expanded: HashSet::new(),
-            tab: DebugTab::Logs,
-            auto_scroll: true,
-            truncated: HashSet::new(),
-            fps_text: "60".into(),
-            fps_limit: 60,
-            fps_focused: false,
-        }
-    }
-}
-
-impl DebugState {
-    /// A state whose FPS field starts at `limit` (0 = unlimited).
-    pub fn with_limit(limit: u32) -> Self {
-        DebugState { fps_text: limit.to_string(), fps_limit: limit, ..Default::default() }
     }
 }
 
@@ -422,7 +312,11 @@ fn menu_update(cx: &mut Ctx) {
                     st.fps_focused = false;
                     blur = true;
                 }
-                DebugMsg::SetBackend(_) | DebugMsg::Ext(_) | DebugMsg::ConsoleInput(_) | DebugMsg::ConsoleSubmit(_) => {} // (console: `console_update`) // applied above / read by the plugin
+                DebugMsg::SetBackend(_)
+                | DebugMsg::Ext(_)
+                | DebugMsg::ConsoleInput(_)
+                | DebugMsg::ConsoleSubmit(_)
+                | DebugMsg::ConsoleFocus(_) => {} // (console: `console_update`) // applied above / read by the plugin
                 DebugMsg::FpsFocus(on) => {
                     st.fps_focused = on;
                     if !on {
@@ -458,83 +352,10 @@ fn menu_update(cx: &mut Ctx) {
     }
 }
 
-/// How many history entries the Console keeps.
-const CONSOLE_MAX: usize = 500;
-
-/// One Console history entry: what was typed, what came back.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ConsoleEntry {
-    pub input: String,
-    /// The printed output and last value, or the rendered error (line, column, caret).
-    pub output: String,
-    pub is_error: bool,
-}
-
-/// The Console tab: input line, history and the REPL session. A resource.
-#[derive(Default)]
-pub struct ConsoleState {
-    pub input: String,
-    pub history: VecDeque<ConsoleEntry>,
-    /// Created on the first submit. Taken out while an eval runs (so `cx` can be borrowed).
-    repl: Option<ReplSession>,
-}
-
-impl ConsoleState {
-    fn push(&mut self, e: ConsoleEntry) {
-        self.history.push_back(e);
-        while self.history.len() > CONSOLE_MAX {
-            self.history.pop_front();
-        }
-    }
-}
-
-/// Runs the Console's submitted lines through the Buke REPL.
-fn console_update(cx: &mut Ctx) {
-    let msgs: Vec<DebugMsg> = cx.events::<DebugMsg>().iter().cloned().collect();
-    for m in msgs {
-        match m {
-            DebugMsg::ConsoleInput(t) => {
-                if let Some(c) = cx.resources.get_mut::<ConsoleState>() {
-                    c.input = t;
-                }
-            }
-            DebugMsg::ConsoleSubmit(line) => {
-                if line.trim().is_empty() {
-                    continue;
-                }
-                let Some(mut repl) = cx.resources.get_mut::<ConsoleState>().map(|c| c.repl.take().unwrap_or_default()) else { continue };
-                // Guest code must not take the host down: a panic drops the session (a fresh one
-                // is made on the next submit) and shows as an error. (`:reset` is a normal input:
-                // `ReplSession::eval` answers it with "session reset" and starts afresh.)
-                // Note: this is a no-op under the `optimize` profile, which aborts on panic; that
-                // is acceptable, the console is a development tool.
-                let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let r = repl.eval(cx, &line).map_err(|e| e.to_string());
-                    (repl, r)
-                }));
-                let (repl, res) = match res {
-                    Ok((repl, r)) => (Some(repl), r),
-                    Err(_) => (None, Err("internal error: the REPL panicked, the session was reset".to_string())),
-                };
-                if let Some(c) = cx.resources.get_mut::<ConsoleState>() {
-                    c.repl = repl;
-                    let (output, is_error) = match res {
-                        Ok(o) => (o, false),
-                        Err(e) => (e, true),
-                    };
-                    c.push(ConsoleEntry { input: line, output, is_error });
-                    c.input.clear();
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
 /// Copies the scripting state into [`ScriptsInfo`]: only while the window shows the Scripts tab, and
 /// at most every [`SCRIPTS_REFRESH`] seconds (at once when the tab was just opened).
 fn scripts_update(cx: &mut Ctx) {
-    let shown = cx.resources.get::<UiViews>().is_some_and(|v| v.is_enabled("debug_menu"))
+    let shown = cx.resources.get::<UiViews>().is_some_and(|v| v.is_enabled(DEBUG_MENU_VIEW))
         && cx.resources.get::<DebugState>().is_some_and(|s| s.tab == DebugTab::Scripts);
     let dt = cx.time.delta();
     // The age lives in a private resource: writing `ScriptsInfo` every frame would wake the view.
@@ -656,10 +477,15 @@ fn window_update(cx: &mut Ctx) {
         if let Some(w) = cx.resources.get_mut::<DebugWindow>() {
             w.0 = now;
         }
-        // A closed window takes its focused field with it: no stale "editing" state.
+        // A closed window takes its focused fields with it: no stale "editing" state.
         if let Some(st) = cx.resources.get_mut::<DebugState>() {
             st.fps_focused = false;
             st.fps_text = st.fps_limit.to_string();
+        }
+        if cx.resources.get::<ConsoleState>().is_some_and(|c| c.focused)
+            && let Some(c) = cx.resources.get_mut::<ConsoleState>()
+        {
+            c.focused = false;
         }
         set_shown(cx, now.is_some());
     }
@@ -755,36 +581,6 @@ fn logs_tab(recent: &[Line], state: &DebugState) -> El<DebugMsg> {
             .follow_end(state.auto_scroll)
             .on_scroll(DebugMsg::Scrolled)
             .child(log),
-    ]
-    .width(Size::Fill)
-    .height(Size::Fill)
-}
-
-fn console_tab(c: &ConsoleState) -> El<DebugMsg> {
-    let mut log = column![].width(Size::Fill);
-    if c.history.is_empty() {
-        log = log.child(text("(type a Buke line and press Enter)").class("muted").class("wire-row").key("console_empty"));
-    }
-    for (i, e) in c.history.iter().enumerate() {
-        let mut entry =
-            column![selectable_text(format!(">>> {}", e.input), true).key("in").class("wire-text").class("muted").width(Size::Fill)]
-                .width(Size::Fill);
-        if !e.output.is_empty() {
-            let out = selectable_text(e.output.clone(), true).key("out").class("wire-text").width(Size::Fill);
-            entry = entry.child(if e.is_error { out.bold(true) } else { out });
-        }
-        log = log.child(entry.key(format!("h{i}")));
-    }
-    let field = text_input(c.input.clone())
-        .class("wire-field")
-        .key("input")
-        .width(Size::Fill)
-        .on_input(DebugMsg::ConsoleInput)
-        .on_submit(DebugMsg::ConsoleSubmit);
-    column![
-        scroll().width(Size::Fill).height(Size::Fill).key("console_scroll").follow_end(true).child(log),
-        container().class("separator").key("sep_console"),
-        row![text(">>>").class("muted").key("prompt"), field].class("wire-row").align(Align::Center).width(Size::Fill),
     ]
     .width(Size::Fill)
     .height(Size::Fill)
@@ -1040,7 +836,11 @@ impl Plugin for DebugMenuPlugin {
         engine.add_system(Stage::Update, log_update).name("debug_menu_log");
         engine.insert_resource(DebugState::with_limit(limit));
         engine.insert_resource(ScriptsInfo::default());
-        engine.insert_resource(ConsoleState::default());
+        let console_state = match console::register(engine) {
+            Some(host) => ConsoleState::with_host(host),
+            None => ConsoleState::default(),
+        };
+        engine.insert_resource(console_state);
         engine.add_system(Stage::Update, console_update).name("debug_menu_console");
         engine.add_system(Stage::Update, scripts_update).name("debug_menu_scripts");
         engine.add_system(Stage::Update, menu_update).order(order::EARLY).name("debug_menu_update");
@@ -1665,72 +1465,6 @@ mod tests {
         t.click(&key(long, "expand"));
         t.step(1);
         assert!(t.resource::<DebugState>().expanded.contains(&long));
-    }
-
-    const CONSOLE_INPUT: &str = "debug_menu/input";
-    // (the input sits in the prompt row; `t.id` resolves the key path from the root)
-
-    fn console_run(t: &mut UiTest, line: &str) {
-        t.type_text(CONSOLE_INPUT, line);
-        t.step(1);
-        t.submit(CONSOLE_INPUT);
-        t.step(3);
-    }
-
-    #[test]
-    fn the_console_evaluates_a_line_and_shows_the_result() {
-        let mut t = menu();
-        t.click("debug_menu/tab_console");
-        t.step(2);
-        console_run(&mut t, "1 + 2");
-        let c = t.resource::<ConsoleState>();
-        let last = c.history.back().expect("an entry").clone();
-        drop(c);
-        assert_eq!(last.input, "1 + 2");
-        assert_eq!(last.output.trim(), "3");
-        assert!(!last.is_error);
-        assert!(t.resource::<ConsoleState>().input.is_empty(), "the input is cleared");
-        assert_eq!(t.text("debug_menu/console_scroll/h0/out").trim(), "3");
-        assert_eq!(t.text("debug_menu/console_scroll/h0/in"), ">>> 1 + 2");
-        // The session survives between lines.
-        console_run(&mut t, "var x = 40");
-        console_run(&mut t, "x + 2");
-        assert_eq!(t.resource::<ConsoleState>().history.back().unwrap().output.trim(), "42");
-    }
-
-    #[test]
-    fn reset_forgets_the_session_and_says_so() {
-        let mut t = menu();
-        t.click("debug_menu/tab_console");
-        t.step(2);
-        console_run(&mut t, "var x = 40");
-        console_run(&mut t, "x + 2");
-        assert_eq!(t.resource::<ConsoleState>().history.back().unwrap().output.trim(), "42");
-        console_run(&mut t, ":reset");
-        let e = t.resource::<ConsoleState>().history.back().unwrap().clone();
-        assert_eq!(e.output.trim(), "session reset");
-        assert!(!e.is_error, "{e:?}");
-        // the variable is gone, a new one can take its name
-        console_run(&mut t, "x");
-        let e = t.resource::<ConsoleState>().history.back().unwrap().clone();
-        assert!(e.is_error, "{e:?}");
-        console_run(&mut t, "var x = 1");
-        console_run(&mut t, "x + 1");
-        assert_eq!(t.resource::<ConsoleState>().history.back().unwrap().output.trim(), "2");
-    }
-
-    #[test]
-    fn a_console_syntax_error_shows_the_caret_and_the_session_lives() {
-        let mut t = menu();
-        t.click("debug_menu/tab_console");
-        t.step(2);
-        console_run(&mut t, "1 +* 2");
-        let e = t.resource::<ConsoleState>().history.back().unwrap().clone();
-        assert!(e.is_error, "{e:?}");
-        assert!(e.output.contains('^'), "caret in {:?}", e.output);
-        console_run(&mut t, "1 + 1");
-        assert_eq!(t.resource::<ConsoleState>().history.back().unwrap().output.trim(), "2");
-        assert_eq!(t.resource::<ConsoleState>().history.len(), 2);
     }
 
     #[test]
