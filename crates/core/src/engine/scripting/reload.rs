@@ -254,6 +254,8 @@ impl Scripting {
         // Load again, a mod after the mods it depends on.
         let mut remaining: Vec<usize> = affected.iter().copied().collect();
         let mut done: Vec<(usize, ModuleId)> = Vec::new();
+        // without `efa` nothing is a folder, and the value kept for one is empty
+        #[cfg_attr(not(feature = "efa"), expect(clippy::zero_sized_map_values, reason = "`FolderKept` carries data with `efa`"))]
         let mut kept: BTreeMap<usize, FolderKept> = BTreeMap::new();
         let mut failure: Option<String> = None;
         while !remaining.is_empty() {
