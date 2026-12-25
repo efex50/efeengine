@@ -156,9 +156,9 @@ impl Checker<'_> {
 
     /// The declared or inferred type of a variable, checking the initialiser.
     #[expect(clippy::wildcard_enum_match_arm, reason = "the types not named here share one rule")]
-    pub(super) fn var_type(&mut self, name: &Ident, ty: Option<&TypeExpr>, init: Option<&Expr>, infer: bool, global: bool) -> Type {
+    pub(super) fn var_type(&mut self, _name: &Ident, ty: Option<&TypeExpr>, init: Option<&Expr>, infer: bool, _global: bool) -> Type {
         let declared = ty.map(|t| self.resolve_type(t, TyCtx::Var));
-        let result = match (declared, init) {
+        match (declared, init) {
             (Some(t), Some(e)) => {
                 let it = self.value_with(e, Some(&t));
                 self.coerce(e, &it, &t);
@@ -178,12 +178,7 @@ impl Checker<'_> {
                 }
             }
             (None, None) => Type::Any,
-        };
-        if global && result.is_value() {
-            self.error(name.span, format!("{result} is not supported for module-level variables in B1 (only in typed locals)"));
-            return Type::Any;
         }
-        result
     }
 
     pub(super) fn const_stmt(&mut self, name: &Ident, ty: Option<&TypeExpr>, init: &Expr, infer: bool, global: bool) {

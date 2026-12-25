@@ -327,8 +327,8 @@ fn console_struct_locals_and_world_get() {
         assert_eq!(ev(&mut e, &mut s, "world.get(ent, Transform).position.y\n"), "4.0");
         // a struct local inside a block
         ev(&mut e, &mut s, "if true:\n    var t := world.get(ent, Transform)\n    t.position.x += 1.0\n    world.set(ent, t)\n");
-        assert_eq!(ev(&mut e, &mut s, "world.get(ent, Transform).position\n"), "'Vec2(4.0, 4.0)'");
-        assert_eq!(ev(&mut e, &mut s, "world.get(ent, Velocity)\n"), "'null'");
+        assert_eq!(ev(&mut e, &mut s, "world.get(ent, Transform).position\n"), "Vec2(4.0, 4.0)");
+        assert_eq!(ev(&mut e, &mut s, "world.get(ent, Velocity)\n"), "");
         let t = e.world().query::<&Transform>().iter().next().map(|t| t.position.x).expect("the entity");
         assert_eq!(t, 4.0);
     }

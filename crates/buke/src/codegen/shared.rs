@@ -1,6 +1,7 @@
 //! Module-level shared codegen state (type table, imports, string pool, REPL context).
 
 use super::*;
+use crate::metadata::{LayoutId, SymbolId, ValueLayout};
 
 // =========================================================================================
 // Module level shared state
@@ -133,4 +134,97 @@ pub(crate) struct Shared<'a> {
     pub events: Vec<EventRef>,
     /// Struct names of the module's own events without payload.
     pub unit_events: BTreeSet<String>,
+    /// Interned symbol names for `buke.get_attr` / `buke.with_attr` (append-only).
+    pub symbols: Vec<String>,
+    symbol_ids: HashMap<String, SymbolId>,
+    /// Interned value layouts for `buke.value_box` / `buke.value_unpack` (append-only).
+    pub layouts: Vec<ValueLayout>,
+    layout_ids: HashMap<String, LayoutId>,
+}
+
+impl<'a> Shared<'a> {
+    /// Creates module-level shared state with empty symbol and layout tables.
+    pub fn new(
+        api: &'a ApiIndex,
+        imports: ImportSet,
+        repl: Option<ReplCx<'a>>,
+        file_id: u32,
+        events: Vec<EventRef>,
+        unit_events: BTreeSet<String>,
+    ) -> Shared<'a> {
+        Shared {
+            api,
+            imports,
+            types: TypeTable::default(),
+            pool: StrPool::default(),
+            repl,
+            file_id,
+            events,
+            unit_events,
+            symbols: Vec::new(),
+            symbol_ids: HashMap::new(),
+            layouts: Vec::new(),
+            layout_ids: HashMap::new(),
+        }
+    }
+
+    /// Seeds append-only symbol and value-layout tables from an existing module or REPL session.
+    pub fn with_meta(mut self, symbols: Vec<String>, layouts: Vec<ValueLayout>) -> Self {
+        for (i, s) in symbols.iter().enumerate() {
+            self.symbol_ids.insert(s.clone(), SymbolId(crate::num::u32_of(i)));
+        }
+        for (i, l) in layouts.iter().enumerate() {
+            self.layout_ids.insert(l.name.clone(), LayoutId(crate::num::u32_of(i)));
+        }
+        self.symbols = symbols;
+        self.layouts = layouts;
+        self
+    }
+
+    /// Replaces the type table (used by the append-only REPL session).
+    pub fn with_types(mut self, types: TypeTable) -> Self {
+        self.types = types;
+        self
+    }
+
+    /// Interns a field/attribute symbol deterministically (append-only).
+    pub fn intern_symbol(&mut self, name: &str) -> SymbolId {
+        if let Some(&id) = self.symbol_ids.get(name) {
+            return id;
+        }
+        let id = SymbolId(crate::num::u32_of(self.symbols.len()));
+        self.symbol_ids.insert(name.to_string(), id);
+        self.symbols.push(name.to_string());
+        id
+    }
+
+    /// Ensures synthetic `Vec2`, `Vec3` and `Vec4` layouts exist so `buke.get_attr` can box vector
+    /// fields of structs. Emitted only once any value layout is needed.
+    fn ensure_vec_layouts(&mut self) {
+        for v in ValueLayout::synthetic_vecs() {
+            if !self.layout_ids.contains_key(&v.name) {
+                let id = LayoutId(crate::num::u32_of(self.layouts.len()));
+                self.layout_ids.insert(v.name.clone(), id);
+                self.layouts.push(v);
+            }
+        }
+    }
+
+    /// Interns the validated [`ValueLayout`] for `name` (synthetic vector or API struct).
+    /// Rejects layouts exceeding `abi::MAX_VALUE_LANES` before expansion.
+    pub fn intern_layout(&mut self, name: &str, span: Span) -> CResult<LayoutId> {
+        self.ensure_vec_layouts();
+        if let Some(&id) = self.layout_ids.get(name) {
+            return Ok(id);
+        }
+        let layout = match structs::value_layout_of(self.api, name) {
+            Ok(Some(l)) => l,
+            Ok(None) => return err(span, format!("unknown struct `{name}`")),
+            Err(m) => return err(span, m),
+        };
+        let id = LayoutId(crate::num::u32_of(self.layouts.len()));
+        self.layout_ids.insert(layout.name.clone(), id);
+        self.layouts.push(layout);
+        Ok(id)
+    }
 }

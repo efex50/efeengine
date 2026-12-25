@@ -186,11 +186,6 @@ impl Checker<'_> {
             _ => None,
         };
         let tys: Vec<Type> = items.iter().map(|it| self.value_with(it, want.as_ref())).collect();
-        for (it, t) in items.iter().zip(&tys) {
-            if t.is_value() {
-                self.error(it.span, format!("a {t} cannot be stored in a dynamic value (structs and vectors only live in typed locals)"));
-            }
-        }
         let elem = want.unwrap_or_else(|| Self::join_types(&tys));
         for (it, t) in items.iter().zip(&tys) {
             self.coerce(it, t, &elem);
@@ -212,9 +207,6 @@ impl Checker<'_> {
             }
             kts.push(kt);
             let vt = self.value_with(v, wv.as_ref());
-            if vt.is_value() {
-                self.error(v.span, format!("a {vt} cannot be stored in a dynamic value (structs and vectors only live in typed locals)"));
-            }
             vts.push(vt);
         }
         let kt = wk.unwrap_or_else(|| Self::join_types(&kts));
@@ -299,23 +291,12 @@ impl Checker<'_> {
                 if *l == Type::Bool && *r == Type::Bool { Type::Bool } else { Type::Any }
             }
             BinOp::Eq | BinOp::Ne => {
-                let null_test = (matches!(l, Type::OptStruct(_) | Type::Struct(_)) && *r == Type::Null)
-                    || (matches!(r, Type::OptStruct(_) | Type::Struct(_)) && *l == Type::Null);
-                if !null_test
-                    && (matches!(l, Type::Struct(_) | Type::OptStruct(_) | Type::VecN(_))
-                        || matches!(r, Type::Struct(_) | Type::OptStruct(_) | Type::VecN(_)))
-                {
-                    self.error(
-                        span,
-                        format!("`{}` is not supported between `{l}` and `{r}` (compare the fields, or a struct with `null`)", op.symbol()),
-                    );
-                    return Type::Bool;
-                }
                 let ok = matches!(l, Type::Any | Type::Null)
                     || matches!(r, Type::Any | Type::Null)
                     || (l.is_numeric() && r.is_numeric())
                     || match (l, r) {
                         (Type::Class(a), Type::Class(b)) => self.classes.is_subclass(*a, *b) || self.classes.is_subclass(*b, *a),
+                        (Type::Struct(a), Type::OptStruct(b)) | (Type::OptStruct(a), Type::Struct(b)) => a == b,
                         _ => Self::elem_consistent(l, r),
                     };
                 if !ok {
@@ -335,7 +316,8 @@ impl Checker<'_> {
             }
             BinOp::In | BinOp::NotIn => {
                 let ok = match r {
-                    Type::Any | Type::List(_) | Type::Dict(..) => !l.is_value(),
+                    Type::Any | Type::List(_) => true,
+                    Type::Dict(..) => !l.is_value(),
                     Type::Str => matches!(l, Type::Str | Type::Any),
                     _ => false,
                 };
@@ -471,10 +453,7 @@ impl Checker<'_> {
                     },
                 }
             }
-            (Type::Any, _) => {
-                self.error(field.span, "attribute access on dynamic values is not supported yet");
-                Type::Any
-            }
+            (Type::Any, _) => Type::Any,
             _ => {
                 self.error(field.span, format!("type `{ot}` has no attribute `{}`", field.name));
                 Type::Any
@@ -492,7 +471,10 @@ impl Checker<'_> {
         }
     }
 
-    /// An assignment to `target` (an attribute chain): the root must be a mutable local.
+    /// An assignment to `target` (an attribute chain): the root must be writable (a mutable
+    /// local, global, session variable, non-string index, or class instance). A write through a
+    /// static value temporary is a compile error; a dynamic (`Any`) temporary is decided at
+    /// runtime.
     #[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
     pub(super) fn check_place(&mut self, target: &Expr) {
         let mut cur = target;
@@ -505,13 +487,27 @@ impl Checker<'_> {
         }
         match &cur.kind {
             ExprKind::Name(n) => match self.lookup(n) {
-                Some(Binding { kind: BKind::Local(_), mutable: true, .. }) => {}
-                Some(Binding { kind: BKind::Local(_), .. } | Binding { kind: BKind::Const(_), .. }) => {
+                Some(Binding { kind: BKind::Local(_) | BKind::Global(_) | BKind::SessionVar, mutable: true, .. }) => {}
+                Some(
+                    Binding { kind: BKind::Local(_) | BKind::Global(_) | BKind::SessionVar, mutable: false, .. }
+                    | Binding { kind: BKind::Const(_), .. },
+                ) => {
                     self.error(target.span, format!("cannot assign to a field of the constant `{n}`"));
                 }
-                _ => self.error(target.span, format!("cannot assign to a field of `{n}` (only fields of local variables can be assigned)")),
+                _ => self.error(target.span, format!("cannot assign to a field of `{n}`")),
             },
-            _ => self.error(target.span, "cannot assign to a field of a temporary value (store it in a variable first)"),
+            ExprKind::Index(col, _) => {
+                if matches!(self.types.get(col.id.idx()), Some(Type::Str)) {
+                    self.error(target.span, "strings are immutable; items cannot be assigned");
+                }
+            }
+            _ => {
+                // Dynamic receivers may turn out to be mutable instances later; values trap at runtime.
+                if matches!(self.types.get(cur.id.idx()), Some(Type::Any)) {
+                    return;
+                }
+                self.error(target.span, "cannot assign to a field of a temporary value (store it in a variable first)");
+            }
         }
     }
 

@@ -1100,7 +1100,8 @@ fn malformed_inputs_for_every_value_host_function() {
     let badoff_v = bh.value_box(LayoutId(bad_off_id), &lanes_bytes(&[1]), Some(&bad_meta)).unwrap();
     assert!(host_trap(bh.value_marshal_bytes(badoff_v, 64, Some(&bad_meta))).contains("exceeds layout size"));
     let badcid_v = bh.value_box(LayoutId(bad_cid_id), &[], Some(&bad_meta)).unwrap();
-    assert!(host_trap(bh.value_marshal_bytes(badcid_v, 64, Some(&bad_meta))).contains("component id out of range"));
+    // Full `u32` component IDs (including high-bit FNV-1a hashes like `Transform`) bitcast cleanly via `I32`.
+    assert_eq!(bh.value_marshal_bytes(badcid_v, 64, Some(&bad_meta)).unwrap().0.cast_unsigned(), u32::MAX);
     let badfield_v = bh.value_box(LayoutId(bad_field_id), &lanes_bytes(&[0]), Some(&bad_meta)).unwrap();
     assert!(host_trap(bh.value_get_attr(badfield_v, SymbolId(S_X), Some(&bad_meta))).contains("exceeds value lanes"));
     assert!(host_trap(bh.value_with_attr(badfield_v, SymbolId(S_X), box_f64(1.0), Some(&bad_meta))).contains("exceeds value lanes"));

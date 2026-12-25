@@ -706,3 +706,20 @@ fn heap_generation_retirement() {
     assert!(msg(h.str_of(box_obj(sb, 0))).contains("stale"));
     assert!(msg(h.str_of(box_obj(sb, 1))).contains("stale"));
 }
+
+#[test]
+fn value_marshal_preserves_high_bit_component_id() {
+    use buke::metadata::{LayoutId, RuntimeMeta, ValueLayout};
+    use efevm::{FieldDesc, Prim, StructDesc};
+
+    let high_id: u32 = 0x8000_1234;
+    let mut desc = StructDesc::new("HighIdComp", 4, 4).field(FieldDesc::new("x", 0, Prim::F32, 1));
+    desc.component = Some(high_id);
+    let meta = RuntimeMeta { layouts: vec![ValueLayout::from_struct_desc(&desc)], ..RuntimeMeta::default() };
+
+    let mut h = BukeHeap::new(BukeQuota::default());
+    let val = h.value_box(LayoutId(0), &2.5f64.to_le_bytes(), Some(&meta)).unwrap();
+    let (cid_i32, bytes) = h.value_marshal_bytes(val, 64, Some(&meta)).unwrap();
+    assert_eq!(cid_i32.cast_unsigned(), high_id);
+    assert_eq!(bytes, 2.5f32.to_le_bytes());
+}

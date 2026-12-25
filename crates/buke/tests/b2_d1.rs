@@ -318,13 +318,18 @@ fn diagnostics_for_misuse() {
     assert!(err("func f():\n    events.send(Transform())\n").contains("not the payload of a registered event"));
     assert!(err("func f():\n    var n := events.read(Ping)\n").contains("can only be used as `for ev in events.read(T):`"));
     assert!(err("func f():\n    for a, b in events.read(Ping):\n        pass\n").contains("single loop variable"));
-    // value-type rules
-    assert!(err("func f(t: Transform):\n    pass\n").contains("Transform is not supported as a parameter type"));
-    assert!(err("func f() -> Transform:\n    return Transform()\n").contains("return type"));
-    assert!(err("var g := Transform()\n").contains("module-level variables"));
-    assert!(err("func f():\n    var l = [Transform()]\n").contains("cannot be stored in a dynamic value"));
-    assert!(err("func f():\n    var l: List[Transform] = []\n").contains("List/Dict element type"));
-    assert!(err("func f():\n    var a := Transform()\n    var b := Transform()\n    print(a == b)\n").contains("not supported between"));
+    // value-type rules: boxed values now work in params, returns, globals, lists and equality,
+    // while dict keys, truthiness, unguarded OptStruct -> Struct, field errors and temporaries stay rejected
+    let (_, ix) = common::api();
+    assert!(buke::compile(&prog("func f(t: Transform):\n    pass\n"), "t.buke", &ix).is_ok());
+    assert!(buke::compile(&prog("func f() -> Transform:\n    return Transform()\n"), "t.buke", &ix).is_ok());
+    assert!(buke::compile(&prog("var g := Transform()\n"), "t.buke", &ix).is_ok());
+    assert!(buke::compile(&prog("func f():\n    var l = [Transform()]\n"), "t.buke", &ix).is_ok());
+    assert!(buke::compile(&prog("func f():\n    var l: List[Transform] = []\n"), "t.buke", &ix).is_ok());
+    assert!(
+        buke::compile(&prog("func f():\n    var a := Transform()\n    var b := Transform()\n    print(a == b)\n"), "t.buke", &ix).is_ok()
+    );
+    assert!(err("var d: Dict[Transform, int] = {}\n").contains("unhashable"));
     assert!(err("func f():\n    var a := Transform()\n    if a:\n        pass\n").contains("cannot be used as a condition"));
     assert!(err("func f(e: Entity):\n    var a := world.get(e, Transform)\n    var b: Transform = a\n").contains("may be absent"));
     // fields
@@ -381,6 +386,7 @@ impl Session {
 
     fn eval(&mut self, src: &str) -> String {
         let u = self.compile(src).unwrap_or_else(|e| panic!("compile failed: {e}\n{src}"));
+        self.heap.meta = Some(u.metadata.clone());
         let mut inst = Instance::new(&u.module, &self.reg.imports(), Limits::default()).expect("link");
         let r = inst.call(&u.export, &[], &mut self.heap, 10_000_000).unwrap_or_else(|e| panic!("run failed: {e}\n{src}"));
         self.heap.fmt(r[0], true)
@@ -393,19 +399,16 @@ fn repl_uses_the_engine_without_imports() {
     assert_eq!(s.eval("var e := world.spawn()\n"), "null");
     s.eval("world.insert(e, Transform(rotation = 1.5))\n");
     assert_eq!(s.eval("world.has(e, Transform)\n"), "true");
-    // a struct local inside a block, and a struct result shown as text
+    // a struct local inside a block, and a boxed struct value returned without string quoting
     assert_eq!(
         s.eval("for i in 0..1:\n    var t := world.get(e, Transform)\n    t.rotation += 1.0\n    world.set(e, t)\nworld.get(e, Transform).rotation\n"),
         "2.5"
     );
-    assert_eq!(
-        s.eval("Transform(position = Vec2(1.0, 2.0))\n"),
-        "\"Transform(position=Vec2(1.0, 2.0), rotation=0.0, scale=Vec2(0.0, 0.0))\""
-    );
-    assert_eq!(s.eval("world.get(e, Mixed)\n"), "\"null\"");
-    // a struct cannot be a session variable
-    let err = s.compile("var t := Transform()\n").err().expect("error");
-    assert!(err.contains("module-level variables"), "{err}");
+    assert_eq!(s.eval("Transform(position = Vec2(1.0, 2.0))\n"), "Transform(position=Vec2(1.0, 2.0), rotation=0.0, scale=Vec2(0.0, 0.0))");
+    assert_eq!(s.eval("world.get(e, Mixed)\n"), "null");
+    // a struct can now be a session variable (boxed in the session dict)
+    s.eval("var t := Transform(rotation = 3.0)\n");
+    assert_eq!(s.eval("t.rotation\n"), "3.0");
 }
 
 #[test]

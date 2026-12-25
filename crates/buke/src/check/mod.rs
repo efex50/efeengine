@@ -15,9 +15,10 @@
 //!
 //! `Any` (untyped variables and parameters, results of dynamic operations) is consistent with
 //! every type: assigning `Any` to a static type is allowed and the code generator inserts a
-//! checked unbox; assigning anything but a `Vec2` to `Any` boxes. `int` converts to `float`
-//! implicitly (also in arguments, returns and initialisers); nothing else converts. `List[T]` and
-//! `Dict[K, V]` are invariant in their element types, except that `Any` elements match anything.
+//! checked unbox; assigning any value (including vectors, structs and optional structs) to `Any`
+//! boxes it. `int` converts to `float` implicitly (also in arguments, returns and initialisers);
+//! nothing else converts. `List[T]` and `Dict[K, V]` are invariant in their element types, except
+//! that `Any` elements match anything.
 //!
 //! Two documented B1 simplifications: `int ** int` is `int` only when the exponent is a
 //! non-negative constant (a negative constant gives `float`, a non-constant exponent gives
@@ -379,24 +380,14 @@ impl Checker<'_> {
             TypeKind::Dict(None) => Type::Dict(Box::new(Type::Any), Box::new(Type::Any)),
             TypeKind::Dict(Some(kv)) => {
                 let k = self.resolve_type(&kv.0, TyCtx::Element);
+                if k.is_value() {
+                    self.error(kv.0.span, format!("`{k}` cannot be used as a dict key (unhashable)"));
+                }
                 let v = self.resolve_type(&kv.1, TyCtx::Element);
                 Type::Dict(Box::new(k), Box::new(v))
             }
         };
-        if ty.is_value() {
-            let n = ty.to_string();
-            match cx {
-                TyCtx::Param => self.error(t.span, format!("{n} is not supported as a parameter type in B1 (only in typed locals)")),
-                TyCtx::Ret => self.error(t.span, format!("{n} is not supported as a return type in B1 (only in typed locals)")),
-                TyCtx::Element => {
-                    self.error(t.span, format!("{n} is not supported as a List/Dict element type in B1 (only in typed locals)"));
-                }
-                TyCtx::Var => {}
-            }
-            if cx != TyCtx::Var {
-                return Type::Any;
-            }
-        }
+        let _ = cx;
         ty
     }
 
@@ -407,7 +398,6 @@ impl Checker<'_> {
             (Type::Null, Type::OptStruct(_) | Type::Class(_)) => true,
             (Type::Struct(a), Type::OptStruct(b)) => a == b,
             (Type::Class(sub), Type::Class(sup)) => self.classes.is_subclass(*sub, *sup),
-            (v, Type::Any) | (Type::Any, v) if v.is_value() => false,
             (_, Type::Any) | (Type::Any, _) => true,
             (Type::Int, Type::Float) => true,
             (Type::List(a), Type::List(b)) => Self::elem_consistent(a, b),
@@ -433,14 +423,6 @@ impl Checker<'_> {
             return true;
         }
         let msg = match (from, to) {
-            (Type::Vec2, Type::Any) => "a Vec2 cannot be stored in a dynamic value in B1 (Vec2 only lives in typed locals)".to_string(),
-            (Type::Any, Type::Vec2) => "a dynamic value cannot be converted to Vec2 in B1".to_string(),
-            (v, Type::Any) if v.is_value() => {
-                format!("a {v} cannot be stored in a dynamic value (structs and vectors only live in typed locals)")
-            }
-            (Type::Any, v) if v.is_value() => {
-                format!("a dynamic value cannot be converted to {v} (structs and vectors only live in typed locals)")
-            }
             (Type::OptStruct(n), Type::Struct(m)) if n == m => {
                 format!("`{from}` may be absent; compare it with `null` first, or use `:=` to keep it optional")
             }

@@ -351,7 +351,7 @@ impl FnGen<'_, '_, '_> {
         }
     }
 
-    fn zero_value(&mut self, ty: &Type) -> CResult<V> {
+    pub(super) fn zero_value(&mut self, ty: &Type) -> CResult<V> {
         Ok(match ty {
             Type::Int | Type::Entity => V::I(self.c64(0)?),
             Type::Float => V::F(self.cf64(0.0)?),
@@ -398,7 +398,7 @@ impl FnGen<'_, '_, '_> {
                     Some(e) => self.gen_as(e, &ty)?,
                     None => self.zero_value(&ty)?,
                 };
-                self.store_global(g, v)
+                self.store_global(g, v, &ty)
             }
             Some(Symbol::Session(n)) => {
                 let ty = ck.ty(name.id).clone();
@@ -412,8 +412,8 @@ impl FnGen<'_, '_, '_> {
         }
     }
 
-    fn store_global(&mut self, g: u32, v: V) -> CResult<()> {
-        let r = v.reg(self.span)?;
+    fn store_global(&mut self, g: u32, v: V, ty: &Type) -> CResult<()> {
+        let r = if ty.is_value() { self.box_v(v, ty)? } else { v.reg(self.span)? };
         self.b.global_set(g, r);
         Ok(())
     }
@@ -427,7 +427,7 @@ impl FnGen<'_, '_, '_> {
     }
 
     /// Static type of a generated value (for converting the result of an arithmetic operation).
-    fn v_ty(v: V, hint: &Type) -> Type {
+    pub(super) fn v_ty(v: V, hint: &Type) -> Type {
         match v {
             V::I(_) => Type::Int,
             V::F(_) => Type::Float,
@@ -472,7 +472,7 @@ impl FnGen<'_, '_, '_> {
                 };
                 match ck.symbol(target.id) {
                     Some(Symbol::Local(slot)) => self.store_home(*slot, new, &tt),
-                    Some(Symbol::Global(g)) => self.store_global(*g, new),
+                    Some(Symbol::Global(g)) => self.store_global(*g, new, &tt),
                     Some(Symbol::Session(n)) => {
                         let b = self.box_v(new, &tt)?;
                         self.store_session(n, b)
@@ -517,6 +517,9 @@ impl FnGen<'_, '_, '_> {
                 Ok(())
             }
             ExprKind::Attr(..) => {
+                if !self.is_raw_local_attr_chain(target) {
+                    return self.gen_place_assign(target, op, value, &tt);
+                }
                 // a field of a local struct or vector: the place is the element registers
                 let place = self.lower(target)?;
                 let new = match op.binop() {

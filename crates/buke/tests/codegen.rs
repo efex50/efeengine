@@ -158,6 +158,7 @@ fn nan_is_canonicalized_when_boxed() {
             Obj::Dict(_) => "dict".into(),
             Obj::Int64(_) => "i64".into(),
             Obj::Entity(_) => "ent".into(),
+            Obj::Value { layout, .. } => format!("value{layout}"),
         })
         .collect();
     let v = first_list(&h);

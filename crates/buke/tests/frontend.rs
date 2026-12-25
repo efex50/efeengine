@@ -298,14 +298,13 @@ fn builtins() {
 #[test]
 fn vec2_rules() {
     ok("func f():\n    var v := Vec2(1.0, 2)\n    var w := v + v * 2.0\n    var x: float = w.x + v.length()\n    var u := -v\n");
-    assert_eq!(one("func f(v: Vec2):\n    pass\n").3, "Vec2 is not supported as a parameter type in B1 (only in typed locals)");
-    assert_eq!(
-        errs("func f() -> Vec2:\n    return Vec2(1.0, 1.0)\n")[0].3,
-        "Vec2 is not supported as a return type in B1 (only in typed locals)"
-    );
-    assert_eq!(one("var v = Vec2(1.0, 1.0)\n").3, "a Vec2 cannot be stored in a dynamic value in B1 (Vec2 only lives in typed locals)");
-    assert_eq!(one("var v := Vec2(1.0, 1.0)\n").3, "Vec2 is not supported for module-level variables in B1 (only in typed locals)");
-    assert_eq!(one("var l: List[Vec2] = []\n").3, "Vec2 is not supported as a List/Dict element type in B1 (only in typed locals)");
+    // Boxed values now cross parameter, return, dynamic, global and list boundaries.
+    ok("func f(v: Vec2):\n    pass\n");
+    ok("func f() -> Vec2:\n    return Vec2(1.0, 1.0)\n");
+    ok("var v = Vec2(1.0, 1.0)\n");
+    ok("var v := Vec2(1.0, 1.0)\n");
+    ok("var l: List[Vec2] = []\n");
+    assert_eq!(one("var d: Dict[Vec2, int] = {}\n").3, "`Vec2` cannot be used as a dict key (unhashable)");
     assert_eq!(one("func f():\n    var v := Vec2(1.0, 1.0)\n    var z = v.z\n").3, "type `Vec2` has no attribute `z`");
     assert_eq!(
         one("func f():\n    var v := Vec2(1.0, 1.0)\n    var z := v * v\n").3,

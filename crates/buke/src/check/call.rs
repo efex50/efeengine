@@ -283,6 +283,7 @@ impl Checker<'_> {
                         let n = n.clone();
                         self.check_component(args[1].value.span, &n, &q);
                     }
+                    Type::Any => {}
                     other => self.error(
                         args[1].value.span,
                         format!("`{q}` expects a component value (for example `Transform(...)`), found `{other}`"),
@@ -303,6 +304,7 @@ impl Checker<'_> {
                         let n = n.clone();
                         self.check_event(args[0].value.span, &n);
                     }
+                    Type::Any => {}
                     other => self.error(
                         args[0].value.span,
                         format!("`{q}` expects an event value (for example `Score(points = 1)`), found `{other}`"),

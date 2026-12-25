@@ -13,6 +13,7 @@ pub enum Obj {
     Dict(Vec<(u64, u64)>),
     Int64(i64),
     Entity(u64),
+    Value { layout: u32, lanes: Vec<u64> },
 }
 
 #[derive(Default)]
@@ -21,6 +22,8 @@ pub struct Heap {
     pub out: String,
     pub logs: Vec<String>,
     pub calls: Vec<String>,
+    /// Optional runtime metadata for the toy boxed-value host stubs.
+    pub meta: Option<std::sync::Arc<buke::metadata::RuntimeMeta>>,
     /// The fake world: component bytes by `(entity, component id)`.
     pub comps: std::collections::BTreeMap<(u64, u32), Vec<u8>>,
     /// Entities `engine.world.spawn` handed out.
@@ -120,6 +123,7 @@ impl Heap {
                 Some(Obj::Dict(_)) => abi::T_DICT,
                 Some(Obj::Int64(_)) => abi::T_INT,
                 Some(Obj::Entity(_)) => abi::T_ENTITY,
+                Some(Obj::Value { .. }) => abi::T_VALUE,
                 None => -1,
             },
         }
@@ -156,6 +160,7 @@ impl Heap {
                     "{{{}}}",
                     v.iter().map(|(k, x)| format!("{}: {}", self.fmt(*k, true), self.fmt(*x, true))).collect::<Vec<_>>().join(", ")
                 ),
+                Some(Obj::Value { layout, lanes }) => fmt_toy_value(self.meta.as_deref(), *layout, lanes),
                 None => "<dead>".into(),
             },
             other => format!("{other:?}"),
@@ -804,16 +809,106 @@ pub fn registry() -> HostRegistry<Heap> {
         }
         _ => trap("expected a Dict"),
     });
-    // P3 value host stubs so the toy host links modules that import all `HOST_FUNCS`.
-    reg(&mut r, "value_box", |_, _, _, _| trap("value_box not implemented in toy host"));
-    reg(&mut r, "value_unpack", |_, _, _, _| trap("value_unpack not implemented in toy host"));
-    reg(&mut r, "value_layout", |_, _, _, o| {
-        o[0] = (-1i32) as u32 as u64;
+    // Minimal boxed-value support for toy-host compiler tests; real semantics live in `buke-rt`.
+    reg(&mut r, "value_box", |h, c, a, o| {
+        let lid = a[0] as u32;
+        let ptr = a[1];
+        let count = a[2] as usize;
+        let Some(layout) = h.meta.as_deref().and_then(|m| m.layouts.get(lid as usize)) else {
+            return trap("unknown value layout");
+        };
+        if layout.elems.len() != count {
+            return trap("lane count mismatch");
+        }
+        let raw = c.read_bytes(GuestSlice::new(ptr, (count * 8) as u64))?;
+        let lanes: Vec<u64> = raw.as_chunks::<8>().0.iter().map(|ch| u64::from_le_bytes(*ch)).collect();
+        o[0] = h.alloc(Obj::Value { layout: lid, lanes });
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "value_unpack", |h, c, a, _| {
+        let lid = a[1] as u32;
+        let ptr = a[2];
+        let Some(Obj::Value { layout, lanes }) = h.get(a[0]) else {
+            return trap("expected value");
+        };
+        if *layout != lid {
+            return trap("value layout mismatch");
+        }
+        let mut bytes = Vec::with_capacity(lanes.len() * 8);
+        for lane in lanes {
+            bytes.extend_from_slice(&lane.to_le_bytes());
+        }
+        c.write_bytes(ptr, &bytes)?;
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "value_layout", |h, _, a, o| {
+        let id = match h.get(a[0]) {
+            Some(Obj::Value { layout, .. }) => *layout as i32,
+            _ => -1,
+        };
+        o[0] = id as u32 as u64;
         Ok(HostOk::Continue)
     });
     reg(&mut r, "value_marshal", |_, _, _, _| trap("value_marshal not implemented in toy host"));
-    reg(&mut r, "get_attr", |_, _, _, _| trap("get_attr not implemented in toy host"));
-    reg(&mut r, "with_attr", |_, _, _, _| trap("with_attr not implemented in toy host"));
+    reg(&mut r, "get_attr", |h, _, a, o| {
+        use buke::metadata::{ValueFieldKind, ValueKind};
+        let sym_id = a[1] as u32 as usize;
+        let Some(meta) = h.meta.clone() else { return trap("missing meta") };
+        let Some(sym) = meta.symbols.get(sym_id) else { return trap("unknown symbol") };
+        let Some(Obj::Value { layout: lid, lanes }) = h.get(a[0]) else { return trap("expected value") };
+        let Some(layout) = meta.layouts.get(*lid as usize) else { return trap("unknown layout") };
+        let Some(field) = layout.fields.iter().find(|f| f.name == *sym) else { return trap("unknown field") };
+        let slice = lanes[field.first as usize..(field.first + field.count) as usize].to_vec();
+        o[0] = match field.kind {
+            ValueFieldKind::Opaque => return trap("opaque field"),
+            ValueFieldKind::Scalar => match field.prim {
+                efevm::Prim::F32 | efevm::Prim::F64 => abi::box_f64(f64::from_bits(slice[0])),
+                efevm::Prim::Bool => abi::box_bool(slice[0] != 0),
+                efevm::Prim::Entity => h.alloc(Obj::Entity(slice[0])),
+                _ => h.box_int(slice[0] as i64),
+            },
+            ValueFieldKind::Vec(n) => {
+                let want = match n {
+                    2 => ValueKind::Vec2,
+                    3 => ValueKind::Vec3,
+                    _ => ValueKind::Vec4,
+                };
+                let vec_id = meta.layouts.iter().position(|l| l.kind == want).expect("vec layout") as u32;
+                h.alloc(Obj::Value { layout: vec_id, lanes: slice })
+            }
+        };
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "with_attr", |h, _, a, o| {
+        use buke::metadata::ValueFieldKind;
+        let sym_id = a[1] as u32 as usize;
+        let Some(meta) = h.meta.clone() else { return trap("missing meta") };
+        let Some(sym) = meta.symbols.get(sym_id) else { return trap("unknown symbol") };
+        let Some(Obj::Value { layout: lid, lanes }) = h.get(a[0]) else { return trap("expected value") };
+        let (lid, mut updated) = (*lid, lanes.clone());
+        let Some(layout) = meta.layouts.get(lid as usize) else { return trap("unknown layout") };
+        let Some(field) = layout.fields.iter().find(|f| f.name == *sym) else { return trap("unknown field") };
+        let range = field.first as usize..(field.first + field.count) as usize;
+        match field.kind {
+            ValueFieldKind::Opaque => return trap("opaque field"),
+            ValueFieldKind::Scalar => {
+                updated[range.start] = match field.prim {
+                    efevm::Prim::F32 | efevm::Prim::F64 => h.as_num(a[2]).expect("float").to_bits(),
+                    efevm::Prim::Bool => match abi::decode(a[2]) {
+                        Value::Bool(b) => u64::from(b),
+                        _ => return trap("expected bool"),
+                    },
+                    _ => h.as_int(a[2]).expect("int") as u64,
+                };
+            }
+            ValueFieldKind::Vec(_) => {
+                let Some(Obj::Value { lanes: nl, .. }) = h.get(a[2]) else { return trap("expected vec") };
+                updated[range].copy_from_slice(nl);
+            }
+        }
+        o[0] = h.alloc(Obj::Value { layout: lid, lanes: updated });
+        Ok(HostOk::Continue)
+    });
 
     // engine.test.*
     r.register(
@@ -891,9 +986,51 @@ pub fn run(src: &str) -> Result<Heap, String> {
     let (reg, ix) = api();
     let compiled = buke::compile(src, "test.buke", &ix).map_err(|e| e.to_string())?;
     let mut inst = Instance::new(&compiled.module, &reg.imports(), Limits::default()).map_err(|e| format!("link: {e}"))?;
-    let mut heap = Heap::default();
+    let mut heap = Heap { meta: Some(compiled.metadata), ..Heap::default() };
     inst.call("init", &[], &mut heap, 50_000_000).map_err(|e| e.to_string())?;
     Ok(heap)
+}
+
+fn fmt_toy_value(meta: Option<&buke::metadata::RuntimeMeta>, lid: u32, lanes: &[u64]) -> String {
+    use buke::metadata::{ValueFieldKind, ValueKind};
+    let Some(lay) = meta.and_then(|m| m.layouts.get(lid as usize)) else { return format!("<value#{lid}>") };
+    let fmt_f = |bits: u64| {
+        let f = f64::from_bits(bits);
+        if f.is_nan() {
+            "nan".into()
+        } else if f.fract() == 0.0 && f.abs() < 1e15 {
+            format!("{f:.1}")
+        } else {
+            format!("{f}")
+        }
+    };
+    let vec_s = |n: usize, s: &[u64]| format!("Vec{n}({})", s.iter().map(|b| fmt_f(*b)).collect::<Vec<_>>().join(", "));
+    match lay.kind {
+        ValueKind::Vec2 => return vec_s(2, lanes),
+        ValueKind::Vec3 => return vec_s(3, lanes),
+        ValueKind::Vec4 => return vec_s(4, lanes),
+        ValueKind::Struct => {}
+    }
+    let short = lay.name.rsplit('/').next().unwrap_or(&lay.name);
+    let parts: Vec<String> = lay
+        .fields
+        .iter()
+        .map(|f| {
+            let s = &lanes[f.first as usize..(f.first + f.count) as usize];
+            let v = match f.kind {
+                ValueFieldKind::Scalar => match f.prim {
+                    efevm::Prim::F32 | efevm::Prim::F64 => fmt_f(s[0]),
+                    efevm::Prim::Bool => (if s[0] != 0 { "true" } else { "false" }).into(),
+                    efevm::Prim::Entity => format!("<entity {:#x}>", s[0]),
+                    _ => (s[0] as i64).to_string(),
+                },
+                ValueFieldKind::Vec(n) => vec_s(n as usize, s),
+                ValueFieldKind::Opaque => format!("[{}]", s.iter().map(|b| (*b as i64).to_string()).collect::<Vec<_>>().join(", ")),
+            };
+            format!("{}={v}", f.name)
+        })
+        .collect();
+    format!("{short}({})", parts.join(", "))
 }
 
 /// `run` and the printed output.

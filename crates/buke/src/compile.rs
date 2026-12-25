@@ -2,7 +2,7 @@
 
 use crate::abi::{self, RootMaps};
 use crate::check::{Checked, Type};
-use crate::codegen::{self, Body, DATA_BASE, FuncOut, IMPORT_FLAG, ImportSet, Shared, StrPool, TypeTable};
+use crate::codegen::{self, Body, DATA_BASE, FuncOut, IMPORT_FLAG, ImportSet, Shared};
 use crate::diag::{BukeError, Diagnostic, Span};
 use crate::metadata::RuntimeMeta;
 use crate::mod_decls;
@@ -22,7 +22,7 @@ pub struct CompiledBuke {
     pub module: Module,
     /// Precise GC roots, to be handed to the engine next to the module.
     pub roots: RootMaps,
-    /// Shared compiler metadata (carries `roots`; remaining tables are populated in later passes).
+    /// Shared compiler metadata (carries `roots`, interned `symbols` and `layouts`).
     pub metadata: Arc<RuntimeMeta>,
     /// The `@component` classes in declaration order, for `meta.component` of the mod's
     /// manifest (the module binary does not carry them). `@event` classes are in the module's
@@ -153,16 +153,7 @@ fn compile_checked(
     if let Some(first) = ck.classes.classes.first() {
         return Err(wrap(Diagnostic::error(first.name_span, "plain classes are not compiled yet")));
     }
-    let mut sh = Shared {
-        api,
-        imports: ImportSet::new(api, false),
-        types: TypeTable::default(),
-        pool: StrPool::default(),
-        repl: None,
-        file_id: 0,
-        events: Vec::new(),
-        unit_events: mod_decls::unit_events(&ck.program),
-    };
+    let mut sh = Shared::new(api, ImportSet::new(api, false), None, 0, Vec::new(), mod_decls::unit_events(&ck.program));
     let user_init = ck.func_by_name("init");
     let user_frame = ck.func_by_name("frame");
     let mut outs: Vec<FuncOut> = Vec::new();
@@ -273,7 +264,7 @@ fn compile_checked(
         events: sh.events.clone(),
     };
     let module = Module::new(md).map_err(|e| internal_error(src, format!("the generated module does not verify: {e}")))?;
-    let metadata = Arc::new(RuntimeMeta { roots: roots.clone(), ..RuntimeMeta::default() });
+    let metadata = Arc::new(RuntimeMeta { roots: roots.clone(), symbols: sh.symbols, layouts: sh.layouts, ..RuntimeMeta::default() });
     Ok(CompiledBuke { module, roots, metadata, components: mod_decls::components(&ck.program) })
 }
 
