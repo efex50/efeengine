@@ -2,15 +2,21 @@
 
 use std::mem::offset_of;
 
-use efeengine_render3d::contract::{LightGpu, MaterialGpu, ShadowGpu, SkyGpu, ViewGpu};
+use efeengine_render3d::contract::{JointGpu, LightGpu, MAX_JOINTS, MaterialGpu, ShadowGpu, SkyGpu, ViewGpu};
 use naga::{Binding, TypeInner};
 
 const SHADER: &str = concat!(
     include_str!("../src/shaders/forward.wgsl"),
     include_str!("../src/shaders/lighting.wgsl"),
-    include_str!("../src/shaders/receive.wgsl")
+    include_str!("../src/shaders/receive.wgsl"),
+    include_str!("../src/shaders/skin.wgsl"),
+    include_str!("../src/shaders/skin_forward.wgsl")
 );
-const CASTER: &str = include_str!("../src/shaders/caster.wgsl");
+const CASTER: &str = concat!(
+    include_str!("../src/shaders/caster.wgsl"),
+    include_str!("../src/shaders/skin.wgsl"),
+    include_str!("../src/shaders/skin_caster.wgsl")
+);
 const SKY: &str = include_str!("../src/shaders/sky.wgsl");
 
 fn module() -> naga::Module {
@@ -115,4 +121,28 @@ fn shadow_and_sky_structs_match() {
             ("padding", offset_of!(SkyGpu, padding)),
         ],
     );
+}
+
+#[test]
+fn skinned_stages_read_the_skin_stream_and_a_whole_palette() {
+    for (source, entry) in [(SHADER, "vs_skinned"), (CASTER, "vs_caster_skinned")] {
+        let module = parse(source);
+        let vertex = module.entry_points.iter().find(|e| e.name == entry).expect(entry);
+        let mut skin = Vec::new();
+        for argument in &vertex.function.arguments {
+            let TypeInner::Struct { members, .. } = &module.types[argument.ty].inner else { panic!("struct") };
+            for member in members {
+                let Some(Binding::Location { location, .. }) = member.binding else { panic!("location") };
+                if location > 10 {
+                    skin.push((location, module.types[member.ty].inner.clone()));
+                }
+            }
+        }
+        let [(11, TypeInner::Vector { scalar: joints, .. }), (12, TypeInner::Vector { scalar: weights, .. })] = &skin[..] else {
+            panic!("{skin:?}")
+        };
+        assert_eq!((joints.kind, weights.kind), (naga::ScalarKind::Uint, naga::ScalarKind::Float));
+        let (_, palette) = module.global_variables.iter().find(|(_, v)| v.binding.as_ref().is_some_and(|b| b.group == 3)).unwrap();
+        assert_eq!(module.types[palette.ty].inner.size(module.to_ctx()) as usize, MAX_JOINTS * size_of::<JointGpu>());
+    }
 }
