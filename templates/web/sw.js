@@ -50,13 +50,15 @@ async function sha256(buffer) {
     return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("")
 }
 
-/** The caches of this app (this scope), including the current one, oldest first. */
+/** `url` in the cache `name`, without bringing that cache into being: `caches.open` would make a
+ *  cache that a concurrent cleanup just deleted again, empty and no longer known as ours. */
+const lookup = (name, url) => caches.match(url, { cacheName: name })
+
+/** The names of the caches of this app (this scope), including the current one, oldest first. */
 async function ownCaches() {
     const out = []
     for (const name of await caches.keys()) {
-        if (!name.startsWith(PREFIX) && !name.startsWith(LEGACY_PREFIX)) continue
-        const cache = await caches.open(name)
-        if (name.startsWith(PREFIX) || await cache.match(OWNER_URL)) out.push({ name, cache })
+        if (name.startsWith(PREFIX) || name.startsWith(LEGACY_PREFIX) && await lookup(name, OWNER_URL)) out.push(name)
     }
     return out
 }
@@ -87,13 +89,13 @@ async function cleanup() {
         if (record && live.has(record.owner)) used.add(record.cache)
         else await meta.delete(req)
     }
-    for (const { name } of await ownCaches()) {
+    for (const name of await ownCaches()) {
         if (!used.has(name)) await caches.delete(name)
     }
 }
 
-async function manifestOf(cache) {
-    const res = await cache.match(MANIFEST_URL)
+async function manifestOf(name) {
+    const res = await lookup(name, MANIFEST_URL)
     return res ? res.json() : null
 }
 
@@ -106,13 +108,13 @@ function needed(manifest, variant) {
     return paths.filter((path) => own.has(path) || !other.has(path))
 }
 
-/** The files of the caches of earlier builds: hash -> [[cache, path]], and what they tell. */
+/** The files of the caches of earlier builds: hash -> [[cache name, path]], and what they tell. */
 async function previousEntries() {
     const have = new Map()
     let threadedLegacy = false
-    for (const { cache } of await ownCaches()) {
+    for (const name of await ownCaches()) {
         try {
-            const manifest = await manifestOf(cache)
+            const manifest = await manifestOf(name)
             if (!manifest) continue
             // Builds from before the variants were all threaded.
             if (!manifest.variants && Object.keys(manifest.files).some((p) => /^pkg\/[^/]+_bg\.wasm$/.test(p))) {
@@ -120,7 +122,7 @@ async function previousEntries() {
             }
             for (const [path, hash] of Object.entries(manifest.files)) {
                 if (!have.has(hash)) have.set(hash, [])
-                have.get(hash).push([cache, path])
+                have.get(hash).push([name, path])
             }
         } catch (e) {
             console.warn("sw: unreadable manifest in an old cache", e)
@@ -154,7 +156,7 @@ async function store(cache, manifest, paths, previous) {
             const url = urlFor(path)
             let kept
             for (const [old, oldPath] of previous.get(hash) ?? []) {
-                kept = await old.match(urlFor(oldPath))
+                kept = await lookup(old, urlFor(oldPath))
                 // The type goes with the name, and an identical file can have had another one.
                 if (kept && oldPath.split(".").pop() === path.split(".").pop()) break
                 kept = undefined
@@ -221,10 +223,10 @@ self.addEventListener("install", (e) => e.waitUntil((async () => {
 
 self.addEventListener("activate", (e) => e.waitUntil((async () => {
     // Pages an earlier worker served without recording them keep the newest earlier build.
-    const earlier = (await ownCaches()).filter(({ name }) => name !== CACHE).pop()
+    const earlier = (await ownCaches()).filter((name) => name !== CACHE).pop()
     for (const client of await windows()) {
         if (!await clientRecord(client.id)) {
-            await setClientRecord(client.id, { cache: earlier ? earlier.name : CACHE, owner: client.id })
+            await setClientRecord(client.id, { cache: earlier ?? CACHE, owner: client.id })
         }
     }
     await cleanup()
@@ -239,7 +241,7 @@ async function completeBuild(name, variant) {
     const nothing = { build: null, variants: [] }
     if (!await caches.has(name)) return nothing
     const cache = await caches.open(name)
-    const manifest = await manifestOf(cache)
+    const manifest = await manifestOf(name)
     if (!manifest) return nothing
     const have = new Set((await cache.keys()).map((r) => r.url))
     const full = (v) => needed(manifest, v).every((path) => have.has(urlFor(path)))
@@ -257,7 +259,7 @@ function fill(name, variant) {
         filling.set(key, (async () => {
             if (!await caches.has(name)) throw new Error("the cache is gone")
             const cache = await caches.open(name)
-            const manifest = await manifestOf(cache)
+            const manifest = await manifestOf(name)
             if (!manifest) throw new Error("the build is not installed")
             if (manifest.variants && !manifest.variants[variant]) throw new Error(`the build has no ${variant} variant`)
             const have = new Set((await cache.keys()).map((r) => r.url))
