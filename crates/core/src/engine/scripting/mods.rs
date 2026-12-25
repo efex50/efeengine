@@ -155,7 +155,7 @@ impl Scripting {
             let mut bad: Vec<String> = Vec::new();
             let used = data.imports.iter().map(|i| i.namespace.as_str()).chain(data.event_namespaces());
             for ns in used {
-                if ns != name && !is_buke_ns(ns) && !is_allowed(allowed, ns) && !bad.iter().any(|b| b == ns) {
+                if ns != name && !is_buke_ns(ns) && !efemod::is_shader_ns(ns) && !is_allowed(allowed, ns) && !bad.iter().any(|b| b == ns) {
                     bad.push(ns.to_string());
                 }
             }

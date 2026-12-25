@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::Component;
 use std::path::Path;
 
-use efemod::manifest::Permissions;
+use efemod::manifest::{Permissions, ShaderPermissions};
 use efemod::{Manifest, ReadLimits, Version, VersionReq};
 use efevm::api::json::Value;
 use efevm::api::ApiIndex;
@@ -244,6 +244,22 @@ fn parse_provide_events(root: &Table) -> Result<Vec<ProvideEventToml>, String> {
     Ok(out)
 }
 
+fn parse_shader_permissions(p: &Table) -> Result<ShaderPermissions, String> {
+    let Some(val) = p.get("shader") else { return Ok(ShaderPermissions::default()) };
+    let toml::Value::Table(s) = val else {
+        return Err("mod.toml: `shader` in [permissions] must be a table".to_string());
+    };
+    no_unknown(s, &["vertex", "fragment", "compute"], "permissions.shader")?;
+    let get_bool = |key: &str| -> Result<bool, String> {
+        match s.get(key) {
+            None => Ok(false),
+            Some(toml::Value::Boolean(b)) => Ok(*b),
+            Some(_) => Err(format!("mod.toml: `{key}` in [permissions.shader] must be a boolean")),
+        }
+    };
+    Ok(ShaderPermissions { vertex: get_bool("vertex")?, fragment: get_bool("fragment")?, compute: get_bool("compute")? })
+}
+
 /// Parses `mod.toml`. Unknown keys and tables are errors naming the key. The manifest part
 /// is not validated here (`pack_dir` does that); only types and versions are checked.
 pub fn read_mod_toml(text: &str) -> Result<ModToml, String> {
@@ -282,7 +298,7 @@ pub fn read_mod_toml(text: &str) -> Result<ModToml, String> {
     }
 
     if let Some(p) = get_table(&root, "permissions")? {
-        no_unknown(p, &["namespaces", "budget", "memory_pages"], "permissions")?;
+        no_unknown(p, &["namespaces", "budget", "memory_pages", "shader"], "permissions")?;
         let namespaces = get_strs(p, "namespaces", "permissions")?.unwrap_or_default();
         let mut perms = Permissions { namespaces, ..Permissions::default() };
         if let Some(n) = get_int(p, "budget", "permissions")? {
@@ -291,6 +307,7 @@ pub fn read_mod_toml(text: &str) -> Result<ModToml, String> {
         if let Some(n) = get_int(p, "memory_pages", "permissions")? {
             perms.memory_pages = Some(to_u32(n, "memory_pages", "permissions")?);
         }
+        perms.shader = parse_shader_permissions(p)?;
         manifest.permissions = perms;
     }
 
@@ -1023,5 +1040,23 @@ results = ["r: i32"]
         assert_eq!(names, ["Old", "New"]);
         let e = build("@component\nclass Old:\n    n: i32\n").unwrap_err();
         assert!(e.contains("`Old` is declared twice"), "{e}");
+    }
+
+    #[test]
+    fn mod_toml_parses_and_validates_shader_permissions() {
+        let mt = read_mod_toml(&format!("{TOML}[permissions.shader]\nfragment = true\ncompute = false\n")).unwrap();
+        assert_eq!(mt.manifest.permissions.shader, ShaderPermissions { vertex: false, fragment: true, compute: false });
+        let mt_all = read_mod_toml(&format!("{TOML}[permissions.shader]\nvertex = true\nfragment = true\ncompute = true\n")).unwrap();
+        assert_eq!(mt_all.manifest.permissions.shader, ShaderPermissions { vertex: true, fragment: true, compute: true });
+        let mt_empty = read_mod_toml(&format!("{TOML}[permissions.shader]\n")).unwrap();
+        assert_eq!(mt_empty.manifest.permissions.shader, ShaderPermissions::default());
+        assert!(!mt_empty.manifest.to_json().contains("\"shader\""));
+
+        let e = read_mod_toml(&format!("{TOML}[permissions]\nshader = true\n")).unwrap_err();
+        assert!(e.contains("must be a table"), "{e}");
+        let e = read_mod_toml(&format!("{TOML}[permissions.shader]\ngeometry = true\n")).unwrap_err();
+        assert!(e.contains("unknown key `geometry`") && e.contains("permissions.shader"), "{e}");
+        let e = read_mod_toml(&format!("{TOML}[permissions.shader]\nfragment = \"yes\"\n")).unwrap_err();
+        assert!(e.contains("`fragment`") && e.contains("must be a boolean"), "{e}");
     }
 }

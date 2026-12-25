@@ -27,10 +27,15 @@ engine.set_mod_policy(|r: &ModRequest<'_>| match r.manifest.id.as_str() {
 
 The grant is intersected with the request and covers the whole package. A mod's imports (and
 the events it uses) must lie inside the grant or in the namespaces of its declared
-dependencies, else `ModError::NotGranted`. `Grant` also carries the VM `budget` per frame,
-`memory_pages`, and the component limits `max_component_types` (16) and `max_component_size`
-(256 bytes), see [Mod components](#mod-components). The default policy (`DefaultPolicy`) grants nothing, and nothing is loaded
-unless you register a source or call `load`.
+dependencies, else `ModError::NotGranted`. The exact namespace `engine.shader` (not
+`engine.shaders` or `engine.shader.*`, matched by `efemod::is_shader_ns`) is exempt alongside
+`buke` at manifest, negotiation and link checks so a denied mod still loads and gets a run-time
+error. `Grant` also carries the VM `budget` per frame, `memory_pages`, `shader`
+(`efemod::ShaderPermissions`: `vertex`, `fragment`, `compute`, all `false` by default;
+intersected with `permissions.shader` and never refusing a package for missing flags), and the
+component limits `max_component_types` (16) and `max_component_size` (256 bytes), see
+[Mod components](#mod-components). The default policy (`DefaultPolicy`) grants nothing, and
+nothing is loaded unless you register a source or call `load`.
 
 ## Consent: inspect, then load with a grant (planned)
 
@@ -177,8 +182,12 @@ impl AssetHandler for Items {
 engine.add_asset_handler(Items(vec![]));
 ```
 
-`unload` runs when the mod unloads and before the `commit` of a hot reload or reload. Names
-`manifest.json`, `module.efvm` and `engine/*` are reserved.
+`AssetHandler` also has two default methods: `check_package(&mut self, m, assets)` runs once per
+package before per-asset `check` (on preflight, initial load, in-place reload and replacement,
+even when no asset matches the handler), and `commit_granted(&mut self, id, m, grant, path,
+bytes, res)` receives the effective negotiated `Grant` and defaults to calling `commit`.
+`unload` runs when the mod unloads and before the `commit_granted` of a hot reload or reload.
+Names `manifest.json`, `module.efvm` and `engine/*` are reserved.
 
 ## Mod components
 
@@ -368,7 +377,7 @@ under `efeengine/<game name>`, resolved on first use), `CacheDir::Off`, `CacheDi
 | `IdClash` | id equals or prefixes a registered namespace |
 | `Denied` | the policy refused |
 | `NotGranted` | imports or events outside the grant and dependencies |
-| `Asset` | reserved name, or an `AssetHandler::check` failed |
+| `Asset` | reserved name, or an `AssetHandler::check` or `check_package` failed |
 | `Script` | name taken, link errors, struct mismatch, `Needed`, ... |
 | `AlreadyLoaded` | a mod with that id is loaded (`same_contents` tells if identical) |
 | `ReloadFailed` | `reload_mod` failed; `restored` tells if the old version is back |

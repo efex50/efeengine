@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
 use efemod::container;
-use efemod::{Dependency, Manifest, Package, PackageError, Permissions, ReadLimits, Version, check_module};
+use efemod::{
+    Dependency, Manifest, Package, PackageError, Permissions, ReadLimits, ShaderPermissions, Version, check_module, is_shader_ns,
+};
 use efevm::{ApiType, FuncType, FunctionBuilder, Interface, ModuleBuilder, Param, Provide, ValType};
 
 // ---- helpers ------------------------------------------------------------------------
@@ -107,8 +109,12 @@ fn example() -> Manifest {
     m.license = Some("MIT".into());
     m.game = Some("script_demo".into());
     m.dependencies = vec![Dependency { id: "core_items".into(), req: "^1.2".parse().unwrap() }];
-    m.permissions =
-        Permissions { namespaces: vec!["engine.log".into(), "engine.world".into()], budget: Some(2_000_000), memory_pages: Some(64) };
+    m.permissions = Permissions {
+        namespaces: vec!["engine.log".into(), "engine.world".into()],
+        budget: Some(2_000_000),
+        memory_pages: Some(64),
+        shader: ShaderPermissions::default(),
+    };
     m
 }
 
@@ -583,6 +589,77 @@ fn dependency_namespace_import_is_accepted() {
     let mb = module_with(&[("core_items_extra", "a")], false);
     let module = efevm::Module::decode(&mb).unwrap();
     assert_eq!(check_module(&m, &module), Err(PackageError::UndeclaredImport { namespaces: vec!["core_items_extra".into()] }));
+}
+
+#[test]
+fn shader_permissions_ops_and_round_trip() {
+    let none = ShaderPermissions::default();
+    assert!(!none.vertex && !none.fragment && !none.compute && !none.any());
+    let frag = ShaderPermissions { fragment: true, ..ShaderPermissions::default() };
+    let vf = ShaderPermissions { vertex: true, fragment: true, compute: false };
+    let all = ShaderPermissions { vertex: true, fragment: true, compute: true };
+    assert!(frag.any() && all.contains(vf) && !vf.contains(all) && frag.contains(none));
+    assert_eq!(vf.intersect(ShaderPermissions { fragment: true, compute: true, ..none }), frag);
+    assert_eq!(all.intersect(none), none);
+
+    // JSON parsing and canonical output: all-false group is omitted so existing bytes stay identical.
+    let t = with(|s| s.replace("\"memory_pages\": 64\n", "\"memory_pages\": 64,\n    \"shader\": { \"fragment\": true }\n"));
+    let m = Manifest::from_json(&t).unwrap();
+    assert_eq!(m.permissions.shader, frag);
+    assert_eq!(m.to_json(), t);
+    assert_eq!(Manifest::from_json(&m.to_json()).unwrap(), m);
+
+    let all_json = with(|s| {
+        s.replace(
+            "\"memory_pages\": 64\n",
+            "\"memory_pages\": 64,\n    \"shader\": { \"vertex\": true, \"fragment\": true, \"compute\": true }\n",
+        )
+    });
+    let m_all = Manifest::from_json(&all_json).unwrap();
+    assert_eq!(m_all.permissions.shader, all);
+    assert_eq!(m_all.to_json(), all_json);
+
+    for empty in ["{}", "{ \"vertex\": false, \"fragment\": false, \"compute\": false }"] {
+        let j = with(|s| s.replace("\"memory_pages\": 64\n", &format!("\"memory_pages\": 64,\n    \"shader\": {empty}\n")));
+        let m_empty = Manifest::from_json(&j).unwrap();
+        assert_eq!(m_empty.permissions.shader, none);
+        assert_eq!(m_empty.to_json(), example_text(), "all-false shader group must be omitted: {empty}");
+    }
+}
+
+#[test]
+fn rejects_bad_shader_permissions() {
+    for (bad, prefix) in [
+        ("true", "permissions.shader:"),
+        ("[]", "permissions.shader:"),
+        ("\"fragment\"", "permissions.shader:"),
+        ("{ \"geometry\": true }", "permissions.shader: unknown key"),
+        ("{ \"vertex\": \"yes\" }", "permissions.shader.vertex: must be a boolean"),
+        ("{ \"fragment\": 1 }", "permissions.shader.fragment: must be a boolean"),
+        ("{ \"compute\": null }", "permissions.shader.compute: must be a boolean"),
+        ("{ \"fragment\": false, \"fragment\": true }", "not valid JSON:"),
+    ] {
+        let t = with(|s| s.replace("\"memory_pages\": 64\n", &format!("\"memory_pages\": 64,\n    \"shader\": {bad}\n")));
+        let err = man_err(&t);
+        assert!(err.starts_with(prefix), "{bad}: got `{err}`, expected prefix `{prefix}`");
+    }
+}
+
+#[test]
+fn engine_shader_namespace_is_exact_match_only() {
+    assert!(is_shader_ns("engine.shader"));
+    assert!(!is_shader_ns("engine.shaders"));
+    assert!(!is_shader_ns("engine.shader.x"));
+    assert!(!is_shader_ns("engine"));
+
+    let m = Manifest::new("shader_mod", Version::new(1, 0, 0));
+    let ok_mod = efevm::Module::decode(&module_with(&[("engine.shader", "enable")], false)).unwrap();
+    assert!(check_module(&m, &ok_mod).is_ok());
+
+    for bad_ns in ["engine.shaders", "engine.shader.x"] {
+        let bad_mod = efevm::Module::decode(&module_with(&[(bad_ns, "enable")], false)).unwrap();
+        assert_eq!(check_module(&m, &bad_mod), Err(PackageError::UndeclaredImport { namespaces: vec![bad_ns.into()] }));
+    }
 }
 
 #[test]

@@ -4,11 +4,12 @@
 //! `Engine::load_mods` (and reports changes for hot reload), [`DirSource`] is the native
 //! directory source, [`AssetHandler`] lets the game take over some assets of a package.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use efemod::Manifest;
 
-use super::{ModError, ModuleId, ScriptError};
+use super::{Grant, ModError, ModuleId, ScriptError};
 use crate::engine::resources::Resources;
 
 /// What `Engine::load_input` loads.
@@ -128,14 +129,21 @@ pub enum ModBody {
 }
 
 /// Takes over assets of packages and mod folders: the first handler whose `matches` is true
-/// for an asset path owns it. The engine calls `check` for every owned asset before anything
-/// loads (an `Err` refuses the whole mod), `commit` after the load, and `unload` when the
-/// package unloads (and before the `commit` of a hot reload). Owned assets are not kept in
+/// for an asset path owns it. The engine calls `check_package` once per package and `check` for
+/// every owned asset before anything loads (an `Err` refuses the whole mod), `commit_granted`
+/// (which defaults to `commit`) after the load with the effective grant, and `unload` when the
+/// package unloads (and before the commit of a hot reload). Owned assets are not kept in
 /// `PackageInfo.assets`.
 pub trait AssetHandler {
     fn matches(&self, path: &str) -> bool;
     fn check(&mut self, m: &Manifest, path: &str, bytes: &[u8]) -> Result<(), String>;
+    fn check_package(&mut self, _m: &Manifest, _assets: &BTreeMap<String, Vec<u8>>) -> Result<(), String> {
+        Ok(())
+    }
     fn commit(&mut self, id: ModuleId, m: &Manifest, path: &str, bytes: &[u8], res: &mut Resources);
+    fn commit_granted(&mut self, id: ModuleId, m: &Manifest, _grant: &Grant, path: &str, bytes: &[u8], res: &mut Resources) {
+        self.commit(id, m, path, bytes, res);
+    }
     fn unload(&mut self, id: ModuleId, res: &mut Resources);
 }
 

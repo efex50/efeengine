@@ -25,13 +25,15 @@
 //! `Engine::load_mods` orders the items of the mod sources with `efemod::resolve` and loads in
 //! that order. Hot reload of source items is `Scripting::check_sources`.
 
+mod assets;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use efemod::{Manifest, Package, PackageError, ResolveProblem, Version};
+use efemod::{Manifest, Package, PackageError, ResolveProblem, ShaderPermissions, Version};
 
 use super::components::{ModComponent, parse_components, same_declarations};
-use super::load::{AssetHandler, FolderKept, ModBody, ModItem, ModSource};
+use super::load::{FolderKept, ModBody, ModItem, ModSource};
 use super::mods::ModOptions;
 use super::{DEFAULT_BUDGET, DEFAULT_MEMORY_PAGES, LogLevel, ModuleId, ScriptError, Scripting};
 use crate::engine::resources::Resources;
@@ -82,6 +84,9 @@ pub struct Grant {
     pub max_string_bytes: u32,
     /// Most elements of one list or dict (default 65_536).
     pub max_collection_len: u32,
+    /// Shader stages the mod may register (default all false). Intersected with the manifest's
+    /// requested `permissions.shader`; missing stages never refuse the package.
+    pub shader: ShaderPermissions,
 }
 
 impl Default for Grant {
@@ -99,6 +104,7 @@ impl Default for Grant {
             max_objects: DEFAULT_MAX_OBJECTS,
             max_string_bytes: DEFAULT_MAX_STRING_BYTES,
             max_collection_len: DEFAULT_MAX_COLLECTION_LEN,
+            shader: ShaderPermissions::default(),
         }
     }
 }
@@ -260,7 +266,7 @@ pub enum ModError {
     Script(ScriptError),
     /// A mod folder could not be built (mod.toml, limits, compile diagnostics as text).
     Build(String),
-    /// An asset was refused (reserved name, or an `AssetHandler::check` failed).
+    /// An asset was refused (reserved name, or an `AssetHandler::check` or `check_package` failed).
     Asset { path: String, reason: String },
     /// A mod with this id is already loaded (as `module`). `same_contents` tells whether the
     /// content hash is the same; if not, `Engine::reload_mod` replaces it.
@@ -295,7 +301,13 @@ impl fmt::Display for ModError {
             ),
             ModError::Script(e) => write!(f, "{e}"),
             ModError::Build(e) => f.write_str(e),
-            ModError::Asset { path, reason } => write!(f, "asset `{path}`: {reason}"),
+            ModError::Asset { path, reason } => {
+                if path.is_empty() {
+                    write!(f, "assets: {reason}")
+                } else {
+                    write!(f, "asset `{path}`: {reason}")
+                }
+            }
             ModError::AlreadyLoaded { id, same_contents, .. } => {
                 write!(f, "mod `{id}` is already loaded")?;
                 if !same_contents {
@@ -451,10 +463,11 @@ impl Scripting {
         let mut grant = self.policy.grant(&req).map_err(|reason| ModError::Denied { id: manifest.id.clone(), reason })?;
         grant.jit &= !user_provided;
         grant.namespaces = intersect(&grant.namespaces, &manifest.permissions.namespaces);
+        grant.shader = grant.shader.intersect(manifest.permissions.shader);
         let mut allowed = grant.namespaces.clone();
         allowed.extend(manifest.dependencies.iter().map(|d| d.id.clone()));
         let mut bad: Vec<String> = Vec::new();
-        for ns in imports.iter().chain(&events).filter(|ns| !super::mods::is_buke_ns(ns)) {
+        for ns in imports.iter().chain(&events).filter(|ns| !super::mods::is_buke_ns(ns) && !efemod::is_shader_ns(ns)) {
             if !allowed.iter().any(|p| covers(p, ns)) && !bad.contains(ns) {
                 bad.push(ns.clone());
             }
@@ -493,60 +506,6 @@ impl Scripting {
         self.negotiate(&manifest, &module, &components, false)?;
         self.route_assets(&manifest, &assets)?;
         Ok(manifest)
-    }
-
-    /// Route every asset to the first handler that matches (reserved names are refused first)
-    /// and run its `check`. Nothing is committed.
-    fn route_assets(&mut self, m: &Manifest, assets: &BTreeMap<String, Vec<u8>>) -> Result<Vec<(String, usize)>, ModError> {
-        let mut routes = Vec::new();
-        for (path, bytes) in assets {
-            if path == "manifest.json" || path == "module.efvm" || path == "engine" || path.starts_with("engine/") {
-                return Err(ModError::Asset { path: path.clone(), reason: "the name is reserved".to_string() });
-            }
-            if let Some(h) = self.handlers.iter().position(|h| h.matches(path)) {
-                self.handlers[h].check(m, path, bytes).map_err(|reason| ModError::Asset { path: path.clone(), reason })?;
-                routes.push((path.clone(), h));
-            }
-        }
-        Ok(routes)
-    }
-
-    /// Commit the routed assets and return the ones no handler took.
-    fn commit_assets(
-        &mut self,
-        id: ModuleId,
-        m: &Manifest,
-        mut assets: BTreeMap<String, Vec<u8>>,
-        routes: Vec<(String, usize)>,
-        res: &mut Resources,
-    ) -> BTreeMap<String, Vec<u8>> {
-        for (path, h) in routes {
-            let Some(bytes) = assets.remove(&path) else { continue };
-            self.handlers[h].commit(id, m, &path, &bytes, res);
-            if !self.committed.contains(&(id, h)) {
-                self.committed.push((id, h));
-            }
-        }
-        assets
-    }
-
-    /// `unload` on every handler that committed for `id`.
-    pub(crate) fn release_assets(&mut self, id: ModuleId, res: &mut Resources) {
-        let hs: Vec<usize> = self.committed.iter().filter(|c| c.0 == id).map(|c| c.1).collect();
-        self.committed.retain(|c| c.0 != id);
-        for h in hs {
-            self.handlers[h].unload(id, res);
-        }
-    }
-
-    /// Forget a module that unloaded: its handlers' `unload` and its source origin.
-    pub(crate) fn release_module(&mut self, id: ModuleId, res: &mut Resources) {
-        self.release_assets(id, res);
-        self.origins.retain(|o| o.id != id);
-    }
-
-    pub(crate) fn add_asset_handler(&mut self, h: impl AssetHandler + 'static) {
-        self.handlers.push(Box::new(h));
     }
 
     pub(crate) fn add_mod_source(&mut self, s: impl ModSource + 'static) {
@@ -642,7 +601,7 @@ impl Scripting {
                 return Err(e.into());
             }
         };
-        let assets = self.commit_assets(id, &manifest, assets, routes, res);
+        let assets = self.commit_assets(id, &manifest, &grant, assets, routes, res);
         #[cfg(feature = "buke")]
         {
             self.modules[id.0 as usize].buke_quota = grant.buke_quota();
@@ -722,7 +681,7 @@ impl Scripting {
                     self.set_buke_roots(id, maps);
                 }
                 self.release_assets(id, res);
-                let assets = self.commit_assets(id, &manifest, assets, routes, res);
+                let assets = self.commit_assets(id, &manifest, &grant, assets, routes, res);
                 let info = PackageInfo { manifest, grant, assets, components, hash, source: label, user_provided, retained };
                 self.modules[idx].package = Some(info);
                 Ok(())
