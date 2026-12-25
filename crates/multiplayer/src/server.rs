@@ -326,11 +326,12 @@ impl<I: NetInput> ServerSession<I> {
         self.drop_peer(engine, peer, Some(Reason::Quit));
     }
 
-    /// One fixed step: every avatar is simulated with its client's input for this tick.
+    /// One fixed step: every client's input for this tick is taken, and its avatar, if it has
+    /// one, is simulated with it.
     pub(crate) fn simulate(&mut self, world: &mut World, resources: &mut Resources, dt: f32) {
         self.tick = self.tick.wrapping_add(1);
-        for (&id, peer) in &mut self.peers {
-            let Some(avatar) = peer.avatar.filter(|&e| world.contains(e)) else { continue };
+        for (&id, peer) in self.peers.iter_mut().filter(|(_, p)| p.ready) {
+            // with or without an avatar: nothing piles up, and a later one starts from the newest
             if let Some(mut input) = peer.inputs.take(self.tick) {
                 let info = InputInfo { client: id.0, tick: self.tick, previous: &peer.inputs.last };
                 if self.validate.as_mut().is_none_or(|v| v(&info, &mut input)) {
@@ -340,6 +341,7 @@ impl<I: NetInput> ServerSession<I> {
                     peer.inputs.last = I::default();
                 }
             }
+            let Some(avatar) = peer.avatar.filter(|&e| world.contains(e)) else { continue };
             if let Some(simulate) = &self.simulate {
                 let input = peer.inputs.last.clone();
                 simulate(&mut SimStep { world, resources, entity: avatar, input: &input, dt, tick: self.tick, replay: false });
@@ -480,4 +482,67 @@ impl<I: NetInput> ServerSession<I> {
 /// Fixed steps per second, as agreed in the handshake.
 pub(crate) fn tick_rate(engine: &Engine) -> u16 {
     (1.0 / engine.time().fixed_delta_f64()).round() as u16
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use efe_net_protocol::{Reader, Writer};
+    use efeengine_core::prelude::EngineConfig;
+
+    use super::*;
+    use crate::transport::simulated::{Conditions, SimNetwork};
+    use crate::{ClientSession, ClientStatus, LocalInput, MultiplayerPlugin, NetAppExt};
+
+    const DT: f64 = 1.0 / 60.0;
+
+    #[derive(Clone, Default, PartialEq)]
+    struct B(u8);
+    impl NetInput for B {
+        fn encode(&self, w: &mut Writer) {
+            w.u8(self.0);
+        }
+        fn decode(r: &mut Reader<'_>) -> Result<Self, WireError> {
+            r.u8().map(B)
+        }
+    }
+
+    #[test]
+    fn a_client_without_an_avatar_does_not_pile_up_inputs() {
+        let net = SimNetwork::new(Conditions::default(), 1);
+        let engine = || Engine::with_config(EngineConfig { fixed_dt: DT, ..EngineConfig::headless() }).expect("engine");
+        let (mut server, mut client) = (engine(), engine());
+        server.add_plugin(MultiplayerPlugin::<B>::server(net.server(), Config::default())).expect("plugin");
+        client.add_plugin(MultiplayerPlugin::<B>::client(net.connect(), Config::default())).expect("plugin");
+        let applied = Arc::new(Mutex::new(Vec::new()));
+        let record = applied.clone();
+        server.set_simulation::<B>(move |step| record.lock().expect("lock").push(step.input.0)).expect("simulation");
+        let mut frame = |server: &mut Engine, value: u8| {
+            client.insert_resource(LocalInput(B(value)));
+            net.advance(Duration::from_secs_f64(DT));
+            server.run_frames(1, DT);
+            client.run_frames(1, DT);
+            client.resources().get::<ClientSession<B>>().expect("session").status()
+        };
+
+        let ahead = Config::default().limits.input_ahead as usize;
+        let mut status = ClientStatus::Connecting;
+        for i in 0..300u32 {
+            status = frame(&mut server, (i / 10) as u8);
+            let session = server.resources().get::<ServerSession<B>>().expect("session");
+            for peer in session.peers.values() {
+                assert!(peer.inputs.pending.len() <= ahead, "frame {i}: {} waiting", peer.inputs.pending.len());
+                assert!(peer.inputs.pending.keys().all(|&t| seq_newer(t, session.tick)), "frame {i}: a past tick is kept");
+            }
+        }
+        assert_eq!(status, ClientStatus::Playing);
+        assert!(applied.lock().expect("lock").is_empty(), "nothing is simulated without an avatar");
+
+        let avatar = server.world_mut().spawn((Transform::default(),));
+        let session = server.resources_mut().get_mut::<ServerSession<B>>().expect("session");
+        session.peers.values_mut().for_each(|p| p.avatar = Some(avatar));
+        frame(&mut server, 29);
+        assert_eq!(*applied.lock().expect("lock"), [29], "the input of this tick, not an old one");
+    }
 }

@@ -53,7 +53,8 @@ A client is not trusted: it may send any bytes, at any rate, without running thi
   room or hook can read one. `NetInput::decode` runs first: `Reader::f32` / `f64` refuse
   non-finite numbers, and trailing or missing bytes are refused.
 - **Rate**: one input per client and tick is applied, the first to arrive; inputs outside
-  `Limits::input_late` / `input_ahead` are dropped, and a client past
+  `Limits::input_late` / `input_ahead` are dropped, so at most `input_ahead` wait per client (taken every
+  tick, with or without an avatar); a client past
   `Limits::max_messages_per_second` or `max_bytes_per_second` is disconnected.
 - **Cooldowns**: keep them in the simulation function, in ticks, in a component replicated as
   `Replicate::PREDICTED`. Compare with `SimStep::tick`, which is the same number on both sides and
