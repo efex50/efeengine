@@ -238,6 +238,12 @@ jobs:
             LIBGL_ALWAYS_SOFTWARE=1 MODEL_VIEWER_FREEZE=1.5 MODEL_VIEWER_UI=none \
               cargo xtask capture model_viewer --software --size "$size" --seconds 1 -o "captures/native-$size"
           done
+          # the same at 640x480 with a switch, as tests/web/run.mjs names them
+          for switch in shadows=off sky=off yaw=0.9; do
+            name=${switch%=*} value=${switch#*=}
+            env LIBGL_ALWAYS_SOFTWARE=1 MODEL_VIEWER_FREEZE=1.5 MODEL_VIEWER_UI=none "MODEL_VIEWER_${name^^}=$value" \
+              cargo xtask capture model_viewer --software --size 640x480 --seconds 1 -o "captures/native-640x480-$name-$value"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: render3d-captures
