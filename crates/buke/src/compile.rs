@@ -1,4 +1,4 @@
-//! File-module compilation: source text to a verified efevm module plus its GC root maps.
+//! File-module compilation: source text to a verified efevm module plus its GC root maps and runtime metadata.
 
 use crate::abi::{self, RootMaps};
 use crate::check::{Checked, Type};

@@ -259,6 +259,26 @@ macro_rules! define_host_funcs {
     };
 }
 
+/// Names of `buke.*` host functions that require decoded `BKRM` v2 runtime metadata.
+///
+/// Modules importing any function listed here without valid v2 metadata are refused before
+/// installation. Empty until value/object runtime functions are added; extend alongside
+/// [`HOST_FUNCS`].
+pub const META_REQUIRED_FUNCS: &[&str] = &[];
+
+/// Whether `buke.<name>` requires `BKRM` v2 runtime metadata (checks [`META_REQUIRED_FUNCS`]).
+#[inline]
+pub fn host_requires_meta(name: &str) -> bool {
+    host_requires_meta_in(name, META_REQUIRED_FUNCS)
+}
+
+/// Checks whether `buke.<name>` is in `required` (used by [`host_requires_meta`] and tests with
+/// synthetic entries).
+#[inline]
+pub fn host_requires_meta_in(name: &str, required: &[&str]) -> bool {
+    required.contains(&name)
+}
+
 define_host_funcs! {
     "box_i64", &[A], &[A], 0b001;
     "unbox_i64", &[A], &[A], 0;
@@ -577,6 +597,19 @@ mod tests {
             assert!(!desc.result_is_any(64));
         }
         assert_eq!(host_desc("nope"), None);
+    }
+
+    #[test]
+    fn meta_required_table_and_helper() {
+        for &name in META_REQUIRED_FUNCS {
+            assert!(host_desc(name).is_some(), "META_REQUIRED_FUNCS entry `{name}` missing from HOST_FUNCS");
+            assert!(host_requires_meta(name));
+        }
+        assert!(!host_requires_meta("box_i64"));
+        assert!(!host_requires_meta("nope"));
+        let synthetic = ["synthetic_meta_fn"];
+        assert!(host_requires_meta_in("synthetic_meta_fn", &synthetic));
+        assert!(!host_requires_meta_in("box_i64", &synthetic));
     }
 
     #[test]

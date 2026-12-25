@@ -299,6 +299,8 @@ impl Scripting {
             #[cfg(feature = "buke")]
             buke_roots: None,
             #[cfg(feature = "buke")]
+            buke_meta: None,
+            #[cfg(feature = "buke")]
             repl_call: None,
             #[cfg(feature = "buke")]
             repl_result: None,
@@ -310,16 +312,26 @@ impl Scripting {
 
     /// Creates (`id == None`) or updates the module slot of a REPL session: a trusted game
     /// module (`allowed: None`, no init) named [`REPL_MODULE`](super::repl::REPL_MODULE),
-    /// which is not an identifier, so no namespace owner can ever have that name. `module` gets
-    /// a fresh instance (the interpreter, or the JIT when `jit`); the heap stays as it is.
+    /// which is not an identifier, so no namespace owner can ever have that name. `meta` is
+    /// validated against `module` before swapping; `module` gets a fresh instance (the
+    /// interpreter, or the JIT when `jit`) and the heap stays as it is.
     #[cfg(feature = "buke")]
-    pub(crate) fn install_repl(&mut self, id: Option<ModuleId>, module: Module, budget: u64, jit: bool) -> Result<ModuleId, ScriptError> {
+    pub(crate) fn install_repl(
+        &mut self,
+        id: Option<ModuleId>,
+        module: Module,
+        meta: std::sync::Arc<buke::metadata::RuntimeMeta>,
+        budget: u64,
+        jit: bool,
+    ) -> Result<ModuleId, ScriptError> {
         let name = super::repl::REPL_MODULE;
         if let Some(id) = id
             && !self.modules.get(id.0 as usize).is_some_and(|m| m.loaded)
         {
             return Err(ScriptError::NoSuchModule(id));
         }
+        meta.validate_for_module(&module).map_err(|e| ScriptError::Io(format!("module `{name}` has invalid runtime metadata: {e}")))?;
+        let roots = std::sync::Arc::new(meta.roots.clone());
         let (mut instance, _) = self.link(name, &module, None, DEFAULT_MEMORY_PAGES, 1)?;
         // REPL input is typed at run time, so there is never registered code for it.
         if jit {
@@ -336,6 +348,8 @@ impl Scripting {
                 s.remaining = budget;
                 s.jit = jit;
                 s.version += 1;
+                s.buke_roots = Some(roots);
+                s.buke_meta = Some(meta);
                 Ok(id)
             }
             None => {
@@ -360,7 +374,8 @@ impl Scripting {
                     package: None,
                     buke: None,
                     buke_quota: super::buke_rt::BukeQuota::default(),
-                    buke_roots: None,
+                    buke_roots: Some(roots),
+                    buke_meta: Some(meta),
                     repl_call: None,
                     repl_result: None,
                     #[cfg(not(target_family = "wasm"))]
@@ -377,6 +392,8 @@ impl Scripting {
     /// runs it at once.
     pub fn load_module(&mut self, name: &str, bytes: &[u8]) -> Result<ModuleId, ScriptError> {
         let module = self.cache.decode(bytes).map_err(ScriptError::Load)?;
+        #[cfg(feature = "buke")]
+        super::buke_meta::check_meta_required(name, &module)?;
         self.load_module_decoded(name, module)
     }
 
@@ -396,6 +413,8 @@ impl Scripting {
     /// failure registers nothing and keeps no module slot (no id is used).
     pub fn load_mod(&mut self, bytes: &[u8], opts: ModOptions) -> Result<ModuleId, ScriptError> {
         let module = self.cache.decode(bytes).map_err(ScriptError::Load)?;
+        #[cfg(feature = "buke")]
+        super::buke_meta::check_meta_required(&opts.name, &module)?;
         self.load_mod_decoded(module, opts)
     }
 
@@ -583,6 +602,7 @@ impl Scripting {
         {
             slot.buke = None;
             slot.buke_roots = None;
+            slot.buke_meta = None;
         }
         #[cfg(not(target_family = "wasm"))]
         {
@@ -606,6 +626,15 @@ impl Scripting {
     /// refused when the mod owns other namespaces, or when another owner's function takes one of
     /// its structs.
     pub(crate) fn reload_module(&mut self, idx: usize, module: Module, version: u32) -> Result<(), ScriptError> {
+        #[cfg(feature = "buke")]
+        {
+            return self.reload_module_buke(idx, module, version, None);
+        }
+        #[cfg(not(feature = "buke"))]
+        self.reload_module_inner(idx, module, version)
+    }
+
+    pub(super) fn reload_module_inner(&mut self, idx: usize, module: Module, version: u32) -> Result<(), ScriptError> {
         let (name, allowed, old_module, old_version, doc) = {
             let s = &self.modules[idx];
             (s.name.clone(), s.allowed.clone(), s.module.clone(), s.version, s.doc.clone())
@@ -735,6 +764,7 @@ impl Scripting {
         {
             slot.buke = None;
             slot.buke_roots = None;
+            slot.buke_meta = None;
         }
         Ok(())
     }
@@ -859,11 +889,8 @@ impl Scripting {
         let src = std::str::from_utf8(&src).map_err(|e| ScriptError::Io(format!("{display}: {e}")))?;
         let (name, version) = (self.modules[idx].name.clone(), self.modules[idx].version);
         let index = self.registry().index();
-        let (module, roots) = self.cache.compile_buke(&name, src, &index).map_err(|e| ScriptError::Io(format!("{display}: {e}")))?;
-        self.reload_module(idx, module, version)?;
-        // `reload_module` cleared the root maps of the old code.
-        self.set_buke_roots(ModuleId(idx as u32), roots);
-        Ok(())
+        let (module, meta) = self.cache.compile_buke_meta(&name, src, &index).map_err(|e| ScriptError::Io(format!("{display}: {e}")))?;
+        self.reload_module_buke(idx, module, version, Some(super::buke_meta::LoadedBukeMeta::from_meta(meta)))
     }
 
     #[cfg(feature = "efa")]

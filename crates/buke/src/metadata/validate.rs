@@ -1,7 +1,11 @@
-//! Self-contained bounds and graph validation for [`RuntimeMeta`].
+//! Bounds, graph, and module-binding validation for [`RuntimeMeta`] and `BKRM` envelopes.
 
-use super::{ClassDesc, ClassKind, ContextKind, RuntimeMeta, RuntimeType, ValueFieldKind, ValueKind, ValueLayout, codec::MAX_STR_LEN};
-use efevm::Prim;
+use super::{
+    CallTarget, ClassDesc, ClassKind, ContextKind, DecodedMeta, META_VERSION_V1, META_VERSION_V2, RuntimeMeta, RuntimeType, ValueFieldKind,
+    ValueKind, ValueLayout, codec::MAX_STR_LEN,
+};
+use crate::abi::{RootMaps, host_requires_meta_in};
+use efevm::{Module, Prim, ValType};
 use std::collections::BTreeSet;
 
 pub(super) const MAX_CLASS_FIELDS: usize = 1024;
@@ -33,6 +37,138 @@ pub(super) fn validate_meta(meta: &RuntimeMeta) -> Result<(), String> {
         validate_class(i, cls, meta, nsym, nlay, ncls, ntgt)?;
     }
     Ok(())
+}
+
+/// Returns the first `buke.<name>` import in `module` that appears in `required`, if any.
+pub fn missing_required_meta_import(module: &Module, required: &[&str]) -> Option<String> {
+    if required.is_empty() {
+        return None;
+    }
+    for imp in &module.data().imports {
+        if imp.namespace == "buke" && host_requires_meta_in(&imp.name, required) {
+            return Some(format!("buke.{}", imp.name));
+        }
+    }
+    None
+}
+
+/// Validates GC root sites and global root indices against the concrete `efevm` module.
+pub fn validate_roots_for_module(roots: &RootMaps, module: &Module) -> Result<(), String> {
+    let data = module.data();
+    let nimp = crate::num::u32_of(data.imports.len());
+    for (&(func, pc), regs) in &roots.sites {
+        let Some(def_idx) = func.checked_sub(nimp) else {
+            return Err(format!("metadata: root site function {func} is an import, not a defined function"));
+        };
+        let Some(def) = data.functions.get(crate::num::usize_of(def_idx)) else {
+            return Err(format!("metadata: root site function {func} out of range"));
+        };
+        if pc == 0 || crate::num::usize_of(pc) > def.code.len() {
+            return Err(format!("metadata: root site pc {pc} in function {func} out of range (1..={})", def.code.len()));
+        }
+        for &r in regs {
+            if r >= def.nregs {
+                return Err(format!("metadata: root site ({func}, {pc}) register {r} >= nregs ({})", def.nregs));
+            }
+        }
+    }
+    let mut seen_globals = BTreeSet::new();
+    for &g in &roots.globals {
+        if !seen_globals.insert(g) {
+            return Err(format!("metadata: duplicate global root {g}"));
+        }
+        let Some(glob) = data.globals.get(crate::num::usize_of(g)) else {
+            return Err(format!("metadata: global root {g} out of range (globals={})", data.globals.len()));
+        };
+        if glob.ty != ValType::I64 {
+            return Err(format!("metadata: global root {g} has type {:?}, expected I64", glob.ty));
+        }
+    }
+    Ok(())
+}
+
+/// Validates all internal metadata invariants plus root maps and dynamic call targets against
+/// `module`.
+pub fn validate_for_module(meta: &RuntimeMeta, module: &Module) -> Result<(), String> {
+    validate_meta(meta)?;
+    validate_roots_for_module(&meta.roots, module)?;
+    let data = module.data();
+    let nimp = crate::num::u32_of(data.imports.len());
+    if meta.targets.len() != data.table.len() {
+        return Err(format!("metadata: target count {} does not match module table length {}", meta.targets.len(), data.table.len()));
+    }
+    for (i, target) in meta.targets.iter().enumerate() {
+        validate_target_for_module(i, target, data, nimp)?;
+    }
+    Ok(())
+}
+
+fn validate_target_for_module(i: usize, target: &CallTarget, data: &efevm::ModuleData, nimp: u32) -> Result<(), String> {
+    match data.table.get(i).copied().flatten() {
+        Some(func_idx) if func_idx == target.function => {}
+        Some(func_idx) => {
+            return Err(format!("metadata: target {i} function {} does not match table slot ({func_idx})", target.function));
+        }
+        None => {
+            return Err(format!("metadata: target {i} points to an empty table slot"));
+        }
+    }
+    if target.function < nimp {
+        return Err(format!("metadata: target {i} function {} is an import, not a defined function", target.function));
+    }
+    let Some(fty) = data.func_type(target.function) else {
+        return Err(format!("metadata: target {i} function {} out of range", target.function));
+    };
+    let is_dyn_sig = fty.params.as_ref() == [ValType::I64, ValType::I64] && fty.results.as_ref() == [ValType::I64];
+    // Before P7 lowers all dynamic targets to `$dyn` trampolines, REPL functions sit directly in
+    // the table as `(i64 × max_args) -> i64` with no context or captures.
+    let is_direct_repl_sig = target.context == ContextKind::None
+        && target.captures == 0
+        && fty.params.len() == usize::from(target.max_args)
+        && fty.params.iter().all(|t| *t == ValType::I64)
+        && fty.results.as_ref() == [ValType::I64];
+    if !is_dyn_sig && !is_direct_repl_sig {
+        return Err(format!("metadata: target {i} function {} has incompatible signature {fty}", target.function));
+    }
+    Ok(())
+}
+
+/// Validates a decoded `BKRM` envelope against `module`, an optional computed module digest, and
+/// the list of `buke.*` host functions that require `BKRM` v2 metadata.
+///
+/// - `BKRM` v1 is accepted only when `module` imports no function in `required_meta_funcs`, and
+///   validates its root maps against `module`.
+/// - `BKRM` v2 checks `module_digest` against `actual_digest` (requiring a digest when
+///   `require_v2_digest` is true and `actual_digest` is `Some`), runs full internal checks, and
+///   validates all root maps and dynamic call targets against `module`.
+pub fn validate_decoded_for_module(
+    decoded: &DecodedMeta,
+    module: &Module,
+    actual_digest: Option<[u8; 32]>,
+    require_v2_digest: bool,
+    required_meta_funcs: &[&str],
+) -> Result<(), String> {
+    match decoded.version {
+        META_VERSION_V1 => {
+            if let Some(imp) = missing_required_meta_import(module, required_meta_funcs) {
+                return Err(format!("metadata: module imports `{imp}` which requires BKRM v2 metadata (got v1)"));
+            }
+            validate_roots_for_module(&decoded.meta.roots, module)
+        }
+        META_VERSION_V2 => {
+            match (decoded.module_digest, actual_digest) {
+                (Some(got), Some(expected)) if got != expected => {
+                    return Err("metadata: module digest mismatch".into());
+                }
+                (None, Some(_)) if require_v2_digest => {
+                    return Err("metadata: missing module digest".into());
+                }
+                (Some(_) | None, Some(_) | None) => {}
+            }
+            validate_for_module(&decoded.meta, module)
+        }
+        other => Err(format!("metadata: unsupported version {other}")),
+    }
 }
 
 fn validate_layout(i: usize, l: &ValueLayout) -> Result<(), String> {

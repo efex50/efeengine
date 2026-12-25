@@ -15,7 +15,7 @@ use crate::check::{ConstValue, SessionDefKind, SessionEnv};
 use crate::codegen::{self, Body, FuncOut, ImportSet, ReplCx, Shared, StrPool, TypeTable};
 use crate::compile::{add_sites, api_ref, internal_error, patch_calls};
 use crate::diag::{BukeError, Diagnostic};
-use crate::metadata::RuntimeMeta;
+use crate::metadata::{CallTarget, ContextKind, RuntimeMeta};
 use efevm::{ApiIndex, EventRef, Export, ExportKind, FuncLines, Function, Import, Lines, MemoryType, Module, ModuleData, Names};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -54,7 +54,8 @@ struct SessionState {
     names: Names,
     lines: Lines,
     exports: Vec<Export>,
-    roots: RootMaps,
+    /// Append-only runtime metadata (root maps, symbols, layouts, classes, dynamic call targets).
+    meta: RuntimeMeta,
     env: SessionEnv,
     /// Section 14 of the session module (append-only: event ids stay stable).
     events: Vec<EventRef>,
@@ -89,7 +90,7 @@ impl ReplCompiler {
             names,
             lines: Lines::default(),
             exports: Vec::new(),
-            roots: RootMaps::default(),
+            meta: RuntimeMeta::default(),
             env: SessionEnv::new(),
             events: Vec::new(),
             defaults: HashMap::new(),
@@ -116,6 +117,11 @@ impl ReplCompiler {
     /// The names the session defines so far.
     pub fn env(&self) -> &SessionEnv {
         &self.state.env
+    }
+
+    /// The append-only runtime metadata accumulated by this session so far.
+    pub fn metadata(&self) -> &RuntimeMeta {
+        &self.state.meta
     }
 
     /// Compiles one input and appends it to the session. On a compile error the session is
@@ -162,7 +168,7 @@ impl ReplCompiler {
         for (pos, mut out) in outs.into_iter().enumerate() {
             patch_calls(&mut out, &final_of, nimp.saturating_add(fbase)).map_err(|e| internal_error(src, e))?;
             let findex = nimp.saturating_add(fbase).saturating_add(crate::num::u32_of(pos));
-            add_sites(&mut st.roots, findex, &out);
+            add_sites(&mut st.meta.roots, findex, &out);
             st.names.funcs.push((findex, out.name.clone()));
             for (r, n) in &out.regs {
                 st.names.regs.push((findex, u32::from(*r), n.clone()));
@@ -171,7 +177,13 @@ impl ReplCompiler {
                 st.lines.funcs.push(FuncLines { func: findex, entries: out.lines.clone() });
             }
             if pos < nfuncs {
+                let Some(f) = ck.funcs.get(pos) else {
+                    return Err(internal_error(src, format!("missing checked function {pos} for table target")));
+                };
                 st.table.push(Some(findex));
+                let max_args = crate::num::u16_of(f.params.len());
+                let min_args = crate::num::u16_of(f.params.iter().take_while(|p| p.default.is_none()).count());
+                st.meta.targets.push(CallTarget { function: findex, min_args, max_args, context: ContextKind::None, captures: 0 });
             }
             st.functions.push(out.func);
         }
@@ -213,8 +225,8 @@ impl ReplCompiler {
             events: st.events.clone(),
         };
         let module = Module::new(md).map_err(|e| internal_error(src, format!("the generated module does not verify: {e}")))?;
-        let roots = Arc::new(st.roots.clone());
-        let metadata = Arc::new(RuntimeMeta { roots: st.roots.clone(), ..RuntimeMeta::default() });
+        let roots = Arc::new(st.meta.roots.clone());
+        let metadata = Arc::new(st.meta.clone());
         self.state = st;
         Ok(ReplUnit { module, roots, metadata, export })
     }

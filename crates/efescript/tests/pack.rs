@@ -449,6 +449,20 @@ fn packs_a_buke_mod() {
     assert_eq!(add.doc, "Add to the total and return it.");
 }
 
+#[test]
+fn packed_buke_mod_emits_v2_metadata_with_digest() {
+    let dir = Scratch::new("buke-v2");
+    dir.write("mod.toml", BUKE_MOD);
+    dir.write("src/main.buke", BUKE_MAIN);
+    let packed = pack_dir(&dir.0, &[]).unwrap_or_else(|e| panic!("{e}"));
+    let pkg = Package::read(&packed.bytes, &ReadLimits::default()).expect("read back");
+    let raw = pkg.roots.as_deref().expect("module.roots present");
+    let decoded = buke::metadata::decode(raw).expect("decode BKRM");
+    assert_eq!(decoded.version, buke::metadata::META_VERSION_V2);
+    assert!(decoded.module_digest.is_some(), "packed v2 metadata must carry module digest");
+    decoded.meta.validate_for_module(&pkg.module).expect("validate against packed module");
+}
+
 /// A dependency passed as a `.efmod` (`--api dep.efmod`) brings its declared components, so
 /// both `.efa` and `.buke` mods can be built against them.
 #[test]

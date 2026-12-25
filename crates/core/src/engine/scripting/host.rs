@@ -94,6 +94,10 @@ pub(crate) struct ModuleSlot {
     /// Precise GC roots of the module's compiled code (see `Scripting::set_buke_roots`).
     #[cfg(feature = "buke")]
     pub buke_roots: Option<Arc<super::buke_rt::RootMaps>>,
+    /// Complete runtime metadata of the module's compiled code (see `Scripting::set_buke_meta`).
+    /// `None` for legacy v1 or metadata-less modules.
+    #[cfg(feature = "buke")]
+    pub buke_meta: Option<Arc<buke::metadata::RuntimeMeta>>,
     /// REPL session slot: the export to run once at the next phase (after the pending inits).
     #[cfg(feature = "buke")]
     pub repl_call: Option<String>,

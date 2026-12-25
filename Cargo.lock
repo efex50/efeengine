@@ -1449,6 +1449,7 @@ dependencies = [
 name = "efa"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "buke",
  "calc",
  "efe-wasm",
