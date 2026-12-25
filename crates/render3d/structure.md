@@ -3,10 +3,9 @@
 The opt-in 3D renderer plugin (Phase 4B). Design: `docs/reports/2026-12-25-3d-renderer.md`;
 sections 0 and 14 win over the rest.
 
-**State: interfaces only.** Importing, the asset store, preparation, drawing and the plugin are
-stubs that return `NotImplemented` or do nothing. Real code: the contract types (with
-`PublishedModel::new`, `AssetSnapshot` lookups, `Sphere::of`), the components, settings,
-`Diagnostics` and the test fixtures.
+**State: the GPU half is in.** `ForwardRenderer` draws prepared views (unlit and
+metallic-roughness, see [The renderer](#the-renderer)). Importing, the asset store, preparation and
+the plugin are still stubs that return `NotImplemented` or do nothing.
 
 ## Modules and owners
 
@@ -71,11 +70,36 @@ colours and intensities linear.
   `Diagnostics` (the renderer's way back: status and per-window stats; the plugin copies the
   status into the `Render3DStatus` resource).
 - **Light defaults**: white; directional intensity pi, point intensity 30 with range 10.
-- **`ForwardRenderer::render` does nothing yet.** Once it is installed it must initialise the
-  target on every call, errors included.
+
+## The renderer
+
+| File | Content |
+|---|---|
+| `gpu/mod.rs` | `ForwardRenderer`: `render` = `prepare_view` + the hidden `draw(gpu, target, clear_colour, scene, view)`; view uniform, instance buffer, status and stats |
+| `gpu/pipelines.rs` | bind group layouts and the `PipelineKey` cache |
+| `gpu/cache.rs` | geometry, textures (by model, revision, image, sRGB or not), materials, samplers, fallbacks, budget |
+| `gpu/targets.rs` | one `Depth32Float` attachment per window |
+| `shaders/forward.wgsl`, `shaders/lighting.wgsl` | concatenated into one module |
+
+- The target is initialised on every call with a non-zero size, errors included. A batch that does
+  not fit a budget or a device limit is left out; the status is then `Failed` until that window
+  draws cleanly. A batch whose assets are not in the snapshot counts as `missing_assets`.
+- What leaves the snapshot is freed at the next draw. Under `max_gpu_bytes` pressure the least
+  recently drawn geometry and textures of the snapshot are evicted too and uploaded again later.
+- One queue submission per window, so windows share the view uniform and the instance buffer.
+  The instance buffer doubles (at least 64 instances) and does not shrink.
+- `uploaded_bytes` counts instance data, the view uniform and what the draw newly uploaded.
+- No mipmaps, one sample. The device's `max_texture_dimension_2d` applies (WebGL2 may stop at
+  2048, below the trusted import limit).
 
 ## Tests
 
 `cargo test -p efeengine-render3d`: GPU layout sizes and offsets, snapshot lookups, the fixtures'
 winding and tangent basis, and that `test_glb` passes `gltf`'s validation and reads back as
-`test_model`.
+`test_model`. `gpu_abi.rs` reflects the WGSL with naga. `gpu.rs` (modules in `tests/gpu/`) draws
+fabricated prepared views on Vulkan and on GL with WebGL2 limits, one child process per test, and
+compares with a CPU version of the lighting; a backend without an adapter is skipped.
+`EFE_RENDER3D_OUT=<dir>` keeps images. Software GL and Vulkan:
+`LIBGL_ALWAYS_SOFTWARE=1 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`. Frame time
+of 10,000 cubes: `cargo test --release -p efeengine-render3d --test gpu ten_thousand -- --ignored
+--nocapture`.

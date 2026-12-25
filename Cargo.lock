@@ -1609,6 +1609,8 @@ dependencies = [
  "efeengine-core",
  "efeengine-platform",
  "gltf",
+ "naga",
+ "pollster",
  "serde_json",
  "thiserror 2.0.21",
 ]
