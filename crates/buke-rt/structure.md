@@ -1,0 +1,48 @@
+# `crates/buke-rt` Structure
+
+## 1. Identity & Dependencies
+
+| Field | Value |
+|---|---|
+| Crate | `buke-rt` (library) |
+| Path | `crates/buke-rt` |
+| Depends on (workspace) | `buke` (`crates/buke`), `efevm` (`crates/efevm`) |
+| Depends on (external) | None (dev-dependency on `wasm32`: `wasm-bindgen-test`) |
+| Used by | `efeengine-core` (optional dependency under feature `buke`, re-exported through `engine::scripting::buke_rt`) |
+| Targets | Native and `wasm32-unknown-unknown` |
+| Safety / lints | `#![forbid(unsafe_code)]`; non-test code denies `clippy::unwrap_used`, `clippy::expect_used`, `clippy::panic`, `clippy::indexing_slicing` and warns on `clippy::pedantic` |
+
+## 2. File Tree
+
+```text
+crates/buke-rt/
+├── Cargo.toml
+├── structure.md
+├── src/
+│   ├── lib.rs              Public re-exports (`buke::abi::*`, heap types, `BukeHost`, `drive_gc`, `gc_at_yield`, `gather_roots`, `register*`)
+│   ├── host.rs             `BukeHost` trait, generic registration/charge helpers (`call`, `reg`, `any`, `unit`, `boolean`), `drive_gc`
+│   ├── gc.rs               Mark-sweep collector (`collect`, `skip_collection`, `last_gc_cost`, `weak_of`), `gather_roots`, `gc_at_yield`
+│   ├── api/
+│   │   ├── mod.rs          `NS`, `NS_VERSION`, `DEFAULT_OWNER`, `register`, `register_with_owner`
+│   │   ├── scalar.rs       Scalar boxing/unboxing, `type_of`, `truthy`, `int_of`, `float_of`, `trap`, `gc_collect`
+│   │   ├── text.rs         `str_lit`, `str_concat`, `str_format`, `str_len`, `str_slice`, `str_export`, `to_str`, `repr`, `print`
+│   │   └── collection.rs   `eq`, `binop`, `unop`, generic container helpers, `list_*`, `dict_*`
+│   ├── heap/
+│   │   ├── mod.rs          `BukeHeap`, `BukeQuota`, `BukeStats`, `HeapObj`, `Slot`, `OUTPUT_CAP`, allocation, quotas, pins, output buffer, scalars
+│   │   ├── text.rs         Strings, bounded `repr`/`str`, `print`, `str_format` (re-validates specs, respects `max_string_bytes`, charges work)
+│   │   ├── collection.rs   `DictKey`, `DictEntry`, `DictObj`, lists, dicts, indexing, iteration
+│   │   └── operator.rs     Numeric conversion, deep bounded equality, ordering, unary/binary operators
+│   └── tests/
+│       ├── mod.rs
+│       └── heap.rs         Unit tests for slots, generation retirement, GC, quotas, dicts, strings, operators, output cap and charges
+└── tests/
+    └── runtime.rs          Standalone `BukeHost` tests: ABI descriptor parity, `drive_gc`, budget exhaustion, non-GC yield, missing roots, `allow_gc_collect`, error-path charging
+```
+
+## 3. Core Architecture
+
+- **Engine-independent boundary** (`host.rs`): `BukeHost` abstracts only the running heap (`buke_heap`, `buke_heap_ref`), its root maps (`buke_roots`), and whether `buke.gc_collect` is permitted (`allow_gc_collect`). No global heap, mutex, engine, filesystem, clock, or threading code exists in this crate.
+- **Host registration** (`api/`): `register` defines namespace `buke` v1 with owner `"buke"`, and `register_with_owner` lets the engine keep owner `"engine"`. Every heap-backed call flows through `host::call`, which transfers `BukeHeap::take_charge()` into `Caller::charge` even on error paths and returns `HostOk::Yield` when `gc_pending()` is set.
+- **Generational heap & quotas** (`heap/`): `BukeHeap` stores objects in generational slots (20-bit slot, 28-bit generation from `buke::abi`). Freeing bumps the generation; reaching `MAX_GEN` retires the slot so stale handles always trap.
+- **Precise yield-triggered GC** (`gc.rs`, `host.rs`): `gc_at_yield` checks `gc_pending()` before calling `extra_roots` (e.g. `Script.state` roots in core), gathers all fiber frame roots and globals via `gather_roots`, and either sweeps or skips cleanly if any frame lacks a root map entry. `drive_gc` loops across GC yields, charges the collection cost to the caller's budget, and returns `Exit::OutOfBudget` without resuming when no budget remains (preventing a free mid-block resume at budget 0).
+- **Module graph**: `api` -> `host` -> `gc` -> `heap` (acyclic DAG; `heap::{text, collection, operator}` sit below `gc`).

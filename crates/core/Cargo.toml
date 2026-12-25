@@ -43,8 +43,9 @@ efevm = { path = "../efevm" }
 efemod = { path = "../efemod" }
 # the .efa compiler (feature `efa`)
 efa = { path = "../efa", optional = true }
-# the Buke language runtime (heap, `buke.*` host namespace); the compiler is not used here
+# the Buke compiler and shared runtime (heap, GC, `buke.*` host namespace)
 buke = { path = "../buke", optional = true }
+buke-rt = { path = "../buke-rt", optional = true }
 # PNG decoding (render/png.rs): zlib inflate and chunk CRCs, pure Rust, also on wasm
 miniz_oxide = "0.9.1"
 crc32fast = "1.5.5"
@@ -74,7 +75,7 @@ client = ["dep:wgpu", "dep:raw-window-handle", "dep:sdl3", "dep:sdl3-sys", "dep:
 server = []
 efa = ["dep:efa"]
 # Buke runtime support: `buke.*` host functions, BukeHeap and the yield-triggered precise GC
-buke = ["dep:buke", "efa?/buke"]
+buke = ["dep:buke", "dep:buke-rt", "efa?/buke"]
 # Dev-time translation of `.wasm` mod folders (native only; off by default).
 wasm-mods = ["efa", "efa/wasm", "dep:efe-wasm"]
 debug_log = []
