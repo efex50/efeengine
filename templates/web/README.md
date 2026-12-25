@@ -141,7 +141,7 @@ falls back to the wasm's Content-Length). The object:
 
 `offlineBundle` is `false` on the very first visit to a host that already sends COOP/COEP (the
 worker does not control the page yet). For a game that uses
-`efeengine-storage` (or with `<body data-platform="on">`), `main.js` then calls
+`efeengine-storage` (or exports `efeNeedsPlatform`, or with `<body data-platform="on">`), `main.js` then calls
 `efePlatformBoot` with these files as `preloaded`, and `efeStorageLoad`, before `__engine_start`; the
 resulting capabilities are in `window.__efePlatform` (docs/STORAGE.md).
 

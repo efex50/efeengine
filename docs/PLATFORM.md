@@ -90,7 +90,8 @@ only when `complete` is true and `build` equals the `build` option of the boot (
 loaded from), if given. No reply within 2 s selects the plain web backend.
 
 `main.js` runs this boot, with the files `boot.js` already downloaded as `preloaded`, for games that
-use `efeengine-storage` (see `docs/STORAGE.md`) or set `<body data-platform="on">`.
+use `efeengine-storage` (see `docs/STORAGE.md`), export `efeNeedsPlatform` from their wasm module
+(`examples/model_viewer/src/remote.rs`) or set `<body data-platform="on">`.
 
 ## Network and threads
 

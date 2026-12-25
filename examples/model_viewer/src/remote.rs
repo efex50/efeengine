@@ -7,6 +7,11 @@ use efeengine_core::prelude::*;
 use efeengine_platform::fs::{self, AssetStore, Key};
 use efeengine_render3d::{AssetState, Assets3D};
 
+/// Tells the page's `main.js` to set up the platform's stores before the game starts.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = efeNeedsPlatform)]
+pub fn needs_platform() {}
+
 /// Above the crate.
 pub const PLACE: [f32; 3] = [0.0, 1.15, 0.0];
 
