@@ -66,6 +66,13 @@ const TARGETS = {
     },
 }
 
+/**
+ * Firefox says this once of any linear comparison sampler on a depth texture, which WebGL2 allows
+ * and the shadows use: a driver may filter it as nearest, which makes shadow edges harder. The
+ * `shadows` scenario checks where the shadow is all the same.
+ */
+const DEPTH_FILTER = /Depth texture comparison requests \(e\.g\. `LINEAR`\) Filtering/
+
 const wantedTargets = process.argv.slice(2)
 const variants = process.env.VIEWER_VARIANTS?.split(",") ?? ["mt", "st"]
 const only = process.env.VIEWER_ONLY?.split(",")
@@ -139,7 +146,7 @@ for (const name of wantedTargets.length ? wantedTargets : Object.keys(TARGETS)) 
             console.log(`\n${label}: ${spec.browser} ${browser.version()}`)
             try {
                 await run({ open, shot, note, reference, state: site.state, target: name, variant, shots, label })
-                const bad = logs.flat().filter((l) => l.startsWith("pageerror") || l.startsWith("error:") ||
+                const bad = logs.flat().filter((l) => !DEPTH_FILTER.test(l)).filter((l) => l.startsWith("pageerror") || l.startsWith("error:") ||
                     (/^warning:/.test(l) && /wgpu|validation|WebGL warning|WebGL: |INVALID_|panicked/i.test(l)))
                 if (bad.length) throw new Error(`console errors:\n${bad.slice(0, 8).join("\n")}`)
                 const warnings = [...new Set(logs.flat().filter((l) => l.startsWith("warning:")))]
