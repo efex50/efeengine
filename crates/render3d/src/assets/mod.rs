@@ -1,15 +1,24 @@
-//! CPU assets: handles, revisions and loading. Not implemented yet.
+//! CPU assets: handles, revisions and budgets ([`store`](self)), and pending requests
+//! (`loading`).
 //!
 //! Handles are nonzero ids, never reused while the store lives. A published revision is
 //! immutable; a failed replacement keeps the previous one. Removing cancels pending work.
 
-use std::sync::Arc;
+mod loading;
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 use efeengine_core::prelude::*;
 use efeengine_platform::fs::{AssetStore, Key};
 
 use crate::components::MaterialHandle;
-use crate::contract::{AssetError, AssetSnapshot, ImportLimits, ImportWarning, MaterialAsset};
+use crate::contract::{
+    AssetError, AssetSnapshot, ImportError, ImportLimits, ImportWarning, ImportedModel, MaterialAsset, PublishedMaterial, PublishedModel,
+};
+use crate::import::{import_glb, model_bytes};
+
+use self::loading::Pending;
 
 #[derive(Clone, Debug)]
 pub enum AssetState {
@@ -21,19 +30,83 @@ pub enum AssetState {
     Failed(Arc<AssetError>),
 }
 
+#[derive(Debug)]
+struct Entry {
+    state: AssetState,
+    revision: u64,
+    bytes: u64,
+    warnings: Vec<ImportWarning>,
+    last_error: Option<Arc<AssetError>>,
+}
+
+impl Entry {
+    fn loading() -> Self {
+        Self { state: AssetState::Loading, revision: 0, bytes: 0, warnings: Vec::new(), last_error: None }
+    }
+}
+
 /// Resource: the models and materials of the game.
 #[derive(Debug)]
 pub struct Assets3D {
     limits: ImportLimits,
     budget: u64,
+    /// Retained bytes of everything published.
+    used: u64,
+    workers: bool,
     snapshot: Arc<AssetSnapshot>,
+    models: BTreeMap<u32, Entry>,
+    materials: BTreeMap<u32, u64>,
+    /// The next ids; 0 once used up.
+    next_model: u32,
+    next_material: u32,
+    /// A `Mutex` only because streams are not `Sync`: always reached through `&mut self`.
+    pending: Mutex<Vec<Pending>>,
 }
 
 impl Default for Assets3D {
     /// The [`trusted`](ImportLimits::trusted) limits: what a game adds is its own content.
     fn default() -> Self {
-        Self { limits: ImportLimits::trusted(), budget: u64::MAX, snapshot: Arc::default() }
+        Self {
+            limits: ImportLimits::trusted(),
+            budget: u64::MAX,
+            used: 0,
+            workers: true,
+            snapshot: Arc::default(),
+            models: BTreeMap::new(),
+            materials: BTreeMap::new(),
+            next_model: 1,
+            next_material: 1,
+            pending: Mutex::default(),
+        }
     }
+}
+
+fn take_id(next: &mut u32) -> Result<u32, AssetError> {
+    let id = *next;
+    if id == 0 {
+        return Err(AssetError::HandlesExhausted);
+    }
+    *next = id.checked_add(1).unwrap_or(0);
+    Ok(id)
+}
+
+fn import_error(key: Option<&Key>, error: ImportError) -> AssetError {
+    AssetError::Import { key: key.map(|k| k.as_str().to_owned()), error }
+}
+
+fn check_material(m: &MaterialAsset) -> Result<(), AssetError> {
+    let invalid = |why| Err(AssetError::InvalidMaterial(why));
+    if m.base_image.is_some() || m.mr_image.is_some() || m.normal_image.is_some() {
+        return invalid("a standalone material cannot have images");
+    }
+    let unit = |v: f32| (0.0..=1.0).contains(&v);
+    if !m.base_color.iter().copied().all(unit) || !unit(m.metallic) || !unit(m.roughness) {
+        return invalid("colour, metallic and roughness have to be in [0, 1]");
+    }
+    if !m.normal_scale.is_finite() || !m.alpha_cutoff.is_none_or(|c| c.is_finite() && c >= 0.0) {
+        return invalid("normal scale and alpha cutoff have to be finite, the cutoff not negative");
+    }
+    Ok(())
 }
 
 impl Assets3D {
@@ -56,43 +129,148 @@ impl Assets3D {
         self.budget
     }
 
+    /// Retained bytes of the published models and materials.
+    pub fn used_bytes(&self) -> u64 {
+        self.used
+    }
+
+    /// Whether requests decode on a platform worker where there is one (the default). Otherwise,
+    /// and always in a single-threaded web build, they decode on the calling thread in steps.
+    pub fn use_workers(&mut self, on: bool) {
+        self.workers = on;
+    }
+
+    /// Room for `bytes` in place of `replaced`.
+    fn fits(&self, bytes: u64, replaced: u64) -> Result<u64, AssetError> {
+        let needed = self.used.saturating_sub(replaced).saturating_add(bytes);
+        // shrinking is always allowed, also below a budget that was lowered
+        if needed > self.budget && bytes > replaced {
+            return Err(AssetError::Budget { needed, limit: self.budget });
+        }
+        Ok(needed)
+    }
+
+    /// Make `imported` the next revision of `id`, which has to have an entry.
+    fn publish(&mut self, id: u32, imported: ImportedModel) -> Result<(), AssetError> {
+        let bytes = model_bytes(&imported.model);
+        let replaced = self.models.get(&id).ok_or(AssetError::UnknownHandle(id))?.bytes;
+        let used = self.fits(bytes, replaced)?;
+        let Some(entry) = self.models.get_mut(&id) else { return Err(AssetError::UnknownHandle(id)) };
+        entry.revision += 1;
+        entry.state = AssetState::Ready { revision: entry.revision };
+        entry.bytes = bytes;
+        entry.warnings = imported.warnings;
+        entry.last_error = None;
+        let published = Arc::new(PublishedModel::new(entry.revision, imported.model));
+        self.used = used;
+        Arc::make_mut(&mut self.snapshot).models.insert(id, published);
+        Ok(())
+    }
+
+    /// Record why `id` did not get a new revision.
+    fn fail(&mut self, id: u32, error: AssetError) {
+        if let Some(entry) = self.models.get_mut(&id) {
+            let error = Arc::new(error);
+            if entry.revision == 0 {
+                entry.state = AssetState::Failed(error.clone());
+            }
+            entry.last_error = Some(error);
+        }
+    }
+
     /// Import `bytes` (an embedded model) now.
-    pub fn add_glb(&mut self, _bytes: &[u8]) -> Result<MeshHandle, AssetError> {
-        Err(AssetError::NotImplemented("Assets3D::add_glb"))
+    pub fn add_glb(&mut self, bytes: &[u8]) -> Result<MeshHandle, AssetError> {
+        let imported = import_glb(bytes, &self.limits).map_err(|e| import_error(None, e))?;
+        self.fits(model_bytes(&imported.model), 0)?;
+        let id = take_id(&mut self.next_model)?;
+        self.models.insert(id, Entry::loading());
+        self.publish(id, imported)?;
+        Ok(MeshHandle { id })
     }
 
-    /// Load `key` from `store` over the following updates.
-    pub fn request_glb(&mut self, _store: Arc<dyn AssetStore>, _key: Key) -> Result<MeshHandle, AssetError> {
-        Err(AssetError::NotImplemented("Assets3D::request_glb"))
+    /// Load `key` from `store` over the following updates. Failures, a missing asset included,
+    /// show in [`state`](Self::state).
+    pub fn request_glb(&mut self, store: Arc<dyn AssetStore>, key: Key) -> Result<MeshHandle, AssetError> {
+        let id = take_id(&mut self.next_model)?;
+        self.models.insert(id, Entry::loading());
+        let pending = Pending::new(id, store, key, self.limits);
+        self.pending_mut().push(pending);
+        Ok(MeshHandle { id })
     }
 
-    /// A new revision of a model. On error the previous one stays.
-    pub fn replace_glb(&mut self, _handle: MeshHandle, _bytes: &[u8]) -> Result<(), AssetError> {
-        Err(AssetError::NotImplemented("Assets3D::replace_glb"))
+    /// A new revision of a model, imported now. On error the previous one stays; a success also
+    /// cancels a request still under way for this handle.
+    pub fn replace_glb(&mut self, handle: MeshHandle, bytes: &[u8]) -> Result<(), AssetError> {
+        let id = handle.id;
+        if !self.models.contains_key(&id) {
+            return Err(AssetError::UnknownHandle(id));
+        }
+        let error = match import_glb(bytes, &self.limits) {
+            Ok(imported) => match self.publish(id, imported) {
+                Ok(()) => {
+                    self.cancel(id);
+                    return Ok(());
+                }
+                Err(e) => e,
+            },
+            Err(e) => import_error(None, e),
+        };
+        // one copy to keep and one to return (`AssetError` is not `Clone`)
+        let copy = match &error {
+            AssetError::Import { error, .. } => import_error(None, error.clone()),
+            &AssetError::Budget { needed, limit } => AssetError::Budget { needed, limit },
+            _ => return Err(error),
+        };
+        // a handle whose first load is still under way keeps waiting for it
+        if let Some(entry) = self.models.get_mut(&id) {
+            entry.last_error = Some(Arc::new(copy));
+        }
+        Err(error)
     }
 
     /// A material without images, for [`MaterialHandle`] overrides.
-    pub fn add_material(&mut self, _material: MaterialAsset) -> Result<MaterialHandle, AssetError> {
-        Err(AssetError::NotImplemented("Assets3D::add_material"))
+    pub fn add_material(&mut self, material: MaterialAsset) -> Result<MaterialHandle, AssetError> {
+        check_material(&material)?;
+        let bytes = size_of::<MaterialAsset>() as u64;
+        let used = self.fits(bytes, 0)?;
+        let id = take_id(&mut self.next_material)?;
+        self.used = used;
+        self.materials.insert(id, bytes);
+        Arc::make_mut(&mut self.snapshot).materials.insert(id, Arc::new(PublishedMaterial { revision: 1, material }));
+        Ok(MaterialHandle { id })
     }
 
-    pub fn state(&self, _handle: MeshHandle) -> Option<&AssetState> {
-        None
+    pub fn state(&self, handle: MeshHandle) -> Option<&AssetState> {
+        self.models.get(&handle.id).map(|e| &e.state)
+    }
+
+    /// Why the last load or replacement of a model failed, until one succeeds.
+    pub fn last_error(&self, handle: MeshHandle) -> Option<&Arc<AssetError>> {
+        self.models.get(&handle.id)?.last_error.as_ref()
     }
 
     /// The warnings of the import of the current revision.
-    pub fn warnings(&self, _handle: MeshHandle) -> &[ImportWarning] {
-        &[]
+    pub fn warnings(&self, handle: MeshHandle) -> &[ImportWarning] {
+        self.models.get(&handle.id).map_or(&[], |e| &e.warnings)
     }
 
     /// `false` if there was no such model.
-    pub fn remove(&mut self, _handle: MeshHandle) -> bool {
-        false
+    pub fn remove(&mut self, handle: MeshHandle) -> bool {
+        let Some(entry) = self.models.remove(&handle.id) else { return false };
+        self.used = self.used.saturating_sub(entry.bytes);
+        self.cancel(handle.id);
+        if entry.revision != 0 {
+            Arc::make_mut(&mut self.snapshot).models.remove(&handle.id);
+        }
+        true
     }
 
     /// `false` if there was no such material.
-    pub fn remove_material(&mut self, _handle: MaterialHandle) -> bool {
-        false
+    pub fn remove_material(&mut self, handle: MaterialHandle) -> bool {
+        let Some(bytes) = self.materials.remove(&handle.id) else { return false };
+        self.used = self.used.saturating_sub(bytes);
+        Arc::make_mut(&mut self.snapshot).materials.remove(&handle.id);
+        true
     }
 
     /// What is ready now. The same `Arc` until something changes.
@@ -101,8 +279,28 @@ impl Assets3D {
     }
 }
 
-/// The system that advances pending requests; the plugin adds it to `PreUpdate`. The streams it
-/// reads live in the closure (they are not `Sync`, resources must be).
+/// The system that advances pending requests ([`Assets3D::update`]); the plugin adds it to
+/// `PreUpdate`.
 pub fn loading_system() -> impl FnMut(&mut Ctx<'_>) + 'static {
-    |_| {}
+    |ctx| {
+        if let Some(assets) = ctx.resources.get_mut::<Assets3D>() {
+            assets.update();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures::test_glb;
+
+    #[test]
+    fn handle_ids_run_out_instead_of_wrapping() {
+        let mut assets = Assets3D { next_model: u32::MAX, ..Assets3D::default() };
+        let glb = test_glb();
+        assert_eq!(assets.add_glb(&glb).map(|h| h.id).ok(), Some(u32::MAX));
+        assert!(matches!(assets.add_glb(&glb), Err(AssetError::HandlesExhausted)));
+        assert!(assets.remove(MeshHandle { id: u32::MAX }));
+        assert!(matches!(assets.add_glb(&glb), Err(AssetError::HandlesExhausted)));
+    }
 }

@@ -3,10 +3,8 @@
 The opt-in 3D renderer plugin (Phase 4B). Design: `docs/reports/2026-12-25-3d-renderer.md`;
 sections 0 and 14 win over the rest.
 
-**State: interfaces only.** Importing, the asset store, preparation, drawing and the plugin are
-stubs that return `NotImplemented` or do nothing. Real code: the contract types (with
-`PublishedModel::new`, `AssetSnapshot` lookups, `Sphere::of`), the components, settings,
-`Diagnostics` and the test fixtures.
+**State:** the importer and the asset store are implemented. Preparation, drawing and the plugin
+are stubs that return `NotImplemented` or do nothing.
 
 ## Modules and owners
 
@@ -21,7 +19,7 @@ The module graph is a DAG; an arrow means "imports".
 | `lib.rs`, `Cargo.toml`, `structure.md`, `tests/contract.rs` | | | contract |
 | `assets/**` | `Assets3D`, `AssetState`, `loading_system` | components, contract, import | importer |
 | `import/**` | `import_glb`, preflight (`import/limits.rs`), decoding | contract | importer |
-| `tests/import*.rs`, `tests/assets*.rs` | | | importer |
+| `tests/import*.rs`, `tests/assets*.rs`, `tests/common/`, `fuzz/` | | | importer |
 | `plugin.rs` | `Render3DPlugin` | all of the above, gpu, extract | preparation and plugin |
 | `extract.rs` | `scene_extract` | assets, components, contract, settings | preparation and plugin |
 | `prepare/**` | `prepare_view`, `PrepareScratch` | contract | preparation and plugin |
@@ -33,6 +31,47 @@ The "contract" files are frozen: an agent that needs a change there makes the sm
 reports it. New submodules go inside the owner's directory and need no `lib.rs` change. A new
 dependency is a change to `Cargo.toml`. The mod `AssetHandler` (`assets/mod_handler.rs`),
 tangent generation and `interpolate_transform_3d` are not in the first milestone.
+
+## Importer (`import/`)
+
+```text
+mod.rs        import_glb; ImportJob (the same import in steps); material assignment, model_bytes
+limits.rs     preflight: GLB container, JSON nesting, checked field readers
+check.rs      preflight: every reference, bound and shape; cuts the JSON down to what is imported
+accessors.rs  one primitive -> Geometry
+nodes.rs, materials.rs, images.rs
+```
+
+Order: container and JSON nesting, parse to `serde_json::Value`, check, strip what is not imported
+(unknown vertex attributes, cameras, animations, skins, `extras`), then `gltf`'s
+`Document::from_json`. `gltf` panics on much of what `check` rejects, so nothing may reach it
+unchecked (design section 14). One step of `ImportJob` is the parse, one primitive, the node and
+material pass, or one image.
+
+- Refused: external and data URIs, sparse accessors, accessors without a buffer view, a second
+  buffer, primitive modes other than triangles, morph targets, skins, `BLEND`, required extensions
+  other than `KHR_materials_unlit`, a used JPEG.
+- Warned and left out: cameras, animations, extensions, emissive, occlusion, vertex colours, extra
+  UV sets (and textures that use them), unknown attributes, unused JPEGs, unknown GLB chunks,
+  zero-length normals. Factors are clamped to [0, 1].
+- Only nodes of the default (else first) scene are imported (all nodes if there is no scene), and
+  only images that a kept material slot uses, still in file order.
+- Besides `ImportLimits`: 256 scenes, and 5 textures and samplers per allowed material. Positions
+  and normals are limited to 1e9, node matrices (local and global) to 1e12.
+- Singular node matrices (scale 0) are accepted: preparation must not assume an invertible one.
+
+## Asset store (`assets/`)
+
+`mod.rs`: handles, revisions, budget, snapshot. `loading.rs`: requests, advanced by
+`Assets3D::update` (`loading_system` calls it). Per update: up to 4 MiB of each stream is read, and
+without a worker one import is stepped for about 2 ms (at least one step). At most
+`concurrent_imports` requests are open; the rest wait unopened, so a missing asset shows as
+`AssetState::Failed` a little later, not as an error of `request_glb`. A removed request whose job
+is on a worker keeps its slot until the job ends. `add_glb` and `replace_glb` import on the calling
+thread. Also: `last_error`, `used_bytes`, `use_workers`, `pending_requests`.
+
+A single step cannot be split: a 2048x2048 PNG takes about 120 ms in core's decoder (release,
+x86-64), which is a visible stall in a single-threaded web build.
 
 ## Conventions
 
@@ -78,4 +117,22 @@ colours and intensities linear.
 
 `cargo test -p efeengine-render3d`: GPU layout sizes and offsets, snapshot lookups, the fixtures'
 winding and tangent basis, and that `test_glb` passes `gltf`'s validation and reads back as
-`test_model`.
+`test_model`. `import.rs` (accepted files), `import_hostile.rs` (every refusal and limit,
+truncation at every byte, seeded mutations) and `assets.rs`.
+
+On wasm32, with `wasm-bindgen-test-runner` on `PATH` (as `scripts/test_wasm_vm.sh`):
+
+```sh
+RUSTFLAGS= CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
+  CARGO_TARGET_DIR=target/wasm-tests \
+  cargo test --target wasm32-unknown-unknown -p efeengine-render3d --test import_hostile
+```
+
+Fuzzing (`fuzz/`, its own workspace), with untrusted limits: `import_glb` over raw bytes,
+`import_json` over JSON and BIN in a well-formed container.
+
+```sh
+cd crates/render3d/fuzz
+cargo +nightly fuzz run import_glb corpus/import_glb seeds -- -max_len=65536 -dict=gltf.dict
+cargo +nightly fuzz run import_json corpus/import_json -- -max_len=65536 -dict=gltf.dict
+```
