@@ -316,13 +316,15 @@ fn green([r, g, b]: [u8; 3]) -> bool {
     g > 30 && u16::from(g) * 2 > u16::from(r) * 3 && u16::from(g) * 2 > u16::from(b) * 3
 }
 
+type Wanted = fn([u8; 3]) -> bool;
+
 /// At two times of each clip a hand or a foot is where the clip puts it, and not at the other time;
 /// on the ground and on what stands on it, where nothing else moved, the shadow did.
 fn figure(backend: &str) {
     let view = Projection::new(0.0);
     let phases = [0.25, 0.75];
     // the clip, what to look for, and the limb to find it at in either phase
-    let limbs: [(&str, fn([u8; 3]) -> bool, _); 2] = [
+    let limbs: [(&str, Wanted, _); 2] = [
         ("walk", green, [character::LEFT_FOOT, character::RIGHT_FOOT]),
         ("wave", skin_coloured, [character::LEFT_HAND, character::LEFT_HAND]),
     ];
