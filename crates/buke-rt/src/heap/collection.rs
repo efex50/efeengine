@@ -85,7 +85,7 @@ impl DictObj {
     }
 }
 
-fn norm_index(i: i64, len: usize) -> Option<usize> {
+pub(super) fn norm_index(i: i64, len: usize) -> Option<usize> {
     let l = i64::try_from(len).ok()?;
     let j = if i < 0 { i.checked_add(l)? } else { i };
     if (0..l).contains(&j) { Some(j as usize) } else { None }
@@ -174,6 +174,10 @@ impl BukeHeap {
                 self.list_set(a, i, v)
             }
             View::Obj(_, HeapObj::Dict(_)) => self.dict_set(a, k, v),
+            View::Obj(_, HeapObj::Bytes(_)) => {
+                let i = self.expect_int(k, "bytes index")?;
+                self.bytes_set(a, i, v)
+            }
             _ => err("object does not support item assignment"),
         }
     }

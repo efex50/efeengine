@@ -12,6 +12,7 @@ impl Checker<'_> {
             TypeKind::Float => Some(TypeTestTarget::Float),
             TypeKind::Bool => Some(TypeTestTarget::Bool),
             TypeKind::Str => Some(TypeTestTarget::Str),
+            TypeKind::Bytes => Some(TypeTestTarget::Bytes),
             TypeKind::Entity => Some(TypeTestTarget::Entity),
             TypeKind::Vec2 => Some(TypeTestTarget::Vec2),
             TypeKind::Vec3 => Some(TypeTestTarget::VecN(3)),
@@ -30,8 +31,6 @@ impl Checker<'_> {
             TypeKind::Named(n) => {
                 if n == "Callable" {
                     Some(TypeTestTarget::Callable)
-                } else if n == "bytes" {
-                    Some(TypeTestTarget::Bytes)
                 } else if let Some(cid) = self.classes.id_of(n) {
                     Some(TypeTestTarget::Class(cid))
                 } else if let Some(own) = self.own_types.get(n) {
@@ -58,7 +57,8 @@ impl Checker<'_> {
 
     fn type_of_test_target(&self, t: &TypeTestTarget) -> Option<Type> {
         Some(match t {
-            TypeTestTarget::Any | TypeTestTarget::Bytes => return None,
+            TypeTestTarget::Any => return None,
+            TypeTestTarget::Bytes => Type::Bytes,
             TypeTestTarget::Int => Type::Int,
             TypeTestTarget::Float => Type::Float,
             TypeTestTarget::Bool => Type::Bool,

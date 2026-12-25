@@ -612,6 +612,7 @@ impl Parser {
             "float" => TypeKind::Float,
             "bool" => TypeKind::Bool,
             "str" => TypeKind::Str,
+            "bytes" => TypeKind::Bytes,
             "Entity" => TypeKind::Entity,
             "Vec2" => TypeKind::Vec2,
             "Vec3" => TypeKind::Vec3,

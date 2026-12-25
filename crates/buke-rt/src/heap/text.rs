@@ -354,7 +354,7 @@ impl BukeHeap {
                         0x20..=0x7e => q.push(x as char),
                         _ => q.push_str(&format!("\\x{x:02x}")),
                     }
-                    if q.len() > self.quota.max_string_bytes * 4 {
+                    if q.len() > out.limit {
                         return err("string too long");
                     }
                 }
@@ -454,10 +454,14 @@ impl BukeHeap {
         self.text_of_with_meta(a, None)
     }
 
-    /// `str(a)` with runtime metadata: a string is itself, everything else its repr.
+    /// `str(a)` with runtime metadata: a string is itself, `bytes` decodes strictly as UTF-8,
+    /// everything else its repr.
     pub fn text_of_with_meta(&self, a: u64, meta: Option<&RuntimeMeta>) -> R<String> {
         match self.view(a)? {
             View::Obj(_, HeapObj::Str(s)) => Ok(s.to_string()),
+            View::Obj(_, HeapObj::Bytes(b)) => {
+                std::str::from_utf8(b).map(str::to_string).map_err(|_| Trap::Host("buke: bytes value is not valid UTF-8".into()))
+            }
             _ => self.repr_limited_with_meta(a, self.quota.max_string_bytes, meta),
         }
     }
@@ -467,8 +471,20 @@ impl BukeHeap {
     }
 
     pub fn to_str_with_meta(&mut self, a: u64, meta: Option<&RuntimeMeta>) -> R<u64> {
-        if let View::Obj(_, HeapObj::Str(_)) = self.view(a)? {
-            return Ok(a);
+        match self.view(a)? {
+            View::Obj(_, HeapObj::Str(_)) => return Ok(a),
+            View::Obj(_, HeapObj::Bytes(b)) => {
+                let n = b.len();
+                let decoded = std::str::from_utf8(b).map(str::to_string);
+                match decoded {
+                    Ok(s) => return self.alloc_string(s),
+                    Err(_) => {
+                        self.charge_n(n);
+                        return err("bytes value is not valid UTF-8");
+                    }
+                }
+            }
+            _ => {}
         }
         let s = self.repr_charged(a, self.quota.max_string_bytes, meta)?;
         self.alloc_string(s)

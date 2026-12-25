@@ -11,19 +11,27 @@
 //!   ([`FieldKind::Vec`]); every other array field is opaque ([`FieldKind::Opaque`]): it keeps
 //!   its registers (so a value read from the engine writes back unchanged) but has no Buke
 //!   access.
-//! * Engine calls marshal a struct through the 1 KiB scratch at [`SCRATCH`]. Boxed values
-//!   transfer raw 64-bit lanes through [`crate::abi::LANE_BUF_PTR`]`..` (up to
-//!   [`crate::abi::MAX_VALUE_LANES`] lanes).
+//! * Engine calls marshal a struct through the 1 KiB scratch at [`SCRATCH`]. Provider copy-ABI
+//!   calls use the separate 4 KiB scratch at [`PROVIDE_SCRATCH`]. Boxed values transfer raw 64-bit
+//!   lanes through [`crate::abi::LANE_BUF_PTR`]`..` (up to [`crate::abi::MAX_VALUE_LANES`] lanes).
 
 use crate::abi;
+use crate::ast::AbiTy;
 use crate::check::Type;
 use crate::metadata::ValueLayout;
-use efevm::{ApiIndex, EventDesc, Prim, StructDesc};
+use efevm::{ApiIndex, ApiType, EventDesc, HostFn, Param, Prim, StructDesc};
 
 /// Start of the marshal scratch (spec 5.4): `0x0100 .. 0x04FF`.
 pub const SCRATCH: i64 = 0x0100;
 /// Size of the marshal scratch in bytes; larger structs cannot be passed to the engine.
 pub const SCRATCH_CAP: u32 = 1024;
+/// Start of the provider copy-ABI scratch region (spec 5.4, design §6.2): `0x4500 ..= 0x54FF`.
+pub const PROVIDE_SCRATCH: i64 = 0x4500;
+/// Size of the provider copy-ABI scratch region in bytes (4 KiB, aligned to 8).
+pub const PROVIDE_SCRATCH_CAP: u32 = 4096;
+/// Maximum capacity a caller supplies for a hidden variable-size (`__buke_out_str` /
+/// `__buke_out_bytes`) result parameter.
+pub const PROVIDE_OUT_CAP: i64 = 2048;
 
 /// What the Buke type of a field is.
 #[derive(Clone, Debug, PartialEq)]
@@ -187,6 +195,106 @@ pub fn is_binder(ns: &str, name: &str) -> bool {
         (ns, name),
         ("engine.world", "get" | "set" | "insert" | "remove" | "has" | "query") | ("engine.events", "send" | "count" | "read")
     )
+}
+
+/// Canonical wire struct name for a vector of `n` (`2..=4`) `f64` coordinates.
+pub fn wire_vec_name(n: u8) -> Option<&'static str> {
+    match n {
+        2 => Some("BukeVec2"),
+        3 => Some("BukeVec3"),
+        4 => Some("BukeVec4"),
+        _ => None,
+    }
+}
+
+/// Vector arity (`2..=4`) when `name` is one of `BukeVec2`, `BukeVec3`, `BukeVec4`.
+pub fn wire_vec_arity(name: &str) -> Option<u8> {
+    match name {
+        "BukeVec2" => Some(2),
+        "BukeVec3" => Some(3),
+        "BukeVec4" => Some(4),
+        _ => None,
+    }
+}
+
+/// Canonical `repr(C)` wire descriptor for `BukeVec2`, `BukeVec3` or `BukeVec4` (`f64` fields).
+pub fn wire_vec_desc(n: u8, owner: &str) -> Result<StructDesc, String> {
+    let name = wire_vec_name(n).ok_or_else(|| format!("invalid vector arity {n}"))?;
+    let axes = ["x", "y", "z", "w"];
+    let fields: Vec<(String, Prim, u32, String)> =
+        axes.iter().take(usize::from(n)).map(|ax| ((*ax).to_string(), Prim::F64, 1, String::new())).collect();
+    StructDesc::repr_c(name, owner, format!("Wire representation of `Vec{n}` (`f64` coordinates)."), &fields)
+}
+
+/// Whether `a` and `b` have identical binary layout (size, alignment, fields, types, counts, offsets).
+pub fn same_struct_layout(a: &StructDesc, b: &StructDesc) -> bool {
+    a.size == b.size
+        && a.align == b.align
+        && a.fields.len() == b.fields.len()
+        && a.fields.iter().zip(&b.fields).all(|(x, y)| x.name == y.name && x.ty == y.ty && x.count == y.count && x.offset == y.offset)
+}
+
+/// Returns the vector arity (`2..=4`) when `desc` is a non-component canonical wire vector struct.
+pub fn is_canonical_wire_vec(desc: &StructDesc) -> Option<u8> {
+    let n = wire_vec_arity(&desc.name)?;
+    if desc.component.is_some() {
+        return None;
+    }
+    let want = wire_vec_desc(n, "").ok()?;
+    same_struct_layout(desc, &want).then_some(n)
+}
+
+/// Result shape of a physical section 13 function using a trailing `__buke_out_*` parameter.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OutResultKind {
+    /// Trailing `__buke_out_str: bytes -> i64`.
+    Str,
+    /// Trailing `__buke_out_bytes: bytes -> i64`.
+    Bytes,
+    /// Trailing `__buke_out_struct: &Name -> ()`.
+    Struct(String),
+    /// Trailing `__buke_out_struct: &BukeVecN -> ()` (canonical wire vector).
+    Vec(u8),
+}
+
+/// Logical signature reconstructed from a physical section 13 function.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogicalProvideSig {
+    /// Visible parameters (excludes any recognized trailing `__buke_out_*` parameter).
+    pub params: Vec<Param>,
+    /// Recognized hidden output-buffer result, if the full parameter/result shape matches.
+    pub hidden_out: Option<OutResultKind>,
+}
+
+/// Reconstructs the logical signature of `f`, recognizing trailing `__buke_out_str`,
+/// `__buke_out_bytes` and `__buke_out_struct` only when the full parameter/result shape matches
+/// and no earlier parameter uses the reserved `__buke_out_` prefix.
+pub fn logical_provide_sig(api: &ApiIndex, f: &HostFn) -> LogicalProvideSig {
+    let fallback = || LogicalProvideSig { params: f.params.clone(), hidden_out: None };
+    if f.namespace.starts_with("engine.") || f.namespace == "buke" {
+        return fallback();
+    }
+    let Some((last, prefix)) = f.params.split_last() else {
+        return fallback();
+    };
+    if prefix.iter().any(|p| p.name.starts_with(AbiTy::OUT_PREFIX)) {
+        return fallback();
+    }
+    let kind = match (last.name.as_str(), &last.ty, f.results.as_slice()) {
+        (AbiTy::OUT_STR, ApiType::Bytes, [r]) if r.ty == ApiType::I64 => OutResultKind::Str,
+        (AbiTy::OUT_BYTES, ApiType::Bytes, [r]) if r.ty == ApiType::I64 => OutResultKind::Bytes,
+        (AbiTy::OUT_STRUCT, ApiType::Struct(name), []) => {
+            let Some(desc) = api.struct_type(name) else {
+                return fallback();
+            };
+            match is_canonical_wire_vec(desc) {
+                Some(n) => OutResultKind::Vec(n),
+                None => OutResultKind::Struct(name.clone()),
+            }
+        }
+        _ => return fallback(),
+    };
+    LogicalProvideSig { params: prefix.to_vec(), hidden_out: Some(kind) }
 }
 
 #[cfg(test)]

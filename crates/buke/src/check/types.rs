@@ -16,6 +16,7 @@ pub enum Type {
     Float,
     Bool,
     Str,
+    Bytes,
     Entity,
     Vec2,
     /// `Vec3` (3) or `Vec4` (4): an `f32` array field of an engine struct.
@@ -44,9 +45,9 @@ impl Type {
         matches!(self, Type::Vec2 | Type::VecN(_) | Type::Struct(_) | Type::OptStruct(_))
     }
 
-    /// Strings, lists, dicts and class instances: an `Any`-class register holding a heap handle.
+    /// Strings, bytes, lists, dicts and class instances: an `Any`-class register holding a heap handle.
     pub fn is_handle(&self) -> bool {
-        matches!(self, Type::Str | Type::List(_) | Type::Dict(..) | Type::Class(_) | Type::Callable)
+        matches!(self, Type::Str | Type::Bytes | Type::List(_) | Type::Dict(..) | Type::Class(_) | Type::Callable)
     }
 }
 
@@ -60,6 +61,7 @@ impl fmt::Display for Type {
             Type::Float => f.write_str("float"),
             Type::Bool => f.write_str("bool"),
             Type::Str => f.write_str("str"),
+            Type::Bytes => f.write_str("bytes"),
             Type::Entity => f.write_str("Entity"),
             Type::Vec2 => f.write_str("Vec2"),
             Type::VecN(n) => write!(f, "Vec{n}"),
@@ -113,6 +115,7 @@ pub enum Builtin {
     Print,
     Repr,
     Str,
+    Bytes,
     Int,
     Float,
     Len,
@@ -136,6 +139,7 @@ impl Builtin {
             Builtin::Print => "print",
             Builtin::Repr => "repr",
             Builtin::Str => "str",
+            Builtin::Bytes => "bytes",
             Builtin::Int => "int",
             Builtin::Float => "float",
             Builtin::Len => "len",
@@ -155,6 +159,7 @@ impl Builtin {
             "print" => Builtin::Print,
             "repr" => Builtin::Repr,
             "str" => Builtin::Str,
+            "bytes" => Builtin::Bytes,
             "int" => Builtin::Int,
             "float" => Builtin::Float,
             "len" => Builtin::Len,

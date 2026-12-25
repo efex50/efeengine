@@ -362,7 +362,7 @@ fn for_loops() {
     );
     assert!(c.funcs[0].locals.iter().any(|l| l.name == "i" && l.ty == Type::Int));
     assert_eq!(one("for i in 0.5..2:\n    pass\n").3, "mismatched types: expected `int`, found `float`");
-    assert_eq!(one("for i in 5:\n    pass\n").3, "`int` is not iterable (expected a List, Dict or str)");
+    assert_eq!(one("for i in 5:\n    pass\n").3, "`int` is not iterable (expected a List, Dict, str or bytes)");
 }
 
 #[test]

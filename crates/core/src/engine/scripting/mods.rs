@@ -107,6 +107,25 @@ fn is_allowed(allowed: &[String], ns: &str) -> bool {
     allowed.iter().any(|p| ns == p || ns.strip_prefix(p.as_str()).is_some_and(|r| r.starts_with('.')))
 }
 
+/// True if `s` is one of Buke's canonical f64 wire vector structs (`BukeVec2`/`BukeVec3`/`BukeVec4`).
+pub(super) fn is_canonical_wire_vec(s: &StructDesc) -> bool {
+    let axes: &[&str] = match s.name.as_str() {
+        "BukeVec2" => &["x", "y"],
+        "BukeVec3" => &["x", "y", "z"],
+        "BukeVec4" => &["x", "y", "z", "w"],
+        _ => return false,
+    };
+    s.component.is_none()
+        && s.align == 8
+        && s.size == (axes.len() as u32) * 8
+        && s.fields.len() == axes.len()
+        && s.fields
+            .iter()
+            .zip(axes)
+            .enumerate()
+            .all(|(i, (f, name))| f.name == *name && f.ty == efevm::Prim::F64 && f.count == 1 && f.offset == (i as u32) * 8)
+}
+
 /// Same size, alignment and fields (names, types, counts, offsets); docs, owner and component
 /// id are not compared.
 pub(crate) fn same_layout(a: &StructDesc, b: &StructDesc) -> bool {
@@ -457,6 +476,14 @@ impl Scripting {
         }
         scratch.define_namespace(name, version, name, doc)?;
         for s in new.own_structs() {
+            if let Some(existing) = scratch.struct_type(&s.name) {
+                if is_canonical_wire_vec(s) && is_canonical_wire_vec(existing) && same_layout(existing, s) {
+                    continue;
+                }
+                if is_canonical_wire_vec(s) {
+                    return Err(ScriptError::StructMismatch { name: s.name.clone(), expected: describe(existing), found: describe(s) });
+                }
+            }
             let mut d = s.clone();
             d.owner = name.to_string();
             scratch.register_type(d)?;
@@ -479,6 +506,14 @@ impl Scripting {
     fn commit_interface(&mut self, id: ModuleId, name: &str, version: u32, doc: &str, new: &Interface) -> Result<(), RegistryError> {
         self.registry.define_namespace(name, version, name, doc)?;
         for s in new.own_structs() {
+            if let Some(existing) = self.registry.struct_type(&s.name) {
+                if is_canonical_wire_vec(s) && is_canonical_wire_vec(existing) && same_layout(existing, s) {
+                    continue;
+                }
+                if is_canonical_wire_vec(s) {
+                    return Err(RegistryError::DuplicateStruct { name: s.name.clone() });
+                }
+            }
             if self.registry.struct_type(&s.name).is_none() {
                 let mut d = s.clone();
                 d.owner = name.to_string();

@@ -242,7 +242,7 @@ fn events_make_an_interface_that_verifies() {
     let c = build(EVENTS);
     let md = c.module.data();
     let iface = md.interface.as_ref().expect("interface");
-    assert_eq!(iface.scratch, Some((0x100, 1024)));
+    assert_eq!(iface.scratch, Some((0x4500, 4096)));
     assert!(iface.provides.is_empty());
     assert_eq!(iface.structs.len(), 1, "no struct for the event without payload");
     let s = &iface.structs[0];

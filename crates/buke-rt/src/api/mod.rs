@@ -6,6 +6,7 @@
 //! guest input never panics the host. Functions that allocate may answer `HostOk::Yield` when the
 //! heap is over its soft threshold: [`crate::drive_gc`] then collects and resumes the same fiber.
 
+mod bytes;
 mod collection;
 mod object;
 mod scalar;
@@ -41,5 +42,6 @@ pub fn register_with_owner<H: BukeHost + 'static>(r: &mut HostRegistry<H>, owner
     collection::register_dicts(r)?;
     scalar::register_misc(r)?;
     value::register(r)?;
-    object::register(r)
+    object::register(r)?;
+    bytes::register(r)
 }

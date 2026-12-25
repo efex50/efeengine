@@ -149,7 +149,7 @@ impl BukeHeap {
         }
     }
 
-    fn eq_deep(&self, a: u64, b: u64, depth: u32, steps: &mut u64, meta: Option<&RuntimeMeta>) -> R<bool> {
+    fn eq_deep(&self, a: u64, b: u64, depth: u32, steps: &mut u64, byte_work: &mut u64, meta: Option<&RuntimeMeta>) -> R<bool> {
         if *steps == 0 {
             return err("comparison too large");
         }
@@ -172,8 +172,14 @@ impl BukeHeap {
                     return Ok(true);
                 }
                 match (oa, ob) {
-                    (HeapObj::Str(x), HeapObj::Str(y)) => Ok(x == y),
-                    (HeapObj::Bytes(x), HeapObj::Bytes(y)) => Ok(x == y),
+                    (HeapObj::Str(x), HeapObj::Str(y)) => {
+                        *byte_work = byte_work.saturating_add(x.len().min(y.len()) as u64);
+                        Ok(x == y)
+                    }
+                    (HeapObj::Bytes(x), HeapObj::Bytes(y)) => {
+                        *byte_work = byte_work.saturating_add(x.len().min(y.len()) as u64);
+                        Ok(x == y)
+                    }
                     (HeapObj::Entity(x), HeapObj::Entity(y)) => Ok(x == y),
                     (
                         HeapObj::List(x) | HeapObj::ScriptInstance { fields: x, .. },
@@ -183,7 +189,7 @@ impl BukeHeap {
                             return Ok(false);
                         }
                         for (&p, &q) in x.iter().zip(y.iter()) {
-                            if !self.eq_deep(p, q, depth + 1, steps, meta)? {
+                            if !self.eq_deep(p, q, depth + 1, steps, byte_work, meta)? {
                                 return Ok(false);
                             }
                         }
@@ -196,7 +202,7 @@ impl BukeHeap {
                         for e in x.entries() {
                             let Some(j) = y.find(&e.key) else { return Ok(false) };
                             let Some(f) = y.entries().get(j) else { return Ok(false) };
-                            if !self.eq_deep(e.val, f.val, depth + 1, steps, meta)? {
+                            if !self.eq_deep(e.val, f.val, depth + 1, steps, byte_work, meta)? {
                                 return Ok(false);
                             }
                         }
@@ -215,8 +221,9 @@ impl BukeHeap {
 
     pub fn eq_with_meta(&mut self, a: u64, b: u64, meta: Option<&RuntimeMeta>) -> R<bool> {
         let mut steps = MAX_EQ_STEPS;
-        let r = self.eq_deep(a, b, 0, &mut steps, meta);
-        self.charge = self.charge.saturating_add((MAX_EQ_STEPS - steps) / CHARGE_DIV as u64);
+        let mut byte_work = 0u64;
+        let r = self.eq_deep(a, b, 0, &mut steps, &mut byte_work, meta);
+        self.charge = self.charge.saturating_add(((MAX_EQ_STEPS - steps).saturating_add(byte_work)) / CHARGE_DIV as u64);
         r
     }
 

@@ -227,6 +227,7 @@ fn debug_type_of(ty: &Type) -> (DebugType, Option<String>) {
         Type::Float => (DebugType::Float, None),
         Type::Bool => (DebugType::Bool, None),
         Type::Str => (DebugType::Str, None),
+        Type::Bytes => (DebugType::Bytes, None),
         Type::Entity => (DebugType::Entity, None),
         Type::Vec2 => (DebugType::Vec(2), None),
         Type::VecN(n) => (DebugType::Vec(*n), None),

@@ -38,7 +38,7 @@ fn record_type(t: &TypeKind) -> Option<(Prim, u32)> {
             "f64" => (Prim::F64, 1),
             _ => return None,
         },
-        TypeKind::Str | TypeKind::Any | TypeKind::List(_) | TypeKind::Dict(_) => return None,
+        TypeKind::Str | TypeKind::Bytes | TypeKind::Any | TypeKind::List(_) | TypeKind::Dict(_) => return None,
     })
 }
 

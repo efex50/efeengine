@@ -448,22 +448,29 @@ impl Checker<'_> {
         ret
     }
 
-    pub(super) fn api_type(t: &ApiType) -> Result<Type, String> {
+    pub(super) fn api_type_in(api: &ApiIndex, t: &ApiType) -> Result<Type, String> {
         Ok(match t {
             ApiType::I32 | ApiType::I64 => Type::Int,
             ApiType::F32 | ApiType::F64 => Type::Float,
             ApiType::Bool => Type::Bool,
             ApiType::Entity => Type::Entity,
             ApiType::Str => Type::Str,
+            ApiType::Bytes => Type::Bytes,
             ApiType::Ptr => return Err("`ptr`".into()),
-            ApiType::Bytes => return Err("`bytes`".into()),
-            ApiType::Struct(s) => return Err(format!("struct `{s}`")),
+            ApiType::Struct(s) => match api.struct_type(s) {
+                Some(desc) => match structs::is_canonical_wire_vec(desc) {
+                    Some(2) => Type::Vec2,
+                    Some(n) => Type::VecN(n),
+                    None => Type::Struct(s.clone()),
+                },
+                None => return Err(format!("struct `{s}`")),
+            },
         })
     }
 
     #[expect(clippy::indexing_slicing, reason = "indexed in the arm for one result")]
     pub(super) fn call_engine(&mut self, e: &Expr, ns: &str, name: &str, args: &[Arg]) -> Type {
-        let Some(f) = self.api.function(ns, name) else {
+        let Some(f) = self.api.function(ns, name).cloned() else {
             self.error(e.span, format!("unknown engine function `{ns}.{name}`"));
             self.check_args_loosely(args);
             return Type::Any;
@@ -471,8 +478,8 @@ impl Checker<'_> {
         if structs::is_binder(ns, name) {
             return self.call_binder(e, ns, name, args);
         }
-        let params = f.params.clone();
-        let results = f.results.clone();
+        let lsig = structs::logical_provide_sig(self.api, &f);
+        let params = lsig.params;
         let q = format!("{ns}.{name}");
         if let Some(a) = args.iter().find(|a| a.name.is_some()) {
             let sp = a.name.as_ref().map_or(e.span, |n| n.span);
@@ -486,7 +493,7 @@ impl Checker<'_> {
         }
         let mut unsupported = false;
         for (i, a) in args.iter().enumerate() {
-            let pty = params.get(i).map(|p| (p, Self::api_type(&p.ty)));
+            let pty = params.get(i).map(|p| (p, Self::api_type_in(self.api, &p.ty)));
             match pty {
                 Some((p, Err(what))) => {
                     self.value_with(&a.value, None);
@@ -504,9 +511,18 @@ impl Checker<'_> {
                 }
             }
         }
-        match results.len() {
+        if let Some(out) = lsig.hidden_out {
+            return match out {
+                structs::OutResultKind::Str => Type::Str,
+                structs::OutResultKind::Bytes => Type::Bytes,
+                structs::OutResultKind::Struct(s) => Type::Struct(s),
+                structs::OutResultKind::Vec(2) => Type::Vec2,
+                structs::OutResultKind::Vec(n) => Type::VecN(n),
+            };
+        }
+        match f.results.len() {
             0 => Type::Void,
-            1 => match Self::api_type(&results[0].ty) {
+            1 => match Self::api_type_in(self.api, &f.results[0].ty) {
                 Ok(t) => t,
                 Err(what) => {
                     self.error(e.span, format!("`{q}` returns {what}, which is not supported in B1"));
@@ -534,7 +550,14 @@ impl Checker<'_> {
             Builtin::Vec3 => Some(3),
             Builtin::Vec4 => Some(4),
             Builtin::GcCollect => Some(0),
-            Builtin::Repr | Builtin::Str | Builtin::Int | Builtin::Float | Builtin::Len | Builtin::TypeOf | Builtin::Abs => Some(1),
+            Builtin::Repr
+            | Builtin::Str
+            | Builtin::Bytes
+            | Builtin::Int
+            | Builtin::Float
+            | Builtin::Len
+            | Builtin::TypeOf
+            | Builtin::Abs => Some(1),
         };
         let count_ok = match want {
             Some(n) => args.len() == n,
@@ -549,6 +572,7 @@ impl Checker<'_> {
             return match b {
                 Builtin::Print | Builtin::GcCollect => Type::Void,
                 Builtin::Repr | Builtin::Str => Type::Str,
+                Builtin::Bytes => Type::Bytes,
                 Builtin::Int | Builtin::Len | Builtin::TypeOf => Type::Int,
                 Builtin::Float => Type::Float,
                 Builtin::Vec2 => Type::Vec2,
@@ -584,10 +608,18 @@ impl Checker<'_> {
                 }
                 if b == Builtin::Int { Type::Int } else { Type::Float }
             }
+            Builtin::Bytes => {
+                if !matches!(tys[0], Type::Int | Type::Str | Type::Any)
+                    && let Some(a) = a0
+                {
+                    self.error(a.span, format!("`bytes` expects an int or str, found `{}`", tys[0]));
+                }
+                Type::Bytes
+            }
             Builtin::Len => {
                 let is_script = matches!(tys[0], Type::Class(cid) if self.classes.is_script(cid));
                 if !is_script
-                    && !matches!(tys[0], Type::Str | Type::List(_) | Type::Dict(..) | Type::Any)
+                    && !matches!(tys[0], Type::Str | Type::Bytes | Type::List(_) | Type::Dict(..) | Type::Any)
                     && let Some(a) = a0
                 {
                     self.error(a.span, format!("a value of type `{}` has no length", tys[0]));
@@ -668,13 +700,14 @@ impl Checker<'_> {
             (Type::List(t), "remove") => Some((Method::ListRemove, vec![(**t).clone()], 1, Type::Void)),
             (Type::List(_), "len") => Some((Method::ListLen, vec![], 0, Type::Int)),
             (Type::List(_), "copy") => Some((Method::ListCopy, vec![], 0, ot.clone())),
-            (Type::List(_) | Type::Dict(..) | Type::Str, "is_empty") => Some((Method::IsEmpty, vec![], 0, Type::Bool)),
+            (Type::List(_) | Type::Dict(..) | Type::Str | Type::Bytes, "is_empty") => Some((Method::IsEmpty, vec![], 0, Type::Bool)),
             (Type::Dict(k, _), "keys") => Some((Method::DictKeys, vec![], 0, Type::List(k.clone()))),
             (Type::Dict(k, v), "get") => Some((Method::DictGet, vec![(**k).clone(), (**v).clone()], 1, (**v).clone())),
             (Type::Dict(k, _), "has") => Some((Method::DictHas, vec![(**k).clone()], 1, Type::Bool)),
             (Type::Dict(k, _), "remove") => Some((Method::DictRemove, vec![(**k).clone()], 1, Type::Bool)),
             (Type::Dict(..), "len") => Some((Method::DictLen, vec![], 0, Type::Int)),
             (Type::Str, "len") => Some((Method::StrLen, vec![], 0, Type::Int)),
+            (Type::Bytes, "len") => Some((Method::Len, vec![], 0, Type::Int)),
             (Type::Vec2, "length") => Some((Method::Vec2Length, vec![], 0, Type::Float)),
             (Type::Vec2, "normalized") => Some((Method::Vec2Normalized, vec![], 0, Type::Vec2)),
             (Type::Vec2, "dot") => Some((Method::Vec2Dot, vec![Type::Vec2], 1, Type::Float)),

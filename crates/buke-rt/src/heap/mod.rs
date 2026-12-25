@@ -1,5 +1,6 @@
 //! Per-module object heap: generational slots, quotas, pins, stats and scalar boxing.
 
+mod bytes;
 mod collection;
 pub(crate) mod object;
 mod operator;

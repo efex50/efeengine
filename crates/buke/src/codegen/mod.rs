@@ -26,6 +26,7 @@
 //!   `select`), which covers every f64 operation whose result is boxed.
 
 mod binder;
+mod bridge;
 mod call;
 mod classes;
 pub(crate) mod debug;
@@ -36,6 +37,7 @@ mod fstr;
 mod link;
 mod ops;
 mod place;
+mod provide;
 mod shared;
 mod stmt;
 
@@ -247,7 +249,10 @@ fn raw_arrival_count(ck: &Checked, body: Body) -> usize {
     match body {
         Body::Frame { .. } => 1,
         Body::Script(_) => 2,
-        Body::Provide(k) => ck.program.provides.get(k).map_or(0, |p| p.params.iter().map(|(_, t)| t.api().lower().len()).sum()),
+        Body::Provide(k) => ck.program.provides.get(k).map_or(0, |p| {
+            let out: usize = p.ret.as_ref().and_then(AbiTy::out_param).map_or(0, |o| o.ty.lower().len());
+            p.params.iter().map(|(_, t)| t.api().lower().len()).sum::<usize>().saturating_add(out)
+        }),
         Body::User(_)
         | Body::Init { .. }
         | Body::Eval
@@ -452,6 +457,11 @@ impl<'s, 'a, 'c, 'l> FnGen<'s, 'a, 'c, 'l> {
                     let name = match code {
                         abi::T_STR => "str_len",
                         abi::T_LIST => "list_len",
+                        abi::T_BYTES => {
+                            self.host("bytes_export", &[HArg::R(d.a), HArg::I64(0), HArg::I64(0)])?;
+                            self.b.unreachable();
+                            continue;
+                        }
                         _ => "dict_len",
                     };
                     self.host(name, &[HArg::R(d.a)])?;

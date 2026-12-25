@@ -42,6 +42,7 @@ fn intern_field_layout(sh: &mut Shared<'_>, ty: &Type, span: Span) -> CResult<()
         | Type::Float
         | Type::Bool
         | Type::Str
+        | Type::Bytes
         | Type::Entity
         | Type::List(_)
         | Type::Dict(..)
@@ -59,6 +60,7 @@ fn runtime_type_of(sh: &mut Shared<'_>, ty: &Type, span: Span) -> CResult<Runtim
         Type::Int => RuntimeType::Int,
         Type::Float => RuntimeType::Float,
         Type::Str => RuntimeType::Str,
+        Type::Bytes => RuntimeType::Bytes,
         Type::Entity => RuntimeType::Entity,
         Type::List(_) => RuntimeType::List,
         Type::Dict(..) => RuntimeType::Dict,
@@ -205,6 +207,7 @@ impl FnGen<'_, '_, '_, '_> {
             | Type::Float
             | Type::Bool
             | Type::Str
+            | Type::Bytes
             | Type::List(_)
             | Type::Dict(..)
             | Type::Vec2

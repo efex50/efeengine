@@ -39,7 +39,7 @@ pub struct Program {
 }
 
 /// A type that can cross modules in the signature of a `@provide` function.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AbiTy {
     I64,
     I32,
@@ -49,13 +49,28 @@ pub enum AbiTy {
     F32,
     Bool,
     Entity,
-    /// `(ptr, len)`; parameters only.
+    /// `(ptr, len)` UTF-8 string.
     Str,
+    /// `(ptr, len)` mutable byte buffer.
+    Bytes,
+    /// Named struct (`&Name`).
+    Struct(String),
+    /// Vector (`2..=4`) carried on the wire as `BukeVec2`/`BukeVec3`/`BukeVec4`.
+    Vec(u8),
 }
 
 impl AbiTy {
+    /// Reserved prefix for generated output-buffer parameters.
+    pub const OUT_PREFIX: &'static str = "__buke_out_";
+    /// Generated hidden parameter carrying a `str` result buffer (`bytes -> i64`).
+    pub const OUT_STR: &'static str = "__buke_out_str";
+    /// Generated hidden parameter carrying a `bytes` result buffer (`bytes -> i64`).
+    pub const OUT_BYTES: &'static str = "__buke_out_bytes";
+    /// Generated hidden parameter carrying a struct or wire-vector result buffer (`&T -> ()`).
+    pub const OUT_STRUCT: &'static str = "__buke_out_struct";
+
     /// The type as efevm's interface spells it (`u32` crosses as `i32`).
-    pub fn api(self) -> efevm::ApiType {
+    pub fn api(&self) -> efevm::ApiType {
         use efevm::ApiType;
         match self {
             AbiTy::I64 => ApiType::I64,
@@ -65,6 +80,24 @@ impl AbiTy {
             AbiTy::Bool => ApiType::Bool,
             AbiTy::Entity => ApiType::Entity,
             AbiTy::Str => ApiType::Str,
+            AbiTy::Bytes => ApiType::Bytes,
+            AbiTy::Struct(name) => ApiType::Struct(name.clone()),
+            AbiTy::Vec(n) => ApiType::Struct(format!("BukeVec{n}")),
+        }
+    }
+
+    /// True if returning this type uses a generated trailing `__buke_out_*` parameter.
+    pub fn is_out_ret(&self) -> bool {
+        matches!(self, AbiTy::Str | AbiTy::Bytes | AbiTy::Struct(_) | AbiTy::Vec(_))
+    }
+
+    /// Physical trailing output parameter `(name, type)` when `self.is_out_ret()`.
+    pub fn out_param(&self) -> Option<efevm::Param> {
+        match self {
+            AbiTy::Str => Some(efevm::Param::new(Self::OUT_STR, efevm::ApiType::Bytes)),
+            AbiTy::Bytes => Some(efevm::Param::new(Self::OUT_BYTES, efevm::ApiType::Bytes)),
+            AbiTy::Struct(_) | AbiTy::Vec(_) => Some(efevm::Param::new(Self::OUT_STRUCT, self.api())),
+            AbiTy::I64 | AbiTy::I32 | AbiTy::U32 | AbiTy::F64 | AbiTy::F32 | AbiTy::Bool | AbiTy::Entity => None,
         }
     }
 }
@@ -332,6 +365,7 @@ pub enum TypeKind {
     Float,
     Bool,
     Str,
+    Bytes,
     Entity,
     Vec2,
     Vec3,

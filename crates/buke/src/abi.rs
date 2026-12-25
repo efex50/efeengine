@@ -397,6 +397,12 @@ define_host_funcs! {
     "closure_get", &[A, I], &[A], 0b001;
     "resolve_call", &[A, I], &[I, A], 0b010;
     "resolve_attr_call", &[A, I, I], &[I, A], 0b010;
+    // B3.4 bytes and cross-module copy ABI (appended so earlier indices stay put)
+    "bytes_new", &[A], &[A], 0b001;
+    "bytes_from_str", &[A], &[A], 0b001;
+    "bytes_import", &[A, A], &[A], 0b001;
+    "bytes_export", &[A, A, A], &[A], 0;
+    "bytes_update", &[A, A, A], &[], 0;
 }
 
 /// `buke.trap` codes: failures of generated code that have no host function with a fitting
@@ -414,8 +420,14 @@ pub const TRAP_PROVIDE_RANGE: i32 = 7;
 pub const TRAP_TEMP_WRITEBACK: i32 = 8;
 /// `events.send` received a dynamic value that is not a unique, scratch-fitting event payload.
 pub const TRAP_NOT_EVENT: i32 = 9;
+/// A bytes, struct or result buffer did not fit the 8 KiB bridge buffer (or remaining provider scratch).
+pub const TRAP_BRIDGE_OVERFLOW: i32 = 10;
+/// A provider returned a negative, oversized or mismatched length for a `str` or `bytes` buffer.
+pub const TRAP_PROVIDE_RESULT_SIZE: i32 = 11;
+/// A provider returned invalid UTF-8 bytes for a `str` result.
+pub const TRAP_PROVIDE_UTF8: i32 = 12;
 /// A dynamic value did not match a declared class type.
-pub const TRAP_TYPE_MISMATCH: i32 = 10;
+pub const TRAP_TYPE_MISMATCH: i32 = 13;
 
 /// The trap message of `buke.trap(code)`.
 pub fn trap_message(code: i32) -> String {
@@ -429,6 +441,9 @@ pub fn trap_message(code: i32) -> String {
         TRAP_PROVIDE_RANGE => "buke: the result of a @provide function does not fit its declared i32/u32 type".into(),
         TRAP_TEMP_WRITEBACK => "buke: cannot assign to a field of a temporary value (store it in a variable first)".into(),
         TRAP_NOT_EVENT => "buke: value is not the payload of a registered event".into(),
+        TRAP_BRIDGE_OVERFLOW => "buke: value does not fit the 8 KiB bridge buffer or remaining provider scratch".into(),
+        TRAP_PROVIDE_RESULT_SIZE => "buke: provider returned a negative, oversized or inconsistent str/bytes length".into(),
+        TRAP_PROVIDE_UTF8 => "buke: provider returned invalid UTF-8 for a str result".into(),
         TRAP_TYPE_MISMATCH => "buke: value does not match the expected class type".into(),
         other => format!("buke: trap (code {other})"),
     }
@@ -563,7 +578,7 @@ mod tests {
 
     #[test]
     fn host_table() {
-        assert_eq!(HOST_FUNCS.len(), 67);
+        assert_eq!(HOST_FUNCS.len(), 72);
         let mut names: Vec<_> = HOST_FUNCS.iter().map(|d| d.name).collect();
         names.sort_unstable();
         names.dedup();
@@ -577,6 +592,11 @@ mod tests {
         assert_eq!(host_sig("value_marshal"), Some((&[A, A, A][..], &[I][..])));
         assert_eq!(host_sig("get_attr"), Some((&[A, I][..], &[A][..])));
         assert_eq!(host_sig("with_attr"), Some((&[A, I, A][..], &[A][..])));
+        assert_eq!(host_sig("bytes_new"), Some((&[A][..], &[A][..])));
+        assert_eq!(host_sig("bytes_from_str"), Some((&[A][..], &[A][..])));
+        assert_eq!(host_sig("bytes_import"), Some((&[A, A][..], &[A][..])));
+        assert_eq!(host_sig("bytes_export"), Some((&[A, A, A][..], &[A][..])));
+        assert_eq!(host_sig("bytes_update"), Some((&[A, A, A][..], &[][..])));
         assert_eq!(host_sig("nope"), None);
     }
 
@@ -650,6 +670,11 @@ mod tests {
             "closure_get",
             "resolve_call",
             "resolve_attr_call",
+            "bytes_new",
+            "bytes_from_str",
+            "bytes_import",
+            "bytes_export",
+            "bytes_update",
         ];
         fn expected_result_is_any(name: &str, j: usize) -> bool {
             matches!(
@@ -684,7 +709,10 @@ mod tests {
                         | "cell_new"
                         | "cell_get"
                         | "closure_new"
-                        | "closure_get",
+                        | "closure_get"
+                        | "bytes_new"
+                        | "bytes_from_str"
+                        | "bytes_import",
                     0
                 ) | ("binop" | "unop" | "resolve_call" | "resolve_attr_call", 1)
                     | ("dict_iter_at", 1 | 2)

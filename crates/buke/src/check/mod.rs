@@ -376,6 +376,7 @@ impl Checker<'_> {
             TypeKind::Float => Type::Float,
             TypeKind::Bool => Type::Bool,
             TypeKind::Str => Type::Str,
+            TypeKind::Bytes => Type::Bytes,
             TypeKind::Entity => Type::Entity,
             TypeKind::Any => Type::Any,
             TypeKind::Vec2 => Type::Vec2,
