@@ -40,7 +40,7 @@ pub fn import_glb(bytes: &[u8], limits: &ImportLimits) -> Result<ImportedModel> 
 }
 
 /// An import in progress. Each [`step`](Self::step) is the preflight and parse, one primitive, the
-/// materials, or one image.
+/// materials, an image's chunks, or a band of its rows.
 pub(crate) struct ImportJob<B> {
     bytes: B,
     limits: ImportLimits,
@@ -63,6 +63,7 @@ struct Assembled {
     materials: Vec<MaterialAsset>,
     images: ImagePlan,
     decoded: Vec<Arc<Image>>,
+    decoding: Option<images::Decoding>,
 }
 
 /// What a decoded model keeps in memory: what [`ImportLimits::model_bytes`] and the asset store's
@@ -109,7 +110,15 @@ impl<B: AsRef<[u8]>> ImportJob<B> {
             return Ok(None);
         };
         if let Some(&next) = assembled.images.used.get(assembled.decoded.len()) {
-            assembled.decoded.push(images::decode(&state.plan.images, bin, next)?);
+            match &mut assembled.decoding {
+                None => assembled.decoding = Some(images::open(&state.plan.images, bin, next)?),
+                Some(decoding) => {
+                    if let Some(image) = decoding.step(next)? {
+                        assembled.decoded.push(image);
+                        assembled.decoding = None;
+                    }
+                }
+            }
             return Ok(None);
         }
         let geometries: Vec<Geometry> = state.decoded.drain(..).map(|d| d.geometry).collect();
@@ -164,7 +173,7 @@ fn assemble(state: &mut State, bin: &[u8], limits: &ImportLimits) -> Result<Asse
     let other = geometry.saturating_add(structure_bytes(nodes.len(), parts.len(), materials.len()));
     limits::limit(Location::File, "model bytes", other, limits.model_bytes)?;
     let images = images::plan(&mut materials, &state.plan.images, bin, limits, other, &mut state.warnings)?;
-    Ok(Assembled { nodes, parts, materials, images, decoded: Vec::new() })
+    Ok(Assembled { nodes, parts, materials, images, decoded: Vec::new(), decoding: None })
 }
 
 /// The material of every geometry. Appends the default material if one is missing, and takes the

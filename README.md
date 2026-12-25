@@ -12,6 +12,7 @@ Monorepo for the efe game engine.
 | `crates/ui-core` | `efeui-core` | Engine-independent UI model: tree, styles, themes, bindings, diffing |
 | `crates/ui` | `efeengine-ui` | UI for the engine: web DOM, native iced and Draw2D backends, debug menu, in-game editor |
 | `crates/world-ui` | `efeengine-world-ui` | UI panels and billboards anchored in the world |
+| `crates/render3d` | `efeengine-render3d` | Opt-in 3D renderer: GLB models, materials, lights (not in SDL mode) |
 | `crates/audio` | `efeengine-audio` | Opus / Vorbis decoding, mixer, buses and effects; SDL3, web and headless output |
 | `crates/video` | `efeengine-video` | In-game video (WebM with AV1 and Opus / Vorbis) as a texture |
 | `crates/platform` | `efeengine-platform` | The engine's std-like library: files, network, time, threads, environment, processes; native or web |
@@ -59,6 +60,7 @@ Each directory under `examples/` is a game or demo. Most have a native binary an
 | `input_test` | Keyboard, mouse, touch, focus and resize events |
 | `custom_renderer` | Template for a game's own renderer |
 | `multi_window` | Several windows with rendering and UI |
+| `model_viewer` | 3D: models, lights, orbit camera, a fetched `.glb` |
 | `ui_demo` | `efeengine-ui` widgets |
 | `audio_demo` | Music, effects, buses, positional audio |
 | `video_demo` | `efeengine-video` playback |

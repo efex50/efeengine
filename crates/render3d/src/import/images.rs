@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use efeengine_core::render::Image;
+use efeengine_core::render::{Image, PngDecoder};
 
 use super::check::{ImageSource, Warnings};
 use super::limits::{Result, invalid, limit, unsupported};
@@ -74,13 +74,34 @@ pub(super) fn plan(
     Ok(ImagePlan { used })
 }
 
-pub(super) fn decode(sources: &[ImageSource], bin: &[u8], i: usize) -> Result<Arc<Image>> {
+/// Image data one step inflates: about a millisecond of work.
+const STEP_BYTES: usize = 128 << 10;
+
+/// An image in the middle of being decoded.
+pub(super) struct Decoding {
+    decoder: PngDecoder,
+    expected: (u32, u32),
+}
+
+/// Read image `i`'s chunks.
+pub(super) fn open(sources: &[ImageSource], bin: &[u8], i: usize) -> Result<Decoding> {
     let source = sources.get(i).ok_or_else(|| bad(i, "image index is out of range"))?;
     let png = bytes(bin, source, i)?;
     let expected = dimensions(png, i)?;
-    let image = Image::from_png(png).map_err(|e| bad(i, e.to_string()))?;
-    if image.size() != expected {
+    let decoder = PngDecoder::new(png).map_err(|e| bad(i, e.to_string()))?;
+    if decoder.size() != expected {
         return Err(bad(i, "the decoded size is not the header's"));
     }
-    Ok(Arc::new(image))
+    Ok(Decoding { decoder, expected })
+}
+
+impl Decoding {
+    /// The next rows; `Some` when the image is done.
+    pub(super) fn step(&mut self, i: usize) -> Result<Option<Arc<Image>>> {
+        let image = self.decoder.step(STEP_BYTES).map_err(|e| bad(i, e.to_string()))?;
+        if image.as_ref().is_some_and(|image| image.size() != self.expected) {
+            return Err(bad(i, "the decoded size is not the header's"));
+        }
+        Ok(image.map(Arc::new))
+    }
 }

@@ -257,10 +257,11 @@ async function loadContent(manifest) {
 }
 
 // ---- Platform stores ----
-/** Boots the platform's stores for a game that uses efeengine-storage (or sets data-platform="on");
- *  other games start without it. */
+/** Boots the platform's stores for a game that uses efeengine-storage, exports `efeNeedsPlatform`
+ *  or has data-platform="on" on the page; other games start without it. */
 async function bootPlatform(build) {
-    if (typeof game.efeStorageLoad !== "function" && document.body.dataset.platform !== "on") return
+    const wanted = typeof game.efeStorageLoad === "function" || typeof game.efeNeedsPlatform === "function"
+    if (!wanted && document.body.dataset.platform !== "on") return
     if (typeof game.efePlatformBoot !== "function") throw new Error("this build has no platform library")
     // The crate name is the id that efeengine_storage::plugin!() uses.
     const gameId = game.efeGameId?.() ?? document.body.dataset.gameId ?? "{{CRATE}}"

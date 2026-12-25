@@ -628,8 +628,6 @@ pub enum ImportErrorKind {
     Image(String),
     #[error("out of memory")]
     OutOfMemory,
-    #[error("not implemented: {0}")]
-    NotImplemented(&'static str),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -686,16 +684,12 @@ pub enum AssetError {
     InvalidMaterial(&'static str),
     #[error("invalid cube map: {0}")]
     InvalidCubemap(&'static str),
-    #[error("not implemented: {0}")]
-    NotImplemented(&'static str),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum PrepareError {
     #[error("the view needs {needed} bytes of instance data, the limit is {limit}")]
     InstanceBudget { needed: u64, limit: u64 },
-    #[error("not implemented: {0}")]
-    NotImplemented(&'static str),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -704,6 +698,4 @@ pub enum RenderError {
     Budget { what: &'static str, needed: u64, limit: u64 },
     #[error("unsupported: {0}")]
     Unsupported(String),
-    #[error("not implemented: {0}")]
-    NotImplemented(&'static str),
 }

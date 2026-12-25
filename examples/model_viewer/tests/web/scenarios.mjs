@@ -1,0 +1,328 @@
+// What is checked on every backend and package. Each scenario opens the pages it needs.
+
+const FROZEN = "freeze=1.5&ui=fallback"
+
+/** As examples/model_viewer/tests/pixels.rs: name, spot at 640x480, colour, tolerance. */
+const SAMPLES = [
+    ["clear colour", 600, 60, [33, 39, 53], 4],
+    ["lit ground", 312, 372, [80, 73, 66], 8],
+    ["red sphere", 280, 296, [244, 65, 56], 8],
+    ["blue sphere", 404, 232, [62, 92, 176], 8],
+    ["normal-mapped panel", 283, 200, [50, 113, 100], 8],
+    ["unlit lamp marker", 248, 231, [255, 225, 149], 4],
+    ["translucent sprite over the ground", 385, 328, [203, 74, 136], 4],
+    ["debug line over the sprite", 385, 341, [26, 255, 26], 4],
+    ["UI panel", 215, 100, [37, 42, 52], 4],
+]
+/** The ones that show the 3D scene alone, at the same place at any device pixel ratio. */
+const SCENE_SAMPLES = SAMPLES.slice(0, 6)
+
+/** Run `body(pixels, width, height, ...)` in the page over the decoded PNGs. */
+async function decode(page, pngs, body, arg) {
+    return page.evaluate(async ({ pngs, source, arg }) => {
+        const images = []
+        for (const png of pngs) {
+            const image = await createImageBitmap(await (await fetch("data:image/png;base64," + png)).blob())
+            const context = new OffscreenCanvas(image.width, image.height).getContext("2d", { willReadFrequently: true })
+            context.drawImage(image, 0, 0)
+            images.push(context.getImageData(0, 0, image.width, image.height))
+        }
+        return new Function("return " + source)()(images, arg)
+    }, { pngs: pngs.map((p) => p.toString("base64")), source: body.toString(), arg })
+}
+
+const sample = (page, png, samples, scale = 1) => decode(page, [png], ([image], { samples, scale }) =>
+    samples.map(([, x, y]) => Array.from(image.data.slice((y * scale * image.width + x * scale) * 4, (y * scale * image.width + x * scale) * 4 + 3))),
+    { samples, scale })
+
+async function expectSamples(page, png, samples, scale) {
+    const got = await sample(page, png, samples, scale)
+    const wrong = samples.flatMap(([name, , , want, tolerance], i) =>
+        got[i].some((c, n) => Math.abs(c - want[n]) > tolerance) ? [`${name}: want ${want}, got ${got[i]}`] : [])
+    if (wrong.length) throw new Error(wrong.join("; "))
+}
+
+/**
+ * Section 11's thresholds: mean absolute channel error at most 2, at most 1% of pixels differing
+ * by more than 12. A pixel that matches one of the reference's 3x3 neighbours is silhouette band.
+ */
+const difference = (page, actual, expected) => decode(page, [actual, expected], ([a, b]) => {
+    if (a.width !== b.width || a.height !== b.height) return { size: `${a.width}x${a.height} against ${b.width}x${b.height}` }
+    let sum = 0, off = 0, raw = 0
+    const far = (i, j) => Math.max(Math.abs(a.data[i] - b.data[j]), Math.abs(a.data[i + 1] - b.data[j + 1]), Math.abs(a.data[i + 2] - b.data[j + 2])) > 12
+    for (let y = 0; y < a.height; y++) {
+        for (let x = 0; x < a.width; x++) {
+            const i = (y * a.width + x) * 4
+            for (let c = 0; c < 3; c++) sum += Math.abs(a.data[i + c] - b.data[i + c])
+            if (!far(i, i)) continue
+            raw++
+            let near = false
+            for (let dy = -1; dy <= 1 && !near; dy++)
+                for (let dx = -1; dx <= 1 && !near; dx++) {
+                    const u = x + dx, v = y + dy
+                    near = u >= 0 && v >= 0 && u < a.width && v < a.height && !far(i, (v * a.width + u) * 4)
+                }
+            if (!near) off++
+        }
+    }
+    const pixels = a.width * a.height
+    return { mean: sum / pixels / 3, off: off / pixels, raw: raw / pixels }
+})
+
+async function expectLikeNative(page, png, native, note, what) {
+    const d = await difference(page, png, native)
+    if (d.size) throw new Error(`${what}: sizes differ, ${d.size}`)
+    note(`${what} against native: mean error ${d.mean.toFixed(2)}, ${(100 * d.off).toFixed(2)}% of pixels off (${(100 * d.raw).toFixed(2)}% with silhouettes)`)
+    if (d.mean > 2 || d.off > 0.01) throw new Error(`${what} differs from the native capture`)
+}
+
+/** Width, height, centre and size in pixels of the red sphere. */
+const redBall = (page, png) => decode(page, [png], ([image]) => {
+    let min = [1e9, 1e9], max = [-1, -1], count = 0
+    for (let y = 0; y < image.height; y++) {
+        for (let x = 0; x < image.width; x++) {
+            const [r, g, b] = image.data.subarray((y * image.width + x) * 4)
+            if (r > 70 && r > 2 * g && r > 1.8 * b) {
+                min = [Math.min(min[0], x), Math.min(min[1], y)]
+                max = [Math.max(max[0], x), Math.max(max[1], y)]
+                count++
+            }
+        }
+    }
+    return { w: max[0] - min[0] + 1, h: max[1] - min[1] + 1, x: (min[0] + max[0]) / 2, y: (min[1] + max[1]) / 2, count }
+})
+
+const same = async (page, a, b) => (await difference(page, a, b)).raw < 0.0005
+
+const canvasSize = (page) => page.evaluate(() => [canvas.width, canvas.height])
+
+async function frozen({ open, shot, note, reference }) {
+    const { page, backend, host, log } = await open({ query: FROZEN })
+    note(`backend ${backend}, package ${host.variant}, crossOriginIsolated ${host.isolated}`)
+    const decoding = log.find((l) => l.includes("3D: decoding"))
+    note(decoding.replace(/^log: /, ""))
+    const png = await shot(page, "scene")
+    await expectSamples(page, png, SAMPLES)
+    // The whole frame without the panel: its font is the browser's own.
+    const bare = await open({ query: "freeze=1.5&ui=none" })
+    await expectLikeNative(bare.page, await shot(bare.page, "scene-bare"), reference(640, 480), note, "640x480")
+}
+
+async function resize({ open, shot, note, reference }) {
+    const { page } = await open({ query: "freeze=1.5&ui=none" })
+    for (const [width, height] of [[480, 480], [800, 400], [400, 800], [640, 480]]) {
+        await page.setViewportSize({ width, height })
+        await page.waitForTimeout(1500)
+        const size = await canvasSize(page)
+        if (size[0] !== width || size[1] !== height) throw new Error(`the canvas is ${size}, wanted ${width},${height}`)
+        const png = await shot(page, `resized-${width}x${height}`)
+        await expectLikeNative(page, png, reference(width, height), note, `resized to ${width}x${height}`)
+        const ball = await redBall(page, png)
+        note(`red sphere at ${width}x${height}: ${ball.w} x ${ball.h} px`)
+        if (ball.count < 100 || ball.w / ball.h < 0.9 || ball.w / ball.h > 1.12) throw new Error("the sphere is not round")
+    }
+}
+
+async function pixelRatio({ open, shot, note, target }) {
+    const { page } = await open({ query: FROZEN, scale: 2 })
+    const size = await canvasSize(page)
+    if (size[0] !== 1280 || size[1] !== 960) throw new Error(`at ratio 2 the canvas is ${size}`)
+    const png = await shot(page, "dpr2", { scale: "device" })
+    await expectSamples(page, png, SCENE_SAMPLES, 2)
+    const ball = await redBall(page, png)
+    note(`device pixel ratio 2: canvas ${size.join("x")}, red sphere ${ball.w} x ${ball.h} px, scene samples right`)
+    if (ball.w / ball.h < 0.9 || ball.w / ball.h > 1.12) throw new Error("the sphere is not round")
+}
+
+/** The page's own visibility handling: main.js pauses the game while `document.hidden`. */
+const setHidden = (page, hidden) => page.evaluate((hidden) => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden })
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => hidden ? "hidden" : "visible" })
+    document.dispatchEvent(new Event("visibilitychange"))
+}, hidden)
+
+async function tab({ open, shot, note }) {
+    const { page } = await open({ query: "ui=fallback" })
+    const moving = async () => {
+        const a = await page.screenshot()
+        await page.waitForTimeout(1200)
+        return !await same(page, a, await page.screenshot())
+    }
+    if (!await moving()) throw new Error("the scene does not move")
+    await setHidden(page, true)
+    await page.waitForTimeout(500)
+    if (await moving()) throw new Error("the scene moves while the tab is hidden")
+    await setHidden(page, false)
+    await page.waitForTimeout(500)
+    if (!await moving()) throw new Error("the scene does not move after the tab came back")
+    const ball = await redBall(page, await shot(page, "shown-again"))
+    if (ball.count < 100) throw new Error("the scene is gone after the tab came back")
+    note("hidden tab pauses the turntable, showing it resumes")
+}
+
+async function panel({ open, shot, note }) {
+    const { page } = await open({})
+    const ui = page.locator("#ui")
+    await ui.getByText("Fetched: ready").waitFor()
+    const button = (name) => ui.getByRole("button", { name })
+    // the whole canvas, as the table may stand at any angle
+    const brightness = async () => decode(page, [await page.screenshot()], ([image]) => {
+        let sum = 0
+        for (let i = 0; i < image.data.length; i += 4) sum += image.data[i] + image.data[i + 1] + image.data[i + 2]
+        return sum / image.data.length * 4 / 3
+    })
+    await button("Pause").click()
+    await button("Resume").waitFor()
+    await page.waitForTimeout(500)
+    const still = await shot(page, "panel-paused")
+    await page.waitForTimeout(1200)
+    if (!await same(page, still, await page.screenshot())) {
+        // the lamp keeps circling while paused; the turntable does not
+        const [a, b] = [await redBall(page, still), await redBall(page, await page.screenshot())]
+        if (Math.abs(a.x - b.x) > 2 || Math.abs(a.y - b.y) > 2) throw new Error("Pause does not stop the turntable")
+    }
+    const lit = await brightness()
+    await button("Sun: on").click()
+    await button("Sun: off").waitFor()
+    await page.waitForTimeout(600)
+    const sunless = await brightness()
+    await button("Lamp: on").click()
+    await button("Lamp: off").waitFor()
+    await page.waitForTimeout(600)
+    const dark = await brightness()
+    await shot(page, "panel-dark")
+    if (!(sunless < lit - 1 && dark < sunless - 0.3)) throw new Error(`the scene did not darken: ${lit}, ${sunless}, ${dark}`)
+    await button("Sun: off").click()
+    await button("Lamp: off").click()
+    await button("Lamp: on").waitFor()
+    const before = await redBall(page, await page.screenshot())
+    await button("Resume").click()
+    await button("Pause").waitFor()
+    await page.waitForTimeout(1500)
+    const after = await redBall(page, await page.screenshot())
+    if (Math.abs(before.x - after.x) + Math.abs(before.y - after.y) < 4) throw new Error("Resume does not turn the table")
+    note(`HTML panel: pause, sun, lamp, resume work (mean brightness ${lit.toFixed(1)} -> ${sunless.toFixed(1)} -> ${dark.toFixed(1)})`)
+}
+
+async function orbit({ open, shot, note, target }) {
+    const real = target !== "firefox"
+    const { page } = await open({ query: FROZEN, touch: real })
+    const look = async (name) => {
+        await page.waitForTimeout(800)
+        return redBall(page, await shot(page, `orbit-${name}`))
+    }
+    const moved = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
+    const start = await look("start")
+    await page.mouse.move(500, 120)
+    await page.mouse.down()
+    await page.mouse.move(540, 140, { steps: 8 })
+    await page.mouse.up()
+    const dragged = await look("mouse")
+    if (moved(start, dragged) < 10) throw new Error("a mouse drag does not turn the camera")
+    await page.mouse.wheel(0, -200)
+    const zoomed = await look("wheel")
+    if (zoomed.count < dragged.count * 1.1) throw new Error(`the wheel does not zoom in: ${dragged.count} -> ${zoomed.count}`)
+    note(`mouse drag moved the red sphere ${moved(start, dragged).toFixed(0)} px, wheel grew it ${dragged.count} -> ${zoomed.count} px`)
+    // Chromium takes real touches through its input pipeline. Playwright has no multi-touch for
+    // Firefox: there the pointer events a touch screen would cause are dispatched on the canvas.
+    const session = real && await page.context().newCDPSession(page)
+    let down = []
+    const synthetic = (type, points) => page.evaluate(({ type, points }) => {
+        points.forEach(([x, y], id) => canvas.dispatchEvent(new PointerEvent(type, { pointerId: 100 + id, pointerType: "touch",
+            clientX: x, clientY: y, isPrimary: id === 0, button: type === "pointermove" ? -1 : 0,
+            buttons: type === "pointerup" ? 0 : 1, bubbles: true, cancelable: true })))
+    }, { type, points })
+    const send = async (type, points) => {
+        if (real) return session.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })
+        const up = type === "touchEnd"
+        await synthetic({ touchStart: "pointerdown", touchMove: "pointermove", touchEnd: "pointerup" }[type], up ? down : points)
+        down = up ? [] : points
+    }
+    const gesture = async (from, to) => {
+        await send("touchStart", from)
+        for (let i = 1; i <= 8; i++) {
+            await send("touchMove", from.map(([x, y], n) => [x + (to[n][0] - x) * i / 8, y + (to[n][1] - y) * i / 8]))
+            await page.waitForTimeout(60)
+        }
+        await send("touchEnd", [])
+    }
+    await gesture([[500, 120]], [[460, 100]])
+    const oneFinger = await look("touch")
+    if (moved(zoomed, oneFinger) < 10) throw new Error("one finger does not turn the camera")
+    await gesture([[470, 130], [530, 130]], [[380, 130], [620, 130]])
+    const apart = await look("pinch-out")
+    await gesture([[380, 130], [620, 130]], [[480, 130], [520, 130]])
+    const together = await look("pinch-in")
+    if (!(apart.count > oneFinger.count * 1.2 && together.count < apart.count * 0.8))
+        throw new Error(`pinch does not zoom: ${oneFinger.count} -> ${apart.count} -> ${together.count}`)
+    note(`${real ? "touch" : "synthetic touch pointer events"}: one finger moved it ${moved(zoomed, oneFinger).toFixed(0)} px, pinch ${oneFinger.count} -> ${apart.count} -> ${together.count} px`)
+}
+
+/** Zooming all the way in leaves parts outside the view; they are not drawn. */
+async function culled({ open, shot, note }) {
+    const { page, until } = await open({ query: FROZEN })
+    await page.mouse.move(500, 120)
+    for (let i = 0; i < 20; i++) await page.mouse.wheel(0, -200)
+    const line = await until(/Drawn \d, culled [1-9]/)
+    await shot(page, "zoomed-in")
+    note(line.replace(/^.*\[model_viewer\] /, ""))
+}
+
+/** Frames keep coming while the model is on its way, and it appears when it arrives. */
+async function delayed({ open, shot, note, state, variant }) {
+    state.glbDelay = 3000
+    const { page, until, log } = await open({ ready: false })
+    const ui = page.locator("#ui")
+    await ui.getByText("Fetched: loading").waitFor()
+    await ui.getByText("Drawn 8, culled 0").waitFor()
+    const a = await shot(page, "loading")
+    await page.waitForTimeout(500)
+    if (await same(page, a, await page.screenshot())) throw new Error("no frames while the model loads")
+    const line = await until(/Fetched: ready/)
+    await ui.getByText("Drawn 9, culled 0").waitFor()
+    await shot(page, "arrived")
+    const decoding = log.find((l) => l.includes("3D: decoding assets/gem.glb"))
+    const wanted = variant === "mt" ? "on a worker" : "in steps"
+    if (!decoding?.includes(wanted)) throw new Error(`wanted decoding ${wanted}, got ${decoding}`)
+    note(`${line.replace(/^.*\[model_viewer\] /, "")}; decoded ${wanted}`)
+}
+
+/** The longest frame (gap between animation frames) while a large texture arrives and decodes. */
+async function large({ open, note, state, shot }) {
+    for (const size of [1024, 2048]) {
+        state.glbDelay = 4000
+        let released
+        const sent = new Promise((resolve) => released = resolve)
+        state.onGlb = () => released()
+        const { page, until, log } = await open({ query: `fetch=assets/big${size}.glb`, ready: false })
+        await until(/Drawn 8, culled 0/)
+        await page.evaluate(() => {
+            window.__frames = []
+            let last = performance.now()
+            const tick = () => {
+                const now = performance.now()
+                window.__frames.push([now, now - last])
+                last = now
+                requestAnimationFrame(tick)
+            }
+            requestAnimationFrame(tick)
+        })
+        await sent
+        const arrival = await page.evaluate(() => performance.now())
+        await until(/Fetched: ready/)
+        const ready = await page.evaluate(() => performance.now())
+        await until(/Drawn 9, culled 0/)
+        await page.waitForTimeout(1500)
+        const frames = await page.evaluate(() => window.__frames)
+        const gaps = (from, to) => frames.filter(([t]) => t > from && t <= to).map(([, d]) => d)
+        const quiet = gaps(0, arrival - 100).sort((a, b) => a - b)
+        const loading = gaps(arrival - 100, ready + 1400)
+        const decoding = log.find((l) => l.includes(`3D: decoding assets/big${size}.glb`)) ?? ""
+        await shot(page, `big${size}`)
+        note(`${size} px texture: longest frame ${Math.max(...loading).toFixed(0)} ms while loading (usual ${quiet[quiet.length >> 1].toFixed(0)} ms, ` +
+            `worst before ${quiet.at(-1).toFixed(0)} ms), ready ${((ready - arrival) / 1000).toFixed(1)} s after arrival, ${decoding.replace(/^.*\) /, "")}`)
+        state.onGlb = null
+    }
+}
+
+export const SCENARIOS = { frozen, resize, pixelRatio, tab, panel, orbit, culled, delayed, large }

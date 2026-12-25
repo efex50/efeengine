@@ -8,7 +8,7 @@ use efeengine_core::render::{MeshInstance, RenderFrame};
 use efeengine_render3d::contract::{AssetSnapshot, PublishedModel, Scene3DFrame};
 use efeengine_render3d::{PrepareScratch, prepare_view};
 use efeengine_ui::testing::UiTest;
-use model_viewer::{Viewer, content};
+use model_viewer::{Viewer, content, controls};
 
 /// Without the importer: the turntable as a published model, seen by the viewer's own camera.
 #[test]
@@ -58,4 +58,15 @@ fn the_buttons_pause_the_turntable_and_switch_the_lights() {
     ui.click("pause");
     ui.step(30);
     assert!(angle(&ui) > stopped);
+}
+
+/// `assets/gem.glb` is `content::gem` written out. `MODEL_VIEWER_WRITE_ASSETS=1` writes it anew.
+#[test]
+fn the_committed_asset_is_the_gem() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(controls::FETCHED);
+    let glb = efeengine_render3d::fixtures::write_glb(&content::gem());
+    if std::env::var_os("MODEL_VIEWER_WRITE_ASSETS").is_some() {
+        std::fs::write(&path, &glb).unwrap();
+    }
+    assert!(std::fs::read(&path).unwrap() == glb, "{} is stale", path.display());
 }

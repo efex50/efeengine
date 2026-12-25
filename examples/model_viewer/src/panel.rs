@@ -4,12 +4,13 @@ use efeengine_core::prelude::*;
 use efeengine_render3d::{AssetState, Assets3D, Diagnostics, DirectionalLight, PointLight, Render3DStatus};
 use efeengine_ui::{Layer, UiCtxExt, UiSignalKind, UiTree, WidgetId};
 
-use crate::{Viewer, content::MODEL_NAME};
+use crate::{Viewer, content::MODEL_NAME, remote};
 
 /// Resource: the labels that change.
 #[derive(Debug)]
 pub struct Panel {
     state: WidgetId,
+    fetched: WidgetId,
     counts: WidgetId,
     pause: WidgetId,
     sun: WidgetId,
@@ -20,17 +21,21 @@ fn on_off(name: &str, on: bool) -> String {
     format!("{name}: {}", if on { "on" } else { "off" })
 }
 
+/// Resource: the counts last written to the log.
+struct Logged(String);
+
 /// Build the panel. Needs the UI plugin.
 pub fn build(ui: &mut UiTree) -> Panel {
     let layer = ui.layer("viewer", Layer::top_left(0).offset(8.0, 8.0));
     let panel = ui.column(layer).class("panel").gap(6.0).id();
     ui.text(panel, MODEL_NAME).class("title");
     let state = ui.text(panel, "").key("state").id();
+    let fetched = ui.text(panel, "").key("fetched").id();
     let counts = ui.text(panel, "").key("counts").id();
     let pause = ui.button(panel, "Pause").key("pause").id();
     let sun = ui.button(panel, on_off("Sun", true)).key("sun").id();
     let lamp = ui.button(panel, on_off("Lamp", true)).key("lamp").id();
-    Panel { state, counts, pause, sun, lamp }
+    Panel { state, fetched, counts, pause, sun, lamp }
 }
 
 /// Button clicks.
@@ -87,12 +92,24 @@ pub fn refresh(cx: &mut Ctx<'_>) {
         Some(s) => format!("Drawn {}, culled {}, draws {}", s.instances, s.culled_parts, s.draw_calls),
         None => "Drawn -, culled -".into(),
     };
-    let Some(&Panel { state: state_id, counts: counts_id, pause, sun: sun_id, lamp: lamp_id }) = cx.resources.get::<Panel>().as_deref()
+    // for the console and the browser tests, when it changes, with or without a panel
+    if cx.resources.get::<Logged>().is_none_or(|l| l.0 != counts) {
+        global_info(&format!("[model_viewer] {counts}"));
+        cx.resources.insert(Logged(counts.clone()));
+    }
+    let fetched = {
+        let fetched = cx.resources.get::<remote::Fetched>();
+        remote::state_line(cx.resources.get::<Assets3D>().as_deref(), fetched.as_deref())
+    };
+    let Some(&Panel { state: state_id, fetched: fetched_id, counts: counts_id, pause, sun: sun_id, lamp: lamp_id }) =
+        cx.resources.get::<Panel>().as_deref()
     else {
         return;
     };
     let Some(ui) = cx.resources.get_mut::<UiTree>() else { return };
     ui.set_text(state_id, state);
+    ui.set_text(fetched_id, fetched);
+    // for the console and the browser tests, when it changes
     ui.set_text(counts_id, counts);
     ui.set_text(pause, if paused { "Resume" } else { "Pause" });
     ui.set_text(sun_id, on_off("Sun", sun));
