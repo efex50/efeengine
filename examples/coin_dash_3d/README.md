@@ -1,0 +1,31 @@
+# coin_dash_3d
+
+[`examples/coin_dash`](../coin_dash) as a 3D game on `efeengine-render3d`, for desktop and phone
+browsers: collect the coins, keep away from the three patrols, and go round what is in the way. A
+hit takes the score and puts you back at the start; a cleared field starts a round with more coins.
+Everything is made in code.
+
+Move with WASD, the arrows, a gamepad stick or a finger dragged in the lower part of the screen.
+Esc or P pauses. The words are Turkish or English, after the system or browser language, and the
+sound switch and best score are kept.
+
+```sh
+cargo xtask run coin_dash_3d native
+cargo xtask build coin_dash_3d web --release      # both wasm variants
+cargo xtask capture coin_dash_3d --input "1 key Enter 0.1; 2 key D 1.5"
+```
+
+`autoplay=1` lets a bot play, `ui=fallback` picks the engine-drawn UI (native), `mute=1` silences,
+`lang=tr|en` sets the language and `trace=1` logs the player's position: query parameters in a
+browser, `COIN_DASH_3D_AUTOPLAY=1` and so on natively.
+
+## Tests
+
+```sh
+cargo test -p coin_dash_3d                        # rules, spawns, lanes, stick, camera, menus, the bot
+cd examples/coin_dash_3d/tests/web && npm install
+node run.mjs                                      # Chromium, mt and st: menu, keys, touch, autoplay
+```
+
+The rules are plain data in `src/rules.rs`, stepped once a frame; `look` makes the models and the
+scenery, `level.rs` is the field they share.

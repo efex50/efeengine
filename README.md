@@ -67,6 +67,7 @@ Each directory under `examples/` is a game or demo. Most have a native binary an
 | `editor_demo` | Scenes, prefabs and the editor |
 | `script_demo` | `.efa` scripts, mod folders and WASM mods |
 | `coin_dash` | Small complete game |
+| `coin_dash_3d` | The same game in 3D, for desktop and phone browsers |
 | `coin_dash_scripts` | The same game with its rules in `.efa` |
 | `coin_dash_buke` | The same game in Büke, with mods |
 | `coin_dash_mods` | The same game loading `.efmod` packages |

@@ -26,7 +26,7 @@ efeengine-ui = { path = "../../crates/ui", default-features = false }
 efeengine-world-ui = { path = "../../crates/world-ui" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-web-sys = { version = "0.3.107", features = ["Location", "MediaQueryList", "UrlSearchParams", "Window"] }
+web-sys = { version = "0.3.107", features = ["Location", "MediaQueryList", "Navigator", "UrlSearchParams", "Window"] }
 
 [dev-dependencies]
 efeengine-project = { path = "../../crates/project" }
