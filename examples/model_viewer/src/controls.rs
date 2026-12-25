@@ -1,6 +1,8 @@
 //! Switches for tests and captures, not for players: query parameters of the page in a browser
 //! (`?freeze=1.5`), environment variables natively (`MODEL_VIEWER_FREEZE=1.5`).
 
+use crate::character::CLIPS;
+
 /// Where the fetched model comes from unless `fetch` says otherwise.
 pub const FETCHED: &str = "assets/gem.glb";
 
@@ -8,6 +10,10 @@ pub const FETCHED: &str = "assets/gem.glb";
 pub struct Controls {
     /// Seconds of scene time to stand still at: the turntable and the lamp do not move.
     pub freeze: Option<f64>,
+    /// Clip time the figure stands still at (`anim`); without it, `freeze` says that too.
+    pub anim: Option<f64>,
+    /// The figure's clip (`clip=wave`), an index into [`CLIPS`](crate::character::CLIPS).
+    pub clip: u32,
     /// The asset to load, empty for none.
     pub fetch: String,
     /// The engine-drawn UI instead of iced or HTML (`ui=fallback`).
@@ -24,7 +30,17 @@ pub struct Controls {
 
 impl Default for Controls {
     fn default() -> Self {
-        Self { freeze: None, fetch: FETCHED.to_owned(), fallback_ui: false, panel: true, shadows: true, sky: true, yaw: 0.0 }
+        Self {
+            freeze: None,
+            anim: None,
+            clip: 0,
+            fetch: FETCHED.to_owned(),
+            fallback_ui: false,
+            panel: true,
+            shadows: true,
+            sky: true,
+            yaw: 0.0,
+        }
     }
 }
 
@@ -32,8 +48,11 @@ impl Controls {
     /// From `name -> value`; what is missing or unreadable keeps its default.
     pub fn parse(get: impl Fn(&str) -> Option<String>) -> Self {
         let default = Self::default();
+        let seconds = |name| get(name).and_then(|v| v.parse().ok()).filter(|v: &f64| v.is_finite());
         Self {
-            freeze: get("freeze").and_then(|v| v.parse().ok()).filter(|v: &f64| v.is_finite()),
+            freeze: seconds("freeze"),
+            anim: seconds("anim"),
+            clip: get("clip").and_then(|v| CLIPS.iter().position(|c| *c == v)).map_or(default.clip, |i| i as u32),
             fetch: get("fetch").unwrap_or(default.fetch),
             fallback_ui: get("ui").is_some_and(|v| v == "fallback" || v == "none"),
             panel: get("ui").is_none_or(|v| v != "none"),

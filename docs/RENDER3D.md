@@ -1,0 +1,228 @@
+# 3D rendering
+
+`efeengine-render3d` is an opt-in plugin: glTF binary (`.glb`) models, unlit and PBR
+metallic-roughness materials, directional and point lights, one directional shadow, a sky, and
+skinned and animated models. It runs on wgpu natively (Vulkan, Metal, DX12, GL) and in browsers
+(WebGPU and WebGL2). [`examples/model_viewer`](../examples/model_viewer) uses all of it; the design
+and the module map are in
+[`crates/render3d/structure.md`](../crates/render3d/structure.md).
+
+The Rust blocks below are compiled by `cargo test --doc -p efeengine-render3d`.
+
+## Add the plugin
+
+```toml
+[dependencies]
+efeengine-core = { path = "../../crates/core" }
+efeengine-render3d = { path = "../../crates/render3d" }
+```
+
+```rust,no_run
+use efeengine_core::prelude::*;
+use efeengine_render3d::Render3DPlugin;
+
+let mut engine = Engine::new("My game").expect("engine");
+engine.add_plugin(Render3DPlugin::default()).expect("3D");
+// ... load models, spawn the scene, add systems ...
+engine.game_loop();
+```
+
+## A model and a camera
+
+A model is a resource in `Assets3D`; an entity shows it with its `MeshHandle` and a `Transform3D`.
+The camera is a `Camera::perspective_3d()` with a `Transform3D`, looking down its local -Z. The
+world is right-handed with +Y up, and colours and intensities are linear.
+
+```rust,no_run
+use efeengine_core::prelude::*;
+use efeengine_render3d::Assets3D;
+
+fn scene(engine: &mut Engine, glb: &[u8]) {
+    let assets = engine.resources_mut().get_mut::<Assets3D>().expect("Render3DPlugin");
+    let model = match assets.add_glb(glb) {
+        Ok(model) => model,
+        Err(error) => return global_error(&format!("model: {error}")),
+    };
+    let world = engine.world_mut();
+    world.spawn((Camera::perspective_3d(), Transform3D::from_position(vec3(0.0, 1.0, 4.0))));
+    world.spawn((model, Transform3D::default()));
+}
+```
+
+`add_glb` imports on the calling thread, which suits embedded models (`include_bytes!`). Larger
+ones come from the game's asset store with `request_glb`: the file streams in over several frames
+(decoded on a worker where there is one), the entity draws nothing until it is there, and
+`Assets3D::state` says how it went.
+
+```rust,no_run
+use efeengine_core::prelude::*;
+use efeengine_platform::fs::{self, Key};
+use efeengine_render3d::{AssetState, Assets3D};
+
+fn load(assets: &mut Assets3D, game_dir: &std::path::Path) -> Option<MeshHandle> {
+    let store = fs::mount("my_game", Some(game_dir)).ok()?.assets;
+    assets.request_glb(store, Key::parse("assets/ship.glb").ok()?).ok()
+}
+
+fn report(assets: &Assets3D, model: MeshHandle) {
+    if let Some(AssetState::Failed(error)) = assets.state(model) {
+        global_error(&format!("model: {error}"));
+    }
+}
+```
+
+In a browser there is no directory (pass `None`), and the page sets the platform's stores up for a
+module that exports `efeNeedsPlatform`; see `examples/model_viewer/src/remote.rs`.
+
+A `MaterialHandle` from `Assets3D::add_material` next to the `MeshHandle` replaces all of the
+model's materials on that entity.
+
+## Lights
+
+Without a light, lit materials show only the ambient term. Lights are entities: a
+`DirectionalLight` shines along its `Transform3D`'s -Z, a `PointLight` from its position up to
+`range`. One frame uses at most 16 lights: directional ones first, then the point lights that
+matter most at the camera.
+
+```rust,no_run
+use efeengine_core::glam::Quat;
+use efeengine_core::prelude::*;
+use efeengine_render3d::{DirectionalLight, PointLight, Render3DSettings};
+
+fn lights(engine: &mut Engine) {
+    let mut sun = Transform3D::default();
+    sun.set_rotation(Quat::from_rotation_x(-0.8));
+    let world = engine.world_mut();
+    world.spawn((DirectionalLight { intensity: 2.5, ..DirectionalLight::default() }, sun));
+    let lamp = PointLight { color: [1.0, 0.7, 0.4], intensity: 3.0, range: 8.0, enabled: 1 };
+    world.spawn((lamp, Transform3D::from_position(vec3(2.0, 1.5, 0.0))));
+
+    let settings = engine.resources_mut().get_mut::<Render3DSettings>().expect("Render3DPlugin");
+    settings.frame.ambient = [0.05, 0.06, 0.08];
+    settings.frame.exposure = 1.0;
+}
+```
+
+## Shadows
+
+One directional light casts: the one whose entity also has a `ShadowLight`. Every mesh casts unless
+it has `ShadowCaster { enabled: 0 }`, and PBR surfaces receive. There is one shadow map and no
+cascades, so keep `distance` as small as the view needs.
+
+```rust,no_run
+use efeengine_core::prelude::*;
+use efeengine_render3d::{DirectionalLight, Render3DSettings, ShadowCaster, ShadowLight};
+
+fn shadows(engine: &mut Engine, sun: Transform3D, marker: MeshHandle) {
+    let world = engine.world_mut();
+    world.spawn((DirectionalLight::default(), ShadowLight::default(), sun));
+    world.spawn((marker, Transform3D::default(), ShadowCaster { enabled: 0 }));
+
+    let settings = engine.resources_mut().get_mut::<Render3DSettings>().expect("Render3DPlugin");
+    settings.frame.shadows.distance = 20.0; // world units from the camera
+    settings.frame.shadows.map_size = 2048; // texels along a side, at most 4096
+}
+```
+
+## Sky
+
+`Sky::None` (the default) leaves the camera's clear colour; `Sky::Gradient` and `Sky::Cube` draw
+behind everything, fixed in the world. A cube map is six square images, or one image holding them as
+a 4:3 cross or a strip (`Cubemap::from_image`). Metals take the sky's mean colour.
+
+```rust,no_run
+use efeengine_core::prelude::*;
+use efeengine_core::render::Image;
+use efeengine_render3d::{Assets3D, Cubemap, Render3DSettings, Sky};
+
+fn gradient(settings: &mut Render3DSettings) {
+    settings.frame.sky = Sky::Gradient { top: [0.1, 0.25, 0.6], bottom: [0.3, 0.3, 0.3] };
+}
+
+fn cube(engine: &mut Engine, faces: [Image; 6]) {
+    let assets = engine.resources_mut().get_mut::<Assets3D>().expect("Render3DPlugin");
+    let Ok(cubemap) = Cubemap::from_faces(faces) else { return };
+    let Ok(cubemap) = assets.add_cubemap(cubemap) else { return };
+    let settings = engine.resources_mut().get_mut::<Render3DSettings>().expect("Render3DPlugin");
+    settings.frame.sky = Sky::Cube { cubemap, intensity: 1.0 };
+}
+```
+
+## Animation
+
+A model with animation clips stands in its rest pose until its entity has an `AnimationPlayer`.
+Clips are numbered in file order; `Assets3D::clips` lists their names and lengths, and
+`Assets3D::find_clip` finds one by name once the model is loaded. The plugin advances the player by
+the frame time after `Update`.
+
+```rust,no_run
+use efeengine_core::prelude::*;
+use efeengine_render3d::{AnimationPlayer, Assets3D, Clip};
+
+fn spawn(engine: &mut Engine, hero: MeshHandle) {
+    let assets = engine.resources().get::<Assets3D>().expect("Render3DPlugin");
+    let lengths: Vec<f32> = assets.clips(hero).iter().map(|c: &Clip| c.duration).collect();
+    global_info(&format!("clip lengths: {lengths:?}"));
+    let clip = assets.find_clip(hero, "walk").unwrap_or(0);
+    drop(assets);
+    engine.world_mut().spawn((hero, Transform3D::default(), AnimationPlayer { clip, ..AnimationPlayer::default() }));
+}
+
+/// A cross-fade to clip 1 over 0.3 s. The engine mixes the two clips by `blend` but does not ramp it.
+fn cross_fade(cx: &mut Ctx<'_>) {
+    let delta = cx.time.delta();
+    for player in &mut cx.world.query::<&mut AnimationPlayer>() {
+        if player.clip == 1 {
+            continue;
+        }
+        if player.blend <= 0.0 {
+            (player.blend_clip, player.blend_time) = (1, 0.0);
+        }
+        player.blend += delta / 0.3;
+        if player.blend >= 1.0 {
+            (player.clip, player.time, player.blend) = (1, player.blend_time, 0.0);
+        }
+    }
+}
+```
+
+`speed` scales or reverses the clip, `looping: 0` stops on the last pose and sets `playing` to 0,
+and `playing: 0` with a `time` holds a pose.
+
+## What a file may hold
+
+Triangle meshes, metallic-roughness materials and `KHR_materials_unlit`, PNG textures embedded in
+the `.glb` (base colour, metallic-roughness, normal), alpha mode `OPAQUE` or `MASK`, skins with up
+to four influences per vertex, and clips that move, turn and scale nodes. The importer warns about
+what it leaves out (`Assets3D::warnings`): emissive and occlusion maps, vertex colours, extra UV
+sets, cameras, other extensions, morph weight animation. It refuses what would be drawn wrong:
+`BLEND`, morph targets, sparse accessors, JPEG textures, external files and data URIs, other
+required extensions.
+
+## Limits
+
+`Assets3D` starts with `ImportLimits::trusted()`, for the game's own files. **Set
+`ImportLimits::untrusted()` with `Assets3D::set_limits` before loading files that did not ship with
+the game** (mods, files a player opens).
+
+| | untrusted | trusted |
+|---|---|---|
+| file | 16 MiB | 256 MiB |
+| vertices / indices | 500,000 / 1,500,000 | 8,000,000 / 24,000,000 |
+| image side | 2048 | 8192 |
+| joints per skin | 128 | 128 |
+| skinned vertices (a mesh's vertices times the skins that draw it) | 1,000,000 | 16,000,000 |
+| key times over all clips | 500,000 | 4,000,000 |
+
+The full list is `ImportLimits`. `Render3DSettings::max_asset_bytes` (512 MiB) caps what the store
+keeps, `frame.max_gpu_bytes` what stays on the GPU. WebGL2 devices may allow textures of 2048 only.
+
+## Not supported
+
+- Transparency (alpha blending); `MASK` cut-outs work.
+- Reflections and image based lighting.
+- Morph targets (blend shapes).
+- SDL mode (the 2D-only fallback for hardware without wgpu): `Render3DStatus` says `Unavailable`
+  and the game keeps running without its meshes.
+- Mipmaps and multisampling.
+- Shadows from point lights or a second directional light, and shadow cascades.

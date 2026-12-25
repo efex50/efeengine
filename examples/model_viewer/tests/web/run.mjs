@@ -1,7 +1,7 @@
 // model_viewer in browsers: Chromium on WebGPU and WebGL2, Firefox on WebGL2, each with the
 // threaded (mt) and the single-threaded (st) package. Proves which backend, package and isolation
 // state ran, compares the frozen scene with the native capture and fixed samples, and drives
-// shadows, the sky and their buttons, resize, device pixel ratio, tab hiding, the panel, orbit and a late and a large model.
+// shadows, the sky, the animated figure and their buttons, resize, device pixel ratio, tab hiding, the panel, orbit and a late and a large model.
 //
 //   cd examples/model_viewer/tests/web && npm install && node run.mjs [webgpu|webgl|firefox ...]
 //
@@ -130,7 +130,7 @@ for (const name of wantedTargets.length ? wantedTargets : Object.keys(TARGETS)) 
                     throw new Error(`wanted the ${variant} package, got ${JSON.stringify(host)}`)
                 if (ready) {
                     await until(/Fetched: ready/)
-                    await until(/Drawn 9, culled 0/)
+                    await until(/Drawn 13, culled 0/)
                     await page.waitForTimeout(500)
                 }
                 return { page, log, until, backend, host }

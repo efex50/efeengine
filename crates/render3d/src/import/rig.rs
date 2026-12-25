@@ -60,9 +60,13 @@ pub(super) struct RigPlan {
 impl RigPlan {
     /// The number of joints of each planned node's skin, for checking the vertices' indices.
     pub fn joints_of(&self, node: u32) -> Option<usize> {
+        self.skins.get(self.skin_of(node)? as usize).map(|s| s.joints.len())
+    }
+
+    /// The skin that draws the mesh of a planned node.
+    pub fn skin_of(&self, node: u32) -> Option<u32> {
         let at = self.skinned_nodes.binary_search_by_key(&node, |&(n, _)| n).ok()?;
-        let skin = self.skinned_nodes.get(at)?.1;
-        self.skins.get(skin as usize).map(|s| s.joints.len())
+        self.skinned_nodes.get(at).map(|&(_, skin)| skin)
     }
 }
 

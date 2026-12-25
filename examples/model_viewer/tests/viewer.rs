@@ -6,9 +6,9 @@ use efeengine_core::glam::Mat4;
 use efeengine_core::prelude::*;
 use efeengine_core::render::{MeshInstance, RenderFrame};
 use efeengine_render3d::contract::{AssetSnapshot, PublishedModel, Scene3DFrame};
-use efeengine_render3d::{PrepareScratch, Sky, prepare_view};
+use efeengine_render3d::{AnimationPlayer, PrepareScratch, Sky, prepare_view};
 use efeengine_ui::testing::UiTest;
-use model_viewer::{Viewer, content, controls};
+use model_viewer::{Viewer, character, content, controls};
 
 /// Without the importer: the turntable as a published model, seen by the viewer's own camera.
 #[test]
@@ -92,4 +92,54 @@ fn the_committed_asset_is_the_gem() {
         std::fs::write(&path, &glb).unwrap();
     }
     assert!(std::fs::read(&path).unwrap() == glb, "{} is stale", path.display());
+}
+
+/// The figure's player, as the viewer's systems leave it.
+fn player(ui: &mut UiTest) -> AnimationPlayer {
+    let mut found = ui.engine.world_mut().query::<(&character::Figure, &AnimationPlayer)>();
+    found.iter().map(|(_, player)| *player).next().expect("the figure")
+}
+
+#[test]
+fn the_figure_walks_pauses_and_changes_its_clip_with_a_blend() {
+    let mut ui = UiTest::new(model_viewer::install);
+    ui.step(3);
+    let start = player(&mut ui);
+    assert_eq!((start.clip, start.playing, start.blend), (0, 1, 0.0));
+    ui.step(10);
+    assert!(player(&mut ui).time != start.time, "{start:?}");
+
+    ui.click("pause");
+    ui.step(2);
+    let paused = player(&mut ui);
+    ui.step(20);
+    assert_eq!(player(&mut ui), paused);
+    ui.click("pause");
+
+    ui.click("clip");
+    ui.step(4);
+    let mid = player(&mut ui);
+    assert_eq!((mid.clip, mid.blend_clip, ui.text("clip").as_str()), (0, 1, "Clip: wave"));
+    assert!(mid.blend > 0.0 && mid.blend < 1.0, "{mid:?}");
+    ui.step(40);
+    let waving = player(&mut ui);
+    assert_eq!((waving.clip, waving.blend, waving.playing), (1, 0.0, 1));
+}
+
+#[test]
+fn freeze_holds_the_figure_at_that_time_and_anim_overrides_it() {
+    for (controls, clip, time) in [
+        (controls::Controls { freeze: Some(1.5), ..Default::default() }, 0, 1.5),
+        (controls::Controls { freeze: Some(1.5), anim: Some(0.25), clip: 1, ..Default::default() }, 1, 0.25),
+    ] {
+        let mut ui = UiTest::new(move |engine| model_viewer::install_with(engine, &controls));
+        ui.step(30);
+        let held = player(&mut ui);
+        assert_eq!((held.clip, held.time, held.playing), (clip, time, 0));
+        // a switched clip stands at the same time
+        ui.click("clip");
+        ui.step(40);
+        let switched = player(&mut ui);
+        assert_eq!((switched.clip, switched.time, switched.playing), (1 - clip, time, 0));
+    }
 }

@@ -60,7 +60,7 @@ Each directory under `examples/` is a game or demo. Most have a native binary an
 | `input_test` | Keyboard, mouse, touch, focus and resize events |
 | `custom_renderer` | Template for a game's own renderer |
 | `multi_window` | Several windows with rendering and UI |
-| `model_viewer` | 3D: models, lights, orbit camera, a fetched `.glb` |
+| `model_viewer` | 3D: models, lights, shadows, sky, an animated figure, orbit camera, a fetched `.glb` |
 | `ui_demo` | `efeengine-ui` widgets |
 | `audio_demo` | Music, effects, buses, positional audio |
 | `video_demo` | `efeengine-video` playback |
@@ -153,6 +153,12 @@ Netlify / Cloudflare Pages. The build is also a PWA: its service worker caches t
 offline play and adds those headers on hosts that cannot set them (GitHub Pages). See
 [docs/PWA_PLAN.md](docs/PWA_PLAN.md) and
 [templates/web/README.md](templates/web/README.md).
+
+## 3D
+
+[docs/RENDER3D.md](docs/RENDER3D.md) is the guide to `efeengine-render3d`: adding the plugin,
+loading models, lights, shadows, sky, animation, limits and what is not supported.
+[examples/model_viewer](examples/model_viewer/README.md) shows all of it.
 
 ## Multiplayer
 
