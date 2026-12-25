@@ -1,0 +1,21 @@
+[package]
+name = "colour_check"
+version = "0.1.0"
+publish = false
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "colour_check"
+path = "src/main.rs"
+
+[dependencies]
+efeengine-core = { path = "../../crates/core" }
+efeengine-ui = { path = "../../crates/ui", default-features = false, features = ["fallback"] }
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"

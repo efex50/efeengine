@@ -166,8 +166,9 @@ for smooth scaling; the default is nearest-neighbour, for pixel art). Source: `r
 - Flip is done in the vertex shader by swapping which UV corner a vertex gets.
 - WebGL2: no storage buffers (instance data is in a vertex buffer), no `first_instance` (each batch binds its own
   slice of the instance buffer and draws from instance 0), 9 vertex attributes (limit 16), sRGB texture format.
-- Colour: with an sRGB surface (the engine prefers one) the output is correct; on a non-sRGB fallback surface colours
-  look darker (no gamma step in the shader).
+- Colour: the engine renders through an sRGB view: a surface format that is sRGB, else the sRGB view of the surface's
+  own format (a WebGPU canvas only offers `rgba8unorm` / `bgra8unorm`). Only a backend with neither (not seen on any
+  tested target) displays colours too dark, and logs a warning (`render/surface_format.rs`).
 - Not done: text, debug lines, meshes, several cameras, render-to-texture.
 
 Example: `examples/coin_dash` (tile ground from an atlas, an animated sprite sheet, a parented shadow, PNG assets).

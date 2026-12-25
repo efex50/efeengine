@@ -21,6 +21,20 @@ Files go to `target/capture/<example>/` (or `-o DIR`):
 
 Files of earlier runs are overwritten, not deleted: `report.json` lists the ones of this run.
 
+## Choosing the backend
+
+`WGPU_BACKEND` picks it (`vulkan`, `gl`, `metal`, `dx12`); unset, the first of Vulkan / Metal /
+DX12. GL also works with no X server or Wayland (EGL surfaceless), which is how to check the GL
+renderer on a CI machine:
+
+```bash
+env -u DISPLAY -u WAYLAND_DISPLAY LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=gl \
+    cargo xtask capture ruin_blade
+```
+
+`report.json` names the adapter and its backend. `LIBGL_ALWAYS_SOFTWARE=1` is Mesa's software GL
+(llvmpipe); leave it out to use the GPU.
+
 ## How it works
 
 The game is not changed. `EFE_CAPTURE=<dir>` makes `Engine::with_config` set
@@ -89,6 +103,7 @@ script and `audio.wav`.
 
 ## Limits
 
+- `cargo xtask capture colour_check` shows the cells `examples/colour_check` checks for colour.
 - Secondary windows are not drawn (they need a surface). SDL mode (`EFE_GPU_MODE=sdl`) is not
   captured; wgpu is used instead.
 - No gamepad input in scripts.
