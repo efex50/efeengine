@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use buke::abi::RootMaps;
+use buke::metadata::RuntimeMeta;
 use efevm::{ApiType as T, Args, Caller, Exit, FiberId, HostFn, HostOk, HostRegistry, Instance, RegistryError, Results, Trap};
 
 use crate::api::NS;
@@ -25,6 +26,12 @@ pub trait BukeHost {
 
     /// Precise GC root maps for the running module (`None` skips collection).
     fn buke_roots(&self) -> Option<Arc<RootMaps>>;
+
+    /// Symbols, value layouts, classes and call targets of the running module. `None` (a legacy or
+    /// metadata-less module) makes every metadata-dependent host function trap.
+    fn buke_meta(&self) -> Option<Arc<RuntimeMeta>> {
+        None
+    }
 
     /// Whether `buke.gc_collect` is allowed for the running module (mods are refused in core).
     fn allow_gc_collect(&self) -> bool {
