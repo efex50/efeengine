@@ -3,7 +3,7 @@
 # Needs the wasm32 target and `wasm-bindgen-test-runner` of the same version as the
 # `wasm-bindgen` in Cargo.lock (cargo install wasm-bindgen-cli --version <v>).
 #
-#   scripts/test_wasm_vm.sh [crate ...]     default: efevm efemod buke
+#   scripts/test_wasm_vm.sh [crate ...]     default: efevm efemod buke buke-rt
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -15,7 +15,7 @@ export RUSTFLAGS="${WASM_TEST_RUSTFLAGS:-}"
 export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/wasm-tests"
 
-[ $# -gt 0 ] || set -- efevm efemod buke
+[ $# -gt 0 ] || set -- efevm efemod buke buke-rt
 for crate in "$@"; do
     cargo test --target wasm32-unknown-unknown -p "$crate" --lib --tests
 done

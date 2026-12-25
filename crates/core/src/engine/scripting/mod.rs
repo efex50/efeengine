@@ -15,8 +15,6 @@ mod api_engine;
 #[cfg(feature = "buke")]
 mod buke_api;
 #[cfg(feature = "buke")]
-mod buke_fmt;
-#[cfg(feature = "buke")]
 pub mod buke_rt;
 mod cache;
 mod components;

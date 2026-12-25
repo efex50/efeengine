@@ -8,7 +8,7 @@
 | Path | `crates/buke` |
 | Kind | library (`src/lib.rs`), plus integration tests |
 | Depends on (workspace) | `efevm` (`[dependencies]`); used by `efeengine-core` (optional, feature `buke`) |
-| Used by | `efeengine-core` (`engine::scripting`: `load_buke`, `ReplSession`, `buke_rt.rs`, `buke_api.rs`, mod folders), `efa` (feature `buke`: `.buke` mod folders), `efescript pack` through `efa` |
+| Used by | `buke-rt` (shared runtime), `efeengine-core` (`engine::scripting`: `load_buke`, `ReplSession`, `buke_rt.rs`, `buke_api.rs`, mod folders), `efa` (feature `buke`: `.buke` mod folders), `efescript pack` through `efa` |
 | Key external deps | none |
 | Features | none |
 | Targets | native and `wasm32-unknown-unknown`. The crate has no target-specific code and no file system access. |
@@ -62,7 +62,7 @@ crates/buke/
 
 ## Main concepts
 - **Entry points** (`lib.rs`): `compile` parses, checks and lowers one source file against an `ApiIndex` and returns `CompiledBuke { module, roots }`, where `roots` are the GC root maps. `check_source` runs only the frontend and returns diagnostics. `check_session` checks one REPL input against the session's `SessionEnv`. `analyze` is the analysis entry point for tooling; `analyze_module` is the mod-aware one (it also returns the index extended with the module's own declarations).
-- **Value representation** (`abi.rs`): every value is one 64-bit NaN-box. `0xFFF8` null, `0xFFF9` bool, `0xFFFA` i48 int, `0xFFFB` symbol, `0xFFFC` FuncRef, `0xFFFE` weak handle, `0xFFFF` strong handle (a 20-bit slot and a 28-bit generation, matching `BukeHeap` in `crates/core`). Float results are NaN-canonicalized (`codegen/ops.rs`).
+- **Value representation** (`abi.rs`): every value is one 64-bit NaN-box. `0xFFF8` null, `0xFFF9` bool, `0xFFFA` i48 int, `0xFFFB` symbol, `0xFFFC` FuncRef, `0xFFFE` weak handle, `0xFFFF` strong handle (a 20-bit slot and a 28-bit generation, matching `BukeHeap` in `crates/buke-rt`). Float results are NaN-canonicalized (`codegen/ops.rs`).
 - **Uniform ABI** (`codegen/`): at the VM level every Büke function has the same signature, `(i64 x n) -> i64`, with the `Any` representation on every register and argument. The static types the checker infers are used for diagnostics and for choosing operations, not for the call ABI. Structs and vectors are typed locals only (they cannot be stored in dynamic values). A `@provide` function additionally gets a wrapper `name$provide` with the typed section 13 signature, which boxes the arguments (copying `str` out of the scratch first) and unboxes the result.
 - **Lowering** (`codegen/`): two register pools (locals and temporaries) per function. Every call site gets a root map entry, keyed by `(function, pc after the call)`, so the host's precise GC (`crates/core`, yield-triggered) knows which registers hold handles at that point. Integer `+`, `-` and `*` have an inline overflow check that traps instead of wrapping.
 - **Gradual checking** (`check/`): a resolver followed by a gradual type checker, so code can mix typed and untyped parts. The parser recovers from errors (`parser/`), so one run can report several problems.
