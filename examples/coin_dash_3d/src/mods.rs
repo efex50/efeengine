@@ -1,7 +1,7 @@
 //! The bundled black hole shader mod for Coin Dash 3D.
 //!
-//! Only the bundled package (`target/mods/coin_dash_3d/black_hole-1.0.0.efmod` natively,
-//! `mods/black_hole-1.0.0.efmod` from the asset store on the web) is loaded; player-imported
+//! Only the bundled package (`target/mods/coin_dash_3d/black_hole-1.0.0.efmod` on desktop,
+//! `mods/black_hole-1.0.0.efmod` from the asset store on the web and Android) is loaded; player-imported
 //! mods are not exposed here. A policy guard grants `shader.fragment` only during the
 //! synchronous load of that verified bundled package, never by claimed manifest id alone.
 
@@ -18,7 +18,7 @@ use crate::controls::Controls;
 pub const GAME: &str = "coin_dash_3d";
 pub const MOD_ID: &str = "black_hole";
 pub const BUNDLED_FILE: &str = "black_hole-1.0.0.efmod";
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
 const BUNDLED_KEY: &str = "mods/black_hole-1.0.0.efmod";
 
 /// Policy handle stored on the engine so only [`load_bundled_bytes`] can transiently authorize
@@ -84,15 +84,15 @@ pub fn load_bundled_bytes(engine: &mut Engine, label: &str, bytes: &[u8], grant_
     Ok(id)
 }
 
-/// Where the packed `.efmod` lives natively: `target/mods/coin_dash_3d/black_hole-1.0.0.efmod`
+/// Where the packed `.efmod` lives on desktop: `target/mods/coin_dash_3d/black_hole-1.0.0.efmod`
 /// relative to `target/<profile>/<exe>`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub fn bundled_path() -> Option<std::path::PathBuf> {
     let exe = std::env::current_exe().ok()?;
     Some(exe.parent()?.parent()?.join("mods").join(GAME).join(BUNDLED_FILE))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 fn read_bundled() -> Option<(String, Vec<u8>)> {
     let path = bundled_path()?;
     if !path.is_file() {
@@ -108,7 +108,7 @@ fn read_bundled() -> Option<(String, Vec<u8>)> {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
 fn read_bundled(engine: &Engine) -> Option<(String, Vec<u8>)> {
     let storage = engine.resources().get::<efeengine_storage::Storage>()?;
     let key = efeengine_platform::fs::Key::parse(BUNDLED_KEY).ok()?;
@@ -124,7 +124,7 @@ fn read_bundled(engine: &Engine) -> Option<(String, Vec<u8>)> {
 /// Load the bundled black hole mod unless disabled by `controls.mods` or `EFE_API_EXPORT`.
 /// A missing or failing package logs a warning and never stops the game.
 pub fn load_bundled(engine: &mut Engine, controls: &Controls) -> Option<ModuleId> {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     if std::env::var_os("EFE_API_EXPORT").is_some() {
         return None;
     }
@@ -132,9 +132,9 @@ pub fn load_bundled(engine: &mut Engine, controls: &Controls) -> Option<ModuleId
         global_info(&format!("[{GAME}] mods disabled"));
         return None;
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     let (label, bytes) = read_bundled()?;
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     let (label, bytes) = read_bundled(engine)?;
 
     match load_bundled_bytes(engine, &label, &bytes, controls.shader_grant) {
