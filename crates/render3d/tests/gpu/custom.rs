@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use efeengine_core::glam::{Mat4, Vec3};
 use efeengine_core::render::Image;
+use efeengine_core::scripting::ModuleId;
 use efeengine_render3d::contract::{MaterialAsset, PublishedMaterial};
-use efeengine_render3d::{Render3DStatus, ShaderDesc, ShaderId, ShaderKind, ShaderRegistry, ShaderStatus};
+use efeengine_render3d::{Render3DStatus, ShaderAccess, ShaderDesc, ShaderId, ShaderKind, ShaderRegistry, ShaderStatus, Stages};
 
 use crate::cpu::encode;
 use crate::harness::{Device, assert_near};
@@ -453,4 +454,46 @@ pub fn custom_budget_fallback(device: &Device) {
     scene.draw_with(&mut r, &canvas);
     assert_eq!(r.residency().post_targets, 2 + depth_extra(&canvas));
     assert_near(canvas.read().at(32, 32), [0, 255, 255], 1, "effect active cyan");
+}
+
+pub fn custom_loop_shader_requires_grant_and_draws(device: &Device) {
+    let size = (64, 64);
+    let canvas = device.canvas(0, size);
+    let mut r = renderer(&canvas);
+    let mut scene = filled(size, [1.0, 0.0, 0.0, 1.0]);
+
+    let body = r"
+@fragment
+fn fs_main(input: EffectIn) -> @location(0) vec4<f32> {
+    let c = textureSampleLevel(scene_color, scene_sampler, input.uv, 0.0);
+    var acc = 0.0;
+    for (var i = 0; i < 4; i++) {
+        acc += 0.25;
+    }
+    return vec4<f32>(c.r * (1.0 - acc), acc * 0.5, 0.0, 1.0);
+}
+";
+    let reg = ShaderRegistry::default();
+    let desc = effect_desc("loop_fx", 10, body, Vec::new());
+
+    let denied = reg.register_mod(ModuleId(1), 1, "loop_mod", ShaderAccess::stages(Stages::FRAGMENT), desc.clone()).unwrap();
+    assert_eq!(reg.enable(denied), ShaderStatus::Denied);
+    let reports = reg.drain_reports();
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(reports[0].contains("shader.loops"), "{}", reports[0]);
+
+    scene.frame.shaders = reg.snapshot();
+    scene.frame.frame = 1;
+    scene.draw_with(&mut r, &canvas);
+    assert_eq!(r.residency().custom_pipelines, 0, "denied loop shader must create no pipeline");
+    assert_near(canvas.read().at(32, 32), [255, 0, 0], 1, "denied loop leaves scene red");
+
+    let granted = reg.register_mod(ModuleId(2), 1, "loop_mod_ok", ShaderAccess { stages: Stages::FRAGMENT, loops: true }, desc).unwrap();
+    assert_eq!(reg.enable(granted), ShaderStatus::Pending);
+    scene.frame.shaders = reg.snapshot();
+    scene.frame.frame = 2;
+    scene.draw_with(&mut r, &canvas);
+    assert_eq!(reg.status(granted), ShaderStatus::Ready);
+    assert_eq!(r.residency().custom_pipelines, 1);
+    assert_near(canvas.read().at(32, 32), linear([0.0, 0.5, 0.0]), 2, "bounded loop draws green");
 }

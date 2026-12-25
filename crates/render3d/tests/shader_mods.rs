@@ -406,7 +406,7 @@ impl ModSource for MutableSource {
 
 #[test]
 fn granted_effect_and_material_reach_scene_frame_and_allocate_fallback() {
-    let frag = ShaderPermissions { vertex: false, fragment: true, compute: false };
+    let frag = ShaderPermissions { vertex: false, fragment: true, compute: false, loops: false };
     let (mut e, reports) = engine(frag);
     let meta = r#"{
         "shader": [
@@ -477,7 +477,7 @@ fn granted_effect_and_material_reach_scene_frame_and_allocate_fallback() {
 fn missing_each_stage_denies_with_single_clear_warning_and_keeps_running() {
     let mat_fs = material_fs_wgsl();
     let mat_vs_fs = material_vs_fs_wgsl();
-    let p = |vertex, fragment, compute| ShaderPermissions { vertex, fragment, compute };
+    let p = |vertex, fragment, compute| ShaderPermissions { vertex, fragment, compute, loops: false };
     let fx_meta = r#"{"shader":[{"abi":1,"name":"glow","kind":"effect","path":"shaders/fx.wgsl","fragment":"fs_main"}]}"#;
     let mat_meta = r#"{"shader":[{"abi":1,"name":"gloss","kind":"material","path":"shaders/m.wgsl","fragment":"fs_main"}]}"#;
     let mv_meta =

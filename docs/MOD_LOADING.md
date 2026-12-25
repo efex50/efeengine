@@ -31,7 +31,7 @@ dependencies, else `ModError::NotGranted`. The exact namespace `engine.shader` (
 `engine.shaders` or `engine.shader.*`, matched by `efemod::is_shader_ns`) is exempt alongside
 `buke` at manifest, negotiation and link checks so a denied mod still loads and gets a run-time
 error. `Grant` also carries the VM `budget` per frame, `memory_pages`, `shader`
-(`efemod::ShaderPermissions`: `vertex`, `fragment`, `compute`, all `false` by default;
+(`efemod::ShaderPermissions`: `vertex`, `fragment`, `compute`, `loops`, all `false` by default;
 intersected with `permissions.shader` and never refusing a package for missing flags), and the
 component limits `max_component_types` (16) and `max_component_size` (256 bytes), see
 [Mod components](#mod-components). The default policy (`DefaultPolicy`) grants nothing, and
@@ -263,6 +263,7 @@ namespace (owner `render3d`).
 vertex = true
 fragment = true
 compute = false
+loops = false            # dangerous: grant only to trusted mods (see Permissions below)
 
 [[meta.shader]]
 abi = 1
@@ -279,9 +280,21 @@ params = [[1.0, 0.0, 0.0, 1.0]] # optional defaults; length sets writable vec4 s
   or undeclared entry points, bad WGSL, forbidden constructs and quota violations (8 shaders, 64 KiB
   each, 256 KiB total per mod). Every file under `shaders/` must match a declaration one-to-one.
 - **Permissions.** `engine.shader` is exempt from namespace grants so even `DefaultPolicy` mods
-  load and get a runtime status instead of a link error. Each shader stage is intersected against the
-  policy's `Grant::shader`; a missing stage does not refuse the package, it makes `enable` return
-  `Denied` (4) and emits one warning naming the mod, shader and missing `shader.<stage>` permission.
+  load and get a runtime status instead of a link error. Each shader permission (`vertex`, `fragment`,
+  `compute`, `loops`) is intersected against the policy's `Grant::shader`; a missing permission does
+  not refuse the package, it makes `enable` return `Denied` (4) and emits one warning naming the mod,
+  shader and every missing `shader.<perm>` permission on one line. Loop usage is detected from the
+  parsed Naga module (any `for`, `while` or `loop` in any function or entry point, reachable or not),
+  never from a claim by the mod; loop-free shaders do not need `loops`.
+- **What `loops` means (grant only to trusted mods).** A long or endless loop can freeze the GPU for
+  the whole machine, and nothing stops or preempts it once it runs. Safe
+  `wgpu::Device::create_shader_module` in wgpu 30 passes `ShaderRuntimeChecks::checked()`
+  (`force_loop_bounding: true`), which does **not** make loops safe: on Vulkan (SPIR-V), Metal
+  (MSL) and DX12 (HLSL), Naga 30 injects a 64-bit countdown counter that only breaks after `2^64`
+  iterations (to prevent compilers from treating infinite loops as undefined behavior, not as a
+  timeout); on GL / WebGL2 (GLSL backend), Naga 30 injects no loop bound at all; on the WebGPU
+  backend, raw WGSL is passed straight to the browser without applying `ShaderRuntimeChecks`.
+  Grant `shader.loops` only to mods you trust.
 - **Script API (`engine.shader`, version 1).** All calls are scoped to the calling mod; anything
   else returns `Unknown` (3) and ordinary failures never trap:
   `enable(name) -> i32`, `disable(name) -> i32`,

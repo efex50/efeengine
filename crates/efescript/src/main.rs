@@ -431,17 +431,20 @@ fn inspect_text(file: &str) -> String {
             let _ = writeln!(o, "  memory_pages {n}");
         }
         if pm.shader.any() {
-            let mut stages = Vec::new();
+            let mut perms = Vec::new();
             if pm.shader.vertex {
-                stages.push("vertex");
+                perms.push("vertex");
             }
             if pm.shader.fragment {
-                stages.push("fragment");
+                perms.push("fragment");
             }
             if pm.shader.compute {
-                stages.push("compute");
+                perms.push("compute");
             }
-            let _ = writeln!(o, "  shader {}", stages.join(", "));
+            if pm.shader.loops {
+                perms.push("loops");
+            }
+            let _ = writeln!(o, "  shader {}", perms.join(", "));
         }
     } else {
         let _ = writeln!(o, "bare module {}", inline(file));

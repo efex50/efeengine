@@ -46,7 +46,7 @@ impl ModPolicy for CoinDashPolicy {
             self.gate.allow_bundled_fragment.load(Ordering::Acquire) && r.manifest.id == MOD_ID && r.manifest.game.as_deref() == Some(GAME);
         Ok(Grant {
             namespaces: vec!["engine.log".to_string()],
-            shader: ShaderPermissions { vertex: false, fragment, compute: false },
+            shader: ShaderPermissions { vertex: false, fragment, compute: false, loops: false },
             ..Grant::default()
         })
     }

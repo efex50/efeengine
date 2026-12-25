@@ -486,7 +486,7 @@ fn rejects_bad_stage_io_and_forbidden_constructs() {
 }
 
 #[test]
-fn loops_rejected_only_for_untrusted() {
+fn loops_detected_for_for_while_loop_and_dead_helper_without_refusal() {
     let cases = [
         (
             "for",
@@ -505,14 +505,34 @@ fn loops_rejected_only_for_untrusted() {
             "fn unused() -> f32 { var i = 0; loop { i++; if (i > 1) { break; } } return f32(i); }
              @fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }",
         ),
+        (
+            "nested_if_switch",
+            "@fragment fn fs_main() -> @location(0) vec4<f32> {
+                 var x = 0;
+                 if (x == 0) {
+                     switch (x) {
+                         case 0: { for (var i = 0; i < 2; i++) { x += i; } }
+                         default: {}
+                     }
+                 }
+                 return vec4<f32>(f32(x));
+             }",
+        ),
     ];
     for (label, wgsl) in cases {
         let desc = effect_desc(wgsl);
-        let err = validate_shader(&desc, TrustLevel::Untrusted).expect_err(label);
-        assert!(matches!(err, ShaderError::Forbidden(_)), "{label}: {err}");
-        assert!(err.to_string().contains("loop"), "{label}: {err}");
-        validate_shader(&desc, TrustLevel::Trusted).expect(label);
+        let untrusted = validate_shader(&desc, TrustLevel::Untrusted).expect(label);
+        assert!(untrusted.uses_loops, "{label}: untrusted must record uses_loops");
+        assert!(untrusted.required_access().loops, "{label}: required_access must include loops");
+        let trusted = validate_shader(&desc, TrustLevel::Trusted).expect(label);
+        assert!(trusted.uses_loops, "{label}: trusted must also record uses_loops");
     }
+
+    let plain =
+        validate_shader(&effect_desc("@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }"), TrustLevel::Untrusted)
+            .expect("loop-free effect");
+    assert!(!plain.uses_loops);
+    assert!(!plain.required_access().loops);
 }
 
 #[test]

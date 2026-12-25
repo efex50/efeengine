@@ -526,6 +526,25 @@ fn shader_mod_compiles_wesl_resolves_efe_strips_private_and_is_deterministic() {
 }
 
 #[test]
+fn inspect_prints_shader_loops_permission_only_when_set() {
+    let s = Scratch::new("inspect-shader-perms");
+    s.write("no_loops/mod.toml", "[mod]\nid = \"nl\"\nversion = \"1.0.0\"\n[permissions.shader]\nfragment = true\n");
+    s.write("no_loops/src/main.efa", "export fn main() {\n    ret\n}\n");
+    let nl = s.s("no_loops.efmod");
+    assert!(efescript(&["pack", &s.s("no_loops"), "-o", &nl]).status.success());
+    let out_nl = stdout(&efescript(&["inspect", &nl]));
+    assert!(out_nl.contains("  shader fragment\n"), "{out_nl}");
+    assert!(!out_nl.contains("loops"), "{out_nl}");
+
+    s.write("with_loops/mod.toml", "[mod]\nid = \"wl\"\nversion = \"1.0.0\"\n[permissions.shader]\nfragment = true\nloops = true\n");
+    s.write("with_loops/src/main.efa", "export fn main() {\n    ret\n}\n");
+    let wl = s.s("with_loops.efmod");
+    assert!(efescript(&["pack", &s.s("with_loops"), "-o", &wl]).status.success());
+    let out_wl = stdout(&efescript(&["inspect", &wl]));
+    assert!(out_wl.contains("  shader fragment, loops\n"), "{out_wl}");
+}
+
+#[test]
 fn shader_mod_rejects_traversal_collision_and_cycle() {
     let s = Scratch::new("shaders-bad");
     let base = |name: &str| {

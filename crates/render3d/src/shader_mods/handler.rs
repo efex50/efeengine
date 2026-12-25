@@ -12,7 +12,7 @@ use efeengine_core::scripting::ModuleId;
 use crate::shader::{ShaderOwner, TrustLevel, ValidatedShader, validate_shader_with_limits};
 
 use super::manifest::{ShaderDecl, parse_shader_decls};
-use super::{ShaderModState, stages_from_permissions};
+use super::{ShaderModState, access_from_permissions};
 
 const SHADERS_PREFIX: &str = "shaders/";
 const MAX_CACHE_ENTRIES: usize = 16;
@@ -168,7 +168,7 @@ impl AssetHandler for ShaderAssetHandler {
             global_warn(&format!("[render3d] mod `{}` shader `{}` skipped: generation counter exhausted", m.id, decl.name));
             return;
         };
-        let granted = stages_from_permissions(grant.shader);
+        let granted = access_from_permissions(grant.shader);
         if let Err(e) =
             self.state.registry().insert_validated_mod(id, generation, m.id.clone(), granted, decl.params, validated, decl.name.clone())
         {

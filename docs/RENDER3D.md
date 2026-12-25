@@ -212,6 +212,14 @@ materials and full-screen post-processing effects via `ShaderRegistry`.
   revisions are reported as `ShaderStatus::Pipeline` and not retried until re-registered or given a
   new revision. Parameter updates write only that shader's distinct uniform region and never create
   pipelines. `ForwardRenderer::residency()` exposes `custom_pipelines` and `post_targets`.
+- **Loops (`shader.loops`):** plugin shaders are trusted and may use loops freely. Mod shaders
+  containing any `for`, `while` or `loop` (in any function or entry point, reachable or not)
+  validate and register, and return `Denied` (4) unless the mod has the `loops` permission.
+  A long or endless loop can freeze the GPU for the whole machine and nothing stops it once it
+  runs. Safe `create_shader_module` in wgpu 30 passes `ShaderRuntimeChecks::checked()`
+  (`force_loop_bounding: true`), which only inserts a `2^64`-iteration UB-prevention counter on
+  Vulkan/Metal/DX12, inserts none in Naga 30's GLSL backend (GL/WebGL2), and passes raw WGSL on
+  WebGPU. Grant `loops` only to trusted mods.
 - **Reading depth:** `textureLoad(scene_depth, pixel, 0).x`, 1 is the far plane. It is a
   `texture_2d<f32>` that cannot be filtered: sampling it with `scene_sampler` fails the pipeline.
   On GL and WebGL2, when `R32Float` supports `RENDER_ATTACHMENT`, the renderer copies `Depth32Float`

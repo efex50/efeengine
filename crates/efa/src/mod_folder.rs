@@ -249,7 +249,7 @@ fn parse_shader_permissions(p: &Table) -> Result<ShaderPermissions, String> {
     let toml::Value::Table(s) = val else {
         return Err("mod.toml: `shader` in [permissions] must be a table".to_string());
     };
-    no_unknown(s, &["vertex", "fragment", "compute"], "permissions.shader")?;
+    no_unknown(s, &["vertex", "fragment", "compute", "loops"], "permissions.shader")?;
     let get_bool = |key: &str| -> Result<bool, String> {
         match s.get(key) {
             None => Ok(false),
@@ -257,7 +257,12 @@ fn parse_shader_permissions(p: &Table) -> Result<ShaderPermissions, String> {
             Some(_) => Err(format!("mod.toml: `{key}` in [permissions.shader] must be a boolean")),
         }
     };
-    Ok(ShaderPermissions { vertex: get_bool("vertex")?, fragment: get_bool("fragment")?, compute: get_bool("compute")? })
+    Ok(ShaderPermissions {
+        vertex: get_bool("vertex")?,
+        fragment: get_bool("fragment")?,
+        compute: get_bool("compute")?,
+        loops: get_bool("loops")?,
+    })
 }
 
 /// Parses `mod.toml`. Unknown keys and tables are errors naming the key. The manifest part
@@ -1045,9 +1050,14 @@ results = ["r: i32"]
     #[test]
     fn mod_toml_parses_and_validates_shader_permissions() {
         let mt = read_mod_toml(&format!("{TOML}[permissions.shader]\nfragment = true\ncompute = false\n")).unwrap();
-        assert_eq!(mt.manifest.permissions.shader, ShaderPermissions { vertex: false, fragment: true, compute: false });
-        let mt_all = read_mod_toml(&format!("{TOML}[permissions.shader]\nvertex = true\nfragment = true\ncompute = true\n")).unwrap();
-        assert_eq!(mt_all.manifest.permissions.shader, ShaderPermissions { vertex: true, fragment: true, compute: true });
+        assert_eq!(mt.manifest.permissions.shader, ShaderPermissions { vertex: false, fragment: true, compute: false, loops: false });
+        assert!(!mt.manifest.to_json().contains("\"loops\""));
+        let mt_loops = read_mod_toml(&format!("{TOML}[permissions.shader]\nloops = true\n")).unwrap();
+        assert_eq!(mt_loops.manifest.permissions.shader, ShaderPermissions { loops: true, ..ShaderPermissions::default() });
+        assert!(mt_loops.manifest.to_json().contains("\"shader\": { \"loops\": true }"));
+        let mt_all =
+            read_mod_toml(&format!("{TOML}[permissions.shader]\nvertex = true\nfragment = true\ncompute = true\nloops = true\n")).unwrap();
+        assert_eq!(mt_all.manifest.permissions.shader, ShaderPermissions { vertex: true, fragment: true, compute: true, loops: true });
         let mt_empty = read_mod_toml(&format!("{TOML}[permissions.shader]\n")).unwrap();
         assert_eq!(mt_empty.manifest.permissions.shader, ShaderPermissions::default());
         assert!(!mt_empty.manifest.to_json().contains("\"shader\""));
@@ -1058,5 +1068,7 @@ results = ["r: i32"]
         assert!(e.contains("unknown key `geometry`") && e.contains("permissions.shader"), "{e}");
         let e = read_mod_toml(&format!("{TOML}[permissions.shader]\nfragment = \"yes\"\n")).unwrap_err();
         assert!(e.contains("`fragment`") && e.contains("must be a boolean"), "{e}");
+        let e = read_mod_toml(&format!("{TOML}[permissions.shader]\nloops = \"yes\"\n")).unwrap_err();
+        assert!(e.contains("`loops`") && e.contains("must be a boolean"), "{e}");
     }
 }

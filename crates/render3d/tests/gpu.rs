@@ -121,6 +121,8 @@ gpu_tests!(
     #[cfg(feature = "shader-registry")]
     custom::custom_budget_fallback,
     #[cfg(feature = "shader-registry")]
+    custom::custom_loop_shader_requires_grant_and_draws,
+    #[cfg(feature = "shader-registry")]
     custom_materials::custom_pipeline_failure_fallback,
     #[cfg(feature = "shader-registry")]
     custom_materials::custom_material_with_and_without_vertex,
