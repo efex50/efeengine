@@ -279,7 +279,8 @@ fn methods() {
     assert_eq!(one("var l: List[int] = []\nl.remove(\"a\")\n").3, "mismatched types: expected `int`, found `str`");
     assert_eq!(one("var l: List[int] = [1]\nfor k, v in l:\n    pass\n").3, "`for k, v in` needs a Dict, found `List[int]`");
     assert_eq!(one("gc_collect(1)\n").3, "`gc_collect` takes 0 arguments but 1 was given");
-    assert!(one("var x = 1\nx.remove(1)\n").3.contains("ambiguous"));
+    // On `Any`, `remove` is allowed by the checker so user methods named `remove` dispatch dynamically.
+    ok("var x = 1\nx.remove(1)\n");
 }
 
 #[test]
@@ -401,10 +402,12 @@ fn special_entry_points() {
 }
 
 #[test]
-fn functions_are_not_values_and_values_are_not_callable() {
-    assert!(one("func f():\n    pass\nvar x = f\n").3.contains("functions cannot be used as values"));
-    assert_eq!(one("var a = 1\nvar b = a(2)\n").3, "`a` is not a function (calling values is not supported yet)");
+fn functions_as_values_and_dynamic_calls() {
+    let c = ok("func f() -> int:\n    return 1\nvar x = f\nvar y = x()\n");
+    assert_eq!(c.value_funcs, vec![0]);
+    assert!(one("var a := 1\nvar b = a(2)\n").3.contains("not callable"));
     assert_eq!(one("func f():\n    pass\nf = 1\n").3, "cannot assign to `f`");
+    assert!(one("var a = 1\na(k = 2)\n").3.contains("keyword arguments are not supported in dynamic calls"));
 }
 
 #[test]

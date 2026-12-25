@@ -23,7 +23,7 @@ pub(crate) fn binop_code(op: BinOp) -> Option<i32> {
     })
 }
 
-impl FnGen<'_, '_, '_> {
+impl FnGen<'_, '_, '_, '_> {
     // ---- boxing --------------------------------------------------------------------------
 
     /// Boxes a raw i64 as an `Any` int (inline when it fits in 48 bits).
@@ -315,7 +315,8 @@ impl FnGen<'_, '_, '_> {
                 | Type::VecN(_)
                 | Type::List(_)
                 | Type::Dict(..)
-                | Type::Class(_) => internal(self.span, "struct value without a struct type"),
+                | Type::Class(_)
+                | Type::Callable => internal(self.span, "struct value without a struct type"),
             },
             V::Void => err(self.span, "this expression has no value"),
         }
@@ -441,8 +442,7 @@ impl FnGen<'_, '_, '_> {
                 Ok(v)
             }
             (Type::Any | Type::Null, Type::List(_)) => {
-                let r = v.reg(sp)?;
-                self.check_kind(r, abi::T_LIST)?;
+                self.check_list_or_script(v.reg(sp)?)?;
                 Ok(v)
             }
             (Type::Any | Type::Null, Type::Dict(..)) => {
@@ -451,7 +451,7 @@ impl FnGen<'_, '_, '_> {
                 Ok(v)
             }
             (Type::List(_), Type::List(_)) | (Type::Dict(..), Type::Dict(..)) => Ok(v),
-            _ => internal(sp, format!("cannot convert `{from}` to `{to}`")),
+            _ => self.coerce_ext(v, from, to),
         }
     }
 

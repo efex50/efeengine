@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl FnGen<'_, '_, '_> {
+impl FnGen<'_, '_, '_, '_> {
     // ---- the function driver -------------------------------------------------------------------
 
     #[expect(clippy::indexing_slicing, reason = "function indices are handed out by the checker for this list")]
@@ -16,12 +16,13 @@ impl FnGen<'_, '_, '_> {
                 (&f.locals, f.params.len(), f.name.clone(), self.sh.types.uniform(f.params.len()))
             }
             Body::Init { .. } => (&ck.top_locals, 0, "$init".into(), self.sh.types.add(FuncType::new([], []))),
-            Body::Frame { .. } => (&[], 1, "$frame".into(), self.sh.types.add(FuncType::new([ValType::F32], []))),
+            Body::Frame { .. } => (&[], 0, "$frame".into(), self.sh.types.add(FuncType::new([ValType::F32], []))),
             Body::Eval => (&ck.top_locals, 0, "$repl_eval".into(), self.sh.types.add(FuncType::new([], [ValType::I64]))),
             Body::Script(k) => {
                 let name = ck.program.scripts.get(k).map(|s| format!("{}$entry", s.class)).unwrap_or_default();
                 let ty = FuncType::new([ValType::I64, ValType::F32, ValType::I64], [ValType::I64]);
-                (&[], 3, name, self.sh.types.add(ty))
+                // entity (r0) and dt (r1) are raw arrivals; only state (r2) is an Any root.
+                (&[], 1, name, self.sh.types.add(ty))
             }
             Body::Provide(k) => {
                 let Some(p) = ck.program.provides.get(k) else {
@@ -30,8 +31,54 @@ impl FnGen<'_, '_, '_> {
                 self.span = p.span;
                 let params: Vec<ValType> = p.params.iter().flat_map(|(_, t)| t.api().lower().iter().copied()).collect();
                 let results: Vec<ValType> = p.ret.iter().flat_map(|t| t.api().lower().iter().copied()).collect();
-                let n = params.len();
-                (&[], n, format!("{}$provide", p.name), self.sh.types.add(FuncType::new(params, results)))
+                // All provide arrival registers are raw (never in Any pool).
+                (&[], 0, format!("{}$provide", p.name), self.sh.types.add(FuncType::new(params, results)))
+            }
+            Body::ClassCtor(cid) => {
+                let Some(cls) = ck.classes.get(cid) else {
+                    return internal(self.span, "unknown class constructor");
+                };
+                self.span = cls.span;
+                let n = cls.init.as_ref().map_or(0, |i| i.params.len());
+                (&[], n, cls.constructor_name.clone(), self.sh.types.uniform(n))
+            }
+            Body::ClassFields(cid) => {
+                let Some(cls) = ck.classes.get(cid) else {
+                    return internal(self.span, "unknown class fields helper");
+                };
+                self.span = cls.span;
+                (&[], 1, format!("{}$$fields", cls.name), self.sh.types.uniform(1))
+            }
+            Body::ClassInit(cid) => {
+                let Some(cls) = ck.classes.get(cid) else {
+                    return internal(self.span, "unknown class init");
+                };
+                let Some(init) = cls.init.as_ref().filter(|i| i.has_own_init) else {
+                    return internal(self.span, "missing own class init");
+                };
+                self.ret_ty = Type::Any;
+                self.span = init.span;
+                let n = init.params.len().saturating_add(1);
+                (&init.locals, n, init.mangled.clone(), self.sh.types.uniform(n))
+            }
+            Body::ClassMethod { class, slot } => {
+                let Some(cls) = ck.classes.get(class) else {
+                    return internal(self.span, "unknown class method");
+                };
+                let Some(rm) = cls.methods.get(crate::num::usize_of(slot)) else {
+                    return internal(self.span, "unknown class method slot");
+                };
+                self.ret_ty = rm.ret.clone();
+                self.span = rm.span;
+                let n = rm.params.len().saturating_add(1);
+                (&rm.locals, n, rm.mangled.clone(), self.sh.types.uniform(n))
+            }
+            Body::Trampoline(idx) => {
+                let Some(spec) = self.link.trampolines.get(idx) else {
+                    return internal(self.span, "unknown trampoline");
+                };
+                let ty = self.sh.types.add(super::dispatch::dyn_func_type());
+                (&[], 2, format!("{}$dyn", spec.name), ty)
             }
         };
         self.setup_locals(locals, nparams)?;
@@ -42,6 +89,11 @@ impl FnGen<'_, '_, '_> {
             Body::Eval => self.gen_eval()?,
             Body::Script(k) => self.gen_script(k)?,
             Body::Provide(k) => self.gen_provide(k)?,
+            Body::ClassCtor(cid) => self.gen_class_ctor(cid)?,
+            Body::ClassFields(cid) => self.gen_class_fields_fn(cid)?,
+            Body::ClassInit(cid) => self.gen_class_init(cid)?,
+            Body::ClassMethod { class, slot } => self.gen_class_method(class, slot)?,
+            Body::Trampoline(idx) => self.gen_trampoline(idx)?,
         }
         self.flush_deferred()?;
         let nregs = u32::from(self.lay.win_base).saturating_add(u32::from(self.win_max));
@@ -77,7 +129,7 @@ impl FnGen<'_, '_, '_> {
                     let flag = if matches!(l.ty, Type::OptStruct(_)) { self.raw()? } else { NOFLAG };
                     Home::Struct(base, crate::num::u16_of(n), flag)
                 }
-                Type::Any | Type::Null | Type::Void | Type::Str | Type::List(_) | Type::Dict(..) | Type::Class(_) => {
+                Type::Any | Type::Null | Type::Void | Type::Str | Type::List(_) | Type::Dict(..) | Type::Class(_) | Type::Callable => {
                     if l.is_param && slot < nparams {
                         Home::Any(self.lay.any_base.saturating_add(crate::num::u16_of(slot)))
                     } else {
@@ -137,7 +189,7 @@ impl FnGen<'_, '_, '_> {
                     // Drop the boxed handle now that raw lanes hold the value.
                     self.b.const_i64(arrival, abi::NULL.cast_signed());
                 }
-                (ty @ (Type::Str | Type::List(_) | Type::Dict(..)), _) => {
+                (ty @ (Type::Str | Type::List(_) | Type::Dict(..) | Type::Class(_) | Type::Callable), _) => {
                     let ty = ty.clone();
                     self.coerce(V::A(arrival), &Type::Any, &ty)?;
                 }
@@ -197,8 +249,8 @@ impl FnGen<'_, '_, '_> {
     }
 
     fn gen_frame(&mut self, user: usize) -> CResult<()> {
-        // register 0 holds the f32 dt
-        let dt64 = self.un(Op::F64PromoteF32, self.lay.any_base)?;
+        // register 0 holds the raw f32 dt (below `any_base`, never in a root map).
+        let dt64 = self.un(Op::F64PromoteF32, 0)?;
         let boxed = self.box_float(dt64)?;
         self.call_func(crate::num::u32_of(user), &[boxed])?;
         self.b.ret(0);
@@ -207,27 +259,29 @@ impl FnGen<'_, '_, '_> {
 
     /// The `@script` entry `Class(entity, dt, state) -> state`.
     ///
-    /// `state == 0`: creates the instance (`Class$$new`), calls `ready(self, entity)` if the
-    /// class has one, and returns the instance handle; `update` is NOT called in that frame.
-    /// `state != 0` is the instance handle: calls `update(self, entity, dt)` if defined and
-    /// returns the handle unchanged. The handle lives in the arrival register 2 (an Any pool
-    /// register, so every call site's root map covers it).
+    /// Registers 0 (`entity`) and 1 (`dt`) are raw arrivals below `any_base` so they never enter
+    /// a GC root map even if the entity bits resemble a heap handle (§2.4). `state` arrives in
+    /// register 2 (the first Any pool register).
+    ///
+    /// `state == 0`: creates the `ScriptInstance` via `Class$$new`, calls `ready(self, entity)`
+    /// if defined, and returns the handle; `update` is NOT called on creation.
+    /// `state != 0`: calls `update(self, entity, dt)` if defined and returns the handle unchanged.
     fn gen_script(&mut self, k: usize) -> CResult<()> {
         let ck = self.ck;
         let Some(info) = ck.program.scripts.get(k) else {
             return internal(self.span, "unknown script class");
         };
-        let find = |n: &str| ck.func_by_name(n).map(crate::num::u32_of);
-        let Some(new_pos) = find(&info.new_fn) else {
-            return internal(self.span, "missing generated class constructor");
+        let Some(cid) = ck.classes.script_id(&info.class) else {
+            return internal(self.span, "missing resolved @script class");
         };
-        let ready_pos = info.ready_fn.as_deref().and_then(find);
-        let update_pos = info.update_fn.as_deref().and_then(find);
-        let (a_ent, a_dt, state) = (self.lay.any_base, self.lay.any_base.saturating_add(1), self.lay.any_base.saturating_add(2));
-        let ent = self.box_entity(a_ent)?;
-        // the raw entity must not stay in an Any register
-        self.b.const_i64(a_ent, abi::NULL.cast_signed());
-        let dt64 = self.un(Op::F64PromoteF32, a_dt)?;
+        let Some(&new_pos) = self.link.class_ctor_pos.get(&cid) else {
+            return internal(self.span, "missing @script class constructor");
+        };
+        let ready_pos = self.link.script_method_pos(ck, cid, "ready");
+        let update_pos = self.link.script_method_pos(ck, cid, "update");
+        let (raw_ent, raw_dt, state) = (0u16, 1u16, self.lay.any_base);
+        let ent = self.box_entity(raw_ent)?;
+        let dt64 = self.un(Op::F64PromoteF32, raw_dt)?;
         let dt = self.box_float(dt64)?;
         let is_new = self.un(Op::I64Eqz, state)?;
         let later = self.b.new_label();
@@ -262,16 +316,9 @@ impl FnGen<'_, '_, '_> {
             return internal(self.span, "missing provided function");
         };
         self.loc(info.span);
-        // the raw arguments must not stay in Any registers
+        // Arrival registers `0..nslots` are below `any_base` (raw, never in any GC root map).
         let nslots: usize = info.params.iter().map(|(_, t)| t.api().lower().len()).sum();
-        let mut slots = Vec::with_capacity(nslots);
-        for i in 0..nslots {
-            let arrival = self.lay.any_base.saturating_add(crate::num::u16_of(i));
-            let r = self.raw()?;
-            self.b.mov(r, arrival);
-            self.b.const_i64(arrival, abi::NULL.cast_signed());
-            slots.push(r);
-        }
+        let slots: Vec<u16> = (0..nslots).map(crate::num::u16_of).collect();
         let mut boxed = vec![0u16; info.params.len()];
         for strings in [true, false] {
             let mut s: usize = 0;
@@ -337,9 +384,11 @@ impl FnGen<'_, '_, '_> {
     fn gen_eval(&mut self) -> CResult<()> {
         let ck = self.ck;
         // hoisted: every function of this input is bound in the session dict first
-        let table_base = self.sh.repl.as_ref().map_or(0, |r| r.table_base);
         let session = self.sh.repl.as_ref().map_or(0, |r| r.session);
         for (i, f) in ck.funcs.iter().enumerate() {
+            let Some(&tid) = self.link.func_targets.get(&crate::num::u32_of(i)) else {
+                return internal(f.span, "missing REPL target id for function");
+            };
             let m = self.mark();
             let key = self.intern(&f.name);
             let k = self.any()?;
@@ -347,14 +396,11 @@ impl FnGen<'_, '_, '_> {
             let s = self.any()?;
             self.b.const_i64(s, session.cast_signed());
             let fr = self.any()?;
-            self.b.const_i64(
-                fr,
-                abi::box_func(table_base.saturating_add(crate::num::u32_of(i)), crate::num::u16_of(f.params.len())).cast_signed(),
-            );
+            self.b.const_i64(fr, abi::box_func(tid.0, crate::num::u16_of(f.params.len())).cast_signed());
             self.host("dict_set", &[HArg::R(s), HArg::R(k), HArg::R(fr)])?;
             self.release(m);
         }
-        let stmts: Vec<&Stmt> = ck.program.stmts.iter().filter(|s| !matches!(s.kind, StmtKind::Func(_))).collect();
+        let stmts: Vec<&Stmt> = ck.program.stmts.iter().filter(|s| !matches!(s.kind, StmtKind::Func(_) | StmtKind::Class(_))).collect();
         let mut result: Option<u16> = None;
         let n = stmts.len();
         // the result register must outlive the release of the last statement's temporaries

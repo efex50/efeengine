@@ -11,7 +11,7 @@ use crate::ast::Arg as AstArg;
 use crate::structs::{FieldKind, SCRATCH, SCRATCH_CAP};
 use efevm::{EventRef, Prim};
 
-impl FnGen<'_, '_, '_> {
+impl FnGen<'_, '_, '_, '_> {
     // ---- constructors ----------------------------------------------------------------------
 
     /// Writes the zero value of element `prim` into register `r`.

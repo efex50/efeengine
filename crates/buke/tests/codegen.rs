@@ -33,8 +33,14 @@ fn check_roots(c: &buke::CompiledBuke) {
                 let regs = roots.sites.get(&key).unwrap_or_else(|| panic!("no root site for {key:?} ({:?})", inst.op));
                 assert!(regs.windows(2).all(|w| w[0] < w[1]), "unsorted or duplicate {regs:?}");
                 assert!(regs.iter().all(|r| *r < f.nregs), "register out of range in {key:?}: {regs:?} nregs {}", f.nregs);
+                let params = &data.types[f.type_idx as usize].params;
+                let is_frame = data.exports.iter().any(|e| e.name == "frame" && e.kind == ExportKind::Func(findex));
                 for p in 0..nparams {
-                    assert!(regs.contains(&p), "param register {p} missing at {key:?}");
+                    if is_frame || params[p as usize] != ValType::I64 {
+                        assert!(!regs.contains(&p), "raw param register {p} must not be rooted at {key:?}");
+                    } else {
+                        assert!(regs.contains(&p), "param register {p} missing at {key:?}");
+                    }
                 }
             }
         }
@@ -159,6 +165,8 @@ fn nan_is_canonicalized_when_boxed() {
             Obj::Int64(_) => "i64".into(),
             Obj::Entity(_) => "ent".into(),
             Obj::Value { layout, .. } => format!("value{layout}"),
+            Obj::Instance { class, .. } => format!("instance{class}"),
+            Obj::BoundMethod { target, .. } => format!("bound{target}"),
         })
         .collect();
     let v = first_list(&h);

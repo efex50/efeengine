@@ -27,9 +27,12 @@
 
 mod binder;
 mod call;
+mod classes;
+mod dispatch;
 mod entry;
 mod expr;
 mod fstr;
+mod link;
 mod ops;
 mod place;
 mod shared;
@@ -71,6 +74,8 @@ fn internal<T>(span: Span, msg: impl Into<String>) -> CResult<T> {
     Err(Diagnostic::error(span, format!("internal compiler error: {}", msg.into())))
 }
 
+pub(crate) use classes::{emit_class_meta, pre_intern_class_meta};
+pub(crate) use link::{ABS_FUNC_FLAG, LinkPlan, PriorClassLinks};
 pub(crate) use shared::{ImportSet, ReplCx, Shared, TypeTable};
 
 // =========================================================================================
@@ -151,7 +156,7 @@ pub(crate) enum TrapKind {
     /// `buke.binop(op, box(a), box(b))` on two floats.
     FloatBin(i32),
     /// The value `a` is not of kind `code` (`T_STR`, `T_LIST`, `T_DICT`): call the matching
-    /// `buke.*_len`, which traps with its own message.
+    /// `buke.*_len` (`buke.resolve_method` for `T_INSTANCE`), which traps with its own message.
     Kind(i32),
     /// `buke.trap(code)`: failures that have no host function with a fitting message
     /// (`abi::TRAP_*`).
@@ -182,6 +187,17 @@ pub(crate) enum Body {
     Script(usize),
     /// The section 13 wrapper of `Checked::program.provides[k]`, with the typed signature.
     Provide(usize),
+    /// Constructor `Class$$new` allocating via `new_obj`, initializing fields and calling `init`.
+    ClassCtor(crate::metadata::ClassId),
+    /// Per-class own field initializer `Class$$fields(self)` (used in REPL so subclasses in later
+    /// inputs run base field initializers with the base input's lexical bindings).
+    ClassFields(crate::metadata::ClassId),
+    /// Own initializer `Class$init(self, ...)`.
+    ClassInit(crate::metadata::ClassId),
+    /// Own or overriding method `Class$method(self, ...)`.
+    ClassMethod { class: crate::metadata::ClassId, slot: u32 },
+    /// Uniform dynamic call trampoline `$dyn(context, argv) -> i64`.
+    Trampoline(usize),
 }
 
 pub(crate) struct Measure {
@@ -202,9 +218,10 @@ pub(crate) struct FuncOut {
     pub regs: Vec<(u16, String)>,
 }
 
-pub(crate) struct FnGen<'s, 'a, 'c> {
+pub(crate) struct FnGen<'s, 'a, 'c, 'l> {
     pub sh: &'s mut Shared<'a>,
     pub ck: &'c Checked,
+    pub link: &'l LinkPlan,
     pub b: FunctionBuilder,
     pub body: Body,
     pub lay: Layout,
@@ -222,21 +239,57 @@ pub(crate) struct FnGen<'s, 'a, 'c> {
     pub reg_names: Vec<(u16, String)>,
 }
 
+/// Number of leading raw parameter arrival registers for `body` (never entered in GC root maps).
+fn raw_arrival_count(ck: &Checked, body: Body) -> usize {
+    match body {
+        Body::Frame { .. } => 1,
+        Body::Script(_) => 2,
+        Body::Provide(k) => ck.program.provides.get(k).map_or(0, |p| p.params.iter().map(|(_, t)| t.api().lower().len()).sum()),
+        Body::User(_)
+        | Body::Init { .. }
+        | Body::Eval
+        | Body::ClassCtor(_)
+        | Body::ClassFields(_)
+        | Body::ClassInit(_)
+        | Body::ClassMethod { .. }
+        | Body::Trampoline(_) => 0,
+    }
+}
+
 /// Generates one function (probe run, then the real run).
-pub(crate) fn gen_function(sh: &mut Shared<'_>, ck: &Checked, body: Body) -> CResult<FuncOut> {
-    let probe = Layout { any_base: 0, raw_base: PROBE_RAW, win_base: PROBE_WIN };
-    let (_, m) = FnGen::new(&mut *sh, ck, body, probe).run()?;
-    let lay = Layout { any_base: 0, raw_base: m.any, win_base: m.any.saturating_add(m.raw) };
-    let (out, m2) = FnGen::new(&mut *sh, ck, body, lay).run()?;
-    debug_assert!(m2.any == m.any && m2.raw == m.raw && m2.win == m.win);
+///
+/// The pre-built [`LinkPlan`] fixes all function, trampoline and table IDs before either pass, and
+/// both passes are asserted to produce identical symbol, layout, type and pool counts.
+pub(crate) fn gen_function(sh: &mut Shared<'_>, ck: &Checked, link: &LinkPlan, body: Body) -> CResult<FuncOut> {
+    let raw_arrivals = raw_arrival_count(ck, body);
+    let any_base = crate::num::u16_of(raw_arrivals);
+    let probe = Layout { any_base, raw_base: PROBE_RAW, win_base: PROBE_WIN };
+    let (probe_out, m) = FnGen::new(&mut *sh, ck, link, body, probe).run()?;
+    let meta_mid = (sh.symbols.len(), sh.layouts.len(), sh.types.types.len(), sh.pool.bytes.len(), sh.events.len());
+    let lay = Layout { any_base, raw_base: any_base.saturating_add(m.any), win_base: any_base.saturating_add(m.any).saturating_add(m.raw) };
+    let (out, m2) = FnGen::new(&mut *sh, ck, link, body, lay).run()?;
+    let meta_after = (sh.symbols.len(), sh.layouts.len(), sh.types.types.len(), sh.pool.bytes.len(), sh.events.len());
+    if m2.any != m.any || m2.raw != m.raw || m2.win != m.win || meta_mid != meta_after {
+        return internal(Span::default(), "probe and emit passes diverged in layout or metadata IDs");
+    }
+    if probe_out.func.code.len() != out.func.code.len() {
+        return internal(Span::default(), "probe and emit passes produced different instruction counts");
+    }
+    // Check call targets (direct, import, indirect signature) match identically across both passes.
+    for (p_inst, e_inst) in probe_out.func.code.iter().zip(&out.func.code) {
+        if p_inst.op != e_inst.op || (matches!(p_inst.op, Op::Call | Op::CallIndirect) && p_inst.a != e_inst.a) {
+            return internal(Span::default(), "probe and emit passes produced different call or target IDs");
+        }
+    }
     Ok(out)
 }
 
-impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
-    pub fn new(sh: &'s mut Shared<'a>, ck: &'c Checked, body: Body, lay: Layout) -> Self {
+impl<'s, 'a, 'c, 'l> FnGen<'s, 'a, 'c, 'l> {
+    pub fn new(sh: &'s mut Shared<'a>, ck: &'c Checked, link: &'l LinkPlan, body: Body, lay: Layout) -> Self {
         FnGen {
             sh,
             ck,
+            link,
             b: FunctionBuilder::new(0),
             body,
             lay,
@@ -378,6 +431,9 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
                     let y = self.box_float(d.b)?;
                     self.binop_any(op, x, y)?;
                 }
+                TrapKind::Kind(abi::T_INSTANCE) => {
+                    self.host("resolve_method", &[HArg::R(d.a), HArg::I32(0)])?;
+                }
                 TrapKind::Kind(code) => {
                     let name = match code {
                         abi::T_STR => "str_len",
@@ -467,19 +523,6 @@ impl<'s, 'a, 'c> FnGen<'s, 'a, 'c> {
         let w = self.fill_window(&a, 1);
         let pc = self.b.len();
         self.b.call(pos, w);
-        self.sites.push((pc.saturating_add(1), vec![w]));
-        self.b.mov(d, w);
-        Ok(d)
-    }
-
-    /// `call_indirect` of the uniform type with `argc` boxed args; table index in `idx`.
-    pub fn call_table(&mut self, idx: u16, args: &[u16]) -> CResult<u16> {
-        let d = self.any()?;
-        let ty = self.sh.types.uniform(args.len());
-        let a: Vec<HArg> = args.iter().map(|r| HArg::R(*r)).collect();
-        let w = self.fill_window(&a, 1);
-        let pc = self.b.len();
-        self.b.call_indirect(ty, idx, w);
         self.sites.push((pc.saturating_add(1), vec![w]));
         self.b.mov(d, w);
         Ok(d)

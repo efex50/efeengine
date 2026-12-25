@@ -17,6 +17,7 @@ impl Checker<'_> {
     pub(super) fn run(&mut self, program: &Program) {
         self.declare_own_types(program);
         self.collect_class_hierarchy(program);
+        self.collect_script_classes(program);
         // Pass 1: functions and module variables are visible everywhere.
         for (i, s) in program.stmts.iter().enumerate() {
             match &s.kind {
@@ -270,6 +271,7 @@ impl Checker<'_> {
             Ctx { locals: Vec::new(), ret: ret.clone(), ret_declared, in_func: true, loops: 0, current_class: None },
         );
         let saved_scopes = std::mem::take(&mut self.scopes);
+        let saved_narrow = std::mem::take(&mut self.narrowed);
         self.push_scope();
         for (p, info) in d.params.iter().zip(&params) {
             self.declare_local(&p.name, info.ty.clone(), true, true);
@@ -293,6 +295,7 @@ impl Checker<'_> {
             }
         }
         let done = std::mem::replace(&mut self.ctx, saved);
+        self.narrowed = saved_narrow;
         self.scopes = saved_scopes;
         self.funcs[idx].locals = done.locals;
     }
@@ -352,15 +355,40 @@ impl Checker<'_> {
             StmtKind::FromImport { path, items } => self.import_from(path, items),
             StmtKind::Func(_) | StmtKind::Class(_) => {}
             StmtKind::If { arms, else_body } => {
+                let saved = self.narrowed.clone();
                 for (c, b) in arms {
                     self.cond(c);
+                    let mut arm_narrow = Vec::new();
+                    self.extract_narrowing(c, true, &mut arm_narrow);
+                    let before_arm = self.narrowed.clone();
+                    for (slot, ty) in arm_narrow {
+                        self.narrowed.insert(slot, ty);
+                    }
                     self.block(b);
+                    self.narrowed = before_arm;
                 }
                 if let Some(b) = else_body {
+                    if arms.len() == 1
+                        && let Some((c, _)) = arms.first()
+                    {
+                        let mut else_narrow = Vec::new();
+                        self.extract_narrowing(c, false, &mut else_narrow);
+                        for (slot, ty) in else_narrow {
+                            self.narrowed.insert(slot, ty);
+                        }
+                    }
                     self.block(b);
+                }
+                self.narrowed = saved;
+                for (_, b) in arms {
+                    self.invalidate_mutated_locals(b);
+                }
+                if let Some(b) = else_body {
+                    self.invalidate_mutated_locals(b);
                 }
             }
             StmtKind::While { cond, body } => {
+                self.invalidate_mutated_locals(body);
                 self.cond(cond);
                 self.ctx.loops = self.ctx.loops.saturating_add(1);
                 self.block(body);
@@ -374,6 +402,7 @@ impl Checker<'_> {
                         // `coerce` accepted nothing here: float is not an int.
                     }
                 }
+                self.invalidate_mutated_locals(body);
                 self.push_scope();
                 self.declare_local(var, Type::Int, true, false);
                 self.ctx.loops = self.ctx.loops.saturating_add(1);
@@ -401,6 +430,7 @@ impl Checker<'_> {
                     Type::Dict(k, v) => ((**k).clone(), (**v).clone()),
                     Type::Str => (Type::Str, Type::Any),
                     Type::Any => (Type::Any, Type::Any),
+                    Type::Class(cid) if self.classes.is_script(*cid) => (Type::Any, Type::Any),
                     other => {
                         self.error(iter.span, format!("`{other}` is not iterable (expected a List, Dict or str)"));
                         (Type::Any, Type::Any)
@@ -409,6 +439,7 @@ impl Checker<'_> {
                 if var2.is_some() && !matches!(it, Type::Dict(..) | Type::Any) {
                     self.error(iter.span, format!("`for k, v in` needs a Dict, found `{it}`"));
                 }
+                self.invalidate_mutated_locals(body);
                 self.push_scope();
                 self.declare_local(var, elem, true, false);
                 if let Some(v2) = var2 {
@@ -531,6 +562,7 @@ impl Checker<'_> {
 
     #[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
     pub(super) fn assign(&mut self, target: &Expr, op: AssignOp, value: &Expr) {
+        let mut invalidate_slot: Option<u32> = None;
         let target_ty = match &target.kind {
             ExprKind::Name(n) => match self.lookup(n) {
                 None => {
@@ -544,6 +576,9 @@ impl Checker<'_> {
                         }
                         if !b.mutable {
                             self.error(target.span, format!("cannot assign to the constant `{n}`"));
+                        }
+                        if let BKind::Local(slot) = b.kind {
+                            invalidate_slot = Some(slot);
                         }
                         if let Some(sym) = self.binding_symbol(n, &b.kind) {
                             self.set_sym(target.id, sym);
@@ -607,6 +642,9 @@ impl Checker<'_> {
                 let res = self.binop_type(bop, &target_ty, &vt, value.span, rc.as_ref());
                 self.coerce(value, &res, &target_ty);
             }
+        }
+        if let Some(slot) = invalidate_slot {
+            self.narrowed.remove(&slot);
         }
     }
 

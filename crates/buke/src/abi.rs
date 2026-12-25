@@ -414,6 +414,8 @@ pub const TRAP_PROVIDE_RANGE: i32 = 7;
 pub const TRAP_TEMP_WRITEBACK: i32 = 8;
 /// `events.send` received a dynamic value that is not a unique, scratch-fitting event payload.
 pub const TRAP_NOT_EVENT: i32 = 9;
+/// A dynamic value did not match a declared class type.
+pub const TRAP_TYPE_MISMATCH: i32 = 10;
 
 /// The trap message of `buke.trap(code)`.
 pub fn trap_message(code: i32) -> String {
@@ -427,6 +429,7 @@ pub fn trap_message(code: i32) -> String {
         TRAP_PROVIDE_RANGE => "buke: the result of a @provide function does not fit its declared i32/u32 type".into(),
         TRAP_TEMP_WRITEBACK => "buke: cannot assign to a field of a temporary value (store it in a variable first)".into(),
         TRAP_NOT_EVENT => "buke: value is not the payload of a registered event".into(),
+        TRAP_TYPE_MISMATCH => "buke: value does not match the expected class type".into(),
         other => format!("buke: trap (code {other})"),
     }
 }

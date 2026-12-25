@@ -1,200 +1,18 @@
-//! Plain class resolution, flattening, override verification, `super` calls and `is T` tests
-//! (design §4.1–§4.2, §4.4).
+//! Plain and `@script` class resolution, flattening, override verification, `super` calls,
+//! `is T` tests and flow-sensitive local narrowing (design §4.1–§4.2, §4.4–§4.5).
 //!
-//! Produces a [`ClassTable`] stored on [`Checked`] with deterministic [`ClassId`], [`SymbolId`]
-//! and [`TargetId`] assignments that P7 will lower into bytecode and `RuntimeMeta`.
+//! Produces a [`ClassTable`] (defined in [`super::class_table`]) stored on [`Checked`] with
+//! deterministic [`ClassId`], [`SymbolId`] and [`TargetId`] assignments that codegen lowers into
+//! bytecode and `RuntimeMeta`.
 
 use super::*;
-use crate::class::plain::{MAX_CLASS_FIELDS, MAX_CLASS_METHODS, ParentRes, mangle_ctor, mangle_method, resolve_hierarchy};
-use crate::metadata::{ClassId, ClassKind, SymbolId, TargetId};
+use crate::class::plain::{MAX_CLASS_FIELDS, MAX_CLASS_METHODS, ParentRes, mangle_ctor, mangle_method, resolve_hierarchy_in};
+use crate::metadata::{ClassId, ClassKind};
 use std::collections::HashSet;
 
 /// Reserved type names that cannot be shadowed by a plain class declaration.
-const BUILTIN_TYPE_NAMES: &[&str] = &["int", "float", "bool", "str", "Entity", "Vec2", "Vec3", "Vec4", "Any", "List", "Dict"];
-
-/// Resolved table of all plain classes in a program, ready for P7 lowering.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ClassTable {
-    pub symbols: Vec<String>,
-    pub classes: Vec<ResolvedClass>,
-    pub by_name: HashMap<String, ClassId>,
-    /// Valid classes ordered with every parent strictly before its children.
-    pub topo_order: Vec<ClassId>,
-    /// Reserved `TargetId`s in allocation order (constructors, own `init`, declared/overriding methods).
-    pub targets: Vec<ClassTarget>,
-    symbol_map: HashMap<String, SymbolId>,
-}
-
-impl ClassTable {
-    pub fn is_empty(&self) -> bool {
-        self.classes.is_empty()
-    }
-
-    pub fn get(&self, id: ClassId) -> Option<&ResolvedClass> {
-        self.classes.get(crate::num::usize_of(id.0))
-    }
-
-    pub fn id_of(&self, name: &str) -> Option<ClassId> {
-        self.by_name.get(name).copied()
-    }
-
-    pub fn symbol_id(&self, name: &str) -> Option<SymbolId> {
-        self.symbol_map.get(name).copied()
-    }
-
-    pub fn symbol_name(&self, id: SymbolId) -> Option<&str> {
-        self.symbols.get(crate::num::usize_of(id.0)).map(String::as_str)
-    }
-
-    /// Interns `name` in the table's deterministic symbol pool.
-    pub fn intern(&mut self, name: &str) -> SymbolId {
-        if let Some(&id) = self.symbol_map.get(name) {
-            return id;
-        }
-        let id = SymbolId(crate::num::u32_of(self.symbols.len()));
-        self.symbols.push(name.to_string());
-        self.symbol_map.insert(name.to_string(), id);
-        id
-    }
-
-    pub fn field(&self, cid: ClassId, name: &str) -> Option<&ResolvedField> {
-        self.get(cid)?.fields.iter().find(|f| f.name == name)
-    }
-
-    pub fn method(&self, cid: ClassId, name: &str) -> Option<&ResolvedMethod> {
-        self.get(cid)?.methods.iter().find(|m| m.name == name)
-    }
-
-    /// True iff `sub == sup` or `sup` is an ancestor of `sub`. Bounded iteratively so a malformed
-    /// table can never loop forever.
-    pub fn is_subclass(&self, sub: ClassId, sup: ClassId) -> bool {
-        let mut cur = Some(sub);
-        let mut steps = 0usize;
-        while let Some(cid) = cur {
-            if cid == sup {
-                return true;
-            }
-            steps = steps.saturating_add(1);
-            if steps > crate::class::plain::MAX_INHERITANCE_DEPTH.saturating_add(1) {
-                return false;
-            }
-            cur = self.get(cid).and_then(|c| c.parent);
-        }
-        false
-    }
-
-    fn alloc_target(&mut self, target: ClassTarget) -> TargetId {
-        let id = TargetId(crate::num::u32_of(self.targets.len()));
-        self.targets.push(target);
-        id
-    }
-}
-
-/// One reserved callable target belonging to a plain class.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ClassTarget {
-    Ctor { class: ClassId, mangled: String },
-    Init { class: ClassId, mangled: String },
-    Method { class: ClassId, method: String, mangled: String, slot: u32 },
-}
-
-/// Flattened descriptor of one plain class.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ResolvedClass {
-    pub id: ClassId,
-    pub kind: ClassKind,
-    pub name: String,
-    pub name_id: SymbolId,
-    pub parent: Option<ClassId>,
-    pub depth: usize,
-    /// Index into `Checked::program.stmts`.
-    pub stmt: usize,
-    pub span: Span,
-    pub name_span: Span,
-    pub constructor: TargetId,
-    pub constructor_name: String,
-    /// Effective initializer (own or inherited), if any class in the hierarchy defines `init`.
-    pub init: Option<ResolvedInit>,
-    /// Flattened fields in slot order (`fields[i].slot == i as u32`).
-    pub fields: Vec<ResolvedField>,
-    /// Flattened virtual methods in slot order (`methods[i].slot == i as u32`).
-    pub methods: Vec<ResolvedMethod>,
-}
-
-/// Effective `init` entry for a plain class.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ResolvedInit {
-    pub declaring_class: ClassId,
-    pub has_own_init: bool,
-    /// Index into `declaring_class`'s `ClassDecl::methods`.
-    pub method_index: usize,
-    pub target: TargetId,
-    pub mangled: String,
-    pub params: Vec<ParamInfo>,
-    pub span: Span,
-    pub calls_super_init: bool,
-}
-
-/// One flattened field entry of a [`ResolvedClass`].
-#[derive(Clone, Debug, PartialEq)]
-pub struct ResolvedField {
-    pub name: String,
-    pub name_id: SymbolId,
-    pub slot: u32,
-    pub declaring_class: ClassId,
-    /// Index into `declaring_class`'s `ClassDecl::fields`.
-    pub decl_index: usize,
-    pub ty: Type,
-    pub has_init: bool,
-    pub infer: bool,
-    pub span: Span,
-}
-
-/// One flattened virtual method entry of a [`ResolvedClass`].
-#[derive(Clone, Debug, PartialEq)]
-pub struct ResolvedMethod {
-    pub name: String,
-    pub name_id: SymbolId,
-    pub slot: u32,
-    pub declaring_class: ClassId,
-    /// Index into `declaring_class`'s `ClassDecl::methods`.
-    pub method_index: usize,
-    pub target: TargetId,
-    pub mangled: String,
-    pub params: Vec<ParamInfo>,
-    pub ret: Type,
-    pub ret_declared: bool,
-    pub span: Span,
-}
-
-/// Resolved lexical target of a `super.method(...)` or `super.init(...)` call.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SuperTarget {
-    pub caller_class: ClassId,
-    pub parent_class: ClassId,
-    pub declaring_class: ClassId,
-    /// `None` for `super.init(...)`; `Some(slot)` for virtual methods.
-    pub slot: Option<u32>,
-    pub target: TargetId,
-    pub mangled: String,
-}
-
-/// Resolved operand type of an `x is T` / `x is not T` type test.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TypeTestTarget {
-    Any,
-    Int,
-    Float,
-    Bool,
-    Str,
-    Entity,
-    Vec2,
-    VecN(u8),
-    List,
-    Dict,
-    Struct(String),
-    Class(ClassId),
-}
+const BUILTIN_TYPE_NAMES: &[&str] =
+    &["int", "float", "bool", "str", "bytes", "Entity", "Vec2", "Vec3", "Vec4", "Any", "List", "Dict", "Callable"];
 
 #[expect(clippy::wildcard_enum_match_arm, reason = "only class declarations match")]
 fn class_decl(program: &Program, stmt_idx: usize) -> Option<&ClassDecl> {
@@ -238,8 +56,11 @@ impl Checker<'_> {
         for s in &program.scripts {
             self.script_names.insert(s.class.clone());
         }
-        let graph = resolve_hierarchy(program, &mut self.diags);
-        self.class_ok = graph.classes.iter().map(|c| c.hierarchy_ok).collect();
+        let existing_depths: HashMap<ClassId, usize> = self.classes.classes.iter().map(|c| (c.id, c.depth)).collect();
+        let graph = resolve_hierarchy_in(program, self.class_base, &self.classes.by_name, &existing_depths, &mut self.diags);
+        for c in &graph.classes {
+            self.class_ok.push(c.hierarchy_ok);
+        }
         self.class_unresolved =
             graph.classes.iter().filter_map(|c| if c.parent == ParentRes::Unresolved { c.base.clone() } else { None }).collect();
         self.classes.topo_order = graph.topo_order;
@@ -286,6 +107,40 @@ impl Checker<'_> {
         }
     }
 
+    /// Registers `@script` classes in [`ClassTable`] with `ClassKind::Script` so they share
+    /// descriptor emission, field slots and method dispatch without entering module type scope.
+    pub(super) fn collect_script_classes(&mut self, program: &Program) {
+        for (stmt_idx, stmt) in program.stmts.iter().enumerate() {
+            let StmtKind::Class(decl) = &stmt.kind else { continue };
+            if !decl.decorators.iter().any(|d| d.name.name == "script") {
+                continue;
+            }
+            let id = ClassId(crate::num::u32_of(self.classes.classes.len()));
+            let name_id = self.classes.intern(&decl.name.name);
+            let constructor_name = mangle_ctor(&decl.name.name);
+            let constructor = self.classes.alloc_target(ClassTarget::Ctor { class: id, mangled: constructor_name.clone() });
+            self.class_ok.push(true);
+            self.classes.topo_order.push(id);
+            self.classes.script_by_name.insert(decl.name.name.clone(), id);
+            self.classes.classes.push(ResolvedClass {
+                id,
+                kind: ClassKind::Script,
+                name: decl.name.name.clone(),
+                name_id,
+                parent: None,
+                depth: 0,
+                stmt: stmt_idx,
+                span: decl.span,
+                name_span: decl.name.span,
+                constructor,
+                constructor_name,
+                init: None,
+                fields: Vec::new(),
+                methods: Vec::new(),
+            });
+        }
+    }
+
     /// Emits diagnostics for base class names that were not plain, `@script`, `@component` or
     /// `@event` classes (runs after top-level declarations so non-class names are in scope).
     pub(super) fn report_unresolved_bases(&mut self) {
@@ -316,13 +171,14 @@ impl Checker<'_> {
     /// Pass 3a: flatten fields and virtual methods with stable parent slots, check duplicates,
     /// shadowing, collisions, override signatures, `super.init` requirement and §4.2 limits.
     pub(super) fn flatten_classes(&mut self, program: &Program) {
-        if self.classes.is_empty() {
+        if self.classes.classes.len() <= crate::num::usize_of(self.class_base) {
             return;
         }
-        // Visit valid classes in base-before-derived order, then invalid-hierarchy classes so
-        // independent member errors are still reported without following broken parent links.
+        // Visit valid classes declared in this unit in base-before-derived order, then
+        // invalid-hierarchy classes so independent member errors are still reported.
+        let base = crate::num::usize_of(self.class_base);
         let mut order: Vec<ClassId> = self.classes.topo_order.clone();
-        for i in 0..self.classes.classes.len() {
+        for i in base..self.classes.classes.len() {
             let cid = ClassId(crate::num::u32_of(i));
             if !self.class_ok.get(i).copied().unwrap_or(false) {
                 order.push(cid);
@@ -335,7 +191,7 @@ impl Checker<'_> {
     }
 
     fn flatten_one_class(&mut self, program: &Program, cid: ClassId) {
-        let Some((cls_name, stmt_idx, parent_id)) = self.classes.get(cid).map(|c| (c.name.clone(), c.stmt, c.parent)) else {
+        let Some((cls_name, kind, stmt_idx, parent_id)) = self.classes.get(cid).map(|c| (c.name.clone(), c.kind, c.stmt, c.parent)) else {
             return;
         };
         let Some(decl) = class_decl(program, stmt_idx) else { return };
@@ -358,7 +214,9 @@ impl Checker<'_> {
         for (fi, f) in decl.fields.iter().enumerate() {
             let fname = &f.name.name;
             if !own_field_names.insert(fname.clone()) {
-                self.error(f.name.span, format!("field `{fname}` is declared twice in class `{cls_name}`"));
+                if kind == ClassKind::Plain {
+                    self.error(f.name.span, format!("field `{fname}` is declared twice in class `{cls_name}`"));
+                }
                 continue;
             }
             if own_method_names.contains(fname.as_str()) {
@@ -413,14 +271,18 @@ impl Checker<'_> {
 
         for (mi, m) in decl.methods.iter().enumerate() {
             let mname = &m.name.name;
-            for d in &m.decorators {
-                self.error(d.span, format!("`@{}` is not supported on methods", d.name.name));
-            }
-            if let Some(p) = m.params.iter().find(|p| p.name.name == "self") {
-                self.error(p.name.span, "`self` is implicit; do not declare it as a parameter");
+            if kind == ClassKind::Plain {
+                for d in &m.decorators {
+                    self.error(d.span, format!("`@{}` is not supported on methods", d.name.name));
+                }
+                if let Some(p) = m.params.iter().find(|p| p.name.name == "self") {
+                    self.error(p.name.span, "`self` is implicit; do not declare it as a parameter");
+                }
             }
             if !own_methods_seen.insert(mname.clone()) {
-                self.error(m.name.span, format!("method `{mname}` is defined twice in class `{cls_name}`"));
+                if kind == ClassKind::Plain {
+                    self.error(m.name.span, format!("method `{mname}` is defined twice in class `{cls_name}`"));
+                }
                 continue;
             }
             if own_field_names.contains(mname) {
@@ -432,7 +294,7 @@ impl Checker<'_> {
                 continue;
             }
             let params = self.resolve_params(&m.params);
-            if mname == "init" {
+            if mname == "init" && kind == ClassKind::Plain {
                 if let Some(rt) = &m.ret {
                     self.error(rt.span, "`init` cannot declare a return type");
                 }
@@ -452,6 +314,7 @@ impl Checker<'_> {
                     target,
                     mangled,
                     params,
+                    locals: Vec::new(),
                     span: m.name.span,
                     calls_super_init,
                 });
@@ -477,6 +340,7 @@ impl Checker<'_> {
                     existing.target = target;
                     existing.mangled = mangled;
                     existing.span = m.name.span;
+                    existing.locals = Vec::new();
                     if ok {
                         existing.params = params;
                         existing.ret = ret;
@@ -505,6 +369,7 @@ impl Checker<'_> {
                     target,
                     mangled,
                     params,
+                    locals: Vec::new(),
                     ret,
                     ret_declared,
                     span: m.name.span,
@@ -611,8 +476,9 @@ impl Checker<'_> {
     /// Pass 3b: infer `:=` fields once every class signature is registered, then propagate those
     /// inferred types to subclasses in topological order.
     fn infer_class_fields(&mut self, program: &Program) {
+        let base = crate::num::usize_of(self.class_base);
         let mut order: Vec<ClassId> = self.classes.topo_order.clone();
-        for i in 0..self.classes.classes.len() {
+        for i in base..self.classes.classes.len() {
             if !self.class_ok.get(i).copied().unwrap_or(false) {
                 order.push(ClassId(crate::num::u32_of(i)));
             }
@@ -651,10 +517,12 @@ impl Checker<'_> {
         }
     }
 
-    /// Pass 3c: check non-inferred field initializers and all method / `init` bodies.
+    /// Pass 3c: check non-inferred field initializers and all method / `init` bodies declared in
+    /// this compilation unit, recording lowered local layouts on [`ResolvedInit`] and [`ResolvedMethod`].
     pub(super) fn check_class_bodies(&mut self, program: &Program) {
+        let base = crate::num::usize_of(self.class_base);
         let count = self.classes.classes.len();
-        for idx in 0..count {
+        for idx in base..count {
             let cid = ClassId(crate::num::u32_of(idx));
             let Some((stmt_idx, parent_id, fields, init_info, methods)) =
                 self.classes.get(cid).map(|c| (c.stmt, c.parent, c.fields.clone(), c.init.clone(), c.methods.clone()))
@@ -682,14 +550,20 @@ impl Checker<'_> {
                 && init.has_own_init
                 && let Some(m) = decl.methods.get(init.method_index)
             {
-                self.check_method_body(cid, parent_id, m, &init.params, &Type::Any, false, true);
+                let locals = self.check_method_body(cid, parent_id, m, &init.params, &Type::Any, false, true);
+                if let Some(ri) = self.classes.classes.get_mut(idx).and_then(|c| c.init.as_mut()) {
+                    ri.locals = locals;
+                }
             }
             for rm in &methods {
                 if rm.declaring_class != cid {
                     continue;
                 }
                 let Some(m) = decl.methods.get(rm.method_index) else { continue };
-                self.check_method_body(cid, parent_id, m, &rm.params, &rm.ret, rm.ret_declared, false);
+                let locals = self.check_method_body(cid, parent_id, m, &rm.params, &rm.ret, rm.ret_declared, false);
+                if let Some(dst) = self.classes.classes.get_mut(idx).and_then(|c| c.methods.get_mut(crate::num::usize_of(rm.slot))) {
+                    dst.locals = locals;
+                }
             }
         }
     }
@@ -704,11 +578,12 @@ impl Checker<'_> {
         ret: &Type,
         ret_declared: bool,
         is_init: bool,
-    ) {
+    ) -> Vec<LocalInfo> {
         let prev = std::mem::replace(
             &mut self.ctx,
             Ctx { locals: Vec::new(), ret: ret.clone(), ret_declared, in_func: true, loops: 0, current_class: Some(cid) },
         );
+        let prev_narrow = std::mem::take(&mut self.narrowed);
         self.push_scope();
         // Use an out-of-range id so declaring implicit `self` never overwrites AST node 0's side tables.
         let self_ident = Ident { id: ExprId(u32::MAX), name: "self".into(), span: m.name.span };
@@ -733,7 +608,9 @@ impl Checker<'_> {
             self.error(m.name.span, format!("method `{}` may fall off the end without returning a `{}`", m.name.name, self.fmt_type(ret)));
         }
         self.pop_scope();
-        self.ctx = prev;
+        self.narrowed = prev_narrow;
+        let done = std::mem::replace(&mut self.ctx, prev);
+        done.locals
     }
 
     fn check_super_init_call(&mut self, cid: ClassId, parent_id: Option<ClassId>, call_expr: &Expr, args: &[Arg]) {
@@ -826,59 +703,96 @@ impl Checker<'_> {
 
     /// Checks `obj.method(args)` when `obj` has static type `Type::Class(cid)`.
     pub(super) fn call_class_method(&mut self, e: &Expr, callee: &Expr, cid: ClassId, field: &Ident, args: &[Arg]) -> Type {
-        let Some((cname, method, is_field)) = self.classes.get(cid).map(|c| {
+        let Some((cname, kind, method, rf)) = self.classes.get(cid).map(|c| {
             let m = c.methods.iter().find(|m| m.name == field.name).cloned();
-            let f = c.fields.iter().any(|f| f.name == field.name);
-            (c.name.clone(), m, f)
+            let f = c.fields.iter().find(|f| f.name == field.name).cloned();
+            (c.name.clone(), c.kind, m, f)
         }) else {
             self.check_args_loosely(args);
             return Type::Any;
         };
-        let Some(rm) = method else {
-            let msg = if field.name == "init" {
-                "`init` cannot be called directly on an instance".to_string()
-            } else if is_field {
-                format!("`{}` is a field of class `{cname}`, not a method", field.name)
-            } else {
-                format!("class `{cname}` has no method `{}`", field.name)
-            };
-            self.error(field.span, msg);
+        if let Some(rm) = method {
+            self.set_sym(
+                callee.id,
+                Symbol::ClassMethod { class: cid, slot: rm.slot, target: rm.target, declaring_class: rm.declaring_class },
+            );
+            self.set_ty(callee.id, Type::Class(cid));
+            self.check_param_list(e, &format!("{cname}.{}", field.name), &rm.params, args);
+            return rm.ret;
+        }
+        // Callable or dynamic field invocation (`obj.cb(args)`).
+        if let Some(rf) = rf {
+            if matches!(rf.ty, Type::Any | Type::Callable) {
+                self.check_dyn_args(e, args);
+                self.set_sym(callee.id, Symbol::ClassField { class: cid, slot: rf.slot });
+                self.set_ty(callee.id, rf.ty);
+                return Type::Any;
+            }
+            self.error(field.span, format!("`{}` is a field of class `{cname}`, not a method", field.name));
             self.check_args_loosely(args);
             return Type::Any;
+        }
+        // `@script` `self` stays List-compatible (§4.5).
+        if kind == ClassKind::Script && matches!(field.name.as_str(), "push" | "pop" | "remove" | "len" | "copy" | "is_empty") {
+            return self.call_builtin_method(e, callee, &Type::List(Box::new(Type::Any)), field, args);
+        }
+        let msg = if field.name == "init" && kind == ClassKind::Plain {
+            "`init` cannot be called directly on an instance".to_string()
+        } else {
+            format!("class `{cname}` has no method `{}`", field.name)
         };
-        self.set_sym(callee.id, Symbol::ClassMethod { class: cid, slot: rm.slot, target: rm.target, declaring_class: rm.declaring_class });
-        self.set_ty(callee.id, Type::Class(cid));
-        self.check_param_list(e, &format!("{cname}.{}", field.name), &rm.params, args);
-        rm.ret
+        self.error(field.span, msg);
+        self.check_args_loosely(args);
+        Type::Any
     }
 
     /// Checks `obj.field` when `obj` has static type `Type::Class(cid)`.
     pub(super) fn class_field_type(&mut self, e: &Expr, cid: ClassId, field: &Ident, for_assign: bool) -> Type {
-        let Some((cname, rf, is_method)) = self.classes.get(cid).map(|c| {
+        let Some((cname, kind, rf, rm)) = self.classes.get(cid).map(|c| {
             let f = c.fields.iter().find(|f| f.name == field.name).cloned();
-            let m = c.methods.iter().any(|m| m.name == field.name) || field.name == "init";
-            (c.name.clone(), f, m)
+            let m = c.methods.iter().find(|m| m.name == field.name).cloned();
+            (c.name.clone(), c.kind, f, m)
         }) else {
             return Type::Any;
         };
-        match rf {
-            Some(rf) => {
+        match (rf, rm) {
+            (Some(rf), _) => {
                 self.set_sym(e.id, Symbol::ClassField { class: cid, slot: rf.slot });
                 rf.ty
             }
-            None if is_method && for_assign => {
+            (None, Some(_)) if for_assign => {
                 self.error(field.span, format!("cannot assign to method `{}` of class `{cname}`", field.name));
                 Type::Any
             }
-            None if is_method => {
-                self.error(field.span, format!("method `{}` must be called (bound methods are not supported yet)", field.name));
+            (None, None) if field.name == "init" && kind == ClassKind::Plain && for_assign => {
+                self.error(field.span, format!("cannot assign to method `{}` of class `{cname}`", field.name));
                 Type::Any
             }
-            None => {
+            (None, None) if field.name == "init" && kind == ClassKind::Plain => {
+                self.error(field.span, "`init` cannot be bound as a method");
+                Type::Any
+            }
+            (None, Some(rm)) => {
+                self.set_sym(e.id, Symbol::BoundMethod { class: cid, slot: rm.slot, target: rm.target, symbol: rm.name_id });
+                Type::Callable
+            }
+            (None, None) => {
                 self.error(field.span, format!("class `{cname}` has no field `{}`", field.name));
                 Type::Any
             }
         }
+    }
+
+    /// Rejects keyword arguments on dynamic calls and checks each positional argument as `Any`.
+    pub(super) fn check_dyn_args(&mut self, e: &Expr, args: &[Arg]) {
+        for a in args {
+            if let Some(kw) = &a.name {
+                self.error(kw.span, "keyword arguments are not supported in dynamic calls");
+            }
+            let t = self.value_with(&a.value, None);
+            self.coerce(&a.value, &t, &Type::Any);
+        }
+        let _ = e;
     }
 
     /// Shared positional/keyword/default checking for constructors, methods and `super` calls.
@@ -946,53 +860,5 @@ impl Checker<'_> {
         if ok {
             self.calls.insert(e.id, sources);
         }
-    }
-
-    /// Checks `value is T` / `value is not T` (design §4.4).
-    pub(super) fn check_type_test(&mut self, e: &Expr, value: &Expr, target: &TypeExpr) -> Type {
-        self.value_with(value, None);
-        let resolved = match &target.kind {
-            TypeKind::Int => Some(TypeTestTarget::Int),
-            TypeKind::Float => Some(TypeTestTarget::Float),
-            TypeKind::Bool => Some(TypeTestTarget::Bool),
-            TypeKind::Str => Some(TypeTestTarget::Str),
-            TypeKind::Entity => Some(TypeTestTarget::Entity),
-            TypeKind::Vec2 => Some(TypeTestTarget::Vec2),
-            TypeKind::Vec3 => Some(TypeTestTarget::VecN(3)),
-            TypeKind::Vec4 => Some(TypeTestTarget::VecN(4)),
-            TypeKind::Any => Some(TypeTestTarget::Any),
-            TypeKind::List(None) => Some(TypeTestTarget::List),
-            TypeKind::Dict(None) => Some(TypeTestTarget::Dict),
-            TypeKind::List(Some(_)) => {
-                self.error(target.span, "cannot test against parameterized `List[...]` (element types are erased at runtime)");
-                None
-            }
-            TypeKind::Dict(Some(_)) => {
-                self.error(target.span, "cannot test against parameterized `Dict[...]` (element types are erased at runtime)");
-                None
-            }
-            TypeKind::Named(n) => {
-                if let Some(cid) = self.classes.id_of(n) {
-                    Some(TypeTestTarget::Class(cid))
-                } else if let Some(own) = self.own_types.get(n) {
-                    Some(TypeTestTarget::Struct(own.clone()))
-                } else if self.api.struct_type(n).is_some() {
-                    Some(TypeTestTarget::Struct(n.clone()))
-                } else if self.script_names.contains(n) {
-                    self.error(target.span, format!("`@script` class `{n}` cannot be used in a type test"));
-                    None
-                } else if self.lookup(n).is_some() {
-                    self.error(target.span, format!("`{n}` is not a type"));
-                    None
-                } else {
-                    self.error(target.span, format!("unknown type `{n}`"));
-                    None
-                }
-            }
-        };
-        if let Some(t) = resolved {
-            self.type_tests.insert(e.id, t);
-        }
-        Type::Bool
     }
 }

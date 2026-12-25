@@ -120,14 +120,7 @@ fn validate_target_for_module(i: usize, target: &CallTarget, data: &efevm::Modul
         return Err(format!("metadata: target {i} function {} out of range", target.function));
     };
     let is_dyn_sig = fty.params.as_ref() == [ValType::I64, ValType::I64] && fty.results.as_ref() == [ValType::I64];
-    // Before P7 lowers all dynamic targets to `$dyn` trampolines, REPL functions sit directly in
-    // the table as `(i64 × max_args) -> i64` with no context or captures.
-    let is_direct_repl_sig = target.context == ContextKind::None
-        && target.captures == 0
-        && fty.params.len() == usize::from(target.max_args)
-        && fty.params.iter().all(|t| *t == ValType::I64)
-        && fty.results.as_ref() == [ValType::I64];
-    if !is_dyn_sig && !is_direct_repl_sig {
+    if !is_dyn_sig {
         return Err(format!("metadata: target {i} function {} has incompatible signature {fty}", target.function));
     }
     Ok(())

@@ -117,10 +117,6 @@ pub(crate) struct ReplCx<'a> {
     pub session: u64,
     /// Handles interned by `host.intern_str` during this compile.
     pub interned: HashMap<String, u64>,
-    /// Table index of the first function of this input.
-    pub table_base: u32,
-    /// Default values of the session functions of earlier inputs, by name.
-    pub defaults: &'a HashMap<String, Vec<Option<ConstValue>>>,
 }
 
 pub(crate) struct Shared<'a> {

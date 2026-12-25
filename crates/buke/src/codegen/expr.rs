@@ -8,7 +8,7 @@ use crate::check::{ArgSource, Symbol};
 use crate::structs;
 use efevm::ApiType;
 
-impl<'c> FnGen<'_, '_, 'c> {
+impl<'c> FnGen<'_, '_, 'c, '_> {
     // ---- entry points ----------------------------------------------------------------------
 
     /// Generates `e` and converts it to static type `to`.
@@ -46,7 +46,24 @@ impl<'c> FnGen<'_, '_, 'c> {
         let ck = self.ck;
         let locals: &'c [LocalInfo] = match self.body {
             Body::User(i) => &ck.funcs[i].locals,
-            Body::Init { .. } | Body::Frame { .. } | Body::Eval | Body::Script(_) | Body::Provide(_) => &ck.top_locals,
+            Body::ClassInit(cid) => match ck.classes.get(cid).and_then(|c| c.init.as_ref()) {
+                Some(i) => &i.locals,
+                None => &[],
+            },
+            Body::ClassMethod { class, slot: mslot } => {
+                match ck.classes.get(class).and_then(|c| c.methods.get(crate::num::usize_of(mslot))) {
+                    Some(m) => &m.locals,
+                    None => &[],
+                }
+            }
+            Body::Init { .. }
+            | Body::Frame { .. }
+            | Body::Eval
+            | Body::Script(_)
+            | Body::Provide(_)
+            | Body::ClassCtor(_)
+            | Body::ClassFields(_)
+            | Body::Trampoline(_) => &ck.top_locals,
         };
         match locals.get(crate::num::usize_of(slot)) {
             Some(l) => Ok(l),
@@ -154,9 +171,23 @@ impl<'c> FnGen<'_, '_, 'c> {
             ExprKind::Name(_) => {
                 self.span = e.span;
                 match ck.symbol(e.id) {
-                    Some(Symbol::Local(slot)) => self.home_v(*slot),
+                    Some(Symbol::Local(slot)) => {
+                        let hv = self.home_v(*slot)?;
+                        let hty = self.local_info(*slot)?.ty.clone();
+                        let ety = ck.ty(e.id).clone();
+                        if hty != ety && !matches!(ety, Type::Any) { self.coerce(hv, &hty, &ety) } else { Ok(hv) }
+                    }
                     Some(Symbol::Global(g)) => self.global_get(*g),
                     Some(Symbol::Session(name)) => self.session_get(name),
+                    Some(Symbol::Func(i)) => {
+                        let Some(&tid) = self.link.func_targets.get(i) else {
+                            return internal(e.span, "missing dynamic target for function value");
+                        };
+                        let arity = ck.funcs.get(crate::num::usize_of(*i)).map_or(0, |f| crate::num::u16_of(f.params.len()));
+                        let d = self.any()?;
+                        self.b.const_i64(d, abi::box_func(tid.0, arity).cast_signed());
+                        Ok(V::A(d))
+                    }
                     _ => internal(e.span, "unresolved name"),
                 }
             }
@@ -168,8 +199,8 @@ impl<'c> FnGen<'_, '_, 'c> {
             ExprKind::Index(obj, idx) => self.gen_index(e, obj, idx),
             ExprKind::Attr(obj, field) => self.gen_attr(e, obj, field),
             ExprKind::FStr(parts) => self.gen_fstr(e, parts),
-            ExprKind::Super => Err(Diagnostic::error(e.span, "`super` is not compiled yet")),
-            ExprKind::TypeTest { .. } => Err(Diagnostic::error(e.span, "type tests (`is T`) are not compiled yet")),
+            ExprKind::Super => err(e.span, "`super` can only be used in a method call `super.method(...)`"),
+            ExprKind::TypeTest { value, negated, .. } => self.gen_type_test(e, value, *negated),
             ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Null | ExprKind::Error => {
                 internal(e.span, "unexpected literal without a constant value")
             }
@@ -180,6 +211,19 @@ impl<'c> FnGen<'_, '_, 'c> {
     /// a field of an optional struct traps while the struct is absent.
     fn gen_attr(&mut self, e: &Expr, obj: &Expr, field: &Ident) -> CResult<V> {
         let ck = self.ck;
+        match ck.symbol(e.id) {
+            Some(Symbol::ClassField { slot, .. }) => {
+                let recv = self.lower(obj)?.reg(obj.span)?;
+                self.loc(e.span);
+                let val = self.host_any("get_slot", &[HArg::R(recv), HArg::I32(crate::num::i32_of(*slot))])?;
+                let fty = ck.ty(e.id).clone();
+                return self.coerce(V::A(val), &Type::Any, &fty);
+            }
+            Some(Symbol::BoundMethod { .. }) => {
+                return self.gen_bind_method(obj, field);
+            }
+            _ => {}
+        }
         let ot = ck.ty(obj.id).clone();
         let v = self.lower(obj)?;
         self.span = e.span;
@@ -403,6 +447,11 @@ impl<'c> FnGen<'_, '_, 'c> {
                 self.loc(e.span);
                 Ok(V::A(self.host_any("get_item", &[HArg::R(o), HArg::R(kb)])?))
             }
+            Type::Class(cid) if ck.classes.is_script(*cid) => {
+                let i = self.gen_as(idx, &Type::Int)?.reg(e.span)?;
+                self.loc(e.span);
+                Ok(V::A(self.host_any("list_get", &[HArg::R(o), HArg::R(i)])?))
+            }
             _ => {
                 let kb = self.gen_boxed(idx, &Type::Any)?;
                 self.loc(e.span);
@@ -416,20 +465,49 @@ impl<'c> FnGen<'_, '_, 'c> {
     fn gen_call(&mut self, e: &Expr, callee: &Expr, args: &[AstArg]) -> CResult<V> {
         let ck = self.ck;
         self.span = e.span;
+        if ck.super_calls.contains_key(&e.id) {
+            return self.gen_super_call(e, args);
+        }
         match ck.symbol(callee.id) {
             Some(Symbol::Builtin(b)) => self.gen_builtin(e, *b, args),
             Some(Symbol::Method(m)) => self.gen_method(e, callee, *m, args),
+            Some(Symbol::DynMethod { builtin }) => self.gen_dyn_method(e, callee, *builtin, args),
             Some(Symbol::EngineFn { namespace, name }) => self.gen_engine(e, namespace, name, args),
             Some(Symbol::StructType(name)) => self.gen_struct_ctor(e, name, args),
+            Some(Symbol::Class(cid)) => self.gen_class_ctor_call(e, *cid, args),
+            Some(Symbol::ClassMethod { class, slot, target, .. }) => {
+                if let ExprKind::Attr(obj, _) = &callee.kind {
+                    self.gen_virtual_call(e, obj, *class, *slot, *target, args)
+                } else {
+                    internal(e.span, "class method call without receiver")
+                }
+            }
+            Some(Symbol::ClassField { slot, .. }) => {
+                if let ExprKind::Attr(obj, _) = &callee.kind {
+                    let recv = self.lower(obj)?.reg(obj.span)?;
+                    self.loc(e.span);
+                    let f = self.host_any("get_slot", &[HArg::R(recv), HArg::I32(crate::num::i32_of(*slot))])?;
+                    self.gen_dyn_call_from_recv(e, f, args)
+                } else {
+                    internal(e.span, "class field call without receiver")
+                }
+            }
             Some(Symbol::Func(i)) => self.gen_user_call(e, crate::num::usize_of(*i), args),
             Some(Symbol::Session(name)) => self.gen_session_call(e, name, args),
-            _ => internal(e.span, "unresolved callee"),
+            Some(Symbol::Local(_) | Symbol::Global(_) | Symbol::BoundMethod { .. }) | None => {
+                if matches!(ck.ty(callee.id), Type::Any | Type::Callable) {
+                    self.gen_dyn_call_expr(e, callee, args)
+                } else {
+                    internal(e.span, "unresolved callee")
+                }
+            }
+            Some(Symbol::Namespace(_) | Symbol::Const(_)) => internal(e.span, "unresolved callee"),
         }
     }
 
     /// The boxed arguments of a call whose argument mapping the checker recorded.
     #[expect(clippy::indexing_slicing, reason = "indices were produced from this list, or it was sized to match")]
-    fn mapped_args(&mut self, e: &Expr, args: &[AstArg], params: &[crate::check::ParamInfo]) -> CResult<Vec<u16>> {
+    pub(super) fn mapped_args(&mut self, e: &Expr, args: &[AstArg], params: &[crate::check::ParamInfo]) -> CResult<Vec<u16>> {
         let ck = self.ck;
         let Some(sources) = ck.calls.get(&e.id) else {
             return internal(e.span, "call without a recorded argument mapping");
@@ -461,58 +539,6 @@ impl<'c> FnGen<'_, '_, 'c> {
         self.loc(e.span);
         let d = self.call_func(crate::num::u32_of(i), &regs)?;
         self.coerce(V::A(d), &Type::Any, &f.ret)
-    }
-
-    fn gen_session_call(&mut self, e: &Expr, name: &str, args: &[AstArg]) -> CResult<V> {
-        let ck = self.ck;
-        let regs = if ck.calls.contains_key(&e.id) {
-            let params: &[crate::check::ParamInfo] = match ck.funcs.iter().rev().find(|f| f.name == name) {
-                Some(f) => &f.params,
-                None => &[],
-            };
-            self.mapped_args(e, args, params)?
-        } else {
-            let mut regs = Vec::new();
-            for a in args {
-                let t = ck.ty(a.value.id).clone();
-                regs.push(self.gen_boxed(&a.value, &t)?);
-            }
-            let defaults: Vec<Option<ConstValue>> = self.sh.repl.as_ref().and_then(|r| r.defaults.get(name).cloned()).unwrap_or_default();
-            for i in args.len()..defaults.len() {
-                match defaults.get(i).cloned().flatten() {
-                    Some(c) => regs.push(self.boxed_const(&c)?),
-                    None => return err(e.span, format!("missing argument {} in the call to `{name}`", i.saturating_add(1))),
-                }
-            }
-            regs
-        };
-        self.loc(e.span);
-        let (s, k) = self.session_regs(name)?;
-        self.session_check(s, k)?;
-        let f = self.host_any("get_item", &[HArg::R(s), HArg::R(k)])?;
-        let m = self.mark();
-        // must be a function reference with the right arity
-        let l = self.defer(TrapKind::Code(abi::TRAP_NOT_CALLABLE), 0, 0);
-        let k48 = self.c64(48)?;
-        let t = self.bin(Op::I64ShrU, f, k48)?;
-        let c = self.c64(i64::from(abi::TAG_FUNC))?;
-        let ne = self.bin(Op::I64Ne, t, c)?;
-        self.b.br_if(ne, l);
-        let l = self.defer(TrapKind::Code(abi::TRAP_WRONG_ARITY), 0, 0);
-        let k32 = self.c64(32)?;
-        let a = self.bin(Op::I64ShrU, f, k32)?;
-        let mask = self.c64(0xFFFF)?;
-        let a = self.bin(Op::I64And, a, mask)?;
-        let n = self.c64(crate::num::i64_of(regs.len()))?;
-        let ne = self.bin(Op::I64Ne, a, n)?;
-        self.b.br_if(ne, l);
-        let m32 = self.c64(0xFFFF_FFFF)?;
-        let idx = self.bin(Op::I64And, f, m32)?;
-        self.loc(e.span);
-        let d = self.call_table(idx, &regs)?;
-        let _ = m;
-        let ret = ck.ty(e.id).clone();
-        self.coerce(V::A(d), &Type::Any, &ret)
     }
 
     fn gen_engine(&mut self, e: &Expr, ns: &str, name: &str, args: &[AstArg]) -> CResult<V> {

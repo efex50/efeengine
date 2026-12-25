@@ -468,7 +468,7 @@ fn validate_decoded_for_module_checks_digest_roots_targets_and_required_imports(
     m.targets[0].function = 3;
     assert!(validate_for_module(&m, &mod_bad_sig).unwrap_err().contains("incompatible signature"));
 
-    // Receiver context requires DYN_SIG `(i64, i64) -> i64`, while `(i64) -> i64` must be rejected.
+    // Every dynamic target (regardless of context kind) requires DYN_SIG `(i64, i64) -> i64`.
     let mut md_one_arg = module.data().clone();
     md_one_arg.functions[0].type_idx = 0;
     let mod_one_arg = Module::new(md_one_arg).unwrap();
@@ -476,5 +476,5 @@ fn validate_decoded_for_module_checks_digest_roots_targets_and_required_imports(
     m.targets[0] = CallTarget { function: 2, min_args: 1, max_args: 1, context: ContextKind::Receiver, captures: 0 };
     assert!(validate_for_module(&m, &mod_one_arg).unwrap_err().contains("incompatible signature"));
     m.targets[0] = CallTarget { function: 2, min_args: 1, max_args: 1, context: ContextKind::None, captures: 0 };
-    assert!(validate_for_module(&m, &mod_one_arg).is_ok());
+    assert!(validate_for_module(&m, &mod_one_arg).unwrap_err().contains("incompatible signature"));
 }

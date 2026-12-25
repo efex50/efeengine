@@ -5,7 +5,7 @@ use crate::abi;
 use crate::ast::Arg as AstArg;
 use crate::check::{Builtin, Method};
 
-impl FnGen<'_, '_, '_> {
+impl FnGen<'_, '_, '_, '_> {
     // ---- built-ins -----------------------------------------------------------------------------
 
     #[expect(clippy::indexing_slicing, reason = "the arity was checked before the arguments are indexed")]
@@ -139,7 +139,7 @@ impl FnGen<'_, '_, '_> {
                         self.release(m);
                         return Ok(V::I(d));
                     }
-                    Type::Any | Type::Void | Type::Class(_) => None,
+                    Type::Any | Type::Void | Type::Class(_) | Type::Callable => None,
                 };
                 match code {
                     Some(c) => Ok(V::I(self.c64(i64::from(c))?)),

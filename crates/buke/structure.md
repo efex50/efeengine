@@ -31,17 +31,21 @@ crates/buke/
 │   ├── lexer/               # indentation-aware lexer (`mod.rs`: tokens and main scanner; `fstr.rs`: f-string scanning; `tests.rs`)
 │   ├── ast.rs               # syntax tree types (including `ClassDecl.base`, `ExprKind::Super`, `ExprKind::TypeTest`)
 │   ├── parser/              # error-recovering parser (keeps going after a bad statement and reports every error it finds) (`mod.rs`: state and recovery; `stmt.rs`: statements, `class A(B):`; `expr.rs`: expressions, `super`, `is`/`is not` type tests)
-│   ├── class/               # class passes before checking (`mod.rs`: dispatch and tests; `plain.rs`: plain-class hierarchy, cycle/depth checks and limits; `script.rs`: `@script` to plain functions; `record.rs`: `@component`/`@event` to records; `provide.rs`: `@provide` signatures)
+│   ├── class/               # class passes before checking (`mod.rs`: dispatch and tests; `plain.rs`: plain-class hierarchy, cycle/depth checks, limits and REPL `resolve_hierarchy_in`; `script.rs`: `@script` validation kept as `StmtKind::Class`; `record.rs`: `@component`/`@event` to records; `provide.rs`: `@provide` signatures)
 │   ├── mod_decls.rs         # a mod's declarations: augmented API index, section 13 interface, `meta.component` records
 │   ├── structs.rs           # engine structs as scalar-replaced value types; the 1 KiB marshal scratch; validated `ValueLayout` builders (`checked_lane_count`, `synthetic_value_layouts`, `value_layout_of_desc`, `value_layout_of`, `value_layouts_of`) enforcing `MAX_VALUE_LANES` before expansion
-│   ├── check/                # resolver and gradual type checker (`Checked`); REPL `SessionEnv` (names and types that survive between inputs) (`mod.rs`, `types.rs`, `classes.rs`: `ClassTable`, flattening, overrides, `super`, `is T`; `fold.rs`, `stmt.rs`, `expr.rs`, `call.rs`)
+│   ├── check/                # resolver and gradual type checker (`Checked`); REPL `SessionEnv` (names, types and append-only `ClassTable` across inputs) (`mod.rs`, `types.rs`: `Type::Callable`, `Symbol::BoundMethod`, `Symbol::DynMethod`, `Checked::value_funcs`; `class_table.rs`: `ClassTable` and resolved descriptors; `classes.rs`: flattening, overrides, `super`; `type_test.rs`: `is T`/`is not T` and local narrowing; `fold.rs`, `stmt.rs`, `expr.rs`, `call.rs`)
 │   ├── compile.rs           # `compile` / `compile_with(.., CompileOptions { mod_id }) -> CompiledBuke { module, roots, metadata, components }`; exports `init`, `frame`, one per `@script` class
 │   ├── repl.rs              # `ReplCompiler`, `ReplHost`, `ReplUnit { module, roots, metadata, export }`: the append-only session module
 │   └── codegen/
 │       ├── mod.rs           # `FnGen` core, two register pools, root maps recorded at every call site
 │       ├── shared.rs        # `TypeTable`, `ImportSet`, `StrPool`, `ReplCx`, `Shared` (append-only `symbols` and `layouts` interning)
-│       ├── entry.rs         # function driver and entry-point lowering (`user`, `init`, `frame`, `@script`, `@provide`, REPL eval)
-│       ├── expr.rs          # expression lowering
+│       ├── link.rs          # pre-emission `LinkPlan` fixing all function, trampoline and table IDs before probe/emit passes; `ABS_FUNC_FLAG` for prior REPL classes
+│       ├── classes.rs       # `ClassDesc` emission, constructors (`Class$$new`, REPL `Class$$fields`), `init`, methods, `super`, `bind_method`, `is T`/`is not T`, class/callable coercions and `@script`-as-`List` checks
+│       ├── dispatch.rs      # uniform `DYN_SIG = (i64, i64) -> i64` `$dyn` trampolines, caller lowering steps 1-7 (`resolve_call` / `resolve_attr_call`), virtual dispatch and `Any` receiver dispatch
+│       ├── place.rs         # writable `Place` lowering for boxed values, class fields (`set_slot`) and dynamic instance/value chains (`set_attr` / `with_attr`)
+│       ├── entry.rs         # function driver and entry-point lowering (`user`, `init`, `frame`, `@script`, `@provide`, REPL eval, class bodies, trampolines) with raw arrival registers kept outside root maps
+│       ├── expr.rs          # expression lowering (including narrowed local reads, function-name values, `get_slot`, bound methods, `is T`)
 │       ├── fstr.rs          # f-string and value-formatting lowering
 │       ├── call.rs          # built-in and method call lowering
 │       ├── stmt.rs          # statement lowering (`if`, `while`, `for`, `match`, `return`)
@@ -57,7 +61,7 @@ crates/buke/
     ├── b2_d3_d4.rs          # B2: `@component` and `@event`
     ├── b2_d5.rs             # B2: `@provide` wrappers and the section 13 interface
     ├── fstring.rs           # f-strings: lexer/parser/checker diagnostics, escapes, nesting, format specs, balanced joins, `@script`, REPL
-    ├── classes_frontend.rs  # P5: plain class parsing, inheritance cycles/limits, overrides, stable parent slots, `super` lexical target, type tests, forged metadata layout checks
+    ├── classes_frontend.rs  # P5/P7: plain class parsing, inheritance cycles/limits, overrides, stable parent slots, `super` lexical target, type tests, compile checks
     └── repl.rs              # REPL sessions: late binding through the session Dict, state across inputs
 ```
 
@@ -80,5 +84,5 @@ Each is a diagnostic. Nesting of blocks, brackets, prefix operators, `**` and ty
 - wasm check: `cargo check -p buke --target wasm32-unknown-unknown`.
 
 ## Notes
-- The language is at milestone B2 of the phased plan in `buke/buke_lang_en.md` (section 7), plus the B3.2 class frontend (`class A(B):`, `super.method(...)`, `is`/`is not` type tests, `ClassTable` resolution and metadata prefix validation); plain class and type-test codegen are not implemented yet (P7), nor are closures or coroutines (B3-B5); `@provide` takes scalars and `str` and returns scalars.
+- Plain classes, single inheritance, virtual dispatch, `super`, typed/default/nullable fields, bound methods, capture-free top-level function values, `DYN_SIG = (i64, i64) -> i64` trampolines, `Any` receiver dispatch, `is`/`is not` tests with local narrowing, descriptor-based `@script` (`HeapObj::ScriptInstance` List-compatibility) and append-only REPL class/target redefinition are implemented (P7). Closures (`fn` expressions, captures), `bytes` and coroutines remain for P8–P12; `@provide` takes scalars and `str` and returns scalars.
 - Compiled code runs on the `efevm` interpreter and on `efevm-jit` without changes, since the bytecode is an ordinary `.efvm` module.
