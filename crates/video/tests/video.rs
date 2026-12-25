@@ -571,7 +571,7 @@ fn bench_1080p30_av1_decode() {
         }
     }
 
-    for threads in [1_u32, 2, 4] {
+    for threads in [1_u32, 2, 4, 8] {
         let mut dec = Av1Decoder::new(threads, default_range, default_matrix).expect("Av1Decoder::new");
         let mut out = Vec::with_capacity(packets.len());
         let start = Instant::now();

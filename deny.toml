@@ -19,7 +19,7 @@ allow = [
     "BSD-2-Clause",
     "BSD-3-Clause",
     "BSL-1.0",      # clipboard-win, error-code (Windows clipboard)
-    "CC0-1.0",      # to_method (under rav1d-safe); a public-domain dedication
+    "CC0-1.0",      # to_method (under rav1d); a public-domain dedication
     "ISC",          # libloading
     "0BSD",         # doctest-file, recvmsg
     "Unicode-3.0",  # unicode-ident's tables

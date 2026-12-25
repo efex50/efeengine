@@ -8,6 +8,8 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods, clippy::disallowed_types))]
 // A panic takes the game down: handle the case, or `expect` with the invariant named.
 #![cfg_attr(not(test), deny(clippy::unwrap_used))]
+// All unsafe FFI lives in `av1::ffi`, which explicitly opts in.
+#![deny(unsafe_code)]
 
 pub mod audio_stream;
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
