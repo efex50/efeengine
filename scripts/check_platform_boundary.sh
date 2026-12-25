@@ -11,7 +11,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 exec python3 -I - "$root" "$@" <<'PY'
 import os, pathlib, re, subprocess, sys
 
-GUARDED = ["core", "audio", "video", "ui", "world-ui", "multiplayer", "storage"]
+GUARDED = ["core", "audio", "video", "ui", "world-ui", "render3d", "multiplayer", "storage"]
 
 # Matched against full paths, after resolving the first segment through the file's `use`s.
 PATH_RULES = [
