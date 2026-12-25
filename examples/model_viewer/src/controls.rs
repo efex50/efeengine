@@ -14,11 +14,17 @@ pub struct Controls {
     pub fallback_ui: bool,
     /// No panel (`ui=none`): the frame is then the same natively and in a browser, whose fonts differ.
     pub panel: bool,
+    /// The sun casts shadows (`shadows=off`).
+    pub shadows: bool,
+    /// The cube map sky is drawn (`sky=off`).
+    pub sky: bool,
+    /// Radians the camera starts turned about the table.
+    pub yaw: f32,
 }
 
 impl Default for Controls {
     fn default() -> Self {
-        Self { freeze: None, fetch: FETCHED.to_owned(), fallback_ui: false, panel: true }
+        Self { freeze: None, fetch: FETCHED.to_owned(), fallback_ui: false, panel: true, shadows: true, sky: true, yaw: 0.0 }
     }
 }
 
@@ -31,6 +37,9 @@ impl Controls {
             fetch: get("fetch").unwrap_or(default.fetch),
             fallback_ui: get("ui").is_some_and(|v| v == "fallback" || v == "none"),
             panel: get("ui").is_none_or(|v| v != "none"),
+            shadows: get("shadows").is_none_or(|v| v != "off"),
+            sky: get("sky").is_none_or(|v| v != "off"),
+            yaw: get("yaw").and_then(|v| v.parse().ok()).filter(|v: &f32| v.is_finite()).unwrap_or(default.yaw),
         }
     }
 

@@ -1,19 +1,20 @@
 //! What the viewer puts on screen through an offscreen engine's real frame, on Vulkan and on GL:
-//! fixed samples of the frozen scene, the order of the layers, culled counts, and shapes at
-//! square, wide and portrait sizes. A backend without an adapter is skipped. The browser half is
+//! fixed samples of the frozen scene, the order of the layers, culled counts, shapes at square,
+//! wide and portrait sizes, where the shadows fall and that the sky is fixed in the world, behind
+//! everything. A backend without an adapter is skipped. The browser half is
 //! `web/run.mjs`.
 #![cfg(not(target_arch = "wasm32"))]
 
 use std::process::Command;
 
 use efeengine_core::capture::{self, CaptureConfig};
-use efeengine_core::glam::Quat;
+use efeengine_core::glam::{Mat4, Quat};
 use efeengine_core::prelude::*;
 use efeengine_core::render::OffscreenGpu;
 use efeengine_render3d::contract::{MaterialAsset, ModelAsset, ModelNode, ModelPart};
 use efeengine_render3d::{Assets3D, Diagnostics, Render3DPlugin, fixtures};
 use efeengine_ui::UiTree;
-use model_viewer::{Controls, Orbit};
+use model_viewer::{Controls, Orbit, sky};
 
 const CHILD: &str = "EFE_VIEWER_PIXELS_CHILD";
 
@@ -72,12 +73,13 @@ fn viewer(size: (u32, u32)) -> Engine {
 
 /// Name, spot, expected colour, tolerance per channel (4 for flat colours, 8 for lit ones).
 const SAMPLES: &[(&str, u32, u32, [u8; 3], u8)] = &[
-    ("clear colour", 600, 60, [33, 39, 53], 4),
-    ("lit ground", 312, 372, [80, 73, 66], 8),
-    ("red sphere", 280, 296, [244, 65, 56], 8),
-    ("blue sphere", 404, 232, [62, 92, 176], 8),
-    ("normal-mapped panel", 283, 200, [50, 113, 100], 8),
-    ("unlit lamp marker", 248, 231, [255, 225, 149], 4),
+    ("sky", 600, 60, [89, 111, 147], 8),
+    ("lit ground", 265, 337, [183, 170, 155], 8),
+    ("red sphere", 275, 270, [246, 78, 68], 8),
+    ("blue sphere", 411, 225, [45, 75, 155], 8),
+    ("chrome sphere under the sky", 400, 267, [76, 92, 124], 8),
+    ("normal-mapped panel", 262, 172, [52, 121, 109], 8),
+    ("unlit lamp marker", 247, 222, [255, 225, 149], 4),
     ("translucent sprite over the ground", 385, 328, [203, 74, 136], 4),
     ("debug line over the sprite", 385, 341, [26, 255, 26], 4),
     ("UI panel", 215, 100, [37, 42, 52], 4),
@@ -95,7 +97,7 @@ fn samples_and_order(backend: &str) {
         .collect();
     assert!(wrong.is_empty(), "{backend}: {wrong:#?}");
     // the fetched crystal's teal stripes on the crate, and the world label's white over the sphere
-    let teal = shot.count(300..345, 165..205, |[r, g, b]| r < 60 && g > 150 && b > 120);
+    let teal = shot.count(300..345, 165..205, |[r, g, b]| r < 20 && g > 90 && b > 70);
     assert!(teal > 40, "fetched model: {teal} pixels");
     let label = shot.count(315..480, 280..298, |c| c.iter().all(|&v| v > 235));
     assert!(label > 100, "world label: {label} pixels");
@@ -158,7 +160,151 @@ fn shapes(backend: &str) {
     }
 }
 
+/// The camera of a [`scene`] shot, to say where things of the world are on screen.
+struct Projection {
+    rotation: Quat,
+    eye: Vec3,
+    size: Vec2,
+    /// Tangent of half the vertical field of view.
+    half: f32,
+}
+
+impl Projection {
+    fn new(yaw: f32) -> Self {
+        let orbit = Orbit::default();
+        let rotation = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-orbit.pitch);
+        let half = (Camera::perspective_3d().fov_y * 0.5).tan();
+        Self { rotation, eye: orbit.target + rotation * (Vec3::Z * orbit.distance), size: vec2(640.0, 480.0), half }
+    }
+
+    /// Pixel and depth in front of the camera.
+    fn pixel(&self, world: Vec3) -> (Vec2, f32) {
+        let view = Mat4::from_rotation_translation(self.rotation, self.eye).inverse().transform_point3(world);
+        let aspect = self.size.x / self.size.y;
+        let ndc = vec2(view.x / aspect, view.y) / (-view.z * self.half);
+        (vec2(ndc.x + 1.0, 1.0 - ndc.y) * 0.5 * self.size, -view.z)
+    }
+
+    /// The direction seen through the centre of pixel `(x, y)`.
+    fn ray(&self, x: u32, y: u32) -> Vec3 {
+        let ndc = vec2(x as f32 + 0.5, y as f32 + 0.5) / self.size * vec2(2.0, -2.0) + vec2(-1.0, 1.0);
+        (self.rotation * vec3(ndc.x * self.half * self.size.x / self.size.y, ndc.y * self.half, -1.0)).normalize()
+    }
+}
+
+/// The frozen 3D scene without the panel. `clear` shows what is behind everything when the sky is
+/// off.
+fn scene(backend: &str, controls: Controls, clear: Option<[f32; 4]>) -> Shot {
+    let mut e = engine((640, 480));
+    model_viewer::install_with(&mut e, &Controls { freeze: Some(1.5), fallback_ui: true, panel: false, ..controls });
+    if let Some(clear) = clear {
+        for camera in &mut e.world_mut().query::<&mut Camera>() {
+            camera.clear_color = clear;
+        }
+    }
+    shoot(&mut e, backend)
+}
+
+/// Where the turntable's `local` point is at the frozen time.
+fn turned(local: Vec3) -> Vec3 {
+    Quat::from_rotation_y(0.75) * local
+}
+
+const RED: Vec3 = Vec3::new(-1.2, 0.3, 0.6);
+const GOLD: Vec3 = Vec3::new(-0.45, 0.3, 1.2);
+const CHROME: Vec3 = Vec3::new(0.45, 0.3, 1.2);
+
+fn brightness(c: [u8; 3]) -> i32 {
+    c.iter().map(|&v| i32::from(v)).sum()
+}
+
+/// The shadows only darken, and they darken the ground where the sun's direction says.
+fn shadows(backend: &str) {
+    let on = scene(backend, Controls::default(), None);
+    let off = scene(backend, Controls { shadows: false, ..Controls::default() }, None);
+    let mut darker = 0;
+    for y in 0..480 {
+        for x in 0..640 {
+            let (a, b) = (on.at(x, y), off.at(x, y));
+            assert!(a.iter().zip(b).all(|(&a, b)| a <= b.saturating_add(2)), "shadows brighten ({x}, {y}): {b:?} -> {a:?}");
+            darker += usize::from(brightness(b) - brightness(a) > 12);
+        }
+    }
+    assert!(darker > 1500, "{darker} pixels in shadow");
+
+    let view = Projection::new(0.0);
+    let sun = sky::sun_rotation() * Vec3::Z;
+    let cast = |p: Vec3| p - sun * (p.y / sun.y);
+    // the far half of each sphere's shadow, which the sphere itself does not hide
+    let beyond = |centre: Vec3| {
+        let ground = cast(centre);
+        ground + (ground - vec3(centre.x, 0.0, centre.z)) * 0.6
+    };
+    let spots = [
+        ("red sphere", beyond(turned(RED))),
+        ("gold sphere", beyond(turned(GOLD))),
+        ("cube", cast(vec3(0.0, 0.7, 0.0))),
+        ("panel", cast(turned(vec3(0.0, 0.7, -1.4)))),
+    ];
+    for (name, spot) in spots {
+        let (at, _) = view.pixel(spot);
+        let (x, y) = (at.x as u32, at.y as u32);
+        let (a, b) = (on.at(x, y), off.at(x, y));
+        assert!(brightness(b) - brightness(a) > 25, "no shadow of the {name} at ({x}, {y}): {b:?} -> {a:?}");
+    }
+}
+
+/// The sky is painted on the world: what is seen through a pixel is the cube map's colour in that
+/// direction, however the camera is turned. It shows only where nothing else is, except that the
+/// metals take their colour from it.
+fn sky_stays(backend: &str) {
+    let magenta = Some([1.0, 0.0, 1.0, 1.0]);
+    let encode = |c: f32| {
+        let c = c.clamp(0.0, 1.0);
+        ((if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }) * 255.0).round() as u8
+    };
+    let mut seen = Vec::new();
+    for yaw in [0.0, 0.9, 2.6] {
+        let on = scene(backend, Controls { yaw, ..Controls::default() }, magenta);
+        let off = scene(backend, Controls { yaw, sky: false, ..Controls::default() }, magenta);
+        let view = Projection::new(yaw);
+        let metals = [GOLD, CHROME].map(|c| {
+            let (centre, depth) = view.pixel(turned(c));
+            (centre, 0.3 / (depth * view.half) * view.size.y * 0.5 + 3.0)
+        });
+        let (mut background, mut worst) = (0, 0);
+        for y in 0..480 {
+            for x in 0..640 {
+                let (a, b) = (on.at(x, y), off.at(x, y));
+                if b == [255, 0, 255] {
+                    background += 1;
+                    // silhouettes aside: every eighth pixel
+                    if x % 8 == 0 && y % 8 == 0 {
+                        let want = sky::colour(view.ray(x, y)).to_array().map(encode);
+                        worst = worst.max(a.iter().zip(want).map(|(&a, w)| a.abs_diff(w)).max().unwrap());
+                    }
+                } else if a != b {
+                    let at = vec2(x as f32, y as f32);
+                    assert!(metals.iter().any(|&(c, r)| c.distance(at) <= r), "yaw {yaw}: the sky changes ({x}, {y}): {b:?} -> {a:?}");
+                }
+            }
+        }
+        assert!(background > 100_000, "yaw {yaw}: {background} pixels of sky");
+        assert!(worst <= 14, "yaw {yaw}: the sky is off by {worst} from its cube map");
+        println!("sky at yaw {yaw}: {background} pixels, at most {worst} from the cube map's source");
+        // the sky's blue in the polished metal
+        let (centre, _) = view.pixel(turned(CHROME));
+        let (x, y) = (centre.x as u32, centre.y as u32 + 4);
+        let (a, b) = (on.at(x, y), off.at(x, y));
+        assert!(a[2] > b[2].saturating_add(30), "yaw {yaw}: chrome {b:?} -> {a:?}");
+        seen.push((0..640).step_by(40).map(|x| on.at(x, 30)).collect::<Vec<_>>());
+    }
+    assert!(seen[0] != seen[1] && seen[1] != seen[2], "the sky does not turn with the camera");
+}
+
 fn check(backend: &str) {
+    shadows(backend);
+    sky_stays(backend);
     samples_and_order(backend);
     culling(backend);
     shapes(backend);

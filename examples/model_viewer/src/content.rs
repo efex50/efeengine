@@ -15,7 +15,9 @@ const SPHERE: u32 = 1;
 const GROUND: u32 = 2;
 const PANEL: u32 = 3;
 
-const GROUND_SIZE: Vec3 = Vec3::new(3.6, 0.2, 3.6);
+/// Ten checker tiles a side, wide enough for the shadows of what stands on it.
+const GROUND_SIZE: Vec3 = Vec3::new(4.5, 0.2, 4.5);
+const CHECKER_SPAN: f32 = 3.6;
 const PANEL_SIZE: Vec3 = Vec3::new(1.8, 1.5, 0.15);
 const TEXTURE_SIZE: u32 = 128;
 
@@ -79,7 +81,7 @@ pub fn turntable() -> ModelAsset {
     let texture = |image| Some(TextureRef { image, sampler: linear });
     let ground = MaterialAsset { base_image: texture(0), ..material([0.8, 0.8, 0.8], 0.0, 0.85) };
     let wood = MaterialAsset { base_image: texture(0), ..material([0.9, 0.45, 0.15], 0.0, 0.6) };
-    let panel = MaterialAsset { normal_image: texture(1), ..material([0.15, 0.5, 0.45], 0.2, 0.35) };
+    let panel = MaterialAsset { normal_image: texture(1), ..material([0.15, 0.5, 0.45], 0.0, 0.35) };
     let still = Quat::IDENTITY;
     let ball = |base, metallic, roughness, x: f32, z: f32| {
         (SPHERE, material(base, metallic, roughness), Vec3::new(x, 0.3, z), still, Vec3::splat(0.6))
@@ -87,14 +89,14 @@ pub fn turntable() -> ModelAsset {
     let objects = vec![
         (GROUND, ground, Vec3::new(0.0, -0.1, 0.0), still, GROUND_SIZE),
         (CUBE, wood, Vec3::new(0.0, 0.4, 0.0), Quat::from_rotation_y(0.5), Vec3::splat(0.8)),
-        (PANEL, panel, Vec3::new(0.0, 0.75, -1.45), still, PANEL_SIZE),
+        (PANEL, panel, Vec3::new(0.0, 0.75, -1.4), still, PANEL_SIZE),
         ball([0.8, 0.05, 0.05], 0.0, 0.3, -1.2, 0.6),
-        // no sky surrounds the metals: rough enough that the sun and the lamp cover them
-        ball([1.0, 0.76, 0.28], 0.3, 0.38, -0.45, 1.2),
-        ball([0.95, 0.95, 0.97], 0.4, 0.45, 0.45, 1.2),
+        // metals: no colour of their own but what the sky and the lights give them
+        ball([1.0, 0.66, 0.16], 0.7, 0.42, -0.45, 1.2),
+        ball([0.95, 0.95, 0.97], 0.8, 0.3, 0.45, 1.2),
         ball([0.1, 0.2, 0.8], 0.0, 0.8, 1.2, 0.6),
     ];
-    let geometries = vec![fixtures::cube(), fixtures::sphere(48, 24), slab(GROUND_SIZE, GROUND_SIZE.x), slab(PANEL_SIZE, PANEL_SIZE.x)];
+    let geometries = vec![fixtures::cube(), fixtures::sphere(48, 24), slab(GROUND_SIZE, CHECKER_SPAN), slab(PANEL_SIZE, PANEL_SIZE.x)];
     single_model(objects, geometries, vec![checker(), studs()])
 }
 

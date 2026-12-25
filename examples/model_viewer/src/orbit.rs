@@ -3,11 +3,14 @@
 use efeengine_core::glam::Quat;
 use efeengine_core::input::{InputEventKind, TouchPhase};
 use efeengine_core::prelude::*;
+use efeengine_render3d::Render3DSettings;
 
 /// Radians per physical pixel of drag.
 const TURN: f32 = 0.008;
 const PITCH: (f32, f32) = (-0.1, 1.45);
 const DISTANCE: (f32, f32) = (2.5, 20.0);
+/// How far from the target the table and what stands on it reach.
+const SCENE_RADIUS: f32 = 3.6;
 
 /// Resource.
 #[derive(Debug)]
@@ -23,7 +26,7 @@ pub struct Orbit {
 
 impl Default for Orbit {
     fn default() -> Self {
-        Self { target: vec3(0.0, 0.35, 0.0), yaw: 0.0, pitch: 0.45, distance: 6.0, fingers: Vec::new() }
+        Self { target: vec3(0.0, 0.35, 0.0), yaw: 0.0, pitch: 0.4, distance: 6.0, fingers: Vec::new() }
     }
 }
 
@@ -41,10 +44,15 @@ impl Orbit {
         }
     }
 
-    /// Where the camera goes. A narrow (portrait) window moves it back so the model still fits.
+    /// How far back the camera stands: a narrow (portrait) window moves it so the model still fits.
+    fn standoff(&self, aspect: f32) -> f32 {
+        self.distance / aspect.clamp(0.4, 1.0)
+    }
+
+    /// Where the camera goes.
     pub fn pose(&self, aspect: f32) -> Transform3D {
         let rotation = Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(-self.pitch);
-        let distance = self.distance / aspect.clamp(0.4, 1.0);
+        let distance = self.standoff(aspect);
         let mut pose = Transform3D::from_position(self.target + rotation * (Vec3::Z * distance));
         pose.set_rotation(rotation);
         pose
@@ -90,11 +98,18 @@ pub fn orbit_camera(cx: &mut Ctx<'_>) {
     orbit.zoom(1.1_f32.powf(input.wheel().1));
 
     let (w, h) = cx.window.size;
-    let pose = orbit.pose(if h == 0 { 1.0 } else { w as f32 / h as f32 });
+    let aspect = if h == 0 { 1.0 } else { w as f32 / h as f32 };
+    let pose = orbit.pose(aspect);
+    // The one shadow map covers the view up to here: no farther than the table, so its texels stay
+    // small at any zoom.
+    let reach = orbit.standoff(aspect) + SCENE_RADIUS;
     for (camera, transform) in &mut cx.world.query::<(&Camera, &mut Transform3D)>() {
         if camera.kind == Camera::PERSPECTIVE {
             *transform = pose;
         }
+    }
+    if let Some(settings) = cx.resources.get_mut::<Render3DSettings>() {
+        settings.frame.shadows.distance = reach;
     }
 }
 
