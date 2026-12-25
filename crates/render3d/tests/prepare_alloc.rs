@@ -1,0 +1,64 @@
+//! Its own test binary: it replaces the global allocator to count.
+
+mod prepare_common;
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+
+use efeengine_core::glam::{Mat4, Vec3};
+use efeengine_render3d::contract::{ExtractedLight, LightKind};
+use efeengine_render3d::{PrepareScratch, prepare_view};
+use prepare_common::*;
+
+thread_local!(static ALLOCATIONS: Cell<usize> = const { Cell::new(0) });
+
+struct Counting;
+
+// SAFETY: every call is forwarded to the system allocator unchanged.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        ALLOCATIONS.with(|n| n.set(n.get() + 1));
+        // SAFETY: the caller's contract is `System`'s.
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: `ptr` came from `System` with this layout.
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static GLOBAL: Counting = Counting;
+
+#[test]
+fn a_warm_scratch_prepares_without_allocating() {
+    let e = entities(503);
+    let meshes: Vec<_> = e[..500]
+        .iter()
+        .enumerate()
+        .map(|(i, &e)| mesh(e, if i % 2 == 0 { CUBE } else { TEST_MODEL }, Mat4::from_translation(Vec3::X * (i as f32 * 0.01))))
+        .collect();
+    let mut scene = scene();
+    scene.lights = e[500..]
+        .iter()
+        .map(|&entity| ExtractedLight {
+            entity,
+            color: [1.0; 3],
+            intensity: 1.0,
+            kind: LightKind::Point { position: [0.0; 3], range: 5.0 },
+        })
+        .collect();
+    let camera = camera(Vec3::new(0.0, 0.0, 8.0));
+    let mut scratch = PrepareScratch::default();
+    let mut frame = || {
+        let view = prepare_view(&camera, &meshes, &scene, &mut scratch).unwrap();
+        assert!(view.stats.instances > 500);
+        scratch.recycle(view);
+    };
+    frame();
+    let warm = ALLOCATIONS.with(Cell::get);
+    for _ in 0..10 {
+        frame();
+    }
+    assert_eq!(ALLOCATIONS.with(Cell::get), warm);
+}

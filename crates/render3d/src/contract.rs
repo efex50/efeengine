@@ -403,6 +403,8 @@ pub struct PreparedView {
 pub struct Render3DStats {
     pub submitted_parts: u32,
     pub culled_parts: u32,
+    /// Parts skipped because their transform is flattened or not finite.
+    pub degenerate_parts: u32,
     /// Entities skipped because their model is not ready, plus material overrides that are not.
     pub missing_assets: u32,
     pub instances: u32,

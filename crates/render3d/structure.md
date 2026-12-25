@@ -24,7 +24,7 @@ The module graph is a DAG; an arrow means "imports".
 | `tests/import*.rs`, `tests/assets*.rs` | | | importer |
 | `plugin.rs` | `Render3DPlugin` | all of the above, gpu, extract | preparation and plugin |
 | `extract.rs` | `scene_extract` | assets, components, contract, settings | preparation and plugin |
-| `prepare/**` | `prepare_view`, `PrepareScratch` | contract | preparation and plugin |
+| `prepare/**` | `prepare_view`, `PrepareScratch`; `batches` (expand, sort, batch), `cull` (`Frustum`), `lights` (selection) | contract | preparation and plugin |
 | `tests/prepare*.rs`, `tests/plugin*.rs` | | | preparation and plugin |
 | `gpu/**`, `shaders/**` | `ForwardRenderer`, caches, targets, WGSL | contract, settings, prepare | GPU |
 | `tests/gpu*.rs` | | | GPU |
@@ -74,8 +74,28 @@ colours and intensities linear.
 - **`ForwardRenderer::render` does nothing yet.** Once it is installed it must initialise the
   target on every call, errors included.
 
+## Plugin, extraction and preparation
+
+- `Render3DPlugin`: registers the three components; `render3d_loading` and `render3d_sync` (status
+  to `Render3DStatus`, asset budget to the store) in `PreUpdate`; `render3d_extract` in
+  `RenderExtract` at `order::USER + 100`. The renderer is installed from `on_graphics_ready`; in
+  SDL mode the status is `Unavailable` and one warning is logged.
+- `scene_extract` does nothing unless some window has a 3D camera. Its payload is reused from
+  frame to frame once nothing else holds it. Lights without a 3D transform use the 2D one in the
+  z = 0 plane; disabled, invisible, non-finite, zero-intensity and zero-range ones are left out.
+- `prepare_view`: sorted by (draw key, material, geometry, entity id, part). A part whose
+  transform is flattened or not finite is skipped (`Render3DStats::degenerate_parts`); a missing
+  model or material override counts in `missing_assets`, and a missing override falls back to the
+  model's material. Frustum culling (design 4B.7) uses the bounding sphere with an upper bound of
+  the transform's stretch that is exact without shear. Lights: directionals by entity id, then
+  point lights by contribution at the eye, then by the same without the range cutoff, then id.
+- **Allocation:** call `PrepareScratch::recycle(view)` after uploading; a warm scratch then
+  prepares without heap allocation (`tests/prepare_alloc.rs`). `uploaded_bytes` is the
+  renderer's to fill.
+
 ## Tests
 
 `cargo test -p efeengine-render3d`: GPU layout sizes and offsets, snapshot lookups, the fixtures'
 winding and tangent basis, and that `test_glb` passes `gltf`'s validation and reads back as
-`test_model`.
+`test_model`. `tests/prepare*.rs` and `tests/plugin.rs` cover preparation (batching, transforms,
+lights, culling, allocation) and the plugin on a headless engine.

@@ -3109,6 +3109,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "model_viewer"
+version = "0.1.0"
+dependencies = [
+ "efeengine-core",
+ "efeengine-render3d",
+ "efeengine-ui",
+ "efeengine-world-ui",
+]
+
+[[package]]
 name = "multi_window"
 version = "0.1.0"
 dependencies = [
