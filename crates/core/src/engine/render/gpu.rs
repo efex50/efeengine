@@ -185,6 +185,7 @@ impl GpuContext {
         );
         let formats = main_formats(&caps.formats, view_formats_supported(&adapter))
             .ok_or_else(|| "the surface supports no texture format".to_string())?;
+        crate::global_info(&format!("surface format: {:?}, rendered as {:?}", formats.storage, formats.view));
         if !formats.view.is_srgb() {
             crate::global_warn(&format!("the surface offers no sRGB format or view ({:?}): colours are displayed too dark", formats.view));
         }
