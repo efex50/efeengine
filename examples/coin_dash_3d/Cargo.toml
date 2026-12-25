@@ -20,7 +20,7 @@ dependencies = ["sdl3"]
 efeengine-core = { path = "../../crates/core" }
 efeengine-platform = { path = "../../crates/platform" }
 efeengine-audio = { path = "../../crates/audio" }
-efeengine-render3d = { path = "../../crates/render3d" }
+efeengine-render3d = { path = "../../crates/render3d", features = ["shader-mods"] }
 efeengine-storage = { path = "../../crates/storage" }
 efeengine-ui = { path = "../../crates/ui", default-features = false }
 efeengine-world-ui = { path = "../../crates/world-ui" }
@@ -30,6 +30,8 @@ web-sys = { version = "0.3.107", features = ["Location", "MediaQueryList", "Navi
 
 [dev-dependencies]
 efeengine-project = { path = "../../crates/project" }
+efemod = { path = "../../crates/efemod", features = ["write"] }
+efescript = { path = "../../crates/efescript" }
 
 [features]
 default = ["iced", "fallback"]

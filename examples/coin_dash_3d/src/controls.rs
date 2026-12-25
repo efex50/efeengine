@@ -3,7 +3,7 @@
 
 use crate::text::Lang;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Controls {
     /// Skip the menu and let the bot play.
     pub autoplay: bool,
@@ -14,18 +14,31 @@ pub struct Controls {
     pub trace: bool,
     /// `lang=tr` or `lang=en` instead of the system's language.
     pub lang: Option<Lang>,
+    /// Load the bundled shader mod (`mods=0` disables it).
+    pub mods: bool,
+    /// Grant the bundled mod `shader.fragment` (`shader_grant=0` denies it to show the error).
+    pub shader_grant: bool,
+}
+
+impl Default for Controls {
+    fn default() -> Self {
+        Self { autoplay: false, fallback_ui: false, mute: false, trace: false, lang: None, mods: true, shader_grant: true }
+    }
 }
 
 impl Controls {
     /// From `name -> value`; what is missing or unreadable keeps its default.
     pub fn parse(get: impl Fn(&str) -> Option<String>) -> Self {
         let on = |name| get(name).is_some_and(|v| !v.is_empty() && v != "0");
+        let off = |name| get(name).is_some_and(|v| v == "0");
         Self {
             autoplay: on("autoplay"),
             fallback_ui: get("ui").is_some_and(|v| v == "fallback"),
             mute: on("mute"),
             trace: on("trace"),
             lang: get("lang").map(|v| Lang::from_tag(&v)),
+            mods: !off("mods"),
+            shader_grant: !off("shader_grant"),
         }
     }
 

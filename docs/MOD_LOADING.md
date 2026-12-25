@@ -293,6 +293,8 @@ params = [[1.0, 0.0, 0.0, 1.0]] # optional defaults; length sets writable vec4 s
 - **Reload and unload.** Unloading removes the mod's shaders and releases their fallback materials.
   A failed in-place reload leaves the previous generation active; a successful reload registers a
   new generation with the newly negotiated grant.
+- **Example.** [`examples/coin_dash_3d/mods/black_hole`](../examples/coin_dash_3d/mods/black_hole)
+  is a bundled fullscreen effect mod (WESL source packed to WGSL via `cargo xtask mods coin_dash_3d`).
 
 ## The `.efapi` of a mod
 

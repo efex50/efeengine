@@ -227,3 +227,10 @@ keeps, `frame.max_gpu_bytes` what stays on the GPU. WebGL2 devices may allow tex
   and the game keeps running without its meshes.
 - Mipmaps and multisampling.
 - Shadows from point lights or a second directional light, and shadow cascades.
+
+## Shader mods
+
+Enable the `shader-mods` feature on `efeengine-render3d` to let mods declare fullscreen effects and
+materials in `[[meta.shader]]` (see [MOD_LOADING.md](MOD_LOADING.md#shaders)).
+[`examples/coin_dash_3d/mods/black_hole`](../examples/coin_dash_3d/mods/black_hole) is the reference
+effect mod.

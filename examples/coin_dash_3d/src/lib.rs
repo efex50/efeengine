@@ -18,6 +18,7 @@ mod hud;
 pub mod level;
 pub mod look;
 pub mod menu;
+pub mod mods;
 pub mod rules;
 pub mod session;
 pub mod settings;
@@ -32,6 +33,7 @@ pub use session::{Screen, Session};
 
 /// The plugins, the scene and the systems; audio and storage are [`install`]'s.
 pub fn setup(engine: &mut Engine, controls: &Controls) {
+    mods::setup(engine);
     if let Err(error) = engine.add_plugin(Render3DPlugin::default()) {
         global_error(&format!("[coin_dash_3d] {error}"));
     }
@@ -93,6 +95,7 @@ pub fn install(engine: &mut Engine, controls: &Controls) {
         Err(error) => global_warn(&format!("[coin_dash_3d] settings will not be saved: {error}")),
     }
     setup(engine, controls);
+    mods::load_bundled(engine, controls);
 }
 
 #[main]

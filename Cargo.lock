@@ -847,6 +847,8 @@ dependencies = [
  "efeengine-storage",
  "efeengine-ui",
  "efeengine-world-ui",
+ "efemod",
+ "efescript",
  "web-sys",
 ]
 
