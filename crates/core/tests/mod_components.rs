@@ -1,6 +1,7 @@
 //! Mod-defined (runtime) components: declared in `mod.toml` `[[meta.component]]`, registered as
 //! `mod:<mod>/<Name>`, used by scripts and Rust, removed or migrated on unload and reload,
 //! limited by the grant. Headless; the script cache is off.
+#![cfg(feature = "efa")]
 
 use std::sync::{Arc, Mutex};
 

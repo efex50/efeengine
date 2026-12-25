@@ -1,5 +1,6 @@
 //! `engine.random`, `engine.math`, `Engine::watch_source` (hot reload of `.efa` game scripts)
 //! and `Commands::unload_mods`. Headless.
+#![cfg(feature = "efa")]
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};

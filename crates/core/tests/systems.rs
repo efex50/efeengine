@@ -1,5 +1,6 @@
 //! API registration lock, system enable / run conditions, late add and remove, deferred
 //! schedule edits, and the per-mod `.efapi` fragment (docs/SYSTEMS.md, docs/MOD_LOADING.md).
+#![cfg(feature = "efa")]
 
 use std::sync::{Arc, Mutex};
 

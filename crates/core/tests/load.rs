@@ -1,6 +1,7 @@
 //! E10 loading: every `LoadInput` kind, `Engine::load`, the script cache (memory and disk),
 //! folder mods with dependencies, asset handlers, `[meta]`, the default policy and the build
 //! limits. Headless; the disk cache is always `Off` or a unique temp directory.
+#![cfg(feature = "efa")]
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
