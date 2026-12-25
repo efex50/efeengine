@@ -244,7 +244,8 @@ impl ForwardRenderer {
         let drawable = instance_bytes.is_some();
         let shadow = view.shadow.as_ref().filter(|_| drawable);
         if let Some(shadow) = shadow {
-            state.shadows.prepare(gpu.device, gpu.queue, &state.pipelines, shadow.map_size, &shadow.uniform);
+            let size = shadow.map_size.min(gpu.device.limits().max_texture_dimension_2d);
+            state.shadows.prepare(gpu.device, gpu.queue, &state.pipelines, size, &shadow.uniform);
         }
         let casters = shadow.map_or(&[][..], |s| &s.batches);
         let casters = state.upload_batches(

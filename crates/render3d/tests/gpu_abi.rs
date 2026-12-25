@@ -2,13 +2,23 @@
 
 use std::mem::offset_of;
 
-use efeengine_render3d::contract::{LightGpu, MaterialGpu, ViewGpu};
+use efeengine_render3d::contract::{LightGpu, MaterialGpu, ShadowGpu, SkyGpu, ViewGpu};
 use naga::{Binding, TypeInner};
 
-const SHADER: &str = concat!(include_str!("../src/shaders/forward.wgsl"), include_str!("../src/shaders/lighting.wgsl"));
+const SHADER: &str = concat!(
+    include_str!("../src/shaders/forward.wgsl"),
+    include_str!("../src/shaders/lighting.wgsl"),
+    include_str!("../src/shaders/receive.wgsl")
+);
+const CASTER: &str = include_str!("../src/shaders/caster.wgsl");
+const SKY: &str = include_str!("../src/shaders/sky.wgsl");
 
 fn module() -> naga::Module {
-    let module = naga::front::wgsl::parse_str(SHADER).expect("parses");
+    parse(SHADER)
+}
+
+fn parse(source: &str) -> naga::Module {
+    let module = naga::front::wgsl::parse_str(source).expect("parses");
     // without any capability: nothing beyond what every backend has
     naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
         .validate(&module)
@@ -81,4 +91,28 @@ fn vertex_inputs_cover_locations_0_to_10() {
         .collect();
     let widths = [3, 3, 2, 4, 4, 4, 4, 4, 4, 4, 4];
     assert_eq!(found, widths.iter().enumerate().map(|(i, &w)| (i as u32, w)).collect::<Vec<_>>());
+}
+
+#[test]
+fn shadow_and_sky_structs_match() {
+    let shadow = [
+        ("light_view_projection", offset_of!(ShadowGpu, light_view_projection)),
+        ("params", offset_of!(ShadowGpu, params)),
+        ("more", offset_of!(ShadowGpu, more)),
+        ("light", offset_of!(ShadowGpu, light)),
+    ];
+    // the receiver and the caster read the same buffer
+    expect(&module(), "Shadow", size_of::<ShadowGpu>(), &shadow);
+    expect(&parse(CASTER), "Shadow", size_of::<ShadowGpu>(), &shadow);
+    expect(
+        &parse(SKY),
+        "Sky",
+        size_of::<SkyGpu>(),
+        &[
+            ("inverse_view_projection", offset_of!(SkyGpu, inverse_view_projection)),
+            ("top", offset_of!(SkyGpu, top)),
+            ("bottom", offset_of!(SkyGpu, bottom)),
+            ("padding", offset_of!(SkyGpu, padding)),
+        ],
+    );
 }

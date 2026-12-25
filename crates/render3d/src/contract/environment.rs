@@ -15,7 +15,7 @@ use super::{Batch, Mat4Cols};
 pub struct ShadowSettings {
     /// Shadows reach this far from the camera (and never beyond its far plane).
     pub distance: f32,
-    /// Texels along one side; the device's texture limit caps it.
+    /// Texels along one side, at most 4096 and the device's texture limit.
     pub map_size: u32,
     /// Moves a receiver towards the light, at any angle.
     pub depth_bias: f32,

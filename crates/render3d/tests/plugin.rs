@@ -4,6 +4,7 @@ use efeengine_core::glam::{Quat, Vec3};
 use efeengine_core::prelude::*;
 use efeengine_core::render::RenderFrame;
 use efeengine_core::window::WindowDesc;
+use efeengine_render3d::components::{ShadowCaster, ShadowLight};
 use efeengine_render3d::contract::{LightKind, Scene3DFrame};
 use efeengine_render3d::{Assets3D, DirectionalLight, MaterialHandle, PointLight, Render3DPlugin, Render3DSettings, Render3DStatus};
 
@@ -30,7 +31,7 @@ fn the_plugin_registers_its_components_and_resources() {
     let engine = engine(Render3DSettings { max_asset_bytes: 1234, ..Render3DSettings::default() });
     assert_eq!(engine.resources().get::<Assets3D>().unwrap().budget(), 1234);
     assert_eq!(*engine.resources().get::<Render3DStatus>().unwrap(), Render3DStatus::Pending);
-    for name in ["MaterialHandle", "DirectionalLight", "PointLight"] {
+    for name in ["MaterialHandle", "DirectionalLight", "PointLight", "ShadowLight", "ShadowCaster"] {
         assert!(engine.types().by_name(name).is_some(), "{name}");
     }
 }
@@ -100,4 +101,26 @@ fn lights_overrides_settings_and_windows_are_extracted() {
     }
     engine.run_frames(1, DT);
     assert!(payload(&engine, |_| ()).is_none());
+}
+
+#[test]
+fn the_casting_light_and_the_opted_out_meshes_are_extracted() {
+    let mut engine = engine(Render3DSettings::default());
+    let world = engine.world_mut();
+    world.spawn(camera());
+    let plain = world.spawn((DirectionalLight::default(),));
+    // neither a light that is off nor one that does not ask casts
+    world.spawn((DirectionalLight { enabled: 0, ..Default::default() }, ShadowLight::default()));
+    world.spawn((DirectionalLight::default(), ShadowLight { enabled: 0 }));
+    let first = world.spawn((DirectionalLight::default(), ShadowLight::default()));
+    world.spawn((DirectionalLight::default(), ShadowLight::default()));
+    let out = world.spawn((MeshHandle { id: 1 }, ShadowCaster { enabled: 0 }, Transform3D::default()));
+    world.spawn((MeshHandle { id: 1 }, ShadowCaster::default(), Transform3D::default()));
+    engine.run_frames(1, DT);
+    assert_eq!(payload(&engine, |s| (s.shadow_light, s.non_casters.clone())), Some((Some(first), vec![out])));
+    assert_ne!(first, plain);
+    engine.world_mut().despawn(first).unwrap();
+    engine.run_frames(1, DT);
+    let casting = payload(&engine, |s| s.shadow_light).flatten();
+    assert!(casting.is_some_and(|c| c != first && c != plain), "the next one takes over");
 }

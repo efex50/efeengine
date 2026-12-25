@@ -13,10 +13,16 @@ mod harness;
 mod images;
 #[path = "gpu/resources.rs"]
 mod resources;
+#[path = "gpu/rig.rs"]
+mod rig;
 #[path = "gpu/scene.rs"]
 mod scene;
 #[path = "gpu/shading.rs"]
 mod shading;
+#[path = "gpu/shadows.rs"]
+mod shadows;
+#[path = "gpu/sky.rs"]
+mod sky;
 
 macro_rules! gpu_tests {
     ($($module:ident :: $name:ident),+ $(,)?) => {$(
@@ -52,18 +58,36 @@ gpu_tests!(
     resources::instances_grow,
     resources::device_recreation,
     resources::warm_frames_reuse_the_view,
+    shadows::projected_shadows_follow_the_caster,
+    shadows::no_acne,
+    shadows::no_detached_shadows,
+    shadows::casters_behind_the_camera,
+    shadows::masked_and_double_sided_casters,
+    shadows::mirrored_and_opted_out_casters,
+    shadows::off_costs_nothing,
+    sky::six_faces,
+    sky::behind_geometry,
+    sky::cube_maps_are_cached,
+    sky::metals_reflect_the_sky,
 );
 
-mod ten_thousand_cubes {
-    #[test]
-    #[ignore = "a measurement: run it in release with --ignored --nocapture"]
-    fn vulkan() {
-        crate::harness::on("vulkan", "ten_thousand_cubes", crate::bench::ten_thousand_cubes);
-    }
+/// Measurements: in release with `--ignored --nocapture`.
+macro_rules! benches {
+    ($($name:ident),+) => {$(
+        mod $name {
+            #[test]
+            #[ignore = "a measurement: run it in release with --ignored --nocapture"]
+            fn vulkan() {
+                crate::harness::on("vulkan", stringify!($name), crate::bench::$name);
+            }
 
-    #[test]
-    #[ignore = "a measurement: run it in release with --ignored --nocapture"]
-    fn gl() {
-        crate::harness::on("gl", "ten_thousand_cubes", crate::bench::ten_thousand_cubes);
-    }
+            #[test]
+            #[ignore = "a measurement: run it in release with --ignored --nocapture"]
+            fn gl() {
+                crate::harness::on("gl", stringify!($name), crate::bench::$name);
+            }
+        }
+    )+};
 }
+
+benches!(ten_thousand_cubes, ten_thousand_cubes_shadows);

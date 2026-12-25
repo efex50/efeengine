@@ -16,6 +16,9 @@ use crate::contract::{
 
 pub use cull::Frustum;
 
+/// Larger shadow maps are not made, whatever the settings say.
+const MAX_SHADOW_MAP: u32 = 4096;
+
 /// Buffers and warn-once latches kept between frames.
 #[derive(Debug)]
 pub struct PrepareScratch {
@@ -84,7 +87,7 @@ pub fn prepare_view(
     let caster = shadow_light(scene);
     let mut fit = caster.and_then(|(direction, _)| {
         let settings = &scene.settings.shadows;
-        let map_size = settings.map_size.min(scratch.max_shadow_map).max(16);
+        let map_size = settings.map_size.clamp(16, MAX_SHADOW_MAP).min(scratch.max_shadow_map);
         shadow::Fit::new(camera, direction, settings, map_size)
     });
     scratch.records.collect(&frustum, fit.as_mut(), meshes, scene, &mut stats);
@@ -164,7 +167,7 @@ fn sky_ambient(scene: &Scene3DFrame) -> [f32; 4] {
         Sky::None => [0.0; 4],
         // the height of a uniformly spread direction is uniform, so the mean is the middle
         Sky::Gradient { top, bottom } => {
-            let [r, g, b] = std::array::from_fn(|i| (top[i] + bottom[i]) * 0.5);
+            let [r, g, b] = std::array::from_fn(|i| f32::midpoint(top[i], bottom[i]));
             [r, g, b, 1.0]
         }
         Sky::Cube { cubemap, intensity } => scene.assets.cubemaps.get(&cubemap.id).map_or([0.0; 4], |c| {
