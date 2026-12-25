@@ -1,7 +1,8 @@
 // The browser client against a native server and a native bot, in Chromium and Firefox; also in an
 // <iframe> of another site.
 //
-//   cd examples/net_game/tests/web && npm install && xvfb-run -a node run.mjs [chromium|firefox ...]
+//   cd examples/net_game/tests/web && npm install && node run.mjs [chromium|firefox ...]
+//   (Firefox without a display: scripts/with_xvfb.sh node run.mjs firefox)
 //
 // NET_GAME_NO_BUILD=1 reuses the last builds; NET_GAME_SHOTS=DIR is where the screenshots go.
 import { execFileSync, spawn } from "node:child_process"

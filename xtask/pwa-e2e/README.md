@@ -12,10 +12,13 @@ node run.mjs coin_dash --only core --browser chromium  # an existing dist/coin_d
 node --test boot.test.mjs                              # templates/web/boot.js, no browser
 ```
 
-Headless Firefox has no WebGL on some Linux hosts:
+Headless Firefox has no WebGL on some Linux hosts. `--headed` opens Firefox in a window, on a private
+X server started by `scripts/with_xvfb.sh` (not `xvfb-run -a`, which can attach to a running display).
+`--headed` applies to Firefox only: Chromium stays headless, since in a window its driver delivers
+touches to the cross-site frame at a wrong position and the embed swipe check fails.
 
 ```sh
-xvfb-run -a -s "-screen 0 1280x800x24 +extension GLX" node run.mjs --headed
+scripts/with_xvfb.sh node run.mjs ruin_blade --build --headed --only embed
 ```
 
 Screenshots are written to `out/`. CI runs the Chromium half: `.github/workflows/pwa.yml`.
