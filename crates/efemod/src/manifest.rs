@@ -9,6 +9,35 @@ use crate::error::PackageError;
 use crate::resolve::Dependency;
 use crate::version::{Version, VersionReq};
 
+/// Requested or granted shader stages.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShaderPermissions {
+    pub vertex: bool,
+    pub fragment: bool,
+    pub compute: bool,
+}
+
+impl ShaderPermissions {
+    /// True when at least one stage flag is set.
+    pub const fn any(self) -> bool {
+        self.vertex || self.fragment || self.compute
+    }
+
+    /// Componentwise intersection of two stage permission sets.
+    pub const fn intersect(self, other: Self) -> Self {
+        ShaderPermissions {
+            vertex: self.vertex && other.vertex,
+            fragment: self.fragment && other.fragment,
+            compute: self.compute && other.compute,
+        }
+    }
+
+    /// True when every stage enabled in `needed` is also enabled in `self`.
+    pub const fn contains(self, needed: Self) -> bool {
+        (!needed.vertex || self.vertex) && (!needed.fragment || self.fragment) && (!needed.compute || self.compute)
+    }
+}
+
 /// What the mod asks the game to grant. These are requests; the game's policy decides.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Permissions {
@@ -18,6 +47,8 @@ pub struct Permissions {
     pub budget: Option<u64>,
     /// Requested maximum memory in 64 KiB pages, `1 ..= 65536`.
     pub memory_pages: Option<u32>,
+    /// Requested shader stages (all false by default; omitted when empty).
+    pub shader: ShaderPermissions,
 }
 
 /// Largest canonical JSON text of [`Manifest::meta`], in bytes.
@@ -199,7 +230,8 @@ impl Manifest {
         Ok(())
     }
 
-    /// Parses and validates a `manifest.json`. Unknown keys are ignored.
+    /// Parses and validates a `manifest.json`. Unknown keys are ignored, except inside
+    /// `permissions.shader` where stage keys are strict.
     pub fn from_json(text: &str) -> Result<Self, PackageError> {
         let root = json::parse(text).map_err(|e| PackageError::Manifest(format!("not valid JSON: {e}")))?;
         if root.entries().is_none() {
@@ -290,6 +322,9 @@ impl Manifest {
                 };
                 m.permissions.memory_pages = Some(pages);
             }
+            if let Some(s) = v.get("shader") {
+                m.permissions.shader = parse_shader_permissions(s)?;
+            }
         }
         m.meta = root.get("meta").cloned();
         m.validate()?;
@@ -346,6 +381,19 @@ impl Manifest {
         if let Some(m) = p.memory_pages {
             pf.push(format!("    \"memory_pages\": {m}"));
         }
+        if p.shader.any() {
+            let mut sf: Vec<&str> = Vec::new();
+            if p.shader.vertex {
+                sf.push("\"vertex\": true");
+            }
+            if p.shader.fragment {
+                sf.push("\"fragment\": true");
+            }
+            if p.shader.compute {
+                sf.push("\"compute\": true");
+            }
+            pf.push(format!("    \"shader\": {{ {} }}", sf.join(", ")));
+        }
         if !pf.is_empty() {
             kv("permissions", format!("{{\n{}\n  }}", pf.join(",\n")));
         }
@@ -354,6 +402,25 @@ impl Manifest {
         }
         format!("{{\n{}\n}}\n", fields.join(",\n"))
     }
+}
+
+fn parse_shader_permissions(v: &Value) -> Result<ShaderPermissions, PackageError> {
+    let Some(entries) = v.entries() else {
+        return err("permissions.shader: must be an object");
+    };
+    let mut out = ShaderPermissions::default();
+    for (k, val) in entries {
+        let slot = match k.as_str() {
+            "vertex" => &mut out.vertex,
+            "fragment" => &mut out.fragment,
+            "compute" => &mut out.compute,
+            other => {
+                return err(format!("permissions.shader: unknown key {} (known: vertex, fragment, compute)", show(other)));
+            }
+        };
+        *slot = val.as_bool().ok_or_else(|| PackageError::Manifest(format!("permissions.shader.{k}: must be a boolean")))?;
+    }
+    Ok(out)
 }
 
 /// The rules of `meta`: an object, nesting at most [`MAX_META_DEPTH`], canonical text at

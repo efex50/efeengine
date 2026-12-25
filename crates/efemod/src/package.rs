@@ -25,6 +25,12 @@ pub struct Package {
     pub ignored: Vec<String>,
 }
 
+/// Whether `ns` is the exact `engine.shader` control namespace, which needs no manifest
+/// declaration or grant; every operation still checks the mod's shader stage grant at run time.
+pub fn is_shader_ns(ns: &str) -> bool {
+    ns == "engine.shader"
+}
+
 /// `ns` equals `prefix` or continues it with a dot.
 fn covers(prefix: &str, ns: &str) -> bool {
     ns.strip_prefix(prefix).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
@@ -44,8 +50,10 @@ pub fn check_module(manifest: &Manifest, module: &efevm::Module) -> Result<(), P
             return Err(PackageError::Manifest(format!("the module imports `{ns}.{}` from its own namespace `{}`", imp.name, manifest.id)));
         }
         // `buke` (the Buke runtime, owner `engine`) needs no declaration: it touches only the
-        // caller's own quota-limited heap.
+        // caller's own quota-limited heap. `engine.shader` needs no declaration so a denied mod
+        // still loads and receives a runtime error.
         let declared = ns == "buke"
+            || is_shader_ns(ns)
             || manifest.permissions.namespaces.iter().any(|p| covers(p, ns))
             || manifest.dependencies.iter().any(|d| covers(&d.id, ns));
         if !declared {
