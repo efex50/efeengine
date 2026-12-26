@@ -14,13 +14,13 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_INCREMENTAL: 0
 
-# xtask/pwa-e2e/README.md. The runner has no SDL3: `cargo xtask build` warns that it cannot write
-# the .efapi (a native run) and the web build goes on without it.
+# xtask/pwa-e2e/README.md. ruin_blade has a mod, which is packed against the game's API index, which
+# a native run of the game writes. So SDL3 is needed; Ubuntu 24.04 has no package of it.
 jobs:
   e2e:
     name: PWA end to end (chromium)
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -29,6 +29,23 @@ jobs:
           targets: wasm32-unknown-unknown
           components: rust-src
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v4
+        id: sdl
+        with:
+          path: ~/sdl3
+          key: sdl3-3.4.20-console-${{ runner.os }}
+      - name: SDL3 without a window system
+        if: steps.sdl.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o sdl.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/SDL3-3.4.20.tar.gz
+          echo "f3bb06f55bed9557227a700af2ea62e49497ebdf58037732a731a5fb3ef8581f  sdl.tar.gz" | sha256sum -c
+          mkdir "$RUNNER_TEMP/sdl" && tar xzf sdl.tar.gz -C "$RUNNER_TEMP/sdl" --strip-components=1 && rm sdl.tar.gz
+          cmake -S "$RUNNER_TEMP/sdl" -B "$RUNNER_TEMP/sdl-build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl3" \
+            -DCMAKE_INSTALL_LIBDIR=lib -DSDL_UNIX_CONSOLE_BUILD=ON -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
+          cmake --build "$RUNNER_TEMP/sdl-build" -j "$(nproc)"
+          cmake --install "$RUNNER_TEMP/sdl-build"
+      - name: Install SDL3
+        run: sudo cp -a ~/sdl3/. /usr/local/ && sudo ldconfig
       - name: wasm-bindgen CLI matching Cargo.lock
         run: |
           version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/version = "\(.*\)"/\1/p}' Cargo.lock)
@@ -53,7 +70,7 @@ jobs:
         working-directory: xtask/pwa-e2e
         run: node --test boot.test.mjs
       - name: Build ruin_blade with both frontends and test it
-        timeout-minutes: 30
+        timeout-minutes: 45
         run: node xtask/pwa-e2e/run.mjs ruin_blade --build --frontend xtask,web.py --browser chromium
       - name: Screenshots
         if: always()
