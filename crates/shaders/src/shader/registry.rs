@@ -1,17 +1,16 @@
 //! Thread-safe, browser-safe shader registry (design sections 2, 5, 7 and 9).
 
-use std::collections::HashMap;
-use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard, TryLockError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use efeengine_core::scripting::ModuleId;
 
-use crate::components::MaterialHandle;
+use crate::contract::MaterialHandle;
+use crate::scopes::truncate_utf8;
 
-use super::frame::{ShaderDraw, ShaderFrame};
+use super::state::{RegistryState, ShaderEntry, ShaderFrame, ShaderReporter, lock_state, report_status_in};
 use super::types::{
-    MAX_ERROR_BYTES, MAX_QUEUED_REPORTS, ShaderAccess, ShaderDesc, ShaderError, ShaderId, ShaderKind, ShaderLimits, ShaderOwner,
-    ShaderParams, ShaderStatus, TrustLevel, check_name, truncate_utf8,
+    MAX_ERROR_BYTES, MAX_QUEUED_REPORTS, ShaderAccess, ShaderCapabilities, ShaderDesc, ShaderError, ShaderId, ShaderKind, ShaderLimits,
+    ShaderOwner, ShaderParams, ShaderStatus, TrustLevel, check_name,
 };
 use super::validate::{ValidatedShader, validate_shader_with_limits};
 
@@ -28,147 +27,34 @@ impl Default for ShaderRegistry {
     }
 }
 
-struct ShaderEntry {
-    id: ShaderId,
-    revision: u64,
-    owner: ShaderOwner,
-    stable_owner: String,
-    name: String,
-    trust: TrustLevel,
-    granted: ShaderAccess,
-    kind: ShaderKind,
-    source: Arc<ValidatedShader>,
-    params: ShaderParams,
-    param_count: usize,
-    material: Option<MaterialHandle>,
-    enabled: bool,
-    status: ShaderStatus,
-    /// Last renderer-reported outcome (`Ready`, `Pipeline` or `Unsupported`) for `revision`.
-    prepared: Option<ShaderStatus>,
-    /// Missing permission set already emitted as a denial report for this registration.
-    reported_denial: Option<ShaderAccess>,
-}
-
-impl ShaderEntry {
-    fn is_authorized(&self) -> bool {
-        self.granted.contains(self.source.required_access())
-    }
-
-    fn visible_in_snapshot(&self, supported: bool) -> bool {
-        supported
-            && self.enabled
-            && self.is_authorized()
-            && !matches!(self.kind, ShaderKind::Compute)
-            && !matches!(self.status, ShaderStatus::Pipeline | ShaderStatus::Unsupported | ShaderStatus::Denied)
-            && match self.kind {
-                ShaderKind::Effect { .. } => true,
-                ShaderKind::Material => self.material.is_some_and(|h| h.id != 0),
-                ShaderKind::Compute => false,
-            }
-    }
-
-    fn to_draw(&self) -> ShaderDraw {
-        ShaderDraw { id: self.id, revision: self.revision, source: Arc::clone(&self.source), params: self.params }
-    }
-}
-
-struct RegistryState {
-    next_id: u64,
-    supported: bool,
-    entries: HashMap<ShaderId, ShaderEntry>,
-    by_owner_name: HashMap<(ShaderOwner, String), ShaderId>,
-    by_material: HashMap<u32, ShaderId>,
-    reports: Vec<String>,
-    dirty: bool,
-    cached_frame: Arc<ShaderFrame>,
-}
-
-impl Default for RegistryState {
-    fn default() -> Self {
-        Self {
-            next_id: 1,
-            supported: true,
-            entries: HashMap::new(),
-            by_owner_name: HashMap::new(),
-            by_material: HashMap::new(),
-            reports: Vec::new(),
-            dirty: false,
-            cached_frame: Arc::new(ShaderFrame::default()),
-        }
-    }
-}
-
-/// Weak feedback channel carried in [`ShaderFrame`] so the renderer can report compilation
-/// results and purge removed shaders without owning a strong reference cycle to the registry.
-#[derive(Clone)]
-pub(crate) struct ShaderReporter(Weak<Mutex<RegistryState>>);
-
-impl fmt::Debug for ShaderReporter {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("ShaderReporter")
-    }
-}
-
-impl ShaderReporter {
-    pub(crate) fn report_status(&self, id: ShaderId, revision: u64, status: ShaderStatus) -> bool {
-        if !matches!(status, ShaderStatus::Ready | ShaderStatus::Pipeline | ShaderStatus::Unsupported) {
-            return false;
-        }
-        let Some(inner) = self.0.upgrade() else { return false };
-        let mut state = lock_state(&inner);
-        report_status_in(&mut state, id, revision, status)
-    }
-
-    pub(crate) fn is_live(&self, id: ShaderId, revision: u64) -> bool {
-        let Some(inner) = self.0.upgrade() else { return false };
-        let state = lock_state(&inner);
-        state.entries.get(&id).is_some_and(|e| e.revision == revision)
-    }
-}
-
-// Never blocks in the OS: a contended std `Mutex` waits with `Atomics.wait`, which throws on
-// the browser main thread. Sections only update small in-memory maps; never validate, log or
-// call wgpu while holding this lock.
-fn lock_state(inner: &Mutex<RegistryState>) -> MutexGuard<'_, RegistryState> {
-    loop {
-        match inner.try_lock() {
-            Ok(g) => return g,
-            Err(TryLockError::Poisoned(e)) => return e.into_inner(),
-            Err(TryLockError::WouldBlock) => std::hint::spin_loop(),
-        }
-    }
-}
-
-fn report_status_in(state: &mut RegistryState, id: ShaderId, revision: u64, status: ShaderStatus) -> bool {
-    let supported = state.supported;
-    let Some(entry) = state.entries.get_mut(&id) else {
-        return false;
-    };
-    if entry.revision != revision || !entry.is_authorized() {
-        return false;
-    }
-    if !supported && status == ShaderStatus::Ready {
-        return false;
-    }
-    let was_visible = entry.visible_in_snapshot(supported);
-    entry.prepared = Some(status);
-    if entry.enabled && supported && !matches!(entry.kind, ShaderKind::Compute) {
-        entry.status = status;
-    }
-    let now_visible = entry.visible_in_snapshot(supported);
-    if was_visible != now_visible {
-        state.dirty = true;
-    }
-    true
-}
-
 impl ShaderRegistry {
+    /// Construct a registry with custom validation and activation limits.
     pub fn with_limits(limits: ShaderLimits) -> Self {
         Self { inner: Arc::new(Mutex::new(RegistryState::default())), limits }
     }
 
+    pub(crate) fn with_empty_capabilities() -> Self {
+        let reg = Self::default();
+        reg.lock().capabilities = ShaderCapabilities::default();
+        reg
+    }
+
+    /// Return the limits configured for this registry.
     pub const fn limits(&self) -> ShaderLimits {
         self.limits
+    }
+
+    /// Union renderer capabilities into this registry.
+    pub fn add_capabilities(&self, caps: ShaderCapabilities) {
+        let mut state = self.lock();
+        state.capabilities.scene |= caps.scene;
+        state.capabilities.sprite |= caps.sprite;
+    }
+
+    /// Return a weak feedback reporter bound to this registry.
+    #[doc(hidden)]
+    pub fn reporter(&self) -> ShaderReporter {
+        ShaderReporter(Arc::downgrade(&self.inner))
     }
 
     fn lock(&self) -> MutexGuard<'_, RegistryState> {
@@ -202,7 +88,7 @@ impl ShaderRegistry {
     }
 
     /// Register an already-validated untrusted mod shader (used by the asset handler commit cache).
-    #[cfg(feature = "shader-mods")]
+    #[cfg(feature = "mods")]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn insert_validated_mod(
         &self,
@@ -306,6 +192,7 @@ impl ShaderRegistry {
     pub fn enable(&self, id: ShaderId) -> ShaderStatus {
         let mut state = self.lock();
         let supported = state.supported;
+        let caps = state.capabilities;
 
         // Compute counts before taking a mutable borrow of the target entry.
         let Some((owner, trust, kind, missing, enabled, status, prepared, had_report, was_visible)) = state.entries.get(&id).map(|e| {
@@ -318,7 +205,7 @@ impl ShaderRegistry {
                 e.status,
                 e.prepared,
                 e.reported_denial,
-                e.visible_in_snapshot(supported),
+                e.visible_in_snapshot(supported, caps),
             )
         }) else {
             return ShaderStatus::Unknown;
@@ -345,7 +232,7 @@ impl ShaderRegistry {
             return ShaderStatus::Denied;
         }
 
-        if !supported || matches!(kind, ShaderKind::Compute) {
+        if !state.kind_supported(kind) {
             if let Some(entry) = state.entries.get_mut(&id) {
                 entry.enabled = false;
                 entry.status = ShaderStatus::Unsupported;
@@ -405,7 +292,7 @@ impl ShaderRegistry {
         let now_visible = if let Some(entry) = state.entries.get_mut(&id) {
             entry.enabled = true;
             entry.status = next_status;
-            entry.visible_in_snapshot(supported)
+            entry.visible_in_snapshot(supported, caps)
         } else {
             return ShaderStatus::Unknown;
         };
@@ -420,10 +307,11 @@ impl ShaderRegistry {
     pub fn disable(&self, id: ShaderId) -> ShaderStatus {
         let mut state = self.lock();
         let supported = state.supported;
+        let caps = state.capabilities;
         let Some(entry) = state.entries.get_mut(&id) else {
             return ShaderStatus::Unknown;
         };
-        let was_visible = entry.visible_in_snapshot(supported);
+        let was_visible = entry.visible_in_snapshot(supported, caps);
         entry.enabled = false;
         entry.status = ShaderStatus::Disabled;
         if was_visible {
@@ -442,6 +330,7 @@ impl ShaderRegistry {
         }
         let mut state = self.lock();
         let supported = state.supported;
+        let caps = state.capabilities;
         let Some(entry) = state.entries.get_mut(&id) else {
             return ShaderStatus::Unknown;
         };
@@ -453,7 +342,7 @@ impl ShaderRegistry {
         let changed = prev.iter().zip(value.iter()).any(|(a, b)| a.to_bits() != b.to_bits());
         entry.params.slots[idx] = value;
         let status = entry.status;
-        let visible = entry.visible_in_snapshot(supported);
+        let visible = entry.visible_in_snapshot(supported, caps);
         if changed && visible {
             state.dirty = true;
         }
@@ -476,7 +365,7 @@ impl ShaderRegistry {
     }
 
     /// Standalone material handle for `id`, or the status explaining why no handle is available.
-    #[cfg(feature = "shader-mods")]
+    #[cfg(feature = "mods")]
     pub(crate) fn material_status(&self, id: ShaderId) -> Result<MaterialHandle, ShaderStatus> {
         let state = self.lock();
         let Some(entry) = state.entries.get(&id) else {
@@ -496,7 +385,8 @@ impl ShaderRegistry {
 
     /// Reconcile plugin-owned fallback material handles against current entries.
     /// Returns `(needing_handle, gone)` with `needing_handle` sorted by id.
-    pub(crate) fn sync_materials(&self, owned: &[(ShaderId, MaterialHandle)]) -> (Vec<ShaderId>, Vec<ShaderId>) {
+    #[doc(hidden)]
+    pub fn sync_materials(&self, owned: &[(ShaderId, MaterialHandle)]) -> (Vec<ShaderId>, Vec<ShaderId>) {
         let state = self.lock();
         let mut gone = Vec::new();
         for &(id, handle) in owned {
@@ -505,7 +395,7 @@ impl ShaderRegistry {
             }
         }
         let mut needing = Vec::new();
-        if state.supported {
+        if state.supported && state.capabilities.scene {
             for entry in state.entries.values() {
                 if entry.enabled
                     && entry.is_authorized()
@@ -530,6 +420,7 @@ impl ShaderRegistry {
         }
         let mut state = self.lock();
         let supported = state.supported;
+        let caps = state.capabilities;
         if let Some(&other) = state.by_material.get(&handle.id)
             && other != id
         {
@@ -545,9 +436,9 @@ impl ShaderRegistry {
         if prev == Some(handle.id) {
             return true;
         }
-        let was_visible = entry.visible_in_snapshot(supported);
+        let was_visible = entry.visible_in_snapshot(supported, caps);
         entry.material = Some(MaterialHandle { id: handle.id });
-        let now_visible = entry.visible_in_snapshot(supported);
+        let now_visible = entry.visible_in_snapshot(supported, caps);
         if let Some(old_id) = prev {
             state.by_material.remove(&old_id);
         }
@@ -568,6 +459,7 @@ impl ShaderRegistry {
     pub fn remove(&self, id: ShaderId) -> bool {
         let mut state = self.lock();
         let supported = state.supported;
+        let caps = state.capabilities;
         let Some(entry) = state.entries.remove(&id) else {
             return false;
         };
@@ -575,7 +467,7 @@ impl ShaderRegistry {
         if let Some(mat) = entry.material {
             state.by_material.remove(&mat.id);
         }
-        if entry.visible_in_snapshot(supported) {
+        if entry.visible_in_snapshot(supported, caps) {
             state.dirty = true;
         }
         true
@@ -586,6 +478,7 @@ impl ShaderRegistry {
     pub fn remove_owner(&self, owner: &ShaderOwner) -> usize {
         let mut state = self.lock();
         let supported = state.supported;
+        let caps = state.capabilities;
         let ids: Vec<ShaderId> = state.entries.iter().filter(|(_, e)| &e.owner == owner).map(|(&id, _)| id).collect();
         let mut dirty = false;
         for &id in &ids {
@@ -594,7 +487,7 @@ impl ShaderRegistry {
                 if let Some(mat) = entry.material {
                     state.by_material.remove(&mat.id);
                 }
-                dirty |= entry.visible_in_snapshot(supported);
+                dirty |= entry.visible_in_snapshot(supported, caps);
             }
         }
         if dirty {
@@ -620,11 +513,12 @@ impl ShaderRegistry {
             return;
         }
         let was_supported = state.supported;
+        let caps = state.capabilities;
         state.supported = supported;
         if !supported {
             let mut any_visible = false;
             for entry in state.entries.values_mut() {
-                if entry.visible_in_snapshot(was_supported) {
+                if entry.visible_in_snapshot(was_supported, caps) {
                     any_visible = true;
                 }
                 if entry.enabled && entry.is_authorized() {
@@ -652,11 +546,12 @@ impl ShaderRegistry {
         }
 
         let supported = state.supported;
+        let caps = state.capabilities;
         let mut effects: Vec<(i16, &ShaderEntry)> = Vec::new();
         let mut frame = ShaderFrame::default();
 
         for entry in state.entries.values() {
-            if !entry.visible_in_snapshot(supported) {
+            if !entry.visible_in_snapshot(supported, caps) {
                 continue;
             }
             match entry.kind {

@@ -11,6 +11,7 @@ members = [
     "crates/video",
     "crates/world-ui",
     "crates/render3d",
+    "crates/shaders",
     "crates/shader-build",
     "crates/editor-link",
     "crates/editor",

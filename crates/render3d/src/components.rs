@@ -3,15 +3,7 @@
 
 use efeengine_core::prelude::*;
 
-/// Entity-wide material override for its `MeshHandle`, from
-/// [`Assets3D::add_material`](crate::Assets3D::add_material). 0 (or no component) keeps the
-/// model's own materials.
-#[script_component]
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct MaterialHandle {
-    /// Material id (0 = none).
-    pub id: u32,
-}
+pub use efeengine_shaders::MaterialHandle;
 
 /// Plays one of its model's animation clips on an entity with a `MeshHandle`; without it a model
 /// stands in its rest pose. The plugin's system advances the times with the engine's frame time;

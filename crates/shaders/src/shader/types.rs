@@ -216,6 +216,15 @@ pub enum TrustLevel {
     Untrusted,
 }
 
+/// Per-renderer shader kind capabilities installed on a [`ShaderRegistry`](super::ShaderRegistry).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ShaderCapabilities {
+    /// Supports scene shader kinds (`Effect` and `Material`).
+    pub scene: bool,
+    /// Supports 2D sprite shaders (reserved until sprite shaders are installed).
+    pub sprite: bool,
+}
+
 /// Quotas from design section 7. Untrusted shaders enforce every quota; trusted shaders enforce
 /// only ABI/param-slot bounds and `max_global_active_effects`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -306,29 +315,7 @@ impl ShaderError {
 /// Truncate `text` on a UTF-8 character boundary so `prefix_len + out.len() <= MAX_ERROR_BYTES`.
 pub(crate) fn truncate_with_budget(text: &str, prefix_len: usize) -> String {
     let max_body = MAX_ERROR_BYTES.saturating_sub(prefix_len);
-    truncate_utf8(text, max_body)
-}
-
-pub(crate) fn truncate_utf8(text: &str, max_bytes: usize) -> String {
-    if text.len() <= max_bytes {
-        return text.to_owned();
-    }
-    const ELLIPSIS: &str = "...";
-    if max_bytes <= ELLIPSIS.len() {
-        let mut end = max_bytes;
-        while end > 0 && !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        return text[..end].to_owned();
-    }
-    let mut end = max_bytes - ELLIPSIS.len();
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    let mut out = String::with_capacity(end + ELLIPSIS.len());
-    out.push_str(&text[..end]);
-    out.push_str(ELLIPSIS);
-    out
+    crate::scopes::truncate_utf8(text, max_body)
 }
 
 pub(crate) fn check_name(kind: &str, name: &str) -> Result<(), ShaderError> {

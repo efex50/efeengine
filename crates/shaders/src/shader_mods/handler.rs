@@ -12,7 +12,7 @@ use efeengine_core::scripting::ModuleId;
 use crate::shader::{ShaderOwner, TrustLevel, ValidatedShader, validate_shader_with_limits};
 
 use super::manifest::{ShaderDecl, parse_shader_decls};
-use super::{ShaderModState, access_from_permissions};
+use super::state::{ShaderModState, access_from_permissions};
 
 const SHADERS_PREFIX: &str = "shaders/";
 const MAX_CACHE_ENTRIES: usize = 16;

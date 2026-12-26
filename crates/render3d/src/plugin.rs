@@ -56,11 +56,13 @@ impl Plugin for Render3DPlugin {
         engine.add_system(Stage::RenderExtract, scene_extract).name("render3d_extract").order(order::USER + 100);
         #[cfg(feature = "shader-registry")]
         {
-            let shaders = crate::shader::ShaderRegistry::default();
-            engine.insert_resource(shaders.clone());
+            let shaders = efeengine_shaders::ensure_registry(engine);
+            shaders.add_capabilities(efeengine_shaders::ShaderCapabilities { scene: true, sprite: false });
             engine.add_system(Stage::PostUpdate, shader_system(shaders.clone())).name("render3d_shaders");
             #[cfg(feature = "shader-mods")]
-            crate::shader_mods::install(engine, shaders.clone());
+            if let Err(e) = efeengine_shaders::ensure_mod_bridge(engine) {
+                global_warn(&format!("[render3d] shader mod API not registered: {e}"));
+            }
             engine.on_graphics_ready(move |engine, mode| graphics_ready(engine, mode, diagnostics, shaders));
         }
         #[cfg(not(feature = "shader-registry"))]
@@ -86,16 +88,13 @@ fn graphics_ready(
     }
 }
 
-/// Drains queued shader denial reports once each into `global_warn`, gives every enabled material
-/// shader a standalone fallback material in [`Assets3D`], and releases handles whose shader is gone.
+/// Gives every enabled material shader a standalone fallback material in [`Assets3D`] and
+/// releases handles whose shader is gone. Denial reports are drained by `efeengine_shaders`.
 #[cfg(feature = "shader-registry")]
 fn shader_system(shaders: crate::shader::ShaderRegistry) -> impl FnMut(&mut Ctx<'_>) + 'static {
     let mut owned: Vec<(crate::shader::ShaderId, MaterialHandle)> = Vec::new();
     let mut failed_warned: Vec<crate::shader::ShaderId> = Vec::new();
     move |cx| {
-        for report in shaders.drain_reports() {
-            global_warn(&report);
-        }
         let Some(assets) = cx.resources.get_mut::<Assets3D>() else { return };
         let (needing, gone) = shaders.sync_materials(&owned);
         if !gone.is_empty() {
