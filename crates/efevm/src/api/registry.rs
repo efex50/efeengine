@@ -11,7 +11,7 @@ use crate::trap::Trap;
 use crate::types::FuncType;
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// A view of guest memory passed as a `str` or `bytes` parameter: `(ptr, len)` as the two raw
 /// `i64` slots (bit patterns). Read it with [`Caller::read_bytes`] / [`Caller::read_str`];
@@ -320,6 +320,9 @@ pub struct HostRegistry<H> {
     functions: BTreeMap<(String, String), Entry<H>>,
     types: BTreeMap<String, StructDesc>,
     events: BTreeMap<(String, String), EventDesc>,
+    /// The index hash of the tables above, computed once: writing the whole index out is the
+    /// largest cost of linking a module. Every method that changes a table resets it.
+    hash: OnceLock<u64>,
 }
 
 impl<H: 'static> Default for HostRegistry<H> {
@@ -336,6 +339,7 @@ impl<H: 'static> HostRegistry<H> {
             functions: BTreeMap::new(),
             types: BTreeMap::new(),
             events: BTreeMap::new(),
+            hash: OnceLock::new(),
         }
     }
 
@@ -350,6 +354,7 @@ impl<H: 'static> HostRegistry<H> {
 
     /// Defines a namespace, or updates the version and doc of one with the same owner.
     pub fn define_namespace(&mut self, name: &str, version: u32, owner: &str, doc: &str) -> Result<(), RegistryError> {
+        self.hash = OnceLock::new();
         if !is_namespace(name) {
             return Err(RegistryError::InvalidNamespace(name.to_string()));
         }
@@ -430,6 +435,7 @@ impl<H: 'static> HostRegistry<H> {
     where
         F: Fn(&mut Caller<'_, H>, &Args<'_>, &mut Results<'_>) -> Result<HostOk, Trap> + Send + Sync + 'static,
     {
+        self.hash = OnceLock::new();
         self.check(&mut desc)?;
         let key = (desc.namespace.clone(), desc.name.clone());
         if self.functions.contains_key(&key) {
@@ -446,6 +452,7 @@ impl<H: 'static> HostRegistry<H> {
     where
         F: Fn(&mut Caller<'_, H>, &Args<'_>, &mut Results<'_>) -> Result<HostOk, Trap> + Send + Sync + 'static,
     {
+        self.hash = OnceLock::new();
         self.check(&mut desc)?;
         let key = (desc.namespace.clone(), desc.name.clone());
         if !self.functions.contains_key(&key) {
@@ -458,6 +465,7 @@ impl<H: 'static> HostRegistry<H> {
     /// Registers a struct layout: `StructDesc::validate` must pass, the name must be new and
     /// a component id must not be used by another struct.
     pub fn register_type(&mut self, desc: StructDesc) -> Result<(), RegistryError> {
+        self.hash = OnceLock::new();
         desc.validate().map_err(RegistryError::InvalidStruct)?;
         if self.types.contains_key(&desc.name) {
             return Err(RegistryError::DuplicateStruct { name: desc.name });
@@ -498,6 +506,7 @@ impl<H: 'static> HostRegistry<H> {
     /// any) is a registered struct, no function has the same `namespace.name`, and the event
     /// is not registered yet.
     pub fn register_event(&mut self, mut desc: EventDesc) -> Result<(), RegistryError> {
+        self.hash = OnceLock::new();
         self.check_event(&mut desc)?;
         let key = (desc.namespace.clone(), desc.name.clone());
         if self.events.contains_key(&key) {
@@ -511,6 +520,7 @@ impl<H: 'static> HostRegistry<H> {
     /// `namespace.name` must already exist. The payload may change; `Imports` snapshots and
     /// instances linked earlier keep the old layout.
     pub fn replace_event(&mut self, mut desc: EventDesc) -> Result<(), RegistryError> {
+        self.hash = OnceLock::new();
         self.check_event(&mut desc)?;
         let key = (desc.namespace.clone(), desc.name.clone());
         if !self.events.contains_key(&key) {
@@ -559,7 +569,11 @@ impl<H: 'static> HostRegistry<H> {
         self.functions.retain(|(ns, _), e| e.sig.desc.owner != owner && !gone.contains(ns));
         self.events.retain(|(ns, _), e| e.owner != owner && !gone.contains(ns));
         self.types.retain(|_, t| t.owner != owner);
-        Ok(before.saturating_sub(count(self)))
+        let removed = before.saturating_sub(count(self));
+        if removed > 0 {
+            self.hash = OnceLock::new();
+        }
+        Ok(removed)
     }
 
     pub fn function(&self, namespace: &str, name: &str) -> Option<&HostFn> {
@@ -616,7 +630,7 @@ impl<H: 'static> HostRegistry<H> {
             let payload = e.payload.as_ref().map(|s| (s.clone(), self.types.get(s).map_or(0, |t| t.size)));
             imp.events.insert((ns.clone(), name.clone()), payload);
         }
-        imp.hash = Some(self.index().hash());
+        imp.hash = Some(*self.hash.get_or_init(|| self.index().hash()));
         imp
     }
 
@@ -746,6 +760,34 @@ mod tests {
         assert!(r.struct_type("V").is_some() && r.struct_type("M").is_none());
         assert_eq!(r.functions().count(), 0);
         assert_eq!(r.unregister_owner("nobody"), Ok(0));
+    }
+
+    /// `imports` keeps the hash; every change of a table must drop it.
+    #[test]
+    fn the_kept_hash_follows_every_change() {
+        let mut r = reg();
+        let mut last = r.imports().hash;
+        let mut changed = |r: &HostRegistry<Vec<String>>, what: &str| {
+            let now = r.imports().hash;
+            assert_eq!(now, Some(r.index().hash()), "stale after {what}");
+            assert_ne!(now, last, "{what} is in the hash");
+            last = now;
+        };
+        let f = |doc: &str| HostFn::new("std", "println").doc(doc).param("text", ApiType::Str);
+        r.define_namespace("extra", 1, "extra", "Extra.").unwrap();
+        changed(&r, "define_namespace");
+        r.register(f("Print."), ok).unwrap();
+        changed(&r, "register");
+        r.replace(f("Print a line."), ok).unwrap();
+        changed(&r, "replace");
+        r.register_type(vec2("V", "extra", None)).unwrap();
+        changed(&r, "register_type");
+        r.register_event(EventDesc::new("extra", "hit").doc("Hit.")).unwrap();
+        changed(&r, "register_event");
+        r.replace_event(EventDesc::new("extra", "hit").doc("A hit.")).unwrap();
+        changed(&r, "replace_event");
+        r.unregister_owner("extra").unwrap();
+        changed(&r, "unregister_owner");
     }
 
     #[test]

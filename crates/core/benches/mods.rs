@@ -194,7 +194,7 @@ fn packages(bench: &mut Bench) {
     });
     // The engine keeps decoded packages: this is the reload and reload-of-a-save path.
     let mut e = engine();
-    bench.case("efmod: load and unload (cached)", 1, Limit { allocs: 3_800.0, ratio: 1_600_000.0 }, || {
+    bench.case("efmod: load and unload (cached)", 1, Limit { allocs: 800.0, ratio: 400_000.0 }, || {
         let id = e.load_input(LoadInput::Package { label: "bench.efmod", bytes: &bytes }).unwrap().id();
         e.unload_module(id).unwrap();
     });
