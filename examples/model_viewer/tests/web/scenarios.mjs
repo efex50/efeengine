@@ -366,7 +366,7 @@ const setHidden = (page, hidden) => page.evaluate((hidden) => {
 }, hidden)
 
 async function tab({ open, shot, note }) {
-    const { page } = await open({ query: "ui=fallback" })
+    const { page } = await open({ query: "ui=none" })
     const moving = async () => {
         const a = await page.screenshot()
         await page.waitForTimeout(1200)
@@ -379,7 +379,12 @@ async function tab({ open, shot, note }) {
     await setHidden(page, false)
     await page.waitForTimeout(500)
     if (!await moving()) throw new Error("the scene does not move after the tab came back")
-    const ball = await redBall(page, await shot(page, "shown-again"))
+    // The table turns, so the ball can be behind another object for a while.
+    let ball = await redBall(page, await shot(page, "shown-again"))
+    for (let i = 0; i < 40 && ball.count < 100; i++) {
+        await page.waitForTimeout(500)
+        ball = await redBall(page, await shot(page, "shown-again"))
+    }
     if (ball.count < 100) throw new Error("the scene is gone after the tab came back")
     note("hidden tab pauses the turntable, showing it resumes")
 }
