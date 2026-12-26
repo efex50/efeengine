@@ -1697,6 +1697,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "efeengine-sprite-shaders"
+version = "0.1.0"
+dependencies = [
+ "efeengine-core",
+ "efeengine-shaders",
+ "naga",
+ "pollster",
+]
+
+[[package]]
 name = "efeengine-storage"
 version = "0.1.0"
 dependencies = [
