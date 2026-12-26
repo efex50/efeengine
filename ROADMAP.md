@@ -367,8 +367,26 @@ Open questions carried from `ui-roadmap.md`: iced maturity on the web and on mob
 | Web publishing | GitHub Pages deploy using the `coi-serviceworker` workaround (Pages can't send COOP/COEP headers), or Netlify/Cloudflare using `_headers` | when there's something to show |
 | Docs | Keep `structure.md` files current, write a "making a game" guide, more examples | ongoing |
 
+## Later: mod support
+
+Found while writing a shader mod for a 2D game (`examples/ruin_blade/mods/arcane_sparks`, 2026-12-26), most useful first.
+
+- [ ] `engine.math`: `sqrt`, `floor`, `clamp`, `lerp` and the like; it has only `sin`, `cos` and `atan2`. Small.
+- [ ] Sprite shader quads between the sprite layers. Now they are always above all sprites, so a wall cannot cover a spark.
+- [ ] A shorter `engine.shader.draw_sprite`: it takes 18 numbers, because a host call from Büke has no keyword arguments, structs or several results.
+- [ ] Bit operators in Büke (a random generator in a mod has to avoid overflow with `%`).
+- [ ] A particle system in the engine for thousands of particles; a script manages a few hundred (256 cost up to 44% of the mod's budget).
+- [ ] Textures in 2D sprite shaders.
+- [ ] Permission presets for `ModPolicy`: restricted (log and the game's commands), visual (also vertex and fragment shaders), trusted (also files and `shader.loops`), chosen in one line, with single permissions added or removed.
+- [ ] Try `arcane_sparks` on Android and on a real phone's browser.
+
 ## Bugs to fix along the way
 
+- [ ] net_game: scores of five digits run out of the right side of the score list (seen with bots after a day of play).
+- [ ] GLES on Android: the surface has no sRGB format, so colours are too dark. Phones with Vulkan are not affected.
+- [ ] Mods: every mod's `frame()` costs 8 allocations and 4-33 µs per frame with 32 mods; an entity script 6 allocations, a call between mods 9 (measured in E9.5).
+- [ ] core: `scripting/load.rs` and `scripting/mod.rs` import each other (guardrail 3 in `CLAUDE.md`).
+- [ ] 34 Rust files, tests included, are over 1,000 lines (guardrail 2). Largest: `efecs/src/query.rs`, `ui/src/debug_menu.rs`, `audio/src/scripting.rs`.
 - ~~efepages: a read or write that ends exactly on a page boundary across several pages drops the last page~~ fixed (regression tests in `crates/efepages/src/lib.rs`).
 - ~~efescript: operand-decoding bugs and `todo!()` opcodes~~ gone with the legacy VM (efescript E3.6).
 - ~~calc: integer division by zero panics~~ fixed (returns `DivisionByZero`; regression tests added).
