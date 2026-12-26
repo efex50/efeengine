@@ -2,7 +2,7 @@
 
 > English translation of [buke_lang_tr.md](buke_lang_tr.md). The Turkish file is the original; keep both in sync.
 >
-> To *write* Büke, read the short linked notes in [wiki/SKILL.md](wiki/SKILL.md) (also meant for AI agents); this document describes the design.
+> To *write* Büke, read the short linked notes in [docs/buke/SKILL.md](../docs/buke/SKILL.md) (also meant for AI agents); this document describes the design.
 
 Status: Design and Verified Architecture Specification (v1.2, 2026-11-25: GC and REPL design reviewed, code references verified; see Section 8)  
 Target: a safe (sandboxed), high-performance, **general-purpose** language with Python and GDScript syntax, running on `efeengine` (`efevm` + `efevm-jit` + `efemod` + `wasm32`); also the game/mod language and the language of the **REPL developer console**.  

@@ -2,7 +2,7 @@
 
 > İngilizce çeviri: [buke_lang_en.md](buke_lang_en.md). Bu dosya asıl metindir; ikisini senkron tutun.
 >
-> Büke *yazmak* için [wiki/SKILL.md](wiki/SKILL.md) içindeki kısa, bağlantılı notları okuyun (yapay zekâ ajanları için de yazıldı, İngilizce); bu belge tasarımı anlatır.
+> Büke *yazmak* için [docs/buke/SKILL.md](../docs/buke/SKILL.md) içindeki kısa, bağlantılı notları okuyun (yapay zekâ ajanları için de yazıldı, İngilizce); bu belge tasarımı anlatır.
 
 Durum: Tasarım ve Doğrulanmış Mimari Spesifikasyonu (v1.2, 2026-11-25: GC ve REPL tasarımı gözden geçirildi, kod referansları doğrulandı; bkz. Bölüm 8)  
 Hedef: `efeengine` (`efevm` + `efevm-jit` + `efemod` + `wasm32`) üzerinde çalışan, Python ve GDScript sözdizimine sahip, güvenli (sandboxed), yüksek performanslı **genel amaçlı** dil; aynı zamanda oyun/mod dili ve **REPL geliştirici konsolu** dili.  

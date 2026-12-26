@@ -1,4 +1,4 @@
-//! Keeps `buke/wiki` (the notes AI agents write Büke from) true: every `buke` code block is
+//! Keeps `docs/buke` (the notes AI agents write Büke from) true: every `buke` code block is
 //! compiled, the runnable ones are run and compared, and every `[[link]]` must exist.
 //!
 //! A block is marked by the words after its fence: `buke run` (standalone; a `text` block after it
@@ -20,8 +20,8 @@ fn root() -> PathBuf {
 }
 
 fn notes() -> Vec<(String, String)> {
-    let mut out: Vec<_> = fs::read_dir(root().join("buke/wiki"))
-        .expect("buke/wiki")
+    let mut out: Vec<_> = fs::read_dir(root().join("docs/buke"))
+        .expect("docs/buke")
         .map(|e| e.expect("entry").path())
         .filter(|p| p.extension().is_some_and(|x| x == "md"))
         .map(|p| (p.file_stem().unwrap().to_string_lossy().into_owned(), fs::read_to_string(&p).unwrap()))

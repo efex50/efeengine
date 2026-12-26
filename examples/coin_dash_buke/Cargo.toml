@@ -24,7 +24,7 @@ efeengine-core = { path = "../../crates/core" }
 [dev-dependencies]
 # packs the mod folders into .efmod files (tests/gameplay.rs)
 efescript = { path = "../../crates/efescript" }
-# compiles the code blocks of buke/wiki (tests/wiki.rs)
+# compiles the code blocks of docs/buke (tests/wiki.rs)
 buke = { path = "../../crates/buke" }
 
 # Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").

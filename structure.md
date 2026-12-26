@@ -56,8 +56,10 @@ efeengine/
 │   └── efepages/               efepages: standalone sparse paged byte memory
 │       └── page_size_macro/    build-time PAGE_SIZE constant for efepages
 ├── examples/                   18 example games/demos: aot_demo, audio_demo, coin_dash*, custom_renderer, editor_demo, input_test, model_viewer, multi_window, net_game, ruin_blade, script_demo, server_demo, test_example, ui_demo, video_demo
-├── buke/                       Büke language spec (buke_lang_en.md / buke_lang_tr.md) and wiki/ (linked notes on writing Büke, for AI agents; examples tested by examples/coin_dash_buke/tests/wiki.rs)
+├── buke/                       Büke language spec (buke_lang_en.md / buke_lang_tr.md)
 ├── docs/                       design notes and specs (rendering, threading, scenes, editor, UI, JIT, mod loading, etc.)
+│   ├── buke/                   linked notes on writing Büke, for AI agents and people (start: SKILL.md); examples tested by examples/coin_dash_buke/tests/wiki.rs
+│   └── archive/                out-of-date documents, kept for their history
 ├── dist/                       generated web builds (gitignored)
 └── .github/workflows/          CI: rust.yml and pwa.yml (they have not run on GitHub for this branch yet)
 ```

@@ -34,7 +34,7 @@ Monorepo for the efe game engine.
 |---|---|---|
 | `crates/efevm` | `efevm` | Bytecode VM for scripts: verified `.efvm` modules, interpreter, fibers, budgets, host registry and API index (`.efapi`); no dependencies |
 | `crates/efevm-jit` | `efevm-jit` | Optional Cranelift JIT backend for `efevm` (native only) |
-| `crates/buke` | `buke` | Compiler of the Büke language ([spec](buke/buke_lang_en.md), [how to write it](buke/wiki/SKILL.md)) |
+| `crates/buke` | `buke` | Compiler of the Büke language ([spec](buke/buke_lang_en.md), [how to write it](docs/buke/SKILL.md)) |
 | `crates/efevm-aot` | `efevm-aot` | Build-time AOT compiler for `efevm` modules (code for Linux x86-64 only) |
 | `crates/efa` | `efa` | `.efa` assembler, linker and mod-folder builder |
 | `crates/efemod` | `efemod` | `.efmod` mod packages: container, manifest, dependency resolution |
