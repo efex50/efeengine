@@ -7,12 +7,15 @@ on:
     branches: [ "main" ]
 
 env:
+  # The nightly the code is developed with; it wins over the `rust-toolchain` file, so a new nightly
+  # cannot break CI by itself. Raise it on purpose, together with the local toolchain.
+  RUSTUP_TOOLCHAIN: nightly-2026-08-02
   CARGO_TERM_COLOR: always
 
 # The repo pins nightly (rust-toolchain); the web build needs nightly + rust-src
 # for `-Z build-std` (shared-memory wasm threads, see .cargo/config.toml).
 #
-# Native jobs run in a Fedora container because Ubuntu 24.04 (ubuntu-latest) has
+# Native jobs run in a Fedora container because Ubuntu 24.04 has
 # no SDL3 package, and building SDL3 from source (`--features efeengine-core/static`)
 # currently fails: the sdl3-src crate ships without SDL's `test/` directory while
 # SDL's CMake enables tests by default.
@@ -20,14 +23,15 @@ env:
 jobs:
   native:
     name: Native check + test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     container: fedora:latest
     steps:
       - name: Install SDL3 and build tools
-        run: dnf install -y --setopt=install_weak_deps=False SDL3-devel gcc gcc-c++ pkgconf-pkg-config git curl
+        run: dnf install -y --setopt=install_weak_deps=False SDL3-devel gcc gcc-c++ make cmake pkgconf-pkg-config git curl
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
           components: rust-src
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
@@ -46,11 +50,12 @@ jobs:
 
   boundary:
     name: Platform boundary
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
           components: rust-src, clippy
       - name: Source scan
         run: ./scripts/check_platform_boundary.sh
@@ -60,11 +65,12 @@ jobs:
   server:
     name: Server build (no SDL3, no GPU)
     # A plain Ubuntu runner: it has no SDL3, so a leaked client dependency cannot even link.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
           components: rust-src, clippy
       - uses: Swatinem/rust-cache@v2
       - name: Dependency tree and run of the headless example
@@ -77,11 +83,12 @@ jobs:
 
   wasm:
     name: Wasm check
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
           targets: wasm32-unknown-unknown
           components: rust-src
       - uses: Swatinem/rust-cache@v2
@@ -103,14 +110,15 @@ jobs:
 
   lint:
     name: fmt + clippy
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     container: fedora:latest
     steps:
       - name: Install SDL3 and build tools
-        run: dnf install -y --setopt=install_weak_deps=False SDL3-devel gcc gcc-c++ pkgconf-pkg-config git curl
+        run: dnf install -y --setopt=install_weak_deps=False SDL3-devel gcc gcc-c++ make cmake pkgconf-pkg-config git curl
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
           components: rust-src, rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - name: rustfmt

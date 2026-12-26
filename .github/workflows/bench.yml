@@ -15,17 +15,21 @@ on:
     branches: [ "main" ]
 
 env:
+  # The nightly the code is developed with; it wins over the `rust-toolchain` file, so a new nightly
+  # cannot break CI by itself. Raise it on purpose, together with the local toolchain.
+  RUSTUP_TOOLCHAIN: nightly-2026-08-02
   CARGO_TERM_COLOR: always
 
 jobs:
   bench:
     name: Benchmark limits
     # No SDL3 needed: both benches build without the client feature.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
           components: rust-src
       - uses: Swatinem/rust-cache@v2
       - name: Interpreter and host calls

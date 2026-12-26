@@ -13,6 +13,9 @@ on:
   workflow_dispatch:
 
 env:
+  # The nightly the code is developed with; it wins over the `rust-toolchain` file, so a new nightly
+  # cannot break CI by itself. Raise it on purpose, together with the local toolchain.
+  RUSTUP_TOOLCHAIN: nightly-2026-08-02
   CARGO_TERM_COLOR: always
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_INCREMENTAL: 0
@@ -20,11 +23,12 @@ env:
 jobs:
   deny:
     name: cargo-deny
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
           components: rust-src
       - uses: taiki-e/install-action@v2
         with:
@@ -38,16 +42,18 @@ jobs:
 
   fuzz:
     name: Fuzz smoke (60 s per target)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
           components: rust-src
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-fuzz
+      # `--target`: the prebuilt cargo-fuzz is a musl program and would build for musl, which has no sanitizers.
       - name: Run every target from its seeds
         run: |
           export CARGO_TARGET_DIR="$PWD/target/fuzz"
@@ -55,7 +61,7 @@ jobs:
             cd "crates/$crate"
             for target in $(cargo fuzz list); do
               mkdir -p "fuzz/corpus/$target" "fuzz/seeds/$target"
-              cargo fuzz run "$target" "fuzz/corpus/$target" "fuzz/seeds/$target" -- -max_total_time=60 -timeout=10 -rss_limit_mb=2048
+              cargo fuzz run --target x86_64-unknown-linux-gnu "$target" "fuzz/corpus/$target" "fuzz/seeds/$target" -- -max_total_time=60 -timeout=10 -rss_limit_mb=2048
             done
             cd ../..
           done
@@ -65,7 +71,7 @@ jobs:
             mkdir -p "fuzz/corpus/$target"
             seeds=()
             [ "$target" = import_glb ] && seeds=(fuzz/seeds)
-            cargo fuzz run "$target" "fuzz/corpus/$target" "${seeds[@]}" -- -max_total_time=60 -timeout=10 -rss_limit_mb=2048 -max_len=65536 -dict="$PWD/fuzz/gltf.dict"
+            cargo fuzz run --target x86_64-unknown-linux-gnu "$target" "fuzz/corpus/$target" "${seeds[@]}" -- -max_total_time=60 -timeout=10 -rss_limit_mb=2048 -max_len=65536 -dict="$PWD/fuzz/gltf.dict"
           done
       - name: Failing inputs
         if: failure()
@@ -77,7 +83,7 @@ jobs:
 
   miri:
     name: Miri (${{ matrix.name }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 180
     strategy:
       fail-fast: false
@@ -92,8 +98,9 @@ jobs:
             flags: -Zmiri-ignore-leaks
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
           components: rust-src, miri
       - uses: Swatinem/rust-cache@v2
       - name: cargo miri test
@@ -107,7 +114,7 @@ jobs:
   miri-slow:
     name: Miri, slow (${{ matrix.name }})
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 180
     strategy:
       fail-fast: false
@@ -120,8 +127,9 @@ jobs:
             args: -p efemod --target riscv64gc-unknown-linux-gnu
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
           components: rust-src, miri
       - uses: Swatinem/rust-cache@v2
       - name: cargo miri test
@@ -131,13 +139,15 @@ jobs:
   # test, so a skip here is a failure: the job would otherwise pass without checking anything.
   colour-native:
     name: Colour check (native, Mesa software drivers)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     container: fedora:latest
     steps:
       - name: Install SDL3, Mesa and build tools
-        run: dnf install -y --setopt=install_weak_deps=False SDL3-devel gcc gcc-c++ pkgconf-pkg-config git curl mesa-dri-drivers mesa-vulkan-drivers mesa-libEGL mesa-libGL vulkan-loader
+        run: dnf install -y --setopt=install_weak_deps=False SDL3-devel gcc gcc-c++ make cmake pkgconf-pkg-config git curl mesa-dri-drivers mesa-vulkan-drivers mesa-libEGL mesa-libGL vulkan-loader
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
       - uses: Swatinem/rust-cache@v2
       - name: Colour check on Vulkan and GL
         shell: bash
@@ -152,7 +162,7 @@ jobs:
   # examples/colour_check/tests/web: the same cells in Chromium (WebGPU, WebGL2) and Firefox.
   colour-browser:
     name: Colour check (browser, ${{ matrix.target }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -160,8 +170,9 @@ jobs:
         target: [webgpu, webgl, firefox]
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
           targets: wasm32-unknown-unknown
           components: rust-src
       - uses: Swatinem/rust-cache@v2
@@ -214,14 +225,16 @@ jobs:
   # captures the browser job compares with. As above, a skipped backend is a failure.
   render3d-native:
     name: 3D (native, Mesa software drivers)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     container: fedora:latest
     steps:
       - name: Install SDL3, Mesa and build tools
-        run: dnf install -y --setopt=install_weak_deps=False SDL3-devel gcc gcc-c++ pkgconf-pkg-config git curl mesa-dri-drivers mesa-vulkan-drivers mesa-libEGL mesa-libGL vulkan-loader
+        run: dnf install -y --setopt=install_weak_deps=False SDL3-devel gcc gcc-c++ make cmake pkgconf-pkg-config git curl mesa-dri-drivers mesa-vulkan-drivers mesa-libEGL mesa-libGL vulkan-loader
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
       - uses: Swatinem/rust-cache@v2
       - name: Renderer and viewer tests on Vulkan and GL
         shell: bash
@@ -260,12 +273,13 @@ jobs:
   # The importer's refusals on wasm32, where a panic would abort the game.
   render3d-wasm:
     name: 3D importer (wasm32)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
@@ -286,7 +300,7 @@ jobs:
   render3d-browser:
     name: 3D (browser, ${{ matrix.target }})
     needs: render3d-native
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -294,8 +308,9 @@ jobs:
         target: [webgpu, webgl, firefox]
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
           targets: wasm32-unknown-unknown
           components: rust-src
       - uses: Swatinem/rust-cache@v2
