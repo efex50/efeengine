@@ -11,7 +11,9 @@ command -v wasm-bindgen-test-runner >/dev/null || { echo "wasm-bindgen-test-runn
 
 # The flags of .cargo/config.toml are for the threaded web build and need a rebuilt std;
 # the VM tests need neither threads nor shared memory.
-export RUSTFLAGS="${WASM_TEST_RUSTFLAGS:-}"
+# A debug build of the Büke parser needs more than the default 1 MiB stack at its nesting limit
+# (`deep_nesting_is_an_error_not_a_crash`); a release build passes with the default.
+export RUSTFLAGS="${WASM_TEST_RUSTFLAGS:--C link-arg=-zstack-size=4194304}"
 export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/wasm-tests"
 
