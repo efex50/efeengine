@@ -1,6 +1,7 @@
 // What is checked on every backend and package. Each scenario opens the pages it needs.
 
 const FROZEN = "freeze=1.5&ui=fallback"
+const BARE = "freeze=1.5&ui=none"
 
 /** As examples/model_viewer/tests/pixels.rs: name, spot at 640x480, colour, tolerance. */
 const SAMPLES = [
@@ -105,14 +106,16 @@ async function frozen({ open, shot, note, reference }) {
     const decoding = log.find((l) => l.includes("3D: decoding"))
     note(decoding.replace(/^log: /, ""))
     const png = await shot(page, "scene")
-    await expectSamples(page, png, SAMPLES)
-    // The whole frame without the panel: its font is the browser's own.
-    const bare = await open({ query: "freeze=1.5&ui=none" })
-    await expectLikeNative(bare.page, await shot(bare.page, "scene-bare"), reference(640, 480), note, "640x480")
+    await expectSamples(page, png, SAMPLES.filter(([name]) => name === "UI panel"))
+    // The scene without the panel: its font is the browser's own, and a wide one covers samples.
+    const bare = await open({ query: BARE })
+    const scene = await shot(bare.page, "scene-bare")
+    await expectSamples(bare.page, scene, SAMPLES.filter(([name]) => name !== "UI panel"))
+    await expectLikeNative(bare.page, scene, reference(640, 480), note, "640x480")
 }
 
 async function resize({ open, shot, note, reference }) {
-    const { page } = await open({ query: "freeze=1.5&ui=none" })
+    const { page } = await open({ query: BARE })
     for (const [width, height] of [[480, 480], [800, 400], [400, 800], [640, 480]]) {
         await page.setViewportSize({ width, height })
         await page.waitForTimeout(1500)
@@ -127,7 +130,7 @@ async function resize({ open, shot, note, reference }) {
 }
 
 async function pixelRatio({ open, shot, note, target }) {
-    const { page } = await open({ query: FROZEN, scale: 2 })
+    const { page } = await open({ query: BARE, scale: 2 })
     const size = await canvasSize(page)
     if (size[0] !== 1280 || size[1] !== 960) throw new Error(`at ratio 2 the canvas is ${size}`)
     const png = await shot(page, "dpr2", { scale: "device" })
