@@ -223,6 +223,37 @@ export function createPwa({ config, canvas, setStatus }) {
     }
 
     /**
+     * Activates an update an earlier visit downloaded, before the game starts: nothing is lost by the
+     * reload then. Returns true when the page is reloading. Without this only the button or closing
+     * every tab would end the old version; a reload does not.
+     */
+    async function applyAtLaunch(sw) {
+        if (!sw.controller || isFallback(sw.controller)) return false
+        const reg = await bounded(sw.getRegistration("./"), 3000, null).catch(() => null)
+        if (!reg?.waiting || isFallback(reg.active)) return false
+        setStatus("Updating...")
+        applying = true // the reload is in the `controllerchange` listener
+        const changed = new Promise((resolve) => sw.addEventListener("controllerchange", () => resolve(true), { once: true }))
+        reg.waiting.postMessage({ type: "SKIP_WAITING" })
+        if (await bounded(changed, 5000, false)) return true
+        applying = false // too late now: a takeover during the game only offers the reload
+        return false
+    }
+
+    /** The browser looks for a new sw.js on navigation only; a game can stay open for days. */
+    function checkRegularly(reg) {
+        const HOUR = 3600000
+        let last = Date.now()
+        const look = () => {
+            if (document.hidden || waitingWorker || Date.now() - last < HOUR) return
+            last = Date.now()
+            reg.update().catch(() => {}) // offline
+        }
+        document.addEventListener("visibilitychange", look)
+        setInterval(look, HOUR / 4)
+    }
+
+    /**
      * Registers the worker. `needsIsolation`: this build would run its threads on an isolated page
      * and this one is not; `optional`: it also runs without. Returns true when the page is
      * reloading and startup must stop.
@@ -252,6 +283,7 @@ export function createPwa({ config, canvas, setStatus }) {
                 handshake()
             }
         })
+        if (await applyAtLaunch(sw)) return true
         if (isFallback(sw.controller)) configureFallback(sw.controller)
         const reported = installFailure()
         let warned = false
@@ -266,6 +298,7 @@ export function createPwa({ config, canvas, setStatus }) {
             if (!reg) throw new Error("service workers are blocked") // some tools answer with nothing
             registration = reg
             watchForUpdates(reg)
+            checkRegularly(reg)
             return reg
         })
         // Nothing waits for the worker on an isolated page, and a frame is never reloaded for one:

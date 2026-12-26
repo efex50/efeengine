@@ -121,6 +121,25 @@ export const core = (opts, branding) => withSite("install, offline, update", opt
     check("the new build boots offline", s.build === second && s.isolated && await fetchText(tabB, "assets/e2e.txt") === "build two")
     await server.up()
 
+    // ---- an update nobody clicks: the next load takes it, before the game starts
+    await tabA.reload()
+    await ready(tabA)
+    await tabB.reload()
+    await ready(tabB)
+    await tabB.evaluate(() => { window.__marker = 1 })
+    const third = await deploy(work, { "assets/e2e.txt": "build three" })
+    await tabA.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update())
+    await tabA.waitForFunction(() => window.__efePwa.hasUpdate(), null, { timeout: 60000 })
+    await tabA.reload()
+    await tabA.waitForFunction((build) => window.__efePwa?.buildHash() === build, third, { timeout: 60000 }).catch(() => {})
+    await ready(tabA)
+    s = await state(tabA)
+    check("a plain reload brings the downloaded update without a click",
+        s.build === third && !s.update && s.offline && s.isolated && await fetchText(tabA, "assets/e2e.txt") === "build three", JSON.stringify(s))
+    check("the game in the other tab is not interrupted by it",
+        await tabB.evaluate(() => window.__marker === 1) && (await state(tabB)).build === second)
+    await startGame(tabA, shot("auto-update"), logs)
+
     // ---- no isolation possible: the single-threaded package, where the build has one
     if ((await builtVariants(work)).includes("st")) {
         const single = await browser.newContext({ serviceWorkers: "block" })

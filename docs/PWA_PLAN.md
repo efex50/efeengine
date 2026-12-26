@@ -73,7 +73,7 @@ Updates use **content-hashed delta caching** so only changed files download, act
    - If the network drops mid-download, `install` fails cleanly and the old version keeps working offline.
 3. **Atomic switch:**
    - The new SW stays in the `waiting` state (never force-calling `skipWaiting()` mid-game, which would risk old `.js` glue loading a mismatched new `.wasm` or scene format).
-   - `main.js` listens for `updatefound` and surfaces an **"Update available — Reload"** action (also available automatically on the next cold start).
+   - `main.js` listens for `updatefound` and surfaces an **"Update available — Reload"** action. Without it, the next launch or reload of the page applies the downloaded update before the game starts (`applyAtLaunch` in `pwa.js`); an open page looks for a new build every hour.
    - On confirmation, `main.js` posts `SKIP_WAITING` → the new SW activates, deletes obsolete hashes from Cache Storage, and `controllerchange` triggers `location.reload()`.
 4. **Saves & mods preserved:**
    - Updates only touch Cache Storage; OPFS / IndexedDB (saves, settings, user `.efmod`s) are never cleared. Existing `SCENE_FORMAT`, `PREFAB_FORMAT`, and `.efapi` hashes catch format/API mismatches cleanly.
