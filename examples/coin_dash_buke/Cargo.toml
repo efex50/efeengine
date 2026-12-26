@@ -26,6 +26,9 @@ efeengine-core = { path = "../../crates/core" }
 efescript = { path = "../../crates/efescript" }
 # compiles the code blocks of docs/buke (tests/wiki.rs)
 buke = { path = "../../crates/buke" }
+# `engine.shader` for the blocks of docs/buke/shaders.md
+efeengine-shaders = { path = "../../crates/shaders", features = ["mods"] }
+efeengine-shader-build = { path = "../../crates/shader-build" }
 
 # Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
 [lints.clippy]

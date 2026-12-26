@@ -21,6 +21,7 @@ This folder is an Obsidian vault: notes link to each other with `[[note]]`, whic
 | wait, or do something over time | [[tasks]] |
 | write a game script (`init`, `frame`, `@script`) | [[game-scripts]] |
 | write a mod (`mod.toml`, `@component`, `@event`, `@provide`) | [[mods]] |
+| draw with your own shader in a mod (2D effects, particles) | [[shaders]] |
 | call the engine (`world`, `input`, `events`, ...) | [[engine-api]] |
 | write a command line program | [[standalone]] |
 | check, run and debug your code | [[workflow]] |

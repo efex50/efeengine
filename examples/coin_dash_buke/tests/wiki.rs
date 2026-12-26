@@ -50,10 +50,26 @@ fn blocks(note: &str) -> Vec<(usize, &str, String)> {
     out
 }
 
+/// The note without its code blocks.
+fn outside_blocks(note: &str) -> String {
+    let mut inside = false;
+    let mut out = String::new();
+    for line in note.lines() {
+        if line.starts_with("```") {
+            inside = !inside;
+        } else if !inside {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
 /// What scripts of this game can call: the engine, the game and the `dash_core` mod.
 fn game_api() -> ApiIndex {
     let mut e = Engine::with_config(EngineConfig::headless()).expect("headless engine");
     setup(&mut e);
+    efeengine_shaders::ensure_mod_bridge(&mut e).expect("shader API");
     let game = e.api_index();
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("mods/dash_core");
     let packed = pack_dir(&dir, &[&game]).expect("pack dash_core");
@@ -77,12 +93,31 @@ fn run(src: &str) -> Result<String, String> {
 fn links_exist() {
     let notes = notes();
     for (name, text) in &notes {
+        // `[[meta.shader]]` in a `toml` block is a table, not a link.
+        let text = outside_blocks(text);
         for link in text.split("[[").skip(1).filter_map(|r| r.split_once("]]")).map(|(l, _)| l) {
             // `SKILL.md` explains the notation with these two.
             let known = link == "note" || link == "link" || notes.iter().any(|(n, _)| n == link);
             assert!(known, "{name}.md links to [[{link}]], which does not exist");
         }
     }
+}
+
+/// The shaders (`wgsl` blocks) are packed the way the shader of a mod is, which also validates them.
+#[test]
+fn shader_blocks_compile() {
+    let mut count = 0;
+    for (name, text) in notes() {
+        for (line, _, code) in blocks(&text).into_iter().filter(|b| b.1 == "wgsl") {
+            let mut assets = std::collections::BTreeMap::from([("shaders/note.wesl".to_string(), code.into_bytes())]);
+            if let Err(e) = efeengine_shader_build::compile_mod_assets(&mut assets) {
+                panic!("{name}.md:{line}\n{e}");
+            }
+            assert!(assets.contains_key("shaders/note.wgsl"), "{name}.md:{line} was not packed");
+            count += 1;
+        }
+    }
+    assert!(count > 0, "no shader blocks found");
 }
 
 #[test]
