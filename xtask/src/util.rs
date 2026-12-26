@@ -93,6 +93,18 @@ pub fn cargo() -> Command {
     Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
 }
 
+/// The nightly to build with: a nightly pinned in `RUSTUP_TOOLCHAIN` (as CI does), else `nightly`.
+pub fn nightly_toolchain() -> String {
+    std::env::var("RUSTUP_TOOLCHAIN").ok().and_then(|t| pinned_nightly(&t)).unwrap_or_else(|| "nightly".into())
+}
+
+/// `nightly-<date>` without the host suffix that rustup's cargo proxy adds to the variable.
+fn pinned_nightly(toolchain: &str) -> Option<String> {
+    let date = toolchain.strip_prefix("nightly-")?.get(..10)?;
+    let ok = date.char_indices().all(|(i, c)| if i == 4 || i == 7 { c == '-' } else { c.is_ascii_digit() });
+    ok.then(|| format!("nightly-{date}"))
+}
+
 /// `cargo +nightly` through the rustup proxy. ($CARGO points at the toolchain's
 /// real cargo binary, which doesn't understand `+toolchain`.) Without rustup,
 /// fall back to plain cargo and hope it is nightly.
@@ -100,7 +112,7 @@ pub fn cargo_nightly() -> Command {
     match (which("rustup"), which("cargo")) {
         (Some(_), Some(proxy)) => {
             let mut c = Command::new(proxy);
-            c.arg("+nightly");
+            c.arg(format!("+{}", nightly_toolchain()));
             c
         }
         _ => cargo(),
@@ -128,4 +140,19 @@ pub fn which(name: impl AsRef<OsStr>) -> Option<PathBuf> {
             cand.is_file().then_some(cand)
         })
     })
+}
+
+#[cfg(test)]
+mod toolchain_tests {
+    use super::pinned_nightly;
+
+    #[test]
+    fn only_a_dated_nightly_is_a_pin() {
+        for t in ["nightly-2026-08-02", "nightly-2026-08-02-x86_64-unknown-linux-gnu"] {
+            assert_eq!(pinned_nightly(t).as_deref(), Some("nightly-2026-08-02"));
+        }
+        for t in ["nightly", "nightly-x86_64-unknown-linux-gnu", "stable", "nightly-2026", "/opt/rust"] {
+            assert_eq!(pinned_nightly(t), None, "{t}");
+        }
+    }
 }

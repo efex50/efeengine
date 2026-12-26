@@ -20,16 +20,17 @@ pub fn rust_problems() -> Vec<Problem> {
     if which("rustup").is_none() {
         return vec![p("rustup", "install rustup: https://rustup.rs".into())];
     }
-    let Ok(sysroot) = output(Command::new("rustc").args(["+nightly", "--print", "sysroot"])) else {
-        return vec![p("nightly toolchain", format!("rustup toolchain install nightly --component rust-src --target {WASM_TARGET}"))];
+    let nightly = crate::util::nightly_toolchain();
+    let Ok(sysroot) = output(Command::new("rustc").args([&format!("+{nightly}"), "--print", "sysroot"])) else {
+        return vec![p("nightly toolchain", format!("rustup toolchain install {nightly} --component rust-src --target {WASM_TARGET}"))];
     };
     let sysroot = PathBuf::from(sysroot);
     let mut out = vec![];
     if !sysroot.join("lib/rustlib/src/rust/library/Cargo.lock").is_file() {
-        out.push(p("rust-src (nightly)", "rustup component add rust-src --toolchain nightly".into()));
+        out.push(p("rust-src (nightly)", format!("rustup component add rust-src --toolchain {nightly}")));
     }
     if !sysroot.join("lib/rustlib").join(WASM_TARGET).is_dir() {
-        out.push(p(&format!("{WASM_TARGET} target (nightly)"), format!("rustup target add {WASM_TARGET} --toolchain nightly")));
+        out.push(p(&format!("{WASM_TARGET} target (nightly)"), format!("rustup target add {WASM_TARGET} --toolchain {nightly}")));
     }
     out
 }
