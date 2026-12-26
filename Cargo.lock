@@ -4327,9 +4327,12 @@ dependencies = [
  "efeengine-core",
  "efeengine-platform",
  "efeengine-project",
+ "efeengine-shaders",
+ "efeengine-sprite-shaders",
  "efeengine-storage",
  "efeengine-ui",
  "efeengine-world-ui",
+ "efescript",
  "web-sys",
 ]
 
