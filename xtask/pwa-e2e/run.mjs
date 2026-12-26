@@ -76,6 +76,12 @@ if (dists.length > 1) {
         const read = async (dist) => (await readFile(join(dist, file), "latin1")).replace(/(BUILD_HASH = )"\w+"/, "$1")
         check(`both frontends write the same ${file}`, await read(dists[0][1]) === await read(dists[1][1]))
     }
+    const mods = async (dist) => {
+        const manifest = JSON.parse(await readFile(join(dist, "asset-manifest.json"), "utf8"))
+        return JSON.stringify(Object.entries(manifest.files).filter(([path]) => path.startsWith("mods/")).sort())
+    }
+    const packed = await mods(dists[0][1])
+    check("both frontends pack the same mods", packed === await mods(dists[1][1]), packed)
 }
 
 // --headed is for Firefox, which has no headless WebGL on some Linux hosts. Chromium stays headless:

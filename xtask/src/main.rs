@@ -260,7 +260,10 @@ fn real_main(cli: Cli) -> Result<()> {
             api::api_export(&project, &ex, output, release, static_sdl, jit)
         }
         Cmd::WasmCheck { wasm } => wasm_check::single_threaded(&wasm),
-        Cmd::PwaMeta { example, out } => branding::apply(&root().join("examples").join(&example), &out, &example),
+        Cmd::PwaMeta { example, out } => {
+            branding::apply(&root().join("examples").join(&example), &out, &example)?;
+            branding::handle_mod_files(&out)
+        }
         Cmd::Dist { example, web: flags } => {
             need_local("dist")?;
             let project = Project::load()?;

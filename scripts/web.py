@@ -251,16 +251,33 @@ def build(example, release=False, dry=False, variants=None):
                 (out / rel).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(f, out / rel)
                 print(f"    override: {rel.as_posix()}")
+    pack_mods(example, src, out)
     brand(example, src, out)
     # Last: it hashes everything emitted above.
     finalize_pwa(out)
     return out
 
 
+def pack_mods(example, example_dir, out):
+    """Pack examples/<example>/mods/*/ into out/mods/*.efmod with xtask. It runs the native game for
+    its API index, so an example with mods needs what a native build needs (SDL3)."""
+    if not any(example_dir.glob("mods/*/mod.toml")):
+        return
+    run(["cargo", "run", "-q", "-p", "xtask", "--", "mods", example], cwd=ROOT)
+    packed = sorted((target_dir() / "mods" / example).glob("*.efmod"))
+    if not packed:
+        raise WebError(f"no packed mods of {example} found")
+    (out / "mods").mkdir(exist_ok=True)
+    for f in packed:
+        shutil.copyfile(f, out / "mods" / f.name)
+    log(f"mods: {len(packed)} package(s)")
+
+
 def brand(example, example_dir, out):
-    """Apply the example's .efproj (web manifest, meta tags, icons). One implementation, in
-    xtask (xtask/src/branding.rs), so both frontends give the same bytes."""
-    if any(example_dir.glob("*.efproj")):
+    """Apply the example's .efproj (web manifest, meta tags, icons) and register the mod files of a
+    build with mods. One implementation, in xtask (xtask/src/branding.rs), so both frontends give
+    the same bytes."""
+    if any(example_dir.glob("*.efproj")) or (out / "mods").is_dir():
         run(["cargo", "run", "-q", "-p", "xtask", "--", "pwa-meta", example, str(out)], cwd=ROOT)
 
 
