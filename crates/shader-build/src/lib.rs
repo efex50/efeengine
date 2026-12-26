@@ -1,6 +1,7 @@
 //! Build-time WESL to WGSL compilation, validation, and the public `efe::` shader contract.
 //!
-//! Used by `render3d/build.rs` and `efescript pack`. Never linked into game runtimes.
+//! Exports `efe::view`, `efe::effect`, `efe::material`, and `efe::sprite`. Used by
+//! `render3d/build.rs` and `efescript pack`. Never linked into game runtimes.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -21,6 +22,12 @@ pub const EFE_VIEW: &str = include_str!("../shaders/efe/view.wesl");
 pub const EFE_EFFECT: &str = include_str!("../shaders/efe/effect.wesl");
 /// Public `efe::material` WESL module.
 pub const EFE_MATERIAL: &str = include_str!("../shaders/efe/material.wesl");
+/// Public `efe::sprite` WESL module (fragment-only 2D sprite shader ABI).
+///
+/// Exports `SpriteIn` (matching the trusted vertex stage outputs) and the optional
+/// `@group(1) @binding(0)` `params` uniform (`efe::view::Params`, 16 `vec4<f32>` slots /
+/// 256 bytes). Contains no `view` binding, textures, storage resources, or extra entry points.
+pub const EFE_SPRITE: &str = include_str!("../shaders/efe/sprite.wesl");
 
 /// Errors produced when compiling or validating shaders.
 #[derive(Debug, Error)]
@@ -51,7 +58,9 @@ pub enum ShaderBuildError {
 
 /// Registers the read-only `efe::` contract package in `resolver`.
 fn add_efe_package(resolver: &mut VirtualResolver<'_>) {
-    for (name, source) in [("efe::view", EFE_VIEW), ("efe::effect", EFE_EFFECT), ("efe::material", EFE_MATERIAL)] {
+    for (name, source) in
+        [("efe::view", EFE_VIEW), ("efe::effect", EFE_EFFECT), ("efe::material", EFE_MATERIAL), ("efe::sprite", EFE_SPRITE)]
+    {
         let path: ModulePath = name.parse().expect("built-in efe module path parses");
         resolver.add_module(path, source.into());
     }
