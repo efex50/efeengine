@@ -105,6 +105,11 @@ needless_for_each = "allow"
 # Asset and file names are compared as they are spelled.
 case_sensitive_file_extension_comparisons = "allow"
 
+# rav1d aborts in debug builds when two of its workers borrow neighbouring rows of one buffer
+# (its `DisjointMut` check, in cdef_apply.rs); release builds do not contain the check.
+[profile.dev.package.rav1d]
+debug-assertions = false
+
 [profile.optimize]
 inherits = "release"
 opt-level = 3
