@@ -80,11 +80,48 @@ pub struct SpriteShaderFrame {
     pub commands: Vec<SpriteCommand>,
 }
 
+/// Per-owner sprite quad queue and accepted quota counter for one frame.
+pub(super) struct OwnerSubmissions {
+    pub(super) stable_owner: String,
+    // Monotonic until `SubmissionState::reset` so disable/enable churn cannot bypass per-owner caps.
+    pub(super) accepted: usize,
+    pub(super) commands: Vec<SpriteCommand>,
+}
+
 #[derive(Default)]
 pub(super) struct SubmissionState {
     pub(super) frame: u64,
     pub(super) open: bool,
-    pub(super) commands: Vec<SpriteCommand>,
+    // Monotonic until `reset` so disable/unload churn cannot bypass the global cap within a frame.
+    pub(super) total_accepted: usize,
+    pub(super) by_owner: HashMap<ShaderOwner, OwnerSubmissions>,
+}
+
+impl SubmissionState {
+    pub(super) fn reset(&mut self, frame: u64) {
+        self.frame = frame;
+        self.open = false;
+        self.total_accepted = 0;
+        self.by_owner.clear();
+    }
+
+    pub(super) fn purge_shader(&mut self, owner: ShaderOwner, id: ShaderId) {
+        if let Some(bucket) = self.by_owner.get_mut(&owner) {
+            bucket.commands.retain(|cmd| cmd.id != id);
+        }
+    }
+
+    pub(super) fn purge_owner(&mut self, owner: &ShaderOwner) {
+        if let Some(bucket) = self.by_owner.get_mut(owner) {
+            bucket.commands.clear();
+        }
+    }
+
+    pub(super) fn purge_all_commands(&mut self) {
+        for bucket in self.by_owner.values_mut() {
+            bucket.commands.clear();
+        }
+    }
 }
 
 pub(super) struct ShaderEntry {
@@ -256,11 +293,16 @@ pub(super) fn report_status_in(state: &mut RegistryState, id: ShaderId, revision
         return false;
     }
     let was_visible = entry.visible_in_scene_snapshot(supported, caps);
+    let owner = entry.owner;
     entry.prepared = Some(status);
+    let purge = entry.enabled && kind_ok && status != ShaderStatus::Ready;
     if entry.enabled && kind_ok {
         entry.status = status;
     }
     let now_visible = entry.visible_in_scene_snapshot(supported, caps);
+    if purge {
+        state.submissions.purge_shader(owner, id);
+    }
     if was_visible != now_visible {
         state.dirty = true;
     }

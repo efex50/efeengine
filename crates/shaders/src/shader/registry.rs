@@ -9,12 +9,13 @@ use crate::contract::MaterialHandle;
 use crate::scopes::truncate_utf8;
 
 use super::state::{
-    RegistryState, ShaderDraw, ShaderEntry, ShaderFrame, ShaderReporter, SpriteCommand, SpriteQuad, SpriteShaderFrame, lock_state,
-    report_status_in,
+    OwnerSubmissions, RegistryState, ShaderDraw, ShaderEntry, ShaderFrame, ShaderReporter, SpriteCommand, SpriteQuad, SpriteShaderFrame,
+    lock_state, report_status_in,
 };
 use super::types::{
-    MAX_ERROR_BYTES, MAX_GLOBAL_ACTIVE_SPRITES, MAX_OWNER_ACTIVE_SPRITES, MAX_QUEUED_REPORTS, ShaderAccess, ShaderCapabilities, ShaderDesc,
-    ShaderError, ShaderId, ShaderKind, ShaderLimits, ShaderOwner, ShaderParams, ShaderStatus, TrustLevel, check_name,
+    MAX_ERROR_BYTES, MAX_GLOBAL_ACTIVE_SPRITES, MAX_GLOBAL_SPRITE_QUADS, MAX_OWNER_ACTIVE_SPRITES, MAX_OWNER_SPRITE_QUADS,
+    MAX_QUEUED_REPORTS, ShaderAccess, ShaderCapabilities, ShaderDesc, ShaderError, ShaderId, ShaderKind, ShaderLimits, ShaderOwner,
+    ShaderParams, ShaderStatus, TrustLevel, check_name,
 };
 use super::validate::{ValidatedShader, validate_shader_with_limits};
 
@@ -238,6 +239,9 @@ impl ShaderRegistry {
             {
                 state.reports.push(msg);
             }
+            if enabled {
+                state.submissions.purge_shader(owner, id);
+            }
             if was_visible {
                 state.dirty = true;
             }
@@ -248,6 +252,9 @@ impl ShaderRegistry {
             if let Some(entry) = state.entries.get_mut(&id) {
                 entry.enabled = false;
                 entry.status = ShaderStatus::Unsupported;
+            }
+            if enabled {
+                state.submissions.purge_shader(owner, id);
             }
             if was_visible {
                 state.dirty = true;
@@ -344,9 +351,11 @@ impl ShaderRegistry {
         let Some(entry) = state.entries.get_mut(&id) else {
             return ShaderStatus::Unknown;
         };
+        let owner = entry.owner;
         let was_visible = entry.visible_in_scene_snapshot(supported, caps);
         entry.enabled = false;
         entry.status = ShaderStatus::Disabled;
+        state.submissions.purge_shader(owner, id);
         if was_visible {
             state.dirty = true;
         }
@@ -497,6 +506,7 @@ impl ShaderRegistry {
             return false;
         };
         state.by_owner_name.remove(&(entry.owner, entry.name.clone()));
+        state.submissions.purge_shader(entry.owner, id);
         if let Some(mat) = entry.material {
             state.by_material.remove(&mat.id);
         }
@@ -523,6 +533,7 @@ impl ShaderRegistry {
                 dirty |= entry.visible_in_scene_snapshot(supported, caps);
             }
         }
+        state.submissions.purge_owner(owner);
         if dirty {
             state.dirty = true;
         }
@@ -559,6 +570,7 @@ impl ShaderRegistry {
                     entry.status = ShaderStatus::Unsupported;
                 }
             }
+            state.submissions.purge_all_commands();
             if any_visible {
                 state.dirty = true;
             }
@@ -634,12 +646,10 @@ impl ShaderRegistry {
 pub struct SpriteSubmissions(ShaderRegistry);
 
 impl SpriteSubmissions {
-    /// Clear queued commands and record `frame`, keeping submissions closed until [`Self::open`].
+    /// Clear queued commands, per-owner and global submission counters, and record `frame`.
+    /// Submission remains closed until [`Self::open`].
     pub fn reset(&self, frame: u64) {
-        let mut state = self.0.lock();
-        state.submissions.frame = frame;
-        state.submissions.open = false;
-        state.submissions.commands.clear();
+        self.0.lock().submissions.reset(frame);
     }
 
     /// Open the submission window for the current frame.
@@ -648,6 +658,9 @@ impl SpriteSubmissions {
     }
 
     /// Validate and queue one sprite shader quad for the current frame.
+    ///
+    /// Invalid commands, foreign/unknown ids, denied/unsupported/disabled/failed shaders and
+    /// calls outside the open window consume no quota capacity.
     pub fn submit(&self, id: ShaderId, quad: SpriteQuad) -> ShaderStatus {
         let mut state = self.0.lock();
         if !state.submissions.open {
@@ -674,9 +687,25 @@ impl SpriteSubmissions {
         if !valid_sprite_quad(&quad) {
             return ShaderStatus::BadArgument;
         }
-        let cmd = SpriteCommand { id, revision: entry.revision, activation: entry.activation, owner: entry.owner, quad };
-        let status = entry.status;
-        state.submissions.commands.push(cmd);
+        let (owner, revision, activation, status) = (entry.owner, entry.revision, entry.activation, entry.status);
+        let new_owner_name = (!state.submissions.by_owner.contains_key(&owner)).then(|| entry.stable_owner.clone());
+        if state.submissions.total_accepted >= MAX_GLOBAL_SPRITE_QUADS {
+            return ShaderStatus::Limit;
+        }
+        if state.submissions.by_owner.get(&owner).is_some_and(|b| b.accepted >= MAX_OWNER_SPRITE_QUADS) {
+            return ShaderStatus::Limit;
+        }
+        let bucket = match state.submissions.by_owner.get_mut(&owner) {
+            Some(bucket) => bucket,
+            None => state.submissions.by_owner.entry(owner).or_insert_with(|| OwnerSubmissions {
+                stable_owner: new_owner_name.unwrap_or_default(),
+                accepted: 0,
+                commands: Vec::new(),
+            }),
+        };
+        bucket.accepted += 1;
+        bucket.commands.push(SpriteCommand { id, revision, activation, owner, quad });
+        state.submissions.total_accepted += 1;
         status
     }
 
@@ -685,27 +714,54 @@ impl SpriteSubmissions {
         self.0.lock().submissions.open = false;
     }
 
-    /// Close submission, snapshot active sprite shaders and filter out stale or disabled commands.
+    /// Close submission, snapshot active sprite shaders, concatenate owners in stable order
+    /// `(stable_owner, is_mod, generation, module_id)` while preserving submission order within
+    /// each owner, and filter out stale, disabled or removed commands.
     pub fn finish(&self) -> Arc<SpriteShaderFrame> {
-        let mut state = self.0.lock();
+        let mut guard = self.0.lock();
+        let state = &mut *guard;
         state.submissions.open = false;
         let frame = state.submissions.frame;
-        let raw = std::mem::take(&mut state.submissions.commands);
         let supported = state.supported;
         let caps = state.capabilities;
         let active = state.sprite_snapshot_map();
-        let commands = raw
-            .into_iter()
-            .filter(|cmd| {
+
+        let mut total_cmds = 0usize;
+        let mut owners: Vec<(ShaderOwner, &str, Vec<SpriteCommand>)> = state
+            .submissions
+            .by_owner
+            .iter_mut()
+            .filter_map(|(&owner, bucket)| {
+                let cmds = std::mem::take(&mut bucket.commands);
+                if cmds.is_empty() {
+                    None
+                } else {
+                    total_cmds += cmds.len();
+                    Some((owner, bucket.stable_owner.as_str(), cmds))
+                }
+            })
+            .collect();
+        owners.sort_by(|(owner_a, name_a, _), (owner_b, name_b, _)| owner_sort_key(name_a, owner_a).cmp(&owner_sort_key(name_b, owner_b)));
+
+        let mut commands = Vec::with_capacity(total_cmds);
+        for (_, _, cmds) in owners {
+            commands.extend(cmds.into_iter().filter(|cmd| {
                 state.entries.get(&cmd.id).is_some_and(|entry| {
                     entry.visible_in_sprite_snapshot(supported, caps)
                         && entry.revision == cmd.revision
                         && entry.activation == cmd.activation
                         && entry.owner == cmd.owner
                 })
-            })
-            .collect();
+            }));
+        }
         Arc::new(SpriteShaderFrame { frame, active, commands })
+    }
+}
+
+fn owner_sort_key<'a>(stable_owner: &'a str, owner: &ShaderOwner) -> (&'a str, u8, u64, u32) {
+    match owner {
+        ShaderOwner::Plugin(_) => (stable_owner, 0, 0, 0),
+        ShaderOwner::Mod { module, generation } => (stable_owner, 1, *generation, module.0),
     }
 }
 
