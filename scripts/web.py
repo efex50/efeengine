@@ -24,6 +24,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 WASM_TARGET = "wasm32-unknown-unknown"
+# A nightly pinned in RUSTUP_TOOLCHAIN (as CI does), else the installed `nightly`.
+_PIN = re.match(r"nightly-\d{4}-\d{2}-\d{2}", os.environ.get("RUSTUP_TOOLCHAIN", ""))
+NIGHTLY = _PIN.group(0) if _PIN else "nightly"
 ASSET_MANIFEST = "asset-manifest.json"
 BUILD_HASH_PLACEHOLDER = "__EFE_BUILD_HASH__"
 CONTENT_DIRS = ("assets", "scenes", "prefabs")
@@ -93,17 +96,17 @@ def rust_status():
     problems = []
     if not shutil.which("cargo"):
         return [("cargo not found", "install rustup: https://rustup.rs")]
-    r = subprocess.run(["cargo", "+nightly", "--version"], capture_output=True, text=True)
+    r = subprocess.run(["cargo", f"+{NIGHTLY}", "--version"], capture_output=True, text=True)
     if r.returncode != 0:
         return [("nightly toolchain missing",
-                 f"rustup toolchain install nightly --component rust-src --target {WASM_TARGET}")]
-    sysroot = Path(subprocess.run(["rustc", "+nightly", "--print", "sysroot"],
+                 f"rustup toolchain install {NIGHTLY} --component rust-src --target {WASM_TARGET}")]
+    sysroot = Path(subprocess.run(["rustc", f"+{NIGHTLY}", "--print", "sysroot"],
                                   capture_output=True, text=True).stdout.strip())
     if not (sysroot / "lib/rustlib/src/rust/library/Cargo.lock").is_file():
-        problems.append(("rust-src missing for nightly", "rustup component add rust-src --toolchain nightly"))
+        problems.append(("rust-src missing for nightly", f"rustup component add rust-src --toolchain {NIGHTLY}"))
     if not (sysroot / "lib/rustlib" / WASM_TARGET).is_dir():
         problems.append((f"{WASM_TARGET} target missing for nightly",
-                         f"rustup target add {WASM_TARGET} --toolchain nightly"))
+                         f"rustup target add {WASM_TARGET} --toolchain {NIGHTLY}"))
     return problems
 
 
@@ -131,7 +134,7 @@ def target_dir():
     env = os.environ.get("CARGO_TARGET_DIR")
     if env:
         return Path(env)
-    r = subprocess.run(["cargo", "+nightly", "metadata", "--format-version", "1", "--no-deps"],
+    r = subprocess.run(["cargo", f"+{NIGHTLY}", "metadata", "--format-version", "1", "--no-deps"],
                        capture_output=True, text=True, cwd=ROOT)
     if r.returncode != 0:
         raise WebError("cargo metadata failed:\n" + r.stderr)
@@ -148,7 +151,7 @@ def variants_for(release, single_threaded=False, threads_only=False):
 
 def cargo_command(pkg, release, variant, directory):
     """(command, extra environment) of one variant's cargo build."""
-    cmd = ["cargo", "+nightly", "build", "--lib", "-p", pkg, "--target", WASM_TARGET]
+    cmd = ["cargo", f"+{NIGHTLY}", "build", "--lib", "-p", pkg, "--target", WASM_TARGET]
     env = {}
     if variant == "mt":
         cmd += ["-Z", "build-std=panic_abort,std"]
