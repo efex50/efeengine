@@ -173,6 +173,24 @@ for smooth scaling; the default is nearest-neighbour, for pixel art). Source: `r
 
 Example: `examples/coin_dash` (tile ground from an atlas, an animated sprite sheet, a parented shadow, PNG assets).
 
+## Shaders in 2D (`SpriteShaderPlugin`)
+
+`engine.add_plugin(SpriteShaderPlugin::default())` (crate `efeengine-sprite-shaders`) lets plugins and mods draw quads with
+their own fragment shader. It installs the shared `ShaderRegistry` and the `engine.shader` script namespace, and wraps the
+built-in `SpriteRenderer`, so do not call `set_renderer_2d` as well; `linear_filtering` selects the filter.
+
+- Order in a frame: 3D, sprites, shader quads (in the order they were submitted), world UI, overlays. The quads are not
+  sorted into the sprite layers: a sprite cannot cover them.
+- Submissions are open while scripts run (`order::SCRIPTS`) and last one frame. Quads of a shader that is still compiling
+  are skipped; at most two pipelines are started per frame.
+- A shader that fails gets status `Pipeline` and is not tried again; the sprites and the other shaders are not affected.
+- Instances are in vertex buffers, as in `SpriteRenderer`, so WebGL2 works. SDL mode has no shaders: they become
+  `Unsupported` and the built-in renderer stays.
+- `SpriteShaderDiagnostics` has the counts of a frame (drawn, skipped, over a limit).
+
+The manifest and the script calls: [MOD_LOADING.md](MOD_LOADING.md#shaders). Example: `examples/ruin_blade`
+(`mods/arcane_sparks`, pixel tests in `tests/arcane_sparks_pixels.rs`).
+
 ## Template
 
 `examples/custom_renderer`: `src/renderer.rs` is `MyRenderer`, a commented skeleton with TODOs (pipelines in

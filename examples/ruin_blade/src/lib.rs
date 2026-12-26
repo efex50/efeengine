@@ -19,10 +19,12 @@
 
 use efeengine_audio::{AudioPlugin, Clips};
 use efeengine_core::prelude::*;
+use efeengine_sprite_shaders::SpriteShaderPlugin;
 use efeengine_world_ui::{Anchor2D, Bar2D, Floating2D, Text2D, WorldUiPlugin};
 
 pub mod combat;
 pub mod map;
+pub mod mods;
 pub mod settings;
 pub mod sfx;
 pub mod spells;
@@ -596,6 +598,10 @@ pub fn setup(engine: &mut Engine) {
 
     settings::setup(engine);
     touch::setup(engine);
+    mods::setup(engine);
+    if let Err(e) = engine.add_plugin(SpriteShaderPlugin::default()) {
+        global_error(&format!("[ruin_blade] sprite shaders plugin failed: {e}"));
+    }
     spells::setup(engine);
     engine.add_system(Stage::Update, combat::player_system).order(spells::ORDER_PLAYER).name("ruin_blade_player").run_if(ui::running);
     engine.add_system(Stage::Update, combat::enemy_ai_system).order(spells::ORDER_ENEMY_AI).name("ruin_blade_enemies").run_if(ui::running);
@@ -634,8 +640,8 @@ fn main() {
                 eprintln!("world ui plugin failed: {e}");
             }
             ui::setup(&mut engine, false);
+            mods::load_bundled(&mut engine, &mods::Controls::from_host());
 
-            engine.set_renderer_2d(SpriteRenderer::new());
             global_info("[ruin_blade] A/D Move | Space Jump | J/LMB Sword | K/RMB Magic | E Shop | Esc Pause");
             engine.game_loop();
         }

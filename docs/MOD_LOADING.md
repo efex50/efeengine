@@ -256,7 +256,9 @@ tracked = true   # optional, default true: change ticks on
 
 When `efeengine-render3d` is built with the `shader-mods` feature (which implies `shader-registry`),
 `Render3DPlugin` installs a `shaders/` `AssetHandler` and registers the `engine.shader` v1 script
-namespace (owner `render3d`).
+namespace. A 2D game gets the same bridge from `SpriteShaderPlugin` (`efeengine-sprite-shaders`,
+without the 3D renderer); both plugins may be installed and share one registry (`efeengine-shaders`).
+A shader of a kind that no installed renderer draws loads, and `enable` returns `Unsupported`.
 
 ```toml
 [permissions.shader]
@@ -268,13 +270,18 @@ loops = false            # dangerous: grant only to trusted mods (see Permission
 [[meta.shader]]
 abi = 1
 name = "glow"
-kind = "effect"          # "effect", "material" or "compute"
+kind = "effect"          # "effect", "material", "compute" or "sprite" (2D, see below)
 path = "shaders/glow.wgsl"
 fragment = "fs_main"     # "effect": fragment only; "material": fragment + optional vertex; "compute": compute only
 order = 100              # optional i16, effects only (default 0)
 params = [[1.0, 0.0, 0.0, 1.0]] # optional defaults; length sets writable vec4 slots (max 16)
 ```
 
+- **`kind = "sprite"`** is a fragment shader for quads of the 2D world, drawn by the script with
+  `draw_sprite`. It takes `blend = "alpha"` (default) or `"additive"` and no `order`. The input is
+  `efe::sprite` (`SpriteIn`: `uv`, `world`, `color`, `data0`, `data1`; `params`), the vertex stage is
+  the engine's. No textures, no `view` binding. Limits: 4 active shaders and 512 quads per frame for
+  each mod, 32 and 4,096 for all. See [RENDERING.md](RENDERING.md#shaders-in-2d-spriteshaderplugin).
 - **Strict checks before commit.** `[[meta.shader]]` rejects unknown keys, unsupported `abi`,
   duplicate names or paths, invalid paths (must be under `shaders/` and end in `.wgsl`), mismatched
   or undeclared entry points, bad WGSL, forbidden constructs and quota violations (8 shaders, 64 KiB
@@ -310,6 +317,9 @@ params = [[1.0, 0.0, 0.0, 1.0]] # optional defaults; length sets writable vec4 s
   new generation with the newly negotiated grant.
 - **Example.** [`examples/coin_dash_3d/mods/black_hole`](../examples/coin_dash_3d/mods/black_hole)
   is a bundled fullscreen effect mod (WESL source packed to WGSL via `cargo xtask mods coin_dash_3d`).
+  [`examples/ruin_blade/mods/arcane_sparks`](../examples/ruin_blade/mods/arcane_sparks) is a Büke mod
+  for a 2D game: it reads the magic bolts through the game's own `ruin_blade.spells` namespace and
+  draws a particle trail and impact bursts with a `sprite` shader.
 
 ## The `.efapi` of a mod
 

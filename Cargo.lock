@@ -854,6 +854,8 @@ version = "0.1.0"
 dependencies = [
  "buke",
  "efeengine-core",
+ "efeengine-shader-build",
+ "efeengine-shaders",
  "efescript",
 ]
 
@@ -4327,9 +4329,12 @@ dependencies = [
  "efeengine-core",
  "efeengine-platform",
  "efeengine-project",
+ "efeengine-shaders",
+ "efeengine-sprite-shaders",
  "efeengine-storage",
  "efeengine-ui",
  "efeengine-world-ui",
+ "efescript",
  "web-sys",
 ]
 
