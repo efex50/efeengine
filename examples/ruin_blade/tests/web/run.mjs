@@ -6,7 +6,7 @@
 // RUIN_NO_BUILD=1 reuses the last web build; RUIN_SHOTS=DIR is where the screenshots go;
 // RUIN_BACKENDS=webgl,webgpu and RUIN_VARIANTS=mt,st narrow the run.
 import { execFileSync } from "node:child_process"
-import { mkdirSync } from "node:fs"
+import { mkdirSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { chromium } from "playwright-core"
@@ -63,7 +63,7 @@ async function play(browser, label, query, expected) {
             const n = await cyan(page, png)
             if (n >= most) {
                 most = n
-                await page.screenshot({ path: join(shots, `${label}.png`) })
+                writeFileSync(join(shots, `${label}.png`), png)
             }
         }
         const bad = log.filter((l) => /pageerror|panicked|[Vv]alidation|pipeline failed/.test(l))
