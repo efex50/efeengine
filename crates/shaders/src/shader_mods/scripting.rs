@@ -6,7 +6,7 @@ use efeengine_core::scripting::ScriptHost;
 
 use crate::shader::{ShaderId, ShaderStatus};
 
-use super::{NS, NS_VERSION, OWNER, ShaderModState};
+use super::state::{NS, NS_VERSION, OWNER, ShaderModState};
 
 fn caller_shader(c: &mut Caller<'_, ScriptHost>, state: &ShaderModState, name: &str) -> Result<Option<ShaderId>, Trap> {
     let module = c.host().current_module().ok_or_else(|| Trap::Host("engine.shader: called outside a module".into()))?;

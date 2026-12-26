@@ -1,0 +1,19 @@
+[package]
+name = "efeengine-shaders"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Shared shader contracts, registry, WGSL ABI validation, mod bridge and GPU error-scope helpers for efeengine."
+
+[features]
+default = []
+registry = ["dep:naga"]
+mods = ["registry"]
+
+[dependencies]
+efeengine-core = { path = "../core", default-features = false, features = ["client"] }
+naga = { version = "30.0.2", features = ["wgsl-in"], optional = true }
+thiserror = "2.0.21"
+
+[lints]
+workspace = true

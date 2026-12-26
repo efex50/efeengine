@@ -16,11 +16,7 @@ use efeengine_core::wgpu;
 
 use crate::components::MaterialHandle;
 
-/// A column-major 4x4 matrix, `m[column][row]`: the layout of a WGSL `mat4x4<f32>`.
-pub type Mat4Cols = [[f32; 4]; 4];
-
-/// Lights per view, directional and point together.
-pub const MAX_LIGHTS: usize = 16;
+pub use efeengine_shaders::{LightGpu, MAX_LIGHTS, Mat4Cols, MaterialGpu, ViewGpu};
 
 /// The depth attachment format, supported on every target (design section 14).
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -258,57 +254,6 @@ pub struct InstanceGpu {
     /// Columns of the inverse transpose of the model's linear part. `normal[0][3]` is the sign of
     /// the model determinant (+1 or -1), the other w lanes are 0.
     pub normal: [[f32; 4]; 3],
-}
-
-#[repr(C, align(16))]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
-#[bytemuck(crate = "efeengine_core::bytemuck")]
-pub struct LightGpu {
-    /// xyz: world position (point lights), w: 0 directional, 1 point.
-    pub position_kind: [f32; 4],
-    /// xyz: emission direction (directional lights), w: range (point lights).
-    pub direction_range: [f32; 4],
-    /// rgb and intensity.
-    pub color_intensity: [f32; 4],
-}
-
-/// Group 0, binding 0. 960 bytes.
-#[repr(C, align(16))]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
-#[bytemuck(crate = "efeengine_core::bytemuck")]
-pub struct ViewGpu {
-    pub view_projection: Mat4Cols,
-    pub view: Mat4Cols,
-    /// xyz: world position of the eye, w: exposure.
-    pub eye_exposure: [f32; 4],
-    /// rgb: ambient radiance, w: 0.
-    pub ambient: [f32; 4],
-    /// x: number of lights, the rest 0.
-    pub counts: [u32; 4],
-    pub lights: [LightGpu; MAX_LIGHTS],
-    /// rgb: what metals reflect of the sky, w: 1 if there is a sky (else they reflect `ambient`).
-    pub sky: [f32; 4],
-}
-
-/// Group 1, binding 0. 48 bytes.
-#[repr(C, align(16))]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
-#[bytemuck(crate = "efeengine_core::bytemuck")]
-pub struct MaterialGpu {
-    pub base_color: [f32; 4],
-    /// metallic, roughness, normal scale, alpha cutoff.
-    pub factors: [f32; 4],
-    /// x: the `FLAG_*` bits, the rest 0.
-    pub flags: [u32; 4],
-}
-
-impl MaterialGpu {
-    pub const FLAG_UNLIT: u32 = 1;
-    pub const FLAG_MASK: u32 = 2;
-    pub const FLAG_BASE_TEXTURE: u32 = 4;
-    pub const FLAG_MR_TEXTURE: u32 = 8;
-    pub const FLAG_NORMAL_TEXTURE: u32 = 16;
-    pub const FLAG_DOUBLE_SIDED: u32 = 32;
 }
 
 // ---- prepared frame ----

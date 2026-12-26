@@ -1,15 +1,10 @@
-//! Mod loader integration and `engine.shader` v1 script bridge (design sections 2, 4, 5 and 9).
-//! Gated behind the `shader-mods` feature.
-
-mod handler;
-mod manifest;
-mod scripting;
+//! Lower-level shared state and constants for the `engine.shader` v1 script bridge and asset
+//! handler.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
 use efeengine_core::efemod::ShaderPermissions;
-use efeengine_core::prelude::*;
 use efeengine_core::scripting::ModuleId;
 
 use crate::shader::{ShaderAccess, ShaderId, ShaderOwner, ShaderRegistry, Stages};
@@ -27,7 +22,7 @@ struct ModTables {
     active_generation: HashMap<ModuleId, u64>,
 }
 
-/// Shared state captured by the `engine.shader` host functions and [`handler::ShaderAssetHandler`].
+/// Shared state captured by the `engine.shader` host functions and `ShaderAssetHandler`.
 #[derive(Clone)]
 pub(crate) struct ShaderModState {
     registry: ShaderRegistry,
@@ -35,7 +30,7 @@ pub(crate) struct ShaderModState {
 }
 
 impl ShaderModState {
-    fn new(registry: ShaderRegistry) -> Self {
+    pub(crate) fn new(registry: ShaderRegistry) -> Self {
         Self { registry, tables: Arc::new(Mutex::new(ModTables::default())) }
     }
 
@@ -80,23 +75,4 @@ impl ShaderModState {
 
 pub(crate) const fn access_from_permissions(p: ShaderPermissions) -> ShaderAccess {
     ShaderAccess { stages: Stages { vertex: p.vertex, fragment: p.fragment, compute: p.compute }, loops: p.loops }
-}
-
-/// Register the `engine.shader` v1 namespace and install the `shaders/` mod asset handler.
-pub(crate) fn install(engine: &mut Engine, registry: ShaderRegistry) {
-    if !engine.api_open() {
-        global_warn(
-            "[render3d] shader mod API not registered: API registration is closed (add Render3DPlugin before the game loop starts)",
-        );
-        return;
-    }
-    let state = ShaderModState::new(registry);
-    match scripting::register(engine, state.clone()) {
-        Ok(()) => {
-            engine.add_asset_handler(handler::ShaderAssetHandler::new(state));
-        }
-        Err(e) => {
-            global_warn(&format!("[render3d] shader mod API not registered: {e}"));
-        }
-    }
 }

@@ -1668,6 +1668,7 @@ dependencies = [
  "efeengine-core",
  "efeengine-platform",
  "efeengine-shader-build",
+ "efeengine-shaders",
  "efemod",
  "gltf",
  "naga",
@@ -1684,6 +1685,15 @@ dependencies = [
  "naga",
  "thiserror 2.0.21",
  "wesl",
+]
+
+[[package]]
+name = "efeengine-shaders"
+version = "0.1.0"
+dependencies = [
+ "efeengine-core",
+ "naga",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

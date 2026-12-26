@@ -2,13 +2,11 @@
 //! parameter uniform regions (design sections 3, 6, 7 and 9).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::future::Future;
-use std::pin::Pin;
-use std::task::{Context, Poll, Waker};
 
 use efeengine_core::bytemuck;
 use efeengine_core::prelude::global_warn;
 use efeengine_core::wgpu;
+use efeengine_shaders::scopes::{ErrorScopes, ScopedCompilation, create_shader_module, format_errors};
 
 use super::pipelines::{
     FULLSCREEN_WGSL, Pipelines, color_target, forward_depth, forward_primitive, group_layout, pipeline_layout, static_vertex_buffers,
@@ -19,9 +17,6 @@ use crate::contract::{CullMode, DEPTH_FORMAT, PipelineKey};
 use crate::shader::{MAX_ERROR_BYTES, ShaderDraw, ShaderFrame, ShaderId, ShaderParams, ShaderReporter, ShaderStatus, TrustLevel};
 
 const PARAMS_SIZE: u64 = size_of::<ShaderParams>() as u64;
-
-type ScopeFuture = Pin<Box<dyn Future<Output = Option<wgpu::Error>>>>;
-type InfoFuture = Pin<Box<dyn Future<Output = wgpu::CompilationInfo>>>;
 
 /// One material pipeline variant requested by a static batch in the current frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -82,11 +77,7 @@ struct PendingJob {
     module: wgpu::ShaderModule,
     store_module: bool,
     pipeline: wgpu::RenderPipeline,
-    validation: Option<ScopeFuture>,
-    oom: Option<ScopeFuture>,
-    internal: Option<ScopeFuture>,
-    info: Option<InfoFuture>,
-    errors: Vec<String>,
+    compilation: ScopedCompilation,
 }
 
 /// Lazily created shared wgpu layouts and engine fullscreen vertex module.
@@ -327,7 +318,7 @@ impl CustomShaders {
         for (idx, draw) in shaders.effects.iter().enumerate() {
             let format = if idx + 1 == effect_count { surface_format } else { SCENE_COLOR_FORMAT };
             let key = VariantKey::Effect(EffectKey { id: draw.id, revision: draw.revision, format });
-            self.maybe_start(device, pipelines, shaders.reporter.clone(), draw, key);
+            self.maybe_start(device, pipelines, shaders.reporter(), draw, key);
         }
 
         // 2. Materials: requested batch variants first, then a default variant so unused enabled
@@ -341,7 +332,7 @@ impl CustomShaders {
                     cull: req.cull,
                     mirrored: req.mirrored,
                 });
-                self.maybe_start(device, pipelines, shaders.reporter.clone(), draw, key);
+                self.maybe_start(device, pipelines, shaders.reporter(), draw, key);
             }
         }
         for draw in shaders.materials.values() {
@@ -355,7 +346,7 @@ impl CustomShaders {
                 cull: CullMode::Back,
                 mirrored: false,
             });
-            self.maybe_start(device, pipelines, shaders.reporter.clone(), draw, key);
+            self.maybe_start(device, pipelines, shaders.reporter(), draw, key);
         }
 
         // Non-blocking poll so native `wgpu_core` completes immediately while wasm WebGPU stays pending.
@@ -404,51 +395,15 @@ impl CustomShaders {
     fn poll_pending(&mut self) {
         let pending = std::mem::take(&mut self.pending);
         for mut job in pending {
-            if let Some(ref mut f) = job.validation
-                && let Poll::Ready(res) = poll_future(f)
-            {
-                if let Some(err) = res {
-                    job.errors.push(err.to_string());
-                }
-                job.validation = None;
-            }
-            if let Some(ref mut f) = job.oom
-                && let Poll::Ready(res) = poll_future(f)
-            {
-                if let Some(err) = res {
-                    job.errors.push(err.to_string());
-                }
-                job.oom = None;
-            }
-            if let Some(ref mut f) = job.internal
-                && let Poll::Ready(res) = poll_future(f)
-            {
-                if let Some(err) = res {
-                    job.errors.push(err.to_string());
-                }
-                job.internal = None;
-            }
-            if let Some(ref mut f) = job.info
-                && let Poll::Ready(info) = poll_future(f)
-            {
-                for msg in info.messages {
-                    if msg.message_type == wgpu::CompilationMessageType::Error {
-                        job.errors.push(msg.message);
-                    }
-                }
-                job.info = None;
-            }
-
-            let done = job.validation.is_none() && job.oom.is_none() && job.internal.is_none() && job.info.is_none();
-            if !done {
+            let Some(errors) = job.compilation.poll() else {
                 self.pending.push(job);
                 continue;
-            }
-            self.finish_job(job);
+            };
+            self.finish_job(job, errors);
         }
     }
 
-    fn finish_job(&mut self, job: PendingJob) {
+    fn finish_job(&mut self, job: PendingJob, errors: Vec<String>) {
         let id = job.key.id();
         let revision = job.key.revision();
         if let Some(ref reporter) = job.reporter
@@ -457,9 +412,8 @@ impl CustomShaders {
             return;
         }
 
-        if !job.errors.is_empty() {
-            let joined = job.errors.join("; ");
-            let bounded = truncate_utf8(&joined, MAX_ERROR_BYTES);
+        if !errors.is_empty() {
+            let bounded = format_errors(&errors, MAX_ERROR_BYTES);
             global_warn(&format!("render3d: custom shader {id} (rev {revision}) pipeline failed: {bounded}"));
             self.modules.remove(&id);
             self.effect_pipelines.retain(|k, _| k.id != id);
@@ -620,18 +574,10 @@ fn create_with_scopes(
     existing_module: Option<wgpu::ShaderModule>,
 ) -> PendingJob {
     // Capture internal, allocation and validation errors; pop immediately in reverse order.
-    let s_internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
-    let s_oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-    let s_validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let scopes = ErrorScopes::push(device);
 
     let store_module = existing_module.is_none();
-    let module = existing_module.unwrap_or_else(|| {
-        // Safe create_shader_module only (checked shader runtime settings in wgpu 30).
-        device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("render3d custom shader"),
-            source: wgpu::ShaderSource::Wgsl(draw.source.wgsl.as_ref().into()),
-        })
-    });
+    let module = existing_module.unwrap_or_else(|| create_shader_module(device, "render3d custom shader", draw.source.wgsl.as_ref()));
 
     let pipeline = match key {
         VariantKey::Effect(k) => {
@@ -689,48 +635,7 @@ fn create_with_scopes(
         }
     };
 
-    let f_validation = s_validation.pop();
-    let f_oom = s_oom.pop();
-    let f_internal = s_internal.pop();
-    let info = store_module.then(|| Box::pin(module.get_compilation_info()) as InfoFuture);
+    let compilation = scopes.pop(store_module.then_some(&module));
 
-    PendingJob {
-        key,
-        reporter,
-        module,
-        store_module,
-        pipeline,
-        validation: Some(Box::pin(f_validation)),
-        oom: Some(Box::pin(f_oom)),
-        internal: Some(Box::pin(f_internal)),
-        info,
-        errors: Vec::new(),
-    }
-}
-
-fn poll_future<T>(fut: &mut Pin<Box<dyn Future<Output = T>>>) -> Poll<T> {
-    let mut cx = Context::from_waker(Waker::noop());
-    fut.as_mut().poll(&mut cx)
-}
-
-fn truncate_utf8(text: &str, max_bytes: usize) -> String {
-    if text.len() <= max_bytes {
-        return text.to_owned();
-    }
-    const ELLIPSIS: &str = "...";
-    if max_bytes <= ELLIPSIS.len() {
-        let mut end = max_bytes;
-        while end > 0 && !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        return text[..end].to_owned();
-    }
-    let mut end = max_bytes - ELLIPSIS.len();
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    let mut out = String::with_capacity(end + ELLIPSIS.len());
-    out.push_str(&text[..end]);
-    out.push_str(ELLIPSIS);
-    out
+    PendingJob { key, reporter, module, store_module, pipeline, compilation }
 }
