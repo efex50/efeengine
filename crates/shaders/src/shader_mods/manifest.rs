@@ -5,12 +5,12 @@ use std::sync::Arc;
 
 use efeengine_core::efevm::api::json::Value;
 
-use crate::shader::{MAX_NAME_BYTES, MAX_PARAM_SLOTS, ShaderDesc, ShaderKind, ShaderLimits};
+use crate::shader::{MAX_NAME_BYTES, MAX_PARAM_SLOTS, ShaderDesc, ShaderKind, ShaderLimits, SpriteBlend};
 
 /// Runtime shader ABI version accepted by this renderer.
 pub(crate) const SHADER_ABI_VERSION: u64 = 1;
 
-const ALLOWED_KEYS: &[&str] = &["abi", "name", "kind", "path", "vertex", "fragment", "compute", "order", "params"];
+const ALLOWED_KEYS: &[&str] = &["abi", "name", "kind", "path", "vertex", "fragment", "compute", "order", "blend", "params"];
 
 #[derive(Clone, Debug)]
 pub(crate) struct ShaderDecl {
@@ -110,11 +110,20 @@ fn parse_one(idx: usize, value: &Value, limits: &ShaderLimits) -> Result<ShaderD
         }
         None => None,
     };
+    let has_blend = value.get("blend").is_some();
     let kind = match kind_str {
-        "effect" => ShaderKind::Effect { order: order_val.unwrap_or(0) },
+        "effect" => {
+            if has_blend {
+                return Err(format!("{ctx}: `blend` is only allowed when kind = \"sprite\""));
+            }
+            ShaderKind::Effect { order: order_val.unwrap_or(0) }
+        }
         "material" => {
             if order_val.is_some() {
                 return Err(format!("{ctx}: `order` is only allowed when kind = \"effect\""));
+            }
+            if has_blend {
+                return Err(format!("{ctx}: `blend` is only allowed when kind = \"sprite\""));
             }
             ShaderKind::Material
         }
@@ -122,10 +131,27 @@ fn parse_one(idx: usize, value: &Value, limits: &ShaderLimits) -> Result<ShaderD
             if order_val.is_some() {
                 return Err(format!("{ctx}: `order` is only allowed when kind = \"effect\""));
             }
+            if has_blend {
+                return Err(format!("{ctx}: `blend` is only allowed when kind = \"sprite\""));
+            }
             ShaderKind::Compute
         }
+        "sprite" => {
+            if order_val.is_some() {
+                return Err(format!("{ctx}: `order` is only allowed when kind = \"effect\""));
+            }
+            let blend = match value.get("blend") {
+                None => SpriteBlend::Alpha,
+                Some(v) => match v.as_str().ok_or_else(|| format!("{ctx}: `blend` must be a string"))? {
+                    "alpha" => SpriteBlend::Alpha,
+                    "additive" => SpriteBlend::Additive,
+                    other => return Err(format!("{ctx}: invalid blend `{other}` (expected \"alpha\" or \"additive\")")),
+                },
+            };
+            ShaderKind::Sprite { blend }
+        }
         other => {
-            return Err(format!("{ctx}: invalid kind `{other}` (expected \"effect\", \"material\" or \"compute\")"));
+            return Err(format!("{ctx}: invalid kind `{other}` (expected \"effect\", \"material\", \"compute\" or \"sprite\")"));
         }
     };
 
@@ -237,6 +263,17 @@ fn check_stage_entries(
                 return Err(format!("{ctx}: compute shader must not declare a `fragment` entry point"));
             }
         }
+        ShaderKind::Sprite { .. } => {
+            if fragment.is_none() {
+                return Err(format!("{ctx}: sprite shader must declare a `fragment` entry point"));
+            }
+            if vertex.is_some() {
+                return Err(format!("{ctx}: sprite shader must not declare a `vertex` entry point"));
+            }
+            if compute.is_some() {
+                return Err(format!("{ctx}: sprite shader must not declare a `compute` entry point"));
+            }
+        }
     }
     Ok(())
 }
@@ -271,4 +308,106 @@ fn parse_params(obj: &Value, ctx: &str, limits: &ShaderLimits) -> Result<Vec<[f3
         out.push(slot);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use efeengine_core::efevm::api::json;
+
+    use super::*;
+
+    fn parse(raw: &str) -> Result<Vec<ShaderDecl>, String> {
+        let val = json::parse(raw).unwrap();
+        parse_shader_decls(Some(&val), &ShaderLimits::default())
+    }
+
+    #[test]
+    fn sprite_manifest_accepts_default_alpha_and_additive() {
+        let def = parse(r#"{"shader":[{"abi":1,"name":"s","kind":"sprite","path":"shaders/s.wgsl","fragment":"fs_main"}]}"#).unwrap();
+        assert_eq!(def[0].kind, ShaderKind::Sprite { blend: SpriteBlend::Alpha });
+
+        let alpha =
+            parse(r#"{"shader":[{"abi":1,"name":"s","kind":"sprite","path":"shaders/s.wgsl","fragment":"fs_main","blend":"alpha"}]}"#)
+                .unwrap();
+        assert_eq!(alpha[0].kind, ShaderKind::Sprite { blend: SpriteBlend::Alpha });
+
+        let add = parse(
+            r#"{"shader":[{"abi":1,"name":"s","kind":"sprite","path":"shaders/s.wgsl","fragment":"fs_main","blend":"additive","params":[[1,0,0,0]]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(add[0].kind, ShaderKind::Sprite { blend: SpriteBlend::Additive });
+        assert_eq!(add[0].params, vec![[1.0, 0.0, 0.0, 0.0]]);
+
+        assert!(def[0].same_for_cache(&alpha[0]));
+        assert!(!alpha[0].same_for_cache(&add[0]));
+    }
+
+    #[test]
+    fn sprite_manifest_rejects_invalid_keys_blends_and_stages() {
+        let cases: &[(&str, &str)] = &[
+            (
+                r#"{"shader":[{"abi":1,"name":"s","kind":"sprite","path":"shaders/s.wgsl","fragment":"fs_main","blend":"multiply"}]}"#,
+                "invalid blend `multiply`",
+            ),
+            (
+                r#"{"shader":[{"abi":1,"name":"s","kind":"sprite","path":"shaders/s.wgsl","fragment":"fs_main","blend":"Alpha"}]}"#,
+                "invalid blend `Alpha`",
+            ),
+            (
+                r#"{"shader":[{"abi":1,"name":"s","kind":"sprite","path":"shaders/s.wgsl","fragment":"fs_main","blend":""}]}"#,
+                "invalid blend ``",
+            ),
+            (
+                r#"{"shader":[{"abi":1,"name":"s","kind":"sprite","path":"shaders/s.wgsl","fragment":"fs_main","blend":1}]}"#,
+                "`blend` must be a string",
+            ),
+            (
+                r#"{"shader":[{"abi":1,"name":"s","kind":"sprite","path":"shaders/s.wgsl","fragment":"fs_main","blend":true}]}"#,
+                "`blend` must be a string",
+            ),
+            (
+                r#"{"shader":[{"abi":1,"name":"e","kind":"effect","path":"shaders/e.wgsl","fragment":"fs_main","blend":"alpha"}]}"#,
+                "`blend` is only allowed when kind = \"sprite\"",
+            ),
+            (
+                r#"{"shader":[{"abi":1,"name":"m","kind":"material","path":"shaders/m.wgsl","fragment":"fs_main","blend":"additive"}]}"#,
+                "`blend` is only allowed when kind = \"sprite\"",
+            ),
+            (
+                r#"{"shader":[{"abi":1,"name":"c","kind":"compute","path":"shaders/c.wgsl","compute":"cs_main","blend":"alpha"}]}"#,
+                "`blend` is only allowed when kind = \"sprite\"",
+            ),
+            (
+                r#"{"shader":[{"abi":1,"name":"e","kind":"effect","path":"shaders/e.wgsl","fragment":"fs_main","blend":123}]}"#,
+                "`blend` is only allowed when kind = \"sprite\"",
+            ),
+            (
+                r#"{"shader":[{"abi":1,"name":"s","kind":"sprite","path":"shaders/s.wgsl","fragment":"fs_main","order":0}]}"#,
+                "`order` is only allowed when kind = \"effect\"",
+            ),
+            (
+                r#"{"shader":[{"abi":1,"name":"s","kind":"sprite","path":"shaders/s.wgsl","vertex":"vs_main","fragment":"fs_main"}]}"#,
+                "must not declare a `vertex` entry point",
+            ),
+            (
+                r#"{"shader":[{"abi":1,"name":"s","kind":"sprite","path":"shaders/s.wgsl","fragment":"fs_main","compute":"cs_main"}]}"#,
+                "must not declare a `compute` entry point",
+            ),
+            (r#"{"shader":[{"abi":1,"name":"s","kind":"sprite","path":"shaders/s.wgsl"}]}"#, "must declare a `fragment` entry point"),
+            (
+                r#"{"shader":[{"abi":1,"name":"s","kind":"sprite","path":"shaders/s.wgsl","fragment":"fs_main","layer":2}]}"#,
+                "unknown key `layer`",
+            ),
+            (r#"{"shader":[{"abi":1,"name":"s","kind":"sprite","path":"shaders/s.wesl","fragment":"fs_main"}]}"#, "must end with `.wgsl`"),
+            (
+                r#"{"shader":[{"abi":1,"name":"s","kind":"geometry","path":"shaders/s.wgsl","fragment":"fs_main"}]}"#,
+                "expected \"effect\", \"material\", \"compute\" or \"sprite\"",
+            ),
+        ];
+
+        for &(raw, needle) in cases {
+            let err = parse(raw).expect_err(&format!("expected error for {raw}"));
+            assert!(err.contains(needle), "raw={raw}: expected `{needle}` in `{err}`");
+        }
+    }
 }

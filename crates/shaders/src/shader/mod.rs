@@ -8,12 +8,13 @@ mod types;
 mod validate;
 
 pub use abi::ShaderBinding;
-pub use registry::ShaderRegistry;
+pub use registry::{ShaderRegistry, SpriteSubmissions};
 #[doc(hidden)]
 pub use state::ShaderReporter;
-pub use state::{ShaderDraw, ShaderFrame};
+pub use state::{ShaderDraw, ShaderFrame, SpriteCommand, SpriteQuad, SpriteShaderFrame};
 pub use types::{
-    MAX_ERROR_BYTES, MAX_NAME_BYTES, MAX_PARAM_SLOTS, MAX_QUEUED_REPORTS, ShaderAccess, ShaderCapabilities, ShaderDesc, ShaderError,
-    ShaderId, ShaderKind, ShaderLimits, ShaderOwner, ShaderParams, ShaderStatus, Stages, TrustLevel,
+    MAX_ERROR_BYTES, MAX_GLOBAL_ACTIVE_SPRITES, MAX_NAME_BYTES, MAX_OWNER_ACTIVE_SPRITES, MAX_PARAM_SLOTS, MAX_QUEUED_REPORTS,
+    ShaderAccess, ShaderCapabilities, ShaderDesc, ShaderError, ShaderId, ShaderKind, ShaderLimits, ShaderOwner, ShaderParams, ShaderStatus,
+    SpriteBlend, Stages, TrustLevel,
 };
 pub use validate::{ValidatedShader, validate_shader, validate_shader_with_limits};

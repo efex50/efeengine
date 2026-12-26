@@ -229,4 +229,44 @@ mod tests {
         assert!(handler.cache.len() <= MAX_CACHE_ENTRIES);
         assert!(handler.cached_bytes <= MAX_CACHE_BYTES);
     }
+
+    #[test]
+    fn sprite_cache_key_separates_blend_modes_and_enforces_grants() {
+        let reg = ShaderRegistry::default();
+        reg.add_capabilities(crate::shader::ShaderCapabilities { scene: false, sprite: true });
+        let state = ShaderModState::new(reg.clone());
+        let mut handler = ShaderAssetHandler::new(state);
+        let mut res = Resources::default();
+
+        let make_manifest = |blend: &str| {
+            let mut m = Manifest::new("spark", "1.0.0".parse().unwrap());
+            let raw = format!(
+                r#"{{"shader":[{{"abi":1,"name":"sp","kind":"sprite","path":"shaders/sp.wgsl","fragment":"fs_main","blend":"{blend}"}}]}}"#
+            );
+            m.meta = Some(json::parse(&raw).unwrap());
+            m
+        };
+
+        let m_alpha = make_manifest("alpha");
+        let m_add = make_manifest("additive");
+        handler.check(&m_alpha, "shaders/sp.wgsl", MIN_EFFECT.as_bytes()).unwrap();
+        assert_eq!(handler.cache.len(), 1);
+        handler.check(&m_add, "shaders/sp.wgsl", MIN_EFFECT.as_bytes()).unwrap();
+        assert_eq!(handler.cache.len(), 2);
+
+        let no_grant = Grant::default();
+        handler.commit_granted(ModuleId(1), &m_add, &no_grant, "shaders/sp.wgsl", MIN_EFFECT.as_bytes(), &mut res);
+        let denied_id = reg.lookup(&ShaderOwner::Mod { module: ModuleId(1), generation: 1 }, "sp").unwrap();
+        assert_eq!(reg.enable(denied_id), crate::shader::ShaderStatus::Denied);
+
+        let frag_grant =
+            Grant { shader: efeengine_core::efemod::ShaderPermissions { fragment: true, ..Default::default() }, ..Default::default() };
+        handler.commit_granted(ModuleId(2), &m_add, &frag_grant, "shaders/sp.wgsl", MIN_EFFECT.as_bytes(), &mut res);
+        let ok_id = reg.lookup(&ShaderOwner::Mod { module: ModuleId(2), generation: 2 }, "sp").unwrap();
+        assert_eq!(reg.enable(ok_id), crate::shader::ShaderStatus::Pending);
+        assert_eq!(
+            reg.sprite_snapshot()[&ok_id].source.kind,
+            crate::shader::ShaderKind::Sprite { blend: crate::shader::SpriteBlend::Additive }
+        );
+    }
 }

@@ -22,6 +22,7 @@ pub use plugin::ensure_mod_bridge;
 pub use plugin::ensure_registry;
 #[cfg(feature = "registry")]
 pub use shader::{
-    ShaderAccess, ShaderCapabilities, ShaderDesc, ShaderDraw, ShaderError, ShaderFrame, ShaderId, ShaderKind, ShaderLimits, ShaderOwner,
-    ShaderParams, ShaderRegistry, ShaderStatus, Stages,
+    MAX_GLOBAL_ACTIVE_SPRITES, MAX_OWNER_ACTIVE_SPRITES, ShaderAccess, ShaderCapabilities, ShaderDesc, ShaderDraw, ShaderError,
+    ShaderFrame, ShaderId, ShaderKind, ShaderLimits, ShaderOwner, ShaderParams, ShaderRegistry, ShaderStatus, SpriteBlend, SpriteCommand,
+    SpriteQuad, SpriteShaderFrame, SpriteSubmissions, Stages,
 };
