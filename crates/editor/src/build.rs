@@ -4,7 +4,8 @@
 //! keeps only the state machine that the editor's UI and doctor advance.
 
 pub use efeengine_project::build::{
-    CommandSpec, LineKind, Location, MAX_LINES, OutputBuffer, OutputLine, SNAPSHOT_PATH, build_command, classify, command, game_binary, location, run_build, run_command, snapshot_file, target_dir, with_restore,
+    CommandSpec, LineKind, Location, MAX_LINES, OutputBuffer, OutputLine, SNAPSHOT_PATH, build_command, classify, command, game_binary,
+    location, run_build, run_command, snapshot_file, target_dir, with_restore,
 };
 
 use crate::doctor::{CheckResult, report_lines};
@@ -12,10 +13,14 @@ use crate::doctor::{CheckResult, report_lines};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BuildStatus {
     Idle,
-    Building { release: bool },
+    Building {
+        release: bool,
+    },
     Ok,
     /// `code` is `None` when cargo was stopped or killed.
-    Failed { code: Option<i32> },
+    Failed {
+        code: Option<i32>,
+    },
 }
 
 impl BuildStatus {
@@ -33,9 +38,13 @@ impl BuildStatus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunStatus {
     Stopped,
-    Running { pid: u32 },
+    Running {
+        pid: u32,
+    },
     /// The game ended; `status` is the exit status text.
-    Exited { status: String },
+    Exited {
+        status: String,
+    },
 }
 
 impl RunStatus {
@@ -51,11 +60,19 @@ impl RunStatus {
 /// What the runner thread tells the UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunnerEvent {
-    BuildStarted { release: bool },
+    BuildStarted {
+        release: bool,
+    },
     Line(String),
-    BuildFinished { code: Option<i32> },
-    GameStarted { pid: u32 },
-    GameExited { status: String },
+    BuildFinished {
+        code: Option<i32>,
+    },
+    GameStarted {
+        pid: u32,
+    },
+    GameExited {
+        status: String,
+    },
     Doctor(Vec<CheckResult>),
     /// Build or Run was refused: the Rust toolchain is missing. Carries the message.
     ToolchainMissing(String),

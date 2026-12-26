@@ -6,11 +6,14 @@ license = "MIT"
 
 [features]
 default = ["native", "web"]
-native = ["dep:rav1d-safe"]
+native = ["dep:rav1d"]
+# Enables rav1d's hand-written assembly (needs `nasm` on PATH for x86/x86_64; uses `cc` on arm/aarch64).
+asm = ["native", "rav1d/asm"]
 web = ["dep:wasm-bindgen", "dep:js-sys", "dep:web-sys"]
 
 [dependencies]
-efeengine-core = { path = "../core", default-features = false }
+efeengine-core = { path = "../core", default-features = false, features = ["client"] }
+efeengine-platform = { path = "../platform" }
 efeengine-audio = { path = "../audio", default-features = false, features = ["opus", "vorbis"] }
 thiserror = "2.0.21"
 flume = { version = "0.12.0", default-features = false, features = ["spin"] }
@@ -18,7 +21,7 @@ wgpu = "30.0.2"
 bytemuck = { version = "1.25.2", features = ["derive"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-rav1d-safe = { version = "0.6.0", optional = true }
+rav1d = { version = "1.1.0", default-features = false, features = ["bitdepth_8", "bitdepth_16"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { version = "0.2.130", optional = true }
@@ -47,3 +50,6 @@ features = [
     "GainNode",
     "MediaElementAudioSourceNode",
 ]
+
+[lints]
+workspace = true

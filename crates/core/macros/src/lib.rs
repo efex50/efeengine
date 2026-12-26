@@ -1,6 +1,42 @@
 use proc_macro::TokenStream;
 use quote::{quote, quote_spanned};
-use syn::{parse_macro_input, spanned::Spanned, Attribute, Data, DeriveInput, Fields, ItemFn, LitStr};
+use syn::{Attribute, Data, DeriveInput, Fields, ItemFn, LitStr, parse_macro_input, spanned::Spanned};
+
+mod side;
+
+fn side_system(side: side::Side, attr: TokenStream, item: TokenStream) -> TokenStream {
+    let item = parse_macro_input!(item as ItemFn);
+    side::system(side, attr.into(), item).unwrap_or_else(syn::Error::into_compile_error).into()
+}
+
+/// A system that exists only in server builds (the consuming crate's `server` feature) and runs
+/// in engines whose role is not client. A `fn(&mut Ctx)`, or `fn(&ParCtx)` with `access = ..`.
+/// Options: `fixed`, `stage = ..`, `order = ..`, `access = ..`. Use through
+/// `efeengine_multiplayer`; add with `register_systems!`.
+#[proc_macro_attribute]
+pub fn server_system(attr: TokenStream, item: TokenStream) -> TokenStream {
+    side_system(side::Side::Server, attr, item)
+}
+
+/// Like [`macro@server_system`], for client builds (`client` feature) and client engines.
+#[proc_macro_attribute]
+pub fn client_system(attr: TokenStream, item: TokenStream) -> TokenStream {
+    side_system(side::Side::Client, attr, item)
+}
+
+/// Game rules both sides run, always in `FixedUpdate`, with declared access (`access = ..`,
+/// so the function is a `fn(&ParCtx)`). It must not branch on the build side.
+#[proc_macro_attribute]
+pub fn hybrid_system(attr: TokenStream, item: TokenStream) -> TokenStream {
+    side_system(side::Side::Hybrid, attr, item)
+}
+
+/// `register_systems!(&mut engine, [path::to::system, ..])`: add the listed tagged systems that
+/// this build and the engine's role include.
+#[proc_macro]
+pub fn register_systems(input: TokenStream) -> TokenStream {
+    side::register(input.into()).unwrap_or_else(syn::Error::into_compile_error).into()
+}
 
 #[proc_macro_attribute]
 pub fn main(_attr: TokenStream, item: TokenStream) -> TokenStream {
@@ -29,6 +65,20 @@ pub fn main(_attr: TokenStream, item: TokenStream) -> TokenStream {
         #[allow(dead_code)]
         fn main(){
             run()
+        }
+
+        // --- Android Entry Point ---
+        #[cfg(target_os = "android")]
+        #[unsafe(no_mangle)]
+        #[allow(clippy::not_unsafe_ptr_arg_deref)] // SDL passes a valid argv
+        pub extern "C" fn SDL_main(
+            argc: ::core::ffi::c_int,
+            argv: *mut *mut ::core::ffi::c_char,
+        ) -> ::core::ffi::c_int {
+            #[allow(clippy::undocumented_unsafe_blocks)]
+            unsafe {
+                ::efeengine_core::engine::config::__start_from_android(argc, argv, run)
+            }
         }
 
         // --- WASM Entry Point ---
@@ -265,11 +315,19 @@ fn script_component_impl(opts: CompOpts, mut input: DeriveInput) -> syn::Result<
     match &input.data {
         Data::Struct(s) => match &s.fields {
             Fields::Named(_) => {}
-            Fields::Unnamed(f) => return Err(syn::Error::new(f.span(), "#[script_component] needs named fields; tuple structs are not supported")),
-            Fields::Unit => return Err(syn::Error::new(ident.span(), "#[script_component] needs named fields; unit structs are not supported")),
+            Fields::Unnamed(f) => {
+                return Err(syn::Error::new(f.span(), "#[script_component] needs named fields; tuple structs are not supported"));
+            }
+            Fields::Unit => {
+                return Err(syn::Error::new(ident.span(), "#[script_component] needs named fields; unit structs are not supported"));
+            }
         },
-        Data::Enum(e) => return Err(syn::Error::new(e.enum_token.span, "#[script_component] needs a struct with named fields, not an enum")),
-        Data::Union(u) => return Err(syn::Error::new(u.union_token.span, "#[script_component] needs a struct with named fields, not a union")),
+        Data::Enum(e) => {
+            return Err(syn::Error::new(e.enum_token.span, "#[script_component] needs a struct with named fields, not an enum"));
+        }
+        Data::Union(u) => {
+            return Err(syn::Error::new(u.union_token.span, "#[script_component] needs a struct with named fields, not a union"));
+        }
     }
     if let Some(r) = input.attrs.iter().find(|a| a.path().is_ident("repr")) {
         return Err(syn::Error::new(r.span(), "#[script_component] adds `#[repr(C)]` itself; remove your `#[repr]`"));
@@ -284,10 +342,7 @@ fn script_component_impl(opts: CompOpts, mut input: DeriveInput) -> syn::Result<
             continue;
         }
         let paths = attr.parse_args_with(syn::punctuated::Punctuated::<syn::Path, syn::Token![,]>::parse_terminated)?;
-        let kept: Vec<_> = paths
-            .into_iter()
-            .filter(|p| !p.segments.last().is_some_and(|s| OURS.iter().any(|o| s.ident == o)))
-            .collect();
+        let kept: Vec<_> = paths.into_iter().filter(|p| !p.segments.last().is_some_and(|s| OURS.iter().any(|o| s.ident == o))).collect();
         if !kept.is_empty() {
             attrs.push(syn::parse_quote!(#[derive(#(#kept),*)]));
         }

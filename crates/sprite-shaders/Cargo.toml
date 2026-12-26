@@ -1,0 +1,17 @@
+[package]
+name = "efeengine-sprite-shaders"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "2D sprite shader renderer wrapper, error-scoped pipeline cache, budgets and frame scheduling plugin for efeengine."
+
+[dependencies]
+efeengine-core = { path = "../core", default-features = false, features = ["client"] }
+efeengine-shaders = { path = "../shaders", features = ["mods"] }
+
+[dev-dependencies]
+naga = { version = "30.0.2", features = ["wgsl-in"] }
+pollster = "1.0.2"
+
+[lints]
+workspace = true

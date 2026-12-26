@@ -233,7 +233,7 @@ pub struct Style {
 | min/max | `min-width` ... | `Length::min(v)` / `Length::max(v)` on the width / height (iced main's bounded lengths; spike: works for both axes) | `min_size`, `max_size` |
 | background, border, radius | `background`, `border`, `border-radius` | `container::Style` | quad pipeline |
 | text color, size, bold, align | `color`, `font-size`, `font-weight`, `text-align` | `text` style | glyphon attrs |
-| opacity | `opacity` | folded into every colour's alpha of the node (background, border, text); a child does not inherit it (the theme puts it on the node that needs it, e.g. disabled) | multiply alpha |
+| opacity | `opacity` | iced and fallback: the whole subtree, the product of the node's and its ancestors' opacities folded into every primitive's alpha (not composited as a group, see below) | multiply alpha |
 
 ### Per-backend notes (web vs iced)
 
@@ -250,12 +250,12 @@ Checked property by property with an offscreen render of `examples/ui_demo` (`ca
 | `background`, `border`, `radius` | CSS | `container::Style`; button, text input, checkbox, slider have their own style closures | a checkbox paints its box, not the whole row; on web the row element has the background |
 | `text_color`, `font_size`, `bold`, `font`, `text_align` | CSS (inherited by children) | per node; the backend copies unset values of `bold`, `font`, `text_color`, `font_size`, `text_align` from the parent's resolved style (per state) | built-in theme sets colour, size and alignment on every node, so in practice only `bold` and `font` inherit |
 | `font` | `font-family: var(--efui-font-N)` | family name read from the font file | web font loading: separate change |
-| `opacity` | whole subtree (CSS `opacity`) | folded into the node's own colours (background, border, text); children do not inherit it | known difference; put `opacity` on leaf nodes |
-| state styles | `:hover`, `:active`, `:focus`, `[disabled]` | button, text input, checkbox, slider through iced status closures | focus style only on text inputs (iced buttons, checkboxes and sliders are not focusable) |
-| focus navigation | browser Tab order | Tab / Shift+Tab move between text inputs, Escape blurs the focused one (the key is captured) | buttons are not in the native tab order |
+| `opacity` | whole subtree, composited as a group (CSS `opacity`) | iced and fallback: whole subtree, each primitive blended on its own | where parts of a translucent subtree overlap (a child over its parent's background, a border or text over its box) the one below shows through; CSS shows only the top one. A group blend would need a render-to-texture pass per node, which neither iced nor `Draw2D` offers. Native blending on wgpu is also in linear space, the browser's in sRGB, so faded colours look lighter natively. iced: the ancestors' factor is their resting (or disabled) opacity, not a hover / press one |
+| state styles | `:hover`, `:active`, `:focus`, `[disabled]` | button, text input, checkbox, slider through iced status closures; `focused` from the keyboard on buttons and checkboxes, a ring with its border around a slider | |
+| focus navigation | browser Tab order | like the fallback: Tab / Shift+Tab walk enabled buttons, checkboxes, sliders and text inputs (topmost modal layer only), Enter / Space activate, arrows / Home / End move a slider, Escape blurs; only these keys and a focused text field's are captured | the same rules as `docs/ui/FALLBACK_NATIVE.md` |
 | mouse cursor | CSS `cursor` | iced's `mouse::Interaction` mapped to `CursorIcon`, sent when it changes | the UI also resets the cursor to `Default` when the pointer leaves an interactive widget |
 | clipboard | browser (DOM inputs) | copy, cut, paste through `efeengine_core::clipboard` (SDL) | main thread only |
-| IME | browser | `TextEditing` preedit reaches iced's editor; the OS popup follows `SetTextInputArea` | preedit is not drawn inline |
+| IME | browser | the composition is drawn underlined at the caret (`field.rs`); the OS candidate window follows `SetTextInputArea`, placed at the caret | keys other than Tab belong to the input method while composing (no submit, no blur); a read-only field shows no composition. SDL has to be told that the app draws it (`SDL_IME_IMPLEMENTED_UI=composition`, set by the engine's window backend) |
 | images | `<canvas>` + `object-fit` | `image` widget with `ContentFit` | `Cover` crops to the box on both |
 
 ## 6. Themes and classes
@@ -334,7 +334,7 @@ pub struct StateStyles { pub normal: Style, pub hovered: Style, pub pressed: Sty
   system only when the window is resized; `panel::panel_size`) instead of a fixed `Px` size. The toolkit has
   no scroll offset or scroll-to-key API (a `scroll` only has `follow_end`), so the hierarchy is
   not scrolled to a picked entity.
-- **iced:** the theme is resolved per node when the tree changes (`WidgetState` variants: normal, hovered, pressed, focused, disabled) and the widgets' status closures pick one (`button::Style` for Active / Hovered / Pressed / Disabled, `text_input` Active / Hovered / Focused / Disabled, checkbox and slider Active / Hovered(Dragged) / Disabled). iced buttons, checkboxes and sliders are not focusable, so only text inputs show `focused`. A checkbox's background / border style paints its box (not the whole row as on the web).
+- **iced:** the theme is resolved per node when the tree changes (`WidgetState` variants: normal, hovered, pressed, focused, disabled) and the widgets' status closures pick one (`button::Style` for Active / Hovered / Pressed / Disabled, `text_input` Active / Hovered / Focused / Disabled, checkbox and slider Active / Hovered(Dragged) / Disabled). iced buttons, checkboxes and sliders are not focusable: the backend keeps their keyboard focus and picks the `focused` style itself. A checkbox's background / border style paints its box (not the whole row as on the web).
 - **Fallback:** resolved per node at sync time and cached until the node, its classes or the theme
   change.
 
@@ -826,7 +826,7 @@ gpu_view("minimap").on_pointer(Msg::Map)                     // view layer
 | Timing | `paint` runs at most once per frame per shown node, after the game renderer, in that frame. Never for hidden nodes; it may run for a node scrolled out of sight. No order between views is promised. |
 | Size | Physical px; `resize` is called before the first `paint` and on every size or scale change. Zero-size views are not painted. |
 | Limits | The device's limits apply (WebGL2: no compute, no storage buffers); `gpu.limits()` tells the painter. |
-| No wgpu | Headless: never painted, layout only. SDL render mode (no wgpu): never painted, warning once. |
+| No wgpu | Headless: never painted, layout only. SDL render mode (no wgpu, fallback backend): never painted, a crossed box marks the place, warning once. |
 
 Native (iced) as built: `ViewTarget.format` is always `Rgba8UnormSrgb` (not the window surface's format); the view's texture is `round(logical size * scale)` physical px. Painters also
 run on frames where the rest of the UI is unchanged (they animate), once per frame per view.
@@ -837,6 +837,7 @@ Draw order follows iced's layers: a view is above the quads of its own layer, be
 | Backend | Implementation |
 |---|---|
 | Native (iced) | iced's `shader` widget: the painter draws into an offscreen texture the size of the view, which the widget composites (premultiplied) in UI order, clipped. |
+| Native (fallback, wgpu mode) | The plugin's `GpuPrepare` hook paints each view in sight into its own `Rgba8UnormSrgb` texture and attaches it; the backend draws it as a premultiplied quad in tree order. |
 | Web, WebGPU | Each GPU view node is its own `<canvas>` in the DOM tree. The painter renders to that canvas's surface on the shared device (no copies; DOM z-order and clipping). |
 | Web, WebGL2 | The GL context cannot be shared between canvases, so each view canvas gets a 2D context and core's copy path feeds it: the painter draws into an internal `Rgba8UnormSrgb` texture, `present` reads it back (buffer map) and `putImageData`s the pixels, un-premultiplied in linear space (decode, divide by alpha, encode; opaque pixels unchanged). One frame of latency; costs a GPU->CPU readback plus a CPU un-premultiply per view per frame, so keep GPU views small on WebGL2. |
 

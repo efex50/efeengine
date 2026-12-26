@@ -34,12 +34,7 @@ fn menu_view(s: &MenuState) -> El<MenuMsg> {
         button("Play").key("play").on_click(MenuMsg::Play),
         slider(0.0..=1.0, s.volume).step(0.05).key("volume").on_change(MenuMsg::Volume),
         checkbox("Fullscreen", s.fullscreen).key("fullscreen").on_toggle(MenuMsg::Fullscreen),
-        text_input(&s.name)
-            .placeholder("Player name")
-            .max_len(8)
-            .key("name")
-            .on_input(MenuMsg::Name)
-            .on_submit(MenuMsg::Submit),
+        text_input(&s.name).placeholder("Player name").max_len(8).key("name").on_input(MenuMsg::Name).on_submit(MenuMsg::Submit),
         text(format!("Best: {}", s.best)).key("best"),
     ]
     .class("panel")
@@ -265,10 +260,7 @@ fn closure_handlers_and_map() {
     let mut t = UiTest::new(|e| {
         e.insert_resource(0u8);
         e.add_plugin(UiView::new("v", |_: &u8| {
-            column![
-                column![component(100).map(Outer::Left)].key("l"),
-                column![component(200).map(Outer::Right)].key("r"),
-            ]
+            column![column![component(100).map(Outer::Left)].key("l"), column![component(200).map(Outer::Right)].key("r"),]
         }))
         .unwrap();
         e.add_system(Stage::Update, move |cx| l.lock().unwrap().extend(cx.events::<Outer>().iter().cloned()));
@@ -543,7 +535,10 @@ fn slot_children_survive_reruns() {
     struct Tick(u32);
     let mut t = UiTest::new(|e| {
         e.insert_resource(Tick(0));
-        e.add_plugin(UiView::<()>::new("s", |n: &Tick| column![text(format!("t{}", n.0)).key("t"), slot("mods"), text("tail").key("tail")])).unwrap();
+        e.add_plugin(UiView::<()>::new("s", |n: &Tick| {
+            column![text(format!("t{}", n.0)).key("t"), slot("mods"), text("tail").key("tail")]
+        }))
+        .unwrap();
     });
     t.step(1);
     let slot_id = t.id("s/mods");

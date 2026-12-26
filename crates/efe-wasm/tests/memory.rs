@@ -22,10 +22,20 @@ fn loads_every_width() {
     }
     wat.push_str("\")\n");
     let loads = [
-        ("i32.load", "i32"), ("i64.load", "i64"), ("f32.load", "f32"), ("f64.load", "f64"),
-        ("i32.load8_s", "i32"), ("i32.load8_u", "i32"), ("i32.load16_s", "i32"), ("i32.load16_u", "i32"),
-        ("i64.load8_s", "i64"), ("i64.load8_u", "i64"), ("i64.load16_s", "i64"), ("i64.load16_u", "i64"),
-        ("i64.load32_s", "i64"), ("i64.load32_u", "i64"),
+        ("i32.load", "i32"),
+        ("i64.load", "i64"),
+        ("f32.load", "f32"),
+        ("f64.load", "f64"),
+        ("i32.load8_s", "i32"),
+        ("i32.load8_u", "i32"),
+        ("i32.load16_s", "i32"),
+        ("i32.load16_u", "i32"),
+        ("i64.load8_s", "i64"),
+        ("i64.load8_u", "i64"),
+        ("i64.load16_s", "i64"),
+        ("i64.load16_u", "i64"),
+        ("i64.load32_s", "i64"),
+        ("i64.load32_u", "i64"),
     ];
     for (name, ty) in loads {
         wat.push_str(&format!("(func (export \"{name}\") (param i32) (result {ty}) local.get 0 {name} offset=2)\n"));
@@ -63,8 +73,15 @@ fn loads_every_width() {
 #[test]
 fn stores_every_width() {
     let stores = [
-        ("i32.store", "i32", 4), ("i64.store", "i64", 8), ("f32.store", "f32", 4), ("f64.store", "f64", 8),
-        ("i32.store8", "i32", 1), ("i32.store16", "i32", 2), ("i64.store8", "i64", 1), ("i64.store16", "i64", 2), ("i64.store32", "i64", 4),
+        ("i32.store", "i32", 4),
+        ("i64.store", "i64", 8),
+        ("f32.store", "f32", 4),
+        ("f64.store", "f64", 8),
+        ("i32.store8", "i32", 1),
+        ("i32.store16", "i32", 2),
+        ("i64.store8", "i64", 1),
+        ("i64.store16", "i64", 2),
+        ("i64.store32", "i64", 4),
     ];
     let mut wat = String::from("(module (memory 1)\n");
     for (name, ty, _) in stores {

@@ -3,11 +3,17 @@ resolver = "3"
 members = [
     "crates/core",
     "crates/core/macros",
+    "crates/platform",
+    "crates/storage",
     "crates/ui",
     "crates/ui-core",
     "crates/audio",
     "crates/video",
     "crates/world-ui",
+    "crates/render3d",
+    "crates/shaders",
+    "crates/sprite-shaders",
+    "crates/shader-build",
     "crates/editor-link",
     "crates/editor",
     "crates/project",
@@ -19,17 +25,90 @@ members = [
     "crates/calc",
     "crates/efevm",
     "crates/efevm-jit",
+    "crates/efevm-aot",
+    "crates/efevm-aot-harness",
     "crates/buke",
+    "crates/buke-rt",
     "crates/efa",
     "crates/efemod",
     "crates/efe-guest",
     "crates/efe-wasm",
     "crates/efecs",
     "crates/efecs/macros",
+    "crates/net-protocol",
+    "crates/multiplayer",
     "examples/*",
     "xtask",
 ]
-exclude = ["crates/efa/fuzz", "crates/efecs/tests/no-std-test-crates", "examples/script_demo/wasm_mods/rust_mod", "examples/coin_dash_wasm/mods/dash_rust"]
+exclude = ["crates/efa/fuzz", "crates/render3d/fuzz", "crates/efevm/fuzz", "crates/efemod/fuzz", "crates/net-protocol/fuzz", "crates/efecs/tests/no-std-test-crates", "examples/script_demo/wasm_mods/rust_mod", "examples/coin_dash_wasm/mods/dash_rust"]
+
+# The shared lint policy (roadmap E9.4). A member opts in with `[lints] workspace = true`, and Cargo
+# then forbids any other lint entry in that member: a per-crate level goes into its lib.rs.
+#
+# This is the "medium" level of E9.3. `clippy::unwrap_used` is part of it but denied by an attribute
+# in each lib.rs, because a Cargo table cannot exempt tests. The stricter set of efevm, efemod and
+# efescript (E9.1, E9.2) stays in their lib.rs for the same reason, and because a workspace has only
+# one table that a member cannot extend.
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+# Platform boundary (docs/PLATFORM.md): each guarded lib.rs denies both for non-test code.
+disallowed_methods = "allow"
+disallowed_types = "allow"
+pedantic = { level = "warn", priority = -1 }
+# No caps on function length or argument count: game-loop and renderer code are legitimately long.
+too_many_lines = "allow"
+too_many_arguments = "allow"
+# Pixel, sample and screen math converts between integers and floats everywhere.
+cast_possible_truncation = "allow"
+cast_possible_wrap = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+cast_lossless = "allow"
+# Exact float comparison is deliberate (change detection, values that were stored and read back).
+float_cmp = "allow"
+# Nearly every getter and builder method.
+must_use_candidate = "allow"
+return_self_not_must_use = "allow"
+# The error types and `expect` messages name the reasons.
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+# Product names and identifiers in prose; hashes and magic numbers as they appear in their specs.
+doc_markdown = "allow"
+unreadable_literal = "allow"
+# Math, colour and index code (`x`, `y`, `dx`, `dy`, `r`, `g`, `b`).
+many_single_char_names = "allow"
+similar_names = "allow"
+# Style only; rewriting these would be churn.
+default_trait_access = "allow"
+redundant_closure_for_method_calls = "allow"
+match_same_arms = "allow"
+items_after_statements = "allow"
+single_match_else = "allow"
+wildcard_imports = "allow"
+enum_glob_use = "allow"
+struct_excessive_bools = "allow"
+unnecessary_literal_bound = "allow"
+option_option = "allow"
+format_push_string = "allow"
+format_collect = "allow"
+# Callbacks and match arms that have to fit a signature.
+unnecessary_wraps = "allow"
+# Ownership and receivers in an API are a design choice, not a cost worth a signature change.
+needless_pass_by_value = "allow"
+trivially_copy_pass_by_ref = "allow"
+unused_self = "allow"
+self_only_used_in_recursion = "allow"
+needless_for_each = "allow"
+# Asset and file names are compared as they are spelled.
+case_sensitive_file_extension_comparisons = "allow"
+
+# rav1d aborts in debug builds when two of its workers borrow neighbouring rows of one buffer
+# (its `DisjointMut` check, in cdef_apply.rs); release builds do not contain the check.
+[profile.dev.package.rav1d]
+debug-assertions = false
 
 [profile.optimize]
 inherits = "release"

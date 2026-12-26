@@ -1,15 +1,19 @@
 //! The `.efproj` project file (docs/PROJECT_FILE.md): parse, write, find, check, scaffold.
 //! No dependency on the engine or the editor.
 
+mod android;
 mod check;
 mod create;
 mod format;
+mod pwa;
 
 pub mod build;
 
+pub use android::{ANDROID_ORIENTATIONS, Android};
 pub use check::{CheckIssue, check, check_project};
 pub use create::{ENGINE_GIT_URL, create};
 pub use format::{parse, write};
+pub use pwa::{PWA_DISPLAYS, PWA_ORIENTATIONS, Pwa};
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -29,19 +33,31 @@ pub struct Project {
     pub start_scene: String,
     pub engine_version: u32,
     pub scenes: Vec<String>,
+    pub prefabs: Vec<String>,
     pub mods: Vec<String>,
+    pub assets: Vec<String>,
+    /// The `<Pwa>` section: how the web build installs as an app.
+    pub pwa: Option<Pwa>,
+    /// The `<Android>` section: how the Android APK build configures the manifest.
+    pub android: Option<Android>,
 }
 
 /// Why a project file could not be read or created.
 #[derive(Debug)]
 pub enum ProjectError {
     /// The text is not a valid project file. `line` is 1-based.
-    Parse { line: usize, msg: String },
+    Parse {
+        line: usize,
+        msg: String,
+    },
     /// A name or path argument is not allowed.
     Invalid(String),
     /// The scaffold target exists and is not empty.
     NotEmpty(PathBuf),
-    Io { path: PathBuf, source: std::io::Error },
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
 }
 
 impl fmt::Display for ProjectError {

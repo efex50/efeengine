@@ -8,7 +8,7 @@
 //!   `setInterval(5 ms)` plus a "kick" `MessagePort` the worklet pings when its ring runs low. The
 //!   worklet reads the ring straight from the wasm memory with `Atomics`. The main thread never
 //!   waits and never touches the ring or the host after attach.
-//! - **post** (fallback: not isolated, no worker, or the worker could not start): the mixer runs
+//! - **post** (fallback: a build without threads, not isolated, no worker, or the worker could not start): the mixer runs
 //!   on the main thread from [`AudioBackend::update`] (once per frame), keeping about 100 ms queued
 //!   at the worklet, which receives the samples with `postMessage`. Limitation: a hidden tab runs
 //!   no frames, so it is silent and its voices freeze.
@@ -34,7 +34,8 @@ use efeengine_core::{
     ecs::WindowActivity,
     prelude::{global_error, global_info, global_warn},
 };
-use js_sys::{Array, Date, Float32Array, Function, Object, Reflect};
+use efeengine_platform::{thread, time::Instant};
+use js_sys::{Array, Float32Array, Function, Object, Reflect};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{AudioContext, AudioWorkletNode, DedicatedWorkerGlobalScope, EventTarget, MessageChannel, MessageEvent, MessagePort};
@@ -82,7 +83,7 @@ struct Post {
     posted: u32,
     rep_queued: u32,
     rep_received: u32,
-    last_ms: f64,
+    last: Instant,
     owed: f64,
 }
 
@@ -276,7 +277,7 @@ impl Ui {
             posted: 0,
             rep_queued: 0,
             rep_received: 0,
-            last_ms: Date::now(),
+            last: Instant::now(),
             owed: 0.0,
         });
         self.close_pending();
@@ -333,9 +334,9 @@ impl Ui {
     fn post_frame(&self) {
         let mut guard = self.post.borrow_mut();
         let Some(p) = guard.as_mut() else { return };
-        let now = Date::now();
-        let dt = ((now - p.last_ms) / 1000.0).clamp(0.0, MAX_DISCARD_SECS);
-        p.last_ms = now;
+        let now = Instant::now();
+        let dt = (now - p.last).as_secs_f64().min(MAX_DISCARD_SECS);
+        p.last = now;
         if !self.running.get() {
             p.owed += dt * self.rate as f64;
             let n = p.owed as usize;
@@ -411,10 +412,6 @@ impl WebBackend {
     }
 }
 
-fn is_cross_origin_isolated() -> bool {
-    Reflect::get(&js_sys::global(), &JsValue::from_str("crossOriginIsolated")).ok().and_then(|v| v.as_bool()).unwrap_or(false)
-}
-
 /// `?efe_audio=post` in the page URL forces the post fallback (testing it on an isolated page).
 fn post_forced() -> bool {
     web_sys::window()
@@ -444,13 +441,14 @@ impl AudioBackend for WebBackend {
 
     fn init(&mut self, _cx: &mut AudioBackendCx) -> Result<OutputFormat, AudioError> {
         let ctx = make_context()?;
-        let worklet_missing = Reflect::get(&ctx, &JsValue::from_str("audioWorklet")).map(|v| v.is_undefined() || v.is_null()).unwrap_or(true);
+        let worklet_missing = Reflect::get(&ctx, &JsValue::from_str("audioWorklet")).map_or(true, |v| v.is_undefined() || v.is_null());
         if worklet_missing {
             let _ = ctx.close();
             return Err(AudioError::Device("AudioWorklet is not available (is the page served over https or localhost?)".into()));
         }
         let rate = (ctx.sample_rate().round() as u32).max(8000);
-        let shared = !post_forced() && is_cross_origin_isolated() && memory_is_shared() && efeengine_core::engine::config::wasm_js_path().is_some();
+        let shared =
+            !post_forced() && thread::can_spawn() && memory_is_shared() && efeengine_core::engine::config::wasm_js_path().is_some();
         let ahead = (((2048.0 * rate as f64 / 48_000.0).ceil() as u32).div_ceil(128) * 128) as usize;
         self.shared_wanted = shared;
         self.ahead = ahead;
@@ -567,7 +565,9 @@ impl AudioBackend for WebBackend {
         if reason.is_empty() {
             reason = if post_forced() {
                 "forced by ?efe_audio=post".into()
-            } else if !is_cross_origin_isolated() {
+            } else if !thread::BUILT_WITH_THREADS {
+                "the build has no threads".into()
+            } else if !thread::can_spawn() {
                 "page is not cross-origin isolated".into()
             } else if !memory_is_shared() {
                 "wasm memory is not shared".into()
@@ -684,7 +684,7 @@ struct WorkerState {
     tick: Option<Closure<dyn FnMut()>>,
     onmsg: Option<Closure<dyn FnMut(MessageEvent)>>,
     was_running: bool,
-    last_ms: f64,
+    last: Instant,
     owed: f64,
     stopped: bool,
 }
@@ -710,7 +710,7 @@ fn worker_main(slot: HostSlot, shared: Arc<WorkerShared>, rate: u32, ahead: usiz
         tick: None,
         onmsg: None,
         was_running: false,
-        last_ms: Date::now(),
+        last: Instant::now(),
         owed: 0.0,
         stopped: false,
     }));
@@ -770,20 +770,20 @@ fn worker_tick(st: &Rc<RefCell<WorkerState>>, global: &DedicatedWorkerGlobalScop
         return;
     }
     let Some(host) = s.host.as_mut() else { return };
-    let now = Date::now();
+    let now = Instant::now();
     if s.shared.running.load(Ordering::Acquire) {
         s.was_running = true;
-        s.last_ms = now;
+        s.last = now;
         s.owed = 0.0;
         host.pump(s.ahead);
     } else {
         if s.was_running {
-            s.last_ms = now;
+            s.last = now;
             s.owed = 0.0;
             s.was_running = false;
         }
-        let dt = ((now - s.last_ms) / 1000.0).clamp(0.0, MAX_DISCARD_SECS);
-        s.last_ms = now;
+        let dt = (now - s.last).as_secs_f64().min(MAX_DISCARD_SECS);
+        s.last = now;
         s.owed += dt * s.rate as f64;
         let n = s.owed as usize;
         s.owed -= n as f64;

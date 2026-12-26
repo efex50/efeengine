@@ -1,0 +1,48 @@
+[package]
+name = "efeengine-multiplayer"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Server-authoritative replication, prediction and system sides for efeengine"
+
+[features]
+# Which sides of a game are compiled. A game forwards its own `client` / `server` features here
+# and declares them itself, because the system macros expand to `cfg(feature = ..)` in its crate.
+default = ["client", "server"]
+client = []
+server = []
+# `transport::websocket`: the browser and native client, the native server.
+websocket = ["efeengine-platform/websocket"]
+
+[dependencies]
+efeengine-core = { path = "../core", default-features = false }
+efeengine-macros = { path = "../core/macros" }
+efe-net-protocol = { path = "../net-protocol" }
+efeengine-platform = { path = "../platform" }
+log = "0.4.35"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+blake3 = { version = "1.8.7", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+trybuild = "1"
+
+# The browser test: `tests/web/run.mjs`.
+[target.'cfg(target_family = "wasm")'.dev-dependencies]
+wasm-bindgen = "0.2.130"
+
+[[example]]
+name = "bot_load"
+required-features = ["client", "server"]
+
+[[example]]
+name = "websocket_server"
+required-features = ["websocket", "server"]
+
+[[example]]
+name = "websocket_client"
+crate-type = ["cdylib"]
+required-features = ["websocket", "client"]
+
+[lints]
+workspace = true

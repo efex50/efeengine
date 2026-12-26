@@ -1,6 +1,7 @@
 [package]
 name = "video_demo"
 version = "0.1.0"
+publish = false
 edition = "2024"
 
 [lib]
@@ -19,3 +20,8 @@ dependencies = ["sdl3"]
 efeengine-core = { path = "../../crates/core" }
 efeengine-audio = { path = "../../crates/audio" }
 efeengine-video = { path = "../../crates/video" }
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"

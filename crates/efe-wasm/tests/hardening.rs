@@ -15,7 +15,8 @@ fn rejects(wat: &str, needle: &str) {
 fn components_are_rejected() {
     let r = translate(b"\0asm\x0d\x00\x01\x00", &empty_index(), &TranslateOptions::default());
     assert!(r.unwrap_err().to_string().contains("components"));
-    let c = wat::parse_str("(component (core module $a (type (func (param i32))) (func (type 0))) (core module $b (func (call 0))))").unwrap();
+    let c =
+        wat::parse_str("(component (core module $a (type (func (param i32))) (func (type 0))) (core module $b (func (call 0))))").unwrap();
     let r = translate(&c, &empty_index(), &TranslateOptions::default());
     assert!(r.unwrap_err().to_string().contains("components"));
 }
@@ -147,7 +148,9 @@ fn data_segments_and_memory_limits() {
     assert_eq!((m.data().memory.min_pages, m.data().memory.max_pages), (1, Some(65536)));
     let m = tr_wat("(module (memory 0 65536))");
     assert_eq!(m.data().memory.max_pages, Some(65536));
-    let mut p = Pair::new(&tr_wat(r#"(module (memory 0) (func (export "grow") (param i32) (result i32) local.get 0 memory.grow) (func (export "size") (result i32) memory.size))"#));
+    let mut p = Pair::new(&tr_wat(
+        r#"(module (memory 0) (func (export "grow") (param i32) (result i32) local.get 0 memory.grow) (func (export "size") (result i32) memory.size))"#,
+    ));
     assert_eq!(p.call1("size", &[]), 0);
     assert_eq!(p.call1("grow", &[2]), 0);
     assert_eq!(p.call1("grow", &[0xffff_ffff]), 0xffff_ffff);
@@ -214,7 +217,7 @@ fn malformed_input_never_panics() {
                 for _ in 0..xs(&mut st) % 48 {
                     junk.push(xs(&mut st) as u8);
                 }
-                let name = if xs(&mut st) % 2 == 0 { "efe.provide" } else { "efe.api" };
+                let name = if xs(&mut st).is_multiple_of(2) { "efe.provide" } else { "efe.api" };
                 b = with_custom(b, name, &junk);
             }
         }

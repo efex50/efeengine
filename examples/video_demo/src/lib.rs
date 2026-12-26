@@ -32,37 +32,23 @@ fn main() {
     engine.add_plugin(VideoPlugin::new()).expect("video plugin");
 
     let clip = {
-        let videos = engine
-            .resources_mut()
-            .get_mut::<Videos>()
-            .expect("Videos resource");
+        let videos = engine.resources_mut().get_mut::<Videos>().expect("Videos resource");
         videos.add_bytes(VIDEO).expect("video clip")
     };
 
-    let quit_after: Option<f64> = std::env::var("VIDEO_DEMO_SECS")
-        .ok()
-        .and_then(|s| s.parse().ok());
+    let quit_after: Option<f64> = std::env::var("VIDEO_DEMO_SECS").ok().and_then(|s| s.parse().ok());
     let player_slot = Arc::new(AtomicU64::new(0));
     let startup_slot = Arc::clone(&player_slot);
 
     engine.add_system(Stage::Startup, move |cx: &mut Ctx<'_>| {
-        let videos = cx
-            .resources
-            .get_mut::<Videos>()
-            .expect("Videos resource");
+        let videos = cx.resources.get_mut::<Videos>().expect("Videos resource");
         let player = videos.play(clip, PlayVideo::new().looping(true).bus(Bus::MUSIC));
         let tex = videos.texture(player);
         startup_slot.store(player.0, Ordering::Relaxed);
 
-        cx.world
-            .spawn((Transform::default(), Camera::orthographic_2d().zoom(40.0)));
-        cx.world.spawn((
-            Transform::default(),
-            Sprite::new(tex).with_size(Vec2::new(16.0, 9.0)),
-        ));
-        global_info(
-            "[video_demo] Space: pause/resume, L: toggle loop, R: restart, Left/Right: seek -/+0.5s, M: mute music, Escape: quit",
-        );
+        cx.world.spawn((Transform::default(), Camera::orthographic_2d().zoom(40.0)));
+        cx.world.spawn((Transform::default(), Sprite::new(tex).with_size(Vec2::new(16.0, 9.0))));
+        global_info("[video_demo] Space: pause/resume, L: toggle loop, R: restart, Left/Right: seek -/+0.5s, M: mute music, Escape: quit");
     });
 
     let mut looping = true;
@@ -133,11 +119,7 @@ fn main() {
             next_log = now + 1.0;
             let player = PlayerId(player_slot.load(Ordering::Relaxed));
             if let Some(videos) = cx.resources.get::<Videos>() {
-                global_info(&format!(
-                    "[video_demo] state={:?} pos={:.2}",
-                    videos.state(player),
-                    videos.position(player).unwrap_or(-1.0)
-                ));
+                global_info(&format!("[video_demo] state={:?} pos={:.2}", videos.state(player), videos.position(player).unwrap_or(-1.0)));
             }
         }
         if cx.input.just_pressed(KeyCode::Escape) || quit_after.is_some_and(|s| now >= s) {

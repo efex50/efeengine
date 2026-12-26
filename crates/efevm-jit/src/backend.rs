@@ -8,11 +8,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use efevm::backend::{Backend, FiberStack, Frame, RunCx, run_interpreter};
 use efevm::memory::Memory;
-use efevm::{Exit, Instance, Trap};
+use efevm::{Exit, Instance, Module, Trap};
 
 use crate::compile::{JitCode, JitError, JitOptions, compile};
 use crate::ctx::*;
-use crate::helpers::h_host_call;
+use crate::helpers::{h_host_call, h_interp_call};
 
 static NATIVE_RUNS: AtomicU64 = AtomicU64::new(0);
 static FALLBACKS: AtomicU64 = AtomicU64::new(0);
@@ -37,12 +37,21 @@ pub fn native_stack_resume_fallbacks() -> u64 {
 /// delegated to the interpreter.
 pub struct JitBackend<H> {
     code: Arc<JitCode>,
+    /// The module of the instance this backend is installed on.
+    module: Module,
     _h: PhantomData<fn() -> H>,
 }
 
 impl<H: 'static> JitBackend<H> {
     pub fn new(code: Arc<JitCode>) -> Self {
-        JitBackend { code, _h: PhantomData }
+        let module = code.module.clone();
+        JitBackend::bound(code, module)
+    }
+
+    /// `code` for an instance of `module`, which the caller knows has the same bytes as the
+    /// module `code` was compiled from (see [`crate::CodeCache`]).
+    pub(crate) fn bound(code: Arc<JitCode>, module: Module) -> Self {
+        JitBackend { code, module, _h: PhantomData }
     }
 }
 
@@ -72,10 +81,11 @@ impl<H: 'static> Backend<H> for JitBackend<H> {
         let code = &*self.code;
         let nimports = cx.module.data().imports.len() as u32;
         let outer = stack.frames.first().map_or(stack.func, |f| f.func);
-        let ok = std::ptr::eq(cx.module.data(), code.module.data())
+        let ok = std::ptr::eq(cx.module.data(), self.module.data())
             && cx.module.is_leader(stack.func, stack.pc)
             && outer >= nimports
-            && (outer as usize) < code.entries.len();
+            && (outer as usize) < code.entries.len()
+            && !code.is_interpreted(outer);
         if !ok {
             return run_interpreter(cx, stack, budget);
         }
@@ -121,6 +131,7 @@ impl<H: 'static> Backend<H> for JitBackend<H> {
             table: code.table.as_ptr(),
             table_len: code.table.len() as u64,
             host_call: h_host_call::<H> as *const () as usize,
+            interp_call: h_interp_call::<H> as *const () as usize,
             rt: &mut rt as *mut Rt as *mut c_void,
             resume_inner: 0,
             suspend_kind: 0,

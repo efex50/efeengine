@@ -53,13 +53,7 @@ pub struct PlayVideo {
 
 impl PlayVideo {
     pub const fn new() -> Self {
-        Self {
-            looping: false,
-            bus: Bus::MUSIC,
-            volume: 1.0,
-            muted: false,
-            start_secs: 0.0,
-        }
+        Self { looping: false, bus: Bus::MUSIC, volume: 1.0, muted: false, start_secs: 0.0 }
     }
 
     pub const fn looping(mut self, looping: bool) -> Self {
@@ -152,11 +146,7 @@ pub struct YuvFrame {
 /// Reads sample `i` of a plane (1 byte at 8 bits, little-endian `u16` above).
 #[inline]
 fn plane_sample(plane: &[u8], i: usize, wide: bool) -> u32 {
-    if wide {
-        u32::from(plane[2 * i]) | (u32::from(plane[2 * i + 1]) << 8)
-    } else {
-        u32::from(plane[i])
-    }
+    if wide { u32::from(plane[2 * i]) | (u32::from(plane[2 * i + 1]) << 8) } else { u32::from(plane[i]) }
 }
 
 impl YuvFrame {
@@ -194,17 +184,9 @@ impl YuvFrame {
         }
         let shift = u32::from(self.bit_depth) - 8;
         let narrow = |plane: &[u8], len: usize| -> Vec<u8> {
-            (0..len / 2)
-                .map(|i| ((plane_sample(plane, i, true) + (1 << (shift - 1))) >> shift).min(255) as u8)
-                .collect()
+            (0..len / 2).map(|i| ((plane_sample(plane, i, true) + (1 << (shift - 1))) >> shift).min(255) as u8).collect()
         };
-        Some(YuvFrame {
-            y: narrow(&self.y, y_len),
-            u: narrow(&self.u, uv_len),
-            v: narrow(&self.v, uv_len),
-            bit_depth: 8,
-            ..self.clone()
-        })
+        Some(YuvFrame { y: narrow(&self.y, y_len), u: narrow(&self.u, uv_len), v: narrow(&self.v, uv_len), bit_depth: 8, ..self.clone() })
     }
 
     /// Converts into the 8-bit planar image `Textures::replace_yuv` takes (SDL mode: uploaded with
@@ -268,16 +250,8 @@ impl YuvFrame {
                 let v = (plane_sample(&self.v, uy * uw + ux, wide) as f32 - c_off) * c_scale;
 
                 let (r, g, b) = match self.matrix {
-                    ColorMatrix::Bt709 => (
-                        y + 1.5748 * v,
-                        y - 0.187324 * u - 0.468124 * v,
-                        y + 1.8556 * u,
-                    ),
-                    ColorMatrix::Bt601 => (
-                        y + 1.402 * v,
-                        y - 0.344136 * u - 0.714136 * v,
-                        y + 1.772 * u,
-                    ),
+                    ColorMatrix::Bt709 => (y + 1.5748 * v, y - 0.187324 * u - 0.468124 * v, y + 1.8556 * u),
+                    ColorMatrix::Bt601 => (y + 1.402 * v, y - 0.344136 * u - 0.714136 * v, y + 1.772 * u),
                 };
 
                 rgba.push((r.clamp(0.0, 1.0) * 255.0).round() as u8);
@@ -405,12 +379,7 @@ mod tests {
         assert!(!def.muted);
         assert_eq!(def.start_secs, 0.0);
 
-        let custom = PlayVideo::new()
-            .looping(true)
-            .bus(Bus::SFX)
-            .volume(0.5)
-            .muted(true)
-            .start(12.5);
+        let custom = PlayVideo::new().looping(true).bus(Bus::SFX).volume(0.5).muted(true).start(12.5);
         assert!(custom.looping);
         assert_eq!(custom.bus, Bus::SFX);
         assert_eq!(custom.volume, 0.5);
@@ -434,15 +403,7 @@ mod tests {
             bit_depth: 8,
         };
         let rgba = frame.to_rgba8();
-        assert_eq!(
-            rgba,
-            vec![
-                0, 0, 0, 255,
-                255, 255, 255, 255,
-                0, 0, 0, 255,
-                255, 255, 255, 255,
-            ]
-        );
+        assert_eq!(rgba, vec![0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 255,]);
     }
 
     #[test]
@@ -559,10 +520,7 @@ mod tests {
         // limited range 10-bit: black = 64, white = 940, chroma centre = 512
         let f = frame10(&[64, 940, 64, 940], &[512], &[512], ColorRange::Limited, ColorMatrix::Bt709);
         assert_eq!(f.bytes_per_sample(), 2);
-        assert_eq!(
-            f.to_rgba8(),
-            vec![0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 255]
-        );
+        assert_eq!(f.to_rgba8(), vec![0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 255]);
         // full range 10-bit: 0 .. 1023
         let f = frame10(&[0, 1023, 512, 512], &[512], &[512], ColorRange::Full, ColorMatrix::Bt601);
         let rgba = f.to_rgba8();

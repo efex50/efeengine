@@ -208,8 +208,14 @@ pub enum Trap {
   `resume_units` also returns the units consumed (block costs, bulk extras and debt paid,
   never more than `budget`; an overrun is not counted, it is debt).
 - **Single step.** `step(fiber, host)` executes exactly one instruction of a `Ready` or
-  `Suspended` fiber, charging no budget and paying no debt. It returns `OutOfBudget` when the
-  instruction ran and the fiber is still runnable (read: paused), or `Done`, `Yield` or `Trap`
+  `Suspended` fiber, charging no budget and paying no debt. `step_units(fiber, host) -> (Exit,
+  u64)` executes the same single instruction in the interpreter (including on a fiber suspended by
+  a backend) and also returns its cost: 1 base unit plus any host `Caller::charge` and bulk memory
+  extra (`memory.copy`/`memory.fill`: `len / 256`; `memory.grow`: `pages * 65536 / 256`, even when
+  the grow fails), saturating at `u64::MAX`. A trapping `memory.copy`/`memory.fill` adds no bulk
+  extra; a trapping host call keeps whatever it charged before returning `Err`. Neither pays debt;
+  nothing executed (`Done`, `Trapped` or invalid fiber) reports 0. Both return `OutOfBudget` when
+  the instruction ran and the fiber is still runnable (read: paused), or `Done`, `Yield` or `Trap`
   as the instruction produces. A fiber stepped into the middle of a block and then resumed
   continues from there without being charged for the rest of that block; the next leader charges
   as usual. This only matters for debugging.
@@ -617,3 +623,12 @@ the interpreter. The binary format is unchanged.
 7. **Backend seam**: `efevm::backend::{Backend, RunCx, FiberStack, Frame, FuncInfo,
    run_interpreter}`, `Instance::set_backend` and `Instance::has_backend`. `FiberStack` is the
    former internal `Stack`, public with documented invariants.
+
+## Changes from draft 8
+
+1. **`Instance::step_units`** (7, "Single step"): `step_units(&mut self, fiber: FiberId, host:
+   &mut H) -> (Exit, u64)` executes one instruction in the interpreter (including on a fiber
+   suspended by a backend) and returns its cost (1 base unit plus host `Caller::charge` and bulk
+   memory extra, saturating `u64`; trapping bulk adds no extra; trapping host keeps what it
+   charged; no debt paid; 0 when nothing executes). `Instance::step` keeps its semantics and
+   delegates to `step_units`. The binary format version stays `2`.

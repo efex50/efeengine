@@ -7,7 +7,7 @@ Audio for the engine (plan: `docs/AUDIO_PLAN.md`). Ogg Opus and Ogg Vorbis are d
 |---|---|
 | Path | `crates/audio` (package `efeengine-audio`) |
 | Kind | library (rlib) |
-| Depends on (workspace) | `efeengine-core` (`default-features = false`: Plugin, Engine, Ctx, logging) |
+| Depends on (workspace) | `efeengine-core` (`default-features = false`: Plugin, Engine, Ctx, logging), `efeengine-platform` (threads, clocks, native files) |
 | External deps | `thiserror`, `flume` (command and event queues), `lewton` (feature `vorbis`), `opus` (feature `opus`, native only), `wasm-bindgen` / `js-sys` / `web-sys` / `wasm-bindgen-futures` (feature `web`, wasm only), `sdl3` (feature `sdl`, native only; raw `sdl3::sys` FFI so the SDL the core links is shared) |
 | Features | default = `sdl`, `web` (wasm: AudioWorklet backend), `opus`, `vorbis` |
 | Targets | native; `wasm32-unknown-unknown` (no SDL, `NullBackend` or mixer thread; `WebBackend` with `web`, headless without it) |
@@ -31,12 +31,16 @@ crates/audio
 │   ├── types.rs        VoiceId, ClipHandle, Bus (incl. NOTIFY), Tag, Tags, BackgroundAction, BackgroundPolicy, PlayParams, AudioEvent
 │   ├── effects.rs      BusEffect (LowPass biquad, Reverb Freeverb), EffectState (built on the game thread), EffectSlot (fade in/out, per-bus)
 │   ├── spatial.rs      Spatial / Rolloff distance model, spatial_mix, AudioListener / AudioEmitter components, per-voice state of `Audio`
+│   ├── ramp.rs         Ramp: the linear gain ramp of the mixer and the effects
 │   ├── mixer.rs        voices, buses (with effect slots), pan, fades, resampling, VoicePositions
 │   ├── host.rs         MixerHost (commands -> mixer -> ring), MixerThread
 │   ├── ring.rs         lock-free SPSC f32 ring; underrun / output / played frame counters; `RawRingLayout` for an external reader
 │   └── decode/         Ogg demuxer, PcmStream/PcmDecoder traits, Opus and Vorbis decoders; opus_web.rs (wasm32: WebCodecs `OpusDecoder`/`WebOpus`) with its pure helpers in webcodecs_util.rs
 ├── tests               decode.rs, mixer.rs, plugin.rs, scripting.rs, spatial.rs, fixtures/
 ```
+
+## Host access
+Threads, sleeps, clocks and native files go through `efeengine_platform` (`docs/PLATFORM.md`). A game script's native clip path is read with `platform::fs::native::read`, at most 256 MiB (larger is `STATUS_BAD_CLIP` with a warning). Used directly because the platform has no equivalent: the audio devices (SDL3, Web Audio, WebCodecs), DOM event listeners, the mixer worker's own `setInterval` / `setTimeout` (it ticks `!Send` state on its event loop), the `?efe_audio=post` page query and the shared-memory check in `web_backend.rs` (worker or post mode follows `platform::thread::can_spawn`; a wasm build without threads always posts). Tests use `std`.
 
 ## Flow
 Game systems call `Audio` / `Clips` (all `&self` or resource access), which send `AudioCommand`s over one flume channel (so `AddClip` is always ahead of its `Play`). With `MixDrive::Thread` a `MixerThread` applies them and keeps the ring `ahead_frames` full; the backend's output callback (SDL audio thread) only copies from the ring and outputs silence on a short read (counted as an underrun). With `MixDrive::Manual` nobody mixes until `HeadlessHandle::render(n)` (exactly `n` frames; partial blocks are rendered so no surplus is buffered) and pending commands are applied every frame. With `MixDrive::External { ahead_frames }` the plugin builds the `MixerHost` and hands it by value in `AudioOutput::host` (it is `Send`); nothing in the plugin runs it (the web backend runs it on a Web Worker, where a Mutex would trap on the main thread, so `ManualMixer` is not shared). `AudioOutput::commands` is a clone of the command sender for backends that send commands themselves. `MixerHost::render_discard(n)` mixes and drops frames (output not running yet), `buffered_frames()` / `sample_rate()` serve backends. The mixer runs at `OutputFormat::sample_rate` (ring size `8192 * ceil(rate / 48000)` frames, power of two); `Audio::sample_rate()` reports it.

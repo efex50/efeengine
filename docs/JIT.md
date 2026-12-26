@@ -1,12 +1,12 @@
 # Native script compilation (Cranelift): design and roadmap
 
-Status (verified 2026-12-04): **the JIT is built** (`crates/efevm-jit`, feature `jit` of `efeengine-core`): J1–J3 are done. Run in release on x86-64 that day: `cargo test -p efevm-jit` (23 passed, 2 `#[ignore]`d long fuzz runs not run), the `efevm` tests on the JIT backend (483 passed, 1 ignored), and `cargo test -p efeengine-core --features jit --test jit` (5 passed). **Not built:** the flat host-table export (J0.3), the per-function interpreter fallback (J4.1), the disk cache (J4.2) and AOT (J4.3). The interpreter (`crates/efevm`) stays the portable path, including on the web.
+Status: **the JIT is built** (`crates/efevm-jit`, feature `jit` of `efeengine-core`): J1–J3 are done, with the per-function interpreter fallback (J4.1, 2026-12-25). **AOT (J4.3) is built** for Linux x86-64 (2026-12-24, "AOT" below). **Dropped:** the on-disk cache of the old J4.2 (compiled code is reused in memory only, `CodeCache`); J0.1 and J0.3 are superseded by the design that was built. The interpreter (`crates/efevm`) stays the portable path, including on the web.
 
 The sections from "Decision" to "Cache" are the original design. Where the code differs:
-- Compilation is per module, not per function. All ops are lowered; a module that cannot be compiled stays wholly on the interpreter.
+- A module is compiled as a whole. A function that cannot be compiled (over `MAX_JIT_REGISTERS`, or a Cranelift error) gets a stub that runs it in the interpreter; the module stays wholly interpreted only when no function can be compiled (`crates/efevm-jit/structure.md`, "Interpreted functions").
 - Fibers **do** run in native code: they suspend and resume at block leaders, and either backend can resume the other (`crates/efevm-jit/structure.md`, "Suspension and resume").
 - `efevm` keeps `#![forbid(unsafe_code)]`; all JIT `unsafe` is in `efevm-jit`.
-- There is no cache: modules are compiled in memory at load.
+- There is no cache on disk: modules are compiled in memory at load, and the code is reused while the process lives.
 - A panic in a host function aborts the process under the JIT (no unwind info in generated code).
 - `Grant::jit` is `false` by default, so mods run natively only when the game's policy grants it.
 
@@ -54,9 +54,9 @@ mod source ──► efescript ──► efevm Module (bytecode, unchanged)
 
 ### J0: boundary (no codegen yet)
 
-- [ ] J0.1 **[S] Unlock `efevm` unsafe.** Replace `#![forbid(unsafe_code)]` with `#![deny(unsafe_code)]`; the interpreter keeps a `#![deny]` so no unsafe creeps in by accident. _Done when_ `cargo test -p efevm` passes unchanged. _Not done, on purpose: `crates/efevm/src/lib.rs` still has `#![forbid(unsafe_code)]`; the JIT needed no unsafe in `efevm`._
+- [x] J0.1 **[S] Unlock `efevm` unsafe.** _Superseded, not to be done: the JIT needed no `unsafe` in `efevm`, so `crates/efevm/src/lib.rs` keeps `#![forbid(unsafe_code)]` and all JIT `unsafe` is in `efevm-jit`._
 - [x] J0.2 **[S] Backend trait.** `efevm` defines the execution entry points as a trait (`ExecBackend`) that the interpreter implements; `efevm-jit` implements the same trait. _Done when_ the existing `efevm` tests run through the trait. _Done as `efevm::backend::Backend` (`crates/efevm/src/backend.rs`, `Instance::set_backend`; seam tests `crates/efevm/tests/backend.rs`). The interpreter is the free function `run_interpreter`, not an implementor; `EFEVM_TEST_BACKEND=jit` (`crates/efevm/tests/common/mod.rs`) runs the `efevm` tests with the JIT behind the trait._
-- [ ] J0.3 **[S] Host table export.** A function that turns `Imports<H>` into a flat table of `(namespace, name, FuncType, trampoline)` the JIT can index. _Done when_ a test lists every import of `script_demo` in the table. _Not built as described: generated code calls imports by index through one thunk per import and `RunCx::call_host` (`crates/efevm-jit/src/compile.rs`, `helpers.rs` `h_host_call`); nothing exports a `(namespace, name, type, trampoline)` table._
+- [x] J0.3 **[S] Host table export.** _Superseded, not to be done: generated code calls imports by index through one thunk per import and `RunCx::call_host` (`crates/efevm-jit/src/lower.rs`, `helpers.rs` `h_host_call`), so no `(namespace, name, type, trampoline)` table is needed. `efevm_jit::import_table` lists a module's imports._
 
 ### J1: Cranelift spike
 
@@ -93,44 +93,95 @@ Re-run 2026-12-04 on a loaded machine (load average about 8, so absolute times a
 - [x] J3.3 **Hot reload.** A changed mod recompiles its functions; fits with E6 (hot-patching) later. _Done: a reload compiles the new module again and keeps the backend choice; `crates/core/tests/jit.rs` `hot_reload_keeps_the_choice`._
 - _Done when_ a mod runs natively with the JIT on and in the interpreter with the feature off, with identical output.
 
-## AOT: shipped mods as shared libraries
+## AOT: first-party scripts compiled with the game
 
-JIT stays for development: a mod changed in the editor is compiled and run in memory at once. AOT is for shipping and for load-time speed:
+Built for Linux x86-64 (feature `aot` of `efeengine-core`, crate `efevm-aot`). The first design, shared libraries opened with `dlopen`, was dropped (`docs/reports/2026-12-24-platform-architecture.md`, section 5): nothing native is ever loaded from a file at run time. The code is part of the application's own executable.
 
-1. Cranelift (`cranelift-object`) writes a relocatable object for the mod.
-2. A linker turns it into a shared library: `.so` on Linux, `.dylib` on macOS, `.dll` on Windows.
-3. The engine loads it at runtime with `libloading` (`dlopen` on Unix) and resolves one entry point, which takes the host table from `efevm`.
+### Using it
 
-Linker: **rust-lld**, shipped with the Rust toolchain, so nothing extra to install. It works on all three platforms with the same flags. The editor finds it through the toolchain (`rustc --print sysroot`), not on PATH.
+```toml
+[dependencies]
+efeengine-core = { path = "...", features = ["efa"] }
+[build-dependencies]
+efa = { path = "..." }
+efevm = { path = "..." }
+efevm-aot = { path = "...", optional = true }
+[features]
+aot = ["efeengine-core/aot", "dep:efevm-aot"]
+```
 
-Plugin contract:
-- The mod exports one C-ABI entry point and a version number. The engine refuses a mod whose version or `efevm` API hash does not match.
-- The mod receives the host table as a pointer argument and calls nothing else. Enforce this at build time: after linking, check the library's undefined symbols (`nm -u` / `objdump`) and reject any that are not the host table symbol or the allowed libc subset. This turns trust rule 2 into a build check.
-- Link with no third-party libraries.
+```rust
+// build.rs: compile the script once, embed those bytes, and compile the same module ahead of time
+let module = efa::asm::assemble(&source, "kernels.efa")?;
+std::fs::write(out_dir.join("kernels.efvm"), module.encode())?;
+let settings = efevm_aot::Settings { name: "kernels".into(), runtime: "::efeengine_core::efevm_jit".into() };
+efevm_aot::build(&[("kernels", &module)], &settings)?;
 
-Reload:
-- `dlclose` is unreliable (thread-local storage, static destructors), so a reload loads the new build under a new file name and drops the old handle later.
-- Scripts keep no pointers into their library across a reload; state lives in guest memory, which the host copies.
+// main.rs
+include!(concat!(env!("OUT_DIR"), "/kernels_table.rs")); // pub static KERNELS_MODULES
+engine.scripting_mut().register_aot(KERNELS_MODULES);
+engine.load_module("kernels", include_bytes!(concat!(env!("OUT_DIR"), "/kernels.efvm")))?;
+```
 
-Trust: a loaded `.so` runs native code in the engine's process, so the rules above (linear memory, host table, fuel) are the only protection. Treat AOT mods like JIT mods: the same review gate before untrusted mods run.
+`examples/aot_demo` is the whole program. Code that imports host functions is assembled with the game's API index (`AsmOptions::api`), so the build script needs the signatures. On `wasm32` there is no `efevm_jit`: put the `include!` and the registration behind `cfg(not(target_arch = "wasm32"))`. The including crate cannot `forbid(unsafe_code)` (the table declares the symbols and vouches for them).
+
+### Build
+
+- `efevm-aot` calls the same `efevm_jit::lower` as the JIT, on a `cranelift-object` module. There is no second lowering.
+- The object may only reference the nine helpers of `efevm_jit::HELPERS` (the versioned helper ABI table, also used to declare them in the lowering and to register them in the JIT). `check_object` rejects any other undefined symbol, any writable or loader-run section, and any relocation outside code or not aimed at a function of the object or a helper.
+- **Linking:** `efevm-aot` only archives the objects (`ar`, through the `cc` crate); the application's ordinary link step links them, with whatever linker `rustc` is configured to use. On `x86_64-unknown-linux-gnu` that is the toolchain's `rust-lld` by default (since Rust 1.90). A separate link step would need a second linker invocation and would still leave the helpers to be resolved in the final link.
+- The table has one `AotModule` per module: digest (blake3 of the encoded module), helper ABI, helper table hash (names, signatures, context layout, status codes), required CPU features (SSE3, SSSE3, SSE4.1, SSE4.2, POPCNT) and the entry of every function.
+- Targets other than Linux x86-64 (gnu, musl) get an empty table and a cargo warning; the game builds and runs as without AOT. musl is not tested.
+
+### Run time
+
+- `Scripting::register_aot(table)` applies to loaded modules and to later instances. `ScriptBackend::Auto` and `Jit` prefer registered code to compiling; `Interpreter` ignores it. `Scripting::runs_on_aot(id)` tells which.
+- An artifact is used only if the digest, ABI, helper table hash, CPU features and function count all match. Otherwise none of it is called, the module runs on the JIT, and one warning says why. A module with the same name as an artifact but other bytes (stale build, hot reload) gets that warning too.
+- A hot-reloaded module has other bytes, so it leaves the AOT code.
+- Fuel, traps, suspended fibers (which may move between AOT code and the interpreter), host calls and memory growth are those of the JIT: same lowering, same backend.
+- Feature `aot` enables `jit`: the fallback and the runtime live there, so Cranelift is still in the binary.
+
+### Trust
+
+The only way in is `register_aot`, which takes a `&'static` table built with an `unsafe` constructor: code linked into the game. No package, path or mod can carry one. A mod runs it only if it may run on the JIT (`Grant::jit`), which is always cleared for a user-provided mod (`ModItem::user_provided`), even when its bytes equal a registered module. A shipped mod therefore needs `jit: true` in the game's policy; game modules (`load_module`, `load`) need nothing.
+
+### Tests
+
+- `EFEVM_TEST_BACKEND=aot cargo test -p efevm --tests` and `EFEVM_TEST_BACKEND=aot cargo test -p efevm-jit`: the existing suites on AOT code. Modules made at run time are loaded by `efevm-aot-harness` (test-only: it links the emitted object with stubs and `dlopen`s it).
+- `cargo test -p efevm-jit --test aot` (always), `cargo test -p efeengine-core --features aot --test aot` (fallbacks, trust, hot reload), `cargo test -p aot_demo --features aot` (a table linked by a real build).
+
+### Measured
+
+`cargo run -p aot_demo --features aot --release`, 2026-12-24, x86-64, 16 CPUs, shared machine (load average 16–21). Three runs of 15 interleaved rounds; each cell is the range of the three medians.
+
+| | interpreter | JIT | AOT |
+|---|---|---|---|
+| startup: decode, link, attach (µs) | 41–45 | 3227–3486 | 71–75 |
+| `count(3000000)` (ms) | 37.9–53.4 | 3.4–4.9 | 2.9–4.4 |
+| `fib(24)` (ms) | 7.4–10.3 | 1.31–1.76 | 1.21–1.72 |
+| `loads(2000000)` (ms) | 60–82 | 4.5–6.1 | 3.5–5.2 |
+| `floats(1000000)` (ms) | 18.9–24.7 | 12.3–14.2 | 12.5–14.4 |
+
+Over all rounds the minima were: startup 16 / 2273 / 54 µs. AOT and JIT run time differ by less than the spread (single rounds reach 2–3x the median under this load): they are the same code. What AOT buys is the compile time, about 3 ms here for four small functions.
 
 ## Cache
 
-Compiled code is cached on disk, for both JIT and AOT, so a mod is compiled once per change.
+Built in commit f4cbb4a (`crates/efevm-jit/src/cache.rs`): a bounded, in-memory `CodeCache` of compiled code. Nothing is written to disk, so the native code never comes from a file that another process could change.
 
-- **Key:** hash of (module bytes, `efevm` API hash, Cranelift version, target triple, backend flags). Any change produces a new key, so a stale entry is never loaded.
-- **Location:** the user cache directory (`dirs` crate), one folder per key. The editor and the game share it.
-- **Contents:** the JIT code as a relocatable blob with its relocations (JIT) or the shared library (AOT).
-- **Integrity:** entries store their own hash. A mismatch deletes the entry and recompiles.
-- **Eviction:** size limit (default 256 MB), oldest first. Deleting the folder is always safe.
-- **Failure:** if the cache is unreadable or unwritable, compile in memory and continue.
+- **Key:** a BLAKE3 hash of the module digest, the helper ABI version, the Cranelift version, the target triple and ISA flags, the optimisation level, the maximum native stack and `MAX_JIT_REGISTERS`. A changed module, or a changed compiler setting, gives a new key.
+- **Contents:** the compiled code of each module, and also a refusal (a module that could not be compiled), so a refused module is not compiled again.
+- **Bounds:** 128 entries and 32 MiB of native code (`DEFAULT_MAX_ENTRIES`, `DEFAULT_MAX_CODE_BYTES`). The least recently used entry is evicted first.
+- **Tests:** `crates/efevm-jit/tests/cache.rs` (equal modules share code; least-recently-used eviction).
+- **Not built:** the on-disk cache from the first design, with its integrity check and size limit on the user cache directory. The corrupted-entry case therefore does not occur.
+
+The bytecode cache on disk is a different cache: the script cache of `efeengine-core` (E10.3, `<base>/efa/v2`). AOT needs no cache, because its code is in the executable.
 
 ## Milestones added
 
-- [ ] J4.1 **[S] Function-level JIT.** Only whole functions are compiled; unsupported functions use the interpreter. _Partly: only whole functions are compiled and all ops are supported, but there is no per-function fallback; one function over `MAX_JIT_REGISTERS` (or a codegen error) leaves the whole module interpreted (`crates/efevm-jit/src/compile.rs`)._
-- [ ] J4.2 **[M] Cache** as above, with a test that a changed module byte gives a new key and a corrupted entry is recompiled. _Not built._
-- [ ] J4.3 **[M] AOT feature** (`aot`): Cranelift object, rust-lld link, C-ABI entry point, undefined-symbol check. _Not built._
-- _Done when_ a mod loads in the editor from cache on the second run without compiling, and the AOT build of the same mod gives the same output as the interpreter.
+- [x] J4.1 **[S] Function-level JIT.** Only whole functions are compiled; unsupported functions use the interpreter. _Done: compiled and interpreted functions call each other (`lower` in `crates/efevm-jit/src/lower.rs`, `h_interp_call` in `helpers.rs`), with results, traps, backtraces, budget, yields and depth and register limits equal to the interpreter's (`crates/efevm-jit/tests/mixed.rs`). Code between compiled functions is unchanged. An interpreted function runs its own callees interpreted too, compiled ones included, and an interpreted entry function runs the whole call that way. AOT builds still refuse such a module. `efeengine-core` logs only the refusal of a whole module, not single interpreted functions (`JitCode::interpreted`)._
+- [x] J4.2 **[M] Cache** as above, with a test that a changed module byte gives a new key. _Done: in-memory reuse (`crates/efevm-jit/src/cache.rs`; `tests/cache.rs`, `one_changed_module_byte_gives_new_code`). The on-disk cache, and with it the corrupted-entry test, was dropped by decision: native code never comes from a file._
+- [x] J4.3 **[M] AOT feature** (`aot`): Cranelift object, linked into the application, versioned helper table, undefined-symbol check, module-hash table. _Done for Linux x86-64; see "AOT" above._
+- _Done when_ the AOT build of a module gives the same output as the interpreter (checked). The "from cache on the second run" criterion was dropped with the on-disk cache.
 
 ## Open questions
 

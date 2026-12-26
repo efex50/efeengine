@@ -45,15 +45,64 @@ fn result_is_float(name: &str) -> bool {
 }
 
 fn i32_edges() -> Vec<u64> {
-    let mut v: Vec<u64> = vec![0, 1, 2, 3, 7, 31, 32, 33, 63, 64, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff, 0xdead_beef, 0xffff_fffb, 0x80, 0xff, 0x8000, 0xffff, 0x7f, 0x7fff, 0x1234_5678, 0x8000_0001];
+    let mut v: Vec<u64> = vec![
+        0,
+        1,
+        2,
+        3,
+        7,
+        31,
+        32,
+        33,
+        63,
+        64,
+        0x7fff_ffff,
+        0x8000_0000,
+        0xffff_ffff,
+        0xdead_beef,
+        0xffff_fffb,
+        0x80,
+        0xff,
+        0x8000,
+        0xffff,
+        0x7f,
+        0x7fff,
+        0x1234_5678,
+        0x8000_0001,
+    ];
     // garbage in the upper half must be ignored by 32-bit ops
     v.extend([0x1_0000_0001, 0xffff_ffff_0000_0005, 0xabcd_0000_8000_0000]);
     v
 }
 fn i64_edges() -> Vec<u64> {
     vec![
-        0, 1, 2, 3, 31, 32, 33, 63, 64, 65, 0xffff_ffff, 0x1_0000_0000, 0x7fff_ffff, 0x8000_0000, u64::MAX, i64::MIN as u64,
-        i64::MAX as u64, 0xdead_beef_cafe_f00d, (-5i64) as u64, 0x8000_0000_0000_0001, 0x0123_4567_89ab_cdef, 0x7f, 0x80, 0xff, 0x7fff, 0x8000, 0xffff,
+        0,
+        1,
+        2,
+        3,
+        31,
+        32,
+        33,
+        63,
+        64,
+        65,
+        0xffff_ffff,
+        0x1_0000_0000,
+        0x7fff_ffff,
+        0x8000_0000,
+        u64::MAX,
+        i64::MIN as u64,
+        i64::MAX as u64,
+        0xdead_beef_cafe_f00d,
+        (-5i64) as u64,
+        0x8000_0000_0000_0001,
+        0x0123_4567_89ab_cdef,
+        0x7f,
+        0x80,
+        0xff,
+        0x7fff,
+        0x8000,
+        0xffff,
     ]
 }
 fn f32_edges() -> Vec<u64> {

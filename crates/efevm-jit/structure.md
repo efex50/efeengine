@@ -8,12 +8,15 @@
 | Path | `crates/efevm-jit` |
 | Kind | library (`src/lib.rs`), plus a benchmark example (`examples/bench.rs`) and integration tests |
 | Depends on (workspace) | `efevm` (`[dev-dependencies]`: `efescript`, `efa`) |
-| Used by | `efeengine-core` (optional, feature `jit`), `efevm` (dev-dependency for `EFEVM_TEST_BACKEND=jit`), `efe-wasm` (dev-dependency) |
-| Key external deps | `cranelift-codegen`, `cranelift-frontend`, `cranelift-jit`, `cranelift-module`, `cranelift-native` pinned to `=0.137.2` (only for `not(target_arch = "wasm32")`) |
+| Used by | `efevm-aot` (the same lowering, into objects), `efeengine-core` (optional, features `jit` / `aot`), `efevm` (dev-dependency for `EFEVM_TEST_BACKEND=jit`), `efe-wasm` (dev-dependency) |
+| Key external deps | `cranelift-codegen`, `cranelift-frontend`, `cranelift-jit`, `cranelift-module`, `cranelift-native` pinned to `=0.137.2` (only for `not(target_arch = "wasm32")`), `blake3` (cache keys) |
 | Features | none |
 | Targets | native 64-bit hosts with a Cranelift ISA. On `wasm32` the library body is `#![cfg(not(target_arch = "wasm32"))]`, so it is empty and Cranelift dependencies are not built. |
 | Safety | all `unsafe` lives here (calling generated code, raw context pointers, `JITModule::free_memory`); every block has a `// SAFETY:` comment. `efevm` stays `#![forbid(unsafe_code)]`. |
-| Tests | 9 integration test files in `tests/` (`calls`, `charge_frames`, `debugger`, `examples`, `fuzz`, `limits`, `memory`, `ops`, `smoke`) plus shared helpers in `tests/common/` |
+| Tests | 10 integration test files in `tests/` (`cache`, `calls`, `charge_frames`, `debugger`, `examples`, `fuzz`, `limits`, `memory`, `ops`, `smoke`) plus shared helpers in `tests/common/` |
+
+## Modules
+`abi.rs` (the helper table `HELPERS`, `HELPER_ABI`, `helper_table_hash`) is below `lower.rs` and `compile.rs`; `aot.rs` (`AotModule`, `load_aot`, `enable_aot`, the refusal reasons `AotMismatch`) turns code linked into the application into a `JitCode` (docs/JIT.md, "AOT"). `tests/aot.rs` compares that code with the interpreter.
 
 ## Public API
 ```rust
@@ -23,11 +26,17 @@ pub struct JitCode;                       // Send + Sync + Debug; owns executabl
 pub fn compile(&efevm::Module, &JitOptions) -> Result<Arc<JitCode>, JitError>;
 pub struct JitBackend<H>;                 // impl<H: 'static> Backend<H>; JitBackend::new(Arc<JitCode>)
 pub fn enable<H: 'static>(&mut Instance<H>, &JitOptions) -> Result<(), JitError>;   // compile + set_backend
+pub fn import_table(&efevm::Module) -> Vec<ImportDesc>;  // imports in module order: namespace, name, type, function index
+pub struct CodeCache;                     // bounded LRU reuse of compiled code, see "Code cache"
+    // new(max_entries, max_code_bytes) / default() (128 entries, 32 MiB); get(&Module, &JitOptions) -> Result<Arc<JitCode>, Refusal>
+    // enable(&mut Instance<H>, &JitOptions) -> Result<(), Refusal>; stats() -> CodeCacheStats
+// JitCode::interpreted() -> &[JitError]: the functions left to the interpreter; JitOptions also has
+// max_registers: u32 /* MAX_JIT_REGISTERS */, above which a function is interpreted
 pub enum JitError { UnsupportedHost(String), Unsupported { func: u32, op: Op }, Codegen { func: u32, message: String }, Module(String), TooManyRegisters { func: u32, nregs: u32 } }  // Display + Error
-pub const MAX_JIT_REGISTERS: u32 = 4096;  // a function with more registers is refused (the module stays interpreted)
+pub const MAX_JIT_REGISTERS: u32 = 4096;  // a function with more registers is interpreted
 // diagnostics (process-wide AtomicU64 counters): native_runs(), native_stack_fallbacks(), native_stack_resume_fallbacks()
 ```
-`JitBackend::run` checks that `cx.module.data()` matches the compiled module pointer (`JitCode` keeps a clone, so the pointer cannot be reused), that `stack.func`/`stack.pc` is a block leader, and that the outermost function index is a compiled module function (not an import and in range of `code.entries`). Otherwise it delegates to `run_interpreter`.
+`JitBackend::run` checks that `cx.module.data()` is the module the backend was made for (the compiled one, or the instance's equal module when `CodeCache` installed it), that `stack.func`/`stack.pc` is a block leader, and that the outermost function index is a compiled module function (not an import and in range of `code.entries`). Otherwise it delegates to `run_interpreter`.
 
 ## Layout
 ```text
@@ -37,7 +46,11 @@ crates/efevm-jit/
 ├── structure.md                # this file
 ├── src/
 │   ├── lib.rs                  # `#![cfg(not(target_arch = "wasm32"))]` gate and public re-exports
-│   ├── compile.rs              # OptLevel, JitOptions, JitError, JitCode, MAX_JIT_REGISTERS, compile(), per-function codegen (`Fc`)
+│   ├── compile.rs              # OptLevel, JitOptions, JitError, JitCode, MAX_JIT_REGISTERS, compile()
+│   ├── lower.rs                # IR lowering for any `cranelift_module::Module`: helpers, import thunks, per-function codegen (`Fc`)
+│   ├── lower/inst.rs           # one instruction to IR
+│   ├── cache.rs                # CodeCache
+│   ├── imports.rs              # import_table()
 │   ├── ctx.rs                  # JitCtx (repr C) + field offsets, TableEntry, Rt (Rust-side run state), trap and suspend codes
 │   ├── helpers.rs              # `extern "C"` helpers called from generated code (traps, save/resume, stack_low, grow/copy/fill, h_host_call)
 │   └── backend.rs              # JitBackend, enable(), run(), rebuild() of FiberStack, process-wide diagnostic counters
@@ -58,6 +71,12 @@ crates/efevm-jit/
     ├── fuzz.rs                 # J6 differential fuzzing (`fuzz_short` 150 cases, `#[ignore]` `fuzz_long` and `fuzz_stats`)
     └── examples.rs             # runs `crates/efescript/examples/*.efa` with the real `std` host on both backends
 ```
+
+## Interpreted functions
+A function over `max_registers`, or one whose lowering or Cranelift compile fails, is lowered to a stub that calls `h_interp_call` through `JitCtx::interp_call` (no new exported helper). It runs the callee, and everything the callee calls, with `run_interpreter` on a `FiberStack` of its own, under what is left of the budget, call depth and register limits. A yield or budget stop saves those activations like native frames and the callers add theirs, so the fiber has the interpreter's layout; resuming re-enters the callers natively and the stub takes the rest of the stack. A trap appends to the same backtrace. An interpreted outermost function is not entered natively at all. Only `compile` and `CodeCache` do this: `efevm-aot` refuses the module. An error is returned only when no function of the module can be compiled.
+
+## Code cache
+`CodeCache` keeps `Arc<JitCode>` in memory only; native code is never written to or read from disk. The key is blake3 over the module's encoded bytes, the helper ABI version, `cranelift_codegen::VERSION`, the target triple, ISA and shared flags (so CPU features), `opt_level`, `max_native_stack` and `MAX_JIT_REGISTERS`. Least recently used entries go first when either bound is exceeded (the newest always stays); instances keep their own `Arc`. Refusals are cached too, so a module that cannot be compiled is tried once; `Refusal` carries the function name and `first`. `efeengine-core` keeps one per `Scripting` and reports it in `ScriptStats::code`.
 
 ## ABI
 One Cranelift function per module function, default call conv of the host ISA (so Rust calls it as `extern "C"`):
@@ -124,10 +143,13 @@ Compile time (Cranelift, `opt_level` speed): 0.5-1.1 ms for these small modules.
 
 Unit counts are asserted equal between the two.
 
+## Whole-module fallback (J4.1)
+There is no per-function fallback. Measured on 2026-12-24 over every module the example games, the efescript examples, the `efeengine-core` tests and the `efe-wasm` tests load (about 390 distinct modules, Büke output included): no refusal and no codegen error; the largest function had 64 registers (limit 4096).
+
 ## Known limits
 - Functions with more than 4096 registers are not compiled (the whole module then stays on the interpreter).
 - All registers of a function are live at every leader (the cold suspend paths read them), which limits register allocation; register typing and merged budget checks are J7.
-- Compile time is per whole module at `enable`; no lazy compilation. Functions with very large `nregs` get a large native frame and a large cold path per suspension point.
+- Compile time is per whole module at the first load of its bytes; no lazy compilation. Functions with very large `nregs` get a large native frame and a large cold path per suspension point.
 - A panic in a host function aborts the process (it unwinds through generated code, which has no unwind info); the interpreter would propagate it.
 - Only exercised on x86-64. Not yet fuzzed with coverage feedback (the J6 generator is seeded and not coverage-guided).
 - NaN payloads of float arithmetic results are not guaranteed identical to the interpreter's (SPEC: "some NaN").

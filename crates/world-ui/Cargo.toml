@@ -10,3 +10,6 @@ efeengine-core = { path = "../core" }
 
 # Only the fallback backend's text shaping and shape meshes are used; no iced, no input.
 efeengine-ui = { path = "../ui", default-features = false, features = ["text"] }
+
+[lints]
+workspace = true

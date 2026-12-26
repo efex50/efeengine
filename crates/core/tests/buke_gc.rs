@@ -10,7 +10,7 @@ use efeengine_core::buke::abi::{self, RootMaps};
 use efeengine_core::efemod::{Manifest, Package};
 use efeengine_core::efevm::ValType::{F32, I64};
 use efeengine_core::efevm::*;
-use efeengine_core::mods::{Grant, LoadInput, ModRequest, ModOptions};
+use efeengine_core::mods::{Grant, LoadInput, ModOptions, ModRequest};
 use efeengine_core::prelude::*;
 use efeengine_core::scripting::{JitConfig, LogLevel, ModuleId, ScriptBackend, Scripting};
 
@@ -260,7 +260,11 @@ fn printer() -> Module {
 fn print_goes_to_the_log_with_the_module_name() {
     let (mut e, _) = engine();
     e.load_module("printer", &printer().encode()).unwrap();
-    assert!(e.scripting().log_lines().any(|l| l.level == LogLevel::Info && l.text == "[printer] hi there"), "{:?}", e.scripting().log_lines().collect::<Vec<_>>());
+    assert!(
+        e.scripting().log_lines().any(|l| l.level == LogLevel::Info && l.text == "[printer] hi there"),
+        "{:?}",
+        e.scripting().log_lines().collect::<Vec<_>>()
+    );
 }
 
 #[test]
@@ -354,7 +358,7 @@ fn unloading_drops_the_heap_and_a_reload_starts_fresh() {
 fn every_host_function_is_registered_with_the_shared_signature() {
     let (e, _) = engine();
     let idx = e.api_index();
-    for (name, params, results) in abi::HOST_FUNCS {
+    for (name, params, results) in abi::HOST_FUNC_SIGS {
         let f = idx.function("buke", name).unwrap_or_else(|| panic!("buke.{name} is not registered"));
         let t = f.func_type();
         assert_eq!((t.params.as_slice(), t.results.as_slice()), (*params, *results), "buke.{name}");

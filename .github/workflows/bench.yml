@@ -1,0 +1,38 @@
+name: Benchmarks
+
+# Performance regressions (roadmap E9.5). Shared runners are too noisy to compare timings with a
+# stored baseline, so `--check` (crates/efevm/benches/support/mod.rs) asserts two things that
+# survive a slow or busy machine:
+#   - heap allocations per operation, counted in-process: independent of the machine's speed;
+#   - time per operation as a multiple of a native loop timed in the same run, with limits about
+#     three times the measured value: a lost fast path fails, a few percent do not.
+# The full table is in the log for comparing by eye.
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+env:
+  # The nightly the code is developed with; it wins over the `rust-toolchain` file, so a new nightly
+  # cannot break CI by itself. Raise it on purpose, together with the local toolchain.
+  RUSTUP_TOOLCHAIN: nightly-2026-08-02
+  CARGO_TERM_COLOR: always
+
+jobs:
+  bench:
+    name: Benchmark limits
+    # No SDL3 needed: both benches build without the client feature.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
+          components: rust-src
+      - uses: Swatinem/rust-cache@v2
+      - name: Interpreter and host calls
+        run: cargo bench -p efevm --bench vm -- --check
+      - name: Mod dispatch, packages, engine lookups
+        run: cargo bench -p efeengine-core --no-default-features --features efa,buke --bench mods -- --check

@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex};
 
 use efeengine_core::efevm::ValType::{F32, I32, I64};
 use efeengine_core::efevm::*;
+use efeengine_core::mods::ModOptions;
 use efeengine_core::prelude::*;
 use efeengine_core::scripting::{LogLevel, ModuleId, Script, ScriptError};
-use efeengine_core::mods::{ModOptions};
 
 type Reports = Arc<Mutex<Vec<i64>>>;
 
@@ -16,13 +16,10 @@ fn engine() -> (Engine, Reports) {
     e.define_namespace("test", 1, "testgame", "Helpers of the test game.").unwrap();
     let got: Reports = Arc::new(Mutex::new(Vec::new()));
     let g = got.clone();
-    e.register_host_fn(
-        HostFn::new("test", "report").doc("Record `v` for the test.").param("v", ApiType::I64),
-        move |_c, a, _r| {
-            g.lock().unwrap().push(a.i64(0)?);
-            Ok(HostOk::Continue)
-        },
-    )
+    e.register_host_fn(HostFn::new("test", "report").doc("Record `v` for the test.").param("v", ApiType::I64), move |_c, a, _r| {
+        g.lock().unwrap().push(a.i64(0)?);
+        Ok(HostOk::Continue)
+    })
     .unwrap();
     (e, got)
 }
@@ -114,15 +111,39 @@ fn inv(transform: Option<StructDesc>) -> Module {
         provide("add", ADD, "Add two numbers.", vec![param("a", ApiType::I64), param("b", ApiType::I64)], vec![param("sum", ApiType::I64)]),
         provide("len", LEN, "Length of a string.", vec![param("s", sp())], vec![param("n", ApiType::I64)]),
         provide("first", FIRST, "First byte of a string.", vec![param("s", sp())], vec![param("b", ApiType::I64)]),
-        provide("fill", FILL, "Write 0x7F into the first byte of a buffer.", vec![param("buf", ApiType::Bytes)], vec![param("n", ApiType::I64)]),
-        provide("bump", BUMP, "Increment hp; returns the old value.", vec![param("stat", ApiType::Struct("Stat".into()))], vec![param("old", ApiType::I32)]),
-        provide("where", WHERE, "The address of the second string in scratch.", vec![param("a", sp()), param("b", sp())], vec![param("at", ApiType::I64)]),
+        provide(
+            "fill",
+            FILL,
+            "Write 0x7F into the first byte of a buffer.",
+            vec![param("buf", ApiType::Bytes)],
+            vec![param("n", ApiType::I64)],
+        ),
+        provide(
+            "bump",
+            BUMP,
+            "Increment hp; returns the old value.",
+            vec![param("stat", ApiType::Struct("Stat".into()))],
+            vec![param("old", ApiType::I32)],
+        ),
+        provide(
+            "where",
+            WHERE,
+            "The address of the second string in scratch.",
+            vec![param("a", sp()), param("b", sp())],
+            vec![param("at", ApiType::I64)],
+        ),
         provide("scribble", SCRIBBLE, "Write 0x7F then trap.", vec![param("buf", ApiType::Bytes)], vec![]),
     ];
     let mut structs = vec![stat()];
     if let Some(t) = transform {
         structs.push(t);
-        provides.push(provide("touch", TOUCH, "Move a transform one unit right.", vec![param("t", ApiType::Struct(structs[1].name.clone()))], vec![param("status", ApiType::I32)]));
+        provides.push(provide(
+            "touch",
+            TOUCH,
+            "Move a transform one unit right.",
+            vec![param("t", ApiType::Struct(structs[1].name.clone()))],
+            vec![param("status", ApiType::I32)],
+        ));
     }
     mb.interface(Interface { scratch: Some(SCRATCH), structs, provides, ..Default::default() });
     mb.finish().unwrap()
@@ -395,7 +416,9 @@ fn a_copied_struct_that_differs_or_is_missing_is_refused_by_name() {
     let mut t = engine_transform(&e);
     t.name = "Nowhere".into();
     match e.load_mod(&inv(Some(t)).encode(), ModOptions::new("inv")) {
-        Err(ScriptError::StructMismatch { name, expected, .. }) => assert_eq!((name.as_str(), expected.as_str()), ("Nowhere", "not registered")),
+        Err(ScriptError::StructMismatch { name, expected, .. }) => {
+            assert_eq!((name.as_str(), expected.as_str()), ("Nowhere", "not registered"));
+        }
         other => panic!("{other:?}"),
     }
     // nothing was left behind, and no module id was used
@@ -838,7 +861,13 @@ mod reload {
         mb.interface(Interface {
             scratch: Some((64, 64)),
             structs: vec![copy],
-            provides: vec![provide("fwd", id, "Forward.", vec![param("s", ApiType::Struct("Stat".into()))], vec![param("r", ApiType::I32)])],
+            provides: vec![provide(
+                "fwd",
+                id,
+                "Forward.",
+                vec![param("s", ApiType::Struct("Stat".into()))],
+                vec![param("r", ApiType::I32)],
+            )],
             ..Default::default()
         });
         e.load_mod(&mb.finish().unwrap().encode(), ModOptions::new("dep").allow("m")).unwrap();

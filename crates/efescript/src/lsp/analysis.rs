@@ -1,9 +1,10 @@
 //! AST and index queries behind definition, completion and hover.
 
-use crate::asm::ast::*;
+use crate::asm::ast::{EventForm, FuncDecl, Item, Module, Param, Span, StmtKind, TypeRef};
 use efevm::api::ApiIndex;
 use efevm::Op;
 
+#[expect(clippy::wildcard_enum_match_arm, reason = "picks the functions among all items")]
 pub fn enclosing_func(m: &Module, line: u32) -> Option<&FuncDecl> {
     m.items.iter().find_map(|i| match i {
         Item::Func(f) if f.span.line <= line && line <= f.end.line => Some(f),
@@ -11,6 +12,7 @@ pub fn enclosing_func(m: &Module, line: u32) -> Option<&FuncDecl> {
     })
 }
 
+#[expect(clippy::wildcard_enum_match_arm, reason = "picks the instructions among all statements")]
 fn line_mnemonic(f: &FuncDecl, line: u32) -> Option<&str> {
     f.body.iter().find_map(|s| match &s.kind {
         StmtKind::Inst(i) if i.mnemonic_span.line == line => Some(i.mnemonic.as_str()),
@@ -18,6 +20,7 @@ fn line_mnemonic(f: &FuncDecl, line: u32) -> Option<&str> {
     })
 }
 
+#[expect(clippy::wildcard_enum_match_arm, reason = "picks the labels among all statements")]
 fn find_label(f: &FuncDecl, word: &str) -> Option<Span> {
     f.body.iter().find_map(|s| match &s.kind {
         StmtKind::Label(i) if i.name == word => Some(i.span),
@@ -25,6 +28,7 @@ fn find_label(f: &FuncDecl, word: &str) -> Option<Span> {
     })
 }
 
+#[expect(clippy::wildcard_enum_match_arm, reason = "picks the reg statements among all statements")]
 fn find_reg(f: &FuncDecl, word: &str) -> Option<Span> {
     f.params.iter().find(|p| p.name.name == word).map(|p| p.name.span).or_else(|| {
         f.body.iter().find_map(|s| match &s.kind {
@@ -35,14 +39,12 @@ fn find_reg(f: &FuncDecl, word: &str) -> Option<Span> {
 }
 
 /// The declaration span of `word` used on `line`.
+#[expect(clippy::wildcard_enum_match_arm, reason = "only items that declare a name can be a definition")]
 pub fn definition(m: &Module, line: u32, word: &str) -> Option<Span> {
     if let Some(f) = enclosing_func(m, line) {
         let label_first = line_mnemonic(f, line).is_some_and(|mn| mn.starts_with("jmp") || mn.starts_with("br"));
-        let found = if label_first {
-            find_label(f, word).or_else(|| find_reg(f, word))
-        } else {
-            find_reg(f, word).or_else(|| find_label(f, word))
-        };
+        let found =
+            if label_first { find_label(f, word).or_else(|| find_reg(f, word)) } else { find_reg(f, word).or_else(|| find_label(f, word)) };
         if found.is_some() {
             return found;
         }
@@ -52,14 +54,13 @@ pub fn definition(m: &Module, line: u32, word: &str) -> Option<Span> {
         Item::Import(d) if d.qualified.name == word => Some(d.qualified.span),
         Item::Const(c) if c.name.name == word => Some(c.name.span),
         Item::Global(g) if g.name.name == word => Some(g.name.span),
-        Item::Data(d) if d.name.name == word || word.strip_suffix(".len") == Some(d.name.name.as_str()) => {
-            Some(d.name.span)
-        }
+        Item::Data(d) if d.name.name == word || word.strip_suffix(".len") == Some(d.name.name.as_str()) => Some(d.name.span),
         _ => None,
     })
 }
 
 /// A completion candidate from the module: (label, kind number, detail).
+#[expect(clippy::wildcard_enum_match_arm, reason = "only items and statements that declare a name are symbols")]
 pub fn local_symbols(m: &Module, line: u32) -> Vec<(String, u32, String)> {
     let mut v = Vec::new();
     if let Some(f) = enclosing_func(m, line) {
@@ -116,14 +117,7 @@ pub fn hover_text(ix: Option<&ApiIndex>, word: &str) -> Option<String> {
         if let Some((ns, name)) = word.rsplit_once('.') {
             if let Some(f) = ix.function(ns, name) {
                 let ver = ix.namespace(ns).map(|n| format!(", namespace `{}` version {}", n.name, n.version)).unwrap_or_default();
-                return Some(format!(
-                    "```\n{}{}\n```\n\n{}\n\nowner: `{}`{}",
-                    f.qualified(),
-                    f.signature_text(),
-                    f.doc,
-                    f.owner,
-                    ver
-                ));
+                return Some(format!("```\n{}{}\n```\n\n{}\n\nowner: `{}`{}", f.qualified(), f.signature_text(), f.doc, f.owner, ver));
             }
             if let Some(t) = ix.struct_type(ns) {
                 let doc = |d: &str| if d.is_empty() { String::new() } else { format!("\n\n{d}") };
@@ -156,6 +150,7 @@ pub fn hover_text(ix: Option<&ApiIndex>, word: &str) -> Option<String> {
 // ---- other files of a program (`use` aliases) ----
 
 /// The path of the `use` whose alias (the `as` name or the file stem) is `alias`.
+#[expect(clippy::wildcard_enum_match_arm, reason = "picks the use items")]
 pub fn use_path(m: &Module, alias: &str) -> Option<String> {
     m.items.iter().find_map(|i| match i {
         Item::Use(u) => {
@@ -192,6 +187,7 @@ pub struct PubItem {
 
 /// The items other files may use (`pub` or exported): functions, consts, globals, data and
 /// structs, with the derived `NAME.len` of data and `S.size`, `S.align`, `S.field`.
+#[expect(clippy::wildcard_enum_match_arm, reason = "only items other files can name are listed")]
 pub fn public_items(m: &Module) -> Vec<PubItem> {
     let mut v = Vec::new();
     for i in &m.items {
@@ -256,6 +252,7 @@ pub fn public_items(m: &Module) -> Vec<PubItem> {
 }
 
 /// The item `rest` (`square`, `msg.len`, `Point.size`) of another file, public or not.
+#[expect(clippy::wildcard_enum_match_arm, reason = "only items with a visibility are marked public")]
 pub fn find_item(m: &Module, rest: &str) -> Option<PubItem> {
     // Private items are found too (the assembler reports the privacy); build the list with
     // everything marked public.
@@ -286,25 +283,21 @@ fn event_form_text(f: &EventForm) -> String {
 fn event_md(ix: Option<&ApiIndex>, qualified: &str, declared: &str) -> String {
     let (ns, name) = qualified.rsplit_once('.').unwrap_or(("", qualified));
     if let Some(e) = ix.and_then(|ix| ix.event(ns, name)) {
-        let payload = e.payload.as_ref().map(|p| format!("(&{p})")).unwrap_or_else(|| "()".into());
-        return format!(
-            "```\nevent {qualified}{payload}\n```\n\n{}\n\nid: `{qualified}.id`, owner: `{}`",
-            e.doc, e.owner
-        );
+        let payload = e.payload.as_ref().map_or_else(|| "()".into(), |p| format!("(&{p})"));
+        return format!("```\nevent {qualified}{payload}\n```\n\n{}\n\nid: `{qualified}.id`, owner: `{}`", e.doc, e.owner);
     }
     format!("```\nevent {qualified}{declared}\n```\n\nid: `{qualified}.id`")
 }
 
 /// Hover on an event: the name of an `import event` line, `ns.name.id`, or the name of a
 /// `provide event` (payload and doc).
+#[expect(clippy::wildcard_enum_match_arm, reason = "picks the two event items")]
 pub fn event_hover(ix: Option<&ApiIndex>, m: &Module, line: u32, word: &str) -> Option<String> {
     for i in &m.items {
         match i {
             Item::EventImport(d) => {
                 let q = d.qualified.name.as_str();
-                if (d.span.line == line && (word == q || word.strip_suffix(".id") == Some(q)))
-                    || word.strip_suffix(".id") == Some(q)
-                {
+                if (d.span.line == line && (word == q || word.strip_suffix(".id") == Some(q))) || word.strip_suffix(".id") == Some(q) {
                     return Some(event_md(ix, q, &event_form_text(&d.form)));
                 }
             }
@@ -324,7 +317,7 @@ pub fn event_candidates(ix: &ApiIndex) -> Vec<(String, String, String)> {
     ix.events
         .iter()
         .map(|e| {
-            let payload = e.payload.as_ref().map(|p| format!("&{p}")).unwrap_or_else(|| "no payload".into());
+            let payload = e.payload.as_ref().map_or_else(|| "no payload".into(), |p| format!("&{p}"));
             (format!("{}.{}", e.namespace, e.name), format!("event ({payload})"), e.doc.clone())
         })
         .collect()

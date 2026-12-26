@@ -1,0 +1,60 @@
+[package]
+name = "efeengine-platform"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "The engine's own std-like library: files, network, time, threads, environment and processes, native or web"
+
+[dependencies]
+# `spin`: std Mutex waits with Atomics.wait on wasm, which throws on the browser main thread.
+flume = { version = "0.12.0", default-features = false, features = ["spin", "async"] }
+oneshot = { version = "0.2.1", features = ["std"] }
+log = "0.4.35"
+
+[features]
+# Native WebSocket client and server (no TLS). The browser WebSocket client is always available.
+websocket = ["dep:tungstenite"]
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+getrandom = "0.3"
+tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"], optional = true }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", features = ["fs"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3.107"
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4.80"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies.web-sys]
+version = "0.3.107"
+features = [
+    "BinaryType",
+    "Blob",
+    "BlobPropertyBag",
+    "CloseEvent",
+    "DedicatedWorkerGlobalScope",
+    "Event",
+    "EventTarget",
+    "Location",
+    "MessageEvent",
+    "Navigator",
+    "Url",
+    "WebSocket",
+    "Window",
+    "Worker",
+    "WorkerOptions",
+    "WorkerType",
+]
+
+[[example]]
+name = "web_test"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "ws_echo"
+required-features = ["websocket"]
+
+[lints]
+workspace = true

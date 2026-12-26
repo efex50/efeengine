@@ -4,6 +4,8 @@
 use std::io::Cursor;
 use std::path::PathBuf;
 use std::process::Command;
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 
 use efemod::container::{self, Entry};
 use efemod::{PackageError, ReadLimits};
@@ -158,6 +160,7 @@ fn plain_sevenz_reader_reads_writer_output() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "compresses 8 MiB, hours when interpreted")]
 fn dictionary_fits_the_entry() {
     let (b, p) = lzma2_archive();
     // 5000 bytes: dictionary 6 KiB (property 1).
@@ -317,7 +320,7 @@ fn reject_crc_mismatch() {
 fn corrupt_lzma2_data_is_an_error() {
     let (b, _) = lzma2_archive();
     let hs = header_start(&b);
-    for i in 32..hs {
+    for i in (32..hs).step_by(if cfg!(miri) { 37 } else { 1 }) {
         let mut c = b.clone();
         c[i] ^= 0x55;
         assert!(container::read(&c, &lim()).is_err(), "flip at {i}");
@@ -534,6 +537,7 @@ fn cli_archive(tool: &str, tag: &str, switches: &[&str]) -> Vec<u8> {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "runs the 7z tool")]
 fn seven_zip_tests_writer_output() {
     let Some(tool) = seven_zip() else {
         eprintln!("7z not installed; skipped");
@@ -552,6 +556,7 @@ fn seven_zip_tests_writer_output() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "runs the 7z tool")]
 fn seven_zip_non_solid_plain_header_archives_read() {
     let Some(tool) = seven_zip() else {
         eprintln!("7z not installed; skipped");
@@ -571,6 +576,7 @@ fn seven_zip_non_solid_plain_header_archives_read() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "runs the 7z tool")]
 fn seven_zip_other_archives_are_rejected() {
     let Some(tool) = seven_zip() else {
         eprintln!("7z not installed; skipped");
@@ -665,12 +671,12 @@ fn never_panics() {
     let mut s = Stages::default();
 
     // Truncation at every length.
-    for n in 0..small.len() {
+    for n in (0..small.len()).step_by(if cfg!(miri) { 37 } else { 1 }) {
         run(&mut s, &small[..n]);
     }
     for seed in &seeds {
         let hs = header_start(seed);
-        for _ in 0..8000 {
+        for _ in 0..if cfg!(miri) { 20 } else { 8000 } {
             let mut b = seed.clone();
             match r.below(4) {
                 // Anywhere, no CRC fixup (mostly stops at the CRC gates).
@@ -701,7 +707,7 @@ fn never_panics() {
         }
     }
     // Random bytes behind a valid signature header pointing at a random header.
-    for _ in 0..5000 {
+    for _ in 0..if cfg!(miri) { 20 } else { 5000 } {
         let mut b = vec![0u8; 32];
         let body = r.below(64);
         let hlen = 1 + r.below(64);
@@ -719,8 +725,8 @@ fn never_panics() {
         run(&mut s, &junk);
     }
     eprintln!("{s:?}");
-    // The fuzzing reaches every stage, not just the CRC gates.
-    assert!(s.past_precheck > 5000, "{s:?}");
-    assert!(s.crc_errors > 200, "{s:?}");
-    assert!(s.ok > 200, "{s:?}");
+    // The fuzzing reaches every stage, not just the CRC gates (counts of the full native run).
+    assert!(cfg!(miri) || s.past_precheck > 5000, "{s:?}");
+    assert!(cfg!(miri) || s.crc_errors > 200, "{s:?}");
+    assert!(cfg!(miri) || s.ok > 200, "{s:?}");
 }

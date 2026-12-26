@@ -128,9 +128,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use efeengine_core::ecs::Resources;
 use efeengine_core::efemod::Manifest;
-use efeengine_core::efevm::{
-    ApiType as T, Caller, EventDesc, FieldDesc, HostFn, HostOk, Prim, StructDesc, Trap,
-};
+use efeengine_core::efevm::{ApiType as T, Caller, EventDesc, FieldDesc, HostFn, HostOk, Prim, StructDesc, Trap};
 use efeengine_core::mods::AssetHandler;
 use efeengine_core::prelude::*;
 use efeengine_core::scripting::{LogLevel, ModuleId, ScriptHost};
@@ -156,6 +154,9 @@ const MAX_QUEUED_OPS: usize = 16_384;
 const MAX_MOD_TAGS: usize = 8;
 const MAX_PATH_BYTES: usize = 256;
 const MAX_TAG_BYTES: usize = 64;
+/// Largest clip a game script may load from a native path.
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_NATIVE_CLIP_BYTES: u64 = 256 << 20;
 const MOD_MAX_VOLUME: f32 = 1.0;
 const TRUSTED_MAX_VOLUME: f32 = 4.0;
 const MAX_FADE_SECS: f32 = 60.0;
@@ -224,69 +225,27 @@ struct ModState {
 
 impl ModState {
     fn new(name: &str) -> Self {
-        Self {
-            name: name.to_string(),
-            next_local: 1,
-            tags: HashSet::new(),
-            preloaded_bytes: 0,
-            logged: Vec::new(),
-        }
+        Self { name: name.to_string(), next_local: 1, tags: HashSet::new(), preloaded_bytes: 0, logged: Vec::new() }
     }
 }
 
 #[derive(Clone, Debug)]
 enum Op {
-    Play {
-        handle: i64,
-        clip: ClipRef,
-        params: PlayParams,
-    },
-    Stop {
-        handle: i64,
-    },
-    Pause {
-        handle: i64,
-    },
-    Resume {
-        handle: i64,
-    },
-    SetVolume {
-        handle: i64,
-        volume: f32,
-    },
-    SetPan {
-        handle: i64,
-        pan: f32,
-    },
-    Fade {
-        handle: i64,
-        to: f32,
-        secs: f32,
-    },
-    SetLooping {
-        handle: i64,
-        on: bool,
-    },
-    BusVolume {
-        bus: Bus,
-        volume: f32,
-    },
-    BusEffect {
-        bus: Bus,
-        effect: Option<BusEffect>,
-    },
-    SetPosition {
-        handle: i64,
-        x: f32,
-        y: f32,
-    },
+    Play { handle: i64, clip: ClipRef, params: PlayParams },
+    Stop { handle: i64 },
+    Pause { handle: i64 },
+    Resume { handle: i64 },
+    SetVolume { handle: i64, volume: f32 },
+    SetPan { handle: i64, pan: f32 },
+    Fade { handle: i64, to: f32, secs: f32 },
+    SetLooping { handle: i64, on: bool },
+    BusVolume { bus: Bus, volume: f32 },
+    BusEffect { bus: Bus, effect: Option<BusEffect> },
+    SetPosition { handle: i64, x: f32, y: f32 },
     StopTag(Tag),
     PauseTag(Tag),
     ResumeTag(Tag),
-    TagVolume {
-        tag: Tag,
-        volume: f32,
-    },
+    TagVolume { tag: Tag, volume: f32 },
 }
 
 impl Op {
@@ -377,11 +336,7 @@ fn split_handle(handle: i64) -> Option<(u32, u32)> {
     }
     let hi = (handle as u64) >> 32;
     let lo = handle as u64 as u32;
-    if hi == 0 || lo == 0 {
-        None
-    } else {
-        Some((hi as u32 - 1, lo))
-    }
+    if hi == 0 || lo == 0 { None } else { Some((hi as u32 - 1, lo)) }
 }
 
 /// Probes and prepares `bytes` with the built-in decoders.
@@ -397,8 +352,7 @@ fn probe_clip(bytes: &Arc<[u8]>) -> Result<ClipInfo, String> {
 
 /// The size of the clip decoded to f32, when the decoder knows the length.
 fn decoded_bytes(info: &ClipInfo) -> Option<u64> {
-    info.len_frames
-        .map(|n| n.saturating_mul(u64::from(info.channels)).saturating_mul(4))
+    info.len_frames.map(|n| n.saturating_mul(u64::from(info.channels)).saturating_mul(4))
 }
 
 impl Inner {
@@ -410,38 +364,22 @@ impl Inner {
         if self.violations.len() >= MAX_VIOLATIONS {
             self.violations.remove(0);
         }
-        self.violations.push(Violation {
-            module: w.name.clone(),
-            function,
-            status,
-        });
+        self.violations.push(Violation { module: w.name.clone(), function, status });
         let st = self.mod_state(w.id, &w.name);
         if !st.logged.contains(&(function, status)) {
             st.logged.push((function, status));
-            self.pending_logs.push(format!(
-                "[{}] {NS}.{function} refused (status {status}); further identical refusals are not logged",
-                w.name
-            ));
+            self.pending_logs
+                .push(format!("[{}] {NS}.{function} refused (status {status}); further identical refusals are not logged", w.name));
         }
         status
     }
 
     fn limit_for(&self, w: &Who) -> usize {
-        if w.trusted {
-            usize::MAX
-        } else {
-            self.mod_voice_limits
-                .get(&w.name)
-                .copied()
-                .unwrap_or(self.mod_voice_limit)
-        }
+        if w.trusted { usize::MAX } else { self.mod_voice_limits.get(&w.name).copied().unwrap_or(self.mod_voice_limit) }
     }
 
     fn active_count(&self, module: u32) -> usize {
-        self.voices
-            .values()
-            .filter(|v| v.owner_module == module)
-            .count()
+        self.voices.values().filter(|v| v.owner_module == module).count()
     }
 
     /// Start of a frame's counting (the pump calls it): the per-frame quotas reset.
@@ -475,25 +413,13 @@ impl Inner {
     }
 
     fn lookup(&mut self, w: &Who, function: &'static str, handle: i64) -> Result<(), i32> {
-        let ok = split_handle(handle).is_some()
-            && self
-                .voices
-                .get(&handle)
-                .is_some_and(|v| w.trusted || v.owner_module == w.id);
-        if ok {
-            Ok(())
-        } else {
-            Err(self.deny(w, function, STATUS_BAD_HANDLE))
-        }
+        let ok = split_handle(handle).is_some() && self.voices.get(&handle).is_some_and(|v| w.trusted || v.owner_module == w.id);
+        if ok { Ok(()) } else { Err(self.deny(w, function, STATUS_BAD_HANDLE)) }
     }
 
     /// `volume` clamped to the caller's range; `None` when not finite.
     fn volume(w: &Who, v: f32) -> Option<f32> {
-        let max = if w.trusted {
-            TRUSTED_MAX_VOLUME
-        } else {
-            MOD_MAX_VOLUME
-        };
+        let max = if w.trusted { TRUSTED_MAX_VOLUME } else { MOD_MAX_VOLUME };
         v.is_finite().then(|| v.clamp(0.0, max))
     }
 
@@ -568,23 +494,22 @@ impl Inner {
                 return Ok(ClipRef::Native(path.to_string()));
             }
             #[cfg(not(target_arch = "wasm32"))]
-            if let Ok(bytes) = std::fs::read(path) {
-                self.native.insert(path.to_string(), Arc::from(bytes));
-                return Ok(ClipRef::Native(path.to_string()));
+            match efeengine_platform::fs::native::read(path.as_ref(), MAX_NATIVE_CLIP_BYTES) {
+                Ok(bytes) => {
+                    self.native.insert(path.to_string(), bytes);
+                    return Ok(ClipRef::Native(path.to_string()));
+                }
+                Err(e) if e.kind == efeengine_platform::ErrorKind::TooLarge => {
+                    global_warn(&format!("[audio] {e}"));
+                    return Err(STATUS_BAD_CLIP);
+                }
+                Err(_) => {}
             }
         }
         Err(STATUS_NOT_FOUND)
     }
 
-    fn play(
-        &mut self,
-        w: &Who,
-        function: &'static str,
-        path: &str,
-        volume: f32,
-        bus: &str,
-        tag: Option<&str>,
-    ) -> i64 {
+    fn play(&mut self, w: &Who, function: &'static str, path: &str, volume: f32, bus: &str, tag: Option<&str>) -> i64 {
         if path.is_empty() || path.len() > MAX_PATH_BYTES || path.contains('\0') {
             return -(self.deny(w, function, STATUS_BAD_ARG) as i64);
         }
@@ -628,13 +553,7 @@ impl Inner {
         let st = self.mod_state(w.id, &w.name);
         let local = std::mem::replace(&mut st.next_local, next);
         let handle = handle_of(w.id, local);
-        self.voices.insert(
-            handle,
-            VoiceRec {
-                owner_module: w.id,
-                voice: None,
-            },
-        );
+        self.voices.insert(handle, VoiceRec { owner_module: w.id, voice: None });
         self.queue(w, Op::Play { handle, clip, params });
         handle
     }
@@ -768,10 +687,7 @@ impl Inner {
             ("stop_tag", _) => Op::StopTag(tag),
             ("pause_tag", _) => Op::PauseTag(tag),
             ("resume_tag", _) => Op::ResumeTag(tag),
-            (_, v) => Op::TagVolume {
-                tag,
-                volume: v.unwrap_or(1.0),
-            },
+            (_, v) => Op::TagVolume { tag, volume: v.unwrap_or(1.0) },
         };
         self.queue(w, op);
         STATUS_OK
@@ -824,12 +740,7 @@ impl Inner {
     fn drop_module(&mut self, m: u32, keep_counter: bool) -> Vec<VoiceId> {
         let old = self.mods.remove(&m);
         self.ops.retain(|(om, _, _)| *om != m);
-        let dead: Vec<i64> = self
-            .voices
-            .iter()
-            .filter(|(_, rec)| rec.owner_module == m)
-            .map(|(&h, _)| h)
-            .collect();
+        let dead: Vec<i64> = self.voices.iter().filter(|(_, rec)| rec.owner_module == m).map(|(&h, _)| h).collect();
         let mut stopped = Vec::new();
         for h in dead {
             if let Some(rec) = self.voices.remove(&h)
@@ -870,9 +781,7 @@ impl Default for AudioScripts {
 
 impl AudioScripts {
     pub fn new() -> Self {
-        Self {
-            shared: Arc::new(Mutex::new(Inner::new())),
-        }
+        Self { shared: Arc::new(Mutex::new(Inner::new())) }
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -898,9 +807,7 @@ impl AudioScripts {
 
     /// Overrides the active voice limit for one mod, by module name.
     pub fn set_mod_voice_limit_for(&self, module: &str, limit: usize) {
-        self.lock()
-            .mod_voice_limits
-            .insert(module.to_string(), limit);
+        self.lock().mod_voice_limits.insert(module.to_string(), limit);
     }
 
     /// Lets (or stops letting) the mod `module` play on the `notify` bus, which stays audible in
@@ -928,11 +835,7 @@ impl AudioScripts {
     /// Script voices of the module named `module` that have not finished (slots in use).
     pub fn active_voices_of(&self, module: &str) -> usize {
         let g = self.lock();
-        g.mods
-            .iter()
-            .filter(|(_, st)| st.name == module)
-            .map(|(id, _)| g.active_count(*id))
-            .sum()
+        g.mods.iter().filter(|(_, st)| st.name == module).map(|(id, _)| g.active_count(*id)).sum()
     }
 
     /// The mixer voice behind a script handle: `None` for an unknown or finished handle, or before
@@ -963,24 +866,12 @@ impl AssetHandler for AudioAssetHandler {
 
     fn check(&mut self, _m: &Manifest, path: &str, bytes: &[u8]) -> Result<(), String> {
         let bytes: Arc<[u8]> = Arc::from(bytes);
-        probe_clip(&bytes)
-            .map(|_| ())
-            .map_err(|e| format!("{path} is not a usable Ogg Opus or Vorbis clip: {e}"))
+        probe_clip(&bytes).map(|_| ()).map_err(|e| format!("{path} is not a usable Ogg Opus or Vorbis clip: {e}"))
     }
 
-    fn commit(
-        &mut self,
-        id: ModuleId,
-        m: &Manifest,
-        path: &str,
-        bytes: &[u8],
-        res: &mut Resources,
-    ) {
+    fn commit(&mut self, id: ModuleId, m: &Manifest, path: &str, bytes: &[u8], res: &mut Resources) {
         let Some(clips) = res.get_mut::<Clips>() else {
-            global_warn(&format!(
-                "[audio] asset {path} of `{}` not registered: no Clips resource",
-                m.id
-            ));
+            global_warn(&format!("[audio] asset {path} of `{}` not registered: no Clips resource", m.id));
             return;
         };
         let bytes: Arc<[u8]> = Arc::from(bytes);
@@ -991,10 +882,7 @@ impl AssetHandler for AudioAssetHandler {
             g.mod_state(id.0, &m.id).preloaded_bytes += preloaded;
         }
         if slot == Slot::Failed {
-            global_warn(&format!(
-                "[audio] asset {path} of `{}` could not be registered",
-                m.id
-            ));
+            global_warn(&format!("[audio] asset {path} of `{}` could not be registered", m.id));
         }
         g.mod_clips.insert((id.0, path.to_string()), slot);
     }
@@ -1002,12 +890,7 @@ impl AssetHandler for AudioAssetHandler {
     fn unload(&mut self, id: ModuleId, res: &mut Resources) {
         let (handles, voices) = {
             let mut g = self.shared.lock().unwrap_or_else(|e| e.into_inner());
-            let keys: Vec<(u32, String)> = g
-                .mod_clips
-                .keys()
-                .filter(|(m, _)| *m == id.0)
-                .cloned()
-                .collect();
+            let keys: Vec<(u32, String)> = g.mod_clips.keys().filter(|(m, _)| *m == id.0).cloned().collect();
             let handles: Vec<ClipHandle> = keys
                 .iter()
                 .filter_map(|k| match g.mod_clips.remove(k) {
@@ -1039,14 +922,8 @@ fn register_clip(clips: &mut Clips, bytes: &Arc<[u8]>, mod_used: Option<u64>) ->
         Ok(info) => decoded_bytes(&info),
         Err(_) => return (Slot::Failed, 0),
     };
-    let preload = size.filter(|&b| {
-        b <= PRELOAD_CLIP_BYTES && mod_used.is_none_or(|used| used.saturating_add(b) <= PRELOAD_MOD_BYTES)
-    });
-    let mode = if preload.is_some() {
-        ClipMode::Preload
-    } else {
-        ClipMode::Stream
-    };
+    let preload = size.filter(|&b| b <= PRELOAD_CLIP_BYTES && mod_used.is_none_or(|used| used.saturating_add(b) <= PRELOAD_MOD_BYTES));
+    let mode = if preload.is_some() { ClipMode::Preload } else { ClipMode::Stream };
     match clips.add_bytes_with(bytes.clone(), mode) {
         Ok(h) => (Slot::Ready(h), preload.unwrap_or(0)),
         Err(_) => (Slot::Failed, 0),
@@ -1055,22 +932,12 @@ fn register_clip(clips: &mut Clips, bytes: &Arc<[u8]>, mod_used: Option<u64>) ->
 
 fn who(c: &mut Caller<'_, ScriptHost>) -> Result<Who, Trap> {
     let h = c.host();
-    let id = h
-        .current_module()
-        .ok_or_else(|| Trap::Host("audio: called outside a module".into()))?;
+    let id = h.current_module().ok_or_else(|| Trap::Host("audio: called outside a module".into()))?;
     let name = h.module_name(id).unwrap_or("?").to_string();
-    Ok(Who {
-        id: id.0,
-        name,
-        trusted: !h.is_mod(id),
-    })
+    Ok(Who { id: id.0, name, trusted: !h.is_mod(id) })
 }
 
-fn run<R>(
-    c: &mut Caller<'_, ScriptHost>,
-    shared: &Arc<Mutex<Inner>>,
-    f: impl FnOnce(&mut Inner, &Who) -> R,
-) -> Result<R, Trap> {
+fn run<R>(c: &mut Caller<'_, ScriptHost>, shared: &Arc<Mutex<Inner>>, f: impl FnOnce(&mut Inner, &Who) -> R) -> Result<R, Trap> {
     let w = who(c)?;
     let (res, logs) = {
         let mut g = shared.lock().unwrap_or_else(|e| e.into_inner());
@@ -1087,16 +954,12 @@ fn run<R>(
 /// `.ogg` / `.opus` asset handler, and inserts [`AudioScripts`] as an engine resource.
 pub(crate) fn register(engine: &mut Engine) -> Option<AudioScripts> {
     if !engine.api_open() {
-        global_warn(
-            "[audio] scripting API not registered: API registration is closed (add AudioPlugin before the game loop starts)",
-        );
+        global_warn("[audio] scripting API not registered: API registration is closed (add AudioPlugin before the game loop starts)");
         return None;
     }
     match register_all(engine) {
         Ok(scripts) => {
-            engine.add_asset_handler(AudioAssetHandler {
-                shared: scripts.shared.clone(),
-            });
+            engine.add_asset_handler(AudioAssetHandler { shared: scripts.shared.clone() });
             // A script must not forge `audio.finished` (it carries other modules' handles).
             engine.scripting_mut().set_host_only_event("audio.finished");
             engine.insert_resource(scripts.clone());
@@ -1110,8 +973,7 @@ pub(crate) fn register(engine: &mut Engine) -> Option<AudioScripts> {
 }
 
 fn register_all(engine: &mut Engine) -> Result<AudioScripts, String> {
-    let map_err =
-        |r: Result<(), efeengine_core::efevm::RegistryError>| r.map_err(|e| e.to_string());
+    let map_err = |r: Result<(), efeengine_core::efevm::RegistryError>| r.map_err(|e| e.to_string());
     let shared = Arc::new(Mutex::new(Inner::new()));
 
     map_err(engine.define_namespace(
@@ -1125,10 +987,7 @@ fn register_all(engine: &mut Engine) -> Result<AudioScripts, String> {
         .register_struct(
             StructDesc::new(FINISHED_STRUCT, FINISHED_SIZE as u32, 8)
                 .doc("Payload of audio.finished: a script voice ended.")
-                .field(
-                    FieldDesc::new("voice", 0, Prim::I64, 1)
-                        .with_doc("The voice handle returned by audio.play."),
-                ),
+                .field(FieldDesc::new("voice", 0, Prim::I64, 1).with_doc("The voice handle returned by audio.play.")),
         )
         .map_err(|e| e.to_string())?;
 
@@ -1191,18 +1050,12 @@ fn register_all(engine: &mut Engine) -> Result<AudioScripts, String> {
     macro_rules! voice_fn {
         ($name:literal, $doc:literal, $method:ident) => {{
             let s = shared.clone();
-            reg!(
-                HostFn::new(NS, $name)
-                    .doc($doc)
-                    .param("voice", T::I64)
-                    .result("status", T::I32),
-                move |c, a, r| {
-                    let h = a.i64(0)?;
-                    let st = run(c, &s, |g, w| g.$method(w, h))?;
-                    r.set_i32(0, st)?;
-                    Ok(HostOk::Continue)
-                }
-            );
+            reg!(HostFn::new(NS, $name).doc($doc).param("voice", T::I64).result("status", T::I32), move |c, a, r| {
+                let h = a.i64(0)?;
+                let st = run(c, &s, |g, w| g.$method(w, h))?;
+                r.set_i32(0, st)?;
+                Ok(HostOk::Continue)
+            });
         }};
     }
     voice_fn!("stop", "Stop `voice`. `audio.finished` follows. Returns a status code.", stop);
@@ -1212,22 +1065,20 @@ fn register_all(engine: &mut Engine) -> Result<AudioScripts, String> {
     macro_rules! voice_f32_fn {
         ($name:literal, $doc:literal, $arg:literal, $method:ident) => {{
             let s = shared.clone();
-            reg!(
-                HostFn::new(NS, $name)
-                    .doc($doc)
-                    .param("voice", T::I64)
-                    .param($arg, T::F32)
-                    .result("status", T::I32),
-                move |c, a, r| {
-                    let (h, x) = (a.i64(0)?, a.f32(1)?);
-                    let st = run(c, &s, |g, w| g.$method(w, h, x))?;
-                    r.set_i32(0, st)?;
-                    Ok(HostOk::Continue)
-                }
-            );
+            reg!(HostFn::new(NS, $name).doc($doc).param("voice", T::I64).param($arg, T::F32).result("status", T::I32), move |c, a, r| {
+                let (h, x) = (a.i64(0)?, a.f32(1)?);
+                let st = run(c, &s, |g, w| g.$method(w, h, x))?;
+                r.set_i32(0, st)?;
+                Ok(HostOk::Continue)
+            });
         }};
     }
-    voice_f32_fn!("set_volume", "Set the volume of `voice` (mods 0..1, clamped; non-finite is a bad argument). Returns a status code.", "volume", set_volume);
+    voice_f32_fn!(
+        "set_volume",
+        "Set the volume of `voice` (mods 0..1, clamped; non-finite is a bad argument). Returns a status code.",
+        "volume",
+        set_volume
+    );
     voice_f32_fn!("set_pan", "Set the pan of `voice`, -1 (left) to 1 (right), clamped. Returns a status code.", "pan", set_pan);
 
     let s = shared.clone();
@@ -1348,18 +1199,12 @@ fn register_all(engine: &mut Engine) -> Result<AudioScripts, String> {
     macro_rules! tag_fn {
         ($name:literal, $doc:literal, $method:ident) => {{
             let s = shared.clone();
-            reg!(
-                HostFn::new(NS, $name)
-                    .doc($doc)
-                    .param("tag", T::Str)
-                    .result("status", T::I32),
-                move |c, a, r| {
-                    let tag = c.read_str(a.str(0)?)?;
-                    let st = run(c, &s, |g, w| g.$method(w, &tag))?;
-                    r.set_i32(0, st)?;
-                    Ok(HostOk::Continue)
-                }
-            );
+            reg!(HostFn::new(NS, $name).doc($doc).param("tag", T::Str).result("status", T::I32), move |c, a, r| {
+                let tag = c.read_str(a.str(0)?)?;
+                let st = run(c, &s, |g, w| g.$method(w, &tag))?;
+                r.set_i32(0, st)?;
+                Ok(HostOk::Continue)
+            });
         }};
     }
     tag_fn!("stop_tag", "Stop every voice of the caller's `tag`. Returns a status code.", stop_tag);
@@ -1416,11 +1261,7 @@ fn apply(scripts: &AudioScripts, audio: &Audio, op: &Op) -> bool {
         return true;
     }
     match op {
-        Op::Play {
-            handle,
-            clip,
-            params,
-        } => {
+        Op::Play { handle, clip, params } => {
             let clip = match clip {
                 ClipRef::Ready(h) => Some(*h),
                 ClipRef::Shared(path) => match scripts.lock().shared_clips.get(path) {
@@ -1433,9 +1274,7 @@ fn apply(scripts: &AudioScripts, audio: &Audio, op: &Op) -> bool {
                 },
             };
             let Some(clip) = clip else {
-                global_warn(&format!(
-                    "[audio] script voice {handle} not started: its clip could not be registered"
-                ));
+                global_warn(&format!("[audio] script voice {handle} not started: its clip could not be registered"));
                 scripts.lock().voices.remove(handle);
                 return true;
             };
@@ -1460,26 +1299,16 @@ fn apply(scripts: &AudioScripts, audio: &Audio, op: &Op) -> bool {
 /// plays need, once per path. Native bytes are dropped afterwards, registered or not.
 fn register_shared(scripts: &AudioScripts, clips: &mut Clips, path: &str, native: bool) {
     let mut g = scripts.lock();
-    let cached = if native {
-        g.native_clips.contains_key(path)
-    } else {
-        g.shared_clips.contains_key(path)
-    };
+    let cached = if native { g.native_clips.contains_key(path) } else { g.shared_clips.contains_key(path) };
     if cached {
         return;
     }
-    let bytes = if native {
-        g.native.remove(path)
-    } else {
-        g.assets.get(path).cloned()
-    };
+    let bytes = if native { g.native.remove(path) } else { g.assets.get(path).cloned() };
     let slot = match bytes {
         Some(b) => {
             let (slot, _) = register_clip(clips, &b, None);
             if slot == Slot::Failed {
-                global_warn(&format!(
-                    "[audio] script asset `{path}` is not decodable Ogg Opus or Vorbis"
-                ));
+                global_warn(&format!("[audio] script asset `{path}` is not decodable Ogg Opus or Vorbis"));
             }
             slot
         }
@@ -1520,10 +1349,7 @@ pub(crate) fn pump(scripts: &AudioScripts, cx: &mut Ctx<'_>) {
         let mut owners: HashSet<u32> = g.mods.keys().copied().collect();
         owners.extend(g.voices.values().map(|v| v.owner_module));
         owners.extend(g.ops.iter().map(|(m, _, _)| *m));
-        let gone: Vec<u32> = owners
-            .into_iter()
-            .filter(|&m| !cx.scripting.is_loaded(ModuleId(m)))
-            .collect();
+        let gone: Vec<u32> = owners.into_iter().filter(|&m| !cx.scripting.is_loaded(ModuleId(m))).collect();
         let mut orphans = Vec::new();
         for m in gone {
             orphans.extend(g.drop_module(m, false));
@@ -1533,11 +1359,7 @@ pub(crate) fn pump(scripts: &AudioScripts, cx: &mut Ctx<'_>) {
     };
 
     for (module, handle) in outgoing {
-        if let Err(e) = cx.send_script_event_to(
-            ModuleId(module),
-            &format!("{NS}.finished"),
-            &handle.to_le_bytes(),
-        ) {
+        if let Err(e) = cx.send_script_event_to(ModuleId(module), &format!("{NS}.finished"), &handle.to_le_bytes()) {
             global_warn(&format!("[audio] audio.finished not sent: {e}"));
         }
     }
@@ -1550,14 +1372,8 @@ pub(crate) fn pump(scripts: &AudioScripts, cx: &mut Ctx<'_>) {
         let mut seen = HashSet::new();
         ops.iter()
             .filter_map(|(_, _, op)| match op {
-                Op::Play {
-                    clip: ClipRef::Shared(p),
-                    ..
-                } => Some((false, p.clone())),
-                Op::Play {
-                    clip: ClipRef::Native(p),
-                    ..
-                } => Some((true, p.clone())),
+                Op::Play { clip: ClipRef::Shared(p), .. } => Some((false, p.clone())),
+                Op::Play { clip: ClipRef::Native(p), .. } => Some((true, p.clone())),
                 _ => None,
             })
             .filter(|k| seen.insert(k.clone()))
@@ -1600,19 +1416,11 @@ mod tests {
     use super::*;
 
     fn mod_who(id: u32, name: &str) -> Who {
-        Who {
-            id,
-            name: name.to_string(),
-            trusted: false,
-        }
+        Who { id, name: name.to_string(), trusted: false }
     }
 
     fn trusted_who(id: u32, name: &str) -> Who {
-        Who {
-            id,
-            name: name.to_string(),
-            trusted: true,
-        }
+        Who { id, name: name.to_string(), trusted: true }
     }
 
     fn scripts_with_assets() -> AudioScripts {
@@ -1632,6 +1440,25 @@ mod tests {
             Op::TagVolume { tag, .. } => tag,
             ref other => panic!("not a tag op: {other:?}"),
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn native_paths_load_for_trusted_scripts_within_the_size_limit() {
+        let dir = std::env::temp_dir().join(format!("efe-audio-native-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (ok, big) = (dir.join("ok.ogg"), dir.join("big.ogg"));
+        std::fs::write(&ok, b"bytes").unwrap();
+        std::fs::File::create(&big).unwrap().set_len(MAX_NATIVE_CLIP_BYTES + 1).unwrap(); // sparse
+        let (ok, big) = (ok.to_str().unwrap(), big.to_str().unwrap());
+
+        let scripts = AudioScripts::new();
+        let mut g = scripts.lock();
+        assert!(matches!(g.resolve_clip(&mod_who(0, "mod_a"), ok), Err(STATUS_NOT_FOUND)));
+        assert!(matches!(g.resolve_clip(&trusted_who(1, "game"), ok), Ok(ClipRef::Native(_))));
+        assert_eq!(&g.native[ok][..], b"bytes");
+        assert!(matches!(g.resolve_clip(&trusted_who(1, "game"), big), Err(STATUS_BAD_CLIP)));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -1839,18 +1666,36 @@ mod tests {
         g.bus_volume_allowed.insert("m".into());
         let before = g.ops.len();
         for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-            assert_eq!(g.bus_effect(&m, "set_bus_lowpass", "sfx", Some(BusEffect::LowPass(LowPass { cutoff_hz: bad, q: 1.0, mix: 1.0 }))), STATUS_BAD_ARG);
-            assert_eq!(g.bus_effect(&m, "set_bus_lowpass", "sfx", Some(BusEffect::LowPass(LowPass { cutoff_hz: 500.0, q: bad, mix: 1.0 }))), STATUS_BAD_ARG);
-            assert_eq!(g.bus_effect(&t, "set_bus_reverb", "sfx", Some(BusEffect::Reverb(Reverb { room_size: 0.5, damping: 0.5, mix: bad }))), STATUS_BAD_ARG);
-            assert_eq!(g.bus_effect(&t, "set_bus_reverb", "sfx", Some(BusEffect::Reverb(Reverb { room_size: bad, damping: 0.5, mix: 0.5 }))), STATUS_BAD_ARG);
+            assert_eq!(
+                g.bus_effect(&m, "set_bus_lowpass", "sfx", Some(BusEffect::LowPass(LowPass { cutoff_hz: bad, q: 1.0, mix: 1.0 }))),
+                STATUS_BAD_ARG
+            );
+            assert_eq!(
+                g.bus_effect(&m, "set_bus_lowpass", "sfx", Some(BusEffect::LowPass(LowPass { cutoff_hz: 500.0, q: bad, mix: 1.0 }))),
+                STATUS_BAD_ARG
+            );
+            assert_eq!(
+                g.bus_effect(&t, "set_bus_reverb", "sfx", Some(BusEffect::Reverb(Reverb { room_size: 0.5, damping: 0.5, mix: bad }))),
+                STATUS_BAD_ARG
+            );
+            assert_eq!(
+                g.bus_effect(&t, "set_bus_reverb", "sfx", Some(BusEffect::Reverb(Reverb { room_size: bad, damping: 0.5, mix: 0.5 }))),
+                STATUS_BAD_ARG
+            );
         }
         assert_eq!(g.ops.len(), before, "refused calls queue nothing");
-        assert_eq!(g.bus_effect(&m, "set_bus_lowpass", "sfx", Some(BusEffect::LowPass(LowPass { cutoff_hz: 1e9, q: -3.0, mix: 7.0 }))), STATUS_OK);
+        assert_eq!(
+            g.bus_effect(&m, "set_bus_lowpass", "sfx", Some(BusEffect::LowPass(LowPass { cutoff_hz: 1e9, q: -3.0, mix: 7.0 }))),
+            STATUS_OK
+        );
         assert!(matches!(
             g.ops.last().unwrap().2,
             Op::BusEffect { bus, effect: Some(BusEffect::LowPass(p)) } if bus == Bus::SFX && p.cutoff_hz == 20_000.0 && p.q == 0.1 && p.mix == 1.0
         ));
-        assert_eq!(g.bus_effect(&t, "set_bus_reverb", "ambience", Some(BusEffect::Reverb(Reverb { room_size: -1.0, damping: 9.0, mix: 0.5 }))), STATUS_OK);
+        assert_eq!(
+            g.bus_effect(&t, "set_bus_reverb", "ambience", Some(BusEffect::Reverb(Reverb { room_size: -1.0, damping: 9.0, mix: 0.5 }))),
+            STATUS_OK
+        );
         assert!(matches!(
             g.ops.last().unwrap().2,
             Op::BusEffect { bus, effect: Some(BusEffect::Reverb(p)) } if bus == Bus::new("ambience") && p.room_size == 0.0 && p.damping == 1.0
@@ -1883,7 +1728,11 @@ mod tests {
 
     #[test]
     fn queued_ops_reach_the_audio_resource() {
-        use crate::{commands::AudioCommand, mixer::{Mixer, MixerConfig}, ring};
+        use crate::{
+            commands::AudioCommand,
+            mixer::{Mixer, MixerConfig},
+            ring,
+        };
         let (tx, rx) = flume::unbounded();
         let (ev_tx, _ev_rx) = flume::unbounded();
         let mixer = Mixer::new(MixerConfig::default(), ev_tx);
@@ -1909,9 +1758,17 @@ mod tests {
             assert!(apply(&scripts, &audio, op));
         }
         let cmds: Vec<AudioCommand> = rx.try_iter().collect();
-        assert!(matches!(&cmds[0], AudioCommand::SetSpatial { voice, pan, gain } if *voice == VoiceId(7) && *pan == 1.0 && *gain < 1.0), "{cmds:?}");
-        assert!(matches!(&cmds[1], AudioCommand::SetBusEffect { bus, effect: Some(e) } if *bus == Bus::SFX && e.kind() == crate::EffectKind::LowPass), "{cmds:?}");
-        assert!(matches!(&cmds[2], AudioCommand::SetBusEffect { bus, effect: Some(e) } if *bus == Bus::MUSIC && e.kind() == crate::EffectKind::Reverb));
+        assert!(
+            matches!(&cmds[0], AudioCommand::SetSpatial { voice, pan, gain } if *voice == VoiceId(7) && *pan == 1.0 && *gain < 1.0),
+            "{cmds:?}"
+        );
+        assert!(
+            matches!(&cmds[1], AudioCommand::SetBusEffect { bus, effect: Some(e) } if *bus == Bus::SFX && e.kind() == crate::EffectKind::LowPass),
+            "{cmds:?}"
+        );
+        assert!(
+            matches!(&cmds[2], AudioCommand::SetBusEffect { bus, effect: Some(e) } if *bus == Bus::MUSIC && e.kind() == crate::EffectKind::Reverb)
+        );
         assert!(matches!(&cmds[3], AudioCommand::SetBusEffect { bus, effect: None } if *bus == Bus::MUSIC));
         assert_eq!(cmds.len(), 4);
         let _ = h;
@@ -1958,9 +1815,7 @@ mod tests {
         // play_tagged carries the scoped tag
         let h = g.play(&a, "play_tagged", "coin.ogg", 1.0, "sfx", Some("music"));
         assert!(h > 0);
-        let Op::Play { params, .. } = &g.ops.last().unwrap().2 else {
-            panic!("play op")
-        };
+        let Op::Play { params, .. } = &g.ops.last().unwrap().2 else { panic!("play op") };
         assert!(params.tags.contains(ta));
         assert!(!params.tags.contains(tg));
     }
@@ -2012,25 +1867,18 @@ mod tests {
         let scripts = AudioScripts::new();
         let (a, b) = (mod_who(10, "alpha"), mod_who(11, "beta"));
         let mut g = scripts.lock();
-        g.mod_clips
-            .insert((10, "secret.ogg".into()), Slot::Ready(ClipHandle(5)));
+        g.mod_clips.insert((10, "secret.ogg".into()), Slot::Ready(ClipHandle(5)));
         assert_eq!(g.play(&b, "play", "secret.ogg", 1.0, "sfx", None), neg(STATUS_NOT_FOUND));
         let h = g.play(&a, "play", "secret.ogg", 1.0, "sfx", None);
         assert!(h > 0);
-        assert!(matches!(
-            g.ops.last().unwrap().2,
-            Op::Play { clip: ClipRef::Ready(ClipHandle(5)), .. }
-        ));
+        assert!(matches!(g.ops.last().unwrap().2, Op::Play { clip: ClipRef::Ready(ClipHandle(5)), .. }));
         // a mod's asset shadows a game asset of the same path, for that mod only
         g.assets.insert("secret.ogg".into(), Arc::from(b"x".as_slice()));
         assert!(matches!(
             g.play(&b, "play", "secret.ogg", 1.0, "sfx", None),
             h if h > 0
         ));
-        assert!(matches!(
-            g.ops.last().unwrap().2,
-            Op::Play { clip: ClipRef::Shared(_), .. }
-        ));
+        assert!(matches!(g.ops.last().unwrap().2, Op::Play { clip: ClipRef::Shared(_), .. }));
     }
 
     #[test]
@@ -2053,11 +1901,7 @@ mod tests {
 
     #[test]
     fn registers_audio_namespace_event_and_host_functions() {
-        let mut engine = Engine::with_config(EngineConfig {
-            headless: true,
-            ..Default::default()
-        })
-        .expect("headless engine");
+        let mut engine = Engine::with_config(EngineConfig { headless: true, ..Default::default() }).expect("headless engine");
         let scripts = register(&mut engine).expect("audio scripting should register");
         scripts.add_asset("test.ogg", Arc::<[u8]>::from(b"test".as_slice()));
 
@@ -2085,10 +1929,7 @@ mod tests {
             "clear_bus_effect",
         ];
         for fn_name in names {
-            assert!(
-                index.function(NS, fn_name).is_some(),
-                "missing audio.{fn_name}"
-            );
+            assert!(index.function(NS, fn_name).is_some(), "missing audio.{fn_name}");
         }
         assert_eq!(names.len(), 18);
         assert!(engine.resources().get::<AudioScripts>().is_some());

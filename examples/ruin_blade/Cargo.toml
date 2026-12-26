@@ -1,6 +1,7 @@
 [package]
 name = "ruin_blade"
 version = "0.1.0"
+publish = false
 edition = "2024"
 
 [lib]
@@ -20,8 +21,26 @@ efeengine-core = { path = "../../crates/core" }
 efeengine-ui = { path = "../../crates/ui", default-features = false }
 efeengine-world-ui = { path = "../../crates/world-ui" }
 efeengine-audio = { path = "../../crates/audio" }
+efeengine-platform = { path = "../../crates/platform" }
+efeengine-sprite-shaders = { path = "../../crates/sprite-shaders" }
+efeengine-storage = { path = "../../crates/storage" }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+web-sys = { version = "0.3.107", features = ["Location", "MediaQueryList", "UrlSearchParams", "Window"] }
+
+[dev-dependencies]
+efeengine-project = { path = "../../crates/project" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+efeengine-shaders = { path = "../../crates/shaders", features = ["mods"] }
+efescript = { path = "../../crates/efescript" }
 
 [features]
 default = ["iced", "fallback"]
 iced = ["efeengine-ui/iced"]
 fallback = ["efeengine-ui/fallback"]
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"

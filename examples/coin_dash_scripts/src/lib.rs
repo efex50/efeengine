@@ -34,8 +34,8 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use efeengine_core::efevm::{ApiType, HostFn, HostOk};
+use efeengine_core::mods::LoadInput;
 use efeengine_core::prelude::*;
-use efeengine_core::mods::{LoadInput};
 use efeengine_core::scripting::{ModuleId, Script};
 
 pub const GAME: &str = "coin_dash_scripts";
@@ -244,10 +244,8 @@ pub fn spawn_scenery(engine: &mut Engine, game: &Game) {
     let tiles = game.texture("tiles").expect("tiles texture");
     let world = engine.world_mut();
     spawn_ground(world, tiles);
-    let camera = world.spawn((
-        Camera { zoom: ZOOM, clear_color: [0.02, 0.03, 0.05, 1.0], ..Camera::orthographic_2d() },
-        Transform::default(),
-    ));
+    let camera =
+        world.spawn((Camera { zoom: ZOOM, clear_color: [0.02, 0.03, 0.05, 1.0], ..Camera::orthographic_2d() }, Transform::default()));
     // the camera rig is completed by `spawn_actors`
     engine.insert_resource(CameraRig { camera, player: Entity::DANGLING, pos: Vec2::ZERO });
     engine.add_system(Stage::Update, follow_camera);
@@ -256,8 +254,7 @@ pub fn spawn_scenery(engine: &mut Engine, game: &Game) {
 /// The player, its shadow and the three enemies. With a loaded script module they get their
 /// `Script`s (`player_update`, `patrol_update`); without one they just stand there.
 pub fn spawn_actors(engine: &mut Engine, game: &Game, module: Option<ModuleId>) {
-    let (player_tex, enemy_tex, tiles) =
-        (game.texture("player").unwrap(), game.texture("enemy").unwrap(), game.texture("tiles").unwrap());
+    let (player_tex, enemy_tex, tiles) = (game.texture("player").unwrap(), game.texture("enemy").unwrap(), game.texture("tiles").unwrap());
     let world = engine.world_mut();
     let player = world.spawn((
         Player { invulnerable: 1.0 }, // a second of immunity at the start, as after a hit

@@ -15,30 +15,40 @@ mod api_engine;
 #[cfg(feature = "buke")]
 mod buke_api;
 #[cfg(feature = "buke")]
+mod buke_meta;
+#[cfg(feature = "buke")]
 pub mod buke_rt;
+#[cfg(feature = "buke")]
+mod buke_tasks;
 mod cache;
 mod components;
 mod host;
 mod load;
 mod mods;
+mod native;
 mod packages;
 mod provides;
+mod reload;
 #[cfg(feature = "buke")]
 mod repl;
-mod reload;
+#[cfg(not(target_family = "wasm"))]
+mod stamp;
 mod system;
 
 use std::collections::{HashSet, VecDeque};
 use std::fmt;
 use std::sync::Arc;
 
+use efeengine_platform::time::Instant;
 use efevm::{
-    Instance, Caller, HostFn, HostOk, HostRegistry, LinkError, LoadError as VmLoadError, EventDesc, RegistryError, Results, StructDesc, Args, Trap,
+    Args, Caller, EventDesc, HostFn, HostOk, HostRegistry, Instance, LinkError, LoadError as VmLoadError, RegistryError, Results,
+    StructDesc, Trap,
 };
 use hecs::World;
 
-pub use cache::{CacheConfig, CacheDir, CacheStats, ScriptCache, CACHE_FORMAT};
-pub use components::{component_name, parse_components, ModComponent, SpawnedBy};
+pub use cache::{CACHE_FORMAT, CacheConfig, CacheDir, CacheStats, STORE_PREFIX as CACHE_STORE_PREFIX, ScriptCache};
+pub use components::{ModComponent, SpawnedBy, component_name, parse_components};
+pub(crate) use host::ModuleSlot;
 pub use host::{LogLevel, LogLine, ScriptHost};
 #[cfg(not(target_family = "wasm"))]
 pub use load::DirSource;
@@ -46,9 +56,8 @@ pub use load::{AssetHandler, LoadError, LoadInput, Loaded, ModBody, ModItem, Mod
 pub use mods::ModOptions;
 pub use packages::{DefaultPolicy, Grant, LoadReport, ModError, ModPolicy, ModRequest, PackageInfo, Reloaded, UnloadReport};
 #[cfg(feature = "buke")]
-pub use repl::{LoadBukeError, ReplSession, DEFAULT_REPL_BUDGET, REPL_MODULE, RESET_COMMAND, RESET_MESSAGE};
+pub use repl::{DEFAULT_REPL_BUDGET, LoadBukeError, REPL_MODULE, RESET_COMMAND, RESET_MESSAGE, ReplSession};
 pub use system::Script;
-pub(crate) use host::ModuleSlot;
 
 // Send audit (docs/PARALLEL_SPEC.md 7.1): scripts run on worker threads, so these must stay
 // thread-safe. A `Rc`, `RefCell` or `Cell` added to any of them fails to compile here.
@@ -66,19 +75,11 @@ pub(crate) use system::{script_reload, script_system};
 
 /// A monotonic clock in seconds that advances even while the game is frozen (the in-game
 /// editor's Edit and Pause modes freeze game time, but hot reload must still notice file
-/// changes). `std::time::Instant` on native, `performance.now()` on wasm; the origin is
-/// arbitrary, only differences matter.
+/// changes). The origin is arbitrary, only differences matter.
 pub(crate) fn monotonic_now() -> f64 {
-    #[cfg(not(target_family = "wasm"))]
-    {
-        use std::sync::OnceLock;
-        static START: OnceLock<std::time::Instant> = OnceLock::new();
-        START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
-    }
-    #[cfg(target_family = "wasm")]
-    {
-        web_sys::window().and_then(|w| w.performance()).map(|p| p.now() / 1000.0).unwrap_or(0.0)
-    }
+    use std::sync::OnceLock;
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_secs_f64()
 }
 
 use crate::engine::config::{JitConfig, ScriptBackend};
@@ -148,10 +149,16 @@ impl std::error::Error for ScriptEventError {}
 pub enum ScriptError {
     Load(VmLoadError),
     /// Every problem `Imports::check_module` found.
-    Link { module: String, errors: Vec<LinkError> },
+    Link {
+        module: String,
+        errors: Vec<LinkError>,
+    },
     /// The module imports namespaces, or refers to events of namespaces, that its
     /// [`ModOptions::allowed`] list does not permit (its own namespace always is).
-    Disallowed { module: String, namespaces: Vec<String> },
+    Disallowed {
+        module: String,
+        namespaces: Vec<String>,
+    },
     /// Not a valid module name (identifier).
     InvalidName(String),
     /// A loaded module, or a namespace of another owner, already has this name.
@@ -162,12 +169,22 @@ pub enum ScriptError {
     /// A struct the module's interface copies from elsewhere is not in the registry with the
     /// same layout. `expected` describes the registered layout (or says it is not registered),
     /// `found` the module's copy.
-    StructMismatch { name: String, expected: String, found: String },
+    StructMismatch {
+        name: String,
+        expected: String,
+        found: String,
+    },
     /// Unload refused: loaded modules still depend on `module` (they import from its
     /// namespaces, refer to its events in section 14 or copy its structs).
-    Needed { module: String, by: Vec<String> },
+    Needed {
+        module: String,
+        by: Vec<String>,
+    },
     /// Hot reload refused, the old version keeps running.
-    ReloadRefused { module: String, reasons: Vec<String> },
+    ReloadRefused {
+        module: String,
+        reasons: Vec<String>,
+    },
     Registry(RegistryError),
     Io(String),
 }
@@ -192,14 +209,12 @@ impl fmt::Display for ScriptError {
             ScriptError::InvalidName(n) => write!(f, "`{n}` is not a valid module name (an identifier)"),
             ScriptError::NameTaken(n) => write!(f, "the name `{n}` is already used by a loaded module or another owner's namespace"),
             ScriptError::NoSuchModule(id) => write!(f, "no module with id {}", id.0),
-            ScriptError::NotAMod(n) => write!(
-                f,
-                "module `{n}` has an interface section (it provides functions), which only mods may have: load it with load_mod"
-            ),
-            ScriptError::StructMismatch { name, expected, found } => write!(
-                f,
-                "struct `{name}` differs from the registered layout: registered ({expected}), the module has ({found})"
-            ),
+            ScriptError::NotAMod(n) => {
+                write!(f, "module `{n}` has an interface section (it provides functions), which only mods may have: load it with load_mod")
+            }
+            ScriptError::StructMismatch { name, expected, found } => {
+                write!(f, "struct `{name}` differs from the registered layout: registered ({expected}), the module has ({found})")
+            }
             ScriptError::Needed { module, by } => write!(f, "module `{module}` is still needed by {}", by.join(", ")),
             ScriptError::ReloadRefused { module, reasons } => {
                 write!(f, "module `{module}` cannot be reloaded:")?;
@@ -269,6 +284,23 @@ pub struct ScriptStats {
     pub lanes: usize,
     /// Script events dropped over the per-frame cap.
     pub dropped_events: usize,
+    /// Native code reuse since the engine started, not only the last run.
+    pub code: CodeStats,
+}
+
+/// What the in-memory cache of native code did (all zero without feature `jit`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CodeStats {
+    /// Modules compiled.
+    pub compiles: u64,
+    /// Instances that got code (or a remembered refusal) without compiling.
+    pub hits: u64,
+    /// Modules the JIT refused; they run in the interpreter.
+    pub failures: u64,
+    pub evictions: u64,
+    /// Modules cached now, and their machine code bytes.
+    pub entries: usize,
+    pub code_bytes: usize,
 }
 
 /// The scripting runtime of an engine: the host registry (the API index), the host state and
@@ -293,6 +325,12 @@ pub struct Scripting {
     /// `TypeRegistry` copy shared with the snapshot, refreshed when the registry changes.
     types: Arc<TypeRegistry>,
     stats: ScriptStats,
+    /// Compiled modules, so a reload or a restart of the same bytes does not compile again.
+    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+    jit_cache: efevm_jit::CodeCache,
+    /// Ahead-of-time code the game registered (see [`register_aot`](Self::register_aot)).
+    #[cfg(all(feature = "aot", not(target_arch = "wasm32")))]
+    aot: Vec<&'static efevm_jit::AotModule>,
     history: VecDeque<LogLine>,
     pub(crate) policy: Box<dyn ModPolicy>,
     pub(crate) warned: HashSet<String>,
@@ -304,7 +342,7 @@ pub struct Scripting {
     pub(crate) committed: Vec<(ModuleId, usize)>,
     pub(crate) sources: Vec<Box<dyn ModSource>>,
     pub(crate) origins: Vec<packages::Origin>,
-    pub(crate) next_watch_check: f64,
+    pub(crate) next_watch_check: (f64, f64),
     /// `ScriptReloadPolicy::defer_init`: while true, a reloaded module's `init` stays pending
     /// (the script system skips it) until this becomes false. Set from the resource each frame.
     pub(crate) defer_init: bool,
@@ -333,6 +371,10 @@ impl Scripting {
             frame: None,
             types: Arc::new(TypeRegistry::new()),
             stats: ScriptStats::default(),
+            #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+            jit_cache: Default::default(),
+            #[cfg(all(feature = "aot", not(target_arch = "wasm32")))]
+            aot: Vec::new(),
             history: VecDeque::new(),
             policy: Box::new(DefaultPolicy),
             warned: HashSet::new(),
@@ -342,7 +384,7 @@ impl Scripting {
             committed: Vec::new(),
             sources: Vec::new(),
             origins: Vec::new(),
-            next_watch_check: 0.0,
+            next_watch_check: (0.0, 0.0),
             defer_init: false,
             stash: Default::default(),
             migrations: Vec::new(),
@@ -359,13 +401,7 @@ impl Scripting {
     pub fn set_backend(&mut self, backend: ScriptBackend, jit: JitConfig) {
         self.backend = backend;
         self.jit_cfg = jit;
-        for i in 0..self.modules.len() {
-            let Some(mut inst) = self.modules[i].instance.take() else { continue };
-            inst.set_backend(None);
-            let (name, may) = (self.modules[i].name.clone(), self.modules[i].jit);
-            self.attach_backend(&mut inst, &name, may);
-            self.modules[i].instance = Some(inst);
-        }
+        self.reattach();
     }
 
     /// The JIT settings in effect (the ones last given to [`Scripting::set_backend`]).
@@ -382,34 +418,6 @@ impl Scripting {
     /// when its mod has no `jit` grant, or when the interpreter was chosen or the compile failed).
     pub fn runs_on_jit(&self, id: ModuleId) -> bool {
         self.modules.get(id.0 as usize).and_then(|m| m.instance.as_ref()).is_some_and(|i| i.has_backend())
-    }
-
-    /// Install (or leave out) the JIT on a fresh instance, following [`ScriptBackend`].
-    /// `may_jit` is false for a mod without a grant. Never fails: a module that does not
-    /// compile keeps the interpreter.
-    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
-    pub(crate) fn attach_backend(&mut self, inst: &mut Instance<ScriptHost>, name: &str, may_jit: bool) {
-        if self.backend == ScriptBackend::Interpreter || !may_jit {
-            return;
-        }
-        let opts = efevm_jit::JitOptions {
-            opt_level: if self.jit_cfg.optimize { efevm_jit::OptLevel::Speed } else { efevm_jit::OptLevel::None },
-            max_native_stack: self.jit_cfg.max_native_stack,
-            ..efevm_jit::JitOptions::default()
-        };
-        if let Err(e) = efevm_jit::enable(inst, &opts) {
-            self.log(LogLevel::Warn, format!("[{name}] the JIT could not compile the module, running it in the interpreter: {e}"));
-        }
-    }
-
-    #[cfg(not(all(feature = "jit", not(target_arch = "wasm32"))))]
-    pub(crate) fn attach_backend(&mut self, _inst: &mut Instance<ScriptHost>, _name: &str, may_jit: bool) {
-        if self.backend == ScriptBackend::Jit && may_jit {
-            self.warn_once(
-                "jit-unavailable".to_string(),
-                "ScriptBackend::Jit was requested but the JIT is not compiled in (feature `jit`, native only): scripts run in the interpreter".to_string(),
-            );
-        }
     }
 
     /// Whether the game may still register API (host functions, events, types, plugins): true
@@ -502,7 +510,21 @@ impl Scripting {
     /// What the most recent run of scripts (one frame, or one `init` pass outside a frame) did:
     /// write conflicts, spawn pool overflows, lanes and dropped events.
     pub fn stats(&self) -> ScriptStats {
-        self.stats
+        #[allow(unused_mut)]
+        let mut stats = self.stats;
+        #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+        {
+            let c = self.jit_cache.stats();
+            stats.code = CodeStats {
+                compiles: c.compiles,
+                hits: c.hits,
+                failures: c.failures,
+                evictions: c.evictions,
+                entries: c.entries,
+                code_bytes: c.code_bytes,
+            };
+        }
+        stats
     }
 
     /// Put a struct or component layout in the index (called by `Engine::register_*`).
@@ -599,7 +621,15 @@ impl Scripting {
     }
 
     /// Move the world and this frame's data into the snapshot the lanes will share.
-    pub(crate) fn enter(&mut self, world: &mut World, types: &TypeRegistry, time: &Time, input: &InputState, events: Vec<ScriptEvent>, events_to: Vec<(u32, ScriptEvent)>) {
+    pub(crate) fn enter(
+        &mut self,
+        world: &mut World,
+        types: &TypeRegistry,
+        time: &Time,
+        input: &InputState,
+        events: Vec<ScriptEvent>,
+        events_to: Vec<(u32, ScriptEvent)>,
+    ) {
         let event_sizes = self
             .registry
             .events()
@@ -646,8 +676,8 @@ impl Scripting {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::config::EngineConfig;
     use crate::Engine;
+    use crate::engine::config::EngineConfig;
     use efevm::{FuncType, FunctionBuilder, ModuleBuilder, ValType};
 
     /// A module that is running cannot be entered again (here through a game host function

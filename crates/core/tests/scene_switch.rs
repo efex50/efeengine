@@ -23,10 +23,10 @@ fn engine() -> (Engine, Log) {
     let l = log.clone();
     e.add_system(Stage::Update, move |ctx| {
         let mut l = l.lock().unwrap();
-        for ev in ctx.events::<SceneUnloaded>().iter() {
+        for ev in ctx.events::<SceneUnloaded>() {
             l.push(format!("{} unloaded {}", ev.seq, ev.name));
         }
-        for ev in ctx.events::<SceneLoaded>().iter() {
+        for ev in ctx.events::<SceneLoaded>() {
             l.push(format!("{} loaded {}", ev.seq, ev.name));
         }
     })
@@ -35,7 +35,13 @@ fn engine() -> (Engine, Log) {
 }
 
 fn scene(name: &str, systems: &[&str], coins: &[i32]) -> Scene {
-    let mut s = Scene { format: 1, name: name.into(), requires: vec![], systems: systems.iter().map(|s| s.to_string()).collect(), entities: vec![] };
+    let mut s = Scene {
+        format: 1,
+        name: name.into(),
+        requires: vec![],
+        systems: systems.iter().map(|s| s.to_string()).collect(),
+        entities: vec![],
+    };
     let text = coins.iter().map(|v| format!("(components: {{ \"Coin\": {{ \"value\": {v} }} }})")).collect::<Vec<_>>().join(",");
     let full = format!("Scene(format: 1, name: \"{name}\", entities: [{text}])");
     s.entities = Scene::from_ron(&full).unwrap().entities;
@@ -44,7 +50,7 @@ fn scene(name: &str, systems: &[&str], coins: &[i32]) -> Scene {
 
 fn coins(e: &Engine) -> Vec<i32> {
     let mut v: Vec<i32> = e.world().query::<&Coin>().iter().map(|c| c.value).collect();
-    v.sort();
+    v.sort_unstable();
     v
 }
 

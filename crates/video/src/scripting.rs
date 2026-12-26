@@ -26,7 +26,7 @@
 //!   (`texture`, `pause`, `resume`, `seek`, `stop`) players it started. A handle of another
 //!   module is `STATUS_BAD_HANDLE`, exactly like one that does not exist, so a mod cannot probe
 //!   for other modules' players.
-//! * A **game script** (trusted) can also load relative/native paths on non-wasm targets, has no
+//! * A **game script** (trusted) can also load relative/native paths on non-wasm targets (at most 512 MiB a file), has no
 //!   player or operation limit, and can control any active script player.
 //! * Paths are at most 256 bytes, non-empty, without NUL; seek times are finite and `>= 0`
 //!   (`STATUS_BAD_ARG`). There are no volume arguments: sound goes through the audio crate.
@@ -51,9 +51,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use efeengine_core::ecs::Resources;
 use efeengine_core::efemod::Manifest;
-use efeengine_core::efevm::{
-    ApiType as T, Caller, EventDesc, FieldDesc, HostFn, HostOk, Prim, StructDesc, Trap,
-};
+use efeengine_core::efevm::{ApiType as T, Caller, EventDesc, FieldDesc, HostFn, HostOk, Prim, StructDesc, Trap};
 use efeengine_core::mods::AssetHandler;
 use efeengine_core::prelude::*;
 use efeengine_core::scripting::{LogLevel, ModuleId, ScriptHost};
@@ -76,6 +74,9 @@ const MAX_OPS_PER_FRAME: usize = 256;
 /// Queued operations all mods together may issue per frame.
 const MAX_QUEUED_OPS: usize = 16_384;
 const MAX_PATH_BYTES: usize = 256;
+/// Largest video a game script may load from a native path.
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_NATIVE_VIDEO_BYTES: u64 = 512 << 20;
 
 /// Status codes returned by `video.*` host functions (`0` is ok; creating functions return `-code`).
 pub const STATUS_OK: i32 = 0;
@@ -116,38 +117,18 @@ struct ModState {
 
 impl ModState {
     fn new(name: &str) -> Self {
-        Self {
-            name: name.to_string(),
-            next_local: 1,
-            assets: HashMap::new(),
-            logged: Vec::new(),
-        }
+        Self { name: name.to_string(), next_local: 1, assets: HashMap::new(), logged: Vec::new() }
     }
 }
 
 #[derive(Clone, Debug)]
 enum Op {
-    Play {
-        handle: i64,
-        bytes: Arc<[u8]>,
-        looping: bool,
-    },
-    Pause {
-        handle: i64,
-    },
-    Resume {
-        handle: i64,
-    },
-    Seek {
-        handle: i64,
-        secs: f64,
-    },
-    Stop {
-        handle: i64,
-    },
-    Skip {
-        handle: i64,
-    },
+    Play { handle: i64, bytes: Arc<[u8]>, looping: bool },
+    Pause { handle: i64 },
+    Resume { handle: i64 },
+    Seek { handle: i64, secs: f64 },
+    Stop { handle: i64 },
+    Skip { handle: i64 },
 }
 
 struct Inner {
@@ -200,11 +181,7 @@ fn split_handle(handle: i64) -> Option<(u32, u32)> {
     }
     let hi = (handle as u64) >> 32;
     let lo = handle as u64 as u32;
-    if hi == 0 || lo == 0 {
-        None
-    } else {
-        Some((hi as u32 - 1, lo))
-    }
+    if hi == 0 || lo == 0 { None } else { Some((hi as u32 - 1, lo)) }
 }
 
 impl Inner {
@@ -216,38 +193,22 @@ impl Inner {
         if self.violations.len() >= MAX_VIOLATIONS {
             self.violations.remove(0);
         }
-        self.violations.push(Violation {
-            module: w.name.clone(),
-            function,
-            status,
-        });
+        self.violations.push(Violation { module: w.name.clone(), function, status });
         let st = self.mod_state(w.id, &w.name);
         if !st.logged.contains(&(function, status)) {
             st.logged.push((function, status));
-            self.pending_logs.push(format!(
-                "[{}] {NS}.{function} refused (status {status}); further identical refusals are not logged",
-                w.name
-            ));
+            self.pending_logs
+                .push(format!("[{}] {NS}.{function} refused (status {status}); further identical refusals are not logged", w.name));
         }
         status
     }
 
     fn limit_for(&self, w: &Who) -> usize {
-        if w.trusted {
-            usize::MAX
-        } else {
-            self.mod_player_limits
-                .get(&w.name)
-                .copied()
-                .unwrap_or(self.mod_player_limit)
-        }
+        if w.trusted { usize::MAX } else { self.mod_player_limits.get(&w.name).copied().unwrap_or(self.mod_player_limit) }
     }
 
     fn active_count(&self, module: u32) -> usize {
-        self.players
-            .values()
-            .filter(|p| !p.stopped && p.owner_module == module)
-            .count()
+        self.players.values().filter(|p| !p.stopped && p.owner_module == module).count()
     }
 
     fn resolve_bytes(&self, w: &Who, path: &str) -> Option<Arc<[u8]>> {
@@ -259,38 +220,23 @@ impl Inner {
         }
         if w.trusted {
             #[cfg(not(target_arch = "wasm32"))]
-            if let Ok(bytes) = std::fs::read(path) {
-                return Some(Arc::from(bytes));
+            match efeengine_platform::fs::native::read(path.as_ref(), MAX_NATIVE_VIDEO_BYTES) {
+                Ok(bytes) => return Some(bytes),
+                Err(e) if e.kind == efeengine_platform::ErrorKind::TooLarge => global_warn(&format!("[video] {e}")),
+                Err(_) => {}
             }
         }
         None
     }
 
-    fn lookup(
-        &mut self,
-        w: &Who,
-        function: &'static str,
-        handle: i64,
-    ) -> Result<&PlayerRecord, i32> {
+    fn lookup(&mut self, w: &Who, function: &'static str, handle: i64) -> Result<&PlayerRecord, i32> {
         let valid = split_handle(handle).is_some();
-        let state = if valid {
-            self.players
-                .get(&handle)
-                .filter(|p| !p.stopped)
-                .map(|p| p.owner_module)
-        } else {
-            None
-        };
+        let state = if valid { self.players.get(&handle).filter(|p| !p.stopped).map(|p| p.owner_module) } else { None };
         match state {
             None => Err(self.deny(w, function, STATUS_BAD_HANDLE)),
             // A foreign handle looks exactly like a missing one.
-            Some(owner) if owner != w.id && !w.trusted => {
-                Err(self.deny(w, function, STATUS_BAD_HANDLE))
-            }
-            Some(_) => Ok(self
-                .players
-                .get(&handle)
-                .expect("player record verified above")),
+            Some(owner) if owner != w.id && !w.trusted => Err(self.deny(w, function, STATUS_BAD_HANDLE)),
+            Some(_) => Ok(self.players.get(&handle).expect("player record verified above")),
         }
     }
 
@@ -346,23 +292,8 @@ impl Inner {
         let st = self.mod_state(w.id, &w.name);
         let local = std::mem::replace(&mut st.next_local, next);
         let handle = handle_of(w.id, local);
-        self.players.insert(
-            handle,
-            PlayerRecord {
-                owner_module: w.id,
-                player_id: None,
-                texture: TextureHandle::NONE,
-                stopped: false,
-            },
-        );
-        self.push(
-            w,
-            Op::Play {
-                handle,
-                bytes,
-                looping,
-            },
-        );
+        self.players.insert(handle, PlayerRecord { owner_module: w.id, player_id: None, texture: TextureHandle::NONE, stopped: false });
+        self.push(w, Op::Play { handle, bytes, looping });
         handle
     }
 
@@ -460,9 +391,7 @@ impl Default for VideoScripts {
 
 impl VideoScripts {
     pub fn new() -> Self {
-        Self {
-            shared: Arc::new(Mutex::new(Inner::new())),
-        }
+        Self { shared: Arc::new(Mutex::new(Inner::new())) }
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -482,19 +411,13 @@ impl VideoScripts {
 
     /// Overrides the active player limit for a single mod by module name.
     pub fn set_mod_player_limit_for(&self, module: &str, limit: usize) {
-        self.lock()
-            .mod_player_limits
-            .insert(module.to_string(), limit);
+        self.lock().mod_player_limits.insert(module.to_string(), limit);
     }
 
     /// Number of active (non-stopped) script players currently owned by `module`.
     pub fn active_players_of(&self, module: &str) -> usize {
         let g = self.lock();
-        g.mods
-            .iter()
-            .filter(|(_, st)| st.name == module)
-            .map(|(id, _)| g.active_count(*id))
-            .sum()
+        g.mods.iter().filter(|(_, st)| st.name == module).map(|(id, _)| g.active_count(*id)).sum()
     }
 
     /// Recent violations recorded for diagnostics and tests (up to 64, oldest first).
@@ -517,19 +440,10 @@ impl AssetHandler for VideoAssetHandler {
     }
 
     fn check(&mut self, _m: &Manifest, path: &str, bytes: &[u8]) -> Result<(), String> {
-        WebmFile::parse(Arc::from(bytes))
-            .map(|_| ())
-            .map_err(|e| format!("{path} is not a usable WebM video: {e}"))
+        WebmFile::parse(Arc::from(bytes)).map(|_| ()).map_err(|e| format!("{path} is not a usable WebM video: {e}"))
     }
 
-    fn commit(
-        &mut self,
-        id: ModuleId,
-        m: &Manifest,
-        path: &str,
-        bytes: &[u8],
-        _res: &mut Resources,
-    ) {
+    fn commit(&mut self, id: ModuleId, m: &Manifest, path: &str, bytes: &[u8], _res: &mut Resources) {
         let mut g = self.shared.lock().unwrap_or_else(|e| e.into_inner());
         let st = g.mod_state(id.0, &m.id);
         st.assets.insert(path.to_string(), Arc::from(bytes));
@@ -545,22 +459,12 @@ impl AssetHandler for VideoAssetHandler {
 
 fn who(c: &mut Caller<'_, ScriptHost>) -> Result<Who, Trap> {
     let h = c.host();
-    let id = h
-        .current_module()
-        .ok_or_else(|| Trap::Host("video: called outside a module".into()))?;
+    let id = h.current_module().ok_or_else(|| Trap::Host("video: called outside a module".into()))?;
     let name = h.module_name(id).unwrap_or("?").to_string();
-    Ok(Who {
-        id: id.0,
-        name,
-        trusted: !h.is_mod(id),
-    })
+    Ok(Who { id: id.0, name, trusted: !h.is_mod(id) })
 }
 
-fn run<R>(
-    c: &mut Caller<'_, ScriptHost>,
-    shared: &Arc<Mutex<Inner>>,
-    f: impl FnOnce(&mut Inner, &Who) -> R,
-) -> Result<R, Trap> {
+fn run<R>(c: &mut Caller<'_, ScriptHost>, shared: &Arc<Mutex<Inner>>, f: impl FnOnce(&mut Inner, &Who) -> R) -> Result<R, Trap> {
     let w = who(c)?;
     let (res, logs) = {
         let mut g = shared.lock().unwrap_or_else(|e| e.into_inner());
@@ -577,16 +481,12 @@ fn run<R>(
 /// asset handler. Inserts [`VideoScripts`] as an engine resource and returns it.
 pub(crate) fn register(engine: &mut Engine) -> Option<VideoScripts> {
     if !engine.api_open() {
-        global_warn(
-            "[video] scripting API not registered: API registration is closed (add VideoPlugin before the game loop starts)",
-        );
+        global_warn("[video] scripting API not registered: API registration is closed (add VideoPlugin before the game loop starts)");
         return None;
     }
     match register_all(engine) {
         Ok(scripts) => {
-            engine.add_asset_handler(VideoAssetHandler {
-                shared: scripts.shared.clone(),
-            });
+            engine.add_asset_handler(VideoAssetHandler { shared: scripts.shared.clone() });
             // A script must not forge `video.finished` (it carries other modules' handles).
             engine.scripting_mut().set_host_only_event("video.finished");
             engine.insert_resource(scripts.clone());
@@ -600,8 +500,7 @@ pub(crate) fn register(engine: &mut Engine) -> Option<VideoScripts> {
 }
 
 fn register_all(engine: &mut Engine) -> Result<VideoScripts, String> {
-    let map_err =
-        |r: Result<(), efeengine_core::efevm::RegistryError>| r.map_err(|e| e.to_string());
+    let map_err = |r: Result<(), efeengine_core::efevm::RegistryError>| r.map_err(|e| e.to_string());
     let shared = Arc::new(Mutex::new(Inner::new()));
 
     map_err(engine.define_namespace(
@@ -615,20 +514,13 @@ fn register_all(engine: &mut Engine) -> Result<VideoScripts, String> {
         .register_struct(
             StructDesc::new(FINISHED_STRUCT, FINISHED_SIZE as u32, 8)
                 .doc("Payload of video.finished: a non-looping video player reached the end.")
-                .field(
-                    FieldDesc::new("player", 0, Prim::I64, 1)
-                        .with_doc("The player handle returned by video.play."),
-                ),
+                .field(FieldDesc::new("player", 0, Prim::I64, 1).with_doc("The player handle returned by video.play.")),
         )
         .map_err(|e| e.to_string())?;
 
-    map_err(
-        engine.register_event(
-            EventDesc::new(NS, "finished")
-                .payload(FINISHED_STRUCT)
-                .doc("Emitted when a non-looping script video player finishes playback."),
-        ),
-    )?;
+    map_err(engine.register_event(
+        EventDesc::new(NS, "finished").payload(FINISHED_STRUCT).doc("Emitted when a non-looping script video player finishes playback."),
+    ))?;
 
     map_err(
         engine.register_event(
@@ -675,10 +567,7 @@ fn register_all(engine: &mut Engine) -> Result<VideoScripts, String> {
 
     let s = shared.clone();
     reg!(
-        HostFn::new(NS, "pause")
-            .doc("Pause `player`. Returns status code.")
-            .param("player", T::I64)
-            .result("status", T::I32),
+        HostFn::new(NS, "pause").doc("Pause `player`. Returns status code.").param("player", T::I64).result("status", T::I32),
         move |c, a, r| {
             let h = a.i64(0)?;
             let st = run(c, &s, |g, w| g.pause(w, h))?;
@@ -689,10 +578,7 @@ fn register_all(engine: &mut Engine) -> Result<VideoScripts, String> {
 
     let s = shared.clone();
     reg!(
-        HostFn::new(NS, "resume")
-            .doc("Resume `player`. Returns status code.")
-            .param("player", T::I64)
-            .result("status", T::I32),
+        HostFn::new(NS, "resume").doc("Resume `player`. Returns status code.").param("player", T::I64).result("status", T::I32),
         move |c, a, r| {
             let h = a.i64(0)?;
             let st = run(c, &s, |g, w| g.resume(w, h))?;
@@ -718,10 +604,7 @@ fn register_all(engine: &mut Engine) -> Result<VideoScripts, String> {
 
     let s = shared.clone();
     reg!(
-        HostFn::new(NS, "stop")
-            .doc("Stop and release `player`. Returns status code.")
-            .param("player", T::I64)
-            .result("status", T::I32),
+        HostFn::new(NS, "stop").doc("Stop and release `player`. Returns status code.").param("player", T::I64).result("status", T::I32),
         move |c, a, r| {
             let h = a.i64(0)?;
             let st = run(c, &s, |g, w| g.stop(w, h))?;
@@ -760,24 +643,14 @@ pub(crate) fn pump(
         let mut g = scripts.lock();
         g.begin_frame();
 
-        let gone: Vec<u32> = g
-            .mods
-            .keys()
-            .copied()
-            .filter(|&m| !cx.scripting.is_loaded(ModuleId(m)))
-            .collect();
+        let gone: Vec<u32> = g.mods.keys().copied().filter(|&m| !cx.scripting.is_loaded(ModuleId(m))).collect();
         let mut pids_to_stop = Vec::new();
         for m in &gone {
             g.mods.remove(m);
         }
         if !gone.is_empty() {
             g.ops.retain(|(om, _, _)| !gone.contains(om));
-            let dead_handles: Vec<i64> = g
-                .players
-                .iter()
-                .filter(|(_, rec)| gone.contains(&rec.owner_module))
-                .map(|(&h, _)| h)
-                .collect();
+            let dead_handles: Vec<i64> = g.players.iter().filter(|(_, rec)| gone.contains(&rec.owner_module)).map(|(&h, _)| h).collect();
             for h in dead_handles {
                 if let Some(rec) = g.players.remove(&h)
                     && let Some(pid) = rec.player_id
@@ -800,11 +673,7 @@ pub(crate) fn pump(
 
     for (_, _, op) in ops {
         match op {
-            Op::Play {
-                handle,
-                bytes,
-                looping,
-            } => match videos.add_bytes(bytes) {
+            Op::Play { handle, bytes, looping } => match videos.add_bytes(bytes) {
                 Ok(vh) => {
                     let pid = videos.play(vh, PlayVideo::new().looping(looping));
                     let tex = videos.texture(pid);
@@ -822,39 +691,25 @@ pub(crate) fn pump(
                     }
                 }
                 Err(err) => {
-                    global_warn(&format!(
-                        "[video] failed to start script player {handle}: {err}"
-                    ));
+                    global_warn(&format!("[video] failed to start script player {handle}: {err}"));
                     let mut g = scripts.lock();
                     g.players.remove(&handle);
                 }
             },
             Op::Pause { handle } => {
-                let pid = scripts
-                    .lock()
-                    .players
-                    .get(&handle)
-                    .and_then(|r| r.player_id);
+                let pid = scripts.lock().players.get(&handle).and_then(|r| r.player_id);
                 if let Some(pid) = pid {
                     videos.pause(pid);
                 }
             }
             Op::Resume { handle } => {
-                let pid = scripts
-                    .lock()
-                    .players
-                    .get(&handle)
-                    .and_then(|r| r.player_id);
+                let pid = scripts.lock().players.get(&handle).and_then(|r| r.player_id);
                 if let Some(pid) = pid {
                     videos.resume(pid);
                 }
             }
             Op::Seek { handle, secs } => {
-                let pid = scripts
-                    .lock()
-                    .players
-                    .get(&handle)
-                    .and_then(|r| r.player_id);
+                let pid = scripts.lock().players.get(&handle).and_then(|r| r.player_id);
                 if let Some(pid) = pid {
                     videos.seek(pid, secs);
                 }
@@ -896,17 +751,8 @@ pub(crate) fn pump(
     let mut script_events = Vec::new();
     {
         let mut g = scripts.lock();
-        let active_pids: Vec<(i64, PlayerId)> = g
-            .players
-            .iter()
-            .filter_map(|(&h, rec)| {
-                if !rec.stopped {
-                    rec.player_id.map(|pid| (h, pid))
-                } else {
-                    None
-                }
-            })
-            .collect();
+        let active_pids: Vec<(i64, PlayerId)> =
+            g.players.iter().filter_map(|(&h, rec)| if rec.stopped { None } else { rec.player_id.map(|pid| (h, pid)) }).collect();
         for (h, pid) in active_pids {
             let tex = videos.texture(pid);
             if !tex.is_none()
@@ -939,11 +785,7 @@ pub(crate) fn pump(
     }
 
     for (module, handle, name) in script_events {
-        if let Err(e) = cx.send_script_event_to(
-            ModuleId(module),
-            &format!("{NS}.{name}"),
-            &handle.to_le_bytes(),
-        ) {
+        if let Err(e) = cx.send_script_event_to(ModuleId(module), &format!("{NS}.{name}"), &handle.to_le_bytes()) {
             global_warn(&format!("[video] video.{name} not sent: {e}"));
         }
     }
@@ -954,19 +796,29 @@ mod tests {
     use super::*;
 
     fn mod_who(id: u32, name: &str) -> Who {
-        Who {
-            id,
-            name: name.to_string(),
-            trusted: false,
-        }
+        Who { id, name: name.to_string(), trusted: false }
     }
 
     fn trusted_who(id: u32, name: &str) -> Who {
-        Who {
-            id,
-            name: name.to_string(),
-            trusted: true,
-        }
+        Who { id, name: name.to_string(), trusted: true }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn native_paths_load_for_trusted_scripts_within_the_size_limit() {
+        let dir = std::env::temp_dir().join(format!("efe-video-native-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (ok, big) = (dir.join("ok.webm"), dir.join("big.webm"));
+        std::fs::write(&ok, b"bytes").unwrap();
+        std::fs::File::create(&big).unwrap().set_len(MAX_NATIVE_VIDEO_BYTES + 1).unwrap(); // sparse
+        let (ok, big) = (ok.to_str().unwrap(), big.to_str().unwrap());
+
+        let scripts = VideoScripts::new();
+        let g = scripts.lock();
+        assert!(g.resolve_bytes(&mod_who(0, "mod_a"), ok).is_none());
+        assert_eq!(g.resolve_bytes(&trusted_who(1, "game"), ok).as_deref(), Some(b"bytes".as_slice()));
+        assert!(g.resolve_bytes(&trusted_who(1, "game"), big).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -1114,12 +966,9 @@ mod tests {
 
         {
             let mut g = scripts.lock();
-            g.mod_state(10, "alpha").assets.insert(
-                "secret.webm".into(),
-                Arc::<[u8]>::from(b"alpha-bytes".as_slice()),
-            );
+            g.mod_state(10, "alpha").assets.insert("secret.webm".into(), Arc::<[u8]>::from(b"alpha-bytes".as_slice()));
 
-            assert!(g.play(&mod_b, "secret.webm", false) == -(STATUS_NOT_FOUND as i64));
+            assert_eq!(g.play(&mod_b, "secret.webm", false), -(STATUS_NOT_FOUND as i64));
             assert!(g.play(&mod_a, "secret.webm", false) > 0);
         }
     }
@@ -1234,11 +1083,7 @@ mod tests {
 
     #[test]
     fn registers_video_namespace_event_and_host_functions() {
-        let mut engine = Engine::with_config(EngineConfig {
-            headless: true,
-            ..Default::default()
-        })
-        .expect("headless engine");
+        let mut engine = Engine::with_config(EngineConfig { headless: true, ..Default::default() }).expect("headless engine");
         let scripts = register(&mut engine).expect("video scripting should register");
         scripts.add_asset("test.webm", Arc::<[u8]>::from(b"test".as_slice()));
 
@@ -1247,10 +1092,7 @@ mod tests {
         assert!(index.event(NS, "finished").is_some());
         assert!(index.event(NS, "skipped").is_some());
         for fn_name in ["play", "texture", "pause", "resume", "seek", "stop", "skip"] {
-            assert!(
-                index.function(NS, fn_name).is_some(),
-                "missing video.{fn_name}"
-            );
+            assert!(index.function(NS, fn_name).is_some(), "missing video.{fn_name}");
         }
         assert!(engine.resources().get::<VideoScripts>().is_some());
     }

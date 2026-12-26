@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::Component;
 use std::path::Path;
 
-use efemod::manifest::Permissions;
+use efemod::manifest::{Permissions, ShaderPermissions};
 use efemod::{Manifest, ReadLimits, Version, VersionReq};
 use efevm::api::json::Value;
 use efevm::api::ApiIndex;
@@ -118,7 +118,12 @@ fn get_strs(t: &Table, key: &str, table: &str) -> Result<Option<Vec<String>>, St
             .iter()
             .map(|v| match v {
                 toml::Value::String(s) => Ok(s.clone()),
-                _ => Err(format!("mod.toml: `{key}` in [{table}] must be an array of strings")),
+                toml::Value::Integer(_)
+                | toml::Value::Float(_)
+                | toml::Value::Boolean(_)
+                | toml::Value::Datetime(_)
+                | toml::Value::Array(_)
+                | toml::Value::Table(_) => Err(format!("mod.toml: `{key}` in [{table}] must be an array of strings")),
             })
             .collect::<Result<Vec<_>, _>>()
             .map(Some),
@@ -145,14 +150,12 @@ fn toml_to_json(v: &toml::Value, path: &str) -> Result<Value, String> {
         toml::Value::Float(_) => return Err(format!("mod.toml: `{path}` in [meta] is not a finite number")),
         toml::Value::Boolean(b) => Value::Bool(*b),
         toml::Value::Datetime(d) => Value::Str(d.to_string()),
-        toml::Value::Array(a) => Value::Arr(
-            a.iter().enumerate().map(|(i, x)| toml_to_json(x, &format!("{path}[{i}]"))).collect::<Result<_, _>>()?,
-        ),
-        toml::Value::Table(t) => Value::Obj(
-            t.iter()
-                .map(|(k, x)| Ok((k.clone(), toml_to_json(x, &format!("{path}.{k}"))?)))
-                .collect::<Result<_, String>>()?,
-        ),
+        toml::Value::Array(a) => {
+            Value::Arr(a.iter().enumerate().map(|(i, x)| toml_to_json(x, &format!("{path}[{i}]"))).collect::<Result<_, _>>()?)
+        }
+        toml::Value::Table(t) => {
+            Value::Obj(t.iter().map(|(k, x)| Ok((k.clone(), toml_to_json(x, &format!("{path}.{k}"))?))).collect::<Result<_, String>>()?)
+        }
     })
 }
 
@@ -241,6 +244,27 @@ fn parse_provide_events(root: &Table) -> Result<Vec<ProvideEventToml>, String> {
     Ok(out)
 }
 
+fn parse_shader_permissions(p: &Table) -> Result<ShaderPermissions, String> {
+    let Some(val) = p.get("shader") else { return Ok(ShaderPermissions::default()) };
+    let toml::Value::Table(s) = val else {
+        return Err("mod.toml: `shader` in [permissions] must be a table".to_string());
+    };
+    no_unknown(s, &["vertex", "fragment", "compute", "loops"], "permissions.shader")?;
+    let get_bool = |key: &str| -> Result<bool, String> {
+        match s.get(key) {
+            None => Ok(false),
+            Some(toml::Value::Boolean(b)) => Ok(*b),
+            Some(_) => Err(format!("mod.toml: `{key}` in [permissions.shader] must be a boolean")),
+        }
+    };
+    Ok(ShaderPermissions {
+        vertex: get_bool("vertex")?,
+        fragment: get_bool("fragment")?,
+        compute: get_bool("compute")?,
+        loops: get_bool("loops")?,
+    })
+}
+
 /// Parses `mod.toml`. Unknown keys and tables are errors naming the key. The manifest part
 /// is not validated here (`pack_dir` does that); only types and versions are checked.
 pub fn read_mod_toml(text: &str) -> Result<ModToml, String> {
@@ -279,16 +303,16 @@ pub fn read_mod_toml(text: &str) -> Result<ModToml, String> {
     }
 
     if let Some(p) = get_table(&root, "permissions")? {
-        no_unknown(p, &["namespaces", "budget", "memory_pages"], "permissions")?;
+        no_unknown(p, &["namespaces", "budget", "memory_pages", "shader"], "permissions")?;
         let namespaces = get_strs(p, "namespaces", "permissions")?.unwrap_or_default();
         let mut perms = Permissions { namespaces, ..Permissions::default() };
         if let Some(n) = get_int(p, "budget", "permissions")? {
-            perms.budget =
-                Some(u64::try_from(n).map_err(|_| "mod.toml: `budget` in [permissions] is out of range".to_string())?);
+            perms.budget = Some(u64::try_from(n).map_err(|_| "mod.toml: `budget` in [permissions] is out of range".to_string())?);
         }
         if let Some(n) = get_int(p, "memory_pages", "permissions")? {
             perms.memory_pages = Some(to_u32(n, "memory_pages", "permissions")?);
         }
+        perms.shader = parse_shader_permissions(p)?;
         manifest.permissions = perms;
     }
 
@@ -304,7 +328,7 @@ pub fn read_mod_toml(text: &str) -> Result<ModToml, String> {
             build.entry = e;
         }
         if let Some(w) = wasm {
-            build.entry = w.clone();
+            build.entry.clone_from(&w);
             build.wasm = Some(w);
         }
         if let Some(n) = get_int(b, "scratch", "build")? {
@@ -331,13 +355,11 @@ pub fn inside(path: &str, what: &str) -> Result<Vec<String>, String> {
     for c in Path::new(path).components() {
         match c {
             Component::Normal(s) => {
-                segs.push(s.to_str().ok_or_else(|| format!("[build] {what}: `{path}` is not valid UTF-8"))?.to_string())
+                segs.push(s.to_str().ok_or_else(|| format!("[build] {what}: `{path}` is not valid UTF-8"))?.to_string());
             }
             Component::CurDir => {}
-            _ => {
-                return Err(format!(
-                    "[build] {what}: `{path}` must stay inside the mod folder (no absolute path, no `..`)"
-                ))
+            Component::Prefix(_) | Component::RootDir | Component::ParentDir => {
+                return Err(format!("[build] {what}: `{path}` must stay inside the mod folder (no absolute path, no `..`)"))
             }
         }
     }
@@ -383,8 +405,8 @@ pub struct BuiltMod {
     pub manifest: Manifest,
     pub module: efevm::Module,
     pub assets: BTreeMap<String, Vec<u8>>,
-    /// The encoded GC root maps of a Buke entry (the package's `module.roots`); `None` for
-    /// `.efa` and `.wasm`.
+    /// The encoded `BKRM` v2 runtime metadata envelope (with the blake3 module digest) of a
+    /// Buke entry (the package's `module.roots`); `None` for `.efa` and `.wasm`.
     pub roots: Option<Vec<u8>>,
 }
 
@@ -408,7 +430,7 @@ impl<'a> LimitedSource<'a> {
             max_bytes: limits.max_total_bytes,
             files: Cell::new(0),
             bytes: Cell::new(0),
-            seen: Default::default(),
+            seen: std::cell::RefCell::default(),
         }
     }
 
@@ -416,8 +438,8 @@ impl<'a> LimitedSource<'a> {
         if self.seen.borrow().contains(path) {
             return Ok(());
         }
-        let files = self.files.get() + 1;
-        let bytes = self.bytes.get().saturating_add(len as u64);
+        let files = self.files.get().saturating_add(1);
+        let bytes = self.bytes.get().saturating_add(crate::num::u64_of(len));
         if files > self.max_files {
             return Err(format!("too many files (limit {}) at `{path}`", self.max_files));
         }
@@ -462,28 +484,17 @@ pub fn asm_options<'a>(api: Option<&'a ApiIndex>, limits: &BuildLimits) -> AsmOp
 /// `[build] api` entries are checked with [`inside`] and otherwise ignored.
 pub fn prepare_mod(src: &dyn FileSource, limits: &BuildLimits) -> Result<PreparedMod, String> {
     let text = src.read("mod.toml").map_err(|e| format!("mod.toml: {e}"))?;
-    if text.len() as u64 > limits.max_total_bytes {
+    if crate::num::u64_of(text.len()) > limits.max_total_bytes {
         return Err(format!("mod.toml: larger than {} bytes", limits.max_total_bytes));
     }
     let mt = read_mod_toml(&text)?;
     mt.manifest.validate().map_err(|e| format!("mod.toml: {e}"))?;
-    let entry = if let Some(w) = &mt.build.wasm {
-        inside(w, "wasm")?
-    } else {
-        inside(&mt.build.entry, "entry")?
-    }
-    .join("/");
+    let entry = if let Some(w) = &mt.build.wasm { inside(w, "wasm")? } else { inside(&mt.build.entry, "entry")? }.join("/");
     inside(&mt.build.assets, "assets")?;
     for a in &mt.build.api {
         inside(a, "api")?;
     }
-    Ok(PreparedMod {
-        manifest: mt.manifest,
-        build: mt.build,
-        entry,
-        provides: mt.provides,
-        events: mt.events,
-    })
+    Ok(PreparedMod { manifest: mt.manifest, build: mt.build, entry, provides: mt.provides, events: mt.events })
 }
 
 /// Converts a prepared mod's `[[provide]]`, `[[provide_event]]`, and `[build] scratch` into
@@ -505,11 +516,7 @@ pub fn to_fallback(p: &PreparedMod) -> efe_wasm::Fallback {
         events: p
             .events
             .iter()
-            .map(|ev| efe_wasm::FallbackEvent {
-                name: ev.name.clone(),
-                payload: ev.payload.clone(),
-                doc: ev.doc.clone(),
-            })
+            .map(|ev| efe_wasm::FallbackEvent { name: ev.name.clone(), payload: ev.payload.clone(), doc: ev.doc.clone() })
             .collect(),
         scratch: p.build.scratch,
     }
@@ -535,10 +542,9 @@ pub fn finish_mod(
         if rel == "manifest.json" || rel == "module.efvm" || rel == "module.roots" || rel == "engine" || rel.starts_with("engine/") {
             return Err(format!("asset `{rel}`: the name is reserved"));
         }
-        efemod::container::validate_entry_name(&format!("assets/{rel}"), &read_limits)
-            .map_err(|e| format!("asset `{rel}`: {e}"))?;
+        efemod::container::validate_entry_name(&format!("assets/{rel}"), &read_limits).map_err(|e| format!("asset `{rel}`: {e}"))?;
         let data = src.read_bytes(&format!("{dir}/{rel}")).map_err(|e| format!("asset `{rel}`: {e}"))?;
-        total = total.saturating_add(data.len() as u64);
+        total = total.saturating_add(crate::num::u64_of(data.len()));
         if total > limits.max_total_bytes {
             return Err(format!("assets: too many bytes (limit {})", limits.max_total_bytes));
         }
@@ -563,16 +569,16 @@ pub fn apply_buke(prep: &mut PreparedMod, compiled: &buke::CompiledBuke) -> Resu
         Some(i) => i,
         None => {
             pairs.push(("component".to_string(), Value::Arr(Vec::new())));
-            pairs.len() - 1
+            pairs.len().saturating_sub(1)
         }
     };
-    let Value::Arr(list) = &mut pairs[at].1 else {
+    let Some((_, Value::Arr(list))) = pairs.get_mut(at) else {
         return Err("mod.toml: `meta.component` must be an array of tables (`[[meta.component]]`)".to_string());
     };
     for c in &compiled.components {
-        let declared = list.iter().any(|v| match v {
-            Value::Obj(o) => o.iter().any(|(k, v)| k == "name" && matches!(v, Value::Str(n) if *n == c.name)),
-            _ => false,
+        let declared = list.iter().any(|v| {
+            let Value::Obj(o) = v else { return false };
+            o.iter().any(|(k, v)| k == "name" && matches!(v, Value::Str(n) if *n == c.name))
         });
         if declared {
             return Err(format!(
@@ -588,12 +594,7 @@ pub fn apply_buke(prep: &mut PreparedMod, compiled: &buke::CompiledBuke) -> Resu
 /// `prepare_mod`, assemble (or translate if `[build] wasm` / `.wasm` entry, or compile with
 /// feature `buke` if `.buke`) the entry (the folder is the source root), then `finish_mod`. `api` is the index the entry is built against;
 /// `[build] api` entries are ignored.
-pub fn build_mod(
-    src: &dyn FileSource,
-    api: Option<&ApiIndex>,
-    assets: &[String],
-    limits: &BuildLimits,
-) -> Result<BuiltMod, String> {
+pub fn build_mod(src: &dyn FileSource, api: Option<&ApiIndex>, assets: &[String], limits: &BuildLimits) -> Result<BuiltMod, String> {
     let ls = LimitedSource::new(src, limits);
     let p = prepare_mod(&ls, limits)?;
     if p.build.is_buke() {
@@ -605,7 +606,9 @@ pub fn build_mod(
             let opts = buke::CompileOptions { mod_id: Some(p.manifest.id.clone()) };
             let compiled = buke::compile_with(&text, &p.entry, api.unwrap_or(&empty), &opts).map_err(|e| e.to_string())?;
             apply_buke(&mut p, &compiled)?;
-            let roots = compiled.roots.encode();
+            let module_bytes = compiled.module.encode();
+            let digest = *blake3::hash(&module_bytes).as_bytes();
+            let roots = compiled.metadata.encode_v2(Some(digest));
             let mut built = finish_mod(p, compiled.module, &ls, assets, limits)?;
             built.roots = Some(roots);
             return Ok(built);
@@ -621,8 +624,7 @@ pub fn build_mod(
             let wasm = ls.read_bytes(&p.entry).map_err(|e| format!("{}: {e}", ls.display_name(&p.entry)))?;
             let empty = ApiIndex::default();
             let opts = efe_wasm::TranslateOptions { fallback: to_fallback(&p), ..Default::default() };
-            efe_wasm::translate(&wasm, api.unwrap_or(&empty), &opts)
-                .map_err(|e| format!("{}: {e}", ls.display_name(&p.entry)))?
+            efe_wasm::translate(&wasm, api.unwrap_or(&empty), &opts).map_err(|e| format!("{}: {e}", ls.display_name(&p.entry)))?
         }
         #[cfg(not(feature = "wasm"))]
         {
@@ -642,15 +644,15 @@ fn collect_files(dir: &Path, rel: &str, out: &mut Vec<(String, std::path::PathBu
         .map_err(|e| format!("{}: {e}", dir.display()))?
         .collect::<Result<_, _>>()
         .map_err(|e| format!("{}: {e}", dir.display()))?;
-    entries.sort_by_key(|e| e.file_name());
+    entries.sort_by_key(std::fs::DirEntry::file_name);
     for e in entries {
-        let name =
-            e.file_name().into_string().map_err(|n| format!("{}: file name {n:?} is not valid UTF-8", dir.display()))?;
+        let name = e
+            .file_name()
+            .into_string()
+            .map_err(|n| format!("{}: file name {} is not valid UTF-8", dir.display(), Path::new(&n).display()))?;
         let ty = e.file_type().map_err(|e2| format!("{}: {e2}", e.path().display()))?;
         let rel_name = if rel.is_empty() { name } else { format!("{rel}/{name}") };
-        if ty.is_symlink() {
-            continue;
-        } else if ty.is_dir() {
+        if ty.is_dir() {
             collect_files(&e.path(), &rel_name, out)?;
         } else if ty.is_file() {
             out.push((rel_name, e.path()));
@@ -834,7 +836,30 @@ mod tests {
             seed ^= seed << 17;
             seed
         };
-        let junk = ["(", ")", "[", "]", "{", "}", "\"", "'", "\n", ",", "->", "use ", "\\", "\u{0}", "\u{1F600}", "-", "9999999999999999999999", "0x", "&", ".", ":", "pub "];
+        let junk = [
+            "(",
+            ")",
+            "[",
+            "]",
+            "{",
+            "}",
+            "\"",
+            "'",
+            "\n",
+            ",",
+            "->",
+            "use ",
+            "\\",
+            "\u{0}",
+            "\u{1F600}",
+            "-",
+            "9999999999999999999999",
+            "0x",
+            "&",
+            ".",
+            ":",
+            "pub ",
+        ];
         let limits = BuildLimits { max_nesting: 16, max_use_depth: 4, ..BuildLimits::default() };
         for _ in 0..1500 {
             let mut b: Vec<char> = base.chars().collect();
@@ -996,10 +1021,7 @@ doc = "Double `x`."
 params = ["x: i32"]
 results = ["r: i32"]
 "#;
-        let src = MemSource::new()
-            .with("mod.toml", toml)
-            .with_bytes("mod.wasm", &wasm)
-            .with_bytes("assets/hi.txt", b"hello");
+        let src = MemSource::new().with("mod.toml", toml).with_bytes("mod.wasm", &wasm).with_bytes("assets/hi.txt", b"hello");
         let built = build_mod(&src, None, &["hi.txt".to_string()], &BuildLimits::default()).unwrap();
         let iface = built.module.data().interface.as_ref().expect("section 13");
         assert_eq!(iface.scratch, Some((1024, 256)));
@@ -1025,5 +1047,30 @@ results = ["r: i32"]
         assert_eq!(names, ["Old", "New"]);
         let e = build("@component\nclass Old:\n    n: i32\n").unwrap_err();
         assert!(e.contains("`Old` is declared twice"), "{e}");
+    }
+
+    #[test]
+    fn mod_toml_parses_and_validates_shader_permissions() {
+        let mt = read_mod_toml(&format!("{TOML}[permissions.shader]\nfragment = true\ncompute = false\n")).unwrap();
+        assert_eq!(mt.manifest.permissions.shader, ShaderPermissions { vertex: false, fragment: true, compute: false, loops: false });
+        assert!(!mt.manifest.to_json().contains("\"loops\""));
+        let mt_loops = read_mod_toml(&format!("{TOML}[permissions.shader]\nloops = true\n")).unwrap();
+        assert_eq!(mt_loops.manifest.permissions.shader, ShaderPermissions { loops: true, ..ShaderPermissions::default() });
+        assert!(mt_loops.manifest.to_json().contains("\"shader\": { \"loops\": true }"));
+        let mt_all =
+            read_mod_toml(&format!("{TOML}[permissions.shader]\nvertex = true\nfragment = true\ncompute = true\nloops = true\n")).unwrap();
+        assert_eq!(mt_all.manifest.permissions.shader, ShaderPermissions { vertex: true, fragment: true, compute: true, loops: true });
+        let mt_empty = read_mod_toml(&format!("{TOML}[permissions.shader]\n")).unwrap();
+        assert_eq!(mt_empty.manifest.permissions.shader, ShaderPermissions::default());
+        assert!(!mt_empty.manifest.to_json().contains("\"shader\""));
+
+        let e = read_mod_toml(&format!("{TOML}[permissions]\nshader = true\n")).unwrap_err();
+        assert!(e.contains("must be a table"), "{e}");
+        let e = read_mod_toml(&format!("{TOML}[permissions.shader]\ngeometry = true\n")).unwrap_err();
+        assert!(e.contains("unknown key `geometry`") && e.contains("permissions.shader"), "{e}");
+        let e = read_mod_toml(&format!("{TOML}[permissions.shader]\nfragment = \"yes\"\n")).unwrap_err();
+        assert!(e.contains("`fragment`") && e.contains("must be a boolean"), "{e}");
+        let e = read_mod_toml(&format!("{TOML}[permissions.shader]\nloops = \"yes\"\n")).unwrap_err();
+        assert!(e.contains("`loops`") && e.contains("must be a boolean"), "{e}");
     }
 }

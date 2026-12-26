@@ -151,14 +151,13 @@ fn dark_theme_modern_palette_and_splitter_classes() {
 
     let splitter = theme.resolve(KindTag::Container, ["splitter"], &Style::default(), WidgetState::default());
     assert_eq!(splitter.background, Some(Color::hex(0x343b49)));
-    let splitter_hov = theme.resolve(KindTag::Container, ["splitter"], &Style::default(), WidgetState { hovered: true, ..Default::default() });
+    let splitter_hov =
+        theme.resolve(KindTag::Container, ["splitter"], &Style::default(), WidgetState { hovered: true, ..Default::default() });
     assert_eq!(splitter_hov.background, Some(Color::hex(0x5ea0ff)));
 
-    for state in [
-        WidgetState::default(),
-        WidgetState { hovered: true, ..Default::default() },
-        WidgetState { pressed: true, ..Default::default() },
-    ] {
+    for state in
+        [WidgetState::default(), WidgetState { hovered: true, ..Default::default() }, WidgetState { pressed: true, ..Default::default() }]
+    {
         let active = theme.resolve(KindTag::Container, ["splitter-active"], &Style::default(), state);
         assert_eq!(active.background, Some(Color::hex(0x5ea0ff)));
     }

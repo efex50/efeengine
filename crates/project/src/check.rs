@@ -25,11 +25,9 @@ fn issue(field: &str, message: String) -> CheckIssue {
 /// bad file is one issue, field `.efproj`) and runs [`check_project`].
 pub fn check(project_dir: &Path) -> Vec<CheckIssue> {
     let mut files: Vec<_> = match std::fs::read_dir(project_dir) {
-        Ok(rd) => rd
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "efproj"))
-            .collect(),
+        Ok(rd) => {
+            rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "efproj")).collect()
+        }
         Err(e) => return vec![issue(".efproj", format!("cannot read folder `{}`: {e}", project_dir.display()))],
     };
     files.sort();
@@ -56,10 +54,9 @@ pub fn check_project(project: &Project, project_dir: &Path) -> Vec<CheckIssue> {
             Err(e) => out.push(issue("Cargo.toml", format!("cannot parse: {}", e.message()))),
             Ok(t) => match t.get("package").and_then(|p| p.get("name")).and_then(|n| n.as_str()) {
                 None => out.push(issue("Package", format!("Cargo.toml has no [package] name, so `{}` names no package", project.package))),
-                Some(n) if n != project.package => out.push(issue(
-                    "Package",
-                    format!("`{}` does not match the Cargo.toml package `{n}`", project.package),
-                )),
+                Some(n) if n != project.package => {
+                    out.push(issue("Package", format!("`{}` does not match the Cargo.toml package `{n}`", project.package)))
+                }
                 _ => {}
             },
         },
@@ -72,10 +69,17 @@ pub fn check_project(project: &Project, project_dir: &Path) -> Vec<CheckIssue> {
             out.push(issue("Scene", format!("file `{s}` does not exist")));
         }
     }
-    for m in &project.mods {
-        if !project_dir.join(m).is_file() {
-            out.push(issue("Mod", format!("file `{m}` does not exist")));
+    let icon = project.pwa.as_ref().and_then(|p| p.icon.as_ref());
+    let listed = [("Prefab", &project.prefabs), ("Mod", &project.mods), ("Asset", &project.assets)];
+    for (field, files) in listed {
+        for f in files {
+            if !project_dir.join(f).is_file() {
+                out.push(issue(field, format!("file `{f}` does not exist")));
+            }
         }
+    }
+    if let Some(i) = icon.filter(|i| !project_dir.join(i).is_file()) {
+        out.push(issue("Icon", format!("file `{i}` does not exist")));
     }
     out
 }

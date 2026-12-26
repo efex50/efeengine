@@ -1,3 +1,3 @@
-pub enum Flags{
+pub enum Flags {
     Flag(String),
 }

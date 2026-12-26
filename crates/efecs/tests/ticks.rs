@@ -29,24 +29,14 @@ fn tracked_world() -> World {
 
 fn collect_changed(world: &World, last: Tick) -> Vec<Entity> {
     let now = world.change_tick();
-    let mut v = world
-        .query::<(Entity, Changed<Pos>)>()
-        .with_ticks(last, now)
-        .iter()
-        .map(|(e, ())| e)
-        .collect::<Vec<_>>();
+    let mut v = world.query::<(Entity, Changed<Pos>)>().with_ticks(last, now).iter().map(|(e, ())| e).collect::<Vec<_>>();
     v.sort();
     v
 }
 
 fn collect_added(world: &World, last: Tick) -> Vec<Entity> {
     let now = world.change_tick();
-    let mut v = world
-        .query::<(Entity, Added<Pos>)>()
-        .with_ticks(last, now)
-        .iter()
-        .map(|(e, ())| e)
-        .collect::<Vec<_>>();
+    let mut v = world.query::<(Entity, Added<Pos>)>().with_ticks(last, now).iter().map(|(e, ())| e).collect::<Vec<_>>();
     v.sort();
     v
 }
@@ -94,13 +84,7 @@ fn spawn_stamps_added_and_changed() {
     let mut world = tracked_world();
     world.increment_change_tick();
     let e = world.spawn((Pos(1),));
-    assert_eq!(
-        ticks(&world, e),
-        ComponentTicks {
-            added: t(2),
-            changed: t(2)
-        }
-    );
+    assert_eq!(ticks(&world, e), ComponentTicks { added: t(2), changed: t(2) });
     assert!(world.is_tracked(pid()));
     assert!(!world.is_tracked(ComponentId::of::<Vel>()));
 }
@@ -239,11 +223,7 @@ fn changed_and_added_filters() {
     assert_eq!(collect_changed(&world, t(3)), sorted(&[]));
 
     // query_since uses the world's tick as this_run
-    let mut got = world
-        .query_since::<(Entity, Changed<Pos>)>(t(2))
-        .iter()
-        .map(|(e, ())| e)
-        .collect::<Vec<_>>();
+    let mut got = world.query_since::<(Entity, Changed<Pos>)>(t(2)).iter().map(|(e, ())| e).collect::<Vec<_>>();
     got.sort();
     assert_eq!(got, sorted(&[a, c]));
 
@@ -267,14 +247,9 @@ fn changed_and_added_filters() {
     drop(q);
 
     // QueryMut variant
-    let n = world
-        .query_mut::<(&Pos, Added<Pos>)>()
-        .with_ticks(t(2), t(3))
-        .into_iter()
-        .count();
+    let n = world.query_mut::<(&Pos, Added<Pos>)>().with_ticks(t(2), t(3)).into_iter().count();
     assert_eq!(n, 1);
 }
-
 
 fn sorted(es: &[Entity]) -> Vec<Entity> {
     let mut v = es.to_vec();
@@ -293,22 +268,14 @@ fn filters_in_or_and_wrappers() {
     let c = world.spawn((Vel(0),)); // Vel added 2
     world.increment_change_tick(); // 3
     let q = |world: &World| {
-        let mut v = world
-            .query::<(Entity, Or<Changed<Pos>, Changed<Vel>>)>()
-            .with_ticks(t(1), t(3))
-            .iter()
-            .map(|(e, _)| e)
-            .collect::<Vec<_>>();
+        let mut v =
+            world.query::<(Entity, Or<Changed<Pos>, Changed<Vel>>)>().with_ticks(t(1), t(3)).iter().map(|(e, _)| e).collect::<Vec<_>>();
         v.sort();
         v
     };
     assert_eq!(q(&world), sorted(&[b, c]));
     // Without + filter on the main part
-    let n = world
-        .query::<Without<(Entity, Changed<Pos>), &Vel>>()
-        .with_ticks(t(1), t(3))
-        .iter()
-        .count();
+    let n = world.query::<Without<(Entity, Changed<Pos>), &Vel>>().with_ticks(t(1), t(3)).iter().count();
     assert_eq!(n, 1);
     let _ = a;
 }
@@ -320,9 +287,7 @@ fn view_and_query_one_respect_filters() {
     world.increment_change_tick(); // 2
     let b = world.spawn((Pos(2),));
     {
-        let view = world
-            .view::<(&Pos, Changed<Pos>)>()
-            .with_ticks(t(1), t(2));
+        let view = world.view::<(&Pos, Changed<Pos>)>().with_ticks(t(1), t(2));
         assert!(view.get(a).is_none());
         assert!(!view.contains(a));
         assert_eq!(view.get(b).map(|(p, ())| p.0), Some(2));
@@ -356,22 +321,10 @@ fn untracked_changed_matches_everything() {
     let b = world.spawn((Vel(2), Tag));
     world.spawn((Pos(1),));
     world.increment_change_tick();
-    let mut got = world
-        .query::<(Entity, Changed<Vel>)>()
-        .with_ticks(t(100), t(101))
-        .iter()
-        .map(|(e, ())| e)
-        .collect::<Vec<_>>();
+    let mut got = world.query::<(Entity, Changed<Vel>)>().with_ticks(t(100), t(101)).iter().map(|(e, ())| e).collect::<Vec<_>>();
     got.sort();
     assert_eq!(got, sorted(&[a, b]));
-    assert_eq!(
-        world
-            .query::<Added<Tag>>()
-            .with_ticks(t(100), t(101))
-            .iter()
-            .count(),
-        1
-    );
+    assert_eq!(world.query::<Added<Tag>>().with_ticks(t(100), t(101)).iter().count(), 1);
 }
 
 #[test]
@@ -384,33 +337,12 @@ fn ticks_survive_archetype_move() {
     world.query_one_mut::<&mut Pos>(a).unwrap().0 = 2; // changed 2
     world.increment_change_tick(); // 3
     world.insert_one(a, Vel(9)).unwrap(); // move; Vel new at 3
-    assert_eq!(
-        ticks(&world, a),
-        ComponentTicks {
-            added: t(1),
-            changed: t(2)
-        }
-    );
-    assert_eq!(
-        world
-            .component_ticks(a, ComponentId::of::<Vel>())
-            .unwrap()
-            .unwrap(),
-        ComponentTicks {
-            added: t(3),
-            changed: t(3)
-        }
-    );
+    assert_eq!(ticks(&world, a), ComponentTicks { added: t(1), changed: t(2) });
+    assert_eq!(world.component_ticks(a, ComponentId::of::<Vel>()).unwrap().unwrap(), ComponentTicks { added: t(3), changed: t(3) });
     assert_eq!(world.get::<&Pos>(a).unwrap().0, 2);
     world.increment_change_tick(); // 4
     world.remove_one::<Vel>(a).unwrap(); // move back
-    assert_eq!(
-        ticks(&world, a),
-        ComponentTicks {
-            added: t(1),
-            changed: t(2)
-        }
-    );
+    assert_eq!(ticks(&world, a), ComponentTicks { added: t(1), changed: t(2) });
 }
 
 #[test]
@@ -424,20 +356,8 @@ fn ticks_survive_swap_remove() {
     world.increment_change_tick();
     world.query_one_mut::<&mut Pos>(c).unwrap().0 = 30; // c changed 4
     world.despawn(a).unwrap(); // c moves into a's row
-    assert_eq!(
-        ticks(&world, b),
-        ComponentTicks {
-            added: t(2),
-            changed: t(2)
-        }
-    );
-    assert_eq!(
-        ticks(&world, c),
-        ComponentTicks {
-            added: t(3),
-            changed: t(4)
-        }
-    );
+    assert_eq!(ticks(&world, b), ComponentTicks { added: t(2), changed: t(2) });
+    assert_eq!(ticks(&world, c), ComponentTicks { added: t(3), changed: t(4) });
     assert_eq!(world.get::<&Pos>(c).unwrap().0, 30);
 
     // same through `remove` (archetype move out of a tracked archetype)
@@ -446,20 +366,8 @@ fn ticks_survive_swap_remove() {
     world.increment_change_tick();
     world.query_one_mut::<&mut Pos>(e).unwrap().0 = 50; // e changed 5
     world.remove_one::<Vel>(d).unwrap(); // swap-remove in the (Pos, Vel) archetype
-    assert_eq!(
-        ticks(&world, e),
-        ComponentTicks {
-            added: t(4),
-            changed: t(5)
-        }
-    );
-    assert_eq!(
-        ticks(&world, d),
-        ComponentTicks {
-            added: t(4),
-            changed: t(4)
-        }
-    );
+    assert_eq!(ticks(&world, e), ComponentTicks { added: t(4), changed: t(5) });
+    assert_eq!(ticks(&world, d), ComponentTicks { added: t(4), changed: t(4) });
 }
 
 #[test]
@@ -469,13 +377,7 @@ fn spawn_batch_and_growth() {
     let es = world.spawn_batch((0..200).map(|i| (Pos(i),))).collect::<Vec<_>>();
     for (i, &e) in es.iter().enumerate() {
         assert_eq!(world.get::<&Pos>(e).unwrap().0, i as i32);
-        assert_eq!(
-            ticks(&world, e),
-            ComponentTicks {
-                added: t(2),
-                changed: t(2)
-            }
-        );
+        assert_eq!(ticks(&world, e), ComponentTicks { added: t(2), changed: t(2) });
     }
     // growth past the first 64 with distinct ticks per row
     let mut w2 = tracked_world();
@@ -522,14 +424,14 @@ fn column_batch_ticks() {
         b.build().unwrap()
     };
     world.increment_change_tick(); // 2
-    // brand-new archetype
+                                   // brand-new archetype
     let first = world.spawn_column_batch(make(3)).collect::<Vec<_>>();
     for &e in &first {
         assert_eq!(ticks(&world, e).added, t(2));
         assert_eq!(ticks(&world, e).changed, t(2));
     }
     world.increment_change_tick(); // 3
-    // merged into the existing archetype
+                                   // merged into the existing archetype
     let second = world.spawn_column_batch(make(70)).collect::<Vec<_>>();
     for &e in &second {
         assert_eq!(ticks(&world, e).added, t(3));
@@ -553,23 +455,11 @@ fn insert_replace_keeps_added() {
     let a = world.spawn((Pos(1), Vel(1))); // 1
     world.increment_change_tick(); // 2
     world.insert_one(a, Pos(2)).unwrap(); // replace in place
-    assert_eq!(
-        ticks(&world, a),
-        ComponentTicks {
-            added: t(1),
-            changed: t(2)
-        }
-    );
+    assert_eq!(ticks(&world, a), ComponentTicks { added: t(1), changed: t(2) });
     world.increment_change_tick(); // 3
-    // replacing while also moving archetypes (adds Tag)
+                                   // replacing while also moving archetypes (adds Tag)
     world.insert(a, (Pos(3), Tag)).unwrap();
-    assert_eq!(
-        ticks(&world, a),
-        ComponentTicks {
-            added: t(1),
-            changed: t(3)
-        }
-    );
+    assert_eq!(ticks(&world, a), ComponentTicks { added: t(1), changed: t(3) });
     assert_eq!(world.get::<&Pos>(a).unwrap().0, 3);
 }
 
@@ -581,38 +471,16 @@ fn exchange_ticks() {
     world.track_changes::<Tag>();
     let a = world.spawn((Pos(1), Vel(1))); // 1
     world.increment_change_tick(); // 2
-    // remove Vel, add Tag: Pos retained
+                                   // remove Vel, add Tag: Pos retained
     let v = world.exchange_one::<Vel, Tag>(a, Tag).unwrap();
     assert_eq!(v, Vel(1));
-    assert_eq!(
-        ticks(&world, a),
-        ComponentTicks {
-            added: t(1),
-            changed: t(1)
-        }
-    );
-    assert_eq!(
-        world
-            .component_ticks(a, ComponentId::of::<Tag>())
-            .unwrap()
-            .unwrap()
-            .added,
-        t(2)
-    );
+    assert_eq!(ticks(&world, a), ComponentTicks { added: t(1), changed: t(1) });
+    assert_eq!(world.component_ticks(a, ComponentId::of::<Tag>()).unwrap().unwrap().added, t(2));
     world.increment_change_tick(); // 3
-    // exchange to the same archetype: removed and re-added, so counts as new
+                                   // exchange to the same archetype: removed and re-added, so counts as new
     let tag = world.exchange_one::<Tag, Tag>(a, Tag).unwrap();
     assert_eq!(tag, Tag);
-    assert_eq!(
-        world
-            .component_ticks(a, ComponentId::of::<Tag>())
-            .unwrap()
-            .unwrap(),
-        ComponentTicks {
-            added: t(3),
-            changed: t(3)
-        }
-    );
+    assert_eq!(world.component_ticks(a, ComponentId::of::<Tag>()).unwrap().unwrap(), ComponentTicks { added: t(3), changed: t(3) });
     assert_eq!(ticks(&world, a).added, t(1));
 }
 
@@ -643,18 +511,12 @@ fn retrofit_tracking_on_existing_archetypes() {
     world.track_changes::<Pos>();
     world.track_changes::<Pos>(); // idempotent
     for &e in es.iter().chain([&f]) {
-        assert_eq!(
-            ticks(&world, e),
-            ComponentTicks {
-                added: t(5),
-                changed: t(5)
-            }
-        );
+        assert_eq!(ticks(&world, e), ComponentTicks { added: t(5), changed: t(5) });
     }
     // everything looks added once...
     assert_eq!(collect_added(&world, t(4)).len(), 101);
     world.increment_change_tick(); // 6
-    // ...and not afterwards
+                                   // ...and not afterwards
     assert_eq!(collect_added(&world, t(5)).len(), 0);
     // and the retrofitted storage keeps working: growth, moves, removal
     for i in 0..100 {
@@ -696,24 +558,10 @@ fn track_before_and_after_archetype_creation() {
     world.increment_change_tick(); // 2
     let e = world.spawn((Pos(1), Vel(2), Tag));
     assert!(world.component_ticks(e, pid()).unwrap().is_none());
-    assert_eq!(
-        world
-            .component_ticks(e, ComponentId::of::<Vel>())
-            .unwrap()
-            .unwrap()
-            .added,
-        t(2)
-    );
+    assert_eq!(world.component_ticks(e, ComponentId::of::<Vel>()).unwrap().unwrap().added, t(2));
     // zero-sized components can be tracked as well
     world.track_changes::<Tag>();
-    assert_eq!(
-        world
-            .component_ticks(e, ComponentId::of::<Tag>())
-            .unwrap()
-            .unwrap()
-            .added,
-        t(2)
-    );
+    assert_eq!(world.component_ticks(e, ComponentId::of::<Tag>()).unwrap().unwrap().added, t(2));
 }
 
 #[test]
@@ -724,17 +572,9 @@ fn prepared_query_with_filters() {
     world.increment_change_tick(); // 3
     let b = world.spawn((Pos(2),));
     let mut prepared = PreparedQuery::<(Entity, Changed<Pos>)>::new();
-    let got = prepared
-        .query(&world)
-        .with_ticks(t(1), t(3))
-        .iter()
-        .map(|(e, ())| e)
-        .collect::<Vec<_>>();
+    let got = prepared.query(&world).with_ticks(t(1), t(3)).iter().map(|(e, ())| e).collect::<Vec<_>>();
     assert_eq!(got, vec![b]);
-    let all = prepared
-        .query_mut(&mut world)
-        .map(|(e, ())| e)
-        .collect::<Vec<_>>();
+    let all = prepared.query_mut(&mut world).map(|(e, ())| e).collect::<Vec<_>>();
     assert_eq!(all.len(), 2);
     assert!(all.contains(&a));
 }
@@ -749,16 +589,11 @@ fn batched_iteration_with_filters() {
     for i in 0..10 {
         world.spawn((Pos(i),));
     }
-    let mut q = world
-        .query::<&Pos>()
-        .with::<Added<Pos>>()
-        .with_ticks(t(1), t(2));
+    let mut q = world.query::<&Pos>().with::<Added<Pos>>().with_ticks(t(1), t(2));
     let n: usize = q.iter_batched(4).map(|b| b.count()).sum();
     // `with` does not apply the right-hand filter (documented): all 20 are yielded
     assert_eq!(n, 20);
-    let mut q = world
-        .query::<(&Pos, Added<Pos>)>()
-        .with_ticks(t(1), t(2));
+    let mut q = world.query::<(&Pos, Added<Pos>)>().with_ticks(t(1), t(2));
     let n: usize = q.iter_batched(4).map(|b| b.count()).sum();
     assert_eq!(n, 10);
 }
@@ -789,9 +624,7 @@ mod derive {
         let b = world.spawn((Pos(2), Vel(2)));
         {
             // filters compose around derived queries
-            let mut q = world
-                .query::<(Movers, Added<Vel>)>()
-                .with_ticks(t(1), t(2));
+            let mut q = world.query::<(Movers, Added<Vel>)>().with_ticks(t(1), t(2));
             let mut n = 0;
             for (m, ()) in q.iter() {
                 n += 1;

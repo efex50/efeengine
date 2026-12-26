@@ -5,9 +5,8 @@
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use efeengine_audio::{
-    Audio, AudioBackend, AudioBackendCx, AudioError, AudioEvent, AudioOutput, AudioPlugin, Bus, ClipHandle, ClipInfo,
-    ClipMode, Clips, DecodeError, HeadlessHandle, MixDrive, OutputFormat, PcmDecoder, PlayParams, PreparedClip,
-    VoiceId, builtin_decoders, decode_all,
+    Audio, AudioBackend, AudioBackendCx, AudioError, AudioEvent, AudioOutput, AudioPlugin, Bus, ClipHandle, ClipInfo, ClipMode, Clips,
+    DecodeError, HeadlessHandle, MixDrive, OutputFormat, PcmDecoder, PlayParams, PreparedClip, VoiceId, builtin_decoders, decode_all,
 };
 use efeengine_core::ecs::WindowActivity;
 use efeengine_core::input::{InputEvent, InputEventKind, WindowEvent, WindowId};
@@ -223,7 +222,7 @@ fn custom_decoder_is_probed_first() {
     let mut r = rig();
     let mut bytes = b"MAGIC".to_vec();
     bytes.extend([255u8; 100]);
-    let clips = &mut r.engine.resources_mut().get_mut::<Clips>().unwrap();
+    let clips = r.engine.resources_mut().get_mut::<Clips>().unwrap();
     clips.add_decoder(Arc::new(MagicDecoder));
     let clip = clips.add_bytes(bytes).unwrap();
     assert_eq!(clips.info(clip).unwrap().len_frames, Some(100));
@@ -454,7 +453,7 @@ fn async_preload_yields_exactly_one_ready_from_the_mixer() {
     let mut r = rig();
     let mut bytes = b"ASYNC".to_vec();
     bytes.extend([255u8; 100]);
-    let clips = &mut r.engine.resources_mut().get_mut::<Clips>().unwrap();
+    let clips = r.engine.resources_mut().get_mut::<Clips>().unwrap();
     clips.add_decoder(Arc::new(AsyncDecoder));
     let clip = clips.add_bytes_with(bytes, ClipMode::Preload).unwrap();
     assert_eq!(clips.info(clip).unwrap().len_frames, Some(100));

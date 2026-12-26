@@ -55,10 +55,15 @@ pub fn parse_schema(doc: &Value) -> Schema {
 /// What widget a field gets in the inspector.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InputKind {
-    Number { ty: String },
+    Number {
+        ty: String,
+    },
     Bool,
     /// `count` numeric inputs.
-    Vector { ty: String, count: u32 },
+    Vector {
+        ty: String,
+        count: u32,
+    },
     /// A picker over the Hierarchy.
     Entity,
     /// Shown, not editable; the text says why.
@@ -317,7 +322,14 @@ pub fn history_blocked(mode: Mode, connected: bool) -> Option<&'static str> {
 pub fn is_mutation(r: &Request) -> bool {
     matches!(
         r,
-        Request::SetField { .. } | Request::Spawn { .. } | Request::Despawn { .. } | Request::SetMode { .. } | Request::Stop { .. } | Request::SaveScene { .. } | Request::LoadScene { .. } | Request::RestartSnapshot { .. }
+        Request::SetField { .. }
+            | Request::Spawn { .. }
+            | Request::Despawn { .. }
+            | Request::SetMode { .. }
+            | Request::Stop { .. }
+            | Request::SaveScene { .. }
+            | Request::LoadScene { .. }
+            | Request::RestartSnapshot { .. }
     )
 }
 
@@ -398,8 +410,14 @@ mod tests {
     #[test]
     fn inverse_of_set_field() {
         let e = inverse(&set_req(json!(2.0)), &Reply::FieldSet { entity: 4, old: json!(1.0) }).unwrap();
-        assert_eq!(e.undo, Op::SetField { target: Target::EditorId("9".into()), component: "Door".into(), field: "speed".into(), value: json!(1.0) });
-        assert_eq!(e.redo, Op::SetField { target: Target::EditorId("9".into()), component: "Door".into(), field: "speed".into(), value: json!(2.0) });
+        assert_eq!(
+            e.undo,
+            Op::SetField { target: Target::EditorId("9".into()), component: "Door".into(), field: "speed".into(), value: json!(1.0) }
+        );
+        assert_eq!(
+            e.redo,
+            Op::SetField { target: Target::EditorId("9".into()), component: "Door".into(), field: "speed".into(), value: json!(2.0) }
+        );
         // Without an editor id the raw bits are used.
         let r = Request::SetField { entity: Some(4), editor_id: None, component: "Door".into(), field: "speed".into(), value: json!(2.0) };
         let e = inverse(&r, &Reply::FieldSet { entity: 4, old: json!(1.0) }).unwrap();
@@ -413,7 +431,9 @@ mod tests {
     #[test]
     fn inverse_of_spawn_and_despawn() {
         let comps = json!({"Door": {"speed": 1.0}}).as_object().unwrap().clone();
-        let e = inverse(&Request::Spawn { components: comps.clone(), editor_id: None }, &Reply::Spawned { entity: 1, editor_id: "7".into() }).unwrap();
+        let e =
+            inverse(&Request::Spawn { components: comps.clone(), editor_id: None }, &Reply::Spawned { entity: 1, editor_id: "7".into() })
+                .unwrap();
         assert_eq!(e.undo, Op::Despawn { target: Target::EditorId("7".into()) });
         assert_eq!(e.redo, Op::Spawn { components: comps, editor_id: Some("7".into()) });
 
@@ -434,7 +454,10 @@ mod tests {
         let op = Op::Despawn { target: Target::EditorId("3".into()) };
         assert_eq!(op.to_request(), Request::Despawn { entity: None, editor_id: Some("3".into()) });
         let op = Op::SetField { target: Target::Bits(8), component: "A".into(), field: "b".into(), value: json!(1) };
-        assert_eq!(op.to_request(), Request::SetField { entity: Some(8), editor_id: None, component: "A".into(), field: "b".into(), value: json!(1) });
+        assert_eq!(
+            op.to_request(),
+            Request::SetField { entity: Some(8), editor_id: None, component: "A".into(), field: "b".into(), value: json!(1) }
+        );
     }
 
     fn entry(n: u64) -> Entry {

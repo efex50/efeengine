@@ -23,11 +23,7 @@ const CRC_TABLE: [u32; 256] = {
         let mut crc = (i as u32) << 24;
         let mut bit = 0;
         while bit < 8 {
-            crc = if crc & 0x8000_0000 != 0 {
-                (crc << 1) ^ 0x04c1_1db7
-            } else {
-                crc << 1
-            };
+            crc = if crc & 0x8000_0000 != 0 { (crc << 1) ^ 0x04c1_1db7 } else { crc << 1 };
             bit += 1;
         }
         table[i] = crc;
@@ -139,11 +135,7 @@ impl PacketReader {
 
     /// Reads stream `serial` starting at the page at byte `offset` (a non-continued page).
     pub fn resume(serial: u32, offset: usize) -> Self {
-        Self {
-            serial: Some(serial),
-            pos: offset,
-            ..Self::default()
-        }
+        Self { serial: Some(serial), pos: offset, ..Self::default() }
     }
 
     /// The selected stream's serial (known after the first BOS page was read).
@@ -195,11 +187,7 @@ impl PacketReader {
             Some(_) => {}
         }
         // A lost page (CRC failure) breaks the packet that spans it.
-        if self
-            .last_sequence
-            .is_some_and(|s| page.sequence != s.wrapping_add(1))
-            || !page.continued()
-        {
+        if self.last_sequence.is_some_and(|s| page.sequence != s.wrapping_add(1)) || !page.continued() {
             self.partial = None;
         }
         self.last_sequence = Some(page.sequence);
@@ -215,15 +203,10 @@ impl PacketReader {
                 skipping = lace == 255;
                 continue;
             }
-            self.partial
-                .get_or_insert_with(Vec::new)
-                .extend_from_slice(chunk);
+            self.partial.get_or_insert_with(Vec::new).extend_from_slice(chunk);
             if lace < 255 {
                 let data = self.partial.take().unwrap_or_default();
-                self.queue.push_back(Packet {
-                    data,
-                    page_end_granule: None,
-                });
+                self.queue.push_back(Packet { data, page_end_granule: None });
             }
         }
         if self.queue.len() > queued
@@ -259,12 +242,7 @@ pub fn index_pages(data: &[u8], serial: u32, from: usize) -> Vec<PageEntry> {
             continue;
         }
         let granule = u64::try_from(page.granule).ok();
-        pages.push(PageEntry {
-            offset: at,
-            granule,
-            continued: page.continued(),
-            prev_granule,
-        });
+        pages.push(PageEntry { offset: at, granule, continued: page.continued(), prev_granule });
         prev_granule = granule.unwrap_or(prev_granule);
         if page.eos() {
             break;
@@ -293,18 +271,8 @@ mod tests {
     use super::*;
 
     /// Builds a page by hand. `lacing`/`body` are given explicitly so tests control packet splits.
-    pub fn build_page(
-        flags: u8,
-        granule: i64,
-        serial: u32,
-        seq: u32,
-        lacing: &[u8],
-        body: &[u8],
-    ) -> Vec<u8> {
-        assert_eq!(
-            lacing.iter().map(|&l| l as usize).sum::<usize>(),
-            body.len()
-        );
+    pub fn build_page(flags: u8, granule: i64, serial: u32, seq: u32, lacing: &[u8], body: &[u8]) -> Vec<u8> {
+        assert_eq!(lacing.iter().map(|&l| l as usize).sum::<usize>(), body.len());
         let mut p = b"OggS".to_vec();
         p.push(0);
         p.push(flags);
@@ -337,10 +305,7 @@ mod tests {
         let page = build_page(FLAG_BOS, 7, 42, 3, &[3, 2], b"abcde");
         let p = parse_page(&page).unwrap();
         assert!(p.bos() && !p.eos() && !p.continued());
-        assert_eq!(
-            (p.granule, p.serial, p.sequence, p.body, p.len),
-            (7, 42, 3, &b"abcde"[..], page.len())
-        );
+        assert_eq!((p.granule, p.serial, p.sequence, p.body, p.len), (7, 42, 3, &b"abcde"[..], page.len()));
 
         let mut bad = page.clone();
         bad[30] ^= 1;
@@ -379,39 +344,14 @@ mod tests {
         let a: Vec<u8> = (0..600).map(|i| i as u8).collect();
         let b = vec![9u8; 255];
         let mut data = build_page(FLAG_BOS, -1, 5, 0, &[255, 255], &a[..510]);
-        data.extend(build_page(
-            FLAG_CONTINUED,
-            100,
-            5,
-            1,
-            &[90, 255, 0, 0],
-            &[&a[510..], &b[..]].concat(),
-        ));
+        data.extend(build_page(FLAG_CONTINUED, 100, 5, 1, &[90, 255, 0, 0], &[&a[510..], &b[..]].concat()));
         data.extend(build_page(FLAG_EOS, 200, 5, 2, &[2], b"zz"));
         let packets = all_packets(&data);
         assert_eq!(packets.len(), 4);
-        assert_eq!(
-            packets[0],
-            Packet {
-                data: a,
-                page_end_granule: None
-            }
-        );
+        assert_eq!(packets[0], Packet { data: a, page_end_granule: None });
         assert_eq!(packets[1].data, b);
-        assert_eq!(
-            packets[2],
-            Packet {
-                data: vec![],
-                page_end_granule: Some(100)
-            }
-        );
-        assert_eq!(
-            packets[3],
-            Packet {
-                data: b"zz".to_vec(),
-                page_end_granule: Some(200)
-            }
-        );
+        assert_eq!(packets[2], Packet { data: vec![], page_end_granule: Some(100) });
+        assert_eq!(packets[3], Packet { data: b"zz".to_vec(), page_end_granule: Some(200) });
     }
 
     #[test]
@@ -420,22 +360,9 @@ mod tests {
         let mut data = build_page(FLAG_BOS, -1, 1, 0, &[255], &big[..255]);
         data.extend(build_page(FLAG_CONTINUED, -1, 1, 1, &[255], &big[255..510]));
         data.extend(build_page(FLAG_CONTINUED, -1, 1, 2, &[255], &big[510..765]));
-        data.extend(build_page(
-            FLAG_CONTINUED | FLAG_EOS,
-            9,
-            1,
-            3,
-            &[10],
-            &big[765..],
-        ));
+        data.extend(build_page(FLAG_CONTINUED | FLAG_EOS, 9, 1, 3, &[10], &big[765..]));
         let packets = all_packets(&data);
-        assert_eq!(
-            packets,
-            vec![Packet {
-                data: big,
-                page_end_granule: Some(9)
-            }]
-        );
+        assert_eq!(packets, vec![Packet { data: big, page_end_granule: Some(9) }]);
     }
 
     #[test]
@@ -474,14 +401,8 @@ mod tests {
         data.extend(build_page(FLAG_CONTINUED | FLAG_EOS, 25, 1, 3, &[1], b"e"));
         let idx = index_pages(&data, 1, second);
         assert_eq!(
-            idx.iter()
-                .map(|e| (e.granule, e.continued, e.prev_granule))
-                .collect::<Vec<_>>(),
-            vec![
-                (Some(10), false, 0),
-                (None, false, 10),
-                (Some(25), true, 10)
-            ]
+            idx.iter().map(|e| (e.granule, e.continued, e.prev_granule)).collect::<Vec<_>>(),
+            vec![(Some(10), false, 0), (None, false, 10), (Some(25), true, 10)]
         );
         assert_eq!(idx[0].offset, second);
         assert_eq!(last_granule(&data, 1), Some(25));

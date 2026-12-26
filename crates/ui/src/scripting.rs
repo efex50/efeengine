@@ -255,7 +255,8 @@ impl Inner {
         let st = self.state(w);
         if !st.logged.contains(&(function, status)) {
             st.logged.push((function, status));
-            self.pending_logs.push(format!("[{}] ui.{function} refused (status {status}); further identical refusals are not logged", w.name));
+            self.pending_logs
+                .push(format!("[{}] ui.{function} refused (status {status}); further identical refusals are not logged", w.name));
         }
         status
     }
@@ -693,15 +694,19 @@ fn register_all(engine: &mut Engine) -> Result<UiScripts, String> {
             StructDesc::new(SIGNAL_STRUCT, SIGNAL_SIZE as u32, 8)
                 .doc("Payload of ui.signal: what the user did to one of the module's widgets.")
                 .field(FieldDesc::new("widget", 0, Prim::I64, 1).with_doc("The widget handle."))
-                .field(FieldDesc::new("kind", 8, Prim::U32, 1).with_doc("1 click, 2 changed, 3 submit, 4 focus gained, 5 focus lost, 6 hover enter, 7 hover leave."))
-                .field(FieldDesc::new("value", 12, Prim::F32, 1).with_doc("Changed: checkbox 0 or 1, slider value, text input length in chars. Otherwise 0.")),
+                .field(
+                    FieldDesc::new("kind", 8, Prim::U32, 1)
+                        .with_doc("1 click, 2 changed, 3 submit, 4 focus gained, 5 focus lost, 6 hover enter, 7 hover leave."),
+                )
+                .field(
+                    FieldDesc::new("value", 12, Prim::F32, 1)
+                        .with_doc("Changed: checkbox 0 or 1, slider value, text input length in chars. Otherwise 0."),
+                ),
         )
         .map_err(|e| e.to_string())?;
-    e(engine.register_event(
-        EventDesc::new(NS, "signal")
-            .payload(SIGNAL_STRUCT)
-            .doc("A user action on one of the module's own widgets (readable the same frame; the text of a text input is read with ui.get_text)."),
-    ))?;
+    e(engine.register_event(EventDesc::new(NS, "signal").payload(SIGNAL_STRUCT).doc(
+        "A user action on one of the module's own widgets (readable the same frame; the text of a text input is read with ui.get_text).",
+    )))?;
 
     macro_rules! reg {
         ($desc:expr, $f:expr) => {
@@ -731,7 +736,10 @@ fn register_all(engine: &mut Engine) -> Result<UiScripts, String> {
         let s = shared.clone();
         let function: &'static str = name;
         reg!(
-            HostFn::new(NS, name).doc(format!("{doc} Returns the handle or a negative status.")).param("parent", T::I64).result("widget", T::I64),
+            HostFn::new(NS, name)
+                .doc(format!("{doc} Returns the handle or a negative status."))
+                .param("parent", T::I64)
+                .result("widget", T::I64),
             move |c, a, r| {
                 let parent = a.i64(0)?;
                 let h = run(c, &s, |g, w| {
@@ -923,7 +931,9 @@ fn register_all(engine: &mut Engine) -> Result<UiScripts, String> {
     let s = shared.clone();
     reg!(
         HostFn::new(NS, "set_text")
-            .doc("Set the text of a text label, the label of a button or checkbox, or the value of a text input. Status 2 for other widgets.")
+            .doc(
+                "Set the text of a text label, the label of a button or checkbox, or the value of a text input. Status 2 for other widgets."
+            )
             .param("widget", T::I64)
             .param("text", T::Str)
             .result("status", T::I32),
@@ -937,10 +947,10 @@ fn register_all(engine: &mut Engine) -> Result<UiScripts, String> {
                 if !matches!(e.tag, KindTag::Text | KindTag::Button | KindTag::Checkbox | KindTag::TextInput) {
                     return g.deny(w, "set_text", STATUS_WRONG_KIND);
                 }
-                if let Some(en) = g.state(w).entries.get_mut(&local) {
-                    if matches!(en.cache, Cache::Text(_)) {
-                        en.cache = Cache::Text(text.clone());
-                    }
+                if let Some(en) = g.state(w).entries.get_mut(&local)
+                    && matches!(en.cache, Cache::Text(_))
+                {
+                    en.cache = Cache::Text(text.clone());
                 }
                 g.push(w, Op::Text { local, text });
                 STATUS_OK

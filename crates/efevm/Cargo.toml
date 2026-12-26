@@ -12,7 +12,22 @@ path = "src/lib.rs"
 # Header checksum of `.efvm` modules (SPEC.md 9). Pure Rust, wasm-clean.
 crc32fast = "1.5.5"
 
-[dev-dependencies]
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+# `scripts/test_wasm_vm.sh`: `#[test]` is this attribute on wasm32.
+wasm-bindgen-test = "0.3"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 # `EFEVM_TEST_BACKEND=jit cargo test -p efevm` runs the integration tests on the JIT
 # (tests/common/mod.rs). A dev-dependency cycle: efevm-jit depends on efevm.
 efevm-jit = { path = "../efevm-jit" }
+# The same with `EFEVM_TEST_BACKEND=aot` (empty outside Linux x86-64).
+efevm-aot-harness = { path = "../efevm-aot-harness" }
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"
+
+[[bench]]
+name = "vm"
+harness = false

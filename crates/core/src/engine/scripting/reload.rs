@@ -42,10 +42,16 @@ pub(crate) struct Target<'a> {
     pub build: Build<'a>,
 }
 
+#[allow(clippy::large_enum_variant)] // short-lived, a few per reload; boxing buys nothing
 enum Kind {
     Pkg(Built),
     #[cfg(feature = "efa")]
-    Folder { files: Box<dyn efa::asm::FileSource>, assets: Vec<String>, hash: String },
+    Folder {
+        files: Box<dyn efa::asm::FileSource>,
+        assets: Vec<String>,
+        hash: String,
+        user_provided: bool,
+    },
 }
 
 struct Cand {
@@ -71,7 +77,11 @@ impl Scripting {
         let mut v = self.dependents_of(idx);
         let name = &self.modules[idx].name;
         for (j, m) in self.modules.iter().enumerate() {
-            if j != idx && m.loaded && !v.contains(&j) && m.package.as_ref().is_some_and(|p| p.manifest.dependencies.iter().any(|d| d.id == *name)) {
+            if j != idx
+                && m.loaded
+                && !v.contains(&j)
+                && m.package.as_ref().is_some_and(|p| p.manifest.dependencies.iter().any(|d| d.id == *name))
+            {
                 v.push(j);
             }
         }
@@ -114,11 +124,18 @@ impl Scripting {
 
     /// Unload `idx` and its dependents (dependents first). Refused, with nothing unloaded,
     /// when a game module is among the dependents. Returns the unloaded mod ids.
-    fn unload_closure(&mut self, idx: usize, res: &mut Resources, types: &mut TypeRegistry, world: &mut World) -> Result<Vec<String>, ModError> {
+    fn unload_closure(
+        &mut self,
+        idx: usize,
+        res: &mut Resources,
+        types: &mut TypeRegistry,
+        world: &mut World,
+    ) -> Result<Vec<String>, ModError> {
         let mut all: Vec<usize> = self.dependents_closure(idx).into_iter().collect();
         all.push(idx);
         all.sort_unstable_by(|a, b| b.cmp(a));
-        let games: Vec<String> = all.iter().filter(|&&i| self.modules[i].package.is_none()).map(|&i| self.modules[i].name.clone()).collect();
+        let games: Vec<String> =
+            all.iter().filter(|&&i| self.modules[i].package.is_none()).map(|&i| self.modules[i].name.clone()).collect();
         if !games.is_empty() {
             return Err(ScriptError::Needed { module: self.modules[idx].name.clone(), by: games }.into());
         }
@@ -237,6 +254,8 @@ impl Scripting {
         // Load again, a mod after the mods it depends on.
         let mut remaining: Vec<usize> = affected.iter().copied().collect();
         let mut done: Vec<(usize, ModuleId)> = Vec::new();
+        // without `efa` nothing is a folder, and the value kept for one is empty
+        #[cfg_attr(not(feature = "efa"), expect(clippy::zero_sized_map_values, reason = "`FolderKept` carries data with `efa`"))]
         let mut kept: BTreeMap<usize, FolderKept> = BTreeMap::new();
         let mut failure: Option<String> = None;
         while !remaining.is_empty() {
@@ -255,7 +274,7 @@ impl Scripting {
             };
             let old = remaining.remove(pos);
             let step = (|| -> Result<(ModuleId, FolderKept), ModError> {
-                let (built, folder) = match pending.remove(&old) {
+                let (mut built, folder) = match pending.remove(&old) {
                     Some(t) => match prepared.remove(&old) {
                         Some(b) => b,
                         None => (t.build)(self)?,
@@ -267,11 +286,24 @@ impl Scripting {
                             None => None,
                         };
                         match rebuilt {
-                            Some(r) => (r?, None),
-                            None => (Built { pkg: s.built.pkg.clone(), label: s.built.label.clone(), hash: s.built.hash.clone() }, None),
+                            Some(r) => (Built { user_provided: s.built.user_provided, ..r? }, None),
+                            None => (
+                                Built {
+                                    pkg: s.built.pkg.clone(),
+                                    label: s.built.label.clone(),
+                                    hash: s.built.hash.clone(),
+                                    user_provided: s.built.user_provided,
+                                },
+                                None,
+                            ),
                         }
                     }
                 };
+                // A version from a source says itself who provided it; one handed to
+                // `reload_mod_input` does not, so it keeps what the replaced mod was.
+                if matches!(target_info.get(&old), Some((None, _))) {
+                    built.user_provided |= saved.iter().any(|s| s.idx == old && s.built.user_provided);
+                }
                 let id = self.load_package_item(built, res, world, types)?;
                 Ok((id, folder))
             })();
@@ -339,7 +371,10 @@ impl Scripting {
                 }
                 Err(e) => {
                     ok = false;
-                    self.log(LogLevel::Error, format!("[{name}] restoring the previous version (module {idx}) failed, the mod is left unloaded: {e}"));
+                    self.log(
+                        LogLevel::Error,
+                        format!("[{name}] restoring the previous version (module {idx}) failed, the mod is left unloaded: {e}"),
+                    );
                 }
             }
         }
@@ -349,7 +384,15 @@ impl Scripting {
 
 impl Scripting {
     /// Load one candidate that is not loaded yet.
-    fn load_cand(&mut self, c: Cand, report: &mut LoadReport, failed_ids: &mut Vec<String>, res: &mut Resources, world: &mut World, types: &mut TypeRegistry) {
+    fn load_cand(
+        &mut self,
+        c: Cand,
+        report: &mut LoadReport,
+        failed_ids: &mut Vec<String>,
+        res: &mut Resources,
+        world: &mut World,
+        types: &mut TypeRegistry,
+    ) {
         let Cand { source, label, manifest, kind, .. } = c;
         if let Some(dep) = manifest.dependencies.iter().find(|d| failed_ids.contains(&d.id)) {
             failed_ids.push(manifest.id.clone());
@@ -359,8 +402,8 @@ impl Scripting {
         let r: Result<(ModuleId, FolderKept), ModError> = match kind {
             Kind::Pkg(b) => self.load_package_item(b, res, world, types).map(|id| (id, None)),
             #[cfg(feature = "efa")]
-            Kind::Folder { files, assets, hash } => match self.build_folder(&label, &*files, &assets, Some(hash)) {
-                Ok(b) => self.load_package_item(b, res, world, types).map(|id| (id, Some((files, assets)))),
+            Kind::Folder { files, assets, hash, user_provided } => match self.build_folder(&label, &*files, &assets, Some(hash)) {
+                Ok(b) => self.load_package_item(Built { user_provided, ..b }, res, world, types).map(|id| (id, Some((files, assets)))),
                 Err(e) => Err(e),
             },
         };
@@ -394,17 +437,24 @@ impl Scripting {
         let mut read: Vec<Cand> = Vec::new();
         for (si, src) in sources.iter_mut().enumerate() {
             let mut labels = BTreeSet::new();
-            for ModItem { label, body } in src.list() {
+            for ModItem { label, body, user_provided } in src.list() {
                 labels.insert(label.clone());
                 match body {
                     ModBody::Package(bytes) => match self.read_built(&label, &bytes) {
-                        Ok(b) => read.push(Cand { source: si, label, manifest: b.pkg.manifest.clone(), hash: b.hash.clone(), kind: Kind::Pkg(b) }),
+                        Ok(b) => read.push(Cand {
+                            source: si,
+                            label,
+                            manifest: b.pkg.manifest.clone(),
+                            hash: b.hash.clone(),
+                            kind: Kind::Pkg(Built { user_provided, ..b }),
+                        }),
                         Err(e) => report.failed.push((label, e)),
                     },
                     #[cfg(feature = "efa")]
                     ModBody::Folder { files, assets } => match Self::peek_folder(&*files) {
                         Ok((manifest, hash)) => {
-                            read.push(Cand { source: si, label, manifest, hash: hash.clone(), kind: Kind::Folder { files, assets, hash } })
+                            let kind = Kind::Folder { files, assets, hash: hash.clone(), user_provided };
+                            read.push(Cand { source: si, label, manifest, hash, kind });
                         }
                         Err(e) => report.failed.push((label, e)),
                     },
@@ -441,7 +491,7 @@ impl Scripting {
                     removed.push((o.id.0 as usize, o.label.clone()));
                 }
             }
-            removed.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+            removed.sort_unstable_by_key(|r| std::cmp::Reverse(r.0));
         }
 
         // One resolve over the candidates and the mods that stay as they are.
@@ -515,18 +565,24 @@ impl Scripting {
             let build: Build<'_> = Box::new(move |s: &mut Scripting| match kind {
                 Kind::Pkg(b) => Ok((b, None)),
                 #[cfg(feature = "efa")]
-                Kind::Folder { files, assets, hash } => {
-                    let b = s.build_folder(&blabel, &*files, &assets, Some(hash))?;
+                Kind::Folder { files, assets, hash, user_provided } => {
+                    let b = Built { user_provided, ..s.build_folder(&blabel, &*files, &assets, Some(hash))? };
                     Ok((b, Some((files, assets))))
                 }
             });
-            targets.push(Target { idx, label, deps: manifest.dependencies.iter().map(|d| d.id.clone()).collect(), source: Some(source), build });
+            targets.push(Target {
+                idx,
+                label,
+                deps: manifest.dependencies.iter().map(|d| d.id.clone()).collect(),
+                source: Some(source),
+                build,
+            });
         }
         if !targets.is_empty() {
             match self.swap_mods(targets, res, types, world) {
                 Ok(done) => {
                     for (name, id) in done {
-                        let label = self.origins.iter().find(|o| o.id == id).map(|o| o.label.clone()).unwrap_or_else(|| name.clone());
+                        let label = self.origins.iter().find(|o| o.id == id).map_or_else(|| name.clone(), |o| o.label.clone());
                         self.log(LogLevel::Info, format!("[{name}] reloaded from {label}"));
                         report.reloaded.push((label, id));
                     }
@@ -551,12 +607,13 @@ impl Scripting {
 
     /// `Engine::reload_mod_input` after the input was read: replace the loaded mod with
     /// manifest id `manifest.id`, load it when none is loaded, or report it unchanged.
-    pub(crate) fn reload_one<'a>(
+    #[allow(clippy::too_many_arguments)] // internal plumbing: the input plus the engine parts
+    pub(crate) fn reload_one(
         &mut self,
         manifest: &Manifest,
         hash: &str,
         label: &str,
-        build: Build<'a>,
+        build: Build<'_>,
         res: &mut Resources,
         types: &mut TypeRegistry,
         world: &mut World,
@@ -568,7 +625,13 @@ impl Scripting {
         if self.modules[idx].package.as_ref().is_some_and(|p| p.hash == hash) {
             return Ok(Reloaded::Unchanged(ModuleId(idx as u32)));
         }
-        let target = Target { idx, label: label.to_string(), deps: manifest.dependencies.iter().map(|d| d.id.clone()).collect(), source: None, build };
+        let target = Target {
+            idx,
+            label: label.to_string(),
+            deps: manifest.dependencies.iter().map(|d| d.id.clone()).collect(),
+            source: None,
+            build,
+        };
         match self.swap_mods(vec![target], res, types, world) {
             Ok(done) => {
                 let id = done.iter().find(|(n, _)| *n == manifest.id).map(|d| d.1).expect("the target is loaded again");

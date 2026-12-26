@@ -3,8 +3,10 @@
 use std::collections::{HashMap, VecDeque};
 use std::num::NonZeroU64;
 use std::sync::Arc;
-use std::thread::{self, JoinHandle};
+use std::thread::JoinHandle;
 use std::time::Duration;
+
+use efeengine_platform::thread;
 
 use efeengine_audio::{Audio, DecodeError, PlayParams, VoiceId};
 use efeengine_core::{
@@ -15,12 +17,11 @@ use efeengine_core::{
 use crate::audio_stream::WebmAudioStream;
 use crate::av1::Av1Decoder;
 use crate::backend::{
-    ColorMatrix, ColorRange, PlayVideo, PlaybackState, PlayerId, VideoBackend, VideoBackendCx,
-    VideoError, VideoEvent, VideoInfo, YuvFrame,
+    ColorMatrix, ColorRange, PlayVideo, PlaybackState, PlayerId, VideoBackend, VideoBackendCx, VideoError, VideoEvent, VideoInfo, YuvFrame,
 };
 use crate::webm::{WebmDemuxer, WebmFile};
 
-const DEFAULT_DECODE_THREADS: u32 = 1;
+const DEFAULT_DECODE_THREADS: u32 = 2;
 const FRAME_QUEUE_CAPACITY: usize = 6;
 const SEND_RETRY_TIMEOUT: Duration = Duration::from_millis(10);
 const FRAME_LEAD_EPSILON_SECS: f64 = 0.002;
@@ -193,34 +194,18 @@ impl YuvGpuConverter {
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                cull_mode: None,
-                ..Default::default()
-            },
+            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, cull_mode: None, ..Default::default() },
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
             cache: None,
         });
 
-        Self {
-            pipeline,
-            bind_group_layout,
-            sampler,
-        }
+        Self { pipeline, bind_group_layout, sampler }
     }
 
     /// Allocates plane textures, uniform buffer, output render target, and bind group for the given dimensions.
-    pub fn create_target(
-        &self,
-        device: &wgpu::Device,
-        width: u32,
-        height: u32,
-        uv_width: u32,
-        uv_height: u32,
-        wide: bool,
-    ) -> YuvGpuTarget {
+    pub fn create_target(&self, device: &wgpu::Device, width: u32, height: u32, uv_width: u32, uv_height: u32, wide: bool) -> YuvGpuTarget {
         // 10-bit samples go up as half floats holding the raw integer (exact up to 2048): R16Float
         // is filterable and sampled-only usable without any wgpu feature on Vulkan, Metal, DX12,
         // GL and WebGPU, unlike R16Unorm (needs TEXTURE_FORMAT_16BIT_NORM) or R16Uint (not filterable).
@@ -228,11 +213,7 @@ impl YuvGpuConverter {
         let create_plane = |label: &str, w: u32, h: u32| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
-                size: wgpu::Extent3d {
-                    width: w.max(1),
-                    height: h.max(1),
-                    depth_or_array_layers: 1,
-                },
+                size: wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
@@ -244,11 +225,7 @@ impl YuvGpuConverter {
 
         let out_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("video rgba output"),
-            size: wgpu::Extent3d {
-                width: width.max(1),
-                height: height.max(1),
-                depth_or_array_layers: 1,
-            },
+            size: wgpu::Extent3d { width: width.max(1), height: height.max(1), depth_or_array_layers: 1 },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -280,40 +257,15 @@ impl YuvGpuConverter {
             label: Some("video yuv bind group"),
             layout: &self.bind_group_layout,
             entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&y_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&u_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&v_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: params_buf.as_entire_binding(),
-                },
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&y_view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&u_view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&v_view) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                wgpu::BindGroupEntry { binding: 4, resource: params_buf.as_entire_binding() },
             ],
         });
 
-        YuvGpuTarget {
-            out_tex,
-            out_view,
-            y_tex,
-            u_tex,
-            v_tex,
-            params_buf,
-            bind_group,
-            dims: (width, height, uv_width, uv_height),
-            wide,
-        }
+        YuvGpuTarget { out_tex, out_view, y_tex, u_tex, v_tex, params_buf, bind_group, dims: (width, height, uv_width, uv_height), wide }
     }
 
     /// Uploads `frame` planes and draws into `target`, creating or reallocating `target` on dimension changes.
@@ -356,19 +308,14 @@ impl YuvGpuConverter {
         };
         queue.write_buffer(&pg.params_buf, 0, bytemuck::bytes_of(&params));
 
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("video yuv encode"),
-        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("video yuv encode") });
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("video yuv pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &pg.out_view,
                     resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
                     depth_slice: None,
                 })],
                 depth_stencil_attachment: None,
@@ -424,12 +371,7 @@ fn u16_to_f16_bits(v: u16) -> u16 {
 fn upload_plane(queue: &wgpu::Queue, texture: &wgpu::Texture, data: &[u8], width: u32, height: u32, wide: bool) {
     let halves: Vec<u8>;
     let (bytes, bytes_per_row) = if wide {
-        halves = data
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .flat_map(|c| u16_to_f16_bits(u16::from_le_bytes(*c)).to_le_bytes())
-            .collect();
+        halves = data.as_chunks::<2>().0.iter().flat_map(|c| u16_to_f16_bits(u16::from_le_bytes(*c)).to_le_bytes()).collect();
         (&halves[..], width * 2)
     } else {
         (data, width)
@@ -437,16 +379,8 @@ fn upload_plane(queue: &wgpu::Queue, texture: &wgpu::Texture, data: &[u8], width
     queue.write_texture(
         texture.as_image_copy(),
         bytes,
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(bytes_per_row),
-            rows_per_image: Some(height),
-        },
-        wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bytes_per_row), rows_per_image: Some(height) },
+        wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
     );
 }
 
@@ -524,13 +458,7 @@ impl NativeVideoBackend {
 
     /// Creates a native backend configuring the per-player AV1 thread count (`threads.max(1)`).
     pub fn with_decode_threads(decode_threads: u32) -> Self {
-        Self {
-            players: HashMap::new(),
-            cpu_mode: false,
-            sdl_yuv: false,
-            decode_threads: decode_threads.max(1),
-            yuv_gpu: None,
-        }
+        Self { players: HashMap::new(), cpu_mode: false, sdl_yuv: false, decode_threads: decode_threads.max(1), yuv_gpu: None }
     }
 }
 
@@ -561,22 +489,14 @@ impl VideoBackend for NativeVideoBackend {
         let file = WebmFile::parse(bytes)?;
         let info: VideoInfo = file.info().into();
         let start_secs = sanitize_secs(params.start_secs);
-        let volume = if params.muted {
-            0.0
-        } else {
-            sanitize_volume(params.volume)
-        };
+        let volume = if params.muted { 0.0 } else { sanitize_volume(params.volume) };
 
         let mut voice = None;
         if file.audio_track().is_some()
             && let Some(audio) = cx.audio
             && let Some(stream) = WebmAudioStream::open(&file).map_err(decode_err_to_video)?
         {
-            let play_params = PlayParams::new()
-                .bus(params.bus)
-                .volume(volume)
-                .start(start_secs)
-                .looping(params.looping);
+            let play_params = PlayParams::new().bus(params.bus).volume(volume).start(start_secs).looping(params.looping);
             voice = Some(audio.play_stream(Box::new(stream), play_params));
         }
 
@@ -590,26 +510,15 @@ impl VideoBackend for NativeVideoBackend {
         let decode_threads = self.decode_threads;
         let initial_looping = params.looping;
 
-        let worker = thread::Builder::new()
-            .name("efe-video-decode".into())
-            .spawn(move || {
-                decode_worker(
-                    demuxer,
-                    decode_threads,
-                    default_range,
-                    default_matrix,
-                    start_secs,
-                    initial_looping,
-                    ctrl_rx,
-                    frame_tx,
-                );
-            })
-            .map_err(|e| {
-                if let (Some(audio), Some(v)) = (cx.audio, voice.take()) {
-                    audio.stop(v);
-                }
-                VideoError::Backend(format!("failed to spawn video decode thread: {e}"))
-            })?;
+        let worker = thread::spawn_named("efe-video-decode", move || {
+            decode_worker(demuxer, decode_threads, default_range, default_matrix, start_secs, initial_looping, ctrl_rx, frame_tx);
+        })
+        .map_err(|e| {
+            if let (Some(audio), Some(v)) = (cx.audio, voice.take()) {
+                audio.stop(v);
+            }
+            VideoError::Backend(format!("failed to spawn video decode thread: {e}"))
+        })?;
 
         if let Some(mut prev) = self.players.remove(&player) {
             prev.stop_worker_and_audio(cx.audio);
@@ -621,9 +530,7 @@ impl VideoBackend for NativeVideoBackend {
             let initial = Image::solid(info.width.max(1), info.height.max(1), [0, 0, 0, 255]);
             let _ = cx.textures.replace(texture, initial);
         } else {
-            let _ = cx
-                .textures
-                .resize_gpu(texture, info.width.max(1), info.height.max(1));
+            let _ = cx.textures.resize_gpu(texture, info.width.max(1), info.height.max(1));
         }
 
         self.players.insert(
@@ -705,10 +612,7 @@ impl VideoBackend for NativeVideoBackend {
             p.state = PlaybackState::Playing;
             p.finished_emitted = false;
         }
-        let _ = p.ctrl_tx.send(WorkerCmd::Seek {
-            secs: target,
-            epoch: p.epoch,
-        });
+        let _ = p.ctrl_tx.send(WorkerCmd::Seek { secs: target, epoch: p.epoch });
         if let (Some(audio), Some(voice)) = (cx.audio, p.voice) {
             audio.seek(voice, target);
         }
@@ -751,11 +655,7 @@ impl VideoBackend for NativeVideoBackend {
 
     fn position(&self, player: PlayerId) -> Option<f64> {
         let p = self.players.get(&player)?;
-        if p.state == PlaybackState::Stopped {
-            None
-        } else {
-            Some(p.clock_secs)
-        }
+        if p.state == PlaybackState::Stopped { None } else { Some(p.clock_secs) }
     }
 
     fn state(&self, player: PlayerId) -> Option<PlaybackState> {
@@ -779,9 +679,7 @@ impl VideoBackend for NativeVideoBackend {
                 events.push(VideoEvent::Started(id));
             }
 
-            if let (Some(looping), Some(audio), Some(voice)) =
-                (p.pending_audio_looping.take(), cx.audio, p.voice)
-            {
+            if let (Some(looping), Some(audio), Some(voice)) = (p.pending_audio_looping.take(), cx.audio, p.voice) {
                 audio.set_looping(voice, looping);
             }
 
@@ -822,11 +720,7 @@ impl VideoBackend for NativeVideoBackend {
                 continue;
             }
 
-            let dt = if cx.dt.is_finite() && cx.dt > 0.0 {
-                cx.dt
-            } else {
-                0.0
-            };
+            let dt = if cx.dt.is_finite() && cx.dt > 0.0 { cx.dt } else { 0.0 };
 
             let mut audio_wrapped = false;
             let mut audio_finished = false;
@@ -834,8 +728,7 @@ impl VideoBackend for NativeVideoBackend {
                 if let (Some(audio), Some(voice)) = (cx.audio, p.voice) {
                     if let Some(apos) = audio.position(voice) {
                         p.seen_audio_pos = true;
-                        let wrap_thresh =
-                            (p.info.duration_secs.unwrap_or(1.0) * 0.5).clamp(0.05, 0.5);
+                        let wrap_thresh = (p.info.duration_secs.unwrap_or(1.0) * 0.5).clamp(0.05, 0.5);
                         if apos + wrap_thresh < p.clock_secs {
                             audio_wrapped = true;
                         }
@@ -871,11 +764,7 @@ impl VideoBackend for NativeVideoBackend {
                 }
             }
 
-            let frame_dur = if p.info.fps.is_finite() && p.info.fps > 0.0 {
-                1.0 / p.info.fps
-            } else {
-                1.0 / DEFAULT_FPS
-            };
+            let frame_dur = if p.info.fps.is_finite() && p.info.fps > 0.0 { 1.0 / p.info.fps } else { 1.0 / DEFAULT_FPS };
 
             let mut picked: Option<YuvFrame> = None;
             if !p.pending_audio_wrap {
@@ -943,11 +832,7 @@ impl VideoBackend for NativeVideoBackend {
             }
 
             if p.eof_reached && p.ready_frames.is_empty() && !p.looping {
-                let video_done = if p.has_shown_frame {
-                    p.clock_secs >= p.last_pts_secs + frame_dur
-                } else {
-                    true
-                };
+                let video_done = if p.has_shown_frame { p.clock_secs >= p.last_pts_secs + frame_dur } else { true };
                 if video_done || audio_finished {
                     p.state = PlaybackState::Finished;
                     if !p.finished_emitted {
@@ -997,9 +882,7 @@ impl VideoBackend for NativeVideoBackend {
         if self.cpu_mode {
             return;
         }
-        let converter = self
-            .yuv_gpu
-            .get_or_insert_with(|| YuvGpuConverter::new(gpu.device));
+        let converter = self.yuv_gpu.get_or_insert_with(|| YuvGpuConverter::new(gpu.device));
         for player in self.players.values_mut() {
             let Some(frame) = player.pending_gpu_frame.take() else {
                 continue;
@@ -1036,12 +919,7 @@ fn decode_worker(
     let mut av1 = match Av1Decoder::new(decode_threads, default_range, default_matrix) {
         Ok(dec) => dec,
         Err(err) => {
-            let _ = send_msg_interruptible(
-                WorkerMsg::Error { epoch: 0, err },
-                &ctrl_rx,
-                &frame_tx,
-                &mut looping,
-            );
+            let _ = send_msg_interruptible(WorkerMsg::Error { epoch: 0, err }, &ctrl_rx, &frame_tx, &mut looping);
             return;
         }
     };
@@ -1049,15 +927,7 @@ fn decode_worker(
     let mut cur_gen = 0u64;
     let mut seek_target_secs = if start_secs > 0.0 {
         if let Err(err) = demuxer.seek_ns(secs_to_ns(start_secs)) {
-            let _ = send_msg_interruptible(
-                WorkerMsg::Error {
-                    epoch: cur_gen,
-                    err: err.into(),
-                },
-                &ctrl_rx,
-                &frame_tx,
-                &mut looping,
-            );
+            let _ = send_msg_interruptible(WorkerMsg::Error { epoch: cur_gen, err: err.into() }, &ctrl_rx, &frame_tx, &mut looping);
             return;
         }
         Some(start_secs)
@@ -1192,10 +1062,7 @@ fn decode_worker(
             }
             Err(err) => {
                 if !wait_after_terminal(
-                    WorkerMsg::Error {
-                        epoch: cur_gen,
-                        err: err.into(),
-                    },
+                    WorkerMsg::Error { epoch: cur_gen, err: err.into() },
                     &mut demuxer,
                     &mut av1,
                     &mut cur_gen,
@@ -1232,29 +1099,10 @@ fn emit_decoded_frames(
             }
             *seek_target_secs = None;
         }
-        match send_msg_interruptible(
-            WorkerMsg::Frame {
-                epoch: *cur_gen,
-                frame,
-            },
-            ctrl_rx,
-            frame_tx,
-            looping,
-        ) {
+        match send_msg_interruptible(WorkerMsg::Frame { epoch: *cur_gen, frame }, ctrl_rx, frame_tx, looping) {
             SendOutcome::Sent => {}
             SendOutcome::Seek { secs, epoch } => {
-                return apply_worker_seek(
-                    demuxer,
-                    av1,
-                    secs,
-                    epoch,
-                    cur_gen,
-                    seek_target_secs,
-                    last_pts_secs,
-                    ctrl_rx,
-                    frame_tx,
-                    looping,
-                );
+                return apply_worker_seek(demuxer, av1, secs, epoch, cur_gen, seek_target_secs, last_pts_secs, ctrl_rx, frame_tx, looping);
             }
             SendOutcome::Stop => return false,
         }
@@ -1289,10 +1137,7 @@ fn restart_loop(
     }
     if let Err(err) = demuxer.seek_ns(0) {
         return wait_after_terminal(
-            WorkerMsg::Error {
-                epoch: *cur_gen,
-                err: err.into(),
-            },
+            WorkerMsg::Error { epoch: *cur_gen, err: err.into() },
             demuxer,
             av1,
             cur_gen,
@@ -1307,25 +1152,11 @@ fn restart_loop(
     *seek_target_secs = None;
     *last_pts_secs = 0.0;
 
-    match send_msg_interruptible(
-        WorkerMsg::Looped { epoch: *cur_gen },
-        ctrl_rx,
-        frame_tx,
-        looping,
-    ) {
+    match send_msg_interruptible(WorkerMsg::Looped { epoch: *cur_gen }, ctrl_rx, frame_tx, looping) {
         SendOutcome::Sent => true,
-        SendOutcome::Seek { secs, epoch } => apply_worker_seek(
-            demuxer,
-            av1,
-            secs,
-            epoch,
-            cur_gen,
-            seek_target_secs,
-            last_pts_secs,
-            ctrl_rx,
-            frame_tx,
-            looping,
-        ),
+        SendOutcome::Seek { secs, epoch } => {
+            apply_worker_seek(demuxer, av1, secs, epoch, cur_gen, seek_target_secs, last_pts_secs, ctrl_rx, frame_tx, looping)
+        }
         SendOutcome::Stop => false,
     }
 }
@@ -1364,10 +1195,7 @@ fn apply_worker_seek(
     }
     if let Err(err) = demuxer.seek_ns(secs_to_ns(target)) {
         return wait_after_terminal(
-            WorkerMsg::Error {
-                epoch: *cur_gen,
-                err: err.into(),
-            },
+            WorkerMsg::Error { epoch: *cur_gen, err: err.into() },
             demuxer,
             av1,
             cur_gen,
@@ -1398,18 +1226,7 @@ fn wait_after_terminal(
     match send_msg_interruptible(msg, ctrl_rx, frame_tx, looping) {
         SendOutcome::Sent => {}
         SendOutcome::Seek { secs, epoch } => {
-            return apply_worker_seek(
-                demuxer,
-                av1,
-                secs,
-                epoch,
-                cur_gen,
-                seek_target_secs,
-                last_pts_secs,
-                ctrl_rx,
-                frame_tx,
-                looping,
-            );
+            return apply_worker_seek(demuxer, av1, secs, epoch, cur_gen, seek_target_secs, last_pts_secs, ctrl_rx, frame_tx, looping);
         }
         SendOutcome::Stop => return false,
     }
@@ -1418,32 +1235,12 @@ fn wait_after_terminal(
         match ctrl_rx.recv() {
             Ok(WorkerCmd::Stop) | Err(_) => return false,
             Ok(WorkerCmd::Seek { secs, epoch }) => {
-                return apply_worker_seek(
-                    demuxer,
-                    av1,
-                    secs,
-                    epoch,
-                    cur_gen,
-                    seek_target_secs,
-                    last_pts_secs,
-                    ctrl_rx,
-                    frame_tx,
-                    looping,
-                );
+                return apply_worker_seek(demuxer, av1, secs, epoch, cur_gen, seek_target_secs, last_pts_secs, ctrl_rx, frame_tx, looping);
             }
             Ok(WorkerCmd::SetLooping(b)) => {
                 *looping = b;
                 if allow_loop_restart && b {
-                    return restart_loop(
-                        demuxer,
-                        av1,
-                        cur_gen,
-                        seek_target_secs,
-                        last_pts_secs,
-                        ctrl_rx,
-                        frame_tx,
-                        looping,
-                    );
+                    return restart_loop(demuxer, av1, cur_gen, seek_target_secs, last_pts_secs, ctrl_rx, frame_tx, looping);
                 }
             }
         }
@@ -1489,29 +1286,17 @@ fn send_msg_interruptible(
 // ---------------------------------------------------------------------------
 
 fn sanitize_secs(secs: f64) -> f64 {
-    if secs.is_finite() && secs > 0.0 {
-        secs
-    } else {
-        0.0
-    }
+    if secs.is_finite() && secs > 0.0 { secs } else { 0.0 }
 }
 
 fn sanitize_volume(volume: f32) -> f32 {
-    if volume.is_finite() && volume > 0.0 {
-        volume
-    } else {
-        0.0
-    }
+    if volume.is_finite() && volume > 0.0 { volume } else { 0.0 }
 }
 
 fn secs_to_ns(secs: f64) -> u64 {
     let clean = sanitize_secs(secs);
     let ns = clean * 1_000_000_000.0;
-    if ns >= u64::MAX as f64 {
-        u64::MAX
-    } else {
-        ns as u64
-    }
+    if ns >= u64::MAX as f64 { u64::MAX } else { ns as u64 }
 }
 
 fn decode_err_to_video(err: DecodeError) -> VideoError {
@@ -1550,12 +1335,7 @@ mod tests {
         events: &mut Vec<VideoEvent>,
     ) -> Arc<Image> {
         for _ in 0..200 {
-            let mut cx = VideoBackendCx {
-                dt: 0.0,
-                elapsed: 0.0,
-                textures,
-                audio,
-            };
+            let mut cx = VideoBackendCx { dt: 0.0, elapsed: 0.0, textures, audio };
             backend.update(&mut cx, events);
             if let Some(img) = textures.get(tex) {
                 // Initial placeholder is solid black [0, 0, 0, 255]; wait until a non-black pixel or
@@ -1605,15 +1385,8 @@ mod tests {
         let tex = textures.add(Image::solid(2, 2, [0, 0, 0, 255]));
         let id = PlayerId(1);
 
-        let mut cx = VideoBackendCx {
-            dt: 0.0,
-            elapsed: 0.0,
-            textures: &mut textures,
-            audio: None,
-        };
-        let info = backend
-            .play(id, arc_bytes(FIXTURE_RED), PlayVideo::new(), tex, &mut cx)
-            .unwrap();
+        let mut cx = VideoBackendCx { dt: 0.0, elapsed: 0.0, textures: &mut textures, audio: None };
+        let info = backend.play(id, arc_bytes(FIXTURE_RED), PlayVideo::new(), tex, &mut cx).unwrap();
         assert_eq!(info.width, 160);
         assert_eq!(info.height, 90);
         assert_eq!(backend.state(id), Some(PlaybackState::Playing));
@@ -1630,30 +1403,15 @@ mod tests {
 
         // Pause: clock must not advance.
         {
-            let mut cx = VideoBackendCx {
-                dt: 0.0,
-                elapsed: 0.0,
-                textures: &mut textures,
-                audio: None,
-            };
+            let mut cx = VideoBackendCx { dt: 0.0, elapsed: 0.0, textures: &mut textures, audio: None };
             backend.pause(id, &mut cx);
             assert_eq!(backend.state(id), Some(PlaybackState::Paused));
             let pos_before = backend.position(id).unwrap();
-            let mut cx2 = VideoBackendCx {
-                dt: 0.25,
-                elapsed: 0.25,
-                textures: &mut textures,
-                audio: None,
-            };
+            let mut cx2 = VideoBackendCx { dt: 0.25, elapsed: 0.25, textures: &mut textures, audio: None };
             backend.update(&mut cx2, &mut events);
             assert_eq!(backend.position(id), Some(pos_before));
 
-            let mut cx3 = VideoBackendCx {
-                dt: 0.0,
-                elapsed: 0.25,
-                textures: &mut textures,
-                audio: None,
-            };
+            let mut cx3 = VideoBackendCx { dt: 0.0, elapsed: 0.25, textures: &mut textures, audio: None };
             backend.resume(id, &mut cx3);
             assert_eq!(backend.state(id), Some(PlaybackState::Playing));
         }
@@ -1661,12 +1419,7 @@ mod tests {
         // Advance past 1.0s and wait for worker EOF -> Finished emitted once.
         let mut finished = false;
         for step in 0..80 {
-            let mut cx = VideoBackendCx {
-                dt: 1.0 / 30.0,
-                elapsed: (step + 1) as f64 / 30.0,
-                textures: &mut textures,
-                audio: None,
-            };
+            let mut cx = VideoBackendCx { dt: 1.0 / 30.0, elapsed: (step + 1) as f64 / 30.0, textures: &mut textures, audio: None };
             backend.update(&mut cx, &mut events);
             if backend.state(id) == Some(PlaybackState::Finished) {
                 finished = true;
@@ -1675,30 +1428,17 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
         }
         assert!(finished, "expected video to finish");
-        assert_eq!(
-            events.iter().filter(|e| matches!(e, VideoEvent::Finished(_))).count(),
-            1
-        );
+        assert_eq!(events.iter().filter(|e| matches!(e, VideoEvent::Finished(_))).count(), 1);
 
         // Seek after Finished should resume Playing cleanly.
         {
-            let mut cx = VideoBackendCx {
-                dt: 0.0,
-                elapsed: 2.0,
-                textures: &mut textures,
-                audio: None,
-            };
+            let mut cx = VideoBackendCx { dt: 0.0, elapsed: 2.0, textures: &mut textures, audio: None };
             backend.seek(id, 0.4, &mut cx);
         }
         assert_eq!(backend.state(id), Some(PlaybackState::Playing));
         assert!((backend.position(id).unwrap() - 0.4).abs() < 1e-6);
 
-        let mut cx = VideoBackendCx {
-            dt: 0.0,
-            elapsed: 2.0,
-            textures: &mut textures,
-            audio: None,
-        };
+        let mut cx = VideoBackendCx { dt: 0.0, elapsed: 2.0, textures: &mut textures, audio: None };
         backend.stop(id, &mut cx);
         assert_eq!(backend.state(id), Some(PlaybackState::Stopped));
         assert_eq!(backend.position(id), None);
@@ -1712,21 +1452,8 @@ mod tests {
         let tex = textures.add(Image::solid(2, 2, [0, 0, 0, 255]));
         let id = PlayerId(7);
 
-        let mut cx = VideoBackendCx {
-            dt: 0.0,
-            elapsed: 0.0,
-            textures: &mut textures,
-            audio: None,
-        };
-        backend
-            .play(
-                id,
-                arc_bytes(FIXTURE_RED),
-                PlayVideo::new().looping(true),
-                tex,
-                &mut cx,
-            )
-            .unwrap();
+        let mut cx = VideoBackendCx { dt: 0.0, elapsed: 0.0, textures: &mut textures, audio: None };
+        backend.play(id, arc_bytes(FIXTURE_RED), PlayVideo::new().looping(true), tex, &mut cx).unwrap();
 
         // Give worker enough time to completely fill its bounded queue of 6 frames.
         thread::sleep(Duration::from_millis(80));
@@ -1734,12 +1461,7 @@ mod tests {
         // Step well past the 1-second duration; looping must keep it Playing and never emit Finished.
         let mut events = Vec::new();
         for step in 0..90 {
-            let mut cx = VideoBackendCx {
-                dt: 1.0 / 30.0,
-                elapsed: (step + 1) as f64 / 30.0,
-                textures: &mut textures,
-                audio: None,
-            };
+            let mut cx = VideoBackendCx { dt: 1.0 / 30.0, elapsed: (step + 1) as f64 / 30.0, textures: &mut textures, audio: None };
             backend.update(&mut cx, &mut events);
             thread::sleep(Duration::from_millis(2));
         }
@@ -1748,12 +1470,7 @@ mod tests {
 
         // Let queue fill again, then seek and stop without draining frames -> must not deadlock.
         thread::sleep(Duration::from_millis(60));
-        let mut cx = VideoBackendCx {
-            dt: 0.0,
-            elapsed: 3.0,
-            textures: &mut textures,
-            audio: None,
-        };
+        let mut cx = VideoBackendCx { dt: 0.0, elapsed: 3.0, textures: &mut textures, audio: None };
         backend.seek(id, 0.5, &mut cx);
         thread::sleep(Duration::from_millis(40));
         backend.stop(id, &mut cx);
@@ -1775,15 +1492,8 @@ mod tests {
             {
                 let res = engine.resources();
                 let audio = res.get::<Audio>().unwrap();
-                let mut cx = VideoBackendCx {
-                    dt: 0.0,
-                    elapsed: 0.0,
-                    textures: &mut textures,
-                    audio: Some(&audio),
-                };
-                let info = backend
-                    .play(id, arc_bytes(fixture), PlayVideo::new(), tex, &mut cx)
-                    .unwrap();
+                let mut cx = VideoBackendCx { dt: 0.0, elapsed: 0.0, textures: &mut textures, audio: Some(&audio) };
+                let info = backend.play(id, arc_bytes(fixture), PlayVideo::new(), tex, &mut cx).unwrap();
                 assert!(info.has_audio);
             }
 
@@ -1795,21 +1505,13 @@ mod tests {
                 let handle = res.get::<HeadlessHandle>().unwrap();
                 for _ in 0..10 {
                     let _ = handle.render_secs(0.05);
-                    let mut cx = VideoBackendCx {
-                        dt: 0.016,
-                        elapsed: 0.0,
-                        textures: &mut textures,
-                        audio: Some(&audio),
-                    };
+                    let mut cx = VideoBackendCx { dt: 0.016, elapsed: 0.0, textures: &mut textures, audio: Some(&audio) };
                     backend.update(&mut cx, &mut events);
                     thread::sleep(Duration::from_millis(5));
                 }
             }
             let pos = backend.position(id).unwrap();
-            assert!(
-                (pos - 0.5).abs() < 0.08,
-                "expected video clock near 0.5s audio position, got {pos}"
-            );
+            assert!((pos - 0.5).abs() < 0.08, "expected video clock near 0.5s audio position, got {pos}");
 
             // Mix past the 2.0 s end so audio finishes, then finish video.
             {
@@ -1818,12 +1520,7 @@ mod tests {
                 let handle = res.get::<HeadlessHandle>().unwrap();
                 for _ in 0..45 {
                     let _ = handle.render_secs(0.05);
-                    let mut cx = VideoBackendCx {
-                        dt: 0.05,
-                        elapsed: 0.0,
-                        textures: &mut textures,
-                        audio: Some(&audio),
-                    };
+                    let mut cx = VideoBackendCx { dt: 0.05, elapsed: 0.0, textures: &mut textures, audio: Some(&audio) };
                     backend.update(&mut cx, &mut events);
                     if backend.state(id) == Some(PlaybackState::Finished) {
                         break;
@@ -1835,12 +1532,7 @@ mod tests {
                     if backend.state(id) == Some(PlaybackState::Finished) {
                         break;
                     }
-                    let mut cx = VideoBackendCx {
-                        dt: 0.016,
-                        elapsed: 0.0,
-                        textures: &mut textures,
-                        audio: Some(&audio),
-                    };
+                    let mut cx = VideoBackendCx { dt: 0.016, elapsed: 0.0, textures: &mut textures, audio: Some(&audio) };
                     backend.update(&mut cx, &mut events);
                     thread::sleep(Duration::from_millis(5));
                 }
@@ -1865,12 +1557,7 @@ mod tests {
                 height: 4,
                 uv_width: 2,
                 uv_height: 2,
-                y: vec![
-                    16, 235, 81, 145,
-                    16, 235, 81, 145,
-                    128, 128, 41, 200,
-                    128, 128, 41, 200,
-                ],
+                y: vec![16, 235, 81, 145, 16, 235, 81, 145, 128, 128, 41, 200, 128, 128, 41, 200],
                 u: vec![128, 90, 240, 54],
                 v: vec![128, 240, 110, 34],
                 pts_secs: 0.0,
@@ -1895,9 +1582,7 @@ mod tests {
 
         for frame in &frames {
             let cpu_rgba = frame.to_rgba8();
-            let tex = converter
-                .render_to_texture(&gpu, frame)
-                .expect("valid YUV frame should render on GPU");
+            let tex = converter.render_to_texture(&gpu, frame).expect("valid YUV frame should render on GPU");
             let gpu_rgba = read_rgba8_texture(gpu.device, gpu.queue, &tex);
 
             assert_eq!(gpu_rgba.len(), cpu_rgba.len());
@@ -1910,12 +1595,7 @@ mod tests {
             // Top-left pixel (0,0) samples UV at (0.125, 0.125) which clamps to UV(0,0) = (128,128).
             for c in 0..4 {
                 let diff = (gpu_rgba[c] as i32 - cpu_rgba[c] as i32).abs();
-                assert!(
-                    diff <= 2,
-                    "pixel 0 channel {c}: gpu={} cpu={}",
-                    gpu_rgba[c],
-                    cpu_rgba[c]
-                );
+                assert!(diff <= 2, "pixel 0 channel {c}: gpu={} cpu={}", gpu_rgba[c], cpu_rgba[c]);
             }
         }
     }
@@ -1948,10 +1628,9 @@ mod tests {
         let converter = YuvGpuConverter::new(gpu.device);
         // Uniform chroma so the linear chroma filter cannot change the result.
         let le = |s: &[u16]| -> Vec<u8> { s.iter().flat_map(|v| v.to_le_bytes()).collect() };
-        for (range, matrix, u, v) in [
-            (ColorRange::Limited, ColorMatrix::Bt709, 360u16, 960u16),
-            (ColorRange::Full, ColorMatrix::Bt601, 400, 700),
-        ] {
+        for (range, matrix, u, v) in
+            [(ColorRange::Limited, ColorMatrix::Bt709, 360u16, 960u16), (ColorRange::Full, ColorMatrix::Bt601, 400, 700)]
+        {
             let frame = YuvFrame {
                 width: 4,
                 height: 4,
@@ -1985,9 +1664,7 @@ mod tests {
         let id = PlayerId(5);
         {
             let mut cx = VideoBackendCx { dt: 0.0, elapsed: 0.0, textures: &mut textures, audio: None };
-            backend
-                .play(id, arc_bytes(FIXTURE_RED), PlayVideo::new(), tex, &mut cx)
-                .expect("play");
+            backend.play(id, arc_bytes(FIXTURE_RED), PlayVideo::new(), tex, &mut cx).expect("play");
         }
         // the placeholder is a black planar frame of the video's size, not an RGBA image
         assert_eq!(textures.size(tex), Some((160, 90)));
@@ -2029,27 +1706,15 @@ mod tests {
         let id = PlayerId(99);
 
         {
-            let mut cx = VideoBackendCx {
-                dt: 0.0,
-                elapsed: 0.0,
-                textures: &mut textures,
-                audio: None,
-            };
-            backend
-                .play(id, arc_bytes(FIXTURE_RED), PlayVideo::new(), tex, &mut cx)
-                .unwrap();
+            let mut cx = VideoBackendCx { dt: 0.0, elapsed: 0.0, textures: &mut textures, audio: None };
+            backend.play(id, arc_bytes(FIXTURE_RED), PlayVideo::new(), tex, &mut cx).unwrap();
         }
 
         let mut events = Vec::new();
         let mut got_gpu_tex = None;
         let mut attach = GpuAttachments::new();
         for _ in 0..200 {
-            let mut cx = VideoBackendCx {
-                dt: 0.0,
-                elapsed: 0.0,
-                textures: &mut textures,
-                audio: None,
-            };
+            let mut cx = VideoBackendCx { dt: 0.0, elapsed: 0.0, textures: &mut textures, audio: None };
             backend.update(&mut cx, &mut events);
             backend.gpu_prepare(&gpu, &mut textures, &mut attach);
             if let Some((_, wgpu_tex)) = attach.take().into_iter().next() {
@@ -2067,12 +1732,7 @@ mod tests {
         assert!(rgba[2] <= 25);
         assert_eq!(rgba[3], 255);
 
-        let mut cx = VideoBackendCx {
-            dt: 0.0,
-            elapsed: 0.0,
-            textures: &mut textures,
-            audio: None,
-        };
+        let mut cx = VideoBackendCx { dt: 0.0, elapsed: 0.0, textures: &mut textures, audio: None };
         backend.stop(id, &mut cx);
     }
 
@@ -2089,9 +1749,7 @@ mod tests {
         let id = PlayerId(77);
         {
             let mut cx = VideoBackendCx { dt: 0.0, elapsed: 0.0, textures: &mut textures, audio: None };
-            backend
-                .play(id, arc_bytes(FIXTURE_RED), PlayVideo::new(), tex, &mut cx)
-                .unwrap();
+            backend.play(id, arc_bytes(FIXTURE_RED), PlayVideo::new(), tex, &mut cx).unwrap();
         }
         let frame = |w: u32, h: u32| YuvFrame {
             width: w,
@@ -2127,11 +1785,7 @@ mod tests {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn read_rgba8_texture(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        texture: &wgpu::Texture,
-    ) -> Vec<u8> {
+    fn read_rgba8_texture(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> Vec<u8> {
         let w = texture.width();
         let h = texture.height();
         let row = (w * 4) as usize;
@@ -2142,24 +1796,14 @@ mod tests {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("video test readback"),
-        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("video test readback") });
         encoder.copy_texture_to_buffer(
             texture.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
                 buffer: &buffer,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(padded as u32),
-                    rows_per_image: Some(h),
-                },
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(padded as u32), rows_per_image: Some(h) },
             },
-            wgpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         );
         queue.submit(std::iter::once(encoder.finish()));
         let slice = buffer.slice(..);

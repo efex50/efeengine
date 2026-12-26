@@ -7,10 +7,10 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use efeengine_core::prelude::*;
-use efeengine_core::render::{Draw2D, Draw2DOverlay, Overlay2D, Rect, OVERLAY_TEXTURE_BASE};
+use efeengine_core::render::{Draw2D, Draw2DOverlay, OVERLAY_TEXTURE_BASE, Overlay2D, Rect};
+use efeengine_ui::style::TextAlign;
 use efeengine_ui::text_kit::shapes::Mesh;
 use efeengine_ui::text_kit::text::{TextCell, TextSpec, TextSystem};
-use efeengine_ui::style::TextAlign;
 
 use crate::components::Color;
 use crate::extract::{CamView, Item, Snapshot};
@@ -56,9 +56,11 @@ impl Draw2DOverlay for WorldUiOverlay {
         let snap = shared.borrow();
         if let Some((_, cam)) = snap.cameras.iter().find(|(w, _)| *w == cx.window) {
             let viewport = Vec2::new(cx.size.0 as f32 / scale, cx.size.1 as f32 / scale);
+            // the camera's zoom is in physical pixels, the layout here in logical ones
+            let cam = CamView { zoom: cam.zoom / scale, ..*cam };
             let mut used = HashSet::new();
             for root in &snap.roots {
-                let anchor = to_screen(*cam, root.world, viewport) + root.offset;
+                let anchor = to_screen(cam, root.world, viewport) + root.offset;
                 let size = self.measure(&root.item, &mut used);
                 let origin = anchor - size * 0.5;
                 if origin.x > viewport.x || origin.y > viewport.y || origin.x + size.x < 0.0 || origin.y + size.y < 0.0 {
@@ -226,7 +228,10 @@ mod tests {
             gap: 4.0,
             padding: 2.0,
             background: None,
-            children: vec![text(a), Item::Rect { size: Vec2::new(40.0, 6.0), color: [1.0; 4], radius: 0.0, border: 0.0, border_color: [0.0; 4] }],
+            children: vec![
+                text(a),
+                Item::Rect { size: Vec2::new(40.0, 6.0), color: [1.0; 4], radius: 0.0, border: 0.0, border_color: [0.0; 4] },
+            ],
         };
         let s = ov.measure(&stack, &mut used);
         assert!((s.y - (one.y + 4.0 + 6.0 + 4.0)).abs() < 1e-3, "{s:?}");

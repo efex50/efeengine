@@ -16,32 +16,154 @@
 //!   unit that defines `EFE_API_IMPLEMENTATION` before including the header.
 
 use crate::bindmodel::{build_tree, err, layout, single_result, BindError, Node};
+use crate::escape;
 use efevm::api::{ApiIndex, ApiType, EventDesc, HostFn, Prim, StructDesc};
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
 /// C and C++ keywords: a parameter or field with one of these names gets a trailing `_`.
 const KEYWORDS: &[&str] = &[
-    "alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bitor", "bool", "break", "case", "catch", "char", "char8_t",
-    "char16_t", "char32_t", "class", "compl", "concept", "const", "consteval", "constexpr", "constinit", "const_cast", "continue",
-    "co_await", "co_return", "co_yield", "decltype", "default", "delete", "do", "double", "dynamic_cast", "else", "enum",
-    "explicit", "export", "extern", "false", "float", "for", "friend", "goto", "if", "inline", "int", "long", "mutable",
-    "namespace", "new", "noexcept", "not", "not_eq", "nullptr", "operator", "or", "or_eq", "private", "protected", "public",
-    "register", "reinterpret_cast", "requires", "restrict", "return", "short", "signed", "sizeof", "static", "static_assert",
-    "static_cast", "struct", "switch", "template", "this", "thread_local", "throw", "true", "try", "typedef", "typeid",
-    "typename", "typeof", "union", "unsigned", "using", "virtual", "void", "volatile", "wchar_t", "while", "xor", "xor_eq",
-    "NULL", "EOF", "errno", "offsetof", "assert", "stdin", "stdout", "stderr",
+    "alignas",
+    "alignof",
+    "and",
+    "and_eq",
+    "asm",
+    "auto",
+    "bitand",
+    "bitor",
+    "bool",
+    "break",
+    "case",
+    "catch",
+    "char",
+    "char8_t",
+    "char16_t",
+    "char32_t",
+    "class",
+    "compl",
+    "concept",
+    "const",
+    "consteval",
+    "constexpr",
+    "constinit",
+    "const_cast",
+    "continue",
+    "co_await",
+    "co_return",
+    "co_yield",
+    "decltype",
+    "default",
+    "delete",
+    "do",
+    "double",
+    "dynamic_cast",
+    "else",
+    "enum",
+    "explicit",
+    "export",
+    "extern",
+    "false",
+    "float",
+    "for",
+    "friend",
+    "goto",
+    "if",
+    "inline",
+    "int",
+    "long",
+    "mutable",
+    "namespace",
+    "new",
+    "noexcept",
+    "not",
+    "not_eq",
+    "nullptr",
+    "operator",
+    "or",
+    "or_eq",
+    "private",
+    "protected",
+    "public",
+    "register",
+    "reinterpret_cast",
+    "requires",
+    "restrict",
+    "return",
+    "short",
+    "signed",
+    "sizeof",
+    "static",
+    "static_assert",
+    "static_cast",
+    "struct",
+    "switch",
+    "template",
+    "this",
+    "thread_local",
+    "throw",
+    "true",
+    "try",
+    "typedef",
+    "typeid",
+    "typename",
+    "typeof",
+    "union",
+    "unsigned",
+    "using",
+    "virtual",
+    "void",
+    "volatile",
+    "wchar_t",
+    "while",
+    "xor",
+    "xor_eq",
+    "NULL",
+    "EOF",
+    "errno",
+    "offsetof",
+    "assert",
+    "stdin",
+    "stdout",
+    "stderr",
 ];
 
 /// A local name (parameter, field): `_`-suffixed when it is a keyword.
 fn local(name: &str) -> String {
-    if KEYWORDS.contains(&name) { format!("{name}_") } else { name.to_string() }
+    // `__x_` and `_X_` stay reserved, so those get a prefix.
+    if name.starts_with('_') && reserved(name) {
+        format!("p{name}")
+    } else if KEYWORDS.contains(&name) || reserved(name) || own_name(name) {
+        format!("{name}_")
+    } else {
+        name.to_string()
+    }
+}
+
+/// `s` as text inside a `/* ... */` comment.
+fn comment(s: &str) -> String {
+    escape::inline(s).replace("*/", "* /").replace("/*", "/ *")
+}
+
+/// A name the compiler or the included headers reserve beyond [`KEYWORDS`]: C reserves `__x`
+/// and `_X`, the rest are types and limit macros of the headers and GNU predefines.
+fn reserved(name: &str) -> bool {
+    let mut chars = name.chars();
+    let underscored = chars.next() == Some('_') && chars.next().is_some_and(|c| c == '_' || c.is_ascii_uppercase());
+    let limit = ["INT", "UINT", "SIZE_", "PTRDIFF_", "WCHAR_", "WINT_", "SIG_"].iter().any(|p| name.starts_with(p))
+        && ["_MIN", "_MAX", "_C"].iter().any(|s| name.ends_with(s));
+    let typedef = ["int", "uint"].iter().any(|p| name.starts_with(p)) && name.ends_with("_t");
+    underscored || limit || typedef || matches!(name, "size_t" | "ptrdiff_t" | "max_align_t" | "unix" | "linux")
+}
+
+/// A name the header itself defines, as a type or a macro, which a parameter or field must avoid.
+fn own_name(name: &str) -> bool {
+    name.starts_with("EFE_") || name.starts_with("efe_") || name.ends_with("_VERSION") && !name.chars().any(|c| c.is_ascii_lowercase())
 }
 
 /// A doc as a `/** ... */` comment.
 fn doc(out: &mut String, text: &str, extra: &[String]) {
-    let mut lines: Vec<String> = text.lines().map(|l| l.trim().replace("*/", "* /").replace("/*", "/ *")).collect();
-    lines.extend(extra.iter().cloned());
+    let mut lines: Vec<String> = escape::lines(text).iter().map(|l| comment(l.trim())).collect();
+    lines.extend(extra.iter().map(|l| comment(l)));
     match lines.as_slice() {
         [] => {}
         [one] => {
@@ -90,7 +212,7 @@ fn scalar_c(t: &ApiType) -> &'static str {
         ApiType::Bool => "bool",
         ApiType::Entity => "efe_entity",
         ApiType::Ptr => "void*",
-        _ => unreachable!("not a scalar"),
+        ApiType::Str | ApiType::Bytes | ApiType::Struct(_) => unreachable!("not a scalar"),
     }
 }
 
@@ -111,6 +233,9 @@ struct Gen<'a> {
 
 impl<'a> Gen<'a> {
     fn claim(&mut self, name: &str, what: &str) -> Result<(), BindError> {
+        if KEYWORDS.contains(&name) || reserved(name) {
+            return err(format!("{what}: `{name}` is reserved in C; rename it in the index"));
+        }
         if !self.names.insert(name.to_string()) {
             return err(format!("{what}: the C name `{name}` is already taken by another item; rename one of them in the index"));
         }
@@ -125,7 +250,7 @@ impl<'a> Gen<'a> {
             self.names.insert(n.to_string());
         }
         let _ = writeln!(self.out, "/* @generated by `efescript api-export --c`. Do not edit: regenerate it instead.");
-        let _ = writeln!(self.out, " * API index `{game}`, hash fnv1a64:{hash:016x}.");
+        let _ = writeln!(self.out, " * API index `{}`, hash fnv1a64:{hash:016x}.", comment(game));
         let _ = writeln!(self.out, " *");
         let _ = writeln!(self.out, " * C and C++ bindings for guests built with clang for wasm32 (docs/e7.4-wasm-design.md).");
         let _ = writeln!(self.out, " * Define EFE_API_IMPLEMENTATION in exactly one translation unit before including this");
@@ -138,7 +263,7 @@ impl<'a> Gen<'a> {
         let _ = writeln!(self.out, "#ifdef __cplusplus\nextern \"C\" {{\n#define EFE_STATIC_ASSERT static_assert\n#define EFE_ALIGNOF alignof\n#else\n#define EFE_STATIC_ASSERT _Static_assert\n#define EFE_ALIGNOF _Alignof\n#endif");
         let _ = writeln!(self.out);
         let _ = writeln!(self.out, "/** The name of the index this header was generated from. */");
-        let _ = writeln!(self.out, "#define EFE_API_GAME {game:?}");
+        let _ = writeln!(self.out, "#define EFE_API_GAME {}", escape::c_string(game));
         let _ = writeln!(self.out, "/** The FNV-1a hash of the index (also the `efe.api` custom section). */");
         let _ = writeln!(self.out, "#define EFE_API_HASH 0x{hash:016x}ULL");
         let _ = writeln!(self.out);
@@ -161,7 +286,8 @@ impl<'a> Gen<'a> {
         let _ = writeln!(self.out, " * inline assembly, which does make a real custom section. */");
         let bytes = hash.to_le_bytes().iter().map(|b| format!("0x{b:02x}")).collect::<Vec<_>>().join(", ");
         let _ = writeln!(self.out, "#ifdef __wasm__");
-        let _ = writeln!(self.out, "__asm__(\".section .custom_section.efe.api,\\\"\\\",@\\n.byte {bytes}\\n.section .text,\\\"\\\",@\\n\");");
+        let _ =
+            writeln!(self.out, "__asm__(\".section .custom_section.efe.api,\\\"\\\",@\\n.byte {bytes}\\n.section .text,\\\"\\\",@\\n\");");
         let _ = writeln!(self.out, "#else");
         let _ = writeln!(self.out, "__attribute__((section(\".custom_section.efe.api\"), used))");
         let _ = writeln!(self.out, "static const uint8_t efe_api_hash_bytes[8] = {{ {bytes} }};");
@@ -198,7 +324,11 @@ impl<'a> Gen<'a> {
                 }
                 Some(p) => {
                     let arr = if f.count > 1 { format!("[{}]", f.count) } else { String::new() };
-                    let d = if f.doc.is_empty() { String::new() } else { format!(" /**< {} */", f.doc.trim().replace("*/", "* /").replace('\n', " ")) };
+                    let d = if f.doc.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" /**< {} */", escape::inline(f.doc.trim()).replace("*/", "* /"))
+                    };
                     let _ = writeln!(o, "    {} {n}{arr};{d}", prim_c(p));
                 }
             }
@@ -207,7 +337,13 @@ impl<'a> Gen<'a> {
         let _ = writeln!(o, "EFE_STATIC_ASSERT(sizeof({name}) == {}, \"{name}: size differs from the API index\");", t.size);
         let _ = writeln!(o, "EFE_STATIC_ASSERT(EFE_ALIGNOF({name}) == {}, \"{name}: alignment differs from the API index\");", t.align);
         for f in lay.fields.iter().filter(|f| !f.is_pad()) {
-            let _ = writeln!(o, "EFE_STATIC_ASSERT(offsetof({name}, {}) == {}, \"{name}.{}: offset differs from the API index\");", local(&f.name), f.offset, f.name);
+            let _ = writeln!(
+                o,
+                "EFE_STATIC_ASSERT(offsetof({name}, {}) == {}, \"{name}.{}: offset differs from the API index\");",
+                local(&f.name),
+                f.offset,
+                f.name
+            );
         }
         if let Some(c) = t.component {
             let m = format!("EFE_COMPONENT_{}", t.name);
@@ -249,12 +385,18 @@ impl<'a> Gen<'a> {
         let mut names = BTreeSet::new();
         for p in &f.params {
             let n = local(&p.name);
-            let b = p.name.as_str();
+            let b = if p.name.starts_with('_') && reserved(&p.name) { n.as_str() } else { p.name.as_str() };
             let (decl, used): (Vec<String>, Vec<String>) = match &p.ty {
-                ApiType::Str => (vec![format!("const char* {b}_ptr"), format!("size_t {b}_len")], vec![format!("{b}_ptr"), format!("{b}_len")]),
-                ApiType::Bytes => (vec![format!("const uint8_t* {b}_ptr"), format!("size_t {b}_len")], vec![format!("{b}_ptr"), format!("{b}_len")]),
+                ApiType::Str => {
+                    (vec![format!("const char* {b}_ptr"), format!("size_t {b}_len")], vec![format!("{b}_ptr"), format!("{b}_len")])
+                }
+                ApiType::Bytes => {
+                    (vec![format!("const uint8_t* {b}_ptr"), format!("size_t {b}_len")], vec![format!("{b}_ptr"), format!("{b}_len")])
+                }
                 ApiType::Struct(s) => (vec![format!("const {}* {n}", struct_c(s)?)], vec![n.clone()]),
-                t => (vec![format!("{} {n}", scalar_c(t))], vec![n.clone()]),
+                t @ (ApiType::I32 | ApiType::I64 | ApiType::F32 | ApiType::F64 | ApiType::Bool | ApiType::Entity | ApiType::Ptr) => {
+                    (vec![format!("{} {n}", scalar_c(t))], vec![n.clone()])
+                }
             };
             for u in used {
                 if !names.insert(u.clone()) {
@@ -263,7 +405,7 @@ impl<'a> Gen<'a> {
             }
             params.extend(decl);
         }
-        let ret = single_result(f)?.map(scalar_c).unwrap_or("void");
+        let ret = single_result(f)?.map_or("void", scalar_c);
         let o = &mut self.out;
         let _ = writeln!(o);
         doc(o, &f.doc, &[format!("Index signature: `{}`.", f.signature_text())]);
@@ -288,7 +430,16 @@ impl<'a> Gen<'a> {
         let ns = &e.namespace;
         let o = &mut self.out;
         let _ = writeln!(o);
-        doc(o, &e.doc, &[format!("Event `{q}`; imports `{}.send`, `{}.count`{} of `{ns}@{version}`.", e.name, e.name, if payload.is_some() { ", `.read`" } else { "" })]);
+        doc(
+            o,
+            &e.doc,
+            &[format!(
+                "Event `{q}`; imports `{}.send`, `{}.count`{} of `{ns}@{version}`.",
+                e.name,
+                e.name,
+                if payload.is_some() { ", `.read`" } else { "" }
+            )],
+        );
         let imp = |o: &mut String, op: &str| {
             let _ = writeln!(o, "__attribute__((import_module(\"{ns}@{version}\"), import_name(\"{}.{op}\")))", e.name);
         };

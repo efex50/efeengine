@@ -101,17 +101,7 @@ impl Bar2D {
     /// A bar that starts full of `fraction` (no animation on spawn).
     pub fn new(size: Vec2, fraction: f32, fill: Color, back: Color) -> Self {
         let f = fraction.clamp(0.0, 1.0);
-        Self {
-            size,
-            fraction: f,
-            speed: 1.0,
-            back,
-            fill,
-            ghost_color: [1.0, 1.0, 1.0, 0.85],
-            vertical: false,
-            shown: f,
-            ghost: f,
-        }
+        Self { size, fraction: f, speed: 1.0, back, fill, ghost_color: [1.0, 1.0, 1.0, 0.85], vertical: false, shown: f, ghost: f }
     }
 }
 

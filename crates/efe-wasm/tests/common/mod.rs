@@ -2,9 +2,9 @@
 #![allow(dead_code)]
 
 pub mod fuzz;
-pub mod wgen;
 pub mod host;
 pub mod prov;
+pub mod wgen;
 
 use efe_wasm::{TranslateOptions, translate};
 use efevm::{ApiIndex, CallError, HostRegistry, Instance, Limits, Module, Trap};

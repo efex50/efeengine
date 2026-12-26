@@ -2,7 +2,6 @@ use crate::alloc::{
     alloc::{alloc, dealloc},
     collections::BinaryHeap,
 };
-use hashbrown::HashMap;
 use core::{
     any::type_name,
     fmt,
@@ -10,6 +9,7 @@ use core::{
     slice,
     sync::atomic::{AtomicU32, Ordering},
 };
+use hashbrown::HashMap;
 
 use crate::{
     archetype::{ComponentId, TypeInfo},
@@ -42,9 +42,7 @@ impl ColumnBatchType {
 
     /// Update to include all the components in bundle `T`
     pub fn add_bundle<T: Bundle>(&mut self) -> &mut Self {
-        T::with_static_type_info(|type_infos| {
-            type_infos.iter().for_each(|info| self.types.push(*info))
-        });
+        T::with_static_type_info(|type_infos| type_infos.iter().for_each(|info| self.types.push(*info)));
         self
     }
 
@@ -53,17 +51,10 @@ impl ColumnBatchType {
         assert!(size < u32::MAX);
         let mut types = self.types.into_sorted_vec();
         types.dedup();
-        let fill = types
-            .iter()
-            .map(|ty| (ty.id(), AtomicU32::new(0)))
-            .collect();
+        let fill = types.iter().map(|ty| (ty.id(), AtomicU32::new(0))).collect();
         let mut arch = Archetype::new(types);
         arch.reserve(size);
-        ColumnBatchBuilder {
-            fill,
-            target_fill: size,
-            archetype: Some(arch),
-        }
+        ColumnBatchBuilder { fill, target_fill: size, archetype: Some(arch) }
     }
 }
 
@@ -97,22 +88,14 @@ impl ColumnBatchBuilder {
         Some(BatchWriter {
             fill_storage,
             fill,
-            storage: unsafe {
-                &mut slice::from_raw_parts_mut(base.as_ptr().cast(), self.target_fill as usize)
-                    [fill as usize..]
-            }
-            .iter_mut(),
+            storage: unsafe { &mut slice::from_raw_parts_mut(base.as_ptr().cast(), self.target_fill as usize)[fill as usize..] }.iter_mut(),
         })
     }
 
     /// Finish the batch, failing if any components are missing
     pub fn build(mut self) -> Result<ColumnBatch, BatchIncomplete> {
         let mut archetype = self.archetype.take().unwrap();
-        if archetype
-            .types()
-            .iter()
-            .any(|ty| *self.fill.get_mut(&ty.id()).unwrap().get_mut() != self.target_fill)
-        {
+        if archetype.types().iter().any(|ty| *self.fill.get_mut(&ty.id()).unwrap().get_mut() != self.target_fill) {
             self.archetype = Some(archetype); // Let Drop do its thing
             return Err(BatchIncomplete { _opaque: () });
         }
@@ -136,10 +119,7 @@ impl Drop for ColumnBatchBuilder {
                     };
                     let base = archetype.get_ptr(ty.id(), 0, 0).unwrap();
                     for i in 0..fill {
-                        scratch.copy_from_nonoverlapping(
-                            base.as_ptr().add(i as usize * ty.layout().size()),
-                            ty.layout().size(),
-                        );
+                        scratch.copy_from_nonoverlapping(base.as_ptr().add(i as usize * ty.layout().size()), ty.layout().size());
                         ty.drop(scratch);
                     }
                     if layout.size() != 0 {
@@ -268,11 +248,7 @@ mod tests {
         types.add::<Arc<()>>();
         let builder = types.into_batch(1);
         let value = Arc::new(());
-        builder
-            .writer::<Arc<()>>()
-            .unwrap()
-            .push(value.clone())
-            .unwrap();
+        builder.writer::<Arc<()>>().unwrap().push(value.clone()).unwrap();
         assert_eq!(Arc::strong_count(&value), 2);
         drop(builder);
         assert_eq!(Arc::strong_count(&value), 1);

@@ -1,0 +1,19 @@
+[package]
+name = "efevm-aot"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Build-time AOT compiler for efevm modules, for build scripts (roadmap J4.3)"
+
+[dependencies]
+efevm = { path = "../efevm" }
+efevm-jit = { path = "../efevm-jit" }
+cranelift-codegen = "=0.137.2"
+cranelift-module = "=0.137.2"
+cranelift-object = "=0.137.2"
+cc = "1"
+
+# Build tooling, not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"

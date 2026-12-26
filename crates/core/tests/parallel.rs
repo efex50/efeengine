@@ -6,11 +6,11 @@
 //! `ParCommands`), exclusive systems, and three script modules (two of them `set` the same
 //! `Transform`s every frame and all spawn entities from their pools, one is a `Script` entry).
 
+use efeengine_core::ecs::entity_to_bits;
 use efeengine_core::efevm::ValType::{F32, I64};
 use efeengine_core::efevm::*;
 use efeengine_core::prelude::*;
 use efeengine_core::scripting::{LogLevel, Script};
-use efeengine_core::ecs::{entity_to_bits};
 
 const FRAMES: usize = 300;
 const ENTITIES: usize = 2000;
@@ -144,12 +144,7 @@ fn build(threads: Threads) -> Engine {
 fn build_with(threads: Threads, mixed: bool) -> Engine {
     let cfg = EngineConfig { fixed_dt: 1.0 / 60.0, threads, ..EngineConfig::headless() };
     let mut e = Engine::with_config(cfg).expect("headless engine");
-    for r in [
-        e.register::<Health>(),
-        e.register::<Heat>(),
-        e.register::<Tag>(),
-        e.register::<Life>(),
-    ] {
+    for r in [e.register::<Health>(), e.register::<Heat>(), e.register::<Tag>(), e.register::<Life>()] {
         r.expect("register");
     }
     e.insert_resource(Stats::default());
@@ -173,69 +168,57 @@ fn build_with(threads: Threads, mixed: bool) -> Engine {
     }
 
     // par: disjoint from `tag` (batched together), overlaps `health` (heat <-> health)
-    e.add_par_system(
-        Stage::Update,
-        Access::new().named("heat").write::<Heat>().read::<Health>(),
-        |ctx| {
-            ctx.par_for_each::<(&mut Heat, &Health), _>(256, |(h, hp)| {
-                h.value = h.value * 0.99 + hp.hp * 0.01;
-            });
-        },
-    ).order(if mixed { 30 } else { 0 });
-    e.add_par_system(
-        Stage::Update,
-        Access::new().named("tag").write::<Tag>().read::<Transform>(),
-        |ctx| {
-            ctx.par_for_each::<(&mut Tag, &Transform), _>(256, |(tag, t)| {
-                tag.n = ((t.position.x * 10.0) as u32) ^ tag.n.rotate_left(1);
-            });
-        },
-    ).order(if mixed { 10 } else { 0 });
-    e.add_par_system(
-        Stage::Update,
-        Access::new().named("health").write::<Health>().read::<Heat>().read::<Velocity>(),
-        |ctx| {
-            ctx.par_for_each::<(&mut Health, &Heat, &Velocity), _>(256, |(hp, h, v)| {
-                hp.hp = (hp.hp + hp.regen * 0.1 - h.value * 0.001 - v.linear.length() * 0.001).clamp(0.0, 100.0);
-            });
-        },
-    ).order(if mixed { 20 } else { 0 });
+    e.add_par_system(Stage::Update, Access::new().named("heat").write::<Heat>().read::<Health>(), |ctx| {
+        ctx.par_for_each::<(&mut Heat, &Health), _>(256, |(h, hp)| {
+            h.value = h.value * 0.99 + hp.hp * 0.01;
+        });
+    })
+    .order(if mixed { 30 } else { 0 });
+    e.add_par_system(Stage::Update, Access::new().named("tag").write::<Tag>().read::<Transform>(), |ctx| {
+        ctx.par_for_each::<(&mut Tag, &Transform), _>(256, |(tag, t)| {
+            tag.n = ((t.position.x * 10.0) as u32) ^ tag.n.rotate_left(1);
+        });
+    })
+    .order(if mixed { 10 } else { 0 });
+    e.add_par_system(Stage::Update, Access::new().named("health").write::<Health>().read::<Heat>().read::<Velocity>(), |ctx| {
+        ctx.par_for_each::<(&mut Health, &Heat, &Velocity), _>(256, |(hp, h, v)| {
+            hp.hp = (hp.hp + hp.regen * 0.1 - h.value * 0.001 - v.linear.length() * 0.001).clamp(0.0, 100.0);
+        });
+    })
+    .order(if mixed { 20 } else { 0 });
     // par with a resource and structural changes through commands
-    e.add_par_system(
-        Stage::Update,
-        Access::new().named("life").write::<Life>().res_mut::<Stats>(),
-        |ctx| {
-            let mut stats = ctx.res_mut::<Stats>();
-            stats.frames += 1;
-            let mut dying = Vec::new();
-            for (ent, life) in ctx.query::<(Entity, &mut Life)>().iter() {
-                life.ttl -= 1;
-                if life.ttl <= 0 {
-                    dying.push(ent);
-                }
+    e.add_par_system(Stage::Update, Access::new().named("life").write::<Life>().res_mut::<Stats>(), |ctx| {
+        let mut stats = ctx.res_mut::<Stats>();
+        stats.frames += 1;
+        let mut dying = Vec::new();
+        for (ent, life) in &mut ctx.query::<(Entity, &mut Life)>() {
+            life.ttl -= 1;
+            if life.ttl <= 0 {
+                dying.push(ent);
             }
-            for ent in dying {
-                ctx.commands().despawn(ent);
-                stats.despawned += 1;
-            }
-            let ttl = 10 + (stats.spawned % 17) as i32;
-            ctx.commands().spawn((
-                Transform::from_position(Vec2::splat(stats.spawned as f32)),
-                Life { ttl, _pad: 0 },
-                Tag { n: stats.spawned as u32, _pad: 0 },
-            ));
-            stats.spawned += 1;
-        },
-    ).order(if mixed { -5 } else { 0 });
+        }
+        for ent in dying {
+            ctx.commands().despawn(ent);
+            stats.despawned += 1;
+        }
+        let ttl = 10 + (stats.spawned % 17) as i32;
+        ctx.commands().spawn((
+            Transform::from_position(Vec2::splat(stats.spawned as f32)),
+            Life { ttl, _pad: 0 },
+            Tag { n: stats.spawned as u32, _pad: 0 },
+        ));
+        stats.spawned += 1;
+    })
+    .order(if mixed { -5 } else { 0 });
     // exclusive systems
     e.add_system(Stage::Update, |ctx| {
-        let frames = ctx.resources.get::<Stats>().map(|s| s.frames).unwrap_or(0);
+        let frames = ctx.resources.get::<Stats>().map_or(0, |s| s.frames);
         if frames % 25 == 0 {
             ctx.spawn((Transform::from_position(Vec2::splat(frames as f32)), Velocity::default(), Health { hp: 1.0, regen: 0.5 }));
         }
     });
     e.add_system(Stage::PostUpdate, |ctx| {
-        let frames = ctx.resources.get::<Stats>().map(|s| s.frames).unwrap_or(0);
+        let frames = ctx.resources.get::<Stats>().map_or(0, |s| s.frames);
         if frames % 10 == 0 {
             for h in ctx.world.query_mut::<&mut Health>() {
                 h.hp += 1.0;
@@ -309,13 +292,13 @@ fn collect_ticks(e: &Engine) -> Vec<(u64, u32, u32, u32)> {
     let mut out = Vec::new();
     for t in e.types().entries().iter().filter(|t| t.is_component()) {
         let cid = t.component_id(world).unwrap();
-        for r in world.iter() {
+        for r in world {
             if let Ok(Some(tk)) = world.component_ticks(r.entity(), cid) {
                 out.push((entity_to_bits(r.entity()), t.id(), tk.added.get(), tk.changed.get()));
             }
         }
     }
-    out.sort();
+    out.sort_unstable();
     out
 }
 

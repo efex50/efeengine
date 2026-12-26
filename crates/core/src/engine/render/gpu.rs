@@ -2,9 +2,10 @@
 
 use wgpu::{Adapter, Device, Instance, Queue, Surface, SurfaceConfiguration};
 
-use crate::engine::window::GameWindowManager;
-use crate::engine::input::WindowId;
+use super::surface_format::{main_formats, view_formats_supported};
 use super::{ExtraSurface, Gpu};
+use crate::engine::input::WindowId;
+use crate::engine::window::GameWindowManager;
 
 /// Everything the engine needs to render to the main window. Declared in `Engine` BEFORE the
 /// window so the surface drops before the window it was created from.
@@ -14,8 +15,10 @@ pub(crate) struct GpuContext {
     backend: wgpu::Backend,
     pub device: Device,
     pub queue: Queue,
-    pub surface: Surface<'static>,
+    target: MainTarget,
     pub config: SurfaceConfiguration,
+    /// The format rendered through: `config.format` or its sRGB view (`surface_format.rs`).
+    view_format: wgpu::TextureFormat,
     /// The window has a zero side (minimized): no texture is acquired and nothing is
     /// reconfigured until a non-zero size arrives.
     suspended: bool,
@@ -23,6 +26,81 @@ pub(crate) struct GpuContext {
     pub scale_factor: f32,
     /// Surfaces of the secondary windows, on the same device (`docs/MULTI_WINDOW.md`).
     pub windows: std::collections::BTreeMap<u32, WindowSurface>,
+    /// The main window, for `target`'s raw handles. Last field: dropped after everything above.
+    #[cfg(not(target_arch = "wasm32"))]
+    _window: Option<crate::engine::window::WindowKeepAlive>,
+}
+
+/// What the main window's frames are drawn into.
+enum MainTarget {
+    #[cfg(not(target_os = "android"))]
+    Surface(Surface<'static>),
+    /// On Android the surface is dropped while hidden / lost and owns its `ANativeWindow` ref.
+    #[cfg(target_os = "android")]
+    Surface(Option<super::android_surface::AndroidSurface>),
+    /// No window (`EngineConfig::offscreen`): a texture that keeps the last frame.
+    #[cfg(not(target_arch = "wasm32"))]
+    Offscreen(wgpu::Texture),
+}
+
+/// Outcome of ensuring the Android main surface exists before acquiring a frame.
+#[cfg(target_os = "android")]
+pub(crate) enum EnsureSurface {
+    Ready,
+    /// A new surface was created and the drawable size changed (`renderer.resize` needed).
+    Recreated,
+    /// No native window is available right now: skip the frame quietly.
+    Missing,
+}
+
+#[cfg(not(target_os = "android"))]
+type MainSurface = Surface<'static>;
+#[cfg(target_os = "android")]
+type MainSurface = super::android_surface::AndroidSurface;
+
+/// Base device limits for an adapter. WebGL2 and native GL without compute shaders (GLES 3.0)
+/// cannot satisfy `downlevel_defaults()` and must use `downlevel_webgl2_defaults()`.
+pub(crate) fn base_limits_for(backend: wgpu::Backend, downlevel_flags: wgpu::DownlevelFlags, is_wasm: bool) -> wgpu::Limits {
+    if backend == wgpu::Backend::Gl {
+        if is_wasm || !downlevel_flags.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS) {
+            wgpu::Limits::downlevel_webgl2_defaults()
+        } else {
+            wgpu::Limits::downlevel_defaults()
+        }
+    } else {
+        wgpu::Limits::default()
+    }
+}
+
+/// The main target's texture for one frame; give it back with [`GpuContext::present`].
+pub(crate) enum MainFrame {
+    Surface {
+        texture: wgpu::SurfaceTexture,
+        suboptimal: bool,
+    },
+    #[cfg(not(target_arch = "wasm32"))]
+    Offscreen(wgpu::Texture),
+}
+
+impl MainFrame {
+    fn view(&self, format: wgpu::TextureFormat) -> wgpu::TextureView {
+        let t = match self {
+            Self::Surface { texture, .. } => &texture.texture,
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Offscreen(t) => t,
+        };
+        t.create_view(&wgpu::TextureViewDescriptor { format: Some(format), ..Default::default() })
+    }
+}
+
+/// The outcome of [`GpuContext::acquire`].
+pub(crate) enum Acquired {
+    Frame(MainFrame),
+    /// The surface no longer matched the window and was reconfigured: the next frame renders.
+    Reconfigured,
+    /// Nothing to draw into this frame (timeout, or the window is occluded / minimized).
+    Skip,
+    Invalid,
 }
 
 /// A secondary window's surface and the size / scale the engine last gave it.
@@ -30,6 +108,9 @@ pub(crate) struct WindowSurface {
     pub surface: ExtraSurface,
     pub size: (u32, u32),
     pub scale_factor: f32,
+    /// The window `surface` was made from; declared after it, so dropped after it.
+    #[cfg(not(target_arch = "wasm32"))]
+    _window: Option<crate::engine::window::WindowKeepAlive>,
 }
 
 /// What a resize event asks of the surface.
@@ -54,10 +135,8 @@ pub(crate) fn plan_resize(size: (u32, u32)) -> ResizePlan {
 /// over whatever mode the driver lists first, so vsync paces native frames by default.
 pub(crate) fn pick_present_mode(caps: &wgpu::SurfaceCapabilities) -> wgpu::PresentMode {
     #[cfg(not(target_family = "wasm"))]
-    if let Some(mode) = std::env::var("EFE_PRESENT_MODE").ok()
-        .as_deref()
-        .map(str::trim)
-        .and_then(parse_present_mode)
+    if let Some(mode) =
+        efeengine_platform::env::var("EFE_PRESENT_MODE").ok().flatten().as_deref().map(str::trim).and_then(parse_present_mode)
         && caps.present_modes.contains(&mode)
     {
         return mode;
@@ -91,55 +170,105 @@ impl GpuContext {
     /// On the web this prefers WebGPU and falls back to WebGL2 when the browser
     /// has no working WebGPU adapter. The surface is created before the adapter
     /// because WebGL can only hand out an adapter for a given canvas.
-    pub async fn new(window: &GameWindowManager) -> Result<Self, String> {
+    ///
+    /// `offscreen` (native only) renders into a texture instead of a surface.
+    pub async fn new(window: &GameWindowManager, offscreen: bool) -> Result<Self, String> {
         #[cfg(not(target_arch = "wasm32"))]
-        let (instance, surface, adapter) = native_adapter(window).await?;
+        let (instance, surface, adapter) = if offscreen {
+            let (instance, adapter) = offscreen_adapter().await?;
+            (instance, None, adapter)
+        } else {
+            let (instance, surface, adapter) = native_adapter(window).await?;
+            (instance, Some(surface), adapter)
+        };
         #[cfg(target_arch = "wasm32")]
         let (instance, surface, adapter) = {
             let instance = web_instance().await;
             let surface = create_surface(&instance, window)?;
             let adapter = request_adapter(&instance, &surface).await?;
-            (instance, surface, adapter)
+            let _ = offscreen;
+            (instance, Some(surface), adapter)
         };
 
         let info = adapter.get_info();
         crate::global_info(&format!("graphics backend: {:?} ({})", info.backend, info.name));
 
-        // WebGL2 cannot meet wgpu's default limits. Take the max texture size from
-        // the adapter, so large / HiDPI canvases are not capped at the defaults.
-        // Native GL (3.3+ / GLES 3.0) gets the downlevel limits, WebGL2 the stricter ones.
-        let base_limits = if info.backend == wgpu::Backend::Gl {
-            if cfg!(target_arch = "wasm32") { wgpu::Limits::downlevel_webgl2_defaults() } else { wgpu::Limits::downlevel_defaults() }
-        } else {
-            wgpu::Limits::default()
-        };
-        let (device, queue) = adapter.request_device(
-            &wgpu::DeviceDescriptor {
+        // WebGL2 and native GL without compute (GLES 3.0) cannot meet wgpu's default or downlevel
+        // limits. Take the max texture size from the adapter so large / HiDPI displays are not capped.
+        let base_limits = base_limits_for(info.backend, adapter.get_downlevel_capabilities().flags, cfg!(target_arch = "wasm32"));
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
                 label: Some("efeengine device"),
                 required_features: wgpu::Features::empty(),
                 required_limits: base_limits.using_resolution(adapter.limits()),
                 ..Default::default()
-            },
-        ).await.map_err(|e| format!("could not create device: {e}"))?;
+            })
+            .await
+            .map_err(|e| format!("could not create device: {e}"))?;
 
-        let caps = surface.get_capabilities(&adapter);
-        let format = caps.formats.iter().copied().find(|f| f.is_srgb()).or_else(|| caps.formats.first().copied())
+        // Without a surface: what a typical window has, so colours match.
+        let caps = match &surface {
+            #[cfg(not(target_os = "android"))]
+            Some(s) => s.get_capabilities(&adapter),
+            #[cfg(target_os = "android")]
+            Some(s) => s.surface.get_capabilities(&adapter),
+            None => wgpu::SurfaceCapabilities { formats: vec![wgpu::TextureFormat::Rgba8UnormSrgb], ..Default::default() },
+        };
+        let formats = main_formats(&caps.formats, view_formats_supported(&adapter))
             .ok_or_else(|| "the surface supports no texture format".to_string())?;
+        crate::global_info(&format!("surface format: {:?}, rendered as {:?}", formats.storage, formats.view));
+        if !formats.view.is_srgb() {
+            crate::global_warn(&format!("the surface offers no sRGB format or view ({:?}): colours are displayed too dark", formats.view));
+        }
         let size = window.size(WindowId::MAIN);
         let config = SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
+            format: formats.storage,
             width: size.0.max(1),
             height: size.1.max(1),
             present_mode: pick_present_mode(&caps),
             alpha_mode: caps.alpha_modes.first().copied().unwrap_or(wgpu::CompositeAlphaMode::Auto),
-            view_formats: vec![],
+            view_formats: formats.view_formats(),
             desired_maximum_frame_latency: 2,
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
-        surface.configure(&device, &config);
+        let target = match surface {
+            #[cfg(not(target_os = "android"))]
+            Some(s) => {
+                s.configure(&device, &config);
+                MainTarget::Surface(s)
+            }
+            #[cfg(target_os = "android")]
+            Some(s) => {
+                // on an error `ensure_main_surface` makes a new one
+                MainTarget::Surface(s.configure(&device, &config).is_ok().then_some(s))
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            None => MainTarget::Offscreen(offscreen_texture(&device, &config)),
+            #[cfg(target_arch = "wasm32")]
+            None => return Err("no surface".to_string()),
+        };
         let backend = info.backend;
-        Ok(Self { instance, adapter, backend, device, queue, surface, config, suspended: false, scale_factor: sanitize_scale(window.scale_factor(WindowId::MAIN)), windows: Default::default() })
+        Ok(Self {
+            instance,
+            adapter,
+            backend,
+            device,
+            queue,
+            target,
+            config,
+            view_format: formats.view,
+            suspended: false,
+            scale_factor: sanitize_scale(window.scale_factor(WindowId::MAIN)),
+            windows: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            _window: window.keepalive(WindowId::MAIN),
+        })
+    }
+
+    /// The view of `frame` every pass draws into, in the format [`Self::gpu`] reports.
+    pub fn view(&self, frame: &MainFrame) -> wgpu::TextureView {
+        frame.view(self.view_format)
     }
 
     /// The borrowed view handed to the renderer.
@@ -150,7 +279,7 @@ impl GpuContext {
             backend: self.backend,
             device: &self.device,
             queue: &self.queue,
-            surface_format: self.config.format,
+            surface_format: self.view_format,
             size: (self.config.width, self.config.height),
             scale_factor: self.scale_factor,
             window: 0,
@@ -173,10 +302,9 @@ impl GpuContext {
         #[cfg(not(target_arch = "wasm32"))]
         let surface = {
             let (rw, rd) = windows.raw_handles(id).ok_or_else(|| format!("window {} has no native handles", id.0))?;
-            // SAFETY: the surface lives in `self.windows`, which `Engine` drops before the
-            // window manager (declared earlier in `Engine`); a closed window's surface is
-            // removed (`remove_window`) before the window is destroyed.
             let target = wgpu::SurfaceTargetUnsafe::RawHandle { raw_display_handle: Some(rd), raw_window_handle: rw };
+            // SAFETY: the handles are of a live window, and the surface is stored next to a
+            // keep-alive of that window (`WindowSurface::_window`), so the window outlives it.
             let s = unsafe { self.instance.create_surface_unsafe(target) }.map_err(|e| format!("could not create surface: {e}"))?;
             let mut es = ExtraSurface::from_surface(&self.gpu(), s)?;
             es.resize(&self.gpu(), size);
@@ -189,7 +317,16 @@ impl GpuContext {
             es.resize(&self.gpu(), size);
             es
         };
-        self.windows.insert(id.0, WindowSurface { surface, size, scale_factor: sanitize_scale(scale) });
+        self.windows.insert(
+            id.0,
+            WindowSurface {
+                surface,
+                size,
+                scale_factor: sanitize_scale(scale),
+                #[cfg(not(target_arch = "wasm32"))]
+                _window: windows.keepalive(id),
+            },
+        );
         Ok(())
     }
 
@@ -217,7 +354,7 @@ impl GpuContext {
         }
         self.config.width = size.0;
         self.config.height = size.1;
-        self.surface.configure(&self.device, &self.config);
+        self.configure();
         true
     }
 
@@ -231,17 +368,209 @@ impl GpuContext {
         if self.suspended {
             return;
         }
-        self.surface.configure(&self.device, &self.config);
+        self.configure();
+    }
+
+    /// Drop the Android main surface (keeping instance, device, pipelines and buffers alive).
+    #[cfg(target_os = "android")]
+    pub fn drop_surface(&mut self) {
+        if let MainTarget::Surface(slot) = &mut self.target {
+            *slot = None;
+        }
+    }
+
+    /// Recreate the Android main surface on the same `Instance` when absent.
+    #[cfg(target_os = "android")]
+    pub fn ensure_main_surface(&mut self, windows: &GameWindowManager) -> EnsureSurface {
+        let MainTarget::Surface(slot) = &mut self.target else {
+            return EnsureSurface::Ready;
+        };
+        if slot.is_some() {
+            return EnsureSurface::Ready;
+        }
+        let (w, h) = windows.size(WindowId::MAIN);
+        let mut resized = false;
+        if w > 0 && h > 0 {
+            if self.config.width != w || self.config.height != h {
+                self.config.width = w;
+                self.config.height = h;
+                resized = true;
+            }
+            self.suspended = false;
+        }
+        if self.suspended || self.config.width == 0 || self.config.height == 0 {
+            return EnsureSurface::Missing;
+        }
+        match super::android_surface::AndroidSurface::create(&self.instance, windows.sdl_window_ptr(WindowId::MAIN)) {
+            Ok(Some(s)) => {
+                if let Err(e) = s.configure(&self.device, &self.config) {
+                    crate::global_info(&format!("the Android surface went away: {e}"));
+                    return EnsureSurface::Missing;
+                }
+                *slot = Some(s);
+                if resized { EnsureSurface::Recreated } else { EnsureSurface::Ready }
+            }
+            Ok(None) => EnsureSurface::Missing,
+            Err(e) => {
+                crate::global_warn(&format!("could not recreate Android surface: {e}"));
+                EnsureSurface::Missing
+            }
+        }
+    }
+
+    fn configure(&mut self) {
+        match &mut self.target {
+            #[cfg(not(target_os = "android"))]
+            MainTarget::Surface(s) => s.configure(&self.device, &self.config),
+            #[cfg(target_os = "android")]
+            MainTarget::Surface(slot) => {
+                if let Some(Err(e)) = slot.as_ref().map(|s| s.configure(&self.device, &self.config)) {
+                    crate::global_info(&format!("the Android surface went away: {e}"));
+                    *slot = None;
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            MainTarget::Offscreen(t) => {
+                if (t.width(), t.height()) != (self.config.width, self.config.height) {
+                    *t = offscreen_texture(&self.device, &self.config);
+                }
+            }
+        }
+    }
+
+    /// The main target's texture for this frame.
+    #[cfg_attr(target_arch = "wasm32", allow(clippy::infallible_destructuring_match))] // native has a second arm
+    pub fn acquire(&mut self) -> Acquired {
+        use wgpu::CurrentSurfaceTexture as Cst;
+        let surface = match &self.target {
+            #[cfg(not(target_os = "android"))]
+            MainTarget::Surface(s) => s,
+            #[cfg(target_os = "android")]
+            MainTarget::Surface(Some(s)) => &s.surface,
+            #[cfg(target_os = "android")]
+            MainTarget::Surface(None) => return Acquired::Skip,
+            #[cfg(not(target_arch = "wasm32"))]
+            MainTarget::Offscreen(t) => return Acquired::Frame(MainFrame::Offscreen(t.clone())),
+        };
+        #[cfg(not(target_os = "android"))]
+        let current = surface.get_current_texture();
+        #[cfg(target_os = "android")]
+        let current = match super::android_surface::guarded(&self.device, || surface.get_current_texture()) {
+            Ok(t) => t,
+            Err(e) => {
+                crate::global_info(&format!("the Android surface went away: {e}"));
+                self.drop_surface();
+                return Acquired::Skip;
+            }
+        };
+        match current {
+            Cst::Success(texture) => Acquired::Frame(MainFrame::Surface { texture, suboptimal: false }),
+            Cst::Suboptimal(texture) => Acquired::Frame(MainFrame::Surface { texture, suboptimal: true }),
+            Cst::Outdated => {
+                self.reconfigure();
+                Acquired::Reconfigured
+            }
+            Cst::Lost => {
+                #[cfg(target_os = "android")]
+                {
+                    self.drop_surface();
+                    Acquired::Skip
+                }
+                #[cfg(not(target_os = "android"))]
+                {
+                    self.reconfigure();
+                    Acquired::Reconfigured
+                }
+            }
+            Cst::Timeout | Cst::Occluded => Acquired::Skip,
+            Cst::Validation => Acquired::Invalid,
+        }
+    }
+
+    pub fn present(&mut self, frame: MainFrame) {
+        match frame {
+            MainFrame::Surface { texture, suboptimal } => {
+                #[cfg(not(target_os = "android"))]
+                self.queue.present(texture);
+                #[cfg(target_os = "android")]
+                if let Err(e) = super::android_surface::guarded(&self.device, || self.queue.present(texture)) {
+                    crate::global_info(&format!("the Android surface went away: {e}"));
+                    self.drop_surface();
+                    return;
+                }
+                if suboptimal {
+                    self.reconfigure();
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            MainFrame::Offscreen(_) => {}
+        }
+    }
+
+    /// The texture an offscreen context draws into (it holds the last frame).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn offscreen_texture(&self) -> Option<&wgpu::Texture> {
+        match &self.target {
+            MainTarget::Offscreen(t) => Some(t),
+            MainTarget::Surface(_) => None,
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn adapter_name(&self) -> String {
+        let i = self.adapter.get_info();
+        format!("{} ({:?})", i.name, i.backend)
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn offscreen_texture(device: &Device, config: &SurfaceConfiguration) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("offscreen main target"),
+        size: wgpu::Extent3d { width: config.width, height: config.height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: config.format,
+        usage: config.usage | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &config.view_formats,
+    })
+}
+
+/// An adapter without a window or display (`WGPU_BACKEND` picks the backend, like
+/// [`super::OffscreenGpu`]). `EFE_CAPTURE_SOFTWARE=1` takes the software one
+/// (llvmpipe, WARP), which draws the same picture on every machine.
+#[cfg(not(target_arch = "wasm32"))]
+async fn offscreen_adapter() -> Result<(Instance, Adapter), String> {
+    let instance = Instance::new(wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY),
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
+    });
+    let adapter = instance
+        .request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::default(),
+            compatible_surface: None,
+            force_fallback_adapter: efeengine_platform::env::var_os("EFE_CAPTURE_SOFTWARE")
+                .ok()
+                .flatten()
+                .is_some_and(|v| !v.is_empty() && v != "0"),
+            apply_limit_buckets: false,
+        })
+        .await
+        .map_err(|e| format!("no graphics adapter for offscreen rendering: {e}"))?;
+    Ok((instance, adapter))
+}
+
 async fn request_adapter(instance: &Instance, surface: &Surface<'static>) -> Result<Adapter, String> {
-    instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::default(),
-        compatible_surface: Some(surface),
-        force_fallback_adapter: false,
-        apply_limit_buckets: false,
-    }).await.map_err(|e| format!("no suitable graphics adapter: {e}"))
+    instance
+        .request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::default(),
+            compatible_surface: Some(surface),
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        })
+        .await
+        .map_err(|e| format!("no suitable graphics adapter: {e}"))
 }
 
 /// The window system's display connection as an owned value for `InstanceDescriptor::display`.
@@ -249,18 +578,21 @@ async fn request_adapter(instance: &Instance, surface: &Surface<'static>) -> Res
 #[derive(Debug)]
 struct DisplayOwner(raw_window_handle::RawDisplayHandle);
 
-// SAFETY: the raw display handle (wl_display / X11 Display pointer) is only ever handed to
-// wgpu's EGL setup, and stays valid for as long as the SDL video subsystem, which outlives the
-// GPU context (`Engine` drops `gpu` before `windows`). The engine uses it from the main thread.
+// SAFETY: the value is an opaque pointer (wl_display / X11 Display) that no Rust code here
+// dereferences; it only reaches wgpu's EGL setup. Both libwayland and libX11 (thread support is
+// on by default since libX11 1.8) accept it from any thread, and it stays valid while the SDL
+// video subsystem is up, which the `GpuContext`'s window keep-alive ensures.
 #[cfg(not(target_arch = "wasm32"))]
 unsafe impl Send for DisplayOwner {}
+// SAFETY: as for `Send`; `&DisplayOwner` only allows copying the handle.
 #[cfg(not(target_arch = "wasm32"))]
 unsafe impl Sync for DisplayOwner {}
 
 #[cfg(not(target_arch = "wasm32"))]
 impl raw_window_handle::HasDisplayHandle for DisplayOwner {
     fn display_handle(&self) -> Result<raw_window_handle::DisplayHandle<'_>, raw_window_handle::HandleError> {
-        // SAFETY: see the `Send` impl above.
+        // SAFETY: the handle came from the live SDL video subsystem, still up while the instance
+        // that holds this value is used by the engine (see the `Send` impl above).
         Ok(unsafe { raw_window_handle::DisplayHandle::borrow_raw(self.0) })
     }
 }
@@ -270,11 +602,11 @@ impl raw_window_handle::HasDisplayHandle for DisplayOwner {
 /// type, not by backend, so one `PRIMARY | GL` instance could not guarantee GL comes last):
 /// `PRIMARY` (Vulkan / Metal / DX12), then `GL`. `wgpu-gl` tries only `GL`.
 #[cfg(not(target_arch = "wasm32"))]
-async fn native_adapter(window: &GameWindowManager) -> Result<(Instance, Surface<'static>, Adapter), String> {
+async fn native_adapter(window: &GameWindowManager) -> Result<(Instance, MainSurface, Adapter), String> {
     use crate::config::GpuMode;
     // Test hook: pretend no adapter exists (this is how the `auto` -> SDL fallback is tested on
     // a machine that has a GPU). `wgpu` / `wgpu-gl` then fail, `auto` falls back to SDL mode.
-    if std::env::var_os("EFE_TEST_NO_WGPU").is_some_and(|v| !v.is_empty() && v != "0") {
+    if efeengine_platform::env::var_os("EFE_TEST_NO_WGPU").ok().flatten().is_some_and(|v| !v.is_empty() && v != "0") {
         return Err("no wgpu adapter (forced by EFE_TEST_NO_WGPU)".to_string());
     }
     let sets: &[(wgpu::Backends, &str)] = match GpuMode::effective() {
@@ -297,7 +629,13 @@ async fn native_adapter(window: &GameWindowManager) -> Result<(Instance, Surface
         };
         let instance = Instance::new(wgpu::InstanceDescriptor { backends, ..desc });
         let attempt = match create_surface(&instance, window) {
-            Ok(surface) => request_adapter(&instance, &surface).await.map(|a| (surface, a)),
+            Ok(surface) => {
+                #[cfg(not(target_os = "android"))]
+                let raw = &surface;
+                #[cfg(target_os = "android")]
+                let raw = &surface.surface;
+                request_adapter(&instance, raw).await.map(|a| (surface, a))
+            }
             Err(e) => Err(e),
         };
         match attempt {
@@ -318,21 +656,19 @@ async fn native_adapter(window: &GameWindowManager) -> Result<(Instance, Surface
 async fn web_instance() -> Instance {
     use crate::config::{GraphicsBackend, startup_config};
 
-    let gl_only = || Instance::new(wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::GL,
-        ..wgpu::InstanceDescriptor::new_without_display_handle()
-    });
+    let gl_only = || {
+        Instance::new(wgpu::InstanceDescriptor { backends: wgpu::Backends::GL, ..wgpu::InstanceDescriptor::new_without_display_handle() })
+    };
     let choice = startup_config().graphics_backend;
-    if choice == GraphicsBackend::Webgl
-        || (choice == GraphicsBackend::Auto && is_desktop_linux_browser())
-    {
+    if choice == GraphicsBackend::Webgl || (choice == GraphicsBackend::Auto && is_desktop_linux_browser()) {
         return gl_only();
     }
     // Drops BROWSER_WEBGPU when `navigator.gpu` is missing or gives no adapter.
     wgpu::util::new_instance_with_webgpu_detection(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL,
         ..wgpu::InstanceDescriptor::new_without_display_handle()
-    }).await
+    })
+    .await
 }
 
 /// Desktop Linux (not Android / ChromeOS), from the user agent.
@@ -344,39 +680,38 @@ fn is_desktop_linux_browser() -> bool {
     ua.contains("Linux") && !ua.contains("Android") && !ua.contains("CrOS")
 }
 
-fn create_surface(instance: &Instance, window: &GameWindowManager) -> Result<Surface<'static>, String> {
+fn create_surface(instance: &Instance, window: &GameWindowManager) -> Result<MainSurface, String> {
     #[cfg(target_arch = "wasm32")]
     {
-        let canvas = window.canvas(WindowId::MAIN).ok_or_else(|| {
-            format!("canvas element with id \"{}\" not found (or not a <canvas>)", window.canvas_id())
-        })?;
-        instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas))
-            .map_err(|e| format!("could not create surface: {e}"))
+        let canvas = window
+            .canvas(WindowId::MAIN)
+            .ok_or_else(|| format!("canvas element with id \"{}\" not found (or not a <canvas>)", window.canvas_id()))?;
+        instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas)).map_err(|e| format!("could not create surface: {e}"))
     }
-    // SAFETY: the returned surface is stored in `Engine::gpu`, which `Engine`
-    // declares before (and so drops before) `Engine::windows`, whose inner window's raw
-    // handles it uses. The window never moves out of
-    // its owner while the surface exists, and is not `Send`, so both stay on
-    // the main thread.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(target_os = "android")]
+    {
+        super::android_surface::AndroidSurface::create(instance, window.sdl_window_ptr(WindowId::MAIN))?
+            .ok_or_else(|| "no native window".to_string())
+    }
+    // SAFETY: both handles are of the live main window. The surface is returned to
+    // `GpuContext::new`, which stores it with a keep-alive of that window, declared after it.
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     unsafe {
         // wgpu 30 wants the display handle either on the instance or on the surface target
         // (`SurfaceTargetUnsafe::from_window` leaves it empty, which fails on Wayland / X11).
         // The SDL display is not `Send + Sync + 'static`, so it is passed per surface.
         use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
-        let raw_window_handle = window.window_handle()
-            .map_err(|e| format!("no window handle: {e}"))?.as_raw();
-        let raw_display_handle = window.display_handle()
-            .map_err(|e| format!("no display handle: {e}"))?.as_raw();
-        let target = wgpu::SurfaceTargetUnsafe::RawHandle {
-            raw_display_handle: Some(raw_display_handle),
-            raw_window_handle,
-        };
-        instance.create_surface_unsafe(target)
-            .map_err(|e| format!("could not create surface: {e}"))
+        let raw_window_handle = window.window_handle().map_err(|e| format!("no window handle: {e}"))?.as_raw();
+        let raw_display_handle = window.display_handle().map_err(|e| format!("no display handle: {e}"))?.as_raw();
+        let target = wgpu::SurfaceTargetUnsafe::RawHandle { raw_display_handle: Some(raw_display_handle), raw_window_handle };
+        instance.create_surface_unsafe(target).map_err(|e| format!("could not create surface: {e}"))
     }
 }
 
+/// Scale factors that are not finite and positive count as 1.0.
+pub(crate) fn sanitize_scale(s: f64) -> f32 {
+    if s.is_finite() && s > 0.0 { s as f32 } else { 1.0 }
+}
 
 #[cfg(test)]
 mod tests {
@@ -432,9 +767,14 @@ mod tests {
         assert_eq!(parse_present_mode("bogus"), None);
         assert_eq!(parse_present_mode(""), None);
     }
-}
 
-/// Scale factors that are not finite and positive count as 1.0.
-pub(crate) fn sanitize_scale(s: f64) -> f32 {
-    if s.is_finite() && s > 0.0 { s as f32 } else { 1.0 }
+    #[test]
+    fn base_limits_picks_webgl2_for_gl_without_compute_or_wasm() {
+        use wgpu::{Backend, DownlevelFlags, Limits};
+        assert_eq!(base_limits_for(Backend::Gl, DownlevelFlags::empty(), false), Limits::downlevel_webgl2_defaults());
+        assert_eq!(base_limits_for(Backend::Gl, DownlevelFlags::COMPUTE_SHADERS, false), Limits::downlevel_defaults());
+        assert_eq!(base_limits_for(Backend::Gl, DownlevelFlags::COMPUTE_SHADERS, true), Limits::downlevel_webgl2_defaults());
+        assert_eq!(base_limits_for(Backend::Vulkan, DownlevelFlags::empty(), false), Limits::default());
+        assert_eq!(base_limits_for(Backend::Metal, DownlevelFlags::COMPUTE_SHADERS, false), Limits::default());
+    }
 }

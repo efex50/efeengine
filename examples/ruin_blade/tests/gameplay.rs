@@ -170,13 +170,7 @@ fn both_enemy_types_exist_and_combat_drops_collectible_coins() {
     t.step(40);
     // If any coin bounced slightly away, walk to the first coin
     if t.resource::<Game>().stats.gold == 0 {
-        let first_coin = t
-            .engine
-            .world()
-            .query::<(&Transform, &DroppedCoin)>()
-            .iter()
-            .next()
-            .map(|(tr, _)| tr.position);
+        let first_coin = t.engine.world().query::<(&Transform, &DroppedCoin)>().iter().next().map(|(tr, _)| tr.position);
         if let Some(cpos) = first_coin {
             t.engine.world_mut().get::<&mut Transform>(player_e).unwrap().position = cpos;
             t.step(5);
@@ -254,4 +248,10 @@ fn claiming_relic_opens_victory_screen() {
     assert!(t.resource::<Game>().relic_claimed);
     assert_eq!(t.resource::<Menu>().screen, Screen::Victory);
     assert!(visible(&t, "victory"));
+}
+
+#[test]
+fn project_file_is_complete() {
+    let issues = efeengine_project::check(std::path::Path::new(env!("CARGO_MANIFEST_DIR")));
+    assert!(issues.is_empty(), "{issues:?}");
 }

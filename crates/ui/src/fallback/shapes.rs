@@ -230,7 +230,7 @@ mod tests {
     fn stroke_is_a_ring() {
         let mut m = Mesh::new();
         m.stroke(Rect::new(0.0, 0.0, 40.0, 20.0), 6.0, 2.0, [1.0; 4]);
-        assert!(m.idx.len() > 0 && m.idx.len() % 3 == 0);
+        assert!(!m.idx.is_empty() && m.idx.len().is_multiple_of(3));
         let mut m = Mesh::new();
         m.stroke(Rect::new(0.0, 0.0, 40.0, 20.0), 0.0, 2.0, [1.0; 4]);
         assert_eq!(m.verts.len(), 16);

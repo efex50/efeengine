@@ -172,8 +172,7 @@ fn unsupported(msg: impl Into<String>) -> WebmError {
 }
 
 fn checked_add_usize(a: usize, b: usize, context: &str) -> Result<usize, WebmError> {
-    a.checked_add(b)
-        .ok_or_else(|| malformed(format!("{context}: offset overflow")))
+    a.checked_add(b).ok_or_else(|| malformed(format!("{context}: offset overflow")))
 }
 
 fn read_element_id(data: &[u8], pos: usize, end: usize) -> Result<(u32, usize), WebmError> {
@@ -222,11 +221,7 @@ fn read_vint_raw(data: &[u8], pos: usize, end: usize) -> Result<(u64, usize, usi
 }
 
 /// Reads an EBML data size VINT (1..=8 bytes). Returns `None` for the unknown-size sentinel.
-fn read_element_size(
-    data: &[u8],
-    pos: usize,
-    end: usize,
-) -> Result<(Option<usize>, usize), WebmError> {
+fn read_element_size(data: &[u8], pos: usize, end: usize) -> Result<(Option<usize>, usize), WebmError> {
     let (val, len, next) = read_vint_raw(data, pos, end)?;
     let unknown_sentinel = (1u64 << (7 * len)) - 1;
     if val == unknown_sentinel {
@@ -283,11 +278,7 @@ fn read_sint(slice: &[u8]) -> Result<i64, WebmError> {
     if slice.is_empty() {
         return Ok(0);
     }
-    let mut buf = if (slice[0] & 0x80) != 0 {
-        [0xFFu8; 8]
-    } else {
-        [0x00u8; 8]
-    };
+    let mut buf = if (slice[0] & 0x80) != 0 { [0xFFu8; 8] } else { [0x00u8; 8] };
     buf[8 - slice.len()..].copy_from_slice(slice);
     Ok(i64::from_be_bytes(buf))
 }
@@ -296,15 +287,11 @@ fn read_float(slice: &[u8]) -> Result<f64, WebmError> {
     match slice.len() {
         0 => Ok(0.0),
         4 => {
-            let arr: [u8; 4] = slice
-                .try_into()
-                .map_err(|_| malformed("invalid 4-byte float"))?;
+            let arr: [u8; 4] = slice.try_into().map_err(|_| malformed("invalid 4-byte float"))?;
             Ok(f32::from_be_bytes(arr) as f64)
         }
         8 => {
-            let arr: [u8; 8] = slice
-                .try_into()
-                .map_err(|_| malformed("invalid 8-byte float"))?;
+            let arr: [u8; 8] = slice.try_into().map_err(|_| malformed("invalid 8-byte float"))?;
             Ok(f64::from_be_bytes(arr))
         }
         _ => Err(malformed("EBML float must be 0, 4, or 8 bytes")),
@@ -320,18 +307,7 @@ fn read_ebml_str(slice: &[u8]) -> Result<&str, WebmError> {
 }
 
 fn is_segment_level_id(id: u32) -> bool {
-    matches!(
-        id,
-        ID_EBML
-            | ID_SEEK_HEAD
-            | ID_INFO
-            | ID_TRACKS
-            | ID_CUES
-            | ID_CLUSTER
-            | ID_TAGS
-            | ID_CHAPTERS
-            | ID_ATTACHMENTS
-    )
+    matches!(id, ID_EBML | ID_SEEK_HEAD | ID_INFO | ID_TRACKS | ID_CUES | ID_CLUSTER | ID_TAGS | ID_CHAPTERS | ID_ATTACHMENTS)
 }
 
 fn is_cluster_child_id(id: u32) -> bool {
@@ -384,19 +360,13 @@ fn parse_ebml_header(data: &[u8], end: usize) -> Result<usize, WebmError> {
     }
 
     if read_version > 1 {
-        return Err(unsupported(format!(
-            "unsupported EBMLReadVersion {read_version}"
-        )));
+        return Err(unsupported(format!("unsupported EBMLReadVersion {read_version}")));
     }
     if max_id_len == 0 || max_id_len > 4 {
-        return Err(unsupported(format!(
-            "unsupported EBMLMaxIDLength {max_id_len}"
-        )));
+        return Err(unsupported(format!("unsupported EBMLMaxIDLength {max_id_len}")));
     }
     if max_size_len == 0 || max_size_len > 8 {
-        return Err(unsupported(format!(
-            "unsupported EBMLMaxSizeLength {max_size_len}"
-        )));
+        return Err(unsupported(format!("unsupported EBMLMaxSizeLength {max_size_len}")));
     }
     match doc_type.as_deref() {
         Some("webm") => Ok(header_end),
@@ -440,10 +410,7 @@ fn parse_info(data: &[u8], start: usize, end: usize) -> Result<ParsedInfo, WebmE
         }
         cur = payload_end;
     }
-    Ok(ParsedInfo {
-        timestamp_scale,
-        duration_raw,
-    })
+    Ok(ParsedInfo { timestamp_scale, duration_raw })
 }
 
 #[derive(Default)]
@@ -463,12 +430,7 @@ struct RawTrack {
     channels: Option<u64>,
 }
 
-fn parse_colour(
-    data: &[u8],
-    start: usize,
-    end: usize,
-    raw: &mut RawTrack,
-) -> Result<(), WebmError> {
+fn parse_colour(data: &[u8], start: usize, end: usize, raw: &mut RawTrack) -> Result<(), WebmError> {
     let mut cur = start;
     while cur < end {
         let (id, after_id) = read_element_id(data, cur, end)?;
@@ -485,12 +447,7 @@ fn parse_colour(
     Ok(())
 }
 
-fn parse_video_settings(
-    data: &[u8],
-    start: usize,
-    end: usize,
-    raw: &mut RawTrack,
-) -> Result<(), WebmError> {
+fn parse_video_settings(data: &[u8], start: usize, end: usize, raw: &mut RawTrack) -> Result<(), WebmError> {
     let mut cur = start;
     while cur < end {
         let (id, after_id) = read_element_id(data, cur, end)?;
@@ -508,12 +465,7 @@ fn parse_video_settings(
     Ok(())
 }
 
-fn parse_audio_settings(
-    data: &[u8],
-    start: usize,
-    end: usize,
-    raw: &mut RawTrack,
-) -> Result<(), WebmError> {
+fn parse_audio_settings(data: &[u8], start: usize, end: usize, raw: &mut RawTrack) -> Result<(), WebmError> {
     let mut cur = start;
     while cur < end {
         let (id, after_id) = read_element_id(data, cur, end)?;
@@ -583,11 +535,7 @@ fn parse_av1c_codec_string(codec_private: &[u8]) -> Result<String, WebmError> {
     let chroma_subsampling_x = (b2 >> 3) & 0x01;
     let chroma_subsampling_y = (b2 >> 2) & 0x01;
 
-    if twelve_bit == 1
-        || monochrome == 1
-        || chroma_subsampling_x != 1
-        || chroma_subsampling_y != 1
-    {
+    if twelve_bit == 1 || monochrome == 1 || chroma_subsampling_x != 1 || chroma_subsampling_y != 1 {
         return Err(unsupported(
             "only 8-bit and 10-bit 4:2:0 AV1 (yuv420p, yuv420p10le) is supported; \
              12-bit, 4:2:2, 4:4:4 and monochrome are not",
@@ -599,11 +547,7 @@ fn parse_av1c_codec_string(codec_private: &[u8]) -> Result<String, WebmError> {
     Ok(format!("av01.{seq_profile}.{seq_level_idx_0:02}{tier}.{depth:02}"))
 }
 
-fn parse_tracks(
-    data: &[u8],
-    start: usize,
-    end: usize,
-) -> Result<(VideoTrackInfo, Option<AudioTrackInfo>), WebmError> {
+fn parse_tracks(data: &[u8], start: usize, end: usize) -> Result<(VideoTrackInfo, Option<AudioTrackInfo>), WebmError> {
     let mut video_tracks = Vec::new();
     let mut audio_tracks = Vec::new();
 
@@ -615,37 +559,20 @@ fn parse_tracks(
 
         if id == ID_TRACK_ENTRY {
             let raw = parse_track_entry(data, payload_start, payload_end)?;
-            let track_number = raw
-                .track_number
-                .filter(|&n| n > 0)
-                .ok_or_else(|| malformed("TrackEntry missing valid nonzero TrackNumber"))?;
-            let track_type = raw
-                .track_type
-                .ok_or_else(|| malformed("TrackEntry missing TrackType"))?;
-            let codec_id = raw
-                .codec_id
-                .as_deref()
-                .ok_or_else(|| malformed("TrackEntry missing CodecID"))?;
+            let track_number =
+                raw.track_number.filter(|&n| n > 0).ok_or_else(|| malformed("TrackEntry missing valid nonzero TrackNumber"))?;
+            let track_type = raw.track_type.ok_or_else(|| malformed("TrackEntry missing TrackType"))?;
+            let codec_id = raw.codec_id.as_deref().ok_or_else(|| malformed("TrackEntry missing CodecID"))?;
 
             match track_type {
                 TRACK_TYPE_VIDEO => {
                     if codec_id != "V_AV1" {
                         return Err(unsupported(format!("unsupported video codec: {codec_id}")));
                     }
-                    let pw = raw
-                        .pixel_width
-                        .ok_or_else(|| malformed("video track missing PixelWidth"))?;
-                    let ph = raw
-                        .pixel_height
-                        .ok_or_else(|| malformed("video track missing PixelHeight"))?;
-                    let width = u32::try_from(pw)
-                        .ok()
-                        .filter(|&v| v > 0)
-                        .ok_or_else(|| malformed("invalid video PixelWidth"))?;
-                    let height = u32::try_from(ph)
-                        .ok()
-                        .filter(|&v| v > 0)
-                        .ok_or_else(|| malformed("invalid video PixelHeight"))?;
+                    let pw = raw.pixel_width.ok_or_else(|| malformed("video track missing PixelWidth"))?;
+                    let ph = raw.pixel_height.ok_or_else(|| malformed("video track missing PixelHeight"))?;
+                    let width = u32::try_from(pw).ok().filter(|&v| v > 0).ok_or_else(|| malformed("invalid video PixelWidth"))?;
+                    let height = u32::try_from(ph).ok().filter(|&v| v > 0).ok_or_else(|| malformed("invalid video PixelHeight"))?;
 
                     let codec_string = parse_av1c_codec_string(&raw.codec_private)?;
                     let color_range = match raw.color_range {
@@ -656,11 +583,8 @@ fn parse_tracks(
                         Some(5 | 6) => ColorMatrix::Bt601,
                         _ => ColorMatrix::Bt709,
                     };
-                    let fps = raw
-                        .default_duration_ns
-                        .map(|d| 1_000_000_000.0 / (d as f64))
-                        .filter(|f| f.is_finite() && *f > 0.0)
-                        .unwrap_or(30.0);
+                    let fps =
+                        raw.default_duration_ns.map(|d| 1_000_000_000.0 / (d as f64)).filter(|f| f.is_finite() && *f > 0.0).unwrap_or(30.0);
 
                     video_tracks.push(VideoTrackInfo {
                         track_number,
@@ -695,10 +619,7 @@ fn parse_tracks(
                         return Err(malformed("audio SamplingFrequency must be > 0"));
                     }
                     let ch_u64 = raw.channels.unwrap_or(1);
-                    let channels = u16::try_from(ch_u64)
-                        .ok()
-                        .filter(|&c| c > 0)
-                        .ok_or_else(|| malformed("invalid audio Channels"))?;
+                    let channels = u16::try_from(ch_u64).ok().filter(|&c| c > 0).ok_or_else(|| malformed("invalid audio Channels"))?;
 
                     audio_tracks.push(AudioTrackInfo {
                         track_number,
@@ -764,8 +685,7 @@ fn parse_cues(data: &[u8], start: usize, end: usize) -> Result<Vec<RawCue>, Webm
                         let mut tp_cur = pt_payload_start;
                         while tp_cur < pt_payload_end {
                             let (tp_id, tp_after) = read_element_id(data, tp_cur, pt_payload_end)?;
-                            let (tp_size, tp_payload_start) =
-                                read_known_size(data, tp_after, pt_payload_end)?;
+                            let (tp_size, tp_payload_start) = read_known_size(data, tp_after, pt_payload_end)?;
                             let tp_payload_end = tp_payload_start + tp_size;
                             let tp_payload = &data[tp_payload_start..tp_payload_end];
 
@@ -788,11 +708,7 @@ fn parse_cues(data: &[u8], start: usize, end: usize) -> Result<Vec<RawCue>, Webm
             }
             if let Some(t_ticks) = time_ticks {
                 for (track, cluster_pos) in positions {
-                    cues.push(RawCue {
-                        time_ticks: t_ticks,
-                        track,
-                        cluster_pos,
-                    });
+                    cues.push(RawCue { time_ticks: t_ticks, track, cluster_pos });
                 }
             }
         }
@@ -802,12 +718,7 @@ fn parse_cues(data: &[u8], start: usize, end: usize) -> Result<Vec<RawCue>, Webm
 }
 
 /// Scans a Cluster element starting after its ID+size, returning `(cluster_timestamp_ticks, cluster_end)`.
-fn scan_cluster(
-    data: &[u8],
-    payload_start: usize,
-    known_end: Option<usize>,
-    seg_end: usize,
-) -> Result<(u64, usize), WebmError> {
+fn scan_cluster(data: &[u8], payload_start: usize, known_end: Option<usize>, seg_end: usize) -> Result<(u64, usize), WebmError> {
     let limit = known_end.unwrap_or(seg_end);
     let mut timestamp = 0u64;
     let mut cur = payload_start;
@@ -868,13 +779,7 @@ fn parse_block_header(block: &[u8]) -> Result<ParsedBlockHeader, WebmError> {
         3 => Lacing::Ebml,
         _ => unreachable!(),
     };
-    Ok(ParsedBlockHeader {
-        track_number,
-        relative_ts,
-        keyframe,
-        lacing,
-        payload_offset: after_flags,
-    })
+    Ok(ParsedBlockHeader { track_number, relative_ts, keyframe, lacing, payload_offset: after_flags })
 }
 
 /// Unpacks a block's laced (or unlaced) frame slices from `block_payload`.
@@ -919,9 +824,7 @@ fn unpack_laced_frames(block_payload: &[u8], lacing: Lacing) -> Result<Vec<&[u8]
         Lacing::Fixed => {
             let data = &block_payload[pos..];
             if !data.len().is_multiple_of(frame_count) {
-                return Err(malformed(
-                    "fixed-size laced payload not divisible by frame count",
-                ));
+                return Err(malformed("fixed-size laced payload not divisible by frame count"));
             }
             let frame_size = data.len() / frame_count;
             let mut frames = Vec::with_capacity(frame_count);
@@ -935,8 +838,7 @@ fn unpack_laced_frames(block_payload: &[u8], lacing: Lacing) -> Result<Vec<&[u8]
             let mut sizes = Vec::with_capacity(frame_count);
             let (first_u64, next_pos) = read_vint_u64(block_payload, pos, block_payload.len())?;
             pos = next_pos;
-            let first =
-                usize::try_from(first_u64).map_err(|_| malformed("EBML frame size overflow"))?;
+            let first = usize::try_from(first_u64).map_err(|_| malformed("EBML frame size overflow"))?;
             sizes.push(first);
             let mut sum = first;
             let mut prev = first as i64;
@@ -944,14 +846,11 @@ fn unpack_laced_frames(block_payload: &[u8], lacing: Lacing) -> Result<Vec<&[u8]
             for _ in 1..(frame_count - 1) {
                 let (delta, next_pos) = read_signed_vint(block_payload, pos, block_payload.len())?;
                 pos = next_pos;
-                let cur_i64 = prev
-                    .checked_add(delta)
-                    .ok_or_else(|| malformed("EBML lacing size overflow"))?;
+                let cur_i64 = prev.checked_add(delta).ok_or_else(|| malformed("EBML lacing size overflow"))?;
                 if cur_i64 < 0 {
                     return Err(malformed("negative EBML lacing frame size"));
                 }
-                let cur_usize = usize::try_from(cur_i64)
-                    .map_err(|_| malformed("EBML frame size exceeds usize"))?;
+                let cur_usize = usize::try_from(cur_i64).map_err(|_| malformed("EBML frame size exceeds usize"))?;
                 sum = checked_add_usize(sum, cur_usize, "EBML total size")?;
                 sizes.push(cur_usize);
                 prev = cur_i64;
@@ -990,10 +889,7 @@ pub fn parse_vorbis_codec_private(data: &[u8]) -> Result<VorbisHeaders, WebmErro
         return Err(malformed("vorbis CodecPrivate too short"));
     }
     if data[0] != 2 {
-        return Err(malformed(format!(
-            "vorbis CodecPrivate must have 3 packets (count-1 == 2), got {}",
-            data[0]
-        )));
+        return Err(malformed(format!("vorbis CodecPrivate must have 3 packets (count-1 == 2), got {}", data[0])));
     }
     let frames = unpack_laced_frames(data, Lacing::Xiph)?;
     if frames.len() != 3 {
@@ -1031,8 +927,7 @@ impl WebmFile {
             }
             let (id, after_id) = read_element_id(&bytes, cur, total_len)?;
             if id == ID_SEGMENT {
-                let (size_opt, seg_payload_start) =
-                    read_element_size(&bytes, after_id, total_len)?;
+                let (size_opt, seg_payload_start) = read_element_size(&bytes, after_id, total_len)?;
                 let seg_end = match size_opt {
                     Some(sz) => {
                         let end = checked_add_usize(seg_payload_start, sz, "Segment")?;
@@ -1081,8 +976,7 @@ impl WebmFile {
                     }
                     None => None,
                 };
-                let (ts_ticks, cluster_end) =
-                    scan_cluster(&bytes, payload_start, known_end, segment_end)?;
+                let (ts_ticks, cluster_end) = scan_cluster(&bytes, payload_start, known_end, segment_end)?;
                 raw_clusters.push((ts_ticks, cur));
                 cur = cluster_end;
                 continue;
@@ -1101,9 +995,7 @@ impl WebmFile {
 
             match id {
                 ID_INFO => parsed_info = Some(parse_info(&bytes, payload_start, payload_end)?),
-                ID_TRACKS => {
-                    parsed_tracks = Some(parse_tracks(&bytes, payload_start, payload_end)?)
-                }
+                ID_TRACKS => parsed_tracks = Some(parse_tracks(&bytes, payload_start, payload_end)?),
                 ID_CUES => raw_cues.extend(parse_cues(&bytes, payload_start, payload_end)?),
                 _ => {}
             }
@@ -1111,27 +1003,16 @@ impl WebmFile {
             cur = payload_end;
         }
 
-        let (video_track, audio_track) =
-            parsed_tracks.ok_or_else(|| malformed("no video track"))?;
-        let info = parsed_info.unwrap_or(ParsedInfo {
-            timestamp_scale: DEFAULT_TIMESTAMP_SCALE_NS,
-            duration_raw: None,
-        });
+        let (video_track, audio_track) = parsed_tracks.ok_or_else(|| malformed("no video track"))?;
+        let info = parsed_info.unwrap_or(ParsedInfo { timestamp_scale: DEFAULT_TIMESTAMP_SCALE_NS, duration_raw: None });
         let timestamp_scale = info.timestamp_scale;
 
-        let duration_secs = info
-            .duration_raw
-            .map(|d| d * (timestamp_scale as f64) / 1_000_000_000.0);
+        let duration_secs = info.duration_raw.map(|d| d * (timestamp_scale as f64) / 1_000_000_000.0);
 
         let mut clusters = Vec::with_capacity(raw_clusters.len());
         for (ts_ticks, offset) in raw_clusters {
-            let time_ns = ts_ticks
-                .checked_mul(timestamp_scale)
-                .ok_or_else(|| malformed("Cluster timestamp overflow"))?;
-            clusters.push(CueEntry {
-                time_ns,
-                cluster_offset: offset,
-            });
+            let time_ns = ts_ticks.checked_mul(timestamp_scale).ok_or_else(|| malformed("Cluster timestamp overflow"))?;
+            clusters.push(CueEntry { time_ns, cluster_offset: offset });
         }
 
         let mut cues = Vec::new();
@@ -1139,10 +1020,8 @@ impl WebmFile {
             if rc.track != video_track.track_number {
                 continue;
             }
-            let pos_usize = usize::try_from(rc.cluster_pos)
-                .map_err(|_| malformed("CueClusterPosition exceeds usize"))?;
-            let cluster_offset =
-                checked_add_usize(segment_data_offset, pos_usize, "CueClusterPosition")?;
+            let pos_usize = usize::try_from(rc.cluster_pos).map_err(|_| malformed("CueClusterPosition exceeds usize"))?;
+            let cluster_offset = checked_add_usize(segment_data_offset, pos_usize, "CueClusterPosition")?;
             if cluster_offset >= segment_end {
                 return Err(malformed("CueClusterPosition out of Segment bounds"));
             }
@@ -1150,14 +1029,8 @@ impl WebmFile {
             if target_id != ID_CLUSTER {
                 return Err(malformed("CueClusterPosition does not point to a Cluster"));
             }
-            let time_ns = rc
-                .time_ticks
-                .checked_mul(timestamp_scale)
-                .ok_or_else(|| malformed("CueTime overflow"))?;
-            cues.push(CueEntry {
-                time_ns,
-                cluster_offset,
-            });
+            let time_ns = rc.time_ticks.checked_mul(timestamp_scale).ok_or_else(|| malformed("CueTime overflow"))?;
+            cues.push(CueEntry { time_ns, cluster_offset });
         }
         cues.sort_by_key(|c| c.time_ns);
 
@@ -1203,11 +1076,7 @@ impl WebmFile {
         }
         let avg_ns = (span as f64) / ((timestamps.len() - 1) as f64);
         let fps = 1_000_000_000.0 / avg_ns;
-        if fps.is_finite() && fps > 0.0 {
-            Some(fps)
-        } else {
-            None
-        }
+        if fps.is_finite() && fps > 0.0 { Some(fps) } else { None }
     }
 
     pub fn info(&self) -> WebmInfo {
@@ -1254,16 +1123,8 @@ impl WebmFile {
             bytes: Arc::clone(&self.bytes),
             segment_end: self.segment_end,
             timestamp_scale: self.timestamp_scale,
-            video_track_number: if want_video {
-                Some(self.video_track.track_number)
-            } else {
-                None
-            },
-            audio_track_number: if want_audio {
-                self.audio_track.as_ref().map(|a| a.track_number)
-            } else {
-                None
-            },
+            video_track_number: if want_video { Some(self.video_track.track_number) } else { None },
+            audio_track_number: if want_audio { self.audio_track.as_ref().map(|a| a.track_number) } else { None },
             cues: Arc::clone(&self.cues),
             clusters: Arc::clone(&self.clusters),
             pos: self.first_cluster_offset,
@@ -1298,11 +1159,7 @@ impl WebmDemuxer {
         self.cluster_end = None;
         self.cluster_timestamp = 0;
 
-        let index = if !self.cues.is_empty() {
-            &self.cues[..]
-        } else {
-            &self.clusters[..]
-        };
+        let index = if self.cues.is_empty() { &self.clusters[..] } else { &self.cues[..] };
 
         if index.is_empty() {
             self.pos = self.segment_end;
@@ -1372,8 +1229,7 @@ impl WebmDemuxer {
                 self.pos = self.segment_end;
                 return Ok(false);
             }
-            let (size_opt, payload_start) =
-                read_element_size(&self.bytes, after_id, self.segment_end)?;
+            let (size_opt, payload_start) = read_element_size(&self.bytes, after_id, self.segment_end)?;
 
             if id == ID_CLUSTER {
                 self.cluster_end = match size_opt {
@@ -1434,21 +1290,10 @@ impl WebmDemuxer {
 
         if let Some((b_start, b_end)) = block_range {
             let duration_ns = match duration_ticks {
-                Some(ticks) => Some(
-                    ticks
-                        .checked_mul(self.timestamp_scale)
-                        .ok_or_else(|| malformed("BlockDuration overflow"))?,
-                ),
+                Some(ticks) => Some(ticks.checked_mul(self.timestamp_scale).ok_or_else(|| malformed("BlockDuration overflow"))?),
                 None => None,
             };
-            self.emit_block(
-                b_start,
-                b_end,
-                Some(!has_reference_block),
-                duration_ns,
-                discard_padding_ns,
-                false,
-            )?;
+            self.emit_block(b_start, b_end, Some(!has_reference_block), duration_ns, discard_padding_ns, false)?;
         }
 
         Ok(())
@@ -1475,8 +1320,7 @@ impl WebmDemuxer {
 
         let abs_ticks = (self.cluster_timestamp as i128) + (header.relative_ts as i128);
         let ts_ns_i128 = abs_ticks * (self.timestamp_scale as i128);
-        let timestamp_ns =
-            i64::try_from(ts_ns_i128).map_err(|_| malformed("packet timestamp overflow"))?;
+        let timestamp_ns = i64::try_from(ts_ns_i128).map_err(|_| malformed("packet timestamp overflow"))?;
 
         let keyframe = match keyframe_override {
             Some(kf) => kf,
@@ -1549,18 +1393,9 @@ mod tests {
         let info_body = ebml_elem(&[0x2A, 0xD7, 0xB1], &1_000_000u32.to_be_bytes());
         let info = ebml_elem(&[0x15, 0x49, 0xA9, 0x66], &info_body);
 
-        let video_body = [
-            ebml_elem(&[0xB0], &160u16.to_be_bytes()),
-            ebml_elem(&[0xBA], &90u16.to_be_bytes()),
-        ]
-        .concat();
-        let track1 = [
-            ebml_elem(&[0xD7], &[1]),
-            ebml_elem(&[0x83], &[1]),
-            ebml_elem(&[0x86], b"V_AV1"),
-            ebml_elem(&[0xE0], &video_body),
-        ]
-        .concat();
+        let video_body = [ebml_elem(&[0xB0], &160u16.to_be_bytes()), ebml_elem(&[0xBA], &90u16.to_be_bytes())].concat();
+        let track1 =
+            [ebml_elem(&[0xD7], &[1]), ebml_elem(&[0x83], &[1]), ebml_elem(&[0x86], b"V_AV1"), ebml_elem(&[0xE0], &video_body)].concat();
         let tracks_body = ebml_elem(&[0xAE], &track1);
         let tracks = ebml_elem(&[0x16, 0x54, 0xAE, 0x6B], &tracks_body);
 
@@ -1660,8 +1495,7 @@ mod tests {
         assert_eq!(audio.sample_rate, 44_100);
         assert_eq!(audio.channels, 1);
 
-        let (ident, comment, setup) =
-            parse_vorbis_codec_private(&audio.codec_private).expect("parse vorbis CodecPrivate");
+        let (ident, comment, setup) = parse_vorbis_codec_private(&audio.codec_private).expect("parse vorbis CodecPrivate");
         assert!(ident.starts_with(b"\x01vorbis"));
         assert!(comment.starts_with(b"\x03vorbis"));
         assert!(setup.starts_with(b"\x05vorbis"));
@@ -1719,20 +1553,14 @@ mod tests {
 
             // Seek to 1.0s (middle)
             demux.seek_ns(1_000_000_000).expect("seek middle");
-            let mid_pkt = demux
-                .next_packet()
-                .expect("packet after middle seek")
-                .expect("expected video packet at middle");
+            let mid_pkt = demux.next_packet().expect("packet after middle seek").expect("expected video packet at middle");
             assert!(mid_pkt.keyframe);
             assert!(mid_pkt.timestamp_ns <= 1_050_000_000);
             assert!(mid_pkt.timestamp_ns >= 800_000_000);
 
             // Seek back to 0
             demux.seek_ns(0).expect("seek 0");
-            let first_pkt = demux
-                .next_packet()
-                .expect("packet after seek 0")
-                .expect("expected first video packet");
+            let first_pkt = demux.next_packet().expect("packet after seek 0").expect("expected first video packet");
             assert!(first_pkt.keyframe);
             assert_eq!(first_pkt.timestamp_ns, 0);
 
@@ -1870,7 +1698,7 @@ mod tests {
                 let _ = d.seek_ns(500_000_000);
                 for _ in 0..100 {
                     match d.next_packet() {
-                        Ok(Some(_)) => continue,
+                        Ok(Some(_)) => {}
                         _ => break,
                     }
                 }
@@ -1901,40 +1729,22 @@ mod tests {
             ebml_elem(&[0x55, 0xB9], &[2]), // Full range
         ]
         .concat();
-        let video_body = [
-            ebml_elem(&[0xB0], &320u16.to_be_bytes()),
-            ebml_elem(&[0xBA], &180u16.to_be_bytes()),
-            ebml_elem(&[0x55, 0xB0], &colour_body),
-        ]
-        .concat();
-        let track1 = [
-            ebml_elem(&[0xD7], &[1]),
-            ebml_elem(&[0x83], &[1]),
-            ebml_elem(&[0x86], b"V_AV1"),
-            ebml_elem(&[0xE0], &video_body),
-        ]
-        .concat();
+        let video_body =
+            [ebml_elem(&[0xB0], &320u16.to_be_bytes()), ebml_elem(&[0xBA], &180u16.to_be_bytes()), ebml_elem(&[0x55, 0xB0], &colour_body)]
+                .concat();
+        let track1 =
+            [ebml_elem(&[0xD7], &[1]), ebml_elem(&[0x83], &[1]), ebml_elem(&[0x86], b"V_AV1"), ebml_elem(&[0xE0], &video_body)].concat();
         let tracks = ebml_elem(&[0x16, 0x54, 0xAE, 0x6B], &ebml_elem(&[0xAE], &track1));
 
         // SimpleBlock @ ts 0, keyframe=true, laced 2 frames of size 2 each (fixed lacing)
         let sb0 = ebml_elem(&[0xA3], &[0x81, 0x00, 0x00, 0x84, 1, 1, 1, 2, 2]);
         // BlockGroup @ ts 40 with ReferenceBlock -> keyframe=false
-        let bg1_body = [
-            ebml_elem(&[0xA1], &[0x81, 0x00, 40, 0x00, 9, 9]),
-            ebml_elem(&[0xFB], &(-40i8).to_be_bytes()),
-        ]
-        .concat();
+        let bg1_body = [ebml_elem(&[0xA1], &[0x81, 0x00, 40, 0x00, 9, 9]), ebml_elem(&[0xFB], &(-40i8).to_be_bytes())].concat();
         let bg1 = ebml_elem(&[0xA0], &bg1_body);
-        let cluster0 = ebml_elem(
-            &[0x1F, 0x43, 0xB6, 0x75],
-            &[ebml_elem(&[0xE7], &[0]), sb0, bg1].concat(),
-        );
+        let cluster0 = ebml_elem(&[0x1F, 0x43, 0xB6, 0x75], &[ebml_elem(&[0xE7], &[0]), sb0, bg1].concat());
 
         let sb2 = ebml_elem(&[0xA3], &[0x81, 0x00, 0x00, 0x80, 7, 7]);
-        let cluster1 = ebml_elem(
-            &[0x1F, 0x43, 0xB6, 0x75],
-            &[ebml_elem(&[0xE7], &1000u16.to_be_bytes()), sb2].concat(),
-        );
+        let cluster1 = ebml_elem(&[0x1F, 0x43, 0xB6, 0x75], &[ebml_elem(&[0xE7], &1000u16.to_be_bytes()), sb2].concat());
 
         let seg_body = [info.clone(), tracks.clone(), cluster0, cluster1].concat();
         let seg = ebml_elem(&[0x18, 0x53, 0x80, 0x67], &seg_body);
@@ -1968,32 +1778,16 @@ mod tests {
         assert_eq!(p_ref.timestamp_ns, 40_000_000);
 
         // Reject multiple video tracks
-        let track2_v = [
-            ebml_elem(&[0xD7], &[2]),
-            ebml_elem(&[0x83], &[1]),
-            ebml_elem(&[0x86], b"V_AV1"),
-            ebml_elem(&[0xE0], &video_body),
-        ]
-        .concat();
-        let tracks_2v = ebml_elem(
-            &[0x16, 0x54, 0xAE, 0x6B],
-            &[ebml_elem(&[0xAE], &track1), ebml_elem(&[0xAE], &track2_v)].concat(),
-        );
+        let track2_v =
+            [ebml_elem(&[0xD7], &[2]), ebml_elem(&[0x83], &[1]), ebml_elem(&[0x86], b"V_AV1"), ebml_elem(&[0xE0], &video_body)].concat();
+        let tracks_2v = ebml_elem(&[0x16, 0x54, 0xAE, 0x6B], &[ebml_elem(&[0xAE], &track1), ebml_elem(&[0xAE], &track2_v)].concat());
         let seg_2v = ebml_elem(&[0x18, 0x53, 0x80, 0x67], &[info.clone(), tracks_2v].concat());
         let err = WebmFile::parse(Arc::from([ebml.clone(), seg_2v].concat())).unwrap_err();
         assert!(matches!(err, WebmError::Unsupported(_)));
 
         // Reject unsupported audio codec ("A_AAC")
-        let audio_aac = [
-            ebml_elem(&[0xD7], &[2]),
-            ebml_elem(&[0x83], &[2]),
-            ebml_elem(&[0x86], b"A_AAC"),
-        ]
-        .concat();
-        let tracks_aac = ebml_elem(
-            &[0x16, 0x54, 0xAE, 0x6B],
-            &[ebml_elem(&[0xAE], &track1), ebml_elem(&[0xAE], &audio_aac)].concat(),
-        );
+        let audio_aac = [ebml_elem(&[0xD7], &[2]), ebml_elem(&[0x83], &[2]), ebml_elem(&[0x86], b"A_AAC")].concat();
+        let tracks_aac = ebml_elem(&[0x16, 0x54, 0xAE, 0x6B], &[ebml_elem(&[0xAE], &track1), ebml_elem(&[0xAE], &audio_aac)].concat());
         let seg_aac = ebml_elem(&[0x18, 0x53, 0x80, 0x67], &[info.clone(), tracks_aac].concat());
         let err = WebmFile::parse(Arc::from([ebml.clone(), seg_aac].concat())).unwrap_err();
         assert!(matches!(err, WebmError::Unsupported(_)));

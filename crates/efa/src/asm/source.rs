@@ -123,7 +123,16 @@ impl FsSource {
         if md.len() > MAX_FILE_BYTES {
             return Err(format!("the file is larger than {MAX_FILE_BYTES} bytes"));
         }
-        std::fs::read(&full).map_err(|e| e.to_string())
+        // The length of the metadata is not a bound: the file may grow, and special file systems
+        // report 0.
+        let mut data = Vec::new();
+        let file = std::fs::File::open(&full).map_err(|e| e.to_string())?;
+        std::io::Read::read_to_end(&mut std::io::Read::take(file, MAX_FILE_BYTES.saturating_add(1)), &mut data)
+            .map_err(|e| e.to_string())?;
+        if crate::num::u64_of(data.len()) > MAX_FILE_BYTES {
+            return Err(format!("the file is larger than {MAX_FILE_BYTES} bytes"));
+        }
+        Ok(data)
     }
 }
 
@@ -144,9 +153,7 @@ impl FileSource for FsSource {
                 let name = e.file_name().into_string().ok()?;
                 let rel_name = if rel.is_empty() { name } else { format!("{rel}/{name}") };
                 let ty = e.file_type().ok()?;
-                if ty.is_symlink() {
-                    continue;
-                } else if ty.is_dir() {
+                if ty.is_dir() {
                     walk(&e.path(), &rel_name, out)?;
                 } else if ty.is_file() {
                     out.push(rel_name);

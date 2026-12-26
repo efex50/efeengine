@@ -40,24 +40,21 @@ fn check_sig(module: &Module, name: &str, params: &[ValType], results: &[ValType
     let Some(idx) = module.export_func(name) else { return Sig::Missing };
     match module.func_type(idx) {
         Some(t) if *t == FuncType::new(params.iter().copied(), results.iter().copied()) => Sig::Ok,
-        Some(t) => Sig::Mismatch(format!(
-            "`{name}` is {t}, expected {}",
-            FuncType::new(params.iter().copied(), results.iter().copied())
-        )),
+        Some(t) => Sig::Mismatch(format!("`{name}` is {t}, expected {}", FuncType::new(params.iter().copied(), results.iter().copied()))),
         None => Sig::Missing,
     }
 }
 
 /// The reload check (native watched files, mod sources): a separate system of `Stage::PreUpdate`
 /// so it keeps running while the game is frozen in the editor (the editor never freezes it; see
-/// `docs/IN_GAME_EDITOR.md`). Throttled by real wall-clock time, not `cx.time.elapsed()`, which
-/// does not advance while the game is frozen.
+/// `docs/IN_GAME_EDITOR.md`). Throttled by wall-clock time (game time does not advance while
+/// frozen) and by game time (a headless run covers seconds of game time in milliseconds).
 pub(crate) fn script_reload(cx: &mut Ctx<'_>) {
     let scripting = &mut *cx.scripting;
     if !scripting.is_active() {
         return;
     }
-    let reloaded = scripting.check_reload(super::monotonic_now(), cx.resources);
+    let reloaded = scripting.check_reload(super::monotonic_now(), cx.time.elapsed(), cx.resources);
     if !reloaded.is_empty() {
         for s in cx.world.query_mut::<&mut Script>() {
             if reloaded.contains(&s.module) {
@@ -135,7 +132,10 @@ impl ScriptHost {
         match e {
             RunError::OutOfBudget => {
                 let budget = self.slot(id).map_or(0, |m| m.budget);
-                self.log(LogLevel::Warn, format!("[{name}] `{what}` ran out of its budget of {budget} units; the rest of this module is skipped this frame"));
+                self.log(
+                    LogLevel::Warn,
+                    format!("[{name}] `{what}` ran out of its budget of {budget} units; the rest of this module is skipped this frame"),
+                );
             }
             other => self.log(LogLevel::Error, format!("[{name}] `{what}` failed: {other}")),
         }
@@ -181,7 +181,8 @@ impl ScriptHost {
             let slot = self.modules[idx].as_mut().expect("lane member");
             let Some(export) = slot.repl_call.take() else { continue };
             slot.remaining = slot.budget;
-            let r = self.run_export(id, &export, &[]).map_err(|e| e.to_string());
+            let ctx = Some(super::buke_rt::ExecutionContext::sync_none());
+            let r = self.run_export_with_ctx(id, &export, &[], ctx).map_err(|e| e.to_string());
             self.modules[idx].as_mut().expect("lane member").repl_result = Some(r);
         }
         if !frame {
@@ -195,18 +196,23 @@ impl ScriptHost {
         for &idx in lane {
             let id = ModuleId(idx as u32);
             let name = self.modules[idx].as_ref().expect("lane member").name.clone();
+            #[cfg(feature = "buke")]
+            let mut exhausted = self.run_module_tasks(id);
+            #[cfg(not(feature = "buke"))]
             let mut exhausted = false;
 
-            let frame_sig = check_sig(&self.modules[idx].as_ref().expect("lane member").module, "frame", &[ValType::F32], &[]);
-            match frame_sig {
-                Sig::Ok => {
-                    if let Err(e) = self.run_export(id, "frame", &[dt.to_bits() as u64]) {
-                        exhausted = matches!(e, RunError::OutOfBudget);
-                        self.report(id, "frame", e);
+            if !exhausted {
+                let frame_sig = check_sig(&self.modules[idx].as_ref().expect("lane member").module, "frame", &[ValType::F32], &[]);
+                match frame_sig {
+                    Sig::Ok => {
+                        if let Err(e) = self.run_export(id, "frame", &[dt.to_bits() as u64]) {
+                            exhausted = matches!(e, RunError::OutOfBudget);
+                            self.report(id, "frame", e);
+                        }
                     }
+                    Sig::Mismatch(m) => self.warn_once(format!("frame:{idx}"), format!("[{name}] frame is not run: {m}")),
+                    Sig::Missing => {}
                 }
-                Sig::Mismatch(m) => self.warn_once(format!("frame:{idx}"), format!("[{name}] frame is not run: {m}")),
-                Sig::Missing => {}
             }
 
             for &(_, e) in view.jobs.iter().filter(|j| j.0 == idx as u32) {
@@ -225,7 +231,10 @@ impl ScriptHost {
                 match sig {
                     Sig::Ok => {}
                     Sig::Missing => {
-                        self.warn_once(format!("entry:{idx}:{entry}"), format!("[{name}] has no exported function `{entry}`; scripts using it are skipped"));
+                        self.warn_once(
+                            format!("entry:{idx}:{entry}"),
+                            format!("[{name}] has no exported function `{entry}`; scripts using it are skipped"),
+                        );
                         continue;
                     }
                     Sig::Mismatch(m) => {
@@ -233,8 +242,11 @@ impl ScriptHost {
                         continue;
                     }
                 }
-                let args = [entity_to_bits(e), dt.to_bits() as u64, state as u64];
-                match self.run_export(id, &entry, &args) {
+                #[cfg(feature = "buke")]
+                let run = self.run_script_entry(id, e, &entry, dt, state);
+                #[cfg(not(feature = "buke"))]
+                let run = self.run_export(id, &entry, &[entity_to_bits(e), dt.to_bits() as u64, state as u64]);
+                match run {
                     Ok(r) => {
                         if let Some(&v) = r.first() {
                             self.script_state.push((e, v as i64));
@@ -273,6 +285,21 @@ impl Scripting {
 
     fn run_phase(&mut self, exec: &Executor, frame: bool) {
         let mut view = self.frame.take().expect("Scripting::enter before running scripts");
+        // Explicit reloads (`reload_buke`, `reload_module`) cannot mutate `World` directly;
+        // clear matching `Script.state` before snapshotting so stale handles never reach new code.
+        let reset_ids: Vec<ModuleId> = self
+            .modules
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(i, m)| (m.loaded && std::mem::take(&mut m.state_reset_pending)).then_some(ModuleId(i as u32)))
+            .collect();
+        if !reset_ids.is_empty() {
+            for s in view.world.query_mut::<&mut Script>() {
+                if reset_ids.contains(&s.module) {
+                    s.state = 0;
+                }
+            }
+        }
         view.module_names = self.modules.iter().map(|m| m.name.clone()).collect();
         if frame {
             let mut jobs: Vec<(u32, Entity)> = view.world.query::<(Entity, &Script)>().iter().map(|(e, s)| (s.module.0, e)).collect();
@@ -302,11 +329,7 @@ impl Scripting {
             })
             .collect();
         {
-            let mut tasks: Vec<_> = hosts
-                .iter_mut()
-                .zip(&lanes)
-                .map(|(h, lane)| move || h.run_lane(lane, frame))
-                .collect();
+            let mut tasks: Vec<_> = hosts.iter_mut().zip(&lanes).map(|(h, lane)| move || h.run_lane(lane, frame)).collect();
             let mut refs: Vec<&mut (dyn FnMut() + Send)> = tasks.iter_mut().map(|t| t as &mut (dyn FnMut() + Send)).collect();
             exec.run(&mut refs);
         }
@@ -325,16 +348,29 @@ impl Scripting {
         }
         let mut outs: Vec<LaneOut> = Vec::with_capacity(hosts.len());
         for (host, lane) in hosts.into_iter().zip(&lanes) {
-            let ScriptHost { frame, mut modules, writes, write_index, commands, script_state, events_out, dropped_events, logs, warns, overflow, current: _, defer_init: _ } = host;
+            let ScriptHost {
+                frame,
+                mut modules,
+                writes,
+                write_index,
+                commands,
+                script_state,
+                events_out,
+                dropped_events,
+                logs,
+                warns,
+                overflow,
+                current: _,
+                defer_init: _,
+            } = host;
             drop(frame);
             for &i in lane {
                 master[i] = modules[i].take();
             }
             outs.push(LaneOut { writes, write_index, commands, script_state, events_out, dropped: dropped_events, logs, warns, overflow });
         }
-        let mut view = match Arc::try_unwrap(arc) {
-            Ok(v) => v,
-            Err(_) => panic!("script lanes still hold the frame snapshot after the script phase (a lane host leaked)"),
+        let Ok(mut view) = Arc::try_unwrap(arc) else {
+            panic!("script lanes still hold the frame snapshot after the script phase (a lane host leaked)")
         };
         self.modules = master.into_iter().map(|s| s.expect("every module slot returns from its lane")).collect();
 
@@ -354,10 +390,10 @@ impl Scripting {
                     }
                     _ => {}
                 }
-                if let Ok(entry) = types.component(*c) {
-                    if let Err(err) = entry.write(&mut view.world, *e, bytes) {
-                        ::log::debug!("script write on {e:?} component {c:#010x} failed at the merge: {err}");
-                    }
+                if let Ok(entry) = types.component(*c)
+                    && let Err(err) = entry.write(&mut view.world, *e, bytes)
+                {
+                    ::log::debug!("script write on {e:?} component {c:#010x} failed at the merge: {err}");
                 }
             }
         }

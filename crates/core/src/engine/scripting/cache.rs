@@ -2,16 +2,38 @@
 //!
 //! - A memory cache over `Module::decode` and `Package::read` (key: blake3 of the bytes, a hit is
 //!   confirmed by comparing the full bytes).
-//! - A disk cache of compiled `.efa` programs (feature `efa`, not on wasm): `<base>/efa/v{N}/<xx>/<key>.efvm`
-//!   next to `<key>.deps`, the files the compile read with their blake3 hashes.
+//! - A persistent cache of compiled `.efa` programs (feature `efa`): `<base>/efa/v{N}/<xx>/<key>.efvm`
+//!   next to `<key>.deps`, the files the compile read with their blake3 hashes. Natively these are
+//!   files; in the browser they live in a [`UserStorage`] handed over with
+//!   [`use_store`](ScriptCache::use_store), which the storage crate calls.
+//! - Every key covers [`COMPILER_ID`], so a changed compiler never answers with an old program.
+//!
+//! The cache is best effort: whatever goes wrong with it is a miss.
+
+mod disk;
+mod store;
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
+use efeengine_platform::{Bytes, fs::Key, fs::UserStorage};
 use efemod::{Package, PackageError, ReadLimits};
 use efevm::{LoadError, Module};
 
 /// Version of the disk layout and key derivation. Older `efa/v*` directories are deleted.
-pub const CACHE_FORMAT: u32 = 2;
+pub const CACHE_FORMAT: u32 = 5;
+
+/// Hash of the compiler sources (`efa`, `buke`, `efevm`, ...), computed by `build.rs`.
+const COMPILER_ID: &str = env!("EFE_COMPILER_ID");
+
+/// First key segment of the entries in a [`UserStorage`]; whoever prewarms the cache lists this.
+pub const STORE_PREFIX: &str = "efa";
+
+/// Largest cached module and `.deps` list read from (or written to) the persistent cache.
+#[cfg(feature = "efa")]
+const MAX_MODULE_BYTES: u64 = ReadLimits::HARD.module_size;
+#[cfg(feature = "efa")]
+const MAX_DEPS_BYTES: u64 = 1024 * 1024;
 
 /// Total bytes the memory cache holds before it is cleared.
 const MEMORY_CAP: usize = 64 * 1024 * 1024;
@@ -59,23 +81,29 @@ pub struct CacheStats {
     pub compiles: u64,
 }
 
-#[cfg(not(target_family = "wasm"))]
+/// Where compiled programs persist.
 enum Disk {
     Unresolved,
-    /// Resolved: the base directory, or none (off / no platform directory).
-    Resolved(Option<std::path::PathBuf>),
+    /// Off, or no platform directory.
+    Off,
+    /// The base directory.
+    #[cfg(not(target_family = "wasm"))]
+    Files(std::path::PathBuf),
+    Store(store::StoreCache),
 }
 
 pub struct ScriptCache {
     config: CacheConfig,
     stats: CacheStats,
+    /// [`COMPILER_ID`]; a field so that tests can stand in for another build.
+    #[cfg(any(feature = "efa", feature = "buke"))]
+    compiler: &'static str,
     modules: HashMap<[u8; 32], (Vec<u8>, Module)>,
     packages: HashMap<[u8; 32], (Vec<u8>, Package)>,
     /// Compiled Buke programs, memory only. See [`ScriptCache::compile_buke_with`].
     #[cfg(feature = "buke")]
     buke: HashMap<[u8; 32], std::sync::Arc<buke::CompiledBuke>>,
     mem_bytes: usize,
-    #[cfg(not(target_family = "wasm"))]
     disk: Disk,
 }
 
@@ -84,12 +112,13 @@ impl ScriptCache {
         ScriptCache {
             config,
             stats: CacheStats::default(),
+            #[cfg(any(feature = "efa", feature = "buke"))]
+            compiler: COMPILER_ID,
             modules: HashMap::new(),
             packages: HashMap::new(),
             #[cfg(feature = "buke")]
             buke: HashMap::new(),
             mem_bytes: 0,
-            #[cfg(not(target_family = "wasm"))]
             disk: Disk::Unresolved,
         }
     }
@@ -105,10 +134,23 @@ impl ScriptCache {
     /// The resolved disk directory (`<dir>/efa/v{CACHE_FORMAT}` lives under it), if any yet.
     pub fn disk_dir(&self) -> Option<&std::path::Path> {
         #[cfg(not(target_family = "wasm"))]
-        if let Disk::Resolved(Some(p)) = &self.disk {
+        if let Disk::Files(p) = &self.disk {
             return Some(p.as_path());
         }
         None
+    }
+
+    /// Persists compiled programs in `store` instead of files. `prewarmed` is what the store holds
+    /// below [`STORE_PREFIX`], read ahead because compiles cannot wait for it; later changes are
+    /// written back in the background. [`CacheConfig::max_disk_bytes`] bounds the total, and
+    /// `CacheDir::Off` keeps the cache off.
+    pub fn use_store(&mut self, store: Arc<dyn UserStorage>, prewarmed: Vec<(Key, Bytes)>) {
+        if self.config.disk == CacheDir::Off {
+            return;
+        }
+        let (store, evicted) = store::StoreCache::new(store, prewarmed, self.config.max_disk_bytes);
+        self.stats.disk_evicted += evicted;
+        self.disk = Disk::Store(store);
     }
 
     pub fn clear_memory(&mut self) {
@@ -119,20 +161,22 @@ impl ScriptCache {
         self.mem_bytes = 0;
     }
 
-    /// Delete every cached program on disk (the `efa` directory of the resolved base).
-    pub fn clear_disk(&mut self) -> std::io::Result<()> {
+    /// Delete every cached program on disk (the `efa` directory of the resolved base, or the
+    /// `efa/` entries of the store).
+    pub fn clear_disk(&mut self) -> efeengine_platform::Result<()> {
+        // A `Path` base needs no game name, so it can be resolved here.
+        if matches!(self.disk, Disk::Unresolved) {
+            self.resolve(None);
+        }
+        if let Disk::Store(store) = &mut self.disk {
+            store.clear();
+        }
         #[cfg(not(target_family = "wasm"))]
-        {
-            // A `Path` base needs no game name, so it can be resolved here.
-            if matches!(self.disk, Disk::Unresolved) {
-                self.resolve(None);
-            }
-            if let Some(base) = self.disk_dir() {
-                match std::fs::remove_dir_all(base.join("efa")) {
-                    Ok(()) => {}
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(e) => return Err(e),
-                }
+        if let Some(base) = self.disk_dir() {
+            match efeengine_platform::fs::native::remove_dir_all(&base.join(STORE_PREFIX)) {
+                Ok(()) => {}
+                Err(e) if e.kind == efeengine_platform::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
             }
         }
         Ok(())
@@ -152,11 +196,11 @@ impl ScriptCache {
             return Module::decode(bytes);
         }
         let key = *blake3::hash(bytes).as_bytes();
-        if let Some((stored, m)) = self.modules.get(&key) {
-            if stored.as_slice() == bytes {
-                self.stats.mem_hits += 1;
-                return Ok(m.clone());
-            }
+        if let Some((stored, m)) = self.modules.get(&key)
+            && stored.as_slice() == bytes
+        {
+            self.stats.mem_hits += 1;
+            return Ok(m.clone());
         }
         self.stats.mem_misses += 1;
         self.stats.decodes += 1;
@@ -173,11 +217,11 @@ impl ScriptCache {
             return Package::read(bytes, &ReadLimits::default());
         }
         let key = *blake3::hash(bytes).as_bytes();
-        if let Some((stored, p)) = self.packages.get(&key) {
-            if stored.as_slice() == bytes {
-                self.stats.mem_hits += 1;
-                return Ok(p.clone());
-            }
+        if let Some((stored, p)) = self.packages.get(&key)
+            && stored.as_slice() == bytes
+        {
+            self.stats.mem_hits += 1;
+            return Ok(p.clone());
         }
         self.stats.mem_misses += 1;
         self.stats.decodes += 1;
@@ -188,14 +232,20 @@ impl ScriptCache {
     }
 }
 
-/// Identifies the Buke compiler's output format in cache keys. Bump it whenever the `buke`
-/// crate changes what it generates (the crate's own version is not reachable from here); the
-/// cache is memory only, so a stale value can only matter within one process.
-#[cfg(feature = "buke")]
-const BUKE_COMPILER_VERSION: &str = "buke-b2-2";
-
 #[cfg(feature = "buke")]
 impl ScriptCache {
+    /// [`compile_buke_with`](Self::compile_buke_with) for a game script (no mod id): the
+    /// verified module and its complete runtime metadata.
+    pub fn compile_buke_meta(
+        &mut self,
+        name: &str,
+        src: &str,
+        api: &efevm::api::ApiIndex,
+    ) -> Result<(Module, std::sync::Arc<buke::metadata::RuntimeMeta>), buke::BukeError> {
+        let c = self.compile_buke_with(name, src, api, None)?;
+        Ok((c.module.clone(), c.metadata.clone()))
+    }
+
     /// [`compile_buke_with`](Self::compile_buke_with) for a game script (no mod id): the
     /// verified module and its GC root maps.
     pub fn compile_buke(
@@ -212,7 +262,7 @@ impl ScriptCache {
     /// part of the mod `mod_id` if given. The whole [`buke::CompiledBuke`] is cached, so a hit
     /// keeps the `@component` declarations.
     ///
-    /// The key is blake3 over a `buke-cache` prefix, [`CACHE_FORMAT`], the compiler version,
+    /// The key is blake3 over a `buke-cache` prefix, [`CACHE_FORMAT`], the compiler id,
     /// `name`, the mod id, the text and `api.hash()`. There is deliberately no disk entry: a
     /// Buke compile is fast, so a `.roots` sidecar would only add a second file to keep in step
     /// with the `.efvm` and to account in the size-cap eviction (which scans the
@@ -228,7 +278,7 @@ impl ScriptCache {
             let mut h = blake3::Hasher::new();
             h.update(b"buke-cache\0");
             h.update(&CACHE_FORMAT.to_le_bytes());
-            h.update(BUKE_COMPILER_VERSION.as_bytes());
+            h.update(self.compiler.as_bytes());
             h.update(b"\0");
             h.update(name.as_bytes());
             h.update(b"\0");
@@ -268,233 +318,10 @@ fn hex(bytes: &[u8]) -> String {
     s
 }
 
-#[cfg(not(target_family = "wasm"))]
-mod disk {
-    use super::*;
-    use std::fs;
-    use std::path::{Path, PathBuf};
-
-    fn format_dir(base: &Path) -> PathBuf {
-        base.join("efa").join(format!("v{CACHE_FORMAT}"))
-    }
-
-    /// Characters outside `[A-Za-z0-9_-]` become `_`.
-    pub(super) fn sanitize(game: &str) -> String {
-        let s: String = game.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
-        if s.is_empty() { "_".to_string() } else { s }
-    }
-
-    fn env_dir(name: &str) -> Option<PathBuf> {
-        std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from)
-    }
-
-    fn platform_base() -> Option<PathBuf> {
-        if cfg!(windows) {
-            env_dir("LOCALAPPDATA")
-        } else if cfg!(target_os = "macos") {
-            env_dir("HOME").map(|h| h.join("Library").join("Caches"))
-        } else {
-            env_dir("XDG_CACHE_HOME").or_else(|| env_dir("HOME").map(|h| h.join(".cache")))
-        }
-    }
-
-    /// `(path, size, mtime)` of the files in the format directory, grouped by key stem.
-    fn scan(dir: &Path) -> HashMap<String, (Vec<PathBuf>, u64, std::time::SystemTime)> {
-        let mut pairs: HashMap<String, (Vec<PathBuf>, u64, std::time::SystemTime)> = HashMap::new();
-        let Ok(subs) = fs::read_dir(dir) else { return pairs };
-        for sub in subs.flatten() {
-            let Ok(files) = fs::read_dir(sub.path()) else { continue };
-            for f in files.flatten() {
-                let path = f.path();
-                let Ok(meta) = f.metadata() else { continue };
-                if !meta.is_file() {
-                    continue;
-                }
-                let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-                let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
-                let e = pairs.entry(stem).or_insert_with(|| (Vec::new(), 0, std::time::UNIX_EPOCH));
-                e.0.push(path.clone());
-                e.1 += meta.len();
-                if path.extension().is_some_and(|x| x == "efvm") || e.2 == std::time::UNIX_EPOCH {
-                    e.2 = mtime;
-                }
-            }
-        }
-        pairs
-    }
-
-    impl ScriptCache {
-        /// Resolve the directory (once): choose the base, delete old format directories and
-        /// enforce the size cap.
-        pub(super) fn resolve(&mut self, game: Option<&str>) {
-            if !matches!(self.disk, Disk::Unresolved) {
-                return;
-            }
-            let base = match &self.config.disk {
-                CacheDir::Off => None,
-                CacheDir::Path(p) => Some(p.clone()),
-                CacheDir::Platform => match game {
-                    Some(g) => platform_base().map(|b| b.join("efeengine").join(sanitize(g))),
-                    // Without a game name the platform directory cannot be chosen yet.
-                    None => return,
-                },
-            };
-            if let Some(base) = &base {
-                self.tidy(base);
-            }
-            self.disk = Disk::Resolved(base);
-        }
-
-        fn tidy(&mut self, base: &Path) {
-            let efa = base.join("efa");
-            let current = format!("v{CACHE_FORMAT}");
-            if let Ok(rd) = fs::read_dir(&efa) {
-                for e in rd.flatten() {
-                    let name = e.file_name().to_string_lossy().to_string();
-                    if name.starts_with('v') && name != current {
-                        let _ = fs::remove_dir_all(e.path());
-                    }
-                }
-            }
-            let dir = format_dir(base);
-            let pairs = scan(&dir);
-            let mut total: u64 = pairs.values().map(|p| p.1).sum();
-            if total <= self.config.max_disk_bytes {
-                return;
-            }
-            let mut order: Vec<_> = pairs.into_values().collect();
-            order.sort_by_key(|p| p.2);
-            for (files, size, _) in order {
-                if total <= self.config.max_disk_bytes {
-                    break;
-                }
-                for f in files {
-                    let _ = fs::remove_file(f);
-                }
-                total = total.saturating_sub(size);
-                self.stats.disk_evicted += 1;
-            }
-        }
-
-        #[cfg(feature = "efa")]
-        fn paths(&self, key: &str) -> Option<(PathBuf, PathBuf)> {
-            let base = self.disk_dir()?;
-            let dir = format_dir(base).join(&key[..2]);
-            Some((dir.join(format!("{key}.efvm")), dir.join(format!("{key}.deps"))))
-        }
-
-        /// A verified hit: the module bytes, or `None` (a stale pair is deleted).
-        #[cfg(feature = "efa")]
-        fn lookup(
-            &mut self,
-            key: &str,
-            root: &str,
-            files: &dyn efa::asm::FileSource,
-            api_hash: u64,
-        ) -> Option<(Module, Vec<u8>)> {
-            let (efvm, deps) = self.paths(key)?;
-            let deps_text = fs::read_to_string(&deps).ok()?;
-            let result = self.verify(&efvm, &deps_text, root, files, api_hash);
-            if result.is_none() {
-                let _ = fs::remove_file(&efvm);
-                let _ = fs::remove_file(&deps);
-            }
-            result
-        }
-
-        #[cfg(feature = "efa")]
-        fn verify(
-            &mut self,
-            efvm: &Path,
-            deps_text: &str,
-            root: &str,
-            files: &dyn efa::asm::FileSource,
-            api_hash: u64,
-        ) -> Option<(Module, Vec<u8>)> {
-            let mut lines = deps_text.lines();
-            if lines.next()? != "efa-deps 1" {
-                return None;
-            }
-            // The compile reads the root first: a list without it (truncated or forged) is no
-            // proof that the files of the use graph are unchanged.
-            let mut first = true;
-            for line in lines {
-                let (h, path) = line.split_once(' ')?;
-                if std::mem::take(&mut first) && path != root {
-                    return None;
-                }
-                let bytes = files.read_bytes(path).ok()?;
-                if hex(blake3::hash(&bytes).as_bytes()) != h {
-                    return None;
-                }
-            }
-            if first {
-                return None;
-            }
-            let bytes = fs::read(efvm).ok()?;
-            let module = self.decode(&bytes).ok()?;
-            if module.data().api.as_ref().map(|a| a.hash) != Some(api_hash) {
-                return None;
-            }
-            Some((module, bytes))
-        }
-
-        #[cfg(feature = "efa")]
-        fn store(&mut self, key: &str, bytes: &[u8], deps: &str) {
-            let Some((efvm, depsp)) = self.paths(key) else { return };
-            let write = |path: &Path, data: &[u8]| -> std::io::Result<()> {
-                if let Some(parent) = path.parent() {
-                    fs::create_dir_all(parent)?;
-                }
-                let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                static TMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-                let n = TMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let tmp = path.with_file_name(format!("{name}.tmp-{}-{n}", std::process::id()));
-                let r = fs::write(&tmp, data).and_then(|_| fs::rename(&tmp, path));
-                if r.is_err() {
-                    let _ = fs::remove_file(&tmp);
-                }
-                r
-            };
-            match write(&efvm, bytes).and_then(|_| write(&depsp, deps.as_bytes())) {
-                Ok(()) => self.stats.disk_writes += 1,
-                Err(e) => log::warn!("script cache: cannot write {}: {e}", efvm.display()),
-            }
-        }
-
-        #[cfg(feature = "efa")]
-        pub(super) fn compile_disk(
-            &mut self,
-            game: &str,
-            key: Option<&str>,
-            root: &str,
-            files: &dyn efa::asm::FileSource,
-            api_hash: u64,
-        ) -> Option<(Module, Vec<u8>)> {
-            self.resolve(Some(game));
-            let key = key?;
-            self.disk_dir()?;
-            let hit = self.lookup(key, root, files, api_hash);
-            match &hit {
-                Some(_) => self.stats.disk_hits += 1,
-                None => self.stats.disk_misses += 1,
-            }
-            hit
-        }
-
-        #[cfg(feature = "efa")]
-        pub(super) fn compile_store(&mut self, key: &str, bytes: &[u8], deps: &str) {
-            if self.disk_dir().is_some() {
-                self.store(key, bytes, deps);
-            }
-        }
-    }
-}
-
 #[cfg(feature = "efa")]
 mod compile {
     use super::*;
-    use efa::asm::{assemble_program, AsmOptions, Diagnostics, FileSource};
+    use efa::asm::{AsmOptions, Diagnostics, FileSource, assemble_program};
     use std::cell::RefCell;
 
     /// Records every successful `read` (path and blake3 of the contents).
@@ -520,17 +347,19 @@ mod compile {
         }
     }
 
-    fn key(root: &str, files: &dyn FileSource, api: &efevm::api::ApiIndex) -> Option<String> {
+    fn key(compiler: &str, root: &str, files: &dyn FileSource, api: &efevm::api::ApiIndex, opts: &AsmOptions) -> Option<String> {
         let text = files.read(root).ok()?;
         let mut h = blake3::Hasher::new();
         h.update(b"efa-cache\0");
         h.update(&CACHE_FORMAT.to_le_bytes());
-        h.update(efa::VERSION.as_bytes());
+        h.update(compiler.as_bytes());
         h.update(b"\0");
         h.update(files.display_name(root).as_bytes());
         h.update(b"\0");
         h.update(text.as_bytes());
         h.update(&api.hash().to_le_bytes());
+        // a program built under looser limits must not answer a stricter request
+        h.update(format!("{:?} {:?}", opts.max_use_depth, opts.max_nesting).as_bytes());
         Some(hex(h.finalize().as_bytes()))
     }
 
@@ -546,21 +375,17 @@ mod compile {
             api: &efevm::api::ApiIndex,
             opts: &AsmOptions,
         ) -> Result<(Module, Vec<u8>), Diagnostics> {
-            let key = key(root, files, api);
-            #[cfg(not(target_family = "wasm"))]
+            let key = key(self.compiler, root, files, api, opts);
             if let Some(hit) = self.compile_disk(game, key.as_deref(), root, files, api.hash()) {
                 return Ok(hit);
             }
-            #[cfg(target_family = "wasm")]
-            let _ = game;
             self.stats.compiles += 1;
             let rec = Recording { inner: files, seen: RefCell::new(Vec::new()) };
             let opts = AsmOptions { api: Some(api), ..*opts };
             let module = assemble_program(root, &rec, &opts)?;
             let bytes = module.encode();
-            #[cfg(not(target_family = "wasm"))]
             if let Some(key) = &key {
-                let mut deps = String::from("efa-deps 1\n");
+                let mut deps = String::new();
                 for (path, h) in rec.seen.borrow().iter() {
                     deps.push_str(&format!("{h} {path}\n"));
                 }
@@ -584,6 +409,7 @@ mod compile {
             let mut h = blake3::Hasher::new();
             h.update(b"efa-wasm-cache\0");
             h.update(&CACHE_FORMAT.to_le_bytes());
+            h.update(self.compiler.as_bytes());
             h.update(&efe_wasm::TRANSLATOR_VERSION.to_le_bytes());
             h.update(files.display_name(root).as_bytes());
             h.update(b"\0");
@@ -597,7 +423,7 @@ mod compile {
             self.stats.compiles += 1;
             let module = efe_wasm::translate(&wasm, api, opts).map_err(|e| format!("{}: {e}", files.display_name(root)))?;
             let bytes = module.encode();
-            let deps = format!("efa-deps 1\n{} {root}\n", hex(blake3::hash(&wasm).as_bytes()));
+            let deps = format!("{} {root}\n", hex(blake3::hash(&wasm).as_bytes()));
             self.compile_store(&key, &bytes, &deps);
             Ok((module, bytes))
         }
@@ -605,235 +431,4 @@ mod compile {
 }
 
 #[cfg(all(test, feature = "efa", not(target_family = "wasm")))]
-mod tests {
-    use super::*;
-    use efa::asm::{AsmOptions, MemSource};
-    use efevm::api::{ApiIndex, NamespaceInfo};
-    use std::path::PathBuf;
-    use std::sync::atomic::{AtomicU32, Ordering};
-
-    static N: AtomicU32 = AtomicU32::new(0);
-
-    fn temp() -> PathBuf {
-        let p = std::env::temp_dir().join(format!("efe-cache-test-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
-        let _ = std::fs::remove_dir_all(&p);
-        p
-    }
-
-    fn cache(dir: &std::path::Path) -> ScriptCache {
-        ScriptCache::new(CacheConfig { disk: CacheDir::Path(dir.to_path_buf()), ..CacheConfig::default() })
-    }
-
-    fn index(extra: bool) -> ApiIndex {
-        let mut i = ApiIndex::default();
-        if extra {
-            i.namespaces.push(NamespaceInfo { name: "game".into(), version: 1, owner: "t".into(), doc: String::new() });
-        }
-        i
-    }
-
-    const MAIN: &str = "use \"lib.efa\" as l\nexport fn main() -> i64 {\n    reg x\n    i64.add x, x, l.LIMIT\n    ret x\n}\n";
-
-    fn files(limit: u32) -> MemSource {
-        MemSource::new().with("main.efa", MAIN).with("lib.efa", &format!("pub const LIMIT = {limit}\n"))
-    }
-
-    fn compile(c: &mut ScriptCache, f: &MemSource, api: &ApiIndex) -> Result<(Module, Vec<u8>), efa::asm::Diagnostics> {
-        c.compile("test game", "main.efa", f, api, &AsmOptions::default())
-    }
-
-    fn module_bytes() -> Vec<u8> {
-        efa::asm::assemble("export fn main() -> i64 {\n    reg x\n    ret x\n}\n", "a.efa").unwrap().encode()
-    }
-
-    #[test]
-    fn decode_memory_hit() {
-        let mut c = ScriptCache::new(CacheConfig { disk: CacheDir::Off, ..CacheConfig::default() });
-        let b = module_bytes();
-        c.decode(&b).unwrap();
-        c.decode(&b).unwrap();
-        let s = c.stats();
-        assert_eq!((s.decodes, s.mem_hits, s.mem_misses), (1, 1, 1));
-        c.clear_memory();
-        c.decode(&b).unwrap();
-        assert_eq!(c.stats().decodes, 2);
-    }
-
-    #[test]
-    fn memory_off_decodes_every_time() {
-        let mut c = ScriptCache::new(CacheConfig { disk: CacheDir::Off, memory: false, ..CacheConfig::default() });
-        let b = module_bytes();
-        c.decode(&b).unwrap();
-        c.decode(&b).unwrap();
-        assert_eq!(c.stats().decodes, 2);
-        assert_eq!(c.stats().mem_hits, 0);
-    }
-
-    #[test]
-    fn decode_error_is_not_cached() {
-        let mut c = ScriptCache::new(CacheConfig { disk: CacheDir::Off, ..CacheConfig::default() });
-        assert!(c.decode(b"nonsense").is_err());
-        assert!(c.decode(b"nonsense").is_err());
-        assert_eq!(c.stats().decodes, 2);
-    }
-
-    #[test]
-    fn disk_miss_write_then_hit_in_a_second_cache() {
-        let dir = temp();
-        let api = index(false);
-        let f = files(100);
-        let mut a = cache(&dir);
-        let (m1, b1) = compile(&mut a, &f, &api).unwrap();
-        let s = a.stats();
-        assert_eq!((s.compiles, s.disk_misses, s.disk_writes, s.disk_hits), (1, 1, 1, 0));
-        assert_eq!(a.disk_dir(), Some(dir.as_path()));
-        let mut b = cache(&dir);
-        let (m2, b2) = compile(&mut b, &f, &api).unwrap();
-        let s = b.stats();
-        assert_eq!((s.compiles, s.disk_hits, s.disk_misses), (0, 1, 0));
-        assert_eq!(b1, b2);
-        assert_eq!(m1.encode(), m2.encode());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn editing_a_used_file_misses() {
-        let dir = temp();
-        let api = index(false);
-        let mut a = cache(&dir);
-        compile(&mut a, &files(100), &api).unwrap();
-        let mut b = cache(&dir);
-        let (_, bytes) = compile(&mut b, &files(200), &api).unwrap();
-        assert_eq!((b.stats().compiles, b.stats().disk_hits), (1, 0));
-        // the edited program is what the cache now holds
-        let mut c = cache(&dir);
-        let (_, again) = compile(&mut c, &files(200), &api).unwrap();
-        assert_eq!(c.stats().compiles, 0);
-        assert_eq!(bytes, again);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn different_api_index_misses() {
-        let dir = temp();
-        let f = files(100);
-        let mut a = cache(&dir);
-        compile(&mut a, &f, &index(false)).unwrap();
-        let mut b = cache(&dir);
-        compile(&mut b, &f, &index(true)).unwrap();
-        assert_eq!((b.stats().compiles, b.stats().disk_hits), (1, 0));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    fn find_ext(dir: &std::path::Path, ext: &str) -> Vec<PathBuf> {
-        let mut out = Vec::new();
-        for sub in std::fs::read_dir(dir.join("efa").join(format!("v{CACHE_FORMAT}"))).unwrap().flatten() {
-            for f in std::fs::read_dir(sub.path()).unwrap().flatten() {
-                if f.path().extension().is_some_and(|e| e == ext) {
-                    out.push(f.path());
-                }
-            }
-        }
-        out
-    }
-
-    #[test]
-    fn corrupt_efvm_recompiles() {
-        let dir = temp();
-        let api = index(false);
-        let f = files(100);
-        let mut a = cache(&dir);
-        compile(&mut a, &f, &api).unwrap();
-        for p in find_ext(&dir, "efvm") {
-            std::fs::write(p, b"garbage").unwrap();
-        }
-        let mut b = cache(&dir);
-        compile(&mut b, &f, &api).unwrap();
-        assert_eq!((b.stats().compiles, b.stats().disk_hits, b.stats().disk_misses), (1, 0, 1));
-        let mut c = cache(&dir);
-        compile(&mut c, &f, &api).unwrap();
-        assert_eq!(c.stats().compiles, 0);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn truncated_deps_miss() {
-        let dir = temp();
-        let api = index(false);
-        let f = files(100);
-        let mut a = cache(&dir);
-        compile(&mut a, &f, &api).unwrap();
-        for p in find_ext(&dir, "deps") {
-            std::fs::write(p, "efa-deps 1\n").unwrap();
-        }
-        // lib.efa changed, but the forged list names nothing: it must not be a hit
-        let mut b = cache(&dir);
-        compile(&mut b, &files(200), &api).unwrap();
-        assert_eq!(b.stats().disk_hits, 0);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn failed_compile_is_not_cached() {
-        let dir = temp();
-        let mut a = cache(&dir);
-        let f = MemSource::new().with("main.efa", "this is not efa\n");
-        assert!(a.compile("g", "main.efa", &f, &index(false), &AsmOptions::default()).is_err());
-        assert_eq!(a.stats().disk_writes, 0);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn size_cap_evicts_oldest_pairs() {
-        let dir = temp();
-        let api = index(false);
-        let multi = |n: u32| MemSource::new().with(&format!("m{n}.efa"), &MAIN.replace("lib.efa", "lib.efa")).with("lib.efa", "pub const LIMIT = 5\n");
-        let run = |c: &mut ScriptCache, n: u32| c.compile("g", &format!("m{n}.efa"), &multi(n), &api, &AsmOptions::default()).map(|_| ());
-        let mut a = cache(&dir);
-        for n in [1, 2, 3] {
-            run(&mut a, n).unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(30));
-        }
-        assert_eq!(find_ext(&dir, "efvm").len(), 3);
-        let total: u64 = ["efvm", "deps"].iter().flat_map(|e| find_ext(&dir, e)).map(|p| std::fs::metadata(p).unwrap().len()).sum();
-        let mut b = ScriptCache::new(CacheConfig {
-            disk: CacheDir::Path(dir.clone()),
-            max_disk_bytes: total * 2 / 3 + 1,
-            ..CacheConfig::default()
-        });
-        run(&mut b, 3).unwrap();
-        assert!(b.stats().disk_evicted >= 1);
-        assert_eq!(b.stats().compiles, 0, "the newest pair survived");
-        assert!(find_ext(&dir, "efvm").len() < 3);
-        assert_eq!(find_ext(&dir, "efvm").len(), find_ext(&dir, "deps").len());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn old_format_dirs_are_removed() {
-        let dir = temp();
-        let old = dir.join("efa").join("v0").join("ab");
-        std::fs::create_dir_all(&old).unwrap();
-        std::fs::write(old.join("x.efvm"), b"x").unwrap();
-        let mut a = cache(&dir);
-        compile(&mut a, &files(1), &index(false)).unwrap();
-        assert!(!dir.join("efa").join("v0").exists());
-        assert!(dir.join("efa").join(format!("v{CACHE_FORMAT}")).exists());
-        a.clear_disk().unwrap();
-        assert!(!dir.join("efa").exists());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn off_has_no_disk() {
-        let mut a = ScriptCache::new(CacheConfig { disk: CacheDir::Off, ..CacheConfig::default() });
-        compile(&mut a, &files(1), &index(false)).unwrap();
-        assert_eq!((a.stats().compiles, a.stats().disk_writes), (1, 0));
-        assert!(a.disk_dir().is_none());
-    }
-
-    #[test]
-    fn game_names_are_sanitised() {
-        assert_eq!(disk::sanitize("My Game/1"), "My_Game_1");
-    }
-}
+mod tests;

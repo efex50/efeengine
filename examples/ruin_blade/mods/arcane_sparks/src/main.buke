@@ -1,0 +1,427 @@
+# Arcane Sparks — reference 2D sprite shader mod for Ruin Blade.
+#
+# Everything simulation-related lives here in the mod: Ruin Blade only exposes a
+# read-only snapshot of live bolts and spell events through `ruin_blade.spells`.
+# The shader (`assets/shaders/spark.wesl`) is stateless and loop-free; it draws a
+# soft additive glow quad per live particle using the per-instance `data0` vector.
+#
+# Permissions requested in mod.toml:
+#   - engine.shader     (enable / status / draw_sprite)
+#   - engine.math       (sin / cos / atan2)
+#   - ruin_blade.spells (read-only spell snapshot)
+#   - shader.fragment   (untrusted fragment shader, no loops)
+
+from engine import shader, math
+from ruin_blade import spells
+
+# ---- Tunables (adjust here to restyle the effect) ----
+
+const SHADER_NAME := "spark"
+
+# Pool and frame timing.
+const POOL_SIZE := 256
+const FULL_REUSE_WINDOW := 8       # slots scanned for the oldest particle when pool is full
+const MAX_DT := 0.05               # clamp delta to 50 ms so stalls cannot burst-spawn
+const TRAIL_RATE_HZ := 90.0        # trail sparks emitted per second per live bolt
+const TRAIL_INTERVAL := 0.011111111111111112  # 1.0 / TRAIL_RATE_HZ
+const MAX_TRAIL_TICKS := 5         # catch-up emission ticks allowed per frame
+
+# Trail sparks (follow live magic bolts).
+const TRAIL_INHERIT := -0.08       # fraction of bolt velocity inherited by each spark
+const TRAIL_JITTER_MAX := 12.0     # max radial velocity jitter (world units/s)
+const TRAIL_LIFE_MIN := 0.14
+const TRAIL_LIFE_MAX := 0.24
+const TRAIL_SIZE_MIN := 3.0
+const TRAIL_SIZE_MAX := 6.5
+const TRAIL_STRETCH := 2.0         # quad length / width along motion vector
+const TRAIL_DRAG := 3.0            # velocity damping per second
+const TRAIL_GRAVITY := 14.0        # gentle upward arcane drift (world Y points up)
+const TRAIL_INTENSITY := 0.95
+
+# Impact burst sparks (emitted on hit events only; expired bolts stay quiet).
+const BURST_COUNT := 18
+const BURST_ANGLE_JITTER := 0.18   # radians of jitter around evenly spaced spokes
+const BURST_OFFSET_MIN := 1.0      # varied starting radius breaks up the ring silhouette
+const BURST_OFFSET_MAX := 4.5
+const BURST_SPEED_MIN := 35.0
+const BURST_SPEED_MAX := 95.0
+const BURST_LIFE_MIN := 0.18
+const BURST_LIFE_MAX := 0.35
+const BURST_SIZE_MIN := 4.0
+const BURST_SIZE_MAX := 10.0
+const BURST_STRETCH := 1.65
+const BURST_DRAG := 4.8            # brisk initial pop that eases to a soft linger
+const BURST_GRAVITY := -85.0       # subtle downward arc on impact sparks
+const BURST_INTENSITY := 0.95      # additive overlap blooms white-hot without flat clipping
+
+# Owner colors in linear RGB (deep electric cyan for player, vivid magenta for enemies).
+const PLAYER_R := 0.02
+const PLAYER_G := 0.62
+const PLAYER_B := 1.0
+const ENEMY_R := 1.0
+const ENEMY_G := 0.03
+const ENEMY_B := 0.62
+
+# ---- Protocol constants ----
+
+const STATUS_READY := 0
+const STATUS_PENDING := 1
+const STATUS_DISABLED := 2
+const STATUS_UNKNOWN := 3
+const STATUS_DENIED := 4
+const STATUS_UNSUPPORTED := 5
+const STATUS_PIPELINE := 8
+const STATUS_DEVICE_LOST := 9
+const STATUS_LIMIT := 7
+
+const OWNER_PLAYER := 1
+const EVENT_HIT := 2
+
+const TAU := 6.283185307179586
+
+# Park-Miller LCG constants. The intermediate product stays below 2.4e18, well
+# inside signed 64-bit range (Buke traps on integer overflow and has no bitwise ops).
+const RNG_MULT := 1103515245
+const RNG_INC := 12345
+const RNG_MOD := 2147483647
+const RNG_MOD_F := 2147483647.0
+const HASH_MOD := 1000003
+
+# ---- Particle pool ----
+
+class Particle:
+    """One pooled spark quad simulated entirely in Buke."""
+    var alive: bool = false
+    var x: float = 0.0
+    var y: float = 0.0
+    var vx: float = 0.0
+    var vy: float = 0.0
+    var age: float = 0.0
+    var life: float = 1.0
+    var size: float = 4.0
+    var stretch: float = 1.0
+    var r: float = 1.0
+    var g: float = 1.0
+    var b: float = 1.0
+    var seed: float = 0.0
+    var burst: float = 0.0
+    var intensity: float = 1.0
+
+var pool: List[Particle] = []
+var cursor: int = 0
+var live_count: int = 0
+var oldest_idx: int = 0
+var trail_accum: float = 0.0
+var emit_counter: int = 0
+var last_epoch: int = -1
+var shader_active: bool = false
+var status_logged: bool = false
+
+# ---- Deterministic local PRNG (never touches the game's RNG) ----
+
+func make_seed(spell_id: int, counter: int) -> int:
+    var a := abs(spell_id) % HASH_MOD
+    var b := abs(counter) % HASH_MOD
+    var s := (a * 1009 + b * 9176 + 1337) % RNG_MOD
+    if s == 0:
+        return 1337
+    return s
+
+func next_rand(state: int) -> int:
+    return (state * RNG_MULT + RNG_INC) % RNG_MOD
+
+func rand_unit(state: int) -> float:
+    return float(state) / RNG_MOD_F
+
+func lerp(a: float, b: float, t: float) -> float:
+    return a + (b - a) * t
+
+# ---- Pool helpers ----
+
+func init_pool():
+    if len(pool) == POOL_SIZE:
+        return
+    for i in 0..POOL_SIZE:
+        pool.push(Particle())
+
+func clear_pool():
+    for i in 0..len(pool):
+        var p := pool[i]
+        p.alive = false
+        p.age = 0.0
+    cursor = 0
+    live_count = 0
+    oldest_idx = 0
+
+func alloc_particle() -> Particle:
+    # Prefer dead slots while the pool has room.
+    if live_count < POOL_SIZE:
+        for step in 0..POOL_SIZE:
+            var idx := (cursor + step) % POOL_SIZE
+            if not pool[idx].alive:
+                cursor = (idx + 1) % POOL_SIZE
+                live_count += 1
+                return pool[idx]
+
+    # When full, inspect a small window starting at `cursor` (seeded from the
+    # oldest particle after update) and reuse the highest normalized age so
+    # fresh sparks never pop out of existence.
+    var best_idx := cursor
+    var best_frac := -1.0
+    for step in 0..FULL_REUSE_WINDOW:
+        var idx := (cursor + step) % POOL_SIZE
+        var cand := pool[idx]
+        var frac := cand.age / cand.life
+        if frac > best_frac:
+            best_frac = frac
+            best_idx = idx
+    cursor = (best_idx + 1) % POOL_SIZE
+    return pool[best_idx]
+
+func is_terminal_status(st: int) -> bool:
+    return (
+        st == STATUS_DISABLED
+        or st == STATUS_UNKNOWN
+        or st == STATUS_DENIED
+        or st == STATUS_UNSUPPORTED
+        or st == STATUS_PIPELINE
+        or st == STATUS_DEVICE_LOST
+    )
+
+func log_status_once(st: int):
+    if status_logged:
+        return
+    status_logged = true
+    if st == STATUS_DENIED:
+        print("arcane_sparks: shader.fragment permission denied; particles disabled")
+    elif st == STATUS_UNSUPPORTED:
+        print("arcane_sparks: sprite shaders unsupported on this backend; particles disabled")
+    elif st == STATUS_PIPELINE:
+        print("arcane_sparks: shader pipeline failed; particles disabled")
+    elif st == STATUS_DEVICE_LOST:
+        print("arcane_sparks: graphics device lost; particles disabled")
+
+# ---- Emission ----
+
+func spawn_trail(spell_id: int, owner: int, px: float, py: float, vx: float, vy: float):
+    emit_counter += 1
+    var rng := make_seed(spell_id, emit_counter)
+    rng = next_rand(rng)
+    var angle := rand_unit(rng) * TAU
+    rng = next_rand(rng)
+    var jitter := rand_unit(rng) * TRAIL_JITTER_MAX
+    rng = next_rand(rng)
+    var life := lerp(TRAIL_LIFE_MIN, TRAIL_LIFE_MAX, rand_unit(rng))
+    rng = next_rand(rng)
+    var size := lerp(TRAIL_SIZE_MIN, TRAIL_SIZE_MAX, rand_unit(rng))
+    rng = next_rand(rng)
+    var phase := rand_unit(rng) * TAU
+    rng = next_rand(rng)
+    var intensity := TRAIL_INTENSITY * lerp(0.85, 1.15, rand_unit(rng))
+
+    var p := alloc_particle()
+    p.alive = true
+    p.x = px + math.cos(angle) * 1.6
+    p.y = py + math.sin(angle) * 1.6
+    p.vx = vx * TRAIL_INHERIT + math.cos(angle) * jitter
+    p.vy = vy * TRAIL_INHERIT + math.sin(angle) * jitter
+    p.age = 0.0
+    p.life = life
+    p.size = size
+    p.stretch = TRAIL_STRETCH
+    if owner == OWNER_PLAYER:
+        p.r = PLAYER_R
+        p.g = PLAYER_G
+        p.b = PLAYER_B
+    else:
+        p.r = ENEMY_R
+        p.g = ENEMY_G
+        p.b = ENEMY_B
+    p.seed = phase
+    p.burst = 0.0
+    p.intensity = intensity
+
+func spawn_burst(spell_id: int, owner: int, px: float, py: float):
+    var base_r := ENEMY_R
+    var base_g := ENEMY_G
+    var base_b := ENEMY_B
+    if owner == OWNER_PLAYER:
+        base_r = PLAYER_R
+        base_g = PLAYER_G
+        base_b = PLAYER_B
+
+    var step_angle := TAU / float(BURST_COUNT)
+    for k in 0..BURST_COUNT:
+        emit_counter += 1
+        var rng := make_seed(spell_id, emit_counter)
+        rng = next_rand(rng)
+        var angle := float(k) * step_angle + lerp(-BURST_ANGLE_JITTER, BURST_ANGLE_JITTER, rand_unit(rng))
+        rng = next_rand(rng)
+        var speed := lerp(BURST_SPEED_MIN, BURST_SPEED_MAX, rand_unit(rng))
+        rng = next_rand(rng)
+        var life := lerp(BURST_LIFE_MIN, BURST_LIFE_MAX, rand_unit(rng))
+        rng = next_rand(rng)
+        var size := lerp(BURST_SIZE_MIN, BURST_SIZE_MAX, rand_unit(rng))
+        rng = next_rand(rng)
+        var phase := rand_unit(rng) * TAU
+        rng = next_rand(rng)
+        var offset := lerp(BURST_OFFSET_MIN, BURST_OFFSET_MAX, rand_unit(rng))
+        rng = next_rand(rng)
+        var intensity := BURST_INTENSITY * lerp(0.85, 1.20, rand_unit(rng))
+
+        var p := alloc_particle()
+        p.alive = true
+        p.x = px + math.cos(angle) * offset
+        p.y = py + math.sin(angle) * offset
+        p.vx = math.cos(angle) * speed
+        p.vy = math.sin(angle) * speed
+        p.age = 0.0
+        p.life = life
+        p.size = size
+        p.stretch = BURST_STRETCH
+        p.r = base_r
+        p.g = base_g
+        p.b = base_b
+        p.seed = phase
+        p.burst = 1.0
+        p.intensity = intensity
+
+# ---- Simulation & drawing ----
+
+func update_particles(dt: float):
+    var count := 0
+    var max_frac := -1.0
+    var best_oldest := 0
+    var trail_damp := max(0.0, 1.0 - TRAIL_DRAG * dt)
+    var burst_damp := max(0.0, 1.0 - BURST_DRAG * dt)
+
+    for i in 0..POOL_SIZE:
+        var p := pool[i]
+        if not p.alive:
+            continue
+        p.age += dt
+        if p.age >= p.life:
+            p.alive = false
+            continue
+
+        if p.burst > 0.5:
+            p.vx *= burst_damp
+            p.vy = p.vy * burst_damp + BURST_GRAVITY * dt
+        else:
+            p.vx *= trail_damp
+            p.vy = p.vy * trail_damp + TRAIL_GRAVITY * dt
+
+        p.x += p.vx * dt
+        p.y += p.vy * dt
+
+        count += 1
+        var frac := p.age / p.life
+        if frac > max_frac:
+            max_frac = frac
+            best_oldest = i
+
+    live_count = count
+    oldest_idx = best_oldest
+    if live_count == POOL_SIZE:
+        cursor = oldest_idx
+
+func emit_from_spells(dt: float):
+    # Emit bursts for impact events (expired bolts emit nothing).
+    var event_n := spells.event_count()
+    for i in 0..event_n:
+        if spells.event_kind(i) == EVENT_HIT:
+            spawn_burst(spells.event_id(i), spells.event_owner(i), spells.event_x(i), spells.event_y(i))
+
+    # Fixed-rate 90 Hz trail emission, back-projected along each live bolt's velocity.
+    trail_accum += dt
+    var ticks := 0
+    while trail_accum >= TRAIL_INTERVAL and ticks < MAX_TRAIL_TICKS:
+        trail_accum -= TRAIL_INTERVAL
+        ticks += 1
+    if trail_accum > TRAIL_INTERVAL:
+        trail_accum = TRAIL_INTERVAL
+
+    if ticks == 0:
+        return
+
+    var bolt_n := spells.count()
+    for i in 0..bolt_n:
+        var sid := spells.id(i)
+        var owner := spells.owner(i)
+        var bx := spells.x(i)
+        var by := spells.y(i)
+        var bvx := spells.vx(i)
+        var bvy := spells.vy(i)
+        for t in 0..ticks:
+            var back_t := float(ticks - 1 - t) * TRAIL_INTERVAL + trail_accum
+            spawn_trail(sid, owner, bx - bvx * back_t, by - bvy * back_t, bvx, bvy)
+
+func draw_particles():
+    for i in 0..POOL_SIZE:
+        var p := pool[i]
+        if not p.alive:
+            continue
+        var age_norm := min(max(p.age / p.life, 0.0), 1.0)
+        # Shrink gently as the spark cools so dying sparks fade away naturally.
+        var size_scale := 1.0 - 0.35 * age_norm
+        var height := max(0.5, p.size * size_scale)
+        var width := height * p.stretch
+        var angle := 0.0
+        if p.vx != 0.0 or p.vy != 0.0:
+            angle = math.atan2(p.vy, p.vx)
+
+        var st := shader.draw_sprite(
+            SHADER_NAME,
+            p.x, p.y, width, height, angle,
+            p.r, p.g, p.b, 1.0,
+            age_norm, p.seed, p.burst, p.intensity,
+            0.0, 0.0, 0.0, 0.0
+        )
+        if st == STATUS_LIMIT:
+            # Quota reached for this frame; keep remaining particles alive for the next frame.
+            return
+        if is_terminal_status(st):
+            log_status_once(st)
+            clear_pool()
+            shader_active = false
+            return
+
+# ---- Entry points ----
+
+func init():
+    init_pool()
+    last_epoch = spells.epoch()
+    var st := shader.enable(SHADER_NAME)
+    if st == STATUS_READY or st == STATUS_PENDING:
+        shader_active = true
+    else:
+        log_status_once(st)
+        clear_pool()
+        shader_active = false
+
+func frame(dt: float):
+    # Reset pool whenever the game starts a new run or rests at the Sanctuary.
+    var ep := spells.epoch()
+    if ep != last_epoch:
+        last_epoch = ep
+        clear_pool()
+        trail_accum = 0.0
+        emit_counter = 0
+
+    if not shader_active:
+        return
+
+    var st := shader.status(SHADER_NAME)
+    if is_terminal_status(st):
+        log_status_once(st)
+        clear_pool()
+        shader_active = false
+        return
+
+    var sim_dt := min(max(dt, 0.0), MAX_DT)
+    # Pause freezes simulation while leaving existing sparks visible.
+    if spells.running():
+        update_particles(sim_dt)
+        emit_from_spells(sim_dt)
+
+    draw_particles()

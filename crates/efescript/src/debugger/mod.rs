@@ -1,12 +1,28 @@
 //! Line-oriented debugger library for the efevm bytecode VM (design: e3-design.md section 8).
 
+pub mod buke;
+mod buke_cmd;
+mod buke_step;
+pub mod inspect;
+
+pub use buke::BukeDebugger;
+
 use std::collections::HashMap;
 use std::io::{BufRead, Result as IoResult, Write};
 
 use efevm::api::ApiIndex;
+
+use crate::num::to_usize;
 use efevm::op::{Op, Shape};
 use efevm::trap::{Exit, Trap};
 use efevm::{ExportKind, FiberId, Instance, Limits, LineEntry, Module};
+
+/// The most instructions one `continue` or `next` runs.
+const MAX_STEPS: u64 = 100_000_000;
+/// The longest command line `run_script` reads.
+pub(crate) const MAX_COMMAND: u64 = 4096;
+/// The largest `mem` dump.
+pub(crate) const MAX_DUMP: u64 = 64 * 1024 * 1024;
 
 /// A breakpoint in a module.
 #[derive(Clone, Debug)]
@@ -30,29 +46,13 @@ pub struct Debugger<H: 'static> {
 
 impl<H: 'static> Debugger<H> {
     /// Links `module` against `imports` and spawns export `entry` with no args.
-    pub fn new(
-        module: Module,
-        imports: &efevm::Imports<H>,
-        entry: &str,
-        index: Option<ApiIndex>,
-    ) -> Result<Self, String> {
-        let mut instance = Instance::new(&module, imports, Limits::default())
-            .map_err(|e| e.to_string())?;
+    pub fn new(module: Module, imports: &efevm::Imports<H>, entry: &str, index: Option<ApiIndex>) -> Result<Self, String> {
+        let mut instance = Instance::new(&module, imports, Limits::default()).map_err(|e| e.to_string())?;
         // The debugger runs on the interpreter only (`Instance::step`). It makes its own
         // instance, so no JIT backend is ever installed here; the `None` is explicit.
         instance.set_backend(None);
-        let fiber = instance.spawn(entry, &[])
-            .map_err(|e| e.to_string())?;
-        Ok(Debugger {
-            instance,
-            fiber,
-            module,
-            index,
-            sources: HashMap::new(),
-            breakpoints: Vec::new(),
-            next_bp_id: 1,
-            ended: false,
-        })
+        let fiber = instance.spawn(entry, &[]).map_err(|e| e.to_string())?;
+        Ok(Debugger { instance, fiber, module, index, sources: HashMap::new(), breakpoints: Vec::new(), next_bp_id: 1, ended: false })
     }
 
     /// Optional source text for `list` and line breakpoints, keyed by the file name in the lines section.
@@ -86,12 +86,7 @@ impl<H: 'static> Debugger<H> {
     }
 
     /// Executes one debugger command line, writing output to `out`. Returns false after `quit` or when the program has ended.
-    pub fn command(
-        &mut self,
-        line: &str,
-        host: &mut H,
-        out: &mut dyn Write,
-    ) -> IoResult<bool> {
+    pub fn command(&mut self, line: &str, host: &mut H, out: &mut dyn Write) -> IoResult<bool> {
         if self.ended {
             writeln!(out, "program has ended")?;
             return Ok(false);
@@ -142,7 +137,7 @@ impl<H: 'static> Debugger<H> {
             }
             "quit" | "q" => Ok(false),
             "help" | "h" | "?" => {
-                self.cmd_help(out)?;
+                Self::cmd_help(out)?;
                 Ok(true)
             }
             other => {
@@ -153,19 +148,20 @@ impl<H: 'static> Debugger<H> {
     }
 
     /// Reads commands from `input` until quit/EOF/program end, printing a `(efdb) ` prompt before each.
-    pub fn run_script(
-        &mut self,
-        host: &mut H,
-        input: &mut dyn BufRead,
-        out: &mut dyn Write,
-    ) -> IoResult<()> {
+    pub fn run_script(&mut self, host: &mut H, input: &mut dyn BufRead, out: &mut dyn Write) -> IoResult<()> {
         while !self.ended {
             write!(out, "(efdb) ")?;
             out.flush()?;
-            let mut line = String::new();
-            if input.read_line(&mut line)? == 0 {
+            let mut bytes = Vec::new();
+            if std::io::Read::take(&mut *input, MAX_COMMAND).read_until(b'\n', &mut bytes)? == 0 {
                 break;
             }
+            if !bytes.ends_with(b"\n") && u64::try_from(bytes.len()) == Ok(MAX_COMMAND) {
+                input.skip_until(b'\n')?;
+                writeln!(out, "command line too long")?;
+                continue;
+            }
+            let line = String::from_utf8(bytes).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
             let trimmed = line.trim();
             if trimmed.is_empty() {
                 continue;
@@ -198,7 +194,7 @@ impl<H: 'static> Debugger<H> {
             }
             Exit::Trap(trap) => {
                 self.ended = true;
-                self.print_trap(&trap, out)?;
+                Self::print_trap(&trap, out)?;
                 Ok(false)
             }
             Exit::OutOfBudget | Exit::Yield => {
@@ -213,10 +209,7 @@ impl<H: 'static> Debugger<H> {
             writeln!(out, "program has ended")?;
             return Ok(false);
         }
-        let mut steps: u64 = 0;
-        const MAX_STEPS: u64 = 100_000_000;
-        while steps < MAX_STEPS {
-            steps += 1;
+        for _ in 0..MAX_STEPS {
             let exit = self.step_one_instruction(host);
             match exit {
                 Exit::Done => {
@@ -226,7 +219,7 @@ impl<H: 'static> Debugger<H> {
                 }
                 Exit::Trap(trap) => {
                     self.ended = true;
-                    self.print_trap(&trap, out)?;
+                    Self::print_trap(&trap, out)?;
                     return Ok(false);
                 }
                 Exit::OutOfBudget | Exit::Yield => {
@@ -259,15 +252,13 @@ impl<H: 'static> Debugger<H> {
             }
             Exit::Trap(trap) => {
                 self.ended = true;
-                self.print_trap(&trap, out)?;
+                Self::print_trap(&trap, out)?;
                 return Ok(false);
             }
             Exit::OutOfBudget | Exit::Yield => {}
         }
 
-        let mut steps: u64 = 1;
-        const MAX_STEPS: u64 = 100_000_000;
-        while steps < MAX_STEPS {
+        for _ in 1..MAX_STEPS {
             let depth = self.instance.fiber_backtrace(self.fiber).len();
             if depth <= initial_depth {
                 break;
@@ -277,7 +268,6 @@ impl<H: 'static> Debugger<H> {
                     break;
                 }
             }
-            steps += 1;
             let exit = self.step_one_instruction(host);
             match exit {
                 Exit::Done => {
@@ -287,7 +277,7 @@ impl<H: 'static> Debugger<H> {
                 }
                 Exit::Trap(trap) => {
                     self.ended = true;
-                    self.print_trap(&trap, out)?;
+                    Self::print_trap(&trap, out)?;
                     return Ok(false);
                 }
                 Exit::OutOfBudget | Exit::Yield => {}
@@ -305,10 +295,7 @@ impl<H: 'static> Debugger<H> {
         let (func, _) = self.instance.fiber_location(self.fiber).unwrap_or((0, 0));
         let names = &self.module.data().names.regs;
         for (i, &val) in regs.iter().enumerate() {
-            let reg_name = names
-                .iter()
-                .find(|(f, r, _)| *f == func && *r == i as u32)
-                .map(|(_, _, n)| n.as_str());
+            let reg_name = names.iter().find(|(f, r, _)| *f == func && u32::try_from(i) == Ok(*r)).map(|(_, _, n)| n.as_str());
             if let Some(name) = reg_name {
                 writeln!(out, "r{i} ({name}) = {val} (0x{val:x})")?;
             } else {
@@ -319,45 +306,46 @@ impl<H: 'static> Debugger<H> {
     }
 
     fn cmd_mem(&self, args: &[&str], out: &mut dyn Write) -> IoResult<()> {
-        if args.len() < 2 {
+        let [addr_arg, len_arg, ..] = args else {
             writeln!(out, "usage: mem <addr> <len>")?;
             return Ok(());
-        }
-        let Some(addr) = parse_u64(args[0]) else {
-            writeln!(out, "invalid address: {}", args[0])?;
+        };
+        let Some(addr) = parse_u64(addr_arg) else {
+            writeln!(out, "invalid address: {addr_arg}")?;
             return Ok(());
         };
-        let Some(len) = parse_u64(args[1]) else {
-            writeln!(out, "invalid length: {}", args[1])?;
+        let Some(len) = parse_u64(len_arg) else {
+            writeln!(out, "invalid length: {len_arg}")?;
             return Ok(());
         };
         if len == 0 {
             return Ok(());
         }
-        if len > 65536 * 1024 {
+        let Some(len) = usize::try_from(len).ok().filter(|_| len <= MAX_DUMP) else {
             writeln!(out, "length too large: {len}")?;
             return Ok(());
-        }
-        let mut buf = vec![0u8; len as usize];
+        };
+        let mut buf = vec![0u8; len];
         if self.instance.memory().read(addr, &mut buf).is_err() {
             writeln!(out, "error: out of bounds memory access")?;
             return Ok(());
         }
 
-        for (chunk_idx, chunk) in buf.chunks(16).enumerate() {
-            let line_addr = addr + (chunk_idx * 16) as u64;
+        let mut line_addr = addr;
+        for chunk in buf.chunks(16) {
             let mut hex_parts = Vec::with_capacity(chunk.len());
             let mut ascii_part = String::with_capacity(chunk.len());
             for &b in chunk {
                 hex_parts.push(format!("{b:02x}"));
                 if (0x20..=0x7e).contains(&b) {
-                    ascii_part.push(b as char);
+                    ascii_part.push(char::from(b));
                 } else {
                     ascii_part.push('.');
                 }
             }
             let hex_str = hex_parts.join(" ");
             writeln!(out, "{line_addr:08x}  {hex_str:<47}  |{ascii_part}|")?;
+            line_addr = line_addr.saturating_add(16);
         }
         Ok(())
     }
@@ -392,34 +380,25 @@ impl<H: 'static> Debugger<H> {
         let loc = self.lookup_line(func, inst);
         if let Some((file, cur_line, _)) = loc {
             // Another file of a multi-file program is read from disk when it was not added.
-            let found: Option<String> = self.sources.get(&file).cloned().or_else(|| {
-                std::fs::metadata(&file)
-                    .ok()
-                    .filter(|m| m.is_file() && m.len() <= 16 * 1024 * 1024)
-                    .and_then(|_| std::fs::read_to_string(&file).ok())
-            }).or_else(|| {
-                let tail = |long: &str, short: &str| long.strip_suffix(short).is_some_and(|h| h.ends_with('/'));
-                self.sources.iter().find_map(|(k, v)| {
-                    if tail(k, &file) || tail(&file, k) {
-                        Some(v.clone())
-                    } else {
-                        None
-                    }
-                })
-            });
+            let found: Option<String> = self
+                .sources
+                .get(&file)
+                .cloned()
+                .or_else(|| std::fs::metadata(&file).ok().filter(std::fs::Metadata::is_file).and_then(|_| crate::read::text(&file).ok()))
+                .or_else(|| {
+                    let tail = |long: &str, short: &str| long.strip_suffix(short).is_some_and(|h| h.ends_with('/'));
+                    self.sources.iter().find_map(|(k, v)| if tail(k, &file) || tail(&file, k) { Some(v.clone()) } else { None })
+                });
             if let Some(src) = found.as_deref() {
                 let lines: Vec<&str> = src.lines().collect();
                 if !lines.is_empty() {
-                    let cur = cur_line as usize;
+                    // A module file may name any line, also one past the end of the source.
+                    let cur = to_usize(cur_line);
                     let start = cur.saturating_sub(2).max(1);
-                    let end = (start + 4).min(lines.len());
-                    let start = if end - start < 4 && start > 1 {
-                        end.saturating_sub(4).max(1)
-                    } else {
-                        start
-                    };
-                    for ln in start..=end {
-                        let text = lines.get(ln - 1).copied().unwrap_or("");
+                    let end = start.saturating_add(4).min(lines.len());
+                    let start = if end.saturating_sub(start) < 4 && start > 1 { end.saturating_sub(4).max(1) } else { start };
+                    for (ln, text) in lines.iter().enumerate().take(end).skip(start.saturating_sub(1)) {
+                        let ln = ln.saturating_add(1);
                         let marker = if ln == cur { ">" } else { " " };
                         writeln!(out, "{marker} {ln:>4} | {text}")?;
                     }
@@ -451,41 +430,34 @@ impl<H: 'static> Debugger<H> {
         if let Some((file, line_str)) = arg.split_once(':') {
             if let Ok(line) = line_str.trim().parse::<u32>() {
                 if let Some((func, inst, desc)) = self.resolve_line_breakpoint(Some(file.trim()), line) {
-                    let id = self.next_bp_id;
-                    self.next_bp_id += 1;
-                    self.breakpoints.push(Breakpoint { id, func, inst });
-                    writeln!(out, "breakpoint {id} at {desc}")?;
-                    return Ok(());
-                } else {
-                    writeln!(out, "cannot resolve breakpoint at {arg}")?;
-                    return Ok(());
+                    return self.add_breakpoint(func, inst, &desc, out);
                 }
-            }
-        }
-
-        if let Ok(line) = arg.parse::<u32>() {
-            if let Some((func, inst, desc)) = self.resolve_line_breakpoint(None, line) {
-                let id = self.next_bp_id;
-                self.next_bp_id += 1;
-                self.breakpoints.push(Breakpoint { id, func, inst });
-                writeln!(out, "breakpoint {id} at {desc}")?;
-                return Ok(());
-            } else {
                 writeln!(out, "cannot resolve breakpoint at {arg}")?;
                 return Ok(());
             }
         }
 
-        if let Some((func, inst, desc)) = self.resolve_func_breakpoint(arg) {
-            let id = self.next_bp_id;
-            self.next_bp_id += 1;
-            self.breakpoints.push(Breakpoint { id, func, inst });
-            writeln!(out, "breakpoint {id} at {desc}")?;
+        if let Ok(line) = arg.parse::<u32>() {
+            if let Some((func, inst, desc)) = self.resolve_line_breakpoint(None, line) {
+                return self.add_breakpoint(func, inst, &desc, out);
+            }
+            writeln!(out, "cannot resolve breakpoint at {arg}")?;
             return Ok(());
+        }
+
+        if let Some((func, inst, desc)) = self.resolve_func_breakpoint(arg) {
+            return self.add_breakpoint(func, inst, &desc, out);
         }
 
         writeln!(out, "cannot resolve breakpoint at `{arg}`")?;
         Ok(())
+    }
+
+    fn add_breakpoint(&mut self, func: u32, inst: u32, desc: &str, out: &mut dyn Write) -> IoResult<()> {
+        let id = self.next_bp_id;
+        self.next_bp_id = id.saturating_add(1);
+        self.breakpoints.push(Breakpoint { id, func, inst });
+        writeln!(out, "breakpoint {id} at {desc}")
     }
 
     fn cmd_delete(&mut self, arg: &str, out: &mut dyn Write) -> IoResult<()> {
@@ -507,7 +479,7 @@ impl<H: 'static> Debugger<H> {
         Ok(())
     }
 
-    fn cmd_help(&self, out: &mut dyn Write) -> IoResult<()> {
+    fn cmd_help(out: &mut dyn Write) -> IoResult<()> {
         writeln!(out, "Available commands:")?;
         writeln!(out, "  break, b <LINE|FILE:LINE|FUNC>  Set a breakpoint")?;
         writeln!(out, "  delete, d <N>                   Delete breakpoint N")?;
@@ -544,7 +516,7 @@ impl<H: 'static> Debugger<H> {
             if res.is_empty() {
                 writeln!(out, "program finished")?;
             } else {
-                let res_strs: Vec<String> = res.iter().map(|v| v.to_string()).collect();
+                let res_strs: Vec<String> = res.iter().map(std::string::ToString::to_string).collect();
                 writeln!(out, "program finished: {}", res_strs.join(", "))?;
             }
         } else {
@@ -553,22 +525,16 @@ impl<H: 'static> Debugger<H> {
         Ok(())
     }
 
-    fn print_trap(&self, trap: &Trap, out: &mut dyn Write) -> IoResult<()> {
+    fn print_trap(trap: &Trap, out: &mut dyn Write) -> IoResult<()> {
         writeln!(out, "trap: {trap}")?;
         Ok(())
     }
 
     fn is_breakpoint(&self, loc: (u32, u32)) -> bool {
-        self.breakpoints
-            .iter()
-            .any(|b| b.func == loc.0 && b.inst == loc.1)
+        self.breakpoints.iter().any(|b| b.func == loc.0 && b.inst == loc.1)
     }
 
-    fn resolve_line_breakpoint(
-        &self,
-        file_opt: Option<&str>,
-        line: u32,
-    ) -> Option<(u32, u32, String)> {
+    fn resolve_line_breakpoint(&self, file_opt: Option<&str>, line: u32) -> Option<(u32, u32, String)> {
         let lines = &self.module.data().lines;
         // The file list holds every file of a multi-file program: an exact name wins, then a
         // name that is the tail of a recorded path (or the other way round) at a `/` boundary.
@@ -590,20 +556,10 @@ impl<H: 'static> Debugger<H> {
         if file_opt.is_none() {
             if let Some((cur_func, _)) = self.instance.fiber_location(self.fiber) {
                 if let Some(fl) = lines.funcs.iter().find(|f| f.func == cur_func) {
-                    let mut matching: Vec<&LineEntry> = fl
-                        .entries
-                        .iter()
-                        .filter(|e| e.line == line)
-                        .collect();
-                    if !matching.is_empty() {
-                        matching.sort_by_key(|e| e.inst);
-                        let first = matching[0];
+                    let matching: Option<&LineEntry> = fl.entries.iter().filter(|e| e.line == line).min_by_key(|e| e.inst);
+                    if let Some(first) = matching {
                         let func_name = self.func_name(fl.func);
-                        let file_name = lines
-                            .files
-                            .get(first.file as usize)
-                            .cloned()
-                            .unwrap_or_default();
+                        let file_name = lines.files.get(to_usize(first.file)).cloned().unwrap_or_default();
                         let desc = format!("{func_name} ({file_name}:{line})");
                         return Some((fl.func, first.inst, desc));
                     }
@@ -613,22 +569,11 @@ impl<H: 'static> Debugger<H> {
 
         // Search across all functions
         for fl in &lines.funcs {
-            let mut matching: Vec<&LineEntry> = fl
-                .entries
-                .iter()
-                .filter(|e| {
-                    file_idx.is_none_or(|idx| e.file as usize == idx) && e.line == line
-                })
-                .collect();
-            if !matching.is_empty() {
-                matching.sort_by_key(|e| e.inst);
-                let first_entry = matching[0];
+            let matching: Option<&LineEntry> =
+                fl.entries.iter().filter(|e| file_idx.is_none_or(|idx| to_usize(e.file) == idx) && e.line == line).min_by_key(|e| e.inst);
+            if let Some(first_entry) = matching {
                 let func_name = self.func_name(fl.func);
-                let file_name = lines
-                    .files
-                    .get(first_entry.file as usize)
-                    .cloned()
-                    .unwrap_or_default();
+                let file_name = lines.files.get(to_usize(first_entry.file)).cloned().unwrap_or_default();
                 let desc = format!("{func_name} ({file_name}:{line})");
                 return Some((fl.func, first_entry.inst, desc));
             }
@@ -656,22 +601,11 @@ impl<H: 'static> Debugger<H> {
 
     /// Looks up function name from module debug names, exports, or imports.
     pub fn func_name(&self, func: u32) -> String {
-        self.module
-            .data()
-            .names
-            .funcs
-            .iter()
-            .find(|(i, _)| *i == func)
-            .map(|(_, n)| n.clone())
-            .unwrap_or_else(|| {
-                let nimports = self.module.data().imports.len();
-                if (func as usize) < nimports {
-                    let imp = &self.module.data().imports[func as usize];
-                    format!("{}.{}", imp.namespace, imp.name)
-                } else {
-                    format!("f{func}")
-                }
-            })
+        let data = self.module.data();
+        data.names.funcs.iter().find(|(i, _)| *i == func).map_or_else(
+            || data.imports.get(to_usize(func)).map_or_else(|| format!("f{func}"), |imp| format!("{}.{}", imp.namespace, imp.name)),
+            |(_, n)| n.clone(),
+        )
     }
 
     /// `(file, line, column)` of the line entry with greatest instruction index <= `inst`.
@@ -679,51 +613,44 @@ impl<H: 'static> Debugger<H> {
         let lines = &self.module.data().lines;
         let fl = lines.funcs.iter().find(|f| f.func == func)?;
         let e = fl.entries.iter().filter(|e| e.inst <= inst).max_by_key(|e| e.inst)?;
-        let file = lines.files.get(e.file as usize)?.clone();
+        let file = lines.files.get(to_usize(e.file))?.clone();
         Some((file, e.line, e.column))
     }
 
     /// Formats the instruction at `(func, inst_idx)`.
     pub fn disasm_inst(&self, func: u32, inst_idx: u32) -> String {
         let nimports = self.module.data().imports.len();
-        if (func as usize) < nimports {
+        let Some(f_idx) = to_usize(func).checked_sub(nimports) else {
             return self.func_name(func);
-        }
-        let f_idx = func as usize - nimports;
+        };
         let Some(f) = self.module.data().functions.get(f_idx) else {
             return format!("inst {inst_idx}");
         };
-        let Some(inst) = f.code.get(inst_idx as usize) else {
+        let Some(inst) = f.code.get(to_usize(inst_idx)) else {
             return format!("inst {inst_idx}");
         };
 
         if inst.op == Op::Call {
             let target = inst.a;
-            if (target as usize) < nimports {
-                let imp = &self.module.data().imports[target as usize];
-                if let Some(index) = &self.index {
-                    if let Some(host_fn) = index.function(&imp.namespace, &imp.name) {
-                        let mut cur_reg = inst.b;
-                        let mut param_strs = Vec::new();
-                        for p in &host_fn.params {
-                            let slots = p.ty.lower().len() as u32;
-                            if slots == 1 {
-                                param_strs.push(format!("{} = r{cur_reg}", p.name));
-                            } else if slots == 2 {
-                                param_strs.push(format!("{} = r{}..r{}", p.name, cur_reg, cur_reg + 1));
-                            } else {
-                                param_strs.push(format!("{} = r{}..r{}", p.name, cur_reg, cur_reg + slots - 1));
-                            }
-                            cur_reg += slots;
-                        }
-                        return format!("call {}.{}({})", imp.namespace, imp.name, param_strs.join(", "));
-                    }
-                }
+            let Some(imp) = self.module.data().imports.get(to_usize(target)) else {
+                return format!("call {}, r{}", self.func_name(target), inst.b);
+            };
+            let Some(host_fn) = self.index.as_ref().and_then(|index| index.function(&imp.namespace, &imp.name)) else {
                 return format!("call {}.{}", imp.namespace, imp.name);
-            } else {
-                let name = self.func_name(target);
-                return format!("call {name}, r{}", inst.b);
+            };
+            let mut cur_reg = inst.b;
+            let mut param_strs = Vec::new();
+            for p in &host_fn.params {
+                let slots = u32::try_from(p.ty.lower().len()).unwrap_or(u32::MAX);
+                if slots == 1 {
+                    param_strs.push(format!("{} = r{cur_reg}", p.name));
+                } else {
+                    let last = cur_reg.saturating_add(slots).saturating_sub(1);
+                    param_strs.push(format!("{} = r{cur_reg}..r{last}", p.name));
+                }
+                cur_reg = cur_reg.saturating_add(slots);
             }
+            return format!("call {}.{}({})", imp.namespace, imp.name, param_strs.join(", "));
         }
 
         let m = inst.op.name();
@@ -732,8 +659,8 @@ impl<H: 'static> Debugger<H> {
             Shape::D => format!("{m} r{}", inst.a),
             Shape::DA => format!("{m} r{}, r{}", inst.a, inst.b),
             Shape::DAB | Shape::ABC => format!("{m} r{}, r{}, r{}", inst.a, inst.b, inst.c),
-            Shape::ConstI32 => format!("{m} r{}, {}", inst.a, inst.b as i32),
-            Shape::ConstI64 => format!("{m} r{}, {}", inst.a, inst.const_i64_value() as i64),
+            Shape::ConstI32 => format!("{m} r{}, {}", inst.a, inst.b.cast_signed()),
+            Shape::ConstI64 => format!("{m} r{}, {}", inst.a, inst.const_i64_value().cast_signed()),
             Shape::ConstF32 => format!("{m} r{}, {:?}", inst.a, f32::from_bits(inst.b)),
             Shape::ConstF64 => format!("{m} r{}, {:?}", inst.a, f64::from_bits(inst.const_i64_value())),
             Shape::Select => {
@@ -763,7 +690,7 @@ impl<H: 'static> Debugger<H> {
     }
 }
 
-fn parse_u64(s: &str) -> Option<u64> {
+pub(crate) fn parse_u64(s: &str) -> Option<u64> {
     let s = s.trim();
     if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
         u64::from_str_radix(hex, 16).ok()

@@ -4,6 +4,8 @@
 //! terminal to pick an example and run it native or on the web.
 
 mod api;
+mod branding;
+mod capture;
 mod content;
 mod mods;
 mod project;
@@ -12,6 +14,7 @@ mod remote;
 mod serve;
 mod toolchain;
 mod util;
+mod wasm_check;
 mod web;
 
 use std::path::PathBuf;
@@ -65,6 +68,9 @@ enum Cmd {
     /// Run an example with the editor link on (EFE_EDITOR=1) and the editor window in front of it.
     /// They talk over a private local socket (EFE_EDITOR_SOCKET, chosen per session). Ends the game when the editor closes.
     Editor(EditorArgs),
+    /// Run an example without a window or display and save screenshots, optionally a video with
+    /// sound, with scripted input (docs/CAPTURE.md).
+    Capture(capture::CaptureArgs),
     /// Build an example natively and write its API index (.efapi), the file scripts are checked against.
     ApiExport {
         example: Option<String>,
@@ -81,15 +87,22 @@ enum Cmd {
         #[arg(long)]
         jit: bool,
     },
+    /// Apply examples/<example>/*.efproj (web app manifest, meta tags, icons) to an assembled
+    /// site. Part of every web build; scripts/web.py calls it.
+    #[command(hide = true)]
+    PwaMeta { example: String, out: PathBuf },
     /// Release web build ready to publish (dist/<example>/, with <example>.efapi and mods/).
     Dist {
         example: Option<String>,
+        #[command(flatten)]
+        web: WebArgs,
     },
+    /// Check that a wasm module has unshared memory and no atomics. scripts/web.py calls it.
+    #[command(hide = true)]
+    WasmCheck { wasm: PathBuf },
     /// Pack examples/<example>/mods/*/ into .efmod packages (target/mods/<example>/).
     /// Mods are packed against the game's API index and against each other, in passes.
-    Mods {
-        example: Option<String>,
-    },
+    Mods { example: Option<String> },
     /// Write the API index fragment (.efapi) of a mod folder, built from its declaration without
     /// running the game: its provides, events, structs and [[meta.component]] components.
     ModApi {
@@ -105,9 +118,7 @@ enum Cmd {
     /// Assemble every examples/<example>/scripts/*.efa against the game's API index (exported
     /// first) and fail listing the diagnostics. A script with a `; needs-mod: NAME` header is
     /// checked against the game index merged with the .efapi fragment of mods/NAME.
-    CheckScripts {
-        example: Option<String>,
-    },
+    CheckScripts { example: Option<String> },
     /// Serve an existing dist/<example>/ folder without rebuilding.
     Serve {
         example: Option<String>,
@@ -128,9 +139,7 @@ enum Cmd {
         target: String,
     },
     /// Remove dist/<example>, or run `cargo clean` without an example.
-    Clean {
-        example: Option<String>,
-    },
+    Clean { example: Option<String> },
 }
 
 #[derive(Args)]
@@ -149,7 +158,20 @@ struct BuildArgs {
     #[arg(long)]
     jit: bool,
     #[command(flatten)]
+    web: WebArgs,
+    #[command(flatten)]
     server: ServerArgs,
+}
+
+/// Which web variants to build. Release builds make both, debug builds only the threaded one.
+#[derive(Args, Clone, Copy, Default)]
+struct WebArgs {
+    /// Web: build only the variant without threads (pkg/st).
+    #[arg(long, conflicts_with = "threads_only")]
+    single_threaded: bool,
+    /// Web: build only the threaded variant (pkg/mt).
+    #[arg(long)]
+    threads_only: bool,
 }
 
 #[derive(Args, Clone)]
@@ -228,6 +250,7 @@ fn real_main(cli: Cli) -> Result<()> {
         Cmd::Run(a) => build_or_run(Action::Run, a, preflight),
         Cmd::Build(a) => build_or_run(Action::Build, a, preflight),
         Cmd::Editor(a) => editor_cmd(a, preflight),
+        Cmd::Capture(a) => capture::capture(a, preflight),
         Cmd::ApiExport { example, output, release, static_sdl, jit } => {
             let project = Project::load()?;
             let ex = pick_example(&project, example.as_deref())?;
@@ -236,11 +259,16 @@ fn real_main(cli: Cli) -> Result<()> {
             }
             api::api_export(&project, &ex, output, release, static_sdl, jit)
         }
-        Cmd::Dist { example } => {
+        Cmd::WasmCheck { wasm } => wasm_check::single_threaded(&wasm),
+        Cmd::PwaMeta { example, out } => {
+            branding::apply(&root().join("examples").join(&example), &out, &example)?;
+            branding::handle_mod_files(&out)
+        }
+        Cmd::Dist { example, web: flags } => {
             need_local("dist")?;
             let project = Project::load()?;
             let ex = pick_example(&project, example.as_deref())?;
-            let out = web::build(&project, &ex, true)?;
+            let out = web::build(&project, &ex, true, web::variants(true, flags.single_threaded, flags.threads_only)?)?;
             println!("Publish-ready folder: {}", out.display());
             Ok(())
         }
@@ -295,12 +323,7 @@ fn need_local(what: &str) -> Result<()> {
 // ------------------------------------------------------------------ choosing --
 
 fn choose(prompt: &str, items: &[&str]) -> Result<usize> {
-    dialoguer::Select::new()
-        .with_prompt(prompt)
-        .items(items)
-        .default(0)
-        .interact()
-        .context("selection cancelled")
+    dialoguer::Select::new().with_prompt(prompt).items(items).default(0).interact().context("selection cancelled")
 }
 
 fn pick_example(project: &Project, given: Option<&str>) -> Result<Example> {
@@ -340,7 +363,7 @@ fn interactive(preflight: bool) -> Result<()> {
     let target = pick_target(&ex, None)?;
     let action = [Action::Run, Action::Build][choose("What to do?", &["run", "build only"])?];
     let server = ServerArgs { port: 8080, host: "127.0.0.1".into() };
-    dispatch(&project, &ex, target, action, false, false, false, &server, preflight)
+    dispatch(&project, &ex, target, action, false, false, false, WebArgs::default(), &server, preflight)
 }
 
 fn build_or_run(action: Action, mut a: BuildArgs, preflight: bool) -> Result<()> {
@@ -348,13 +371,14 @@ fn build_or_run(action: Action, mut a: BuildArgs, preflight: bool) -> Result<()>
     // `run native` / `run web` with the example omitted.
     if a.target.is_none()
         && let Some(t) = a.example.as_deref().and_then(|s| Target::from_str(s, true).ok())
-            && project.get(a.example.as_deref().unwrap_or_default()).is_err() {
-                a.target = Some(t);
-                a.example = None;
-            }
+        && project.get(a.example.as_deref().unwrap_or_default()).is_err()
+    {
+        a.target = Some(t);
+        a.example = None;
+    }
     let ex = pick_example(&project, a.example.as_deref())?;
     let target = pick_target(&ex, a.target)?;
-    dispatch(&project, &ex, target, action, a.release, a.static_sdl, a.jit, &a.server, preflight)
+    dispatch(&project, &ex, target, action, a.release, a.static_sdl, a.jit, a.web, &a.server, preflight)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -366,6 +390,7 @@ fn dispatch(
     release: bool,
     static_sdl: bool,
     jit: bool,
+    flags: WebArgs,
     server: &ServerArgs,
     preflight: bool,
 ) -> Result<()> {
@@ -380,7 +405,8 @@ fn dispatch(
                 warn("--jit is ignored for web (the browser always uses the interpreter)");
             }
             step(format!("web {}: {}", if action == Action::Run { "run" } else { "build" }, ex.dir));
-            let out = web::build(project, ex, release)?;
+            let variants = web::variants(release, flags.single_threaded, flags.threads_only)?;
+            let out = web::build(project, ex, release, variants)?;
             match action {
                 Action::Build => {
                     println!("Built: {}", out.display());
@@ -560,11 +586,9 @@ fn editor_session(project: &Project, ex: &Example, release: bool, scripts: Optio
 /// True when the example's sources start the editor link (`EditorLink::from_env`).
 fn links_editor(ex: &Example) -> bool {
     let src = root().join("examples").join(&ex.dir).join("src");
-    std::fs::read_dir(src).map(|rd| {
-        rd.flatten().any(|e| {
-            std::fs::read_to_string(e.path()).map(|t| t.contains("EditorLink")).unwrap_or(false)
-        })
-    }).unwrap_or(false)
+    std::fs::read_dir(src)
+        .map(|rd| rd.flatten().any(|e| std::fs::read_to_string(e.path()).map(|t| t.contains("EditorLink")).unwrap_or(false)))
+        .unwrap_or(false)
 }
 
 fn editor_cmd(a: EditorArgs, preflight: bool) -> Result<()> {
@@ -580,7 +604,7 @@ fn editor_cmd(a: EditorArgs, preflight: bool) -> Result<()> {
         );
     }
     let server = ServerArgs { port: 8080, host: "127.0.0.1".into() };
-    dispatch(&project, &ex, Target::Native, Action::Editor, a.release, a.static_sdl, a.jit, &server, preflight)
+    dispatch(&project, &ex, Target::Native, Action::Editor, a.release, a.static_sdl, a.jit, WebArgs::default(), &server, preflight)
 }
 
 // -------------------------------------------------------------- other commands --
@@ -594,12 +618,7 @@ fn list() -> Result<()> {
         let scripts = std::fs::read_dir(root().join("examples").join(&e.dir).join("scripts"))
             .map(|d| d.filter_map(|f| f.ok()).filter(|f| f.path().extension().is_some_and(|x| x == "efa")).count())
             .unwrap_or(0);
-        println!(
-            "{} (package {}, native bin: {}, scripts: {scripts})",
-            e.dir,
-            e.package,
-            if e.native_bin { "yes" } else { "no" }
-        );
+        println!("{} (package {}, native bin: {}, scripts: {scripts})", e.dir, e.package, if e.native_bin { "yes" } else { "no" });
     }
     Ok(())
 }
@@ -619,9 +638,12 @@ fn check() -> Result<()> {
     }
     step(format!("cargo check for {WASM_TARGET} ({})", pkgs.join(" ")));
     let mut c = util::cargo_nightly();
-    c.arg("check")
-        .args(&pkgs)
-        .args(["--lib", "--target", WASM_TARGET, "-Z", "build-std=panic_abort,std"]);
+    c.arg("check").args(&pkgs).args(["--lib", "--target", WASM_TARGET, "-Z", "build-std=panic_abort,std"]);
+    run(c)?;
+    step("cargo check for the single-threaded web variant");
+    let mut c = util::cargo_nightly();
+    c.arg("check").args(&pkgs).args(["--lib", "--target", WASM_TARGET]).arg("--target-dir").arg(project.target_dir.join("web-st"));
+    c.env("CARGO_ENCODED_RUSTFLAGS", "-Ctarget-feature=-atomics,+bulk-memory");
     run(c)
 }
 
@@ -668,10 +690,7 @@ fn doctor() -> Result<()> {
         Ok(wb) => match (&wb.path, &wb.have) {
             (None, _) => miss("wasm-bindgen CLI (web builds)", &wb.hint()),
             (Some(_), Some(h)) if *h == wb.want => ok_line(format!("wasm-bindgen {h} (matches Cargo.lock)")),
-            (Some(_), h) => miss(
-                &format!("wasm-bindgen {} != Cargo.lock {}", h.clone().unwrap_or_default(), wb.want),
-                &wb.hint(),
-            ),
+            (Some(_), h) => miss(&format!("wasm-bindgen {} != Cargo.lock {}", h.clone().unwrap_or_default(), wb.want), &wb.hint()),
         },
         Err(e) => warn(format!("{e:#}")),
     }
@@ -694,10 +713,7 @@ fn doctor() -> Result<()> {
     } else if toolchain::sdl3_found() {
         ok_line("SDL3 (system)");
     } else {
-        miss(
-            "SDL3 dev files (not needed with --static)",
-            "dnf install SDL3-devel / apt install libsdl3-dev / pacman -S sdl3",
-        );
+        miss("SDL3 dev files (not needed with --static)", "dnf install SDL3-devel / apt install libsdl3-dev / pacman -S sdl3");
     }
     println!("{}", if bad == 0 { "All good." } else { "Some items are missing (see fixes above)." });
     Ok(())

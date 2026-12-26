@@ -77,10 +77,19 @@ pub enum ClientMessage {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ServerMessage {
-    Hello { protocol: u32, game: String },
-    Reply { id: u64, reply: Reply },
+    Hello {
+        protocol: u32,
+        game: String,
+    },
+    Reply {
+        id: u64,
+        reply: Reply,
+    },
     /// A connection-level failure (handshake); the server closes after sending it.
-    Error { code: String, message: String },
+    Error {
+        code: String,
+        message: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -96,7 +105,9 @@ pub enum Request {
     },
     Schema,
     Stats,
-    Logs { count: usize },
+    Logs {
+        count: usize,
+    },
     /// Every stage's systems with enabled and global flags.
     Systems,
     /// The active scene, the last saved or loaded path and the mode.
@@ -116,12 +127,18 @@ pub enum Request {
     /// What a snapshot does not cover in this game.
     Fidelity,
     /// Save the scene-owned entities to a file under the project directory.
-    SaveScene { path: String },
+    SaveScene {
+        path: String,
+    },
     /// Load a scene file from the project directory (switches the scene).
-    LoadScene { path: String },
+    LoadScene {
+        path: String,
+    },
     /// Write the whole world (`Engine::restart_snapshot`, RON) to a file under the project
     /// directory, for a seamless restart (E6.2). Reply: `saved`.
-    RestartSnapshot { path: String },
+    RestartSnapshot {
+        path: String,
+    },
     /// Set one field of one component (edit and play mode). `value` is JSON converted by the
     /// field's schema type: a number, a bool, an array for vectors, entity bits or an editor
     /// id string for `entity`. Reply: `field_set` with the old value.
@@ -224,29 +241,75 @@ pub struct LogLine {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Reply {
-    Entities { entities: Vec<EntityInfo> },
-    Components { entity: u64, components: Vec<ComponentInfo> },
+    Entities {
+        entities: Vec<EntityInfo>,
+    },
+    Components {
+        entity: u64,
+        components: Vec<ComponentInfo>,
+    },
     /// The `efe-schema` document (same structure as the exported `.efschema.json`).
-    Schema { schema: Value },
-    Stats { frame: u64, frame_time: f64, entity_count: u32 },
-    Logs { lines: Vec<LogLine> },
-    Systems { stages: Vec<StageInfo> },
-    Scene { name: Option<String>, path: Option<String>, mode: Mode, project_dir: String },
-    Mode { mode: Mode },
+    Schema {
+        schema: Value,
+    },
+    Stats {
+        frame: u64,
+        frame_time: f64,
+        entity_count: u32,
+    },
+    Logs {
+        lines: Vec<LogLine>,
+    },
+    Systems {
+        stages: Vec<StageInfo>,
+    },
+    Scene {
+        name: Option<String>,
+        path: Option<String>,
+        mode: Mode,
+        project_dir: String,
+    },
+    Mode {
+        mode: Mode,
+    },
     /// `gaps`: type names of resources not registered for snapshots (engine ones included);
     /// `not_covered`: kinds of state no snapshot covers; `snapshot`: a play snapshot is held.
-    Fidelity { gaps: Vec<String>, not_covered: Vec<String>, snapshot: bool },
-    Saved { path: String },
-    Loaded { path: String, entities: usize },
+    Fidelity {
+        gaps: Vec<String>,
+        not_covered: Vec<String>,
+        snapshot: bool,
+    },
+    Saved {
+        path: String,
+    },
+    Loaded {
+        path: String,
+        entities: usize,
+    },
     /// `old`: the field's value before the change (same JSON shape as `components`).
-    FieldSet { entity: u64, old: Value },
-    Spawned { entity: u64, editor_id: String },
+    FieldSet {
+        entity: u64,
+        old: Value,
+    },
+    Spawned {
+        entity: u64,
+        editor_id: String,
+    },
     /// `owned`: the entity carried `SceneOwned` (saved with the scene). `components` are its
     /// writable registered components, ready to feed back into `spawn`.
-    Despawned { owned: bool, editor_id: Option<String>, components: Vec<ComponentInfo> },
+    Despawned {
+        owned: bool,
+        editor_id: Option<String>,
+        components: Vec<ComponentInfo>,
+    },
     /// The selection after `select` (`Some(bits)`) or `clear_selection` (`None`).
-    Selected { entity: Option<u64> },
-    Error { code: String, message: String },
+    Selected {
+        entity: Option<u64>,
+    },
+    Error {
+        code: String,
+        message: String,
+    },
 }
 
 impl Reply {

@@ -1,6 +1,7 @@
 [package]
 name = "coin_dash_mods"
 version = "0.1.0"
+publish = false
 edition = "2024"
 
 [lib]
@@ -21,16 +22,15 @@ dependencies = ["sdl3"]
 efeengine-core = { path = "../../crates/core" }
 efeengine-ui = { path = "../../crates/ui", default-features = false }
 efeengine-audio = { path = "../../crates/audio" }
-
-# the web build downloads the .efmod packages (mods/index.txt) with fetch
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-wasm-bindgen = "0.2.130"
-wasm-bindgen-futures = "0.4.80"
-js-sys = "0.3.107"
+efeengine-storage = { path = "../../crates/storage" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies.web-sys]
 version = "0.3.107"
-features = ["Window", "Location", "Response"]
+features = ["Window", "Location"]
+
+# the web build's `?autoplay=1`
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2.130"
 
 [features]
 default = ["iced", "fallback"]
@@ -40,5 +40,11 @@ iced = ["efeengine-ui/iced"]
 fallback = ["efeengine-ui/fallback"]
 
 [dev-dependencies]
+efeengine-platform = { path = "../../crates/platform" }
 # the tests pack the mod folders into .efmod files (the writer is behind this feature)
 efemod = { path = "../../crates/efemod", features = ["write"] }
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"

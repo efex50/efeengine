@@ -7,10 +7,7 @@ use std::collections::HashMap;
 use efevm::api::{ApiType, Param, StructDesc};
 use efevm::{FuncType, Provide};
 
-use super::{
-    interface_value, provide_type, Decls, Diagnostic, LookupError, ProvideType, Space, Span, Symbol, SymbolMap,
-    Unit, UnitSyms,
-};
+use super::{interface_value, provide_type, Decls, Diagnostic, LookupError, ProvideType, Space, Span, Symbol, SymbolMap, Unit, UnitSyms};
 
 /// First data address (efa-syntax section 8).
 pub const DATA_START: u64 = 1024;
@@ -30,11 +27,11 @@ pub fn align_up(n: u64, align: u64) -> u64 {
     if align <= 1 || !align.is_power_of_two() {
         return n;
     }
-    n.saturating_add(align - 1) & !(align - 1)
+    n.saturating_add(align.saturating_sub(1)) & !align.saturating_sub(1)
 }
 
 /// The note pointing at an earlier declaration: "first defined at line N" in the same unit,
-/// "first defined in FILE:N" in another one; none for a declaration without a location.
+/// "first defined in <FILE:N>" in another one; none for a declaration without a location.
 pub fn first_note(units: &[&dyn Unit], here: usize, first_unit: usize, first: Span) -> Option<String> {
     if first.line == 0 {
         return None;
@@ -42,7 +39,7 @@ pub fn first_note(units: &[&dyn Unit], here: usize, first_unit: usize, first: Sp
     if here == first_unit {
         Some(format!("first defined at line {}", first.line))
     } else {
-        let file = units.get(first_unit).map(|u| u.file()).unwrap_or("");
+        let file = units.get(first_unit).map_or("", |u| u.file());
         Some(format!("first defined in {file}:{}", first.line))
     }
 }
@@ -78,17 +75,14 @@ pub fn layout(units: &[&dyn Unit], decls: Vec<Decls>, diags: &mut Vec<Diagnostic
             let key = (imp.namespace.clone(), imp.name.clone());
             match first_import.get(&key) {
                 Some(&(i, fu, fspan)) => {
-                    let ty0 = map.imports.get(i).map(|x| x.2.clone()).unwrap_or_else(|| FuncType::new([], []));
+                    let ty0 = map.imports.get(i).map_or_else(|| FuncType::new([], []), |x| x.2.clone());
                     if fu != u && ty0 != imp.ty {
-                        let file0 = units.get(fu).map(|x| x.file()).unwrap_or("");
+                        let file0 = units.get(fu).map_or("", |x| x.file());
                         report(
                             units,
                             u,
                             imp.span,
-                            format!(
-                                "import `{}.{}` is declared as {} here but as {} in `{file0}`",
-                                imp.namespace, imp.name, imp.ty, ty0
-                            ),
+                            format!("import `{}.{}` is declared as {} here but as {} in `{file0}`", imp.namespace, imp.name, imp.ty, ty0),
                             first_note(units, u, fu, fspan),
                             diags,
                         );
@@ -115,10 +109,10 @@ pub fn layout(units: &[&dyn Unit], decls: Vec<Decls>, diags: &mut Vec<Diagnostic
     let mut cursor = DATA_START;
     let mut any_data = false;
     for (u, ((d, imports), events)) in decls.into_iter().zip(unit_imports).zip(unit_events).enumerate() {
-        let funcs: Vec<u32> = (0..d.funcs.len()).map(|k| idx(next_func + k)).collect();
-        next_func += d.funcs.len();
-        let globals: Vec<u32> = (0..d.globals.len()).map(|k| idx(next_global + k)).collect();
-        next_global += d.globals.len();
+        let funcs: Vec<u32> = (0..d.funcs.len()).map(|k| idx(next_func.saturating_add(k))).collect();
+        next_func = next_func.saturating_add(d.funcs.len());
+        let globals: Vec<u32> = (0..d.globals.len()).map(|k| idx(next_global.saturating_add(k))).collect();
+        next_global = next_global.saturating_add(d.globals.len());
         let mut data = Vec::new();
         for x in &d.data {
             let addr = align_up(cursor, x.align);
@@ -142,7 +136,7 @@ pub fn layout(units: &[&dyn Unit], decls: Vec<Decls>, diags: &mut Vec<Diagnostic
 
     // `memory` and `scratch` only in the root.
     for (u, us) in map.units.iter().enumerate().skip(1) {
-        let root = units.first().map(|x| x.file()).unwrap_or("");
+        let root = units.first().map_or("", |x| x.file());
         if let Some(m) = &us.decls.memory {
             report(units, u, m.span, format!("`memory` may only appear in the root file `{root}`"), None, diags);
         }
@@ -152,13 +146,10 @@ pub fn layout(units: &[&dyn Unit], decls: Vec<Decls>, diags: &mut Vec<Diagnostic
     }
 
     // Scratch region (16.8): after the last data item, 8-aligned.
-    let needing: Option<(usize, String)> = map.units.iter().enumerate().find_map(|(u, us)| {
-        us.decls
-            .provides
-            .iter()
-            .find(|p| p.params.iter().any(|q| needs_scratch(&q.ty)))
-            .map(|p| (u, p.name.clone()))
-    });
+    let needing: Option<(usize, String)> =
+        map.units.iter().enumerate().find_map(|(u, us)| {
+            us.decls.provides.iter().find(|p| p.params.iter().any(|q| needs_scratch(&q.ty))).map(|p| (u, p.name.clone()))
+        });
     let root_scratch = map.units.first().and_then(|r| r.decls.scratch.clone());
     let scratch_size = match &root_scratch {
         Some(s) => {
@@ -188,9 +179,7 @@ pub fn layout(units: &[&dyn Unit], decls: Vec<Decls>, diags: &mut Vec<Diagnostic
     map.data_end = end;
 
     // Memory (efa-syntax section 8; the scratch region counts toward it).
-    let scratch_note = map
-        .scratch
-        .map(|(_, n)| format!("the scratch region of {n} bytes follows the data"));
+    let scratch_note = map.scratch.map(|(_, n)| format!("the scratch region of {n} bytes follows the data"));
     map.memory = (1, None);
     match map.units.first().and_then(|r| r.decls.memory.clone()) {
         None => match u32::try_from(end.div_ceil(PAGE).max(1)) {
@@ -204,12 +193,7 @@ pub fn layout(units: &[&dyn Unit], decls: Vec<Decls>, diags: &mut Vec<Diagnostic
                         units,
                         0,
                         m.span,
-                        format!(
-                            "the data needs {} bytes but `memory {}` provides only {}",
-                            end,
-                            min,
-                            u64::from(min) * PAGE
-                        ),
+                        format!("the data needs {} bytes but `memory {}` provides only {}", end, min, u64::from(min) * PAGE),
                         scratch_note.clone(),
                         diags,
                     );
@@ -225,14 +209,9 @@ pub fn layout(units: &[&dyn Unit], decls: Vec<Decls>, diags: &mut Vec<Diagnostic
         if let Some(span) = us.decls.table {
             match table {
                 None => table = Some((u, span)),
-                Some((fu, fspan)) => report(
-                    units,
-                    u,
-                    span,
-                    "duplicate `table` declaration".to_string(),
-                    first_note(units, u, fu, fspan),
-                    diags,
-                ),
+                Some((fu, fspan)) => {
+                    report(units, u, span, "duplicate `table` declaration".to_string(), first_note(units, u, fu, fspan), diags);
+                }
             }
         }
     }
@@ -281,7 +260,10 @@ pub fn layout(units: &[&dyn Unit], decls: Vec<Decls>, diags: &mut Vec<Diagnostic
                     units,
                     u,
                     e.span,
-                    format!("provided event `{0}` has the same name as provide `{0}`: a function and an event never share a full name", e.name),
+                    format!(
+                        "provided event `{0}` has the same name as provide `{0}`: a function and an event never share a full name",
+                        e.name
+                    ),
                     first_note(units, u, pu, pspan),
                     diags,
                 );
@@ -293,7 +275,7 @@ pub fn layout(units: &[&dyn Unit], decls: Vec<Decls>, diags: &mut Vec<Diagnostic
 }
 
 /// `&S (8 bytes)` or `no payload`.
-fn payload_text(p: &Option<(String, u32)>) -> String {
+fn payload_text(p: Option<&(String, u32)>) -> String {
     match p {
         Some((n, size)) => format!("&{n} ({size} bytes)"),
         None => "no payload".to_string(),
@@ -306,7 +288,7 @@ fn payload_struct(
     units: &[&dyn Unit],
     decls: &[Decls],
     from: usize,
-    ty: &Option<ProvideType>,
+    ty: Option<&ProvideType>,
     diags: &mut Vec<Diagnostic>,
 ) -> Result<Option<(String, u32)>, ()> {
     match ty {
@@ -323,7 +305,7 @@ fn payload_struct(
                 Some(s) if s.public || s.export || r.unit == from => Ok(Some((s.desc.name.clone(), s.desc.size))),
                 Some(s) => {
                     if let Some(f) = units.get(from) {
-                        let file = units.get(r.unit).map(|x| x.file()).unwrap_or("");
+                        let file = units.get(r.unit).map_or("", |x| x.file());
                         diags.push(super::private_error(*f, r.span, &r.name, file, s.span));
                     }
                     Err(())
@@ -347,13 +329,13 @@ fn merge_events(
     for (u, d) in decls.iter().enumerate() {
         let mut ids = Vec::new();
         for ev in &d.event_imports {
-            let Ok(payload) = payload_struct(units, decls, u, &ev.payload, diags) else {
+            let Ok(payload) = payload_struct(units, decls, u, ev.payload.as_ref(), diags) else {
                 ids.push(u32::MAX);
                 continue;
             };
             let key = (ev.namespace.clone(), ev.name.clone());
             if let Some(&(_, fu, _)) = first_import.get(&key) {
-                let file0 = units.get(fu).map(|x| x.file()).unwrap_or("");
+                let file0 = units.get(fu).map_or("", |x| x.file());
                 report(
                     units,
                     u,
@@ -365,9 +347,9 @@ fn merge_events(
             }
             match first.get(&key) {
                 Some(&(i, fu, fspan)) => {
-                    let p0 = map.events.get(i).map(|e| e.2.clone()).unwrap_or(None);
+                    let p0 = map.events.get(i).and_then(|e| e.2.clone());
                     if p0 != payload {
-                        let file0 = units.get(fu).map(|x| x.file()).unwrap_or("");
+                        let file0 = units.get(fu).map_or("", |x| x.file());
                         report(
                             units,
                             u,
@@ -376,8 +358,8 @@ fn merge_events(
                                 "event `{}.{}` is declared with {} here but with {} in `{file0}`",
                                 ev.namespace,
                                 ev.name,
-                                payload_text(&payload),
-                                payload_text(&p0)
+                                payload_text(payload.as_ref()),
+                                payload_text(p0.as_ref())
                             ),
                             first_note(units, u, fu, fspan),
                             diags,
@@ -417,12 +399,15 @@ fn check_unindexed_events(units: &[&dyn Unit], map: &SymbolMap, diags: &mut Vec<
                         Some(x) => x.diagnostic(ev.span, format!("unknown event `{}.{}`", ev.namespace, ev.name)),
                         None => Diagnostic::without_location("", format!("unknown event `{}.{}`", ev.namespace, ev.name)),
                     };
-                    let note = ev.hint.clone().map(|s| format!("did you mean `{s}`?")).unwrap_or_else(|| {
-                        format!(
-                            "it is not in the API index; a mod's own event is accepted when the program has `provide event {}`",
-                            ev.name
-                        )
-                    });
+                    let note = ev.hint.clone().map_or_else(
+                        || {
+                            format!(
+                                "it is not in the API index; a mod's own event is accepted when the program has `provide event {}`",
+                                ev.name
+                            )
+                        },
+                        |s| format!("did you mean `{s}`?"),
+                    );
                     diags.push(d.with_note(note));
                 }
                 Some(p) => {
@@ -468,7 +453,11 @@ pub fn interface(units: &[&dyn Unit], syms: &SymbolMap, diags: &mut Vec<Diagnost
     for (u, us) in syms.units.iter().enumerate() {
         for p in &us.decls.provides {
             let mut ok = true;
-            let param_ty = |q: &super::ProvideParam, result: bool, copies: &mut Vec<StructDesc>, diags: &mut Vec<Diagnostic>| -> Option<ApiType> {
+            let param_ty = |q: &super::ProvideParam,
+                            result: bool,
+                            copies: &mut Vec<StructDesc>,
+                            diags: &mut Vec<Diagnostic>|
+             -> Option<ApiType> {
                 let t = match &q.ty {
                     ProvideType::Api(ApiType::Ptr) => {
                         report(
@@ -524,7 +513,10 @@ pub fn interface(units: &[&dyn Unit], syms: &SymbolMap, diags: &mut Vec<Diagnost
                         units,
                         u,
                         q.span,
-                        format!("result `{}` of provide `{}` must be a scalar (`i32 i64 f32 f64 bool entity`), found `{t}`", q.name, p.name),
+                        format!(
+                            "result `{}` of provide `{}` must be a scalar (`i32 i64 f32 f64 bool entity`), found `{t}`",
+                            q.name, p.name
+                        ),
                         None,
                         diags,
                     );
@@ -586,10 +578,7 @@ pub fn interface(units: &[&dyn Unit], syms: &SymbolMap, diags: &mut Vec<Diagnost
                         units,
                         u,
                         p.span,
-                        format!(
-                            "provide `{}` lowers to `{lowered}`, but its function `{shown}` has `{fty}`",
-                            p.name
-                        ),
+                        format!("provide `{}` lowers to `{lowered}`, but its function `{shown}` has `{fty}`", p.name),
                         Some("`bool` is i32, `entity` and `&S` are i64, `str` and `bytes` are two i64 (pointer, length)".to_string()),
                         diags,
                     );

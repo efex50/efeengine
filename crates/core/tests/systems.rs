@@ -1,16 +1,17 @@
 //! API registration lock, system enable / run conditions, late add and remove, deferred
 //! schedule edits, and the per-mod `.efapi` fragment (docs/SYSTEMS.md, docs/MOD_LOADING.md).
+#![cfg(feature = "efa")]
 
 use std::sync::{Arc, Mutex};
 
+use efeengine_core::cache::CacheConfig;
+use efeengine_core::cache::CacheDir;
+use efeengine_core::ecs::PluginError;
+use efeengine_core::ecs::ScheduleError;
 use efeengine_core::efa::asm::MemSource;
 use efeengine_core::efevm::{ApiType, EventDesc, HostFn, HostOk, StructDesc};
-use efeengine_core::prelude::*;
-use efeengine_core::cache::{CacheConfig};
-use efeengine_core::ecs::{PluginError};
-use efeengine_core::cache::{CacheDir};
 use efeengine_core::mods::{Grant, LoadInput, ModRequest};
-use efeengine_core::ecs::{ScheduleError};
+use efeengine_core::prelude::*;
 
 fn config() -> EngineConfig {
     EngineConfig {
@@ -154,7 +155,7 @@ fn mods_register_after_the_game_started() {
 
 #[test]
 fn the_mod_fragment_equals_what_the_engine_registers() {
-    use efeengine_core::efa::mod_folder::{build_mod, BuildLimits};
+    use efeengine_core::efa::mod_folder::{BuildLimits, build_mod};
     // The fragment, from the declaration alone (no engine, no game loop).
     let built = build_mod(&fx_mod(), None, &[], &BuildLimits::default()).expect("builds");
     let frag = efeengine_core::efemod::api_fragment(&built.manifest, &built.module).expect("fragment");
@@ -253,7 +254,9 @@ fn run_if_decides_every_frame() {
     let mut e = engine();
     e.insert_resource(false);
     e.add_system(Stage::Update, push("gated")).run_if(|rc| rc.res::<bool>().is_some_and(|b| *b));
-    e.add_par_system(Stage::Update, Access::new().res_mut::<Log>(), |cx| cx.res_mut::<Log>().0.push("par")).name("par").run_if(|rc| rc.time.frame() % 2 == 0);
+    e.add_par_system(Stage::Update, Access::new().res_mut::<Log>(), |cx| cx.res_mut::<Log>().0.push("par"))
+        .name("par")
+        .run_if(|rc| rc.time.frame() % 2 == 0);
     e.run_frames(1, 0.016);
     let l = take_log(&mut e);
     assert!(!l.contains(&"gated"));
@@ -314,7 +317,10 @@ fn deferred_enable_and_par_queues_merge_in_order() {
     e.add_system(Stage::Update, push("sleeper")).name("sleeper").enabled(false);
     e.add_par_system(Stage::Update, Access::new().res_mut::<Log>(), |cx| {
         cx.commands().schedule().set_enabled("sleeper", true);
-        cx.commands().schedule().add_par_system(Stage::PostUpdate, Access::new().res_mut::<Log>(), |cx| cx.res_mut::<Log>().0.push("par-late")).name("par-late");
+        cx.commands()
+            .schedule()
+            .add_par_system(Stage::PostUpdate, Access::new().res_mut::<Log>(), |cx| cx.res_mut::<Log>().0.push("par-late"))
+            .name("par-late");
     })
     .name("waker")
     .order(-5);

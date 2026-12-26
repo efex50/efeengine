@@ -12,6 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "scripts"))
+import android  # noqa: E402  (scripts/android.py: Android APK build/run/setup)
 import remote  # noqa: E402  (scripts/remote.py: build on a remote machine over SSH)
 import web  # noqa: E402  (scripts/web.py)
 
@@ -21,12 +22,15 @@ WASM_TARGET = web.WASM_TARGET
 COLOR = sys.stdout.isatty() and (not IS_WIN or os.environ.get("WT_SESSION") or os.environ.get("ANSICON"))
 
 USAGE = """\
-Usage: build.py [--dry-run] [--no-preflight] [--remote[=HOST]] [<command> ...]
+Usage: build.py [--dry-run] [--no-preflight] [--remote[=HOST]] [--podman] [--accept-licenses] [<command> ...]
 
-  ./build.py                                  interactive: pick example, native/web, build or run
-  ./build.py run   [<example>] [native|web] [--release] [--static] [--jit] [--port N]
-  ./build.py build [<example>] [native|web] [--release] [--static] [--jit]
+  ./build.py                                  interactive: pick example, native/web/android, build or run
+  ./build.py run   [<example>] [native|web|android] [--release] [--static] [--jit] [--port N] [--abi ABI]
+  ./build.py build [<example>] [native|web|android] [--release] [--static] [--jit] [--abi ABI]
   ./build.py dist  [<example>]                web publish folder (scripts/web.py dist)
+  ./build.py android-setup [--accept-licenses]
+                                              install JDK (if missing), Android cmdline-tools, SDK 36,
+                                              build-tools 36.0.0 and NDK 28.2.13676358 (no sudo)
   ./build.py editor [<example>] [--release] [--static] [--jit]
                                               run the game with the editor link (EFE_EDITOR=1),
                                               then the editor window; they talk over a private local socket
@@ -44,6 +48,11 @@ Options:
   --jit            native only: compile the script JIT in (cargo feature efeengine-core/jit);
                    the debug menu's Scripts tab can then switch Interpreter / Auto / JIT
   --port N         web server port (default 8080)
+  --abi ABI        android ABI: arm64-v8a (default), x86_64 or all (run detects device ABI)
+  --podman         android: build inside container image localhost/efeengine-android
+                   (set EFE_CONTAINER=docker for Docker)
+  --accept-licenses
+                   android: accept Google's Android SDK licenses non-interactively
   --dry-run        print commands instead of running them
   --no-preflight   skip the SDL3 / cmake / cc checks before native builds
   --remote[=HOST]  native build/run/editor/check/test: cargo runs on a remote machine over SSH
@@ -87,6 +96,8 @@ class Ctx:
     dry = False
     preflight = True
     remote = None  # remote.Remote when --remote is given
+    podman = False
+    accept_licenses = False
 
 
 def run(cmd, **kw):
@@ -318,23 +329,64 @@ def do_web(action, ex, release, port):
         raise Fail(str(e))
 
 
+def do_android(action, ex, release, abi, use_podman, accept_licenses):
+    need_local_only(f"android {action}")
+    try:
+        if action == "build":
+            if use_podman:
+                android.build_podman(ex, release=release, abis=abi, accept_licenses=accept_licenses, dry=Ctx.dry)
+            else:
+                android.build(ex, release=release, abis=abi, dry=Ctx.dry)
+        else:
+            android.run_app(ex, release=release, abi=abi, use_podman=use_podman,
+                            accept_licenses=accept_licenses, dry=Ctx.dry)
+    except android.AndroidError as e:
+        raise Fail(str(e))
+
+
+def cmd_android_setup(a):
+    need_local_only("android-setup")
+    try:
+        android.setup(accept_licenses=a.accept_licenses or Ctx.accept_licenses, dry=Ctx.dry)
+    except android.AndroidError as e:
+        raise Fail(str(e))
+
+
 def cmd_build_run(a, action, interactive=False):
     tgt = a.target
-    if a.example in ("native", "web") and a.example not in web.list_examples():
+    if a.example in ("native", "web", "android") and a.example not in web.list_examples():
         if tgt:
             raise need_args(f"unexpected argument '{a.target}'")
         a.example, tgt = None, a.example  # "run native": example omitted
     ex = pick_example(a.example)
     if not tgt:
         if not sys.stdin.isatty():
-            raise need_args("missing target (native|web)")
-        tgt = prompt_choice(f"Run {ex} how?", ["native", "web"])
+            raise need_args("missing target (native|web|android)")
+        tgt = prompt_choice(f"Run {ex} how?", ["native", "web", "android"])
     if interactive:
         action = "run" if prompt_choice("What to do?", ["run", "build only"]) == "run" else "build"
+    use_podman = Ctx.podman or getattr(a, "podman", False)
+    accept_lic = Ctx.accept_licenses or getattr(a, "accept_licenses", False)
+    abi = getattr(a, "abi", None)
     if tgt == "web" and a.static:
         warn("--static is ignored for web")
     if tgt == "web" and getattr(a, "jit", False):
         warn("--jit is ignored for web (the browser always uses the interpreter)")
+    if tgt == "android":
+        if a.static:
+            warn("--static is ignored for android (SDL3 is built as a shared library)")
+        if getattr(a, "jit", False):
+            warn("--jit is ignored for android")
+        if getattr(a, "port", None) is not None:
+            warn("--port is ignored for android")
+        do_android(action, ex, a.release, abi, use_podman, accept_lic)
+        return
+    if abi is not None:
+        warn(f"--abi is ignored for {tgt}")
+    if use_podman:
+        warn(f"--podman is ignored for {tgt}")
+    if accept_lic:
+        warn(f"--accept-licenses is ignored for {tgt}")
     if tgt == "native" and getattr(a, "port", None) is not None:
         warn("--port is ignored for native")
     if tgt == "native":
@@ -479,6 +531,14 @@ def cmd_doctor(_a):
     else:
         miss("SDL3 dev files (not needed with --static)", "dnf install SDL3-devel / apt install libsdl3-dev / pacman -S sdl3")
     ok(f"python {sys.version.split()[0]}")
+    print("  Android (optional):")
+    for kind, msg, hint in android.doctor_lines():
+        if kind == "ok":
+            ok(msg)
+        elif kind == "miss":
+            print(f"  {paint('1;33', 'MISS')}  {msg}\n        fix: {hint}")
+        else:
+            print(f"  {paint('1;33', 'note')}  {msg}\n        fix: {hint}")
     print("All good." if not bad else "Some items are missing (see fixes above).")
 
 
@@ -558,15 +618,20 @@ def build_parser():
 
     def common(sp, run_opts):
         sp.add_argument("example", nargs="?")
-        sp.add_argument("target", nargs="?", choices=["native", "web"])
+        sp.add_argument("target", nargs="?", choices=["native", "web", "android"])
         sp.add_argument("--release", action="store_true")
         sp.add_argument("--static", action="store_true")
         sp.add_argument("--jit", action="store_true")
+        sp.add_argument("--abi", choices=["arm64-v8a", "x86_64", "all"])
+        sp.add_argument("--podman", action="store_true")
+        sp.add_argument("--accept-licenses", action="store_true")
         if run_opts:
             sp.add_argument("--port", type=int)
 
     common(sub.add_parser("run", add_help=False), True)
     common(sub.add_parser("build", add_help=False), False)
+    aset = sub.add_parser("android-setup", add_help=False)
+    aset.add_argument("--accept-licenses", action="store_true")
     d = sub.add_parser("dist", add_help=False)
     d.add_argument("example", nargs="?")
     for name in ("list", "check", "test", "doctor"):
@@ -587,13 +652,15 @@ def main(argv):
     argv = list(argv)
     Ctx.dry = "--dry-run" in argv
     Ctx.preflight = "--no-preflight" not in argv
+    Ctx.podman = "--podman" in argv
+    Ctx.accept_licenses = "--accept-licenses" in argv
     remote_host = None
     use_remote = False
     for x in argv:
         if x == "--remote" or x.startswith("--remote="):
             use_remote = True
             remote_host = x.partition("=")[2] or remote_host
-    argv = [x for x in argv if x not in ("--dry-run", "--no-preflight") and not (x == "--remote" or x.startswith("--remote="))]
+    argv = [x for x in argv if x not in ("--dry-run", "--no-preflight", "--podman", "--accept-licenses") and not (x == "--remote" or x.startswith("--remote="))]
     if use_remote:
         try:
             Ctx.remote = remote.Remote(remote_host, dry=Ctx.dry)
@@ -620,7 +687,7 @@ def main(argv):
             raise Fail(f"invalid port {a.port}")
         cmd_build_run(a, a.cmd)
     else:
-        globals()["cmd_" + a.cmd](a)
+        globals()["cmd_" + a.cmd.replace("-", "_")](a)
     return 0
 
 

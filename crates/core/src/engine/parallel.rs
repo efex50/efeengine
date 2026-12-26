@@ -20,7 +20,8 @@ use crate::engine::{
     time::Time,
     types::TypeRegistry,
 };
-use crate::thread_pool::{GLOBAL_POOL, Jobs, ThreadPoolTrait, global_pool_size, init_global_pool, set_global_pool_size};
+use crate::thread_pool::{global_pool_size, init_global_pool, set_global_pool_size};
+use efeengine_platform::thread;
 
 // ---------------------------------------------------------------------------
 // Executor
@@ -43,9 +44,14 @@ pub(crate) struct Executor {
 type PanicSlot = Mutex<Option<(usize, Box<dyn Any + Send>)>>;
 
 fn record_panic(slot: &PanicSlot, i: usize, p: Box<dyn Any + Send>) {
-    let mut s = crate::thread_pool::lock_nb(slot);
-    if s.as_ref().is_none_or(|(j, _)| i < *j) {
-        *s = Some((i, p));
+    let loser = {
+        let mut s = crate::thread_pool::lock_nb(slot);
+        if s.as_ref().is_none_or(|(j, _)| i < *j) { s.replace((i, p)).map(|(_, old)| old) } else { Some(p) }
+    };
+    // A payload's `Drop` may panic. Unwinding out of here would skip `done` or leave `run` while
+    // helpers still use the caller's tasks, so that second panic stops here.
+    if let Err(again) = catch_unwind(AssertUnwindSafe(move || drop(loser))) {
+        std::mem::forget(again);
     }
 }
 
@@ -59,9 +65,12 @@ struct Shared {
     panic: PanicSlot,
 }
 
-// SAFETY: `tasks` is dereferenced only under the claim protocol described in `Executor::run`;
-// every task it points to is `Send`, and each is touched by exactly one thread.
+// SAFETY: only the raw `tasks` pointer keeps `Shared` from being `Send`. It is dereferenced only
+// under the claim protocol described in `Executor::run`, and every task it points to is `Send`.
 unsafe impl Send for Shared {}
+// SAFETY: through `&Shared` threads see atomics, a `Mutex` of a `Send` payload, `len` (never
+// written) and `tasks`; `next` hands each slot of `tasks` to one thread only, so no two threads
+// reach the same task.
 unsafe impl Sync for Shared {}
 
 impl Shared {
@@ -76,7 +85,7 @@ impl Shared {
             // only one that ever dereferences slot `i`; `run` cannot have returned yet because
             // `done` counts this task only after it ran (see `Executor::run`).
             let task: &mut (dyn FnMut() + Send) = unsafe { &mut **self.tasks.add(i) };
-            if let Err(p) = catch_unwind(AssertUnwindSafe(|| task())) {
+            if let Err(p) = catch_unwind(AssertUnwindSafe(task)) {
                 record_panic(&self.panic, i, p);
             }
             self.done.fetch_add(1, Ordering::Release);
@@ -93,12 +102,10 @@ impl Executor {
             #[cfg(test)]
             let _g = crate::thread_pool::POOL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
             let want = threads - 1;
-            if once_cell::sync::Lazy::get(&GLOBAL_POOL).is_some() {
-                if global_pool_size() < want {
-                    set_global_pool_size(want);
-                }
-            } else {
-                init_global_pool(global_pool_size().max(want));
+            match thread::pool::global() {
+                Some(pool) if pool.size() < want => set_global_pool_size(want),
+                Some(_) => {}
+                None => init_global_pool(global_pool_size().max(want)),
             }
         }
         Self { threads, helpers: Arc::new(AtomicUsize::new(0)) }
@@ -114,7 +121,10 @@ impl Executor {
     /// (the same on the inline and the parallel path).
     pub(crate) fn run(&self, tasks: &mut [&mut (dyn FnMut() + Send)]) {
         let len = tasks.len();
-        if self.threads <= 1 || len <= 1 {
+        // Not `global_pool_size()`: that is the requested size, also when no pool could start.
+        let pool = thread::pool::global();
+        let cap = self.threads.saturating_sub(1).min(pool.map_or(0, |p| p.size()));
+        let Some(pool) = pool.filter(|_| cap > 0 && len > 1) else {
             let slot: PanicSlot = Mutex::new(None);
             for (i, t) in tasks.iter_mut().enumerate() {
                 if let Err(p) = catch_unwind(AssertUnwindSafe(|| (**t)())) {
@@ -125,56 +135,46 @@ impl Executor {
                 resume_unwind(p);
             }
             return;
-        }
-        // SAFETY (the only unsafe lifetime erasure of the scheduler): the pointer to the caller's
-        // task slice is stored as `'static` so it can sit in an `Arc` that pool jobs hold. It is
-        // sound because
+        };
+        // The only lifetime erasure of the scheduler: the pointer to the caller's task slice is
+        // stored as `'static` so it can sit in an `Arc` that pool jobs hold. The cast itself is
+        // safe; dereferencing it in `Shared::work` is sound because
         //   1. a task pointer is dereferenced only by the thread that claimed an index `i < len`
         //      through `next.fetch_add`, so each `&mut` task is used by exactly one thread;
         //   2. `run` returns (and so the borrowed slice and everything the tasks borrow stay
         //      alive) only after `done == len`, i.e. after every claimed task has finished, and
-        //      `done` is incremented (Release) only after a task ran; we read it with Acquire;
+        //      `done` is incremented (Release) only after a task ran; we read it with Acquire.
+        //      Nothing between the first helper and that wait can unwind: a task's panic is
+        //      caught in `work`, and `record_panic` does not let a panicking payload out;
         //   3. a helper that starts late, even after `run` returned, finds `next >= len` and
         //      touches only the `Arc`'d atomics, never the erased pointer;
         //   4. every task is `Send`, so running it on another thread is allowed;
         //   5. the helper counter only bounds how many helpers exist; it plays no part in the
         //      argument above.
-        let erased: *mut &'static mut (dyn FnMut() + Send) =
-            unsafe { std::mem::transmute(tasks.as_mut_ptr()) };
-        let shared = Arc::new(Shared {
-            next: AtomicUsize::new(0),
-            done: AtomicUsize::new(0),
-            len,
-            tasks: erased,
-            panic: Mutex::new(None),
-        });
-        let cap = self.threads - 1;
+        let erased = tasks.as_mut_ptr().cast::<&'static mut (dyn FnMut() + Send)>();
+        let shared = Arc::new(Shared { next: AtomicUsize::new(0), done: AtomicUsize::new(0), len, tasks: erased, panic: Mutex::new(None) });
         let want = cap.min(len - 1);
         for _ in 0..want {
             // Reserve a helper slot; if all `threads - 1` are in flight (an outer or nested run
             // holds them) the caller simply does more of the work itself.
-            let reserved = self
-                .helpers
-                .try_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < cap).then_some(n + 1))
-                .is_ok();
+            let reserved = self.helpers.try_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < cap).then_some(n + 1)).is_ok();
             if !reserved {
                 break;
             }
             let s = shared.clone();
             let inflight = self.helpers.clone();
-            GLOBAL_POOL.send_job(Jobs::Job(Box::new(move || {
+            pool.execute(move || {
                 s.work();
                 inflight.fetch_sub(1, Ordering::AcqRel);
-            })));
+            });
         }
         shared.work();
         let mut spins = 0u32;
         while shared.done.load(Ordering::Acquire) < len {
             std::hint::spin_loop();
             spins = spins.wrapping_add(1);
-            #[cfg(not(target_family = "wasm"))]
-            if spins % 64 == 0 {
-                std::thread::yield_now();
+            if spins.is_multiple_of(64) {
+                thread::yield_now();
             }
         }
         let p = crate::thread_pool::lock_nb(&shared.panic).take();
@@ -193,8 +193,7 @@ impl Executor {
                 move || f(start..end)
             })
             .collect();
-        let mut tasks: Vec<&mut (dyn FnMut() + Send)> =
-            closures.iter_mut().map(|c| c as &mut (dyn FnMut() + Send)).collect();
+        let mut tasks: Vec<&mut (dyn FnMut() + Send)> = closures.iter_mut().map(|c| c as &mut (dyn FnMut() + Send)).collect();
         self.run(&mut tasks);
     }
 }
@@ -400,14 +399,13 @@ impl<'a> ParCtx<'a> {
         let ComponentId::Rust(id) = id else { return };
         let a = self.access;
         let ok = if unique { a.write.contains(&id) } else { a.read.contains(&id) };
-        if !ok {
-            panic!(
-                "par system `{}` accesses `{}` ({}) without declaring it in its Access",
-                a.display_name(),
-                a.type_name(id),
-                if unique { "write" } else { "read" }
-            );
-        }
+        assert!(
+            ok,
+            "par system `{}` accesses `{}` ({}) without declaring it in its Access",
+            a.display_name(),
+            a.type_name(id),
+            if unique { "write" } else { "read" }
+        );
     }
 
     fn check_query<Q: Query>(&self) {
@@ -419,6 +417,11 @@ impl<'a> ParCtx<'a> {
     pub fn query<Q: Query>(&self) -> QueryBorrow<'_, Q> {
         self.check_query::<Q>();
         self.world.query::<Q>().with_ticks(self.last_run, self.this_run)
+    }
+
+    /// The non-empty archetypes' component sets, to rule a query out without running it.
+    pub(crate) fn archetypes(&self) -> impl Iterator<Item = &'a hecs::Archetype> {
+        self.world.archetypes().filter(|a| !a.is_empty())
     }
 
     /// Query one entity (checked like [`query`](Self::query)).
@@ -442,28 +445,25 @@ impl<'a> ParCtx<'a> {
     fn check_res(&self, id: TypeId, unique: bool) {
         let a = self.access;
         let ok = if unique { a.res_mut.contains(&id) } else { a.res.contains(&id) };
-        if !ok {
-            panic!(
-                "par system `{}` accesses resource `{}` ({}) without declaring it in its Access",
-                a.display_name(),
-                a.type_name(id),
-                if unique { "write" } else { "read" }
-            );
-        }
+        assert!(
+            ok,
+            "par system `{}` accesses resource `{}` ({}) without declaring it in its Access",
+            a.display_name(),
+            a.type_name(id),
+            if unique { "write" } else { "read" }
+        );
     }
 
     /// Shared borrow of resource `T`. Panics if `T` was not declared with `Access::res` (or
     /// `res_mut`) or is missing.
     pub fn res<T: Send + Sync + 'static>(&self) -> Res<'_, T> {
-        self.try_res::<T>()
-            .unwrap_or_else(|| panic!("resource `{}` is missing", std::any::type_name::<T>()))
+        self.try_res::<T>().unwrap_or_else(|| panic!("resource `{}` is missing", std::any::type_name::<T>()))
     }
 
     /// Exclusive borrow of resource `T`. Panics if `T` was not declared with `Access::res_mut`
     /// or is missing.
     pub fn res_mut<T: Send + Sync + 'static>(&self) -> ResMut<'_, T> {
-        self.try_res_mut::<T>()
-            .unwrap_or_else(|| panic!("resource `{}` is missing", std::any::type_name::<T>()))
+        self.try_res_mut::<T>().unwrap_or_else(|| panic!("resource `{}` is missing", std::any::type_name::<T>()))
     }
 
     /// Like [`res`](Self::res); `None` if the resource is missing.
@@ -516,7 +516,7 @@ impl<'a> ParCtx<'a> {
     {
         let mut q = self.query::<Q>();
         if self.exec.threads() <= 1 {
-            for item in q.iter() {
+            for item in &mut q {
                 f(item);
             }
             return;
@@ -541,14 +541,13 @@ impl<'a> ParCtx<'a> {
                 }
             })
             .collect();
-        let mut refs: Vec<&mut (dyn FnMut() + Send)> =
-            tasks.iter_mut().map(|t| t as &mut (dyn FnMut() + Send)).collect();
+        let mut refs: Vec<&mut (dyn FnMut() + Send)> = tasks.iter_mut().map(|t| t as &mut (dyn FnMut() + Send)).collect();
         self.exec.run(&mut refs);
     }
 }
 
 // Mod-defined components in parallel systems (kept apart from the rest of `ParCtx`).
-impl<'a> ParCtx<'a> {
+impl ParCtx<'_> {
     /// The bytes of the mod-defined component `type_id` of `e`. `Access` cannot declare a
     /// mod-defined component, so a parallel system may only read them, through this shared
     /// borrow of the column; hecs checks the borrow at run time and panics if another system
@@ -559,8 +558,13 @@ impl<'a> ParCtx<'a> {
 }
 
 #[cfg(test)]
+mod payload_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use efeengine_platform::thread;
+    use efeengine_platform::time::Instant;
     use std::sync::atomic::AtomicBool;
     use std::time::Duration;
 
@@ -577,16 +581,21 @@ mod tests {
     fn large_burst_completes_without_blocking() {
         let ex = Executor::new(2);
         let hits = AtomicUsize::new(0);
-        let n = 20_000;
-        let mut closures: Vec<_> = (0..n).map(|_| || { hits.fetch_add(1, Ordering::Relaxed); }).collect();
-        let mut tasks: Vec<&mut (dyn FnMut() + Send)> =
-            closures.iter_mut().map(|c| c as &mut (dyn FnMut() + Send)).collect();
-        let t = std::time::Instant::now();
-        for _ in 0..20 {
+        let (n, rounds) = if cfg!(miri) { (100, 2) } else { (20_000, 20) };
+        let mut closures: Vec<_> = (0..n)
+            .map(|_| {
+                || {
+                    hits.fetch_add(1, Ordering::Relaxed);
+                }
+            })
+            .collect();
+        let mut tasks: Vec<&mut (dyn FnMut() + Send)> = closures.iter_mut().map(|c| c as &mut (dyn FnMut() + Send)).collect();
+        let t = Instant::now();
+        for _ in 0..rounds {
             ex.run(&mut tasks);
         }
-        assert_eq!(hits.load(Ordering::Relaxed), n * 20);
-        assert!(t.elapsed() < Duration::from_secs(20));
+        assert_eq!(hits.load(Ordering::Relaxed), n * rounds);
+        assert!(cfg!(miri) || t.elapsed() < Duration::from_secs(20));
     }
 
     /// The panic slot lock is taken by the main thread while a helper may hold it: `lock_nb`
@@ -595,12 +604,18 @@ mod tests {
     fn lock_nb_spins_and_recovers_poison() {
         let m = Arc::new(Mutex::new(0u32));
         let m2 = m.clone();
+        let locked = Arc::new(AtomicBool::new(false));
+        let locked2 = locked.clone();
         let h = std::thread::spawn(move || {
             let mut g = m2.lock().unwrap();
-            std::thread::sleep(Duration::from_millis(50));
+            locked2.store(true, Ordering::Release);
+            thread::sleep(Duration::from_millis(50));
             *g = 7;
         });
-        std::thread::sleep(Duration::from_millis(10));
+        // Under load the holder may start late: lock only once it has the lock.
+        while !locked.load(Ordering::Acquire) {
+            thread::yield_now();
+        }
         assert_eq!(*crate::thread_pool::lock_nb(&m), 7);
         h.join().unwrap();
         let m3 = m.clone();
@@ -636,8 +651,10 @@ mod tests {
         let counts: Vec<AtomicUsize> = (0..n).map(|_| AtomicUsize::new(0)).collect();
         let mut closures: Vec<_> = counts
             .iter()
-            .map(|c| move || {
-                c.fetch_add(1, Ordering::SeqCst);
+            .map(|c| {
+                move || {
+                    c.fetch_add(1, Ordering::SeqCst);
+                }
             })
             .collect();
         let mut tasks: Vec<&mut (dyn FnMut() + Send)> = closures.iter_mut().map(|c| c as &mut (dyn FnMut() + Send)).collect();
@@ -658,7 +675,12 @@ mod tests {
     fn executor_runs_in_order_when_single() {
         let exec = Executor::new(1);
         let log = Mutex::new(Vec::new());
-        let mut cs: Vec<_> = (0..5).map(|i| { let log = &log; move || log.lock().unwrap().push(i) }).collect();
+        let mut cs: Vec<_> = (0..5)
+            .map(|i| {
+                let log = &log;
+                move || log.lock().unwrap().push(i)
+            })
+            .collect();
         let mut tasks: Vec<&mut (dyn FnMut() + Send)> = cs.iter_mut().map(|c| c as &mut (dyn FnMut() + Send)).collect();
         exec.run(&mut tasks);
         assert_eq!(*log.lock().unwrap(), vec![0, 1, 2, 3, 4]);
@@ -674,9 +696,7 @@ mod tests {
                     let ran = &ran;
                     move || {
                         ran.fetch_add(1, Ordering::SeqCst);
-                        if i == 3 {
-                            panic!("boom");
-                        }
+                        assert!(i != 3, "boom");
                     }
                 })
                 .collect();
@@ -695,10 +715,18 @@ mod tests {
         let exec_ref = &exec;
         let total_ref = &total;
         let mut outer: Vec<_> = (0..4)
-            .map(|_| move || {
-                let mut inner: Vec<_> = (0..4).map(|_| move || { total_ref.fetch_add(1, Ordering::SeqCst); }).collect();
-                let mut tasks: Vec<&mut (dyn FnMut() + Send)> = inner.iter_mut().map(|c| c as &mut (dyn FnMut() + Send)).collect();
-                exec_ref.run(&mut tasks);
+            .map(|_| {
+                move || {
+                    let mut inner: Vec<_> = (0..4)
+                        .map(|_| {
+                            move || {
+                                total_ref.fetch_add(1, Ordering::SeqCst);
+                            }
+                        })
+                        .collect();
+                    let mut tasks: Vec<&mut (dyn FnMut() + Send)> = inner.iter_mut().map(|c| c as &mut (dyn FnMut() + Send)).collect();
+                    exec_ref.run(&mut tasks);
+                }
             })
             .collect();
         let mut tasks: Vec<&mut (dyn FnMut() + Send)> = outer.iter_mut().map(|c| c as &mut (dyn FnMut() + Send)).collect();
@@ -716,15 +744,11 @@ mod tests {
                     move || {
                         // make the higher index panic first in time on the parallel path
                         if i == 2 {
-                            std::thread::sleep(Duration::from_millis(20));
+                            thread::sleep(Duration::from_millis(20));
                         }
                         ran.fetch_add(1, Ordering::SeqCst);
-                        if i == 2 {
-                            panic!("task two");
-                        }
-                        if i == 5 {
-                            panic!("task five");
-                        }
+                        assert!(i != 2, "task two");
+                        assert!(i != 5, "task five");
                     }
                 })
                 .collect();
@@ -757,24 +781,35 @@ mod tests {
                 let max = AtomicUsize::new(0);
                 let (exec_ref, cur_ref, max_ref) = (&exec, &cur, &max);
                 let mut outer: Vec<_> = (0..4)
-                    .map(|_| move || {
-                        let mut inner: Vec<_> = (0..4)
-                            .map(|_| move || {
-                                let now = cur_ref.fetch_add(1, Ordering::SeqCst) + 1;
-                                max_ref.fetch_max(now, Ordering::SeqCst);
-                                std::thread::sleep(Duration::from_millis(2));
-                                cur_ref.fetch_sub(1, Ordering::SeqCst);
-                            })
-                            .collect();
-                        let mut tasks: Vec<&mut (dyn FnMut() + Send)> = inner.iter_mut().map(|c| c as &mut (dyn FnMut() + Send)).collect();
-                        exec_ref.run(&mut tasks);
+                    .map(|_| {
+                        move || {
+                            let mut inner: Vec<_> = (0..4)
+                                .map(|_| {
+                                    move || {
+                                        let now = cur_ref.fetch_add(1, Ordering::SeqCst) + 1;
+                                        max_ref.fetch_max(now, Ordering::SeqCst);
+                                        thread::sleep(Duration::from_millis(2));
+                                        cur_ref.fetch_sub(1, Ordering::SeqCst);
+                                    }
+                                })
+                                .collect();
+                            let mut tasks: Vec<&mut (dyn FnMut() + Send)> =
+                                inner.iter_mut().map(|c| c as &mut (dyn FnMut() + Send)).collect();
+                            exec_ref.run(&mut tasks);
+                        }
                     })
                     .collect();
                 let mut tasks: Vec<&mut (dyn FnMut() + Send)> = outer.iter_mut().map(|c| c as &mut (dyn FnMut() + Send)).collect();
                 exec.run(&mut tasks);
                 let m = max.load(Ordering::SeqCst);
                 assert!(m <= threads, "max concurrent {m} > threads {threads}");
-                assert_eq!(exec.helpers.load(Ordering::SeqCst), 0, "all helper slots released");
+                // A helper releases its slot after its last task counted as done, so `run` may
+                // return first. A slot that is never released still fails.
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while exec.helpers.load(Ordering::SeqCst) != 0 {
+                    assert!(Instant::now() < deadline, "all helper slots released");
+                    thread::yield_now();
+                }
             }
         }
     }
@@ -798,7 +833,10 @@ mod tests {
         // a task that finishes late must still be waited for
         let exec = Executor::new(2);
         let flag = AtomicBool::new(false);
-        let mut a = || { std::thread::sleep(Duration::from_millis(30)); flag.store(true, Ordering::SeqCst); };
+        let mut a = || {
+            thread::sleep(Duration::from_millis(30));
+            flag.store(true, Ordering::SeqCst);
+        };
         let mut b = || {};
         exec.run(&mut [&mut a, &mut b]);
         assert!(flag.load(Ordering::SeqCst));
@@ -806,8 +844,12 @@ mod tests {
 
     // ---- engine-level tests (headless engine, par systems) ----
 
-    use crate::engine::{Engine, config::{EngineConfig, Threads}, schedule::Stage};
     use crate::engine::components::{Transform, Velocity};
+    use crate::engine::{
+        Engine,
+        config::{EngineConfig, Threads},
+        schedule::Stage,
+    };
 
     #[derive(Clone, Copy, Debug, PartialEq)]
     struct M0(u32);
@@ -846,7 +888,7 @@ mod tests {
         let mut e = engine(Threads::Single);
         e.world_mut().spawn((M0(1),));
         e.add_par_system(Stage::Update, Access::new().named("badquery").read::<M0>(), |cx| {
-            for m in cx.query::<&mut M0>().iter() {
+            for m in &mut cx.query::<&mut M0>() {
                 m.0 += 1;
             }
         });
@@ -906,7 +948,7 @@ mod tests {
             macro_rules! sys {
                 ($m:ident, $i:expr) => {
                     e.add_par_system(Stage::Update, Access::new().write::<$m>(), move |cx| {
-                        std::thread::sleep(Duration::from_millis(60 - 15 * $i as u64));
+                        thread::sleep(Duration::from_millis(60 - 15 * $i as u64));
                         cx.commands().spawn((Tag($i), $m($i)));
                         cx.send(Ev($i));
                     });
@@ -926,9 +968,8 @@ mod tests {
             });
             e.run_frames(2, 0.016);
             assert_eq!(*seen.lock().unwrap(), vec![0, 1, 2, 3], "event order, {threads:?}");
-            let mut tags: Vec<(u32, u32)> =
-                e.state.world.query::<(hecs::Entity, &Tag)>().iter().map(|(en, t)| (en.id(), t.0)).collect();
-            tags.sort();
+            let mut tags: Vec<(u32, u32)> = e.state.world.query::<(hecs::Entity, &Tag)>().iter().map(|(en, t)| (en.id(), t.0)).collect();
+            tags.sort_unstable();
             let tags: Vec<u32> = tags.into_iter().map(|(_, t)| t).collect();
             assert_eq!(tags.len(), 8, "two frames of four spawns");
             assert_eq!(tags[..4], [0, 1, 2, 3], "spawn order, {threads:?}");
@@ -939,14 +980,14 @@ mod tests {
     fn velocity_is_the_same_for_every_thread_count() {
         let run = |threads: Threads| -> Vec<(f32, f32, f32)> {
             let mut e = engine(threads);
-            for i in 0..5000u32 {
+            for i in 0..if cfg!(miri) { 40u32 } else { 5000 } {
                 let f = i as f32;
                 e.world_mut().spawn((
                     Transform { position: glam::Vec2::new(f, -f), ..Default::default() },
                     Velocity { linear: glam::Vec2::new(1.0 + f * 0.001, 2.0), angular: 0.1 },
                 ));
             }
-            e.run_frames(30, 1.0 / 60.0);
+            e.run_frames(if cfg!(miri) { 3 } else { 30 }, 1.0 / 60.0);
             let mut out: Vec<(u32, (f32, f32, f32))> = e
                 .state
                 .world

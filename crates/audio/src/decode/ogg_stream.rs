@@ -65,14 +65,11 @@ impl ClipData {
     /// the page's own end granule to be at or before the target (that is where it snaps); otherwise
     /// the page's start position minus the pre-roll must be. No such page: the start of the audio.
     pub(super) fn seek_start(&self, target: u64, preroll: u64, primer: bool) -> (usize, Option<u64>) {
-        let page = self.pages.iter().rev().find(|e| {
-            !e.continued
-                && if primer {
-                    e.granule.is_some_and(|g| g <= target)
-                } else {
-                    e.prev_granule + preroll <= target
-                }
-        });
+        let page = self
+            .pages
+            .iter()
+            .rev()
+            .find(|e| !e.continued && if primer { e.granule.is_some_and(|g| g <= target) } else { e.prev_granule + preroll <= target });
         match page {
             Some(e) => (e.offset, (!primer).then_some(e.prev_granule)),
             None => (self.audio_start, Some(0)),
@@ -84,10 +81,7 @@ impl ClipData {
 pub(super) struct OggClip(Arc<ClipData>);
 
 impl OggClip {
-    pub(super) fn prepare(
-        bytes: Arc<[u8]>,
-        spec: &'static CodecSpec,
-    ) -> Result<Arc<dyn PreparedClip>, DecodeError> {
+    pub(super) fn prepare(bytes: Arc<[u8]>, spec: &'static CodecSpec) -> Result<Arc<dyn PreparedClip>, DecodeError> {
         Ok(Arc::new(Self::build(bytes, spec)?))
     }
 
@@ -105,15 +99,12 @@ impl OggClip {
         let mut reader = PacketReader::new();
         let mut headers = Vec::with_capacity(spec.header_packets);
         for _ in 0..spec.header_packets {
-            let packet = reader
-                .next_packet(&bytes)
-                .ok_or_else(|| DecodeError::Malformed("truncated headers".into()))?;
+            let packet = reader.next_packet(&bytes).ok_or_else(|| DecodeError::Malformed("truncated headers".into()))?;
             headers.push(packet.data);
         }
         // Headers must end on a page boundary (Ogg mapping rule); anything else is not a stream we know.
         let serial = reader.serial().filter(|_| reader.at_page_boundary());
-        let serial =
-            serial.ok_or_else(|| DecodeError::Malformed("audio data on a header page".into()))?;
+        let serial = serial.ok_or_else(|| DecodeError::Malformed("audio data on a header page".into()))?;
         let (sample_rate, channels, pre_skip) = match &spec.build {
             CodecBuild::Sync(build) => {
                 let c = build(&headers)?;
@@ -125,29 +116,13 @@ impl OggClip {
             }
         };
         if channels == 0 || sample_rate == 0 {
-            return Err(DecodeError::Unsupported(
-                "zero channels or sample rate".into(),
-            ));
+            return Err(DecodeError::Unsupported("zero channels or sample rate".into()));
         }
         let audio_start = reader.offset();
         let pages = index_pages(&bytes, serial, audio_start);
         let end = pages.iter().rev().find_map(|p| p.granule).unwrap_or(0);
-        let info = ClipInfo {
-            sample_rate,
-            channels,
-            len_frames: Some(end.saturating_sub(pre_skip)),
-        };
-        Ok(OggClip(Arc::new(ClipData {
-            spec,
-            bytes,
-            serial,
-            headers,
-            pages,
-            audio_start,
-            end,
-            pre_skip,
-            info,
-        })))
+        let info = ClipInfo { sample_rate, channels, len_frames: Some(end.saturating_sub(pre_skip)) };
+        Ok(OggClip(Arc::new(ClipData { spec, bytes, serial, headers, pages, audio_start, end, pre_skip, info })))
     }
 }
 
@@ -228,9 +203,7 @@ impl OggStream {
         let (lo, hi) = (start.max(self.skip_until), stop.min(self.clip.end));
         if lo < hi {
             let ch = self.channels;
-            self.pending.extend_from_slice(
-                &self.scratch[(lo - start) as usize * ch..(hi - start) as usize * ch],
-            );
+            self.pending.extend_from_slice(&self.scratch[(lo - start) as usize * ch..(hi - start) as usize * ch]);
         }
         self.pos = Some(stop);
         self.eof |= stop >= self.clip.end;
@@ -270,16 +243,11 @@ impl PcmStream for OggStream {
                 continue;
             }
             let n = ((self.pending.len() - self.pending_at) / ch).min(want - done);
-            out[done * ch..(done + n) * ch]
-                .copy_from_slice(&self.pending[self.pending_at..self.pending_at + n * ch]);
+            out[done * ch..(done + n) * ch].copy_from_slice(&self.pending[self.pending_at..self.pending_at + n * ch]);
             self.pending_at += n * ch;
             done += n;
         }
-        Ok(if done > 0 {
-            ReadStatus::Frames(done)
-        } else {
-            ReadStatus::End
-        })
+        Ok(if done > 0 { ReadStatus::Frames(done) } else { ReadStatus::End })
     }
 
     fn seek(&mut self, frame: u64) -> Result<(), DecodeError> {

@@ -52,10 +52,7 @@ fn folder_name(dir: &Path) -> String {
 /// Packs `mods` in passes against `game` and the fragments of the mods packed before them.
 /// Returns the packed mods (folder, result) and the last error of each mod that could not be
 /// packed (by folder name).
-fn pack_loop(
-    game: efescript::pack::ApiIndex,
-    mods: &[PathBuf],
-) -> (Vec<(PathBuf, efescript::pack::Packed)>, BTreeMap<String, String>) {
+fn pack_loop(game: efescript::pack::ApiIndex, mods: &[PathBuf]) -> (Vec<(PathBuf, efescript::pack::Packed)>, BTreeMap<String, String>) {
     let mut indices = vec![game];
     let mut done: Vec<(PathBuf, efescript::pack::Packed)> = vec![];
     let mut last_err: BTreeMap<String, String> = BTreeMap::new();
@@ -232,11 +229,7 @@ pub fn install_native(project: &Project, ex: &Example, index: &Path, dest: &Path
     }
     if !mods.is_empty() {
         if !index.is_file() {
-            bail!(
-                "the mods of {} are packed against the game's API index, which is missing: {}",
-                ex.dir,
-                index.display()
-            );
+            bail!("the mods of {} are packed against the game's API index, which is missing: {}", ex.dir, index.display());
         }
         step(format!("checking {} mod(s) of {}", mods.len(), ex.dir));
         pack_all(index, &mods, &project.target_dir.join("mods").join(&ex.dir))?;
@@ -277,9 +270,7 @@ fn copy_dir(from: &Path, to: &Path) -> Result<()> {
 }
 
 /// For `dist` (web): packs the mods of `ex` against the game index at `index` and copies
-/// the packages into `dest`, plus `dest/index.txt` (the copied file names, sorted, one per line:
-/// the web build downloads that list and then each package). Does nothing when the example has no
-/// mods.
+/// the packages into `dest`. Does nothing when the example has no mods.
 pub fn pack_into(project: &Project, ex: &Example, index: &Path, dest: &Path) -> Result<()> {
     let mods = mod_folders(ex)?;
     if mods.is_empty() {
@@ -290,27 +281,17 @@ pub fn pack_into(project: &Project, ex: &Example, index: &Path, dest: &Path) -> 
         return Ok(());
     }
     if !index.is_file() {
-        bail!(
-            "the mods of {} are packed against the game's API index, which is missing: {}",
-            ex.dir,
-            index.display()
-        );
+        bail!("the mods of {} are packed against the game's API index, which is missing: {}", ex.dir, index.display());
     }
     step(format!("packing {} mod(s) of {}", mods.len(), ex.dir));
     let out = project.target_dir.join("mods").join(&ex.dir);
     let written = pack_all(index, &mods, &out)?;
     std::fs::create_dir_all(dest).with_context(|| format!("creating {}", dest.display()))?;
-    let mut names = Vec::new();
     for p in written {
         let name = p.file_name().unwrap_or_default();
         let to = dest.join(name);
         std::fs::copy(&p, &to).with_context(|| format!("copying to {}", to.display()))?;
-        names.push(name.to_string_lossy().into_owned());
     }
-    names.sort();
-    let index_txt = dest.join("index.txt");
-    std::fs::write(&index_txt, names.iter().map(|n| format!("{n}\n")).collect::<String>())
-        .with_context(|| format!("writing {}", index_txt.display()))?;
     println!("mod packages: {}", dest.display());
     Ok(())
 }

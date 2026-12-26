@@ -12,7 +12,7 @@ Display-only world-space UI for efeengine: text, rectangles, bars, sprites, and 
 | Used by | `examples/coin_dash`, `examples/coin_dash_wasm` |
 | Features | none |
 | Targets | native (wgpu and SDL modes) and `wasm32-unknown-unknown` |
-| Tests | unit tests in `src/draw.rs` (4: camera projection, `approach`, text measurement and container stacking) |
+| Tests | unit tests in `src/draw.rs` (4: camera projection, `approach`, text measurement and container stacking); `src/frame_tests.rs` (label over its sprite within one headless frame) |
 
 ## Layout
 ```text
@@ -22,13 +22,14 @@ crates/world-ui
 └── src
     ├── lib.rs         WorldUiPlugin, module list, and public re-exports of components
     ├── components.rs  Anchor, Anchor2D, Color, Text2D, Rect2D, Bar2D, Sprite2D, Container2D, Floating2D
-    ├── extract.rs     PostUpdate extraction system: animates Bar2D/Floating2D, despawns expired floats, builds Snapshot
+    ├── extract.rs     PostUpdate: animates Bar2D/Floating2D, despawns expired floats; RenderExtract: builds Snapshot
+    ├── frame_tests.rs label position against sprite position in the same frame
     └── draw.rs        WorldUiOverlay (Draw2DOverlay): projects anchors, measures/caches text, paints items via Draw2D
 ```
 
 ## Public API & Architecture
 
-- **Plugin (`lib.rs`)**: `WorldUiPlugin` (`"efeengine-world-ui"`) shares an `Rc<RefCell<extract::Snapshot>>` between a `Stage::PostUpdate` extraction system (`extract::run`) and a world overlay (`draw::WorldUiOverlay`, registered with `engine.add_world_overlay`).
+- **Plugin (`lib.rs`)**: `WorldUiPlugin` (`"efeengine-world-ui"`) shares an `Rc<RefCell<extract::Snapshot>>` between a `Stage::RenderExtract` extraction system (`extract::run`, `order::LATE`; `extract::animate` runs in `PostUpdate`) and a world overlay (`draw::WorldUiOverlay`, registered with `engine.add_world_overlay`).
 - **Components (`components.rs`)**:
   - `Anchor` (`Entity(Entity)` | `Point(Vec2)`) and `Anchor2D { target, offset }` (root marker; `offset` in logical pixels, +y down).
   - `Text2D { text, size, color, bold }` (single-line text shaped with bundled Inter; `size` in logical px).
@@ -38,7 +39,7 @@ crates/world-ui
   - `Container2D { children: Vec<Entity>, vertical, gap, padding, background }` (stacks child entities; listed children are drawn by the container and skipped as standalone roots even if they carry `Anchor2D`).
   - `Floating2D { rise, life, age }` (moves a root's `Anchor2D::offset.y` upward at `rise` px/s, fades alpha to 0 over `life` s, and despawns the entity when `age >= life`).
 - **Extraction (`extract.rs`)**:
-  - Runs in `PostUpdate` so transforms are up to date. Advances `Bar2D` (`shown` at `speed`, `ghost` at `0.5 * speed` via `approach`) and `Floating2D`, queues `cx.commands.despawn` for expired floats, collects active orthographic cameras (`Camera::ORTHOGRAPHIC`, `active != 0`, lowest entity id per target window) into `Snapshot::cameras`, and copies root elements (up to container nesting depth 16) into `Snapshot::roots` with no world borrows held for rendering.
+  - `run` must come after transform propagation and everything that adjusts `GlobalTransform` after it (network smoothing), which is why it is not in `PostUpdate`; cameras come from the frame's `RenderFrame`. `animate` advances `Bar2D` (`shown` at `speed`, `ghost` at `0.5 * speed` via `approach`) and `Floating2D`, and queues `cx.commands.despawn` for expired floats. `run` copies the 2D camera of each window into `Snapshot::cameras`, and root elements (up to container nesting depth 16) into `Snapshot::roots` with no world borrows held for rendering.
 - **Rendering (`draw.rs`)**:
   - `WorldUiOverlay::render` looks up the `CamView` for `cx.window`, projects each root's world position with `to_screen` (centering camera position, rotating by `-cam.rotation`, flipping +y up to screen +y down, scaling by `cam.zoom`), adds `root.offset`, centers the measured element size, culls off-viewport roots, and paints via `Draw2D` (`TextSystem`, `TextCell` cache keyed by `Entity`, `Mesh` with `feather = !cx.integer_vertices`, and `out.quad`).
   - Uploads the per-window glyph atlas texture (`OVERLAY_TEXTURE_BASE + 0x100 + cx.window`, above the fallback UI's atlas ids) whenever `TextSystem::atlas.take_image()` returns `Some`.

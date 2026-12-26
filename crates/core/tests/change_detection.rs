@@ -3,11 +3,11 @@
 
 use std::sync::{Arc, Mutex};
 
+use efeengine_core::ecs::entity_to_bits;
 use efeengine_core::efevm::ValType::F32;
 use efeengine_core::efevm::*;
 use efeengine_core::prelude::*;
-use efeengine_core::scripting::{LogLevel};
-use efeengine_core::ecs::{entity_to_bits};
+use efeengine_core::scripting::LogLevel;
 
 #[script_component]
 #[derive(Debug, Default, PartialEq)]
@@ -86,7 +86,7 @@ fn ctx_ticks_and_changed_helper() {
         if n == 1 {
             // writing through the ctx query stamps this system's own tick, which its next run
             // does not count as new (a system never sees its own writes as changes)
-            for h in cx.query::<&mut Hp>().iter() {
+            for h in &mut cx.query::<&mut Hp>() {
                 h.v = 1.0;
             }
         }
@@ -131,7 +131,7 @@ fn par_writer_then_par_reader_in_a_later_batch() {
         });
         // unrelated par system in the same batch as the writer
         e.add_par_system(Stage::Update, Access::new().named("other").write::<Transform>(), |cx| {
-            for t in cx.query::<&mut Transform>().iter() {
+            for t in &mut cx.query::<&mut Transform>() {
                 t.position.x += 1.0;
             }
         });

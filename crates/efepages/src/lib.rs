@@ -2,86 +2,85 @@ pub mod page;
 pub mod vars;
 
 #[cfg(test)]
-mod tests{
-    use crate::{page::{MaxPagesError, Page}, vars::PAGE_SIZE};
+mod tests {
+    use crate::{
+        page::{MaxPagesError, Page},
+        vars::PAGE_SIZE,
+    };
     #[test]
-    fn paget1(){
+    fn paget1() {
         let mut p = Page::default();
-        p.page.insert(10, vec![12,32,32,3]);
-        p.page.insert(15, vec![12,32,32,3]);
-        p.page.insert(usize::MAX, vec![12,32,32,3]);
-        println!("{:?}",p)
+        p.page.insert(10, vec![12, 32, 32, 3]);
+        p.page.insert(15, vec![12, 32, 32, 3]);
+        p.page.insert(usize::MAX, vec![12, 32, 32, 3]);
+        println!("{:?}", p)
     }
     #[test]
-    fn pt2(){
-        println!("{}",1025 % PAGE_SIZE)
+    fn pt2() {
+        println!("{}", 1025 % PAGE_SIZE)
     }
     #[test]
-    fn pt3(){
+    fn pt3() {
         let mut page = Page::default();
-        page.write(24, vec![20;10000]).unwrap();
-        println!("{:?}",page);
-        println!("{:?}",page.page.get(&0).unwrap().len());
+        page.write(24, vec![20; 10000]).unwrap();
+        println!("{:?}", page);
+        println!("{:?}", page.page.get(&0).unwrap().len());
     }
     #[test]
-    fn pt4(){
-        let a = vec![20;200];
+    fn pt4() {
+        let a = vec![20; 200];
         let b = a[0..20].to_vec();
-        println!("{:?}",b[19]);
-        println!("len {}",b.len())
-        
+        println!("{:?}", b[19]);
+        println!("len {}", b.len())
     }
 
     #[test]
-    fn pt5(){
+    fn pt5() {
         let mut p = Page::default();
-        p.write(2481152 - 100, vec![10;100]).unwrap();
-        println!("{:?}",p);
-
+        p.write(2481152 - 100, vec![10; 100]).unwrap();
+        println!("{:?}", p);
     }
 
     #[test]
-    fn pt6(){
+    fn pt6() {
         let p = Page::default();
         let r = p.read(1000, 24);
-        println!("{:?}",r);
+        println!("{:?}", r);
     }
     #[test]
-    fn pt7(){
-        let mut p = Page::default(); 
-        p.write(250, vec![31;500]).unwrap();
+    fn pt7() {
+        let mut p = Page::default();
+        p.write(250, vec![31; 500]).unwrap();
         let r = p.read(730, 24);
-        println!("{:?}",r);
+        println!("{:?}", r);
     }
 
     #[test]
-    fn pt8(){
+    fn pt8() {
         let mut p = Page::default();
         let len = 2400;
-        p.write(250, vec![31;50000]).unwrap();
+        p.write(250, vec![31; 50000]).unwrap();
         let r = p.read(1000, len);
-        println!("{:?}",r);
-        assert_eq!(r.len() , len);
-
+        println!("{:?}", r);
+        assert_eq!(r.len(), len);
     }
 
     #[test]
-    fn pt9(){
+    fn pt9() {
         let mut p = Page::default();
-        p.write(0, vec![10;10]).unwrap();
+        p.write(0, vec![10; 10]).unwrap();
 
-        p.write(5, vec![11;10]).unwrap();
-        println!("{:?}",p)
+        p.write(5, vec![11; 10]).unwrap();
+        println!("{:?}", p)
     }
 
     #[test]
-    fn malloc(){
+    fn malloc() {
         let mut p = Page::default();
-        p.write(0, vec![10;100]).unwrap();
+        p.write(0, vec![10; 100]).unwrap();
         dbg!("OK!");
-        p.write(18446744073709550592 - 200, vec![255;200]).unwrap();
-        println!("{:?}",p);
-
+        p.write(18446744073709550592 - 200, vec![255; 200]).unwrap();
+        println!("{:?}", p);
     }
 
     #[test]
@@ -264,7 +263,7 @@ mod tests{
         // Unaligned start, exact page-boundary end spanning 5 pages.
         let start2 = 100;
         let len2 = 5 * PAGE_SIZE - start2;
-        let pattern2: Vec<u8> = (0..len2).map(|i| ((i as u8) ^ 0x5a) as u8).collect();
+        let pattern2: Vec<u8> = (0..len2).map(|i| (i as u8) ^ 0x5a).collect();
         p.write(start2, pattern2.clone()).unwrap();
         assert_eq!(p.read(start2, len2), pattern2);
     }
@@ -311,5 +310,11 @@ mod tests{
         p.set_max_pages(Some(0));
         assert_eq!(p.write(0, vec![1; 1]), Err(MaxPagesError));
         assert!(p.page.is_empty());
+    }
+
+    #[test]
+    #[should_panic(expected = "page size must not be 0")]
+    fn test_n_zero_pagesize_is_refused_at_construction() {
+        let _ = Page::new_with_custom_pagesize(0);
     }
 }

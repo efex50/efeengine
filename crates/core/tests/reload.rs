@@ -1,22 +1,25 @@
 //! Mod reload and unload: content hashes and `AlreadyLoaded`, `reload_mod` (unchanged,
 //! changed, cascading to dependents, failing with a restore), `reload_mods` over sources and
 //! `unload_mods`. Headless; the script cache is off.
+#![cfg(feature = "efa")]
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use efeengine_core::cache::CacheConfig;
+use efeengine_core::cache::CacheDir;
+use efeengine_core::ecs::Resources;
 use efeengine_core::efa::asm::MemSource;
 use efeengine_core::efa::mod_folder::{BuildLimits, build_mod};
 use efeengine_core::efemod::{Manifest, Package};
 use efeengine_core::efevm::{ApiType, HostFn, HostOk};
+use efeengine_core::mods::{
+    AssetHandler, Grant, LoadError, LoadInput, Loaded, ModBody, ModError, ModItem, ModRequest, ModSource, Reloaded,
+};
 use efeengine_core::prelude::*;
-use efeengine_core::cache::{CacheConfig};
-use efeengine_core::ecs::{Resources};
-use efeengine_core::mods::{AssetHandler, Grant, LoadError, LoadInput, Loaded, ModBody, ModError, ModItem, ModRequest, ModSource, Reloaded};
-use efeengine_core::cache::{CacheDir};
-use efeengine_core::scripting::{ModuleId};
+use efeengine_core::scripting::ModuleId;
 
 type Reports = Arc<Mutex<Vec<i64>>>;
 
@@ -92,9 +95,15 @@ fn efmod_of(e: &Engine, files: &MemSource) -> Vec<u8> {
 /// `app` depends on it and reports `twice(21)` from `init`.
 fn base(version: u32) -> MemSource {
     let body = match version {
-        1 => "fn twice(x: i64) -> i64 {\n    reg r\n    i64.add r, x, x\n    ret r\n}\nprovide twice(x: i64) -> (r: i64) = twice, \"Double x.\"\n",
-        2 => "fn twice(x: i64) -> i64 {\n    reg t, r\n    i64.add t, x, x\n    i64.add r, t, x\n    ret r\n}\nprovide twice(x: i64) -> (r: i64) = twice, \"Triple x.\"\n",
-        _ => "fn twice(x: i64, y: i64) -> i64 {\n    reg r\n    i64.add r, x, y\n    ret r\n}\nprovide twice(x: i64, y: i64) -> (r: i64) = twice, \"Add.\"\n",
+        1 => {
+            "fn twice(x: i64) -> i64 {\n    reg r\n    i64.add r, x, x\n    ret r\n}\nprovide twice(x: i64) -> (r: i64) = twice, \"Double x.\"\n"
+        }
+        2 => {
+            "fn twice(x: i64) -> i64 {\n    reg t, r\n    i64.add t, x, x\n    i64.add r, t, x\n    ret r\n}\nprovide twice(x: i64) -> (r: i64) = twice, \"Triple x.\"\n"
+        }
+        _ => {
+            "fn twice(x: i64, y: i64) -> i64 {\n    reg r\n    i64.add r, x, y\n    ret r\n}\nprovide twice(x: i64, y: i64) -> (r: i64) = twice, \"Add.\"\n"
+        }
     };
     MemSource::new().with("mod.toml", &toml("base", "")).with("src/main.efa", body)
 }
@@ -115,7 +124,10 @@ fn loading_a_loaded_mod_is_already_loaded() {
     assert_eq!(info.source, "pk.efmod");
 
     let err = mod_err(e.load_input(LoadInput::Package { label: "pk.efmod", bytes: &pkg }).unwrap_err());
-    assert!(matches!(err, ModError::AlreadyLoaded { ref id, module, same_contents: true } if id == "pk" && module == info_id(&e, "pk")), "{err:?}");
+    assert!(
+        matches!(err, ModError::AlreadyLoaded { ref id, module, same_contents: true } if id == "pk" && module == info_id(&e, "pk")),
+        "{err:?}"
+    );
     assert_eq!(err.to_string(), "mod `pk` is already loaded");
 
     let other = efmod_of(&e, &reporter("pk", 2));
@@ -156,7 +168,13 @@ impl Shared {
 impl ModSource for Shared {
     fn list(&mut self) -> Vec<ModItem> {
         let map = self.0.lock().unwrap();
-        map.iter().map(|(l, f)| ModItem { label: l.clone(), body: ModBody::Folder { files: Box::new(f.clone()), assets: Vec::new() } }).collect()
+        map.iter()
+            .map(|(l, f)| ModItem {
+                label: l.clone(),
+                body: ModBody::Folder { files: Box::new(f.clone()), assets: Vec::new() },
+                user_provided: false,
+            })
+            .collect()
     }
 }
 
@@ -321,7 +339,10 @@ fn a_failed_reload_restores_the_previous_version() {
 
     // and the engine still reloads fine afterwards
     let (b2, assets) = with_asset(base(2));
-    assert!(matches!(e.reload_mod_input(LoadInput::Folder { label: "f", files: &b2, assets: &assets }).unwrap(), Reloaded::Replaced { .. }));
+    assert!(matches!(
+        e.reload_mod_input(LoadInput::Folder { label: "f", files: &b2, assets: &assets }).unwrap(),
+        Reloaded::Replaced { .. }
+    ));
     assert_eq!(take(&got), [63]);
 }
 
@@ -366,7 +387,7 @@ fn reload_mods_picks_up_added_changed_and_removed_mods() {
     assert_eq!(r.skipped.iter().map(|(l, _)| l.as_str()).collect::<Vec<_>>(), ["same"]);
     assert_eq!(r.unloaded, ["b"]);
     let mut ran = take(&got);
-    ran.sort();
+    ran.sort_unstable();
     assert_eq!(ran, [4, 10], "only the new and the changed mods ran");
     assert!(!e.scripting().is_loaded(a_old) && !e.scripting().is_loaded(b_old));
     assert!(e.scripting().module_id("b").is_none());

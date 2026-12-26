@@ -68,13 +68,7 @@ fn ft(p: &[ValType], r: &[ValType]) -> FuncType {
 }
 
 fn func(name: &str, public: bool, export: bool) -> FuncDecl {
-    FuncDecl {
-        name: name.into(),
-        ty: ft(&[], &[]),
-        public,
-        export: export.then(|| name.to_string()),
-        span: Span::new(3, 1, 1),
-    }
+    FuncDecl { name: name.into(), ty: ft(&[], &[]), public, export: export.then(|| name.to_string()), span: Span::new(3, 1, 1) }
 }
 
 fn import(ns: &str, name: &str, ty: FuncType) -> ImportDecl {
@@ -107,14 +101,28 @@ fn layout_numbers_everything_in_unit_order() {
         imports: vec![import("std", "println", pr.clone())],
         funcs: vec![func("main", true, true), func("helper", false, false)],
         data: vec![data("msg", 3)],
-        globals: vec![GlobalDecl { name: "g".into(), ty: ValType::I64, mutable: true, public: false, export: None, span: Span::new(4, 1, 1) }],
+        globals: vec![GlobalDecl {
+            name: "g".into(),
+            ty: ValType::I64,
+            mutable: true,
+            public: false,
+            export: None,
+            span: Span::new(4, 1, 1),
+        }],
         ..Decls::default()
     };
     let b = Decls {
         imports: vec![import("std", "print_i64", ft(&[ValType::I64], &[])), import("std", "println", pr)],
         funcs: vec![func("square", true, false)],
         data: vec![data("buf", 100), data("x", 1)],
-        globals: vec![GlobalDecl { name: "h".into(), ty: ValType::I32, mutable: false, public: true, export: None, span: Span::new(4, 1, 1) }],
+        globals: vec![GlobalDecl {
+            name: "h".into(),
+            ty: ValType::I32,
+            mutable: false,
+            public: true,
+            export: None,
+            span: Span::new(4, 1, 1),
+        }],
         ..Decls::default()
     };
     let (syms, diags) = lay(&mut [unit("a.efa", "", a), unit("b.efa", "b", b)]);
@@ -147,10 +155,7 @@ fn lookup_respects_visibility() {
     };
     let (syms, _) = lay(&mut [unit("a.efa", "", a), unit("b.efa", "b", b)]);
     assert!(matches!(syms.lookup(0, 1, Space::Func, "open"), Ok(Symbol::Func { index: 1, .. })));
-    assert_eq!(
-        syms.lookup(0, 1, Space::Func, "closed"),
-        Err(LookupError::Private { file: "b.efa".into(), span: Span::new(3, 1, 1) })
-    );
+    assert_eq!(syms.lookup(0, 1, Space::Func, "closed"), Err(LookupError::Private { file: "b.efa".into(), span: Span::new(3, 1, 1) }));
     // Within the unit, private items are found.
     assert!(syms.lookup(1, 1, Space::Func, "closed").is_ok());
     assert!(matches!(syms.lookup(0, 1, Space::Value, "d.len"), Err(LookupError::Private { .. })));

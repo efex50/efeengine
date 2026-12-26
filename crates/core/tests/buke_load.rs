@@ -80,10 +80,8 @@ fn big_budget(e: &mut Engine, id: ModuleId) {
 #[test]
 fn load_input_buke_runs_init_and_frame_and_logs() {
     let mut e = engine();
-    let files = MemSource::new().with(
-        "main.buke",
-        "var n := 0\nfunc init():\n    print(\"hello\")\nfunc frame(dt: float):\n    n += 1\n    print(n)\n",
-    );
+    let files = MemSource::new()
+        .with("main.buke", "var n := 0\nfunc init():\n    print(\"hello\")\nfunc frame(dt: float):\n    n += 1\n    print(n)\n");
     let loaded = e.load_input(LoadInput::Buke { name: "game", files: &files, root: "main.buke" }).unwrap_or_else(|err| panic!("{err}"));
     let Loaded::Module(id) = loaded else { panic!("a game module, got {loaded:?}") };
     assert_eq!(e.scripting().module_id("game"), Some(id));

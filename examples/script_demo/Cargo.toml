@@ -1,6 +1,7 @@
 [package]
 name = "script_demo"
 version = "0.1.0"
+publish = false
 edition = "2024"
 
 [lib]
@@ -34,3 +35,8 @@ toml = "1"
 # Run the scripts on the Cranelift JIT (native only): `cargo run -p script_demo --features jit`
 jit = ["efeengine-core/jit"]
 wasm-mods = ["efeengine-core/wasm-mods"]
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"

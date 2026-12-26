@@ -21,9 +21,7 @@ pub use error::{Loc, TranslateError};
 
 use abi::{Rec, wasm_lower};
 use efevm::api::StructDesc;
-use efevm::{
-    ApiIndex, ApiType, FuncType, Interface, LoadError, Module, ModuleBuilder, Param, Provide, ProvidedEvent, ValType,
-};
+use efevm::{ApiIndex, ApiType, FuncType, Interface, LoadError, Module, ModuleBuilder, Param, Provide, ProvidedEvent, ValType};
 use func::{Ctx, Emit, EvKind, Host, Init, lower_host, translate_body};
 use parse::{Parsed, WExport};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -85,7 +83,13 @@ fn validate(wasm: &[u8]) -> Result<(), TranslateError> {
     // Only the features the subset uses. Unsupported constructs have already been rejected by
     // `parse` and `scan_body` with errors that name them.
     use wasmparser::WasmFeatures as F;
-    let features = F::MUTABLE_GLOBAL | F::SATURATING_FLOAT_TO_INT | F::SIGN_EXTENSION | F::REFERENCE_TYPES | F::MULTI_VALUE | F::BULK_MEMORY | F::FLOATS;
+    let features = F::MUTABLE_GLOBAL
+        | F::SATURATING_FLOAT_TO_INT
+        | F::SIGN_EXTENSION
+        | F::REFERENCE_TYPES
+        | F::MULTI_VALUE
+        | F::BULK_MEMORY
+        | F::FLOATS;
     let mut v = wasmparser::Validator::new_with_features(features);
     v.validate_all(wasm).map(|_| ()).map_err(|e| parse::invalid(e.offset(), e.message()))
 }
@@ -111,7 +115,10 @@ pub fn translate(wasm: &[u8], index: &ApiIndex, opts: &TranslateOptions) -> Resu
     let mut module_hash = None;
     for s in &p.api_sections {
         let Ok(b) = <[u8; 8]>::try_from(*s) else {
-            return Err(TranslateError::Section { section: "efe.api", message: format!("expected 8 bytes (the index hash), found {}", s.len()) });
+            return Err(TranslateError::Section {
+                section: "efe.api",
+                message: format!("expected 8 bytes (the index hash), found {}", s.len()),
+            });
         };
         let h = u64::from_le_bytes(b);
         if module_hash.is_some_and(|m| m != h) {
@@ -122,7 +129,10 @@ pub fn translate(wasm: &[u8], index: &ApiIndex, opts: &TranslateOptions) -> Resu
     match module_hash {
         Some(h) if h != index_hash => return Err(TranslateError::ApiHash { module: h, index: index_hash }),
         None if opts.require_efe_api => {
-            return Err(TranslateError::Section { section: "efe.api", message: "missing (the module was not built against an API index)".into() });
+            return Err(TranslateError::Section {
+                section: "efe.api",
+                message: "missing (the module was not built against an API index)".into(),
+            });
         }
         _ => {}
     }
@@ -135,16 +145,22 @@ pub fn translate(wasm: &[u8], index: &ApiIndex, opts: &TranslateOptions) -> Resu
     let mut event_set: BTreeSet<(String, String)> = BTreeSet::new();
     for imp in &p.imports {
         let bad = |message: String| TranslateError::Import { module: imp.module.clone(), name: imp.name.clone(), message };
-        let Some((ns, ver)) = imp.module.rsplit_once('@').filter(|(_, v)| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit())).and_then(|(n, v)| Some((n, v.parse::<u32>().ok()?))) else {
+        let Some((ns, ver)) = imp
+            .module
+            .rsplit_once('@')
+            .filter(|(_, v)| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|(n, v)| Some((n, v.parse::<u32>().ok()?)))
+        else {
             return Err(bad("the import module is not of the form `<namespace>@<version>` (the guest ABI)".into()));
         };
         if index.namespace(ns).is_none() {
             return Err(TranslateError::UnknownNamespace { namespace: ns.to_string(), module: imp.module.clone() });
         }
         if let Some(prev) = versions.insert(ns.to_string(), ver)
-            && prev != ver {
-                return Err(bad(format!("namespace `{ns}` is imported both as version {prev} and {ver}")));
-            }
+            && prev != ver
+        {
+            return Err(bad(format!("namespace `{ns}` is imported both as version {prev} and {ver}")));
+        }
         let wasm_ty = &p.types[imp.type_idx as usize];
         if let Some((ev, kind)) = imp.name.rsplit_once('.') {
             let Some(e) = index.event(ns, ev) else {
@@ -205,9 +221,10 @@ pub fn translate(wasm: &[u8], index: &ApiIndex, opts: &TranslateOptions) -> Resu
         ev_fn[k] = Some(idx);
     }
     if !events.is_empty()
-        && let Some(n) = index.namespace("engine.events") {
-            versions.entry("engine.events".to_string()).or_insert(n.version);
-        }
+        && let Some(n) = index.namespace("engine.events")
+    {
+        versions.entry("engine.events".to_string()).or_insert(n.version);
+    }
     let hosts: Vec<Host> = pending
         .into_iter()
         .map(|x| match x {
@@ -270,14 +287,14 @@ pub fn translate(wasm: &[u8], index: &ApiIndex, opts: &TranslateOptions) -> Resu
     let init = if init_funcs.is_empty() {
         None
     } else {
-        Some(Init { global: p.globals.len() as u32, target_funcs: init_funcs.clone(), targets: init_funcs.iter().map(|f| efunc_defined(*f)).collect() })
+        Some(Init {
+            global: p.globals.len() as u32,
+            target_funcs: init_funcs.clone(),
+            targets: init_funcs.iter().map(|f| efunc_defined(*f)).collect(),
+        })
     };
     let prologue: HashSet<u32> = if init.is_some() {
-        p.exports
-            .iter()
-            .filter_map(|(_, e)| if let WExport::Func(f) = e { Some(*f) } else { None })
-            .filter(|f| *f >= nimports)
-            .collect()
+        p.exports.iter().filter_map(|(_, e)| if let WExport::Func(f) = e { Some(*f) } else { None }).filter(|f| *f >= nimports).collect()
     } else {
         HashSet::new()
     };
@@ -293,10 +310,10 @@ pub fn translate(wasm: &[u8], index: &ApiIndex, opts: &TranslateOptions) -> Resu
         let payload = match &e.payload {
             None => None,
             Some(s) => {
-                let size = index
-                    .struct_type(s)
-                    .map(|d| d.size)
-                    .ok_or_else(|| TranslateError::Provide { name: format!("{ns}.{name}"), message: format!("payload struct `{s}` is not in the index") })?;
+                let size = index.struct_type(s).map(|d| d.size).ok_or_else(|| TranslateError::Provide {
+                    name: format!("{ns}.{name}"),
+                    message: format!("payload struct `{s}` is not in the index"),
+                })?;
                 Some((s.as_str(), size))
             }
         };
@@ -312,17 +329,7 @@ pub fn translate(wasm: &[u8], index: &ApiIndex, opts: &TranslateOptions) -> Resu
         debug_assert_eq!(idx, wrapper_of[f]);
     }
 
-    let cx = Ctx {
-        types: p.types.clone(),
-        etypes,
-        func_types: p.func_types.clone(),
-        nimports,
-        hosts,
-        def_base,
-        init,
-        prologue,
-        names,
-    };
+    let cx = Ctx { types: p.types.clone(), etypes, func_types: p.func_types.clone(), nimports, hosts, def_base, init, prologue, names };
 
     for (k, body) in p.bodies.iter().enumerate() {
         let fb = translate_body(&cx, nimports + k as u32, body)?;
@@ -368,7 +375,10 @@ pub fn translate(wasm: &[u8], index: &ApiIndex, opts: &TranslateOptions) -> Resu
     let mem_bytes = u128::from(p.memory.map_or(0, |m| m.0)) * 65536;
     for (off, bytes) in &p.data {
         if u128::from(*off) + bytes.len() as u128 > mem_bytes {
-            return Err(TranslateError::Invalid { offset: 0, message: format!("a data segment at {off} of {} bytes does not fit the initial memory", bytes.len()) });
+            return Err(TranslateError::Invalid {
+                offset: 0,
+                message: format!("a data segment at {off} of {} bytes does not fit the initial memory", bytes.len()),
+            });
         }
         if !bytes.is_empty() {
             mb.data(*off, bytes);
@@ -425,19 +435,18 @@ fn unsupported_at(what: String, f: u32, names: &HashMap<u32, String>) -> Transla
 fn verify_error(e: &LoadError, cx: &Ctx, nimports: u32, ndefined: u32) -> TranslateError {
     let mut msg = e.to_string();
     if let LoadError::Verify { func: Some(f), .. } = e
-        && *f >= cx.def_base && *f < cx.def_base + ndefined {
-            let w = nimports + (*f - cx.def_base);
-            let name = cx.names.get(&w).map(|n| format!(" `{n}`")).unwrap_or_default();
-            msg = format!("{msg} (wasm function {w}{name})");
-        }
+        && *f >= cx.def_base
+        && *f < cx.def_base + ndefined
+    {
+        let w = nimports + (*f - cx.def_base);
+        let name = cx.names.get(&w).map(|n| format!(" `{n}`")).unwrap_or_default();
+        msg = format!("{msg} (wasm function {w}{name})");
+    }
     TranslateError::Verify(msg)
 }
 
 fn efevm_type(ts: &[&ApiType], rs: &[&ApiType]) -> FuncType {
-    FuncType::new(
-        ts.iter().flat_map(|t| t.lower().iter().copied()),
-        rs.iter().flat_map(|t| t.lower().iter().copied()),
-    )
+    FuncType::new(ts.iter().flat_map(|t| t.lower().iter().copied()), rs.iter().flat_map(|t| t.lower().iter().copied()))
 }
 
 /// Section 13 from the `efe.provide` records (design doc 4.2). Declares and defines the
@@ -457,7 +466,10 @@ fn build_interface(
         }
         let mut d: StructDesc = index
             .struct_type(name)
-            .ok_or_else(|| TranslateError::Provide { name: owner_of.to_string(), message: format!("struct `{name}` is not in the API index") })?
+            .ok_or_else(|| TranslateError::Provide {
+                name: owner_of.to_string(),
+                message: format!("struct `{name}` is not in the API index"),
+            })?
             .clone();
         if d.owner.is_empty() {
             d.owner = index.game.clone();
@@ -476,13 +488,23 @@ fn build_interface(
                     _ => None,
                 });
                 let Some(g) = g else {
-                    return Err(TranslateError::Section { section: "efe.provide", message: "a scratch record needs the export `efe_scratch` (a global holding the region's address)".into() });
+                    return Err(TranslateError::Section {
+                        section: "efe.provide",
+                        message: "a scratch record needs the export `efe_scratch` (a global holding the region's address)".into(),
+                    });
                 };
-                let gl = p.globals.get(g as usize).ok_or_else(|| TranslateError::Section { section: "efe.provide", message: "`efe_scratch` is not a defined global".into() })?;
+                let gl = p.globals.get(g as usize).ok_or_else(|| TranslateError::Section {
+                    section: "efe.provide",
+                    message: "`efe_scratch` is not a defined global".into(),
+                })?;
                 if gl.ty != ValType::I32 || gl.mutable {
                     return Err(TranslateError::Section {
                         section: "efe.provide",
-                        message: format!("`efe_scratch` must be an immutable i32 global (the region's address), it is a {}{}", if gl.mutable { "mutable " } else { "" }, gl.ty),
+                        message: format!(
+                            "`efe_scratch` must be an immutable i32 global (the region's address), it is a {}{}",
+                            if gl.mutable { "mutable " } else { "" },
+                            gl.ty
+                        ),
                     });
                 }
                 iface.scratch = Some((gl.init & 0xFFFF_FFFF, *size));
@@ -567,10 +589,19 @@ fn build_interface(
 fn merge_fallback(recs: &mut Vec<Rec>, fb: &Fallback) -> Result<(), TranslateError> {
     let params = |ps: &[Param]| ps.iter().map(|p| (p.name.clone(), p.ty.clone())).collect::<Vec<_>>();
     for f in &fb.provides {
-        let rec = Rec::Func { name: f.name.clone(), export: f.export.clone(), doc: f.doc.clone(), params: params(&f.params), results: params(&f.results) };
+        let rec = Rec::Func {
+            name: f.name.clone(),
+            export: f.export.clone(),
+            doc: f.doc.clone(),
+            params: params(&f.params),
+            results: params(&f.results),
+        };
         match recs.iter().find(|r| matches!(r, Rec::Func { name, .. } if *name == f.name)) {
             Some(existing) if *existing != rec => {
-                return Err(TranslateError::Provide { name: f.name.clone(), message: "the fallback and the efe.provide record of the module disagree".into() });
+                return Err(TranslateError::Provide {
+                    name: f.name.clone(),
+                    message: "the fallback and the efe.provide record of the module disagree".into(),
+                });
             }
             Some(_) => {}
             None => recs.push(rec),
@@ -580,7 +611,10 @@ fn merge_fallback(recs: &mut Vec<Rec>, fb: &Fallback) -> Result<(), TranslateErr
         let rec = Rec::Event { name: e.name.clone(), payload: e.payload.clone(), doc: e.doc.clone() };
         match recs.iter().find(|r| matches!(r, Rec::Event { name, .. } if *name == e.name)) {
             Some(existing) if *existing != rec => {
-                return Err(TranslateError::Provide { name: e.name.clone(), message: "the fallback and the efe.provide event record of the module disagree".into() });
+                return Err(TranslateError::Provide {
+                    name: e.name.clone(),
+                    message: "the fallback and the efe.provide event record of the module disagree".into(),
+                });
             }
             Some(_) => {}
             None => recs.push(rec),
@@ -589,7 +623,10 @@ fn merge_fallback(recs: &mut Vec<Rec>, fb: &Fallback) -> Result<(), TranslateErr
     if let Some(size) = fb.scratch {
         match recs.iter().find_map(|r| if let Rec::Scratch(n) = r { Some(*n) } else { None }) {
             Some(n) if n != size => {
-                return Err(TranslateError::Section { section: "efe.provide", message: format!("the scratch size is {n} in the module and {size} in the fallback") });
+                return Err(TranslateError::Section {
+                    section: "efe.provide",
+                    message: format!("the scratch size is {n} in the module and {size} in the fallback"),
+                });
             }
             Some(_) => {}
             None => recs.push(Rec::Scratch(size)),

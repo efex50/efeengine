@@ -29,7 +29,7 @@
 //! ([`EffectState::tail_frames`]), then are skipped again. Feedback paths flush denormals and the
 //! block guard resets a state that went non-finite.
 
-use crate::mixer::Ramp;
+use crate::ramp::Ramp;
 
 /// Frames between coefficient updates.
 pub const SUB_FRAMES: usize = 32;
@@ -198,11 +198,7 @@ impl EffectState {
     pub fn new(effect: &BusEffect, sample_rate: u32) -> Self {
         let sample_rate = sample_rate.max(1);
         match effect.clamped(sample_rate) {
-            BusEffect::LowPass(p) => Self {
-                sample_rate,
-                mix: Ramp::at(p.mix),
-                dsp: Dsp::LowPass(LowPassDsp::new(p, sample_rate)),
-            },
+            BusEffect::LowPass(p) => Self { sample_rate, mix: Ramp::at(p.mix), dsp: Dsp::LowPass(LowPassDsp::new(p, sample_rate)) },
             BusEffect::Reverb(p) => Self { sample_rate, mix: Ramp::at(p.mix), dsp: Dsp::Reverb(Box::new(ReverbDsp::new(p, sample_rate))) },
         }
     }
@@ -325,7 +321,13 @@ struct LowPassDsp {
 
 impl LowPassDsp {
     fn new(p: LowPass, sample_rate: u32) -> Self {
-        let mut d = Self { sample_rate: sample_rate as f32, cutoff: Ramp::at(p.cutoff_hz), q: Ramp::at(p.q), coef: [1.0, 0.0, 0.0, 0.0], z: [[0.0; 2]; 2] };
+        let mut d = Self {
+            sample_rate: sample_rate as f32,
+            cutoff: Ramp::at(p.cutoff_hz),
+            q: Ramp::at(p.q),
+            coef: [1.0, 0.0, 0.0, 0.0],
+            z: [[0.0; 2]; 2],
+        };
         d.coef = d.coefficients(p.cutoff_hz, p.q);
         d
     }

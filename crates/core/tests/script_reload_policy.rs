@@ -42,8 +42,19 @@ fn engine() -> (Engine, Arc<AtomicI32>) {
     (e, marks)
 }
 
-fn watched(e: &mut Engine, id: efeengine_core::scripting::ModuleId, bytes: &[u8]) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("efe_reload_policy_{}_{}", std::process::id(), id.0));
+/// Rewrites a watched file with bytes it may already hold. Equal bytes written in the same
+/// millisecond as the first write leave length and modification time unchanged, so the watcher
+/// sees no change; the modification time is set explicitly to a later time.
+fn rewrite(path: &std::path::Path, bytes: &[u8]) {
+    std::fs::write(path, bytes).unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    std::fs::File::options().write(true).open(path).unwrap().set_modified(later).unwrap();
+}
+
+/// `test` keeps the directory private to one test: they run in parallel in one process, and
+/// their module ids are equal, so pid and id alone would make them share (and rewrite) one file.
+fn watched(e: &mut Engine, id: efeengine_core::scripting::ModuleId, bytes: &[u8], test: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("efe_reload_policy_{}_{test}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("m.efvm");
     std::fs::write(&path, bytes).unwrap();
@@ -58,14 +69,14 @@ fn a_watched_module_reloads_without_init_while_deferred_and_runs_it_on_play() {
     let id = e.load_module("m", &bytes).unwrap();
     assert_eq!(marks.load(Ordering::SeqCst), 1, "load_module runs init at once");
 
-    let path = watched(&mut e, id, &bytes);
+    let path = watched(&mut e, id, &bytes, "deferred");
     marks.store(0, Ordering::SeqCst);
     e.insert_resource(ScriptReloadPolicy { defer_init: true });
     // The first reload check runs on the first frame (the throttle starts at 0).
     e.run_frames(2, 1.0 / 60.0);
 
     // Modify the watched file and wait past the 0.25 s wall-clock throttle.
-    std::fs::write(&path, &bytes).unwrap();
+    rewrite(&path, &bytes);
     std::thread::sleep(std::time::Duration::from_millis(300));
     e.run_frames(2, 1.0 / 60.0);
 
@@ -89,10 +100,10 @@ fn a_watched_module_reloads_and_runs_init_immediately_without_deferral() {
     let id = e.load_module("m", &bytes).unwrap();
     assert_eq!(marks.load(Ordering::SeqCst), 1);
 
-    let path = watched(&mut e, id, &bytes);
+    let path = watched(&mut e, id, &bytes, "immediate");
     marks.store(0, Ordering::SeqCst);
     e.run_frames(2, 1.0 / 60.0);
-    std::fs::write(&path, &bytes).unwrap();
+    rewrite(&path, &bytes);
     std::thread::sleep(std::time::Duration::from_millis(300));
     e.run_frames(2, 1.0 / 60.0);
 

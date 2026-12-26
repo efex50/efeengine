@@ -1,0 +1,211 @@
+//! The generated WGSL declares the layouts the Rust side fills, and omits disabled features.
+//! Reflected with naga; needs no adapter.
+
+use std::mem::offset_of;
+
+#[cfg(feature = "shadows")]
+use efeengine_render3d::contract::ShadowGpu;
+#[cfg(feature = "sky")]
+use efeengine_render3d::contract::SkyGpu;
+#[cfg(feature = "skinning")]
+use efeengine_render3d::contract::{JointGpu, MAX_JOINTS};
+use efeengine_render3d::contract::{LightGpu, MaterialGpu, ViewGpu};
+use efeengine_render3d::gpu::shaders;
+use naga::{Binding, TypeInner};
+
+fn module() -> naga::Module {
+    parse(shaders::FORWARD)
+}
+
+fn parse(source: &str) -> naga::Module {
+    let module = naga::front::wgsl::parse_str(source).expect("parses");
+    // without any capability: nothing beyond what every backend has
+    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
+        .validate(&module)
+        .expect("validates");
+    module
+}
+
+fn members(module: &naga::Module, name: &str) -> (Vec<(String, u32)>, u32) {
+    let (_, ty) = module.types.iter().find(|(_, t)| t.name.as_deref() == Some(name)).expect(name);
+    let TypeInner::Struct { members, span } = &ty.inner else { panic!("{name} is not a struct") };
+    (members.iter().map(|m| (m.name.clone().unwrap(), m.offset)).collect(), *span)
+}
+
+fn expect(module: &naga::Module, name: &str, size: usize, fields: &[(&str, usize)]) {
+    let (found, span) = members(module, name);
+    let want: Vec<(String, u32)> = fields.iter().map(|&(n, o)| (n.to_owned(), o as u32)).collect();
+    assert_eq!((found, span as usize), (want, size), "{name}");
+}
+
+#[test]
+fn uniform_structs_match() {
+    let module = module();
+    expect(
+        &module,
+        "Light",
+        size_of::<LightGpu>(),
+        &[
+            ("position_kind", offset_of!(LightGpu, position_kind)),
+            ("direction_range", offset_of!(LightGpu, direction_range)),
+            ("color_intensity", offset_of!(LightGpu, color_intensity)),
+        ],
+    );
+    expect(
+        &module,
+        "View",
+        size_of::<ViewGpu>(),
+        &[
+            ("view_projection", offset_of!(ViewGpu, view_projection)),
+            ("view", offset_of!(ViewGpu, view)),
+            ("eye_exposure", offset_of!(ViewGpu, eye_exposure)),
+            ("ambient", offset_of!(ViewGpu, ambient)),
+            ("counts", offset_of!(ViewGpu, counts)),
+            ("lights", offset_of!(ViewGpu, lights)),
+            ("sky", offset_of!(ViewGpu, sky)),
+        ],
+    );
+    expect(
+        &module,
+        "Material",
+        size_of::<MaterialGpu>(),
+        &[
+            ("base_color", offset_of!(MaterialGpu, base_color)),
+            ("factors", offset_of!(MaterialGpu, factors)),
+            ("flags", offset_of!(MaterialGpu, flags)),
+        ],
+    );
+}
+
+#[test]
+fn vertex_inputs_cover_locations_0_to_10() {
+    let module = module();
+    let vertex = module.entry_points.iter().find(|e| e.name == "vs_main").expect("vs_main");
+    let TypeInner::Struct { members, .. } = &module.types[vertex.function.arguments[0].ty].inner else { panic!("struct") };
+    let found: Vec<(u32, u32)> = members
+        .iter()
+        .map(|m| {
+            let Some(Binding::Location { location, .. }) = m.binding else { panic!("location") };
+            (location, module.types[m.ty].inner.size(module.to_ctx()) / 4)
+        })
+        .collect();
+    let widths = [3, 3, 2, 4, 4, 4, 4, 4, 4, 4, 4];
+    assert_eq!(found, widths.iter().enumerate().map(|(i, &w)| (i as u32, w)).collect::<Vec<_>>());
+}
+
+#[test]
+fn fullscreen_vertex_contract_matches() {
+    let module = parse(shaders::FULLSCREEN);
+    let vertex = module.entry_points.iter().find(|e| e.name == "vs_fullscreen").expect("vs_fullscreen");
+    let result = vertex.function.result.as_ref().expect("result");
+    let TypeInner::Struct { members, .. } = &module.types[result.ty].inner else { panic!("EffectIn struct") };
+    assert_eq!(members.len(), 2);
+    assert_eq!(members[0].binding, Some(Binding::BuiltIn(naga::BuiltIn::Position { invariant: false })));
+    assert!(matches!(members[1].binding, Some(Binding::Location { location: 0, .. })));
+    assert_eq!(module.types[members[1].ty].inner.size(module.to_ctx()), 8);
+}
+
+#[test]
+fn entry_points_and_bindings_match_features() {
+    let forward = module();
+    let has_entry = |m: &naga::Module, name: &str| m.entry_points.iter().any(|e| e.name == name);
+    let has_binding = |m: &naga::Module, group: u32, binding: u32| {
+        m.global_variables.iter().any(|(_, v)| v.binding.as_ref().is_some_and(|b| b.group == group && b.binding == binding))
+    };
+
+    assert!(has_entry(&forward, "vs_main"));
+    assert!(has_entry(&forward, "fs_unlit"));
+    assert!(has_binding(&forward, 0, 0));
+    assert!(has_binding(&forward, 1, 0));
+    assert!(has_binding(&forward, 1, 1));
+    assert!(has_binding(&forward, 1, 2));
+
+    assert_eq!(has_entry(&forward, "fs_pbr"), cfg!(feature = "pbr"));
+    for binding in 3..=6 {
+        assert_eq!(has_binding(&forward, 1, binding), cfg!(feature = "pbr"), "material binding {binding}");
+    }
+    if !cfg!(feature = "pbr") {
+        assert!(!shaders::FORWARD.contains("pbr_neutral"));
+        assert!(!shaders::FORWARD.contains("fn lighting("));
+    }
+
+    assert_eq!(has_entry(&forward, "fs_pbr_shadowed"), cfg!(feature = "shadows"));
+    for binding in 0..=2 {
+        assert_eq!(has_binding(&forward, 2, binding), cfg!(feature = "shadows"), "shadow binding {binding}");
+    }
+    if !cfg!(feature = "shadows") {
+        assert!(!shaders::FORWARD.contains("light_visibility"));
+        assert!(!shaders::FORWARD.contains("struct Shadow"));
+    }
+
+    assert_eq!(has_entry(&forward, "vs_skinned"), cfg!(feature = "skinning"));
+    assert_eq!(has_binding(&forward, 3, 0), cfg!(feature = "skinning"));
+    if !cfg!(feature = "skinning") {
+        assert!(!shaders::FORWARD.contains("joint_blend"));
+        assert!(!shaders::FORWARD.contains("struct SkinIn"));
+    }
+}
+
+#[cfg(feature = "shadows")]
+#[test]
+fn shadow_structs_match() {
+    let shadow = [
+        ("light_view_projection", offset_of!(ShadowGpu, light_view_projection)),
+        ("params", offset_of!(ShadowGpu, params)),
+        ("more", offset_of!(ShadowGpu, more)),
+        ("light", offset_of!(ShadowGpu, light)),
+    ];
+    // the receiver and the caster read the same buffer
+    expect(&module(), "Shadow", size_of::<ShadowGpu>(), &shadow);
+    let caster = parse(shaders::CASTER);
+    expect(&caster, "Shadow", size_of::<ShadowGpu>(), &shadow);
+    if !cfg!(feature = "skinning") {
+        assert!(!shaders::CASTER.contains("vs_caster_skinned"));
+        assert!(!shaders::CASTER.contains("joint_blend"));
+    }
+}
+
+#[cfg(feature = "sky")]
+#[test]
+fn sky_struct_matches() {
+    expect(
+        &parse(shaders::SKY),
+        "Sky",
+        size_of::<SkyGpu>(),
+        &[
+            ("inverse_view_projection", offset_of!(SkyGpu, inverse_view_projection)),
+            ("top", offset_of!(SkyGpu, top)),
+            ("bottom", offset_of!(SkyGpu, bottom)),
+            ("padding", offset_of!(SkyGpu, padding)),
+        ],
+    );
+}
+
+#[cfg(feature = "skinning")]
+#[test]
+fn skinned_stages_read_the_skin_stream_and_a_whole_palette() {
+    #[allow(unused_mut)]
+    let mut checks = vec![(shaders::FORWARD, "vs_skinned")];
+    #[cfg(feature = "shadows")]
+    checks.push((shaders::CASTER, "vs_caster_skinned"));
+    for (source, entry) in checks {
+        let module = parse(source);
+        let vertex = module.entry_points.iter().find(|e| e.name == entry).expect(entry);
+        let mut skin = Vec::new();
+        for argument in &vertex.function.arguments {
+            let TypeInner::Struct { members, .. } = &module.types[argument.ty].inner else { panic!("struct") };
+            for member in members {
+                let Some(Binding::Location { location, .. }) = member.binding else { panic!("location") };
+                if location > 10 {
+                    skin.push((location, module.types[member.ty].inner.clone()));
+                }
+            }
+        }
+        let [(11, TypeInner::Vector { scalar: joints, .. }), (12, TypeInner::Vector { scalar: weights, .. })] = &skin[..] else {
+            panic!("{skin:?}")
+        };
+        assert_eq!((joints.kind, weights.kind), (naga::ScalarKind::Uint, naga::ScalarKind::Float));
+        let (_, palette) = module.global_variables.iter().find(|(_, v)| v.binding.as_ref().is_some_and(|b| b.group == 3)).unwrap();
+        assert_eq!(module.types[palette.ty].inner.size(module.to_ctx()) as usize, MAX_JOINTS * size_of::<JointGpu>());
+    }
+}

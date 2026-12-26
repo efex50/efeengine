@@ -129,7 +129,10 @@ impl CustomRenderer for MyRenderer {
         // TODO: create the shader module from `include_str!("../shaders/sprite.wgsl")`, the
         // bind group layouts, the sampler, the render pipeline targeting `gpu.surface_format`
         // (alpha blending on), and the camera bind group over `camera_buffer`.
-        efeengine_core::prelude::global_info(&format!("[custom_renderer] init: surface {:?} {}x{}", gpu.surface_format, gpu.size.0, gpu.size.1));
+        efeengine_core::prelude::global_info(&format!(
+            "[custom_renderer] init: surface {:?} {}x{}",
+            gpu.surface_format, gpu.size.0, gpu.size.1
+        ));
     }
 
     fn resize(&mut self, gpu: &Gpu) {

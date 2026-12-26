@@ -67,7 +67,7 @@ impl Default for AudioPlugin {
 }
 
 impl AudioPlugin {
-    /// Auto: headless backend when `engine.config().headless`; SDL3 on native with the `sdl`
+    /// Auto: headless backend when `engine.config()` is `headless` or `offscreen`; SDL3 on native with the `sdl`
     /// feature; `WebBackend` on wasm with the `web` feature (headless without it). If the SDL device fails to open: warn and use
     /// [`NullBackend`].
     pub fn new() -> Self {
@@ -150,7 +150,7 @@ impl Plugin for AudioPlugin {
         let mut backend: Box<dyn AudioBackend> = match (self.backend.borrow_mut().take(), &self.choice) {
             (Some(b), _) => b,
             (None, Choice::Headless) => headless(&mut handle),
-            (None, _) if headless_engine => headless(&mut handle),
+            (None, _) if headless_engine || engine.config().offscreen => headless(&mut handle),
             #[cfg(all(feature = "sdl", not(target_arch = "wasm32")))]
             (None, _) => {
                 is_default_device = true;
@@ -205,7 +205,8 @@ impl Plugin for AudioPlugin {
         let stats = reader.stats();
         let (cmd_tx, cmd_rx) = flume::unbounded();
         let (event_tx, event_rx) = flume::unbounded();
-        let mixer = Mixer::new(MixerConfig { sample_rate: format.sample_rate, max_voices: self.max_voices, ..MixerConfig::default() }, event_tx);
+        let mixer =
+            Mixer::new(MixerConfig { sample_rate: format.sample_rate, max_voices: self.max_voices, ..MixerConfig::default() }, event_tx);
         let positions = mixer.positions();
         let host = MixerHost::new(mixer, cmd_rx, writer);
 
@@ -220,7 +221,8 @@ impl Plugin for AudioPlugin {
             drive = MixDrive::Manual;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        let clamp_ahead = |ahead_frames: u32| (ahead_frames as usize).clamp(crate::host::BLOCK_FRAMES, ring_frames - crate::host::BLOCK_FRAMES);
+        let clamp_ahead =
+            |ahead_frames: u32| (ahead_frames as usize).clamp(crate::host::BLOCK_FRAMES, ring_frames - crate::host::BLOCK_FRAMES);
         let mut external = None;
         let manual = match drive {
             #[cfg(not(target_arch = "wasm32"))]
@@ -240,11 +242,30 @@ impl Plugin for AudioPlugin {
                 None
             }
         };
-        backend.attach(AudioOutput { ring: reader, stats: stats.clone(), manual: manual.clone(), host: external, commands: cmd_tx.clone() });
+        backend.attach(AudioOutput {
+            ring: reader,
+            stats: stats.clone(),
+            manual: manual.clone(),
+            host: external,
+            commands: cmd_tx.clone(),
+        });
 
         engine.insert_resource(Audio::new(cmd_tx.clone(), positions, stats.clone(), format.sample_rate));
         engine.insert_resource(Clips::new(cmd_tx));
         if let Some(h) = handle {
+            // An offscreen capture records the mix through this (docs/CAPTURE.md).
+            #[cfg(not(target_arch = "wasm32"))]
+            if engine.config().offscreen {
+                let h = h.clone();
+                engine.insert_resource(efeengine_core::capture::AudioTap {
+                    sample_rate: format.sample_rate,
+                    pull: std::sync::Arc::new(move |frames| {
+                        let out = h.render(frames);
+                        h.take_recorded();
+                        out
+                    }),
+                });
+            }
             engine.insert_resource(h);
         }
         engine.add_event::<AudioEvent>();
@@ -321,9 +342,7 @@ impl Plugin for AudioPlugin {
                 .name("audio_scripts_pump");
         }
 
-        engine
-            .add_system(Stage::Shutdown, move |_: &mut Ctx<'_>| rt.borrow_mut().close())
-            .name("audio_shutdown");
+        engine.add_system(Stage::Shutdown, move |_: &mut Ctx<'_>| rt.borrow_mut().close()).name("audio_shutdown");
     }
 }
 
@@ -355,7 +374,7 @@ fn spatial_system(cx: &mut Ctx<'_>, had_listener: &mut bool) {
         }
         None => {}
     }
-    for (emitter, g, t) in cx.query::<(&AudioEmitter, Option<&GlobalTransform>, &Transform)>().iter() {
+    for (emitter, g, t) in &mut cx.query::<(&AudioEmitter, Option<&GlobalTransform>, &Transform)>() {
         if let Some(voice) = emitter.voice {
             audio.set_voice_spatial(voice, pose(g, t).0, emitter.spatial);
         }

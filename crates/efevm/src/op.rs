@@ -313,6 +313,7 @@ define_ops! {
 
 impl Op {
     /// The opcode number.
+    #[expect(clippy::as_conversions, reason = "fieldless repr(u16) enum: the discriminant is the opcode")]
     pub fn code(self) -> u16 {
         self as u16
     }
@@ -330,13 +331,7 @@ pub fn opcodes_markdown() -> String {
          | hex | dec | mnemonic | operands |\n|---|---|---|---|\n",
     );
     for &op in Op::ALL {
-        s.push_str(&format!(
-            "| 0x{:03X} | {} | `{}` | {} |\n",
-            op.code(),
-            op.code(),
-            op.name(),
-            op.shape().operands()
-        ));
+        s.push_str(&format!("| 0x{:03X} | {} | `{}` | {} |\n", op.code(), op.code(), op.name(), op.shape().operands()));
     }
     s
 }
@@ -345,6 +340,8 @@ pub fn opcodes_markdown() -> String {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     #[test]
     fn all_ascending_and_roundtrip() {
@@ -365,10 +362,14 @@ mod tests {
     #[test]
     fn hot_ops_are_one_byte() {
         for &op in Op::ALL {
-            let hot = matches!(
-                op.shape(),
-                Shape::ConstI32 | Shape::ConstI64 | Shape::Jmp | Shape::Br | Shape::Call | Shape::Ret
-            ) || op.name().starts_with("i32.") && !op.name().contains("trunc") && !op.name().contains("reinterpret") && !op.name().contains("load") && !op.name().contains("store") && !op.name().contains("extend") && !op.name().contains("wrap");
+            let hot = matches!(op.shape(), Shape::ConstI32 | Shape::ConstI64 | Shape::Jmp | Shape::Br | Shape::Call | Shape::Ret)
+                || op.name().starts_with("i32.")
+                    && !op.name().contains("trunc")
+                    && !op.name().contains("reinterpret")
+                    && !op.name().contains("load")
+                    && !op.name().contains("store")
+                    && !op.name().contains("extend")
+                    && !op.name().contains("wrap");
             if hot {
                 assert!(op.code() < 128, "{}", op.name());
             }
@@ -388,34 +389,80 @@ mod tests {
     fn spec_mnemonics_present() {
         let mut expected: Vec<String> = Vec::new();
         for m in [
-            "const.i32", "const.i64", "const.f32", "const.f64", "mov", "select",
-            "i32.wrap_i64", "i64.extend_i32_s", "i64.extend_i32_u", "i32.extend8_s",
-            "i32.extend16_s", "i64.extend8_s", "i64.extend16_s", "i64.extend32_s",
-            "f32.demote_f64", "f64.promote_f32", "i32.reinterpret_f32", "i64.reinterpret_f64",
-            "f32.reinterpret_i32", "f64.reinterpret_i64",
-            "i32.load", "i64.load", "f32.load", "f64.load", "i32.load8_s", "i32.load8_u",
-            "i32.load16_s", "i32.load16_u", "i64.load8_s", "i64.load8_u", "i64.load16_s",
-            "i64.load16_u", "i64.load32_s", "i64.load32_u", "i32.store", "i64.store",
-            "f32.store", "f64.store", "i32.store8", "i32.store16", "i64.store8", "i64.store16",
-            "i64.store32", "memory.size", "memory.grow", "memory.copy", "memory.fill",
-            "global.get", "global.set", "jmp", "br_if", "br_ifz", "br_table", "call",
-            "call_indirect", "ret", "yield", "unreachable", "nop",
+            "const.i32",
+            "const.i64",
+            "const.f32",
+            "const.f64",
+            "mov",
+            "select",
+            "i32.wrap_i64",
+            "i64.extend_i32_s",
+            "i64.extend_i32_u",
+            "i32.extend8_s",
+            "i32.extend16_s",
+            "i64.extend8_s",
+            "i64.extend16_s",
+            "i64.extend32_s",
+            "f32.demote_f64",
+            "f64.promote_f32",
+            "i32.reinterpret_f32",
+            "i64.reinterpret_f64",
+            "f32.reinterpret_i32",
+            "f64.reinterpret_i64",
+            "i32.load",
+            "i64.load",
+            "f32.load",
+            "f64.load",
+            "i32.load8_s",
+            "i32.load8_u",
+            "i32.load16_s",
+            "i32.load16_u",
+            "i64.load8_s",
+            "i64.load8_u",
+            "i64.load16_s",
+            "i64.load16_u",
+            "i64.load32_s",
+            "i64.load32_u",
+            "i32.store",
+            "i64.store",
+            "f32.store",
+            "f64.store",
+            "i32.store8",
+            "i32.store16",
+            "i64.store8",
+            "i64.store16",
+            "i64.store32",
+            "memory.size",
+            "memory.grow",
+            "memory.copy",
+            "memory.fill",
+            "global.get",
+            "global.set",
+            "jmp",
+            "br_if",
+            "br_ifz",
+            "br_table",
+            "call",
+            "call_indirect",
+            "ret",
+            "yield",
+            "unreachable",
+            "nop",
         ] {
             expected.push(m.to_string());
         }
         for t in ["i32", "i64"] {
             for o in [
-                "add", "sub", "mul", "and", "or", "xor", "shl", "shr_s", "shr_u", "rotl", "rotr",
-                "div_s", "div_u", "rem_s", "rem_u", "clz", "ctz", "popcnt", "eqz", "eq", "ne",
-                "lt_s", "lt_u", "gt_s", "gt_u", "le_s", "le_u", "ge_s", "ge_u",
+                "add", "sub", "mul", "and", "or", "xor", "shl", "shr_s", "shr_u", "rotl", "rotr", "div_s", "div_u", "rem_s", "rem_u",
+                "clz", "ctz", "popcnt", "eqz", "eq", "ne", "lt_s", "lt_u", "gt_s", "gt_u", "le_s", "le_u", "ge_s", "ge_u",
             ] {
                 expected.push(format!("{t}.{o}"));
             }
         }
         for f in ["f32", "f64"] {
             for o in [
-                "add", "sub", "mul", "div", "min", "max", "copysign", "abs", "neg", "sqrt", "ceil",
-                "floor", "trunc", "nearest", "eq", "ne", "lt", "gt", "le", "ge",
+                "add", "sub", "mul", "div", "min", "max", "copysign", "abs", "neg", "sqrt", "ceil", "floor", "trunc", "nearest", "eq",
+                "ne", "lt", "gt", "le", "ge",
             ] {
                 expected.push(format!("{f}.{o}"));
             }

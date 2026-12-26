@@ -4,11 +4,12 @@
 //! `Engine::load_mods` (and reports changes for hot reload), [`DirSource`] is the native
 //! directory source, [`AssetHandler`] lets the game take over some assets of a package.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use efemod::Manifest;
 
-use super::{ModError, ModuleId, ScriptError};
+use super::{Grant, ModError, ModuleId, ScriptError};
 use crate::engine::resources::Resources;
 
 /// What `Engine::load_input` loads.
@@ -18,7 +19,8 @@ pub enum LoadInput<'a> {
     #[cfg(feature = "efa")]
     Efa { name: &'a str, files: &'a dyn efa::asm::FileSource, root: &'a str },
     /// A game script in Buke source (`.buke`): compiled through the cache's memory layer
-    /// against the full registry index, loaded with its GC root maps. Single file for now: only
+    /// against the full registry index, loaded with its runtime metadata (including GC root maps).
+    /// Single file for now: only
     /// `root` is read from `files`. It needs `FileSource`, which lives in `efa`, so this variant
     /// exists with both features `buke` and `efa` (`Scripting::load_buke` takes plain text and
     /// needs only `buke`). A module with a section 13 interface (`@provide`) is refused with
@@ -113,6 +115,10 @@ pub trait ModSource {
 pub struct ModItem {
     pub label: String,
     pub body: ModBody,
+    /// The player provided this mod (an import, a download), the game did not ship it. It
+    /// never runs on the JIT, whatever the policy grants; a source that lists such mods must
+    /// set it, for libraries among them too.
+    pub user_provided: bool,
 }
 
 pub enum ModBody {
@@ -124,14 +130,21 @@ pub enum ModBody {
 }
 
 /// Takes over assets of packages and mod folders: the first handler whose `matches` is true
-/// for an asset path owns it. The engine calls `check` for every owned asset before anything
-/// loads (an `Err` refuses the whole mod), `commit` after the load, and `unload` when the
-/// package unloads (and before the `commit` of a hot reload). Owned assets are not kept in
+/// for an asset path owns it. The engine calls `check_package` once per package and `check` for
+/// every owned asset before anything loads (an `Err` refuses the whole mod), `commit_granted`
+/// (which defaults to `commit`) after the load with the effective grant, and `unload` when the
+/// package unloads (and before the commit of a hot reload). Owned assets are not kept in
 /// `PackageInfo.assets`.
 pub trait AssetHandler {
     fn matches(&self, path: &str) -> bool;
     fn check(&mut self, m: &Manifest, path: &str, bytes: &[u8]) -> Result<(), String>;
+    fn check_package(&mut self, _m: &Manifest, _assets: &BTreeMap<String, Vec<u8>>) -> Result<(), String> {
+        Ok(())
+    }
     fn commit(&mut self, id: ModuleId, m: &Manifest, path: &str, bytes: &[u8], res: &mut Resources);
+    fn commit_granted(&mut self, id: ModuleId, m: &Manifest, _grant: &Grant, path: &str, bytes: &[u8], res: &mut Resources) {
+        self.commit(id, m, path, bytes, res);
+    }
     fn unload(&mut self, id: ModuleId, res: &mut Resources);
 }
 
@@ -148,19 +161,22 @@ pub use dir::DirSource;
 mod dir {
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
-    use std::time::SystemTime;
+
+    use efeengine_platform::{ErrorKind, fs::native};
+    use efemod::ReadLimits;
 
     use super::{ModBody, ModItem, ModSource};
-
-    type Fp = Vec<(String, u64, Option<SystemTime>)>;
+    use crate::engine::scripting::stamp::{self, Stamp};
 
     /// A directory of mods: `*.efmod` files (label = file name) and sub-folders that contain
     /// a `mod.toml` (label = folder name), sorted by name. Unreadable entries are skipped
-    /// with a warning; a missing directory is empty. `changed` compares fingerprints (length
-    /// and modification time; folders: every file below, symlinks skipped).
+    /// with a warning; a missing directory is empty. Its mods count as the game's own
+    /// ([`ModItem::user_provided`] is false), so do not point it at files of the player. `changed` compares length and
+    /// modification time, and the content of files written in the last two seconds (folders:
+    /// every file below, symlinks skipped).
     pub struct DirSource {
         dir: PathBuf,
-        seen: BTreeMap<String, Fp>,
+        seen: BTreeMap<String, Stamp>,
     }
 
     impl DirSource {
@@ -170,25 +186,24 @@ mod dir {
 
         /// `(label, path, is_folder)` sorted by label.
         fn scan(&self) -> Vec<(String, PathBuf, bool)> {
-            let rd = match std::fs::read_dir(&self.dir) {
-                Ok(rd) => rd,
+            let entries = match native::read_dir(&self.dir) {
+                Ok(entries) => entries,
                 Err(e) => {
-                    if e.kind() != std::io::ErrorKind::NotFound {
+                    if e.kind != ErrorKind::NotFound {
                         log::warn!("mods: cannot read {}: {e}", self.dir.display());
                     }
                     return Vec::new();
                 }
             };
             let mut out = Vec::new();
-            for e in rd {
-                let Ok(e) = e else { continue };
-                let path = e.path();
-                let label = e.file_name().to_string_lossy().into_owned();
-                if path.is_file() {
+            for path in entries {
+                let Some(label) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else { continue };
+                let Ok(meta) = native::metadata(&path) else { continue };
+                if meta.is_file {
                     if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("efmod")) {
                         out.push((label, path, false));
                     }
-                } else if path.is_dir() && path.join("mod.toml").is_file() {
+                } else if meta.is_dir && native::metadata(&path.join("mod.toml")).is_ok_and(|m| m.is_file) {
                     out.push((label, path, true));
                 }
             }
@@ -197,31 +212,8 @@ mod dir {
         }
     }
 
-    fn walk(dir: &Path, rel: &str, out: &mut Fp) {
-        let Ok(rd) = std::fs::read_dir(dir) else { return };
-        for e in rd.flatten() {
-            let Ok(md) = std::fs::symlink_metadata(e.path()) else { continue };
-            let name = format!("{rel}{}", e.file_name().to_string_lossy());
-            if md.file_type().is_symlink() {
-                continue;
-            }
-            if md.is_dir() {
-                walk(&e.path(), &format!("{name}/"), out);
-            } else if md.is_file() {
-                out.push((name, md.len(), md.modified().ok()));
-            }
-        }
-    }
-
-    fn fingerprint(path: &Path, folder: bool) -> Fp {
-        let mut fp = Vec::new();
-        if folder {
-            walk(path, "", &mut fp);
-            fp.sort();
-        } else if let Ok(md) = std::fs::metadata(path) {
-            fp.push((String::new(), md.len(), md.modified().ok()));
-        }
-        fp
+    fn fingerprint(path: &Path, folder: bool, seen: &[stamp::FileStamp]) -> Stamp {
+        if folder { stamp::tree(path, false, &|_| true, seen) } else { stamp::file(path, seen) }
     }
 
     impl ModSource for DirSource {
@@ -229,14 +221,18 @@ mod dir {
             let mut items = Vec::new();
             let mut seen = BTreeMap::new();
             for (label, path, folder) in self.scan() {
-                seen.insert(label.clone(), fingerprint(&path, folder));
+                seen.insert(label.clone(), fingerprint(&path, folder, &[]));
                 if folder {
                     #[cfg(feature = "efa")]
                     {
                         match efa::mod_folder::list_assets(&path) {
                             Ok(assets) => {
                                 let files = efa::asm::FsSource::with_prefix(&path, path.display().to_string());
-                                items.push(ModItem { label, body: ModBody::Folder { files: Box::new(files), assets } });
+                                items.push(ModItem {
+                                    label,
+                                    body: ModBody::Folder { files: Box::new(files), assets },
+                                    user_provided: false,
+                                });
                             }
                             Err(e) => log::warn!("mods: skipping folder {}: {e}", path.display()),
                         }
@@ -244,8 +240,8 @@ mod dir {
                     #[cfg(not(feature = "efa"))]
                     log::warn!("mods: skipping folder {}: the compiler is not part of this build", path.display());
                 } else {
-                    match std::fs::read(&path) {
-                        Ok(bytes) => items.push(ModItem { label, body: ModBody::Package(bytes) }),
+                    match native::read(&path, ReadLimits::default().file_size) {
+                        Ok(bytes) => items.push(ModItem { label, body: ModBody::Package(bytes.to_vec()), user_provided: false }),
                         Err(e) => log::warn!("mods: skipping {}: {e}", path.display()),
                     }
                 }
@@ -258,11 +254,14 @@ mod dir {
             let mut out = Vec::new();
             let mut seen = BTreeMap::new();
             for (label, path, folder) in self.scan() {
-                let fp = fingerprint(&path, folder);
-                if self.seen.get(&label) != Some(&fp) {
+                let previous = self.seen.remove(&label);
+                let now = fingerprint(&path, folder, previous.as_deref().unwrap_or_default());
+                let new = previous.is_none();
+                let mut kept = previous.unwrap_or_default();
+                if stamp::update(&mut kept, now) || new {
                     out.push(label.clone());
                 }
-                seen.insert(label, fp);
+                seen.insert(label, kept);
             }
             self.seen = seen;
             out
@@ -283,7 +282,7 @@ mod tests {
 
     #[test]
     fn load_error_display() {
-        assert!(LoadError::Io("x".into()).to_string() == "x");
+        assert_eq!(LoadError::Io("x".into()).to_string(), "x");
         assert!(LoadError::UnknownKind("a.txt".into()).to_string().contains("a.txt"));
         assert!(LoadError::CompilerDisabled.to_string().contains("efa"));
         let e: LoadError = ModError::Build("bad".into()).into();
@@ -312,6 +311,12 @@ mod tests {
         std::fs::write(d.join("b.efmod"), b"changed contents").unwrap();
         assert_eq!(s.changed(), vec!["b.efmod".to_string()]);
         assert!(s.changed().is_empty());
+        // Same length and modification time: only the content tells.
+        let package = d.join("b.efmod");
+        let modified = std::fs::metadata(&package).unwrap().modified().unwrap();
+        std::fs::write(&package, b"CHANGED CONTENTS").unwrap();
+        std::fs::File::options().write(true).open(&package).unwrap().set_modified(modified).unwrap();
+        assert_eq!(s.changed(), vec!["b.efmod".to_string()]);
         if cfg!(feature = "efa") {
             std::fs::write(d.join("a_mod/src/main.efa"), "export fn main() {\n    ret\n}\n\n").unwrap();
             assert_eq!(s.changed(), vec!["a_mod".to_string()]);

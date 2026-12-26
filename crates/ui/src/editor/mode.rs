@@ -4,8 +4,8 @@
 //! well defined point of the frame.
 
 use efeengine_core::ecs::Snapshot;
-use efeengine_core::scripting::ScriptReloadPolicy;
 use efeengine_core::prelude::*;
+use efeengine_core::scripting::ScriptReloadPolicy;
 
 use super::{EditorSelection, EditorState};
 
@@ -108,11 +108,9 @@ fn put_rt(e: &mut Engine, r: ModeRuntime) {
 
 fn set_state(e: &mut Engine, mode: EditorMode, frozen: usize) {
     let differs = e.resources().get::<EditorState>().is_some_and(|s| s.mode != mode || s.frozen != frozen);
-    if differs {
-        if let Some(s) = e.resources_mut().get_mut::<EditorState>() {
-            s.mode = mode;
-            s.frozen = frozen;
-        }
+    if differs && let Some(s) = e.resources_mut().get_mut::<EditorState>() {
+        s.mode = mode;
+        s.frozen = frozen;
     }
     super::request_refresh(e);
 }

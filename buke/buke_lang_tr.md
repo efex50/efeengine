@@ -1,12 +1,14 @@
 # Büke Dil ve Çalışma Zamanı Mimarisi (`buke_lang`)
 
 > İngilizce çeviri: [buke_lang_en.md](buke_lang_en.md). Bu dosya asıl metindir; ikisini senkron tutun.
+>
+> Büke *yazmak* için [docs/buke/SKILL.md](../docs/buke/SKILL.md) içindeki kısa, bağlantılı notları okuyun (yapay zekâ ajanları için de yazıldı, İngilizce); bu belge tasarımı anlatır.
 
 Durum: Tasarım ve Doğrulanmış Mimari Spesifikasyonu (v1.2, 2026-11-25: GC ve REPL tasarımı gözden geçirildi, kod referansları doğrulandı; bkz. Bölüm 8)  
 Hedef: `efeengine` (`efevm` + `efevm-jit` + `efemod` + `wasm32`) üzerinde çalışan, Python ve GDScript sözdizimine sahip, güvenli (sandboxed), yüksek performanslı **genel amaçlı** dil; aynı zamanda oyun/mod dili ve **REPL geliştirici konsolu** dili.  
 Dosya uzantısı: `.buke`
 
-> **Uygulama durumu (2026-12-04): B2 tamamlandı** (`@script`, `@component`, `@event`, `@provide`, `LoadInput::Buke`, `ScriptCache::compile_buke`, `efescript pack`, `examples/coin_dash_buke`). B3 ve sonrası başlamadı.
+> **Uygulama durumu (2026-12-26): B0–B6, editör entegrasyonu dışında tamamlandı.** B3: f-string'ler, kutulanmış struct ve vektörler, kalıtım, `super` ve `is T` ile düz sınıflar, closure'lar, prelude (`map`, `filter`, `sorted`, `items.sort`), `bytes` ve modlar arası kopya ABI. B4: `efescript run program.buke`. B5: `await`, `spawn_task` ve `efescript debug program.buke`. B6: dil sunucusu. Editörden `.buke` script oluşturup çalıştırmaya başlanmadı. B3–B6 tasarımı: `docs/reports/2026-12-25-buke-b3-b6.md`.
 
 ---
 
@@ -60,7 +62,7 @@ var aktif := true         # bool (i32)
   - `bool` (`true` / `false`)
   - `null` (boş değer; Python'daki `None` karşılığı)
   - `Entity` (64-bit `hecs::Entity` kimliği)
-  - Matematik/Motor Yapıları: `Vec2`, `Vec3`, `Vec4`, `Color`, `Rect` (derleyici tarafından register üzerinde düz skaler alanlara açılır — *SROA*)
+  - Matematik/Motor Yapıları: `Vec2`, `Vec3`, `Vec4` ve API indeksindeki struct'lar (derleyici tarafından register üzerinde düz skaler alanlara açılır — *SROA*)
 - **Referans Tipleri (`BukeHeap` üzerinde yaşar, izlemeli GC ile toplanır):**
   - `str` (UTF-8, değişmez/immutable)
   - `bytes` (bayt dizisi, `.efmod` asset okuma/yazma için)
@@ -91,7 +93,32 @@ func durum_metni(kod: int) -> str:
 
 - Mantıksal operatörler: `and`, `or`, `not`, `in`, `is` (tür kontrolü: `if x is Dusman:`).
 - Döngüler: `while kosul:`, `for i in 0..10:` (tahsisatsız tamsayı aralığı), `for oge in liste:`, `for anahtar, deger in sozluk:`, `break`, `continue`, `pass`.
-- Anonim fonksiyonlar: `var filtre := fn(x: int) -> bool: return x > 10`.
+- **Anonim fonksiyonlar (`fn`) ve iç içe `func` (kapanışlar / closures):**
+  - Tek satırlık ifade/deyim: `var filtre := fn(x: int) -> bool: x > 10` veya `var artir := fn(x: int) -> int: return x + 1`.
+  - Girintili blok (bir atama sağ tarafı, `return` değeri veya alan başlatıcısında):
+    ```python
+    func sayac_uret(baslangic: int):
+        var n := baslangic
+        func ilerlet(adim: int = 1) -> int:
+            n += adim
+            return n
+        return ilerlet
+
+    var s := sayac_uret(10)
+    s()        # 11
+    s(5)       # 16
+    ```
+  - **Hücre (cell) ile yakalama:** Değiştirilebilir yakalanmış yerel değişkenler ve parametreler (struct/vektör yerelleri dahil), tanımlayan fonksiyon ve bunlara erişen tüm kapanışlar arasında paylaşılan bir `HeapObj::Cell` içinde yaşar; değişmez yereller ve `self` değer olarak yakalanır; geçişli (transitive) yakalamalar ara kapanışlardan iletilir.
+  - **Her döngü turunda taze hücre:** Yakalanan döngü değişkenleri (`for` aralığı, `for-in`, iki değişkenli `for`, `events.read` ve `while` gövdesi yerelleri) her turda yeni bir hücre alır:
+    ```python
+    var fns: List[Callable] = []
+    for i in 0..3:
+        fns.push(fn() -> int: i)
+    # fns[0]() == 0, fns[1]() == 1, fns[2]() == 2
+    ```
+  - **Özyinelemeli yerel `func` ve `super`:** İç içe adlandırılmış `func`, kapanış oluşturulmadan önce hücresini ayırır; bu sayede kendi kendini çağırabilir (`Closure -> Cell -> Closure` döngüleri GC tarafından toplanır). Metot içindeki kapanışlar `self` değerini ve `super.method(...)` için tanımlayan sınıfı korur. Kapanışlar `@script` metotlarında, alan başlatıcılarında ve REPL girişlerinde çalışır.
+  - **Daraltma güvenliği:** Bir kapanışın atama yapabileceği yakalanmış yerellerde akış duyarlı `is` tip daraltması korunmaz.
+  - **Çok satırlı REPL:** `check_input`, iç içe `func` tanımlarını ve girintili `fn` bloklarını kabul eder. (`()`, `[]` ve `{}` içinde satır sonları bastırıldığı için çok satırlı bir `fn` bloğunu çağrı argümanı olarak geçmeden önce bir değişkene atayın.)
 
 ### 2.3. Sınıflar (`class`) ve Kalıtım
 
@@ -117,7 +144,11 @@ class Boss(Canli):
 ```
 
 - **Tekli kalıtım** (*single inheritance*): Sınıf şemaları derleme zamanında düzleştirilir (*flattened slot layout*). Üst sınıfın alan indeksleri alt sınıfta korunur; bu sayede `self.can` erişimi kalıtım derinliğinden bağımsız olarak sabit `O(1)` slot indeksidir.
-- Dinamik alan ekleme (`obj.rastgele_alan = 5`) varsayılan olarak **kapalıdır** (yazım hatalarını yakalar ve bellek düzenini sabit tutar). Dinamik anahtarlar için `Dict` veya açık `@dynamic class` kullanılır.
+- Dinamik alan ekleme (`obj.rastgele_alan = 5`) varsayılan olarak **kapalıdır** (yazım hatalarını yakalar ve bellek düzenini sabit tutar). Dinamik anahtarlar için `Dict` kullanılır.
+- **Dağıtım ve varsayılanlar:** Yapıcılar `buke.new_obj` ile nesneyi ayırır, alan başlatıcılarını üst sınıftan alta bildirim sırasıyla bir kez çalıştırır (değiştirilebilir varsayılanlar her nesne için taze oluşturulur; tipli ilkel, vektör ve struct alanlar sıfır, `str`/`List`/`Dict` boş, sınıf ve `Callable` alanlar `null` başlar ve `null` iken erişildiğinde/çağrıldığında tuzak atar), ardından `init` zincirini çalıştırır (üst sınıfta `init` varsa ilk deyim `super.init(...)` olmalıdır). Sanal çağrılar metot slotu üzerinden dağıtılır (tam sınıf kanıtlanırsa doğrudan çağrı yapılır) ve `super.method(...)` yeniden dağıtmadan doğrudan sözlüksel üst sınıf uygulamasını çağırır.
+- **Bağlı metotlar, çağrılabilirler ve `Any` alıcılar:** `obj.method` okumak, `obj` üzerinde güçlü tutamaç taşıyan bir bağlı metot üretir. Yakalamasız üst düzey fonksiyon adları `Callable` değer olarak kullanılabilir. Dinamik çağrılar taze argüman `List`'i ile tek tip `(i64 context, i64 argv) -> i64` `$dyn` trambolinlerini kullanır (varsayılan argümanları trambolin doldurur; dinamik çağrılarda anahtar sözcük argümanları reddedilir). `Any` alıcılarda `x.method(args)` çalışma zamanında kullanıcı metotları / çağrılabilir alanlar (`resolve_attr_call`) ile yerleşik `List`/`Dict`/`str` metotları arasında karar verir; `x.field = v` örneklerde yerinde yazar (`set_attr`, geçici `Any` üzerinde de geçerlidir), değer tiplerinde ise `with_attr` geri yazımını kullanır (geçici değerlerde tuzak atar).
+- **Tip testleri ve daraltma:** `is` / `is not`, `null`, yerleşik skalerler, `str`, `bytes`, `Entity`, `Vec2`/`Vec3`/`Vec4`, adlandırılmış struct'lar, `List`, `Dict`, `Callable` ve sınıf kalıtım testlerini destekler (parametreli `List[T]`/`Dict[K, V]` testleri reddedilir). Yalnızca yalın yerel adlar `if x is T:` dallarında (ve tek testli `if x is not T: ... else:` dallarında) daraltılır; atama veya iç blok/döngü mutasyonunda daraltma geçersizleşir; global, oturum ve öznitelik ifadeleri daraltılmaz.
+- **`@script` uyumluluğu ve REPL kimliği:** `@script` sınıfları aynı sınıf tanımlayıcı, slot ve dağıtım altyapısını kullanır; `HeapObj::ScriptInstance` (`self` üzerinde `List` uyumlu), eski varsayılan/alan sırası ve `(i64 entity, f32 dt, i64 state) -> i64` dışa aktarım ABI'sini korur (`ready` yalnızca oluşturmada çalışır, `update` o çağrıda çalışmaz) ve artık vektör, struct, sınıf ile `Callable` alanlara izin verir. REPL'de sınıflar ve dinamik hedefler yalnızca eklenir: yeniden tanımlama yeni kimlikler atar, eski örnekler/bağlı metotlar/fonksiyon referansları eski kodu ve düzeni korur, `Player` yeniden tanımlandıktan sonra `old is Player` `false` olur, oturum çağrıları geç bağlanır ve `@script` REPL'de reddedilir.
 
 ### 2.4. ECS, Mod ve Motor Entegrasyonu (Uçtan Uca Örnek)
 
@@ -360,8 +391,8 @@ struct Slot {
   - Yeni bir `.efvm` bölümü icat edilmez. `crates/buke` derleyicisi `CompiledBuke::components` içinde doğrudan `efemod::components` JSON şemasına (`name`, `doc`, `tracked`, `fields`) uygun kayıtlar üretir.
   - Paketleme (`efescript::pack_dir`, `efa::mod_folder`) ve çalışma zamanı klasör yükleme (`packages.rs::build_folder`) aşamasında bu kayıtlar `prep.manifest.meta["component"]` dizisine eklenir (`mod.toml` içindeki elle yazılmış bileşenlerle isim çakışması varsa derleme hatası verilir) ve `prep.manifest.validate()` çalıştırılır. Böylece `ModPolicy::grant` (`packages.rs:101`) ve `efemod::components::api_fragment` (`efemod/src/components.rs:176`) hiçbir değişiklik gerekmeden `@component` sınıflarını görür.
 - **`@provide` ve `@event` → Section 13 (`verify_interface`) Uyumluluğu:**
-  - **Yalnızca Kopya ABI Tipleri:** Bir modülün `BukeHeap` handle'ı (`0xFFFF_...`) başka bir modülde geçersizdir ve `efevm::ApiType` içinde `Any` yoktur. Bu nedenle `@provide` fonksiyon parametreleri ve dönüş tipleri yalnızca `ApiType` tiplerini (`int`, `i32`, `float`, `f32`, `bool`, `Entity`, `str`, `bytes`, `&Struct`) kabul eder; `List`/`Dict`/keyfi `class` kullanımı derleme zamanında reddedilir.
-  - `str`, `bytes` veya `&Struct` alan `@provide` fonksiyonları için derleyici Section 13 kurallarına uygun bir `$abi` sarmalayıcısı üretir (scratch bölgesindeki `(ptr, len)` verisini `BukeHeap` `str`/`bytes` nesnesine çevirir).
+  - **Yalnızca Kopya ABI Tipleri:** Bir modülün `BukeHeap` handle'ı (`0xFFFF_...`) başka bir modülde geçersizdir ve `efevm::ApiType` içinde `Any` yoktur. Bu nedenle `@provide` fonksiyon parametreleri ve dönüş tipleri yalnızca kopya ABI tiplerini (`int`, `i32`, `i64`, `u32`, `float`, `f32`, `f64`, `bool`, `Entity`, `str`, `bytes`, `BukeVec2`/`BukeVec3`/`BukeVec4` üzerinden `Vec2`/`Vec3`/`Vec4` ve kayıtlı adlı struct'lar) kabul eder; `List`/`Dict`/`Any`/keyfi `class` ve `mod:<id>/Name` bileşenleri derleme zamanında reddedilir.
+  - `str`, `bytes`, vektör veya struct parametre/dönüşlü `@provide` fonksiyonları için derleyici Section 13 kurallarına uygun bir `$provide` sarmalayıcısı üretir (argümanları `0x4500..=0x54FF` alanından içe aktarır, değişebilir `bytes` parametrelerini yalnızca normal dönüşte geri yazar, struct değer semantiğini koruyarak scratch alanını değiştirmez ve skaler olmayan dönüşleri sondaki `__buke_out_str`/`__buke_out_bytes`/`__buke_out_struct` tamponuna yazar).
   - `verify_interface` Kural 2 ve 9 boş `doc` dizgilerini reddettiğinden, docstring yazılmamış `@provide` ve `@event` bildirimleri için derleyici otomatik özet docstring üretir.
   - `@provide` fonksiyonları içinde `await` kullanılması derleme zamanında yasaklanır (`provides.rs` senkron sonuç bekler).
   - Oyun scriptlerinde (`LoadInput::Buke`, mod olmayan) `@provide` kullanılması derleyici/yükleyici tarafından net bir mesajla reddedilir (`ScriptError::NotAMod`).
@@ -384,10 +415,49 @@ Mevcut motor fonksiyonları (`engine.world.get/set`, `engine.events.send/read`, 
 ### 5.5. `@script` ve Coroutine (`await`) Entegrasyonu
 
 - **`@script` Varlık Bağlantısı:** Derleyici `@script class Oyuncu` için `Oyuncu$entry(entity: entity, dt: f32, state: i64) -> i64` export fonksiyonunu üretir (`state == 0` ise `Oyuncu` örneği oluşturup `ready` çağırır, sonraki karelerde `state` doğrudan `self` handle'ıdır). `update` her karede senkron çalışır (`await` içeremez; arka plan akışı için `spawn_task` başlatabilir).
-- **Coroutine (`await`) ve `ModuleSlot::waiting_fibers`:**
-  - Mevcut `ScriptHost::drive()` (`host.rs:522-549`) **her çıkıştan sonra** (yalnızca `Exit::Yield`'de değil) fiber'i koşulsuz siler (`inst.remove_fiber(fiber)`, `host.rs:547`). Coroutine desteği bu davranışın değiştirilmesini gerektirir: `Yield` ile bekleyen fiber silinmemeli, `Done`/`Trap`/bütçe çıkışlarında silinmelidir.
-  - Büke coroutine desteği için: `buke.sleep(sn)` / `buke.next_frame()` çağrısı `ScriptHost` üzerindeki geçici `pending_wait` alanını doldurup `Ok(HostOk::Yield)` döner; `drive()` fiber'i silmeden `FiberId` döndürür ve `run_inner` bu fiber'i kalıcı **`ModuleSlot::waiting_fibers`** listesine ekler (`ScriptHost` her kare başında lane başına yeniden oluşturulduğu için bekleyen fiber'ler `ModuleSlot` içinde tutulur).
-  - Her karede `run_lane` zamanı gelen bekleyen fiber'leri `inst.resume_units` ile sürdürür; `Done` veya `Trap` olduğunda `inst.remove_fiber(fiber)` çağrılır.
+- **Coroutine (`await`) ve `TaskState`:**
+  - Kooperatif görevler `buke_rt::TaskState` tarafından yönetilen ve `buke_rt::resume_buke` ile sürdürülen `efevm::FiberId` değerlerine dayanır. `buke.sleep(sn)` / `buke.next_frame()` çağrısı `Suspend::Wait(Wake)` kaydedip `Ok(HostOk::Yield)` döner; `DriveOutcome::Waiting` fiber'i `TaskState::waiters` içinde tutarken `Done`, `Exit`, `Trap`, `OutOfBudget` ve `TaskLimit` çıkışları fiber'i hemen siler.
+  - Her karede `ScriptHost::run_module_tasks`, geçersiz script sahipli görevleri iptal eder, hazır yığını köklenmiş biçimde `TaskState` içinde oluşturur (böylece GC bekleyen ve başlamamış her kökü izler) ve görevleri modülün ortak kare bütçesi altında oluşturulma sırasıyla sürdürür.
+
+### 5.5.1. Kooperatif Görevler (`await` ve `spawn_task`)
+
+Desteklenen işlemler derleyici içseli (*intrinsic*) olarak tanınır:
+
+```python
+from std import time  # veya motor script'lerinde `from engine import time`
+
+func flash():
+    print("acik")
+    await time.sleep(0.25)
+    print("kapali")
+    await next_frame()
+    await time.next_frame()
+
+func main() -> int:
+    spawn_task(flash)
+    return 0
+```
+
+- `await` bir deyimdir (*statement*), değer üretmez. `time.sleep` içe aktarılmış `engine.time` veya `std.time` ad alanını kullanır, negatif/sonlu olmayan/temsil edilemeyen süreleri çalışma zamanında reddeder ve `0.0` değerini bir sonraki zamanlayıcı tikinde uyanma olarak yorumlar.
+- `spawn_task(callable, ...args)`, çağrılabilir değeri (fonksiyon, closure veya bağlı metot) ve kutulanmış argüman `List`'ini kuyruğa ekler ve `null` döner. Başlatılan görevler bir sonraki tikte çalışmaya uygun hâle gelir.
+- Bir modül `await` veya `spawn_task` kullandığında derleyici `LinkPlan` içinde dışa aktarılmayan, sentetik `$task: (i64 callable, i64 argv) -> ()` dağıtıcısını üretir ve indeksini `RuntimeMeta::task_dispatcher` alanına kaydeder. Görev kullanmayan modüller `$task` ve görev host importlarını üretmez.
+- **Etki kısıtlamaları:** derleyici `may_suspend` ve `may_spawn` etkilerini doğrudan çağrılar, sanal geçersiz kılmalar (*override*), yapıcılar, alan ilkleyicileri, üretilen giriş noktaları ve prelude çağrıları üzerinde sabit noktaya (*fixed point*) kadar hesaplar ve yasak geçişli çağrıları çağrı zinciriyle birlikte bildirir:
+
+| Bağlam | `await` | `spawn_task` |
+|---|---|---|
+| Görev gövdesi ve sıradan yardımcılar | Evet | Evet |
+| Bağımsız (`standalone`) `main` | Evet | Evet |
+| Motor `init`, `frame`, üst düzey ilkleyici | Hayır | Evet |
+| `@script.ready`, `@script.update` | Hayır | Evet |
+| `@provide` ve çağrı ağacı | Hayır | Hayır |
+| Alan ilkleyicileri ve yapıcılar | Hayır | Hayır |
+| Prelude geri çağrıları (`map`, `filter`, `sorted`, `list.sort`) | Hayır | Hayır |
+| REPL | Hayır | Hayır |
+
+- **Dinamik denetim:** bilinmeyen dinamik hedefler çalışma zamanında çağrı izin maskesiyle denetlenir. Görev kullanılan modüllerde yapıcılar, `@provide` sarmalayıcıları ve prelude dinamik çağrıları çalışmayı `buke.perm_push(0)` / `buke.perm_pop()` ile sarar; giriş sarmalayıcıları (`$init`, `$frame`, `@script`) maskeyi `SPAWN` ile sınırlar. İzin yığını yalnızca daraltma yapabilir (asla yetki yükseltmez) ve trap dâhil bağlam her geri yüklendiğinde temizlenir.
+- **`await` boyunca yerel tip daraltma:** `if x is T:` daraltması yakalanıp değiştirilmeyen yerel değişkenlerde `await` boyunca korunur; globaller, öznitelikler ve closure tarafından değiştirilen yakalanmış değişkenler askı sırasında başka bir görevce değiştirilebileceğinden dışlanır.
+- **Bağımsız zamanlayıcı:** `efescript run`, `main`'i bir görev olarak çalıştırır (`$main` bekleyebilir), monotonik saat kullanır (boşta dönmek yerine en erken son zamana kadar iş parçacığını uyutur), aktif zamanlayıcılarla birlikte kare bekleyicileri 60 Hz hızında dengeler, program `main`'in dönüş koduyla bitmeden önce tüm görevleri tamamlar, tek bir talimat bütçesini tüm görevlerle paylaşır ve `std.exit(code)`, trap veya bütçe bitiminde kalan tüm görevleri derhâl iptal eder.
+- **Varsayılan sınırlar:** modül başına 64 canlı/kuyrukta görev, tik başına 32 başlatma/sürdürme, görev başına 16.384 kayıt ve 256 çağrı çerçevesi, modül başına toplam 1.048.576 tutulmuş görev kaydı yuvası. Bkz. `examples/coin_dash_buke/scripts/tasks_demo.buke`.
 
 ### 5.6. REPL Geliştirici Konsolu (`ReplSession`)
 
@@ -410,7 +480,23 @@ Konsol her girişi tek satırlık, çoğunlukla tipsiz koddur (`world.get(e, Tra
 
 ### 5.7. Standart Kütüphane ve Prelude
 
-Re-entry yasağı yüzünden script kodunu geri çağıran yerleşik fonksiyonlar (`list.sort(key=...)`, `map`, `filter`, `Dict` anahtarlarında kullanıcı tanımlı `__eq__`/`__hash__`) host fonksiyonu **olamaz**. Bunlar Büke ile yazılıp bytecode'a derlenen bir **prelude** olarak her modüle/oturuma bağlanır. Genel amaçlı kullanım için `std.*` (dosya, zaman, matematik, string metotları) bağımsız çalıştırıcıda (`efescript run`) güvenilir ad alanı olarak sunulur.
+Re-entry yasağı yüzünden script kodunu geri çağıran yerleşik fonksiyonlar (`list.sort(key = ...)`, `sorted`, `map`, `filter`, `Dict` anahtarlarında kullanıcı tanımlı `__eq__`/`__hash__`) host fonksiyonu **olamaz**. Bunlar Büke ile yazılıp bytecode'a derlenen bir **prelude** (`crates/buke/src/prelude.buke`) olarak bağlanır:
+
+- `map(f, items: List) -> List` — her eleman için `f(x)` sonuçlarından yeni bir liste döndürür.
+- `filter(f, items: List) -> List` — `f(x)` doğru olan elemanlardan yeni bir liste döndürür.
+- `sorted(items: List, key = null) -> List` — kararlı (stable) aşağıdan yukarı birleştirmeli sıralama (merge sort) ile yeni bir sıralı liste döndürür.
+- `items.sort(key = null)` — `items` listesini aynı kararlı birleştirmeli sıralama ile yerinde sıralar; `null` döndürür.
+
+Hem `sorted` hem `items.sort`, `key` fonksiyonunu her eleman için tam bir kez çalıştırır ve hata (trap) durumunda `items` listesini değiştirilmemiş bırakır (`key` içindeki açık yan etkiler hariç). Derlenmiş dosyalarda yalnızca erişilen prelude yardımcıları bağlanır (prelude kullanmayan modüllerde kodlanmış baytlar değişmez ve `<prelude>` dosya kaydı eklenmez). REPL'de prelude ilk girişte bir kez kurulur; kullanıcı tanımları `map`, `filter` veya `sorted` adlarını gölgeleyebilir ve önceden kaydedilmiş bağlamalar bozulmaz. Prelude fonksiyonları hata ayıklama (debug) üstverisinde `synthetic: true` olarak işaretlenir; yığın izleri `<prelude>` içinden çağırana geri döner.
+
+```python
+var kareler := map(fn(x: int) -> int: x * x, [1, 2, 3, 4])      # [1, 4, 9, 16]
+var ciftler := filter(fn(x: int) -> bool: x % 2 == 0, kareler)   # [4, 16]
+var azalan := sorted(kareler, key = fn(x: int) -> int: -x)       # [16, 9, 4, 1]
+ciftler.sort(key = fn(x: int) -> int: -x)                        # ciftler == [16, 4]
+```
+
+Genel amaçlı kullanım için `std.*` (dosya, zaman, matematik, string metotları) bağımsız çalıştırıcıda (`efescript run`) güvenilir ad alanı olarak sunulur.
 
 ---
 
@@ -427,7 +513,7 @@ Motor, `HostRegistry<ScriptHost>` içine `buke` (v1, owner `engine`) ad alanın�
 | **Kutu Dönüşümü** | `box_i64(v) -> i64`, `unbox_i64(a) -> i64`, `box_entity(e) -> i64`, `unbox_entity(a) -> entity`, `type_of(a) -> i32` | 48-bit aşan `i64` ve 64-bit `Entity` kutulama; `is` / `typeof` kontrolü |
 | **Sınıf & Nesne** | `register_class(id, parent, nslots, meta_bytes)`, `new_obj(class_id) -> i64`, `get_slot(obj, slot) -> i64`, `set_slot(obj, slot, val)`, `get_attr(obj, sym) -> i64`, `set_attr(obj, sym, val)`, `is_instance(obj, class_id) -> bool` | `O(1)` slot erişimi ve kalıtım kontrolü |
 | **Çağrı & Operatör** | `resolve_call(target, sym) -> (i32, i64)`, `new_closure(table_idx, ncap, argv_off) -> i64`, `closure_get(env, idx) -> i64`, `binop(op, a, b) -> (i32, i64)`, `unop(op, a) -> (i32, i64)` | Re-entrancy uyumlu dinamik çağrı, kapanış ve operatör yardımcıları |
-| **Dizgi (`str`)** | `str_lit(bytes) -> i64`, `str_concat(a, b) -> i64`, `str_fmt(argc, argv_off) -> i64`, `str_len(s) -> i64`, `str_slice(s, start, end) -> i64`, `str_export(s, dst_bytes) -> i64` | UTF-8 güvenli dizgi işlemleri ve `engine.*` bellek köprüsü |
+| **Dizgi (`str`)** | `str_lit(bytes) -> i64`, `str_concat(a, b) -> i64`, `str_format(val, spec) -> i64`, `str_len(s) -> i64`, `str_slice(s, start, end) -> i64`, `str_export(s, dst_bytes) -> i64` | UTF-8 güvenli dizgi işlemleri, f-string biçimlendirme ve `engine.*` bellek köprüsü |
 | **Liste (`List`)** | `list_new(cap) -> i64`, `list_len(l) -> i64`, `list_get(l, idx) -> i64`, `list_set(l, idx, val)`, `list_push(l, val)`, `list_pop(l) -> i64`, `list_remove(l, idx) -> i64` | Negatif indeks destekli (`l[-1]`) dinamik dizi |
 | **Sözlük (`Dict`)** | `dict_new(cap) -> i64`, `dict_len(d) -> i64`, `dict_get(d, k, default) -> i64`, `dict_set(d, k, v)`, `dict_has(d, k) -> bool`, `dict_remove(d, k) -> bool`, `dict_iter_at(d, pos) -> (i32, i64, i64)` | Deterministik sıralı sözlük ve tahsisatsız indeksli iterasyon |
 | **Coroutine** | `sleep(seconds: f32)`, `next_frame()` | `HostOk::Yield` ile aktif fiber'i `ModuleSlot::waiting_fibers` listesine alır |
@@ -463,7 +549,20 @@ Motor, `HostRegistry<ScriptHost>` içine `buke` (v1, owner `engine`) ad alanın�
 > **Durum (2026-11-25):** B0 ve B1 uygulandı. B0: `fiber_frames`, `Caller::charge`, `BukeHeap`, `buke.*` ad alanı ve yield ile tetiklenen kesin GC (`crates/core/src/engine/scripting/buke_rt.rs`, `buke_api.rs`). B1: `crates/buke` (lexer, parser, kademeli tip denetleyici, kod üretici, REPL derleyicisi), `ReplSession` ve `Engine::load_buke` (`repl.rs`) ve hata ayıklama menüsündeki Console sekmesi. B1'de bu belgeden farklar: her fonksiyon VM düzeyinde tek tip bir `Any` ABI kullanır; `Vec2` yalnızca tipli yerel değişkendir (yazdırılamaz, saklanamaz); REPL içe aktarımlarını (tüm API dizini) ilk girdide sabitler; `Script.state` kökleri henüz izlenmez (B2).
 
 > **B2 (tamamlandı, 2026-12-04):** `@provide`'ın bugün kabul ettikleri ve Bölüm 5'ten farkları:
-> parametreler `int`/`i32`/`i64`/`u32`/`float`/`f32`/`f64`/`bool`/`Entity`/`str`; sonuç `str` dışında bunlardan biri ya da hiç (efevm yalnızca skaler sonuca izin verir). `bytes` ve struct parametreleri ile struct sonuçları B3'e ertelendi. `u32` modüller arasında `i32` olarak geçer; `i32`/`u32`'ye sığmayan bir sonuç trap verir. `str` argümanları `0x0100` adresindeki 1 KiB scratch'i paylaşır (Bölüm 5.4'teki `0x4500` bölgesi değil). Docstring (satırlara yayılabilen `"""..."""` de olur) provide'ın doc alanı olur. Başka bir modun bileşeni `from <mod id> import Ad` ile içe aktarılır.
+> parametreler `int`/`i32`/`i64`/`u32`/`float`/`f32`/`f64`/`bool`/`Entity`/`str`; sonuç `str` dışında bunlardan biri ya da hiç (efevm yalnızca skaler sonuca izin verir). Aşağıdaki B3.4 `str`, `bytes`, vektör ve struct'ları ekler. `u32` modüller arasında `i32` olarak geçer; `i32`/`u32`'ye sığmayan bir sonuç trap verir. `str` argümanları `0x0100` adresindeki 1 KiB scratch'i paylaşır (Bölüm 5.4'teki `0x4500` bölgesi değil). Docstring (satırlara yayılabilen `"""..."""` de olur) provide'ın doc alanı olur. Başka bir modun bileşeni `from <mod id> import Ad` ile içe aktarılır.
+>
+> **B3.4 `bytes` ve modüller arası kopya ABI (uygulandı, 2026-12-26):**
+> - **`bytes` (`Type::Bytes`):** `bytes(n)` sıfır dolgulu tampon ayırır, `bytes(str)` UTF-8 kodlar; `len`, `b.len()`, `is_empty()`, indeksleme (negatif indeksler dahil), yineleme (`int` üretir), `0..=255` aralığı denetlenen indeksli yazma, içerik eşitliği, `repr` (`b'...'`), `str(bytes)` (ve `f"{b}"`; `f"{b!r}"` ise `repr`) ile katı UTF-8 çözümleme desteklenir. Sona eklenen `buke.{bytes_new,bytes_from_str,bytes_import,bytes_export,bytes_update}` fonksiyonları `max_string_bytes` kotası, bayt çalışması ücretlendirmesi ve hata durumunda kısmi yazmama garantisi uygular.
+> - **`@provide` kopya ABI:** parametreler ve dönüş tipleri skalerleri (`int`/`i32`/`i64`/`u32`/`float`/`f32`/`f64`/`bool`/`Entity`), `str`, `bytes`, kayıtlı adlı struct'ları (dış struct'lar kayıtlı sahiplerini korur; modun kendi `@event` struct'ları boş sahip kullanır; `Interface.structs` tekilleştirilir; `mod:<id>/Name` bileşenleri reddedilir) ve vektörleri (`Vec2`/`Vec3`/`Vec4`, kanonik `f64` tel struct'ları `BukeVec2`/`BukeVec3`/`BukeVec4` üzerinden, çakışma denetimi ve eşdeğer tanımlayıcıların yeniden kullanımıyla) destekler.
+> - **Dönüş kodlaması ve scratch:** Bölüm 13 skaler dönüş zorunluluğunu koruduğu için skaler olmayan dönüşler sonda ayrılmış çıktı parametresine (`__buke_out_str: bytes -> i64`, `__buke_out_bytes: bytes -> i64`, `__buke_out_struct: &Name`) düşürülür. Büke çağırıcıları yalnızca tüm şekil eşleştiğinde mantıksal imzayı geri kurar; `.efa` ve diğer diller sıradan tampon tabanlı API'yi görür. Provider scratch alanı `0x4500..=0x54FF` (4096 bayt, 8-bayt hizalı) adresine taşındı. Tüm çağrı argümanları önce değerlendirilir, sonra 8 KiB köprünün (`0x2500..=0x44FF`) ayrık 8-bayt hizalı aralıklarına aktarılır; değişken boyutlu sonuç tamponları sıfırlanır ve `min(2048, kalan_köprü, kalan_provider_scratch)` ile sınırlanır. Taşma, negatif/tutarsız uzunluk ve geçersiz UTF-8 trap üretir; provider trap verdiğinde hiçbir şey geri kopyalanmaz.
+>
+> **F-string'ler (uygulandı, 2026-12-25):** `f"..."`, `f'...'`, `f"""..."""` ve `f'''...'''` dosya modüllerinde, `@script` sınıflarında ve REPL'de çalışır. Düz dizgilerle aynı kaçışlar ve `{{`/`}}` desteklenir. `{ifade}`, `str(ifade)` gibi dönüşür (struct/vektörler kendi repr yoluyla); `{ifade!r}` ise `repr` kullanır. Derleme zamanında denetlenen sıkı biçim belirtimleri: `[[fill]align][0][width][.precision][type]`, `align` olarak `<`/`>`/`^`, `type` olarak `f`/`d`/`x`, ve `width`/`precision <= 1000`. Belirtimler `buke.str_format(value, spec)` (`crates/buke/src/fmt_spec.rs`, `crates/core/src/engine/scripting/buke_fmt.rs`) üzerinden geçer; güvenilmeyen belirtimleri yeniden doğrular, `max_string_bytes` kotasını uygular ve bütçeden düşer. İç içe f-string'ler tırnakları değiştirerek iç içelik sınırına (96) kadar çalışır; uzun f-string'ler 200 yükseklik sınırına takılmamak için dengeli bir `str_concat` ağacıyla birleştirilir.
+>
+> **B4 bağımsız çalıştırıcı (uygulandı, 2026-12-26):** `efescript run program.buke [--budget N] [--memory-pages N] [--heap-bytes N] [--fs-root DIR] [--allow-stdin] [--api FILE]...` programı `buke::compile_standalone` ile derler (`$main: () -> i32` dışa aktarılır; önce üst düzey deyimler + `init()` bir kez, sonra isteğe bağlı `main()` çalışır; `frame`, `@script`, mod dekoratörleri, zorunlu `main` parametreleri ve `int`/`Any` dışı bildirilmiş `main` dönüş tipleri reddedilir; çalışma zamanında `null` veya `i32` aralığındaki `int` dışı dönüşler trap verir), doğrulanmış `RuntimeMeta` yükler ve `buke_rt::drive_gc` ile çalıştırır. Yetenekler varsayılan olarak kapalıdır (`--allow-stdin` olmadan `std.read_line` EOF görür; `--fs-root` olmadan `std.fs` `-2` döndürür; dizin tutamacına göreli, yarışa dayanıklı açma (`cap-std`) ve işlem başına 1 MiB / toplam 16 MiB sınırı uygulanır; kaynaktan `buke` / `buke.*` içe aktarımı reddedilir; `--api` girdileri yalnızca bildirim sağlar, çözülmemiş motor import'ları bağlama hatası verir). Bağımsız çalıştırmada `buke.*`, `std`, `std.time`, `std.fs` ve `std.math` (saf skaler fonksiyonlar) kayıtlıdır; Buke `print` ve `std.*` çıktıları tek bir 1 MiB sınırını paylaşır. Varsayılan sınırlar: 10.000.000 bütçe, 64 bellek sayfası, 16 MiB yığın, 262.144 canlı nesne, 1 MiB string/bytes, 65.536 koleksiyon elemanı, 512 çağrı derinliği, fiber başına 65.536 register. Çıkış kodları: `main`/`std.exit` kodu, derleme/bağlama/CLI hataları için 2, trap/bütçe bitimi için 3. `main` içinde `await` ve görev başlatma kullanılabilir (Bölüm 5.5.1).
+>
+> **B5.2 kaynak hata ayıklayıcı (uygulandı, 2026-12-26):** `efescript debug program.buke [--budget N] [--memory-pages N] [--heap-bytes N] [--fs-root DIR] [--api FILE]...`, komutları stdin üzerinden okuyan `BukeDebugger`'ı (`crates/efescript/src/debugger/{buke,buke_step,buke_cmd,inspect}.rs`) çalıştırır (`--allow-stdin` reddedilir; programın `std.read_line` çağrısı her zaman EOF görür). Yürütme yalnızca `Instance::step_units` ile çalıştırıcının kalan bütçesi üzerinden yapılır; çıktı, bütçe kullanımı ve işbirlikçi görev zamanlama sırası `run` ile birebir eşleşir ve `perm_stack` adımlar ile duraklamalar boyunca korunur. GC yield olayları şeffaftır, inceleme duraklamaları GC çalıştırmaz, sentetik sarmalayıcılar ve prelude çerçeveleri varsayılan olarak gizlenir (`bt all` hepsini gösterir) ve çağıran çerçeveler çağrı satırını/kapsamını gösterir. Komutlar: `break file:line`/`line`/`func` (çalıştırılabilir olmayan satırları reddeder, aynı satırdaki tüm çalıştırılabilir fonksiyonları bağlar), `delete`, `continue` (kırılma noktasını yeniden sınamadan önce mevcut komutu yürütür), `step`, `next`, `finish`, `stepi`, `bt [all]`, `frame [N]`, `locals`, `print` (canlı yereller, gölgelenmiş kapsamlar, globaller, hücre/yakalama değerleri, erişilemeyen yereller), `buke_inspect` (`buke_rt::inspect` üzerinde salt okunur, derinlik 4, çocuk 64, 16 KiB sınırı, döngü algılama), `tasks`, `task [N]` (askıdaki görevleri çalıştırmadan incelemek için seçer), `list`, `where`, `regs`, `mem`, `quit`, `help`. `.efa`/`.efvm` hata ayıklama değişmedi.
+>
+> **B3.1 kutulanmış değerler (uygulandı, 2026-12-25):** `Vec2`/`Vec3`/`Vec4`, API struct'ları ve `OptStruct`, tipli yerel değişkenlerde skaler olarak açılmaya devam eder ve artık `Any`, parametreler, dönüş değerleri, modül globalleri (tek kutulanmış köklü global), oturum değişkenleri, `List` elemanları, `Dict` değerleri (anahtarlar unhashable kalır), `for` döngüleri, eşitlik (IEEE kayan nokta eşitliği), biçimlendirme (`print`, `str`, `repr`, `type_of`, f-string'ler) ve REPL sonuçlarında (`gen_eval` doğrudan kutulanmış değeri döndürür) `buke.value_box`/`value_unpack` ve `0x0500..=0x24ff` ham şerit aktarım tamponu üzerinden değişmez `HeapObj::Value` nesneleri olarak kutulanır/açılır. İç içe yazımlar `Place` (`codegen/place.rs`) ile alıcı/indeks/sağ tarafı bir kez değerlendirip yapraktan dışa `with_attr` ile geri yazar; `world.set`/`world.insert` ve dinamik `events.send`, `value_marshal` / `value_layout` ile doğrulayıp izin denetimli `engine.*` import'larını kullanmaya devam eder. `RuntimeMeta`, tekilleştirilmiş ve deterministik (REPL'de yalnızca eklenen) `symbols` ve `layouts` tablolarını taşır.
 
 - **B0 — `efevm` Kancaları ve `BukeHeap` (`crates/efevm`, `crates/core`):** `Instance::fiber_frames` + `Caller::charge` eklenmesi; 64-bit NaN-box yardımcıları (20-bit slot / 28-bit jenerasyon), `BukeHeap` (jenerasyonlu slotlar, `str`/`List`/`Dict`, kota kontrolü), yield tetiklemeli kesin GC (Bölüm 4.2), `"buke"` izin muafiyeti ve `buke.*` host fonksiyonlarının birim + JIT paniksizlik testleri.
 - **B1 — `crates/buke` Çekirdek Derleyici + REPL (ilk kilometre taşı):** Girinti duyarlı hata kurtarmalı lexer/parser; `Any` + statik tipler (NaN kanonikleştirme dahil); `str`, `List`, `Dict`; fonksiyonlar; `if`/`while`/`for`/`match`; `print`/`repr`; `engine.*` çağrıları; GC kök haritaları; `ReplSession` (Bölüm 5.6) ve debug menüsünde konsol. Sınıflar, kapanışlar, `@provide` ve coroutine'ler henüz yok.
@@ -634,7 +733,7 @@ func frame(dt: float):
             pickup(1)
 ```
 
-`@provide` yalnızca skaler döndürür, bu yüzden konum iki fonksiyondur; struct döndüren `@provide` (`player_pos() -> Vec2`) B3'e ertelendi.
+Bu B2 listesi yalnızca skaler döndürür, bu yüzden konum iki fonksiyondur; B3'ten beri `@provide` struct ya da vektör de döndürebilir (`player_pos() -> Vec2`).
 
 ### 9.3 Farklar
 
@@ -645,7 +744,7 @@ func frame(dt: float):
 | Parçalar arası çağrı | Doğrudan çağrı, her tür (List, nesneler) | Yalnızca copy tipli `@provide` |
 | Olaylar | Düz motor olayları | Diğer modların okuduğu `@event` tipleri |
 | Yükleme / yeniden yükleme | `engine.load` / `watch_source` | Mod yükleyici, `[dependencies]` sürüm kontrolü, unload temizliği |
-| Web | Gömülü veya oyun tarafından çekilir | `mods/index.txt` (bugünkü gibi) |
+| Web | Gömülü veya oyun tarafından çekilir | derlemenin `mods/*.efmod` dosyaları veya oyuncunun içe aktardıkları |
 
 Tablodan sonra üç kural geçerlidir:
 

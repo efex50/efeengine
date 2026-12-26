@@ -1,5 +1,7 @@
 //! The append-only REPL compiler: transactional inputs, stable indices, redefinition.
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 mod common;
 
 use buke::{ReplCompiler, ReplHost, ReplUnit};
@@ -50,6 +52,7 @@ impl Session {
 }
 
 fn check_sites(u: &ReplUnit) {
+    assert_eq!(u.metadata.roots, *u.roots);
     let d = u.module.data();
     let nimp = d.imports.len();
     for (fi, f) in d.functions.iter().enumerate() {
@@ -92,10 +95,12 @@ fn indices_are_stable_and_redefinition_appends() {
     let u1 = s.compile("func f() -> int:\n    return 1\n").unwrap();
     s.exec(&u1).unwrap();
     let nimp = s.repl.import_count();
-    assert_eq!(s.repl.table_len(), 1);
+    // 3 prelude trampolines (`map`, `filter`, `sorted`) are installed once before the first user input.
+    let prelude_targets = 3;
+    assert_eq!(s.repl.table_len(), prelude_targets + 1);
     let u2 = s.compile("func g() -> int:\n    return f() + 10\n").unwrap();
     s.exec(&u2).unwrap();
-    assert_eq!(s.repl.table_len(), 2);
+    assert_eq!(s.repl.table_len(), prelude_targets + 2);
     assert_eq!(s.eval("g()\n"), "11");
     let before = s.repl.table_len();
     let u3 = s.compile("func f() -> int:\n    return 2\n").unwrap();
@@ -168,4 +173,43 @@ fn modules_verify_and_use_fixed_imports() {
     s.exec(&u2).unwrap();
     assert_eq!(s.heap.out, "3\n");
     check_sites(&u2);
+}
+
+#[test]
+fn repl_metadata_grows_append_only() {
+    let mut s = Session::new();
+    let u1 = s.compile("func f(a: int, b: int = 1) -> int:\n    return a + b\n").unwrap();
+    // 3 prelude trampolines (`map`, `filter`, `sorted`) precede user targets.
+    let prelude_targets = 3;
+    assert_eq!(u1.metadata.targets.len(), prelude_targets + 1);
+    assert_eq!((u1.metadata.targets[prelude_targets].min_args, u1.metadata.targets[prelude_targets].max_args), (1, 2));
+    assert!(u1.metadata.validate_for_module(&u1.module).is_ok());
+    let m1 = u1.metadata.clone();
+    s.exec(&u1).unwrap();
+
+    let u2 = s.compile("func g() -> int:\n    return f(2)\n").unwrap();
+    assert_eq!(u2.metadata.targets.len(), prelude_targets + 2);
+    assert_eq!(&u2.metadata.targets[..m1.targets.len()], &m1.targets[..], "target IDs never move");
+    for (k, v) in &m1.roots.sites {
+        assert_eq!(u2.metadata.roots.sites.get(k), Some(v), "root site {k:?} changed");
+    }
+    assert!(u2.metadata.validate_for_module(&u2.module).is_ok());
+    let m2 = u2.metadata.clone();
+    s.exec(&u2).unwrap();
+
+    // Failed compile leaves session metadata untouched.
+    assert!(s.compile("func bad(x: int) -> str:\n    return x\n").is_err());
+    assert_eq!(s.repl.metadata(), m2.as_ref());
+
+    // Redefining `f` appends a new target without modifying earlier targets or sites.
+    let u3 = s.compile("func f(x: int) -> int:\n    return x * 3\n").unwrap();
+    assert_eq!(u3.metadata.targets.len(), prelude_targets + 3);
+    assert_eq!(&u3.metadata.targets[..m2.targets.len()], &m2.targets[..]);
+    assert_eq!((u3.metadata.targets[prelude_targets + 2].min_args, u3.metadata.targets[prelude_targets + 2].max_args), (1, 1));
+    assert_ne!(u3.metadata.targets[prelude_targets + 2].function, u3.metadata.targets[prelude_targets].function);
+    for (k, v) in &m2.roots.sites {
+        assert_eq!(u3.metadata.roots.sites.get(k), Some(v), "root site {k:?} changed after redef");
+    }
+    assert!(u3.metadata.validate_for_module(&u3.module).is_ok());
+    assert_eq!(s.repl.metadata(), u3.metadata.as_ref());
 }

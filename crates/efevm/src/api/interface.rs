@@ -135,12 +135,7 @@ impl Interface {
             .collect();
         let mut ix = ApiIndex {
             game: id.to_string(),
-            namespaces: vec![NamespaceInfo {
-                name: id.to_string(),
-                version,
-                owner: id.to_string(),
-                doc: doc.to_string(),
-            }],
+            namespaces: vec![NamespaceInfo { name: id.to_string(), version, owner: id.to_string(), doc: doc.to_string() }],
             types,
             functions,
             events,

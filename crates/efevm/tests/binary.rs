@@ -1,11 +1,13 @@
 //! Binary format tests (SPEC.md sections 9, 9.1, 10): round trips, format details, never-panics.
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 mod common;
 use common::try_host;
 use efevm::binary::{decode, encode};
 use efevm::*;
 use std::collections::HashSet;
-use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
 /// Header of an empty module: magic, version 2, checksum (CRC-32 of nothing is 0).
 const HEADER: &[u8] = b"EFVM\x02\x00\0\0\0\0";
@@ -30,8 +32,7 @@ const NTYPES: usize = 140;
 const REGS: [u32; 9] = [300, 65534, 129, 16384, 255, 128, 7, 40000, 1];
 const IMM32: [i32; 8] = [i32::MIN, i32::MAX, -1, 63, 64, -64, -65, 0x1234_5678];
 const IMM64: [i64; 8] = [i64::MIN, i64::MAX, -1, 63, -64, -65, 0x1234_5678_9ABC_DEF0, 1 << 40];
-const F32_BITS: [u32; 8] =
-    [0x7FC0_1234, 0xFFC0_0001, 0x8000_0000, 0x7F80_0000, 0xFF80_0000, 0x0000_0001, 0x3F80_0000, 0x7F7F_FFFF];
+const F32_BITS: [u32; 8] = [0x7FC0_1234, 0xFFC0_0001, 0x8000_0000, 0x7F80_0000, 0xFF80_0000, 0x0000_0001, 0x3F80_0000, 0x7F7F_FFFF];
 const F64_BITS: [u64; 8] = [
     0x7FF8_0000_DEAD_BEEF,
     0xFFF8_0000_0000_0001,
@@ -61,10 +62,7 @@ fn build_big(n_hint: u32) -> ModuleData {
         .map(|i| match i % 4 {
             0 => FuncType::new([ValType::I32], [ValType::I32]),
             1 => FuncType::new([], []),
-            2 => FuncType::new(
-                [ValType::I64, ValType::I64, ValType::F32, ValType::F64],
-                [ValType::I32, ValType::I64],
-            ),
+            2 => FuncType::new([ValType::I64, ValType::I64, ValType::F32, ValType::F64], [ValType::I32, ValType::I64]),
             _ => FuncType::new([ValType::F64], []),
         })
         .collect();
@@ -80,19 +78,9 @@ fn build_big(n_hint: u32) -> ModuleData {
 
     let mut functions = Vec::new();
     for _ in 0..NFILLERS {
-        functions.push(Function {
-            type_idx: 1,
-            nregs: 1,
-            code: vec![Inst::new(Op::Ret, 0, 0, 0)],
-            br_tables: vec![],
-        });
+        functions.push(Function { type_idx: 1, nregs: 1, code: vec![Inst::new(Op::Ret, 0, 0, 0)], br_tables: vec![] });
     }
-    functions.push(Function {
-        type_idx: 0,
-        nregs: 1,
-        code: vec![Inst::new(Op::Ret, 0, 0, 0)],
-        br_tables: vec![],
-    });
+    functions.push(Function { type_idx: 0, nregs: 1, code: vec![Inst::new(Op::Ret, 0, 0, 0)], br_tables: vec![] });
 
     // The big function.
     let mut code: Vec<Inst> = Vec::new();
@@ -115,10 +103,7 @@ fn build_big(n_hint: u32) -> ModuleData {
             Shape::Jmp => Inst::new(op, last, 0, 0),
             Shape::Br => Inst::new(op, a, last, 0),
             Shape::BrTable => {
-                br_tables.push(BrTable {
-                    targets: vec![0, 1, 127, 128, last, last / 2, 5],
-                    default: last,
-                });
+                br_tables.push(BrTable { targets: vec![0, 1, 127, 128, last, last / 2, 5], default: last });
                 Inst::new(op, a, (br_tables.len() - 1) as u32, 0)
             }
             Shape::Call => Inst::new(op, CALLEE, 65534, 0),
@@ -203,10 +188,7 @@ fn build_big(n_hint: u32) -> ModuleData {
         lines: Lines {
             files: vec!["a.ef".into(), "dir/b.ef".into()],
             funcs: vec![
-                FuncLines {
-                    func: CALLEE,
-                    entries: vec![LineEntry { inst: 0, file: 0, line: 1, column: 1 }],
-                },
+                FuncLines { func: CALLEE, entries: vec![LineEntry { inst: 0, file: 0, line: 1, column: 1 }] },
                 FuncLines {
                     func: BIG,
                     entries: vec![
@@ -217,10 +199,7 @@ fn build_big(n_hint: u32) -> ModuleData {
                 },
             ],
         },
-        api: Some(ApiRef {
-            hash: 0x9f0c_2b5e_17a4_d3c8,
-            namespaces: vec![("env".into(), 1), ("engine.world".into(), u32::MAX)],
-        }),
+        api: Some(ApiRef { hash: 0x9f0c_2b5e_17a4_d3c8, namespaces: vec![("env".into(), 1), ("engine.world".into(), u32::MAX)] }),
         interface: None,
         events: vec![
             EventRef { namespace: "game".into(), name: "score_changed".into(), payload: Some(("Score".into(), 8)) },
@@ -332,6 +311,7 @@ fn every_instruction_round_trips() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "decodes the big module once per op; every_instruction_round_trips covers it")]
 fn every_op_alone_round_trips() {
     // Each op in its own tiny function body (operands from the big module), checked individually.
     let data = big_module();
@@ -365,21 +345,13 @@ fn every_op_alone_round_trips() {
 
 fn all_sections_module(memory: MemoryType) -> ModuleData {
     ModuleData {
-        types: vec![
-            FuncType::new([], []),
-            FuncType::new([ValType::I32, ValType::I64, ValType::F32, ValType::F64], [ValType::F64]),
-        ],
+        types: vec![FuncType::new([], []), FuncType::new([ValType::I32, ValType::I64, ValType::F32, ValType::F64], [ValType::F64])],
         imports: vec![
             Import { namespace: "env".into(), name: "a".into(), type_idx: 1 },
             Import { namespace: "".into(), name: "".into(), type_idx: 9999 },
         ],
         functions: vec![
-            Function {
-                type_idx: 0,
-                nregs: 0,
-                code: vec![],
-                br_tables: vec![],
-            },
+            Function { type_idx: 0, nregs: 0, code: vec![], br_tables: vec![] },
             Function {
                 type_idx: 1,
                 nregs: 65535,
@@ -424,10 +396,7 @@ fn all_sections_module(memory: MemoryType) -> ModuleData {
                 FuncLines { func: 2, entries: vec![] },
                 FuncLines {
                     func: 3,
-                    entries: vec![
-                        LineEntry { inst: 0, file: 0, line: 1, column: 2 },
-                        LineEntry { inst: 2, file: 2, line: 3, column: 4 },
-                    ],
+                    entries: vec![LineEntry { inst: 0, file: 0, line: 1, column: 2 }, LineEntry { inst: 2, file: 2, line: 3, column: 4 }],
                 },
             ],
         },
@@ -548,13 +517,11 @@ fn header_and_empty_module() {
     let mut b = big_bytes();
     let last = b.len() - 1;
     b[last] ^= 0x40;
-    assert!(matches!(
-        Module::decode(&b),
-        Err(LoadError::Decode { offset: 6, error: DecodeError::BadChecksum { .. } })
-    ));
+    assert!(matches!(Module::decode(&b), Err(LoadError::Decode { offset: 6, error: DecodeError::BadChecksum { .. } })));
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "decodes the big module at every boundary, too slow interpreted")]
 fn custom_sections_are_skipped() {
     let data = big_module();
     let bytes = encode(&data);
@@ -636,17 +603,8 @@ fn unknown_section_ids_rejected() {
 #[test]
 fn trailing_garbage_rejected() {
     let bytes = big_bytes();
-    let tails: [&[u8]; 9] = [
-        &[0],
-        &[1],
-        &[0x55],
-        &[0xAA],
-        &[0xAA, 0x05],
-        &[0xAA, 0x80],
-        &[0, 1, 2, 3],
-        &[1, 0],
-        &[0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF],
-    ];
+    let tails: [&[u8]; 9] =
+        [&[0], &[1], &[0x55], &[0xAA], &[0xAA, 0x05], &[0xAA, 0x80], &[0, 1, 2, 3], &[1, 0], &[0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]];
     for t in tails {
         let mut b = bytes.clone();
         b.extend_from_slice(t);
@@ -867,7 +825,7 @@ fn every_truncation_is_rejected() {
             s.insert(HEADER.len());
             s
         };
-        for len in 0..bytes.len() {
+        for len in (0..bytes.len()).step_by(if cfg!(miri) { 37 } else { 1 }) {
             // Sealed, so the cut is what fails, not the checksum.
             let prefix = &sealed(&bytes[..len]);
             let r = catch_unwind(AssertUnwindSafe(|| Module::decode(prefix)));
@@ -964,7 +922,7 @@ fn mutate(rng: &mut Rng, b: &mut Vec<u8>) {
 
 #[test]
 fn random_mutations_never_panic() {
-    const ITERATIONS: usize = 50_000;
+    const ITERATIONS: usize = if cfg!(miri) { 60 } else { 50_000 };
     let seeds = [big_bytes(), encode(&all_sections_module(MemoryType { min_pages: 1, max_pages: Some(2) })), encode(&runnable_module())];
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     let (mut ok, mut ran, mut rejected) = (0usize, 0usize, 0usize);

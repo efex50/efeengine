@@ -1,5 +1,6 @@
 //! The backend trait (API.md section 13).
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use efeengine_core::input::InputEvent;
@@ -7,6 +8,7 @@ use efeengine_core::prelude::TextureHandle;
 use efeengine_core::render::Image;
 
 use crate::capture::UiCapture;
+use crate::id::WidgetId;
 use crate::journal::UiChange;
 use crate::node::ImageId;
 use crate::signal::UiSignal;
@@ -38,8 +40,8 @@ impl ImageIdExt for ImageId {
     }
 }
 
-/// Where the OS text-input (IME) area should be, in logical pixels; `cursor` is the caret offset
-/// in characters inside the area. Sent by the plugin as `set_text_input_area`.
+/// Where the OS text-input (IME) area should be, in logical pixels; `cursor` is the caret's
+/// distance from the area's left edge (SDL puts the candidate window there). Sent by the plugin as `set_text_input_area`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct TextInputArea {
     pub x: i32,
@@ -80,6 +82,18 @@ pub struct UiBackendCx {
     /// shows it to the `changes` of that `sync` (the journal of the tree is untouched), so a
     /// backend refreshes replaced textures the same way it handles a new image.
     pub images: Vec<(TextureHandle, Arc<Image>)>,
+}
+
+/// A `GpuView` node a Draw2D backend wants painted this frame.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GpuViewRequest {
+    pub widget: WidgetId,
+    pub painter: Arc<str>,
+    /// Physical px.
+    pub size: (u32, u32),
+    pub scale: f32,
+    /// Not scrolled or moved out of sight (only then is it painted).
+    pub visible: bool,
 }
 
 /// Turns the tree into real widgets and reports what the user did. Backends are main-thread
@@ -134,6 +148,14 @@ pub trait UiBackend: 'static {
     fn draws_with_draw2d(&self) -> bool {
         false
     }
+
+    /// Native, Draw2D backends in wgpu mode: the GPU views to paint before this frame is drawn.
+    fn gpu_view_requests(&mut self) -> Vec<GpuViewRequest> {
+        Vec::new()
+    }
+
+    /// The textures (premultiplied, painted by the host) to draw the requested views with.
+    fn set_gpu_view_textures(&mut self, _textures: &HashMap<WidgetId, TextureHandle>) {}
 
     /// Native, Draw2D backends: draw this window's UI for this frame.
     fn draw2d(&mut self, _cx: &mut efeengine_core::render::Overlay2D) {}

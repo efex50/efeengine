@@ -121,9 +121,10 @@ impl UiTree {
 
     /// Every live node with its id, in slot order.
     pub fn iter(&self) -> impl Iterator<Item = (WidgetId, &Node)> {
-        self.slots.iter().enumerate().filter_map(|(i, s)| {
-            s.node.as_ref().map(|n| (WidgetId { index: i as u32, generation: s.generation }, n))
-        })
+        self.slots
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| s.node.as_ref().map(|n| (WidgetId { index: i as u32, generation: s.generation }, n)))
     }
 
     pub fn parent(&self, id: WidgetId) -> Option<WidgetId> {
@@ -967,13 +968,9 @@ fn apply_value(kind: &mut NodeKind, v: UiValue) -> bool {
     match (kind, v) {
         (NodeKind::Checkbox { checked, .. }, UiValue::Bool(b)) => std::mem::replace(checked, b) != b,
         (NodeKind::Slider { value, .. }, UiValue::F32(x)) => std::mem::replace(value, x) != x,
-        (NodeKind::TextInput { value, .. }, UiValue::Text(t)) => {
-            if *value != t {
-                *value = t;
-                true
-            } else {
-                false
-            }
+        (NodeKind::TextInput { value, .. }, UiValue::Text(t)) if *value != t => {
+            *value = t;
+            true
         }
         _ => false,
     }

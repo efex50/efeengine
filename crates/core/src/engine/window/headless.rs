@@ -4,9 +4,8 @@
 
 use std::collections::BTreeMap;
 
-use raw_window_handle::{
-    DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle,
-};
+#[cfg(feature = "client")]
+use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle};
 
 use crate::engine::error::EngineError;
 use crate::engine::input::{InputEvent, InputEventKind, WindowEvent, WindowId};
@@ -45,12 +44,14 @@ impl HeadlessWindow {
     }
 }
 
+#[cfg(feature = "client")]
 impl HasWindowHandle for HeadlessWindow {
     fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
         Err(HandleError::Unavailable)
     }
 }
 
+#[cfg(feature = "client")]
 impl HasDisplayHandle for HeadlessWindow {
     fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
         Err(HandleError::Unavailable)
@@ -111,17 +112,8 @@ mod tests {
         let mut out = Vec::new();
         w.poll_events(&mut out);
         assert_eq!(out.len(), 2);
-        assert_eq!(
-            out[0].kind,
-            InputEventKind::Window(WindowEvent::Resized {
-                width: 320,
-                height: 200
-            })
-        );
-        assert_eq!(
-            out[1].kind,
-            InputEventKind::Window(WindowEvent::ScaleFactorChanged { scale: 1.0 })
-        );
+        assert_eq!(out[0].kind, InputEventKind::Window(WindowEvent::Resized { width: 320, height: 200 }));
+        assert_eq!(out[1].kind, InputEventKind::Window(WindowEvent::ScaleFactorChanged { scale: 1.0 }));
         out.clear();
         w.poll_events(&mut out);
         assert!(out.is_empty());

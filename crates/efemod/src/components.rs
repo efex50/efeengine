@@ -131,8 +131,8 @@ pub fn parse_components_raw(mod_id: &str, meta: Option<&Value>) -> Result<Vec<Mo
             let count = match f.get("count") {
                 None => 1,
                 Some(v) => match v.as_u64() {
-                    Some(n) if (1..=u32::MAX as u64).contains(&n) => n as u32,
-                    _ => return bad(mod_id, &name, format!("field `{fname}`: `count` must be an integer of at least 1")),
+                    Some(n) if n >= 1 && u32::try_from(n).is_ok() => u32::try_from(n).unwrap_or(1),
+                    Some(_) | None => return bad(mod_id, &name, format!("field `{fname}`: `count` must be an integer of at least 1")),
                 },
             };
             let fdoc = match f.get("doc") {
@@ -152,7 +152,6 @@ pub fn parse_components_raw(mod_id: &str, meta: Option<&Value>) -> Result<Vec<Mo
     }
     Ok(out)
 }
-
 
 /// The API index fragment of a mod, built from its declaration without running anything: the
 /// namespace `<id>` (version `api_version`, the manifest's namespace doc) with the module's

@@ -1,0 +1,126 @@
+//! The plugin on a headless engine: registration, and what extraction attaches to the frame.
+
+use efeengine_core::glam::{Quat, Vec3};
+use efeengine_core::prelude::*;
+use efeengine_core::render::RenderFrame;
+use efeengine_core::window::WindowDesc;
+use efeengine_render3d::components::{ShadowCaster, ShadowLight};
+use efeengine_render3d::contract::{LightKind, Scene3DFrame};
+use efeengine_render3d::{Assets3D, DirectionalLight, MaterialHandle, PointLight, Render3DPlugin, Render3DSettings, Render3DStatus};
+
+const DT: f64 = 1.0 / 60.0;
+
+fn engine(settings: Render3DSettings) -> Engine {
+    let mut engine = Engine::with_config(EngineConfig { headless: true, ..EngineConfig::new("render3d test") }).unwrap();
+    engine.add_plugin(Render3DPlugin { settings }).unwrap();
+    engine
+}
+
+/// What the main window's payload says, `None` without one.
+fn payload<T>(engine: &Engine, read: impl FnOnce(&Scene3DFrame) -> T) -> Option<T> {
+    let frame = engine.resources().get::<RenderFrame>().unwrap();
+    frame.d3.data::<Scene3DFrame>().map(read)
+}
+
+fn camera() -> (Camera, Transform3D) {
+    (Camera::perspective_3d(), Transform3D::from_position(Vec3::new(0.0, 0.0, 5.0)))
+}
+
+#[test]
+fn the_plugin_registers_its_components_and_resources() {
+    let engine = engine(Render3DSettings { max_asset_bytes: 1234, ..Render3DSettings::default() });
+    assert_eq!(engine.resources().get::<Assets3D>().unwrap().budget(), 1234);
+    assert_eq!(*engine.resources().get::<Render3DStatus>().unwrap(), Render3DStatus::Pending);
+    for name in ["MaterialHandle", "DirectionalLight", "PointLight", "ShadowLight", "ShadowCaster"] {
+        assert!(engine.types().by_name(name).is_some(), "{name}");
+    }
+}
+
+#[test]
+fn a_game_without_a_3d_camera_gets_no_payload() {
+    let mut engine = engine(Render3DSettings::default());
+    engine.world_mut().spawn((Camera::new_2d(), Transform::default()));
+    engine.world_mut().spawn((PointLight::default(), Transform3D::default()));
+    engine.run_frames(3, DT);
+    assert!(payload(&engine, |_| ()).is_none());
+    assert!(engine.resources().get::<RenderFrame>().unwrap().d3.data.is_none());
+}
+
+#[test]
+fn lights_overrides_settings_and_windows_are_extracted() {
+    let mut engine = engine(Render3DSettings::default());
+    engine.resources_mut().get_mut::<Render3DSettings>().unwrap().frame.exposure = 2.0;
+    let second = engine.create_window(WindowDesc::new("second")).unwrap();
+    let world = engine.world_mut();
+    world.spawn(camera());
+    world.spawn((Camera::perspective_3d().target(second), Transform3D::from_position(Vec3::Z)));
+    let overridden = world.spawn((MeshHandle { id: 1 }, MaterialHandle { id: 3 }, Transform3D::default()));
+    world.spawn((MeshHandle { id: 1 }, MaterialHandle { id: 0 }, Transform3D::default()));
+
+    // turned a quarter around x: shines down
+    let mut pose = Transform3D::default();
+    pose.set_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2));
+    let sun = world.spawn((DirectionalLight::default(), pose));
+    // a child light is placed by its hierarchy
+    let parent = world.spawn((Transform3D::from_position(Vec3::new(1.0, 0.0, 0.0)),));
+    let lamp = world.spawn((PointLight::default(), Transform3D::from_position(Vec3::new(0.0, 2.0, 0.0)), Parent::new(parent)));
+    let flat = world.spawn((PointLight::default(), Transform::from_position(vec2(3.0, 4.0))));
+    // none of these shine
+    world.spawn((DirectionalLight { enabled: 0, ..Default::default() },));
+    world.spawn((DirectionalLight::default(), Visibility { visible: 0 }));
+    world.spawn((PointLight { range: 0.0, ..Default::default() },));
+    world.spawn((PointLight { intensity: f32::NAN, ..Default::default() },));
+
+    engine.run_frames(2, DT);
+    let frame = engine.resources().get::<RenderFrame>().unwrap();
+    let scene = frame.d3.data::<Scene3DFrame>().expect("payload");
+    assert_eq!(scene.frame, frame.frame);
+    assert_eq!(scene.settings.exposure, 2.0);
+    assert_eq!(scene.live_windows, [0, second.0]);
+    assert_eq!(scene.overrides, [(overridden, MaterialHandle { id: 3 })]);
+    let entities: Vec<_> = scene.lights.iter().map(|l| l.entity).collect();
+    assert_eq!(entities, [sun, lamp, flat]);
+    let LightKind::Directional { direction } = scene.lights[0].kind else { panic!("{:?}", scene.lights[0]) };
+    assert!(Vec3::from_array(direction).abs_diff_eq(Vec3::NEG_Y, 1e-6), "{direction:?}");
+    assert_eq!(scene.lights[1].kind, LightKind::Point { position: [1.0, 2.0, 0.0], range: 10.0 });
+    assert_eq!(scene.lights[2].kind, LightKind::Point { position: [3.0, 4.0, 0.0], range: 10.0 });
+
+    // the secondary window shares the payload
+    let other = frame.windows[0].d3.data::<Scene3DFrame>().expect("window payload");
+    assert!(std::ptr::eq(other, scene));
+
+    drop(frame);
+
+    // and the next frames follow the world
+    engine.world_mut().despawn(lamp).unwrap();
+    engine.run_frames(1, DT);
+    assert_eq!(payload(&engine, |s| s.lights.len()), Some(2));
+    let cameras: Vec<_> = engine.world_mut().query::<(Entity, &Camera)>().iter().map(|(e, _)| e).collect();
+    for e in cameras {
+        engine.world_mut().despawn(e).unwrap();
+    }
+    engine.run_frames(1, DT);
+    assert!(payload(&engine, |_| ()).is_none());
+}
+
+#[test]
+fn the_casting_light_and_the_opted_out_meshes_are_extracted() {
+    let mut engine = engine(Render3DSettings::default());
+    let world = engine.world_mut();
+    world.spawn(camera());
+    let plain = world.spawn((DirectionalLight::default(),));
+    // neither a light that is off nor one that does not ask casts
+    world.spawn((DirectionalLight { enabled: 0, ..Default::default() }, ShadowLight::default()));
+    world.spawn((DirectionalLight::default(), ShadowLight { enabled: 0 }));
+    let first = world.spawn((DirectionalLight::default(), ShadowLight::default()));
+    world.spawn((DirectionalLight::default(), ShadowLight::default()));
+    let out = world.spawn((MeshHandle { id: 1 }, ShadowCaster { enabled: 0 }, Transform3D::default()));
+    world.spawn((MeshHandle { id: 1 }, ShadowCaster::default(), Transform3D::default()));
+    engine.run_frames(1, DT);
+    assert_eq!(payload(&engine, |s| (s.shadow_light, s.non_casters.clone())), Some((Some(first), vec![out])));
+    assert_ne!(first, plain);
+    engine.world_mut().despawn(first).unwrap();
+    engine.run_frames(1, DT);
+    let casting = payload(&engine, |s| s.shadow_light).flatten();
+    assert!(casting.is_some_and(|c| c != first && c != plain), "the next one takes over");
+}

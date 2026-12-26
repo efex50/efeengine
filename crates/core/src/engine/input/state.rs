@@ -221,22 +221,16 @@ impl InputState {
                     if !self.focused.is_empty() {
                         return;
                     }
-                    for k in self.held.iter() {
-                        if !self.captured_keys.contains(k) {
-                            self.game_just_released.insert(*k);
+                    self.release_all();
+                }
+                WindowEvent::Hidden(true) => {
+                    // Android can pause without FocusLost; release held inputs on the way out.
+                    if ev.window.is_main() {
+                        self.touches.clear();
+                        if !self.focused.iter().any(|&w| w != ev.window.0) {
+                            self.release_all();
                         }
                     }
-                    for b in self.mouse_held.iter() {
-                        if !self.captured_buttons.contains(b) {
-                            self.game_mouse_just_released.insert(*b);
-                        }
-                    }
-                    self.captured_keys.clear();
-                    self.captured_buttons.clear();
-                    self.just_released.extend(self.held.drain());
-                    self.mouse_just_released.extend(self.mouse_held.drain());
-                    self.modifiers = Modifiers::NONE;
-                    self.touches.clear();
                 }
                 WindowEvent::Closed => {
                     self.focused.remove(&ev.window.0);
@@ -253,74 +247,158 @@ impl InputState {
                 | WindowEvent::CloseRequested
                 | WindowEvent::Created
                 | WindowEvent::FullscreenChanged(_)
-                | WindowEvent::Hidden(_) => {}
+                | WindowEvent::Hidden(false)
+                | WindowEvent::SafeAreaChanged { .. } => {}
             },
         }
     }
 
+    fn release_all(&mut self) {
+        for k in &self.held {
+            if !self.captured_keys.contains(k) {
+                self.game_just_released.insert(*k);
+            }
+        }
+        for b in &self.mouse_held {
+            if !self.captured_buttons.contains(b) {
+                self.game_mouse_just_released.insert(*b);
+            }
+        }
+        self.captured_keys.clear();
+        self.captured_buttons.clear();
+        self.just_released.extend(self.held.drain());
+        self.mouse_just_released.extend(self.mouse_held.drain());
+        self.modifiers = Modifiers::NONE;
+        self.touches.clear();
+    }
+
     /// The UI capture flags (default: nothing captured). Persist until set again; a UI plugin
     /// sets them every frame. They do not affect the raw queries of this type.
-    pub fn capture(&self) -> InputCapture { self.capture.get() }
+    pub fn capture(&self) -> InputCapture {
+        self.capture.get()
+    }
 
     /// Sets the UI capture flags (callable through `&InputState`, e.g. from `cx.input`).
-    pub fn set_capture(&self, c: InputCapture) { self.capture.set(c) }
+    pub fn set_capture(&self, c: InputCapture) {
+        self.capture.set(c);
+    }
 
     /// A view with the key / mouse queries filtered by the capture flags: a captured device
     /// reports nothing pressed and no movement. Game code should read input through this.
-    pub fn game_input(&self) -> GameInput<'_> { GameInput::new(self) }
+    pub fn game_input(&self) -> GameInput<'_> {
+        GameInput::new(self)
+    }
 
     // Game view (used by `GameInput`): same queries without events flagged `captured`. A key or
     // button pressed while captured stays invisible to the game until it is released (its
     // release is dropped too); one pressed while not captured stays visible, release included,
     // even if a later event of it is captured.
-    pub(super) fn game_pressed(&self, k: KeyCode) -> bool { self.held.contains(&k) && !self.captured_keys.contains(&k) }
-    pub(super) fn game_just_pressed(&self, k: KeyCode) -> bool { self.game_just_pressed.contains(&k) }
-    pub(super) fn game_just_released(&self, k: KeyCode) -> bool { self.game_just_released.contains(&k) }
-    pub(super) fn game_any_pressed(&self) -> bool { self.held.len() > self.captured_keys.len() }
-    pub(super) fn game_text(&self) -> &str { &self.game_text }
-    pub(super) fn game_mouse_pressed(&self, b: MouseButton) -> bool { self.mouse_held.contains(&b) && !self.captured_buttons.contains(&b) }
-    pub(super) fn game_mouse_just_pressed(&self, b: MouseButton) -> bool { self.game_mouse_just_pressed.contains(&b) }
-    pub(super) fn game_mouse_just_released(&self, b: MouseButton) -> bool { self.game_mouse_just_released.contains(&b) }
-    pub(super) fn game_mouse_delta(&self) -> (f32, f32) { self.game_mouse_delta }
-    pub(super) fn game_wheel(&self) -> (f32, f32) { self.game_wheel }
+    pub(super) fn game_pressed(&self, k: KeyCode) -> bool {
+        self.held.contains(&k) && !self.captured_keys.contains(&k)
+    }
+    pub(super) fn game_just_pressed(&self, k: KeyCode) -> bool {
+        self.game_just_pressed.contains(&k)
+    }
+    pub(super) fn game_just_released(&self, k: KeyCode) -> bool {
+        self.game_just_released.contains(&k)
+    }
+    pub(super) fn game_any_pressed(&self) -> bool {
+        self.held.len() > self.captured_keys.len()
+    }
+    pub(super) fn game_text(&self) -> &str {
+        &self.game_text
+    }
+    pub(super) fn game_mouse_pressed(&self, b: MouseButton) -> bool {
+        self.mouse_held.contains(&b) && !self.captured_buttons.contains(&b)
+    }
+    pub(super) fn game_mouse_just_pressed(&self, b: MouseButton) -> bool {
+        self.game_mouse_just_pressed.contains(&b)
+    }
+    pub(super) fn game_mouse_just_released(&self, b: MouseButton) -> bool {
+        self.game_mouse_just_released.contains(&b)
+    }
+    pub(super) fn game_mouse_delta(&self) -> (f32, f32) {
+        self.game_mouse_delta
+    }
+    pub(super) fn game_wheel(&self) -> (f32, f32) {
+        self.game_wheel
+    }
 
-    pub fn pressed(&self, k: KeyCode) -> bool { self.held.contains(&k) }
-    pub fn just_pressed(&self, k: KeyCode) -> bool { self.just_pressed.contains(&k) }
-    pub fn just_released(&self, k: KeyCode) -> bool { self.just_released.contains(&k) }
-    pub fn any_pressed(&self) -> bool { !self.held.is_empty() }
-    pub fn pressed_keys(&self) -> impl Iterator<Item = KeyCode> + '_ { self.held.iter().copied() }
+    pub fn pressed(&self, k: KeyCode) -> bool {
+        self.held.contains(&k)
+    }
+    pub fn just_pressed(&self, k: KeyCode) -> bool {
+        self.just_pressed.contains(&k)
+    }
+    pub fn just_released(&self, k: KeyCode) -> bool {
+        self.just_released.contains(&k)
+    }
+    pub fn any_pressed(&self) -> bool {
+        !self.held.is_empty()
+    }
+    pub fn pressed_keys(&self) -> impl Iterator<Item = KeyCode> + '_ {
+        self.held.iter().copied()
+    }
 
-    pub fn mouse_pressed(&self, b: MouseButton) -> bool { self.mouse_held.contains(&b) }
-    pub fn mouse_just_pressed(&self, b: MouseButton) -> bool { self.mouse_just_pressed.contains(&b) }
-    pub fn mouse_just_released(&self, b: MouseButton) -> bool { self.mouse_just_released.contains(&b) }
+    pub fn mouse_pressed(&self, b: MouseButton) -> bool {
+        self.mouse_held.contains(&b)
+    }
+    pub fn mouse_just_pressed(&self, b: MouseButton) -> bool {
+        self.mouse_just_pressed.contains(&b)
+    }
+    pub fn mouse_just_released(&self, b: MouseButton) -> bool {
+        self.mouse_just_released.contains(&b)
+    }
     /// Pointer position in the MAIN window (physical px); `None` until its first motion/button
     /// event. It keeps the last position when the pointer is in another window: use
     /// [`mouse_pos_in`](Self::mouse_pos_in) / [`pointer_window`](Self::pointer_window) there.
-    pub fn mouse_pos(&self) -> Option<(f32, f32)> { self.mouse_pos_in(WindowId::MAIN) }
+    pub fn mouse_pos(&self) -> Option<(f32, f32)> {
+        self.mouse_pos_in(WindowId::MAIN)
+    }
     /// Last pointer position in `window` (physical px, origin top-left of that window).
-    pub fn mouse_pos_in(&self, window: WindowId) -> Option<(f32, f32)> { self.pointers.get(&window.0).copied() }
+    pub fn mouse_pos_in(&self, window: WindowId) -> Option<(f32, f32)> {
+        self.pointers.get(&window.0).copied()
+    }
     /// The window the pointer was last seen in (`None` before any pointer event, or after that
     /// window closed).
-    pub fn pointer_window(&self) -> Option<WindowId> { self.pointer_window }
+    pub fn pointer_window(&self) -> Option<WindowId> {
+        self.pointer_window
+    }
     /// The window that had keyboard focus last (key and text events come from it).
-    pub fn focus_window(&self) -> WindowId { self.focus_window }
+    pub fn focus_window(&self) -> WindowId {
+        self.focus_window
+    }
     /// Whether `window` has focus now.
-    pub fn focused_in(&self, window: WindowId) -> bool { self.focused.contains(&window.0) }
+    pub fn focused_in(&self, window: WindowId) -> bool {
+        self.focused.contains(&window.0)
+    }
     /// Summed over the frame.
-    pub fn mouse_delta(&self) -> (f32, f32) { self.mouse_delta }
+    pub fn mouse_delta(&self) -> (f32, f32) {
+        self.mouse_delta
+    }
     /// Summed over the frame, in lines.
-    pub fn wheel(&self) -> (f32, f32) { self.wheel }
+    pub fn wheel(&self) -> (f32, f32) {
+        self.wheel
+    }
 
     pub fn touches(&self) -> impl Iterator<Item = (u64, (f32, f32))> + '_ {
         self.touches.iter().copied()
     }
     /// All `Text` events of the frame, concatenated.
-    pub fn text(&self) -> &str { &self.text }
-    pub fn modifiers(&self) -> Modifiers { self.modifiers }
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+    pub fn modifiers(&self) -> Modifiers {
+        self.modifiers
+    }
     /// Whether any window of the game has focus.
-    pub fn focused(&self) -> bool { !self.focused.is_empty() }
+    pub fn focused(&self) -> bool {
+        !self.focused.is_empty()
+    }
     /// Raw events applied since `begin_frame`, in order.
-    pub fn events(&self) -> &[InputEvent] { &self.events }
+    pub fn events(&self) -> &[InputEvent] {
+        &self.events
+    }
 }
 
 #[cfg(test)]
@@ -328,13 +406,21 @@ mod tests {
     use super::*;
     use crate::engine::input::keys::Key;
 
-    fn ev(k: InputEventKind) -> InputEvent { InputEvent::new(k) }
-    fn press(k: KeyCode) -> InputEvent { ev(InputEventKind::key_pressed(k)) }
-    fn release(k: KeyCode) -> InputEvent { ev(InputEventKind::key_released(k)) }
+    fn ev(k: InputEventKind) -> InputEvent {
+        InputEvent::new(k)
+    }
+    fn press(k: KeyCode) -> InputEvent {
+        ev(InputEventKind::key_pressed(k))
+    }
+    fn release(k: KeyCode) -> InputEvent {
+        ev(InputEventKind::key_released(k))
+    }
     fn repeat(k: KeyCode) -> InputEvent {
         ev(InputEventKind::key(k, Key::Unidentified, ElementState::Pressed, true, Modifiers::NONE))
     }
-    fn focus(b: bool) -> InputEvent { ev(InputEventKind::Window(WindowEvent::Focused(b))) }
+    fn focus(b: bool) -> InputEvent {
+        ev(InputEventKind::Window(WindowEvent::Focused(b)))
+    }
     fn mbtn(b: MouseButton, s: ElementState) -> InputEvent {
         ev(InputEventKind::MouseButton { button: b, state: s, pos: (1.0, 2.0) })
     }
@@ -401,9 +487,7 @@ mod tests {
     #[test]
     fn rule7_mods_replace_modifiers() {
         let mut s = InputState::new();
-        let k = |m| {
-            ev(InputEventKind::key(KeyCode::A, Key::Unidentified, ElementState::Pressed, false, m))
-        };
+        let k = |m| ev(InputEventKind::key(KeyCode::A, Key::Unidentified, ElementState::Pressed, false, m));
         s.apply(&k(Modifiers::LSHIFT | Modifiers::RCTRL));
         assert!(s.modifiers().shift() && s.modifiers().ctrl());
         s.apply(&k(Modifiers::LALT));
@@ -413,9 +497,7 @@ mod tests {
     #[test]
     fn rule8_focus_lost_releases_everything() {
         let mut s = InputState::new();
-        s.apply(&ev(InputEventKind::key(
-            KeyCode::A, Key::Unidentified, ElementState::Pressed, false, Modifiers::SHIFT,
-        )));
+        s.apply(&ev(InputEventKind::key(KeyCode::A, Key::Unidentified, ElementState::Pressed, false, Modifiers::SHIFT)));
         s.apply(&mbtn(MouseButton::Left, ElementState::Pressed));
         s.apply(&ev(InputEventKind::Touch { id: 1, phase: TouchPhase::Started, pos: (0.0, 0.0) }));
         s.begin_frame();
@@ -506,7 +588,7 @@ mod tests {
         let g = s.game_input();
         assert!(g.pressed(KeyCode::A));
         assert!(!g.mouse_pressed(MouseButton::Left) && !g.mouse_just_pressed(MouseButton::Left));
-        assert_eq!((g.wheel(), g.mouse_delta(), g.mouse_pos()), (((0.0, 0.0)), (0.0, 0.0), None));
+        assert_eq!((g.wheel(), g.mouse_delta(), g.mouse_pos()), ((0.0, 0.0), (0.0, 0.0), None));
         assert!(s.mouse_pressed(MouseButton::Left), "raw unchanged");
 
         s.set_capture(InputCapture { pointer: false, keyboard: true });
@@ -534,5 +616,32 @@ mod tests {
         assert!(s.events().is_empty());
         assert_eq!(s.mouse_pos(), Some((3.0, 3.0)));
         assert_eq!(s.touches().count(), 1);
+    }
+
+    #[test]
+    fn hidden_main_window_releases_held_inputs_and_touches() {
+        let mut s = InputState::new();
+        s.apply(&press(KeyCode::A));
+        s.apply(&mbtn(MouseButton::Left, ElementState::Pressed));
+        s.apply(&ev(InputEventKind::Touch { id: 7, phase: TouchPhase::Started, pos: (10.0, 20.0) }));
+        s.apply(&ev(InputEventKind::Window(WindowEvent::Hidden(true))));
+        assert!(!s.pressed(KeyCode::A) && s.just_released(KeyCode::A));
+        assert!(s.game_input().just_released(KeyCode::A));
+        assert!(!s.mouse_pressed(MouseButton::Left) && s.mouse_just_released(MouseButton::Left));
+        assert_eq!(s.touches().count(), 0);
+        assert_eq!(s.modifiers(), Modifiers::NONE);
+
+        // Hiding a secondary window does not drop keys held in the focused main window.
+        s.begin_frame();
+        s.apply(&press(KeyCode::B));
+        s.apply(&InputEvent::with_time(InputEventKind::Window(WindowEvent::Hidden(true)), 0, WindowId(1)));
+        assert!(s.pressed(KeyCode::B));
+
+        // Hiding main while a secondary window has focus keeps keys held for the secondary window.
+        s.apply(&InputEvent::with_time(InputEventKind::Window(WindowEvent::Focused(true)), 0, WindowId(1)));
+        s.apply(&ev(InputEventKind::Touch { id: 8, phase: TouchPhase::Started, pos: (1.0, 2.0) }));
+        s.apply(&ev(InputEventKind::Window(WindowEvent::Hidden(true))));
+        assert!(s.pressed(KeyCode::B));
+        assert_eq!(s.touches().count(), 0);
     }
 }

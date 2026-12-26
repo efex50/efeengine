@@ -1,9 +1,10 @@
 //! Load-time verification (SPEC.md section 8).
 
-use crate::error::LoadError;
 use crate::api::interface::crosses_modules;
 use crate::api::{ApiType, Param, StructDesc, is_ident, is_namespace};
+use crate::error::LoadError;
 use crate::module::{ExportKind, Inst, Interface, ModuleData, Provide};
+use crate::num::{index, narrow, wide};
 use crate::op::Shape;
 use crate::types::{PAGE_SIZE, ValType};
 use std::collections::HashSet;
@@ -39,10 +40,16 @@ pub enum VerifyError {
     ApiNamespace,
     /// A rule of section 13 `interface` (SPEC.md 9.2). `what` names the provide, struct,
     /// scratch region or the section (`interface`) for count limits.
-    Interface { what: String, reason: String },
+    Interface {
+        what: String,
+        reason: String,
+    },
     /// A rule of section 14 `events` (SPEC.md 9.3). `what` names the event reference
     /// (`event 3 `game.score``) or the section (`events`) for the count limit.
-    Events { what: String, reason: String },
+    Events {
+        what: String,
+        reason: String,
+    },
 }
 
 impl fmt::Display for VerifyError {
@@ -85,24 +92,26 @@ fn fail<T>(func: Option<u32>, inst: Option<u32>, error: VerifyError) -> Result<T
 pub(crate) fn verify(m: &ModuleData) -> Result<(), LoadError> {
     let ntypes = m.types.len();
     let nimports = m.imports.len();
-    let nfuncs = m.num_funcs() as u64;
+    let nfuncs = u64::from(m.num_funcs());
     let nglobals = m.globals.len();
 
     if let Some(api) = &m.api {
-        for (i, (ns, _)) in api.namespaces.iter().enumerate() {
-            if !crate::api::is_namespace(ns) || api.namespaces[..i].iter().any(|(o, _)| o == ns) {
+        // A set, not a scan of the earlier entries: the count is only bounded by the file size.
+        let mut seen: HashSet<&str> = HashSet::new();
+        for (ns, _) in &api.namespaces {
+            if !crate::api::is_namespace(ns) || !seen.insert(ns) {
                 return fail(None, None, VerifyError::ApiNamespace);
             }
         }
     }
     for (i, imp) in m.imports.iter().enumerate() {
-        if imp.type_idx as usize >= ntypes {
-            return fail(Some(i as u32), None, VerifyError::TypeIndex);
+        if index(imp.type_idx) >= ntypes {
+            return fail(Some(narrow(i)), None, VerifyError::TypeIndex);
         }
     }
     for (i, f) in m.functions.iter().enumerate() {
-        if f.type_idx as usize >= ntypes {
-            return fail(Some((nimports + i) as u32), None, VerifyError::TypeIndex);
+        if index(f.type_idx) >= ntypes {
+            return fail(Some(narrow(nimports.saturating_add(i))), None, VerifyError::TypeIndex);
         }
     }
     for e in m.table.iter().flatten() {
@@ -124,24 +133,24 @@ pub(crate) fn verify(m: &ModuleData) -> Result<(), LoadError> {
             ExportKind::Func(f) if u64::from(f) >= nfuncs => {
                 return fail(None, None, VerifyError::FunctionIndex);
             }
-            ExportKind::Global(g) if g as usize >= nglobals => {
+            ExportKind::Global(g) if index(g) >= nglobals => {
                 return fail(None, None, VerifyError::GlobalIndex);
             }
-            _ => {}
+            ExportKind::Func(_) | ExportKind::Global(_) => {}
         }
         if !seen.insert(e.name.as_str()) {
             return fail(None, None, VerifyError::DuplicateExport);
         }
     }
-    let mem_bytes = u128::from(m.memory.min_pages) * u128::from(PAGE_SIZE);
+    let mem_bytes = u128::from(m.memory.min_pages).saturating_mul(u128::from(PAGE_SIZE));
     for d in &m.data {
-        if u128::from(d.offset) + d.bytes.len() as u128 > mem_bytes {
+        if u128::from(d.offset).saturating_add(u128::from(wide(d.bytes.len()))) > mem_bytes {
             return fail(None, None, VerifyError::DataOutOfRange);
         }
     }
 
     for (i, f) in m.functions.iter().enumerate() {
-        verify_function(m, (nimports + i) as u32, f)?;
+        verify_function(m, narrow(nimports.saturating_add(i)), f)?;
     }
 
     for (f, _) in &m.names.funcs {
@@ -150,21 +159,18 @@ pub(crate) fn verify(m: &ModuleData) -> Result<(), LoadError> {
         }
     }
     for (f, r, _) in &m.names.regs {
-        let ok = (*f as usize)
-            .checked_sub(nimports)
-            .and_then(|i| m.functions.get(i))
-            .is_some_and(|func| *r < u32::from(func.nregs));
+        let ok = index(*f).checked_sub(nimports).and_then(|i| m.functions.get(i)).is_some_and(|func| *r < u32::from(func.nregs));
         if !ok {
             return fail(None, None, VerifyError::NameIndex);
         }
     }
     for fl in &m.lines.funcs {
-        let func = (fl.func as usize).checked_sub(nimports).and_then(|i| m.functions.get(i));
+        let func = index(fl.func).checked_sub(nimports).and_then(|i| m.functions.get(i));
         let Some(func) = func else {
             return fail(Some(fl.func), None, VerifyError::LineIndex);
         };
         for e in &fl.entries {
-            if e.inst as usize >= func.code.len() || e.file as usize >= m.lines.files.len() {
+            if index(e.inst) >= func.code.len() || index(e.file) >= m.lines.files.len() {
                 return fail(Some(fl.func), Some(e.inst), VerifyError::LineIndex);
             }
         }
@@ -252,7 +258,7 @@ fn verify_interface(m: &ModuleData, iface: &Interface) -> Result<(), VerifyError
         if let Err(reason) = s.validate() {
             return err(sname(s), reason);
         }
-        if iface.structs[..i].iter().any(|o| o.name == s.name) {
+        if iface.structs.iter().take(i).any(|o| o.name == s.name) {
             return err(sname(s), "duplicate struct name".into());
         }
         if !s.owner.is_empty() && !is_namespace(&s.owner) {
@@ -262,19 +268,19 @@ fn verify_interface(m: &ModuleData, iface: &Interface) -> Result<(), VerifyError
             return err(sname(s), "an own struct (empty owner) cannot have a component id".into());
         }
         if let Some(id) = s.component
-            && iface.structs[..i].iter().any(|o| o.component == Some(id))
+            && iface.structs.iter().take(i).any(|o| o.component == Some(id))
         {
             return err(sname(s), format!("duplicate component id {id}"));
         }
     }
 
-    let nimports = m.imports.len() as u64;
+    let nimports = wide(m.imports.len());
     for (i, p) in iface.provides.iter().enumerate() {
         // Rule 2: names and doc.
         if !is_ident(&p.name) {
             return err(pname(p), "name is not an identifier".into());
         }
-        if iface.provides[..i].iter().any(|o| o.name == p.name) {
+        if iface.provides.iter().take(i).any(|o| o.name == p.name) {
             return err(pname(p), "duplicate provide name".into());
         }
         let all: Vec<&Param> = p.params.iter().chain(&p.results).collect();
@@ -282,7 +288,7 @@ fn verify_interface(m: &ModuleData, iface: &Interface) -> Result<(), VerifyError
             if !is_ident(&a.name) {
                 return err(pname(p), format!("parameter or result name `{}` is not an identifier", a.name));
             }
-            if all[..j].iter().any(|o| o.name == a.name) {
+            if all.iter().take(j).any(|o| o.name == a.name) {
                 return err(pname(p), format!("duplicate parameter or result name `{}`", a.name));
             }
         }
@@ -331,7 +337,7 @@ fn verify_interface(m: &ModuleData, iface: &Interface) -> Result<(), VerifyError
         if !is_ident(&e.name) {
             return err(what(), "name is not an identifier".into());
         }
-        if iface.events[..i].iter().any(|o| o.name == e.name) {
+        if iface.events.iter().take(i).any(|o| o.name == e.name) {
             return err(what(), "duplicate event name".into());
         }
         if iface.provide(&e.name).is_some() {
@@ -351,7 +357,10 @@ fn verify_interface(m: &ModuleData, iface: &Interface) -> Result<(), VerifyError
     match iface.scratch {
         None | Some((_, 0)) if iface.needs_scratch() => {
             let p = iface.provides.iter().find(|p| p.needs_scratch()).map(pname).unwrap_or_default();
-            return err("scratch".into(), format!("{p} has a str, bytes or struct parameter, so a scratch region of at least 1 byte is required"));
+            return err(
+                "scratch".into(),
+                format!("{p} has a str, bytes or struct parameter, so a scratch region of at least 1 byte is required"),
+            );
         }
         None => {}
         Some((offset, size)) => {
@@ -361,13 +370,13 @@ fn verify_interface(m: &ModuleData, iface: &Interface) -> Result<(), VerifyError
             if size > MAX_SCRATCH {
                 return err("scratch".into(), format!("size {size} is larger than {MAX_SCRATCH}"));
             }
-            let (start, end) = (u128::from(offset), u128::from(offset) + u128::from(size));
-            let mem = u128::from(m.memory.min_pages) * u128::from(PAGE_SIZE);
+            let (start, end) = (u128::from(offset), u128::from(offset).saturating_add(u128::from(size)));
+            let mem = u128::from(m.memory.min_pages).saturating_mul(u128::from(PAGE_SIZE));
             if end > mem {
                 return err("scratch".into(), format!("[{start}, {end}) is outside the initial memory of {mem} bytes"));
             }
             for (i, d) in m.data.iter().enumerate() {
-                let (ds, de) = (u128::from(d.offset), u128::from(d.offset) + d.bytes.len() as u128);
+                let (ds, de) = (u128::from(d.offset), u128::from(d.offset).saturating_add(u128::from(wide(d.bytes.len()))));
                 // Empty ranges (a size-0 scratch, an empty segment) overlap nothing.
                 if start < end && ds < de && start < de && ds < end {
                     return err("scratch".into(), format!("[{start}, {end}) overlaps data segment {i} at [{ds}, {de})"));
@@ -379,22 +388,22 @@ fn verify_interface(m: &ModuleData, iface: &Interface) -> Result<(), VerifyError
 }
 
 fn verify_function(m: &ModuleData, findex: u32, f: &crate::module::Function) -> Result<(), LoadError> {
-    let Some(ty) = m.types.get(f.type_idx as usize) else {
+    let Some(ty) = m.types.get(index(f.type_idx)) else {
         return fail(Some(findex), None, VerifyError::TypeIndex);
     };
     let nregs = u32::from(f.nregs);
-    if (ty.params.len() as u64) > u64::from(nregs) {
+    if wide(ty.params.len()) > u64::from(nregs) {
         return fail(Some(findex), None, VerifyError::NregsLessThanParams);
     }
     let ncode = f.code.len();
     for t in &f.br_tables {
-        if t.targets.iter().chain(std::iter::once(&t.default)).any(|l| *l as usize >= ncode) {
+        if t.targets.iter().chain(std::iter::once(&t.default)).any(|l| index(*l) >= ncode) {
             return fail(Some(findex), None, VerifyError::Label);
         }
     }
     for (i, inst) in f.code.iter().enumerate() {
-        if let Err(e) = verify_inst(m, f, ty.results.len() as u64, inst) {
-            return fail(Some(findex), Some(i as u32), e);
+        if let Err(e) = verify_inst(m, f, wide(ty.results.len()), inst) {
+            return fail(Some(findex), Some(narrow(i)), e);
         }
     }
     match f.code.last() {
@@ -403,20 +412,15 @@ fn verify_function(m: &ModuleData, findex: u32, f: &crate::module::Function) -> 
     }
 }
 
-fn verify_inst(
-    m: &ModuleData,
-    f: &crate::module::Function,
-    nresults: u64,
-    i: &Inst,
-) -> Result<(), VerifyError> {
+fn verify_inst(m: &ModuleData, f: &crate::module::Function, nresults: u64, i: &Inst) -> Result<(), VerifyError> {
     let nregs = u32::from(f.nregs);
     let zero = |fields: &[u32]| {
         if fields.iter().all(|x| *x == 0) { Ok(()) } else { Err(VerifyError::NonZeroUnusedOperand) }
     };
     let reg = |r: u32| if r < nregs { Ok(()) } else { Err(VerifyError::Register) };
-    let label = |l: u32| if (l as usize) < f.code.len() { Ok(()) } else { Err(VerifyError::Label) };
+    let label = |l: u32| if index(l) < f.code.len() { Ok(()) } else { Err(VerifyError::Label) };
     let window = |base: u32, n: usize| {
-        if u64::from(base) + n as u64 <= u64::from(nregs) { Ok(()) } else { Err(VerifyError::CallWindow) }
+        if u64::from(base).saturating_add(wide(n)) <= u64::from(nregs) { Ok(()) } else { Err(VerifyError::CallWindow) }
     };
     match i.op.shape() {
         Shape::None => zero(&[i.a, i.b, i.c]),
@@ -453,11 +457,11 @@ fn verify_inst(
         Shape::GlobalGet => {
             zero(&[i.c])?;
             reg(i.a)?;
-            if (i.b as usize) < m.globals.len() { Ok(()) } else { Err(VerifyError::GlobalIndex) }
+            if index(i.b) < m.globals.len() { Ok(()) } else { Err(VerifyError::GlobalIndex) }
         }
         Shape::GlobalSet => {
             zero(&[i.c])?;
-            let g = m.globals.get(i.a as usize).ok_or(VerifyError::GlobalIndex)?;
+            let g = m.globals.get(index(i.a)).ok_or(VerifyError::GlobalIndex)?;
             reg(i.b)?;
             if g.mutable { Ok(()) } else { Err(VerifyError::ImmutableGlobalSet) }
         }
@@ -473,31 +477,25 @@ fn verify_inst(
         Shape::BrTable => {
             zero(&[i.c])?;
             reg(i.a)?;
-            if (i.b as usize) < f.br_tables.len() { Ok(()) } else { Err(VerifyError::BrTableIndex) }
+            if index(i.b) < f.br_tables.len() { Ok(()) } else { Err(VerifyError::BrTableIndex) }
         }
         Shape::Call => {
             zero(&[i.c])?;
-            let ty = m.func_type(i.a).ok_or(
-                if u64::from(i.a) < u64::from(m.num_funcs()) {
-                    VerifyError::TypeIndex
-                } else {
-                    VerifyError::FunctionIndex
-                },
-            )?;
+            let ty = m.func_type(i.a).ok_or(if u64::from(i.a) < u64::from(m.num_funcs()) {
+                VerifyError::TypeIndex
+            } else {
+                VerifyError::FunctionIndex
+            })?;
             window(i.b, ty.params.len().max(ty.results.len()))
         }
         Shape::CallIndirect => {
-            let ty = m.types.get(i.a as usize).ok_or(VerifyError::TypeIndex)?;
+            let ty = m.types.get(index(i.a)).ok_or(VerifyError::TypeIndex)?;
             reg(i.b)?;
             window(i.c, ty.params.len().max(ty.results.len()))
         }
         Shape::Ret => {
             zero(&[i.b, i.c])?;
-            if u64::from(i.a) + nresults <= u64::from(nregs) {
-                Ok(())
-            } else {
-                Err(VerifyError::RetWindow)
-            }
+            if u64::from(i.a).saturating_add(nresults) <= u64::from(nregs) { Ok(()) } else { Err(VerifyError::RetWindow) }
         }
     }
 }
@@ -505,12 +503,12 @@ fn verify_inst(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::op::Op;
     use crate::builder::{FunctionBuilder, ModuleBuilder};
-    use crate::module::{
-        BrTable, DataSegment, Export, FuncLines, Function, Global, Import, LineEntry, Module,
-    };
+    use crate::module::{BrTable, DataSegment, Export, FuncLines, Function, Global, Import, LineEntry, Module};
+    use crate::op::Op;
     use crate::types::FuncType;
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     fn ty(p: usize, r: usize) -> FuncType {
         FuncType::new(vec![ValType::I32; p], vec![ValType::I32; r])
@@ -520,12 +518,7 @@ mod tests {
     fn base() -> ModuleData {
         ModuleData {
             types: vec![ty(1, 1)],
-            functions: vec![Function {
-                type_idx: 0,
-                nregs: 4,
-                code: vec![Inst::new(Op::Ret, 0, 0, 0)],
-                br_tables: vec![],
-            }],
+            functions: vec![Function { type_idx: 0, nregs: 4, code: vec![Inst::new(Op::Ret, 0, 0, 0)], br_tables: vec![] }],
             ..Default::default()
         }
     }
@@ -553,6 +546,20 @@ mod tests {
 
     fn inst_err(code: Vec<Inst>) -> (Option<u32>, Option<u32>, VerifyError) {
         err(with_code(code))
+    }
+
+    /// The namespace count is bounded only by the file size, so the duplicate check must not
+    /// compare every pair (a few megabytes of names would stall the loader for hours).
+    #[test]
+    fn many_api_namespaces_verify_quickly() {
+        let mut m = base();
+        let names = (0..if cfg!(miri) { 500 } else { 200_000 }).map(|i| (format!("n{i}"), 1)).collect();
+        m.api = Some(crate::module::ApiRef { hash: 0, namespaces: names });
+        assert!(Module::new(m.clone()).is_ok());
+        if let Some(api) = &mut m.api {
+            api.namespaces.push(("n7".into(), 1));
+        }
+        assert_eq!(kind(m), VerifyError::ApiNamespace);
     }
 
     #[test]
@@ -798,10 +805,7 @@ mod tests {
     fn never_panics_on_garbage() {
         let mut m = base();
         m.functions[0].nregs = u16::MAX;
-        m.functions[0].code = vec![
-            Inst::new(Op::Call, u32::MAX, u32::MAX, u32::MAX),
-            Inst::new(Op::Ret, u32::MAX, 0, 0),
-        ];
+        m.functions[0].code = vec![Inst::new(Op::Call, u32::MAX, u32::MAX, u32::MAX), Inst::new(Op::Ret, u32::MAX, 0, 0)];
         assert!(Module::new(m).is_err());
     }
 }

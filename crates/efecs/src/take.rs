@@ -14,19 +14,8 @@ pub struct TakenEntity<'a> {
 impl<'a> TakenEntity<'a> {
     /// # Safety
     /// `index` must be in bounds in `archetype`
-    pub(crate) unsafe fn new(
-        entities: &'a mut Entities,
-        entity: Entity,
-        archetype: &'a mut Archetype,
-        index: u32,
-    ) -> Self {
-        Self {
-            entities,
-            entity,
-            archetype,
-            index,
-            drop: true,
-        }
+    pub(crate) unsafe fn new(entities: &'a mut Entities, entity: Entity, archetype: &'a mut Archetype, index: u32) -> Self {
+        Self { entities, entity, archetype, index, drop: true }
     }
 }
 
@@ -43,10 +32,7 @@ unsafe impl DynamicBundle for TakenEntity<'_> {
         // Suppress dropping of moved components
         self.drop = false;
         for &ty in self.archetype.types() {
-            let ptr = self
-                .archetype
-                .get_ptr(ty.id(), ty.layout().size(), self.index)
-                .unwrap();
+            let ptr = self.archetype.get_ptr(ty.id(), ty.layout().size(), self.index).unwrap();
             f(ptr.as_ptr(), ty)
         }
     }

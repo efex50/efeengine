@@ -22,45 +22,21 @@ fn main() {
 
     // Spawn some child entities, including dummy transform components that will later be
     // overwritten with derived absolute transforms
-    let child = world.spawn((
-        Parent {
-            entity: root,
-            from_child: Transform(1, 1),
-        },
-        Transform::default(),
-    ));
-    let _other_child = world.spawn((
-        Parent {
-            entity: root,
-            from_child: Transform(0, 0),
-        },
-        Transform::default(),
-    ));
-    let grandchild = world.spawn((
-        Parent {
-            entity: child,
-            from_child: Transform(-1, 0),
-        },
-        Transform::default(),
-    ));
+    let child = world.spawn((Parent { entity: root, from_child: Transform(1, 1) }, Transform::default()));
+    let _other_child = world.spawn((Parent { entity: root, from_child: Transform(0, 0) }, Transform::default()));
+    let grandchild = world.spawn((Parent { entity: child, from_child: Transform(-1, 0) }, Transform::default()));
 
     evaluate_relative_transforms(&mut world);
 
     // Child entities' transforms are derived recursively from their relationship to their parent
     assert_eq!(*world.get::<&Transform>(child).unwrap(), Transform(4, 5));
-    assert_eq!(
-        *world.get::<&Transform>(grandchild).unwrap(),
-        Transform(3, 5)
-    );
+    assert_eq!(*world.get::<&Transform>(grandchild).unwrap(), Transform(3, 5));
 
     // Moving a parent and re-evaluating moves its children
     *world.get::<&mut Transform>(root).unwrap() = Transform(2, 2);
     evaluate_relative_transforms(&mut world);
     assert_eq!(*world.get::<&Transform>(child).unwrap(), Transform(3, 3));
-    assert_eq!(
-        *world.get::<&Transform>(grandchild).unwrap(),
-        Transform(2, 3)
-    );
+    assert_eq!(*world.get::<&Transform>(grandchild).unwrap(), Transform(2, 3));
 }
 
 /// Update absolute transforms based on relative transforms

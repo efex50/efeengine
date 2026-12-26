@@ -4,17 +4,14 @@
 use std::sync::{Arc, Mutex};
 
 use efeengine_audio::{AudioPlugin, PcmStream, decode_all};
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+use efeengine_core::math::Mat4;
 use efeengine_core::{
     efevm::{FuncType, FunctionBuilder, HostOk, ModuleBuilder, Op, ValType::F32},
     engine::config::EngineConfig,
     prelude::*,
 };
-#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-use efeengine_core::math::Mat4;
-use efeengine_video::{
-    Cutscene, PlayVideo, PlaybackState, VideoEvent, VideoPlugin, VideoScripts, Videos,
-    WebmAudioStream, WebmFile,
-};
+use efeengine_video::{Cutscene, PlayVideo, PlaybackState, VideoEvent, VideoPlugin, VideoScripts, Videos, WebmAudioStream, WebmFile};
 
 fn fixture(name: &str) -> Arc<[u8]> {
     let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
@@ -25,46 +22,26 @@ fn fixture(name: &str) -> Arc<[u8]> {
 fn webm_audio_streams_opus_and_vorbis_decode_and_seek() {
     for name in ["av1_opus.webm", "av1_vorbis.webm"] {
         let file = WebmFile::parse(fixture(name)).expect("parse webm");
-        let mut stream = WebmAudioStream::open(&file)
-            .expect("open audio stream")
-            .expect("fixture has audio track");
+        let mut stream = WebmAudioStream::open(&file).expect("open audio stream").expect("fixture has audio track");
         let info = stream.info();
         let ch = usize::from(info.channels);
         assert!(info.sample_rate > 0 && ch > 0, "{name}: invalid clip info");
 
         let full = decode_all(&mut stream).expect("decode full stream");
-        assert!(
-            full.iter().all(|s| s.is_finite()),
-            "{name}: non-finite sample in full decode"
-        );
+        assert!(full.iter().all(|s| s.is_finite()), "{name}: non-finite sample in full decode");
         let full_peak = full.iter().fold(0.0_f32, |m, &s| m.max(s.abs()));
-        assert!(
-            full_peak > 0.1,
-            "{name}: expected non-silent full decode, peak={full_peak}"
-        );
+        assert!(full_peak > 0.1, "{name}: expected non-silent full decode, peak={full_peak}");
         let full_secs = (full.len() / ch) as f64 / f64::from(info.sample_rate);
-        assert!(
-            (full_secs - 2.0).abs() < 0.25,
-            "{name}: expected ~2.0s audio, got {full_secs:.3}s"
-        );
+        assert!((full_secs - 2.0).abs() < 0.25, "{name}: expected ~2.0s audio, got {full_secs:.3}s");
 
         let seek_frame = u64::from(info.sample_rate) / 2;
         stream.seek(seek_frame).expect("seek to 0.5s");
         let rem = decode_all(&mut stream).expect("decode remaining after seek");
-        assert!(
-            rem.iter().all(|s| s.is_finite()),
-            "{name}: non-finite sample after seek"
-        );
+        assert!(rem.iter().all(|s| s.is_finite()), "{name}: non-finite sample after seek");
         let rem_peak = rem.iter().fold(0.0_f32, |m, &s| m.max(s.abs()));
-        assert!(
-            rem_peak > 0.1,
-            "{name}: expected non-silent audio after seek, peak={rem_peak}"
-        );
+        assert!(rem_peak > 0.1, "{name}: expected non-silent audio after seek, peak={rem_peak}");
         let rem_secs = (rem.len() / ch) as f64 / f64::from(info.sample_rate);
-        assert!(
-            (rem_secs - 1.5).abs() < 0.25,
-            "{name}: expected ~1.5s remaining after seek, got {rem_secs:.3}s"
-        );
+        assert!((rem_secs - 1.5).abs() < 0.25, "{name}: expected ~1.5s remaining after seek, got {rem_secs:.3}s");
     }
 }
 
@@ -73,10 +50,7 @@ fn webm_audio_streams_opus_and_vorbis_decode_and_seek() {
 fn offscreen_sprite_renders_decoded_av1_red_video() {
     use std::time::Duration;
 
-    use efeengine_core::render::{
-        CameraView, Frame2D, GpuAttachments, OffscreenGpu, Renderer2D, SpriteInstance, SpriteRenderer,
-        Textures,
-    };
+    use efeengine_core::render::{CameraView, Frame2D, GpuAttachments, OffscreenGpu, Renderer2D, SpriteInstance, SpriteRenderer, Textures};
     use efeengine_video::{Av1Decoder, NativeVideoBackend, PlayerId, VideoBackend, VideoBackendCx};
 
     let size = (160_u32, 90_u32);
@@ -88,12 +62,10 @@ fn offscreen_sprite_renders_decoded_av1_red_video() {
     let file = WebmFile::parse(Arc::clone(&bytes)).expect("parse av1_red.webm");
     let track = file.video_track();
     let mut demux = file.video_demuxer();
-    let mut dec = Av1Decoder::new(1, track.color_range.into(), track.color_matrix.into())
-        .expect("create Av1Decoder");
+    let mut dec = Av1Decoder::new(1, track.color_range.into(), track.color_matrix.into()).expect("create Av1Decoder");
     let mut yuv_frames = Vec::new();
     while let Some(pkt) = demux.next_packet().expect("next packet") {
-        dec.decode_packet(&pkt.data, pkt.timestamp_ns as f64 * 1e-9, &mut yuv_frames)
-            .expect("decode packet");
+        dec.decode_packet(&pkt.data, pkt.timestamp_ns as f64 * 1e-9, &mut yuv_frames).expect("decode packet");
         if !yuv_frames.is_empty() {
             break;
         }
@@ -101,10 +73,7 @@ fn offscreen_sprite_renders_decoded_av1_red_video() {
     if yuv_frames.is_empty() {
         dec.flush(0.0, &mut yuv_frames).expect("flush");
     }
-    let cpu_rgba = yuv_frames
-        .first()
-        .expect("decoded at least one CPU YUV frame")
-        .to_rgba8();
+    let cpu_rgba = yuv_frames.first().expect("decoded at least one CPU YUV frame").to_rgba8();
     assert_eq!(cpu_rgba.len(), (size.0 * size.1 * 4) as usize);
 
     let mut backend = NativeVideoBackend::new();
@@ -113,15 +82,8 @@ fn offscreen_sprite_renders_decoded_av1_red_video() {
     let player = PlayerId(1);
 
     {
-        let mut cx = VideoBackendCx {
-            dt: 0.0,
-            elapsed: 0.0,
-            textures: &mut textures,
-            audio: None,
-        };
-        backend
-            .play(player, bytes, PlayVideo::new(), tex_handle, &mut cx)
-            .expect("NativeVideoBackend::play");
+        let mut cx = VideoBackendCx { dt: 0.0, elapsed: 0.0, textures: &mut textures, audio: None };
+        backend.play(player, bytes, PlayVideo::new(), tex_handle, &mut cx).expect("NativeVideoBackend::play");
     }
 
     let mut events = Vec::new();
@@ -129,12 +91,7 @@ fn offscreen_sprite_renders_decoded_av1_red_video() {
     let mut attach = GpuAttachments::new();
     for _ in 0..200 {
         {
-            let mut cx = VideoBackendCx {
-                dt: 0.0,
-                elapsed: 0.0,
-                textures: &mut textures,
-                audio: None,
-            };
+            let mut cx = VideoBackendCx { dt: 0.0, elapsed: 0.0, textures: &mut textures, audio: None };
             backend.update(&mut cx, &mut events);
         }
         backend.gpu_prepare(&off.gpu(), &mut textures, &mut attach);
@@ -152,12 +109,7 @@ fn offscreen_sprite_renders_decoded_av1_red_video() {
     assert!(changes.is_empty());
 
     let (hw, hh) = (size.0 as f32 / 2.0, size.1 as f32 / 2.0);
-    let ortho = [
-        [1.0 / hw, 0.0, 0.0, 0.0],
-        [0.0, 1.0 / hh, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ];
+    let ortho = [[1.0 / hw, 0.0, 0.0, 0.0], [0.0, 1.0 / hh, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
     let camera = CameraView {
         entity: Entity::DANGLING,
         position: Vec2::ZERO,
@@ -174,10 +126,7 @@ fn offscreen_sprite_renders_decoded_av1_red_video() {
         projection: ortho,
         view_projection: ortho,
     };
-    let mut frame = Frame2D {
-        camera: Some(camera),
-        ..Default::default()
-    };
+    let mut frame = Frame2D { camera: Some(camera), ..Default::default() };
     frame.sprites.push(SpriteInstance {
         entity: Entity::DANGLING,
         world: Mat4::IDENTITY.to_cols_array_2d(),
@@ -203,80 +152,41 @@ fn offscreen_sprite_renders_decoded_av1_red_video() {
     let center_idx = (((size.1 / 2) * size.0 + (size.0 / 2)) * 4) as usize;
     let px = &rendered[center_idx..center_idx + 4];
     let cpu_px = &cpu_rgba[center_idx..center_idx + 4];
-    assert!(
-        px[0] > 220 && px[1] < 35 && px[2] < 35 && px[3] == 255,
-        "expected red center pixel, got {px:?}"
-    );
+    assert!(px[0] > 220 && px[1] < 35 && px[2] < 35 && px[3] == 255, "expected red center pixel, got {px:?}");
     for c in 0..4 {
         let diff = (i32::from(px[c]) - i32::from(cpu_px[c])).abs();
-        assert!(
-            diff <= 4,
-            "channel {c} mismatch between GPU sprite ({px:?}) and CPU YuvFrame::to_rgba8 ({cpu_px:?})"
-        );
+        assert!(diff <= 4, "channel {c} mismatch between GPU sprite ({px:?}) and CPU YuvFrame::to_rgba8 ({cpu_px:?})");
     }
 
-    let mut cx = VideoBackendCx {
-        dt: 0.0,
-        elapsed: 0.0,
-        textures: &mut textures,
-        audio: None,
-    };
+    let mut cx = VideoBackendCx { dt: 0.0, elapsed: 0.0, textures: &mut textures, audio: None };
     backend.stop(player, &mut cx);
 }
 
 #[test]
 fn plugin_end_to_end_with_audio_headless() {
     let mut engine = Engine::with_config(EngineConfig::headless()).expect("headless engine");
-    engine
-        .add_plugin(AudioPlugin::headless())
-        .expect("AudioPlugin::headless");
-    engine
-        .add_plugin(VideoPlugin::headless())
-        .expect("VideoPlugin::headless");
+    engine.add_plugin(AudioPlugin::headless()).expect("AudioPlugin::headless");
+    engine.add_plugin(VideoPlugin::headless()).expect("VideoPlugin::headless");
 
-    let clip = engine
-        .resources_mut()
-        .get_mut::<Videos>()
-        .expect("Videos")
-        .add_bytes(fixture("av1_opus.webm"))
-        .expect("add_bytes");
+    let clip = engine.resources_mut().get_mut::<Videos>().expect("Videos").add_bytes(fixture("av1_opus.webm")).expect("add_bytes");
 
-    let player = engine
-        .resources_mut()
-        .get_mut::<Videos>()
-        .expect("Videos")
-        .play(clip, PlayVideo::new());
+    let player = engine.resources_mut().get_mut::<Videos>().expect("Videos").play(clip, PlayVideo::new());
 
     let collected: Arc<Mutex<Vec<VideoEvent>>> = Arc::new(Mutex::new(Vec::new()));
     let collected_sys = Arc::clone(&collected);
     engine.add_system(Stage::Update, move |cx: &mut Ctx<'_>| {
-        collected_sys
-            .lock()
-            .expect("lock")
-            .extend(cx.events::<VideoEvent>().iter().cloned());
+        collected_sys.lock().expect("lock").extend(cx.events::<VideoEvent>().iter().cloned());
     });
 
     engine.run_frames(6, 0.1);
     {
         let events = collected.lock().expect("lock");
-        assert!(
-            events
-                .iter()
-                .any(|e| matches!(e, VideoEvent::Started(p) if *p == player)),
-            "expected Started event, got {events:?}"
-        );
-        assert!(
-            !events.iter().any(|e| matches!(e, VideoEvent::Error(..))),
-            "unexpected error event: {events:?}"
-        );
+        assert!(events.iter().any(|e| matches!(e, VideoEvent::Started(p) if *p == player)), "expected Started event, got {events:?}");
+        assert!(!events.iter().any(|e| matches!(e, VideoEvent::Error(..))), "unexpected error event: {events:?}");
     }
 
     // Pause
-    engine
-        .resources_mut()
-        .get_mut::<Videos>()
-        .expect("Videos")
-        .pause(player);
+    engine.resources_mut().get_mut::<Videos>().expect("Videos").pause(player);
     engine.run_frames(4, 0.1);
     let paused_pos = {
         let videos = engine.resources().get::<Videos>().expect("Videos");
@@ -284,20 +194,11 @@ fn plugin_end_to_end_with_audio_headless() {
         videos.position(player).expect("position")
     };
     engine.run_frames(4, 0.1);
-    let paused_pos_later = engine
-        .resources()
-        .get::<Videos>()
-        .expect("Videos")
-        .position(player)
-        .expect("position");
+    let paused_pos_later = engine.resources().get::<Videos>().expect("Videos").position(player).expect("position");
     assert!((paused_pos - paused_pos_later).abs() < 1e-6);
 
     // Resume
-    engine
-        .resources_mut()
-        .get_mut::<Videos>()
-        .expect("Videos")
-        .resume(player);
+    engine.resources_mut().get_mut::<Videos>().expect("Videos").resume(player);
     engine.run_frames(4, 0.1);
     {
         let videos = engine.resources().get::<Videos>().expect("Videos");
@@ -306,41 +207,19 @@ fn plugin_end_to_end_with_audio_headless() {
     }
 
     // Seek back to 0.25s and play until finished
-    engine
-        .resources_mut()
-        .get_mut::<Videos>()
-        .expect("Videos")
-        .seek(player, 0.25);
+    engine.resources_mut().get_mut::<Videos>().expect("Videos").seek(player, 0.25);
     engine.run_frames(2, 0.1);
     {
-        let pos = engine
-            .resources()
-            .get::<Videos>()
-            .expect("Videos")
-            .position(player)
-            .expect("position");
-        assert!(
-            (pos - 0.35).abs() < 0.2,
-            "expected position near 0.35s after seek(0.25) + 1 step, got {pos}"
-        );
+        let pos = engine.resources().get::<Videos>().expect("Videos").position(player).expect("position");
+        assert!((pos - 0.35).abs() < 0.2, "expected position near 0.35s after seek(0.25) + 1 step, got {pos}");
     }
 
     engine.run_frames(25, 0.1);
-    assert_eq!(
-        engine
-            .resources()
-            .get::<Videos>()
-            .expect("Videos")
-            .state(player),
-        Some(PlaybackState::Finished)
-    );
+    assert_eq!(engine.resources().get::<Videos>().expect("Videos").state(player), Some(PlaybackState::Finished));
 
     let events = collected.lock().expect("lock");
     assert_eq!(
-        events
-            .iter()
-            .filter(|e| matches!(e, VideoEvent::Finished(p) if *p == player))
-            .count(),
+        events.iter().filter(|e| matches!(e, VideoEvent::Finished(p) if *p == player)).count(),
         1,
         "expected exactly one Finished event, got {events:?}"
     );
@@ -351,37 +230,19 @@ fn plugin_end_to_end_with_audio_headless() {
 fn scripting_video_namespace_end_to_end() {
     use efeengine_core::efevm::{ApiType, HostFn};
 
-    let mut engine = Engine::with_config(EngineConfig {
-        fixed_dt: 0.1,
-        ..EngineConfig::headless()
-    })
-    .expect("headless engine");
-    engine
-        .add_plugin(VideoPlugin::headless())
-        .expect("VideoPlugin::headless");
+    let mut engine = Engine::with_config(EngineConfig { fixed_dt: 0.1, ..EngineConfig::headless() }).expect("headless engine");
+    engine.add_plugin(VideoPlugin::headless()).expect("VideoPlugin::headless");
 
-    engine
-        .resources()
-        .get::<VideoScripts>()
-        .expect("VideoScripts resource")
-        .add_asset("red.webm", fixture("av1_red.webm"));
+    engine.resources().get::<VideoScripts>().expect("VideoScripts resource").add_asset("red.webm", fixture("av1_red.webm"));
 
-    engine
-        .define_namespace("test", 1, "testgame", "Test reporting helpers.")
-        .expect("define_namespace");
+    engine.define_namespace("test", 1, "testgame", "Test reporting helpers.").expect("define_namespace");
     let reports: Arc<Mutex<Vec<(i64, i64)>>> = Arc::new(Mutex::new(Vec::new()));
     let reports_cb = Arc::clone(&reports);
     engine
         .register_host_fn(
-            HostFn::new("test", "report")
-                .doc("Record a tagged value.")
-                .param("tag", ApiType::I64)
-                .param("val", ApiType::I64),
+            HostFn::new("test", "report").doc("Record a tagged value.").param("tag", ApiType::I64).param("val", ApiType::I64),
             move |_c, a, _r| {
-                reports_cb
-                    .lock()
-                    .expect("lock")
-                    .push((a.i64(0)?, a.i64(1)?));
+                reports_cb.lock().expect("lock").push((a.i64(0)?, a.i64(1)?));
                 Ok(HostOk::Continue)
             },
         )
@@ -389,9 +250,7 @@ fn scripting_video_namespace_end_to_end() {
 
     let import = |mb: &mut ModuleBuilder, ns: &str, name: &str| {
         let idx = engine.api_index();
-        let f = idx
-            .function(ns, name)
-            .unwrap_or_else(|| panic!("missing {ns}.{name}"));
+        let f = idx.function(ns, name).unwrap_or_else(|| panic!("missing {ns}.{name}"));
         mb.import(ns, name, f.func_type())
     };
 
@@ -493,9 +352,7 @@ fn scripting_video_namespace_end_to_end() {
         mb.finish().expect("finish module")
     };
 
-    engine
-        .load_module("video_script", &module.encode())
-        .expect("load_module");
+    engine.load_module("video_script", &module.encode()).expect("load_module");
 
     // The broadcast view of `video.finished` stays empty: the pump targets the owner only.
     let finished_payloads: Arc<Mutex<Vec<i64>>> = Arc::new(Mutex::new(Vec::new()));
@@ -504,10 +361,7 @@ fn scripting_video_namespace_end_to_end() {
         .add_system(Stage::PostUpdate, move |cx: &mut Ctx<'_>| {
             for payload in cx.script_events("video.finished") {
                 if let Ok(bytes) = <[u8; 8]>::try_from(payload) {
-                    finished_cb
-                        .lock()
-                        .expect("lock")
-                        .push(i64::from_le_bytes(bytes));
+                    finished_cb.lock().expect("lock").push(i64::from_le_bytes(bytes));
                 }
             }
         })
@@ -516,51 +370,28 @@ fn scripting_video_namespace_end_to_end() {
     // av1_red.webm is 1.0s; run enough frames at dt=0.1 (including 1 paused frame) to finish.
     engine.run_frames(20, 0.1);
 
-    let errs: Vec<String> = engine
-        .scripting()
-        .log_lines()
-        .map(|l| l.text.clone())
-        .collect();
+    let errs: Vec<String> = engine.scripting().log_lines().map(|l| l.text.clone()).collect();
     assert!(errs.is_empty(), "unexpected script logs: {errs:?}");
 
     let log = reports.lock().expect("lock");
-    let played = log
-        .iter()
-        .find(|(tag, _)| *tag == 1)
-        .map(|(_, v)| *v)
-        .expect("tag 1 (play)");
+    let played = log.iter().find(|(tag, _)| *tag == 1).map(|(_, v)| *v).expect("tag 1 (play)");
     assert!(played > 0, "expected positive script handle, got {played}");
 
-    let tex_id = log
-        .iter()
-        .find(|(tag, _)| *tag == 2)
-        .map(|(_, v)| *v)
-        .expect("tag 2 (texture)");
+    let tex_id = log.iter().find(|(tag, _)| *tag == 2).map(|(_, v)| *v).expect("tag 2 (texture)");
     assert!(tex_id > 0, "expected non-zero texture id, got {tex_id}");
 
-    let pause_status = log
-        .iter()
-        .find(|(tag, _)| *tag == 3)
-        .map(|(_, v)| *v)
-        .expect("tag 3 (pause)");
+    let pause_status = log.iter().find(|(tag, _)| *tag == 3).map(|(_, v)| *v).expect("tag 3 (pause)");
     assert_eq!(pause_status, 0);
 
-    let resume_status = log
-        .iter()
-        .find(|(tag, _)| *tag == 4)
-        .map(|(_, v)| *v)
-        .expect("tag 4 (resume)");
+    let resume_status = log.iter().find(|(tag, _)| *tag == 4).map(|(_, v)| *v).expect("tag 4 (resume)");
     assert_eq!(resume_status, 0);
 
     // `video.finished` is targeted at the owning module: Rust systems never see it.
     let finished = finished_payloads.lock().expect("lock");
     assert!(finished.is_empty(), "targeted event leaked to Rust systems: {finished:?}");
 
-    let script_finished = log
-        .iter()
-        .find(|(tag, _)| *tag == 5)
-        .map(|(_, v)| *v)
-        .expect("tag 5 (VM script received video.finished via engine.events.read)");
+    let script_finished =
+        log.iter().find(|(tag, _)| *tag == 5).map(|(_, v)| *v).expect("tag 5 (VM script received video.finished via engine.events.read)");
     assert_eq!(script_finished, played);
 }
 
@@ -627,28 +458,15 @@ type Reports = Arc<Mutex<Vec<(i64, i64)>>>;
 
 fn test_rig() -> (Engine, Reports) {
     use efeengine_core::efevm::{ApiType, HostFn};
-    let mut engine = Engine::with_config(EngineConfig {
-        fixed_dt: 0.1,
-        ..EngineConfig::headless()
-    })
-    .expect("headless engine");
+    let mut engine = Engine::with_config(EngineConfig { fixed_dt: 0.1, ..EngineConfig::headless() }).expect("headless engine");
     engine.add_plugin(VideoPlugin::headless()).expect("VideoPlugin::headless");
-    engine
-        .resources()
-        .get::<VideoScripts>()
-        .expect("VideoScripts resource")
-        .add_asset("red.webm", fixture("av1_red.webm"));
-    engine
-        .define_namespace("test", 1, "testgame", "Test reporting helpers.")
-        .expect("define_namespace");
+    engine.resources().get::<VideoScripts>().expect("VideoScripts resource").add_asset("red.webm", fixture("av1_red.webm"));
+    engine.define_namespace("test", 1, "testgame", "Test reporting helpers.").expect("define_namespace");
     let reports: Reports = Arc::new(Mutex::new(Vec::new()));
     let cb = Arc::clone(&reports);
     engine
         .register_host_fn(
-            HostFn::new("test", "report")
-                .doc("Record a tagged value.")
-                .param("tag", ApiType::I64)
-                .param("val", ApiType::I64),
+            HostFn::new("test", "report").doc("Record a tagged value.").param("tag", ApiType::I64).param("val", ApiType::I64),
             move |_c, a, _r| {
                 cb.lock().expect("lock").push((a.i64(0)?, a.i64(1)?));
                 Ok(HostOk::Continue)
@@ -673,16 +491,10 @@ fn video_finished_goes_only_to_the_owning_module() {
     engine.load_module("game_owner", &game.encode()).expect("game_owner");
     engine.load_module("bystander", &bystander.encode()).expect("bystander");
     engine
-        .load_mod(
-            &owner_mod.encode(),
-            ModOptions::new("owner_mod").allow("engine.events").allow("test").allow("video"),
-        )
+        .load_mod(&owner_mod.encode(), ModOptions::new("owner_mod").allow("engine.events").allow("test").allow("video"))
         .expect("owner_mod");
     engine
-        .load_mod(
-            &other_mod.encode(),
-            ModOptions::new("other_mod").allow("engine.events").allow("test").allow("video"),
-        )
+        .load_mod(&other_mod.encode(), ModOptions::new("other_mod").allow("engine.events").allow("test").allow("video"))
         .expect("other_mod");
     let broadcast = Arc::new(Mutex::new(0usize));
     let bc = Arc::clone(&broadcast);
@@ -727,16 +539,14 @@ fn a_script_cannot_forge_video_finished() {
     let id = mb.add_func(FuncType::new([F32], []), f);
     mb.export_func("frame", id);
     let m = mb.finish().expect("forger module");
-    engine
-        .load_mod(&m.encode(), ModOptions::new("forger").allow("engine.events").allow("video"))
-        .expect("load forger");
+    engine.load_mod(&m.encode(), ModOptions::new("forger").allow("engine.events").allow("video")).expect("load forger");
     engine.run_frames(2, 0.1);
     let errs: Vec<String> = engine.scripting().log_lines().map(|l| l.text.clone()).collect();
     assert!(errs.iter().any(|l| l.contains("can only be sent by the host")), "{errs:?}");
 }
 
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-#[ignore]
+#[ignore = "benchmark: run with --release --ignored --nocapture"]
 #[test]
 fn bench_1080p30_av1_decode() {
     use std::time::Instant;
@@ -761,14 +571,12 @@ fn bench_1080p30_av1_decode() {
         }
     }
 
-    for threads in [1_u32, 2, 4] {
-        let mut dec =
-            Av1Decoder::new(threads, default_range, default_matrix).expect("Av1Decoder::new");
+    for threads in [1_u32, 2, 4, 8] {
+        let mut dec = Av1Decoder::new(threads, default_range, default_matrix).expect("Av1Decoder::new");
         let mut out = Vec::with_capacity(packets.len());
         let start = Instant::now();
         for pkt in &packets {
-            dec.decode_packet(&pkt.data, pkt.timestamp_ns as f64 * 1e-9, &mut out)
-                .expect("decode_packet");
+            dec.decode_packet(&pkt.data, pkt.timestamp_ns as f64 * 1e-9, &mut out).expect("decode_packet");
         }
         dec.flush(0.0, &mut out).expect("flush");
         let elapsed = start.elapsed();
@@ -800,19 +608,14 @@ fn ten_bit_fixture_demuxes_and_registers() {
 // Cutscene skipping (headless backend)
 // ---------------------------------------------------------------------------
 
-use efeengine_core::input::{ElementState, GamepadButton, GamepadId, InputEvent, InputEventKind, KeyCode, Modifiers, Key};
+use efeengine_core::input::{ElementState, GamepadButton, GamepadId, InputEvent, InputEventKind, Key, KeyCode, Modifiers};
 
 /// A headless engine with a 2 s clip registered, plus a collector of every `VideoEvent`.
 fn cutscene_rig() -> (Engine, efeengine_video::VideoHandle, Arc<Mutex<Vec<VideoEvent>>>) {
     let mut engine = Engine::with_config(EngineConfig::headless()).expect("headless engine");
     engine.add_plugin(AudioPlugin::headless()).expect("AudioPlugin::headless");
     engine.add_plugin(VideoPlugin::headless()).expect("VideoPlugin::headless");
-    let clip = engine
-        .resources_mut()
-        .get_mut::<Videos>()
-        .expect("Videos")
-        .add_bytes(fixture("av1_opus.webm"))
-        .expect("add_bytes");
+    let clip = engine.resources_mut().get_mut::<Videos>().expect("Videos").add_bytes(fixture("av1_opus.webm")).expect("add_bytes");
     let collected: Arc<Mutex<Vec<VideoEvent>>> = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&collected);
     engine.add_system(Stage::Update, move |cx: &mut Ctx<'_>| {
@@ -822,13 +625,7 @@ fn cutscene_rig() -> (Engine, efeengine_video::VideoHandle, Arc<Mutex<Vec<VideoE
 }
 
 fn press(engine: &mut Engine, code: KeyCode) {
-    engine.inject(InputEvent::new(InputEventKind::key(
-        code,
-        Key::Unidentified,
-        ElementState::Pressed,
-        false,
-        Modifiers::NONE,
-    )));
+    engine.inject(InputEvent::new(InputEventKind::key(code, Key::Unidentified, ElementState::Pressed, false, Modifiers::NONE)));
 }
 
 fn count(events: &Arc<Mutex<Vec<VideoEvent>>>, f: impl Fn(&VideoEvent) -> bool) -> usize {
@@ -876,11 +673,7 @@ fn cutscene_input_of_the_starting_frame_does_not_skip_and_any_input_works() {
     let (mut engine, clip, events) = cutscene_rig();
     // the press that opens the cutscene (e.g. a menu "Enter") is in the same frame
     press(&mut engine, KeyCode::Enter);
-    let player = engine
-        .resources_mut()
-        .get_mut::<Videos>()
-        .expect("Videos")
-        .play_cutscene(clip, PlayVideo::new(), Cutscene::new());
+    let player = engine.resources_mut().get_mut::<Videos>().expect("Videos").play_cutscene(clip, PlayVideo::new(), Cutscene::new());
     engine.run_frames(2, 0.1);
     assert_eq!(count(&events, |e| matches!(e, VideoEvent::Skipped(_))), 0);
     press(&mut engine, KeyCode::Q);
@@ -889,11 +682,11 @@ fn cutscene_input_of_the_starting_frame_does_not_skip_and_any_input_works() {
 
     // mouse click and gamepad button also skip a default cutscene
     let (mut engine, clip, events) = cutscene_rig();
-    let player = engine
-        .resources_mut()
-        .get_mut::<Videos>()
-        .expect("Videos")
-        .play_cutscene(clip, PlayVideo::new(), Cutscene::new().keys([KeyCode::Escape]).pointer(true).gamepad(true));
+    let player = engine.resources_mut().get_mut::<Videos>().expect("Videos").play_cutscene(
+        clip,
+        PlayVideo::new(),
+        Cutscene::new().keys([KeyCode::Escape]).pointer(true).gamepad(true),
+    );
     engine.run_frames(2, 0.1);
     engine.inject(InputEvent::new(InputEventKind::MouseButton {
         button: efeengine_core::input::MouseButton::Left,
@@ -908,11 +701,7 @@ fn cutscene_input_of_the_starting_frame_does_not_skip_and_any_input_works() {
 #[test]
 fn unskippable_cutscene_finishes_and_manual_skip_works_on_any_player() {
     let (mut engine, clip, events) = cutscene_rig();
-    let player = engine
-        .resources_mut()
-        .get_mut::<Videos>()
-        .expect("Videos")
-        .play_cutscene(clip, PlayVideo::new(), Cutscene::unskippable());
+    let player = engine.resources_mut().get_mut::<Videos>().expect("Videos").play_cutscene(clip, PlayVideo::new(), Cutscene::unskippable());
     engine.run_frames(2, 0.1);
     press(&mut engine, KeyCode::Escape);
     engine.run_frames(30, 0.1);
@@ -922,11 +711,7 @@ fn unskippable_cutscene_finishes_and_manual_skip_works_on_any_player() {
     assert!(!engine.resources_mut().get_mut::<Videos>().expect("Videos").skip(player));
 
     // a plain (non-cutscene) player can be skipped by API, a looping one too
-    let plain = engine
-        .resources_mut()
-        .get_mut::<Videos>()
-        .expect("Videos")
-        .play(clip, PlayVideo::new().looping(true));
+    let plain = engine.resources_mut().get_mut::<Videos>().expect("Videos").play(clip, PlayVideo::new().looping(true));
     engine.run_frames(3, 0.1);
     assert!(engine.resources_mut().get_mut::<Videos>().expect("Videos").skip(plain));
     engine.run_frames(2, 0.1);
@@ -1022,12 +807,7 @@ fn script_skip_delivers_video_skipped_to_the_owner_and_not_finished() {
     use efeengine_core::mods::ModOptions;
     let (mut engine, reports) = test_rig();
     let probe = skip_probe(&engine, 50);
-    engine
-        .load_mod(
-            &probe.encode(),
-            ModOptions::new("skipper").allow("engine.events").allow("test").allow("video"),
-        )
-        .expect("skipper");
+    engine.load_mod(&probe.encode(), ModOptions::new("skipper").allow("engine.events").allow("test").allow("video")).expect("skipper");
     engine.run_frames(20, 0.1);
     let errs: Vec<String> = engine.scripting().log_lines().map(|l| l.text.clone()).collect();
     assert!(errs.is_empty(), "unexpected script logs: {errs:?}");

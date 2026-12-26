@@ -132,7 +132,7 @@ impl ApiIndex {
                 if !is_ident(&p.name) {
                     return bad(format!("{q}: `{}` is not an identifier", p.name));
                 }
-                if all[..i].iter().any(|o| o.name == p.name) {
+                if all.iter().take(i).any(|o| o.name == p.name) {
                     return bad(format!("{q}: duplicate parameter or result `{}`", p.name));
                 }
                 if let ApiType::Struct(s) = &p.ty
@@ -260,15 +260,15 @@ impl ApiIndex {
 mod merge_tests {
     use super::*;
     use crate::api::types::{FieldDesc, Prim};
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     fn ns(name: &str, version: u32) -> NamespaceInfo {
         NamespaceInfo { name: name.into(), version, owner: "std".into(), doc: "doc".into() }
     }
 
     fn vec2(size: u32) -> StructDesc {
-        StructDesc::new("Vec2", size, 4)
-            .field(FieldDesc::new("x", 0, Prim::F32, 1))
-            .field(FieldDesc::new("y", 4, Prim::F32, 1))
+        StructDesc::new("Vec2", size, 4).field(FieldDesc::new("x", 0, Prim::F32, 1)).field(FieldDesc::new("y", 4, Prim::F32, 1))
     }
 
     fn add(doc: &str) -> HostFn {

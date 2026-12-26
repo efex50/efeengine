@@ -59,8 +59,9 @@
             border-radius: 6px; background: rgba(60, 50, 20, .92); color: #ffe9a8; font-size: 14px; }
         #notice[hidden], #fs[hidden] { display: none; }
         #fs { position: absolute; right: 10px; top: 10px; width: 36px; height: 36px; border-radius: 6px;
-            border: 0; cursor: pointer; background: rgba(0, 0, 0, .45); color: #fff; font-size: 20px;
-            line-height: 36px; opacity: .55; }
+            border: 0; cursor: pointer; background: rgba(0, 0, 0, .45); color: #fff; opacity: .55; }
+        #fs svg { display: block; width: 20px; height: 20px; margin: auto; fill: none; stroke: currentColor;
+            stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
         #fs:hover, #fs:focus-visible { opacity: 1; }
 
         /* PWA: install button (top right, beside fullscreen) and the update toast (bottom). */
@@ -83,7 +84,9 @@
     <div id="stage">
         <canvas id="canvas" tabindex="0"></canvas>
         <div id="ui"></div>
-        <button id="fs" type="button" title="Fullscreen" aria-label="Toggle fullscreen" hidden>&#x26F6;</button>
+        <button id="fs" type="button" title="Fullscreen" aria-label="Toggle fullscreen" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
+        </button>
         <div id="notice" hidden></div>
 
         <div id="loading" class="panel">

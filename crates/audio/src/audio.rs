@@ -41,7 +41,16 @@ const MAX_SPATIAL_SOURCES: usize = 1024;
 
 impl Audio {
     pub(crate) fn new(tx: flume::Sender<AudioCommand>, positions: Arc<VoicePositions>, stats: RingStats, sample_rate: u32) -> Self {
-        Self { tx, next_voice: AtomicU64::new(1), positions, stats, sample_rate: sample_rate.max(1), activity: AtomicU8::new(0), spatial: Mutex::default(), effect_kinds: Mutex::default() }
+        Self {
+            tx,
+            next_voice: AtomicU64::new(1),
+            positions,
+            stats,
+            sample_rate: sample_rate.max(1),
+            activity: AtomicU8::new(0),
+            spatial: Mutex::default(),
+            effect_kinds: Mutex::default(),
+        }
     }
 
     fn send(&self, cmd: AudioCommand) {
@@ -253,7 +262,7 @@ impl Audio {
 
     fn refresh(&self, st: &mut SpatialState) {
         let listener = st.listener;
-        for (voice, src) in st.sources.iter_mut() {
+        for (voice, src) in &mut st.sources {
             self.push_source(listener, *voice, src);
         }
     }

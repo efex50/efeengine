@@ -51,7 +51,24 @@ fn store_ops() -> Vec<(Op, i64)> {
 }
 
 fn bases(off: u32, size: i64) -> Vec<u64> {
-    let mut v: Vec<u64> = vec![0, 1, 2, 3, 4095, 4096, 65535, 65536, 65537, u64::MAX, u64::MAX - 1, u64::MAX - 7, u32::MAX as u64, 1 << 32, 1 << 63, 0x1_0000_0001];
+    let mut v: Vec<u64> = vec![
+        0,
+        1,
+        2,
+        3,
+        4095,
+        4096,
+        65535,
+        65536,
+        65537,
+        u64::MAX,
+        u64::MAX - 1,
+        u64::MAX - 7,
+        u32::MAX as u64,
+        1 << 32,
+        1 << 63,
+        0x1_0000_0001,
+    ];
     for k in -10i64..=10 {
         let b = 65536i64 - off as i64 - size + k;
         if b >= 0 {

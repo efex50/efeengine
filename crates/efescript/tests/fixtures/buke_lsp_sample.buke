@@ -1,0 +1,64 @@
+from std import time, math
+
+const LABEL := "😀日本語"
+
+class Animal:
+    """Base animal class."""
+    var name: str = "anon"
+    var age: int = 0
+
+    func init(name: str, age: int = 1):
+        """Creates an animal."""
+        self.name = name
+        self.age = age
+
+    func speak(loud: bool = false) -> str:
+        """Returns the animal's call."""
+        if loud:
+            return f"{self.name}!"
+        return self.name
+
+class Mammal(Animal):
+    var fur: bool = true
+
+class Dog(Mammal):
+    """A friendly dog."""
+    func init(name: str, age: int = 2):
+        super.init(name, age)
+
+    func speak(loud: bool = false) -> str:
+        var base := super.speak(loud)
+        return f"{base} woof"
+
+    func fetch(item: str) -> str:
+        return f"{self.name} fetches {item}"
+
+func demo_closures(factor: int) -> int:
+    var count: int = 0
+    func bump(delta: int) -> int:
+        count += delta
+        return count * factor
+    var add := fn(a: int, b: int) -> int: a + b
+    var xs := [3, 1, 2]
+    var ys := sorted(map(fn(v): v * 2, xs), key = fn(v): -v)
+    return add(bump(ys[0]), 1)
+
+func demo_bytes_and_narrow(x: Any) -> int:
+    var raw: bytes = bytes("hi")
+    if x is Dog:
+        var s := x.fetch("ball")
+        return s.len() + raw.len()
+    return raw.len()
+
+func pause_briefly():
+    await time.sleep(0.1)
+
+func caller_suspends():
+    pause_briefly()
+
+func main() -> int:
+    var d := Dog("Rex", 3)
+    var cb := d.speak
+    var _msg := f"{LABEL}: {cb(true)} ({math.floor(1.5)})"
+    spawn_task(caller_suspends)
+    return demo_closures(2) + demo_bytes_and_narrow(d)

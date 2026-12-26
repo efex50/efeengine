@@ -1,5 +1,5 @@
 //! `efescript pack`: a mod folder (`mod.toml`, sources, assets) to a `.efmod` package
-//! (MOD_PACKAGE.md section 4, e8-design.md sections 8 and 10).
+//! (`MOD_PACKAGE.md` section 4, e8-design.md sections 8 and 10).
 //!
 //! The functions here are the library side of the `pack`, `inspect` and `api-export`
 //! commands, so tests and build tools can pack without spawning the binary.
@@ -28,12 +28,13 @@ pub struct Packed {
 }
 
 /// Packs the mod folder `dir`: reads `dir/mod.toml`, assembles (`.efa`), translates (`.wasm`)
-/// or compiles (`.buke`) `[build] entry` against the
+/// or compiles (`.buke`, emitting `module.roots` as a `BKRM` v2 envelope with the blake3 module
+/// digest) `[build] entry` against the
 /// merge of `extra_apis` and the `[build] api` files, checks the manifest against the module,
 /// collects the assets and writes the canonical package.
 pub fn pack_dir(dir: &Path, extra_apis: &[&ApiIndex]) -> Result<Packed, String> {
     let toml_path = dir.join("mod.toml");
-    let text = std::fs::read_to_string(&toml_path).map_err(|e| format!("{}: {e}", toml_path.display()))?;
+    let text = crate::read::text(&toml_path).map_err(|e| format!("{}: {e}", toml_path.display()))?;
     let mt = read_mod_toml(&text)?;
     mt.manifest.validate().map_err(|e| format!("mod.toml: {e}"))?;
 
@@ -49,10 +50,12 @@ pub fn pack_dir(dir: &Path, extra_apis: &[&ApiIndex]) -> Result<Packed, String> 
 
     let assets = list_assets(dir)?;
     let src = FsSource::with_prefix(dir, "");
-    let built = build_mod(&src, merged.as_ref(), &assets, &BuildLimits::default())?;
+    let mut built = build_mod(&src, merged.as_ref(), &assets, &BuildLimits::default())?;
+    efeengine_shader_build::compile_mod_assets(&mut built.assets).map_err(|e| e.to_string())?;
 
     let module_bytes = built.module.encode();
-    let bytes = Package::write_with_roots(&built.manifest, &module_bytes, built.roots.as_deref(), &built.assets).map_err(|e| e.to_string())?;
+    let bytes =
+        Package::write_with_roots(&built.manifest, &module_bytes, built.roots.as_deref(), &built.assets).map_err(|e| e.to_string())?;
     let file_name = format!("{}-{}.efmod", built.manifest.id, built.manifest.version);
     let api = efemod::api_fragment(&built.manifest, &built.module)
         .map_err(|e| format!("mod `{}`: component `{}`: {}", built.manifest.id, e.component, e.reason))?;
@@ -63,7 +66,7 @@ pub fn pack_dir(dir: &Path, extra_apis: &[&ApiIndex]) -> Result<Packed, String> 
 /// index plus its `[[meta.component]]` components, see [`efemod::api_fragment`]). Other
 /// extensions are told apart by content (the 7z signature, or JSON).
 pub fn read_api_input(path: &Path) -> Result<ApiIndex, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let bytes = crate::read::bytes(path, crate::read::MAX_BINARY).map_err(|e| format!("{}: {e}", path.display()))?;
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     let is_pkg = match ext {
         "efmod" => true,
@@ -81,4 +84,3 @@ pub fn read_api_input(path: &Path) -> Result<ApiIndex, String> {
         ApiIndex::from_json(text).map_err(|e| format!("{}: {e}", path.display()))
     }
 }
-

@@ -251,12 +251,7 @@ pub fn static_values(d: &Decls) -> Vec<StaticValue> {
     }
     for s in &d.structs {
         for (name, val) in struct_consts(&s.desc) {
-            v.push(StaticValue {
-                name,
-                value: Some(ConstValue::Int(val)),
-                public: s.public || s.export,
-                span: s.span,
-            });
+            v.push(StaticValue { name, value: Some(ConstValue::Int(val)), public: s.public || s.export, span: s.span });
         }
     }
     v
@@ -307,8 +302,15 @@ pub enum Space {
 /// What a name of a unit means after layout.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Symbol {
-    Func { index: u32, ty: FuncType },
-    Global { index: u32, ty: ValType, mutable: bool },
+    Func {
+        index: u32,
+        ty: FuncType,
+    },
+    Global {
+        index: u32,
+        ty: ValType,
+        mutable: bool,
+    },
     /// A const, a data address, `x.len` or a struct constant (`S.size`, `S.align`, `S.f`).
     Value(ConstValue),
     Struct(StructDesc),
@@ -330,7 +332,10 @@ pub struct SymbolEntry {
 pub enum LookupError {
     Unknown,
     /// The item exists but is private to `file`, declared at `span`.
-    Private { file: String, span: Span },
+    Private {
+        file: String,
+        span: Span,
+    },
 }
 
 impl LookupError {
@@ -347,7 +352,7 @@ impl LookupError {
     }
 }
 
-/// ``x is private to `file` `` with the note "declared at file:line; mark it `pub`".
+/// ``x is private to `file` `` with the note "declared at <file:line>; mark it `pub`".
 pub fn private_error(from: &dyn Unit, span: Span, name: &str, file: &str, decl: Span) -> Diagnostic {
     let (msg, note) = private_message(name, file, decl);
     from.diagnostic(span, msg).with_note(note)
@@ -355,10 +360,7 @@ pub fn private_error(from: &dyn Unit, span: Span, name: &str, file: &str, decl: 
 
 /// The message and note of [`private_error`]; `name` is the item's own name (`x`, `x.len`).
 pub fn private_message(name: &str, file: &str, decl: Span) -> (String, String) {
-    (
-        format!("`{name}` is private to `{file}`"),
-        format!("declared at {file}:{}; mark it `pub` to use it from other files", decl.line),
-    )
+    (format!("`{name}` is private to `{file}`"), format!("declared at {file}:{}; mark it `pub` to use it from other files", decl.line))
 }
 
 /// A unit's part of the [`SymbolMap`].
@@ -485,20 +487,14 @@ impl SymbolMap {
         match found {
             None => Err(LookupError::Unknown),
             Some(e) if e.public || from == target => Ok(e.symbol),
-            Some(e) => Err(LookupError::Private {
-                file: self.units.get(target).map(|u| u.file.clone()).unwrap_or_default(),
-                span: e.span,
-            }),
+            Some(e) => Err(LookupError::Private { file: self.units.get(target).map(|u| u.file.clone()).unwrap_or_default(), span: e.span }),
         }
     }
 }
 
 /// `S.size`, `S.align` and `S.<field>` (offset) of a struct; `size`/`align` win over fields.
 pub fn struct_consts(s: &StructDesc) -> Vec<(String, i128)> {
-    let mut v = vec![
-        (format!("{}.size", s.name), i128::from(s.size)),
-        (format!("{}.align", s.name), i128::from(s.align)),
-    ];
+    let mut v = vec![(format!("{}.size", s.name), i128::from(s.size)), (format!("{}.align", s.name), i128::from(s.align))];
     if let Some(id) = s.component {
         v.push((format!("{}.id", s.name), i128::from(id)));
     }
@@ -563,6 +559,7 @@ pub struct LinkOptions<'a> {
 
 /// Declares every unit, the units a unit depends on first (depth-first from the root; a cycle
 /// is cut at the back edge). Returns the declarations in unit order.
+#[expect(clippy::indexing_slicing, reason = "unit indices are below the unit count these were sized with")]
 pub(crate) fn declare_all(units: &mut [&mut dyn Unit], diags: &mut Vec<Diagnostic>) -> Vec<Decls> {
     let n = units.len();
     let files: Vec<String> = units.iter().map(|u| u.file().to_string()).collect();
@@ -580,7 +577,7 @@ pub(crate) fn declare_all(units: &mut [&mut dyn Unit], diags: &mut Vec<Diagnosti
             }
             match deps[u].get(k) {
                 Some(&d) => {
-                    stack.push((u, k + 1));
+                    stack.push((u, k.saturating_add(1)));
                     if d < n && !seen[d] {
                         stack.push((d, 0));
                     }
@@ -604,7 +601,13 @@ pub fn link(units: &mut [&mut dyn Unit], opts: &LinkOptions) -> Result<efevm::Mo
 
     // ---- Phase 1: declare and lay out. ----
     let decls = declare_all(units, &mut diags);
-    let views: Vec<&dyn Unit> = units.iter().map(|u| &**u as &dyn Unit).collect();
+    let views: Vec<&dyn Unit> = units
+        .iter()
+        .map(|u| {
+            let u: &dyn Unit = &**u;
+            u
+        })
+        .collect();
     let syms = layout::layout(&views, decls, &mut diags);
     let iface = layout::interface(&views, &syms, &mut diags);
     drop(views);
@@ -651,14 +654,7 @@ pub fn link(units: &mut [&mut dyn Unit], opts: &LinkOptions) -> Result<efevm::Mo
     let mut regs: Vec<(u32, u16, String)> = Vec::new();
     for (k, u) in units.iter_mut().enumerate() {
         let file_id = mb.file(u.file());
-        let mut cx = DefineCx {
-            builder: &mut mb,
-            syms: &syms,
-            unit: k,
-            file_id,
-            funcs: &mut records,
-            regs: &mut regs,
-        };
+        let mut cx = DefineCx { builder: &mut mb, syms: &syms, unit: k, file_id, funcs: &mut records, regs: &mut regs };
         u.define(&mut cx, &mut diags);
     }
 
@@ -722,7 +718,7 @@ fn map_load_error(units: &[&mut dyn Unit], records: &HashMap<u32, FuncRecord>, e
     if let LoadError::Verify { func: Some(f), inst, error } = e {
         if let Some(rec) = records.get(f) {
             let span = match inst {
-                Some(i) => rec.spans.get(*i as usize).copied(),
+                Some(i) => rec.spans.get(crate::num::usize_of(*i)).copied(),
                 None => Some(rec.name_span),
             };
             if let (Some(span), Some(u)) = (span, units.get(rec.unit)) {

@@ -19,13 +19,13 @@
 crates/efemod/
 ├── Cargo.toml          package efemod; feature `write`; self dev-dependency
 ├── src/
-│   ├── lib.rs          `#![forbid(unsafe_code)]`; module list, crate docs, re-exports (`Package`, `check_module`, `Manifest`, `Permissions`, `MAX_META_BYTES`, `MAX_META_DEPTH`, `Version`, `VersionReq`, `VersionError`, `PackageError`, `ReadLimits`, `resolve`, `Candidate`, `Dependency`, `Resolution`, `ResolveProblem`, `api_fragment`)
+│   ├── lib.rs          `#![forbid(unsafe_code)]`; module list, crate docs, re-exports (`Package`, `check_module`, `is_shader_ns`, `Manifest`, `Permissions`, `ShaderPermissions`, `MAX_META_BYTES`, `MAX_META_DEPTH`, `Version`, `VersionReq`, `VersionError`, `PackageError`, `ReadLimits`, `resolve`, `Candidate`, `Dependency`, `Resolution`, `ResolveProblem`, `api_fragment`)
 │   ├── components.rs   `[[meta.component]]` parsing & `repr(C)` layout (`ModComponent`, `ComponentError`, `component_name`, `parse_components_raw`, `api_fragment`, caps `MAX_COMPONENTS_PER_MOD`, `MAX_FIELDS`, `MAX_COMPONENT_BYTES`)
 │   ├── container.rs    7z profile: `Entry`, `read` (pre-checks, then `sevenz-rust2`, CRC per entry), `precheck`, `validate_entry_name`, `write` (feature `write`)
 │   ├── limits.rs       `ReadLimits` (MOD_PACKAGE section 6): file, entry, header, dictionary, name and per-entry sizes; `HARD` caps; `clamped()`
 │   ├── error.rs        `PackageError`: `TooLarge`, `Container`, `BadEntryName`, `Missing`, `Crc`, `Manifest`, `Module`, `UndeclaredImport`
-│   ├── manifest.rs     `Manifest` (with `meta`, `display_name`, `from_json`, `to_json`, `validate`, `namespace_doc`) and `Permissions`; `MAX_META_BYTES`, `MAX_META_DEPTH`
-│   ├── package.rs      `Package` (`manifest`, decoded `module`, `module_bytes`, `assets`, `roots`, `ignored`), `Package::read`, `write` and `write_with_roots` (feature `write`), `index`, `asset`; `check_module`
+│   ├── manifest.rs     `Manifest` (with `meta`, `display_name`, `from_json`, `to_json`, `validate`, `namespace_doc`), `Permissions` and `ShaderPermissions` (`vertex`, `fragment`, `compute`, `loops`; `any`, `intersect`, `contains`; strict JSON object, omitted when all false); `MAX_META_BYTES`, `MAX_META_DEPTH`
+│   ├── package.rs      `Package` (`manifest`, decoded `module`, `module_bytes`, `assets`, `roots`, `ignored`), `Package::read`, `write` and `write_with_roots` (feature `write`), `index`, `asset`; `check_module`, `is_shader_ns` (exact `engine.shader` exemption)
 │   ├── version.rs      `Version` (SemVer, no build metadata), `PreId`, `VersionReq` (Cargo's matching rules, no wildcards), `VersionError`
 │   └── resolve.rs      `resolve()` over `Candidate`s: duplicate ids, missing and mismatched deps, cycles, failed deps; topological load order
 └── tests/
@@ -34,6 +34,10 @@ crates/efemod/
     ├── version.rs      SemVer parse and order, requirement parse and match
     └── resolve.rs      resolver problems, cycles, priority between problems, load order
 ```
+
+## Lints (roadmap E9.1)
+
+`src/lib.rs` denies the same list as `crates/efevm` outside `cfg(test)` (see `crates/efevm/structure.md`). The writer is behind a feature, so lint it too: `cargo clippy -p efemod --lib --features write -- -D warnings`.
 
 ## Main concepts
 - **Package format.** `Package::read(bytes, &ReadLimits)` checks in the order of MOD_PACKAGE section 7 and returns a `Package { manifest, module, module_bytes, assets, roots, ignored }`. `manifest.json` and `module.efvm` are required; the optional `module.roots` entry (opaque bytes, a Buke `RootMaps::encode`; same size limit as the module) goes into `roots`; `assets/<path>` entries go into `assets` (keyed without the prefix); any other entry goes into `ignored`. The module is decoded and verified by `efevm::Module::decode`, then `check_module` runs.

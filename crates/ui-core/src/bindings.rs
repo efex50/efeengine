@@ -30,6 +30,7 @@ impl<'a> BindCx<'a> {
 
 /// A read-only function from game state to a value of type `T`. `None` (resource or component
 /// missing) leaves the property as it is. `Send + Sync`.
+#[allow(clippy::type_complexity)] // the one place the closure type is stored
 pub struct Bind<T> {
     f: Arc<dyn Fn(&BindCx) -> Option<T> + Send + Sync>,
 }

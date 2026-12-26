@@ -48,13 +48,21 @@ pub fn scene_path() -> Option<PathBuf> {
 
 /// The directory of the prefab files: `prefabs` in the current directory, else the one next to this crate.
 pub fn prefab_dir() -> PathBuf {
-    [PathBuf::from("prefabs"), PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("prefabs")].into_iter().find(|p| p.exists()).unwrap_or_else(|| PathBuf::from("prefabs"))
+    [PathBuf::from("prefabs"), PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("prefabs")]
+        .into_iter()
+        .find(|p| p.exists())
+        .unwrap_or_else(|| PathBuf::from("prefabs"))
 }
 
 /// The `Crate` prefab: a crate sprite with a small latch as its child (what `prefabs/Crate.ron` holds).
 pub fn crate_prefab(engine: &mut Engine) -> Prefab {
     let root = engine.world_mut().spawn((Name::new("crate"), Transform::default(), sprite([0.7, 0.45, 0.25, 1.0], 64.0)));
-    engine.world_mut().spawn((Name::new("latch"), Transform::from_position(Vec2::new(0.0, 24.0)), Parent::new(root), sprite([0.95, 0.85, 0.3, 1.0], 14.0)));
+    engine.world_mut().spawn((
+        Name::new("latch"),
+        Transform::from_position(Vec2::new(0.0, 24.0)),
+        Parent::new(root),
+        sprite([0.95, 0.85, 0.3, 1.0], 14.0),
+    ));
     let (prefab, tree) = engine.capture_prefab(root, "Crate").expect("the crate prefab");
     for e in tree {
         let _ = engine.world_mut().despawn(e);
@@ -90,7 +98,12 @@ pub fn spawn_demo_world(engine: &mut Engine) {
     let empty = Scene { format: 1, name: "demo".into(), requires: Vec::new(), systems: vec!["spin".into()], entities: Vec::new() };
     engine.load_scene(&empty).expect("the demo scene");
     let world = engine.world_mut();
-    world.spawn((Camera { zoom: 1.0, clear_color: [0.05, 0.06, 0.09, 1.0], ..Camera::orthographic_2d() }, Transform::default(), Name::new("camera"), EditorId { id: 1 }));
+    world.spawn((
+        Camera { zoom: 1.0, clear_color: [0.05, 0.06, 0.09, 1.0], ..Camera::orthographic_2d() },
+        Transform::default(),
+        Name::new("camera"),
+        EditorId { id: 1 },
+    ));
     let sun = world.spawn((
         Name::new("sun"),
         EditorId { id: 2 },
@@ -117,7 +130,13 @@ pub fn spawn_demo_world(engine: &mut Engine) {
         .set_component_field(b[1], "Sprite", "color", SceneValue::List([0.4, 0.8, 1.0, 1.0].into_iter().map(SceneValue::Float).collect()))
         .expect("latch colour");
     let gem_id = engine.next_editor_id();
-    engine.world_mut().spawn((Name::new("gem"), EditorId { id: gem_id }, Transform::from_position(Vec2::new(150.0, 70.0)), sprite([0.4, 1.0, 0.5, 1.0], 28.0), Spin { speed: 3.0 }));
+    engine.world_mut().spawn((
+        Name::new("gem"),
+        EditorId { id: gem_id },
+        Transform::from_position(Vec2::new(150.0, 70.0)),
+        sprite([0.4, 1.0, 0.5, 1.0], 28.0),
+        Spin { speed: 3.0 },
+    ));
 }
 
 fn pair(x: f32, y: f32) -> SceneValue {

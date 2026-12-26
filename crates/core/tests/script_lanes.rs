@@ -3,12 +3,12 @@
 
 use std::sync::{Arc, Mutex};
 
+use efeengine_core::ecs::entity_to_bits;
 use efeengine_core::efevm::ValType::{F32, I64};
 use efeengine_core::efevm::*;
+use efeengine_core::mods::ModOptions;
 use efeengine_core::prelude::*;
-use efeengine_core::scripting::{LogLevel};
-use efeengine_core::mods::{ModOptions};
-use efeengine_core::ecs::{entity_to_bits};
+use efeengine_core::scripting::LogLevel;
 
 type Reports = Arc<Mutex<Vec<i64>>>;
 
@@ -18,13 +18,10 @@ fn engine_with(threads: Threads) -> (Engine, Reports) {
     e.define_namespace("test", 1, "testgame", "Helpers of the test game.").unwrap();
     let got: Reports = Arc::new(Mutex::new(Vec::new()));
     let g = got.clone();
-    e.register_host_fn(
-        HostFn::new("test", "report").doc("Record `v` for the test.").param("v", ApiType::I64),
-        move |_c, a, _r| {
-            g.lock().unwrap().push(a.i64(0)?);
-            Ok(HostOk::Continue)
-        },
-    )
+    e.register_host_fn(HostFn::new("test", "report").doc("Record `v` for the test.").param("v", ApiType::I64), move |_c, a, _r| {
+        g.lock().unwrap().push(a.i64(0)?);
+        Ok(HostOk::Continue)
+    })
     .unwrap();
     (e, got)
 }
@@ -150,7 +147,7 @@ fn a_lane_reads_its_own_writes_and_another_lane_sees_the_snapshot() {
         let mut v = got.lock().unwrap().clone();
         // `w` read back its own 5.0; `r` still saw the start-of-frame 1.0 (order of the two reports
         // depends on the threads, the values do not)
-        v.sort();
+        v.sort_unstable();
         assert_eq!(v, [1.0f32.to_bits() as i64, 5.0f32.to_bits() as i64], "{threads:?}");
         assert_eq!(x_of(&e, ent), 5.0);
         // next frame the write is visible to everyone
@@ -247,8 +244,9 @@ fn modules_joined_by_provides_share_a_lane() {
 
 /// Handles and the component data of every entity, sorted.
 fn world_dump(e: &Engine) -> Vec<(u64, u32)> {
-    let mut v: Vec<(u64, u32)> = e.world().query::<(Entity, &Transform)>().iter().map(|(en, t)| (entity_to_bits(en), t.position.x.to_bits())).collect();
-    v.sort();
+    let mut v: Vec<(u64, u32)> =
+        e.world().query::<(Entity, &Transform)>().iter().map(|(en, t)| (entity_to_bits(en), t.position.x.to_bits())).collect();
+    v.sort_unstable();
     v
 }
 
@@ -324,7 +322,7 @@ fn engine_random_is_per_module_and_independent_of_threads() {
         let v = got.lock().unwrap().clone();
         // d1's draws are the values below 1_000_000
         let mut mine: Vec<i64> = v.into_iter().filter(|x| *x < 1_000_000).collect();
-        mine.sort();
+        mine.sort_unstable();
         mine
     };
     let alone = draws(Threads::Single, false);

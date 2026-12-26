@@ -82,6 +82,30 @@ impl Model {
         self.layers.is_empty()
     }
 
+    /// Focusable nodes in tree order (layers by z, then depth first): enabled buttons,
+    /// checkboxes, sliders and text inputs. Inside a modal layer only that layer counts.
+    pub fn focusable(&self) -> Vec<WidgetId> {
+        fn walk(n: &VNode, out: &mut Vec<WidgetId>) {
+            if n.enabled
+                && matches!(
+                    n.kind,
+                    NodeKind::Button { .. } | NodeKind::Checkbox { .. } | NodeKind::Slider { .. } | NodeKind::TextInput { .. }
+                )
+            {
+                out.push(n.id);
+            }
+            for c in &n.children {
+                walk(c, out);
+            }
+        }
+        let top_modal = self.layers.iter().rposition(|l| l.layer.modal).unwrap_or(0);
+        let mut out = Vec::new();
+        for l in &self.layers[top_modal.min(self.layers.len())..] {
+            walk(&l.root, &mut out);
+        }
+        out
+    }
+
     /// Every text input in the model (for focus tracking).
     pub fn text_inputs(&self) -> Vec<WidgetId> {
         fn walk(n: &VNode, out: &mut Vec<WidgetId>) {
@@ -133,8 +157,16 @@ fn has_look(s: &Style) -> bool {
 
 /// CSS inherits `color`, `font-*` and `text-align` from the parent; the backend does the same
 /// for the properties the style subset has, per state (a hovered parent passes its hover colour on).
+///
+/// `opacity` applies to the whole subtree: every node's becomes its own times the parent's. iced
+/// cannot composite a subtree as a group, so like the fallback backend each primitive is blended
+/// on its own and overlapping parts of a translucent subtree show through each other. The
+/// parent's factor is that of its resting state (`NORMAL`, which is the disabled style of a
+/// disabled parent), not of its hover or press.
 fn inherit(styles: &mut [Style; 5], parent: &[Style; 5]) {
+    let alpha = parent[NORMAL].opacity.unwrap_or(1.0).clamp(0.0, 1.0);
     for (s, p) in styles.iter_mut().zip(parent) {
+        s.opacity = Some(s.opacity.unwrap_or(1.0).clamp(0.0, 1.0) * alpha);
         s.text_color = s.text_color.or(p.text_color);
         s.font_size = s.font_size.or(p.font_size);
         s.font = s.font.or(p.font);

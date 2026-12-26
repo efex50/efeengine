@@ -1,23 +1,24 @@
 //! E10 loading: every `LoadInput` kind, `Engine::load`, the script cache (memory and disk),
 //! folder mods with dependencies, asset handlers, `[meta]`, the default policy and the build
 //! limits. Headless; the disk cache is always `Off` or a unique temp directory.
+#![cfg(feature = "efa")]
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use efeengine_core::cache::CacheConfig;
+use efeengine_core::cache::CacheDir;
+use efeengine_core::ecs::Resources;
 use efeengine_core::efa::asm::MemSource;
 use efeengine_core::efa::mod_folder::{BuildLimits, build_mod};
 use efeengine_core::efemod::{Manifest, Package};
-use efeengine_core::efevm::{ApiType, HostFn, HostOk};
 use efeengine_core::efevm::api::json::Value;
-use efeengine_core::prelude::*;
-use efeengine_core::cache::{CacheConfig};
-use efeengine_core::mods::{DirSource};
-use efeengine_core::ecs::{Resources};
+use efeengine_core::efevm::{ApiType, HostFn, HostOk};
+use efeengine_core::mods::DirSource;
 use efeengine_core::mods::{AssetHandler, Grant, LoadError, LoadInput, Loaded, ModError, ModRequest};
-use efeengine_core::cache::{CacheDir};
-use efeengine_core::scripting::{ModuleId};
+use efeengine_core::prelude::*;
+use efeengine_core::scripting::ModuleId;
 
 type Reports = Arc<Mutex<Vec<i64>>>;
 
@@ -30,11 +31,7 @@ fn temp(name: &str) -> PathBuf {
 }
 
 fn engine_with(disk: CacheDir, extra_ns: bool) -> (Engine, Reports) {
-    let cfg = EngineConfig {
-        fixed_dt: 1.0 / 60.0,
-        script_cache: CacheConfig { disk, ..Default::default() },
-        ..EngineConfig::headless()
-    };
+    let cfg = EngineConfig { fixed_dt: 1.0 / 60.0, script_cache: CacheConfig { disk, ..Default::default() }, ..EngineConfig::headless() };
     let mut e = Engine::with_config(cfg).expect("headless engine");
     e.define_namespace("test", 1, "testgame", "Helpers of the test game.").unwrap();
     if extra_ns {
@@ -354,7 +351,7 @@ const NOOP: &str = "export fn init() {\n    ret\n}\n";
 #[test]
 fn too_many_assets_is_refused() {
     let files = folder("big", "", NOOP);
-    let assets: Vec<String> = (0..BuildLimits::default().max_files + 1).map(|i| format!("a{i}.txt")).collect();
+    let assets: Vec<String> = (0..=BuildLimits::default().max_files).map(|i| format!("a{i}.txt")).collect();
     let err = mod_err(load_folder(&files, &assets).unwrap_err());
     assert!(matches!(err, ModError::Build(_)), "{err:?}");
 }
@@ -435,9 +432,7 @@ results = ["r: i32"]
 #[cfg(not(feature = "wasm-mods"))]
 #[test]
 fn wasm_mod_folder_requires_wasm_mods_feature() {
-    let files = MemSource::new()
-        .with("mod.toml", WASM_TOML)
-        .with_bytes("mod.wasm", &minimal_wasm_bytes(2));
+    let files = MemSource::new().with("mod.toml", WASM_TOML).with_bytes("mod.wasm", &minimal_wasm_bytes(2));
     let err = mod_err(load_folder(&files, &[]).unwrap_err());
     assert!(matches!(&err, ModError::Build(m) if m.contains("wasm-mods")), "{err:?}");
 }
@@ -497,4 +492,3 @@ fn wasm_mod_folder_loads_caches_and_hot_reloads() {
 
     let _ = std::fs::remove_dir_all(&d);
 }
-

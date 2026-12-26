@@ -7,6 +7,7 @@
 
 use cosmic_text::{Action, Buffer, Cursor, Edit, Editor, Metrics, Motion, Selection, Shaping};
 
+use super::bidi;
 use super::text::{LINE_HEIGHT, TextCell, TextSpec, TextSystem};
 
 const BULLET: char = '\u{2022}';
@@ -39,7 +40,7 @@ pub struct InputState {
     /// The pointer is dragging a selection.
     pub selecting: bool,
     /// Time of the last click, for double-click word selection.
-    pub last_click: Option<std::time::Instant>,
+    pub last_click: Option<efeengine_platform::time::Instant>,
 }
 
 impl InputState {
@@ -50,7 +51,15 @@ impl InputState {
         buf.set_text(value, &attrs, Shaping::Advanced, None);
         let mut editor = Editor::new(buf);
         editor.set_cursor(Cursor::new(0, value.len()));
-        Self { editor, display: TextCell::new(), scroll_x: 0.0, preedit: String::new(), value: value.to_string(), selecting: false, last_click: None }
+        Self {
+            editor,
+            display: TextCell::new(),
+            scroll_x: 0.0,
+            preedit: String::new(),
+            value: value.to_string(),
+            selecting: false,
+            last_click: None,
+        }
     }
 
     /// Replaces the text (cursor to the end, selection cleared).
@@ -65,11 +74,7 @@ impl InputState {
     /// The whole text (lines joined with `\n`; an editable input has exactly one line).
     pub fn text(&self) -> String {
         self.editor.with_buffer(|b| {
-            if b.lines.len() == 1 {
-                b.lines[0].text().to_string()
-            } else {
-                b.lines.iter().map(|l| l.text()).collect::<Vec<_>>().join("\n")
-            }
+            if b.lines.len() == 1 { b.lines[0].text().to_string() } else { b.lines.iter().map(|l| l.text()).collect::<Vec<_>>().join("\n") }
         })
     }
 
@@ -94,7 +99,8 @@ impl InputState {
     /// replacing the selection, cut to `max_len` characters (0 = unlimited). Returns whether the
     /// text changed.
     pub fn insert(&mut self, ts: &mut TextSystem, s: &str, max_len: u32) -> bool {
-        let mut clean: String = s.chars().map(|c| if c == '\n' || c == '\r' || c == '\t' { ' ' } else { c }).filter(|c| !c.is_control()).collect();
+        let mut clean: String =
+            s.chars().map(|c| if c == '\n' || c == '\r' || c == '\t' { ' ' } else { c }).filter(|c| !c.is_control()).collect();
         if clean.is_empty() {
             return false;
         }
@@ -125,6 +131,8 @@ impl InputState {
             _ => None,
         };
         if let Some(m) = motion {
+            // In a right-to-left line the left arrow goes forwards in the text.
+            let rtl = bidi::is_rtl(&self.display.buffer);
             if select {
                 if matches!(self.editor.selection(), Selection::None) {
                     self.editor.set_selection(Selection::Normal(self.editor.cursor()));
@@ -132,8 +140,8 @@ impl InputState {
             } else if let Some((a, b)) = self.selection() {
                 // A plain arrow collapses the selection to its edge.
                 let c = match m {
-                    Motion::Left | Motion::LeftWord => Some(Cursor::new(0, a)),
-                    Motion::Right | Motion::RightWord => Some(Cursor::new(0, b)),
+                    Motion::Left | Motion::LeftWord => Some(Cursor::new(0, if rtl { b } else { a })),
+                    Motion::Right | Motion::RightWord => Some(Cursor::new(0, if rtl { a } else { b })),
                     _ => None,
                 };
                 self.editor.set_selection(Selection::None);
@@ -163,9 +171,7 @@ impl InputState {
                 if self.selection().is_none() {
                     let back = op == EditOp::BackspaceWord;
                     self.editor.set_selection(Selection::Normal(self.editor.cursor()));
-                    self.editor
-                        .borrow_with(&mut ts.fs)
-                        .action(Action::Motion(if back { Motion::LeftWord } else { Motion::RightWord }));
+                    self.editor.borrow_with(&mut ts.fs).action(Action::Motion(if back { Motion::LeftWord } else { Motion::RightWord }));
                 }
                 self.editor.delete_selection();
                 self.editor.set_selection(Selection::None);
@@ -280,6 +286,19 @@ impl InputState {
         ts.layout(&mut self.display, &spec, None);
     }
 
+    /// Scrolls so the caret stays inside `width` (a field without focus shows the start) and
+    /// returns where it is from the left edge of the field. The display must be up to date.
+    pub fn scroll_to_caret(&mut self, width: f32, password: bool, focused: bool) -> f32 {
+        let cx = bidi::caret_x(&self.display.buffer, self.display_offset(self.cursor(), password) + self.preedit.len());
+        let room = (width - 2.0).max(1.0);
+        if !focused {
+            self.scroll_x = 0.0;
+        } else {
+            self.scroll_x = self.scroll_x.max(cx - room).min(cx).max(0.0);
+        }
+        cx - self.scroll_x
+    }
+
     /// Byte offset in the display text of real byte offset `idx`.
     pub fn display_offset(&self, idx: usize, password: bool) -> usize {
         let text = self.text();
@@ -309,35 +328,6 @@ impl InputState {
             d.min(text.len())
         }
     }
-}
-
-/// X (logical px, from the text origin) of display byte offset `idx` in a single-line buffer.
-pub fn caret_x(buf: &Buffer, idx: usize) -> f32 {
-    let Some(run) = buf.layout_runs().next() else { return 0.0 };
-    let mut x = 0.0;
-    for g in run.glyphs {
-        if idx <= g.start {
-            return g.x;
-        }
-        if idx < g.end {
-            return g.x;
-        }
-        x = g.x + g.w;
-    }
-    x
-}
-
-/// Display byte offset nearest to `x` (logical px from the text origin).
-pub fn offset_at(buf: &Buffer, x: f32) -> usize {
-    let Some(run) = buf.layout_runs().next() else { return 0 };
-    let mut last_end = 0;
-    for g in run.glyphs {
-        if x < g.x + g.w * 0.5 {
-            return g.start;
-        }
-        last_end = g.end;
-    }
-    last_end
 }
 
 #[cfg(test)]

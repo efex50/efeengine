@@ -42,7 +42,9 @@ fn parse(bytes: &[u8]) -> Wasm_ {
             Payload::ImportSection(r) => {
                 for i in r.into_imports() {
                     let i = i.unwrap();
-                    let (TypeRef::Func(t) | TypeRef::FuncExact(t)) = i.ty else { panic!("import {}::{} is not a function", i.module, i.name) };
+                    let (TypeRef::Func(t) | TypeRef::FuncExact(t)) = i.ty else {
+                        panic!("import {}::{} is not a function", i.module, i.name)
+                    };
                     w.func_type_of.push(t);
                     w.imports.insert((i.module.to_string(), i.name.to_string()), types[t as usize].clone());
                 }
@@ -155,7 +157,11 @@ fn rust_guest_compiles_and_follows_the_abi() {
 
     // Imports: exactly the bindings' imports, module `<ns>@<version>`, lowered types.
     let want = expected_imports();
-    assert_eq!(w.imports.keys().collect::<Vec<_>>(), want.keys().collect::<Vec<_>>(), "the guest imports exactly the functions and events it uses");
+    assert_eq!(
+        w.imports.keys().collect::<Vec<_>>(),
+        want.keys().collect::<Vec<_>>(),
+        "the guest imports exactly the functions and events it uses"
+    );
     for (k, v) in &want {
         assert_eq!(&w.imports[k], v, "import {}::{}", k.0, k.1);
     }
@@ -187,7 +193,8 @@ fn wasm_ld() -> Option<Option<PathBuf>> {
     if let Ok(o) = Command::new(rustc).args(["--print", "sysroot"]).output() {
         roots.push(PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()));
     }
-    let home = std::env::var_os("RUSTUP_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".rustup")));
+    let home =
+        std::env::var_os("RUSTUP_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".rustup")));
     if let Some(dir) = home.map(|h| h.join("toolchains")).and_then(|d| std::fs::read_dir(d).ok()) {
         roots.extend(dir.flatten().map(|e| e.path()));
     }
@@ -198,7 +205,9 @@ fn wasm_ld() -> Option<Option<PathBuf>> {
 fn c_guest_compiles_with_clang_when_available() {
     let tool = |n: &str| Command::new(n).arg("--version").output().map(|o| o.status.success()).unwrap_or(false);
     if !tool("clang") {
-        eprintln!("SKIPPED: clang is not installed; the C guest was only checked natively (bindgen.rs: c_provide_records_match_the_format)");
+        eprintln!(
+            "SKIPPED: clang is not installed; the C guest was only checked natively (bindgen.rs: c_provide_records_match_the_format)"
+        );
         return;
     }
     let Some(ld) = wasm_ld() else {
@@ -213,9 +222,7 @@ fn c_guest_compiles_with_clang_when_available() {
         // `--ld-path` is ignored by clang's wasm driver; an absolute `-fuse-ld` path is not.
         cmd.arg(format!("-fuse-ld={}", p.display()));
     }
-    let o = cmd.arg("-I").arg(&inc).arg("-I").arg(fixture("."))
-        .arg(fixture("guest_c/mod.c")).arg("-o").arg(&out)
-        .output().unwrap();
+    let o = cmd.arg("-I").arg(&inc).arg("-I").arg(fixture(".")).arg(fixture("guest_c/mod.c")).arg("-o").arg(&out).output().unwrap();
     if !o.status.success() {
         let err = String::from_utf8_lossy(&o.stderr);
         if err.contains("unknown target") || err.contains("No available targets") {

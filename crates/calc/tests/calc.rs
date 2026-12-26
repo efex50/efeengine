@@ -23,11 +23,11 @@ fn precedence_table() {
         ("1 + 2 * 3", 7),
         ("2 * 3 + 1", 7),
         ("10 - 2 * 3", 4),
-        ("1 << 2 + 1", 8),      // + above <<
-        ("1 | 2 & 3", 3),       // & above |
-        ("6 ^ 3 & 1", 7),       // & above ^
-        ("1 | 6 ^ 3", 5),       // ^ above |
-        ("8 >> 1 & 3", 0),      // >> above &
+        ("1 << 2 + 1", 8), // + above <<
+        ("1 | 2 & 3", 3),  // & above |
+        ("6 ^ 3 & 1", 7),  // & above ^
+        ("1 | 6 ^ 3", 5),  // ^ above |
+        ("8 >> 1 & 3", 0), // >> above &
         ("7 % 4 * 2", 6),
         ("-2 * 3", -6),
         ("~0 & 0xff", 255),
@@ -178,8 +178,22 @@ fn shift_range() {
 
 #[test]
 fn type_mismatches() {
-    for s in ["1 + true", "true * 2", "1.5 % 2", "2 % 1.5", "1.5 << 1", "1 & 1.0", "1.0 | 1", "1 && 2", "true && 1",
-              "1 || true", "true < false", "1 == true", "true + true", "1.5 ^ 2"] {
+    for s in [
+        "1 + true",
+        "true * 2",
+        "1.5 % 2",
+        "2 % 1.5",
+        "1.5 << 1",
+        "1 & 1.0",
+        "1.0 | 1",
+        "1 && 2",
+        "true && 1",
+        "1 || true",
+        "true < false",
+        "1 == true",
+        "true + true",
+        "1.5 ^ 2",
+    ] {
         assert!(matches!(kind(s), CalcErrorKind::TypeMismatch(_)), "{s}");
     }
     assert_eq!(ev("true == true"), Ok(Value::Bool(true)));
@@ -390,8 +404,7 @@ fn radix_and_number_literals() {
     assert_eq!(lex("1e999").unwrap_err().kind, CalcErrorKind::InvalidNumber("1e999".into()));
     // `1.` followed by non-digit: Int then Dot
     let t = lex("1.x").unwrap();
-    assert_eq!(t.iter().map(|t| t.kind.clone()).collect::<Vec<_>>(),
-        vec![TokenKind::Int(1), TokenKind::Dot, TokenKind::Ident("x".into())]);
+    assert_eq!(t.iter().map(|t| t.kind.clone()).collect::<Vec<_>>(), vec![TokenKind::Int(1), TokenKind::Dot, TokenKind::Ident("x".into())]);
     assert_eq!(parse_value("-0x10"), Ok(Value::Int(-16)));
     assert_eq!(parse_value("2.5"), Ok(Value::Float(2.5)));
     assert_eq!(parse_value("true"), Ok(Value::Bool(true)));
@@ -405,8 +418,30 @@ fn lexer_tokens_and_spans() {
     assert_eq!(
         kinds,
         vec![
-            Ident("ab".into()), Plus, Int(12), Shl, Ge, EqEq, NotEq, AndAnd, OrOr, Amp, Pipe, Caret, Tilde,
-            Bang, Lt, Gt, Percent, Slash, Star, Minus, Comma, Dot, LParen, RParen
+            Ident("ab".into()),
+            Plus,
+            Int(12),
+            Shl,
+            Ge,
+            EqEq,
+            NotEq,
+            AndAnd,
+            OrOr,
+            Amp,
+            Pipe,
+            Caret,
+            Tilde,
+            Bang,
+            Lt,
+            Gt,
+            Percent,
+            Slash,
+            Star,
+            Minus,
+            Comma,
+            Dot,
+            LParen,
+            RParen
         ]
     );
     assert_eq!(t[0].span, Span::new(0, 2));
@@ -425,11 +460,8 @@ fn lexer_tokens_and_spans() {
 #[test]
 fn external_token_source() {
     // tokens from a foreign lexer, with their own spans
-    let toks = vec![
-        Token::new(TokenKind::Int(2), 10, 11),
-        Token::new(TokenKind::Star, 12, 13),
-        Token::new(TokenKind::Ident("x".into()), 14, 15),
-    ];
+    let toks =
+        vec![Token::new(TokenKind::Int(2), 10, 11), Token::new(TokenKind::Star, 12, 13), Token::new(TokenKind::Ident("x".into()), 14, 15)];
     let e = parse_tokens(&toks).unwrap();
     assert_eq!(e.span, Span::new(10, 15));
     assert_eq!(e.to_string(), "2 * x");
@@ -468,10 +500,28 @@ fn external_token_source() {
 #[test]
 fn round_trip_printing() {
     let srcs = [
-        "1 + 2 * 3", "(1 + 2) * 3", "a - (b - c)", "a - b - c", "-(a + b)", "- -a", "~a & 0xff", "!(a && b) || c",
-        "a << 2 + 1", "f(1, g(2), x.y) + z.w.v", "(a + b).c", "a == b != c", "1.5 * 2e10 - 3.25e-7",
-        "a | b ^ c & d", "a % b / c * d", "true && !false", "-a.b", "((a))", "x >= 1 && y <= 2 || z > 3 && w < 4",
-        "1 - -2", "f()", "a.b.c.d",
+        "1 + 2 * 3",
+        "(1 + 2) * 3",
+        "a - (b - c)",
+        "a - b - c",
+        "-(a + b)",
+        "- -a",
+        "~a & 0xff",
+        "!(a && b) || c",
+        "a << 2 + 1",
+        "f(1, g(2), x.y) + z.w.v",
+        "(a + b).c",
+        "a == b != c",
+        "1.5 * 2e10 - 3.25e-7",
+        "a | b ^ c & d",
+        "a % b / c * d",
+        "true && !false",
+        "-a.b",
+        "((a))",
+        "x >= 1 && y <= 2 || z > 3 && w < 4",
+        "1 - -2",
+        "f()",
+        "a.b.c.d",
     ];
     for s in srcs {
         let e = parse(s).unwrap();

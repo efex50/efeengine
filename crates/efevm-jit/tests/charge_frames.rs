@@ -93,9 +93,7 @@ fn fiber_frames_after_host_yield_same_under_jit() {
     assert_eq!(a.resume(fa, &mut ha, 1000), Exit::Yield);
     assert_eq!(b.resume(fb, &mut hb, 1000), Exit::Yield);
     assert!(efevm_jit::native_runs() > before);
-    let conv = |v: Vec<FrameView<'_>>| -> Vec<(u32, u32, Vec<u64>)> {
-        v.iter().map(|x| (x.func, x.pc, x.regs.to_vec())).collect()
-    };
+    let conv = |v: Vec<FrameView<'_>>| -> Vec<(u32, u32, Vec<u64>)> { v.iter().map(|x| (x.func, x.pc, x.regs.to_vec())).collect() };
     let want = vec![(3, 3, vec![1, 9, 0, 0]), (2, 3, vec![5, 6, 0]), (1, 2, vec![77, 0])];
     assert_eq!(conv(a.fiber_frames(fa).unwrap()), want);
     assert_eq!(conv(b.fiber_frames(fb).unwrap()), want);

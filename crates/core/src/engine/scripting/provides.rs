@@ -62,7 +62,7 @@ fn info(host: &ScriptHost, id: ModuleId, namespace: &str, name: &str) -> Result<
 
 /// A guest `i64` pointer or length: negative values are out of bounds.
 fn nonneg(v: u64) -> Option<u64> {
-    (v <= i64::MAX as u64).then_some(v)
+    i64::try_from(v).is_ok().then_some(v)
 }
 
 /// The host function behind provide `name` of the mod `id` (namespace `namespace`).
@@ -77,11 +77,15 @@ pub(crate) fn call(
     let q = format!("{namespace}.{name}");
     let info = info(c.host(), id, namespace, name)?;
     let raw = a.raw();
-    let slots: usize = info.params.iter().map(|(_, k)| match k {
-        Kind::Scalar(n) => *n,
-        Kind::Str | Kind::Bytes => 2,
-        Kind::Struct(_) => 1,
-    }).sum();
+    let slots: usize = info
+        .params
+        .iter()
+        .map(|(_, k)| match k {
+            Kind::Scalar(n) => *n,
+            Kind::Str | Kind::Bytes => 2,
+            Kind::Struct(_) => 1,
+        })
+        .sum();
     if raw.len() != slots {
         return Err(Trap::Host(format!("`{q}` was called with {} argument slots, it takes {slots}", raw.len())));
     }
@@ -125,9 +129,7 @@ pub(crate) fn call(
         let at = align8(cursor);
         let needs = at.saturating_add(len).saturating_sub(start);
         if at.saturating_add(len) > end {
-            return Err(Trap::Host(format!(
-                "argument `{pname}` of `{q}` needs {needs} bytes of scratch, the mod has {size}"
-            )));
+            return Err(Trap::Host(format!("argument `{pname}` of `{q}` needs {needs} bytes of scratch, the mod has {size}")));
         }
         let data = c
             .read_bytes(GuestSlice::new(ptr, len))

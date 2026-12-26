@@ -31,7 +31,7 @@ use super::packages::ModError;
 use super::{ModuleId, Scripting};
 use crate::engine::types::TypeRegistry;
 
-pub use efemod::components::{component_name, parse_components_raw, ModComponent, MAX_COMPONENTS_PER_MOD, MAX_COMPONENT_BYTES, MAX_FIELDS};
+pub use efemod::components::{MAX_COMPONENT_BYTES, MAX_COMPONENTS_PER_MOD, MAX_FIELDS, ModComponent, component_name, parse_components_raw};
 
 /// Marks the module whose script spawned an entity. Rust-only and untracked (not in the
 /// `TypeRegistry`, so scripts never see it); an unload despawns the entities of the module.
@@ -182,8 +182,10 @@ impl Scripting {
         let migrations = std::mem::take(&mut self.migrations);
         for m in migrations {
             let ents: Vec<Entity> = world.query_dynamic(&[m.id]).collect();
-            let data: Vec<Vec<u8>> =
-                ents.iter().map(|&e| world.get_dynamic(e, m.id).map(|r| migrate_bytes(&m.old, &m.new.desc, &r)).unwrap_or_default()).collect();
+            let data: Vec<Vec<u8>> = ents
+                .iter()
+                .map(|&e| world.get_dynamic(e, m.id).map(|r| migrate_bytes(&m.old, &m.new.desc, &r)).unwrap_or_default())
+                .collect();
             let _ = world.unregister_dynamic(m.id);
             if let Err(e) = world.register_dynamic(m.id, info_of(&m.new.desc), m.new.tracked) {
                 self.log(super::LogLevel::Error, format!("[{}] migrating `{}`: {e}", m.owner, m.new.desc.name));
@@ -217,10 +219,7 @@ impl Scripting {
 
     /// The declared components of the loaded mod `name`, from its package.
     pub(crate) fn declared_components(&self, name: &str) -> Vec<ModComponent> {
-        self.loaded_mod_idx(name)
-            .and_then(|i| self.modules[i].package.as_ref())
-            .map(|p| p.components.clone())
-            .unwrap_or_default()
+        self.loaded_mod_idx(name).and_then(|i| self.modules[i].package.as_ref()).map(|p| p.components.clone()).unwrap_or_default()
     }
 }
 

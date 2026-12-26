@@ -22,21 +22,13 @@ impl<'a, Q: Query> QueryOne<'a, Q> {
     /// # Safety
     ///
     /// `index` must be in-bounds for `archetype`
-    pub(crate) unsafe fn new(
-        meta: &'a [EntityMeta],
-        archetype: &'a Archetype,
-        index: u32,
-        now: Tick,
-    ) -> Self {
+    pub(crate) unsafe fn new(meta: &'a [EntityMeta], archetype: &'a Archetype, index: u32, now: Tick) -> Self {
         Self {
             meta,
             archetype: Some(archetype),
             index,
             borrowed: false,
-            ticks: QueryTicks {
-                last_run: Tick::new(0),
-                this_run: now,
-            },
+            ticks: QueryTicks { last_run: Tick::new(0), this_run: now },
             _marker: PhantomData,
         }
     }
@@ -112,10 +104,7 @@ impl<Q: Query> Default for QueryOne<'_, Q> {
             archetype: None,
             index: 0,
             borrowed: false,
-            ticks: QueryTicks {
-                last_run: Tick::new(0),
-                this_run: Tick::new(0),
-            },
+            ticks: QueryTicks { last_run: Tick::new(0), this_run: Tick::new(0) },
             _marker: PhantomData,
         }
     }

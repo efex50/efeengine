@@ -10,6 +10,7 @@
 //! 3. `present` calls `ViewPrimitive::prepare` / `draw`: a fullscreen triangle with the view
 //!    texture, drawn with iced's viewport = the view's bounds and scissor = its clip, with
 //!    premultiplied blending, in UI order (iced layers).
+//!
 //! Idle frames (nothing changed) repaint the textures from the last requests and present again.
 
 use std::collections::{HashMap, HashSet};
@@ -17,9 +18,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use efeengine_core::render::Gpu;
 use iced_core::{Event, Rectangle, mouse};
+use iced_wgpu::wgpu;
 use iced_widget::Action;
 use iced_widget::shader::{self, Pipeline, Primitive, Viewport};
-use iced_wgpu::wgpu;
 
 use crate::id::WidgetId;
 use crate::painter::{UiPainters, ViewTarget};
@@ -151,6 +152,7 @@ pub struct ViewProgram {
     pub id: WidgetId,
     pub painter: Arc<str>,
     pub pointer: bool,
+    pub opacity: f32,
     pub views: GpuViews,
 }
 
@@ -209,7 +211,7 @@ impl shader::Program<Msg> for ViewProgram {
 
     fn draw(&self, _state: &PointerState, _cursor: mouse::Cursor, bounds: Rectangle) -> ViewPrimitive {
         self.views.lock().requests.push(Request { id: self.id, painter: self.painter.clone(), bounds });
-        ViewPrimitive { id: self.id, views: self.views.clone() }
+        ViewPrimitive { id: self.id, opacity: self.opacity, views: self.views.clone() }
     }
 
     fn mouse_interaction(&self, _state: &PointerState, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
@@ -220,6 +222,7 @@ impl shader::Program<Msg> for ViewProgram {
 /// Composites one view texture.
 pub struct ViewPrimitive {
     id: WidgetId,
+    opacity: f32,
     views: GpuViews,
 }
 
@@ -238,28 +241,30 @@ pub struct Compositor {
 }
 
 const SHADER: &str = r#"
-struct VOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
-@vertex fn vs(@builtin(vertex_index) i: u32) -> VOut {
+struct VOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) @interpolate(flat) alpha: f32 };
+// The instance index carries the node's opacity in 1/1000 steps: no uniform buffer needed.
+@vertex fn vs(@builtin(vertex_index) i: u32, @builtin(instance_index) a: u32) -> VOut {
     let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
     var o: VOut;
     o.pos = vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
     o.uv = vec2<f32>(p.x, 1.0 - p.y);
+    o.alpha = f32(a) / 1000.0;
     return o;
 }
 @group(0) @binding(0) var t: texture_2d<f32>;
 @group(0) @binding(1) var s: sampler;
 // Sampling the sRGB view texture gives linear premultiplied colour: right for an sRGB
 // target (the hardware encodes on write).
-@fragment fn fs(i: VOut) -> @location(0) vec4<f32> { return textureSample(t, s, i.uv); }
+@fragment fn fs(i: VOut) -> @location(0) vec4<f32> { return textureSample(t, s, i.uv) * i.alpha; }
 // Target without sRGB encoding: encode here (premultiplied: un-premultiply, encode, redo).
 fn enc(c: f32) -> f32 {
     return select(1.055 * pow(c, 1.0 / 2.4) - 0.055, c * 12.92, c <= 0.0031308);
 }
 @fragment fn fs_encode(i: VOut) -> @location(0) vec4<f32> {
     let v = textureSample(t, s, i.uv);
-    if (v.a <= 0.0) { return v; }
+    if (v.a <= 0.0) { return v * i.alpha; }
     let c = v.rgb / v.a;
-    return vec4<f32>(vec3<f32>(enc(c.r), enc(c.g), enc(c.b)) * v.a, v.a);
+    return vec4<f32>(vec3<f32>(enc(c.r), enc(c.g), enc(c.b)) * v.a, v.a) * i.alpha;
 }
 "#;
 
@@ -360,7 +365,8 @@ impl Primitive for ViewPrimitive {
         if let Some(group) = pipeline.groups.get(&self.id) {
             pass.set_pipeline(&pipeline.pipeline);
             pass.set_bind_group(0, group, &[]);
-            pass.draw(0..3, 0..1);
+            let a = (self.opacity * 1000.0).round() as u32;
+            pass.draw(0..3, a..a + 1);
         }
         true
     }

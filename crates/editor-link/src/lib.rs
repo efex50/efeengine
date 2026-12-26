@@ -11,8 +11,8 @@
 //!   replies.
 //! - On wasm32 the plugin does nothing.
 
-mod handler;
 pub mod gizmo;
+mod handler;
 pub mod protocol;
 #[cfg(not(target_family = "wasm"))]
 pub mod socket;
@@ -112,8 +112,8 @@ mod native {
     use efeengine_core::prelude::*;
 
     use crate::handler::{LinkState, RingLogger, handle};
-    use crate::protocol::*;
     use crate::handshake;
+    use crate::protocol::*;
     use crate::socket::{self, Conn, Listener};
 
     const MAX_CLIENTS: usize = 4;
@@ -165,10 +165,10 @@ mod native {
         // The editor names the game's window so it can find and place it (E7.1).
         let mut title = std::env::var("EFE_WINDOW_TITLE").ok().filter(|t| !t.is_empty());
         // The restart snapshot (E6.2) is restored by the shared `RestoreSnapshotPlugin`.
-        if let Some(path) = restore {
-            if let Err(e) = engine.add_plugin(efeengine_core::ecs::RestoreSnapshotPlugin::off().with_restore(path)) {
-                engine.logger.error(&format!("editor-link: {e}"));
-            }
+        if let Some(path) = restore
+            && let Err(e) = engine.add_plugin(efeengine_core::ecs::RestoreSnapshotPlugin::off().with_restore(path))
+        {
+            engine.logger.error(&format!("editor-link: {e}"));
         }
         engine
             .add_system(Stage::PostUpdate, move |ctx| {
@@ -201,7 +201,9 @@ mod native {
 
     struct NoLog;
     impl efeengine_core::log::Logger for NoLog {
-        fn logger_name(&self) -> &str { "none" }
+        fn logger_name(&self) -> &str {
+            "none"
+        }
         fn info(&mut self, _: &str) {}
         fn warn(&mut self, _: &str) {}
         fn error(&mut self, _: &str) {}

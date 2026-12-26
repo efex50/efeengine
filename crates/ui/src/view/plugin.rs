@@ -154,6 +154,7 @@ struct Shared<Msg> {
 }
 
 impl<Msg: Clone + Send + Sync + 'static> Plugin for UiView<Msg> {
+    #[allow(clippy::misnamed_getters)] // the plugin's name is `plugin_name`, not the view's `name`
     fn name(&self) -> &str {
         &self.plugin_name
     }
@@ -221,7 +222,10 @@ impl<Msg: Clone + Send + Sync + 'static> Plugin for UiView<Msg> {
                     return;
                 }
                 let force = sh.dirty || !sh.shown;
-                if !force && let Some(c) = &when && !c.eval(cx) {
+                if !force
+                    && let Some(c) = &when
+                    && !c.eval(cx)
+                {
                     return;
                 }
                 // Build the whole description first: a panic here applies nothing.

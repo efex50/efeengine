@@ -1,17 +1,23 @@
 //! Binary decoder (SPEC.md section 9 and 9.1). Produces unverified `ModuleData`.
 
-use super::leb::{self, LebError};
 use super::DecodeError;
+use super::leb::{self, LebError};
 use crate::api::{ApiType, FieldDesc, Param, Prim, StructDesc};
 use crate::error::LoadError;
 use crate::module::{
-    ApiRef, BrTable, DataSegment, Export, ExportKind, FuncLines, Function, Global, Import, Inst,
-    EventRef, Interface, LineEntry, MemoryType, ModuleData, Provide, ProvidedEvent,
+    ApiRef, BrTable, DataSegment, EventRef, Export, ExportKind, FuncLines, Function, Global, Import, Inst, Interface, LineEntry,
+    MemoryType, ModuleData, Provide, ProvidedEvent,
 };
+use crate::num::{index, lo32, narrow, wide};
 use crate::op::{Op, Shape};
 use crate::types::{FuncType, ValType};
 
 type Res<T> = Result<T, LoadError>;
+
+/// Elements reserved up front for a counted vector. A count is only bounded by the bytes
+/// left, and an element in memory is up to ~80 times its smallest encoding, so reserving the
+/// whole claim would let a small file ask for gigabytes; the vector grows as elements decode.
+const RESERVE: usize = 4096;
 
 /// Cursor over a sub-slice; `base` is the absolute offset of `buf[0]` for error reporting.
 struct Reader<'a> {
@@ -26,7 +32,7 @@ impl<'a> Reader<'a> {
     }
 
     fn err_at(&self, pos: usize, error: DecodeError) -> LoadError {
-        LoadError::Decode { offset: self.base.saturating_add(pos) as u64, error }
+        LoadError::Decode { offset: wide(self.base.saturating_add(pos)), error }
     }
 
     fn err(&self, error: DecodeError) -> LoadError {
@@ -69,7 +75,7 @@ impl<'a> Reader<'a> {
     fn byte(&mut self) -> Res<u8> {
         match self.buf.get(self.pos) {
             Some(&b) => {
-                self.pos += 1;
+                self.pos = self.pos.saturating_add(1);
                 Ok(b)
             }
             None => Err(self.err(DecodeError::UnexpectedEnd)),
@@ -77,11 +83,10 @@ impl<'a> Reader<'a> {
     }
 
     fn take(&mut self, n: usize) -> Res<&'a [u8]> {
-        let end = self.pos.checked_add(n).filter(|&e| e <= self.buf.len());
-        match end {
-            Some(e) => {
-                let s = &self.buf[self.pos..e];
-                self.pos = e;
+        let found = self.pos.checked_add(n).and_then(|end| Some((end, self.buf.get(self.pos..end)?)));
+        match found {
+            Some((end, s)) => {
+                self.pos = end;
                 Ok(s)
             }
             None => Err(self.err(DecodeError::UnexpectedEnd)),
@@ -98,7 +103,7 @@ impl<'a> Reader<'a> {
     /// A vector count; every element takes at least one byte, so it may not exceed the rest.
     fn count(&mut self) -> Res<usize> {
         let start = self.pos;
-        let n = self.u32()? as usize;
+        let n = index(self.u32()?);
         if n > self.remaining() {
             return Err(self.err_at(start, DecodeError::CountTooLarge));
         }
@@ -171,7 +176,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<ModuleData, LoadError> {
     while r.remaining() > 0 {
         let id_pos = r.pos;
         let id = r.byte()?;
-        let size = r.u32()? as usize;
+        let size = index(r.u32()?);
         if size > r.remaining() {
             return Err(r.err_at(id_pos, DecodeError::UnexpectedEnd));
         }
@@ -217,15 +222,15 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<ModuleData, LoadError> {
 
 fn types(p: &mut Reader, m: &mut ModuleData) -> Res<()> {
     let n = p.count()?;
-    m.types.reserve(n);
+    m.types.reserve(n.min(RESERVE));
     for _ in 0..n {
         let np = p.count()?;
-        let mut params = Vec::with_capacity(np);
+        let mut params = Vec::with_capacity(np.min(RESERVE));
         for _ in 0..np {
             params.push(p.valtype()?);
         }
         let nr = p.count()?;
-        let mut results = Vec::with_capacity(nr);
+        let mut results = Vec::with_capacity(nr.min(RESERVE));
         for _ in 0..nr {
             results.push(p.valtype()?);
         }
@@ -236,7 +241,7 @@ fn types(p: &mut Reader, m: &mut ModuleData) -> Res<()> {
 
 fn imports(p: &mut Reader, m: &mut ModuleData) -> Res<()> {
     let n = p.count()?;
-    m.imports.reserve(n);
+    m.imports.reserve(n.min(RESERVE));
     for _ in 0..n {
         let namespace = p.string()?;
         let name = p.string()?;
@@ -248,29 +253,29 @@ fn imports(p: &mut Reader, m: &mut ModuleData) -> Res<()> {
 
 fn functions(p: &mut Reader, m: &mut ModuleData) -> Res<()> {
     let n = p.count()?;
-    m.functions.reserve(n);
+    m.functions.reserve(n.min(RESERVE));
     for _ in 0..n {
         let type_idx = p.u32()?;
         let at = p.pos;
         let nregs = p.u32()?;
-        if nregs > 0xFFFF {
+        let Ok(nregs) = u16::try_from(nregs) else {
             return Err(p.err_at(at, DecodeError::ValueTooLarge));
-        }
-        m.functions.push(Function { type_idx, nregs: nregs as u16, ..Default::default() });
+        };
+        m.functions.push(Function { type_idx, nregs, ..Default::default() });
     }
     Ok(())
 }
 
 fn table(p: &mut Reader, m: &mut ModuleData) -> Res<()> {
     let n = p.count()?;
-    m.table.reserve(n);
+    m.table.reserve(n.min(RESERVE));
     for _ in 0..n {
         let at = p.pos;
         let v = p.u64()?;
         m.table.push(if v == 0 {
             None
         } else {
-            match u32::try_from(v - 1) {
+            match u32::try_from(v.saturating_sub(1)) {
                 Ok(i) => Some(i),
                 Err(_) => return Err(p.err_at(at, DecodeError::ValueTooLarge)),
             }
@@ -289,13 +294,13 @@ fn memory(p: &mut Reader, m: &mut ModuleData) -> Res<()> {
 
 fn globals(p: &mut Reader, m: &mut ModuleData) -> Res<()> {
     let n = p.count()?;
-    m.globals.reserve(n);
+    m.globals.reserve(n.min(RESERVE));
     for _ in 0..n {
         let ty = p.valtype()?;
         let mutable = p.flag()?;
         let init = match ty {
-            ValType::I32 => u64::from(p.i32()? as u32),
-            ValType::I64 => p.i64()? as u64,
+            ValType::I32 => u64::from(p.i32()?.cast_unsigned()),
+            ValType::I64 => p.i64()?.cast_unsigned(),
             ValType::F32 => u64::from(u32::from_le_bytes(p.array::<4>()?)),
             ValType::F64 => u64::from_le_bytes(p.array::<8>()?),
         };
@@ -306,7 +311,7 @@ fn globals(p: &mut Reader, m: &mut ModuleData) -> Res<()> {
 
 fn exports(p: &mut Reader, m: &mut ModuleData) -> Res<()> {
     let n = p.count()?;
-    m.exports.reserve(n);
+    m.exports.reserve(n.min(RESERVE));
     for _ in 0..n {
         let name = p.string()?;
         let at = p.pos;
@@ -324,7 +329,7 @@ fn exports(p: &mut Reader, m: &mut ModuleData) -> Res<()> {
 
 fn data(p: &mut Reader, m: &mut ModuleData) -> Res<()> {
     let n = p.count()?;
-    m.data.reserve(n);
+    m.data.reserve(n.min(RESERVE));
     for _ in 0..n {
         let offset = p.u64()?;
         let len = p.count()?;
@@ -336,13 +341,13 @@ fn data(p: &mut Reader, m: &mut ModuleData) -> Res<()> {
 
 fn code(p: &mut Reader, m: &mut ModuleData) -> Res<()> {
     let at = p.pos;
-    let n = p.u32()? as usize;
+    let n = index(p.u32()?);
     if n != m.functions.len() {
         return Err(p.err_at(at, DecodeError::FunctionCodeMismatch));
     }
-    for f in m.functions.iter_mut() {
+    for f in &mut m.functions {
         let count = p.count()?;
-        let mut insts = Vec::with_capacity(count);
+        let mut insts = Vec::with_capacity(count.min(RESERVE));
         let mut br_tables = Vec::new();
         for _ in 0..count {
             insts.push(inst(p, &mut br_tables)?);
@@ -356,10 +361,7 @@ fn code(p: &mut Reader, m: &mut ModuleData) -> Res<()> {
 fn inst(p: &mut Reader, br_tables: &mut Vec<BrTable>) -> Res<Inst> {
     let at = p.pos;
     let code = p.u32()?;
-    let op = u16::try_from(code)
-        .ok()
-        .and_then(Op::from_u16)
-        .ok_or_else(|| p.err_at(at, DecodeError::UnknownOpcode(u64::from(code))))?;
+    let op = u16::try_from(code).ok().and_then(Op::from_u16).ok_or_else(|| p.err_at(at, DecodeError::UnknownOpcode(u64::from(code))))?;
     let (a, b, c) = match op.shape() {
         Shape::None => (0, 0, 0),
         Shape::D => (p.reg()?, 0, 0),
@@ -367,7 +369,7 @@ fn inst(p: &mut Reader, br_tables: &mut Vec<BrTable>) -> Res<Inst> {
         Shape::DAB | Shape::ABC => (p.reg()?, p.reg()?, p.reg()?),
         Shape::ConstI32 => {
             let d = p.reg()?;
-            (d, p.i32()? as u32, 0)
+            (d, p.i32()?.cast_unsigned(), 0)
         }
         Shape::ConstF32 => {
             let d = p.reg()?;
@@ -375,13 +377,13 @@ fn inst(p: &mut Reader, br_tables: &mut Vec<BrTable>) -> Res<Inst> {
         }
         Shape::ConstI64 => {
             let d = p.reg()?;
-            let v = p.i64()? as u64;
-            (d, v as u32, (v >> 32) as u32)
+            let v = p.i64()?.cast_unsigned();
+            (d, lo32(v), lo32(v >> 32))
         }
         Shape::ConstF64 => {
             let d = p.reg()?;
             let v = u64::from_le_bytes(p.array::<8>()?);
-            (d, v as u32, (v >> 32) as u32)
+            (d, lo32(v), lo32(v >> 32))
         }
         Shape::Select => {
             let d = p.reg()?;
@@ -411,12 +413,12 @@ fn inst(p: &mut Reader, br_tables: &mut Vec<BrTable>) -> Res<Inst> {
         Shape::BrTable => {
             let r = p.reg()?;
             let n = p.count()?;
-            let mut targets = Vec::with_capacity(n);
+            let mut targets = Vec::with_capacity(n.min(RESERVE));
             for _ in 0..n {
                 targets.push(p.u32()?);
             }
             let default = p.u32()?;
-            let idx = br_tables.len() as u32;
+            let idx = narrow(br_tables.len());
             br_tables.push(BrTable { targets, default });
             (r, idx, 0)
         }
@@ -435,7 +437,7 @@ fn inst(p: &mut Reader, br_tables: &mut Vec<BrTable>) -> Res<Inst> {
 fn api(p: &mut Reader, m: &mut ModuleData) -> Res<()> {
     let hash = u64::from_le_bytes(p.array::<8>()?);
     let n = p.count()?;
-    let mut namespaces = Vec::with_capacity(n);
+    let mut namespaces = Vec::with_capacity(n.min(RESERVE));
     for _ in 0..n {
         let name = p.string()?;
         let version = p.u32()?;
@@ -548,14 +550,14 @@ fn prim(b: u8) -> Option<Prim> {
 
 fn names(p: &mut Reader, m: &mut ModuleData) -> Res<()> {
     let n = p.count()?;
-    m.names.funcs.reserve(n);
+    m.names.funcs.reserve(n.min(RESERVE));
     for _ in 0..n {
         let f = p.u32()?;
         let s = p.string()?;
         m.names.funcs.push((f, s));
     }
     let n = p.count()?;
-    m.names.regs.reserve(n);
+    m.names.regs.reserve(n.min(RESERVE));
     for _ in 0..n {
         let f = p.u32()?;
         let reg = p.u32()?;
@@ -567,17 +569,17 @@ fn names(p: &mut Reader, m: &mut ModuleData) -> Res<()> {
 
 fn lines(p: &mut Reader, m: &mut ModuleData) -> Res<()> {
     let n = p.count()?;
-    m.lines.files.reserve(n);
+    m.lines.files.reserve(n.min(RESERVE));
     for _ in 0..n {
         let s = p.string()?;
         m.lines.files.push(s);
     }
     let n = p.count()?;
-    m.lines.funcs.reserve(n);
+    m.lines.funcs.reserve(n.min(RESERVE));
     for _ in 0..n {
         let func = p.u32()?;
         let ne = p.count()?;
-        let mut entries = Vec::with_capacity(ne);
+        let mut entries = Vec::with_capacity(ne.min(RESERVE));
         for _ in 0..ne {
             let inst = p.u32()?;
             let file = p.u32()?;
@@ -595,6 +597,8 @@ mod tests {
     use super::*;
     use crate::binary::leb::{write_i32, write_i64, write_u32, write_u64};
     use crate::module::ExportKind;
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     fn u(v: u32) -> Vec<u8> {
         let mut o = Vec::new();
@@ -730,10 +734,7 @@ mod tests {
     fn full_module_decodes() {
         let m = decode(&full_module()).unwrap();
         assert_eq!(m.types, vec![FuncType::new([ValType::I32], [ValType::I32])]);
-        assert_eq!(
-            m.imports,
-            vec![Import { namespace: "env".into(), name: "log".into(), type_idx: 0 }]
-        );
+        assert_eq!(m.imports, vec![Import { namespace: "env".into(), name: "log".into(), type_idx: 0 }]);
         assert_eq!(m.table, vec![None, Some(1)]);
         assert_eq!(m.memory, MemoryType { min_pages: 1, max_pages: Some(3) });
         assert_eq!(m.globals, vec![Global { ty: ValType::I32, mutable: true, init: 0xFFFF_FFFF }]);
@@ -742,10 +743,7 @@ mod tests {
         assert_eq!(m.names.funcs, vec![(1, "main".to_string())]);
         assert_eq!(m.names.regs, vec![(1, 0, "x".to_string())]);
         assert_eq!(m.lines.files, vec!["a.rs".to_string()]);
-        assert_eq!(
-            m.lines.funcs,
-            vec![FuncLines { func: 1, entries: vec![LineEntry { inst: 0, file: 0, line: 9, column: 2 }] }]
-        );
+        assert_eq!(m.lines.funcs, vec![FuncLines { func: 1, entries: vec![LineEntry { inst: 0, file: 0, line: 9, column: 2 }] }]);
         let f = &m.functions[0];
         assert_eq!(f.nregs, 4);
         assert_eq!(f.code.len(), 8);
@@ -890,10 +888,7 @@ mod tests {
         // size larger than input
         assert_eq!(err_kind(&[header().as_slice(), &[5, 9, 0]].concat()), DecodeError::UnexpectedEnd);
         // payload with leftover bytes
-        assert_eq!(
-            err_kind(&module(&[section(5, &cat(&[&[0], &u(1), &[0]]))])),
-            DecodeError::SectionSizeMismatch(5)
-        );
+        assert_eq!(err_kind(&module(&[section(5, &cat(&[&[0], &u(1), &[0]]))])), DecodeError::SectionSizeMismatch(5));
         // payload shorter than its content
         assert_eq!(err_kind(&module(&[section(5, &[1, 1])])), DecodeError::UnexpectedEnd);
         // table with leftover
@@ -939,10 +934,7 @@ mod tests {
     fn instruction_errors() {
         // unknown opcode (gap) and > u16
         assert_eq!(err_kind(&one_func(&cat(&[&u(1), &u(0xFFF)]))), DecodeError::UnknownOpcode(0xFFF));
-        assert_eq!(
-            err_kind(&one_func(&cat(&[&u(1), &u(0x1_0000)]))),
-            DecodeError::UnknownOpcode(0x1_0000)
-        );
+        assert_eq!(err_kind(&one_func(&cat(&[&u(1), &u(0x1_0000)]))), DecodeError::UnknownOpcode(0x1_0000));
         // register too large
         let b = cat(&[&u(1), &u(Op::Ret as u32), &u(65536)]);
         assert_eq!(err_kind(&one_func(&b)), DecodeError::RegisterTooLarge);
@@ -1008,12 +1000,12 @@ mod tests {
     #[test]
     fn never_panics() {
         let full = full_module();
-        for n in 0..=full.len() {
+        for n in (0..=full.len()).step_by(if cfg!(miri) { 37 } else { 1 }) {
             let _ = decode(&full[..n]);
             let _ = crate::Module::decode(&full[..n]);
         }
         let mut rng = XorShift(0x1234_5678_9ABC_DEF1);
-        for _ in 0..20_000 {
+        for _ in 0..if cfg!(miri) { 50 } else { 20_000 } {
             let mut b = full.clone();
             let muts = 1 + rng.next() % 4;
             for _ in 0..muts {
@@ -1031,7 +1023,7 @@ mod tests {
                 }
             }
             // Re-seal half of the mutants so they get past the checksum into the sections.
-            if rng.next() % 2 == 0 {
+            if rng.next().is_multiple_of(2) {
                 crate::binary::seal(&mut b);
             }
             let _ = decode(&b);

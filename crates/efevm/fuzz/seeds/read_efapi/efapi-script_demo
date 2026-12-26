@@ -1,0 +1,894 @@
+{
+  "format": "efapi",
+  "version": 2,
+  "game": "script_demo",
+  "hash": "fnv1a64:efc7837ee9fc5a66",
+  "namespaces": [
+    { "name": "buke", "version": 1, "owner": "engine", "doc": "Runtime of the Buke language. Every value is an `Any`: an `i64` holding a NaN-box (floats are their own bits; null, bool, small int, symbol and function reference are tagged; strings, bytes, lists, dicts, entities and big ints are generational handles into the calling module's own heap). A stale or forged handle, a wrong type, an out of range index, integer overflow, division by zero or a heap quota trap with a `buke: ...` message, never a crash. The namespace needs no permission: it touches only the caller's own heap, which has quotas. Allocating functions may suspend the call so the heap can be collected; the program does not notice." },
+    { "name": "engine.events", "version": 2, "owner": "engine", "doc": "Typed script events. A module lists the events it sends or reads in its events section (an event's id is its index there); `send`, `count` and `read` take that id, and the payload is the event's registered struct. Events sent in one frame are readable during the next." },
+    { "name": "engine.input", "version": 1, "owner": "engine", "doc": "Keyboard and mouse state of the current frame." },
+    { "name": "engine.log", "version": 1, "owner": "engine", "doc": "Write to the engine log." },
+    { "name": "engine.math", "version": 1, "owner": "engine", "doc": "Math the instruction set lacks (it has sqrt, abs, floor and friends, but no trigonometry)." },
+    { "name": "engine.mods", "version": 2, "owner": "engine", "doc": "Mod support. A mod declares what it provides in its module (section 13), so no function is needed to share one; `asset_len` and `asset_read` read the assets of the calling mod's own package, `meta_f64` a number of its `[meta]` table." },
+    { "name": "engine.random", "version": 1, "owner": "engine", "doc": "Pseudo-random numbers (xorshift64*), one stream per module. Not for security. The stream starts the same every run; `seed` changes it." },
+    { "name": "engine.script", "version": 1, "owner": "engine", "doc": "Per-entity scripts. The `Script` component is Rust-only, so this is how a script attaches one of its own entry functions to an entity." },
+    { "name": "engine.time", "version": 1, "owner": "engine", "doc": "Frame timing." },
+    { "name": "engine.world", "version": 1, "owner": "engine", "doc": "Entities and their components. Entity handles are u64 values; a stale or forged handle gives status 1, never a crash." },
+    { "name": "game", "version": 1, "owner": "script_demo", "doc": "Functions of the script_demo game." }
+  ],
+  "types": [
+    {
+      "name": "Camera", "owner": "engine", "doc": "A camera. Its position and rotation are those of its entity's `Transform` (or\n`GlobalTransform`, once propagated); its scale is ignored. One camera of each kind (2D, 3D) is used per\nframe: the active one with the lowest entity id (see `RenderFrame`).",
+      "size": 44, "align": 4, "component": 3880549230,
+      "fields": [
+        { "name": "kind", "type": "u32", "count": 1, "offset": 0, "doc": "0 = orthographic 2D (drawn by the `Renderer2D`), 1 = perspective 3D (drawn by the `Renderer3D`)." },
+        { "name": "zoom", "type": "f32", "count": 1, "offset": 4, "doc": "Orthographic magnification: pixels per world unit. 1 = one world unit is one pixel." },
+        { "name": "near", "type": "f32", "count": 1, "offset": 8, "doc": "Near plane (view-space distance). The 2D default is negative so z = 0 is inside." },
+        { "name": "far", "type": "f32", "count": 1, "offset": 12, "doc": "Far plane." },
+        { "name": "fov_y", "type": "f32", "count": 1, "offset": 16, "doc": "Vertical field of view in radians (perspective only)." },
+        { "name": "clear_color", "type": "f32", "count": 4, "offset": 20, "doc": "Colour the target is cleared to (linear RGBA)." },
+        { "name": "active", "type": "u32", "count": 1, "offset": 36, "doc": "Non-zero: a candidate for the one camera of its kind the frame uses." },
+        { "name": "target", "type": "u32", "count": 1, "offset": 40, "doc": "Where this camera renders: a window id (`WindowId`), 0 = the main window. The active camera\nof each kind with the lowest entity id is used per window; a camera aimed at a window that\ndoes not exist draws nowhere. Set it with [`Camera::target`]." }
+      ]
+    },
+    {
+      "name": "EditorId", "owner": "engine", "doc": "A stable identity chosen by the editor (or taken from the scene index), never a raw entity\nid: entity ids change on `restore`, an `EditorId` does not. It is a normal registered\ncomponent, so scene files and snapshots keep its value. Ids must be unique per world; a\nscene (file or snapshot) with two entities of the same `EditorId` is rejected with\n`SceneError::DuplicateEditorId`. Look entities up with `Engine::entity_by_editor_id`.",
+      "size": 8, "align": 8, "component": 4043498533,
+      "fields": [
+        { "name": "id", "type": "u64", "count": 1, "offset": 0, "doc": "" }
+      ]
+    },
+    {
+      "name": "GlobalTransform", "owner": "engine", "doc": "World-space 2D affine transform, computed every frame in `PostUpdate` from `Transform`\nand the `Parent` chain. Read-only: the fields are private (read them with the getters) and\nscripts get status 5 for `set`/`insert`/`remove`.\n\nThe matrix columns are `x_axis` / `y_axis` (the local axes, scale and rotation included)\nand `translation`; it maps local points to world as `p' = x_axis * p.x + y_axis * p.y + translation`.",
+      "size": 24, "align": 4, "component": 243104902, "readonly": true,
+      "fields": [
+        { "name": "x_axis", "type": "f32", "count": 2, "offset": 0, "doc": "World direction (and length) of the local x axis." },
+        { "name": "y_axis", "type": "f32", "count": 2, "offset": 8, "doc": "World direction (and length) of the local y axis." },
+        { "name": "translation", "type": "f32", "count": 2, "offset": 16, "doc": "World position of the origin." }
+      ]
+    },
+    {
+      "name": "MeshHandle", "owner": "engine", "doc": "Handle of the mesh an entity is drawn with. Meshes are collected into\n`RenderFrame::meshes`; what the id means is up to the game's renderer.",
+      "size": 4, "align": 4, "component": 614265074,
+      "fields": [
+        { "name": "id", "type": "u32", "count": 1, "offset": 0, "doc": "Mesh id (0 = none; the engine gives it no further meaning)." }
+      ]
+    },
+    {
+      "name": "Parent", "owner": "engine", "doc": "The entity this one is attached to: its `Transform` is relative to the parent's. A parent\nthat is gone (or has no `Transform`) makes this entity a root.",
+      "size": 8, "align": 8, "component": 3243699741,
+      "fields": [
+        { "name": "entity", "type": "entity", "count": 1, "offset": 0, "doc": "The parent, as `entity_to_bits` encodes it (0 = none)." }
+      ]
+    },
+    {
+      "name": "Sprite", "owner": "engine", "doc": "A textured, tinted quad drawn at its entity's transform, centred on the origin.",
+      "size": 56, "align": 4, "component": 4097106748,
+      "fields": [
+        { "name": "texture", "type": "u32", "count": 1, "offset": 0, "doc": "The texture; id 0 = none (flat white)." },
+        { "name": "color", "type": "f32", "count": 4, "offset": 4, "doc": "RGBA tint multiplied with the texture." },
+        { "name": "size", "type": "f32", "count": 2, "offset": 20, "doc": "Size in world units. Used literally (zero = nothing visible) when `auto_size` is 0." },
+        { "name": "uv_min", "type": "f32", "count": 2, "offset": 28, "doc": "Texture coordinates of the quad's top-left corner (0,0 = top-left of the image)." },
+        { "name": "uv_max", "type": "f32", "count": 2, "offset": 36, "doc": "Texture coordinates of the quad's bottom-right corner." },
+        { "name": "layer", "type": "i32", "count": 1, "offset": 44, "doc": "Draw order: higher layers are drawn later (on top)." },
+        { "name": "flip", "type": "u32", "count": 1, "offset": 48, "doc": "Bit 0 mirrors horizontally, bit 1 vertically." },
+        { "name": "auto_size", "type": "u32", "count": 1, "offset": 52, "doc": "Non-zero: the size is the texture's pixel size and `size` is ignored. Zero: `size` is\nused as it is, so a `size` of 0 draws a zero-size (invisible) quad." }
+      ]
+    },
+    {
+      "name": "TextureHandle", "owner": "engine", "doc": "Handle of a texture in the [`Textures`](crate::engine::render::Textures) store.",
+      "size": 4, "align": 4, "component": 1605818874,
+      "fields": [
+        { "name": "id", "type": "u32", "count": 1, "offset": 0, "doc": "Texture id; 0 is \"no texture\" (draw plain white, so the tint is the colour)." }
+      ]
+    },
+    {
+      "name": "Transform", "owner": "engine", "doc": "Position, rotation and scale of an entity in 2D world space.",
+      "size": 20, "align": 4, "component": 2911022011,
+      "fields": [
+        { "name": "position", "type": "f32", "count": 2, "offset": 0, "doc": "World position." },
+        { "name": "rotation", "type": "f32", "count": 1, "offset": 8, "doc": "Rotation in radians, counter-clockwise." },
+        { "name": "scale", "type": "f32", "count": 2, "offset": 12, "doc": "Scale per axis; 1 is the natural size." }
+      ]
+    },
+    {
+      "name": "Velocity", "owner": "engine", "doc": "Linear and angular velocity.",
+      "size": 12, "align": 4, "component": 3124789842,
+      "fields": [
+        { "name": "linear", "type": "f32", "count": 2, "offset": 0, "doc": "World units per second." },
+        { "name": "angular", "type": "f32", "count": 1, "offset": 8, "doc": "Radians per second, counter-clockwise." }
+      ]
+    },
+    {
+      "name": "Visibility", "owner": "engine", "doc": "Whether an entity is drawn. A missing component means visible. Not inherited by children.",
+      "size": 4, "align": 4, "component": 1286637829,
+      "fields": [
+        { "name": "visible", "type": "u32", "count": 1, "offset": 0, "doc": "Non-zero: drawn." }
+      ]
+    }
+  ],
+  "functions": [
+    {
+      "namespace": "buke", "name": "binop", "owner": "engine",
+      "doc": "`a <op> b` for op 0 add, 1 sub, 2 mul, 3 div (int/int gives a float), 4 floordiv, 5 mod, 6 pow, 7 eq, 8 ne, 9 lt, 10 le, 11 gt, 12 ge, 13 in. Status 0 means the value is the result; other statuses are reserved for user-defined operators. Integer overflow beyond i64 and division by zero trap.",
+      "params": [
+        { "name": "op", "type": "i32" },
+        { "name": "a", "type": "i64" },
+        { "name": "b", "type": "i64" }
+      ],
+      "results": [ { "name": "status", "type": "i32" }, { "name": "value", "type": "i64" } ],
+      "signature": "(i32, i64, i64) -> (i32, i64)"
+    },
+    {
+      "namespace": "buke", "name": "box_entity", "owner": "engine",
+      "doc": "Box an entity handle as an Any (a heap cell).",
+      "params": [
+        { "name": "e", "type": "entity" }
+      ],
+      "results": [ { "name": "value", "type": "i64" } ],
+      "signature": "(i64) -> i64"
+    },
+    {
+      "namespace": "buke", "name": "box_i64", "owner": "engine",
+      "doc": "Box an `i64` as an Any: a small int when it fits in 48 bits, else a heap cell.",
+      "params": [
+        { "name": "v", "type": "i64" }
+      ],
+      "results": [ { "name": "value", "type": "i64" } ],
+      "signature": "(i64) -> i64"
+    },
+    {
+      "namespace": "buke", "name": "dict_get", "owner": "engine",
+      "doc": "`d.get(k, fallback)`.",
+      "params": [
+        { "name": "d", "type": "i64" },
+        { "name": "k", "type": "i64" },
+        { "name": "fallback", "type": "i64" }
+      ],
+      "results": [ { "name": "value", "type": "i64" } ],
+      "signature": "(i64, i64, i64) -> i64"
+    },
+    {
+      "namespace": "buke", "name": "dict_has", "owner": "engine",
+      "doc": "`k in d`.",
+      "params": [
+        { "name": "d", "type": "i64" },
+        { "name": "k", "type": "i64" }
+      ],
+      "results": [ { "name": "value", "type": "bool" } ],
+      "signature": "(i64, i64) -> i32"
+    },
+    {
+      "namespace": "buke", "name": "dict_iter_at", "owner": "engine",
+      "doc": "The entry at insertion position `pos`: `ok` 1 with its key and value, or 0 (and null, null) past the end.",
+      "params": [
+        { "name": "d", "type": "i64" },
+        { "name": "pos", "type": "i64" }
+      ],
+      "results": [ { "name": "ok", "type": "i32" }, { "name": "key", "type": "i64" }, { "name": "value", "type": "i64" } ],
+      "signature": "(i64, i64) -> (i32, i64, i64)"
+    },
+    {
+      "namespace": "buke", "name": "dict_keys", "owner": "engine",
+      "doc": "`d.keys()`: a new list of the keys in insertion order.",
+      "params": [
+        { "name": "d", "type": "i64" }
+      ],
+      "results": [ { "name": "value", "type": "i64" } ],
+      "signature": "(i64) -> i64"
+    },
+    {
+      "namespace": "buke", "name": "dict_len", "owner": "engine",
+      "doc": "Number of entries.",
+      "params": [
+        { "name": "d", "type": "i64" }
+      ],
+      "results": [ { "name": "value", "type": "i64" } ],
+      "signature": "(i64) -> i64"
+    },
+    {
+      "namespace": "buke", "name": "dict_new", "owner": "engine",
+      "doc": "A new empty dict (insertion ordered); `cap` is only a hint.",
+      "params": [
+        { "name": "cap", "type": "i64" }
+      ],
+      "results": [ { "name": "value", "type": "i64" } ],
+      "signature": "(i64) -> i64"
+    },
+    {
+      "namespace": "buke", "name": "dict_remove", "owner": "engine",
+      "doc": "Remove key `k`; true if it was there. The rest keeps its insertion order (O(n)).",
+      "params": [
+        { "name": "d", "type": "i64" },
+        { "name": "k", "type": "i64" }
+      ],
+      "results": [ { "name": "value", "type": "bool" } ],
+      "signature": "(i64, i64) -> i32"
+    },
+    {
+      "namespace": "buke", "name": "dict_set", "owner": "engine",
+      "doc": "`d[k] = v` (keys: null, bool, number, string, entity, symbol; lists and dicts are unhashable).",
+      "params": [
+        { "name": "d", "type": "i64" },
+        { "name": "k", "type": "i64" },
+        { "name": "v", "type": "i64" }
+      ],
+      "results": [],
+      "signature": "(i64, i64, i64)"
+    },
+    {
+      "namespace": "buke", "name": "eq", "owner": "engine",
+      "doc": "Value equality: `1 == 1.0`, strings by content, lists and dicts deeply.",
+      "params": [
+        { "name": "a", "type": "i64" },
+        { "name": "b", "type": "i64" }
+      ],
+      "results": [ { "name": "value", "type": "bool" } ],
+      "signature": "(i64, i64) -> i32"
+    },
+    {
+      "namespace": "buke", "name": "float_of", "owner": "engine",
+      "doc": "`float(a)`: a float stays, an int or bool converts, a string is parsed; anything else or a bad string traps.",
+      "params": [
+        { "name": "a", "type": "i64" }
+      ],
+      "results": [ { "name": "value", "type": "i64" } ],
+      "signature": "(i64) -> i64"
+    },
+    {
+      "namespace": "buke", "name": "gc_collect", "owner": "engine",
+      "doc": "Ask for a garbage collection now (the call suspends and the engine collects). Only for game modules and the REPL; a mod traps.",
+      "params": [],
+      "results": [],
+      "signature": "()"
+    },
+    {
+      "namespace": "buke", "name": "get_item", "owner": "engine",
+      "doc": "`a[k]`: list[int] (negative ok), dict[key] (a missing key traps), str[int] (a one character string).",
+      "params": [
+        { "name": "a", "type": "i64" },
+        { "name": "k", "type": "i64" }
+      ],
+      "results": [ { "name": "value", "type": "i64" } ],
+      "signature": "(i64, i64) -> i64"
+    },
+    {
+      "namespace": "buke", "name": "int_of", "owner": "engine",
+      "doc": "`int(a)`: an int stays, a float truncates toward zero, a bool is 0 or 1, a string is parsed; anything else, a bad string or an out-of-range float traps.",
+      "params": [
+        { "name": "a", "type": "i64" }
+      ],
+      "results": [ { "name": "value", "type": "i64" } ],
+      "signature": "(i64) -> i64"
+    },
+    {
+      "namespace": "buke", "name": "iter_at", "owner": "engine",
+      "doc": "Item `i` of a `for` over `a`: the element, the key at that insertion position, or the character.",
+      "params": [
+        { "name": "a", "type": "i64" },
+        { "name": "i", "type": "i64" }
+      ],
+      "results": [ { "name": "value", "type": "i64" } ],
+      "signature": "(i64, i64) -> i64"
+    },
+    {
+      "namespace": "buke", "name": "iter_len", "owner": "engine",
+      "doc": "Number of steps of a `for` over `a`: list length, dict length, string characters.",
+      "params": [
+        { "name": "a", "type": "i64" }
+      ],
+      "results": [ { "name": "value", "type": "i64" } ],
+      "signature": "(i64) -> i64"
+    },
+    {
+      "namespace": "buke", "name": "len", "owner": "engine",
+      "doc": "`len(a)` of a string (characters), bytes, list or dict.",
+      "params": [
+        { "name": "a", "type": "i64" }
+      ],
+      "results": [ { "name": "value", "type": "i64" } ],
+      "signature": "(i64) -> i64"
+    },
+    {
+      "namespace": "buke", "name": "list_copy", "owner": "engine",
+      "doc": "`l.copy()`: a new list with the same elements.",
+      "params": [
+        { "name": "l", "type": "i64" }
+      ],
+      "results": [ { "name": "value", "type": "i64" } ],
+      "signature": "(i64) -> i64"
+    },
+    {
+      "namespace": "buke", "name": "list_get", "owner": "engine",
+      "doc": "`l[i]` (negative indices count from the end; out of range traps).",
+      "params": [
+        { "name": "l", "type": "i64" },
+        { "name": "i", "type": "i64" }
+      ],
+      "results": [ { "name": "value", "type": "i64" } ],
+      "signature": "(i64, i64) -> i64"
+    },
+    {
+      "namespace": "buke", "name": "list_len", "owner": "engine",
+      "doc": "Length of a list.",
+      "params": [
+        { "name": "l", "type": "i64" }
+      ],
+      "results": [ { "name": "value", "type": "i64" } ],
+      "signature": "(i64) -> i64"
+    },
+    {
+      "namespace": "buke", "name": "list_new", "owner": "engine",
+      "doc": "A new empty list; `cap` is only a hint.",
+      "params": [
+        { "name": "cap", "type": "i64" }
+      ],
+      "results": [ { "name": "value", "type": "i64" } ],
+      "signature": "(i64) -> i64"
+    },
+    {
+      "namespace": "buke", "name": "list_pop", "owner": "engine",
+      "doc": "Remove and return the last element; an empty list traps.",
+      "params": [
+        { "name": "l", "type": "i64" }
+      ],
+      "results": [ { "name": "value", "type": "i64" } ],
+      "signature": "(i64) -> i64"
+    },
+    {
+      "namespace": "buke", "name": "list_push", "owner": "engine",
+      "doc": "Append `v` (at most the module's collection length quota).",
+      "params": [
+        { "name": "l", "type": "i64" },
+        { "name": "v", "type": "i64" }
+      ],
+      "results": [],
+      "signature": "(i64, i64)"
+    },
+    {
+      "namespace": "buke", "name": "list_remove", "owner": "engine",
+      "doc": "Remove and return element `i` (`l.pop(i)`; O(n), charged to the budget).",
+      "params": [
+        { "name": "l", "type": "i64" },
+        { "name": "i", "type": "i64" }
+      ],
+      "results": [ { "name": "value", "type": "i64" } ],
+      "signature": "(i64, i64) -> i64"
+    },
+    {
+      "namespace": "buke", "name": "list_remove_value", "owner": "engine",
+      "doc": "`l.remove(v)`: remove the first element equal to `v`; traps if there is none (O(n), charged to the budget).",
+      "params": [
+        { "name": "l", "type": "i64" },
+        { "name": "v", "type": "i64" }
+      ],
+      "results": [],
+      "signature": "(i64, i64)"
+    },
+    {
+      "namespace": "buke", "name": "list_set", "owner": "engine",
+      "doc": "`l[i] = v`.",
+      "params": [
+        { "name": "l", "type": "i64" },
+        { "name": "i", "type": "i64" },
+        { "name": "v", "type": "i64" }
+      ],
+      "results": [],
+      "signature": "(i64, i64, i64)"
+    },
+    {
+      "namespace": "buke", "name": "print", "owner": "engine",
+      "doc": "Append `str(a)` and a newline to the module's output (the engine log, or the REPL's output; capped).",
+      "params": [
+        { "name": "a", "type": "i64" }
+      ],
+      "results": [],
+      "signature": "(i64)"
+    },
+    {
+      "namespace": "buke", "name": "repr", "owner": "engine",
+      "doc": "`repr(a)`: strings quoted, lists and dicts recursive (a cycle prints as `[...]`).",
+      "params": [
+        { "name": "a", "type": "i64" }
+      ],
+      "results": [ { "name": "value", "type": "i64" } ],
+      "signature": "(i64) -> i64"
+    },
+    {
+      "namespace": "buke", "name": "set_item", "owner": "engine",
+      "doc": "`a[k] = v` for a list or a dict.",
+      "params": [
+        { "name": "a", "type": "i64" },
+        { "name": "k", "type": "i64" },
+        { "name": "v", "type": "i64" }
+      ],
+      "results": [],
+      "signature": "(i64, i64, i64)"
+    },
+    {
+      "namespace": "buke", "name": "str_concat", "owner": "engine",
+      "doc": "`a + b` of two strings.",
+      "params": [
+        { "name": "a", "type": "i64" },
+        { "name": "b", "type": "i64" }
+      ],
+      "results": [ { "name": "value", "type": "i64" } ],
+      "signature": "(i64, i64) -> i64"
+    },
+    {
+      "namespace": "buke", "name": "str_export", "owner": "engine",
+      "doc": "Write the first `min(len, cap)` UTF-8 bytes of string `s` at `dst` and return the string's full byte length.",
+      "params": [
+        { "name": "s", "type": "i64" },
+        { "name": "dst", "type": "ptr" },
+        { "name": "cap", "type": "i64" }
+      ],
+      "results": [ { "name": "len", "type": "i64" } ],
+      "signature": "(i64, i64, i64) -> i64"
+    },
+    {
+      "namespace": "buke", "name": "str_len", "owner": "engine",
+      "doc": "Length of a string in characters.",
+      "params": [
+        { "name": "s", "type": "i64" }
+      ],
+      "results": [ { "name": "value", "type": "i64" } ],
+      "signature": "(i64) -> i64"
+    },
+    {
+      "namespace": "buke", "name": "str_lit", "owner": "engine",
+      "doc": "A new string from the UTF-8 text at `s` in guest memory (at most the module's string quota).",
+      "params": [
+        { "name": "s", "type": "str" }
+      ],
+      "results": [ { "name": "value", "type": "i64" } ],
+      "signature": "(i64, i64) -> i64"
+    },
+    {
+      "namespace": "buke", "name": "str_slice", "owner": "engine",
+      "doc": "`s[start:end]` by character index, with Python clamping and negative indices.",
+      "params": [
+        { "name": "s", "type": "i64" },
+        { "name": "start", "type": "i64" },
+        { "name": "end", "type": "i64" }
+      ],
+      "results": [ { "name": "value", "type": "i64" } ],
+      "signature": "(i64, i64, i64) -> i64"
+    },
+    {
+      "namespace": "buke", "name": "to_f64", "owner": "engine",
+      "doc": "A float Any, or an int Any converted, as an `f64`; anything else traps.",
+      "params": [
+        { "name": "a", "type": "i64" }
+      ],
+      "results": [ { "name": "x", "type": "f64" } ],
+      "signature": "(i64) -> f64"
+    },
+    {
+      "namespace": "buke", "name": "to_str", "owner": "engine",
+      "doc": "`str(a)`: a string is itself, anything else its text.",
+      "params": [
+        { "name": "a", "type": "i64" }
+      ],
+      "results": [ { "name": "value", "type": "i64" } ],
+      "signature": "(i64) -> i64"
+    },
+    {
+      "namespace": "buke", "name": "trap", "owner": "engine",
+      "doc": "Trap with a fixed message for a failure of generated code (code 1 not callable, 2 wrong number of arguments, 3 string too long for the engine bridge, 4 expected a bool, 5 undefined name; other codes give a generic message).",
+      "params": [
+        { "name": "code", "type": "i32" }
+      ],
+      "results": [],
+      "signature": "(i32)"
+    },
+    {
+      "namespace": "buke", "name": "truthy", "owner": "engine",
+      "doc": "Python truthiness of `a`: null, false, 0, 0.0, empty str, bytes, list and dict are false.",
+      "params": [
+        { "name": "a", "type": "i64" }
+      ],
+      "results": [ { "name": "value", "type": "bool" } ],
+      "signature": "(i64) -> i32"
+    },
+    {
+      "namespace": "buke", "name": "type_of", "owner": "engine",
+      "doc": "The type code of `a`: 0 null, 1 bool, 2 int, 3 float, 4 str, 5 bytes, 6 list, 7 dict, 8 entity, 9 symbol, 10 func, 11 weak (a dead weak reads as null).",
+      "params": [
+        { "name": "a", "type": "i64" }
+      ],
+      "results": [ { "name": "code", "type": "i32" } ],
+      "signature": "(i64) -> i32"
+    },
+    {
+      "namespace": "buke", "name": "unbox_entity", "owner": "engine",
+      "doc": "The entity handle of an entity Any; traps if it is not one.",
+      "params": [
+        { "name": "a", "type": "i64" }
+      ],
+      "results": [ { "name": "e", "type": "entity" } ],
+      "signature": "(i64) -> i64"
+    },
+    {
+      "namespace": "buke", "name": "unbox_i64", "owner": "engine",
+      "doc": "The `i64` of an int (small or big); a bool gives 0 or 1; anything else traps.",
+      "params": [
+        { "name": "a", "type": "i64" }
+      ],
+      "results": [ { "name": "value", "type": "i64" } ],
+      "signature": "(i64) -> i64"
+    },
+    {
+      "namespace": "buke", "name": "unop", "owner": "engine",
+      "doc": "`<op> a` for op 0 neg, 1 not, 2 pos. Status 0 means the value is the result.",
+      "params": [
+        { "name": "op", "type": "i32" },
+        { "name": "a", "type": "i64" }
+      ],
+      "results": [ { "name": "status", "type": "i32" }, { "name": "value", "type": "i64" } ],
+      "signature": "(i32, i64) -> (i32, i64)"
+    },
+    {
+      "namespace": "engine.events", "name": "count", "owner": "engine",
+      "doc": "Number of events `ev` (an id of the calling module's events section) readable this frame, that is, sent during the previous frame (or by Rust). An unknown `ev` traps.",
+      "params": [
+        { "name": "ev", "type": "i32" }
+      ],
+      "results": [ { "name": "count", "type": "i32" } ],
+      "signature": "(i32) -> i32"
+    },
+    {
+      "namespace": "engine.events", "name": "read", "owner": "engine",
+      "doc": "Copy the payload of the `index`-th (0-based, in send order) event `ev` of this frame to `out` (the registered payload struct's size in bytes; nothing for an event without payload) and return 0, or return -1 if there is no such event (negative or too large `index`). An unknown `ev` or an out-of-bounds `out` traps.",
+      "params": [
+        { "name": "ev", "type": "i32" },
+        { "name": "index", "type": "i32" },
+        { "name": "out", "type": "ptr" }
+      ],
+      "results": [ { "name": "status", "type": "i32" } ],
+      "signature": "(i32, i32, i64) -> i32"
+    },
+    {
+      "namespace": "engine.events", "name": "send", "owner": "engine",
+      "doc": "Queue the event `ev` (an id of the calling module's events section) for the next frame; copies the registered payload struct's size in bytes from `payload` (an event without payload ignores `payload`: pass 0). At most 4096 events are queued per frame, further sends are dropped, counted and logged once per frame. An unknown `ev` or an out-of-bounds `payload` traps.",
+      "params": [
+        { "name": "ev", "type": "i32" },
+        { "name": "payload", "type": "ptr" }
+      ],
+      "results": [],
+      "signature": "(i32, i64)"
+    },
+    {
+      "namespace": "engine.input", "name": "key_down", "owner": "engine",
+      "doc": "1 while the key `name` is held. Keys are named like the engine's KeyCode variants, ignoring case: A..Z, Key0..Key9 (or \"0\"..\"9\"), F1..F24, Up, Down, Left, Right, Space, Enter, Escape, Tab, Backspace, LShift, RShift, LCtrl, RCtrl, LAlt, RAlt, Numpad0..Numpad9, Minus, Equal, Comma, Period, ...; an unknown name is never down.",
+      "params": [
+        { "name": "name", "type": "str" }
+      ],
+      "results": [ { "name": "down", "type": "bool" } ],
+      "signature": "(i64, i64) -> i32"
+    },
+    {
+      "namespace": "engine.input", "name": "key_pressed", "owner": "engine",
+      "doc": "1 during the frame the key `name` went down (same key names as key_down).",
+      "params": [
+        { "name": "name", "type": "str" }
+      ],
+      "results": [ { "name": "pressed", "type": "bool" } ],
+      "signature": "(i64, i64) -> i32"
+    },
+    {
+      "namespace": "engine.input", "name": "key_released", "owner": "engine",
+      "doc": "1 during the frame the key `name` went up (same key names as key_down).",
+      "params": [
+        { "name": "name", "type": "str" }
+      ],
+      "results": [ { "name": "released", "type": "bool" } ],
+      "signature": "(i64, i64) -> i32"
+    },
+    {
+      "namespace": "engine.input", "name": "mouse_down", "owner": "engine",
+      "doc": "1 while mouse button `button` is held: 0 left, 1 middle, 2 right, 3 back, 4 forward, 5..255 other.",
+      "params": [
+        { "name": "button", "type": "i32" }
+      ],
+      "results": [ { "name": "down", "type": "bool" } ],
+      "signature": "(i32) -> i32"
+    },
+    {
+      "namespace": "engine.input", "name": "mouse_x", "owner": "engine",
+      "doc": "Mouse x position in window pixels (0 if the pointer has not been seen).",
+      "params": [],
+      "results": [ { "name": "x", "type": "f32" } ],
+      "signature": "() -> f32"
+    },
+    {
+      "namespace": "engine.input", "name": "mouse_y", "owner": "engine",
+      "doc": "Mouse y position in window pixels (0 if the pointer has not been seen).",
+      "params": [],
+      "results": [ { "name": "y", "type": "f32" } ],
+      "signature": "() -> f32"
+    },
+    {
+      "namespace": "engine.log", "name": "error", "owner": "engine",
+      "doc": "Log `msg` at error level.",
+      "params": [
+        { "name": "msg", "type": "str" }
+      ],
+      "results": [],
+      "signature": "(i64, i64)"
+    },
+    {
+      "namespace": "engine.log", "name": "info", "owner": "engine",
+      "doc": "Log `msg` at info level.",
+      "params": [
+        { "name": "msg", "type": "str" }
+      ],
+      "results": [],
+      "signature": "(i64, i64)"
+    },
+    {
+      "namespace": "engine.log", "name": "warn", "owner": "engine",
+      "doc": "Log `msg` at warning level.",
+      "params": [
+        { "name": "msg", "type": "str" }
+      ],
+      "results": [],
+      "signature": "(i64, i64)"
+    },
+    {
+      "namespace": "engine.math", "name": "atan2", "owner": "engine",
+      "doc": "The angle in radians of the vector (`x`, `y`), in `-pi ..= pi`.",
+      "params": [
+        { "name": "y", "type": "f32" },
+        { "name": "x", "type": "f32" }
+      ],
+      "results": [ { "name": "angle", "type": "f32" } ],
+      "signature": "(f32, f32) -> f32"
+    },
+    {
+      "namespace": "engine.math", "name": "cos", "owner": "engine",
+      "doc": "Cosine of `x` (radians).",
+      "params": [
+        { "name": "x", "type": "f32" }
+      ],
+      "results": [ { "name": "y", "type": "f32" } ],
+      "signature": "(f32) -> f32"
+    },
+    {
+      "namespace": "engine.math", "name": "sin", "owner": "engine",
+      "doc": "Sine of `x` (radians).",
+      "params": [
+        { "name": "x", "type": "f32" }
+      ],
+      "results": [ { "name": "y", "type": "f32" } ],
+      "signature": "(f32) -> f32"
+    },
+    {
+      "namespace": "engine.mods", "name": "asset_len", "owner": "engine",
+      "doc": "Length in bytes of the asset `path` (relative to the package's assets/ folder, e.g. \"items.json\") of the calling mod's own package; -1 if there is no such asset or the caller is not a package.",
+      "params": [
+        { "name": "path", "type": "str" }
+      ],
+      "results": [ { "name": "len", "type": "i64" } ],
+      "signature": "(i64, i64) -> i64"
+    },
+    {
+      "namespace": "engine.mods", "name": "asset_read", "owner": "engine",
+      "doc": "Copy the asset `path` of the calling mod's own package into `buf`, as much as fits (at most buf.len bytes); returns the asset's full length, or -1 if there is no such asset or the caller is not a package.",
+      "params": [
+        { "name": "path", "type": "str" },
+        { "name": "buf", "type": "bytes" }
+      ],
+      "results": [ { "name": "len", "type": "i64" } ],
+      "signature": "(i64, i64, i64, i64) -> i64"
+    },
+    {
+      "namespace": "engine.mods", "name": "meta_f64", "owner": "engine",
+      "doc": "A number from the `[meta]` table of the calling mod's own manifest: `key` is a dotted path (`difficulty.speed`); returns `default` if the caller is not a package, the key is missing, or the value is not a number (a boolean is 1 or 0).",
+      "params": [
+        { "name": "key", "type": "str" },
+        { "name": "default", "type": "f64" }
+      ],
+      "results": [ { "name": "value", "type": "f64" } ],
+      "signature": "(i64, i64, f64) -> f64"
+    },
+    {
+      "namespace": "engine.random", "name": "f32", "owner": "engine",
+      "doc": "A pseudo-random number in `0.0 <= x < 1.0`.",
+      "params": [],
+      "results": [ { "name": "x", "type": "f32" } ],
+      "signature": "() -> f32"
+    },
+    {
+      "namespace": "engine.random", "name": "range", "owner": "engine",
+      "doc": "A pseudo-random integer in `0 <= x < n` (0 when `n <= 0`).",
+      "params": [
+        { "name": "n", "type": "i64" }
+      ],
+      "results": [ { "name": "x", "type": "i64" } ],
+      "signature": "(i64) -> i64"
+    },
+    {
+      "namespace": "engine.random", "name": "seed", "owner": "engine",
+      "doc": "Restart the stream from `seed` (the same seed gives the same numbers).",
+      "params": [
+        { "name": "seed", "type": "i64" }
+      ],
+      "results": [],
+      "signature": "(i64)"
+    },
+    {
+      "namespace": "engine.script", "name": "attach", "owner": "engine",
+      "doc": "Queue attaching a `Script` to `entity`: every frame the engine calls the calling module's exported function `entry(entity: i64, dt: f32, state: i64) -> i64` for it, the result being the next `state` (0 at first). Applied after the stage, replaces an existing `Script`. Status: 0 ok, 1 stale entity, 2 the module has no export `entry` of that signature, 3 no module is running.",
+      "params": [
+        { "name": "entity", "type": "entity" },
+        { "name": "entry", "type": "str" }
+      ],
+      "results": [ { "name": "status", "type": "i32" } ],
+      "signature": "(i64, i64, i64) -> i32"
+    },
+    {
+      "namespace": "engine.time", "name": "delta", "owner": "engine",
+      "doc": "Seconds since the previous frame.",
+      "params": [],
+      "results": [ { "name": "seconds", "type": "f32" } ],
+      "signature": "() -> f32"
+    },
+    {
+      "namespace": "engine.time", "name": "elapsed", "owner": "engine",
+      "doc": "Seconds since the engine started.",
+      "params": [],
+      "results": [ { "name": "seconds", "type": "f64" } ],
+      "signature": "() -> f64"
+    },
+    {
+      "namespace": "engine.time", "name": "fixed_delta", "owner": "engine",
+      "doc": "Length of a fixed update step in seconds.",
+      "params": [],
+      "results": [ { "name": "seconds", "type": "f32" } ],
+      "signature": "() -> f32"
+    },
+    {
+      "namespace": "engine.time", "name": "frame", "owner": "engine",
+      "doc": "Number of frames run so far.",
+      "params": [],
+      "results": [ { "name": "frame", "type": "i64" } ],
+      "signature": "() -> i64"
+    },
+    {
+      "namespace": "engine.world", "name": "alive", "owner": "engine",
+      "doc": "1 if `entity` exists (spawned and not despawned), else 0.",
+      "params": [
+        { "name": "entity", "type": "entity" }
+      ],
+      "results": [ { "name": "alive", "type": "bool" } ],
+      "signature": "(i64) -> i32"
+    },
+    {
+      "namespace": "engine.world", "name": "changed", "owner": "engine",
+      "doc": "1 if component `component` of `entity` was added or changed after tick `since` (from `engine.world.tick`), 0 if not. A component whose type does not track changes always reports 1. Buffered writes are applied after the stage, so a module's own writes show up as changed on the next frame. Negative status: -1 stale entity, -2 component missing, -3 unknown component id.",
+      "params": [
+        { "name": "entity", "type": "entity" },
+        { "name": "component", "type": "i32" },
+        { "name": "since", "type": "i32" }
+      ],
+      "results": [ { "name": "status", "type": "i32" } ],
+      "signature": "(i64, i32, i32) -> i32"
+    },
+    {
+      "namespace": "engine.world", "name": "component_id", "owner": "engine",
+      "doc": "The id of the component named `name` (`Transform`, `Velocity`, ...), or -1 if there is no such component. The same ids are in the API index.",
+      "params": [
+        { "name": "name", "type": "str" }
+      ],
+      "results": [ { "name": "id", "type": "i32" } ],
+      "signature": "(i64, i64) -> i32"
+    },
+    {
+      "namespace": "engine.world", "name": "despawn", "owner": "engine",
+      "doc": "Queue despawning `entity` (applied after the stage). Status: 0 ok, 1 stale entity.",
+      "params": [
+        { "name": "entity", "type": "entity" }
+      ],
+      "results": [ { "name": "status", "type": "i32" } ],
+      "signature": "(i64) -> i32"
+    },
+    {
+      "namespace": "engine.world", "name": "get", "owner": "engine",
+      "doc": "Copy component `component` (an id from component_id or the index) of `entity` to `out`, which must have room for the component's size. Reads the start-of-frame value, except that a module sees its own earlier `set`s of this frame. Status: 0 ok, 1 stale entity, 2 component missing, 3 unknown component id.",
+      "params": [
+        { "name": "entity", "type": "entity" },
+        { "name": "component", "type": "i32" },
+        { "name": "out", "type": "ptr" }
+      ],
+      "results": [ { "name": "status", "type": "i32" } ],
+      "signature": "(i64, i32, i64) -> i32"
+    },
+    {
+      "namespace": "engine.world", "name": "has", "owner": "engine",
+      "doc": "1 if `entity` is alive and has component `component`, else 0 (also for an unknown component id).",
+      "params": [
+        { "name": "entity", "type": "entity" },
+        { "name": "component", "type": "i32" }
+      ],
+      "results": [ { "name": "has", "type": "bool" } ],
+      "signature": "(i64, i32) -> i32"
+    },
+    {
+      "namespace": "engine.world", "name": "insert", "owner": "engine",
+      "doc": "Queue adding (or replacing) component `component` on `entity` from the bytes at `src` (the component's size); applied after the stage. Status: 0 ok, 1 stale entity, 3 unknown component id, 5 read-only component.",
+      "params": [
+        { "name": "entity", "type": "entity" },
+        { "name": "component", "type": "i32" },
+        { "name": "src", "type": "ptr" }
+      ],
+      "results": [ { "name": "status", "type": "i32" } ],
+      "signature": "(i64, i32, i64) -> i32"
+    },
+    {
+      "namespace": "engine.world", "name": "query", "owner": "engine",
+      "doc": "Write the handles (u64, 8 bytes each) of entities that have component `component` to `out`, at most `cap` of them, and return how many were written; -1 for an unknown component id.",
+      "params": [
+        { "name": "component", "type": "i32" },
+        { "name": "out", "type": "ptr" },
+        { "name": "cap", "type": "i64" }
+      ],
+      "results": [ { "name": "count", "type": "i64" } ],
+      "signature": "(i32, i64, i64) -> i64"
+    },
+    {
+      "namespace": "engine.world", "name": "remove", "owner": "engine",
+      "doc": "Queue removing component `component` from `entity`; applied after the stage (a missing component is ignored then). Status: 0 ok, 1 stale entity, 3 unknown component id, 5 read-only component.",
+      "params": [
+        { "name": "entity", "type": "entity" },
+        { "name": "component", "type": "i32" }
+      ],
+      "results": [ { "name": "status", "type": "i32" } ],
+      "signature": "(i64, i32) -> i32"
+    },
+    {
+      "namespace": "engine.world", "name": "set", "owner": "engine",
+      "doc": "Overwrite, in place, the existing component `component` of `entity` with the bytes at `src` (the component's size). Buffered: applied after all scripts of the frame ran, in module order (a later module wins over an earlier one); the calling module reads its own write back at once, other modules see the old value until next frame. Status: 0 ok, 1 stale entity, 2 component missing, 3 unknown component id, 5 read-only component.",
+      "params": [
+        { "name": "entity", "type": "entity" },
+        { "name": "component", "type": "i32" },
+        { "name": "src", "type": "ptr" }
+      ],
+      "results": [ { "name": "status", "type": "i32" } ],
+      "signature": "(i64, i32, i64) -> i32"
+    },
+    {
+      "namespace": "engine.world", "name": "spawn", "owner": "engine",
+      "doc": "Take a new empty entity from the calling module's pre-reserved pool and return its handle; it is valid at once and comes alive when the frame's commands apply (add components with insert). When the pool is empty (more spawns in one frame than reserved; the pool grows for the next frame) the null handle 0 is returned, which every function treats as a stale entity.",
+      "params": [],
+      "results": [ { "name": "entity", "type": "entity" } ],
+      "signature": "() -> i64"
+    },
+    {
+      "namespace": "engine.world", "name": "tick", "owner": "engine",
+      "doc": "The current change tick (the script system's tick this frame). Store it and pass it to `changed` next frame.",
+      "params": [],
+      "results": [ { "name": "tick", "type": "i32" } ],
+      "signature": "() -> i32"
+    },
+    {
+      "namespace": "game", "name": "report", "owner": "script_demo",
+      "doc": "Record `v` (read back with `Score::reports`).",
+      "params": [
+        { "name": "v", "type": "i64" }
+      ],
+      "results": [],
+      "signature": "(i64)"
+    },
+    {
+      "namespace": "game", "name": "score_add", "owner": "script_demo",
+      "doc": "Add `points` to the score and return the new total.",
+      "params": [
+        { "name": "points", "type": "i64" }
+      ],
+      "results": [ { "name": "total", "type": "i64" } ],
+      "signature": "(i64) -> i64"
+    }
+  ],
+  "events": []
+}

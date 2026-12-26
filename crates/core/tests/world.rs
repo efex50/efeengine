@@ -3,10 +3,19 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use efeengine_core::ecs::EngineState;
+use efeengine_core::ecs::{CompError, TypeError, entity_from_bits, entity_to_bits};
 use efeengine_core::efevm::Prim;
 use efeengine_core::prelude::*;
-use efeengine_core::ecs::{EngineState};
-use efeengine_core::ecs::{CompError, TypeError, entity_from_bits, entity_to_bits};
+
+/// Without `client` there is no mesh component; a game component stands in, so the ECS tests
+/// still run on a server build.
+#[cfg(not(feature = "client"))]
+#[script_component]
+#[derive(Debug, Default, PartialEq, Eq)]
+struct MeshHandle {
+    id: u32,
+}
 
 fn engine() -> Engine {
     Engine::with_config(EngineConfig::headless()).expect("headless engine")
@@ -83,7 +92,7 @@ fn despawn_inside_a_query_is_safe() {
         e.world_mut().spawn((Transform::from_position(Vec2::new(i as f32, 0.0)), MeshHandle { id: i }));
     }
     e.add_system(Stage::Update, |cx| {
-        for (ent, m) in cx.world.query::<(Entity, &MeshHandle)>().iter() {
+        for (ent, m) in &mut cx.world.query::<(Entity, &MeshHandle)>() {
             if m.id % 2 == 0 {
                 cx.commands.despawn(ent);
             }
@@ -91,7 +100,7 @@ fn despawn_inside_a_query_is_safe() {
     });
     e.run_frames(1, 1.0 / 60.0);
     let mut left: Vec<u32> = e.world().query::<&MeshHandle>().iter().map(|m| m.id).collect();
-    left.sort();
+    left.sort_unstable();
     assert_eq!(left, [1, 3, 5, 7, 9]);
 }
 
@@ -195,7 +204,12 @@ fn hecs_reserved_entities() {
 fn registry_has_builtin_components_with_valid_layouts() {
     let e = engine();
     let t = e.types();
-    for (name, size) in [("Transform", size_of::<Transform>()), ("Velocity", size_of::<Velocity>()), ("MeshHandle", size_of::<MeshHandle>())] {
+    for (name, size) in [
+        ("Transform", size_of::<Transform>()),
+        ("Velocity", size_of::<Velocity>()),
+        #[cfg(feature = "client")]
+        ("MeshHandle", size_of::<MeshHandle>()),
+    ] {
         let entry = t.by_name(name).unwrap_or_else(|| panic!("{name} registered"));
         assert_eq!(entry.id(), efeengine_core::efevm::api::fnv1a32(name.as_bytes()));
         assert_eq!(entry.size() as usize, size);
@@ -208,7 +222,8 @@ fn registry_has_builtin_components_with_valid_layouts() {
     let tr = t.by_name("Transform").unwrap().desc();
     assert_eq!(tr.field_named("scale").unwrap().offset as usize, std::mem::offset_of!(Transform, scale));
     assert_eq!(tr.field_named("scale").unwrap().ty, Prim::F32);
-    assert_eq!(t.entries().len(), 10);
+    // the graphical components exist only with `client`
+    assert_eq!(t.entries().len(), if cfg!(feature = "client") { 12 } else { 7 });
 }
 
 #[test]
@@ -300,10 +315,26 @@ fn engine_register_component_and_struct() {
 
     let desc = efeengine_core::efevm::StructDesc::new("Follow", 4, 4);
     assert!(matches!(e.register_struct(desc), Err(TypeError::DuplicateName(_))));
-    let mut desc = efeengine_core::efevm::StructDesc::new("ModStat", 4, 4)
-        .field(efeengine_core::efevm::FieldDesc::new("hp", 0, Prim::I32, 1));
+    let mut desc =
+        efeengine_core::efevm::StructDesc::new("ModStat", 4, 4).field(efeengine_core::efevm::FieldDesc::new("hp", 0, Prim::I32, 1));
     desc.owner = "mymod".into();
     let sid = e.register_struct(desc).unwrap();
     assert_eq!(e.types().get(sid).unwrap().desc().owner, "mymod");
     assert!(!e.types().get(sid).unwrap().is_component());
+}
+
+/// A `Parent` naming a despawned entity whose id was taken again is stale: the child is a root,
+/// not a child of the new entity.
+#[test]
+fn a_parent_with_a_reused_id_is_not_the_old_parent() {
+    let mut e = engine();
+    let old = e.world_mut().spawn((Transform::from_position(vec2(100.0, 0.0)),));
+    let child = e.world_mut().spawn((Transform::from_position(vec2(1.0, 0.0)), Parent::new(old)));
+    e.world_mut().despawn(old).unwrap();
+    let new = e.world_mut().spawn((Transform::from_position(vec2(500.0, 0.0)),));
+    assert_eq!(new.id(), old.id(), "the test needs the id to be reused");
+    e.run_frames(1, 1.0 / 60.0);
+    let global = e.world().get::<&GlobalTransform>(child).unwrap().affine();
+    assert_eq!(global.translation, vec2(1.0, 0.0));
+    assert!(e.world().get::<&Children>(new).is_err());
 }

@@ -1,10 +1,12 @@
-//! Language server for `.efa` (E4.4): `efescript lsp [--api FILE.efapi]` over stdio.
+//! Language server for `.efa` (E4.4) and `.buke` ([`buke`](self::buke)): `efescript lsp [--api FILE.efapi]` over stdio.
 //!
 //! [`Server`] is the whole protocol state machine: [`Server::handle`] takes one incoming
 //! message and returns the messages to send, so it is testable without stdio.
 //! [`run_stdio`] only frames messages around it.
 
 mod analysis;
+mod buke;
+mod framing;
 mod project;
 mod text;
 
@@ -15,6 +17,7 @@ use lsp_server::{Message, Notification, Request, RequestId, Response};
 use lsp_types as lt;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
+use std::io::{BufRead, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -25,6 +28,11 @@ const INVALID_PARAMS: i32 = -32602;
 const INTERNAL_ERROR: i32 = -32603;
 const NOT_INITIALIZED: i32 = -32002;
 
+/// The largest document kept (a larger `didOpen`, `didChange` or `didSave` is refused).
+const MAX_DOCUMENT: usize = 16 * 1024 * 1024;
+/// The most diagnostics published per file.
+const MAX_DIAGNOSTICS: usize = 1000;
+
 type Reply = Result<Value, (i32, String)>;
 
 struct Doc {
@@ -34,6 +42,8 @@ struct Doc {
     version: Option<i32>,
     /// The last AST that parsed (kept while the text has syntax errors).
     module: Option<Module>,
+    /// `Some` for a `.buke` document, which the Büke adapter answers for.
+    buke: Option<buke::State>,
 }
 
 #[derive(Default)]
@@ -45,6 +55,7 @@ struct ApiState {
     index: Option<ApiIndex>,
 }
 
+#[expect(clippy::struct_excessive_bools, reason = "independent protocol flags")]
 pub struct Server {
     initialized: bool,
     shutdown: bool,
@@ -62,10 +73,7 @@ pub struct Server {
 }
 
 fn log(kind: u32, message: impl Into<String>) -> Message {
-    Message::Notification(Notification::new(
-        "window/logMessage".to_string(),
-        json!({"type": kind, "message": message.into()}),
-    ))
+    Message::Notification(Notification::new("window/logMessage".to_string(), json!({"type": kind, "message": message.into()})))
 }
 
 fn invalid(msg: impl Into<String>) -> (i32, String) {
@@ -82,19 +90,19 @@ macro_rules! params {
 fn uri_to_path(uri: &str) -> Option<PathBuf> {
     let rest = uri.strip_prefix("file://")?;
     let rest = rest.strip_prefix("localhost").unwrap_or(rest);
-    let b = rest.as_bytes();
+    let mut b = rest.as_bytes();
     let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() && rest.is_char_boundary(i + 1) && rest.is_char_boundary(i + 3) {
-            if let Ok(v) = u8::from_str_radix(&rest[i + 1..i + 3], 16) {
-                out.push(v);
-                i += 3;
-                continue;
+    let digit = |c: u8| char::from(c).to_digit(16);
+    while let Some((&first, tail)) = b.split_first() {
+        let decoded = match tail {
+            [h, l, after @ ..] if first == b'%' => {
+                digit(*h).zip(digit(*l)).and_then(|(h, l)| u8::try_from((h << 4) | l).ok()).map(|v| (v, after))
             }
-        }
-        out.push(b[i]);
-        i += 1;
+            _ => None,
+        };
+        let (byte, next) = decoded.unwrap_or((first, tail));
+        out.push(byte);
+        b = next;
     }
     Some(PathBuf::from(String::from_utf8_lossy(&out).into_owned()))
 }
@@ -133,11 +141,7 @@ impl Server {
 
     /// Process exit code: 0 when `exit` followed `shutdown`, else 1.
     pub fn exit_code(&self) -> i32 {
-        if self.shutdown {
-            0
-        } else {
-            1
-        }
+        i32::from(!self.shutdown)
     }
 
     /// Whether an API index is loaded.
@@ -148,10 +152,7 @@ impl Server {
     /// Handles one incoming message; returns the messages to send (responses, notifications,
     /// requests to the client). Never panics: an internal panic becomes an error response.
     pub fn handle(&mut self, msg: Message) -> Vec<Message> {
-        let id = match &msg {
-            Message::Request(r) => Some(r.id.clone()),
-            _ => None,
-        };
+        let id = if let Message::Request(r) = &msg { Some(r.id.clone()) } else { None };
         match catch_unwind(AssertUnwindSafe(|| self.handle_inner(msg))) {
             Ok(v) => v,
             Err(_) => match id {
@@ -193,12 +194,8 @@ impl Server {
         if self.api.paths.is_empty() {
             return false;
         }
-        let stamps: Vec<Option<(SystemTime, u64)>> = self
-            .api
-            .paths
-            .iter()
-            .map(|p| std::fs::metadata(p).ok().and_then(|m| Some((m.modified().ok()?, m.len()))))
-            .collect();
+        let stamps: Vec<Option<(SystemTime, u64)>> =
+            self.api.paths.iter().map(|p| std::fs::metadata(p).ok().and_then(|m| Some((m.modified().ok()?, m.len())))).collect();
         if !force && stamps == self.api.stamps {
             return false;
         }
@@ -206,9 +203,8 @@ impl Server {
         let names: Vec<String> = self.api.paths.iter().map(|p| p.display().to_string()).collect();
         let mut indices = Vec::with_capacity(self.api.paths.len());
         for path in self.api.paths.clone() {
-            let loaded = std::fs::read_to_string(&path)
-                .map_err(|e| e.to_string())
-                .and_then(|t| ApiIndex::from_json(&t).map_err(|e| e.to_string()));
+            let loaded =
+                crate::read::text(&path).map_err(|e| e.to_string()).and_then(|t| ApiIndex::from_json(&t).map_err(|e| e.to_string()));
             match loaded {
                 Ok(ix) => indices.push(ix),
                 Err(e) => {
@@ -242,20 +238,16 @@ impl Server {
     fn discover(&mut self, out: &mut Vec<Message>) {
         let Some(root) = self.root.clone() else { return };
         let mut found: Vec<PathBuf> = match std::fs::read_dir(&root) {
-            Ok(rd) => rd
-                .filter_map(|e| e.ok().map(|e| e.path()))
-                .filter(|p| p.extension().is_some_and(|x| x == "efapi") && p.is_file())
-                .collect(),
+            Ok(rd) => {
+                rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "efapi") && p.is_file()).collect()
+            }
             Err(_) => Vec::new(),
         };
         found.sort();
         match found.len() {
             1 => self.api.paths = found,
             0 => out.push(log(3, "efescript: no .efapi file in the workspace root; running without an API index")),
-            n => out.push(log(
-                2,
-                format!("efescript: {n} .efapi files in the workspace root; running without an API index (use --api)"),
-            )),
+            n => out.push(log(2, format!("efescript: {n} .efapi files in the workspace root; running without an API index (use --api)"))),
         }
     }
 
@@ -278,6 +270,8 @@ impl Server {
                 "textDocument/hover" => self.hover(params),
                 "textDocument/definition" => self.definition(params),
                 "textDocument/completion" => self.completion(params),
+                "textDocument/signatureHelp" => self.signature_help(params),
+                "textDocument/documentSymbol" => self.document_symbols(params),
                 _ => Err((METHOD_NOT_FOUND, format!("unsupported request `{method}`"))),
             }
         };
@@ -291,11 +285,7 @@ impl Server {
         if self.initialized {
             return Err((INVALID_REQUEST, "already initialized".into()));
         }
-        let root_uri = p
-            .pointer("/workspaceFolders/0/uri")
-            .or_else(|| p.get("rootUri"))
-            .and_then(Value::as_str)
-            .and_then(uri_to_path);
+        let root_uri = p.pointer("/workspaceFolders/0/uri").or_else(|| p.get("rootUri")).and_then(Value::as_str).and_then(uri_to_path);
         self.root = root_uri.or_else(|| p.get("rootPath").and_then(Value::as_str).map(PathBuf::from));
         self.watch_dynamic =
             p.pointer("/capabilities/workspace/didChangeWatchedFiles/dynamicRegistration").and_then(Value::as_bool) == Some(true);
@@ -309,7 +299,9 @@ impl Server {
                 "textDocumentSync": {"openClose": true, "change": 1, "save": {"includeText": false}},
                 "definitionProvider": true,
                 "hoverProvider": true,
-                "completionProvider": {"triggerCharacters": ["."]}
+                "completionProvider": {"triggerCharacters": [".", "@"]},
+                "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
+                "documentSymbolProvider": true
             },
             "serverInfo": {"name": "efescript-lsp", "version": env!("CARGO_PKG_VERSION")}
         }))
@@ -323,8 +315,11 @@ impl Server {
         let p = params!(lt::HoverParams, v);
         let tp = p.text_document_position_params;
         let doc = self.doc(tp.text_document.uri.as_str())?;
+        if let Some(state) = &doc.buke {
+            return Ok(buke::hover(state, self.api.index.as_ref(), &doc.text, tp.position.line, tp.position.character));
+        }
         let lines = text::lines(&doc.text);
-        let Some(line) = lines.get(tp.position.line as usize) else { return Ok(Value::Null) };
+        let Some(line) = lines.get(text::to_usize(tp.position.line)) else { return Ok(Value::Null) };
         let Some((s, e, word)) = text::word_at(line, text::char_col(line, tp.position.character)) else {
             return Ok(Value::Null);
         };
@@ -333,7 +328,7 @@ impl Server {
             None => doc
                 .module
                 .as_ref()
-                .and_then(|m| analysis::event_hover(self.api.index.as_ref(), m, tp.position.line + 1, &word))
+                .and_then(|m| analysis::event_hover(self.api.index.as_ref(), m, tp.position.line.saturating_add(1), &word))
                 .or_else(|| analysis::hover_text(self.api.index.as_ref(), &word)),
         };
         let Some(md) = md else { return Ok(Value::Null) };
@@ -349,8 +344,12 @@ impl Server {
         let tp = p.text_document_position_params;
         let uri = tp.text_document.uri.as_str();
         let doc = self.doc(uri)?;
+        if let Some(state) = &doc.buke {
+            let (l, c) = (tp.position.line, tp.position.character);
+            return Ok(buke::definition(state, self.api.index.as_ref(), uri, &doc.text, l, c));
+        }
         let lines = text::lines(&doc.text);
-        let Some(line) = lines.get(tp.position.line as usize) else { return Ok(Value::Null) };
+        let Some(line) = lines.get(text::to_usize(tp.position.line)) else { return Ok(Value::Null) };
         let Some((_, _, word)) = text::word_at(line, text::char_col(line, tp.position.character)) else {
             return Ok(Value::Null);
         };
@@ -359,7 +358,7 @@ impl Server {
             let tl = text::lines(&hit.text);
             return Ok(json!({"uri": hit.uri, "range": text::span_range(&tl, hit.item.name_span)}));
         }
-        match analysis::definition(m, tp.position.line + 1, &word) {
+        match analysis::definition(m, tp.position.line.saturating_add(1), &word) {
             Some(span) => Ok(json!({"uri": uri, "range": text::span_range(&lines, span)})),
             None => Ok(Value::Null),
         }
@@ -369,11 +368,14 @@ impl Server {
         let p = params!(lt::CompletionParams, v);
         let tp = p.text_document_position;
         let doc = self.doc(tp.text_document.uri.as_str())?;
+        if let Some(state) = &doc.buke {
+            return Ok(buke::completion(state, self.api.index.as_ref(), &doc.text, tp.position.line, tp.position.character));
+        }
         let lines = text::lines(&doc.text);
         let l = tp.position.line;
-        let line = lines.get(l as usize).copied().unwrap_or("");
+        let line = lines.get(text::to_usize(l)).copied().unwrap_or("");
         let cc = text::char_col(line, tp.position.character);
-        let Some((start, _prefix)) = text::prefix_at(line, cc) else { return Ok(json!([])) };
+        let Some((start, prefix)) = text::prefix_at(line, cc) else { return Ok(json!([])) };
         let range = text::range_json(l, text::utf16_col(line, start), l, text::utf16_col(line, cc));
         let mut items: Vec<Value> = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
@@ -385,12 +387,12 @@ impl Server {
                 "label": label, "kind": kind, "detail": detail, "filterText": label,
                 "textEdit": {"range": range.clone(), "newText": label}
             });
-            if !doc.is_empty() {
-                it["documentation"] = json!({"kind": "markdown", "value": doc});
+            if let Some(fields) = it.as_object_mut().filter(|_| !doc.is_empty()) {
+                fields.insert("documentation".into(), json!({"kind": "markdown", "value": doc}));
             }
             items.push(it);
         };
-        if line[..line.char_indices().nth(start).map_or(line.len(), |(b, _)| b)].trim() == "import event" {
+        if text::slice_chars(line, 0, start).trim() == "import event" {
             if let Some(ix) = &self.api.index {
                 for (label, detail, d) in analysis::event_candidates(ix) {
                     add(label, 20, detail, d);
@@ -398,7 +400,7 @@ impl Server {
             }
             return Ok(Value::Array(items));
         }
-        if let Some((alias, _)) = _prefix.split_once('.') {
+        if let Some((alias, _)) = prefix.split_once('.') {
             if let Some(target) = self.alias_file(doc, alias) {
                 for it in analysis::public_items(&target.module) {
                     add(format!("{alias}.{}", it.name), it.kind, it.detail, it.doc);
@@ -415,7 +417,7 @@ impl Server {
             }
         }
         if let Some(m) = &doc.module {
-            for (label, kind, detail) in analysis::local_symbols(m, l + 1) {
+            for (label, kind, detail) in analysis::local_symbols(m, l.saturating_add(1)) {
                 add(label, kind, detail, String::new());
             }
         }
@@ -423,6 +425,23 @@ impl Server {
             add(op.name().to_string(), 14, op.shape().operands().to_string(), String::new());
         }
         Ok(Value::Array(items))
+    }
+
+    /// Büke documents only; `.efa` has no signature help.
+    fn signature_help(&self, v: Value) -> Reply {
+        let p = params!(lt::SignatureHelpParams, v);
+        let tp = p.text_document_position_params;
+        let doc = self.doc(tp.text_document.uri.as_str())?;
+        Ok(doc
+            .buke
+            .as_ref()
+            .map_or(Value::Null, |s| buke::signature_help(s, self.api.index.as_ref(), &doc.text, tp.position.line, tp.position.character)))
+    }
+
+    fn document_symbols(&self, v: Value) -> Reply {
+        let p = params!(lt::DocumentSymbolParams, v);
+        let doc = self.doc(p.text_document.uri.as_str())?;
+        Ok(doc.buke.as_ref().map_or(json!([]), |s| buke::document_symbols(s, &doc.text)))
     }
 
     // ---- notifications ----
@@ -449,7 +468,20 @@ impl Server {
                 Ok(p) => {
                     let d = p.text_document;
                     let uri = d.uri.as_str().to_string();
-                    self.docs.insert(uri.clone(), Doc { path: uri_to_path(&uri).map(|p| project::normalize(&p)), text: d.text, version: Some(d.version), module: None });
+                    if d.text.len() > MAX_DOCUMENT {
+                        out.push(too_large(&uri));
+                        return;
+                    }
+                    self.docs.insert(
+                        uri.clone(),
+                        Doc {
+                            path: uri_to_path(&uri).map(|p| project::normalize(&p)),
+                            text: d.text,
+                            version: Some(d.version),
+                            module: None,
+                            buke: buke::is_buke(&uri, Some(&d.language_id)).then(buke::State::default),
+                        },
+                    );
                     self.update_doc(&uri, out);
                 }
                 Err(e) => out.push(log(1, format!("malformed didOpen: {e}"))),
@@ -460,6 +492,10 @@ impl Server {
                     if let Some(doc) = self.docs.get_mut(&uri) {
                         doc.version = Some(p.text_document.version);
                         for c in p.content_changes {
+                            if c.text.len() > MAX_DOCUMENT.saturating_sub(if c.range.is_some() { doc.text.len() } else { 0 }) {
+                                out.push(too_large(&uri));
+                                continue;
+                            }
                             match c.range {
                                 None => doc.text = c.text,
                                 Some(r) => text::apply_edit(
@@ -478,7 +514,7 @@ impl Server {
             "textDocument/didSave" => {
                 if let Ok(p) = serde_json::from_value::<lt::DidSaveTextDocumentParams>(p) {
                     let uri = p.text_document.uri.as_str().to_string();
-                    if let Some(t) = p.text {
+                    if let Some(t) = p.text.filter(|t| t.len() <= MAX_DOCUMENT) {
                         if let Some(d) = self.docs.get_mut(&uri) {
                             d.text = t;
                         }
@@ -492,10 +528,10 @@ impl Server {
                 if let Ok(p) = serde_json::from_value::<lt::DidCloseTextDocumentParams>(p) {
                     let uri = p.text_document.uri.as_str().to_string();
                     if let Some(doc) = self.docs.remove(&uri) {
-                        out.push(publish(&uri, None, Vec::new()));
+                        out.push(publish(&uri, None, &[]));
                         self.last.remove(&uri);
                         // The buffer is gone: the other open files of its program see the disk.
-                        if let Some(path) = doc.path {
+                        if let Some(path) = doc.path.filter(|_| doc.buke.is_none()) {
                             self.publish_program(Some(project::program_root(&path)), None, false, out);
                         }
                     }
@@ -524,7 +560,7 @@ impl Server {
             let module = d.module.clone().or_else(|| asm::parse(&d.text, "").ok())?;
             return Some(AliasFile { uri: uri.clone(), text: d.text.clone(), module });
         }
-        let text = std::fs::read_to_string(&full).ok()?;
+        let text = crate::read::text(&full).ok()?;
         let module = asm::parse(&text, "").ok()?;
         Some(AliasFile { uri: project::path_to_uri(&full), text, module })
     }
@@ -541,23 +577,33 @@ impl Server {
     // ---- diagnostics ----
 
     fn update_doc(&mut self, uri: &str, out: &mut Vec<Message>) {
+        if self.docs.get(uri).is_some_and(|d| d.buke.is_some()) {
+            return self.update_buke(uri, out);
+        }
         if let Some(doc) = self.docs.get_mut(uri) {
             if let Ok(m) = asm::parse(&doc.text, "") {
                 doc.module = Some(m);
             }
         }
         let Some(doc) = self.docs.get(uri) else { return };
-        match doc.path.as_ref() {
-            Some(path) => {
-                let root = project::program_root(path);
-                self.publish_program(Some(root), Some(uri), false, out);
-            }
-            None => {
-                let diags = self.diagnose_single(doc, &file_name_of(uri));
-                let version = doc.version;
-                out.push(publish(uri, version, diags));
-            }
+        if let Some(path) = doc.path.as_ref() {
+            let root = project::program_root(path);
+            self.publish_program(Some(root), Some(uri), false, out);
+        } else {
+            let diags = self.diagnose_single(doc, &file_name_of(uri));
+            let version = doc.version;
+            out.push(publish(uri, version, &diags));
         }
+    }
+
+    /// A `.buke` file is a module of its own: only its own diagnostics are published.
+    fn update_buke(&mut self, uri: &str, out: &mut Vec<Message>) {
+        let api = self.api.index.as_ref();
+        let Some(doc) = self.docs.get_mut(uri) else { return };
+        let mod_id = doc.path.as_deref().and_then(buke::mod_id_of);
+        let Some(state) = doc.buke.as_mut() else { return };
+        let diags = state.update(&doc.text, api, mod_id.as_deref());
+        out.push(publish(uri, doc.version, &diags));
     }
 
     /// A document that is not a file: a program of one in-memory file.
@@ -566,15 +612,14 @@ impl Server {
         let lines = text::lines(&doc.text);
         match asm::assemble_with(&doc.text, name, &opts) {
             Ok(_) => Vec::new(),
-            Err(ds) => ds.0.iter().map(|d| lsp_diag(d, &lines)).collect(),
+            Err(ds) => ds.0.iter().take(MAX_DIAGNOSTICS).map(|d| lsp_diag(d, &lines)).collect(),
         }
     }
 
     /// Assembles the program with root file `root` (open buffers over the disk) and returns
     /// its diagnostics by file path.
     fn diagnose_program(&self, root: &Path) -> HashMap<PathBuf, Vec<asm::Diagnostic>> {
-        let bufs: HashMap<PathBuf, &str> =
-            self.docs.values().filter_map(|d| Some((d.path.clone()?, d.text.as_str()))).collect();
+        let bufs: HashMap<PathBuf, &str> = self.docs.values().filter_map(|d| Some((d.path.clone()?, d.text.as_str()))).collect();
         let base = root.parent().map(Path::to_path_buf).unwrap_or_default();
         let rel = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let src = project::BufSource { base, bufs: &bufs };
@@ -598,7 +643,7 @@ impl Server {
         let mut group: Vec<String> = self
             .docs
             .iter()
-            .filter(|(_, d)| d.path.as_ref().is_some_and(|p| project::program_root(p) == root))
+            .filter(|(_, d)| d.buke.is_none() && d.path.as_ref().is_some_and(|p| project::program_root(p) == root))
             .map(|(u, _)| u.clone())
             .collect();
         group.sort();
@@ -625,30 +670,31 @@ impl Server {
                 }
                 diags.sort_by_key(|d| (d.line, d.column));
             }
-            jobs.push((uri.clone(), doc.version, diags.iter().map(|d| lsp_diag(d, &lines)).collect()));
+            jobs.push((uri.clone(), doc.version, diags.iter().take(MAX_DIAGNOSTICS).map(|d| lsp_diag(d, &lines)).collect()));
             open_paths.insert(path);
         }
         let mut extra_paths: Vec<&PathBuf> = by_file.keys().filter(|p| !open_paths.contains(*p)).collect();
         extra_paths.sort();
         let mut new_extras: HashSet<String> = HashSet::new();
         for path in extra_paths {
-            let text = std::fs::read_to_string(path).unwrap_or_default();
+            let Some(diags) = by_file.get(path) else { continue };
+            let text = crate::read::text(path).unwrap_or_default();
             let lines = text::lines(&text);
             let uri = project::path_to_uri(path);
             new_extras.insert(uri.clone());
-            jobs.push((uri, None, by_file[path].iter().map(|d| lsp_diag(d, &lines)).collect()));
+            jobs.push((uri, None, diags.iter().take(MAX_DIAGNOSTICS).map(|d| lsp_diag(d, &lines)).collect()));
         }
         for (uri, version, diags) in jobs {
             let changed = self.last.get(&uri).map_or(!diags.is_empty(), |l| *l != diags);
             if force || changed || primary == Some(uri.as_str()) {
-                out.push(publish(&uri, version, diags.clone()));
+                out.push(publish(&uri, version, &diags));
             }
             self.last.insert(uri, diags);
         }
         let old = self.extras.remove(&root).unwrap_or_default();
         for uri in old.difference(&new_extras) {
             if !self.docs.contains_key(uri) {
-                out.push(publish(uri, None, Vec::new()));
+                out.push(publish(uri, None, &[]));
                 self.last.remove(uri);
             }
         }
@@ -662,18 +708,19 @@ impl Server {
         uris.sort();
         for uri in &uris {
             let Some(doc) = self.docs.get(uri) else { continue };
-            match &doc.path {
-                Some(p) => {
-                    let r = project::program_root(p);
-                    if !roots.contains(&r) {
-                        roots.push(r.clone());
-                        self.publish_program(Some(r), None, true, &mut out);
-                    }
+            if doc.buke.is_some() {
+                self.update_buke(uri, &mut out);
+                continue;
+            }
+            if let Some(p) = &doc.path {
+                let r = project::program_root(p);
+                if !roots.contains(&r) {
+                    roots.push(r.clone());
+                    self.publish_program(Some(r), None, true, &mut out);
                 }
-                None => {
-                    let diags = self.diagnose_single(doc, &file_name_of(uri));
-                    out.push(publish(uri, doc.version, diags));
-                }
+            } else {
+                let diags = self.diagnose_single(doc, &file_name_of(uri));
+                out.push(publish(uri, doc.version, &diags));
             }
         }
         out
@@ -698,14 +745,17 @@ impl AliasHit {
     fn hover(&self) -> String {
         let tl = text::lines(&self.text);
         let decl = tl
-            .get((self.item.item_span.line as usize).saturating_sub(1))
+            .get(text::to_usize(self.item.item_span.line).saturating_sub(1))
             .map(|l| l.trim().trim_end_matches('{').trim_end().to_string())
             .unwrap_or_default();
         let mut md = format!("```\n{decl}\n```\n\n`{}`: {}", self.item.name, self.item.detail);
         if !self.item.doc.is_empty() {
-            md.push_str(&format!("\n\n{}", self.item.doc));
+            md.push_str("\n\n");
+            md.push_str(&self.item.doc);
         }
-        md.push_str(&format!("\n\ndefined in `{}`", file_name_of(&self.uri)));
+        md.push_str("\n\ndefined in `");
+        md.push_str(&file_name_of(&self.uri));
+        md.push('`');
         md
     }
 }
@@ -724,23 +774,26 @@ fn lsp_diag(d: &asm::Diagnostic, lines: &[&str]) -> Value {
     })
 }
 
-fn publish(uri: &str, version: Option<i32>, diags: Vec<Value>) -> Message {
+fn publish(uri: &str, version: Option<i32>, diags: &[Value]) -> Message {
     let mut p = json!({"uri": uri, "diagnostics": diags});
-    if let Some(v) = version {
-        p["version"] = json!(v);
+    if let Some((fields, v)) = p.as_object_mut().zip(version) {
+        fields.insert("version".into(), json!(v));
     }
     Message::Notification(Notification::new("textDocument/publishDiagnostics".to_string(), p))
 }
 
-/// Serves LSP on stdin/stdout and returns the process exit code (0 after `shutdown` + `exit`).
-pub fn run_stdio_code(apis: Vec<PathBuf>) -> i32 {
-    use std::io::Write;
-    let mut server = Server::with_apis(apis);
-    let stdin = std::io::stdin();
-    let mut input = stdin.lock();
-    let stdout = std::io::stdout();
+fn too_large(uri: &str) -> Message {
+    log(1, format!("efescript: {uri} is larger than {MAX_DOCUMENT} bytes; the change is ignored"))
+}
+
+/// Reads framed messages from `input` and writes `server`'s replies to `output` until `exit`
+/// or the end of input. Malformed messages are reported on stderr and skipped.
+///
+/// # Errors
+/// When `output` cannot be written.
+pub fn serve(server: &mut Server, input: &mut impl BufRead, output: &mut impl Write) -> std::io::Result<()> {
     while !server.exited() {
-        let msg = match Message::read(&mut input) {
+        let msg = match framing::read(input) {
             Ok(Some(m)) => m,
             Ok(None) => break,
             Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
@@ -750,16 +803,25 @@ pub fn run_stdio_code(apis: Vec<PathBuf>) -> i32 {
             Err(_) => break,
         };
         for reply in server.handle(msg) {
-            let mut o = stdout.lock();
-            if reply.write(&mut o).is_err() || o.flush().is_err() {
-                return 1;
-            }
+            reply.write(output)?;
+            output.flush()?;
         }
+    }
+    Ok(())
+}
+
+/// Serves LSP on stdin/stdout and returns the process exit code (0 after `shutdown` + `exit`).
+#[must_use]
+pub fn run_stdio_code(apis: Vec<PathBuf>) -> i32 {
+    let mut server = Server::with_apis(apis);
+    if serve(&mut server, &mut std::io::stdin().lock(), &mut std::io::stdout()).is_err() {
+        return 1;
     }
     server.exit_code()
 }
 
 /// [`run_stdio_code`] as an [`std::process::ExitCode`].
+#[must_use]
 pub fn run_stdio(apis: Vec<PathBuf>) -> std::process::ExitCode {
-    std::process::ExitCode::from(run_stdio_code(apis) as u8)
+    std::process::ExitCode::from(u8::try_from(run_stdio_code(apis)).unwrap_or(1))
 }

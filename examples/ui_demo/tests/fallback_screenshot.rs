@@ -2,11 +2,12 @@
 //! `Draw2D`) into offscreen targets and saves PNGs:
 //! * SDL software renderer (runs anywhere): `EFE_FALLBACK_SDL=/path/fallback-sdl.png`.
 //! * wgpu (needs a GPU adapter, so `#[ignore]`d): `EFE_FALLBACK_WGPU=/path/fallback-wgpu.png`.
+//!
 //! Default paths are `target/fallback-sdl.png` and `target/fallback-wgpu.png`.
 #![cfg(feature = "fallback")]
 
-use efeengine_ui::fallback::offscreen::{Shot, render_sdl, render_wgpu};
 use efeengine_ui::UiTest;
+use efeengine_ui::fallback::offscreen::{Shot, render_sdl, render_wgpu};
 use ui_demo::setup;
 
 const SIZE: (u32, u32) = (960, 600);

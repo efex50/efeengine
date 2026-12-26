@@ -174,7 +174,13 @@ fn main() {
     compare("recursive fib(32), calls and returns", &fm, "fib", 32);
     compare("memory loop (1 load, 1 store, bounds checks), 11 instructions per iteration", &mem_module(), "mem", n / 4);
     compare("float loop (f64 mul, add), 5 instructions per iteration", &float_module(), "float", n / 2);
-    println!("compile time (Cranelift, opt_level speed): count {:?}, fib {:?}, mem {:?}, float {:?}", ct(&m), ct(&fm), ct(&mem_module()), ct(&float_module()));
+    println!(
+        "compile time (Cranelift, opt_level speed): count {:?}, fib {:?}, mem {:?}, float {:?}",
+        ct(&m),
+        ct(&fm),
+        ct(&mem_module()),
+        ct(&float_module())
+    );
 }
 
 fn ct(m: &efevm::Module) -> std::time::Duration {

@@ -13,6 +13,7 @@ use wgpu::{CompositeAlphaMode, TextureFormat};
 
 use super::Gpu;
 use super::gpu::pick_present_mode;
+use super::surface_format::{extra_formats, view_formats_supported};
 
 /// A target to draw one frame into; hand it back to [`ExtraSurface::present`].
 pub struct SurfaceFrame {
@@ -35,24 +36,12 @@ pub struct ExtraSurface {
 }
 
 enum Backing {
-    Direct { surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration },
+    Direct {
+        surface: wgpu::Surface<'static>,
+        config: wgpu::SurfaceConfiguration,
+    },
     #[cfg(target_arch = "wasm32")]
     Copy(CopyPath),
-}
-
-/// Choose the surface format (the *storage* format): the main surface's format when the surface
-/// supports it, else the first non-sRGB (canvases take bgra8unorm / rgba8unorm), else the first.
-/// Frames are always handed out through the sRGB variant of it, see [`srgb_variant`].
-pub(crate) fn pick_format(supported: &[TextureFormat], preferred: TextureFormat) -> Option<TextureFormat> {
-    if supported.contains(&preferred) {
-        return Some(preferred);
-    }
-    supported.iter().copied().find(|f| !f.is_srgb()).or_else(|| supported.first().copied())
-}
-
-/// The sRGB variant of a format (itself when it is sRGB already or has none).
-pub(crate) fn srgb_variant(f: TextureFormat) -> TextureFormat {
-    f.add_srgb_suffix()
 }
 
 /// Premultiplied if supported, else Inherit (page compositing decides), else the first mode.
@@ -71,22 +60,21 @@ impl ExtraSurface {
     #[allow(dead_code)]
     pub(crate) fn from_surface(gpu: &Gpu, surface: wgpu::Surface<'static>) -> Result<Self, String> {
         let caps = surface.get_capabilities(gpu.adapter);
-        let format = pick_format(&caps.formats, gpu.surface_format)
+        let formats = extra_formats(&caps.formats, gpu.surface_format, view_formats_supported(gpu.adapter))
             .ok_or_else(|| "the surface supports no texture format".to_string())?;
-        let srgb = srgb_variant(format);
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
+            format: formats.storage,
             width: 1,
             height: 1,
             present_mode: pick_present_mode(&caps),
             alpha_mode: pick_alpha(&caps.alpha_modes),
-            view_formats: if srgb != format { vec![srgb] } else { vec![] },
+            view_formats: formats.view_formats(),
             desired_maximum_frame_latency: 2,
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
         Ok(Self {
-            format: srgb,
+            format: formats.view,
             size: (0, 0),
             backing: Backing::Direct { surface, config },
             #[cfg(target_arch = "wasm32")]
@@ -111,14 +99,11 @@ impl ExtraSurface {
         }
         if copy {
             let copy = CopyPath::new(&canvas)?;
-            return Ok(Self {
-                format: CopyPath::FORMAT,
-                size: (0, 0),
-                backing: Backing::Copy(copy),
-                canvas: Some(canvas),
-            });
+            return Ok(Self { format: CopyPath::FORMAT, size: (0, 0), backing: Backing::Copy(copy), canvas: Some(canvas) });
         }
-        let surface = gpu.instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
+        let surface = gpu
+            .instance
+            .create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
             .map_err(|e| format!("could not create canvas surface: {e}"))?;
         let mut s = Self::from_surface(gpu, surface)?;
         s.canvas = Some(canvas);
@@ -148,7 +133,7 @@ impl ExtraSurface {
                 config.width = size.0;
                 config.height = size.1;
                 if !zero {
-                    surface.configure(&gpu.device, config);
+                    surface.configure(gpu.device, config);
                 }
             }
             #[cfg(target_arch = "wasm32")]
@@ -171,13 +156,13 @@ impl ExtraSurface {
                     Cst::Success(t) => (t, false),
                     Cst::Suboptimal(t) => (t, true),
                     Cst::Outdated | Cst::Lost => {
-                        surface.configure(&gpu.device, config);
+                        surface.configure(gpu.device, config);
                         return None;
                     }
                     Cst::Timeout | Cst::Occluded | Cst::Validation => return None,
                 };
                 if suboptimal {
-                    surface.configure(&gpu.device, config);
+                    surface.configure(gpu.device, config);
                 }
                 let view = t.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(format), ..Default::default() });
                 Some(SurfaceFrame { view, format, size, surface_texture: Some(t) })
@@ -229,7 +214,7 @@ pub(crate) fn unpremultiply_rows(src: &[u8], width: u32, height: u32, out: &mut 
     for y in 0..height as usize {
         let s = &src[y * stride..y * stride + row];
         let d = &mut out[y * row..(y + 1) * row];
-        for (sp, dp) in s.chunks_exact(4).zip(d.chunks_exact_mut(4)) {
+        for (sp, dp) in s.as_chunks::<4>().0.iter().zip(d.as_chunks_mut::<4>().0) {
             let a = sp[3] as u32;
             if a == 255 {
                 dp.copy_from_slice(sp);
@@ -256,7 +241,7 @@ mod copy_path {
 
     use wasm_bindgen::JsCast;
 
-    use super::{padded_row, unpremultiply_rows, Gpu};
+    use super::{Gpu, padded_row, unpremultiply_rows};
 
     /// WebGL2 backing: render into `texture`, read it back, `putImageData` onto the canvas.
     pub(super) struct CopyPath {
@@ -278,7 +263,8 @@ mod copy_path {
         pub(super) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
         pub(super) fn new(canvas: &web_sys::HtmlCanvasElement) -> Result<Self, String> {
-            let ctx = canvas.get_context("2d")
+            let ctx = canvas
+                .get_context("2d")
                 .map_err(|e| format!("canvas 2d context failed: {e:?}"))?
                 .ok_or_else(|| "canvas already has a different context type".to_string())?
                 .dyn_into::<web_sys::CanvasRenderingContext2d>()
@@ -393,19 +379,10 @@ mod copy_path {
             let (w, h) = self.size;
             let mut enc = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("extra surface copy") });
             enc.copy_texture_to_buffer(
-                wgpu::TexelCopyTextureInfo {
-                    texture,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
+                wgpu::TexelCopyTextureInfo { texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
                 wgpu::TexelCopyBufferInfo {
                     buffer,
-                    layout: wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(padded_row(w)),
-                        rows_per_image: Some(h),
-                    },
+                    layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(padded_row(w)), rows_per_image: Some(h) },
                 },
                 wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
             );
@@ -470,14 +447,13 @@ mod tests {
     #[test]
     fn format_and_alpha_choice() {
         use TextureFormat::*;
-        assert_eq!(pick_format(&[Bgra8Unorm, Rgba8Unorm], Rgba8Unorm), Some(Rgba8Unorm));
-        assert_eq!(pick_format(&[Bgra8UnormSrgb, Bgra8Unorm], Rgba8UnormSrgb), Some(Bgra8Unorm));
-        assert_eq!(pick_format(&[], Rgba8Unorm), None);
+        let storage = |s: &[TextureFormat], main| extra_formats(s, main, true).map(|f| f.storage);
+        assert_eq!(storage(&[Bgra8Unorm, Rgba8Unorm], Rgba8Unorm), Some(Rgba8Unorm));
+        assert_eq!(storage(&[Bgra8UnormSrgb, Bgra8Unorm], Rgba8UnormSrgb), Some(Bgra8Unorm));
+        assert_eq!(storage(&[], Rgba8Unorm), None);
         use CompositeAlphaMode::*;
         assert_eq!(pick_alpha(&[Opaque, PreMultiplied]), PreMultiplied);
         assert_eq!(pick_alpha(&[Opaque, Inherit]), Inherit);
         assert_eq!(pick_alpha(&[Opaque]), Opaque);
-        assert_eq!(srgb_variant(Bgra8Unorm), Bgra8UnormSrgb);
-        assert_eq!(srgb_variant(Rgba8Unorm), Rgba8UnormSrgb);
     }
 }

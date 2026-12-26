@@ -2,14 +2,14 @@
 
 use std::sync::{Arc, Mutex};
 
+use efeengine_core::ecs::entity_to_bits;
 use efeengine_core::efevm::ValType::{F32, I64};
 use efeengine_core::efevm::*;
-use efeengine_core::prelude::*;
-use efeengine_core::scripting::{ModuleId};
 use efeengine_core::input::{InputEvent, InputEventKind};
+use efeengine_core::mods::ModOptions;
+use efeengine_core::prelude::*;
+use efeengine_core::scripting::ModuleId;
 use efeengine_core::scripting::{LogLevel, Script, ScriptError, ScriptEventError};
-use efeengine_core::mods::{ModOptions};
-use efeengine_core::ecs::{entity_to_bits};
 
 fn engine() -> Engine {
     Engine::with_config(EngineConfig { fixed_dt: 1.0 / 60.0, ..EngineConfig::headless() }).expect("headless engine")
@@ -23,13 +23,10 @@ fn engine_with_report() -> (Engine, Reports) {
     e.define_namespace("test", 1, "testgame", "Helpers of the test game.").unwrap();
     let got: Reports = Arc::new(Mutex::new(Vec::new()));
     let g = got.clone();
-    e.register_host_fn(
-        HostFn::new("test", "report").doc("Record `v` for the test.").param("v", ApiType::I64),
-        move |_c, a, _r| {
-            g.lock().unwrap().push(a.i64(0)?);
-            Ok(HostOk::Continue)
-        },
-    )
+    e.register_host_fn(HostFn::new("test", "report").doc("Record `v` for the test.").param("v", ApiType::I64), move |_c, a, _r| {
+        g.lock().unwrap().push(a.i64(0)?);
+        Ok(HostOk::Continue)
+    })
     .unwrap();
     (e, got)
 }
@@ -427,7 +424,13 @@ fn events_time_and_input_reach_scripts() {
             mb.event_ref("test", "ping", Some(("Ping", 4)));
             mb.event_ref("test", "from_rust", None);
             let mut v = vec![];
-            for (ns, n) in [("engine.events", "count"), ("engine.events", "read"), ("engine.events", "send"), ("engine.time", "frame"), ("engine.input", "key_down")] {
+            for (ns, n) in [
+                ("engine.events", "count"),
+                ("engine.events", "read"),
+                ("engine.events", "send"),
+                ("engine.time", "frame"),
+                ("engine.input", "key_down"),
+            ] {
                 v.push(import(mb, &e, ns, n));
             }
             v.push(import(mb, &e, "test", "report"));
@@ -570,7 +573,10 @@ fn targeted_script_events_reach_only_their_module() {
             _ => {
                 // the same checks as the broadcast send
                 assert!(matches!(cx.send_script_event_to(b, "test.nope", &[]), Err(ScriptEventError::Unknown { .. })));
-                assert!(matches!(cx.send_script_event_to(b, "test.ping", &[1]), Err(ScriptEventError::Payload { expected: 4, got: 1, .. })));
+                assert!(matches!(
+                    cx.send_script_event_to(b, "test.ping", &[1]),
+                    Err(ScriptEventError::Payload { expected: 4, got: 1, .. })
+                ));
             }
         }
     });
@@ -581,19 +587,26 @@ fn targeted_script_events_reach_only_their_module() {
     // Lanes may report in any order within a frame, so compare each frame's four values sorted.
     let got = got.lock().unwrap().clone();
     assert_eq!(got.len(), 12, "{got:?}");
-    let mut frames: Vec<Vec<i64>> = got.chunks(4).map(|c| { let mut v = c.to_vec(); v.sort(); v }).collect();
+    let mut frames: Vec<Vec<i64>> = got
+        .chunks(4)
+        .map(|c| {
+            let mut v = c.to_vec();
+            v.sort_unstable();
+            v
+        })
+        .collect();
     // frame 0: nothing for anybody (the payload report is `tag * 1000 - 1`: read of a missing event gives -1 and loads 0)
     let none = |tag: i64| (tag * 10, tag * 1000);
     let mut expect0 = vec![none(1).0, none(1).1, none(2).0, none(2).1];
-    expect0.sort();
+    expect0.sort_unstable();
     assert_eq!(frames.remove(0), expect0);
     // frame 1: only beta (module 2) got the targeted ping with payload 7
     let mut expect1 = vec![10, 1000, 21, 2007];
-    expect1.sort();
+    expect1.sort_unstable();
     assert_eq!(frames.remove(0), expect1);
     // frame 2: the broadcast ping reaches both
     let mut expect2 = vec![11, 1009, 21, 2009];
-    expect2.sort();
+    expect2.sort_unstable();
     assert_eq!(frames.remove(0), expect2);
     // Rust-side readers only ever see the broadcast event (once, in frame 2)
     assert_eq!(*seen_by_rust.lock().unwrap(), 1);

@@ -76,10 +76,7 @@ fn start(api: Option<PathBuf>, root: Option<&Path>) -> Server {
 }
 
 fn open(s: &mut Server, text: &str) -> Vec<Message> {
-    s.handle(notif(
-        "textDocument/didOpen",
-        json!({"textDocument": {"uri": URI, "languageId": "efa", "version": 1, "text": text}}),
-    ))
+    s.handle(notif("textDocument/didOpen", json!({"textDocument": {"uri": URI, "languageId": "efa", "version": 1, "text": text}})))
 }
 
 fn at(line: u32, character: u32) -> Value {
@@ -119,10 +116,8 @@ fn didchange_updates_diagnostics() {
     let mut s = start(None, None);
     open(&mut s, GOOD);
     let bad = GOOD.replace("jmp loop", "jmp nowhere");
-    let out = s.handle(notif(
-        "textDocument/didChange",
-        json!({"textDocument": {"uri": URI, "version": 2}, "contentChanges": [{"text": bad}]}),
-    ));
+    let out =
+        s.handle(notif("textDocument/didChange", json!({"textDocument": {"uri": URI, "version": 2}, "contentChanges": [{"text": bad}]})));
     let p = notifications(&out, "textDocument/publishDiagnostics").next().unwrap();
     assert_eq!(p["version"], 2);
     assert_eq!(p["diagnostics"][0]["range"]["start"]["line"], 7);

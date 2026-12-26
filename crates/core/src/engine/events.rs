@@ -22,20 +22,14 @@ impl<T> Default for Events<T> {
 
 impl<T: std::fmt::Debug> std::fmt::Debug for Events<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Events")
-            .field("readable", &self.readable)
-            .field("pending", &self.pending)
-            .finish()
+        f.debug_struct("Events").field("readable", &self.readable).field("pending", &self.pending).finish()
     }
 }
 
 impl<T> Events<T> {
     /// Creates a new, empty double-buffered event queue.
     pub const fn new() -> Self {
-        Self {
-            readable: Vec::new(),
-            pending: Vec::new(),
-        }
+        Self { readable: Vec::new(), pending: Vec::new() }
     }
 
     /// Pushes an event to the pending buffer to become readable next frame.
@@ -128,16 +122,12 @@ pub struct EventRegistry {
 impl EventRegistry {
     /// Creates an empty event registry.
     pub fn new() -> Self {
-        Self {
-            map: HashMap::new(),
-        }
+        Self { map: HashMap::new() }
     }
 
     /// Register event type `T` (no-op if already registered).
     pub fn register<T: Send + Sync + 'static>(&mut self) {
-        self.map
-            .entry(TypeId::of::<T>())
-            .or_insert_with(|| Box::new(Events::<T>::new()));
+        self.map.entry(TypeId::of::<T>()).or_insert_with(|| Box::new(Events::<T>::new()));
     }
 
     /// Returns `true` if event type `T` is registered.
@@ -147,9 +137,7 @@ impl EventRegistry {
 
     /// Returns a reference to the event queue for type `T`, or `None` if not registered.
     pub fn get<T: Send + Sync + 'static>(&self) -> Option<&Events<T>> {
-        self.map
-            .get(&TypeId::of::<T>())
-            .and_then(|boxed| boxed.as_any().downcast_ref::<Events<T>>())
+        self.map.get(&TypeId::of::<T>()).and_then(|boxed| boxed.as_any().downcast_ref::<Events<T>>())
     }
 
     /// Returns a reference to the event queue for type `T`, or [`Events::<T>::empty()`] when
@@ -160,14 +148,8 @@ impl EventRegistry {
 
     /// Returns a mutable reference to the event queue for type `T`, registering `T` on first use.
     pub fn get_mut<T: Send + Sync + 'static>(&mut self) -> &mut Events<T> {
-        let boxed = self
-            .map
-            .entry(TypeId::of::<T>())
-            .or_insert_with(|| Box::new(Events::<T>::new()));
-        boxed
-            .as_any_mut()
-            .downcast_mut::<Events<T>>()
-            .expect("event registry invariant: queue type matches TypeId")
+        let boxed = self.map.entry(TypeId::of::<T>()).or_insert_with(|| Box::new(Events::<T>::new()));
+        boxed.as_any_mut().downcast_mut::<Events<T>>().expect("event registry invariant: queue type matches TypeId")
     }
 
     /// Sends an event of type `T`, registering `T` on first send.
@@ -195,9 +177,7 @@ impl EventRegistry {
 
 impl std::fmt::Debug for EventRegistry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("EventRegistry")
-            .field("len", &self.map.len())
-            .finish()
+        f.debug_struct("EventRegistry").field("len", &self.map.len()).finish()
     }
 }
 
@@ -309,10 +289,7 @@ mod tests {
         assert_eq!(u64_events.iter().copied().collect::<Vec<_>>(), vec![77]);
 
         let str_events = registry.get::<String>().unwrap();
-        assert_eq!(
-            str_events.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
-            vec!["engine_event"]
-        );
+        assert_eq!(str_events.iter().map(|s| s.as_str()).collect::<Vec<_>>(), vec!["engine_event"]);
     }
 
     #[test]

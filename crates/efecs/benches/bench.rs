@@ -29,10 +29,7 @@ fn spawn_static(c: &mut Criterion) {
     let mut world = World::new();
     c.bench_function("spawn_static", |b| {
         b.iter(|| {
-            world.spawn(Bundle {
-                pos: Position(0.0),
-                vel: Velocity(0.0),
-            });
+            world.spawn(Bundle { pos: Position(0.0), vel: Velocity(0.0) });
         })
     });
 }
@@ -47,12 +44,7 @@ fn spawn_batch(c: &mut Criterion) {
     let mut world = World::new();
     c.bench_function("spawn_batch", |b| {
         b.iter(|| {
-            world
-                .spawn_batch((0..1_000).map(|_| Bundle {
-                    pos: Position(0.0),
-                    vel: Velocity(0.0),
-                }))
-                .for_each(|_| {});
+            world.spawn_batch((0..1_000).map(|_| Bundle { pos: Position(0.0), vel: Velocity(0.0) })).for_each(|_| {});
             world.clear();
         })
     });
@@ -63,9 +55,7 @@ fn remove(c: &mut Criterion) {
         b.iter_batched(
             || {
                 let mut world = World::new();
-                let entities = world
-                    .spawn_batch((0..1_000).map(|_| (Position(0.0), Velocity(0.0))))
-                    .collect::<Vec<_>>();
+                let entities = world.spawn_batch((0..1_000).map(|_| (Position(0.0), Velocity(0.0)))).collect::<Vec<_>>();
                 (world, entities)
             },
             |(mut world, entities)| {
@@ -83,9 +73,7 @@ fn insert(c: &mut Criterion) {
         b.iter_batched(
             || {
                 let mut world = World::new();
-                let entities = world
-                    .spawn_batch((0..1_000).map(|_| (Position(0.0),)))
-                    .collect::<Vec<_>>();
+                let entities = world.spawn_batch((0..1_000).map(|_| (Position(0.0),))).collect::<Vec<_>>();
                 (world, entities)
             },
             |(mut world, entities)| {
@@ -100,9 +88,7 @@ fn insert(c: &mut Criterion) {
 
 fn insert_remove(c: &mut Criterion) {
     let mut world = World::new();
-    let entities = world
-        .spawn_batch((0..1_000).map(|_| (Position(0.0), Velocity(0.0))))
-        .collect::<Vec<_>>();
+    let entities = world.spawn_batch((0..1_000).map(|_| (Position(0.0), Velocity(0.0)))).collect::<Vec<_>>();
     let mut entities = entities.iter().cycle();
     c.bench_function("insert_remove", |b| {
         b.iter(|| {
@@ -117,9 +103,7 @@ fn insert_remove(c: &mut Criterion) {
 
 fn exchange(c: &mut Criterion) {
     let mut world = World::new();
-    let entities = world
-        .spawn_batch((0..1_000).map(|_| (Position(0.0), Velocity(0.0))))
-        .collect::<Vec<_>>();
+    let entities = world.spawn_batch((0..1_000).map(|_| (Position(0.0), Velocity(0.0)))).collect::<Vec<_>>();
     let mut entities = entities.iter().cycle();
     c.bench_function("exchange", |b| {
         b.iter(|| {
@@ -165,12 +149,9 @@ fn for_each_100k(c: &mut Criterion) {
     }
     c.bench_function("for_each 100k", |b| {
         b.iter(|| {
-            world
-                .query::<(&mut Position, &Velocity)>()
-                .iter()
-                .for_each(|(pos, vel)| {
-                    pos.0 += vel.0;
-                });
+            world.query::<(&mut Position, &Velocity)>().iter().for_each(|(pos, vel)| {
+                pos.0 += vel.0;
+            });
         })
     });
 }
@@ -198,14 +179,11 @@ fn for_each_batched_100k(c: &mut Criterion) {
     }
     c.bench_function("for_each_batched 100k", |b| {
         b.iter(|| {
-            world
-                .query::<(&mut Position, &Velocity)>()
-                .iter_batched(4096)
-                .for_each(|batch| {
-                    batch.for_each(|(pos, vel)| {
-                        pos.0 += vel.0;
-                    });
+            world.query::<(&mut Position, &Velocity)>().iter_batched(4096).for_each(|batch| {
+                batch.for_each(|(pos, vel)| {
+                    pos.0 += vel.0;
                 });
+            });
         })
     });
 }
@@ -262,11 +240,7 @@ fn iterate_uncached_1_of_100_by_50(c: &mut Criterion) {
     spawn_100_by_50(&mut world);
     c.bench_function("iterate_uncached_1_of_100_by_50", |b| {
         b.iter(|| {
-            for (pos, vel) in world
-                .query::<(&mut Position, &Velocity)>()
-                .with::<&[(); 0]>()
-                .iter()
-            {
+            for (pos, vel) in world.query::<(&mut Position, &Velocity)>().with::<&[(); 0]>().iter() {
                 pos.0 += vel.0;
             }
         })

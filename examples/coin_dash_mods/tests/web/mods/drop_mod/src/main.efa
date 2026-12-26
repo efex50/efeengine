@@ -1,0 +1,9 @@
+; A mod the browser test imports (tests/web/run.mjs): it says that it runs.
+import engine.log.info
+
+msg db "drop_mod runs"
+
+export fn init() {
+    call engine.log.info(msg, msg.len)
+    ret
+}

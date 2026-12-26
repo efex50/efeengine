@@ -2,9 +2,10 @@
 
 use crate::error::{BuildError, LoadError};
 use crate::module::{
-    ApiRef, BrTable, DataSegment, EventRef, Export, ExportKind, FuncLines, Function, Global, Import, Interface, Inst,
-    LineEntry, MemoryType, Module, ModuleData,
+    ApiRef, BrTable, DataSegment, EventRef, Export, ExportKind, FuncLines, Function, Global, Import, Inst, Interface, LineEntry,
+    MemoryType, Module, ModuleData,
 };
+use crate::num::{index, narrow};
 use crate::op::{Op, Shape};
 use crate::types::{FuncType, ValType};
 use std::collections::HashMap;
@@ -30,14 +31,7 @@ pub struct FunctionBuilder {
 
 impl FunctionBuilder {
     pub fn new(nregs: u16) -> Self {
-        FunctionBuilder {
-            nregs,
-            code: Vec::new(),
-            labels: Vec::new(),
-            br_tables: Vec::new(),
-            lines: Vec::new(),
-            error: None,
-        }
+        FunctionBuilder { nregs, code: Vec::new(), labels: Vec::new(), br_tables: Vec::new(), lines: Vec::new(), error: None }
     }
 
     fn fail(&mut self, e: BuildError) {
@@ -70,7 +64,7 @@ impl FunctionBuilder {
 
     /// Index the next emitted instruction will get.
     pub fn len(&self) -> u32 {
-        self.code.len() as u32
+        narrow(self.code.len())
     }
 
     /// True if no instruction has been emitted.
@@ -79,7 +73,7 @@ impl FunctionBuilder {
     }
 
     fn check_label(&mut self, l: Label) {
-        if l.0 as usize >= self.labels.len() {
+        if index(l.0) >= self.labels.len() {
             self.fail(BuildError::UnboundLabel);
         }
     }
@@ -93,13 +87,13 @@ impl FunctionBuilder {
 
     pub fn new_label(&mut self) -> Label {
         self.labels.push(None);
-        Label((self.labels.len() - 1) as u32)
+        Label(narrow(self.labels.len().saturating_sub(1)))
     }
 
     /// Binds the label to the index of the next instruction.
     pub fn bind(&mut self, l: Label) {
-        let here = self.code.len() as u32;
-        match self.labels.get_mut(l.0 as usize) {
+        let here = narrow(self.code.len());
+        match self.labels.get_mut(index(l.0)) {
             Some(slot @ None) => *slot = Some(here),
             Some(Some(_)) => self.fail(BuildError::LabelBoundTwice),
             None => self.fail(BuildError::UnboundLabel),
@@ -114,7 +108,7 @@ impl FunctionBuilder {
 
     /// Line entry for the next instruction.
     pub fn loc(&mut self, file: u32, line: u32, column: u32) {
-        let inst = self.code.len() as u32;
+        let inst = narrow(self.code.len());
         let entry = LineEntry { inst, file, line, column };
         match self.lines.last_mut() {
             Some(last) if last.inst == inst => *last = entry,
@@ -130,73 +124,73 @@ impl FunctionBuilder {
 
     pub fn op1(&mut self, op: Op, d: u16) {
         if self.shape_check(op, op.shape() == Shape::D) {
-            self.emit(Inst::new(op, d as u32, 0, 0));
+            self.emit(Inst::new(op, u32::from(d), 0, 0));
         }
     }
 
     pub fn op2(&mut self, op: Op, d: u16, a: u16) {
         if self.shape_check(op, op.shape() == Shape::DA) {
-            self.emit(Inst::new(op, d as u32, a as u32, 0));
+            self.emit(Inst::new(op, u32::from(d), u32::from(a), 0));
         }
     }
 
     pub fn op3(&mut self, op: Op, d: u16, a: u16, b: u16) {
         if self.shape_check(op, matches!(op.shape(), Shape::DAB | Shape::ABC)) {
-            self.emit(Inst::new(op, d as u32, a as u32, b as u32));
+            self.emit(Inst::new(op, u32::from(d), u32::from(a), u32::from(b)));
         }
     }
 
     pub fn const_i32(&mut self, d: u16, v: i32) {
-        self.emit(Inst::const_i32(d as u32, v));
+        self.emit(Inst::const_i32(u32::from(d), v));
     }
     pub fn const_i64(&mut self, d: u16, v: i64) {
-        self.emit(Inst::const_i64(d as u32, v));
+        self.emit(Inst::const_i64(u32::from(d), v));
     }
     pub fn const_f32(&mut self, d: u16, v: f32) {
-        self.emit(Inst::const_f32(d as u32, v));
+        self.emit(Inst::const_f32(u32::from(d), v));
     }
     pub fn const_f64(&mut self, d: u16, v: f64) {
-        self.emit(Inst::const_f64(d as u32, v));
+        self.emit(Inst::const_f64(u32::from(d), v));
     }
 
     pub fn mov(&mut self, d: u16, a: u16) {
-        self.emit(Inst::new(Op::Mov, d as u32, a as u32, 0));
+        self.emit(Inst::new(Op::Mov, u32::from(d), u32::from(a), 0));
     }
 
     pub fn select(&mut self, d: u16, cond: u16, a: u16, b: u16) {
-        self.emit(Inst::select(d as u32, cond as u32, a as u32, b as u32));
+        self.emit(Inst::select(u32::from(d), u32::from(cond), u32::from(a), u32::from(b)));
     }
 
     pub fn load(&mut self, op: Op, d: u16, base: u16, offset: u32) {
         if self.shape_check(op, op.shape() == Shape::Load) {
-            self.emit(Inst::new(op, d as u32, base as u32, offset));
+            self.emit(Inst::new(op, u32::from(d), u32::from(base), offset));
         }
     }
 
     pub fn store(&mut self, op: Op, src: u16, base: u16, offset: u32) {
         if self.shape_check(op, op.shape() == Shape::Store) {
-            self.emit(Inst::new(op, src as u32, base as u32, offset));
+            self.emit(Inst::new(op, u32::from(src), u32::from(base), offset));
         }
     }
 
     pub fn memory_size(&mut self, d: u16) {
-        self.emit(Inst::new(Op::MemorySize, d as u32, 0, 0));
+        self.emit(Inst::new(Op::MemorySize, u32::from(d), 0, 0));
     }
     pub fn memory_grow(&mut self, d: u16, pages: u16) {
-        self.emit(Inst::new(Op::MemoryGrow, d as u32, pages as u32, 0));
+        self.emit(Inst::new(Op::MemoryGrow, u32::from(d), u32::from(pages), 0));
     }
     pub fn memory_copy(&mut self, dst: u16, src: u16, len: u16) {
-        self.emit(Inst::new(Op::MemoryCopy, dst as u32, src as u32, len as u32));
+        self.emit(Inst::new(Op::MemoryCopy, u32::from(dst), u32::from(src), u32::from(len)));
     }
     pub fn memory_fill(&mut self, dst: u16, value: u16, len: u16) {
-        self.emit(Inst::new(Op::MemoryFill, dst as u32, value as u32, len as u32));
+        self.emit(Inst::new(Op::MemoryFill, u32::from(dst), u32::from(value), u32::from(len)));
     }
 
     pub fn global_get(&mut self, d: u16, g: u32) {
-        self.emit(Inst::new(Op::GlobalGet, d as u32, g, 0));
+        self.emit(Inst::new(Op::GlobalGet, u32::from(d), g, 0));
     }
     pub fn global_set(&mut self, g: u32, a: u16) {
-        self.emit(Inst::new(Op::GlobalSet, g, a as u32, 0));
+        self.emit(Inst::new(Op::GlobalSet, g, u32::from(a), 0));
     }
 
     pub fn jmp(&mut self, l: Label) {
@@ -205,33 +199,30 @@ impl FunctionBuilder {
     }
     pub fn br_if(&mut self, a: u16, l: Label) {
         self.check_label(l);
-        self.emit(Inst::new(Op::BrIf, a as u32, l.0, 0));
+        self.emit(Inst::new(Op::BrIf, u32::from(a), l.0, 0));
     }
     pub fn br_ifz(&mut self, a: u16, l: Label) {
         self.check_label(l);
-        self.emit(Inst::new(Op::BrIfz, a as u32, l.0, 0));
+        self.emit(Inst::new(Op::BrIfz, u32::from(a), l.0, 0));
     }
 
     pub fn br_table(&mut self, a: u16, targets: &[Label], default: Label) {
         for &l in targets.iter().chain(std::iter::once(&default)) {
             self.check_label(l);
         }
-        let idx = self.br_tables.len() as u32;
-        self.br_tables.push(BrTable {
-            targets: targets.iter().map(|l| l.0).collect(),
-            default: default.0,
-        });
-        self.emit(Inst::new(Op::BrTable, a as u32, idx, 0));
+        let idx = narrow(self.br_tables.len());
+        self.br_tables.push(BrTable { targets: targets.iter().map(|l| l.0).collect(), default: default.0 });
+        self.emit(Inst::new(Op::BrTable, u32::from(a), idx, 0));
     }
 
     pub fn call(&mut self, f: u32, base: u16) {
-        self.emit(Inst::new(Op::Call, f, base as u32, 0));
+        self.emit(Inst::new(Op::Call, f, u32::from(base), 0));
     }
     pub fn call_indirect(&mut self, type_idx: u32, a: u16, base: u16) {
-        self.emit(Inst::new(Op::CallIndirect, type_idx, a as u32, base as u32));
+        self.emit(Inst::new(Op::CallIndirect, type_idx, u32::from(a), u32::from(base)));
     }
     pub fn ret(&mut self, base: u16) {
-        self.emit(Inst::new(Op::Ret, base as u32, 0, 0));
+        self.emit(Inst::new(Op::Ret, u32::from(base), 0, 0));
     }
     pub fn yield_(&mut self) {
         self.emit(Inst::new(Op::Yield, 0, 0, 0));
@@ -254,15 +245,30 @@ impl FunctionBuilder {
             return Err(e);
         }
         let labels = self.labels;
-        let lookup = |id: u32| -> Result<u32, BuildError> {
-            labels.get(id as usize).copied().flatten().ok_or(BuildError::UnboundLabel)
-        };
+        let lookup = |id: u32| -> Result<u32, BuildError> { labels.get(index(id)).copied().flatten().ok_or(BuildError::UnboundLabel) };
         let mut code = self.code;
         for inst in &mut code {
             match inst.op.shape() {
                 Shape::Jmp => inst.a = lookup(inst.a)?,
                 Shape::Br => inst.b = lookup(inst.b)?,
-                _ => {}
+                Shape::None
+                | Shape::D
+                | Shape::DA
+                | Shape::DAB
+                | Shape::ConstI32
+                | Shape::ConstI64
+                | Shape::ConstF32
+                | Shape::ConstF64
+                | Shape::Select
+                | Shape::Load
+                | Shape::Store
+                | Shape::ABC
+                | Shape::GlobalGet
+                | Shape::GlobalSet
+                | Shape::BrTable
+                | Shape::Call
+                | Shape::CallIndirect
+                | Shape::Ret => {}
             }
         }
         let mut br_tables = self.br_tables;
@@ -308,7 +314,7 @@ impl ModuleBuilder {
         if let Some(&i) = self.type_ids.get(&ty) {
             return i;
         }
-        let i = self.types.len() as u32;
+        let i = narrow(self.types.len());
         self.type_ids.insert(ty.clone(), i);
         self.types.push(ty);
         i
@@ -320,26 +326,20 @@ impl ModuleBuilder {
             self.errors.push(BuildError::ImportAfterFunction);
         }
         let type_idx = self.add_type(ty);
-        self.imports.push(Import {
-            namespace: namespace.to_string(),
-            name: name.to_string(),
-            type_idx,
-        });
-        (self.imports.len() - 1) as u32
+        self.imports.push(Import { namespace: namespace.to_string(), name: name.to_string(), type_idx });
+        narrow(self.imports.len().saturating_sub(1))
     }
 
     /// Declares a function without a body; returns its function index.
     pub fn declare_func(&mut self, ty: FuncType) -> u32 {
         let type_idx = self.add_type(ty);
         self.funcs.push((type_idx, None));
-        (self.imports.len() + self.funcs.len() - 1) as u32
+        narrow(self.imports.len().saturating_add(self.funcs.len()).saturating_sub(1))
     }
 
     /// Supplies the body for a declared function.
     pub fn define(&mut self, func: u32, body: FunctionBuilder) {
-        let slot = (func as usize)
-            .checked_sub(self.imports.len())
-            .and_then(|i| self.funcs.get_mut(i));
+        let slot = index(func).checked_sub(self.imports.len()).and_then(|i| self.funcs.get_mut(i));
         match slot {
             Some(s) => s.1 = Some(body),
             None => self.errors.push(BuildError::UndefinedFunction(func)),
@@ -367,10 +367,10 @@ impl ModuleBuilder {
     pub fn event_ref(&mut self, namespace: &str, name: &str, payload: Option<(&str, u32)>) -> u32 {
         let payload = payload.map(|(s, n)| (s.to_string(), n));
         if let Some(i) = self.events.iter().position(|e| e.namespace == namespace && e.name == name && e.payload == payload) {
-            return i as u32;
+            return narrow(i);
         }
         self.events.push(EventRef { namespace: namespace.to_string(), name: name.to_string(), payload });
-        (self.events.len() - 1) as u32
+        narrow(self.events.len().saturating_sub(1))
     }
 
     pub fn add_func(&mut self, ty: FuncType, body: FunctionBuilder) -> u32 {
@@ -385,15 +385,15 @@ impl ModuleBuilder {
 
     pub fn global(&mut self, ty: ValType, mutable: bool, init: u64) -> u32 {
         self.globals.push(Global { ty, mutable, init });
-        (self.globals.len() - 1) as u32
+        narrow(self.globals.len().saturating_sub(1))
     }
 
     /// Adds an i32 global; the init bits are `v as u32` zero-extended.
     pub fn global_i32(&mut self, mutable: bool, v: i32) -> u32 {
-        self.global(ValType::I32, mutable, u64::from(v as u32))
+        self.global(ValType::I32, mutable, u64::from(v.cast_unsigned()))
     }
     pub fn global_i64(&mut self, mutable: bool, v: i64) -> u32 {
-        self.global(ValType::I64, mutable, v as u64)
+        self.global(ValType::I64, mutable, v.cast_unsigned())
     }
     pub fn global_f32(&mut self, mutable: bool, v: f32) -> u32 {
         self.global(ValType::F32, mutable, u64::from(v.to_bits()))
@@ -423,7 +423,7 @@ impl ModuleBuilder {
     }
 
     pub fn reg_name(&mut self, func: u32, reg: u16, name: &str) {
-        self.reg_names.push((func, reg as u32, name.to_string()));
+        self.reg_names.push((func, u32::from(reg), name.to_string()));
     }
 
     /// Registers a source file name; returns its id for `FunctionBuilder::loc`.
@@ -431,7 +431,7 @@ impl ModuleBuilder {
         if let Some(&i) = self.file_ids.get(name) {
             return i;
         }
-        let i = self.files.len() as u32;
+        let i = narrow(self.files.len());
         self.file_ids.insert(name.to_string(), i);
         self.files.push(name.to_string());
         i
@@ -447,11 +447,11 @@ impl ModuleBuilder {
         if let Some(e) = self.errors.into_iter().next() {
             return Err(LoadError::Build(e));
         }
-        let nimports = self.imports.len() as u32;
+        let nimports = narrow(self.imports.len());
         let mut functions = Vec::with_capacity(self.funcs.len());
         let mut line_funcs = Vec::new();
         for (i, (type_idx, body)) in self.funcs.into_iter().enumerate() {
-            let func_index = nimports + i as u32;
+            let func_index = nimports.saturating_add(narrow(i));
             let body = body.ok_or(LoadError::Build(BuildError::UndefinedFunction(func_index)))?;
             let (f, lines) = body.resolve(type_idx).map_err(LoadError::Build)?;
             if !lines.is_empty() {
@@ -484,6 +484,8 @@ impl ModuleBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     fn unit() -> FuncType {
         FuncType::default()
@@ -537,10 +539,7 @@ mod tests {
         f.ret(0);
         let mut m = ModuleBuilder::new();
         m.add_func(unit(), f);
-        assert_eq!(
-            m.finish_unverified().unwrap_err(),
-            LoadError::Build(BuildError::TooManyRegisters)
-        );
+        assert_eq!(m.finish_unverified().unwrap_err(), LoadError::Build(BuildError::TooManyRegisters));
     }
 
     #[test]
@@ -609,10 +608,7 @@ mod tests {
         f.ret(0);
         m.add_func(unit(), f);
         m.import("env", "x", unit());
-        assert_eq!(
-            m.finish_unverified().unwrap_err(),
-            LoadError::Build(BuildError::ImportAfterFunction)
-        );
+        assert_eq!(m.finish_unverified().unwrap_err(), LoadError::Build(BuildError::ImportAfterFunction));
     }
 
     #[test]
@@ -622,10 +618,7 @@ mod tests {
         f.op3(Op::I32Load, 0, 1, 2);
         f.ret(0);
         m.add_func(unit(), f);
-        assert_eq!(
-            m.finish_unverified().unwrap_err(),
-            LoadError::Build(BuildError::WrongShape(Op::I32Load))
-        );
+        assert_eq!(m.finish_unverified().unwrap_err(), LoadError::Build(BuildError::WrongShape(Op::I32Load)));
     }
 
     #[test]
@@ -641,10 +634,7 @@ mod tests {
         m.import("a", "b", unit());
         let f = m.declare_func(unit());
         assert_eq!(f, 1);
-        assert_eq!(
-            m.finish_unverified().unwrap_err(),
-            LoadError::Build(BuildError::UndefinedFunction(1))
-        );
+        assert_eq!(m.finish_unverified().unwrap_err(), LoadError::Build(BuildError::UndefinedFunction(1)));
     }
 
     #[test]
@@ -667,9 +657,6 @@ mod tests {
         f.bind(l);
         f.ret(0);
         m.add_func(unit(), f);
-        assert_eq!(
-            m.finish_unverified().unwrap_err(),
-            LoadError::Build(BuildError::LabelBoundTwice)
-        );
+        assert_eq!(m.finish_unverified().unwrap_err(), LoadError::Build(BuildError::LabelBoundTwice));
     }
 }

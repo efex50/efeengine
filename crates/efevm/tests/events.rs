@@ -1,6 +1,8 @@
 //! Typed script events (E8.13): `EventDesc` in the registry and the API index (format
 //! version 2), section 14 `events` (SPEC.md 9.3) and the link check of event references.
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 mod common;
 use efevm::binary::{decode, encode};
 use efevm::*;
@@ -107,10 +109,7 @@ fn registry_event_rules() {
     assert_eq!((e.owner.as_str(), e.payload.as_deref()), ("game", Some("Score")));
     assert_eq!(r.events().map(EventDesc::qualified).collect::<Vec<_>>(), ["game.reset", "game.score_changed", "game.ui.z"]);
     let reg = |r: &mut HostRegistry<()>, e: EventDesc| r.register_event(e);
-    assert_eq!(
-        reg(&mut r, EventDesc::new("nope", "x").doc("d")),
-        Err(RegistryError::UnknownEventNamespace { event: "nope.x".into() })
-    );
+    assert_eq!(reg(&mut r, EventDesc::new("nope", "x").doc("d")), Err(RegistryError::UnknownEventNamespace { event: "nope.x".into() }));
     assert_eq!(reg(&mut r, EventDesc::new("game", "1x").doc("d")), Err(RegistryError::InvalidEventName { event: "game.1x".into() }));
     assert_eq!(reg(&mut r, EventDesc::new("game", "x").doc(" \n")), Err(RegistryError::EmptyEventDoc { event: "game.x".into() }));
     assert_eq!(
@@ -120,14 +119,8 @@ fn registry_event_rules() {
     assert_eq!(reg(&mut r, EventDesc::new("game", "reset").doc("d")), Err(RegistryError::DuplicateEvent { event: "game.reset".into() }));
     // An event and a function may not share a full name, in either order.
     assert_eq!(reg(&mut r, EventDesc::new("game", "add").doc("d")), Err(RegistryError::EventFunctionClash { name: "game.add".into() }));
-    assert_eq!(
-        r.register(HostFn::new("game", "reset").doc("x"), ok),
-        Err(RegistryError::EventFunctionClash { name: "game.reset".into() })
-    );
-    assert_eq!(
-        r.replace(HostFn::new("game", "reset").doc("x"), ok),
-        Err(RegistryError::EventFunctionClash { name: "game.reset".into() })
-    );
+    assert_eq!(r.register(HostFn::new("game", "reset").doc("x"), ok), Err(RegistryError::EventFunctionClash { name: "game.reset".into() }));
+    assert_eq!(r.replace(HostFn::new("game", "reset").doc("x"), ok), Err(RegistryError::EventFunctionClash { name: "game.reset".into() }));
     // replace_event
     assert_eq!(r.replace_event(EventDesc::new("game", "nope").doc("d")), Err(RegistryError::NoSuchEvent { event: "game.nope".into() }));
     r.replace_event(EventDesc::new("game", "reset").doc("Reset again.").payload("Score")).unwrap();
@@ -152,10 +145,7 @@ fn unregister_owner_removes_events_and_guards_payload_structs() {
     r.register_event(EventDesc::new("modx", "uses_game").payload("Score").doc("Uses a game struct.")).unwrap();
     // A game event carrying the mod's struct blocks the unload.
     r.register_event(EventDesc::new("game", "looted").payload("ModLoot").doc("Looted.")).unwrap();
-    assert_eq!(
-        r.unregister_owner("modx"),
-        Err(RegistryError::StructInUseByEvent { name: "ModLoot".into(), event: "game.looted".into() })
-    );
+    assert_eq!(r.unregister_owner("modx"), Err(RegistryError::StructInUseByEvent { name: "ModLoot".into(), event: "game.looted".into() }));
     assert!(r.event("modx", "found").is_some());
     // Drop the blocker, then the mod unloads: namespace + 2 events + 1 struct.
     r.replace_event(EventDesc::new("game", "looted").doc("Looted.")).unwrap();
@@ -293,18 +283,7 @@ fn section_14_round_trip_and_layout() {
     assert_eq!(m.data().events[0].payload_size(), 8);
     assert_eq!(m.data().events[1].payload_size(), 0);
     assert_eq!(m.data().events[0].qualified(), "game.score_changed");
-    let payload = [
-        &[2u8][..],
-        &st("game"),
-        &st("score_changed"),
-        &[1],
-        &st("Score"),
-        &uleb(8),
-        &st("game"),
-        &st("reset"),
-        &[0],
-    ]
-    .concat();
+    let payload = [&[2u8][..], &st("game"), &st("score_changed"), &[1], &st("Score"), &uleb(8), &st("game"), &st("reset"), &[0]].concat();
     assert_eq!(m.encode(), section14(&payload));
     assert_eq!(Module::decode(&section14(&payload)).unwrap().data(), m.data());
     // No events: no section.
@@ -361,10 +340,7 @@ fn section_14_verifier_rules() {
     };
     assert!(Module::new(many(1024)).is_ok());
     assert_eq!(events_error(many(1025)), ("events".into(), "1025 event references, at most 1024".into()));
-    assert_eq!(
-        VerifyError::Events { what: "events".into(), reason: "r".into() }.to_string(),
-        "events: events: r"
-    );
+    assert_eq!(VerifyError::Events { what: "events".into(), reason: "r".into() }.to_string(), "events: events: r");
 }
 
 #[test]
@@ -376,7 +352,7 @@ fn section_14_decode_errors() {
     p[5] = 2;
     assert_eq!(decode_err(&section14(&p)), DecodeError::BadFlag(2));
     // Every strict prefix fails.
-    for n in 0..good.len() {
+    for n in (0..good.len()).step_by(if cfg!(miri) { 37 } else { 1 }) {
         let e = decode_err(&section14(&good[..n]));
         assert!(matches!(e, DecodeError::UnexpectedEnd | DecodeError::CountTooLarge), "prefix {n}: {e:?}");
     }
@@ -416,7 +392,7 @@ fn mutated_section_14_never_panics() {
         x
     };
     let imports = registry().imports();
-    for _ in 0..20_000 {
+    for _ in 0..if cfg!(miri) { 100 } else { 20_000 } {
         let mut b = seed.clone();
         for _ in 0..1 + next() % 3 {
             let i = (next() as usize) % b.len();

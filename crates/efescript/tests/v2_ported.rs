@@ -42,20 +42,14 @@ fn legacy_formats_exit_2_with_a_message() {
         assert_eq!(o.status.code(), Some(2), "{name}");
         assert!(o.stdout.is_empty());
         let err = String::from_utf8_lossy(&o.stderr);
-        assert!(
-            err.contains("the legacy .efe/.efec format was removed; use .efa (see docs/efa-syntax.md)"),
-            "stderr: {err}"
-        );
+        assert!(err.contains("the legacy .efe/.efec format was removed; use .efa (see docs/efa-syntax.md)"), "stderr: {err}");
     }
 }
 
 // ---- write_file.efa (create_e): std.fs with a temp root ----
 
 fn temp_root(tag: &str) -> std::path::PathBuf {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let dir = std::env::temp_dir().join(format!("efescript-write-file-{tag}-{}-{nanos}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     dir

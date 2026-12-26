@@ -38,38 +38,18 @@ impl Time {
     ///
     /// If `fixed_dt <= 0.0`, is NaN, or is infinite, falls back to [`DEFAULT_FIXED_DT`].
     pub fn new(fixed_dt: f64) -> Self {
-        let fixed_dt = if fixed_dt > 0.0 && fixed_dt.is_finite() {
-            fixed_dt
-        } else {
-            DEFAULT_FIXED_DT
-        };
-        Self {
-            delta: 0.0,
-            fixed_dt,
-            elapsed: 0.0,
-            frame: 0,
-            accumulator: 0.0,
-            last_now: None,
-            in_fixed: false,
-        }
+        let fixed_dt = if fixed_dt > 0.0 && fixed_dt.is_finite() { fixed_dt } else { DEFAULT_FIXED_DT };
+        Self { delta: 0.0, fixed_dt, elapsed: 0.0, frame: 0, accumulator: 0.0, last_now: None, in_fixed: false }
     }
 
     /// Frame delta in seconds (clamped to [`MAX_DELTA`]). Inside FixedUpdate it equals [`fixed_delta()`](Self::fixed_delta).
     pub fn delta(&self) -> f32 {
-        if self.in_fixed {
-            self.fixed_delta()
-        } else {
-            self.delta as f32
-        }
+        if self.in_fixed { self.fixed_delta() } else { self.delta as f32 }
     }
 
     /// Frame delta in seconds as `f64` (clamped to [`MAX_DELTA`]). Inside FixedUpdate it equals [`fixed_delta_f64()`](Self::fixed_delta_f64).
     pub fn delta_f64(&self) -> f64 {
-        if self.in_fixed {
-            self.fixed_delta_f64()
-        } else {
-            self.delta
-        }
+        if self.in_fixed { self.fixed_delta_f64() } else { self.delta }
     }
 
     /// Fixed time step in seconds as `f32`.
@@ -123,11 +103,7 @@ impl Time {
     pub fn advance(&mut self, now_secs: f64) -> u32 {
         let delta = if let Some(last) = self.last_now {
             self.frame += 1;
-            if !now_secs.is_finite() || now_secs < last {
-                0.0
-            } else {
-                now_secs - last
-            }
+            if !now_secs.is_finite() || now_secs < last { 0.0 } else { now_secs - last }
         } else {
             0.0
         };
@@ -138,13 +114,7 @@ impl Time {
             self.last_now = Some(0.0);
         }
 
-        let clamped_delta = if delta > MAX_DELTA {
-            MAX_DELTA
-        } else if delta < 0.0 {
-            0.0
-        } else {
-            delta
-        };
+        let clamped_delta = delta.clamp(0.0, MAX_DELTA);
 
         self.delta = clamped_delta;
         self.elapsed += clamped_delta;
@@ -176,11 +146,7 @@ impl Time {
     ///
     /// If `fixed_dt <= 0.0`, is NaN, or is infinite, falls back to [`DEFAULT_FIXED_DT`].
     pub fn set_fixed_delta(&mut self, fixed_dt: f64) {
-        self.fixed_dt = if fixed_dt > 0.0 && fixed_dt.is_finite() {
-            fixed_dt
-        } else {
-            DEFAULT_FIXED_DT
-        };
+        self.fixed_dt = if fixed_dt > 0.0 && fixed_dt.is_finite() { fixed_dt } else { DEFAULT_FIXED_DT };
     }
 }
 
@@ -240,7 +206,7 @@ mod tests {
         assert_eq!(steps, 8);
 
         let alpha = time.alpha();
-        assert!(alpha >= 0.0 && alpha < 1.0, "alpha {alpha} not in [0, 1)");
+        assert!((0.0..1.0).contains(&alpha), "alpha {alpha} not in [0, 1)");
     }
 
     #[test]

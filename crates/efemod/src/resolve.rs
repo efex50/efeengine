@@ -79,40 +79,39 @@ pub fn resolve(candidates: &[Candidate<'_>], loaded: &[(&str, &Version)]) -> Res
 
     // 1. Duplicate ids, then missing and mismatched dependencies.
     let mut problem: Vec<Option<ResolveProblem>> = vec![None; n];
-    for (i, c) in candidates.iter().enumerate() {
+    for (slot, c) in problem.iter_mut().zip(candidates) {
         let shared = by_id.get(c.id).is_some_and(|ix| ix.len() > 1);
-        if shared || is_loaded(c.id) {
-            problem[i] = Some(ResolveProblem::DuplicateId { id: c.id.to_owned() });
-            continue;
-        }
-        problem[i] = c
-            .dependencies
-            .iter()
-            .find_map(|dep| check_dep(dep, candidates, &by_id, loaded));
+        *slot = if shared || is_loaded(c.id) {
+            Some(ResolveProblem::DuplicateId { id: c.id.to_owned() })
+        } else {
+            c.dependencies.iter().find_map(|dep| check_dep(dep, candidates, &by_id, loaded))
+        };
     }
 
     // Dependency edges between candidates: only to a unique candidate of the set that is
     // not already loaded (a loaded package satisfies the dependency by itself).
     let mut edges: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for (i, c) in candidates.iter().enumerate() {
+    for (out, c) in edges.iter_mut().zip(candidates) {
         for dep in c.dependencies {
             if is_loaded(dep.id.as_str()) {
                 continue;
             }
             if let Some([j]) = by_id.get(dep.id.as_str()).map(Vec::as_slice)
-                && !edges[i].contains(j) {
-                    edges[i].push(*j);
-                }
+                && !out.contains(j)
+            {
+                out.push(*j);
+            }
         }
     }
 
     // 2. Cycles, for candidates without a problem of their own.
     for (i, slot) in problem.iter_mut().enumerate() {
         if slot.is_none()
-            && let Some(cycle) = cycle_through(i, &edges) {
-                let path = cycle.iter().map(|&j| candidates[j].id.to_owned()).collect();
-                *slot = Some(ResolveProblem::Cycle { path });
-            }
+            && let Some(cycle) = cycle_through(i, &edges)
+        {
+            let path = cycle.iter().filter_map(|&j| candidates.get(j)).map(|c| c.id.to_owned()).collect();
+            *slot = Some(ResolveProblem::Cycle { path });
+        }
     }
 
     // 3. Failed dependencies, transitively. Each round uses the failures of the previous
@@ -120,16 +119,15 @@ pub fn resolve(candidates: &[Candidate<'_>], loaded: &[(&str, &Version)]) -> Res
     loop {
         let failed: Vec<bool> = problem.iter().map(Option::is_some).collect();
         let mut newly = Vec::new();
-        for (i, c) in candidates.iter().enumerate() {
-            if failed[i] {
+        for (i, (c, &done)) in candidates.iter().zip(&failed).enumerate() {
+            if done {
                 continue;
             }
-            let hit = c.dependencies.iter().find(|dep| {
-                !is_loaded(dep.id.as_str())
-                    && by_id
-                        .get(dep.id.as_str())
-                        .is_some_and(|ix| ix.iter().any(|&j| failed[j]))
-            });
+            let has_failed = |j: &usize| failed.get(*j) == Some(&true);
+            let hit = c
+                .dependencies
+                .iter()
+                .find(|dep| !is_loaded(dep.id.as_str()) && by_id.get(dep.id.as_str()).is_some_and(|ix| ix.iter().any(has_failed)));
             if let Some(dep) = hit {
                 newly.push((i, dep.id.clone()));
             }
@@ -138,7 +136,9 @@ pub fn resolve(candidates: &[Candidate<'_>], loaded: &[(&str, &Version)]) -> Res
             break;
         }
         for (i, dep) in newly {
-            problem[i] = Some(ResolveProblem::DependencyFailed { dep });
+            if let Some(slot) = problem.get_mut(i) {
+                *slot = Some(ResolveProblem::DependencyFailed { dep });
+            }
         }
     }
 
@@ -146,33 +146,37 @@ pub fn resolve(candidates: &[Candidate<'_>], loaded: &[(&str, &Version)]) -> Res
     let ok: Vec<bool> = problem.iter().map(Option::is_none).collect();
     let mut indegree = vec![0usize; n];
     let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for i in (0..n).filter(|&i| ok[i]) {
-        indegree[i] = edges[i].len();
-        for &j in &edges[i] {
-            dependents[j].push(i);
+    for (i, ((degree, out), _)) in indegree.iter_mut().zip(&edges).zip(&ok).enumerate().filter(|(_, (_, ok))| **ok) {
+        *degree = out.len();
+        for &j in out {
+            if let Some(d) = dependents.get_mut(j) {
+                d.push(i);
+            }
         }
     }
-    let mut ready: BTreeSet<(&str, usize)> = (0..n)
-        .filter(|&i| ok[i] && indegree[i] == 0)
-        .map(|i| (candidates[i].id, i))
+    let mut ready: BTreeSet<(&str, usize)> = candidates
+        .iter()
+        .zip(&indegree)
+        .zip(&ok)
+        .enumerate()
+        .filter(|(_, ((_, d), ok))| **ok && **d == 0)
+        .map(|(i, ((c, _), _))| (c.id, i))
         .collect();
     let mut order = Vec::new();
     while let Some((_, i)) = ready.pop_first() {
         order.push(i);
-        for &r in &dependents[i] {
-            indegree[r] -= 1;
-            if indegree[r] == 0 {
-                ready.insert((candidates[r].id, r));
+        for &r in dependents.get(i).into_iter().flatten() {
+            let (Some(degree), Some(c)) = (indegree.get_mut(r), candidates.get(r)) else { continue };
+            // One decrement for each of the `edges[r]` counted above.
+            *degree = degree.saturating_sub(1);
+            if *degree == 0 {
+                ready.insert((c.id, r));
             }
         }
     }
     debug_assert_eq!(order.len(), ok.iter().filter(|&&b| b).count());
 
-    let problems = problem
-        .into_iter()
-        .enumerate()
-        .filter_map(|(i, p)| p.map(|p| (i, p)))
-        .collect();
+    let problems = problem.into_iter().enumerate().filter_map(|(i, p)| p.map(|p| (i, p))).collect();
     Resolution { order, problems }
 }
 
@@ -186,36 +190,24 @@ fn check_dep(
     loaded: &[(&str, &Version)],
 ) -> Option<ResolveProblem> {
     let id = dep.id.as_str();
-    let loaded_versions: Vec<&Version> = loaded
-        .iter()
-        .filter(|(l, _)| *l == id)
-        .map(|(_, v)| *v)
-        .collect();
+    let loaded_versions: Vec<&Version> = loaded.iter().filter(|(l, _)| *l == id).map(|(_, v)| *v).collect();
     if let Some(first) = loaded_versions.first() {
         if loaded_versions.iter().any(|v| dep.req.matches(v)) {
             return None;
         }
-        return Some(ResolveProblem::Version {
-            dep: id.to_owned(),
-            req: dep.req.to_string(),
-            found: first.to_string(),
-        });
+        return Some(ResolveProblem::Version { dep: id.to_owned(), req: dep.req.to_string(), found: first.to_string() });
     }
     match by_id.get(id) {
         None => Some(ResolveProblem::Missing { dep: id.to_owned(), req: dep.req.to_string() }),
-        Some(ix) if ix.len() == 1 => {
-            let found = candidates[ix[0]].version;
-            if dep.req.matches(found) {
-                None
-            } else {
-                Some(ResolveProblem::Version {
-                    dep: id.to_owned(),
-                    req: dep.req.to_string(),
-                    found: found.to_string(),
-                })
-            }
+        Some(ix) => {
+            let [only] = ix.as_slice() else { return None };
+            let found = candidates.get(*only)?.version;
+            (!dep.req.matches(found)).then(|| ResolveProblem::Version {
+                dep: id.to_owned(),
+                req: dep.req.to_string(),
+                found: found.to_string(),
+            })
         }
-        Some(_) => None,
     }
 }
 
@@ -228,14 +220,16 @@ fn cycle_through(start: usize, edges: &[Vec<usize>]) -> Option<Vec<usize>> {
     let mut queue = VecDeque::from([start]);
     let mut closing = None;
     'search: while let Some(u) = queue.pop_front() {
-        for &v in &edges[u] {
+        for &v in edges.get(u).into_iter().flatten() {
             if v == start {
                 closing = Some(u);
                 break 'search;
             }
-            if !visited[v] {
-                visited[v] = true;
-                parent[v] = u;
+            if let (Some(seen), Some(from)) = (visited.get_mut(v), parent.get_mut(v))
+                && !*seen
+            {
+                *seen = true;
+                *from = u;
                 queue.push_back(v);
             }
         }
@@ -244,7 +238,7 @@ fn cycle_through(start: usize, edges: &[Vec<usize>]) -> Option<Vec<usize>> {
     let mut path = vec![last];
     let mut cur = last;
     while cur != start {
-        cur = parent[cur];
+        cur = *parent.get(cur)?;
         path.push(cur);
     }
     path.reverse();

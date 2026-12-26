@@ -12,8 +12,13 @@ Monorepo for the efe game engine.
 | `crates/ui-core` | `efeui-core` | Engine-independent UI model: tree, styles, themes, bindings, diffing |
 | `crates/ui` | `efeengine-ui` | UI for the engine: web DOM, native iced and Draw2D backends, debug menu, in-game editor |
 | `crates/world-ui` | `efeengine-world-ui` | UI panels and billboards anchored in the world |
+| `crates/render3d` | `efeengine-render3d` | Opt-in 3D renderer: GLB models, materials, lights (not in SDL mode) |
 | `crates/audio` | `efeengine-audio` | Opus / Vorbis decoding, mixer, buses and effects; SDL3, web and headless output |
 | `crates/video` | `efeengine-video` | In-game video (WebM with AV1 and Opus / Vorbis) as a texture |
+| `crates/platform` | `efeengine-platform` | The engine's std-like library: files, network, time, threads, environment, processes; native or web |
+| `crates/storage` | `efeengine-storage` | User storage for saved scenes, prefabs, save slots and imported mods |
+| `crates/net-protocol` | `efe-net-protocol` | Multiplayer wire format (codecs and messages) |
+| `crates/multiplayer` | `efeengine-multiplayer` | Multiplayer: replication, prediction, interpolation, rooms; TCP, UDP and WebSocket |
 
 ### Editor and projects
 
@@ -29,7 +34,8 @@ Monorepo for the efe game engine.
 |---|---|---|
 | `crates/efevm` | `efevm` | Bytecode VM for scripts: verified `.efvm` modules, interpreter, fibers, budgets, host registry and API index (`.efapi`); no dependencies |
 | `crates/efevm-jit` | `efevm-jit` | Optional Cranelift JIT backend for `efevm` (native only) |
-| `crates/buke` | `buke` | Compiler of the Büke language ([spec](buke/buke_lang_en.md)) |
+| `crates/buke` | `buke` | Compiler of the Büke language ([spec](buke/buke_lang_en.md), [how to write it](docs/buke/SKILL.md)) |
+| `crates/efevm-aot` | `efevm-aot` | Build-time AOT compiler for `efevm` modules (code for Linux x86-64 only) |
 | `crates/efa` | `efa` | `.efa` assembler, linker and mod-folder builder |
 | `crates/efemod` | `efemod` | `.efmod` mod packages: container, manifest, dependency resolution |
 | `crates/efe-wasm` | `efe-wasm` | Translates `.wasm` modules to `efevm`, for mods in Rust or C |
@@ -46,7 +52,7 @@ Monorepo for the efe game engine.
 
 ## Examples
 
-Each directory under `examples/` is a game or demo with a native binary and a wasm library.
+Each directory under `examples/` is a game or demo. Most have a native binary and a wasm library.
 
 | Example | Shows |
 |---|---|
@@ -54,20 +60,34 @@ Each directory under `examples/` is a game or demo with a native binary and a wa
 | `input_test` | Keyboard, mouse, touch, focus and resize events |
 | `custom_renderer` | Template for a game's own renderer |
 | `multi_window` | Several windows with rendering and UI |
+| `model_viewer` | 3D: models, lights, shadows, sky, an animated figure, orbit camera, a fetched `.glb` |
 | `ui_demo` | `efeengine-ui` widgets |
 | `audio_demo` | Music, effects, buses, positional audio |
 | `video_demo` | `efeengine-video` playback |
 | `editor_demo` | Scenes, prefabs and the editor |
 | `script_demo` | `.efa` scripts, mod folders and WASM mods |
 | `coin_dash` | Small complete game |
+| `coin_dash_3d` | The same game in 3D, for desktop and phone browsers |
 | `coin_dash_scripts` | The same game with its rules in `.efa` |
 | `coin_dash_buke` | The same game in Büke, with mods |
 | `coin_dash_mods` | The same game loading `.efmod` packages |
 | `coin_dash_wasm` | The same game with Rust and C mods through wasm |
 | `ruin_blade` | 2D Metroidvania: combat, shop, audio, world UI |
+| `aot_demo` | A script compiled ahead of time (`aot` feature, Linux x86-64), timed against the interpreter and the JIT |
+| `net_game` | Multiplayer arena: server and clients, TCP, UDP or WebSocket, browser client (see Multiplayer below) |
+| `server_demo` | Dedicated server without a window: prints the world state each second |
 
 The core crate is named `efeengine-core` rather than `core` because a crate called
 `core` would clash with Rust's built-in `core` library.
+
+## What works now
+
+- Native (SDL3) and web builds of the examples. The web build is a PWA with a service worker, a manifest and offline reload.
+- Scripts run in the `efevm` interpreter (`.efa` and Büke). A JIT (`--jit`) is available on native builds, and AOT only on Linux x86-64.
+- Multiplayer: `net_game` runs over TCP, UDP and WebSocket. Its tests pass locally with `cargo test -p efeengine-multiplayer --features websocket` (the WebSocket tests need the feature).
+- Not checked: Safari, Android, iOS, and AOT on Windows and macOS. The in-game editor is work in progress. CI has never run on GitHub for this branch.
+
+The roadmap with the state of each item is in [ROADMAP.md](ROADMAP.md).
 
 ## Branches
 
@@ -89,6 +109,7 @@ run it native or on the web, and whether to run or just build:
 ./build.py run   test_example web    [--release] [--port 8080]
 ./build.py build test_example native|web [--release]
 ./build.py dist  test_example                # web publish folder
+./build.py build test_example android [--release] [--abi ABI] [--podman]  # signed APK (docs/ANDROID.md)
 ./build.py list | check | test | doctor
 ./build.py dev linux|web|windows|<triple>    # rust-analyzer target (.vscode/settings.json)
 ./build.py clean [test_example]
@@ -135,6 +156,24 @@ offline play and adds those headers on hosts that cannot set them (GitHub Pages)
 [docs/PWA_PLAN.md](docs/PWA_PLAN.md) and
 [templates/web/README.md](templates/web/README.md).
 
+## 3D
+
+[docs/RENDER3D.md](docs/RENDER3D.md) is the guide to `efeengine-render3d`: adding the plugin,
+loading models, lights, shadows, sky, animation, limits and what is not supported.
+[examples/model_viewer](examples/model_viewer/README.md) shows all of it.
+
+## Multiplayer
+
+```sh
+cargo run -p net_game --no-default-features --features server --bin net_game_server
+cargo run -p net_game --bin net_game_client -- --connect 127.0.0.1:7777 --name alice
+cargo run -p server_demo                              # headless server, no window
+cargo test -p efeengine-multiplayer
+```
+
+The server takes `--transport tcp,udp,ws`; the browser client and the options are in
+[examples/net_game/README.md](examples/net_game/README.md). Design and open items: [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md).
+
 ## Scripting and the API index
 
 Scripts are written in `.efa` (below) or in [Büke](buke/buke_lang_en.md). The `.efa` assembler turns scripts into `efevm` modules (`.efvm`), and the
@@ -142,6 +181,8 @@ engine runs them in its script system (`crates/core`, `engine::scripting`). Host
 registered in one `HostRegistry`, and that registry is the only way to make a function callable.
 The registry is also written out as the API index, a JSON `.efapi` file. The index is the
 contract between the game, the assembler (`efescript build --api`) and the editor (`efescript lsp --api`).
+Without `--api`, the Büke language server checks ordinary Büke, the prelude (`map`, `filter`, `sorted`)
+and standalone `std.*` namespaces while suppressing cascading unresolved-engine diagnostics.
 
 ```sh
 cargo xtask api-export script_demo                    # writes target/efapi/script_demo.efapi

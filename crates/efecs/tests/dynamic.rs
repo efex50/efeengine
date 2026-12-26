@@ -13,32 +13,14 @@ fn t(n: u32) -> Tick {
 #[test]
 fn register_validates_layout() {
     let mut world = World::new();
-    for bad in [
-        info(4, 0),
-        info(4, 3),
-        info(6, 4),
-        info(8, 8192),
-        info(1 << 40, 1),
-    ] {
-        assert_eq!(
-            world.register_dynamic(1, bad, false),
-            Err(DynamicError::BadLayout)
-        );
+    for bad in [info(4, 0), info(4, 3), info(6, 4), info(8, 8192), info(1 << 40, 1)] {
+        assert_eq!(world.register_dynamic(1, bad, false), Err(DynamicError::BadLayout));
     }
     assert!(world.dynamic_info(1).is_none());
     let id = world.register_dynamic(1, info(8, 4), false).unwrap();
-    assert_eq!(
-        world.register_dynamic(1, info(8, 4), false),
-        Err(DynamicError::AlreadyRegistered(1))
-    );
+    assert_eq!(world.register_dynamic(1, info(8, 4), false), Err(DynamicError::AlreadyRegistered(1)));
     assert_eq!(world.dynamic_info(1), Some((id, info(8, 4))));
-    assert!(matches!(
-        id,
-        ComponentId::Dynamic(DynamicId {
-            id: 1,
-            generation: _
-        })
-    ));
+    assert!(matches!(id, ComponentId::Dynamic(DynamicId { id: 1, generation: _ })));
     // zero-sized and maximal alignment are fine
     world.register_dynamic(2, info(0, 1), false).unwrap();
     world.register_dynamic(3, info(4096, 4096), false).unwrap();
@@ -72,25 +54,10 @@ fn insert_get_remove_replace() {
     assert_eq!(world.get_dynamic(e, 7).unwrap()[0], 100);
 
     // errors
-    assert_eq!(
-        world.insert_dynamic(e, 7, &[1, 2, 3]),
-        Err(DynamicError::WrongSize {
-            expected: 4,
-            got: 3
-        })
-    );
-    assert_eq!(
-        world.insert_dynamic(e, 8, &[]),
-        Err(DynamicError::Unregistered(8))
-    );
-    assert_eq!(
-        world.get_dynamic(e, 8).err(),
-        Some(DynamicError::Unregistered(8))
-    );
-    assert_eq!(
-        world.remove_dynamic(e, 8),
-        Err(DynamicError::Unregistered(8))
-    );
+    assert_eq!(world.insert_dynamic(e, 7, &[1, 2, 3]), Err(DynamicError::WrongSize { expected: 4, got: 3 }));
+    assert_eq!(world.insert_dynamic(e, 8, &[]), Err(DynamicError::Unregistered(8)));
+    assert_eq!(world.get_dynamic(e, 8).err(), Some(DynamicError::Unregistered(8)));
+    assert_eq!(world.remove_dynamic(e, 8), Err(DynamicError::Unregistered(8)));
 
     world.remove_dynamic(e, 7).unwrap();
     assert!(!world.has_dynamic(e, 7));
@@ -99,18 +66,9 @@ fn insert_get_remove_replace() {
     assert_eq!(&*world.get_dynamic(f, 7).unwrap(), &[9, 9, 9, 9]);
 
     world.despawn(e).unwrap();
-    assert_eq!(
-        world.insert_dynamic(e, 7, &[0; 4]),
-        Err(DynamicError::NoSuchEntity)
-    );
-    assert_eq!(
-        world.get_dynamic(e, 7).err(),
-        Some(DynamicError::NoSuchEntity)
-    );
-    assert_eq!(
-        world.remove_dynamic(e, 7),
-        Err(DynamicError::NoSuchEntity)
-    );
+    assert_eq!(world.insert_dynamic(e, 7, &[0; 4]), Err(DynamicError::NoSuchEntity));
+    assert_eq!(world.get_dynamic(e, 7).err(), Some(DynamicError::NoSuchEntity));
+    assert_eq!(world.remove_dynamic(e, 7), Err(DynamicError::NoSuchEntity));
     assert!(!world.has_dynamic(e, 7));
 }
 
@@ -231,11 +189,7 @@ fn mixes_with_rust_components() {
     assert_eq!(*world.get::<&f32>(e).unwrap(), 3.5);
 
     // typed queries only see typed components; the entity still matches
-    let mut seen = world
-        .query::<(Entity, &i32)>()
-        .iter()
-        .map(|(e, &i)| (e, i))
-        .collect::<Vec<_>>();
+    let mut seen = world.query::<(Entity, &i32)>().iter().map(|(e, &i)| (e, i)).collect::<Vec<_>>();
     seen.sort();
     assert_eq!(seen.len(), 2);
     assert!(world.get::<&u64>(e).is_err());
@@ -248,9 +202,7 @@ fn mixes_with_rust_components() {
     assert!(world.entity(e).unwrap().has_component(dyn_id));
     assert!(!world.entity(other).unwrap().has_component(dyn_id));
     assert!(world.archetypes().any(|a| a.has_component(dyn_id)));
-    assert!(world
-        .archetypes()
-        .any(|a| a.component_types().any(|c| c == dyn_id)));
+    assert!(world.archetypes().any(|a| a.component_types().any(|c| c == dyn_id)));
 
     // despawn drops the Rust components
     assert_eq!(Arc::strong_count(&marker), 2);
@@ -310,10 +262,7 @@ fn query_dynamic_is_ordered_and_deterministic() {
     // identical op sequences give identical results
     let (world2, es2) = build();
     assert_eq!(es, es2);
-    assert_eq!(
-        world2.query_dynamic(&[2]).collect::<Vec<_>>(),
-        world.query_dynamic(&[2]).collect::<Vec<_>>()
-    );
+    assert_eq!(world2.query_dynamic(&[2]).collect::<Vec<_>>(), world.query_dynamic(&[2]).collect::<Vec<_>>());
 }
 
 #[test]
@@ -334,18 +283,11 @@ fn unregister_strips_and_reregister_gets_new_layout() {
     assert!(world.dynamic_info(9).is_none());
     for &e in &es {
         assert!(!world.has_dynamic(e, 9));
-        assert_eq!(
-            world.get_dynamic(e, 9).err(),
-            Some(DynamicError::Unregistered(9))
-        );
+        assert_eq!(world.get_dynamic(e, 9).err(), Some(DynamicError::Unregistered(9)));
         assert!(world.entity(e).unwrap().component_types().all(|c| c != old_id));
     }
     // typed data intact, in the original order
-    let mut vals = world
-        .query::<(Entity, &u32, &u8)>()
-        .iter()
-        .map(|(e, &a, &b)| (e, a, b))
-        .collect::<Vec<_>>();
+    let mut vals = world.query::<(Entity, &u32, &u8)>().iter().map(|(e, &a, &b)| (e, a, b)).collect::<Vec<_>>();
     vals.sort_by_key(|x| x.1);
     assert_eq!(vals.len(), 5);
     for (i, (e, a, b)) in vals.iter().enumerate() {
@@ -353,10 +295,7 @@ fn unregister_strips_and_reregister_gets_new_layout() {
     }
     assert!(world.contains(bare));
     // no entity references old archetypes any more
-    assert!(world
-        .archetypes()
-        .filter(|a| a.has_component(old_id))
-        .all(|a| a.is_empty()));
+    assert!(world.archetypes().filter(|a| a.has_component(old_id)).all(|a| a.is_empty()));
 
     // Re-register the same id with a different, larger layout
     let new_id = world.register_dynamic(9, info(16, 16), false).unwrap();
@@ -364,13 +303,7 @@ fn unregister_strips_and_reregister_gets_new_layout() {
     for &e in &es {
         world.insert_dynamic(e, 9, &[7u8; 16]).unwrap();
     }
-    assert_eq!(
-        world.insert_dynamic(es[0], 9, &[7u8; 4]),
-        Err(DynamicError::WrongSize {
-            expected: 16,
-            got: 4
-        })
-    );
+    assert_eq!(world.insert_dynamic(es[0], 9, &[7u8; 4]), Err(DynamicError::WrongSize { expected: 16, got: 4 }));
     for &e in &es {
         let r = world.get_dynamic(e, 9).unwrap();
         assert_eq!(&*r, &[7u8; 16]);
@@ -378,10 +311,7 @@ fn unregister_strips_and_reregister_gets_new_layout() {
     }
     // new archetypes were created for the new component id; the old, empty ones were not reused
     assert!(world.archetypes().count() > archetypes_before);
-    assert!(world
-        .archetypes()
-        .filter(|a| a.has_component(old_id))
-        .all(|a| a.is_empty()));
+    assert!(world.archetypes().filter(|a| a.has_component(old_id)).all(|a| a.is_empty()));
     assert_eq!(world.query_dynamic(&[9]).count(), 5);
 
     // unregister with nothing to strip
@@ -460,27 +390,12 @@ fn dynamic_ticks() {
     world.insert_dynamic(e, 1, &[0; 4]).unwrap();
     world.insert_dynamic(e, 2, &[0; 4]).unwrap();
     let ticks = |world: &World| world.component_ticks(e, id).unwrap().unwrap();
-    assert_eq!(
-        ticks(&world),
-        ComponentTicks {
-            added: t(2),
-            changed: t(2)
-        }
-    );
+    assert_eq!(ticks(&world), ComponentTicks { added: t(2), changed: t(2) });
     // untracked dynamic component: present, no ticks
-    assert_eq!(
-        world.component_ticks(e, world.dynamic_info(2).unwrap().0),
-        Ok(None)
-    );
+    assert_eq!(world.component_ticks(e, world.dynamic_info(2).unwrap().0), Ok(None));
     world.increment_change_tick(); // 3
     world.insert_dynamic(e, 1, &[1; 4]).unwrap(); // replace
-    assert_eq!(
-        ticks(&world),
-        ComponentTicks {
-            added: t(2),
-            changed: t(3)
-        }
-    );
+    assert_eq!(ticks(&world), ComponentTicks { added: t(2), changed: t(3) });
     world.increment_change_tick(); // 4
     drop(world.get_dynamic(e, 1).unwrap()); // reading does not stamp
     assert_eq!(ticks(&world).changed, t(3));
@@ -493,21 +408,9 @@ fn dynamic_ticks() {
     world.increment_change_tick(); // 5
     world.insert_dynamic(f, 1, &[2; 4]).unwrap();
     world.insert_one(e, 77u32).unwrap();
-    assert_eq!(
-        ticks(&world),
-        ComponentTicks {
-            added: t(2),
-            changed: t(4)
-        }
-    );
+    assert_eq!(ticks(&world), ComponentTicks { added: t(2), changed: t(4) });
     world.despawn(e).unwrap();
-    assert_eq!(
-        world.component_ticks(f, id).unwrap().unwrap(),
-        ComponentTicks {
-            added: t(5),
-            changed: t(5)
-        }
-    );
+    assert_eq!(world.component_ticks(f, id).unwrap().unwrap(), ComponentTicks { added: t(5), changed: t(5) });
 }
 
 #[test]
@@ -520,13 +423,7 @@ fn tracking_enabled_after_registration_retrofits() {
     world.increment_change_tick(); // 3
     assert_eq!(world.component_ticks(e, id), Ok(None));
     world.track_changes_id(id);
-    assert_eq!(
-        world.component_ticks(e, id).unwrap().unwrap(),
-        ComponentTicks {
-            added: t(3),
-            changed: t(3)
-        }
-    );
+    assert_eq!(world.component_ticks(e, id).unwrap().unwrap(), ComponentTicks { added: t(3), changed: t(3) });
     assert_eq!(&*world.get_dynamic(e, 1).unwrap(), &[1, 2]);
 }
 
@@ -588,9 +485,7 @@ fn take_into_world_without_registration_panics() {
 fn many_entities_many_ids() {
     let mut world = World::new();
     for id in 0..5u32 {
-        world
-            .register_dynamic(id, info(8 << id, 8 << id), id % 2 == 0)
-            .unwrap();
+        world.register_dynamic(id, info(8 << id, 8 << id), id % 2 == 0).unwrap();
     }
     let es = (0..40u32).map(|i| world.spawn((i,))).collect::<Vec<_>>();
     for (i, &e) in es.iter().enumerate() {

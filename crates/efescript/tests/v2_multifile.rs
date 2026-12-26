@@ -264,7 +264,14 @@ fn memory_and_scratch_only_in_root_and_one_table() {
 
 #[test]
 fn pub_is_refused_where_it_means_nothing() {
-    for item in ["pub import std.println(i64, i64)", "pub use \"x.efa\"", "pub memory 1", "pub table [main]", "pub scratch 8", "pub provide p() = main, \"d\""] {
+    for item in [
+        "pub import std.println(i64, i64)",
+        "pub use \"x.efa\"",
+        "pub memory 1",
+        "pub table [main]",
+        "pub scratch 8",
+        "pub provide p() = main, \"d\"",
+    ] {
         let text = format!("{item}\nexport fn main() {{\n    ret\n}}\n");
         let d = assemble(&text, "t.efa").unwrap_err().0;
         assert!(d[0].message.starts_with("`pub` is not allowed on"), "{item}: {:?}", d);
@@ -453,7 +460,8 @@ fn index_structs_are_copied_with_their_owner() {
     assert_eq!(names, vec![("Own", ""), ("Transform", "engine")]);
     assert_eq!(iface.struct_desc("Transform").unwrap().component, Some(3));
     // A local struct may not shadow an index struct.
-    let d = assemble_with("struct Transform {\n    a: u8\n}\n", "t.efa", &AsmOptions { api: Some(&ix), ..Default::default() }).unwrap_err().0;
+    let d =
+        assemble_with("struct Transform {\n    a: u8\n}\n", "t.efa", &AsmOptions { api: Some(&ix), ..Default::default() }).unwrap_err().0;
     assert!(d[0].message.contains("same name as a struct of the API index"));
 }
 

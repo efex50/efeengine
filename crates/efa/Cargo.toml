@@ -11,9 +11,19 @@ toml = "1"
 calc = { path = "../calc", default-features = false }
 efe-wasm = { path = "../efe-wasm", optional = true }
 buke = { path = "../buke", optional = true }
+# Same version already used by core/efevm-jit for BKRM v2 module digests.
+blake3 = { version = "1.8.7", default-features = false, features = ["std"], optional = true }
 
 [features]
 default = []
 wasm = ["dep:efe-wasm"]
 # `.buke` mod folders in `build_mod`
-buke = ["dep:buke"]
+buke = ["dep:buke", "dep:blake3"]
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"
+
+[lints.rust]
+unsafe_code = "forbid"

@@ -1,5 +1,6 @@
 //! Linear memory (SPEC.md section 3).
 
+use crate::num::wide;
 use crate::trap::Trap;
 use crate::types::PAGE_SIZE;
 
@@ -17,7 +18,7 @@ impl Memory {
         if min_pages > max_pages {
             return None;
         }
-        let len = usize::try_from((min_pages as u64).checked_mul(PAGE_SIZE)?).ok()?;
+        let len = usize::try_from(u64::from(min_pages).checked_mul(PAGE_SIZE)?).ok()?;
         let mut bytes = Vec::new();
         bytes.try_reserve_exact(len).ok()?;
         bytes.resize(len, 0);
@@ -26,12 +27,12 @@ impl Memory {
 
     /// Current size in pages.
     pub fn size_pages(&self) -> u64 {
-        self.bytes.len() as u64 / PAGE_SIZE
+        wide(self.bytes.len()) / PAGE_SIZE
     }
 
     /// Current size in bytes.
     pub fn len(&self) -> u64 {
-        self.bytes.len() as u64
+        wide(self.bytes.len())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -43,14 +44,14 @@ impl Memory {
     pub fn grow(&mut self, delta_pages: u64) -> Option<u64> {
         let old = self.size_pages();
         let new = old.checked_add(delta_pages)?;
-        if new > self.max_pages as u64 {
+        if new > u64::from(self.max_pages) {
             return None;
         }
         if delta_pages == 0 {
             return Some(old);
         }
         let new_len = usize::try_from(new.checked_mul(PAGE_SIZE)?).ok()?;
-        self.bytes.try_reserve_exact(new_len - self.bytes.len()).ok()?;
+        self.bytes.try_reserve_exact(new_len.saturating_sub(self.bytes.len())).ok()?;
         self.bytes.resize(new_len, 0);
         Some(old)
     }
@@ -59,20 +60,24 @@ impl Memory {
     #[inline]
     fn range(&self, addr: u64, len: u64) -> Result<(usize, usize), Trap> {
         let end = addr.checked_add(len).ok_or(Trap::OutOfBounds)?;
-        if end > self.bytes.len() as u64 {
+        if end > wide(self.bytes.len()) {
             return Err(Trap::OutOfBounds);
         }
-        Ok((addr as usize, end as usize))
+        // Both fit in usize: they do not exceed the length.
+        match (usize::try_from(addr), usize::try_from(end)) {
+            (Ok(start), Ok(end)) => Ok((start, end)),
+            _ => Err(Trap::OutOfBounds),
+        }
     }
 
     pub fn read(&self, addr: u64, buf: &mut [u8]) -> Result<(), Trap> {
-        let (s, e) = self.range(addr, buf.len() as u64)?;
+        let (s, e) = self.range(addr, wide(buf.len()))?;
         buf.copy_from_slice(self.bytes.get(s..e).ok_or(Trap::OutOfBounds)?);
         Ok(())
     }
 
     pub fn write(&mut self, addr: u64, data: &[u8]) -> Result<(), Trap> {
-        let (s, e) = self.range(addr, data.len() as u64)?;
+        let (s, e) = self.range(addr, wide(data.len()))?;
         self.bytes.get_mut(s..e).ok_or(Trap::OutOfBounds)?.copy_from_slice(data);
         Ok(())
     }
@@ -88,19 +93,16 @@ impl Memory {
     /// Loads `N` bytes at `base + off`.
     #[inline]
     pub fn load<const N: usize>(&self, base: u64, off: u32) -> Result<[u8; N], Trap> {
-        let ea = base.checked_add(off as u64).ok_or(Trap::OutOfBounds)?;
-        let (s, e) = self.range(ea, N as u64)?;
-        self.bytes
-            .get(s..e)
-            .and_then(|sl| <[u8; N]>::try_from(sl).ok())
-            .ok_or(Trap::OutOfBounds)
+        let ea = base.checked_add(u64::from(off)).ok_or(Trap::OutOfBounds)?;
+        let (s, e) = self.range(ea, wide(N))?;
+        self.bytes.get(s..e).and_then(|sl| <[u8; N]>::try_from(sl).ok()).ok_or(Trap::OutOfBounds)
     }
 
     /// Stores `N` bytes at `base + off`.
     #[inline]
     pub fn store<const N: usize>(&mut self, base: u64, off: u32, data: [u8; N]) -> Result<(), Trap> {
-        let ea = base.checked_add(off as u64).ok_or(Trap::OutOfBounds)?;
-        let (s, e) = self.range(ea, N as u64)?;
+        let ea = base.checked_add(u64::from(off)).ok_or(Trap::OutOfBounds)?;
+        let (s, e) = self.range(ea, wide(N))?;
         self.bytes.get_mut(s..e).ok_or(Trap::OutOfBounds)?.copy_from_slice(&data);
         Ok(())
     }
@@ -124,6 +126,8 @@ impl Memory {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     #[test]
     fn edges() {

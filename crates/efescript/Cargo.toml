@@ -16,13 +16,21 @@ name = "efescript-runner"
 path = "src/bin/runner.rs"
 
 [dependencies]
+efeengine-shader-build = { path = "../shader-build" }
 efevm = { path = "../efevm" }
 efa = { path = "../efa", features = ["wasm", "buke"] }
 efemod = { path = "../efemod", features = ["write"] }
+buke = { path = "../buke" }
+buke-rt = { path = "../buke-rt" }
 toml = "1"
 lsp-server = "0.10"
 lsp-types = "0.97"
 serde_json = "1.0.154"
+cap-std = "4.0.3"
+
+[target.'cfg(unix)'.dependencies]
+# `O_NONBLOCK` and `ENXIO` for the FIFO handling of `std.fs`.
+rustix = { version = "1.1", features = ["fs"] }
 
 [features]
 default = []
@@ -30,3 +38,14 @@ default = []
 [dev-dependencies]
 # Inspects the .wasm built from the guest example (tests/guest_wasm.rs). Test only.
 wasmparser = "0.245"
+# Parse the generated Rust bindings (tests/hostile_efapi.rs). Test only.
+syn = { version = "2", features = ["full"] }
+quote = "1"
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"
+
+[lints.rust]
+unsafe_code = "forbid"

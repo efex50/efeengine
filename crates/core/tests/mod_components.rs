@@ -1,16 +1,17 @@
 //! Mod-defined (runtime) components: declared in `mod.toml` `[[meta.component]]`, registered as
 //! `mod:<mod>/<Name>`, used by scripts and Rust, removed or migrated on unload and reload,
 //! limited by the grant. Headless; the script cache is off.
+#![cfg(feature = "efa")]
 
 use std::sync::{Arc, Mutex};
 
+use efeengine_core::cache::{CacheConfig, CacheDir};
+use efeengine_core::ecs::{TypeRegistry, entity_to_bits};
 use efeengine_core::efa::asm::MemSource;
 use efeengine_core::efevm::{ApiType, HostFn, HostOk};
-use efeengine_core::prelude::*;
-use efeengine_core::cache::{CacheConfig, CacheDir};
 use efeengine_core::mods::{Grant, LoadError, LoadInput, Loaded, ModError, ModRequest, Reloaded};
-use efeengine_core::scripting::{LogLevel};
-use efeengine_core::ecs::{TypeRegistry, entity_to_bits};
+use efeengine_core::prelude::*;
+use efeengine_core::scripting::LogLevel;
 
 type Reports = Arc<Mutex<Vec<i64>>>;
 
@@ -411,7 +412,8 @@ fn a_rollback_after_a_failed_swap_adopts_the_old_registration_again() {
         "    call engine.world.insert(e, id, buf) -> st\n    ret",
         "    call engine.world.insert(e, id, buf) -> st\n    call engine.input.key_down(hkey, hkey.len) -> st\n    ret",
     );
-    let toml = mod_toml("hp", &health_decl(", { name = \"z\", type = \"u8\" }"), "").replace("[\"test\", \"engine.world\"]", "[\"test\", \"engine.world\", \"engine.input\"]");
+    let toml = mod_toml("hp", &health_decl(", { name = \"z\", type = \"u8\" }"), "")
+        .replace("[\"test\", \"engine.world\"]", "[\"test\", \"engine.world\", \"engine.input\"]");
     let v2 = MemSource::new().with("mod.toml", &toml).with("src/main.efa", &s2);
     let err = mod_err(reload(&mut e, &v2).unwrap_err());
     assert!(matches!(err, ModError::ReloadFailed { restored: true, .. }), "{err:?}");
@@ -436,7 +438,10 @@ fn declaration_errors_fail_the_load() {
     };
     let msg = try_decl(&mut e, "[[meta.component]]\nname = \"Health\"\nfields = [ { name = \"hp\", type = \"f33\" } ]\n");
     assert!(msg.contains("unknown type `f33`") && msg.contains("Health"), "{msg}");
-    let msg = try_decl(&mut e, "[[meta.component]]\nname = \"Health\"\nfields = [ { name = \"hp\", type = \"f32\" }, { name = \"hp\", type = \"u8\" } ]\n");
+    let msg = try_decl(
+        &mut e,
+        "[[meta.component]]\nname = \"Health\"\nfields = [ { name = \"hp\", type = \"f32\" }, { name = \"hp\", type = \"u8\" } ]\n",
+    );
     assert!(msg.contains("duplicate field `hp`"), "{msg}");
     let msg = try_decl(&mut e, "[[meta.component]]\nname = \"Health\"\nfields = []\n");
     assert!(msg.contains("at least one field"), "{msg}");
@@ -470,15 +475,23 @@ fn layout_follows_repr_c_rules() {
 
 #[test]
 fn policy_limits_are_checked_and_a_policy_can_raise_them() {
-    let two = format!("{}{}", health_decl(""), "[[meta.component]]\nname = \"Big\"\nfields = [ { name = \"blob\", type = \"u8\", count = 300 } ]\n");
+    let two = format!(
+        "{}{}",
+        health_decl(""),
+        "[[meta.component]]\nname = \"Big\"\nfields = [ { name = \"blob\", type = \"u8\", count = 300 } ]\n"
+    );
     // defaults: 16 types of 256 bytes: `Big` (300) is too large
     let (mut e, _got) = engine();
     let err = mod_err(load(&mut e, &hp_mod_with(&two, &script())).unwrap_err());
-    assert!(matches!(&err, ModError::Component { component, reason, .. } if component == "Big" && reason.contains("grant allows 256")), "{err:?}");
+    assert!(
+        matches!(&err, ModError::Component { component, reason, .. } if component == "Big" && reason.contains("grant allows 256")),
+        "{err:?}"
+    );
     assert!(e.types().by_name(HEALTH).is_none());
 
     // too many types
-    let many: String = (0..17).map(|i| format!("[[meta.component]]\nname = \"C{i}\"\nfields = [ {{ name = \"a\", type = \"u8\" }} ]\n")).collect();
+    let many: String =
+        (0..17).map(|i| format!("[[meta.component]]\nname = \"C{i}\"\nfields = [ {{ name = \"a\", type = \"u8\" }} ]\n")).collect();
     let err = mod_err(load(&mut e, &hp_mod_with(&many, &script())).unwrap_err());
     assert!(err.to_string().contains("17 component types") && err.to_string().contains("allows 16"), "{err}");
 
@@ -487,7 +500,12 @@ fn policy_limits_are_checked_and_a_policy_can_raise_them() {
     let s = seen.clone();
     let (mut e, _got) = engine_with(Threads::Single, move |r: &ModRequest<'_>| {
         *s.lock().unwrap() = r.components.iter().map(|c| (c.name.clone(), c.size())).collect::<Vec<_>>();
-        Ok(Grant { namespaces: vec!["test".into(), "engine.world".into()], max_component_types: 32, max_component_size: 512, ..Grant::default() })
+        Ok(Grant {
+            namespaces: vec!["test".into(), "engine.world".into()],
+            max_component_types: 32,
+            max_component_size: 512,
+            ..Grant::default()
+        })
     });
     load(&mut e, &hp_mod_with(&two, &script())).unwrap();
     assert_eq!(*seen.lock().unwrap(), [("Health".to_string(), 8), ("Big".to_string(), 300)]);
@@ -520,13 +538,21 @@ fn hot_reload_in_place_with_changed_declarations_is_refused() {
     // same declarations, new code: allowed
     let mut s2 = script();
     s2.push_str("; v2\n");
-    let b2 = efeengine_core::efa::mod_folder::build_mod(&hp_mod_with(&health_decl(""), &s2), Some(&e.api_index()), &[], &Default::default()).unwrap();
+    let b2 =
+        efeengine_core::efa::mod_folder::build_mod(&hp_mod_with(&health_decl(""), &s2), Some(&e.api_index()), &[], &Default::default())
+            .unwrap();
     std::thread::sleep(std::time::Duration::from_millis(300));
     std::fs::write(&path, efeengine_core::efemod::Package::write(&b2.manifest, &b2.module.encode(), &b2.assets).unwrap()).unwrap();
     e.run_frames(20, 0.05);
     assert!(errors(&e).is_empty(), "{:?}", errors(&e));
     // changed declarations: refused, the old version keeps running
-    let b3 = efeengine_core::efa::mod_folder::build_mod(&hp_mod_with(&health_decl(", { name = \"z\", type = \"u8\" }"), &s2), Some(&e.api_index()), &[], &Default::default()).unwrap();
+    let b3 = efeengine_core::efa::mod_folder::build_mod(
+        &hp_mod_with(&health_decl(", { name = \"z\", type = \"u8\" }"), &s2),
+        Some(&e.api_index()),
+        &[],
+        &Default::default(),
+    )
+    .unwrap();
     std::thread::sleep(std::time::Duration::from_millis(300));
     std::fs::write(&path, efeengine_core::efemod::Package::write(&b3.manifest, &b3.module.encode(), &b3.assets).unwrap()).unwrap();
     e.run_frames(20, 0.05);
@@ -564,7 +590,11 @@ export fn frame(dt: f32) {
     ret
 }
 ";
-    let toml = mod_toml("spawner", "[[meta.component]]\nname = \"Tag\"\nfields = [ { name = \"n\", type = \"u32\" }, { name = \"m\", type = \"u32\" } ]\n", "");
+    let toml = mod_toml(
+        "spawner",
+        "[[meta.component]]\nname = \"Tag\"\nfields = [ { name = \"n\", type = \"u32\" }, { name = \"m\", type = \"u32\" } ]\n",
+        "",
+    );
     load(&mut e, &MemSource::new().with("mod.toml", &toml).with("src/main.efa", spawner)).unwrap();
     for i in 0..8 {
         let en = e.world_mut().spawn((Transform::default(),));

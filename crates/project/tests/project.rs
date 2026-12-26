@@ -56,7 +56,11 @@ fn example_and_empty_lists_round_trip() {
         start_scene: "s.ron".into(),
         engine_version: 1,
         scenes: vec![],
+        prefabs: vec![],
         mods: vec![],
+        assets: vec![],
+        pwa: None,
+        android: None,
     };
     let t = write(&p);
     assert!(t.ends_with("</Project>\n"));
@@ -240,4 +244,161 @@ fn find_none_without_project() {
     if find(&std::env::temp_dir()).is_none() {
         assert_eq!(find(&d.join("a")), None);
     }
+}
+
+const PWA_CANON: &str = r##"<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="efeengine/1">
+  <PropertyGroup>
+    <Name>coin_dash</Name>
+    <Package>coin_dash</Package>
+    <Example></Example>
+    <StartScene>scenes/start.ron</StartScene>
+    <EngineVersion>1</EngineVersion>
+  </PropertyGroup>
+
+  <Pwa>
+    <ShortName>Coins &amp; co</ShortName>
+    <Display>standalone</Display>
+    <Orientation>landscape</Orientation>
+    <ThemeColor>#112233</ThemeColor>
+    <BackgroundColor>#abc</BackgroundColor>
+    <Icon>art/icon.png</Icon>
+  </Pwa>
+
+  <ItemGroup>
+    <Scene Include="scenes/start.ron" />
+    <Prefab Include="prefabs/Crate.ron" />
+    <Mod Include="mods/inventory.efmod" />
+    <Asset Include="assets/tiles.png" />
+  </ItemGroup>
+</Project>
+"##;
+
+#[test]
+fn pwa_section_and_prefab_and_asset_items_round_trip() {
+    let p = parse(PWA_CANON).unwrap();
+    let pwa = p.pwa.as_ref().unwrap();
+    assert_eq!(pwa.short_name.as_deref(), Some("Coins & co"));
+    assert_eq!(pwa.display.as_deref(), Some("standalone"));
+    assert_eq!(pwa.orientation.as_deref(), Some("landscape"));
+    assert_eq!(pwa.theme_color.as_deref(), Some("#112233"));
+    assert_eq!(pwa.background_color.as_deref(), Some("#abc"));
+    assert_eq!(pwa.icon.as_deref(), Some("art/icon.png"));
+    assert_eq!(p.prefabs, ["prefabs/Crate.ron"]);
+    assert_eq!(p.assets, ["assets/tiles.png"]);
+    assert_eq!(write(&p), PWA_CANON);
+}
+
+#[test]
+fn an_empty_pwa_section_is_kept() {
+    let p = parse(&with("<Example></Example>").replace("  <ItemGroup>", "  <Pwa />\n\n  <ItemGroup>")).unwrap();
+    assert_eq!(p.pwa, Some(Pwa::default()));
+    assert_eq!(parse(&write(&p)).unwrap(), p);
+}
+
+#[test]
+fn pwa_errors_name_the_problem_and_the_line() {
+    let with_pwa = |body: &str| err(&CANON.replace("  <ItemGroup>", &format!("  <Pwa>\n    {body}\n  </Pwa>\n\n  <ItemGroup>")));
+    for (body, needle) in [
+        ("<Display>window</Display>", "not one of fullscreen"),
+        ("<Orientation>up</Orientation>", "not one of any"),
+        ("<ThemeColor>red</ThemeColor>", "not a color"),
+        ("<BackgroundColor>#12345</BackgroundColor>", "not a color"),
+        ("<Icon>../x.png</Icon>", "`..`"),
+        ("<ShortName></ShortName>", "must not be empty"),
+        ("<ShortName/>", "must not be empty"),
+        ("<Colour>#fff</Colour>", "unknown element <Colour>"),
+        ("<Icon Size=\"1\">a.png</Icon>", "unknown attribute `Size`"),
+        ("<Display>browser</Display><Display>browser</Display>", "appears twice"),
+    ] {
+        let e = with_pwa(body);
+        assert!(e.contains(needle) && e.starts_with("line "), "{body}: {e}");
+    }
+    let twice = CANON.replace("  <ItemGroup>", "  <Pwa></Pwa>\n  <Pwa></Pwa>\n  <ItemGroup>");
+    assert!(err(&twice).contains("<Pwa> appears twice"));
+    assert!(err(&CANON.replace("<Scene Include=\"scenes/level_1.ron\" />", "<Asset Include=\"/etc/x\" />")).contains("absolute"));
+}
+
+#[test]
+fn check_reports_missing_prefabs_assets_and_icon() {
+    let d = tmp("pwa_check");
+    fs::write(d.join("Cargo.toml"), "[package]\nname = \"coin_dash\"\n").unwrap();
+    let issues = check_project(&parse(PWA_CANON).unwrap(), &d);
+    for field in ["Prefab", "Asset", "Icon"] {
+        assert!(issues.iter().any(|i| i.field == field), "{field}: {issues:?}");
+    }
+    let _ = fs::remove_dir_all(&d);
+}
+
+const ANDROID_CANON: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="efeengine/1">
+  <PropertyGroup>
+    <Name>coin_dash</Name>
+    <Package>coin_dash</Package>
+    <Example></Example>
+    <StartScene>scenes/start.ron</StartScene>
+    <EngineVersion>1</EngineVersion>
+  </PropertyGroup>
+
+  <Android>
+    <ApplicationId>com.efe.coindash</ApplicationId>
+    <VersionCode>3</VersionCode>
+    <VersionName>1.2.0</VersionName>
+    <Orientation>landscape</Orientation>
+    <Internet>true</Internet>
+  </Android>
+
+  <ItemGroup>
+    <Scene Include="scenes/start.ron" />
+    <Scene Include="scenes/level_1.ron" />
+    <Mod Include="mods/inventory.efmod" />
+  </ItemGroup>
+</Project>
+"#;
+
+#[test]
+fn android_section_round_trips() {
+    let p = parse(ANDROID_CANON).unwrap();
+    let a = p.android.as_ref().unwrap();
+    assert_eq!(a.application_id.as_deref(), Some("com.efe.coindash"));
+    assert_eq!(a.version_code, Some(3));
+    assert_eq!(a.version_name.as_deref(), Some("1.2.0"));
+    assert_eq!(a.orientation.as_deref(), Some("landscape"));
+    assert_eq!(a.internet, Some(true));
+    assert_eq!(write(&p), ANDROID_CANON);
+    assert_eq!(parse(&write(&p)).unwrap(), p);
+}
+
+#[test]
+fn an_empty_android_section_is_kept() {
+    let p = parse(&CANON.replace("  <ItemGroup>", "  <Android />\n\n  <ItemGroup>")).unwrap();
+    assert_eq!(p.android, Some(Android::default()));
+    assert_eq!(parse(&write(&p)).unwrap(), p);
+}
+
+#[test]
+fn android_errors_name_the_problem_and_the_line() {
+    let with_android =
+        |body: &str| err(&CANON.replace("  <ItemGroup>", &format!("  <Android>\n    {body}\n  </Android>\n\n  <ItemGroup>")));
+    for (body, needle) in [
+        ("<ApplicationId>coindash</ApplicationId>", "valid Android application id"),
+        ("<ApplicationId>com.1bad</ApplicationId>", "valid Android application id"),
+        ("<ApplicationId>com.a-b</ApplicationId>", "valid Android application id"),
+        ("<ApplicationId>com..b</ApplicationId>", "valid Android application id"),
+        ("<VersionCode>0</VersionCode>", "at least 1"),
+        ("<VersionCode>-1</VersionCode>", "positive integer"),
+        ("<VersionCode>+3</VersionCode>", "positive integer"),
+        ("<VersionCode>abc</VersionCode>", "positive integer"),
+        ("<VersionName></VersionName>", "must not be empty"),
+        ("<Orientation>natural</Orientation>", "not one of any"),
+        ("<Internet>yes</Internet>", "true or false"),
+        ("<Unknown>x</Unknown>", "unknown element <Unknown>"),
+        ("<Internet Attr=\"1\">true</Internet>", "unknown attribute `Attr`"),
+        ("<Internet>false</Internet><Internet>true</Internet>", "appears twice"),
+    ] {
+        let e = with_android(body);
+        assert!(e.contains(needle) && e.starts_with("line "), "{body}: {e}");
+    }
+    let twice = CANON.replace("  <ItemGroup>", "  <Android></Android>\n  <Android></Android>\n  <ItemGroup>");
+    assert!(err(&twice).contains("<Android> appears twice"));
 }

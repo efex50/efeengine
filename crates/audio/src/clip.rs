@@ -46,12 +46,7 @@ impl Clips {
     /// and emits `Ready` when the PCM is in place; until then a `Play` streams the encoded clip.
     pub fn add_bytes_with(&mut self, bytes: impl Into<Arc<[u8]>>, mode: ClipMode) -> Result<ClipHandle, AudioError> {
         let bytes: Arc<[u8]> = bytes.into();
-        let decoder = self
-            .custom
-            .iter()
-            .chain(self.builtin.iter())
-            .find(|d| d.probe(&bytes))
-            .ok_or(AudioError::UnknownFormat)?;
+        let decoder = self.custom.iter().chain(self.builtin.iter()).find(|d| d.probe(&bytes)).ok_or(AudioError::UnknownFormat)?;
         let prepared = decoder.prepare(bytes)?;
         let (clip, info): (Arc<dyn PreparedClip>, ClipInfo) = match mode {
             ClipMode::Stream => (prepared.clone(), prepared.info()),

@@ -1,7 +1,11 @@
 use std::collections::BTreeMap;
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 
 use efemod::container;
-use efemod::{check_module, Dependency, Manifest, Package, PackageError, Permissions, ReadLimits, Version};
+use efemod::{
+    Dependency, Manifest, Package, PackageError, Permissions, ReadLimits, ShaderPermissions, Version, check_module, is_shader_ns,
+};
 use efevm::{ApiType, FuncType, FunctionBuilder, Interface, ModuleBuilder, Param, Provide, ValType};
 
 // ---- helpers ------------------------------------------------------------------------
@@ -109,6 +113,7 @@ fn example() -> Manifest {
         namespaces: vec!["engine.log".into(), "engine.world".into()],
         budget: Some(2_000_000),
         memory_pages: Some(64),
+        shader: ShaderPermissions::default(),
     };
     m
 }
@@ -280,9 +285,7 @@ fn rejects_wrong_format() {
 #[test]
 fn rejects_missing_required_keys() {
     for key in ["format", "format_version", "id", "version"] {
-        let t = with(|s| {
-            s.lines().filter(|l| !l.trim_start().starts_with(&format!("\"{key}\""))).collect::<Vec<_>>().join("\n")
-        });
+        let t = with(|s| s.lines().filter(|l| !l.trim_start().starts_with(&format!("\"{key}\""))).collect::<Vec<_>>().join("\n"));
         assert_eq!(man_err(&t), format!("{key}: required"));
     }
     let t = with(|s| s.replace("\"id\": \"core_items\", ", ""));
@@ -507,10 +510,7 @@ fn write_validates_manifest_and_asset_names() {
     for bad in ["../x", "a/../b", "C:x", "a\\b", "", "/abs", "a//b", "dir/", "a\u{1}b"] {
         let mut a = BTreeMap::new();
         a.insert(bad.to_string(), vec![1]);
-        assert!(
-            matches!(Package::write(&manifest(), &module(), &a), Err(PackageError::BadEntryName { .. })),
-            "{bad:?}"
-        );
+        assert!(matches!(Package::write(&manifest(), &module(), &a), Err(PackageError::BadEntryName { .. })), "{bad:?}");
     }
     let mut a = BTreeMap::new();
     a.insert("A.png".to_string(), vec![1]);
@@ -544,10 +544,7 @@ fn bad_manifest_and_module_in_archive() {
 fn undeclared_import_is_listed_sorted() {
     let mb = module_with(&[("engine.world", "x"), ("engine.log", "info"), ("zeta", "f"), ("engine.world", "y")], false);
     let b = archive(&manifest().to_json(), &mb, &[]);
-    assert_eq!(
-        read(&b).unwrap_err(),
-        PackageError::UndeclaredImport { namespaces: vec!["engine.world".into(), "zeta".into()] }
-    );
+    assert_eq!(read(&b).unwrap_err(), PackageError::UndeclaredImport { namespaces: vec!["engine.world".into(), "zeta".into()] });
 }
 
 #[test]
@@ -591,20 +588,104 @@ fn dependency_namespace_import_is_accepted() {
     // Not covered: a sibling id sharing the text prefix.
     let mb = module_with(&[("core_items_extra", "a")], false);
     let module = efevm::Module::decode(&mb).unwrap();
-    assert_eq!(
-        check_module(&m, &module),
-        Err(PackageError::UndeclaredImport { namespaces: vec!["core_items_extra".into()] })
+    assert_eq!(check_module(&m, &module), Err(PackageError::UndeclaredImport { namespaces: vec!["core_items_extra".into()] }));
+}
+
+#[test]
+fn shader_permissions_ops_and_round_trip() {
+    let none = ShaderPermissions::default();
+    assert!(!none.vertex && !none.fragment && !none.compute && !none.loops && !none.any());
+    let frag = ShaderPermissions { fragment: true, ..ShaderPermissions::default() };
+    let loops = ShaderPermissions { loops: true, ..ShaderPermissions::default() };
+    let vf = ShaderPermissions { vertex: true, fragment: true, compute: false, loops: false };
+    let all = ShaderPermissions { vertex: true, fragment: true, compute: true, loops: true };
+    assert!(
+        frag.any()
+            && loops.any()
+            && all.contains(vf)
+            && all.contains(loops)
+            && !vf.contains(all)
+            && !vf.contains(loops)
+            && frag.contains(none)
     );
+    assert_eq!(vf.intersect(ShaderPermissions { fragment: true, compute: true, loops: true, ..none }), frag);
+    assert_eq!(all.intersect(loops), loops);
+    assert_eq!(all.intersect(none), none);
+
+    // JSON parsing and canonical output: all-false group and false flags are omitted so existing bytes stay identical.
+    let t = with(|s| s.replace("\"memory_pages\": 64\n", "\"memory_pages\": 64,\n    \"shader\": { \"fragment\": true }\n"));
+    let m = Manifest::from_json(&t).unwrap();
+    assert_eq!(m.permissions.shader, frag);
+    assert_eq!(m.to_json(), t);
+    assert_eq!(Manifest::from_json(&m.to_json()).unwrap(), m);
+
+    let frag_false_loops =
+        with(|s| s.replace("\"memory_pages\": 64\n", "\"memory_pages\": 64,\n    \"shader\": { \"fragment\": true, \"loops\": false }\n"));
+    assert_eq!(Manifest::from_json(&frag_false_loops).unwrap().to_json(), t);
+
+    let loops_json = with(|s| s.replace("\"memory_pages\": 64\n", "\"memory_pages\": 64,\n    \"shader\": { \"loops\": true }\n"));
+    let m_loops = Manifest::from_json(&loops_json).unwrap();
+    assert_eq!(m_loops.permissions.shader, loops);
+    assert_eq!(m_loops.to_json(), loops_json);
+
+    let all_json = with(|s| {
+        s.replace(
+            "\"memory_pages\": 64\n",
+            "\"memory_pages\": 64,\n    \"shader\": { \"vertex\": true, \"fragment\": true, \"compute\": true, \"loops\": true }\n",
+        )
+    });
+    let m_all = Manifest::from_json(&all_json).unwrap();
+    assert_eq!(m_all.permissions.shader, all);
+    assert_eq!(m_all.to_json(), all_json);
+
+    for empty in ["{}", "{ \"vertex\": false, \"fragment\": false, \"compute\": false, \"loops\": false }"] {
+        let j = with(|s| s.replace("\"memory_pages\": 64\n", &format!("\"memory_pages\": 64,\n    \"shader\": {empty}\n")));
+        let m_empty = Manifest::from_json(&j).unwrap();
+        assert_eq!(m_empty.permissions.shader, none);
+        assert_eq!(m_empty.to_json(), example_text(), "all-false shader group must be omitted: {empty}");
+    }
+}
+
+#[test]
+fn rejects_bad_shader_permissions() {
+    for (bad, prefix) in [
+        ("true", "permissions.shader:"),
+        ("[]", "permissions.shader:"),
+        ("\"fragment\"", "permissions.shader:"),
+        ("{ \"geometry\": true }", "permissions.shader: unknown key"),
+        ("{ \"vertex\": \"yes\" }", "permissions.shader.vertex: must be a boolean"),
+        ("{ \"fragment\": 1 }", "permissions.shader.fragment: must be a boolean"),
+        ("{ \"compute\": null }", "permissions.shader.compute: must be a boolean"),
+        ("{ \"loops\": \"yes\" }", "permissions.shader.loops: must be a boolean"),
+        ("{ \"loops\": 1 }", "permissions.shader.loops: must be a boolean"),
+        ("{ \"fragment\": false, \"fragment\": true }", "not valid JSON:"),
+    ] {
+        let t = with(|s| s.replace("\"memory_pages\": 64\n", &format!("\"memory_pages\": 64,\n    \"shader\": {bad}\n")));
+        let err = man_err(&t);
+        assert!(err.starts_with(prefix), "{bad}: got `{err}`, expected prefix `{prefix}`");
+    }
+}
+
+#[test]
+fn engine_shader_namespace_is_exact_match_only() {
+    assert!(is_shader_ns("engine.shader"));
+    assert!(!is_shader_ns("engine.shaders"));
+    assert!(!is_shader_ns("engine.shader.x"));
+    assert!(!is_shader_ns("engine"));
+
+    let m = Manifest::new("shader_mod", Version::new(1, 0, 0));
+    let ok_mod = efevm::Module::decode(&module_with(&[("engine.shader", "enable")], false)).unwrap();
+    assert!(check_module(&m, &ok_mod).is_ok());
+
+    for bad_ns in ["engine.shaders", "engine.shader.x"] {
+        let bad_mod = efevm::Module::decode(&module_with(&[(bad_ns, "enable")], false)).unwrap();
+        assert_eq!(check_module(&m, &bad_mod), Err(PackageError::UndeclaredImport { namespaces: vec![bad_ns.into()] }));
+    }
 }
 
 #[test]
 fn ignored_entries_are_listed() {
-    let extra: &[(&str, &[u8])] = &[
-        ("assets/a.txt", b"a"),
-        ("__MACOSX/._x", b"junk"),
-        ("README.md", b"hi"),
-        ("assets_not/x", b"y"),
-    ];
+    let extra: &[(&str, &[u8])] = &[("assets/a.txt", b"a"), ("__MACOSX/._x", b"junk"), ("README.md", b"hi"), ("assets_not/x", b"y")];
     let b = archive(&manifest().to_json(), &module(), extra);
     let p = read(&b).unwrap();
     assert_eq!(p.ignored, ["__MACOSX/._x", "README.md", "assets_not/x"]);
@@ -706,7 +787,7 @@ fn never_panics_on_mutated_manifests() {
     let base = example_without_deps().to_json().into_bytes();
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
     let mut ok = 0;
-    for _ in 0..3000 {
+    for _ in 0..if cfg!(miri) { 30 } else { 3000 } {
         let mut t = base.clone();
         mutate(&mut rng, &mut t);
         // Text level (lossy keeps it a &str) and byte level inside a valid archive.
@@ -724,7 +805,7 @@ fn never_panics_on_mutated_manifests() {
 fn never_panics_on_mutated_archives() {
     let valid = Package::write(&example_without_deps(), &module(), &assets()).unwrap();
     let mut rng = Rng(0x1234_5678_9abc_def1);
-    for _ in 0..3000 {
+    for _ in 0..if cfg!(miri) { 30 } else { 3000 } {
         let mut b = valid.clone();
         mutate(&mut rng, &mut b);
         let _ = read(&b);

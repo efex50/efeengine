@@ -1,4 +1,6 @@
 //! Budget, yield, fiber lifecycle, host calls and linking (SPEC sections 7, 10).
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 mod common;
 use common::reg_host;
 use efevm::ValType::I64;
@@ -542,14 +544,8 @@ fn spawn_errors() {
     assert_eq!(inst.spawn("g", &[]).unwrap_err(), SpawnError::NotAFunction);
     assert_eq!(inst.spawn("imp", &[]).unwrap_err(), SpawnError::ImportEntry);
     assert_eq!(inst.spawn_func(host, &[]).unwrap_err(), SpawnError::ImportEntry);
-    assert_eq!(
-        inst.spawn("main", &[]).unwrap_err(),
-        SpawnError::ArgCount { expected: 2, got: 0 }
-    );
-    assert_eq!(
-        inst.spawn("main", &[1, 2, 3]).unwrap_err(),
-        SpawnError::ArgCount { expected: 2, got: 3 }
-    );
+    assert_eq!(inst.spawn("main", &[]).unwrap_err(), SpawnError::ArgCount { expected: 2, got: 0 });
+    assert_eq!(inst.spawn("main", &[1, 2, 3]).unwrap_err(), SpawnError::ArgCount { expected: 2, got: 3 });
     // failed spawns do not consume fiber slots
     for _ in 0..3 {
         inst.spawn("main", &[1, 2]).unwrap();
@@ -741,15 +737,8 @@ fn host_out_of_range_access_gives_out_of_bounds() {
         Ok(HostOk::Continue)
     });
     let mut st = St::default();
-    let cases: [(u64, u64, u64); 7] = [
-        (0, 8, 1),
-        (65528, 8, 1),
-        (65536, 0, 1),
-        (65528, 9, 0),
-        (65536, 1, 0),
-        (u64::MAX, 1, 0),
-        (u64::MAX - 3, 8, 0),
-    ];
+    let cases: [(u64, u64, u64); 7] =
+        [(0, 8, 1), (65528, 8, 1), (65536, 0, 1), (65528, 9, 0), (65536, 1, 0), (u64::MAX, 1, 0), (u64::MAX - 3, 8, 0)];
     for (addr, len, ok) in cases {
         let before = st.errs.len();
         let (e, res) = run_st(&m, &imports.imports(), &mut st, &[addr, len]);
@@ -1011,10 +1000,7 @@ fn link_err(m: &Module, imports: &Imports<()>, limits: Limits) -> LoadError {
 fn link_missing_import() {
     let m = import_module();
     let e = link_err(&m, &Imports::new(), Limits::default());
-    assert_eq!(
-        e,
-        LoadError::Link(LinkError::MissingImport { namespace: "env".into(), name: "f".into() })
-    );
+    assert_eq!(e, LoadError::Link(LinkError::MissingImport { namespace: "env".into(), name: "f".into() }));
     // right name, wrong namespace; right namespace, wrong name
     let mut imp = HostRegistry::<()>::new();
     reg_host(&mut imp, "other", "f", ty(1, 1), |_c, a, r| {
@@ -1034,17 +1020,11 @@ fn link_missing_import() {
 #[test]
 fn link_import_type_mismatch() {
     let m = import_module();
-    let wrong: [(Vec<ValType>, Vec<ValType>); 4] = [
-        (vec![], vec![I64]),
-        (vec![I64, I64], vec![I64]),
-        (vec![I64], vec![]),
-        (vec![ValType::I32], vec![I64]),
-    ];
+    let wrong: [(Vec<ValType>, Vec<ValType>); 4] =
+        [(vec![], vec![I64]), (vec![I64, I64], vec![I64]), (vec![I64], vec![]), (vec![ValType::I32], vec![I64])];
     for (p, r) in wrong {
         let mut imp = HostRegistry::<()>::new();
-        reg_host(&mut imp, "env", "f", FuncType::new(p.clone(), r.clone()), |_c, _a, _r| {
-            Ok(HostOk::Continue)
-        });
+        reg_host(&mut imp, "env", "f", FuncType::new(p.clone(), r.clone()), |_c, _a, _r| Ok(HostOk::Continue));
         assert_eq!(
             link_err(&m, &imp.imports(), Limits::default()),
             LoadError::Link(LinkError::ImportTypeMismatch {
@@ -1094,10 +1074,7 @@ fn link_memory_too_large() {
     mb.export_func("main", id);
     let m = mb.finish().unwrap();
     let lim = Limits { max_memory_pages: 5, ..Limits::default() };
-    assert_eq!(
-        link_err(&m, &Imports::new(), lim),
-        LoadError::Link(LinkError::MemoryTooLarge { min_pages: 10, cap: 5 })
-    );
+    assert_eq!(link_err(&m, &Imports::new(), lim), LoadError::Link(LinkError::MemoryTooLarge { min_pages: 10, cap: 5 }));
     // exactly at the cap is fine
     let lim = Limits { max_memory_pages: 10, ..Limits::default() };
     let inst = common::new_instance(&m, &Imports::<()>::new(), lim).unwrap();

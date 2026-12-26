@@ -100,12 +100,7 @@ pub struct MemoryStream {
 impl MemoryStream {
     /// A trailing partial frame in `samples` is never returned.
     pub fn new(samples: Arc<[f32]>, sample_rate: u32, channels: u16) -> Self {
-        Self {
-            samples,
-            sample_rate,
-            channels: channels.max(1),
-            pos: 0,
-        }
+        Self { samples, sample_rate, channels: channels.max(1), pos: 0 }
     }
 
     fn len_frames(&self) -> usize {
@@ -115,11 +110,7 @@ impl MemoryStream {
 
 impl PcmStream for MemoryStream {
     fn info(&self) -> ClipInfo {
-        ClipInfo {
-            sample_rate: self.sample_rate,
-            channels: self.channels,
-            len_frames: Some(self.len_frames() as u64),
-        }
+        ClipInfo { sample_rate: self.sample_rate, channels: self.channels, len_frames: Some(self.len_frames() as u64) }
     }
 
     fn read(&mut self, out: &mut [f32]) -> Result<ReadStatus, DecodeError> {
@@ -139,9 +130,7 @@ impl PcmStream for MemoryStream {
     }
 
     fn seek(&mut self, frame: u64) -> Result<(), DecodeError> {
-        let frame = usize::try_from(frame)
-            .unwrap_or(usize::MAX)
-            .min(self.len_frames());
+        let frame = usize::try_from(frame).unwrap_or(usize::MAX).min(self.len_frames());
         self.pos = frame * self.channels as usize;
         Ok(())
     }
@@ -177,11 +166,7 @@ pub struct PcmClip {
 
 impl PcmClip {
     pub fn new(samples: Arc<[f32]>, sample_rate: u32, channels: u16) -> Self {
-        Self {
-            samples,
-            sample_rate,
-            channels: channels.max(1),
-        }
+        Self { samples, sample_rate, channels: channels.max(1) }
     }
 }
 
@@ -191,11 +176,7 @@ impl PreparedClip for PcmClip {
     }
 
     fn open(&self) -> Result<Box<dyn PcmStream>, DecodeError> {
-        Ok(Box::new(MemoryStream::new(
-            Arc::clone(&self.samples),
-            self.sample_rate,
-            self.channels,
-        )))
+        Ok(Box::new(MemoryStream::new(Arc::clone(&self.samples), self.sample_rate, self.channels)))
     }
 }
 

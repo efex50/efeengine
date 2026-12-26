@@ -24,7 +24,11 @@ pub enum UiChange {
     Created(WidgetId),
     /// One entry for every node of a removed subtree, children before parents.
     Removed(WidgetId),
-    Moved { id: WidgetId, parent: WidgetId, index: u32 },
+    Moved {
+        id: WidgetId,
+        parent: WidgetId,
+        index: u32,
+    },
     /// Kind data changed: text, label, value, checked, placeholder, image, ...
     Kind(WidgetId),
     Style(WidgetId),

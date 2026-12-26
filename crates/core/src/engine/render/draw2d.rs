@@ -79,8 +79,10 @@ pub enum Blend {
     /// `src * a + dst` (`SDL_BLENDMODE_ADD`).
     Add,
     /// Colour already multiplied by alpha: `src + dst * (1 - a)` (`SDL_BLENDMODE_BLEND_PREMULTIPLIED`).
-    /// For textures or vertex colours stored premultiplied; the sampled texture is straight alpha, so
-    /// premultiply in the vertex colour only when the texture is opaque white or premultiplied itself.
+    /// Both the vertex colour and the texture must be premultiplied (on the sRGB-encoded values,
+    /// as SDL blends them); engine images are straight alpha, so premultiply them before upload.
+    /// A texture rendered on the GPU (attached by a `GpuPrepare` hook) is premultiplied in linear
+    /// space, which wgpu composites as is.
     Premultiplied,
 }
 
@@ -264,7 +266,7 @@ impl DrawList {
     }
 
     fn push(&mut self, state: DrawState, verts: &[Vertex2D], indices: &[u32]) {
-        if indices.is_empty() || indices.len() % 3 != 0 || indices.iter().any(|&i| i as usize >= verts.len()) {
+        if indices.is_empty() || !indices.len().is_multiple_of(3) || indices.iter().any(|&i| i as usize >= verts.len()) {
             return;
         }
         let mergeable = self.commands.last().is_some_and(|c| c.state == state);
@@ -353,8 +355,8 @@ mod tests {
         let mut l = DrawList::new();
         l.line([0.0, 10.0], [4.0, 10.0], 2.0, W);
         let ys: Vec<f32> = l.vertices().iter().map(|v| v.pos[1]).collect();
-        assert_eq!(ys.iter().cloned().fold(f32::MAX, f32::min), 9.0);
-        assert_eq!(ys.iter().cloned().fold(f32::MIN, f32::max), 11.0);
+        assert_eq!(ys.iter().copied().fold(f32::MAX, f32::min), 9.0);
+        assert_eq!(ys.iter().copied().fold(f32::MIN, f32::max), 11.0);
     }
 
     #[test]

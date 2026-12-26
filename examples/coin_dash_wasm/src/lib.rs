@@ -159,21 +159,14 @@ pub fn register_api(engine: &mut Engine) -> Game {
     engine.register::<Coin>().expect("register Coin");
     engine.register::<Patrol>().expect("register Patrol");
     engine.register_struct(coin_spawned_desc()).expect("register CoinSpawned");
-    engine
-        .define_namespace("game", 1, GAME, "Functions and events of the coin_dash_wasm host.")
-        .expect("define namespace game");
+    engine.define_namespace("game", 1, GAME, "Functions and events of the coin_dash_wasm host.").expect("define namespace game");
     engine
         .register_event(
-            EventDesc::new("game", "coin_spawned")
-                .payload("CoinSpawned")
-                .doc("Sent when dash_rust spawns a coin; read by dash_c."),
+            EventDesc::new("game", "coin_spawned").payload("CoinSpawned").doc("Sent when dash_rust spawns a coin; read by dash_c."),
         )
         .expect("register game.coin_spawned");
     engine
-        .register_event(
-            EventDesc::new("game", "patrol_turn")
-                .doc("Sent when an enemy reverses direction in dash_c; read by dash_rust."),
-        )
+        .register_event(EventDesc::new("game", "patrol_turn").doc("Sent when an enemy reverses direction in dash_c; read by dash_rust."))
         .expect("register game.patrol_turn");
 
     let game = Game {
@@ -183,9 +176,7 @@ pub fn register_api(engine: &mut Engine) -> Game {
         lives: Arc::new(AtomicI32::new(START_LIVES)),
         game_over: Arc::default(),
         restart_gen: Arc::default(),
-        autoplay: Arc::new(AtomicBool::new(
-            std::env::var_os("COIN_DASH_AUTOPLAY").is_some_and(|v| !v.is_empty()),
-        )),
+        autoplay: Arc::new(AtomicBool::new(std::env::var_os("COIN_DASH_AUTOPLAY").is_some_and(|v| !v.is_empty()))),
         textures: Arc::default(),
         mod_status: Arc::default(),
         loaded_mods: Arc::default(),
@@ -209,47 +200,32 @@ pub fn register_api(engine: &mut Engine) -> Game {
 
     let s = game.score.clone();
     engine
-        .register_host_fn(
-            HostFn::new("game", "score")
-                .doc("The current score.")
-                .result("total", ApiType::I64),
-            move |_c, _a, r| {
-                r.set_i64(0, s.load(Ordering::Relaxed))?;
-                Ok(HostOk::Continue)
-            },
-        )
+        .register_host_fn(HostFn::new("game", "score").doc("The current score.").result("total", ApiType::I64), move |_c, _a, r| {
+            r.set_i64(0, s.load(Ordering::Relaxed))?;
+            Ok(HostOk::Continue)
+        })
         .expect("register game.score");
 
     let s = game.score.clone();
     engine
-        .register_host_fn(
-            HostFn::new("game", "score_reset").doc("Set the score to 0."),
-            move |_c, _a, _r| {
-                s.store(0, Ordering::Relaxed);
-                Ok(HostOk::Continue)
-            },
-        )
+        .register_host_fn(HostFn::new("game", "score_reset").doc("Set the score to 0."), move |_c, _a, _r| {
+            s.store(0, Ordering::Relaxed);
+            Ok(HostOk::Continue)
+        })
         .expect("register game.score_reset");
 
     let rd = game.round.clone();
     engine
-        .register_host_fn(
-            HostFn::new("game", "round")
-                .doc("The current round number.")
-                .result("round", ApiType::I32),
-            move |_c, _a, r| {
-                r.set_i32(0, rd.load(Ordering::Relaxed))?;
-                Ok(HostOk::Continue)
-            },
-        )
+        .register_host_fn(HostFn::new("game", "round").doc("The current round number.").result("round", ApiType::I32), move |_c, _a, r| {
+            r.set_i32(0, rd.load(Ordering::Relaxed))?;
+            Ok(HostOk::Continue)
+        })
         .expect("register game.round");
 
     let rd = game.round.clone();
     engine
         .register_host_fn(
-            HostFn::new("game", "set_round")
-                .doc("Set the current round number displayed by the HUD.")
-                .param("round", ApiType::I32),
+            HostFn::new("game", "set_round").doc("Set the current round number displayed by the HUD.").param("round", ApiType::I32),
             move |_c, a, _r| {
                 rd.store(a.i32(0)?, Ordering::Relaxed);
                 Ok(HostOk::Continue)
@@ -260,9 +236,7 @@ pub fn register_api(engine: &mut Engine) -> Game {
     let cl = game.coins_left.clone();
     engine
         .register_host_fn(
-            HostFn::new("game", "coins_left")
-                .doc("Coins left in the current round.")
-                .result("count", ApiType::I32),
+            HostFn::new("game", "coins_left").doc("Coins left in the current round.").result("count", ApiType::I32),
             move |_c, _a, r| {
                 r.set_i32(0, cl.load(Ordering::Relaxed))?;
                 Ok(HostOk::Continue)
@@ -273,9 +247,7 @@ pub fn register_api(engine: &mut Engine) -> Game {
     let cl = game.coins_left.clone();
     engine
         .register_host_fn(
-            HostFn::new("game", "set_coins_left")
-                .doc("Set the number of coins left displayed by the HUD.")
-                .param("count", ApiType::I32),
+            HostFn::new("game", "set_coins_left").doc("Set the number of coins left displayed by the HUD.").param("count", ApiType::I32),
             move |_c, a, _r| {
                 cl.store(a.i32(0)?, Ordering::Relaxed);
                 Ok(HostOk::Continue)
@@ -285,23 +257,16 @@ pub fn register_api(engine: &mut Engine) -> Game {
 
     let lv = game.lives.clone();
     engine
-        .register_host_fn(
-            HostFn::new("game", "lives")
-                .doc("Remaining player lives.")
-                .result("lives", ApiType::I32),
-            move |_c, _a, r| {
-                r.set_i32(0, lv.load(Ordering::Relaxed))?;
-                Ok(HostOk::Continue)
-            },
-        )
+        .register_host_fn(HostFn::new("game", "lives").doc("Remaining player lives.").result("lives", ApiType::I32), move |_c, _a, r| {
+            r.set_i32(0, lv.load(Ordering::Relaxed))?;
+            Ok(HostOk::Continue)
+        })
         .expect("register game.lives");
 
     let lv = game.lives.clone();
     engine
         .register_host_fn(
-            HostFn::new("game", "set_lives")
-                .doc("Set remaining player lives displayed by the HUD.")
-                .param("lives", ApiType::I32),
+            HostFn::new("game", "set_lives").doc("Set remaining player lives displayed by the HUD.").param("lives", ApiType::I32),
             move |_c, a, _r| {
                 lv.store(a.i32(0)?, Ordering::Relaxed);
                 Ok(HostOk::Continue)
@@ -312,9 +277,7 @@ pub fn register_api(engine: &mut Engine) -> Game {
     let go = game.game_over.clone();
     engine
         .register_host_fn(
-            HostFn::new("game", "is_game_over")
-                .doc("True when the player has lost all lives.")
-                .result("over", ApiType::Bool),
+            HostFn::new("game", "is_game_over").doc("True when the player has lost all lives.").result("over", ApiType::Bool),
             move |_c, _a, r| {
                 r.set_bool(0, go.load(Ordering::Relaxed))?;
                 Ok(HostOk::Continue)
@@ -325,9 +288,7 @@ pub fn register_api(engine: &mut Engine) -> Game {
     let go = game.game_over.clone();
     engine
         .register_host_fn(
-            HostFn::new("game", "set_game_over")
-                .doc("Mark whether the game-over screen should be shown.")
-                .param("over", ApiType::Bool),
+            HostFn::new("game", "set_game_over").doc("Mark whether the game-over screen should be shown.").param("over", ApiType::Bool),
             move |_c, a, _r| {
                 go.store(a.bool(0)?, Ordering::Relaxed);
                 Ok(HostOk::Continue)
@@ -395,9 +356,7 @@ pub fn register_api(engine: &mut Engine) -> Game {
     let q = game.ui_queue.clone();
     engine
         .register_host_fn(
-            HostFn::new("game", "label_enemy")
-                .doc("Attach a world-space \"Enemy\" label to `enemy`.")
-                .param("enemy", ApiType::Entity),
+            HostFn::new("game", "label_enemy").doc("Attach a world-space \"Enemy\" label to `enemy`.").param("enemy", ApiType::Entity),
             move |_c, a, _r| {
                 if let Some(e) = entity_from_bits(a.entity(0)?) {
                     q.lock().unwrap().enemy_labels.push(e);
@@ -457,12 +416,7 @@ fn drain_world_ui(ctx: &mut Ctx<'_>) {
                 ctx.world,
                 (
                     Anchor2D::entity(e).with_offset(Vec2::new(0.0, -14.0)),
-                    Text2D {
-                        text: "Enemy".into(),
-                        size: 11.0,
-                        color: [1.0, 0.45, 0.45, 1.0],
-                        ..Default::default()
-                    },
+                    Text2D { text: "Enemy".into(), size: 11.0, color: [1.0, 0.45, 0.45, 1.0], ..Default::default() },
                 ),
             );
         }
@@ -472,12 +426,7 @@ fn drain_world_ui(ctx: &mut Ctx<'_>) {
             ctx.world,
             (
                 Anchor2D::point(at).with_offset(Vec2::new(0.0, -10.0)),
-                Text2D {
-                    text: "Scored!".into(),
-                    size: 14.0,
-                    color: [1.0, 0.84, 0.2, 1.0],
-                    bold: true,
-                },
+                Text2D { text: "Scored!".into(), size: 14.0, color: [1.0, 0.84, 0.2, 1.0], bold: true },
                 Floating2D::new(40.0, 0.8),
             ),
         );
@@ -499,15 +448,7 @@ fn grant(ns: &[&str]) -> Grant {
 pub fn mod_policy(r: &ModRequest<'_>) -> Result<Grant, String> {
     match r.manifest.id.as_str() {
         "dash_c" => Ok(grant(&["engine.world", "engine.time", "engine.math", "engine.events", "engine.log", "game"])),
-        "dash_rust" => Ok(grant(&[
-            "engine.world",
-            "engine.input",
-            "engine.random",
-            "engine.time",
-            "engine.events",
-            "engine.log",
-            "game",
-        ])),
+        "dash_rust" => Ok(grant(&["engine.world", "engine.input", "engine.random", "engine.time", "engine.events", "engine.log", "game"])),
         other => Err(format!("unknown mod `{other}`")),
     }
 }
@@ -531,23 +472,9 @@ pub fn parse_c_fallback(toml_text: &str) -> Result<efe_wasm::Fallback, String> {
         provides: mt
             .provides
             .into_iter()
-            .map(|p| efe_wasm::FallbackProvide {
-                name: p.name,
-                export: p.export,
-                doc: p.doc,
-                params: p.params,
-                results: p.results,
-            })
+            .map(|p| efe_wasm::FallbackProvide { name: p.name, export: p.export, doc: p.doc, params: p.params, results: p.results })
             .collect(),
-        events: mt
-            .events
-            .into_iter()
-            .map(|e| efe_wasm::FallbackEvent {
-                name: e.name,
-                payload: e.payload,
-                doc: e.doc,
-            })
-            .collect(),
+        events: mt.events.into_iter().map(|e| efe_wasm::FallbackEvent { name: e.name, payload: e.payload, doc: e.doc }).collect(),
         scratch: mt.build.scratch,
     })
 }
@@ -563,10 +490,7 @@ pub fn dash_c_own_index(game_index: &ApiIndex, c_toml_text: &str) -> Result<ApiI
             if let ApiType::Struct(sn) = &p.ty
                 && !iface.structs.iter().any(|s| s.name == *sn)
             {
-                let mut sd = game_index
-                    .struct_type(sn)
-                    .ok_or_else(|| format!("struct `{sn}` not in game index"))?
-                    .clone();
+                let mut sd = game_index.struct_type(sn).ok_or_else(|| format!("struct `{sn}` not in game index"))?.clone();
                 if sd.owner.is_empty() {
                     sd.owner = game_index.game.clone();
                 }
@@ -627,10 +551,7 @@ pub fn load_wasm_mods(engine: &mut Engine, game: &Game, wasm_dir: &Path, mods_di
     if !c_wasm_path.is_file() || !rust_wasm_path.is_file() {
         let msg = "mods not built: run build_mods.py".to_string();
         game.set_mod_status(Some(msg.clone()));
-        global_warn(&format!(
-            "[{GAME}] {msg} (looked in {}; run `python3 examples/coin_dash_wasm/build_mods.py`)",
-            wasm_dir.display()
-        ));
+        global_warn(&format!("[{GAME}] {msg} (looked in {}; run `python3 examples/coin_dash_wasm/build_mods.py`)", wasm_dir.display()));
         return Err(msg);
     }
 
@@ -646,34 +567,22 @@ pub fn load_wasm_mods(engine: &mut Engine, game: &Game, wasm_dir: &Path, mods_di
 
     let game_index = engine.api_index();
 
-    let c_opts = efe_wasm::TranslateOptions {
-        fallback: c_fallback,
-        require_efe_api: true,
-        ..Default::default()
-    };
+    let c_opts = efe_wasm::TranslateOptions { fallback: c_fallback, require_efe_api: true, ..Default::default() };
     let c_module = efe_wasm::translate(&c_wasm, &game_index, &c_opts).map_err(|e| format!("translate dash_c: {e}"))?;
     efemod::check_module(&c_manifest, &c_module).map_err(|e| format!("check dash_c: {e}"))?;
-    let c_pkg_bytes =
-        efemod::Package::write(&c_manifest, &c_module.encode(), &BTreeMap::new()).map_err(|e| format!("pack dash_c: {e}"))?;
-    let c_pkg_index = efemod::Package::read(&c_pkg_bytes, &efemod::ReadLimits::default())
-        .map_err(|e| format!("read dash_c.efmod: {e}"))?
-        .index();
+    let c_pkg_bytes = efemod::Package::write(&c_manifest, &c_module.encode(), &BTreeMap::new()).map_err(|e| format!("pack dash_c: {e}"))?;
+    let c_pkg_index =
+        efemod::Package::read(&c_pkg_bytes, &efemod::ReadLimits::default()).map_err(|e| format!("read dash_c.efmod: {e}"))?.index();
 
     let rust_index = ApiIndex::merge(&[&game_index, &c_pkg_index]).map_err(|e| format!("merge index: {e}"))?;
-    let rust_opts = efe_wasm::TranslateOptions {
-        require_efe_api: true,
-        ..Default::default()
-    };
-    let rust_module =
-        efe_wasm::translate(&rust_wasm, &rust_index, &rust_opts).map_err(|e| format!("translate dash_rust: {e}"))?;
+    let rust_opts = efe_wasm::TranslateOptions { require_efe_api: true, ..Default::default() };
+    let rust_module = efe_wasm::translate(&rust_wasm, &rust_index, &rust_opts).map_err(|e| format!("translate dash_rust: {e}"))?;
     efemod::check_module(&rust_manifest, &rust_module).map_err(|e| format!("check dash_rust: {e}"))?;
     let rust_pkg_bytes =
         efemod::Package::write(&rust_manifest, &rust_module.encode(), &BTreeMap::new()).map_err(|e| format!("pack dash_rust: {e}"))?;
 
-    let c_id = engine
-        .load_input(LoadInput::Package { label: "dash_c.efmod", bytes: &c_pkg_bytes })
-        .map_err(|e| format!("load dash_c: {e}"))?
-        .id();
+    let c_id =
+        engine.load_input(LoadInput::Package { label: "dash_c.efmod", bytes: &c_pkg_bytes }).map_err(|e| format!("load dash_c: {e}"))?.id();
     let r_id = engine
         .load_input(LoadInput::Package { label: "dash_rust.efmod", bytes: &rust_pkg_bytes })
         .map_err(|e| format!("load dash_rust: {e}"))?
@@ -691,14 +600,9 @@ pub fn load_wasm_mods(engine: &mut Engine, game: &Game, wasm_dir: &Path, mods_di
 pub fn setup_with_wasm_dir(engine: &mut Engine, wasm_dir: Option<&Path>) -> Game {
     let game = register_api(engine);
     load_textures(engine, &game);
-    let camera = engine.world_mut().spawn((
-        Camera {
-            zoom: ZOOM,
-            clear_color: [0.02, 0.03, 0.05, 1.0],
-            ..Camera::orthographic_2d()
-        },
-        Transform::default(),
-    ));
+    let camera = engine
+        .world_mut()
+        .spawn((Camera { zoom: ZOOM, clear_color: [0.02, 0.03, 0.05, 1.0], ..Camera::orthographic_2d() }, Transform::default()));
     engine.insert_resource(CameraRig { camera, pos: Vec2::ZERO });
     engine.insert_resource(game.clone());
     engine.set_mod_policy(mod_policy);

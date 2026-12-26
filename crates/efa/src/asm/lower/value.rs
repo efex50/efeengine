@@ -36,21 +36,21 @@ pub(super) fn type_val(ty: Ty, v: &Val) -> Result<Konst, String> {
     match (ty, v) {
         (Ty::I32, Val::Int(n)) => {
             if (-(1i128 << 31)..=(1i128 << 32) - 1).contains(n) {
-                Ok(Konst::I32(*n as u32 as i32))
+                Ok(Konst::I32(i32::from_le_bytes(crate::num::low_bytes(*n))))
             } else {
                 Err(format!("integer {n} does not fit in i32"))
             }
         }
         (Ty::I64, Val::Int(n)) => {
             if (-(1i128 << 63)..=(1i128 << 64) - 1).contains(n) {
-                Ok(Konst::I64(*n as u64 as i64))
+                Ok(Konst::I64(i64::from_le_bytes(crate::num::low_bytes(*n))))
             } else {
                 Err(format!("integer {n} does not fit in i64"))
             }
         }
         (Ty::I32 | Ty::I64, Val::Float(_)) => Err("float literal in an integer position".into()),
-        (Ty::F32, Val::Int(n)) => Ok(Konst::F32(*n as f32)),
-        (Ty::F64, Val::Int(n)) => Ok(Konst::F64(*n as f64)),
+        (Ty::F32, Val::Int(n)) => Ok(Konst::F32(crate::num::f32_of_int(*n))),
+        (Ty::F64, Val::Int(n)) => Ok(Konst::F64(crate::num::f64_of_int(*n))),
         (Ty::F32, Val::Float(t)) => parse_f32(t).map(Konst::F32),
         (Ty::F64, Val::Float(t)) => parse_f64(t).map(Konst::F64),
     }
@@ -138,7 +138,11 @@ pub(super) fn float_text(x: f64) -> String {
     if x.is_nan() {
         "nan".into()
     } else if x.is_infinite() {
-        if x < 0.0 { "-inf".into() } else { "inf".into() }
+        if x < 0.0 {
+            "-inf".into()
+        } else {
+            "inf".into()
+        }
     } else {
         format!("{x:?}")
     }

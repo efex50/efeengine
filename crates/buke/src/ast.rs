@@ -12,7 +12,7 @@ pub struct ExprId(pub u32);
 
 impl ExprId {
     pub fn idx(self) -> usize {
-        self.0 as usize
+        crate::num::usize_of(self.0)
     }
 }
 
@@ -39,7 +39,7 @@ pub struct Program {
 }
 
 /// A type that can cross modules in the signature of a `@provide` function.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AbiTy {
     I64,
     I32,
@@ -49,13 +49,28 @@ pub enum AbiTy {
     F32,
     Bool,
     Entity,
-    /// `(ptr, len)`; parameters only.
+    /// `(ptr, len)` UTF-8 string.
     Str,
+    /// `(ptr, len)` mutable byte buffer.
+    Bytes,
+    /// Named struct (`&Name`).
+    Struct(String),
+    /// Vector (`2..=4`) carried on the wire as `BukeVec2`/`BukeVec3`/`BukeVec4`.
+    Vec(u8),
 }
 
 impl AbiTy {
+    /// Reserved prefix for generated output-buffer parameters.
+    pub const OUT_PREFIX: &'static str = "__buke_out_";
+    /// Generated hidden parameter carrying a `str` result buffer (`bytes -> i64`).
+    pub const OUT_STR: &'static str = "__buke_out_str";
+    /// Generated hidden parameter carrying a `bytes` result buffer (`bytes -> i64`).
+    pub const OUT_BYTES: &'static str = "__buke_out_bytes";
+    /// Generated hidden parameter carrying a struct or wire-vector result buffer (`&T -> ()`).
+    pub const OUT_STRUCT: &'static str = "__buke_out_struct";
+
     /// The type as efevm's interface spells it (`u32` crosses as `i32`).
-    pub fn api(self) -> efevm::ApiType {
+    pub fn api(&self) -> efevm::ApiType {
         use efevm::ApiType;
         match self {
             AbiTy::I64 => ApiType::I64,
@@ -65,6 +80,24 @@ impl AbiTy {
             AbiTy::Bool => ApiType::Bool,
             AbiTy::Entity => ApiType::Entity,
             AbiTy::Str => ApiType::Str,
+            AbiTy::Bytes => ApiType::Bytes,
+            AbiTy::Struct(name) => ApiType::Struct(name.clone()),
+            AbiTy::Vec(n) => ApiType::Struct(format!("BukeVec{n}")),
+        }
+    }
+
+    /// True if returning this type uses a generated trailing `__buke_out_*` parameter.
+    pub fn is_out_ret(&self) -> bool {
+        matches!(self, AbiTy::Str | AbiTy::Bytes | AbiTy::Struct(_) | AbiTy::Vec(_))
+    }
+
+    /// Physical trailing output parameter `(name, type)` when `self.is_out_ret()`.
+    pub fn out_param(&self) -> Option<efevm::Param> {
+        match self {
+            AbiTy::Str => Some(efevm::Param::new(Self::OUT_STR, efevm::ApiType::Bytes)),
+            AbiTy::Bytes => Some(efevm::Param::new(Self::OUT_BYTES, efevm::ApiType::Bytes)),
+            AbiTy::Struct(_) | AbiTy::Vec(_) => Some(efevm::Param::new(Self::OUT_STRUCT, self.api())),
+            AbiTy::I64 | AbiTy::I32 | AbiTy::U32 | AbiTy::F64 | AbiTy::F32 | AbiTy::Bool | AbiTy::Entity => None,
         }
     }
 }
@@ -167,32 +200,73 @@ impl AssignOp {
 #[derive(Clone, Debug, PartialEq)]
 pub enum StmtKind {
     /// `var x`, `var x: T`, `var x = e`, `var x: T = e`, `var x := e` (`infer`).
-    Var { name: Ident, ty: Option<TypeExpr>, init: Option<Expr>, infer: bool },
+    Var {
+        name: Ident,
+        ty: Option<TypeExpr>,
+        init: Option<Expr>,
+        infer: bool,
+    },
     /// `const X = e`, `const X: T = e`, `const X := e`.
-    Const { name: Ident, ty: Option<TypeExpr>, init: Expr, infer: bool },
+    Const {
+        name: Ident,
+        ty: Option<TypeExpr>,
+        init: Expr,
+        infer: bool,
+    },
     /// `target = e` / `target op= e`. The target is a `Name` or an `Index` expression.
-    Assign { target: Expr, op: AssignOp, value: Expr },
+    Assign {
+        target: Expr,
+        op: AssignOp,
+        value: Expr,
+    },
     Return(Option<Expr>),
+    /// `await time.sleep(seconds)`, `await next_frame()` or `await time.next_frame()`.
+    Await(Expr),
     Break,
     Continue,
     Pass,
     Expr(Expr),
     /// `import a.b.c [as x]`.
-    Import { path: Vec<Ident>, alias: Option<Ident> },
+    Import {
+        path: Vec<Ident>,
+        alias: Option<Ident>,
+    },
     /// `from a.b import x [as y], ...`.
-    FromImport { path: Vec<Ident>, items: Vec<ImportItem> },
+    FromImport {
+        path: Vec<Ident>,
+        items: Vec<ImportItem>,
+    },
     Func(FuncDecl),
     /// `[@decorator]* class Name:` (removed by [`crate::class::lower`] before checking).
     Class(ClassDecl),
     /// `if`/`elif` arms in order, then the optional `else`.
-    If { arms: Vec<(Expr, Block)>, else_body: Option<Block> },
-    While { cond: Expr, body: Block },
+    If {
+        arms: Vec<(Expr, Block)>,
+        else_body: Option<Block>,
+    },
+    While {
+        cond: Expr,
+        body: Block,
+    },
     /// `for v in start..end:` (integer range, end exclusive).
-    ForRange { var: Ident, start: Expr, end: Expr, body: Block },
+    ForRange {
+        var: Ident,
+        start: Expr,
+        end: Expr,
+        body: Block,
+    },
     /// `for v in iterable:` (list elements, dict keys, string characters), or
     /// `for k, v in dict:` (`var2` is the value variable).
-    ForIn { var: Ident, var2: Option<Ident>, iter: Expr, body: Block },
-    Match { scrutinee: Expr, arms: Vec<MatchArm> },
+    ForIn {
+        var: Ident,
+        var2: Option<Ident>,
+        iter: Expr,
+        body: Block,
+    },
+    Match {
+        scrutinee: Expr,
+        arms: Vec<MatchArm>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -221,10 +295,12 @@ pub struct Decorator {
     pub span: Span,
 }
 
-/// `@script class Player:` and friends.
+/// `@script class Player:` and friends, and plain `class A:` / `class A(B):`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClassDecl {
     pub name: Ident,
+    /// Optional base class in `class A(B):`.
+    pub base: Option<Ident>,
     /// The decorators in source order (`script`, `component`, `event`, `provide`).
     pub decorators: Vec<Decorator>,
     /// The docstring (a string literal statement first in the body).
@@ -291,6 +367,7 @@ pub enum TypeKind {
     Float,
     Bool,
     Str,
+    Bytes,
     Entity,
     Vec2,
     Vec3,
@@ -378,11 +455,37 @@ pub struct Arg {
     pub value: Expr,
 }
 
+/// Conversion applied to an f-string expression before formatting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FStrConv {
+    None,
+    /// `!r`: convert via `repr`.
+    Repr,
+}
+
+/// One piece of an f-string literal.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FStrPart {
+    Lit(String),
+    Expr { expr: Expr, conv: FStrConv, spec: Option<String>, spec_span: Span },
+}
+
+/// An anonymous closure expression: `fn(params) [-> T]: expr | stmt | suite`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FnExpr {
+    pub params: Vec<Param>,
+    pub ret: Option<TypeExpr>,
+    pub body: Block,
+    /// True when the inline body is an expression (`fn(x): x + 1`), returning its value implicitly.
+    pub expr_body: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum ExprKind {
     Int(i64),
     Float(f64),
     Str(String),
+    FStr(Vec<FStrPart>),
     Bool(bool),
     Null,
     Name(String),
@@ -390,9 +493,22 @@ pub enum ExprKind {
     Dict(Vec<(Expr, Expr)>),
     Unary(UnOp, Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
-    Call { callee: Box<Expr>, args: Vec<Arg> },
+    Call {
+        callee: Box<Expr>,
+        args: Vec<Arg>,
+    },
     Index(Box<Expr>, Box<Expr>),
     Attr(Box<Expr>, Ident),
+    /// `super`, only valid as the receiver of `super.method(...)` inside a class method.
+    Super,
+    /// `fn(params) [-> T]: expr | stmt | suite`.
+    Fn(Box<FnExpr>),
+    /// `value is T` / `value is not T` (`is null` stays `Binary(BinOp::Is | IsNot, .., Null)`).
+    TypeTest {
+        value: Box<Expr>,
+        target: TypeExpr,
+        negated: bool,
+    },
     /// A construct the parser already reported (an invalid token, a missing operand).
     Error,
 }

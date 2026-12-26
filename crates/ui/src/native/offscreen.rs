@@ -6,13 +6,14 @@ use std::sync::Arc;
 
 use efeengine_core::prelude::TextureHandle;
 use efeengine_core::render::Image;
+// iced's own type (`std::time::Instant` natively): `RedrawRequested` carries it.
 use iced_core::time::Instant;
 use iced_core::{Color, Size, Theme, mouse, renderer, shell, window};
 use iced_runtime::user_interface::{self, UserInterface};
 use iced_wgpu::graphics::{Shell, Viewport};
 use iced_wgpu::{Engine, Renderer, wgpu};
 
-use efeengine_core::render::Gpu;
+use efeengine_core::render::{Gpu, OffscreenGpu};
 
 use crate::painter::UiPainters;
 use crate::tree::UiTree;
@@ -80,17 +81,13 @@ fn render(
     passes: usize,
     painters: Option<&UiPainters>,
 ) -> Result<Screenshot, String> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::from_env().unwrap_or_default(),
-        ..wgpu::InstanceDescriptor::new_without_display_handle()
-    });
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-        .map_err(|e| format!("no wgpu adapter: {e}"))?;
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-        .map_err(|e| format!("no wgpu device: {e}"))?;
+    // The process-wide device: one per call would let parallel tests crash in the Vulkan loader.
+    let off = OffscreenGpu::new((1, 1)).map_err(|e| format!("no wgpu device: {e}"))?;
+    let shared = off.gpu();
+    let (device, queue) = (shared.device.clone(), shared.queue.clone());
     let format = wgpu::TextureFormat::Rgba8UnormSrgb;
 
-    let engine = Engine::new(&adapter, device.clone(), queue.clone(), format, None, Shell::headless());
+    let engine = Engine::new(shared.adapter, device.clone(), queue.clone(), format, None, Shell::headless());
     let mut renderer = Renderer::new(engine, renderer::Settings::default());
     let viewport = Viewport::with_physical_size(Size::new(size.0, size.1), renderer::Scale { window: scale, application: 1.0 });
 
@@ -105,15 +102,19 @@ fn render(
 
     let mut ui = UserInterface::build(view(&model, &assets), viewport.logical_size(), user_interface::Cache::new(), &mut renderer);
     let mut bus = shell::Bus::new();
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        expect(clippy::disallowed_methods, reason = "iced redraw events and requests carry iced's own `Instant`")
+    )]
     let events = [iced_core::Event::Window(window::Event::RedrawRequested(Instant::now()))];
     let _ = ui.update(&window::Headless, &shell::Waker::noop(), &events, mouse::Cursor::Unavailable, &mut renderer, &mut bus);
     let views = assets.views.clone();
     views.begin_draw();
     ui.draw(&mut renderer, &Theme::Dark, &renderer::Style { text_color: Color::WHITE }, mouse::Cursor::Unavailable);
     let gpu = Gpu {
-        adapter: &adapter,
-        instance: &instance,
-        backend: adapter.get_info().backend,
+        adapter: shared.adapter,
+        instance: shared.instance,
+        backend: shared.backend,
         device: &device,
         queue: &queue,
         surface_format: format,

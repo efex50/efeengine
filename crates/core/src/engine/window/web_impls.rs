@@ -1,7 +1,7 @@
 //! Browser -> engine conversions (the web counterpart of `sdl_impls.rs`).
 //! The mapping functions (`physical_key`, `logical_key`) are pure so they stay testable.
 
-use wasm_bindgen::JsCast;
+use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Element, Event, HtmlElement, KeyboardEvent};
 
 use crate::input::{ElementState, InputEvent, InputEventKind, Key, KeyCode, Modifiers, NamedKey, WindowId};
@@ -43,10 +43,10 @@ pub(super) fn event_ns(e: &Event) -> u64 {
 }
 
 /// Current time in nanoseconds on the same clock as `Event.timeStamp` (`performance.now()`).
+/// Not `platform::time`: its origin differs from the DOM event clock.
 pub(super) fn now_ns() -> u64 {
-    web_sys::window()
-        .and_then(|w| w.performance())
-        .map_or(0, |p| (p.now().max(0.0) * 1_000_000.0) as u64)
+    // platform-exception: has to be on the same clock as `Event.timeStamp`
+    web_sys::window().and_then(|w| w.performance()).map_or(0, |p| (p.now().max(0.0) * 1_000_000.0) as u64)
 }
 
 /// Whether a key event should have its default action (scrolling, tabbing, history back)
@@ -54,8 +54,7 @@ pub(super) fn now_ns() -> u64 {
 pub(super) fn should_prevent_default(e: &KeyboardEvent) -> bool {
     let game_key = matches!(
         e.code().as_str(),
-        "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" | "Space" | "Tab"
-            | "PageUp" | "PageDown" | "Home" | "End" | "Backspace"
+        "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" | "Space" | "Tab" | "PageUp" | "PageDown" | "Home" | "End" | "Backspace"
     );
     // Leave browser/OS shortcuts (Alt+Left = back, Ctrl+Tab, Ctrl+PageDown, ...) alone.
     let shortcut = e.ctrl_key() || e.alt_key() || e.meta_key();
@@ -86,15 +85,23 @@ fn modifiers(e: &KeyboardEvent) -> Modifiers {
     let key = e.key();
     let mut m = Modifiers::NONE;
     let mut side = |down: bool, name: &str, l: Modifiers, r: Modifiers| {
-        if down { m |= if right && key == name { r } else { l }; }
+        if down {
+            m |= if right && key == name { r } else { l };
+        }
     };
     side(e.shift_key(), "Shift", Modifiers::LSHIFT, Modifiers::RSHIFT);
     side(e.ctrl_key(), "Control", Modifiers::LCTRL, Modifiers::RCTRL);
     side(e.alt_key(), "Alt", Modifiers::LALT, Modifiers::RALT);
     side(e.meta_key(), "Meta", Modifiers::LMETA, Modifiers::RMETA);
-    if e.get_modifier_state("CapsLock") { m |= Modifiers::CAPS_LOCK; }
-    if e.get_modifier_state("NumLock") { m |= Modifiers::NUM_LOCK; }
-    if e.get_modifier_state("AltGraph") { m |= Modifiers::ALT_GRAPH; }
+    if e.get_modifier_state("CapsLock") {
+        m |= Modifiers::CAPS_LOCK;
+    }
+    if e.get_modifier_state("NumLock") {
+        m |= Modifiers::NUM_LOCK;
+    }
+    if e.get_modifier_state("AltGraph") {
+        m |= Modifiers::ALT_GRAPH;
+    }
     m
 }
 
@@ -127,7 +134,14 @@ pub(super) fn physical_key(code: &str) -> KeyCode {
         };
     }
     if let Some(n) = code.strip_prefix("Lang").and_then(|n| n.parse::<u8>().ok()) {
-        return match n { 1 => Lang1, 2 => Lang2, 3 => Lang3, 4 => Lang4, 5 => Lang5, _ => Unknown };
+        return match n {
+            1 => Lang1,
+            2 => Lang2,
+            3 => Lang3,
+            4 => Lang4,
+            5 => Lang5,
+            _ => Unknown,
+        };
     }
     match code {
         "ArrowUp" => Up,
@@ -323,4 +337,25 @@ fn numpad_digit(c: char) -> KeyCode {
     use KeyCode::*;
     const DIGITS: [KeyCode; 10] = [Numpad0, Numpad1, Numpad2, Numpad3, Numpad4, Numpad5, Numpad6, Numpad7, Numpad8, Numpad9];
     c.to_digit(10).map_or(Unknown, |d| DIGITS[d as usize])
+}
+
+/// The page is in an `<iframe>`: scrolling over it belongs to the host page until the game is used.
+pub(super) fn embedded() -> bool {
+    web_sys::window().is_some_and(|w| w.top().ok().flatten().is_some_and(|top| top != w))
+}
+
+/// Calls a DOM method that may return a promise and only logs a refusal (permissions policy,
+/// sandbox, no user gesture). web-sys drops the promise, and an unhandled rejection would put the
+/// page's crash screen over the game.
+pub(super) fn call_tolerated(target: &JsValue, method: &'static str) {
+    let result = js_sys::Reflect::get(target, &method.into()).and_then(|f| f.unchecked_into::<js_sys::Function>().call0(target));
+    match result {
+        Ok(value) if value.is_instance_of::<js_sys::Promise>() => wasm_bindgen_futures::spawn_local(async move {
+            if let Err(e) = wasm_bindgen_futures::JsFuture::from(value.unchecked_into::<js_sys::Promise>()).await {
+                log::warn!("{method} refused: {e:?}");
+            }
+        }),
+        Ok(_) => {}
+        Err(e) => log::warn!("{method} failed: {e:?}"),
+    }
 }

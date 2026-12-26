@@ -24,11 +24,8 @@ fn mod_dir(id: &str) -> PathBuf {
 
 fn engine() -> (Engine, Game) {
     // never the platform cache directory
-    let cfg = EngineConfig {
-        fixed_dt: DT,
-        script_cache: CacheConfig { disk: CacheDir::Off, ..Default::default() },
-        ..EngineConfig::headless()
-    };
+    let cfg =
+        EngineConfig { fixed_dt: DT, script_cache: CacheConfig { disk: CacheDir::Off, ..Default::default() }, ..EngineConfig::headless() };
     let mut e = Engine::with_config(cfg).expect("headless engine");
     let game = setup(&mut e);
     game.set_autoplay(true);

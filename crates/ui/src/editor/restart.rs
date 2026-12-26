@@ -6,17 +6,20 @@
 //! the editor keeps running and reports the error.
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, channel};
-use std::sync::Mutex;
 
 use efeengine_core::prelude::*;
-use efeengine_project::build::{CommandSpec, build_command, command, game_binary, run_build, snapshot_file, target_dir, with_restore};
+use efeengine_platform::{env, fs::native, process, thread};
+use efeengine_project::build::{CommandSpec, build_command, game_binary, run_build, snapshot_file, target_dir, with_restore};
 use serde::{Deserialize, Serialize};
 
 use super::edit;
 use super::viewport::{self, ViewportRt};
 use super::{EditorMode, EditorSelection, EditorState, EditorView};
+
+const MAX_SIDECAR_BYTES: u64 = 1 << 20;
 
 /// The editor mode as written to the restart sidecar (serde-friendly; [`EditorMode`] is not).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,13 +87,13 @@ impl EditorRestoreState {
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        std::fs::write(path, (*self).to_ron()).map_err(|e| format!("{}: {e}", path.display()))
+        native::write_atomic(path, (*self).to_ron().as_bytes()).map_err(|e| format!("{}: {e}", path.display()))
     }
 
     /// Reads the sidecar back; a missing or broken file is `None` (the editor starts fresh).
     pub fn load(path: &Path) -> Option<Self> {
-        let text = std::fs::read_to_string(path).ok()?;
-        Self::from_ron(&text).ok()
+        let bytes = native::read(path, MAX_SIDECAR_BYTES).ok()?;
+        Self::from_ron(std::str::from_utf8(&bytes).ok()?).ok()
     }
 }
 
@@ -128,9 +131,9 @@ fn write_restart_files(e: &Engine, cfg: &RestartConfig) -> Result<(), String> {
     let snap = e.restart_snapshot();
     let snap_path = snapshot_file(&cfg.workspace_root);
     if let Some(parent) = snap_path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        native::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
-    std::fs::write(&snap_path, snap.to_ron()).map_err(|e| format!("{}: {e}", snap_path.display()))?;
+    native::write_atomic(&snap_path, snap.to_ron().as_bytes()).map_err(|e| format!("{}: {e}", snap_path.display()))?;
     let state = EditorRestoreState::capture(e);
     state.save(&editor_state_file(&cfg.workspace_root))?;
     Ok(())
@@ -149,7 +152,7 @@ pub(crate) fn begin(e: &mut Engine) {
     }
     let build = build_command(&cfg.workspace_root, &cfg.package, false);
     let (tx, rx) = channel();
-    std::thread::spawn(move || {
+    let spawned = thread::spawn_named("efe-rebuild", move || {
         let cancel = AtomicBool::new(false);
         let result = run_build(&build, &cancel, |line| {
             let _ = tx.send(RestartEvent::Line(line));
@@ -163,6 +166,9 @@ pub(crate) fn begin(e: &mut Engine) {
         };
         let _ = tx.send(RestartEvent::Finished { code });
     });
+    if let Err(err) = spawned {
+        return edit::say(e, format!("Rebuild & Restart: {err}"), true);
+    }
     if let Some(rt) = e.resources_mut().get_mut::<RestartRt>() {
         *rt.rx.lock().unwrap_or_else(|p| p.into_inner()) = Some(rx);
         rt.building = true;
@@ -173,7 +179,7 @@ pub(crate) fn begin(e: &mut Engine) {
 /// Starts the freshly built game binary (with `EFE_RESTORE_SNAPSHOT` and `EFE_EDITOR_START=edit`),
 /// detached so it survives this process's exit.
 fn spawn_new_game(cfg: &RestartConfig) -> Result<(), String> {
-    let target = target_dir(&cfg.workspace_root, std::env::var("CARGO_TARGET_DIR").ok().as_deref());
+    let target = target_dir(&cfg.workspace_root, env::var("CARGO_TARGET_DIR").ok().flatten().as_deref());
     let mut spec = CommandSpec {
         program: game_binary(&target, false, &cfg.package).to_string_lossy().into_owned(),
         args: Vec::new(),
@@ -181,7 +187,9 @@ fn spawn_new_game(cfg: &RestartConfig) -> Result<(), String> {
         env: vec![("EFE_EDITOR_START".into(), "edit".into())],
     };
     spec = with_restore(spec, &snapshot_file(&cfg.workspace_root));
-    command(&spec).spawn().map(|_| ()).map_err(|e| format!("could not start {}: {e}", spec.program))
+    let mut command = process::command(spec.program.as_ref());
+    command.args(&spec.args).current_dir(&spec.cwd).envs(spec.env.iter().map(|(k, v)| (k, v)));
+    command.spawn().map(|_| ()).map_err(|e| format!("could not start {}: {e}", spec.program))
 }
 
 /// Polls the build thread once per frame: streams lines into the message area, and on success
@@ -221,9 +229,10 @@ pub(super) fn poll(cx: &mut Ctx) {
         Some(0) => {
             let Some(cfg) = cx.resources.get::<RestartConfig>().map(|c| (*c).clone()) else { return };
             match spawn_new_game(&cfg) {
-                Ok(()) => std::process::exit(0),
+                Ok(()) => process::exit(0),
                 Err(err) => {
-                    cx.commands.engine_task(move |e| edit::say(e, format!("Rebuild succeeded but the new game could not start: {err}"), true));
+                    cx.commands
+                        .engine_task(move |e| edit::say(e, format!("Rebuild succeeded but the new game could not start: {err}"), true));
                 }
             }
         }
@@ -254,7 +263,7 @@ pub(crate) fn restore_and_mode(cx: &mut Ctx) -> Option<EditorMode> {
     if state.detached {
         cx.commands.engine_task(|e| viewport::set_detached(e, true));
     }
-    if std::env::var_os("EFE_EDITOR_START").is_some_and(|v| v == "edit") {
+    if env::var_os("EFE_EDITOR_START").ok().flatten().is_some_and(|v| v == "edit") {
         Some(EditorMode::Edit)
     } else {
         Some(state.mode.into())
@@ -283,7 +292,13 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("efe_restore_state_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("state.ron");
-        let state = EditorRestoreState { camera: (1.0, 2.0, 3.0), selected: Some(4), mode: RestoreMode::Edit, detached: false, window_size: (0, 0) };
+        let state = EditorRestoreState {
+            camera: (1.0, 2.0, 3.0),
+            selected: Some(4),
+            mode: RestoreMode::Edit,
+            detached: false,
+            window_size: (0, 0),
+        };
         state.save(&path).unwrap();
         assert_eq!(EditorRestoreState::load(&path), Some(state));
         assert_eq!(EditorRestoreState::load(&dir.join("missing.ron")), None);

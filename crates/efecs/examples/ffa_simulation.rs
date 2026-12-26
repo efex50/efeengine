@@ -42,10 +42,7 @@ fn batch_spawn_entities(world: &mut World, n: usize) {
     let mut rng = rand::rng();
 
     let to_spawn = (0..n).map(|_| {
-        let pos = Position {
-            x: rng.random_range(-10..10),
-            y: rng.random_range(-10..10),
-        };
+        let pos = Position { x: rng.random_range(-10..10), y: rng.random_range(-10..10) };
         let s = Speed(rng.random_range(1..5));
         let hp = Health(rng.random_range(30..50));
         let dmg = Damage(rng.random_range(1..10));
@@ -59,10 +56,7 @@ fn batch_spawn_entities(world: &mut World, n: usize) {
     // is faster.
 }
 
-fn system_integrate_motion(
-    world: &mut World,
-    query: &mut PreparedQuery<(Entity, &mut Position, &Speed)>,
-) {
+fn system_integrate_motion(world: &mut World, query: &mut PreparedQuery<(Entity, &mut Position, &Speed)>) {
     let mut rng = rand::rng();
 
     for (id, pos, s) in query.query_mut(world) {
@@ -75,9 +69,7 @@ fn system_integrate_motion(
 
 // In this system entities find the closest entity and fire at them
 fn system_fire_at_closest(world: &mut World) {
-    for (id0, pos0, dmg0, kc0) in
-        &mut world.query::<With<(Entity, &Position, &Damage, &mut KillCount), &Health>>()
-    {
+    for (id0, pos0, dmg0, kc0) in &mut world.query::<With<(Entity, &Position, &Damage, &mut KillCount), &Health>>() {
         // Find closest:
         // Nested queries are O(n^2) and you usually want to avoid that by using some sort of
         // spatial index like a quadtree or more general BVH, which we don't bother with here since
@@ -111,10 +103,7 @@ fn system_fire_at_closest(world: &mut World) {
         if hp1.0 > 0 {
             // apply damage
             hp1.0 -= dmg0.0;
-            println!(
-                "Unit {closest:?} was damaged by {id0:?} for {:?} HP",
-                dmg0.0
-            );
+            println!("Unit {closest:?} was damaged by {id0:?} for {:?} HP", dmg0.0);
             if hp1.0 <= 0 {
                 // if this killed it, increase own killcount
                 kc0.0 += 1;
@@ -140,9 +129,7 @@ fn system_remove_dead(world: &mut World) {
 
 fn print_world_state(world: &mut World) {
     println!("\nEntity stats:");
-    for (id, hp, pos, dmg, kc) in
-        &mut world.query::<(Entity, &Health, &Position, &Damage, &KillCount)>()
-    {
+    for (id, hp, pos, dmg, kc) in &mut world.query::<(Entity, &Health, &Position, &Damage, &KillCount)>() {
         println!("ID: {id:?}, {hp:?}, {dmg:?}, {pos:?}, {kc:?}");
     }
 }

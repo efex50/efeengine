@@ -1,0 +1,28 @@
+# Standalone cooperative task example for Büke.
+# Run: cargo run -p efescript -- run examples/coin_dash_buke/scripts/tasks_demo.buke
+from std import time
+
+class Ticker:
+    var name: str
+    func init(label: str):
+        self.name = label
+
+    func run(steps: int):
+        for i in 0..steps:
+            print(f"{self.name} tick {i}")
+            await time.sleep(0.02)
+
+func main() -> int:
+    var t := Ticker("worker")
+    spawn_task(t.run, 3)
+
+    var note := fn():
+        await next_frame()
+        print("closure resumed on next frame")
+    spawn_task(note)
+
+    print("main waiting")
+    await time.next_frame()
+    await time.sleep(0.01)
+    print("main done")
+    return 0

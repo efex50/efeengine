@@ -3,7 +3,6 @@
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
-
 use crate::node::{ImageFit, ImageId, NodeKind};
 use crate::signal::{PointerEvent, UiSignalKind, UiValue};
 #[allow(unused_imports)]
@@ -26,7 +25,17 @@ pub struct Handlers<Msg> {
 
 impl<Msg> Default for Handlers<Msg> {
     fn default() -> Self {
-        Self { click: None, change: None, toggle: None, input: None, submit: None, focus: None, scroll: None, truncated: None, pointer: None }
+        Self {
+            click: None,
+            change: None,
+            toggle: None,
+            input: None,
+            submit: None,
+            focus: None,
+            scroll: None,
+            truncated: None,
+            pointer: None,
+        }
     }
 }
 

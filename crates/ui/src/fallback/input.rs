@@ -8,17 +8,19 @@
 //! blocking node or a modal layer is visible, keyboard events while a text input has focus (or
 //! for keys the UI used: Tab, Enter / Space on a focused button, ...).
 
+use efeengine_platform::time::Instant;
 use std::collections::{HashMap, HashSet};
 
-use efeengine_core::input::{
-    ElementState, InputEvent, InputEventKind, Key, KeyCode, Modifiers, MouseButton, NamedKey, TouchPhase, WHEEL_LINES_PER_PAGE, WHEEL_PIXELS_PER_LINE, WheelUnit,
-    WindowEvent,
-};
 use efeengine_core::input::Filter;
+use efeengine_core::input::{
+    ElementState, InputEvent, InputEventKind, Key, KeyCode, Modifiers, MouseButton, NamedKey, TouchPhase, WHEEL_LINES_PER_PAGE,
+    WHEEL_PIXELS_PER_LINE, WheelUnit, WindowEvent,
+};
 use efeengine_core::window::CursorIcon;
 
 use super::FallbackBackend;
-use super::edit::{EditOp, offset_at};
+use super::bidi::offset_at;
+use super::edit::EditOp;
 use super::model::{LRect, Model, VNode};
 use super::paint::{padding, slider_track, thumb_rect};
 use crate::backend::TextInputArea;
@@ -83,9 +85,6 @@ impl Interaction {
         if self.drag.is_some_and(|d| !alive(&drag_id(d))) {
             self.drag = None;
         }
-        if self.focus.is_some_and(|i| !alive(&i)) {
-            self.focus = None;
-        }
     }
 
     /// Follows the end of every pinned scroll node (content may have grown or the node resized).
@@ -112,11 +111,25 @@ fn drag_id(d: Drag) -> WidgetId {
 }
 
 fn interactive(n: &VNode) -> bool {
-    matches!(n.kind, NodeKind::Button { .. } | NodeKind::Checkbox { .. } | NodeKind::Slider { .. } | NodeKind::TextInput { .. } | NodeKind::GpuView { pointer: true, .. })
+    matches!(
+        n.kind,
+        NodeKind::Button { .. }
+            | NodeKind::Checkbox { .. }
+            | NodeKind::Slider { .. }
+            | NodeKind::TextInput { .. }
+            | NodeKind::GpuView { pointer: true, .. }
+    )
 }
 
 /// The chain of nodes (outer to inner) under `p` on the topmost branch; empty when none.
-fn hit_node(n: &VNode, origin: (f32, f32), clip: Option<LRect>, scroll: &HashMap<WidgetId, (f32, f32)>, p: (f32, f32), path: &mut Vec<WidgetId>) -> bool {
+fn hit_node(
+    n: &VNode,
+    origin: (f32, f32),
+    clip: Option<LRect>,
+    scroll: &HashMap<WidgetId, (f32, f32)>,
+    p: (f32, f32),
+    path: &mut Vec<WidgetId>,
+) -> bool {
     let r = n.rect.offset(origin.0, origin.1);
     let vis = clip.map_or(r, |c| c.intersect(&r));
     let is_scroll = matches!(n.kind, NodeKind::Scroll { .. });
@@ -130,7 +143,8 @@ fn hit_node(n: &VNode, origin: (f32, f32), clip: Option<LRect>, scroll: &HashMap
         ((r.x, r.y), clip)
     };
     path.push(n.id);
-    for c in n.children.iter().rev() {
+    let at = LRect { x: p.0 - child_origin.0, y: p.1 - child_origin.1, w: 0.0, h: 0.0 };
+    for c in n.children_in(Some(at)).iter().rev() {
         if hit_node(c, child_origin, child_clip, scroll, p, path) {
             return true;
         }
@@ -142,35 +156,24 @@ fn hit_node(n: &VNode, origin: (f32, f32), clip: Option<LRect>, scroll: &HashMap
     false
 }
 
-fn abs_rect_in(n: &VNode, origin: (f32, f32), scroll: &HashMap<WidgetId, (f32, f32)>, id: WidgetId) -> Option<LRect> {
-    let r = n.rect.offset(origin.0, origin.1);
-    if n.id == id {
-        return Some(r);
-    }
-    let off = if matches!(n.kind, NodeKind::Scroll { .. }) { scroll.get(&n.id).copied().unwrap_or((0.0, 0.0)) } else { (0.0, 0.0) };
-    n.children.iter().find_map(|c| abs_rect_in(c, (r.x - off.0, r.y - off.1), scroll, id))
-}
-
-/// Ancestors of `id` (outer to inner, not including it) and the node.
-fn chain<'a>(n: &'a VNode, id: WidgetId, out: &mut Vec<&'a VNode>) -> bool {
-    if n.id == id {
-        return true;
-    }
-    out.push(n);
-    if n.children.iter().any(|c| chain(c, id, out)) {
-        return true;
-    }
-    out.pop();
-    false
-}
-
 impl FallbackBackend {
     fn push(&mut self, widget: WidgetId, kind: UiSignalKind) {
         self.signals.push(UiSignal { widget, key: None, owner: Owner::Game, kind });
     }
 
     pub(super) fn abs_rect(&self, id: WidgetId) -> Option<LRect> {
-        self.model.layers.iter().find_map(|l| abs_rect_in(&l.root, (0.0, 0.0), &self.ui.scroll, id))
+        let mut origin = (0.0, 0.0);
+        let mut found = None;
+        for n in self.model.chain(id) {
+            let r = n.rect.offset(origin.0, origin.1);
+            let off = match n.kind {
+                NodeKind::Scroll { .. } => self.ui.scroll.get(&n.id).copied().unwrap_or((0.0, 0.0)),
+                _ => (0.0, 0.0),
+            };
+            origin = (r.x - off.0, r.y - off.1);
+            found = Some(r);
+        }
+        found
     }
 
     fn logical(&self, p: (f32, f32)) -> (f32, f32) {
@@ -292,7 +295,8 @@ impl FallbackBackend {
             }
             InputEventKind::TextEditing { text, .. } => {
                 let id = self.focused_input();
-                if let Some(id) = id
+                if let Some(id) = id.filter(|id| !self.input_flags(*id).0)
+                    && self.state_for(id).is_some()
                     && let Some(s) = self.inputs.get_mut(&id)
                 {
                     s.preedit.clone_from(text);
@@ -315,6 +319,7 @@ impl FallbackBackend {
                 false
             }
         };
+        self.update_ime_area();
         if captured { Filter::Captured } else { Filter::Pass }
     }
 
@@ -367,7 +372,15 @@ impl FallbackBackend {
             }
         }
         let target = self.ui.target;
-        let kind_enabled = target.and_then(|id| self.model.find(id)).map(|n| (n.enabled, matches!(n.kind, NodeKind::Button { .. }), matches!(n.kind, NodeKind::Checkbox { .. }), matches!(n.kind, NodeKind::Slider { .. }), matches!(n.kind, NodeKind::TextInput { .. })));
+        let kind_enabled = target.and_then(|id| self.model.find(id)).map(|n| {
+            (
+                n.enabled,
+                matches!(n.kind, NodeKind::Button { .. }),
+                matches!(n.kind, NodeKind::Checkbox { .. }),
+                matches!(n.kind, NodeKind::Slider { .. }),
+                matches!(n.kind, NodeKind::TextInput { .. }),
+            )
+        });
         match (target, kind_enabled) {
             (Some(id), Some((true, button, checkbox, slider, input))) if button || checkbox || slider || input => {
                 if slider || input {
@@ -484,7 +497,11 @@ impl FallbackBackend {
             return;
         }
         self.gpu_pointer(d);
-        let Some(sid) = self.ui.path.iter().rev().copied().find(|id| self.model.find(*id).is_some_and(|n| matches!(n.kind, NodeKind::Scroll { .. }))) else { return };
+        let Some(sid) =
+            self.ui.path.iter().rev().copied().find(|id| self.model.find(*id).is_some_and(|n| matches!(n.kind, NodeKind::Scroll { .. })))
+        else {
+            return;
+        };
         let Some(n) = self.model.find(sid) else { return };
         let row = n.style().direction == Some(Direction::Row);
         let (max_x, max_y) = ((n.content.0 - n.rect.w).max(0.0), (n.content.1 - n.rect.h).max(0.0));
@@ -530,7 +547,7 @@ impl FallbackBackend {
         }
         self.ui.focus = now;
         self.ui.focus_visible = visible && now.is_some();
-        self.blink_epoch = std::time::Instant::now();
+        self.blink_epoch = Instant::now();
         self.dirty = true;
         if let Some(id) = now
             && visible
@@ -540,17 +557,19 @@ impl FallbackBackend {
         self.update_ime_area();
     }
 
-    /// Tells the plugin where the focused text input is (or that none is).
+    /// Tells the plugin where the focused text input is (or that none is): its content box and
+    /// the caret's distance from the left edge of it, where the IME puts its candidates.
     pub(super) fn update_ime_area(&mut self) {
         let want = self.focused_input().and_then(|id| {
             let r = self.abs_rect(id)?;
             let pad = padding(self.model.find(id)?.style());
+            let w = (r.w - pad.left - pad.right).max(0.0);
             Some(TextInputArea {
                 x: (r.x + pad.left) as i32,
                 y: (r.y + pad.top) as i32,
-                w: (r.w - pad.left - pad.right).max(0.0).ceil() as i32,
+                w: w.ceil() as i32,
                 h: (r.h - pad.top - pad.bottom).max(0.0).ceil() as i32,
-                cursor: 0,
+                cursor: self.caret_offset(id, w).round() as i32,
             })
         });
         if want != self.text_sent {
@@ -559,22 +578,34 @@ impl FallbackBackend {
         }
     }
 
+    /// Where the caret of a one-line input is drawn, from the left of its `width` wide content.
+    fn caret_offset(&mut self, id: WidgetId, width: f32) -> f32 {
+        if self.input_flags(id).1 || self.state_for(id).is_none() {
+            return 0.0;
+        }
+        let Some(n) = self.model.find(id) else { return 0.0 };
+        let NodeKind::TextInput { value, password, .. } = &n.kind else { return 0.0 };
+        let spec = super::layout::text_spec(n.style(), value, false);
+        let Some(s) = self.inputs.get_mut(&id) else { return 0.0 };
+        s.refresh_display(&mut self.text, &spec, *password, None);
+        s.scroll_to_caret(width, *password, true)
+    }
+
+    /// After a new model: a focused widget that is gone, hidden, disabled or behind a modal
+    /// layer loses the focus (and reports `Focus(false)`).
     pub(super) fn after_focus_change(&mut self) {
+        if self.ui.focus.is_some_and(|f| !self.model.focusable().contains(&f)) {
+            self.set_focus(None, false);
+        }
         self.update_ime_area();
     }
 
     pub(crate) fn scroll_into_view(&mut self, id: WidgetId) {
-        let mut ancestors = Vec::new();
-        let found = self.model.layers.iter().any(|l| {
-            ancestors.clear();
-            chain(&l.root, id, &mut ancestors)
-        });
-        if !found {
-            return;
-        }
-        let Some(target) = self.model.find(id) else { return };
+        let mut ancestors = self.model.chain(id);
+        let Some(target) = ancestors.pop() else { return };
         let (tw, th) = (target.rect.w, target.rect.h);
         // Position of the target relative to each scroll ancestor's content origin.
+        #[allow(clippy::type_complexity)] // local list of (scroll, position, size)
         let mut moves: Vec<(WidgetId, (f32, f32), (f32, f32))> = Vec::new();
         for (i, a) in ancestors.iter().enumerate() {
             if !matches!(a.kind, NodeKind::Scroll { .. }) {
@@ -621,6 +652,12 @@ impl FallbackBackend {
 
     fn key_pressed(&mut self, logical: &Key, repeat: bool, mods: Modifiers) -> bool {
         let focus = self.ui.focus.filter(|id| self.model.find(*id).is_some());
+        // While composing every key but Tab is the IME's: Enter must not submit, Escape cancels
+        // the composition (the IME says so) rather than the focus.
+        let composing = self.focused_input().and_then(|id| self.inputs.get(&id)).is_some_and(|s| !s.preedit.is_empty());
+        if composing && !matches!(logical, Key::Named(NamedKey::Tab)) {
+            return true;
+        }
         if let Key::Named(NamedKey::Tab) = logical {
             let list = self.model.focusable();
             if list.is_empty() {
@@ -719,7 +756,7 @@ impl FallbackBackend {
             value.clone_from(&text);
             self.push(id, UiSignalKind::Changed(UiValue::Text(text)));
         }
-        self.blink_epoch = std::time::Instant::now();
+        self.blink_epoch = Instant::now();
         self.dirty = true;
     }
 
@@ -755,7 +792,6 @@ impl FallbackBackend {
         }
         let (ctrl, shift) = (mods.ctrl() || mods.meta(), mods.shift());
         let (read_only, multiline) = self.input_flags(id);
-        self.clear_preedit(id);
         if read_only {
             return self.read_only_key(id, logical, ctrl, multiline);
         }
@@ -777,7 +813,7 @@ impl FallbackBackend {
             if changed {
                 self.commit_input(id);
             }
-            self.blink_epoch = std::time::Instant::now();
+            self.blink_epoch = Instant::now();
             self.dirty = true;
             return true;
         }
@@ -844,7 +880,7 @@ impl FallbackBackend {
             Key::Named(NamedKey::Tab) => return false,
             _ => {}
         }
-        self.blink_epoch = std::time::Instant::now();
+        self.blink_epoch = Instant::now();
         self.dirty = true;
         true
     }
@@ -863,9 +899,9 @@ impl FallbackBackend {
         let Some(s) = self.inputs.get_mut(&id) else { return };
         // The display buffer is laid out by the painter; before the first frame there is no hit.
         let Some(c) = s.display.buffer.hit(p.0 - ox, p.1 - oy) else { return };
-        let now = std::time::Instant::now();
+        let now = Instant::now();
         if !drag && !extend {
-            let double = s.last_click.is_some_and(|t| now.duration_since(t).as_millis() < 400);
+            let double = s.last_click.is_some_and(|t| now.saturating_duration_since(t).as_millis() < 400);
             s.last_click = Some(now);
             if double {
                 s.select_word_at(c);
@@ -899,9 +935,9 @@ impl FallbackBackend {
         let x = p.0 - (inner_x - s.scroll_x);
         let d = offset_at(&s.display.buffer, x);
         let idx = s.real_offset(d, password);
-        let now = std::time::Instant::now();
+        let now = Instant::now();
         if !drag && !extend {
-            let double = s.last_click.is_some_and(|t| now.duration_since(t).as_millis() < 400);
+            let double = s.last_click.is_some_and(|t| now.saturating_duration_since(t).as_millis() < 400);
             s.last_click = Some(now);
             if double {
                 s.select_word(idx);
@@ -921,9 +957,9 @@ impl FallbackBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Layer, Style, UiTree};
     use crate::backend::{UiBackend, UiBackendCx};
     use crate::journal::UiChange;
+    use crate::{Layer, Style, UiTree};
 
     #[test]
     fn focus_loss_clears_pointer_hover_and_capture() {

@@ -1,6 +1,7 @@
 [package]
 name = "ui_demo"
 version = "0.1.0"
+publish = false
 edition = "2024"
 
 [lib]
@@ -27,3 +28,8 @@ default = ["iced", "fallback"]
 iced = ["efeengine-ui/iced"]
 # Fallback native backend (taffy + cosmic-text through Draw2D; also works in SDL mode).
 fallback = ["efeengine-ui/fallback"]
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"

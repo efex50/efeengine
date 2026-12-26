@@ -2,10 +2,10 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use crate::container;
 use crate::error::PackageError;
 use crate::limits::ReadLimits;
 use crate::manifest::Manifest;
-use crate::container;
 
 const ASSETS: &str = "assets/";
 
@@ -25,9 +25,15 @@ pub struct Package {
     pub ignored: Vec<String>,
 }
 
+/// Whether `ns` is the exact `engine.shader` control namespace, which needs no manifest
+/// declaration or grant; every operation still checks the mod's shader stage grant at run time.
+pub fn is_shader_ns(ns: &str) -> bool {
+    ns == "engine.shader"
+}
+
 /// `ns` equals `prefix` or continues it with a dot.
 fn covers(prefix: &str, ns: &str) -> bool {
-    ns == prefix || (ns.len() > prefix.len() && ns.starts_with(prefix) && ns.as_bytes()[prefix.len()] == b'.')
+    ns.strip_prefix(prefix).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
 
 /// The manifest-against-module rules (section 3): no import from the mod's own namespace,
@@ -41,14 +47,13 @@ pub fn check_module(manifest: &Manifest, module: &efevm::Module) -> Result<(), P
             continue;
         }
         if covers(&manifest.id, ns) {
-            return Err(PackageError::Manifest(format!(
-                "the module imports `{ns}.{}` from its own namespace `{}`",
-                imp.name, manifest.id
-            )));
+            return Err(PackageError::Manifest(format!("the module imports `{ns}.{}` from its own namespace `{}`", imp.name, manifest.id)));
         }
         // `buke` (the Buke runtime, owner `engine`) needs no declaration: it touches only the
-        // caller's own quota-limited heap.
+        // caller's own quota-limited heap. `engine.shader` needs no declaration so a denied mod
+        // still loads and receives a runtime error.
         let declared = ns == "buke"
+            || is_shader_ns(ns)
             || manifest.permissions.namespaces.iter().any(|p| covers(p, ns))
             || manifest.dependencies.iter().any(|d| covers(&d.id, ns));
         if !declared {
@@ -77,16 +82,17 @@ impl Package {
                 "manifest.json" => manifest_data = Some(e.data),
                 "module.efvm" => module_data = Some(e.data),
                 "module.roots" => roots = Some(e.data),
-                n if n.starts_with(ASSETS) && n.len() > ASSETS.len() => {
-                    assets.insert(n[ASSETS.len()..].to_string(), e.data);
-                }
-                _ => ignored.push(e.name),
+                n => match n.strip_prefix(ASSETS).filter(|path| !path.is_empty()) {
+                    Some(path) => {
+                        assets.insert(path.to_string(), e.data);
+                    }
+                    None => ignored.push(e.name),
+                },
             }
         }
         let manifest_data = manifest_data.ok_or(PackageError::Missing("manifest.json"))?;
         let module_bytes = module_data.ok_or(PackageError::Missing("module.efvm"))?;
-        let text = std::str::from_utf8(&manifest_data)
-            .map_err(|_| PackageError::Manifest("manifest.json is not valid UTF-8".into()))?;
+        let text = std::str::from_utf8(&manifest_data).map_err(|_| PackageError::Manifest("manifest.json is not valid UTF-8".into()))?;
         let manifest = Manifest::from_json(text)?;
         let module = efevm::Module::decode(&module_bytes).map_err(PackageError::Module)?;
         check_module(&manifest, &module)?;
@@ -97,11 +103,7 @@ impl Package {
     /// checks the module against the manifest with [`check_module`]. Needs the `write`
     /// feature.
     #[cfg(feature = "write")]
-    pub fn write(
-        manifest: &Manifest,
-        module_bytes: &[u8],
-        assets: &BTreeMap<String, Vec<u8>>,
-    ) -> Result<Vec<u8>, PackageError> {
+    pub fn write(manifest: &Manifest, module_bytes: &[u8], assets: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, PackageError> {
         Self::write_with_roots(manifest, module_bytes, None, assets)
     }
 
@@ -162,6 +164,6 @@ impl Package {
 
     /// An asset by path (without the `assets/` prefix).
     pub fn asset(&self, path: &str) -> Option<&[u8]> {
-        self.assets.get(path).map(|v| v.as_slice())
+        self.assets.get(path).map(Vec::as_slice)
     }
 }

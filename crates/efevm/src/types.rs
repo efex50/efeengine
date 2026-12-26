@@ -13,6 +13,12 @@ pub enum ValType {
 }
 
 impl ValType {
+    /// The binary-format byte.
+    #[expect(clippy::as_conversions, reason = "fieldless repr(u8) enum: the discriminant is the format byte")]
+    pub(crate) const fn byte(self) -> u8 {
+        self as u8
+    }
+
     /// Decodes the binary-format byte.
     pub fn from_byte(b: u8) -> Option<ValType> {
         match b {
@@ -33,10 +39,7 @@ pub struct FuncType {
 }
 
 impl FuncType {
-    pub fn new(
-        params: impl IntoIterator<Item = ValType>,
-        results: impl IntoIterator<Item = ValType>,
-    ) -> Self {
+    pub fn new(params: impl IntoIterator<Item = ValType>, results: impl IntoIterator<Item = ValType>) -> Self {
         FuncType { params: params.into_iter().collect(), results: results.into_iter().collect() }
     }
 }
@@ -67,7 +70,7 @@ impl fmt::Display for FuncType {
         write!(f, "({})", list(&self.params))?;
         match self.results.len() {
             0 => Ok(()),
-            1 => write!(f, " -> {}", self.results[0]),
+            1 => write!(f, " -> {}", list(&self.results)),
             _ => write!(f, " -> ({})", list(&self.results)),
         }
     }
@@ -89,18 +92,15 @@ pub struct Limits {
 /// Defaults: 1024 pages (64 MiB), call depth 4096, 262144 registers per fiber, 256 fibers.
 impl Default for Limits {
     fn default() -> Self {
-        Limits {
-            max_memory_pages: 1024,
-            max_call_depth: 4096,
-            max_registers: 262_144,
-            max_fibers: 256,
-        }
+        Limits { max_memory_pages: 1024, max_call_depth: 4096, max_registers: 262_144, max_fibers: 256 }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     #[test]
     fn basics() {

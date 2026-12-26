@@ -26,18 +26,18 @@
 //!
 //! The end-to-end test (`tests/e2e.rs`) calls the same `setup` and `spawn_world`.
 
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
 
+use efeengine_core::ecs::Resources;
 #[cfg(not(target_family = "wasm"))]
 use efeengine_core::efemod::Manifest;
 use efeengine_core::efevm::{ApiType, HostFn, HostOk};
-use efeengine_core::prelude::*;
-use efeengine_core::mods::{AssetHandler, Grant, ModRequest};
 #[cfg(not(target_family = "wasm"))]
 use efeengine_core::mods::DirSource;
+use efeengine_core::mods::{AssetHandler, Grant, ModRequest};
+use efeengine_core::prelude::*;
 use efeengine_core::scripting::{ModuleId, Script};
-use efeengine_core::ecs::{Resources};
 
 pub const GAME: &str = "script_demo";
 
@@ -66,9 +66,7 @@ pub struct Modules {
 /// Register the game's script API. Returns the score the functions write to.
 pub fn setup(engine: &mut Engine) -> Score {
     engine.set_game_name(GAME);
-    engine
-        .define_namespace("game", 1, GAME, "Functions of the script_demo game.")
-        .expect("define namespace game");
+    engine.define_namespace("game", 1, GAME, "Functions of the script_demo game.").expect("define namespace game");
     let score = Score::default();
     let s = score.clone();
     engine
@@ -101,9 +99,7 @@ pub fn setup(engine: &mut Engine) -> Score {
 /// Spawn the demo entities; with a loaded `mover` module each gets a `Script` running `update`.
 pub fn spawn_world(engine: &mut Engine, modules: &Modules) {
     for i in 0..3 {
-        let e = engine
-            .world_mut()
-            .spawn((Transform::from_position(Vec2::new(i as f32 * 2.0, 0.0)), MeshHandle { id: 0 }));
+        let e = engine.world_mut().spawn((Transform::from_position(Vec2::new(i as f32 * 2.0, 0.0)), MeshHandle { id: 0 }));
         if let Some(m) = modules.mover {
             engine.world_mut().insert_one(e, Script::new(m, "update")).expect("entity just spawned");
         }
@@ -137,10 +133,7 @@ fn load_mover(engine: &mut Engine) -> Modules {
     let Some(dir) = script_dir() else { return Modules::default() };
     let path = dir.join("mover.efa");
     if !path.is_file() {
-        global_warn(&format!(
-            "{} not found: running without scripts (cargo xtask build script_demo native copies them)",
-            path.display()
-        ));
+        global_warn(&format!("{} not found: running without scripts (cargo xtask build script_demo native copies them)", path.display()));
         return Modules::default();
     }
     let modules = match engine.load(&path) {
@@ -243,8 +236,7 @@ fn log_progress(engine: &mut Engine, score: Score) {
             return;
         }
         next += 1.0;
-        let xs: Vec<String> =
-            ctx.world.query_mut::<&Transform>().into_iter().map(|t| format!("{:.0}", t.position.x)).collect();
+        let xs: Vec<String> = ctx.world.query_mut::<&Transform>().into_iter().map(|t| format!("{:.0}", t.position.x)).collect();
         global_info(&format!(
             "[script_demo] t={:.0}s frame {} score {} x=[{}]",
             ctx.time.elapsed(),

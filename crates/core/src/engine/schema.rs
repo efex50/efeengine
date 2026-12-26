@@ -34,7 +34,7 @@
 //! - Rust-only components (no `ScriptType`) are not listed, and neither are resources: resources
 //!   have no byte layout.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::Engine;
 use super::types::TypeEntry;
@@ -50,14 +50,16 @@ fn type_json(t: &TypeEntry) -> Value {
     let fields: Vec<Value> = d
         .fields
         .iter()
-        .map(|f| json!({
-            "name": f.name,
-            "type": f.ty.name(),
-            "count": f.count,
-            "offset": f.offset,
-            "size": f.size(),
-            "doc": f.doc,
-        }))
+        .map(|f| {
+            json!({
+                "name": f.name,
+                "type": f.ty.name(),
+                "count": f.count,
+                "offset": f.offset,
+                "size": f.size(),
+                "doc": f.doc,
+            })
+        })
         .collect();
     json!({
         "name": d.name,

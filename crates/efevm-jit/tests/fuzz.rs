@@ -11,10 +11,7 @@ mod common;
 use common::fuzz_case;
 
 fn env_u64(name: &str, default: u64) -> u64 {
-    std::env::var(name)
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(default)
+    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
 }
 
 #[test]
@@ -38,8 +35,7 @@ fn fuzz_long() {
     let secs = env_u64("EFEVM_FUZZ_SECS", 60);
     let iters = env_u64("EFEVM_FUZZ_ITERS", u64::MAX);
     let start = std::time::Instant::now();
-    let (mut n, mut steps, mut units, mut failures) =
-        (0u64, 0usize, 0u64, Vec::<(u64, String)>::new());
+    let (mut n, mut steps, mut units, mut failures) = (0u64, 0usize, 0u64, Vec::<(u64, String)>::new());
     let mut ends = std::collections::BTreeMap::<String, u64>::new();
     while start.elapsed().as_secs() < secs && n < iters {
         let s = seed + n;
@@ -52,11 +48,7 @@ fn fuzz_long() {
                 *ends
                     .entry(
                         o.end.split('(').next().unwrap_or("").to_string()
-                            + &o.end
-                                .split("Trap")
-                                .nth(1)
-                                .map(|t| t.chars().take(24).collect::<String>())
-                                .unwrap_or_default(),
+                            + &o.end.split("Trap").nth(1).map(|t| t.chars().take(24).collect::<String>()).unwrap_or_default(),
                     )
                     .or_insert(0u64) += 1;
             }
@@ -65,11 +57,8 @@ fn fuzz_long() {
                 failures.push((s, e));
             }
             Err(p) => {
-                let msg = p
-                    .downcast_ref::<String>()
-                    .cloned()
-                    .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
-                    .unwrap_or_default();
+                let msg =
+                    p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
                 eprintln!("PANIC seed {s}: {msg}");
                 failures.push((s, msg));
             }
@@ -78,10 +67,7 @@ fn fuzz_long() {
             break;
         }
         if n % 2000 == 0 {
-            eprintln!(
-                "fuzz_long: {n} cases, {steps} resumes, {:?}",
-                start.elapsed()
-            );
+            eprintln!("fuzz_long: {n} cases, {steps} resumes, {:?}", start.elapsed());
         }
     }
     eprintln!(
@@ -90,11 +76,7 @@ fn fuzz_long() {
         failures.len()
     );
     eprintln!("how the programs ended: {ends:#?}");
-    assert!(
-        failures.is_empty(),
-        "failing seeds: {:?}",
-        failures.iter().map(|f| f.0).collect::<Vec<_>>()
-    );
+    assert!(failures.is_empty(), "failing seeds: {:?}", failures.iter().map(|f| f.0).collect::<Vec<_>>());
 }
 
 #[test]

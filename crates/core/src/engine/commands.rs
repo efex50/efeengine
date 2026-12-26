@@ -7,9 +7,9 @@
 
 use hecs::{Component, DynamicBundle, Entity, EntityBuilder, World};
 
+use crate::engine::input::WindowId;
 use crate::engine::schedule::{ScheduleCommands, ScheduleOp};
 use crate::engine::types::TypeRegistry;
-use crate::engine::input::WindowId;
 use crate::engine::window::{CursorIcon, WindowDesc};
 
 /// A one-shot closure that gets `&mut Engine` when the stage's commands apply (see
@@ -55,7 +55,13 @@ pub enum EngineCommand {
     SetTextInput(bool),
     /// Where text is being typed, in logical pixels (IME popup placement) and the cursor
     /// offset in characters.
-    SetTextInputArea { x: i32, y: i32, w: i32, h: i32, cursor: i32 },
+    SetTextInputArea {
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        cursor: i32,
+    },
     /// `Engine::reload_mods`, the report is logged.
     ReloadMods,
     /// `Engine::unload_mods`, the report is logged.
@@ -67,7 +73,10 @@ pub enum EngineCommand {
     UnloadScene,
     /// Open a secondary window under the id `Commands::create_window` handed out. On failure
     /// the error is logged and a `WindowEvent::Closed` for that id is delivered next frame.
-    CreateWindow { id: WindowId, desc: WindowDesc },
+    CreateWindow {
+        id: WindowId,
+        desc: WindowDesc,
+    },
     /// Close a secondary window (a `Closed` event follows). Ignored for the main window.
     CloseWindow(WindowId),
     SetWindowTitle(WindowId, String),
@@ -205,7 +214,7 @@ impl Commands {
     }
 
     /// Tell the OS where the text cursor is (logical pixels) so the IME popup appears next to
-    /// it. `cursor` is the caret offset in characters within the area.
+    /// it. `cursor` is the caret's distance in pixels from the left edge of the area.
     pub fn set_text_input_area(&mut self, x: i32, y: i32, w: i32, h: i32, cursor: i32) {
         self.list.push(EngineCommand::SetTextInputArea { x, y, w, h, cursor });
     }
@@ -346,7 +355,7 @@ fn log_raw(what: &str, e: Entity, r: Result<(), crate::engine::types::CompError>
     use crate::engine::types::CompError;
     match r {
         Ok(()) => {}
-        Err(CompError::NoEntity | CompError::Missing(_)) => ::log::debug!("commands: {what} on {e:?} ignored: {}", r.unwrap_err()),
+        Err(err @ (CompError::NoEntity | CompError::Missing(_))) => ::log::debug!("commands: {what} on {e:?} ignored: {err}"),
         Err(err) => ::log::warn!("commands: {what} on {e:?} failed: {err}"),
     }
 }

@@ -1,5 +1,7 @@
 //! Review fixes for the runtime: boundary masking, trap locations, Caller::fiber, spawn errors,
 //! linear-time instantiation.
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 mod common;
 use common::reg_host;
 use efevm::ValType::{F32, I32, I64};
@@ -197,7 +199,10 @@ fn spawn_func_out_of_range() {
     assert_eq!(i.spawn_func(u32::MAX, &[]), Err(SpawnError::NotAFunction));
 }
 
+// a wall-clock bound; wasm32-unknown-unknown has no clock
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
+#[cfg_attr(miri, ignore = "a wall-clock bound on 60,000 types")]
 fn many_distinct_types_instantiate_fast() {
     let n = 60_000u32;
     let types: Vec<FuncType> = (0..n)

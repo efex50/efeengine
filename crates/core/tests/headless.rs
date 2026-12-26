@@ -3,14 +3,13 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use efeengine_core::prelude::*;
-use efeengine_core::engine::messages::Message;
 use efeengine_core::engine::Lifecycle;
+use efeengine_core::engine::messages::Message;
 use efeengine_core::input::{ElementState, InputEvent, InputEventKind, Modifiers};
+use efeengine_core::prelude::*;
 
 fn engine() -> Engine {
-    Engine::with_config(EngineConfig { fixed_dt: 1.0 / 60.0, ..EngineConfig::headless() })
-        .expect("headless engine")
+    Engine::with_config(EngineConfig { fixed_dt: 1.0 / 60.0, ..EngineConfig::headless() }).expect("headless engine")
 }
 
 #[test]
@@ -154,10 +153,7 @@ fn input_just_pressed_only_in_injected_frame() {
     e.inject(InputEvent::new(InputEventKind::key_released(KeyCode::A)));
     e.run_frames(1, 0.016); // frame 5
     let v = rec.borrow();
-    assert_eq!(
-        *v,
-        [(false, false), (false, false), (true, true), (false, true), (false, true), (false, false)]
-    );
+    assert_eq!(*v, [(false, false), (false, false), (true, true), (false, true), (false, true), (false, false)]);
 }
 
 #[test]
@@ -171,13 +167,7 @@ fn repeat_press_never_just_pressed() {
         }
     });
     e.run_frames(1, 0.016);
-    e.inject(InputEvent::new(InputEventKind::key(
-        KeyCode::B,
-        Key::Character("b".into()),
-        ElementState::Pressed,
-        true,
-        Modifiers::NONE,
-    )));
+    e.inject(InputEvent::new(InputEventKind::key(KeyCode::B, Key::Character("b".into()), ElementState::Pressed, true, Modifiers::NONE)));
     e.run_frames(2, 0.016);
     assert!(!any.get());
 }
@@ -194,7 +184,7 @@ fn typed_event_visible_next_frame_only() {
     e.add_system(Stage::PreUpdate, move |cx| {
         // reader runs before the sender in the same frame
         s.borrow_mut().push((cx.time.frame(), cx.events::<Ping>().len()));
-        for ping in cx.events::<Ping>().iter() {
+        for ping in cx.events::<Ping>() {
             p.set(ping.0);
         }
     });
@@ -206,7 +196,7 @@ fn typed_event_visible_next_frame_only() {
     e.run_frames(7, 0.016);
     let v = seen.borrow();
     for (frame, n) in v.iter() {
-        assert_eq!(*n, if *frame == 4 { 1 } else { 0 }, "frame {frame}");
+        assert_eq!(*n, usize::from(*frame == 4), "frame {frame}");
     }
     assert_eq!(payload.get(), 7);
 }
@@ -232,7 +222,7 @@ fn message_readable_same_frame_and_isolated() {
     for (e, got) in [(&mut a, &got_a), (&mut b, &got_b)] {
         let g = got.clone();
         e.add_system(Stage::Update, move |cx| {
-            for m in cx.events::<Message>().iter() {
+            for m in cx.events::<Message>() {
                 if let Message::Say(s) = m {
                     g.borrow_mut().push(format!("{}@{}", s, cx.time.frame()));
                 }

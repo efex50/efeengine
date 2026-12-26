@@ -2,8 +2,8 @@
 //! independently of `efe-guest` and `efe_guest.h` (format: docs/e7.4-wasm-design.md).
 #![allow(dead_code)]
 
-use efevm::api::ApiIndex;
 use efescript::bindmodel::Wasm;
+use efevm::api::ApiIndex;
 use std::path::PathBuf;
 
 pub fn fixture(name: &str) -> PathBuf {
@@ -127,7 +127,13 @@ pub fn expected_records() -> Vec<Rec> {
     let p = |n: &str, c: u8| (n.to_string(), (c, None));
     let res = |c: u8| vec![("result".to_string(), (c, None))];
     vec![
-        Rec::Func { name: "add".into(), export: "efe_provide_add".into(), doc: "Adds two numbers, saturating.".into(), params: vec![p("a", 0), p("b", 0)], results: res(0) },
+        Rec::Func {
+            name: "add".into(),
+            export: "efe_provide_add".into(),
+            doc: "Adds two numbers, saturating.".into(),
+            params: vec![p("a", 0), p("b", 0)],
+            results: res(0),
+        },
         Rec::Func {
             name: "weigh".into(),
             export: "efe_provide_weigh".into(),
@@ -135,8 +141,20 @@ pub fn expected_records() -> Vec<Rec> {
             params: vec![p("name", 6), p("data", 7), ("cfg".into(), (8, Some("Score".into()))), p("who", 5), p("on", 4)],
             results: res(3),
         },
-        Rec::Func { name: "checked".into(), export: "efe_provide_checked".into(), doc: "Traps when `n` is negative.".into(), params: vec![p("n", 0)], results: res(0) },
-        Rec::Func { name: "run".into(), export: "efe_provide_run".into(), doc: "Calls imports of the bindings.".into(), params: vec![p("n", 0)], results: res(0) },
+        Rec::Func {
+            name: "checked".into(),
+            export: "efe_provide_checked".into(),
+            doc: "Traps when `n` is negative.".into(),
+            params: vec![p("n", 0)],
+            results: res(0),
+        },
+        Rec::Func {
+            name: "run".into(),
+            export: "efe_provide_run".into(),
+            doc: "Calls imports of the bindings.".into(),
+            params: vec![p("n", 0)],
+            results: res(0),
+        },
         Rec::Event { name: "coin_picked".into(), payload: Some("Score".into()), doc: "A coin was picked up.".into() },
         Rec::Event { name: "level_restarted".into(), payload: None, doc: "The level restarted.".into() },
         Rec::Scratch(4096),

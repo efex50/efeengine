@@ -26,10 +26,7 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(tag: &str) -> Scratch {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
         let dir = std::env::temp_dir().join(format!("efescript-pack-{tag}-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("temp dir");
         Scratch(dir)
@@ -195,11 +192,8 @@ fn log_index(game: &str, names: &[&str]) -> ApiIndex {
     r.set_game(game);
     r.define_namespace("engine.log", 1, "engine", "Logging.").unwrap();
     for name in names {
-        r.register(
-            HostFn::new("engine.log", *name).doc("Log a line.").param("text", ApiType::Str),
-            |_, _, _| Ok(efevm::HostOk::Continue),
-        )
-        .unwrap();
+        r.register(HostFn::new("engine.log", *name).doc("Log a line.").param("text", ApiType::Str), |_, _, _| Ok(efevm::HostOk::Continue))
+            .unwrap();
     }
     r.index()
 }
@@ -239,8 +233,7 @@ fn a_mod_builds_against_another_efmod() {
     let ix = pack::read_api_input(&bag_file).expect("efmod as api input");
     assert_eq!(ix.functions[0].qualified(), "bag.give");
     let shop = pack_dir(&s.path("shop"), &[&ix]).expect("shop packs against bag.efmod");
-    let imports: Vec<String> =
-        shop.module.data().imports.iter().map(|i| format!("{}.{}", i.namespace, i.name)).collect();
+    let imports: Vec<String> = shop.module.data().imports.iter().map(|i| format!("{}.{}", i.namespace, i.name)).collect();
     assert_eq!(imports, vec!["bag.give".to_string()]);
     let pkg = read_pkg(&shop.bytes);
     assert_eq!(pkg.manifest.dependencies[0].id, "bag");
@@ -391,10 +384,7 @@ results = ["r: i32"]
     assert_eq!(ix.functions[0].qualified(), "wbag.dbl");
 
     // An .efa mod can pack against the packed wasm mod's .efmod.
-    s.write(
-        "caller/mod.toml",
-        "[mod]\nid = \"caller\"\nversion = \"0.1.0\"\n[dependencies]\nwbag = \"^1\"\n",
-    );
+    s.write("caller/mod.toml", "[mod]\nid = \"caller\"\nversion = \"0.1.0\"\n[dependencies]\nwbag = \"^1\"\n");
     s.write(
         "caller/src/main.efa",
         "import wbag.dbl\nexport fn main() {\n    reg x, y\n    const.i32 x, 7\n    call wbag.dbl(x) -> y\n    ret\n}\n",
@@ -459,15 +449,27 @@ fn packs_a_buke_mod() {
     assert_eq!(add.doc, "Add to the total and return it.");
 }
 
+#[test]
+fn packed_buke_mod_emits_v2_metadata_with_digest() {
+    let dir = Scratch::new("buke-v2");
+    dir.write("mod.toml", BUKE_MOD);
+    dir.write("src/main.buke", BUKE_MAIN);
+    let packed = pack_dir(&dir.0, &[]).unwrap_or_else(|e| panic!("{e}"));
+    let pkg = Package::read(&packed.bytes, &ReadLimits::default()).expect("read back");
+    let raw = pkg.roots.as_deref().expect("module.roots present");
+    let decoded = buke::metadata::decode(raw).expect("decode BKRM");
+    assert_eq!(decoded.version, buke::metadata::META_VERSION_V2);
+    assert!(decoded.module_digest.is_some(), "packed v2 metadata must carry module digest");
+    decoded.meta.validate_for_module(&pkg.module).expect("validate against packed module");
+}
+
 /// A dependency passed as a `.efmod` (`--api dep.efmod`) brings its declared components, so
 /// both `.efa` and `.buke` mods can be built against them.
 #[test]
 fn efmod_api_input_includes_components() {
     let s = Scratch::new("efmod-components");
     // A Buke `@component` and a mod.toml `[[meta.component]]` in the same dependency.
-    let toml = format!(
-        "{BUKE_MOD}\n[[meta.component]]\nname = \"Chest\"\nfields = [{{ name = \"gold\", type = \"i32\" }}]\n"
-    );
+    let toml = format!("{BUKE_MOD}\n[[meta.component]]\nname = \"Chest\"\nfields = [{{ name = \"gold\", type = \"i32\" }}]\n");
     s.write("gems/mod.toml", &toml);
     s.write("gems/src/main.buke", BUKE_MAIN);
     let packed = pack_dir(&s.path("gems"), &[]).unwrap_or_else(|e| panic!("{e}"));
@@ -493,4 +495,111 @@ fn efmod_api_input_includes_components() {
     assert!(out.status.success(), "{}", stderr(&out));
     let exported = ApiIndex::from_json(&stdout(&out)).expect("json");
     assert!(exported.struct_type("mod:gems/Chest").is_some());
+}
+
+#[test]
+fn shader_mod_compiles_wesl_resolves_efe_strips_private_and_is_deterministic() {
+    let s = Scratch::new("shaders");
+    let make_dir = |name: &str| {
+        s.write(&format!("{name}/mod.toml"), "[mod]\nid = \"fx\"\nversion = \"1.0.0\"\n");
+        s.write(&format!("{name}/src/main.efa"), "export fn main() {\n    ret\n}\n");
+        s.write(
+            &format!("{name}/assets/shaders/effect.wesl"),
+            "import efe::view::view;\n\
+             import efe::effect::{EffectIn, scene_color, scene_depth, scene_sampler, params};\n\
+             import package::helpers_a::tint_a;\n\
+             import package::helpers_b::tint_b;\n\
+             @fragment\n\
+             fn fs_main(input: EffectIn) -> @location(0) vec4<f32> {\n\
+                 let c = textureSampleLevel(scene_color, scene_sampler, input.uv, 0.0);\n\
+                 let d = textureLoad(scene_depth, vec2<i32>(input.position.xy), 0).x;\n\
+                 return vec4<f32>(c.rgb * tint_a(d) * tint_b(view.eye_exposure.w + params.slots[0].x), 1.0);\n\
+             }\n",
+        );
+        s.write(
+            &format!("{name}/assets/shaders/helpers_a.wesl"),
+            "fn tint_a(x: f32) -> f32 { return x; }\nfn dead_private() -> f32 { return 7.0; }\n",
+        );
+        s.write(&format!("{name}/assets/shaders/helpers_b.wesl"), "fn tint_b(x: f32) -> f32 { return x; }\n");
+        s.path(name)
+    };
+    let dir = make_dir("fx");
+    let first = pack_dir(&dir, &[]).expect("pack shaders");
+    let second = pack_dir(&dir, &[]).expect("pack shaders again");
+    assert_eq!(first.bytes, second.bytes);
+
+    let pkg = read_pkg(&first.bytes);
+    let wgsl = std::str::from_utf8(pkg.asset("shaders/effect.wgsl").expect("compiled wgsl")).expect("utf8");
+    assert!(wgsl.contains("fn fs_main"));
+    assert!(!wgsl.contains("dead_private"));
+    assert!(pkg.asset("shaders/effect.wesl").is_none());
+    assert!(pkg.asset("shaders/helpers_a.wesl").is_none());
+    assert!(pkg.asset("shaders/helpers_a.wgsl").is_none());
+    assert!(pkg.asset("shaders/helpers_b.wesl").is_none());
+    assert!(pkg.asset("shaders/helpers_b.wgsl").is_none());
+}
+
+#[test]
+fn inspect_prints_shader_loops_permission_only_when_set() {
+    let s = Scratch::new("inspect-shader-perms");
+    s.write("no_loops/mod.toml", "[mod]\nid = \"nl\"\nversion = \"1.0.0\"\n[permissions.shader]\nfragment = true\n");
+    s.write("no_loops/src/main.efa", "export fn main() {\n    ret\n}\n");
+    let nl = s.s("no_loops.efmod");
+    assert!(efescript(&["pack", &s.s("no_loops"), "-o", &nl]).status.success());
+    let out_nl = stdout(&efescript(&["inspect", &nl]));
+    assert!(out_nl.contains("  shader fragment\n"), "{out_nl}");
+    assert!(!out_nl.contains("loops"), "{out_nl}");
+
+    s.write("with_loops/mod.toml", "[mod]\nid = \"wl\"\nversion = \"1.0.0\"\n[permissions.shader]\nfragment = true\nloops = true\n");
+    s.write("with_loops/src/main.efa", "export fn main() {\n    ret\n}\n");
+    let wl = s.s("with_loops.efmod");
+    assert!(efescript(&["pack", &s.s("with_loops"), "-o", &wl]).status.success());
+    let out_wl = stdout(&efescript(&["inspect", &wl]));
+    assert!(out_wl.contains("  shader fragment, loops\n"), "{out_wl}");
+}
+
+#[test]
+fn shader_mod_rejects_traversal_collision_and_cycle() {
+    let s = Scratch::new("shaders-bad");
+    let base = |name: &str| {
+        s.write(&format!("{name}/mod.toml"), "[mod]\nid = \"fx\"\nversion = \"1.0.0\"\n");
+        s.write(&format!("{name}/src/main.efa"), "export fn main() {\n    ret\n}\n");
+        s.path(name)
+    };
+
+    // Import escaping `shaders/`.
+    let d = base("trav");
+    s.write(
+        "trav/assets/shaders/fx.wesl",
+        "import super::super::secret::x;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(x); }\n",
+    );
+    let e = pack_dir(&d, &[]).unwrap_err();
+    assert!(e.contains("escapes"), "{e}");
+
+    // Collision between .wesl and .wgsl sharing the same output path.
+    let d = base("col");
+    s.write("col/assets/shaders/fx.wesl", "@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(0.0); }\n");
+    s.write("col/assets/shaders/fx.wgsl", "@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }\n");
+    let e = pack_dir(&d, &[]).unwrap_err();
+    assert!(e.contains("collision"), "{e}");
+
+    // Module dependency cycle.
+    let d = base("cyc");
+    s.write("cyc/assets/shaders/a.wesl", "import package::b::fb;\nfn fa() -> f32 { return fb(); }\n");
+    s.write("cyc/assets/shaders/b.wesl", "import package::a::fa;\nfn fb() -> f32 { return fa(); }\n");
+    let e = pack_dir(&d, &[]).unwrap_err();
+    assert!(e.contains("cycle"), "{e}");
+}
+
+#[test]
+fn mod_without_shaders_packs_identically_to_direct_write() {
+    let s = Scratch::new("no-shaders");
+    let dir = bag(&s);
+    let packed = pack_dir(&dir, &[]).expect("pack");
+    let src = efa::asm::FsSource::with_prefix(&dir, "");
+    let assets = efa::mod_folder::list_assets(&dir).expect("list");
+    let built = efa::mod_folder::build_mod(&src, None, &assets, &efa::mod_folder::BuildLimits::default()).expect("build");
+    let direct =
+        efemod::Package::write_with_roots(&built.manifest, &built.module.encode(), built.roots.as_deref(), &built.assets).expect("write");
+    assert_eq!(packed.bytes, direct);
 }

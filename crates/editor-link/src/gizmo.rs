@@ -56,10 +56,9 @@ pub fn parts(mode: GizmoMode, pos: Vec2, rotation: f32, unit: f32) -> Vec<Part> 
             }
             out
         }
-        GizmoMode::Rotate => vec![
-            Part::Circle { center: pos, radius: unit, color: YELLOW },
-            Part::Line { a: pos, b: pos + lx * unit, color: RED },
-        ],
+        GizmoMode::Rotate => {
+            vec![Part::Circle { center: pos, radius: unit, color: YELLOW }, Part::Line { a: pos, b: pos + lx * unit, color: RED }]
+        }
         GizmoMode::Scale => {
             let half = unit * 0.07;
             let mut out = Vec::new();
@@ -89,12 +88,7 @@ pub fn draw_selection(world: &World, resources: &mut Resources) {
             Err(_) => return,
         },
     };
-    let zoom = world
-        .query::<&Camera>()
-        .iter()
-        .find(|c| c.kind == Camera::ORTHOGRAPHIC && c.active != 0)
-        .map_or(1.0, |c| c.zoom)
-        .max(1e-6);
+    let zoom = world.query::<&Camera>().iter().find(|c| c.kind == Camera::ORTHOGRAPHIC && c.active != 0).map_or(1.0, |c| c.zoom).max(1e-6);
     let unit = HANDLE_PIXELS / zoom;
     let Some(draw) = resources.get_mut::<DebugDraw2D>() else { return };
     draw.set_width(LINE_PIXELS);

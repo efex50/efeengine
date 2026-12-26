@@ -10,12 +10,15 @@
 //! ```
 
 use super::ast::Span;
+use std::cell::Cell;
 use std::fmt;
 
 /// Width of a tab in the rendered source line.
 const TAB_WIDTH: usize = 4;
 /// Longest source excerpt (in chars) printed; longer lines are cut around the column.
 const MAX_SHOWN: usize = 120;
+/// Most characters of a source line kept in a [`Diagnostic`].
+const MAX_KEPT: usize = 4096;
 
 /// One error: where it is, what is wrong, an optional note shown after the carets.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,8 +32,11 @@ pub struct Diagnostic {
     pub len: u32,
     pub message: String,
     pub note: Option<String>,
-    /// The text of line `line` (without the line terminator); empty when `line == 0`.
+    /// The text of line `line` (without the line terminator); empty when `line == 0`. Of a line
+    /// longer than 4096 characters, only the part around `column`.
     pub source_line: String,
+    /// Characters of the line before `source_line` (0 unless the line was cut).
+    skipped: u32,
 }
 
 impl Diagnostic {
@@ -39,21 +45,23 @@ impl Diagnostic {
         let text = if span.line == 0 {
             ""
         } else {
-            src.split('\n')
-                .nth(span.line as usize - 1)
-                .map(|l| l.strip_suffix('\r').unwrap_or(l))
-                .unwrap_or("")
+            src.split('\n').nth(crate::num::usize_of(span.line).saturating_sub(1)).map_or("", |l| l.strip_suffix('\r').unwrap_or(l))
         };
         Diagnostic::with_line(file, text, span, message)
     }
 
     /// Like [`Diagnostic::new`] with the source line already at hand (no scan of the source).
-    pub fn with_line(
-        file: &str,
-        source_line: &str,
-        span: Span,
-        message: impl Into<String>,
-    ) -> Diagnostic {
+    pub fn with_line(file: &str, source_line: &str, span: Span, message: impl Into<String>) -> Diagnostic {
+        // One huge line must not be copied whole into every error on it.
+        let (source_line, skipped) = if span.line == 0 {
+            (String::new(), 0)
+        } else if source_line.chars().nth(MAX_KEPT).is_none() {
+            (source_line.to_string(), 0)
+        } else {
+            let skipped = span.column.saturating_sub(1).saturating_sub(crate::num::u32_of(MAX_SHOWN));
+            let kept = source_line.chars().skip(crate::num::usize_of(skipped)).take(MAX_SHOWN.saturating_mul(2));
+            (kept.collect(), skipped)
+        };
         Diagnostic {
             file: file.to_string(),
             line: span.line,
@@ -61,7 +69,8 @@ impl Diagnostic {
             len: span.len,
             message: message.into(),
             note: None,
-            source_line: if span.line == 0 { String::new() } else { source_line.to_string() },
+            source_line,
+            skipped,
         }
     }
 
@@ -75,6 +84,7 @@ impl Diagnostic {
             message: message.into(),
             note: None,
             source_line: String::new(),
+            skipped: 0,
         }
     }
 
@@ -95,8 +105,8 @@ fn visual_width(chars: &[char], start: usize, count: usize) -> usize {
     let mut w = 0usize;
     for i in start..start.saturating_add(count) {
         match chars.get(i) {
-            Some('\t') => w += TAB_WIDTH,
-            _ => w += 1,
+            Some('\t') => w = w.saturating_add(TAB_WIDTH),
+            _ => w = w.saturating_add(1),
         }
         if w > 100_000 {
             break;
@@ -111,29 +121,30 @@ impl fmt::Display for Diagnostic {
         if self.line == 0 {
             write!(f, "\n  --> {}", self.file)?;
             if let Some(note) = &self.note {
-                write!(f, "\n   = note: {}", note)?;
+                write!(f, "\n   = note: {note}")?;
             }
             return Ok(());
         }
         let n = self.line.to_string().len();
-        let gutter = " ".repeat(n + 2); // blank gutter, `|` follows
-        write!(f, "\n{}--> {}:{}:{}", " ".repeat(n + 1), self.file, self.line, self.column)?;
-        write!(f, "\n{}|", gutter)?;
+        let gutter = " ".repeat(n.saturating_add(2)); // blank gutter, `|` follows
+        write!(f, "\n{}--> {}:{}:{}", " ".repeat(n.saturating_add(1)), self.file, self.line, self.column)?;
+        write!(f, "\n{gutter}|")?;
 
         let chars: Vec<char> = self.source_line.trim_end().chars().collect();
-        let start = (self.column.max(1) - 1) as usize;
+        let start = crate::num::usize_of(self.column.max(1).saturating_sub(1).saturating_sub(self.skipped));
         let (lo, hi) = if chars.len() > MAX_SHOWN {
             let c = start.min(chars.len());
             let lo = c.saturating_sub(MAX_SHOWN / 3);
-            let hi = (lo + MAX_SHOWN).min(chars.len());
+            let hi = lo.saturating_add(MAX_SHOWN).min(chars.len());
             (hi.saturating_sub(MAX_SHOWN).min(lo), hi)
         } else {
             (0, chars.len())
         };
-        let truncated = lo > 0 || hi < chars.len();
+        let cut_before = lo > 0 || self.skipped > 0;
+        let truncated = cut_before || hi < chars.len();
         let window: String = chars.get(lo..hi).unwrap_or(&[]).iter().collect();
         let mut shown = window.replace('\t', &" ".repeat(TAB_WIDTH));
-        if lo > 0 {
+        if cut_before {
             shown.insert(0, '…');
         }
         if hi < chars.len() {
@@ -145,14 +156,14 @@ impl fmt::Display for Diagnostic {
             write!(f, "\n {} | {}", self.line, shown)?;
         }
 
-        let lead = usize::from(lo > 0);
-        let offset = lead + visual_width(&chars, lo, start.saturating_sub(lo));
-        let want = self.len.max(1) as usize;
+        let lead = usize::from(cut_before);
+        let offset = lead.saturating_add(visual_width(&chars, lo, start.saturating_sub(lo)));
+        let want = crate::num::usize_of(self.len.max(1));
         let want = if truncated { want.min(hi.saturating_sub(start).max(1)) } else { want };
         let carets = visual_width(&chars, start, want);
         write!(f, "\n{}| {}{}", gutter, " ".repeat(offset), "^".repeat(carets))?;
         if let Some(note) = &self.note {
-            write!(f, " {}", note)?;
+            write!(f, " {note}")?;
         }
         Ok(())
     }
@@ -184,13 +195,22 @@ impl From<Vec<Diagnostic>> for Diagnostics {
     }
 }
 
+impl<'a> IntoIterator for &'a Diagnostics {
+    type Item = &'a Diagnostic;
+    type IntoIter = std::slice::Iter<'a, Diagnostic>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
 impl fmt::Display for Diagnostics {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (i, d) in self.0.iter().enumerate() {
             if i > 0 {
                 write!(f, "\n\n")?;
             }
-            write!(f, "{}", d)?;
+            write!(f, "{d}")?;
         }
         Ok(())
     }
@@ -198,23 +218,117 @@ impl fmt::Display for Diagnostics {
 
 impl std::error::Error for Diagnostics {}
 
-/// Levenshtein distance over chars.
-fn edit_distance(a: &str, b: &str) -> usize {
-    let a: Vec<char> = a.chars().collect();
-    let b: Vec<char> = b.chars().collect();
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    for (i, ca) in a.iter().enumerate() {
-        let mut cur = Vec::with_capacity(b.len() + 1);
-        cur.push(i + 1);
-        for (j, cb) in b.iter().enumerate() {
-            let sub = prev.get(j).copied().unwrap_or(0) + usize::from(ca != cb);
-            let del = prev.get(j + 1).copied().unwrap_or(0) + 1;
-            let ins = cur.get(j).copied().unwrap_or(0) + 1;
-            cur.push(sub.min(del).min(ins));
-        }
-        prev = cur;
+/// Largest edit distance of a suggestion.
+const MAX_DISTANCE: usize = 2;
+/// Work (bytes of candidates read plus cells computed) one [`Suggester`] may do. Every unknown
+/// name is compared with every declared one, so a file with many of both would take minutes.
+/// At a thousand names this is enough for the first several hundred errors; only the first
+/// hundred are reported.
+const SUGGEST_BUDGET: u64 = 100_000_000;
+
+/// The Levenshtein distance of `a` and `b` over chars, if it is at most `limit`. Only the cells
+/// within `limit` of the diagonal are computed, so the time is linear in the lengths.
+/// `prev` and `cur` are scratch.
+fn distance_within(a: &[char], b: &[char], limit: usize, prev: &mut Vec<usize>, cur: &mut Vec<usize>) -> Option<usize> {
+    if a.len().abs_diff(b.len()) > limit {
+        return None;
     }
-    prev.last().copied().unwrap_or(0)
+    let far = limit.saturating_add(1);
+    let set = |row: &mut [usize], j: usize, v: usize| {
+        if let Some(cell) = row.get_mut(j) {
+            *cell = v;
+        }
+    };
+    let get = |row: &[usize], j: usize| row.get(j).copied().unwrap_or(far);
+    for row in [&mut *prev, &mut *cur] {
+        row.clear();
+        row.resize(b.len().saturating_add(1), far);
+    }
+    for j in 0..=limit.min(b.len()) {
+        set(prev, j, j);
+    }
+    for (row, ca) in a.iter().enumerate() {
+        let i = row.saturating_add(1);
+        let lo = i.saturating_sub(limit).max(1);
+        // the cell left of the band
+        let left = if lo == 1 { i.min(far) } else { far };
+        set(cur, lo.saturating_sub(1), left);
+        let mut smallest = left;
+        for j in lo..=i.saturating_add(limit).min(b.len()) {
+            let before = j.saturating_sub(1);
+            let sub = get(prev, before).saturating_add(usize::from(b.get(before) != Some(ca)));
+            let v = sub.min(get(prev, j).saturating_add(1)).min(get(cur, before).saturating_add(1)).min(far);
+            set(cur, j, v);
+            smallest = smallest.min(v);
+        }
+        if smallest > limit {
+            return None;
+        }
+        std::mem::swap(prev, cur);
+    }
+    Some(get(prev, b.len())).filter(|d| *d <= limit)
+}
+
+/// Finds "did you mean" candidates within a fixed amount of work; once that is used up there
+/// are no more suggestions.
+#[derive(Debug)]
+pub struct Suggester {
+    left: Cell<u64>,
+}
+
+impl Default for Suggester {
+    fn default() -> Suggester {
+        Suggester { left: Cell::new(SUGGEST_BUDGET) }
+    }
+}
+
+impl Suggester {
+    /// True once no more suggestions are made.
+    pub fn exhausted(&self) -> bool {
+        self.left.get() == 0
+    }
+
+    fn spend(&self, work: usize) {
+        self.left.set(self.left.get().saturating_sub(crate::num::u64_of(work)));
+    }
+
+    /// The closest candidate to `name`, as [`did_you_mean`].
+    pub fn suggest<I>(&self, name: &str, candidates: I) -> Option<String>
+    where
+        I: IntoIterator,
+        I::Item: AsRef<str>,
+    {
+        if self.exhausted() {
+            return None;
+        }
+        let a: Vec<char> = name.chars().collect();
+        let limit = MAX_DISTANCE.min(a.len().saturating_sub(1));
+        let (mut b, mut prev, mut cur) = (Vec::new(), Vec::new(), Vec::new());
+        let mut best: Option<(usize, String)> = None;
+        for c in candidates {
+            // out of work: a partial search could prefer the wrong name
+            if self.exhausted() {
+                return None;
+            }
+            let c = c.as_ref();
+            self.spend(c.len().saturating_add(1));
+            // a longer candidate than this has more than `limit` extra chars
+            if c == name || c.len() > name.len().saturating_add(limit).saturating_mul(4) {
+                continue;
+            }
+            b.clear();
+            b.extend(c.chars());
+            if a.len().abs_diff(b.len()) > limit {
+                continue;
+            }
+            self.spend(a.len().saturating_mul(limit.saturating_mul(2).saturating_add(1)));
+            let found = distance_within(&a, &b, limit, &mut prev, &mut cur);
+            if let Some(d) = found.filter(|d| best.as_ref().is_none_or(|(bd, _)| d < bd)) {
+                best = Some((d, c.to_string()));
+            }
+        }
+        best.map(|(_, s)| s)
+    }
 }
 
 /// The closest candidate to `name`, if one is within edit distance 2 (and the distance is
@@ -225,19 +339,7 @@ where
     I: IntoIterator,
     I::Item: AsRef<str>,
 {
-    let limit = 2usize.min(name.chars().count().saturating_sub(1));
-    let mut best: Option<(usize, String)> = None;
-    for c in candidates {
-        let c = c.as_ref();
-        if c == name {
-            continue;
-        }
-        let d = edit_distance(name, c);
-        if d <= limit && best.as_ref().is_none_or(|(bd, _)| d < *bd) {
-            best = Some((d, c.to_string()));
-        }
-    }
-    best.map(|(_, s)| s)
+    Suggester::default().suggest(name, candidates)
 }
 
 #[cfg(test)]
@@ -264,8 +366,7 @@ mod tests {
 
     #[test]
     fn render_with_note() {
-        let d = Diagnostic::new("hello.efa", SRC, Span::new(4, 18, 3), "unknown register `acx`")
-            .with_note("did you mean `acc`?");
+        let d = Diagnostic::new("hello.efa", SRC, Span::new(4, 18, 3), "unknown register `acx`").with_note("did you mean `acc`?");
         let want = "error: unknown register `acx`\n  --> hello.efa:4:18\n   |\n 4 |     i64.add acc, acx, n\n   |                  ^^^ did you mean `acc`?";
         assert_eq!(d.to_string(), want);
     }
@@ -290,10 +391,7 @@ mod tests {
         let d = Diagnostic::without_location("a.efa", "no `main` function");
         assert_eq!(d.to_string(), "error: no `main` function\n  --> a.efa");
         let d = d.with_note("add `export fn main`");
-        assert_eq!(
-            d.to_string(),
-            "error: no `main` function\n  --> a.efa\n   = note: add `export fn main`"
-        );
+        assert_eq!(d.to_string(), "error: no `main` function\n  --> a.efa\n   = note: add `export fn main`");
         // A span with line 0 also drops the snippet.
         let d = Diagnostic::new("a.efa", SRC, Span::none(), "x");
         assert_eq!(d.to_string(), "error: x\n  --> a.efa");
@@ -356,11 +454,58 @@ mod tests {
         assert_eq!(did_you_mean("", ["a"]), None);
     }
 
+    /// The textbook full table, to check the banded one against.
+    fn edit_distance(a: &str, b: &str) -> usize {
+        let b: Vec<char> = b.chars().collect();
+        let mut prev: Vec<usize> = (0..=b.len()).collect();
+        for (i, ca) in a.chars().enumerate() {
+            let mut cur = vec![i + 1];
+            for (j, cb) in b.iter().enumerate() {
+                cur.push((prev[j] + usize::from(ca != *cb)).min(prev[j + 1] + 1).min(cur[j] + 1));
+            }
+            prev = cur;
+        }
+        prev[b.len()]
+    }
+
     #[test]
     fn edit_distance_values() {
         assert_eq!(edit_distance("", ""), 0);
         assert_eq!(edit_distance("abc", ""), 3);
         assert_eq!(edit_distance("kitten", "sitting"), 3);
         assert_eq!(edit_distance("acx", "acc"), 1);
+    }
+
+    #[test]
+    fn banded_distance_agrees_with_the_full_table() {
+        // every string over {a, b, é} up to length 4, in the same scratch buffers
+        let mut words = vec![String::new()];
+        for from in 0..40 {
+            for c in ['a', 'b', 'é'] {
+                let w = format!("{}{c}", words[from]);
+                words.push(w);
+            }
+        }
+        let (mut prev, mut cur) = (Vec::new(), Vec::new());
+        for a in &words {
+            for b in &words {
+                for limit in 0..=2 {
+                    let (x, y): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+                    let want = Some(edit_distance(a, b)).filter(|d| *d <= limit);
+                    assert_eq!(distance_within(&x, &y, limit, &mut prev, &mut cur), want, "{a} {b} {limit}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn suggestions_stop_when_the_work_is_used_up() {
+        let s = Suggester::default();
+        let long = "a".repeat(1 << 20);
+        assert_eq!(s.suggest(&format!("{long}x"), [&long]), Some(long.clone()));
+        while !s.exhausted() {
+            let _ = s.suggest(&format!("{long}x"), [&long]);
+        }
+        assert_eq!(s.suggest("acx", ["acc"]), None);
     }
 }

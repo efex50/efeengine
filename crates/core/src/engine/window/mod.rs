@@ -1,21 +1,22 @@
+#[cfg(feature = "client")]
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use std::collections::VecDeque;
 
-#[cfg(target_family = "wasm")]
+#[cfg(all(feature = "client", target_family = "wasm"))]
 pub mod web_backend;
-#[cfg(target_family = "wasm")]
+#[cfg(all(feature = "client", target_family = "wasm"))]
 mod web_impls;
 
-#[cfg(not(target_family = "wasm"))]
-pub mod sdl_backend;
-#[cfg(not(target_family = "wasm"))]
-mod sdl_impls;
-pub mod headless;
 pub mod clipboard;
+pub mod headless;
+#[cfg(all(feature = "client", not(target_family = "wasm")))]
+pub mod sdl_backend;
+#[cfg(all(feature = "client", not(target_family = "wasm")))]
+mod sdl_impls;
 
 pub use clipboard::{clipboard_text, set_clipboard_text};
 /// The canvas of a window by id (web; main thread): page code that wants to put elements next to it.
-#[cfg(target_family = "wasm")]
+#[cfg(all(feature = "client", target_family = "wasm"))]
 pub use web_backend::canvas_of;
 
 /// Mouse cursor shape (`Commands::set_cursor_icon`). SDL has no grab cursors: `Grab` shows the
@@ -127,13 +128,28 @@ impl WindowDesc {
     }
 }
 
+/// What every window backend must also be: with `client`, a raw window and display handle
+/// source (the GPU surface is made from them); without it, nothing.
+#[cfg(feature = "client")]
+pub trait PlatformHandles: HasWindowHandle + HasDisplayHandle {}
+#[cfg(feature = "client")]
+impl<T: HasWindowHandle + HasDisplayHandle + ?Sized> PlatformHandles for T {}
+#[cfg(not(feature = "client"))]
+pub trait PlatformHandles {}
+#[cfg(not(feature = "client"))]
+impl<T: ?Sized> PlatformHandles for T {}
+
+/// See [`InnerWindow::keepalive`]. Opaque: it is only held and dropped.
+#[cfg(all(feature = "client", not(target_family = "wasm")))]
+pub type WindowKeepAlive = Box<dyn std::any::Any>;
+
 /// Platform windows. Deliberately not `Send`/`Sync`: native (SDL) windows and the
 /// event pump must stay on the main thread. `WindowId::MAIN` always exists; others are created
 /// with `create_window`. A `window` argument that names no window is treated as the main one by
 /// backends that cannot tell (they never receive one from `GameWindowManager`).
-pub trait InnerWindow: HasWindowHandle + HasDisplayHandle{
+pub trait InnerWindow: PlatformHandles {
     #[cfg(target_family = "wasm")]
-    fn set_canvas_id(&mut self,canvas_id:String);
+    fn set_canvas_id(&mut self, canvas_id: String);
     /// The canvas of `window`.
     #[cfg(target_family = "wasm")]
     fn canvas(&self, window: WindowId) -> Option<web_sys::HtmlCanvasElement>;
@@ -145,27 +161,36 @@ pub trait InnerWindow: HasWindowHandle + HasDisplayHandle{
     }
     /// Close a secondary window (no-op for the main one and unknown ids).
     fn close_window(&mut self, _window: WindowId) {}
-    fn set_title(&mut self, window: WindowId, title:String);
+    fn set_title(&mut self, window: WindowId, title: String);
     /// The raw `SDL_Window*` of `window` (SDL mode creates an `SDL_Renderer` on it). Null when
     /// the backend is not SDL (headless) or the window does not exist.
-    #[cfg(not(target_family = "wasm"))]
-    fn sdl_window_ptr(&self, _window: WindowId) -> *mut sdl3::sys::video::SDL_Window { std::ptr::null_mut() }
+    #[cfg(all(feature = "client", not(target_family = "wasm")))]
+    fn sdl_window_ptr(&self, _window: WindowId) -> *mut sdl3::sys::video::SDL_Window {
+        std::ptr::null_mut()
+    }
+    /// Keeps `window` and SDL alive while held. Whatever uses the window's raw handles stores one,
+    /// because `Engine::windows` is public and can be replaced or closed behind the renderer.
+    /// `None` where there is no native window.
+    #[cfg(all(feature = "client", not(target_family = "wasm")))]
+    fn keepalive(&self, _window: WindowId) -> Option<WindowKeepAlive> {
+        None
+    }
     /// The raw handles of `window` (wgpu surface creation). `None` for headless / unknown.
-    #[cfg(not(target_family = "wasm"))]
-    fn raw_handles(&self, _window: WindowId) -> Option<(raw_window_handle::RawWindowHandle, raw_window_handle::RawDisplayHandle)> { None }
+    #[cfg(all(feature = "client", not(target_family = "wasm")))]
+    fn raw_handles(&self, _window: WindowId) -> Option<(raw_window_handle::RawWindowHandle, raw_window_handle::RawDisplayHandle)> {
+        None
+    }
     /// Drawable size in physical pixels.
     fn size(&self, window: WindowId) -> (u32, u32);
     /// Physical pixels per logical pixel (DPI scale / devicePixelRatio).
-    fn scale_factor(&self, _window: WindowId) -> f64 { 1.0 }
+    fn scale_factor(&self, _window: WindowId) -> f64 {
+        1.0
+    }
     /// Size in logical pixels. Default: `size() / scale_factor()`, rounded.
     fn logical_size(&self, window: WindowId) -> (u32, u32) {
         let (w, h) = self.size(window);
         let s = self.scale_factor(window);
-        if s > 0.0 {
-            ((w as f64 / s).round() as u32, (h as f64 / s).round() as u32)
-        } else {
-            (w, h)
-        }
+        if s > 0.0 { ((w as f64 / s).round() as u32, (h as f64 / s).round() as u32) } else { (w, h) }
     }
     /// APPEND this poll's events to `out` (never clear it). The first call also emits the
     /// initial `Window(Resized)` + `Window(ScaleFactorChanged)` of every window not yet reported.
@@ -190,7 +215,8 @@ pub trait InnerWindow: HasWindowHandle + HasDisplayHandle{
 /// The window manager the engine owns: the platform backend plus injected events and the
 /// bookkeeping of which windows exist. Methods that take a `WindowId` use the main window for
 /// `WindowId::MAIN`.
-pub struct GameWindowManager{
+#[allow(clippy::type_complexity)] // window id plus a plain SDL-style rect tuple
+pub struct GameWindowManager {
     inner: Box<dyn InnerWindow>,
     injected: VecDeque<InputEvent>,
     headless: bool,
@@ -202,20 +228,28 @@ pub struct GameWindowManager{
 }
 
 impl GameWindowManager {
-    /// Headless when `cfg.headless`, else SDL (native) / the web canvas (wasm).
+    /// Headless when `cfg.headless` or `cfg.offscreen`, else SDL (native) / the web canvas (wasm).
     pub fn new(cfg: &EngineConfig) -> Result<Self, EngineError> {
-        let inner: Box<dyn InnerWindow> = if cfg.headless {
+        let windowless = cfg.headless || cfg.offscreen;
+        #[cfg(not(feature = "client"))]
+        let inner: Box<dyn InnerWindow> = Box::new(headless::HeadlessWindow::new(cfg.size));
+        #[cfg(feature = "client")]
+        let inner: Box<dyn InnerWindow> = if windowless {
             Box::new(headless::HeadlessWindow::new(cfg.size))
         } else {
             #[cfg(target_family = "wasm")]
-            { Box::new(web_backend::WebWindow::new(&cfg.title, cfg.canvas_id.clone())?) }
+            {
+                Box::new(web_backend::WebWindow::new(&cfg.title, cfg.canvas_id.clone())?)
+            }
             #[cfg(not(target_family = "wasm"))]
-            { Box::new(sdl_backend::SdlWindowManager::new(&cfg.title, cfg.size)?) }
+            {
+                Box::new(sdl_backend::SdlWindowManager::new(&cfg.title, cfg.size)?)
+            }
         };
         Ok(Self {
             inner,
             injected: VecDeque::new(),
-            headless: cfg.headless,
+            headless: windowless,
             text_input_area: None,
             cursor_icons: std::collections::HashMap::new(),
             open: Vec::new(),
@@ -238,12 +272,16 @@ impl GameWindowManager {
         self.cursor_icons.get(&window.0).copied().unwrap_or_default()
     }
     /// The raw `SDL_Window*` of a window (null when headless or unknown).
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(feature = "client", not(target_family = "wasm")))]
     pub fn sdl_window_ptr(&self, window: WindowId) -> *mut sdl3::sys::video::SDL_Window {
         self.inner.sdl_window_ptr(window)
     }
+    #[cfg(all(feature = "client", not(target_family = "wasm")))]
+    pub(crate) fn keepalive(&self, window: WindowId) -> Option<WindowKeepAlive> {
+        self.inner.keepalive(window)
+    }
     /// The raw window and display handles of a window (native, not headless).
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(feature = "client", not(target_family = "wasm")))]
     pub fn raw_handles(&self, window: WindowId) -> Option<(raw_window_handle::RawWindowHandle, raw_window_handle::RawDisplayHandle)> {
         self.inner.raw_handles(window)
     }
@@ -252,15 +290,15 @@ impl GameWindowManager {
     }
     /// The canvas a window draws to (web only).
     #[cfg(target_family = "wasm")]
-    pub fn canvas(&self, window: WindowId) -> Option<web_sys::HtmlCanvasElement>{
+    pub fn canvas(&self, window: WindowId) -> Option<web_sys::HtmlCanvasElement> {
         self.inner.canvas(window)
     }
     #[cfg(target_family = "wasm")]
-    pub fn canvas_id(&self) -> &str{
+    pub fn canvas_id(&self) -> &str {
         self.inner.canvas_id()
     }
     #[cfg(target_family = "wasm")]
-    pub fn set_canvas_id(&mut self, canvas_id:String){
+    pub fn set_canvas_id(&mut self, canvas_id: String) {
         self.inner.set_canvas_id(canvas_id);
     }
 
@@ -289,7 +327,7 @@ impl GameWindowManager {
         id.is_main() || self.open.contains(&id)
     }
 
-    pub fn size(&self, window: WindowId) -> (u32,u32) {
+    pub fn size(&self, window: WindowId) -> (u32, u32) {
         self.inner.size(window)
     }
     pub fn scale_factor(&self, window: WindowId) -> f64 {
@@ -303,7 +341,7 @@ impl GameWindowManager {
         out.extend(self.injected.drain(..));
         self.inner.poll_events(out);
     }
-    pub fn set_title(&mut self, window: WindowId, title:String) {
+    pub fn set_title(&mut self, window: WindowId, title: String) {
         self.inner.set_title(window, title);
     }
     pub fn set_text_input(&mut self, window: WindowId, enabled: bool) {
@@ -338,12 +376,14 @@ impl GameWindowManager {
 }
 
 // Handles of the MAIN window (wgpu's GL instance needs the display handle at creation).
+#[cfg(feature = "client")]
 impl HasWindowHandle for GameWindowManager {
     fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
         self.inner.window_handle()
     }
 }
 
+#[cfg(feature = "client")]
 impl HasDisplayHandle for GameWindowManager {
     fn display_handle(&self) -> Result<raw_window_handle::DisplayHandle<'_>, raw_window_handle::HandleError> {
         self.inner.display_handle()

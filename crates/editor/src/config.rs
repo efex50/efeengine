@@ -28,11 +28,7 @@ impl Default for Config {
 /// `<home>/.config`; on Windows `%APPDATA%`. Values are passed in so tests need no environment.
 pub fn config_dir(windows: bool, xdg: Option<&str>, home: Option<&str>, appdata: Option<&str>) -> Option<PathBuf> {
     let non_empty = |s: Option<&str>| s.filter(|s| !s.is_empty()).map(PathBuf::from);
-    let base = if windows {
-        non_empty(appdata)?
-    } else {
-        non_empty(xdg).or_else(|| non_empty(home).map(|h| h.join(".config")))?
-    };
+    let base = if windows { non_empty(appdata)? } else { non_empty(xdg).or_else(|| non_empty(home).map(|h| h.join(".config")))? };
     Some(base.join("efeengine-editor"))
 }
 
@@ -177,7 +173,9 @@ mod tests {
 
     #[test]
     fn bad_file_is_moved_aside() {
-        for (i, text) in ["not json {", "{\"cargo_release\": \"x\"}", "{\"place_game_window\": 0}", "[1]", "{\"recent\": [1]}"].iter().enumerate() {
+        for (i, text) in
+            ["not json {", "{\"cargo_release\": \"x\"}", "{\"place_game_window\": 0}", "[1]", "{\"recent\": [1]}"].iter().enumerate()
+        {
             let d = temp(&format!("bad{i}"));
             std::fs::write(d.join("config.json"), text).unwrap();
             let (c, n) = load(&d);
@@ -248,7 +246,7 @@ mod tests {
         c.add_recent(Path::new("/p10.efproj"));
         assert_eq!(c.recent[0], PathBuf::from("/p10.efproj"));
         assert_eq!(c.recent.len(), MAX_RECENT);
-        assert_eq!(c.recent.iter().filter(|p| **p == PathBuf::from("/p10.efproj")).count(), 1);
+        assert_eq!(c.recent.iter().filter(|p| p.as_path() == Path::new("/p10.efproj")).count(), 1);
         c.remove_recent(Path::new("/p10.efproj"));
         assert_eq!(c.recent.len(), MAX_RECENT - 1);
     }

@@ -2,7 +2,8 @@
 
 use crate::api::{Param, StructDesc};
 use crate::error::LoadError;
-use crate::op::Op;
+use crate::num::{index, lo32, narrow};
+use crate::op::{Op, Shape};
 use crate::types::{FuncType, ValType};
 use std::sync::Arc;
 
@@ -39,7 +40,7 @@ impl Inst {
     }
 
     pub const fn const_i32(d: u32, v: i32) -> Inst {
-        Inst::new(Op::ConstI32, d, v as u32, 0)
+        Inst::new(Op::ConstI32, d, v.cast_unsigned(), 0)
     }
 
     pub const fn const_f32(d: u32, v: f32) -> Inst {
@@ -47,18 +48,18 @@ impl Inst {
     }
 
     pub const fn const_i64(d: u32, v: i64) -> Inst {
-        let u = v as u64;
-        Inst::new(Op::ConstI64, d, u as u32, (u >> 32) as u32)
+        let u = v.cast_unsigned();
+        Inst::new(Op::ConstI64, d, lo32(u), lo32(u >> 32))
     }
 
     pub const fn const_f64(d: u32, v: f64) -> Inst {
         let u = v.to_bits();
-        Inst::new(Op::ConstF64, d, u as u32, (u >> 32) as u32)
+        Inst::new(Op::ConstF64, d, lo32(u), lo32(u >> 32))
     }
 
     /// The 64-bit constant of a ConstI64 / ConstF64 instruction.
     pub const fn const_i64_value(&self) -> u64 {
-        (self.b as u64) | ((self.c as u64) << 32)
+        crate::num::join(self.b, self.c)
     }
 
     pub const fn select(d: u32, cond: u32, ra: u32, rb: u32) -> Inst {
@@ -256,7 +257,7 @@ pub struct ModuleData {
 impl ModuleData {
     /// Imports plus module functions.
     pub fn num_funcs(&self) -> u32 {
-        (self.imports.len() + self.functions.len()) as u32
+        narrow(self.imports.len().saturating_add(self.functions.len()))
     }
 
     /// The distinct namespaces of the events of section 14, sorted. The engine checks each
@@ -271,13 +272,12 @@ impl ModuleData {
 
     /// Type of a function in the whole index space (imports first).
     pub fn func_type(&self, idx: u32) -> Option<&FuncType> {
-        let i = idx as usize;
-        let type_idx = if i < self.imports.len() {
-            self.imports.get(i)?.type_idx
-        } else {
-            self.functions.get(i - self.imports.len())?.type_idx
+        let i = index(idx);
+        let type_idx = match i.checked_sub(self.imports.len()) {
+            None => self.imports.get(i)?.type_idx,
+            Some(defined) => self.functions.get(defined)?.type_idx,
         };
-        self.types.get(type_idx as usize)
+        self.types.get(index(type_idx))
     }
 }
 
@@ -301,38 +301,57 @@ fn compute_blocks(f: &Function) -> FuncBlocks {
     };
     mark(0);
     for (i, inst) in f.code.iter().enumerate() {
-        match inst.op {
-            Op::Jmp => {
-                mark(inst.a as usize);
-                mark(i + 1);
+        let next = i.saturating_add(1);
+        // By shape, so that a new operand shape has to be placed here.
+        match inst.op.shape() {
+            Shape::Jmp => {
+                mark(index(inst.a));
+                mark(next);
             }
-            Op::BrIf | Op::BrIfz => {
-                mark(inst.b as usize);
-                mark(i + 1);
+            Shape::Br => {
+                mark(index(inst.b));
+                mark(next);
             }
-            Op::BrTable => {
-                if let Some(t) = f.br_tables.get(inst.b as usize) {
+            Shape::BrTable => {
+                if let Some(t) = f.br_tables.get(index(inst.b)) {
                     for l in t.targets.iter().chain(std::iter::once(&t.default)) {
-                        mark(*l as usize);
+                        mark(index(*l));
                     }
                 }
-                mark(i + 1);
+                mark(next);
             }
-            Op::Ret | Op::Unreachable | Op::Call | Op::CallIndirect | Op::Yield => mark(i + 1),
-            _ => {}
+            Shape::Ret | Shape::Call | Shape::CallIndirect => mark(next),
+            Shape::None => {
+                if matches!(inst.op, Op::Unreachable | Op::Yield) {
+                    mark(next);
+                }
+            }
+            Shape::D
+            | Shape::DA
+            | Shape::DAB
+            | Shape::ConstI32
+            | Shape::ConstI64
+            | Shape::ConstF32
+            | Shape::ConstF64
+            | Shape::Select
+            | Shape::Load
+            | Shape::Store
+            | Shape::ABC
+            | Shape::GlobalGet
+            | Shape::GlobalSet => {}
         }
     }
+    // Blocks run from one leader to the next; instruction 0 is a leader.
     let mut cost_at = vec![0u32; n];
     let mut leaders = Vec::new();
-    let mut i = 0;
-    while i < n {
-        let mut j = i + 1;
-        while j < n && !leader[j] {
-            j += 1;
+    let starts: Vec<usize> = leader.iter().enumerate().filter_map(|(i, l)| l.then_some(i)).collect();
+    let ends = starts.iter().skip(1).copied().chain(std::iter::once(n));
+    for (&start, end) in starts.iter().zip(ends) {
+        let cost = narrow(end.saturating_sub(start));
+        if let Some(c) = cost_at.get_mut(start) {
+            *c = cost;
         }
-        cost_at[i] = (j - i) as u32;
-        leaders.push((i as u32, (j - i) as u32));
-        i = j;
+        leaders.push((narrow(start), cost));
     }
     FuncBlocks { cost_at: cost_at.into(), leaders: leaders.into() }
 }
@@ -354,7 +373,7 @@ impl Module {
     }
 
     fn func_blocks(&self, func_index: u32) -> Option<&FuncBlocks> {
-        let i = (func_index as usize).checked_sub(self.data.imports.len())?;
+        let i = index(func_index).checked_sub(self.data.imports.len())?;
         self.blocks.get(i)
     }
 
@@ -369,7 +388,7 @@ impl Module {
     /// to the next leader. 0 when `pc` is not a block leader, or the function is an import or
     /// out of range. See SPEC section 5 for the leader rules.
     pub fn block_cost(&self, func_index: u32, pc: u32) -> u32 {
-        self.cost_table(func_index).get(pc as usize).copied().unwrap_or(0)
+        self.cost_table(func_index).get(index(pc)).copied().unwrap_or(0)
     }
 
     /// Whether `pc` is a block leader of function `func_index`.
@@ -403,14 +422,14 @@ impl Module {
     pub fn export_func(&self, name: &str) -> Option<u32> {
         self.data.exports.iter().find_map(|e| match e.kind {
             ExportKind::Func(i) if e.name == name => Some(i),
-            _ => None,
+            ExportKind::Func(_) | ExportKind::Global(_) => None,
         })
     }
 
     pub fn export_global(&self, name: &str) -> Option<u32> {
         self.data.exports.iter().find_map(|e| match e.kind {
             ExportKind::Global(i) if e.name == name => Some(i),
-            _ => None,
+            ExportKind::Func(_) | ExportKind::Global(_) => None,
         })
     }
 }
@@ -418,6 +437,8 @@ impl Module {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     #[test]
     fn inst_layout() {

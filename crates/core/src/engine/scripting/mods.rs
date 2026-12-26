@@ -3,11 +3,17 @@
 
 use std::path::Path;
 
-use efevm::{LinkError, HostOk, HostRegistry, Instance, Interface, Limits, Module, RegistryError, StructDesc};
+#[cfg(not(target_family = "wasm"))]
+use efeengine_platform::fs::native;
+use efevm::{HostOk, HostRegistry, Instance, Interface, Limits, LinkError, Module, RegistryError, StructDesc};
 
-use super::{DEFAULT_BUDGET, DEFAULT_MEMORY_PAGES, LogLevel, ModuleId, ScriptError, Scripting};
 use super::host::{ModuleSlot, ScriptHost};
+#[cfg(not(target_family = "wasm"))]
+use super::stamp;
+use super::{DEFAULT_BUDGET, DEFAULT_MEMORY_PAGES, LogLevel, ModuleId, ScriptError, Scripting};
 use crate::engine::resources::Resources;
+#[cfg(not(target_family = "wasm"))]
+use efemod::ReadLimits;
 
 /// Options of [`Scripting::load_mod`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,7 +40,15 @@ pub struct ModOptions {
 impl ModOptions {
     /// Version 1, the default budget, nothing allowed yet (add with [`allow`](Self::allow)).
     pub fn new(name: impl Into<String>) -> Self {
-        ModOptions { name: name.into(), version: 1, budget: DEFAULT_BUDGET, allowed: Vec::new(), memory_pages: DEFAULT_MEMORY_PAGES, doc: None, jit: false }
+        ModOptions {
+            name: name.into(),
+            version: 1,
+            budget: DEFAULT_BUDGET,
+            allowed: Vec::new(),
+            memory_pages: DEFAULT_MEMORY_PAGES,
+            doc: None,
+            jit: false,
+        }
     }
 
     pub fn allow(mut self, prefix: impl Into<String>) -> Self {
@@ -93,6 +107,25 @@ fn is_allowed(allowed: &[String], ns: &str) -> bool {
     allowed.iter().any(|p| ns == p || ns.strip_prefix(p.as_str()).is_some_and(|r| r.starts_with('.')))
 }
 
+/// True if `s` is one of Buke's canonical f64 wire vector structs (`BukeVec2`/`BukeVec3`/`BukeVec4`).
+pub(super) fn is_canonical_wire_vec(s: &StructDesc) -> bool {
+    let axes: &[&str] = match s.name.as_str() {
+        "BukeVec2" => &["x", "y"],
+        "BukeVec3" => &["x", "y", "z"],
+        "BukeVec4" => &["x", "y", "z", "w"],
+        _ => return false,
+    };
+    s.component.is_none()
+        && s.align == 8
+        && s.size == (axes.len() as u32) * 8
+        && s.fields.len() == axes.len()
+        && s.fields
+            .iter()
+            .zip(axes)
+            .enumerate()
+            .all(|(i, (f, name))| f.name == *name && f.ty == efevm::Prim::F64 && f.count == 1 && f.offset == (i as u32) * 8)
+}
+
 /// Same size, alignment and fields (names, types, counts, offsets); docs, owner and component
 /// id are not compared.
 pub(crate) fn same_layout(a: &StructDesc, b: &StructDesc) -> bool {
@@ -141,7 +174,7 @@ impl Scripting {
             let mut bad: Vec<String> = Vec::new();
             let used = data.imports.iter().map(|i| i.namespace.as_str()).chain(data.event_namespaces());
             for ns in used {
-                if ns != name && !is_buke_ns(ns) && !is_allowed(allowed, ns) && !bad.iter().any(|b| b == ns) {
+                if ns != name && !is_buke_ns(ns) && !efemod::is_shader_ns(ns) && !is_allowed(allowed, ns) && !bad.iter().any(|b| b == ns) {
                     bad.push(ns.to_string());
                 }
             }
@@ -210,6 +243,7 @@ impl Scripting {
         Instance::new(module, &imports, Limits { max_memory_pages: memory_pages, ..Limits::default() }).map_err(|e| link_error(name, e))
     }
 
+    #[allow(clippy::too_many_arguments)] // internal plumbing of the load settings
     fn instantiate(
         &mut self,
         name: &str,
@@ -258,53 +292,35 @@ impl Scripting {
                 }
             }
         }
-        self.attach_backend(&mut instance, name, jit);
-        self.modules.push(ModuleSlot {
-            name: name.to_string(),
-            module,
-            instance: Some(instance),
-            loaded: true,
-            version,
-            budget,
-            memory_pages,
-            jit,
-            remaining: budget,
-            allowed,
-            pending_init: true,
-            rng: super::host::seed_for(name),
-            spawn_pool: Default::default(),
-            pool_size: super::host::MIN_POOL,
-            doc,
-            package: None,
-            #[cfg(feature = "buke")]
-            buke: None,
-            #[cfg(feature = "buke")]
-            buke_quota: super::buke_rt::BukeQuota::default(),
-            #[cfg(feature = "buke")]
-            buke_roots: None,
-            #[cfg(feature = "buke")]
-            repl_call: None,
-            #[cfg(feature = "buke")]
-            repl_result: None,
-            #[cfg(not(target_family = "wasm"))]
-            watch: None,
-        });
+        let aot = self.attach_backend(&mut instance, name, jit);
+        self.modules.push(ModuleSlot::new(name.to_string(), module, instance, version, budget, memory_pages, jit, aot, allowed, doc, true));
         Ok(id)
     }
 
     /// Creates (`id == None`) or updates the module slot of a REPL session: a trusted game
     /// module (`allowed: None`, no init) named [`REPL_MODULE`](super::repl::REPL_MODULE),
-    /// which is not an identifier, so no namespace owner can ever have that name. `module` gets
-    /// a fresh instance (the interpreter, or the JIT when `jit`); the heap stays as it is.
+    /// which is not an identifier, so no namespace owner can ever have that name. `meta` is
+    /// validated against `module` before swapping; `module` gets a fresh instance (the
+    /// interpreter, or the JIT when `jit`) and the heap stays as it is.
     #[cfg(feature = "buke")]
-    pub(crate) fn install_repl(&mut self, id: Option<ModuleId>, module: Module, budget: u64, jit: bool) -> Result<ModuleId, ScriptError> {
+    pub(crate) fn install_repl(
+        &mut self,
+        id: Option<ModuleId>,
+        module: Module,
+        meta: std::sync::Arc<buke::metadata::RuntimeMeta>,
+        budget: u64,
+        jit: bool,
+    ) -> Result<ModuleId, ScriptError> {
         let name = super::repl::REPL_MODULE;
-        if let Some(id) = id {
-            if !self.modules.get(id.0 as usize).is_some_and(|m| m.loaded) {
-                return Err(ScriptError::NoSuchModule(id));
-            }
+        if let Some(id) = id
+            && !self.modules.get(id.0 as usize).is_some_and(|m| m.loaded)
+        {
+            return Err(ScriptError::NoSuchModule(id));
         }
+        meta.validate_for_module(&module).map_err(|e| ScriptError::Io(format!("module `{name}` has invalid runtime metadata: {e}")))?;
+        let roots = std::sync::Arc::new(meta.roots.clone());
         let (mut instance, _) = self.link(name, &module, None, DEFAULT_MEMORY_PAGES, 1)?;
+        // REPL input is typed at run time, so there is never registered code for it.
         if jit {
             let saved = std::mem::replace(&mut self.backend, crate::engine::config::ScriptBackend::Jit);
             self.attach_backend(&mut instance, name, true);
@@ -319,35 +335,29 @@ impl Scripting {
                 s.remaining = budget;
                 s.jit = jit;
                 s.version += 1;
+                s.buke_roots = Some(roots);
+                s.buke_meta = Some(meta);
+                s.buke_tasks.clear();
                 Ok(id)
             }
             None => {
                 let id = ModuleId(self.modules.len() as u32);
-                self.modules.push(ModuleSlot {
-                    name: name.to_string(),
+                let mut slot = ModuleSlot::new(
+                    name.to_string(),
                     module,
-                    instance: Some(instance),
-                    loaded: true,
-                    version: 1,
+                    instance,
+                    1,
                     budget,
-                    memory_pages: DEFAULT_MEMORY_PAGES,
+                    DEFAULT_MEMORY_PAGES,
                     jit,
-                    remaining: budget,
-                    allowed: None,
-                    pending_init: false,
-                    rng: super::host::seed_for(name),
-                    spawn_pool: Default::default(),
-                    pool_size: super::host::MIN_POOL,
-                    doc: String::new(),
-                    package: None,
-                    buke: None,
-                    buke_quota: super::buke_rt::BukeQuota::default(),
-                    buke_roots: None,
-                    repl_call: None,
-                    repl_result: None,
-                    #[cfg(not(target_family = "wasm"))]
-                    watch: None,
-                });
+                    false,
+                    None,
+                    String::new(),
+                    false,
+                );
+                slot.buke_roots = Some(roots);
+                slot.buke_meta = Some(meta);
+                self.modules.push(slot);
                 Ok(id)
             }
         }
@@ -359,6 +369,8 @@ impl Scripting {
     /// runs it at once.
     pub fn load_module(&mut self, name: &str, bytes: &[u8]) -> Result<ModuleId, ScriptError> {
         let module = self.cache.decode(bytes).map_err(ScriptError::Load)?;
+        #[cfg(feature = "buke")]
+        super::buke_meta::check_meta_required(name, &module)?;
         self.load_module_decoded(name, module)
     }
 
@@ -378,6 +390,8 @@ impl Scripting {
     /// failure registers nothing and keeps no module slot (no id is used).
     pub fn load_mod(&mut self, bytes: &[u8], opts: ModOptions) -> Result<ModuleId, ScriptError> {
         let module = self.cache.decode(bytes).map_err(ScriptError::Load)?;
+        #[cfg(feature = "buke")]
+        super::buke_meta::check_meta_required(&opts.name, &module)?;
         self.load_mod_decoded(module, opts)
     }
 
@@ -420,6 +434,14 @@ impl Scripting {
         }
         scratch.define_namespace(name, version, name, doc)?;
         for s in new.own_structs() {
+            if let Some(existing) = scratch.struct_type(&s.name) {
+                if is_canonical_wire_vec(s) && is_canonical_wire_vec(existing) && same_layout(existing, s) {
+                    continue;
+                }
+                if is_canonical_wire_vec(s) {
+                    return Err(ScriptError::StructMismatch { name: s.name.clone(), expected: describe(existing), found: describe(s) });
+                }
+            }
             let mut d = s.clone();
             d.owner = name.to_string();
             scratch.register_type(d)?;
@@ -442,6 +464,14 @@ impl Scripting {
     fn commit_interface(&mut self, id: ModuleId, name: &str, version: u32, doc: &str, new: &Interface) -> Result<(), RegistryError> {
         self.registry.define_namespace(name, version, name, doc)?;
         for s in new.own_structs() {
+            if let Some(existing) = self.registry.struct_type(&s.name) {
+                if is_canonical_wire_vec(s) && is_canonical_wire_vec(existing) && same_layout(existing, s) {
+                    continue;
+                }
+                if is_canonical_wire_vec(s) {
+                    return Err(RegistryError::DuplicateStruct { name: s.name.clone() });
+                }
+            }
             if self.registry.struct_type(&s.name).is_none() {
                 let mut d = s.clone();
                 d.owner = name.to_string();
@@ -494,12 +524,7 @@ impl Scripting {
     /// import from a namespace the module owns, or copy a struct it owns.
     pub(crate) fn dependents_of(&self, idx: usize) -> Vec<usize> {
         let Some(owner) = self.modules.get(idx).map(|m| m.name.as_str()) else { return Vec::new() };
-        self.modules
-            .iter()
-            .enumerate()
-            .filter(|(j, m)| *j != idx && m.loaded && self.depends_on(m, owner))
-            .map(|(j, _)| j)
-            .collect()
+        self.modules.iter().enumerate().filter(|(j, m)| *j != idx && m.loaded && self.depends_on(m, owner)).map(|(j, _)| j).collect()
     }
 
     fn depends_on(&self, m: &ModuleSlot, owner: &str) -> bool {
@@ -563,18 +588,7 @@ impl Scripting {
         let name = self.modules[idx].name.clone();
         self.registry.unregister_owner(&name)?;
         let slot = &mut self.modules[idx];
-        slot.loaded = false;
-        slot.instance = None;
-        slot.package = None;
-        #[cfg(feature = "buke")]
-        {
-            slot.buke = None;
-            slot.buke_roots = None;
-        }
-        #[cfg(not(target_family = "wasm"))]
-        {
-            slot.watch = None;
-        }
+        slot.clear_for_unload();
         Ok(name)
     }
 
@@ -593,6 +607,17 @@ impl Scripting {
     /// refused when the mod owns other namespaces, or when another owner's function takes one of
     /// its structs.
     pub(crate) fn reload_module(&mut self, idx: usize, module: Module, version: u32) -> Result<(), ScriptError> {
+        #[cfg(feature = "buke")]
+        {
+            self.reload_module_buke(idx, module, version, None)
+        }
+        #[cfg(not(feature = "buke"))]
+        {
+            self.reload_module_inner(idx, module, version)
+        }
+    }
+
+    pub(super) fn reload_module_inner(&mut self, idx: usize, module: Module, version: u32) -> Result<(), ScriptError> {
         let (name, allowed, old_module, old_version, doc) = {
             let s = &self.modules[idx];
             (s.name.clone(), s.allowed.clone(), s.module.clone(), s.version, s.doc.clone())
@@ -620,7 +645,9 @@ impl Scripting {
                 for imp in dd.imports.iter().filter(|i| i.namespace == name) {
                     let want = dd.types.get(imp.type_idx as usize);
                     match new_if.and_then(|n| n.provide(&imp.name)) {
-                        None => problems.push(format!("`{}` imports `{name}.{}`, which the new version does not provide", dm.name, imp.name)),
+                        None => {
+                            problems.push(format!("`{}` imports `{name}.{}`, which the new version does not provide", dm.name, imp.name));
+                        }
                         Some(p) if Some(&p.func_type()) != want => problems.push(format!(
                             "`{}` imports `{name}.{}` as {}, the new version takes {}",
                             dm.name,
@@ -633,9 +660,11 @@ impl Scripting {
                 }
                 for ev in dd.events.iter().filter(|e| e.namespace == name) {
                     match new_if.and_then(|n| n.event(&ev.name)) {
-                        None => problems.push(format!("`{}` uses the event `{name}.{}`, which the new version does not provide", dm.name, ev.name)),
+                        None => problems
+                            .push(format!("`{}` uses the event `{name}.{}`, which the new version does not provide", dm.name, ev.name)),
                         Some(pe) => {
-                            let have = pe.payload.as_ref().map(|s| (s.clone(), new_if.and_then(|n| n.struct_desc(s)).map_or(0, |d| d.size)));
+                            let have =
+                                pe.payload.as_ref().map(|s| (s.clone(), new_if.and_then(|n| n.struct_desc(s)).map_or(0, |d| d.size)));
                             if have != ev.payload {
                                 problems.push(format!(
                                     "`{}` uses the event `{name}.{}` with {}, the new version has {}",
@@ -651,7 +680,8 @@ impl Scripting {
                 for s in dd.interface.iter().flat_map(|i| i.copied_structs()).filter(|s| s.owner == name) {
                     match new_if.and_then(|n| n.own_structs().find(|o| o.name == s.name)) {
                         Some(n) if same_layout(n, s) => {}
-                        _ => problems.push(format!("`{}` uses struct `{}`, whose layout the new version changes or removes", dm.name, s.name)),
+                        _ => problems
+                            .push(format!("`{}` uses struct `{}`, whose layout the new version changes or removes", dm.name, s.name)),
                     }
                 }
             }
@@ -704,31 +734,23 @@ impl Scripting {
             }
         }
         let may_jit = self.modules[idx].jit;
-        self.attach_backend(&mut instance, &name, may_jit);
+        let aot = self.attach_backend(&mut instance, &name, may_jit);
         let slot = &mut self.modules[idx];
-        slot.module = module;
-        slot.instance = Some(instance);
-        slot.version = version;
-        slot.pending_init = true;
-        // The new instance has fresh memory, so every handle of the old heap (and the old
-        // module's root maps) is meaningless: both are replaced, only now that linking succeeded.
-        #[cfg(feature = "buke")]
-        {
-            slot.buke = None;
-            slot.buke_roots = None;
-        }
+        slot.clear_for_reload(module, instance, aot, version);
         Ok(())
     }
 }
 
 impl Scripting {
-    /// Every 0.25 s of engine time: reload the watched files (native) and the mods whose
+    /// Every 0.25 s of engine time or of wall-clock time (`now`), whichever passes first: reload the watched files (native) and the mods whose
     /// source reports a change. Returns the reloaded modules.
-    pub(crate) fn check_reload(&mut self, now: f64, res: &mut Resources) -> Vec<ModuleId> {
-        if now < self.next_watch_check {
+    pub(crate) fn check_reload(&mut self, now: f64, game_time: f64, res: &mut Resources) -> Vec<ModuleId> {
+        // Game time stands still in a frozen editor; wall time barely moves in a headless or
+        // fast-forwarded run.
+        if now < self.next_watch_check.0 && game_time < self.next_watch_check.1 {
             return Vec::new();
         }
-        self.next_watch_check = now + 0.25;
+        self.next_watch_check = (now + 0.25, game_time + 0.25);
         let mut reloaded = Vec::new();
         #[cfg(not(target_family = "wasm"))]
         self.check_watches(&mut reloaded, res);
@@ -739,7 +761,8 @@ impl Scripting {
 
 #[cfg(not(target_family = "wasm"))]
 impl Scripting {
-    /// Hot reload: whenever the modification time of `path` changes, the script system
+    /// Hot reload: whenever the modification time or length of `path` changes (or
+    /// its content, right after a write), the script system
     /// (checking at most every 0.25 s of engine time) decodes and links the new file, swaps it
     /// in (the old module keeps running if that fails; the failure is logged), re-runs
     /// `init`, updates the module's provides and resets the `state` of its `Script`s to 0. The
@@ -747,11 +770,10 @@ impl Scripting {
     /// break loaded dependents; see [`reload_module`](Self::reload_module) for the rules.
     pub fn watch(&mut self, id: ModuleId, path: impl AsRef<Path>) -> Result<(), ScriptError> {
         let path = path.as_ref().to_path_buf();
-        let mtime = std::fs::metadata(&path)
-            .and_then(|m| m.modified())
-            .map_err(|e| ScriptError::Io(format!("{}: {e}", path.display())))?;
+        native::metadata(&path).map_err(|e| ScriptError::Io(format!("{}: {e}", path.display())))?;
+        let stamp = stamp::file(&path, &[]);
         let slot = self.modules.get_mut(id.0 as usize).filter(|m| m.loaded).ok_or(ScriptError::NoSuchModule(id))?;
-        slot.watch = Some(super::host::Watch { package: false, source: false, path, mtime: Some(mtime) });
+        slot.watch = Some(super::host::Watch { package: false, source: false, path, stamp });
         Ok(())
     }
 
@@ -769,30 +791,26 @@ impl Scripting {
     #[cfg(any(feature = "efa", feature = "buke"))]
     pub fn watch_source(&mut self, id: ModuleId, path: impl AsRef<Path>) -> Result<(), ScriptError> {
         let path = path.as_ref().to_path_buf();
-        let mtime = newest_source_mtime(&path).ok_or_else(|| ScriptError::Io(format!("{}: not readable", path.display())))?;
+        let stamp = source_stamp(&path, &[]);
+        if stamp.is_empty() {
+            return Err(ScriptError::Io(format!("{}: not readable", path.display())));
+        }
         let slot = self.modules.get_mut(id.0 as usize).filter(|m| m.loaded).ok_or(ScriptError::NoSuchModule(id))?;
-        slot.watch = Some(super::host::Watch { package: false, source: true, path, mtime: Some(mtime) });
+        slot.watch = Some(super::host::Watch { package: false, source: true, path, stamp });
         Ok(())
     }
 
     /// Check the watched files.
     fn check_watches(&mut self, reloaded: &mut Vec<ModuleId>, res: &mut Resources) {
         for idx in 0..self.modules.len() {
-            let Some(w) = self.modules[idx].watch.as_ref().filter(|_| self.modules[idx].loaded) else { continue };
+            let slot = &mut self.modules[idx];
+            let Some(w) = slot.watch.as_mut().filter(|_| slot.loaded) else { continue };
             let path = w.path.clone();
-            let seen = w.mtime;
             let is_source = w.source;
-            let now = if is_source {
-                newest_source_mtime(&path)
-            } else {
-                std::fs::metadata(&path).and_then(|m| m.modified()).ok()
-            };
-            let Some(m) = now else { continue };
-            if Some(m) == seen {
+            let now = if is_source { source_stamp(&path, &w.stamp) } else { stamp::file(&path, &w.stamp) };
+            // A missing file is waited for, not reloaded.
+            if now.is_empty() || !stamp::update(&mut w.stamp, now) {
                 continue;
-            }
-            if let Some(w) = self.modules[idx].watch.as_mut() {
-                w.mtime = Some(m);
             }
             let name = self.modules[idx].name.clone();
             let ok = if is_source {
@@ -838,14 +856,12 @@ impl Scripting {
     #[cfg(feature = "buke")]
     fn reload_buke_source(&mut self, idx: usize, path: &Path) -> Result<(), ScriptError> {
         let display = path.display().to_string();
-        let src = std::fs::read_to_string(path).map_err(|e| ScriptError::Io(format!("{display}: {e}")))?;
+        let src = native::read(path, ReadLimits::default().module_size).map_err(|e| ScriptError::Io(format!("{display}: {e}")))?;
+        let src = std::str::from_utf8(&src).map_err(|e| ScriptError::Io(format!("{display}: {e}")))?;
         let (name, version) = (self.modules[idx].name.clone(), self.modules[idx].version);
         let index = self.registry().index();
-        let (module, roots) = self.cache.compile_buke(&name, &src, &index).map_err(|e| ScriptError::Io(format!("{display}: {e}")))?;
-        self.reload_module(idx, module, version)?;
-        // `reload_module` cleared the root maps of the old code.
-        self.set_buke_roots(ModuleId(idx as u32), roots);
-        Ok(())
+        let (module, meta) = self.cache.compile_buke_meta(&name, src, &index).map_err(|e| ScriptError::Io(format!("{display}: {e}")))?;
+        self.reload_module_buke(idx, module, version, Some(super::buke_meta::LoadedBukeMeta::from_meta(meta)))
     }
 
     #[cfg(feature = "efa")]
@@ -868,34 +884,20 @@ impl Scripting {
     }
 
     fn reload(&mut self, idx: usize, path: &Path) -> Result<(), ScriptError> {
-        let bytes = std::fs::read(path).map_err(|e| ScriptError::Io(format!("{}: {e}", path.display())))?;
+        let bytes =
+            native::read(path, ReadLimits::default().module_size).map_err(|e| ScriptError::Io(format!("{}: {e}", path.display())))?;
         let module = self.cache.decode(&bytes).map_err(ScriptError::Load)?;
         let version = self.modules[idx].version;
         self.reload_module(idx, module, version)
     }
 }
 
-/// The newest modification time of the source files (`.efa`, or `.buke` when `path` is one)
-/// under the directory of `path`.
+/// The source files (`.efa`, or `.buke` when `path` is one) under the directory of `path`.
 #[cfg(not(target_family = "wasm"))]
-fn newest_source_mtime(path: &Path) -> Option<std::time::SystemTime> {
+fn source_stamp(path: &Path, seen: &[stamp::FileStamp]) -> stamp::Stamp {
     let want = if path.extension().is_some_and(|e| e == "buke") { "buke" } else { "efa" };
-    fn walk(dir: &Path, want: &str, best: &mut Option<std::time::SystemTime>) {
-        let Ok(rd) = std::fs::read_dir(dir) else { return };
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                walk(&p, want, best);
-            } else if p.extension().is_some_and(|x| x == want) {
-                if let Ok(m) = e.metadata().and_then(|m| m.modified()) {
-                    if best.is_none_or(|b| m > b) {
-                        *best = Some(m);
-                    }
-                }
-            }
-        }
-    }
-    let mut best = None;
-    walk(path.parent()?, want, &mut best);
-    best
+    let Some(dir) = path.parent() else { return Vec::new() };
+    // `parent` of a bare file name is empty.
+    let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
+    stamp::tree(dir, true, &|p| p.extension().is_some_and(|x| x == want), seen)
 }

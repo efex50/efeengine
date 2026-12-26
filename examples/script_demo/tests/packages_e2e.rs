@@ -9,11 +9,11 @@
 
 use std::path::{Path, PathBuf};
 
+use efeengine_core::cache::{CacheConfig, CacheDir};
 use efeengine_core::efa::asm::FsSource;
 use efeengine_core::efa::mod_folder::{BuildLimits, build_mod, list_assets, read_mod_toml};
-use efeengine_core::prelude::*;
-use efeengine_core::cache::{CacheConfig, CacheDir};
 use efeengine_core::mods::{Grant, ModError, ModRequest};
+use efeengine_core::prelude::*;
 use efeengine_core::scripting::{LogLevel, ModuleId, ScriptError};
 use script_demo::{Score, setup};
 
@@ -79,7 +79,8 @@ fn a_use_makes_a_multi_file_module_with_qualified_names() {
     let (e, _) = engine();
     let dir = mods().join("inventory");
     let assets = list_assets(&dir).expect("assets");
-    let built = build_mod(&FsSource::new(&dir), Some(&e.api_index()), &assets, &BuildLimits::default()).unwrap_or_else(|err| panic!("inventory: {err}"));
+    let built = build_mod(&FsSource::new(&dir), Some(&e.api_index()), &assets, &BuildLimits::default())
+        .unwrap_or_else(|err| panic!("inventory: {err}"));
     let data = built.module.data();
     assert!(data.lines.files.len() > 1, "{:?}", data.lines.files);
     assert!(data.lines.files.iter().any(|f| f.ends_with("items.efa")), "{:?}", data.lines.files);

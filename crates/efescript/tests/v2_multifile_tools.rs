@@ -76,17 +76,11 @@ fn start(root: &Path) -> Server {
 }
 
 fn open(s: &mut Server, u: &str, text: &str) -> Vec<Message> {
-    s.handle(notif(
-        "textDocument/didOpen",
-        json!({"textDocument": {"uri": u, "languageId": "efa", "version": 1, "text": text}}),
-    ))
+    s.handle(notif("textDocument/didOpen", json!({"textDocument": {"uri": u, "languageId": "efa", "version": 1, "text": text}})))
 }
 
 fn change(s: &mut Server, u: &str, version: i32, text: &str) -> Vec<Message> {
-    s.handle(notif(
-        "textDocument/didChange",
-        json!({"textDocument": {"uri": u, "version": version}, "contentChanges": [{"text": text}]}),
-    ))
+    s.handle(notif("textDocument/didChange", json!({"textDocument": {"uri": u, "version": version}, "contentChanges": [{"text": text}]})))
 }
 
 /// The diagnostics published for `u` in `out` (the last publication), if any.
@@ -274,10 +268,8 @@ fn event_index() -> ApiIndex {
     let mut r: HostRegistry<()> = HostRegistry::new();
     r.set_game("demo");
     r.define_namespace("game", 3, "demo", "The game.").unwrap();
-    r.register_type(StructDesc::new("Score", 8, 4).field(FieldDesc::new("points", 0, Prim::I32, 1)).doc("A score."))
-        .unwrap();
-    r.register_event(efevm::EventDesc::new("game", "score_changed").doc("The score changed.").payload("Score"))
-        .unwrap();
+    r.register_type(StructDesc::new("Score", 8, 4).field(FieldDesc::new("points", 0, Prim::I32, 1)).doc("A score.")).unwrap();
+    r.register_event(efevm::EventDesc::new("game", "score_changed").doc("The score changed.").payload("Score")).unwrap();
     r.register_event(efevm::EventDesc::new("game", "reset").doc("Reset all.")).unwrap();
     r.index()
 }

@@ -61,31 +61,31 @@ impl From<ScriptError> for LoadBukeError {
 
 impl Scripting {
     /// Compiles the Buke program `src` against the current API index and loads it as the game
-    /// module `name` (trusted: every namespace may be imported), with its GC root maps. `init`
-    /// runs at the next script-system run; [`Engine::load_buke`] runs it at once.
+    /// module `name` (trusted: every namespace may be imported), with its runtime metadata (and
+    /// GC root maps). `init` runs at the next script-system run; [`Engine::load_buke`] runs it at once.
     pub fn load_buke(&mut self, name: &str, src: &str) -> Result<ModuleId, LoadBukeError> {
         let index = self.registry.index();
-        let (module, roots) = self.cache.compile_buke(name, src, &index)?;
+        let (module, meta) = self.cache.compile_buke_meta(name, src, &index)?;
         // A module with an interface is refused by `load_module_decoded` (`ScriptError::NotAMod`).
         let id = self.load_module_decoded(name, module)?;
-        self.set_buke_roots(id, roots);
+        self.set_buke_meta(id, meta);
         Ok(id)
     }
 }
 
 impl Scripting {
     /// Hot-reloads the Buke game module `id` from new source: compiles `src` against the
-    /// current API index, swaps the module (`reload_module`: fresh instance and heap, `init`
-    /// runs again) and registers the new GC root maps. If the source does not compile or the
-    /// reload is refused, the old version keeps running (and keeps its heap and root maps).
+    /// current API index, validates metadata and swaps the module (`reload_module_buke`: fresh
+    /// instance and heap, `init` runs again) with its new runtime metadata and GC root maps. If
+    /// the source does not compile or the reload is refused, the old version keeps running (and
+    /// keeps its heap, root maps and metadata).
     pub fn reload_buke(&mut self, id: ModuleId, src: &str) -> Result<(), LoadBukeError> {
         let idx = id.0 as usize;
         let slot = self.modules.get(idx).filter(|m| m.loaded).ok_or(ScriptError::NoSuchModule(id))?;
         let (name, version) = (slot.name.clone(), slot.version);
         let index = self.registry.index();
-        let (module, roots) = self.cache.compile_buke(&name, src, &index)?;
-        self.reload_module(idx, module, version)?;
-        self.set_buke_roots(id, roots);
+        let (module, meta) = self.cache.compile_buke_meta(&name, src, &index)?;
+        self.reload_module_buke(idx, module, version, Some(super::buke_meta::LoadedBukeMeta::from_meta(meta)))?;
         Ok(())
     }
 }
@@ -163,7 +163,15 @@ impl ReplSession {
     pub fn with_quota(quota: BukeQuota) -> Self {
         let mut heap = BukeHeap::new(quota);
         heap.set_capture_output(true);
-        ReplSession { compiler: None, heap: Some(heap), dict: None, interned: HashMap::new(), module: None, budget: DEFAULT_REPL_BUDGET, jit: false }
+        ReplSession {
+            compiler: None,
+            heap: Some(heap),
+            dict: None,
+            interned: HashMap::new(),
+            module: None,
+            budget: DEFAULT_REPL_BUDGET,
+            jit: false,
+        }
     }
 
     /// Forgets everything: the variables, functions and compiler state, and the heap (a new one
@@ -277,7 +285,7 @@ impl ReplSession {
             }
         };
         let module: Module = unit.module;
-        let id = match scripting.install_repl(self.module, module, self.budget, self.jit) {
+        let id = match scripting.install_repl(self.module, module, unit.metadata, self.budget, self.jit) {
             Ok(id) => id,
             Err(e) => {
                 self.heap = Some(heap);
@@ -285,7 +293,6 @@ impl ReplSession {
             }
         };
         self.module = Some(id);
-        scripting.set_buke_roots(id, unit.roots);
         heap.take_output();
         let slot = &mut scripting.modules[id.0 as usize];
         slot.buke = Some(heap);
@@ -322,7 +329,7 @@ impl ReplSession {
             Some(Ok(bits)) => {
                 let v = bits.first().copied().unwrap_or(buke::abi::NULL);
                 if v != buke::abi::NULL {
-                    out.push_str(&heap.repr(v));
+                    out.push_str(&heap.repr_with_meta(v, slot.buke_meta.as_deref()));
                 }
                 Ok(out)
             }

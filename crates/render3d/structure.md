@@ -1,0 +1,332 @@
+# efeengine-render3d
+
+The opt-in 3D renderer plugin (Phase 4B). Design: `docs/reports/2026-12-25-3d-renderer.md`;
+sections 0 and 14 win over the rest.
+
+**State:** importer, asset store, preparation, plugin and forward renderer are in place, with
+directional shadows (4B.6), a skybox (4B.9) and skinned and animated models (4B.10).
+`examples/model_viewer` uses all of them. The user guide is `docs/RENDER3D.md`.
+
+## Modules and owners
+
+The module graph is a DAG; an arrow means "imports".
+
+| File | Content | Imports | Owner |
+|---|---|---|---|
+| `components.rs` | `MaterialHandle`, `DirectionalLight`, `PointLight`, `ShadowLight`, `ShadowCaster`, `AnimationPlayer` | - | contract |
+| `contract.rs` | CPU assets, snapshot, GPU layouts, keys, prepared view, frame payload, limits, errors | components | contract |
+| `contract/environment.rs` | `ShadowSettings`, `Sky`, `CubemapHandle`, `Cubemap` (layouts, mean colour), shadow and sky uniforms | (part of contract) | contract |
+| `contract/animation.rs` | `Rig` (skins, clips), `SkinVertex`, `JointGpu`, `Poses`, `SkinData` (joint bounds) | (part of contract) | contract |
+| `contract/limits.rs` | `ImportLimits` | (part of contract) | contract |
+| `settings.rs` | `Render3DSettings`, `Render3DStatus`, `Diagnostics` | contract | contract |
+| `fixtures.rs`, `fixtures/**` | procedural cube and sphere, test image, `test_model`, `test_glb`, `character`, `chain`, `write_glb` (skins and animations included), `glb_container`, `png` | contract | contract |
+| `lib.rs`, `Cargo.toml`, `structure.md`, `tests/contract.rs` | | | contract |
+| `assets/**` | `Assets3D`, `AssetState`, `loading_system` | components, contract, import | importer |
+| `import/**` | `import_glb`, preflight (`import/limits.rs`), decoding | contract | importer |
+| `tests/import*.rs`, `tests/assets*.rs`, `tests/common/`, `fuzz/` | | | importer |
+| `plugin.rs` | `Render3DPlugin` | all of the above, gpu, extract | preparation and plugin |
+| `extract.rs` | `scene_extract` | assets, components, contract, prepare, settings | preparation and plugin |
+| `plugin/playback.rs` | the system that advances `AnimationPlayer` | assets, components, prepare | preparation and plugin |
+| `prepare/**` | `prepare_view`, `PrepareScratch`; `batches` (expand, sort, batch), `cull` (`Frustum`), `lights` (selection), `shadow` (the light's box), `pose` (`PoseBuilder`, `clip_time`) | components, contract | preparation and plugin |
+| `tests/prepare*.rs`, `tests/plugin*.rs` | | | preparation and plugin |
+| `gpu/**`, `shaders/**` | `ForwardRenderer`, caches, targets, custom shader pipelines (`gpu/custom.rs`), post-processing targets (`gpu/post.rs`), WGSL | contract, settings, prepare, shader | GPU |
+| `tests/gpu*.rs` | | | GPU |
+| `shader/**` | feature `shader-registry`: `ShaderRegistry`, `ShaderAccess` (stages + `loops`), ABI v1 validation (`ValidatedShader::uses_loops`), `ShaderFrame` snapshot | components, contract | shader registry |
+| `shader_mods/**` | feature `shader-mods`: strict `[[meta.shader]]` parser, `shaders/` `AssetHandler` with bounded validation cache, `engine.shader` v1 script bridge | shader | shader mods |
+| `tests/shader_*.rs` | | | shader registry / mods |
+
+The "contract" files are shared: a change there is kept additive and reported. New submodules go inside the owner's directory and need no `lib.rs` change. A new
+dependency is a change to `Cargo.toml`. The mod `AssetHandler` (`assets/mod_handler.rs`),
+tangent generation and `interpolate_transform_3d` are not in the first milestone.
+
+## Importer (`import/`)
+
+```text
+mod.rs        import_glb; ImportJob (the same import in steps); material assignment, model_bytes
+limits.rs     preflight: GLB container, JSON nesting, checked field readers
+check.rs      preflight: every reference, bound and shape; cuts the JSON down to what is imported
+rig.rs        skins and animations: preflight and decoding, joints and weights
+accessors.rs  one primitive -> Geometry
+nodes.rs, materials.rs, images.rs
+```
+
+Order: container and JSON nesting, parse to `serde_json::Value`, check, strip what is not imported
+(unknown vertex attributes, cameras, animations, skins, `extras`; the last two are read by
+`rig.rs` from the checked accessors), then `gltf`'s
+`Document::from_json`. `gltf` panics on much of what `check` rejects, so nothing may reach it
+unchecked (design section 14). One step of `ImportJob` is the parse, one primitive, the node and
+material pass, or
+an image's chunks or 128 KiB of its rows (`efeengine_core::render::PngDecoder`).
+
+- Refused: external and data URIs, sparse accessors, accessors without a buffer view, a second
+  buffer, primitive modes other than triangles, morph targets, `BLEND`, required extensions
+  other than `KHR_materials_unlit`, a used JPEG.
+- Warned and left out: cameras, extensions, emissive, occlusion, vertex colours, extra
+  UV sets (and textures that use them), unknown attributes, unused JPEGs, unknown GLB chunks,
+  zero-length normals. Factors are clamped to [0, 1].
+- Only nodes of the default (else first) scene are imported (all nodes if there is no scene), and
+  only images that a kept material slot uses, still in file order.
+- Besides `ImportLimits`: 256 scenes, and 5 textures and samplers per allowed material. Positions
+  and normals are limited to 1e9, node matrices (local and global) to 1e12.
+- Singular node matrices (scale 0) are accepted: preparation must not assume an invertible one.
+
+### Skins and animations
+
+- Imported: skins (`JOINTS_0` as u8 or u16, `WEIGHTS_0` as float or normalized u8 / u16, inverse
+  bind matrices or identity) and clips of translation, rotation (float or normalized integers) and
+  scale channels with `STEP`, `LINEAR` or `CUBICSPLINE`. Clips move nodes with or without a skin.
+- Weights are scaled to sum 1; a vertex with none is bound to its first joint (warning). A joint
+  index with a weight must be a joint of every skin that draws the mesh; without weight it becomes
+  0. A skinned node's mesh needs both attributes. Joint data of a mesh no skinned node draws is
+  dropped, as are unused skins (warnings).
+- Refused: more than `min(ImportLimits::joints, 128)` joints in a skin, a joint listed twice or
+  outside the scene, key times that are negative or not strictly increasing, value counts that do
+  not fit, two channels for one node and path in a clip, an animated node with a `matrix`.
+- Left out with a warning: morph weight and other non-transform channels, channels without a node
+  or for a node outside the scene, `JOINTS_1` and on (more than four influences), and clips with
+  no channel left (which shifts the indices of the following clips).
+- Limits: `skins`, `joints`, `clips`, `channels`, `keyframes` (summed over channels, so shared
+  accessors cannot expand past it). Untrusted 64 / 128 / 256 / 4096 / 500,000; trusted 1024 / 128
+  / 4096 / 65,536 / 4,000,000. Chains of joints also count against `node_depth` (64 untrusted).
+- `skinned_vertices` (1,000,000 untrusted, 16,000,000 trusted) bounds the vertices of a skinned
+  mesh times the skins that draw it: `SkinData::new` goes over each of those on the thread that
+  publishes the model, so a large mesh under many skins would stall a frame.
+- A file without skins and animations gives the same model as before, with `Rig` empty.
+
+## Asset store (`assets/`)
+
+`mod.rs`: handles, revisions, budget, snapshot. `loading.rs`: requests, advanced by
+`Assets3D::update` (`loading_system` calls it). Per update: up to 4 MiB of each stream is read, and
+without a worker one import is stepped for about 2 ms (at least one step). At most
+`concurrent_imports` requests are open; the rest wait unopened, so a missing asset shows as
+`AssetState::Failed` a little later, not as an error of `request_glb`. A removed request whose job
+is on a worker keeps its slot until the job ends. `add_glb` and `replace_glb` import on the calling
+thread. Also: `last_error`, `used_bytes`, `use_workers`, `pending_requests`.
+
+Images decode a band of rows per step, so a large texture takes several frames without a worker
+instead of stalling one.
+
+## Conventions
+
+Right-handed, +Y up; cameras and directional lights face local -Z; column-major matrices and
+column vectors; clip depth [0, 1]; front faces counter-clockwise; texture (0, 0) is the top left;
+tangent w gives `bitangent = cross(normal, tangent) * w`, pointing up in the image (glTF);
+colours and intensities linear.
+
+## Decisions where the design was open
+
+- **`Batch.pipeline` is a `DrawKey`**, not a `PipelineKey`: preparation does not know the target
+  format. The renderer calls `DrawKey::pipeline(color, depth, samples, pass)`. `PipelineKey` has
+  the design's fields.
+- **Textures carry their sampler** (`TextureRef { image, sampler }`): the design's image indices
+  could not express the supported wrap and filter modes. Standalone materials have none.
+- **Normal maps without tangents are removed by the importer** (warning `MissingTangents`), so a
+  material with `normal_image` always meets geometry with tangents and the material uniform does
+  not depend on the geometry. A material shared with such geometry is duplicated without the map.
+- **A node's parent has a lower index** in `ModelAsset::nodes`; the importer reorders (keeping
+  file order otherwise). `PublishedModel::new` computes node matrices in one pass.
+- **Import order** (so that `import_glb(test_glb()) == test_model()`): nodes in file order
+  (subject to the rule above); geometries in (mesh, primitive) order, a mesh instanced by several
+  nodes giving one geometry per primitive; parts in node order, then primitive order; materials
+  in file order, followed by the glTF default material only if a primitive names none; images in
+  file order; bounds from `Sphere::of`; `normal_scale` 1 without a normal map.
+- **`MaterialGpu.flags.x`** bits: `MaterialGpu::FLAG_*`. `factors` = metallic, roughness, normal
+  scale, alpha cutoff.
+- **`InstanceGpu.normal[0][3]`** is the determinant sign (design section 5).
+- **Limits**: `ImportLimits::untrusted()` is section 9; `trusted()` is section 0 with every other
+  number raised too (see the source). No `Default`; `Assets3D` starts with `trusted()`, because
+  `add_glb` and `request_glb` load the game's content. The mod handler must use `untrusted()`.
+- **Budgets**: frame and GPU budgets in `FrameSettings` (carried by the frame), the asset store's
+  in `Render3DSettings::max_asset_bytes`, which the plugin passes to `Assets3D::set_budget`.
+- **Added to the API**: `Assets3D::{limits, set_limits, set_budget, budget, warnings,
+  remove_material, snapshot}`, `assets::loading_system`, `extract::scene_extract`,
+  `Diagnostics` (the renderer's way back: status and per-window stats; the plugin copies the
+  status into the `Render3DStatus` resource).
+- **Light defaults**: white; directional intensity pi, point intensity 30 with range 10.
+
+## The renderer
+
+| File | Content |
+|---|---|
+| `gpu/mod.rs` | `ForwardRenderer`: `render` = `prepare_view` + the hidden `draw(gpu, target, clear_colour, scene, view)`; view uniform, instance buffer, status and stats |
+| `gpu/pipelines.rs` | bind group layouts and the `PipelineKey` cache |
+| `gpu/cache.rs` | geometry, textures (by model, revision, image, sRGB or not), materials, samplers, fallbacks, budget |
+| `gpu/targets.rs` | one `Depth32Float` attachment per window |
+| `gpu/shadow.rs` | shadow map, comparison sampler, its two bind groups |
+| `gpu/sky.rs` | sky pipelines and uniform (cube textures are in the cache) |
+| `gpu/joints.rs` | the palette buffer and its bind group |
+| `build.rs` | compiles `src/shaders/*.wesl` into `OUT_DIR/*.wgsl` via `efeengine-shader-build` for the active Cargo features |
+| `shaders/forward.wesl`, `lighting.wesl`, `receive.wesl`, `skin.wesl` | WESL modules compiled to `forward.wgsl` with `@if` for `pbr`, `shadows`, `skinning` |
+| `shaders/caster.wesl`, `shaders/sky.wesl`, `shaders/fullscreen.wesl` | shadow caster (gated on `shadows`), sky (gated on `sky`), and fullscreen vertex shader |
+
+- **Cargo features:** `default = ["pbr", "shadows", "skinning", "sky"]`; `shadows` enables `pbr`. `shader-registry = ["dep:naga"]` and `shader-mods = ["shader-registry"]` are reserved here for the registry and mod bridge. Disabling a feature strips its WGSL declarations and skips its layouts, pipelines, and uploads (missing `pbr` falls back to unlit; missing `shadows` and `sky` disable those passes; missing `skinning` skips skinned draws with a diagnostic).
+
+- The target is initialised on every call with a non-zero size, errors included. A batch that does
+  not fit a budget or a device limit is left out; the status is then `Failed` until that window
+  draws cleanly. A batch whose assets are not in the snapshot counts as `missing_assets`.
+- What leaves the snapshot is freed at the next draw. Under `max_gpu_bytes` pressure the least
+  recently drawn geometry and textures of the snapshot are evicted too and uploaded again later.
+- One queue submission per window, so windows share the view uniform and the instance buffer.
+  The instance buffer doubles (at least 64 instances) and does not shrink.
+- `uploaded_bytes` counts instance data, the view uniform and what the draw newly uploaded.
+- No mipmaps, one sample. The device's `max_texture_dimension_2d` applies (WebGL2 may stop at
+  2048, below the trusted import limit).
+
+## Shadows
+
+- **Which light:** the `DirectionalLight` whose entity also has a `ShadowLight` (lowest entity id
+  if several). A component rather than a field, and opt in: scenes without it are unchanged, and
+  there is no pass, no texture and no other shader. `ShadowCaster { enabled: 0 }` opts a mesh out.
+- **Settings:** `Render3DSettings::frame.shadows` (`distance` 40, `map_size` 1024, capped at 4096
+  and the device limit, and three biases in texels).
+- **Fit** (`prepare/shadow.rs`): a box around the bounding sphere of the camera frustum up to
+  `distance`, so its size depends on the projection only; its centre moves in whole texels, so
+  edges do not crawl. It does not shrink to the meshes. Depth runs from the nearest caster that
+  overlaps the box (seen by the camera or not) to the far side of the sphere. Beyond the box
+  everything is lit, with a hard edge: there are no cascades and no fade.
+- **Casters** are collected apart from the camera's draws, without camera culling, and batched by
+  geometry; masked ones also by material. Their instances follow the camera's in the same buffer
+  and count against `max_instance_bytes`. Culling follows the material, as in the forward pass: a
+  single-sided surface facing away from the light casts nothing.
+- **Receivers** are the PBR materials (unlit ones are never darkened). 3x3 comparisons a texel
+  apart with a linear comparison sampler; some GL drivers may filter these as nearest (Firefox
+  warns), which makes edges harder. Bias: along the normal (times sine), towards the light
+  (constant plus tangent, capped at 8).
+- One map serves all windows; its bytes are not counted in `max_gpu_bytes`.
+
+## Sky
+
+- `Render3DSettings::frame.sky`: `Sky::None` (the camera's clear colour), `Sky::Gradient { top,
+  bottom }` or `Sky::Cube { cubemap, intensity }`. Both windows share it.
+- Cube maps: `Assets3D::add_cubemap(Cubemap::from_faces(..) | Cubemap::from_image(..))`,
+  `remove_cubemap`. Faces are given in world directions +X, -X, +Y, -Y, +Z, -Z as seen from
+  inside; images may be a 4:3 cross or a 6:1 / 1:6 strip. Face size is limited by
+  `ImportLimits::image_dimension` and the bytes count against the asset and GPU budgets. No
+  mipmaps. A cube map not (yet) in the snapshot leaves the clear colour and counts in
+  `missing_assets`.
+- **Colour:** like the clear colour and unlit materials, the sky is shown as written: no exposure,
+  no tone curve (PBR Neutral's toe would darken an already graded image). `intensity` above 1
+  clips.
+- Drawn after the opaque surfaces at depth 1 (`LessEqual`, no depth writes), rotation only.
+- **Metals** have no diffuse term; they now add `F0 * metallic * surroundings`, where the
+  surroundings are the sky's mean colour (times `intensity`), or `ambient` without a sky. Not a
+  reflection: no directions, no roughness. Surfaces with `metallic` 0 are unchanged.
+
+## Animation
+
+- `components::AnimationPlayer { clip, time, speed, looping, playing, blend_clip, blend_time,
+  blend }`. Clips by index; `Assets3D::clips(handle)` gives names and durations,
+  `find_clip(handle, name)` the index. The component holds no name.
+- `plugin/playback.rs` advances `time` (and `blend_time` while `blend > 0`) by `Time::delta *
+  speed` in `PostUpdate`, so what a game sets in `Update` is what moves, and captures with a fixed
+  step are deterministic. A clip the model does not have (or a model still loading) leaves the
+  time alone and shows the rest pose. `blend` mixes two clips linearly (translation and scale
+  lerp, rotation slerp) and is not ramped by the engine.
+- Poses are evaluated on the CPU during extraction (`prepare::PoseBuilder`), only for the meshes
+  the core listed as visible and only for models with skins or clips. Entities in exactly the same
+  pose share it, and only they share a batch. A skinned part without a pose (a hand-built scene)
+  is not drawn and counts in `missing_assets`.
+- A skinned mesh is placed by its joints and the entity transform; its own node transform is
+  ignored (glTF). Node animation without a skin moves the part's instance matrix.
+- **Palette:** 48 bytes per joint (three rows of `joint global * inverse bind`), all palettes of
+  a frame in one uniform buffer, each draw at a dynamic offset (group 3, one 6 KiB binding;
+  palettes start every 768 bytes). One buffer and one bind group whatever the number of
+  characters, within WebGL2's 16 KiB uniform block and 4 bind groups. The buffer counts against
+  `max_instance_bytes` on its own, and is written once per window.
+- **Normals:** the vertex shader takes the cofactor matrix of the blended linear part, so uneven
+  joint scales are right. A joint with a negative scale determinant mirrors its triangles, but the
+  winding is chosen per draw from the entity transform: such triangles are culled from the wrong
+  side unless the material is double-sided.
+- **Culling:** publishing keeps, per skinned geometry and joint, a sphere around the vertices the
+  joint weighs; a pose's bound encloses those spheres as the joints move them, so it holds every
+  skinned vertex. The shadow pass uses the same bound.
+- Static geometry keeps its 48-byte vertex; joints and weights are a second stream (24 bytes,
+  locations 11 and 12).
+- **Custom shaders (`shader-registry`):** `ShaderFrame` carries a weak `ShaderReporter` back to
+  `ShaderRegistry` so the renderer reports `Ready` / `Pipeline` and purges removed ids without
+  owning a strong cycle or altering `plugin.rs`. Intermediate targets (colour A, sampled depth,
+  lazy colour B) live in `gpu/post.rs`, keyed per window, size and format and charged alongside
+  shader parameter uniform regions against `max_gpu_bytes`. Without `shader-registry`, or with no
+  ready effect, the render path and allocations are unchanged. Custom pipelines compile via safe
+  `create_shader_module` inside `Internal`/`OutOfMemory`/`Validation` error scopes popped at once,
+  polled non-blocking via `Waker::noop()` (no `Send` bound, works on native and wasm). At most one
+  new untrusted compilation starts per frame; failed `(id, revision)` pairs are never retried.
+  `Residency` reports `custom_pipelines` and `post_targets`. Skinned meshes with a custom material
+  override fall back to the built-in material with a one-shot warning.
+  `scene_depth` is bound as an unfilterable float texture, because naga cannot load from
+  `texture_depth_2d` on GL and WebGL2.
+
+## Plugin, extraction and preparation
+
+- `Render3DPlugin`: registers the six components; `render3d_loading` and `render3d_sync` (status
+  to `Render3DStatus`, asset budget to the store) in `PreUpdate`; `render3d_extract` in
+  `RenderExtract` at `order::USER + 100`. The renderer is installed from `on_graphics_ready`; in
+  SDL mode the status is `Unavailable` and one warning is logged.
+- `scene_extract` does nothing unless some window has a 3D camera. Its payload is reused from
+  frame to frame once nothing else holds it. Lights without a 3D transform use the 2D one in the
+  z = 0 plane; disabled, invisible, non-finite, zero-intensity and zero-range ones are left out.
+- `prepare_view`: sorted by (draw key, material, geometry, entity id, part). A part whose
+  transform is flattened or not finite is skipped (`Render3DStats::degenerate_parts`); a missing
+  model or material override counts in `missing_assets`, and a missing override falls back to the
+  model's material. Frustum culling (design 4B.7) uses the bounding sphere with an upper bound of
+  the transform's stretch that is exact without shear. Lights: directionals by entity id, then
+  point lights by contribution at the eye, then by the same without the range cutoff, then id.
+- **Allocation:** call `PrepareScratch::recycle(view)` after uploading (`ForwardRenderer::render`
+  does); a warm scratch then prepares without heap allocation (`tests/prepare_alloc.rs`). `uploaded_bytes` is the
+  renderer's to fill.
+
+## Tests
+
+`cargo test -p efeengine-render3d`: GPU layout sizes and offsets, snapshot lookups, the fixtures'
+winding and tangent basis, and that `test_glb` passes `gltf`'s validation and reads back as
+`test_model`. `gpu_abi.rs` reflects the WGSL with naga. `gpu.rs` (modules in `tests/gpu/`) draws
+fabricated prepared views on Vulkan and on GL with WebGL2 limits, one child process per test, and
+compares with a CPU version of the lighting; a backend without an adapter is skipped.
+`EFE_RENDER3D_OUT=<dir>` keeps images. Software GL and Vulkan:
+`LIBGL_ALWAYS_SOFTWARE=1 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`. Frame time
+of 10,000 cubes: `cargo test --release -p efeengine-render3d --test gpu ten_thousand -- --ignored
+--nocapture`. `gpu/shadows.rs` and `gpu/sky.rs` go through `prepare_view` (`gpu/rig.rs`) and
+compare with rays cast on the CPU; `tests/sky.rs` covers cube map layouts and their store.
+`animation.rs` (poses against skinning by hand in `common/skin.rs`, batching, bounds, playback),
+`import_rig.rs` (skins and clips: accepted, refused, truncated, mutated) and `gpu/skin.rs`
+(silhouettes, lit normals, shadows). `external_file` draws a file from elsewhere:
+`EFE_RENDER3D_GLB=<file.glb> EFE_RENDER3D_OUT=<dir> cargo test -p efeengine-render3d --test gpu
+external_file -- --ignored --nocapture`. `hundred_characters` (also `--ignored`) measures 100
+characters of 60 joints.
+`tests/prepare*.rs` and `tests/plugin.rs` cover preparation (batching, transforms,
+lights, culling, allocation) and the plugin on a headless engine.
+`import.rs` (accepted files), `import_hostile.rs` (every refusal and limit,
+truncation at every byte, seeded mutations) and `assets.rs`.
+
+On wasm32, with `wasm-bindgen-test-runner` on `PATH` (as `scripts/test_wasm_vm.sh`):
+
+```sh
+RUSTFLAGS= CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
+  CARGO_TARGET_DIR=target/wasm-tests \
+  cargo test --target wasm32-unknown-unknown -p efeengine-render3d --test import_hostile --test import_rig
+```
+
+Fuzzing (`fuzz/`, its own workspace), with untrusted limits: `import_glb` over raw bytes,
+`import_json` over JSON and BIN in a well-formed container.
+
+```sh
+cd crates/render3d/fuzz
+cargo +nightly fuzz run import_glb corpus/import_glb seeds -- -max_len=65536 -dict=gltf.dict
+cargo +nightly fuzz run import_json corpus/import_json -- -max_len=65536 -dict=gltf.dict
+```
+
+## Measurements of skinning
+
+Release build, RADV and radeonsi on a desktop shared with other work (so take differences under a
+tenth as noise), 1280x720, `hundred_characters`: a character of 60 joints, 2,057 vertices and 3,840
+triangles (165 KiB as `.glb`) imports and publishes in 0.7 ms. 100 of them, each in its own pose:
+0.42 ms to evaluate the poses, 0.01 ms to prepare, 100 draws, 322 KiB uploaded, a frame of 1.0 to
+1.15 ms (1.3 to 1.4 ms with shadows). All in one pose: 1 draw, 0.5 ms a frame.
+
+A buffer and bind group per palette instead of dynamic offsets, same scene: 1.3 to 3.7 ms a frame
+(4.0 to 4.9 ms with shadows), hence the offsets.
+
+Static scenes against the build before skinning: drawing 10,000 cubes unchanged; `prepare_view`
+for 10,000 cubes 3% to 5% slower (523 to 550 us in `ten_thousand_cubes_shadows`, 3% more
+instructions), from the wider sort key that keeps equal poses together and the per-model check for
+a rig.

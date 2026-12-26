@@ -37,11 +37,7 @@ fn query_all() {
     let e = world.spawn(("abc", 123));
     let f = world.spawn(("def", 456));
 
-    let ents = world
-        .query::<(Entity, &i32, &&str)>()
-        .iter()
-        .map(|(e, &i, &s)| (e, i, s))
-        .collect::<Vec<_>>();
+    let ents = world.query::<(Entity, &i32, &&str)>().iter().map(|(e, &i, &s)| (e, i, s)).collect::<Vec<_>>();
     assert_eq!(ents.len(), 2);
     assert!(ents.contains(&(e, 123, "abc")));
     assert!(ents.contains(&(f, 456, "def")));
@@ -63,13 +59,7 @@ fn derived_query() {
 
     let mut world = World::new();
     let e = world.spawn((42, false));
-    assert_eq!(
-        world.query_one_mut::<Foo>(e).unwrap(),
-        Foo {
-            x: &42,
-            y: &mut false
-        }
-    );
+    assert_eq!(world.query_one_mut::<Foo>(e).unwrap(), Foo { x: &42, y: &mut false });
 }
 
 #[test]
@@ -89,24 +79,15 @@ fn derived_enum_query() {
 
     let e2 = world.spawn((String::from("Hello"), false));
 
-    assert_eq!(
-        world.query_one_mut::<Foo>(e2).unwrap(),
-        Foo::Boolean(&mut false)
-    );
+    assert_eq!(world.query_one_mut::<Foo>(e2).unwrap(), Foo::Boolean(&mut false));
 
     let e3 = world.spawn((String::from("Hello"), 42));
 
-    assert_eq!(
-        world.query_one_mut::<Foo>(e3).unwrap(),
-        Foo::NumberAndString(&42, &String::from("Hello"))
-    );
+    assert_eq!(world.query_one_mut::<Foo>(e3).unwrap(), Foo::NumberAndString(&42, &String::from("Hello")));
 
     let e4 = world.spawn((String::from("Hello"), 0_usize));
 
-    assert_eq!(
-        world.query_one_mut::<Foo>(e4),
-        Err(QueryOneError::Unsatisfied)
-    );
+    assert_eq!(world.query_one_mut::<Foo>(e4), Err(QueryOneError::Unsatisfied));
 }
 
 #[test]
@@ -152,22 +133,11 @@ fn derived_bundle_clone() {
 
     let mut world = World::new();
     let mut builder = EntityBuilderClone::new();
-    builder.add_bundle(Foo {
-        x: 42,
-        y: false,
-        z: String::from("Foo"),
-    });
+    builder.add_bundle(Foo { x: 42, y: false, z: String::from("Foo") });
 
     let entity = builder.build();
     let e = world.spawn(&entity);
-    assert_eq!(
-        world.query_one_mut::<FooQuery>(e).unwrap(),
-        FooQuery {
-            x: &42,
-            y: &false,
-            z: &String::from("Foo"),
-        }
-    );
+    assert_eq!(world.query_one_mut::<FooQuery>(e).unwrap(), FooQuery { x: &42, y: &false, z: &String::from("Foo") });
 }
 
 #[test]
@@ -175,11 +145,7 @@ fn query_single_component() {
     let mut world = World::new();
     let e = world.spawn(("abc", 123));
     let f = world.spawn(("def", 456, true));
-    let ents = world
-        .query::<(Entity, &i32)>()
-        .iter()
-        .map(|(e, &i)| (e, i))
-        .collect::<Vec<_>>();
+    let ents = world.query::<(Entity, &i32)>().iter().map(|(e, &i)| (e, i)).collect::<Vec<_>>();
     assert_eq!(ents.len(), 2);
     assert!(ents.contains(&(e, 123)));
     assert!(ents.contains(&(f, 456)));
@@ -198,11 +164,7 @@ fn query_sparse_component() {
     let mut world = World::new();
     world.spawn(("abc", 123));
     let f = world.spawn(("def", 456, true));
-    let ents = world
-        .query::<(Entity, &bool)>()
-        .iter()
-        .map(|(e, &b)| (e, b))
-        .collect::<Vec<_>>();
+    let ents = world.query::<(Entity, &bool)>().iter().map(|(e, &b)| (e, b)).collect::<Vec<_>>();
     assert_eq!(ents, &[(f, true)]);
 }
 
@@ -211,11 +173,7 @@ fn query_optional_component() {
     let mut world = World::new();
     let e = world.spawn(("abc", 123));
     let f = world.spawn(("def", 456, true));
-    let ents = world
-        .query::<(Entity, Option<&bool>, &i32)>()
-        .iter()
-        .map(|(e, b, &i)| (e, b.copied(), i))
-        .collect::<Vec<_>>();
+    let ents = world.query::<(Entity, Option<&bool>, &i32)>().iter().map(|(e, b, &i)| (e, b.copied(), i)).collect::<Vec<_>>();
     assert_eq!(ents.len(), 2);
     assert!(ents.contains(&(e, None, 123)));
     assert!(ents.contains(&(f, Some(true), 456)));
@@ -229,19 +187,12 @@ fn prepare_query() {
 
     let mut query = PreparedQuery::<(Entity, &i32, &&str)>::default();
 
-    let ents = query
-        .query(&world)
-        .iter()
-        .map(|(e, &i, &s)| (e, i, s))
-        .collect::<Vec<_>>();
+    let ents = query.query(&world).iter().map(|(e, &i, &s)| (e, i, s)).collect::<Vec<_>>();
     assert_eq!(ents.len(), 2);
     assert!(ents.contains(&(e, 123, "abc")));
     assert!(ents.contains(&(f, 456, "def")));
 
-    let ents = query
-        .query_mut(&mut world)
-        .map(|(e, &i, &s)| (e, i, s))
-        .collect::<Vec<_>>();
+    let ents = query.query_mut(&mut world).map(|(e, &i, &s)| (e, i, s)).collect::<Vec<_>>();
     assert_eq!(ents.len(), 2);
     assert!(ents.contains(&(e, 123, "abc")));
     assert!(ents.contains(&(f, 456, "def")));
@@ -255,11 +206,7 @@ fn invalidate_prepared_query() {
 
     let mut query = PreparedQuery::<(Entity, &i32, &&str)>::default();
 
-    let ents = query
-        .query(&world)
-        .iter()
-        .map(|(e, &i, &s)| (e, i, s))
-        .collect::<Vec<_>>();
+    let ents = query.query(&world).iter().map(|(e, &i, &s)| (e, i, s)).collect::<Vec<_>>();
     assert_eq!(ents.len(), 2);
     assert!(ents.contains(&(e, 123, "abc")));
     assert!(ents.contains(&(f, 456, "def")));
@@ -267,10 +214,7 @@ fn invalidate_prepared_query() {
     world.spawn((true,));
     let g = world.spawn(("ghi", 789));
 
-    let ents = query
-        .query_mut(&mut world)
-        .map(|(e, &i, &s)| (e, i, s))
-        .collect::<Vec<_>>();
+    let ents = query.query_mut(&mut world).map(|(e, &i, &s)| (e, i, s)).collect::<Vec<_>>();
     assert_eq!(ents.len(), 3);
     assert!(ents.contains(&(e, 123, "abc")));
     assert!(ents.contains(&(f, 456, "def")));
@@ -438,9 +382,7 @@ fn build_entity_clone() {
     let e = world.spawn(&entity);
     let f = world.spawn(&entity);
     let g = world.spawn(&entity);
-    world
-        .insert_one(g, Cow::<'static, str>::from("after"))
-        .unwrap();
+    world.insert_one(g, Cow::<'static, str>::from("after")).unwrap();
 
     for e in [e, f, g] {
         assert_eq!(*world.get::<&&str>(e).unwrap(), "yup");
@@ -496,9 +438,7 @@ fn build_dynamic_bundle() {
     let f = world.spawn(&entity);
     let g = world.spawn(&entity);
 
-    world
-        .insert_one(g, Cow::<'static, str>::from("after"))
-        .unwrap();
+    world.insert_one(g, Cow::<'static, str>::from("after")).unwrap();
 
     for e in [e, f, g] {
         assert_eq!(*world.get::<&i32>(e).unwrap(), 5);
@@ -555,31 +495,10 @@ fn dynamic_components() {
     let mut world = World::new();
     let e = world.spawn((42,));
     world.insert(e, (true, "abc")).unwrap();
-    assert_eq!(
-        world
-            .query::<(Entity, &i32, &bool)>()
-            .iter()
-            .map(|(e, &i, &b)| (e, i, b))
-            .collect::<Vec<_>>(),
-        &[(e, 42, true)]
-    );
+    assert_eq!(world.query::<(Entity, &i32, &bool)>().iter().map(|(e, &i, &b)| (e, i, b)).collect::<Vec<_>>(), &[(e, 42, true)]);
     assert_eq!(world.remove_one::<i32>(e), Ok(42));
-    assert_eq!(
-        world
-            .query::<(Entity, &i32, &bool)>()
-            .iter()
-            .map(|(e, &i, &b)| (e, i, b))
-            .collect::<Vec<_>>(),
-        &[]
-    );
-    assert_eq!(
-        world
-            .query::<(Entity, &bool, &&str)>()
-            .iter()
-            .map(|(e, &b, &s)| (e, b, s))
-            .collect::<Vec<_>>(),
-        &[(e, true, "abc")]
-    );
+    assert_eq!(world.query::<(Entity, &i32, &bool)>().iter().map(|(e, &i, &b)| (e, i, b)).collect::<Vec<_>>(), &[]);
+    assert_eq!(world.query::<(Entity, &bool, &&str)>().iter().map(|(e, &b, &s)| (e, b, s)).collect::<Vec<_>>(), &[(e, true, "abc")]);
 }
 
 #[test]
@@ -675,10 +594,7 @@ fn illegal_query_one_borrow_2() {
     let mut world = World::new();
     let entity = world.spawn(("abc", 123));
 
-    world
-        .query_one::<(&mut i32, &mut i32)>(entity)
-        .get()
-        .unwrap();
+    world.query_one::<(&mut i32, &mut i32)>(entity).get().unwrap();
 }
 
 #[test]
@@ -746,15 +662,11 @@ fn derived_bundle() {
 #[cfg(feature = "macros")]
 #[cfg_attr(
     debug_assertions,
-    should_panic(
-        expected = "attempted to allocate entity with duplicate i32 components; each type must occur at most once!"
-    )
+    should_panic(expected = "attempted to allocate entity with duplicate i32 components; each type must occur at most once!")
 )]
 #[cfg_attr(
     not(debug_assertions),
-    should_panic(
-        expected = "attempted to allocate entity with duplicate components; each type must occur at most once!"
-    )
+    should_panic(expected = "attempted to allocate entity with duplicate components; each type must occur at most once!")
 )]
 fn bad_bundle_derive() {
     #[derive(Bundle)]
@@ -856,11 +768,7 @@ fn clear_does_not_double_drop_when_a_destructor_panics() {
 
     // Three were destroyed before the unwind. The fourth is leaked, which is
     // safe; destroying any of them twice is not.
-    assert_eq!(
-        drops(),
-        3,
-        "components destroyed before the unwind must not be destroyed again"
-    );
+    assert_eq!(drops(), 3, "components destroyed before the unwind must not be destroyed again");
 }
 
 #[test]
@@ -882,11 +790,7 @@ fn command_buffer_does_not_double_drop_when_a_command_panics() {
     drop(buffer);
     drop(world);
 
-    assert_eq!(
-        drops(),
-        2,
-        "a component moved into the world must not be destroyed by the buffer"
-    );
+    assert_eq!(drops(), 2, "a component moved into the world must not be destroyed by the buffer");
 }
 
 #[test]
@@ -914,11 +818,7 @@ fn command_buffer_does_not_double_drop_when_a_moved_component_panics() {
     // Unless `consumed` is committed before the move, the buffer's `clear`
     // destroys the Bomb a second time, giving three drops instead of two.
     // Leaks are safe; a double drop is not.
-    assert_eq!(
-        drops(),
-        2,
-        "a component moved into the world must not be destroyed again by the buffer"
-    );
+    assert_eq!(drops(), 2, "a component moved into the world must not be destroyed again by the buffer");
 }
 
 #[test]
@@ -939,11 +839,7 @@ fn despawn_does_not_double_drop_when_a_destructor_panics() {
     // Six components exist. How far the loop gets before the unwind depends on
     // the order the archetype stores its types in, so anything the unwind
     // skips is leaked; nothing may be destroyed twice.
-    assert!(
-        drops() <= 6,
-        "components destroyed {} times, at most 6 exist",
-        drops()
-    );
+    assert!(drops() <= 6, "components destroyed {} times, at most 6 exist", drops());
 }
 
 #[test]
@@ -998,11 +894,7 @@ fn query_batched() {
     assert_eq!(world.query::<()>().iter_batched(3).count(), 2);
     assert_eq!(world.query::<()>().iter_batched(3).flatten().count(), 3);
     assert_eq!(world.query::<()>().iter_batched(4).count(), 2);
-    let entities = world
-        .query::<Entity>()
-        .iter_batched(1)
-        .flatten()
-        .collect::<Vec<_>>();
+    let entities = world.query::<Entity>().iter_batched(1).flatten().collect::<Vec<_>>();
     dbg!(&entities);
     assert_eq!(entities.len(), 3);
     assert!(entities.contains(&a));
@@ -1010,14 +902,7 @@ fn query_batched() {
     assert!(entities.contains(&c));
 
     // Batched queries filter like usual
-    assert_eq!(
-        world
-            .query::<(Entity, &i32)>()
-            .iter_batched(1)
-            .flatten()
-            .collect::<Vec<_>>(),
-        &[(c, &42)]
-    );
+    assert_eq!(world.query::<(Entity, &i32)>().iter_batched(1).flatten().collect::<Vec<_>>(), &[(c, &42)]);
 }
 
 #[test]
@@ -1028,30 +913,12 @@ fn query_mut_batched() {
     let c = world.spawn((42,));
     assert_eq!(world.query_mut::<()>().into_iter_batched(1).count(), 3);
     assert_eq!(world.query_mut::<()>().into_iter_batched(2).count(), 2);
-    assert_eq!(
-        world
-            .query_mut::<()>()
-            .into_iter_batched(2)
-            .flatten()
-            .count(),
-        3
-    );
+    assert_eq!(world.query_mut::<()>().into_iter_batched(2).flatten().count(), 3);
     // different archetypes are always in different batches
     assert_eq!(world.query_mut::<()>().into_iter_batched(3).count(), 2);
-    assert_eq!(
-        world
-            .query_mut::<()>()
-            .into_iter_batched(3)
-            .flatten()
-            .count(),
-        3
-    );
+    assert_eq!(world.query_mut::<()>().into_iter_batched(3).flatten().count(), 3);
     assert_eq!(world.query_mut::<()>().into_iter_batched(4).count(), 2);
-    let entities = world
-        .query_mut::<Entity>()
-        .into_iter_batched(1)
-        .flatten()
-        .collect::<Vec<_>>();
+    let entities = world.query_mut::<Entity>().into_iter_batched(1).flatten().collect::<Vec<_>>();
     dbg!(&entities);
     assert_eq!(entities.len(), 3);
     assert!(entities.contains(&a));
@@ -1075,30 +942,20 @@ fn query_one() {
     let c = world.spawn(("ghi", 789, true));
     assert_eq!(world.query_one::<&i32>(a).get(), Ok(&123));
     assert_eq!(world.query_one::<&i32>(b).get(), Ok(&456));
-    assert_eq!(
-        world.query_one::<(&i32, &bool)>(a).get(),
-        Err(QueryOneError::Unsatisfied)
-    );
+    assert_eq!(world.query_one::<(&i32, &bool)>(a).get(), Err(QueryOneError::Unsatisfied));
     assert_eq!(world.query_one::<(&i32, &bool)>(c).get(), Ok((&789, &true)));
     world.despawn(a).unwrap();
-    assert_eq!(
-        world.query_one::<&i32>(a).get(),
-        Err(QueryOneError::NoSuchEntity)
-    );
+    assert_eq!(world.query_one::<&i32>(a).get(), Err(QueryOneError::NoSuchEntity));
 }
 
 #[test]
 #[cfg_attr(
     debug_assertions,
-    should_panic(
-        expected = "attempted to allocate entity with duplicate f32 components; each type must occur at most once!"
-    )
+    should_panic(expected = "attempted to allocate entity with duplicate f32 components; each type must occur at most once!")
 )]
 #[cfg_attr(
     not(debug_assertions),
-    should_panic(
-        expected = "attempted to allocate entity with duplicate components; each type must occur at most once!"
-    )
+    should_panic(expected = "attempted to allocate entity with duplicate components; each type must occur at most once!")
 )]
 fn duplicate_components_panic() {
     let mut world = World::new();
@@ -1123,18 +980,10 @@ fn spawn_column_batch() {
             is.push(42).unwrap();
             is.push(43).unwrap();
         }
-        let entities = world
-            .spawn_column_batch(batch.build().unwrap())
-            .collect::<Vec<_>>();
+        let entities = world.spawn_column_batch(batch.build().unwrap()).collect::<Vec<_>>();
         assert_eq!(entities.len(), 2);
-        assert_eq!(
-            world.query_one_mut::<(&i32, &bool)>(entities[0]).unwrap(),
-            (&42, &true)
-        );
-        assert_eq!(
-            world.query_one_mut::<(&i32, &bool)>(entities[1]).unwrap(),
-            (&43, &false)
-        );
+        assert_eq!(world.query_one_mut::<(&i32, &bool)>(entities[0]).unwrap(), (&42, &true));
+        assert_eq!(world.query_one_mut::<(&i32, &bool)>(entities[1]).unwrap(), (&43, &false));
         world.despawn(entities[0]).unwrap();
         b = entities[1];
     }
@@ -1150,9 +999,7 @@ fn spawn_column_batch() {
             is.push(44).unwrap();
             is.push(45).unwrap();
         }
-        let entities = world
-            .spawn_column_batch(batch.build().unwrap())
-            .collect::<Vec<_>>();
+        let entities = world.spawn_column_batch(batch.build().unwrap()).collect::<Vec<_>>();
         assert_eq!(entities.len(), 2);
         assert_eq!(*world.get::<&i32>(b).unwrap(), 43);
         assert_eq!(*world.get::<&i32>(entities[0]).unwrap(), 44);
@@ -1192,11 +1039,8 @@ fn query_or() {
     let _ = world.spawn(("def",));
     let f = world.spawn(("ghi", true));
     let g = world.spawn(("jkl", 456, false));
-    let results = world
-        .query::<(Entity, &&str, Or<&i32, &bool>)>()
-        .iter()
-        .map(|(handle, &s, value)| (handle, s, value.cloned()))
-        .collect::<Vec<_>>();
+    let results =
+        world.query::<(Entity, &&str, Or<&i32, &bool>)>().iter().map(|(handle, &s, value)| (handle, s, value.cloned())).collect::<Vec<_>>();
     assert_eq!(results.len(), 3);
     assert!(results.contains(&(e, "abc", Or::Left(123))));
     assert!(results.contains(&(f, "ghi", Or::Right(true))));
@@ -1294,16 +1138,10 @@ fn query_many_duplicate() {
 #[test]
 fn cache_invalidation() {
     let mut world = World::new();
-    assert_eq!(
-        world.query::<(Entity, &i32)>().iter().collect::<Vec<_>>(),
-        []
-    );
+    assert_eq!(world.query::<(Entity, &i32)>().iter().collect::<Vec<_>>(), []);
     let a = world.spawn((42, true));
     let b = world.spawn((17,));
-    assert_eq!(
-        world.query::<(Entity, &i32)>().iter().collect::<Vec<_>>(),
-        &[(a, &42), (b, &17)]
-    );
+    assert_eq!(world.query::<(Entity, &i32)>().iter().collect::<Vec<_>>(), &[(a, &42), (b, &17)]);
 }
 
 // https://github.com/Ralith/hecs/issues/417

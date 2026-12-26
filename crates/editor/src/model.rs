@@ -85,7 +85,10 @@ pub fn mode_label(m: Mode) -> &'static str {
 /// graphics, audio and link internals). What is left is mostly the game's own state.
 pub fn game_gaps(gaps: &[String]) -> Vec<String> {
     const INTERNAL: [&str; 4] = ["efeengine_core::", "efeengine_editor_link::", "efeengine_ui::", "efeengine_audio::"];
-    gaps.iter().filter(|g| !INTERNAL.iter().any(|p| g.starts_with(p)) && !g.starts_with("std::") && !g.starts_with("alloc::")).cloned().collect()
+    gaps.iter()
+        .filter(|g| !INTERNAL.iter().any(|p| g.starts_with(p)) && !g.starts_with("std::") && !g.starts_with("alloc::"))
+        .cloned()
+        .collect()
 }
 
 /// The Play panel text: the resources a stop will not rewind, then what no snapshot covers.

@@ -72,7 +72,13 @@ impl Theme {
     /// state in the order hovered, pressed, focused, disabled (for each state the kind's style,
     /// then each class's). So a later state beats an earlier one across kind and classes:
     /// `disabled` always wins.
-    pub fn resolve<'a>(&self, kind: KindTag, classes: impl IntoIterator<Item = &'a str> + Clone, inline: &Style, state: WidgetState) -> Style {
+    pub fn resolve<'a>(
+        &self,
+        kind: KindTag,
+        classes: impl IntoIterator<Item = &'a str> + Clone,
+        inline: &Style,
+        state: WidgetState,
+    ) -> Style {
         let kind_styles = self.kinds.get(&kind);
         let mut out = self.base;
         if let Some(k) = kind_styles {
@@ -87,6 +93,7 @@ impl Theme {
         // State layers on top of everything, one state at a time (hovered, pressed, focused,
         // disabled), the kind's before the classes': a later state always beats an earlier one,
         // whoever defines it, so `disabled` wins.
+        #[allow(clippy::type_complexity)] // local table of (flag, field getter)
         let layers: [(bool, fn(&StateStyles) -> &Style); 4] = [
             (state.hovered, |s| &s.hovered),
             (state.pressed, |s| &s.pressed),
@@ -181,10 +188,7 @@ impl Theme {
         );
         t.set_kind(KindTag::Scroll, StateStyles::normal(Style::new().gap(4.0)));
 
-        t.set_class(
-            "panel",
-            StateStyles::normal(Style::new().background(surface).padding(16.0).border(Border::new(1.0, line, 8.0))),
-        );
+        t.set_class("panel", StateStyles::normal(Style::new().background(surface).padding(16.0).border(Border::new(1.0, line, 8.0))));
         t.set_class("title", StateStyles::normal(Style::new().font_size(28.0).bold(true)));
         t.set_class("muted", StateStyles::normal(Style::new().text_color(muted)));
         t.set_class("danger", StateStyles::normal(Style::new().text_color(danger)));

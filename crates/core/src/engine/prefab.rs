@@ -32,105 +32,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hecs::Entity;
-use serde::{Deserialize, Serialize};
 
 use super::Engine;
 use super::components::Parent;
 use super::log::global_warn;
-use super::scene::{SCENE_FORMAT, Scene, SceneEntity, SceneError, SceneValue, decode_component, encode_component, int_of, renumber_entities};
+pub use super::scene_format::{PREFAB_FORMAT, PREFABS_DIR, Prefab, PrefabApplyReport, PrefabInstance, valid_prefab_name};
+use super::scene_format::{
+    SCENE_FORMAT, Scene, SceneEntity, SceneError, SceneValue, decode_component, encode_component, int_of, renumber_entities,
+};
 use super::types::entity_to_bits;
-
-/// The prefab file format this engine reads and writes.
-pub const PREFAB_FORMAT: u32 = 1;
-
-/// The default directory of prefab files (relative to the current directory).
-pub const PREFABS_DIR: &str = "prefabs";
-
-/// A prefab in memory. `entities[0]` is the root.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Prefab {
-    /// File format version (required); this engine reads [`PREFAB_FORMAT`].
-    pub format: u32,
-    /// The name scenes use (`prefab: "Crate"`): the file's stem.
-    pub name: String,
-    pub entities: Vec<SceneEntity>,
-}
-
-impl Prefab {
-    /// Parse RON text (nothing is checked against the registry here, see [`Engine::register_prefab`]).
-    pub fn from_ron(text: &str) -> Result<Prefab, SceneError> {
-        ron::from_str(text).map_err(|e| SceneError::Parse { scene: "<prefab>".into(), msg: e.to_string() })
-    }
-
-    /// The RON text of the prefab (stable: the same prefab gives the same text).
-    pub fn to_ron(&self) -> String {
-        let cfg = ron::ser::PrettyConfig::new().struct_names(true);
-        ron::ser::to_string_pretty(self, cfg).expect("a prefab always serialises") + "\n"
-    }
-
-    /// The local id of the root entity.
-    pub fn root_id(&self) -> Option<u64> {
-        self.entities.first().and_then(|e| e.id)
-    }
-
-    /// The entity with local id `local`.
-    pub fn entity(&self, local: u64) -> Option<&SceneEntity> {
-        self.entities.iter().find(|e| e.id == Some(local))
-    }
-}
-
-/// A prefab name that can be a file name: ASCII letters, digits, `_` and `-`.
-pub fn valid_prefab_name(name: &str) -> bool {
-    !name.is_empty() && name.len() <= 64 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-}
-
-/// Marks an entity placed from a prefab: the prefab as it was read when the entity was placed (the
-/// reference its overrides are measured against) and the entity's local id in it. Engine
-/// bookkeeping: not in the type registry, never written to scene files as such (a scene writes a
-/// `prefab:` entry instead).
-#[derive(Clone, Debug)]
-pub struct PrefabInstance {
-    base: Arc<Prefab>,
-    local: u64,
-}
-
-impl PartialEq for PrefabInstance {
-    fn eq(&self, o: &Self) -> bool {
-        self.local == o.local && (Arc::ptr_eq(&self.base, &o.base) || self.base == o.base)
-    }
-}
-
-impl PrefabInstance {
-    /// The prefab's name.
-    pub fn prefab(&self) -> &str {
-        &self.base.name
-    }
-    /// The entity's local id in the prefab.
-    pub fn local(&self) -> u64 {
-        self.local
-    }
-    /// The prefab as it was when this entity was placed or last refreshed.
-    pub fn base(&self) -> &Prefab {
-        &self.base
-    }
-    /// The entity is the prefab's root.
-    pub fn is_root(&self) -> bool {
-        self.base.root_id() == Some(self.local)
-    }
-}
-
-/// What [`Engine::apply_prefab_to_world`] changed, so a tool can undo it.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct PrefabApplyReport {
-    /// Entities whose [`PrefabInstance`] was replaced, with the one they had (`None`: none).
-    pub tags: Vec<(Entity, Option<PrefabInstance>)>,
-    /// Fields of other instances that followed the prefab: entity, component, field, the old value.
-    pub values: Vec<(Entity, String, String, SceneValue)>,
-    /// Instances of the prefab whose structure (entities or parents) differs from the new
-    /// version: left as they are until the scene is loaded again.
-    pub stale: usize,
-}
 
 /// A scene with its prefab entries replaced by the entities of the prefabs.
 pub(super) struct Expanded {
@@ -158,6 +68,12 @@ fn parse_key(key: &str) -> Result<(Option<u64>, &str), String> {
 
 fn override_key(local: u64, root: u64, component: &str) -> String {
     if local == root { component.to_string() } else { format!("#{local}:{component}") }
+}
+
+/// `prefab` checked against the registry and normalised as [`Engine::save_prefab`] writes it, for
+/// code that stores prefabs itself (`efeengine-storage`).
+pub fn checked_prefab(engine: &Engine, prefab: &Prefab) -> Result<Prefab, SceneError> {
+    engine.canonical_prefab(prefab).map_err(|m| prefab_err("<prefab>", 0, &prefab.name, m))
 }
 
 impl Engine {
@@ -199,7 +115,13 @@ impl Engine {
                 return Err(format!("entity {i}: a prefab cannot contain another prefab (not supported)"));
             }
         }
-        let plain = Scene { format: SCENE_FORMAT, name: format!("prefab {}", prefab.name), requires: Vec::new(), systems: Vec::new(), entities: prefab.entities.clone() };
+        let plain = Scene {
+            format: SCENE_FORMAT,
+            name: format!("prefab {}", prefab.name),
+            requires: Vec::new(),
+            systems: Vec::new(),
+            entities: prefab.entities.clone(),
+        };
         self.validate_scene(&plain).map_err(|e| e.to_string())?;
         let mut out = prefab.clone();
         for (i, e) in out.entities.iter_mut().enumerate() {
@@ -242,7 +164,7 @@ impl Engine {
         let Some(path) = self.prefab_path(name) else {
             return Err("no such prefab registered and no prefab directory set (Engine::set_prefab_dir)".into());
         };
-        let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let text = self.scene_files().read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut prefab = Prefab::from_ron(&text).map_err(|e| format!("{}: {e}", path.display()))?;
         prefab.name = name.to_string();
         self.canonical_prefab(&prefab).map(Arc::new).map_err(|m| format!("{}: {m}", path.display()))
@@ -258,12 +180,11 @@ impl Engine {
     pub fn prefab_names(&self) -> Vec<String> {
         let mut out: BTreeSet<String> = self.scene_state.prefabs.keys().cloned().collect();
         if let Some(dir) = &self.scene_state.prefab_dir {
-            for d in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-                let p = d.path();
-                if p.extension().is_some_and(|x| x == "ron") {
-                    if let Some(stem) = p.file_stem().and_then(|s| s.to_str()).filter(|s| valid_prefab_name(s)) {
-                        out.insert(stem.to_string());
-                    }
+            for p in self.scene_files().list(dir).unwrap_or_default() {
+                if p.extension().is_some_and(|x| x == "ron")
+                    && let Some(stem) = p.file_stem().and_then(|s| s.to_str()).filter(|s| valid_prefab_name(s))
+                {
+                    out.insert(stem.to_string());
                 }
             }
         }
@@ -279,9 +200,9 @@ impl Engine {
         if let Some(path) = self.prefab_path(&canon.name) {
             let io = |e: std::io::Error| SceneError::Io { path: path.display().to_string(), msg: e.to_string() };
             if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-                std::fs::create_dir_all(dir).map_err(io)?;
+                self.scene_files().create_dir_all(dir).map_err(io)?;
             }
-            std::fs::write(&path, canon.to_ron()).map_err(io)?;
+            self.scene_files().write(&path, canon.to_ron().as_bytes()).map_err(io)?;
         } else if !self.scene_state.prefabs.contains_key(&canon.name) {
             return Err(prefab_err("<prefab>", 0, &canon.name, "no prefab directory set (Engine::set_prefab_dir)"));
         }
@@ -294,13 +215,13 @@ impl Engine {
     /// Delete the prefab file `name` and forget the in-memory one. Missing files are not an error.
     pub fn remove_prefab(&mut self, name: &str) -> Result<(), SceneError> {
         self.scene_state.prefabs.remove(name);
-        if valid_prefab_name(name) {
-            if let Some(path) = self.prefab_path(name) {
-                match std::fs::remove_file(&path) {
-                    Ok(()) => {}
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(e) => return Err(SceneError::Io { path: path.display().to_string(), msg: e.to_string() }),
-                }
+        if valid_prefab_name(name)
+            && let Some(path) = self.prefab_path(name)
+        {
+            match self.scene_files().remove_file(&path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(SceneError::Io { path: path.display().to_string(), msg: e.to_string() }),
             }
         }
         Ok(())
@@ -327,7 +248,12 @@ impl Engine {
         for (i, ent) in scene.entities.iter().enumerate() {
             let Some(pname) = &ent.prefab else {
                 if !ent.overrides.is_empty() {
-                    return Err(SceneError::Insert { scene: sname.clone(), entity: i, component: "<overrides>".into(), msg: "`overrides` needs a `prefab`".into() });
+                    return Err(SceneError::Insert {
+                        scene: sname.clone(),
+                        entity: i,
+                        component: "<overrides>".into(),
+                        msg: "`overrides` needs a `prefab`".into(),
+                    });
                 }
                 out.push(ent.clone());
                 origin.push(i);
@@ -380,13 +306,16 @@ impl Engine {
                 let (local, cname) = parse_key(key).map_err(|m| prefab_err(sname, i, pname, m))?;
                 let local = local.unwrap_or(root_local);
                 let Some(at) = base.entities.iter().position(|e| e.id == Some(local)) else {
-                    global_warn(&format!("scene `{sname}`: entity {i}: prefab `{pname}` has no entity with local id {local} any more; override `{key}` ignored"));
+                    global_warn(&format!(
+                        "scene `{sname}`: entity {i}: prefab `{pname}` has no entity with local id {local} any more; override `{key}` ignored"
+                    ));
                     continue;
                 };
-                let entry = self
-                    .types()
-                    .by_name(cname)
-                    .ok_or_else(|| SceneError::UnknownComponent { scene: sname.clone(), entity: i, component: cname.to_string() })?;
+                let entry = self.types().by_name(cname).ok_or_else(|| SceneError::UnknownComponent {
+                    scene: sname.clone(),
+                    entity: i,
+                    component: cname.to_string(),
+                })?;
                 if !entry.is_component() {
                     return Err(SceneError::NotComponent { scene: sname.clone(), entity: i, component: cname.to_string() });
                 }
@@ -396,7 +325,17 @@ impl Engine {
                 }
             }
         }
-        Ok(Some(Expanded { scene: Scene { format: scene.format, name: scene.name.clone(), requires: scene.requires.clone(), systems: scene.systems.clone(), entities: out }, origin, tags }))
+        Ok(Some(Expanded {
+            scene: Scene {
+                format: scene.format,
+                name: scene.name.clone(),
+                requires: scene.requires.clone(),
+                systems: scene.systems.clone(),
+                entities: out,
+            },
+            origin,
+            tags,
+        }))
     }
 
     /// Spawn one copy of prefab `name` (all its entities, root first), owned by the active scene
@@ -430,10 +369,8 @@ impl Engine {
         if tree.is_empty() {
             return Err(prefab_err("<prefab>", 0, name, "no such entity"));
         }
-        let mut ids: Vec<Option<u64>> = tree
-            .iter()
-            .map(|e| self.world().get::<&PrefabInstance>(*e).ok().filter(|t| t.prefab() == name).map(|t| t.local()))
-            .collect();
+        let mut ids: Vec<Option<u64>> =
+            tree.iter().map(|e| self.world().get::<&PrefabInstance>(*e).ok().filter(|t| t.prefab() == name).map(|t| t.local())).collect();
         // Duplicates (an entity copied from an instance) are numbered again.
         let mut seen = BTreeSet::new();
         for id in &mut ids {
@@ -482,7 +419,12 @@ impl Engine {
     pub fn link_prefab(&mut self, entities: &[Entity], prefab: &Prefab) -> Result<(), SceneError> {
         let canon = Arc::new(self.canonical_prefab(prefab).map_err(|m| prefab_err("<prefab>", 0, &prefab.name, m))?);
         if entities.len() != canon.entities.len() {
-            return Err(prefab_err("<prefab>", 0, &prefab.name, format!("{} entities for a prefab of {}", entities.len(), canon.entities.len())));
+            return Err(prefab_err(
+                "<prefab>",
+                0,
+                &prefab.name,
+                format!("{} entities for a prefab of {}", entities.len(), canon.entities.len()),
+            ));
         }
         for (e, pe) in entities.iter().zip(&canon.entities) {
             let _ = self.world_mut().insert_one(*e, PrefabInstance { base: canon.clone(), local: pe.id.unwrap_or(0) });
@@ -536,10 +478,13 @@ impl Engine {
     /// link) so a tool can put it back. Nothing happens for an entity without a link.
     pub fn unpack_prefab(&mut self, e: Entity) -> Vec<(Entity, PrefabInstance)> {
         let Some(root) = self.prefab_instance_root(e) else {
-            return self.prefab_instance(e).map(|t| {
-                self.set_prefab_instance(e, None);
-                vec![(e, t)]
-            }).unwrap_or_default();
+            return self
+                .prefab_instance(e)
+                .map(|t| {
+                    self.set_prefab_instance(e, None);
+                    vec![(e, t)]
+                })
+                .unwrap_or_default();
         };
         let mut out = Vec::new();
         for m in self.prefab_instance_entities(root) {
@@ -589,7 +534,12 @@ impl Engine {
     pub fn apply_prefab_to_world(&mut self, prefab: &Prefab, source: &[Entity]) -> Result<PrefabApplyReport, SceneError> {
         let new_base = Arc::new(self.canonical_prefab(prefab).map_err(|m| prefab_err("<prefab>", 0, &prefab.name, m))?);
         if source.len() != new_base.entities.len() {
-            return Err(prefab_err("<prefab>", 0, &prefab.name, format!("{} entities for a prefab of {}", source.len(), new_base.entities.len())));
+            return Err(prefab_err(
+                "<prefab>",
+                0,
+                &prefab.name,
+                format!("{} entities for a prefab of {}", source.len(), new_base.entities.len()),
+            ));
         }
         let mut rep = PrefabApplyReport::default();
         let src: BTreeSet<u64> = source.iter().map(|e| entity_to_bits(*e)).collect();
@@ -623,10 +573,12 @@ impl Engine {
                     }
                     let cv = cf.get(f);
                     let ov = old_ent.and_then(|o| o.components.get(comp)).and_then(|c| c.get(f));
-                    if let (Some(cv), Some(ov)) = (cv, ov) {
-                        if cv == ov && cv != nv && self.set_component_field(e, comp, f, nv.clone()).is_ok() {
-                            rep.values.push((e, comp.clone(), f.clone(), cv.clone()));
-                        }
+                    if let (Some(cv), Some(ov)) = (cv, ov)
+                        && cv == ov
+                        && cv != nv
+                        && self.set_component_field(e, comp, f, nv.clone()).is_ok()
+                    {
+                        rep.values.push((e, comp.clone(), f.clone(), cv.clone()));
                     }
                 }
             }
@@ -709,7 +661,8 @@ impl Engine {
         if locals != want {
             return None;
         }
-        let bits_to_local: BTreeMap<u64, u64> = members.iter().filter_map(|m| tags[*m].as_ref().map(|t| (entity_to_bits(items[*m].0), t.local))).collect();
+        let bits_to_local: BTreeMap<u64, u64> =
+            members.iter().filter_map(|m| tags[*m].as_ref().map(|t| (entity_to_bits(items[*m].0), t.local))).collect();
         let member_set: BTreeSet<usize> = members.iter().copied().collect();
         // Nothing outside the instance refers to one of its non-root members.
         let inner: BTreeSet<u64> = members.iter().filter(|m| **m != r).map(|m| entity_to_bits(items[*m].0)).collect();
@@ -739,7 +692,7 @@ impl Engine {
                     return None;
                 }
             } else if ent.name != be.name && ent.name.is_some() {
-                name = ent.name.clone();
+                name.clone_from(&ent.name);
             }
             for cname in be.components.keys() {
                 if !ent.components.contains_key(cname) {
@@ -779,7 +732,12 @@ impl Engine {
 /// The same entities (local ids) with the same parents.
 fn same_structure(a: &Prefab, b: &Prefab) -> bool {
     let shape = |p: &Prefab| -> BTreeMap<u64, Option<u64>> {
-        p.entities.iter().filter_map(|e| e.id.map(|id| (id, e.components.get("Parent").and_then(|c| c.get("entity")).and_then(int_of).map(|v| v as u64)))).collect()
+        p.entities
+            .iter()
+            .filter_map(|e| {
+                e.id.map(|id| (id, e.components.get("Parent").and_then(|c| c.get("entity")).and_then(int_of).map(|v| v as u64)))
+            })
+            .collect()
     };
     shape(a) == shape(b)
 }

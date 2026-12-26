@@ -9,10 +9,21 @@
 //! Native only: on `wasm32` this crate is empty.
 #![cfg(not(target_arch = "wasm32"))]
 
+mod abi;
+mod aot;
 mod backend;
+mod cache;
 mod compile;
 mod ctx;
 mod helpers;
+mod imports;
+mod lower;
 
+pub use abi::{AbiType, HELPER_ABI, HELPERS, HelperDesc, helper_table_hash};
+pub use aot::{AotEntry, AotMismatch, AotModule, enable_aot, load_aot, module_digest};
 pub use backend::{JitBackend, enable, native_runs, native_stack_fallbacks, native_stack_resume_fallbacks};
-pub use compile::{JitCode, JitError, JitOptions, MAX_JIT_REGISTERS, OptLevel, compile};
+pub use cache::{CodeCache, CodeCacheStats, DEFAULT_MAX_CODE_BYTES, DEFAULT_MAX_ENTRIES, Refusal};
+pub use compile::{JitCode, JitError, JitOptions, MAX_JIT_REGISTERS, OptLevel, compile, helper_addresses};
+pub use imports::{ImportDesc, import_table};
+#[doc(hidden)]
+pub use lower::{Lowered, lower};

@@ -28,6 +28,7 @@
 use super::leb;
 use crate::api::{ApiType, Prim};
 use crate::module::*;
+use crate::num::{index, join, lo32};
 use crate::op::Shape;
 use crate::types::ValType;
 
@@ -48,11 +49,11 @@ pub(crate) fn encode(m: &ModuleData) -> Vec<u8> {
         for ft in &m.types {
             write_len(&mut payload, ft.params.len());
             for &ty in &ft.params {
-                payload.push(ty as u8);
+                payload.push(ty.byte());
             }
             write_len(&mut payload, ft.results.len());
             for &ty in &ft.results {
-                payload.push(ty as u8);
+                payload.push(ty.byte());
             }
         }
         emit_section(&mut out, 1, &payload);
@@ -88,7 +89,7 @@ pub(crate) fn encode(m: &ModuleData) -> Vec<u8> {
         for &entry in &m.table {
             let v = match entry {
                 None => 0u64,
-                Some(f) => (f as u64) + 1,
+                Some(f) => u64::from(f).saturating_add(1),
             };
             leb::write_u64(&mut payload, v);
         }
@@ -112,12 +113,12 @@ pub(crate) fn encode(m: &ModuleData) -> Vec<u8> {
         let mut payload = Vec::new();
         write_len(&mut payload, m.globals.len());
         for g in &m.globals {
-            payload.push(g.ty as u8);
+            payload.push(g.ty.byte());
             payload.push(if g.mutable { 1 } else { 0 });
             match g.ty {
-                ValType::I32 => leb::write_i32(&mut payload, g.init as u32 as i32),
-                ValType::I64 => leb::write_i64(&mut payload, g.init as i64),
-                ValType::F32 => payload.extend_from_slice(&(g.init as u32).to_le_bytes()),
+                ValType::I32 => leb::write_i32(&mut payload, lo32(g.init).cast_signed()),
+                ValType::I64 => leb::write_i64(&mut payload, g.init.cast_signed()),
+                ValType::F32 => payload.extend_from_slice(&lo32(g.init).to_le_bytes()),
                 ValType::F64 => payload.extend_from_slice(&g.init.to_le_bytes()),
             }
         }
@@ -163,7 +164,7 @@ pub(crate) fn encode(m: &ModuleData) -> Vec<u8> {
         for func in &m.functions {
             write_len(&mut payload, func.code.len());
             for inst in &func.code {
-                leb::write_u32(&mut payload, inst.op.code() as u32);
+                leb::write_u32(&mut payload, u32::from(inst.op.code()));
                 match inst.op.shape() {
                     Shape::None => {}
                     Shape::D => {
@@ -185,11 +186,11 @@ pub(crate) fn encode(m: &ModuleData) -> Vec<u8> {
                     }
                     Shape::ConstI32 => {
                         leb::write_u32(&mut payload, inst.a);
-                        leb::write_i32(&mut payload, inst.b as i32);
+                        leb::write_i32(&mut payload, inst.b.cast_signed());
                     }
                     Shape::ConstI64 => {
                         leb::write_u32(&mut payload, inst.a);
-                        let v = ((inst.c as u64) << 32 | inst.b as u64) as i64;
+                        let v = join(inst.b, inst.c).cast_signed();
                         leb::write_i64(&mut payload, v);
                     }
                     Shape::ConstF32 => {
@@ -198,7 +199,7 @@ pub(crate) fn encode(m: &ModuleData) -> Vec<u8> {
                     }
                     Shape::ConstF64 => {
                         leb::write_u32(&mut payload, inst.a);
-                        let v = (inst.c as u64) << 32 | inst.b as u64;
+                        let v = join(inst.b, inst.c);
                         payload.extend_from_slice(&v.to_le_bytes());
                     }
                     Shape::Select => {
@@ -234,7 +235,7 @@ pub(crate) fn encode(m: &ModuleData) -> Vec<u8> {
                     }
                     Shape::BrTable => {
                         leb::write_u32(&mut payload, inst.a);
-                        if let Some(bt) = func.br_tables.get(inst.b as usize) {
+                        if let Some(bt) = func.br_tables.get(index(inst.b)) {
                             write_len(&mut payload, bt.targets.len());
                             for &target in &bt.targets {
                                 leb::write_u32(&mut payload, target);
@@ -466,6 +467,8 @@ fn emit_section(out: &mut Vec<u8>, id: u8, payload: &[u8]) {
 mod tests {
     use super::*;
     use crate::op::Op;
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     #[test]
     fn default_module_header_only() {
@@ -476,13 +479,7 @@ mod tests {
 
     #[test]
     fn types_section_encoding() {
-        let m = ModuleData {
-            types: vec![crate::types::FuncType::new(
-                [ValType::I32, ValType::I64],
-                [ValType::F64],
-            )],
-            ..Default::default()
-        };
+        let m = ModuleData { types: vec![crate::types::FuncType::new([ValType::I32, ValType::I64], [ValType::F64])], ..Default::default() };
         let bytes = encode(&m);
         assert_eq!(&bytes[..6], b"EFVM\x02\x00");
         assert_eq!(&bytes[6..10], &crate::binary::checksum(&bytes).to_le_bytes());
@@ -492,13 +489,7 @@ mod tests {
 
     #[test]
     fn memory_section_encoding() {
-        let m = ModuleData {
-            memory: MemoryType {
-                min_pages: 1,
-                max_pages: Some(2),
-            },
-            ..Default::default()
-        };
+        let m = ModuleData { memory: MemoryType { min_pages: 1, max_pages: Some(2) }, ..Default::default() };
         let bytes = encode(&m);
         assert_eq!(&bytes[..6], b"EFVM\x02\x00");
         assert_eq!(&bytes[6..10], &crate::binary::checksum(&bytes).to_le_bytes());
@@ -510,16 +501,10 @@ mod tests {
         let func = Function {
             type_idx: 0,
             nregs: 1,
-            code: vec![
-                Inst::new(Op::ConstI32, 0, (-1i32) as u32, 0),
-                Inst::new(Op::Ret, 0, 0, 0),
-            ],
+            code: vec![Inst::new(Op::ConstI32, 0, (-1i32) as u32, 0), Inst::new(Op::Ret, 0, 0, 0)],
             br_tables: Vec::new(),
         };
-        let m = ModuleData {
-            functions: vec![func],
-            ..Default::default()
-        };
+        let m = ModuleData { functions: vec![func], ..Default::default() };
         let bytes = encode(&m);
         // Header (10 bytes): b"EFVM\x02\x00" + checksum
         assert_eq!(&bytes[..6], b"EFVM\x02\x00");
@@ -531,26 +516,13 @@ mod tests {
         // id: 9, size: 7, func_count: 1, inst_count: 2,
         // Op::ConstI32, r0=0, imm=-1 (sleb 0x7F),
         // Op::Ret, base=0
-        let expected_code_section = [
-            9,
-            7,
-            1,
-            2,
-            Op::ConstI32.code() as u8,
-            0,
-            0x7F,
-            Op::Ret.code() as u8,
-            0,
-        ];
+        let expected_code_section = [9, 7, 1, 2, Op::ConstI32.code() as u8, 0, 0x7F, Op::Ret.code() as u8, 0];
         assert_eq!(&bytes[15..], &expected_code_section);
     }
 
     #[test]
     fn table_section_encoding() {
-        let m = ModuleData {
-            table: vec![None, Some(0), Some(u32::MAX)],
-            ..Default::default()
-        };
+        let m = ModuleData { table: vec![None, Some(0), Some(u32::MAX)], ..Default::default() };
         let bytes = encode(&m);
         assert_eq!(&bytes[..6], b"EFVM\x02\x00");
         assert_eq!(&bytes[6..10], &crate::binary::checksum(&bytes).to_le_bytes());
@@ -566,26 +538,10 @@ mod tests {
     fn globals_section_encoding() {
         let m = ModuleData {
             globals: vec![
-                Global {
-                    ty: ValType::I32,
-                    mutable: true,
-                    init: (-5i32 as u32) as u64,
-                },
-                Global {
-                    ty: ValType::I64,
-                    mutable: false,
-                    init: (-10i64) as u64,
-                },
-                Global {
-                    ty: ValType::F32,
-                    mutable: true,
-                    init: 1.5f32.to_bits() as u64,
-                },
-                Global {
-                    ty: ValType::F64,
-                    mutable: false,
-                    init: 2.5f64.to_bits(),
-                },
+                Global { ty: ValType::I32, mutable: true, init: (-5i32 as u32) as u64 },
+                Global { ty: ValType::I64, mutable: false, init: (-10i64) as u64 },
+                Global { ty: ValType::F32, mutable: true, init: 1.5f32.to_bits() as u64 },
+                Global { ty: ValType::F64, mutable: false, init: 2.5f64.to_bits() },
             ],
             ..Default::default()
         };
@@ -599,14 +555,8 @@ mod tests {
     fn exports_section_encoding() {
         let m = ModuleData {
             exports: vec![
-                Export {
-                    name: "foo".into(),
-                    kind: ExportKind::Func(42),
-                },
-                Export {
-                    name: "bar".into(),
-                    kind: ExportKind::Global(7),
-                },
+                Export { name: "foo".into(), kind: ExportKind::Func(42) },
+                Export { name: "bar".into(), kind: ExportKind::Global(7) },
             ],
             ..Default::default()
         };
@@ -618,13 +568,7 @@ mod tests {
 
     #[test]
     fn data_section_encoding() {
-        let m = ModuleData {
-            data: vec![DataSegment {
-                offset: 1024,
-                bytes: vec![1, 2, 3, 4],
-            }],
-            ..Default::default()
-        };
+        let m = ModuleData { data: vec![DataSegment { offset: 1024, bytes: vec![1, 2, 3, 4] }], ..Default::default() };
         let bytes = encode(&m);
         assert_eq!(&bytes[..6], b"EFVM\x02\x00");
         assert_eq!(&bytes[6..10], &crate::binary::checksum(&bytes).to_le_bytes());
@@ -633,13 +577,7 @@ mod tests {
 
     #[test]
     fn names_section_encoding() {
-        let m = ModuleData {
-            names: Names {
-                funcs: vec![(0, "main".into())],
-                regs: vec![(0, 1, "r1".into())],
-            },
-            ..Default::default()
-        };
+        let m = ModuleData { names: Names { funcs: vec![(0, "main".into())], regs: vec![(0, 1, "r1".into())] }, ..Default::default() };
         let bytes = encode(&m);
         assert_eq!(&bytes[..6], b"EFVM\x02\x00");
         assert_eq!(&bytes[6..10], &crate::binary::checksum(&bytes).to_le_bytes());
@@ -651,15 +589,7 @@ mod tests {
         let m = ModuleData {
             lines: Lines {
                 files: vec!["test.efe".into()],
-                funcs: vec![FuncLines {
-                    func: 0,
-                    entries: vec![LineEntry {
-                        inst: 0,
-                        file: 0,
-                        line: 1,
-                        column: 5,
-                    }],
-                }],
+                funcs: vec![FuncLines { func: 0, entries: vec![LineEntry { inst: 0, file: 0, line: 1, column: 5 }] }],
             },
             ..Default::default()
         };
@@ -679,15 +609,9 @@ mod tests {
                 Inst::new(Op::BrTable, 1, 99, 0), // out-of-range b=99 (unverified data)
                 Inst::new(Op::Ret, 0, 0, 0),
             ],
-            br_tables: vec![BrTable {
-                targets: vec![10, 20],
-                default: 30,
-            }],
+            br_tables: vec![BrTable { targets: vec![10, 20], default: 30 }],
         };
-        let m = ModuleData {
-            functions: vec![func],
-            ..Default::default()
-        };
+        let m = ModuleData { functions: vec![func], ..Default::default() };
         let bytes = encode(&m);
         assert_eq!(&bytes[..6], b"EFVM\x02\x00");
         assert_eq!(&bytes[6..10], &crate::binary::checksum(&bytes).to_le_bytes());
@@ -721,10 +645,7 @@ mod tests {
             ],
             br_tables: vec![],
         };
-        let m = ModuleData {
-            functions: vec![func],
-            ..Default::default()
-        };
+        let m = ModuleData { functions: vec![func], ..Default::default() };
         let bytes = encode(&m);
         assert_eq!(&bytes[..6], b"EFVM\x02\x00");
         assert_eq!(&bytes[6..10], &crate::binary::checksum(&bytes).to_le_bytes());

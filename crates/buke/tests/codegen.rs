@@ -1,6 +1,8 @@
 //! Code generation: compile Buke programs, check that the modules verify, the GC root map
 //! invariants, and run them in the interpreter against the small test host in `common`.
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 mod common;
 
 use buke::abi::{self, RootMaps};
@@ -18,6 +20,7 @@ fn compile_ok(src: &str) -> buke::CompiledBuke {
 /// Every call has a site, every site follows a call, registers are in range and sorted, and
 /// every parameter register of the function is listed.
 fn check_roots(c: &buke::CompiledBuke) {
+    assert_eq!(c.metadata.roots, c.roots);
     let data = c.module.data();
     let nimp = data.imports.len();
     let roots: &RootMaps = &c.roots;
@@ -30,8 +33,14 @@ fn check_roots(c: &buke::CompiledBuke) {
                 let regs = roots.sites.get(&key).unwrap_or_else(|| panic!("no root site for {key:?} ({:?})", inst.op));
                 assert!(regs.windows(2).all(|w| w[0] < w[1]), "unsorted or duplicate {regs:?}");
                 assert!(regs.iter().all(|r| *r < f.nregs), "register out of range in {key:?}: {regs:?} nregs {}", f.nregs);
+                let params = &data.types[f.type_idx as usize].params;
+                let is_frame = data.exports.iter().any(|e| e.name == "frame" && e.kind == ExportKind::Func(findex));
                 for p in 0..nparams {
-                    assert!(regs.contains(&p), "param register {p} missing at {key:?}");
+                    if is_frame || params[p as usize] != ValType::I64 {
+                        assert!(!regs.contains(&p), "raw param register {p} must not be rooted at {key:?}");
+                    } else {
+                        assert!(regs.contains(&p), "param register {p} missing at {key:?}");
+                    }
                 }
             }
         }
@@ -116,7 +125,9 @@ fn int_overflow_traps_with_the_host_message() {
 
 #[test]
 fn division_by_zero_traps() {
-    for body in ["var z := 0\nprint(5 // z)\n", "var z := 0\nprint(5 % z)\n", "var z := 0\nprint(5 / z)\n", "var z := 0.0\nprint(5.0 // z)\n"] {
+    for body in
+        ["var z := 0\nprint(5 // z)\n", "var z := 0\nprint(5 % z)\n", "var z := 0\nprint(5 / z)\n", "var z := 0.0\nprint(5.0 // z)\n"]
+    {
         let m = common::trap_msg(body);
         assert!(m.contains("division by zero"), "{m}\n{body}");
     }
@@ -144,7 +155,21 @@ fn first_list(h: &Heap) -> Vec<u64> {
 fn nan_is_canonicalized_when_boxed() {
     let src = "var z := 0.0\nvar n := z / z\nvar l := []\nl.push(n)\nl.push(-n)\nl.push(n * 2.0)\nl.push(z - z / z)\nvar a = n\nl.push(a)\nprint(l)\n";
     let h = common::run(src).unwrap();
-    let kinds: Vec<String> = h.objs.iter().map(|o| match o { Obj::List(v) => format!("list{}", v.len()), Obj::Str(_) => "str".into(), Obj::Dict(_) => "dict".into(), Obj::Int64(_) => "i64".into(), Obj::Entity(_) => "ent".into() }).collect();
+    let kinds: Vec<String> = h
+        .objs
+        .iter()
+        .map(|o| match o {
+            Obj::List(v) => format!("list{}", v.len()),
+            Obj::Str(_) => "str".into(),
+            Obj::Bytes(_) => "bytes".into(),
+            Obj::Dict(_) => "dict".into(),
+            Obj::Int64(_) => "i64".into(),
+            Obj::Entity(_) => "ent".into(),
+            Obj::Value { layout, .. } => format!("value{layout}"),
+            Obj::Instance { class, .. } => format!("instance{class}"),
+            Obj::BoundMethod { target, .. } => format!("bound{target}"),
+        })
+        .collect();
     let v = first_list(&h);
     assert_eq!(v.len(), 5, "{kinds:?} out={:?}", h.out);
     for (i, b) in v.iter().enumerate() {

@@ -1,11 +1,12 @@
 //! Instances: memory, globals, resolved imports and fibers.
 
+use crate::backend::{Backend, FiberStack, Frame, FuncInfo, RunCx, run_interpreter};
 use crate::error::{CallError, LinkError, LoadError, SpawnError};
 use crate::imports::{HostFunc, Imports};
-use crate::backend::{Backend, FiberStack, FuncInfo, RunCx, run_interpreter};
 use crate::interp;
 use crate::memory::Memory;
 use crate::module::{ExportKind, Module};
+use crate::num::{index, narrow, wide};
 use crate::trap::{Exit, Trap};
 use crate::types::{FuncType, Limits, ValType};
 use std::collections::HashMap;
@@ -89,16 +90,13 @@ impl<H> Instance<H> {
         }
         let mut hosts = Vec::with_capacity(data.imports.len());
         for imp in &data.imports {
-            let (_, f) = imports.get(&imp.namespace, &imp.name).ok_or_else(|| {
-                LoadError::Link(LinkError::MissingImport { namespace: imp.namespace.clone(), name: imp.name.clone() })
-            })?;
+            let (_, f) = imports
+                .get(&imp.namespace, &imp.name)
+                .ok_or_else(|| LoadError::Link(LinkError::MissingImport { namespace: imp.namespace.clone(), name: imp.name.clone() }))?;
             hosts.push(f.clone());
         }
 
-        let too_large = LoadError::Link(LinkError::MemoryTooLarge {
-            min_pages: data.memory.min_pages,
-            cap: limits.max_memory_pages,
-        });
+        let too_large = LoadError::Link(LinkError::MemoryTooLarge { min_pages: data.memory.min_pages, cap: limits.max_memory_pages });
         if data.memory.min_pages > limits.max_memory_pages {
             return Err(too_large);
         }
@@ -111,36 +109,26 @@ impl<H> Instance<H> {
         let mut type_canon = Vec::with_capacity(data.types.len());
         let mut first: HashMap<&FuncType, u32> = HashMap::with_capacity(data.types.len());
         for (i, t) in data.types.iter().enumerate() {
-            type_canon.push(*first.entry(t).or_insert(i as u32));
+            type_canon.push(*first.entry(t).or_insert(narrow(i)));
         }
         let res_masks: Vec<Box<[u64]>> = data
             .imports
             .iter()
-            .map(|imp| {
-                data.types
-                    .get(imp.type_idx as usize)
-                    .map(|t| t.results.iter().map(|r| val_mask(*r)).collect())
-                    .unwrap_or_default()
-            })
+            .map(|imp| data.types.get(index(imp.type_idx)).map(|t| t.results.iter().map(|r| val_mask(*r)).collect()).unwrap_or_default())
             .collect();
         let gmask: Vec<u64> = data.globals.iter().map(|g| val_mask(g.ty)).collect();
-        let mut infos = Vec::new();
-        for i in 0..data.num_funcs() {
-            let (ty, nregs): (Option<&FuncType>, u32) = if (i as usize) < data.imports.len() {
-                (data.func_type(i), 0)
-            } else {
-                let fun = &data.functions[i as usize - data.imports.len()];
-                (data.func_type(i), fun.nregs as u32)
-            };
-            let (np, nr) = ty.map_or((0, 0), |t| (t.params.len() as u32, t.results.len() as u32));
-            let tidx = if (i as usize) < data.imports.len() {
-                data.imports[i as usize].type_idx
-            } else {
-                data.functions[i as usize - data.imports.len()].type_idx
-            };
-            let canon = type_canon.get(tidx as usize).copied().unwrap_or(u32::MAX);
-            infos.push(FuncInfo { np, nr, nregs, canon });
-        }
+        let info = |ty_idx: u32, nregs: u32| {
+            let ty = data.types.get(index(ty_idx));
+            let (np, nr) = ty.map_or((0, 0), |t| (narrow(t.params.len()), narrow(t.results.len())));
+            let canon = type_canon.get(index(ty_idx)).copied().unwrap_or(u32::MAX);
+            FuncInfo { np, nr, nregs, canon }
+        };
+        let infos: Vec<FuncInfo> = data
+            .imports
+            .iter()
+            .map(|imp| info(imp.type_idx, 0))
+            .chain(data.functions.iter().map(|fun| info(fun.type_idx, u32::from(fun.nregs))))
+            .collect();
 
         Ok(Instance {
             module: module.clone(),
@@ -190,18 +178,18 @@ impl<H> Instance<H> {
     /// space is `SpawnError::NotAFunction`.
     pub fn spawn_func(&mut self, func: u32, args: &[u64]) -> Result<FiberId, SpawnError> {
         let nimports = self.module.data().imports.len();
-        if (func as usize) < nimports {
+        if index(func) < nimports {
             return Err(SpawnError::ImportEntry);
         }
-        let info = *self.infos.get(func as usize).ok_or(SpawnError::NotAFunction)?;
-        if args.len() != info.np as usize {
-            return Err(SpawnError::ArgCount { expected: info.np, got: args.len() as u32 });
+        let info = *self.infos.get(index(func)).ok_or(SpawnError::NotAFunction)?;
+        if args.len() != index(info.np) {
+            return Err(SpawnError::ArgCount { expected: info.np, got: narrow(args.len()) });
         }
         if self.live >= self.limits.max_fibers {
             return Err(SpawnError::TooManyFibers);
         }
-        let size = (info.nregs as usize).max(args.len());
-        if size as u64 > self.limits.max_registers as u64 || self.limits.max_call_depth < 1 {
+        let size = index(info.nregs).max(args.len());
+        if wide(size) > u64::from(self.limits.max_registers) || self.limits.max_call_depth < 1 {
             return Err(SpawnError::StackOverflow);
         }
         let mut stack = FiberStack { func, ..FiberStack::default() };
@@ -215,20 +203,23 @@ impl<H> Instance<H> {
             }
         }
         let fiber = Fiber { status: FiberStatus::Ready, stack, trace: Vec::new() };
-        self.live += 1;
-        let id = if let Some(index) = self.free.pop() {
-            let slot = &mut self.slots[index as usize];
+        // Below `max_fibers`, checked above.
+        self.live = self.live.saturating_add(1);
+        let reused = self.free.pop().and_then(|free| Some((free, self.slots.get_mut(index(free))?)));
+        let id = if let Some((index, slot)) = reused {
             slot.fiber = Some(fiber);
             FiberId { index, generation: slot.generation }
         } else {
+            // There are at most `max_fibers: u32` slots.
+            let index = narrow(self.slots.len());
             self.slots.push(Slot { generation: 0, fiber: Some(fiber) });
-            FiberId { index: (self.slots.len() - 1) as u32, generation: 0 }
+            FiberId { index, generation: 0 }
         };
         Ok(id)
     }
 
     fn fiber(&self, id: FiberId) -> Option<&Fiber> {
-        let s = self.slots.get(id.index as usize)?;
+        let s = self.slots.get(index(id.index))?;
         if s.generation != id.generation {
             return None;
         }
@@ -283,27 +274,26 @@ impl<H> Instance<H> {
     /// next leader. Steps always run in the interpreter, and so does the resume of such a
     /// fiber (a backend only runs fibers at leaders).
     pub fn step(&mut self, fiber: FiberId, host: &mut H) -> Exit {
-        self.resume_inner(fiber, host, 0, true).0
+        self.step_units(fiber, host).0
+    }
+
+    /// Like [`step`](Self::step), also returning the budget units that instruction costs: 1 base
+    /// unit plus any host [`Caller::charge`](crate::Caller::charge) and bulk memory extra
+    /// (`memory.copy`/`memory.fill`: `len / 256`; `memory.grow`: `pages * 65536 / 256`, even when
+    /// the grow fails), saturating at `u64::MAX`. A trapping `memory.copy`/`memory.fill` adds no
+    /// bulk extra; a trapping host call keeps whatever it charged before returning `Err`. Does not
+    /// pay or clear debt, and returns 0 when nothing executes (`Done`, `Trapped` or invalid fiber).
+    ///
+    /// Always runs in the interpreter, including on a fiber previously suspended by a backend
+    /// (such as the JIT).
+    pub fn step_units(&mut self, fiber: FiberId, host: &mut H) -> (Exit, u64) {
+        self.resume_inner(fiber, host, 0, true)
     }
 
     /// Returns `(exit, budget units consumed)`.
     fn resume_inner(&mut self, fiber: FiberId, host: &mut H, budget: u64, step: bool) -> (Exit, u64) {
-        let Instance {
-            module,
-            memory,
-            globals,
-            gmut,
-            gmask,
-            res_masks,
-            infos,
-            type_canon,
-            hosts,
-            limits,
-            slots,
-            backend,
-            ..
-        } = self;
-        let fib = match slots.get_mut(fiber.index as usize) {
+        let Instance { module, memory, globals, gmut, gmask, res_masks, infos, type_canon, hosts, limits, slots, backend, .. } = self;
+        let fib = match slots.get_mut(index(fiber.index)) {
             Some(s) if s.generation == fiber.generation => s.fiber.as_mut(),
             _ => None,
         };
@@ -313,7 +303,7 @@ impl<H> Instance<H> {
         match &fib.status {
             FiberStatus::Done => return (Exit::Done, 0),
             FiberStatus::Trapped(t) => return (Exit::Trap(t.clone()), 0),
-            _ => {}
+            FiberStatus::Ready | FiberStatus::Suspended => {}
         }
         // Pay budget debt from earlier overruns before executing anything.
         let mut budget = budget;
@@ -322,29 +312,16 @@ impl<H> Instance<H> {
             paid = fib.stack.debt;
             if paid > 0 {
                 if budget <= paid {
-                    fib.stack.debt = paid - budget;
+                    fib.stack.debt = paid.saturating_sub(budget);
                     return (Exit::OutOfBudget, budget);
                 }
                 fib.stack.debt = 0;
-                budget -= paid;
+                budget = budget.saturating_sub(paid);
             }
         }
-        let start = budget.min(i64::MAX as u64) as i64;
-        let mut cx = RunCx {
-            module,
-            infos,
-            type_canon,
-            limits: *limits,
-            memory,
-            globals,
-            fiber,
-            host,
-            hosts,
-            gmut,
-            gmask,
-            res_masks,
-            charged: 0,
-        };
+        let start = i64::try_from(budget).unwrap_or(i64::MAX);
+        let mut cx =
+            RunCx { module, infos, type_canon, limits: *limits, memory, globals, fiber, host, hosts, gmut, gmask, res_masks, charged: 0 };
         let (exit, counter) = if step {
             interp::run::<H, true>(&mut cx, &mut fib.stack, 0)
         } else {
@@ -355,12 +332,13 @@ impl<H> Instance<H> {
         };
         // The one place a negative counter (an overrun) becomes debt, for every backend.
         let used = if step {
-            0
+            cx.charged
         } else if counter < 0 {
             fib.stack.debt = fib.stack.debt.saturating_add(counter.unsigned_abs());
-            start as u64
+            start.unsigned_abs()
         } else {
-            (start - counter) as u64
+            // `counter` starts at `start` and only goes down.
+            start.saturating_sub(counter).max(0).unsigned_abs()
         };
         fib.status = match &exit {
             Exit::Done => FiberStatus::Done,
@@ -380,19 +358,14 @@ impl<H> Instance<H> {
             fib.stack.frames = Vec::new();
             fib.stack.scratch = Vec::new();
         }
-        (exit, paid + used)
+        // Together at most the caller's `budget`.
+        (exit, paid.saturating_add(used))
     }
 
     /// Spawns `export`, resumes it once with `budget`, and removes the fiber again. Returns the
     /// results on `Done`. The fiber slot is freed in every case; for a trap the location and
     /// backtrace are copied into the error first.
-    pub fn call(
-        &mut self,
-        export: &str,
-        args: &[u64],
-        host: &mut H,
-        budget: u64,
-    ) -> Result<Vec<u64>, CallError> {
+    pub fn call(&mut self, export: &str, args: &[u64], host: &mut H, budget: u64) -> Result<Vec<u64>, CallError> {
         let id = self.spawn(export, args).map_err(CallError::Spawn)?;
         let exit = self.resume(id, host, budget);
         let out = match exit {
@@ -414,7 +387,7 @@ impl<H> Instance<H> {
     #[doc(hidden)]
     pub fn fiber_stack_capacity(&self, fiber: FiberId) -> Option<usize> {
         let f = self.fiber(fiber)?;
-        Some(f.stack.regs.capacity() + f.stack.frames.capacity() + f.stack.scratch.capacity())
+        Some(f.stack.regs.capacity().saturating_add(f.stack.frames.capacity()).saturating_add(f.stack.scratch.capacity()))
     }
 
     /// Results of a `Done` fiber.
@@ -454,7 +427,7 @@ impl<H> Instance<H> {
     /// `r0` first.
     pub fn fiber_registers(&self, fiber: FiberId) -> Option<&[u64]> {
         let s = self.paused(fiber)?;
-        s.regs.get(s.fp as usize..)
+        s.regs.get(index(s.fp)..)
     }
 
     /// Every activation of a `Ready` or `Suspended` fiber, outermost first, innermost last.
@@ -463,12 +436,13 @@ impl<H> Instance<H> {
     /// `None` for `Done`, `Trapped` or invalid fibers.
     pub fn fiber_frames(&self, fiber: FiberId) -> Option<Vec<FrameView<'_>>> {
         let s = self.paused(fiber)?;
-        let mut out = Vec::with_capacity(s.frames.len() + 1);
-        for (i, fr) in s.frames.iter().enumerate() {
-            let end = s.frames.get(i + 1).map_or(s.fp, |n| n.fp) as usize;
-            out.push(FrameView { func: fr.func, pc: fr.pc, regs: s.regs.get(fr.fp as usize..end)? });
+        let mut out = Vec::with_capacity(s.frames.len().saturating_add(1));
+        // Each activation ends where the next one (or the innermost) starts.
+        let ends = s.frames.iter().skip(1).map(|n| n.fp).chain(std::iter::once(s.fp));
+        for (fr, end) in s.frames.iter().zip(ends) {
+            out.push(FrameView { func: fr.func, pc: fr.pc, regs: s.regs.get(index(fr.fp)..index(end))? });
         }
-        out.push(FrameView { func: s.func, pc: s.pc, regs: s.regs.get(s.fp as usize..)? });
+        out.push(FrameView { func: s.func, pc: s.pc, regs: s.regs.get(index(s.fp)..)? });
         Some(out)
     }
 
@@ -477,9 +451,9 @@ impl<H> Instance<H> {
     /// waiting in. Empty for `Done`, `Trapped` or invalid fibers (see `backtrace` for those).
     pub fn fiber_backtrace(&self, fiber: FiberId) -> Vec<(u32, u32)> {
         let Some(s) = self.paused(fiber) else { return Vec::new() };
-        let mut v = Vec::with_capacity(s.frames.len() + 1);
+        let mut v = Vec::with_capacity(s.frames.len().saturating_add(1));
         v.push((s.func, s.pc));
-        v.extend(s.frames.iter().rev().map(|fr| fr.call_site()));
+        v.extend(s.frames.iter().rev().map(Frame::call_site));
         v
     }
 
@@ -493,11 +467,11 @@ impl<H> Instance<H> {
         if self.fiber(fiber).is_none() {
             return false;
         }
-        let slot = &mut self.slots[fiber.index as usize];
+        let Some(slot) = self.slots.get_mut(index(fiber.index)) else { return false };
         slot.fiber = None;
         slot.generation = slot.generation.wrapping_add(1);
         self.free.push(fiber.index);
-        self.live -= 1;
+        self.live = self.live.saturating_sub(1);
         true
     }
 
@@ -510,14 +484,14 @@ impl<H> Instance<H> {
     }
 
     pub fn global(&self, idx: u32) -> Option<u64> {
-        self.globals.get(idx as usize).copied()
+        self.globals.get(index(idx)).copied()
     }
 
     /// Sets any global (embedder access ignores the mutable flag); false on a bad index. The
     /// upper 32 bits of the value are cleared when the global is `i32` or `f32`.
     pub fn set_global(&mut self, idx: u32, v: u64) -> bool {
-        let mask = self.gmask.get(idx as usize).copied().unwrap_or(u64::MAX);
-        match self.globals.get_mut(idx as usize) {
+        let mask = self.gmask.get(index(idx)).copied().unwrap_or(u64::MAX);
+        match self.globals.get_mut(index(idx)) {
             Some(g) => {
                 *g = v & mask;
                 true
@@ -538,11 +512,13 @@ impl<H> Instance<H> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::builder::{FunctionBuilder, ModuleBuilder};
     use crate::api::HostRegistry;
+    use crate::builder::{FunctionBuilder, ModuleBuilder};
     use crate::imports::HostOk;
     use crate::op::Op;
     use crate::types::ValType::{F32, F64, I32, I64};
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     fn ty(p: &[crate::ValType], r: &[crate::ValType]) -> FuncType {
         FuncType::new(p.iter().copied(), r.iter().copied())
@@ -562,12 +538,7 @@ mod tests {
     }
 
     /// One-function module `main(params) -> results` with the given body.
-    fn single(
-        p: &[crate::ValType],
-        r: &[crate::ValType],
-        nregs: u16,
-        body: impl FnOnce(&mut FunctionBuilder),
-    ) -> Instance<()> {
+    fn single(p: &[crate::ValType], r: &[crate::ValType], nregs: u16, body: impl FnOnce(&mut FunctionBuilder)) -> Instance<()> {
         let mut mb = ModuleBuilder::new();
         let mut fb = FunctionBuilder::new(nregs);
         body(&mut fb);
@@ -683,10 +654,7 @@ mod tests {
             r[0] = 37;
             Ok(HostOk::Yield)
         });
-        assert!(matches!(
-            Instance::new(&m, &imports.imports(), Limits::default()),
-            Err(LoadError::Link(LinkError::MissingImport { .. }))
-        ));
+        assert!(matches!(Instance::new(&m, &imports.imports(), Limits::default()), Err(LoadError::Link(LinkError::MissingImport { .. }))));
         imports.set_raw("env", "t", ty(&[I32], &[]), |_, _, _| Ok(HostOk::Continue));
         assert!(matches!(
             Instance::new(&m, &imports.imports(), Limits::default()),
@@ -833,10 +801,7 @@ mod tests {
         let mut mb = ModuleBuilder::new();
         mb.memory(1, None);
         let m2 = mb.finish().unwrap();
-        assert!(matches!(
-            Instance::new(&m2, &Imports::<()>::new(), big),
-            Err(LoadError::Link(LinkError::MemoryTooLarge { .. }))
-        ));
+        assert!(matches!(Instance::new(&m2, &Imports::<()>::new(), big), Err(LoadError::Link(LinkError::MemoryTooLarge { .. }))));
     }
 
     #[test]

@@ -63,9 +63,7 @@ impl WorldCloner {
             }
 
             let batch = batch_builder.build().expect("batch should be complete");
-            let handles = &cloned
-                .reserve_entities(archetype.ids().len() as u32)
-                .collect::<Vec<_>>();
+            let handles = &cloned.reserve_entities(archetype.ids().len() as u32).collect::<Vec<_>>();
             cloned.flush();
             cloned.spawn_column_batch_at(handles, batch);
         }
@@ -93,25 +91,12 @@ pub fn main() {
 
     let world1 = cloner.clone_world(&world0);
 
-    assert_eq!(
-        world0.len(),
-        world1.len(),
-        "cloned world should have same entity count as original world"
-    );
+    assert_eq!(world0.len(), world1.len(), "cloned world should have same entity count as original world");
 
     // NB: unregistered components don't get cloned
+    assert!(world0.entity(entity3).expect("w0 entity3 should exist").has::<u8>(), "original world entity has u8 component");
     assert!(
-        world0
-            .entity(entity3)
-            .expect("w0 entity3 should exist")
-            .has::<u8>(),
-        "original world entity has u8 component"
-    );
-    assert!(
-        !world1
-            .entity(entity3)
-            .expect("w1 entity3 should exist")
-            .has::<u8>(),
+        !world1.entity(entity3).expect("w1 entity3 should exist").has::<u8>(),
         "cloned world entity does not have u8 component because it was not registered"
     );
 
@@ -134,8 +119,5 @@ pub fn main() {
     assert!(w0_e.satisfies::<SomeRegisteredComponentsQuery>());
     assert!(w1_e.satisfies::<SomeRegisteredComponentsQuery>());
 
-    assert_eq!(
-        w0_e.query::<SomeRegisteredComponentsQuery>().get().unwrap(),
-        w1_e.query::<SomeRegisteredComponentsQuery>().get().unwrap()
-    );
+    assert_eq!(w0_e.query::<SomeRegisteredComponentsQuery>().get().unwrap(), w1_e.query::<SomeRegisteredComponentsQuery>().get().unwrap());
 }

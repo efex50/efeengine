@@ -1,6 +1,7 @@
 [package]
 name = "coin_dash_buke"
 version = "0.1.0"
+publish = false
 edition = "2024"
 
 [lib]
@@ -23,3 +24,13 @@ efeengine-core = { path = "../../crates/core" }
 [dev-dependencies]
 # packs the mod folders into .efmod files (tests/gameplay.rs)
 efescript = { path = "../../crates/efescript" }
+# compiles the code blocks of docs/buke (tests/wiki.rs)
+buke = { path = "../../crates/buke" }
+# `engine.shader` for the blocks of docs/buke/shaders.md
+efeengine-shaders = { path = "../../crates/shaders", features = ["mods"] }
+efeengine-shader-build = { path = "../../crates/shader-build" }
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"

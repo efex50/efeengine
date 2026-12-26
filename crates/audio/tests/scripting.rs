@@ -18,9 +18,7 @@ type Reports = Arc<Mutex<Vec<(i64, i64)>>>;
 
 fn import(mb: &mut ModuleBuilder, e: &Engine, ns: &str, name: &str) -> u32 {
     let idx = e.api_index();
-    let f = idx
-        .function(ns, name)
-        .unwrap_or_else(|| panic!("missing {ns}.{name}"));
+    let f = idx.function(ns, name).unwrap_or_else(|| panic!("missing {ns}.{name}"));
     mb.import(ns, name, f.func_type())
 }
 
@@ -120,28 +118,15 @@ fn listener(e: &Engine, tag: i64) -> Module {
 }
 
 fn rig() -> (Engine, Reports) {
-    let mut engine = Engine::with_config(EngineConfig {
-        fixed_dt: 1.0 / 60.0,
-        ..EngineConfig::headless()
-    })
-    .expect("headless engine");
+    let mut engine = Engine::with_config(EngineConfig { fixed_dt: 1.0 / 60.0, ..EngineConfig::headless() }).expect("headless engine");
     engine.add_plugin(AudioPlugin::headless()).expect("AudioPlugin");
-    engine
-        .resources()
-        .get::<AudioScripts>()
-        .expect("AudioScripts resource")
-        .add_asset("tone.ogg", Arc::<[u8]>::from(TONE));
-    engine
-        .define_namespace("test", 1, "testgame", "Test reporting helpers.")
-        .expect("define_namespace");
+    engine.resources().get::<AudioScripts>().expect("AudioScripts resource").add_asset("tone.ogg", Arc::<[u8]>::from(TONE));
+    engine.define_namespace("test", 1, "testgame", "Test reporting helpers.").expect("define_namespace");
     let reports: Reports = Arc::new(Mutex::new(Vec::new()));
     let cb = Arc::clone(&reports);
     engine
         .register_host_fn(
-            HostFn::new("test", "report")
-                .doc("Record a tagged value.")
-                .param("tag", ApiType::I64)
-                .param("val", ApiType::I64),
+            HostFn::new("test", "report").doc("Record a tagged value.").param("tag", ApiType::I64).param("val", ApiType::I64),
             move |_c, a, _r| {
                 cb.lock().expect("lock").push((a.i64(0)?, a.i64(1)?));
                 Ok(HostOk::Continue)
@@ -152,13 +137,7 @@ fn rig() -> (Engine, Reports) {
 }
 
 fn values(reports: &Reports, tag: i64) -> Vec<i64> {
-    reports
-        .lock()
-        .expect("lock")
-        .iter()
-        .filter(|(t, _)| *t == tag)
-        .map(|(_, v)| *v)
-        .collect()
+    reports.lock().expect("lock").iter().filter(|(t, _)| *t == tag).map(|(_, v)| *v).collect()
 }
 
 #[test]
@@ -174,24 +153,15 @@ fn audio_namespace_end_to_end_with_targeted_finished_events() {
     let mod_m = player(&engine, b"master", 9.0, 7, 9, Some(b"music"));
     let id_a = engine.load_module("game_a", &game_a.encode()).expect("load game_a");
     engine.load_module("game_b", &game_b.encode()).expect("load game_b");
-    let id_m = engine
-        .load_mod(
-            &mod_m.encode(),
-            ModOptions::new("mod_m").allow("engine.events").allow("test").allow("audio"),
-        )
-        .expect("load mod_m");
+    let id_m =
+        engine.load_mod(&mod_m.encode(), ModOptions::new("mod_m").allow("engine.events").allow("test").allow("audio")).expect("load mod_m");
 
     // Rust side: the mixer's Finished events, and the broadcast view of audio.finished.
     let finished: Arc<Mutex<Vec<AudioEvent>>> = Arc::new(Mutex::new(Vec::new()));
     let broadcast_seen = Arc::new(Mutex::new(0usize));
     let (fin, bc) = (Arc::clone(&finished), Arc::clone(&broadcast_seen));
     engine.add_system(Stage::Update, move |cx: &mut Ctx<'_>| {
-        fin.lock().expect("lock").extend(
-            cx.events::<AudioEvent>()
-                .iter()
-                .filter(|e| matches!(e, AudioEvent::Finished(_)))
-                .cloned(),
-        );
+        fin.lock().expect("lock").extend(cx.events::<AudioEvent>().iter().filter(|e| matches!(e, AudioEvent::Finished(_))).cloned());
         *bc.lock().expect("lock") += cx.script_events("audio.finished").count();
     });
 
@@ -215,10 +185,7 @@ fn audio_namespace_end_to_end_with_targeted_finished_events() {
     assert!(scripts.voice_of(handle_m).is_some());
     assert_eq!(scripts.active_voices_of("mod_m"), 1);
     assert!(
-        scripts
-            .violations()
-            .iter()
-            .any(|v| v.module == "mod_m" && v.function == "play" && v.status == 4),
+        scripts.violations().iter().any(|v| v.module == "mod_m" && v.function == "play" && v.status == 4),
         "{:?}",
         scripts.violations()
     );
@@ -248,9 +215,7 @@ fn a_mod_without_audio_in_its_grant_cannot_import_it() {
     let (mut engine, _reports) = rig();
     let m = player(&engine, b"sfx", 1.0, 1, 5, None);
     // `ModOptions::allowed` is the import allow-list a package's grant becomes.
-    let err = engine
-        .load_mod(&m.encode(), ModOptions::new("no_audio").allow("engine.events").allow("test"))
-        .unwrap_err();
+    let err = engine.load_mod(&m.encode(), ModOptions::new("no_audio").allow("engine.events").allow("test")).unwrap_err();
     match err {
         ScriptError::Disallowed { module, namespaces } => {
             assert_eq!(module, "no_audio");
@@ -281,9 +246,7 @@ fn a_script_cannot_forge_audio_finished() {
     let id = mb.add_func(FuncType::new([F32], []), f);
     mb.export_func("frame", id);
     let m = mb.finish().expect("forger module");
-    engine
-        .load_mod(&m.encode(), ModOptions::new("forger").allow("engine.events").allow("audio"))
-        .expect("load forger");
+    engine.load_mod(&m.encode(), ModOptions::new("forger").allow("engine.events").allow("audio")).expect("load forger");
     engine.run_frames(2, 1.0 / 60.0);
     let errs: Vec<String> = engine.scripting().log_lines().map(|l| l.text.clone()).collect();
     assert!(errs.iter().any(|l| l.contains("can only be sent by the host")), "{errs:?}");

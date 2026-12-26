@@ -1,0 +1,28 @@
+[mod]
+id = "black_hole"
+name = "Black Hole"
+version = "1.0.0"
+game = "coin_dash_3d"
+description = "Screen-space gravitational lensing black hole with photon ring and accretion disc."
+
+[build]
+entry = "src/main.efa"
+assets = "assets"
+
+[permissions]
+namespaces = ["engine.log", "engine.shader"]
+
+[permissions.shader]
+fragment = true
+
+[[meta.shader]]
+abi = 1
+name = "black_hole"
+kind = "effect"
+path = "shaders/black_hole.wgsl"
+fragment = "fs_main"
+order = 100
+params = [
+    [1.9799, 2.56, -0.8, 1.05],
+    [0.0, 5.2, -0.26, 1.0],
+]

@@ -12,7 +12,7 @@ use efeengine_core::render::Image;
 use efeengine_ui::view::*;
 pub mod shape;
 
-use efeengine_ui::{EngineUiExt, ImageFit, TextureExt, PointerEvent, Layer, Size, Style, UiPlugin, column, row};
+use efeengine_ui::{EngineUiExt, ImageFit, Layer, PointerEvent, Size, Style, TextureExt, UiPlugin, column, row};
 
 /// The game state, read by both views and changed by the update system.
 #[derive(Debug, Clone, PartialEq)]
@@ -33,7 +33,16 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { volume: 0.8, fullscreen: false, name: String::new(), plays: 0, show_menu: true, logo: None, shape_color: 0, shape_buttons: 0 }
+        Self {
+            volume: 0.8,
+            fullscreen: false,
+            name: String::new(),
+            plays: 0,
+            show_menu: true,
+            logo: None,
+            shape_color: 0,
+            shape_buttons: 0,
+        }
     }
 }
 
@@ -87,12 +96,7 @@ fn menu_view(s: &Settings) -> El<Msg> {
         .gap(12.0),
         text(format!("Volume: {}%", percent(s.volume))).key("volume_text"),
         slider(0.0..=1.0, s.volume).step(0.05).key("volume").on_change(Msg::Volume),
-        text_input(&s.name)
-            .placeholder("Player name")
-            .max_len(16)
-            .key("name")
-            .on_input(Msg::Name)
-            .on_submit(Msg::Submit),
+        text_input(&s.name).placeholder("Player name").max_len(16).key("name").on_input(Msg::Name).on_submit(Msg::Submit),
         text(format!("Plays: {}", s.plays)).key("plays"),
     ]
     .class("panel")

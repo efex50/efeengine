@@ -13,9 +13,11 @@ use efevm::Prim;
 use hecs::Entity;
 
 use super::Engine;
-use super::components::{Camera, EditorId, Name, Parent, Sprite, Transform};
+#[cfg(feature = "client")]
+use super::components::{Camera, Sprite};
+use super::components::{EditorId, Name, Parent, Transform};
 use super::prefab::PrefabInstance;
-use super::scene::{Scene, SceneEntity, SceneError, SceneOwned, SceneValue, SCENE_FORMAT, decode_component, encode_component};
+use super::scene::{SCENE_FORMAT, Scene, SceneEntity, SceneError, SceneOwned, SceneValue, decode_component, encode_component};
 use super::types::{TypeEntry, entity_to_bits};
 
 /// One component of an entity, its fields in declared order.
@@ -69,7 +71,9 @@ fn default_bytes(entry: &TypeEntry) -> Vec<u8> {
     let size = entry.size() as usize;
     let known: Option<Vec<u8>> = match entry.name() {
         "Transform" => Some(bytemuck::bytes_of(&Transform::default()).to_vec()),
+        #[cfg(feature = "client")]
         "Sprite" => Some(bytemuck::bytes_of(&Sprite::default()).to_vec()),
+        #[cfg(feature = "client")]
         "Camera" => Some(bytemuck::bytes_of(&Camera::orthographic_2d()).to_vec()),
         _ => None,
     };
@@ -109,7 +113,11 @@ impl Engine {
             let name = match world.get::<&Name>(e) {
                 Ok(n) if !n.0.is_empty() => n.0.clone(),
                 _ => {
-                    let first = self.types().entries().iter().find(|t| t.is_component() && t.has(world, e) && !matches!(t.name(), "EditorId" | "Parent"));
+                    let first = self
+                        .types()
+                        .entries()
+                        .iter()
+                        .find(|t| t.is_component() && t.has(world, e) && !matches!(t.name(), "EditorId" | "Parent"));
                     match first {
                         Some(t) => format!("{} #{}", t.name(), e.id()),
                         None => format!("Entity({})", e.id()),
@@ -150,7 +158,14 @@ impl Engine {
         let roots: Vec<Entity> = order.iter().filter(|r| r.parent.is_none()).map(|r| r.entity).collect();
         let mut out = Vec::with_capacity(rows.len());
         let mut seen = BTreeSet::new();
-        fn walk(e: Entity, depth: usize, rows: &BTreeMap<u64, EntityRow>, kids: &BTreeMap<u64, Vec<Entity>>, seen: &mut BTreeSet<u64>, out: &mut Vec<EntityRow>) {
+        fn walk(
+            e: Entity,
+            depth: usize,
+            rows: &BTreeMap<u64, EntityRow>,
+            kids: &BTreeMap<u64, Vec<Entity>>,
+            seen: &mut BTreeSet<u64>,
+            out: &mut Vec<EntityRow>,
+        ) {
             let bits = entity_to_bits(e);
             if !seen.insert(bits) {
                 return;
@@ -211,9 +226,19 @@ impl Engine {
     /// names scene `<inspect>` and entity 0.
     pub fn set_component_field(&mut self, e: Entity, component: &str, field: &str, value: SceneValue) -> Result<(), SceneError> {
         let scene = "<inspect>".to_string();
-        let fail = |msg: &str| SceneError::Field { scene: scene.clone(), entity: 0, component: component.to_string(), field: field.to_string(), msg: msg.to_string() };
+        let fail = |msg: &str| SceneError::Field {
+            scene: scene.clone(),
+            entity: 0,
+            component: component.to_string(),
+            field: field.to_string(),
+            msg: msg.to_string(),
+        };
         let (types, world) = self.types_and_world_mut();
-        let entry = types.by_name(component).ok_or_else(|| SceneError::UnknownComponent { scene: scene.clone(), entity: 0, component: component.to_string() })?;
+        let entry = types.by_name(component).ok_or_else(|| SceneError::UnknownComponent {
+            scene: scene.clone(),
+            entity: 0,
+            component: component.to_string(),
+        })?;
         if !entry.is_component() {
             return Err(SceneError::NotComponent { scene: scene.clone(), entity: 0, component: component.to_string() });
         }
@@ -221,7 +246,12 @@ impl Engine {
             return Err(fail("the component is read-only"));
         }
         if !world.contains(e) || !entry.has(world, e) {
-            return Err(SceneError::Insert { scene: scene.clone(), entity: 0, component: component.to_string(), msg: "the entity has no such component".into() });
+            return Err(SceneError::Insert {
+                scene: scene.clone(),
+                entity: 0,
+                component: component.to_string(),
+                msg: "the entity has no such component".into(),
+            });
         }
         if !entry.desc().fields.iter().any(|f| f.name == field) {
             return Err(fail("no such field"));
@@ -230,7 +260,13 @@ impl Engine {
         entry.read(world, e, &mut buf).map_err(|x| fail(&x.to_string()))?;
         let mut fields = encode_component(entry, &buf);
         fields.insert(field.to_string(), value);
-        let bytes = decode_component(entry, &fields).map_err(|(f, msg)| SceneError::Field { scene: scene.clone(), entity: 0, component: component.to_string(), field: f, msg })?;
+        let bytes = decode_component(entry, &fields).map_err(|(f, msg)| SceneError::Field {
+            scene: scene.clone(),
+            entity: 0,
+            component: component.to_string(),
+            field: f,
+            msg,
+        })?;
         entry.write(world, e, &bytes).map_err(|x| fail(&x.to_string()))
     }
 }
@@ -284,7 +320,11 @@ impl Engine {
     pub fn add_component_default(&mut self, e: Entity, component: &str) -> Result<(), SceneError> {
         let scene = "<inspect>".to_string();
         let (types, world) = self.types_and_world_mut();
-        let entry = types.by_name(component).ok_or_else(|| SceneError::UnknownComponent { scene: scene.clone(), entity: 0, component: component.to_string() })?;
+        let entry = types.by_name(component).ok_or_else(|| SceneError::UnknownComponent {
+            scene: scene.clone(),
+            entity: 0,
+            component: component.to_string(),
+        })?;
         if !entry.is_component() {
             return Err(SceneError::NotComponent { scene, entity: 0, component: component.to_string() });
         }
@@ -307,7 +347,11 @@ impl Engine {
     pub fn remove_component(&mut self, e: Entity, component: &str) -> Result<(), SceneError> {
         let scene = "<inspect>".to_string();
         let (types, world) = self.types_and_world_mut();
-        let entry = types.by_name(component).ok_or_else(|| SceneError::UnknownComponent { scene: scene.clone(), entity: 0, component: component.to_string() })?;
+        let entry = types.by_name(component).ok_or_else(|| SceneError::UnknownComponent {
+            scene: scene.clone(),
+            entity: 0,
+            component: component.to_string(),
+        })?;
         if !entry.is_component() {
             return Err(SceneError::NotComponent { scene, entity: 0, component: component.to_string() });
         }
@@ -338,7 +382,10 @@ impl Engine {
     /// Names of the fields of registry component `component` that hold an entity reference
     /// (empty for an unknown component). For tools that keep references across a delete / respawn.
     pub fn entity_field_names(&self, component: &str) -> Vec<String> {
-        self.types().by_name(component).map(|t| t.desc().fields.iter().filter(|f| f.ty == Prim::Entity).map(|f| f.name.clone()).collect()).unwrap_or_default()
+        self.types()
+            .by_name(component)
+            .map(|t| t.desc().fields.iter().filter(|f| f.ty == Prim::Entity).map(|f| f.name.clone()).collect())
+            .unwrap_or_default()
     }
 
     /// `e` and its descendants (entities whose `Parent` chain leads to it), depth first, parents
@@ -349,7 +396,7 @@ impl Engine {
             return Vec::new();
         }
         let mut kids: BTreeMap<u64, Vec<Entity>> = BTreeMap::new();
-        for (c, p) in world.query::<(Entity, &Parent)>().iter() {
+        for (c, p) in &mut world.query::<(Entity, &Parent)>() {
             if let Some(p) = p.entity() {
                 kids.entry(entity_to_bits(p)).or_default().push(c);
             }
@@ -388,7 +435,13 @@ impl Engine {
     /// entities), with their `Name` and owner tag; returns them in order. Nothing is spawned on
     /// error: invalid component data, or an `EditorId` that the world or the group already uses.
     pub fn spawn_entity_data(&mut self, data: &[EntityData]) -> Result<Vec<Entity>, SceneError> {
-        let scene = Scene { format: SCENE_FORMAT, name: "<inspect>".into(), requires: Vec::new(), systems: Vec::new(), entities: data.iter().map(|d| d.scene.clone()).collect() };
+        let scene = Scene {
+            format: SCENE_FORMAT,
+            name: "<inspect>".into(),
+            requires: Vec::new(),
+            systems: Vec::new(),
+            entities: data.iter().map(|d| d.scene.clone()).collect(),
+        };
         let (decoded, _) = self.decode_scene_full(&scene)?;
         for (i, d) in data.iter().enumerate() {
             if let Some(id) = d.editor_id().filter(|id| self.entity_by_editor_id(*id).is_some()) {

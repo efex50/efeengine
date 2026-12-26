@@ -111,10 +111,7 @@ impl Query for Entity {
 
     unsafe fn get<'q>(meta: &[EntityMeta], fetch: &Self::Fetch, n: usize) -> Self::Item<'q> {
         let id = fetch.0.as_ptr().add(n).read();
-        Entity {
-            id,
-            generation: meta.get_unchecked(id as usize).generation,
-        }
+        Entity { id, generation: meta.get_unchecked(id as usize).generation }
     }
 }
 unsafe impl QueryShared for Entity {}
@@ -232,11 +229,7 @@ unsafe impl<T: Component> Fetch for FetchWrite<T> {
     type State = usize;
 
     fn dangling() -> Self {
-        Self {
-            base: NonNull::dangling(),
-            ticks: None,
-            this_run: Tick::new(0),
-        }
+        Self { base: NonNull::dangling(), ticks: None, this_run: Tick::new(0) }
     }
 
     fn access(archetype: &Archetype) -> Option<Access> {
@@ -255,13 +248,7 @@ unsafe impl<T: Component> Fetch for FetchWrite<T> {
         Some(archetype.get_state::<T>()?)
     }
     fn execute(archetype: &Archetype, state: Self::State, ticks: QueryTicks) -> Self {
-        unsafe {
-            Self {
-                base: archetype.get_base::<T>(state),
-                ticks: archetype.get_ticks_base(state),
-                this_run: ticks.this_run,
-            }
-        }
+        unsafe { Self { base: archetype.get_base::<T>(state), ticks: archetype.get_ticks_base(state), this_run: ticks.this_run } }
     }
     fn release(archetype: &Archetype, state: Self::State) {
         archetype.release_mut::<T>(state);
@@ -275,11 +262,7 @@ unsafe impl<T: Component> Fetch for FetchWrite<T> {
 impl<T> Clone for FetchWrite<T> {
     #[inline]
     fn clone(&self) -> Self {
-        Self {
-            base: self.base,
-            ticks: self.ticks,
-            this_run: self.this_run,
-        }
+        Self { base: self.base, ticks: self.ticks, this_run: self.this_run }
     }
 }
 
@@ -304,16 +287,12 @@ pub struct Mut<'a, T> {
 impl<'a, T> Mut<'a, T> {
     /// Whether the component was added since the query's `last_run`
     pub fn is_added(&self) -> bool {
-        self.ticks
-            .as_ref()
-            .map_or(true, |t| t.added.is_newer_than(self.last_run, self.this_run))
+        self.ticks.as_ref().map_or(true, |t| t.added.is_newer_than(self.last_run, self.this_run))
     }
 
     /// Whether the component was changed (or added) since the query's `last_run`
     pub fn is_changed(&self) -> bool {
-        self.ticks
-            .as_ref()
-            .map_or(true, |t| t.changed.is_newer_than(self.last_run, self.this_run))
+        self.ticks.as_ref().map_or(true, |t| t.changed.is_newer_than(self.last_run, self.this_run))
     }
 
     /// Mark the component as changed at the query's `this_run` without dereferencing it mutably
@@ -386,12 +365,7 @@ unsafe impl<T: Component> Fetch for FetchMut<T> {
     type State = usize;
 
     fn dangling() -> Self {
-        Self {
-            base: NonNull::dangling(),
-            ticks: None,
-            last_run: Tick::new(0),
-            this_run: Tick::new(0),
-        }
+        Self { base: NonNull::dangling(), ticks: None, last_run: Tick::new(0), this_run: Tick::new(0) }
     }
 
     fn access(archetype: &Archetype) -> Option<Access> {
@@ -430,12 +404,7 @@ unsafe impl<T: Component> Fetch for FetchMut<T> {
 impl<T> Clone for FetchMut<T> {
     #[inline]
     fn clone(&self) -> Self {
-        Self {
-            base: self.base,
-            ticks: self.ticks,
-            last_run: self.last_run,
-            this_run: self.this_run,
-        }
+        Self { base: self.base, ticks: self.ticks, last_run: self.last_run, this_run: self.this_run }
     }
 }
 
@@ -509,12 +478,7 @@ unsafe impl<T: Component, const ADDED: bool> Fetch for FetchTickFilter<T, ADDED>
     const HAS_FILTER: bool = true;
 
     fn dangling() -> Self {
-        Self {
-            ticks: None,
-            last_run: Tick::new(0),
-            this_run: Tick::new(0),
-            _marker: PhantomData,
-        }
+        Self { ticks: None, last_run: Tick::new(0), this_run: Tick::new(0), _marker: PhantomData }
     }
 
     fn access(archetype: &Archetype) -> Option<Access> {
@@ -532,12 +496,7 @@ unsafe impl<T: Component, const ADDED: bool> Fetch for FetchTickFilter<T, ADDED>
         archetype.get_state::<T>()
     }
     fn execute(archetype: &Archetype, state: Self::State, ticks: QueryTicks) -> Self {
-        Self {
-            ticks: archetype.get_ticks_base(state),
-            last_run: ticks.last_run,
-            this_run: ticks.this_run,
-            _marker: PhantomData,
-        }
+        Self { ticks: archetype.get_ticks_base(state), last_run: ticks.last_run, this_run: ticks.this_run, _marker: PhantomData }
     }
     fn release(archetype: &Archetype, state: Self::State) {
         archetype.release::<T>(state);
@@ -566,12 +525,7 @@ unsafe impl<T: Component, const ADDED: bool> Fetch for FetchTickFilter<T, ADDED>
 impl<T, const ADDED: bool> Clone for FetchTickFilter<T, ADDED> {
     #[inline]
     fn clone(&self) -> Self {
-        Self {
-            ticks: self.ticks,
-            last_run: self.last_run,
-            this_run: self.this_run,
-            _marker: PhantomData,
-        }
+        Self { ticks: self.ticks, last_run: self.last_run, this_run: self.this_run, _marker: PhantomData }
     }
 }
 
@@ -580,11 +534,7 @@ impl<T: Query> Query for Option<T> {
 
     type Fetch = TryFetch<T::Fetch>;
 
-    unsafe fn get<'q>(
-        meta: &[EntityMeta],
-        fetch: &TryFetch<T::Fetch>,
-        n: usize,
-    ) -> Option<T::Item<'q>> {
+    unsafe fn get<'q>(meta: &[EntityMeta], fetch: &TryFetch<T::Fetch>, n: usize) -> Option<T::Item<'q>> {
         Some(T::get(meta, fetch.0.as_ref()?, n))
     }
 }
@@ -726,10 +676,7 @@ impl<L: Query, R: Query> Query for Or<L, R> {
     type Fetch = FetchOr<L::Fetch, R::Fetch>;
 
     unsafe fn get<'q>(meta: &[EntityMeta], fetch: &Self::Fetch, n: usize) -> Self::Item<'q> {
-        fetch
-            .0
-            .as_ref()
-            .map(|l| L::get(meta, l, n), |r| R::get(meta, r, n))
+        fetch.0.as_ref().map(|l| L::get(meta, l, n), |r| R::get(meta, r, n))
     }
 }
 
@@ -759,10 +706,7 @@ unsafe impl<L: Fetch, R: Fetch> Fetch for FetchOr<L, R> {
     }
 
     fn execute(archetype: &Archetype, state: Self::State, ticks: QueryTicks) -> Self {
-        Self(state.map(
-            |l| L::execute(archetype, l, ticks),
-            |r| R::execute(archetype, r, ticks),
-        ))
+        Self(state.map(|l| L::execute(archetype, l, ticks), |r| R::execute(archetype, r, ticks)))
     }
 
     fn release(archetype: &Archetype, state: Self::State) {
@@ -1031,11 +975,7 @@ pub struct QueryBorrow<'w, Q: Query> {
 
 impl<'w, Q: Query> QueryBorrow<'w, Q> {
     pub(crate) fn new(world: &'w World) -> Self {
-        Self {
-            world,
-            cache: None,
-            ticks: world.default_ticks(),
-        }
+        Self { world, cache: None, ticks: world.default_ticks() }
     }
 
     /// Set the tick window for change filters (`Changed`, `Added`, `Mut::is_changed`) and the
@@ -1057,14 +997,7 @@ impl<'w, Q: Query> QueryBorrow<'w, Q> {
     /// Provide random access to the query results
     pub fn view(&mut self) -> View<'_, Q> {
         let cache = self.borrow().clone();
-        unsafe {
-            View::new(
-                self.world.entities_meta(),
-                self.world.archetypes_inner(),
-                cache,
-                self.ticks,
-            )
-        }
+        unsafe { View::new(self.world.entities_meta(), self.world.archetypes_inner(), cache, self.ticks) }
     }
 
     /// Like `iter`, but returns child iterators of at most `batch_size` elements
@@ -1074,15 +1007,7 @@ impl<'w, Q: Query> QueryBorrow<'w, Q> {
     pub fn iter_batched(&mut self, batch_size: u32) -> BatchedIter<'_, Q> {
         assert!(batch_size > 0, "batch size must be greater than 0");
         let cache = self.borrow().clone();
-        unsafe {
-            BatchedIter::new(
-                self.world.entities_meta(),
-                self.world.archetypes_inner(),
-                batch_size,
-                cache,
-                self.ticks,
-            )
-        }
+        unsafe { BatchedIter::new(self.world.entities_meta(), self.world.archetypes_inner(), batch_size, cache, self.ticks) }
     }
 
     fn borrow(&mut self) -> &CachedQuery<Q::Fetch> {
@@ -1143,11 +1068,7 @@ impl<'w, Q: Query> QueryBorrow<'w, Q> {
 
     /// Helper to change the type of the query
     fn transform<R: Query>(self) -> QueryBorrow<'w, R> {
-        QueryBorrow {
-            world: self.world,
-            cache: None,
-            ticks: self.ticks,
-        }
+        QueryBorrow { world: self.world, cache: None, ticks: self.ticks }
     }
 }
 
@@ -1185,11 +1106,7 @@ impl<'q, Q: Query> QueryIter<'q, Q> {
     /// dynamic borrow checks or by representing exclusive access to the `World`. `cache` must be
     /// from `world`.
     unsafe fn new(world: &'q World, cache: CachedQuery<Q::Fetch>, ticks: QueryTicks) -> Self {
-        Self {
-            world,
-            archetypes: ArchetypeIter::new(world, cache, ticks),
-            iter: ChunkIter::empty(),
-        }
+        Self { world, archetypes: ArchetypeIter::new(world, cache, ticks), iter: ChunkIter::empty() }
     }
 }
 
@@ -1264,11 +1181,7 @@ impl<'q, Q: Query> QueryMut<'q, Q> {
     pub(crate) fn new(world: &'q mut World) -> Self {
         assert_borrow::<Q>();
         let ticks = world.default_ticks();
-        Self {
-            world,
-            ticks,
-            _marker: PhantomData,
-        }
+        Self { world, ticks, _marker: PhantomData }
     }
 
     /// Set the tick window for change filters and the tick stamped by mutable access
@@ -1282,14 +1195,7 @@ impl<'q, Q: Query> QueryMut<'q, Q> {
     /// Provide random access to the query results
     pub fn view(&mut self) -> View<'_, Q> {
         let cache = CachedQuery::get(self.world);
-        unsafe {
-            View::new(
-                self.world.entities_meta(),
-                self.world.archetypes_inner(),
-                cache,
-                self.ticks,
-            )
-        }
+        unsafe { View::new(self.world.entities_meta(), self.world.archetypes_inner(), cache, self.ticks) }
     }
 
     /// Transform the query into one that requires another query be satisfied
@@ -1308,11 +1214,7 @@ impl<'q, Q: Query> QueryMut<'q, Q> {
 
     /// Helper to change the type of the query
     fn transform<R: Query>(self) -> QueryMut<'q, R> {
-        QueryMut {
-            world: self.world,
-            ticks: self.ticks,
-            _marker: PhantomData,
-        }
+        QueryMut { world: self.world, ticks: self.ticks, _marker: PhantomData }
     }
 
     /// Like `into_iter`, but returns child iterators of at most `batch_size` elements
@@ -1320,15 +1222,7 @@ impl<'q, Q: Query> QueryMut<'q, Q> {
     /// Useful for distributing work over a threadpool.
     pub fn into_iter_batched(self, batch_size: u32) -> BatchedIter<'q, Q> {
         let cache = CachedQuery::get(self.world);
-        unsafe {
-            BatchedIter::new(
-                self.world.entities_meta(),
-                self.world.archetypes_inner(),
-                batch_size,
-                cache,
-                self.ticks,
-            )
-        }
+        unsafe { BatchedIter::new(self.world.entities_meta(), self.world.archetypes_inner(), batch_size, cache, self.ticks) }
     }
 }
 
@@ -1370,19 +1264,11 @@ struct ChunkIter<Q: Query> {
 
 impl<Q: Query> ChunkIter<Q> {
     fn new(archetype: &Archetype, fetch: Q::Fetch) -> Self {
-        Self {
-            fetch,
-            position: 0,
-            len: archetype.len() as usize,
-        }
+        Self { fetch, position: 0, len: archetype.len() as usize }
     }
 
     fn empty() -> Self {
-        Self {
-            fetch: Q::Fetch::dangling(),
-            position: 0,
-            len: 0,
-        }
+        Self { fetch: Q::Fetch::dangling(), position: 0, len: 0 }
     }
 
     #[inline]
@@ -1426,9 +1312,7 @@ impl<Q: Query> ChunkIter<Q> {
     fn remaining(&self) -> usize {
         if Q::Fetch::HAS_FILTER {
             // SAFETY: rows `position..len` are in bounds; the iterator's borrows are in effect
-            (self.position..self.len)
-                .filter(|&n| unsafe { self.fetch.filter(n) })
-                .count()
+            (self.position..self.len).filter(|&n| unsafe { self.fetch.filter(n) }).count()
         } else {
             self.len - self.position
         }
@@ -1482,9 +1366,7 @@ impl<'q, Q: Query> Iterator for BatchedIter<'q, Q> {
         loop {
             let mut indices = self.index_iter.clone();
             let index = indices.next()?;
-            let Some((archetype, state)) =
-                (unsafe { self.cache.get_state(self.archetypes, index) })
-            else {
+            let Some((archetype, state)) = (unsafe { self.cache.get_state(self.archetypes, index) }) else {
                 // Skip this archetype entirely
                 self.index_iter = indices;
                 continue;
@@ -1501,10 +1383,7 @@ impl<'q, Q: Query> Iterator for BatchedIter<'q, Q> {
             let mut state = ChunkIter::new(archetype, fetch);
             state.position = offset as usize;
             state.len = (offset + self.batch_size.min(archetype.len() - offset)) as usize;
-            return Some(Batch {
-                meta: self.meta,
-                state,
-            });
+            return Some(Batch { meta: self.meta, state });
         }
     }
 }
@@ -1643,11 +1522,7 @@ impl<Q: Query> PreparedQuery<Q> {
     fn prepare(world: &World) -> Self {
         let memo = world.memo();
 
-        let state = world
-            .archetypes()
-            .enumerate()
-            .filter_map(|(idx, x)| Q::Fetch::prepare(x).map(|state| (idx, state)))
-            .collect();
+        let state = world.archetypes().enumerate().filter_map(|(idx, x)| Q::Fetch::prepare(x).map(|state| (idx, state))).collect();
 
         let fetch = world.archetypes().map(|_| None).collect();
 
@@ -1666,13 +1541,7 @@ impl<Q: Query> PreparedQuery<Q> {
         let meta = world.entities_meta();
         let archetypes = world.archetypes_inner();
 
-        PreparedQueryBorrow::new(
-            meta,
-            archetypes,
-            &self.state,
-            &mut self.fetch,
-            world.default_ticks(),
-        )
+        PreparedQueryBorrow::new(meta, archetypes, &self.state, &mut self.fetch, world.default_ticks())
     }
 
     /// Query a uniquely borrowed world
@@ -1702,15 +1571,7 @@ impl<Q: Query> PreparedQuery<Q> {
         let meta = world.entities_meta();
         let archetypes = world.archetypes_inner();
 
-        unsafe {
-            PreparedView::new(
-                meta,
-                archetypes,
-                self.state.iter(),
-                &mut self.fetch,
-                world.default_ticks(),
-            )
-        }
+        unsafe { PreparedView::new(meta, archetypes, self.state.iter(), &mut self.fetch, world.default_ticks()) }
     }
 }
 
@@ -1738,13 +1599,7 @@ impl<'q, Q: Query> PreparedQueryBorrow<'q, Q> {
             Q::Fetch::borrow(&archetypes[*idx], *state);
         }
 
-        Self {
-            meta,
-            archetypes,
-            state,
-            fetch,
-            ticks,
-        }
+        Self { meta, archetypes, state, fetch, ticks }
     }
 
     /// Set the tick window for change filters and the tick stamped by mutable access
@@ -1758,22 +1613,12 @@ impl<'q, Q: Query> PreparedQueryBorrow<'q, Q> {
     /// Execute the prepared query
     // The lifetime narrowing here is required for soundness.
     pub fn iter(&mut self) -> PreparedQueryIter<'_, Q> {
-        unsafe {
-            PreparedQueryIter::new(self.meta, self.archetypes, self.state.iter(), self.ticks)
-        }
+        unsafe { PreparedQueryIter::new(self.meta, self.archetypes, self.state.iter(), self.ticks) }
     }
 
     /// Provides random access to the results of the prepared query
     pub fn view(&mut self) -> PreparedView<'_, Q> {
-        unsafe {
-            PreparedView::new(
-                self.meta,
-                self.archetypes,
-                self.state.iter(),
-                self.fetch,
-                self.ticks,
-            )
-        }
+        unsafe { PreparedView::new(self.meta, self.archetypes, self.state.iter(), self.fetch, self.ticks) }
     }
 }
 
@@ -1808,13 +1653,7 @@ impl<'q, Q: Query> PreparedQueryIter<'q, Q> {
         state: SliceIter<'q, (usize, <Q::Fetch as Fetch>::State)>,
         ticks: QueryTicks,
     ) -> Self {
-        Self {
-            meta,
-            archetypes,
-            state,
-            iter: ChunkIter::empty(),
-            ticks,
-        }
+        Self { meta, archetypes, state, iter: ChunkIter::empty(), ticks }
     }
 }
 
@@ -1831,10 +1670,7 @@ impl<'q, Q: Query> Iterator for PreparedQueryIter<'q, Q> {
                 None => {
                     let (idx, state) = self.state.next()?;
                     let archetype = &self.archetypes[*idx];
-                    self.iter = ChunkIter::new(
-                        archetype,
-                        Q::Fetch::execute(archetype, *state, self.ticks),
-                    );
+                    self.iter = ChunkIter::new(archetype, Q::Fetch::execute(archetype, *state, self.ticks));
                     continue;
                 }
                 Some(components) => {
@@ -1859,10 +1695,7 @@ impl<'q, Q: Query> Iterator for PreparedQueryIter<'q, Q> {
 
             if let Some((idx, state)) = self.state.next() {
                 let archetype = &self.archetypes[*idx];
-                self.iter = ChunkIter::new(
-                        archetype,
-                        Q::Fetch::execute(archetype, *state, self.ticks),
-                    );
+                self.iter = ChunkIter::new(archetype, Q::Fetch::execute(archetype, *state, self.ticks));
             } else {
                 break init;
             }
@@ -1906,17 +1739,8 @@ impl<'q, Q: Query> View<'q, Q> {
     ///
     /// `'q` must be sufficient to guarantee that `Q` cannot violate borrow safety, either with
     /// dynamic borrow checks or by representing exclusive access to the `World`.
-    pub(crate) unsafe fn new(
-        meta: &'q [EntityMeta],
-        archetypes: &'q [Archetype],
-        cache: CachedQuery<Q::Fetch>,
-        ticks: QueryTicks,
-    ) -> Self {
-        Self {
-            meta,
-            archetypes,
-            fetch: cache.fetch_all(archetypes, ticks),
-        }
+    pub(crate) unsafe fn new(meta: &'q [EntityMeta], archetypes: &'q [Archetype], cache: CachedQuery<Q::Fetch>, ticks: QueryTicks) -> Self {
+        Self { meta, archetypes, fetch: cache.fetch_all(archetypes, ticks) }
     }
 
     /// Retrieve the query results corresponding to `entity`
@@ -1935,9 +1759,7 @@ impl<'q, Q: Query> View<'q, Q> {
 
         self.fetch[meta.location.archetype as usize]
             .as_ref()
-            .and_then(|fetch| unsafe {
-                get_filtered::<Q>(self.meta, fetch, meta.location.index as usize)
-            })
+            .and_then(|fetch| unsafe { get_filtered::<Q>(self.meta, fetch, meta.location.index as usize) })
     }
 
     /// Retrieve the query results corresponding to `entity`
@@ -1955,12 +1777,10 @@ impl<'q, Q: Query> View<'q, Q> {
         if meta.generation != entity.generation {
             return false;
         }
-        self.fetch[meta.location.archetype as usize]
-            .as_ref()
-            .is_some_and(|fetch| {
-                // SAFETY: the entity's location is in bounds for its archetype
-                !Q::Fetch::HAS_FILTER || unsafe { fetch.filter(meta.location.index as usize) }
-            })
+        self.fetch[meta.location.archetype as usize].as_ref().is_some_and(|fetch| {
+            // SAFETY: the entity's location is in bounds for its archetype
+            !Q::Fetch::HAS_FILTER || unsafe { fetch.filter(meta.location.index as usize) }
+        })
     }
 
     /// Like `get_mut`, but allows simultaneous access to multiple entities
@@ -2001,10 +1821,7 @@ impl<'q, Q: Query> View<'q, Q> {
     /// assert_eq!(*b.unwrap(), 2);
     /// assert_eq!(*c.unwrap(), 3);
     /// ```
-    pub fn get_disjoint_mut<const N: usize>(
-        &mut self,
-        entities: [Entity; N],
-    ) -> [Option<Q::Item<'_>>; N] {
+    pub fn get_disjoint_mut<const N: usize>(&mut self, entities: [Entity; N]) -> [Option<Q::Item<'_>>; N] {
         assert_distinct(&entities);
 
         let mut items = [(); N].map(|()| None);
@@ -2020,10 +1837,7 @@ impl<'q, Q: Query> View<'q, Q> {
 
     #[doc(hidden)]
     #[deprecated(since = "0.11.0", note = "renamed to `get_disjoint_mut`")]
-    pub fn get_many_mut<const N: usize>(
-        &mut self,
-        entities: [Entity; N],
-    ) -> [Option<Q::Item<'_>>; N] {
+    pub fn get_many_mut<const N: usize>(&mut self, entities: [Entity; N]) -> [Option<Q::Item<'_>>; N] {
         self.get_disjoint_mut(entities)
     }
 
@@ -2031,12 +1845,7 @@ impl<'q, Q: Query> View<'q, Q> {
     ///
     /// Equivalent to [`QueryBorrow::iter`].
     pub fn iter_mut(&mut self) -> ViewIter<'_, Q> {
-        ViewIter {
-            meta: self.meta,
-            archetypes: self.archetypes.iter(),
-            fetches: self.fetch.iter(),
-            iter: ChunkIter::empty(),
-        }
+        ViewIter { meta: self.meta, archetypes: self.archetypes.iter(), fetches: self.fetch.iter(), iter: ChunkIter::empty() }
     }
 }
 
@@ -2067,9 +1876,7 @@ impl<'a, Q: Query> Iterator for ViewIter<'a, Q> {
                 None => {
                     let archetype = self.archetypes.next()?;
                     let fetch = self.fetches.next()?;
-                    self.iter = fetch
-                        .clone()
-                        .map_or(ChunkIter::empty(), |fetch| ChunkIter::new(archetype, fetch));
+                    self.iter = fetch.clone().map_or(ChunkIter::empty(), |fetch| ChunkIter::new(archetype, fetch));
                     continue;
                 }
                 Some(components) => {
@@ -2109,11 +1916,7 @@ impl<'q, Q: Query> PreparedView<'q, Q> {
             fetch[*idx] = Some(Q::Fetch::execute(archetype, *state, ticks));
         }
 
-        Self {
-            meta,
-            archetypes,
-            fetch,
-        }
+        Self { meta, archetypes, fetch }
     }
 
     /// Retrieve the query results corresponding to `entity`
@@ -2132,9 +1935,7 @@ impl<'q, Q: Query> PreparedView<'q, Q> {
 
         self.fetch[meta.location.archetype as usize]
             .as_ref()
-            .and_then(|fetch| unsafe {
-                get_filtered::<Q>(self.meta, fetch, meta.location.index as usize)
-            })
+            .and_then(|fetch| unsafe { get_filtered::<Q>(self.meta, fetch, meta.location.index as usize) })
     }
 
     /// Retrieve the query results corresponding to `entity`
@@ -2152,12 +1953,10 @@ impl<'q, Q: Query> PreparedView<'q, Q> {
         if meta.generation != entity.generation {
             return false;
         }
-        self.fetch[meta.location.archetype as usize]
-            .as_ref()
-            .is_some_and(|fetch| {
-                // SAFETY: the entity's location is in bounds for its archetype
-                !Q::Fetch::HAS_FILTER || unsafe { fetch.filter(meta.location.index as usize) }
-            })
+        self.fetch[meta.location.archetype as usize].as_ref().is_some_and(|fetch| {
+            // SAFETY: the entity's location is in bounds for its archetype
+            !Q::Fetch::HAS_FILTER || unsafe { fetch.filter(meta.location.index as usize) }
+        })
     }
 
     /// Like `get_mut`, but allows simultaneous access to multiple entities
@@ -2179,10 +1978,7 @@ impl<'q, Q: Query> PreparedView<'q, Q> {
     /// Like `get_mut`, but allows checked simultaneous access to multiple entities
     ///
     /// See [`View::get_disjoint_mut`] for details.
-    pub fn get_disjoint_mut<const N: usize>(
-        &mut self,
-        entities: [Entity; N],
-    ) -> [Option<Q::Item<'_>>; N] {
+    pub fn get_disjoint_mut<const N: usize>(&mut self, entities: [Entity; N]) -> [Option<Q::Item<'_>>; N] {
         assert_distinct(&entities);
 
         let mut items = [(); N].map(|()| None);
@@ -2198,10 +1994,7 @@ impl<'q, Q: Query> PreparedView<'q, Q> {
 
     #[doc(hidden)]
     #[deprecated(since = "0.11.0", note = "renamed to `get_disjoint_mut`")]
-    pub fn get_many_mut<const N: usize>(
-        &mut self,
-        entities: [Entity; N],
-    ) -> [Option<Q::Item<'_>>; N] {
+    pub fn get_many_mut<const N: usize>(&mut self, entities: [Entity; N]) -> [Option<Q::Item<'_>>; N] {
         self.get_disjoint_mut(entities)
     }
 
@@ -2209,12 +2002,7 @@ impl<'q, Q: Query> PreparedView<'q, Q> {
     ///
     /// Equivalent to [`PreparedQueryBorrow::iter`].
     pub fn iter_mut(&mut self) -> ViewIter<'_, Q> {
-        ViewIter {
-            meta: self.meta,
-            archetypes: self.archetypes.iter(),
-            fetches: self.fetch.iter(),
-            iter: ChunkIter::empty(),
-        }
+        ViewIter { meta: self.meta, archetypes: self.archetypes.iter(), fetches: self.fetch.iter(), iter: ChunkIter::empty() }
     }
 }
 
@@ -2242,14 +2030,7 @@ impl<'w, Q: Query> ViewBorrow<'w, Q> {
     pub(crate) fn new(world: &'w World) -> Self {
         let cache = CachedQuery::get(world);
         cache.borrow(world.archetypes_inner());
-        let view = unsafe {
-            View::<Q>::new(
-                world.entities_meta(),
-                world.archetypes_inner(),
-                cache.clone(),
-                world.default_ticks(),
-            )
-        };
+        let view = unsafe { View::<Q>::new(world.entities_meta(), world.archetypes_inner(), cache.clone(), world.default_ticks()) };
 
         Self { view, cache }
     }
@@ -2258,9 +2039,7 @@ impl<'w, Q: Query> ViewBorrow<'w, Q> {
     ///
     /// See [`QueryBorrow::with_ticks`].
     pub fn with_ticks(mut self, last_run: Tick, this_run: Tick) -> Self {
-        self.view.fetch = self
-            .cache
-            .fetch_all(self.view.archetypes, QueryTicks { last_run, this_run });
+        self.view.fetch = self.cache.fetch_all(self.view.archetypes, QueryTicks { last_run, this_run });
         self
     }
 
@@ -2328,19 +2107,13 @@ impl<'w, Q: Query> ViewBorrow<'w, Q> {
     /// assert_eq!(*b.unwrap(), 2);
     /// assert_eq!(*c.unwrap(), 3);
     /// ```
-    pub fn get_disjoint_mut<const N: usize>(
-        &mut self,
-        entities: [Entity; N],
-    ) -> [Option<Q::Item<'_>>; N] {
+    pub fn get_disjoint_mut<const N: usize>(&mut self, entities: [Entity; N]) -> [Option<Q::Item<'_>>; N] {
         self.view.get_disjoint_mut(entities)
     }
 
     #[doc(hidden)]
     #[deprecated(since = "0.11.0", note = "renamed to `get_disjoint_mut`")]
-    pub fn get_many_mut<const N: usize>(
-        &mut self,
-        entities: [Entity; N],
-    ) -> [Option<Q::Item<'_>>; N] {
+    pub fn get_many_mut<const N: usize>(&mut self, entities: [Entity; N]) -> [Option<Q::Item<'_>>; N] {
         self.view.get_disjoint_mut(entities)
     }
 
@@ -2402,11 +2175,7 @@ struct CachedQueryInner<F: Fetch> {
 impl<F: Fetch> CachedQueryInner<F> {
     fn new(world: &World) -> Self {
         Self {
-            state: world
-                .archetypes()
-                .enumerate()
-                .filter_map(|(idx, x)| F::prepare(x).map(|state| (idx, state)))
-                .collect(),
+            state: world.archetypes().enumerate().filter_map(|(idx, x)| F::prepare(x).map(|state| (idx, state))).collect(),
             archetypes_generation: world.archetypes_generation(),
         }
     }
@@ -2442,8 +2211,7 @@ impl<F: Fetch> CachedQuery<F> {
                             fresh
                         }
                         hash_map::Entry::Occupied(mut e) => {
-                            let value =
-                                Arc::downcast::<CachedQueryInner<F>>(e.get().clone()).unwrap();
+                            let value = Arc::downcast::<CachedQueryInner<F>>(e.get().clone()).unwrap();
                             match value.archetypes_generation == world.archetypes_generation() {
                                 false => {
                                     let fresh = Arc::new(CachedQueryInner::<F>::new(world));
@@ -2462,9 +2230,7 @@ impl<F: Fetch> CachedQuery<F> {
         #[cfg(not(feature = "std"))]
         {
             _ = world;
-            Self {
-                _marker: PhantomData,
-            }
+            Self { _marker: PhantomData }
         }
     }
 
@@ -2485,11 +2251,7 @@ impl<F: Fetch> CachedQuery<F> {
     /// # Safety
     /// - `index` must be <= the value returned by `archetype_count`
     /// - `archetypes` must match that passed to `archetype_count` and the world passed to `get`
-    unsafe fn get_state<'a>(
-        &self,
-        archetypes: &'a [Archetype],
-        index: usize,
-    ) -> Option<(&'a Archetype, F::State)> {
+    unsafe fn get_state<'a>(&self, archetypes: &'a [Archetype], index: usize) -> Option<(&'a Archetype, F::State)> {
         #[cfg(feature = "std")]
         unsafe {
             let &(archetype, state) = self.inner.state.get_unchecked(index);
@@ -2509,11 +2271,7 @@ impl<F: Fetch> CachedQuery<F> {
     /// # Safety
     /// - `index` must be <= the value returned by `archetype_count`
     /// - `archetypes` must match that passed to `archetype_count` and the world passed to `get`
-    unsafe fn get_archetype<'a>(
-        &self,
-        archetypes: &'a [Archetype],
-        index: usize,
-    ) -> Option<&'a Archetype> {
+    unsafe fn get_archetype<'a>(&self, archetypes: &'a [Archetype], index: usize) -> Option<&'a Archetype> {
         #[cfg(feature = "std")]
         unsafe {
             let &(archetype, _) = self.inner.state.get_unchecked(index);
@@ -2593,10 +2351,7 @@ impl<F: Fetch> CachedQuery<F> {
         }
         #[cfg(not(feature = "std"))]
         {
-            archetypes
-                .iter()
-                .map(|archetype| F::prepare(archetype).map(|state| F::execute(archetype, state, ticks)))
-                .collect()
+            archetypes.iter().map(|archetype| F::prepare(archetype).map(|state| F::execute(archetype, state, ticks))).collect()
         }
     }
 }
@@ -2620,20 +2375,13 @@ struct ArchetypeIter<Q: Query> {
 
 impl<Q: Query> ArchetypeIter<Q> {
     fn new(world: &World, cache: CachedQuery<Q::Fetch>, ticks: QueryTicks) -> Self {
-        Self {
-            archetypes: 0..cache.archetype_count(world.archetypes_inner()),
-            cache,
-            ticks,
-        }
+        Self { archetypes: 0..cache.archetype_count(world.archetypes_inner()), cache, ticks }
     }
 
     /// Safety: `world` must be the same as passed to `new`
     unsafe fn next(&mut self, world: &World) -> Option<ChunkIter<Q>> {
         loop {
-            let Some((archetype, state)) = self
-                .cache
-                .get_state(world.archetypes_inner(), self.archetypes.next()?)
-            else {
+            let Some((archetype, state)) = self.cache.get_state(world.archetypes_inner(), self.archetypes.next()?) else {
                 continue;
             };
             let fetch = Q::Fetch::execute(archetype, state, self.ticks);
@@ -2665,11 +2413,7 @@ impl<Q: Query> ArchetypeIter<Q> {
 /// # Safety
 /// Same as [`Query::get`]; additionally `n` must be in bounds.
 #[inline(always)]
-unsafe fn get_filtered<'a, Q: Query>(
-    meta: &[EntityMeta],
-    fetch: &Q::Fetch,
-    n: usize,
-) -> Option<Q::Item<'a>> {
+unsafe fn get_filtered<'a, Q: Query>(meta: &[EntityMeta], fetch: &Q::Fetch, n: usize) -> Option<Q::Item<'a>> {
     if Q::Fetch::HAS_FILTER && !fetch.filter(n) {
         return None;
     }
@@ -2680,16 +2424,10 @@ unsafe fn get_filtered<'a, Q: Query>(
 ///
 /// Only reads change ticks. The caller must hold the borrows of `Q` on `archetype` (the query
 /// iterator does), so tick arrays are not being written.
-fn count_filtered<Q: Query>(
-    archetype: &Archetype,
-    state: <Q::Fetch as Fetch>::State,
-    ticks: QueryTicks,
-) -> usize {
+fn count_filtered<Q: Query>(archetype: &Archetype, state: <Q::Fetch as Fetch>::State, ticks: QueryTicks) -> usize {
     let fetch = Q::Fetch::execute(archetype, state, ticks);
     // SAFETY: `n < archetype.len()`; borrows are held by the caller (see above)
-    (0..archetype.len() as usize)
-        .filter(|&n| unsafe { fetch.filter(n) })
-        .count()
+    (0..archetype.len() as usize).filter(|&n| unsafe { fetch.filter(n) }).count()
 }
 
 #[cfg(test)]

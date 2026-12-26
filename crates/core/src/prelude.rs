@@ -6,23 +6,27 @@
 
 pub use crate::engine::{
     Engine,
-    config::{EngineConfig, Threads},
-    order,
-    plugin::Plugin,
-    schedule::{Stage, Ctx, SystemEntry, RunCtx},
-    parallel::{Access, ParCtx},
     commands::Commands,
-    components::{Transform, Velocity, MeshHandle, Name, Camera, TextureHandle, Sprite, Visibility, Parent, Children, GlobalTransform, EditorId, EditorOnly},
-    types::{ScriptType, ScriptBool, ComponentInfo},
-    resources::{Res, ResMut},
+    components::{Children, EditorId, EditorOnly, GlobalTransform, GlobalTransform3D, Name, Parent, Transform, Transform3D, Velocity},
+    config::{EngineConfig, Threads},
     events::Events,
+    input::{InputState, Key, KeyCode, MouseButton},
+    log::{debug_alert, debug_error, debug_info, debug_warn, global_alert, global_error, global_info, global_warn},
+    order,
+    parallel::{Access, ParCtx},
+    plugin::Plugin,
+    resources::{Res, ResMut},
+    schedule::{Ctx, RunCtx, Stage, SystemEntry},
     time::Time,
-    input::{Key, KeyCode, MouseButton, InputState},
-    render::{DebugDraw2D, SpriteRenderer, Textures},
-    log::{global_info, global_warn, global_alert, global_error, debug_info, debug_warn, debug_alert, debug_error},
+    types::{ComponentInfo, ScriptBool, ScriptType},
 };
-pub use efeengine_macros::{main, Component, script_component, ScriptType};
-pub use hecs::{Entity, World, Mut, Changed, Added};
+#[cfg(feature = "client")]
+pub use crate::engine::{
+    components::{Camera, MeshHandle, Sprite, TextureHandle, Visibility},
+    render::{DebugDraw2D, SpriteRenderer, Textures},
+};
+pub use efeengine_macros::{Component, ScriptType, main, script_component};
 pub use glam::{Vec2, Vec3, Vec4, vec2, vec3, vec4};
+pub use hecs::{Added, Changed, Entity, Mut, World};
 #[cfg(target_arch = "wasm32")]
 pub use wasm_bindgen;

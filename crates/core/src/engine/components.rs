@@ -7,6 +7,9 @@ use glam::{Affine2, Mat4, Vec2};
 
 use crate::engine::types::ScriptField;
 
+mod spatial;
+pub use spatial::{GlobalTransform3D, Transform3D};
+
 /// Position, rotation and scale of an entity in 2D world space.
 #[script_component(tracked)]
 #[derive(Debug, PartialEq)]
@@ -42,6 +45,7 @@ pub struct Velocity {
     pub angular: f32,
 }
 
+#[cfg(feature = "client")]
 /// Handle of the mesh an entity is drawn with. Meshes are collected into
 /// `RenderFrame::meshes`; what the id means is up to the game's renderer.
 #[script_component]
@@ -51,6 +55,7 @@ pub struct MeshHandle {
     pub id: u32,
 }
 
+#[cfg(feature = "client")]
 /// Handle of a texture in the [`Textures`](crate::engine::render::Textures) store.
 #[script_component]
 #[derive(Debug, Default, PartialEq, Eq, Hash)]
@@ -59,6 +64,7 @@ pub struct TextureHandle {
     pub id: u32,
 }
 
+#[cfg(feature = "client")]
 impl TextureHandle {
     /// "No texture": a sprite with it is drawn as a flat white quad times its tint.
     pub const NONE: TextureHandle = TextureHandle { id: 0 };
@@ -68,12 +74,14 @@ impl TextureHandle {
     }
 }
 
+#[cfg(feature = "client")]
 // A `TextureHandle` inside another script-visible struct is one `u32`.
 impl ScriptField for TextureHandle {
     const PRIM: efevm::Prim = efevm::Prim::U32;
     const COUNT: u32 = 1;
 }
 
+#[cfg(feature = "client")]
 /// A camera. Its position and rotation are those of its entity's `Transform` (or
 /// `GlobalTransform`, once propagated); its scale is ignored. One camera of each kind (2D, 3D) is used per
 /// frame: the active one with the lowest entity id (see `RenderFrame`).
@@ -100,6 +108,7 @@ pub struct Camera {
     pub target: u32,
 }
 
+#[cfg(feature = "client")]
 impl Default for Camera {
     fn default() -> Self {
         Self {
@@ -115,6 +124,7 @@ impl Default for Camera {
     }
 }
 
+#[cfg(feature = "client")]
 impl Camera {
     pub const ORTHOGRAPHIC: u32 = 0;
     pub const PERSPECTIVE: u32 = 1;
@@ -153,6 +163,7 @@ impl Camera {
     }
 }
 
+#[cfg(feature = "client")]
 /// A textured, tinted quad drawn at its entity's transform, centred on the origin.
 #[script_component]
 #[derive(Debug, PartialEq)]
@@ -176,6 +187,7 @@ pub struct Sprite {
     pub auto_size: u32,
 }
 
+#[cfg(feature = "client")]
 impl Sprite {
     pub const FLIP_X: u32 = 1;
     pub const FLIP_Y: u32 = 2;
@@ -193,6 +205,7 @@ impl Sprite {
     }
 }
 
+#[cfg(feature = "client")]
 impl Default for Sprite {
     fn default() -> Self {
         Self {
@@ -208,6 +221,7 @@ impl Default for Sprite {
     }
 }
 
+#[cfg(feature = "client")]
 /// Whether an entity is drawn. A missing component means visible. Not inherited by children.
 #[script_component]
 #[derive(Debug, PartialEq, Eq)]
@@ -216,12 +230,14 @@ pub struct Visibility {
     pub visible: u32,
 }
 
+#[cfg(feature = "client")]
 impl Default for Visibility {
     fn default() -> Self {
         Self { visible: 1 }
     }
 }
 
+#[cfg(feature = "client")]
 impl Visibility {
     pub const VISIBLE: Visibility = Visibility { visible: 1 };
     pub const HIDDEN: Visibility = Visibility { visible: 0 };
@@ -245,8 +261,9 @@ pub struct EditorId {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EditorOnly;
 
-/// The entity this one is attached to: its `Transform` is relative to the parent's. A parent
-/// that is gone (or has no `Transform`) makes this entity a root.
+/// The entity this one is attached to: its `Transform` (and `Transform3D`) is relative to the
+/// parent's. A parent that is gone, or lacks the transform of that dimension, makes this entity a
+/// root in that dimension.
 #[script_component]
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Parent {
@@ -265,8 +282,8 @@ impl Parent {
     }
 }
 
-/// The entities whose `Parent` is this one, in entity-id order. Rust-only; rebuilt every
-/// frame by the transform propagation system. Read-only: the list is private, game code reads
+/// The entities whose `Parent` is this one (2D or 3D hierarchy), in entity-id order. Rust-only;
+/// rebuilt every frame by the transform propagation system. Read-only: the list is private, game code reads
 /// it with [`entities`](Self::entities) and cannot build or change one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Children(Vec<hecs::Entity>);
@@ -348,6 +365,12 @@ impl GlobalTransform {
         Affine2::from_cols(self.x_axis, self.y_axis, self.translation)
     }
 
+    /// Move where the entity is presented, until the next propagation recomputes it. For
+    /// systems after `order::TRANSFORM`; `Transform` is not changed.
+    pub fn pre_transform(&mut self, by: Affine2) {
+        *self = Self::from_affine(by * self.affine());
+    }
+
     /// World position of the origin.
     pub fn position(&self) -> Vec2 {
         self.translation
@@ -398,24 +421,34 @@ mod tests {
         let t = Transform::layout();
         assert_eq!((t.name.as_str(), t.size, t.align), ("Transform", size_of::<Transform>() as u32, align_of::<Transform>() as u32));
         let f: Vec<_> = t.fields.iter().map(|f| (f.name.as_str(), f.offset, f.ty, f.count)).collect();
-        assert_eq!(f, [
-            ("position", offset_of!(Transform, position) as u32, Prim::F32, 2),
-            ("rotation", offset_of!(Transform, rotation) as u32, Prim::F32, 1),
-            ("scale", offset_of!(Transform, scale) as u32, Prim::F32, 2),
-        ]);
+        assert_eq!(
+            f,
+            [
+                ("position", offset_of!(Transform, position) as u32, Prim::F32, 2),
+                ("rotation", offset_of!(Transform, rotation) as u32, Prim::F32, 1),
+                ("scale", offset_of!(Transform, scale) as u32, Prim::F32, 2),
+            ]
+        );
         assert_eq!(t.doc, "Position, rotation and scale of an entity in 2D world space.");
         assert_eq!(t.fields[0].doc, "World position.");
         t.validate().unwrap();
 
         let v = Velocity::layout();
         let f: Vec<_> = v.fields.iter().map(|f| (f.name.as_str(), f.offset, f.ty, f.count)).collect();
-        assert_eq!(f, [
-            ("linear", offset_of!(Velocity, linear) as u32, Prim::F32, 2),
-            ("angular", offset_of!(Velocity, angular) as u32, Prim::F32, 1),
-        ]);
+        assert_eq!(
+            f,
+            [
+                ("linear", offset_of!(Velocity, linear) as u32, Prim::F32, 2),
+                ("angular", offset_of!(Velocity, angular) as u32, Prim::F32, 1),
+            ]
+        );
         assert_eq!(v.size, size_of::<Velocity>() as u32);
         v.validate().unwrap();
+    }
 
+    #[test]
+    #[cfg(feature = "client")]
+    fn mesh_handle_layout() {
         let m = MeshHandle::layout();
         assert_eq!((m.size, m.align), (4, 4));
         assert_eq!((m.fields[0].name.as_str(), m.fields[0].offset, m.fields[0].ty, m.fields[0].count), ("id", 0, Prim::U32, 1));

@@ -33,17 +33,18 @@ use efeengine_core::prelude::*;
 use efeengine_core::input::{Filter, InputEvent, InputFilter};
 use efeengine_core::render::{Gpu, Image, RenderOverlay};
 
-use crate::backend::{UiBackend, UiBackendCx};
-use crate::capture::UiCapture;
 use crate::backend::ImageIdExt;
+use crate::backend::{UiBackend, UiBackendCx};
 use crate::bindings::{UiBindings, engine_bind_cx};
+use crate::capture::UiCapture;
 use crate::headless::HeadlessBackend;
-use efeengine_core::engine::config::GraphicsMode;
 use crate::journal::UiChange;
 use crate::node::NodeKind;
 use crate::signal::{UiSignal, filter_signals};
 use crate::theme::Theme;
 use crate::tree::UiTree;
+#[cfg(not(target_arch = "wasm32"))]
+use efeengine_core::engine::config::GraphicsMode;
 
 /// Adds the UI: the [`UiTree`] and [`UiBindings`] resources, the `Events<UiSignal>` queue and the
 /// systems above. The default backend is headless (it also inserts a `HeadlessHandle`
@@ -250,14 +251,14 @@ impl Plugin for UiPlugin {
                         b.replay_main = true;
                     }
                     if backends.borrow().slots[0].be.draws_with_draw2d() {
-                        engine.add_draw2d_overlay(UiDraw2D { backends: backends.clone() });
+                        add_draw2d(engine, backends.clone());
                     } else {
                         engine.add_render_overlay(UiOverlay { backends: backends.clone() });
                     }
                 });
             }
         } else if backends.borrow().slots[0].be.draws_with_draw2d() {
-            engine.add_draw2d_overlay(UiDraw2D { backends: backends.clone() });
+            add_draw2d(engine, backends.clone());
         } else {
             engine.add_render_overlay(UiOverlay { backends: backends.clone() });
         }
@@ -330,9 +331,7 @@ impl Plugin for UiPlugin {
                     let Some(tree) = cx.resources.get_mut::<UiTree>() else { return };
                     let signals = filter_signals(tree, raw);
                     let modal_in = |win: u32| {
-                        tree.iter().any(|(id, n)| {
-                            n.layer().is_some_and(|l| l.modal && l.window == win) && n.visible() && tree.is_shown(id)
-                        })
+                        tree.iter().any(|(id, n)| n.layer().is_some_and(|l| l.modal && l.window == win) && n.visible() && tree.is_shown(id))
                     };
                     let modal_ptr = modal_in(ptr_win);
                     let modal_kbd = modal_in(kbd_win);
@@ -359,9 +358,7 @@ impl Plugin for UiPlugin {
                     cx.resources.insert(tree);
                 }
                 let updates = match cx.resources.get::<UiBindings>() {
-                    Some(binds) if !binds.is_empty() => {
-                        engine_bind_cx(&*cx.resources, &*cx.world, cx.time, |bcx| binds.evaluate(bcx))
-                    }
+                    Some(binds) if !binds.is_empty() => engine_bind_cx(&*cx.resources, &*cx.world, cx.time, |bcx| binds.evaluate(bcx)),
                     _ => return,
                 };
                 if !updates.is_empty()
@@ -610,5 +607,26 @@ impl efeengine_core::render::Draw2DOverlay for UiDraw2D {
         if let Some(slot) = self.backends.borrow_mut().slot_mut(cx.window) {
             slot.be.draw2d(cx);
         }
+    }
+}
+
+/// The overlay that draws a Draw2D backend and, in wgpu mode, the hook that paints its GPU views.
+fn add_draw2d(engine: &mut Engine, backends: Shared) {
+    engine.add_gpu_prepare(UiViewPrepare { backends: backends.clone(), host: Default::default() });
+    engine.add_draw2d_overlay(UiDraw2D { backends });
+}
+
+struct UiViewPrepare {
+    backends: Shared,
+    host: crate::gpu_views::GpuViewHost,
+}
+
+impl efeengine_core::render::GpuPrepare for UiViewPrepare {
+    fn prepare(&mut self, gpu: &Gpu, textures: &mut Textures, attach: &mut efeengine_core::render::GpuAttachments) {
+        let b = &mut *self.backends.borrow_mut();
+        for slot in &mut b.slots {
+            self.host.window(slot.window, slot.be.as_mut(), &b.painters, gpu, textures, attach);
+        }
+        self.host.finish(textures);
     }
 }

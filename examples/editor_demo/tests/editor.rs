@@ -59,7 +59,6 @@ fn the_demo_is_frozen_in_edit_runs_in_play_and_stop_puts_it_back() {
     let _ = t.resource::<EditorSelection>();
 }
 
-
 fn bare() -> Engine {
     let mut e = Engine::with_config(EngineConfig::headless()).expect("engine");
     editor_demo::register_game(&mut e);

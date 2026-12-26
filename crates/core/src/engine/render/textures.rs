@@ -180,6 +180,16 @@ impl GpuAttachments {
     }
 }
 
+/// New pixels for a rectangle of an existing texture (top-left at `x`, `y`; the size is the
+/// image's). A patch that does not fit inside the texture is ignored.
+#[derive(Clone, Debug)]
+pub struct TexturePatch {
+    pub handle: TextureHandle,
+    pub x: u32,
+    pub y: u32,
+    pub image: Arc<Image>,
+}
+
 /// What changed in the store since the last frame. Handed over once, in `RenderFrame`.
 #[derive(Clone, Debug, Default)]
 pub struct TextureChanges {
@@ -190,13 +200,16 @@ pub struct TextureChanges {
     /// YUV frames for the SDL renderer (`SDL_UpdateYUVTexture`), see [`Textures::replace_yuv`];
     /// the wgpu renderers ignore them. Processed before `removed`.
     pub yuv: Vec<(TextureHandle, Arc<YuvImage>)>,
+    /// Sub-rectangle updates, applied after `added` / `updated` (overlays use them for glyph
+    /// atlases; the store itself never produces them).
+    pub patches: Vec<TexturePatch>,
     /// Textures that are gone: drop their GPU resources.
     pub removed: Vec<TextureHandle>,
 }
 
 impl TextureChanges {
     pub fn is_empty(&self) -> bool {
-        self.added.is_empty() && self.updated.is_empty() && self.yuv.is_empty() && self.removed.is_empty()
+        self.added.is_empty() && self.updated.is_empty() && self.yuv.is_empty() && self.patches.is_empty() && self.removed.is_empty()
     }
 
     /// Append all changes from `other` into `self`.
@@ -204,6 +217,7 @@ impl TextureChanges {
         self.added.extend(other.added);
         self.updated.extend(other.updated);
         self.yuv.extend(other.yuv);
+        self.patches.extend(other.patches);
         self.removed.extend(other.removed);
     }
 }
@@ -228,13 +242,7 @@ pub struct Textures {
 
 impl Default for Textures {
     fn default() -> Self {
-        Self {
-            images: HashMap::new(),
-            gpu_sizes: HashMap::new(),
-            next_id: 1,
-            pending: Vec::new(),
-            pending_yuv: Vec::new(),
-        }
+        Self { images: HashMap::new(), gpu_sizes: HashMap::new(), next_id: 1, pending: Vec::new(), pending_yuv: Vec::new() }
     }
 }
 
@@ -334,7 +342,8 @@ impl Textures {
     /// Read a PNG file and [`add`](Self::add) it. Native only (the web has no file system).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load_png(&mut self, path: impl AsRef<std::path::Path>) -> Result<TextureHandle, super::png::PngError> {
-        let bytes = std::fs::read(path.as_ref()).map_err(|e| super::png::PngError::Io(format!("{}: {e}", path.as_ref().display())))?;
+        let bytes = efeengine_platform::fs::native::read(path.as_ref(), u64::MAX)
+            .map_err(|e| super::png::PngError::Io(format!("{}: {e}", path.as_ref().display())))?;
         self.add_png(&bytes)
     }
 
@@ -424,7 +433,18 @@ mod tests {
     #[test]
     fn replace_yuv_queues_last_frame_and_follows_removal() {
         let mut store = Textures::new();
-        let yuv = |w: u32, h: u32, y: u8| YuvImage::new(w, h, vec![y; (w * h) as usize], vec![128; (w.div_ceil(2) * h.div_ceil(2)) as usize], vec![128; (w.div_ceil(2) * h.div_ceil(2)) as usize], true, false).unwrap();
+        let yuv = |w: u32, h: u32, y: u8| {
+            YuvImage::new(
+                w,
+                h,
+                vec![y; (w * h) as usize],
+                vec![128; (w.div_ceil(2) * h.div_ceil(2)) as usize],
+                vec![128; (w.div_ceil(2) * h.div_ceil(2)) as usize],
+                true,
+                false,
+            )
+            .unwrap()
+        };
         let cpu = store.add(Image::solid(1, 1, [0; 4]));
         assert_eq!(store.replace_yuv(cpu, yuv(2, 2, 16)), Err(TextureError::NoSuchTexture(cpu.id)));
         let h = store.add_gpu(1, 1);

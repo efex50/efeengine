@@ -11,11 +11,8 @@ use efeengine_core::{
 };
 
 use crate::{
+    backend::{PlayVideo, PlaybackState, PlayerId, VideoBackend, VideoBackendCx, VideoError, VideoEvent, VideoHandle, VideoInfo},
     cutscene::{Cutscene, CutsceneState},
-    backend::{
-        PlayVideo, PlaybackState, PlayerId, VideoBackend, VideoBackendCx, VideoError, VideoEvent,
-        VideoHandle, VideoInfo,
-    },
     headless::HeadlessVideoBackend,
     webm::WebmFile,
 };
@@ -30,16 +27,8 @@ struct RegisteredVideo {
 
 #[derive(Debug)]
 pub(crate) enum VideoCmd {
-    Play {
-        player: PlayerId,
-        bytes: Arc<[u8]>,
-        texture: TextureHandle,
-        params: PlayVideo,
-    },
-    MissingClip {
-        player: PlayerId,
-        handle: VideoHandle,
-    },
+    Play { player: PlayerId, bytes: Arc<[u8]>, texture: TextureHandle, params: PlayVideo },
+    MissingClip { player: PlayerId, handle: VideoHandle },
     Pause(PlayerId),
     Resume(PlayerId),
     Seek(PlayerId, f64),
@@ -102,20 +91,11 @@ impl Videos {
     fn start_with_bytes(&mut self, bytes: Arc<[u8]>, params: PlayVideo) -> PlayerId {
         let player = self.alloc_player();
         let texture = self.free_textures.pop().unwrap_or(TextureHandle::NONE);
-        let initial_pos = if params.start_secs.is_finite() && params.start_secs > 0.0 {
-            params.start_secs
-        } else {
-            0.0
-        };
+        let initial_pos = if params.start_secs.is_finite() && params.start_secs > 0.0 { params.start_secs } else { 0.0 };
         self.player_textures.insert(player, texture);
         self.player_states.insert(player, PlaybackState::Playing);
         self.player_positions.insert(player, initial_pos);
-        self.pending.push(VideoCmd::Play {
-            player,
-            bytes,
-            texture,
-            params,
-        });
+        self.pending.push(VideoCmd::Play { player, bytes, texture, params });
         player
     }
 
@@ -159,10 +139,7 @@ impl Videos {
 
     /// Returns the [`TextureHandle`] updated by `player`, or [`TextureHandle::NONE`] if unknown.
     pub fn texture(&self, player: PlayerId) -> TextureHandle {
-        self.player_textures
-            .get(&player)
-            .copied()
-            .unwrap_or(TextureHandle::NONE)
+        self.player_textures.get(&player).copied().unwrap_or(TextureHandle::NONE)
     }
 
     pub fn pause(&mut self, player: PlayerId) {
@@ -189,11 +166,7 @@ impl Videos {
         if !self.player_textures.contains_key(&player) {
             return;
         }
-        let target = if secs.is_finite() && secs > 0.0 {
-            secs
-        } else {
-            0.0
-        };
+        let target = if secs.is_finite() && secs > 0.0 { secs } else { 0.0 };
         if self.player_states.get(&player) == Some(&PlaybackState::Finished) {
             self.player_states.insert(player, PlaybackState::Playing);
         }
@@ -236,7 +209,7 @@ impl Videos {
     /// per `Stage::Update`).
     pub(crate) fn update_cutscenes(&mut self, input: &InputState, pads: &GamepadState) {
         let mut to_skip = Vec::new();
-        for (&player, state) in self.cutscenes.iter_mut() {
+        for (&player, state) in &mut self.cutscenes {
             let armed = state.frames > 0;
             state.frames = state.frames.saturating_add(1);
             let played = self.player_positions.get(&player).copied().unwrap_or(0.0);
@@ -328,29 +301,17 @@ impl VideoPlugin {
     /// Requires `AudioPlugin` (`"efeengine-audio"`) to be added first unless
     /// [`without_audio_dependency`](Self::without_audio_dependency) is called.
     pub fn new() -> Self {
-        Self {
-            backend: RefCell::new(None),
-            headless: false,
-            require_audio: true,
-        }
+        Self { backend: RefCell::new(None), headless: false, require_audio: true }
     }
 
     /// Always uses [`HeadlessVideoBackend`] and does not require `AudioPlugin`.
     pub fn headless() -> Self {
-        Self {
-            backend: RefCell::new(None),
-            headless: true,
-            require_audio: false,
-        }
+        Self { backend: RefCell::new(None), headless: true, require_audio: false }
     }
 
     /// Uses a custom or test [`VideoBackend`]. Does not require `AudioPlugin` by default.
     pub fn with_backend(backend: impl VideoBackend) -> Self {
-        Self {
-            backend: RefCell::new(Some(Box::new(backend))),
-            headless: false,
-            require_audio: false,
-        }
+        Self { backend: RefCell::new(Some(Box::new(backend))), headless: false, require_audio: false }
     }
 
     /// Drops the `"efeengine-audio"` plugin dependency requirement.
@@ -376,10 +337,7 @@ impl VideoPlugin {
         {
             return Box::new(crate::web_backend::WebVideoBackend::new());
         }
-        #[cfg(not(any(
-            all(feature = "native", not(target_arch = "wasm32")),
-            all(feature = "web", target_arch = "wasm32")
-        )))]
+        #[cfg(not(any(all(feature = "native", not(target_arch = "wasm32")), all(feature = "web", target_arch = "wasm32"))))]
         {
             Box::new(HeadlessVideoBackend::new())
         }
@@ -396,11 +354,7 @@ impl GpuPrepare for VideoGpuPrepare {
     }
 }
 
-fn video_update(
-    backend: &Rc<RefCell<Box<dyn VideoBackend>>>,
-    scripts: Option<&crate::scripting::VideoScripts>,
-    cx: &mut Ctx<'_>,
-) {
+fn video_update(backend: &Rc<RefCell<Box<dyn VideoBackend>>>, scripts: Option<&crate::scripting::VideoScripts>, cx: &mut Ctx<'_>) {
     let Some(mut videos) = cx.resources.remove::<Videos>() else {
         return;
     };
@@ -412,25 +366,14 @@ fn video_update(
 
     {
         let audio_res = cx.resources.get::<Audio>();
-        let mut bcx = VideoBackendCx {
-            dt: cx.time.delta_f64(),
-            elapsed: cx.time.elapsed(),
-            textures: &mut textures,
-            audio: audio_res.as_deref(),
-        };
+        let mut bcx =
+            VideoBackendCx { dt: cx.time.delta_f64(), elapsed: cx.time.elapsed(), textures: &mut textures, audio: audio_res.as_deref() };
         let mut backend_guard = backend.borrow_mut();
 
         for cmd in cmds {
             match cmd {
-                VideoCmd::Play {
-                    player,
-                    bytes,
-                    texture,
-                    params,
-                } => {
-                    if let Err(err) =
-                        backend_guard.play(player, bytes, params, texture, &mut bcx)
-                    {
+                VideoCmd::Play { player, bytes, texture, params } => {
+                    if let Err(err) = backend_guard.play(player, bytes, params, texture, &mut bcx) {
                         if texture != TextureHandle::NONE {
                             bcx.textures.remove(texture);
                         }
@@ -440,10 +383,7 @@ fn video_update(
                 }
                 VideoCmd::MissingClip { player, handle } => {
                     videos.remove_player_entry(player);
-                    events.push(VideoEvent::Error(
-                        player,
-                        VideoError::Backend(format!("unknown video handle {}", handle.0)),
-                    ));
+                    events.push(VideoEvent::Error(player, VideoError::Backend(format!("unknown video handle {}", handle.0))));
                 }
                 VideoCmd::Pause(player) => backend_guard.pause(player, &mut bcx),
                 VideoCmd::Resume(player) => backend_guard.resume(player, &mut bcx),
@@ -489,11 +429,7 @@ impl Plugin for VideoPlugin {
     }
 
     fn dependencies(&self) -> &[&'static str] {
-        if self.require_audio {
-            &["efeengine-audio"]
-        } else {
-            &[]
-        }
+        if self.require_audio { &["efeengine-audio"] } else { &[] }
     }
 
     fn build(&self, engine: &mut Engine) {
@@ -511,9 +447,7 @@ impl Plugin for VideoPlugin {
         let gfx_backend = shared.clone();
         engine.on_graphics_ready(move |engine, mode| match mode {
             GraphicsMode::Wgpu => {
-                engine.add_gpu_prepare(VideoGpuPrepare {
-                    backend: gfx_backend,
-                });
+                engine.add_gpu_prepare(VideoGpuPrepare { backend: gfx_backend });
             }
             GraphicsMode::Sdl => {
                 let mut backend = gfx_backend.borrow_mut();
@@ -536,10 +470,7 @@ impl Plugin for VideoPlugin {
 
         engine
             .add_system(Stage::PreUpdate, |cx: &mut Ctx<'_>| {
-                let needs = cx
-                    .resources
-                    .get::<Videos>()
-                    .is_some_and(|v| v.free_textures.len() < TEXTURE_POOL_SIZE);
+                let needs = cx.resources.get::<Videos>().is_some_and(|v| v.free_textures.len() < TEXTURE_POOL_SIZE);
                 if needs && let Some(mut videos) = cx.resources.remove::<Videos>() {
                     if let Some(textures) = cx.resources.get_mut::<Textures>() {
                         videos.replenish_textures(textures);
@@ -581,14 +512,10 @@ mod tests {
     #[test]
     fn videos_add_bytes_rejects_vp9_synchronously() {
         let mut videos = Videos::new();
-        let err = videos
-            .add_bytes(fixture("vp9_reject.webm"))
-            .expect_err("vp9 should fail synchronously");
+        let err = videos.add_bytes(fixture("vp9_reject.webm")).expect_err("vp9 should fail synchronously");
         assert!(matches!(err, VideoError::Unsupported(_)));
 
-        let handle = videos
-            .add_bytes(fixture("av1_opus.webm"))
-            .expect("av1_opus should succeed");
+        let handle = videos.add_bytes(fixture("av1_opus.webm")).expect("av1_opus should succeed");
         let info = videos.info(handle).expect("info present");
         assert_eq!(info.width, 160);
         assert_eq!(info.height, 90);
@@ -599,45 +526,26 @@ mod tests {
     #[test]
     fn video_plugin_new_requires_audio_dependency_unless_opted_out() {
         let mut engine = Engine::with_config(EngineConfig::headless()).expect("headless engine");
-        let err = match engine.add_plugin(VideoPlugin::new()) {
-            Ok(_) => panic!("VideoPlugin::new should require efeengine-audio"),
-            Err(e) => e,
-        };
+        let Err(err) = engine.add_plugin(VideoPlugin::new()) else { panic!("VideoPlugin::new should require efeengine-audio") };
         assert!(matches!(
             err,
             PluginError::MissingDependency { ref missing, .. } if missing == "efeengine-audio"
         ));
 
-        engine
-            .add_plugin(VideoPlugin::new().without_audio_dependency())
-            .expect("without_audio_dependency succeeds");
+        engine.add_plugin(VideoPlugin::new().without_audio_dependency()).expect("without_audio_dependency succeeds");
     }
 
     #[test]
     fn headless_plugin_full_playback_lifecycle() {
         let mut engine = Engine::with_config(EngineConfig::headless()).expect("headless engine");
-        engine
-            .add_plugin(VideoPlugin::headless())
-            .expect("VideoPlugin::headless");
+        engine.add_plugin(VideoPlugin::headless()).expect("VideoPlugin::headless");
 
-        let clip = engine
-            .resources_mut()
-            .get_mut::<Videos>()
-            .expect("Videos resource")
-            .add_bytes(fixture("av1_opus.webm"))
-            .expect("add_bytes");
+        let clip =
+            engine.resources_mut().get_mut::<Videos>().expect("Videos resource").add_bytes(fixture("av1_opus.webm")).expect("add_bytes");
 
-        let player = engine
-            .resources_mut()
-            .get_mut::<Videos>()
-            .expect("Videos resource")
-            .play(clip, PlayVideo::new());
+        let player = engine.resources_mut().get_mut::<Videos>().expect("Videos resource").play(clip, PlayVideo::new());
 
-        let tex = engine
-            .resources()
-            .get::<Videos>()
-            .expect("Videos")
-            .texture(player);
+        let tex = engine.resources().get::<Videos>().expect("Videos").texture(player);
         assert_ne!(tex, TextureHandle::NONE);
 
         let collected: StdArc<Mutex<Vec<VideoEvent>>> = StdArc::new(Mutex::new(Vec::new()));
@@ -657,76 +565,28 @@ mod tests {
         }
 
         // Pause for several frames.
-        engine
-            .resources_mut()
-            .get_mut::<Videos>()
-            .expect("Videos")
-            .pause(player);
+        engine.resources_mut().get_mut::<Videos>().expect("Videos").pause(player);
         engine.run_frames(5, 0.1);
-        let paused_pos = engine
-            .resources()
-            .get::<Videos>()
-            .expect("Videos")
-            .position(player)
-            .expect("position");
-        assert_eq!(
-            engine
-                .resources()
-                .get::<Videos>()
-                .expect("Videos")
-                .state(player),
-            Some(PlaybackState::Paused)
-        );
+        let paused_pos = engine.resources().get::<Videos>().expect("Videos").position(player).expect("position");
+        assert_eq!(engine.resources().get::<Videos>().expect("Videos").state(player), Some(PlaybackState::Paused));
 
         engine.run_frames(5, 0.1);
-        let paused_pos_later = engine
-            .resources()
-            .get::<Videos>()
-            .expect("Videos")
-            .position(player)
-            .expect("position");
+        let paused_pos_later = engine.resources().get::<Videos>().expect("Videos").position(player).expect("position");
         assert!((paused_pos - paused_pos_later).abs() < 1e-6);
 
         // Resume and run to completion.
-        engine
-            .resources_mut()
-            .get_mut::<Videos>()
-            .expect("Videos")
-            .resume(player);
+        engine.resources_mut().get_mut::<Videos>().expect("Videos").resume(player);
         engine.run_frames(25, 0.1);
 
-        assert_eq!(
-            engine
-                .resources()
-                .get::<Videos>()
-                .expect("Videos")
-                .state(player),
-            Some(PlaybackState::Finished)
-        );
+        assert_eq!(engine.resources().get::<Videos>().expect("Videos").state(player), Some(PlaybackState::Finished));
 
         let events = collected.lock().expect("lock");
-        assert_eq!(
-            events
-                .iter()
-                .filter(|e| matches!(e, VideoEvent::Started(id) if *id == player))
-                .count(),
-            1
-        );
-        assert_eq!(
-            events
-                .iter()
-                .filter(|e| matches!(e, VideoEvent::Finished(id) if *id == player))
-                .count(),
-            1
-        );
+        assert_eq!(events.iter().filter(|e| matches!(e, VideoEvent::Started(id) if *id == player)).count(), 1);
+        assert_eq!(events.iter().filter(|e| matches!(e, VideoEvent::Finished(id) if *id == player)).count(), 1);
         drop(events);
 
         // Stop cleans up player.
-        engine
-            .resources_mut()
-            .get_mut::<Videos>()
-            .expect("Videos")
-            .stop(player);
+        engine.resources_mut().get_mut::<Videos>().expect("Videos").stop(player);
         engine.run_frames(1, 0.1);
         let videos = engine.resources().get::<Videos>().expect("Videos");
         assert_eq!(videos.state(player), None);

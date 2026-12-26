@@ -70,7 +70,8 @@ fn readonly_components_are_flagged() {
     let comps = e.inspect_entity(a).unwrap();
     assert!(comp(&comps, "GlobalTransform").readonly);
     assert!(!comp(&comps, "Transform").readonly);
-    let err = e.set_component_field(a, "GlobalTransform", "translation", SceneValue::List(vec![SceneValue::Float(1.0), SceneValue::Float(1.0)]));
+    let err =
+        e.set_component_field(a, "GlobalTransform", "translation", SceneValue::List(vec![SceneValue::Float(1.0), SceneValue::Float(1.0)]));
     assert!(matches!(err, Err(SceneError::Field { .. })), "{err:?}");
 }
 
@@ -153,7 +154,10 @@ fn set_component_field_errors_change_nothing() {
     let a = e.world_mut().spawn((Coin { value: 3, ratio: 0.0 },));
     let before = e.snapshot().scene.to_ron();
     assert!(matches!(e.set_component_field(a, "Nope", "x", SceneValue::Int(1)), Err(SceneError::UnknownComponent { .. })));
-    assert!(matches!(e.set_component_field(a, "Transform", "position", SceneValue::Int(1)), Err(SceneError::Insert { .. })), "the entity lacks it");
+    assert!(
+        matches!(e.set_component_field(a, "Transform", "position", SceneValue::Int(1)), Err(SceneError::Insert { .. })),
+        "the entity lacks it"
+    );
     assert!(matches!(e.set_component_field(a, "Coin", "nope", SceneValue::Int(1)), Err(SceneError::Field { .. })));
     // wrong shape and out of range
     assert!(matches!(e.set_component_field(a, "Coin", "value", SceneValue::List(vec![])), Err(SceneError::Field { .. })));
@@ -193,8 +197,11 @@ fn add_component_default_uses_defaults_for_engine_types_and_zeros_for_the_rest()
     assert_eq!(e.world().get::<&Transform>(a).unwrap().scale, Vec2::ONE, "Default, not zeros");
     e.add_component_default(a, "Coin").unwrap();
     assert_eq!(e.world().get::<&Coin>(a).unwrap().value, 0);
-    e.add_component_default(a, "Sprite").unwrap();
-    assert_eq!(e.world().get::<&Sprite>(a).unwrap().color, [1.0; 4]);
+    #[cfg(feature = "client")]
+    {
+        e.add_component_default(a, "Sprite").unwrap();
+        assert_eq!(e.world().get::<&Sprite>(a).unwrap().color, [1.0; 4]);
+    }
     assert!(!e.addable_components(a).contains(&"Coin".to_string()), "now present");
     // errors change nothing
     let before = ron(&e);

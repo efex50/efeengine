@@ -7,17 +7,18 @@ The core library of the efeengine game engine. It provides `Engine` (windowing, 
 |---|---|
 | Path | `crates/core` |
 | Kind | library, `crate-type = ["cdylib", "rlib"]` (`cdylib` is consumed by `wasm-bindgen`), edition 2024 |
-| Depends on (workspace) | `efeengine-macros` (`crates/core/macros`), `efecs` (`crates/efecs`, forked `hecs`, imported and re-exported as `hecs`), `efevm` (`crates/efevm`, bytecode VM, `StructDesc`/`FieldDesc`/`Prim`, `HostRegistry`, `ApiIndex`), `efemod` (`crates/efemod`, reader only on the engine path; `[dev-dependencies]` enables `write` for tests), `efa` (`crates/efa`, optional, enabled by default via `efa` feature), `efevm-jit` (`crates/efevm-jit`, native optional via `jit`), `efe-wasm` (`crates/efe-wasm`, native optional via `wasm-mods`), `buke` (`crates/buke`, optional via `buke`, on by default: Büke compiler used by `ReplSession` and `load_buke`) |
+| Depends on (workspace) | `efeengine-macros` (`crates/core/macros`), `efecs` (`crates/efecs`, forked `hecs`, imported and re-exported as `hecs`), `efevm` (`crates/efevm`, bytecode VM, `StructDesc`/`FieldDesc`/`Prim`, `HostRegistry`, `ApiIndex`), `efemod` (`crates/efemod`, reader only on the engine path; `[dev-dependencies]` enables `write` for tests), `efa` (`crates/efa`, optional, enabled by default via `efa` feature), `efevm-jit` (`crates/efevm-jit`, native optional via `jit`), `efe-wasm` (`crates/efe-wasm`, native optional via `wasm-mods`), `buke` (`crates/buke`, optional via `buke`, on by default: Büke compiler used by `ReplSession` and `load_buke`), `buke-rt` (`crates/buke-rt`, optional via `buke`, on by default: shared Büke heap, GC, formatting and `buke.*` host registrations) |
 | Used by | Workspace crates: `crates/editor-link`, `crates/ui` (`efeengine-ui`), `crates/world-ui` (`efeengine-world-ui`). Examples: `coin_dash`, `coin_dash_mods`, `coin_dash_scripts`, `coin_dash_wasm`, `custom_renderer`, `editor_demo`, `input_test`, `multi_window`, `script_demo`, `test_example`, `ui_demo` (plus `xtask`) |
-| Key external deps | Cross-platform: `wgpu` 30.0.2 (plus `webgl` on `wasm32`), `glam` 0.34.3 (`bytemuck`), `bytemuck` 1.25.2 (`derive`), `flume` 0.12.0 (`default-features = false`, `spin`), `oneshot` 0.2.1 (`std`), `thiserror` 2.0.21, `serde` 1.0.229 (`derive`), `serde_json` 1.0.145 (component schema export and tests), `ron` 0.12.3 (scenes and prefabs), `blake3` 1.8.7 (`std`), `miniz_oxide` 0.9.1 & `crc32fast` 1.5.5 (PNG decoding), `once_cell` 1.21.4, `raw-window-handle` 0.6.2, `log` 0.4.35. Native only: `sdl3` 0.22.1 (`raw-window-handle`), `sdl3-sys` 0.7.3, `pollster` 1.0.2, `env_logger` 0.11.11; Windows build-dep `vcpkg` 0.2.15. Wasm32 only: `wasm-bindgen` 0.2.130, `wasm-bindgen-futures` 0.4.80, `serde-wasm-bindgen` 0.6.5, `web-sys` 0.3.107, `js-sys` 0.3.107, `console_error_panic_hook` 0.1.7, `console_log` 1.1.0, `gloo-timers` 0.4.1, `ts-rs` 12.0.1 |
+| Key external deps | Cross-platform: `wgpu` 30.0.2 (plus `webgl` on `wasm32`), `glam` 0.34.3 (`bytemuck`), `bytemuck` 1.25.2 (`derive`), `flume` 0.12.0 (`default-features = false`, `spin`), `thiserror` 2.0.21, `serde` 1.0.229 (`derive`), `serde_json` 1.0.145 (component schema export and tests), `ron` 0.12.3 (scenes and prefabs), `blake3` 1.8.7 (`std`), `miniz_oxide` 0.9.1 & `crc32fast` 1.5.5 (PNG decoding), `once_cell` 1.21.4, `raw-window-handle` 0.6.2, `log` 0.4.35. Native only: `sdl3` 0.22.1 (`raw-window-handle`), `sdl3-sys` 0.7.3, `pollster` 1.0.2, `env_logger` 0.11.11; Windows build-dep `vcpkg` 0.2.15. Wasm32 only: `wasm-bindgen` 0.2.130, `wasm-bindgen-futures` 0.4.80, `serde-wasm-bindgen` 0.6.5, `web-sys` 0.3.107, `js-sys` 0.3.107, `console_error_panic_hook` 0.1.7, `console_log` 1.1.0, `gloo-timers` 0.4.1, `ts-rs` 12.0.1 |
 | Targets | native (SDL3 window + wgpu or `SDL_Renderer`) and `wasm32-unknown-unknown` (DOM canvas + WebGPU/WebGL2, Web Worker pool) |
-| Features | `default = ["efa", "buke"]`; `efa` (enables `dep:efa` for runtime `.efa` and folder-mod compilation); `buke` (`dep:buke`; Büke runtime support: `buke.*` host functions, `BukeHeap`, the yield-triggered precise GC and the REPL); `wasm-mods` (`efa`, `efa/wasm`, `dep:efe-wasm`; native dev-time `.wasm` mod translation); `jit` (`dep:efevm-jit`; native Cranelift script JIT); `debug_log` (enables `debug_*` logging helpers); `static` (`sdl3/build-from-source`, `sdl3/static-link`) |
-| Tests | Unit tests across `src/` (`lib.rs`, `engine.rs`, `config`, `events`, `resources`, `time`, `types`, `components`, `schedule`, `parallel`, `log`, `windows`, `thread_pool`, `input/{keys,state,gamepad}`, `window/{headless,sdl_impls}`, `render/{draw2d,draw2d_wgpu,debug_draw,extra_surface,gpu,offscreen,png,sdl_draw2d,sprite_renderer}`, `scripting/{mod,cache,load}`), doctests (`engine.rs`, `types.rs`, `window/mod.rs`), and 34 integration test files in `tests/` (see Layout) |
+| Features | `default = ["efa", "buke"]`; `efa` (enables `dep:efa` for runtime `.efa` and folder-mod compilation); `buke` (`dep:buke`, `dep:buke-rt`; Büke runtime support: `buke.*` host functions, `BukeHeap`, the yield-triggered precise GC and the REPL); `wasm-mods` (`efa`, `efa/wasm`, `dep:efe-wasm`; native dev-time `.wasm` mod translation); `jit` (`dep:efevm-jit`; native Cranelift script JIT); `aot` (`jit`; run modules the game compiled in its build script with `efevm-aot`, `docs/JIT.md`); `debug_log` (enables `debug_*` logging helpers); `static` (`sdl3/build-from-source`, `sdl3/static-link`) |
+| Tests | Unit tests across `src/` (`lib.rs`, `engine.rs`, `config`, `events`, `resources`, `time`, `types`, `components`, `schedule`, `parallel`, `log`, `windows`, `thread_pool`, `input/{keys,state,gamepad}`, `window/{headless,sdl_impls}`, `render/{draw2d,draw2d_wgpu,debug_draw,extra_surface,gpu,offscreen,png,sdl_draw2d,sprite_renderer,surface_format}`, `scripting/{mod,cache,load}`), doctests (`engine.rs`, `types.rs`, `window/mod.rs`), and 34 integration test files in `tests/` (see Layout) |
 
 ## Layout
 ```text
 crates/core
 ├── Cargo.toml            package metadata, features, per-target deps, Windows vcpkg metadata
+├── benches/mods.rs       `harness = false` bench: mod dispatch, host calls, cross-mod calls, `.efmod` loading, frame and resource lookups; `--check` limits run by `.github/workflows/bench.yml` (`cargo bench -p efeengine-core --no-default-features --features efa,buke --bench mods -- --check`)
 ├── build.rs              Windows only: locates SDL3 via vcpkg (`VCPKGRS_DYNAMIC=1`); no-op elsewhere
 ├── LICENSE
 ├── structure.md          this file
@@ -27,9 +28,22 @@ crates/core
 ├── src
 │   ├── lib.rs            `extern crate self as efeengine_core`, domain facades (`math`, `render`, `input`, `scripting`, `mods`, `cache`, `ecs`, `window`, `clipboard`, `thread`, `log`), crate re-exports, wasm `zort` export, `Message` JSON shape test
 │   ├── prelude.rs        everyday imports (`Engine`, `EngineConfig`, `Stage`, `Ctx`, `ParCtx`, `Plugin`, built-in components, `#[main]`, `#[script_component]`, `#[derive(Component)]`, `#[derive(ScriptType)]`, `hecs`, `glam`, input/log helpers, `wasm_bindgen` on wasm)
-│   ├── engine.rs         `Engine`, `EngineState`, `Lifecycle`, window/graphics/overlay hooks, `frame`/`tick`/`run_frames`/`game_loop`, API/schema export (`EFE_API_EXPORT`, `--efe-api-export`), `WASM_PATH`
+│   ├── engine.rs         `Engine`, `EngineState`, `Lifecycle`, `WASM_PATH`; the `impl Engine` blocks live in the files below
+│       ├── init.rs        `new` / `with_config`, built-in components and systems, `EFE_API_EXPORT` argument
+│       ├── systems.rs     systems, plugins, parallelism
+│       ├── registration.rs component / host function / event registration, API index export
+│       ├── mod_api.rs     script and mod load / reload / unload
+│       ├── access.rs      world, resources, textures, time, input, input filters
+│       ├── control.rs     lifecycle requests, messages, command application
+│       ├── frame.rs       `run_stage`, `frame`, `run_frames`, `tick`
+│       ├── loops.rs       `game_loop`: native loop, web rAF loop, capture entry
+│       ├── window_ops.rs  secondary windows and window events
+│       ├── render_api.rs  renderers, overlays, GPU hooks (`client`)
+│       ├── graphics.rs    `init_graphics` (`client`)
+│       ├── surface.rs     window surfaces and per-frame rendering (`client`)
 │   └── engine
-│       ├── config.rs     `EngineConfig`, `StartupConfig`, `Threads`, `GpuMode`, `GraphicsMode`, `GraphicsBackend`, `ScriptBackend`, `JitConfig`, `set_startup_config`, `startup_config`
+│       ├── config.rs     `EngineConfig`, `StartupConfig`, `Threads`, `GpuMode`, `GraphicsMode`, `GraphicsBackend`, `ScriptBackend`, `JitConfig`, `set_startup_config`, `startup_config`, Android `__start_from_android`
+│       ├── capture/      offscreen capture (native): `run`, `screenshot`, `CaptureConfig` (`EFE_CAPTURE*`), input `Script`, video / WAV sinks, `AudioTap` (`docs/CAPTURE.md`)
 │       ├── error.rs      `EngineError` (`Window`, `Graphics`, `Config`, `ThreadPool`), `EngineResult`
 │       ├── time.rs       `Time`: clamped delta (`MAX_DELTA` = 0.25 s), elapsed, frame counter, fixed-step accumulator & alpha
 │       ├── resources.rs  `Resources` type map with per-resource change ticks (`Res`, `ResMut` stamps on `DerefMut`)
@@ -39,17 +53,20 @@ crates/core
 │       ├── order.rs      stage order constants (`INPUT` -1000, `EARLY`, `SCRIPTS`, `USER` 0, `PHYSICS` 500, `TRANSFORM` 900, `LATE`)
 │       ├── plugin.rs     `Plugin` trait (`name`, `dependencies`, `build`), `PluginError`
 │       ├── commands.rs   `Commands` (`EngineCommands` alias), `EngineCommand`, `EngineTask`, queued `WorldOp`s and `ScheduleOp`s, `apply`, `append`
-│       ├── components.rs built-in components: `Transform`, `Velocity`, `MeshHandle`, `TextureHandle`, `Camera`, `Sprite`, `Visibility`, `EditorId`, `Parent`, `GlobalTransform` (all `#[script_component]`), plus Rust-only `EditorOnly`, `Children`, `Name`
+│       ├── components.rs built-in components: `Transform`, `Velocity`, `MeshHandle`, `TextureHandle`, `Camera`, `Sprite`, `Visibility`, `EditorId`, `Parent`, `GlobalTransform`, `Transform3D`, `GlobalTransform3D` (the last two in `components/spatial.rs`) (all `#[script_component]`), plus Rust-only `EditorOnly`, `Children`, `Name`
 │       ├── types.rs      `ScriptType`, `ComponentInfo`, `ScriptField`, `ScriptBool`, `TypeRegistry`, `TypeEntry`, `DynComponent`/`DynView`/`DynComponentMut`/`DynViewMut`, `CompError`, `TypeError`, `entity_to_bits`/`entity_from_bits`
 │       ├── inspect.rs    tool/editor reflection: `EntityRow`, `EntityData`, `InspectedComponent`, `editable_entities`, `inspect_entity`, `set_component_field`, `addable_components`, entity tree capture/spawn/duplicate/delete
-│       ├── scene.rs      versioned RON `Scene` (`SCENE_FORMAT = 1`), `SceneEntity`, `SceneValue`, `SceneError`, `SystemInfo`, `SceneOwned`, `SceneLoaded`/`SceneUnloaded`, `Snapshot`/`RestartSnapshot`/`RestoreReport`, global systems, scene capture/load/switch/restore
+│       ├── scene.rs      facade of the scene modules: global systems, scene capture/load/switch/restore
+│       ├── scene/        `capture` (world to file), `load` (file to world, switching, system list), `snapshot`, `restart` (`RestartSnapshot`, `RestoreSnapshotPlugin`), `state`
+│       ├── scene_format.rs, scene_format/  data shared by scenes and prefabs: `Scene`, `SceneEntity`, `SceneValue`, `SceneError`, the component codec, `Prefab`, `PrefabInstance`
+│       ├── scene_files.rs  `SceneFiles` byte source of scene and prefab files, `SceneFileSource` resource
 │       ├── prefab.rs     versioned RON `Prefab` (`PREFAB_FORMAT = 1`), `PrefabInstance`, `PrefabApplyReport`, prefab directory/registry, placement with overrides, capture/link/unpack/propagation
 │       ├── schema.rs     JSON component schema export (`"format": "efe-schema"`, `Engine::schema`, `export_schema`, `schema_path`)
 │       ├── flags.rs      `enum Flags { Flag(String) }` unused placeholder
 │       ├── messages.rs   global `MESSAGE_SYSTEM` flume channel, `Message` enum, `send_message`, `message_sender`, `recv_messages`, wasm `send_message` export
-│       ├── log.rs        `Logger` trait, `LogMsg`, dedicated-worker global logger (`global_*`, `debug_*`, `set_global_logger`), SDL / console / `LogCrateLogger` backends
-│       ├── transform.rs  `velocity_system` (`FixedUpdate`), `propagate_transforms` (`PostUpdate`)
-│       ├── windows.rs    `Windows` and `WindowState` (per-window size, scale_factor, focused, fullscreen, hidden; `WindowActivity` Focused/Unfocused/Hidden via `WindowState::activity()` / `Windows::activity()`, fed by `WindowEvent::Hidden`)
+│       ├── log.rs        `Logger` trait, `LogMsg`, dedicated-worker global logger (`global_*`, `debug_*`, `set_global_logger`), SDL / console / `LogCrateLogger` (also Android logcat) backends
+│       ├── transform.rs  `velocity_system` (`FixedUpdate`), `propagate_transforms` (`PostUpdate`, 2D and 3D); `transform/hierarchy.rs`: the shared `Parent` walk and `Children`
+│       ├── windows.rs    `Windows` and `WindowState` (per-window size, scale_factor, focused, fullscreen, hidden, `safe_insets`; `WindowActivity` Focused/Unfocused/Hidden via `WindowState::activity()` / `Windows::activity()`, fed by `WindowEvent::Hidden`)
 │       ├── input.rs      declares and re-exports `input/*`
 │       ├── input
 │       │   ├── capture.rs  `InputCapture` (`pointer`/`keyboard` UI capture flags), `GameInput` (filtered view respecting capture and per-press ownership)
@@ -61,9 +78,12 @@ crates/core
 │       ├── render
 │       │   ├── mod.rs              `Gpu`, `Target`, `Renderer2D`, `Renderer3D`, `CustomRenderer`, `RenderOverlay`, `Draw2DOverlay`, `Overlay2D`, `OverlayTextures`, `OVERLAY_TEXTURE_BASE`, `ClearRenderer`
 │       │   ├── renderers.rs        `Renderers` slot container and pass order (custom, or 3D then 2D; secondary window clear fallback)
-│       │   ├── gpu.rs              `GpuContext` (wgpu `Instance`, `Adapter`, `Device`, `Queue`, main + secondary surfaces)
+│       │   ├── android_surface.rs  (android) `AndroidSurface`: owns an `ANativeWindow` ref alongside `wgpu::Surface`
+│       │   ├── gpu.rs              `GpuContext` (wgpu `Instance`, `Adapter`, `Device`, `Queue`, main + secondary surfaces; Android surface drop/recreate; `base_limits_for`)
 │       │   ├── extra_surface.rs    `ExtraSurface` / `SurfaceFrame` (secondary window surfaces; Direct `wgpu::Surface` or WebGL2 CPU-readback Copy path)
-│       │   ├── frame.rs            `RenderFrame`, `WindowFrame`, `Frame2D`, `Frame3D`, `CameraView`, `SpriteInstance`, `MeshInstance`, `RenderWarnings`
+│       │   ├── surface_format.rs   which surface format is configured and which view is rendered through (always sRGB where the backend allows)
+│       │   ├── frame.rs            `RenderFrame`, `WindowFrame`, `Frame2D`, `Frame3D`, `CameraView`, `SpriteInstance`, `MeshInstance`, `Frame3DData`, `RenderWarnings`
+│       │   ├── camera3d.rs         `camera_matrices_3d`, `CameraError` (3D-posed perspective cameras)
 │       │   ├── extract.rs          `render_extract` system, `camera_matrices`, per-window camera selection (`EditorOnly` cameras preferred)
 │       │   ├── draw2d.rs           `Draw2D` trait, `DrawList`, `DrawCommand`, `DrawState`, `Vertex2D`, `Rect`, `RectI`, `Blend`, `Filter`
 │       │   ├── draw2d_wgpu.rs      `GpuTextures` shared texture table, `WgpuDraw2D`
@@ -75,21 +95,26 @@ crates/core
 │       │   ├── sdl_draw2d.rs       native `SdlDraw2D` (also uploads `TextureChanges::yuv` into `IYUV` streaming textures with `SDL_UpdateYUVTexture`, colour space from the frame's matrix/range), `SdlSpriteRenderer`, `SdlMode` (2D fallback on `SDL_Renderer`)
 │       │   ├── offscreen.rs        native `OffscreenGpu`, `encode_png`, `write_png`
 │       │   ├── png.rs              pure-Rust PNG decoder (`Image::from_png`, `PngError`)
-│       │   └── textures.rs         `Image`, `YuvImage` (8-bit I420 frame), `Textures` (CPU images; ids + sizes only for GPU handles; `replace_yuv` queues planar YUV frames for SDL mode), `GpuAttachments` (main-thread staging of GPU textures from `GpuPrepare`, an `Engine` field; the engine forwards them via `attach_gpu_texture` to renderers and 2D overlays), `TextureChanges` (`added`/`updated`/`yuv`/`removed`; `yuv` is SDL-only), `TextureError`
+│       │   └── textures.rs         `Image`, `YuvImage` (8-bit I420 frame), `Textures` (CPU images; ids + sizes only for GPU handles; `replace_yuv` queues planar YUV frames for SDL mode), `GpuAttachments` (main-thread staging of GPU textures from `GpuPrepare`, an `Engine` field; the engine forwards them via `attach_gpu_texture` to renderers and 2D overlays), `TextureChanges` (`added`/`updated`/`yuv`/`patches`/`removed`; `yuv` is SDL-only, `patches` are `TexturePatch` sub-rectangles from overlays), `TextureError`
 │       ├── scripting
-│       │   ├── mod.rs              `Scripting`, `ModuleId`, `ScriptEvent`, `ScriptEventError`, `ScriptError`, JIT backend attachment, `Send`/`Sync` compile-time assertions
+│       │   ├── mod.rs              `Scripting`, `ModuleId`, `ScriptEvent`, `ScriptEventError`, `ScriptError`, `Send`/`Sync` compile-time assertions
+│       │   ├── native.rs           JIT / AOT backend attachment, `register_aot`, `runs_on_aot`
 │       │   ├── host.rs             `ScriptHost`, `ModuleSlot`, `LogLevel`, `LogLine`, take/run/restore re-entrancy guard
 │       │   ├── api_engine.rs       `engine.{world, script, random, math, input, time, events, log, mods}` host functions
 │       │   ├── mods.rs             `ModOptions`, `load_module`, `load_mod`, `unload`, `unload_cascade`, hot reload (`watch`, `reload_module`)
 │       │   ├── components.rs       mod-defined `[[meta.component]]` parsing/layout (`ModComponent`), dynamic registration, `SpawnedBy`, swap stash & migration
-│       │   ├── packages.rs         `.efmod` package loading (`ModPolicy`, `Grant`, `DefaultPolicy`, `ModError`, `LoadReport`, `PackageInfo`, `Reloaded`, `UnloadReport`, `watch_package`)
+│       │   ├── packages.rs         `.efmod` package loading (`ModPolicy`, `Grant` including `shader: ShaderPermissions`, `DefaultPolicy`, `ModError`, `LoadReport`, `PackageInfo`, `Reloaded`, `UnloadReport`, `watch_package`; exact `engine.shader` exemption via `efemod::is_shader_ns`)
+│       │   ├── packages/assets.rs  `route_assets` (reserved names, `AssetHandler::check_package`, per-asset `check`), `commit_assets` (`commit_granted`), `release_assets`, `release_module`, `add_asset_handler`
 │       │   ├── provides.rs         section 13 provide trampolines and left-to-right 8-aligned copy ABI
 │       │   ├── system.rs           `Script` component and `script_system` (first in `Update`, `init`/`frame`/per-entity `entry`, parallel lanes)
-│       │   ├── load.rs             `Engine::load`, `load_input`, `LoadInput`, `Loaded`, `LoadError`, `ModSource`, `ModItem`, `ModBody`, native `DirSource`, `AssetHandler`
+│       │   ├── stamp.rs            what the native hot-reload watchers compare (mtime, length, digest of recent files)
+│       │   ├── load.rs             `Engine::load`, `load_input`, `LoadInput`, `Loaded`, `LoadError`, `ModSource`, `ModItem`, `ModBody`, native `DirSource`, `AssetHandler` (`check_package`, `commit_granted` defaults)
 │       │   ├── reload.rs           `reload_mods`, `reload_mod`, `unload_mods`, transitive dependent swap & rollback
-│       │   ├── cache.rs            `ScriptCache`, `CacheConfig`, `CacheDir`, `CacheStats`, `CACHE_FORMAT` (memory + disk `.efvm`/`.deps` caches)
-│       │   ├── buke_rt.rs          `BukeHeap` (generational slots, `str`/`bytes`/`List`/`Dict`/`Int64`/`Entity`), quotas, mark-sweep GC run in `drive()` on the yield threshold with precise root maps, `pin`/`unpin`, output buffer
-│       │   ├── buke_api.rs         `buke` namespace v1 (owner `engine`), exempt from the grant intersection in `link()` / `negotiate()`
+│       │   ├── cache.rs            `ScriptCache`, `CacheConfig`, `CacheDir`, `CacheStats`, `CACHE_FORMAT` (memory + persistent `.efvm`/`.deps` caches: `cache/disk.rs` verification, `cache/disk/files.rs` native files, `cache/store.rs` a prewarmed `UserStorage`; unit tests in `cache/tests.rs`)
+│       │   ├── buke_meta.rs     # `module.roots` (BKRM v1/v2) decoding, validation, `load_module_with_meta`, `reload_module_with_meta` and hot reload checking metadata first
+│       │   ├── buke_rt.rs          thin adapter over `buke-rt`: re-exports, `BukeHost` (heap, roots, meta, tasks, logical time) for `ScriptHost`, `Script.state` roots, `drive_host_gc`, log flushing, `Scripting` accessors
+│       │   ├── buke_tasks.rs       thin adapter for cooperative tasks (§8.3-§8.7): `SlotTasks`, `module_uses_tasks` (call-site check), `run_module_tasks` (cancel invalid owners, rooted ready batch, shared budget), `run_script_entry` (staged spawns), `drive_host_buke`
+│       │   ├── buke_api.rs         thin adapter calling `buke_rt::register_with_owner(r, OWNER)` (`buke` namespace v1, owner `engine`)
 │       │   └── repl.rs             `ReplSession` (session-owned heap moved into `$repl` while an eval runs, pinned session `Dict`), `eval(cx, src)` / `eval_engine(engine, src)`
 │       ├── window
 │       │   ├── mod.rs              `InnerWindow` trait, `CursorIcon`, `WindowDesc`, `WebTarget`, `GameWindowManager` (drop-order safe, event injection)
@@ -98,18 +123,16 @@ crates/core
 │       │   ├── sdl_backend.rs      native `SdlWindowManager` (multi-window, event pump, text input, cursors)
 │       │   ├── sdl_impls.rs        SDL scancode/keycode/modifier/button conversions
 │       │   ├── web_backend.rs      wasm `WebWindow` (multi-canvas DOM listeners, DPR & size sync, `canvas_of`, `ResizeObserver`, pointer lock)
-│       │   └── web_impls.rs        DOM `KeyboardEvent` conversions, `preventDefault` policy, `is_editable_target` (skips inputs and `[data-efui-layer]`)
-│       ├── thread_pool.rs          `Jobs`, `JobHandle`, `GLOBAL_POOL`, `spawn_global`, `spawn_job_global`, `new_worker_global`, sizing & `KillGate`
-│       └── thread_pool
-│           ├── native.rs           `std::thread` pool sharing a `flume` channel
-│           ├── web.rs              Web Worker pool (`worker_loop`, `worker_loop_once` wasm exports)
-│           ├── worker.js           JS bootstrap template for persistent workers
-│           └── worker_once.js      JS bootstrap template for one-shot workers (unused; contains debug `setTimeout`/`console.log`)
+│       │   └── web_impls.rs        DOM `KeyboardEvent` conversions, `preventDefault` policy, `is_editable_target` (skips inputs and `[data-efui-layer]`); in a frame (`embedded`) the wheel is left to the host page until the game has focus, and `call_tolerated` swallows refused fullscreen / pointer lock requests
+│       └── thread_pool.rs          sizing and event-worker adapter over `efeengine_platform::thread`
 └── tests
     ├── api_index.rs                registered host fns/types/events/mods appear in `ApiIndex`
     ├── buke_e2e.rs                 Büke end to end: `.buke` programs compiled, loaded and run on efevm
+    ├── buke_fstring.rs             f-strings end to end (file modules, `@script`, REPL, format specs, quotas, budget, GC stress)
     ├── buke_fuzz.rs                Büke frontend and codegen fuzzing
     ├── buke_gc.rs                  `BukeHeap` quotas and the yield-triggered precise GC
+    ├── buke_rt_parity.rs           `runtime_engine_parity`: standalone `buke-rt` vs `Engine` (interpreter and JIT)
+    ├── buke_tasks.rs               P11 cooperative task and lifecycle tests (GC roots, ready batch, frame ordering, shared budget, script cancellation, reloads, permissions, paused time, caps, missing waiter maps, interpreter/JIT)
     ├── buke_repl.rs                `ReplSession` evaluations across inputs
     ├── change_detection.rs         `Changed`/`Added` via `Ctx::query` & `ParCtx::query`, command ticks, `engine.world.changed`/`tick`
     ├── components_derive.rs        `#[script_component]` and `#[derive(Component)]`
@@ -118,6 +141,7 @@ crates/core
     ├── headless.rs                 headless frame loop, fixed-step counts, `Startup`/`Shutdown`, `quit`, injected input, messages
     ├── input_filter.rs             `InputFilter`, captured events, `TextEditing`, `SetTextInputArea`, `RenderOverlay` bookkeeping
     ├── inspect.rs                  editor reflection (`editable_entities`, `inspect_entity`, `set_component_field`, entity tree ops)
+    ├── aot.rs                      AOT registration, refusals, trust (user-provided mods), hot reload (`aot` feature, Linux x86-64)
     ├── jit.rs                      Cranelift JIT execution, `Grant::jit`, `ScriptBackend`, hot-reload re-enable (`jit` feature, native)
     ├── load.rs                     `LoadInput`, `Engine::load`, `ScriptCache` (memory/disk), folder mods, `AssetHandler`, `[meta]`
     ├── mod_components.rs           `[[meta.component]]` registration, script/Rust access, unload cleanup, swap migration, grant limits
@@ -129,6 +153,7 @@ crates/core
     ├── provides.rs                 mod `provide`s, copy ABI, dependents, unload cascade, hot-reload compatibility rules
     ├── readonly.rs                 `#[script_component(readonly)]` read/write enforcement (status 5)
     ├── reload.rs                   content-hash skip, `reload_mod`, cascading swaps, failure rollback, `reload_mods`, `unload_mods`
+    ├── transform3d.rs              `Transform3D` propagation beside 2D, scene/prefab round trips, 3D extraction and `Frame3D.data`
     ├── render.rs                   headless camera selection, matrices, sprite gathering, `Transform`/`GlobalTransform`, textures
     ├── resource_ticks.rs           resource change ticks (`Ctx`/`ParCtx`/`Engine::res_changed`) and `GameInput` capture
     ├── restart_restore.rs          `RestartSnapshot` and lenient `restore_lenient` (`RestoreReport`)
@@ -144,7 +169,14 @@ crates/core
 
 ## Main concepts
 
-### Engine and frame loop (`src/engine.rs`)
+### Features: `client` and `server`
+`default = ["client", "efa", "buke"]`. `client` owns SDL3, wgpu, `raw-window-handle`, `pollster`, the SDL and web window backends, `render`, `capture`, the renderer methods of `Engine`, and the graphical components `Sprite`, `Camera`, `TextureHandle`, `MeshHandle`, `Visibility` (with their prelude exports). `static` implies `client`. `server` is a marker that adds nothing.
+
+Without `client`: the engine is always headless (`headless` forced on, `offscreen` off, no capture), logical input, window state, secondary (virtual) windows, ECS, time, schedule, transforms, scenes and scripting work as usual, the clipboard is an in-process store, and `game_loop` runs one frame per `fixed_dt` when `max_fps` is `None`. The API index and type registry do not contain the graphical components, so scripts and scene files that name them fail to load on a server: keep them out of shared simulation content.
+
+`examples/server_demo` is the reference server; `scripts/check_server_deps.sh` fails if its dependency tree has SDL or GPU crates. Parent-cycle warnings are latched in the `ecs::HierarchyWarnings` resource.
+
+### Engine and frame loop (`src/engine.rs`, `src/engine/`)
 `Engine` owns `windows: GameWindowManager`, `lifecycle: Lifecycle` (`Created`, `Running`, `Paused`, `ShuttingDown`, `Terminated`), `logger: Box<dyn Logger>`, `renderer: Renderers`, `overlays: Vec<Box<dyn RenderOverlay>>`, `overlays_2d: Overlays2D`, `world_overlays_2d: Overlays2D`, `graphics_hooks`, `input_filters`, `gpu: Option<GpuContext>`, native `sdl: Option<SdlMode>` (both declared before `windows` so surfaces/renderers drop before the window), `state: EngineState`, `event_buf`, `config`, `events: EventRegistry`, `schedule: Schedule`, `plugins`, `exec: Executor`, `commands: Commands`, `scene_state: SceneState`, `max_fps`, private message channel (`msg_tx`/`msg_rx`), `clock`, and native `api_export`.
 
 `EngineState` holds `world: hecs::World`, `types: TypeRegistry`, `windows: Windows`, `input: InputState`, `gamepads: GamepadState`, `time: Time`, `resources: Resources`, and `scripting: Scripting`.
@@ -152,8 +184,8 @@ crates/core
 `Engine::new(title)` calls `Engine::with_config(EngineConfig::new(title))`. `with_config`:
 1. Merges `EngineConfig` with `startup_config()`, validates (`fixed_dt > 0`, non-zero window size unless headless, `threads != 0`), and checks `EFE_API_EXPORT` / `--efe-api-export` (if enabled by `cfg.api_export`, forces headless mode).
 2. Unless `headless`: initializes the `log` crate backend (`env_logger` on native, `console_log` on wasm), initializes the global thread pool (`init_global_pool` or `init_global_pool_auto`), and installs `console_error_panic_hook` on wasm.
-3. Creates `GameWindowManager`, `Logger` (`LogCrateLogger` when headless, else `NewDefaultLogger()`), `Scripting` (forwarding `cfg.script_cache`, `cfg.script_backend`, `cfg.script_jit`, and `cfg.title`), `EngineState` (inserting `Textures`, `DebugDraw2D`, `RenderFrame`, `RenderWarnings`), `Executor`, and `Schedule` (pre-registering `script_system` in `Update`, `velocity_system` in `FixedUpdate`, `propagate_transforms` in `PostUpdate`, and `render_extract` in `RenderExtract`).
-4. Registers the 10 built-in script components via `Engine::register::<T>()`: `Transform`, `Velocity`, `MeshHandle`, `TextureHandle`, `Camera`, `Sprite`, `Visibility`, `Parent`, `GlobalTransform`, `EditorId`. (`EditorOnly`, `Children`, and `Name` are Rust-only.)
+3. Creates `GameWindowManager`, `Logger` (`LogCrateLogger` when headless, else `NewDefaultLogger()`), `Scripting` (forwarding `cfg.script_cache`, `cfg.script_backend`, `cfg.script_jit`, and `cfg.title`), `EngineState` (inserting `Textures`, `DebugDraw2D`, `RenderFrame`, `RenderWarnings` with `client`; `HierarchyWarnings`), `Executor`, and `Schedule` (pre-registering `script_system` in `Update`, `velocity_system` in `FixedUpdate`, `propagate_transforms` in `PostUpdate`, and `render_extract` in `RenderExtract`).
+4. Registers the 12 built-in script components via `Engine::register::<T>()`: `Transform`, `Velocity`, `MeshHandle`, `TextureHandle`, `Camera`, `Sprite`, `Visibility`, `Parent`, `GlobalTransform`, `Transform3D`, `GlobalTransform3D`, `EditorId`. (`EditorOnly`, `Children`, and `Name` are Rust-only.)
 
 `Engine::frame(now_secs)` runs one tick:
 1. `time.advance(now_secs)` computes clamped delta (`<= 0.25 s`) and up to 8 fixed steps (larger backlogs are dropped).
@@ -187,39 +219,48 @@ crates/core
 - `GameWindowManager` wraps `InnerWindow`: `HeadlessWindow` (all targets), `SdlWindowManager` (native), `WebWindow` (wasm, supports `WebTarget::{Body, Element, Canvas}`; `Popup` returns unsupported). `clipboard` provides `clipboard_text` / `set_clipboard_text`.
 
 ### Rendering (`render/`, `transform.rs`)
-- `transform.rs`: `velocity_system` (`FixedUpdate`) integrates `Transform` from `Velocity`; `propagate_transforms` (`PostUpdate`) computes `GlobalTransform` and rebuilds `Children` from `Parent` chains (handling stale parents and cycles).
+- `transform.rs`: `velocity_system` (`FixedUpdate`) integrates `Transform` from `Velocity`; `propagate_transforms` (`PostUpdate`, `order::TRANSFORM`) computes `GlobalTransform` from `Transform` and `GlobalTransform3D` from `Transform3D` along the same `Parent` chains, removes a derived component whose local one is gone, and rebuilds `Children` from the union of both dimensions' edges. The two dimensions are independent: a parent without the dimension's transform makes the child a root there, and an entity may carry both. Stale parents and cycles are handled (cycle and bad quaternion are each warned once, `HierarchyWarnings`). The 3D steps run only when the archetype list has a 3D component.
 - `extract.rs`: `render_extract` builds `RenderFrame` (`d2`/`d3` for the main window plus `windows: Vec<WindowFrame>` for secondary windows). Per window, picks the active camera of each kind (`ORTHOGRAPHIC`/`PERSPECTIVE`) preferring `EditorOnly` cameras, then lowest entity id; gathers visible `Sprite`s sorted by `(layer, entity id)` and `MeshHandle`s, plus `DebugDraw2D` commands and drained `TextureChanges`.
-- `GpuContext` (`gpu.rs`) + `ExtraSurface` (`extra_surface.rs`): manages wgpu `Instance`, `Adapter`, `Device`, `Queue`, main surface, and secondary window surfaces (Direct `wgpu::Surface` or WebGL2 CPU-readback `ImageData` copy path). On native `GpuMode::Auto` falls back to `SdlMode` (`sdl_draw2d.rs`) if no wgpu adapter exists (or when `GpuMode::Sdl` is selected); `Engine::on_graphics_ready` notifies plugins of `GraphicsMode::{Wgpu, Sdl}`.
-- Built-in renderers & overlays: `SpriteRenderer` (`Renderer2D`, instanced quads + `WgpuDraw2D` for `Frame2D::draw`), `ClearRenderer`, `Overlays2D` (`Draw2DOverlay` working on both wgpu and SDL modes with `OVERLAY_TEXTURE_BASE` texture uploads), `RenderOverlay` (raw wgpu overlay), `DebugDraw2D` resource, `Textures` + `Image::from_png` (`png.rs`), and native `OffscreenGpu` + `encode_png`/`write_png` (`offscreen.rs`).
+- 3D poses: a perspective camera or a mesh uses `GlobalTransform3D`, else `Transform3D`, else the 2D transform lifted to 4x4 (the previous behaviour). A 3D-posed camera goes through `camera_matrices_3d` (near/far/FOV are validated, not clamped; on error it draws nothing and warns once); singular or non-finite 3D mesh poses are skipped. `Frame3D.data` is the installed 3D renderer's payload (`Frame3D::data::<T>()`), cleared by every extraction; `efeengine-render3d` fills it in `RenderExtract` after `order::USER`.
+- `GpuContext` (`gpu.rs`) + `ExtraSurface` (`extra_surface.rs`), with the format choice in `surface_format.rs` (`Gpu::surface_format` is the view format rendered through: an sRGB surface format, else the sRGB view of the surface's format, as on a WebGPU canvas): manages wgpu `Instance`, `Adapter`, `Device`, `Queue`, main surface (on Android wrapped in `AndroidSurface` so it can be dropped on `Hidden(true)` and recreated on resume/`Lost`), and secondary window surfaces (Direct `wgpu::Surface` or WebGL2 CPU-readback `ImageData` copy path). GL adapters without `COMPUTE_SHADERS` (GLES 3.0) and WebGL2 use `Limits::downlevel_webgl2_defaults()`. On native `GpuMode::Auto` falls back to `SdlMode` (`sdl_draw2d.rs`) if no wgpu adapter exists (or when `GpuMode::Sdl` is selected); `Engine::on_graphics_ready` notifies plugins of `GraphicsMode::{Wgpu, Sdl}`.
+- Built-in renderers & overlays: `SpriteRenderer` (`Renderer2D`, instanced quads + `WgpuDraw2D` for `Frame2D::draw`), `ClearRenderer`, `Overlays2D` (`Draw2DOverlay` working on both wgpu and SDL modes with `OVERLAY_TEXTURE_BASE` texture uploads), `RenderOverlay` (raw wgpu overlay), `DebugDraw2D` resource, `Textures` + `Image::from_png` (`png.rs`), and native `OffscreenGpu` + `encode_png`/`write_png` (`offscreen.rs`; every `OffscreenGpu` shares one never-destroyed device, because the Vulkan loader can segfault when devices are created or destroyed beside one in use).
 
 ### Types, scripting, mods, and cache (`types.rs`, `scripting/`)
 - `TypeRegistry`: stores `ScriptType` components (`Storage::Static`, id = `fnv1a32(name)`) and runtime mod components (`Storage::Dynamic`). Provides checked byte read/write/insert/remove and `DynView`/`DynViewMut` (`DynComponent`/`DynComponentMut`) accessors. `Engine::register::<T: ComponentInfo>()` is the unified registration call (`#[script_component]` or `#[derive(Component)]`); registration closes when `game_loop` starts (`Engine::api_open`, `reopen_api`).
 - `Scripting`: one `efevm::HostRegistry<ScriptHost>` and one `efevm::Instance<ScriptHost>` per loaded module.
   - `api_engine.rs` registers `engine.world`, `engine.script`, `engine.random`, `engine.math`, `engine.input`, `engine.time`, `engine.events` (v2 typed events), `engine.log`, and `engine.mods` (v2 package asset/meta access).
-  - Büke (feature `buke`, on by default): `buke_rt.rs` holds `BukeHeap` (generational slots for `str`, `bytes`, `List`, `Dict`, `Int64` and `Entity` values, quotas from the `Grant` fields `max_heap_bytes`, `max_objects`, `max_string_bytes` and `max_collection_len`, mark-sweep GC run in `drive()` when a `HostOk::Yield` reaches the allocation threshold, traced with the precise root maps, `pin`/`unpin`, an output buffer). `buke_api.rs` registers the `buke` namespace (v1, owner `engine`), which is exempt from the grant intersection in `link()` and `negotiate()`. `repl.rs` holds `ReplSession`: the session owns a heap that is moved into the `$repl` slot while an eval runs, and a pinned session `Dict`; `eval(cx, src)` and `eval_engine(engine, src)` run one input. `load_buke(name, src)`, `set_buke_roots`, `buke_stats` and `buke_heap(_mut)` are the new `Scripting`/`Engine` methods; `ModuleSlot` gains the fields `buke`, `buke_roots`, `repl_call` and `repl_result`. Traps now print `file:line:col` from the lines section of the module.
+  - Büke (feature `buke`, on by default): `buke_rt.rs` is a thin adapter over the shared `buke-rt` crate (re-exporting `BukeHeap`, `BukeQuota`, `BukeStats`, `RootMaps` and `buke::abi::*`, implementing `BukeHost` for `ScriptHost`, supplying `Script.state` roots, delegating `drive()` to `buke_rt::drive_gc`, flushing output into the log and providing `Scripting` accessors). `buke_api.rs` registers the `buke` namespace (v1, owner `engine`) via `buke_rt::register_with_owner`, exempt from the grant intersection in `link()` and `negotiate()`. `repl.rs` holds `ReplSession`: the session owns a heap that is moved into the `$repl` slot while an eval runs, and a pinned session `Dict`; `eval(cx, src)` and `eval_engine(engine, src)` run one input. `load_buke(name, src)`, `set_buke_roots`, `buke_stats` and `buke_heap(_mut)` are the new `Scripting`/`Engine` methods; `ModuleSlot` gains the fields `buke`, `buke_roots`, `repl_call` and `repl_result`. Traps now print `file:line:col` from the lines section of the module.
   - `script_system` (`Update`, `order::SCRIPTS`) runs `init` on load, `frame(dt)` per frame, and `entry(entity, dt, state)` per `Script` component, partitioning modules into parallel lanes when accesses permit and buffering writes with read-your-own-writes and deterministic lane merge.
   - `mods.rs` & `provides.rs`: modules with section 13 interfaces define `<name>` namespaces, validate copied structs, register typed `ScriptEvent`s and provide trampolines (8-aligned scratch copy ABI), track dependents, and support `unload` / `unload_cascade`.
   - `components.rs`: parses `[[meta.component]]` from `mod.toml`, registers `mod:<mod>/<Name>` dynamic components in `TypeRegistry` and `hecs::World`, tracks script-spawned entities with `SpawnedBy(ModuleId)`, despawns/unregisters on unload, and migrates compatible/changed layouts on swap.
-  - `packages.rs`, `load.rs`, `reload.rs`: `Engine::load` / `load_input` handle `Efa`, `Efvm`, `Package` (`.efmod`), and `Folder` (`mod.toml` + `.efa` or native `wasm-mods` `.wasm`). Packages and folder mods enforce game matching, id-clash checks, dependency resolution (`efemod::resolve`), `ModPolicy` (`Grant` limits on namespaces, budget, memory pages, JIT, component types/sizes), and `AssetHandler` `check`/`commit`/`unload` hooks. `ModSource` / `DirSource` support batch `load_mods`, `reload_mods` (with transitive dependent rebuild/swap and rollback), and `unload_mods`.
-  - `cache.rs`: `ScriptCache` provides a 64 MiB blake3-keyed memory cache for decoded modules/packages and a disk cache (`<cache>/efa/v2/<xx>/<hash>.{efvm,deps}`) for `.efa`/folder compiles and `.wasm` translations.
-  - `jit` feature (native only): `Scripting::attach_backend` enables `efevm_jit` per slot according to `EngineConfig::script_backend` (`Auto | Jit | Interpreter`) and `Grant::jit` (default `false` for mods).
+  - `packages.rs`, `packages/assets.rs`, `load.rs`, `reload.rs`: `Engine::load` / `load_input` handle `Efa`, `Efvm`, `Package` (`.efmod`), and `Folder` (`mod.toml` + `.efa` or native `wasm-mods` `.wasm`). Packages and folder mods enforce game matching, id-clash checks, dependency resolution (`efemod::resolve`), `ModPolicy` (`Grant` limits on namespaces, shader stages, budget, memory pages, JIT, component types/sizes), exact `engine.shader` exemption via `efemod::is_shader_ns` (alongside `buke`), and `AssetHandler` `check_package`/`check`/`commit_granted`/`unload` hooks. `ModSource` / `DirSource` support batch `load_mods`, `reload_mods` (with transitive dependent rebuild/swap and rollback), and `unload_mods`.
+  - `cache.rs`: `ScriptCache` provides a 64 MiB blake3-keyed memory cache for decoded modules/packages and a disk cache (`<cache>/efa/v{CACHE_FORMAT}/<xx>/<hash>.{efvm,deps}`) for `.efa`/folder compiles and `.wasm` translations. Keys include a hash of the compiler crates' sources (`EFE_COMPILER_ID`, from `build.rs`), so a compiler change invalidates entries without a version bump. `ScriptCache::use_store(store, prewarmed)` replaces the files with a `UserStorage` whose `CACHE_STORE_PREFIX` entries were read ahead (the web, where lookups cannot wait; writes are queued and not awaited); each value carries its write time for eviction. Host access goes through `efeengine-platform`; any cache failure is a miss.
+  - `aot` feature (`scripting/native.rs`): `Scripting::register_aot` takes a table linked into the game; a module with a matching digest runs it instead of being JIT compiled, under the same `Grant::jit` rule; `runs_on_aot`. A mismatch logs one warning and falls back.
+  - `jit` feature (native only): `Scripting::attach_backend` (`scripting/native.rs`) enables `efevm_jit` per slot according to `EngineConfig::script_backend` (`Auto | Jit | Interpreter`) and `Grant::jit` (default `false` for mods).
 
-### Scenes, prefabs, editor reflection, and schema (`scene.rs`, `prefab.rs`, `inspect.rs`, `schema.rs`)
-- `scene.rs`: RON `Scene` (`format: 1`, `name`, `requires`, `systems`, `entities`) serialized via `TypeRegistry` + `SceneValue` (`Bool`, `Int`, `UInt`, `Float`, `List`) with entity-bit remapping on load. Supports `load_scene` / `unload_scene` (`SceneOwned`, `SceneLoaded`/`SceneUnloaded` events, global systems), `Snapshot` (full world + registered snapshot resources), and `RestartSnapshot` (`restore_lenient` returning `RestoreReport` for hot-reload/restart workflows).
+### Scenes, prefabs, editor reflection, and schema (`scene/`, `scene_format/`, `prefab.rs`, `inspect.rs`, `schema.rs`)
+- `scene`: RON `Scene` (`format: 1`, `name`, `requires`, `systems`, `entities`) serialized via `TypeRegistry` + `SceneValue` (`Bool`, `Int`, `UInt`, `Float`, `List`) with entity-bit remapping on load. Supports `load_scene` / `unload_scene` (`SceneOwned`, `SceneLoaded`/`SceneUnloaded` events, global systems), `Snapshot` (full world + registered snapshot resources), and `RestartSnapshot` (`restore_lenient` returning `RestoreReport` for hot-reload/restart workflows).
+- Files: `load_scene_file`, `save_scene`, `save_world_scene` and the prefab directory go through `SceneFiles` (`scene_files.rs`). Default is `StdSceneFiles` (`platform::fs::native`: bounded reads, atomic writes); a plugin replaces it by inserting a `SceneFileSource` resource. `scene` and `prefab` do not import each other: what both need is in `scene_format`, and the old paths (`engine::scene::*`, `engine::prefab::*`) re-export it.
 - `prefab.rs`: RON `Prefab` (`format: 1`, `name`, `entities`), `PrefabInstance` tracking, `place_prefab` with root/`#<local>:<component>` overrides, `capture_prefab`, `link_prefab`, `unpack_prefab`, and `apply_prefab_to_world` (`PrefabApplyReport`).
 - `inspect.rs`: editor-facing entity tree (`editable_entities` -> `EntityRow` skipping `EditorOnly` and read-only-only entities), `inspect_entity` (`InspectedComponent`), `set_component_field`, `addable_components`, `add_component_default`, `remove_component`, `EntityData` capture/spawn/duplicate/delete.
 - `schema.rs`: JSON component/struct schema (`"format": "efe-schema"`, `version: 1`) exported by `Engine::schema` / `export_schema` / `write_schema`, and written automatically as `<api>.efschema.json` alongside `.efapi` on `EFE_API_EXPORT` / `--efe-api-export`.
 
-### Thread pool & messages (`thread_pool.rs`, `thread_pool/`, `messages.rs`, `log.rs`)
-- `thread_pool`: `GLOBAL_POOL` (`flume` MPMC channel + `KillGate` non-blocking shrink) backed by `std::thread` natively (`native.rs`) or shared-memory Web Workers from a `Blob` URL built from `worker.js` + `WASM_PATH` on wasm (`web.rs`). Dedicated workers (`new_worker_global`) power the async logger (`log.rs`). wasm only: `spawn_event_worker(f)` (`worker_event.js`) starts a worker that runs `f` once and returns to the JS event loop (timers, MessagePort, WebCodecs; the audio mixer worker); stop it cooperatively and end it with `close_current_worker()`, never `terminate()`.
+### Host access
+The engine loop, configuration, mod loading, API/schema export, capture and renderer setup reach clocks, environment, processes and files through `efeengine_platform` (`docs/PLATFORM.md`). Exceptions: the DOM event clock (`window/web_impls.rs::now_ns`, same origin as `Event.timeStamp`), DOM and `requestAnimationFrame` work, and the pipe handle types of the capture's `ffmpeg` child (`capture/sink.rs`). `write_api_index`, `write_schema` and `write_png` replace their target atomically.
+
+### Thread pool & messages (`thread_pool.rs`, `messages.rs`, `log.rs`)
+- `thread_pool`: a thin adapter over the global pool of `efeengine_platform::thread` (workers, resizing and worker scripts live there): the sizing policy (`init_global_pool_auto`, `EFE_THREADS`), `spawn_global`, and on wasm `__init_thread_pool`, `spawn_event_worker(f)` (runs `f` once in a worker that then returns to its JS event loop; the audio mixer worker) and `close_current_worker()`. The `Executor` runs inline when no pool exists (a page without cross-origin isolation). The logger (`log.rs`) runs on a dedicated worker, and on the logging thread while none can start.
 - `messages.rs`: `MESSAGE_SYSTEM` global `flume` queue plus per-`Engine` `sender()` queue; wasm exports `send_message(JsValue)`.
+
+### Lints and `unsafe`
+The policy is `[workspace.lints]` in the root `Cargo.toml` (`[lints] workspace = true`): `unsafe` blocks need a `SAFETY` comment, `unsafe_op_in_unsafe_fn` is denied, `clippy::pedantic` warns with a commented allow list; `lib.rs` denies `unwrap_used` and the platform boundary lints outside tests. Code that holds a window's raw handles (wgpu surfaces, the SDL renderer) keeps the window alive with `GameWindowManager::keepalive`, because `Engine::windows` is public. `SDL_Log` gets text only as a `%s` argument, and the system clipboard is used from the main thread only.
 
 ## Public API
 - `efeengine_core::prelude::*`: everyday game/plugin API (`Engine`, `EngineConfig`, `Threads`, `order`, `Plugin`, `Stage`, `Ctx`, `ParCtx`, `Access`, `SystemEntry`, `RunCtx`, `Commands`, built-in components, `ScriptType`, `ScriptBool`, `ComponentInfo`, `Res`, `ResMut`, `Events`, `Time`, input types, `DebugDraw2D`, `SpriteRenderer`, `Textures`, `global_*`/`debug_*`, `#[main]`, `#[script_component]`, `#[derive(Component)]`, `#[derive(ScriptType)]`, `hecs`/`glam` essentials, `wasm_bindgen` on wasm32).
 - Crate-root domain facades (`src/lib.rs`): `math`, `render`, `input`, `scripting`, `mods`, `cache`, `ecs`, `window`, `clipboard`, `thread`, `log`.
 - Crate-root re-exports: `hecs`, `glam`, `wgpu`, `bytemuck`, `efevm`, `efemod`, `efa` (feature `efa`), `efevm_jit` (native `jit`), `efe_wasm` (native `wasm-mods`), `wasm_bindgen` (wasm32).
 - Full internals under `efeengine_core::engine::*`.
-- Wasm exports (`wasm_bindgen`): `send_message`, deprecated `set_wasmjs_path`, `__init_thread_pool`, `worker_loop`, `worker_loop_once`, `zort`.
+- Wasm exports (`wasm_bindgen`): `send_message`, deprecated `set_wasmjs_path`, `__init_thread_pool`, `zort`.
 
 ## Platform notes
 - Workspace `.cargo/config.toml` enables `+atomics`, `+bulk-memory`, `--shared-memory`, `--import-memory`, and `--max-memory=2147483648` on `wasm32-unknown-unknown` (requires nightly `-Z build-std`). Browser pages must be cross-origin isolated (COOP/COEP) for `SharedArrayBuffer` workers; without `wasmJsPath` in `StartupConfig`, the wasm pool starts with 0 workers.
@@ -232,5 +273,4 @@ crates/core
 - `StartupConfig::external_api` is stored but unused; `SetCanvasId` after graphics init does not recreate an existing surface; `WebTarget::Popup` is not implemented.
 - Built-in rendering covers 2D sprites (`SpriteRenderer`), `Draw2D` primitives, and `DebugDraw2D` (`Renderer3D` is a trait slot with no built-in 3D implementation yet; `shaders/video.wgsl` is unused). PNG decoding rejects interlaced and 16-bit images.
 - `Flags` (`engine/flags.rs`) is an unused placeholder.
-- Thread pool: `WorkerHandleOnce` / `worker_loop_once` / `worker_once.js` are unused (`worker_once.js` contains a debug `setTimeout`/`console.log`); `JobHandle::join` on wasm warns experimental when blocking.
 - `lib.rs` still contains a leftover wasm `zort()` test export.

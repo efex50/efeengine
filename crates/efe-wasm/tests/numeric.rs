@@ -4,18 +4,123 @@ use common::*;
 use efevm::Trap;
 use std::fmt::Write;
 
-const I32S: &[u32] = &[0, 1, 2, 3, 7, 31, 32, 33, 0x7f, 0x80, 0xff, 0x7fff, 0x8000, 0xffff, 0x7fff_ffff, 0x8000_0000, 0x8000_0001, 0xffff_fffe, 0xffff_ffff, 0x1234_5678];
+const I32S: &[u32] = &[
+    0,
+    1,
+    2,
+    3,
+    7,
+    31,
+    32,
+    33,
+    0x7f,
+    0x80,
+    0xff,
+    0x7fff,
+    0x8000,
+    0xffff,
+    0x7fff_ffff,
+    0x8000_0000,
+    0x8000_0001,
+    0xffff_fffe,
+    0xffff_ffff,
+    0x1234_5678,
+];
 const I64S: &[u64] = &[
-    0, 1, 2, 3, 31, 32, 63, 64, 65, 0x7f, 0x80, 0xff, 0x7fff, 0x8000, 0xffff, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff, 0x1_0000_0000,
-    0x7fff_ffff_ffff_ffff, 0x8000_0000_0000_0000, 0x8000_0000_0000_0001, 0xffff_ffff_ffff_fffe, u64::MAX, 0x0123_4567_89ab_cdef,
+    0,
+    1,
+    2,
+    3,
+    31,
+    32,
+    63,
+    64,
+    65,
+    0x7f,
+    0x80,
+    0xff,
+    0x7fff,
+    0x8000,
+    0xffff,
+    0x7fff_ffff,
+    0x8000_0000,
+    0xffff_ffff,
+    0x1_0000_0000,
+    0x7fff_ffff_ffff_ffff,
+    0x8000_0000_0000_0000,
+    0x8000_0000_0000_0001,
+    0xffff_ffff_ffff_fffe,
+    u64::MAX,
+    0x0123_4567_89ab_cdef,
 ];
 const F64S: &[f64] = &[
-    0.0, -0.0, 1.0, -1.0, 0.5, -0.5, 1.5, 2.5, -2.5, 3.5, 0.1, 1e10, -1e10, 1e300, 5e-324, f64::MIN_POSITIVE, f64::MAX, f64::MIN, f64::NAN, f64::INFINITY, f64::NEG_INFINITY,
-    2147483647.0, 2147483648.0, -2147483648.0, -2147483649.0, 4294967295.0, 4294967296.0, 9223372036854775807.0, 9223372036854775808.0, -9223372036854775808.0, 18446744073709551615.0, 18446744073709551616.0, -0.9, 0.9,
+    0.0,
+    -0.0,
+    1.0,
+    -1.0,
+    0.5,
+    -0.5,
+    1.5,
+    2.5,
+    -2.5,
+    3.5,
+    0.1,
+    1e10,
+    -1e10,
+    1e300,
+    5e-324,
+    f64::MIN_POSITIVE,
+    f64::MAX,
+    f64::MIN,
+    f64::NAN,
+    f64::INFINITY,
+    f64::NEG_INFINITY,
+    2147483647.0,
+    2147483648.0,
+    -2147483648.0,
+    -2147483649.0,
+    4294967295.0,
+    4294967296.0,
+    9223372036854775807.0,
+    9223372036854775808.0,
+    -9223372036854775808.0,
+    18446744073709551615.0,
+    18446744073709551616.0,
+    -0.9,
+    0.9,
 ];
 const F32S: &[f32] = &[
-    0.0, -0.0, 1.0, -1.0, 0.5, -0.5, 1.5, 2.5, -2.5, 3.5, 0.1, 1e10, -1e10, 1e30, 1e-45, f32::MIN_POSITIVE, f32::MAX, f32::MIN, f32::NAN, f32::INFINITY, f32::NEG_INFINITY,
-    2147483648.0, -2147483648.0, 4294967296.0, 9223372036854775808.0, -9223372036854775808.0, 18446744073709551616.0, -0.9, 0.9, 16777216.0, 16777217.0,
+    0.0,
+    -0.0,
+    1.0,
+    -1.0,
+    0.5,
+    -0.5,
+    1.5,
+    2.5,
+    -2.5,
+    3.5,
+    0.1,
+    1e10,
+    -1e10,
+    1e30,
+    1e-45,
+    f32::MIN_POSITIVE,
+    f32::MAX,
+    f32::MIN,
+    f32::NAN,
+    f32::INFINITY,
+    f32::NEG_INFINITY,
+    2147483648.0,
+    -2147483648.0,
+    4294967296.0,
+    9223372036854775808.0,
+    -9223372036854775808.0,
+    18446744073709551616.0,
+    -0.9,
+    0.9,
+    16777216.0,
+    16777217.0,
 ];
 
 fn nan_eq32(a: u64, b: u64) -> bool {
@@ -25,7 +130,13 @@ fn nan_eq64(a: u64, b: u64) -> bool {
     a == b || (f64::from_bits(a).is_nan() && f64::from_bits(b).is_nan())
 }
 
-fn wasm_min<T: Copy + PartialOrd + std::ops::Neg<Output = T>>(a: T, b: T, nan: T, is_nan: impl Fn(T) -> bool, neg: impl Fn(T) -> bool) -> T {
+fn wasm_min<T: Copy + PartialOrd + std::ops::Neg<Output = T>>(
+    a: T,
+    b: T,
+    nan: T,
+    is_nan: impl Fn(T) -> bool,
+    neg: impl Fn(T) -> bool,
+) -> T {
     if is_nan(a) || is_nan(b) {
         nan
     } else if a == b {
@@ -56,7 +167,18 @@ fn i32_bins() -> Vec<Bin<u32>> {
         ("add", Box::new(|a, b| Ok(a.wrapping_add(b)))),
         ("sub", Box::new(|a, b| Ok(a.wrapping_sub(b)))),
         ("mul", Box::new(|a, b| Ok(a.wrapping_mul(b)))),
-        ("div_s", Box::new(move |a, b| if b == 0 { Err(Trap::DivideByZero) } else if s(a) == i32::MIN && s(b) == -1 { Err(Trap::IntegerOverflow) } else { Ok((s(a) / s(b)) as u32) })),
+        (
+            "div_s",
+            Box::new(move |a, b| {
+                if b == 0 {
+                    Err(Trap::DivideByZero)
+                } else if s(a) == i32::MIN && s(b) == -1 {
+                    Err(Trap::IntegerOverflow)
+                } else {
+                    Ok((s(a) / s(b)) as u32)
+                }
+            }),
+        ),
         ("div_u", Box::new(|a, b| a.checked_div(b).ok_or(Trap::DivideByZero))),
         ("rem_s", Box::new(move |a, b| if b == 0 { Err(Trap::DivideByZero) } else { Ok(s(a).wrapping_rem(s(b)) as u32) })),
         ("rem_u", Box::new(|a, b| a.checked_rem(b).ok_or(Trap::DivideByZero))),
@@ -87,7 +209,18 @@ fn i64_bins() -> Vec<Bin<u64>> {
         ("add", Box::new(|a, b| Ok(a.wrapping_add(b)))),
         ("sub", Box::new(|a, b| Ok(a.wrapping_sub(b)))),
         ("mul", Box::new(|a, b| Ok(a.wrapping_mul(b)))),
-        ("div_s", Box::new(move |a, b| if b == 0 { Err(Trap::DivideByZero) } else if s(a) == i64::MIN && s(b) == -1 { Err(Trap::IntegerOverflow) } else { Ok((s(a) / s(b)) as u64) })),
+        (
+            "div_s",
+            Box::new(move |a, b| {
+                if b == 0 {
+                    Err(Trap::DivideByZero)
+                } else if s(a) == i64::MIN && s(b) == -1 {
+                    Err(Trap::IntegerOverflow)
+                } else {
+                    Ok((s(a) / s(b)) as u64)
+                }
+            }),
+        ),
         ("div_u", Box::new(|a, b| a.checked_div(b).ok_or(Trap::DivideByZero))),
         ("rem_s", Box::new(move |a, b| if b == 0 { Err(Trap::DivideByZero) } else { Ok(s(a).wrapping_rem(s(b)) as u64) })),
         ("rem_u", Box::new(|a, b| a.checked_rem(b).ok_or(Trap::DivideByZero))),
@@ -283,12 +416,14 @@ fn conversions() {
     for (d, s) in [("i32", "f32"), ("i32", "f64"), ("i64", "f32"), ("i64", "f64")] {
         for sign in ["s", "u"] {
             writeln!(wat, "(func (export \"{d}.trunc_{s}_{sign}\") (param {s}) (result {d}) local.get 0 {d}.trunc_{s}_{sign})").unwrap();
-            writeln!(wat, "(func (export \"{d}.trunc_sat_{s}_{sign}\") (param {s}) (result {d}) local.get 0 {d}.trunc_sat_{s}_{sign})").unwrap();
+            writeln!(wat, "(func (export \"{d}.trunc_sat_{s}_{sign}\") (param {s}) (result {d}) local.get 0 {d}.trunc_sat_{s}_{sign})")
+                .unwrap();
         }
     }
     for (d, s) in [("f32", "i32"), ("f32", "i64"), ("f64", "i32"), ("f64", "i64")] {
         for sign in ["s", "u"] {
-            writeln!(wat, "(func (export \"{d}.convert_{s}_{sign}\") (param {s}) (result {d}) local.get 0 {d}.convert_{s}_{sign})").unwrap();
+            writeln!(wat, "(func (export \"{d}.convert_{s}_{sign}\") (param {s}) (result {d}) local.get 0 {d}.convert_{s}_{sign})")
+                .unwrap();
         }
     }
     wat.push_str(
@@ -316,9 +451,17 @@ fn conversions() {
         for (d, bits) in [("i32", 32u32), ("i64", 64)] {
             for (sg, signed) in [("s", true), ("u", false)] {
                 let name = format!("{d}.trunc_f32_{sg}");
-                assert_eq!(p.call(&name, &[v.to_bits() as u64]), trunc_expect(v as f64, signed, bits, false).map(|x| vec![x]), "{name}({v:?})");
+                assert_eq!(
+                    p.call(&name, &[v.to_bits() as u64]),
+                    trunc_expect(v as f64, signed, bits, false).map(|x| vec![x]),
+                    "{name}({v:?})"
+                );
                 let name = format!("{d}.trunc_sat_f32_{sg}");
-                assert_eq!(p.call(&name, &[v.to_bits() as u64]), trunc_expect(v as f64, signed, bits, true).map(|x| vec![x]), "{name}({v:?})");
+                assert_eq!(
+                    p.call(&name, &[v.to_bits() as u64]),
+                    trunc_expect(v as f64, signed, bits, true).map(|x| vec![x]),
+                    "{name}({v:?})"
+                );
             }
         }
         assert!(nan_eq64(p.call1("promote", &[v.to_bits() as u64]), (v as f64).to_bits()), "promote({v:?})");

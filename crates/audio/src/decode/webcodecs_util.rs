@@ -21,26 +21,17 @@ pub(super) fn parse_opus_head(head: &[u8], tags: &[u8]) -> Result<OpusHeadInfo, 
         return Err(DecodeError::Malformed("missing OpusTags".into()));
     }
     if head[8] >> 4 != 0 {
-        return Err(DecodeError::Unsupported(format!(
-            "OpusHead version {}",
-            head[8]
-        )));
+        return Err(DecodeError::Unsupported(format!("OpusHead version {}", head[8])));
     }
     let channels = head[9];
     let pre_skip = u16::from_le_bytes([head[10], head[11]]);
     if head[18] != 0 {
-        return Err(DecodeError::Unsupported(format!(
-            "Opus channel mapping family {}",
-            head[18]
-        )));
+        return Err(DecodeError::Unsupported(format!("Opus channel mapping family {}", head[18])));
     }
     if !(1..=2).contains(&channels) {
         return Err(DecodeError::Unsupported(format!("{channels} Opus channels")));
     }
-    Ok(OpusHeadInfo {
-        channels: u16::from(channels),
-        pre_skip: u64::from(pre_skip),
-    })
+    Ok(OpusHeadInfo { channels: u16::from(channels), pre_skip: u64::from(pre_skip) })
 }
 
 /// A copy of `OpusHead` with the pre-skip field zeroed, so the browser trims nothing (the stream layer
@@ -136,11 +127,7 @@ pub(super) fn append_interleaved(
     for f in 0..frames {
         for c in 0..out_channels {
             let sc = c % src_channels;
-            let (plane, idx) = if fmt.planar {
-                (&planes[sc], f)
-            } else {
-                (&planes[0], f * src_channels + sc)
-            };
+            let (plane, idx) = if fmt.planar { (&planes[sc], f) } else { (&planes[0], f * src_channels + sc) };
             out.push(fmt.kind.read(&plane[idx * w..idx * w + w]));
         }
     }

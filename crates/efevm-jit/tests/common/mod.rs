@@ -40,16 +40,31 @@ pub fn reg_host(
     f: impl Fn(&mut Caller<'_, Hs>, &[u64], &mut [u64]) -> Result<HostOk, Trap> + Send + Sync + 'static,
 ) {
     if reg.namespace("env").is_none() {
-        reg.define_namespace("env", 1, "test", "Test functions.")
-            .unwrap();
+        reg.define_namespace("env", 1, "test", "Test functions.").unwrap();
     }
     let d = raw_desc("env", name, &ty);
     let w = move |c: &mut Caller<'_, Hs>, a: &Args<'_>, r: &mut Results<'_>| f(c, a.raw(), r.raw());
     reg.register(d, w).unwrap();
 }
 
+/// Native code for `m`: compiled by the JIT, or with `aot` the ahead-of-time code of the same
+/// lowering (tests/aot.rs, or `EFEVM_TEST_BACKEND=aot` for the whole suite).
+pub fn native_code(m: &Module, opts: &JitOptions, aot: bool) -> Result<Arc<efevm_jit::JitCode>, efevm_jit::JitError> {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    if aot {
+        return efevm_aot_harness::code(m, opts);
+    }
+    assert!(!aot, "AOT is only built for Linux x86-64");
+    compile(m, opts)
+}
+
+pub fn env_aot() -> bool {
+    std::env::var("EFEVM_TEST_BACKEND").is_ok_and(|v| v.eq_ignore_ascii_case("aot"))
+}
+
 #[derive(Clone)]
 pub struct Cfg {
+    pub aot: bool,
     pub limits: Limits,
     pub jit: JitOptions,
     /// Compare NaN results as equivalent.
@@ -58,14 +73,7 @@ pub struct Cfg {
 
 impl Default for Cfg {
     fn default() -> Self {
-        Cfg {
-            limits: Limits::default(),
-            jit: JitOptions {
-                verify: true,
-                ..JitOptions::default()
-            },
-            nan: false,
-        }
+        Cfg { aot: env_aot(), limits: Limits::default(), jit: JitOptions { verify: true, ..JitOptions::default() }, nan: false }
     }
 }
 
@@ -126,9 +134,7 @@ pub fn snap(inst: &Instance<Hs>, f: FiberId, exit: Exit, units: u64, host: &Hs, 
         f_bt: inst.fiber_backtrace(f),
         f_regs: inst.fiber_registers(f).map(|r| normv(r, nan)),
         memory: mem_hash(inst.memory().as_slice()),
-        globals: (0..ng)
-            .map(|g| norm(inst.global(g).unwrap(), nan))
-            .collect(),
+        globals: (0..ng).map(|g| norm(inst.global(g).unwrap(), nan)).collect(),
         host: host.clone(),
     }
 }
@@ -138,7 +144,7 @@ pub fn interp_inst(m: &Module, reg: &HostRegistry<Hs>, limits: Limits) -> Instan
 }
 
 pub fn jit_backend(m: &Module, cfg: &Cfg) -> JitBackend<Hs> {
-    JitBackend::new(compile(m, &cfg.jit).expect("jit compile"))
+    JitBackend::new(native_code(m, &cfg.jit, cfg.aot).expect("jit compile"))
 }
 
 pub fn jit_inst(m: &Module, reg: &HostRegistry<Hs>, cfg: &Cfg) -> Instance<Hs> {
@@ -161,13 +167,7 @@ pub struct Pair {
 
 impl Pair {
     pub fn new(m: &Module, reg: &HostRegistry<Hs>, cfg: &Cfg) -> Pair {
-        Pair {
-            a: interp_inst(m, reg, cfg.limits),
-            b: jit_inst(m, reg, cfg),
-            ha: Hs::default(),
-            hb: Hs::default(),
-            cfg: cfg.clone(),
-        }
+        Pair { a: interp_inst(m, reg, cfg.limits), b: jit_inst(m, reg, cfg), ha: Hs::default(), hb: Hs::default(), cfg: cfg.clone() }
     }
 
     /// Spawns `entry(args)` on both and resumes both with the cycled budgets until the fiber
@@ -196,39 +196,17 @@ impl Pair {
     }
 }
 
-pub fn diff_cfg(
-    m: &Module,
-    reg: &HostRegistry<Hs>,
-    entry: &str,
-    args: &[u64],
-    budgets: &[u64],
-    cfg: &Cfg,
-) -> Snap {
+pub fn diff_cfg(m: &Module, reg: &HostRegistry<Hs>, entry: &str, args: &[u64], budgets: &[u64], cfg: &Cfg) -> Snap {
     Pair::new(m, reg, cfg).run(entry, args, budgets)
 }
 
-pub fn diff(
-    m: &Module,
-    reg: &HostRegistry<Hs>,
-    entry: &str,
-    args: &[u64],
-    budgets: &[u64],
-) -> Snap {
+pub fn diff(m: &Module, reg: &HostRegistry<Hs>, entry: &str, args: &[u64], budgets: &[u64]) -> Snap {
     diff_cfg(m, reg, entry, args, budgets, &Cfg::default())
 }
 
 /// The standard budget sequences.
 pub fn budget_sets() -> Vec<Vec<u64>> {
-    vec![
-        vec![u64::MAX],
-        vec![1],
-        vec![2],
-        vec![3],
-        vec![7],
-        vec![1000],
-        vec![5, 1, 9, 2, 100],
-        vec![0, 4, 0, 1, u64::MAX],
-    ]
+    vec![vec![u64::MAX], vec![1], vec![2], vec![3], vec![7], vec![1000], vec![5, 1, 9, 2, 100], vec![0, 4, 0, 1, u64::MAX]]
 }
 
 /// Like `diff_cfg` over every standard budget set.
@@ -262,11 +240,7 @@ pub fn cross(
     for k in 0..MAX_STEPS {
         let budget = budgets[k % budgets.len()];
         let jit = pattern[k % pattern.len()];
-        b.set_backend(if jit {
-            Some(Box::new(JitBackend::<Hs>::new(Arc::clone(code))))
-        } else {
-            None
-        });
+        b.set_backend(if jit { Some(Box::new(JitBackend::<Hs>::new(Arc::clone(code)))) } else { None });
         let (ea, ua) = a.resume_units(fa, &mut ha, budget);
         let (eb, ub) = b.resume_units(fb, &mut hb, budget);
         let sa = snap(&a, fa, ea.clone(), ua, &ha, cfg.nan);
@@ -294,24 +268,39 @@ pub struct Outcome {
 const CAP: usize = 4000;
 
 pub fn fuzz_case(seed: u64) -> Result<Outcome, String> {
+    fuzz_case_on(seed, env_aot())
+}
+
+/// [`fuzz_case`] on a module split between compiled and interpreted functions, by a register
+/// limit that some but not all of its functions exceed. `None` when they are all the same size.
+pub fn fuzz_case_mixed(seed: u64) -> Option<Result<Outcome, String>> {
+    let case = randmod::gen_case(seed);
+    let regs = || case.module.data().functions.iter().map(|f| u32::from(f.nregs));
+    let (lo, hi) = (regs().min()?, regs().max()?);
+    (lo < hi).then(|| fuzz_case_with(seed, false, randmod::Rng::new(seed).range(lo.into(), u64::from(hi) - 1) as u32))
+}
+
+pub fn fuzz_case_on(seed: u64, aot: bool) -> Result<Outcome, String> {
+    fuzz_case_with(seed, aot, efevm_jit::MAX_JIT_REGISTERS)
+}
+
+fn fuzz_case_with(seed: u64, aot: bool, max_registers: u32) -> Result<Outcome, String> {
     use efevm_jit::OptLevel;
     let mut case = randmod::gen_case(seed);
     let reg = prog::registry();
     let cfg = Cfg {
+        aot,
         limits: case.limits,
         jit: JitOptions {
-            verify: seed % 8 == 0,
-            opt_level: if case.opt_none {
-                OptLevel::None
-            } else {
-                OptLevel::Speed
-            },
+            verify: seed.is_multiple_of(8),
+            opt_level: if case.opt_none { OptLevel::None } else { OptLevel::Speed },
+            max_registers,
             ..JitOptions::default()
         },
         nan: false,
     };
     let m = &case.module;
-    let code = compile(m, &cfg.jit).map_err(|e| format!("seed {seed}: compile failed: {e}"))?;
+    let code = native_code(m, &cfg.jit, cfg.aot).map_err(|e| format!("seed {seed}: compile failed: {e}"))?;
     let mut a = interp_inst(m, &reg, cfg.limits);
     let mut b = interp_inst(m, &reg, cfg.limits);
     b.set_backend(Some(Box::new(JitBackend::<Hs>::new(Arc::clone(&code)))));
@@ -326,11 +315,7 @@ pub fn fuzz_case(seed: u64) -> Result<Outcome, String> {
         let budget = case.budgets[k % case.budgets.len()];
         let jit = case.rng.chance(2, 3);
         pattern.push(jit);
-        c.set_backend(if jit {
-            Some(Box::new(JitBackend::<Hs>::new(Arc::clone(&code))))
-        } else {
-            None
-        });
+        c.set_backend(if jit { Some(Box::new(JitBackend::<Hs>::new(Arc::clone(&code)))) } else { None });
         let (ea, ua) = a.resume_units(fa, &mut ha, budget);
         let (eb, ub) = b.resume_units(fb, &mut hb, budget);
         let (ec, uc) = c.resume_units(fc, &mut hc, budget);
@@ -345,28 +330,14 @@ pub fn fuzz_case(seed: u64) -> Result<Outcome, String> {
         };
         units += ua;
         if sa != sb {
-            return Err(format!(
-                "JIT differs: {}\n interpreter: {sa:?}\n jit:         {sb:?}",
-                ctx()
-            ));
+            return Err(format!("JIT differs: {}\n interpreter: {sa:?}\n jit:         {sb:?}", ctx()));
         }
         if sa != sc {
-            return Err(format!(
-                "switching differs: {}\n interpreter: {sa:?}\n switching:  {sc:?}",
-                ctx()
-            ));
+            return Err(format!("switching differs: {}\n interpreter: {sa:?}\n switching:  {sc:?}", ctx()));
         }
         if matches!(ea, Exit::Done | Exit::Trap(_)) {
-            return Ok(Outcome {
-                steps: k + 1,
-                units,
-                end: format!("{:?}", ea),
-            });
+            return Ok(Outcome { steps: k + 1, units, end: format!("{:?}", ea) });
         }
     }
-    Ok(Outcome {
-        steps: CAP,
-        units,
-        end: "cap".into(),
-    })
+    Ok(Outcome { steps: CAP, units, end: "cap".into() })
 }

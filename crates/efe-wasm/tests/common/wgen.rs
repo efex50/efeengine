@@ -90,34 +90,181 @@ impl Sig {
     }
 }
 
-const I32S: &[i32] = &[0, 1, -1, 2, 3, 7, 8, 15, 16, 31, 32, 33, 63, 64, 0x7f, 0x80, 0xff, 0x100, 0x7fff, 0x8000, 0xffff, 0x1_0000, 0x7fff_ffff, i32::MIN, i32::MIN + 1, -2, -128, -32768, 0x1234_5678, 100, 255, 1000, 65535, 65536, 65532, 65533, 131071, 4];
+const I32S: &[i32] = &[
+    0,
+    1,
+    -1,
+    2,
+    3,
+    7,
+    8,
+    15,
+    16,
+    31,
+    32,
+    33,
+    63,
+    64,
+    0x7f,
+    0x80,
+    0xff,
+    0x100,
+    0x7fff,
+    0x8000,
+    0xffff,
+    0x1_0000,
+    0x7fff_ffff,
+    i32::MIN,
+    i32::MIN + 1,
+    -2,
+    -128,
+    -32768,
+    0x1234_5678,
+    100,
+    255,
+    1000,
+    65535,
+    65536,
+    65532,
+    65533,
+    131071,
+    4,
+];
 const I64S: &[i64] = &[
-    0, 1, -1, 2, 3, 7, 8, 31, 32, 33, 63, 64, 65, 0x7f, 0x80, 0xff, 0x7fff, 0x8000, 0xffff, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff, 0x1_0000_0000, i64::MAX, i64::MIN, i64::MIN + 1, -2, -128,
-    0x0123_4567_89ab_cdef, 1000, 65536,
+    0,
+    1,
+    -1,
+    2,
+    3,
+    7,
+    8,
+    31,
+    32,
+    33,
+    63,
+    64,
+    65,
+    0x7f,
+    0x80,
+    0xff,
+    0x7fff,
+    0x8000,
+    0xffff,
+    0x7fff_ffff,
+    0x8000_0000,
+    0xffff_ffff,
+    0x1_0000_0000,
+    i64::MAX,
+    i64::MIN,
+    i64::MIN + 1,
+    -2,
+    -128,
+    0x0123_4567_89ab_cdef,
+    1000,
+    65536,
 ];
 const F64S: &[f64] = &[
-    0.0, -0.0, 1.0, -1.0, 0.5, -0.5, 1.5, 2.5, -2.5, 3.5, 0.1, 1e10, -1e10, 1e300, 5e-324, f64::MIN_POSITIVE, f64::MAX, f64::MIN, f64::NAN, f64::INFINITY, f64::NEG_INFINITY,
-    2147483647.0, 2147483648.0, -2147483648.0, -2147483649.0, 4294967295.0, 4294967296.0, 9223372036854775807.0, 9223372036854775808.0, -9223372036854775808.0, 18446744073709551615.0,
-    18446744073709551616.0, -0.9, 0.9, 100.0, 255.5,
+    0.0,
+    -0.0,
+    1.0,
+    -1.0,
+    0.5,
+    -0.5,
+    1.5,
+    2.5,
+    -2.5,
+    3.5,
+    0.1,
+    1e10,
+    -1e10,
+    1e300,
+    5e-324,
+    f64::MIN_POSITIVE,
+    f64::MAX,
+    f64::MIN,
+    f64::NAN,
+    f64::INFINITY,
+    f64::NEG_INFINITY,
+    2147483647.0,
+    2147483648.0,
+    -2147483648.0,
+    -2147483649.0,
+    4294967295.0,
+    4294967296.0,
+    9223372036854775807.0,
+    9223372036854775808.0,
+    -9223372036854775808.0,
+    18446744073709551615.0,
+    18446744073709551616.0,
+    -0.9,
+    0.9,
+    100.0,
+    255.5,
 ];
 const F32S: &[f32] = &[
-    0.0, -0.0, 1.0, -1.0, 0.5, -0.5, 1.5, 2.5, -2.5, 3.5, 0.1, 1e10, -1e10, 1e30, 1e-45, f32::MIN_POSITIVE, f32::MAX, f32::MIN, f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 2147483648.0,
-    -2147483648.0, 4294967296.0, 9223372036854775808.0, -9223372036854775808.0, 18446744073709551616.0, -0.9, 0.9, 16777216.0, 100.0, 255.5,
+    0.0,
+    -0.0,
+    1.0,
+    -1.0,
+    0.5,
+    -0.5,
+    1.5,
+    2.5,
+    -2.5,
+    3.5,
+    0.1,
+    1e10,
+    -1e10,
+    1e30,
+    1e-45,
+    f32::MIN_POSITIVE,
+    f32::MAX,
+    f32::MIN,
+    f32::NAN,
+    f32::INFINITY,
+    f32::NEG_INFINITY,
+    2147483648.0,
+    -2147483648.0,
+    4294967296.0,
+    9223372036854775808.0,
+    -9223372036854775808.0,
+    18446744073709551616.0,
+    -0.9,
+    0.9,
+    16777216.0,
+    100.0,
+    255.5,
 ];
 
 pub fn rand_arg(r: &mut Rng, t: Ty) -> u64 {
     match t {
         Ty::I32 => {
-            if r.chance(1, 8) { r.next() as u32 as u64 } else { r.pick(I32S) as u32 as u64 }
+            if r.chance(1, 8) {
+                r.next() as u32 as u64
+            } else {
+                r.pick(I32S) as u32 as u64
+            }
         }
         Ty::I64 => {
-            if r.chance(1, 8) { r.next() } else { r.pick(I64S) as u64 }
+            if r.chance(1, 8) {
+                r.next()
+            } else {
+                r.pick(I64S) as u64
+            }
         }
         Ty::F32 => {
-            if r.chance(1, 10) { r.next() as u32 as u64 } else { r.pick(F32S).to_bits() as u64 }
+            if r.chance(1, 10) {
+                r.next() as u32 as u64
+            } else {
+                r.pick(F32S).to_bits() as u64
+            }
         }
         Ty::F64 => {
-            if r.chance(1, 10) { r.next() } else { r.pick(F64S).to_bits() }
+            if r.chance(1, 10) {
+                r.next()
+            } else {
+                r.pick(F64S).to_bits()
+            }
         }
     }
 }
@@ -276,7 +423,15 @@ fn gen_func(m: &mut Module<'_>, me: usize) -> String {
         locals.push(t);
     }
     let budget = m.r.range(10, 70) as i32;
-    let mut f = F { m, me, locals, out: Vec::new(), labels: vec![Label { arity: sig.results.clone(), targetable: true }], budget, reserved: Vec::new() };
+    let mut f = F {
+        m,
+        me,
+        locals,
+        out: Vec::new(),
+        labels: vec![Label { arity: sig.results.clone(), targetable: true }],
+        budget,
+        reserved: Vec::new(),
+    };
     // Fuel: every function entry costs one; at zero the function traps.
     f.op("global.get $fuel");
     f.op("i32.eqz");
@@ -457,7 +612,8 @@ impl<'m, 'a> F<'m, 'a> {
             }
             7 => {
                 // br_if from an enclosing label whose arity is exactly [t]
-                let cands: Vec<usize> = (0..self.labels.len()).filter(|i| self.labels[*i].targetable && self.labels[*i].arity == [t]).collect();
+                let cands: Vec<usize> =
+                    (0..self.labels.len()).filter(|i| self.labels[*i].targetable && self.labels[*i].arity == [t]).collect();
                 if cands.is_empty() {
                     return self.leaf(t);
                 }
@@ -538,7 +694,8 @@ impl<'m, 'a> F<'m, 'a> {
                 self.expr(junk, d1);
                 self.values(&[t, u], d1);
                 self.expr(Ty::I32, d1);
-                let cands: Vec<usize> = (0..self.labels.len()).filter(|i| self.labels[*i].targetable && self.labels[*i].arity == [t, u]).collect();
+                let cands: Vec<usize> =
+                    (0..self.labels.len()).filter(|i| self.labels[*i].targetable && self.labels[*i].arity == [t, u]).collect();
                 let i = self.r().pick(&cands);
                 self.op(format!("br_if {}", self.labels.len() - 1 - i));
                 // not taken: [junk t u] -> [t u]
@@ -609,8 +766,40 @@ impl<'m, 'a> F<'m, 'a> {
 
     fn binop(&mut self, t: Ty) -> String {
         let ops: &[&str] = match t {
-            Ty::I32 => &["i32.add", "i32.sub", "i32.mul", "i32.and", "i32.or", "i32.xor", "i32.shl", "i32.shr_s", "i32.shr_u", "i32.rotl", "i32.rotr", "i32.div_s", "i32.div_u", "i32.rem_s", "i32.rem_u"],
-            Ty::I64 => &["i64.add", "i64.sub", "i64.mul", "i64.and", "i64.or", "i64.xor", "i64.shl", "i64.shr_s", "i64.shr_u", "i64.rotl", "i64.rotr", "i64.div_s", "i64.div_u", "i64.rem_s", "i64.rem_u"],
+            Ty::I32 => &[
+                "i32.add",
+                "i32.sub",
+                "i32.mul",
+                "i32.and",
+                "i32.or",
+                "i32.xor",
+                "i32.shl",
+                "i32.shr_s",
+                "i32.shr_u",
+                "i32.rotl",
+                "i32.rotr",
+                "i32.div_s",
+                "i32.div_u",
+                "i32.rem_s",
+                "i32.rem_u",
+            ],
+            Ty::I64 => &[
+                "i64.add",
+                "i64.sub",
+                "i64.mul",
+                "i64.and",
+                "i64.or",
+                "i64.xor",
+                "i64.shl",
+                "i64.shr_s",
+                "i64.shr_u",
+                "i64.rotl",
+                "i64.rotr",
+                "i64.div_s",
+                "i64.div_u",
+                "i64.rem_s",
+                "i64.rem_u",
+            ],
             Ty::F32 => &["f32.add", "f32.sub", "f32.mul", "f32.div", "f32.min", "f32.max", "f32.copysign"],
             Ty::F64 => &["f64.add", "f64.sub", "f64.mul", "f64.div", "f64.min", "f64.max", "f64.copysign"],
         };
@@ -807,7 +996,15 @@ impl<'m, 'a> F<'m, 'a> {
                 self.op("i64.reinterpret_f64");
             }
             61..=79 => {
-                let o = self.r().pick(&["i64.load", "i64.load8_s", "i64.load8_u", "i64.load16_s", "i64.load16_u", "i64.load32_s", "i64.load32_u"]);
+                let o = self.r().pick(&[
+                    "i64.load",
+                    "i64.load8_s",
+                    "i64.load8_u",
+                    "i64.load16_s",
+                    "i64.load16_u",
+                    "i64.load32_s",
+                    "i64.load32_u",
+                ]);
                 self.addr(d1);
                 let off = self.offset();
                 self.op(format!("{o} offset={off}"));
@@ -988,8 +1185,15 @@ impl<'m, 'a> F<'m, 'a> {
             }
             23..=38 => {
                 let (t, op) = self.r().pick(&[
-                    (Ty::I32, "i32.store"), (Ty::I64, "i64.store"), (Ty::F32, "f32.store"), (Ty::F64, "f64.store"),
-                    (Ty::I32, "i32.store8"), (Ty::I32, "i32.store16"), (Ty::I64, "i64.store8"), (Ty::I64, "i64.store16"), (Ty::I64, "i64.store32"),
+                    (Ty::I32, "i32.store"),
+                    (Ty::I64, "i64.store"),
+                    (Ty::F32, "f32.store"),
+                    (Ty::F64, "f64.store"),
+                    (Ty::I32, "i32.store8"),
+                    (Ty::I32, "i32.store16"),
+                    (Ty::I64, "i64.store8"),
+                    (Ty::I64, "i64.store16"),
+                    (Ty::I64, "i64.store32"),
                 ]);
                 self.addr(d1);
                 self.expr(t, d1);

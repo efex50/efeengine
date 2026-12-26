@@ -61,19 +61,13 @@ impl OpusPacketDecoder {
             return Err(DecodeError::Malformed("bad OpusHead".into()));
         }
         if opus_head[8] >> 4 != 0 {
-            return Err(DecodeError::Unsupported(format!(
-                "OpusHead version {}",
-                opus_head[8]
-            )));
+            return Err(DecodeError::Unsupported(format!("OpusHead version {}", opus_head[8])));
         }
         let channels = opus_head[9];
         let pre_skip = u16::from_le_bytes([opus_head[10], opus_head[11]]);
         let gain = i16::from_le_bytes([opus_head[16], opus_head[17]]);
         if opus_head[18] != 0 {
-            return Err(DecodeError::Unsupported(format!(
-                "Opus channel mapping family {}",
-                opus_head[18]
-            )));
+            return Err(DecodeError::Unsupported(format!("Opus channel mapping family {}", opus_head[18])));
         }
         let layout = match channels {
             1 => Channels::Mono,
@@ -110,14 +104,8 @@ impl PacketCodec for OpusPacketDecoder {
     }
 
     fn decode(&mut self, packet: &[u8], out: &mut Vec<f32>) -> Result<usize, DecodeError> {
-        let frames = self
-            .decoder
-            .decode_float(packet, &mut self.buf, false)
-            .map_err(|e| DecodeError::Codec(e.to_string()))?;
-        let samples = self
-            .buf
-            .get(..frames * usize::from(self.channels))
-            .ok_or_else(|| DecodeError::Codec("frame count".into()))?;
+        let frames = self.decoder.decode_float(packet, &mut self.buf, false).map_err(|e| DecodeError::Codec(e.to_string()))?;
+        let samples = self.buf.get(..frames * usize::from(self.channels)).ok_or_else(|| DecodeError::Codec("frame count".into()))?;
         out.extend_from_slice(samples);
         Ok(frames)
     }

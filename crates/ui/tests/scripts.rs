@@ -227,10 +227,7 @@ fn mod_files(id: &str) -> MemSource {
 
 fn load_mod(t: &mut UiTest, id: &str) -> ModuleId {
     let files = mod_files(id);
-    t.engine
-        .load_input(LoadInput::Folder { label: "m", files: &files, assets: &[] })
-        .unwrap_or_else(|e| panic!("load mod {id}: {e}"))
-        .id()
+    t.engine.load_input(LoadInput::Folder { label: "m", files: &files, assets: &[] }).unwrap_or_else(|e| panic!("load mod {id}: {e}")).id()
 }
 
 fn grant_ui(t: &mut UiTest) {
@@ -353,7 +350,7 @@ fn a_mod_cannot_touch_the_games_widgets_or_forged_handles() {
     assert!(t.resource::<UiScripts>().violations().len() >= 12);
     // the refusal was logged once per function
     let warns = t.engine.scripting().log_lines().filter(|l| l.text.contains("refused")).count();
-    assert!(warns >= 1 && warns <= 4, "{warns}");
+    assert!((1..=4).contains(&warns), "{warns}");
     assert!(errors(&t).is_empty(), "{:?}", errors(&t));
 }
 
@@ -447,7 +444,7 @@ fn modal_layers_limits_and_mount_points() {
     t.resource::<UiScripts>().set_max_nodes(50);
     let r = run_cmd(&mut t, &probe, 7, 0);
     assert_eq!(r, vec![50], "the count stops at the limit");
-    assert_eq!(t.ui().nodes_of(&Owner::module("hudmod")).len(), 50 - 0);
+    assert_eq!(t.ui().nodes_of(&Owner::module("hudmod")).len(), 50);
     assert!(t.resource::<UiScripts>().violations().iter().any(|v| v.function == "text" && v.status == 3));
 }
 
@@ -468,9 +465,7 @@ fn unloading_a_mod_removes_its_widgets() {
 fn a_mod_without_the_ui_grant_does_not_load() {
     let probe = Probe::default();
     let mut t = UiTest::new(engine_setup(&probe));
-    t.engine.set_mod_policy(|_: &ModRequest<'_>| {
-        Ok(Grant { namespaces: vec!["engine.events".into(), "test".into()], ..Grant::default() })
-    });
+    t.engine.set_mod_policy(|_: &ModRequest<'_>| Ok(Grant { namespaces: vec!["engine.events".into(), "test".into()], ..Grant::default() }));
     let files = mod_files("nogrant");
     let err = t.engine.load_input(LoadInput::Folder { label: "m", files: &files, assets: &[] });
     assert!(err.is_err(), "the mod imports ui.* without a grant");
@@ -506,7 +501,26 @@ fn a_game_script_is_trusted_and_finds_any_widget() {
 fn the_ui_api_is_in_the_index() {
     let (t, _) = setup();
     let index = t.engine.api_index();
-    for f in ["layer", "column", "row", "text", "button", "checkbox", "slider", "text_input", "image", "remove", "find", "set_text", "set_value", "set_checked", "set_visible", "set_enabled", "set_class", "set_key"] {
+    for f in [
+        "layer",
+        "column",
+        "row",
+        "text",
+        "button",
+        "checkbox",
+        "slider",
+        "text_input",
+        "image",
+        "remove",
+        "find",
+        "set_text",
+        "set_value",
+        "set_checked",
+        "set_visible",
+        "set_enabled",
+        "set_class",
+        "set_key",
+    ] {
         assert!(index.function("ui", f).is_some(), "ui.{f} is registered");
     }
     assert!(index.namespace("ui").is_some());

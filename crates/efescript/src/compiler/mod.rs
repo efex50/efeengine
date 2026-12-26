@@ -1,10 +1,4 @@
 pub mod ast;
 
-
-
-
-
-#[derive(Debug,Default)]
-pub struct Compiler{
-
-}
+#[derive(Debug, Default)]
+pub struct Compiler {}

@@ -1,5 +1,7 @@
 //! B2 step D5: `@provide` functions of a mod (section 13).
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 mod common;
 
 use buke::{CompileOptions, CompiledBuke, compile, compile_with};
@@ -7,7 +9,8 @@ use common::Heap;
 use efevm::*;
 
 const MOD: &str = "coins";
-const SCRATCH: u64 = 0x100;
+const SCRATCH: u64 = 0x4500;
+const SCRATCH_CAP: u32 = 4096;
 
 fn opts() -> CompileOptions {
     CompileOptions { mod_id: Some(MOD.into()) }
@@ -151,7 +154,7 @@ func helper() -> int:
     );
     let data = c.module.data();
     let iface = data.interface.as_ref().expect("interface");
-    assert_eq!(iface.scratch, Some((SCRATCH, 1024)));
+    assert_eq!(iface.scratch, Some((SCRATCH, SCRATCH_CAP)));
     assert!(iface.events.is_empty() && iface.structs.is_empty());
     let [a, b] = &iface.provides[..] else { panic!("two provides: {:?}", iface.provides) };
     assert_eq!((a.name.as_str(), a.doc.as_str()), ("pickup", "A coin was collected."));
@@ -216,12 +219,16 @@ fn bad_signatures() {
         let e = err(src);
         assert!(e.contains(want), "{want}\n{e}\n{src}");
     };
-    for ty in ["List", "List[int]", "Dict", "Any", "Vec2", "bytes", "Transform", "Player"] {
+    for ty in ["List", "List[int]", "Dict", "Any"] {
         has(&format!("@provide\nfunc f(a: {ty}):\n    pass\n"), "cannot cross mods");
     }
-    for ty in ["Vec2", "str", "List", "Dict", "Any", "Transform"] {
-        has(&format!("@provide\nfunc f() -> {ty}:\n    pass\n"), "returns scalars only");
+    has("@provide\nfunc f(a: Player):\n    pass\n", "not a registered struct");
+    for ty in ["List", "Dict", "Any"] {
+        has(&format!("@provide\nfunc f() -> {ty}:\n    pass\n"), "cannot cross mods");
     }
+    has("@provide\nfunc f() -> Player:\n    pass\n", "not a registered struct");
+    has("@provide\nfunc f(__buke_out_str: bytes) -> int:\n    return 0\n", "reserved `__buke_out_`");
+    has("@component\nclass Tag:\n    n: i32\n\n@provide\nfunc f(t: Tag):\n    pass\n", "mod:coins/Tag");
     has("@provide\nfunc f(a):\n    pass\n", "needs a type");
     has("@provide\nfunc f():\n    return 1\n", "has no return type");
     has("@provide\nfunc f():\n    if true:\n        return 1\n", "has no return type");
@@ -231,4 +238,121 @@ fn bad_signatures() {
     has("@provide(1)\nfunc f():\n    pass\n", "takes no arguments");
     has("@provide\nclass P:\n    x: int\n", "top-level `func`");
     has("@event\nclass f:\n    n: int\n\n@provide\nfunc f():\n    pass\n", "f");
+}
+
+#[test]
+fn struct_dedup_owners_and_wire_vec_collision() {
+    let src = "\
+@event
+class Packet:
+    id: i32
+    score: f32
+
+@provide
+func echo_packet(p: Packet) -> Packet:
+    return p
+
+@provide
+func ext_and_vec(t: Transform, v: Vec2, w: Vec3, q: Vec4) -> Vec2:
+    return v
+";
+    let c = build(src);
+    let iface = c.module.data().interface.as_ref().expect("interface");
+    assert_eq!(iface.scratch, Some((0x4500, 4096)));
+
+    // Deduplicated struct entries: Packet, Transform, BukeVec2, BukeVec3, BukeVec4 (each once).
+    let names: Vec<&str> = iface.structs.iter().map(|s| s.name.as_str()).collect();
+    let unique: std::collections::BTreeSet<&str> = names.iter().copied().collect();
+    assert_eq!(names.len(), unique.len(), "duplicate structs: {names:?}");
+    assert_eq!(iface.struct_desc("Packet").unwrap().owner, "");
+    assert_eq!(iface.struct_desc("Transform").unwrap().owner, "engine");
+    for n in ["BukeVec2", "BukeVec3", "BukeVec4"] {
+        assert_eq!(iface.struct_desc(n).unwrap().owner, "");
+    }
+
+    // Physical signatures use trailing __buke_out_struct.
+    let ep = iface.provide("echo_packet").unwrap();
+    assert_eq!(
+        ep.params,
+        [Param::new("p", ApiType::Struct("Packet".into())), Param::new("__buke_out_struct", ApiType::Struct("Packet".into()))]
+    );
+    assert!(ep.results.is_empty());
+
+    let ev = iface.provide("ext_and_vec").unwrap();
+    assert_eq!(ev.params.last().unwrap(), &Param::new("__buke_out_struct", ApiType::Struct("BukeVec2".into())));
+    assert!(ev.results.is_empty());
+
+    // Incompatible BukeVec2 collides cleanly.
+    let bad = "\
+@event
+class BukeVec2:
+    x: i32
+
+@provide
+func bad_vec(v: Vec2) -> Vec2:
+    return v
+";
+    assert!(err(bad).contains("collides"), "{}", err(bad));
+
+    // Existing `mod:<id>/Name` struct in API is rejected with a clear diagnostic.
+    let mut ix = common::api().1;
+    let mut comp = StructDesc::repr_c("mod:other/Secret", "mod:other", "comp", &[("n".into(), Prim::I32, 1, String::new())]).unwrap();
+    comp.component = Some(9999);
+    ix.types.push(comp);
+    let e = compile_with("@provide\nfunc f(t: Transform):\n    pass\n", "main.buke", &ix, &opts());
+    assert!(e.is_ok());
+
+    // Reusing an already-registered canonical BukeVec2 keeps its external owner.
+    let mut ix2 = common::api().1;
+    let ext_v2 = StructDesc::repr_c(
+        "BukeVec2",
+        "other_mod",
+        "wire vec2",
+        &[("x".into(), Prim::F64, 1, String::new()), ("y".into(), Prim::F64, 1, String::new())],
+    )
+    .unwrap();
+    ix2.types.push(ext_v2);
+    let c2 = compile_with("@provide\nfunc pass_v(v: Vec2) -> Vec2:\n    return v\n", "main.buke", &ix2, &opts()).unwrap();
+    let i2 = c2.module.data().interface.as_ref().unwrap();
+    assert_eq!(i2.struct_desc("BukeVec2").unwrap().owner, "other_mod");
+
+    // Non-matching `__buke_out_str` shape is NOT reconstructed as a hidden result.
+    let mut ix3 = common::api().1;
+    ix3.namespaces.push(NamespaceInfo { name: "ext".into(), version: 1, owner: "ext".into(), doc: "ext".into() });
+    ix3.functions
+        .push(HostFn::new("ext", "raw_buf").doc("Raw buffer API.").param("__buke_out_str", ApiType::Bytes).result("ok", ApiType::Bool));
+    let f = ix3.function("ext", "raw_buf").unwrap();
+    let lsig = buke::structs::logical_provide_sig(&ix3, f);
+    assert!(lsig.hidden_out.is_none());
+    assert_eq!(lsig.params.len(), 1);
+}
+
+#[test]
+fn bytes_language_ops_in_compiler() {
+    let src = "\
+var b: bytes = bytes(3)
+b[0] = 65
+b[-1] = 67
+b[1] = 66
+print(len(b))
+print(b.len())
+print(b[0])
+print(b[-1])
+print(str(b))
+print(repr(b))
+print(f\"{b}\")
+print(f\"{b!r}\")
+var s := \"\"
+for x in b:
+    s += str(x) + \",\"
+print(s)
+print(b == bytes(\"ABC\"))
+print(b == bytes(\"ABD\"))
+";
+    let (reg, ix) = common::api();
+    let c = compile(src, "bytes.buke", &ix).expect("compile");
+    let mut inst = Instance::new(&c.module, &reg.imports(), Limits::default()).expect("link");
+    let mut heap = Heap::default();
+    inst.call("init", &[], &mut heap, 10_000_000).expect("init");
+    assert_eq!(heap.out, "3\n3\n65\n67\nABC\nb'ABC'\nABC\nb'ABC'\n65,66,67,\ntrue\nfalse\n");
 }

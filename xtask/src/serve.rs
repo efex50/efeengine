@@ -1,7 +1,8 @@
 //! Minimal static file server for web builds.
 //!
-//! Every response carries the cross-origin isolation headers (COOP/COEP/CORP)
-//! that SharedArrayBuffer, and therefore wasm threads, need.
+//! Every response carries the cross-origin isolation headers (COOP/COEP, and
+//! Document-Isolation-Policy for a frame) that SharedArrayBuffer, and therefore wasm threads, need,
+//! and allows other sites to embed the game (the same set as `templates/web/_headers`).
 
 use std::fs::File;
 use std::path::{Component, Path, PathBuf};
@@ -14,7 +15,9 @@ use crate::util::{dry_run, step};
 const HEADERS: &[(&str, &str)] = &[
     ("Cross-Origin-Opener-Policy", "same-origin"),
     ("Cross-Origin-Embedder-Policy", "require-corp"),
-    ("Cross-Origin-Resource-Policy", "same-origin"),
+    ("Cross-Origin-Resource-Policy", "cross-origin"),
+    ("Document-Isolation-Policy", "isolate-and-require-corp"),
+    ("Content-Security-Policy", "frame-ancestors *"),
     ("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0"),
 ];
 

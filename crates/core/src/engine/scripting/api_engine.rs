@@ -24,7 +24,11 @@ fn status_of(e: &CompError) -> i32 {
     match e {
         CompError::NoEntity => STALE,
         CompError::Missing(_) => MISSING,
-        CompError::UnknownId(_) | CompError::NotComponent(_) | CompError::Unregistered(_) | CompError::NotDynamic(_) | CompError::NoField { .. } => UNKNOWN_ID,
+        CompError::UnknownId(_)
+        | CompError::NotComponent(_)
+        | CompError::Unregistered(_)
+        | CompError::NotDynamic(_)
+        | CompError::NoField { .. } => UNKNOWN_ID,
         CompError::WrongSize { .. } => WRONG_SIZE,
     }
 }
@@ -44,7 +48,10 @@ fn read_name(c: &Caller<'_, ScriptHost>, s: GuestSlice) -> Result<String, Trap> 
 
 pub(crate) fn register_engine_api(r: &mut HostRegistry<ScriptHost>) -> Result<(), RegistryError> {
     for (ns, doc) in [
-        ("engine.world", "Entities and their components. Entity handles are u64 values; a stale or forged handle gives status 1, never a crash."),
+        (
+            "engine.world",
+            "Entities and their components. Entity handles are u64 values; a stale or forged handle gives status 1, never a crash.",
+        ),
         ("engine.input", "Keyboard and mouse state of the current frame."),
         ("engine.time", "Frame timing."),
         ("engine.log", "Write to the engine log."),
@@ -60,7 +67,12 @@ pub(crate) fn register_engine_api(r: &mut HostRegistry<ScriptHost>) -> Result<()
     r.define_namespace("engine.events", 2, OWNER, "Typed script events. A module lists the events it sends or reads in its events section (an event's id is its index there); `send`, `count` and `read` take that id, and the payload is the event's registered struct. Events sent in one frame are readable during the next.")?;
     r.define_namespace("engine.script", 1, OWNER, "Per-entity scripts. The `Script` component is Rust-only, so this is how a script attaches one of its own entry functions to an entity.")?;
     r.define_namespace("engine.random", 1, OWNER, "Pseudo-random numbers (xorshift64*), one stream per module. Not for security. The stream starts the same every run; `seed` changes it.")?;
-    r.define_namespace("engine.math", 1, OWNER, "Math the instruction set lacks (it has sqrt, abs, floor and friends, but no trigonometry).")?;
+    r.define_namespace(
+        "engine.math",
+        1,
+        OWNER,
+        "Math the instruction set lacks (it has sqrt, abs, floor and friends, but no trigonometry).",
+    )?;
     world_api(r)?;
     script_api(r)?;
     random_api(r)?;
@@ -268,7 +280,7 @@ fn world_api(r: &mut HostRegistry<ScriptHost>) -> Result<(), RegistryError> {
             if cap > 0 {
                 let need = (cap as u64).checked_mul(8).ok_or(Trap::OutOfBounds)?;
                 match out.checked_add(need) {
-                    Some(end) if out <= i64::MAX as u64 && end <= c.memory().len() => {}
+                    Some(end) if i64::try_from(out).is_ok() && end <= c.memory().len() => {}
                     _ => return Err(Trap::OutOfBounds),
                 }
             }
@@ -280,7 +292,7 @@ fn world_api(r: &mut HostRegistry<ScriptHost>) -> Result<(), RegistryError> {
                 };
                 let cap = usize::try_from(cap).unwrap_or(0);
                 let mut v: Vec<u8> = Vec::new();
-                for er in h.world().iter() {
+                for er in h.world() {
                     if v.len() / 8 >= cap {
                         break;
                     }
@@ -343,19 +355,13 @@ fn script_api(r: &mut HostRegistry<ScriptHost>) -> Result<(), RegistryError> {
 
 fn random_api(r: &mut HostRegistry<ScriptHost>) -> Result<(), RegistryError> {
     const NS: &str = "engine.random";
+    r.register(HostFn::new(NS, "f32").doc("A pseudo-random number in `0.0 <= x < 1.0`.").result("x", T::F32), |c, _a, res| {
+        let bits = c.host().next_random() >> 40; // 24 bits: exact in an f32
+        res.set_f32(0, bits as f32 / (1u32 << 24) as f32)?;
+        Ok(HostOk::Continue)
+    })?;
     r.register(
-        HostFn::new(NS, "f32").doc("A pseudo-random number in `0.0 <= x < 1.0`.").result("x", T::F32),
-        |c, _a, res| {
-            let bits = c.host().next_random() >> 40; // 24 bits: exact in an f32
-            res.set_f32(0, bits as f32 / (1u32 << 24) as f32)?;
-            Ok(HostOk::Continue)
-        },
-    )?;
-    r.register(
-        HostFn::new(NS, "range")
-            .doc("A pseudo-random integer in `0 <= x < n` (0 when `n <= 0`).")
-            .param("n", T::I64)
-            .result("x", T::I64),
+        HostFn::new(NS, "range").doc("A pseudo-random integer in `0 <= x < n` (0 when `n <= 0`).").param("n", T::I64).result("x", T::I64),
         |c, a, res| {
             let n = a.i64(0)?;
             let x = if n <= 0 { 0 } else { (c.host().next_random() % n as u64) as i64 };
@@ -376,20 +382,14 @@ fn random_api(r: &mut HostRegistry<ScriptHost>) -> Result<(), RegistryError> {
 
 fn math_api(r: &mut HostRegistry<ScriptHost>) -> Result<(), RegistryError> {
     const NS: &str = "engine.math";
-    r.register(
-        HostFn::new(NS, "sin").doc("Sine of `x` (radians).").param("x", T::F32).result("y", T::F32),
-        |_c, a, res| {
-            res.set_f32(0, a.f32(0)?.sin())?;
-            Ok(HostOk::Continue)
-        },
-    )?;
-    r.register(
-        HostFn::new(NS, "cos").doc("Cosine of `x` (radians).").param("x", T::F32).result("y", T::F32),
-        |_c, a, res| {
-            res.set_f32(0, a.f32(0)?.cos())?;
-            Ok(HostOk::Continue)
-        },
-    )?;
+    r.register(HostFn::new(NS, "sin").doc("Sine of `x` (radians).").param("x", T::F32).result("y", T::F32), |_c, a, res| {
+        res.set_f32(0, a.f32(0)?.sin())?;
+        Ok(HostOk::Continue)
+    })?;
+    r.register(HostFn::new(NS, "cos").doc("Cosine of `x` (radians).").param("x", T::F32).result("y", T::F32), |_c, a, res| {
+        res.set_f32(0, a.f32(0)?.cos())?;
+        Ok(HostOk::Continue)
+    })?;
     r.register(
         HostFn::new(NS, "atan2")
             .doc("The angle in radians of the vector (`x`, `y`), in `-pi ..= pi`.")
@@ -408,10 +408,7 @@ fn input_api(r: &mut HostRegistry<ScriptHost>) -> Result<(), RegistryError> {
     const NS: &str = "engine.input";
     const NAMES: &str = "Keys are named like the engine's KeyCode variants, ignoring case: A..Z, Key0..Key9 (or \"0\"..\"9\"), F1..F24, Up, Down, Left, Right, Space, Enter, Escape, Tab, Backspace, LShift, RShift, LCtrl, RCtrl, LAlt, RAlt, Numpad0..Numpad9, Minus, Equal, Comma, Period, ...; an unknown name is never down.";
     r.register(
-        HostFn::new(NS, "key_down")
-            .doc(format!("1 while the key `name` is held. {NAMES}"))
-            .param("name", T::Str)
-            .result("down", T::Bool),
+        HostFn::new(NS, "key_down").doc(format!("1 while the key `name` is held. {NAMES}")).param("name", T::Str).result("down", T::Bool),
         |c, a, res| {
             let name = read_name(c, a.str(0)?)?;
             let v = KeyCode::from_name(&name).is_some_and(|k| c.host().input().pressed(k));
@@ -444,18 +441,14 @@ fn input_api(r: &mut HostRegistry<ScriptHost>) -> Result<(), RegistryError> {
         },
     )?;
     r.register(
-        HostFn::new(NS, "mouse_x")
-            .doc("Mouse x position in window pixels (0 if the pointer has not been seen).")
-            .result("x", T::F32),
+        HostFn::new(NS, "mouse_x").doc("Mouse x position in window pixels (0 if the pointer has not been seen).").result("x", T::F32),
         |c, _a, res| {
             res.set_f32(0, c.host().input().mouse_pos().map_or(0.0, |p| p.0))?;
             Ok(HostOk::Continue)
         },
     )?;
     r.register(
-        HostFn::new(NS, "mouse_y")
-            .doc("Mouse y position in window pixels (0 if the pointer has not been seen).")
-            .result("y", T::F32),
+        HostFn::new(NS, "mouse_y").doc("Mouse y position in window pixels (0 if the pointer has not been seen).").result("y", T::F32),
         |c, _a, res| {
             res.set_f32(0, c.host().input().mouse_pos().map_or(0.0, |p| p.1))?;
             Ok(HostOk::Continue)
@@ -485,34 +478,22 @@ fn input_api(r: &mut HostRegistry<ScriptHost>) -> Result<(), RegistryError> {
 
 fn time_api(r: &mut HostRegistry<ScriptHost>) -> Result<(), RegistryError> {
     const NS: &str = "engine.time";
-    r.register(
-        HostFn::new(NS, "delta").doc("Seconds since the previous frame.").result("seconds", T::F32),
-        |c, _a, res| {
-            res.set_f32(0, c.host().time().delta())?;
-            Ok(HostOk::Continue)
-        },
-    )?;
-    r.register(
-        HostFn::new(NS, "elapsed").doc("Seconds since the engine started.").result("seconds", T::F64),
-        |c, _a, res| {
-            res.set_f64(0, c.host().time().elapsed())?;
-            Ok(HostOk::Continue)
-        },
-    )?;
-    r.register(
-        HostFn::new(NS, "frame").doc("Number of frames run so far.").result("frame", T::I64),
-        |c, _a, res| {
-            res.set_i64(0, c.host().time().frame() as i64)?;
-            Ok(HostOk::Continue)
-        },
-    )?;
-    r.register(
-        HostFn::new(NS, "fixed_delta").doc("Length of a fixed update step in seconds.").result("seconds", T::F32),
-        |c, _a, res| {
-            res.set_f32(0, c.host().time().fixed_delta())?;
-            Ok(HostOk::Continue)
-        },
-    )?;
+    r.register(HostFn::new(NS, "delta").doc("Seconds since the previous frame.").result("seconds", T::F32), |c, _a, res| {
+        res.set_f32(0, c.host().time().delta())?;
+        Ok(HostOk::Continue)
+    })?;
+    r.register(HostFn::new(NS, "elapsed").doc("Seconds since the engine started.").result("seconds", T::F64), |c, _a, res| {
+        res.set_f64(0, c.host().time().elapsed())?;
+        Ok(HostOk::Continue)
+    })?;
+    r.register(HostFn::new(NS, "frame").doc("Number of frames run so far.").result("frame", T::I64), |c, _a, res| {
+        res.set_i64(0, c.host().time().frame() as i64)?;
+        Ok(HostOk::Continue)
+    })?;
+    r.register(HostFn::new(NS, "fixed_delta").doc("Length of a fixed update step in seconds.").result("seconds", T::F32), |c, _a, res| {
+        res.set_f32(0, c.host().time().fixed_delta())?;
+        Ok(HostOk::Continue)
+    })?;
     Ok(())
 }
 
@@ -520,10 +501,7 @@ fn time_api(r: &mut HostRegistry<ScriptHost>) -> Result<(), RegistryError> {
 /// outside the list traps with a message naming the module and the id.
 fn event_of(c: &mut Caller<'_, ScriptHost>, func: &str, ev: i32) -> Result<EventRef, Trap> {
     let h = c.host();
-    let slot = h
-        .current
-        .and_then(|id| h.slot(id))
-        .ok_or_else(|| Trap::Host(format!("engine.events.{func}: no module is running")))?;
+    let slot = h.current.and_then(|id| h.slot(id)).ok_or_else(|| Trap::Host(format!("engine.events.{func}: no module is running")))?;
     let events = &slot.module.data().events;
     usize::try_from(ev).ok().and_then(|i| events.get(i)).cloned().ok_or_else(|| {
         Trap::Host(format!(

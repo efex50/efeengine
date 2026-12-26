@@ -31,10 +31,20 @@ pub fn registry(ix: &ApiIndex) -> HostRegistry<Mock> {
                 Ok(HostOk::Continue)
             }
         };
-        r.register(HostFn::new("engine.events", "send").doc("Send.").param("ev", ApiType::I32).param("payload", ApiType::Ptr), log("send")).unwrap();
-        r.register(HostFn::new("engine.events", "count").doc("Count.").param("ev", ApiType::I32).result("count", ApiType::I32), log("count")).unwrap();
+        r.register(HostFn::new("engine.events", "send").doc("Send.").param("ev", ApiType::I32).param("payload", ApiType::Ptr), log("send"))
+            .unwrap();
         r.register(
-            HostFn::new("engine.events", "read").doc("Read.").param("ev", ApiType::I32).param("index", ApiType::I32).param("out", ApiType::Ptr).result("status", ApiType::I32),
+            HostFn::new("engine.events", "count").doc("Count.").param("ev", ApiType::I32).result("count", ApiType::I32),
+            log("count"),
+        )
+        .unwrap();
+        r.register(
+            HostFn::new("engine.events", "read")
+                .doc("Read.")
+                .param("ev", ApiType::I32)
+                .param("index", ApiType::I32)
+                .param("out", ApiType::Ptr)
+                .result("status", ApiType::I32),
             log("read"),
         )
         .unwrap();

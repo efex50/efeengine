@@ -106,10 +106,7 @@ fn build_then_run_and_dis_round_trip() {
     assert_eq!(from_source.status.code(), Some(0));
     assert_eq!(from_module.status.code(), Some(0));
     assert_eq!(from_module.stdout, from_source.stdout);
-    assert_eq!(
-        stdout(&from_module),
-        "sum(100)=5050\nfactorial(10)=3628800\nfibonacci(20)=6765\n"
-    );
+    assert_eq!(stdout(&from_module), "sum(100)=5050\nfactorial(10)=3628800\nfibonacci(20)=6765\n");
 
     // dis prints a disassembly to stdout
     let o = efescript(&["dis", s(&efvm)]);

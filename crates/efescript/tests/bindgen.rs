@@ -19,7 +19,12 @@ fn check_golden(name: &str, got: &str) {
     }
     let want = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e} (EFE_BLESS=1 creates it)", path.display()));
     if want != got {
-        let at = want.lines().zip(got.lines()).position(|(a, b)| a != b).map(|i| i + 1).unwrap_or(want.lines().count().min(got.lines().count()) + 1);
+        let at = want
+            .lines()
+            .zip(got.lines())
+            .position(|(a, b)| a != b)
+            .map(|i| i + 1)
+            .unwrap_or(want.lines().count().min(got.lines().count()) + 1);
         panic!("{name} differs from the generator output at line {at}; review the change, then EFE_BLESS=1 to update");
     }
 }
@@ -187,19 +192,32 @@ fn c_provide_records_match_the_format() {
     let inc = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../efe-guest/include");
     let o = Command::new("gcc")
         .args(["-std=gnu11", "-Wall", "-Wno-attributes", "-c"])
-        .arg("-I").arg(&inc).arg("-I").arg(fixture("."))
-        .arg(fixture("guest_c/mod.c")).arg("-o").arg(&obj)
-        .output().unwrap();
+        .arg("-I")
+        .arg(&inc)
+        .arg("-I")
+        .arg(fixture("."))
+        .arg(fixture("guest_c/mod.c"))
+        .arg("-o")
+        .arg(&obj)
+        .output()
+        .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let dump = |section: &str| {
         let out = dir.join(format!("{section}.bin"));
-        let o = Command::new("objcopy").args(["-O", "binary", &format!("--only-section=.custom_section.{section}")]).arg(&obj).arg(&out).output().unwrap();
+        let o = Command::new("objcopy")
+            .args(["-O", "binary", &format!("--only-section=.custom_section.{section}")])
+            .arg(&obj)
+            .arg(&out)
+            .output()
+            .unwrap();
         assert!(o.status.success());
         std::fs::read(&out).unwrap()
     };
     let recs = decode_provide(&dump("efe.provide")).expect("records decode");
     assert_records(&recs);
-    assert!(recs.iter().any(|r| matches!(r, Rec::Func { name, params, results, .. } if name == "noop" && params.is_empty() && results.is_empty())));
+    assert!(recs
+        .iter()
+        .any(|r| matches!(r, Rec::Func { name, params, results, .. } if name == "noop" && params.is_empty() && results.is_empty())));
     assert_eq!(dump("efe.api"), fixture_index().hash().to_le_bytes());
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -6,9 +6,7 @@
 //! `Finished` as usual, never both). [`Videos::skip`](crate::Videos::skip) does the same without
 //! any input, for an on-screen "Skip" button or a script.
 
-use efeengine_core::input::{
-    ElementState, GamepadButton, GamepadState, InputEventKind, InputState, KeyCode, TouchPhase,
-};
+use efeengine_core::input::{ElementState, GamepadButton, GamepadState, InputEventKind, InputState, KeyCode, TouchPhase};
 
 /// Skip rules of one cutscene. [`Cutscene::new`] allows skipping with any key, mouse button,
 /// touch or gamepad button once the clip has played `min_secs` (0 by default).

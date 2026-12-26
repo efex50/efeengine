@@ -19,8 +19,8 @@ use crate::query::QueryCache;
 use crate::query::{assert_borrow, assert_distinct, CachedQuery};
 use crate::tick::{ComponentTicks, QueryTicks, Tick, CHECK_TICK_THRESHOLD};
 use crate::{
-    Bundle, ColumnBatch, ComponentRef, DynamicBundle, Entity, EntityRef, Fetch, MissingComponent,
-    NoSuchEntity, Query, QueryBorrow, QueryMut, QueryOne, TakenEntity, View, ViewBorrow,
+    Bundle, ColumnBatch, ComponentRef, DynamicBundle, Entity, EntityRef, Fetch, MissingComponent, NoSuchEntity, Query, QueryBorrow,
+    QueryMut, QueryOne, TakenEntity, View, ViewBorrow,
 };
 
 /// An unordered collection of entities, each having any number of distinctly typed components
@@ -157,9 +157,7 @@ impl World {
 
         let loc = self.entities.alloc_at(handle);
         if let Some(loc) = loc {
-            if let Some(moved) = unsafe {
-                self.archetypes.archetypes[loc.archetype as usize].remove(loc.index, true)
-            } {
+            if let Some(moved) = unsafe { self.archetypes.archetypes[loc.archetype as usize].remove(loc.index, true) } {
                 self.entities.meta[moved as usize].location.index = loc.index;
             }
         }
@@ -171,9 +169,10 @@ impl World {
         let archetype_id = match components.key() {
             Some(k) => {
                 let archetypes = &mut self.archetypes;
-                *self.bundle_to_archetype.entry(k).or_insert_with(|| {
-                    components.with_ids(|ids| archetypes.get(ids, || components.type_info()))
-                })
+                *self
+                    .bundle_to_archetype
+                    .entry(k)
+                    .or_insert_with(|| components.with_ids(|ids| archetypes.get(ids, || components.type_info())))
             }
             None => components.with_ids(|ids| self.archetypes.get(ids, || components.type_info())),
         };
@@ -185,10 +184,7 @@ impl World {
             components.put(|ptr, ty| {
                 archetype.put_raw(ptr, ty.id(), ty.layout().size(), index);
             });
-            self.entities.meta[entity.id as usize].location = Location {
-                archetype: archetype_id,
-                index,
-            };
+            self.entities.meta[entity.id as usize].location = Location { archetype: archetype_id, index };
         }
     }
 
@@ -217,9 +213,7 @@ impl World {
 
         let iter = iter.into_iter();
         let (lower, upper) = iter.size_hint();
-        let archetype_id = self.reserve_inner::<I::Item>(
-            u32::try_from(upper.unwrap_or(lower)).expect("iterator too large"),
-        );
+        let archetype_id = self.reserve_inner::<I::Item>(u32::try_from(upper.unwrap_or(lower)).expect("iterator too large"));
 
         SpawnBatchIter {
             inner: iter,
@@ -255,11 +249,7 @@ impl World {
         }
 
         // Return iterator over new IDs
-        SpawnColumnBatchIter {
-            pending_end: id_alloc.pending_end,
-            id_alloc,
-            entities: &mut self.entities,
-        }
+        SpawnColumnBatchIter { pending_end: id_alloc.pending_end, id_alloc, entities: &mut self.entities }
     }
 
     /// Hybrid of [`spawn_column_batch`](Self::spawn_column_batch) and [`spawn_at`](Self::spawn_at)
@@ -279,9 +269,7 @@ impl World {
             let loc = self.entities.alloc_at(handle);
             if let Some(loc) = loc {
                 if loc.archetype != u32::MAX {
-                    if let Some(moved) = unsafe {
-                        self.archetypes.archetypes[loc.archetype as usize].remove(loc.index, true)
-                    } {
+                    if let Some(moved) = unsafe { self.archetypes.archetypes[loc.archetype as usize].remove(loc.index, true) } {
                         self.entities.meta[moved as usize].location.index = loc.index;
                     }
                 }
@@ -295,11 +283,7 @@ impl World {
         // Fix up entity IDs and drop duplicates, working backwards so we can remove duplicate
         // entities we just inserted
         let archetype = &mut self.archetypes.archetypes[archetype_id as usize];
-        for (&handle, index) in handles
-            .iter()
-            .zip(base as usize..base as usize + handles.len())
-            .rev()
-        {
+        for (&handle, index) in handles.iter().zip(base as usize..base as usize + handles.len()).rev() {
             if self.entities.meta[handle.id() as usize].location.archetype != u32::MAX {
                 // This entity ID was already assigned
                 unsafe {
@@ -311,10 +295,7 @@ impl World {
             }
 
             archetype.set_entity_id(index, handle.id());
-            self.entities.meta[handle.id() as usize].location = Location {
-                archetype: archetype_id,
-                index: index as u32,
-            };
+            self.entities.meta[handle.id() as usize].location = Location { archetype: archetype_id, index: index as u32 };
         }
     }
 
@@ -345,9 +326,7 @@ impl World {
     pub fn despawn(&mut self, entity: Entity) -> Result<(), NoSuchEntity> {
         self.flush();
         let loc = self.entities.free(entity)?;
-        if let Some(moved) =
-            unsafe { self.archetypes.archetypes[loc.archetype as usize].remove(loc.index, true) }
-        {
+        if let Some(moved) = unsafe { self.archetypes.archetypes[loc.archetype as usize].remove(loc.index, true) } {
             self.entities.meta[moved as usize].location.index = loc.index;
         }
         Ok(())
@@ -366,11 +345,7 @@ impl World {
         let archetype_id = *self
             .bundle_to_archetype
             .entry(TypeId::of::<T>())
-            .or_insert_with(|| {
-                T::with_static_ids(|ids| {
-                    archetypes.get(ids, || T::with_static_type_info(|info| info.to_vec()))
-                })
-            });
+            .or_insert_with(|| T::with_static_ids(|ids| archetypes.get(ids, || T::with_static_type_info(|info| info.to_vec()))));
 
         self.archetypes.archetypes[archetype_id as usize].reserve(additional);
         archetype_id
@@ -471,10 +446,7 @@ impl World {
 
     /// The tick window used by queries that were not given one explicitly
     pub(crate) fn default_ticks(&self) -> QueryTicks {
-        QueryTicks {
-            last_run: Tick::new(0),
-            this_run: self.change_tick,
-        }
+        QueryTicks { last_run: Tick::new(0), this_run: self.change_tick }
     }
 
     /// The world's current change tick
@@ -548,16 +520,10 @@ impl World {
     ///
     /// `Ok(None)` means the entity has the component but it is not tracked. Panics if the column
     /// is currently uniquely borrowed.
-    pub fn component_ticks(
-        &self,
-        entity: Entity,
-        id: ComponentId,
-    ) -> Result<Option<ComponentTicks>, ComponentError> {
+    pub fn component_ticks(&self, entity: Entity, id: ComponentId) -> Result<Option<ComponentTicks>, ComponentError> {
         let loc = self.entities.get(entity)?;
         let archetype = &self.archetypes.archetypes[loc.archetype as usize];
-        let state = archetype
-            .state_of(id)
-            .ok_or_else(MissingComponent::unnamed)?;
+        let state = archetype.state_of(id).ok_or_else(MissingComponent::unnamed)?;
         // Hold a shared borrow so a concurrent unique borrow (which may stamp ticks) cannot race.
         // SAFETY: `state` is a valid column index, released below.
         unsafe { archetype.borrow_raw(state) };
@@ -572,28 +538,16 @@ impl World {
     /// world's current tick
     ///
     /// Untracked components report `true`.
-    pub fn is_changed<T: Component>(
-        &self,
-        entity: Entity,
-        since: Tick,
-    ) -> Result<bool, ComponentError> {
-        Ok(self
-            .component_ticks(entity, ComponentId::of::<T>())?
-            .map_or(true, |t| t.changed.is_newer_than(since, self.change_tick)))
+    pub fn is_changed<T: Component>(&self, entity: Entity, since: Tick) -> Result<bool, ComponentError> {
+        Ok(self.component_ticks(entity, ComponentId::of::<T>())?.map_or(true, |t| t.changed.is_newer_than(since, self.change_tick)))
     }
 
     /// Whether `entity`'s `T` component was added after `since`, judged at the world's current
     /// tick
     ///
     /// Untracked components report `true`.
-    pub fn is_added<T: Component>(
-        &self,
-        entity: Entity,
-        since: Tick,
-    ) -> Result<bool, ComponentError> {
-        Ok(self
-            .component_ticks(entity, ComponentId::of::<T>())?
-            .map_or(true, |t| t.added.is_newer_than(since, self.change_tick)))
+    pub fn is_added<T: Component>(&self, entity: Entity, since: Tick) -> Result<bool, ComponentError> {
+        Ok(self.component_ticks(entity, ComponentId::of::<T>())?.map_or(true, |t| t.added.is_newer_than(since, self.change_tick)))
     }
 
     pub(crate) fn memo(&self) -> (u64, u32) {
@@ -641,14 +595,7 @@ impl World {
         let Ok(loc) = self.entities.get(entity) else {
             return QueryOne::default();
         };
-        unsafe {
-            QueryOne::new(
-                &self.entities.meta,
-                &self.archetypes.archetypes[loc.archetype as usize],
-                loc.index,
-                self.change_tick,
-            )
-        }
+        unsafe { QueryOne::new(&self.entities.meta, &self.archetypes.archetypes[loc.archetype as usize], loc.index, self.change_tick) }
     }
 
     /// Query a single entity in a uniquely borrowed world
@@ -656,10 +603,7 @@ impl World {
     /// Like [`query_one`](Self::query_one), but faster because dynamic borrow checks can be
     /// skipped. Note that, unlike [`query_one`](Self::query_one), on success this returns the
     /// query's results directly.
-    pub fn query_one_mut<Q: Query>(
-        &mut self,
-        entity: Entity,
-    ) -> Result<Q::Item<'_>, QueryOneError> {
+    pub fn query_one_mut<Q: Query>(&mut self, entity: Entity) -> Result<Q::Item<'_>, QueryOneError> {
         assert_borrow::<Q>();
         let ticks = self.default_ticks();
 
@@ -681,10 +625,7 @@ impl World {
     /// Like [`query_one_mut`](Self::query_one_mut), but for multiple entities, which would
     /// otherwise be forbidden by the unique borrow. Panics if the same entity occurs more than
     /// once.
-    pub fn query_disjoint_mut<Q: Query, const N: usize>(
-        &mut self,
-        entities: [Entity; N],
-    ) -> [Result<Q::Item<'_>, QueryOneError>; N] {
+    pub fn query_disjoint_mut<Q: Query, const N: usize>(&mut self, entities: [Entity; N]) -> [Result<Q::Item<'_>, QueryOneError>; N] {
         assert_borrow::<Q>();
         assert_distinct(&entities);
         let ticks = self.default_ticks();
@@ -707,36 +648,19 @@ impl World {
 
     #[doc(hidden)]
     #[deprecated(since = "0.11.0", note = "renamed to `query_disjoint_mut`")]
-    pub fn query_many_mut<Q: Query, const N: usize>(
-        &mut self,
-        entities: [Entity; N],
-    ) -> [Result<Q::Item<'_>, QueryOneError>; N] {
+    pub fn query_many_mut<Q: Query, const N: usize>(&mut self, entities: [Entity; N]) -> [Result<Q::Item<'_>, QueryOneError>; N] {
         self.query_disjoint_mut::<Q, _>(entities)
     }
 
     /// Short-hand for [`entity`](Self::entity) followed by [`EntityRef::get`]
-    pub fn get<'a, T: ComponentRef<'a>>(
-        &'a self,
-        entity: Entity,
-    ) -> Result<T::Ref, ComponentError> {
-        Ok(self
-            .entity(entity)?
-            .get::<T>()
-            .ok_or_else(MissingComponent::new::<T::Component>)?)
+    pub fn get<'a, T: ComponentRef<'a>>(&'a self, entity: Entity) -> Result<T::Ref, ComponentError> {
+        Ok(self.entity(entity)?.get::<T>().ok_or_else(MissingComponent::new::<T::Component>)?)
     }
 
     /// Like [`get`](Self::get), but a unique borrow of a tracked component stamps `now` instead of
     /// the world's change tick
-    pub fn get_at<'a, T: ComponentRef<'a>>(
-        &'a self,
-        entity: Entity,
-        now: Tick,
-    ) -> Result<T::Ref, ComponentError> {
-        Ok(self
-            .entity(entity)?
-            .with_tick(now)
-            .get::<T>()
-            .ok_or_else(MissingComponent::new::<T::Component>)?)
+    pub fn get_at<'a, T: ComponentRef<'a>>(&'a self, entity: Entity, now: Tick) -> Result<T::Ref, ComponentError> {
+        Ok(self.entity(entity)?.with_tick(now).get::<T>().ok_or_else(MissingComponent::new::<T::Component>)?)
     }
 
     /// Short-hand for [`entity`](Self::entity) followed by [`EntityRef::satisfies`]
@@ -751,14 +675,7 @@ impl World {
     /// Does not immediately borrow any component.
     pub fn entity(&self, entity: Entity) -> Result<EntityRef<'_>, NoSuchEntity> {
         let loc = self.entities.get(entity)?;
-        unsafe {
-            Ok(EntityRef::new(
-                &self.entities.meta,
-                &self.archetypes.archetypes[loc.archetype as usize],
-                loc.index,
-                self.change_tick,
-            ))
-        }
+        unsafe { Ok(EntityRef::new(&self.entities.meta, &self.archetypes.archetypes[loc.archetype as usize], loc.index, self.change_tick)) }
     }
 
     /// Given an id obtained from [`Entity::id`], reconstruct the still-live [`Entity`].
@@ -807,11 +724,7 @@ impl World {
     /// assert_eq!(*world.get::<&i32>(e).unwrap(), 456);
     /// assert_eq!(*world.get::<&bool>(e).unwrap(), true);
     /// ```
-    pub fn insert(
-        &mut self,
-        entity: Entity,
-        components: impl DynamicBundle,
-    ) -> Result<(), NoSuchEntity> {
+    pub fn insert(&mut self, entity: Entity, components: impl DynamicBundle) -> Result<(), NoSuchEntity> {
         self.check_dynamic_bundle(&components);
         self.flush();
 
@@ -825,13 +738,7 @@ impl World {
     /// Note that `graph_origin` is always equal to `loc.archetype` during insertion. Only for exchange, `graph_origin` identifies
     /// the intermediate archetype which would be reached after removal and before insertion even though
     /// the actual component data still resides in `loc.archetype`.
-    fn insert_inner(
-        &mut self,
-        entity: Entity,
-        components: impl DynamicBundle,
-        graph_origin: u32,
-        loc: Location,
-    ) {
+    fn insert_inner(&mut self, entity: Entity, components: impl DynamicBundle, graph_origin: u32, loc: Location) {
         /// Guard object to ensure that we finish creating the new entity, and cleaning up the old
         /// one, even if a component's drop panics
         struct Guard<'a, T: DynamicBundle> {
@@ -870,34 +777,19 @@ impl World {
                     return;
                 }
 
-                let (source_arch, target_arch) = index2(
-                    &mut self.archetypes.archetypes,
-                    self.loc.archetype as usize,
-                    self.target.index as usize,
-                );
+                let (source_arch, target_arch) =
+                    index2(&mut self.archetypes.archetypes, self.loc.archetype as usize, self.target.index as usize);
 
                 unsafe {
                     // Move the new components
                     self.components.take().unwrap().put(|ptr, ty| {
-                        target_arch.put_raw(
-                            ptr,
-                            ty.id(),
-                            ty.layout().size(),
-                            self.target_index,
-                        );
+                        target_arch.put_raw(ptr, ty.id(), ty.layout().size(), self.target_index);
                     });
 
                     // Move the components we're keeping
                     for &ty in &self.target.retained {
-                        let src = source_arch
-                            .get_ptr(ty.id(), ty.layout().size(), self.loc.index)
-                            .unwrap();
-                        target_arch.put_raw(
-                            src.as_ptr(),
-                            ty.id(),
-                            ty.layout().size(),
-                            self.target_index,
-                        )
+                        let src = source_arch.get_ptr(ty.id(), ty.layout().size(), self.loc.index).unwrap();
+                        target_arch.put_raw(src.as_ptr(), ty.id(), ty.layout().size(), self.target_index)
                     }
 
                     // Ticks: `allocate` stamped the new row as all-new. Kept components carry
@@ -951,8 +843,7 @@ impl World {
         let mut target_index = 0;
         if target.index != loc.archetype {
             // Allocate storage in the archetype and update the entity's location to address it
-            target_index =
-                unsafe { self.archetypes.archetypes[target.index as usize].allocate(entity.id, now) };
+            target_index = unsafe { self.archetypes.archetypes[target.index as usize].allocate(entity.id, now) };
             let meta = &mut self.entities.meta[entity.id as usize];
             meta.location.archetype = target.index;
             meta.location.index = target_index;
@@ -972,9 +863,7 @@ impl World {
         unsafe {
             // Drop the components we're overwriting
             for &ty in &target.replaced {
-                let ptr = source_arch
-                    .get_ptr(ty.id(), ty.layout().size(), loc.index)
-                    .unwrap();
+                let ptr = source_arch.get_ptr(ty.id(), ty.layout().size(), loc.index).unwrap();
                 ty.drop(ptr.as_ptr());
             }
         }
@@ -983,11 +872,7 @@ impl World {
     /// Add `component` to `entity`
     ///
     /// See [`insert`](Self::insert).
-    pub fn insert_one(
-        &mut self,
-        entity: Entity,
-        component: impl Component,
-    ) -> Result<(), NoSuchEntity> {
+    pub fn insert_one(&mut self, entity: Entity, component: impl Component) -> Result<(), NoSuchEntity> {
         self.insert(entity, (component,))
     }
 
@@ -1019,36 +904,22 @@ impl World {
         let source_arch = &self.archetypes.archetypes[loc.archetype as usize];
 
         // Move out of the source archetype, or bail out if a component is missing
-        let bundle = unsafe {
-            T::get(|ty| source_arch.get_ptr(ty.id(), ty.layout().size(), old_index))?
-        };
+        let bundle = unsafe { T::get(|ty| source_arch.get_ptr(ty.id(), ty.layout().size(), old_index))? };
 
         // Find the target archetype ID
-        let target =
-            Self::remove_target::<T>(&mut self.archetypes, &mut self.remove_edges, loc.archetype);
+        let target = Self::remove_target::<T>(&mut self.archetypes, &mut self.remove_edges, loc.archetype);
 
         // Store components to the target archetype and update metadata
         if loc.archetype != target {
             // If we actually removed any components, the entity needs to be moved into a new archetype
-            let (source_arch, target_arch) = index2(
-                &mut self.archetypes.archetypes,
-                loc.archetype as usize,
-                target as usize,
-            );
+            let (source_arch, target_arch) = index2(&mut self.archetypes.archetypes, loc.archetype as usize, target as usize);
             let target_index = unsafe { target_arch.allocate(entity.id, self.change_tick) };
             loc.archetype = target;
             loc.index = target_index;
             // SAFETY: `old_index` is the entity's row in `source_arch`, `target_index` was just
             // allocated in `target_arch`; the target's components are a subset of the source's.
             unsafe {
-                Archetype::copy_ticks_from(
-                    target_arch,
-                    target_index,
-                    source_arch,
-                    old_index,
-                    None,
-                    self.change_tick,
-                );
+                Archetype::copy_ticks_from(target_arch, target_index, source_arch, old_index, None, self.change_tick);
             }
             if let Some(moved) = unsafe {
                 source_arch.move_to(old_index, |src, ty, size| {
@@ -1099,11 +970,7 @@ impl World {
     ///
     /// This has the same effect as calling [`remove::<S>`](Self::remove) and then [`insert::<T>`](Self::insert),
     /// but is more efficient as the intermediate archetype after removal but before insertion is skipped.
-    pub fn exchange<S: Bundle + 'static, T: DynamicBundle>(
-        &mut self,
-        entity: Entity,
-        components: T,
-    ) -> Result<S, ComponentError> {
+    pub fn exchange<S: Bundle + 'static, T: DynamicBundle>(&mut self, entity: Entity, components: T) -> Result<S, ComponentError> {
         self.check_dynamic_bundle(&components);
         self.flush();
 
@@ -1113,13 +980,10 @@ impl World {
         // Move out of the source archetype, or bail out if a component is missing
         let source_arch = &self.archetypes.archetypes[loc.archetype as usize];
 
-        let bundle = unsafe {
-            S::get(|ty| source_arch.get_ptr(ty.id(), ty.layout().size(), loc.index))?
-        };
+        let bundle = unsafe { S::get(|ty| source_arch.get_ptr(ty.id(), ty.layout().size(), loc.index))? };
 
         // Find the intermediate archetype ID
-        let intermediate =
-            Self::remove_target::<S>(&mut self.archetypes, &mut self.remove_edges, loc.archetype);
+        let intermediate = Self::remove_target::<S>(&mut self.archetypes, &mut self.remove_edges, loc.archetype);
 
         self.insert_inner(entity, components, intermediate, loc);
 
@@ -1129,13 +993,8 @@ impl World {
     /// Remove the `S` component from `entity` and then add `component`
     ///
     /// See [`exchange`](Self::exchange).
-    pub fn exchange_one<S: Component, T: Component>(
-        &mut self,
-        entity: Entity,
-        component: T,
-    ) -> Result<S, ComponentError> {
-        self.exchange::<(S,), (T,)>(entity, (component,))
-            .map(|(x,)| x)
+    pub fn exchange_one<S: Component, T: Component>(&mut self, entity: Entity, component: T) -> Result<S, ComponentError> {
+        self.exchange::<(S,), (T,)>(entity, (component,)).map(|(x,)| x)
     }
 
     /// Borrow a single component of `entity` without safety checks
@@ -1148,21 +1007,11 @@ impl World {
     ///
     /// `entity` must have been previously obtained from this [`World`], and no unique borrow of the
     /// same component of `entity` may be live simultaneous to the returned reference.
-    pub unsafe fn get_unchecked<'a, T: ComponentRef<'a>>(
-        &'a self,
-        entity: Entity,
-    ) -> Result<T, ComponentError> {
+    pub unsafe fn get_unchecked<'a, T: ComponentRef<'a>>(&'a self, entity: Entity) -> Result<T, ComponentError> {
         let loc = self.entities.get(entity)?;
         let archetype = &self.archetypes.archetypes[loc.archetype as usize];
-        let state = archetype
-            .get_state::<T::Component>()
-            .ok_or_else(MissingComponent::new::<T::Component>)?;
-        Ok(T::from_raw(
-            archetype
-                .get_base::<T::Component>(state)
-                .as_ptr()
-                .add(loc.index as usize),
-        ))
+        let state = archetype.get_state::<T::Component>().ok_or_else(MissingComponent::new::<T::Component>)?;
+        Ok(T::from_raw(archetype.get_base::<T::Component>(state).as_ptr().add(loc.index as usize)))
     }
 
     /// Convert all reserved entities into empty entities that can be iterated and accessed
@@ -1172,8 +1021,7 @@ impl World {
     pub fn flush(&mut self) {
         let now = self.change_tick;
         let arch = &mut self.archetypes.archetypes[0];
-        self.entities
-            .flush(|id, location| location.index = unsafe { arch.allocate(id, now) });
+        self.entities.flush(|id, location| location.index = unsafe { arch.allocate(id, now) });
     }
 
     /// Inspect the archetypes that entities are organized into
@@ -1192,14 +1040,7 @@ impl World {
         self.flush();
         let loc = self.entities.get(entity)?;
         let archetype = &mut self.archetypes.archetypes[loc.archetype as usize];
-        unsafe {
-            Ok(TakenEntity::new(
-                &mut self.entities,
-                entity,
-                archetype,
-                loc.index,
-            ))
-        }
+        unsafe { Ok(TakenEntity::new(&mut self.entities, entity, archetype, loc.index)) }
     }
 
     /// Returns a distinct value after `archetypes` is changed
@@ -1366,13 +1207,7 @@ pub struct Iter<'a> {
 
 impl<'a> Iter<'a> {
     fn new(archetypes: &'a [Archetype], entities: &'a Entities, now: Tick) -> Self {
-        Self {
-            archetypes: archetypes.iter(),
-            entities,
-            current: None,
-            index: 0,
-            now,
-        }
+        Self { archetypes: archetypes.iter(), entities, current: None, index: 0, now }
     }
 }
 
@@ -1472,14 +1307,10 @@ where
         let index = unsafe { self.archetype.allocate(entity.id, self.now) };
         unsafe {
             components.put(|ptr, ty| {
-                self.archetype
-                    .put_raw(ptr, ty.id(), ty.layout().size(), index);
+                self.archetype.put_raw(ptr, ty.id(), ty.layout().size(), index);
             });
         }
-        self.entities.meta[entity.id as usize].location = Location {
-            archetype: self.archetype_id,
-            index,
-        };
+        self.entities.meta[entity.id as usize].location = Location { archetype: self.archetype_id, index };
         Some(entity)
     }
 
@@ -1556,10 +1387,7 @@ impl ArchetypeSet {
         components: T,
         info: impl FnOnce() -> Vec<TypeInfo>,
     ) -> u32 {
-        self.index
-            .get(components.borrow())
-            .copied()
-            .unwrap_or_else(|| self.insert(components.into(), info()))
+        self.index.get(components.borrow()).copied().unwrap_or_else(|| self.insert(components.into(), info()))
     }
 
     fn insert(&mut self, components: Box<[ComponentId]>, info: Vec<TypeInfo>) -> u32 {
@@ -1577,11 +1405,7 @@ impl ArchetypeSet {
 
     /// Returns archetype ID and starting location index
     fn insert_batch(&mut self, mut archetype: Archetype, now: Tick) -> (u32, u32) {
-        let ids = archetype
-            .types()
-            .iter()
-            .map(|info| info.id())
-            .collect::<Box<_>>();
+        let ids = archetype.types().iter().map(|info| info.id()).collect::<Box<_>>();
 
         match self.index.entry(ids) {
             Entry::Occupied(x) => {
@@ -1654,11 +1478,7 @@ impl ArchetypeSet {
         // Find the archetype it'll live in
         let elements = info.iter().map(|x| x.id()).collect::<Box<_>>();
         let index = self.get(elements, move || info);
-        InsertTarget {
-            replaced,
-            retained,
-            index,
-        }
+        InsertTarget { replaced, retained, index }
     }
 }
 
@@ -1781,12 +1601,8 @@ mod tests {
         world2.set_freelist(&world.freelist().collect::<Vec<_>>());
 
         assert_eq!(
-            world
-                .spawn_batch([(); DESPAWNS.len() + 2])
-                .collect::<Vec<_>>(),
-            world2
-                .spawn_batch([(); DESPAWNS.len() + 2])
-                .collect::<Vec<_>>()
+            world.spawn_batch([(); DESPAWNS.len() + 2]).collect::<Vec<_>>(),
+            world2.spawn_batch([(); DESPAWNS.len() + 2]).collect::<Vec<_>>()
         );
     }
 

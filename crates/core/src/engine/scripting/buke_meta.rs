@@ -1,0 +1,137 @@
+//! Installing Buke runtime metadata: decoding and validating a package's `module.roots`, and the
+//! hot reload that checks everything before the live module is touched.
+
+use std::sync::Arc;
+
+use buke::metadata::RuntimeMeta;
+use efevm::Module;
+
+use super::packages::ModError;
+use super::{ModuleId, ScriptError, Scripting};
+
+/// Validated Buke metadata ready to attach to a module slot.
+pub(crate) struct LoadedBukeMeta {
+    pub roots: Arc<buke::abi::RootMaps>,
+    /// `Some` for `BKRM` v2 or in-memory compiles; `None` for legacy `BKRM` v1 root maps.
+    pub meta: Option<Arc<RuntimeMeta>>,
+}
+
+impl LoadedBukeMeta {
+    pub fn from_meta(meta: Arc<RuntimeMeta>) -> Self {
+        let roots = Arc::new(meta.roots.clone());
+        LoadedBukeMeta { roots, meta: Some(meta) }
+    }
+}
+
+/// Refuses a bare module (no package, so no metadata) that needs v2 metadata.
+pub(super) fn check_meta_required(name: &str, module: &Module) -> Result<(), ScriptError> {
+    if let Some(imp) = buke::metadata::missing_required_meta_import(module, buke::abi::META_REQUIRED_FUNCS) {
+        return Err(ScriptError::Io(format!("module `{name}` imports `{imp}` which requires BKRM v2 metadata")));
+    }
+    Ok(())
+}
+
+impl Scripting {
+    /// [`load_module`](Self::load_module) for compiled Buke code with its runtime metadata, which
+    /// is validated against the module first. Modules that use boxed values load only this way
+    /// (or from a package or source).
+    pub fn load_module_with_meta(&mut self, name: &str, bytes: &[u8], meta: Arc<RuntimeMeta>) -> Result<ModuleId, ScriptError> {
+        let module = self.cache.decode(bytes).map_err(ScriptError::Load)?;
+        meta.validate_for_module(&module).map_err(|e| ScriptError::Io(format!("module `{name}` has invalid runtime metadata: {e}")))?;
+        let id = self.load_module_decoded(name, module)?;
+        self.set_buke_meta(id, meta);
+        Ok(id)
+    }
+
+    /// [`load_module_with_meta`](Self::load_module_with_meta) as an in-place hot reload: validates
+    /// `meta` against `module` before linking or touching the live module slot. On failure the
+    /// live module, heap, metadata and waiting tasks stay intact; on success the old runtime is
+    /// discarded and `Script.state` is queued for reset before the next script phase.
+    pub fn reload_module_with_meta(&mut self, id: ModuleId, bytes: &[u8], meta: Arc<RuntimeMeta>) -> Result<(), ScriptError> {
+        let idx = id.0 as usize;
+        let name = self.modules.get(idx).filter(|m| m.loaded).ok_or(ScriptError::NoSuchModule(id))?.name.clone();
+        let version = self.modules[idx].version;
+        let module = self.cache.decode(bytes).map_err(ScriptError::Load)?;
+        meta.validate_for_module(&module).map_err(|e| ScriptError::ReloadRefused { module: name, reasons: vec![e] })?;
+        self.reload_module_buke(idx, module, version, Some(LoadedBukeMeta::from_meta(meta)))
+    }
+
+    /// Decodes and validates a package's `module.roots` entry against `module` and `module_bytes`.
+    ///
+    /// - Absent `module.roots` keeps the collection-skipping fallback unless the module imports a
+    ///   function in `buke::abi::META_REQUIRED_FUNCS` (which requires `BKRM` v2).
+    /// - `BKRM` v1 is accepted for legacy B2 modules (roots validated against `module`, `meta: None`).
+    /// - `BKRM` v2 requires a matching blake3 module digest and full validation of internal graphs,
+    ///   roots and call targets against `module`.
+    /// - Any malformed or mismatched entry is refused before installation or hot reload.
+    pub(super) fn decode_and_validate_meta(
+        &self,
+        id: &str,
+        module: &Module,
+        module_bytes: &[u8],
+        bytes: Option<&[u8]>,
+    ) -> Result<Option<LoadedBukeMeta>, ModError> {
+        let Some(raw) = bytes else {
+            if let Some(imp) = buke::metadata::missing_required_meta_import(module, buke::abi::META_REQUIRED_FUNCS) {
+                return Err(ModError::Build(format!("mod `{id}`: module imports `{imp}` which requires BKRM v2 metadata in module.roots")));
+            }
+            return Ok(None);
+        };
+        let decoded = buke::metadata::decode(raw).map_err(|e| ModError::Build(format!("mod `{id}`: invalid module.roots: {e}")))?;
+        let actual_digest =
+            if decoded.version == buke::metadata::META_VERSION_V2 { Some(*blake3::hash(module_bytes).as_bytes()) } else { None };
+        buke::metadata::validate_decoded_for_module(&decoded, module, actual_digest, true, buke::abi::META_REQUIRED_FUNCS)
+            .map_err(|e| ModError::Build(format!("mod `{id}`: invalid module.roots: {e}")))?;
+        let loaded = if decoded.version == buke::metadata::META_VERSION_V2 {
+            LoadedBukeMeta::from_meta(Arc::new(decoded.meta))
+        } else {
+            LoadedBukeMeta { roots: Arc::new(decoded.meta.roots), meta: None }
+        };
+        Ok(Some(loaded))
+    }
+
+    /// Hot reload with validated Buke metadata (either `BKRM` v2, legacy v1 roots-only, or `None`).
+    /// All metadata checks run before linking or touching the live module slot; on success the
+    /// old heap is dropped and the new roots/metadata are installed atomically with the new code.
+    pub(crate) fn reload_module_buke(
+        &mut self,
+        idx: usize,
+        module: Module,
+        version: u32,
+        buke_meta: Option<LoadedBukeMeta>,
+    ) -> Result<(), ScriptError> {
+        let name = self.modules[idx].name.clone();
+        if let Some(bm) = &buke_meta {
+            match &bm.meta {
+                Some(meta) => {
+                    if let Err(e) = meta.validate_for_module(&module) {
+                        return Err(ScriptError::ReloadRefused { module: name, reasons: vec![e] });
+                    }
+                }
+                None => {
+                    if let Some(imp) = buke::metadata::missing_required_meta_import(&module, buke::abi::META_REQUIRED_FUNCS) {
+                        return Err(ScriptError::ReloadRefused {
+                            module: name,
+                            reasons: vec![format!("module imports `{imp}` which requires BKRM v2 metadata")],
+                        });
+                    }
+                    if let Err(e) = buke::metadata::validate_roots_for_module(&bm.roots, &module) {
+                        return Err(ScriptError::ReloadRefused { module: name, reasons: vec![e] });
+                    }
+                }
+            }
+        } else if let Some(imp) = buke::metadata::missing_required_meta_import(&module, buke::abi::META_REQUIRED_FUNCS) {
+            return Err(ScriptError::ReloadRefused {
+                module: name,
+                reasons: vec![format!("module imports `{imp}` which requires BKRM v2 metadata")],
+            });
+        }
+        self.reload_module_inner(idx, module, version)?;
+        if let Some(bm) = buke_meta {
+            let slot = &mut self.modules[idx];
+            slot.buke_roots = Some(bm.roots);
+            slot.buke_meta = bm.meta;
+        }
+        Ok(())
+    }
+}

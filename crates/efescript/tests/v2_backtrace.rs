@@ -54,10 +54,7 @@ fn check_frames(err: &str, file: &str, frames: &[(&str, u32, u32, &str)]) {
         pos += at + needle.len();
         let src_line = format!("{line:>7} | {text}");
         let rest = &err[pos..];
-        assert!(
-            rest.starts_with(&format!("\n{src_line}")),
-            "frame {name}: expected source line {src_line:?} right after, got:\n{err}"
-        );
+        assert!(rest.starts_with(&format!("\n{src_line}")), "frame {name}: expected source line {src_line:?} right after, got:\n{err}");
     }
 }
 
@@ -77,11 +74,7 @@ fn div_by_zero_backtrace() {
     check_frames(
         &e,
         "bt.efa",
-        &[
-            ("g", 2, 5, "    i64.div_s a, a, b"),
-            ("f", 8, 5, "    call g(a, 0) -> r"),
-            ("main", 14, 5, "    call f(5) -> r"),
-        ],
+        &[("g", 2, 5, "    i64.div_s a, a, b"), ("f", 8, 5, "    call g(a, 0) -> r"), ("main", 14, 5, "    call f(5) -> r")],
     );
 }
 
@@ -93,15 +86,7 @@ fn unreachable_backtrace() {
     let e = o.error.unwrap_or_default();
     assert!(e.starts_with("error: trap: "), "{e}");
     assert!(e.contains("unreachable"), "{e}");
-    check_frames(
-        &e,
-        "bt2.efa",
-        &[
-            ("g", 2, 5, "    unreachable"),
-            ("f", 6, 5, "    call g()"),
-            ("main", 11, 5, "    call f()"),
-        ],
-    );
+    check_frames(&e, "bt2.efa", &[("g", 2, 5, "    unreachable"), ("f", 6, 5, "    call g()"), ("main", 11, 5, "    call f()")]);
 }
 
 #[test]
@@ -112,11 +97,7 @@ fn efvm_roundtrip_keeps_names_and_lines() {
             DIV_SRC,
             "bt3.efa",
             "integer divide by zero",
-            vec![
-                ("g", 2u32, 5u32, "    i64.div_s a, a, b"),
-                ("f", 8, 5, "    call g(a, 0) -> r"),
-                ("main", 14, 5, "    call f(5) -> r"),
-            ],
+            vec![("g", 2u32, 5u32, "    i64.div_s a, a, b"), ("f", 8, 5, "    call g(a, 0) -> r"), ("main", 14, 5, "    call f(5) -> r")],
         ),
         (
             UNREACH_SRC,
@@ -153,11 +134,7 @@ fn efvm_without_source_file_still_shows_names_and_lines() {
     std::fs::write(&efvm, prog.module.encode()).expect("write efvm");
     let loaded = load_path(&efvm.to_string_lossy()).unwrap_or_else(|e| panic!("{e}"));
     let e = go(&loaded).error.unwrap_or_default();
-    let (g, f, m) = (
-        e.find("at g (gone.efa:2:5)"),
-        e.find("at f (gone.efa:8:5)"),
-        e.find("at main (gone.efa:14:5)"),
-    );
+    let (g, f, m) = (e.find("at g (gone.efa:2:5)"), e.find("at f (gone.efa:8:5)"), e.find("at main (gone.efa:14:5)"));
     assert!(matches!((g, f, m), (Some(a), Some(b), Some(c)) if a < b && b < c), "{e}");
     let _ = std::fs::remove_dir_all(&dir);
 }

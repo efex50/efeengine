@@ -15,7 +15,7 @@ use crate::backend::ImageIdExt;
 use taffy::prelude::*;
 use taffy::{AlignItems, JustifyContent, Overflow};
 
-use super::model::{LRect, Model, VNode};
+use super::model::{Axis, LRect, Model, VNode};
 use super::text::{LINE_HEIGHT, TextCell, TextSpec, TextSystem};
 use crate::id::WidgetId;
 use crate::node::{Anchor, NodeKind};
@@ -159,10 +159,8 @@ fn build(n: &mut VNode, parent: Parent, tree: &mut TaffyTree<Leaf>, cx: &LayoutC
     let (w, h) = (st.width.unwrap_or(USize::Auto), st.height.unwrap_or(USize::Auto));
     // Cross axis stretch of the parent makes an `Auto` size definite too.
     let (row, col) = (parent.dir == Some(Direction::Row), parent.dir == Some(Direction::Column));
-    let own = (
-        definite(w, col && parent.stretch, parent.w_def) || force_fill,
-        definite(h, row && parent.stretch, parent.h_def) || force_fill,
-    );
+    let own =
+        (definite(w, col && parent.stretch, parent.w_def) || force_fill, definite(h, row && parent.stretch, parent.h_def) || force_fill);
     let mut node = match &n.kind {
         NodeKind::Container | NodeKind::Scroll { .. } => {
             let (s, cp) = container_style(n, parent, own);
@@ -190,7 +188,9 @@ fn build(n: &mut VNode, parent: Parent, tree: &mut TaffyTree<Leaf>, cx: &LayoutC
         }
         NodeKind::Slider { .. } => (item_style(&st, parent), Leaf::Slider),
         // Wrapped, read-only text: measured like a text, drawn by `paint::text_multiline`.
-        NodeKind::TextInput { value, multiline: true, read_only: true, .. } => (item_style(&st, parent), Leaf::Text(n.id, text_spec(&st, value, true))),
+        NodeKind::TextInput { value, multiline: true, read_only: true, .. } => {
+            (item_style(&st, parent), Leaf::Text(n.id, text_spec(&st, value, true)))
+        }
         NodeKind::TextInput { .. } => (item_style(&st, parent), Leaf::Input(font_size(&st) * LINE_HEIGHT)),
         NodeKind::GpuView { .. } => (item_style(&st, parent), Leaf::Nothing),
     };
@@ -231,6 +231,22 @@ fn read(n: &mut VNode, tree: &TaffyTree<Leaf>) {
         ch = ch.max(c.rect.y + c.rect.h + pad.bottom);
     }
     n.content = (cw, ch);
+    let mut ext = LRect { x: 0.0, y: 0.0, w: n.rect.w, h: n.rect.h };
+    if !matches!(n.kind, NodeKind::Scroll { .. }) {
+        for c in &n.children {
+            ext = ext.union(&c.ext.offset(c.rect.x, c.rect.y));
+        }
+    }
+    n.ext = ext;
+    let forwards =
+        |span: fn(&VNode) -> (f32, f32)| n.children.windows(2).all(|p| span(&p[0]).0 <= span(&p[1]).0 && span(&p[0]).1 <= span(&p[1]).1);
+    n.order = if forwards(|c| (c.rect.y + c.ext.y, c.rect.y + c.ext.y + c.ext.h)) {
+        Some(Axis::Y)
+    } else if forwards(|c| (c.rect.x + c.ext.x, c.rect.x + c.ext.x + c.ext.w)) {
+        Some(Axis::X)
+    } else {
+        None
+    };
 }
 
 fn measure(leaf: &Leaf, known: taffy::Size<Option<f32>>, avail: taffy::Size<AvailableSpace>, cx: &mut LayoutCx) -> taffy::Size<f32> {
@@ -279,7 +295,13 @@ pub fn layout(model: &mut Model, window: (f32, f32), cx: &mut LayoutCx) {
         let mut tree: TaffyTree<Leaf> = TaffyTree::new();
         tree.disable_rounding();
         let fill = l.layer.anchor == Anchor::Fill;
-        let root = build(&mut l.root, Parent { dir: Some(Direction::Row), stretch: false, w_def: true, h_def: true, scroll: false }, &mut tree, cx, fill);
+        let root = build(
+            &mut l.root,
+            Parent { dir: Some(Direction::Row), stretch: false, w_def: true, h_def: true, scroll: false },
+            &mut tree,
+            cx,
+            fill,
+        );
         let (jc, ai) = anchor_alignment(l.layer.anchor);
         let wrapper = tree
             .new_with_children(

@@ -1,0 +1,90 @@
+func map(f, items: List) -> List:
+    var snap := items.copy()
+    var out: List = []
+    for item in snap:
+        out.push(f(item))
+    return out
+
+func filter(f, items: List) -> List:
+    var snap := items.copy()
+    var out: List = []
+    for item in snap:
+        if f(item):
+            out.push(item)
+    return out
+
+func __buke_merge_sort_keys(items: List, key) -> List:
+    var n := items.len()
+    var vals := items.copy()
+    if n <= 1:
+        if n == 1 and key != null:
+            var _ = key(vals[0])
+        return vals
+    var keys: List = []
+    if key != null:
+        for item in vals:
+            keys.push(key(item))
+    else:
+        keys = vals.copy()
+    var aux_vals := vals.copy()
+    var aux_keys := keys.copy()
+    var width := 1
+    while width < n:
+        var left := 0
+        while left < n:
+            var mid := left + width
+            if mid > n:
+                mid = n
+            var right := mid + width
+            if right > n:
+                right = n
+            var i := left
+            var j := mid
+            var k := left
+            while i < mid and j < right:
+                if keys[j] < keys[i]:
+                    aux_vals[k] = vals[j]
+                    aux_keys[k] = keys[j]
+                    j += 1
+                else:
+                    aux_vals[k] = vals[i]
+                    aux_keys[k] = keys[i]
+                    i += 1
+                k += 1
+            while i < mid:
+                aux_vals[k] = vals[i]
+                aux_keys[k] = keys[i]
+                i += 1
+                k += 1
+            while j < right:
+                aux_vals[k] = vals[j]
+                aux_keys[k] = keys[j]
+                j += 1
+                k += 1
+            left = right
+        var tv := vals
+        vals = aux_vals
+        aux_vals = tv
+        var tk := keys
+        keys = aux_keys
+        aux_keys = tk
+        width = width * 2
+    return vals
+
+func sorted(items: List, key = null) -> List:
+    return __buke_merge_sort_keys(items, key)
+
+func __buke_list_sort(items: List, key = null):
+    var res := __buke_merge_sort_keys(items, key)
+    var n := res.len()
+    if items.len() == n:
+        for i in 0..n:
+            items[i] = res[i]
+    else:
+        while items.len() > n:
+            items.pop()
+        for i in 0..n:
+            if i < items.len():
+                items[i] = res[i]
+            else:
+                items.push(res[i])

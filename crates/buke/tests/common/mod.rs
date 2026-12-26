@@ -9,10 +9,14 @@ use efevm::*;
 
 pub enum Obj {
     Str(String),
+    Bytes(Vec<u8>),
     List(Vec<u64>),
     Dict(Vec<(u64, u64)>),
     Int64(i64),
     Entity(u64),
+    Value { layout: u32, lanes: Vec<u64> },
+    Instance { class: u32, fields: Vec<u64> },
+    BoundMethod { receiver: u64, target: u32 },
 }
 
 #[derive(Default)]
@@ -21,6 +25,8 @@ pub struct Heap {
     pub out: String,
     pub logs: Vec<String>,
     pub calls: Vec<String>,
+    /// Optional runtime metadata for the toy boxed-value host stubs.
+    pub meta: Option<std::sync::Arc<buke::metadata::RuntimeMeta>>,
     /// The fake world: component bytes by `(entity, component id)`.
     pub comps: std::collections::BTreeMap<(u64, u32), Vec<u8>>,
     /// Entities `engine.world.spawn` handed out.
@@ -116,10 +122,14 @@ impl Heap {
             Value::Reserved(_) => -1,
             Value::Obj { .. } => match self.get(bits) {
                 Some(Obj::Str(_)) => abi::T_STR,
+                Some(Obj::Bytes(_)) => abi::T_BYTES,
                 Some(Obj::List(_)) => abi::T_LIST,
                 Some(Obj::Dict(_)) => abi::T_DICT,
                 Some(Obj::Int64(_)) => abi::T_INT,
                 Some(Obj::Entity(_)) => abi::T_ENTITY,
+                Some(Obj::Value { .. }) => abi::T_VALUE,
+                Some(Obj::Instance { .. }) => abi::T_INSTANCE,
+                Some(Obj::BoundMethod { .. }) => abi::T_FUNC,
                 None => -1,
             },
         }
@@ -149,6 +159,23 @@ impl Heap {
                         s.clone()
                     }
                 }
+                Some(Obj::Bytes(b)) => {
+                    if repr {
+                        let mut q = String::from("b'");
+                        for &x in b {
+                            match x {
+                                b'\\' => q.push_str("\\\\"),
+                                b'\'' => q.push_str("\\'"),
+                                0x20..=0x7e => q.push(x as char),
+                                _ => q.push_str(&format!("\\x{x:02x}")),
+                            }
+                        }
+                        q.push('\'');
+                        q
+                    } else {
+                        std::str::from_utf8(b).map(str::to_string).unwrap_or_else(|_| "<invalid utf-8>".into())
+                    }
+                }
                 Some(Obj::Int64(i)) => i.to_string(),
                 Some(Obj::Entity(e)) => format!("<entity {e:#x}>"),
                 Some(Obj::List(v)) => format!("[{}]", v.iter().map(|x| self.fmt(*x, true)).collect::<Vec<_>>().join(", ")),
@@ -156,6 +183,9 @@ impl Heap {
                     "{{{}}}",
                     v.iter().map(|(k, x)| format!("{}: {}", self.fmt(*k, true), self.fmt(*x, true))).collect::<Vec<_>>().join(", ")
                 ),
+                Some(Obj::Value { layout, lanes }) => fmt_toy_value(self.meta.as_deref(), *layout, lanes),
+                Some(Obj::Instance { class, .. }) => format!("<instance#{class}>"),
+                Some(Obj::BoundMethod { target, .. }) => format!("<bound#{target}>"),
                 None => "<dead>".into(),
             },
             other => format!("{other:?}"),
@@ -170,6 +200,7 @@ impl Heap {
             Value::Int(i) => i != 0,
             Value::Obj { .. } => match self.get(bits) {
                 Some(Obj::Str(s)) => !s.is_empty(),
+                Some(Obj::Bytes(b)) => !b.is_empty(),
                 Some(Obj::List(v)) => !v.is_empty(),
                 Some(Obj::Dict(v)) => !v.is_empty(),
                 Some(Obj::Int64(i)) => *i != 0,
@@ -187,6 +218,7 @@ impl Heap {
         }
         match (self.get(a), self.get(b)) {
             (Some(Obj::Str(x)), Some(Obj::Str(y))) => x == y,
+            (Some(Obj::Bytes(x)), Some(Obj::Bytes(y))) => x == y,
             (Some(Obj::List(x)), Some(Obj::List(y))) => x.len() == y.len() && x.iter().zip(y).all(|(p, q)| self.eq(*p, *q)),
             (Some(Obj::Entity(x)), Some(Obj::Entity(y))) => x == y,
             (None, None) => a == b,
@@ -291,7 +323,11 @@ impl Heap {
     }
 }
 
-fn reg(reg: &mut HostRegistry<Heap>, name: &str, f: impl Fn(&mut Heap, &mut Caller<'_, Heap>, &[u64], &mut [u64]) -> R + Send + Sync + 'static) {
+fn reg(
+    reg: &mut HostRegistry<Heap>,
+    name: &str,
+    f: impl Fn(&mut Heap, &mut Caller<'_, Heap>, &[u64], &mut [u64]) -> R + Send + Sync + 'static,
+) {
     let (p, r) = abi::host_sig(name).unwrap_or_else(|| panic!("no signature for {name}"));
     let mut d = HostFn::new("buke", name).doc("Test host function.");
     for (i, t) in p.iter().enumerate() {
@@ -376,6 +412,81 @@ pub fn registry() -> HostRegistry<Heap> {
         }
         _ => trap("str_concat needs two strings"),
     });
+    reg(&mut r, "str_format", |h, _, a, o| {
+        let Some(spec_str) = h.str_of(a[1]) else { return trap("str_format spec must be a string") };
+        let parsed = buke::fmt_spec::parse_spec(spec_str).map_err(|m| Trap::Host(format!("buke: {m}")))?;
+        use buke::fmt_spec::{FmtAlign, FmtType};
+        let as_int = || -> Option<i64> {
+            if matches!(abi::decode(a[0]), Value::Bool(_)) {
+                return None;
+            }
+            h.as_int(a[0])
+        };
+        let as_float = || -> Option<f64> {
+            match abi::decode(a[0]) {
+                Value::F64(f) => Some(f),
+                _ => as_int().map(|i| i as f64),
+            }
+        };
+        let (body, is_num, finite_num) = match parsed.ty {
+            Some(FmtType::Dec) => {
+                let Some(i) = as_int() else { return trap("format specifier `d` expects an int") };
+                (i.to_string(), true, true)
+            }
+            Some(FmtType::Hex) => {
+                let Some(i) = as_int() else { return trap("format specifier `x` expects an int") };
+                let s = if i < 0 { format!("-{:x}", i.unsigned_abs()) } else { format!("{i:x}") };
+                (s, true, true)
+            }
+            Some(FmtType::Float) => {
+                let Some(f) = as_float() else { return trap("format specifier `f` expects an int or float") };
+                if f.is_nan() {
+                    ("nan".into(), true, false)
+                } else if f.is_infinite() {
+                    ((if f > 0.0 { "inf" } else { "-inf" }).into(), true, false)
+                } else {
+                    let p = parsed.precision.unwrap_or(6) as usize;
+                    (format!("{f:.p$}"), true, true)
+                }
+            }
+            None => {
+                if parsed.zero && as_float().is_none() {
+                    return trap("zero padding expects an int or float");
+                }
+                let is_n = as_float().is_some();
+                let finite = as_float().is_some_and(f64::is_finite);
+                (h.fmt(a[0], false), is_n, finite)
+            }
+        };
+        let pad = (parsed.width.unwrap_or(0) as usize).saturating_sub(body.chars().count());
+        let out = if pad == 0 {
+            body
+        } else if parsed.zero && finite_num {
+            if let Some(rest) = body.strip_prefix('-') {
+                format!("-{}{rest}", "0".repeat(pad))
+            } else {
+                format!("{}{body}", "0".repeat(pad))
+            }
+        } else {
+            let fill = if parsed.zero { ' ' } else { parsed.fill.unwrap_or(' ') };
+            let align = if parsed.zero {
+                FmtAlign::Right
+            } else {
+                parsed.align.unwrap_or(if is_num || parsed.ty.is_some() { FmtAlign::Right } else { FmtAlign::Left })
+            };
+            let fill_s = |n: usize| std::iter::repeat_n(fill, n).collect::<String>();
+            match align {
+                FmtAlign::Left => format!("{body}{}", fill_s(pad)),
+                FmtAlign::Right => format!("{}{body}", fill_s(pad)),
+                FmtAlign::Center => {
+                    let l = pad / 2;
+                    format!("{}{body}{}", fill_s(l), fill_s(pad - l))
+                }
+            }
+        };
+        o[0] = h.new_str(out);
+        Ok(HostOk::Continue)
+    });
     reg(&mut r, "str_len", |h, _, a, o| match h.str_of(a[0]) {
         Some(s) => {
             o[0] = s.chars().count() as u64;
@@ -395,6 +506,13 @@ pub fn registry() -> HostRegistry<Heap> {
         None => trap("expected a str"),
     });
     reg(&mut r, "to_str", |h, _, a, o| {
+        if let Some(Obj::Bytes(b)) = h.get(a[0]) {
+            let Ok(s) = std::str::from_utf8(b).map(str::to_string) else {
+                return trap("bytes value is not valid UTF-8");
+            };
+            o[0] = h.new_str(s);
+            return Ok(HostOk::Continue);
+        }
         let s = h.fmt(a[0], false);
         o[0] = h.new_str(s);
         Ok(HostOk::Continue)
@@ -443,6 +561,10 @@ pub fn registry() -> HostRegistry<Heap> {
             o[0] = s.chars().count() as u64;
             Ok(HostOk::Continue)
         }
+        Some(Obj::Bytes(b)) => {
+            o[0] = b.len() as u64;
+            Ok(HostOk::Continue)
+        }
         Some(Obj::List(v)) => {
             o[0] = v.len() as u64;
             Ok(HostOk::Continue)
@@ -470,6 +592,10 @@ pub fn registry() -> HostRegistry<Heap> {
                 let c: String = s.chars().skip(i).take(1).collect();
                 h.new_str(c)
             }
+            Some(Obj::Bytes(b)) => {
+                let i = idx(h, b.len())?;
+                h.box_int(i64::from(b[i]))
+            }
             _ => return trap("cannot index this value"),
         };
         Ok(HostOk::Continue)
@@ -480,7 +606,22 @@ pub fn registry() -> HostRegistry<Heap> {
             _ => Vec::new(),
         };
         let i = h.as_int(a[1]);
+        let byte_val = h.as_int(a[2]);
         match h.objs.get_mut(abi_slot(a[0])) {
+            Some(Obj::Bytes(b)) => {
+                let n = b.len() as i64;
+                let (Some(i), Some(v)) = (i, byte_val) else {
+                    return trap("bytes index and value must be ints");
+                };
+                if !(-n..n).contains(&i) {
+                    return trap("bytes index out of range");
+                }
+                if !(0..=255).contains(&v) {
+                    return trap("bytes value must be in 0..=255");
+                }
+                b[((i + n) % n) as usize] = v as u8;
+                Ok(HostOk::Continue)
+            }
             Some(Obj::List(v)) => {
                 let n = v.len() as i64;
                 match i {
@@ -504,6 +645,10 @@ pub fn registry() -> HostRegistry<Heap> {
     reg(&mut r, "iter_len", |h, _, a, o| match h.get(a[0]) {
         Some(Obj::Str(s)) => {
             o[0] = s.chars().count() as u64;
+            Ok(HostOk::Continue)
+        }
+        Some(Obj::Bytes(b)) => {
+            o[0] = b.len() as u64;
             Ok(HostOk::Continue)
         }
         Some(Obj::List(v)) => {
@@ -531,6 +676,10 @@ pub fn registry() -> HostRegistry<Heap> {
                 let c: String = s.chars().skip(i).take(1).collect();
                 h.new_str(c)
             }
+            Some(Obj::Bytes(b)) => match b.get(i) {
+                Some(&x) => h.box_int(i64::from(x)),
+                None => return trap("index out of range"),
+            },
             _ => return trap("not iterable"),
         };
         Ok(HostOk::Continue)
@@ -725,6 +874,350 @@ pub fn registry() -> HostRegistry<Heap> {
         }
         _ => trap("expected a Dict"),
     });
+    // Minimal boxed-value support for toy-host compiler tests; real semantics live in `buke-rt`.
+    reg(&mut r, "value_box", |h, c, a, o| {
+        let lid = a[0] as u32;
+        let ptr = a[1];
+        let count = a[2] as usize;
+        let Some(layout) = h.meta.as_deref().and_then(|m| m.layouts.get(lid as usize)) else {
+            return trap("unknown value layout");
+        };
+        if layout.elems.len() != count {
+            return trap("lane count mismatch");
+        }
+        let raw = c.read_bytes(GuestSlice::new(ptr, (count * 8) as u64))?;
+        let lanes: Vec<u64> = raw.as_chunks::<8>().0.iter().map(|ch| u64::from_le_bytes(*ch)).collect();
+        o[0] = h.alloc(Obj::Value { layout: lid, lanes });
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "value_unpack", |h, c, a, _| {
+        let lid = a[1] as u32;
+        let ptr = a[2];
+        let Some(Obj::Value { layout, lanes }) = h.get(a[0]) else {
+            return trap("expected value");
+        };
+        if *layout != lid {
+            return trap("value layout mismatch");
+        }
+        let mut bytes = Vec::with_capacity(lanes.len() * 8);
+        for lane in lanes {
+            bytes.extend_from_slice(&lane.to_le_bytes());
+        }
+        c.write_bytes(ptr, &bytes)?;
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "value_layout", |h, _, a, o| {
+        let id = match h.get(a[0]) {
+            Some(Obj::Value { layout, .. }) => *layout as i32,
+            _ => -1,
+        };
+        o[0] = id as u32 as u64;
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "value_marshal", |_, _, _, _| trap("value_marshal not implemented in toy host"));
+    reg(&mut r, "get_attr", |h, _, a, o| {
+        use buke::metadata::{ValueFieldKind, ValueKind};
+        let sym_id = a[1] as u32 as usize;
+        let Some(meta) = h.meta.clone() else { return trap("missing meta") };
+        let Some(sym) = meta.symbols.get(sym_id) else { return trap("unknown symbol") };
+        let Some(Obj::Value { layout: lid, lanes }) = h.get(a[0]) else { return trap("expected value") };
+        let Some(layout) = meta.layouts.get(*lid as usize) else { return trap("unknown layout") };
+        let Some(field) = layout.fields.iter().find(|f| f.name == *sym) else { return trap("unknown field") };
+        let slice = lanes[field.first as usize..(field.first + field.count) as usize].to_vec();
+        o[0] = match field.kind {
+            ValueFieldKind::Opaque => return trap("opaque field"),
+            ValueFieldKind::Scalar => match field.prim {
+                efevm::Prim::F32 | efevm::Prim::F64 => abi::box_f64(f64::from_bits(slice[0])),
+                efevm::Prim::Bool => abi::box_bool(slice[0] != 0),
+                efevm::Prim::Entity => h.alloc(Obj::Entity(slice[0])),
+                _ => h.box_int(slice[0] as i64),
+            },
+            ValueFieldKind::Vec(n) => {
+                let want = match n {
+                    2 => ValueKind::Vec2,
+                    3 => ValueKind::Vec3,
+                    _ => ValueKind::Vec4,
+                };
+                let vec_id = meta.layouts.iter().position(|l| l.kind == want).expect("vec layout") as u32;
+                h.alloc(Obj::Value { layout: vec_id, lanes: slice })
+            }
+        };
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "with_attr", |h, _, a, o| {
+        use buke::metadata::ValueFieldKind;
+        let sym_id = a[1] as u32 as usize;
+        let Some(meta) = h.meta.clone() else { return trap("missing meta") };
+        let Some(sym) = meta.symbols.get(sym_id) else { return trap("unknown symbol") };
+        let Some(Obj::Value { layout: lid, lanes }) = h.get(a[0]) else { return trap("expected value") };
+        let (lid, mut updated) = (*lid, lanes.clone());
+        let Some(layout) = meta.layouts.get(lid as usize) else { return trap("unknown layout") };
+        let Some(field) = layout.fields.iter().find(|f| f.name == *sym) else { return trap("unknown field") };
+        let range = field.first as usize..(field.first + field.count) as usize;
+        match field.kind {
+            ValueFieldKind::Opaque => return trap("opaque field"),
+            ValueFieldKind::Scalar => {
+                updated[range.start] = match field.prim {
+                    efevm::Prim::F32 | efevm::Prim::F64 => h.as_num(a[2]).expect("float").to_bits(),
+                    efevm::Prim::Bool => match abi::decode(a[2]) {
+                        Value::Bool(b) => u64::from(b),
+                        _ => return trap("expected bool"),
+                    },
+                    _ => h.as_int(a[2]).expect("int") as u64,
+                };
+            }
+            ValueFieldKind::Vec(_) => {
+                let Some(Obj::Value { lanes: nl, .. }) = h.get(a[2]) else { return trap("expected vec") };
+                updated[range].copy_from_slice(nl);
+            }
+        }
+        o[0] = h.alloc(Obj::Value { layout: lid, lanes: updated });
+        Ok(HostOk::Continue)
+    });
+    // Minimal P6/P7 object and dynamic call stubs for toy-host tests (real semantics live in `buke-rt`).
+    reg(&mut r, "new_obj", |h, _, a, o| {
+        let cid = a[0] as u32;
+        let nf = h.meta.as_ref().and_then(|m| m.classes.get(cid as usize)).map_or(0, |c| c.fields.len());
+        o[0] = h.alloc(Obj::Instance { class: cid, fields: vec![abi::NULL; nf] });
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "get_slot", |h, _, a, o| {
+        let slot = a[1] as u32 as usize;
+        match h.get(a[0]) {
+            Some(Obj::Instance { fields, .. }) => {
+                o[0] = *fields.get(slot).ok_or_else(|| Trap::Host("buke: slot out of range".into()))?;
+                Ok(HostOk::Continue)
+            }
+            _ => trap("expected instance"),
+        }
+    });
+    reg(&mut r, "set_slot", |h, _, a, _| {
+        let slot = a[1] as u32 as usize;
+        match h.objs.get_mut(abi_slot(a[0])) {
+            Some(Obj::Instance { fields, .. }) => {
+                *fields.get_mut(slot).ok_or_else(|| Trap::Host("buke: slot out of range".into()))? = a[2];
+                Ok(HostOk::Continue)
+            }
+            _ => trap("expected instance"),
+        }
+    });
+    reg(&mut r, "set_attr", |h, _, a, _| {
+        let sym = a[1] as u32;
+        let Some(Obj::Instance { class, .. }) = h.get(a[0]) else { return trap("expected instance") };
+        let class = *class;
+        let slot = h
+            .meta
+            .as_ref()
+            .and_then(|m| m.classes.get(class as usize))
+            .and_then(|c| c.fields.iter().find(|f| f.name.0 == sym))
+            .map(|f| f.slot as usize);
+        let Some(slot) = slot else { return trap("unknown field") };
+        if let Some(Obj::Instance { fields, .. }) = h.objs.get_mut(abi_slot(a[0])) {
+            fields[slot] = a[2];
+        }
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "is_instance", |h, _, a, o| {
+        let want = a[1] as u32;
+        let mut cur = match h.get(a[0]) {
+            Some(Obj::Instance { class, .. }) => Some(*class),
+            _ => None,
+        };
+        let mut matched = false;
+        let mut steps = 0;
+        while let Some(cid) = cur {
+            if cid == want {
+                matched = true;
+                break;
+            }
+            steps += 1;
+            if steps > 65 {
+                break;
+            }
+            cur = h.meta.as_ref().and_then(|m| m.classes.get(cid as usize)).and_then(|c| c.parent.map(|p| p.0));
+        }
+        o[0] = matched as u64;
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "is_type", |h, _, a, o| {
+        let kind = a[1] as u32 as i32;
+        let id = a[2] as u32;
+        let ok = match kind {
+            abi::TY_ANY => true,
+            abi::TY_NULL => a[0] == abi::NULL,
+            abi::TY_BOOL => matches!(abi::decode(a[0]), Value::Bool(_)),
+            abi::TY_INT => matches!(abi::decode(a[0]), Value::Int(_)) || matches!(h.get(a[0]), Some(Obj::Int64(_))),
+            abi::TY_FLOAT => matches!(abi::decode(a[0]), Value::F64(_)),
+            abi::TY_STR => matches!(h.get(a[0]), Some(Obj::Str(_))),
+            abi::TY_LIST => matches!(h.get(a[0]), Some(Obj::List(_))),
+            abi::TY_DICT => matches!(h.get(a[0]), Some(Obj::Dict(_))),
+            abi::TY_ENTITY => matches!(h.get(a[0]), Some(Obj::Entity(_))),
+            abi::TY_CALLABLE => matches!(abi::decode(a[0]), Value::Func { .. }) || matches!(h.get(a[0]), Some(Obj::BoundMethod { .. })),
+            abi::TY_VALUE => matches!(h.get(a[0]), Some(Obj::Value { layout, .. }) if *layout == id),
+            _ => false,
+        };
+        o[0] = ok as u64;
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "resolve_method", |h, _, a, o| {
+        let slot = a[1] as u32 as usize;
+        let Some(Obj::Instance { class, .. }) = h.get(a[0]) else { return trap("expected instance") };
+        let tgt = h.meta.as_ref().and_then(|m| m.classes.get(*class as usize)).and_then(|c| c.methods.get(slot)).map(|m| m.target.0);
+        o[0] = tgt.ok_or_else(|| Trap::Host("buke: missing method".into()))? as u64;
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "bind_method", |h, _, a, o| {
+        let sym = a[1] as u32;
+        let Some(Obj::Instance { class, .. }) = h.get(a[0]) else { return trap("expected instance") };
+        let tgt = h
+            .meta
+            .as_ref()
+            .and_then(|m| m.classes.get(*class as usize))
+            .and_then(|c| c.methods.iter().find(|m| m.name.0 == sym))
+            .map(|m| m.target.0);
+        let tgt = tgt.ok_or_else(|| Trap::Host("buke: missing method".into()))?;
+        o[0] = h.alloc(Obj::BoundMethod { receiver: a[0], target: tgt });
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "cell_new", |_, _, _, _| trap("cell_new not implemented in toy host"));
+    reg(&mut r, "cell_get", |_, _, _, _| trap("cell_get not implemented in toy host"));
+    reg(&mut r, "cell_set", |_, _, _, _| trap("cell_set not implemented in toy host"));
+    reg(&mut r, "closure_new", |_, _, _, _| trap("closure_new not implemented in toy host"));
+    reg(&mut r, "closure_set", |_, _, _, _| trap("closure_set not implemented in toy host"));
+    reg(&mut r, "closure_get", |_, _, _, _| trap("closure_get not implemented in toy host"));
+    reg(&mut r, "resolve_call", |h, _, a, o| {
+        let argc = a[1] as u32 as u16;
+        let check_target = |t: u32, want_ctx: buke::metadata::ContextKind| -> Result<(), Trap> {
+            if let Some(meta) = &h.meta {
+                let d = meta.targets.get(t as usize).ok_or_else(|| Trap::Host("buke: bad target".into()))?;
+                if d.context != want_ctx {
+                    return trap("bad context");
+                }
+                if !(d.min_args..=d.max_args).contains(&argc) {
+                    return trap("wrong number of arguments in the call");
+                }
+            }
+            Ok(())
+        };
+        match abi::decode(a[0]) {
+            Value::Func { table, .. } => {
+                check_target(table, buke::metadata::ContextKind::None)?;
+                o[0] = table as u64;
+                o[1] = abi::NULL;
+                Ok(HostOk::Continue)
+            }
+            Value::Obj { .. } => match h.get(a[0]) {
+                Some(Obj::BoundMethod { receiver, target }) => {
+                    check_target(*target, buke::metadata::ContextKind::Receiver)?;
+                    o[0] = *target as u64;
+                    o[1] = *receiver;
+                    Ok(HostOk::Continue)
+                }
+                _ => trap("call of a value that is not a function"),
+            },
+            _ => trap("call of a value that is not a function"),
+        }
+    });
+    reg(&mut r, "resolve_attr_call", |h, _, a, o| {
+        let sym = a[1] as u32;
+        let argc = a[2] as u32 as u16;
+        let Some(Obj::Instance { class, fields }) = h.get(a[0]) else { return trap("expected instance") };
+        let class = *class;
+        let fields = fields.clone();
+        let meta = h.meta.as_ref().ok_or_else(|| Trap::Host("buke: missing metadata".into()))?;
+        let cls = meta.classes.get(class as usize).ok_or_else(|| Trap::Host("buke: unknown class".into()))?;
+        if let Some(m) = cls.methods.iter().find(|m| m.name.0 == sym) {
+            let d = meta.targets.get(m.target.0 as usize).ok_or_else(|| Trap::Host("buke: bad target".into()))?;
+            if !(d.min_args..=d.max_args).contains(&argc) {
+                return trap("wrong number of arguments in the call");
+            }
+            o[0] = m.target.0 as u64;
+            o[1] = a[0];
+            Ok(HostOk::Continue)
+        } else if let Some(f) = cls.fields.iter().find(|f| f.name.0 == sym) {
+            let callable = fields[f.slot as usize];
+            match abi::decode(callable) {
+                Value::Func { table, .. } => {
+                    o[0] = table as u64;
+                    o[1] = abi::NULL;
+                    Ok(HostOk::Continue)
+                }
+                Value::Obj { .. } => match h.get(callable) {
+                    Some(Obj::BoundMethod { receiver, target }) => {
+                        o[0] = *target as u64;
+                        o[1] = *receiver;
+                        Ok(HostOk::Continue)
+                    }
+                    _ => trap("not callable"),
+                },
+                _ => trap("not callable"),
+            }
+        } else {
+            trap("unknown attribute")
+        }
+    });
+    reg(&mut r, "bytes_new", |h, _, a, o| {
+        let n = a[0] as i64;
+        if n < 0 {
+            return trap("bytes length cannot be negative");
+        }
+        o[0] = h.alloc(Obj::Bytes(vec![0u8; n as usize]));
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "bytes_from_str", |h, _, a, o| match h.str_of(a[0]) {
+        Some(s) => {
+            let data = s.as_bytes().to_vec();
+            o[0] = h.alloc(Obj::Bytes(data));
+            Ok(HostOk::Continue)
+        }
+        None => trap("not a str"),
+    });
+    reg(&mut r, "bytes_import", |h, c, a, o| {
+        let n = a[1] as i64;
+        if n < 0 {
+            return trap("bytes length cannot be negative");
+        }
+        let data = c.read_bytes(GuestSlice::new(a[0], n as u64))?;
+        o[0] = h.alloc(Obj::Bytes(data));
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "bytes_export", |h, c, a, o| {
+        let cap = a[2] as i64;
+        if cap < 0 {
+            return trap("bytes capacity cannot be negative");
+        }
+        let Some(Obj::Bytes(b)) = h.get(a[0]) else {
+            return trap("not bytes");
+        };
+        let full = b.len();
+        if (full as u64) <= (cap as u64) {
+            let data = b.clone();
+            c.write_bytes(a[1], &data)?;
+        } else {
+            c.write_bytes(a[1], &[])?;
+        }
+        o[0] = full as u64;
+        Ok(HostOk::Continue)
+    });
+    reg(&mut r, "bytes_update", |h, c, a, _| {
+        let n = a[2] as i64;
+        if n < 0 {
+            return trap("bytes length cannot be negative");
+        }
+        let data = c.read_bytes(GuestSlice::new(a[1], n as u64))?;
+        match h.objs.get_mut(abi_slot(a[0])) {
+            Some(Obj::Bytes(b)) => {
+                *b = data;
+                Ok(HostOk::Continue)
+            }
+            _ => trap("not bytes"),
+        }
+    });
+    reg(&mut r, "task_spawn", |_h, _c, _a, _| trap("tasks are not supported in the compiler test stub"));
+    reg(&mut r, "sleep", |_h, _c, _a, _| trap("tasks are not supported in the compiler test stub"));
+    reg(&mut r, "next_frame", |_h, _c, _a, _| trap("tasks are not supported in the compiler test stub"));
+    reg(&mut r, "perm_push", |_h, _c, _a, _| Ok(HostOk::Continue));
+    reg(&mut r, "perm_pop", |_h, _c, _a, _| Ok(HostOk::Continue));
 
     // engine.test.*
     r.register(
@@ -735,22 +1228,16 @@ pub fn registry() -> HostRegistry<Heap> {
         },
     )
     .unwrap();
-    r.register(
-        HostFn::new("engine.test", "half").doc("Halves.").param("x", ApiType::F32).result("h", ApiType::F32),
-        |_c, a, res| {
-            res.set_f32(0, a.f32(0)? / 2.0)?;
-            Ok(HostOk::Continue)
-        },
-    )
+    r.register(HostFn::new("engine.test", "half").doc("Halves.").param("x", ApiType::F32).result("h", ApiType::F32), |_c, a, res| {
+        res.set_f32(0, a.f32(0)? / 2.0)?;
+        Ok(HostOk::Continue)
+    })
     .unwrap();
-    r.register(
-        HostFn::new("engine.test", "log").doc("Logs.").param("msg", ApiType::Str),
-        |c, a, _res| {
-            let s = c.read_str(a.str(0)?)?;
-            c.host().logs.push(s);
-            Ok(HostOk::Continue)
-        },
-    )
+    r.register(HostFn::new("engine.test", "log").doc("Logs.").param("msg", ApiType::Str), |c, a, _res| {
+        let s = c.read_str(a.str(0)?)?;
+        c.host().logs.push(s);
+        Ok(HostOk::Continue)
+    })
     .unwrap();
     r.register(
         HostFn::new("engine.test", "log2").doc("Logs two strings.").param("a", ApiType::Str).param("b", ApiType::Str),
@@ -808,9 +1295,51 @@ pub fn run(src: &str) -> Result<Heap, String> {
     let (reg, ix) = api();
     let compiled = buke::compile(src, "test.buke", &ix).map_err(|e| e.to_string())?;
     let mut inst = Instance::new(&compiled.module, &reg.imports(), Limits::default()).map_err(|e| format!("link: {e}"))?;
-    let mut heap = Heap::default();
+    let mut heap = Heap { meta: Some(compiled.metadata), ..Heap::default() };
     inst.call("init", &[], &mut heap, 50_000_000).map_err(|e| e.to_string())?;
     Ok(heap)
+}
+
+fn fmt_toy_value(meta: Option<&buke::metadata::RuntimeMeta>, lid: u32, lanes: &[u64]) -> String {
+    use buke::metadata::{ValueFieldKind, ValueKind};
+    let Some(lay) = meta.and_then(|m| m.layouts.get(lid as usize)) else { return format!("<value#{lid}>") };
+    let fmt_f = |bits: u64| {
+        let f = f64::from_bits(bits);
+        if f.is_nan() {
+            "nan".into()
+        } else if f.fract() == 0.0 && f.abs() < 1e15 {
+            format!("{f:.1}")
+        } else {
+            format!("{f}")
+        }
+    };
+    let vec_s = |n: usize, s: &[u64]| format!("Vec{n}({})", s.iter().map(|b| fmt_f(*b)).collect::<Vec<_>>().join(", "));
+    match lay.kind {
+        ValueKind::Vec2 => return vec_s(2, lanes),
+        ValueKind::Vec3 => return vec_s(3, lanes),
+        ValueKind::Vec4 => return vec_s(4, lanes),
+        ValueKind::Struct => {}
+    }
+    let short = lay.name.rsplit('/').next().unwrap_or(&lay.name);
+    let parts: Vec<String> = lay
+        .fields
+        .iter()
+        .map(|f| {
+            let s = &lanes[f.first as usize..(f.first + f.count) as usize];
+            let v = match f.kind {
+                ValueFieldKind::Scalar => match f.prim {
+                    efevm::Prim::F32 | efevm::Prim::F64 => fmt_f(s[0]),
+                    efevm::Prim::Bool => (if s[0] != 0 { "true" } else { "false" }).into(),
+                    efevm::Prim::Entity => format!("<entity {:#x}>", s[0]),
+                    _ => (s[0] as i64).to_string(),
+                },
+                ValueFieldKind::Vec(n) => vec_s(n as usize, s),
+                ValueFieldKind::Opaque => format!("[{}]", s.iter().map(|b| (*b as i64).to_string()).collect::<Vec<_>>().join(", ")),
+            };
+            format!("{}={v}", f.name)
+        })
+        .collect();
+    format!("{short}({})", parts.join(", "))
 }
 
 /// `run` and the printed output.
@@ -839,6 +1368,7 @@ fn register_fake_engine(r: &mut HostRegistry<Heap>) {
         .field(FieldDesc::new("position", 0, Prim::F32, 2))
         .field(FieldDesc::new("rotation", 8, Prim::F32, 1))
         .field(FieldDesc::new("scale", 12, Prim::F32, 2));
+    t.owner = "engine".into();
     t.component = Some(1);
     r.register_type(t).unwrap();
     let mut m = StructDesc::new("Mixed", 40, 8)
@@ -861,10 +1391,8 @@ fn register_fake_engine(r: &mut HostRegistry<Heap>) {
     h.component = Some(4);
     r.register_type(h).unwrap();
     r.register_type(StructDesc::new("Plain", 4, 4).field(FieldDesc::new("x", 0, Prim::F32, 1))).unwrap();
-    r.register_type(
-        StructDesc::new("Ping", 8, 4).field(FieldDesc::new("n", 0, Prim::I32, 1)).field(FieldDesc::new("x", 4, Prim::F32, 1)),
-    )
-    .unwrap();
+    r.register_type(StructDesc::new("Ping", 8, 4).field(FieldDesc::new("n", 0, Prim::I32, 1)).field(FieldDesc::new("x", 4, Prim::F32, 1)))
+        .unwrap();
     r.register_event(EventDesc::new("game", "ping").payload("Ping").doc("A ping.")).unwrap();
 
     use efevm::ApiType as T;
@@ -877,7 +1405,12 @@ fn register_fake_engine(r: &mut HostRegistry<Heap>) {
     })
     .unwrap();
     r.register(
-        HostFn::new("engine.world", "get").doc("Gets.").param("entity", T::Entity).param("component", T::I32).param("out", T::Ptr).result("status", T::I32),
+        HostFn::new("engine.world", "get")
+            .doc("Gets.")
+            .param("entity", T::Entity)
+            .param("component", T::I32)
+            .param("out", T::Ptr)
+            .result("status", T::I32),
         |c, a, res| {
             let (e, id, out) = (a.entity(0)?, a.i32(1)? as u32, a.ptr(2)?);
             let bytes = c.host().comps.get(&(e, id)).cloned();
@@ -894,7 +1427,12 @@ fn register_fake_engine(r: &mut HostRegistry<Heap>) {
     .unwrap();
     for name in ["set", "insert"] {
         r.register(
-            HostFn::new("engine.world", name).doc("Writes.").param("entity", T::Entity).param("component", T::I32).param("src", T::Ptr).result("status", T::I32),
+            HostFn::new("engine.world", name)
+                .doc("Writes.")
+                .param("entity", T::Entity)
+                .param("component", T::I32)
+                .param("src", T::Ptr)
+                .result("status", T::I32),
             |c, a, res| {
                 let (e, id, src) = (a.entity(0)?, a.i32(1)? as u32, a.ptr(2)?);
                 let Some(size) = comp_size(id).or_else(|| c.host().sizes.get(&id).copied()) else {
@@ -910,7 +1448,11 @@ fn register_fake_engine(r: &mut HostRegistry<Heap>) {
         .unwrap();
     }
     r.register(
-        HostFn::new("engine.world", "remove").doc("Removes.").param("entity", T::Entity).param("component", T::I32).result("status", T::I32),
+        HostFn::new("engine.world", "remove")
+            .doc("Removes.")
+            .param("entity", T::Entity)
+            .param("component", T::I32)
+            .result("status", T::I32),
         |c, a, res| {
             let (e, id) = (a.entity(0)?, a.i32(1)? as u32);
             c.host().comps.remove(&(e, id));
@@ -930,7 +1472,12 @@ fn register_fake_engine(r: &mut HostRegistry<Heap>) {
     )
     .unwrap();
     r.register(
-        HostFn::new("engine.world", "query").doc("Queries.").param("component", T::I32).param("out", T::Ptr).param("cap", T::I64).result("count", T::I64),
+        HostFn::new("engine.world", "query")
+            .doc("Queries.")
+            .param("component", T::I32)
+            .param("out", T::Ptr)
+            .param("cap", T::I64)
+            .result("count", T::I64),
         |c, a, res| {
             let (id, out, cap) = (a.i32(0)? as u32, a.ptr(1)?, a.i64(2)?.max(0) as usize);
             let found: Vec<u64> = c.host().comps.keys().filter(|k| k.1 == id).map(|k| k.0).take(cap).collect();
@@ -957,7 +1504,12 @@ fn register_fake_engine(r: &mut HostRegistry<Heap>) {
     })
     .unwrap();
     r.register(
-        HostFn::new("engine.events", "read").doc("Reads.").param("ev", T::I32).param("index", T::I32).param("out", T::Ptr).result("status", T::I32),
+        HostFn::new("engine.events", "read")
+            .doc("Reads.")
+            .param("ev", T::I32)
+            .param("index", T::I32)
+            .param("out", T::Ptr)
+            .result("status", T::I32),
         |c, a, res| {
             let (i, out) = (a.i32(1)?, a.ptr(2)?);
             let b = usize::try_from(i).ok().and_then(|i| c.host().inbox.get(i).cloned());

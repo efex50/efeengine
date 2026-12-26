@@ -127,7 +127,7 @@ impl MixerThread {
         use std::sync::atomic::Ordering;
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let flag = stop.clone();
-        let handle = std::thread::Builder::new().name("efe-audio-mixer".to_string()).spawn(move || {
+        let handle = efeengine_platform::thread::spawn_named("efe-audio-mixer", move || {
             host.pump(ahead_frames);
             while !flag.load(Ordering::Acquire) {
                 match host.commands.recv_timeout(std::time::Duration::from_millis(2)) {
@@ -140,7 +140,8 @@ impl MixerThread {
                 }
                 host.pump(ahead_frames);
             }
-        })?;
+        })
+        .map_err(std::io::Error::other)?;
         Ok(MixerThread { stop, handle: Some(handle) })
     }
 

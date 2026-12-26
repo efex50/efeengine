@@ -277,7 +277,15 @@ fn describe_unsupported(op: &Operator<'_>) -> String {
         "function references".to_string()
     } else if name.starts_with("Table") || matches!(name.as_str(), "RefNull" | "RefFunc" | "RefIsNull" | "ElemDrop") {
         "reference types beyond one funcref table 0".to_string()
-    } else if name.starts_with("Struct") || name.starts_with("Array") || name.starts_with("Ref") || name.starts_with("I31") || name.contains("Convert") && name.contains("Extern") || name.starts_with("Any") || name.starts_with("Extern") || name.starts_with("BrOnCast") {
+    } else if name.starts_with("Struct")
+        || name.starts_with("Array")
+        || name.starts_with("Ref")
+        || name.starts_with("I31")
+        || name.contains("Convert") && name.contains("Extern")
+        || name.starts_with("Any")
+        || name.starts_with("Extern")
+        || name.starts_with("BrOnCast")
+    {
         "GC".to_string()
     } else {
         "operator".to_string()
@@ -311,9 +319,27 @@ fn check_supported(op: &Operator<'_>) -> Result<(), String> {
             _ => Ok(()),
         },
         TypedSelect { ty } if !is_num(*ty) => Err(format!("`select` of type `{ty}` (SIMD or reference types)")),
-        Unreachable | Nop | Else | End | Br { .. } | BrIf { .. } | BrTable { .. }
-        | Return | Call { .. } | Drop | Select | TypedSelect { .. } | LocalGet { .. } | LocalSet { .. } | LocalTee { .. }
-        | GlobalGet { .. } | GlobalSet { .. } | I32Const { .. } | I64Const { .. } | F32Const { .. } | F64Const { .. } => Ok(()),
+        Unreachable
+        | Nop
+        | Else
+        | End
+        | Br { .. }
+        | BrIf { .. }
+        | BrTable { .. }
+        | Return
+        | Call { .. }
+        | Drop
+        | Select
+        | TypedSelect { .. }
+        | LocalGet { .. }
+        | LocalSet { .. }
+        | LocalTee { .. }
+        | GlobalGet { .. }
+        | GlobalSet { .. }
+        | I32Const { .. }
+        | I64Const { .. }
+        | F32Const { .. }
+        | F64Const { .. } => Ok(()),
         CallIndirect { table_index, .. } => {
             if *table_index != 0 {
                 Err("reference types (`call_indirect` through a table other than table 0)".into())
@@ -846,7 +872,10 @@ pub(crate) fn translate_body(cx: &Ctx, fidx: u32, body: &FunctionBody<'_>) -> Re
         nlocals += u64::from(n);
     }
     if nlocals + 3 > 65535 {
-        return Err(TranslateError::TooLarge { what: format!("{nlocals} locals exceed efevm's 65535 registers"), at: loc(body.range().start) });
+        return Err(TranslateError::TooLarge {
+            what: format!("{nlocals} locals exceed efevm's 65535 registers"),
+            at: loc(body.range().start),
+        });
     }
     let nlocals = nlocals as u32;
     let mut f = FnCx {
@@ -863,13 +892,21 @@ pub(crate) fn translate_body(cx: &Ctx, fidx: u32, body: &FunctionBody<'_>) -> Re
         done: false,
     };
     f.e.fb.set_nregs((nlocals + 2) as u16);
-    f.frames.push(Frame { kind: Kind::Fn, h0: 0, nparams: 0, nresults: ty.results.len() as u32, label: f.e.fb.new_label(), else_label: None });
+    f.frames.push(Frame {
+        kind: Kind::Fn,
+        h0: 0,
+        nparams: 0,
+        nresults: ty.results.len() as u32,
+        label: f.e.fb.new_label(),
+        else_label: None,
+    });
 
     if cx.prologue.contains(&fidx)
-        && let Some(init) = &cx.init {
-            let target = init.target_funcs.contains(&fidx);
-            emit_prologue(&mut f.e, init, f.scratch, f.scratch + 1, target);
-        }
+        && let Some(init) = &cx.init
+    {
+        let target = init.target_funcs.contains(&fidx);
+        emit_prologue(&mut f.e, init, f.scratch, f.scratch + 1, target);
+    }
 
     // Translate.
     let ops = body.get_operators_reader().map_err(werr)?;

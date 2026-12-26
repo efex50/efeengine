@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use efeengine_core::efemod::{Dependency, Manifest, Package, VersionReq};
 use efeengine_core::efevm::ValType::{F32, I32, I64};
 use efeengine_core::efevm::*;
-use efeengine_core::prelude::*;
 use efeengine_core::mods::{DirSource, Grant, LoadInput, LoadReport, ModBody, ModError, ModItem, ModOptions, ModRequest, ModSource};
+use efeengine_core::prelude::*;
 use efeengine_core::scripting::{LogLevel, ModuleId, ScriptError};
 
 /// Test shim: load one `.efmod` through `load_input`.
@@ -39,7 +39,9 @@ impl ModSource for VecSource {
 }
 
 fn load_packages(e: &mut Engine, packages: Vec<(String, Vec<u8>)>) -> LoadReport {
-    e.add_mod_source(VecSource(packages.into_iter().map(|(label, b)| ModItem { label, body: ModBody::Package(b) }).collect()));
+    e.add_mod_source(VecSource(
+        packages.into_iter().map(|(label, b)| ModItem { label, body: ModBody::Package(b), user_provided: false }).collect(),
+    ));
     e.load_mods()
 }
 
@@ -158,7 +160,13 @@ fn lib_a(who: bool) -> Module {
     let mut provides = vec![
         provide("add", add, "Add two numbers.", vec![param("a", ApiType::I64), param("b", ApiType::I64)], vec![param("sum", ApiType::I64)]),
         provide("len", len, "Length of a string.", vec![param("s", ApiType::Str)], vec![param("n", ApiType::I64)]),
-        provide("bump", bump, "Increment hp; returns the old value.", vec![param("stat", ApiType::Struct("Stat".into()))], vec![param("old", ApiType::I32)]),
+        provide(
+            "bump",
+            bump,
+            "Increment hp; returns the old value.",
+            vec![param("stat", ApiType::Struct("Stat".into()))],
+            vec![param("old", ApiType::I32)],
+        ),
     ];
     if let Some(asset_len) = asset_len {
         let mut f = FunctionBuilder::new(8);
@@ -203,7 +211,10 @@ fn consumer(e: &Engine, who: bool) -> Module {
     let bump = mb.import("a", "bump", func_type(e, "a", "bump"));
     let rep = mb.import("test", "report", func_type(e, "test", "report"));
     let who_fns = who.then(|| {
-        (mb.import("a", "who_len", func_type(e, "a", "who_len")), mb.import("engine.mods", "asset_len", func_type(e, "engine.mods", "asset_len")))
+        (
+            mb.import("a", "who_len", func_type(e, "a", "who_len")),
+            mb.import("engine.mods", "asset_len", func_type(e, "engine.mods", "asset_len")),
+        )
     });
     mb.memory(1, None);
     mb.data(100, b"hello");
@@ -273,7 +284,9 @@ fn the_default_policy_grants_nothing() {
     m.permissions.namespaces = vec!["engine.log".into()];
     let err = e.load_package(&pack(&m, &logger(&e, "x"), &[])).unwrap_err();
     match &err {
-        ModError::NotGranted { id, namespaces } => assert_eq!((id.as_str(), namespaces.as_slice()), ("logmod", ["engine.log".to_string()].as_slice())),
+        ModError::NotGranted { id, namespaces } => {
+            assert_eq!((id.as_str(), namespaces.as_slice()), ("logmod", ["engine.log".to_string()].as_slice()));
+        }
         other => panic!("{other}"),
     }
     assert!(err.to_string().contains("engine.log"));
@@ -350,11 +363,15 @@ fn an_id_that_equals_or_prefixes_a_namespace_is_refused_before_the_policy() {
     let pk = |id: &str| pack(&manifest(id, "1.0.0"), &empty(), &[]);
 
     match e.load_package(&pk("game")).unwrap_err() {
-        ModError::IdClash { id, namespace, owner } => assert_eq!((id.as_str(), namespace.as_str(), owner.as_str()), ("game", "game", "testgame")),
+        ModError::IdClash { id, namespace, owner } => {
+            assert_eq!((id.as_str(), namespace.as_str(), owner.as_str()), ("game", "game", "testgame"));
+        }
         other => panic!("{other}"),
     }
     match e.load_package(&pk("arena")).unwrap_err() {
-        ModError::IdClash { id, namespace, owner } => assert_eq!((id.as_str(), namespace.as_str(), owner.as_str()), ("arena", "arena.items", "testgame")),
+        ModError::IdClash { id, namespace, owner } => {
+            assert_eq!((id.as_str(), namespace.as_str(), owner.as_str()), ("arena", "arena.items", "testgame"));
+        }
         other => panic!("{other}"),
     }
     assert_eq!(calls.load(Ordering::SeqCst), 0, "the policy is not asked");
@@ -428,17 +445,20 @@ fn load_mods_orders_by_dependencies_skips_dependents_and_reports_duplicates() {
     let mut bm = manifest("bad", "1.0.0");
     bm.permissions.namespaces = vec!["engine.log".into()];
     let bad = pack(&bm, &logger(&e, "x"), &[]);
-    let report = load_packages(&mut e, vec![
-        ("c".into(), with("c", &["b"])),
-        ("b".into(), with("b", &["a"])),
-        ("a".into(), with("a", &[])),
-        ("d".into(), with("d", &["bad"])),
-        ("bad".into(), bad),
-        ("dup1".into(), with("dup", &[])),
-        ("dup2".into(), with("dup", &[])),
-        ("garbage".into(), vec![1, 2, 3]),
-        ("ok".into(), with("ok", &[])),
-    ]);
+    let report = load_packages(
+        &mut e,
+        vec![
+            ("c".into(), with("c", &["b"])),
+            ("b".into(), with("b", &["a"])),
+            ("a".into(), with("a", &[])),
+            ("d".into(), with("d", &["bad"])),
+            ("bad".into(), bad),
+            ("dup1".into(), with("dup", &[])),
+            ("dup2".into(), with("dup", &[])),
+            ("garbage".into(), vec![1, 2, 3]),
+            ("ok".into(), with("ok", &[])),
+        ],
+    );
     let loaded: Vec<&str> = report.loaded.iter().map(|(l, _)| l.as_str()).collect();
     assert_eq!(loaded, ["a", "b", "c", "ok"]);
     let failed: BTreeMap<&str, &ModError> = report.failed.iter().map(|(l, e)| (l.as_str(), e)).collect();

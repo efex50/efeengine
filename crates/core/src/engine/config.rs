@@ -69,12 +69,12 @@ impl GpuMode {
     pub fn effective() -> Self {
         let cfg = startup_config().gpu_mode;
         #[cfg(not(target_arch = "wasm32"))]
-        if cfg == Self::Auto {
-            if let Ok(v) = std::env::var("EFE_GPU_MODE") {
-                match Self::parse(&v) {
-                    Some(m) => return m,
-                    None => crate::global_warn(&format!("EFE_GPU_MODE={v:?} is not one of auto, wgpu, wgpu-gl, sdl; using auto")),
-                }
+        if cfg == Self::Auto
+            && let Ok(Some(v)) = efeengine_platform::env::var("EFE_GPU_MODE")
+        {
+            match Self::parse(&v) {
+                Some(m) => return m,
+                None => crate::global_warn(&format!("EFE_GPU_MODE={v:?} is not one of auto, wgpu, wgpu-gl, sdl; using auto")),
             }
         }
         cfg
@@ -120,17 +120,15 @@ pub fn startup_config() -> &'static StartupConfig {
 /// Path of the wasm-bindgen JS glue: the startup config, else the deprecated
 /// `set_wasmjs_path` value (both also end up in `WASM_PATH`).
 pub fn wasm_js_path() -> Option<&'static str> {
-    startup_config()
-        .wasm_js_path
-        .as_deref()
-        .or_else(|| crate::engine::WASM_PATH.get().map(String::as_str))
+    startup_config().wasm_js_path.as_deref().or_else(|| crate::engine::WASM_PATH.get().map(String::as_str))
 }
 
 /// How many threads run the parallel scheduler (see `docs/PARALLEL_SPEC.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Threads {
     /// Pool size from the core count (`worker_count`), or `EFE_THREADS`. Headless: `Single`.
-    /// wasm without crossOriginIsolated: `Single`.
+    /// wasm without crossOriginIsolated: `Single`. A wasm build without atomics has no threads:
+    /// every value behaves as `Single`.
     #[default]
     Auto,
     /// `n` participants in total (the calling thread plus `n - 1` pool workers).
@@ -159,6 +157,10 @@ pub struct EngineConfig {
     pub canvas_id: Option<String>,
     /// No window, no graphics, no global message queue: for tests and tools.
     pub headless: bool,
+    /// No window, but everything else is real: the GPU renders into a texture, UI and video use their
+    /// normal backends, and the audio mixer runs on demand (native only, see [`crate::capture`]).
+    /// `EFE_CAPTURE` sets it. Ignored when `headless`.
+    pub offscreen: bool,
     /// The script cache (memory and disk) of the engine.
     pub script_cache: crate::engine::scripting::CacheConfig,
     /// Which backend runs script code (see [`ScriptBackend`]). Only does something when the
@@ -219,6 +221,7 @@ impl Default for EngineConfig {
             threads: Threads::Auto,
             canvas_id: None,
             headless: false,
+            offscreen: false,
             script_cache: Default::default(),
             script_backend: ScriptBackend::default(),
             script_jit: JitConfig::default(),
@@ -241,13 +244,13 @@ impl EngineConfig {
     /// Fill `threads` and `canvas_id` from the startup config (set from JS) where they are `None`.
     pub fn merged_with_startup(mut self) -> Self {
         let startup = startup_config();
-        if self.threads == Threads::Auto {
-            if let Some(n) = startup.threads {
-                self.threads = Threads::Fixed(n);
-            }
+        if self.threads == Threads::Auto
+            && let Some(n) = startup.threads
+        {
+            self.threads = Threads::Fixed(n);
         }
         if self.canvas_id.is_none() {
-            self.canvas_id = startup.canvas_id.clone();
+            self.canvas_id.clone_from(&startup.canvas_id);
         }
         self
     }
@@ -279,6 +282,73 @@ pub fn __start_from_js(config: wasm_bindgen::JsValue) -> Result<(), wasm_bindgen
     Ok(())
 }
 
+/// Used by the `#[main]` macro's generated `SDL_main` on Android. Not public API.
+///
+/// # Safety
+/// When `argc > 0` and `argv` is non-null, `argv` must point to `argc` valid pointers (each null
+/// or a NUL-terminated C string) that stay alive for this call.
+#[doc(hidden)]
+#[cfg(target_os = "android")]
+pub unsafe fn __start_from_android(argc: core::ffi::c_int, argv: *mut *mut core::ffi::c_char, run: fn()) -> core::ffi::c_int {
+    use std::{
+        ffi::{CStr, OsStr},
+        os::unix::ffi::OsStrExt,
+        path::PathBuf,
+    };
+
+    if argc < 4 || argv.is_null() {
+        efeengine_platform::android::log_error(&format!(
+            "SDL_main expected at least 4 arguments (prog, apk, files_dir, cache_dir), got {argc}"
+        ));
+        return 1;
+    }
+    let arg_cstr = |i: usize| -> Option<&CStr> {
+        // SAFETY: caller guarantees `argv` has `argc` slots and `i < argc`.
+        let ptr = unsafe { *argv.add(i) };
+        if ptr.is_null() {
+            None
+        } else {
+            // SAFETY: caller guarantees non-null `argv[i]` points to a NUL-terminated C string.
+            Some(unsafe { CStr::from_ptr(ptr) })
+        }
+    };
+    let path_arg = |i: usize| arg_cstr(i).map(|s| PathBuf::from(OsStr::from_bytes(s.to_bytes())));
+    let (Some(apk), Some(files_dir), Some(cache_dir)) = (path_arg(1), path_arg(2), path_arg(3)) else {
+        efeengine_platform::android::log_error("SDL_main received a null path argument");
+        return 1;
+    };
+
+    // Apply `KEY=VALUE` env overrides before `android::init` reads `RUST_LOG`, and before any
+    // Rust threads are spawned.
+    let mut bad_env = Vec::new();
+    for i in 4..(argc as usize) {
+        let Some(raw) = arg_cstr(i) else { continue };
+        match raw.to_str().ok().and_then(|s| s.split_once('=')) {
+            Some((key, val)) => {
+                // SAFETY: called synchronously in `SDL_main` before any Rust thread exists.
+                if let Err(e) = unsafe { efeengine_platform::android::set_env_var(key, val) } {
+                    bad_env.push(e.message);
+                }
+            }
+            None => bad_env.push(format!("ignored invalid env arg: {:?}", raw.to_string_lossy())),
+        }
+    }
+
+    efeengine_platform::android::init(apk, files_dir, cache_dir);
+    for msg in bad_env {
+        efeengine_platform::android::log_warn(&msg);
+    }
+
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
+        Ok(()) => 0,
+        Err(_) => {
+            // The panic hook already wrote the full panic info and location to logcat.
+            efeengine_platform::android::log_error("game exited due to panic");
+            1
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -297,8 +367,7 @@ mod tests {
 
     #[test]
     fn validate_rejects_bad_fixed_dt() {
-        let mut c = EngineConfig::default();
-        c.fixed_dt = 0.0;
+        let mut c = EngineConfig { fixed_dt: 0.0, ..Default::default() };
         assert!(c.validate().is_err());
         c.fixed_dt = f64::NAN;
         assert!(c.validate().is_err());
@@ -306,8 +375,7 @@ mod tests {
 
     #[test]
     fn validate_size_depends_on_headless() {
-        let mut c = EngineConfig::default();
-        c.size = (0, 600);
+        let c = EngineConfig { size: (0, 600), ..Default::default() };
         assert!(c.validate().is_err());
 
         let mut h = EngineConfig::headless();
@@ -317,8 +385,7 @@ mod tests {
 
     #[test]
     fn validate_rejects_zero_threads() {
-        let mut c = EngineConfig::default();
-        c.threads = Threads::Fixed(0);
+        let c = EngineConfig { threads: Threads::Fixed(0), ..Default::default() };
         assert!(c.validate().is_err());
     }
 

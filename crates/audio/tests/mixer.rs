@@ -3,8 +3,7 @@
 use std::sync::Arc;
 
 use efeengine_audio::{
-    AudioCommand, AudioEvent, BackgroundAction, BackgroundPolicy, Bus, ClipHandle, Mixer, MixerConfig, PlayParams, Tag,
-    VoiceId,
+    AudioCommand, AudioEvent, BackgroundAction, BackgroundPolicy, Bus, ClipHandle, Mixer, MixerConfig, PlayParams, Tag, VoiceId,
     decode::{ClipInfo, DecodeError, MemoryStream, PcmClip, PcmStream, PreparedClip, ReadStatus},
 };
 
@@ -123,7 +122,9 @@ fn more_than_two_channels_use_the_first_two() {
 
 #[test]
 fn pan_law() {
-    for (pan, l, rr) in [(-1.0, 1.0, 0.0), (0.0, 1.0, 1.0), (1.0, 0.0, 1.0), (0.5, 0.5_f32.sqrt(), 1.0), (-0.5, 1.0, 0.5_f32.sqrt()), (7.0, 0.0, 1.0)] {
+    for (pan, l, rr) in
+        [(-1.0, 1.0, 0.0), (0.0, 1.0, 1.0), (1.0, 0.0, 1.0), (0.5, 0.5_f32.sqrt(), 1.0), (-0.5, 1.0, 0.5_f32.sqrt()), (7.0, 0.0, 1.0)]
+    {
         let mut r = rig();
         r.add(H, vec![1.0; 100], 48_000, 1);
         r.play(1, H, PlayParams::new().pan(pan));
@@ -808,7 +809,11 @@ impl PcmStream for AsyncEmpty {
 #[test]
 fn an_empty_async_looping_stream_finishes() {
     let mut r = rig();
-    r.cmd(AudioCommand::PlayStream { voice: VoiceId(1), stream: Box::new(AsyncEmpty { pending: true }), params: PlayParams::new().looping(true) });
+    r.cmd(AudioCommand::PlayStream {
+        voice: VoiceId(1),
+        stream: Box::new(AsyncEmpty { pending: true }),
+        params: PlayParams::new().looping(true),
+    });
     for _ in 0..6 {
         r.render(256);
     }
@@ -859,7 +864,11 @@ impl PcmStream for Choppy {
 fn a_mid_block_pending_neither_drops_nor_repeats_samples() {
     let mut r = rig();
     let src = counting(2000);
-    r.cmd(AudioCommand::PlayStream { voice: VoiceId(1), stream: Box::new(Choppy::new(src.clone(), usize::MAX, Some(50))), params: PlayParams::new() });
+    r.cmd(AudioCommand::PlayStream {
+        voice: VoiceId(1),
+        stream: Box::new(Choppy::new(src.clone(), usize::MAX, Some(50))),
+        params: PlayParams::new(),
+    });
     let a = left(&r.render(256));
     // Outputting frame 49 needs frame 50 (the interpolation pair), so the block stops there.
     assert_eq!(&a[..49], &src[..49]);
@@ -879,7 +888,11 @@ fn tiny_stream_reads_give_the_same_output_at_any_step() {
         let want = want.render(600);
         for chunk in 1..=3 {
             let mut r = rig();
-            r.cmd(AudioCommand::PlayStream { voice: VoiceId(1), stream: Box::new(Choppy::new(src.clone(), chunk, None)), params: PlayParams::new().speed(speed) });
+            r.cmd(AudioCommand::PlayStream {
+                voice: VoiceId(1),
+                stream: Box::new(Choppy::new(src.clone(), chunk, None)),
+                params: PlayParams::new().speed(speed),
+            });
             assert_eq!(r.render(600), want, "speed {speed}, reads of {chunk}");
         }
     }
@@ -888,7 +901,7 @@ fn tiny_stream_reads_give_the_same_output_at_any_step() {
 #[test]
 fn one_and_two_frame_clips_behave_at_any_speed() {
     for src in [vec![0.5_f32], vec![0.2, 0.8]] {
-        let (lo, hi) = (src.iter().cloned().fold(f32::MAX, f32::min), src.iter().cloned().fold(f32::MIN, f32::max));
+        let (lo, hi) = (src.iter().copied().fold(f32::MAX, f32::min), src.iter().copied().fold(f32::MIN, f32::max));
         for speed in [0.5, 1.0, 2.0] {
             // Looping: bounded by the source, never finishes.
             let mut r = rig();
@@ -1465,7 +1478,7 @@ fn hidden_pause_to_unfocused_mute_or_duck_never_bursts() {
         r.render(1024);
         r.act(Unfocused);
         let l = left(&r.render(9600));
-        let peak = l.iter().cloned().fold(0.0, f32::max);
+        let peak = l.iter().copied().fold(0.0, f32::max);
         assert!(peak <= g + 1e-5, "peak {peak} for gain {g}");
     }
 }

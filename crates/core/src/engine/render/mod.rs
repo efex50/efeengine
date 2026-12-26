@@ -7,6 +7,9 @@
 //! [`RenderOverlay`]s. A game that wants the whole frame and the whole surface installs a
 //! [`CustomRenderer`] instead. See `docs/RENDERER_PLAN.md` and `docs/RENDERING.md`.
 
+#[cfg(target_os = "android")]
+mod android_surface;
+mod camera3d;
 mod debug_draw;
 mod draw2d;
 mod draw2d_wgpu;
@@ -22,25 +25,29 @@ mod renderers;
 #[cfg(not(target_arch = "wasm32"))]
 mod sdl_draw2d;
 mod sprite_renderer;
+mod surface_format;
 mod textures;
 
+pub use camera3d::{CameraError, camera_matrices_3d};
 pub use debug_draw::DebugDraw2D;
 pub use draw2d::{Blend, Draw2D, DrawCommand, DrawList, DrawState, Filter, Rect, RectI, Vertex2D};
 pub use draw2d_wgpu::{GpuTextures, WgpuDraw2D};
 pub use extra_surface::{ExtraSurface, SurfaceFrame};
 pub use extract::{camera_matrices, render_extract};
-pub use frame::{CameraView, Frame2D, Frame3D, MeshInstance, RenderFrame, RenderWarnings, SpriteInstance, WindowFrame};
+pub use frame::{CameraView, Frame2D, Frame3D, Frame3DData, MeshInstance, RenderFrame, RenderWarnings, SpriteInstance, WindowFrame};
 #[cfg(not(target_arch = "wasm32"))]
-pub use offscreen::{encode_png, write_png, OffscreenGpu};
-pub use png::PngError;
+pub(crate) use offscreen::read_rgba8_texture;
+#[cfg(not(target_arch = "wasm32"))]
+pub use offscreen::{OffscreenGpu, encode_png, write_png};
 pub(crate) use overlay2d::Overlays2D;
+pub use png::{PngDecoder, PngError};
 pub(crate) use renderers::Renderers;
 #[cfg(not(target_arch = "wasm32"))]
-pub use sdl_draw2d::{SdlDraw2D, SdlSpriteRenderer};
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use sdl_draw2d::SdlMode;
+#[cfg(not(target_arch = "wasm32"))]
+pub use sdl_draw2d::{SdlDraw2D, SdlSpriteRenderer};
 pub use sprite_renderer::SpriteRenderer;
-pub use textures::{GpuAttachments, Image, TextureChanges, TextureError, Textures, YuvImage};
+pub use textures::{GpuAttachments, Image, TextureChanges, TextureError, TexturePatch, Textures, YuvImage};
 
 /// Borrowed GPU handles for a renderer call.
 pub struct Gpu<'a> {
@@ -175,6 +182,10 @@ pub trait RenderOverlay: 'static {
 /// rendering modes. Calling it again with the same handle replaces the texture.
 pub trait OverlayTextures {
     fn upload(&mut self, handle: crate::engine::components::TextureHandle, image: &Image);
+    /// Replace the pixels of the rectangle with top-left `(x, y)` and the size of `image` in the
+    /// texture `handle`, which an earlier [`upload`](Self::upload) created. A rectangle that does
+    /// not fit is ignored.
+    fn update(&mut self, handle: crate::engine::components::TextureHandle, x: u32, y: u32, image: &Image);
 }
 
 /// First texture id an overlay may use for its own textures.

@@ -55,11 +55,7 @@ pub trait AsyncPacketCodec: Send {
 fn keep_range(start: u64, frames: u64, skip_until: u64, end: u64) -> std::ops::Range<usize> {
     let lo = start.max(skip_until);
     let hi = (start + frames).min(end);
-    if lo < hi {
-        (lo - start) as usize..(hi - start) as usize
-    } else {
-        0..0
-    }
+    if lo < hi { (lo - start) as usize..(hi - start) as usize } else { 0..0 }
 }
 
 pub(super) struct AsyncOggStream {
@@ -162,8 +158,7 @@ impl AsyncOggStream {
         let frames = (self.scratch.len() / ch) as u64;
         self.received += frames;
         let keep = keep_range(self.pos, frames, self.skip_until, self.clip.end);
-        self.pending
-            .extend_from_slice(&self.scratch[keep.start * ch..keep.end * ch]);
+        self.pending.extend_from_slice(&self.scratch[keep.start * ch..keep.end * ch]);
         self.pos += frames;
         self.ended = self.pos >= self.clip.end;
         Ok(())
@@ -214,11 +209,7 @@ impl PcmStream for AsyncOggStream {
         if let Some(e) = &self.error {
             return Err(e.clone());
         }
-        Ok(if self.ended || (self.input_done && self.codec.flushed()) {
-            ReadStatus::End
-        } else {
-            ReadStatus::Pending
-        })
+        Ok(if self.ended || (self.input_done && self.codec.flushed()) { ReadStatus::End } else { ReadStatus::Pending })
     }
 
     fn seek(&mut self, frame: u64) -> Result<(), DecodeError> {
@@ -431,11 +422,11 @@ mod tests {
         let mut f = page(2, 0, 7, 0, &[b"SYNH"]);
         f.extend(page(0, 0, 7, 1, &[b"tags"]));
         for p in 0..pages {
-            let packets: Vec<[u8; 4]> =
-                (0..PER_PAGE).map(|k| (p * PER_PAGE + k).to_le_bytes()).collect();
+            let packets: Vec<[u8; 4]> = (0..PER_PAGE).map(|k| (p * PER_PAGE + k).to_le_bytes()).collect();
             let refs: Vec<&[u8]> = packets.iter().map(|k| &k[..]).collect();
             let last = p == pages - 1;
-            let granule = if last { (pages * PER_PAGE * PACKET_FRAMES) as u64 - 100 } else { u64::from((p + 1) * PER_PAGE * PACKET_FRAMES) };
+            let granule =
+                if last { (pages * PER_PAGE * PACKET_FRAMES) as u64 - 100 } else { u64::from((p + 1) * PER_PAGE * PACKET_FRAMES) };
             f.extend(page(if last { 4 } else { 0 }, granule as i64, 7, 2 + p, &refs));
         }
         f.into()
@@ -490,10 +481,7 @@ mod tests {
             check_values(&all, frame);
             // The first packet submitted is the start of the latest page whose start + pre-roll fits.
             let target = frame + SYNTH_PRE_SKIP;
-            let page = (0..u64::from(PAGES))
-                .rev()
-                .find(|p| p * page_frames + SYNTH_PREROLL <= target)
-                .unwrap_or(0);
+            let page = (0..u64::from(PAGES)).rev().find(|p| p * page_frames + SYNTH_PREROLL <= target).unwrap_or(0);
             assert_eq!(FIRST_SUBMIT.get(), Some((page * u64::from(PER_PAGE)) as u32), "frame {frame}");
         }
     }
@@ -535,7 +523,7 @@ mod tests {
     #[test]
     fn synth_pending_then_frames_and_end_only_after_flush() {
         let (_, mut s) = synth_stream();
-        let mut buf = [0.0; 2 * 4096];
+        let mut buf = vec![0.0; 2 * 4096];
         // The first call finds nothing decoded yet.
         assert_eq!(s.read(&mut buf).unwrap(), ReadStatus::Pending);
         assert!(!SYNTH_FLUSHED.get());
@@ -749,11 +737,7 @@ mod tests {
                     let mut s = open_async(file, every, seed);
                     let len = s.info().len_frames.unwrap();
                     // Chunk 1 on the long file is slow; one frame at a time is only for the first part.
-                    let got = if chunk == 1 {
-                        read_all(&mut *s, chunk, 3000)
-                    } else {
-                        read_all(&mut *s, chunk, usize::MAX / 4)
-                    };
+                    let got = if chunk == 1 { read_all(&mut *s, chunk, 3000) } else { read_all(&mut *s, chunk, usize::MAX / 4) };
                     if chunk == 1 {
                         assert_eq!(got[..], expected[..got.len()], "{file}");
                     } else {

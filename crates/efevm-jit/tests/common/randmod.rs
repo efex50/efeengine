@@ -137,13 +137,7 @@ const F32S: &[f32] = &[
 ];
 
 /// The host functions of `prog::registry`, in the order they are imported.
-const IMPORTS: &[(&str, usize, usize)] = &[
-    ("ping", 1, 1),
-    ("hy", 1, 1),
-    ("memw", 2, 0),
-    ("setg", 1, 1),
-    ("bad", 1, 1),
-];
+const IMPORTS: &[(&str, usize, usize)] = &[("ping", 1, 1), ("hy", 1, 1), ("memw", 2, 0), ("setg", 1, 1), ("bad", 1, 1)];
 
 pub struct Case {
     pub module: Module,
@@ -201,11 +195,7 @@ impl Fg<'_> {
         self.nregs - 4 - depth as u16
     }
     fn imm(&mut self) -> i64 {
-        if self.r.chance(1, 5) {
-            self.r.next() as i64
-        } else {
-            self.r.pick(INTS)
-        }
+        if self.r.chance(1, 5) { self.r.next() as i64 } else { self.r.pick(INTS) }
     }
 
     fn const_any(&mut self, d: u16) {
@@ -219,19 +209,11 @@ impl Fg<'_> {
                 self.b.const_i64(d, v)
             }
             3 => {
-                let v = if self.r.chance(1, 6) {
-                    f32::from_bits(self.r.next() as u32)
-                } else {
-                    self.r.pick(F32S)
-                };
+                let v = if self.r.chance(1, 6) { f32::from_bits(self.r.next() as u32) } else { self.r.pick(F32S) };
                 self.b.const_f32(d, v)
             }
             _ => {
-                let v = if self.r.chance(1, 6) {
-                    f64::from_bits(self.r.next())
-                } else {
-                    self.r.pick(F64S)
-                };
+                let v = if self.r.chance(1, 6) { f64::from_bits(self.r.next()) } else { self.r.pick(F64S) };
                 self.b.const_f64(d, v)
             }
         }
@@ -249,11 +231,7 @@ impl Fg<'_> {
                     // divisor |= 1
                     let (t, one) = (self.tmp(), self.tmp2());
                     self.b.const_i64(one, 1);
-                    let or = if op.name().starts_with("i32") {
-                        Op::I32Or
-                    } else {
-                        Op::I64Or
-                    };
+                    let or = if op.name().starts_with("i32") { Op::I32Or } else { Op::I64Or };
                     self.b.op3(or, t, b, one);
                     self.b.op3(op, d, a, t);
                 } else {
@@ -265,11 +243,7 @@ impl Fg<'_> {
                 let op = self.r.pick(&ops.da);
                 if ops.trapping.contains(&op) && self.env.safe {
                     // clamp through abs so most inputs are in range; NaN and huge values still trap
-                    let abs = if op.name().contains("f32") {
-                        Op::F32Abs
-                    } else {
-                        Op::F64Abs
-                    };
+                    let abs = if op.name().contains("f32") { Op::F32Abs } else { Op::F64Abs };
                     let t = self.tmp();
                     self.b.op2(abs, t, a);
                     self.b.op2(op, d, t);
@@ -292,16 +266,9 @@ impl Fg<'_> {
             Op::F32DemoteF64 => (true, false),
             Op::F64PromoteF32 => (false, true),
             _ => {
-                let nan_op = [
-                    "add", "sub", "mul", "div", "min", "max", "sqrt", "ceil", "floor", "trunc",
-                    "nearest",
-                ]
-                .iter()
-                .any(|k| n.ends_with(k));
-                (
-                    nan_op && n.starts_with("f32."),
-                    nan_op && n.starts_with("f64."),
-                )
+                let nan_op =
+                    ["add", "sub", "mul", "div", "min", "max", "sqrt", "ceil", "floor", "trunc", "nearest"].iter().any(|k| n.ends_with(k));
+                (nan_op && n.starts_with("f32."), nan_op && n.starts_with("f64."))
             }
         };
         if !(is32 || is64) {
@@ -322,11 +289,7 @@ impl Fg<'_> {
     fn base(&mut self) -> u16 {
         let a = self.reg();
         let t = self.tmp();
-        let m = if self.env.safe {
-            0x7fffi64
-        } else {
-            self.r.pick(&[0x7fff, 0xffff, 0x1ffff, 0x3fffff])
-        };
+        let m = if self.env.safe { 0x7fffi64 } else { self.r.pick(&[0x7fff, 0xffff, 0x1ffff, 0x3fffff]) };
         let mask = self.tmp2();
         self.b.const_i64(mask, m);
         self.b.op3(Op::I64And, t, a, mask);
@@ -341,9 +304,7 @@ impl Fg<'_> {
             0 => 0,
             1 => self.r.below(16) as u32,
             2 => self.r.range(0xfff0, 0x10010) as u32,
-            3 => self
-                .r
-                .pick(&[0xffff_fff8u32, u32::MAX, 0x8000_0000, 0x1_0000 - 1]),
+            3 => self.r.pick(&[0xffff_fff8u32, u32::MAX, 0x8000_0000, 0x1_0000 - 1]),
             _ => self.r.below(0x200) as u32,
         }
     }
@@ -354,22 +315,14 @@ impl Fg<'_> {
             0..=3 => {
                 let op = self.r.pick(&ops.loads);
                 let d = self.reg();
-                let base = if !self.env.safe && self.r.chance(1, 12) {
-                    self.reg()
-                } else {
-                    self.base()
-                };
+                let base = if !self.env.safe && self.r.chance(1, 12) { self.reg() } else { self.base() };
                 let off = self.offset();
                 self.b.load(op, d, base, off);
             }
             4..=7 => {
                 let op = self.r.pick(&ops.stores);
                 let s = self.reg();
-                let base = if !self.env.safe && self.r.chance(1, 12) {
-                    self.reg()
-                } else {
-                    self.base()
-                };
+                let base = if !self.env.safe && self.r.chance(1, 12) { self.reg() } else { self.base() };
                 let off = self.offset();
                 self.b.store(op, s, base, off);
             }
@@ -387,11 +340,7 @@ impl Fg<'_> {
             10 | 11 => {
                 let (dst, src, len) = (self.tmp(), self.tmp3(), self.tmp2());
                 let (a, c) = (self.reg(), self.reg());
-                let m = if self.env.safe {
-                    0x7fffi64
-                } else {
-                    self.r.pick(&[0x7fff, 0xffff, 0x1ffff])
-                };
+                let m = if self.env.safe { 0x7fffi64 } else { self.r.pick(&[0x7fff, 0xffff, 0x1ffff]) };
                 self.b.const_i64(len, m);
                 self.b.op3(Op::I64And, dst, a, len);
                 self.b.op3(Op::I64And, src, c, len);
@@ -459,11 +408,7 @@ impl Fg<'_> {
         if self.r.chance(4, 5) {
             let slot = self.r.below(env.table_len as u64) as usize;
             if let Some(g) = env.table[slot] {
-                let (ty, np, nr) = if g < env.nimports {
-                    env.import_tys[g as usize]
-                } else {
-                    env.ftypes[(g - env.nimports) as usize]
-                };
+                let (ty, np, nr) = if g < env.nimports { env.import_tys[g as usize] } else { env.ftypes[(g - env.nimports) as usize] };
                 let base = self.window(np, nr);
                 let t = self.tmp();
                 self.b.const_i64(t, slot as i64);
@@ -476,10 +421,7 @@ impl Fg<'_> {
         let idx = if env.safe || self.r.chance(3, 4) {
             let (t, m) = (self.tmp(), self.tmp2());
             let a = self.reg();
-            self.b.const_i64(
-                m,
-                env.table_len as i64 - 1 + (!env.safe && self.r.chance(1, 5)) as i64,
-            );
+            self.b.const_i64(m, env.table_len as i64 - 1 + (!env.safe && self.r.chance(1, 5)) as i64);
             self.b.op3(Op::I64And, t, a, m);
             t
         } else {
@@ -605,34 +547,17 @@ fn ops() -> &'static Ops {
     use std::sync::OnceLock;
     static OPS: OnceLock<Ops> = OnceLock::new();
     OPS.get_or_init(|| {
-        let by = |s: Shape| {
-            Op::ALL
-                .iter()
-                .copied()
-                .filter(move |o| o.shape() == s)
-                .collect::<Vec<_>>()
-        };
-        let da: Vec<Op> = by(Shape::DA)
-            .into_iter()
-            .filter(|o| !matches!(o, Op::Mov | Op::MemoryGrow))
-            .collect();
+        let by = |s: Shape| Op::ALL.iter().copied().filter(move |o| o.shape() == s).collect::<Vec<_>>();
+        let da: Vec<Op> = by(Shape::DA).into_iter().filter(|o| !matches!(o, Op::Mov | Op::MemoryGrow)).collect();
         let trapping: Vec<Op> = Op::ALL
             .iter()
             .copied()
             .filter(|o| {
                 let n = o.name();
-                n.contains("div_")
-                    || n.contains("rem_")
-                    || (n.contains("trunc_f") && !n.contains("sat"))
+                n.contains("div_") || n.contains("rem_") || (n.contains("trunc_f") && !n.contains("sat"))
             })
             .collect();
-        Ops {
-            dab: by(Shape::DAB),
-            da,
-            loads: by(Shape::Load),
-            stores: by(Shape::Store),
-            trapping,
-        }
+        Ops { dab: by(Shape::DAB), da, loads: by(Shape::Load), stores: by(Shape::Store), trapping }
     })
 }
 
@@ -640,14 +565,7 @@ pub fn gen_case(seed: u64) -> Case {
     let mut r = Rng::new(seed);
     let safe = r.chance(3, 5);
     let mut mb = ModuleBuilder::new();
-    mb.memory(
-        1,
-        if r.chance(1, 3) {
-            None
-        } else {
-            Some(r.range(1, 4) as u32)
-        },
-    );
+    mb.memory(1, if r.chance(1, 3) { None } else { Some(r.range(1, 4) as u32) });
     let mut data = vec![0u8; 64];
     for b in data.iter_mut() {
         *b = r.next() as u8;
@@ -722,15 +640,7 @@ pub fn gen_case(seed: u64) -> Case {
     for me in 0..nfuncs {
         let nregs = r.range(14, 26) as u16;
         let (_, np, nr) = ftypes[me as usize];
-        let mut g = Fg {
-            r: &mut r,
-            b: FunctionBuilder::new(nregs),
-            env: &env,
-            me,
-            nregs,
-            nfree: nregs - 5,
-            left: 0,
-        };
+        let mut g = Fg { r: &mut r, b: FunctionBuilder::new(nregs), env: &env, me, nregs, nfree: nregs - 5, left: 0 };
         // fuel check
         let out = g.b.new_label();
         let t = g.tmp();
@@ -765,9 +675,7 @@ pub fn gen_case(seed: u64) -> Case {
         mb.define(fids[me as usize], g.b);
     }
     mb.export_func("main", fids[0]);
-    let module = mb
-        .finish()
-        .unwrap_or_else(|e| panic!("seed {seed}: the generated module does not verify: {e}"));
+    let module = mb.finish().unwrap_or_else(|e| panic!("seed {seed}: the generated module does not verify: {e}"));
     let args = vec![r.pick(INTS) as u64];
     let nb = r.range(1, 6);
     let mut budgets: Vec<u64> = (0..nb)
@@ -791,12 +699,5 @@ pub fn gen_case(seed: u64) -> Case {
         max_memory_pages: r.pick(&[2, 3, 1024]),
         ..Limits::default()
     };
-    Case {
-        module,
-        args,
-        budgets,
-        limits,
-        opt_none: r.chance(1, 4),
-        rng: r,
-    }
+    Case { module, args, budgets, limits, opt_none: r.chance(1, 4), rng: r }
 }

@@ -2,12 +2,50 @@
 
 use std::collections::HashSet;
 
-use efevm::api::json::{self, Value};
 use efevm::api::is_namespace;
+use efevm::api::json::{self, Value};
 
 use crate::error::PackageError;
 use crate::resolve::Dependency;
 use crate::version::{Version, VersionReq};
+
+/// Requested or granted shader permissions (stages plus optional loop execution).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShaderPermissions {
+    pub vertex: bool,
+    pub fragment: bool,
+    pub compute: bool,
+    /// Allow loops (`for`, `while`, `loop`) in shader code.
+    ///
+    /// A long or endless loop can freeze the GPU for the whole machine, so games should grant this
+    /// only to mods they trust.
+    pub loops: bool,
+}
+
+impl ShaderPermissions {
+    /// True when at least one shader permission flag is set.
+    pub const fn any(self) -> bool {
+        self.vertex || self.fragment || self.compute || self.loops
+    }
+
+    /// Componentwise intersection of two shader permission sets.
+    pub const fn intersect(self, other: Self) -> Self {
+        ShaderPermissions {
+            vertex: self.vertex && other.vertex,
+            fragment: self.fragment && other.fragment,
+            compute: self.compute && other.compute,
+            loops: self.loops && other.loops,
+        }
+    }
+
+    /// True when every permission enabled in `needed` is also enabled in `self`.
+    pub const fn contains(self, needed: Self) -> bool {
+        (!needed.vertex || self.vertex)
+            && (!needed.fragment || self.fragment)
+            && (!needed.compute || self.compute)
+            && (!needed.loops || self.loops)
+    }
+}
 
 /// What the mod asks the game to grant. These are requests; the game's policy decides.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -18,6 +56,8 @@ pub struct Permissions {
     pub budget: Option<u64>,
     /// Requested maximum memory in 64 KiB pages, `1 ..= 65536`.
     pub memory_pages: Option<u32>,
+    /// Requested shader permissions (stages and loops; all false by default; omitted when empty).
+    pub shader: ShaderPermissions,
 }
 
 /// Largest canonical JSON text of [`Manifest::meta`], in bytes.
@@ -47,7 +87,7 @@ const MAX_DEPS: usize = 64;
 const MAX_NAMESPACES: usize = 64;
 const MAX_AUTHORS: usize = 32;
 const MAX_BUDGET: u64 = 1_000_000_000_000;
-const MAX_PAGES: u64 = 65536;
+const MAX_PAGES: u32 = 65536;
 
 fn err<T>(m: impl Into<String>) -> Result<T, PackageError> {
     Err(PackageError::Manifest(m.into()))
@@ -73,9 +113,8 @@ fn show(s: &str) -> String {
 /// `[a-z][a-z0-9_]{0,63}`, not a reserved name.
 fn check_id(id: &str, path: &str) -> Result<(), PackageError> {
     let b = id.as_bytes();
-    let ok = !b.is_empty()
-        && b.len() <= 64
-        && b[0].is_ascii_lowercase()
+    let ok = b.len() <= 64
+        && b.first().is_some_and(u8::is_ascii_lowercase)
         && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_');
     if !ok {
         return err(format!("{path}: {} is not a mod id (`[a-z][a-z0-9_]{{0,63}}`)", show(id)));
@@ -91,7 +130,7 @@ fn check_text(s: &str, path: &str, min: usize, max: usize, controls: bool) -> Re
     if n < min || n > max {
         return err(format!("{path}: length {n} is not in {min}..={max} characters"));
     }
-    if controls && s.chars().any(|c| c.is_control()) {
+    if controls && s.chars().any(char::is_control) {
         return err(format!("{path}: contains a control character"));
     }
     Ok(())
@@ -176,10 +215,7 @@ impl Manifest {
         }
         let p = &self.permissions;
         if p.namespaces.len() > MAX_NAMESPACES {
-            return err(format!(
-                "permissions.namespaces: {} entries (at most {MAX_NAMESPACES})",
-                p.namespaces.len()
-            ));
+            return err(format!("permissions.namespaces: {} entries (at most {MAX_NAMESPACES})", p.namespaces.len()));
         }
         let mut seen = HashSet::new();
         for (i, n) in p.namespaces.iter().enumerate() {
@@ -191,17 +227,20 @@ impl Manifest {
             }
         }
         if let Some(b) = p.budget
-            && !(1..=MAX_BUDGET).contains(&b) {
-                return err(format!("permissions.budget: {b} is not in 1..={MAX_BUDGET}"));
-            }
+            && !(1..=MAX_BUDGET).contains(&b)
+        {
+            return err(format!("permissions.budget: {b} is not in 1..={MAX_BUDGET}"));
+        }
         if let Some(m) = p.memory_pages
-            && !(1..=MAX_PAGES as u32).contains(&m) {
-                return err(format!("permissions.memory_pages: {m} is not in 1..={MAX_PAGES}"));
-            }
+            && !(1..=MAX_PAGES).contains(&m)
+        {
+            return err(format!("permissions.memory_pages: {m} is not in 1..={MAX_PAGES}"));
+        }
         Ok(())
     }
 
-    /// Parses and validates a `manifest.json`. Unknown keys are ignored.
+    /// Parses and validates a `manifest.json`. Unknown keys are ignored, except inside
+    /// `permissions.shader` where stage keys are strict.
     pub fn from_json(text: &str) -> Result<Self, PackageError> {
         let root = json::parse(text).map_err(|e| PackageError::Manifest(format!("not valid JSON: {e}")))?;
         if root.entries().is_none() {
@@ -225,9 +264,7 @@ impl Manifest {
         }
         let id = req_str(&root, "id")?;
         let vs = req_str(&root, "version")?;
-        let version: Version = vs
-            .parse()
-            .map_err(|e| PackageError::Manifest(format!("version: {} is not a version ({e})", show(&vs))))?;
+        let version: Version = vs.parse().map_err(|e| PackageError::Manifest(format!("version: {} is not a version ({e})", show(&vs))))?;
         let mut m = Manifest::new(id, version);
         m.name = opt_str(&root, "name")?;
         m.description = opt_str(&root, "description")?.filter(|s| !s.is_empty());
@@ -244,8 +281,10 @@ impl Manifest {
         }
         if let Some(v) = root.get("api_version") {
             match v.as_u64() {
-                Some(n) if (1..=u32::MAX as u64).contains(&n) => m.api_version = n as u32,
-                Some(n) => return err(format!("api_version: {n} is not in 1..={}", u32::MAX)),
+                Some(n) => match u32::try_from(n) {
+                    Ok(v) if v >= 1 => m.api_version = v,
+                    _ => return err(format!("api_version: {n} is not in 1..={}", u32::MAX)),
+                },
                 None => return err("api_version: must be an integer"),
             }
         }
@@ -257,19 +296,14 @@ impl Manifest {
                 }
                 let did = match d.get("id") {
                     None => return err(format!("dependencies[{i}].id: required")),
-                    Some(x) => x
-                        .as_str()
-                        .ok_or_else(|| PackageError::Manifest(format!("dependencies[{i}].id: must be a string")))?,
+                    Some(x) => x.as_str().ok_or_else(|| PackageError::Manifest(format!("dependencies[{i}].id: must be a string")))?,
                 };
                 let rs = match d.get("req") {
                     None => return err(format!("dependencies[{i}].req: required")),
-                    Some(x) => x
-                        .as_str()
-                        .ok_or_else(|| PackageError::Manifest(format!("dependencies[{i}].req: must be a string")))?,
+                    Some(x) => x.as_str().ok_or_else(|| PackageError::Manifest(format!("dependencies[{i}].req: must be a string")))?,
                 };
-                let req: VersionReq = rs.parse().map_err(|_| {
-                    PackageError::Manifest(format!("dependencies[{i}].req: {} is not a range", show(rs)))
-                })?;
+                let req: VersionReq =
+                    rs.parse().map_err(|_| PackageError::Manifest(format!("dependencies[{i}].req: {} is not a range", show(rs))))?;
                 m.dependencies.push(Dependency { id: did.to_string(), req });
             }
         }
@@ -278,9 +312,7 @@ impl Manifest {
                 return err("permissions: must be an object");
             }
             if let Some(n) = v.get("namespaces") {
-                let a = n
-                    .as_array()
-                    .ok_or_else(|| PackageError::Manifest("permissions.namespaces: must be an array".into()))?;
+                let a = n.as_array().ok_or_else(|| PackageError::Manifest("permissions.namespaces: must be an array".into()))?;
                 for (i, x) in a.iter().enumerate() {
                     match x.as_str() {
                         Some(s) => m.permissions.namespaces.push(s.to_string()),
@@ -289,18 +321,18 @@ impl Manifest {
                 }
             }
             if let Some(b) = v.get("budget") {
-                m.permissions.budget = Some(
-                    b.as_u64().ok_or_else(|| PackageError::Manifest("permissions.budget: must be an integer".into()))?,
-                );
+                m.permissions.budget =
+                    Some(b.as_u64().ok_or_else(|| PackageError::Manifest("permissions.budget: must be an integer".into()))?);
             }
             if let Some(b) = v.get("memory_pages") {
-                let n = b
-                    .as_u64()
-                    .ok_or_else(|| PackageError::Manifest("permissions.memory_pages: must be an integer".into()))?;
-                if n > u32::MAX as u64 {
+                let n = b.as_u64().ok_or_else(|| PackageError::Manifest("permissions.memory_pages: must be an integer".into()))?;
+                let Ok(pages) = u32::try_from(n) else {
                     return err(format!("permissions.memory_pages: {n} is not in 1..={MAX_PAGES}"));
-                }
-                m.permissions.memory_pages = Some(n as u32);
+                };
+                m.permissions.memory_pages = Some(pages);
+            }
+            if let Some(s) = v.get("shader") {
+                m.permissions.shader = parse_shader_permissions(s)?;
             }
         }
         m.meta = root.get("meta").cloned();
@@ -340,7 +372,7 @@ impl Manifest {
                     "    {{ \"id\": {}, \"req\": {} }}{}\n",
                     quote(&d.id),
                     quote(&d.req.to_string()),
-                    if i + 1 < self.dependencies.len() { "," } else { "" }
+                    if i.saturating_add(1) < self.dependencies.len() { "," } else { "" }
                 ));
             }
             s.push_str("  ]");
@@ -358,6 +390,22 @@ impl Manifest {
         if let Some(m) = p.memory_pages {
             pf.push(format!("    \"memory_pages\": {m}"));
         }
+        if p.shader.any() {
+            let mut sf: Vec<&str> = Vec::new();
+            if p.shader.vertex {
+                sf.push("\"vertex\": true");
+            }
+            if p.shader.fragment {
+                sf.push("\"fragment\": true");
+            }
+            if p.shader.compute {
+                sf.push("\"compute\": true");
+            }
+            if p.shader.loops {
+                sf.push("\"loops\": true");
+            }
+            pf.push(format!("    \"shader\": {{ {} }}", sf.join(", ")));
+        }
         if !pf.is_empty() {
             kv("permissions", format!("{{\n{}\n  }}", pf.join(",\n")));
         }
@@ -366,6 +414,26 @@ impl Manifest {
         }
         format!("{{\n{}\n}}\n", fields.join(",\n"))
     }
+}
+
+fn parse_shader_permissions(v: &Value) -> Result<ShaderPermissions, PackageError> {
+    let Some(entries) = v.entries() else {
+        return err("permissions.shader: must be an object");
+    };
+    let mut out = ShaderPermissions::default();
+    for (k, val) in entries {
+        let slot = match k.as_str() {
+            "vertex" => &mut out.vertex,
+            "fragment" => &mut out.fragment,
+            "compute" => &mut out.compute,
+            "loops" => &mut out.loops,
+            other => {
+                return err(format!("permissions.shader: unknown key {} (known: vertex, fragment, compute, loops)", show(other)));
+            }
+        };
+        *slot = val.as_bool().ok_or_else(|| PackageError::Manifest(format!("permissions.shader.{k}: must be a boolean")))?;
+    }
+    Ok(out)
 }
 
 /// The rules of `meta`: an object, nesting at most [`MAX_META_DEPTH`], canonical text at
@@ -388,9 +456,9 @@ fn check_meta(meta: &Value) -> Result<(), PackageError> {
 /// Nesting depth: a scalar is 0, an array or object is 1 + its deepest element.
 fn depth(v: &Value) -> usize {
     match v {
-        Value::Arr(a) => 1 + a.iter().map(depth).max().unwrap_or(0),
-        Value::Obj(o) => 1 + o.iter().map(|(_, x)| depth(x)).max().unwrap_or(0),
-        _ => 0,
+        Value::Arr(a) => a.iter().map(depth).max().unwrap_or(0).saturating_add(1),
+        Value::Obj(o) => o.iter().map(|(_, x)| depth(x)).max().unwrap_or(0).saturating_add(1),
+        Value::Null | Value::Bool(_) | Value::Num(_) | Value::Str(_) => 0,
     }
 }
 
@@ -455,7 +523,7 @@ fn opt_str(root: &Value, key: &str) -> Result<Option<String>, PackageError> {
 
 /// A JSON string literal. Non-ASCII text is written as is; control characters as escapes.
 fn quote(s: &str) -> String {
-    let mut o = String::with_capacity(s.len() + 2);
+    let mut o = String::with_capacity(s.len().saturating_add(2));
     o.push('"');
     for c in s.chars() {
         match c {
@@ -464,11 +532,10 @@ fn quote(s: &str) -> String {
             '\n' => o.push_str("\\n"),
             '\r' => o.push_str("\\r"),
             '\t' => o.push_str("\\t"),
-            c if (c as u32) < 0x20 || c as u32 == 0x7f => o.push_str(&format!("\\u{:04x}", c as u32)),
+            c if c.is_ascii_control() => o.push_str(&format!("\\u{:04x}", u32::from(c))),
             c => o.push(c),
         }
     }
     o.push('"');
     o
 }
-

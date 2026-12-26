@@ -34,11 +34,7 @@ pub struct Project {
 impl Project {
     pub fn load() -> Result<Self> {
         let root = root();
-        let meta = MetadataCommand::new()
-            .manifest_path(root.join("Cargo.toml"))
-            .no_deps()
-            .exec()
-            .context("cargo metadata failed")?;
+        let meta = MetadataCommand::new().manifest_path(root.join("Cargo.toml")).no_deps().exec().context("cargo metadata failed")?;
         let examples_dir = root.join("examples");
         let mut examples: Vec<Example> = meta
             .workspace_packages()
@@ -51,10 +47,7 @@ impl Project {
                 Some(Example {
                     dir: dir.file_name()?.to_string(),
                     package: p.name.to_string(),
-                    native_bin: p
-                        .targets
-                        .iter()
-                        .any(|t| (p.name == t.name || t.name == "native") && t.kind.contains(&TargetKind::Bin)),
+                    native_bin: p.targets.iter().any(|t| (p.name == t.name || t.name == "native") && t.kind.contains(&TargetKind::Bin)),
                 })
             })
             .collect();
@@ -84,9 +77,10 @@ pub fn locked_version(package: &str) -> Result<String> {
     let pkgs = lock.get("package").and_then(|p| p.as_array());
     for p in pkgs.into_iter().flatten() {
         if p.get("name").and_then(|n| n.as_str()) == Some(package)
-            && let Some(v) = p.get("version").and_then(|v| v.as_str()) {
-                return Ok(v.to_string());
-            }
+            && let Some(v) = p.get("version").and_then(|v| v.as_str())
+        {
+            return Ok(v.to_string());
+        }
     }
     bail!("{package} not found in Cargo.lock")
 }

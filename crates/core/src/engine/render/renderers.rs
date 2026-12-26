@@ -17,7 +17,14 @@ pub(crate) struct Renderers {
 
 impl Renderers {
     pub fn new() -> Self {
-        Self { r2: Box::new(SpriteRenderer::new()), r3: None, custom: None, r2_installed: false, window_clear: super::ClearRenderer, warned_custom_windows: false }
+        Self {
+            r2: Box::new(SpriteRenderer::new()),
+            r3: None,
+            custom: None,
+            r2_installed: false,
+            window_clear: super::ClearRenderer,
+            warned_custom_windows: false,
+        }
     }
 
     /// Install a 2D renderer (drops a custom renderer). `builtin` is true for `SpriteRenderer` (SDL mode
@@ -95,7 +102,14 @@ impl Renderers {
     /// (if the window has a 3D camera), then 2D. `textures` is what the renderers get as the
     /// texture changes (the frame's list for the first window drawn, empty for later ones; a
     /// custom renderer reads `frame.textures` itself).
-    pub fn render(&mut self, gpu: &Gpu, view: &wgpu::TextureView, frame: &RenderFrame, textures: &TextureChanges, warnings: &mut RenderWarnings) {
+    pub fn render(
+        &mut self,
+        gpu: &Gpu,
+        view: &wgpu::TextureView,
+        frame: &RenderFrame,
+        textures: &TextureChanges,
+        warnings: &mut RenderWarnings,
+    ) {
         let window = gpu.window;
         let Some((d2, d3)) = frame.window(window) else { return };
         if let Some(c) = &mut self.custom {
@@ -120,7 +134,9 @@ impl Renderers {
                 }
                 None if !warnings.no_renderer_3d => {
                     warnings.no_renderer_3d = true;
-                    crate::global_warn("a 3D camera is active but no Renderer3D is installed (Engine::set_renderer_3d); nothing is drawn for it");
+                    crate::global_warn(
+                        "a 3D camera is active but no Renderer3D is installed (Engine::set_renderer_3d); nothing is drawn for it",
+                    );
                 }
                 None => {}
             }

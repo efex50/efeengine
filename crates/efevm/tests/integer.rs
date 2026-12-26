@@ -5,6 +5,8 @@
 //! `op3`/`op2` into r2, `ret 2`. i64 params and results pass raw register bits through
 //! unchanged, so the tests see exactly what the VM computes.
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 mod common;
 use std::collections::BTreeSet;
 
@@ -15,15 +17,13 @@ type UnCase = (Op, u64, Result<u64, Trap>);
 
 /// The mnemonics of section 5 that are integer ops for each T.
 const MNEMONICS: &[&str] = &[
-    "add", "sub", "mul", "and", "or", "xor", "shl", "shr_s", "shr_u", "rotl", "rotr", "div_s",
-    "div_u", "rem_s", "rem_u", "clz", "ctz", "popcnt", "eqz", "eq", "ne", "lt_s", "lt_u", "gt_s",
-    "gt_u", "le_s", "le_u", "ge_s", "ge_u",
+    "add", "sub", "mul", "and", "or", "xor", "shl", "shr_s", "shr_u", "rotl", "rotr", "div_s", "div_u", "rem_s", "rem_u", "clz", "ctz",
+    "popcnt", "eqz", "eq", "ne", "lt_s", "lt_u", "gt_s", "gt_u", "le_s", "le_u", "ge_s", "ge_u",
 ];
 
 const BIN_MNEMONICS: &[&str] = &[
-    "add", "sub", "mul", "and", "or", "xor", "shl", "shr_s", "shr_u", "rotl", "rotr", "div_s",
-    "div_u", "rem_s", "rem_u", "eq", "ne", "lt_s", "lt_u", "gt_s", "gt_u", "le_s", "le_u", "ge_s",
-    "ge_u",
+    "add", "sub", "mul", "and", "or", "xor", "shl", "shr_s", "shr_u", "rotl", "rotr", "div_s", "div_u", "rem_s", "rem_u", "eq", "ne",
+    "lt_s", "lt_u", "gt_s", "gt_u", "le_s", "le_u", "ge_s", "ge_u",
 ];
 
 const UN_MNEMONICS: &[&str] = &["clz", "ctz", "popcnt", "eqz"];
@@ -34,10 +34,7 @@ const UN_MNEMONICS: &[&str] = &["clz", "ctz", "popcnt", "eqz"];
 
 /// The op with this exact mnemonic, e.g. `op("i32.add")`.
 fn op(name: &str) -> Op {
-    *Op::ALL
-        .iter()
-        .find(|o| o.name() == name)
-        .unwrap_or_else(|| panic!("no op named {name}"))
+    *Op::ALL.iter().find(|o| o.name() == name).unwrap_or_else(|| panic!("no op named {name}"))
 }
 
 /// Builds `main(args...) -> i64` whose body is `emit` followed by `ret 2`, runs it on a
@@ -51,8 +48,7 @@ fn run(emit: impl FnOnce(&mut FunctionBuilder), args: &[u64]) -> Result<u64, Tra
     let f = mb.add_func(ty, fb);
     mb.export_func("main", f);
     let module = mb.finish().expect("module should verify");
-    let mut inst =
-        common::new_instance(&module, &Imports::<()>::new(), Limits::default()).expect("instance");
+    let mut inst = common::new_instance(&module, &Imports::<()>::new(), Limits::default()).expect("instance");
     let fiber = inst.spawn("main", args).expect("spawn");
     match inst.resume(fiber, &mut (), 1_000_000) {
         Exit::Done => Ok(inst.results(fiber).expect("done fiber has results")[0]),
@@ -206,7 +202,7 @@ impl Rng {
     /// near-width counts.
     fn operand(&mut self, i: usize) -> u64 {
         let v = self.next();
-        if i % 3 == 0 { v % 70 } else { v }
+        if i.is_multiple_of(3) { v % 70 } else { v }
     }
 }
 
@@ -481,7 +477,7 @@ fn i32_results_have_zero_upper_bits() {
     let mut rng = Rng(0x2545_F491_4F6C_DD1D);
     for name in BIN_MNEMONICS.iter().map(|m| format!("i32.{m}")) {
         let o = op(&name);
-        for i in 0..50 {
+        for i in 0..if cfg!(miri) { 2 } else { 50 } {
             let (a, b) = (rng.operand(i), rng.operand(i + 1));
             if let Ok(v) = bin(o, a, b) {
                 assert_eq!(v >> 32, 0, "{name} a={a:#x} b={b:#x} gave {v:#x}");
@@ -490,7 +486,7 @@ fn i32_results_have_zero_upper_bits() {
     }
     for name in UN_MNEMONICS.iter().map(|m| format!("i32.{m}")) {
         let o = op(&name);
-        for i in 0..50 {
+        for i in 0..if cfg!(miri) { 2 } else { 50 } {
             let a = rng.operand(i);
             let v = un(o, a).expect("unary ops never trap");
             assert_eq!(v >> 32, 0, "{name} a={a:#x} gave {v:#x}");
@@ -505,7 +501,7 @@ fn random_binary_ops_match_reference() {
         for ty in ["i32", "i64"] {
             let name = format!("{ty}.{m}");
             let o = op(&name);
-            for i in 0..200 {
+            for i in 0..if cfg!(miri) { 4 } else { 200 } {
                 let (a, b) = (rng.operand(i), rng.operand(i + 1));
                 let got = bin(o, a, b);
                 let want = reference_bin(&name, a, b);
@@ -522,7 +518,7 @@ fn random_unary_ops_match_reference() {
         for ty in ["i32", "i64"] {
             let name = format!("{ty}.{m}");
             let o = op(&name);
-            for i in 0..200 {
+            for i in 0..if cfg!(miri) { 4 } else { 200 } {
                 let a = rng.operand(i);
                 let got = un(o, a);
                 let want = Ok(reference_un(&name, a));
@@ -538,10 +534,7 @@ fn every_integer_op_is_covered() {
     let expected: BTreeSet<&str> = Op::ALL
         .iter()
         .map(|o| o.name())
-        .filter(|name| {
-            name.split_once('.')
-                .is_some_and(|(ty, m)| (ty == "i32" || ty == "i64") && MNEMONICS.contains(&m))
-        })
+        .filter(|name| name.split_once('.').is_some_and(|(ty, m)| (ty == "i32" || ty == "i64") && MNEMONICS.contains(&m)))
         .collect();
     assert_eq!(expected.len(), 58, "expected 29 mnemonics for each of i32 and i64");
 

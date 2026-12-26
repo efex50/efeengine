@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="{{APPLICATION_ID}}"
+    android:versionCode="{{VERSION_CODE}}"
+    android:versionName="{{VERSION_NAME}}">
+  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
+{{PERMISSIONS}}  <application
+      android:label="{{LABEL}}"{{ICON_ATTRS}}{{DEBUGGABLE_ATTR}}
+      android:hasCode="true"
+      android:allowBackup="true"
+      android:appCategory="game"
+      android:extractNativeLibs="false"
+      android:enableOnBackInvokedCallback="false"
+      android:theme="@style/EfeTheme">
+    <activity
+        android:name="{{APPLICATION_ID}}.MainActivity"
+        android:exported="true"
+        android:launchMode="singleInstance"
+        android:alwaysRetainTaskState="true"
+        android:screenOrientation="{{SCREEN_ORIENTATION}}"
+        android:configChanges="layoutDirection|locale|fontScale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|density">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

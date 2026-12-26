@@ -19,25 +19,30 @@
 
 mod assets;
 mod convert;
+mod field;
+mod focusable;
 mod gpuview;
 mod keyed;
+mod keys;
 mod model;
 pub mod offscreen;
+mod ops;
 mod view;
 
 pub use offscreen::{Screenshot, encode_png, render_offscreen, render_offscreen_represented};
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::Instant as StdInstant;
 
-use efeengine_core::input::{Filter, InputEvent, InputEventKind, WindowEvent};
+use efeengine_core::input::{ElementState, Filter, InputEvent, InputEventKind, KeyCode, MouseButton, TouchPhase, WindowEvent};
 use efeengine_core::render::Gpu;
+use efeengine_platform::time::Instant as HostInstant;
+use iced_core::clipboard;
 use iced_core::event::Status;
+// iced's own type (`std::time::Instant` natively): its redraw events and requests carry it.
 use iced_core::time::Instant;
 use iced_core::widget::Operation;
-use iced_core::widget::operation::{Focusable, Outcome, focusable};
-use iced_core::clipboard;
+use iced_core::widget::operation::{Outcome, focusable as focus_op};
 use iced_core::{Color, Event, Rectangle, Size, Theme, mouse, renderer, shell, window};
 use iced_runtime::user_interface::{self, UserInterface};
 use iced_wgpu::graphics::{Shell, Viewport};
@@ -54,10 +59,12 @@ use crate::signal::{UiSignal, UiSignalKind, UiValue};
 use crate::theme::Theme as UiTheme;
 use crate::tree::UiTree;
 
+use assets::Assets;
 use convert::Converter;
 use gpuview::ViewPainter;
+use keys::KeyUse;
 use model::Model;
-use assets::Assets;
+use ops::{FocusProbe, ScrollToOp};
 use view::{Msg, iced_id};
 
 struct GpuState {
@@ -78,14 +85,6 @@ struct Stats {
     idle_total: std::time::Duration,
 }
 
-/// Keyboard focus navigation requested by a key press.
-#[derive(Clone, Copy)]
-enum Nav {
-    Next,
-    Previous,
-    Blur,
-}
-
 pub struct IcedBackend {
     /// The window this instance draws (`UiBackendCx::window`).
     window: u32,
@@ -103,8 +102,18 @@ pub struct IcedBackend {
     over: HashSet<WidgetId>,
     /// `hover_signals` nodes the pointer is inside.
     hovering: HashSet<WidgetId>,
-    /// The text input with keyboard focus.
+    /// The widget with keyboard focus (`keys.rs`).
     focused: Option<WidgetId>,
+    /// The focus came from the keyboard (draw the ring).
+    focus_visible: bool,
+    /// iced's text fields must be focused / unfocused to match `focused`.
+    focus_pending: bool,
+    /// The press being processed landed on a focusable widget or a GPU view.
+    press_seen: bool,
+    /// An IME composition is in progress in the focused text field.
+    composing: bool,
+    /// Physical keys whose press the UI used (their release is used too).
+    held: HashSet<KeyCode>,
     /// Scroll nodes with `follow_end` as of the last sync, and those of them that stick to the end.
     following: HashSet<WidgetId>,
     pinned: HashSet<WidgetId>,
@@ -112,8 +121,6 @@ pub struct IcedBackend {
     snap_pending: Vec<WidgetId>,
     /// Nodes `UiChange::ScrollTo` asked to scroll into view (applied in the next update).
     scroll_pending: Vec<WidgetId>,
-    /// `UiTree::blur` asked for the focus to go: the next update unfocuses the widget.
-    blur_pending: bool,
     assets: Assets,
     /// GPU-view painters (from the plugin) and the painting state.
     painters: Option<crate::painter::UiPainters>,
@@ -124,6 +131,8 @@ pub struct IcedBackend {
     redraw: window::RedrawRequest,
     /// The renderer holds a drawn frame that can be presented again.
     drawn: bool,
+    /// Frames that rebuilt and drew the interface (see [`IcedBackend::rebuild_count`]).
+    rebuilds: u64,
     /// Mouse cursor the UI wants, and the last one reported to the plugin.
     icon: CursorIcon,
     icon_sent: CursorIcon,
@@ -135,11 +144,17 @@ pub struct IcedBackend {
     /// What the plugin was last told.
     text_sent: Option<TextInputArea>,
     stats: Stats,
-    stats_t0: StdInstant,
+    stats_t0: HostInstant,
     stats_on: bool,
 }
 
 impl IcedBackend {
+    /// How many rendered frames rebuilt the interface; the others only presented the last one.
+    #[doc(hidden)]
+    pub fn rebuild_count(&self) -> u64 {
+        self.rebuilds
+    }
+
     pub fn new() -> Self {
         Self {
             window: 0,
@@ -154,17 +169,22 @@ impl IcedBackend {
             over: HashSet::new(),
             hovering: HashSet::new(),
             focused: None,
+            focus_visible: false,
+            focus_pending: false,
+            press_seen: false,
+            held: HashSet::new(),
+            composing: false,
             following: HashSet::new(),
             pinned: HashSet::new(),
             snap_pending: Vec::new(),
             scroll_pending: Vec::new(),
-            blur_pending: false,
             assets: Assets::new(),
             painters: None,
             view_painter: ViewPainter::default(),
             dirty: true,
             redraw: window::RedrawRequest::NextFrame,
             drawn: false,
+            rebuilds: 0,
             icon: CursorIcon::Default,
             icon_sent: CursorIcon::Default,
             icon_request: None,
@@ -172,8 +192,8 @@ impl IcedBackend {
             text_request: None,
             text_sent: None,
             stats: Stats::default(),
-            stats_t0: StdInstant::now(),
-            stats_on: std::env::var_os("EFE_UI_STATS").is_some(),
+            stats_t0: HostInstant::now(),
+            stats_on: matches!(efeengine_platform::env::var_os("EFE_UI_STATS"), Ok(Some(_))),
         }
     }
 
@@ -182,13 +202,29 @@ impl IcedBackend {
     }
 
     /// Builds the interface, feeds `events`, returns the statuses; applies produced messages
-    /// and refreshes the focus. Draws when `draw` is given. `nav` runs a focus operation after
-    /// the events (Tab / Shift+Tab / Escape).
-    fn update(&mut self, events: &[Event], draw: Option<(&Gpu, &wgpu::TextureView)>, nav: Option<Nav>) -> Vec<Status> {
+    /// and refreshes the focus. Draws when `draw` is given.
+    fn update(&mut self, events: &[Event], draw: Option<(&Gpu, &wgpu::TextureView)>) -> Vec<Status> {
         let cursor = self.cursor;
+        let draws = draw.is_some();
+        let focus_to = std::mem::take(&mut self.focus_pending).then(|| self.focused_text());
         let Some(g) = self.gpu.as_mut() else { return Vec::new() };
         let mut bus = shell::Bus::new();
-        let mut ui = UserInterface::build(view::view(&self.model, &self.assets), self.logical, std::mem::take(&mut self.cache), &mut g.renderer);
+        let mut ui =
+            UserInterface::build(view::view(&self.model, &self.assets), self.logical, std::mem::take(&mut self.cache), &mut g.renderer);
+        // Before the events: a click among them must be able to focus another field.
+        if let Some(field) = focus_to {
+            let mut op: Box<dyn Operation> = match field {
+                Some(id) => Box::new(focus_op::focus::<()>(iced_id(id))),
+                None => Box::new(focus_op::unfocus::<()>()),
+            };
+            loop {
+                ui.operate(&g.renderer, op.as_mut());
+                match op.finish() {
+                    Outcome::Chain(next) => op = next,
+                    _ => break,
+                }
+            }
+        }
         let (mut state, statuses) = ui.update(&window::Headless, &shell::Waker::noop(), events, self.cursor, &mut g.renderer, &mut bus);
         // Clipboard requests: writes go out, reads are answered with a follow-up event.
         if let user_interface::State::Updated { clipboard, .. } = &mut state {
@@ -207,23 +243,6 @@ impl IcedBackend {
         }
         let snaps: Vec<WidgetId> = std::mem::take(&mut self.snap_pending);
         let scrolls: Vec<WidgetId> = std::mem::take(&mut self.scroll_pending);
-        let nav = if std::mem::take(&mut self.blur_pending) { Some(Nav::Blur) } else { nav };
-        let nav_op: Option<Box<dyn Operation>> = match nav {
-            Some(Nav::Next) => Some(Box::new(focusable::focus_next::<()>())),
-            Some(Nav::Previous) => Some(Box::new(focusable::focus_previous::<()>())),
-            Some(Nav::Blur) => Some(Box::new(focusable::unfocus::<()>())),
-            None => None,
-        };
-        // `focus_next` / `focus_previous` count first and then focus: follow the chain.
-        if let Some(mut op) = nav_op {
-            loop {
-                ui.operate(&g.renderer, op.as_mut());
-                match op.finish() {
-                    Outcome::Chain(next) => op = next,
-                    _ => break,
-                }
-            }
-        }
         for id in snaps {
             let mut op = iced_core::widget::operation::scrollable::snap_to::<()>(
                 iced_id(id),
@@ -261,10 +280,12 @@ impl IcedBackend {
         let focus_id = probe.focus.clone();
         let input_bounds = std::mem::take(&mut probe.bounds);
         if let user_interface::State::Updated { input_method, redraw_request, mouse_interaction, .. } = state {
-            self.ime_area = match input_method {
-                iced_core::InputMethod::Enabled { cursor, .. } => Some(cursor),
-                iced_core::InputMethod::Disabled => None,
-            };
+            // Widgets only ask for the input method while redrawing.
+            match input_method {
+                iced_core::InputMethod::Enabled { cursor, .. } => self.ime_area = Some(cursor),
+                iced_core::InputMethod::Disabled if draws => self.ime_area = None,
+                iced_core::InputMethod::Disabled => {}
+            }
             self.redraw = redraw_request;
             self.set_icon(mouse_interaction);
         } else {
@@ -275,7 +296,14 @@ impl IcedBackend {
             self.apply(m);
             self.dirty = true;
         }
-        self.set_focus(focus_id.and_then(|id| self.model.text_inputs().into_iter().find(|n| iced_id(*n) == id)));
+        // A click moves a text field's focus inside iced: follow it. A focused button or slider
+        // is the backend's alone.
+        let field = focus_id.and_then(|id| self.model.text_inputs().into_iter().find(|n| iced_id(*n) == id));
+        match field {
+            Some(f) if self.focused != Some(f) => self.set_focus(Some(f), false),
+            None if self.focused_text().is_some() => self.set_focus(None, false),
+            _ => {}
+        }
         self.update_ellipsis(&input_bounds);
         statuses
     }
@@ -301,25 +329,6 @@ impl IcedBackend {
             self.icon_sent = self.icon;
             self.icon_request = Some(self.icon);
         }
-    }
-
-    fn set_focus(&mut self, now: Option<WidgetId>) {
-        if now == self.focused {
-            return;
-        }
-        if let Some(old) = self.focused {
-            self.push(old, UiSignalKind::Focus(false));
-        }
-        if let Some(new) = now {
-            self.push(new, UiSignalKind::Focus(true));
-        }
-        self.focused = now;
-        self.assets.focus = now;
-        self.dirty = true;
-        if now.is_none() {
-            self.ime_area = None;
-        }
-        self.refresh_text_request();
     }
 
     /// Reads the `follow_end` flags of a new model: a node that starts following snaps to its end;
@@ -416,7 +425,7 @@ impl IcedBackend {
 
     /// Queues `SetTextInput` / area when the wanted state differs from what was sent.
     fn refresh_text_request(&mut self) {
-        let want = self.focused.map(|_| {
+        let want = self.focused_text().map(|_| {
             let r = self.ime_area.unwrap_or(Rectangle::new(iced_core::Point::ORIGIN, Size::ZERO));
             TextInputArea { x: r.x as i32, y: r.y as i32, w: r.width.ceil() as i32, h: r.height.ceil() as i32, cursor: 0 }
         });
@@ -435,25 +444,9 @@ impl IcedBackend {
                     self.push(id, UiSignalKind::Click);
                 }
             }
-            Msg::Toggle(id, v) => {
-                let Some(n) = self.model.find_mut(id).filter(|n| n.enabled) else { return };
-                if let NodeKind::Checkbox { checked, .. } = &mut n.kind
-                    && *checked != v
-                {
-                    *checked = v;
-                    self.push(id, UiSignalKind::Changed(UiValue::Bool(v)));
-                }
-            }
-            Msg::Slide(id, v) => {
-                let Some(n) = self.model.find_mut(id).filter(|n| n.enabled) else { return };
-                if let NodeKind::Slider { min, max, value, .. } = &mut n.kind {
-                    let v = v.clamp(*min, *max);
-                    if v != *value {
-                        *value = v;
-                        self.push(id, UiSignalKind::Changed(UiValue::F32(v)));
-                    }
-                }
-            }
+            Msg::Toggle(id, v) => self.toggle(id, v),
+            Msg::Slide(id, v) => self.slide(id, v),
+            Msg::Press(id) => self.pressed(id),
             Msg::Input(id, mut s) => {
                 let Some(n) = self.model.find_mut(id).filter(|n| n.enabled) else { return };
                 if let NodeKind::TextInput { value, max_len, read_only: false, .. } = &mut n.kind {
@@ -514,17 +507,6 @@ impl IcedBackend {
         }
     }
 
-    /// Tab / Shift+Tab move the focus between text inputs, Escape blurs the focused one.
-    fn nav_for(&self, ev: &InputEvent) -> Option<Nav> {
-        use efeengine_core::input::{ElementState, Key as EKey, NamedKey};
-        let InputEventKind::Key { logical: EKey::Named(k), state: ElementState::Pressed, mods, .. } = &ev.kind else { return None };
-        match k {
-            NamedKey::Tab if !self.model.text_inputs().is_empty() => Some(if mods.shift() { Nav::Previous } else { Nav::Next }),
-            NamedKey::Escape if self.focused.is_some() => Some(Nav::Blur),
-            _ => None,
-        }
-    }
-
     fn pointer_over(&self) -> bool {
         !self.over.is_empty() || self.model.modal()
     }
@@ -558,149 +540,6 @@ impl Default for IcedBackend {
     }
 }
 
-/// Finds the focused widget that has an id (text inputs; their ids come from `iced_id`).
-struct FocusProbe {
-    focus: Option<iced_core::widget::Id>,
-    /// Every focusable widget with an id and its bounds (the text inputs).
-    bounds: Vec<(iced_core::widget::Id, Rectangle)>,
-}
-
-impl Operation for FocusProbe {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
-        operate(self);
-    }
-
-    fn focusable(&mut self, id: Option<&iced_core::widget::Id>, bounds: Rectangle, state: &mut dyn Focusable) {
-        if state.is_focused() && id.is_some() {
-            self.focus = id.cloned();
-        }
-        if let Some(id) = id {
-            self.bounds.push((id.clone(), bounds));
-        }
-    }
-
-    fn finish(&self) -> Outcome<()> {
-        Outcome::None
-    }
-}
-
-/// One enclosing `scrollable`, found while traversing the widget tree.
-#[derive(Clone)]
-struct ScrollInfo {
-    id: iced_core::widget::Id,
-    /// The scrollable's viewport, in layout (untranslated) coordinates.
-    bounds: Rectangle,
-    /// The current scroll translation.
-    translation: iced_core::Vector,
-    /// Where the content is laid out (filled in from the scrollable's `container` report).
-    content_origin: iced_core::Point,
-}
-
-/// Finds the target widget and its nearest enclosing scrollable, computing the [`AbsoluteOffset`]
-/// that brings the target minimally into view. The result is applied afterwards with
-/// `operation::scrollable::scroll_to`.
-struct ScrollToOp {
-    target: iced_core::widget::Id,
-    /// Enclosing scrollables, outer to inner.
-    stack: Vec<ScrollInfo>,
-    /// A scrollable whose `scrollable` ran and whose content is traversed next.
-    pending: Option<ScrollInfo>,
-    /// `(scrollable id, offset)` once the target is located.
-    result: Option<(iced_core::widget::Id, iced_core::widget::operation::scrollable::AbsoluteOffset<Option<f32>>)>,
-}
-
-impl ScrollToOp {
-    fn new(target: iced_core::widget::Id) -> Self {
-        Self { target, stack: Vec::new(), pending: None, result: None }
-    }
-
-    fn try_scroll(&mut self, target_bounds: Rectangle, enclosing: Option<ScrollInfo>) {
-        if self.result.is_some() {
-            return;
-        }
-        let Some(enclosing) = enclosing else { return };
-        let cx = target_bounds.x - enclosing.content_origin.x;
-        let cy = target_bounds.y - enclosing.content_origin.y;
-        let (tx, ty) = (enclosing.translation.x, enclosing.translation.y);
-        let (bw, bh) = (enclosing.bounds.width, enclosing.bounds.height);
-
-        let nx = if cx < tx {
-            cx
-        } else if cx + target_bounds.width > tx + bw {
-            cx + target_bounds.width - bw
-        } else {
-            tx
-        };
-        let ny = if cy < ty {
-            cy
-        } else if cy + target_bounds.height > ty + bh {
-            cy + target_bounds.height - bh
-        } else {
-            ty
-        };
-
-        self.result = Some((
-            enclosing.id.clone(),
-            iced_core::widget::operation::scrollable::AbsoluteOffset { x: Some(nx), y: Some(ny) },
-        ));
-    }
-}
-
-impl Operation for ScrollToOp {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
-        if let Some(info) = self.pending.take() {
-            self.stack.push(info);
-            operate(self);
-            self.stack.pop();
-        } else {
-            operate(self);
-        }
-    }
-
-    fn scrollable(
-        &mut self,
-        id: Option<&iced_core::widget::Id>,
-        bounds: Rectangle,
-        _content: Size,
-        translation: iced_core::Vector,
-        _state: &mut dyn iced_core::widget::operation::Scrollable,
-    ) {
-        if let Some(id) = id {
-            if *id == self.target {
-                // The target is itself a scrollable: bring its viewport into view in its parent.
-                let enclosing = self.stack.last().cloned();
-                self.try_scroll(bounds, enclosing);
-                return;
-            }
-            self.pending = Some(ScrollInfo {
-                id: id.clone(),
-                bounds,
-                translation,
-                content_origin: bounds.position(),
-            });
-        }
-    }
-
-    fn container(&mut self, id: Option<&iced_core::widget::Id>, bounds: Rectangle, _viewport: &Rectangle) {
-        // A scrollable reports its content bounds as a `container` with its own id right after
-        // `scrollable`; that is where its content origin lives.
-        if let (Some(info), Some(id)) = (&mut self.pending, id)
-            && *id == info.id
-        {
-            info.content_origin = bounds.position();
-        }
-    }
-
-    fn text_input(&mut self, id: Option<&iced_core::widget::Id>, bounds: Rectangle, _state: &mut dyn iced_core::widget::operation::TextInput) {
-        if let Some(id) = id
-            && *id == self.target
-        {
-            let enclosing = self.stack.last().cloned();
-            self.try_scroll(bounds, enclosing);
-        }
-    }
-}
-
 impl UiBackend for IcedBackend {
     fn init(&mut self, cx: &mut UiBackendCx) {
         self.window = cx.window;
@@ -730,9 +569,27 @@ impl UiBackend for IcedBackend {
             }
             return Filter::Pass;
         }
-        let nav = self.nav_for(ev);
+        match &ev.kind {
+            InputEventKind::TextEditing { text, .. } => self.composing = !text.is_empty() && self.focused_editable(),
+            InputEventKind::Text(_) => self.composing = false,
+            _ => {}
+        }
+        let key = matches!(ev.kind, InputEventKind::Key { .. }).then(|| self.key(ev));
+        // Only a focused text field sees keys; iced still has to know the modifiers.
+        if matches!(key, Some(KeyUse::Used | KeyUse::Unused)) {
+            events.retain(|e| matches!(e, Event::Keyboard(iced_core::keyboard::Event::ModifiersChanged(_))));
+        }
+        let press = matches!(
+            ev.kind,
+            InputEventKind::MouseButton { button: MouseButton::Left, state: ElementState::Pressed, .. }
+                | InputEventKind::Touch { phase: TouchPhase::Started, .. }
+        );
+        self.press_seen = false;
         self.dirty = true;
-        let statuses = self.update(&events, None, nav);
+        let statuses = self.update(&events, None);
+        if press && !self.press_seen {
+            self.set_focus(None, false);
+        }
         if unfocused {
             self.clear_hover();
         }
@@ -742,9 +599,8 @@ impl UiBackend for IcedBackend {
             | InputEventKind::MouseButton { .. }
             | InputEventKind::MouseWheel { .. }
             | InputEventKind::Touch { .. } => used || self.pointer_over(),
-            InputEventKind::Key { .. } | InputEventKind::Text(_) | InputEventKind::TextEditing { .. } => {
-                used || nav.is_some() || self.focused.is_some() || self.model.modal()
-            }
+            InputEventKind::Key { .. } => matches!(key, Some(KeyUse::Used | KeyUse::Field)) || self.model.modal(),
+            InputEventKind::Text(_) | InputEventKind::TextEditing { .. } => used || self.focused_text().is_some() || self.model.modal(),
             InputEventKind::Window(_) => false,
         };
         if captured { Filter::Captured } else { Filter::Pass }
@@ -771,21 +627,16 @@ impl UiBackend for IcedBackend {
             UiChange::ScrollTo(id) => Some(*id),
             _ => None,
         }));
-        // `UiTree::blur`: unfocus on the next update, and report it right away.
-        if changes.iter().any(|c| matches!(c, UiChange::Blur(w) if w.is_none_or(|w| w == self.window))) && self.focused.is_some() {
-            self.blur_pending = true;
-            self.set_focus(None);
+        // `UiTree::blur`: drop the focus of a text field, and report it right away.
+        if changes.iter().any(|c| matches!(c, UiChange::Blur(w) if w.is_none_or(|w| w == self.window))) && self.focused_text().is_some() {
+            self.set_focus(None, false);
         }
+        self.drop_lost_focus();
         // Forget ids that are gone or no longer interesting; a surviving widget keeps its state
         // in iced's cache, so its enter / exit pairs stay consistent.
         let m = &self.model;
         self.over.retain(|id| m.find(*id).is_some_and(|n| n.blocking));
         self.hovering.retain(|id| m.find(*id).is_some_and(|n| n.hover_signals));
-        if self.focused.is_some_and(|f| m.find(f).is_none()) {
-            self.focused = None;
-            self.ime_area = None;
-            self.refresh_text_request();
-        }
     }
 
     fn drain_signals(&mut self, out: &mut Vec<UiSignal>) {
@@ -793,7 +644,7 @@ impl UiBackend for IcedBackend {
     }
 
     fn capture(&self) -> UiCapture {
-        UiCapture { pointer: self.pointer_over(), keyboard: self.focused.is_some() || self.model.modal() }
+        UiCapture { pointer: self.pointer_over(), keyboard: self.focused_text().is_some() || self.model.modal() }
     }
 
     fn resize(&mut self, logical: (f32, f32), scale: f32) {
@@ -818,8 +669,12 @@ impl UiBackend for IcedBackend {
         if self.model.is_empty() || self.gpu.is_none() {
             return;
         }
-        let t0 = StdInstant::now();
+        let t0 = HostInstant::now();
         self.stats_t0 = t0;
+        #[cfg_attr(
+            not(target_arch = "wasm32"),
+            expect(clippy::disallowed_methods, reason = "iced redraw events and requests carry iced's own `Instant`")
+        )]
         let due = match self.redraw {
             window::RedrawRequest::NextFrame => true,
             window::RedrawRequest::At(t) => Instant::now() >= t,
@@ -831,8 +686,13 @@ impl UiBackend for IcedBackend {
             // and the next redraw; the same interface is then drawn.
             self.dirty = false;
             self.redraw = window::RedrawRequest::Wait;
-            let _ = self.update(&[Event::Window(window::Event::RedrawRequested(Instant::now()))], Some((gpu, target)), None);
+            #[cfg_attr(
+                not(target_arch = "wasm32"),
+                expect(clippy::disallowed_methods, reason = "iced redraw events and requests carry iced's own `Instant`")
+            )]
+            let _ = self.update(&[Event::Window(window::Event::RedrawRequested(Instant::now()))], Some((gpu, target)));
             self.drawn = true;
+            self.rebuilds += 1;
             self.refresh_text_request();
         } else if self.gpu.is_some() {
             // Nothing changed: no rebuild, no layout, no draw; the renderer still holds the

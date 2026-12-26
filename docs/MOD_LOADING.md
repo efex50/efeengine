@@ -27,10 +27,15 @@ engine.set_mod_policy(|r: &ModRequest<'_>| match r.manifest.id.as_str() {
 
 The grant is intersected with the request and covers the whole package. A mod's imports (and
 the events it uses) must lie inside the grant or in the namespaces of its declared
-dependencies, else `ModError::NotGranted`. `Grant` also carries the VM `budget` per frame,
-`memory_pages`, and the component limits `max_component_types` (16) and `max_component_size`
-(256 bytes), see [Mod components](#mod-components). The default policy (`DefaultPolicy`) grants nothing, and nothing is loaded
-unless you register a source or call `load`.
+dependencies, else `ModError::NotGranted`. The exact namespace `engine.shader` (not
+`engine.shaders` or `engine.shader.*`, matched by `efemod::is_shader_ns`) is exempt alongside
+`buke` at manifest, negotiation and link checks so a denied mod still loads and gets a run-time
+error. `Grant` also carries the VM `budget` per frame, `memory_pages`, `shader`
+(`efemod::ShaderPermissions`: `vertex`, `fragment`, `compute`, `loops`, all `false` by default;
+intersected with `permissions.shader` and never refusing a package for missing flags), and the
+component limits `max_component_types` (16) and `max_component_size` (256 bytes), see
+[Mod components](#mod-components). The default policy (`DefaultPolicy`) grants nothing, and
+nothing is loaded unless you register a source or call `load`.
 
 ## Consent: inspect, then load with a grant (planned)
 
@@ -79,15 +84,25 @@ pub trait ModSource {
     fn list(&mut self) -> Vec<ModItem>;                       // every mod, now
     fn changed(&mut self) -> Vec<String> { vec![] }           // labels that changed (hot reload)
 }
-pub struct ModItem { pub label: String, pub body: ModBody }   // Package(Vec<u8>) | Folder { files, assets }
+pub struct ModItem { pub label: String, pub body: ModBody, pub user_provided: bool }
+                                        // body: Package(Vec<u8>) | Folder { files, assets }
 ```
 
-`DirSource::new(dir)` (native) lists `*.efmod` files and sub-folders with a `mod.toml`; its
-`changed` compares file length and modification time. It is never installed for you:
+`user_provided` says the player brought the item (an import, a download) and the game did not
+ship it. The engine clears `Grant::jit` for such a mod whatever the policy answers, also on every
+reload, so a source that lists user content must set it, libraries among them included.
+
+`DirSource::new(dir)` (native, `user_provided: false`) lists `*.efmod` files and sub-folders with a `mod.toml`; its
+`changed` compares file length and modification time, and the content of files written in the last
+two seconds. It is never installed for you:
 
 ```rust
 engine.add_mod_source(DirSource::new("mods"));
 ```
+
+`efeengine-storage` has such a source for the mods that ship with a game plus the ones the player
+imports (`add_mods`, [STORAGE.md](STORAGE.md#mods)); `Scripting::check_package` runs the checks that
+come before instantiation without loading anything.
 
 A custom source (a download, a workshop) only has to turn what it has into `ModItem`s:
 
@@ -96,7 +111,10 @@ struct Workshop { cache: Vec<(String, Vec<u8>)>, dirty: Vec<String> }
 
 impl ModSource for Workshop {
     fn list(&mut self) -> Vec<ModItem> {
-        self.cache.iter().map(|(name, bytes)| ModItem { label: name.clone(), body: ModBody::Package(bytes.clone()) }).collect()
+        let item = |(name, bytes): &(String, Vec<u8>)| {
+            ModItem { label: name.clone(), body: ModBody::Package(bytes.clone()), user_provided: true }
+        };
+        self.cache.iter().map(item).collect()
     }
     fn changed(&mut self) -> Vec<String> { std::mem::take(&mut self.dirty) }
 }
@@ -164,8 +182,12 @@ impl AssetHandler for Items {
 engine.add_asset_handler(Items(vec![]));
 ```
 
-`unload` runs when the mod unloads and before the `commit` of a hot reload or reload. Names
-`manifest.json`, `module.efvm` and `engine/*` are reserved.
+`AssetHandler` also has two default methods: `check_package(&mut self, m, assets)` runs once per
+package before per-asset `check` (on preflight, initial load, in-place reload and replacement,
+even when no asset matches the handler), and `commit_granted(&mut self, id, m, grant, path,
+bytes, res)` receives the effective negotiated `Grant` and defaults to calling `commit`.
+`unload` runs when the mod unloads and before the `commit_granted` of a hot reload or reload.
+Names `manifest.json`, `module.efvm` and `engine/*` are reserved.
 
 ## Mod components
 
@@ -229,6 +251,75 @@ tracked = true   # optional, default true: change ticks on
   the migration above, and a watched package or file needs `Engine::reload_mod`.
 - **Determinism.** Spawn, despawn and migration order comes from query order and sorted maps,
   never from hash iteration; one thread and four threads give identical worlds.
+
+## Shaders
+
+When `efeengine-render3d` is built with the `shader-mods` feature (which implies `shader-registry`),
+`Render3DPlugin` installs a `shaders/` `AssetHandler` and registers the `engine.shader` v1 script
+namespace. A 2D game gets the same bridge from `SpriteShaderPlugin` (`efeengine-sprite-shaders`,
+without the 3D renderer); both plugins may be installed and share one registry (`efeengine-shaders`).
+A shader of a kind that no installed renderer draws loads, and `enable` returns `Unsupported`.
+
+```toml
+[permissions.shader]
+vertex = true
+fragment = true
+compute = false
+loops = false            # dangerous: grant only to trusted mods (see Permissions below)
+
+[[meta.shader]]
+abi = 1
+name = "glow"
+kind = "effect"          # "effect", "material", "compute" or "sprite" (2D, see below)
+path = "shaders/glow.wgsl"
+fragment = "fs_main"     # "effect": fragment only; "material": fragment + optional vertex; "compute": compute only
+order = 100              # optional i16, effects only (default 0)
+params = [[1.0, 0.0, 0.0, 1.0]] # optional defaults; length sets writable vec4 slots (max 16)
+```
+
+- **`kind = "sprite"`** is a fragment shader for quads of the 2D world, drawn by the script with
+  `draw_sprite`. It takes `blend = "alpha"` (default) or `"additive"` and no `order`. The input is
+  `efe::sprite` (`SpriteIn`: `uv`, `world`, `color`, `data0`, `data1`; `params`), the vertex stage is
+  the engine's. No textures, no `view` binding. Limits: 4 active shaders and 512 quads per frame for
+  each mod, 32 and 4,096 for all. See [RENDERING.md](RENDERING.md#shaders-in-2d-spriteshaderplugin).
+- **Strict checks before commit.** `[[meta.shader]]` rejects unknown keys, unsupported `abi`,
+  duplicate names or paths, invalid paths (must be under `shaders/` and end in `.wgsl`), mismatched
+  or undeclared entry points, bad WGSL, forbidden constructs and quota violations (8 shaders, 64 KiB
+  each, 256 KiB total per mod). Every file under `shaders/` must match a declaration one-to-one.
+- **Permissions.** `engine.shader` is exempt from namespace grants so even `DefaultPolicy` mods
+  load and get a runtime status instead of a link error. Each shader permission (`vertex`, `fragment`,
+  `compute`, `loops`) is intersected against the policy's `Grant::shader`; a missing permission does
+  not refuse the package, it makes `enable` return `Denied` (4) and emits one warning naming the mod,
+  shader and every missing `shader.<perm>` permission on one line. Loop usage is detected from the
+  parsed Naga module (any `for`, `while` or `loop` in any function or entry point, reachable or not),
+  never from a claim by the mod; loop-free shaders do not need `loops`.
+- **What `loops` means (grant only to trusted mods).** A long or endless loop can freeze the GPU for
+  the whole machine, and nothing stops or preempts it once it runs. Safe
+  `wgpu::Device::create_shader_module` in wgpu 30 passes `ShaderRuntimeChecks::checked()`
+  (`force_loop_bounding: true`), which does **not** make loops safe: on Vulkan (SPIR-V), Metal
+  (MSL) and DX12 (HLSL), Naga 30 injects a 64-bit countdown counter that only breaks after `2^64`
+  iterations (to prevent compilers from treating infinite loops as undefined behavior, not as a
+  timeout); on GL / WebGL2 (GLSL backend), Naga 30 injects no loop bound at all; on the WebGPU
+  backend, raw WGSL is passed straight to the browser without applying `ShaderRuntimeChecks`.
+  Grant `shader.loops` only to mods you trust.
+- **Script API (`engine.shader`, version 1).** All calls are scoped to the calling mod; anything
+  else returns `Unknown` (3) and ordinary failures never trap:
+  `enable(name) -> i32`, `disable(name) -> i32`,
+  `set4(name, slot: i32, x: f32, y: f32, z: f32, w: f32) -> i32`,
+  `status(name) -> i32`, `material_id(name) -> i64` (positive `MaterialHandle.id` or negative status),
+  `draw_sprite(name, x, y, width, height, radians, r, g, b, a, d0x, d0y, d0z, d0w, d1x, d1y, d1z, d1w) -> i32`
+  (queues one sprite quad during the open submission window; all numeric parameters are `f32`).
+- **Status codes.** `0` Ready, `1` Pending, `2` Disabled, `3` Unknown, `4` Denied, `5` Unsupported,
+  `6` BadArgument, `7` Limit, `8` Pipeline, `9` DeviceLost. Compute shaders validate and register
+  but return `Denied` or `Unsupported` on activation.
+- **Reload and unload.** Unloading removes the mod's shaders and releases their fallback materials.
+  A failed in-place reload leaves the previous generation active; a successful reload registers a
+  new generation with the newly negotiated grant.
+- **Example.** [`examples/coin_dash_3d/mods/black_hole`](../examples/coin_dash_3d/mods/black_hole)
+  is a bundled fullscreen effect mod (WESL source packed to WGSL via `cargo xtask mods coin_dash_3d`).
+  [`examples/ruin_blade/mods/arcane_sparks`](../examples/ruin_blade/mods/arcane_sparks) is a Büke mod
+  for a 2D game: it reads the magic bolts through the game's own `ruin_blade.spells` namespace and
+  draws a particle trail and impact bursts with a `sprite` shader.
 
 ## The `.efapi` of a mod
 
@@ -355,7 +446,7 @@ under `efeengine/<game name>`, resolved on first use), `CacheDir::Off`, `CacheDi
 | `IdClash` | id equals or prefixes a registered namespace |
 | `Denied` | the policy refused |
 | `NotGranted` | imports or events outside the grant and dependencies |
-| `Asset` | reserved name, or an `AssetHandler::check` failed |
+| `Asset` | reserved name, or an `AssetHandler::check` or `check_package` failed |
 | `Script` | name taken, link errors, struct mismatch, `Needed`, ... |
 | `AlreadyLoaded` | a mod with that id is loaded (`same_contents` tells if identical) |
 | `ReloadFailed` | `reload_mod` failed; `restored` tells if the old version is back |

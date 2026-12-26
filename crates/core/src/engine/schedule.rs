@@ -4,19 +4,19 @@ use std::sync::Arc;
 
 use hecs::{Component, DynamicBundle, Entity, Query, QueryBorrow, Tick, World};
 
+pub use crate::engine::commands::{Commands, EngineCommand, EngineCommands, ParCommands};
+use crate::engine::order;
+pub use crate::engine::parallel::{Access, ParCtx};
+use crate::engine::parallel::{Executor, ParOutput};
 use crate::engine::{
     WindowState, Windows,
     events::{EventRegistry, Events},
     input::{GamepadState, InputState},
     resources::{Res, Resources},
-    time::Time,
     scripting::Scripting,
+    time::Time,
     types::TypeRegistry,
 };
-pub use crate::engine::commands::{Commands, EngineCommand, EngineCommands, ParCommands};
-pub use crate::engine::parallel::{Access, ParCtx};
-use crate::engine::parallel::{Executor, ParOutput};
-use crate::engine::order;
 
 /// When a system runs. See the frame order in `docs/design-io-and-loop.md` section 9.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -68,6 +68,7 @@ pub struct Ctx<'a> {
 }
 
 impl<'a> Ctx<'a> {
+    #[allow(clippy::too_many_arguments)] // one argument per borrowed engine part
     pub(crate) fn new(
         world: &'a mut World,
         types: &'a TypeRegistry,
@@ -209,7 +210,12 @@ impl<'a> Ctx<'a> {
     /// Like [`send_script_event`](Self::send_script_event), but only module `module` receives it
     /// (the target is fixed now; other modules and [`script_events`](Self::script_events) never
     /// see it). Same checks and timing: readable by that module during the next frame.
-    pub fn send_script_event_to(&mut self, module: crate::engine::scripting::ModuleId, event: &str, payload: &[u8]) -> Result<(), crate::engine::scripting::ScriptEventError> {
+    pub fn send_script_event_to(
+        &mut self,
+        module: crate::engine::scripting::ModuleId,
+        event: &str,
+        payload: &[u8],
+    ) -> Result<(), crate::engine::scripting::ScriptEventError> {
         self.scripting.check_event(event, payload.len())?;
         self.events.send(crate::engine::scripting::TargetedScriptEvent {
             module,
@@ -340,10 +346,11 @@ impl StageSystems {
         for i in 0..self.entries.len() {
             if !active[i] {
                 // Trailing inactive entries stay inside a parallel batch (run skips them).
-                if let Some(b) = self.batches.last_mut() {
-                    if !b.exclusive && b.end == i {
-                        b.end = i + 1;
-                    }
+                if let Some(b) = self.batches.last_mut()
+                    && !b.exclusive
+                    && b.end == i
+                {
+                    b.end = i + 1;
                 }
                 continue;
             }
@@ -407,7 +414,7 @@ pub struct SystemEntry<'a> {
     index: usize,
 }
 
-impl<'a> SystemEntry<'a> {
+impl SystemEntry<'_> {
     /// Run position inside the stage: lower numbers run first, ties keep registration order
     /// (see [`order`](crate::engine::order)). Default: [`order::USER`](crate::engine::order::USER).
     pub fn order(self, order: i32) -> Self {
@@ -477,7 +484,16 @@ impl Schedule {
         let seq = self.next_seq;
         self.next_seq += 1;
         let st = &mut self.stages[stage.index()];
-        st.entries.push(Sys { kind, order: order::USER, seq, name, owner: self.owner.clone(), last_run: Tick::new(0), enabled: true, run_if: None });
+        st.entries.push(Sys {
+            kind,
+            order: order::USER,
+            seq,
+            name,
+            owner: self.owner.clone(),
+            last_run: Tick::new(0),
+            enabled: true,
+            run_if: None,
+        });
         st.dirty = true;
         let index = st.entries.len() - 1;
         SystemEntry { stage: st, index }
@@ -664,8 +680,7 @@ impl Schedule {
             let mut outs: Vec<ParOutput> = (0..members.len()).map(|_| ParOutput::default()).collect();
             // Ticks are assigned in sorted member order, before anything runs, so they never
             // depend on completion order (the 1 vs N thread determinism contract).
-            let ticks: Vec<(Tick, Tick)> =
-                members.iter().map(|m| (m.last_run, cx.world.increment_change_tick())).collect();
+            let ticks: Vec<(Tick, Tick)> = members.iter().map(|m| (m.last_run, cx.world.increment_change_tick())).collect();
             {
                 let world: &World = &*cx.world;
                 let resources: &Resources = &*cx.resources;
@@ -679,14 +694,15 @@ impl Schedule {
                         let Entry::Par { access, f } = &mut entry.kind else { unreachable!("parallel batch holds par systems") };
                         let access: &Access = access;
                         move || {
-                            let pcx = ParCtx::new(world, types, time, input, gamepads, window, resources, events, access, exec, last_run, this_run);
+                            let pcx = ParCtx::new(
+                                world, types, time, input, gamepads, window, resources, events, access, exec, last_run, this_run,
+                            );
                             f(&pcx);
                             *out = pcx.into_output();
                         }
                     })
                     .collect();
-                let mut refs: Vec<&mut (dyn FnMut() + Send)> =
-                    tasks.iter_mut().map(|t| t as &mut (dyn FnMut() + Send)).collect();
+                let mut refs: Vec<&mut (dyn FnMut() + Send)> = tasks.iter_mut().map(|t| t as &mut (dyn FnMut() + Send)).collect();
                 exec.run(&mut refs);
             }
             for (m, (_, this_run)) in members.iter_mut().zip(&ticks) {
@@ -707,7 +723,10 @@ impl Schedule {
 pub(crate) enum NewKind {
     /// `Send` so the queue ([`Commands`]) stays `Send` (parallel systems queue into it too).
     Exclusive(Box<dyn FnMut(&mut Ctx<'_>) + Send>),
-    Par { access: Access, f: ParSystem },
+    Par {
+        access: Access,
+        f: ParSystem,
+    },
 }
 
 /// A queued schedule edit, applied at the end of the stage (see [`ScheduleCommands`]).
@@ -771,14 +790,28 @@ impl ScheduleCommands<'_> {
     /// Queue adding an exclusive system to `stage`.
     pub fn add_system(&mut self, stage: Stage, f: impl FnMut(&mut Ctx<'_>) + Send + 'static) -> PendingSystem<'_> {
         let name = std::any::type_name_of_val(&f);
-        self.ops.push(ScheduleOp::Add { stage, kind: NewKind::Exclusive(Box::new(f)), name, order: order::USER, enabled: true, run_if: None });
+        self.ops.push(ScheduleOp::Add {
+            stage,
+            kind: NewKind::Exclusive(Box::new(f)),
+            name,
+            order: order::USER,
+            enabled: true,
+            run_if: None,
+        });
         PendingSystem { ops: &mut *self.ops }
     }
 
     /// Queue adding a parallel system to `stage`.
     pub fn add_par_system(&mut self, stage: Stage, access: Access, f: impl FnMut(&ParCtx<'_>) + Send + 'static) -> PendingSystem<'_> {
         let name = std::any::type_name_of_val(&f);
-        self.ops.push(ScheduleOp::Add { stage, kind: NewKind::Par { access, f: Box::new(f) }, name, order: order::USER, enabled: true, run_if: None });
+        self.ops.push(ScheduleOp::Add {
+            stage,
+            kind: NewKind::Par { access, f: Box::new(f) },
+            name,
+            order: order::USER,
+            enabled: true,
+            run_if: None,
+        });
         PendingSystem { ops: &mut *self.ops }
     }
 

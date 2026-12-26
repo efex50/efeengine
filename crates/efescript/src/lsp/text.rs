@@ -4,6 +4,8 @@
 use crate::asm::ast::Span;
 use serde_json::{json, Value};
 
+pub use crate::num::{to_u32, to_usize};
+
 /// The lines of `text` without their terminators.
 pub fn lines(text: &str) -> Vec<&str> {
     text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect()
@@ -11,32 +13,34 @@ pub fn lines(text: &str) -> Vec<&str> {
 
 /// UTF-16 column of the char index `char_col` (past the end: one unit per missing char).
 pub fn utf16_col(line: &str, char_col: usize) -> u32 {
-    let mut n = 0u32;
-    let mut seen = 0usize;
-    for ch in line.chars() {
-        if seen >= char_col {
-            break;
-        }
-        n = n.saturating_add(ch.len_utf16() as u32);
-        seen += 1;
+    let (mut units, mut seen) = (0usize, 0usize);
+    for ch in line.chars().take(char_col) {
+        units = units.saturating_add(ch.len_utf16());
+        seen = seen.saturating_add(1);
     }
-    n.saturating_add(char_col.saturating_sub(seen).min(u32::MAX as usize) as u32)
+    to_u32(units.saturating_add(char_col.saturating_sub(seen)))
 }
 
 /// Char index of a UTF-16 column (clamped to the line; a column inside a surrogate pair
 /// maps to the char before it).
 pub fn char_col(line: &str, utf16: u32) -> usize {
-    let mut n = 0u32;
-    let mut c = 0usize;
-    for ch in line.chars() {
-        let w = ch.len_utf16() as u32;
-        if n.saturating_add(w) > utf16 {
-            break;
-        }
-        n += w;
-        c += 1;
-    }
-    c
+    let mut n = 0usize;
+    line.chars()
+        .take_while(|ch| {
+            n = n.saturating_add(ch.len_utf16());
+            n <= to_usize(utf16)
+        })
+        .count()
+}
+
+/// The byte offset of the char index `col` (the length of `line` past the end).
+pub fn byte_of_char(line: &str, col: usize) -> usize {
+    line.char_indices().nth(col).map_or(line.len(), |(b, _)| b)
+}
+
+/// The chars `start..end` of `line`, clamped to it.
+pub fn slice_chars(line: &str, start: usize, end: usize) -> &str {
+    line.get(byte_of_char(line, start)..byte_of_char(line, end)).unwrap_or_default()
 }
 
 pub fn range_json(sl: u32, sc: u32, el: u32, ec: u32) -> Value {
@@ -48,12 +52,12 @@ pub fn span_range(lines: &[&str], span: Span) -> Value {
     if span.line == 0 {
         return range_json(0, 0, 0, 0);
     }
-    let li = (span.line - 1) as usize;
-    let line = lines.get(li).copied().unwrap_or("");
+    let li = span.line.saturating_sub(1);
+    let line = lines.get(to_usize(li)).copied().unwrap_or("");
     let n = line.chars().count();
-    let sc = (span.column.saturating_sub(1) as usize).min(n);
-    let ec = (sc.saturating_add(span.len.max(1) as usize)).min(n);
-    range_json(li as u32, utf16_col(line, sc), li as u32, utf16_col(line, ec))
+    let sc = to_usize(span.column.saturating_sub(1)).min(n);
+    let ec = sc.saturating_add(to_usize(span.len.max(1))).min(n);
+    range_json(li, utf16_col(line, sc), li, utf16_col(line, ec))
 }
 
 fn is_word(c: char) -> bool {
@@ -61,57 +65,45 @@ fn is_word(c: char) -> bool {
 }
 
 /// True when the char index `col` is after a `;` comment start.
-fn in_comment(chars: &[char], col: usize) -> bool {
-    chars.iter().take(col).any(|&c| c == ';')
+fn in_comment(line: &str, col: usize) -> bool {
+    line.chars().take(col).any(|c| c == ';')
+}
+
+/// The number of word chars that end at char index `col`.
+fn word_before(line: &str, col: usize) -> usize {
+    slice_chars(line, 0, col).chars().rev().take_while(|&c| is_word(c)).count()
 }
 
 /// The word (`[alnum_.]+`) at or just before char column `col`: (start, end, text).
 pub fn word_at(line: &str, col: usize) -> Option<(usize, usize, String)> {
-    let chars: Vec<char> = line.chars().collect();
-    let mut c = col.min(chars.len());
-    if c < chars.len() && is_word(chars[c]) {
-    } else if c > 0 && is_word(chars[c - 1]) {
-        c -= 1;
-    } else {
+    let col = col.min(line.chars().count());
+    let after = line.chars().skip(col).take_while(|&c| is_word(c)).count();
+    let start = col.saturating_sub(word_before(line, col));
+    let end = col.saturating_add(after);
+    if start == end || in_comment(line, start) {
         return None;
     }
-    let mut s = c;
-    while s > 0 && is_word(chars[s - 1]) {
-        s -= 1;
-    }
-    let mut e = c;
-    while e < chars.len() && is_word(chars[e]) {
-        e += 1;
-    }
-    if in_comment(&chars, s) {
-        return None;
-    }
-    Some((s, e, chars[s..e].iter().collect()))
+    Some((start, end, slice_chars(line, start, end).to_string()))
 }
 
 /// The word prefix ending at char column `col` (possibly empty): (start, prefix). `None` in a comment.
 pub fn prefix_at(line: &str, col: usize) -> Option<(usize, String)> {
-    let chars: Vec<char> = line.chars().collect();
-    let c = col.min(chars.len());
-    if in_comment(&chars, c) {
+    let c = col.min(line.chars().count());
+    if in_comment(line, c) {
         return None;
     }
-    let mut s = c;
-    while s > 0 && is_word(chars[s - 1]) {
-        s -= 1;
-    }
-    Some((s, chars[s..c].iter().collect()))
+    let s = c.saturating_sub(word_before(line, c));
+    Some((s, slice_chars(line, s, c).to_string()))
 }
 
-fn byte_offset(text: &str, line: u32, utf16: u32) -> usize {
+pub fn byte_offset(text: &str, line: u32, utf16: u32) -> usize {
     let mut off = 0usize;
     for (i, l) in text.split_inclusive('\n').enumerate() {
-        if i == line as usize {
+        if i == to_usize(line) {
             let content = l.strip_suffix('\n').unwrap_or(l);
-            let c = char_col(content, utf16);
-            return off + content.char_indices().nth(c).map(|(b, _)| b).unwrap_or(content.len());
+            return off.saturating_add(byte_of_char(content, char_col(content, utf16)));
         }
-        off += l.len();
+        off = off.saturating_add(l.len());
     }
     text.len()
 }

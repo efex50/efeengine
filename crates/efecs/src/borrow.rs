@@ -42,9 +42,7 @@ impl AtomicBorrow {
     }
 
     pub fn borrow_mut(&self) -> bool {
-        self.0
-            .compare_exchange(0, UNIQUE_BIT, Ordering::Acquire, Ordering::Relaxed)
-            .is_ok()
+        self.0.compare_exchange(0, UNIQUE_BIT, Ordering::Acquire, Ordering::Relaxed).is_ok()
     }
 
     pub fn release(&self) {

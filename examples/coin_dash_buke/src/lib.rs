@@ -113,10 +113,9 @@ pub fn mod_policy(r: &ModRequest<'_>) -> Result<Grant, String> {
 pub fn setup(engine: &mut Engine) -> Game {
     let game = register_api(engine);
     engine.set_mod_policy(mod_policy);
-    engine.world_mut().spawn((
-        Camera { zoom: 1.25, clear_color: [0.02, 0.03, 0.05, 1.0], ..Camera::orthographic_2d() },
-        Transform::default(),
-    ));
+    engine
+        .world_mut()
+        .spawn((Camera { zoom: 1.25, clear_color: [0.02, 0.03, 0.05, 1.0], ..Camera::orthographic_2d() }, Transform::default()));
     game
 }
 
@@ -141,12 +140,7 @@ pub fn load_mods(engine: &mut Engine) -> Result<Vec<ModuleId>, LoadError> {
 fn load_watched_script(engine: &mut Engine) -> Option<Result<(), String>> {
     let dir = std::env::var_os("EFE_SCRIPT_DIR").filter(|d| !d.is_empty())?;
     let path = std::path::PathBuf::from(dir).join("main.buke");
-    Some(
-        engine
-            .load(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|l| engine.watch_source(l.id(), &path).map_err(|e| e.to_string())),
-    )
+    Some(engine.load(&path).map_err(|e| e.to_string()).and_then(|l| engine.watch_source(l.id(), &path).map_err(|e| e.to_string())))
 }
 
 fn load_all(engine: &mut Engine) {

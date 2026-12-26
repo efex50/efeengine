@@ -1,0 +1,198 @@
+# efeengine-multiplayer
+
+Server-authoritative replication, inputs, prediction and system sides. State lives in resources;
+nothing is added to core. Wire format: `efe-net-protocol`.
+
+| file | contents |
+|---|---|
+| `src/plugin.rs` | `MultiplayerPlugin`, `Config`, `NetAppExt`, system orders |
+| `src/server.rs` / `src/client.rs` | `ServerSession` / `ClientSession` |
+| `src/replication/` | registry and schemas, server capture and deltas, client mirror |
+| `src/replication/view.rs` | per-client baselines per entity: byte budget, priority, interest (below) |
+| `src/smoothing.rs` | decaying presentation offset for prediction corrections |
+| `src/input.rs`, `src/sim.rs`, `src/history.rs`, `src/interpolation.rs` | inputs, shared step, prediction history, remote interpolation (below) |
+| `src/link.rs` | per-peer sequence, fragmentation, outbox, rate limit |
+| `src/rooms/` | `RoomServer` / `RoomClient`: independent worlds behind one transport (below) |
+| `src/transport/` | `Transport` trait and `SimulatedTransport` |
+| `src/transport/tcp.rs` | native `TcpServer` / `TcpClient`: `u32` length + channel byte frames, bounded queues (state dropped, full control queue disconnects), connection, accept-rate and first-frame limits (`TcpConfig`) |
+| `src/transport/websocket.rs` | feature `websocket`: `WebSocketServer` (native), `WebSocketClient` (native and browser) |
+| `examples/websocket_*`, `tests/web/` | browser test: wasm client against a native server |
+| `src/transport/udp/` | `UdpTransport` (native): `mod` connections and handshake, `admission` cookie and per-address shares, `wire` datagram format, `reliable` ordered stream |
+| `src/side.rs` | `Role` and what the system macros call (macros: `crates/core/macros/src/side.rs`) |
+
+Packets carrying control messages are at most `min(Limits::max_datagram,
+Transport::max_packet_len)`; larger messages are fragmented.
+
+Order in a frame: `PreUpdate` receives and applies; each `FixedUpdate` step simulates avatars first
+and captures (server) or records (client) last, through `Commands::engine_task`.
+
+Order numbers are in `crates/core/src/engine/order.rs`. A `PostUpdate` system that reads
+`GlobalTransform` runs after `order::TRANSFORM` (900). With network smoothing, the client's
+`net_present` (`src/plugin.rs`) runs at `order::TRANSFORM + 1`, so a system that reads the smoothed
+positions must run later still, for example at `order::LATE` (1000).
+
+Only the function given to `set_simulation` is replayed after a correction: predicted components
+must be changed there, not in other systems (this includes core's velocity system).
+
+The sides test has feature-specific cases: run it also with
+`--no-default-features --features server` and `--features client`.
+
+WebSocket: one binary message is a channel byte and a packet. The server is plain `ws://`; pages
+served over `https:` need `wss://` from an external TLS proxy. Tests:
+`cargo test -p efeengine-multiplayer --features websocket`, and for Chromium and Firefox
+`cd crates/multiplayer/tests/web && npm install && node run.mjs`.
+
+## Input validation and cooldowns
+
+A client is not trusted: it may send any bytes, at any rate, without running this crate.
+
+- **Range**: `set_input_validator` is the one check between the wire and the game. It runs once per
+  client and tick on the input that arrived for that tick, before the simulation function; it may
+  clamp the value or return `false`, which applies `I::default()` instead. A tick without input
+  repeats the last value it passed. Buffered raw inputs are private to the server, so no system,
+  room or hook can read one. `NetInput::decode` runs first: `Reader::f32` / `f64` refuse
+  non-finite numbers, and trailing or missing bytes are refused.
+- **Rate**: one input per client and tick is applied, the first to arrive; inputs outside
+  `Limits::input_late` / `input_ahead` are dropped, so at most `input_ahead` wait per client (taken every
+  tick, with or without an avatar); a client past
+  `Limits::max_messages_per_second` or `max_bytes_per_second` is disconnected.
+- **Cooldowns**: keep them in the simulation function, in ticks, in a component replicated as
+  `Replicate::PREDICTED`. Compare with `SimStep::tick`, which is the same number on both sides and
+  in replays; do not use time, frames or a resource that `predict_resource` does not save.
+
+```rust
+// ready_at: the first tick at which the next one may start
+let left = dash.ready_at.wrapping_sub(step.tick) as i32;
+if left <= 0 && step.input.buttons & DASH != 0 {
+    dash.ready_at = step.tick.wrapping_add(COOLDOWN);
+}
+```
+
+`examples/net_game` does both (`check_input`, `simulate`); its `tests/validation.rs` plays hostile
+clients against it.
+
+The handshake compares the replicated components (`Replication::schema_hash`) and `Config::game`,
+not the encoding of the input: change `game` when only that changes.
+
+## UDP
+
+`UdpTransport::listen(addr, UdpConfig)` / `::connect(server, UdpConfig)`; hand either to
+`MultiplayerPlugin`. Datagrams stay within 1,200 bytes (`max_packet_len` is 1,171). `Control` is
+reliable and ordered (64 in flight, cumulative ack plus 64 bits, RTT based resend); `State` and
+`Input` are one datagram each. Nothing runs in the background: `poll` / `flush` drive it.
+
+A server keeps no state until a client returns a cookie bound to its address, and never answers
+with more bytes than it received before that. This is **not encryption or authentication**:
+anyone who can see the traffic can read, forge or end a connection.
+
+Per IPv4 address or IPv6 /64, a server takes 16 connections and remembers 32 handshakes per 10 s
+(64 and 4,096 in all; `UdpConfig`). When a total is reached a newcomer takes a place from the
+address holding the most.
+
+Limits: `ServerSession` sizes its control messages by `Limits::max_datagram` (1,200), not by the
+transport, so a `Welcome` above 1,171 bytes (about 35 content hashes) does not go over UDP.
+
+`tests/udp.rs` runs it through a lossy in-process proxy.
+
+`examples/net_game` uses all three transports: its server can listen on several at once through a
+small multiplexing `Transport` of its own, and its client also runs in the browser.
+
+## Bandwidth and interest
+
+`Config::budget` (snapshot bytes per client per tick) and `Config::interest_radius` switch the
+server from one baseline per client to one per entity and client (`replication/view.rs`);
+without them everything that changed is sent.
+
+- Priority is `NetAppExt::set_relevance` (default: `100 / (100 + distance to the avatar)`),
+  accumulated while an entity waits, so nothing starves. The avatar always goes first, with one
+  other entity, even over the budget. The budget counts packet header and payload, not the
+  headers of fragments.
+- An entity outside the radius (or despawned) is a despawn on the client until it is confirmed;
+  one that comes back is sent whole, with the components it lacks listed as removed. It leaves
+  10% farther out than it entered. Entities without a `Transform` are always in.
+- Loss is found by acknowledgement: an input packet's header `ack` is the newest applied
+  snapshot and its `baseline` has a bit for each of the 32 before it.
+- A far or unimportant entity is updated rarely; interpolation then holds its old value and
+  moves to the new one within a tick.
+
+A pending reliable full snapshot (the first, or after a client stopped confirming for
+`expiry_ticks`) is never replaced by another.
+
+## Interpolation delay
+
+Remote entities are drawn between two received states, `Config::interpolation_delay` ticks
+(`2..=30` by default; `6..=6` fixes it) behind the best the link does.
+
+- Each fixed step the client notes how old its newest snapshot is, counted in its own steps.
+  The smallest age of the last 5 s is the link at its best; the rest is lateness. A server that
+  sends nothing and a late packet look the same, and are covered the same way.
+- The delay covers the second worst spike of those 5 s (worst ones half a second apart), plus one
+  tick. Jitter therefore raises it within half a second; a lone spike does not, because playback
+  has already waited through it, and it catches up afterwards.
+- Lateness over 7 ticks is a spike. For 30 s after one the delay is at least 6 ticks, and
+  playback slows down, to a quarter of its speed at worst, while a snapshot is unusually late
+  instead of running into a stop. A fixed delay keeps its value but slows down the same way.
+- It grows at once and comes back at 3 ticks a second. Playback runs at most 15 % fast or slow to
+  follow, never backwards; more than half a second behind, it jumps.
+- `ClientSession::interpolation_delay` is the current value.
+
+The client's input clock reads the margin of each snapshot only if the server reports a newer
+input than before, or did so at most 4 snapshots ago: through a longer gap the margin falls by
+one a tick whatever the clock does. After moving the clock it waits for the server to report an
+input sent since.
+
+`SimNetwork::set_in_order` and `::stall` imitate a TCP link and its latency spikes in tests.
+
+## A client that stops running
+
+A hidden browser tab runs no frames: its packets pile up and the server runs on (dropping it
+after `Config::idle_timeout`). When the client finds that the server has passed its clock, it
+jumps ahead again as after the handshake (`ClientStats::resyncs`) and takes one step in that long
+first frame, so inputs count again after one round trip. The WebSocket client reads the whole
+backlog at once. A game that should rejoin after being dropped calls `reconnect` (examples/net_game
+does so at once). `tests/absence.rs`.
+
+## Round trip
+
+`ClientSession::round_trip` needs nothing new on the wire: a snapshot's `newest_input` is the tick
+of the newest input packet the server has read, and the client keeps when it sent each. It is the
+link's round trip plus the waits for the next frame on both sides (the server looks once a frame
+and answers in that frame's fixed step), sampled once per client frame and smoothed like TCP's
+(1/8 per sample). `tests/round_trip.rs` checks it against known latencies.
+
+## Smoothing
+
+`Replicate::PREDICTED.smoothed()` keeps a correction as an offset beside the simulation state
+that halves every `Smoothing::half_life`; errors over `snap_distance` show at once. The offset of
+a `Transform` is applied to the avatar's `GlobalTransform` (and its children's) after
+propagation, so sprites follow it; for other components read `ClientSession::presented`.
+
+`ClientSession::reconnect(world, transport)` starts over on a new connection after one failed or ended (examples/net_game retries with it).
+Simulation code must read `Transform`.
+
+## Load test
+
+`examples/bot_load.rs` (`sim` or `tcp`): N bots against a headless server, reporting server tick
+time, traffic per client and corrections. Its module doc lists the options.
+
+## Rooms
+
+`RoomServer` owns the real transport. Each room is a headless engine built by the game's factory,
+which adds `RoomSpec::plugin()` (a normal server `MultiplayerPlugin` on a virtual transport) and
+registers as usual; the engine has a `RoomInfo` resource with the room's id and random seed. A
+client uses `RoomClient::install` instead of `MultiplayerPlugin::client`, then `join`s a
+`JoinTarget` (by id, any of a kind, create, any or create) and reads `take_events()`.
+
+- Scene names are looked up in the local `SceneCatalogue` of each side. A client's loader may add
+  only decoration; it is despawned on leaving the room.
+- Changing rooms keeps the connection. The new join replaces the old membership (no `Closed`
+  event); a refused join leaves the client where it was, except when it does not know the scene.
+  The client's mirrored entities are despawned; predicted resources are the game's to reset.
+- Isolation: a room's packets go only to its current members, and every session packet carries a
+  membership epoch (`EFER` envelope), so late packets of another room are dropped.
+- A panic or a stopped engine closes that room only. Empty rooms close after `empty_timeout`.
+- `Engine` is not `Send`: rooms are stepped in turn on the thread that calls
+  `RoomServer::update`. A factory with many rooms should limit `EngineConfig::threads`.
+- Create limits are per connection (`max_creates`), so `max_total_creates` bounds all peers
+  together within `create_window`.
+- A join or leave the transport refuses with `WouldBlock` is retried until the handshake timeout.

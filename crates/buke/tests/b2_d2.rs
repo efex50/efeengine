@@ -2,6 +2,8 @@
 //! hand against the test host: state 0 creates the instance and calls `ready` (not `update`),
 //! a later call with the returned state calls `update`.
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 mod common;
 
 use common::Heap;
@@ -16,7 +18,8 @@ fn rig(src: &str) -> Rig {
     let (reg, ix) = common::api();
     let compiled = buke::compile(src, "test.buke", &ix).unwrap_or_else(|e| panic!("compile failed: {e}\n{src}"));
     let inst = Instance::new(&compiled.module, &reg.imports(), Limits::default()).expect("link");
-    Rig { inst, heap: Heap::default() }
+    let heap = Heap { meta: Some(compiled.metadata.clone()), ..Default::default() };
+    Rig { inst, heap }
 }
 
 impl Rig {
@@ -94,7 +97,8 @@ fn instances_are_independent() {
 
 #[test]
 fn update_only_and_ready_only_and_empty_classes() {
-    let mut r = rig("@script\nclass U:\n    var n = 0\n    func update(e: Entity, dt: float):\n        self.n += 1\n        print(self.n)\n");
+    let mut r =
+        rig("@script\nclass U:\n    var n = 0\n    func update(e: Entity, dt: float):\n        self.n += 1\n        print(self.n)\n");
     let s = r.step("U", 1, 0.1, 0);
     assert!(r.lines().is_empty(), "no ready: nothing runs on creation");
     r.step("U", 1, 0.1, s);
@@ -169,9 +173,10 @@ fn bad_classes_are_diagnosed() {
     assert!(diag("@component\nclass P:\n    x: int\n").contains("`@component` can only be used in a mod"));
     assert!(diag("@event\nclass P:\n    x: int\n").contains("`@event` can only be used in a mod"));
     assert!(diag("@provide\nfunc f():\n    pass\n").contains("`@provide` can only be used in a mod"));
-    assert!(diag("class P:\n    var a = 1\n").contains("without a decorator"));
-    assert!(diag("@script\nclass P:\n    var v := Vec2(0.0, 0.0)\n").contains("vector and struct fields"));
-    assert!(diag("@script\nclass P:\n    v: Vec2\n").contains("vector and struct fields"));
+    let (_reg, ix) = common::api();
+    assert!(buke::compile("class P:\n    var a = 1\n", "test.buke", &ix).is_ok());
+    assert!(buke::compile("@script\nclass P:\n    var v := Vec2(0.0, 0.0)\n", "test.buke", &ix).is_ok());
+    assert!(buke::compile("@script\nclass P:\n    v: Vec2\n", "test.buke", &ix).is_ok());
     assert!(diag("@script\nclass P:\n    func update(e: Entity):\n        pass\n").contains("update(e: Entity, dt: float)"));
     assert!(diag("@script\nclass P:\n    func ready(e: int):\n        pass\n").contains("ready(e: Entity)"));
     assert!(diag("@script\nclass P:\n    func ready(e: Entity):\n        self.nope = 1\n").contains("class `P` has no field `nope`"));

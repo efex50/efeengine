@@ -15,9 +15,9 @@ use std::collections::HashMap;
 
 use wgpu::util::DeviceExt;
 
-use super::draw2d::{Blend, DrawList, Filter, RectI, Vertex2D};
-use super::textures::TextureChanges;
 use super::Gpu;
+use super::draw2d::{Blend, DrawList, Filter, RectI, Vertex2D};
+use super::textures::{TextureChanges, TexturePatch};
 
 fn filter_index(f: Filter) -> usize {
     match f {
@@ -28,7 +28,9 @@ fn filter_index(f: Filter) -> usize {
 
 struct GpuTexture {
     /// Kept to own the GPU resource that the bind groups view.
-    _texture: wgpu::Texture,
+    texture: wgpu::Texture,
+    /// Made by [`GpuTextures::upload`] from CPU pixels (not attached by a `GpuPrepare` hook).
+    uploaded: bool,
     /// Bind group (texture + sampler) per [`Filter`].
     binds: [wgpu::BindGroup; 2],
 }
@@ -101,17 +103,42 @@ impl GpuTextures {
                 dimension: wgpu::TextureDimension::D2,
                 // sRGB: the sampler converts to linear, the sRGB surface converts back
                 format: wgpu::TextureFormat::Rgba8UnormSrgb,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
             },
             wgpu::util::TextureDataOrder::LayerMajor,
             rgba8,
         );
-        self.attach(gpu, id, texture);
+        self.insert(gpu, id, texture, true);
+    }
+
+    /// Write a sub-rectangle of a texture made by [`Self::upload`]; anything else (unknown id,
+    /// attached texture, rectangle outside the texture) is ignored.
+    pub fn patch(&mut self, gpu: &Gpu, p: &TexturePatch) {
+        let Some(t) = self.map.get(&p.handle.id).filter(|t| t.uploaded) else { return };
+        let (w, h) = p.image.size();
+        if p.x.checked_add(w).is_none_or(|r| r > t.texture.width()) || p.y.checked_add(h).is_none_or(|b| b > t.texture.height()) {
+            return;
+        }
+        gpu.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &t.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x: p.x, y: p.y, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            p.image.rgba8(),
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        );
     }
 
     /// Attach an existing GPU-owned `wgpu::Texture` under `id` (creating its view and bind groups).
     pub fn attach(&mut self, gpu: &Gpu, id: u32, texture: wgpu::Texture) {
+        self.insert(gpu, id, texture, false);
+    }
+
+    fn insert(&mut self, gpu: &Gpu, id: u32, texture: wgpu::Texture, uploaded: bool) {
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let bind = |s: &wgpu::Sampler| {
             gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -124,7 +151,7 @@ impl GpuTextures {
             })
         };
         let binds = [bind(&self.samplers[0]), bind(&self.samplers[1])];
-        self.map.insert(id, GpuTexture { _texture: texture, binds });
+        self.map.insert(id, GpuTexture { texture, uploaded, binds });
     }
 
     /// Mirror one frame's texture changes. (They are delivered once, so call this every frame.)
@@ -132,9 +159,16 @@ impl GpuTextures {
         for (h, img) in changes.added.iter().chain(&changes.updated) {
             self.upload(gpu, h.id, img.width(), img.height(), img.rgba8());
         }
+        for p in &changes.patches {
+            self.patch(gpu, p);
+        }
         for h in &changes.removed {
             self.map.remove(&h.id);
         }
+    }
+
+    fn is_uploaded(&self, id: u32) -> bool {
+        self.map.get(&id).is_some_and(|t| t.uploaded)
     }
 
     pub fn contains(&self, id: u32) -> bool {
@@ -190,6 +224,8 @@ pub(crate) fn clamp_clip(r: RectI, size: (u32, u32)) -> Option<(u32, u32, u32, u
 /// Draws [`DrawList`]s with wgpu. See the module docs.
 pub struct WgpuDraw2D {
     pipelines: [wgpu::RenderPipeline; 4],
+    /// [`Blend::Premultiplied`] with a texture uploaded from CPU pixels (see `draw2d.wgsl`).
+    premultiplied_upload: wgpu::RenderPipeline,
     view_buffer: wgpu::Buffer,
     view_bind_group: wgpu::BindGroup,
     vertex_buffer: wgpu::Buffer,
@@ -206,7 +242,12 @@ const VERTEX_BYTES: u64 = std::mem::size_of::<Vertex2D>() as u64;
 const VERTEX_ATTRS: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4];
 
 fn buffer(device: &wgpu::Device, label: &str, size: u64, usage: wgpu::BufferUsages) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false })
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size,
+        usage: usage | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
 }
 
 impl WgpuDraw2D {
@@ -216,7 +257,7 @@ impl WgpuDraw2D {
             label: Some("draw2d view layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                 ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
                 count: None,
             }],
@@ -236,13 +277,14 @@ impl WgpuDraw2D {
             bind_group_layouts: &[Some(&view_layout), Some(textures.layout())],
             immediate_size: 0,
         });
-        let pipeline = |b: Blend| {
+        let pipeline = |b: Blend, fragment: &str| {
+            let vertex = if b == Blend::Premultiplied { "vs_premultiplied" } else { "vs_main" };
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("draw2d pipeline"),
                 layout: Some(&layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
-                    entry_point: Some("vs_main"),
+                    entry_point: Some(vertex),
                     compilation_options: Default::default(),
                     buffers: &[Some(wgpu::VertexBufferLayout {
                         array_stride: VERTEX_BYTES,
@@ -252,9 +294,13 @@ impl WgpuDraw2D {
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
-                    entry_point: Some("fs_main"),
+                    entry_point: Some(fragment),
                     compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState { format: gpu.surface_format, blend: blend_state(b), write_mask: wgpu::ColorWrites::ALL })],
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: gpu.surface_format,
+                        blend: blend_state(b),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
                 }),
                 primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, cull_mode: None, ..Default::default() },
                 depth_stencil: None,
@@ -265,7 +311,8 @@ impl WgpuDraw2D {
         };
         let (vertex_capacity, index_capacity) = (1024, 1536);
         Self {
-            pipelines: BLENDS.map(pipeline),
+            pipelines: BLENDS.map(|b| pipeline(b, "fs_main")),
+            premultiplied_upload: pipeline(Blend::Premultiplied, "fs_premultiplied_upload"),
             view_buffer,
             view_bind_group,
             vertex_buffer: buffer(device, "draw2d vertices", vertex_capacity as u64 * VERTEX_BYTES, wgpu::BufferUsages::VERTEX),
@@ -292,7 +339,8 @@ impl WgpuDraw2D {
         let verts = list.vertices();
         if verts.len() > self.vertex_capacity {
             self.vertex_capacity = verts.len().next_power_of_two();
-            self.vertex_buffer = buffer(gpu.device, "draw2d vertices", self.vertex_capacity as u64 * VERTEX_BYTES, wgpu::BufferUsages::VERTEX);
+            self.vertex_buffer =
+                buffer(gpu.device, "draw2d vertices", self.vertex_capacity as u64 * VERTEX_BYTES, wgpu::BufferUsages::VERTEX);
         }
         // absolute indices: every command's are relative to its first vertex
         self.index_staging.clear();
@@ -320,7 +368,7 @@ impl WgpuDraw2D {
         pass.set_bind_group(0, &self.view_bind_group, &[]);
         pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
         pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-        let mut last_blend = None;
+        let mut last_pipeline = None;
         for c in list.commands() {
             let scissor = match c.state.clip {
                 Some(r) => match clamp_clip(r, self.size) {
@@ -329,9 +377,10 @@ impl WgpuDraw2D {
                 },
                 None => (0, 0, w, h),
             };
-            if last_blend != Some(c.state.blend) {
-                pass.set_pipeline(&self.pipelines[blend_index(c.state.blend)]);
-                last_blend = Some(c.state.blend);
+            let upload = c.state.blend == Blend::Premultiplied && textures.is_uploaded(c.state.texture);
+            if last_pipeline != Some((c.state.blend, upload)) {
+                pass.set_pipeline(if upload { &self.premultiplied_upload } else { &self.pipelines[blend_index(c.state.blend)] });
+                last_pipeline = Some((c.state.blend, upload));
             }
             pass.set_scissor_rect(scissor.0, scissor.1, scissor.2, scissor.3);
             pass.set_bind_group(1, textures.bind(c.state.texture, c.state.filter), &[]);
@@ -366,7 +415,6 @@ impl WgpuDraw2D {
         }
         gpu.queue.submit(std::iter::once(encoder.finish()));
     }
-
 }
 
 #[cfg(test)]

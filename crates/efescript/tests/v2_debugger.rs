@@ -15,18 +15,13 @@ struct TestHost {
 fn setup_host() -> (efevm::Imports<TestHost>, ApiIndex) {
     let mut reg: HostRegistry<TestHost> = HostRegistry::new();
     reg.define_namespace("std", 1, "std", "Console output").unwrap();
-    reg.register(
-        HostFn::new("std", "println")
-            .doc("Prints string with newline.")
-            .param("text", ApiType::Str),
-        |caller, args, _res| {
-            let slice = args.str(0)?;
-            let text = caller.read_str(slice)?;
-            caller.host().output.extend_from_slice(text.as_bytes());
-            caller.host().output.push(b'\n');
-            Ok(HostOk::Continue)
-        },
-    )
+    reg.register(HostFn::new("std", "println").doc("Prints string with newline.").param("text", ApiType::Str), |caller, args, _res| {
+        let slice = args.str(0)?;
+        let text = caller.read_str(slice)?;
+        caller.host().output.extend_from_slice(text.as_bytes());
+        caller.host().output.push(b'\n');
+        Ok(HostOk::Continue)
+    })
     .unwrap();
     let index = reg.index();
     let imports = reg.imports();
@@ -89,16 +84,10 @@ continue
     assert!(out.contains("(efdb) "), "should print prompts");
 
     // 2. Step advances one instruction and location changes
-    assert!(
-        out.contains("main at test.efa:"),
-        "step should print location in main"
-    );
+    assert!(out.contains("main at test.efa:"), "step should print location in main");
 
     // 3. Line breakpoint stops at that line on continue
-    assert!(
-        out.contains("callee at test.efa:7"),
-        "continue should stop at line 7 in callee"
-    );
+    assert!(out.contains("callee at test.efa:7"), "continue should stop at line 7 in callee");
 
     // 4. bt inside the callee shows two frames
     assert!(
@@ -107,49 +96,24 @@ continue
     );
 
     // 5. regs shows a known value (42)
-    assert!(
-        out.contains("r1 (x) = 42 (0x2a)"),
-        "regs should show r1 (x) = 42 (0x2a):\n{out}"
-    );
+    assert!(out.contains("r1 (x) = 42 (0x2a)"), "regs should show r1 (x) = 42 (0x2a):\n{out}");
 
     // 6. mem shows data bytes of a string ("hello debug!")
-    assert!(
-        out.contains("hello debug!"),
-        "mem should show ascii text of string:\n{out}"
-    );
-    assert!(
-        out.contains("68 65 6c 6c 6f 20 64 65 62 75 67 21"),
-        "mem should show hex bytes of string:\n{out}"
-    );
+    assert!(out.contains("hello debug!"), "mem should show ascii text of string:\n{out}");
+    assert!(out.contains("68 65 6c 6c 6f 20 64 65 62 75 67 21"), "mem should show hex bytes of string:\n{out}");
 
     // 7. Import call is shown by name with parameter names when ApiIndex is given
-    assert!(
-        out.contains("call std.println(text = r"),
-        "import call should expand parameter names from ApiIndex:\n{out}"
-    );
+    assert!(out.contains("call std.println(text = r"), "import call should expand parameter names from ApiIndex:\n{out}");
 
     // 8. Garbage commands do not panic
-    assert!(
-        out.contains("unknown command `asdfghjkl_garbage`"),
-        "garbage command should report error:\n{out}"
-    );
-    assert!(
-        out.contains("error: out of bounds memory access"),
-        "out of bounds mem should report error:\n{out}"
-    );
+    assert!(out.contains("unknown command `asdfghjkl_garbage`"), "garbage command should report error:\n{out}");
+    assert!(out.contains("error: out of bounds memory access"), "out of bounds mem should report error:\n{out}");
 
     // 9. Continue to the end prints program finished
-    assert!(
-        out.contains("program finished"),
-        "continuing to the end should print 'program finished':\n{out}"
-    );
+    assert!(out.contains("program finished"), "continuing to the end should print 'program finished':\n{out}");
 
     // 10. The host function actually ran
-    assert_eq!(
-        String::from_utf8_lossy(&host.output),
-        "hello debug!\n",
-        "program output should match"
-    );
+    assert_eq!(String::from_utf8_lossy(&host.output), "hello debug!\n", "program output should match");
 }
 
 #[test]

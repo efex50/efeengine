@@ -1,12 +1,14 @@
 # Büke Language and Runtime Architecture (`buke_lang`)
 
 > English translation of [buke_lang_tr.md](buke_lang_tr.md). The Turkish file is the original; keep both in sync.
+>
+> To *write* Büke, read the short linked notes in [docs/buke/SKILL.md](../docs/buke/SKILL.md) (also meant for AI agents); this document describes the design.
 
 Status: Design and Verified Architecture Specification (v1.2, 2026-11-25: GC and REPL design reviewed, code references verified; see Section 8)  
 Target: a safe (sandboxed), high-performance, **general-purpose** language with Python and GDScript syntax, running on `efeengine` (`efevm` + `efevm-jit` + `efemod` + `wasm32`); also the game/mod language and the language of the **REPL developer console**.  
 File extension: `.buke`
 
-> **Implementation status (2026-12-04): B2 is complete** (`@script`, `@component`, `@event`, `@provide`, `LoadInput::Buke`, `ScriptCache::compile_buke`, `efescript pack`, `examples/coin_dash_buke`). B3 and later are not started.
+> **Implementation status (2026-12-26): B0–B6 are complete except the editor integration.** B3: f-strings, boxed structs and vectors, plain classes with inheritance, `super` and `is T`, closures, the prelude (`map`, `filter`, `sorted`, `items.sort`), `bytes` and the cross-mod copy ABI. B4: `efescript run program.buke`. B5: `await`, `spawn_task` and `efescript debug program.buke`. B6: the language server. Creating and running `.buke` scripts from the editor is not started. The design of B3–B6 is `docs/reports/2026-12-25-buke-b3-b6.md`.
 
 ---
 
@@ -60,7 +62,7 @@ var aktif := true         # bool (i32)    # aktif = active
   - `bool` (`true` / `false`)
   - `null` (empty value; the equivalent of `None` in Python)
   - `Entity` (64-bit `hecs::Entity` identifier)
-  - Math/Engine Structs: `Vec2`, `Vec3`, `Vec4`, `Color`, `Rect` (expanded by the compiler into flat scalar fields on registers — *SROA*)
+  - Math/Engine Structs: `Vec2`, `Vec3`, `Vec4` and the structs of the API index (expanded by the compiler into flat scalar fields on registers — *SROA*)
 - **Reference Types (live on `BukeHeap`, collected by the tracing GC):**
   - `str` (UTF-8, immutable)
   - `bytes` (byte array, for reading/writing `.efmod` assets)
@@ -91,7 +93,32 @@ func durum_metni(kod: int) -> str:   # durum_metni = state text, kod = code
 
 - Logical operators: `and`, `or`, `not`, `in`, `is` (type check: `if x is Dusman:`).
 - Loops: `while kosul:`, `for i in 0..10:` (allocation-free integer range), `for oge in liste:`, `for anahtar, deger in sozluk:`, `break`, `continue`, `pass`. (`kosul` = condition, `oge` = item, `liste` = list, `anahtar` = key, `deger` = value, `sozluk` = dictionary)
-- Anonymous functions: `var filtre := fn(x: int) -> bool: return x > 10`. (`filtre` = filter)
+- **Anonymous functions (`fn`) and nested `func` (closures):**
+  - Inline expression/statement: `var filtre := fn(x: int) -> bool: x > 10` or `var artir := fn(x: int) -> int: return x + 1`.
+  - Indented suite (when used as a statement RHS, `return` value, or field initializer):
+    ```python
+    func sayac_uret(baslangic: int):   # sayac_uret = make counter, baslangic = start
+        var n := baslangic
+        func ilerlet(adim: int = 1) -> int:
+            n += adim
+            return n
+        return ilerlet
+
+    var s := sayac_uret(10)
+    s()        # 11
+    s(5)       # 16
+    ```
+  - **Capture by cell:** Mutable captured locals and parameters (including captured struct/vector locals) live in a shared `HeapObj::Cell` across the defining function and every closure that reads or writes them; immutable locals and `self` are captured by value; transitive captures forward through intermediate closures.
+  - **Fresh cell per loop iteration:** Captured loop variables (`for` range, `for-in`, two-variable `for`, `events.read`, and `while`-body locals) get a new cell each iteration:
+    ```python
+    var fns: List[Callable] = []
+    for i in 0..3:
+        fns.push(fn() -> int: i)
+    # fns[0]() == 0, fns[1]() == 1, fns[2]() == 2
+    ```
+  - **Recursive local `func` and `super`:** A nested named `func` reserves its cell before constructing the closure so self-recursion works (and cyclic `Closure -> Cell -> Closure` graphs are GC-collected). Closures inside methods retain `self` and the declaring class for `super.method(...)`. Closures work in `@script` methods, field initializers and REPL inputs.
+  - **Narrowing safety:** Flow-sensitive `is` type narrowing does not survive for a captured local that a closure may assign.
+  - **Multi-line REPL:** `check_input` accepts nested `func` definitions and indented `fn` suites. (Inside `()`, `[]` or `{}`, newlines are suppressed, so bind a multi-line `fn` suite to a variable before passing it as a call argument.)
 
 ### 2.3. Classes (`class`) and Inheritance
 
@@ -117,7 +144,11 @@ class Boss(Canli):
 ```
 
 - **Single inheritance:** Class schemas are flattened at compile time (*flattened slot layout*). The field indices of the parent class are preserved in the subclass; this way the `self.can` access is a fixed `O(1)` slot index regardless of inheritance depth.
-- Dynamic field addition (`obj.rastgele_alan = 5`) is **disabled** by default (it catches typos and keeps the memory layout fixed). For dynamic keys, a `Dict` or an explicit `@dynamic class` is used. (`rastgele_alan` = random field)
+- Dynamic field addition (`obj.rastgele_alan = 5`) is **disabled** by default (it catches typos and keeps the memory layout fixed). For dynamic keys, a `Dict` is used. (`rastgele_alan` = random field)
+- **Dispatch and defaults:** Constructors allocate via `buke.new_obj`, run field initializers once base-first in declaration order (with fresh mutable defaults per instance; typed primitives, vectors and structs default to zero; `str`/`List`/`Dict` default to empty; class and `Callable` fields start `null` and trap when dereferenced or called while `null`), then run the `init` chain (`super.init(...)` must be the first statement when the parent defines `init`). Virtual calls dispatch through the method slot (direct call when the exact class is proven), and `super.method(...)` always calls the lexical parent implementation directly without redispatching.
+- **Bound methods, callables and `Any` receivers:** Reading `obj.method` produces a bound method retaining a strong handle to `obj`. Capture-free top-level function names can be used as `Callable` values. Dynamic calls use uniform `(i64 context, i64 argv) -> i64` `$dyn` trampolines with a fresh argument `List` (defaults filled by the trampoline; keyword arguments rejected on dynamic calls). On `Any` receivers, `x.method(args)` resolves between user methods / callable fields (`resolve_attr_call`) and built-in `List`/`Dict`/`str` methods at runtime, and `x.field = v` mutates instances in place (`set_attr`, legal even on an `Any` temporary) while value types use `with_attr` writeback (trapping on temporaries).
+- **Type tests and narrowing:** `is` / `is not` supports `null`, built-in scalars, `str`, `bytes`, `Entity`, `Vec2`/`Vec3`/`Vec4`, named structs, `List`, `Dict`, `Callable` and class ancestry (parameterized `List[T]`/`Dict[K, V]` tests are rejected). Bare local names are narrowed inside `if x is T:` branches (and single-test `if x is not T: ... else:` branches) and invalidated on assignment or mutation inside nested blocks/loops; globals, session entries and attributes are not narrowed.
+- **`@script` compatibility and REPL identity:** `@script` classes share the class descriptor, slot and dispatch pipeline while keeping `HeapObj::ScriptInstance` (`List`-compatible on `self`), legacy defaults/field order, the `(i64 entity, f32 dt, i64 state) -> i64` export ABI (`ready` only on creation, never `update`), and now allow vector, struct, class and `Callable` fields. In the REPL, classes and dynamic targets are append-only: redefinition allocates new IDs, existing instances/bound methods/function references keep old code and layout, `old is Player` becomes `false` after redefining `Player`, session calls stay late-bound, and `@script` is rejected.
 
 ### 2.4. ECS, Mod and Engine Integration (End-to-End Example)
 
@@ -360,8 +391,8 @@ struct Slot {
   - No new `.efvm` section is invented. The `crates/buke` compiler produces, in `CompiledBuke::components`, records that conform directly to the `efemod::components` JSON schema (`name`, `doc`, `tracked`, `fields`).
   - During packaging (`efescript::pack_dir`, `efa::mod_folder`) and runtime folder loading (`packages.rs::build_folder`), these records are added to the `prep.manifest.meta["component"]` array (a compile error is raised if a name collides with a hand-written component in `mod.toml`) and `prep.manifest.validate()` is run. This way `ModPolicy::grant` (`packages.rs:101`) and `efemod::components::api_fragment` (`efemod/src/components.rs:176`) see `@component` classes with no changes at all.
 - **`@provide` and `@event` → Section 13 (`verify_interface`) Compatibility:**
-  - **Copy ABI Types Only:** A module's `BukeHeap` handle (`0xFFFF_...`) is invalid in another module, and there is no `Any` in `efevm::ApiType`. Therefore the parameters and return types of `@provide` functions accept only `ApiType` types (`int`, `i32`, `float`, `f32`, `bool`, `Entity`, `str`, `bytes`, `&Struct`); using `List`/`Dict`/arbitrary `class` is rejected at compile time.
-  - For `@provide` functions that take `str`, `bytes` or `&Struct`, the compiler generates an `$abi` wrapper conforming to the Section 13 rules (it converts the `(ptr, len)` data in the scratch region into a `BukeHeap` `str`/`bytes` object).
+  - **Copy ABI Types Only:** A module's `BukeHeap` handle (`0xFFFF_...`) is invalid in another module, and there is no `Any` in `efevm::ApiType`. Therefore the parameters and return types of `@provide` functions accept only copy-ABI types (`int`, `i32`, `i64`, `u32`, `float`, `f32`, `f64`, `bool`, `Entity`, `str`, `bytes`, `Vec2`/`Vec3`/`Vec4` via `BukeVec2`/`BukeVec3`/`BukeVec4`, and registered named structs); `List`/`Dict`/`Any`/arbitrary `class` and `mod:<id>/Name` components are rejected at compile time.
+  - For `@provide` functions with `str`, `bytes`, vector or struct parameters/results, the compiler generates a `$provide` wrapper conforming to Section 13 (importing arguments from `0x4500..=0x54FF`, copying mutable `bytes` back on normal return only, keeping struct scratch untouched so language-level struct parameters remain value-copied, and writing non-scalar results to the trailing `__buke_out_str`/`__buke_out_bytes`/`__buke_out_struct` buffer).
   - Since `verify_interface` rules 2 and 9 reject empty `doc` strings, the compiler generates an automatic summary docstring for `@provide` and `@event` declarations that have no docstring.
   - Using `await` inside `@provide` functions is forbidden at compile time (`provides.rs` waits for a synchronous result).
   - Using `@provide` in game scripts (`LoadInput::Buke`, non-mod) is rejected with a clear message by the compiler/loader (`ScriptError::NotAMod`).
@@ -384,10 +415,49 @@ Since the existing engine functions (`engine.world.get/set`, `engine.events.send
 ### 5.5. `@script` and Coroutine (`await`) Integration
 
 - **`@script` Entity Binding:** For `@script class Oyuncu` the compiler generates the export function `Oyuncu$entry(entity: entity, dt: f32, state: i64) -> i64` (if `state == 0` it creates the `Oyuncu` instance and calls `ready`; in later frames `state` is directly the `self` handle). `update` runs synchronously every frame (it cannot contain `await`; for a background flow it can start `spawn_task`).
-- **Coroutine (`await`) and `ModuleSlot::waiting_fibers`:**
-  - The existing `ScriptHost::drive()` (`host.rs:522-549`) deletes the fiber unconditionally **after every exit** (not only on `Exit::Yield`) (`inst.remove_fiber(fiber)`, `host.rs:547`). Coroutine support requires changing this behavior: a fiber waiting via `Yield` must not be deleted; it must be deleted on `Done`/`Trap`/budget exits.
-  - For Büke coroutine support: a `buke.sleep(sn)` / `buke.next_frame()` call fills the temporary `pending_wait` field on `ScriptHost` and returns `Ok(HostOk::Yield)`; `drive()` returns the `FiberId` without deleting the fiber, and `run_inner` adds this fiber to the persistent **`ModuleSlot::waiting_fibers`** list (since `ScriptHost` is recreated per lane at the start of every frame, waiting fibers are kept in `ModuleSlot`). (`sn` = seconds)
-  - Every frame, `run_lane` resumes the waiting fibers whose time has come with `inst.resume_units`; when one reaches `Done` or `Trap`, `inst.remove_fiber(fiber)` is called.
+- **Coroutine (`await`) and `TaskState`:**
+  - Cooperative tasks are backed by `efevm::FiberId` values managed by `buke_rt::TaskState` and driven through `buke_rt::resume_buke`. A `buke.sleep(s)` / `buke.next_frame()` call records `Suspend::Wait(Wake)` and returns `Ok(HostOk::Yield)`; `DriveOutcome::Waiting` retains the fiber in `TaskState::waiters`, while `Done`, `Exit`, `Trap`, `OutOfBudget` and `TaskLimit` remove it immediately.
+  - Every frame, `ScriptHost::run_module_tasks` cancels invalid script-owned tasks, prepares the rooted ready batch (keeping unresumed fibers and queued spawns inside `TaskState` so GC traces every root), and resumes tasks in creation-sequence order under the module's shared frame budget.
+
+### 5.5.1. Cooperative Tasks (`await` and `spawn_task`)
+
+Supported operations are recognized as compiler intrinsics:
+
+```python
+from std import time  # or `from engine import time` in engine scripts
+
+func flash():
+    print("on")
+    await time.sleep(0.25)
+    print("off")
+    await next_frame()
+    await time.next_frame()
+
+func main() -> int:
+    spawn_task(flash)
+    return 0
+```
+
+- `await` is a statement (it produces no value). `time.sleep` uses the imported `engine.time` or `std.time` namespace, rejects negative/non-finite/unrepresentable durations at run time, and treats `0.0` as waking on the next scheduling tick.
+- `spawn_task(callable, ...args)` queues a request containing the callable (function, closure or bound method) and boxed argument `List` and returns `null`. Spawned tasks become eligible on the next tick.
+- When a module uses `await` or `spawn_task`, the compiler emits a non-exported, synthetic `$task: (i64 callable, i64 argv) -> ()` dispatcher inside `LinkPlan` and records its index in `RuntimeMeta::task_dispatcher`. Modules that do not use tasks omit `$task` and task host imports.
+- **Effect restrictions:** the compiler computes `may_suspend` and `may_spawn` to a fixed point over direct calls, virtual overrides, constructors, field initializers, generated entry points and prelude calls, reporting forbidden transitive calls with their call chain:
+
+| Context | `await` | `spawn_task` |
+|---|---|---|
+| Task body and ordinary helpers | Yes | Yes |
+| Standalone `main` | Yes | Yes |
+| Engine `init`, `frame`, top-level init | No | Yes |
+| `@script.ready`, `@script.update` | No | Yes |
+| `@provide` and its call tree | No | No |
+| Field initializers and constructors | No | No |
+| Prelude callbacks (`map`, `filter`, `sorted`, `list.sort`) | No | No |
+| REPL | No | No |
+
+- **Dynamic enforcement:** unknown dynamic targets are checked at run time through the invocation permission mask. When tasks are used, constructors, `@provide` wrappers and prelude dynamic calls bracket execution with `buke.perm_push(0)` / `buke.perm_pop()`; entry wrappers (`$init`, `$frame`, `@script`) restrict to `SPAWN`. The permission stack can only narrow permissions (never escalate) and is cleared whenever a context is restored, including after traps.
+- **Local narrowing across `await`:** narrowing from `if x is T:` survives `await` for uncaptured/unmutated local variables; globals, attributes and closure-mutated captured variables are excluded because another task may change them while suspended.
+- **Standalone scheduler:** `efescript run` treats `main` as a task (`$main` may `await`), uses a monotonic clock (sleeping the thread until the earliest deadline without busy looping), paces frame waiters alongside active timers at 60 Hz, runs all remaining tasks before exiting with `main`'s code, shares one instruction budget across all tasks, and cancels all remaining tasks immediately on `std.exit(code)`, trap or budget exhaustion.
+- **Default limits:** 64 live/queued tasks per module, 32 starts/resumes per tick, 16,384 registers and 256 call frames per task, and 1,048,576 retained task register slots per module. See `examples/coin_dash_buke/scripts/tasks_demo.buke`.
 
 ### 5.6. REPL Developer Console (`ReplSession`)
 
@@ -410,7 +480,23 @@ Every console input is one line of mostly untyped code (`world.get(e, Transform)
 
 ### 5.7. Standard Library and Prelude
 
-Because of the re-entry ban, built-in functions that call back into script code (`list.sort(key=...)`, `map`, `filter`, a user-defined `__eq__`/`__hash__` on `Dict` keys) **cannot** be host functions. These are linked into every module/session as a **prelude** written in Büke and compiled to bytecode. For general-purpose use, `std.*` (file, time, math, string methods) is offered as a trusted namespace in the standalone runner (`efescript run`).
+Because of the re-entry ban, built-in functions that call back into script code (`list.sort(key = ...)`, `sorted`, `map`, `filter`, a user-defined `__eq__`/`__hash__` on `Dict` keys) **cannot** be host functions. These are linked as a **prelude** (`crates/buke/src/prelude.buke`) written in Büke and compiled to bytecode:
+
+- `map(f, items: List) -> List` — returns a new list with `f(x)` for each element.
+- `filter(f, items: List) -> List` — returns a new list with elements where `f(x)` is truthy.
+- `sorted(items: List, key = null) -> List` — returns a new sorted list using a stable bottom-up merge sort.
+- `items.sort(key = null)` — sorts `items` in place with the same stable bottom-up merge sort; returns `null`.
+
+Both `sorted` and `items.sort` evaluate `key` once per element and leave `items` unchanged if `key` or comparison traps (aside from explicit side effects performed inside `key`). In compiled files, only reachable prelude helpers are linked (modules that do not use the prelude produce identical encoded bytes, with no `<prelude>` file entry). In the REPL, the prelude is installed once on the first input; user definitions may shadow `map`, `filter` or `sorted` without breaking previously saved bindings. Prelude functions are marked `synthetic: true` in debug metadata; backtraces point from `<prelude>` back into the caller.
+
+```python
+var kareler := map(fn(x: int) -> int: x * x, [1, 2, 3, 4])      # [1, 4, 9, 16]
+var ciftler := filter(fn(x: int) -> bool: x % 2 == 0, kareler)   # [4, 16]
+var azalan := sorted(kareler, key = fn(x: int) -> int: -x)       # [16, 9, 4, 1]
+ciftler.sort(key = fn(x: int) -> int: -x)                        # ciftler == [16, 4]
+```
+
+For general-purpose use, `std.*` (file, time, math, string methods) is offered as a trusted namespace in the standalone runner (`efescript run`).
 
 ---
 
@@ -427,7 +513,7 @@ The engine registers the `buke` (v1, owner `engine`) namespace in `HostRegistry<
 | **Box Conversion** | `box_i64(v) -> i64`, `unbox_i64(a) -> i64`, `box_entity(e) -> i64`, `unbox_entity(a) -> entity`, `type_of(a) -> i32` | Boxing of `i64` beyond 48 bits and of 64-bit `Entity`; `is` / `typeof` check |
 | **Class & Object** | `register_class(id, parent, nslots, meta_bytes)`, `new_obj(class_id) -> i64`, `get_slot(obj, slot) -> i64`, `set_slot(obj, slot, val)`, `get_attr(obj, sym) -> i64`, `set_attr(obj, sym, val)`, `is_instance(obj, class_id) -> bool` | `O(1)` slot access and inheritance check |
 | **Call & Operator** | `resolve_call(target, sym) -> (i32, i64)`, `new_closure(table_idx, ncap, argv_off) -> i64`, `closure_get(env, idx) -> i64`, `binop(op, a, b) -> (i32, i64)`, `unop(op, a) -> (i32, i64)` | Re-entrancy-compatible dynamic call, closure and operator helpers |
-| **String (`str`)** | `str_lit(bytes) -> i64`, `str_concat(a, b) -> i64`, `str_fmt(argc, argv_off) -> i64`, `str_len(s) -> i64`, `str_slice(s, start, end) -> i64`, `str_export(s, dst_bytes) -> i64` | UTF-8-safe string operations and the `engine.*` memory bridge |
+| **String (`str`)** | `str_lit(bytes) -> i64`, `str_concat(a, b) -> i64`, `str_format(val, spec) -> i64`, `str_len(s) -> i64`, `str_slice(s, start, end) -> i64`, `str_export(s, dst_bytes) -> i64` | UTF-8-safe string operations, f-string formatting and the `engine.*` memory bridge |
 | **List (`List`)** | `list_new(cap) -> i64`, `list_len(l) -> i64`, `list_get(l, idx) -> i64`, `list_set(l, idx, val)`, `list_push(l, val)`, `list_pop(l) -> i64`, `list_remove(l, idx) -> i64` | Dynamic array with negative index support (`l[-1]`) |
 | **Dictionary (`Dict`)** | `dict_new(cap) -> i64`, `dict_len(d) -> i64`, `dict_get(d, k, default) -> i64`, `dict_set(d, k, v)`, `dict_has(d, k) -> bool`, `dict_remove(d, k) -> bool`, `dict_iter_at(d, pos) -> (i32, i64, i64)` | Deterministically ordered dictionary and allocation-free indexed iteration |
 | **Coroutine** | `sleep(seconds: f32)`, `next_frame()` | Moves the active fiber into the `ModuleSlot::waiting_fibers` list with `HostOk::Yield` |
@@ -448,6 +534,10 @@ The engine registers the `buke` (v1, owner `engine`) namespace in `HostRegistry<
 
 ---
 
+### Compiler limits
+
+Source files are untrusted, so the compiler reports a diagnostic instead of recursing or allocating without bound: blocks, brackets, prefix operators, `**` and type arguments nest at most 96 deep; a long chain (`a + b + ...`, `a.b.c`, `f()()`, `x[0][0]`) is at most 200 high (split it into several statements); the folded string constants of one program take at most 8 MiB.
+
 ## 7. Crate Layout and Implementation Roadmap
 
 | Crate / File | Role |
@@ -463,7 +553,20 @@ The engine registers the `buke` (v1, owner `engine`) namespace in `HostRegistry<
 > **Status (2026-11-25):** B0 and B1 are implemented. B0: `fiber_frames`, `Caller::charge`, `BukeHeap`, the `buke.*` namespace and the yield-triggered precise GC (`crates/core/src/engine/scripting/buke_rt.rs`, `buke_api.rs`). B1: `crates/buke` (lexer, parser, gradual checker, codegen, REPL compiler), `ReplSession` and `Engine::load_buke` (`repl.rs`), and the Console tab in the debug menu. Differences from this document in B1: every function uses a uniform `Any` ABI at the VM level; `Vec2` is a typed local only (no printing or storing); the REPL fixes its imports (whole API index) at the first input; `Script.state` roots are not traced yet (B2).
 >
 > **B2 (complete, 2026-12-04):** what `@provide` accepts today, where it differs from Section 5:
-> parameters are `int`/`i32`/`i64`/`u32`/`float`/`f32`/`f64`/`bool`/`Entity`/`str`; the result is one of those except `str`, or nothing (efevm allows scalar results only). `bytes` and struct parameters and struct results are deferred to B3. `u32` crosses as `i32`; an `i32`/`u32` result that does not fit traps. `str` arguments share the 1 KiB scratch at `0x0100` (not the `0x4500` region of Section 5.4). A docstring (also `"""..."""`, which may span lines) becomes the provide's doc. Another mod's component is imported with `from <mod id> import Name`.
+> parameters are `int`/`i32`/`i64`/`u32`/`float`/`f32`/`f64`/`bool`/`Entity`/`str`; the result is one of those except `str`, or nothing (efevm allows scalar results only). B3.4 below adds `str`, `bytes`, vectors and structs. `u32` crosses as `i32`; an `i32`/`u32` result that does not fit traps. `str` arguments share the 1 KiB scratch at `0x0100` (not the `0x4500` region of Section 5.4). A docstring (also `"""..."""`, which may span lines) becomes the provide's doc. Another mod's component is imported with `from <mod id> import Name`.
+>
+> **B3.4 bytes and cross-module copy ABI (implemented, 2026-12-26):**
+> - **`bytes` (`Type::Bytes`):** `bytes(n)` allocates a zero-filled buffer, `bytes(str)` encodes UTF-8; supports `len`, `b.len()`, `is_empty()`, indexing (including negative indices), iteration (yields `int`), indexed writes checked to `0..=255`, content equality, `repr` (`b'...'`), strict UTF-8 decoding via `str(bytes)` (and `f"{b}"`, while `f"{b!r}"` uses `repr`). Backed by append-only `buke.{bytes_new,bytes_from_str,bytes_import,bytes_export,bytes_update}` with `max_string_bytes` quotas, byte-work charging and no partial writes on failure.
+> - **`@provide` copy ABI:** parameters and results now support scalars (`int`/`i32`/`i64`/`u32`/`float`/`f32`/`f64`/`bool`/`Entity`), `str`, `bytes`, registered named structs (external structs keep their registered owner; own `@event` structs use empty owner; `Interface.structs` is deduplicated; `mod:<id>/Name` components are rejected), and vectors (`Vec2`/`Vec3`/`Vec4` carried via canonical `f64` wire structs `BukeVec2`/`BukeVec3`/`BukeVec4`, with collision validation and reuse of equivalent descriptors).
+> - **Result encoding and scratch:** section 13 still requires scalar results, so non-scalar results lower to a reserved trailing output parameter (`__buke_out_str: bytes -> i64`, `__buke_out_bytes: bytes -> i64`, `__buke_out_struct: &Name`). Büke callers reconstruct the logical signature only when the entire shape matches; `.efa` and other languages call the ordinary buffer-based API. Provider scratch moved to `0x4500..=0x54FF` (4096 bytes, 8-byte aligned). Outgoing arguments are all evaluated before marshalling into disjoint 8-byte-aligned ranges of the 8 KiB bridge (`0x2500..=0x44FF`); variable-size result buffers are zero-initialized and capped at `min(2048, remaining_bridge, remaining_provider_scratch)`. Overflow, negative/inconsistent lengths and invalid UTF-8 trap; nothing is copied back when a provider traps.
+>
+> **F-strings (implemented, 2026-12-25):** `f"..."`, `f'...'`, `f"""..."""` and `f'''...'''` work in file modules, `@script` classes and the REPL. Same escapes as plain strings plus `{{`/`}}`. `{expr}` converts like `str(expr)` (structs/vectors via their repr path); `{expr!r}` uses `repr`. Strict compile-time-checked format specs: `[[fill]align][0][width][.precision][type]` with `align` in `<`/`>`/`^`, `type` in `f`/`d`/`x`, and `width`/`precision <= 1000`. Specs go through `buke.str_format(value, spec)` (`crates/buke/src/fmt_spec.rs`, `crates/core/src/engine/scripting/buke_fmt.rs`), which re-validates untrusted specs, enforces `max_string_bytes` and charges budget. Nested f-strings alternate quotes up to the nesting limit (96); long f-strings join with a balanced `str_concat` tree so they do not trip the 200 height limit.
+>
+> **B4 standalone runner (implemented, 2026-12-26):** `efescript run program.buke [--budget N] [--memory-pages N] [--heap-bytes N] [--fs-root DIR] [--allow-stdin] [--api FILE]...` compiles through `buke::compile_standalone` (exporting `$main: () -> i32`, running top-level statements + `init()` once then optional `main()`; rejecting `frame`, `@script`, mod decorators, required `main` parameters and non-`int`/`Any` declared `main` returns; trapping on non-`int`/`null` or out-of-`i32`-range dynamic returns), installs validated `RuntimeMeta`, and runs through `buke_rt::drive_gc`. Capabilities are denied by default (`std.read_line` sees EOF without `--allow-stdin`; `std.fs` returns `-2` without `--fs-root` and uses race-resistant opens relative to a directory handle (`cap-std`) and 1 MiB/op, 16 MiB cumulative caps; direct source imports of `buke` / `buke.*` are rejected; `--api` inputs are declaration-only and unresolved engine imports fail linking). Standalone runs register `buke.*`, `std`, `std.time`, `std.fs` and `std.math` (pure scalar functions), sharing a 1 MiB output cap across Buke `print` and `std.*`. Defaults: 10,000,000 budget, 64 memory pages, 16 MiB heap, 262,144 live objects, 1 MiB string/bytes, 65,536 collection elements, call depth 512, 65,536 registers/fiber. Exit codes: `main`/`std.exit` code, 2 for compile/link/CLI errors, 3 for traps/budget exhaustion. `main` may `await` and spawn tasks (Section 5.5.1).
+>
+> **B5.2 source debugger (implemented, 2026-12-26):** `efescript debug program.buke [--budget N] [--memory-pages N] [--heap-bytes N] [--fs-root DIR] [--api FILE]...` runs `BukeDebugger` (`crates/efescript/src/debugger/{buke,buke_step,buke_cmd,inspect}.rs`) with commands on stdin (rejecting `--allow-stdin`; program `std.read_line` always sees EOF). Execution uses only `Instance::step_units` against the runner's remaining budget, matching `run`'s output, budget use and cooperative task scheduling order while preserving `perm_stack` across steps and pauses. GC yields are transparent, inspection pauses never collect, synthetic wrappers and prelude frames are hidden by default (`bt all` shows them), and caller frames display call-site lines and scopes. Commands: `break file:line`/`line`/`func` (rejecting non-executable lines and binding all executable functions on a line), `delete`, `continue` (executes current instruction before re-testing breakpoint), `step`, `next`, `finish`, `stepi`, `bt [all]`, `frame [N]`, `locals`, `print` (live locals, shadowed scopes, globals, cell/capture values, unavailable locals), `buke_inspect` (read-only over `buke_rt::inspect`, depth 4, children 64, 16 KiB cap, cycle detection), `tasks`, `task [N]` (selects suspended tasks for inspection without running them), `list`, `where`, `regs`, `mem`, `quit`, `help`. `.efa`/`.efvm` debugging is unchanged.
+>
+> **B3.1 boxed values (implemented, 2026-12-25):** `Vec2`/`Vec3`/`Vec4`, API structs and `OptStruct` remain scalar-replaced in typed locals, and now box/unbox as immutable `HeapObj::Value` objects (via `buke.value_box`/`value_unpack` and the `0x0500..=0x24ff` raw lane transfer buffer) across `Any`, parameters, returns, module globals (one boxed rooted global), session variables, `List` items, `Dict` values (keys stay unhashable), `for` loops, equality (IEEE float equality), formatting (`print`, `str`, `repr`, `type_of`, f-strings), and REPL results (`gen_eval` returns the boxed value directly). Nested writes lower through `Place` (`codegen/place.rs`) with evaluate-once receivers/indices/RHS and leaf-outward `with_attr` writeback; `world.set`/`world.insert` and dynamic `events.send` validate through `value_marshal` / `value_layout` and keep using the permission-checked `engine.*` imports. `RuntimeMeta` carries deduplicated, deterministic (append-only in REPL) `symbols` and `layouts`.
 
 - **B0 — `efevm` Hooks and `BukeHeap` (`crates/efevm`, `crates/core`):** Add `Instance::fiber_frames` + `Caller::charge`; 64-bit NaN-box helpers (20-bit slot / 28-bit generation), `BukeHeap` (generational slots, `str`/`List`/`Dict`, quota checks), yield-triggered precise GC (Section 4.2), the `"buke"` permission exemption, and unit + JIT panic-freedom tests of the `buke.*` host functions.
 - **B1 — `crates/buke` Core Compiler + REPL (first milestone):** Indentation-aware error-recovering lexer/parser; `Any` + static types (including NaN canonicalization); `str`, `List`, `Dict`; functions; `if`/`while`/`for`/`match`; `print`/`repr`; `engine.*` calls; GC root maps; `ReplSession` (Section 5.6) and the console in the debug menu. No classes, closures, `@provide` or coroutines yet.
@@ -634,7 +737,7 @@ func frame(dt: float):
             pickup(1)
 ```
 
-`@provide` returns scalars only, so the position is two functions; a struct-returning `@provide` (`player_pos() -> Vec2`) is deferred to B3.
+This B2 listing returns scalars only, so the position is two functions; since B3 a `@provide` can also return a struct or vector (`player_pos() -> Vec2`).
 
 ### 9.3 Differences
 
@@ -645,7 +748,7 @@ func frame(dt: float):
 | Calls across parts | Direct call, any type (List, objects) | Only `@provide` with copy types |
 | Events | Plain engine events | `@event` types that other mods read |
 | Loading / reloading | `engine.load` / `watch_source` | Mod loader, `[dependencies]` version check, unload cleanup |
-| Web | Embedded or fetched by the game | `mods/index.txt` (as today) |
+| Web | Embedded or fetched by the game | `mods/*.efmod` of the build, or imported by the player |
 
 Three rules apply after the table:
 

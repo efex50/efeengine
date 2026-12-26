@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use crate::build::{CommandSpec, RunnerEvent, command};
 pub use crate::build::run_build;
+use crate::build::{CommandSpec, RunnerEvent, command};
 use crate::doctor;
 
 /// Owns the game's child process. Dropping it kills the game, so closing the editor never
@@ -66,9 +66,15 @@ impl Drop for GameHolder {
 enum Cmd {
     Build(CommandSpec),
     /// Build, then start the game if the build succeeded.
-    Run { build: CommandSpec, game: CommandSpec },
+    Run {
+        build: CommandSpec,
+        game: CommandSpec,
+    },
     /// Stop the game if it runs, then like `Run` (E6.2).
-    Restart { build: CommandSpec, game: CommandSpec },
+    Restart {
+        build: CommandSpec,
+        game: CommandSpec,
+    },
     Stop,
     Doctor(PathBuf),
 }
@@ -244,7 +250,11 @@ mod tests {
     #[test]
     fn game_gets_the_env_and_reports_its_exit() {
         let mut g = GameHolder::default();
-        g.start(&sh("test \"$EFE_EDITOR\" = 1 && test \"$EFE_EDITOR_SOCKET\" = efe-editor-4", &[("EFE_EDITOR", "1"), ("EFE_EDITOR_SOCKET", "efe-editor-4")])).unwrap();
+        g.start(&sh(
+            "test \"$EFE_EDITOR\" = 1 && test \"$EFE_EDITOR_SOCKET\" = efe-editor-4",
+            &[("EFE_EDITOR", "1"), ("EFE_EDITOR_SOCKET", "efe-editor-4")],
+        ))
+        .unwrap();
         assert_eq!(wait_exit(&mut g), "exit status: 0");
         assert!(!g.running());
         g.start(&sh("exit 3", &[])).unwrap();
@@ -298,7 +308,8 @@ mod tests {
     #[test]
     fn restart_stops_the_running_game_builds_and_starts_with_the_restore_env() {
         let h = spawn();
-        let pid_of = |seen: &[RunnerEvent]| seen.iter().find_map(|e| if let RunnerEvent::GameStarted { pid } = e { Some(*pid) } else { None });
+        let pid_of =
+            |seen: &[RunnerEvent]| seen.iter().find_map(|e| if let RunnerEvent::GameStarted { pid } = e { Some(*pid) } else { None });
         let wait = |h: &Handle, seen: &mut Vec<RunnerEvent>, pred: &dyn Fn(&[RunnerEvent]) -> bool| {
             let end = std::time::Instant::now() + Duration::from_secs(10);
             while std::time::Instant::now() < end && !pred(seen) {

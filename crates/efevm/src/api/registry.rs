@@ -6,11 +6,12 @@
 use crate::api::index::ApiIndex;
 use crate::api::types::{ApiType, EventDesc, HostFn, NamespaceInfo, StructDesc, is_ident, is_namespace};
 use crate::imports::{Caller, HostFunc, HostOk, Imports};
+use crate::num::lo32;
 use crate::trap::Trap;
 use crate::types::FuncType;
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// A view of guest memory passed as a `str` or `bytes` parameter: `(ptr, len)` as the two raw
 /// `i64` slots (bit patterns). Read it with [`Caller::read_bytes`] / [`Caller::read_str`];
@@ -85,15 +86,15 @@ impl<'a> Args<'a> {
     }
 
     pub fn i32(&self, i: usize) -> Result<i32, Trap> {
-        self.word(i, |t| *t == ApiType::I32, "i32").map(|v| v as u32 as i32)
+        self.word(i, |t| *t == ApiType::I32, "i32").map(|v| lo32(v).cast_signed())
     }
 
     pub fn i64(&self, i: usize) -> Result<i64, Trap> {
-        self.word(i, |t| *t == ApiType::I64, "i64").map(|v| v as i64)
+        self.word(i, |t| *t == ApiType::I64, "i64").map(u64::cast_signed)
     }
 
     pub fn f32(&self, i: usize) -> Result<f32, Trap> {
-        self.word(i, |t| *t == ApiType::F32, "f32").map(|v| f32::from_bits(v as u32))
+        self.word(i, |t| *t == ApiType::F32, "f32").map(|v| f32::from_bits(lo32(v)))
     }
 
     pub fn f64(&self, i: usize) -> Result<f64, Trap> {
@@ -102,7 +103,7 @@ impl<'a> Args<'a> {
 
     /// Any non-zero low 32 bits is `true`.
     pub fn bool(&self, i: usize) -> Result<bool, Trap> {
-        self.word(i, |t| *t == ApiType::Bool, "bool").map(|v| v as u32 != 0)
+        self.word(i, |t| *t == ApiType::Bool, "bool").map(|v| lo32(v) != 0)
     }
 
     /// The entity handle bits (`Entity::to_bits`).
@@ -165,15 +166,15 @@ impl<'a> Results<'a> {
     }
 
     pub fn set_i32(&mut self, i: usize, v: i32) -> Result<(), Trap> {
-        self.put(i, |t| *t == ApiType::I32, "i32", v as u32 as u64)
+        self.put(i, |t| *t == ApiType::I32, "i32", u64::from(v.cast_unsigned()))
     }
 
     pub fn set_i64(&mut self, i: usize, v: i64) -> Result<(), Trap> {
-        self.put(i, |t| *t == ApiType::I64, "i64", v as u64)
+        self.put(i, |t| *t == ApiType::I64, "i64", v.cast_unsigned())
     }
 
     pub fn set_f32(&mut self, i: usize, v: f32) -> Result<(), Trap> {
-        self.put(i, |t| *t == ApiType::F32, "f32", v.to_bits() as u64)
+        self.put(i, |t| *t == ApiType::F32, "f32", u64::from(v.to_bits()))
     }
 
     pub fn set_f64(&mut self, i: usize, v: f64) -> Result<(), Trap> {
@@ -181,7 +182,7 @@ impl<'a> Results<'a> {
     }
 
     pub fn set_bool(&mut self, i: usize, v: bool) -> Result<(), Trap> {
-        self.put(i, |t| *t == ApiType::Bool, "bool", v as u64)
+        self.put(i, |t| *t == ApiType::Bool, "bool", u64::from(v))
     }
 
     pub fn set_entity(&mut self, i: usize, v: u64) -> Result<(), Trap> {
@@ -253,7 +254,10 @@ impl fmt::Display for RegistryError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         use RegistryError as E;
         match self {
-            E::Closed { what } => write!(f, "cannot register {what}: API registration is closed once the game loop starts; register in setup or Plugin::build (mods declare theirs in mod.toml)"),
+            E::Closed { what } => write!(
+                f,
+                "cannot register {what}: API registration is closed once the game loop starts; register in setup or Plugin::build (mods declare theirs in mod.toml)"
+            ),
             E::InvalidNamespace(n) => write!(f, "`{n}` is not a valid namespace name"),
             E::EmptyOwner { namespace } => write!(f, "namespace {namespace} has an empty owner"),
             E::NamespaceOwner { namespace, owner, existing } => {
@@ -316,6 +320,9 @@ pub struct HostRegistry<H> {
     functions: BTreeMap<(String, String), Entry<H>>,
     types: BTreeMap<String, StructDesc>,
     events: BTreeMap<(String, String), EventDesc>,
+    /// The index hash of the tables above, computed once: writing the whole index out is the
+    /// largest cost of linking a module. Every method that changes a table resets it.
+    hash: OnceLock<u64>,
 }
 
 impl<H: 'static> Default for HostRegistry<H> {
@@ -332,6 +339,7 @@ impl<H: 'static> HostRegistry<H> {
             functions: BTreeMap::new(),
             types: BTreeMap::new(),
             events: BTreeMap::new(),
+            hash: OnceLock::new(),
         }
     }
 
@@ -345,13 +353,8 @@ impl<H: 'static> HostRegistry<H> {
     }
 
     /// Defines a namespace, or updates the version and doc of one with the same owner.
-    pub fn define_namespace(
-        &mut self,
-        name: &str,
-        version: u32,
-        owner: &str,
-        doc: &str,
-    ) -> Result<(), RegistryError> {
+    pub fn define_namespace(&mut self, name: &str, version: u32, owner: &str, doc: &str) -> Result<(), RegistryError> {
+        self.hash = OnceLock::new();
         if !is_namespace(name) {
             return Err(RegistryError::InvalidNamespace(name.to_string()));
         }
@@ -378,10 +381,7 @@ impl<H: 'static> HostRegistry<H> {
     /// Checks `f` against the registration rules and fills in its owner.
     fn check(&self, f: &mut HostFn) -> Result<(), RegistryError> {
         let function = f.qualified();
-        let ns = self
-            .namespaces
-            .get(&f.namespace)
-            .ok_or_else(|| RegistryError::UnknownNamespace { function: function.clone() })?;
+        let ns = self.namespaces.get(&f.namespace).ok_or_else(|| RegistryError::UnknownNamespace { function: function.clone() })?;
         if !is_ident(&f.name) {
             return Err(RegistryError::InvalidFunctionName { function });
         }
@@ -435,6 +435,7 @@ impl<H: 'static> HostRegistry<H> {
     where
         F: Fn(&mut Caller<'_, H>, &Args<'_>, &mut Results<'_>) -> Result<HostOk, Trap> + Send + Sync + 'static,
     {
+        self.hash = OnceLock::new();
         self.check(&mut desc)?;
         let key = (desc.namespace.clone(), desc.name.clone());
         if self.functions.contains_key(&key) {
@@ -451,6 +452,7 @@ impl<H: 'static> HostRegistry<H> {
     where
         F: Fn(&mut Caller<'_, H>, &Args<'_>, &mut Results<'_>) -> Result<HostOk, Trap> + Send + Sync + 'static,
     {
+        self.hash = OnceLock::new();
         self.check(&mut desc)?;
         let key = (desc.namespace.clone(), desc.name.clone());
         if !self.functions.contains_key(&key) {
@@ -463,6 +465,7 @@ impl<H: 'static> HostRegistry<H> {
     /// Registers a struct layout: `StructDesc::validate` must pass, the name must be new and
     /// a component id must not be used by another struct.
     pub fn register_type(&mut self, desc: StructDesc) -> Result<(), RegistryError> {
+        self.hash = OnceLock::new();
         desc.validate().map_err(RegistryError::InvalidStruct)?;
         if self.types.contains_key(&desc.name) {
             return Err(RegistryError::DuplicateStruct { name: desc.name });
@@ -479,10 +482,7 @@ impl<H: 'static> HostRegistry<H> {
     /// Checks `e` against the event rules and fills in its owner.
     fn check_event(&self, e: &mut EventDesc) -> Result<(), RegistryError> {
         let event = e.qualified();
-        let ns = self
-            .namespaces
-            .get(&e.namespace)
-            .ok_or_else(|| RegistryError::UnknownEventNamespace { event: event.clone() })?;
+        let ns = self.namespaces.get(&e.namespace).ok_or_else(|| RegistryError::UnknownEventNamespace { event: event.clone() })?;
         if !is_ident(&e.name) {
             return Err(RegistryError::InvalidEventName { event });
         }
@@ -506,6 +506,7 @@ impl<H: 'static> HostRegistry<H> {
     /// any) is a registered struct, no function has the same `namespace.name`, and the event
     /// is not registered yet.
     pub fn register_event(&mut self, mut desc: EventDesc) -> Result<(), RegistryError> {
+        self.hash = OnceLock::new();
         self.check_event(&mut desc)?;
         let key = (desc.namespace.clone(), desc.name.clone());
         if self.events.contains_key(&key) {
@@ -519,6 +520,7 @@ impl<H: 'static> HostRegistry<H> {
     /// `namespace.name` must already exist. The payload may change; `Imports` snapshots and
     /// instances linked earlier keep the old layout.
     pub fn replace_event(&mut self, mut desc: EventDesc) -> Result<(), RegistryError> {
+        self.hash = OnceLock::new();
         self.check_event(&mut desc)?;
         let key = (desc.namespace.clone(), desc.name.clone());
         if !self.events.contains_key(&key) {
@@ -558,15 +560,20 @@ impl<H: 'static> HostRegistry<H> {
                 return Err(RegistryError::StructInUseByEvent { name: s.clone(), event: e.qualified() });
             }
         }
-        let count = |r: &Self| r.namespaces.len() + r.functions.len() + r.events.len() + r.types.len();
+        let count = |r: &Self| {
+            [r.namespaces.len(), r.functions.len(), r.events.len(), r.types.len()].into_iter().fold(0usize, usize::saturating_add)
+        };
         let before = count(self);
-        let gone: Vec<String> =
-            self.namespaces.values().filter(|n| n.owner == owner).map(|n| n.name.clone()).collect();
+        let gone: Vec<String> = self.namespaces.values().filter(|n| n.owner == owner).map(|n| n.name.clone()).collect();
         self.namespaces.retain(|_, n| n.owner != owner);
         self.functions.retain(|(ns, _), e| e.sig.desc.owner != owner && !gone.contains(ns));
         self.events.retain(|(ns, _), e| e.owner != owner && !gone.contains(ns));
         self.types.retain(|_, t| t.owner != owner);
-        Ok(before - count(self))
+        let removed = before.saturating_sub(count(self));
+        if removed > 0 {
+            self.hash = OnceLock::new();
+        }
+        Ok(removed)
     }
 
     pub fn function(&self, namespace: &str, name: &str) -> Option<&HostFn> {
@@ -623,7 +630,7 @@ impl<H: 'static> HostRegistry<H> {
             let payload = e.payload.as_ref().map(|s| (s.clone(), self.types.get(s).map_or(0, |t| t.size)));
             imp.events.insert((ns.clone(), name.clone()), payload);
         }
-        imp.hash = Some(self.index().hash());
+        imp.hash = Some(*self.hash.get_or_init(|| self.index().hash()));
         imp
     }
 
@@ -669,6 +676,8 @@ impl<H: 'static> HostRegistry<H> {
 mod tests {
     use super::*;
     use crate::api::types::{FieldDesc, Prim};
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     fn reg() -> HostRegistry<Vec<String>> {
         let mut r = HostRegistry::new();
@@ -703,18 +712,12 @@ mod tests {
         assert!(matches!(e(HostFn::new("nope", "f").doc("x")), Err(RegistryError::UnknownNamespace { .. })));
         assert!(matches!(e(HostFn::new("std", "1f").doc("x")), Err(RegistryError::InvalidFunctionName { .. })));
         assert!(matches!(e(HostFn::new("std", "f").doc("  ")), Err(RegistryError::EmptyDoc { .. })));
-        assert!(matches!(
-            e(HostFn::new("std", "f").doc("x").param("a b", ApiType::I32)),
-            Err(RegistryError::InvalidParamName { .. })
-        ));
+        assert!(matches!(e(HostFn::new("std", "f").doc("x").param("a b", ApiType::I32)), Err(RegistryError::InvalidParamName { .. })));
         assert!(matches!(
             e(HostFn::new("std", "f").doc("x").param("a", ApiType::I32).result("a", ApiType::I32)),
             Err(RegistryError::DuplicateParam { .. })
         ));
-        assert!(matches!(
-            e(HostFn::new("std", "f").doc("x").result("s", ApiType::Str)),
-            Err(RegistryError::NonScalarResult { .. })
-        ));
+        assert!(matches!(e(HostFn::new("std", "f").doc("x").result("s", ApiType::Str)), Err(RegistryError::NonScalarResult { .. })));
         assert!(matches!(
             e(HostFn::new("std", "f").doc("x").param("t", ApiType::Struct("T".into()))),
             Err(RegistryError::UnknownStruct { .. })
@@ -757,6 +760,34 @@ mod tests {
         assert!(r.struct_type("V").is_some() && r.struct_type("M").is_none());
         assert_eq!(r.functions().count(), 0);
         assert_eq!(r.unregister_owner("nobody"), Ok(0));
+    }
+
+    /// `imports` keeps the hash; every change of a table must drop it.
+    #[test]
+    fn the_kept_hash_follows_every_change() {
+        let mut r = reg();
+        let mut last = r.imports().hash;
+        let mut changed = |r: &HostRegistry<Vec<String>>, what: &str| {
+            let now = r.imports().hash;
+            assert_eq!(now, Some(r.index().hash()), "stale after {what}");
+            assert_ne!(now, last, "{what} is in the hash");
+            last = now;
+        };
+        let f = |doc: &str| HostFn::new("std", "println").doc(doc).param("text", ApiType::Str);
+        r.define_namespace("extra", 1, "extra", "Extra.").unwrap();
+        changed(&r, "define_namespace");
+        r.register(f("Print."), ok).unwrap();
+        changed(&r, "register");
+        r.replace(f("Print a line."), ok).unwrap();
+        changed(&r, "replace");
+        r.register_type(vec2("V", "extra", None)).unwrap();
+        changed(&r, "register_type");
+        r.register_event(EventDesc::new("extra", "hit").doc("Hit.")).unwrap();
+        changed(&r, "register_event");
+        r.replace_event(EventDesc::new("extra", "hit").doc("A hit.")).unwrap();
+        changed(&r, "replace_event");
+        r.unregister_owner("extra").unwrap();
+        changed(&r, "unregister_owner");
     }
 
     #[test]

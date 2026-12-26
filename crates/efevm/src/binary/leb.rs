@@ -10,6 +10,8 @@ pub(crate) enum LebError {
     TooLong,
 }
 
+use crate::num::{index, lo8};
+
 const CONT: u8 = 0x80;
 const PAYLOAD: u8 = 0x7F;
 const SIGN_BIT: u8 = 0x40;
@@ -37,7 +39,7 @@ pub(crate) fn write_i64(out: &mut Vec<u8>, v: i64) {
 
 fn write_unsigned(out: &mut Vec<u8>, mut v: u64) {
     loop {
-        let low = (v as u8) & PAYLOAD;
+        let low = lo8(v) & PAYLOAD;
         v >>= 7;
         if v == 0 {
             out.push(low);
@@ -49,7 +51,7 @@ fn write_unsigned(out: &mut Vec<u8>, mut v: u64) {
 
 fn write_signed(out: &mut Vec<u8>, mut v: i64) {
     loop {
-        let low = (v as u8) & PAYLOAD;
+        let low = lo8(v.cast_unsigned()) & PAYLOAD;
         v >>= 7;
         let done = (v == 0 && (low & SIGN_BIT) == 0) || (v == -1 && (low & SIGN_BIT) != 0);
         if done {
@@ -60,31 +62,31 @@ fn write_signed(out: &mut Vec<u8>, mut v: i64) {
     }
 }
 
-/// Reads an unsigned LEB128 value of at most `bits` bits starting at `*pos`.
+/// Reads an unsigned LEB128 value of at most `bits` bits (32 or 64) starting at `*pos`.
 /// On success `*pos` is advanced past the value; on error it is unchanged.
 fn read_unsigned(bytes: &[u8], pos: &mut usize, bits: u32) -> Result<u64, LebError> {
     let max = max_len(bits);
     let start = *pos;
     let mut result: u64 = 0;
     for i in 0..max {
-        let idx = start.checked_add(i as usize).ok_or(LebError::UnexpectedEnd)?;
+        let idx = start.checked_add(index(i)).ok_or(LebError::UnexpectedEnd)?;
         let byte = *bytes.get(idx).ok_or(LebError::UnexpectedEnd)?;
         let payload = u64::from(byte & PAYLOAD);
-        let shift = 7 * i;
-        let last = i + 1 == max;
-        if last {
+        // At most `7 * (max - 1)`, which is below `bits`.
+        let shift = i.saturating_mul(7);
+        if i.saturating_add(1) == max {
             if (byte & CONT) != 0 {
                 return Err(LebError::TooLong);
             }
             // Bits of the final group that lie beyond the type width must be zero.
-            let avail = bits - shift;
-            if (payload >> avail) != 0 {
+            let avail = bits.saturating_sub(shift);
+            if payload.checked_shr(avail).unwrap_or(0) != 0 {
                 return Err(LebError::TooLong);
             }
         }
-        result |= payload << shift;
+        result |= payload.wrapping_shl(shift);
         if (byte & CONT) == 0 {
-            *pos = idx + 1;
+            *pos = idx.saturating_add(1);
             return Ok(result);
         }
     }
@@ -92,19 +94,19 @@ fn read_unsigned(bytes: &[u8], pos: &mut usize, bits: u32) -> Result<u64, LebErr
     Err(LebError::TooLong)
 }
 
-/// Reads a signed LEB128 value of at most `bits` bits starting at `*pos`.
+/// Reads a signed LEB128 value of at most `bits` bits (32 or 64) starting at `*pos`.
 /// On success `*pos` is advanced past the value; on error it is unchanged.
 fn read_signed(bytes: &[u8], pos: &mut usize, bits: u32) -> Result<i64, LebError> {
     let max = max_len(bits);
     let start = *pos;
     let mut result: u64 = 0;
     for i in 0..max {
-        let idx = start.checked_add(i as usize).ok_or(LebError::UnexpectedEnd)?;
+        let idx = start.checked_add(index(i)).ok_or(LebError::UnexpectedEnd)?;
         let byte = *bytes.get(idx).ok_or(LebError::UnexpectedEnd)?;
         let payload = byte & PAYLOAD;
-        let shift = 7 * i;
-        let last = i + 1 == max;
-        result |= u64::from(payload) << shift;
+        let shift = i.saturating_mul(7);
+        let last = i.saturating_add(1) == max;
+        result |= u64::from(payload).wrapping_shl(shift);
         if (byte & CONT) != 0 {
             if last {
                 return Err(LebError::TooLong);
@@ -113,28 +115,28 @@ fn read_signed(bytes: &[u8], pos: &mut usize, bits: u32) -> Result<i64, LebError
         }
         if last {
             // The unused high bits of the final group must all equal the sign
-            // bit of the value (bit `avail - 1` of the group).
-            let avail = bits - shift;
-            let sign_set = ((payload >> (avail - 1)) & 1) != 0;
-            let high = payload >> avail;
-            let expected = if sign_set { PAYLOAD >> avail } else { 0 };
+            // bit of the value (bit `avail - 1` of the group). `avail` is 1..=7.
+            let avail = bits.saturating_sub(shift);
+            let sign_set = (payload.wrapping_shr(avail.saturating_sub(1)) & 1) != 0;
+            let high = payload.wrapping_shr(avail);
+            let expected = if sign_set { PAYLOAD.wrapping_shr(avail) } else { 0 };
             if high != expected {
                 return Err(LebError::TooLong);
             }
         }
         // Sign-extend from the last group written.
-        let next_shift = 7 * (i + 1);
+        let next_shift = shift.saturating_add(7);
         if next_shift < 64 && (byte & SIGN_BIT) != 0 {
-            result |= u64::MAX << next_shift;
+            result |= u64::MAX.wrapping_shl(next_shift);
         }
-        *pos = idx + 1;
-        return Ok(result as i64);
+        *pos = idx.saturating_add(1);
+        return Ok(result.cast_signed());
     }
     Err(LebError::TooLong)
 }
 
 pub(crate) fn read_u32(bytes: &[u8], pos: &mut usize) -> Result<u32, LebError> {
-    read_unsigned(bytes, pos, 32).map(|v| v as u32)
+    read_unsigned(bytes, pos, 32).map(crate::num::lo32)
 }
 
 pub(crate) fn read_u64(bytes: &[u8], pos: &mut usize) -> Result<u64, LebError> {
@@ -142,7 +144,7 @@ pub(crate) fn read_u64(bytes: &[u8], pos: &mut usize) -> Result<u64, LebError> {
 }
 
 pub(crate) fn read_i32(bytes: &[u8], pos: &mut usize) -> Result<i32, LebError> {
-    read_signed(bytes, pos, 32).map(|v| v as i32)
+    read_signed(bytes, pos, 32).map(|v| crate::num::lo32(v.cast_unsigned()).cast_signed())
 }
 
 pub(crate) fn read_i64(bytes: &[u8], pos: &mut usize) -> Result<i64, LebError> {
@@ -152,6 +154,8 @@ pub(crate) fn read_i64(bytes: &[u8], pos: &mut usize) -> Result<i64, LebError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     /// Tiny xorshift64 generator for deterministic pseudo-random values.
     struct XorShift(u64);
@@ -248,7 +252,7 @@ mod tests {
     #[test]
     fn round_trip_random() {
         let mut rng = XorShift(0x9E37_79B9_7F4A_7C15);
-        for _ in 0..4000 {
+        for _ in 0..if cfg!(miri) { 50 } else { 4000 } {
             check_u32(rng.next() as u32);
             check_u64(rng.next());
             check_i32(rng.next() as i32);
@@ -298,10 +302,7 @@ mod tests {
     #[test]
     fn rejects_overlong_u32() {
         let mut p = 0;
-        assert_eq!(
-            read_u32(&[0x80, 0x80, 0x80, 0x80, 0x80, 0x00], &mut p),
-            Err(LebError::TooLong)
-        );
+        assert_eq!(read_u32(&[0x80, 0x80, 0x80, 0x80, 0x80, 0x00], &mut p), Err(LebError::TooLong));
         assert_eq!(p, 0);
     }
 
@@ -320,10 +321,7 @@ mod tests {
     #[test]
     fn rejects_bits_beyond_width_unsigned() {
         let mut p = 0;
-        assert_eq!(
-            read_u32(&[0xFF, 0xFF, 0xFF, 0xFF, 0x1F], &mut p),
-            Err(LebError::TooLong)
-        );
+        assert_eq!(read_u32(&[0xFF, 0xFF, 0xFF, 0xFF, 0x1F], &mut p), Err(LebError::TooLong));
         let mut p = 0;
         assert_eq!(read_u32(&[0xFF, 0xFF, 0xFF, 0xFF, 0x0F], &mut p), Ok(u32::MAX));
         assert_eq!(p, 5);
@@ -335,16 +333,10 @@ mod tests {
         assert_eq!(read_i32(&[0xFF, 0xFF, 0xFF, 0xFF, 0x7F], &mut p), Ok(-1));
         assert_eq!(p, 5);
         let mut p = 0;
-        assert_eq!(
-            read_i32(&[0xFF, 0xFF, 0xFF, 0xFF, 0x4F], &mut p),
-            Err(LebError::TooLong)
-        );
+        assert_eq!(read_i32(&[0xFF, 0xFF, 0xFF, 0xFF, 0x4F], &mut p), Err(LebError::TooLong));
         assert_eq!(p, 0);
         let mut p = 0;
-        assert_eq!(
-            read_i32(&[0xFF, 0xFF, 0xFF, 0xFF, 0x0F], &mut p),
-            Err(LebError::TooLong)
-        );
+        assert_eq!(read_i32(&[0xFF, 0xFF, 0xFF, 0xFF, 0x0F], &mut p), Err(LebError::TooLong));
         // i32::MIN: the 5th byte is 0x78 (bits 3..6 all equal to the sign bit 1 of
         // bit 3 is 1 and bits 4..6 are 1 -> 0x78 has bits 3..6 set).
         let mut p = 0;
@@ -450,16 +442,16 @@ mod tests {
     #[test]
     fn fuzz_readers_never_panic() {
         let mut rng = XorShift(0xDEAD_BEEF_CAFE_F00D);
-        for _ in 0..20_000 {
+        for _ in 0..if cfg!(miri) { 200 } else { 20_000 } {
             let len = (rng.next() % 13) as usize;
             let mut bytes = Vec::with_capacity(len);
             for _ in 0..len {
                 bytes.push(rng.next() as u8);
             }
             // Bias toward continuation bytes so long encodings are exercised.
-            if rng.next() % 2 == 0 {
+            if rng.next().is_multiple_of(2) {
                 for b in bytes.iter_mut() {
-                    if rng.next() % 3 != 0 {
+                    if !rng.next().is_multiple_of(3) {
                         *b |= CONT;
                     }
                 }

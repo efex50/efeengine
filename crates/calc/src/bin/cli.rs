@@ -1,6 +1,24 @@
-use calc::{eval, parse, parse_value, simplify, Value, Vars};
+// Source text is untrusted: no panics, no unchecked arithmetic.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::as_conversions,
+        clippy::wildcard_enum_match_arm
+    ),
+    warn(clippy::pedantic)
+)]
+
+use calc::{Value, Vars, eval, parse, parse_value, simplify};
 use clap::{Parser, ValueEnum};
 use std::io::{self, IsTerminal, Read};
+
+/// Longest expression read from a pipe.
+const MAX_STDIN: u64 = 16 << 20;
 
 #[derive(Parser, Debug)]
 #[command(version, about = "Evaluate, simplify or print arithmetic expressions", long_about = None)]
@@ -34,8 +52,12 @@ fn main() {
         Some(s) => s,
         None if !io::stdin().is_terminal() => {
             let mut buf = String::new();
-            if let Err(e) = io::stdin().read_to_string(&mut buf) {
+            if let Err(e) = io::stdin().take(MAX_STDIN.saturating_add(1)).read_to_string(&mut buf) {
                 eprintln!("error: cannot read stdin: {e}");
+                std::process::exit(1);
+            }
+            if u64::try_from(buf.len()).is_ok_and(|n| n > MAX_STDIN) {
+                eprintln!("error: the expression on stdin is longer than {MAX_STDIN} bytes");
                 std::process::exit(1);
             }
             buf.trim().to_string()

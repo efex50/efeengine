@@ -64,7 +64,10 @@ fn reference_types_beyond_one_funcref_table() {
     rejects("(module (table 1 funcref) (table 1 funcref))", "more than one table");
     rejects("(module (table 1 externref))", "funcref table");
     rejects("(module (table 1 funcref) (func (result i32) table.size 0))", "reference types");
-    rejects("(module (table 1 funcref) (func $f) (elem (i32.const 0) func $f) (func i32.const 0 i32.const 0 i32.const 0 table.init 0 0))", "reference types");
+    rejects(
+        "(module (table 1 funcref) (func $f) (elem (i32.const 0) func $f) (func i32.const 0 i32.const 0 i32.const 0 table.init 0 0))",
+        "reference types",
+    );
     rejects("(module (func $f) (global funcref (ref.func $f)))", "reference");
 }
 
