@@ -24,6 +24,12 @@ pub const MAX_OWNER_ACTIVE_SPRITES: usize = 4;
 /// Maximum enabled sprite shaders globally across all owners.
 pub const MAX_GLOBAL_ACTIVE_SPRITES: usize = 32;
 
+/// Maximum accepted sprite quad submissions per owner per frame (applies to both plugin and mod owners).
+pub const MAX_OWNER_SPRITE_QUADS: usize = 512;
+
+/// Maximum accepted sprite quad submissions globally per frame across all owners.
+pub const MAX_GLOBAL_SPRITE_QUADS: usize = 4_096;
+
 /// Monotonic shader registration identifier; never reused within a registry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct ShaderId(pub(crate) u64);

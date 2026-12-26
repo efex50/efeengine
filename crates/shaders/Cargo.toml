@@ -15,5 +15,9 @@ efeengine-core = { path = "../core", default-features = false, features = ["clie
 naga = { version = "30.0.2", features = ["wgsl-in"], optional = true }
 thiserror = "2.0.21"
 
+[dev-dependencies]
+efeengine-core = { path = "../core", default-features = false, features = ["client", "efa", "buke"] }
+efemod = { path = "../efemod", features = ["write"] }
+
 [lints]
 workspace = true

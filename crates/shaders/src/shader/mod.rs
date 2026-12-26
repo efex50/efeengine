@@ -13,8 +13,8 @@ pub use registry::{ShaderRegistry, SpriteSubmissions};
 pub use state::ShaderReporter;
 pub use state::{ShaderDraw, ShaderFrame, SpriteCommand, SpriteQuad, SpriteShaderFrame};
 pub use types::{
-    MAX_ERROR_BYTES, MAX_GLOBAL_ACTIVE_SPRITES, MAX_NAME_BYTES, MAX_OWNER_ACTIVE_SPRITES, MAX_PARAM_SLOTS, MAX_QUEUED_REPORTS,
-    ShaderAccess, ShaderCapabilities, ShaderDesc, ShaderError, ShaderId, ShaderKind, ShaderLimits, ShaderOwner, ShaderParams, ShaderStatus,
-    SpriteBlend, Stages, TrustLevel,
+    MAX_ERROR_BYTES, MAX_GLOBAL_ACTIVE_SPRITES, MAX_GLOBAL_SPRITE_QUADS, MAX_NAME_BYTES, MAX_OWNER_ACTIVE_SPRITES, MAX_OWNER_SPRITE_QUADS,
+    MAX_PARAM_SLOTS, MAX_QUEUED_REPORTS, ShaderAccess, ShaderCapabilities, ShaderDesc, ShaderError, ShaderId, ShaderKind, ShaderLimits,
+    ShaderOwner, ShaderParams, ShaderStatus, SpriteBlend, Stages, TrustLevel,
 };
 pub use validate::{ValidatedShader, validate_shader, validate_shader_with_limits};

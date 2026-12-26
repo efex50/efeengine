@@ -129,7 +129,7 @@ mod tests {
         let ns = idx.namespaces.iter().find(|n| n.name == "engine.shader").expect("engine.shader");
         assert_eq!(ns.version, 1);
         assert_eq!(ns.owner, "render3d");
-        for name in ["enable", "disable", "set4", "status", "material_id"] {
+        for name in ["enable", "disable", "set4", "status", "material_id", "draw_sprite"] {
             assert!(idx.function("engine.shader", name).is_some(), "missing {name}");
         }
     }

@@ -1692,6 +1692,7 @@ name = "efeengine-shaders"
 version = "0.1.0"
 dependencies = [
  "efeengine-core",
+ "efemod",
  "naga",
  "thiserror 2.0.21",
 ]

@@ -299,7 +299,9 @@ params = [[1.0, 0.0, 0.0, 1.0]] # optional defaults; length sets writable vec4 s
   else returns `Unknown` (3) and ordinary failures never trap:
   `enable(name) -> i32`, `disable(name) -> i32`,
   `set4(name, slot: i32, x: f32, y: f32, z: f32, w: f32) -> i32`,
-  `status(name) -> i32`, `material_id(name) -> i64` (positive `MaterialHandle.id` or negative status).
+  `status(name) -> i32`, `material_id(name) -> i64` (positive `MaterialHandle.id` or negative status),
+  `draw_sprite(name, x, y, width, height, radians, r, g, b, a, d0x, d0y, d0z, d0w, d1x, d1y, d1z, d1w) -> i32`
+  (queues one sprite quad during the open submission window; all numeric parameters are `f32`).
 - **Status codes.** `0` Ready, `1` Pending, `2` Disabled, `3` Unknown, `4` Denied, `5` Unsupported,
   `6` BadArgument, `7` Limit, `8` Pipeline, `9` DeviceLost. Compute shaders validate and register
   but return `Denied` or `Unsupported` on activation.
