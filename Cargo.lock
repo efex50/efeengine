@@ -852,6 +852,7 @@ dependencies = [
 name = "coin_dash_buke"
 version = "0.1.0"
 dependencies = [
+ "buke",
  "efeengine-core",
  "efescript",
 ]
