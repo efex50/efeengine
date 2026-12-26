@@ -65,6 +65,37 @@ jobs:
             done
             cd ../..
           done
+      - name: Failing inputs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: crates/*/fuzz/artifacts
+          if-no-files-found: ignore
+
+  # The importer lives in render3d, whose core dependency links SDL3 (see the note in rust.yml).
+  fuzz-importer:
+    name: Fuzz smoke (3D importer)
+    runs-on: ubuntu-24.04
+    container:
+      image: fedora:latest
+      options: --cap-add SYS_PTRACE # the leak sanitizer
+    timeout-minutes: 45
+    steps:
+      - name: Install SDL3 and build tools
+        run: dnf install -y --setopt=install_weak_deps=False SDL3-devel gcc gcc-c++ make cmake pkgconf-pkg-config git curl
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
+          components: rust-src
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      - name: Run both targets from their seeds
+        shell: bash
+        run: |
+          export CARGO_TARGET_DIR="$PWD/target/fuzz"
           # The GLB importer: its seeds are one flat folder, and it takes a dictionary.
           cd crates/render3d
           for target in import_glb import_json; do
@@ -77,7 +108,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: fuzz-artifacts
+          name: fuzz-importer-artifacts
           path: crates/*/fuzz/artifacts
           if-no-files-found: ignore
 
