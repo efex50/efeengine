@@ -10,3 +10,4 @@ __pycache__/
 
 # graphify knowledge graph output
 graphify-out/
+node_modules/
