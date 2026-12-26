@@ -404,6 +404,9 @@ fn check_entry_points(module: &Module, desc: &ShaderDesc) -> Result<Stages, Shad
         ShaderKind::Compute if desc.vertex.is_some() || desc.fragment.is_some() || desc.compute.is_none() => {
             return Err(ShaderError::abi("compute shader must declare only a compute entry point"));
         }
+        ShaderKind::Sprite { .. } if desc.vertex.is_some() || desc.compute.is_some() || desc.fragment.is_none() => {
+            return Err(ShaderError::abi("sprite shader must declare only a fragment entry point"));
+        }
         _ => {}
     }
 

@@ -1,5 +1,6 @@
 //! Thread-safe, browser-safe shader registry (design sections 2, 5, 7 and 9).
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use efeengine_core::scripting::ModuleId;
@@ -7,12 +8,19 @@ use efeengine_core::scripting::ModuleId;
 use crate::contract::MaterialHandle;
 use crate::scopes::truncate_utf8;
 
-use super::state::{RegistryState, ShaderEntry, ShaderFrame, ShaderReporter, lock_state, report_status_in};
+use super::state::{
+    RegistryState, ShaderDraw, ShaderEntry, ShaderFrame, ShaderReporter, SpriteCommand, SpriteQuad, SpriteShaderFrame, lock_state,
+    report_status_in,
+};
 use super::types::{
-    MAX_ERROR_BYTES, MAX_QUEUED_REPORTS, ShaderAccess, ShaderCapabilities, ShaderDesc, ShaderError, ShaderId, ShaderKind, ShaderLimits,
-    ShaderOwner, ShaderParams, ShaderStatus, TrustLevel, check_name,
+    MAX_ERROR_BYTES, MAX_GLOBAL_ACTIVE_SPRITES, MAX_OWNER_ACTIVE_SPRITES, MAX_QUEUED_REPORTS, ShaderAccess, ShaderCapabilities, ShaderDesc,
+    ShaderError, ShaderId, ShaderKind, ShaderLimits, ShaderOwner, ShaderParams, ShaderStatus, TrustLevel, check_name,
 };
 use super::validate::{ValidatedShader, validate_shader_with_limits};
+
+const MAX_SPRITE_DIM: f32 = 65_536.0;
+const MAX_SPRITE_COORD: f32 = 16_777_216.0;
+const MAX_SPRITE_DATA: f32 = 1e6;
 
 /// Shared registry of plugin and mod shaders. Cloning shares the same underlying state.
 #[derive(Clone)]
@@ -127,7 +135,7 @@ impl ShaderRegistry {
         let param_count = initial_params.len();
         params.slots[..param_count].copy_from_slice(&initial_params);
 
-        let key = (owner.clone(), name.clone());
+        let key = (owner, name.clone());
         let mut state = self.lock();
         if state.by_owner_name.contains_key(&key) {
             return Err(ShaderError::duplicate(format!("`{name}` is already registered for {owner}")));
@@ -169,6 +177,7 @@ impl ShaderRegistry {
             ShaderEntry {
                 id,
                 revision: 1,
+                activation: 0,
                 owner,
                 stable_owner,
                 name,
@@ -195,19 +204,22 @@ impl ShaderRegistry {
         let caps = state.capabilities;
 
         // Compute counts before taking a mutable borrow of the target entry.
-        let Some((owner, trust, kind, missing, enabled, status, prepared, had_report, was_visible)) = state.entries.get(&id).map(|e| {
-            (
-                e.owner.clone(),
-                e.trust,
-                e.kind,
-                e.granted.missing(e.source.required_access()),
-                e.enabled,
-                e.status,
-                e.prepared,
-                e.reported_denial,
-                e.visible_in_snapshot(supported, caps),
-            )
-        }) else {
+        let Some((owner, trust, kind, missing, enabled, status, prepared, activation, had_report, was_visible)) =
+            state.entries.get(&id).map(|e| {
+                (
+                    e.owner,
+                    e.trust,
+                    e.kind,
+                    e.granted.missing(e.source.required_access()),
+                    e.enabled,
+                    e.status,
+                    e.prepared,
+                    e.activation,
+                    e.reported_denial,
+                    e.visible_in_scene_snapshot(supported, caps),
+                )
+            })
+        else {
             return ShaderStatus::Unknown;
         };
 
@@ -280,9 +292,29 @@ impl ShaderRegistry {
                     return ShaderStatus::Limit;
                 }
             }
+            ShaderKind::Sprite { .. } => {
+                let global_sprites = state.entries.values().filter(|e| e.enabled && matches!(e.kind, ShaderKind::Sprite { .. })).count();
+                if global_sprites >= MAX_GLOBAL_ACTIVE_SPRITES {
+                    if let Some(entry) = state.entries.get_mut(&id) {
+                        entry.status = ShaderStatus::Limit;
+                    }
+                    return ShaderStatus::Limit;
+                }
+                let owner_sprites =
+                    state.entries.values().filter(|e| e.enabled && e.owner == owner && matches!(e.kind, ShaderKind::Sprite { .. })).count();
+                if owner_sprites >= MAX_OWNER_ACTIVE_SPRITES {
+                    if let Some(entry) = state.entries.get_mut(&id) {
+                        entry.status = ShaderStatus::Limit;
+                    }
+                    return ShaderStatus::Limit;
+                }
+            }
             ShaderKind::Material | ShaderKind::Compute => {}
         }
 
+        let Some(next_activation) = activation.checked_add(1) else {
+            return ShaderStatus::Limit;
+        };
         let next_status = match prepared {
             Some(ShaderStatus::Ready) => ShaderStatus::Ready,
             Some(ShaderStatus::Pipeline) => ShaderStatus::Pipeline,
@@ -291,8 +323,9 @@ impl ShaderRegistry {
         };
         let now_visible = if let Some(entry) = state.entries.get_mut(&id) {
             entry.enabled = true;
+            entry.activation = next_activation;
             entry.status = next_status;
-            entry.visible_in_snapshot(supported, caps)
+            entry.visible_in_scene_snapshot(supported, caps)
         } else {
             return ShaderStatus::Unknown;
         };
@@ -311,7 +344,7 @@ impl ShaderRegistry {
         let Some(entry) = state.entries.get_mut(&id) else {
             return ShaderStatus::Unknown;
         };
-        let was_visible = entry.visible_in_snapshot(supported, caps);
+        let was_visible = entry.visible_in_scene_snapshot(supported, caps);
         entry.enabled = false;
         entry.status = ShaderStatus::Disabled;
         if was_visible {
@@ -342,7 +375,7 @@ impl ShaderRegistry {
         let changed = prev.iter().zip(value.iter()).any(|(a, b)| a.to_bits() != b.to_bits());
         entry.params.slots[idx] = value;
         let status = entry.status;
-        let visible = entry.visible_in_snapshot(supported, caps);
+        let visible = entry.visible_in_scene_snapshot(supported, caps);
         if changed && visible {
             state.dirty = true;
         }
@@ -436,9 +469,9 @@ impl ShaderRegistry {
         if prev == Some(handle.id) {
             return true;
         }
-        let was_visible = entry.visible_in_snapshot(supported, caps);
+        let was_visible = entry.visible_in_scene_snapshot(supported, caps);
         entry.material = Some(MaterialHandle { id: handle.id });
-        let now_visible = entry.visible_in_snapshot(supported, caps);
+        let now_visible = entry.visible_in_scene_snapshot(supported, caps);
         if let Some(old_id) = prev {
             state.by_material.remove(&old_id);
         }
@@ -452,7 +485,7 @@ impl ShaderRegistry {
     /// Look up a registered shader by `(owner, local_name)`.
     pub fn lookup(&self, owner: &ShaderOwner, name: &str) -> Option<ShaderId> {
         let state = self.lock();
-        state.by_owner_name.get(&(owner.clone(), name.to_owned())).copied()
+        state.by_owner_name.get(&(*owner, name.to_owned())).copied()
     }
 
     /// Remove one registered shader. Returns `true` if it existed.
@@ -463,11 +496,11 @@ impl ShaderRegistry {
         let Some(entry) = state.entries.remove(&id) else {
             return false;
         };
-        state.by_owner_name.remove(&(entry.owner.clone(), entry.name.clone()));
+        state.by_owner_name.remove(&(entry.owner, entry.name.clone()));
         if let Some(mat) = entry.material {
             state.by_material.remove(&mat.id);
         }
-        if entry.visible_in_snapshot(supported, caps) {
+        if entry.visible_in_scene_snapshot(supported, caps) {
             state.dirty = true;
         }
         true
@@ -483,11 +516,11 @@ impl ShaderRegistry {
         let mut dirty = false;
         for &id in &ids {
             if let Some(entry) = state.entries.remove(&id) {
-                state.by_owner_name.remove(&(entry.owner.clone(), entry.name.clone()));
+                state.by_owner_name.remove(&(entry.owner, entry.name.clone()));
                 if let Some(mat) = entry.material {
                     state.by_material.remove(&mat.id);
                 }
-                dirty |= entry.visible_in_snapshot(supported, caps);
+                dirty |= entry.visible_in_scene_snapshot(supported, caps);
             }
         }
         if dirty {
@@ -518,7 +551,7 @@ impl ShaderRegistry {
         if !supported {
             let mut any_visible = false;
             for entry in state.entries.values_mut() {
-                if entry.visible_in_snapshot(was_supported, caps) {
+                if entry.visible_in_scene_snapshot(was_supported, caps) {
                     any_visible = true;
                 }
                 if entry.enabled && entry.is_authorized() {
@@ -537,6 +570,17 @@ impl ShaderRegistry {
         std::mem::take(&mut self.lock().reports)
     }
 
+    /// Return the sprite quad submission handle sharing this registry's lock.
+    pub fn sprite_submissions(&self) -> SpriteSubmissions {
+        SpriteSubmissions(self.clone())
+    }
+
+    /// Snapshot enabled, authorized pending and ready sprite shaders, including those without
+    /// commands. Independent of the cached 3D [`ShaderFrame`].
+    pub fn sprite_snapshot(&self) -> BTreeMap<ShaderId, ShaderDraw> {
+        self.lock().sprite_snapshot_map()
+    }
+
     /// Snapshot enabled, authorized entries for a frame. Reuses the cached `Arc` when nothing
     /// affecting the frame changed.
     pub fn snapshot(&self) -> Arc<ShaderFrame> {
@@ -551,7 +595,7 @@ impl ShaderRegistry {
         let mut frame = ShaderFrame::default();
 
         for entry in state.entries.values() {
-            if !entry.visible_in_snapshot(supported, caps) {
+            if !entry.visible_in_scene_snapshot(supported, caps) {
                 continue;
             }
             match entry.kind {
@@ -561,7 +605,7 @@ impl ShaderRegistry {
                         frame.materials.insert(handle.id, entry.to_draw());
                     }
                 }
-                ShaderKind::Compute => {}
+                ShaderKind::Compute | ShaderKind::Sprite { .. } => {}
             }
         }
 
@@ -583,6 +627,102 @@ impl ShaderRegistry {
         state.dirty = false;
         arc
     }
+}
+
+/// Per-frame sprite quad submission queue bound to its [`ShaderRegistry`] and sharing its lock.
+#[derive(Clone)]
+pub struct SpriteSubmissions(ShaderRegistry);
+
+impl SpriteSubmissions {
+    /// Clear queued commands and record `frame`, keeping submissions closed until [`Self::open`].
+    pub fn reset(&self, frame: u64) {
+        let mut state = self.0.lock();
+        state.submissions.frame = frame;
+        state.submissions.open = false;
+        state.submissions.commands.clear();
+    }
+
+    /// Open the submission window for the current frame.
+    pub fn open(&self) {
+        self.0.lock().submissions.open = true;
+    }
+
+    /// Validate and queue one sprite shader quad for the current frame.
+    pub fn submit(&self, id: ShaderId, quad: SpriteQuad) -> ShaderStatus {
+        let mut state = self.0.lock();
+        if !state.submissions.open {
+            return ShaderStatus::BadArgument;
+        }
+        let Some(entry) = state.entries.get(&id) else {
+            return ShaderStatus::Unknown;
+        };
+        if !matches!(entry.kind, ShaderKind::Sprite { .. }) {
+            return ShaderStatus::BadArgument;
+        }
+        if !entry.is_authorized() {
+            return ShaderStatus::Denied;
+        }
+        if !state.kind_supported(entry.kind) {
+            return ShaderStatus::Unsupported;
+        }
+        if !entry.enabled {
+            return ShaderStatus::Disabled;
+        }
+        if !matches!(entry.status, ShaderStatus::Ready | ShaderStatus::Pending) {
+            return entry.status;
+        }
+        if !valid_sprite_quad(&quad) {
+            return ShaderStatus::BadArgument;
+        }
+        let cmd = SpriteCommand { id, revision: entry.revision, activation: entry.activation, owner: entry.owner, quad };
+        let status = entry.status;
+        state.submissions.commands.push(cmd);
+        status
+    }
+
+    /// Close the submission window for the current frame.
+    pub fn close(&self) {
+        self.0.lock().submissions.open = false;
+    }
+
+    /// Close submission, snapshot active sprite shaders and filter out stale or disabled commands.
+    pub fn finish(&self) -> Arc<SpriteShaderFrame> {
+        let mut state = self.0.lock();
+        state.submissions.open = false;
+        let frame = state.submissions.frame;
+        let raw = std::mem::take(&mut state.submissions.commands);
+        let supported = state.supported;
+        let caps = state.capabilities;
+        let active = state.sprite_snapshot_map();
+        let commands = raw
+            .into_iter()
+            .filter(|cmd| {
+                state.entries.get(&cmd.id).is_some_and(|entry| {
+                    entry.visible_in_sprite_snapshot(supported, caps)
+                        && entry.revision == cmd.revision
+                        && entry.activation == cmd.activation
+                        && entry.owner == cmd.owner
+                })
+            })
+            .collect();
+        Arc::new(SpriteShaderFrame { frame, active, commands })
+    }
+}
+
+fn valid_sprite_quad(quad: &SpriteQuad) -> bool {
+    let in_range = |v: f32, limit: f32| v.is_finite() && v.abs() <= limit;
+    in_range(quad.center[0], MAX_SPRITE_COORD)
+        && in_range(quad.center[1], MAX_SPRITE_COORD)
+        && quad.size[0].is_finite()
+        && quad.size[1].is_finite()
+        && quad.size[0] > 0.0
+        && quad.size[1] > 0.0
+        && quad.size[0] <= MAX_SPRITE_DIM
+        && quad.size[1] <= MAX_SPRITE_DIM
+        && quad.radians.is_finite()
+        && quad.color.iter().all(|&c| (0.0..=1.0).contains(&c))
+        && quad.data0.iter().all(|&v| in_range(v, MAX_SPRITE_DATA))
+        && quad.data1.iter().all(|&v| in_range(v, MAX_SPRITE_DATA))
 }
 
 fn format_denial_report(owner: &ShaderOwner, stable_owner: &str, name: &str, missing: ShaderAccess) -> String {

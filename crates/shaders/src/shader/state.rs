@@ -37,9 +37,61 @@ impl ShaderFrame {
     }
 }
 
+/// Instance geometry and free parameters for one submitted sprite shader quad.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpriteQuad {
+    /// World-space quad centre `(x, y)`.
+    pub center: [f32; 2],
+    /// Full world-space dimensions `(width, height)`.
+    pub size: [f32; 2],
+    /// Counterclockwise rotation in radians.
+    pub radians: f32,
+    /// Straight-alpha linear RGBA tint.
+    pub color: [f32; 4],
+    /// Free per-instance data vector 0.
+    pub data0: [f32; 4],
+    /// Free per-instance data vector 1.
+    pub data1: [f32; 4],
+}
+
+/// One queued sprite shader draw command bound to the registration and activation that accepted it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpriteCommand {
+    /// Target sprite shader identifier.
+    pub id: ShaderId,
+    /// Shader revision at submission time.
+    pub revision: u64,
+    /// Monotonic activation serial at submission time (bumped on each disabled-to-enabled transition).
+    pub activation: u64,
+    /// Owner recorded for per-window area accounting and deterministic ordering.
+    pub owner: ShaderOwner,
+    /// Submitted quad parameters.
+    pub quad: SpriteQuad,
+}
+
+/// Immutable per-frame snapshot of active sprite shaders and surviving draw commands.
+#[derive(Clone, Debug, Default)]
+pub struct SpriteShaderFrame {
+    /// Frame number supplied to [`SpriteSubmissions::reset`](super::SpriteSubmissions::reset).
+    pub frame: u64,
+    /// Enabled, authorized pending and ready sprite shaders, including those without commands.
+    pub active: BTreeMap<ShaderId, ShaderDraw>,
+    /// Validated commands surviving extraction.
+    pub commands: Vec<SpriteCommand>,
+}
+
+#[derive(Default)]
+pub(super) struct SubmissionState {
+    pub(super) frame: u64,
+    pub(super) open: bool,
+    pub(super) commands: Vec<SpriteCommand>,
+}
+
 pub(super) struct ShaderEntry {
     pub(super) id: ShaderId,
     pub(super) revision: u64,
+    /// Incremented on every disabled-to-enabled transition so re-enable invalidates older commands.
+    pub(super) activation: u64,
     pub(super) owner: ShaderOwner,
     pub(super) stable_owner: String,
     pub(super) name: String,
@@ -63,7 +115,9 @@ impl ShaderEntry {
         self.granted.contains(self.source.required_access())
     }
 
-    pub(super) fn visible_in_snapshot(&self, supported: bool, caps: ShaderCapabilities) -> bool {
+    /// Whether this entry belongs in the cached 3D [`ShaderFrame`].
+    /// Kept separate from [`Self::visible_in_sprite_snapshot`] so sprite changes never dirty 3D snapshots.
+    pub(super) fn visible_in_scene_snapshot(&self, supported: bool, caps: ShaderCapabilities) -> bool {
         supported
             && self.enabled
             && self.is_authorized()
@@ -71,8 +125,18 @@ impl ShaderEntry {
             && match self.kind {
                 ShaderKind::Effect { .. } => caps.scene,
                 ShaderKind::Material => caps.scene && self.material.is_some_and(|h| h.id != 0),
-                ShaderKind::Compute => false,
+                ShaderKind::Compute | ShaderKind::Sprite { .. } => false,
             }
+    }
+
+    /// Whether this entry belongs in [`SpriteShaderFrame::active`] and [`ShaderRegistry::sprite_snapshot`](super::ShaderRegistry::sprite_snapshot).
+    pub(super) fn visible_in_sprite_snapshot(&self, supported: bool, caps: ShaderCapabilities) -> bool {
+        supported
+            && caps.sprite
+            && self.enabled
+            && self.is_authorized()
+            && matches!(self.kind, ShaderKind::Sprite { .. })
+            && matches!(self.status, ShaderStatus::Pending | ShaderStatus::Ready)
     }
 
     pub(super) fn to_draw(&self) -> ShaderDraw {
@@ -90,6 +154,7 @@ pub(super) struct RegistryState {
     pub(super) reports: Vec<String>,
     pub(super) dirty: bool,
     pub(super) cached_frame: Arc<ShaderFrame>,
+    pub(super) submissions: SubmissionState,
 }
 
 impl Default for RegistryState {
@@ -105,6 +170,7 @@ impl Default for RegistryState {
             reports: Vec::new(),
             dirty: false,
             cached_frame: Arc::new(ShaderFrame::default()),
+            submissions: SubmissionState::default(),
         }
     }
 }
@@ -114,8 +180,19 @@ impl RegistryState {
         self.supported
             && match kind {
                 ShaderKind::Effect { .. } | ShaderKind::Material => self.capabilities.scene,
+                ShaderKind::Sprite { .. } => self.capabilities.sprite,
                 ShaderKind::Compute => false,
             }
+    }
+
+    pub(super) fn sprite_snapshot_map(&self) -> BTreeMap<ShaderId, ShaderDraw> {
+        let mut out = BTreeMap::new();
+        for entry in self.entries.values() {
+            if entry.visible_in_sprite_snapshot(self.supported, self.capabilities) {
+                out.insert(entry.id, entry.to_draw());
+            }
+        }
+        out
     }
 }
 
@@ -178,12 +255,12 @@ pub(super) fn report_status_in(state: &mut RegistryState, id: ShaderId, revision
     if !kind_ok && status == ShaderStatus::Ready {
         return false;
     }
-    let was_visible = entry.visible_in_snapshot(supported, caps);
+    let was_visible = entry.visible_in_scene_snapshot(supported, caps);
     entry.prepared = Some(status);
     if entry.enabled && kind_ok {
         entry.status = status;
     }
-    let now_visible = entry.visible_in_snapshot(supported, caps);
+    let now_visible = entry.visible_in_scene_snapshot(supported, caps);
     if was_visible != now_visible {
         state.dirty = true;
     }

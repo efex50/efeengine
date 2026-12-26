@@ -4,7 +4,7 @@ use std::mem::offset_of;
 
 use naga::valid::ModuleInfo;
 use naga::{
-    AddressSpace, ArraySize, Binding, BuiltIn, GlobalVariable, Handle, ImageClass, ImageDimension, Interpolation, Module, Scalar,
+    AddressSpace, ArraySize, Binding, BuiltIn, GlobalVariable, Handle, ImageClass, ImageDimension, Interpolation, Module, Sampling, Scalar,
     ScalarKind, ShaderStage, StructMember, Type, TypeInner, VectorSize,
 };
 
@@ -68,6 +68,11 @@ fn expected_binding(kind: ShaderKind, group: u32, binding: u32) -> Option<(Bindi
         },
         // Compute has no resource model in v1 (design section 7).
         ShaderKind::Compute => None,
+        // Camera at group 0 binding 0 belongs exclusively to the trusted vertex module.
+        ShaderKind::Sprite { .. } => match (group, binding) {
+            (1, 0) => Some((BindingKind::Params, Stages::FRAGMENT)),
+            _ => None,
+        },
     }
 }
 
@@ -402,6 +407,7 @@ pub(super) fn check_stage_io(module: &Module, kind: ShaderKind) -> Result<(), Sh
             (ShaderKind::Material, ShaderStage::Vertex) => check_material_vertex_io(&ep.name, &inputs, &outputs)?,
             (ShaderKind::Material, ShaderStage::Fragment) => check_material_fragment_io(&ep.name, &inputs, &outputs)?,
             (ShaderKind::Compute, ShaderStage::Compute) => check_compute_io(&ep.name, &inputs, &outputs)?,
+            (ShaderKind::Sprite { .. }, ShaderStage::Fragment) => check_sprite_fragment_io(&ep.name, &inputs, &outputs)?,
             _ => return Err(ShaderError::abi(format!("unexpected stage {:?} for entry `{}`", ep.stage, ep.name))),
         }
     }
@@ -524,6 +530,53 @@ fn check_material_fragment_io(name: &str, inputs: &[IoItem<'_>], outputs: &[IoIt
                 if !is_vec(item.inner, want_size, ScalarKind::Float) {
                     return Err(ShaderError::abi(format!("{ctx} @location({location}) must be vec{}<f32>", want_size as u8)));
                 }
+            }
+            Binding::BuiltIn(bi) => return Err(ShaderError::abi(format!("{ctx} uses unsupported @builtin({bi:?})"))),
+        }
+    }
+    check_fragment_color_output(name, outputs)
+}
+
+fn sprite_in_size(location: u32) -> Option<VectorSize> {
+    match location {
+        0 | 1 => Some(VectorSize::Bi),   // uv, world
+        2..=4 => Some(VectorSize::Quad), // color, data0, data1
+        _ => None,
+    }
+}
+
+fn check_sprite_fragment_io(name: &str, inputs: &[IoItem<'_>], outputs: &[IoItem<'_>]) -> Result<(), ShaderError> {
+    let mut seen_position = false;
+    let mut seen_locs = [false; 5];
+    for item in inputs {
+        let ctx = format!("sprite fragment `{name}` input");
+        match *item.binding {
+            Binding::BuiltIn(BuiltIn::Position { .. }) => {
+                if seen_position {
+                    return Err(ShaderError::abi(format!("{ctx} has duplicate @builtin(position)")));
+                }
+                if !is_vec(item.inner, VectorSize::Quad, ScalarKind::Float) {
+                    return Err(ShaderError::abi(format!("{ctx} @builtin(position) must be vec4<f32>")));
+                }
+                seen_position = true;
+            }
+            Binding::Location { location, interpolation, sampling, blend_src, per_primitive } => {
+                check_location_flags(interpolation, blend_src, per_primitive, &ctx)?;
+                if !matches!(interpolation, None | Some(Interpolation::Perspective)) {
+                    return Err(ShaderError::abi(format!("{ctx} @location({location}) must use default perspective interpolation")));
+                }
+                if !matches!(sampling, None | Some(Sampling::Center)) {
+                    return Err(ShaderError::abi(format!("{ctx} @location({location}) must use default center sampling")));
+                }
+                let want_size = sprite_in_size(location)
+                    .ok_or_else(|| ShaderError::abi(format!("{ctx} has unexpected @location({location}) (allowed 0..=4)")))?;
+                if seen_locs[location as usize] {
+                    return Err(ShaderError::abi(format!("{ctx} has duplicate @location({location})")));
+                }
+                if !is_vec(item.inner, want_size, ScalarKind::Float) {
+                    return Err(ShaderError::abi(format!("{ctx} @location({location}) must be vec{}<f32>", want_size as u8)));
+                }
+                seen_locs[location as usize] = true;
             }
             Binding::BuiltIn(bi) => return Err(ShaderError::abi(format!("{ctx} uses unsupported @builtin({bi:?})"))),
         }

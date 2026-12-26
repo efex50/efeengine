@@ -18,6 +18,12 @@ pub const MAX_NAME_BYTES: usize = 128;
 /// Maximum number of unread denial reports queued in the registry.
 pub const MAX_QUEUED_REPORTS: usize = 256;
 
+/// Maximum enabled sprite shaders per owner (applies to both plugin and mod owners).
+pub const MAX_OWNER_ACTIVE_SPRITES: usize = 4;
+
+/// Maximum enabled sprite shaders globally across all owners.
+pub const MAX_GLOBAL_ACTIVE_SPRITES: usize = 32;
+
 /// Monotonic shader registration identifier; never reused within a registry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct ShaderId(pub(crate) u64);
@@ -36,7 +42,7 @@ impl fmt::Display for ShaderId {
 
 /// Owner of a registered shader. Mod owners carry both module id and load generation so a reload
 /// never collides with stale registrations or late GPU completions.
-#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum ShaderOwner {
     Plugin(&'static str),
     Mod { module: ModuleId, generation: u64 },
@@ -167,11 +173,22 @@ impl fmt::Display for ShaderAccess {
     }
 }
 
+/// Blend mode for [`ShaderKind::Sprite`] shaders.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+pub enum SpriteBlend {
+    /// Straight-alpha blending (`SrcAlpha`, `OneMinusSrcAlpha`).
+    #[default]
+    Alpha,
+    /// Straight-alpha additive blending (`SrcAlpha`, `One`).
+    Additive,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum ShaderKind {
     Effect { order: i16 },
     Material,
     Compute, // reserved
+    Sprite { blend: SpriteBlend },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -221,7 +238,7 @@ pub enum TrustLevel {
 pub struct ShaderCapabilities {
     /// Supports scene shader kinds (`Effect` and `Material`).
     pub scene: bool,
-    /// Supports 2D sprite shaders (reserved until sprite shaders are installed).
+    /// Supports 2D sprite shaders (`Sprite`).
     pub sprite: bool,
 }
 
