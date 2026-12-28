@@ -156,6 +156,11 @@ offline play and adds those headers on hosts that cannot set them (GitHub Pages)
 [docs/PWA_PLAN.md](docs/PWA_PLAN.md) and
 [templates/web/README.md](templates/web/README.md).
 
+## Making a game
+
+[docs/gamewiki](docs/gamewiki/SKILL.md) documents the API for people and AI agents: notes with compiled
+examples for Rust and Büke, and a generated reference of every public item.
+
 ## 3D
 
 [docs/RENDER3D.md](docs/RENDER3D.md) is the guide to `efeengine-render3d`: adding the plugin,

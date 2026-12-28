@@ -1,0 +1,134 @@
+# 3D
+
+`efeengine-render3d` draws GLB models with metallic-roughness materials, lights, one shadow and a
+sky. Add `Render3DPlugin`, put a model in `Assets3D`, spawn its `MeshHandle` with a `Transform3D`
+and a perspective camera. Right-handed, +Y up; cameras and directional lights face their local -Z.
+
+```rust,no_run
+use efeengine_core::math::{Mat4, Quat};
+use efeengine_core::prelude::*;
+use efeengine_render3d::contract::{MaterialAsset, ModelAsset, ModelNode, ModelPart};
+use efeengine_render3d::{Assets3D, DirectionalLight, Render3DPlugin, fixtures};
+
+/// A red cube built in code, encoded as GLB and imported like a file.
+fn cube_glb() -> Vec<u8> {
+    let red = MaterialAsset {
+        base_color: [0.8, 0.1, 0.1, 1.0],
+        metallic: 0.0,
+        roughness: 0.6,
+        ..MaterialAsset::default()
+    };
+    fixtures::write_glb(&ModelAsset {
+        geometries: vec![fixtures::cube()],
+        nodes: vec![ModelNode { parent: None, local: Mat4::IDENTITY.to_cols_array_2d() }],
+        parts: vec![ModelPart { node: 0, geometry: 0, material: 0 }],
+        materials: vec![red],
+        ..ModelAsset::default()
+    })
+}
+
+fn main() {
+    let mut engine = Engine::new("cube").expect("engine");
+    engine.add_plugin(Render3DPlugin::default()).expect("render3d");
+
+    let assets = engine.resources_mut().get_mut::<Assets3D>().expect("added by the plugin");
+    let cube = assets.add_glb(&cube_glb()).expect("valid model");
+
+    let world = engine.world_mut();
+    world.spawn((cube, Transform3D::default()));
+    let mut eye = Transform3D::from_position(vec3(0.0, 2.0, 4.0));
+    eye.set_rotation(Quat::from_rotation_x(-0.46));
+    world.spawn((Camera::perspective_3d(), eye));
+    let mut sun = Transform3D::default();
+    sun.set_rotation(Quat::from_rotation_y(-0.6) * Quat::from_rotation_x(-0.9));
+    world.spawn((DirectionalLight::default(), sun));
+
+    engine.game_loop();
+}
+```
+
+## Models
+
+| `Assets3D` call | Does |
+|---|---|
+| `add_glb(bytes)` | import now (use `include_bytes!`); returns `MeshHandle` |
+| `request_glb(store, key)` | stream from an `AssetStore` over later frames |
+| `replace_glb(handle, bytes)` | new revision; keeps the old one on error |
+| `remove(handle)` | drop the model |
+| `state(handle)` | `Loading`, `Ready`, `Failed`; `last_error`, `warnings` |
+| `add_material(MaterialAsset)` | standalone material without images, returns `MaterialHandle` |
+| `add_cubemap(Cubemap)` | for `Sky::Cube`; `Cubemap::from_faces` / `from_image` |
+| `clips(handle)`, `find_clip(handle, name)` | animation clips |
+| `set_limits(ImportLimits::untrusted())` | call before loading files from players or mods |
+
+From code: fill a `ModelAsset` (geometries of `Vertex { position, normal, uv, tangent }`,
+counter-clockwise indices, nodes with parents first, parts, materials, images) and turn it into
+bytes with `fixtures::write_glb`. There is no `add_model`. `fixtures` is hidden from rustdoc and
+panics on what it cannot express; set `bounds: Sphere::of(&vertices)`. `fixtures::cube()` and
+`fixtures::sphere(segments, rings)` are ready geometry. Big example: `examples/coin_dash_3d/src/look`.
+
+The importer rejects alpha-blended materials (only opaque and alpha mask are drawn) and ignores
+emissive maps and second UV sets. A normal map needs tangents.
+
+## Entities
+
+- `MeshHandle` + `Transform3D` (`position`, `rotation` quaternion xyzw, `scale`; `set_rotation`).
+  `Parent` works. Read world poses from `GlobalTransform3D`.
+- `Visibility` hides meshes and lights. `ShadowCaster { enabled: 0 }` stops a mesh casting.
+- `MaterialHandle` overrides all materials of that entity.
+- `MeshHandle { id: 0 }` draws nothing.
+
+## Camera and lights
+
+`Camera::perspective_3d()`: `fov_y` in radians (default 60 degrees), `near` 0.1, `far` 1000, placed
+by `Transform3D`. Its `clear_color` is the background when there is no sky.
+
+| Component | Fields |
+|---|---|
+| `DirectionalLight` | `color`, `intensity` (default pi), `enabled` |
+| `PointLight` | `color`, `intensity` (at distance 1), `range`, `enabled` |
+| `ShadowLight` | add next to a `DirectionalLight` to make it cast |
+
+At most 16 lights per view (extra ones are dropped with a warning) and one shadow-casting light.
+Without lights only the faint ambient term (0.03) is visible. `MaterialAsset::default()` is fully
+metallic (the glTF default) and looks near black without a sky: set `metallic: 0.0`.
+
+## Settings, sky, shadows
+
+`Render3DSettings` resource, `frame` field: `ambient`, `exposure`, `sky`
+(`Sky::None`, `Sky::Gradient { top, bottom }`, `Sky::Cube { cubemap, intensity }`), `shadows`
+(`distance` 40, `map_size` 1024, biases).
+
+```rust,no_run
+use efeengine_core::prelude::*;
+use efeengine_render3d::{Render3DPlugin, Render3DSettings, Sky};
+
+fn main() {
+    let mut engine = Engine::new("sky").expect("engine");
+    engine.add_plugin(Render3DPlugin::default()).expect("render3d");
+    let settings = engine.resources_mut().get_mut::<Render3DSettings>().expect("settings");
+    settings.frame.sky = Sky::Gradient { top: [0.2, 0.4, 0.8], bottom: [0.7, 0.8, 0.9] };
+    settings.frame.ambient = [0.3, 0.3, 0.4];
+    settings.frame.shadows.distance = 25.0;
+    engine.game_loop();
+}
+```
+
+## Animation
+
+Add `AnimationPlayer` to the entity: `clip`, `time`, `speed`, `looping`, `playing`, `blend_clip`,
+`blend_time`, `blend`. Defaults play clip 0 looping. Without the component a model keeps its rest
+pose. For a cross-fade, set `blend_clip` and ramp `blend` from 0 to 1 yourself, then copy
+`blend_clip`/`blend_time` into `clip`/`time` and set `blend` to 0. Times advance in `PostUpdate`.
+
+## Traps
+
+- Status: resource `Render3DStatus` is `Pending`, `Ready`, `Unavailable` (SDL mode) or `Failed`.
+  Headless stays `Pending` and draws nothing.
+- Features of the crate: `pbr`, `shadows`, `skinning`, `sky` are default; `shader-registry` and
+  `shader-mods` enable [custom shaders](shaders.md).
+- 2D sprites and world UI over 3D need their own `Camera::new_2d()`.
+
+Full signatures: [assets](../../reference/rust/render3d/assets.md),
+[components](../../reference/rust/render3d/components.md),
+[contract](../../reference/rust/render3d/contract.md). Guide: [RENDER3D.md](../../../RENDER3D.md).

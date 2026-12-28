@@ -1,0 +1,123 @@
+# Sprites and camera
+
+A sprite is a textured, tinted quad drawn at its entity's `Transform`, centred on it. World space
+is y up, x right, rotation counter-clockwise in radians.
+
+```rust
+use efeengine_core::prelude::*;
+
+fn main() {
+    let mut engine = Engine::with_config(EngineConfig::headless()).expect("engine");
+    engine.world_mut().spawn((Camera::new_2d(), Transform::default()));
+    let red = Sprite { color: [1.0, 0.0, 0.0, 1.0], layer: 1, ..Sprite::default() };
+    engine.world_mut().spawn((Transform::from_position(vec2(10.0, 20.0)), red.with_size(vec2(32.0, 32.0))));
+    engine.world_mut().spawn((Transform::default(), Sprite::default(), Visibility::HIDDEN));
+
+    engine.run_frames(1, 1.0 / 60.0);
+
+    // the hidden sprite is not in the frame
+    let frame = engine.render_frame();
+    assert_eq!(frame.d2.sprites.len(), 1);
+    assert_eq!(frame.d2.sprites[0].size, [32.0, 32.0]);
+}
+```
+
+## Sprite
+
+| Field | Meaning | Default |
+|---|---|---|
+| `texture` | `TextureHandle`; `NONE` draws a flat white quad times `color` | `NONE` |
+| `color` | RGBA tint, multiplied with the texture | white |
+| `size` | world units, only used when `auto_size == 0` | zero |
+| `auto_size` | non-zero: size is the texture's pixel size | 1 |
+| `uv_min`, `uv_max` | region of the image; (0,0) is its top left | whole image |
+| `layer` | higher is drawn later (on top) | 0 |
+| `flip` | `Sprite::FLIP_X`, `Sprite::FLIP_Y` bits | 0 |
+
+`Sprite::new(handle)` is a white full-texture sprite. `.with_size(v)` also sets `auto_size = 0`.
+
+Traps:
+
+- Setting `size` in a struct literal does nothing while `auto_size` is 1. Use `with_size`.
+- `size` of zero with `auto_size: 0` is invisible.
+- An untextured sprite with `auto_size` is 1x1 world unit.
+- Draw order is `(layer, entity id)`. There is no y sorting: write `layer` yourself for that.
+- `Transform::scale` multiplies the size. A `Parent` makes the transform relative to the parent.
+- `Visibility` is not inherited by children. A missing component means visible.
+
+## Sprite sheets
+
+Cell `(col, row)` of a `cols` x `rows` sheet:
+
+```rust,no_run
+use efeengine_core::prelude::*;
+
+fn cell(sheet: TextureHandle, col: u32, row: u32, cols: u32, rows: u32) -> Sprite {
+    let step = vec2(1.0 / cols as f32, 1.0 / rows as f32);
+    let uv_min = vec2(col as f32, row as f32) * step;
+    Sprite { uv_min, uv_max: uv_min + step, ..Sprite::new(sheet) }.with_size(vec2(32.0, 32.0))
+}
+
+fn main() {
+    let _ = cell(TextureHandle::NONE, 1, 0, 4, 2);
+}
+```
+
+Give an explicit size: `auto_size` would use the whole sheet's pixel size.
+
+## Camera
+
+A camera's position and rotation come from its `Transform`; its scale is ignored.
+
+| Item | Meaning |
+|---|---|
+| `Camera::new_2d()` | orthographic, zoom 1, active |
+| `.zoom(z)` | physical pixels per world unit |
+| `.clear_color([r, g, b, a])` | linear RGBA |
+| `.target(window_id)` | draw into a secondary window |
+| `active` | 0 turns the camera off |
+
+The visible world area is `window pixels / zoom`, centred on the camera. On a HiDPI screen set
+`zoom` to the scale factor to make a world unit a logical pixel.
+
+## Screen and world positions
+
+There is no helper function. Use the matrix of the camera in the last built frame.
+`InputState::mouse_pos` is in physical pixels, origin top left.
+
+```rust,no_run
+use efeengine_core::math::{Mat4, Vec3};
+use efeengine_core::prelude::*;
+use efeengine_core::render::RenderFrame;
+
+/// (world position under the mouse, screen pixel of the world origin)
+fn convert(cx: &Ctx<'_>) -> Option<(Vec2, Vec2)> {
+    let frame = cx.resources.get::<RenderFrame>()?;
+    let cam = frame.d2.camera.as_ref()?;
+    let matrix = Mat4::from_cols_array_2d(&cam.view_projection);
+    let size = vec2(cam.viewport.0 as f32, cam.viewport.1 as f32);
+
+    let (mx, my) = cx.input.mouse_pos()?;
+    let ndc = Vec3::new(mx / size.x * 2.0 - 1.0, 1.0 - my / size.y * 2.0, 0.0);
+    let world = matrix.inverse().project_point3(ndc).truncate();
+
+    let p = matrix.project_point3(Vec3::ZERO);
+    let screen = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5) * size;
+    Some((world, screen))
+}
+
+fn main() {
+    let mut engine = Engine::new("mouse").expect("engine");
+    engine.add_system(Stage::Update, |cx| {
+        let _ = convert(cx);
+    });
+    engine.game_loop();
+}
+```
+
+The frame is built after `Update`, so in `Update` this is last frame's camera. `viewport` is 0 in a
+headless engine that had no resize event.
+
+Full signatures: [components](../../reference/rust/core/components.md),
+[render](../../reference/rust/core/render.md). Also: [textures.md](textures.md),
+[input](../core/input.md), [shaders.md](shaders.md).

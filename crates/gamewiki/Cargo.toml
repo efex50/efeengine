@@ -1,0 +1,30 @@
+[package]
+name = "efeengine-gamewiki"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Tests that keep docs/gamewiki true: compiles its code blocks, checks its links and generates its Buke API reference"
+
+# Nothing depends on this crate. All of it is test code, so everything is a dev-dependency.
+[dev-dependencies]
+buke = { path = "../buke" }
+efeengine-audio = { path = "../audio" }
+efeengine-core = { path = "../core" }
+efeengine-multiplayer = { path = "../multiplayer", features = ["websocket"] }
+efeengine-platform = { path = "../platform", features = ["websocket"] }
+efeengine-project = { path = "../project" }
+efeengine-render3d = { path = "../render3d", features = ["shader-mods"] }
+efeengine-shaders = { path = "../shaders", features = ["mods"] }
+efeengine-sprite-shaders = { path = "../sprite-shaders" }
+efeengine-storage = { path = "../storage" }
+efeengine-ui = { path = "../ui", features = ["fallback"] }
+efeengine-video = { path = "../video" }
+efeengine-world-ui = { path = "../world-ui" }
+efescript = { path = "../efescript" }
+serde = { version = "1", features = ["derive"] }
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"

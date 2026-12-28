@@ -44,6 +44,7 @@ efeengine/
 │   ├── storage/                efeengine-storage: user storage for saved scenes, prefabs, save slots and web mods
 │   ├── net-protocol/           efe-net-protocol: multiplayer wire format (codecs and messages)
 │   ├── multiplayer/            efeengine-multiplayer: replication, prediction, system sides, rooms; TCP, UDP and WebSocket
+│   ├── gamewiki/               efeengine-gamewiki: tests that keep docs/gamewiki true (test code only)
 │   ├── buke/                   buke: Büke language compiler (lexer, parser, gradual checker, efevm codegen, REPL compiler); wasm32-compatible
 │   ├── efa/                    efa: `.efa` assembler, linker, and mod-folder builder (optional `.wasm` translation)
 │   ├── efemod/                 efemod: `.efmod` mod package reader/writer, manifest, components, dependency resolution
@@ -99,6 +100,7 @@ efeengine/
 | `efeengine-storage` | `crates/storage` | lib | Connects the platform's user storage to the engine: saved scenes, prefabs, save slots, mods imported on the web. | [crates/storage/structure.md](crates/storage/structure.md) |
 | `efe-net-protocol` | `crates/net-protocol` | lib | Wire format of multiplayer: pure codecs and message types (no I/O). | [crates/net-protocol/structure.md](crates/net-protocol/structure.md) |
 | `efeengine-multiplayer` | `crates/multiplayer` | lib | Server-authoritative replication, input ticks, prediction and reconciliation, interpolation, system sides (`#[server_system]` etc.), rooms; TCP, UDP and WebSocket transports. | [crates/multiplayer/structure.md](crates/multiplayer/structure.md) |
+| `efeengine-gamewiki` | `crates/gamewiki` | tests | Compiles the code blocks of `docs/gamewiki`, checks its links, generates its Büke reference. | [crates/gamewiki/structure.md](crates/gamewiki/structure.md) |
 | `efevm-aot` | `crates/efevm-aot` | lib | Build-time AOT compiler for `efevm` modules, used from a game's build script (feature `aot`; code only on Linux x86-64). | [crates/efevm-aot/structure.md](crates/efevm-aot/structure.md) |
 | `efevm-aot-harness` | `crates/efevm-aot-harness` | lib | Test support: loads `efevm-aot` objects at run time so tests can run modules built on the fly. | [crates/efevm-aot-harness/structure.md](crates/efevm-aot-harness/structure.md) |
 | `xtask` | `xtask` | bin | Workspace automation CLI (`cargo xtask`) for native/web builds, serving, API export, mod packing, script checking, and project commands. | — |

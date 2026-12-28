@@ -1617,6 +1617,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "efeengine-gamewiki"
+version = "0.1.0"
+dependencies = [
+ "buke",
+ "efeengine-audio",
+ "efeengine-core",
+ "efeengine-multiplayer",
+ "efeengine-platform",
+ "efeengine-project",
+ "efeengine-render3d",
+ "efeengine-shaders",
+ "efeengine-sprite-shaders",
+ "efeengine-storage",
+ "efeengine-ui",
+ "efeengine-video",
+ "efeengine-world-ui",
+ "efescript",
+ "serde",
+]
+
+[[package]]
 name = "efeengine-macros"
 version = "0.1.0"
 dependencies = [
