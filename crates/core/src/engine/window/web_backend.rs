@@ -61,6 +61,8 @@ struct Shared {
     windows: RefCell<Vec<u32>>,
     /// Pointer lock wanted by `set_cursor_grab`; re-requested from a pointerdown (user activation).
     want_grab: Cell<bool>,
+    /// The window that actually holds pointer lock (`document.pointerLockElement`), if any.
+    locked_window: Cell<Option<u32>>,
     /// The window that is fullscreen (or was, when fullscreen ended).
     fs_window: Cell<u32>,
 }
@@ -77,6 +79,7 @@ impl Shared {
             pointers: RefCell::default(),
             windows: RefCell::new(vec![0]),
             want_grab: Cell::new(false),
+            locked_window: Cell::new(None),
             fs_window: Cell::new(0),
         }
     }
@@ -192,6 +195,27 @@ impl Shared {
             for w in windows {
                 self.push_to(w, now_ns(), InputEventKind::Window(WindowEvent::ScaleFactorChanged { scale }));
             }
+        }
+    }
+
+    /// Sync pointer-lock state with `document.pointerLockElement`, emitting
+    /// `WindowEvent::PointerLockChanged` once per real change (never echoing). `want_grab` stays
+    /// as the game set it, so the next click retries a refused or released lock.
+    fn sync_pointer_lock(&self) {
+        let next = locked_canvas_window();
+        // The game gave up while the request was on its way.
+        if next.is_some()
+            && !self.want_grab.get()
+            && let Some(doc) = web_sys::window().and_then(|w| w.document())
+        {
+            doc.exit_pointer_lock();
+        }
+        let mut prev = self.locked_window.get();
+        let events = super::pointer_lock_transition(&mut prev, next);
+        self.locked_window.set(prev);
+        let now = now_ns();
+        for (window, locked) in events.into_iter().flatten() {
+            self.push_to(window, now, InputEventKind::Window(WindowEvent::PointerLockChanged(locked)));
         }
     }
 }
@@ -491,7 +515,9 @@ impl WebWindow {
         }
     }
 
-    /// `pointerlockchange` resets the motion baseline; `pointerlockerror` is only logged.
+    /// `pointerlockchange` resets the motion baseline and reports `PointerLockChanged` once per
+    /// real change; `pointerlockerror` re-syncs too, and leaves the request pending: a browser
+    /// refuses a lock without a user gesture, and the next `pointerdown` is one.
     fn attach_pointer_lock_listeners(&mut self) {
         let Some(document) = web_sys::window().and_then(|w| w.document()) else { return };
         let shared = self.shared.clone();
@@ -499,9 +525,12 @@ impl WebWindow {
             for p in shared.pointers.borrow_mut().values_mut() {
                 p.last_pos = None;
             }
+            shared.sync_pointer_lock();
         });
-        self.add_listener(document.into(), "pointerlockerror", |_| {
+        let shared = self.shared.clone();
+        self.add_listener(document.into(), "pointerlockerror", move |_| {
             log::warn!("pointer lock request failed");
+            shared.sync_pointer_lock();
         });
     }
 
@@ -833,6 +862,16 @@ fn is_pointer_locked(canvas: &web_sys::Element) -> bool {
     web_sys::window().and_then(|w| w.document()).and_then(|d| d.pointer_lock_element()).is_some_and(|locked| &locked == canvas)
 }
 
+fn locked_canvas_window() -> Option<u32> {
+    let locked = web_sys::window()?.document()?.pointer_lock_element()?;
+    CANVASES.with(|c| {
+        c.borrow().iter().find_map(|(&id, canvas)| {
+            let el: &web_sys::Element = canvas.as_ref();
+            (el == &locked).then_some(id)
+        })
+    })
+}
+
 fn device_pixel_ratio() -> f64 {
     web_sys::window().map_or(1.0, |w| w.device_pixel_ratio())
 }
@@ -922,6 +961,10 @@ impl InnerWindow for WebWindow {
         register_canvas(id, None);
         self.shared.windows.borrow_mut().retain(|w| *w != id);
         self.shared.pointers.borrow_mut().remove(&id);
+        if self.shared.locked_window.get() == Some(id) {
+            self.shared.locked_window.set(None);
+            self.shared.want_grab.set(false);
+        }
         if self.shared.key_window.get() == id {
             self.shared.key_window.set(0);
         }
@@ -1007,14 +1050,25 @@ impl InnerWindow for WebWindow {
     }
 
     fn set_cursor_grab(&mut self, window: WindowId, grab: bool) {
-        self.shared.want_grab.set(grab);
         if grab {
+            if self.shared.locked_window.get() == Some(window.0) {
+                return;
+            }
+            self.shared.want_grab.set(true);
             match self.canvas_of(window.0) {
                 Some(canvas) => call_tolerated(&canvas, "requestPointerLock"),
-                None => debug_warn("set_cursor_grab: canvas not found"),
+                None => {
+                    self.shared.want_grab.set(false);
+                    debug_warn("set_cursor_grab: canvas not found");
+                }
             }
-        } else if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
-            doc.exit_pointer_lock();
+        } else {
+            self.shared.want_grab.set(false);
+            if locked_canvas_window().is_some()
+                && let Some(doc) = web_sys::window().and_then(|w| w.document())
+            {
+                doc.exit_pointer_lock();
+            }
         }
     }
 

@@ -139,7 +139,7 @@ impl Windows {
             WindowEvent::FullscreenChanged(f) => w.fullscreen = f,
             WindowEvent::Hidden(h) => w.hidden = h,
             WindowEvent::SafeAreaChanged { insets } => w.safe_insets = insets,
-            WindowEvent::CloseRequested | WindowEvent::Created | WindowEvent::Closed => {}
+            WindowEvent::CloseRequested | WindowEvent::Created | WindowEvent::Closed | WindowEvent::PointerLockChanged(_) => {}
         }
     }
 }

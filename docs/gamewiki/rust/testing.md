@@ -93,4 +93,4 @@ fn main() {
 
 It needs a graphics adapter (a software one is enough). `capture::screenshot(&engine)` returns `(width, height, rgba)` of the last frame.
 
-Full signatures: [engine](../reference/rust/core/engine.md), [capture](../reference/rust/core/capture.md). More: [capture guide](../../CAPTURE.md), [testing guide](../../TESTING.md), [input](core/input.md).
+Full signatures: [engine](../reference/rust/core/engine.md), [capture](../reference/rust/core/capture.md). More: [capture and input scripts](capture.md), [capture guide](../../CAPTURE.md), [testing guide](../../TESTING.md), [input](core/input.md).

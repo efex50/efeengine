@@ -389,3 +389,29 @@ impl HasDisplayHandle for GameWindowManager {
         self.inner.display_handle()
     }
 }
+
+/// Update `locked` to `next` and return `(window_id, grabbed)` events for the transition:
+/// at most one release of the previous window and one acquire of the new one, never an echo.
+pub(crate) fn pointer_lock_transition(locked: &mut Option<u32>, next: Option<u32>) -> [Option<(u32, bool)>; 2] {
+    if *locked == next {
+        return [None, None];
+    }
+    let prev = std::mem::replace(locked, next);
+    [prev.map(|w| (w, false)), next.map(|w| (w, true))]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pointer_lock_transition;
+
+    #[test]
+    fn pointer_lock_transition_emits_only_real_changes() {
+        let mut locked = None;
+        assert_eq!(pointer_lock_transition(&mut locked, None), [None, None]);
+        assert_eq!(pointer_lock_transition(&mut locked, Some(0)), [None, Some((0, true))]);
+        assert_eq!(pointer_lock_transition(&mut locked, Some(0)), [None, None]);
+        assert_eq!(pointer_lock_transition(&mut locked, Some(2)), [Some((0, false)), Some((2, true))]);
+        assert_eq!(pointer_lock_transition(&mut locked, None), [Some((2, false)), None]);
+        assert_eq!(pointer_lock_transition(&mut locked, None), [None, None]);
+    }
+}

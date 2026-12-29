@@ -32,6 +32,8 @@ pub struct InputState {
     focused: HashSet<u32>,
     /// The window that had focus last (where the keyboard goes).
     focus_window: WindowId,
+    /// Windows that currently have pointer lock (actual state from `WindowEvent::PointerLockChanged`).
+    cursor_grabbed: HashSet<u32>,
     events: Vec<InputEvent>,
     capture: CaptureCell,
     // Game view (what `game_input()` reads): events flagged `captured` are left out. A key /
@@ -72,6 +74,7 @@ impl InputState {
             modifiers: Modifiers::NONE,
             focused: HashSet::from([0]),
             focus_window: WindowId::MAIN,
+            cursor_grabbed: HashSet::new(),
             events: Vec::new(),
             capture: CaptureCell::default(),
             captured_keys: HashSet::new(),
@@ -232,8 +235,16 @@ impl InputState {
                         }
                     }
                 }
+                WindowEvent::PointerLockChanged(grabbed) => {
+                    if *grabbed {
+                        self.cursor_grabbed.insert(ev.window.0);
+                    } else {
+                        self.cursor_grabbed.remove(&ev.window.0);
+                    }
+                }
                 WindowEvent::Closed => {
                     self.focused.remove(&ev.window.0);
+                    self.cursor_grabbed.remove(&ev.window.0);
                     self.pointers.remove(&ev.window.0);
                     if self.pointer_window == Some(ev.window) {
                         self.pointer_window = None;
@@ -394,6 +405,15 @@ impl InputState {
     /// Whether any window of the game has focus.
     pub fn focused(&self) -> bool {
         !self.focused.is_empty()
+    }
+    /// Whether any window currently has pointer lock (the actual state reported by
+    /// `WindowEvent::PointerLockChanged`, not whether `set_cursor_grab` was requested).
+    pub fn is_cursor_grabbed(&self) -> bool {
+        !self.cursor_grabbed.is_empty()
+    }
+    /// Whether `window` currently has pointer lock.
+    pub fn is_cursor_grabbed_in(&self, window: WindowId) -> bool {
+        self.cursor_grabbed.contains(&window.0)
     }
     /// Raw events applied since `begin_frame`, in order.
     pub fn events(&self) -> &[InputEvent] {
@@ -643,5 +663,33 @@ mod tests {
         s.apply(&ev(InputEventKind::Window(WindowEvent::Hidden(true))));
         assert!(s.pressed(KeyCode::B));
         assert_eq!(s.touches().count(), 0);
+    }
+
+    #[test]
+    fn pointer_lock_tracks_actual_state_per_window_and_clears_on_close() {
+        let mut s = InputState::new();
+        assert!(!s.is_cursor_grabbed());
+        assert!(!s.is_cursor_grabbed_in(WindowId::MAIN));
+
+        s.apply(&ev(InputEventKind::Window(WindowEvent::PointerLockChanged(true))));
+        assert!(s.is_cursor_grabbed());
+        assert!(s.is_cursor_grabbed_in(WindowId::MAIN));
+        assert!(!s.is_cursor_grabbed_in(WindowId(1)));
+
+        // Survives begin_frame, like focus.
+        s.begin_frame();
+        assert!(s.is_cursor_grabbed());
+
+        // Switching lock to a secondary window tracks each window separately.
+        s.apply(&ev(InputEventKind::Window(WindowEvent::PointerLockChanged(false))));
+        s.apply(&InputEvent::with_time(InputEventKind::Window(WindowEvent::PointerLockChanged(true)), 0, WindowId(1)));
+        assert!(s.is_cursor_grabbed());
+        assert!(!s.is_cursor_grabbed_in(WindowId::MAIN));
+        assert!(s.is_cursor_grabbed_in(WindowId(1)));
+
+        // Closing the grabbed window clears its lock state.
+        s.apply(&InputEvent::with_time(InputEventKind::Window(WindowEvent::Closed), 0, WindowId(1)));
+        assert!(!s.is_cursor_grabbed());
+        assert!(!s.is_cursor_grabbed_in(WindowId(1)));
     }
 }

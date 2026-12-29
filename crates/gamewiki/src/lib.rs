@@ -29,6 +29,7 @@ notes! {
     RustIndex = "rust/index.md";
     RustStart = "rust/start.md";
     RustTesting = "rust/testing.md";
+    RustCapture = "rust/capture.md";
     RustRecipes = "rust/recipes.md";
     RustTools = "rust/tools.md";
     RustCoreIndex = "rust/core/index.md";

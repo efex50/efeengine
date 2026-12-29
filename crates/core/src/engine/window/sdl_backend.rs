@@ -42,6 +42,8 @@ struct SdlWin {
     last_scale: f64,
     /// Why the window counts as hidden (the engine's `Hidden` is their OR).
     hidden: HiddenFlags,
+    /// Last reported actual pointer-lock state (`relative_mouse_mode && has_input_focus`).
+    pointer_locked: bool,
     /// Last reported safe-area insets (Android only).
     #[cfg(target_os = "android")]
     last_safe_insets: [f32; 4],
@@ -91,6 +93,24 @@ fn hidden_transition(flags: &mut HiddenFlags, ev: HiddenEvent) -> Option<bool> {
     (before != after).then_some(after)
 }
 
+/// Transition for one SDL window's actual pointer-lock state (`relative_mode && has_focus`).
+/// Returns `Some(new_state)` only when the state really changed (never echoes).
+fn pointer_lock_sync(prev: &mut bool, relative_mode: bool, has_focus: bool) -> Option<bool> {
+    let actual = relative_mode && has_focus;
+    (*prev != actual).then(|| {
+        *prev = actual;
+        actual
+    })
+}
+
+fn set_relative_mouse_mode_checked(window: &sdl3::video::Window, grab: bool) {
+    // SAFETY: `window.raw()` is a live window on the main thread.
+    let ok = unsafe { sdl3::sys::mouse::SDL_SetWindowRelativeMouseMode(window.raw(), grab) };
+    if !ok {
+        log::warn!("set_cursor_grab({grab}) failed: {}", sdl3::get_error());
+    }
+}
+
 impl SdlWin {
     fn new(window: sdl3::video::Window) -> Self {
         Self {
@@ -98,6 +118,7 @@ impl SdlWin {
             sent_initial_state: false,
             last_scale: 0.0,
             hidden: HiddenFlags::default(),
+            pointer_locked: false,
             #[cfg(target_os = "android")]
             last_safe_insets: [0.0; 4],
         }
@@ -326,7 +347,18 @@ impl InnerWindow for SdlWindowManager {
     }
 
     fn set_cursor_grab(&mut self, window: WindowId, grab: bool) {
-        self.mouse.set_relative_mouse_mode(&self.win(window).window, grab);
+        let target = if self.windows.contains_key(&window.0) { window.0 } else { 0 };
+        for (&id, sw) in &self.windows {
+            if (id != target || !grab) && self.mouse.relative_mouse_mode(&sw.window) {
+                set_relative_mouse_mode_checked(&sw.window, false);
+            }
+        }
+        if grab
+            && let Some(sw) = self.windows.get(&target)
+            && !self.mouse.relative_mouse_mode(&sw.window)
+        {
+            set_relative_mouse_mode_checked(&sw.window, true);
+        }
     }
 
     fn set_fullscreen(&mut self, window: WindowId, on: bool) {
@@ -400,6 +432,13 @@ impl InnerWindow for SdlWindowManager {
                         }
                         WindowEvent::FocusLost => {
                             push(timestamp, window, InputEventKind::Window(EngineWindowEvent::Focused(false)));
+                            if let Some(sw) = self.windows.get_mut(&raw) {
+                                // SDL suspends relative mode without focus and resumes it with focus.
+                                let rel = self.mouse.relative_mouse_mode(&sw.window);
+                                if let Some(locked) = pointer_lock_sync(&mut sw.pointer_locked, rel, false) {
+                                    push(timestamp, window, InputEventKind::Window(EngineWindowEvent::PointerLockChanged(locked)));
+                                }
+                            }
                         }
                         WindowEvent::Minimized
                         | WindowEvent::Restored
@@ -621,6 +660,17 @@ impl InnerWindow for SdlWindowManager {
                 }
             }
         }
+        for (id, sw) in &mut self.windows {
+            let rel = self.mouse.relative_mouse_mode(&sw.window);
+            let focus = sw.window.has_input_focus();
+            if let Some(locked) = pointer_lock_sync(&mut sw.pointer_locked, rel, focus) {
+                out.push(InputEvent::with_time(
+                    InputEventKind::Window(EngineWindowEvent::PointerLockChanged(locked)),
+                    now_ns(),
+                    WindowId(*id),
+                ));
+            }
+        }
     }
 
     fn poll_gamepads(&mut self, state: &mut GamepadState) {
@@ -794,5 +844,22 @@ mod tests {
         assert_eq!(super::safe_insets_from_rect(1080, 2400, 0, 0, 1080, 2400, 1.0, 1.0), [0.0; 4]);
         assert_eq!(super::safe_insets_from_rect(0, 2400, 10, 10, 100, 100, 1.0, 1.0), [0.0; 4]);
         assert_eq!(super::safe_insets_from_rect(1080, 2400, 0, 0, 0, 0, 1.0, 1.0), [0.0; 4]);
+    }
+
+    #[test]
+    fn pointer_lock_follows_relative_mode_and_focus() {
+        let mut locked = false;
+        // Requesting while unfocused does not report locked.
+        assert_eq!(super::pointer_lock_sync(&mut locked, true, false), None);
+        // Once focused with relative mode active, reports true once and never echoes.
+        assert_eq!(super::pointer_lock_sync(&mut locked, true, true), Some(true));
+        assert_eq!(super::pointer_lock_sync(&mut locked, true, true), None);
+        // Focus loss and regain while the game still wants the grab.
+        assert_eq!(super::pointer_lock_sync(&mut locked, true, false), Some(false));
+        assert_eq!(super::pointer_lock_sync(&mut locked, true, false), None);
+        assert_eq!(super::pointer_lock_sync(&mut locked, true, true), Some(true));
+        // The game releases it while unfocused: it does not come back.
+        assert_eq!(super::pointer_lock_sync(&mut locked, true, false), Some(false));
+        assert_eq!(super::pointer_lock_sync(&mut locked, false, true), None);
     }
 }

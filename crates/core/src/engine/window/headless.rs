@@ -9,7 +9,7 @@ use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle, HasWindowH
 
 use crate::engine::error::EngineError;
 use crate::engine::input::{InputEvent, InputEventKind, WindowEvent, WindowId};
-use crate::engine::window::{InnerWindow, WindowDesc};
+use crate::engine::window::{InnerWindow, WindowDesc, pointer_lock_transition};
 
 struct Virtual {
     size: (u32, u32),
@@ -20,6 +20,8 @@ struct Virtual {
 pub struct HeadlessWindow {
     main: Virtual,
     others: BTreeMap<u32, Virtual>,
+    grabbed: Option<u32>,
+    pending: Vec<InputEvent>,
     #[cfg(target_family = "wasm")]
     canvas_id: String,
 }
@@ -29,6 +31,8 @@ impl HeadlessWindow {
         Self {
             main: Virtual { size, title: String::new(), sent_initial: false },
             others: BTreeMap::new(),
+            grabbed: None,
+            pending: Vec::new(),
             #[cfg(target_family = "wasm")]
             canvas_id: "canvas".to_string(),
         }
@@ -77,6 +81,16 @@ impl InnerWindow for HeadlessWindow {
     }
     fn close_window(&mut self, window: WindowId) {
         self.others.remove(&window.0);
+        if self.grabbed == Some(window.0) {
+            self.grabbed = None;
+        }
+        self.pending.retain(|e| e.window != window);
+    }
+    fn set_cursor_grab(&mut self, window: WindowId, grab: bool) {
+        let next = grab.then(|| if self.others.contains_key(&window.0) { window.0 } else { WindowId::MAIN.0 });
+        for (id, locked) in pointer_lock_transition(&mut self.grabbed, next).into_iter().flatten() {
+            self.pending.push(InputEvent::with_time(InputEventKind::Window(WindowEvent::PointerLockChanged(locked)), 0, WindowId(id)));
+        }
     }
     fn set_title(&mut self, window: WindowId, title: String) {
         match self.others.get_mut(&window.0) {
@@ -99,6 +113,7 @@ impl InnerWindow for HeadlessWindow {
             out.push(mk(WindowEvent::Resized { width: v.size.0, height: v.size.1 }));
             out.push(mk(WindowEvent::ScaleFactorChanged { scale: 1.0 }));
         }
+        out.append(&mut self.pending);
     }
 }
 
@@ -135,5 +150,49 @@ mod tests {
         out.clear();
         w.poll_events(&mut out);
         assert!(out.is_empty());
+    }
+
+    #[test]
+    fn cursor_grab_emits_pointer_lock_changes_without_echo() {
+        let mut w = HeadlessWindow::new((320, 200));
+        w.create_window(WindowId(1), &WindowDesc::new("Map").size(100, 50)).unwrap();
+        let mut out = Vec::new();
+        w.poll_events(&mut out);
+        out.clear();
+
+        // Grabbing main emits once; repeating does not echo.
+        w.set_cursor_grab(WindowId::MAIN, true);
+        w.set_cursor_grab(WindowId::MAIN, true);
+        w.poll_events(&mut out);
+        assert_eq!(out, [InputEvent::with_time(InputEventKind::Window(WindowEvent::PointerLockChanged(true)), 0, WindowId::MAIN)]);
+
+        // Moving grab to a secondary window releases main then acquires the secondary window.
+        out.clear();
+        w.set_cursor_grab(WindowId(1), true);
+        w.poll_events(&mut out);
+        assert_eq!(
+            out,
+            [
+                InputEvent::with_time(InputEventKind::Window(WindowEvent::PointerLockChanged(false)), 0, WindowId::MAIN),
+                InputEvent::with_time(InputEventKind::Window(WindowEvent::PointerLockChanged(true)), 0, WindowId(1)),
+            ]
+        );
+
+        // Releasing with any window id unlocks the grabbed window once.
+        out.clear();
+        w.set_cursor_grab(WindowId::MAIN, false);
+        w.set_cursor_grab(WindowId::MAIN, false);
+        w.poll_events(&mut out);
+        assert_eq!(out, [InputEvent::with_time(InputEventKind::Window(WindowEvent::PointerLockChanged(false)), 0, WindowId(1))]);
+
+        // Closing a grabbed secondary window drops its grab state cleanly without a stale release on the next grab.
+        out.clear();
+        w.set_cursor_grab(WindowId(1), true);
+        w.close_window(WindowId(1));
+        w.poll_events(&mut out);
+        assert!(out.is_empty());
+        w.set_cursor_grab(WindowId::MAIN, true);
+        w.poll_events(&mut out);
+        assert_eq!(out, [InputEvent::with_time(InputEventKind::Window(WindowEvent::PointerLockChanged(true)), 0, WindowId::MAIN)]);
     }
 }
