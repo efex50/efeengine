@@ -60,6 +60,7 @@ fn main() {
 | `add_material(MaterialAsset)` | standalone material without images, returns `MaterialHandle` |
 | `add_cubemap(Cubemap)` | for `Sky::Cube`; `Cubemap::from_faces` / `from_image` |
 | `clips(handle)`, `find_clip(handle, name)` | animation clips |
+| `nodes(handle)`, `find_node(handle, name)`, `find_joint(handle, name)`, `subtree_mask(handle, root)` | node names, joint indices and bone masks |
 | `set_limits(ImportLimits::untrusted())` | call before loading files from players or mods |
 
 From code: fill a `ModelAsset` (geometries of `Vertex { position, normal, uv, tangent }`,
@@ -122,9 +123,21 @@ fn main() {
 ## Animation
 
 Add `AnimationPlayer` to the entity: `clip`, `time`, `speed`, `looping`, `playing`, `blend_clip`,
-`blend_time`, `blend`. Defaults play clip 0 looping. Without the component a model keeps its rest
-pose. For a cross-fade, set `blend_clip` and ramp `blend` from 0 to 1 yourself, then copy
-`blend_clip`/`blend_time` into `clip`/`time` and set `blend` to 0. Times advance in `PostUpdate`.
+`blend_time`, `blend`, `blend_duration`, `blend_looping`. Defaults play clip 0 looping. Without the
+component a model keeps its rest pose. Call `player.crossfade_to(next_clip, duration, looping)` for
+an automatic cross-fade (or leave `blend_duration: 0.0` to ramp `blend` manually). Times advance in
+`PostUpdate`.
+
+For rigged attachments and layered animation:
+- `Assets3D::nodes`, `find_node`, `find_joint`, and `subtree_mask` query node names and hierarchies
+  (stored in `ModelAsset::node_names`, empty when unnamed).
+- `AnimationLayers` (up to `MAX_ANIM_LAYERS = 4` entries of `AnimationLayer` with a 256-bit
+  `BoneMask`) overrides only masked nodes after the base `AnimationPlayer`.
+- `BoneSocket` attaches an entity's `Transform3D` to a target entity's node right before core
+  transform propagation (`order::TRANSFORM - 10`), following `PreviousTransform3D` on the target
+  with zero frame lag. Put `PreviousTransform3D` on the target, not on the socket entity.
+- `query_joint_transform` and `query_joint_transform_by_name` return a node's authoritative
+  world-space `Mat4` at any time.
 
 ## Traps
 

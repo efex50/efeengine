@@ -31,7 +31,7 @@ fn the_plugin_registers_its_components_and_resources() {
     let engine = engine(Render3DSettings { max_asset_bytes: 1234, ..Render3DSettings::default() });
     assert_eq!(engine.resources().get::<Assets3D>().unwrap().budget(), 1234);
     assert_eq!(*engine.resources().get::<Render3DStatus>().unwrap(), Render3DStatus::Pending);
-    for name in ["MaterialHandle", "DirectionalLight", "PointLight", "ShadowLight", "ShadowCaster"] {
+    for name in ["MaterialHandle", "DirectionalLight", "PointLight", "ShadowLight", "ShadowCaster", "AnimationPlayer", "BoneSocket"] {
         assert!(engine.types().by_name(name).is_some(), "{name}");
     }
 }

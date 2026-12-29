@@ -169,26 +169,21 @@ fn spawn(engine: &mut Engine, hero: MeshHandle) {
     engine.world_mut().spawn((hero, Transform3D::default(), AnimationPlayer { clip, ..AnimationPlayer::default() }));
 }
 
-/// A cross-fade to clip 1 over 0.3 s. The engine mixes the two clips by `blend` but does not ramp it.
+/// Start an automatic cross-fade to clip 1 over 0.3 s (re-calling while fading is a no-op).
 fn cross_fade(cx: &mut Ctx<'_>) {
-    let delta = cx.time.delta();
     for player in &mut cx.world.query::<&mut AnimationPlayer>() {
-        if player.clip == 1 {
-            continue;
-        }
-        if player.blend <= 0.0 {
-            (player.blend_clip, player.blend_time) = (1, 0.0);
-        }
-        player.blend += delta / 0.3;
-        if player.blend >= 1.0 {
-            (player.clip, player.time, player.blend) = (1, player.blend_time, 0.0);
-        }
+        player.crossfade_to(1, 0.3, true);
     }
 }
 ```
 
 `speed` scales or reverses the clip, `looping: 0` stops on the last pose and sets `playing` to 0,
-and `playing: 0` with a `time` holds a pose.
+and `playing: 0` with a `time` holds a pose. Manual blending still works whenever `blend_duration`
+is `0.0`. For upper/lower body layering, add `AnimationLayers` (up to `MAX_ANIM_LAYERS = 4`
+`AnimationLayer` entries masked with `BoneMask`). To attach an entity to a joint with zero frame
+lag, add `BoneSocket::new(target, node)` (or query the authoritative world matrix directly with
+`query_joint_transform` / `query_joint_transform_by_name`); node names and masks are queried with
+`Assets3D::nodes`, `find_node`, `find_joint`, and `subtree_mask`.
 
 ## Custom shaders (`shader-registry`)
 

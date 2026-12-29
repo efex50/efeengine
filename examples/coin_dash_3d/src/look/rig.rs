@@ -109,6 +109,7 @@ pub fn model(
     ModelAsset {
         geometries: vec![geometry],
         nodes,
+        node_names: Vec::new(),
         parts: vec![ModelPart { node: 0, geometry: 0, material: 0 }],
         materials: vec![material],
         images: vec![std::sync::Arc::new(image)],

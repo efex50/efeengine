@@ -31,14 +31,14 @@ pub mod settings;
 pub mod shader;
 
 pub use assets::{AssetState, Assets3D};
-pub use components::{AnimationPlayer, DirectionalLight, MaterialHandle, PointLight, ShadowCaster, ShadowLight};
+pub use components::{AnimationPlayer, BoneSocket, DirectionalLight, MaterialHandle, PointLight, ShadowCaster, ShadowLight};
 pub use contract::{
-    AssetError, Clip, Cubemap, CubemapHandle, FrameSettings, ImportError, ImportLimits, ImportWarning, ImportedModel, MaterialAsset,
-    ModelAsset, ShadowSettings, Sky,
+    AnimationLayer, AnimationLayers, AssetError, BoneMask, Clip, Cubemap, CubemapHandle, FrameSettings, ImportError, ImportLimits,
+    ImportWarning, ImportedModel, MAX_ANIM_LAYERS, MAX_MASK_NODES, MaterialAsset, ModelAsset, ShadowSettings, Sky,
 };
 pub use gpu::ForwardRenderer;
 pub use import::{generate_tangents, import_glb};
-pub use plugin::Render3DPlugin;
+pub use plugin::{Render3DPlugin, query_joint_transform, query_joint_transform_by_name};
 pub use prepare::{PrepareScratch, prepare_view};
 pub use settings::{Diagnostics, Render3DSettings, Render3DStatus};
 #[cfg(feature = "shader-registry")]

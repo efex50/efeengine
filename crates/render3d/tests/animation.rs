@@ -8,6 +8,7 @@ mod skin;
 
 use std::sync::Arc;
 
+use efeengine_core::ecs::entity_to_bits;
 use efeengine_core::engine::config::EngineConfig;
 use efeengine_core::glam::{Mat4, Quat, Vec3};
 use efeengine_core::prelude::*;
@@ -312,4 +313,337 @@ fn the_engine_time_advances_players_and_assets_may_change_under_them() {
     engine.resources_mut().get_mut::<Assets3D>().unwrap().remove(handle);
     engine.run_frames(5, 1.0 / 60.0);
     assert!(engine.resources().get::<Assets3D>().unwrap().clips(handle).is_empty());
+}
+
+fn named_character() -> ModelAsset {
+    let mut model = fixtures::character();
+    model.node_names = ["root", "arm_mesh", "shoulder", "elbow", "wrist", "cube"].map(String::from).to_vec();
+    model
+}
+
+#[test]
+fn node_names_roundtrip_and_rig_queries() {
+    let mut model = named_character();
+    // Mixed named/unnamed plus a >128-character name truncated on import and validation.
+    let long_name = "x".repeat(160);
+    model.node_names[1] = String::new();
+    model.node_names[5] = long_name;
+    let back = imported(&model);
+    assert_eq!(back.node_names.len(), 6);
+    assert_eq!(back.node_names[0], "root");
+    assert_eq!(back.node_names[1], "");
+    assert_eq!(back.node_names[4], "wrist");
+    assert_eq!(back.node_names[5].len(), 128);
+
+    // Unnamed GLB keeps `node_names` empty.
+    assert!(imported(&fixtures::character()).node_names.is_empty());
+
+    let mut engine = engine();
+    let assets = engine.resources_mut().get_mut::<Assets3D>().unwrap();
+    let mut too_many = named_character();
+    too_many.node_names.push("extra".into());
+    assert!(assets.add_model(too_many).is_err());
+
+    let mut truncated_model = named_character();
+    truncated_model.node_names[5] = "y".repeat(150);
+    let handle = assets.add_model(truncated_model).unwrap();
+    assert_eq!(assets.nodes(handle)[5].len(), 128);
+    assert_eq!(assets.find_node(handle, "arm_mesh"), Some(1));
+    assert_eq!(assets.find_node(handle, "wrist"), Some(4));
+    assert_eq!(assets.find_node(handle, ""), None);
+    assert_eq!(assets.find_node(handle, "missing"), None);
+
+    // `arm_mesh` (node 1) and `cube` (node 5) are not skin joints; `elbow` (3) and `wrist` (4) are.
+    assert_eq!(assets.find_joint(handle, "arm_mesh"), None);
+    assert_eq!(assets.find_joint(handle, "cube"), None);
+    assert_eq!(assets.find_joint(handle, "shoulder"), Some(2));
+    assert_eq!(assets.find_joint(handle, "wrist"), Some(4));
+    assert_eq!(assets.find_joint(handle, ""), None);
+
+    let elbow_mask = assets.subtree_mask(handle, 3);
+    assert!(elbow_mask.contains(3) && elbow_mask.contains(4));
+    assert!(!elbow_mask.contains(0) && !elbow_mask.contains(1) && !elbow_mask.contains(2) && !elbow_mask.contains(5));
+    assert_eq!(assets.subtree_mask(handle, 99), BoneMask::EMPTY);
+    assert_eq!(assets.subtree_mask(handle, MAX_MASK_NODES as u32), BoneMask::EMPTY);
+}
+
+#[test]
+fn crossfade_ramps_and_promotes_and_legacy_blend_unchanged() {
+    let mut engine = engine();
+    let handle = engine.resources_mut().get_mut::<Assets3D>().unwrap().add_model(named_character()).unwrap();
+    let e = engine.world_mut().spawn((handle, AnimationPlayer { clip: 0, time: 0.0, speed: 2.0, looping: 0, ..Default::default() }));
+    // Frame 0 establishes the clock origin (delta == 0.0).
+    engine.run_frames(1, 0.2);
+    engine.world_mut().get::<&mut AnimationPlayer>(e).unwrap().crossfade_to(1, 0.4, true);
+    engine.run_frames(1, 0.2);
+    let p = *engine.world().get::<&AnimationPlayer>(e).unwrap();
+    assert!(p.is_crossfading());
+    assert!((p.blend - 0.5).abs() < 1e-5, "{}", p.blend);
+    assert_eq!((p.clip, p.blend_clip, p.playing), (0, 1, 1));
+    // Re-calling with the same target clip is idempotent.
+    engine.world_mut().get::<&mut AnimationPlayer>(e).unwrap().crossfade_to(1, 2.0, false);
+    engine.run_frames(1, 0.2);
+    let p = *engine.world().get::<&AnimationPlayer>(e).unwrap();
+    assert!(!p.is_crossfading());
+    assert_eq!((p.clip, p.looping, p.blend, p.blend_duration), (1, 1, 0.0, 0.0));
+    assert!((p.time - 0.8).abs() < 1e-5, "{}", p.time);
+
+    // Manual blend (`blend_duration == 0.0`) still does not ramp `blend`.
+    let m = engine
+        .world_mut()
+        .spawn((handle, AnimationPlayer { clip: 0, blend_clip: 1, blend: 0.3, blend_duration: 0.0, ..Default::default() }));
+    engine.run_frames(5, 0.1);
+    assert!((engine.world().get::<&AnimationPlayer>(m).unwrap().blend - 0.3).abs() < 1e-6);
+}
+
+#[test]
+fn bone_masked_layers_override_only_masked_nodes() {
+    let model = published(named_character());
+    let e = entities(2);
+    let base = AnimationPlayer { clip: 1, time: 0.5, ..Default::default() }; // shoulder swung 0.6 rad
+    let mut elbow_mask = BoneMask::EMPTY;
+    elbow_mask.include(3); // elbow only (target 0); shoulder is node 2 (target 2)
+    elbow_mask.include(4);
+    elbow_mask.include(MAX_MASK_NODES as u32 + 10); // ignored safely
+    assert!(!elbow_mask.contains(MAX_MASK_NODES as u32 + 10));
+    let mut union = elbow_mask.union(BoneMask::EMPTY);
+    assert!(union.contains(3));
+    union = union.difference({
+        let mut d = BoneMask::EMPTY;
+        d.include(4);
+        d
+    });
+    assert!(union.contains(3) && !union.contains(4));
+
+    let layers = AnimationLayers {
+        layers: vec![
+            AnimationLayer { clip: 0, time: 1.0, weight: 1.0, mask: elbow_mask, ..Default::default() }, // elbow bent 90 deg
+            // Extra layers beyond MAX_ANIM_LAYERS must be ignored.
+            AnimationLayer { clip: 2, time: 1.0, weight: 0.0, mask: BoneMask::ALL, ..Default::default() },
+            AnimationLayer { clip: 2, time: 1.0, weight: 0.0, mask: BoneMask::ALL, ..Default::default() },
+            AnimationLayer { clip: 2, time: 1.0, weight: 0.0, mask: BoneMask::ALL, ..Default::default() },
+            AnimationLayer { clip: 2, time: 1.0, weight: 1.0, mask: BoneMask::ALL, ..Default::default() },
+        ],
+    };
+
+    let (mut builder, mut poses) = (PoseBuilder::default(), Poses::default());
+    builder.begin(&mut poses);
+    builder.add(&mut poses, e[0], ARM, &model, Some(&base));
+    builder.add_layered(&mut poses, e[1], ARM, &model, Some(&base), Some(&layers));
+    builder.finish(&mut poses);
+
+    let p_base = *poses.of(e[0], ARM, model.revision).unwrap();
+    let p_layered = *poses.of(e[1], ARM, model.revision).unwrap();
+    let j_base = matrices(&poses, &p_base, 3);
+    let j_layered = matrices(&poses, &p_layered, 3);
+    // Shoulder stays identical to base (`wave` at 0.5 s = 0.6 rad).
+    close(&j_layered[..1], &j_base[..1], 1e-6);
+    // Elbow and wrist match `wave` shoulder + `bend` elbow.
+    close(&j_layered, &skin::arm_joints(0.6, std::f32::consts::FRAC_PI_2), 1e-5);
+    // Cube (node 5) is outside the mask so it stays at rest, matching base.
+    let c_base = Mat4::from_cols_array_2d(&poses.node_globals[p_base.nodes.unwrap() as usize + 5]);
+    let c_layered = Mat4::from_cols_array_2d(&poses.node_globals[p_layered.nodes.unwrap() as usize + 5]);
+    assert!(c_layered.abs_diff_eq(c_base, 1e-6));
+}
+
+#[test]
+fn bone_sockets_follow_rig_with_zero_frame_lag() {
+    use efeengine_render3d::{BoneSocket, query_joint_transform, query_joint_transform_by_name};
+
+    let mut engine = engine();
+    let handle = engine.resources_mut().get_mut::<Assets3D>().unwrap().add_model(named_character()).unwrap();
+    let wrist = engine.resources().get::<Assets3D>().unwrap().find_joint(handle, "wrist").unwrap();
+
+    let hero = engine.world_mut().spawn((
+        handle,
+        Transform3D::from_position(Vec3::new(2.0, 1.0, -3.0)),
+        AnimationPlayer { clip: 0, time: 0.5, playing: 0, ..Default::default() },
+    ));
+    let mut elbow_mask = BoneMask::EMPTY;
+    elbow_mask.include(2); // shoulder
+    engine
+        .world_mut()
+        .insert_one(
+            hero,
+            AnimationLayers {
+                layers: vec![AnimationLayer { clip: 1, time: 0.5, weight: 1.0, playing: false, mask: elbow_mask, ..Default::default() }],
+            },
+        )
+        .unwrap();
+
+    let offset_pos = [0.25, -0.1, 0.5];
+    let offset_rot = Quat::from_rotation_y(0.4);
+    let offset_scale = [1.5, 0.5, 2.0];
+    let offset = Mat4::from_scale_rotation_translation(Vec3::from_array(offset_scale), offset_rot, Vec3::from_array(offset_pos));
+    let make_socket = |target, node| BoneSocket {
+        offset_position: offset_pos,
+        offset_rotation: offset_rot.to_array(),
+        offset_scale,
+        ..BoneSocket::new(target, node)
+    };
+
+    let parented = engine.world_mut().spawn((Transform3D::default(), Parent::new(hero), make_socket(hero, wrist)));
+    let free = engine.world_mut().spawn((Transform3D::default(), make_socket(hero, wrist)));
+    let other_parent = engine.world_mut().spawn((Transform3D::from_position(Vec3::new(-4.0, 2.0, 1.0)),));
+    let cross_parented = engine.world_mut().spawn((Transform3D::default(), Parent::new(other_parent), make_socket(hero, wrist)));
+    let child = engine.world_mut().spawn((Transform3D::from_position(Vec3::new(0.0, 1.0, 0.0)), Parent::new(free)));
+
+    // Edge cases: disabled, despawned, out-of-range node, self-socket, cycle, singular scale.
+    let disabled =
+        engine.world_mut().spawn((Transform3D::from_position(Vec3::X * 9.0), BoneSocket { enabled: 0, ..BoneSocket::new(hero, wrist) }));
+    let dead = engine.world_mut().spawn(());
+    engine.world_mut().despawn(dead).unwrap();
+    let bad_target = engine.world_mut().spawn((Transform3D::from_position(Vec3::X * 8.0), BoneSocket::new(dead, wrist)));
+    let bad_node = engine.world_mut().spawn((Transform3D::from_position(Vec3::X * 7.0), BoneSocket::new(hero, 99)));
+    let self_sock = engine.world_mut().spawn((Transform3D::from_position(Vec3::X * 6.0), BoneSocket::default()));
+    engine.world_mut().get::<&mut BoneSocket>(self_sock).unwrap().target = entity_to_bits(self_sock);
+    let cyc_a = engine.world_mut().spawn((handle, Transform3D::from_position(Vec3::X), BoneSocket::default()));
+    let cyc_b = engine.world_mut().spawn((handle, Transform3D::from_position(Vec3::Y), BoneSocket::new(cyc_a, 0)));
+    engine.world_mut().get::<&mut BoneSocket>(cyc_a).unwrap().target = entity_to_bits(cyc_b);
+    let singular = engine
+        .world_mut()
+        .spawn((Transform3D::from_position(Vec3::X * 5.0), BoneSocket { offset_scale: [0.0; 3], ..BoneSocket::new(hero, wrist) }));
+
+    // Exact same frame (`run_frames(1, dt)`): zero 1-frame lag.
+    engine.run_frames(1, 1.0 / 60.0);
+
+    let want_joint = {
+        let assets = engine.resources().get::<Assets3D>().unwrap();
+        let by_id = query_joint_transform(engine.world(), &assets, hero, wrist).unwrap();
+        let by_name = query_joint_transform_by_name(engine.world(), &assets, hero, "wrist").unwrap();
+        assert!(by_id.abs_diff_eq(by_name, 1e-6));
+        assert!(query_joint_transform(engine.world(), &assets, hero, 99).is_none());
+        assert!(query_joint_transform(engine.world(), &assets, dead, wrist).is_none());
+        by_id
+    };
+    let expected = Mat4::from_translation(Vec3::new(2.0, 1.0, -3.0))
+        * skin::arm_joints(0.6, skin::bend(0.5))[2]
+        * Mat4::from_translation(Vec3::new(0.0, 2.0, 0.0));
+    assert!(want_joint.abs_diff_eq(expected, 1e-5), "{want_joint} vs {expected}");
+
+    let want_socket = want_joint * offset;
+    for entity in [parented, free, cross_parented] {
+        let got = engine.world().get::<&GlobalTransform3D>(entity).unwrap().to_mat4();
+        assert!(got.abs_diff_eq(want_socket, 1e-4), "{got} vs {want_socket}");
+    }
+    let child_got = engine.world().get::<&GlobalTransform3D>(child).unwrap().to_mat4();
+    assert!(child_got.abs_diff_eq(want_socket * Mat4::from_translation(Vec3::Y), 1e-4));
+
+    assert_eq!(engine.world().get::<&Transform3D>(disabled).unwrap().position, [9.0, 0.0, 0.0]);
+    assert_eq!(engine.world().get::<&Transform3D>(bad_target).unwrap().position, [8.0, 0.0, 0.0]);
+    assert_eq!(engine.world().get::<&Transform3D>(bad_node).unwrap().position, [7.0, 0.0, 0.0]);
+    assert_eq!(engine.world().get::<&Transform3D>(self_sock).unwrap().position, [6.0, 0.0, 0.0]);
+    assert_eq!(engine.world().get::<&Transform3D>(singular).unwrap().position, [5.0, 0.0, 0.0]);
+    assert!(engine.world().get::<&GlobalTransform3D>(cyc_a).unwrap().to_mat4().is_finite());
+    assert!(engine.world().get::<&GlobalTransform3D>(cyc_b).unwrap().to_mat4().is_finite());
+}
+
+#[test]
+fn bone_sockets_follow_interpolated_previous_transform_3d() {
+    use efeengine_render3d::BoneSocket;
+
+    let mut engine = engine();
+    let handle = engine.resources_mut().get_mut::<Assets3D>().unwrap().add_model(named_character()).unwrap();
+    let wrist = engine.resources().get::<Assets3D>().unwrap().find_joint(handle, "wrist").unwrap();
+
+    let start = Transform3D::from_position(Vec3::ZERO);
+    let end = Transform3D { position: [4.0, 0.0, 0.0], rotation: Quat::from_rotation_y(0.6).to_array(), scale: [1.0; 3] };
+    let root = engine
+        .world_mut()
+        .spawn((Transform3D::from_position(Vec3::ZERO), PreviousTransform3D::new(Transform3D::from_position(Vec3::ZERO))));
+    let hero = engine.world_mut().spawn((
+        handle,
+        start,
+        PreviousTransform3D::new(start).with_snap_distance(10.0),
+        AnimationPlayer { clip: 0, time: 1.0, playing: 0, ..Default::default() },
+    ));
+    let parented = engine.world_mut().spawn((Transform3D::default(), Parent::new(hero), BoneSocket::new(hero, wrist)));
+    let free = engine.world_mut().spawn((Transform3D::default(), BoneSocket::new(hero, wrist)));
+
+    // Step 1: capture baseline in FixedUpdate (at `start`), then move `hero` to `end` in FixedUpdate.
+    engine.add_system(Stage::FixedUpdate, move |cx: &mut Ctx<'_>| {
+        if let Ok(mut t) = cx.world.get::<&mut Transform3D>(hero) {
+            *t = end;
+        }
+        if let Ok(mut t) = cx.world.get::<&mut Transform3D>(root) {
+            t.position = [0.0, 2.0, 0.0];
+        }
+    });
+    // Step 1: advance with dt = 1/480 (8 frames per 60 Hz fixed step) so intermediate frames have
+    // exact fractional `alpha` without triggering another fixed step.
+    let dt = 1.0 / 480.0;
+    // Frame 0 has delta = 0; frame 8 reaches t = 8/480 = 1/60 (1 fixed step, captures previous=start,
+    // sets current=end, parent=None, alpha=0).
+    engine.run_frames(9, dt);
+    // Four more sub-steps advance accumulator to 4/480 => alpha == 0.5!
+    engine.run_frames(4, dt);
+
+    let alpha = engine.time().alpha();
+    assert!((alpha - 0.5).abs() < 1e-4, "expected alpha ~0.5, got {alpha}");
+    let hero_global = engine.world().get::<&GlobalTransform3D>(hero).unwrap().to_mat4();
+    let expected_hero = Mat4::from(interpolate_transform_3d(start, end, alpha).affine());
+    assert!(hero_global.abs_diff_eq(expected_hero, 1e-4), "{hero_global} vs {expected_hero}");
+
+    let wrist_local = skin::arm_joints(0.0, skin::bend(1.0))[2] * Mat4::from_translation(Vec3::new(0.0, 2.0, 0.0));
+    let want_interpolated = hero_global * wrist_local;
+    for entity in [parented, free] {
+        let got = engine.world().get::<&GlobalTransform3D>(entity).unwrap().to_mat4();
+        assert!(got.abs_diff_eq(want_interpolated, 1e-4), "{got} vs {want_interpolated}");
+    }
+    // Verify it is actually interpolated, not sitting at `end`.
+    let raw_world = Mat4::from(end.affine()) * wrist_local;
+    assert!(!engine.world().get::<&GlobalTransform3D>(free).unwrap().to_mat4().abs_diff_eq(raw_world, 1e-2));
+
+    // Reparenting `hero` under `root` invalidates `prev.parent == effective_parent`, so both
+    // `propagate_transforms` and unparented `BoneSocket` must snap to the uninterpolated world pose.
+    engine.world_mut().insert_one(hero, Parent::new(root)).unwrap();
+    engine.run_frames(1, dt);
+    assert!(engine.time().alpha() > 0.5, "alpha={}", engine.time().alpha());
+    let snapped_hero = engine.world().get::<&GlobalTransform3D>(hero).unwrap().to_mat4();
+    let root_y = 2.0 * engine.time().alpha();
+    assert!(snapped_hero.w_axis.truncate().abs_diff_eq(Vec3::new(4.0, root_y, 0.0), 1e-4), "{snapped_hero} (root_y={root_y})");
+    let snapped_want = snapped_hero * wrist_local;
+    for entity in [parented, free] {
+        let got = engine.world().get::<&GlobalTransform3D>(entity).unwrap().to_mat4();
+        assert!(got.abs_diff_eq(snapped_want, 1e-4), "reparent snap mismatch: {got} vs {snapped_want}");
+    }
+
+    // Jumping beyond `snap_distance` (10.0) also snaps both target and unparented socket.
+    engine.world_mut().remove_one::<Parent>(hero).unwrap();
+    {
+        let mut prev = engine.world_mut().get::<&mut PreviousTransform3D>(hero).unwrap();
+        prev.previous = start;
+        prev.valid = true;
+    }
+    engine.world_mut().get::<&mut Transform3D>(hero).unwrap().position = [50.0, 0.0, 0.0];
+    engine.run_frames(1, dt);
+    assert!(engine.time().alpha() > 0.5, "alpha={}", engine.time().alpha());
+    let far_hero = engine.world().get::<&GlobalTransform3D>(hero).unwrap().to_mat4();
+    assert!((far_hero.w_axis.x - 50.0).abs() < 1e-4);
+    for entity in [parented, free] {
+        let got = engine.world().get::<&GlobalTransform3D>(entity).unwrap().to_mat4();
+        assert!(got.abs_diff_eq(far_hero * wrist_local, 1e-4), "snap_distance mismatch: {got}");
+    }
+}
+
+/// Centimetre models are drawn at a hundredth or less: small is not singular.
+#[test]
+fn bone_sockets_follow_tiny_models() {
+    use efeengine_render3d::{BoneSocket, query_joint_transform};
+
+    let mut engine = engine();
+    let handle = engine.resources_mut().get_mut::<Assets3D>().unwrap().add_model(named_character()).unwrap();
+    for scale in [0.01, 0.001] {
+        let pose = Transform3D { scale: [scale; 3], ..Transform3D::from_position(Vec3::new(2.0, 1.0, -3.0)) };
+        let hero = engine.world_mut().spawn((handle, pose));
+        let other = engine.world_mut().spawn((Transform3D { scale: [scale; 3], ..Default::default() },));
+        let free = engine.world_mut().spawn((Transform3D::default(), BoneSocket::new(hero, 2)));
+        let cross = engine.world_mut().spawn((Transform3D::default(), Parent::new(other), BoneSocket::new(hero, 2)));
+        engine.run_frames(1, 1.0 / 60.0);
+        let want = query_joint_transform(engine.world(), &engine.resources().get::<Assets3D>().unwrap(), hero, 2).unwrap();
+        for entity in [free, cross] {
+            let got = Mat4::from(engine.world().get::<&GlobalTransform3D>(entity).unwrap().affine());
+            assert!(got.abs_diff_eq(want, 1e-4), "scale {scale}: {got} vs {want}");
+        }
+    }
 }

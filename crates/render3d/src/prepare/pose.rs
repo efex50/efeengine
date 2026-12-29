@@ -9,7 +9,8 @@ use efeengine_core::hecs::Entity;
 use super::cull::max_stretch;
 use crate::components::AnimationPlayer;
 use crate::contract::{
-    Channel, ChannelValues, Clip, Interpolation, JointGpu, MAX_JOINTS, PALETTE_ALIGN, Palette, Pose, Poses, PublishedModel, Sphere, Trs,
+    AnimationLayer, AnimationLayers, BoneMask, Channel, ChannelValues, Clip, Interpolation, JointGpu, MAX_ANIM_LAYERS, MAX_JOINTS,
+    Mat4Cols, ModelAsset, PALETTE_ALIGN, Palette, Pose, Poses, PublishedModel, Rig, Sphere, Trs,
 };
 
 /// Room for the rounding of weights that sum to 1.
@@ -32,13 +33,104 @@ struct Id {
     clips: Option<[u32; 5]>,
 }
 
-/// Fills a [`Poses`]: `begin`, `add` each entity once, `finish`. Kept between frames, so that
-/// neither allocates once warm.
+/// One active override layer packed for pose-sharing comparison.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct LayerKey {
+    /// Clip, time, blend clip, blend time, blend weight, layer weight.
+    clips: [u32; 6],
+    mask: BoneMask,
+}
+
+/// What makes two layered entities stand exactly alike.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct LayeredId {
+    model: u32,
+    revision: u64,
+    base: Option<[u32; 5]>,
+    layers: [Option<LayerKey>; MAX_ANIM_LAYERS],
+}
+
+fn pack_track(
+    rig: &Rig,
+    clip: u32,
+    time: f32,
+    looping: bool,
+    blend_clip: u32,
+    blend_time: f32,
+    blend: f32,
+    blend_looping: bool,
+) -> Option<[u32; 5]> {
+    let main = rig.clips.get(clip as usize)?;
+    let blend = if blend > 0.0 { blend.min(1.0) } else { 0.0 };
+    let other = rig.clips.get(blend_clip as usize).filter(|_| blend > 0.0);
+    let bits = match other {
+        Some(other) => [blend_clip, clip_time(blend_time, other.duration, blend_looping).to_bits(), blend.to_bits()],
+        None => [0; 3],
+    };
+    Some([clip, clip_time(time, main.duration, looping).to_bits(), bits[0], bits[1], bits[2]])
+}
+
+fn pack_player(rig: &Rig, p: &AnimationPlayer) -> Option<[u32; 5]> {
+    let looping = p.looping != 0;
+    let blend_looping = if p.is_crossfading() { p.blend_looping != 0 } else { looping };
+    pack_track(rig, p.clip, p.time, looping, p.blend_clip, p.blend_time, p.blend, blend_looping)
+}
+
+fn pack_layer(rig: &Rig, l: &AnimationLayer) -> Option<LayerKey> {
+    let weight = if l.weight.is_finite() && l.weight > 0.0 { l.weight.min(1.0) } else { 0.0 };
+    if weight <= 0.0 || l.mask == BoneMask::EMPTY {
+        return None;
+    }
+    let blend_looping = if l.is_crossfading() { l.blend_looping } else { l.looping };
+    let [c, t, bc, bt, b] = pack_track(rig, l.clip, l.time, l.looping, l.blend_clip, l.blend_time, l.blend, blend_looping)?;
+    Some(LayerKey { clips: [c, t, bc, bt, b, weight.to_bits()], mask: l.mask })
+}
+
+fn pack_layers(rig: &Rig, layers: Option<&AnimationLayers>) -> ([Option<LayerKey>; MAX_ANIM_LAYERS], bool) {
+    let mut out = [None; MAX_ANIM_LAYERS];
+    let mut any = false;
+    if let Some(layers) = layers {
+        for (slot, layer) in out.iter_mut().zip(layers.layers.iter().take(MAX_ANIM_LAYERS)) {
+            *slot = pack_layer(rig, layer);
+            any |= slot.is_some();
+        }
+    }
+    (out, any)
+}
+
+/// Evaluates model-space global matrices for `published` under `player` and optional `layers`.
+/// Returns `false` when the model is in its rest pose (caller reads `published.node_globals`), or
+/// `true` after writing all posed node globals into `out`.
+pub(crate) fn evaluate_node_globals(
+    published: &PublishedModel,
+    player: Option<&AnimationPlayer>,
+    layers: Option<&AnimationLayers>,
+    first: &mut Vec<Trs>,
+    second: &mut Vec<Trs>,
+    third: &mut Vec<Trs>,
+    out: &mut Vec<Mat4Cols>,
+) -> bool {
+    let rig = &published.model.rig;
+    let base = player.and_then(|p| pack_player(rig, p));
+    let (packed_layers, has_layer) = pack_layers(rig, layers);
+    if base.is_none() && !has_layer {
+        return false;
+    }
+    out.clear();
+    sample_targets(&published.model, base, &packed_layers, first, second, third);
+    chain_node_globals(&published.model, first, out);
+    true
+}
+
+/// Fills a [`Poses`]: `begin`, `add` (or `add_layered`) each entity once, `finish`. Kept between
+/// frames, so that neither allocates once warm.
 #[derive(Debug, Default)]
 pub struct PoseBuilder {
     shared: HashMap<Id, u32>,
+    shared_layered: HashMap<LayeredId, u32>,
     first: Vec<Trs>,
     second: Vec<Trs>,
+    third: Vec<Trs>,
     /// The joint matrices of one skin at a time, and their spheres.
     matrices: Vec<Mat4>,
     spheres: Vec<(Vec3, f32)>,
@@ -47,6 +139,7 @@ pub struct PoseBuilder {
 impl PoseBuilder {
     pub fn begin(&mut self, out: &mut Poses) {
         self.shared.clear();
+        self.shared_layered.clear();
         out.clear();
     }
 
@@ -54,17 +147,7 @@ impl PoseBuilder {
     /// a model without skins that is not being animated.
     pub fn add(&mut self, out: &mut Poses, entity: Entity, model: u32, published: &PublishedModel, player: Option<&AnimationPlayer>) {
         let rig = &published.model.rig;
-        let played = player.and_then(|p| {
-            let clip = rig.clips.get(p.clip as usize)?;
-            let looping = p.looping != 0;
-            let blend = if p.blend > 0.0 { p.blend.min(1.0) } else { 0.0 };
-            let other = rig.clips.get(p.blend_clip as usize).filter(|_| blend > 0.0);
-            let bits = match other {
-                Some(other) => [p.blend_clip, clip_time(p.blend_time, other.duration, looping).to_bits(), blend.to_bits()],
-                None => [0; 3],
-            };
-            Some([p.clip, clip_time(p.time, clip.duration, looping).to_bits(), bits[0], bits[1], bits[2]])
-        });
+        let played = player.and_then(|p| pack_player(rig, p));
         if played.is_none() && published.skin.skinned_parts == 0 {
             return;
         }
@@ -82,6 +165,41 @@ impl PoseBuilder {
         out.entities.push((entity, pose));
     }
 
+    /// Like [`add`](Self::add), but also applies up to [`MAX_ANIM_LAYERS`] bone-masked override
+    /// layers. When no layer is active, delegates straight to [`add`](Self::add) so unlayered
+    /// entities share poses with zero extra overhead.
+    pub fn add_layered(
+        &mut self,
+        out: &mut Poses,
+        entity: Entity,
+        model: u32,
+        published: &PublishedModel,
+        player: Option<&AnimationPlayer>,
+        layers: Option<&AnimationLayers>,
+    ) {
+        let rig = &published.model.rig;
+        let (packed_layers, has_layer) = pack_layers(rig, layers);
+        if !has_layer {
+            self.add(out, entity, model, published, player);
+            return;
+        }
+        let base = player.and_then(|p| pack_player(rig, p));
+        let id = LayeredId { model, revision: published.revision, base, layers: packed_layers };
+        let pose = match self.shared_layered.get(&id) {
+            Some(&pose) => pose,
+            None => {
+                let pose = out.poses.len() as u32;
+                sample_targets(&published.model, base, &packed_layers, &mut self.first, &mut self.second, &mut self.third);
+                let nodes = Some(chain_node_globals(&published.model, &self.first, &mut out.node_globals));
+                let built = self.finish_pose(out, model, published, nodes);
+                out.poses.push(built);
+                self.shared_layered.insert(id, pose);
+                pose
+            }
+        };
+        out.entities.push((entity, pose));
+    }
+
     pub fn finish(&mut self, out: &mut Poses) {
         out.entities.sort_unstable_by_key(|(e, _)| e.id());
         // a binding covers MAX_JOINTS from any palette's start
@@ -91,46 +209,20 @@ impl PoseBuilder {
     }
 
     fn build(&mut self, out: &mut Poses, id: Id, published: &PublishedModel) -> Pose {
-        let model = &published.model;
-        let nodes = id.clips.map(|[clip, time, other, other_time, blend]| {
-            let rest = || model.rig.targets.iter().map(|t| t.rest);
-            self.first.clear();
-            self.first.extend(rest());
-            if let Some(clip) = model.rig.clips.get(clip as usize) {
-                sample(clip, f32::from_bits(time), &mut self.first);
-            }
-            let blend = f32::from_bits(blend);
-            if let Some(clip) = model.rig.clips.get(other as usize).filter(|_| blend > 0.0) {
-                self.second.clear();
-                self.second.extend(rest());
-                sample(clip, f32::from_bits(other_time), &mut self.second);
-                for (a, b) in self.first.iter_mut().zip(&self.second) {
-                    mix(a, b, blend);
-                }
-            }
-            let start = out.node_globals.len();
-            out.node_globals.extend(model.nodes.iter().map(|n| n.local));
-            let locals = &mut out.node_globals[start..];
-            for (target, trs) in model.rig.targets.iter().zip(&self.first) {
-                if let Some(local) = locals.get_mut(target.node as usize) {
-                    *local = trs.matrix().to_cols_array_2d();
-                }
-            }
-            // a parent comes before its children
-            for (i, node) in model.nodes.iter().enumerate() {
-                if let Some(parent) = node.parent.map(|p| p as usize).filter(|&p| p < i) {
-                    let global = Mat4::from_cols_array_2d(&locals[parent]) * Mat4::from_cols_array_2d(&locals[i]);
-                    locals[i] = global.to_cols_array_2d();
-                }
-            }
-            start as u32
+        let nodes = id.clips.map(|clips| {
+            sample_targets(&published.model, Some(clips), &[None; MAX_ANIM_LAYERS], &mut self.first, &mut self.second, &mut self.third);
+            chain_node_globals(&published.model, &self.first, &mut out.node_globals)
         });
+        self.finish_pose(out, id.model, published, nodes)
+    }
 
+    fn finish_pose(&mut self, out: &mut Poses, model_id: u32, published: &PublishedModel, nodes: Option<u32>) -> Pose {
+        let model = &published.model;
         let skins = out.skins.len() as u32;
         let bounds = out.bounds.len() as u32;
         out.bounds.resize(out.bounds.len() + published.skin.skinned_parts as usize, Sphere::default());
         if published.skin.skinned_parts == 0 {
-            return Pose { model: id.model, revision: id.revision, nodes, skins, bounds };
+            return Pose { model: model_id, revision: published.revision, nodes, skins, bounds };
         }
         for (skin_index, skin) in model.rig.skins.iter().enumerate() {
             let globals = match nodes {
@@ -157,7 +249,7 @@ impl PoseBuilder {
                 }
             }
         }
-        Pose { model: id.model, revision: id.revision, nodes, skins, bounds }
+        Pose { model: model_id, revision: published.revision, nodes, skins, bounds }
     }
 
     /// Around every joint's vertices as that joint moves them. A skinned vertex is a weighted mean
@@ -182,6 +274,75 @@ impl PoseBuilder {
 }
 
 /// Set what the clip's channels move, at `time`.
+fn sample_targets(
+    model: &ModelAsset,
+    base: Option<[u32; 5]>,
+    layers: &[Option<LayerKey>; MAX_ANIM_LAYERS],
+    first: &mut Vec<Trs>,
+    second: &mut Vec<Trs>,
+    third: &mut Vec<Trs>,
+) {
+    let rest = || model.rig.targets.iter().map(|t| t.rest);
+    first.clear();
+    first.extend(rest());
+    if let Some([clip, time, other, other_time, blend]) = base {
+        if let Some(clip) = model.rig.clips.get(clip as usize) {
+            sample(clip, f32::from_bits(time), first);
+        }
+        let blend = f32::from_bits(blend);
+        if let Some(clip) = model.rig.clips.get(other as usize).filter(|_| blend > 0.0) {
+            second.clear();
+            second.extend(rest());
+            sample(clip, f32::from_bits(other_time), second);
+            for (a, b) in first.iter_mut().zip(second.iter()) {
+                mix(a, b, blend);
+            }
+        }
+    }
+    for layer in layers.iter().flatten() {
+        let [clip, time, other, other_time, blend, weight] = layer.clips;
+        second.clear();
+        second.extend(rest());
+        if let Some(clip) = model.rig.clips.get(clip as usize) {
+            sample(clip, f32::from_bits(time), second);
+        }
+        let blend = f32::from_bits(blend);
+        if let Some(clip) = model.rig.clips.get(other as usize).filter(|_| blend > 0.0) {
+            third.clear();
+            third.extend(rest());
+            sample(clip, f32::from_bits(other_time), third);
+            for (a, b) in second.iter_mut().zip(third.iter()) {
+                mix(a, b, blend);
+            }
+        }
+        let weight = f32::from_bits(weight);
+        for ((target, base_trs), layer_trs) in model.rig.targets.iter().zip(first.iter_mut()).zip(second.iter()) {
+            if layer.mask.contains(target.node) {
+                mix(base_trs, layer_trs, weight);
+            }
+        }
+    }
+}
+
+fn chain_node_globals(model: &ModelAsset, targets: &[Trs], out: &mut Vec<Mat4Cols>) -> u32 {
+    let start = out.len();
+    out.extend(model.nodes.iter().map(|n| n.local));
+    let locals = &mut out[start..];
+    for (target, trs) in model.rig.targets.iter().zip(targets) {
+        if let Some(local) = locals.get_mut(target.node as usize) {
+            *local = trs.matrix().to_cols_array_2d();
+        }
+    }
+    // a parent comes before its children
+    for (i, node) in model.nodes.iter().enumerate() {
+        if let Some(parent) = node.parent.map(|p| p as usize).filter(|&p| p < i) {
+            let global = Mat4::from_cols_array_2d(&locals[parent]) * Mat4::from_cols_array_2d(&locals[i]);
+            locals[i] = global.to_cols_array_2d();
+        }
+    }
+    start as u32
+}
+
 fn sample(clip: &Clip, time: f32, targets: &mut [Trs]) {
     for channel in &clip.channels {
         let Some(trs) = targets.get_mut(channel.target as usize) else { continue };

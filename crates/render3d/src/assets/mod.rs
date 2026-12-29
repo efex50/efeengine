@@ -5,6 +5,7 @@
 //! immutable; a failed replacement keeps the previous one. Removing cancels pending work.
 
 mod loading;
+mod rig_query;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};

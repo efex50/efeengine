@@ -7,6 +7,7 @@ use super::limits::{Result, invalid};
 use crate::contract::{Location, ModelNode};
 
 const MAX_ENTRY: f32 = 1e12;
+pub(super) const NAME_CHARS: usize = 128;
 
 fn bounded(m: &Mat4) -> bool {
     m.to_cols_array().iter().all(|v| v.is_finite() && v.abs() <= MAX_ENTRY)

@@ -250,6 +250,7 @@ pub fn model() -> ModelAsset {
     ModelAsset {
         geometries,
         nodes,
+        node_names: Vec::new(),
         parts: (0..meshes).map(|i| ModelPart { node: i, geometry: i, material: i }).collect(),
         materials: vec![
             cloth([0.12, 0.55, 0.14], 0.8),

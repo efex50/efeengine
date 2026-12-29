@@ -21,6 +21,7 @@ fn model_of(geom: Geometry, material: MaterialAsset, images: Vec<Arc<Image>>) ->
     ModelAsset {
         geometries: vec![geom],
         nodes: vec![ModelNode { parent: None, local: Mat4::IDENTITY.to_cols_array_2d() }],
+        node_names: Vec::new(),
         parts: vec![ModelPart { node: 0, geometry: 0, material: 0 }],
         materials: vec![material],
         images,
@@ -356,6 +357,7 @@ fn add_model_generates_tangents_only_when_needed_and_never_replaces_explicit() {
             ModelNode { parent: None, local: Mat4::IDENTITY.to_cols_array_2d() },
             ModelNode { parent: None, local: Mat4::IDENTITY.to_cols_array_2d() },
         ],
+        node_names: Vec::new(),
         parts: vec![ModelPart { node: 0, geometry: 0, material: 0 }, ModelPart { node: 1, geometry: 1, material: 0 }],
         materials: vec![normal_material()],
         images: vec![img],

@@ -21,6 +21,7 @@ use crate::contract::{Batch, InstanceGpu, MAX_LIGHTS, PrepareError, PreparedView
 use crate::contract::{LightKind, PreparedShadow};
 
 pub use cull::Frustum;
+pub(crate) use pose::evaluate_node_globals;
 pub use pose::{PoseBuilder, clip_time};
 
 /// Larger shadow maps are not made, whatever the settings say.

@@ -96,6 +96,8 @@ gpu_tests!(
     skin::normals_follow_uneven_joint_scales,
     #[cfg(all(feature = "skinning", feature = "shadows"))]
     skin::the_shadow_bends_with_the_arm,
+    #[cfg(feature = "skinning")]
+    skin::socketed_cube_follows_the_arm_tip,
     #[cfg(feature = "sky")]
     sky::six_faces,
     #[cfg(feature = "sky")]
