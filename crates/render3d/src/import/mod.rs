@@ -12,8 +12,13 @@ mod check;
 mod images;
 mod limits;
 mod materials;
+mod model;
 mod nodes;
 mod rig;
+mod tangents;
+
+pub use model::validate_model;
+pub use tangents::generate_tangents;
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -166,7 +171,7 @@ fn open(bytes: &[u8], limits: &ImportLimits) -> Result<State> {
 fn assemble(state: &mut State, bin: &[u8], limits: &ImportLimits) -> Result<Assembled> {
     let nodes = nodes::nodes(&state.document, &state.plan.nodes)?;
     let mut materials = materials::materials(&state.document, &mut state.warnings)?;
-    let geometry_materials = assign_materials(&mut materials, &state.decoded, &state.plan, &mut state.warnings);
+    let geometry_materials = assign_materials(&mut materials, &mut state.decoded, &state.plan, &mut state.warnings)?;
 
     let mut parts = Vec::with_capacity(state.plan.parts);
     for (node, planned) in state.plan.nodes.iter().enumerate() {
@@ -184,29 +189,53 @@ fn assemble(state: &mut State, bin: &[u8], limits: &ImportLimits) -> Result<Asse
     Ok(Assembled { nodes, parts, materials, images, decoded: Vec::new(), decoding: None, rig })
 }
 
-/// The material of every geometry. Appends the default material if one is missing, and takes the
-/// normal map away from geometry without tangents (in place, or in a copy when the material is
-/// also used with tangents).
-fn assign_materials(materials: &mut Vec<MaterialAsset>, decoded: &[Decoded], plan: &Plan, warnings: &mut Warnings) -> Vec<u32> {
+/// The material of every geometry. Appends the default material if one is missing, computes
+/// tangents for normal-mapped geometries that have UVs and normals but no explicit tangents, and
+/// takes the normal map away from any geometry that still has no usable tangents (in place, or in
+/// a copy when the material is also used with tangents).
+fn assign_materials(materials: &mut Vec<MaterialAsset>, decoded: &mut [Decoded], plan: &Plan, warnings: &mut Warnings) -> Result<Vec<u32>> {
     let file = materials.len();
     if decoded.iter().any(|d| d.material.is_none()) {
         materials.push(MaterialAsset::default());
     }
     let mut out: Vec<usize> = decoded.iter().map(|d| d.material.unwrap_or(file)).collect();
 
+    for ((d, &m), wanted) in decoded.iter_mut().zip(&out).zip(&plan.primitives) {
+        if d.tangents || !d.uvs || materials.get(m).is_none_or(|mat| mat.normal_image.is_none()) {
+            continue;
+        }
+        let at = Location::Primitive { mesh: wanted.mesh, primitive: wanted.index };
+        d.tangents = tangents::try_generate_tangents(&mut d.geometry.vertices, &d.geometry.indices, at)?;
+    }
+
+    let has_tangents: Vec<bool> = decoded.iter().map(|d| d.tangents).collect();
+    let locations: Vec<Location> = plan.primitives.iter().map(|p| Location::Primitive { mesh: p.mesh, primitive: p.index }).collect();
+    strip_normal_maps(materials, &mut out, &has_tangents, &locations, warnings);
+    Ok(out.into_iter().map(|m| m as u32).collect())
+}
+
+/// Remove the normal map from materials used by entries without tangents (copying the material
+/// when another entry uses it with tangents) and emit [`ImportWarningKind::MissingTangents`].
+fn strip_normal_maps(
+    materials: &mut Vec<MaterialAsset>,
+    uses: &mut [usize],
+    has_tangents: &[bool],
+    locations: &[Location],
+    warnings: &mut Warnings,
+) {
     let mut with_tangents = vec![false; materials.len()];
-    for (d, &m) in decoded.iter().zip(&out) {
+    for (&m, &tangents) in uses.iter().zip(has_tangents) {
         if let Some(t) = with_tangents.get_mut(m) {
-            *t |= d.tangents;
+            *t |= tangents;
         }
     }
     let mut copies: Vec<Option<usize>> = vec![None; materials.len()];
-    for ((d, m), wanted) in decoded.iter().zip(out.iter_mut()).zip(&plan.primitives) {
+    for ((m, &tangents), &at) in uses.iter_mut().zip(has_tangents).zip(locations) {
         let original = *m;
-        if d.tangents || materials.get(original).is_none_or(|m| m.normal_image.is_none()) {
+        if tangents || materials.get(original).is_none_or(|m| m.normal_image.is_none()) {
             continue;
         }
-        warnings.add(Location::Primitive { mesh: wanted.mesh, primitive: wanted.index }, ImportWarningKind::MissingTangents);
+        warnings.add(at, ImportWarningKind::MissingTangents);
         if with_tangents.get(original) == Some(&true)
             && let Some(copy) = copies.get_mut(original)
         {
@@ -219,12 +248,9 @@ fn assign_materials(materials: &mut Vec<MaterialAsset>, decoded: &[Decoded], pla
         }
     }
     // materials that no geometry with tangents uses lose the map themselves
-    for (&m, d) in out.iter().zip(decoded) {
-        if !d.tangents
-            && let Some(material) = materials.get_mut(m)
-        {
+    for (&m, &tangents) in uses.iter().zip(has_tangents) {
+        if !tangents && let Some(material) = materials.get_mut(m) {
             (material.normal_image, material.normal_scale) = (None, 1.0);
         }
     }
-    out.into_iter().map(|m| m as u32).collect()
 }

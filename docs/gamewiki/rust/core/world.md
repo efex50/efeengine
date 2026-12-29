@@ -54,6 +54,7 @@ The items of a query hold `Entity` only when you ask for it. In a system use `ct
 | `GlobalTransform` | computed, read-only: `position()`, `rotation()`, `affine()` |
 | `Velocity` | `linear`, `angular` per second; applied to `Transform` in `FixedUpdate` |
 | `Transform3D`, `GlobalTransform3D` | the 3D pair |
+| `PreviousTransform3D` | opt-in `FixedUpdate` render interpolation for `Transform3D` (blends into `GlobalTransform3D` via `interpolate_transform_3d` and `Time::alpha`; call `.teleport()` or set `snap_distance` to snap) |
 | `Parent` | `Parent::new(entity)`; `entity()` |
 | `Children` | computed: `entities()`, `iter()`, `len()` |
 | `Name` | `Name::new("boss")`; saved in scenes |

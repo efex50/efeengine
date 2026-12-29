@@ -133,7 +133,7 @@ fn spawn_blue_occluder(e: &mut Engine, pos: Vec3, scale: f32) {
         parts: vec![ModelPart { node: 0, geometry: 0, material: 0 }],
         ..ModelAsset::default()
     };
-    let mesh = e.resources_mut().get_mut::<Assets3D>().expect("Assets3D").add_glb(&fixtures::write_glb(&model)).expect("cube glb");
+    let mesh = e.resources_mut().get_mut::<Assets3D>().expect("Assets3D").add_model(model).expect("cube model");
     let mut tr = Transform3D::from_position(pos);
     tr.scale = [scale; 3];
     e.world_mut().spawn((mesh, tr));

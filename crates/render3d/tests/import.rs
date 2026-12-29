@@ -146,12 +146,13 @@ fn samplers_and_material_flags() {
 }
 
 #[test]
-fn a_normal_map_is_removed_from_geometry_without_tangents() {
-    // the cube and the sphere share material 0, and only the cube keeps its tangents
+fn a_normal_map_is_removed_from_geometry_without_uvs_or_tangents() {
+    // the cube and the sphere share material 0, and the sphere has neither UVs nor tangents
     let mut glb = Glb::test();
     glb.set("/materials/0", "normalTexture", json!({ "index": 0, "scale": 0.5 }));
     glb.set("/meshes/1/primitives/0", "material", json!(0));
     glb.remove("/meshes/1/primitives/0/attributes", "TANGENT");
+    glb.remove("/meshes/1/primitives/0/attributes", "TEXCOORD_0");
     let imported = import(&glb);
     let model = &imported.model;
     assert!(warned(&imported, &ImportWarningKind::MissingTangents));
@@ -162,11 +163,55 @@ fn a_normal_map_is_removed_from_geometry_without_tangents() {
     assert!(without.normal_image.is_none() && without.normal_scale == 1.0);
     assert_eq!(without.base_image, with.base_image);
 
-    // no user has tangents: the material itself loses the map, and nothing is copied
+    // no user has tangents or UVs: the material itself loses the map, and nothing is copied
     glb.remove("/meshes/0/primitives/0/attributes", "TANGENT");
+    glb.remove("/meshes/0/primitives/0/attributes", "TEXCOORD_0");
     let model = import(&glb).model;
     assert_eq!(model.materials.len(), 2);
     assert!(model.materials.iter().all(|m| m.normal_image.is_none()));
+}
+
+#[test]
+fn imported_normal_mapped_mesh_generates_tangents_and_keeps_explicit_ones() {
+    use efeengine_core::glam::Vec3;
+
+    let mut glb = Glb::test();
+    glb.set("/materials/0", "normalTexture", json!({ "index": 0, "scale": 0.5 }));
+    glb.set("/meshes/1/primitives/0", "material", json!(0));
+    glb.remove("/meshes/1/primitives/0/attributes", "TANGENT");
+
+    // Put a distinctive explicit tangent on vertex 0 of the cube to verify it is never replaced.
+    let explicit = [0.0f32, 1.0, 0.0, -1.0];
+    let cube_accessor = glb.json["meshes"][0]["primitives"][0]["attributes"]["TANGENT"].as_u64().unwrap() as usize;
+    let view_idx = glb.json["accessors"][cube_accessor]["bufferView"].as_u64().unwrap() as usize;
+    let offset = glb.json["bufferViews"][view_idx]["byteOffset"].as_u64().unwrap() as usize;
+    for (i, f) in explicit.iter().enumerate() {
+        glb.bin[offset + i * 4..offset + (i + 1) * 4].copy_from_slice(&f.to_le_bytes());
+    }
+
+    let imported = import(&glb);
+    let model = &imported.model;
+    assert!(!warned(&imported, &ImportWarningKind::MissingTangents), "warnings: {:?}", imported.warnings);
+    assert_eq!(model.materials.len(), 2, "normal map stays on shared material");
+    assert!(model.materials[0].normal_image.is_some());
+    assert_eq!(model.materials[0].normal_scale, 0.5);
+    assert_eq!(model.geometries[0].vertices[0].tangent, explicit, "explicit tangent must not be replaced");
+
+    // The sphere got valid unit orthogonal tangents with finite handedness.
+    for v in &model.geometries[1].vertices {
+        let t = Vec3::new(v.tangent[0], v.tangent[1], v.tangent[2]);
+        let n = Vec3::from_array(v.normal);
+        assert!(t.is_finite() && (t.length() - 1.0).abs() < 1e-4, "{v:?}");
+        assert!(t.dot(n).abs() < 1e-4, "{v:?}");
+        assert!(v.tangent[3] == 1.0 || v.tangent[3] == -1.0, "{v:?}");
+    }
+    // Check an equatorial vertex matches fixtures::sphere() (+U tangent, w = +1).
+    let expected_sphere = fixtures::sphere(16, 8);
+    let eq = (4 * 17 + 2) as usize;
+    let got_t = Vec3::from_slice(&model.geometries[1].vertices[eq].tangent);
+    let exp_t = Vec3::from_slice(&expected_sphere.vertices[eq].tangent);
+    assert!(got_t.abs_diff_eq(exp_t, 1e-2), "got {got_t:?}, expected {exp_t:?}");
+    assert_eq!(model.geometries[1].vertices[eq].tangent[3], 1.0);
 }
 
 #[test]

@@ -1,5 +1,5 @@
-//! The models and textures, made in code and encoded to GLB so that they go through the same
-//! importer as any other model.
+//! The models and textures, made in code and added through `Assets3D::add_model` (which runs the
+//! same checks and limits as the GLB importer).
 
 use std::sync::Arc;
 

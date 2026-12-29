@@ -7,7 +7,10 @@
 pub use crate::engine::{
     Engine,
     commands::Commands,
-    components::{Children, EditorId, EditorOnly, GlobalTransform, GlobalTransform3D, Name, Parent, Transform, Transform3D, Velocity},
+    components::{
+        Children, EditorId, EditorOnly, GlobalTransform, GlobalTransform3D, Name, Parent, PreviousTransform3D, Transform, Transform3D,
+        Velocity, interpolate_transform_3d,
+    },
     config::{EngineConfig, Threads},
     events::Events,
     input::{InputState, Key, KeyCode, MouseButton},

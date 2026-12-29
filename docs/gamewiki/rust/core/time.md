@@ -40,7 +40,7 @@ fn main() {
 | `fixed_delta()` | the fixed step |
 | `elapsed()` | `f64`, sum of the deltas since the first frame |
 | `frame()` | 0 in the first frame |
-| `alpha()` | 0..1, how far into the next fixed step: for interpolating |
+| `alpha()` | 0..1, how far into the next fixed step: used by `PreviousTransform3D` / `interpolate_transform_3d` |
 
 There is no timer type: count down in a component or resource as above.
 

@@ -129,7 +129,15 @@ impl Engine {
         schedule.add(Stage::PreUpdate, Box::new(scripting::script_reload), "script_reload").order(order::INPUT + 20);
         // The script system runs first in `Update`; game systems added later run after it.
         schedule.add(Stage::Update, Box::new(scripting::script_system), "script_system").order(order::SCRIPTS);
-        // Built-in systems: motion, hierarchy, render extract.
+        // Built-in systems: interpolation baseline, motion, hierarchy, render extract.
+        schedule
+            .add_par(
+                Stage::FixedUpdate,
+                transform::capture_previous_3d_access(),
+                Box::new(transform::capture_previous_transforms_3d),
+                "capture_previous_transforms_3d",
+            )
+            .order(order::INPUT);
         schedule
             .add_par(Stage::FixedUpdate, transform::velocity_access(), Box::new(transform::velocity_system), transform::VELOCITY_SYSTEM)
             .order(order::PHYSICS - 1);

@@ -82,11 +82,14 @@ The visible world area is `window pixels / zoom`, centred on the camera. On a Hi
 
 ## Screen and world positions
 
-There is no helper function. Use the matrix of the camera in the last built frame.
-`InputState::mouse_pos` is in physical pixels, origin top left.
+Use the methods on `CameraView` from the last built frame (`InputState::mouse_pos` is in physical
+pixels, origin top left):
+
+- 2D: `world_to_screen_2d(Vec2) -> Option<Vec2>` and `screen_to_world_2d(Vec2) -> Option<Vec2>`
+- 3D: `world_to_screen_3d(Vec3) -> Option<Vec2>` (`None` on or behind the camera) and
+  `screen_ray(Vec2) -> Option<Ray>` (`origin`, unit `direction`, `.at(t)`)
 
 ```rust,no_run
-use efeengine_core::math::{Mat4, Vec3};
 use efeengine_core::prelude::*;
 use efeengine_core::render::RenderFrame;
 
@@ -94,15 +97,9 @@ use efeengine_core::render::RenderFrame;
 fn convert(cx: &Ctx<'_>) -> Option<(Vec2, Vec2)> {
     let frame = cx.resources.get::<RenderFrame>()?;
     let cam = frame.d2.camera.as_ref()?;
-    let matrix = Mat4::from_cols_array_2d(&cam.view_projection);
-    let size = vec2(cam.viewport.0 as f32, cam.viewport.1 as f32);
-
     let (mx, my) = cx.input.mouse_pos()?;
-    let ndc = Vec3::new(mx / size.x * 2.0 - 1.0, 1.0 - my / size.y * 2.0, 0.0);
-    let world = matrix.inverse().project_point3(ndc).truncate();
-
-    let p = matrix.project_point3(Vec3::ZERO);
-    let screen = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5) * size;
+    let world = cam.screen_to_world_2d(vec2(mx, my))?;
+    let screen = cam.world_to_screen_2d(Vec2::ZERO)?;
     Some((world, screen))
 }
 
@@ -115,8 +112,9 @@ fn main() {
 }
 ```
 
-The frame is built after `Update`, so in `Update` this is last frame's camera. `viewport` is 0 in a
-headless engine that had no resize event.
+The frame is built after `Update`, so in `Update` this is last frame's camera. All four methods
+return `None` when `viewport` is 0 (a headless engine that had no resize event), on non-finite
+inputs, or on a singular camera matrix.
 
 Full signatures: [components](../../reference/rust/core/components.md),
 [render](../../reference/rust/core/render.md). Also: [textures.md](textures.md),

@@ -13,7 +13,7 @@ mod sky;
 
 use efeengine_core::prelude::*;
 use efeengine_render3d::contract::{MaterialAsset, ModelAsset, ModelNode, ModelPart, Sampler, TextureRef, Wrap};
-use efeengine_render3d::{Assets3D, ShadowCaster, fixtures};
+use efeengine_render3d::{Assets3D, ShadowCaster};
 
 /// The player's clips.
 pub const PLAYER_IDLE: u32 = 0;
@@ -43,23 +43,22 @@ pub struct Look {
 /// its shadow) and set the sky, ambient light and shadow settings. Needs `Render3DPlugin`.
 pub fn install(engine: &mut Engine) -> Look {
     let look = Look {
-        player: add(engine, "player", &hero::model()),
-        enemy: add(engine, "enemy", &beast::model()),
-        coin: add(engine, "coin", &items::coin()),
-        spark: add(engine, "spark", &items::spark()),
+        player: add(engine, "player", hero::model()),
+        enemy: add(engine, "enemy", beast::model()),
+        coin: add(engine, "coin", items::coin()),
+        spark: add(engine, "spark", items::spark()),
     };
-    scenery(engine, "ground", &ground::model(), false);
-    scenery(engine, "props", &static_model(props::mesh(), matte()), true);
-    scenery(engine, "decor", &static_model(decor::mesh(), matte()), false);
+    scenery(engine, "ground", ground::model(), false);
+    scenery(engine, "props", static_model(props::mesh(), matte()), true);
+    scenery(engine, "decor", static_model(decor::mesh(), matte()), false);
     sky::install(engine);
     look
 }
 
-/// Through the GLB importer, like any model file.
-fn add(engine: &mut Engine, name: &str, model: &ModelAsset) -> MeshHandle {
-    let glb = fixtures::write_glb(model);
+/// Validated and published directly without encoding to GLB.
+fn add(engine: &mut Engine, name: &str, model: ModelAsset) -> MeshHandle {
     let added = match engine.resources_mut().get_mut::<Assets3D>() {
-        Some(assets) => assets.add_glb(&glb).map_err(|e| e.to_string()),
+        Some(assets) => assets.add_model(model).map_err(|e| e.to_string()),
         None => Err("no Render3DPlugin".to_string()),
     };
     added.unwrap_or_else(|error| {
@@ -68,7 +67,7 @@ fn add(engine: &mut Engine, name: &str, model: &ModelAsset) -> MeshHandle {
     })
 }
 
-fn scenery(engine: &mut Engine, name: &str, model: &ModelAsset, casts: bool) {
+fn scenery(engine: &mut Engine, name: &str, model: ModelAsset, casts: bool) {
     let mesh = add(engine, name, model);
     engine.world_mut().spawn((mesh, Transform3D::default(), ShadowCaster { enabled: u32::from(casts) }));
 }

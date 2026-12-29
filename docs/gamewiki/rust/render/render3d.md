@@ -10,21 +10,21 @@ use efeengine_core::prelude::*;
 use efeengine_render3d::contract::{MaterialAsset, ModelAsset, ModelNode, ModelPart};
 use efeengine_render3d::{Assets3D, DirectionalLight, Render3DPlugin, fixtures};
 
-/// A red cube built in code, encoded as GLB and imported like a file.
-fn cube_glb() -> Vec<u8> {
+/// A red cube built in code.
+fn cube_model() -> ModelAsset {
     let red = MaterialAsset {
         base_color: [0.8, 0.1, 0.1, 1.0],
         metallic: 0.0,
         roughness: 0.6,
         ..MaterialAsset::default()
     };
-    fixtures::write_glb(&ModelAsset {
+    ModelAsset {
         geometries: vec![fixtures::cube()],
         nodes: vec![ModelNode { parent: None, local: Mat4::IDENTITY.to_cols_array_2d() }],
         parts: vec![ModelPart { node: 0, geometry: 0, material: 0 }],
         materials: vec![red],
         ..ModelAsset::default()
-    })
+    }
 }
 
 fn main() {
@@ -32,7 +32,7 @@ fn main() {
     engine.add_plugin(Render3DPlugin::default()).expect("render3d");
 
     let assets = engine.resources_mut().get_mut::<Assets3D>().expect("added by the plugin");
-    let cube = assets.add_glb(&cube_glb()).expect("valid model");
+    let cube = assets.add_model(cube_model()).expect("valid model");
 
     let world = engine.world_mut();
     world.spawn((cube, Transform3D::default()));
@@ -52,6 +52,7 @@ fn main() {
 | `Assets3D` call | Does |
 |---|---|
 | `add_glb(bytes)` | import now (use `include_bytes!`); returns `MeshHandle` |
+| `add_model(ModelAsset)` | validate and add a model built in code (same checks and limits as `add_glb`); returns `MeshHandle` |
 | `request_glb(store, key)` | stream from an `AssetStore` over later frames |
 | `replace_glb(handle, bytes)` | new revision; keeps the old one on error |
 | `remove(handle)` | drop the model |
@@ -62,18 +63,22 @@ fn main() {
 | `set_limits(ImportLimits::untrusted())` | call before loading files from players or mods |
 
 From code: fill a `ModelAsset` (geometries of `Vertex { position, normal, uv, tangent }`,
-counter-clockwise indices, nodes with parents first, parts, materials, images) and turn it into
-bytes with `fixtures::write_glb`. There is no `add_model`. `fixtures` is hidden from rustdoc and
-panics on what it cannot express; set `bounds: Sphere::of(&vertices)`. `fixtures::cube()` and
-`fixtures::sphere(segments, rings)` are ready geometry. Big example: `examples/coin_dash_3d/src/look`.
+counter-clockwise indices, nodes with parents first, parts, materials, images) and pass it to
+`Assets3D::add_model`. It runs the same checks and limits as `add_glb` and computes `bounds`
+automatically. `fixtures::cube()` and `fixtures::sphere(segments, rings)` are ready geometry
+(`fixtures` is hidden from rustdoc). Big example: `examples/coin_dash_3d/src/look`.
 
 The importer rejects alpha-blended materials (only opaque and alpha mask are drawn) and ignores
-emissive maps and second UV sets. A normal map needs tangents.
+emissive maps and second UV sets. When a normal-mapped mesh has UVs and normals but no explicit
+tangents, tangents are generated automatically (explicit tangents are never replaced); you can also
+call `efeengine_render3d::generate_tangents` directly. A normal map on a mesh without usable UVs or
+with all-degenerate UVs is stripped with a warning.
 
 ## Entities
 
 - `MeshHandle` + `Transform3D` (`position`, `rotation` quaternion xyzw, `scale`; `set_rotation`).
-  `Parent` works. Read world poses from `GlobalTransform3D`.
+  `Parent` works. Read world poses from `GlobalTransform3D`. Add `PreviousTransform3D` for smooth
+  `FixedUpdate` interpolation (uses `interpolate_transform_3d` and `Time::alpha`).
 - `Visibility` hides meshes and lights. `ShadowCaster { enabled: 0 }` stops a mesh casting.
 - `MaterialHandle` overrides all materials of that entity.
 - `MeshHandle { id: 0 }` draws nothing.
