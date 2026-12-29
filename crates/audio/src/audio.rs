@@ -9,7 +9,7 @@ use std::{
 };
 
 use efeengine_core::ecs::WindowActivity;
-use efeengine_core::prelude::Vec2;
+use efeengine_core::prelude::{Vec2, Vec3};
 
 use crate::{
     commands::AudioCommand,
@@ -18,8 +18,23 @@ use crate::{
     mixer::VoicePositions,
     ring::RingStats,
     spatial::{ListenerPose, Source, Spatial, SpatialState, spatial_mix},
+    spatial3d::{ListenerPose3D, Source3D, Spatial3D, SpatialState3D, spatial_mix_3d},
     types::{BackgroundPolicy, Bus, ClipHandle, PlayParams, Tag, VoiceId},
 };
+
+/// 2D and 3D listener poses and tracked positional voices (kept under one mutex so switching
+/// between 2D/3D and enforcing [`MAX_SPATIAL_SOURCES`] are atomic).
+#[derive(Default)]
+struct AudioSpatial {
+    d2: SpatialState,
+    d3: SpatialState3D,
+}
+
+impl AudioSpatial {
+    fn total_sources(&self) -> usize {
+        self.d2.sources.len() + self.d3.sources.len()
+    }
+}
 
 /// Resource; all methods take `&self` so any system can use `cx.resources.get::<Audio>()`.
 pub struct Audio {
@@ -30,7 +45,7 @@ pub struct Audio {
     sample_rate: u32,
     activity: AtomicU8,
     /// Listener and positional voices (game thread only; the mutex is never contended).
-    spatial: Mutex<SpatialState>,
+    spatial: Mutex<AudioSpatial>,
     /// The kind of effect each bus was last given, so a repeated `set_bus_effect` of the same kind
     /// sends only parameters (no new delay lines).
     effect_kinds: Mutex<HashMap<Bus, EffectKind>>,
@@ -184,33 +199,33 @@ impl Audio {
         }
         let pose = ListenerPose { position, rotation };
         let mut st = lock(&self.spatial);
-        if st.listener == Some(pose) {
+        if st.d2.listener == Some(pose) {
             return;
         }
-        st.listener = Some(pose);
-        self.refresh(&mut st);
+        st.d2.listener = Some(pose);
+        self.refresh(&mut st.d2);
     }
 
     /// No listener: positional voices go back to centre and full gain.
     pub fn clear_listener(&self) {
         let mut st = lock(&self.spatial);
-        if st.listener.take().is_some() {
-            self.refresh(&mut st);
+        if st.d2.listener.take().is_some() {
+            self.refresh(&mut st.d2);
         }
     }
 
     pub fn listener(&self) -> Option<ListenerPose> {
-        lock(&self.spatial).listener
+        lock(&self.spatial).d2.listener
     }
 
     /// The distance model [`set_voice_position`](Self::set_voice_position) uses (and so scripts).
     pub fn set_default_spatial(&self, spatial: Spatial) {
-        lock(&self.spatial).default = Some(spatial.sanitized());
+        lock(&self.spatial).d2.default = Some(spatial.sanitized());
     }
 
     /// Makes `voice` positional at `position` with the default distance model; call it again to move it.
     pub fn set_voice_position(&self, voice: VoiceId, position: Vec2) {
-        let spatial = lock(&self.spatial).default_spatial();
+        let spatial = lock(&self.spatial).d2.default_spatial();
         self.set_voice_spatial(voice, position, spatial);
     }
 
@@ -221,21 +236,33 @@ impl Audio {
             return;
         }
         let mut st = lock(&self.spatial);
-        if !st.sources.contains_key(&voice) && st.sources.len() >= MAX_SPATIAL_SOURCES {
+        if let Some(prev) = st.d3.sources.remove(&voice)
+            && prev.sent_occlusion > 0.0
+        {
+            self.send(AudioCommand::SetSpatialOcclusion { voice, occlusion: 0.0 });
+        }
+        if !st.d2.sources.contains_key(&voice) && st.total_sources() >= MAX_SPATIAL_SOURCES {
             return;
         }
-        let mut src = st.sources.get(&voice).copied().unwrap_or(Source { position, spatial, sent: None });
+        let mut src = st.d2.sources.get(&voice).copied().unwrap_or(Source { position, spatial, sent: None });
         src.position = position;
         src.spatial = spatial.sanitized();
-        let listener = st.listener;
+        let listener = st.d2.listener;
         self.push_source(listener, voice, &mut src);
-        st.sources.insert(voice, src);
+        st.d2.sources.insert(voice, src);
     }
 
-    /// Takes `voice` out of positional audio and returns it to centre and full gain.
+    /// Takes `voice` out of positional audio (2D or 3D) and returns it to centre, full gain and
+    /// no occlusion.
     pub fn clear_voice_position(&self, voice: VoiceId) {
-        if lock(&self.spatial).sources.remove(&voice).is_some() {
+        let mut st = lock(&self.spatial);
+        let removed_2d = st.d2.sources.remove(&voice).is_some();
+        let removed_3d = st.d3.sources.remove(&voice);
+        if removed_2d || removed_3d.is_some() {
             self.send(AudioCommand::SetSpatial { voice, pan: 0.0, gain: 1.0 });
+        }
+        if removed_3d.is_some_and(|s| s.sent_occlusion > 0.0) {
+            self.send(AudioCommand::SetSpatialOcclusion { voice, occlusion: 0.0 });
         }
     }
 
@@ -243,27 +270,114 @@ impl Audio {
     /// attenuated for `position` (no unattenuated first block).
     pub fn play_at(&self, clip: ClipHandle, params: PlayParams, position: Vec2, spatial: Spatial) -> VoiceId {
         let mut st = lock(&self.spatial);
-        if !position.is_finite() || st.sources.len() >= MAX_SPATIAL_SOURCES {
+        if !position.is_finite() || st.total_sources() >= MAX_SPATIAL_SOURCES {
             drop(st);
             return self.play(clip, params);
         }
         let spatial = spatial.sanitized();
-        let (pan, gain) = st.mix(position, &spatial);
+        let (pan, gain) = st.d2.mix(position, &spatial);
         let voice = self.voice_id();
-        st.sources.insert(voice, Source { position, spatial, sent: Some((pan, gain)) });
+        st.d2.sources.insert(voice, Source { position, spatial, sent: Some((pan, gain)) });
         self.send(AudioCommand::Play { voice, clip, params: params.spatial_mix(pan, gain) });
+        voice
+    }
+
+    // ---- 3D positional audio (see `spatial3d.rs`) ----
+
+    /// Sets the 3D listener (the plugin's `audio_spatial` system sets it from `AudioListener3D`
+    /// or the active 3D camera); every tracked 3D voice is re-mixed if anything changed.
+    pub fn set_listener_3d(&self, pose: ListenerPose3D) {
+        if !pose.is_finite() {
+            return;
+        }
+        let mut st = lock(&self.spatial);
+        if st.d3.listener == Some(pose) {
+            return;
+        }
+        st.d3.listener = Some(pose);
+        self.refresh_3d(&mut st.d3);
+    }
+
+    /// Clears the 3D listener: 3D positional voices return to centre, full gain and no occlusion.
+    pub fn clear_listener_3d(&self) {
+        let mut st = lock(&self.spatial);
+        if st.d3.listener.take().is_some() {
+            self.refresh_3d(&mut st.d3);
+        }
+    }
+
+    /// The current 3D listener pose, if any.
+    pub fn listener_3d(&self) -> Option<ListenerPose3D> {
+        lock(&self.spatial).d3.listener
+    }
+
+    /// The distance/occlusion model [`set_voice_position_3d`](Self::set_voice_position_3d) and
+    /// `audio.set_position_3d` in scripts use.
+    pub fn set_default_spatial_3d(&self, spatial: Spatial3D) {
+        lock(&self.spatial).d3.default = Some(spatial.sanitized());
+    }
+
+    /// Places `voice` in 3D space with the default 3D distance model; call again to move it.
+    pub fn set_voice_position_3d(&self, voice: VoiceId, position: Vec3) {
+        let spatial = lock(&self.spatial).d3.default_spatial();
+        self.set_voice_spatial_3d(voice, position, spatial);
+    }
+
+    /// Makes `voice` 3D positional at `position` with its own distance and occlusion model. Pan,
+    /// gain and low-pass occlusion reach the mixer as ramped updates that stack on `set_volume` /
+    /// `set_pan`.
+    pub fn set_voice_spatial_3d(&self, voice: VoiceId, position: Vec3, spatial: Spatial3D) {
+        if voice.0 == 0 || !position.is_finite() {
+            return;
+        }
+        let mut st = lock(&self.spatial);
+        st.d2.sources.remove(&voice);
+        if !st.d3.sources.contains_key(&voice) && st.total_sources() >= MAX_SPATIAL_SOURCES {
+            return;
+        }
+        let mut src = st.d3.sources.get(&voice).copied().unwrap_or(Source3D { position, spatial, sent: None, sent_occlusion: 0.0 });
+        src.position = position;
+        src.spatial = spatial.sanitized();
+        let listener = st.d3.listener;
+        self.push_source_3d(listener, voice, &mut src);
+        st.d3.sources.insert(voice, src);
+    }
+
+    /// Plays a 3D positional voice at `position` (starting already panned, attenuated and occluded
+    /// for the current 3D listener, with no unattenuated first block). The voice remains tracked
+    /// until it finishes, so one-shot sounds follow a moving or turning listener while they play.
+    pub fn play_at_3d(&self, clip: ClipHandle, position: Vec3, spatial: Spatial3D, params: PlayParams) -> VoiceId {
+        let mut st = lock(&self.spatial);
+        if !position.is_finite() || st.total_sources() >= MAX_SPATIAL_SOURCES {
+            drop(st);
+            return self.play(clip, params);
+        }
+        let spatial = spatial.sanitized();
+        let (pan, gain, occlusion) = st.d3.mix(position, &spatial);
+        let voice = self.voice_id();
+        st.d3.sources.insert(voice, Source3D { position, spatial, sent: Some((pan, gain)), sent_occlusion: occlusion });
+        self.send(AudioCommand::Play { voice, clip, params: params.spatial_mix(pan, gain).spatial_occlusion(occlusion) });
         voice
     }
 
     /// Forgets a finished voice's position.
     pub(crate) fn forget_voice(&self, voice: VoiceId) {
-        lock(&self.spatial).sources.remove(&voice);
+        let mut st = lock(&self.spatial);
+        st.d2.sources.remove(&voice);
+        st.d3.sources.remove(&voice);
     }
 
     fn refresh(&self, st: &mut SpatialState) {
         let listener = st.listener;
         for (voice, src) in &mut st.sources {
             self.push_source(listener, *voice, src);
+        }
+    }
+
+    fn refresh_3d(&self, st: &mut SpatialState3D) {
+        let listener = st.listener;
+        for (voice, src) in &mut st.sources {
+            self.push_source_3d(listener, *voice, src);
         }
     }
 
@@ -277,6 +391,25 @@ impl Audio {
         if changed {
             src.sent = Some((pan, gain));
             self.send(AudioCommand::SetSpatial { voice, pan, gain });
+        }
+    }
+
+    /// Sends the current 3D mix and occlusion of `src` when either changed by more than `1e-4`.
+    fn push_source_3d(&self, listener: Option<ListenerPose3D>, voice: VoiceId, src: &mut Source3D) {
+        let (pan, gain, occlusion) = match listener {
+            Some(l) => {
+                let (p, g) = spatial_mix_3d(l, src.position, &src.spatial);
+                (p, g, src.spatial.effective_occlusion())
+            }
+            None => (0.0, 1.0, 0.0),
+        };
+        if src.sent.is_none_or(|(p, g)| (p - pan).abs() > 1e-4 || (g - gain).abs() > 1e-4) {
+            src.sent = Some((pan, gain));
+            self.send(AudioCommand::SetSpatial { voice, pan, gain });
+        }
+        if (src.sent_occlusion - occlusion).abs() > 1e-4 {
+            src.sent_occlusion = occlusion;
+            self.send(AudioCommand::SetSpatialOcclusion { voice, occlusion });
         }
     }
 

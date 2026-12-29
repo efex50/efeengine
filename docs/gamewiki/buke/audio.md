@@ -35,7 +35,8 @@ func frame(dt: float):
 | `stop(v)`, `pause(v)`, `resume(v)` | status |
 | `set_volume(v, x)`, `set_pan(v, -1..1)`, `set_looping(v, on)` | status |
 | `fade(v, to, secs)` | status; does not stop at 0, call `stop` when done |
-| `set_position(v, x, y)` | positional sound; repeat to move it |
+| `set_position(v, x, y)` | 2D positional sound (follows `AudioListener` / 2D camera); repeat to move it |
+| `set_position_3d(v, x, y, z)` | 3D positional sound (follows `AudioListener3D` / 3D camera); repeat to move it |
 | `stop_tag(t)`, `pause_tag(t)`, `resume_tag(t)`, `set_tag_volume(t, x)` | status |
 | `set_bus_volume(bus, x)` | status |
 | `set_bus_lowpass(bus, cutoff_hz, q, mix)`, `set_bus_reverb(bus, room, damping, mix)`, `clear_bus_effect(bus)` | status |

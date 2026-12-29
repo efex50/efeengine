@@ -1,5 +1,5 @@
 //! 2D positional audio (A.9): the model, the ECS components and the per-voice state the
-//! [`Audio`](crate::Audio) resource keeps.
+//! [`Audio`](crate::Audio) resource keeps. For 3D positional audio see [`spatial3d`](crate::spatial3d).
 //!
 //! # Model
 //!
@@ -14,6 +14,8 @@
 //!     Gain stops falling beyond `M`, it does not reach 0.
 //!   * [`Rolloff::Linear`]: `1 - k (min(d, M) - m) / (M - m)` clamped to 0..=1. With `k = 1` it is
 //!     silent from `M` on.
+//!   * [`Rolloff::Exponential`] (OpenAL "exponent distance clamped"): `(min(d, M) / m) ^ -k`,
+//!     clamped to 0..=1. Gain stops falling beyond `M`, it does not reach 0.
 //! * **Pan**: the source's offset on the listener's right axis divided by `max(d, m)`, in -1..=1
 //!   (the sine of the angle to the facing direction). A source level with the listener (above or
 //!   below) is centred, one far to the side is hard panned, and inside `m` the pan grows linearly,
@@ -49,6 +51,8 @@ pub enum Rolloff {
     #[default]
     Inverse,
     Linear,
+    /// OpenAL exponent distance clamped: `(min(d, max) / min) ^ -factor`.
+    Exponential,
 }
 
 /// Distance model of one emitter.
@@ -99,8 +103,9 @@ impl Spatial {
         let g = match s.rolloff {
             Rolloff::Inverse => s.min_distance / (s.min_distance + s.rolloff_factor * (dc - s.min_distance)),
             Rolloff::Linear => 1.0 - s.rolloff_factor * (dc - s.min_distance) / (s.max_distance - s.min_distance),
+            Rolloff::Exponential => (dc / s.min_distance).powf(-s.rolloff_factor),
         };
-        g.clamp(0.0, 1.0)
+        if g.is_finite() { g.clamp(0.0, 1.0) } else { 0.0 }
     }
 }
 
@@ -247,6 +252,19 @@ mod tests {
         let l = ListenerPose { position: Vec2::new(50.0, 50.0), rotation: std::f32::consts::FRAC_PI_2 };
         assert!(near(spatial_mix(l, Vec2::new(50.0, 150.0), &s).0, 1.0));
         assert!(near(spatial_mix(l, Vec2::new(150.0, 50.0), &s).0, 0.0));
+    }
+
+    #[test]
+    fn exponential_rolloff_clamps_at_min_and_max() {
+        let s = Spatial::new(10.0, 100.0).rolloff(Rolloff::Exponential);
+        assert_eq!(s.gain_at(0.0), 1.0);
+        assert_eq!(s.gain_at(10.0), 1.0);
+        assert!(near(s.gain_at(20.0), 0.5));
+        assert!(near(s.gain_at(40.0), 0.25));
+        assert!(near(s.gain_at(100.0), 0.1));
+        assert!(near(s.gain_at(5000.0), 0.1));
+        assert!(near(s.rolloff_factor(2.0).gain_at(20.0), 0.25));
+        assert_eq!(s.rolloff_factor(0.0).gain_at(90.0), 1.0);
     }
 
     #[test]

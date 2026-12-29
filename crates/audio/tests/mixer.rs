@@ -1903,3 +1903,41 @@ fn a_voice_can_start_with_its_spatial_mix() {
     let out = r.render(256);
     assert!((out[0] - 0.25).abs() < 1e-6 && out[1].abs() < 1e-6, "{:?}", &out[..2]);
 }
+
+#[test]
+fn spatial_occlusion_lowpasses_and_ramps_without_clicks() {
+    let mut r = rig();
+    let hi: Vec<f32> = (0..RATE as usize).map(|i| 0.5 * (2.0 * std::f32::consts::PI * 8000.0 * i as f32 / RATE as f32).sin()).collect();
+    r.add(H, hi, RATE, 1);
+    // Bypassed at occlusion 0.0: dry level unchanged.
+    r.play(1, H, PlayParams::new().looping(true));
+    let dry = r.render(4800);
+    let dry_rms = rms(&left(&dry[dry.len() - 4800..]));
+    assert!((dry_rms - 0.5 * std::f32::consts::FRAC_1_SQRT_2).abs() < 0.01, "dry: {dry_rms}");
+    // Ramping occlusion to 1.0 attenuates 8 kHz strongly without a click.
+    r.cmd(AudioCommand::SetSpatialOcclusion { voice: VoiceId(1), occlusion: 1.0 });
+    let ramp = r.render(4800);
+    assert!(ramp.iter().all(|s| s.is_finite()));
+    let wet = r.render(4800);
+    let wet_rms = rms(&left(&wet));
+    assert!(wet_rms < 0.02, "8 kHz occluded: {wet_rms}");
+    // Starting occluded applies the low-pass from frame 0.
+    r.cmd(AudioCommand::Stop(VoiceId(1)));
+    r.render(2400);
+    r.play(2, H, PlayParams::new().looping(true).spatial_occlusion(1.0));
+    let start = r.render(4800);
+    let start_rms = rms(&left(&start));
+    assert!(start_rms < 0.02, "started occluded: {start_rms}");
+    // DC ramp test: toggling occlusion on/off does not introduce a step click.
+    r.cmd(AudioCommand::Stop(VoiceId(2)));
+    r.render(2400);
+    r.add(ClipHandle(H.0 + 1), vec![0.5; RATE as usize], RATE, 1);
+    r.play(3, ClipHandle(H.0 + 1), PlayParams::new().looping(true));
+    r.render(512);
+    r.cmd(AudioCommand::SetSpatialOcclusion { voice: VoiceId(3), occlusion: 1.0 });
+    let dc_on = left(&r.render(4800));
+    assert!(max_step(&dc_on) < 0.01, "occlusion on click: {}", max_step(&dc_on));
+    r.cmd(AudioCommand::SetSpatialOcclusion { voice: VoiceId(3), occlusion: 0.0 });
+    let dc_off = left(&r.render(4800));
+    assert!(max_step(&dc_off) < 0.01, "occlusion off click: {}", max_step(&dc_off));
+}

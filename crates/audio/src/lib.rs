@@ -23,9 +23,11 @@ pub mod plugin;
 mod ramp;
 pub mod ring;
 pub mod scripting;
+mod scripting_3d;
 #[cfg(all(feature = "sdl", not(target_arch = "wasm32")))]
 pub mod sdl_backend;
 pub mod spatial;
+pub mod spatial3d;
 pub mod types;
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 pub mod web_backend;
@@ -61,5 +63,8 @@ pub use scripting::AudioScripts;
 #[cfg(all(feature = "sdl", not(target_arch = "wasm32")))]
 pub use sdl_backend::SdlBackend;
 pub use spatial::{AudioEmitter, AudioListener, ListenerPose, Rolloff, Spatial, spatial_mix};
+pub use spatial3d::{
+    AudioEmitter3D, AudioListener3D, ListenerPose3D, Spatial3D, attenuation_3d, occlusion_cutoff_hz, occlusion_gain, pan_3d, spatial_mix_3d,
+};
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 pub use web_backend::WebBackend;

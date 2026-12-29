@@ -189,6 +189,9 @@ pub struct PlayParams {
     pub spatial_pan: f32,
     /// Positional gain factor (0..=1) from the start.
     pub spatial_gain: f32,
+    /// Initial occlusion amount (0..=1) for the per-voice low-pass filter; see
+    /// [`PlayParams::spatial_occlusion`].
+    pub spatial_occlusion: f32,
 }
 
 impl PlayParams {
@@ -206,6 +209,7 @@ impl PlayParams {
             tags: Tags::new(),
             spatial_pan: 0.0,
             spatial_gain: 1.0,
+            spatial_occlusion: 0.0,
         }
     }
     pub fn volume(mut self, v: f32) -> Self {
@@ -253,6 +257,12 @@ impl PlayParams {
     pub fn spatial_mix(mut self, pan: f32, gain: f32) -> Self {
         self.spatial_pan = pan;
         self.spatial_gain = gain;
+        self
+    }
+    /// The occlusion amount (0..=1) the voice's per-voice low-pass filter starts with (0 disables
+    /// the filter); [`Audio::play_at_3d`](crate::Audio::play_at_3d) sets it from `Spatial3D`.
+    pub fn spatial_occlusion(mut self, occlusion: f32) -> Self {
+        self.spatial_occlusion = occlusion;
         self
     }
     /// Adds a tag; may be called several times, the fifth and later tags are ignored.

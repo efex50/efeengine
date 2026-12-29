@@ -70,13 +70,25 @@ In the browser sound starts only after the first click, touch or key press.
 
 ## Positional audio
 
+### 2D
+
 - The listener is the entity with `AudioListener`, else the active 2D camera.
 - Start positioned: `play_at(clip, params, position, Spatial::DEFAULT)`. Move: `set_voice_position(voice, position)`.
 - Or give an entity with a `Transform` an `AudioEmitter::new(voice)`: the sound follows it.
 - `Spatial::new(min_distance, max_distance)`; the default is 100 to 1000 world units.
+- Rolloff curves (`Rolloff`): `Inverse` (default), `Linear`, and `Exponential`.
+
+### 3D
+
+- The 3D listener is the entity with `AudioListener3D` (`GlobalTransform3D` or `Transform3D`, right-handed, +Y up, identity faces `-Z` with right `+X`), else the active perspective 3D camera.
+- 2D and 3D listeners are independent: when a scene has both an active 2D camera and an active 3D camera, 2D emitters / `play_at` follow the 2D camera and 3D emitters / `play_at_3d` follow the 3D camera.
+- Start positioned: `play_at_3d(clip, position, Spatial3D::DEFAULT, params)`. One-shot voices stay tracked until they finish, so they follow a moving or turning listener while they play. Move: `set_voice_position_3d(voice, position)` or `set_voice_spatial_3d(voice, position, spatial)`.
+- Or give an entity with a `Transform3D` an `AudioEmitter3D::new(voice).with_spatial(spatial)`: the sound follows it. Despawning the entity stops updating its position (the voice stays at its last world position).
+- `Spatial3D::new(min_distance, max_distance)` defaults to 1 to 50 world units, `Rolloff::Inverse`, no occlusion. Call `.occlusion(0.0..=1.0)` to muffle a source: occlusion lowers gain (down to 0.25 at 1.0) and sweeps a per-voice low-pass filter from 20 kHz down to 400 Hz inside the pure-Rust mixer, so it behaves the same natively, headlessly, and on the web (AudioWorklet).
+- Pure math helpers: `spatial_mix_3d`, `attenuation_3d`, `pan_3d`, `occlusion_gain`, `occlusion_cutoff_hz`, and `ListenerPose3D`.
 
 ## Scripts and mods
 
 The plugin registers the `audio` namespace. Scripts play by path: register game files with the resource `AudioScripts` (`add_asset("coin.ogg", bytes)`); a mod's own `.ogg` / `.opus` assets are loaded for it. A game script may also read native files. Mods are limited (8 voices; `set_mod_voice_limit`, `allow_mod_bus_volume`, `allow_mod_notify`). Grant `audio` in the [mod policy](../scripting/mods.md).
 
-Full signatures: [plugin](../../reference/rust/audio/plugin.md), [audio](../../reference/rust/audio/audio.md), [clip](../../reference/rust/audio/clip.md), [types](../../reference/rust/audio/types.md), [effects](../../reference/rust/audio/effects.md), [spatial](../../reference/rust/audio/spatial.md), [headless](../../reference/rust/audio/headless.md), [scripting](../../reference/rust/audio/scripting.md).
+Full signatures: [plugin](../../reference/rust/audio/plugin.md), [audio](../../reference/rust/audio/audio.md), [clip](../../reference/rust/audio/clip.md), [types](../../reference/rust/audio/types.md), [effects](../../reference/rust/audio/effects.md), [spatial](../../reference/rust/audio/spatial.md), [headless](../../reference/rust/audio/headless.md), [scripting](../../reference/rust/audio/scripting.md) (and `spatial3d` after reference regeneration).

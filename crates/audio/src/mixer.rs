@@ -24,7 +24,7 @@ use efeengine_core::ecs::WindowActivity;
 use crate::{
     commands::AudioCommand,
     decode::{ClipInfo, PcmClip, PcmStream, PreparedClip, ReadStatus},
-    effects::{EffectSlot, EffectState},
+    effects::{EffectSlot, EffectState, VoiceLowPass},
     host::BLOCK_FRAMES,
     ramp::Ramp,
     types::{AudioEvent, BackgroundAction, BackgroundPolicy, Bus, ClipHandle, PlayParams, Tag, Tags, VoiceId},
@@ -238,6 +238,7 @@ struct Voice {
     /// Positional pan (added to `pan`) and gain (multiplies `vol`); set by `SetSpatial`.
     sp_pan: Ramp,
     sp_gain: Ramp,
+    occlusion: VoiceLowPass,
     /// Pause / stop gain: 1 running, 0 paused or stopping.
     run: Ramp,
     /// Paused by the user (`Pause`, `PauseTag`).
@@ -439,6 +440,7 @@ fn process_voice(v: &mut Voice, n: usize, scratch: &mut [f32], acc: &mut [f32]) 
         let (dl, dr) = ((gl1 - gl0) * inv, (gr1 - gr0) * inv);
         v.budget = (2 - v.filled as u64) + v.owed + ((v.frac + (n as u64 - 1) * v.step) >> 32);
         let mut feed = Feed::default();
+        let occ_on = v.occlusion.begin_block(n);
         for i in 0..n {
             match v.prepare_output(&mut feed, scratch) {
                 Ok(Step::Ready) => {}
@@ -453,12 +455,16 @@ fn process_voice(v: &mut Voice, n: usize, scratch: &mut [f32], acc: &mut [f32]) 
                 let w = (v.frac >> 8) as f32 * (1.0 / 16_777_216.0);
                 (v.s0[0] + (v.s1[0] - v.s0[0]) * w, v.s0[1] + (v.s1[1] - v.s0[1]) * w)
             };
+            let (l, r) = if occ_on { v.occlusion.tick(l, r) } else { (l, r) };
             let k = (i + 1) as f32;
             acc[i * 2] += l * (gl0 + dl * k);
             acc[i * 2 + 1] += r * (gr0 + dr * k);
             let t = v.frac + v.step;
             v.owed += t >> 32;
             v.frac = t & 0xFFFF_FFFF;
+        }
+        if occ_on {
+            v.occlusion.flush();
         }
         if v.finish_at_fade_end && v.vol.left == 0 {
             if v.vol.cur == 0.0 {
@@ -856,6 +862,13 @@ impl Mixer {
                     v.sp_gain.to(gain.clamp(0.0, 1.0), SPATIAL_RAMP_FRAMES);
                 }
             }
+            AudioCommand::SetSpatialOcclusion { voice, occlusion } => {
+                if occlusion.is_finite()
+                    && let Some(v) = self.voice_mut(voice)
+                {
+                    v.occlusion.set(occlusion, SPATIAL_RAMP_FRAMES);
+                }
+            }
             AudioCommand::SetTagVolume { tag, volume } => {
                 if volume.is_finite()
                     && let Some(i) = self.tag_index(tag)
@@ -1046,7 +1059,7 @@ impl Mixer {
             self.emit(AudioEvent::Error(clip, format!("voice id {} is already playing", voice.0)));
             return None;
         }
-        if ![p.volume, p.pan, p.speed, p.fade_in_secs, p.spatial_pan, p.spatial_gain].iter().all(|x| x.is_finite())
+        if ![p.volume, p.pan, p.speed, p.fade_in_secs, p.spatial_pan, p.spatial_gain, p.spatial_occlusion].iter().all(|x| x.is_finite())
             || !p.start_secs.is_finite()
         {
             self.reject(voice, clip, "non-finite play parameter".to_string());
@@ -1129,6 +1142,7 @@ impl Mixer {
             pan: Ramp::at(p.pan.clamp(-1.0, 1.0)),
             sp_pan: Ramp::at(p.spatial_pan.clamp(-1.0, 1.0)),
             sp_gain: Ramp::at(p.spatial_gain.clamp(0.0, 1.0)),
+            occlusion: VoiceLowPass::new(p.spatial_occlusion, self.cfg.sample_rate),
             run: Ramp::at(if bg_paused { 0.0 } else { 1.0 }),
             paused: false,
             bg_paused,
