@@ -40,6 +40,7 @@ pub const FX_FADE_FRAMES: u32 = 2400;
 
 const MIN_CUTOFF_HZ: f32 = 20.0;
 const MAX_CUTOFF_HZ: f32 = 20_000.0;
+const OCCLUSION_MIN_CUTOFF_HZ: f32 = 400.0;
 const MIN_Q: f32 = 0.1;
 const MAX_Q: f32 = 20.0;
 
@@ -361,6 +362,128 @@ impl LowPassDsp {
             }
         }
         for z in self.z.iter_mut().flatten() {
+            *z = flush(*z);
+            if !z.is_finite() {
+                *z = 0.0;
+            }
+        }
+    }
+}
+
+/// Low-pass cutoff frequency in Hz for occlusion in `0..=1` (20 kHz down to 400 Hz, log-scaled).
+pub(crate) fn occlusion_cutoff_hz(occlusion: f32) -> f32 {
+    let o = if occlusion.is_finite() { occlusion.clamp(0.0, 1.0) } else { 0.0 };
+    MAX_CUTOFF_HZ * (OCCLUSION_MIN_CUTOFF_HZ / MAX_CUTOFF_HZ).powf(o)
+}
+
+/// Per-voice occlusion low-pass filter reusing [`LowPassDsp`]. Completely bypassed when `wet` is
+/// silent (`occlusion == 0`). Ramps occlusion log-frequency and updates coefficients every
+/// [`SUB_FRAMES`] frames with linear interpolation so toggling occlusion never clicks.
+pub(crate) struct VoiceLowPass {
+    dsp: LowPassDsp,
+    max_cutoff: f32,
+    occ: Ramp,
+    wet: Ramp,
+    wet_cur: f32,
+    wet_step: f32,
+    coef_step: [f32; 4],
+    coef_target: [f32; 4],
+    sub_left: usize,
+    block_left: usize,
+}
+
+impl VoiceLowPass {
+    pub(crate) fn new(occlusion: f32, sample_rate: u32) -> Self {
+        let sample_rate = sample_rate.max(1);
+        let max_cutoff = MAX_CUTOFF_HZ.min(sample_rate as f32 * 0.45).max(MIN_CUTOFF_HZ);
+        let o = if occlusion.is_finite() { occlusion.clamp(0.0, 1.0) } else { 0.0 };
+        let active = o > 0.0;
+        let cutoff = if active { occlusion_cutoff_hz(o).clamp(MIN_CUTOFF_HZ, max_cutoff) } else { max_cutoff };
+        let wet = if active { 1.0 } else { 0.0 };
+        let dsp = LowPassDsp::new(LowPass::new(cutoff), sample_rate);
+        let coef_target = dsp.coef;
+        Self {
+            dsp,
+            max_cutoff,
+            occ: Ramp::at(o),
+            wet: Ramp::at(wet),
+            wet_cur: wet,
+            wet_step: 0.0,
+            coef_step: [0.0; 4],
+            coef_target,
+            sub_left: 0,
+            block_left: 0,
+        }
+    }
+
+    pub(crate) fn set(&mut self, occlusion: f32, ramp_frames: u32) {
+        let o = if occlusion.is_finite() { occlusion.clamp(0.0, 1.0) } else { 0.0 };
+        if o <= 0.0 {
+            self.wet.to(0.0, ramp_frames);
+            self.occ.to(0.0, ramp_frames);
+            return;
+        }
+        if self.wet.silent() {
+            self.dsp.z = [[0.0; 2]; 2];
+            self.occ = Ramp::at(0.0);
+            self.dsp.coef = self.dsp.coefficients(self.max_cutoff, 0.707);
+            self.coef_target = self.dsp.coef;
+            self.sub_left = 0;
+        }
+        self.occ.to(o, ramp_frames);
+        self.wet.to(1.0, ramp_frames);
+    }
+
+    pub(crate) fn begin_block(&mut self, n: usize) -> bool {
+        if self.wet.silent() || n == 0 {
+            return false;
+        }
+        self.sub_left = 0;
+        self.block_left = n;
+        true
+    }
+
+    fn advance_sub(&mut self) {
+        let k = SUB_FRAMES.min(self.block_left.max(1));
+        self.dsp.coef = self.coef_target;
+        let (w0, w1) = self.wet.advance(k as u32);
+        let (_, o1) = self.occ.advance(k as u32);
+        let cutoff = occlusion_cutoff_hz(o1).clamp(MIN_CUTOFF_HZ, self.max_cutoff);
+        self.coef_target = self.dsp.coefficients(cutoff, 0.707);
+        let inv = 1.0 / k as f32;
+        self.wet_cur = w0;
+        self.wet_step = (w1 - w0) * inv;
+        for (s, (c, t)) in self.coef_step.iter_mut().zip(self.dsp.coef.iter().zip(self.coef_target.iter())) {
+            *s = (t - c) * inv;
+        }
+        self.sub_left = k;
+        self.block_left = self.block_left.saturating_sub(k);
+    }
+
+    #[inline]
+    pub(crate) fn tick(&mut self, l: f32, r: f32) -> (f32, f32) {
+        if self.sub_left == 0 {
+            self.advance_sub();
+        }
+        self.sub_left -= 1;
+        self.wet_cur += self.wet_step;
+        for (c, s) in self.dsp.coef.iter_mut().zip(self.coef_step.iter()) {
+            *c += s;
+        }
+        let g = self.wet_cur;
+        let [b0, b1, a1, a2] = self.dsp.coef;
+        let mut out = [l, r];
+        for (x, z) in out.iter_mut().zip(&mut self.dsp.z) {
+            let y = b0 * *x + z[0];
+            z[0] = b1 * *x - a1 * y + z[1];
+            z[1] = b0 * *x - a2 * y;
+            *x += (y - *x) * g;
+        }
+        (out[0], out[1])
+    }
+
+    pub(crate) fn flush(&mut self) {
+        for z in self.dsp.z.iter_mut().flatten() {
             *z = flush(*z);
             if !z.is_finite() {
                 *z = 0.0;

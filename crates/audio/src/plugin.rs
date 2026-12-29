@@ -12,9 +12,12 @@
 //! [`WebBackend`](crate::WebBackend) (AudioWorklet; a shared ring with the mixer on a worker, or
 //! a main-thread post fallback), headless on wasm without it. The mixer runs at the backend's `sample_rate` and the ring grows with it.
 //!
-//! Positional audio: `audio_spatial` (`PostUpdate`, `order::TRANSFORM + 10`) feeds the `AudioListener`
-//! entity (else the active 2D camera) and the `AudioEmitter` entities into [`Audio`], which sends
-//! ramped spatial pan / gain updates (`spatial.rs`). `Finished` voices are forgotten by `audio_events`.
+//! Positional audio: `audio_spatial` (`PostUpdate`, `order::TRANSFORM + 10`) feeds the 2D
+//! `AudioListener` (else the active 2D camera) and `AudioEmitter` entities, and independently feeds
+//! the 3D `AudioListener3D` (else the active 3D camera) and `AudioEmitter3D` entities, into
+//! [`Audio`], which sends ramped spatial pan / gain / occlusion updates (`spatial.rs`,
+//! `spatial3d.rs`). When a scene has both 2D and 3D cameras, 2D voices follow the 2D listener and
+//! 3D voices follow the 3D listener. `Finished` voices are forgotten by `audio_events`.
 //!
 //! Focus: the same system reads `cx.windows.activity()` each frame and, when it changes, sends
 //! `AudioCommand::SetActivity` (the mixer applies each voice's background policy). The device stays
@@ -34,6 +37,7 @@ use crate::{
     mixer::{Mixer, MixerConfig},
     ring::{self, RingStats},
     spatial::{AudioEmitter, AudioListener},
+    spatial3d::{AudioEmitter3D, AudioListener3D, ListenerPose3D},
     types::AudioEvent,
 };
 #[cfg(not(target_arch = "wasm32"))]
@@ -271,6 +275,11 @@ impl Plugin for AudioPlugin {
         engine.add_event::<AudioEvent>();
         // Script and mod access (`audio` namespace); skipped, with a warning, once the API is closed.
         let scripts = crate::scripting::register(engine);
+        if let Some(s) = &scripts
+            && let Err(e) = crate::scripting_3d::register(engine, s)
+        {
+            global_warn(&format!("[audio] 3D scripting API not registered: {e}"));
+        }
 
         let rt = Rc::new(RefCell::new(Runtime {
             backend,
@@ -330,8 +339,9 @@ impl Plugin for AudioPlugin {
             .name("audio_events");
 
         let mut had_listener = false;
+        let mut had_listener_3d = false;
         engine
-            .add_system(Stage::PostUpdate, move |cx: &mut Ctx<'_>| spatial_system(cx, &mut had_listener))
+            .add_system(Stage::PostUpdate, move |cx: &mut Ctx<'_>| spatial_system(cx, &mut had_listener, &mut had_listener_3d))
             .order(order::TRANSFORM + 10)
             .name("audio_spatial");
 
@@ -346,8 +356,9 @@ impl Plugin for AudioPlugin {
     }
 }
 
-/// Listener and emitters from the world into [`Audio`] (see `spatial.rs`).
-fn spatial_system(cx: &mut Ctx<'_>, had_listener: &mut bool) {
+/// Listener and emitters (2D and 3D independently) from the world into [`Audio`] (see
+/// `spatial.rs` and `spatial3d.rs`).
+fn spatial_system(cx: &mut Ctx<'_>, had_listener: &mut bool, had_listener_3d: &mut bool) {
     let Some(audio) = cx.resources.get::<Audio>() else { return };
     let pose = |g: Option<&GlobalTransform>, t: &Transform| g.map_or((t.position, t.rotation), |g| (g.position(), g.rotation()));
     let listener = cx
@@ -377,6 +388,60 @@ fn spatial_system(cx: &mut Ctx<'_>, had_listener: &mut bool) {
     for (emitter, g, t) in &mut cx.query::<(&AudioEmitter, Option<&GlobalTransform>, &Transform)>() {
         if let Some(voice) = emitter.voice {
             audio.set_voice_spatial(voice, pose(g, t).0, emitter.spatial);
+        }
+    }
+    drop(audio);
+    spatial_system_3d(cx, had_listener_3d);
+}
+
+fn spatial_system_3d(cx: &mut Ctx<'_>, had_listener_3d: &mut bool) {
+    let Some(audio) = cx.resources.get::<Audio>() else { return };
+    let affine_3d = |g3: Option<&GlobalTransform3D>, t3: Option<&Transform3D>| {
+        g3.map(GlobalTransform3D::affine).or_else(|| t3.map(Transform3D::affine))
+    };
+    let pose_3d = |g3: Option<&GlobalTransform3D>, t3: Option<&Transform3D>| affine_3d(g3, t3).and_then(ListenerPose3D::from_affine);
+    let cam_pose_3d = |g3: Option<&GlobalTransform3D>, t3: Option<&Transform3D>, g: Option<&GlobalTransform>, t: Option<&Transform>| {
+        pose_3d(g3, t3).or_else(|| {
+            let (p, r) = match (g, t) {
+                (Some(g), _) => (g.position(), g.rotation()),
+                (None, Some(t)) => (t.position, t.rotation),
+                (None, None) => return None,
+            };
+            let (sin, cos) = r.sin_cos();
+            Some(ListenerPose3D::new(Vec3::new(p.x, p.y, 0.0), Vec3::new(cos, sin, 0.0), Vec3::NEG_Z))
+        })
+    };
+    let listener_3d = cx
+        .query::<(Entity, Option<&GlobalTransform3D>, Option<&Transform3D>, &AudioListener3D)>()
+        .iter()
+        .filter_map(|(e, g3, t3, _)| pose_3d(g3, t3).map(|p| (e.id(), p)))
+        .min_by_key(|(id, _)| *id)
+        .map(|(_, p)| p)
+        .or_else(|| {
+            cx.query::<(Entity, &Camera, Option<&GlobalTransform3D>, Option<&Transform3D>, Option<&GlobalTransform>, Option<&Transform>)>()
+                .iter()
+                .filter(|(_, c, ..)| c.kind == Camera::PERSPECTIVE && c.active != 0)
+                .filter_map(|(e, _, g3, t3, g, t)| cam_pose_3d(g3, t3, g, t).map(|p| (e.id(), p)))
+                .min_by_key(|(id, _)| *id)
+                .map(|(_, p)| p)
+        });
+    // A listener set directly with `Audio::set_listener_3d` stays unless this system set one before.
+    match listener_3d {
+        Some(pose) => {
+            audio.set_listener_3d(pose);
+            *had_listener_3d = true;
+        }
+        None if *had_listener_3d => {
+            audio.clear_listener_3d();
+            *had_listener_3d = false;
+        }
+        None => {}
+    }
+    for (emitter, g3, t3) in &mut cx.query::<(&AudioEmitter3D, Option<&GlobalTransform3D>, Option<&Transform3D>)>() {
+        if let Some(voice) = emitter.voice
+            && let Some(pos) = g3.map(GlobalTransform3D::position).or_else(|| t3.map(|t| Vec3::from_array(t.position)))
+        {
+            audio.set_voice_spatial_3d(voice, pos, emitter.spatial);
         }
     }
 }

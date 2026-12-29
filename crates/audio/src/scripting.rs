@@ -28,6 +28,7 @@
 //! | `set_bus_reverb(bus: str, room: f32, damping: f32, mix: f32)` | status |
 //! | `clear_bus_effect(bus: str)` | status |
 //! | `set_position(voice, x: f32, y: f32)` | status |
+//! | `set_position_3d(voice, x: f32, y: f32, z: f32)` | status |
 //! | `stop_tag(tag)`, `pause_tag(tag)`, `resume_tag(tag)`, `set_tag_volume(tag, volume: f32)` | status |
 //!
 //! (The VM has no overloads, so the tagged `play` is its own function.)
@@ -160,7 +161,7 @@ const MAX_NATIVE_CLIP_BYTES: u64 = 256 << 20;
 const MOD_MAX_VOLUME: f32 = 1.0;
 const TRUSTED_MAX_VOLUME: f32 = 4.0;
 const MAX_FADE_SECS: f32 = 60.0;
-const MAX_POSITION: f32 = 1_000_000.0;
+pub(crate) const MAX_POSITION: f32 = 1_000_000.0;
 /// Rate the script effect parameters are clamped for in the queue (the mixer clamps again at its own).
 const SCRIPT_RATE: u32 = 48_000;
 const PRELOAD_CLIP_BYTES: u64 = 2 * 1024 * 1024;
@@ -199,7 +200,7 @@ enum Slot {
 /// The clip of a queued `play`: already registered, or a path in the shared asset caches that the
 /// pump registers first.
 #[derive(Clone, Debug)]
-enum ClipRef {
+pub(crate) enum ClipRef {
     Ready(ClipHandle),
     /// A game asset ([`AudioScripts::add_asset`]) the pump registers first.
     Shared(String),
@@ -230,7 +231,7 @@ impl ModState {
 }
 
 #[derive(Clone, Debug)]
-enum Op {
+pub(crate) enum Op {
     Play { handle: i64, clip: ClipRef, params: PlayParams },
     Stop { handle: i64 },
     Pause { handle: i64 },
@@ -242,6 +243,7 @@ enum Op {
     BusVolume { bus: Bus, volume: f32 },
     BusEffect { bus: Bus, effect: Option<BusEffect> },
     SetPosition { handle: i64, x: f32, y: f32 },
+    SetPosition3D { handle: i64, x: f32, y: f32, z: f32 },
     StopTag(Tag),
     PauseTag(Tag),
     ResumeTag(Tag),
@@ -250,7 +252,7 @@ enum Op {
 
 impl Op {
     /// The voice handle this operation controls (not `Play`).
-    fn control_handle(&self) -> Option<i64> {
+    pub(crate) fn control_handle(&self) -> Option<i64> {
         match self {
             Op::Stop { handle }
             | Op::Pause { handle }
@@ -259,13 +261,14 @@ impl Op {
             | Op::SetPan { handle, .. }
             | Op::Fade { handle, .. }
             | Op::SetLooping { handle, .. }
-            | Op::SetPosition { handle, .. } => Some(*handle),
+            | Op::SetPosition { handle, .. }
+            | Op::SetPosition3D { handle, .. } => Some(*handle),
             _ => None,
         }
     }
 }
 
-struct Inner {
+pub(crate) struct Inner {
     mods: HashMap<u32, ModState>,
     voices: HashMap<i64, VoiceRec>,
     by_voice: HashMap<VoiceId, i64>,
@@ -320,10 +323,10 @@ impl Inner {
     }
 }
 
-struct Who {
-    id: u32,
-    name: String,
-    trusted: bool,
+pub(crate) struct Who {
+    pub(crate) id: u32,
+    pub(crate) name: String,
+    pub(crate) trusted: bool,
 }
 
 fn handle_of(module: u32, local: u32) -> i64 {
@@ -360,7 +363,7 @@ impl Inner {
         self.mods.entry(id).or_insert_with(|| ModState::new(name))
     }
 
-    fn deny(&mut self, w: &Who, function: &'static str, status: i32) -> i32 {
+    pub(crate) fn deny(&mut self, w: &Who, function: &'static str, status: i32) -> i32 {
         if self.violations.len() >= MAX_VIOLATIONS {
             self.violations.remove(0);
         }
@@ -559,7 +562,7 @@ impl Inner {
     }
 
     /// The common shape of `stop`, `pause`, `resume`.
-    fn control(&mut self, w: &Who, function: &'static str, handle: i64, op: Op) -> i32 {
+    pub(crate) fn control(&mut self, w: &Who, function: &'static str, handle: i64, op: Op) -> i32 {
         if let Err(s) = self.lookup(w, function, handle) {
             return s;
         }
@@ -710,7 +713,7 @@ impl Inner {
     }
 
     /// Records the mixer voice of a script voice. False when the record is gone.
-    fn bind(&mut self, handle: i64, voice: VoiceId) -> bool {
+    pub(crate) fn bind(&mut self, handle: i64, voice: VoiceId) -> bool {
         match self.voices.get_mut(&handle) {
             Some(rec) => {
                 rec.voice = Some(voice);
@@ -719,6 +722,16 @@ impl Inner {
             }
             None => false,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn insert_test_voice(&mut self, handle: i64, owner_module: u32) {
+        self.voices.insert(handle, VoiceRec { owner_module, voice: None });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn drain_test_ops(&mut self) -> Vec<Op> {
+        self.ops.drain(..).map(|(_, _, op)| op).collect()
     }
 
     /// The mixer reported `voice` finished: frees the slot and returns `(owner module, handle)`
@@ -765,7 +778,7 @@ impl Inner {
 /// when the API registration is still open.
 #[derive(Clone)]
 pub struct AudioScripts {
-    shared: Arc<Mutex<Inner>>,
+    pub(crate) shared: Arc<Mutex<Inner>>,
 }
 
 const _: fn() = || {
@@ -784,7 +797,7 @@ impl AudioScripts {
         Self { shared: Arc::new(Mutex::new(Inner::new())) }
     }
 
-    fn lock(&self) -> MutexGuard<'_, Inner> {
+    pub(crate) fn lock(&self) -> MutexGuard<'_, Inner> {
         self.shared.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -937,7 +950,14 @@ fn who(c: &mut Caller<'_, ScriptHost>) -> Result<Who, Trap> {
     Ok(Who { id: id.0, name, trusted: !h.is_mod(id) })
 }
 
-fn run<R>(c: &mut Caller<'_, ScriptHost>, shared: &Arc<Mutex<Inner>>, f: impl FnOnce(&mut Inner, &Who) -> R) -> Result<R, Trap> {
+#[cfg(test)]
+impl AudioScripts {
+    pub(crate) fn bind_test_voice(&self, handle: i64, voice: VoiceId) {
+        assert!(self.lock().bind(handle, voice));
+    }
+}
+
+pub(crate) fn run<R>(c: &mut Caller<'_, ScriptHost>, shared: &Arc<Mutex<Inner>>, f: impl FnOnce(&mut Inner, &Who) -> R) -> Result<R, Trap> {
     let w = who(c)?;
     let (res, logs) = {
         let mut g = shared.lock().unwrap_or_else(|e| e.into_inner());
@@ -980,7 +1000,7 @@ fn register_all(engine: &mut Engine) -> Result<AudioScripts, String> {
         NS,
         1,
         OWNER,
-        "Sound for scripts and mods. `play` and `play_tagged` return a positive `i64` voice handle or a negative status; every other function returns a status: 0 ok, 1 bad handle (unknown, finished or not yours), 2 path not found, 3 limit (voices, tags, or calls per frame), 4 denied by policy (bus, bus volume, notify), 5 bad argument, 6 not decodable audio. `set_position` places a voice for positional audio; `set_bus_lowpass`, `set_bus_reverb` and `clear_bus_effect` drive a bus effect (same permission as bus volume). A mod controls only its own voices and tags; buses are master, music, sfx, voice, ui, notify. `audio.finished` (payload AudioFinished) is sent to the module that started a voice when it ends for any reason, including stop.",
+        "Sound for scripts and mods. `play` and `play_tagged` return a positive `i64` voice handle or a negative status; every other function returns a status: 0 ok, 1 bad handle (unknown, finished or not yours), 2 path not found, 3 limit (voices, tags, or calls per frame), 4 denied by policy (bus, bus volume, notify), 5 bad argument, 6 not decodable audio. `set_position` and `set_position_3d` place a voice for 2D/3D positional audio; `set_bus_lowpass`, `set_bus_reverb` and `clear_bus_effect` drive a bus effect (same permission as bus volume). A mod controls only its own voices and tags; buses are master, music, sfx, voice, ui, notify. `audio.finished` (payload AudioFinished) is sent to the module that started a voice when it ends for any reason, including stop.",
     ))?;
 
     engine
@@ -1241,7 +1261,7 @@ fn bound_voice(scripts: &AudioScripts, handle: i64) -> Result<VoiceId, bool> {
 }
 
 /// Applies one queued operation. Returns false when it must wait (see [`bound_voice`]).
-fn apply(scripts: &AudioScripts, audio: &Audio, op: &Op) -> bool {
+pub(crate) fn apply(scripts: &AudioScripts, audio: &Audio, op: &Op) -> bool {
     if let Some(handle) = op.control_handle() {
         let voice = match bound_voice(scripts, handle) {
             Ok(v) => v,
@@ -1256,6 +1276,7 @@ fn apply(scripts: &AudioScripts, audio: &Audio, op: &Op) -> bool {
             Op::Fade { to, secs, .. } => audio.fade_to(voice, to, secs),
             Op::SetLooping { on, .. } => audio.set_looping(voice, on),
             Op::SetPosition { x, y, .. } => audio.set_voice_position(voice, Vec2::new(x, y)),
+            Op::SetPosition3D { x, y, z, .. } => audio.set_voice_position_3d(voice, Vec3::new(x, y, z)),
             _ => {}
         }
         return true;

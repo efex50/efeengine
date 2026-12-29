@@ -109,6 +109,12 @@ pub enum AudioCommand {
         pan: f32,
         gain: f32,
     },
+    /// The occlusion amount (0..=1) of a voice's per-voice low-pass filter, ramped over
+    /// [`SPATIAL_RAMP_FRAMES`](crate::mixer::SPATIAL_RAMP_FRAMES).
+    SetSpatialOcclusion {
+        voice: VoiceId,
+        occlusion: f32,
+    },
 }
 
 impl fmt::Debug for AudioCommand {
@@ -154,6 +160,9 @@ impl fmt::Debug for AudioCommand {
             }
             Self::SetSpatial { voice, pan, gain } => {
                 f.debug_struct("SetSpatial").field("voice", voice).field("pan", pan).field("gain", gain).finish()
+            }
+            Self::SetSpatialOcclusion { voice, occlusion } => {
+                f.debug_struct("SetSpatialOcclusion").field("voice", voice).field("occlusion", occlusion).finish()
             }
         }
     }
