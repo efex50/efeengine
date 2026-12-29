@@ -56,7 +56,7 @@ The same names exist on `InputState` and on `GameInput`.
 | `mouse_delta()`, `wheel()` | sum of the frame; wheel in lines, `+y` up |
 | `text()` | characters typed this frame |
 
-Only on `ctx.input`: `touches()` (`(id, pos)`), `modifiers()`, `focused()`, `events()` (raw events of the frame), `pressed_keys()`, `mouse_pos_in(window)`, `pointer_window()`.
+Only on `ctx.input`: `touches()` (`(id, pos)`), `modifiers()`, `focused()`, `is_cursor_grabbed()`, `is_cursor_grabbed_in(window)`, `events()` (raw events of the frame), `pressed_keys()`, `mouse_pos_in(window)`, `pointer_window()`.
 
 `KeyCode` is the physical key with US names: `A`..`Z`, `Key0`..`Key9`, `Up`, `Down`, `Left`, `Right`, `Space`, `Enter`, `Escape`, `Tab`, `LShift`, `LCtrl`, `F1`... `KeyCode::from_name("space")` and `name()` convert for settings files.
 
@@ -68,7 +68,8 @@ Only on `ctx.input`: `touches()` (`(id, pos)`), `modifiers()`, `focused()`, `eve
 
 - `just_pressed` is per frame, not per fixed step. In `FixedUpdate` it is missed in a frame with no step and seen twice in a frame with two. Read it in `Update` and store a flag.
 - Key repeat does not set `just_pressed`.
-- Losing focus releases everything held.
+- Losing focus releases everything held and, natively (SDL), suspends pointer lock (it comes back with focus unless the game calls `set_cursor_grab(false)`).
+- `is_cursor_grabbed()` shows the actual pointer-lock state reported by `WindowEvent::PointerLockChanged`, not whether `set_cursor_grab` was requested. On the web, pressing Esc releases the lock without a key event.
 - `text()` and text events need `ctx.commands.set_text_input(true)` natively.
 - `mouse_pos()` is `None` until the pointer first moves or clicks.
 - Injected events are delivered in the next frame ([testing](../testing.md)).

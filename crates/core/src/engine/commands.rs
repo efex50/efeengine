@@ -198,6 +198,11 @@ impl Commands {
     pub fn set_cursor_visible(&mut self, v: bool) {
         self.list.push(EngineCommand::SetCursorVisible(v));
     }
+    /// Request pointer lock (relative mouse mode natively, `requestPointerLock` on the web) on the
+    /// focused window, or release it. Check `InputState::is_cursor_grabbed()` or listen for
+    /// `WindowEvent::PointerLockChanged` for the actual state (the browser may refuse or release
+    /// on Esc without a key event; native focus loss suspends it). The request stays until
+    /// `set_cursor_grab(false)`: the next click (web) or the return of focus (native) locks again.
     pub fn set_cursor_grab(&mut self, g: bool) {
         self.list.push(EngineCommand::SetCursorGrab(g));
     }
@@ -435,6 +440,8 @@ impl ParCommands {
     pub fn set_cursor_visible(&mut self, v: bool) {
         self.inner.set_cursor_visible(v);
     }
+    /// Request pointer lock on the focused window, or release it. See
+    /// [`Commands::set_cursor_grab`].
     pub fn set_cursor_grab(&mut self, g: bool) {
         self.inner.set_cursor_grab(g);
     }

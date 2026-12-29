@@ -146,6 +146,12 @@ pub enum WindowEvent {
     /// The window was minimized or hidden (`true`), or restored / shown again (`false`). On the web: the tab's
     /// `document.visibilitychange`.
     Hidden(bool),
+    /// Pointer lock (relative mouse mode natively, `requestPointerLock` on the web) was actually
+    /// entered (`true`) or left (`false`) on this event's `window`. Fired once per real change,
+    /// including browser Esc release (no key event on the web) and native focus loss, and never
+    /// echoed for a no-op request. The request of `set_cursor_grab(true)` stays: the next click (web) or
+    /// the return of focus (native) locks again, unless the game calls `set_cursor_grab(false)`.
+    PointerLockChanged(bool),
     /// Insets of cutouts and system bars changed (`[left, top, right, bottom]` in physical pixels).
     /// Emitted on Android only.
     SafeAreaChanged {

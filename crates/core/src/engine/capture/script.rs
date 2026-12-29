@@ -7,6 +7,7 @@
 //! 2.0 move 400 300        # pointer, physical pixels from the top-left
 //! 2.0 click 400 300 right # left (default), right or middle
 //! 2.5 drag 100 100 300 200 0.5
+//! 2.8 look 120 -40 0.5   # relative motion, no button held (optional secs, default 0)
 //! 3.0 wheel -2            # lines, + is up
 //! 3.5 text hello world
 //! 4.0 shot menu           # saves menu.png
@@ -34,6 +35,16 @@ pub struct Script {
     pub actions: Vec<(f64, Action)>,
 }
 
+/// An action emitted by `parse_line` before the final sort and delta pass.
+enum Parsed {
+    Action(Action),
+    /// Relative mouse motion whose delta is fixed (must not be recomputed from `pos`).
+    Look {
+        dx: f32,
+        dy: f32,
+    },
+}
+
 impl Script {
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut out = Vec::new();
@@ -45,15 +56,25 @@ impl Script {
         }
         // Stable: simultaneous actions keep the order they were written in.
         out.sort_by(|a, b| a.0.total_cmp(&b.0));
-        // Deltas depend on the final order.
+        // Absolute deltas depend on the final order; `look` keeps its exact relative delta and
+        // leaves `pos` at the last known pointer position (or `(0.0, 0.0)` before any `move`).
         let mut last: Option<(f32, f32)> = None;
-        for (_, a) in &mut out {
-            if let Action::Input(InputEventKind::MouseMotion { pos, delta }) = a {
-                *delta = last.map_or((0.0, 0.0), |l| (pos.0 - l.0, pos.1 - l.1));
-                last = Some(*pos);
-            }
-        }
-        Ok(Self { actions: out })
+        let actions = out
+            .into_iter()
+            .map(|(t, p)| match p {
+                Parsed::Look { dx, dy } => {
+                    let pos = last.unwrap_or((0.0, 0.0));
+                    (t, Action::Input(InputEventKind::MouseMotion { pos, delta: (dx, dy) }))
+                }
+                Parsed::Action(Action::Input(InputEventKind::MouseMotion { pos, .. })) => {
+                    let delta = last.map_or((0.0, 0.0), |l| (pos.0 - l.0, pos.1 - l.1));
+                    last = Some(pos);
+                    (t, Action::Input(InputEventKind::MouseMotion { pos, delta }))
+                }
+                Parsed::Action(a) => (t, a),
+            })
+            .collect();
+        Ok(Self { actions })
     }
 }
 
@@ -75,8 +96,9 @@ fn button(button: MouseButton, state: ElementState, x: f64, y: f64) -> Action {
     Action::Input(InputEventKind::MouseButton { button, state, pos: (x as f32, y as f32) })
 }
 
-fn parse_line(line: &str, out: &mut Vec<(f64, Action)>) -> Result<(), String> {
+fn parse_line(line: &str, out: &mut Vec<(f64, Parsed)>) -> Result<(), String> {
     use ElementState::{Pressed, Released};
+    let push = |out: &mut Vec<(f64, Parsed)>, t: f64, a: Action| out.push((t, Parsed::Action(a)));
     let words: Vec<&str> = line.split_whitespace().collect();
     let at = number(words.first(), "time")?;
     if at < 0.0 {
@@ -86,7 +108,7 @@ fn parse_line(line: &str, out: &mut Vec<(f64, Action)>) -> Result<(), String> {
     let args = &words[2..];
     let max = match cmd {
         "key" | "move" => 2,
-        "click" => 3,
+        "click" | "look" => 3,
         "drag" => 5,
         "wheel" | "shot" => 1,
         _ => usize::MAX,
@@ -116,12 +138,12 @@ fn parse_line(line: &str, out: &mut Vec<(f64, Action)>) -> Result<(), String> {
                 held.push(c);
             }
             let key = |c: KeyCode, state, mods| Action::Input(InputEventKind::key(c, logical(c), state, false, mods));
-            out.extend(held.iter().map(|&c| (at, key(c, Pressed, mods))));
-            out.push((at, key(code, Pressed, mods)));
-            out.push((at + hold, key(code, Released, mods)));
-            out.extend(held.iter().rev().map(|&c| (at + hold, key(c, Released, Modifiers::NONE))));
+            out.extend(held.iter().map(|&c| (at, Parsed::Action(key(c, Pressed, mods)))));
+            push(out, at, key(code, Pressed, mods));
+            push(out, at + hold, key(code, Released, mods));
+            out.extend(held.iter().rev().map(|&c| (at + hold, Parsed::Action(key(c, Released, Modifiers::NONE)))));
         }
-        "move" => out.push((at, motion(number(args.first(), "x")?, number(args.get(1), "y")?))),
+        "move" => push(out, at, motion(number(args.first(), "x")?, number(args.get(1), "y")?)),
         "click" => {
             let (x, y) = (number(args.first(), "x")?, number(args.get(1), "y")?);
             let b = match args.get(2).copied().unwrap_or("left") {
@@ -130,26 +152,45 @@ fn parse_line(line: &str, out: &mut Vec<(f64, Action)>) -> Result<(), String> {
                 "middle" => MouseButton::Middle,
                 b => return Err(format!("unknown button {b:?} (left, right, middle)")),
             };
-            out.push(((at - HOVER).max(0.0), motion(x, y)));
-            out.push((at, button(b, Pressed, x, y)));
-            out.push((at + TAP, button(b, Released, x, y)));
+            push(out, (at - HOVER).max(0.0), motion(x, y));
+            push(out, at, button(b, Pressed, x, y));
+            push(out, at + TAP, button(b, Released, x, y));
         }
         "drag" => {
             let n = |i: usize, w| number(args.get(i), w);
             let (x1, y1, x2, y2) = (n(0, "x1")?, n(1, "y1")?, n(2, "x2")?, n(3, "y2")?);
             let secs = duration(args.get(4), 0.5)?;
-            out.push(((at - HOVER).max(0.0), motion(x1, y1)));
-            out.push((at, button(MouseButton::Left, Pressed, x1, y1)));
+            push(out, (at - HOVER).max(0.0), motion(x1, y1));
+            push(out, at, button(MouseButton::Left, Pressed, x1, y1));
             let steps = (secs * DRAG_RATE).ceil().clamp(1.0, 10_000.0) as u32;
             for i in 1..=steps {
                 let k = i as f64 / steps as f64;
-                out.push((at + secs * k, motion(x1 + (x2 - x1) * k, y1 + (y2 - y1) * k)));
+                push(out, at + secs * k, motion(x1 + (x2 - x1) * k, y1 + (y2 - y1) * k));
             }
-            out.push((at + secs, button(MouseButton::Left, Released, x2, y2)));
+            push(out, at + secs, button(MouseButton::Left, Released, x2, y2));
+        }
+        "look" => {
+            let (dx, dy) = (number(args.first(), "dx")?, number(args.get(1), "dy")?);
+            let secs = duration(args.get(2), 0.0)?;
+            if secs == 0.0 {
+                out.push((at, Parsed::Look { dx: dx as f32, dy: dy as f32 }));
+            } else {
+                let steps = (secs * DRAG_RATE).ceil().clamp(1.0, 10_000.0) as u32;
+                let (target_x, target_y) = (dx as f32, dy as f32);
+                let (mut acc_x, mut acc_y) = (0.0f32, 0.0f32);
+                for i in 1..=steps {
+                    let k = i as f64 / steps as f64;
+                    let (nx, ny) = if i == steps { (target_x, target_y) } else { ((dx * k) as f32, (dy * k) as f32) };
+                    let (step_x, step_y) = (nx - acc_x, ny - acc_y);
+                    acc_x += step_x;
+                    acc_y += step_y;
+                    out.push((at + secs * k, Parsed::Look { dx: step_x, dy: step_y }));
+                }
+            }
         }
         "wheel" => {
             let y = number(args.first(), "lines")? as f32;
-            out.push((at, Action::Input(InputEventKind::MouseWheel { delta: (0.0, y), unit: WheelUnit::Line })));
+            push(out, at, Action::Input(InputEventKind::MouseWheel { delta: (0.0, y), unit: WheelUnit::Line }));
         }
         "text" => {
             // The rest of the line, inner spaces included.
@@ -157,16 +198,16 @@ fn parse_line(line: &str, out: &mut Vec<(f64, Action)>) -> Result<(), String> {
             if text.is_empty() {
                 return Err("missing text".into());
             }
-            out.push((at, Action::Input(InputEventKind::Text(text.to_owned()))));
+            push(out, at, Action::Input(InputEventKind::Text(text.to_owned())));
         }
         "shot" => {
             let name = *args.first().ok_or("missing name")?;
             if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
                 return Err("a screenshot name has only letters, digits, `_` and `-`".into());
             }
-            out.push((at, Action::Shot(name.to_owned())));
+            push(out, at, Action::Shot(name.to_owned()));
         }
-        _ => return Err(format!("unknown command {cmd:?} (key, move, click, drag, wheel, text, shot)")),
+        _ => return Err(format!("unknown command {cmd:?} (key, move, click, drag, look, wheel, text, shot)")),
     }
     Ok(())
 }
@@ -280,11 +321,57 @@ mod tests {
             "1 shot ../x",
             "1 fly",
             "1 move 1 2 3",
+            "1 look 10",
+            "1 look 1 2 -1",
+            "1 look 1 2 3 4",
             "1 text",
         ] {
             let e = Script::parse(bad).unwrap_err();
             assert!(e.contains(bad), "{e}");
         }
+        let unknown = Script::parse("1 fly").unwrap_err();
+        for cmd in ["key", "move", "click", "drag", "look", "wheel", "text", "shot"] {
+            assert!(unknown.contains(cmd), "unknown command error missing {cmd}: {unknown}");
+        }
         assert_eq!(Script::parse(" # nothing\n;"), Ok(Script::default()));
+    }
+
+    #[test]
+    fn look_emits_exact_relative_motion_without_buttons() {
+        // Instant look (no secs) before any move keeps pos at (0, 0) and exact delta.
+        let s = Script::parse("0.5 look 120 -40").unwrap();
+        assert_eq!(s.actions, vec![(0.5, Action::Input(InputEventKind::MouseMotion { pos: (0.0, 0.0), delta: (120.0, -40.0) }))]);
+
+        // Smooth look spreads at 60 Hz with no button events and sums bit-exactly to (dx, dy).
+        for (dx, dy, secs) in [(100.0, -73.0, 1.0), (1.0, 1.0, 0.7), (1000.0, -0.5, 2.0), (300.0, 150.0, 0.0)] {
+            let text = if secs == 0.0 { format!("1.0 look {dx} {dy} 0") } else { format!("1.0 look {dx} {dy} {secs}") };
+            let s = Script::parse(&text).unwrap();
+            let want_steps = if secs == 0.0 { 1 } else { (secs * DRAG_RATE).ceil().clamp(1.0, 10_000.0) as usize };
+            assert_eq!(s.actions.len(), want_steps, "{text}");
+            let (mut sum_x, mut sum_y) = (0.0f32, 0.0f32);
+            for (t, a) in &s.actions {
+                assert!(*t >= 1.0 && *t <= 1.0 + secs + 1e-12, "{text}: time {t}");
+                match a {
+                    Action::Input(InputEventKind::MouseMotion { pos: (0.0, 0.0), delta: (x, y) }) => {
+                        sum_x += x;
+                        sum_y += y;
+                    }
+                    other => panic!("unexpected action {other:?}"),
+                }
+            }
+            assert_eq!((sum_x, sum_y), (dx as f32, dy as f32), "{text}");
+        }
+
+        // Ordering with move: look keeps its delta and does not shift the baseline of a later move.
+        let s = Script::parse("1.0 move 100 50; 0.5 look 20 10; 1.5 look 5 -5; 2.0 move 110 70").unwrap();
+        assert_eq!(
+            s.actions,
+            vec![
+                (0.5, Action::Input(InputEventKind::MouseMotion { pos: (0.0, 0.0), delta: (20.0, 10.0) })),
+                (1.0, Action::Input(InputEventKind::MouseMotion { pos: (100.0, 50.0), delta: (0.0, 0.0) })),
+                (1.5, Action::Input(InputEventKind::MouseMotion { pos: (100.0, 50.0), delta: (5.0, -5.0) })),
+                (2.0, Action::Input(InputEventKind::MouseMotion { pos: (110.0, 70.0), delta: (10.0, 20.0) })),
+            ]
+        );
     }
 }

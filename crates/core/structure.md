@@ -43,7 +43,7 @@ crates/core
 │       ├── surface.rs     window surfaces and per-frame rendering (`client`)
 │   └── engine
 │       ├── config.rs     `EngineConfig`, `StartupConfig`, `Threads`, `GpuMode`, `GraphicsMode`, `GraphicsBackend`, `ScriptBackend`, `JitConfig`, `set_startup_config`, `startup_config`, Android `__start_from_android`
-│       ├── capture/      offscreen capture (native): `run`, `screenshot`, `CaptureConfig` (`EFE_CAPTURE*`), input `Script`, video / WAV sinks, `AudioTap` (`docs/CAPTURE.md`)
+│       ├── capture/      offscreen capture (native): `run`, `screenshot`, `CaptureConfig` (`EFE_CAPTURE*`), input `Script` (incl. relative `look`), video / WAV sinks, `AudioTap` (`docs/CAPTURE.md`)
 │       ├── error.rs      `EngineError` (`Window`, `Graphics`, `Config`, `ThreadPool`), `EngineResult`
 │       ├── time.rs       `Time`: clamped delta (`MAX_DELTA` = 0.25 s), elapsed, frame counter, fixed-step accumulator & alpha
 │       ├── resources.rs  `Resources` type map with per-resource change ticks (`Res`, `ResMut` stamps on `DerefMut`)
@@ -70,11 +70,11 @@ crates/core
 │       ├── input.rs      declares and re-exports `input/*`
 │       ├── input
 │       │   ├── capture.rs  `InputCapture` (`pointer`/`keyboard` UI capture flags), `GameInput` (filtered view respecting capture and per-press ownership)
-│       │   ├── events.rs   `InputEvent` (with `captured`), `InputEventKind` (incl. `TextEditing`, `Window`), `WindowEvent`, `WindowId`, `WheelUnit`, `TouchPhase`
+│       │   ├── events.rs   `InputEvent` (with `captured`), `InputEventKind` (incl. `TextEditing`, `Window`), `WindowEvent` (incl. `PointerLockChanged`), `WindowId`, `WheelUnit`, `TouchPhase`
 │       │   ├── filter.rs   `InputFilter` trait and `Filter` (`Pass` / `Captured`)
 │       │   ├── gamepad.rs  `GamepadState`, `Gamepad`, `GamepadId`, `GamepadButton`, `GamepadAxis` (per-frame snapshot)
 │       │   ├── keys.rs     `KeyCode`, `Key`, `NamedKey`, `Modifiers`, `ElementState`, `MouseButton`
-│       │   └── state.rs    `InputState`: pressed/just_pressed/just_released, per-window pointer & focus, wheel, touches, text, modifiers, `game_input()`
+│       │   └── state.rs    `InputState`: pressed/just_pressed/just_released, per-window pointer, focus & pointer lock (`is_cursor_grabbed`, `is_cursor_grabbed_in`), wheel, touches, text, modifiers, `game_input()`
 │       ├── render
 │       │   ├── mod.rs              `Gpu`, `Target`, `Renderer2D`, `Renderer3D`, `CustomRenderer`, `RenderOverlay`, `Draw2DOverlay`, `Overlay2D`, `OverlayTextures`, `OVERLAY_TEXTURE_BASE`, `ClearRenderer`
 │       │   ├── renderers.rs        `Renderers` slot container and pass order (custom, or 3D then 2D; secondary window clear fallback)

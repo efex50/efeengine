@@ -57,7 +57,7 @@ An XML file in the game's folder that names the game for the editor and brands w
 |---|---|
 | `EFE_THREADS` | thread pool size |
 | `EFE_GPU_MODE` | `auto`, `wgpu`, `wgpu-gl`, `sdl` |
-| `EFE_CAPTURE=<dir>` | capture instead of opening a window |
+| `EFE_CAPTURE=<dir>` | capture instead of opening a window (see [capture](capture.md)) |
 | `EFE_API_EXPORT=<path>` | write the API index and exit |
 | `RUST_LOG` | filter of `log` messages (default `warn`) |
 

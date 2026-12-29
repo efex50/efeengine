@@ -97,6 +97,7 @@ impl Engine {
             WindowEvent::Focused(_)
             | WindowEvent::Hidden(_)
             | WindowEvent::FullscreenChanged(_)
+            | WindowEvent::PointerLockChanged(_)
             | WindowEvent::SafeAreaChanged { .. }
             | WindowEvent::Created
             | WindowEvent::Closed => {}

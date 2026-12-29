@@ -41,7 +41,7 @@ fn main() {
 |---|---|
 | `set_title(t)` | main window |
 | `set_fullscreen(on)` | borderless |
-| `set_cursor_visible(b)`, `set_cursor_grab(b)`, `set_cursor_icon(i)` | mouse cursor |
+| `set_cursor_visible(b)`, `set_cursor_grab(b)`, `set_cursor_icon(i)` | mouse cursor (`set_cursor_grab` is a request; read actual lock state from `ctx.input.is_cursor_grabbed()`) |
 | `set_text_input(b)`, `set_text_input_area(x, y, w, h, caret)` | typing and IME |
 | `set_frame_rate(fps)` | frame cap |
 | `create_window(desc)` | returns the `WindowId` at once |
@@ -62,6 +62,7 @@ In setup: `engine.create_window(desc)` returns a `Result`, `engine.close_window(
 
 - Fullscreen in the browser needs a user gesture (a key press or click) and may be refused.
 - The clipboard (`clipboard_text()`, `set_clipboard_text()`) is for the main thread: use it from an exclusive system. In the browser it always fails (`None` / `false`); headless it is an in-process store.
-- Cursor commands do nothing without a real window.
+- Cursor commands do nothing without a real window, except `set_cursor_grab` in headless/offscreen mode, which emits `WindowEvent::PointerLockChanged` so tests and captures behave consistently.
+- Pointer lock: listen for `WindowEvent::PointerLockChanged(bool)` or read `ctx.input.is_cursor_grabbed()` / `is_cursor_grabbed_in(window)` instead of keeping your own boolean. It fires once per real change and never echoes. On the web, pressing Esc releases the lock without a key event, and `pointerlockerror` leaves the state unlocked. The request stays: the next click on the canvas (web) or the return of focus (native) locks the pointer again. Call `set_cursor_grab(false)` when you get `PointerLockChanged(false)` to prevent that, for example when you open a pause menu.
 
 Full signatures: [window](../../reference/rust/core/window.md), [windows](../../reference/rust/core/windows.md), [commands](../../reference/rust/core/commands.md). More: [multi-window guide](../../../MULTI_WINDOW.md), [input](input.md).

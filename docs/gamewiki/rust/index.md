@@ -14,6 +14,7 @@ How to write a game with efeengine in Rust. A game is an `Engine`, a world of en
 | run Büke scripts, give them an API, load mods | [scripting/index.md](scripting/index.md) |
 | saves, platform services, multiplayer | [online/index.md](online/index.md) |
 | test without a window, take screenshots | [testing.md](testing.md) |
+| capture video, audio and scripted input (`EFE_CAPTURE*`) | [capture.md](capture.md) |
 | build, run, package for web or Android | [tools.md](tools.md) |
 | copy a short solution | [recipes.md](recipes.md) |
 

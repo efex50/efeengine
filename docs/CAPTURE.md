@@ -69,6 +69,7 @@ pixels from the top-left. Take a screenshot first to find the buttons.
 | `move X Y` | move the pointer |
 | `click X Y [left\|right\|middle]` | |
 | `drag X1 Y1 X2 Y2 [SECS]` | left button, 0.5 s |
+| `look DX DY [SECS]` | relative motion, no button held; spread at 60 Hz when `SECS` is given, exact sum `(DX, DY)` |
 | `wheel LINES` | positive is up |
 | `text ...` | typed text, up to the end of the command |
 | `shot NAME` | save `NAME.png` |

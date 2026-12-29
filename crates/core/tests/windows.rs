@@ -318,3 +318,71 @@ fn systems_read_activity_from_the_context() {
     assert_eq!(seen.first(), Some(&(WindowActivity::Focused, WindowActivity::Focused)));
     assert_eq!(seen.last(), Some(&(WindowActivity::Hidden, WindowActivity::Hidden)));
 }
+
+#[test]
+fn cursor_grab_command_updates_actual_pointer_lock_state_in_headless() {
+    let mut e = engine();
+    let seen = Rc::new(RefCell::new(Vec::<(WindowId, bool)>::new()));
+    let s = seen.clone();
+    e.add_system(Stage::PreUpdate, move |cx| {
+        for ev in cx.input.events() {
+            if let InputEventKind::Window(WindowEvent::PointerLockChanged(grabbed)) = ev.kind {
+                s.borrow_mut().push((ev.window, grabbed));
+            }
+        }
+    });
+    let mut n = 0u32;
+    e.add_system(Stage::Update, move |cx| {
+        n += 1;
+        if n == 1 {
+            cx.commands.set_cursor_grab(true);
+        } else if n == 2 {
+            // Repeating the same request must not echo another event.
+            cx.commands.set_cursor_grab(true);
+        } else if n == 3 {
+            cx.commands.set_cursor_grab(false);
+        }
+    });
+    assert!(!e.input().is_cursor_grabbed());
+    e.run_frames(1, DT); // frame 1 requests grab(true)
+    assert!(!e.input().is_cursor_grabbed(), "not grabbed until the backend emits PointerLockChanged(true)");
+    e.run_frames(1, DT); // frame 2 receives PointerLockChanged(true), repeats grab(true)
+    assert!(e.input().is_cursor_grabbed());
+    assert!(e.input().is_cursor_grabbed_in(WindowId::MAIN));
+    e.run_frames(1, DT); // frame 3 sees no echo, requests grab(false)
+    assert!(e.input().is_cursor_grabbed());
+    e.run_frames(1, DT); // frame 4 receives PointerLockChanged(false)
+    assert!(!e.input().is_cursor_grabbed());
+    assert_eq!(*seen.borrow(), vec![(WindowId::MAIN, true), (WindowId::MAIN, false)]);
+}
+
+#[cfg(feature = "client")]
+#[test]
+fn capture_look_script_reaches_game_as_exact_relative_delta() {
+    use efeengine_core::capture::Script;
+
+    let mut e = engine();
+    let seen = Rc::new(RefCell::new((0.0f32, 0.0f32, 0usize)));
+    let s = seen.clone();
+    e.add_system(Stage::Update, move |cx| {
+        let g = cx.game_input();
+        let (dx, dy) = g.mouse_delta();
+        let mut guard = s.borrow_mut();
+        guard.0 += dx;
+        guard.1 += dy;
+        for ev in cx.input.events() {
+            if matches!(ev.kind, InputEventKind::MouseButton { .. }) {
+                guard.2 += 1;
+            }
+        }
+    });
+
+    let script = Script::parse("0.0 look 120 -45 0.25").unwrap();
+    for (_, action) in script.actions {
+        if let efeengine_core::capture::Action::Input(kind) = action {
+            e.inject(kind.into());
+        }
+    }
+    e.run_frames(1, DT);
+    assert_eq!(*seen.borrow(), (120.0, -45.0, 0));
+}
