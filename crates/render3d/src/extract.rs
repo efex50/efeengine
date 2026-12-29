@@ -9,7 +9,7 @@ use efeengine_core::render::{Frame3DData, RenderFrame};
 
 use crate::assets::Assets3D;
 use crate::components::{AnimationPlayer, DirectionalLight, MaterialHandle, PointLight, ShadowCaster, ShadowLight};
-use crate::contract::{ExtractedLight, LightKind, Scene3DFrame};
+use crate::contract::{AnimationLayers, ExtractedLight, LightKind, Scene3DFrame};
 use crate::prepare::PoseBuilder;
 use crate::settings::Render3DSettings;
 
@@ -125,7 +125,8 @@ fn pose(cx: &mut Ctx<'_>, scene: &mut Scene3DFrame, builder: &mut PoseBuilder, p
         let Some(published) = scene.assets.models.get(&mesh.mesh.id).filter(|m| !m.model.rig.is_empty()) else { continue };
         if posed.insert(mesh.entity) {
             let player = cx.world.get::<&AnimationPlayer>(mesh.entity).ok();
-            builder.add(&mut scene.poses, mesh.entity, mesh.mesh.id, published, player.as_deref());
+            let layers = cx.world.get::<&AnimationLayers>(mesh.entity).ok();
+            builder.add_layered(&mut scene.poses, mesh.entity, mesh.mesh.id, published, player.as_deref(), layers.as_deref());
         }
     }
     builder.finish(&mut scene.poses);

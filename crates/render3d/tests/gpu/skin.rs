@@ -323,6 +323,75 @@ pub fn external_file(device: &Device) {
     save_strip(&frames, device, "external");
 }
 
+/// A socketed weapon cube driven by `BoneSocket` + `render3d_sockets` follows the animated arm tip
+/// on the very same frame without lag.
+pub fn socketed_cube_follows_the_arm_tip(device: &Device) {
+    use efeengine_core::engine::config::EngineConfig;
+    use efeengine_core::prelude::{Engine, GlobalTransform3D, Transform3D};
+    use efeengine_render3d::{Assets3D, BoneSocket, Render3DPlugin};
+
+    let mut arm_model = unlit_character();
+    arm_model.node_names = ["root", "arm_mesh", "shoulder", "elbow", "wrist", "cube"].map(String::from).to_vec();
+    let weapon_model = ModelAsset {
+        geometries: vec![fixtures::cube()],
+        nodes: vec![ModelNode { parent: None, local: Mat4::IDENTITY.to_cols_array_2d() }],
+        node_names: vec!["weapon_root".into()],
+        parts: vec![ModelPart { node: 0, geometry: 0, material: 0 }],
+        materials: vec![MaterialAsset { base_color: [1.0, 0.0, 0.0, 1.0], unlit: true, ..MaterialAsset::default() }],
+        ..ModelAsset::default()
+    };
+
+    let mut engine = Engine::with_config(EngineConfig { headless: true, ..EngineConfig::new("socket gpu") }).unwrap();
+    engine.add_plugin(Render3DPlugin::default()).unwrap();
+    let (arm_handle, weapon_handle) = {
+        let assets = engine.resources_mut().get_mut::<Assets3D>().unwrap();
+        (assets.add_model(arm_model.clone()).unwrap(), assets.add_model(weapon_model.clone()).unwrap())
+    };
+    let wrist = engine.resources().get::<Assets3D>().unwrap().find_joint(arm_handle, "wrist").unwrap();
+    let arm_world = Mat4::from_translation(Vec3::new(0.0, -1.0, 0.0));
+    let arm_entity = engine.world_mut().spawn((
+        arm_handle,
+        Transform3D::from_position(Vec3::new(0.0, -1.0, 0.0)),
+        AnimationPlayer { clip: 0, time: 0.0, playing: 0, ..AnimationPlayer::default() },
+    ));
+    let offset_scale = [0.6; 3];
+    let weapon_entity = engine.world_mut().spawn((
+        weapon_handle,
+        Transform3D::default(),
+        BoneSocket { offset_scale, ..BoneSocket::new(arm_entity, wrist) },
+    ));
+
+    let mut centers = Vec::new();
+    for time in [0.0, 1.0] {
+        engine.world_mut().get::<&mut AnimationPlayer>(arm_entity).unwrap().time = time;
+        engine.run_frames(1, 1.0 / 60.0);
+        let weapon_world = engine.world().get::<&GlobalTransform3D>(weapon_entity).unwrap().to_mat4();
+        let expected_tip = arm_world * arm_joints(0.0, bend(time))[2] * Mat4::from_translation(Vec3::new(0.0, 2.0, 0.0));
+        assert!(weapon_world.w_axis.truncate().abs_diff_eq(expected_tip.w_axis.truncate(), 1e-4), "{weapon_world} vs {expected_tip}");
+
+        let mut rig = Rig::new(Vec3::new(0.0, 0.0, 9.0), Vec3::ZERO);
+        rig.asset(ARM, arm_model.clone());
+        rig.asset(3, weapon_model.clone());
+        rig.play(ARM, arm_world, Some(&AnimationPlayer { clip: 0, time, playing: 0, ..AnimationPlayer::default() }));
+        rig.place(3, weapon_world);
+        let (px, _view) = rig.render(device);
+        let mut want = posed(&arm_model, time, arm_world);
+        let cube = &weapon_model.geometries[0];
+        let corners: Vec<Vec3> = cube.vertices.iter().map(|v| Vec3::from_array(v.position)).collect();
+        want.extend(triangles(&corners, &cube.indices, weapon_world));
+        assert!(silhouette(&px, &coverage(&rig, &want), &format!("socket-{time}")) > 500);
+
+        let vp = Mat4::from_cols_array_2d(&rig.camera.view_projection);
+        let clip = vp.project_point3(weapon_world.w_axis.truncate());
+        let (sx, sy) = (((clip.x * 0.5 + 0.5) * rig.size.0 as f32) as u32, ((0.5 - clip.y * 0.5) * rig.size.1 as f32) as u32);
+        let color = px.at(sx, sy);
+        assert!(color[0] > 180 && color[1] < 40 && color[2] < 40, "expected red weapon at ({sx}, {sy}), got {color:?}");
+        centers.push((sx, sy));
+        px.save(&format!("socket-{}", (time * 100.0) as u32), device);
+    }
+    assert!(centers[0].0.abs_diff(centers[1].0) > 20, "weapon did not move: {centers:?}");
+}
+
 /// The frames side by side.
 fn save_strip(frames: &[Pixels], device: &Device, name: &str) {
     let (w, h) = frames[0].size;

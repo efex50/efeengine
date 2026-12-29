@@ -121,6 +121,7 @@ pub fn test_model() -> ModelAsset {
             node(Some(0), 1.0, Vec3::new(0.75, 0.0, 0.0)),
             node(Some(2), 0.5, Vec3::new(0.0, 0.75, 0.0)),
         ],
+        node_names: Vec::new(),
         parts: vec![
             ModelPart { node: 1, geometry: 0, material: 0 },
             ModelPart { node: 2, geometry: 1, material: 1 },
@@ -248,6 +249,9 @@ pub fn write_glb(model: &ModelAsset) -> Vec<u8> {
         .enumerate()
         .map(|(i, node)| {
             let mut out = json!({ "matrix": node.local.as_flattened() });
+            if let Some(name) = model.node_names.get(i).filter(|n| !n.is_empty()) {
+                out["name"] = json!(name);
+            }
             let children: Vec<usize> = (0..model.nodes.len()).filter(|&c| model.nodes[c].parent == Some(i as u32)).collect();
             if !children.is_empty() {
                 out["children"] = json!(children);

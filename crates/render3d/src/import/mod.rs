@@ -57,6 +57,7 @@ struct State {
     document: gltf::Document,
     bin: Range<usize>,
     plan: Plan,
+    node_names: Vec<String>,
     warnings: Warnings,
     decoded: Vec<Decoded>,
     assembled: Option<Assembled>,
@@ -65,6 +66,7 @@ struct State {
 /// Everything but the pixels.
 struct Assembled {
     nodes: Vec<ModelNode>,
+    node_names: Vec<String>,
     parts: Vec<ModelPart>,
     materials: Vec<MaterialAsset>,
     images: ImagePlan,
@@ -78,7 +80,12 @@ struct Assembled {
 pub(crate) fn model_bytes(model: &ModelAsset) -> u64 {
     let geometry: u64 = model.geometries.iter().map(geometry_size).sum();
     let images: u64 = model.images.iter().map(|i| i.rgba8().len() as u64).sum();
-    geometry + images + structure_bytes(model.nodes.len(), model.parts.len(), model.materials.len()) + model.rig.bytes()
+    let node_names: u64 = model.node_names.iter().fold(0u64, |sum, n| sum.saturating_add((size_of::<String>() + n.len()) as u64));
+    geometry
+        .saturating_add(images)
+        .saturating_add(structure_bytes(model.nodes.len(), model.parts.len(), model.materials.len()))
+        .saturating_add(node_names)
+        .saturating_add(model.rig.bytes())
 }
 
 fn geometry_size(g: &Geometry) -> u64 {
@@ -136,6 +143,7 @@ impl<B: AsRef<[u8]>> ImportJob<B> {
         let model = ModelAsset {
             geometries,
             nodes: std::mem::take(&mut assembled.nodes),
+            node_names: std::mem::take(&mut assembled.node_names),
             parts: std::mem::take(&mut assembled.parts),
             materials: std::mem::take(&mut assembled.materials),
             images: std::mem::take(&mut assembled.decoded),
@@ -158,18 +166,44 @@ fn open(bytes: &[u8], limits: &ImportLimits) -> Result<State> {
         warnings.ignored(Location::File, "unknown GLB chunk");
     }
     let plan = check::check(&mut root, container.bin.len(), limits, &mut warnings)?;
+    let node_names = read_node_names(&root, &plan.nodes);
     limits::strip_extras(&mut root);
     let root: gltf::json::Root = serde_json::from_value(root).map_err(json_error)?;
     let document = gltf::Document::from_json(root).map_err(|e| {
         let message: String = e.to_string().chars().take(200).collect();
         invalid(Location::File, message)
     })?;
-    Ok(State { document, bin: container.bin, plan, warnings, decoded: Vec::new(), assembled: None })
+    Ok(State { document, bin: container.bin, plan, node_names, warnings, decoded: Vec::new(), assembled: None })
+}
+
+fn read_node_names(root: &serde_json::Value, planned: &[check::SceneNode]) -> Vec<String> {
+    let Some(file_nodes) = root.get("nodes").and_then(serde_json::Value::as_array) else {
+        return Vec::new();
+    };
+    let mut names = Vec::with_capacity(planned.len());
+    let mut any_named = false;
+    for node in planned {
+        let name: String = file_nodes
+            .get(node.source)
+            .and_then(|n| n.get("name"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .chars()
+            .take(nodes::NAME_CHARS)
+            .collect();
+        any_named |= !name.is_empty();
+        names.push(name);
+    }
+    if !any_named {
+        names.clear();
+    }
+    names
 }
 
 /// Nodes, parts and materials, and which images are needed.
 fn assemble(state: &mut State, bin: &[u8], limits: &ImportLimits) -> Result<Assembled> {
     let nodes = nodes::nodes(&state.document, &state.plan.nodes)?;
+    let node_names = std::mem::take(&mut state.node_names);
     let mut materials = materials::materials(&state.document, &mut state.warnings)?;
     let geometry_materials = assign_materials(&mut materials, &mut state.decoded, &state.plan, &mut state.warnings)?;
 
@@ -183,10 +217,14 @@ fn assemble(state: &mut State, bin: &[u8], limits: &ImportLimits) -> Result<Asse
 
     let rig = rig::decode(&state.document, bin, &state.plan.rig, &state.plan.nodes)?;
     let geometry: u64 = state.decoded.iter().map(|d| geometry_size(&d.geometry)).sum();
-    let other = geometry.saturating_add(structure_bytes(nodes.len(), parts.len(), materials.len())).saturating_add(rig.bytes());
+    let names_bytes: u64 = node_names.iter().fold(0u64, |sum, n| sum.saturating_add((size_of::<String>() + n.len()) as u64));
+    let other = geometry
+        .saturating_add(structure_bytes(nodes.len(), parts.len(), materials.len()))
+        .saturating_add(names_bytes)
+        .saturating_add(rig.bytes());
     limits::limit(Location::File, "model bytes", other, limits.model_bytes)?;
     let images = images::plan(&mut materials, &state.plan.images, bin, limits, other, &mut state.warnings)?;
-    Ok(Assembled { nodes, parts, materials, images, decoded: Vec::new(), decoding: None, rig })
+    Ok(Assembled { nodes, node_names, parts, materials, images, decoded: Vec::new(), decoding: None, rig })
 }
 
 /// The material of every geometry. Appends the default material if one is missing, computes

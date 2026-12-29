@@ -15,6 +15,155 @@ pub const MAX_JOINTS: usize = 128;
 /// joint size and the largest uniform offset alignment (256).
 pub const PALETTE_ALIGN: usize = 16;
 
+/// Maximum bone-masked override layers evaluated per entity.
+pub const MAX_ANIM_LAYERS: usize = 4;
+
+/// Number of node indices covered by [`BoneMask`] (`0..256`).
+pub const MAX_MASK_NODES: usize = 256;
+
+/// Copyable 256-bit node mask (`[u64; 4]`, 32 bytes) covering node indices `0..256`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct BoneMask {
+    bits: [u64; 4],
+}
+
+impl BoneMask {
+    /// Mask containing every node index in `0..256`.
+    pub const ALL: Self = Self { bits: [u64::MAX; 4] };
+    /// Mask containing no nodes.
+    pub const EMPTY: Self = Self { bits: [0; 4] };
+
+    /// Include `node` in this mask. Indices >= [`MAX_MASK_NODES`] are ignored.
+    pub fn include(&mut self, node: u32) {
+        if let Some(word) = self.bits.get_mut((node as usize) / 64) {
+            *word |= 1u64 << (node % 64);
+        }
+    }
+
+    /// Exclude `node` from this mask. Indices >= [`MAX_MASK_NODES`] are ignored.
+    pub fn exclude(&mut self, node: u32) {
+        if let Some(word) = self.bits.get_mut((node as usize) / 64) {
+            *word &= !(1u64 << (node % 64));
+        }
+    }
+
+    /// Whether `node` is included in this mask. Always `false` for indices >= [`MAX_MASK_NODES`].
+    pub fn contains(&self, node: u32) -> bool {
+        self.bits.get((node as usize) / 64).is_some_and(|word| (word & (1u64 << (node % 64))) != 0)
+    }
+
+    /// Return the union of `self` and `other`.
+    pub fn union(self, other: Self) -> Self {
+        Self { bits: std::array::from_fn(|i| self.bits[i] | other.bits[i]) }
+    }
+
+    /// Return nodes in `self` that are not in `other`.
+    pub fn difference(self, other: Self) -> Self {
+        Self { bits: std::array::from_fn(|i| self.bits[i] & !other.bits[i]) }
+    }
+}
+
+/// One bone-masked override animation layer inside [`AnimationLayers`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AnimationLayer {
+    /// Index of the clip played by this layer.
+    pub clip: u32,
+    /// Seconds into `clip`.
+    pub time: f32,
+    /// Seconds of the clip per second; may be negative.
+    pub speed: f32,
+    /// Whether `clip` loops when reaching its end.
+    pub looping: bool,
+    /// Whether the layer advances each frame.
+    pub playing: bool,
+    /// Layer override weight in `[0, 1]` (`0` = inactive).
+    pub weight: f32,
+    /// A second clip mixed in by `blend`.
+    pub blend_clip: u32,
+    /// Seconds into `blend_clip`.
+    pub blend_time: f32,
+    /// `0`: only `clip`, `1`: only `blend_clip`. Ramped automatically while `blend_duration > 0.0`.
+    pub blend: f32,
+    /// Crossfade duration in seconds (`0.0` = manual `blend`).
+    pub blend_duration: f32,
+    /// Whether `blend_clip` loops during crossfade.
+    pub blend_looping: bool,
+    /// Node mask selecting which animated targets this layer overrides.
+    pub mask: BoneMask,
+}
+
+impl Default for AnimationLayer {
+    fn default() -> Self {
+        Self {
+            clip: 0,
+            time: 0.0,
+            speed: 1.0,
+            looping: true,
+            playing: true,
+            weight: 1.0,
+            blend_clip: 0,
+            blend_time: 0.0,
+            blend: 0.0,
+            blend_duration: 0.0,
+            blend_looping: true,
+            mask: BoneMask::ALL,
+        }
+    }
+}
+
+impl AnimationLayer {
+    /// Start a crossfade on this layer into `next_clip` over `duration` seconds.
+    ///
+    /// A non-positive or non-finite `duration` snaps immediately. Calling this while already
+    /// fading into `next_clip` (or while already playing `next_clip` with matching `looping` and
+    /// no active blend) leaves playback unchanged. Redirecting mid-fade once `blend >= 0.5`
+    /// promotes `blend_clip` first to avoid popping.
+    pub fn crossfade_to(&mut self, next_clip: u32, duration: f32, looping: bool) {
+        if !(duration.is_finite() && duration > 0.0) {
+            self.clip = next_clip;
+            self.time = 0.0;
+            self.looping = looping;
+            self.playing = true;
+            self.blend = 0.0;
+            self.blend_time = 0.0;
+            self.blend_duration = 0.0;
+            return;
+        }
+        if self.is_crossfading() && self.blend_clip == next_clip {
+            return;
+        }
+        if !self.is_crossfading() && self.blend <= 0.0 && self.clip == next_clip && self.playing && self.looping == looping {
+            return;
+        }
+        if self.is_crossfading() && self.blend >= 0.5 {
+            self.clip = self.blend_clip;
+            self.time = self.blend_time;
+            self.looping = self.blend_looping;
+        }
+        self.blend_clip = next_clip;
+        self.blend_time = 0.0;
+        self.blend = 0.0;
+        self.blend_duration = duration;
+        self.blend_looping = looping;
+        self.playing = true;
+    }
+
+    /// Whether an automatic crossfade is active (`blend_duration` is finite and positive).
+    pub fn is_crossfading(&self) -> bool {
+        self.blend_duration.is_finite() && self.blend_duration > 0.0
+    }
+}
+
+/// Optional Rust component alongside [`AnimationPlayer`](crate::components::AnimationPlayer) for
+/// up to [`MAX_ANIM_LAYERS`] (4) bone-masked override layers (for example, lower-body locomotion
+/// with upper-body aim or reload).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AnimationLayers {
+    /// Override layers evaluated in order after the base player. Entries past [`MAX_ANIM_LAYERS`]
+    /// are ignored.
+    pub layers: Vec<AnimationLayer>,
+}
+
 /// The second vertex stream of a skinned geometry, shader locations 11 and 12. 24 bytes.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]

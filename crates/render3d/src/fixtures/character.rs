@@ -110,6 +110,7 @@ pub fn character() -> ModelAsset {
             node(Some(3), at(1.0)),
             node(Some(0), cube_rest),
         ],
+        node_names: Vec::new(),
         parts: vec![ModelPart { node: 1, geometry: 0, material: 0 }, ModelPart { node: 5, geometry: 1, material: 1 }],
         materials: vec![
             MaterialAsset { base_color: [0.8, 0.4, 0.1, 1.0], metallic: 0.0, roughness: 0.8, double_sided: true, ..Default::default() },
@@ -150,6 +151,7 @@ pub fn chain(joints: u32, sides: u32) -> ModelAsset {
     ModelAsset {
         geometries: vec![geometry],
         nodes,
+        node_names: Vec::new(),
         parts: vec![ModelPart { node: 0, geometry: 0, material: 0 }],
         materials: vec![MaterialAsset { metallic: 0.0, roughness: 0.7, double_sided: true, ..Default::default() }],
         images: Vec::new(),

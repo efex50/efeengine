@@ -127,6 +127,11 @@ impl PreviousTransform3D {
     pub fn teleport(&mut self) {
         self.valid = false;
     }
+
+    /// Effective 3D parent recorded alongside [`previous`](Self::previous).
+    pub fn parent(&self) -> Option<hecs::Entity> {
+        self.parent
+    }
 }
 
 /// World-space 3D affine transform, computed every frame in `PostUpdate` from `Transform3D` and
@@ -262,5 +267,10 @@ mod tests {
         let res = interpolate_transform_3d(bad, b, 0.5);
         assert!(Quat::from_array(res.rotation).is_finite());
         assert!((Quat::from_array(res.rotation).length() - 1.0).abs() < 1e-6);
+
+        let mut prev = PreviousTransform3D::new(a);
+        assert_eq!(prev.parent(), None);
+        prev.parent = Some(hecs::Entity::DANGLING);
+        assert_eq!(prev.parent(), Some(hecs::Entity::DANGLING));
     }
 }

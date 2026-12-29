@@ -23,8 +23,8 @@ pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 mod animation;
 pub use animation::{
-    Channel, ChannelValues, Clip, Interpolation, JointGpu, MAX_JOINTS, PALETTE_ALIGN, Palette, Pose, Poses, Rig, Skin, SkinData,
-    SkinVertex, SkinnedPart, Target, Trs,
+    AnimationLayer, AnimationLayers, BoneMask, Channel, ChannelValues, Clip, Interpolation, JointGpu, MAX_ANIM_LAYERS, MAX_JOINTS,
+    MAX_MASK_NODES, PALETTE_ALIGN, Palette, Pose, Poses, Rig, Skin, SkinData, SkinVertex, SkinnedPart, Target, Trs,
 };
 mod environment;
 pub use environment::{Cubemap, CubemapHandle, PreparedShadow, PublishedCubemap, ShadowGpu, ShadowSettings, Sky, SkyGpu};
@@ -53,6 +53,8 @@ pub struct ModelAsset {
     pub geometries: Vec<Geometry>,
     /// A node's parent comes before it.
     pub nodes: Vec<ModelNode>,
+    /// Optional node names indexed by node index (empty if unnamed).
+    pub node_names: Vec<String>,
     /// What is drawn: one per node and primitive of its mesh.
     pub parts: Vec<ModelPart>,
     pub materials: Vec<MaterialAsset>,

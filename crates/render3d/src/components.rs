@@ -1,6 +1,7 @@
 //! The components games and scripts write. Lights are posed by their entity's 3D transform and
 //! hidden by `Visibility` like meshes.
 
+use efeengine_core::ecs::{entity_from_bits, entity_to_bits};
 use efeengine_core::prelude::*;
 
 pub use efeengine_shaders::MaterialHandle;
@@ -26,13 +27,114 @@ pub struct AnimationPlayer {
     pub blend_clip: u32,
     /// Seconds into the second clip; advances like `time`.
     pub blend_time: f32,
-    /// 0: only `clip`, 1: only `blend_clip`. Not changed by the system: ramp it for a cross-fade.
+    /// 0: only `clip`, 1: only `blend_clip`. Ramped automatically while `blend_duration > 0.0`.
     pub blend: f32,
+    /// Crossfade duration in seconds. `0.0` (default) preserves manual `blend` control.
+    pub blend_duration: f32,
+    /// Non-zero: `blend_clip` loops during crossfade. Default: `1`.
+    pub blend_looping: u32,
 }
 
 impl Default for AnimationPlayer {
     fn default() -> Self {
-        Self { clip: 0, time: 0.0, speed: 1.0, looping: 1, playing: 1, blend_clip: 0, blend_time: 0.0, blend: 0.0 }
+        Self {
+            clip: 0,
+            time: 0.0,
+            speed: 1.0,
+            looping: 1,
+            playing: 1,
+            blend_clip: 0,
+            blend_time: 0.0,
+            blend: 0.0,
+            blend_duration: 0.0,
+            blend_looping: 1,
+        }
+    }
+}
+
+impl AnimationPlayer {
+    /// Start a crossfade from the current pose into `next_clip` over `duration` seconds.
+    ///
+    /// A non-positive or non-finite `duration` snaps immediately. Calling this while already
+    /// fading into `next_clip` (or while already playing `next_clip` with matching `looping` and
+    /// no active blend) leaves playback unchanged. Redirecting mid-fade once `blend >= 0.5`
+    /// promotes `blend_clip` first to avoid popping.
+    pub fn crossfade_to(&mut self, next_clip: u32, duration: f32, looping: bool) {
+        let next_looping = u32::from(looping);
+        if !(duration.is_finite() && duration > 0.0) {
+            self.clip = next_clip;
+            self.time = 0.0;
+            self.looping = next_looping;
+            self.playing = 1;
+            self.blend = 0.0;
+            self.blend_time = 0.0;
+            self.blend_duration = 0.0;
+            return;
+        }
+        if self.is_crossfading() && self.blend_clip == next_clip {
+            return;
+        }
+        if !self.is_crossfading() && self.blend <= 0.0 && self.clip == next_clip && self.playing != 0 && self.looping == next_looping {
+            return;
+        }
+        if self.is_crossfading() && self.blend >= 0.5 {
+            self.clip = self.blend_clip;
+            self.time = self.blend_time;
+            self.looping = self.blend_looping;
+        }
+        self.blend_clip = next_clip;
+        self.blend_time = 0.0;
+        self.blend = 0.0;
+        self.blend_duration = duration;
+        self.blend_looping = next_looping;
+        self.playing = 1;
+    }
+
+    /// Whether an automatic crossfade is active (`blend_duration` is finite and positive).
+    pub fn is_crossfading(&self) -> bool {
+        self.blend_duration.is_finite() && self.blend_duration > 0.0
+    }
+}
+
+/// Attaches this entity's `Transform3D` to `node` of `target`'s rigged model.
+///
+/// Updated in `PostUpdate` (`order::TRANSFORM - 10`), right before core `propagate_transforms`
+/// (`order::TRANSFORM = 900`). To follow smooth `FixedUpdate` motion, attach
+/// `PreviousTransform3D` to `target` (not to the socket entity itself): unparented and
+/// reparented sockets match the target's interpolated world pose with zero frame lag.
+#[script_component]
+#[derive(Debug, PartialEq)]
+pub struct BoneSocket {
+    /// Target entity (`entity_to_bits`, 0 = none).
+    #[script(entity)]
+    pub target: u64,
+    /// Model node index (from `Assets3D::find_node` or `Assets3D::find_joint`).
+    pub node: u32,
+    /// Local position offset relative to the attached node.
+    pub offset_position: [f32; 3],
+    /// Local rotation offset as a unit quaternion (xyzw).
+    pub offset_rotation: [f32; 4],
+    /// Local scale offset relative to the attached node.
+    pub offset_scale: [f32; 3],
+    /// Non-zero: the socket updates its transform each frame.
+    pub enabled: u32,
+}
+
+impl Default for BoneSocket {
+    fn default() -> Self {
+        Self { target: 0, node: 0, offset_position: [0.0; 3], offset_rotation: [0.0, 0.0, 0.0, 1.0], offset_scale: [1.0; 3], enabled: 1 }
+    }
+}
+
+impl BoneSocket {
+    /// Create an enabled socket attached to `node` of `target` with an identity offset.
+    pub fn new(target: Entity, node: u32) -> Self {
+        Self { target: entity_to_bits(target), node, ..Self::default() }
+    }
+
+    /// Decode [`target`](Self::target) into an entity, or `None` for 0 or invalid bits.
+    pub fn target_entity(&self) -> Option<Entity> {
+        entity_from_bits(self.target)
     }
 }
 

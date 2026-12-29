@@ -8,6 +8,7 @@ use efeengine_core::glam::{Mat4, Vec3, Vec4};
 use super::accessors::{MAX_COORDINATE, MAX_UV, unit};
 use super::check::Warnings;
 use super::limits::{Result, invalid, limit};
+use super::nodes::NAME_CHARS;
 use super::{model_bytes, strip_normal_maps, tangents};
 use crate::contract::{
     ChannelValues, Geometry, ImportLimits, ImportedModel, Interpolation, Location, MAX_JOINTS, MaterialAsset, ModelAsset, ModelNode,
@@ -18,7 +19,6 @@ const MAX_MATRIX_ENTRY: f32 = 1e12;
 const MAX_RIG_VALUE: f32 = 1e9;
 const MAX_TIME: f32 = 1e7;
 const MAX_WEIGHT: f32 = 1e6;
-const NAME_CHARS: usize = 128;
 
 fn bounded_slice(values: &[f32], max: f32) -> bool {
     values.iter().all(|v| v.is_finite() && v.abs() <= max)
@@ -65,6 +65,7 @@ pub fn validate_model(mut model: ModelAsset, limits: &ImportLimits) -> Result<Im
     validate_images(&model, limits)?;
     validate_materials(&mut model.materials, model.images.len())?;
     validate_nodes(&model.nodes, limits)?;
+    validate_node_names(&mut model.node_names, model.nodes.len())?;
     validate_parts(&model.parts, model.nodes.len(), model.geometries.len(), model.materials.len())?;
 
     let joint_counts =
@@ -155,6 +156,16 @@ fn validate_nodes(nodes: &[ModelNode], limits: &ImportLimits) -> Result<()> {
         }
         depths.push(depth);
         globals.push(global);
+    }
+    Ok(())
+}
+
+fn validate_node_names(node_names: &mut [String], node_count: usize) -> Result<()> {
+    if node_names.len() > node_count {
+        return Err(invalid(Location::File, "more node names than nodes"));
+    }
+    for name in node_names {
+        *name = name.chars().take(NAME_CHARS).collect();
     }
     Ok(())
 }

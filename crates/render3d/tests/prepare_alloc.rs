@@ -74,6 +74,58 @@ fn a_warm_scratch_prepares_without_allocating() {
 
 #[cfg(feature = "skinning")]
 #[test]
+fn warm_layered_poses_are_evaluated_without_allocating() {
+    use efeengine_render3d::contract::{AnimationLayer, AnimationLayers, BoneMask};
+
+    let e = entities(50);
+    let mut scene = scene();
+    let assets = std::sync::Arc::make_mut(&mut scene.assets);
+    assets.models.insert(3, std::sync::Arc::new(PublishedModel::new(1, fixtures::character())));
+    let published = scene.assets.models[&3].clone();
+    let meshes: Vec<_> = e.iter().map(|&e| mesh(e, 3, Mat4::IDENTITY)).collect();
+    let camera = camera(Vec3::new(0.0, 0.0, 8.0));
+    let mut upper_mask = BoneMask::EMPTY;
+    upper_mask.include(3);
+    upper_mask.include(4);
+    let (mut builder, mut scratch) = (PoseBuilder::default(), PrepareScratch::default());
+    let mut layers = AnimationLayers {
+        layers: vec![AnimationLayer {
+            clip: 0,
+            time: 0.0,
+            weight: 0.75,
+            blend_clip: 2,
+            blend_time: 0.0,
+            blend: 0.25,
+            mask: upper_mask,
+            ..AnimationLayer::default()
+        }],
+    };
+    let mut frame = |tick: u32| {
+        builder.begin(&mut scene.poses);
+        for (i, &entity) in e.iter().enumerate() {
+            let time = (tick + i as u32) as f32 * 0.01;
+            let player = AnimationPlayer { clip: 1, time, ..AnimationPlayer::default() };
+            layers.layers[0].time = time;
+            layers.layers[0].blend_time = time;
+            builder.add_layered(&mut scene.poses, entity, 3, &published, Some(&player), Some(&layers));
+        }
+        builder.finish(&mut scene.poses);
+        let view = prepare_view(&camera, &meshes, &scene, &mut scratch).unwrap();
+        assert_eq!(view.stats.instances, 100);
+        scratch.recycle(view);
+    };
+    for tick in 0..3 {
+        frame(tick);
+    }
+    let warm = ALLOCATIONS.with(Cell::get);
+    for tick in 3..40 {
+        frame(tick);
+    }
+    assert_eq!(ALLOCATIONS.with(Cell::get), warm);
+}
+
+#[cfg(feature = "skinning")]
+#[test]
 fn warm_poses_are_evaluated_without_allocating() {
     let e = entities(50);
     let mut scene = scene();

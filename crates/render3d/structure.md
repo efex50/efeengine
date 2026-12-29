@@ -13,21 +13,22 @@ The module graph is a DAG; an arrow means "imports".
 
 | File | Content | Imports | Owner |
 |---|---|---|---|
-| `components.rs` | `MaterialHandle`, `DirectionalLight`, `PointLight`, `ShadowLight`, `ShadowCaster`, `AnimationPlayer` | - | contract |
-| `contract.rs` | CPU assets, snapshot, GPU layouts, keys, prepared view, frame payload, limits, errors | components | contract |
+| `components.rs` | `MaterialHandle`, `DirectionalLight`, `PointLight`, `ShadowLight`, `ShadowCaster`, `AnimationPlayer`, `BoneSocket` | - | contract |
+| `contract.rs` | CPU assets (`ModelAsset::node_names`), snapshot, GPU layouts, keys, prepared view, frame payload, limits, errors | components | contract |
 | `contract/environment.rs` | `ShadowSettings`, `Sky`, `CubemapHandle`, `Cubemap` (layouts, mean colour), shadow and sky uniforms | (part of contract) | contract |
-| `contract/animation.rs` | `Rig` (skins, clips), `SkinVertex`, `JointGpu`, `Poses`, `SkinData` (joint bounds) | (part of contract) | contract |
+| `contract/animation.rs` | `Rig` (skins, clips), `BoneMask`, `AnimationLayer`, `AnimationLayers`, `SkinVertex`, `JointGpu`, `Poses`, `SkinData` (joint bounds) | (part of contract) | contract |
 | `contract/limits.rs` | `ImportLimits` | (part of contract) | contract |
 | `settings.rs` | `Render3DSettings`, `Render3DStatus`, `Diagnostics` | contract | contract |
 | `fixtures.rs`, `fixtures/**` | procedural cube and sphere, test image, `test_model`, `test_glb`, `character`, `chain`, `write_glb` (skins and animations included), `glb_container`, `png` | contract | contract |
 | `lib.rs`, `Cargo.toml`, `structure.md`, `tests/contract.rs` | | | contract |
-| `assets/**` | `Assets3D` (`add_glb`, `add_model`, `request_glb`, `replace_glb`), `AssetState`, `loading_system` | components, contract, import | importer |
+| `assets/**` | `Assets3D` (`add_glb`, `add_model`, `request_glb`, `replace_glb`, `nodes`, `find_node`, `find_joint`, `subtree_mask`), `AssetState`, `loading_system` | components, contract, import | importer |
 | `import/**` | `import_glb`, `validate_model`, `generate_tangents`, preflight (`import/limits.rs`), decoding | contract | importer |
 | `tests/import*.rs`, `tests/assets*.rs`, `tests/common/`, `fuzz/` | | | importer |
-| `plugin.rs` | `Render3DPlugin` | all of the above, gpu, extract | preparation and plugin |
+| `plugin.rs` | `Render3DPlugin`, `query_joint_transform`, `query_joint_transform_by_name` | all of the above, gpu, extract | preparation and plugin |
 | `extract.rs` | `scene_extract` | assets, components, contract, prepare, settings | preparation and plugin |
-| `plugin/playback.rs` | the system that advances `AnimationPlayer` | assets, components, prepare | preparation and plugin |
-| `prepare/**` | `prepare_view`, `PrepareScratch`; `batches` (expand, sort, batch), `cull` (`Frustum`), `lights` (selection), `shadow` (the light's box), `pose` (`PoseBuilder`, `clip_time`) | components, contract | preparation and plugin |
+| `plugin/playback.rs` | the system that advances `AnimationPlayer` (with crossfade) and `AnimationLayers` | assets, components, contract, prepare | preparation and plugin |
+| `plugin/sockets.rs` | `render3d_sockets` (`order::TRANSFORM - 10`, follows `PreviousTransform3D` + `Time::alpha`), `query_joint_transform`, `query_joint_transform_by_name` | assets, components, contract, prepare | preparation and plugin |
+| `prepare/**` | `prepare_view`, `PrepareScratch`; `batches` (expand, sort, batch), `cull` (`Frustum`), `lights` (selection), `shadow` (the light's box), `pose` (`PoseBuilder`, `add_layered`, `evaluate_node_globals`, `clip_time`) | components, contract | preparation and plugin |
 | `tests/prepare*.rs`, `tests/plugin*.rs` | | | preparation and plugin |
 | `gpu/**`, `shaders/**` | `ForwardRenderer`, caches, targets, custom shader pipelines (`gpu/custom.rs`), post-processing targets (`gpu/post.rs`), WGSL | contract, settings, prepare, shader | GPU |
 | `tests/gpu*.rs` | | | GPU |
@@ -220,13 +221,27 @@ colours and intensities linear.
 ## Animation
 
 - `components::AnimationPlayer { clip, time, speed, looping, playing, blend_clip, blend_time,
-  blend }`. Clips by index; `Assets3D::clips(handle)` gives names and durations,
-  `find_clip(handle, name)` the index. The component holds no name.
-- `plugin/playback.rs` advances `time` (and `blend_time` while `blend > 0`) by `Time::delta *
-  speed` in `PostUpdate`, so what a game sets in `Update` is what moves, and captures with a fixed
-  step are deterministic. A clip the model does not have (or a model still loading) leaves the
-  time alone and shows the rest pose. `blend` mixes two clips linearly (translation and scale
-  lerp, rotation slerp) and is not ramped by the engine.
+  blend, blend_duration, blend_looping }`. Clips by index; `Assets3D::clips(handle)` gives names
+  and durations, `find_clip(handle, name)` the index. Node names live in `ModelAsset::node_names`
+  (truncated to 128 chars; empty when unnamed) and keep `ModelNode` `Copy`; query with
+  `Assets3D::nodes`, `find_node`, `find_joint`, and `subtree_mask`.
+- `plugin/playback.rs` advances `time` (and `blend_time`) by `Time::delta * speed` in `PostUpdate`,
+  so what a game sets in `Update` is what moves, and captures with a fixed step are deterministic.
+  A clip the model does not have (or a model still loading) leaves the time alone and shows the rest
+  pose. With `blend_duration == 0.0`, `blend` mixes two clips manually as before. Calling
+  `crossfade_to(next_clip, duration, looping)` ramps `blend` by real `delta / blend_duration`,
+  advances `blend_time` with `blend_looping`, promotes `(blend_clip, blend_time, blend_looping)` when
+  `blend >= 1.0`, and is idempotent while already fading into (or playing) the target clip.
+- `contract::BoneMask` (256-bit copyable node mask), `AnimationLayer`, and `AnimationLayers`
+  (up to `MAX_ANIM_LAYERS = 4` override layers) apply masked clips after the base player via
+  `PoseBuilder::add_layered`, using a separate `shared_layered` map so unlayered entities pay zero
+  overhead and warm layered entities allocate nothing.
+- `components::BoneSocket` attaches an entity's `Transform3D` to a target node with an optional
+  offset. `plugin/sockets.rs` runs in `PostUpdate` at `order::TRANSFORM - 10` (before core
+  `propagate_transforms`), matching `PreviousTransform3D` interpolation via `Time::alpha` (including
+  `parent()` and `snap_distance`) for unparented and cross-parented sockets with zero frame lag.
+  `query_joint_transform` and `query_joint_transform_by_name` evaluate the exact world-space matrix
+  at any point in the frame using the authoritative `Transform3D` hierarchy.
 - Poses are evaluated on the CPU during extraction (`prepare::PoseBuilder`), only for the meshes
   the core listed as visible and only for models with skins or clips. Entities in exactly the same
   pose share it, and only they share a batch. A skinned part without a pose (a hand-built scene)
@@ -263,10 +278,12 @@ colours and intensities linear.
 
 ## Plugin, extraction and preparation
 
-- `Render3DPlugin`: registers the six components; `render3d_loading` and `render3d_sync` (status
-  to `Render3DStatus`, asset budget to the store) in `PreUpdate`; `render3d_extract` in
-  `RenderExtract` at `order::USER + 100`. The renderer is installed from `on_graphics_ready`; in
-  SDL mode the status is `Unavailable` and one warning is logged.
+- `Render3DPlugin`: registers the seven components (including `BoneSocket`); `render3d_loading`
+  and `render3d_sync` (status to `Render3DStatus`, asset budget to the store) in `PreUpdate`;
+  `render3d_animation` (`order::USER`) and `render3d_sockets` (`order::TRANSFORM - 10`) in
+  `PostUpdate`; `render3d_extract` in `RenderExtract` at `order::USER + 100`. The renderer is
+  installed from `on_graphics_ready`; in SDL mode the status is `Unavailable` and one warning is
+  logged.
 - `scene_extract` does nothing unless some window has a 3D camera. Its payload is reused from
   frame to frame once nothing else holds it. Lights without a 3D transform use the 2D one in the
   z = 0 plane; disabled, invisible, non-finite, zero-intensity and zero-range ones are left out.
