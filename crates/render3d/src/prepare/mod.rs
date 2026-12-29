@@ -11,21 +11,21 @@ mod shadow;
 use efeengine_core::glam::Mat4;
 #[cfg(feature = "shadows")]
 use efeengine_core::glam::Vec3;
+#[cfg(feature = "shadows")]
+use efeengine_core::hecs::Entity;
 use efeengine_core::prelude::global_warn;
 use efeengine_core::render::{CameraView, MeshInstance};
 
+#[cfg(feature = "shadows")]
+use crate::components::ShadowConfig;
 #[cfg(feature = "sky")]
 use crate::contract::Sky;
 use crate::contract::{Batch, InstanceGpu, MAX_LIGHTS, PrepareError, PreparedView, Render3DStats, Scene3DFrame, ViewGpu};
 #[cfg(feature = "shadows")]
-use crate::contract::{LightKind, PreparedShadow};
+use crate::contract::{LightKind, MAX_CASCADES, MAX_SHADOW_POINT_LIGHTS, NO_LIGHT, PreparedShadow, ShadowGpu};
 
 pub use cull::Frustum;
 pub use pose::{PoseBuilder, clip_time};
-
-/// Larger shadow maps are not made, whatever the settings say.
-#[cfg(feature = "shadows")]
-const MAX_SHADOW_MAP: u32 = 4096;
 
 /// Buffers and warn-once latches kept between frames.
 #[derive(Debug)]
@@ -68,6 +68,12 @@ impl PrepareScratch {
         self.instances.capacity()
     }
 
+    /// Cap the shadow atlas dimension seen by [`prepare_view`].
+    #[doc(hidden)]
+    pub fn set_max_shadow_map(&mut self, max: u32) {
+        self.max_shadow_map = max;
+    }
+
     /// Give the buffers of a drawn view back, so that the next [`prepare_view`] does not
     /// allocate. Without this it still works, with two allocations per view.
     pub fn recycle(&mut self, view: PreparedView) {
@@ -96,49 +102,6 @@ pub fn prepare_view(
 ) -> Result<PreparedView, PrepareError> {
     let mut stats = Render3DStats::default();
     let frustum = Frustum::new(Mat4::from_cols_array_2d(&camera.view_projection));
-    #[cfg(feature = "shadows")]
-    let caster = shadow_light(scene);
-    #[cfg(feature = "shadows")]
-    let mut fit = caster.and_then(|(direction, _)| {
-        let settings = &scene.settings.shadows;
-        let map_size = settings.map_size.clamp(16, MAX_SHADOW_MAP).min(scratch.max_shadow_map);
-        shadow::Fit::new(camera, direction, settings, map_size)
-    });
-    #[cfg(feature = "shadows")]
-    scratch.records.collect(&frustum, fit.as_mut(), meshes, scene, &mut stats);
-    #[cfg(not(feature = "shadows"))]
-    scratch.records.collect(&frustum, meshes, scene, &mut stats);
-
-    let needed = scratch.records.len() as u64 * size_of::<InstanceGpu>() as u64;
-    let limit = scene.settings.max_instance_bytes;
-    if needed > limit {
-        return Err(PrepareError::InstanceBudget { needed, limit });
-    }
-
-    let mut instances = std::mem::take(&mut scratch.instances);
-    let mut draws = std::mem::take(&mut scratch.batches);
-    let mut casters = std::mem::take(&mut scratch.shadow_batches);
-    scratch.records.batch(&mut instances, &mut draws, &mut casters);
-    stats.shadow_instances = casters.iter().map(|b| b.instance_count).sum();
-    stats.shadow_draw_calls = casters.len() as u32;
-    stats.instances = instances.len() as u32 - stats.shadow_instances;
-    stats.draw_calls = draws.len() as u32;
-    #[cfg(feature = "shadows")]
-    let shadow = match (fit, caster) {
-        (Some(fit), Some((_, slot))) if !casters.is_empty() => {
-            let uniform = fit.uniform(&scene.settings.shadows, slot);
-            Some(PreparedShadow { uniform, map_size: fit.map_size, batches: casters })
-        }
-        _ => {
-            scratch.shadow_batches = casters;
-            None
-        }
-    };
-    #[cfg(not(feature = "shadows"))]
-    let shadow = {
-        scratch.shadow_batches = casters;
-        None
-    };
 
     let view = Mat4::from_cols_array_2d(&camera.view);
     let eye = view.inverse().w_axis.truncate();
@@ -154,6 +117,103 @@ pub fn prepare_view(
     uniform.counts[0] = selected;
     stats.selected_lights = selected;
     stats.dropped_lights = dropped;
+
+    #[cfg(feature = "shadows")]
+    let fits = fit_shadows(camera, scene, &scratch.lights, selected, scratch.max_shadow_map);
+    #[cfg(feature = "shadows")]
+    let mut dir_fits = fits.dir_fits;
+    #[cfg(feature = "shadows")]
+    scratch.records.collect(&frustum, &mut dir_fits[..fits.dir_count], &fits.point_fits[..fits.point_count], meshes, scene, &mut stats);
+    #[cfg(not(feature = "shadows"))]
+    scratch.records.collect(&frustum, meshes, scene, &mut stats);
+
+    let needed = scratch.records.len() as u64 * size_of::<InstanceGpu>() as u64;
+    let limit = scene.settings.max_instance_bytes;
+    if needed > limit {
+        return Err(PrepareError::InstanceBudget { needed, limit });
+    }
+
+    let mut instances = std::mem::take(&mut scratch.instances);
+    let mut draws = std::mem::take(&mut scratch.batches);
+    let mut casters = std::mem::take(&mut scratch.shadow_batches);
+    #[cfg(feature = "shadows")]
+    let shadow = {
+        let active_dir = if fits.dir_count > 0 && scratch.records.has_dir_casters(fits.dir_count) { fits.dir_count } else { 0 };
+        let mut point_mask = [false; MAX_SHADOW_POINT_LIGHTS];
+        let mut active_points = 0usize;
+        for (p, slot) in point_mask.iter_mut().enumerate().take(fits.point_count) {
+            if scratch.records.has_point_casters(p) {
+                *slot = true;
+                active_points += 1;
+            }
+        }
+        let mut cascade_ranges = [(0, 0); MAX_CASCADES];
+        let mut point_ranges = [(0, 0); MAX_SHADOW_POINT_LIGHTS * 6];
+        scratch.records.batch(&mut instances, &mut draws, &mut casters, active_dir, &point_mask, &mut cascade_ranges, &mut point_ranges);
+        if active_dir > 0 || active_points > 0 {
+            let mut prepared = PreparedShadow {
+                uniform: ShadowGpu {
+                    counts: [
+                        if active_dir > 0 { fits.dir_slot } else { NO_LIGHT },
+                        active_dir as u32,
+                        active_points as u32,
+                        u32::from(active_dir > 0 && fits.dir_resolved.pcf_radius > 0.0),
+                    ],
+                    ..ShadowGpu::default()
+                },
+                map_size: if active_dir > 0 { dir_fits[0].map_size } else { 0 },
+                cascade_count: active_dir as u32,
+                point_map_size: if active_points > 0 { fits.point_tile } else { 0 },
+                point_count: active_points as u32,
+                caster_matrices: [[[0.0; 4]; 4]; crate::contract::MAX_CASTER_SLOTS],
+                cascade_ranges,
+                point_ranges,
+                batches: casters,
+            };
+            if active_dir > 0 {
+                let (cols, rows) = shadow::dir_atlas_grid(active_dir as u32);
+                let tile = dir_fits[0].map_size;
+                let atlas = (cols * tile, rows * tile);
+                let (u_scale, v_scale) = (1.0 / cols as f32, 1.0 / rows as f32);
+                for (c, fit) in dir_fits[..active_dir].iter().enumerate() {
+                    let (col, row) = (c as u32 % cols, c as u32 / cols);
+                    let rect = [col as f32 * u_scale, row as f32 * v_scale, u_scale, v_scale];
+                    let gpu = fit.cascade_gpu(&fits.dir_resolved, rect, atlas);
+                    prepared.caster_matrices[c] = gpu.light_view_projection;
+                    prepared.uniform.cascades[c] = gpu;
+                }
+            }
+            if active_points > 0 {
+                let atlas = (6 * fits.point_tile, active_points as u32 * fits.point_tile);
+                let mut row = 0usize;
+                for (p, &keep) in point_mask.iter().enumerate() {
+                    if !keep {
+                        continue;
+                    }
+                    let pf = fits.point_fits[p];
+                    prepared.uniform.points[row] = pf.gpu(row as u32, atlas, active_points as u32);
+                    for f in 0..6 {
+                        prepared.caster_matrices[MAX_CASCADES + row * 6 + f] = pf.face_vp(f).to_cols_array_2d();
+                    }
+                    row += 1;
+                }
+            }
+            stats.shadow_instances = prepared.batches.iter().map(|b| b.instance_count).sum();
+            stats.shadow_draw_calls = prepared.batches.len() as u32;
+            Some(prepared)
+        } else {
+            scratch.shadow_batches = casters;
+            None
+        }
+    };
+    #[cfg(not(feature = "shadows"))]
+    let shadow = {
+        scratch.records.batch(&mut instances, &mut draws, &mut casters);
+        scratch.shadow_batches = casters;
+        None
+    };
+    stats.instances = instances.len() as u32 - stats.shadow_instances;
+    stats.draw_calls = draws.len() as u32;
 
     if dropped > 0 && !scratch.warned_lights {
         scratch.warned_lights = true;
@@ -172,22 +232,87 @@ pub fn prepare_view(
     Ok(PreparedView { uniform, instances, batches: draws, stats, shadow })
 }
 
-/// Where the casting light goes and its slot among the view's lights, if it gets one.
 #[cfg(feature = "shadows")]
-fn shadow_light(scene: &Scene3DFrame) -> Option<(Vec3, u32)> {
-    let casting = scene.shadow_light?;
-    let (mut direction, mut slot) = (None, 0);
-    // directional lights take the first slots, by entity id
-    for light in &scene.lights {
-        if let LightKind::Directional { direction: d } = light.kind {
-            if light.entity == casting {
-                direction = Some(Vec3::from_array(d));
-            } else if light.entity.id() < casting.id() {
-                slot += 1;
+fn shadow_config(scene: &Scene3DFrame, entity: Entity) -> Option<&ShadowConfig> {
+    let at = scene.shadow_configs.binary_search_by_key(&entity.id(), |(e, _)| e.id()).ok()?;
+    (scene.shadow_configs[at].0 == entity).then_some(&scene.shadow_configs[at].1)
+}
+
+#[cfg(feature = "shadows")]
+fn has_point_shadow(scene: &Scene3DFrame, entity: Entity) -> bool {
+    scene.point_shadow_lights.binary_search_by_key(&entity.id(), |e| e.id()).is_ok_and(|at| scene.point_shadow_lights[at] == entity)
+}
+
+#[cfg(feature = "shadows")]
+struct ShadowFits {
+    dir_slot: u32,
+    dir_resolved: shadow::ResolvedShadow,
+    dir_fits: [shadow::Fit; MAX_CASCADES],
+    dir_count: usize,
+    point_fits: [shadow::PointFit; MAX_SHADOW_POINT_LIGHTS],
+    point_count: usize,
+    point_tile: u32,
+}
+
+/// Fit directional cascades and select up to `max_point_lights` point shadow lights from the
+/// ranked view lights.
+#[cfg(feature = "shadows")]
+fn fit_shadows(camera: &CameraView, scene: &Scene3DFrame, ranked: &lights::Ranked, selected: u32, max_shadow_map: u32) -> ShadowFits {
+    let mut out = ShadowFits {
+        dir_slot: NO_LIGHT,
+        dir_resolved: shadow::ResolvedShadow::default(),
+        dir_fits: [shadow::Fit::default(); MAX_CASCADES],
+        dir_count: 0,
+        point_fits: [shadow::PointFit::default(); MAX_SHADOW_POINT_LIGHTS],
+        point_count: 0,
+        point_tile: 0,
+    };
+    let global = &scene.settings.shadows;
+    let point_cap = (global.max_point_lights as usize).min(MAX_SHADOW_POINT_LIGHTS);
+    let want_points = point_cap > 0 && !scene.point_shadow_lights.is_empty();
+    let point_tile = if want_points { shadow::point_tile_size(global.point_map_size, max_shadow_map).unwrap_or(0) } else { 0 };
+    out.point_tile = point_tile;
+
+    for (slot, at) in ranked.selected_indices(selected) {
+        let light = &scene.lights[at];
+        match light.kind {
+            LightKind::Directional { direction } if scene.shadow_light == Some(light.entity) && out.dir_count == 0 => {
+                let resolved = shadow::ResolvedShadow::resolve(global, shadow_config(scene, light.entity));
+                let Some(tile) = shadow::dir_tile_size(global.map_size, resolved.cascades, max_shadow_map) else { continue };
+                let (_, _, full_near, full_far) = shadow::camera_frustum_corners(camera);
+                let to = resolved.distance.min(full_far);
+                if !(resolved.distance.is_finite() && to > full_near && full_near > 0.0) {
+                    continue;
+                }
+                let mut splits = [0.0; MAX_CASCADES + 1];
+                let count = shadow::cascade_splits(full_near, to, resolved.cascades, resolved.lambda, &mut splits);
+                let dir = Vec3::from_array(direction);
+                let mut fitted = 0;
+                for c in 0..count {
+                    if let Some(fit) = shadow::Fit::new_slice(camera, dir, splits[c], splits[c + 1], tile) {
+                        out.dir_fits[fitted] = fit;
+                        fitted += 1;
+                    }
+                }
+                if fitted > 0 {
+                    out.dir_slot = slot;
+                    out.dir_resolved = resolved;
+                    out.dir_count = fitted;
+                }
             }
+            LightKind::Point { position, range }
+                if point_tile > 0 && out.point_count < point_cap && has_point_shadow(scene, light.entity) =>
+            {
+                let resolved = shadow::ResolvedShadow::resolve(global, shadow_config(scene, light.entity));
+                if let Some(pf) = shadow::PointFit::new(slot, Vec3::from_array(position), range, resolved) {
+                    out.point_fits[out.point_count] = pf;
+                    out.point_count += 1;
+                }
+            }
+            _ => {}
         }
     }
-    direction.filter(|_| (slot as usize) < MAX_LIGHTS).map(|d| (d, slot))
+    out
 }
 
 /// [`ViewGpu::sky`]: the mean colour of the sky that metals reflect.

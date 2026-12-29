@@ -150,8 +150,112 @@ fn casters_batch_by_geometry_whatever_the_camera_sees() {
     {
         let shadow = on.shadow.unwrap();
         assert_eq!((on.stats.shadow_instances, on.stats.shadow_draw_calls, on.instances.len()), (3, 1, 5));
-        assert_eq!((shadow.batches[0].first_instance, shadow.batches[0].instance_count, shadow.uniform.light[0]), (2, 3, 0));
+        assert_eq!((shadow.batches[0].first_instance, shadow.batches[0].instance_count, shadow.uniform.counts[0]), (2, 3, 0));
     }
     #[cfg(not(feature = "shadows"))]
     assert!(on.shadow.is_none());
+}
+
+#[cfg(feature = "shadows")]
+#[test]
+fn cascades_and_shadow_config_override_global_settings() {
+    let e = entities(3);
+    let mut scene = Scene3DFrame { lights: vec![sun(e[0])], ..scene() };
+    scene.shadow_light = Some(e[0]);
+    scene.settings.shadows.distance = 60.0;
+    scene.settings.shadows.cascades = 4;
+    scene.settings.shadows.map_size = 2048;
+    let meshes = [
+        mesh(e[1], CUBE, Mat4::from_translation(Vec3::new(0.0, 0.0, -5.0))),
+        mesh(e[2], CUBE, Mat4::from_translation(Vec3::new(0.0, 0.0, -40.0))),
+    ];
+    let mut scratch = PrepareScratch::default();
+    scratch.set_max_shadow_map(2048);
+
+    let view = prepare_view(&camera(Vec3::ZERO), &meshes, &scene, &mut scratch).unwrap();
+    let shadow = view.shadow.unwrap();
+    assert_eq!(shadow.cascade_count, 4);
+    assert_eq!(shadow.map_size, 1024, "2x2 atlas must fit inside 2048");
+    assert_eq!(shadow.uniform.counts[1], 4);
+    assert_eq!(shadow.uniform.counts[3] & 1, 1);
+    for c in 0..4 {
+        let want_rect = [(c % 2) as f32 * 0.5, (c / 2) as f32 * 0.5, 0.5, 0.5];
+        assert_eq!(shadow.uniform.cascades[c].atlas_rect, want_rect);
+    }
+    let splits: Vec<f32> = (0..4).map(|c| shadow.uniform.cascades[c].more[3]).collect();
+    assert!(splits.windows(2).all(|w| w[1] > w[0]), "splits must strictly increase: {splits:?}");
+    assert!((splits[3] - 60.0).abs() < 1e-4);
+
+    // Override cascades to 2, pcf_radius to 0.0, and normal_bias; leave depth/slope biases inheriting.
+    scene.shadow_configs = vec![(
+        e[0],
+        efeengine_render3d::ShadowConfig {
+            distance: 20.0,
+            cascades: 2,
+            normal_bias: 3.0,
+            pcf_radius: 0.0,
+            ..efeengine_render3d::ShadowConfig::default()
+        },
+    )];
+    let overridden = prepare_view(&camera(Vec3::ZERO), &meshes, &scene, &mut scratch).unwrap().shadow.unwrap();
+    assert_eq!(overridden.cascade_count, 2);
+    assert_eq!(overridden.uniform.counts[3] & 1, 0, "pcf_radius = 0 disables PCF bit");
+    assert_eq!(overridden.uniform.cascades[0].params[2], 3.0);
+    assert_eq!(overridden.uniform.cascades[0].params[3], scene.settings.shadows.depth_bias);
+    assert_eq!(overridden.uniform.cascades[0].more[0], scene.settings.shadows.slope_bias);
+    assert!((overridden.uniform.cascades[1].more[3] - 20.0).abs() < 1e-4);
+    assert_eq!(overridden.uniform.cascades[0].atlas_rect, [0.0, 0.0, 0.5, 1.0]);
+    assert_eq!(overridden.uniform.cascades[1].atlas_rect, [0.5, 0.0, 0.5, 1.0]);
+}
+
+#[cfg(feature = "shadows")]
+#[test]
+fn point_shadow_budget_ranks_by_contribution_and_skips_dropped_lights() {
+    let e = entities(18);
+    // 17 point lights; light 16 is furthest/weakest and gets dropped beyond MAX_LIGHTS (16).
+    let mut lights: Vec<_> = (0..17).map(|i| point(e[i], 2.0 + i as f32, 30.0, 100.0)).collect();
+    // Make light 17... wait: e[17] is the mesh.
+    let meshes = [mesh(e[17], CUBE, Mat4::from_translation(Vec3::new(2.0, 0.0, 0.0)))];
+    let mut point_shadow_lights: Vec<_> = e[..17].to_vec();
+    point_shadow_lights.sort_unstable_by_key(|e| e.id());
+    let mut scene = Scene3DFrame { lights: std::mem::take(&mut lights), point_shadow_lights, ..scene() };
+    let mut scratch = PrepareScratch::default();
+    scratch.set_max_shadow_map(2048);
+
+    // Default max_point_lights == 0: opt-in, so no shadow pass.
+    assert!(prepare_view(&camera(Vec3::ZERO), &meshes, &scene, &mut scratch).unwrap().shadow.is_none());
+
+    // Budget 3 selects the 3 strongest/closest point lights (slots 0, 1, 2).
+    scene.settings.shadows.max_point_lights = 3;
+    scene.settings.shadows.point_map_size = 512;
+    let view = prepare_view(&camera(Vec3::ZERO), &meshes, &scene, &mut scratch).unwrap();
+    let shadow = view.shadow.unwrap();
+    assert_eq!(shadow.cascade_count, 0);
+    assert_eq!(shadow.uniform.counts[0], NO_LIGHT);
+    assert_eq!(shadow.point_count, 3);
+    assert_eq!(shadow.point_map_size, 341, "6 columns must fit inside 2048");
+    let slots: Vec<u32> = (0..3).map(|i| shadow.uniform.points[i].info[0]).collect();
+    assert_eq!(slots, [0, 1, 2]);
+    // Also verify capping at MAX_SHADOW_POINT_LIGHTS (4).
+    scene.settings.shadows.max_point_lights = 99;
+    let capped = prepare_view(&camera(Vec3::ZERO), &meshes, &scene, &mut scratch).unwrap().shadow.unwrap();
+    assert_eq!(capped.point_count, MAX_SHADOW_POINT_LIGHTS as u32);
+    // Only the dropped light e[16] requesting shadows yields none.
+    scene.point_shadow_lights = vec![e[16]];
+    assert!(prepare_view(&camera(Vec3::ZERO), &meshes, &scene, &mut scratch).unwrap().shadow.is_none());
+}
+
+#[cfg(feature = "shadows")]
+#[test]
+fn distance_below_near_disables_directional_but_keeps_point_shadows() {
+    let e = entities(3);
+    let mut scene = Scene3DFrame { lights: vec![sun(e[0]), point(e[1], 0.0, 20.0, 20.0)], ..scene() };
+    scene.shadow_light = Some(e[0]);
+    scene.point_shadow_lights = vec![e[1]];
+    scene.settings.shadows.distance = 0.05; // <= camera.near (0.1)
+    scene.settings.shadows.max_point_lights = 1;
+    let meshes = [mesh(e[2], CUBE, Mat4::from_translation(Vec3::new(0.0, 0.0, -3.0)))];
+    let view = prepare_view(&camera(Vec3::ZERO), &meshes, &scene, &mut PrepareScratch::default()).unwrap();
+    let shadow = view.shadow.unwrap();
+    assert_eq!((shadow.cascade_count, shadow.point_count, shadow.uniform.counts[0]), (0, 1, NO_LIGHT));
 }

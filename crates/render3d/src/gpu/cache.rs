@@ -63,8 +63,10 @@ pub struct Residency {
     pub textures: usize,
     pub materials: usize,
     pub cubemaps: usize,
-    /// Side of the shadow map, 0 without one.
+    /// Side of one directional cascade shadow map tile, 0 without one.
     pub shadow_map: u32,
+    /// Side of one point-light shadow cube face tile, 0 without one.
+    pub point_shadow_map: u32,
     /// Geometry, texture (and active post-target / shader-param) bytes counted against the budget.
     pub bytes: u64,
     pub pipelines: usize,

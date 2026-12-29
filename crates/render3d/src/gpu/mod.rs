@@ -7,6 +7,7 @@ mod cache;
 mod custom;
 #[cfg(feature = "skinning")]
 mod joints;
+mod passes;
 mod pipelines;
 #[cfg(feature = "shader-registry")]
 mod post;
@@ -40,9 +41,10 @@ pub use cache::Residency;
 use custom::{CustomShaders, MaterialRequest};
 #[cfg(feature = "skinning")]
 use joints::Joints;
+use passes::{FramePasses, ReadyBatch, clear};
 use pipelines::Pipelines;
 #[cfg(feature = "shader-registry")]
-use post::{DepthSlot, PostTargets, SCENE_COLOR_FORMAT, clear_color_attachment, prepare_post_groups, run_effect_pass};
+use post::{PostTargets, SCENE_COLOR_FORMAT, prepare_post_groups};
 #[cfg(feature = "shadows")]
 use shadow::Shadows;
 #[cfg(feature = "sky")]
@@ -60,21 +62,6 @@ use crate::shader::ShaderId;
 
 /// Instances the buffer holds at least.
 const MIN_INSTANCES: u64 = 64;
-
-#[cfg(feature = "shader-registry")]
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum BoundGroup2 {
-    None,
-    Shadow,
-    Custom(ShaderId),
-}
-
-struct ReadyBatch<'b> {
-    key: PipelineKey,
-    batch: &'b Batch,
-    #[cfg(feature = "shader-registry")]
-    custom: Option<ShaderId>,
-}
 
 /// Everything that belongs to one device.
 struct State {
@@ -142,7 +129,9 @@ impl State {
         error: &mut Option<String>,
     ) -> Vec<ReadyBatch<'b>> {
         let mut ready = Vec::with_capacity(batches.len());
-        for batch in batches {
+        for (index, batch) in batches.iter().enumerate() {
+            #[cfg(not(feature = "shadows"))]
+            let _ = index;
             let end = batch.first_instance.checked_add(batch.instance_count);
             if batch.instance_count == 0 || end.is_none_or(|end| end as usize > view.instances.len()) {
                 continue;
@@ -188,6 +177,8 @@ impl State {
                     #[cfg(not(feature = "shader-registry"))]
                     self.pipelines.get(gpu.device, key);
                     ready.push(ReadyBatch {
+                        #[cfg(feature = "shadows")]
+                        index: index as u32,
                         key,
                         batch,
                         #[cfg(feature = "shader-registry")]
@@ -213,70 +204,6 @@ impl State {
         let _ = self.custom.material_pipeline(draw, key)?;
         let _ = self.custom.material_group(draw.id)?;
         Some(draw.id)
-    }
-
-    /// Record the draws of `ready`; the number of instances drawn.
-    fn draw_batches(
-        &mut self,
-        gpu: &Gpu<'_>,
-        pass: &mut wgpu::RenderPass<'_>,
-        ready: &[ReadyBatch<'_>],
-        #[cfg(feature = "shader-registry")] scene: &Scene3DFrame,
-        #[cfg(feature = "shader-registry")] shadow_receive: Option<&wgpu::BindGroup>,
-    ) -> (u32, u32) {
-        let (mut draws, mut instances) = (0, 0);
-        #[cfg(feature = "shader-registry")]
-        let mut bound_group2 = if shadow_receive.is_some() { BoundGroup2::Shadow } else { BoundGroup2::None };
-        for item in ready {
-            let (key, batch) = (item.key, item.batch);
-            let bare = key.pass == PassKind::Shadow && key.alpha == AlphaMode::Opaque;
-            let (Some(geometry), Some(buffer)) = (self.cache.get_geometry(batch.geometry), self.instances.as_ref()) else { continue };
-            if !bare {
-                let Some(material) = self.cache.get_material(batch.material) else { continue };
-                pass.set_bind_group(1, material, &[]);
-            }
-            let stride = size_of::<InstanceGpu>() as u64;
-            let start = u64::from(batch.first_instance) * stride;
-            let end = start + u64::from(batch.instance_count) * stride;
-            #[cfg(feature = "skinning")]
-            if key.vertex == VertexKind::Skinned {
-                let Some(skin) = &geometry.skin else { continue };
-                if !self.joints.bind(pass, batch.joints) {
-                    continue;
-                }
-                pass.set_vertex_buffer(2, skin.slice(..));
-            }
-            #[cfg(feature = "shader-registry")]
-            if let Some(id) = item.custom
-                && let Some(draw) = scene.shaders.materials.get(&batch.material.owner)
-                && let Some(pipeline) = self.custom.material_pipeline(draw, key)
-                && let Some(group) = self.custom.material_group(id)
-            {
-                if bound_group2 != BoundGroup2::Custom(id) {
-                    pass.set_bind_group(2, group, &[]);
-                    bound_group2 = BoundGroup2::Custom(id);
-                }
-                pass.set_pipeline(pipeline);
-            } else {
-                if key.shadows
-                    && let Some(receive) = shadow_receive
-                    && bound_group2 != BoundGroup2::Shadow
-                {
-                    pass.set_bind_group(2, receive, &[]);
-                    bound_group2 = BoundGroup2::Shadow;
-                }
-                pass.set_pipeline(self.pipelines.get(gpu.device, key));
-            }
-            #[cfg(not(feature = "shader-registry"))]
-            pass.set_pipeline(self.pipelines.get(gpu.device, key));
-            pass.set_vertex_buffer(0, geometry.vertices.slice(..));
-            pass.set_vertex_buffer(1, buffer.slice(start..end));
-            pass.set_index_buffer(geometry.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..batch.index_count.min(geometry.index_count), 0, 0..batch.instance_count);
-            draws += 1;
-            instances += batch.instance_count;
-        }
-        (draws, instances)
     }
 
     /// Write the view's instances, growing the buffer geometrically up to `limit` bytes.
@@ -349,9 +276,13 @@ impl ForwardRenderer {
             targets: s.targets.len(),
             instance_capacity: s.instances.as_ref().map_or(0, wgpu::Buffer::size),
             #[cfg(feature = "shadows")]
-            shadow_map: s.shadows.map.as_ref().map_or(0, |m| m.size),
+            shadow_map: s.shadows.dir_tile_size(),
             #[cfg(not(feature = "shadows"))]
             shadow_map: 0,
+            #[cfg(feature = "shadows")]
+            point_shadow_map: s.shadows.point_tile_size(),
+            #[cfg(not(feature = "shadows"))]
+            point_shadow_map: 0,
             #[cfg(feature = "shader-registry")]
             custom_pipelines,
             #[cfg(feature = "shader-registry")]
@@ -524,13 +455,12 @@ impl ForwardRenderer {
         let scene_color_format = gpu.surface_format;
         #[cfg(feature = "shadows")]
         let (shadow, casters) = {
-            if scene.shadow_light.is_none() {
-                state.shadows.map = None;
+            if scene.shadow_light.is_none() && (scene.point_shadow_lights.is_empty() || scene.settings.shadows.max_point_lights == 0) {
+                state.shadows.clear();
             }
             let shadow = view.shadow.as_ref().filter(|_| drawable);
             if let Some(shadow) = shadow {
-                let size = shadow.map_size.min(gpu.device.limits().max_texture_dimension_2d);
-                state.shadows.prepare(gpu.device, gpu.queue, &state.pipelines, size, &shadow.uniform);
+                state.shadows.prepare(gpu.device, gpu.queue, &state.pipelines, shadow);
             }
             let casters = shadow.map_or(&[][..], |s| &s.batches);
             let casters = state.upload_batches(
@@ -548,7 +478,7 @@ impl ForwardRenderer {
             (shadow, casters)
         };
         #[cfg(feature = "shadows")]
-        let has_shadow = shadow.is_some();
+        let has_shadow = shadow.is_some() && state.shadows.receive.is_some();
         #[cfg(not(feature = "shadows"))]
         let has_shadow = false;
         let surfaces = if drawable { &view.batches[..] } else { &[] };
@@ -587,116 +517,26 @@ impl ForwardRenderer {
             }
         };
 
-        let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("render3d") });
-        (stats.shadow_draw_calls, stats.shadow_instances) = (0, 0);
-        // taken out while the passes borrow `state` mutably
-        #[cfg(feature = "shadows")]
-        let map = state.shadows.map.take();
-        #[cfg(feature = "shadows")]
-        if let (Some(map), Some(_)) = (&map, shadow) {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("render3d shadow"),
-                color_attachments: &[],
-                depth_stencil_attachment: Some(depth_attachment(&map.view, wgpu::StoreOp::Store)),
-                ..Default::default()
-            });
-            pass.set_bind_group(0, &state.shadows.caster, &[]);
-            (stats.shadow_draw_calls, stats.shadow_instances) = state.draw_batches(
-                gpu,
-                &mut pass,
-                &casters,
+        state.record_and_submit(
+            gpu,
+            target,
+            scene,
+            FramePasses {
+                clear_color,
+                #[cfg(feature = "shadows")]
+                shadow,
+                #[cfg(feature = "shadows")]
+                casters: &casters,
+                surfaces: &surfaces,
+                #[cfg(feature = "sky")]
+                sky,
                 #[cfg(feature = "shader-registry")]
-                scene,
+                use_post,
                 #[cfg(feature = "shader-registry")]
-                None,
-            );
-        }
-        #[cfg(feature = "shader-registry")]
-        let post_views = if use_post { state.post.views(gpu.window) } else { None };
-        #[cfg(feature = "shader-registry")]
-        let forward_to_post = post_views.is_some();
-        #[cfg(not(feature = "shader-registry"))]
-        let forward_to_post = false;
-        {
-            #[cfg(feature = "shader-registry")]
-            let (color_att, depth_att) = match post_views {
-                Some((color_a, depth, _)) => {
-                    (clear_color_attachment(color_a, clear_color), DepthSlot::Borrowed(depth, wgpu::StoreOp::Store))
-                }
-                None => {
-                    let depth = state.targets.depth(gpu.device, gpu.window, gpu.size).clone();
-                    (color_attachment(target, clear_color), DepthSlot::Owned(depth))
-                }
-            };
-            #[cfg(not(feature = "shader-registry"))]
-            let depth = state.targets.depth(gpu.device, gpu.window, gpu.size).clone();
-            #[cfg(feature = "shader-registry")]
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("render3d forward"),
-                color_attachments: &[Some(color_att)],
-                depth_stencil_attachment: Some(depth_att.as_attachment()),
-                ..Default::default()
-            });
-            #[cfg(not(feature = "shader-registry"))]
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("render3d forward"),
-                color_attachments: &[Some(color_attachment(target, clear_color))],
-                depth_stencil_attachment: Some(depth_attachment(&depth, wgpu::StoreOp::Discard)),
-                ..Default::default()
-            });
-            pass.set_bind_group(0, &state.view_group, &[]);
-            #[cfg(feature = "shadows")]
-            let shadow_receive = match (&map, shadow) {
-                (Some(map), Some(_)) => {
-                    pass.set_bind_group(2, &map.receive, &[]);
-                    Some(&map.receive)
-                }
-                _ => None,
-            };
-            #[cfg(not(feature = "shadows"))]
-            let shadow_receive: Option<&wgpu::BindGroup> = None;
-            #[cfg(not(feature = "shader-registry"))]
-            let _ = shadow_receive;
-            (stats.draw_calls, stats.instances) = state.draw_batches(
-                gpu,
-                &mut pass,
-                &surfaces,
-                #[cfg(feature = "shader-registry")]
-                scene,
-                #[cfg(feature = "shader-registry")]
-                shadow_receive,
-            );
-            #[cfg(feature = "sky")]
-            if let Some(sky) = sky {
-                state.sky.draw(&mut pass, &state.cache, sky);
-            }
-        }
-        #[cfg(feature = "shader-registry")]
-        if forward_to_post && let Some((color_a, _, color_b)) = state.post.views(gpu.window) {
-            state.post.copy_depth(&mut encoder, gpu.window);
-            for (pos, &eff_idx) in ready_effects.iter().enumerate() {
-                let draw = &scene.shaders.effects[eff_idx];
-                let is_final = pos + 1 == ready_effects.len();
-                let src_is_b = pos % 2 == 1;
-                let dst_format = if is_final { gpu.surface_format } else { SCENE_COLOR_FORMAT };
-                let Some(pipeline) = state.custom.effect_pipeline(draw, dst_format) else { continue };
-                let Some(group) = state.post.effect_group(gpu.window, draw.id, src_is_b) else { continue };
-                let dst_attachment = if is_final {
-                    color_attachment(target, clear_color)
-                } else {
-                    clear_color_attachment(if src_is_b { color_a } else { color_b.unwrap_or(color_a) }, [0.0, 0.0, 0.0, 1.0])
-                };
-                run_effect_pass(&mut encoder, dst_attachment, pipeline, &state.view_group, group);
-            }
-        }
-        #[cfg(not(feature = "shader-registry"))]
-        let _ = forward_to_post;
-        #[cfg(feature = "shadows")]
-        {
-            state.shadows.map = map;
-        }
-        // Submitted per window, so the next one may overwrite the shared buffers.
-        gpu.queue.submit([encoder.finish()]);
+                ready_effects: &ready_effects,
+            },
+            &mut stats,
+        );
 
         stats.uploaded_bytes = instance_bytes.unwrap_or(0) + joint_bytes + size_of::<ViewGpu>() as u64 + state.cache.uploaded;
         self.diagnostics.publish(gpu.window, stats);
@@ -721,36 +561,6 @@ impl ForwardRenderer {
         };
         self.diagnostics.set_status(status);
     }
-}
-
-/// Cleared to the far plane.
-#[cfg(any(feature = "shadows", not(feature = "shader-registry")))]
-fn depth_attachment(view: &wgpu::TextureView, store: wgpu::StoreOp) -> wgpu::RenderPassDepthStencilAttachment<'_> {
-    wgpu::RenderPassDepthStencilAttachment {
-        view,
-        depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store }),
-        stencil_ops: None,
-    }
-}
-
-fn color_attachment<'a>(target: &Target<'a>, clear_color: [f32; 4]) -> wgpu::RenderPassColorAttachment<'a> {
-    wgpu::RenderPassColorAttachment {
-        view: target.view,
-        resolve_target: None,
-        depth_slice: None,
-        ops: wgpu::Operations { load: target.load_op(clear_color), store: wgpu::StoreOp::Store },
-    }
-}
-
-/// Initialise the target when there is nothing to draw.
-fn clear(gpu: &Gpu<'_>, target: &Target<'_>, clear_color: [f32; 4]) {
-    let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("render3d clear") });
-    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some("render3d clear"),
-        color_attachments: &[Some(color_attachment(target, clear_color))],
-        ..Default::default()
-    });
-    gpu.queue.submit([encoder.finish()]);
 }
 
 impl Renderer3D for ForwardRenderer {

@@ -5,11 +5,13 @@ use efeengine_core::render::MeshInstance;
 
 use super::cull::{Frustum, world_bounds};
 #[cfg(feature = "shadows")]
-use super::shadow::Fit;
+use super::shadow::{Fit, PointFit};
 use crate::contract::{
     AlphaMode, Batch, CullMode, DrawKey, GeometryKey, InstanceGpu, Mat4Cols, MaterialAsset, MaterialKey, PublishedModel, Render3DStats,
     Scene3DFrame, Shading, VertexKind,
 };
+#[cfg(feature = "shadows")]
+use crate::contract::{MAX_CASCADES, MAX_SHADOW_POINT_LIGHTS};
 
 /// A matrix whose determinant is this small against the product of its column lengths (1 when
 /// they are orthogonal) has no usable normal matrix.
@@ -88,44 +90,77 @@ struct Drawn<'a> {
     replacement: Option<(MaterialKey, &'a MaterialAsset)>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
+#[cfg_attr(not(feature = "shadows"), derive(Default))]
 pub(super) struct Records {
     /// What the camera sees.
     seen: List,
-    /// What the light sees.
-    casters: List,
+    /// What each directional cascade sees.
+    #[cfg(feature = "shadows")]
+    dir_casters: [List; MAX_CASCADES],
+    /// What each point-light cube face sees (`point * 6 + face`).
+    #[cfg(feature = "shadows")]
+    point_casters: [List; MAX_SHADOW_POINT_LIGHTS * 6],
     #[cfg(not(feature = "skinning"))]
     pub(super) skipped_skinned: u32,
 }
 
+#[cfg(feature = "shadows")]
+impl Default for Records {
+    fn default() -> Self {
+        Self {
+            seen: List::default(),
+            dir_casters: std::array::from_fn(|_| List::default()),
+            point_casters: std::array::from_fn(|_| List::default()),
+            #[cfg(not(feature = "skinning"))]
+            skipped_skinned: 0,
+        }
+    }
+}
+
 impl Records {
-    /// Instances of both passes.
+    /// Instances of all passes.
     pub(super) fn len(&self) -> usize {
-        self.seen.order.len() + self.casters.order.len()
+        #[cfg(feature = "shadows")]
+        let shadow_len = self.dir_casters.iter().chain(&self.point_casters).map(|l| l.order.len()).sum::<usize>();
+        #[cfg(not(feature = "shadows"))]
+        let shadow_len = 0;
+        self.seen.order.len() + shadow_len
     }
 
-    /// With a `shadow`, also collect the casters, whether the camera sees them or not.
+    /// With directional cascades or point lights, also collect their casters regardless of camera
+    /// culling.
     pub(super) fn collect(
         &mut self,
         frustum: &Frustum,
-        #[cfg(feature = "shadows")] mut shadow: Option<&mut Fit>,
+        #[cfg(feature = "shadows")] dir_fits: &mut [Fit],
+        #[cfg(feature = "shadows")] point_fits: &[PointFit],
         meshes: &[MeshInstance],
         scene: &Scene3DFrame,
         stats: &mut Render3DStats,
     ) {
         self.seen.clear();
-        self.casters.clear();
+        #[cfg(feature = "shadows")]
+        {
+            for list in &mut self.dir_casters {
+                list.clear();
+            }
+            for list in &mut self.point_casters {
+                list.clear();
+            }
+        }
         #[cfg(not(feature = "skinning"))]
         {
             self.skipped_skinned = 0;
         }
         for mesh in meshes {
             #[cfg(feature = "shadows")]
-            let casts = scene
-                .non_casters
-                .binary_search_by_key(&mesh.entity.id(), |e| e.id())
-                .ok()
-                .is_none_or(|at| scene.non_casters[at] != mesh.entity);
+            let casts = (!dir_fits.is_empty() || !point_fits.is_empty())
+                && scene
+                    .non_casters
+                    .binary_search_by_key(&mesh.entity.id(), |e| e.id())
+                    .ok()
+                    .is_none_or(|at| scene.non_casters[at] != mesh.entity);
             let Some(published) = scene.assets.models.get(&mesh.mesh.id) else {
                 stats.missing_assets += 1;
                 continue;
@@ -138,7 +173,7 @@ impl Records {
                 replacement: material_override(scene, mesh, stats),
             };
             #[cfg(feature = "shadows")]
-            self.parts(&entity, frustum, shadow.as_deref_mut(), scene, stats);
+            self.parts(&entity, frustum, dir_fits, point_fits, scene, stats);
             #[cfg(not(feature = "shadows"))]
             self.parts(&entity, frustum, scene, stats);
         }
@@ -150,7 +185,8 @@ impl Records {
         &mut self,
         drawn: &Drawn<'_>,
         frustum: &Frustum,
-        #[cfg(feature = "shadows")] mut shadow: Option<&mut Fit>,
+        #[cfg(feature = "shadows")] dir_fits: &mut [Fit],
+        #[cfg(feature = "shadows")] point_fits: &[PointFit],
         scene: &Scene3DFrame,
         stats: &mut Render3DStats,
     ) {
@@ -235,8 +271,22 @@ impl Records {
             let instance = InstanceGpu { model: matrix.to_cols_array_2d(), normal };
             let index_count = geometry.indices.len() as u32;
             #[cfg(feature = "shadows")]
-            if casts && shadow.as_deref_mut().is_some_and(|fit| fit.cast(center, radius)) {
-                self.casters.push(caster_key(sort), instance, index_count);
+            if casts {
+                let ckey = caster_key(sort);
+                for (c, fit) in dir_fits.iter_mut().enumerate() {
+                    if fit.cast(center, radius) {
+                        self.dir_casters[c].push(ckey, instance, index_count);
+                    }
+                }
+                for (p, pf) in point_fits.iter().enumerate() {
+                    if pf.in_range(center, radius) {
+                        for f in 0..6 {
+                            if pf.cast_face(f, center, radius) {
+                                self.point_casters[p * 6 + f].push(ckey, instance, index_count);
+                            }
+                        }
+                    }
+                }
             }
             if !frustum.intersects(center, radius) {
                 stats.culled_parts += 1;
@@ -246,13 +296,60 @@ impl Records {
         }
     }
 
-    /// The camera's instances and batches, then the casters' behind them in `instances`.
+    /// The camera's instances and batches, then directional cascade casters and active point-light
+    /// face casters appended behind them in `instances`.
+    #[cfg(feature = "shadows")]
+    pub(super) fn batch(
+        &mut self,
+        instances: &mut Vec<InstanceGpu>,
+        batches: &mut Vec<Batch>,
+        casters: &mut Vec<Batch>,
+        dir_count: usize,
+        point_mask: &[bool; MAX_SHADOW_POINT_LIGHTS],
+        cascade_ranges: &mut [(u32, u32); MAX_CASCADES],
+        point_ranges: &mut [(u32, u32); MAX_SHADOW_POINT_LIGHTS * 6],
+    ) {
+        instances.clear();
+        batches.clear();
+        casters.clear();
+        self.seen.batch(instances, batches);
+        *cascade_ranges = [(0, 0); MAX_CASCADES];
+        *point_ranges = [(0, 0); MAX_SHADOW_POINT_LIGHTS * 6];
+        for (c, range) in cascade_ranges.iter_mut().enumerate().take(dir_count) {
+            let first = casters.len() as u32;
+            self.dir_casters[c].batch(instances, casters);
+            *range = (first, casters.len() as u32 - first);
+        }
+        let mut row = 0usize;
+        for (p, &keep) in point_mask.iter().enumerate() {
+            if !keep {
+                continue;
+            }
+            for f in 0..6 {
+                let first = casters.len() as u32;
+                self.point_casters[p * 6 + f].batch(instances, casters);
+                point_ranges[row * 6 + f] = (first, casters.len() as u32 - first);
+            }
+            row += 1;
+        }
+    }
+
+    #[cfg(feature = "shadows")]
+    pub(super) fn has_dir_casters(&self, dir_count: usize) -> bool {
+        self.dir_casters[..dir_count].iter().any(|l| !l.order.is_empty())
+    }
+
+    #[cfg(feature = "shadows")]
+    pub(super) fn has_point_casters(&self, p: usize) -> bool {
+        self.point_casters[p * 6..p * 6 + 6].iter().any(|l| !l.order.is_empty())
+    }
+
+    #[cfg(not(feature = "shadows"))]
     pub(super) fn batch(&mut self, instances: &mut Vec<InstanceGpu>, batches: &mut Vec<Batch>, casters: &mut Vec<Batch>) {
         instances.clear();
         batches.clear();
         casters.clear();
         self.seen.batch(instances, batches);
-        self.casters.batch(instances, casters);
     }
 }
 

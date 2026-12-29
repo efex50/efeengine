@@ -3,10 +3,10 @@
 
 use std::mem::offset_of;
 
-#[cfg(feature = "shadows")]
-use efeengine_render3d::contract::ShadowGpu;
 #[cfg(feature = "sky")]
 use efeengine_render3d::contract::SkyGpu;
+#[cfg(feature = "shadows")]
+use efeengine_render3d::contract::{CascadeGpu, CasterGpu, MAX_CASCADES, MAX_SHADOW_POINT_LIGHTS, PointShadowGpu, ShadowGpu};
 #[cfg(feature = "skinning")]
 use efeengine_render3d::contract::{JointGpu, MAX_JOINTS};
 use efeengine_render3d::contract::{LightGpu, MaterialGpu, ViewGpu};
@@ -130,11 +130,14 @@ fn entry_points_and_bindings_match_features() {
     }
 
     assert_eq!(has_entry(&forward, "fs_pbr_shadowed"), cfg!(feature = "shadows"));
-    for binding in 0..=2 {
+    for binding in 0..=3 {
         assert_eq!(has_binding(&forward, 2, binding), cfg!(feature = "shadows"), "shadow binding {binding}");
     }
     if !cfg!(feature = "shadows") {
         assert!(!shaders::FORWARD.contains("light_visibility"));
+        assert!(!shaders::FORWARD.contains("point_light_visibility"));
+        assert!(!shaders::FORWARD.contains("struct Cascade"));
+        assert!(!shaders::FORWARD.contains("struct PointShadow"));
         assert!(!shaders::FORWARD.contains("struct Shadow"));
     }
 
@@ -149,16 +152,51 @@ fn entry_points_and_bindings_match_features() {
 #[cfg(feature = "shadows")]
 #[test]
 fn shadow_structs_match() {
-    let shadow = [
-        ("light_view_projection", offset_of!(ShadowGpu, light_view_projection)),
-        ("params", offset_of!(ShadowGpu, params)),
-        ("more", offset_of!(ShadowGpu, more)),
-        ("light", offset_of!(ShadowGpu, light)),
-    ];
-    // the receiver and the caster read the same buffer
-    expect(&module(), "Shadow", size_of::<ShadowGpu>(), &shadow);
+    assert_eq!(size_of::<CascadeGpu>(), 112);
+    assert_eq!(size_of::<PointShadowGpu>(), 64);
+    assert_eq!(size_of::<ShadowGpu>(), 720);
+    assert_eq!(size_of::<CasterGpu>(), 64);
+    assert_eq!(MAX_CASCADES, 4);
+    assert_eq!(MAX_SHADOW_POINT_LIGHTS, 4);
+
+    let forward = module();
+    expect(
+        &forward,
+        "Cascade",
+        size_of::<CascadeGpu>(),
+        &[
+            ("light_view_projection", offset_of!(CascadeGpu, light_view_projection)),
+            ("atlas_rect", offset_of!(CascadeGpu, atlas_rect)),
+            ("params", offset_of!(CascadeGpu, params)),
+            ("more", offset_of!(CascadeGpu, more)),
+        ],
+    );
+    expect(
+        &forward,
+        "PointShadow",
+        size_of::<PointShadowGpu>(),
+        &[
+            ("pos_near", offset_of!(PointShadowGpu, pos_near)),
+            ("range_bias", offset_of!(PointShadowGpu, range_bias)),
+            ("pcf_tile", offset_of!(PointShadowGpu, pcf_tile)),
+            ("info", offset_of!(PointShadowGpu, info)),
+        ],
+    );
+    expect(
+        &forward,
+        "Shadow",
+        size_of::<ShadowGpu>(),
+        &[
+            ("counts", offset_of!(ShadowGpu, counts)),
+            ("cascades", offset_of!(ShadowGpu, cascades)),
+            ("points", offset_of!(ShadowGpu, points)),
+        ],
+    );
     let caster = parse(shaders::CASTER);
-    expect(&caster, "Shadow", size_of::<ShadowGpu>(), &shadow);
+    expect(&caster, "Caster", size_of::<CasterGpu>(), &[("light_view_projection", offset_of!(CasterGpu, light_view_projection))]);
+    let (_, binding) =
+        caster.global_variables.iter().find(|(_, v)| v.binding.as_ref().is_some_and(|b| b.group == 0 && b.binding == 0)).unwrap();
+    assert_eq!(caster.types[binding.ty].inner.size(caster.to_ctx()) as usize, size_of::<CasterGpu>());
     if !cfg!(feature = "skinning") {
         assert!(!shaders::CASTER.contains("vs_caster_skinned"));
         assert!(!shaders::CASTER.contains("joint_blend"));

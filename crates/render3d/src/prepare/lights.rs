@@ -42,6 +42,13 @@ impl Ranked {
         }
         (selected as u32, (self.0.len() - selected) as u32)
     }
+
+    /// `(slot, index_in_lights)` for the lights selected by the most recent [`Self::select`],
+    /// in slot order (directionals by entity id, then points by eye contribution).
+    #[cfg(feature = "shadows")]
+    pub(super) fn selected_indices(&self, selected: u32) -> impl Iterator<Item = (u32, usize)> + '_ {
+        self.0[..selected as usize].iter().enumerate().map(|(slot, c)| (slot as u32, c.at as usize))
+    }
 }
 
 fn contribution(light: &ExtractedLight, position: Vec3, range: f32, eye: Vec3) -> [f32; 2] {

@@ -88,6 +88,14 @@ gpu_tests!(
     shadows::mirrored_and_opted_out_casters,
     #[cfg(feature = "shadows")]
     shadows::off_costs_nothing,
+    #[cfg(feature = "shadows")]
+    shadows::cascades_sharpen_near_shadows_without_seams,
+    #[cfg(feature = "shadows")]
+    shadows::pcf_radius_and_shadow_config_overrides,
+    #[cfg(feature = "shadows")]
+    shadows::point_light_shadows_cover_all_six_faces,
+    #[cfg(feature = "shadows")]
+    shadows::point_shadow_off_by_default_and_clears,
     #[cfg(feature = "skinning")]
     skin::bent_arms_match_the_reference,
     #[cfg(feature = "skinning")]
