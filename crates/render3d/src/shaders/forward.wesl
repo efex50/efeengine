@@ -11,7 +11,7 @@ import package::lighting::{MIN_ROUGHNESS, NO_LIGHT, lighting, pbr_neutral, safe_
 @if(!pbr && skinning)
 import package::lighting::safe_normalize;
 @if(shadows)
-import package::receive::{light_visibility, shadow};
+import package::receive::{light_visibility, point_light_visibility, shadow};
 @if(skinning)
 import package::skin::{SkinIn, joint_blend};
 
@@ -95,15 +95,22 @@ fn sample_surface(in: VertexOut, front: bool) -> Surface {
 }
 
 @if(pbr)
-fn shaded(s: Surface, world: vec3<f32>, shadowed: u32, visibility: f32) -> vec4<f32> {
-    let lit = lighting(s.base, s.metallic, s.roughness, s.normal, world, shadowed, visibility);
+fn shaded(
+    s: Surface,
+    world: vec3<f32>,
+    shadowed: u32,
+    visibility: f32,
+    point_slots: vec4<u32>,
+    point_vis: vec4<f32>,
+) -> vec4<f32> {
+    let lit = lighting(s.base, s.metallic, s.roughness, s.normal, world, shadowed, visibility, point_slots, point_vis);
     return vec4<f32>(pbr_neutral(lit * view.eye_exposure.w), 1.0);
 }
 
 @if(pbr)
 @fragment
 fn fs_pbr(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    return shaded(sample_surface(in, front), in.world, NO_LIGHT, 1.0);
+    return shaded(sample_surface(in, front), in.world, NO_LIGHT, 1.0, vec4<u32>(NO_LIGHT), vec4<f32>(1.0));
 }
 
 @if(shadows)
@@ -111,8 +118,29 @@ fn fs_pbr(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec
 fn fs_pbr_shadowed(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let surface = sample_surface(in, front);
     let face = safe_normalize(in.normal, vec3<f32>(0.0, 0.0, 1.0));
-    let visibility = light_visibility(in.world, select(-face, face, front));
-    return shaded(surface, in.world, shadow.light.x, visibility);
+    let n = select(-face, face, front);
+    let visibility = light_visibility(in.world, n);
+    var point_slots = vec4<u32>(NO_LIGHT);
+    var point_vis = vec4<f32>(1.0);
+    let p_count = min(shadow.counts.z, 4u);
+    for (var p = 0u; p < p_count; p += 1u) {
+        let slot = shadow.points[p].info.x;
+        let vis = point_light_visibility(p, in.world, n);
+        if (p == 0u) {
+            point_slots.x = slot;
+            point_vis.x = vis;
+        } else if (p == 1u) {
+            point_slots.y = slot;
+            point_vis.y = vis;
+        } else if (p == 2u) {
+            point_slots.z = slot;
+            point_vis.z = vis;
+        } else {
+            point_slots.w = slot;
+            point_vis.w = vis;
+        }
+    }
+    return shaded(surface, in.world, shadow.counts.x, visibility, point_slots, point_vis);
 }
 
 @if(skinning)

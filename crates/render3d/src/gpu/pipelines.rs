@@ -8,7 +8,7 @@ use efeengine_core::wgpu;
 #[cfg(feature = "pbr")]
 use crate::contract::Shading;
 #[cfg(feature = "shadows")]
-use crate::contract::{AlphaMode, ShadowGpu};
+use crate::contract::{AlphaMode, CasterGpu, ShadowGpu};
 use crate::contract::{CullMode, InstanceGpu, MaterialGpu, PassKind, PipelineKey, Vertex, VertexKind, ViewGpu};
 #[cfg(feature = "skinning")]
 use crate::contract::{JointGpu, MAX_JOINTS, SkinVertex};
@@ -43,10 +43,11 @@ pub(super) struct Pipelines {
     caster: wgpu::ShaderModule,
     pub(super) view_layout: wgpu::BindGroupLayout,
     pub(super) material_layout: wgpu::BindGroupLayout,
-    /// Group 0 of the shadow pass.
+    /// Group 0 of the shadow pass: one [`CasterGpu`] at a dynamic offset.
     #[cfg(feature = "shadows")]
     pub(super) caster_layout: wgpu::BindGroupLayout,
-    /// Group 2 of the forward pass: uniform, map, comparison sampler.
+    /// Group 2 of the forward pass: bindings 0..=3 (shadow uniform, dir map, comparison sampler,
+    /// point map). Bindings 4..=7 are reserved for environment lighting.
     #[cfg(feature = "shadows")]
     pub(super) receive_layout: wgpu::BindGroupLayout,
     plain: wgpu::PipelineLayout,
@@ -167,8 +168,20 @@ impl Pipelines {
         }
         let material_layout = group_layout(device, "render3d material", &entries);
         #[cfg(feature = "shadows")]
-        let caster_layout =
-            group_layout(device, "render3d caster", &[uniform_entry(0, wgpu::ShaderStages::VERTEX, size_of::<ShadowGpu>())]);
+        let caster_layout = group_layout(
+            device,
+            "render3d caster",
+            &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: wgpu::BufferSize::new(size_of::<CasterGpu>() as u64),
+                },
+                count: None,
+            }],
+        );
         #[cfg(feature = "shadows")]
         let receive_layout = group_layout(
             device,
@@ -189,6 +202,16 @@ impl Pipelines {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
                     count: None,
                 },
             ],

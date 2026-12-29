@@ -17,8 +17,8 @@ fn safe_normalize(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
     return fallback;
 }
 
-// Radiance leaving towards the eye, before exposure. The light in slot `shadowed` is scaled by
-// `visibility`.
+// Radiance leaving towards the eye, before exposure. The directional light in slot `shadowed` is
+// scaled by `visibility`; up to four point lights in `point_slots` are scaled by `point_vis`.
 fn lighting(
     base: vec3<f32>,
     metallic: f32,
@@ -27,6 +27,8 @@ fn lighting(
     world: vec3<f32>,
     shadowed: u32,
     visibility: f32,
+    point_slots: vec4<u32>,
+    point_vis: vec4<f32>,
 ) -> vec3<f32> {
     let v = safe_normalize(view.eye_exposure.xyz - world, n);
     let n_v = max(dot(n, v), 1e-4);
@@ -57,6 +59,18 @@ fn lighting(
         }
         if (i == shadowed) {
             radiance *= visibility;
+        }
+        @if(shadows)
+        {
+            if (i == point_slots.x) {
+                radiance *= point_vis.x;
+            } else if (i == point_slots.y) {
+                radiance *= point_vis.y;
+            } else if (i == point_slots.z) {
+                radiance *= point_vis.z;
+            } else if (i == point_slots.w) {
+                radiance *= point_vis.w;
+            }
         }
         let n_l = dot(n, l);
         if (n_l <= 0.0) {

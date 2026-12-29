@@ -13,9 +13,9 @@ The module graph is a DAG; an arrow means "imports".
 
 | File | Content | Imports | Owner |
 |---|---|---|---|
-| `components.rs` | `MaterialHandle`, `DirectionalLight`, `PointLight`, `ShadowLight`, `ShadowCaster`, `AnimationPlayer`, `BoneSocket` | - | contract |
+| `components.rs` | `MaterialHandle`, `DirectionalLight`, `PointLight`, `ShadowLight`, `ShadowConfig`, `ShadowCaster`, `AnimationPlayer`, `BoneSocket` | - | contract |
 | `contract.rs` | CPU assets (`ModelAsset::node_names`), snapshot, GPU layouts, keys, prepared view, frame payload, limits, errors | components | contract |
-| `contract/environment.rs` | `ShadowSettings`, `Sky`, `CubemapHandle`, `Cubemap` (layouts, mean colour), shadow and sky uniforms | (part of contract) | contract |
+| `contract/environment.rs` | `ShadowSettings`, `Sky`, `CubemapHandle`, `Cubemap` (layouts, mean colour), cascade/point shadow (`CasterGpu`, `CascadeGpu`, `PointShadowGpu`, `ShadowGpu`) and sky uniforms | (part of contract) | contract |
 | `contract/animation.rs` | `Rig` (skins, clips), `BoneMask`, `AnimationLayer`, `AnimationLayers`, `SkinVertex`, `JointGpu`, `Poses`, `SkinData` (joint bounds) | (part of contract) | contract |
 | `contract/limits.rs` | `ImportLimits` | (part of contract) | contract |
 | `settings.rs` | `Render3DSettings`, `Render3DStatus`, `Diagnostics` | contract | contract |
@@ -154,11 +154,12 @@ colours and intensities linear.
 
 | File | Content |
 |---|---|
-| `gpu/mod.rs` | `ForwardRenderer`: `render` = `prepare_view` + the hidden `draw(gpu, target, clear_colour, scene, view)`; view uniform, instance buffer, status and stats |
-| `gpu/pipelines.rs` | bind group layouts and the `PipelineKey` cache |
+| `gpu/mod.rs` | `ForwardRenderer`: `render` = `prepare_view` + the hidden `draw(gpu, target, clear_colour, scene, view)`; uploads, view uniform, instance buffer, status and stats |
+| `gpu/passes.rs` | Pass recording: directional cascade shadow atlas, point-light shadow atlas, forward + sky pass, optional post-processing passes, `clear` |
+| `gpu/pipelines.rs` | bind group layouts (Group 2 bindings `0..=3` for shadows; `4..=7` reserved for environment lighting) and the `PipelineKey` cache |
 | `gpu/cache.rs` | geometry, textures (by model, revision, image, sRGB or not), materials, samplers, fallbacks, budget |
 | `gpu/targets.rs` | one `Depth32Float` attachment per window |
-| `gpu/shadow.rs` | shadow map, comparison sampler, its two bind groups |
+| `gpu/shadow.rs` | directional cascade atlas, point-light cube-face atlas, dynamic `CasterGpu` buffer, lazy initialized 1x1 dummy depth view, comparison sampler, receiver group 2 bind group |
 | `gpu/sky.rs` | sky pipelines and uniform (cube textures are in the cache) |
 | `gpu/joints.rs` | the palette buffer and its bind group |
 | `build.rs` | compiles `src/shaders/*.wesl` into `OUT_DIR/*.wgsl` via `efeengine-shader-build` for the active Cargo features |
@@ -180,25 +181,13 @@ colours and intensities linear.
 
 ## Shadows
 
-- **Which light:** the `DirectionalLight` whose entity also has a `ShadowLight` (lowest entity id
-  if several). A component rather than a field, and opt in: scenes without it are unchanged, and
-  there is no pass, no texture and no other shader. `ShadowCaster { enabled: 0 }` opts a mesh out.
-- **Settings:** `Render3DSettings::frame.shadows` (`distance` 40, `map_size` 1024, capped at 4096
-  and the device limit, and three biases in texels).
-- **Fit** (`prepare/shadow.rs`): a box around the bounding sphere of the camera frustum up to
-  `distance`, so its size depends on the projection only; its centre moves in whole texels, so
-  edges do not crawl. It does not shrink to the meshes. Depth runs from the nearest caster that
-  overlaps the box (seen by the camera or not) to the far side of the sphere. Beyond the box
-  everything is lit, with a hard edge: there are no cascades and no fade.
-- **Casters** are collected apart from the camera's draws, without camera culling, and batched by
-  geometry; masked ones also by material. Their instances follow the camera's in the same buffer
-  and count against `max_instance_bytes`. Culling follows the material, as in the forward pass: a
-  single-sided surface facing away from the light casts nothing.
-- **Receivers** are the PBR materials (unlit ones are never darkened). 3x3 comparisons a texel
-  apart with a linear comparison sampler; some GL drivers may filter these as nearest (Firefox
-  warns), which makes edges harder. Bias: along the normal (times sine), towards the light
-  (constant plus tangent, capped at 8).
-- One map serves all windows; its bytes are not counted in `max_gpu_bytes`.
+- **Which lights:** the `DirectionalLight` with `ShadowLight` (lowest entity id if several), plus opt-in `PointLight` entities with `ShadowLight` when `ShadowSettings::max_point_lights > 0` (up to 4, ranked by eye contribution among the selected view lights). `ShadowConfig` optionally overrides `distance`, `cascades`, biases, and `pcf_radius` per light (non-positive `distance`, `0` `cascades`, or negative biases/`pcf_radius` inherit from `ShadowSettings`). `ShadowCaster { enabled: 0 }` opts a mesh out.
+- **Settings:** `Render3DSettings::frame.shadows` (`distance` 40, `map_size` 1024 per cascade tile, three biases in texels, `cascades` 1..=4, `cascade_lambda` 0.65, `pcf_radius` 1.0, `max_point_lights` 0..=4, `point_map_size` 256 per face). Defaults match the legacy single-cascade 3x3 1-texel shadow.
+- **Atlases** (`gpu/shadow.rs`, `prepare/shadow.rs`): 2D `Depth32Float` atlases for WebGL2 compatibility (`1x1`, `2x1`, or `2x2` tiles for directional cascades; `6 x point_count` tiles for point-light faces `+X, -X, +Y, -Y, +Z, -Z`). Tiles are clamped to the device's `max_texture_dimension_2d`. A lazy 1x1 initialized dummy fills whichever slot is unused when only directional or only point shadows are active.
+- **Fit** (`prepare/shadow.rs`): Practical Split Scheme divides `[near, distance]` into `1..=4` cascades; each cascade fits a texel-snapped orthographic box around its frustum slice sphere and deepens `near` for overlapping casters. Point faces use 90-degree frustum culling and analytic perspective depth in `shaders/receive.wesl`.
+- **Casters** are collected per cascade and per point face, without camera culling, and batched by geometry (masked ones also by material) into `PreparedShadow::batches`. Their pass matrices share one dynamic uniform buffer (`CasterGpu`, 256 B stride, 28 slots). Culling follows the material, as in the forward pass.
+- **Receivers** are the PBR materials (unlit ones are never darkened). `pcf_radius == 0` takes one `textureSampleCompareLevel` tap; `pcf_radius > 0` takes 3x3 taps spaced by `pcf_radius` texels, clamped inside each atlas tile so neighbors never bleed. Bias: along the normal (times sine), towards the light (constant plus tangent, capped at 8).
+- One pair of atlases serves all windows; their bytes are not counted in `max_gpu_bytes`.
 
 ## Sky
 

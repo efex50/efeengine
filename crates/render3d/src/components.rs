@@ -157,8 +157,12 @@ impl Default for DirectionalLight {
     }
 }
 
-/// Makes the [`DirectionalLight`] of its entity cast shadows. One light casts at a time: of
-/// several, the one with the lowest entity id. Without one there is no shadow pass at all.
+/// Makes the [`DirectionalLight`] or [`PointLight`] of its entity cast shadows.
+///
+/// For directional lights, one light casts at a time: of several, the one with the lowest entity
+/// id. For point lights, shadows are opt-in through
+/// [`ShadowSettings::max_point_lights`](crate::contract::ShadowSettings::max_point_lights)
+/// (up to 4, chosen by eye contribution). Without any casting light there is no shadow pass at all.
 #[script_component]
 #[derive(Debug, PartialEq)]
 pub struct ShadowLight {
@@ -169,6 +173,34 @@ pub struct ShadowLight {
 impl Default for ShadowLight {
     fn default() -> Self {
         Self { enabled: 1 }
+    }
+}
+
+/// Optional per-light shadow override on an entity with [`ShadowLight`] (either a
+/// [`DirectionalLight`] or a [`PointLight`]).
+///
+/// Non-positive `distance`, `0` `cascades`, or negative biases / `pcf_radius` (or non-finite
+/// values) inherit from [`ShadowSettings`](crate::contract::ShadowSettings).
+#[script_component]
+#[derive(Debug, PartialEq)]
+pub struct ShadowConfig {
+    /// Shadow distance override in world units (directional lights; non-positive inherits).
+    pub distance: f32,
+    /// Cascade count override (directional lights, clamped to `1..=4`; `0` inherits).
+    pub cascades: u32,
+    /// Constant depth bias override in shadow map texels (negative inherits).
+    pub depth_bias: f32,
+    /// Slope-scaled depth bias override in shadow map texels (negative inherits).
+    pub slope_bias: f32,
+    /// Normal-offset bias override in shadow map texels (negative inherits).
+    pub normal_bias: f32,
+    /// PCF filter step override in texels (`0.0` = hard 1-tap; negative inherits).
+    pub pcf_radius: f32,
+}
+
+impl Default for ShadowConfig {
+    fn default() -> Self {
+        Self { distance: 0.0, cascades: 0, depth_bias: -1.0, slope_bias: -1.0, normal_bias: -1.0, pcf_radius: -1.0 }
     }
 }
 

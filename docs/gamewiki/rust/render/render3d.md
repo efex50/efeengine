@@ -93,9 +93,11 @@ by `Transform3D`. Its `clear_color` is the background when there is no sky.
 |---|---|
 | `DirectionalLight` | `color`, `intensity` (default pi), `enabled` |
 | `PointLight` | `color`, `intensity` (at distance 1), `range`, `enabled` |
-| `ShadowLight` | add next to a `DirectionalLight` to make it cast |
+| `ShadowLight` | add next to a `DirectionalLight` (lowest id casts) or `PointLight` (opt-in via `max_point_lights`) to make it cast |
+| `ShadowConfig` | optional per-light override for `distance`, `cascades`, biases, and `pcf_radius` (defaults inherit from `ShadowSettings`) |
 
-At most 16 lights per view (extra ones are dropped with a warning) and one shadow-casting light.
+At most 16 lights per view (extra ones are dropped with a warning), one shadow-casting directional
+light, and up to 4 opt-in shadow-casting point lights.
 Without lights only the faint ambient term (0.03) is visible. `MaterialAsset::default()` is fully
 metallic (the glTF default) and looks near black without a sky: set `metallic: 0.0`.
 
@@ -103,7 +105,8 @@ metallic (the glTF default) and looks near black without a sky: set `metallic: 0
 
 `Render3DSettings` resource, `frame` field: `ambient`, `exposure`, `sky`
 (`Sky::None`, `Sky::Gradient { top, bottom }`, `Sky::Cube { cubemap, intensity }`), `shadows`
-(`distance` 40, `map_size` 1024, biases).
+(`distance` 40, `map_size` 1024 per cascade tile, biases, `cascades` 1..=4, `cascade_lambda` 0.65,
+`pcf_radius` 1.0, `max_point_lights` 0..=4, `point_map_size` 256 per face).
 
 ```rust,no_run
 use efeengine_core::prelude::*;

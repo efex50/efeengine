@@ -8,14 +8,31 @@ use efeengine_core::render::Image;
 
 use super::{Batch, Mat4Cols};
 
-/// The one directional shadow, used when an entity has a
+/// Maximum number of directional shadow cascades.
+pub const MAX_CASCADES: usize = 4;
+
+/// Maximum number of shadow-casting point lights.
+pub const MAX_SHADOW_POINT_LIGHTS: usize = 4;
+
+/// Total number of caster view slots (`MAX_CASCADES` directional + 6 faces per point light).
+pub const MAX_CASTER_SLOTS: usize = MAX_CASCADES + MAX_SHADOW_POINT_LIGHTS * 6;
+
+/// Minimum byte stride between [`CasterGpu`] slices in the caster dynamic uniform buffer.
+pub const CASTER_ALIGN: usize = 256;
+
+/// Sentinel light slot meaning "no shadowed light".
+pub const NO_LIGHT: u32 = u32::MAX;
+
+/// Shadow settings for a frame, used when an entity carries
 /// [`ShadowLight`](crate::components::ShadowLight). Biases are in shadow map texels, so that they
-/// hold at any map size and distance.
+/// hold at any map size and distance. Individual lights can override these with
+/// [`ShadowConfig`](crate::components::ShadowConfig).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShadowSettings {
-    /// Shadows reach this far from the camera (and never beyond its far plane).
+    /// Directional shadows reach this far from the camera (and never beyond its far plane).
     pub distance: f32,
-    /// Texels along one side, at most 4096 and the device's texture limit.
+    /// Texels along one side of each directional cascade tile, at most 4096 and clamped so the
+    /// cascade atlas fits the device's 2D texture limit.
     pub map_size: u32,
     /// Moves a receiver towards the light, at any angle.
     pub depth_bias: f32,
@@ -23,11 +40,33 @@ pub struct ShadowSettings {
     pub slope_bias: f32,
     /// Moves a receiver along its normal, times the sine of that angle.
     pub normal_bias: f32,
+    /// Number of directional shadow cascades (`1..=MAX_CASCADES`). Default: `1`.
+    pub cascades: u32,
+    /// Practical Split Scheme blend factor in `[0.0, 1.0]` (0 = uniform, 1 = logarithmic).
+    pub cascade_lambda: f32,
+    /// Filter step in texels (`0.0` = single hard comparison tap, `1.0` = 3x3 at 1-texel step).
+    pub pcf_radius: f32,
+    /// Maximum number of shadow-casting point lights (`0..=MAX_SHADOW_POINT_LIGHTS`). Default: `0`.
+    pub max_point_lights: u32,
+    /// Texels along one side of each point-light cube face tile (`64..=512`, clamped to fit the
+    /// 6-column atlas within the device's 2D texture limit). Default: `256`.
+    pub point_map_size: u32,
 }
 
 impl Default for ShadowSettings {
     fn default() -> Self {
-        Self { distance: 40.0, map_size: 1024, depth_bias: 0.5, slope_bias: 1.5, normal_bias: 1.0 }
+        Self {
+            distance: 40.0,
+            map_size: 1024,
+            depth_bias: 0.5,
+            slope_bias: 1.5,
+            normal_bias: 1.0,
+            cascades: 1,
+            cascade_lambda: 0.65,
+            pcf_radius: 1.0,
+            max_point_lights: 0,
+            point_map_size: 256,
+        }
     }
 }
 
@@ -155,18 +194,53 @@ pub struct PublishedCubemap {
     pub average: [f32; 3],
 }
 
-/// The shadow pass (group 0) and its receivers (group 2, binding 0). 112 bytes.
+/// One shadow caster pass view (group 0, binding 0, dynamic offset). 64 bytes.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+#[bytemuck(crate = "efeengine_core::bytemuck")]
+pub struct CasterGpu {
+    pub light_view_projection: Mat4Cols,
+}
+
+/// One directional shadow cascade entry inside [`ShadowGpu`]. 112 bytes.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+#[bytemuck(crate = "efeengine_core::bytemuck")]
+pub struct CascadeGpu {
+    pub light_view_projection: Mat4Cols,
+    /// Atlas sub-rect: `(u_min, v_min, u_scale, v_scale)`.
+    pub atlas_rect: [f32; 4],
+    /// `(world_texel, 1 / world_depth_range, normal_bias, depth_bias)`.
+    pub params: [f32; 4],
+    /// `(slope_bias, pcf_step_u, pcf_step_v, split_far_view_z)`.
+    pub more: [f32; 4],
+}
+
+/// One point-light shadow atlas row entry inside [`ShadowGpu`]. 64 bytes.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+#[bytemuck(crate = "efeengine_core::bytemuck")]
+pub struct PointShadowGpu {
+    /// `xyz`: light world position, `w`: near plane.
+    pub pos_near: [f32; 4],
+    /// `(far/range, depth_bias, slope_bias, normal_bias)`.
+    pub range_bias: [f32; 4],
+    /// `(pcf_step_u, pcf_step_v, tile_scale_u, tile_scale_v)`.
+    pub pcf_tile: [f32; 4],
+    /// `x`: slot in [`ViewGpu::lights`](super::ViewGpu), `y`: atlas row (`0..4`), `z`: pcf enabled (`0|1`), `w`: 0.
+    pub info: [u32; 4],
+}
+
+/// The shadow receiver uniform (group 2, binding 0). 720 bytes.
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 #[bytemuck(crate = "efeengine_core::bytemuck")]
 pub struct ShadowGpu {
-    pub light_view_projection: Mat4Cols,
-    /// World size of a texel, 1 / world depth range, normal bias, depth bias.
-    pub params: [f32; 4],
-    /// Slope bias, 1 / map size, 0, 0.
-    pub more: [f32; 4],
-    /// x: the slot of the shadowed light in [`ViewGpu::lights`](super::ViewGpu), the rest 0.
-    pub light: [u32; 4],
+    /// `x`: directional light slot (`NO_LIGHT` if none), `y`: cascade count (`0..=4`),
+    /// `z`: point shadow count (`0..=4`), `w`: flags (bit 0 = directional PCF enabled).
+    pub counts: [u32; 4],
+    pub cascades: [CascadeGpu; MAX_CASCADES],
+    pub points: [PointShadowGpu; MAX_SHADOW_POINT_LIGHTS],
 }
 
 /// The sky pass, group 0, binding 0. 112 bytes.
@@ -183,12 +257,41 @@ pub struct SkyGpu {
     pub padding: [f32; 4],
 }
 
-/// The shadow pass of one view.
-#[derive(Clone, Debug, Default)]
+/// The shadow passes of one view (directional cascades and optional point-light cube faces).
+#[derive(Clone, Debug)]
 pub struct PreparedShadow {
     pub uniform: ShadowGpu,
+    /// Side of one directional cascade tile in texels (`0` when no directional shadow is active).
     pub map_size: u32,
+    /// Number of active directional cascades (`0..=MAX_CASCADES`).
+    pub cascade_count: u32,
+    /// Side of one point-light cube face tile in texels (`0` when no point shadow is active).
+    pub point_map_size: u32,
+    /// Number of active point-light shadows (`0..=MAX_SHADOW_POINT_LIGHTS`).
+    pub point_count: u32,
+    /// Caster matrices in slot order: `0..cascade_count`, then `MAX_CASCADES + point * 6 + face`.
+    pub caster_matrices: [Mat4Cols; MAX_CASTER_SLOTS],
+    /// `(first, count)` in `batches` for each directional cascade.
+    pub cascade_ranges: [(u32, u32); MAX_CASCADES],
+    /// `(first, count)` in `batches` for each point-light face (`point * 6 + face`).
+    pub point_ranges: [(u32, u32); MAX_SHADOW_POINT_LIGHTS * 6],
     /// Depth-only draws into [`PreparedView::instances`](super::PreparedView). Opaque ones carry
     /// the default material key: they bind none.
     pub batches: Vec<Batch>,
+}
+
+impl Default for PreparedShadow {
+    fn default() -> Self {
+        Self {
+            uniform: ShadowGpu::default(),
+            map_size: 0,
+            cascade_count: 0,
+            point_map_size: 0,
+            point_count: 0,
+            caster_matrices: [[[0.0; 4]; 4]; MAX_CASTER_SLOTS],
+            cascade_ranges: [(0, 0); MAX_CASCADES],
+            point_ranges: [(0, 0); MAX_SHADOW_POINT_LIGHTS * 6],
+            batches: Vec::new(),
+        }
+    }
 }

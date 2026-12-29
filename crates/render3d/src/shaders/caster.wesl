@@ -1,12 +1,15 @@
-// The depth-only pass of the light. Opaque casters need no fragment stage; masked ones cut their
-// holes like the forward pass does.
+// The depth-only pass of a shadow view (directional cascade or point-light cube face). Opaque
+// casters need no fragment stage; masked ones cut their holes like the forward pass does.
 
 import efe::material::{base_sampler, base_texture, material};
-import package::receive::Shadow;
 @if(skinning)
 import package::skin::{SkinIn, joint_blend};
 
-@group(0) @binding(0) var<uniform> shadow: Shadow;
+struct Caster {
+    light_view_projection: mat4x4<f32>,
+}
+
+@group(0) @binding(0) var<uniform> caster: Caster;
 
 struct CasterIn {
     @location(0) position: vec3<f32>,
@@ -30,7 +33,7 @@ fn vs_caster(v: CasterIn) -> CasterOut {
 fn cast_vertex(v: CasterIn) -> CasterOut {
     let model = mat4x4<f32>(v.model0, v.model1, v.model2, v.model3);
     var out: CasterOut;
-    out.position = shadow.light_view_projection * (model * vec4<f32>(v.position, 1.0));
+    out.position = caster.light_view_projection * (model * vec4<f32>(v.position, 1.0));
     out.uv = v.uv;
     return out;
 }

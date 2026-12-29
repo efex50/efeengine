@@ -106,22 +106,33 @@ fn lights(engine: &mut Engine) {
 
 ## Shadows
 
-One directional light casts: the one whose entity also has a `ShadowLight`. Every mesh casts unless
-it has `ShadowCaster { enabled: 0 }`, and PBR surfaces receive. There is one shadow map and no
-cascades, so keep `distance` as small as the view needs.
+One directional light casts: the one whose entity also has a `ShadowLight` (lowest entity id if
+several). Point lights with `ShadowLight` also cast when `shadows.max_point_lights > 0` (up to 4,
+picked by eye contribution). Every mesh casts unless it has `ShadowCaster { enabled: 0 }`, and PBR
+surfaces receive. Use `cascades` (1 to 4) with `cascade_lambda` for sharper near shadows,
+`pcf_radius` (`0.0` for hard 1-tap edges, `1.0` default 3x3 filter), and add `ShadowConfig` to any
+casting light to override `distance`, `cascades`, biases, or `pcf_radius` (non-positive `distance`,
+`0` `cascades`, or negative biases/`pcf_radius` inherit from `ShadowSettings`).
 
 ```rust,no_run
 use efeengine_core::prelude::*;
-use efeengine_render3d::{DirectionalLight, Render3DSettings, ShadowCaster, ShadowLight};
+use efeengine_render3d::{DirectionalLight, Render3DSettings, ShadowCaster, ShadowConfig, ShadowLight};
 
 fn shadows(engine: &mut Engine, sun: Transform3D, marker: MeshHandle) {
     let world = engine.world_mut();
-    world.spawn((DirectionalLight::default(), ShadowLight::default(), sun));
+    world.spawn((
+        DirectionalLight::default(),
+        ShadowLight::default(),
+        ShadowConfig { pcf_radius: 1.5, ..ShadowConfig::default() },
+        sun,
+    ));
     world.spawn((marker, Transform3D::default(), ShadowCaster { enabled: 0 }));
 
     let settings = engine.resources_mut().get_mut::<Render3DSettings>().expect("Render3DPlugin");
     settings.frame.shadows.distance = 20.0; // world units from the camera
-    settings.frame.shadows.map_size = 2048; // texels along a side, at most 4096
+    settings.frame.shadows.map_size = 1024; // texels per cascade tile (clamped to fit the device limit)
+    settings.frame.shadows.cascades = 4;
+    settings.frame.shadows.max_point_lights = 2; // opt-in point-light shadows (0..=4)
 }
 ```
 
@@ -257,7 +268,7 @@ keeps, `frame.max_gpu_bytes` what stays on the GPU. WebGL2 devices may allow tex
 - SDL mode (the 2D-only fallback for hardware without wgpu): `Render3DStatus` says `Unavailable`
   and the game keeps running without its meshes.
 - Mipmaps and multisampling.
-- Shadows from point lights or a second directional light, and shadow cascades.
+- Shadows from a second directional light (and more than 4 shadow-casting point lights).
 
 ## Shader mods
 

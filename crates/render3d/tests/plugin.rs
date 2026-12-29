@@ -4,7 +4,7 @@ use efeengine_core::glam::{Quat, Vec3};
 use efeengine_core::prelude::*;
 use efeengine_core::render::RenderFrame;
 use efeengine_core::window::WindowDesc;
-use efeengine_render3d::components::{ShadowCaster, ShadowLight};
+use efeengine_render3d::components::{ShadowCaster, ShadowConfig, ShadowLight};
 use efeengine_render3d::contract::{LightKind, Scene3DFrame};
 use efeengine_render3d::{Assets3D, DirectionalLight, MaterialHandle, PointLight, Render3DPlugin, Render3DSettings, Render3DStatus};
 
@@ -31,7 +31,9 @@ fn the_plugin_registers_its_components_and_resources() {
     let engine = engine(Render3DSettings { max_asset_bytes: 1234, ..Render3DSettings::default() });
     assert_eq!(engine.resources().get::<Assets3D>().unwrap().budget(), 1234);
     assert_eq!(*engine.resources().get::<Render3DStatus>().unwrap(), Render3DStatus::Pending);
-    for name in ["MaterialHandle", "DirectionalLight", "PointLight", "ShadowLight", "ShadowCaster", "AnimationPlayer", "BoneSocket"] {
+    for name in
+        ["MaterialHandle", "DirectionalLight", "PointLight", "ShadowLight", "ShadowConfig", "ShadowCaster", "AnimationPlayer", "BoneSocket"]
+    {
         assert!(engine.types().by_name(name).is_some(), "{name}");
     }
 }
@@ -123,4 +125,26 @@ fn the_casting_light_and_the_opted_out_meshes_are_extracted() {
     engine.run_frames(1, DT);
     let casting = payload(&engine, |s| s.shadow_light).flatten();
     assert!(casting.is_some_and(|c| c != first && c != plain), "the next one takes over");
+}
+
+#[test]
+fn point_shadow_lights_and_shadow_configs_are_extracted() {
+    let mut engine = engine(Render3DSettings::default());
+    let world = engine.world_mut();
+    world.spawn(camera());
+    let cfg = ShadowConfig { distance: 12.0, cascades: 3, pcf_radius: 2.0, ..ShadowConfig::default() };
+    let sun = world.spawn((DirectionalLight::default(), ShadowLight::default(), cfg));
+    let p_on = world.spawn((PointLight::default(), ShadowLight::default(), Transform3D::from_position(Vec3::Y)));
+    let p_cfg = ShadowConfig { normal_bias: 2.5, pcf_radius: 0.0, ..ShadowConfig::default() };
+    let p_on_2 = world.spawn((PointLight::default(), ShadowLight::default(), p_cfg, Transform3D::default()));
+    world.spawn((PointLight::default(), ShadowLight { enabled: 0 }));
+    world.spawn((PointLight { enabled: 0, ..Default::default() }, ShadowLight::default()));
+    world.spawn((PointLight::default(), ShadowLight::default(), Visibility { visible: 0 }));
+    world.spawn((PointLight { range: 0.0, ..Default::default() }, ShadowLight::default()));
+
+    engine.run_frames(1, DT);
+    let (mut want_pts, mut want_cfgs) = (vec![p_on, p_on_2], vec![(sun, cfg), (p_on_2, p_cfg)]);
+    want_pts.sort_by_key(|e| e.id());
+    want_cfgs.sort_by_key(|(e, _)| e.id());
+    assert_eq!(payload(&engine, |s| (s.point_shadow_lights.clone(), s.shadow_configs.clone())), Some((want_pts, want_cfgs)));
 }

@@ -18,6 +18,11 @@ pub fn shade(view: &ViewGpu, s: &Surface) -> [u8; 3] {
 
 /// [`shade`] with the light in slot `shadowed` blocked entirely.
 pub fn shade_in_shadow(view: &ViewGpu, s: &Surface, shadowed: Option<usize>) -> [u8; 3] {
+    shade_masked(view, s, shadowed.map_or(0, |slot| 1u32 << slot))
+}
+
+/// [`shade`] with every light whose bit is set in `shadow_mask` blocked entirely.
+pub fn shade_masked(view: &ViewGpu, s: &Surface, shadow_mask: u32) -> [u8; 3] {
     let v3 = |a: [f32; 4]| DVec3::new(f64::from(a[0]), f64::from(a[1]), f64::from(a[2]));
     let (n, world) = (s.normal.as_dvec3().normalize(), s.world.as_dvec3());
     let base = Vec3::from_array(s.base).as_dvec3();
@@ -31,7 +36,7 @@ pub fn shade_in_shadow(view: &ViewGpu, s: &Surface, shadowed: Option<usize>) -> 
     let mut color = v3(view.ambient) * diffuse + surroundings * f0 * metallic;
     for (slot, light) in view.lights[..view.counts[0] as usize].iter().enumerate() {
         let mut radiance = v3(light.color_intensity) * f64::from(light.color_intensity[3]);
-        if shadowed == Some(slot) {
+        if (shadow_mask & (1u32 << slot)) != 0 {
             continue;
         }
         let l = if light.position_kind[3] > 0.5 {

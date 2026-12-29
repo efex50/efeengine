@@ -8,7 +8,7 @@ use efeengine_core::prelude::*;
 use efeengine_core::render::{Frame3DData, RenderFrame};
 
 use crate::assets::Assets3D;
-use crate::components::{AnimationPlayer, DirectionalLight, MaterialHandle, PointLight, ShadowCaster, ShadowLight};
+use crate::components::{AnimationPlayer, DirectionalLight, MaterialHandle, PointLight, ShadowCaster, ShadowConfig, ShadowLight};
 use crate::contract::{AnimationLayers, ExtractedLight, LightKind, Scene3DFrame};
 use crate::prepare::PoseBuilder;
 use crate::settings::Render3DSettings;
@@ -87,6 +87,7 @@ fn fill(cx: &mut Ctx<'_>, scene: &mut Scene3DFrame) {
 
     scene.lights.clear();
     scene.shadow_light = None;
+    scene.point_shadow_lights.clear();
     for (entity, light, casts, pose, visibility) in
         &mut cx.world.query::<(Entity, &DirectionalLight, Option<&ShadowLight>, Pose<'_>, Option<&Visibility>)>()
     {
@@ -100,14 +101,25 @@ fn fill(cx: &mut Ctx<'_>, scene: &mut Scene3DFrame) {
             scene.shadow_light = Some(entity);
         }
     }
-    for (entity, light, pose, visibility) in &mut cx.world.query::<(Entity, &PointLight, Pose<'_>, Option<&Visibility>)>() {
+    for (entity, light, casts, pose, visibility) in
+        &mut cx.world.query::<(Entity, &PointLight, Option<&ShadowLight>, Pose<'_>, Option<&Visibility>)>()
+    {
         let position = Vec3::from(world(pose).translation);
         if light.enabled == 0 || hidden(visibility) || !(light.range > 0.0 && light.range.is_finite() && position.is_finite()) {
             continue;
         }
         let kind = LightKind::Point { position: position.to_array(), range: light.range };
-        push(&mut scene.lights, entity, light.color, light.intensity, kind);
+        let shines = push(&mut scene.lights, entity, light.color, light.intensity, kind);
+        if shines && casts.is_some_and(|c| c.enabled != 0) {
+            scene.point_shadow_lights.push(entity);
+        }
     }
+    scene.point_shadow_lights.sort_unstable_by_key(|e| e.id());
+    scene.shadow_configs.clear();
+    for (entity, cfg) in &mut cx.world.query::<(Entity, &ShadowConfig)>() {
+        scene.shadow_configs.push((entity, *cfg));
+    }
+    scene.shadow_configs.sort_unstable_by_key(|(e, _)| e.id());
     scene.lights.sort_unstable_by_key(|l| l.entity.id());
 }
 

@@ -14,7 +14,7 @@ use efeengine_core::hecs::Entity;
 use efeengine_core::render::Image;
 use efeengine_core::wgpu;
 
-use crate::components::MaterialHandle;
+use crate::components::{MaterialHandle, ShadowConfig};
 
 pub use efeengine_shaders::{LightGpu, MAX_LIGHTS, Mat4Cols, MaterialGpu, ViewGpu};
 
@@ -27,7 +27,10 @@ pub use animation::{
     MAX_MASK_NODES, PALETTE_ALIGN, Palette, Pose, Poses, Rig, Skin, SkinData, SkinVertex, SkinnedPart, Target, Trs,
 };
 mod environment;
-pub use environment::{Cubemap, CubemapHandle, PreparedShadow, PublishedCubemap, ShadowGpu, ShadowSettings, Sky, SkyGpu};
+pub use environment::{
+    CASTER_ALIGN, CascadeGpu, CasterGpu, Cubemap, CubemapHandle, MAX_CASCADES, MAX_CASTER_SLOTS, MAX_SHADOW_POINT_LIGHTS, NO_LIGHT,
+    PointShadowGpu, PreparedShadow, PublishedCubemap, ShadowGpu, ShadowSettings, Sky, SkyGpu,
+};
 mod limits;
 pub use limits::ImportLimits;
 
@@ -461,6 +464,10 @@ pub struct Scene3DFrame {
     pub live_windows: Vec<u32>,
     /// The directional light that casts, one of `lights`.
     pub shadow_light: Option<Entity>,
+    /// Point lights with an enabled [`ShadowLight`](crate::components::ShadowLight), sorted by entity id.
+    pub point_shadow_lights: Vec<Entity>,
+    /// Per-light [`ShadowConfig`] overrides, sorted by entity id.
+    pub shadow_configs: Vec<(Entity, ShadowConfig)>,
     /// Entities that cast no shadow, sorted by entity id.
     pub non_casters: Vec<Entity>,
     /// Of the drawn entities whose model has a skin, or is being animated.
