@@ -45,7 +45,9 @@ impl Engine {
     /// the API index. The engine itself registers no events today (`engine.*` namespaces are
     /// reserved for it).
     pub fn register_event(&mut self, desc: efevm::EventDesc) -> Result<(), efevm::RegistryError> {
-        self.state.scripting.register_event(desc)
+        self.state.scripting.register_event(desc)?;
+        self.flush_script_logs();
+        Ok(())
     }
 
     /// Send the registered script event `event` (`namespace.name`) with `payload` bytes from

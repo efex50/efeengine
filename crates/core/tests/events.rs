@@ -197,6 +197,21 @@ fn registering_events_follows_the_registry_rules() {
 }
 
 #[test]
+fn sharing_an_event_payload_struct_warns_without_failing() {
+    let (mut e, _) = engine();
+    assert!(warnings(&e).is_empty(), "unique payloads should not warn");
+    e.register_event(EventDesc::new("game", "score_copy").payload("Score").doc("Also carries Score.")).unwrap();
+    let warns = warnings(&e);
+    assert_eq!(warns.len(), 1, "expected one warning, got {warns:?}");
+    let w = &warns[0];
+    assert!(w.contains("game.score_copy") && w.contains("game.score") && w.contains("Score"), "unexpected warning: {w}");
+    assert!(e.api_index().event("game", "score_copy").is_some());
+    // A second payload-less event must not warn.
+    e.register_event(EventDesc::new("game", "reset_again").doc("Also has no payload.")).unwrap();
+    assert_eq!(warnings(&e).len(), 1, "payload-less events should not warn");
+}
+
+#[test]
 fn an_unregistered_event_is_refused_at_link_with_its_name() {
     let (mut e, _) = engine();
     let m = with_frame(

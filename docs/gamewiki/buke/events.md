@@ -55,20 +55,21 @@ func frame(dt: float):
 |---|---|---|---|
 | `AudioFinished` (`from audio`) | `voice` | the module that started the voice | next frame |
 | `UiSignal` (`from ui`) | `widget`, `kind`, `value` | **every** module that reads it | the same frame |
+| `VideoFinished` (`from video`) | `player` | the module that started the player | next frame |
+| `VideoSkipped` (`from video`) | `player` | the module that started the player | next frame |
 
 For `UiSignal`, always compare `widget` with your own handle: you also receive clicks on other
-modules' widgets ([ui](ui.md)). You cannot `send` these two: it compiles, then traps.
-
-`video.finished` and `video.skipped` **cannot be read from Büke**: both use the struct
-`VideoFinished`, and `events.read(VideoFinished)` does not compile ([video](video.md)).
+modules' widgets ([ui](ui.md)). You cannot `send` these events: it compiles, then traps.
 
 ```buke script
 from engine import events
 from audio import AudioFinished
 from ui import UiSignal
+from video import VideoFinished, VideoSkipped
 
 var music := 0
 var button := 0
+var cutscene := 0
 
 func frame(dt: float):
     for a in events.read(AudioFinished):
@@ -77,6 +78,12 @@ func frame(dt: float):
     for s in events.read(UiSignal):
         if s.widget == button and s.kind == 1:
             print("clicked")
+    for v in events.read(VideoFinished):
+        if v.player == cutscene:
+            cutscene = 0
+    for v in events.read(VideoSkipped):
+        if v.player == cutscene:
+            cutscene = 0
 ```
 
 ## script.attach and @script

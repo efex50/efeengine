@@ -723,7 +723,7 @@ fn unskippable_cutscene_finishes_and_manual_skip_works_on_any_player() {
 /// `(tag + 4, 1)` per `video.finished` it receives.
 fn skip_probe(e: &Engine, tag: i64) -> efeengine_core::efevm::Module {
     let mut mb = ModuleBuilder::new();
-    mb.event_ref("video", "skipped", Some(("VideoFinished", 8)));
+    mb.event_ref("video", "skipped", Some(("VideoSkipped", 8)));
     mb.event_ref("video", "finished", Some(("VideoFinished", 8)));
     let idx = e.api_index();
     let imp = |mb: &mut ModuleBuilder, ns: &str, name: &str| {

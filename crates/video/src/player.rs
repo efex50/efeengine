@@ -32,8 +32,8 @@ pub(crate) enum VideoCmd {
     Pause(PlayerId),
     Resume(PlayerId),
     Seek(PlayerId, f64),
-    Stop(PlayerId),
-    Skip(PlayerId),
+    Stop(PlayerId, TextureHandle),
+    Skip(PlayerId, TextureHandle),
     SetLooping(PlayerId, bool),
     SetVolume(PlayerId, f32),
 }
@@ -175,8 +175,8 @@ impl Videos {
     }
 
     pub fn stop(&mut self, player: PlayerId) {
-        self.remove_player_entry(player);
-        self.pending.push(VideoCmd::Stop(player));
+        let texture = self.remove_player_entry(player).unwrap_or(TextureHandle::NONE);
+        self.pending.push(VideoCmd::Stop(player, texture));
     }
 
     /// Plays `handle` as a skippable cutscene: it never loops, and `rules` say which input
@@ -200,8 +200,8 @@ impl Videos {
         {
             return false;
         }
-        self.remove_player_entry(player);
-        self.pending.push(VideoCmd::Skip(player));
+        let texture = self.remove_player_entry(player).unwrap_or(TextureHandle::NONE);
+        self.pending.push(VideoCmd::Skip(player, texture));
         true
     }
 
@@ -257,15 +257,17 @@ impl Videos {
         std::mem::take(&mut self.pending)
     }
 
-    pub(crate) fn remove_player_entry(&mut self, player: PlayerId) {
-        self.player_textures.remove(&player);
+    pub(crate) fn remove_player_entry(&mut self, player: PlayerId) -> Option<TextureHandle> {
+        let texture = self.player_textures.remove(&player);
         self.player_states.remove(&player);
         self.player_positions.remove(&player);
         self.cutscenes.remove(&player);
+        texture
     }
 
-    pub(crate) fn sync_from_backend(&mut self, backend: &dyn VideoBackend) {
+    pub(crate) fn sync_from_backend(&mut self, backend: &dyn VideoBackend) -> Vec<TextureHandle> {
         let players: Vec<PlayerId> = self.player_textures.keys().copied().collect();
+        let mut removed_textures = Vec::new();
         for player in players {
             match backend.state(player) {
                 Some(state) => {
@@ -275,10 +277,13 @@ impl Videos {
                     }
                 }
                 None => {
-                    self.remove_player_entry(player);
+                    if let Some(tex) = self.remove_player_entry(player) {
+                        removed_textures.push(tex);
+                    }
                 }
             }
         }
+        removed_textures
     }
 }
 
@@ -354,6 +359,12 @@ impl GpuPrepare for VideoGpuPrepare {
     }
 }
 
+fn remove_texture(textures: &mut Textures, texture: TextureHandle) {
+    if texture != TextureHandle::NONE {
+        textures.remove(texture);
+    }
+}
+
 fn video_update(backend: &Rc<RefCell<Box<dyn VideoBackend>>>, scripts: Option<&crate::scripting::VideoScripts>, cx: &mut Ctx<'_>) {
     let Some(mut videos) = cx.resources.remove::<Videos>() else {
         return;
@@ -374,9 +385,7 @@ fn video_update(backend: &Rc<RefCell<Box<dyn VideoBackend>>>, scripts: Option<&c
             match cmd {
                 VideoCmd::Play { player, bytes, texture, params } => {
                     if let Err(err) = backend_guard.play(player, bytes, params, texture, &mut bcx) {
-                        if texture != TextureHandle::NONE {
-                            bcx.textures.remove(texture);
-                        }
+                        remove_texture(bcx.textures, texture);
                         videos.remove_player_entry(player);
                         events.push(VideoEvent::Error(player, err));
                     }
@@ -388,12 +397,14 @@ fn video_update(backend: &Rc<RefCell<Box<dyn VideoBackend>>>, scripts: Option<&c
                 VideoCmd::Pause(player) => backend_guard.pause(player, &mut bcx),
                 VideoCmd::Resume(player) => backend_guard.resume(player, &mut bcx),
                 VideoCmd::Seek(player, secs) => backend_guard.seek(player, secs, &mut bcx),
-                VideoCmd::Stop(player) => {
+                VideoCmd::Stop(player, texture) => {
                     backend_guard.stop(player, &mut bcx);
+                    remove_texture(bcx.textures, texture);
                     videos.remove_player_entry(player);
                 }
-                VideoCmd::Skip(player) => {
+                VideoCmd::Skip(player, texture) => {
                     backend_guard.stop(player, &mut bcx);
+                    remove_texture(bcx.textures, texture);
                     videos.remove_player_entry(player);
                     events.push(VideoEvent::Skipped(player));
                 }
@@ -407,7 +418,9 @@ fn video_update(backend: &Rc<RefCell<Box<dyn VideoBackend>>>, scripts: Option<&c
         }
 
         backend_guard.update(&mut bcx, &mut events);
-        videos.sync_from_backend(&**backend_guard);
+        for tex in videos.sync_from_backend(&**backend_guard) {
+            remove_texture(bcx.textures, tex);
+        }
     }
 
     cx.resources.insert(textures);
@@ -591,5 +604,144 @@ mod tests {
         let videos = engine.resources().get::<Videos>().expect("Videos");
         assert_eq!(videos.state(player), None);
         assert_eq!(videos.texture(player), TextureHandle::NONE);
+        assert_eq!(engine.resources().get::<Textures>().expect("Textures").size(tex), None);
+    }
+
+    /// Minimal backend that mirrors native/web: `stop` removes its own state and never touches `cx.textures`.
+    struct NoTexRemoveBackend {
+        states: StdArc<Mutex<HashMap<PlayerId, PlaybackState>>>,
+        fail_next: bool,
+        drop_in_update: Option<PlayerId>,
+    }
+
+    impl VideoBackend for NoTexRemoveBackend {
+        fn name(&self) -> &str {
+            "no-tex-remove"
+        }
+        fn prepare(&mut self, bytes: Arc<[u8]>) -> Result<VideoInfo, VideoError> {
+            Ok(WebmFile::parse(bytes)?.info().into())
+        }
+        fn play(
+            &mut self,
+            player: PlayerId,
+            bytes: Arc<[u8]>,
+            _params: PlayVideo,
+            _texture: TextureHandle,
+            _cx: &mut VideoBackendCx<'_>,
+        ) -> Result<VideoInfo, VideoError> {
+            if self.fail_next {
+                self.fail_next = false;
+                return Err(VideoError::Backend("boom".into()));
+            }
+            let info = WebmFile::parse(bytes)?.info().into();
+            self.states.lock().expect("lock").insert(player, PlaybackState::Playing);
+            Ok(info)
+        }
+        fn pause(&mut self, _player: PlayerId, _cx: &mut VideoBackendCx<'_>) {}
+        fn resume(&mut self, _player: PlayerId, _cx: &mut VideoBackendCx<'_>) {}
+        fn seek(&mut self, _player: PlayerId, _secs: f64, _cx: &mut VideoBackendCx<'_>) {}
+        fn stop(&mut self, player: PlayerId, _cx: &mut VideoBackendCx<'_>) {
+            self.states.lock().expect("lock").remove(&player);
+        }
+        fn set_looping(&mut self, _player: PlayerId, _looping: bool) {}
+        fn set_volume(&mut self, _player: PlayerId, _volume: f32, _cx: &mut VideoBackendCx<'_>) {}
+        fn position(&self, player: PlayerId) -> Option<f64> {
+            self.states.lock().expect("lock").contains_key(&player).then_some(0.0)
+        }
+        fn state(&self, player: PlayerId) -> Option<PlaybackState> {
+            self.states.lock().expect("lock").get(&player).copied()
+        }
+        fn update(&mut self, _cx: &mut VideoBackendCx<'_>, _events: &mut Vec<VideoEvent>) {
+            if let Some(id) = self.drop_in_update.take() {
+                self.states.lock().expect("lock").remove(&id);
+            }
+        }
+    }
+
+    #[test]
+    fn shared_cleanup_removes_textures_for_stop_skip_double_ops_and_spontaneous_drop() {
+        let states = StdArc::new(Mutex::new(HashMap::new()));
+        let mut engine = Engine::with_config(EngineConfig::headless()).expect("headless engine");
+        engine
+            .add_plugin(VideoPlugin::with_backend(NoTexRemoveBackend {
+                states: StdArc::clone(&states),
+                fail_next: false,
+                drop_in_update: None,
+            }))
+            .expect("VideoPlugin");
+
+        let events: StdArc<Mutex<Vec<VideoEvent>>> = StdArc::new(Mutex::new(Vec::new()));
+        let sink = StdArc::clone(&events);
+        engine.add_system(Stage::Update, move |cx: &mut Ctx<'_>| {
+            sink.lock().expect("lock").extend(cx.events::<VideoEvent>().iter().cloned());
+        });
+
+        let baseline = engine.resources().get::<Textures>().expect("Textures").len();
+        let clip = engine.resources_mut().get_mut::<Videos>().expect("Videos").add_bytes(fixture("av1_red.webm")).expect("add_bytes");
+
+        // Same-frame play + double stop.
+        let (p1, t1) = {
+            let v = engine.resources_mut().get_mut::<Videos>().expect("Videos");
+            let p = v.play(clip, PlayVideo::new());
+            let t = v.texture(p);
+            v.stop(p);
+            v.stop(p);
+            (p, t)
+        };
+        engine.run_frames(1, 0.016);
+        assert_eq!(engine.resources().get::<Textures>().expect("Textures").size(t1), None);
+        assert_eq!(engine.resources().get::<Textures>().expect("Textures").len(), baseline);
+        assert!(states.lock().expect("lock").is_empty());
+
+        // Same-frame play + double skip + trailing stop; handle must not be reused.
+        let (p2, t2) = {
+            let v = engine.resources_mut().get_mut::<Videos>().expect("Videos");
+            let p = v.play(clip, PlayVideo::new());
+            let t = v.texture(p);
+            assert!(v.skip(p));
+            assert!(!v.skip(p));
+            v.stop(p);
+            (p, t)
+        };
+        assert_ne!(p1, p2);
+        assert_ne!(t1, t2);
+        engine.run_frames(2, 0.016);
+        assert_eq!(engine.resources().get::<Textures>().expect("Textures").size(t2), None);
+        assert_eq!(engine.resources().get::<Textures>().expect("Textures").len(), baseline);
+        assert!(states.lock().expect("lock").is_empty());
+        assert_eq!(events.lock().expect("lock").iter().filter(|e| matches!(e, VideoEvent::Skipped(id) if *id == p2)).count(), 1);
+
+        // Stop then skip across frames.
+        let (p3, t3) = {
+            let v = engine.resources_mut().get_mut::<Videos>().expect("Videos");
+            let p = v.play(clip, PlayVideo::new());
+            (p, v.texture(p))
+        };
+        engine.run_frames(1, 0.016);
+        {
+            let v = engine.resources_mut().get_mut::<Videos>().expect("Videos");
+            v.stop(p3);
+            assert!(!v.skip(p3));
+        }
+        engine.run_frames(2, 0.016);
+        assert_eq!(engine.resources().get::<Textures>().expect("Textures").size(t3), None);
+        assert_eq!(engine.resources().get::<Textures>().expect("Textures").len(), baseline);
+        assert!(states.lock().expect("lock").is_empty());
+        assert!(!events.lock().expect("lock").iter().any(|e| matches!(e, VideoEvent::Skipped(id) if *id == p3)));
+
+        // Direct sync_from_backend returns textures of spontaneously removed backend players.
+        let mut videos = Videos::new();
+        let mut textures = Textures::new();
+        videos.replenish_textures(&mut textures);
+        let clip4 = videos.add_bytes(fixture("av1_red.webm")).expect("add");
+        let p4 = videos.play(clip4, PlayVideo::new());
+        let t4 = videos.texture(p4);
+        let mut empty_backend =
+            NoTexRemoveBackend { states: StdArc::new(Mutex::new(HashMap::new())), fail_next: false, drop_in_update: None };
+        let dropped = videos.sync_from_backend(&empty_backend);
+        assert_eq!(dropped, vec![t4]);
+        assert_eq!(videos.state(p4), None);
+        assert_eq!(videos.texture(p4), TextureHandle::NONE);
+        empty_backend.shutdown();
     }
 }
