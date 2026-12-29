@@ -60,6 +60,9 @@ pub(crate) struct ModuleSlot {
     pub instance: Option<Instance<ScriptHost>>,
     pub loaded: bool,
     pub version: u32,
+    /// Incremented on every in-place reload (`clear_for_reload`) so targeted events and plugin
+    /// state bound to an older instance of the same [`ModuleId`] can be discarded.
+    pub generation: u64,
     /// Units per frame.
     pub budget: u64,
     /// `Limits::max_memory_pages` of the instance.
@@ -202,6 +205,7 @@ impl ModuleSlot {
             instance: Some(instance),
             loaded: true,
             version,
+            generation: 0,
             budget,
             memory_pages,
             jit,
@@ -259,6 +263,7 @@ impl ModuleSlot {
         self.instance = Some(instance);
         self.aot = aot;
         self.version = version;
+        self.generation = self.generation.wrapping_add(1);
         self.pending_init = true;
         self.state_reset_pending = true;
         // The new instance has fresh memory, so every handle of the old heap (and the old
@@ -477,15 +482,18 @@ impl ScriptHost {
     }
 
     /// Broadcast script events readable this frame. Events sent to one module
-    /// ([`Ctx::send_script_event_to`](crate::engine::schedule::Ctx::send_script_event_to)) are not
-    /// included; [`events_named`](Self::events_named) yields them for the module they target.
+    /// ([`Ctx::send_script_event_to`](crate::engine::schedule::Ctx::send_script_event_to),
+    /// [`Ctx::send_script_event_to_now`](crate::engine::schedule::Ctx::send_script_event_to_now))
+    /// are not included; [`events_named`](Self::events_named) yields them for the module they
+    /// target.
     pub fn events(&self) -> &[ScriptEvent] {
         &self.frame.events_in
     }
 
     /// The payloads of the script events `event` (`namespace.name`) readable this frame, in
     /// send order: the broadcast ones, then those sent to the running module with
-    /// `send_script_event_to`. Entries whose length differs from the registered payload size are skipped.
+    /// `send_script_event_to` or `send_script_event_to_now`. Entries whose length differs from
+    /// the registered payload size are skipped.
     pub fn events_named<'a>(&'a self, event: &'a str) -> impl Iterator<Item = &'a [u8]> + 'a {
         let size = self.frame.event_sizes.get(event).copied();
         let me = self.current.map(|m| m.0);
@@ -540,6 +548,12 @@ impl ScriptHost {
     /// Name of module `id`.
     pub fn module_name(&self, id: ModuleId) -> Option<&str> {
         self.frame.module_names.get(id.0 as usize).map(String::as_str)
+    }
+
+    /// Reload generation of module `id` (if loaded in this lane). Changes on every in-place
+    /// reload, so plugins can drop handles and state from an older instance.
+    pub fn module_generation(&self, id: ModuleId) -> Option<u64> {
+        self.slot(id).filter(|s| s.loaded).map(|s| s.generation)
     }
 
     /// Log a line (emitted through the engine logger after the stage).

@@ -113,12 +113,15 @@ pub struct ScriptEvent {
 }
 
 /// A script event delivered to one module only (see
-/// [`Ctx::send_script_event_to`](crate::engine::schedule::Ctx::send_script_event_to)). The target is
-/// decided when the event is queued. Crate-private; scripts read it through
+/// [`Ctx::send_script_event_to`](crate::engine::schedule::Ctx::send_script_event_to) and
+/// [`Ctx::send_script_event_to_now`](crate::engine::schedule::Ctx::send_script_event_to_now)).
+/// The target and its reload generation are decided when the event is queued, so unloading or
+/// hot-reloading the module drops it. Crate-private; scripts read it through
 /// [`ScriptHost::events_named`] like a broadcast one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TargetedScriptEvent {
     pub module: ModuleId,
+    pub generation: u64,
     pub event: ScriptEvent,
 }
 
@@ -593,6 +596,12 @@ impl Scripting {
         self.modules.get(id.0 as usize).is_some_and(|m| m.loaded)
     }
 
+    /// The reload generation of loaded module `id`, or `None` if it is unknown or unloaded.
+    /// Incremented on every in-place reload (mod swaps assign a new [`ModuleId`] instead).
+    pub fn module_generation(&self, id: ModuleId) -> Option<u64> {
+        self.modules.get(id.0 as usize).filter(|m| m.loaded).map(|m| m.generation)
+    }
+
     /// Change a module's per-frame budget (VM units).
     pub fn set_budget(&mut self, id: ModuleId, units: u64) -> Result<(), ScriptError> {
         let m = self.modules.get_mut(id.0 as usize).ok_or(ScriptError::NoSuchModule(id))?;
@@ -635,7 +644,8 @@ impl Scripting {
 
     /// Marks the registered event `qualified` (`namespace.name`) as host-only: a script that calls
     /// `engine.events.send` for it traps. Rust sends (`Ctx::send_script_event`,
-    /// `Ctx::send_script_event_to`, `Engine::send_script_event`) are not affected. Use it for events
+    /// `Ctx::send_script_event_to`, `Ctx::send_script_event_to_now`, `Engine::send_script_event`)
+    /// are not affected. Use it for events
     /// that carry facts a script must not forge, such as `audio.finished`.
     pub fn set_host_only_event(&mut self, qualified: &str) {
         Arc::make_mut(&mut self.host_only_events).insert(qualified.to_string());

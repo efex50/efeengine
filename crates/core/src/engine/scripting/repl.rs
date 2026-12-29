@@ -234,8 +234,12 @@ impl ReplSession {
         }
         self.begin(cx.scripting, src)?;
         let events: Vec<ScriptEvent> = cx.events::<ScriptEvent>().iter().cloned().collect();
-        let events_to: Vec<(u32, ScriptEvent)> =
-            cx.events::<super::TargetedScriptEvent>().iter().map(|t| (t.module.0, t.event.clone())).collect();
+        let events_to: Vec<(u32, ScriptEvent)> = cx
+            .events::<super::TargetedScriptEvent>()
+            .iter()
+            .filter(|t| cx.scripting.module_generation(t.module) == Some(t.generation))
+            .map(|t| (t.module.0, t.event.clone()))
+            .collect();
         cx.scripting.enter(cx.world, cx.types, cx.time, cx.input, events, events_to);
         cx.scripting.run_inits(cx.exec);
         cx.scripting.leave(cx.world, cx.commands);
@@ -254,8 +258,13 @@ impl ReplSession {
         }
         self.begin(&mut engine.state.scripting, src)?;
         let events: Vec<ScriptEvent> = engine.events.get_or_empty::<ScriptEvent>().iter().cloned().collect();
-        let events_to: Vec<(u32, ScriptEvent)> =
-            engine.events.get_or_empty::<super::TargetedScriptEvent>().iter().map(|t| (t.module.0, t.event.clone())).collect();
+        let events_to: Vec<(u32, ScriptEvent)> = engine
+            .events
+            .get_or_empty::<super::TargetedScriptEvent>()
+            .iter()
+            .filter(|t| engine.state.scripting.module_generation(t.module) == Some(t.generation))
+            .map(|t| (t.module.0, t.event.clone()))
+            .collect();
         {
             let Engine { state, commands, exec, .. } = engine;
             let EngineState { world, types, input, time, scripting, .. } = state;

@@ -15,13 +15,19 @@ use efeengine_ui::{Owner, UiScripts, UiTest, UiTree};
 struct Probe {
     /// Everything the modules `test.report`ed.
     reports: Arc<Mutex<Vec<i64>>>,
+    /// Module id of each `test.report` call, in matching order.
+    senders: Arc<Mutex<Vec<u32>>>,
     /// Commands the next frame of every test module runs (one per call of `test.cmd`).
     cmds: Arc<Mutex<Vec<(i32, i64)>>>,
 }
 
 impl Probe {
     fn take(&self) -> Vec<i64> {
+        self.senders.lock().unwrap().clear();
         std::mem::take(&mut *self.reports.lock().unwrap())
+    }
+    fn take_with_senders(&self) -> (Vec<u32>, Vec<i64>) {
+        (std::mem::take(&mut *self.senders.lock().unwrap()), std::mem::take(&mut *self.reports.lock().unwrap()))
     }
     fn cmd(&self, op: i32, arg: i64) {
         self.cmds.lock().unwrap().push((op, arg));
@@ -194,7 +200,8 @@ fn engine_setup(probe: &Probe) -> impl FnOnce(&mut Engine) + use<> {
     move |e: &mut Engine| {
         e.define_namespace("test", 1, "testgame", "Test helpers.").unwrap();
         let p = probe.clone();
-        e.register_host_fn(HostFn::new("test", "report").doc("Record v.").param("v", ApiType::I64), move |_c, a, _r| {
+        e.register_host_fn(HostFn::new("test", "report").doc("Record v.").param("v", ApiType::I64), move |c, a, _r| {
+            p.senders.lock().unwrap().push(c.host().current_module().unwrap().0);
             p.reports.lock().unwrap().push(a.i64(0)?);
             Ok(HostOk::Continue)
         })
@@ -389,19 +396,106 @@ fn a_mod_cannot_change_another_mods_widgets() {
 #[test]
 fn signals_only_reach_widgets_of_the_module_that_owns_them() {
     let (mut t, probe) = setup();
-    load_mod(&mut t, "mod_a");
-    load_mod(&mut t, "mod_b");
+    let _a = load_mod(&mut t, "mod_a");
+    let b = load_mod(&mut t, "mod_b");
     t.step(2);
     probe.take();
     t.click("mod:mod_b/go");
     t.step(1);
-    let r = probe.take();
-    // Both modules read the broadcast event, but the widget handle is the one of mod_b: its
-    // high half names module b, and mod_a gets no event for its own widgets.
-    assert_eq!(r.len(), 6, "{r:?}");
-    let b_module = (r[0] >> 32) - 1;
-    assert_eq!(r[0], r[3]);
-    assert!(b_module >= 0);
+    let (senders, r) = probe.take_with_senders();
+    // Same frame, and only mod_b receives the click on mod_b's button; mod_a receives nothing.
+    assert_eq!(senders, vec![b.0, b.0, b.0], "{senders:?} {r:?}");
+    assert_eq!(r.len(), 3, "{r:?}");
+    assert_eq!((r[0] >> 32) - 1, b.0 as i64);
+    assert_eq!(r[1], 1, "click kind");
+    assert_eq!(r[2], 0, "click value");
+    // Next frame: already consumed, delivered once.
+    t.step(1);
+    assert!(probe.take().is_empty());
+}
+
+#[test]
+fn game_script_receives_signal_for_found_widget_and_mod_does_not() {
+    const FIND_PLAY: &str = r#"
+import ui.find
+import event ui.signal
+import engine.events.count
+import engine.events.read
+import test.report
+
+s_play db "play"
+ev resb UiSignal.size
+global mut found: i64 = 0
+
+export fn frame(dt: f32) {
+    reg h, n, i, st, w, k, val, x, z
+    global.get h, found
+    const.i64 z, 0
+    i64.gt_s st, h, z
+    br_if st, read_sig
+    call ui.find(s_play, s_play.len) -> h
+    i64.gt_s st, h, z
+    br_ifz st, read_sig
+    global.set found, h
+    call test.report(h)
+read_sig:
+    call engine.events.count(ui.signal.id) -> n
+    const.i32 i, 0
+sig:
+    i32.lt_s st, i, n
+    br_ifz st, out
+    call engine.events.read(ui.signal.id, i, ev) -> st
+    br_if st, out
+    i64.load w, ev, UiSignal.widget
+    i32.load k, ev, UiSignal.kind
+    i32.load val, ev, UiSignal.value
+    call test.report(w)
+    i64.extend_i32_s x, k
+    call test.report(x)
+    i64.extend_i32_s x, val
+    call test.report(x)
+    i32.add i, i, 1
+    jmp sig
+out:
+    ret
+}
+"#;
+    let (mut t, probe) = setup();
+    {
+        let ui = t.ui_mut();
+        let layer = ui.layer("game", efeengine_ui::Layer::top_left(1));
+        ui.button(layer, "Play").key("play");
+    }
+    t.step(1);
+    let _m = load_mod(&mut t, "mod_a");
+    let files = MemSource::new().with("main.efa", FIND_PLAY);
+    let script = t.engine.load_input(LoadInput::Efa { name: "finder", files: &files, root: "main.efa" }).expect("load script").id();
+    // Step 2 frames so the game button is in all_keys and `finder` calls ui.find("play").
+    t.step(2);
+    let (senders, r) = probe.take_with_senders();
+    let idx = senders.iter().position(|&id| id == script.0).expect("finder reported handle");
+    let found_handle = r[idx];
+    assert!(found_handle > 0, "finder must find the game's play button: {senders:?} {r:?}");
+    t.click("play");
+    t.step(1);
+    let (senders, r) = probe.take_with_senders();
+    assert_eq!(senders, vec![script.0, script.0, script.0], "{senders:?} {r:?}");
+    assert_eq!(r, vec![found_handle, 1, 0]);
+    assert!(errors(&t).is_empty(), "{:?}", errors(&t));
+}
+
+#[test]
+fn unloaded_mod_receives_no_ui_signal_before_apply() {
+    let (mut t, probe) = setup();
+    let _a = load_mod(&mut t, "mod_a");
+    let b = load_mod(&mut t, "mod_b");
+    t.step(2);
+    probe.take();
+    // Unload mod_b right before clicking and stepping, so ui_script_signals runs before ui_scripts_apply.
+    t.click("mod:mod_b/go");
+    t.engine.unload_module(b).unwrap();
+    t.step(1);
+    assert!(probe.take().is_empty());
 }
 
 #[test]

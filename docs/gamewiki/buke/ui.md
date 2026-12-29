@@ -59,7 +59,8 @@ Read back: `value(w)` (float), `checked(w)` (bool), `get_text(w, buffer)` (lengt
 
 `UiSignal.kind`: 1 click, 2 changed (`value`: checkbox 0/1, slider value, input text length),
 3 Enter in a text input, 4 focus gained, 5 focus lost, 6 hover in, 7 hover out. They are readable
-in the same frame. **Every module reading `UiSignal` gets them**, so compare `s.widget`.
+in the same frame. Only the module that owns the widget (or a game script that found it with
+`ui.find`) receives them; compare `s.widget` when you have several widgets.
 
 ## Rules
 

@@ -15,7 +15,7 @@
 //! )
 //! ```
 //!
-//! A scene places it with an entry `(prefab: "Crate", overrides: { "Transform": { "position": [3.0, 4.0] } })`.
+//! A scene places it with an entry `(prefab: Some("Crate"), overrides: { "Transform": { "position": [3.0, 4.0] } })`.
 //! Overrides name `component -> field -> value` of the root, `#<local id>:<component>` of another
 //! entity of the prefab. They are checked against the registry when the scene is validated or
 //! loaded (errors name the scene, the entry and the field). The prefab is read again on every

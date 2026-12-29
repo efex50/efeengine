@@ -73,8 +73,12 @@ pub(crate) fn script_system(cx: &mut Ctx<'_>) {
     }
     scripting.defer_init = cx.resources.get::<super::ScriptReloadPolicy>().is_some_and(|p| p.defer_init);
     let events: Vec<super::ScriptEvent> = cx.events::<super::ScriptEvent>().iter().cloned().collect();
-    let events_to: Vec<(u32, ScriptEvent)> =
-        cx.events::<super::TargetedScriptEvent>().iter().map(|t| (t.module.0, t.event.clone())).collect();
+    let events_to: Vec<(u32, ScriptEvent)> = cx
+        .events::<super::TargetedScriptEvent>()
+        .iter()
+        .filter(|t| cx.scripting.module_generation(t.module) == Some(t.generation))
+        .map(|t| (t.module.0, t.event.clone()))
+        .collect();
     let scripting = &mut *cx.scripting;
     scripting.enter(cx.world, cx.types, cx.time, cx.input, events, events_to);
     scripting.run_frame(cx.exec);

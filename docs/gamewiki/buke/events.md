@@ -54,12 +54,13 @@ func frame(dt: float):
 | Struct | Fields | Sent to | Readable |
 |---|---|---|---|
 | `AudioFinished` (`from audio`) | `voice` | the module that started the voice | next frame |
-| `UiSignal` (`from ui`) | `widget`, `kind`, `value` | **every** module that reads it | the same frame |
+| `UiSignal` (`from ui`) | `widget`, `kind`, `value` | the module that owns (or, for a game script, found) the widget | the same frame |
 | `VideoFinished` (`from video`) | `player` | the module that started the player | next frame |
 | `VideoSkipped` (`from video`) | `player` | the module that started the player | next frame |
 
-For `UiSignal`, always compare `widget` with your own handle: you also receive clicks on other
-modules' widgets ([ui](ui.md)). You cannot `send` these events: it compiles, then traps.
+Only the module that owns the widget (or a game script that found it with `ui.find`) receives its
+`UiSignal`; compare `widget` when you have several widgets ([ui](ui.md)). You cannot `send` these
+events: it compiles, then traps.
 
 ```buke script
 from engine import events

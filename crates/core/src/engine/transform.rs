@@ -18,9 +18,14 @@ pub struct HierarchyWarnings {
     pub rotation: bool,
 }
 
+/// Registered name of [`velocity_system`].
+pub(crate) const VELOCITY_SYSTEM: &str = "velocity";
+/// Registered name of [`propagate_transforms`].
+pub(crate) const PROPAGATE_SYSTEM: &str = "propagate_transforms";
+
 /// What [`velocity_system`] declares.
 pub(crate) fn velocity_access() -> Access {
-    Access::new().named("velocity").read::<Velocity>().write::<Transform>()
+    Access::new().named(VELOCITY_SYSTEM).read::<Velocity>().write::<Transform>()
 }
 
 /// `FixedUpdate` (parallel): `position += linear * dt`, `rotation += angular * dt` with the fixed delta.
@@ -35,7 +40,7 @@ pub fn velocity_system(cx: &ParCtx<'_>) {
 /// What [`propagate_transforms`] declares.
 pub(crate) fn propagate_access() -> Access {
     Access::new()
-        .named("propagate_transforms")
+        .named(PROPAGATE_SYSTEM)
         .read::<Transform>()
         .read::<Transform3D>()
         .read::<Parent>()

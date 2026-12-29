@@ -47,8 +47,11 @@ use crate::tree::UiTree;
 use efeengine_core::engine::config::GraphicsMode;
 
 /// Adds the UI: the [`UiTree`] and [`UiBindings`] resources, the `Events<UiSignal>` queue and the
-/// systems above. The default backend is headless (it also inserts a `HeadlessHandle`
-/// resource); pick another with [`with_backend`](Self::with_backend).
+/// systems above. On wasm32 the default is the web backend; natively, with a window and a compiled
+/// backend feature (`iced` or `fallback`), it picks iced on wgpu or the fallback backend once
+/// graphics are up. For a headless engine, [`UiPlugin::headless`], or a native build with no
+/// backend feature, it uses the headless backend (and inserts a `HeadlessHandle` resource). Pick
+/// another backend with [`with_backend`](Self::with_backend).
 pub struct UiPlugin {
     backend: RefCell<Option<Box<dyn UiBackend>>>,
     factory: RefCell<Option<WindowBackends>>,
@@ -64,8 +67,10 @@ impl Default for UiPlugin {
 }
 
 impl UiPlugin {
-    /// With the web backend on wasm32, else the headless one (tests use `UiTest`, which always
-    /// runs headless).
+    /// Uses the web backend on wasm32. Natively, with a window, it picks iced (on wgpu, when
+    /// feature `iced` is enabled) or the fallback backend (feature `fallback`, e.g. SDL mode or
+    /// without `iced`) once graphics are up; otherwise (headless engine or no backend feature) it
+    /// uses the headless backend. Tests use `UiTest`, which always runs headless.
     pub fn new() -> Self {
         Self { backend: RefCell::new(None), factory: RefCell::new(None), theme: None, headless: false }
     }
