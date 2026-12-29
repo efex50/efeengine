@@ -15,9 +15,9 @@ use efeengine_platform::fs::{AssetStore, Key};
 use crate::components::MaterialHandle;
 use crate::contract::{
     AssetError, AssetSnapshot, Clip, Cubemap, CubemapHandle, ImportError, ImportLimits, ImportWarning, ImportedModel, MaterialAsset,
-    PublishedCubemap, PublishedMaterial, PublishedModel,
+    ModelAsset, PublishedCubemap, PublishedMaterial, PublishedModel,
 };
-use crate::import::{import_glb, model_bytes};
+use crate::import::{import_glb, model_bytes, validate_model};
 
 use self::loading::Pending;
 
@@ -186,6 +186,18 @@ impl Assets3D {
     /// Import `bytes` (an embedded model) now.
     pub fn add_glb(&mut self, bytes: &[u8]) -> Result<MeshHandle, AssetError> {
         let imported = import_glb(bytes, &self.limits).map_err(|e| import_error(None, e))?;
+        self.fits(model_bytes(&imported.model), 0)?;
+        let id = take_id(&mut self.next_model)?;
+        self.models.insert(id, Entry::loading());
+        self.publish(id, imported)?;
+        Ok(MeshHandle { id })
+    }
+
+    /// Validate and add a [`ModelAsset`] built in code, applying the same checks and limits as
+    /// [`add_glb`](Self::add_glb). Tangents are generated automatically for normal-mapped
+    /// geometries that have UVs and normals but no explicit tangents.
+    pub fn add_model(&mut self, model: ModelAsset) -> Result<MeshHandle, AssetError> {
+        let imported = validate_model(model, &self.limits).map_err(|e| import_error(None, e))?;
         self.fits(model_bytes(&imported.model), 0)?;
         let id = take_id(&mut self.next_model)?;
         self.models.insert(id, Entry::loading());

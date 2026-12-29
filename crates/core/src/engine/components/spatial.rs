@@ -42,12 +42,90 @@ impl Transform3D {
 
     /// [`affine`](Self::affine), and whether the stored rotation was usable.
     pub(crate) fn checked_affine(&self) -> (Affine3A, bool) {
-        let q = Quat::from_array(self.rotation);
-        let len2 = q.length_squared();
-        // NaN and infinity fail the range test too.
-        let valid = (1e-12..f32::MAX).contains(&len2);
-        let q = if valid { q * len2.sqrt().recip() } else { Quat::IDENTITY };
+        let (q, valid) = checked_quat(self.rotation);
         (Affine3A::from_scale_rotation_translation(Vec3::from_array(self.scale), q, Vec3::from_array(self.position)), valid)
+    }
+}
+
+/// Normalise `rotation`; a zero or non-finite quaternion returns `Quat::IDENTITY` and `false`.
+fn checked_quat(rotation: [f32; 4]) -> (Quat, bool) {
+    let q = Quat::from_array(rotation);
+    let len2 = q.length_squared();
+    // NaN and infinity fail the range test too.
+    let valid = (1e-12..f32::MAX).contains(&len2);
+    if valid {
+        let q = if (len2 - 1.0).abs() <= 1e-6 { q } else { q * len2.sqrt().recip() };
+        (q, true)
+    } else {
+        (Quat::IDENTITY, false)
+    }
+}
+
+/// Interpolate between two local 3D transforms: lerp `position` and `scale`, shortest-path slerp
+/// `rotation` (normalising both quaternions first; a zero or non-finite quaternion counts as no
+/// rotation). Non-finite `t` snaps to `b`; values outside `[0, 1]` are clamped.
+pub fn interpolate_transform_3d(a: Transform3D, b: Transform3D, t: f32) -> Transform3D {
+    if !t.is_finite() || t >= 1.0 {
+        return Transform3D { position: b.position, rotation: checked_quat(b.rotation).0.to_array(), scale: b.scale };
+    }
+    if t <= 0.0 {
+        return Transform3D { position: a.position, rotation: checked_quat(a.rotation).0.to_array(), scale: a.scale };
+    }
+    let position = Vec3::from_array(a.position).lerp(Vec3::from_array(b.position), t).to_array();
+    let scale = Vec3::from_array(a.scale).lerp(Vec3::from_array(b.scale), t).to_array();
+    let qa = checked_quat(a.rotation).0;
+    let mut qb = checked_quat(b.rotation).0;
+    if qa.dot(qb) < 0.0 {
+        qb = -qb;
+    }
+    let s = qa.slerp(qb, t);
+    let (rotation, valid) = checked_quat(s.to_array());
+    let rotation = if valid { rotation } else { qb }.to_array();
+    Transform3D { position, rotation, scale }
+}
+
+/// Opt-in render interpolation for a [`Transform3D`] updated in `FixedUpdate`.
+///
+/// Attach this component to an entity whose `Transform3D` moves in `FixedUpdate`. At the start of
+/// each fixed step the engine snapshots the previous local pose; in `PostUpdate` the entity's
+/// [`GlobalTransform3D`] is derived from [`interpolate_transform_3d`] between that snapshot and
+/// the current `Transform3D` using [`Time::alpha`](crate::engine::time::Time::alpha). The
+/// authoritative `Transform3D` is never modified.
+///
+/// No interpolation is performed before the first fixed step captures a baseline, after a
+/// [`Parent`](super::Parent) change, after [`teleport`](Self::teleport), or when a translation
+/// jump exceeds [`snap_distance`](Self::snap_distance).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PreviousTransform3D {
+    /// Local transform captured at the start of the most recent fixed step.
+    pub previous: Transform3D,
+    /// Whether `previous` holds a usable baseline (`false` until the first fixed step or after
+    /// [`teleport`](Self::teleport)).
+    pub valid: bool,
+    /// Effective 3D parent recorded alongside `previous`; a change snaps to the current pose.
+    pub(crate) parent: Option<hecs::Entity>,
+    /// Optional local-space translation threshold above which the rendered pose snaps instead of
+    /// interpolating (`None` disables automatic teleport detection).
+    pub snap_distance: Option<f32>,
+}
+
+impl PreviousTransform3D {
+    /// Create a component seeded with `current`, awaiting the first fixed step before interpolating.
+    pub fn new(current: Transform3D) -> Self {
+        Self { previous: current, valid: false, parent: None, snap_distance: None }
+    }
+
+    /// Snap instead of interpolating when a single fixed step moves the local position farther
+    /// than `distance`. Non-finite or negative values disable automatic snapping.
+    pub fn with_snap_distance(mut self, distance: f32) -> Self {
+        self.snap_distance = (distance.is_finite() && distance >= 0.0).then_some(distance);
+        self
+    }
+
+    /// Skip interpolation until the next fixed step captures a new baseline (call after
+    /// teleporting the entity).
+    pub fn teleport(&mut self) {
+        self.valid = false;
     }
 }
 
@@ -152,5 +230,37 @@ mod tests {
             assert!(!valid);
             assert_eq!(a, Affine3A::IDENTITY);
         }
+    }
+
+    #[test]
+    fn interpolate_lerps_position_and_scale_and_takes_shortest_arc() {
+        let a = Transform3D { position: [1.0, 2.0, 3.0], rotation: Quat::from_rotation_y(0.2).to_array(), scale: [1.0, 2.0, 4.0] };
+        let qb = Quat::from_rotation_y(1.0);
+        // Negate b's quaternion: identical rotation in the opposite hemisphere.
+        let b = Transform3D { position: [5.0, -2.0, 11.0], rotation: (-qb).to_array(), scale: [3.0, 6.0, 8.0] };
+
+        let mid = interpolate_transform_3d(a, b, 0.5);
+        assert!(Vec3::from_array(mid.position).abs_diff_eq(Vec3::new(3.0, 0.0, 7.0), 1e-6));
+        assert!(Vec3::from_array(mid.scale).abs_diff_eq(Vec3::new(2.0, 4.0, 6.0), 1e-6));
+        let expected_q = Quat::from_rotation_y(0.6);
+        let got_q = Quat::from_array(mid.rotation);
+        assert!(got_q.dot(expected_q).abs() > 1.0 - 1e-6, "got {got_q:?}, expected {expected_q:?}");
+        assert!((got_q.length() - 1.0).abs() < 1e-6);
+
+        // Unnormalised inputs and nearly equal quaternions stay unit and finite.
+        let unnorm_a = Transform3D { rotation: (Quat::from_rotation_x(0.01) * 5.0).to_array(), ..a };
+        let unnorm_b = Transform3D { rotation: (Quat::from_rotation_x(0.0101) * -3.0).to_array(), ..b };
+        let near = interpolate_transform_3d(unnorm_a, unnorm_b, 0.25);
+        assert!(Quat::from_array(near.rotation).is_finite());
+        assert!((Quat::from_array(near.rotation).length() - 1.0).abs() < 1e-6);
+
+        // Clamping, non-finite t, and bad quaternions never produce NaN.
+        assert_eq!(interpolate_transform_3d(a, b, -1.0).position, a.position);
+        assert_eq!(interpolate_transform_3d(a, b, 2.0).position, b.position);
+        assert_eq!(interpolate_transform_3d(a, b, f32::NAN).position, b.position);
+        let bad = Transform3D { rotation: [0.0; 4], ..a };
+        let res = interpolate_transform_3d(bad, b, 0.5);
+        assert!(Quat::from_array(res.rotation).is_finite());
+        assert!((Quat::from_array(res.rotation).length() - 1.0).abs() < 1e-6);
     }
 }

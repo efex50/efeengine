@@ -8,9 +8,10 @@
 
 use efeengine_core::glam::Quat;
 use efeengine_core::prelude::*;
+use efeengine_render3d::contract::ModelAsset;
 use efeengine_render3d::{
     AnimationPlayer, Assets3D, CubemapHandle, DirectionalLight, PointLight, Render3DPlugin, Render3DSettings, ShadowCaster, ShadowLight,
-    Sky, fixtures,
+    Sky,
 };
 use efeengine_ui::{UiPlugin, UiTree};
 use efeengine_world_ui::{Anchor2D, Text2D, WorldUiPlugin};
@@ -109,9 +110,9 @@ fn animate(cx: &mut Ctx<'_>) {
     }
 }
 
-fn import(engine: &mut Engine, name: &str, glb: &[u8]) -> Option<MeshHandle> {
+fn import(engine: &mut Engine, name: &str, model: ModelAsset) -> Option<MeshHandle> {
     let assets = engine.resources_mut().get_mut::<Assets3D>()?;
-    match assets.add_glb(glb) {
+    match assets.add_model(model) {
         Ok(handle) => Some(handle),
         Err(error) => {
             global_error(&format!("[model_viewer] {name}: {error}"));
@@ -140,9 +141,9 @@ pub fn install_with(engine: &mut Engine, controls: &Controls) {
         global_error(&format!("[model_viewer] {error}"));
     }
 
-    let model = import(engine, content::MODEL_NAME, &fixtures::write_glb(&content::turntable()));
-    let marker = import(engine, "lamp marker", &fixtures::write_glb(&content::marker()));
-    let figure = import(engine, character::NAME, &fixtures::write_glb(&character::model()));
+    let model = import(engine, content::MODEL_NAME, content::turntable());
+    let marker = import(engine, "lamp marker", content::marker());
+    let figure = import(engine, character::NAME, character::model());
     let badge = engine.resources_mut().get_mut::<Textures>().map(|t| t.add(content::badge()));
     let fetched = engine.resources_mut().get_mut::<Assets3D>().and_then(|assets| remote::request(assets, &controls.fetch));
 

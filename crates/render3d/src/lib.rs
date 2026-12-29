@@ -37,7 +37,7 @@ pub use contract::{
     ModelAsset, ShadowSettings, Sky,
 };
 pub use gpu::ForwardRenderer;
-pub use import::import_glb;
+pub use import::{generate_tangents, import_glb};
 pub use plugin::Render3DPlugin;
 pub use prepare::{PrepareScratch, prepare_view};
 pub use settings::{Diagnostics, Render3DSettings, Render3DStatus};

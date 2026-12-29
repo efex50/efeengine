@@ -108,7 +108,8 @@ pub struct ModelPart {
 /// Metallic-roughness (or unlit) material. The default is glTF's default material.
 ///
 /// In a [`ModelAsset`], a material with a `normal` map is only used by geometries that have
-/// tangents (the importer drops the map otherwise, with a warning).
+/// tangents (generated automatically when UVs and normals are available; otherwise the map is
+/// dropped with a warning).
 #[derive(Clone, Debug, PartialEq)]
 pub struct MaterialAsset {
     pub base_color: [f32; 4],
@@ -538,7 +539,7 @@ impl ImportError {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ImportWarningKind {
-    /// A normal map on geometry without tangents: the material is drawn without it.
+    /// A normal map on geometry without usable UVs or tangents: the material is drawn without it.
     MissingTangents,
     /// A mipmapped sampler filter is used without mipmaps.
     MipmapsIgnored,

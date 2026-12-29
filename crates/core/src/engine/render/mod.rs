@@ -34,7 +34,7 @@ pub use draw2d::{Blend, Draw2D, DrawCommand, DrawList, DrawState, Filter, Rect, 
 pub use draw2d_wgpu::{GpuTextures, WgpuDraw2D};
 pub use extra_surface::{ExtraSurface, SurfaceFrame};
 pub use extract::{camera_matrices, render_extract};
-pub use frame::{CameraView, Frame2D, Frame3D, Frame3DData, MeshInstance, RenderFrame, RenderWarnings, SpriteInstance, WindowFrame};
+pub use frame::{CameraView, Frame2D, Frame3D, Frame3DData, MeshInstance, Ray, RenderFrame, RenderWarnings, SpriteInstance, WindowFrame};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use offscreen::read_rgba8_texture;
 #[cfg(not(target_arch = "wasm32"))]

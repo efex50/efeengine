@@ -41,8 +41,8 @@ the fallback UI in SDL mode, where 3D itself is not available.
 
 ## How it is built
 
-- `content.rs` makes the meshes, materials and textures in code and `fixtures::write_glb` encodes
-  them, so the models go through the GLB importer like any file would, during setup.
+- `content.rs` makes the meshes, materials and textures in code and `Assets3D::add_model` validates
+  and publishes them directly during setup.
 - The crystal on the crate is `assets/gem.glb` (`content::gem` written out, checked by a test),
   loaded with `Assets3D::request_glb` from the game's asset store: `remote.rs`. On the web that
   needs the platform's stores, which `main.js` sets up for a module that exports

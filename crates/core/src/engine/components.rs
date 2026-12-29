@@ -8,7 +8,7 @@ use glam::{Affine2, Mat4, Vec2};
 use crate::engine::types::ScriptField;
 
 mod spatial;
-pub use spatial::{GlobalTransform3D, Transform3D};
+pub use spatial::{GlobalTransform3D, PreviousTransform3D, Transform3D, interpolate_transform_3d};
 
 /// Position, rotation and scale of an entity in 2D world space.
 #[script_component(tracked)]

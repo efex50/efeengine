@@ -154,7 +154,7 @@ fn shapes(backend: &str) {
                 parts: vec![ModelPart { node: 0, geometry: 0, material: 0 }],
                 ..ModelAsset::default()
             };
-            let model = e.resources_mut().get_mut::<Assets3D>().unwrap().add_glb(&fixtures::write_glb(&cube)).unwrap();
+            let model = e.resources_mut().get_mut::<Assets3D>().unwrap().add_model(cube).unwrap();
             let mut transform = Transform3D::default();
             transform.set_rotation(Quat::from_rotation_z(turn));
             e.world_mut().spawn((Camera::perspective_3d(), Transform3D::from_position(vec3(0.0, 0.0, 4.0))));

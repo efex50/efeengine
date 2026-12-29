@@ -21,8 +21,8 @@ The module graph is a DAG; an arrow means "imports".
 | `settings.rs` | `Render3DSettings`, `Render3DStatus`, `Diagnostics` | contract | contract |
 | `fixtures.rs`, `fixtures/**` | procedural cube and sphere, test image, `test_model`, `test_glb`, `character`, `chain`, `write_glb` (skins and animations included), `glb_container`, `png` | contract | contract |
 | `lib.rs`, `Cargo.toml`, `structure.md`, `tests/contract.rs` | | | contract |
-| `assets/**` | `Assets3D`, `AssetState`, `loading_system` | components, contract, import | importer |
-| `import/**` | `import_glb`, preflight (`import/limits.rs`), decoding | contract | importer |
+| `assets/**` | `Assets3D` (`add_glb`, `add_model`, `request_glb`, `replace_glb`), `AssetState`, `loading_system` | components, contract, import | importer |
+| `import/**` | `import_glb`, `validate_model`, `generate_tangents`, preflight (`import/limits.rs`), decoding | contract | importer |
 | `tests/import*.rs`, `tests/assets*.rs`, `tests/common/`, `fuzz/` | | | importer |
 | `plugin.rs` | `Render3DPlugin` | all of the above, gpu, extract | preparation and plugin |
 | `extract.rs` | `scene_extract` | assets, components, contract, prepare, settings | preparation and plugin |
@@ -36,8 +36,9 @@ The module graph is a DAG; an arrow means "imports".
 | `tests/shader_*.rs` | | | shader registry / mods |
 
 The "contract" files are shared: a change there is kept additive and reported. New submodules go inside the owner's directory and need no `lib.rs` change. A new
-dependency is a change to `Cargo.toml`. The mod `AssetHandler` (`assets/mod_handler.rs`),
-tangent generation and `interpolate_transform_3d` are not in the first milestone.
+dependency is a change to `Cargo.toml`. The mod `AssetHandler` (`assets/mod_handler.rs`) is not
+in the first milestone. Procedural models (`Assets3D::add_model`), tangent generation
+(`import/tangents.rs`) and `interpolate_transform_3d` (in `efeengine_core`) are implemented.
 
 ## Importer (`import/`)
 
@@ -46,6 +47,8 @@ mod.rs        import_glb; ImportJob (the same import in steps); material assignm
 limits.rs     preflight: GLB container, JSON nesting, checked field readers
 check.rs      preflight: every reference, bound and shape; cuts the JSON down to what is imported
 rig.rs        skins and animations: preflight and decoding, joints and weights
+model.rs     validate_model: checks, limits and preparation for code-built ModelAsset
+tangents.rs   generate_tangents: per-triangle accumulation, Gram-Schmidt orthogonalisation, handedness
 accessors.rs  one primitive -> Geometry
 nodes.rs, materials.rs, images.rs
 ```
@@ -120,9 +123,11 @@ colours and intensities linear.
   the design's fields.
 - **Textures carry their sampler** (`TextureRef { image, sampler }`): the design's image indices
   could not express the supported wrap and filter modes. Standalone materials have none.
-- **Normal maps without tangents are removed by the importer** (warning `MissingTangents`), so a
-  material with `normal_image` always meets geometry with tangents and the material uniform does
-  not depend on the geometry. A material shared with such geometry is duplicated without the map.
+- **Normal maps without explicit tangents** get generated tangents when the mesh has UVs and
+  normals (`import/tangents.rs`); explicit tangents are never replaced. When UVs are missing or all
+  degenerate, the normal map is removed (warning `MissingTangents`) so a material with
+  `normal_image` always meets geometry with tangents and the material uniform does not depend on
+  the geometry. A material shared with such geometry is duplicated without the map.
 - **A node's parent has a lower index** in `ModelAsset::nodes`; the importer reorders (keeping
   file order otherwise). `PublishedModel::new` computes node matrices in one pass.
 - **Import order** (so that `import_glb(test_glb()) == test_model()`): nodes in file order

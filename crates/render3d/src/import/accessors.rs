@@ -8,11 +8,12 @@ use super::rig;
 use crate::contract::{Geometry, ImportError, ImportErrorKind, ImportWarningKind, Location, Sphere, Vertex};
 
 /// Positions and node translations beyond this are refused: `f32` is useless there.
-const MAX_COORDINATE: f32 = 1e9;
-const MAX_UV: f32 = 1e6;
+pub(super) const MAX_COORDINATE: f32 = 1e9;
+pub(super) const MAX_UV: f32 = 1e6;
 
 pub(super) struct Decoded {
     pub geometry: Geometry,
+    pub uvs: bool,
     pub tangents: bool,
     pub material: Option<usize>,
 }
@@ -60,7 +61,9 @@ pub(super) fn geometry(document: &gltf::Document, bin: &[u8], wanted: &Primitive
         return Err(invalid(at, "index is out of range"));
     }
 
-    if let Some(uvs) = reader.read_tex_coords(0) {
+    let tex_coords = reader.read_tex_coords(0);
+    let has_uvs = tex_coords.is_some();
+    if let Some(uvs) = tex_coords {
         for (vertex, uv) in vertices.iter_mut().zip(uvs.into_f32()) {
             if !finite(&uv, MAX_UV) {
                 return Err(invalid(accessor_at(gltf::Semantic::TexCoords(0)), "texture coordinate is not finite or too large"));
@@ -110,11 +113,16 @@ pub(super) fn geometry(document: &gltf::Document, bin: &[u8], wanted: &Primitive
         Some(s) => rig::skin_vertices(bin, &s.joints, &s.weights, vertices.len(), s.joint_count, at, warnings)?,
         None => Vec::new(),
     };
-    Ok(Decoded { geometry: Geometry { vertices, indices, bounds, skin }, tangents: has_tangents, material: primitive.material().index() })
+    Ok(Decoded {
+        geometry: Geometry { vertices, indices, bounds, skin },
+        uvs: has_uvs,
+        tangents: has_tangents,
+        material: primitive.material().index(),
+    })
 }
 
 /// `v` normalized (left exactly as it is if already unit length), or `fallback` and `false`.
-fn unit(v: Vec3, fallback: Vec3) -> (Vec3, bool) {
+pub(super) fn unit(v: Vec3, fallback: Vec3) -> (Vec3, bool) {
     let square = v.length_squared();
     if (square - 1.0).abs() <= 1e-4 {
         return (v, true);
