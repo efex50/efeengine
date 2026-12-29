@@ -44,9 +44,9 @@ The texture id goes into `ui.image` or into `Sprite.texture` (with `uv_max = Vec
 
 ## Traps
 
-- **You cannot learn from Büke that a video ended.** `events.read(VideoFinished)` does not compile,
-  because the struct belongs to two events. If you know the length, compare `time.elapsed()`;
-  otherwise the game has to handle the video in Rust.
+- Read `VideoFinished` and `VideoSkipped` (`from video import VideoFinished, VideoSkipped`) with
+  `events.read(...)` to learn when a player ended or was skipped (see [events](events.md)).
+  Both are host-only (scripts cannot send them) and delivered only to the owning module.
 - A finished player still counts until you `stop` it.
 - Paths: the mod's `assets/`, then assets registered with `VideoScripts::add_asset`; game scripts
   may also read a file from disk (not on the web).

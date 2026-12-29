@@ -490,11 +490,13 @@ impl Scripting {
             }
         }
         for ed in new.event_descs(name) {
+            let check = ed.clone();
             if self.registry.event(&ed.namespace, &ed.name).is_some() {
                 self.registry.replace_event(ed)?;
             } else {
                 self.registry.register_event(ed)?;
             }
+            self.warn_shared_event_payload(&check);
         }
         Ok(())
     }

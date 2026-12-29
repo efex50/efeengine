@@ -619,10 +619,9 @@ impl VideoBackend for NativeVideoBackend {
     }
 
     fn stop(&mut self, player: PlayerId, cx: &mut VideoBackendCx<'_>) {
-        let Some(p) = self.players.get_mut(&player) else {
-            return;
-        };
-        p.stop_worker_and_audio(cx.audio);
+        if let Some(mut p) = self.players.remove(&player) {
+            p.stop_worker_and_audio(cx.audio);
+        }
     }
 
     fn set_looping(&mut self, player: PlayerId, looping: bool) {
@@ -1440,8 +1439,9 @@ mod tests {
 
         let mut cx = VideoBackendCx { dt: 0.0, elapsed: 2.0, textures: &mut textures, audio: None };
         backend.stop(id, &mut cx);
-        assert_eq!(backend.state(id), Some(PlaybackState::Stopped));
+        assert_eq!(backend.state(id), None);
         assert_eq!(backend.position(id), None);
+        assert!(backend.players.is_empty());
     }
 
     #[test]
@@ -1474,7 +1474,8 @@ mod tests {
         backend.seek(id, 0.5, &mut cx);
         thread::sleep(Duration::from_millis(40));
         backend.stop(id, &mut cx);
-        assert_eq!(backend.state(id), Some(PlaybackState::Stopped));
+        assert_eq!(backend.state(id), None);
+        assert!(backend.players.is_empty());
     }
 
     #[test]

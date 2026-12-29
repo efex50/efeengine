@@ -463,6 +463,24 @@ impl Scripting {
         self.registry.register(desc, f)
     }
 
+    /// Logs a warning if another registered event already uses the same payload struct.
+    ///
+    /// Büke identifies events by their payload struct, so sharing one prevents reading either.
+    fn warn_shared_event_payload(&mut self, desc: &EventDesc) {
+        let Some(payload) = desc.payload.as_deref() else { return };
+        let event = desc.qualified();
+        let existing =
+            self.registry.events().find(|e| e.payload.as_deref() == Some(payload) && e.qualified() != event).map(EventDesc::qualified);
+        if let Some(existing) = existing {
+            self.log(
+                LogLevel::Warn,
+                format!(
+                    "event `{event}` shares payload struct `{payload}` with `{existing}`; Büke cannot read either event (give each event its own payload struct)"
+                ),
+            );
+        }
+    }
+
     /// Register a script event of the game (its namespace must be defined with
     /// [`define_namespace`](Self::define_namespace); the owner is the namespace's owner). This is
     /// the only way to make an event visible to scripts and what puts it in the index. Modules
@@ -479,7 +497,10 @@ impl Scripting {
                 existing: "the engine (reserved)".to_string(),
             });
         }
-        self.registry.register_event(desc)
+        let check = desc.clone();
+        self.registry.register_event(desc)?;
+        self.warn_shared_event_payload(&check);
+        Ok(())
     }
 
     /// The payload size in bytes of the registered event `event` (`namespace.name`; 0 without

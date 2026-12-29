@@ -1,5 +1,5 @@
 //! Script and mod access to video playback (step V.8): the `video` host namespace, the
-//! `video.finished` script event, and per-module player ownership & limits.
+//! `video.finished` and `video.skipped` script events, and per-module player ownership & limits.
 //!
 //! # Why a queue
 //!
@@ -35,7 +35,7 @@
 //!
 //! `video.skip(player)` stops the player like `stop` (the handle is invalid straight away and the
 //! player slot is free) but the host then reports it as skipped: the owner gets `video.skipped`
-//! (same `VideoFinished` payload, host-only, owner only) once the skip has been applied, and
+//! (payload [`SKIPPED_STRUCT`], host-only, owner only) once the skip has been applied, and
 //! never `video.finished` for that player. It follows the `stop` rules: ownership (a foreign or
 //! unknown handle is `STATUS_BAD_HANDLE`), one queued operation per call against the per-frame cap,
 //! and a refused call uses no quota.
@@ -59,14 +59,17 @@ use efeengine_core::scripting::{LogLevel, ModuleId, ScriptHost};
 use crate::backend::{PlayVideo, PlayerId, VideoEvent};
 use crate::webm::WebmFile;
 
-/// Namespace of the host functions and the `video.finished` event.
+/// Namespace of the host functions and the `video.finished` / `video.skipped` events.
 pub const NS: &str = "video";
 /// Owner of the namespace in the API index.
 pub const OWNER: &str = "efeengine-video";
 /// Name of the event struct (payload of `video.finished`).
 pub const FINISHED_STRUCT: &str = "VideoFinished";
+/// Name of the event struct (payload of `video.skipped`).
+pub const SKIPPED_STRUCT: &str = "VideoSkipped";
 
 const FINISHED_SIZE: usize = 8;
+const SKIPPED_SIZE: usize = 8;
 const DEFAULT_MOD_PLAYER_LIMIT: usize = 8;
 const MAX_VIOLATIONS: usize = 64;
 /// Queued operations a mod may issue per frame.
@@ -477,8 +480,8 @@ fn run<R>(c: &mut Caller<'_, ScriptHost>, shared: &Arc<Mutex<Inner>>, f: impl Fn
     Ok(res)
 }
 
-/// Registers the `video` namespace, `video.finished` event, host functions, and mod `.webm`
-/// asset handler. Inserts [`VideoScripts`] as an engine resource and returns it.
+/// Registers the `video` namespace, `video.finished` and `video.skipped` events, host functions,
+/// and mod `.webm` asset handler. Inserts [`VideoScripts`] as an engine resource and returns it.
 pub(crate) fn register(engine: &mut Engine) -> Option<VideoScripts> {
     if !engine.api_open() {
         global_warn("[video] scripting API not registered: API registration is closed (add VideoPlugin before the game loop starts)");
@@ -487,8 +490,9 @@ pub(crate) fn register(engine: &mut Engine) -> Option<VideoScripts> {
     match register_all(engine) {
         Ok(scripts) => {
             engine.add_asset_handler(VideoAssetHandler { shared: scripts.shared.clone() });
-            // A script must not forge `video.finished` (it carries other modules' handles).
+            // Scripts must not forge `video.finished` or `video.skipped` (they carry player handles).
             engine.scripting_mut().set_host_only_event("video.finished");
+            engine.scripting_mut().set_host_only_event("video.skipped");
             engine.insert_resource(scripts.clone());
             Some(scripts)
         }
@@ -507,13 +511,21 @@ fn register_all(engine: &mut Engine) -> Result<VideoScripts, String> {
         NS,
         1,
         OWNER,
-        "Video playback for scripts and mods. `play` returns a positive `i64` player handle or a negative status (-2 not found, -3 player limit, -5 bad argument). Other functions return a status: 0 ok, 1 bad handle (unknown, stopped, or not yours), 2 not found, 3 limit (players or 256 calls per frame for a mod), 5 bad argument. `texture` returns the `TextureHandle` id (0 until the frame's pump creates the player, or if invalid/denied). A mod can only control players it started (another module's handle is a bad handle). `video.finished` (payload VideoFinished) is delivered only to the module that started the player, when a non-looping player ends; scripts cannot send it.",
+        "Video playback for scripts and mods. `play` returns a positive `i64` player handle or a negative status (-2 not found, -3 player limit, -5 bad argument). Other functions return a status: 0 ok, 1 bad handle (unknown, stopped, or not yours), 2 not found, 3 limit (players or 256 calls per frame for a mod), 5 bad argument. `texture` returns the `TextureHandle` id (0 until the frame's pump creates the player, or if invalid/denied). A mod can only control players it started (another module's handle is a bad handle). `video.finished` (payload VideoFinished) and `video.skipped` (payload VideoSkipped) are delivered only to the module that started the player; scripts cannot send either.",
     ))?;
 
     engine
         .register_struct(
             StructDesc::new(FINISHED_STRUCT, FINISHED_SIZE as u32, 8)
                 .doc("Payload of video.finished: a non-looping video player reached the end.")
+                .field(FieldDesc::new("player", 0, Prim::I64, 1).with_doc("The player handle returned by video.play.")),
+        )
+        .map_err(|e| e.to_string())?;
+
+    engine
+        .register_struct(
+            StructDesc::new(SKIPPED_STRUCT, SKIPPED_SIZE as u32, 8)
+                .doc("Payload of video.skipped: a video player was skipped and stopped.")
                 .field(FieldDesc::new("player", 0, Prim::I64, 1).with_doc("The player handle returned by video.play.")),
         )
         .map_err(|e| e.to_string())?;
@@ -525,7 +537,7 @@ fn register_all(engine: &mut Engine) -> Result<VideoScripts, String> {
     map_err(
         engine.register_event(
             EventDesc::new(NS, "skipped")
-                .payload(FINISHED_STRUCT)
+                .payload(SKIPPED_STRUCT)
                 .doc("Emitted after video.skip: the player was stopped as skipped (video.finished is not sent for it)."),
         ),
     )?;
@@ -747,7 +759,7 @@ pub(crate) fn pump(
         }
     }
 
-    // Refresh synced TextureHandles for active players and emit `video.finished` script events.
+    // Refresh synced TextureHandles for active players and emit `video.finished` / `video.skipped` script events.
     let mut script_events = Vec::new();
     {
         let mut g = scripts.lock();
@@ -1089,8 +1101,10 @@ mod tests {
 
         let index = engine.api_index();
         assert!(index.namespace(NS).is_some());
-        assert!(index.event(NS, "finished").is_some());
-        assert!(index.event(NS, "skipped").is_some());
+        assert_eq!(index.event(NS, "finished").and_then(|e| e.payload.as_deref()), Some(FINISHED_STRUCT));
+        assert_eq!(index.event(NS, "skipped").and_then(|e| e.payload.as_deref()), Some(SKIPPED_STRUCT));
+        assert!(index.struct_type(FINISHED_STRUCT).is_some());
+        assert!(index.struct_type(SKIPPED_STRUCT).is_some());
         for fn_name in ["play", "texture", "pause", "resume", "seek", "stop", "skip"] {
             assert!(index.function(NS, fn_name).is_some(), "missing video.{fn_name}");
         }
