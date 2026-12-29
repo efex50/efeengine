@@ -15,8 +15,8 @@ nothing is added to core. Wire format: `efe-net-protocol`.
 | `src/rooms/` | `RoomServer` / `RoomClient`: independent worlds behind one transport (below) |
 | `src/transport/` | `Transport` trait and `SimulatedTransport` |
 | `src/transport/tcp.rs` | native `TcpServer` / `TcpClient`: `u32` length + channel byte frames, bounded queues (state dropped, full control queue disconnects), connection, accept-rate and first-frame limits (`TcpConfig`) |
-| `src/transport/websocket.rs` | feature `websocket`: `WebSocketServer` (native), `WebSocketClient` (native and browser) |
-| `examples/websocket_*`, `tests/web/` | browser test: wasm client against a native server |
+| `src/transport/websocket.rs` | feature `websocket` (enables `websocket-tls`): `WebSocketServer` (native, `ws://`), `WebSocketClient` (native and browser, `ws://` and `wss://`) |
+| `examples/websocket_*`, `tests/web/`, `tests/websocket_tls.rs` | browser test (wasm client against a native server) and native `wss://` TLS tests |
 | `src/transport/udp/` | `UdpTransport` (native): `mod` connections and handshake, `admission` cookie and per-address shares, `wire` datagram format, `reliable` ordered stream |
 | `src/side.rs` | `Role` and what the system macros call (macros: `crates/core/macros/src/side.rs`) |
 
@@ -38,7 +38,10 @@ The sides test has feature-specific cases: run it also with
 `--no-default-features --features server` and `--features client`.
 
 WebSocket: one binary message is a channel byte and a packet. The server is plain `ws://`; pages
-served over `https:` need `wss://` from an external TLS proxy. Tests:
+served over `https:` need `wss://` from an external TLS proxy, which both browser and native
+clients connect to (native TLS uses `rustls` with the `ring` provider and `webpki-roots` under
+feature `websocket-tls`, turned on by `websocket`; self-hosted roots can be added with
+`WebSocketConfig::extra_root_certs`). Tests:
 `cargo test -p efeengine-multiplayer --features websocket`, and for Chromium and Firefox
 `cd crates/multiplayer/tests/web && npm install && node run.mjs`.
 

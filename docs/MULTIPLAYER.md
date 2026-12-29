@@ -15,8 +15,11 @@ was measured with it, on one machine:
 - 50 native bots and one rendering client on one server: the server used 22-30% of one core and about 20 MB.
 - A browser player (Chromium, Firefox) and a native bot agree on the scores (`tests/web/run.mjs`).
 
-Not built: encryption or authentication, WebTransport. The per-client byte budget and interest radius, and
-smoothing of corrections, are built (see `crates/multiplayer/structure.md`).
+Not built: server-side TLS termination or authentication, WebTransport. The native `WebSocketClient`
+supports `wss://` (feature `websocket-tls`, turned on by `websocket`, using `rustls` with `ring`
+and `webpki-roots`, plus optional `WebSocketConfig::extra_root_certs`), so native and browser
+clients can connect to the same `wss://` URL behind a TLS reverse proxy. The per-client byte budget
+and interest radius, and smoothing of corrections, are built (see `crates/multiplayer/structure.md`).
 
 ## The idea
 

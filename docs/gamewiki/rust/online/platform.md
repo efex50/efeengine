@@ -48,7 +48,7 @@ Errors are `Error { kind: ErrorKind, operation, message }`. Common kinds: `NotFo
 
 | Call | Native | Browser |
 |---|---|---|
-| `net::ws_connect(url)` | needs feature `websocket`, `ws://` only | `ws://`, `wss://` |
+| `net::ws_connect(url)` | needs feature `websocket` (`ws://`); `websocket-tls` adds `wss://` (`WsConfig::extra_root_certs` for extra CA certs) | `ws://`, `wss://` |
 | `net::ws_listen(addr, WsConfig)` | needs `websocket` | `Unsupported` |
 | `net::tcp_connect`, `tcp_listen`, `udp_bind` | nonblocking | `Unsupported` |
 

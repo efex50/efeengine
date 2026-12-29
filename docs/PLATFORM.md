@@ -16,7 +16,7 @@ per frame, `.await`, or natively `wait`); errors are `platform::Error` with an `
 | `fs` assets and user data | disk (Android: `assets/` in the APK for default root) | fetch / Cache Storage, OPFS / IndexedDB / memory |
 | `fs::native` trusted host paths | `std::fs`, atomic replace | absent |
 | `net` UDP, TCP | nonblocking `std::net` | `Unsupported` |
-| `net` WebSocket | `tungstenite`, feature `websocket`, `ws://` only; server `ws_listen` | `ws://` and `wss://`, no server |
+| `net` WebSocket | `tungstenite`, feature `websocket` (`ws://` client and server); `websocket-tls` adds `wss://` client via `rustls` (`ring`) and `webpki-roots` | `ws://` and `wss://`, no server |
 | `time` | `std::time`, one timer thread | `performance.timeOrigin + now()`, `setTimeout` |
 | `thread` | OS threads (Android: `android::init` marks SDL's game thread as main) | module Web Workers on shared memory |
 | `env` | the process environment | the variables given to the boot; no args or directories |

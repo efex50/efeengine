@@ -12,12 +12,21 @@ oneshot = { version = "0.2.1", features = ["std"] }
 log = "0.4.35"
 
 [features]
-# Native WebSocket client and server (no TLS). The browser WebSocket client is always available.
+# Native WebSocket client and server (plain `ws://`). The browser WebSocket client is always available.
 websocket = ["dep:tungstenite"]
+# TLS (`wss://`) for the native WebSocket client, via rustls (`ring` crypto provider) and webpki-roots.
+websocket-tls = ["websocket", "tungstenite/rustls-tls-webpki-roots", "dep:rustls", "dep:rustls-pki-types", "dep:webpki-roots"]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 getrandom = "0.3"
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"], optional = true }
+# `ring` avoids the CMake/NASM/bindgen requirements of `aws-lc-sys` on cross-targets such as Android.
+rustls = { version = "0.23.0", default-features = false, features = ["ring", "std", "tls12", "logging"], optional = true }
+rustls-pki-types = { version = "1.12", features = ["std"], optional = true }
+webpki-roots = { version = "0.26", optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+rcgen = { version = "0.13", default-features = false, features = ["crypto", "pem", "ring"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1", features = ["fs"] }
