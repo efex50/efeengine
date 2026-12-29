@@ -54,10 +54,11 @@ func frame(dt: float):
 | Struct | Fields | Sent to | Readable |
 |---|---|---|---|
 | `AudioFinished` (`from audio`) | `voice` | the module that started the voice | next frame |
-| `UiSignal` (`from ui`) | `widget`, `kind`, `value` | **every** module that reads it | the same frame |
+| `UiSignal` (`from ui`) | `widget`, `kind`, `value` | the module that owns (or, for a game script, found) the widget | the same frame |
 
-For `UiSignal`, always compare `widget` with your own handle: you also receive clicks on other
-modules' widgets ([ui](ui.md)). You cannot `send` these two: it compiles, then traps.
+Only the module that owns the widget (or a game script that found it with `ui.find`) receives its
+`UiSignal`; compare `widget` when you have several widgets ([ui](ui.md)). You cannot `send` these
+two: it compiles, then traps.
 
 `video.finished` and `video.skipped` **cannot be read from Büke**: both use the struct
 `VideoFinished`, and `events.read(VideoFinished)` does not compile ([video](video.md)).

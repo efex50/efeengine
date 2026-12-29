@@ -111,6 +111,11 @@ events use the SDL window id they carry; touch (SDL gives no window id for finge
 
 ## Web
 
+> **Not Supported (TODO):** Secondary windows are currently disabled on the web. On `wasm32`,
+> `Engine::create_window` returns an error (`"Not Supported: secondary windows are not available on the web yet (TODO)"`;
+> see `crates/core/src/engine/window_ops.rs`). The paragraphs below describe the previous canvas-based
+> implementation and remain as reference until it is re-enabled (see `docs/WEB_POPUP_PLAN.md`).
+
 `WebWindow` keeps a `CanvasWin` per window (canvas, listeners, last size, cursor state) and one `Shared` queue.
 Page-wide listeners (keyboard, composition, focus, pointer lock, fullscreen) exist once; keyboard events go to
 `key_window`, which is the canvas the user last pressed on or focused (moving it reports `Focused(false)`

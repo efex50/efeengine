@@ -15,7 +15,7 @@ impl Engine {
     /// `docs/THREADING.md`). The result is the same for every thread count.
     pub fn add_par_system(&mut self, stage: Stage, access: Access, f: impl FnMut(&ParCtx<'_>) + Send + 'static) -> SystemEntry<'_> {
         let name = std::any::type_name_of_val(&f);
-        self.schedule.add_par(stage, access, Box::new(f), name)
+        self.schedule.add_par_default(stage, access, Box::new(f), name)
     }
 
     /// Add a plugin: checks that its name is new and its dependencies are added, then runs

@@ -131,10 +131,15 @@ impl Engine {
         schedule.add(Stage::Update, Box::new(scripting::script_system), "script_system").order(order::SCRIPTS);
         // Built-in systems: motion, hierarchy, render extract.
         schedule
-            .add_par(Stage::FixedUpdate, transform::velocity_access(), Box::new(transform::velocity_system), "velocity_system")
+            .add_par(Stage::FixedUpdate, transform::velocity_access(), Box::new(transform::velocity_system), transform::VELOCITY_SYSTEM)
             .order(order::PHYSICS - 1);
         schedule
-            .add_par(Stage::PostUpdate, transform::propagate_access(), Box::new(transform::propagate_transforms), "propagate_transforms")
+            .add_par(
+                Stage::PostUpdate,
+                transform::propagate_access(),
+                Box::new(transform::propagate_transforms),
+                transform::PROPAGATE_SYSTEM,
+            )
             .order(order::TRANSFORM);
         #[cfg(feature = "client")]
         schedule.add(Stage::RenderExtract, Box::new(rendering::render_extract), "render_extract").order(order::USER);

@@ -194,7 +194,7 @@ fn world_api(r: &mut HostRegistry<ScriptHost>) -> Result<(), RegistryError> {
     )?;
     r.register(
         HostFn::new(NS, "changed")
-            .doc("1 if component `component` of `entity` was added or changed after tick `since` (from `engine.world.tick`), 0 if not. A component whose type does not track changes always reports 1. Buffered writes are applied after the stage, so a module's own writes show up as changed on the next frame. Negative status: -1 stale entity, -2 component missing, -3 unknown component id.")
+            .doc("1 if component `component` of `entity` was added or changed at or after tick `since` (from `engine.world.tick`), 0 if not. Because the check is inclusive, storing `engine.world.tick()` and passing it next frame reports the frame's own writes and later writes of other systems; a change made earlier in the same tick may be reported a second time. A component whose type does not track changes always reports 1. Buffered writes are applied at the end of the script system with this tick, so a module's own writes show up as changed on the next frame. Negative status: -1 stale entity, -2 component missing, -3 unknown component id.")
             .param("entity", T::Entity)
             .param("component", T::I32)
             .param("since", T::I32)
@@ -208,7 +208,7 @@ fn world_api(r: &mut HostRegistry<ScriptHost>) -> Result<(), RegistryError> {
             let world = h.world();
             match world.component_ticks(e, cid) {
                 Ok(None) => status(res, 1),
-                Ok(Some(t)) => status(res, t.changed.is_newer_than(hecs::Tick::new(since), world.change_tick()) as i32),
+                Ok(Some(t)) => status(res, changed_since(t.changed, hecs::Tick::new(since), world.change_tick()) as i32),
                 Err(hecs::ComponentError::NoSuchEntity) => status(res, -STALE),
                 Err(_) => status(res, -MISSING),
             }
@@ -216,7 +216,7 @@ fn world_api(r: &mut HostRegistry<ScriptHost>) -> Result<(), RegistryError> {
     )?;
     r.register(
         HostFn::new(NS, "tick")
-            .doc("The current change tick (the script system's tick this frame). Store it and pass it to `changed` next frame.")
+            .doc("The current change tick (the script system's tick this frame). Store it and pass it to `changed` next frame. Because `changed` is inclusive (at or after `since`), writes in this tick and later ones are reported; a change made earlier in the same tick may be reported a second time.")
             .result("tick", T::I32),
         |c, _a, res| {
             let t = c.host().world().change_tick().get() as i32;
@@ -674,4 +674,42 @@ fn mods_api(r: &mut HostRegistry<ScriptHost>) -> Result<(), RegistryError> {
         },
     )?;
     Ok(())
+}
+
+/// Inclusive, wrap-aware script change check: `true` if `changed` is at or after `since` as seen
+/// from `now`.
+fn changed_since(changed: hecs::Tick, since: hecs::Tick, now: hecs::Tick) -> bool {
+    changed == since || changed.is_newer_than(since, now)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::changed_since;
+    use hecs::{MAX_CHANGE_AGE, Tick};
+
+    #[test]
+    fn changed_since_is_inclusive_and_handles_wrap_around() {
+        assert!(changed_since(Tick::new(10), Tick::new(10), Tick::new(20)));
+        assert!(changed_since(Tick::new(15), Tick::new(10), Tick::new(20)));
+        assert!(changed_since(Tick::new(20), Tick::new(10), Tick::new(20)));
+        assert!(!changed_since(Tick::new(9), Tick::new(10), Tick::new(20)));
+        assert!(changed_since(Tick::new(20), Tick::new(20), Tick::new(20)));
+        assert!(!changed_since(Tick::new(19), Tick::new(20), Tick::new(20)));
+
+        // Wrapping across u32::MAX -> 0
+        assert!(changed_since(Tick::new(u32::MAX - 2), Tick::new(u32::MAX - 2), Tick::new(5)));
+        assert!(changed_since(Tick::new(0), Tick::new(u32::MAX - 2), Tick::new(5)));
+        assert!(changed_since(Tick::new(5), Tick::new(u32::MAX - 2), Tick::new(5)));
+        assert!(!changed_since(Tick::new(u32::MAX - 3), Tick::new(u32::MAX - 2), Tick::new(5)));
+        assert!(changed_since(Tick::new(0), Tick::new(0), Tick::new(5)));
+        assert!(!changed_since(Tick::new(u32::MAX), Tick::new(0), Tick::new(5)));
+        assert!(changed_since(Tick::new(u32::MAX), Tick::new(u32::MAX), Tick::new(0)));
+        assert!(changed_since(Tick::new(0), Tick::new(u32::MAX), Tick::new(0)));
+        assert!(!changed_since(Tick::new(u32::MAX - 1), Tick::new(u32::MAX), Tick::new(0)));
+
+        // Exact MAX_CHANGE_AGE boundary and beyond it
+        let now = Tick::new(MAX_CHANGE_AGE + 10);
+        assert!(changed_since(Tick::new(10), Tick::new(10), now));
+        assert!(!changed_since(Tick::new(10), Tick::new(9), now));
+    }
 }

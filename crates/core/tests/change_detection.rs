@@ -258,3 +258,98 @@ fn script_changed_status_codes() {
     assert_eq!(&g[..4], [-1, -2, -3, 1]);
     assert!(g[4] >= 2 && g[4] <= e.change_tick().get() as i64);
 }
+
+#[test]
+fn script_changed_with_stored_tick_reports_own_other_and_rust_writes() {
+    let (mut e, got) = engine_with_report();
+    let e_own = e.world_mut().spawn((Transform::default(),));
+    let e_other = e.world_mut().spawn((Transform::default(),));
+    let e_rust = e.world_mut().spawn((Transform::default(),));
+    let e_none = e.world_mut().spawn((Transform::default(),));
+    let t_id = e.types().by_name("Transform").unwrap().id() as i32;
+
+    // Rust system writes e_rust in PostUpdate of frame 0 only.
+    let mut frame = 0u32;
+    e.add_system(Stage::PostUpdate, move |cx| {
+        if frame == 0 {
+            cx.world.get::<&mut Transform>(e_rust).unwrap().position.x += 1.0;
+        }
+        frame += 1;
+    });
+
+    // Module `other` writes e_other in frame 0 only (mem[4100] is frame counter).
+    let other_mod = {
+        let mut mb = ModuleBuilder::new();
+        let set = import(&mut mb, &e, "set");
+        mb.memory(1, None);
+        let mut f = FunctionBuilder::new(32);
+        let done = f.new_label();
+        f.const_i64(0, 0);
+        f.load(Op::I32Load, 1, 0, 4100);
+        f.br_if(1, done);
+        f.const_i32(2, 1);
+        f.store(Op::I32Store, 2, 0, 4100);
+        f.const_i64(10, entity_to_bits(e_other) as i64);
+        f.const_i32(11, t_id);
+        f.const_i64(12, 0);
+        f.call(set, 10);
+        f.bind(done);
+        f.ret(0);
+        let id = mb.add_func(FuncType::new([F32], []), f);
+        mb.export_func("frame", id);
+        mb.finish().unwrap()
+    };
+
+    // Module `reader`:
+    //   frame 0: store tick() at mem[4096], call set(e_own, Transform, mem[0]).
+    //   frame 1 & 2: report changed(e_own/e_other/e_rust/e_none, Transform, mem[4096]), then store tick().
+    let reader_mod = {
+        let mut mb = ModuleBuilder::new();
+        let set = import(&mut mb, &e, "set");
+        let changed = import(&mut mb, &e, "changed");
+        let tick = import(&mut mb, &e, "tick");
+        let report = mb.import("test", "report", e.api_index().function("test", "report").unwrap().func_type());
+        mb.memory(1, None);
+        let mut f = FunctionBuilder::new(64);
+        let check = f.new_label();
+        f.const_i64(0, 0);
+        f.load(Op::I32Load, 1, 0, 4100);
+        f.br_if(1, check);
+
+        // Frame 0: save tick and write e_own.
+        f.const_i32(2, 1);
+        f.store(Op::I32Store, 2, 0, 4100);
+        f.call(tick, 20);
+        f.store(Op::I32Store, 20, 0, 4096);
+        f.const_i64(10, entity_to_bits(e_own) as i64);
+        f.const_i32(11, t_id);
+        f.const_i64(12, 0);
+        f.call(set, 10);
+        f.ret(0);
+
+        f.bind(check);
+        f.load(Op::I32Load, 3, 0, 4096);
+        for ent in [e_own, e_other, e_rust, e_none] {
+            f.const_i64(10, entity_to_bits(ent) as i64);
+            f.const_i32(11, t_id);
+            f.op2(Op::Mov, 12, 3);
+            f.call(changed, 10);
+            f.op2(Op::I64ExtendI32S, 60, 10);
+            f.call(report, 60);
+        }
+        f.call(tick, 20);
+        f.store(Op::I32Store, 20, 0, 4096);
+        f.ret(0);
+        let id = mb.add_func(FuncType::new([F32], []), f);
+        mb.export_func("frame", id);
+        mb.finish().unwrap()
+    };
+
+    e.load_module("other", &other_mod.encode()).unwrap();
+    e.load_module("reader", &reader_mod.encode()).unwrap();
+    e.run_frames(3, 1.0 / 60.0);
+    let errs: Vec<_> = e.scripting().log_lines().filter(|l| l.level == LogLevel::Error).map(|l| l.text.clone()).collect();
+    assert!(errs.is_empty(), "{errs:?}");
+    // Frame 1: own=1, other=1, rust=1, none=0. Frame 2 (idle): all 0.
+    assert_eq!(*got.lock().unwrap(), [1, 1, 1, 0, 0, 0, 0, 0]);
+}

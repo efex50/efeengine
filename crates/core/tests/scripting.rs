@@ -611,3 +611,79 @@ fn targeted_script_events_reach_only_their_module() {
     // Rust-side readers only ever see the broadcast event (once, in frame 2)
     assert_eq!(*seen_by_rust.lock().unwrap(), 1);
 }
+
+#[test]
+fn targeted_script_event_to_now_reaches_only_target_in_same_frame() {
+    let (mut e, got) = engine_with_report();
+    register_ping_events(&mut e);
+    let _a = e.load_module("alpha", &ping_counter(&e, 1).encode()).unwrap();
+    let b = e.load_module("beta", &ping_counter(&e, 2).encode()).unwrap();
+    let c = e.load_module("gamma", &ping_counter(&e, 3).encode()).unwrap();
+    let seen_by_rust = Arc::new(Mutex::new(0usize));
+    let sr = seen_by_rust.clone();
+    e.add_system(Stage::PreUpdate, move |cx| match cx.time.frame() {
+        // Same frame: only `beta` reads it in frame 0.
+        0 => {
+            cx.send_script_event_to_now(b, "test.ping", &[42, 0, 0, 0]).unwrap();
+            assert!(matches!(cx.send_script_event_to_now(b, "test.nope", &[]), Err(ScriptEventError::Unknown { .. })));
+            assert!(matches!(
+                cx.send_script_event_to_now(b, "test.ping", &[1]),
+                Err(ScriptEventError::Payload { expected: 4, got: 1, .. })
+            ));
+        }
+        // Frame 1: `gamma` is already unloaded; send must be silently skipped and never leak.
+        1 => cx.send_script_event_to_now(c, "test.ping", &[99, 0, 0, 0]).unwrap(),
+        _ => {}
+    });
+    e.add_system(Stage::PostUpdate, move |cx| {
+        *sr.lock().unwrap() += cx.script_events("test.ping").count();
+    });
+
+    e.run_frames(1, 1.0 / 60.0);
+    assert!(errors(&e).is_empty(), "{:?}", errors(&e));
+    let mut f0 = got.lock().unwrap().split_off(0);
+    f0.sort_unstable();
+    // Only beta (tag 2) saw count 1 and payload 42 in frame 0.
+    assert_eq!(f0, vec![10, 21, 30, 1000, 2042, 3000]);
+
+    // Unload gamma before frame 1 runs; frame 1's send_script_event_to_now skips unloaded gamma,
+    // and frame 0's same-frame event must already be gone for beta (count 20 = 0 events; `ping_counter`
+    // does not clear address 200 when `read` returns -1, so 2042 is the stale buffer from frame 0).
+    e.unload_module(c).unwrap();
+    e.run_frames(1, 1.0 / 60.0);
+    assert!(errors(&e).is_empty(), "{:?}", errors(&e));
+    let mut f1 = got.lock().unwrap().split_off(0);
+    f1.sort_unstable();
+    assert_eq!(f1, vec![10, 20, 1000, 2042]);
+
+    // Rust-side script_events never sees targeted same-frame events.
+    assert_eq!(*seen_by_rust.lock().unwrap(), 0);
+}
+
+#[cfg(feature = "buke")]
+#[test]
+fn targeted_script_event_to_now_dropped_on_in_place_reload() {
+    let (mut e, got) = engine_with_report();
+    register_ping_events(&mut e);
+    let src = "from engine import events\nfrom test import Ping, report\nfunc frame(dt: float):\n    report(events.count(Ping))\n";
+    let id = e.load_buke("reloader", src).unwrap();
+    let gen0 = e.scripting().module_generation(id).unwrap();
+
+    e.add_system(Stage::PreUpdate, move |cx| {
+        cx.send_script_event_to_now(id, "test.ping", &[7, 0, 0, 0]).unwrap();
+    })
+    .order(0);
+    e.add_system(Stage::PreUpdate, move |cx| {
+        if cx.time.frame() == 1 {
+            // In-place reload between send_script_event_to_now and script_system in Update.
+            cx.scripting.reload_buke(id, src).unwrap();
+        }
+    })
+    .order(1);
+
+    e.run_frames(3, 1.0 / 60.0);
+    assert!(errors(&e).is_empty(), "{:?}", errors(&e));
+    assert_eq!(e.scripting().module_generation(id), Some(gen0 + 1));
+    // Frame 0 delivered (gen0 == gen0); frame 1 dropped (gen0 != gen1); frame 2 delivered (gen1 == gen1).
+    assert_eq!(*got.lock().unwrap(), vec![1, 0, 1]);
+}

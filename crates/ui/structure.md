@@ -106,7 +106,7 @@ crates/ui
 
 ## Not done yet
 - Web: no IME work beyond the browser's own, no automated browser tests (checked by hand with `examples/ui_demo`).
-- Scripts: no GPU views, no arbitrary style fields (a fixed list of setters plus classes), no moving nodes between parents, no per-module filtering of the broadcast `ui.signal` event (the handle names the owner).
+- Scripts: no GPU views, no arbitrary style fields (a fixed list of setters plus classes), no moving nodes between parents.
 - Native backend (iced): group compositing for `opacity` (both native backends blend each primitive), stretch to the widest sibling in an auto-sized parent, a mouse cursor reset when the pointer leaves the UI is `Default` (it also overrides a game's own cursor), no Inter subset (two TTFs, 832 KB). Differences are listed in `docs/ui/API.md` ("Per-backend notes").
 - View layer: moves across parents recreate the node; reorder uses one `move_to` per out-of-place child (no longest-increasing-subsequence minimization); no `hover_signals` on `El`.
 
@@ -114,8 +114,8 @@ crates/ui
 
 - Registered by `UiPlugin::build` (`scripting::register`, needs `Engine::api_open()`): namespace `ui` (owner `efeengine-ui`), struct `UiSignal` (16 bytes: `widget: i64`, `kind: u32`, `value: f32`), event `ui.signal`, about 35 host functions. Closures capture one `Arc<Mutex<Inner>>`; the same handle is the `UiScripts` resource.
 - Host functions never touch the tree (lanes run in parallel on a snapshot). Per module (by `ModuleId`) `Inner` keeps a table of entries `{ widget: Option<WidgetId>, tag, own, mount, cache }`, keys and mounts; a call validates the handle (`lookup`: the module part must be the caller, the entry must exist, a mount is refused when modifying), updates the cache (text, bool, f32, so `get_text` / `value` / `checked` answer at once) and pushes an `Op` with `(module id, sequence)`.
-- Systems: `ui_script_signals` (PreUpdate, `INPUT + 12`: `Events<UiSignal>` to `ScriptEvent`s for every table entry that points at the widget, kind and value as in the guide, `send_batch_now`) and `ui_scripts_apply` (PostUpdate, `LATE + 15`: drop the state of unloaded modules with `remove_owner`, sort the ops by `(module, sequence)`, apply each with `tree.with_owner(owner, ..)`, forget entries whose node is gone, refresh the exposed mount ids and, while a trusted script exists, the key snapshot `find` reads).
-- Core support: `ScriptHost::is_mod(id)` (grant-limited module), `ScriptHost::current_module` / `module_name` (existing).
+- Systems: `ui_script_signals` (PreUpdate, `INPUT + 12`: `Events<UiSignal>` to targeted `ui.signal` events via `Ctx::send_script_event_to_now` for every table entry that points at the widget whose module generation still matches, kind and value as in the guide) and `ui_scripts_apply` (PostUpdate, `LATE + 15`: drop the state of unloaded or in-place reloaded modules and remove `stale_owners` with `remove_owner`, sort the ops by `(module, sequence)`, apply each with `tree.with_owner(owner, ..)`, forget entries whose node is gone, refresh the exposed mount ids and, while a trusted script exists, the key snapshot `find` reads).
+- Core support: `ScriptHost::is_mod(id)` (grant-limited module), `ScriptHost::current_module` / `module_name` / `module_generation`, `Scripting::module_generation`, `Ctx::send_script_event_to_now`.
 - Tested in `tests/scripts.rs` with `.efa` modules compiled in memory (`LoadInput::Folder` and `LoadInput::Efa`).
 
 ## GPU views (API.md section 17)

@@ -369,3 +369,17 @@ fn host_fn_registered_before_start_still_works_after() {
     e.run_frames(2, 0.016);
     assert!(e.api_index().function("game", "ok").is_some());
 }
+
+#[test]
+fn built_in_parallel_systems_use_one_canonical_name() {
+    let mut e = engine();
+    let ent = e.world_mut().spawn((Transform::default(), Velocity { linear: glam::Vec2::new(60.0, 0.0), angular: 0.0 }));
+    assert_eq!(e.set_system_enabled("velocity_system", false), Err(ScheduleError::UnknownSystem("velocity_system".into())));
+    assert_eq!(e.is_system_enabled("velocity"), Some(true));
+    assert_eq!(e.is_system_enabled("propagate_transforms"), Some(true));
+    e.set_system_enabled("velocity", false).unwrap();
+    e.run_frames(3, 1.0 / 60.0);
+    assert_eq!(e.world().get::<&Transform>(ent).unwrap().position.x, 0.0);
+    e.set_system_enabled("propagate_transforms", false).unwrap();
+    assert_eq!(e.is_system_enabled("propagate_transforms"), Some(false));
+}

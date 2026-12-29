@@ -283,6 +283,10 @@ impl Access {
         self.name = Some(name);
     }
 
+    pub(crate) fn name(&self) -> Option<&'static str> {
+        self.name
+    }
+
     pub(crate) fn name_or(&self, default: &'static str) -> &'static str {
         self.name.unwrap_or(default)
     }

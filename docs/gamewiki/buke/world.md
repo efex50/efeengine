@@ -37,8 +37,9 @@ func frame(dt: float):
 | `world.tick()` | `int` | current change tick |
 | `world.changed(e, id, since)` | `int`: 1 changed, 0 not, negative on error | |
 
-`world.changed` compares "newer than `since`". Your own writes of a frame carry that frame's
-`world.tick()`, so store `world.tick() - 1` to see them next frame. Storing `world.tick()` misses them.
+`world.changed` compares "at or after `since`" (inclusive). Store `world.tick()` and pass it next
+frame to see your own writes of the frame in between, as well as later writes by other modules or
+Rust systems. A change made earlier in the same tick may be reported a second time.
 
 ## When changes happen
 

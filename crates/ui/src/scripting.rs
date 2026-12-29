@@ -116,6 +116,7 @@ struct Entry {
 struct ModState {
     name: String,
     trusted: bool,
+    generation: u64,
     owner: Owner,
     next_local: u32,
     entries: HashMap<u32, Entry>,
@@ -128,11 +129,12 @@ struct ModState {
 }
 
 impl ModState {
-    fn new(name: &str, trusted: bool) -> Self {
+    fn new(name: &str, trusted: bool, generation: u64) -> Self {
         let owner = if trusted { Owner::Plugin(format!("script:{name}").into()) } else { Owner::Mod(name.into()) };
         ModState {
             name: name.to_string(),
             trusted,
+            generation,
             owner,
             next_local: 1,
             entries: HashMap::new(),
@@ -196,6 +198,8 @@ struct Inner {
     z_range: (i32, i32),
     violations: Vec<Violation>,
     pending_logs: Vec<String>,
+    /// Owners whose nodes must be removed on the next `apply` (unloaded or reloaded modules).
+    stale_owners: Vec<Owner>,
 }
 
 impl Inner {
@@ -213,6 +217,7 @@ impl Inner {
             z_range: (0, 100),
             violations: Vec::new(),
             pending_logs: Vec::new(),
+            stale_owners: Vec::new(),
         }
     }
 }
@@ -222,6 +227,7 @@ struct Who {
     id: u32,
     name: String,
     trusted: bool,
+    generation: u64,
 }
 
 fn handle_of(module: u32, local: u32) -> i64 {
@@ -239,11 +245,21 @@ fn split_handle(h: i64) -> Option<(u32, u32)> {
 }
 
 impl Inner {
+    /// Drop state and queued ops if this module id was reloaded in place since its last UI call.
+    fn retire_if_stale(&mut self, w: &Who) {
+        if self.mods.get(&w.id).is_some_and(|st| st.generation != w.generation)
+            && let Some(old) = self.mods.remove(&w.id)
+        {
+            self.stale_owners.push(old.owner);
+            self.ops.retain(|(om, _, _)| *om != w.id);
+        }
+    }
+
     fn state(&mut self, w: &Who) -> &mut ModState {
         if w.trusted {
             self.any_trusted = true;
         }
-        self.mods.entry(w.id).or_insert_with(|| ModState::new(&w.name, w.trusted))
+        self.mods.entry(w.id).or_insert_with(|| ModState::new(&w.name, w.trusted, w.generation))
     }
 
     /// Record and (once per module, function and status) log a refused call; returns `status`.
@@ -441,13 +457,18 @@ impl UiScripts {
     /// for tests that drive the tree by hand).
     pub fn apply(&self, tree: &mut UiTree, scripting: &efeengine_core::scripting::Scripting) {
         let mut g = self.lock();
-        // Unloaded modules take their nodes with them.
-        let gone: Vec<u32> = g.mods.keys().copied().filter(|&m| !scripting.is_loaded(ModuleId(m))).collect();
+        // Unloaded or in-place reloaded modules take their old nodes with them.
+        let gone: Vec<u32> =
+            g.mods.iter().filter(|&(&m, st)| scripting.module_generation(ModuleId(m)) != Some(st.generation)).map(|(&m, _)| m).collect();
         for m in gone {
             if let Some(st) = g.mods.remove(&m) {
-                tree.remove_owner(&st.owner);
+                g.stale_owners.push(st.owner);
             }
             g.ops.retain(|(om, _, _)| *om != m);
+        }
+        let stale_owners = std::mem::take(&mut g.stale_owners);
+        for owner in stale_owners {
+            tree.remove_owner(&owner);
         }
         let mut ops = std::mem::take(&mut g.ops);
         ops.sort_by_key(|(m, seq, _)| (*m, *seq));
@@ -485,19 +506,21 @@ impl UiScripts {
         }
     }
 
-    /// Update the caches and make the script events of this frame's signals.
-    fn deliver(&self, signals: &[UiSignal]) -> Vec<ScriptEvent> {
+    /// Update the caches and make the targeted script events of this frame's signals.
+    fn deliver(&self, signals: &[UiSignal], scripting: &efeengine_core::scripting::Scripting) -> Vec<(ModuleId, ScriptEvent)> {
         let mut g = self.lock();
         if g.mods.is_empty() {
             return Vec::new();
         }
         let mut out = Vec::new();
         for s in signals {
-            let targets: Vec<(u32, u32)> = g
+            let mut targets: Vec<(u32, u32)> = g
                 .mods
                 .iter()
+                .filter(|&(&m, st)| scripting.module_generation(ModuleId(m)) == Some(st.generation))
                 .flat_map(|(m, st)| st.entries.iter().filter(|(_, e)| e.widget == Some(s.widget) && !e.mount).map(|(l, _)| (*m, *l)))
                 .collect();
+            targets.sort_unstable();
             for (m, l) in targets {
                 let (kind, value) = match &s.kind {
                     UiSignalKind::Click => (signal_kind::CLICK, 0.0),
@@ -532,7 +555,7 @@ impl UiScripts {
                 payload.extend_from_slice(&(handle_of(m, l) as u64).to_le_bytes());
                 payload.extend_from_slice(&kind.to_le_bytes());
                 payload.extend_from_slice(&value.to_le_bytes());
-                out.push(ScriptEvent { event: format!("{NS}.signal"), payload });
+                out.push((ModuleId(m), ScriptEvent { event: format!("{NS}.signal"), payload }));
             }
         }
         out
@@ -642,7 +665,8 @@ fn who(c: &mut Caller<'_, ScriptHost>) -> Result<Who, Trap> {
     let h = c.host();
     let id = h.current_module().ok_or_else(|| Trap::Host("ui: called outside a module".into()))?;
     let name = h.module_name(id).unwrap_or("?").to_string();
-    Ok(Who { id: id.0, name, trusted: !h.is_mod(id) })
+    let generation = h.module_generation(id).ok_or_else(|| Trap::Host("ui: module unloaded".into()))?;
+    Ok(Who { id: id.0, name, trusted: !h.is_mod(id), generation })
 }
 
 /// Run `f` on the shared table for the calling module, then log what it wanted to say.
@@ -650,6 +674,7 @@ fn run<R>(c: &mut Caller<'_, ScriptHost>, shared: &Arc<Mutex<Inner>>, f: impl Fn
     let w = who(c)?;
     let (r, logs) = {
         let mut g = shared.lock().unwrap_or_else(|e| e.into_inner());
+        g.retire_if_stale(&w);
         let r = f(&mut g, &w);
         (r, std::mem::take(&mut g.pending_logs))
     };
@@ -692,7 +717,7 @@ fn register_all(engine: &mut Engine) -> Result<UiScripts, String> {
     engine
         .register_struct(
             StructDesc::new(SIGNAL_STRUCT, SIGNAL_SIZE as u32, 8)
-                .doc("Payload of ui.signal: what the user did to one of the module's widgets.")
+                .doc("Payload of ui.signal: what the user did to one of the module's widgets (owned, or found by a game script).")
                 .field(FieldDesc::new("widget", 0, Prim::I64, 1).with_doc("The widget handle."))
                 .field(
                     FieldDesc::new("kind", 8, Prim::U32, 1)
@@ -705,7 +730,7 @@ fn register_all(engine: &mut Engine) -> Result<UiScripts, String> {
         )
         .map_err(|e| e.to_string())?;
     e(engine.register_event(EventDesc::new(NS, "signal").payload(SIGNAL_STRUCT).doc(
-        "A user action on one of the module's own widgets (readable the same frame; the text of a text input is read with ui.get_text).",
+        "A user action on one of the module's widgets (owned, or found by a game script). Delivered only to that module, readable the same frame; the text of a text input is read with ui.get_text.",
     )))?;
 
     macro_rules! reg {
@@ -1212,9 +1237,10 @@ pub(crate) fn add_systems(engine: &mut Engine, scripts: UiScripts) {
             if signals.is_empty() {
                 return;
             }
-            let events = s.deliver(&signals);
-            if !events.is_empty() {
-                cx.send_batch_now(events);
+            for (module, ev) in s.deliver(&signals, cx.scripting) {
+                if let Err(err) = cx.send_script_event_to_now(module, &ev.event, &ev.payload) {
+                    global_warn(&format!("[ui] ui.signal not sent: {err}"));
+                }
             }
         })
         .order(order::INPUT + 12)

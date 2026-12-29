@@ -208,8 +208,9 @@ impl<'a> Ctx<'a> {
     }
 
     /// Like [`send_script_event`](Self::send_script_event), but only module `module` receives it
-    /// (the target is fixed now; other modules and [`script_events`](Self::script_events) never
-    /// see it). Same checks and timing: readable by that module during the next frame.
+    /// (the target and its reload generation are fixed now; other modules,
+    /// [`script_events`](Self::script_events), and a later reload or unload of `module` never see
+    /// it). Same checks and timing: readable by that module during the next frame.
     pub fn send_script_event_to(
         &mut self,
         module: crate::engine::scripting::ModuleId,
@@ -217,10 +218,37 @@ impl<'a> Ctx<'a> {
         payload: &[u8],
     ) -> Result<(), crate::engine::scripting::ScriptEventError> {
         self.scripting.check_event(event, payload.len())?;
-        self.events.send(crate::engine::scripting::TargetedScriptEvent {
-            module,
-            event: crate::engine::scripting::ScriptEvent { event: event.to_string(), payload: payload.to_vec() },
-        });
+        if let Some(generation) = self.scripting.module_generation(module) {
+            self.events.send(crate::engine::scripting::TargetedScriptEvent {
+                module,
+                generation,
+                event: crate::engine::scripting::ScriptEvent { event: event.to_string(), payload: payload.to_vec() },
+            });
+        }
+        Ok(())
+    }
+
+    /// Like [`send_script_event_to`](Self::send_script_event_to), but readable **now** (later in
+    /// the same frame), like [`send_now`](Self::send_now). Only module `module` receives it (and
+    /// only if it is still loaded at the same reload generation when scripts run); other modules
+    /// and [`script_events`](Self::script_events) never see it. Stays readable until the next
+    /// frame's event update drops it; never delivered twice.
+    pub fn send_script_event_to_now(
+        &mut self,
+        module: crate::engine::scripting::ModuleId,
+        event: &str,
+        payload: &[u8],
+    ) -> Result<(), crate::engine::scripting::ScriptEventError> {
+        self.scripting.check_event(event, payload.len())?;
+        if let Some(generation) = self.scripting.module_generation(module) {
+            self.events.get_mut::<crate::engine::scripting::TargetedScriptEvent>().extend_readable(std::iter::once(
+                crate::engine::scripting::TargetedScriptEvent {
+                    module,
+                    generation,
+                    event: crate::engine::scripting::ScriptEvent { event: event.to_string(), payload: payload.to_vec() },
+                },
+            ));
+        }
         Ok(())
     }
 
@@ -505,9 +533,33 @@ impl Schedule {
     }
 
     /// Add a parallel system with its declared access.
+    ///
+    /// If `access` already carries a name from [`Access::named`], it must match `name` (in debug
+    /// builds a mismatch panics; in release builds it logs a warning and keeps the access name).
     pub fn add_par(&mut self, stage: Stage, mut access: Access, system: ParSystem, name: &'static str) -> SystemEntry<'_> {
+        if let Some(existing) = access.name()
+            && existing != name
+        {
+            debug_assert_eq!(existing, name, "Schedule::add_par: access name `{existing}` differs from registration name `{name}`");
+            log::warn!("Schedule::add_par: access name `{existing}` differs from registration name `{name}`; keeping `{existing}`");
+        }
         access.set_default_name(name);
         let name = access.name_or(name);
+        self.push(stage, Entry::Par { access, f: system }, name)
+    }
+
+    /// Add a parallel system whose `default_name` is only a fallback (for example the closure's
+    /// type name from `Engine::add_par_system`), so an [`Access::named`] value overrides it
+    /// without warning.
+    pub(crate) fn add_par_default(
+        &mut self,
+        stage: Stage,
+        mut access: Access,
+        system: ParSystem,
+        default_name: &'static str,
+    ) -> SystemEntry<'_> {
+        access.set_default_name(default_name);
+        let name = access.name_or(default_name);
         self.push(stage, Entry::Par { access, f: system }, name)
     }
 
@@ -897,5 +949,20 @@ mod tests {
         s.add_par(Stage::PostUpdate, Access::new().write::<A>(), Box::new(|_| {}), "p");
         assert_eq!(s.batches(Stage::PostUpdate).len(), 1);
         assert_eq!(s.batches(Stage::Update).len(), 1);
+    }
+
+    #[test]
+    fn add_par_accepts_matching_access_name() {
+        let mut s = Schedule::new();
+        s.add_par(Stage::Update, Access::new().named("mover").write::<A>(), Box::new(|_| {}), "mover");
+        assert_eq!(s.system_names(Stage::Update), vec!["mover"]);
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "differs from registration name")]
+    fn add_par_rejects_mismatched_access_name_in_debug() {
+        let mut s = Schedule::new();
+        s.add_par(Stage::Update, Access::new().named("velocity").write::<A>(), Box::new(|_| {}), "velocity_system");
     }
 }
