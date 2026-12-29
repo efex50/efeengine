@@ -118,12 +118,12 @@ A tagged system that no `register_systems!` lists is a compile error. A dedicate
 
 | Type (in `transport`) | Server / client | Notes |
 |---|---|---|
-| `websocket::WebSocketServer::bind(addr, cfg)` / `WebSocketClient::connect(url)` | native / native and browser | feature `websocket`; the only one for browsers; no TLS (an `https` page needs a TLS proxy and `wss://`) |
+| `websocket::WebSocketServer::bind(addr, cfg)` / `WebSocketClient::connect(url)` | native (`ws://`) / native and browser (`ws://`, `wss://`) | feature `websocket` (enables `websocket-tls` natively via `rustls` + `ring` + `webpki-roots`); the only one for browsers; an `https` page needs a TLS proxy and `wss://`, which native clients also connect to (`WebSocketConfig::extra_root_certs` trusts extra CA certificates for self-hosted servers) |
 | `udp::UdpTransport::listen(addr, cfg)` / `connect(addr, cfg)` | native | loses packets, as expected |
 | `tcp::TcpServer::listen(addr)` / `TcpClient::connect(addr)` | native | everything reliable |
 | `simulated::SimNetwork` | tests | `Conditions { latency, jitter, loss, duplicate, reorder }`, virtual clock: call `advance` |
 
-None is encrypted or authenticated: do not send secrets, and do not treat a `PeerId` as identity.
+`wss://` encrypts and authenticates the server (certificate and host name verification stay on). Plain `ws://`, UDP and TCP are neither encrypted nor authenticated: do not send secrets over them, and do not treat a `PeerId` as identity.
 
 ## Session state
 

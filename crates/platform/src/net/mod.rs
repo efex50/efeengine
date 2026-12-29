@@ -64,15 +64,27 @@ pub struct WsConfig {
     pub allowed_origins: Option<Vec<String>>,
     /// A received text frame is `InvalidData` and ends the connection.
     pub binary_only: bool,
+    /// Extra root CA certificates (DER or PEM encoded) trusted in addition to Mozilla's roots
+    /// (`webpki-roots`) for native `wss://` connections. Ignored on `ws://` and in the browser.
+    /// Certificate and host name verification always stay enabled.
+    pub extra_root_certs: Vec<Vec<u8>>,
 }
 
 impl Default for WsConfig {
     fn default() -> Self {
-        Self { max_message: 16 << 20, max_buffered: 8 << 20, timeout: Duration::from_secs(10), allowed_origins: None, binary_only: false }
+        Self {
+            max_message: 16 << 20,
+            max_buffered: 8 << 20,
+            timeout: Duration::from_secs(10),
+            allowed_origins: None,
+            binary_only: false,
+            extra_root_certs: Vec::new(),
+        }
     }
 }
 
-/// Connects to a `ws://` URL (`wss://` too in the browser). Natively needs the `websocket` feature.
+/// Connects to a `ws://` or `wss://` URL. Natively needs the `websocket` feature (and
+/// `websocket-tls` for `wss://`). In the browser both schemes are always available.
 pub fn ws_connect(url: &str) -> Result<Request<Box<dyn WebSocket>>> {
     ws_connect_with(url, WsConfig::default())
 }

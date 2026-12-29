@@ -132,7 +132,11 @@ fn origins_are_checked() {
 
 #[test]
 fn bad_urls() {
-    assert!(matches!(ws_connect("wss://example.com"), Err(e) if e.kind == ErrorKind::Unsupported));
+    #[cfg(not(feature = "websocket-tls"))]
+    assert!(matches!(ws_connect("wss://example.com"), Err(e) if e.kind == ErrorKind::Unsupported && e.message.contains("websocket-tls")));
+    assert!(matches!(ws_connect("https://example.com"), Err(e) if e.kind == ErrorKind::Unsupported));
+    assert!(matches!(ws_connect("ftp://example.com"), Err(e) if e.kind == ErrorKind::Unsupported));
+    assert!(matches!(ws_connect("example.com/ws"), Err(e) if e.kind == ErrorKind::InvalidData));
     let refused = ws_connect("ws://127.0.0.1:1/").unwrap().wait();
     assert!(matches!(refused, Err(e) if e.kind == ErrorKind::Disconnected));
 }

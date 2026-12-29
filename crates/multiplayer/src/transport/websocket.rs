@@ -2,15 +2,17 @@
 //! byte followed by the packet; any other message drops the peer.
 //!
 //! The server is native only and speaks plain `ws://`: no TLS, no compression. The client works
-//! natively and in the browser. A page served over `https:` may only open `wss://` URLs (mixed
-//! content rules), so such a deployment needs an external TLS proxy in front of the server,
-//! which the browser client then connects to. The native client does not speak `wss://`.
+//! natively and in the browser and speaks both `ws://` and `wss://` (natively via `rustls` and
+//! `webpki-roots` when `websocket-tls` is enabled, which `websocket` turns on). A page served over
+//! `https:` may only open `wss://` URLs (mixed content rules), so such a deployment needs an
+//! external TLS proxy in front of the server, which both browser and native clients can connect to.
 //!
 //! Nothing here blocks. Each peer has a bounded outbound queue: when more than
 //! [`WebSocketConfig::max_state_queued`] bytes wait, State and Input packets are dropped; when a
 //! Control packet would exceed [`WebSocketConfig::max_queued`], the peer is disconnected.
 //!
-//! The protocol is neither encrypted nor authenticated; do not send secrets over it.
+//! Plain `ws://` is neither encrypted nor authenticated; use `wss://` in production and do not
+//! treat a `PeerId` as identity.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -45,6 +47,10 @@ pub struct WebSocketConfig {
     /// Server: accepted `Origin` headers, such as `https://game.example`; `None` accepts any.
     /// Clients that send no `Origin` (not browsers) are always accepted.
     pub allowed_origins: Option<Vec<String>>,
+    /// Client (native `wss://`): extra root CA certificates (DER or PEM encoded) trusted in
+    /// addition to Mozilla's roots (`webpki-roots`), e.g. for self-hosted servers and tests.
+    /// Ignored on `ws://` and in the browser. Certificate and host name verification stay on.
+    pub extra_root_certs: Vec<Vec<u8>>,
 }
 
 impl Default for WebSocketConfig {
@@ -57,6 +63,7 @@ impl Default for WebSocketConfig {
             accepts_per_second: 32,
             handshake_timeout: std::time::Duration::from_secs(5),
             allowed_origins: None,
+            extra_root_certs: Vec::new(),
         }
     }
 }
@@ -172,6 +179,7 @@ impl WebSocketClient {
             timeout: config.handshake_timeout,
             allowed_origins: None,
             binary_only: true,
+            extra_root_certs: config.extra_root_certs.clone(),
         };
         let request = net::ws_connect_with(url, socket_config).map_err(|e| TransportError::Io(e.to_string()))?;
         Ok(Self { state: State::Connecting(request), config, events: Events::default() })
@@ -282,6 +290,7 @@ mod server {
                 timeout: config.handshake_timeout,
                 allowed_origins: config.allowed_origins.clone(),
                 binary_only: true,
+                extra_root_certs: Vec::new(),
             };
             let listener = net::ws_listen(addr, socket_config).map_err(|e| TransportError::Io(e.to_string()))?;
             let accepts = f64::from(config.accepts_per_second);
