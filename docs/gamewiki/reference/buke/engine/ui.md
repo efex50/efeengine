@@ -73,4 +73,4 @@ Game UI for scripts and mods. Widgets are `i64` handles (positive, valid only fo
 
 Event `ui.signal`, payload `UiSignal`
 
-A user action on one of the module's own widgets (readable the same frame; the text of a text input is read with ui.get_text).
+A user action on one of the module's widgets (owned, or found by a game script). Delivered only to that module, readable the same frame; the text of a text input is read with ui.get_text.

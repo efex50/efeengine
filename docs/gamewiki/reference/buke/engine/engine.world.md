@@ -11,7 +11,7 @@ Entities and their components. Entity handles are u64 values; a stale or forged 
 - `world.alive(entity: Entity) -> bool`
   1 if `entity` exists (spawned and not despawned), else 0.
 - `world.changed(entity: Entity, component: int, since: int) -> int`
-  1 if component `component` of `entity` was added or changed after tick `since` (from `engine.world.tick`), 0 if not. A component whose type does not track changes always reports 1. Buffered writes are applied after the stage, so a module's own writes show up as changed on the next frame. Negative status: -1 stale entity, -2 component missing, -3 unknown component id.
+  1 if component `component` of `entity` was added or changed at or after tick `since` (from `engine.world.tick`), 0 if not. Because the check is inclusive, storing `engine.world.tick()` and passing it next frame reports the frame's own writes and later writes of other systems; a change made earlier in the same tick may be reported a second time. A component whose type does not track changes always reports 1. Buffered writes are applied at the end of the script system with this tick, so a module's own writes show up as changed on the next frame. Negative status: -1 stale entity, -2 component missing, -3 unknown component id.
 - `world.component_id(name: str) -> int`
   The id of the component named `name` (`Transform`, `Velocity`, ...), or -1 if there is no such component. The same ids are in the API index.
 - `world.despawn(entity: Entity) -> int`
@@ -37,4 +37,4 @@ Entities and their components. Entity handles are u64 values; a stale or forged 
 - `world.spawn() -> Entity`
   Take a new empty entity from the calling module's pre-reserved pool and return its handle; it is valid at once and comes alive when the frame's commands apply (add components with insert). When the pool is empty (more spawns in one frame than reserved; the pool grows for the next frame) the null handle 0 is returned, which every function treats as a stale entity.
 - `world.tick() -> int`
-  The current change tick (the script system's tick this frame). Store it and pass it to `changed` next frame.
+  The current change tick (the script system's tick this frame). Store it and pass it to `changed` next frame. Because `changed` is inclusive (at or after `since`), writes in this tick and later ones are reported; a change made earlier in the same tick may be reported a second time.

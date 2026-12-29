@@ -157,7 +157,7 @@ Payload of audio.finished: a script voice ended.
 
 struct
 
-Payload of ui.signal: what the user did to one of the module's widgets.
+Payload of ui.signal: what the user did to one of the module's widgets (owned, or found by a game script).
 
 - `widget: i64`: The widget handle.
 - `kind: u32`: 1 click, 2 changed, 3 submit, 4 focus gained, 5 focus lost, 6 hover enter, 7 hover leave.
@@ -168,5 +168,13 @@ Payload of ui.signal: what the user did to one of the module's widgets.
 struct
 
 Payload of video.finished: a non-looping video player reached the end.
+
+- `player: i64`: The player handle returned by video.play.
+
+## VideoSkipped
+
+struct
+
+Payload of video.skipped: a video player was skipped and stopped.
 
 - `player: i64`: The player handle returned by video.play.

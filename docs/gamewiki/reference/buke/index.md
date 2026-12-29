@@ -10,7 +10,7 @@ What a script or mod can call when the game installs the audio, UI, video and sh
 
 | Page | Contents |
 |---|---|
-| [audio](engine/audio.md) | `clear_bus_effect`, `fade`, `pause`, `pause_tag`, `play`, `play_tagged`, `resume`, `resume_tag`, `set_bus_lowpass`, `set_bus_reverb`, `set_bus_volume`, `set_looping`, `set_pan`, `set_position`, `set_tag_volume`, `set_volume`, `stop`, `stop_tag` |
+| [audio](engine/audio.md) | `clear_bus_effect`, `fade`, `pause`, `pause_tag`, `play`, `play_tagged`, `resume`, `resume_tag`, `set_bus_lowpass`, `set_bus_reverb`, `set_bus_volume`, `set_looping`, `set_pan`, `set_position`, `set_position_3d`, `set_tag_volume`, `set_volume`, `stop`, `stop_tag` |
 | [engine.events](engine/engine.events.md) | `count`, `read`, `send` |
 | [engine.input](engine/engine.input.md) | `key_down`, `key_pressed`, `key_released`, `mouse_down`, `mouse_x`, `mouse_y` |
 | [engine.log](engine/engine.log.md) | `error`, `info`, `warn` |
@@ -23,7 +23,7 @@ What a script or mod can call when the game installs the audio, UI, video and sh
 | [engine.world](engine/engine.world.md) | `alive`, `changed`, `component_id`, `despawn`, `get`, `has`, `insert`, `query`, `remove`, `set`, `spawn`, `tick` |
 | [ui](engine/ui.md) | `add_class`, `button`, `checkbox`, `checked`, `column`, `find`, `get_text`, `image`, `layer`, `node_count`, `remove`, `remove_class`, `row`, `set_background`, `set_checked`, `set_class`, `set_enabled`, `set_font_size`, `set_gap`, `set_hover_signals`, `set_key`, `set_padding`, `set_size`, `set_text`, `set_text_color`, `set_value`, `set_visible`, `slider`, `text`, `text_input`, `value` |
 | [video](engine/video.md) | `pause`, `play`, `resume`, `seek`, `skip`, `stop`, `texture` |
-| [components and structs](engine/types.md) | `Camera`, `EditorId`, `GlobalTransform`, `GlobalTransform3D`, `MeshHandle`, `Parent`, `Sprite`, `TextureHandle`, `Transform`, `Transform3D`, `Velocity`, `Visibility`, `AudioFinished`, `UiSignal`, `VideoFinished` |
+| [components and structs](engine/types.md) | `Camera`, `EditorId`, `GlobalTransform`, `GlobalTransform3D`, `MeshHandle`, `Parent`, `Sprite`, `TextureHandle`, `Transform`, `Transform3D`, `Velocity`, `Visibility`, `AudioFinished`, `UiSignal`, `VideoFinished`, `VideoSkipped` |
 
 ## Standalone programs (`efescript run`)
 
