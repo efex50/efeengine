@@ -3,10 +3,12 @@
 `import physics3d`. Needs `efeengine_physics3d::Physics3DPlugin` on the game. It is a top-level
 namespace, not part of `engine`.
 
-Mutating calls are checked right away and queued; the engine applies them in `(module, call order)`
-order before the next physics sync, so entities spawned with `world.spawn()` in the same frame
-already exist. Queries answer immediately against the last synced/stepped world (outside `Update`'s
-script stage, for example inside `init()`, they return status `6` / `STATUS_UNAVAILABLE`).
+Units are metres, kilograms and seconds, +Y up. The entity needs a `Transform3D` with a scale.
+
+- Calls that change something return a status at once (`0` is ok) and take effect at the start of
+  the next frame, in call order. You can use them on an entity that you spawned a line before.
+- Queries answer at once, with the state after the last physics step. In `init()` there is no
+  physics to ask yet: they return status `6`.
 
 ## A falling box
 
@@ -143,7 +145,6 @@ func frame(dt: float):
 - A game script has no op or query caps and may change gravity. A mod needs `"physics3d"` in
   `[permissions].namespaces` (and `"engine.events"` to read physics events).
 - Body kinds: `"dynamic"`, `"fixed"`, `"kinematic"`, `"kinematic_velocity"`.
-- Values are `Vec3` directly (Büke uses the canonical `BukeVec3` wire layout under the hood).
 - Rust game systems in `Stage::Update` should not access or remove `Physics3D` at orders
   `order::SCRIPTS - 1` through `order::SCRIPTS + 1` (the lending window); all other orders and
   stages keep normal access.

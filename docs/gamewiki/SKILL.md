@@ -27,7 +27,7 @@ gamewiki/
     media/     audio, video
     scripting/ run scripts, give them an API, load mods
     online/    storage, platform, multiplayer
-  buke/        world, frame, events, audio, ui, video, shader, mods, std, recipes
+  buke/        world, frame, events, physics3d, audio, ui, video, shader, mods, std, recipes
   reference/   every public item; generated, search it
 ```
 

@@ -12,8 +12,9 @@ Opt-in 3D physics plugin for `efeengine` built on `rapier3d` `0.36.1`.
 | [components](components.md) | `Collider3D`, `ColliderShape3D`, `CollisionGroups3D`, `LockedAxes3D`, `MassProps3D`, `RigidBody3D`, `RigidBodyType3D` |
 | [error](error.md) | `Physics3DError` |
 | [events](events.md) | `CollisionEvent3D`, `SensorEvent3D` |
-| [plugin](plugin.md) | `Physics3DPlugin`, `STEP_SYSTEM`, `SYNC_SYSTEM` |
+| [plugin](plugin.md) | `CHARACTER_STEP_SYSTEM`, `Physics3DPlugin`, `SCRIPT_BEGIN_SYSTEM`, `SCRIPT_END_SYSTEM`, `SCRIPT_PUMP_SYSTEM`, `STEP_SYSTEM`, `SYNC_SYSTEM` |
 | [query](query.md) | `PointProjection3D`, `QueryFilter3D`, `RayHit3D`, `ShapeCastHit3D` |
+| [scripting](scripting.md) | `BUKE_VEC3_STRUCT`, `COLLISION_STARTED_STRUCT`, `COLLISION_STOPPED_STRUCT`, `EV_COLLISION_STARTED`, `EV_COLLISION_STOPPED`, `EV_SENSOR_ENTERED`, `EV_SENSOR_EXITED`, `MAX_MOD_OPS_PER_FRAME`, `MAX_MOD_QUERIES_PER_FRAME`, `MAX_OVERLAP_RESULTS`, `NS`, `OWNER`, `Physics3DScripts`, `RAY_HIT_STRUCT`, `SENSOR_ENTERED_STRUCT`, `SENSOR_EXITED_STRUCT`, `STATUS_BAD_ARG`, `STATUS_BAD_ENTITY`, `STATUS_DENIED`, `STATUS_LIMIT`, `STATUS_NOT_GROUNDED`, `STATUS_OK`, `STATUS_UNAVAILABLE`, `Violation` |
 | [world](world.md) | `Physics3D`, `Physics3DConfig` |
 
 Re-exported from other crates:

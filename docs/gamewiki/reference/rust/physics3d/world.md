@@ -22,6 +22,10 @@ custom forces. All other methods use only `efeengine_core`'s math and ECS types.
   Current gravity acceleration vector (m/s^2).
 - `fn set_gravity(&mut self, gravity: Vec3) -> Result<(), Physics3DError>`
   Set gravity acceleration vector (m/s^2). Returns an error if any component is non-finite.
+
+  When the gravity value changes, all sleeping enabled dynamic bodies are woken up so they
+  respond immediately (for example, after flipping gravity). Calling this with the same value
+  leaves sleeping bodies asleep.
 - `fn body_count(&self) -> usize`
   Number of active rigid bodies currently stored in Rapier.
 - `fn collider_count(&self) -> usize`

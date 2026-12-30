@@ -4,7 +4,8 @@
 controller. It is built on Rapier (`rapier3d` 0.36.1) and runs natively, on the web and on headless
 servers.
 
-It is for Rust only: there is no Büke API yet. It is 3D only: there is no 2D version yet.
+Büke scripts and mods reach it through the `physics3d` namespace: see
+[physics3d in Büke](../buke/physics3d.md). There is no 2D version yet.
 
 Add the crate and the plugin:
 
@@ -338,12 +339,10 @@ have no entity, so queries ignore them.
   `with_linear_velocity` for a starting speed.
 - Teleport with `Transform3D`. `set_body_position` moves only the physics side: `Transform3D`
   follows after a later step, and never for a fixed body.
-- **Character controller on the ground: do not add gravity while `grounded`.** A small downward
-  move every step makes the capsule sink slowly into a flat floor, even through it. Move
-  horizontally (`snap_to_ground` keeps it down) and add the fall speed only when it is not
-  grounded.
-- `set_gravity` does not wake sleeping bodies. Call `wake_up(entity)` on the ones that should
-  react.
+- Reset the fall speed of a character to zero while it is `grounded`. Otherwise it keeps growing,
+  and the character drops like a stone when it walks off a ledge.
+- With scripts in the game, `Physics3D` is lent to them while they run: a system in `Update`
+  ordered from `order::SCRIPTS - 1` to `order::SCRIPTS + 1` does not find the resource.
 - Solid events need a dynamic body on one side. A kinematic body against a wall or another
   kinematic body sends nothing. Sensors do see kinematic bodies, but a fixed sensor and a fixed
   collider send nothing.

@@ -376,8 +376,8 @@ Open questions carried from `ui-roadmap.md`: iced maturity on the web and on mob
 
 - [ ] **[S] Physics plugins on [Rapier](https://rapier.rs)**, each in its own crate; no dependency in `crates/core` (guardrails 1 and 4). 3D is done, see [the note](docs/gamewiki/rust/physics3d.md).
   - [x] 3D (`crates/physics3d`, #12): bodies, colliders, step in `FixedUpdate` at `order::PHYSICS`, collision and sensor events, ray and shape casts, a character controller, collider lines as data. Works headless; compiles for the web. `examples/physics3d`, tests, wiki note.
-  - [ ] Fix: the character controller sinks into flat ground (#18).
-  - [ ] A script API for game scripts and mods (Büke), behind a namespace permission (#13).
+  - [x] Fix: the character controller sinks into flat ground (#18).
+  - [x] A script API for game scripts and mods (Büke), behind a namespace permission (#13): `physics3d`, [the note](docs/gamewiki/buke/physics3d.md).
   - [ ] 2D with `rapier2d` in its own crate, with an example. The built-in velocity system (`order::PHYSICS - 1`) must not move the same body a second time (#14).
   - [ ] Joint components (#15).
   - [ ] Continuous forces, impulses at a point, contact data in collision events (#16).

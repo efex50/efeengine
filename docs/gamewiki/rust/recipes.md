@@ -121,8 +121,7 @@ fn walk(physics: &Physics3D, player: &mut Player, me: Entity, position: Vec3, dt
     let forward_is_minus_z = vec3(player.wish.x, 0.0, -player.wish.y);
     let run = (Quat::from_rotation_y(player.yaw) * forward_is_minus_z).normalize_or_zero() * SPEED;
     if player.grounded && player.vertical <= 0.0 {
-        // No gravity on the ground: `snap_to_ground` keeps the feet down, and a small downward
-        // move every step lets the capsule sink into the floor.
+        // On the ground the fall speed stays zero; `snap_to_ground` keeps the feet down.
         player.vertical = if player.jump { JUMP } else { 0.0 };
     } else {
         player.vertical -= GRAVITY * dt;
