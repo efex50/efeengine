@@ -529,6 +529,77 @@ impl<T, const ADDED: bool> Clone for FetchTickFilter<T, ADDED> {
     }
 }
 
+/// Query item returning the [`ComponentTicks`] of `T` for each matching entity
+/// (`None` if `T` is not tracked).
+///
+/// Reads directly from the archetype's tick column without per-entity lookups.
+pub struct Ticks<T>(PhantomData<fn() -> T>);
+
+impl<T: Component> Query for Ticks<T> {
+    type Item<'q> = Option<ComponentTicks>;
+    type Fetch = FetchTicks<T>;
+
+    #[inline(always)]
+    unsafe fn get<'q>(_: &[EntityMeta], fetch: &Self::Fetch, n: usize) -> Self::Item<'q> {
+        fetch.ticks.map(|ticks| {
+            // SAFETY: `n < len`, so the slot is initialized; the shared borrow taken by
+            // `borrow` excludes writers of the tick array.
+            unsafe { ticks.as_ptr().add(n).read() }
+        })
+    }
+}
+
+unsafe impl<T> QueryShared for Ticks<T> {}
+
+#[doc(hidden)]
+pub struct FetchTicks<T> {
+    ticks: Option<NonNull<ComponentTicks>>,
+    _marker: PhantomData<fn() -> T>,
+}
+
+unsafe impl<T: Component> Fetch for FetchTicks<T> {
+    type State = usize;
+
+    fn dangling() -> Self {
+        Self { ticks: None, _marker: PhantomData }
+    }
+
+    fn access(archetype: &Archetype) -> Option<Access> {
+        if archetype.has::<T>() {
+            Some(Access::Read)
+        } else {
+            None
+        }
+    }
+
+    fn borrow(archetype: &Archetype, state: Self::State) {
+        archetype.borrow::<T>(state);
+    }
+
+    fn prepare(archetype: &Archetype) -> Option<Self::State> {
+        archetype.get_state::<T>()
+    }
+
+    fn execute(archetype: &Archetype, state: Self::State, _ticks: QueryTicks) -> Self {
+        Self { ticks: archetype.get_ticks_base(state), _marker: PhantomData }
+    }
+
+    fn release(archetype: &Archetype, state: Self::State) {
+        archetype.release::<T>(state);
+    }
+
+    fn for_each_borrow(mut f: impl FnMut(ComponentId, bool)) {
+        f(ComponentId::of::<T>(), false);
+    }
+}
+
+impl<T> Clone for FetchTicks<T> {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self { ticks: self.ticks, _marker: PhantomData }
+    }
+}
+
 impl<T: Query> Query for Option<T> {
     type Item<'q> = Option<T::Item<'q>>;
 

@@ -16,32 +16,34 @@ natively, on `wasm32`, and on headless dedicated servers.
 src/
 ├── lib.rs            # Lint guards, module declarations, public re-exports, `pub use rapier3d`
 ├── error.rs          # `Physics3DError` (validation, degenerate shapes, missing body)
-├── convert.rs        # Single glam 0.34 <-> glamx (glam 0.33) border + affine/parent helpers
+├── convert.rs        # Single glam 0.34 <-> glamx (glam 0.33) border + affine/parent/bits helpers
 ├── components.rs     # `RigidBody3D`, `RigidBodyType3D`, `LockedAxes3D`, `Collider3D`, `ColliderShape3D`, `CollisionGroups3D`, `MassProps3D`
 ├── events.rs         # `CollisionEvent3D`, `SensorEvent3D`, Rapier `EventCollector` (caches pre-step `is_sensor`)
 ├── shapes.rs         # Shape/scale validation (including heightfield scale overflow) and Rapier `SharedShape` construction
 ├── query.rs          # `QueryFilter3D`, `RayHit3D`, `ShapeCastHit3D`, `PointProjection3D`, query helpers (ignores raw non-ECS colliders)
 ├── character.rs      # `CharacterController3D`, `CharacterMoveResult`, `CharacterCollision3D`, move/stair/headroom logic
-├── warnings.rs       # `WarnKind`, `PhysicsWarnings` (warn once per entity and kind; re-arm after valid)
-├── records.rs        # Internal bookkeeping records (`BodyRecord`, `ColliderRecord`, `ColliderProps`, `InlineShape`, `WatchedAncestor`)
-├── world.rs          # `Physics3D` resource, `Physics3DConfig`, raw Rapier accessors, query/character wrappers
-├── hierarchy.rs      # Targeted lazy `Parent` resolution & cycle breaking matching `core`'s `propagate_transforms` (`e.id()` order)
-├── sync_index.rs     # Rapier builders/validators, descendant propagation, hierarchy/removal index helpers
-├── sync_colliders.rs # Step 5 of sync: create/update dirty colliders without cloning `Collider3D`
-├── sync.rs           # Incremental ECS -> Rapier sync using single `last_sync_tick`, archetype counts, `watched_ancestors`, and `Physics3D::sync`
-├── writeback.rs      # Topological post-step writeback (skips `Fixed`/sleeping bodies, bitwise diff, immutable read before `&mut`)
+├── warnings.rs       # `WarnKind`, `PhysicsWarnings` (warn once per entity and kind, generation-stamped and pruned per sync)
+├── records.rs        # `BodyRecord`, `ColliderRecord`, `ColliderPropsBits`, `ShapeIdentity`, `ColliderErrorCache`, `SyncScratch`, `EntityTable`
+├── hierarchy.rs      # Reusable targeted `Parent` resolution, cycle breaking (`e.id()` order), and `relative_affine_to_ancestor`
+├── world.rs          # `Physics3D` resource, `Physics3DConfig`, `teleported_bodies`, `quarantined_bodies`/`quarantined_colliders`, Rapier 0.36.1 quarantine workaround, raw Rapier accessors, query/character wrappers
+├── sync_colliders.rs # Rapier collider builders/validators, root fast-path and parented collider reconciliation, Rapier 0.36.1 reshape workaround
+├── sync.rs           # Level-triggered ECS -> Rapier reconciliation (`Ticks<T>`, generation sweep, root fast path, reusable scratch, `Physics3D::sync`)
+├── sync_tests/       # (`#[cfg(test)]`) `mod.rs` (shared helpers), `fuzz.rs` (seeded differential fuzzer with `PHYSICS3D_SYNC_SEEDS` / `PHYSICS3D_SYNC_SEED_OFFSET` / `PHYSICS3D_SYNC_PROFILE`), `regressions.rs` (internal & regression tests)
+├── writeback.rs      # Post-step writeback (`teleported_bodies` -> `PreviousTransform3D::valid = false`, `islands.active_bodies()`, topological parented writeback; reuses `sync`'s hierarchy when `parent_cycle` is set)
 ├── debug_draw.rs     # (`debug-draw`) Wireframe line extraction via Rapier's `DebugRenderPipeline`
 └── plugin.rs         # `Physics3DPlugin` (tracks `Parent`), `SYNC_SYSTEM` (`PreUpdate`), `STEP_SYSTEM` (`FixedUpdate` at `order::PHYSICS`)
 ```
 
-Imports flow strictly downward (`error` → `convert` → `components` → `events`/`shapes` → `query` → `character` → `warnings` → `records` → `world` → `hierarchy` → `sync_index` → `sync_colliders` → `sync` / `writeback` / `debug_draw` → `plugin` → `lib`).
+Imports flow strictly downward (`error` → `convert` → `components` → `events`/`shapes` → `query` → `character` → `warnings` → `records` → `hierarchy` → `world` → `sync_colliders` → `sync` / `writeback` / `debug_draw` → `plugin` → `lib`).
 
 ## Tests
 
+- `src/sync_tests/` — `fuzz.rs` runs the seeded randomized differential test (comparing a long-lived `Physics3D` against a fresh `Physics3D` synced from the same `World` with zero leftovers, configurable via `PHYSICS3D_SYNC_SEEDS`, `PHYSICS3D_SYNC_SEED_OFFSET`, and `PHYSICS3D_SYNC_PROFILE`), warning latch cleanup for departed ancestors and `ColliderPose` errors, same-tick `world_mut()` edits and in-place heightfield edits, `EntityTable` generation reuse, detached-collider pose invalidation, pending `KinematicPositionBased` pose flushing on body-type change, cyclic `Parent` stability with lower-id collider-only nodes, invalid `Transform3D` recovery to pre-error bits, and sleeping `KinematicPositionBased` moves.
 - `tests/physics3d.rs` — box stacking, stairs/slopes/walls/sliding, crouch headroom, optional body pushing, rays/shape/point queries & filters, same-frame `PreUpdate` visibility, CCD anti-tunneling, sensors & collision events once per transition, despawn/removal/shape-change cleanup, parent conversion & compound colliders & teleports, all shapes & heightfield orientation, invalid inputs never panic, bit-identical determinism, kinematic sensor triggers & parent cycles.
 - `tests/lifecycle.rs` — respawned entity IDs, game-edit teleports keeping velocity, collider/body edits keeping motion, hostile values, and ignored `idle_cost` benchmark (5000 static colliders).
 - `tests/events_and_lifecycle.rs` — sensor `Exited` role preservation on despawn/removal/toggle, `last_*_events` clearing on 0-step frames and invalid `dt`, `set_body_position` query visibility, raw Rapier colliders ignored by ECS queries, warn-once/re-arm deduplication.
-- `tests/transforms_and_sync.rs` — parented simulated body writeback ordering, `-0.0` vs `+0.0` handling, scaled compound child offsets & parent scale on owned colliders, `can_sleep` runtime toggling, idle large heightfields without cloning, sleeping/stationary bodies not stamping `Changed<Transform3D>`, single sync tick & deferred collider edits & exact `Pose::IDENTITY` attachment, `Parent` cycle breaking matching `core`, heightfield `height * scale.y` overflow rejection.
+- `tests/transforms_and_sync.rs` — parented simulated body writeback ordering, `-0.0` vs `+0.0` handling, scaled compound child offsets & parent scale on owned colliders, `can_sleep` runtime toggling, idle large heightfields without cloning, sleeping/stationary bodies not stamping `Changed<Transform3D>`, single shape rebuild across `PreUpdate`/`FixedUpdate`/manual `sync`, deferred collider edits & exact `Pose::IDENTITY` attachment, `Parent` cycle breaking matching `core`, heightfield `height * scale.y` overflow rejection.
+- `tests/sync_regressions.rs` — regressions for review Findings 1–10 (body moves/rescales with compound children & child bodies, add/remove/recreate `RigidBody3D` attachment, `Collider3D`-only and skipped-physics ancestors, manual `sync` handle/velocity preservation, `Parent::default()` and same-sync cancellations, `ColliderPose` recovery & invalid update keeping move, root `Transform3D` removal, writeback across non-body intermediates & invalid parented bodies, `set_body_position` snapping `PreviousTransform3D`, root ancestor warning cleanup) plus Rapier sleeping-body wake tests (including floor reshape).
 - `tests/character.rs` — step-height cap, narrow curbs, steep narrow ridges, dynamic crate exclusion, walkable slopes, jump/mid-air protection, sloped ceiling no-slide, no phantom overhead impulse pushing, side walls & low ceilings, `dt == 0.0` impulse finiteness, non-`+Y` `up`, `can_stand` at `2 * radius`, sensors always excluded.
-- `tests/perf.rs` — non-physics ancestor move/reparent/despawn correctness and ignored benchmarks (5000 sleeping dynamic bodies, 20000 non-physics `Transform3D` entities).
+- `tests/perf.rs` — non-physics ancestor move/reparent/despawn correctness and ignored benchmarks (5000 sleeping dynamic bodies, 20000 non-physics `Transform3D` entities with vs without plugin).
 - `tests/debug_draw.rs` — (`debug-draw`) wireframe line extraction check.

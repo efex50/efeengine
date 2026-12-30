@@ -656,3 +656,15 @@ mod derive {
         assert_eq!(ticks(&world, b).changed, t(3));
     }
 }
+
+#[test]
+fn query_ticks_matches_component_ticks() {
+    let mut world = World::new();
+    world.track_changes::<i32>();
+    let a = world.spawn((1_i32, 2.0_f32));
+    world.increment_change_tick();
+    *world.get::<&mut i32>(a).unwrap() = 3;
+    let expected = world.component_ticks(a, ComponentId::of::<i32>()).unwrap();
+    let rows: Vec<_> = world.query::<(Entity, Ticks<i32>, Ticks<f32>)>().iter().collect();
+    assert_eq!(rows, vec![(a, expected, None)]);
+}

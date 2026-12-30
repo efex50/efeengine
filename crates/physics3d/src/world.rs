@@ -3,7 +3,6 @@
 
 use std::collections::{HashMap, HashSet};
 
-use efeengine_core::ecs::Tick;
 use efeengine_core::hecs::Entity;
 use efeengine_core::math::{Quat, Vec3};
 use rapier3d::dynamics::{
@@ -17,11 +16,12 @@ use crate::components::ColliderShape3D;
 use crate::convert::{normalize_quat, pose_to_rapier, validate_vec3, vec3_from_rapier, vec3_to_rapier};
 use crate::error::Physics3DError;
 use crate::events::{ColliderEntityMap, CollisionEvent3D, EventCollector, SensorEvent3D};
+use crate::hierarchy::LocalHierarchy;
 use crate::query::{
     PointProjection3D, QueryFilter3D, RayHit3D, ShapeCastHit3D, cast_ray, cast_ray_all, cast_shape, intersect_point, intersect_shape,
     project_point, with_query_pipeline,
 };
-use crate::records::{BodyRecord, ColliderRecord, WatchedAncestor};
+use crate::records::{BodyRecord, ColliderRecord, EntityTable, SyncScratch};
 use crate::warnings::PhysicsWarnings;
 
 /// World-level configuration passed to [`Physics3DPlugin`](crate::Physics3DPlugin) or [`Physics3D::new`].
@@ -55,35 +55,33 @@ pub struct Physics3D {
     pub(crate) multibody_joints: MultibodyJointSet,
     pub(crate) soft_bodies: SoftBodySet,
     pub(crate) ccd_solver: CCDSolver,
-    pub(crate) body_records: HashMap<Entity, BodyRecord>,
-    pub(crate) collider_records: HashMap<Entity, ColliderRecord>,
+    pub(crate) body_records: EntityTable<BodyRecord>,
+    pub(crate) collider_records: EntityTable<ColliderRecord>,
     /// Retains removed collider handles (and pre-step `is_sensor` flags) until after the next
     /// `step_raw` so removal `Stopped`/`Exited` events still resolve both entities and roles.
     pub(crate) collider_entities: ColliderEntityMap,
     pub(crate) last_collisions: Vec<CollisionEvent3D>,
     pub(crate) last_sensors: Vec<SensorEvent3D>,
     pub(crate) warnings: PhysicsWarnings,
-    /// Single sync tick shared across `PreUpdate`, `FixedUpdate`, and manual `sync` calls.
-    pub(crate) last_sync_tick: Option<Tick>,
-    /// Entities with `RigidBody3D` currently skipped due to invalid input (`entity -> has_transform`).
-    pub(crate) skipped_bodies: HashMap<Entity, bool>,
-    /// Entities with `Collider3D` currently skipped due to invalid input (`entity -> has_transform`).
-    pub(crate) skipped_colliders: HashMap<Entity, bool>,
-    /// Entities with `RigidBody3D` and a `Parent` component (valid or skipped).
-    pub(crate) parented_bodies: HashSet<Entity>,
-    /// Entities with `Collider3D` and a `Parent` component (valid or skipped).
-    pub(crate) parented_colliders: HashSet<Entity>,
-    /// Parent entity -> direct child entities carrying physics components (empty in flat worlds).
-    pub(crate) physics_children: HashMap<Entity, Vec<Entity>>,
-    /// Direct parent recorded for each entity in `parented_bodies ∪ parented_colliders`.
-    pub(crate) entity_parent: HashMap<Entity, Entity>,
-    /// Non-physics (or pending/missing) ancestors reached from `parented_bodies ∪ parented_colliders`.
-    pub(crate) watched_ancestors: HashMap<Entity, WatchedAncestor>,
-    /// Colliders whose `Collider3D` edit was deferred while their entity's transform/body was invalid.
-    pub(crate) pending_collider_updates: HashSet<Entity>,
-    /// Cached counts for O(num_archetypes) removal detection without scanning all entities.
-    pub(crate) body_with_transform_count: usize,
-    pub(crate) collider_with_transform_count: usize,
+    /// Monotonic generation counter bumped on every sync pass for unvisited-record sweeping.
+    pub(crate) sync_gen: u64,
+    /// Whether any live rigid body had a valid `Parent` link during the most recent sync pass.
+    pub(crate) has_parented_bodies: bool,
+    /// Bodies moved directly via [`set_body_position`](Self::set_body_position); `write_back_transforms`
+    /// clears `PreviousTransform3D::valid` on them so `capture_previous_transforms_3d` cannot defeat
+    /// a teleport snapshot.
+    pub(crate) teleported_bodies: HashSet<Entity>,
+    /// Bodies disabled by Rapier's NaN quarantine during [`step_raw`](Self::step_raw). Re-enabled
+    /// on a subsequent ECS move, body-type change, pending-pose flush, repair, or direct pose
+    /// setter, without overriding bodies a game manually disabled through `bodies_mut()`.
+    pub(crate) quarantined_bodies: HashSet<RigidBodyHandle>,
+    /// Colliders disabled by Rapier's NaN quarantine during [`step_raw`](Self::step_raw). Re-enabled
+    /// on a subsequent parent, pose, or shape update.
+    pub(crate) quarantined_colliders: HashSet<ColliderHandle>,
+    /// Reusable per-pass `Parent` hierarchy memo (kept between passes to avoid allocations).
+    pub(crate) hier: LocalHierarchy,
+    /// Reusable per-pass scratch buffers (kept between passes to avoid allocations).
+    pub(crate) scratch: SyncScratch,
     #[cfg(feature = "debug-draw")]
     pub(crate) debug_pipeline: rapier3d::pipeline::DebugRenderPipeline,
 }
@@ -116,23 +114,19 @@ impl Physics3D {
             multibody_joints: MultibodyJointSet::new(),
             soft_bodies: SoftBodySet::new(),
             ccd_solver: CCDSolver::new(),
-            body_records: HashMap::new(),
-            collider_records: HashMap::new(),
+            body_records: EntityTable::default(),
+            collider_records: EntityTable::default(),
             collider_entities: HashMap::new(),
             last_collisions: Vec::new(),
             last_sensors: Vec::new(),
             warnings: PhysicsWarnings::default(),
-            last_sync_tick: None,
-            skipped_bodies: HashMap::new(),
-            skipped_colliders: HashMap::new(),
-            parented_bodies: HashSet::new(),
-            parented_colliders: HashSet::new(),
-            physics_children: HashMap::new(),
-            entity_parent: HashMap::new(),
-            watched_ancestors: HashMap::new(),
-            pending_collider_updates: HashSet::new(),
-            body_with_transform_count: 0,
-            collider_with_transform_count: 0,
+            sync_gen: 0,
+            has_parented_bodies: false,
+            teleported_bodies: HashSet::new(),
+            quarantined_bodies: HashSet::new(),
+            quarantined_colliders: HashSet::new(),
+            hier: LocalHierarchy::default(),
+            scratch: SyncScratch::default(),
             #[cfg(feature = "debug-draw")]
             debug_pipeline: rapier3d::pipeline::DebugRenderPipeline::default(),
         }
@@ -224,6 +218,47 @@ impl Physics3D {
             &collector,
         );
         let (collisions, sensors) = collector.into_events();
+        if !self.pipeline.quarantine().is_empty() {
+            for &h in self.pipeline.quarantine().bodies() {
+                if self.quarantined_bodies.insert(h) {
+                    efeengine_core::prelude::global_warn(
+                        "Physics3D quarantined a rigid body after non-finite simulation state; it stays disabled until moved, changed, or repaired",
+                    );
+                }
+            }
+            for &h in self.pipeline.quarantine().colliders() {
+                if self.quarantined_colliders.insert(h) {
+                    efeengine_core::prelude::global_warn(
+                        "Physics3D quarantined a collider after non-finite simulation state; it stays disabled until moved, reparented, or reshaped",
+                    );
+                }
+            }
+            // Workaround for rapier3d 0.36.1 (`staged_island_solver/worker.rs:975`): the solver
+            // writes non-finite velocities back to `KinematicPositionBased` bodies sharing an
+            // island with an exploding body while leaving `next_position` finite, so
+            // `Quarantine::apply_end_step` misses them. Without clearing those velocities here,
+            // the next `bodies.get_mut` triggers `detect_user_changes` and permanently disables
+            // the innocent kinematic body.
+            let mut poisoned_kinematics = Vec::new();
+            for h in self.islands.active_bodies() {
+                if let Some(rb) = self.bodies.get(h)
+                    && rb.body_type() == rapier3d::dynamics::RigidBodyType::KinematicPositionBased
+                    && (!rb.linvel().is_finite() || !rb.angvel().is_finite())
+                {
+                    poisoned_kinematics.push(h);
+                }
+            }
+            for h in poisoned_kinematics {
+                if let Some(rb) = self.bodies.get_mut(h) {
+                    // `set_linvel`/`set_angvel` are no-ops for `KinematicPositionBased` in
+                    // rapier3d 0.36.1 (`rigid_body.rs:1030`), whereas toggling through `Fixed`
+                    // executes `self.vels = RigidBodyVelocity::zero()` (`rigid_body.rs:328`)
+                    // without touching `position`, `next_position`, or sleep state.
+                    rb.set_body_type(rapier3d::dynamics::RigidBodyType::Fixed, false);
+                    rb.set_body_type(rapier3d::dynamics::RigidBodyType::KinematicPositionBased, false);
+                }
+            }
+        }
         // Now that removal and sensor-toggle events have been resolved against pre-step flags,
         // drop handles that no longer exist in Rapier and refresh cached `is_sensor` flags.
         self.collider_entities.retain(|h, entry| match self.colliders.get(*h) {
@@ -300,8 +335,12 @@ impl Physics3D {
         let rot = normalize_quat(rotation)?;
         let handle = self.body_records.get(&entity).map(|r| r.handle).ok_or(Physics3DError::MissingBody(entity))?;
         let pose = pose_to_rapier(pos, rot);
+        let revive = self.quarantined_bodies.remove(&handle);
         let attached = {
             let rb = self.bodies.get_mut(handle).ok_or(Physics3DError::MissingBody(entity))?;
+            if revive && !rb.is_enabled() {
+                rb.set_enabled(true);
+            }
             rb.set_position(pose, wake_up);
             rb.colliders().to_vec()
         };
@@ -314,16 +353,36 @@ impl Physics3D {
                 self.broad_phase.set_aabb(&self.integration_parameters, ch, aabb);
             }
         }
+        if let Some(rec) = self.body_records.get_mut(&entity) {
+            rec.pending_kinematic_pose = false;
+        }
+        self.teleported_bodies.insert(entity);
         Ok(())
     }
 
     /// Set the target world-space pose for a position-based kinematic rigid body.
+    ///
+    /// Records the pending target on the body's sync record so a subsequent body-type change before
+    /// stepping flushes it instead of dropping it, and re-enables the body if Rapier's NaN
+    /// quarantine had disabled it. Like [`set_body_position`](Self::set_body_position), this does
+    /// not update `Transform3D` until post-step writeback (`Fixed` bodies keep their old
+    /// `Transform3D` if converted before stepping).
     pub fn set_next_kinematic_position(&mut self, entity: Entity, position: Vec3, rotation: Quat) -> Result<(), Physics3DError> {
         let pos = validate_vec3(position, "kinematic.position")?;
         let rot = normalize_quat(rotation)?;
         let handle = self.body_records.get(&entity).map(|r| r.handle).ok_or(Physics3DError::MissingBody(entity))?;
-        let rb = self.bodies.get_mut(handle).ok_or(Physics3DError::MissingBody(entity))?;
-        rb.set_next_kinematic_position(pose_to_rapier(pos, rot));
+        let revive = self.quarantined_bodies.remove(&handle);
+        let is_kinematic_pos = {
+            let rb = self.bodies.get_mut(handle).ok_or(Physics3DError::MissingBody(entity))?;
+            if revive && !rb.is_enabled() {
+                rb.set_enabled(true);
+            }
+            rb.set_next_kinematic_position(pose_to_rapier(pos, rot));
+            rb.body_type() == rapier3d::dynamics::RigidBodyType::KinematicPositionBased
+        };
+        if is_kinematic_pos && let Some(rec) = self.body_records.get_mut(&entity) {
+            rec.pending_kinematic_pose = true;
+        }
         Ok(())
     }
 
