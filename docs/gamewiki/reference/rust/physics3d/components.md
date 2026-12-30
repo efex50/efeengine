@@ -24,6 +24,8 @@ Without any ancestor body, it becomes a standalone static collider.
 - `sensor: bool`: Sensors generate `SensorEvent3D` events without physical response.
 - `collision_groups: CollisionGroups3D`: Group membership and interaction mask.
 - `events: bool`: Emit `CollisionEvent3D` / `SensorEvent3D` events for this collider (enabled by default).
+- `impact_events: bool`: Emit `Impact3D` events when this solid collider hits another solid collider (disabled by default; zero cost when off).
+- `impact_threshold: f32`: Minimum contact impulse magnitude (N*s, finite and `>= 0.0`) required to emit an `Impact3D` event when `impact_events` is enabled (default `0.0`).
 
 **Methods**
 
@@ -57,6 +59,11 @@ Without any ancestor body, it becomes a standalone static collider.
   Set collision groups.
 - `fn with_events(mut self, events: bool) -> Self`
   Enable or disable collision/sensor event generation for this collider.
+- `fn with_impact_events(mut self, impact_events: bool) -> Self`
+  Enable or disable opt-in `Impact3D` events for this collider (default `false`).
+- `fn with_impact_threshold(mut self, threshold: f32) -> Self`
+  Set the minimum contact impulse magnitude (N*s, finite and `>= 0.0`) required for
+  `Impact3D` events (default `0.0`).
 
 Implements `ComponentInfo`.
 

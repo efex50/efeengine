@@ -11,6 +11,7 @@ use rapier3d::math::Pose;
 use rapier3d::pipeline::ActiveEvents;
 
 use crate::components::{Collider3D, CollisionGroups3D, MassProps3D};
+use crate::contacts::{remove_collider_impact, sync_collider_impact};
 use crate::convert::{
     affine_bits, affine_to_pose_scale, pose_to_rapier, transform_pose_bits, transform_scale_bits, transform_to_local_affine,
     validate_non_negative,
@@ -37,9 +38,21 @@ pub(crate) fn collider_active_types(sensor: bool) -> ActiveCollisionTypes {
     }
 }
 
+fn active_events_for(spec: &Collider3D) -> ActiveEvents {
+    let mut flags = ActiveEvents::empty();
+    if spec.events {
+        flags |= ActiveEvents::COLLISION_EVENTS;
+    }
+    if spec.impact_events && !spec.sensor {
+        flags |= ActiveEvents::CONTACT_FORCE_EVENTS;
+    }
+    flags
+}
+
 pub(crate) fn validate_collider(spec: &Collider3D) -> Result<(), Physics3DError> {
     validate_non_negative(spec.friction, "Collider3D.friction")?;
     validate_non_negative(spec.restitution, "Collider3D.restitution")?;
+    validate_non_negative(spec.impact_threshold, "Collider3D.impact_threshold")?;
     match spec.mass_props {
         MassProps3D::Density(d) => {
             validate_non_negative(d, "Collider3D.density")?;
@@ -61,7 +74,8 @@ pub(crate) fn build_collider(spec: &Collider3D, scale: Vec3, pose: Pose) -> Resu
         .sensor(spec.sensor)
         .collision_groups(to_rapier_groups(spec.collision_groups))
         .active_collision_types(collider_active_types(spec.sensor))
-        .active_events(if spec.events { ActiveEvents::COLLISION_EVENTS } else { ActiveEvents::empty() });
+        .active_events(active_events_for(spec))
+        .contact_force_event_threshold(0.0);
     builder = match spec.mass_props {
         MassProps3D::Density(d) => builder.density(d),
         MassProps3D::Mass(m) => builder.mass(m),
@@ -75,7 +89,8 @@ pub(crate) fn apply_collider_props(co: &mut rapier3d::geometry::Collider, spec: 
     co.set_sensor(spec.sensor);
     co.set_collision_groups(to_rapier_groups(spec.collision_groups));
     co.set_active_collision_types(collider_active_types(spec.sensor));
-    co.set_active_events(if spec.events { ActiveEvents::COLLISION_EVENTS } else { ActiveEvents::empty() });
+    co.set_active_events(active_events_for(spec));
+    co.set_contact_force_event_threshold(0.0);
     match spec.mass_props {
         MassProps3D::Density(d) => co.set_density(d),
         MassProps3D::Mass(m) => co.set_mass(m),
@@ -86,6 +101,7 @@ pub(crate) fn apply_collider_props(co: &mut rapier3d::geometry::Collider, spec: 
 /// until `step_raw` finishes so removal `Stopped`/`Exited` events still resolve both entities).
 pub(crate) fn remove_collider_entity(physics: &mut Physics3D, e: Entity) {
     if let Some(rec) = physics.collider_records.remove(&e) {
+        remove_collider_impact(&mut physics.impacts, rec.handle);
         physics.quarantined_colliders.remove(&rec.handle);
         physics.colliders.remove(rec.handle, &mut physics.islands, &mut physics.bodies, &mut physics.soft_bodies, true);
     }
@@ -441,6 +457,7 @@ fn apply_collider_state(
                                 co.set_shape(built_shape);
                                 if cur_props != last_props || ticks_changed {
                                     apply_collider_props(co, spec);
+                                    sync_collider_impact(&mut physics.impacts, rec_handle, spec);
                                 }
                             }
                             applied_props = cur_props;
@@ -471,6 +488,7 @@ fn apply_collider_state(
                         && let Some(co) = physics.colliders.get_mut(rec_handle)
                     {
                         apply_collider_props(co, spec);
+                        sync_collider_impact(&mut physics.impacts, rec_handle, spec);
                     }
                     applied_props = cur_props;
                     applied_ticks = true;
@@ -566,6 +584,7 @@ fn apply_collider_state(
         physics.broad_phase.set_aabb(&physics.integration_parameters, handle, aabb);
     }
     physics.collider_entities.insert(handle, (e, parent_body, cur_props.sensor));
+    sync_collider_impact(&mut physics.impacts, handle, spec);
     physics.collider_records.insert(
         e,
         ColliderRecord {

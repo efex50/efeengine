@@ -53,7 +53,8 @@ custom forces. All other methods use only `efeengine_core`'s math and ECS types.
 
   Returns `(collision_events, sensor_events)` collected during this step and stores them in
   `last_collision_events` /
-  `last_sensor_events`. Clears both slices when `dt` is
+  `last_sensor_events`. Stores opt-in impact events in
+  `last_impact_events`. Clears all three slices when `dt` is
   non-positive or non-finite.
 - `fn linear_velocity(&self, entity: Entity) -> Option<Vec3>`
   Linear velocity of a rigid body entity, if synced.
@@ -165,6 +166,74 @@ custom forces. All other methods use only `efeengine_core`'s math and ECS types.
   Note: removed colliders remain in the internal entity map and broad-phase until
   `step_raw` runs so removal `Stopped`/`Exited` events can still resolve
   both entities.
+
+**Methods: world_contacts**
+
+- `fn last_impact_events(&self) -> &[Impact3D]`
+  Impact events produced by the single most recent `step_raw` call.
+
+  Cleared at the start of `PreUpdate` (so 0-step frames expose an empty slice) and when
+  `step_raw` skips on a non-positive or non-finite `dt`. On multi-step frames, prefer
+  `cx.events::<Impact3D>()` in `Update`/`PostUpdate` (which accumulates every substep), and
+  use this slice inside `FixedUpdate` after `order::PHYSICS` to read only the step that just
+  ran.
+- `fn contacts(&self, entity: Entity) -> Vec<Contact3D>`
+  Return all active solid contacts currently touching `entity` (sorted deterministically).
+
+  Accepts either a collider entity or a rigid-body entity (for compound bodies, contacts from
+  all attached child colliders are returned with each child reported in `self_entity`).
+  Sensors, raw non-ECS colliders, and unknown or despawned entities return empty results.
+  Each contact's `normal` points **from `self_entity` toward `other`**.
+
+**Methods: world_forces**
+
+- `fn apply_force(&mut self, entity: Entity, force: Vec3) -> Result<(), Physics3DError>`
+  Queue a continuous force (Newtons) applied at the body's center of mass.
+
+  Unlike raw Rapier (`bodies_mut`), forces queued here never persist indefinitely and never
+  disturb forces set directly through `bodies_mut()`:
+  - When called inside `Stage::FixedUpdate` (or on a standalone `Physics3D`), the force
+    applies to the single next fixed step and is then cleared.
+  - When called once per frame outside `Stage::FixedUpdate` (`Stage::PreUpdate`, `Update`,
+    or `PostUpdate`), the force applies to every fixed step of the next frame (0, 1, or
+    several) and is cleared at the start of the next `Stage::Update`.
+
+  Successive calls on the same body accumulate (sum) within that step or frame. Non-dynamic
+  bodies are a no-op. Returns `Err` for non-finite values or unsynced entities.
+- `fn apply_torque(&mut self, entity: Entity, torque: Vec3) -> Result<(), Physics3DError>`
+  Queue a continuous torque (N*m) about the body's center of mass.
+
+  Follows the same step/frame lifetime and raw-Rapier isolation rules as
+  `apply_force`. Non-dynamic bodies are a no-op.
+- `fn apply_force_at_point(&mut self, entity: Entity, force: Vec3, point: Vec3) -> Result<(), Physics3DError>`
+  Queue a continuous force (Newtons) applied at a world-space `point`.
+
+  Generates both linear force and torque `(point - world_com) × force` using the body's
+  center of mass when each step executes. Follows the same step/frame lifetime and raw-Rapier
+  isolation rules as `apply_force`. Non-dynamic bodies are a no-op.
+- `fn apply_impulse_at_point(&mut self, entity: Entity, impulse: Vec3, point: Vec3) -> Result<(), Physics3DError>`
+  Apply an instantaneous linear impulse (N*s) at a world-space `point`.
+
+  Generates both linear velocity change and angular velocity change from
+  `(point - world_com) × impulse`. Non-dynamic bodies are a no-op. Rejects non-finite inputs
+  and overflowing torque without disturbing the body.
+- `fn explosion(&mut self, center: Vec3, radius: f32, strength: f32, filter: &QueryFilter3D) -> Result<Vec<ExplosionHit3D>, Physics3DError>`
+  Apply an unblocked radial explosion impulse with linear distance falloff to all matching
+  dynamic bodies within `radius` of `center`, in deterministic `entity_to_bits` order.
+
+  Each dynamic body receives an impulse of magnitude `strength * (1.0 - dist / radius)`
+  directed from `center` toward the body's center of mass (`+Y` if `dist <= 1e-6`). Compound
+  bodies are hit once per body, not once per collider.
+
+  To block the blast behind walls or obstacles, use
+  `explosion_occluded`.
+- `fn explosion_occluded(&mut self, center: Vec3, radius: f32, strength: f32, filter: &QueryFilter3D, occlusion_filter: &QueryFilter3D) -> Result<Vec<ExplosionHit3D>, Physics3DError>`
+  Same as `explosion`, but skips any body whose line of sight from
+  `center` to its center of mass is blocked by a collider matching `occlusion_filter`.
+
+  The target body's own colliders are automatically excluded from its occlusion ray check.
+  Rays use `solid = true`, so a `center` inside an obstacle matching `occlusion_filter`
+  blocks everything behind that obstacle.
 
 Implements `Default`.
 

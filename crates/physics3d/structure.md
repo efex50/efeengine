@@ -18,7 +18,8 @@ src/
 ├── error.rs          # `Physics3DError` (validation, degenerate shapes, missing body)
 ├── convert.rs        # Single glam 0.34 <-> glamx (glam 0.33) border + affine/parent/bits helpers
 ├── components.rs     # `RigidBody3D`, `RigidBodyType3D`, `LockedAxes3D`, `Collider3D`, `ColliderShape3D`, `CollisionGroups3D`, `MassProps3D`
-├── events.rs         # `CollisionEvent3D`, `SensorEvent3D`, Rapier `EventCollector` (caches pre-step `is_sensor`)
+├── contacts.rs       # `Impact3D`, `Contact3D`, `ImpactState`, contact geometry and opt-in threshold/dedup helpers
+├── events.rs         # `CollisionEvent3D`, `SensorEvent3D`, Rapier `EventCollector` (caches pre-step `is_sensor`, emits opt-in `Impact3D`)
 ├── shapes.rs         # Shape/scale validation (including heightfield scale overflow) and Rapier `SharedShape` construction
 ├── query.rs          # `QueryFilter3D`, `RayHit3D`, `ShapeCastHit3D`, `PointProjection3D`, query helpers (ignores raw non-ECS colliders)
 ├── character.rs      # `CharacterController3D`, `CharacterMoveResult`, `CharacterCollision3D`, move/stair/headroom logic
@@ -26,7 +27,10 @@ src/
 ├── warnings.rs       # `WarnKind`, `PhysicsWarnings` (warn once per entity and kind, generation-stamped and pruned per sync)
 ├── records.rs        # `BodyRecord`, `ColliderRecord`, `ColliderPropsBits`, `ShapeIdentity`, `ColliderErrorCache`, `SyncScratch`, `EntityTable`
 ├── hierarchy.rs      # Reusable targeted `Parent` resolution, cycle breaking (`e.id()` order), and `relative_affine_to_ancestor`
+├── forces.rs         # `ForceSpace3D`, `ConstantForce3D`, `ExplosionHit3D`, `ForceState` (separate from raw Rapier `user_force`/`user_torque`)
 ├── world.rs          # `Physics3D` resource, `Physics3DConfig`, `teleported_bodies`, `quarantined_bodies`/`quarantined_colliders`, Rapier 0.36.1 quarantine workaround, raw Rapier accessors, query/character wrappers
+├── world_contacts.rs # `impl Physics3D`: `last_impact_events`, `contacts(entity)`
+├── world_forces.rs   # `impl Physics3D`: `apply_force`, `apply_torque`, `apply_force_at_point`, `apply_impulse_at_point`, `explosion`, `explosion_occluded`, level-triggered `ConstantForce3D` sync
 ├── sync_colliders.rs # Rapier collider builders/validators, root fast-path and parented collider reconciliation, Rapier 0.36.1 reshape workaround
 ├── sync.rs           # Level-triggered ECS -> Rapier reconciliation (`Ticks<T>`, generation sweep, root fast path, reusable scratch, `Physics3D::sync`)
 ├── sync_tests/       # (`#[cfg(test)]`) `mod.rs` (shared helpers), `fuzz.rs` (seeded differential fuzzer with `PHYSICS3D_SYNC_SEEDS` / `PHYSICS3D_SYNC_SEED_OFFSET` / `PHYSICS3D_SYNC_PROFILE`), `regressions.rs` (internal & regression tests)
@@ -36,6 +40,7 @@ src/
 │   ├── mod.rs        # Namespace registration, lending window (`begin_script_stage`/`end_script_stage`), re-exports
 │   ├── state.rs      # Status codes, caps, `Inner`, `Op`, `CharacterState`, `Physics3DScripts`, `BukeVec3` I/O
 │   ├── events.rs     # Host-only `CollisionStarted`/`Stopped` & `SensorEntered`/`Exited` events and `emit_step_events`
+│   ├── forces.rs     # Queued `force`/`torque`/`force_at`/`impulse_at`/`explosion`/`set_impact_events` and host-only `Impact` event
 │   ├── ops.rs        # Queued body/collider/material/motion/gravity validation and deterministic `pump`
 │   ├── queries.rs    # Immediate ray/sweep/overlap/read queries over the lent `RwLock<Option<Physics3D>>`
 │   ├── character.rs  # Script-driven character controller ops and `FixedUpdate` `step_characters`
@@ -74,6 +79,8 @@ For engine developers. The game author's view is `docs/gamewiki/rust/physics3d.m
 - `tests/perf.rs` — non-physics ancestor move/reparent/despawn correctness and ignored benchmarks (5000 sleeping dynamic bodies, 20000 non-physics `Transform3D` entities with vs without plugin).
 - `tests/debug_draw.rs` — (`debug-draw`) wireframe line extraction check.
 - `tests/scripting.rs` — end-to-end Büke script and mod tests (falling box, ray/sweep/overlap/groups, sensor & collision events with 0 and 3 fixed steps, host-only event trap, motion/gravity, character walk/wall/step/jump/sensor and 30 vs 144 fps parity, mod permissions/caps/gravity policy, two-module determinism, trapping script keeps `Physics3D`, despawn cleanup, hot reload, ignored benchmark).
+- `tests/forces_and_contacts.rs` — forces at 30/60/144 fps in `Update` and `FixedUpdate`, raw `bodies_mut()` isolation, off-center impulses/forces/torques, `ConstantForce3D` world/local/lifecycle/invalid values, explosions and wall occlusion, opt-in `Impact3D` momentum/point/normal/dedup/thresholds/sensors/removal/multi-step/0-step frames, `contacts(entity)`, compound/overflow/re-insert/type-change edge cases, and ignored 1000-resting-box impact benchmark.
+- `tests/forces_scripting.rs` — end-to-end Büke tests for `force` at 30/60/144 fps, `torque`, `force_at`, `impulse_at`, `explosion`, `set_impact_events`, host-only `Impact` trap, status codes, and mod op limits.
 
 ## Scripting
 
@@ -82,4 +89,5 @@ For engine developers. The game author's view is `docs/gamewiki/rust/physics3d.m
 - `SCRIPT_PUMP_SYSTEM` (`Stage::PreUpdate`, `order::PHYSICS - 1`) — drains queued ops in `(module_id, seq)` order, drops stale-generation/unloaded module state, applies structural/motion/gravity/character ops before `SYNC_SYSTEM`.
 - `CHARACTER_STEP_SYSTEM` (`Stage::FixedUpdate`, `order::PHYSICS - 2`) — integrates gravity and moves script characters via `CharacterController3D::move_pure`, updating `Transform3D` so `STEP_SYSTEM` advances their kinematic capsules and triggers sensors.
 - `SCRIPT_BEGIN_SYSTEM` / `SCRIPT_END_SYSTEM` (`Stage::Update`, `order::SCRIPTS - 1` / `order::SCRIPTS + 1`) — lends `Physics3D` into an `Arc<RwLock<Option<Physics3D>>>` for immediate zero-copy parallel queries and returns it afterwards (leaving any replacement intact). Queries outside this window return `STATUS_UNAVAILABLE`.
-- `STEP_SYSTEM` forwards `CollisionEvent3D`/`SensorEvent3D` as host-only `ScriptEvent`s via `send_batch_now` (zero loss/doubling on 0-step and multi-step frames).
+- `STEP_SYSTEM` forwards `CollisionEvent3D`/`SensorEvent3D` and opt-in `Impact3D` as host-only `ScriptEvent`s via `send_batch_now` (zero loss/doubling on 0-step and multi-step frames).
+- `FORCE_FIXED_BEGIN_SYSTEM` (`Stage::FixedUpdate`, `i32::MIN`), `FORCE_UPDATE_BEGIN_SYSTEM` (`Stage::Update`, `i32::MIN`), and `physics3d_force_pre_update` (`Stage::PreUpdate`, `i32::MIN`) switch `Physics3D::apply_force` between step scope and frame scope so calling it in either `Update` or `FixedUpdate` is frame-rate independent without disturbing raw `bodies_mut()` forces.

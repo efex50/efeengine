@@ -346,6 +346,12 @@ pub struct Collider3D {
     /// Emit [`CollisionEvent3D`](crate::CollisionEvent3D) / [`SensorEvent3D`](crate::SensorEvent3D)
     /// events for this collider (enabled by default).
     pub events: bool,
+    /// Emit [`Impact3D`](crate::Impact3D) events when this solid collider hits another solid
+    /// collider (disabled by default; zero cost when off).
+    pub impact_events: bool,
+    /// Minimum contact impulse magnitude (N*s, finite and `>= 0.0`) required to emit an
+    /// [`Impact3D`](crate::Impact3D) event when `impact_events` is enabled (default `0.0`).
+    pub impact_threshold: f32,
 }
 
 impl Collider3D {
@@ -359,6 +365,8 @@ impl Collider3D {
             sensor: false,
             collision_groups: CollisionGroups3D::all(),
             events: true,
+            impact_events: false,
+            impact_threshold: 0.0,
         }
     }
 
@@ -436,6 +444,19 @@ impl Collider3D {
     /// Enable or disable collision/sensor event generation for this collider.
     pub fn with_events(mut self, events: bool) -> Self {
         self.events = events;
+        self
+    }
+
+    /// Enable or disable opt-in [`Impact3D`](crate::Impact3D) events for this collider (default `false`).
+    pub fn with_impact_events(mut self, impact_events: bool) -> Self {
+        self.impact_events = impact_events;
+        self
+    }
+
+    /// Set the minimum contact impulse magnitude (N*s, finite and `>= 0.0`) required for
+    /// [`Impact3D`](crate::Impact3D) events (default `0.0`).
+    pub fn with_impact_threshold(mut self, threshold: f32) -> Self {
+        self.impact_threshold = threshold;
         self
     }
 }

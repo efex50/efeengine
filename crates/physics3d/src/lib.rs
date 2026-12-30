@@ -20,11 +20,13 @@
 mod character;
 mod character_cast;
 mod components;
+mod contacts;
 mod convert;
 #[cfg(feature = "debug-draw")]
 mod debug_draw;
 mod error;
 mod events;
+mod forces;
 mod hierarchy;
 mod plugin;
 mod query;
@@ -37,16 +39,21 @@ mod sync_colliders;
 mod sync_tests;
 mod warnings;
 mod world;
+mod world_contacts;
+mod world_forces;
 mod writeback;
 
 pub use character::{CharacterCollision3D, CharacterController3D, CharacterMoveResult};
 pub use components::{Collider3D, ColliderShape3D, CollisionGroups3D, LockedAxes3D, MassProps3D, RigidBody3D, RigidBodyType3D};
+pub use contacts::{Contact3D, Impact3D};
 #[cfg(feature = "debug-draw")]
 pub use debug_draw::{DebugLine3D, DebugRenderFlags3D};
 pub use error::Physics3DError;
 pub use events::{CollisionEvent3D, SensorEvent3D};
+pub use forces::{ConstantForce3D, ExplosionHit3D, ForceSpace3D};
 pub use plugin::{
-    CHARACTER_STEP_SYSTEM, Physics3DPlugin, SCRIPT_BEGIN_SYSTEM, SCRIPT_END_SYSTEM, SCRIPT_PUMP_SYSTEM, STEP_SYSTEM, SYNC_SYSTEM,
+    CHARACTER_STEP_SYSTEM, FORCE_FIXED_BEGIN_SYSTEM, FORCE_UPDATE_BEGIN_SYSTEM, Physics3DPlugin, SCRIPT_BEGIN_SYSTEM, SCRIPT_END_SYSTEM,
+    SCRIPT_PUMP_SYSTEM, STEP_SYSTEM, SYNC_SYSTEM,
 };
 pub use query::{PointProjection3D, QueryFilter3D, RayHit3D, ShapeCastHit3D};
 pub use scripting::{Physics3DScripts, Violation};

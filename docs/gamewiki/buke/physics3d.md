@@ -103,11 +103,53 @@ func frame(dt: float):
         physics3d.jump(player, 6.0)
 ```
 
-## A trigger zone
+## Forces, explosions and impacts
 
-`CollisionStarted`, `CollisionStopped`, `SensorEntered` and `SensorExited` are host-only events
-broadcast to all modules. Sending them from a script traps. They are forwarded from each fixed step
-so no event is lost or doubled on frames with 0 or several fixed steps.
+- `physics3d.force(e, vec)`, `torque(e, vec)` and `force_at(e, vec, point)` apply for every fixed
+  step of the next frame (0, 1 or several) and do not persist across frames or disturb raw Rapier
+  forces. Call them each `frame(dt)` for continuous thrust or wind.
+- `physics3d.impulse_at(e, impulse, point)` applies an immediate off-center impulse.
+- `physics3d.explosion(center, radius, strength, blocked_by_walls)` pushes dynamic bodies outward
+  with linear falloff `1 - dist / radius`. When `blocked_by_walls` is `true`, fixed/static colliders
+  block line of sight.
+- `physics3d.set_impact_events(e, on, min_strength)` opts a solid collider into the host-only
+  `Impact` event (off by default, `min_strength` is in N·s, `>= 0`).
+
+`CollisionStarted`, `CollisionStopped`, `SensorEntered`, `SensorExited` and `Impact` are host-only
+events broadcast to all modules. Sending them from a script traps. They are forwarded from each
+fixed step so no event is lost or doubled on frames with 0 or several fixed steps.
+
+`Impact` carries `a`, `b`, `body_a`, `body_b` (`0` for standalone colliders), `point`, `normal`
+(pointing from `a` toward `b`) and `impulse` (N·s). For a compound body, these events carry the
+**collider entity** in `a`/`b`, and the ancestor body in `body_a`/`body_b`.
+
+```buke script
+from engine import world, events, Transform3D
+import physics3d
+from physics3d import Impact
+
+var floor_e: Entity
+var ball_e: Entity
+
+func init():
+    floor_e = world.spawn()
+    world.insert(floor_e, Transform3D(position = Vec3(0.0, -0.5, 0.0), rotation = Vec4(0.0, 0.0, 0.0, 1.0), scale = Vec3(1.0, 1.0, 1.0)))
+    physics3d.add_body(floor_e, "fixed")
+    physics3d.add_box(floor_e, Vec3(10.0, 0.5, 10.0))
+
+    ball_e = world.spawn()
+    world.insert(ball_e, Transform3D(position = Vec3(0.0, 4.0, 0.0), rotation = Vec4(0.0, 0.0, 0.0, 1.0), scale = Vec3(1.0, 1.0, 1.0)))
+    physics3d.add_body(ball_e, "dynamic")
+    physics3d.add_ball(ball_e, 0.5)
+    physics3d.set_impact_events(ball_e, true, 1.0)
+
+func frame(dt: float):
+    for ev in events.read(Impact):
+        if ev.body_a == ball_e or ev.body_b == ball_e:
+            print(f"hit impulse={ev.impulse:.2f} at y={ev.point.y:.2f}")
+```
+
+## A trigger zone
 
 For a compound body (child colliders under a parent `RigidBody3D`), these events carry the
 **collider entity**, not the ancestor body entity.

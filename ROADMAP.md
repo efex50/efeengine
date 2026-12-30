@@ -380,7 +380,7 @@ Open questions carried from `ui-roadmap.md`: iced maturity on the web and on mob
   - [x] A script API for game scripts and mods (Büke), behind a namespace permission (#13): `physics3d`, [the note](docs/gamewiki/buke/physics3d.md).
   - [ ] 2D with `rapier2d` in its own crate, with an example. The built-in velocity system (`order::PHYSICS - 1`) must not move the same body a second time (#14).
   - [ ] Joint components (#15).
-  - [ ] Continuous forces, impulses at a point, contact data in collision events (#16).
+  - [x] Continuous forces, impulses at a point, explosions, impact and contact data (#16).
   - [x] Draw colliders in the 3D view; a visual example with a web build, checked in a browser (#17).
   - [ ] Multiplayer: decide whether clients predict physics or only show the server's result; measure `enhanced-determinism` (it excludes SIMD) before relying on it.
   - _Done when_ stacked boxes come to rest, a character walks up a slope and a sensor event reaches a Büke script, natively and in the browser.

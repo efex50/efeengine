@@ -24,6 +24,7 @@
 
 mod character;
 mod events;
+mod forces;
 mod ops;
 mod queries;
 mod state;
@@ -42,6 +43,8 @@ pub use events::{
     COLLISION_STARTED_STRUCT, COLLISION_STOPPED_STRUCT, EV_COLLISION_STARTED, EV_COLLISION_STOPPED, EV_SENSOR_ENTERED, EV_SENSOR_EXITED,
     SENSOR_ENTERED_STRUCT, SENSOR_EXITED_STRUCT,
 };
+pub(crate) use forces::emit_impact_events;
+pub use forces::{EV_IMPACT, IMPACT_STRUCT};
 pub(crate) use ops::pump;
 pub use state::{
     BUKE_VEC3_STRUCT, MAX_MOD_OPS_PER_FRAME, MAX_MOD_QUERIES_PER_FRAME, MAX_OVERLAP_RESULTS, NS, OWNER, Physics3DScripts, RAY_HIT_STRUCT,
@@ -97,6 +100,7 @@ pub(crate) fn register(engine: &mut Engine) -> Option<Physics3DScripts> {
     match register_all(engine) {
         Ok(scripts) => {
             events::mark_host_only(engine);
+            forces::mark_host_only(engine);
             engine.insert_resource(scripts.clone());
             Some(scripts)
         }
@@ -114,13 +118,15 @@ fn register_all(engine: &mut Engine) -> Result<Physics3DScripts, String> {
             NS,
             1,
             OWNER,
-            "3D physics for scripts and mods. Body, collider, material, motion, gravity, and character mutations validate synchronously and apply deterministically before the next physics sync. Queries answer immediately against the last synced/stepped world (outside the Update script stage they return status 6 / STATUS_UNAVAILABLE). Status codes: 0 ok, 1 bad entity, 3 limit (1024 ops or 1024 queries per frame for mods), 4 denied (mods cannot change gravity unless allowed), 5 bad argument, 6 unavailable, 7 not grounded (jump refused). Events CollisionStarted, CollisionStopped, SensorEntered, and SensorExited are host-only broadcasts carrying collider entities.",
+            "3D physics for scripts and mods. Body, collider, material, motion, force, explosion, gravity, and character mutations validate synchronously and apply deterministically before the next physics sync. Queries answer immediately against the last synced/stepped world (outside the Update script stage they return status 6 / STATUS_UNAVAILABLE). Status codes: 0 ok, 1 bad entity, 3 limit (1024 ops or 1024 queries per frame for mods), 4 denied (mods cannot change gravity unless allowed), 5 bad argument, 6 unavailable, 7 not grounded (jump refused). Events CollisionStarted, CollisionStopped, SensorEntered, SensorExited, and opt-in Impact are host-only broadcasts carrying collider entities.",
         )
         .map_err(|e| e.to_string())?;
     register_buke_vec3(engine)?;
     queries::register_structs(engine)?;
     events::register(engine, NS, OWNER)?;
+    forces::register_event(engine, NS, OWNER)?;
     ops::register(engine, &scripts)?;
+    forces::register(engine, &scripts)?;
     queries::register(engine, &scripts)?;
     character::register(engine, &scripts)?;
     Ok(scripts)

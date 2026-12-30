@@ -1,6 +1,6 @@
 //! Collision and sensor events emitted as engine `Events<T>` after each physics step.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use efeengine_core::ecs::entity_to_bits;
@@ -8,7 +8,9 @@ use efeengine_core::hecs::Entity;
 use rapier3d::dynamics::{RigidBodySet, SoftBodySet, SoftBodyTearEvent};
 use rapier3d::geometry::{ColliderHandle, ColliderSet, CollisionEvent, CollisionEventFlags, ContactPair};
 use rapier3d::math::Real;
-use rapier3d::pipeline::EventHandler;
+use rapier3d::pipeline::{ActiveEvents, EventHandler};
+
+use crate::contacts::{Impact3D, build_impact_event, canonical_handle_pair, sort_impacts};
 
 /// Mapping from Rapier collider handle to `(collider_entity, owning_body_entity, pre_step_is_sensor)`.
 ///
@@ -49,19 +51,40 @@ pub enum SensorEvent3D {
 /// sensor toggling still resolve both entities and their roles accurately.
 pub(crate) struct EventCollector<'a> {
     entities: &'a ColliderEntityMap,
+    impact_thresholds: &'a HashMap<ColliderHandle, f32>,
+    emitted_impacts: Mutex<&'a mut HashSet<(ColliderHandle, ColliderHandle)>>,
+    polled_impacts: Mutex<&'a mut Vec<(ColliderHandle, ColliderHandle)>>,
     collisions: Mutex<Vec<CollisionEvent3D>>,
     sensors: Mutex<Vec<SensorEvent3D>>,
+    impacts: Mutex<Vec<Impact3D>>,
 }
 
 impl<'a> EventCollector<'a> {
-    pub(crate) fn new(entities: &'a ColliderEntityMap) -> Self {
-        Self { entities, collisions: Mutex::new(Vec::new()), sensors: Mutex::new(Vec::new()) }
+    pub(crate) fn new(
+        entities: &'a ColliderEntityMap,
+        impact_thresholds: &'a HashMap<ColliderHandle, f32>,
+        emitted_impacts: &'a mut HashSet<(ColliderHandle, ColliderHandle)>,
+        polled_impacts: &'a mut Vec<(ColliderHandle, ColliderHandle)>,
+    ) -> Self {
+        Self {
+            entities,
+            impact_thresholds,
+            emitted_impacts: Mutex::new(emitted_impacts),
+            polled_impacts: Mutex::new(polled_impacts),
+            collisions: Mutex::new(Vec::new()),
+            sensors: Mutex::new(Vec::new()),
+            impacts: Mutex::new(Vec::new()),
+        }
     }
 
-    pub(crate) fn into_events(self) -> (Vec<CollisionEvent3D>, Vec<SensorEvent3D>) {
+    pub(crate) fn into_events(self) -> (Vec<CollisionEvent3D>, Vec<SensorEvent3D>, Vec<Impact3D>) {
         let collisions = self.collisions.into_inner().unwrap_or_else(|e| e.into_inner());
         let sensors = self.sensors.into_inner().unwrap_or_else(|e| e.into_inner());
-        (collisions, sensors)
+        let mut impacts = self.impacts.into_inner().unwrap_or_else(|e| e.into_inner());
+        if impacts.len() > 1 {
+            sort_impacts(&mut impacts);
+        }
+        (collisions, sensors, impacts)
     }
 }
 
@@ -109,6 +132,9 @@ impl EventHandler for EventCollector<'_> {
             };
             self.sensors.lock().unwrap_or_else(|e| e.into_inner()).push(ev);
         } else {
+            if !started && !self.impact_thresholds.is_empty() {
+                self.emitted_impacts.lock().unwrap_or_else(|e| e.into_inner()).remove(&canonical_handle_pair(h1, h2));
+            }
             let (a, b, body_a, body_b) = if entity_to_bits(e1) <= entity_to_bits(e2) { (e1, e2, b1, b2) } else { (e2, e1, b2, b1) };
             let ev = if started {
                 CollisionEvent3D::Started { a, b, body_a, body_b }
@@ -123,10 +149,47 @@ impl EventHandler for EventCollector<'_> {
         &self,
         _dt: Real,
         _bodies: &RigidBodySet,
-        _colliders: &ColliderSet,
-        _contact_pair: &ContactPair,
+        colliders: &ColliderSet,
+        contact_pair: &ContactPair,
         _total_force_magnitude: Real,
     ) {
+        if self.impact_thresholds.is_empty() {
+            return;
+        }
+        let h1 = contact_pair.collider1;
+        let h2 = contact_pair.collider2;
+        let min_threshold = match (self.impact_thresholds.get(&h1), self.impact_thresholds.get(&h2)) {
+            (Some(&a), Some(&b)) => a.min(b),
+            (Some(&a), None) => a,
+            (None, Some(&b)) => b,
+            (None, None) => return,
+        };
+        let (Some(&(e1, b1, _)), Some(&(e2, b2, _))) = (self.entities.get(&h1), self.entities.get(&h2)) else {
+            return;
+        };
+        let (Some(co1), Some(co2)) = (colliders.get(h1), colliders.get(h2)) else {
+            return;
+        };
+        if co1.is_sensor() || co2.is_sensor() {
+            return;
+        }
+        let impulse = contact_pair.total_impulse_magnitude();
+        if !impulse.is_finite() || impulse <= min_threshold {
+            return;
+        }
+        let key = canonical_handle_pair(h1, h2);
+        {
+            let mut emitted = self.emitted_impacts.lock().unwrap_or_else(|e| e.into_inner());
+            if !emitted.insert(key) {
+                return;
+            }
+        }
+        if !(co1.active_events() | co2.active_events()).contains(ActiveEvents::COLLISION_EVENTS) {
+            self.polled_impacts.lock().unwrap_or_else(|e| e.into_inner()).push(key);
+        }
+        if let Some(ev) = build_impact_event(e1, b1, e2, b2, contact_pair, colliders, impulse) {
+            self.impacts.lock().unwrap_or_else(|e| e.into_inner()).push(ev);
+        }
     }
 
     fn handle_soft_body_tear_event(&self, _soft_bodies: &SoftBodySet, _event: &SoftBodyTearEvent) {}

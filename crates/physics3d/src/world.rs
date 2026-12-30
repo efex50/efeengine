@@ -13,9 +13,11 @@ use rapier3d::pipeline::PhysicsPipeline;
 
 use crate::character::{CharacterController3D, CharacterMoveResult};
 use crate::components::ColliderShape3D;
+use crate::contacts::{ImpactState, retain_live_impacts};
 use crate::convert::{normalize_quat, pose_to_rapier, validate_vec3, vec3_from_rapier, vec3_to_rapier};
 use crate::error::Physics3DError;
 use crate::events::{ColliderEntityMap, CollisionEvent3D, EventCollector, SensorEvent3D};
+use crate::forces::ForceState;
 use crate::hierarchy::LocalHierarchy;
 use crate::query::{
     PointProjection3D, QueryFilter3D, RayHit3D, ShapeCastHit3D, cast_ray, cast_ray_all, cast_shape, intersect_point, intersect_shape,
@@ -62,6 +64,8 @@ pub struct Physics3D {
     pub(crate) collider_entities: ColliderEntityMap,
     pub(crate) last_collisions: Vec<CollisionEvent3D>,
     pub(crate) last_sensors: Vec<SensorEvent3D>,
+    pub(crate) forces: ForceState,
+    pub(crate) impacts: ImpactState,
     pub(crate) warnings: PhysicsWarnings,
     /// Monotonic generation counter bumped on every sync pass for unvisited-record sweeping.
     pub(crate) sync_gen: u64,
@@ -119,6 +123,8 @@ impl Physics3D {
             collider_entities: HashMap::new(),
             last_collisions: Vec::new(),
             last_sensors: Vec::new(),
+            forces: ForceState::default(),
+            impacts: ImpactState::default(),
             warnings: PhysicsWarnings::default(),
             sync_gen: 0,
             has_parented_bodies: false,
@@ -201,22 +207,31 @@ impl Physics3D {
     pub(crate) fn clear_last_events(&mut self) {
         self.last_collisions.clear();
         self.last_sensors.clear();
+        self.impacts.last_impacts.clear();
     }
 
     /// Advance the Rapier simulation by `dt` seconds without running ECS sync.
     ///
     /// Returns `(collision_events, sensor_events)` collected during this step and stores them in
     /// [`last_collision_events`](Self::last_collision_events) /
-    /// [`last_sensor_events`](Self::last_sensor_events). Clears both slices when `dt` is
+    /// [`last_sensor_events`](Self::last_sensor_events). Stores opt-in impact events in
+    /// [`last_impact_events`](Self::last_impact_events). Clears all three slices when `dt` is
     /// non-positive or non-finite.
     pub fn step_raw(&mut self, dt: f32) -> (Vec<CollisionEvent3D>, Vec<SensorEvent3D>) {
         if !dt.is_finite() || dt <= 0.0 {
             self.clear_last_events();
+            self.forces.step_forces.clear();
             efeengine_core::prelude::global_warn("Physics3D::step_raw called with non-positive or non-finite dt; skipping step");
             return (Vec::new(), Vec::new());
         }
         self.integration_parameters.dt = dt;
-        let collector = EventCollector::new(&self.collider_entities);
+        self.apply_forces_for_step();
+        let collector = EventCollector::new(
+            &self.collider_entities,
+            &self.impacts.thresholds,
+            &mut self.impacts.emitted_pairs,
+            &mut self.impacts.polled_pairs,
+        );
         self.pipeline.step(
             vec3_to_rapier(self.gravity),
             &self.integration_parameters,
@@ -232,7 +247,8 @@ impl Physics3D {
             &(),
             &collector,
         );
-        let (collisions, sensors) = collector.into_events();
+        let (collisions, sensors, impacts) = collector.into_events();
+        self.restore_forces_after_step();
         if !self.pipeline.quarantine().is_empty() {
             for &h in self.pipeline.quarantine().bodies() {
                 if self.quarantined_bodies.insert(h) {
@@ -283,8 +299,10 @@ impl Physics3D {
             }
             None => false,
         });
+        retain_live_impacts(&mut self.impacts, &self.collider_entities, &self.bodies, &self.colliders, &self.narrow_phase);
         self.last_collisions.clone_from(&collisions);
         self.last_sensors.clone_from(&sensors);
+        self.impacts.last_impacts = impacts;
         (collisions, sensors)
     }
 

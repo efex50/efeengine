@@ -283,7 +283,10 @@ fn sync_world(physics: &mut Physics3D, world: &World) {
         physics.warnings.set_parent_cycle(false);
     }
 
-    // 6. Drop stale warning latches for despawned entities, removed components, or departed ancestors.
+    // 6. Sync level-triggered constant forces (after bodies are reconciled so handles are current).
+    crate::world_forces::sync_constant_forces(physics, world, pass_gen);
+
+    // 7. Drop stale warning latches for despawned entities, removed components, or departed ancestors.
     physics.warnings.prune(pass_gen);
 }
 

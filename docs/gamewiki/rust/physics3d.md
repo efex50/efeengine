@@ -89,7 +89,9 @@ axis; a capsule or cylinder radius uses the larger of x and z).
 | `with_mass(kg)` | | sets the mass instead of the density |
 | `with_sensor(true)` | `false` | trigger volume: reports overlaps, blocks nothing |
 | `with_collision_groups(g)` | all | who touches whom |
-| `with_events(false)` | `true` | no events for this collider |
+| `with_events(false)` | `true` | no collision/sensor events for this collider |
+| `with_impact_events(true)` | `false` | emit `Impact3D` events on solid contact onset (zero cost when off) |
+| `with_impact_threshold(min_ns)` | `0.0` | minimum contact impulse (N·s) for `Impact3D` |
 
 Groups are two bit masks. Two colliders touch only if each one's `memberships` has a bit in the
 other's `filter`:
@@ -142,7 +144,9 @@ Everything that acts on a body is a method of the `Physics3D` resource
 |---|---|
 | teleport a body | write its `Transform3D`; velocity is kept |
 | read or set velocity | `linear_velocity(e)`, `set_linear_velocity(e, v)`, `angular_velocity`, `set_angular_velocity` |
-| hit something once | `apply_impulse(e, impulse)`, `apply_torque_impulse(e, impulse)` (at the centre of mass) |
+| hit something once | `apply_impulse(e, impulse)`, `apply_torque_impulse(e, impulse)`, `apply_impulse_at_point(e, impulse, point)` |
+| push continuously | `apply_force(e, force)`, `apply_torque(e, torque)`, `apply_force_at_point(e, force, point)` (or `ConstantForce3D` component) |
+| radial blast | `explosion(center, radius, strength, &filter)`, `explosion_occluded(..., &occlusion_filter)` |
 | move a `kinematic_position` body | write `Transform3D` every fixed step, or `set_next_kinematic_position(e, position, rotation)` |
 | move a `kinematic_velocity` body | `set_linear_velocity`, `set_angular_velocity` |
 | remove | despawn, or remove `Collider3D` / `RigidBody3D` |
@@ -184,19 +188,73 @@ ray that starts inside a shape hits it at distance 0, so exclude the shooter.
 `exclude(entity)`, `exclude_many(entities)`, `with_sensors(true)`, `with_solids(false)`,
 `with_groups(groups)`, `only_fixed()`, `only_dynamic()` or `only_kinematic()`.
 
+## Forces and explosions
+
+Rapier keeps raw `bodies_mut()` forces until you reset them. `Physics3D`'s force helpers stay
+separate from raw `bodies_mut()` forces (never overwriting or resetting them) and expire
+automatically:
+
+- Called in `FixedUpdate` (or on a standalone `Physics3D`): applies to the single next fixed step.
+- Called in `PreUpdate`, `Update` or `PostUpdate`: applies to every fixed step of the next frame
+  (0, 1 or several), and clears at the start of the next `Update`.
+
+So calling `apply_force(e, f)` once per frame in `Update` or once per step in `FixedUpdate` gives
+the same frame-rate-independent result at 30, 60 and 144 fps. For persistent thrusters or wind,
+attach `ConstantForce3D` (with `ForceSpace3D::World` or `ForceSpace3D::Local`); removing the
+component stops the force on the next sync.
+
+`explosion(center, radius, strength, &filter)` applies an outward linear-falloff impulse
+`strength * (1.0 - dist / radius)` to matching dynamic bodies in range (once per compound body,
+sorted by entity handle bits). `explosion_occluded` adds a ray check (`solid = true`, target body
+excluded) against an `occlusion_filter` such as `QueryFilter3D::new().only_fixed()` to block blasts
+behind walls.
+
+```rust
+use efeengine_core::prelude::*;
+use efeengine_physics3d::{Collider3D, ConstantForce3D, Physics3D, Physics3DPlugin, RigidBody3D};
+
+fn main() {
+    let mut engine = Engine::with_config(EngineConfig::headless()).expect("engine");
+    engine.add_plugin(Physics3DPlugin::new()).expect("physics3d");
+    let hover = engine.world_mut().spawn((
+        Transform3D::from_position(vec3(0.0, 5.0, 0.0)),
+        RigidBody3D::dynamic().with_can_sleep(false),
+        Collider3D::ball(0.5).with_mass(2.0),
+        ConstantForce3D::world(vec3(0.0, 2.0 * 9.81, 0.0)),
+    ));
+    engine.run_frames(120, 1.0 / 60.0);
+    let y = engine.world().get::<&Transform3D>(hover).expect("alive").position[1];
+    assert!((y - 5.0).abs() < 0.05, "stays aloft, y = {y}");
+    let p = engine.resources().get::<Physics3D>().expect("plugin");
+    assert!(p.linear_velocity(hover).expect("velocity").y.abs() < 0.05);
+}
+```
+
 ## Events
 
-| Event | Variants | Sent when |
+| Event | Variants / Fields | Sent when |
 |---|---|---|
 | `CollisionEvent3D` | `Started`, `Stopped` with `a`, `b`, `body_a`, `body_b` | two solid colliders start or stop touching |
 | `SensorEvent3D` | `Entered`, `Exited` with `sensor`, `other`, `sensor_body`, `other_body` | something enters or leaves a sensor |
+| `Impact3D` | `a`, `b`, `body_a`, `body_b`, `point`, `normal`, `impulse` | solid contact onset above `impact_threshold` (opt-in) |
 
 Each change is sent once, also when a collider is removed or despawned while touching. The order
 of `a` and `b` is not "who hit whom": check both.
 
-Read them in `Update` or `PostUpdate` with `cx.events::<T>()`: it holds every step of the frame.
-In `FixedUpdate` use `Physics3D::last_collision_events()` and `last_sensor_events()` in a system
-ordered after `order::PHYSICS`; they hold the last step only.
+`Impact3D` is off by default (zero cost when off). Opt in per collider with
+`.with_impact_events(true)` and an optional minimum impulse `.with_impact_threshold(min_ns)` in
+N·s. `normal` is a unit world vector pointing from `a` toward `b`. `impulse` is the total solver
+contact impulse (roughly `m * v` for a non-bouncing drop, or `(1 + e) * m * v` with restitution
+`e`). Sensors never emit `Impact3D`. It fires once per contact onset (no resting spam), and works
+even when `events` (`CollisionEvent3D`) is `false`.
+
+To inspect active solid contacts right now (for grounded checks, sparks or decals), call
+`Physics3D::contacts(entity)`. Each `Contact3D` carries `self_entity`, `other`, `other_body`,
+`point`, `normal` (pointing from `self_entity` toward `other`) and `depth` (`>= 0`).
+
+Read events in `Update` or `PostUpdate` with `cx.events::<T>()`: it holds every step of the frame.
+In `FixedUpdate` use `Physics3D::last_collision_events()`, `last_sensor_events()` and
+`last_impact_events()` in a system ordered after `order::PHYSICS`; they hold the last step only.
 
 ```rust
 use efeengine_core::prelude::*;
@@ -326,7 +384,7 @@ collider wireframes).
 
 ## Raw Rapier
 
-What the engine does not wrap (joints, contact details, forces, impulses at a point) is reachable
+What the engine does not wrap (joints, custom solver hooks or direct Rapier calls) is reachable
 through `body_handle`, `collider_handle`, `bodies_mut`, `colliders_mut`, `impulse_joints_mut`,
 `multibody_joints_mut`, `narrow_phase` and `integration_parameters_mut`. The `rapier3d` crate is
 re-exported; its vectors are its own type, not the engine's `Vec3`. A handle exists only after the

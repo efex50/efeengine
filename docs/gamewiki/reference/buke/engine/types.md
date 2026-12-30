@@ -171,6 +171,20 @@ Two solid colliders stopped touching. For compound colliders this carries the co
 - `a: Entity`
 - `b: Entity`
 
+## Impact
+
+struct
+
+Solid collision impact emitted once per contact onset when at least one solid collider enables impact events.
+
+- `a: Entity`: First collider entity (canonical handle-bit order).
+- `b: Entity`: Second collider entity.
+- `body_a: Entity`: Owning rigid-body entity of `a`, or 0 for a standalone collider.
+- `body_b: Entity`: Owning rigid-body entity of `b`, or 0 for a standalone collider.
+- `point: Vec3`: World-space contact point.
+- `normal: Vec3`: Unit world-space contact normal pointing from `a` toward `b`.
+- `impulse: f32`: Total solver contact impulse magnitude (N*s).
+
 ## RayHit
 
 struct

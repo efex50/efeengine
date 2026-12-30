@@ -23,6 +23,8 @@ pub(crate) struct ColliderPropsBits {
     pub(crate) sensor: bool,
     pub(crate) collision_groups: CollisionGroups3D,
     pub(crate) events: bool,
+    pub(crate) impact_events: bool,
+    pub(crate) impact_threshold: u32,
 }
 
 impl ColliderPropsBits {
@@ -39,6 +41,8 @@ impl ColliderPropsBits {
             sensor: c.sensor,
             collision_groups: c.collision_groups,
             events: c.events,
+            impact_events: c.impact_events,
+            impact_threshold: c.impact_threshold.to_bits(),
         }
     }
 }

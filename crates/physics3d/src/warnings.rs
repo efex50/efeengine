@@ -16,6 +16,7 @@ pub(crate) enum WarnKind {
     ColliderShape,
     ColliderPose,
     WritebackPose,
+    ConstantForce,
 }
 
 /// Latched "already warned" flags stamped with the sync generation in which they were last active.

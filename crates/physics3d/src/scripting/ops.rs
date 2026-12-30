@@ -445,6 +445,9 @@ fn apply_one(
                 let _ = world.remove_one::<Collider3D>(entity);
             }
         }
+        Op::Force(op) => {
+            super::forces::apply_force_op(world, &mut physics, dirty_sync, mid_synced, op);
+        }
     }
 }
 
