@@ -1,5 +1,8 @@
 //! Bone sockets and world-space joint transform queries.
 
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
+
 use efeengine_core::glam::{Affine3A, Mat4, Quat, Vec3};
 use efeengine_core::prelude::*;
 
@@ -17,7 +20,15 @@ const MIN_ROTATION: f32 = 1e-6;
 #[derive(Default)]
 struct SocketScratch {
     pending: Vec<(Entity, Entity, BoneSocket)>,
-    updates: Vec<(Entity, Transform3D)>,
+    index: HashMap<Entity, usize>,
+    in_degree: Vec<usize>,
+    head: Vec<usize>,
+    next: Vec<usize>,
+    to: Vec<usize>,
+    seen_stamp: Vec<u32>,
+    ready: BinaryHeap<Reverse<usize>>,
+    done: Vec<bool>,
+    order: Vec<usize>,
     first: Vec<Trs>,
     second: Vec<Trs>,
     third: Vec<Trs>,
@@ -30,6 +41,10 @@ struct SocketScratch {
 /// For targets carrying [`PreviousTransform3D`], unparented (and cross-parented) sockets evaluate
 /// the target's interpolated world transform using `Time::alpha` so they match the pose core
 /// transform propagation produces on the very same frame.
+///
+/// Pending sockets are topologically ordered after their target and parent ancestor chains (cycles
+/// broken deterministically by entity id) and written immediately so chained and cross-parented
+/// sockets see the same frame's transforms.
 pub(super) fn socket_system() -> impl FnMut(&mut Ctx<'_>) + 'static {
     let mut scratch = SocketScratch::default();
     move |cx| {
@@ -50,12 +65,13 @@ pub(super) fn socket_system() -> impl FnMut(&mut Ctx<'_>) + 'static {
         let Some(snapshot) = cx.resources.get::<Assets3D>().map(|a| a.snapshot()) else {
             return;
         };
-        // Deterministic entity-id order; all reads happen before any `Transform3D` is written.
+        // Sort by entity id first so heap indices break ties and cycles deterministically.
         scratch.pending.sort_unstable_by_key(|(entity, _, _)| entity.id());
+        topo_order(cx.world, &mut scratch);
         let alpha = Some(cx.time.alpha());
-        scratch.updates.clear();
 
-        for &(entity, target, ref socket) in &scratch.pending {
+        for pos in 0..scratch.order.len() {
+            let (entity, target, socket) = scratch.pending[scratch.order[pos]];
             let Some(node_model) = node_model_transform(
                 cx.world,
                 &snapshot,
@@ -68,7 +84,7 @@ pub(super) fn socket_system() -> impl FnMut(&mut Ctx<'_>) + 'static {
             ) else {
                 continue;
             };
-            let Some(offset) = offset_matrix(socket) else { continue };
+            let Some(offset) = offset_matrix(&socket) else { continue };
             let local_to_target = node_model * offset;
             let socket_parent = effective_parent_3d(cx.world, entity);
 
@@ -89,17 +105,144 @@ pub(super) fn socket_system() -> impl FnMut(&mut Ctx<'_>) + 'static {
             };
 
             if let Some(transform) = decompose(desired_local) {
-                scratch.updates.push((entity, transform));
+                if let Ok(mut slot) = cx.world.get::<&mut Transform3D>(entity) {
+                    *slot = transform;
+                } else {
+                    let _ = cx.world.insert_one(entity, transform);
+                }
             }
         }
+    }
+}
 
-        for (entity, transform) in scratch.updates.drain(..) {
-            if let Ok(mut slot) = cx.world.get::<&mut Transform3D>(entity) {
-                *slot = transform;
-            } else {
-                let _ = cx.world.insert_one(entity, transform);
-            }
+/// Topologically order `scratch.pending` (already sorted by entity id) after each socket's
+/// `target` and `Parent` ancestor chains, breaking cycles deterministically by lowest entity id.
+fn topo_order(world: &World, scratch: &mut SocketScratch) {
+    let n = scratch.pending.len();
+    scratch.index.clear();
+    scratch.index.reserve(n);
+    for (i, &(entity, _, _)) in scratch.pending.iter().enumerate() {
+        scratch.index.insert(entity, i);
+    }
+    scratch.in_degree.clear();
+    scratch.in_degree.resize(n, 0);
+    scratch.head.clear();
+    scratch.head.resize(n, usize::MAX);
+    scratch.next.clear();
+    scratch.to.clear();
+    scratch.seen_stamp.clear();
+    scratch.seen_stamp.resize(n, 0);
+
+    for i in 0..n {
+        let (entity, target, _) = scratch.pending[i];
+        let stamp = (i + 1) as u32;
+        add_chain_deps(
+            world,
+            &scratch.index,
+            target,
+            i,
+            stamp,
+            &mut scratch.seen_stamp,
+            &mut scratch.in_degree,
+            &mut scratch.head,
+            &mut scratch.next,
+            &mut scratch.to,
+        );
+        if let Some(parent) = world.get::<&Parent>(entity).ok().and_then(|p| p.entity()) {
+            add_chain_deps(
+                world,
+                &scratch.index,
+                parent,
+                i,
+                stamp,
+                &mut scratch.seen_stamp,
+                &mut scratch.in_degree,
+                &mut scratch.head,
+                &mut scratch.next,
+                &mut scratch.to,
+            );
         }
+    }
+
+    scratch.ready.clear();
+    for (i, &deg) in scratch.in_degree.iter().enumerate() {
+        if deg == 0 {
+            scratch.ready.push(Reverse(i));
+        }
+    }
+    scratch.done.clear();
+    scratch.done.resize(n, false);
+    scratch.order.clear();
+    scratch.order.reserve(n);
+    let mut next_unplaced = 0usize;
+    while scratch.order.len() < n {
+        let u = loop {
+            match scratch.ready.pop() {
+                Some(Reverse(i)) if !scratch.done[i] => break i,
+                Some(_) => {}
+                None => {
+                    while scratch.done[next_unplaced] {
+                        next_unplaced += 1;
+                    }
+                    break next_unplaced;
+                }
+            }
+        };
+        scratch.done[u] = true;
+        scratch.order.push(u);
+        let mut edge = scratch.head[u];
+        while edge != usize::MAX {
+            let v = scratch.to[edge];
+            if !scratch.done[v] {
+                scratch.in_degree[v] -= 1;
+                if scratch.in_degree[v] == 0 {
+                    scratch.ready.push(Reverse(v));
+                }
+            }
+            edge = scratch.next[edge];
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_chain_deps(
+    world: &World,
+    index: &HashMap<Entity, usize>,
+    start: Entity,
+    dependent: usize,
+    stamp: u32,
+    seen_stamp: &mut [u32],
+    in_degree: &mut [usize],
+    head: &mut [usize],
+    next: &mut Vec<usize>,
+    to: &mut Vec<usize>,
+) {
+    let mut visited = [start; MAX_PARENT_DEPTH];
+    let mut len = 0usize;
+    let mut cur = Some(start);
+    while let Some(e) = cur {
+        if len >= MAX_PARENT_DEPTH || visited[..len].contains(&e) {
+            break;
+        }
+        visited[len] = e;
+        len += 1;
+        let socket_idx = index.get(&e).copied();
+        if let Some(dep) = socket_idx
+            && dep != dependent
+            && seen_stamp[dep] != stamp
+        {
+            seen_stamp[dep] = stamp;
+            in_degree[dependent] += 1;
+            next.push(head[dep]);
+            to.push(dependent);
+            head[dep] = to.len() - 1;
+        }
+        // Stop where `propagate_transforms` stops, except keep walking through pending sockets
+        // whose `Transform3D` will be inserted on this frame.
+        if socket_idx.is_none() && world.get::<&Transform3D>(e).is_err() {
+            break;
+        }
+        cur = world.get::<&Parent>(e).ok().and_then(|p| p.entity());
     }
 }
 

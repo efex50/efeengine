@@ -72,6 +72,10 @@ pub enum EnvironmentLight {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShadowSettings {
     /// Directional shadows reach this far from the camera (and never beyond its far plane).
+    ///
+    /// With `cascades == 1`, there is no hard cutoff at `distance`, so the single cascade's fitted
+    /// bounding sphere can shadow geometry beyond `distance` (potentially well past it at wide
+    /// fields of view). With `cascades >= 2`, receivers beyond `distance` are cut off cleanly.
     pub distance: f32,
     /// Texels along one side of each directional cascade tile, at most 4096 and clamped so the
     /// cascade atlas fits the device's 2D texture limit.

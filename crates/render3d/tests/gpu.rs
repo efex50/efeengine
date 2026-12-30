@@ -99,6 +99,10 @@ gpu_tests!(
     shadows::point_light_shadows_cover_all_six_faces,
     #[cfg(feature = "shadows")]
     shadows::point_shadow_off_by_default_and_clears,
+    #[cfg(all(feature = "shadows", feature = "pbr"))]
+    shadows::point_shadow_blocks_normal_mapped_terminator_leak,
+    #[cfg(feature = "shadows")]
+    shadows::disabling_one_shadow_kind_releases_its_atlas_without_other_casters,
     #[cfg(feature = "skinning")]
     skin::bent_arms_match_the_reference,
     #[cfg(feature = "skinning")]

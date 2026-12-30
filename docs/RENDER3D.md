@@ -1,8 +1,8 @@
 # 3D rendering
 
 `efeengine-render3d` is an opt-in plugin: glTF binary (`.glb`) models, unlit and PBR
-metallic-roughness materials, directional and point lights, one directional shadow, a sky, and
-skinned and animated models. It runs on wgpu natively (Vulkan, Metal, DX12, GL) and in browsers
+metallic-roughness materials, directional and point lights, cascaded directional shadows, opt-in
+point-light shadows, a sky, and skinned and animated models. It runs on wgpu natively (Vulkan, Metal, DX12, GL) and in browsers
 (WebGPU and WebGL2). [`examples/model_viewer`](../examples/model_viewer) uses all of it, and
 [`examples/coin_dash_3d`](../examples/coin_dash_3d) is a small game on it; the design
 and the module map are in
@@ -112,7 +112,10 @@ picked by eye contribution). Every mesh casts unless it has `ShadowCaster { enab
 surfaces receive. Use `cascades` (1 to 4) with `cascade_lambda` for sharper near shadows,
 `pcf_radius` (`0.0` for hard 1-tap edges, `1.0` default 3x3 filter), and add `ShadowConfig` to any
 casting light to override `distance`, `cascades`, biases, or `pcf_radius` (non-positive `distance`,
-`0` `cascades`, or negative biases/`pcf_radius` inherit from `ShadowSettings`).
+`0` `cascades`, or negative biases/`pcf_radius` inherit from `ShadowSettings`). With `cascades == 1`,
+there is no hard cutoff at `distance` (the single cascade's fitted bounding sphere can shadow
+geometry beyond `distance`, potentially well past it at wide fields of view); with `cascades >= 2`,
+receivers beyond `distance` are cut off cleanly.
 
 ```rust,no_run
 use efeengine_core::prelude::*;

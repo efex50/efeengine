@@ -88,30 +88,53 @@ fn advance_track(track: TrackState<'_>, delta: f32, mut durations: impl Iterator
         return;
     }
     let looping = *track.looping;
-    // a model that is still loading keeps the time it was given
-    let Some(duration) = durations.clone().nth(*track.clip as usize) else { return };
+    // a model that is still loading (or has no clips) keeps the state it was given
+    if durations.clone().next().is_none() {
+        return;
+    }
+    let crossfading = track.blend_duration.is_finite() && *track.blend_duration > 0.0;
+    let Some(duration) = durations.clone().nth(*track.clip as usize) else {
+        if crossfading {
+            if let Some(other) = durations.nth(*track.blend_clip as usize) {
+                let next_blend = *track.blend_time + step;
+                *track.clip = *track.blend_clip;
+                *track.time = clip_time(next_blend, other, track.blend_looping);
+                *track.looping = track.blend_looping;
+                let target_finished = !track.blend_looping && ((step > 0.0 && next_blend >= other) || (step < 0.0 && next_blend <= 0.0));
+                *track.playing = !target_finished;
+            }
+            *track.blend = 0.0;
+            *track.blend_time = 0.0;
+            *track.blend_duration = 0.0;
+        }
+        return;
+    };
     let next = *track.time + step;
     *track.time = clip_time(next, duration, looping);
     let source_finished = !looping && ((step > 0.0 && next >= duration) || (step < 0.0 && next <= 0.0));
 
-    let crossfading = track.blend_duration.is_finite() && *track.blend_duration > 0.0;
     if crossfading {
-        let Some(other) = durations.nth(*track.blend_clip as usize) else { return };
-        let next_blend = *track.blend_time + step;
-        *track.blend_time = clip_time(next_blend, other, track.blend_looping);
-        let base_blend = if track.blend.is_finite() && *track.blend > 0.0 { *track.blend } else { 0.0 };
-        *track.blend = base_blend + delta / *track.blend_duration;
-        if *track.blend >= 1.0 {
-            *track.clip = *track.blend_clip;
-            *track.time = *track.blend_time;
-            *track.looping = track.blend_looping;
-            *track.blend = 0.0;
-            *track.blend_time = 0.0;
-            *track.blend_duration = 0.0;
-            let target_finished = !track.blend_looping && ((step > 0.0 && next_blend >= other) || (step < 0.0 && next_blend <= 0.0));
-            *track.playing = !target_finished;
+        if let Some(other) = durations.nth(*track.blend_clip as usize) {
+            let next_blend = *track.blend_time + step;
+            *track.blend_time = clip_time(next_blend, other, track.blend_looping);
+            let base_blend = if track.blend.is_finite() && *track.blend > 0.0 { *track.blend } else { 0.0 };
+            *track.blend = base_blend + delta / *track.blend_duration;
+            if *track.blend >= 1.0 {
+                *track.clip = *track.blend_clip;
+                *track.time = *track.blend_time;
+                *track.looping = track.blend_looping;
+                *track.blend = 0.0;
+                *track.blend_time = 0.0;
+                *track.blend_duration = 0.0;
+                let target_finished = !track.blend_looping && ((step > 0.0 && next_blend >= other) || (step < 0.0 && next_blend <= 0.0));
+                *track.playing = !target_finished;
+            }
+            return;
         }
-        return;
+        // Out-of-range target clip: cancel the fade and fall through so the source can finish.
+        *track.blend = 0.0;
+        *track.blend_time = 0.0;
+        *track.blend_duration = 0.0;
     }
 
     if source_finished {
@@ -197,5 +220,73 @@ mod tests {
         assert_eq!((p.clip, p.time, p.looping, p.blend, p.blend_duration), (0, 0.0, 0, 0.0, 0.0));
         p.crossfade_to(2, f32::NAN, true);
         assert_eq!((p.clip, p.time, p.looping, p.blend, p.blend_duration), (2, 0.0, 1, 0.0, 0.0));
+    }
+
+    #[test]
+    fn crossfade_handles_invalid_clips_and_resumes_when_paused() {
+        let durations = [0.2, 2.0].into_iter();
+
+        // Invalid `blend_clip` clears crossfade and lets a one-shot source finish.
+        let mut p = AnimationPlayer { clip: 0, time: 0.1, looping: 0, ..Default::default() };
+        p.crossfade_to(99, 0.3, true);
+        advance_player(&mut p, 0.25, durations.clone());
+        assert!(!p.is_crossfading());
+        assert_eq!((p.clip, p.blend, p.blend_time, p.playing), (0, 0.0, 0.0, 0));
+        assert!((p.time - 0.2).abs() < 1e-6, "{}", p.time);
+
+        // Invalid source `clip` with valid `blend_clip` promotes the target instead of sticking.
+        let mut p = AnimationPlayer { clip: 5, time: 0.3, looping: 0, ..Default::default() };
+        p.crossfade_to(1, 0.3, true);
+        advance_player(&mut p, 0.1, durations.clone());
+        assert!(!p.is_crossfading());
+        assert_eq!((p.clip, p.looping, p.playing, p.blend, p.blend_time), (1, 1, 1, 0.0, 0.0));
+        assert!((p.time - 0.1).abs() < 1e-6, "{}", p.time);
+
+        // Both clips invalid when clips exist clears the stuck fade without altering source state.
+        let mut p = AnimationPlayer { clip: 5, time: 0.3, looping: 1, ..Default::default() };
+        p.crossfade_to(99, 0.3, true);
+        advance_player(&mut p, 0.1, durations.clone());
+        assert!(!p.is_crossfading());
+        assert_eq!((p.clip, p.blend, p.blend_time, p.playing), (5, 0.0, 0.0, 1));
+        assert!((p.time - 0.3).abs() < 1e-6, "{}", p.time);
+
+        // Empty clip list (model still loading) keeps the pending crossfade intact.
+        let mut p = AnimationPlayer { clip: 0, time: 0.1, ..Default::default() };
+        p.crossfade_to(1, 0.3, true);
+        advance_player(&mut p, 0.1, std::iter::empty());
+        assert!(p.is_crossfading());
+        assert_eq!((p.clip, p.blend_clip, p.blend), (0, 1, 0.0));
+        assert!((p.time - 0.1).abs() < 1e-6, "{}", p.time);
+
+        // Calling `crossfade_to` with the active target while paused resumes playback.
+        let mut p = AnimationPlayer { clip: 0, time: 0.1, ..Default::default() };
+        p.crossfade_to(1, 0.4, true);
+        p.blend = 0.25;
+        p.playing = 0;
+        p.crossfade_to(1, 1.0, false);
+        assert_eq!(p.playing, 1);
+        assert!((p.blend - 0.25).abs() < 1e-6);
+        assert!((p.blend_duration - 0.4).abs() < 1e-6);
+
+        let mut l = AnimationLayer { clip: 0, time: 0.1, ..Default::default() };
+        l.crossfade_to(1, 0.4, true);
+        l.blend = 0.25;
+        l.playing = false;
+        l.crossfade_to(1, 1.0, false);
+        assert!(l.playing);
+        assert!((l.blend - 0.25).abs() < 1e-6);
+        assert!((l.blend_duration - 0.4).abs() < 1e-6);
+
+        // Layer invalid source/target follow the same contract.
+        let mut l = AnimationLayer { clip: 0, time: 0.1, looping: false, ..Default::default() };
+        l.crossfade_to(99, 0.3, true);
+        advance_layer(&mut l, 0.25, durations.clone());
+        assert!(!l.is_crossfading());
+        assert!(!l.playing);
+        let mut l = AnimationLayer { clip: 5, time: 0.3, ..Default::default() };
+        l.crossfade_to(1, 0.3, false);
+        advance_layer(&mut l, 0.1, durations);
+        assert!(!l.is_crossfading());
+        assert_eq!((l.clip, l.looping, l.playing), (1, false, true));
     }
 }

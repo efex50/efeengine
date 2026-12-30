@@ -268,7 +268,7 @@ colours and intensities linear.
 
 ## Plugin, extraction and preparation
 
-- `Render3DPlugin`: registers the seven components (including `BoneSocket`); `render3d_loading`
+- `Render3DPlugin`: registers the eight components (including `ShadowConfig` and `BoneSocket`); `render3d_loading`
   and `render3d_sync` (status to `Render3DStatus`, asset budget to the store) in `PreUpdate`;
   `render3d_animation` (`order::USER`) and `render3d_sockets` (`order::TRANSFORM - 10`) in
   `PostUpdate`; `render3d_extract` in `RenderExtract` at `order::USER + 100`. The renderer is
