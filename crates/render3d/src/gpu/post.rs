@@ -340,6 +340,10 @@ impl PostTargets {
         Some((&e.color_a, &e.depth, e.color_b.as_ref()))
     }
 
+    pub(super) fn depth_generation(&self, window: u32) -> Option<u64> {
+        self.entries.get(&window).map(|e| e.generation)
+    }
+
     pub(super) fn effect_group(&self, window: u32, effect_id: ShaderId, src_is_b: bool) -> Option<&wgpu::BindGroup> {
         let e = self.entries.get(&window)?;
         e.bind_groups.get(&(effect_id, u8::from(src_is_b))).map(|(_, _, _, g)| g)
@@ -450,18 +454,14 @@ pub(super) fn run_effect_pass(
 
 pub(super) enum DepthSlot<'a> {
     Borrowed(&'a wgpu::TextureView, wgpu::StoreOp),
-    Owned(wgpu::TextureView),
 }
 
 impl DepthSlot<'_> {
     pub(super) fn as_attachment(&self) -> wgpu::RenderPassDepthStencilAttachment<'_> {
-        let (view, store) = match self {
-            DepthSlot::Borrowed(view, store) => (*view, *store),
-            DepthSlot::Owned(view) => (view, wgpu::StoreOp::Discard),
-        };
+        let DepthSlot::Borrowed(view, store) = self;
         wgpu::RenderPassDepthStencilAttachment {
             view,
-            depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store }),
+            depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: *store }),
             stencil_ops: None,
         }
     }

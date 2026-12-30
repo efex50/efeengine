@@ -169,9 +169,16 @@ impl AssetHandler for ShaderAssetHandler {
             return;
         };
         let granted = access_from_permissions(grant.shader);
-        if let Err(e) =
-            self.state.registry().insert_validated_mod(id, generation, m.id.clone(), granted, decl.params, validated, decl.name.clone())
-        {
+        if let Err(e) = self.state.registry().insert_validated_mod(
+            id,
+            generation,
+            m.id.clone(),
+            granted,
+            decl.params,
+            validated,
+            decl.name.clone(),
+            decl.blend,
+        ) {
             global_warn(&format!("[render3d] mod `{}` shader `{}` registration failed: {e}", m.id, decl.name));
         }
     }

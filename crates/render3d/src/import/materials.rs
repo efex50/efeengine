@@ -3,8 +3,8 @@
 use gltf::texture::{MagFilter, MinFilter, WrappingMode};
 
 use super::check::Warnings;
-use super::limits::{Result, invalid, unsupported};
-use crate::contract::{ImportWarningKind, Location, MaterialAsset, Sampler, TexFilter, TextureRef, Wrap};
+use super::limits::{Result, invalid};
+use crate::contract::{BlendMode, ImportWarningKind, Location, MaterialAsset, Sampler, TexFilter, TextureRef, Wrap};
 
 fn wrap(mode: WrappingMode) -> Wrap {
     match mode {
@@ -44,16 +44,16 @@ fn factor(v: f32, at: Location) -> Result<f32> {
 }
 
 fn material(m: &gltf::Material<'_>, at: Location, warnings: &mut Warnings) -> Result<MaterialAsset> {
-    let alpha_cutoff = match m.alpha_mode() {
-        gltf::material::AlphaMode::Opaque => None,
+    let (alpha_cutoff, blend) = match m.alpha_mode() {
+        gltf::material::AlphaMode::Opaque => (None, BlendMode::Opaque),
         gltf::material::AlphaMode::Mask => {
             let cutoff = m.alpha_cutoff().unwrap_or(0.5);
             if !(cutoff.is_finite() && cutoff >= 0.0) {
                 return Err(invalid(at, "alphaCutoff is not a non-negative number"));
             }
-            Some(cutoff)
+            (Some(cutoff), BlendMode::Opaque)
         }
-        gltf::material::AlphaMode::Blend => return Err(unsupported(at, "alpha blending")),
+        gltf::material::AlphaMode::Blend => (None, BlendMode::Alpha),
     };
     if m.emissive_texture().is_some() || m.emissive_factor() != [0.0; 3] {
         warnings.ignored(at, "emissive");
@@ -82,6 +82,7 @@ fn material(m: &gltf::Material<'_>, at: Location, warnings: &mut Warnings) -> Re
         unlit: m.unlit(),
         double_sided: m.double_sided(),
         alpha_cutoff,
+        blend,
     })
 }
 

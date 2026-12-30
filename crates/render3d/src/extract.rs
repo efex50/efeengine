@@ -8,8 +8,12 @@ use efeengine_core::prelude::*;
 use efeengine_core::render::{Frame3DData, RenderFrame};
 
 use crate::assets::Assets3D;
-use crate::components::{AnimationPlayer, DirectionalLight, MaterialHandle, PointLight, ShadowCaster, ShadowConfig, ShadowLight};
-use crate::contract::{AnimationLayers, ExtractedLight, LightKind, Scene3DFrame};
+use crate::components::{
+    AnimationPlayer, Billboard, Decal, DirectionalLight, MaterialHandle, PointLight, ShadowCaster, ShadowConfig, ShadowLight,
+};
+use crate::contract::{
+    AnimationLayers, ExtractedDecal, ExtractedEmitter, ExtractedLight, LightKind, MAX_PARTICLES_PER_FRAME, ParticleEmitter, Scene3DFrame,
+};
 use crate::prepare::PoseBuilder;
 use crate::settings::Render3DSettings;
 
@@ -121,6 +125,69 @@ fn fill(cx: &mut Ctx<'_>, scene: &mut Scene3DFrame) {
     }
     scene.shadow_configs.sort_unstable_by_key(|(e, _)| e.id());
     scene.lights.sort_unstable_by_key(|l| l.entity.id());
+
+    scene.billboards.clear();
+    for (entity, billboard) in &mut cx.world.query::<(Entity, &Billboard)>() {
+        scene.billboards.push((entity, billboard.mode));
+    }
+    scene.billboards.sort_unstable_by_key(|(e, _)| e.id());
+
+    scene.decals.clear();
+    for (entity, decal, pose, visibility) in &mut cx.world.query::<(Entity, &Decal, Pose<'_>, Option<&Visibility>)>() {
+        if decal.enabled == 0 || hidden(visibility) || decal.material == 0 {
+            continue;
+        }
+        scene.decals.push(ExtractedDecal {
+            entity,
+            material: decal.material,
+            layer: decal.layer,
+            normal_fade: decal.normal_fade,
+            opacity: decal.opacity,
+            world: efeengine_core::glam::Mat4::from(world(pose)).to_cols_array_2d(),
+        });
+    }
+    scene.decals.sort_unstable_by_key(|d| (d.layer, d.entity.id()));
+
+    scene.particle_pool.clear();
+    scene.particle_emitters.clear();
+    for (entity, emitter, pose, visibility) in &mut cx.world.query::<(Entity, &ParticleEmitter, Pose<'_>, Option<&Visibility>)>() {
+        if hidden(visibility) || emitter.live_count() == 0 {
+            continue;
+        }
+        scene.particle_emitters.push(ExtractedEmitter {
+            entity,
+            first: 0,
+            count: 0,
+            material: emitter.material.id,
+            blend: emitter.blend,
+            billboard: emitter.billboard,
+            world: efeengine_core::glam::Mat4::from(world(pose)).to_cols_array_2d(),
+            world_space: emitter.world_space,
+        });
+    }
+    if !scene.particle_emitters.is_empty() {
+        scene.particle_emitters.sort_unstable_by_key(|e| e.entity.id());
+        let mut remaining = MAX_PARTICLES_PER_FRAME;
+        let mut kept = 0usize;
+        for i in 0..scene.particle_emitters.len() {
+            if remaining == 0 {
+                break;
+            }
+            let mut em = scene.particle_emitters[i];
+            let Ok(emitter) = cx.world.get::<&ParticleEmitter>(em.entity) else { continue };
+            let first = scene.particle_pool.len() as u32;
+            let written = emitter.write_snapshots(&mut scene.particle_pool, remaining);
+            if written == 0 {
+                continue;
+            }
+            em.first = first;
+            em.count = written as u32;
+            remaining -= written;
+            scene.particle_emitters[kept] = em;
+            kept += 1;
+        }
+        scene.particle_emitters.truncate(kept);
+    }
 }
 
 /// The poses of the meshes the core extraction listed, which are the visible ones.

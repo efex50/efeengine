@@ -13,6 +13,8 @@ mod custom;
 #[cfg(feature = "shader-registry")]
 #[path = "gpu/custom_materials.rs"]
 mod custom_materials;
+#[path = "gpu/effects.rs"]
+mod effects;
 #[path = "gpu/harness.rs"]
 mod harness;
 #[cfg(feature = "pbr")]
@@ -161,6 +163,13 @@ gpu_tests!(
     custom_materials::custom_untrusted_one_per_frame,
     #[cfg(feature = "shader-registry")]
     custom_materials::depth32float_unfilterable_float_read,
+    effects::alpha_and_additive_blend_order_matches_cpu,
+    #[cfg(feature = "shader-registry")]
+    effects::custom_material_blend_modes,
+    effects::billboards_face_rotated_cameras_and_two_windows,
+    effects::particle_emitter_instanced_and_textured,
+    effects::projected_box_decal_rules,
+    effects::default_scene_allocates_no_effect_resources,
 );
 
 /// Measurements: in release with `--ignored --nocapture`.
@@ -182,7 +191,7 @@ macro_rules! benches {
     )+};
 }
 
-benches!(ten_thousand_cubes, ten_thousand_cubes_shadows, hundred_characters);
+benches!(ten_thousand_cubes, ten_thousand_cubes_shadows, hundred_characters, ten_thousand_particles);
 
 /// A skinned file from elsewhere (`skin::external_file`).
 mod external_file {

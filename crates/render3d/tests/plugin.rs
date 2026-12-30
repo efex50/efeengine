@@ -31,9 +31,18 @@ fn the_plugin_registers_its_components_and_resources() {
     let engine = engine(Render3DSettings { max_asset_bytes: 1234, ..Render3DSettings::default() });
     assert_eq!(engine.resources().get::<Assets3D>().unwrap().budget(), 1234);
     assert_eq!(*engine.resources().get::<Render3DStatus>().unwrap(), Render3DStatus::Pending);
-    for name in
-        ["MaterialHandle", "DirectionalLight", "PointLight", "ShadowLight", "ShadowConfig", "ShadowCaster", "AnimationPlayer", "BoneSocket"]
-    {
+    for name in [
+        "MaterialHandle",
+        "DirectionalLight",
+        "PointLight",
+        "ShadowLight",
+        "ShadowConfig",
+        "ShadowCaster",
+        "AnimationPlayer",
+        "BoneSocket",
+        "Billboard",
+        "Decal",
+    ] {
         assert!(engine.types().by_name(name).is_some(), "{name}");
     }
 }
@@ -147,4 +156,44 @@ fn point_shadow_lights_and_shadow_configs_are_extracted() {
     want_pts.sort_by_key(|e| e.id());
     want_cfgs.sort_by_key(|(e, _)| e.id());
     assert_eq!(payload(&engine, |s| (s.point_shadow_lights.clone(), s.shadow_configs.clone())), Some((want_pts, want_cfgs)));
+}
+
+#[test]
+fn billboards_decals_and_particles_are_stepped_extracted_and_freed_on_despawn() {
+    use efeengine_render3d::{Billboard, Decal, MAX_PARTICLES_PER_FRAME, ParticleEmitter};
+
+    let mut engine = engine(Render3DSettings::default());
+    let world = engine.world_mut();
+    world.spawn(camera());
+    let bb = world.spawn((Billboard::cylindrical_y(), Transform3D::default()));
+    let dec = world.spawn((Decal { material: 3, layer: 2, opacity: 0.7, normal_fade: 0.3, enabled: 1 }, Transform3D::default()));
+    world.spawn((Decal { material: 3, enabled: 0, ..Decal::default() }, Transform3D::default()));
+    world.spawn((Decal { material: 3, ..Decal::default() }, Visibility { visible: 0 }));
+    let mut emitter = ParticleEmitter::default();
+    emitter.rate = 0.0;
+    emitter.lifetime = [5.0, 5.0];
+    emitter.max_particles = 32;
+    emitter.burst(5);
+    let em = world.spawn((emitter, Transform3D::from_position(Vec3::new(2.0, 0.0, 0.0))));
+
+    // Frame 1 has delta == 0; frame 2 advances with DT and fires the queued burst.
+    engine.run_frames(2, DT);
+    let (bbs, decs, ems, pool_len) = payload(&engine, |s| {
+        (
+            s.billboards.clone(),
+            s.decals.iter().map(|d| (d.entity, d.layer)).collect::<Vec<_>>(),
+            s.particle_emitters.len(),
+            s.particle_pool.len(),
+        )
+    })
+    .unwrap();
+    assert_eq!(bbs, [(bb, Billboard::CYLINDRICAL_Y)]);
+    assert_eq!(decs, [(dec, 2)]);
+    assert_eq!((ems, pool_len), (1, 5));
+    assert!(pool_len <= MAX_PARTICLES_PER_FRAME);
+
+    // Despawning the emitter frees it cleanly with no dangling entries.
+    engine.world_mut().despawn(em).unwrap();
+    engine.run_frames(1, DT);
+    assert_eq!(payload(&engine, |s| (s.particle_emitters.len(), s.particle_pool.len())), Some((0, 0)));
 }

@@ -58,6 +58,8 @@ fn main() {
 | `remove(handle)` | drop the model |
 | `state(handle)` | `Loading`, `Ready`, `Failed`; `last_error`, `warnings` |
 | `add_material(MaterialAsset)` | standalone material without images, returns `MaterialHandle` |
+| `add_material_with_images(MaterialAsset, Vec<Image>)` | standalone material with owned images (for decals, particles, quads); returns `MaterialHandle` |
+| `add_quad(MaterialAsset, Vec<Image>)` | unit quad mesh (`[-0.5, 0.5]` in XY, facing `+Z`) with its own material and images; returns `MeshHandle` |
 | `add_cubemap(Cubemap)` | for `Sky::Cube` and `EnvironmentLight::Cubemap`; `Cubemap::from_faces` / `from_image` / `from_equirectangular` |
 | `clips(handle)`, `find_clip(handle, name)` | animation clips |
 | `nodes(handle)`, `find_node(handle, name)`, `find_joint(handle, name)`, `subtree_mask(handle, root)` | node names, joint indices and bone masks |
@@ -69,10 +71,11 @@ counter-clockwise indices, nodes with parents first, parts, materials, images) a
 automatically. `fixtures::cube()` and `fixtures::sphere(segments, rings)` are ready geometry
 (`fixtures` is hidden from rustdoc). Big example: `examples/coin_dash_3d/src/look`.
 
-The importer rejects alpha-blended materials (only opaque and alpha mask are drawn) and ignores
-emissive maps and second UV sets. When a normal-mapped mesh has UVs and normals but no explicit
-tangents, tangents are generated automatically (explicit tangents are never replaced); you can also
-call `efeengine_render3d::generate_tangents` directly. A normal map on a mesh without usable UVs or
+The importer accepts glTF `BLEND` materials as `BlendMode::Alpha` (drawn sorted back-to-front
+after opaques, never casting shadows) and ignores emissive maps and second UV sets. When a
+normal-mapped mesh has UVs and normals but no explicit tangents, tangents are generated
+automatically (explicit tangents are never replaced); you can also call
+`efeengine_render3d::generate_tangents` directly. A normal map on a mesh without usable UVs or
 with all-degenerate UVs is stripped with a warning.
 
 ## Entities
@@ -82,7 +85,28 @@ with all-degenerate UVs is stripped with a warning.
   `FixedUpdate` interpolation (uses `interpolate_transform_3d` and `Time::alpha`).
 - `Visibility` hides meshes and lights. `ShadowCaster { enabled: 0 }` stops a mesh casting.
 - `MaterialHandle` overrides all materials of that entity.
+- `Billboard` (`Billboard::spherical()` or `Billboard::cylindrical_y()`) rotates a mesh to face
+  each window's camera while keeping its translation and scale lengths.
+- `ParticleEmitter` simulates particles on the CPU (deterministic `seed`, exact
+  constant-acceleration kinematics, capped at `MAX_PARTICLES_PER_FRAME = 16_384`, zero allocation
+  once warm) and draws them as GPU-instanced billboards (`BillboardMode::Spherical` or
+  `CylindricalY`, `BlendMode::Alpha` or `Additive`). Construct with `ParticleEmitter::default()`,
+  set fields, and call `burst(count)` / `clear()`. Steps in `PostUpdate` at `order::TRANSFORM + 10`.
+- `Decal` projects a standalone material (`material` id from `add_material` or
+  `add_material_with_images`) onto opaque geometry inside the entity's unit box (`[-0.5, 0.5]^3`)
+  along local `-Y` (`uv = local.xz + 0.5`). Fields: `material`, `layer`, `normal_fade`, `opacity`,
+  `enabled`. Skips sky, transparent surfaces, and faces turned away; renders even when the camera
+  is inside the box.
 - `MeshHandle { id: 0 }` draws nothing.
+
+## Transparency and blending
+
+`MaterialAsset::blend` takes `BlendMode` (`Opaque`, `Alpha`, `Additive`; default `Opaque`).
+Opaque objects keep full instancing and write depth. `Alpha` and `Additive` meshes and particles
+are sorted back-to-front by view depth with deterministic tie-breaking, write no depth, and never
+cast shadows. Custom material shaders default to `Opaque`; change them with
+`ShaderRegistry::set_material_blend` (see [shaders](shaders.md)). Scenes without transparents,
+particles or decals allocate no extra depth bindings, buffers or pipelines.
 
 ## Camera and lights
 

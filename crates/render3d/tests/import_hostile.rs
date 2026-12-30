@@ -121,12 +121,7 @@ fn unsupported_features() {
         }),
         Location::Node(1),
     );
-    unsupported(
-        edit(|g| {
-            g.set("/materials/0", "alphaMode", json!("BLEND"));
-        }),
-        Location::Material(0),
-    );
+    // `alphaMode: "BLEND"` is accepted as `BlendMode::Alpha` (covered by `tests/import.rs`).
     unsupported(
         edit(|g| {
             g.push("buffers", json!({ "byteLength": 4 }));

@@ -129,7 +129,7 @@ fn casters_batch_by_geometry_whatever_the_camera_sees() {
     let e = entities(4);
     let mut scene = Scene3DFrame { lights: vec![sun(e[0])], ..scene() };
     let mut assets = (*scene.assets).clone();
-    assets.materials.insert(9, Arc::new(PublishedMaterial { revision: 1, material: MaterialAsset::default() }));
+    assets.materials.insert(9, Arc::new(PublishedMaterial { revision: 1, material: MaterialAsset::default(), images: Vec::new() }));
     scene.assets = Arc::new(assets);
     scene.overrides = vec![(e[2], MaterialHandle { id: 9 })];
     let at = |x, y, z| Mat4::from_translation(Vec3::new(x, y, z));

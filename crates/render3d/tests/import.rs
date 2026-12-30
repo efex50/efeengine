@@ -25,6 +25,25 @@ fn the_fixture_imports_as_the_fixture_model() {
 }
 
 #[test]
+fn blend_alpha_mode_imports_and_round_trips() {
+    let mut glb = triangle();
+    glb.json["materials"] = json!([{
+        "pbrMetallicRoughness": { "baseColorFactor": [1.0, 0.5, 0.25, 0.4] },
+        "alphaMode": "BLEND"
+    }]);
+    glb.json["meshes"][0]["primitives"][0]["material"] = json!(0);
+    let imported = import(&glb);
+    assert_eq!(imported.model.materials[0].blend, BlendMode::Alpha);
+    assert_eq!(imported.model.materials[0].alpha_cutoff, None);
+    assert!((imported.model.materials[0].base_color[3] - 0.4).abs() < 1e-6);
+
+    let reencoded = fixtures::write_glb(&imported.model);
+    let again = import_glb(&reencoded, &ImportLimits::untrusted()).unwrap();
+    assert_eq!(again.model.materials[0].blend, BlendMode::Alpha);
+    assert_eq!(again.model.materials[0].alpha_cutoff, None);
+}
+
+#[test]
 fn a_bare_triangle_gets_normals_indices_and_the_default_material() {
     let imported = import(&triangle());
     let geometry = &imported.model.geometries[0];

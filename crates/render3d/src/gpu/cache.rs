@@ -10,7 +10,8 @@ use efeengine_core::wgpu::{self, util::DeviceExt};
 #[cfg(any(feature = "sky", feature = "pbr"))]
 use crate::contract::PublishedCubemap;
 use crate::contract::{
-    AssetSnapshot, Geometry, GeometryKey, MaterialAsset, MaterialGpu, MaterialKey, RenderError, Sampler, TexFilter, TextureRef, Wrap,
+    AssetSnapshot, BlendMode, Geometry, GeometryKey, MaterialAsset, MaterialGpu, MaterialKey, RenderError, Sampler, TexFilter, TextureRef,
+    Wrap,
 };
 #[cfg(feature = "pbr")]
 use crate::contract::{ENV_PREFILTER_BYTES, ENV_PREFILTER_MIPS, ENV_PREFILTER_SIZE};
@@ -33,10 +34,11 @@ pub(super) struct GpuGeometry {
 /// The same pixels read as colour and as data are two textures.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct TextureKey {
-    model: u32,
+    owner: u32,
     revision: u64,
     image: u32,
     srgb: bool,
+    standalone: bool,
 }
 
 struct GpuTexture {
@@ -175,7 +177,14 @@ impl Cache {
             alive
         };
         self.geometries.retain(|k, g| keep(assets.model(k.model, k.revision).is_some(), g.bytes));
-        self.textures.retain(|k, t| keep(assets.model(k.model, k.revision).is_some(), t.bytes));
+        self.textures.retain(|k, t| {
+            let alive = if k.standalone {
+                assets.materials.get(&k.owner).is_some_and(|m| m.revision == k.revision)
+            } else {
+                assets.model(k.owner, k.revision).is_some()
+            };
+            keep(alive, t.bytes)
+        });
         #[cfg(feature = "sky")]
         self.cubemaps.retain(|id, c| keep(assets.cubemaps.get(id).is_some_and(|p| p.revision == c.revision), c.bytes));
         #[cfg(feature = "pbr")]
@@ -431,9 +440,12 @@ impl Cache {
             had.used = self.now;
             return Ok(());
         }
-        let image = assets.model(key.model, key.revision).and_then(|m| m.model.images.get(key.image as usize));
+        let image = assets
+            .material_images(MaterialKey { owner: key.owner, revision: key.revision, material: 0, standalone: key.standalone })
+            .and_then(|imgs| imgs.get(key.image as usize));
         let Some(image) = image else {
-            return Err(RenderError::Unsupported(format!("model {} has no image {}", key.model, key.image)));
+            let kind = if key.standalone { "material" } else { "model" };
+            return Err(RenderError::Unsupported(format!("{kind} {} has no image {}", key.owner, key.image)));
         };
         let size = image.size();
         let limit = device.limits().max_texture_dimension_2d;
@@ -469,13 +481,18 @@ impl Cache {
             }
             return Ok(());
         }
-        // a standalone material has no images
         #[cfg(feature = "pbr")]
-        let refs = if key.standalone { [None; MATERIAL_SLOTS] } else { [material.base_image, material.mr_image, material.normal_image] };
+        let refs = [material.base_image, material.mr_image, material.normal_image];
         #[cfg(not(feature = "pbr"))]
-        let refs = if key.standalone { [None; MATERIAL_SLOTS] } else { [material.base_image] };
+        let refs = [material.base_image];
         let textures: [Option<TextureKey>; MATERIAL_SLOTS] = std::array::from_fn(|slot| {
-            refs[slot].map(|r: TextureRef| TextureKey { model: key.owner, revision: key.revision, image: r.image, srgb: slot == 0 })
+            refs[slot].map(|r: TextureRef| TextureKey {
+                owner: key.owner,
+                revision: key.revision,
+                image: r.image,
+                srgb: slot == 0,
+                standalone: key.standalone,
+            })
         });
         for t in textures.into_iter().flatten() {
             self.texture(device, queue, assets, t)?;
@@ -523,7 +540,8 @@ fn uniform_of(m: &MaterialAsset, has: [bool; 3]) -> MaterialGpu {
         | flag(has[0], MaterialGpu::FLAG_BASE_TEXTURE)
         | flag(has[1], MaterialGpu::FLAG_MR_TEXTURE)
         | flag(has[2], MaterialGpu::FLAG_NORMAL_TEXTURE)
-        | flag(m.double_sided, MaterialGpu::FLAG_DOUBLE_SIDED);
+        | flag(m.double_sided, MaterialGpu::FLAG_DOUBLE_SIDED)
+        | flag(m.blend != BlendMode::Opaque, MaterialGpu::FLAG_BLEND);
     MaterialGpu {
         base_color: m.base_color,
         factors: [m.metallic, m.roughness, m.normal_scale, m.alpha_cutoff.unwrap_or(0.0)],

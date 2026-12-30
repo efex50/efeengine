@@ -82,6 +82,7 @@ binding allowed is `params` at group 1 binding 0 (no textures, no time: pass tim
 | `register(plugin_name, desc)` | validate and store; `Err(ShaderError)` with the message |
 | `enable(id)`, `disable(id)` | returns `ShaderStatus`; registration does not enable |
 | `set_param(id, slot, [f32; 4])` | change one of the declared params (max 16) |
+| `set_material_blend(id, blend)` | set a `Material` shader's `BlendMode` (`Opaque`, `Alpha`, `Additive`) |
 | `status(id)` | `Ready`, `Pending`, `Disabled`, `Unsupported`, `Pipeline` (failed to compile on GPU), ... |
 | `material(id)` | `MaterialHandle` of an enabled material shader, a few frames later |
 | `remove(id)` | unregister |
@@ -98,10 +99,12 @@ Bindings are fixed; anything else is refused at `register`.
 | Material | (0,0) view; (1,0) material; (1,1..6) base, metallic-roughness, normal texture and sampler pairs; (2,0) params |
 | Effect | (0,0) view; (1,0) `scene_color`; (1,1) `scene_depth`; (1,2) sampler; (1,3) params |
 
-A material gives `vertex` and/or `fragment`; an effect runs as a fullscreen pass, lower `order`
-first. Copy the struct layouts from `crates/shader-build/shaders/efe/*.wesl`. To use a material:
-enable it, poll `material(id)`, insert the returned `MaterialHandle` on the mesh entity. At most 4
-effects are enabled at once. Example: `examples/coin_dash_3d/tests/black_hole.rs` (a mod).
+A material gives `vertex` and/or `fragment` (default `BlendMode::Opaque`; call
+`set_material_blend(id, BlendMode::Alpha)` or `Additive` to sort and blend it after opaques); an
+effect runs as a fullscreen pass, lower `order` first. Copy the struct layouts from
+`crates/shader-build/shaders/efe/*.wesl`. To use a material: enable it, poll `material(id)`, insert
+the returned `MaterialHandle` on the mesh entity. At most 4 effects are enabled at once. Example:
+`examples/coin_dash_3d/tests/black_hole.rs` (a mod).
 
 ## WESL at build time
 
@@ -114,7 +117,8 @@ look like `package::glow`.
 ## Shader mods
 
 With `SpriteShaderPlugin`, or `Render3DPlugin` with feature `shader-mods`, a `.efmod`
-can declare `[[meta.shader]]` entries (`abi = 1`, `name`, `kind`, `path`, entry points, `params`)
+can declare `[[meta.shader]]` entries (`abi = 1`, `name`, `kind`, `path`, entry points, `params`,
+and optional `blend = "opaque" | "alpha" | "additive"` for `kind = "material"`)
 and drive them from script with `engine.shader`: `enable`, `disable`, `set4`, `status`,
 `material_id`, `draw_sprite`.
 

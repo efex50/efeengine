@@ -148,7 +148,7 @@ fn material_overrides_replace_every_part_and_missing_ones_fall_back() {
     let mut scene = scene();
     let mut assets = (*scene.assets).clone();
     let red = MaterialAsset { base_color: [1.0, 0.0, 0.0, 1.0], unlit: true, double_sided: true, ..MaterialAsset::default() };
-    assets.materials.insert(7, Arc::new(PublishedMaterial { revision: 2, material: red }));
+    assets.materials.insert(7, Arc::new(PublishedMaterial { revision: 2, material: red, images: Vec::new() }));
     scene.assets = Arc::new(assets);
     scene.overrides = vec![(e[0], MaterialHandle { id: 7 }), (e[1], MaterialHandle { id: 8 })];
     let meshes = [mesh(e[0], TEST_MODEL, Mat4::IDENTITY), mesh(e[1], CUBE, Mat4::IDENTITY)];
@@ -173,4 +173,270 @@ fn the_instance_budget_is_enforced() {
     scene.settings.max_instance_bytes = 2 * 112;
     let result = prepare_view(&camera(EYE), &meshes, &scene, &mut PrepareScratch::default());
     assert_eq!(result.unwrap_err(), PrepareError::InstanceBudget { needed: 336, limit: 224 });
+}
+
+#[test]
+fn transparent_batches_sort_back_to_front_and_skip_shadows() {
+    let e = entities(6);
+    let mut scene = scene();
+    let mut assets = (*scene.assets).clone();
+    let alpha = MaterialAsset { base_color: [1.0, 0.0, 0.0, 0.5], unlit: true, blend: BlendMode::Alpha, ..MaterialAsset::default() };
+    let additive = MaterialAsset { base_color: [0.0, 1.0, 0.0, 0.5], unlit: true, blend: BlendMode::Additive, ..MaterialAsset::default() };
+    assets.materials.insert(10, Arc::new(PublishedMaterial { revision: 1, material: alpha, images: Vec::new() }));
+    assets.materials.insert(11, Arc::new(PublishedMaterial { revision: 1, material: additive, images: Vec::new() }));
+    scene.assets = Arc::new(assets);
+    scene.overrides = vec![(e[0], MaterialHandle { id: 10 }), (e[1], MaterialHandle { id: 11 }), (e[2], MaterialHandle { id: 10 })];
+    scene.lights = vec![efeengine_render3d::contract::ExtractedLight {
+        entity: e[5],
+        color: [1.0; 3],
+        intensity: 1.0,
+        kind: efeengine_render3d::contract::LightKind::Directional { direction: [0.0, -1.0, 0.0] },
+    }];
+    scene.shadow_light = Some(e[5]);
+
+    // Input order intentionally scrambled: e[2] farthest (z=-6), e[0] mid (z=-2), e[1] nearest (z=+1), e[3],e[4] opaque.
+    let meshes = [
+        mesh(e[1], CUBE, Mat4::from_translation(Vec3::new(0.0, 0.0, 1.0))),
+        mesh(e[3], CUBE, Mat4::from_translation(Vec3::new(-3.0, 0.0, 0.0))),
+        mesh(e[2], CUBE, Mat4::from_translation(Vec3::new(0.0, 0.0, -6.0))),
+        mesh(e[4], CUBE, Mat4::from_translation(Vec3::new(3.0, 0.0, 0.0))),
+        mesh(e[0], CUBE, Mat4::from_translation(Vec3::new(0.0, 0.0, -2.0))),
+    ];
+    let view = prepare(&meshes, &scene);
+    // Opaque cubes stay instanced in a single batch.
+    assert_eq!(view.batches.len(), 1);
+    assert_eq!(view.batches[0].instance_count, 2);
+    // Transparent cubes sort farthest -> nearest: z=-6, z=-2 (merged into one batch), z=+1.
+    assert_eq!(view.transparent_batches.len(), 2);
+    assert_eq!(view.transparent_batches[0].instance_count, 2);
+    let zs: Vec<f32> = view
+        .transparent_batches
+        .iter()
+        .flat_map(|b| &view.instances[b.first_instance as usize..(b.first_instance + b.instance_count) as usize])
+        .map(|inst| inst.model[3][2])
+        .collect();
+    assert_eq!(zs, [-6.0, -2.0, 1.0]);
+    // Transparent meshes never cast shadows (only the 2 opaque cubes cast).
+    #[cfg(feature = "shadows")]
+    assert_eq!(view.stats.shadow_instances, 2);
+
+    // Shuffling input order yields identical batch order.
+    let mut rev = meshes;
+    rev.reverse();
+    let view2 = prepare(&rev, &scene);
+    assert_eq!(view2.transparent_batches, view.transparent_batches);
+    let zs2: Vec<f32> = view2
+        .transparent_batches
+        .iter()
+        .flat_map(|b| &view2.instances[b.first_instance as usize..(b.first_instance + b.instance_count) as usize])
+        .map(|inst| inst.model[3][2])
+        .collect();
+    assert_eq!(zs2, zs);
+}
+
+#[test]
+fn billboards_face_camera_preserving_translation_and_scale() {
+    use efeengine_render3d::Billboard;
+    let e = entities(3);
+    let mut scene = scene();
+    scene.billboards = vec![(e[0], Billboard::SPHERICAL), (e[1], Billboard::CYLINDRICAL_Y), (e[2], Billboard::CYLINDRICAL_Y)];
+    let cam = camera(Vec3::new(5.0, 4.0, 5.0));
+    let view_mat = Mat4::from_cols_array_2d(&cam.view);
+    let meshes = [
+        mesh(
+            e[0],
+            CUBE,
+            Mat4::from_scale_rotation_translation(
+                Vec3::new(2.0, 3.0, 4.0),
+                efeengine_core::glam::Quat::from_rotation_y(1.2),
+                Vec3::new(1.0, 0.0, 0.0),
+            ),
+        ),
+        mesh(e[1], CUBE, Mat4::from_translation(Vec3::new(0.0, 1.0, 0.0))),
+    ];
+    let view = prepare_view(&cam, &meshes, &scene, &mut PrepareScratch::default()).unwrap();
+    let inst = |idx: usize| Mat4::from_cols_array_2d(&view.instances[idx].model);
+    let m0 = inst(0);
+    assert!(m0.w_axis.truncate().abs_diff_eq(Vec3::new(1.0, 0.0, 0.0), 1e-5));
+    assert!((m0.x_axis.truncate().length() - 2.0).abs() < 1e-5);
+    assert!((m0.y_axis.truncate().length() - 3.0).abs() < 1e-5);
+    assert!((m0.z_axis.truncate().length() - 4.0).abs() < 1e-5);
+    assert!(m0.z_axis.truncate().normalize().abs_diff_eq(view_mat.row(2).truncate().normalize(), 1e-5));
+
+    let m1 = inst(1);
+    assert!(m1.y_axis.truncate().abs_diff_eq(Vec3::Y, 1e-5));
+    let want_back = Vec3::new(5.0, 0.0, 5.0).normalize();
+    assert!(m1.z_axis.truncate().normalize().abs_diff_eq(want_back, 1e-5));
+
+    // Straight down from directly above tests the cylindrical XZ fallback cleanly.
+    let down_pose = efeengine_core::glam::Affine3A::from_mat3_translation(
+        efeengine_core::glam::Mat3::from_cols(Vec3::X, Vec3::NEG_Z, Vec3::Y),
+        Vec3::new(0.0, 5.0, 0.0),
+    );
+    let cam_desc =
+        efeengine_core::prelude::Camera { near: 0.1, far: 100.0, fov_y: 0.8, ..efeengine_core::prelude::Camera::perspective_3d() };
+    let (v_down, p_down) = efeengine_core::render::camera_matrices_3d(&cam_desc, down_pose, (128, 128)).unwrap();
+    let down_cam = efeengine_core::render::CameraView {
+        view: v_down.to_cols_array_2d(),
+        projection: p_down.to_cols_array_2d(),
+        view_projection: (p_down * v_down).to_cols_array_2d(),
+        ..cam
+    };
+    let view_down = prepare_view(&down_cam, &[mesh(e[2], CUBE, Mat4::IDENTITY)], &scene, &mut PrepareScratch::default()).unwrap();
+    let m2 = Mat4::from_cols_array_2d(&view_down.instances[0].model);
+    assert!(m2.is_finite());
+    assert!(m2.y_axis.truncate().abs_diff_eq(Vec3::Y, 1e-5));
+}
+
+#[test]
+fn particle_emitter_is_deterministic_framerate_independent_and_hardens_hostile_values() {
+    use efeengine_render3d::contract::{MAX_PARTICLES_PER_FRAME, ParticleEmitter, ParticleSnapshot};
+
+    let make = || {
+        let mut em = ParticleEmitter::default();
+        em.rate = 10.0;
+        em.lifetime = [2.0, 3.0];
+        em.speed = [2.0, 4.0];
+        em.spread_angle = 0.4;
+        em.gravity = [0.0, -9.81, 0.0];
+        em.size_start = 0.5;
+        em.size_end = 1.5;
+        em.color_start = [1.0, 0.0, 0.0, 1.0];
+        em.color_end = [0.0, 0.0, 1.0, 0.0];
+        em.seed = 42;
+        em
+    };
+
+    // Determinism: identical seeds give bit-identical snapshots.
+    let mut a = make();
+    let mut b = make();
+    a.burst(16);
+    b.burst(16);
+    a.step(0.1, Mat4::IDENTITY);
+    b.step(0.1, Mat4::IDENTITY);
+    let (mut sa, mut sb) = (Vec::<ParticleSnapshot>::new(), Vec::<ParticleSnapshot>::new());
+    a.write_snapshots(&mut sa, usize::MAX);
+    b.write_snapshots(&mut sb, usize::MAX);
+    assert_eq!(sa, sb);
+    assert!(sa.len() >= 16);
+
+    // Frame-rate independence: 1 step of 0.5s vs 5 steps of 0.1s match tightly.
+    let mut coarse = make();
+    let mut fine = make();
+    coarse.step(0.5, Mat4::from_translation(Vec3::new(3.0, 1.0, -2.0)));
+    for _ in 0..5 {
+        fine.step(0.1, Mat4::from_translation(Vec3::new(3.0, 1.0, -2.0)));
+    }
+    let (mut sc, mut sf) = (Vec::new(), Vec::new());
+    coarse.write_snapshots(&mut sc, usize::MAX);
+    fine.write_snapshots(&mut sf, usize::MAX);
+    assert_eq!(sc.len(), 5);
+    assert_eq!(sf.len(), 5);
+    for (pc, pf) in sc.iter().zip(&sf) {
+        assert!(Vec3::from_array(pc.pos).abs_diff_eq(Vec3::from_array(pf.pos), 1e-4), "{pc:?} vs {pf:?}");
+        assert!((pc.size - pf.size).abs() < 1e-4);
+    }
+
+    // World-space vs moved far away: existing particles stay behind; new ones spawn at new position.
+    let mut moved = make();
+    moved.rate = 0.0;
+    moved.gravity = [0.0; 3];
+    moved.speed = [0.0; 2];
+    moved.burst(1);
+    moved.step(0.1, Mat4::from_translation(Vec3::new(0.0, 0.0, 0.0)));
+    moved.burst(1);
+    moved.step(0.1, Mat4::from_translation(Vec3::new(100_000.0, 0.0, 0.0)));
+    let mut sm = Vec::new();
+    moved.write_snapshots(&mut sm, usize::MAX);
+    assert_eq!(sm.len(), 2);
+    assert!(Vec3::from_array(sm[0].pos).abs_diff_eq(Vec3::ZERO, 1e-3));
+    assert!(Vec3::from_array(sm[1].pos).abs_diff_eq(Vec3::new(100_000.0, 0.0, 0.0), 1e-2));
+
+    // Hostile values never panic, hang, or allocate past MAX_PARTICLES_PER_FRAME.
+    let mut hostile = ParticleEmitter::default();
+    hostile.max_particles = u32::MAX;
+    hostile.rate = f32::INFINITY;
+    hostile.lifetime = [f32::NAN, 1.0];
+    hostile.speed = [-5.0, f32::INFINITY];
+    hostile.spread_angle = f32::NAN;
+    hostile.gravity = [f32::NAN, f32::NEG_INFINITY, 0.0];
+    hostile.size_start = -2.0;
+    hostile.size_end = f32::INFINITY;
+    hostile.color_start = [f32::NAN; 4];
+    hostile.color_end = [f32::INFINITY; 4];
+    hostile.burst(u32::MAX);
+    hostile.step(f32::NAN, Mat4::IDENTITY);
+    hostile.step(-1.0, Mat4::IDENTITY);
+    hostile.step(0.016, Mat4::IDENTITY);
+    assert!(hostile.live_count() <= MAX_PARTICLES_PER_FRAME);
+
+    hostile.max_particles = 0;
+    hostile.step(0.016, Mat4::IDENTITY);
+    assert_eq!(hostile.live_count(), 0);
+}
+
+#[test]
+fn particle_interleaving_and_decal_culling_and_batching() {
+    use efeengine_render3d::contract::{ExtractedDecal, ExtractedEmitter, ParticleSnapshot, TransparentDraw};
+
+    let e = entities(5);
+    let mut scene = scene();
+    let mut assets = (*scene.assets).clone();
+    let alpha = MaterialAsset { base_color: [1.0, 0.0, 0.0, 0.5], unlit: true, blend: BlendMode::Alpha, ..MaterialAsset::default() };
+    assets.materials.insert(10, Arc::new(PublishedMaterial { revision: 1, material: alpha, images: Vec::new() }));
+    scene.assets = Arc::new(assets);
+    scene.overrides = vec![(e[0], MaterialHandle { id: 10 })];
+    // Transparent quad at z = 0 (view depth = EYE.z = 8.0), particles at z = -4 (depth 12) and z = +4 (depth 4).
+    scene.particle_pool = vec![
+        ParticleSnapshot { pos: [0.0, 0.0, -4.0], size: 1.0, color: [1.0; 4], roll: 0.0 },
+        ParticleSnapshot { pos: [0.0, 0.0, 4.0], size: 1.0, color: [1.0; 4], roll: 0.0 },
+    ];
+    scene.particle_emitters = vec![ExtractedEmitter {
+        entity: e[1],
+        first: 0,
+        count: 2,
+        material: 0,
+        blend: BlendMode::Alpha,
+        billboard: efeengine_render3d::BillboardMode::Spherical,
+        world: Mat4::IDENTITY.to_cols_array_2d(),
+        world_space: true,
+    }];
+    // Decals: valid pair sharing material (batches into 1), singular (degenerate), missing material, culled behind camera.
+    scene.decals = vec![
+        ExtractedDecal { entity: e[1], material: 10, layer: 0, normal_fade: 0.25, opacity: 1.0, world: Mat4::IDENTITY.to_cols_array_2d() },
+        ExtractedDecal {
+            entity: e[2],
+            material: 10,
+            layer: 0,
+            normal_fade: 0.25,
+            opacity: 1.0,
+            world: Mat4::from_translation(Vec3::X).to_cols_array_2d(),
+        },
+        ExtractedDecal {
+            entity: e[3],
+            material: 10,
+            layer: 1,
+            normal_fade: 0.25,
+            opacity: 1.0,
+            world: Mat4::from_scale(Vec3::ZERO).to_cols_array_2d(),
+        },
+        ExtractedDecal { entity: e[4], material: 99, layer: 2, normal_fade: 0.25, opacity: 1.0, world: Mat4::IDENTITY.to_cols_array_2d() },
+        ExtractedDecal {
+            entity: e[0],
+            material: 10,
+            layer: 3,
+            normal_fade: 0.25,
+            opacity: 1.0,
+            world: Mat4::from_translation(Vec3::Z * 100.0).to_cols_array_2d(),
+        },
+    ];
+
+    let view = prepare(&[mesh(e[0], CUBE, Mat4::IDENTITY)], &scene);
+    // Particle(0) at depth 12 -> Mesh(0) at depth 8 -> Particle(1) at depth 4.
+    assert_eq!(view.transparent_order, [TransparentDraw::Particle(0), TransparentDraw::Mesh(0), TransparentDraw::Particle(1)]);
+    assert_eq!(view.decal_draws.len(), 1);
+    assert_eq!(view.decal_draws[0].instance_count, 2);
+    assert_eq!(view.stats.degenerate_parts, 1);
+    assert_eq!(view.stats.missing_assets, 1);
+    assert_eq!(view.stats.culled_parts, 1);
 }

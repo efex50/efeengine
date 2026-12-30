@@ -71,7 +71,9 @@ fn quadrants_scene(size: (u32, u32)) -> Scene {
 }
 
 fn add_standalone_material(scene: &mut Scene, id: u32, mat: MaterialAsset) {
-    Arc::make_mut(&mut scene.frame.assets).materials.insert(id, Arc::new(PublishedMaterial { revision: 1, material: mat }));
+    Arc::make_mut(&mut scene.frame.assets)
+        .materials
+        .insert(id, Arc::new(PublishedMaterial { revision: 1, material: mat, images: Vec::new() }));
 }
 
 pub(super) fn draw_standalone_quad(scene: &mut Scene, model_id: u32, mat_id: u32, mat: MaterialAsset, transform: Mat4) {
@@ -82,6 +84,7 @@ pub(super) fn draw_standalone_quad(scene: &mut Scene, model_id: u32, mat_id: u32
         pipeline: DrawKey {
             shading: if cfg!(feature = "pbr") && !mat.unlit { Shading::Pbr } else { Shading::Unlit },
             alpha: if mat.alpha_cutoff.is_some() { AlphaMode::Mask } else { AlphaMode::Opaque },
+            blend: mat.blend,
             cull: if mat.double_sided { CullMode::None } else { CullMode::Back },
             mirrored: transform.determinant() < 0.0,
             vertex: VertexKind::Static,

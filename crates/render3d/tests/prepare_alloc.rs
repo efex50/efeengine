@@ -156,3 +156,76 @@ fn warm_poses_are_evaluated_without_allocating() {
     }
     assert_eq!(ALLOCATIONS.with(Cell::get), warm);
 }
+
+#[test]
+fn warm_effects_prepare_and_step_particles_without_allocating() {
+    use efeengine_render3d::components::Billboard;
+    use efeengine_render3d::contract::{
+        BillboardMode, BlendMode, ExtractedDecal, ExtractedEmitter, MaterialAsset, ParticleEmitter, ParticleSnapshot, PublishedMaterial,
+    };
+
+    let e = entities(40);
+    let mut scene = scene();
+    let mut assets = (*scene.assets).clone();
+    let alpha = MaterialAsset { base_color: [1.0, 0.2, 0.2, 0.5], unlit: true, blend: BlendMode::Alpha, ..MaterialAsset::default() };
+    assets.materials.insert(10, std::sync::Arc::new(PublishedMaterial { revision: 1, material: alpha, images: Vec::new() }));
+    scene.assets = std::sync::Arc::new(assets);
+    scene.overrides = e[..10].iter().map(|&ent| (ent, efeengine_render3d::MaterialHandle { id: 10 })).collect();
+    scene.billboards = e[10..20].iter().map(|&ent| (ent, Billboard::SPHERICAL)).collect();
+    scene.particle_pool =
+        (0..100).map(|i| ParticleSnapshot { pos: [0.0, 0.0, (i as f32) * 0.1 - 5.0], size: 0.5, color: [1.0; 4], roll: 0.0 }).collect();
+    scene.particle_emitters = vec![ExtractedEmitter {
+        entity: e[20],
+        first: 0,
+        count: 100,
+        material: 0,
+        blend: BlendMode::Alpha,
+        billboard: BillboardMode::Spherical,
+        world: Mat4::IDENTITY.to_cols_array_2d(),
+        world_space: true,
+    }];
+    scene.decals = e[21..26]
+        .iter()
+        .map(|&ent| ExtractedDecal {
+            entity: ent,
+            material: 10,
+            layer: 0,
+            normal_fade: 0.25,
+            opacity: 0.8,
+            world: Mat4::IDENTITY.to_cols_array_2d(),
+        })
+        .collect();
+    let meshes: Vec<_> = e[..20]
+        .iter()
+        .enumerate()
+        .map(|(i, &ent)| mesh(ent, CUBE, Mat4::from_translation(Vec3::new(0.0, 0.0, i as f32 * 0.2 - 2.0))))
+        .collect();
+    let camera = camera(Vec3::new(0.0, 0.0, 10.0));
+    let mut scratch = PrepareScratch::default();
+    let mut frame = || {
+        let view = prepare_view(&camera, &meshes, &scene, &mut scratch).unwrap();
+        assert_eq!(view.particle_instances.len(), 100);
+        assert_eq!(view.decal_instances.len(), 5);
+        scratch.recycle(view);
+    };
+    frame();
+    let warm = ALLOCATIONS.with(Cell::get);
+    for _ in 0..10 {
+        frame();
+    }
+    assert_eq!(ALLOCATIONS.with(Cell::get), warm);
+
+    // Steady-state particle emitter stepping allocates nothing once warm.
+    let mut emitter = ParticleEmitter::default();
+    emitter.max_particles = 64;
+    emitter.rate = 30.0;
+    emitter.lifetime = [0.5, 0.5];
+    for _ in 0..60 {
+        emitter.step(1.0 / 60.0, Mat4::IDENTITY);
+    }
+    let warm_em = ALLOCATIONS.with(Cell::get);
+    for _ in 0..60 {
+        emitter.step(1.0 / 60.0, Mat4::IDENTITY);
+    }
+    assert_eq!(ALLOCATIONS.with(Cell::get), warm_em);
+}

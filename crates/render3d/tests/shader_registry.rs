@@ -520,7 +520,16 @@ fn lookup_duplicates_materials_and_snapshot_reuse() {
     assert!(!Arc::ptr_eq(&snap0, &snap1));
     assert_eq!(snap1.materials.len(), 1);
     assert_eq!(snap1.materials[&10].id, mat_id);
+    assert_eq!(snap1.materials[&10].blend, efeengine_render3d::BlendMode::Opaque);
     assert!(Arc::ptr_eq(&snap1, &reg.snapshot()));
+
+    assert!(!reg.set_material_blend(fx_m, efeengine_render3d::BlendMode::Additive));
+    assert!(reg.set_material_blend(mat_id, efeengine_render3d::BlendMode::Additive));
+    let snap2 = reg.snapshot();
+    assert!(!Arc::ptr_eq(&snap1, &snap2));
+    assert_eq!(snap2.materials[&10].blend, efeengine_render3d::BlendMode::Additive);
+    assert!(reg.set_material_blend(mat_id, efeengine_render3d::BlendMode::Additive));
+    assert!(Arc::ptr_eq(&snap2, &reg.snapshot()));
 
     // Cloning shares state across threads safely.
     let clones: Vec<_> = (0..4).map(|_| reg.clone()).collect();

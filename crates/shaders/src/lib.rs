@@ -15,7 +15,7 @@ pub mod shader;
 #[cfg(feature = "mods")]
 pub mod shader_mods;
 
-pub use contract::{LightGpu, MAX_LIGHTS, Mat4Cols, MaterialGpu, MaterialHandle, ViewGpu};
+pub use contract::{BlendMode, LightGpu, MAX_LIGHTS, Mat4Cols, MaterialGpu, MaterialHandle, ViewGpu};
 #[cfg(feature = "mods")]
 pub use plugin::ensure_mod_bridge;
 #[cfg(feature = "registry")]

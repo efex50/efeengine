@@ -240,3 +240,53 @@ impl Default for PointLight {
         Self { color: [1.0; 3], intensity: 30.0, range: 10.0, enabled: 1 }
     }
 }
+
+/// Makes an entity's mesh face each window's camera.
+#[script_component]
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Billboard {
+    /// `0` = spherical (faces the camera plane), `1` = cylindrical around world `+Y`.
+    pub mode: u32,
+}
+
+impl Billboard {
+    /// Face the camera plane completely.
+    pub const SPHERICAL: u32 = 0;
+    /// Rotate only around world `+Y` to face the camera horizontally.
+    pub const CYLINDRICAL_Y: u32 = 1;
+
+    /// A spherical billboard facing the camera completely.
+    pub const fn spherical() -> Self {
+        Self { mode: Self::SPHERICAL }
+    }
+
+    /// A cylindrical billboard locked upright around world `+Y`.
+    pub const fn cylindrical_y() -> Self {
+        Self { mode: Self::CYLINDRICAL_Y }
+    }
+}
+
+/// Projects a standalone material onto opaque geometry inside the entity's unit box
+/// (`[-0.5, 0.5]^3`) along local `-Y` (`uv = local.xz + 0.5`).
+#[script_component]
+#[derive(Debug, PartialEq)]
+pub struct Decal {
+    /// Standalone material id from [`Assets3D::add_material`](crate::Assets3D::add_material) or
+    /// [`Assets3D::add_material_with_images`](crate::Assets3D::add_material_with_images).
+    pub material: u32,
+    /// Draw order (ascending; higher draws on top).
+    pub layer: i32,
+    /// Smooth fade on surfaces steeper than `acos(normal_fade)` from local `+Y` (`0.0` = no fade;
+    /// faces turned away are always discarded).
+    pub normal_fade: f32,
+    /// Opacity multiplier in `[0, 1]`.
+    pub opacity: f32,
+    /// Non-zero: the decal is drawn.
+    pub enabled: u32,
+}
+
+impl Default for Decal {
+    fn default() -> Self {
+        Self { material: 0, layer: 0, normal_fade: 0.25, opacity: 1.0, enabled: 1 }
+    }
+}

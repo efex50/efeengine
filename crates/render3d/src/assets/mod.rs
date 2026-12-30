@@ -11,12 +11,13 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use efeengine_core::prelude::*;
+use efeengine_core::render::Image;
 use efeengine_platform::fs::{AssetStore, Key};
 
 use crate::components::MaterialHandle;
 use crate::contract::{
-    AssetError, AssetSnapshot, Clip, Cubemap, CubemapHandle, ImportError, ImportLimits, ImportWarning, ImportedModel, MaterialAsset,
-    ModelAsset, PublishedCubemap, PublishedMaterial, PublishedModel,
+    AssetError, AssetSnapshot, Clip, Cubemap, CubemapHandle, Geometry, ImportError, ImportLimits, ImportWarning, ImportedModel,
+    MaterialAsset, ModelAsset, ModelNode, ModelPart, PublishedCubemap, PublishedMaterial, PublishedModel, Sphere, Vertex,
 };
 use crate::import::{import_glb, model_bytes, validate_model};
 
@@ -100,10 +101,15 @@ fn import_error(key: Option<&Key>, error: ImportError) -> AssetError {
     AssetError::Import { key: key.map(|k| k.as_str().to_owned()), error }
 }
 
-fn check_material(m: &MaterialAsset) -> Result<(), AssetError> {
+fn check_material(m: &MaterialAsset, image_count: usize) -> Result<(), AssetError> {
     let invalid = |why| Err(AssetError::InvalidMaterial(why));
-    if m.base_image.is_some() || m.mr_image.is_some() || m.normal_image.is_some() {
+    if image_count == 0 && (m.base_image.is_some() || m.mr_image.is_some() || m.normal_image.is_some()) {
         return invalid("a standalone material cannot have images");
+    }
+    for slot in [m.base_image, m.mr_image, m.normal_image].into_iter().flatten() {
+        if slot.image as usize >= image_count {
+            return invalid("image index is out of range");
+        }
     }
     let unit = |v: f32| (0.0..=1.0).contains(&v);
     if !m.base_color.iter().copied().all(unit) || !unit(m.metallic) || !unit(m.roughness) {
@@ -248,14 +254,46 @@ impl Assets3D {
 
     /// A material without images, for [`MaterialHandle`] overrides.
     pub fn add_material(&mut self, material: MaterialAsset) -> Result<MaterialHandle, AssetError> {
-        check_material(&material)?;
-        let bytes = size_of::<MaterialAsset>() as u64;
+        self.add_material_with_images(material, Vec::new())
+    }
+
+    /// A standalone material with owned images, usable for [`MaterialHandle`] overrides,
+    /// [`ParticleEmitter`](crate::ParticleEmitter) and [`Decal`](crate::Decal).
+    pub fn add_material_with_images(&mut self, material: MaterialAsset, images: Vec<Image>) -> Result<MaterialHandle, AssetError> {
+        check_material(&material, images.len())?;
+        let mut bytes = size_of::<MaterialAsset>() as u64;
+        for image in &images {
+            let (w, h) = image.size();
+            if w == 0 || h == 0 || w > self.limits.image_dimension || h > self.limits.image_dimension {
+                return Err(AssetError::InvalidMaterial("image dimensions are invalid or exceed the image limit"));
+            }
+            bytes = bytes.saturating_add(image.rgba8().len() as u64);
+        }
         let used = self.fits(bytes, 0)?;
         let id = take_id(&mut self.next_material)?;
         self.used = used;
         self.materials.insert(id, bytes);
-        Arc::make_mut(&mut self.snapshot).materials.insert(id, Arc::new(PublishedMaterial { revision: 1, material }));
+        let images = images.into_iter().map(Arc::new).collect();
+        Arc::make_mut(&mut self.snapshot).materials.insert(id, Arc::new(PublishedMaterial { revision: 1, material, images }));
         Ok(MaterialHandle { id })
+    }
+
+    /// Validate and add a 1x1 XY quad facing `+Z` (upright UVs) with `material` and `images`.
+    pub fn add_quad(&mut self, material: MaterialAsset, images: Vec<Image>) -> Result<MeshHandle, AssetError> {
+        let vertices: Vec<Vertex> = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)]
+            .into_iter()
+            .map(|(x, y)| Vertex { position: [x, y, 0.0], normal: [0.0, 0.0, 1.0], uv: [x + 0.5, 0.5 - y], tangent: [1.0, 0.0, 0.0, 1.0] })
+            .collect();
+        let bounds = Sphere::of(&vertices);
+        let model = ModelAsset {
+            geometries: vec![Geometry { vertices, indices: vec![0, 1, 2, 0, 2, 3], bounds, skin: Vec::new() }],
+            nodes: vec![ModelNode { parent: None, local: efeengine_core::glam::Mat4::IDENTITY.to_cols_array_2d() }],
+            parts: vec![ModelPart { node: 0, geometry: 0, material: 0 }],
+            materials: vec![material],
+            images: images.into_iter().map(Arc::new).collect(),
+            ..ModelAsset::default()
+        };
+        self.add_model(model)
     }
 
     /// A sky for [`Sky::Cube`](crate::contract::Sky): [`Cubemap::from_faces`] or

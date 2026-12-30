@@ -9,11 +9,11 @@ use efeengine_core::wgpu;
 use efeengine_shaders::scopes::{ErrorScopes, ScopedCompilation, create_shader_module, format_errors};
 
 use super::pipelines::{
-    FULLSCREEN_WGSL, Pipelines, color_target, forward_depth, forward_primitive, group_layout, pipeline_layout, static_vertex_buffers,
-    uniform_entry,
+    FULLSCREEN_WGSL, Pipelines, color_target, color_target_with_blend, forward_depth_with_write, forward_primitive, group_layout,
+    pipeline_layout, static_vertex_buffers, uniform_entry,
 };
 use super::post::SCENE_COLOR_FORMAT;
-use crate::contract::{CullMode, DEPTH_FORMAT, PipelineKey};
+use crate::contract::{BlendMode, CullMode, DEPTH_FORMAT, PipelineKey};
 use crate::shader::{MAX_ERROR_BYTES, ShaderDraw, ShaderFrame, ShaderId, ShaderParams, ShaderReporter, ShaderStatus, TrustLevel};
 
 const PARAMS_SIZE: u64 = size_of::<ShaderParams>() as u64;
@@ -23,6 +23,7 @@ const PARAMS_SIZE: u64 = size_of::<ShaderParams>() as u64;
 pub(super) struct MaterialRequest {
     pub(super) id: ShaderId,
     pub(super) color: wgpu::TextureFormat,
+    pub(super) blend: BlendMode,
     pub(super) cull: CullMode,
     pub(super) mirrored: bool,
 }
@@ -39,6 +40,7 @@ struct MaterialKey {
     id: ShaderId,
     revision: u64,
     color: wgpu::TextureFormat,
+    blend: BlendMode,
     cull: CullMode,
     mirrored: bool,
 }
@@ -201,6 +203,7 @@ impl CustomShaders {
             id: draw.id,
             revision: draw.revision,
             color: key.color,
+            blend: key.blend,
             cull: key.cull,
             mirrored: key.mirrored,
         })
@@ -329,6 +332,7 @@ impl CustomShaders {
                     id: draw.id,
                     revision: draw.revision,
                     color: req.color,
+                    blend: req.blend,
                     cull: req.cull,
                     mirrored: req.mirrored,
                 });
@@ -343,6 +347,7 @@ impl CustomShaders {
                 id: draw.id,
                 revision: draw.revision,
                 color: material_color_format,
+                blend: draw.blend,
                 cull: CullMode::Back,
                 mirrored: false,
             });
@@ -621,13 +626,13 @@ fn create_with_scopes(
                     buffers: &buffers,
                 },
                 primitive: forward_primitive(k.cull, k.mirrored),
-                depth_stencil: Some(forward_depth(DEPTH_FORMAT)),
+                depth_stencil: Some(forward_depth_with_write(DEPTH_FORMAT, k.blend == BlendMode::Opaque)),
                 multisample: wgpu::MultisampleState::default(),
                 fragment: Some(wgpu::FragmentState {
                     module: &module,
                     entry_point: Some(fs_entry),
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    targets: &[Some(color_target(k.color))],
+                    targets: &[Some(color_target_with_blend(k.color, k.blend))],
                 }),
                 multiview_mask: None,
                 cache: None,
