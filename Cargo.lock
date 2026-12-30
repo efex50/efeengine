@@ -3421,9 +3421,13 @@ dependencies = [
  "efeengine-storage",
  "efeengine-ui",
  "efeengine-world-ui",
+ "png",
  "pollster",
  "postcard",
+ "roxmltree",
  "serde",
+ "spade",
+ "toml",
 ]
 
 [[package]]

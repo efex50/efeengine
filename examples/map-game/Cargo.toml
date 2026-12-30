@@ -13,6 +13,11 @@ crate-type = ["cdylib", "rlib"]
 name = "map_game"
 path = "src/main.rs"
 
+[[bin]]
+name = "bake_map"
+path = "src/bin/bake_map.rs"
+required-features = ["bake"]
+
 [package.metadata.vcpkg]
 git = "https://github.com/microsoft/vcpkg"
 rev = "4c1db68"
@@ -24,8 +29,12 @@ efeengine-platform = { path = "../../crates/platform" }
 efeengine-storage = { path = "../../crates/storage" }
 efeengine-ui = { path = "../../crates/ui", default-features = false }
 efeengine-world-ui = { path = "../../crates/world-ui" }
+png = { version = "0.18.1", optional = true }
 postcard = { version = "1.2.0", default-features = false, features = ["use-std"] }
+roxmltree = { version = "0.20.0", optional = true }
 serde = { version = "1.0.229", features = ["derive"] }
+spade = { version = "2.15.1", optional = true }
+toml = { version = "1.2.1", optional = true }
 
 [dev-dependencies]
 pollster = "1.0.2"
@@ -34,6 +43,7 @@ pollster = "1.0.2"
 default = ["iced", "fallback"]
 iced = ["efeengine-ui/iced"]
 fallback = ["efeengine-ui/fallback"]
+bake = ["dep:png", "dep:roxmltree", "dep:spade", "dep:toml"]
 
 # Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
 [lints.clippy]

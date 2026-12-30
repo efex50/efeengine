@@ -1,0 +1,103 @@
+//! CLI tool that bakes `maps/*.svg` and `maps/bake.toml` into `assets/world.map` (and optional debug PNGs).
+
+use std::path::{Path, PathBuf};
+
+use map_game::bake::png_debug::render_debug_png;
+use map_game::bake::{bake_world, format_report};
+use map_game::map::MapData;
+
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("bake_map: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<(), String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut maps_dir: Option<PathBuf> = None;
+    let mut config_path: Option<PathBuf> = None;
+    let mut out_path: Option<PathBuf> = None;
+    let mut from_map: Option<PathBuf> = None;
+    let mut png_path: Option<PathBuf> = None;
+    let mut bounds: Option<[f64; 4]> = None;
+    let mut size: u32 = 1600;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--maps" => {
+                i += 1;
+                maps_dir = Some(PathBuf::from(args.get(i).ok_or("--maps needs a path")?));
+            }
+            "--config" => {
+                i += 1;
+                config_path = Some(PathBuf::from(args.get(i).ok_or("--config needs a path")?));
+            }
+            "--out" => {
+                i += 1;
+                out_path = Some(PathBuf::from(args.get(i).ok_or("--out needs a path")?));
+            }
+            "--from-map" => {
+                i += 1;
+                from_map = Some(PathBuf::from(args.get(i).ok_or("--from-map needs a path")?));
+            }
+            "--png" => {
+                i += 1;
+                png_path = Some(PathBuf::from(args.get(i).ok_or("--png needs a path")?));
+            }
+            "--bounds" => {
+                i += 1;
+                let raw = args.get(i).ok_or("--bounds needs w,s,e,n")?;
+                let nums: Vec<f64> = raw
+                    .split(',')
+                    .map(|s| s.parse::<f64>().map_err(|e| format!("bad --bounds value {s:?}: {e}")))
+                    .collect::<Result<_, _>>()?;
+                if nums.len() != 4 {
+                    return Err("--bounds must be w,s,e,n".into());
+                }
+                bounds = Some([nums[0], nums[1], nums[2], nums[3]]);
+            }
+            "--size" => {
+                i += 1;
+                let raw = args.get(i).ok_or("--size needs a number")?;
+                size = raw.parse::<u32>().map_err(|e| format!("bad --size value {raw:?}: {e}"))?;
+            }
+            "-h" | "--help" => {
+                println!(
+                    "Usage: bake_map [--maps DIR] [--config FILE] [--out FILE] [--from-map FILE] [--png FILE [--bounds w,s,e,n] [--size N]]"
+                );
+                return Ok(());
+            }
+            other => return Err(format!("unknown argument {other:?}")),
+        }
+        i += 1;
+    }
+
+    let map = if let Some(path) = from_map {
+        let bytes = std::fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        MapData::from_bytes(&bytes).map_err(|e| format!("load {}: {e}", path.display()))?
+    } else {
+        let default_base = if Path::new("maps/bake.toml").exists() { PathBuf::from(".") } else { PathBuf::from("examples/map-game") };
+        let maps = maps_dir.unwrap_or_else(|| default_base.join("maps"));
+        let config = config_path.unwrap_or_else(|| maps.join("bake.toml"));
+        let out = out_path.unwrap_or_else(|| default_base.join("assets/world.map"));
+        let (map, report) = bake_world(&maps, &config)?;
+        let bytes = map.to_bytes().map_err(|e| format!("serialize failed: {e}"))?;
+        if let Some(parent) = out.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent).map_err(|e| format!("create dir {}: {e}", parent.display()))?;
+        }
+        std::fs::write(&out, &bytes).map_err(|e| format!("write {}: {e}", out.display()))?;
+        print!("{}", format_report(&report));
+        println!("Wrote {}", out.display());
+        map
+    };
+
+    if let Some(png) = png_path {
+        render_debug_png(&map, &png, bounds, size)?;
+        println!("Wrote PNG {}", png.display());
+    }
+    Ok(())
+}

@@ -2,6 +2,8 @@
 //! drawn with stripes. `map` is the data, `world` the rules, `view` what both share
 //! with the province renderer in `render`.
 
+#[cfg(feature = "bake")]
+pub mod bake;
 pub mod camera;
 pub mod game;
 pub mod labels;
