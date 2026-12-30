@@ -29,7 +29,8 @@ pub const STEP_SYSTEM: &str = "physics3d_step";
 /// On multi-step frames, `cx.events::<CollisionEvent3D>()` and `cx.events::<SensorEvent3D>()`
 /// accumulate events from every fixed substep for `Update`/`PostUpdate` readers, whereas
 /// [`Physics3D::last_collision_events`] and [`Physics3D::last_sensor_events`] reflect only the
-/// most recent `step_raw` call (recommended for `FixedUpdate` readers).
+/// most recent `step_raw` call (recommended for `FixedUpdate` readers ordered after
+/// `order::PHYSICS`).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Physics3DPlugin {
     /// Initial world configuration (gravity).

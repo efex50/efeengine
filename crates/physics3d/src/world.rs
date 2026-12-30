@@ -138,8 +138,23 @@ impl Physics3D {
     }
 
     /// Set gravity acceleration vector (m/s^2). Returns an error if any component is non-finite.
+    ///
+    /// When the gravity value changes, all sleeping enabled dynamic bodies are woken up so they
+    /// respond immediately (for example, after flipping gravity). Calling this with the same value
+    /// leaves sleeping bodies asleep.
     pub fn set_gravity(&mut self, gravity: Vec3) -> Result<(), Physics3DError> {
-        self.gravity = validate_vec3(gravity, "gravity")?;
+        let g = validate_vec3(gravity, "gravity")?;
+        if g == self.gravity {
+            return Ok(());
+        }
+        self.gravity = g;
+        let sleeping: Vec<RigidBodyHandle> =
+            self.bodies.iter().filter_map(|(h, rb)| (rb.is_dynamic() && rb.is_sleeping() && rb.is_enabled()).then_some(h)).collect();
+        for h in sleeping {
+            if self.bodies.get(h).is_some_and(|rb| rb.is_dynamic() && rb.is_sleeping() && rb.is_enabled()) {
+                self.islands.wake_up(&mut self.bodies, h, true);
+            }
+        }
         Ok(())
     }
 
