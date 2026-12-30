@@ -13,6 +13,14 @@ use crate::writeback::write_back_transforms;
 pub const SYNC_SYSTEM: &str = "physics3d_sync";
 /// Registered name of the `FixedUpdate` step system.
 pub const STEP_SYSTEM: &str = "physics3d_step";
+/// Registered name of the `PreUpdate` script op pump system (runs at `order::PHYSICS - 1`).
+pub const SCRIPT_PUMP_SYSTEM: &str = "physics3d_script_pump";
+/// Registered name of the `FixedUpdate` script character controller system (runs at `order::PHYSICS - 2`).
+pub const CHARACTER_STEP_SYSTEM: &str = "physics3d_character_step";
+/// Registered name of the `Update` system that lends `Physics3D` to scripts (`order::SCRIPTS - 1`).
+pub const SCRIPT_BEGIN_SYSTEM: &str = "physics3d_script_begin";
+/// Registered name of the `Update` system that returns `Physics3D` after scripts (`order::SCRIPTS + 1`).
+pub const SCRIPT_END_SYSTEM: &str = "physics3d_script_end";
 
 /// Plugin that adds 3D physics (backed by `rapier3d`) to an [`Engine`].
 ///
@@ -61,6 +69,9 @@ impl Plugin for Physics3DPlugin {
         engine.add_event::<SensorEvent3D>();
         engine.insert_resource(Physics3D::new(self.config));
 
+        let scripts = crate::scripting::register(engine);
+        let emit_script_events = scripts.is_some();
+
         engine
             .add_system(Stage::PreUpdate, |cx| {
                 if let Some(physics) = cx.resources.get_mut::<Physics3D>() {
@@ -72,7 +83,7 @@ impl Plugin for Physics3DPlugin {
             .name(SYNC_SYSTEM);
 
         engine
-            .add_system(Stage::FixedUpdate, |cx| {
+            .add_system(Stage::FixedUpdate, move |cx| {
                 let dt = cx.time.fixed_delta();
                 let emitted = if let Some(physics) = cx.resources.get_mut::<Physics3D>() {
                     sync_world_system(physics, cx.world);
@@ -83,6 +94,9 @@ impl Plugin for Physics3DPlugin {
                     None
                 };
                 if let Some((collisions, sensors)) = emitted {
+                    if emit_script_events {
+                        crate::scripting::emit_step_events(cx, &collisions, &sensors);
+                    }
                     if !collisions.is_empty() {
                         cx.send_batch_now(collisions);
                     }
@@ -93,5 +107,31 @@ impl Plugin for Physics3DPlugin {
             })
             .order(order::PHYSICS)
             .name(STEP_SYSTEM);
+
+        if let Some(scripts) = scripts {
+            let s = scripts.clone();
+            engine
+                .add_system(Stage::PreUpdate, move |cx| crate::scripting::pump(&s, cx))
+                .order(order::PHYSICS - 1)
+                .name(SCRIPT_PUMP_SYSTEM);
+
+            let s = scripts.clone();
+            engine
+                .add_system(Stage::FixedUpdate, move |cx| crate::scripting::step_characters(&s, cx))
+                .order(order::PHYSICS - 2)
+                .name(CHARACTER_STEP_SYSTEM);
+
+            let s = scripts.clone();
+            engine
+                .add_system(Stage::Update, move |cx| crate::scripting::begin_script_stage(&s, cx))
+                .order(order::SCRIPTS - 1)
+                .name(SCRIPT_BEGIN_SYSTEM);
+
+            let s = scripts;
+            engine
+                .add_system(Stage::Update, move |cx| crate::scripting::end_script_stage(&s, cx))
+                .order(order::SCRIPTS + 1)
+                .name(SCRIPT_END_SYSTEM);
+        }
     }
 }

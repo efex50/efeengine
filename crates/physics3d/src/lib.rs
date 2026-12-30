@@ -28,6 +28,7 @@ mod hierarchy;
 mod plugin;
 mod query;
 mod records;
+pub mod scripting;
 mod shapes;
 mod sync;
 mod sync_colliders;
@@ -43,8 +44,11 @@ pub use components::{Collider3D, ColliderShape3D, CollisionGroups3D, LockedAxes3
 pub use debug_draw::{DebugLine3D, DebugRenderFlags3D};
 pub use error::Physics3DError;
 pub use events::{CollisionEvent3D, SensorEvent3D};
-pub use plugin::{Physics3DPlugin, STEP_SYSTEM, SYNC_SYSTEM};
+pub use plugin::{
+    CHARACTER_STEP_SYSTEM, Physics3DPlugin, SCRIPT_BEGIN_SYSTEM, SCRIPT_END_SYSTEM, SCRIPT_PUMP_SYSTEM, STEP_SYSTEM, SYNC_SYSTEM,
+};
 pub use query::{PointProjection3D, QueryFilter3D, RayHit3D, ShapeCastHit3D};
+pub use scripting::{Physics3DScripts, Violation};
 pub use world::{Physics3D, Physics3DConfig};
 
 /// Re-exported `rapier3d` crate (`0.36.1`) for advanced users accessing raw Rapier sets on

@@ -153,6 +153,56 @@ Payload of audio.finished: a script voice ended.
 
 - `voice: i64`: The voice handle returned by audio.play.
 
+## CollisionStarted
+
+struct
+
+Two solid colliders started touching. For compound colliders this carries the collider entity, not the ancestor body entity.
+
+- `a: Entity`
+- `b: Entity`
+
+## CollisionStopped
+
+struct
+
+Two solid colliders stopped touching. For compound colliders this carries the collider entity, not the ancestor body entity.
+
+- `a: Entity`
+- `b: Entity`
+
+## RayHit
+
+struct
+
+Result of physics3d.cast_ray, cast_ray_groups, or cast_ball.
+
+- `entity: Entity`: Hit collider entity (0 on miss).
+- `point: Vec3`: World-space hit point.
+- `normal: Vec3`: World-space outward surface normal.
+- `distance: f32`: Distance along the normalized direction (meters).
+- `status: i32`: 0 ok (hit or miss), else a STATUS_* code.
+- `hit: bool`: True if something was hit.
+- `sensor: bool`: True if the hit collider is a sensor.
+
+## SensorEntered
+
+struct
+
+A collider entered a sensor volume. For compound colliders this carries the collider entity, not the ancestor body entity.
+
+- `sensor: Entity`
+- `other: Entity`
+
+## SensorExited
+
+struct
+
+A collider left a sensor volume. For compound colliders this carries the collider entity, not the ancestor body entity.
+
+- `sensor: Entity`
+- `other: Entity`
+
 ## UiSignal
 
 struct

@@ -17,5 +17,8 @@ efeengine-core = { path = "../core", default-features = false }
 rapier3d = { version = "0.36.1", default-features = false, features = ["dim3", "f32", "std"] }
 thiserror = "2.0.21"
 
+[dev-dependencies]
+efeengine-core = { path = "../core", default-features = false, features = ["buke", "efa"] }
+
 [lints]
 workspace = true

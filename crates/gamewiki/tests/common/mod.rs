@@ -11,6 +11,7 @@ pub fn wiki() -> PathBuf {
 pub fn engine_api() -> ApiIndex {
     let mut e = Engine::with_config(EngineConfig::headless()).expect("headless engine");
     e.add_plugin(efeengine_audio::AudioPlugin::headless()).expect("audio");
+    e.add_plugin(efeengine_physics3d::Physics3DPlugin::new()).expect("physics3d");
     e.add_plugin(efeengine_ui::UiPlugin::headless()).expect("ui");
     e.add_plugin(efeengine_video::VideoPlugin::headless()).expect("video");
     efeengine_shaders::ensure_mod_bridge(&mut e).expect("shader API");
