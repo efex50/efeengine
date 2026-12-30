@@ -1,0 +1,97 @@
+//! [`Physics3DPlugin`]: installs the [`Physics3D`] resource, registers components and events,
+//! syncs before queries in `PreUpdate`, and steps in `FixedUpdate` at `order::PHYSICS`.
+
+use efeengine_core::prelude::{Engine, Parent, Plugin, Stage, order};
+
+use crate::components::{Collider3D, RigidBody3D};
+use crate::events::{CollisionEvent3D, SensorEvent3D};
+use crate::sync::sync_world_system;
+use crate::world::{Physics3D, Physics3DConfig};
+use crate::writeback::write_back_transforms;
+
+/// Registered name of the `PreUpdate` sync system.
+pub const SYNC_SYSTEM: &str = "physics3d_sync";
+/// Registered name of the `FixedUpdate` step system.
+pub const STEP_SYSTEM: &str = "physics3d_step";
+
+/// Plugin that adds 3D physics (backed by `rapier3d`) to an [`Engine`].
+///
+/// Registers:
+/// - [`RigidBody3D`], [`Collider3D`], and `Parent` with change tracking;
+/// - [`CollisionEvent3D`] and [`SensorEvent3D`] event queues;
+/// - the [`Physics3D`] resource;
+/// - [`SYNC_SYSTEM`] in `Stage::PreUpdate` at `order::PHYSICS` so queries in `Update` immediately
+///   see newly spawned or changed colliders even on frames where no fixed step runs (and clears
+///   `last_*_events` at the start of the frame so 0-step frames do not expose stale events);
+/// - [`STEP_SYSTEM`] in `Stage::FixedUpdate` at `order::PHYSICS` to sync, step Rapier, write back
+///   `Transform3D`, and emit collision/sensor events via `send_batch_now`.
+///
+/// On multi-step frames, `cx.events::<CollisionEvent3D>()` and `cx.events::<SensorEvent3D>()`
+/// accumulate events from every fixed substep for `Update`/`PostUpdate` readers, whereas
+/// [`Physics3D::last_collision_events`] and [`Physics3D::last_sensor_events`] reflect only the
+/// most recent `step_raw` call (recommended for `FixedUpdate` readers).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Physics3DPlugin {
+    /// Initial world configuration (gravity).
+    pub config: Physics3DConfig,
+}
+
+impl Physics3DPlugin {
+    /// Create a plugin with default settings (gravity `(0, -9.81, 0)`).
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Create a plugin with custom configuration.
+    pub fn with_config(config: Physics3DConfig) -> Self {
+        Self { config }
+    }
+}
+
+impl Plugin for Physics3DPlugin {
+    fn name(&self) -> &str {
+        "efeengine-physics3d"
+    }
+
+    fn build(&self, engine: &mut Engine) {
+        let _ = engine.register::<RigidBody3D>();
+        let _ = engine.register::<Collider3D>();
+        engine.track_changes::<Parent>();
+        engine.add_event::<CollisionEvent3D>();
+        engine.add_event::<SensorEvent3D>();
+        engine.insert_resource(Physics3D::new(self.config));
+
+        engine
+            .add_system(Stage::PreUpdate, |cx| {
+                if let Some(physics) = cx.resources.get_mut::<Physics3D>() {
+                    physics.clear_last_events();
+                    sync_world_system(physics, cx.world);
+                }
+            })
+            .order(order::PHYSICS)
+            .name(SYNC_SYSTEM);
+
+        engine
+            .add_system(Stage::FixedUpdate, |cx| {
+                let dt = cx.time.fixed_delta();
+                let emitted = if let Some(physics) = cx.resources.get_mut::<Physics3D>() {
+                    sync_world_system(physics, cx.world);
+                    let events = physics.step_raw(dt);
+                    write_back_transforms(physics, cx.world);
+                    Some(events)
+                } else {
+                    None
+                };
+                if let Some((collisions, sensors)) = emitted {
+                    if !collisions.is_empty() {
+                        cx.send_batch_now(collisions);
+                    }
+                    if !sensors.is_empty() {
+                        cx.send_batch_now(sensors);
+                    }
+                }
+            })
+            .order(order::PHYSICS)
+            .name(STEP_SYSTEM);
+    }
+}
