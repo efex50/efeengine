@@ -212,6 +212,50 @@ fn standalone_materials() {
     assert!(assets.snapshot().materials.is_empty() && assets.used_bytes() == 0);
 }
 
+#[test]
+fn standalone_materials_with_images_and_add_quad() {
+    use efeengine_core::render::Image;
+    use efeengine_render3d::contract::{BlendMode, Sampler, TextureRef};
+
+    let mut assets = Assets3D::default();
+    let img = Image::new(2, 2, vec![255, 0, 0, 128, 0, 255, 0, 128, 0, 0, 255, 128, 255, 255, 255, 255]).unwrap();
+    let mat = MaterialAsset {
+        base_image: Some(TextureRef { image: 0, sampler: Sampler::default() }),
+        blend: BlendMode::Alpha,
+        unlit: true,
+        ..MaterialAsset::default()
+    };
+    let handle = assets.add_material_with_images(mat.clone(), vec![img.clone()]).unwrap();
+    let key = MaterialKey { owner: handle.id, revision: 1, material: 0, standalone: true };
+    let snap = assets.snapshot();
+    assert_eq!(snap.material(key), Some(&mat));
+    assert_eq!(snap.material_images(key).map(|i| i.len()), Some(1));
+    assert!(assets.used_bytes() >= 16 + size_of::<MaterialAsset>() as u64);
+
+    // Out-of-range image index and oversized image are rejected.
+    let bad = MaterialAsset { base_image: Some(TextureRef { image: 1, sampler: Sampler::default() }), ..mat.clone() };
+    assert!(matches!(assets.add_material_with_images(bad, vec![img.clone()]), Err(AssetError::InvalidMaterial(_))));
+    let mut small = Assets3D::default();
+    let mut limits = ImportLimits::trusted();
+    limits.image_dimension = 1;
+    small.set_limits(limits);
+    assert!(matches!(small.add_material_with_images(mat.clone(), vec![img.clone()]), Err(AssetError::InvalidMaterial(_))));
+
+    // Budget enforcement accounts for owned image bytes and removal reclaims them.
+    let mut tight = Assets3D::default();
+    tight.set_budget(size_of::<MaterialAsset>() as u64 + 8);
+    assert!(matches!(tight.add_material_with_images(mat.clone(), vec![img.clone()]), Err(AssetError::Budget { .. })));
+    assert!(assets.remove_material(handle));
+    assert_eq!(assets.used_bytes(), 0);
+
+    // add_quad produces a valid 1x1 XY quad model facing +Z.
+    let quad = assets.add_quad(mat.clone(), vec![img]).unwrap();
+    let published = assets.snapshot().models[&quad.id].clone();
+    assert_eq!(published.model.geometries[0].vertices.len(), 4);
+    assert_eq!(published.model.geometries[0].indices, [0, 1, 2, 0, 2, 3]);
+    assert_eq!(published.model.materials[0].blend, BlendMode::Alpha);
+}
+
 /// Both decode paths: the platform's workers, and steps on the calling thread.
 fn both(test: impl Fn(&mut Assets3D)) {
     for workers in [true, false] {

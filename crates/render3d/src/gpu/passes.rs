@@ -1,5 +1,7 @@
 //! Render pass recording for one window: directional cascade shadow pass, point-light shadow
-//! atlas pass, main forward + sky pass, and optional post-processing passes.
+//! atlas pass, main forward + sky pass, optional decal pass (unbound depth so `Depth32Float` can
+//! be sampled safely on WebGL2), transparent + particle pass (inline when no decals run), and
+//! optional post-processing passes.
 
 use efeengine_core::render::{Gpu, Target};
 use efeengine_core::wgpu;
@@ -11,7 +13,10 @@ use super::post::{DepthSlot, SCENE_COLOR_FORMAT, clear_color_attachment, run_eff
 use super::sky::SkyDraw;
 #[cfg(feature = "skinning")]
 use crate::contract::VertexKind;
-use crate::contract::{AlphaMode, Batch, InstanceGpu, PassKind, PipelineKey, Render3DStats, Scene3DFrame};
+use crate::contract::{
+    AlphaMode, Batch, InstanceGpu, PassKind, PipelineKey, PreparedDecalDraw, PreparedParticleDraw, Render3DStats, Scene3DFrame,
+    TransparentDraw,
+};
 #[cfg(feature = "shadows")]
 use crate::contract::{MAX_CASCADES, PreparedShadow};
 #[cfg(feature = "shader-registry")]
@@ -26,7 +31,6 @@ enum BoundGroup2 {
 }
 
 pub(super) struct ReadyBatch<'b> {
-    #[cfg(feature = "shadows")]
     pub(super) index: u32,
     pub(super) key: PipelineKey,
     pub(super) batch: &'b Batch,
@@ -36,11 +40,16 @@ pub(super) struct ReadyBatch<'b> {
 
 pub(super) struct FramePasses<'a, 'b> {
     pub(super) clear_color: [f32; 4],
+    pub(super) scene_color_format: wgpu::TextureFormat,
     #[cfg(feature = "shadows")]
     pub(super) shadow: Option<&'a PreparedShadow>,
     #[cfg(feature = "shadows")]
     pub(super) casters: &'a [ReadyBatch<'b>],
     pub(super) surfaces: &'a [ReadyBatch<'b>],
+    pub(super) transparent_surfaces: &'a [ReadyBatch<'b>],
+    pub(super) particle_draws: &'a [PreparedParticleDraw],
+    pub(super) transparent_order: &'a [TransparentDraw],
+    pub(super) decal_draws: &'a [PreparedDecalDraw],
     #[cfg(feature = "sky")]
     pub(super) sky: Option<SkyDraw>,
     #[cfg(feature = "shader-registry")]
@@ -61,6 +70,11 @@ fn slice_ready<'a, 'b>(ready: &'a [ReadyBatch<'b>], (first, count): (u32, u32)) 
     &ready[lo..hi]
 }
 
+fn find_ready<'a, 'b>(ready: &'a [ReadyBatch<'b>], index: u32) -> Option<&'a ReadyBatch<'b>> {
+    let at = ready.partition_point(|r| r.index < index);
+    ready.get(at).filter(|r| r.index == index)
+}
+
 impl State {
     /// Record the draws of `ready`; returns `(draw_calls, instances)`.
     pub(super) fn draw_batches(
@@ -75,53 +89,128 @@ impl State {
         #[cfg(feature = "shader-registry")]
         let mut bound_group2 = if shadow_receive.is_some() { BoundGroup2::ReceiveEnv } else { BoundGroup2::None };
         for item in ready {
-            let (key, batch) = (item.key, item.batch);
-            let bare = key.pass == PassKind::Shadow && key.alpha == AlphaMode::Opaque;
-            let (Some(geometry), Some(buffer)) = (self.cache.get_geometry(batch.geometry), self.instances.as_ref()) else { continue };
-            if !bare {
-                let Some(material) = self.cache.get_material(batch.material) else { continue };
-                pass.set_bind_group(1, material, &[]);
+            let (d, i) = self.draw_single_batch(
+                gpu,
+                pass,
+                item,
+                #[cfg(feature = "shader-registry")]
+                scene,
+                #[cfg(feature = "shader-registry")]
+                shadow_receive,
+                #[cfg(feature = "shader-registry")]
+                &mut bound_group2,
+            );
+            draws += d;
+            instances += i;
+        }
+        (draws, instances)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_single_batch(
+        &mut self,
+        gpu: &Gpu<'_>,
+        pass: &mut wgpu::RenderPass<'_>,
+        item: &ReadyBatch<'_>,
+        #[cfg(feature = "shader-registry")] scene: &Scene3DFrame,
+        #[cfg(feature = "shader-registry")] shadow_receive: Option<&wgpu::BindGroup>,
+        #[cfg(feature = "shader-registry")] bound_group2: &mut BoundGroup2,
+    ) -> (u32, u32) {
+        let (key, batch) = (item.key, item.batch);
+        let bare = key.pass == PassKind::Shadow && key.alpha == AlphaMode::Opaque;
+        let (Some(geometry), Some(buffer)) = (self.cache.get_geometry(batch.geometry), self.instances.as_ref()) else {
+            return (0, 0);
+        };
+        if !bare {
+            let Some(material) = self.cache.get_material(batch.material) else { return (0, 0) };
+            pass.set_bind_group(1, material, &[]);
+        }
+        let stride = size_of::<InstanceGpu>() as u64;
+        let start = u64::from(batch.first_instance) * stride;
+        let end = start + u64::from(batch.instance_count) * stride;
+        #[cfg(feature = "skinning")]
+        if key.vertex == VertexKind::Skinned {
+            let Some(skin) = &geometry.skin else { return (0, 0) };
+            if !self.joints.bind(pass, batch.joints) {
+                return (0, 0);
             }
-            let stride = size_of::<InstanceGpu>() as u64;
-            let start = u64::from(batch.first_instance) * stride;
-            let end = start + u64::from(batch.instance_count) * stride;
-            #[cfg(feature = "skinning")]
-            if key.vertex == VertexKind::Skinned {
-                let Some(skin) = &geometry.skin else { continue };
-                if !self.joints.bind(pass, batch.joints) {
-                    continue;
-                }
-                pass.set_vertex_buffer(2, skin.slice(..));
+            pass.set_vertex_buffer(2, skin.slice(..));
+        }
+        #[cfg(feature = "shader-registry")]
+        if let Some(id) = item.custom
+            && let Some(draw) = scene.shaders.materials.get(&batch.material.owner)
+            && let Some(pipeline) = self.custom.material_pipeline(draw, key)
+            && let Some(group) = self.custom.material_group(id)
+        {
+            if *bound_group2 != BoundGroup2::Custom(id) {
+                pass.set_bind_group(2, group, &[]);
+                *bound_group2 = BoundGroup2::Custom(id);
             }
-            #[cfg(feature = "shader-registry")]
-            if let Some(id) = item.custom
-                && let Some(draw) = scene.shaders.materials.get(&batch.material.owner)
-                && let Some(pipeline) = self.custom.material_pipeline(draw, key)
-                && let Some(group) = self.custom.material_group(id)
+            pass.set_pipeline(pipeline);
+        } else {
+            if key.shadows
+                && let Some(receive) = shadow_receive
+                && *bound_group2 != BoundGroup2::ReceiveEnv
             {
-                if bound_group2 != BoundGroup2::Custom(id) {
-                    pass.set_bind_group(2, group, &[]);
-                    bound_group2 = BoundGroup2::Custom(id);
-                }
-                pass.set_pipeline(pipeline);
-            } else {
-                if key.shadows
-                    && let Some(receive) = shadow_receive
-                    && bound_group2 != BoundGroup2::ReceiveEnv
-                {
-                    pass.set_bind_group(2, receive, &[]);
-                    bound_group2 = BoundGroup2::ReceiveEnv;
-                }
-                pass.set_pipeline(self.pipelines.get(gpu.device, key));
+                pass.set_bind_group(2, receive, &[]);
+                *bound_group2 = BoundGroup2::ReceiveEnv;
             }
-            #[cfg(not(feature = "shader-registry"))]
             pass.set_pipeline(self.pipelines.get(gpu.device, key));
-            pass.set_vertex_buffer(0, geometry.vertices.slice(..));
-            pass.set_vertex_buffer(1, buffer.slice(start..end));
-            pass.set_index_buffer(geometry.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..batch.index_count.min(geometry.index_count), 0, 0..batch.instance_count);
-            draws += 1;
-            instances += batch.instance_count;
+        }
+        #[cfg(not(feature = "shader-registry"))]
+        pass.set_pipeline(self.pipelines.get(gpu.device, key));
+        pass.set_vertex_buffer(0, geometry.vertices.slice(..));
+        pass.set_vertex_buffer(1, buffer.slice(start..end));
+        pass.set_index_buffer(geometry.indices.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(0..batch.index_count.min(geometry.index_count), 0, 0..batch.instance_count);
+        (1, batch.instance_count)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_transparents(
+        &mut self,
+        gpu: &Gpu<'_>,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame: &FramePasses<'_, '_>,
+        #[cfg(feature = "shader-registry")] scene: &Scene3DFrame,
+        #[cfg(feature = "shader-registry")] shadow_receive: Option<&wgpu::BindGroup>,
+    ) -> (u32, u32) {
+        let (mut draws, mut instances) = (0, 0);
+        #[cfg(feature = "shader-registry")]
+        let mut bound_group2 = BoundGroup2::None;
+        for &item in frame.transparent_order {
+            match item {
+                TransparentDraw::Mesh(idx) => {
+                    if let Some(ready) = find_ready(frame.transparent_surfaces, idx) {
+                        let (d, i) = self.draw_single_batch(
+                            gpu,
+                            pass,
+                            ready,
+                            #[cfg(feature = "shader-registry")]
+                            scene,
+                            #[cfg(feature = "shader-registry")]
+                            shadow_receive,
+                            #[cfg(feature = "shader-registry")]
+                            &mut bound_group2,
+                        );
+                        draws += d;
+                        instances += i;
+                    }
+                }
+                TransparentDraw::Particle(idx) => {
+                    if let (Some(particles), Some(draw)) = (self.particles.as_ref(), frame.particle_draws.get(idx as usize))
+                        && let Some(count) =
+                            particles.draw_one(pass, &self.cache, frame.scene_color_format, crate::contract::DEPTH_FORMAT, draw)
+                    {
+                        draws += 1;
+                        instances += count;
+                        #[cfg(feature = "shader-registry")]
+                        {
+                            bound_group2 = BoundGroup2::None;
+                        }
+                    }
+                }
+            }
         }
         (draws, instances)
     }
@@ -138,6 +227,8 @@ impl State {
     ) {
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("render3d") });
         (stats.shadow_draw_calls, stats.shadow_instances) = (0, 0);
+        let has_decals = !frame.decal_draws.is_empty() && self.decals.is_some();
+        let has_transparents = !frame.transparent_order.is_empty();
         // Taken out while the passes borrow `self` mutably.
         #[cfg(feature = "shadows")]
         let (dir_map, point_map) = (self.shadows.dir_map.take(), self.shadows.point_map.take());
@@ -212,24 +303,47 @@ impl State {
             }
         }
         #[cfg(feature = "shader-registry")]
-        let post_views = if frame.use_post { self.post.views(gpu.window) } else { None };
+        let post_views = if frame.use_post { self.post.views(gpu.window).map(|(a, d, _)| (a.clone(), d.clone())) } else { None };
         #[cfg(feature = "shader-registry")]
         let forward_to_post = post_views.is_some();
         #[cfg(not(feature = "shader-registry"))]
         let forward_to_post = false;
+        let owned_depth = if forward_to_post {
+            None
+        } else {
+            let (view, depth_gen) = self.targets.depth_with_usage(gpu.device, gpu.window, gpu.size, has_decals);
+            Some((view.clone(), depth_gen))
+        };
+        if has_decals && let Some(decals) = self.decals.as_mut() {
+            #[cfg(feature = "shader-registry")]
+            if let Some((_, depth)) = &post_views
+                && let Some(depth_gen) = self.post.depth_generation(gpu.window)
+            {
+                decals.prepare_group(gpu.device, gpu.window, true, depth_gen, depth);
+            } else if let Some((depth, depth_gen)) = &owned_depth {
+                decals.prepare_group(gpu.device, gpu.window, false, *depth_gen, depth);
+            }
+            #[cfg(not(feature = "shader-registry"))]
+            if let Some((depth, depth_gen)) = &owned_depth {
+                decals.prepare_group(gpu.device, gpu.window, false, *depth_gen, depth);
+            }
+        }
+
+        // Pass 2: opaque + masked + sky (plus transparents inline when no decals run).
         {
             #[cfg(feature = "shader-registry")]
-            let (color_att, depth_att) = match post_views {
-                Some((color_a, depth, _)) => {
+            let (color_att, depth_att) = match &post_views {
+                Some((color_a, depth)) => {
                     (clear_color_attachment(color_a, frame.clear_color), DepthSlot::Borrowed(depth, wgpu::StoreOp::Store))
                 }
                 None => {
-                    let depth = self.targets.depth(gpu.device, gpu.window, gpu.size).clone();
-                    (color_attachment(target, frame.clear_color), DepthSlot::Owned(depth))
+                    let depth = owned_depth.as_ref().expect("owned depth created");
+                    let store = if has_decals { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard };
+                    (color_attachment(target, frame.clear_color), DepthSlot::Borrowed(&depth.0, store))
                 }
             };
             #[cfg(not(feature = "shader-registry"))]
-            let depth = self.targets.depth(gpu.device, gpu.window, gpu.size).clone();
+            let depth_store = if has_decals { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard };
             #[cfg(feature = "shader-registry")]
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("render3d forward"),
@@ -241,7 +355,7 @@ impl State {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("render3d forward"),
                 color_attachments: &[Some(color_attachment(target, frame.clear_color))],
-                depth_stencil_attachment: Some(depth_attachment(&depth, wgpu::StoreOp::Discard)),
+                depth_stencil_attachment: Some(depth_attachment(&owned_depth.as_ref().expect("owned depth").0, depth_store)),
                 ..Default::default()
             });
             pass.set_bind_group(0, &self.view_group, &[]);
@@ -270,7 +384,77 @@ impl State {
             if let Some(sky) = frame.sky {
                 self.sky.draw(&mut pass, &self.cache, sky);
             }
+            if !has_decals && has_transparents {
+                let (d, i) = self.draw_transparents(
+                    gpu,
+                    &mut pass,
+                    &frame,
+                    #[cfg(feature = "shader-registry")]
+                    scene,
+                    #[cfg(feature = "shader-registry")]
+                    shadow_receive,
+                );
+                stats.draw_calls += d;
+                stats.instances += i;
+            }
         }
+
+        // Pass 3: projected box decals (depth unbound so `Depth32Float` can be sampled safely).
+        if has_decals && let Some(decals) = self.decals.as_ref() {
+            #[cfg(feature = "shader-registry")]
+            let color_att = match &post_views {
+                Some((color_a, _)) => load_color_attachment_view(color_a),
+                None => load_color_attachment(target),
+            };
+            #[cfg(not(feature = "shader-registry"))]
+            let color_att = load_color_attachment(target);
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("render3d decals"),
+                color_attachments: &[Some(color_att)],
+                depth_stencil_attachment: None,
+                ..Default::default()
+            });
+            stats.draw_calls += decals.draw_all(&mut pass, gpu.window, &self.cache, frame.scene_color_format, frame.decal_draws);
+        }
+
+        // Pass 4: transparent meshes + particles after decals (re-attaching scene depth).
+        if has_decals && has_transparents {
+            #[cfg(feature = "shader-registry")]
+            let (color_att, depth_view, depth_store) = match &post_views {
+                Some((color_a, depth)) => (load_color_attachment_view(color_a), depth, wgpu::StoreOp::Store),
+                None => (load_color_attachment(target), &owned_depth.as_ref().expect("owned depth").0, wgpu::StoreOp::Discard),
+            };
+            #[cfg(not(feature = "shader-registry"))]
+            let (color_att, depth_view, depth_store) =
+                (load_color_attachment(target), &owned_depth.as_ref().expect("owned depth").0, wgpu::StoreOp::Discard);
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("render3d transparent"),
+                color_attachments: &[Some(color_att)],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: depth_view,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: depth_store }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            pass.set_bind_group(0, &self.view_group, &[]);
+            #[cfg(all(feature = "shader-registry", feature = "pbr"))]
+            let shadow_receive = receive.as_ref();
+            #[cfg(all(feature = "shader-registry", not(feature = "pbr")))]
+            let shadow_receive: Option<&wgpu::BindGroup> = None;
+            let (d, i) = self.draw_transparents(
+                gpu,
+                &mut pass,
+                &frame,
+                #[cfg(feature = "shader-registry")]
+                scene,
+                #[cfg(feature = "shader-registry")]
+                shadow_receive,
+            );
+            stats.draw_calls += d;
+            stats.instances += i;
+        }
+
         #[cfg(feature = "shader-registry")]
         if forward_to_post && let Some((color_a, _, color_b)) = self.post.views(gpu.window) {
             self.post.copy_depth(&mut encoder, gpu.window);
@@ -306,7 +490,6 @@ impl State {
 }
 
 /// Cleared to the far plane.
-#[cfg(any(feature = "shadows", not(feature = "shader-registry")))]
 fn depth_attachment(view: &wgpu::TextureView, store: wgpu::StoreOp) -> wgpu::RenderPassDepthStencilAttachment<'_> {
     wgpu::RenderPassDepthStencilAttachment {
         view,
@@ -321,6 +504,19 @@ pub(super) fn color_attachment<'a>(target: &Target<'a>, clear_color: [f32; 4]) -
         resolve_target: None,
         depth_slice: None,
         ops: wgpu::Operations { load: target.load_op(clear_color), store: wgpu::StoreOp::Store },
+    }
+}
+
+fn load_color_attachment<'a>(target: &Target<'a>) -> wgpu::RenderPassColorAttachment<'a> {
+    load_color_attachment_view(target.view)
+}
+
+fn load_color_attachment_view(view: &wgpu::TextureView) -> wgpu::RenderPassColorAttachment<'_> {
+    wgpu::RenderPassColorAttachment {
+        view,
+        resolve_target: None,
+        depth_slice: None,
+        ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
     }
 }
 

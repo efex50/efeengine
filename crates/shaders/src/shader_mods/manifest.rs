@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use efeengine_core::efevm::api::json::Value;
 
+use crate::contract::BlendMode;
 use crate::shader::{MAX_NAME_BYTES, MAX_PARAM_SLOTS, ShaderDesc, ShaderKind, ShaderLimits, SpriteBlend};
 
 /// Runtime shader ABI version accepted by this renderer.
@@ -16,6 +17,7 @@ const ALLOWED_KEYS: &[&str] = &["abi", "name", "kind", "path", "vertex", "fragme
 pub(crate) struct ShaderDecl {
     pub(crate) name: String,
     pub(crate) kind: ShaderKind,
+    pub(crate) blend: BlendMode,
     pub(crate) path: String,
     pub(crate) vertex: Option<String>,
     pub(crate) fragment: Option<String>,
@@ -40,6 +42,7 @@ impl ShaderDecl {
     pub(crate) fn same_for_cache(&self, other: &Self) -> bool {
         self.name == other.name
             && self.kind == other.kind
+            && self.blend == other.blend
             && self.path == other.path
             && self.vertex == other.vertex
             && self.fragment == other.fragment
@@ -111,10 +114,11 @@ fn parse_one(idx: usize, value: &Value, limits: &ShaderLimits) -> Result<ShaderD
         None => None,
     };
     let has_blend = value.get("blend").is_some();
+    let mut material_blend = BlendMode::Opaque;
     let kind = match kind_str {
         "effect" => {
             if has_blend {
-                return Err(format!("{ctx}: `blend` is only allowed when kind = \"sprite\""));
+                return Err(format!("{ctx}: `blend` is only allowed when kind = \"material\" or \"sprite\""));
             }
             ShaderKind::Effect { order: order_val.unwrap_or(0) }
         }
@@ -122,9 +126,15 @@ fn parse_one(idx: usize, value: &Value, limits: &ShaderLimits) -> Result<ShaderD
             if order_val.is_some() {
                 return Err(format!("{ctx}: `order` is only allowed when kind = \"effect\""));
             }
-            if has_blend {
-                return Err(format!("{ctx}: `blend` is only allowed when kind = \"sprite\""));
-            }
+            material_blend = match value.get("blend") {
+                None => BlendMode::Opaque,
+                Some(v) => match v.as_str().ok_or_else(|| format!("{ctx}: `blend` must be a string"))? {
+                    "opaque" => BlendMode::Opaque,
+                    "alpha" => BlendMode::Alpha,
+                    "additive" => BlendMode::Additive,
+                    other => return Err(format!("{ctx}: invalid blend `{other}` (expected \"opaque\", \"alpha\" or \"additive\")")),
+                },
+            };
             ShaderKind::Material
         }
         "compute" => {
@@ -132,7 +142,7 @@ fn parse_one(idx: usize, value: &Value, limits: &ShaderLimits) -> Result<ShaderD
                 return Err(format!("{ctx}: `order` is only allowed when kind = \"effect\""));
             }
             if has_blend {
-                return Err(format!("{ctx}: `blend` is only allowed when kind = \"sprite\""));
+                return Err(format!("{ctx}: `blend` is only allowed when kind = \"material\" or \"sprite\""));
             }
             ShaderKind::Compute
         }
@@ -169,7 +179,7 @@ fn parse_one(idx: usize, value: &Value, limits: &ShaderLimits) -> Result<ShaderD
 
     let params = parse_params(value, &ctx, limits)?;
 
-    Ok(ShaderDecl { name, kind, path: path.to_owned(), vertex, fragment, compute, params })
+    Ok(ShaderDecl { name, kind, blend: material_blend, path: path.to_owned(), vertex, fragment, compute, params })
 }
 
 fn required_ident(obj: &Value, idx: usize, key: &str, label: &str) -> Result<String, String> {
@@ -367,19 +377,23 @@ mod tests {
             ),
             (
                 r#"{"shader":[{"abi":1,"name":"e","kind":"effect","path":"shaders/e.wgsl","fragment":"fs_main","blend":"alpha"}]}"#,
-                "`blend` is only allowed when kind = \"sprite\"",
+                "`blend` is only allowed when kind = \"material\" or \"sprite\"",
             ),
             (
-                r#"{"shader":[{"abi":1,"name":"m","kind":"material","path":"shaders/m.wgsl","fragment":"fs_main","blend":"additive"}]}"#,
-                "`blend` is only allowed when kind = \"sprite\"",
+                r#"{"shader":[{"abi":1,"name":"m","kind":"material","path":"shaders/m.wgsl","fragment":"fs_main","blend":"multiply"}]}"#,
+                "invalid blend `multiply`",
+            ),
+            (
+                r#"{"shader":[{"abi":1,"name":"m","kind":"material","path":"shaders/m.wgsl","fragment":"fs_main","blend":123}]}"#,
+                "`blend` must be a string",
             ),
             (
                 r#"{"shader":[{"abi":1,"name":"c","kind":"compute","path":"shaders/c.wgsl","compute":"cs_main","blend":"alpha"}]}"#,
-                "`blend` is only allowed when kind = \"sprite\"",
+                "`blend` is only allowed when kind = \"material\" or \"sprite\"",
             ),
             (
                 r#"{"shader":[{"abi":1,"name":"e","kind":"effect","path":"shaders/e.wgsl","fragment":"fs_main","blend":123}]}"#,
-                "`blend` is only allowed when kind = \"sprite\"",
+                "`blend` is only allowed when kind = \"material\" or \"sprite\"",
             ),
             (
                 r#"{"shader":[{"abi":1,"name":"s","kind":"sprite","path":"shaders/s.wgsl","fragment":"fs_main","order":0}]}"#,
@@ -409,5 +423,26 @@ mod tests {
             let err = parse(raw).expect_err(&format!("expected error for {raw}"));
             assert!(err.contains(needle), "raw={raw}: expected `{needle}` in `{err}`");
         }
+    }
+
+    #[test]
+    fn material_manifest_accepts_blend_modes_and_separates_cache() {
+        let def = parse(r#"{"shader":[{"abi":1,"name":"m","kind":"material","path":"shaders/m.wgsl","fragment":"fs_main"}]}"#).unwrap();
+        let opq =
+            parse(r#"{"shader":[{"abi":1,"name":"m","kind":"material","path":"shaders/m.wgsl","fragment":"fs_main","blend":"opaque"}]}"#)
+                .unwrap();
+        let alpha =
+            parse(r#"{"shader":[{"abi":1,"name":"m","kind":"material","path":"shaders/m.wgsl","fragment":"fs_main","blend":"alpha"}]}"#)
+                .unwrap();
+        let add =
+            parse(r#"{"shader":[{"abi":1,"name":"m","kind":"material","path":"shaders/m.wgsl","fragment":"fs_main","blend":"additive"}]}"#)
+                .unwrap();
+        assert_eq!(def[0].blend, BlendMode::Opaque);
+        assert_eq!(opq[0].blend, BlendMode::Opaque);
+        assert_eq!(alpha[0].blend, BlendMode::Alpha);
+        assert_eq!(add[0].blend, BlendMode::Additive);
+        assert!(def[0].same_for_cache(&opq[0]));
+        assert!(!def[0].same_for_cache(&alpha[0]));
+        assert!(!alpha[0].same_for_cache(&add[0]));
     }
 }

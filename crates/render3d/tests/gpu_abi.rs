@@ -272,3 +272,56 @@ fn skinned_stages_read_the_skin_stream_and_a_whole_palette() {
         assert_eq!(module.types[palette.ty].inner.size(module.to_ctx()) as usize, MAX_JOINTS * size_of::<JointGpu>());
     }
 }
+
+#[test]
+fn particle_and_decal_structs_and_shaders_match() {
+    use efeengine_render3d::contract::{DecalInstanceGpu, DecalPassGpu, ParticleInstanceGpu};
+
+    assert_eq!(size_of::<ParticleInstanceGpu>(), 48);
+    assert_eq!(size_of::<DecalPassGpu>(), 144);
+    assert_eq!(size_of::<DecalInstanceGpu>(), 144);
+
+    let particle = parse(shaders::PARTICLE);
+    let vs = particle.entry_points.iter().find(|e| e.name == "vs_particle").expect("vs_particle");
+    assert!(particle.entry_points.iter().any(|e| e.name == "fs_particle"));
+    let TypeInner::Struct { members, .. } = &particle.types[vs.function.arguments[0].ty].inner else { panic!("struct") };
+    let attrs: Vec<(u32, u32)> = members
+        .iter()
+        .map(|m| {
+            let Some(Binding::Location { location, .. }) = m.binding else { panic!("location") };
+            (location, particle.types[m.ty].inner.size(particle.to_ctx()) / 4)
+        })
+        .collect();
+    assert_eq!(attrs, [(0, 2), (1, 2), (2, 4), (3, 4), (4, 4)]);
+    assert!(particle.global_variables.iter().any(|(_, v)| v.binding.as_ref().is_some_and(|b| b.group == 0 && b.binding == 0)));
+    for b in 0..=2 {
+        assert!(particle.global_variables.iter().any(|(_, v)| v.binding.as_ref().is_some_and(|bd| bd.group == 1 && bd.binding == b)));
+    }
+
+    let decal = parse(shaders::DECAL);
+    expect(
+        &decal,
+        "DecalPass",
+        size_of::<DecalPassGpu>(),
+        &[
+            ("inv_view_projection", offset_of!(DecalPassGpu, inv_view_projection)),
+            ("view_projection", offset_of!(DecalPassGpu, view_projection)),
+            ("viewport", offset_of!(DecalPassGpu, viewport)),
+        ],
+    );
+    let vs = decal.entry_points.iter().find(|e| e.name == "vs_decal").expect("vs_decal");
+    assert!(decal.entry_points.iter().any(|e| e.name == "fs_decal"));
+    let TypeInner::Struct { members, .. } = &decal.types[vs.function.arguments[0].ty].inner else { panic!("struct") };
+    let attrs: Vec<(u32, u32)> = members
+        .iter()
+        .map(|m| {
+            let Some(Binding::Location { location, .. }) = m.binding else { panic!("location") };
+            (location, decal.types[m.ty].inner.size(decal.to_ctx()) / 4)
+        })
+        .collect();
+    assert_eq!(attrs, [(0, 3), (1, 4), (2, 4), (3, 4), (4, 4), (5, 4), (6, 4), (7, 4), (8, 4), (9, 4)]);
+    for b in 0..=2 {
+        assert!(decal.global_variables.iter().any(|(_, v)| v.binding.as_ref().is_some_and(|bd| bd.group == 0 && bd.binding == b)));
+        assert!(decal.global_variables.iter().any(|(_, v)| v.binding.as_ref().is_some_and(|bd| bd.group == 1 && bd.binding == b)));
+    }
+}

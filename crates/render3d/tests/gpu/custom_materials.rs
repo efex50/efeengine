@@ -215,9 +215,9 @@ pub fn custom_mixed_with_shadows(device: &Device) {
 
     // Standalone handles force batch order: built-in (1) -> custom (10) -> built-in (100).
     let mats = &mut Arc::make_mut(&mut rig.scene.assets).materials;
-    mats.insert(1, Arc::new(PublishedMaterial { revision: 1, material: matte.clone() }));
-    mats.insert(10, Arc::new(PublishedMaterial { revision: 1, material: matte.clone() }));
-    mats.insert(100, Arc::new(PublishedMaterial { revision: 1, material: matte }));
+    mats.insert(1, Arc::new(PublishedMaterial { revision: 1, material: matte.clone(), images: Vec::new() }));
+    mats.insert(10, Arc::new(PublishedMaterial { revision: 1, material: matte.clone(), images: Vec::new() }));
+    mats.insert(100, Arc::new(PublishedMaterial { revision: 1, material: matte, images: Vec::new() }));
 
     let floor = rig.place(1, Mat4::from_quat(Quat::from_rotation_x(-FRAC_PI_2)) * Mat4::from_scale(Vec3::splat(14.0)));
     let cube_before = rig.place(2, Mat4::from_translation(Vec3::new(-2.5, 2.0, 0.0)) * Mat4::from_scale(Vec3::splat(1.2)));
@@ -339,7 +339,9 @@ pub fn custom_skinned_fallback(device: &Device) {
     model.parts.truncate(1);
     rig.asset(1, model);
     let fallback_green = unlit([0.0, 1.0, 0.0, 1.0]);
-    Arc::make_mut(&mut rig.scene.assets).materials.insert(10, Arc::new(PublishedMaterial { revision: 1, material: fallback_green }));
+    Arc::make_mut(&mut rig.scene.assets)
+        .materials
+        .insert(10, Arc::new(PublishedMaterial { revision: 1, material: fallback_green, images: Vec::new() }));
     let entity = rig.play(1, Mat4::IDENTITY, None);
     rig.scene.overrides = vec![(entity, MaterialHandle { id: 10 })];
 

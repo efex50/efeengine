@@ -3,6 +3,7 @@
 
 mod batches;
 mod cull;
+mod effects;
 #[cfg(feature = "pbr")]
 pub mod ibl;
 mod lights;
@@ -22,7 +23,10 @@ use efeengine_core::render::{CameraView, MeshInstance};
 use crate::components::ShadowConfig;
 #[cfg(feature = "sky")]
 use crate::contract::Sky;
-use crate::contract::{Batch, InstanceGpu, MAX_LIGHTS, PrepareError, PreparedView, Render3DStats, Scene3DFrame, ViewGpu};
+use crate::contract::{
+    Batch, DecalInstanceGpu, InstanceGpu, MAX_LIGHTS, ParticleInstanceGpu, PrepareError, PreparedDecalDraw, PreparedParticleDraw,
+    PreparedView, Render3DStats, Scene3DFrame, TransparentDraw, ViewGpu,
+};
 #[cfg(feature = "shadows")]
 use crate::contract::{LightKind, MAX_CASCADES, MAX_SHADOW_POINT_LIGHTS, NO_LIGHT, PreparedShadow, ShadowGpu};
 
@@ -40,6 +44,13 @@ pub struct PrepareScratch {
     lights: lights::Ranked,
     instances: Vec<InstanceGpu>,
     batches: Vec<Batch>,
+    transparent_batches: Vec<Batch>,
+    particle_instances: Vec<ParticleInstanceGpu>,
+    particle_draws: Vec<PreparedParticleDraw>,
+    transparent_order: Vec<TransparentDraw>,
+    decal_instances: Vec<DecalInstanceGpu>,
+    decal_draws: Vec<PreparedDecalDraw>,
+    effects: effects::EffectsScratch,
     warned_lights: bool,
     warned_degenerate: bool,
     #[cfg(not(feature = "skinning"))]
@@ -55,6 +66,13 @@ impl Default for PrepareScratch {
             lights: Default::default(),
             instances: Vec::new(),
             batches: Vec::new(),
+            transparent_batches: Vec::new(),
+            particle_instances: Vec::new(),
+            particle_draws: Vec::new(),
+            transparent_order: Vec::new(),
+            decal_instances: Vec::new(),
+            decal_draws: Vec::new(),
+            effects: Default::default(),
             warned_lights: false,
             warned_degenerate: false,
             #[cfg(not(feature = "skinning"))]
@@ -85,6 +103,24 @@ impl PrepareScratch {
         }
         if view.batches.capacity() > self.batches.capacity() {
             self.batches = view.batches;
+        }
+        if view.transparent_batches.capacity() > self.transparent_batches.capacity() {
+            self.transparent_batches = view.transparent_batches;
+        }
+        if view.particle_instances.capacity() > self.particle_instances.capacity() {
+            self.particle_instances = view.particle_instances;
+        }
+        if view.particle_draws.capacity() > self.particle_draws.capacity() {
+            self.particle_draws = view.particle_draws;
+        }
+        if view.transparent_order.capacity() > self.transparent_order.capacity() {
+            self.transparent_order = view.transparent_order;
+        }
+        if view.decal_instances.capacity() > self.decal_instances.capacity() {
+            self.decal_instances = view.decal_instances;
+        }
+        if view.decal_draws.capacity() > self.decal_draws.capacity() {
+            self.decal_draws = view.decal_draws;
         }
         if let Some(shadow) = view.shadow
             && shadow.batches.capacity() > self.shadow_batches.capacity()
@@ -126,11 +162,23 @@ pub fn prepare_view(
     #[cfg(feature = "shadows")]
     let mut dir_fits = fits.dir_fits;
     #[cfg(feature = "shadows")]
-    scratch.records.collect(&frustum, &mut dir_fits[..fits.dir_count], &fits.point_fits[..fits.point_count], meshes, scene, &mut stats);
+    scratch.records.collect(
+        &frustum,
+        &view,
+        eye,
+        &mut dir_fits[..fits.dir_count],
+        &fits.point_fits[..fits.point_count],
+        meshes,
+        scene,
+        &mut stats,
+    );
     #[cfg(not(feature = "shadows"))]
-    scratch.records.collect(&frustum, meshes, scene, &mut stats);
+    scratch.records.collect(&frustum, &view, eye, meshes, scene, &mut stats);
 
-    let needed = scratch.records.len() as u64 * size_of::<InstanceGpu>() as u64;
+    let mesh_bytes = scratch.records.len() as u64 * size_of::<InstanceGpu>() as u64;
+    let particle_bytes = scene.particle_pool.len() as u64 * size_of::<ParticleInstanceGpu>() as u64;
+    let decal_bytes = scene.decals.len() as u64 * size_of::<DecalInstanceGpu>() as u64;
+    let needed = mesh_bytes.saturating_add(particle_bytes).saturating_add(decal_bytes);
     let limit = scene.settings.max_instance_bytes;
     if needed > limit {
         return Err(PrepareError::InstanceBudget { needed, limit });
@@ -138,7 +186,9 @@ pub fn prepare_view(
 
     let mut instances = std::mem::take(&mut scratch.instances);
     let mut draws = std::mem::take(&mut scratch.batches);
+    let mut transparent_batches = std::mem::take(&mut scratch.transparent_batches);
     let mut casters = std::mem::take(&mut scratch.shadow_batches);
+    let has_particles = !scene.particle_emitters.is_empty() && !scene.particle_pool.is_empty();
     #[cfg(feature = "shadows")]
     let shadow = {
         let active_dir = if fits.dir_count > 0 && scratch.records.has_dir_casters(fits.dir_count) { fits.dir_count } else { 0 };
@@ -152,7 +202,18 @@ pub fn prepare_view(
         }
         let mut cascade_ranges = [(0, 0); MAX_CASCADES];
         let mut point_ranges = [(0, 0); MAX_SHADOW_POINT_LIGHTS * 6];
-        scratch.records.batch(&mut instances, &mut draws, &mut casters, active_dir, &point_mask, &mut cascade_ranges, &mut point_ranges);
+        scratch.records.batch(
+            &mut instances,
+            &mut draws,
+            &mut transparent_batches,
+            &mut scratch.effects.transparent_depths,
+            has_particles,
+            &mut casters,
+            active_dir,
+            &point_mask,
+            &mut cascade_ranges,
+            &mut point_ranges,
+        );
         if active_dir > 0 || active_points > 0 {
             let mut prepared = PreparedShadow {
                 uniform: ShadowGpu {
@@ -211,12 +272,37 @@ pub fn prepare_view(
     };
     #[cfg(not(feature = "shadows"))]
     let shadow = {
-        scratch.records.batch(&mut instances, &mut draws, &mut casters);
+        scratch.records.batch(
+            &mut instances,
+            &mut draws,
+            &mut transparent_batches,
+            &mut scratch.effects.transparent_depths,
+            has_particles,
+            &mut casters,
+        );
         scratch.shadow_batches = casters;
         None
     };
-    stats.instances = instances.len() as u32 - stats.shadow_instances;
-    stats.draw_calls = draws.len() as u32;
+
+    let mut particle_instances = std::mem::take(&mut scratch.particle_instances);
+    let mut particle_draws = std::mem::take(&mut scratch.particle_draws);
+    let mut transparent_order = std::mem::take(&mut scratch.transparent_order);
+    let mut decal_instances = std::mem::take(&mut scratch.decal_instances);
+    let mut decal_draws = std::mem::take(&mut scratch.decal_draws);
+    effects::prepare_particles(&view, scene, &mut scratch.effects, &mut particle_instances, &mut particle_draws, &mut stats);
+    effects::interleave_transparents(&mut scratch.effects, &particle_draws, &mut transparent_order);
+    let decal_pass = effects::prepare_decals(
+        &frustum,
+        Mat4::from_cols_array_2d(&camera.view_projection),
+        camera.viewport,
+        scene,
+        &mut decal_instances,
+        &mut decal_draws,
+        &mut stats,
+    );
+
+    stats.instances = (instances.len() - stats.shadow_instances as usize + particle_instances.len()) as u32;
+    stats.draw_calls = (draws.len() + transparent_batches.len() + particle_draws.len() + decal_draws.len()) as u32;
 
     if dropped > 0 && !scratch.warned_lights {
         scratch.warned_lights = true;
@@ -232,7 +318,20 @@ pub fn prepare_view(
         global_warn(&format!("3D: {} skinned mesh part(s) skipped (the `skinning` feature is disabled)", scratch.records.skipped_skinned));
     }
 
-    Ok(PreparedView { uniform, instances, batches: draws, stats, shadow })
+    Ok(PreparedView {
+        uniform,
+        instances,
+        batches: draws,
+        transparent_batches,
+        particle_instances,
+        particle_draws,
+        transparent_order,
+        decal_instances,
+        decal_draws,
+        decal_pass,
+        stats,
+        shadow,
+    })
 }
 
 #[cfg(feature = "shadows")]

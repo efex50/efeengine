@@ -7,7 +7,7 @@ use efeengine_core::wgpu;
 
 #[cfg(feature = "shadows")]
 use crate::contract::{AlphaMode, CasterGpu, ShadowGpu};
-use crate::contract::{CullMode, InstanceGpu, MaterialGpu, PassKind, PipelineKey, Vertex, VertexKind, ViewGpu};
+use crate::contract::{BlendMode, CullMode, InstanceGpu, MaterialGpu, PassKind, PipelineKey, Vertex, VertexKind, ViewGpu};
 #[cfg(feature = "pbr")]
 use crate::contract::{EnvGpu, Shading};
 #[cfg(feature = "skinning")]
@@ -23,6 +23,12 @@ pub const CASTER_WGSL: &str = include_str!(concat!(env!("OUT_DIR"), "/caster.wgs
 /// Generated fullscreen effect vertex WGSL.
 #[doc(hidden)]
 pub const FULLSCREEN_WGSL: &str = include_str!(concat!(env!("OUT_DIR"), "/fullscreen.wgsl"));
+/// Generated particle billboard WGSL.
+#[doc(hidden)]
+pub const PARTICLE_WGSL: &str = include_str!(concat!(env!("OUT_DIR"), "/particle.wgsl"));
+/// Generated projected box decal WGSL.
+#[doc(hidden)]
+pub const DECAL_WGSL: &str = include_str!(concat!(env!("OUT_DIR"), "/decal.wgsl"));
 
 /// The part of the palette buffer one draw sees.
 #[cfg(feature = "skinning")]
@@ -124,18 +130,42 @@ pub(super) fn forward_primitive(cull: CullMode, mirrored: bool) -> wgpu::Primiti
     }
 }
 
-pub(super) fn forward_depth(depth: wgpu::TextureFormat) -> wgpu::DepthStencilState {
+pub(super) fn forward_depth_with_write(depth: wgpu::TextureFormat, write: bool) -> wgpu::DepthStencilState {
     wgpu::DepthStencilState {
         format: depth,
-        depth_write_enabled: Some(true),
+        depth_write_enabled: Some(write),
         depth_compare: Some(wgpu::CompareFunction::Less),
         stencil: wgpu::StencilState::default(),
         bias: wgpu::DepthBiasState::default(),
     }
 }
 
+pub(super) fn blend_state(blend: BlendMode) -> Option<wgpu::BlendState> {
+    match blend {
+        BlendMode::Opaque => None,
+        BlendMode::Alpha => Some(wgpu::BlendState::ALPHA_BLENDING),
+        BlendMode::Additive => Some(wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::SrcAlpha,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Zero,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+        }),
+    }
+}
+
+#[cfg(feature = "shader-registry")]
 pub(super) fn color_target(format: wgpu::TextureFormat) -> wgpu::ColorTargetState {
-    wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL }
+    color_target_with_blend(format, BlendMode::Opaque)
+}
+
+pub(super) fn color_target_with_blend(format: wgpu::TextureFormat, blend: BlendMode) -> wgpu::ColorTargetState {
+    wgpu::ColorTargetState { format, blend: blend_state(blend), write_mask: wgpu::ColorWrites::ALL }
 }
 
 impl Pipelines {
@@ -321,7 +351,7 @@ impl Pipelines {
     }
 
     fn create(&self, device: &wgpu::Device, key: PipelineKey) -> wgpu::RenderPipeline {
-        let PipelineKey { color, depth, samples, pass, shading, alpha, cull, mirrored, vertex, shadows } = key;
+        let PipelineKey { color, depth, samples, pass, shading, alpha, blend, cull, mirrored, vertex, shadows } = key;
         let _ = (alpha, shading, shadows, vertex);
         // In the forward pass the alpha test is a flag of the material uniform, so both modes
         // share their code; the shadow pass has a fragment stage only for masked casters.
@@ -392,7 +422,8 @@ impl Pipelines {
         #[cfg(not(feature = "skinning"))]
         let buffers: &[Option<wgpu::VertexBufferLayout<'_>>] = &vertex_buffers;
         let _ = skinned;
-        let targets = [(pass == PassKind::Color).then_some(color_target(color))];
+        let targets = [(pass == PassKind::Color).then_some(color_target_with_blend(color, blend))];
+        let depth_write = pass == PassKind::Shadow || blend == BlendMode::Opaque;
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("render3d mesh"),
             layout: Some(layout),
@@ -403,7 +434,7 @@ impl Pipelines {
                 buffers,
             },
             primitive: forward_primitive(cull, mirrored),
-            depth_stencil: Some(forward_depth(depth)),
+            depth_stencil: Some(forward_depth_with_write(depth, depth_write)),
             multisample: wgpu::MultisampleState { count: samples, ..wgpu::MultisampleState::default() },
             fragment: fragment_entry.map(|entry| wgpu::FragmentState {
                 module,

@@ -21,6 +21,7 @@ import package::skin::{SkinIn, joint_blend};
 const FLAG_MASK: u32 = 2u;
 @if(pbr)
 const FLAG_NORMAL_TEXTURE: u32 = 16u;
+const FLAG_BLEND: u32 = 64u;
 
 @vertex
 fn vs_main(v: VertexIn) -> VertexOut {
@@ -52,7 +53,7 @@ fn fs_unlit(in: VertexOut) -> @location(0) vec4<f32> {
     if (masked_out(base.a)) {
         discard;
     }
-    return vec4<f32>(base.rgb, 1.0);
+    return vec4<f32>(base.rgb, select(1.0, base.a, (material.flags.x & FLAG_BLEND) != 0u));
 }
 
 // The shading normal in world space. `front` is false for the back of a double-sided surface,
@@ -77,6 +78,7 @@ fn surface_normal(in: VertexOut, sampled: vec3<f32>, front: bool) -> vec3<f32> {
 @if(pbr)
 struct Surface {
     base: vec3<f32>,
+    alpha: f32,
     metallic: f32,
     roughness: f32,
     normal: vec3<f32>,
@@ -93,7 +95,7 @@ fn sample_surface(in: VertexOut, front: bool) -> Surface {
     }
     let metallic = clamp(material.factors.x * mr.b, 0.0, 1.0);
     let roughness = clamp(material.factors.y * mr.g, MIN_ROUGHNESS, 1.0);
-    return Surface(base.rgb, metallic, roughness, surface_normal(in, sampled_normal, front));
+    return Surface(base.rgb, base.a, metallic, roughness, surface_normal(in, sampled_normal, front));
 }
 
 @if(pbr)
@@ -119,7 +121,7 @@ fn shaded(
     ibl: vec3<f32>,
 ) -> vec4<f32> {
     let lit = lighting(s.base, s.metallic, s.roughness, s.normal, world, shadowed, visibility, point_slots, point_vis, use_ibl, ibl);
-    return vec4<f32>(pbr_neutral(lit * view.eye_exposure.w), 1.0);
+    return vec4<f32>(pbr_neutral(lit * view.eye_exposure.w), select(1.0, s.alpha, (material.flags.x & FLAG_BLEND) != 0u));
 }
 
 @if(pbr)

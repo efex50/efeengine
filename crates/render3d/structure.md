@@ -13,22 +13,24 @@ The module graph is a DAG; an arrow means "imports".
 
 | File | Content | Imports | Owner |
 |---|---|---|---|
-| `components.rs` | `MaterialHandle`, `DirectionalLight`, `PointLight`, `ShadowLight`, `ShadowConfig`, `ShadowCaster`, `AnimationPlayer`, `BoneSocket` | - | contract |
-| `contract.rs` | CPU assets (`ModelAsset::node_names`), snapshot, GPU layouts, keys, prepared view, frame payload, limits, errors | components | contract |
+| `components.rs` | `MaterialHandle`, `DirectionalLight`, `PointLight`, `ShadowLight`, `ShadowConfig`, `ShadowCaster`, `AnimationPlayer`, `BoneSocket`, `Billboard`, `Decal` | - | contract |
+| `contract.rs` | CPU assets (`ModelAsset::node_names`, `BlendMode`, standalone material images), snapshot, GPU layouts, keys, prepared view, frame payload, limits, errors | components | contract |
+| `contract/effects.rs` | `MAX_PARTICLES_PER_FRAME`, `BillboardMode`, `ParticleEmitter`, extracted/prepared/GPU types for particles, transparent draws, and decals (`ParticleInstanceGpu`, `DecalPassGpu`, `DecalInstanceGpu`) | (part of contract) | contract |
 | `contract/environment.rs` | `ShadowSettings`, `Sky`, `EnvironmentLight`, `CubemapHandle`, `Cubemap` (layouts, equirectangular conversion, mean colour), cascade/point shadow (`CasterGpu`, `CascadeGpu`, `PointShadowGpu`, `ShadowGpu`), environment (`EnvGpu`, `BRDF_LUT_SIZE`, `ENV_PREFILTER_SIZE`, `ENV_PREFILTER_MIPS`, `ENV_PREFILTER_BYTES`) and sky uniforms | (part of contract) | contract |
 | `contract/animation.rs` | `Rig` (skins, clips), `BoneMask`, `AnimationLayer`, `AnimationLayers`, `SkinVertex`, `JointGpu`, `Poses`, `SkinData` (joint bounds) | (part of contract) | contract |
 | `contract/limits.rs` | `ImportLimits` | (part of contract) | contract |
 | `settings.rs` | `Render3DSettings`, `Render3DStatus`, `Diagnostics` | contract | contract |
 | `fixtures.rs`, `fixtures/**` | procedural cube and sphere, test image, `test_model`, `test_glb`, `character`, `chain`, `write_glb` (skins and animations included), `glb_container`, `png` | contract | contract |
 | `lib.rs`, `Cargo.toml`, `structure.md`, `tests/contract.rs` | | | contract |
-| `assets/**` | `Assets3D` (`add_glb`, `add_model`, `request_glb`, `replace_glb`, `nodes`, `find_node`, `find_joint`, `subtree_mask`), `AssetState`, `loading_system` | components, contract, import | importer |
+| `assets/**` | `Assets3D` (`add_glb`, `add_model`, `add_material_with_images`, `add_quad`, `request_glb`, `replace_glb`, `nodes`, `find_node`, `find_joint`, `subtree_mask`), `AssetState`, `loading_system` | components, contract, import | importer |
 | `import/**` | `import_glb`, `validate_model`, `generate_tangents`, preflight (`import/limits.rs`), decoding | contract | importer |
 | `tests/import*.rs`, `tests/assets*.rs`, `tests/common/`, `fuzz/` | | | importer |
 | `plugin.rs` | `Render3DPlugin`, `query_joint_transform`, `query_joint_transform_by_name` | all of the above, gpu, extract | preparation and plugin |
 | `extract.rs` | `scene_extract` | assets, components, contract, prepare, settings | preparation and plugin |
 | `plugin/playback.rs` | the system that advances `AnimationPlayer` (with crossfade) and `AnimationLayers` | assets, components, contract, prepare | preparation and plugin |
 | `plugin/sockets.rs` | `render3d_sockets` (`order::TRANSFORM - 10`, follows `PreviousTransform3D` + `Time::alpha`), `query_joint_transform`, `query_joint_transform_by_name` | assets, components, contract, prepare | preparation and plugin |
-| `prepare/**` | `prepare_view`, `PrepareScratch`; `batches` (expand, sort, batch), `cull` (`Frustum`), `lights` (selection), `shadow` (the light's box), `ibl` (CPU BRDF LUT, GGX cubemap prefiltering, L2 SH irradiance), `pose` (`PoseBuilder`, `add_layered`, `evaluate_node_globals`, `clip_time`) | components, contract | preparation and plugin |
+| `plugin/particles.rs` | `advance_particles` (`order::TRANSFORM + 10`, steps `ParticleEmitter` with `Time::delta` and authoritative world transform) | contract | preparation and plugin |
+| `prepare/**` | `prepare_view`, `PrepareScratch`; `batches` (expand, sort, batch, transparent list, billboards), `effects` (particles, transparent interleaving, decal culling/batching), `cull` (`Frustum`), `lights` (selection), `shadow` (the light's box), `ibl` (CPU BRDF LUT, GGX cubemap prefiltering, L2 SH irradiance), `pose` (`PoseBuilder`, `add_layered`, `evaluate_node_globals`, `clip_time`) | components, contract | preparation and plugin |
 | `tests/prepare*.rs`, `tests/plugin*.rs` | | | preparation and plugin |
 | `gpu/**`, `shaders/**` | `ForwardRenderer`, caches, targets, custom shader pipelines (`gpu/custom.rs`), post-processing targets (`gpu/post.rs`), WGSL | contract, settings, prepare, shader | GPU |
 | `tests/gpu*.rs` | | | GPU |
@@ -63,8 +65,8 @@ material pass, or
 an image's chunks or 128 KiB of its rows (`efeengine_core::render::PngDecoder`).
 
 - Refused: external and data URIs, sparse accessors, accessors without a buffer view, a second
-  buffer, primitive modes other than triangles, morph targets, `BLEND`, required extensions
-  other than `KHR_materials_unlit`, a used JPEG.
+  buffer, primitive modes other than triangles, morph targets, required extensions
+  other than `KHR_materials_unlit`, a used JPEG. glTF `BLEND` is imported as `BlendMode::Alpha`.
 - Warned and left out: cameras, extensions, emissive, occlusion, vertex colours, extra
   UV sets (and textures that use them), unknown attributes, unused JPEGs, unknown GLB chunks,
   zero-length normals. Factors are clamped to [0, 1].
@@ -154,17 +156,21 @@ colours and intensities linear.
 
 | File | Content |
 |---|---|
-| `gpu/mod.rs` | `ForwardRenderer`: `render` = `prepare_view` + the hidden `draw(gpu, target, clear_colour, scene, view)`; uploads, view uniform, instance buffer, status and stats |
-| `gpu/passes.rs` | Pass recording: directional cascade shadow atlas, point-light shadow atlas, forward + sky pass, optional post-processing passes, `clear` |
-| `gpu/pipelines.rs` | bind group layouts (Group 2 bindings `0..=3` for shadows when `shadows` is enabled, `4..=7` for environment lighting when `pbr` is enabled) and the `PipelineKey` cache |
-| `gpu/cache.rs` | geometry, textures (by model, revision, image, sRGB or not), materials, samplers, sky cubemaps, prefiltered IBL cubemaps (`64x64`, 5 mips, `130_944` B), fallbacks, budget |
-| `gpu/targets.rs` | one `Depth32Float` attachment per window |
+| `gpu/mod.rs` | `ForwardRenderer`: `render` = `prepare_view` + the hidden `draw(gpu, target, clear_colour, scene, view)`; lazy effect passes, view uniform, status and stats |
+| `gpu/upload.rs` | batch asset upload, pipeline readiness, instance buffer growth and upload, effect material upload |
+| `gpu/passes.rs` | Pass recording: directional cascade shadow atlas, point-light shadow atlas, opaque forward + sky pass, lazy Pass 3 (projected box decals, depth unbound) + Pass 4 (transparents/particles, depth `Load`), optional post-processing passes, `clear` |
+| `gpu/pipelines.rs` | bind group layouts (Group 2 bindings `0..=3` for shadows when `shadows` is enabled, `4..=7` for environment lighting when `pbr` is enabled), `BlendMode` colour/depth states, and the `PipelineKey` cache |
+| `gpu/cache.rs` | geometry, textures (keyed by owner, standalone flag, revision, image, sRGB or not), materials (including standalone owned images and `FLAG_BLEND`), samplers, sky cubemaps, prefiltered IBL cubemaps (`64x64`, 5 mips, `130_944` B), fallbacks, budget |
+| `gpu/targets.rs` | one `Depth32Float` attachment per window (`depth_with_usage` lazily enables sticky `TEXTURE_BINDING` and tracks `generation` when decals or effects read depth) |
+| `gpu/particles.rs` | lazy `ParticlePass`: static quad, white unlit fallback material, geometric instance buffer growth, blend pipeline cache |
+| `gpu/decals.rs` | lazy `DecalPass`: static unit cube, `DecalPassGpu` uniform, non-filtering nearest depth sampler, cached depth bind group per `(window, is_post, depth_generation)`, `CullMode::Front` (flipped when mirrored) |
 | `gpu/shadow.rs` | directional cascade atlas, point-light cube-face atlas, dynamic `CasterGpu` buffer, lazy initialized 1x1 dummy depth view, comparison sampler, group 2 bindings `0..=3` resources |
 | `gpu/env.rs` | `EnvGpu` uniform buffer, shared linear/mipmap sampler, lazy split-sum `64x64` BRDF LUT, lazy 1x1 fallback textures, `FromSky` resolution, budget fallback to hemisphere average |
 | `gpu/sky.rs` | sky pipelines and uniform (cube textures are in the cache) |
 | `gpu/joints.rs` | the palette buffer and its bind group |
-| `build.rs` | compiles `src/shaders/*.wesl` into `OUT_DIR/*.wgsl` via `efeengine-shader-build` for the active Cargo features |
-| `shaders/forward.wesl`, `lighting.wesl`, `receive.wesl`, `ibl.wesl`, `skin.wesl` | WESL modules compiled to `forward.wgsl` with `@if` for `pbr`, `shadows`, `skinning` (`fs_pbr_shadowed` binds Group 2 `0..=7`; `fs_pbr_env` binds `4..=7` when `pbr && !shadows`; `fs_pbr` omits Group 2) |
+| `build.rs` | compiles `src/shaders/*.wesl` into `OUT_DIR/*.wgsl` via `efeengine-shader-build` for the active Cargo features (`particle` and `decal` are always compiled) |
+| `shaders/forward.wesl`, `lighting.wesl`, `receive.wesl`, `ibl.wesl`, `skin.wesl` | WESL modules compiled to `forward.wgsl` with `@if` for `pbr`, `shadows`, `skinning` (`fs_pbr_shadowed` binds Group 2 `0..=7`; `fs_pbr_env` binds `4..=7` when `pbr && !shadows`; `fs_pbr` omits Group 2); `forward.wesl` outputs alpha when `FLAG_BLEND` is set |
+| `shaders/particle.wesl`, `shaders/decal.wesl` | camera-facing instanced particle shader and projected box decal shader reading `Depth32Float` via `textureSampleLevel` |
 | `shaders/caster.wesl`, `shaders/sky.wesl`, `shaders/fullscreen.wesl` | shadow caster (gated on `shadows`), sky (gated on `sky`), and fullscreen vertex shader |
 
 - **Cargo features:** `default = ["pbr", "shadows", "skinning", "sky"]`; `shadows` enables `pbr`. `shader-registry = ["dep:naga"]` and `shader-mods = ["shader-registry"]` are reserved here for the registry and mod bridge. Disabling a feature strips its WGSL declarations and skips its layouts, pipelines, and uploads (missing `pbr` falls back to unlit; missing `shadows` and `sky` disable those passes; missing `skinning` skips skinned draws with a diagnostic).
@@ -266,14 +272,44 @@ colours and intensities linear.
   `scene_depth` is bound as an unfilterable float texture, because naga cannot load from
   `texture_depth_2d` on GL and WebGL2.
 
+## Transparency, billboards, particles, and decals
+
+- **Blending and sorting:** `BlendMode` (`Opaque`, `Alpha`, `Additive`, re-exported from
+  `efeengine-shaders`) controls colour blending and depth writes. `Alpha` and `Additive` meshes
+  never cast shadows, do not break opaque `seen` instancing, and sort back-to-front by view depth
+  with a stable tie-break (`(draw, material, geometry, order, part, record)`). Under
+  `shader-registry`, `ShaderDraw::blend` (set via `ShaderRegistry::set_material_blend`) overrides
+  `MaterialAsset::blend` for custom materials. When no particles exist, identical adjacent
+  transparent meshes merge into one instanced batch; with particles, batches split whenever view
+  depth differs by more than `1e-4` so particle runs interleave cleanly.
+- **Billboards:** `components::Billboard` (`SPHERICAL = 0`, `CYLINDRICAL_Y = 1`) replaces each
+  entity's world rotation per view camera while preserving translation and `(sx, sy, sz)` scale
+  lengths (overhead fallback for `CYLINDRICAL_Y`).
+- **Particles:** `contract::ParticleEmitter` simulates on the CPU in `plugin/particles.rs`
+  (`PostUpdate` at `order::TRANSFORM + 10`) using SplitMix64, an `f64` spawn accumulator with
+  sub-step aging, exact constant-acceleration kinematics, and hostile-value sanitization. Extraction
+  caps live particles globally at `MAX_PARTICLES_PER_FRAME = 16_384` and reuses pooled vectors.
+  Alpha particles sort back-to-front and interleave with transparent meshes (meshes before
+  particles on ties); additive particles skip per-particle sorting.
+- **Projected box decals:** `components::Decal` projects standalone materials (`Assets3D::add_material`
+  or `add_material_with_images`) into `[-0.5, 0.5]^3` along local `-Y` (`uv = local.xz + 0.5`),
+  sorted by `(layer, entity_id)` and batched when adjacent with matching material/blend/mirrored
+  winding. Pass 3 unbinds depth (`depth_stencil_attachment: None`) and reads `Depth32Float` via
+  `textureSampleLevel` with a non-filtering `Nearest` sampler (no `R32Float` copy needed, safe on
+  WebGL2); Pass 4 re-attaches depth with `LoadOp::Load` for transparents and particles. Decals use
+  `CullMode::Front` so cameras inside the box still draw, derive surface normals with
+  `cross(dpdy(world), dpdx(world))`, and discard sky, out-of-box, masked, turned-away, and edge-on
+  pixels. When a view has no decals, Pass 3 and Pass 4 are skipped and no depth `TEXTURE_BINDING`
+  is requested.
+
 ## Plugin, extraction and preparation
 
-- `Render3DPlugin`: registers the seven components (including `BoneSocket`); `render3d_loading`
-  and `render3d_sync` (status to `Render3DStatus`, asset budget to the store) in `PreUpdate`;
-  `render3d_animation` (`order::USER`) and `render3d_sockets` (`order::TRANSFORM - 10`) in
-  `PostUpdate`; `render3d_extract` in `RenderExtract` at `order::USER + 100`. The renderer is
-  installed from `on_graphics_ready`; in SDL mode the status is `Unavailable` and one warning is
-  logged.
+- `Render3DPlugin`: registers the nine components (including `BoneSocket`, `Billboard`, `Decal`);
+  `render3d_loading` and `render3d_sync` (status to `Render3DStatus`, asset budget to the store) in
+  `PreUpdate`; `render3d_animation` (`order::USER`), `render3d_sockets` (`order::TRANSFORM - 10`),
+  and `render3d_particles` (`order::TRANSFORM + 10`) in `PostUpdate`; `render3d_extract` in
+  `RenderExtract` at `order::USER + 100`. The renderer is installed from `on_graphics_ready`; in
+  SDL mode the status is `Unavailable` and one warning is logged.
 - `scene_extract` does nothing unless some window has a 3D camera. Its payload is reused from
   frame to frame once nothing else holds it. Lights without a 3D transform use the 2D one in the
   z = 0 plane; disabled, invisible, non-finite, zero-intensity and zero-range ones are left out.
@@ -297,8 +333,9 @@ compares with a CPU version of the lighting; a backend without an adapter is ski
 `EFE_RENDER3D_OUT=<dir>` keeps images. Software GL and Vulkan:
 `LIBGL_ALWAYS_SOFTWARE=1 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`. Frame time
 of 10,000 cubes: `cargo test --release -p efeengine-render3d --test gpu ten_thousand -- --ignored
---nocapture`. `gpu/shadows.rs`, `gpu/sky.rs` and `gpu/ibl.rs` go through `prepare_view` (`gpu/rig.rs`) and
-compare with independent CPU calculations; `tests/sky.rs` covers cube map layouts,
+--nocapture`. `gpu/shadows.rs`, `gpu/sky.rs`, `gpu/ibl.rs` and `gpu/effects.rs` go through `prepare_view` (`gpu/rig.rs`) and
+compare with independent CPU calculations; `ten_thousand_particles` (ignored) measures 10,000
+alpha particles at 1280x720. `tests/sky.rs` covers cube map layouts,
 equirectangular conversion, BRDF LUT, SH irradiance, prefiltering and their store.
 `animation.rs` (poses against skinning by hand in `common/skin.rs`, batching, bounds, playback),
 `import_rig.rs` (skins and clips: accepted, refused, truncated, mutated) and `gpu/skin.rs`

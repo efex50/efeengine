@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError, Weak};
 
-use crate::contract::MaterialHandle;
+use crate::contract::{BlendMode, MaterialHandle};
 
 use super::types::{ShaderAccess, ShaderCapabilities, ShaderId, ShaderKind, ShaderOwner, ShaderParams, ShaderStatus, TrustLevel};
 use super::validate::ValidatedShader;
@@ -17,6 +17,8 @@ pub struct ShaderDraw {
     pub revision: u64,
     pub source: Arc<ValidatedShader>,
     pub params: ShaderParams,
+    /// Blend mode for [`ShaderKind::Material`](super::ShaderKind::Material) shaders (always `Opaque` for other kinds).
+    pub blend: BlendMode,
 }
 
 /// Snapshot produced by [`ShaderRegistry::snapshot`](super::ShaderRegistry::snapshot).
@@ -135,6 +137,7 @@ pub(super) struct ShaderEntry {
     pub(super) trust: TrustLevel,
     pub(super) granted: ShaderAccess,
     pub(super) kind: ShaderKind,
+    pub(super) blend: BlendMode,
     pub(super) source: Arc<ValidatedShader>,
     pub(super) params: ShaderParams,
     pub(super) param_count: usize,
@@ -177,7 +180,7 @@ impl ShaderEntry {
     }
 
     pub(super) fn to_draw(&self) -> ShaderDraw {
-        ShaderDraw { id: self.id, revision: self.revision, source: Arc::clone(&self.source), params: self.params }
+        ShaderDraw { id: self.id, revision: self.revision, source: Arc::clone(&self.source), params: self.params, blend: self.blend }
     }
 }
 

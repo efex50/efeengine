@@ -309,6 +309,8 @@ pub fn write_glb(model: &ModelAsset) -> Vec<u8> {
             if let Some(cutoff) = m.alpha_cutoff {
                 out["alphaMode"] = json!("MASK");
                 out["alphaCutoff"] = json!(cutoff);
+            } else if m.blend != crate::contract::BlendMode::Opaque {
+                out["alphaMode"] = json!("BLEND");
             }
             if m.unlit {
                 unlit = true;

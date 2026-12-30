@@ -197,3 +197,66 @@ pub fn hundred_characters(device: &Device) {
         canvas.read().save(&format!("hundred-{shadows}-{same}"), device);
     }
 }
+
+pub fn ten_thousand_particles(device: &Device) {
+    use efeengine_render3d::contract::{BillboardMode, BlendMode, ExtractedEmitter, ParticleSnapshot};
+
+    const SIZE: (u32, u32) = (1280, 720);
+    const FRAMES: u32 = 100;
+    let mut rig = Rig::new(Vec3::new(0.0, 0.0, 28.0), Vec3::ZERO);
+    rig.size = SIZE;
+    rig.camera = crate::rig::camera(rig.camera.entity, Vec3::new(0.0, 0.0, 28.0), Vec3::ZERO, Vec3::Y, 0.8, SIZE);
+    let emitter_entity = rig.camera.entity;
+    rig.scene.particle_pool = (0..10_000)
+        .map(|i| {
+            let x = ((i % 100) as f32 - 50.0) * 0.25;
+            let y = ((i / 100) as f32 - 50.0) * 0.25;
+            let z = ((i % 17) as f32 - 8.0) * 0.3;
+            ParticleSnapshot { pos: [x, y, z], size: 0.18, color: [0.9, 0.6, 0.2, 0.5], roll: 0.0 }
+        })
+        .collect();
+    rig.scene.particle_emitters = vec![ExtractedEmitter {
+        entity: emitter_entity,
+        first: 0,
+        count: 10_000,
+        material: 0,
+        blend: BlendMode::Alpha,
+        billboard: BillboardMode::Spherical,
+        world: Mat4::IDENTITY.to_cols_array_2d(),
+        world_space: true,
+    }];
+    let canvas = device.canvas(0, SIZE);
+    let mut r = renderer(&canvas);
+    let mut scratch = PrepareScratch::default();
+    let mut frame = |r: &mut ForwardRenderer| {
+        let start = Instant::now();
+        let view = prepare_view(&rig.camera, &rig.meshes, &rig.scene, &mut scratch).unwrap();
+        let prepared = start.elapsed();
+        r.draw(&canvas.gpu(), &Target { view: &canvas.view, clear: true }, [0.0; 4], &rig.scene, &view);
+        let recorded = start.elapsed();
+        device.handle.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let total = start.elapsed();
+        scratch.recycle(view);
+        [prepared, recorded, total]
+    };
+    for _ in 0..10 {
+        frame(&mut r);
+    }
+    let times: Vec<_> = (0..FRAMES).map(|_| frame(&mut r)).collect();
+    let median = |k: usize| {
+        let mut t: Vec<_> = times.iter().map(|t| t[k]).collect();
+        t.sort_unstable();
+        t[FRAMES as usize / 2]
+    };
+    let stats = r.diagnostics().stats(0).unwrap();
+    assert_eq!((stats.draw_calls, stats.instances), (1, 10_000));
+    println!(
+        "measured 10000 alpha particles, {}x{}: prepare {:?}, CPU until submitted {:?}, frame {:?}, {} bytes uploaded",
+        SIZE.0,
+        SIZE.1,
+        median(0),
+        median(1),
+        median(2),
+        stats.uploaded_bytes
+    );
+}

@@ -87,6 +87,7 @@ impl Scene {
             pipeline: DrawKey {
                 shading: if m.unlit { Shading::Unlit } else { Shading::Pbr },
                 alpha: if m.alpha_cutoff.is_some() { AlphaMode::Mask } else { AlphaMode::Opaque },
+                blend: m.blend,
                 cull: if m.double_sided { CullMode::None } else { CullMode::Back },
                 mirrored,
                 vertex: VertexKind::Static,

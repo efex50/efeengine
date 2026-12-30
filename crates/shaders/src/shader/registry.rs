@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use efeengine_core::scripting::ModuleId;
 
-use crate::contract::MaterialHandle;
+use crate::contract::{BlendMode, MaterialHandle};
 use crate::scopes::truncate_utf8;
 
 use super::state::{
@@ -75,7 +75,16 @@ impl ShaderRegistry {
         check_name("plugin owner", plugin)?;
         let validated = Arc::new(validate_shader_with_limits(&desc, TrustLevel::Trusted, &self.limits)?);
         let owner = ShaderOwner::Plugin(plugin);
-        self.insert_entry(owner, plugin.to_owned(), ShaderAccess::ALL, TrustLevel::Trusted, desc.params, validated, desc.name)
+        self.insert_entry(
+            owner,
+            plugin.to_owned(),
+            ShaderAccess::ALL,
+            TrustLevel::Trusted,
+            desc.params,
+            validated,
+            desc.name,
+            BlendMode::Opaque,
+        )
     }
 
     /// Register an untrusted mod shader with the loader's owner generation and granted access.
@@ -93,7 +102,7 @@ impl ShaderRegistry {
         check_name("mod owner", &stable_name)?;
         let validated = Arc::new(validate_shader_with_limits(&desc, TrustLevel::Untrusted, &self.limits)?);
         let owner = ShaderOwner::Mod { module, generation };
-        self.insert_entry(owner, stable_name, granted, TrustLevel::Untrusted, desc.params, validated, desc.name)
+        self.insert_entry(owner, stable_name, granted, TrustLevel::Untrusted, desc.params, validated, desc.name, BlendMode::Opaque)
     }
 
     /// Register an already-validated untrusted mod shader (used by the asset handler commit cache).
@@ -108,6 +117,7 @@ impl ShaderRegistry {
         initial_params: Vec<[f32; 4]>,
         validated: Arc<ValidatedShader>,
         name: String,
+        blend: BlendMode,
     ) -> Result<ShaderId, ShaderError> {
         check_name("mod owner", &stable_name)?;
         check_name("shader", &name)?;
@@ -118,7 +128,7 @@ impl ShaderRegistry {
             return Err(ShaderError::invalid("initial params do not match validated shader"));
         }
         let owner = ShaderOwner::Mod { module, generation };
-        self.insert_entry(owner, stable_name, granted, TrustLevel::Untrusted, initial_params, validated, name)
+        self.insert_entry(owner, stable_name, granted, TrustLevel::Untrusted, initial_params, validated, name, blend)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -131,6 +141,7 @@ impl ShaderRegistry {
         initial_params: Vec<[f32; 4]>,
         validated: Arc<ValidatedShader>,
         name: String,
+        blend: BlendMode,
     ) -> Result<ShaderId, ShaderError> {
         let mut params = ShaderParams::default();
         let param_count = initial_params.len();
@@ -185,6 +196,7 @@ impl ShaderRegistry {
                 trust,
                 granted,
                 kind,
+                blend: if matches!(kind, ShaderKind::Material) { blend } else { BlendMode::Opaque },
                 source: validated,
                 params,
                 param_count,
@@ -486,6 +498,29 @@ impl ShaderRegistry {
         }
         state.by_material.insert(handle.id, id);
         if was_visible || now_visible {
+            state.dirty = true;
+        }
+        true
+    }
+
+    /// Set the blend mode of a registered [`ShaderKind::Material`] shader. Returns `false` if
+    /// `id` is missing or not a material shader.
+    pub fn set_material_blend(&self, id: ShaderId, blend: BlendMode) -> bool {
+        let mut state = self.lock();
+        let supported = state.supported;
+        let caps = state.capabilities;
+        let Some(entry) = state.entries.get_mut(&id) else {
+            return false;
+        };
+        if !matches!(entry.kind, ShaderKind::Material) {
+            return false;
+        }
+        if entry.blend == blend {
+            return true;
+        }
+        let visible = entry.visible_in_scene_snapshot(supported, caps);
+        entry.blend = blend;
+        if visible {
             state.dirty = true;
         }
         true

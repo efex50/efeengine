@@ -21,6 +21,8 @@ fn main() {
     let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR is set by Cargo"));
     compile_to(shader_dir, "forward", &features, &out_dir);
     compile_to(shader_dir, "fullscreen", &features, &out_dir);
+    compile_to(shader_dir, "particle", &features, &out_dir);
+    compile_to(shader_dir, "decal", &features, &out_dir);
     if shadows {
         compile_to(shader_dir, "caster", &features, &out_dir);
     }

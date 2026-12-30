@@ -1,14 +1,15 @@
 //! Meshes -> draw records -> sorted instances and instanced batches.
 
-use efeengine_core::glam::{Mat3, Mat4};
+use efeengine_core::glam::{Mat3, Mat4, Vec3};
 use efeengine_core::render::MeshInstance;
 
 use super::cull::{Frustum, world_bounds};
 #[cfg(feature = "shadows")]
 use super::shadow::{Fit, PointFit};
+use crate::components::Billboard;
 use crate::contract::{
-    AlphaMode, Batch, CullMode, DrawKey, GeometryKey, InstanceGpu, Mat4Cols, MaterialAsset, MaterialKey, PublishedModel, Render3DStats,
-    Scene3DFrame, Shading, VertexKind,
+    AlphaMode, Batch, BlendMode, CullMode, DrawKey, GeometryKey, InstanceGpu, Mat4Cols, MaterialAsset, MaterialKey, PublishedModel,
+    Render3DStats, Scene3DFrame, Shading, VertexKind,
 };
 #[cfg(feature = "shadows")]
 use crate::contract::{MAX_CASCADES, MAX_SHADOW_POINT_LIGHTS};
@@ -81,6 +82,71 @@ fn joints(order: u64) -> u32 {
     (order >> 32) as u32
 }
 
+#[derive(Clone, Copy, Debug)]
+struct TransparentEntry {
+    depth: f32,
+    key: SortKey,
+    record: u32,
+}
+
+/// Transparent parts sorted strictly back-to-front by view-space depth with stable tie-breaking.
+#[derive(Debug, Default)]
+struct TransparentList {
+    order: Vec<TransparentEntry>,
+    instances: Vec<InstanceGpu>,
+    index_counts: Vec<u32>,
+}
+
+impl TransparentList {
+    fn clear(&mut self) {
+        self.order.clear();
+        self.instances.clear();
+        self.index_counts.clear();
+    }
+
+    fn push(&mut self, depth: f32, key: SortKey, instance: InstanceGpu, index_count: u32) {
+        let depth = if depth.is_finite() { depth } else { 0.0 };
+        self.order.push(TransparentEntry { depth, key, record: self.instances.len() as u32 });
+        self.instances.push(instance);
+        self.index_counts.push(index_count);
+    }
+
+    fn batch(&mut self, instances: &mut Vec<InstanceGpu>, batches: &mut Vec<Batch>, depths: &mut Vec<f32>, has_particles: bool) {
+        depths.clear();
+        if self.order.is_empty() {
+            return;
+        }
+        self.order
+            .sort_unstable_by(|a, b| b.depth.total_cmp(&a.depth).then_with(|| a.key.cmp(&b.key)).then_with(|| a.record.cmp(&b.record)));
+        let own = batches.len();
+        for &entry in &self.order {
+            let same = batches[own..].last().is_some_and(|b| {
+                b.pipeline == entry.key.draw
+                    && b.material == entry.key.material
+                    && b.geometry == entry.key.geometry
+                    && b.joints == joints(entry.key.order)
+                    && (!has_particles || depths.last().is_some_and(|&d| (d - entry.depth).abs() <= 1e-4))
+            });
+            match batches.last_mut() {
+                Some(batch) if same => batch.instance_count += 1,
+                _ => {
+                    batches.push(Batch {
+                        pipeline: entry.key.draw,
+                        geometry: entry.key.geometry,
+                        material: entry.key.material,
+                        first_instance: instances.len() as u32,
+                        instance_count: 1,
+                        index_count: self.index_counts[entry.record as usize],
+                        joints: joints(entry.key.order),
+                    });
+                    depths.push(entry.depth);
+                }
+            }
+            instances.push(self.instances[entry.record as usize]);
+        }
+    }
+}
+
 /// One entity with its model, resolved.
 struct Drawn<'a> {
     mesh: &'a MeshInstance,
@@ -93,8 +159,10 @@ struct Drawn<'a> {
 #[derive(Debug)]
 #[cfg_attr(not(feature = "shadows"), derive(Default))]
 pub(super) struct Records {
-    /// What the camera sees.
+    /// Opaque and alpha-masked parts seen by the camera.
     seen: List,
+    /// Alpha and additive parts seen by the camera, sorted back-to-front.
+    transparent: TransparentList,
     /// What each directional cascade sees.
     #[cfg(feature = "shadows")]
     dir_casters: [List; MAX_CASCADES],
@@ -110,6 +178,7 @@ impl Default for Records {
     fn default() -> Self {
         Self {
             seen: List::default(),
+            transparent: TransparentList::default(),
             dir_casters: std::array::from_fn(|_| List::default()),
             point_casters: std::array::from_fn(|_| List::default()),
             #[cfg(not(feature = "skinning"))]
@@ -125,14 +194,17 @@ impl Records {
         let shadow_len = self.dir_casters.iter().chain(&self.point_casters).map(|l| l.order.len()).sum::<usize>();
         #[cfg(not(feature = "shadows"))]
         let shadow_len = 0;
-        self.seen.order.len() + shadow_len
+        self.seen.order.len() + self.transparent.order.len() + shadow_len
     }
 
     /// With directional cascades or point lights, also collect their casters regardless of camera
     /// culling.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn collect(
         &mut self,
         frustum: &Frustum,
+        view: &Mat4,
+        eye: Vec3,
         #[cfg(feature = "shadows")] dir_fits: &mut [Fit],
         #[cfg(feature = "shadows")] point_fits: &[PointFit],
         meshes: &[MeshInstance],
@@ -140,6 +212,7 @@ impl Records {
         stats: &mut Render3DStats,
     ) {
         self.seen.clear();
+        self.transparent.clear();
         #[cfg(feature = "shadows")]
         {
             for list in &mut self.dir_casters {
@@ -173,18 +246,21 @@ impl Records {
                 replacement: material_override(scene, mesh, stats),
             };
             #[cfg(feature = "shadows")]
-            self.parts(&entity, frustum, dir_fits, point_fits, scene, stats);
+            self.parts(&entity, frustum, view, eye, dir_fits, point_fits, scene, stats);
             #[cfg(not(feature = "shadows"))]
-            self.parts(&entity, frustum, scene, stats);
+            self.parts(&entity, frustum, view, eye, scene, stats);
         }
     }
 
     #[allow(clippy::inline_always, reason = "measured: as a call it costs a tenth of preparation")]
+    #[allow(clippy::too_many_arguments)]
     #[inline(always)]
     fn parts(
         &mut self,
         drawn: &Drawn<'_>,
         frustum: &Frustum,
+        view: &Mat4,
+        eye: Vec3,
         #[cfg(feature = "shadows")] dir_fits: &mut [Fit],
         #[cfg(feature = "shadows")] point_fits: &[PointFit],
         scene: &Scene3DFrame,
@@ -197,7 +273,12 @@ impl Records {
             casts,
             replacement,
         } = drawn;
-        let world = Mat4::from_cols_array_2d(&mesh.world);
+        let mut world = Mat4::from_cols_array_2d(&mesh.world);
+        if !scene.billboards.is_empty()
+            && let Some(mode) = billboard_mode(scene, mesh.entity)
+        {
+            world = billboard_world(world, view, eye, mode);
+        }
         let model = &published.model;
         let poses = &scene.poses;
         // only rigged models have poses
@@ -261,8 +342,9 @@ impl Records {
             };
             let (center, radius) = world_bounds(&matrix, &linear, palette.map_or(geometry.bounds, |(_, bounds)| bounds));
             let vertex = if palette.is_some() { VertexKind::Skinned } else { VertexKind::Static };
+            let blend = resolve_blend(scene, key, material);
             let sort = SortKey {
-                draw: DrawKey { vertex, ..draw_key(material, normal[0][3] < 0.0) },
+                draw: DrawKey { blend, vertex, ..draw_key(material, normal[0][3] < 0.0) },
                 material: key,
                 geometry: GeometryKey { model: mesh.mesh.id, revision: published.revision, geometry: part.geometry },
                 order: u64::from(palette.map_or(0, |(p, _)| p.start)) << 32 | u64::from(mesh.entity.id()),
@@ -271,7 +353,7 @@ impl Records {
             let instance = InstanceGpu { model: matrix.to_cols_array_2d(), normal };
             let index_count = geometry.indices.len() as u32;
             #[cfg(feature = "shadows")]
-            if casts {
+            if casts && blend == BlendMode::Opaque {
                 let ckey = caster_key(sort);
                 for (c, fit) in dir_fits.iter_mut().enumerate() {
                     if fit.cast(center, radius) {
@@ -292,17 +374,27 @@ impl Records {
                 stats.culled_parts += 1;
                 continue;
             }
-            self.seen.push(sort, instance, index_count);
+            if blend == BlendMode::Opaque {
+                self.seen.push(sort, instance, index_count);
+            } else {
+                let depth = -view.transform_point3(center).z;
+                self.transparent.push(depth, sort, instance, index_count);
+            }
         }
     }
 
-    /// The camera's instances and batches, then directional cascade casters and active point-light
-    /// face casters appended behind them in `instances`.
+    /// The camera's opaque instances and batches, transparent instances and batches, then
+    /// directional cascade casters and active point-light face casters appended behind them in
+    /// `instances`.
     #[cfg(feature = "shadows")]
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn batch(
         &mut self,
         instances: &mut Vec<InstanceGpu>,
         batches: &mut Vec<Batch>,
+        transparent_batches: &mut Vec<Batch>,
+        transparent_depths: &mut Vec<f32>,
+        has_particles: bool,
         casters: &mut Vec<Batch>,
         dir_count: usize,
         point_mask: &[bool; MAX_SHADOW_POINT_LIGHTS],
@@ -311,8 +403,10 @@ impl Records {
     ) {
         instances.clear();
         batches.clear();
+        transparent_batches.clear();
         casters.clear();
         self.seen.batch(instances, batches);
+        self.transparent.batch(instances, transparent_batches, transparent_depths, has_particles);
         *cascade_ranges = [(0, 0); MAX_CASCADES];
         *point_ranges = [(0, 0); MAX_SHADOW_POINT_LIGHTS * 6];
         for (c, range) in cascade_ranges.iter_mut().enumerate().take(dir_count) {
@@ -345,12 +439,65 @@ impl Records {
     }
 
     #[cfg(not(feature = "shadows"))]
-    pub(super) fn batch(&mut self, instances: &mut Vec<InstanceGpu>, batches: &mut Vec<Batch>, casters: &mut Vec<Batch>) {
+    pub(super) fn batch(
+        &mut self,
+        instances: &mut Vec<InstanceGpu>,
+        batches: &mut Vec<Batch>,
+        transparent_batches: &mut Vec<Batch>,
+        transparent_depths: &mut Vec<f32>,
+        has_particles: bool,
+        casters: &mut Vec<Batch>,
+    ) {
         instances.clear();
         batches.clear();
+        transparent_batches.clear();
         casters.clear();
         self.seen.batch(instances, batches);
+        self.transparent.batch(instances, transparent_batches, transparent_depths, has_particles);
     }
+}
+
+fn billboard_mode(scene: &Scene3DFrame, entity: efeengine_core::hecs::Entity) -> Option<u32> {
+    let at = scene.billboards.binary_search_by_key(&entity.id(), |(e, _)| e.id()).ok()?;
+    let (found, mode) = scene.billboards[at];
+    (found == entity).then_some(mode)
+}
+
+fn billboard_world(world: Mat4, view: &Mat4, eye: Vec3, mode: u32) -> Mat4 {
+    let translation = world.w_axis.truncate();
+    let sx = world.x_axis.truncate().length();
+    let sy = world.y_axis.truncate().length();
+    let sz = world.z_axis.truncate().length();
+    let cam_right = view.row(0).truncate().try_normalize().unwrap_or(Vec3::X);
+    let cam_up = view.row(1).truncate().try_normalize().unwrap_or(Vec3::Y);
+    let cam_back = view.row(2).truncate().try_normalize().unwrap_or(Vec3::Z);
+    let (right, up, back) = if mode == Billboard::CYLINDRICAL_Y {
+        let up = Vec3::Y;
+        let to_eye = eye - translation;
+        let to_eye_xz = Vec3::new(to_eye.x, 0.0, to_eye.z);
+        let back = if to_eye_xz.is_finite() && to_eye_xz.length_squared() > 1e-12 {
+            to_eye_xz.normalize()
+        } else {
+            let fallback_xz = Vec3::new(cam_back.x, 0.0, cam_back.z);
+            if fallback_xz.is_finite() && fallback_xz.length_squared() > 1e-12 { fallback_xz.normalize() } else { Vec3::Z }
+        };
+        let right = up.cross(back).try_normalize().unwrap_or(Vec3::X);
+        (right, up, back)
+    } else {
+        (cam_right, cam_up, cam_back)
+    };
+    Mat4::from_cols((right * sx).extend(0.0), (up * sy).extend(0.0), (back * sz).extend(0.0), translation.extend(1.0))
+}
+
+fn resolve_blend(scene: &Scene3DFrame, key: MaterialKey, material: &MaterialAsset) -> BlendMode {
+    #[cfg(feature = "shader-registry")]
+    if key.standalone
+        && let Some(draw) = scene.shaders.materials.get(&key.owner)
+    {
+        return draw.blend;
+    }
+    let _ = (scene, key);
+    material.blend
 }
 
 /// Depth alone: shading does not matter, and an opaque caster not even its material, so casters
@@ -387,6 +534,7 @@ fn draw_key(material: &MaterialAsset, mirrored: bool) -> DrawKey {
     DrawKey {
         shading: if cfg!(feature = "pbr") && !material.unlit { Shading::Pbr } else { Shading::Unlit },
         alpha: if material.alpha_cutoff.is_some() { AlphaMode::Mask } else { AlphaMode::Opaque },
+        blend: material.blend,
         cull: if material.double_sided { CullMode::None } else { CullMode::Back },
         mirrored,
         vertex: VertexKind::Static,

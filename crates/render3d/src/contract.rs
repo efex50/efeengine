@@ -16,7 +16,7 @@ use efeengine_core::wgpu;
 
 use crate::components::{MaterialHandle, ShadowConfig};
 
-pub use efeengine_shaders::{LightGpu, MAX_LIGHTS, Mat4Cols, MaterialGpu, ViewGpu};
+pub use efeengine_shaders::{BlendMode, LightGpu, MAX_LIGHTS, Mat4Cols, MaterialGpu, ViewGpu};
 
 /// The depth attachment format, supported on every target (design section 14).
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -25,6 +25,11 @@ mod animation;
 pub use animation::{
     AnimationLayer, AnimationLayers, BoneMask, Channel, ChannelValues, Clip, Interpolation, JointGpu, MAX_ANIM_LAYERS, MAX_JOINTS,
     MAX_MASK_NODES, PALETTE_ALIGN, Palette, Pose, Poses, Rig, Skin, SkinData, SkinVertex, SkinnedPart, Target, Trs,
+};
+mod effects;
+pub use effects::{
+    BillboardMode, DecalInstanceGpu, DecalPassGpu, ExtractedDecal, ExtractedEmitter, MAX_PARTICLES_PER_FRAME, ParticleEmitter,
+    ParticleInstanceGpu, ParticleSnapshot, PreparedDecalDraw, PreparedParticleDraw, TransparentDraw,
 };
 mod environment;
 pub use environment::{
@@ -132,8 +137,10 @@ pub struct MaterialAsset {
     pub normal_image: Option<TextureRef>,
     pub unlit: bool,
     pub double_sided: bool,
-    /// `Some`: alpha-tested (glTF `MASK`); `None`: opaque.
+    /// `Some`: alpha-tested (glTF `MASK`); `None`: not alpha-tested.
     pub alpha_cutoff: Option<f32>,
+    /// Blend mode (`Opaque` by default; `Alpha` or `Additive` draw back-to-front without writing depth).
+    pub blend: BlendMode,
 }
 
 impl Default for MaterialAsset {
@@ -149,6 +156,7 @@ impl Default for MaterialAsset {
             unlit: false,
             double_sided: false,
             alpha_cutoff: None,
+            blend: BlendMode::Opaque,
         }
     }
 }
@@ -213,11 +221,13 @@ impl PublishedModel {
     }
 }
 
-/// A standalone material (no images) as published.
+/// A standalone material as published, with optional owned images.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PublishedMaterial {
     pub revision: u64,
     pub material: MaterialAsset,
+    /// Optional images referenced by `material`'s texture slots.
+    pub images: Vec<Arc<Image>>,
 }
 
 /// Everything ready to draw at one moment, keyed by handle id. Shared by all windows of a frame.
@@ -241,13 +251,22 @@ impl AssetSnapshot {
         self.model(key.model, key.revision)?.model.geometries.get(key.geometry as usize)
     }
 
-    /// A standalone material has no images; a model's image indices are into
-    /// `model(key.owner, key.revision)`.
+    /// A model's image indices are into `model(key.owner, key.revision)`; a standalone material's
+    /// into `materials[key.owner].images`.
     pub fn material(&self, key: MaterialKey) -> Option<&MaterialAsset> {
         if key.standalone {
             self.materials.get(&key.owner).filter(|m| m.revision == key.revision).map(|m| &m.material)
         } else {
             self.model(key.owner, key.revision)?.model.materials.get(key.material as usize)
+        }
+    }
+
+    /// Images owned by `key`'s model or standalone material.
+    pub fn material_images(&self, key: MaterialKey) -> Option<&[Arc<Image>]> {
+        if key.standalone {
+            self.materials.get(&key.owner).filter(|m| m.revision == key.revision).map(|m| m.images.as_slice())
+        } else {
+            self.model(key.owner, key.revision).map(|m| m.model.images.as_slice())
         }
     }
 }
@@ -309,6 +328,7 @@ pub enum VertexKind {
 pub struct DrawKey {
     pub shading: Shading,
     pub alpha: AlphaMode,
+    pub blend: BlendMode,
     pub cull: CullMode,
     /// The transform has a negative determinant: the winding is reversed.
     pub mirrored: bool,
@@ -318,8 +338,8 @@ pub struct DrawKey {
 impl DrawKey {
     /// The pipeline that draws this into a target.
     pub fn pipeline(self, color: wgpu::TextureFormat, depth: wgpu::TextureFormat, samples: u32, pass: PassKind) -> PipelineKey {
-        let DrawKey { shading, alpha, cull, mirrored, vertex } = self;
-        PipelineKey { color, depth, samples, pass, shading, alpha, cull, mirrored, vertex, shadows: false }
+        let DrawKey { shading, alpha, blend, cull, mirrored, vertex } = self;
+        PipelineKey { color, depth, samples, pass, shading, alpha, blend, cull, mirrored, vertex, shadows: false }
     }
 }
 
@@ -332,6 +352,7 @@ pub struct PipelineKey {
     pub pass: PassKind,
     pub shading: Shading,
     pub alpha: AlphaMode,
+    pub blend: BlendMode,
     pub cull: CullMode,
     pub mirrored: bool,
     pub vertex: VertexKind,
@@ -377,8 +398,22 @@ pub struct Batch {
 pub struct PreparedView {
     pub uniform: ViewGpu,
     pub instances: Vec<InstanceGpu>,
-    /// In draw order.
+    /// Opaque and alpha-masked batches, in state-sorted draw order.
     pub batches: Vec<Batch>,
+    /// Alpha and additive mesh batches, sorted back-to-front by view depth.
+    pub transparent_batches: Vec<Batch>,
+    /// GPU instances for particle emitters in this view.
+    pub particle_instances: Vec<ParticleInstanceGpu>,
+    /// Instanced particle draw runs referencing `particle_instances`.
+    pub particle_draws: Vec<PreparedParticleDraw>,
+    /// Interleaved back-to-front order of `transparent_batches` and `particle_draws`.
+    pub transparent_order: Vec<TransparentDraw>,
+    /// Projected box decal instances, sorted by `(layer, entity_id)`.
+    pub decal_instances: Vec<DecalInstanceGpu>,
+    /// Batched decal draws referencing `decal_instances`.
+    pub decal_draws: Vec<PreparedDecalDraw>,
+    /// Camera matrices for the decal pass (`None` when `decal_draws` is empty).
+    pub decal_pass: Option<DecalPassGpu>,
     pub stats: Render3DStats,
     /// `None`: nothing casts, and nothing of the shadow path runs.
     pub shadow: Option<PreparedShadow>,
@@ -478,6 +513,14 @@ pub struct Scene3DFrame {
     pub non_casters: Vec<Entity>,
     /// Of the drawn entities whose model has a skin, or is being animated.
     pub poses: Poses,
+    /// Entities with a [`Billboard`](crate::components::Billboard) component, sorted by entity id.
+    pub billboards: Vec<(Entity, u32)>,
+    /// Flattened pool of live particle snapshots referenced by `particle_emitters`.
+    pub particle_pool: Vec<ParticleSnapshot>,
+    /// Visible particle emitters, sorted by entity id.
+    pub particle_emitters: Vec<ExtractedEmitter>,
+    /// Enabled, visible projected box decals, sorted by `(layer, entity_id)`.
+    pub decals: Vec<ExtractedDecal>,
     /// The active custom materials and effects.
     #[cfg(feature = "shader-registry")]
     pub shaders: Arc<crate::shader::ShaderFrame>,

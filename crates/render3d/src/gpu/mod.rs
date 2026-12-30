@@ -5,10 +5,12 @@
 mod cache;
 #[cfg(feature = "shader-registry")]
 mod custom;
+mod decals;
 #[cfg(feature = "pbr")]
 mod env;
 #[cfg(feature = "skinning")]
 mod joints;
+mod particles;
 mod passes;
 mod pipelines;
 #[cfg(feature = "shader-registry")]
@@ -18,6 +20,7 @@ mod shadow;
 #[cfg(feature = "sky")]
 mod sky;
 mod targets;
+mod upload;
 
 /// Generated WGSL shader sources for the active Cargo features (used by ABI tests).
 #[doc(hidden)]
@@ -28,6 +31,8 @@ pub mod shaders {
     #[cfg(feature = "sky")]
     pub const SKY: &str = super::sky::SKY_WGSL;
     pub const FULLSCREEN: &str = super::pipelines::FULLSCREEN_WGSL;
+    pub const PARTICLE: &str = super::pipelines::PARTICLE_WGSL;
+    pub const DECAL: &str = super::pipelines::DECAL_WGSL;
 }
 
 use std::collections::BTreeMap;
@@ -41,11 +46,13 @@ use cache::Cache;
 pub use cache::Residency;
 #[cfg(feature = "shader-registry")]
 use custom::{CustomShaders, MaterialRequest};
+use decals::DecalPass;
 #[cfg(feature = "pbr")]
 use env::Env;
 #[cfg(feature = "skinning")]
 use joints::Joints;
-use passes::{FramePasses, ReadyBatch, clear};
+use particles::ParticlePass;
+use passes::{FramePasses, clear};
 use pipelines::Pipelines;
 #[cfg(feature = "shader-registry")]
 use post::{PostTargets, SCENE_COLOR_FORMAT, prepare_post_groups};
@@ -56,18 +63,12 @@ use sky::SkyPass;
 use targets::Targets;
 
 #[cfg(feature = "shadows")]
-use crate::contract::AlphaMode;
-use crate::contract::{
-    Batch, DEPTH_FORMAT, InstanceGpu, PassKind, PipelineKey, PreparedView, Render3DStats, RenderError, Scene3DFrame, Shading, VertexKind,
-    ViewGpu,
-};
+use crate::contract::PassKind;
+#[cfg(feature = "shadows")]
+use crate::contract::PipelineKey;
+use crate::contract::{DEPTH_FORMAT, PreparedView, Render3DStats, Scene3DFrame, Shading, VertexKind, ViewGpu};
 use crate::prepare::{PrepareScratch, prepare_view};
 use crate::settings::{Diagnostics, Render3DStatus};
-#[cfg(feature = "shader-registry")]
-use crate::shader::ShaderId;
-
-/// Instances the buffer holds at least.
-const MIN_INSTANCES: u64 = 64;
 
 /// Everything that belongs to one device.
 struct State {
@@ -88,6 +89,8 @@ struct State {
     sky: SkyPass,
     #[cfg(feature = "skinning")]
     joints: Joints,
+    particles: Option<ParticlePass>,
+    decals: Option<DecalPass>,
     view_uniform: wgpu::Buffer,
     view_group: wgpu::BindGroup,
     instances: Option<wgpu::Buffer>,
@@ -124,166 +127,13 @@ impl State {
             sky: SkyPass::new(gpu.device),
             #[cfg(feature = "skinning")]
             joints: Joints::default(),
+            particles: None,
+            decals: None,
             pipelines,
             view_uniform,
             view_group,
             instances: None,
         }
-    }
-
-    /// Upload geometries and materials for forward color `batches` before `env.prepare` runs so
-    /// tight GPU budgets never evict active meshes to make room for an environment cubemap.
-    fn upload_batch_assets<'b>(
-        &mut self,
-        gpu: &Gpu<'_>,
-        scene: &Scene3DFrame,
-        view: &PreparedView,
-        batches: &'b [Batch],
-        missing: &mut u32,
-        error: &mut Option<String>,
-    ) -> Vec<(usize, &'b Batch)> {
-        let mut uploaded_batches = Vec::with_capacity(batches.len());
-        for (index, batch) in batches.iter().enumerate() {
-            let end = batch.first_instance.checked_add(batch.instance_count);
-            if batch.instance_count == 0 || end.is_none_or(|end| end as usize > view.instances.len()) {
-                continue;
-            }
-            let geometry = scene.assets.geometry(batch.geometry);
-            let material = scene.assets.material(batch.material);
-            let skinned = batch.pipeline.vertex == VertexKind::Skinned;
-            #[cfg(not(feature = "skinning"))]
-            if skinned {
-                *missing += 1;
-                *error = error.take().or(Some("skinned draw skipped (the `skinning` feature is disabled)".into()));
-                continue;
-            }
-            #[cfg(feature = "skinning")]
-            let posed = !skinned || (self.joints.holds(batch.joints) && geometry.is_some_and(|g| !g.skin.is_empty()));
-            #[cfg(not(feature = "skinning"))]
-            let posed = true;
-            let (Some(geometry), Some(material)) = (geometry.filter(|_| posed), material) else {
-                *missing += 1;
-                continue;
-            };
-            let layout = &self.pipelines.material_layout;
-            let uploaded = self
-                .cache
-                .geometry(gpu.device, batch.geometry, geometry)
-                .and_then(|()| self.cache.material(gpu.device, gpu.queue, layout, &scene.assets, batch.material, material));
-            match uploaded {
-                Ok(()) => uploaded_batches.push((index, batch)),
-                Err(e) => *error = error.take().or(Some(e.to_string())),
-            }
-        }
-        uploaded_batches
-    }
-
-    fn build_ready_batches<'b>(
-        &mut self,
-        gpu: &Gpu<'_>,
-        #[cfg(feature = "shader-registry")] scene: &Scene3DFrame,
-        #[cfg(not(feature = "shader-registry"))] _scene: &Scene3DFrame,
-        uploaded: Vec<(usize, &'b Batch)>,
-        key: impl Fn(&Batch) -> PipelineKey,
-    ) -> Vec<ReadyBatch<'b>> {
-        let mut ready = Vec::with_capacity(uploaded.len());
-        for (index, batch) in uploaded {
-            #[cfg(not(feature = "shadows"))]
-            let _ = index;
-            let key = key(batch);
-            #[cfg(feature = "shader-registry")]
-            let custom = self.pick_custom_material(scene, batch, key);
-            #[cfg(feature = "shader-registry")]
-            if custom.is_none() {
-                self.pipelines.get(gpu.device, key);
-            }
-            #[cfg(not(feature = "shader-registry"))]
-            self.pipelines.get(gpu.device, key);
-            ready.push(ReadyBatch {
-                #[cfg(feature = "shadows")]
-                index: index as u32,
-                key,
-                batch,
-                #[cfg(feature = "shader-registry")]
-                custom,
-            });
-        }
-        ready
-    }
-
-    /// Upload what `batches` need and make their pipelines; the drawable ones and their keys.
-    #[cfg(feature = "shadows")]
-    fn upload_batches<'b>(
-        &mut self,
-        gpu: &Gpu<'_>,
-        scene: &Scene3DFrame,
-        view: &PreparedView,
-        batches: &'b [Batch],
-        key: impl Fn(&Batch) -> PipelineKey,
-        missing: &mut u32,
-        error: &mut Option<String>,
-    ) -> Vec<ReadyBatch<'b>> {
-        let mut ready = Vec::with_capacity(batches.len());
-        for (index, batch) in batches.iter().enumerate() {
-            #[cfg(not(feature = "shadows"))]
-            let _ = index;
-            let end = batch.first_instance.checked_add(batch.instance_count);
-            if batch.instance_count == 0 || end.is_none_or(|end| end as usize > view.instances.len()) {
-                continue;
-            }
-            let key = key(batch);
-            #[cfg(not(feature = "shadows"))]
-            if key.pass == PassKind::Shadow {
-                continue;
-            }
-            let geometry = scene.assets.geometry(batch.geometry);
-            // an opaque caster binds no material
-            let bare = key.pass == PassKind::Shadow && key.alpha == AlphaMode::Opaque;
-            let material = if bare { None } else { scene.assets.material(batch.material) };
-            let skinned = key.vertex == VertexKind::Skinned;
-            #[cfg(not(feature = "skinning"))]
-            if skinned {
-                *missing += 1;
-                *error = error.take().or(Some("skinned draw skipped (the `skinning` feature is disabled)".into()));
-                continue;
-            }
-            #[cfg(feature = "skinning")]
-            let posed = !skinned || (self.joints.holds(batch.joints) && geometry.is_some_and(|g| !g.skin.is_empty()));
-            #[cfg(not(feature = "skinning"))]
-            let posed = true;
-            let Some(geometry) = geometry.filter(|_| posed && (bare || material.is_some())) else {
-                *missing += 1;
-                continue;
-            };
-            let mut uploaded = self.cache.geometry(gpu.device, batch.geometry, geometry);
-            if let Some(material) = material {
-                let layout = &self.pipelines.material_layout;
-                uploaded =
-                    uploaded.and_then(|()| self.cache.material(gpu.device, gpu.queue, layout, &scene.assets, batch.material, material));
-            }
-            match uploaded {
-                Ok(()) => {
-                    #[cfg(feature = "shader-registry")]
-                    let custom = self.pick_custom_material(scene, batch, key);
-                    #[cfg(feature = "shader-registry")]
-                    if custom.is_none() {
-                        self.pipelines.get(gpu.device, key);
-                    }
-                    #[cfg(not(feature = "shader-registry"))]
-                    self.pipelines.get(gpu.device, key);
-                    ready.push(ReadyBatch {
-                        #[cfg(feature = "shadows")]
-                        index: index as u32,
-                        key,
-                        batch,
-                        #[cfg(feature = "shader-registry")]
-                        custom,
-                    });
-                }
-                Err(e) => *error = error.take().or(Some(e.to_string())),
-            }
-        }
-        ready
     }
 
     #[cfg(feature = "pbr")]
@@ -325,48 +175,6 @@ impl State {
             entries: &entries,
         }));
     }
-
-    #[cfg(feature = "shader-registry")]
-    fn pick_custom_material(&mut self, scene: &Scene3DFrame, batch: &Batch, key: PipelineKey) -> Option<ShaderId> {
-        if key.pass != PassKind::Color || !batch.material.standalone {
-            return None;
-        }
-        let draw = scene.shaders.materials.get(&batch.material.owner)?;
-        if key.vertex == VertexKind::Skinned {
-            self.custom.warn_skinned_material(draw.id, draw.revision);
-            return None;
-        }
-        let _ = self.custom.material_pipeline(draw, key)?;
-        let _ = self.custom.material_group(draw.id)?;
-        Some(draw.id)
-    }
-
-    /// Write the view's instances, growing the buffer geometrically up to `limit` bytes.
-    fn upload_instances(&mut self, gpu: &Gpu<'_>, instances: &[InstanceGpu], limit: u64) -> Result<u64, RenderError> {
-        let bytes: &[u8] = bytemuck::cast_slice(instances);
-        let needed = bytes.len() as u64;
-        let limit = limit.min(gpu.device.limits().max_buffer_size);
-        if needed > limit {
-            return Err(RenderError::Budget { what: "instance data", needed, limit });
-        }
-        if needed == 0 {
-            return Ok(0);
-        }
-        let had = self.instances.as_ref().map_or(0, wgpu::Buffer::size);
-        if needed > had {
-            let size = (had * 2).max(MIN_INSTANCES * size_of::<InstanceGpu>() as u64).min(limit).max(needed);
-            self.instances = Some(gpu.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("render3d instances"),
-                size,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }));
-        }
-        if let Some(buffer) = &self.instances {
-            gpu.queue.write_buffer(buffer, 0, bytes);
-        }
-        Ok(needed)
-    }
 }
 
 /// Draws the [`Scene3DFrame`] of each window.
@@ -406,8 +214,10 @@ impl ForwardRenderer {
         let custom_pipelines = s.custom.pipeline_count();
         #[cfg(not(feature = "shader-registry"))]
         let custom_pipelines = 0;
+        let effect_pipelines =
+            s.particles.as_ref().map_or(0, ParticlePass::pipeline_count) + s.decals.as_ref().map_or(0, DecalPass::pipeline_count);
         Residency {
-            pipelines: s.pipelines.len() + custom_pipelines,
+            pipelines: s.pipelines.len() + custom_pipelines + effect_pipelines,
             targets: s.targets.len(),
             instance_capacity: s.instances.as_ref().map_or(0, wgpu::Buffer::size),
             #[cfg(feature = "shadows")]
@@ -442,6 +252,9 @@ impl ForwardRenderer {
         };
         let live = &scene.live_windows;
         state.targets.retain(|w| w == gpu.window || live.is_empty() || live.contains(&w));
+        if let Some(decals) = &mut state.decals {
+            decals.retain(|w| w == gpu.window || live.is_empty() || live.contains(&w));
+        }
         self.failed.retain(|w, _| live.is_empty() || live.contains(w));
 
         let mut error = None;
@@ -458,7 +271,8 @@ impl ForwardRenderer {
         #[cfg(feature = "skinning")]
         let joint_bytes = {
             let casting = view.shadow.iter().flat_map(|s| &s.batches);
-            let skinned = view.batches.iter().chain(casting).any(|b| b.pipeline.vertex == VertexKind::Skinned);
+            let skinned =
+                view.batches.iter().chain(&view.transparent_batches).chain(casting).any(|b| b.pipeline.vertex == VertexKind::Skinned);
             let palettes = if skinned { &scene.poses.joints[..] } else { &[] };
             let joint_bytes = state.joints.upload(gpu, &state.pipelines.joints_layout, palettes, scene.settings.max_instance_bytes);
             joint_bytes.unwrap_or_else(|e| {
@@ -484,7 +298,7 @@ impl ForwardRenderer {
             let mut material_requests = Vec::new();
             let mut seen_requests = std::collections::HashSet::new();
             if drawable && !scene.shaders.materials.is_empty() {
-                for batch in &view.batches {
+                for batch in view.batches.iter().chain(&view.transparent_batches) {
                     if batch.material.standalone
                         && batch.pipeline.vertex == VertexKind::Static
                         && let Some(draw) = scene.shaders.materials.get(&batch.material.owner)
@@ -492,6 +306,7 @@ impl ForwardRenderer {
                         let req = MaterialRequest {
                             id: draw.id,
                             color: tentative_format,
+                            blend: batch.pipeline.blend,
                             cull: batch.pipeline.cull,
                             mirrored: batch.pipeline.mirrored,
                         };
@@ -589,9 +404,62 @@ impl ForwardRenderer {
         #[cfg(not(feature = "shader-registry"))]
         let scene_color_format = gpu.surface_format;
         let surfaces = if drawable { &view.batches[..] } else { &[] };
+        let transparent_input = if drawable { &view.transparent_batches[..] } else { &[] };
         // Upload surface geometries and materials before `env.prepare` so a tight GPU budget
         // falls back to hemisphere IBL instead of evicting active meshes.
         let surface_assets = state.upload_batch_assets(gpu, scene, view, surfaces, &mut stats.missing_assets, &mut error);
+        let transparent_assets = state.upload_batch_assets(gpu, scene, view, transparent_input, &mut stats.missing_assets, &mut error);
+        let (particle_bytes, active_particles) = if drawable && !view.particle_draws.is_empty() && !view.particle_instances.is_empty() {
+            let pass = state.particles.get_or_insert_with(|| ParticlePass::new(gpu.device, gpu.queue, &state.pipelines));
+            match pass.upload(gpu, &view.particle_instances, scene.settings.max_instance_bytes) {
+                Ok(bytes) => {
+                    for draw in &view.particle_draws {
+                        pass.ensure_pipeline(gpu.device, scene_color_format, DEPTH_FORMAT, draw.blend);
+                    }
+                    state.upload_effect_materials(
+                        gpu,
+                        scene,
+                        view.particle_draws.iter().map(|d| d.material),
+                        &mut stats.missing_assets,
+                        &mut error,
+                    );
+                    (bytes, &view.particle_draws[..])
+                }
+                Err(e) => {
+                    error = error.take().or(Some(e.to_string()));
+                    (0, &[][..])
+                }
+            }
+        } else {
+            (0, &[][..])
+        };
+        let (decal_bytes, active_decals) = if drawable
+            && let Some(decal_pass) = view.decal_pass.as_ref()
+            && !view.decal_draws.is_empty()
+        {
+            let pass = state.decals.get_or_insert_with(|| DecalPass::new(gpu.device, &state.pipelines));
+            match pass.upload(gpu, decal_pass, &view.decal_instances, scene.settings.max_instance_bytes) {
+                Ok(bytes) => {
+                    for draw in &view.decal_draws {
+                        pass.ensure_pipeline(gpu.device, scene_color_format, draw.blend, draw.mirrored);
+                    }
+                    state.upload_effect_materials(
+                        gpu,
+                        scene,
+                        view.decal_draws.iter().map(|d| d.material),
+                        &mut stats.missing_assets,
+                        &mut error,
+                    );
+                    (bytes, &view.decal_draws[..])
+                }
+                Err(e) => {
+                    error = error.take().or(Some(e.to_string()));
+                    (0, &[][..])
+                }
+            }
+        } else {
+            (0, &[][..])
+        };
         #[cfg(feature = "shadows")]
         let (shadow, casters, has_shadow, shadow_changed) = {
             let shadow = view.shadow.as_ref().filter(|_| drawable);
@@ -648,15 +516,17 @@ impl ForwardRenderer {
             let _ = (has_shadow, shadow_changed);
             (false, 0u64)
         };
-        let surfaces = state.build_ready_batches(gpu, scene, surface_assets, |batch| {
-            let mut key = batch.pipeline.pipeline(scene_color_format, DEPTH_FORMAT, 1, PassKind::Color);
+        let make_key = |batch: &crate::contract::Batch| {
+            let mut key = batch.pipeline.pipeline(scene_color_format, DEPTH_FORMAT, 1, crate::contract::PassKind::Color);
             #[cfg(not(feature = "pbr"))]
             {
                 key.shading = Shading::Unlit;
             }
             key.shadows = has_group2 && key.shading == Shading::Pbr;
             key
-        });
+        };
+        let surfaces = state.build_ready_batches(gpu, scene, surface_assets, make_key);
+        let transparent_surfaces = state.build_ready_batches(gpu, scene, transparent_assets, make_key);
         #[cfg(feature = "sky")]
         let sky = match state.sky.prepare(
             gpu.device,
@@ -681,11 +551,16 @@ impl ForwardRenderer {
             scene,
             FramePasses {
                 clear_color,
+                scene_color_format,
                 #[cfg(feature = "shadows")]
                 shadow,
                 #[cfg(feature = "shadows")]
                 casters: &casters,
                 surfaces: &surfaces,
+                transparent_surfaces: &transparent_surfaces,
+                particle_draws: active_particles,
+                transparent_order: if drawable { &view.transparent_order } else { &[] },
+                decal_draws: active_decals,
                 #[cfg(feature = "sky")]
                 sky,
                 #[cfg(feature = "shader-registry")]
@@ -696,8 +571,13 @@ impl ForwardRenderer {
             &mut stats,
         );
 
-        stats.uploaded_bytes =
-            instance_bytes.unwrap_or(0) + joint_bytes + size_of::<ViewGpu>() as u64 + state.cache.uploaded + env_uploaded;
+        stats.uploaded_bytes = instance_bytes.unwrap_or(0)
+            + particle_bytes
+            + decal_bytes
+            + joint_bytes
+            + size_of::<ViewGpu>() as u64
+            + state.cache.uploaded
+            + env_uploaded;
         self.diagnostics.publish(gpu.window, stats);
         self.report(gpu.window, error);
     }
@@ -734,6 +614,9 @@ impl Renderer3D for ForwardRenderer {
     fn resize(&mut self, gpu: &Gpu<'_>) {
         if let Some(s) = &mut self.state {
             s.targets.retain(|w| w != gpu.window);
+            if let Some(decals) = &mut s.decals {
+                decals.drop_window(gpu.window);
+            }
             #[cfg(feature = "shader-registry")]
             {
                 s.post.drop_window(gpu.window);

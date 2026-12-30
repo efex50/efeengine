@@ -7,6 +7,18 @@ use efeengine_core::prelude::*;
 /// A column-major 4x4 matrix, `m[column][row]`: the layout of a WGSL `mat4x4<f32>`.
 pub type Mat4Cols = [[f32; 4]; 4];
 
+/// Blend mode for 3D materials (built-in and custom) and particle emitters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum BlendMode {
+    /// Writes depth and replaces colour (default).
+    #[default]
+    Opaque,
+    /// Standard straight-alpha blending (`SrcAlpha`, `OneMinusSrcAlpha`), no depth write.
+    Alpha,
+    /// Straight-alpha additive blending (`SrcAlpha`, `One`), no depth write.
+    Additive,
+}
+
 /// Lights per view, directional and point together.
 pub const MAX_LIGHTS: usize = 16;
 
@@ -79,4 +91,6 @@ impl MaterialGpu {
     pub const FLAG_NORMAL_TEXTURE: u32 = 16;
     /// Double-sided material flag bit.
     pub const FLAG_DOUBLE_SIDED: u32 = 32;
+    /// Alpha- or additive-blended material flag bit (preserves base alpha).
+    pub const FLAG_BLEND: u32 = 64;
 }
