@@ -7,7 +7,7 @@ use efeengine_core::hecs::Entity;
 use efeengine_shaders::BlendMode;
 
 use crate::components::MaterialHandle;
-use crate::contract::{Mat4Cols, MaterialKey};
+use crate::contract::{Batch, Mat4Cols, MaterialKey, ViewGpu};
 
 /// Global hard limit on live particles extracted and drawn in one frame across all emitters.
 pub const MAX_PARTICLES_PER_FRAME: usize = 16_384;
@@ -429,4 +429,60 @@ pub struct PreparedDecalDraw {
     pub mirrored: bool,
     pub first_instance: u32,
     pub instance_count: u32,
+}
+
+/// How viewmodel depth is resolved against world geometry.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum ViewmodelDepth {
+    /// Clear depth to `1.0` before drawing viewmodel meshes (default; zero world clipping).
+    #[default]
+    Clear,
+    /// Keep world depth and compress viewmodel clip Z into `[0.0, max_depth]` via `set_viewport`.
+    /// Preserves world depth in the depth attachment for post-processing effects. When
+    /// [`ViewmodelSettings::apply_post_effects`] is `false` and post-processing is active, the
+    /// viewmodel draws after post effects onto its own cleared depth target with full `[0.0, 1.0]`
+    /// viewport depth instead.
+    Compressed {
+        /// Upper bound of the compressed viewport depth range, clamped to `[1e-4, 1.0]`.
+        max_depth: f32,
+    },
+}
+
+/// Settings for the first-person viewmodel / overlay layer ([`RenderLayer::VIEWMODEL`](crate::RenderLayer::VIEWMODEL)).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ViewmodelSettings {
+    /// Optional vertical FOV in radians (`(0, pi)`). `None` inherits the 3D camera's `fov_y`.
+    pub fov_y: Option<f32>,
+    /// Optional near plane (`> 0`). `None` inherits the camera's `near`.
+    pub near: Option<f32>,
+    /// Optional far plane (`> near` and finite). `None` inherits the camera's `far`.
+    pub far: Option<f32>,
+    /// How viewmodel depth separates from world geometry.
+    pub depth: ViewmodelDepth,
+    /// Whether viewmodel meshes receive world shadows. Default: `true`.
+    pub receive_shadows: bool,
+    /// `true` (default): drawn before post effects; `false`: drawn after post effects onto the swapchain.
+    pub apply_post_effects: bool,
+}
+
+impl Default for ViewmodelSettings {
+    fn default() -> Self {
+        Self { fov_y: None, near: None, far: None, depth: ViewmodelDepth::Clear, receive_shadows: true, apply_post_effects: true }
+    }
+}
+
+/// Viewmodel layer draws prepared for one view, referencing [`PreparedView::instances`](crate::contract::PreparedView::instances)
+/// and [`PreparedView::particle_instances`](crate::contract::PreparedView::particle_instances).
+#[derive(Clone, Debug, Default)]
+pub struct PreparedViewmodel {
+    /// `Some` when FOV or near/far differs from the main camera; `None` reuses `PreparedView::uniform`.
+    pub uniform: Option<ViewGpu>,
+    /// Opaque and alpha-masked viewmodel batches, in state-sorted draw order.
+    pub opaque_batches: Vec<Batch>,
+    /// Alpha and additive viewmodel mesh batches, sorted back-to-front by view depth.
+    pub transparent_batches: Vec<Batch>,
+    /// Instanced particle draw runs for viewmodel emitters.
+    pub particle_draws: Vec<PreparedParticleDraw>,
+    /// Interleaved back-to-front order of `transparent_batches` and `particle_draws`.
+    pub transparent_order: Vec<TransparentDraw>,
 }

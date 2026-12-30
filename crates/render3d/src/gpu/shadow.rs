@@ -3,7 +3,7 @@
 //! submitted on its own.
 
 use efeengine_core::bytemuck;
-use efeengine_core::wgpu;
+use efeengine_core::wgpu::{self, util::DeviceExt};
 
 use super::pipelines::Pipelines;
 use crate::contract::{
@@ -33,6 +33,9 @@ pub(super) struct Shadows {
     pub(super) point_map: Option<Atlas>,
     /// Lazy 1x1 initialized depth view used when one or both atlases are inactive.
     dummy: Option<wgpu::TextureView>,
+    /// Lazy uniform holding `counts = [NO_LIGHT, 0, 0, 0]` for viewmodels with
+    /// `receive_shadows == false` while environment IBL remains bound.
+    no_shadow_uniform: Option<wgpu::Buffer>,
     /// True once `uniform` holds `counts = [NO_LIGHT, 0, 0, 0]`.
     uniform_cleared: bool,
 }
@@ -84,6 +87,7 @@ impl Shadows {
             dir_map: None,
             point_map: None,
             dummy: None,
+            no_shadow_uniform: None,
             uniform_cleared: false,
         }
     }
@@ -132,6 +136,33 @@ impl Shadows {
         let dir_view = self.dir_map.as_ref().map(|m| &m.view).or(self.dummy.as_ref())?;
         let point_view = self.point_map.as_ref().map(|m| &m.view).or(self.dummy.as_ref())?;
         Some((&self.uniform, dir_view, &self.sampler, point_view))
+    }
+
+    /// Lazy group 2 bindings `0..=3` with all shadows disabled (keeps environment IBL active on
+    /// viewmodels with `receive_shadows == false`). Returns `(resources, created)`.
+    pub(super) fn no_shadow_bind_resources(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> ((&wgpu::Buffer, &wgpu::TextureView, &wgpu::Sampler, &wgpu::TextureView), bool) {
+        let mut created = false;
+        if self.dummy.is_none() {
+            self.dummy = Some(create_dummy_depth(device, queue));
+            created = true;
+        }
+        if self.no_shadow_uniform.is_none() {
+            let empty = ShadowGpu { counts: [NO_LIGHT, 0, 0, 0], ..ShadowGpu::default() };
+            let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("render3d no shadow"),
+                contents: bytemuck::bytes_of(&empty),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+            self.no_shadow_uniform = Some(buffer);
+            created = true;
+        }
+        let dummy = self.dummy.as_ref().expect("dummy depth initialized");
+        let uniform = self.no_shadow_uniform.as_ref().expect("no-shadow uniform initialized");
+        ((uniform, dummy, &self.sampler, dummy), created)
     }
 
     /// Upload shadow uniforms and caster matrices, and ensure both atlases match `shadow`.

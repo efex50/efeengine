@@ -440,3 +440,159 @@ fn particle_interleaving_and_decal_culling_and_batching() {
     assert_eq!(view.stats.missing_assets, 1);
     assert_eq!(view.stats.culled_parts, 1);
 }
+
+#[test]
+fn viewmodel_fov_culling_invalid_fallback_and_shadow_opt_in() {
+    use efeengine_render3d::contract::{ExtractedLight, LightKind, ViewmodelSettings};
+
+    let e = entities(4);
+    let mut scene = scene();
+    scene.lights = vec![ExtractedLight {
+        entity: e[3],
+        color: [1.0; 3],
+        intensity: 1.0,
+        kind: LightKind::Directional { direction: [0.0, -1.0, 0.0] },
+    }];
+    scene.shadow_light = Some(e[3]);
+
+    // Empty viewmodel list -> None.
+    let empty_view = prepare(&[mesh(e[0], CUBE, Mat4::IDENTITY)], &scene);
+    assert!(empty_view.viewmodel.is_none());
+
+    // Place a cube at (6.0, 0.0, -4.0): outside camera fov_y = 0.6 (~34°), inside vm fov_y = 2.0 (~115°).
+    let world_cube = mesh(e[0], CUBE, Mat4::from_translation(Vec3::new(6.0, 0.0, -4.0)));
+    let vm_cube = mesh(e[1], CUBE, Mat4::from_translation(Vec3::new(6.0, 0.0, -4.0)));
+    scene.viewmodels = vec![e[1]];
+    let mut cam = camera(Vec3::ZERO);
+    let persp = |fov_y: f32, aspect: f32, near: f32, far: f32| {
+        let f = 1.0 / (fov_y * 0.5).tan();
+        Mat4::from_cols(
+            efeengine_core::glam::vec4(f / aspect, 0.0, 0.0, 0.0),
+            efeengine_core::glam::vec4(0.0, f, 0.0, 0.0),
+            efeengine_core::glam::vec4(0.0, 0.0, far / (near - far), -1.0),
+            efeengine_core::glam::vec4(0.0, 0.0, near * far / (near - far), 0.0),
+        )
+    };
+    cam.fov_y = 0.6;
+    cam.projection = persp(cam.fov_y, cam.viewport.0 as f32 / cam.viewport.1 as f32, cam.near, cam.far).to_cols_array_2d();
+    cam.view_projection = (Mat4::from_cols_array_2d(&cam.projection) * Mat4::from_cols_array_2d(&cam.view)).to_cols_array_2d();
+
+    let pair = [world_cube, vm_cube];
+    scene.non_casters = vec![e[0]];
+    scene.settings.viewmodel = ViewmodelSettings { fov_y: Some(2.0), near: Some(0.05), far: Some(50.0), ..Default::default() };
+    let view = prepare_view(&cam, &pair, &scene, &mut PrepareScratch::default()).unwrap();
+    assert!(view.batches.is_empty(), "world cube culled by main FOV");
+    let vm = view.viewmodel.as_ref().expect("viewmodel visible under wider FOV");
+    assert_eq!(vm.opaque_batches.len(), 1);
+    assert!(vm.uniform.is_some());
+    assert_eq!(view.stats.culled_parts, 1);
+    // Does not cast shadows by default (world_cube is opted out above).
+    assert!(view.shadow.is_none());
+
+    // Explicit ShadowCaster { enabled: 1 } opts viewmodel into casting; enabled: 0 does not.
+    scene.non_casters = vec![e[0], e[1]];
+    let view_disabled = prepare_view(&cam, &pair, &scene, &mut PrepareScratch::default()).unwrap();
+    assert!(view_disabled.shadow.is_none());
+    scene.non_casters = vec![e[0]];
+    scene.explicit_casters = vec![e[1]];
+    let view_cast = prepare_view(&cam, &pair, &scene, &mut PrepareScratch::default()).unwrap();
+    assert_eq!(view_cast.shadow.is_some(), cfg!(feature = "shadows"));
+
+    // Invalid overrides fall back cleanly to the main camera projection (`uniform: None`).
+    for bad in [
+        ViewmodelSettings { fov_y: Some(0.0), ..Default::default() },
+        ViewmodelSettings { fov_y: Some(std::f32::consts::PI), ..Default::default() },
+        ViewmodelSettings { fov_y: Some(f32::NAN), ..Default::default() },
+        ViewmodelSettings { near: Some(-1.0), ..Default::default() },
+        ViewmodelSettings { near: Some(2.0), far: Some(1.0), ..Default::default() },
+        ViewmodelSettings { far: Some(f32::INFINITY), ..Default::default() },
+        ViewmodelSettings { fov_y: Some(cam.fov_y), near: Some(cam.near), far: Some(cam.far), ..Default::default() },
+    ] {
+        scene.settings.viewmodel = bad;
+        let v = prepare_view(&cam, &[mesh(e[1], CUBE, Mat4::IDENTITY)], &scene, &mut PrepareScratch::default()).unwrap();
+        assert!(v.viewmodel.as_ref().unwrap().uniform.is_none(), "expected fallback for {bad:?}");
+    }
+
+    // Own near plane makes z = -0.04 visible when camera near is 0.1.
+    scene.settings.viewmodel = ViewmodelSettings { near: Some(0.01), far: Some(10.0), ..Default::default() };
+    let close = prepare_view(
+        &cam,
+        &[mesh(e[1], CUBE, Mat4::from_translation(Vec3::new(0.0, 0.0, -0.04)) * Mat4::from_scale(Vec3::splat(0.02)))],
+        &scene,
+        &mut PrepareScratch::default(),
+    )
+    .unwrap();
+    assert_eq!(close.viewmodel.as_ref().unwrap().opaque_batches.len(), 1);
+
+    // Own far plane culls meshes inside camera.far (1000) when beyond vm far (5), and keeps meshes
+    // beyond camera.far when vm far is larger (e.g. cam far = 10, vm far = 50).
+    let far_cube = [mesh(e[1], CUBE, Mat4::from_translation(Vec3::new(0.0, 0.0, -20.0)))];
+    scene.settings.viewmodel = ViewmodelSettings { far: Some(5.0), ..Default::default() };
+    let culled_far = prepare_view(&cam, &far_cube, &scene, &mut PrepareScratch::default()).unwrap();
+    assert!(culled_far.viewmodel.is_none());
+    let mut short_cam = cam;
+    short_cam.far = 10.0;
+    short_cam.projection =
+        persp(short_cam.fov_y, short_cam.viewport.0 as f32 / short_cam.viewport.1 as f32, short_cam.near, short_cam.far).to_cols_array_2d();
+    short_cam.view_projection =
+        (Mat4::from_cols_array_2d(&short_cam.projection) * Mat4::from_cols_array_2d(&short_cam.view)).to_cols_array_2d();
+    scene.settings.viewmodel = ViewmodelSettings { far: Some(50.0), ..Default::default() };
+    let kept_far = prepare_view(&short_cam, &far_cube, &scene, &mut PrepareScratch::default()).unwrap();
+    assert_eq!(kept_far.viewmodel.as_ref().unwrap().opaque_batches.len(), 1);
+}
+
+#[test]
+fn viewmodel_particles_and_transparents_are_isolated_and_capped() {
+    use efeengine_render3d::contract::{BillboardMode, ExtractedEmitter, MAX_PARTICLES_PER_FRAME, ParticleSnapshot, TransparentDraw};
+
+    let e = entities(4);
+    let mut scene = scene();
+    let mut assets = (*scene.assets).clone();
+    let alpha = MaterialAsset { base_color: [1.0, 0.0, 0.0, 0.5], unlit: true, blend: BlendMode::Alpha, ..MaterialAsset::default() };
+    assets.materials.insert(10, Arc::new(PublishedMaterial { revision: 1, material: alpha, images: Vec::new() }));
+    scene.assets = Arc::new(assets);
+    scene.overrides = vec![(e[0], MaterialHandle { id: 10 })];
+    scene.viewmodels = vec![e[0], e[1]];
+    scene.viewmodels.sort_by_key(|ent| ent.id());
+    scene.billboards = vec![(e[0], efeengine_render3d::Billboard::SPHERICAL)];
+    // Two viewmodel particles straddling viewmodel transparent quad at z = 0 (eye at z = 8).
+    scene.particle_pool = vec![
+        ParticleSnapshot { pos: [0.0, 0.0, -3.0], size: 1.0, color: [1.0; 4], roll: 0.0 },
+        ParticleSnapshot { pos: [0.0, 0.0, 3.0], size: 1.0, color: [1.0; 4], roll: 0.0 },
+        ParticleSnapshot { pos: [0.0, 0.0, 0.0], size: 1.0, color: [1.0; 4], roll: 0.0 },
+    ];
+    scene.particle_emitters = vec![
+        ExtractedEmitter {
+            entity: e[1],
+            first: 0,
+            count: 2,
+            material: 0,
+            blend: BlendMode::Alpha,
+            billboard: BillboardMode::Spherical,
+            world: Mat4::IDENTITY.to_cols_array_2d(),
+            world_space: true,
+        },
+        ExtractedEmitter {
+            entity: e[2],
+            first: 2,
+            count: 1,
+            material: 0,
+            blend: BlendMode::Alpha,
+            billboard: BillboardMode::Spherical,
+            world: Mat4::IDENTITY.to_cols_array_2d(),
+            world_space: true,
+        },
+    ];
+    scene.particle_emitters.sort_by_key(|em| em.entity.id());
+
+    let view = prepare(&[mesh(e[0], CUBE, Mat4::IDENTITY)], &scene);
+    assert!(view.batches.is_empty());
+    assert!(view.transparent_batches.is_empty());
+    assert_eq!(view.particle_draws.len(), 1);
+    assert_eq!(view.particle_instances.len(), 3);
+    let vm = view.viewmodel.as_ref().unwrap();
+    assert_eq!(vm.transparent_order, [TransparentDraw::Particle(0), TransparentDraw::Mesh(0), TransparentDraw::Particle(1)]);
+    assert_eq!(view.stats.instances, 4);
+    assert_eq!(view.stats.draw_calls, 4);
+    assert!(view.particle_instances.len() <= MAX_PARTICLES_PER_FRAME);
+}

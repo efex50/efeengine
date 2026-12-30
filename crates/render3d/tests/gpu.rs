@@ -38,6 +38,8 @@ mod skin;
 mod skin_reference;
 #[path = "gpu/sky.rs"]
 mod sky;
+#[path = "gpu/viewmodel.rs"]
+mod viewmodel;
 
 macro_rules! gpu_tests {
     ($($(#[$meta:meta])* $module:ident :: $name:ident),+ $(,)?) => {$(
@@ -170,6 +172,16 @@ gpu_tests!(
     effects::particle_emitter_instanced_and_textured,
     effects::projected_box_decal_rules,
     effects::default_scene_allocates_no_effect_resources,
+    viewmodel::viewmodel_inside_wall_fov_and_lighting_match_cpu,
+    #[cfg(all(feature = "pbr", feature = "shadows"))]
+    viewmodel::viewmodel_shadows_and_environment,
+    viewmodel::viewmodel_world_decals_and_transparents_stay_behind,
+    viewmodel::viewmodel_billboard_blend_and_particles,
+    #[cfg(feature = "skinning")]
+    viewmodel::viewmodel_skinned_model_draws_over_wall,
+    viewmodel::viewmodel_two_windows_and_resize,
+    #[cfg(feature = "shader-registry")]
+    viewmodel::viewmodel_post_effects_depth_and_custom_material,
 );
 
 /// Measurements: in release with `--ignored --nocapture`.

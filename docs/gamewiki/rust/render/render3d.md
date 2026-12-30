@@ -98,6 +98,12 @@ with all-degenerate UVs is stripped with a warning.
   `enabled`. Skips sky, transparent surfaces, and faces turned away; renders even when the camera
   is inside the box.
 - `MeshHandle { id: 0 }` draws nothing.
+- `RenderLayer` (`RenderLayer::world()` = `0`, `RenderLayer::viewmodel()` = `1`) assigns a mesh or
+  particle emitter to the first-person viewmodel / overlay layer, drawn on top of world geometry,
+  decals, and world transparent objects. Other layer values draw in the world layer. Skinned models,
+  `BoneSocket` attachments (including `PreviousTransform3D` on the target), billboards, blend modes,
+  particles, and custom materials all work inside the viewmodel layer. Viewmodel entities do not cast
+  shadows unless they also carry `ShadowCaster { enabled: 1 }`.
 
 ## Transparency and blending
 
@@ -132,7 +138,16 @@ metallic (the glTF default) and looks near black without a sky: set `metallic: 0
 (`EnvironmentLight::Off` default, `Hemisphere { sky, ground, intensity }`,
 `Cubemap { cubemap, intensity, rotation_y }`, `FromSky { intensity }`), `shadows`
 (`distance` 40, `map_size` 1024 per cascade tile, biases, `cascades` 1..=4, `cascade_lambda` 0.65,
-`pcf_radius` 1.0, `max_point_lights` 0..=4, `point_map_size` 256 per face).
+`pcf_radius` 1.0, `max_point_lights` 0..=4, `point_map_size` 256 per face), `viewmodel`
+(`ViewmodelSettings`: optional `fov_y`, `near`, `far`, `depth`: `ViewmodelDepth::Clear` default or
+`ViewmodelDepth::Compressed { max_depth }`, `receive_shadows` default `true`,
+`apply_post_effects` default `true`).
+
+With `ViewmodelDepth::Clear` and post-processing enabled, the viewmodel renders against its own
+cleared depth attachment so world depth stays intact for depth-reading post effects; setting
+`apply_post_effects: false` draws it after post effects directly onto the swapchain (using its own
+cleared depth target and full `[0.0, 1.0]` viewport depth). Without any `RenderLayer::viewmodel()`
+entity, nothing extra is allocated or drawn.
 
 With `EnvironmentLight::Off` (the default), PBR uses the flat ambient term and sky mean colour
 with zero IBL allocation. `Hemisphere` adds analytic sky/ground diffuse and horizon-blurred

@@ -290,3 +290,28 @@ impl Default for Decal {
         Self { material: 0, layer: 0, normal_fade: 0.25, opacity: 1.0, enabled: 1 }
     }
 }
+
+/// Which 3D render layer a mesh or particle emitter belongs to. Absent = [`RenderLayer::WORLD`] (`0`).
+#[script_component]
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct RenderLayer {
+    /// Layer index: [`Self::WORLD`] (`0`) or [`Self::VIEWMODEL`] (`1`). Other values draw in the world layer.
+    pub layer: u32,
+}
+
+impl RenderLayer {
+    /// The default world layer (`0`).
+    pub const WORLD: u32 = 0;
+    /// The first-person viewmodel / overlay layer (`1`), drawn on top of world geometry.
+    pub const VIEWMODEL: u32 = 1;
+
+    /// The default world layer.
+    pub const fn world() -> Self {
+        Self { layer: Self::WORLD }
+    }
+
+    /// The viewmodel / overlay layer.
+    pub const fn viewmodel() -> Self {
+        Self { layer: Self::VIEWMODEL }
+    }
+}
