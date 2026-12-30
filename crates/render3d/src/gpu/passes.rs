@@ -261,6 +261,7 @@ impl State {
         }
         self.last_viewmodel_passes = 0;
         let has_decals = !frame.decal_draws.is_empty() && self.decals.is_some();
+        let has_lines = frame.line_vertices > 0 && self.lines.is_some();
         let has_transparents = !frame.transparent_order.is_empty();
         let has_viewmodel = !frame.vm_surfaces.is_empty()
             || has_vm_transparents(&frame)
@@ -475,6 +476,9 @@ impl State {
                 stats.draw_calls += d;
                 stats.instances += i;
             }
+            if !has_decals && has_lines {
+                stats.draw_calls += self.draw_debug_lines(&mut pass, frame.scene_color_format, frame.line_vertices, frame.lines_on_top);
+            }
         }
 
         // Pass 3: projected box decals (depth unbound so `Depth32Float` can be sampled safely).
@@ -495,8 +499,8 @@ impl State {
             stats.draw_calls += decals.draw_all(&mut pass, gpu.window, &self.cache, frame.scene_color_format, frame.decal_draws);
         }
 
-        // Pass 4: transparent meshes + particles after decals (re-attaching scene depth).
-        if has_decals && has_transparents {
+        // Pass 4: transparent meshes + particles + debug lines after decals (re-attaching scene depth).
+        if has_decals && (has_transparents || has_lines) {
             #[cfg(feature = "shader-registry")]
             let (color_att, depth_view, depth_store) = match &post_views {
                 Some((color_a, depth)) => (load_color_attachment_view(color_a), depth, wgpu::StoreOp::Store),
@@ -522,35 +526,40 @@ impl State {
                 }),
                 ..Default::default()
             });
-            pass.set_bind_group(0, &self.view_group, &[]);
-            #[cfg(feature = "pbr")]
-            let shadow_receive = match &receive {
-                Some(group) => {
-                    pass.set_bind_group(2, group, &[]);
-                    Some(group)
-                }
-                None => None,
-            };
-            #[cfg(not(feature = "pbr"))]
-            let shadow_receive: Option<&wgpu::BindGroup> = None;
-            #[cfg(not(feature = "shader-registry"))]
-            let _ = shadow_receive;
-            let (d, i) = self.draw_transparents(
-                gpu,
-                &mut pass,
-                TransparentPass {
-                    color_format: frame.scene_color_format,
-                    surfaces: frame.transparent_surfaces,
-                    particle_draws: frame.particle_draws,
-                    order: frame.transparent_order,
-                },
-                #[cfg(feature = "shader-registry")]
-                scene,
-                #[cfg(feature = "shader-registry")]
-                shadow_receive,
-            );
-            stats.draw_calls += d;
-            stats.instances += i;
+            if has_transparents {
+                pass.set_bind_group(0, &self.view_group, &[]);
+                #[cfg(feature = "pbr")]
+                let shadow_receive = match &receive {
+                    Some(group) => {
+                        pass.set_bind_group(2, group, &[]);
+                        Some(group)
+                    }
+                    None => None,
+                };
+                #[cfg(not(feature = "pbr"))]
+                let shadow_receive: Option<&wgpu::BindGroup> = None;
+                #[cfg(not(feature = "shader-registry"))]
+                let _ = shadow_receive;
+                let (d, i) = self.draw_transparents(
+                    gpu,
+                    &mut pass,
+                    TransparentPass {
+                        color_format: frame.scene_color_format,
+                        surfaces: frame.transparent_surfaces,
+                        particle_draws: frame.particle_draws,
+                        order: frame.transparent_order,
+                    },
+                    #[cfg(feature = "shader-registry")]
+                    scene,
+                    #[cfg(feature = "shader-registry")]
+                    shadow_receive,
+                );
+                stats.draw_calls += d;
+                stats.instances += i;
+            }
+            if has_lines {
+                stats.draw_calls += self.draw_debug_lines(&mut pass, frame.scene_color_format, frame.line_vertices, frame.lines_on_top);
+            }
         }
 
         #[cfg(feature = "pbr")]
@@ -664,6 +673,18 @@ impl State {
         self.viewmodel_view = viewmodel_view;
         // Submitted per window, so the next one may overwrite the shared buffers.
         gpu.queue.submit([encoder.finish()]);
+    }
+}
+
+impl State {
+    fn draw_debug_lines(&self, pass: &mut wgpu::RenderPass<'_>, color_format: wgpu::TextureFormat, vertex_count: u32, on_top: bool) -> u32 {
+        if vertex_count == 0 {
+            return 0;
+        }
+        let Some(lines) = self.lines.as_ref() else { return 0 };
+        // `SkyPass::draw` or particles may leave group 0 with a different layout.
+        pass.set_bind_group(0, &self.view_group, &[]);
+        lines.draw(pass, color_format, on_top, vertex_count)
     }
 }
 

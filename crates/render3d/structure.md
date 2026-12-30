@@ -20,6 +20,7 @@ The module graph is a DAG; an arrow means "imports".
 | `contract/animation.rs` | `Rig` (skins, clips), `BoneMask`, `AnimationLayer`, `AnimationLayers`, `SkinVertex`, `JointGpu`, `Poses`, `SkinData` (joint bounds) | (part of contract) | contract |
 | `contract/limits.rs` | `ImportLimits` | (part of contract) | contract |
 | `settings.rs` | `Render3DSettings`, `Render3DStatus`, `Diagnostics` | contract | contract |
+| `lines.rs` | `DebugLines3D`, `DebugLineVertex`, `MAX_DEBUG_LINE_SEGMENTS` (immediate-mode 3D debug line segments, NaN filter, capped) | - | contract |
 | `fixtures.rs`, `fixtures/**` | procedural cube and sphere, test image, `test_model`, `test_glb`, `character`, `chain`, `write_glb` (skins and animations included), `glb_container`, `png` | contract | contract |
 | `lib.rs`, `Cargo.toml`, `structure.md`, `tests/contract.rs` | | | contract |
 | `assets/**` | `Assets3D` (`add_glb`, `add_model`, `add_material_with_images`, `add_quad`, `request_glb`, `replace_glb`, `nodes`, `find_node`, `find_joint`, `subtree_mask`), `AssetState`, `loading_system` | components, contract, import | importer |
@@ -32,7 +33,7 @@ The module graph is a DAG; an arrow means "imports".
 | `plugin/particles.rs` | `advance_particles` (`order::TRANSFORM + 10`, steps `ParticleEmitter` with `Time::delta` and authoritative world transform) | contract | preparation and plugin |
 | `prepare/**` | `prepare_view`, `PrepareScratch`; `batches` (expand, sort, batch, transparent list, billboards), `effects` (particles, transparent interleaving, decal culling/batching), `cull` (`Frustum`), `lights` (selection), `shadow` (the light's box), `ibl` (CPU BRDF LUT, GGX cubemap prefiltering, L2 SH irradiance), `pose` (`PoseBuilder`, `add_layered`, `evaluate_node_globals`, `clip_time`) | components, contract | preparation and plugin |
 | `tests/prepare*.rs`, `tests/plugin*.rs` | | | preparation and plugin |
-| `gpu/**`, `shaders/**` | `ForwardRenderer`, caches, targets, custom shader pipelines (`gpu/custom.rs`), post-processing targets (`gpu/post.rs`), WGSL | contract, settings, prepare, shader | GPU |
+| `gpu/**`, `shaders/**` | `ForwardRenderer`, caches, targets, debug line pass (`gpu/lines.rs`, `shaders/lines.wesl`), custom shader pipelines (`gpu/custom.rs`), post-processing targets (`gpu/post.rs`), WGSL | contract, lines, settings, prepare, shader | GPU |
 | `tests/gpu*.rs` | | | GPU |
 | `shader/**` | feature `shader-registry`: `ShaderRegistry`, `ShaderAccess` (stages + `loops`), ABI v1 validation (`ValidatedShader::uses_loops`), `ShaderFrame` snapshot | components, contract | shader registry |
 | `shader_mods/**` | feature `shader-mods`: strict `[[meta.shader]]` parser, `shaders/` `AssetHandler` with bounded validation cache, `engine.shader` v1 script bridge | shader | shader mods |
@@ -350,7 +351,7 @@ compares with a CPU version of the lighting; a backend without an adapter is ski
 `EFE_RENDER3D_OUT=<dir>` keeps images. Software GL and Vulkan:
 `LIBGL_ALWAYS_SOFTWARE=1 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`. Frame time
 of 10,000 cubes: `cargo test --release -p efeengine-render3d --test gpu ten_thousand -- --ignored
---nocapture`. `gpu/shadows.rs`, `gpu/shadows_retain.rs`, `gpu/sky.rs`, `gpu/ibl.rs`, `gpu/effects.rs`, `gpu/matrix.rs`, `gpu/viewmodel.rs` and `gpu/viewmodel_fixes.rs` go through `prepare_view` (`gpu/rig.rs`) and
+--nocapture`. `gpu/shadows.rs`, `gpu/shadows_retain.rs`, `gpu/sky.rs`, `gpu/ibl.rs`, `gpu/effects.rs`, `gpu/lines.rs`, `gpu/matrix.rs`, `gpu/viewmodel.rs` and `gpu/viewmodel_fixes.rs` go through `prepare_view` (`gpu/rig.rs`) and
 compare with independent CPU calculations; `ten_thousand_particles` (ignored) measures 10,000
 alpha particles at 1280x720. `tests/sky.rs` covers cube map layouts,
 equirectangular conversion, BRDF LUT, SH irradiance, prefiltering and their store.
@@ -360,7 +361,7 @@ equirectangular conversion, BRDF LUT, SH irradiance, prefiltering and their stor
 `EFE_RENDER3D_GLB=<file.glb> EFE_RENDER3D_OUT=<dir> cargo test -p efeengine-render3d --test gpu
 external_file -- --ignored --nocapture`. `hundred_characters` (also `--ignored`) measures 100
 characters of 60 joints.
-`tests/prepare*.rs` and `tests/plugin.rs` cover preparation (batching, transforms,
+`tests/lines.rs`, `tests/prepare*.rs` and `tests/plugin.rs` cover debug lines, preparation (batching, transforms,
 lights, culling, allocation) and the plugin on a headless engine.
 `import.rs` (accepted files), `import_hostile.rs` (every refusal and limit,
 truncation at every byte, seeded mutations) and `assets.rs`.

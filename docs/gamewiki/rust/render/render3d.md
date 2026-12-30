@@ -199,6 +199,26 @@ For rigged attachments and layered animation:
 - `query_joint_transform` and `query_joint_transform_by_name` return a node's authoritative
   world-space `Mat4` at any time.
 
+## Debug lines
+
+`Render3DPlugin` inserts the immediate-mode `DebugLines3D` resource for world-space 1 px lines in
+linear RGBA. Push segments during update systems with `line(a, b, color)` or `extend(iter)`;
+extraction copies them into the frame payload and clears the buffer automatically (even on frames
+with no 3D camera).
+
+- Set `lines.on_top = true` to draw over world geometry (ignoring depth). The default is `false`
+  (depth-tested with `LessEqual`, no depth write).
+- Lines draw after opaque and transparent world geometry (and decals), before post-processing, in
+  every window's main 3D view. They are never drawn in shadow maps or in the viewmodel layer.
+- Non-finite segments (NaN or infinity in endpoints or color) are dropped silently. Extra segments
+  past `MAX_DEBUG_LINE_SEGMENTS` (131,072) are dropped with a single warning.
+- When no line has been pushed, no GPU buffer, pipeline, or pass is allocated. Once allocated, a
+  single dynamic vertex buffer grows geometrically and is reused without per-frame allocation when
+  the size is steady.
+
+See `examples/physics_playground` and [See the colliders](../physics3d.md#see-the-colliders) to
+bridge `Physics3D::debug_lines`.
+
 ## Traps
 
 - Status: resource `Render3DStatus` is `Pending`, `Ready`, `Unavailable` (SDL mode) or `Failed`.

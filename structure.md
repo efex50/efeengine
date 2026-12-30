@@ -119,6 +119,7 @@ Most examples build as a `lib` (for wasm) plus a `native` binary. `net_game` has
 - `custom_renderer` — template for a custom game `Renderer` with a stub WGSL shader.
 - `model_viewer` — `efeengine-render3d` demo: a lit turntable with a sprite, a world label and a panel, one model fetched from the game's assets, orbit with mouse or touch; `tests/web` checks it in browsers.
 - `physics3d` — headless `efeengine-physics3d` demo: stacked boxes, a stair-climbing `CharacterController3D`, and a sensor trigger, with a smoke test.
+- `physics_playground` — interactive 3D physics sandbox (native and web): FPS movement, raycast shooter, stacked boxes, balls, ramp/stairs, dominoes, seesaw joint, trigger zone, Büke `physics3d` fountain and patrol bot, and `DebugLines3D` collider wireframes (`F1`).
 - `multi_window` — multi-window rendering and UI demonstration.
 - `ui_demo` — `efeengine-ui` showcase and integration tests.
 - `editor_demo` — scene/editor integration demo.

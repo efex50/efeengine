@@ -23,6 +23,7 @@ fn main() {
     compile_to(shader_dir, "fullscreen", &features, &out_dir);
     compile_to(shader_dir, "particle", &features, &out_dir);
     compile_to(shader_dir, "decal", &features, &out_dir);
+    compile_to(shader_dir, "lines", &features, &out_dir);
     if shadows {
         compile_to(shader_dir, "caster", &features, &out_dir);
     }

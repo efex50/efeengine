@@ -37,7 +37,7 @@ struct `efeengine_render3d::Render3DPlugin`
 Registers `MaterialHandle`, `DirectionalLight`, `PointLight`,
 `ShadowLight`, `ShadowConfig`, `ShadowCaster`, `AnimationPlayer`, `BoneSocket`,
 `Billboard`, `Decal` and `RenderLayer`, inserts `Assets3D`,
-`Render3DSettings`, `Render3DStatus` and `Diagnostics`, and installs the
+`Render3DSettings`, `Render3DStatus`, `Diagnostics` and `DebugLines3D`, and installs the
 `ForwardRenderer` once graphics are up. In SDL mode the status says `Unavailable` and the
 game keeps running in 2D.
 

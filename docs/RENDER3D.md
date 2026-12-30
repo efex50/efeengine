@@ -274,6 +274,29 @@ the game** (mods, files a player opens).
 The full list is `ImportLimits`. `Render3DSettings::max_asset_bytes` (512 MiB) caps what the store
 keeps, `frame.max_gpu_bytes` what stays on the GPU. WebGL2 devices may allow textures of 2048 only.
 
+## Debug lines
+
+`Render3DPlugin` adds the immediate-mode `DebugLines3D` resource for drawing world-space 1 px line
+segments in linear RGBA (for physics wireframes, ray tracers, bounds, and gizmos). Segments are
+drawn after opaque and transparent world geometry (and decals), before post-processing, in each
+window's main 3D view—never in shadow passes or the viewmodel layer—and cleared automatically after
+extraction. Set `on_top = true` to ignore scene depth (`false` by default). Non-finite segments are
+dropped, segments past `MAX_DEBUG_LINE_SEGMENTS` (131,072) are dropped with one warning, and no GPU
+resources are allocated until the first line is drawn.
+
+```rust,no_run
+use efeengine_core::prelude::*;
+use efeengine_render3d::DebugLines3D;
+
+fn draw_axes(cx: &mut Ctx<'_>) {
+    let Some(lines) = cx.resources.get_mut::<DebugLines3D>() else { return };
+    lines.on_top = false;
+    lines.line(Vec3::ZERO, Vec3::X, [1.0, 0.0, 0.0, 1.0]);
+    lines.line(Vec3::ZERO, Vec3::Y, [0.0, 1.0, 0.0, 1.0]);
+    lines.line(Vec3::ZERO, Vec3::Z, [0.0, 0.0, 1.0, 1.0]);
+}
+```
+
 ## Not supported
 
 - Dynamic/real-time reflection probes and screen-space reflections (static cubemap, equirectangular, gradient-sky, and hemisphere IBL are supported).

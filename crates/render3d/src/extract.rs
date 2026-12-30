@@ -14,6 +14,7 @@ use crate::components::{
 use crate::contract::{
     AnimationLayers, ExtractedDecal, ExtractedEmitter, ExtractedLight, LightKind, MAX_PARTICLES_PER_FRAME, ParticleEmitter, Scene3DFrame,
 };
+use crate::lines::DebugLines3D;
 use crate::prepare::PoseBuilder;
 use crate::settings::Render3DSettings;
 
@@ -34,6 +35,9 @@ struct PayloadCache {
 pub fn scene_extract(cx: &mut Ctx<'_>) {
     let drawn = cx.resources.get::<RenderFrame>().is_some_and(|f| f.d3.camera.is_some() || f.windows.iter().any(|w| w.d3.camera.is_some()));
     if !drawn {
+        if let Some(lines) = cx.resources.get_mut::<DebugLines3D>() {
+            lines.clear();
+        }
         // Also lets go of the asset snapshot.
         cx.resources.remove::<PayloadCache>();
         return;
@@ -69,6 +73,13 @@ fn fill(cx: &mut Ctx<'_>, scene: &mut Scene3DFrame) {
     #[cfg(feature = "shader-registry")]
     {
         scene.shaders = cx.resources.get::<crate::shader::ShaderRegistry>().map(|r| r.snapshot()).unwrap_or_default();
+    }
+    scene.debug_lines.clear();
+    scene.debug_lines_on_top = false;
+    if let Some(lines) = cx.resources.get_mut::<DebugLines3D>() {
+        scene.debug_lines_on_top = lines.on_top;
+        scene.debug_lines.extend_from_slice(lines.vertices());
+        lines.clear();
     }
     scene.live_windows.clear();
     scene.live_windows.extend(cx.windows.iter().map(|(id, _)| id.0));

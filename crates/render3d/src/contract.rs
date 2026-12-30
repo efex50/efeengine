@@ -27,6 +27,7 @@ pub use animation::{
     MAX_MASK_NODES, PALETTE_ALIGN, Palette, Pose, Poses, Rig, Skin, SkinData, SkinVertex, SkinnedPart, Target, Trs,
 };
 mod effects;
+pub use crate::lines::DebugLineVertex;
 pub use effects::{
     BillboardMode, DecalInstanceGpu, DecalPassGpu, ExtractedDecal, ExtractedEmitter, MAX_PARTICLES_PER_FRAME, ParticleEmitter,
     ParticleInstanceGpu, ParticleSnapshot, PreparedDecalDraw, PreparedParticleDraw, PreparedViewmodel, TransparentDraw, ViewmodelDepth,
@@ -531,6 +532,10 @@ pub struct Scene3DFrame {
     pub particle_emitters: Vec<ExtractedEmitter>,
     /// Enabled, visible projected box decals, sorted by `(layer, entity_id)`.
     pub decals: Vec<ExtractedDecal>,
+    /// Immediate-mode debug line vertices (two per segment, linear RGBA).
+    pub debug_lines: Vec<DebugLineVertex>,
+    /// Whether `debug_lines` ignore the scene depth buffer (`CompareFunction::Always`).
+    pub debug_lines_on_top: bool,
     /// The active custom materials and effects.
     #[cfg(feature = "shader-registry")]
     pub shaders: Arc<crate::shader::ShaderFrame>,

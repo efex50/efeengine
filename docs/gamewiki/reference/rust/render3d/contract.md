@@ -1276,6 +1276,8 @@ The payload of `Frame3D.data`: what drawing needs beyond the camera and the mesh
 - `particle_pool: Vec<ParticleSnapshot>`: Flattened pool of live particle snapshots referenced by `particle_emitters`.
 - `particle_emitters: Vec<ExtractedEmitter>`: Visible particle emitters, sorted by entity id.
 - `decals: Vec<ExtractedDecal>`: Enabled, visible projected box decals, sorted by `(layer, entity_id)`.
+- `debug_lines: Vec<DebugLineVertex>`: Immediate-mode debug line vertices (two per segment, linear RGBA).
+- `debug_lines_on_top: bool`: Whether `debug_lines` ignore the scene depth buffer (`CompareFunction::Always`).
 - `shaders: Arc<crate::shader::ShaderFrame>`: The active custom materials and effects.
 
 Implements `Default`.

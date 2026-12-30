@@ -24,6 +24,7 @@ pub mod extract;
 pub mod fixtures;
 pub mod gpu;
 pub mod import;
+pub mod lines;
 pub mod plugin;
 pub mod prepare;
 pub mod settings;
@@ -43,6 +44,7 @@ pub use contract::{
 };
 pub use gpu::ForwardRenderer;
 pub use import::{generate_tangents, import_glb};
+pub use lines::{DebugLineVertex, DebugLines3D, MAX_DEBUG_LINE_SEGMENTS};
 pub use plugin::{Render3DPlugin, query_joint_transform, query_joint_transform_by_name};
 pub use prepare::{PrepareScratch, prepare_view};
 pub use settings::{Diagnostics, Render3DSettings, Render3DStatus};

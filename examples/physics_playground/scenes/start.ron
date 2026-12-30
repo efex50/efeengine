@@ -1,0 +1,2 @@
+// The project file needs a start scene. The playground is built in code (src/sim.rs, src/look.rs).
+Scene(format: 1, name: "start")

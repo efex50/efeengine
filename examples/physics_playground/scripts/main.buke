@@ -1,0 +1,102 @@
+# Büke physics3d demo: a timed ball fountain (capped) that reacts to the trigger zone,
+# plus a patrolling, jumping capsule character.
+from engine import world, events, Transform3D
+import physics3d
+from physics3d import SensorEntered
+from playground import ScriptVisual, trigger_entity, fountain_x, fountain_y, fountain_z, reset_gen, report
+
+const MAX_BALLS := 12
+const DROP_INTERVAL := 0.85
+const PATROL_MIN_X := 3.0
+const PATROL_MAX_X := 8.5
+const PATROL_Z := -5.8
+const PATROL_SPEED := 2.6
+const JUMP_INTERVAL := 2.1
+
+var balls: List = []
+var bot: Entity
+var spawn_timer := 0.0
+var jump_timer := 0.8
+var patrol_dir := 1.0
+var shot_seq := 0
+var reactions := 0
+var last_gen := 0
+
+func spawn_bot():
+    bot = world.spawn()
+    var pos := Vec3(5.2, 0.92, PATROL_Z)
+    world.insert(bot, Transform3D(position = pos, rotation = Vec4(0.0, 0.0, 0.0, 1.0), scale = Vec3(1.0, 1.0, 1.0)))
+    world.insert(bot, ScriptVisual(kind = 2, radius = 0.35, half_height = 0.55))
+    physics3d.add_character(bot, 1.8, 0.35)
+    physics3d.set_character_step(bot, 0.35, 45.0)
+
+func spawn_fountain_ball(extra_up: float):
+    while len(balls) >= MAX_BALLS:
+        var old: Entity = balls.pop(0)
+        if world.alive(old):
+            world.despawn(old)
+    var b := world.spawn()
+    var origin := Vec3(fountain_x(), fountain_y(), fountain_z())
+    var sx := ((shot_seq % 5) - 2) * 0.14
+    var sz := (((shot_seq // 5) % 3) - 1) * 0.14
+    shot_seq += 1
+    world.insert(b, Transform3D(position = Vec3(origin.x + sx, origin.y, origin.z + sz), rotation = Vec4(0.0, 0.0, 0.0, 1.0), scale = Vec3(1.0, 1.0, 1.0)))
+    world.insert(b, ScriptVisual(kind = 1, radius = 0.28, half_height = 0.0))
+    physics3d.add_body(b, "dynamic")
+    physics3d.add_ball(b, 0.28)
+    physics3d.set_material(b, 0.45, 0.55)
+    var vx := ((shot_seq % 7) - 3) * 0.45
+    var vz := 1.4 + ((shot_seq % 3) * 0.55)
+    physics3d.impulse(b, Vec3(vx, 1.4 + extra_up, vz))
+    balls.push(b)
+
+func init():
+    last_gen = reset_gen()
+    spawn_bot()
+    # Start with one ball on the way down so the fountain reads alive right away.
+    spawn_fountain_ball(0.2)
+
+func frame(dt: float):
+    var cur_gen := reset_gen()
+    if cur_gen != last_gen:
+        last_gen = cur_gen
+        balls = []
+        spawn_timer = 0.0
+        jump_timer = 0.8
+        patrol_dir = 1.0
+        reactions = 0
+        spawn_bot()
+        spawn_fountain_ball(0.2)
+
+    spawn_timer += dt
+    if spawn_timer >= DROP_INTERVAL:
+        spawn_timer -= DROP_INTERVAL
+        spawn_fountain_ball(0.0)
+
+    var trig := trigger_entity()
+    for ev in events.read(SensorEntered):
+        if ev.sensor == trig:
+            reactions += 1
+            spawn_fountain_ball(1.8)
+            if world.alive(bot) and physics3d.grounded(bot):
+                physics3d.jump(bot, 6.2)
+
+    var bx := 0.0
+    var by := 0.0
+    if world.alive(bot):
+        var t := world.get(bot, Transform3D)
+        if t != null:
+            bx = t.position.x
+            by = t.position.y
+            if bx >= PATROL_MAX_X:
+                patrol_dir = -1.0
+            elif bx <= PATROL_MIN_X:
+                patrol_dir = 1.0
+        physics3d.set_character_velocity(bot, Vec3(patrol_dir * PATROL_SPEED, 0.0, 0.0))
+        jump_timer -= dt
+        if jump_timer <= 0.0:
+            jump_timer = JUMP_INTERVAL
+            if physics3d.grounded(bot):
+                physics3d.jump(bot, 5.8)
+
+    report(len(balls), reactions, bx, by)

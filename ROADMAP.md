@@ -381,7 +381,7 @@ Open questions carried from `ui-roadmap.md`: iced maturity on the web and on mob
   - [ ] 2D with `rapier2d` in its own crate, with an example. The built-in velocity system (`order::PHYSICS - 1`) must not move the same body a second time (#14).
   - [ ] Joint components (#15).
   - [ ] Continuous forces, impulses at a point, contact data in collision events (#16).
-  - [ ] Draw colliders in the 3D view; a visual example with a web build, checked in a browser (#17).
+  - [x] Draw colliders in the 3D view; a visual example with a web build, checked in a browser (#17).
   - [ ] Multiplayer: decide whether clients predict physics or only show the server's result; measure `enhanced-determinism` (it excludes SIMD) before relying on it.
   - _Done when_ stacked boxes come to rest, a character walks up a slope and a sensor event reaches a Büke script, natively and in the browser.
 

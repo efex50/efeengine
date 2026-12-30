@@ -14,6 +14,7 @@ Opt-in 3D rendering for efeengine: GLB models, materials, lights and a forward r
 | [extract](extract.md) | `scene_extract` |
 | [gpu](gpu.md) | `ForwardRenderer`, `Residency` |
 | [import](import.md) | `generate_tangents`, `import_glb`, `validate_model` |
+| [lines](lines.md) | `DebugLines3D`, `DebugLineVertex`, `MAX_DEBUG_LINE_SEGMENTS` |
 | [plugin](plugin.md) | `query_joint_transform`, `query_joint_transform_by_name`, `Render3DPlugin` |
 | [prepare](prepare.md) | `clip_time`, `eval_sh`, `Frustum`, `generate_brdf_lut`, `PoseBuilder`, `prefilter_cubemap`, `PrefilteredCubemap`, `prepare_view`, `PrepareScratch` |
 | [settings](settings.md) | `Diagnostics`, `Render3DSettings`, `Render3DStatus` |

@@ -62,6 +62,8 @@ pub(super) struct FramePasses<'a, 'b> {
     pub(super) particle_draws: &'a [PreparedParticleDraw],
     pub(super) transparent_order: &'a [TransparentDraw],
     pub(super) decal_draws: &'a [PreparedDecalDraw],
+    pub(super) line_vertices: u32,
+    pub(super) lines_on_top: bool,
     pub(super) vm_surfaces: &'a [ReadyBatch<'b>],
     pub(super) vm_transparent_surfaces: &'a [ReadyBatch<'b>],
     pub(super) vm_particle_draws: &'a [PreparedParticleDraw],

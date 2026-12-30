@@ -4167,6 +4167,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "physics_playground"
+version = "0.1.0"
+dependencies = [
+ "efeengine-core",
+ "efeengine-physics3d",
+ "efeengine-render3d",
+ "efeengine-ui",
+ "web-sys",
+]
+
+[[package]]
 name = "pin-project"
 version = "1.1.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"

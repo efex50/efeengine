@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="efeengine/1">
+  <PropertyGroup>
+    <Name>Physics Playground</Name>
+    <Package>physics_playground</Package>
+    <Example></Example>
+    <StartScene>scenes/start.ron</StartScene>
+    <EngineVersion>1</EngineVersion>
+  </PropertyGroup>
+
+  <Pwa>
+    <ShortName>Physics Playground</ShortName>
+    <Display>fullscreen</Display>
+    <Orientation>any</Orientation>
+    <ThemeColor>#2d6bc4</ThemeColor>
+    <BackgroundColor>#16263d</BackgroundColor>
+    <Icon>icon.png</Icon>
+  </Pwa>
+
+  <Android>
+    <ApplicationId>com.efe.physicsplayground</ApplicationId>
+  </Android>
+
+  <ItemGroup>
+    <Scene Include="scenes/start.ron" />
+  </ItemGroup>
+</Project>

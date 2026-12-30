@@ -10,6 +10,7 @@ use crate::components::{
 };
 use crate::extract::scene_extract;
 use crate::gpu::ForwardRenderer;
+use crate::lines::DebugLines3D;
 use crate::settings::{Diagnostics, Render3DSettings, Render3DStatus};
 
 mod particles;
@@ -23,7 +24,7 @@ pub use sockets::{query_joint_transform, query_joint_transform_by_name};
 /// Registers [`MaterialHandle`], [`DirectionalLight`], [`PointLight`],
 /// [`ShadowLight`], [`ShadowConfig`], [`ShadowCaster`], [`AnimationPlayer`], [`BoneSocket`],
 /// [`Billboard`], [`Decal`] and [`RenderLayer`], inserts [`Assets3D`],
-/// [`Render3DSettings`], [`Render3DStatus`] and [`Diagnostics`], and installs the
+/// [`Render3DSettings`], [`Render3DStatus`], [`Diagnostics`] and [`DebugLines3D`], and installs the
 /// [`ForwardRenderer`] once graphics are up. In SDL mode the status says `Unavailable` and the
 /// game keeps running in 2D.
 #[derive(Clone, Copy, Debug, Default)]
@@ -62,6 +63,7 @@ impl Plugin for Render3DPlugin {
         engine.insert_resource(self.settings);
         engine.insert_resource(Render3DStatus::default());
         engine.insert_resource(diagnostics.clone());
+        engine.insert_resource(DebugLines3D::default());
 
         engine.add_system(Stage::PreUpdate, loading_system()).name("render3d_loading").order(order::EARLY);
         engine.add_system(Stage::PreUpdate, sync).name("render3d_sync").order(order::EARLY);

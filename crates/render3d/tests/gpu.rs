@@ -22,6 +22,8 @@ mod harness;
 mod ibl;
 #[path = "gpu/images.rs"]
 mod images;
+#[path = "gpu/lines.rs"]
+mod lines;
 #[path = "gpu/matrix.rs"]
 mod matrix;
 #[path = "gpu/resources.rs"]
@@ -190,6 +192,9 @@ gpu_tests!(
     #[cfg(feature = "shader-registry")]
     viewmodel::viewmodel_post_effects_depth_and_custom_material,
     matrix::transparent_matrix,
+    lines::debug_lines_depth_ontop_and_clear,
+    #[cfg(feature = "shader-registry")]
+    lines::debug_lines_run_before_post_effects,
     #[cfg(feature = "shadows")]
     shadows_retain::shadow_atlases_stay_allocated_across_casterless_view,
     #[cfg(feature = "shadows")]

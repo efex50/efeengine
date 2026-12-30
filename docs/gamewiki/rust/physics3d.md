@@ -273,6 +273,50 @@ fn main() {
 - To let rays and sensors find the character, give its entity a `kinematic_position` body and a
   capsule collider, and `exclude` that entity in the filter of the move.
 
+## See the colliders
+
+Enable the `debug-draw` feature on `efeengine-physics3d` to extract wireframe segments with
+`Physics3D::debug_lines(flags)` (stays headless, no GPU dependency). Bridge them to
+`efeengine_render3d::DebugLines3D` in `Stage::Update` (outside the script lending window if you
+use Büke scripts):
+
+```rust,no_run
+use efeengine_core::prelude::*;
+use efeengine_physics3d::{Collider3D, DebugRenderFlags3D, Physics3D, Physics3DPlugin, RigidBody3D};
+use efeengine_render3d::{DebugLines3D, Render3DPlugin};
+
+fn draw_colliders(cx: &mut Ctx<'_>) {
+    let Some(segments) = cx
+        .resources
+        .get_mut::<Physics3D>()
+        .map(|p| p.debug_lines(DebugRenderFlags3D::COLLIDERS))
+    else {
+        return;
+    };
+    if let Some(lines) = cx.resources.get_mut::<DebugLines3D>() {
+        lines.on_top = false; // default: depth-tested against the scene
+        lines.extend(segments.into_iter().map(|l| (l.start, l.end, l.color)));
+    }
+}
+
+fn main() {
+    let mut engine = Engine::new("wireframes").expect("engine");
+    engine.add_plugin(Physics3DPlugin::new()).expect("physics3d");
+    engine.add_plugin(Render3DPlugin::default()).expect("render3d");
+    engine.world_mut().spawn((
+        Transform3D::from_position(vec3(0.0, 0.5, 0.0)),
+        RigidBody3D::dynamic(),
+        Collider3D::cuboid(0.5, 0.5, 0.5),
+    ));
+    engine.add_system(Stage::Update, draw_colliders).order(order::EARLY);
+    engine.game_loop();
+}
+```
+
+Flags can be combined with `.or(...)`: `COLLIDERS`, `RIGID_BODY_AXES`, `JOINTS`, `CONTACTS`,
+`AABBS`, and `ALL`. See `examples/physics_playground` for a full interactive demo (`F1` toggles
+collider wireframes).
+
 ## Cargo features
 
 | Feature | Gives |

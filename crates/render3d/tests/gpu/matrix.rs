@@ -17,7 +17,7 @@ use efeengine_render3d::contract::PublishedCubemap;
 #[cfg(feature = "pbr")]
 use efeengine_render3d::contract::{BRDF_LUT_SIZE, EnvironmentLight};
 use efeengine_render3d::contract::{
-    BillboardMode, BlendMode, ExtractedDecal, ExtractedEmitter, MaterialAsset, ParticleSnapshot, PublishedMaterial, Sky,
+    BillboardMode, BlendMode, DebugLineVertex, ExtractedDecal, ExtractedEmitter, MaterialAsset, ParticleSnapshot, PublishedMaterial, Sky,
 };
 #[cfg(feature = "skinning")]
 use efeengine_render3d::contract::{ModelAsset, ModelNode, ModelPart, Rig as ModelRig, Skin, SkinVertex};
@@ -34,6 +34,14 @@ const SKINNED_POS: Vec3 = Vec3::new(0.0, 0.4, 0.0);
 const PARTICLE_POS: Vec3 = Vec3::new(1.3, 0.4, -0.2);
 const WALL_POS: Vec3 = Vec3::new(0.0, -1.4, -1.5);
 const VM_POS: Vec3 = Vec3::new(1.6, -1.2, 2.5);
+const LINE_Y: f32 = 1.15;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LineCase {
+    None,
+    Depth,
+    OnTop,
+}
 
 #[derive(Clone, Copy, Debug)]
 enum SkyCase {
@@ -226,6 +234,8 @@ pub fn transparent_matrix(device: &Device) {
     let particle_px = project(&bg_rig.camera, PARTICLE_POS);
     let wall_px = project(&bg_rig.camera, WALL_POS);
     let vm_px = project(&bg_rig.camera, VM_POS);
+    let line_px = project(&bg_rig.camera, Vec3::new(0.0, LINE_Y, 0.5));
+    let behind_wall_px = project(&bg_rig.camera, Vec3::new(-1.8, WALL_POS.y + 0.1, WALL_POS.z - 0.5));
 
     let mut backgrounds = Vec::new();
     for &sky_case in sky_cases {
@@ -245,45 +255,33 @@ pub fn transparent_matrix(device: &Device) {
             for &shadows_on in shadow_cases {
                 for &env_on in env_cases {
                     for &vm_on in &[false, true] {
-                        let label = format!("sky={sky_case:?} decals={decals_on} shadows={shadows_on} env={env_on} vm={vm_on}");
-                        let mut rig = Rig::new(Vec3::new(0.0, 0.0, 6.0), Vec3::ZERO);
-                        rig.size = SIZE;
-                        rig.camera = camera(rig.camera.entity, Vec3::new(0.0, 0.0, 6.0), Vec3::ZERO, Vec3::Y, 0.8, SIZE);
-                        rig.camera.clear_color = CLEAR;
-                        rig.scene.settings.ambient = [0.15; 3];
-                        rig.scene.settings.exposure = 1.0;
-                        apply_sky(&mut rig, sky_case);
-                        #[cfg(feature = "pbr")]
-                        {
-                            rig.scene.settings.environment = if env_on {
-                                EnvironmentLight::Hemisphere { sky: [0.4, 0.5, 0.7], ground: [0.3, 0.25, 0.2], intensity: 1.0 }
-                            } else {
-                                EnvironmentLight::Off
-                            };
-                        }
+                        for &line_case in &[LineCase::None, LineCase::Depth, LineCase::OnTop] {
+                            let label = format!(
+                                "sky={sky_case:?} decals={decals_on} shadows={shadows_on} env={env_on} vm={vm_on} lines={line_case:?}"
+                            );
+                            let mut rig = Rig::new(Vec3::new(0.0, 0.0, 6.0), Vec3::ZERO);
+                            rig.size = SIZE;
+                            rig.camera = camera(rig.camera.entity, Vec3::new(0.0, 0.0, 6.0), Vec3::ZERO, Vec3::Y, 0.8, SIZE);
+                            rig.camera.clear_color = CLEAR;
+                            rig.scene.settings.ambient = [0.15; 3];
+                            rig.scene.settings.exposure = 1.0;
+                            apply_sky(&mut rig, sky_case);
+                            #[cfg(feature = "pbr")]
+                            {
+                                rig.scene.settings.environment = if env_on {
+                                    EnvironmentLight::Hemisphere { sky: [0.4, 0.5, 0.7], ground: [0.3, 0.25, 0.2], intensity: 1.0 }
+                                } else {
+                                    EnvironmentLight::Off
+                                };
+                            }
 
-                        // Lower opaque wall so decals project onto it without hiding the transparent patches.
-                        rig.model(1, quad(), unlit([0.2, 0.2, 0.2, 1.0]), Vec::new());
-                        let wall_e = rig.place(1, Mat4::from_translation(WALL_POS) * Mat4::from_scale(Vec3::new(6.0, 1.2, 1.0)));
+                            // Lower opaque wall so decals project onto it without hiding the transparent patches.
+                            rig.model(1, quad(), unlit([0.2, 0.2, 0.2, 1.0]), Vec::new());
+                            let wall_e = rig.place(1, Mat4::from_translation(WALL_POS) * Mat4::from_scale(Vec3::new(6.0, 1.2, 1.0)));
 
-                        // Static transparent PBR mesh.
-                        let static_mat = MaterialAsset {
-                            base_color: [static_base[0], static_base[1], static_base[2], 0.5],
-                            metallic: 0.0,
-                            roughness,
-                            unlit: false,
-                            double_sided: true,
-                            blend: BlendMode::Alpha,
-                            ..MaterialAsset::default()
-                        };
-                        rig.model(2, quad(), static_mat, Vec::new());
-                        let _static_e = rig.place(2, Mat4::from_translation(STATIC_POS) * Mat4::from_scale(Vec3::splat(0.95)));
-
-                        // Skinned transparent PBR mesh.
-                        #[cfg(feature = "skinning")]
-                        {
-                            let skinned_mat = MaterialAsset {
-                                base_color: [skinned_base[0], skinned_base[1], skinned_base[2], 0.5],
+                            // Static transparent PBR mesh.
+                            let static_mat = MaterialAsset {
+                                base_color: [static_base[0], static_base[1], static_base[2], 0.5],
                                 metallic: 0.0,
                                 roughness,
                                 unlit: false,
@@ -291,116 +289,169 @@ pub fn transparent_matrix(device: &Device) {
                                 blend: BlendMode::Alpha,
                                 ..MaterialAsset::default()
                             };
-                            rig.asset(3, skinned_quad(skinned_mat));
-                            rig.play(3, Mat4::from_translation(SKINNED_POS) * Mat4::from_scale(Vec3::splat(0.95)), None);
-                        }
+                            rig.model(2, quad(), static_mat, Vec::new());
+                            let _static_e = rig.place(2, Mat4::from_translation(STATIC_POS) * Mat4::from_scale(Vec3::splat(0.95)));
 
-                        // Alpha particle placed farthest so it draws BEFORE the transparent PBR meshes.
-                        rig.scene.particle_pool =
-                            vec![ParticleSnapshot { pos: PARTICLE_POS.to_array(), size: 1.0, color: particle_color, roll: 0.0 }];
-                        rig.scene.particle_emitters = vec![ExtractedEmitter {
-                            entity: wall_e,
-                            first: 0,
-                            count: 1,
-                            material: 0,
-                            blend: BlendMode::Alpha,
-                            billboard: BillboardMode::Spherical,
-                            world: Mat4::IDENTITY.to_cols_array_2d(),
-                            world_space: true,
-                        }];
+                            // Skinned transparent PBR mesh.
+                            #[cfg(feature = "skinning")]
+                            {
+                                let skinned_mat = MaterialAsset {
+                                    base_color: [skinned_base[0], skinned_base[1], skinned_base[2], 0.5],
+                                    metallic: 0.0,
+                                    roughness,
+                                    unlit: false,
+                                    double_sided: true,
+                                    blend: BlendMode::Alpha,
+                                    ..MaterialAsset::default()
+                                };
+                                rig.asset(3, skinned_quad(skinned_mat));
+                                rig.play(3, Mat4::from_translation(SKINNED_POS) * Mat4::from_scale(Vec3::splat(0.95)), None);
+                            }
 
-                        // Decal projected onto the lower wall.
-                        if decals_on {
-                            let dmat = MaterialAsset {
-                                base_color: [1.0, 0.0, 1.0, 1.0],
-                                unlit: true,
-                                double_sided: true,
-                                blend: BlendMode::Alpha,
-                                ..MaterialAsset::default()
-                            };
-                            Arc::make_mut(&mut rig.scene.assets)
-                                .materials
-                                .insert(10, Arc::new(PublishedMaterial { revision: 1, material: dmat, images: Vec::new() }));
-                            let decal_world = Mat4::from_translation(WALL_POS)
-                                * Mat4::from_rotation_x(std::f32::consts::FRAC_PI_2)
-                                * Mat4::from_scale(Vec3::new(2.0, 1.0, 1.0));
-                            rig.scene.decals = vec![ExtractedDecal {
+                            // Alpha particle placed farthest so it draws BEFORE the transparent PBR meshes.
+                            rig.scene.particle_pool =
+                                vec![ParticleSnapshot { pos: PARTICLE_POS.to_array(), size: 1.0, color: particle_color, roll: 0.0 }];
+                            rig.scene.particle_emitters = vec![ExtractedEmitter {
                                 entity: wall_e,
-                                material: 10,
-                                layer: 0,
-                                normal_fade: 0.0,
-                                opacity: 1.0,
-                                world: decal_world.to_cols_array_2d(),
+                                first: 0,
+                                count: 1,
+                                material: 0,
+                                blend: BlendMode::Alpha,
+                                billboard: BillboardMode::Spherical,
+                                world: Mat4::IDENTITY.to_cols_array_2d(),
+                                world_space: true,
                             }];
-                        }
 
-                        // Directional light (shadow-casting when shadows_on).
-                        let caster_e = if shadows_on {
-                            rig.model(4, quad(), unlit([0.1, 0.1, 0.1, 1.0]), Vec::new());
-                            Some(rig.place(4, Mat4::from_translation(Vec3::new(0.0, 4.0, -3.0))))
-                        } else {
-                            None
-                        };
-                        rig.sun(Vec3::new(0.0, 0.0, -1.0), 2.0, shadows_on);
-                        let _ = caster_e;
+                            // Decal projected onto the lower wall.
+                            if decals_on {
+                                let dmat = MaterialAsset {
+                                    base_color: [1.0, 0.0, 1.0, 1.0],
+                                    unlit: true,
+                                    double_sided: true,
+                                    blend: BlendMode::Alpha,
+                                    ..MaterialAsset::default()
+                                };
+                                Arc::make_mut(&mut rig.scene.assets)
+                                    .materials
+                                    .insert(10, Arc::new(PublishedMaterial { revision: 1, material: dmat, images: Vec::new() }));
+                                let decal_world = Mat4::from_translation(WALL_POS)
+                                    * Mat4::from_rotation_x(std::f32::consts::FRAC_PI_2)
+                                    * Mat4::from_scale(Vec3::new(2.0, 1.0, 1.0));
+                                rig.scene.decals = vec![ExtractedDecal {
+                                    entity: wall_e,
+                                    material: 10,
+                                    layer: 0,
+                                    normal_fade: 0.0,
+                                    opacity: 1.0,
+                                    world: decal_world.to_cols_array_2d(),
+                                }];
+                            }
 
-                        // Viewmodel corner quad.
-                        if vm_on {
-                            rig.model(5, quad(), unlit([1.0, 1.0, 0.0, 1.0]), Vec::new());
-                            let vm_e = rig.place(5, Mat4::from_translation(VM_POS) * Mat4::from_scale(Vec3::splat(0.5)));
-                            rig.scene.viewmodels = vec![vm_e];
-                        }
+                            // Directional light (shadow-casting when shadows_on).
+                            let caster_e = if shadows_on {
+                                rig.model(4, quad(), unlit([0.1, 0.1, 0.1, 1.0]), Vec::new());
+                                Some(rig.place(4, Mat4::from_translation(Vec3::new(0.0, 4.0, -3.0))))
+                            } else {
+                                None
+                            };
+                            rig.sun(Vec3::new(0.0, 0.0, -1.0), 2.0, shadows_on);
+                            let _ = caster_e;
 
-                        let (view, px) = draw_checked(device, &rig, &mut r, &canvas, &label);
-                        if shadows_on {
-                            assert!(view.shadow.is_some(), "{label}: expected active shadow pass");
-                            assert!(r.residency().shadow_map > 0, "{label}: expected shadow atlas");
-                        }
+                            // Viewmodel corner quad.
+                            if vm_on {
+                                rig.model(5, quad(), unlit([1.0, 1.0, 0.0, 1.0]), Vec::new());
+                                let vm_e = rig.place(5, Mat4::from_translation(VM_POS) * Mat4::from_scale(Vec3::splat(0.5)));
+                                rig.scene.viewmodels = vec![vm_e];
+                            }
 
-                        #[cfg(feature = "pbr")]
-                        let want_static_src = pbr_source_color(static_base, roughness, STATIC_POS, &view.uniform, env_on);
-                        #[cfg(not(feature = "pbr"))]
-                        let want_static_src = static_base;
-                        assert_rgb_near(
-                            pixel_lin(&px, static_px.0, static_px.1),
-                            blend_alpha(want_static_src, 0.5, bg_static),
-                            0.05,
-                            &format!("{label} static transparent"),
-                        );
+                            if line_case != LineCase::None {
+                                let cyan = [0.0, 1.0, 1.0, 1.0];
+                                let red = [1.0, 0.0, 0.0, 1.0];
+                                rig.scene.debug_lines_on_top = line_case == LineCase::OnTop;
+                                rig.scene.debug_lines = vec![
+                                    DebugLineVertex { position: [-2.0, LINE_Y, 0.5], color: cyan },
+                                    DebugLineVertex { position: [2.0, LINE_Y, 0.5], color: cyan },
+                                    DebugLineVertex { position: [-2.6, WALL_POS.y + 0.1, WALL_POS.z - 0.5], color: red },
+                                    DebugLineVertex { position: [-1.0, WALL_POS.y + 0.1, WALL_POS.z - 0.5], color: red },
+                                ];
+                            }
 
-                        #[cfg(feature = "skinning")]
-                        {
+                            let (view, px) = draw_checked(device, &rig, &mut r, &canvas, &label);
+                            if shadows_on {
+                                assert!(view.shadow.is_some(), "{label}: expected active shadow pass");
+                                assert!(r.residency().shadow_map > 0, "{label}: expected shadow atlas");
+                            }
+
                             #[cfg(feature = "pbr")]
-                            let want_skin_src = pbr_source_color(skinned_base, roughness, SKINNED_POS, &view.uniform, env_on);
+                            let want_static_src = pbr_source_color(static_base, roughness, STATIC_POS, &view.uniform, env_on);
                             #[cfg(not(feature = "pbr"))]
-                            let want_skin_src = skinned_base;
+                            let want_static_src = static_base;
                             assert_rgb_near(
-                                pixel_lin(&px, skinned_px.0, skinned_px.1),
-                                blend_alpha(want_skin_src, 0.5, bg_skinned),
+                                pixel_lin(&px, static_px.0, static_px.1),
+                                blend_alpha(want_static_src, 0.5, bg_static),
                                 0.05,
-                                &format!("{label} skinned transparent"),
+                                &format!("{label} static transparent"),
                             );
-                        }
 
-                        assert_rgb_near(
-                            pixel_lin(&px, particle_px.0, particle_px.1),
-                            blend_alpha([particle_color[0], particle_color[1], particle_color[2]], particle_color[3], bg_particle),
-                            0.04,
-                            &format!("{label} alpha particle"),
-                        );
+                            #[cfg(feature = "skinning")]
+                            {
+                                #[cfg(feature = "pbr")]
+                                let want_skin_src = pbr_source_color(skinned_base, roughness, SKINNED_POS, &view.uniform, env_on);
+                                #[cfg(not(feature = "pbr"))]
+                                let want_skin_src = skinned_base;
+                                assert_rgb_near(
+                                    pixel_lin(&px, skinned_px.0, skinned_px.1),
+                                    blend_alpha(want_skin_src, 0.5, bg_skinned),
+                                    0.05,
+                                    &format!("{label} skinned transparent"),
+                                );
+                            }
 
-                        let wall = pixel_lin(&px, wall_px.0, wall_px.1);
-                        if decals_on {
-                            assert!(wall[0] > 0.7 && wall[2] > 0.7 && wall[1] < 0.1, "{label}: decal missing on wall: {wall:?}");
-                        } else {
-                            assert_rgb_near(wall, [0.2, 0.2, 0.2], 0.04, &format!("{label} bare wall"));
-                        }
+                            assert_rgb_near(
+                                pixel_lin(&px, particle_px.0, particle_px.1),
+                                blend_alpha([particle_color[0], particle_color[1], particle_color[2]], particle_color[3], bg_particle),
+                                0.04,
+                                &format!("{label} alpha particle"),
+                            );
 
-                        let vm = pixel_lin(&px, vm_px.0, vm_px.1);
-                        if vm_on {
-                            assert_rgb_near(vm, [1.0, 1.0, 0.0], 0.04, &format!("{label} viewmodel corner"));
-                        } else {
-                            assert!(vm[0] < 0.5 || vm[1] < 0.5, "{label}: unexpected viewmodel pixel: {vm:?}");
+                            let wall = pixel_lin(&px, wall_px.0, wall_px.1);
+                            if decals_on {
+                                assert!(wall[0] > 0.7 && wall[2] > 0.7 && wall[1] < 0.1, "{label}: decal missing on wall: {wall:?}");
+                            } else {
+                                assert_rgb_near(wall, [0.2, 0.2, 0.2], 0.04, &format!("{label} bare wall"));
+                            }
+
+                            let vm = pixel_lin(&px, vm_px.0, vm_px.1);
+                            if vm_on {
+                                assert_rgb_near(vm, [1.0, 1.0, 0.0], 0.04, &format!("{label} viewmodel corner"));
+                            } else {
+                                assert!(vm[0] < 0.5 || vm[1] < 0.5, "{label}: unexpected viewmodel pixel: {vm:?}");
+                            }
+
+                            let line_hit = (-1i32..=1).any(|dy| {
+                                let y = (line_px.1 as i32 + dy).clamp(0, SIZE.1 as i32 - 1) as u32;
+                                let c = pixel_lin(&px, line_px.0, y);
+                                c[0] < 0.1 && c[1] > 0.85 && c[2] > 0.85
+                            });
+                            let behind_red = (-1i32..=1).any(|dy| {
+                                let y = (behind_wall_px.1 as i32 + dy).clamp(0, SIZE.1 as i32 - 1) as u32;
+                                let c = pixel_lin(&px, behind_wall_px.0, y);
+                                c[0] > 0.85 && c[1] < 0.1 && c[2] < 0.1
+                            });
+                            match line_case {
+                                LineCase::None => {
+                                    assert!(!line_hit, "{label}: unexpected cyan line");
+                                    assert!(!behind_red, "{label}: unexpected red line");
+                                }
+                                LineCase::Depth => {
+                                    assert!(line_hit, "{label}: cyan line missing");
+                                    assert!(!behind_red, "{label}: depth-tested red line leaked through wall");
+                                }
+                                LineCase::OnTop => {
+                                    assert!(line_hit, "{label}: cyan line missing");
+                                    assert!(behind_red, "{label}: on_top red line missing over wall");
+                                }
+                            }
                         }
                     }
                 }

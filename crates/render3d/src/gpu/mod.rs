@@ -10,6 +10,7 @@ mod decals;
 mod env;
 #[cfg(feature = "skinning")]
 mod joints;
+mod lines;
 mod particles;
 mod pass_helpers;
 mod passes;
@@ -34,6 +35,7 @@ pub mod shaders {
     pub const FULLSCREEN: &str = super::pipelines::FULLSCREEN_WGSL;
     pub const PARTICLE: &str = super::pipelines::PARTICLE_WGSL;
     pub const DECAL: &str = super::pipelines::DECAL_WGSL;
+    pub const LINES: &str = super::lines::LINES_WGSL;
 }
 
 use std::collections::BTreeMap;
@@ -52,6 +54,7 @@ use decals::DecalPass;
 use env::Env;
 #[cfg(feature = "skinning")]
 use joints::Joints;
+use lines::LinePass;
 use particles::ParticlePass;
 use pass_helpers::{FramePasses, ViewmodelReceive, clear};
 use pipelines::Pipelines;
@@ -101,6 +104,7 @@ struct State {
     joints: Joints,
     particles: Option<ParticlePass>,
     decals: Option<DecalPass>,
+    lines: Option<LinePass>,
     view_uniform: wgpu::Buffer,
     view_group: wgpu::BindGroup,
     viewmodel_view: Option<(wgpu::Buffer, wgpu::BindGroup)>,
@@ -147,6 +151,7 @@ impl State {
             joints: Joints::default(),
             particles: None,
             decals: None,
+            lines: None,
             pipelines,
             view_uniform,
             view_group,
@@ -258,6 +263,12 @@ impl ForwardRenderer {
         (s.viewmodel_view.is_some(), no_shadow)
     }
 
+    /// Capacity in bytes of the dynamic debug line vertex buffer (`0` if never allocated).
+    #[doc(hidden)]
+    pub fn debug_lines_buffer_capacity(&self) -> u64 {
+        self.state.as_ref().and_then(|s| s.lines.as_ref()).map_or(0, LinePass::buffer_capacity)
+    }
+
     /// What is on the device now.
     pub fn residency(&self) -> Residency {
         let Some(s) = &self.state else { return Residency::default() };
@@ -265,8 +276,9 @@ impl ForwardRenderer {
         let custom_pipelines = s.custom.pipeline_count();
         #[cfg(not(feature = "shader-registry"))]
         let custom_pipelines = 0;
-        let effect_pipelines =
-            s.particles.as_ref().map_or(0, ParticlePass::pipeline_count) + s.decals.as_ref().map_or(0, DecalPass::pipeline_count);
+        let effect_pipelines = s.particles.as_ref().map_or(0, ParticlePass::pipeline_count)
+            + s.decals.as_ref().map_or(0, DecalPass::pipeline_count)
+            + s.lines.as_ref().map_or(0, LinePass::pipeline_count);
         Residency {
             pipelines: s.pipelines.len() + custom_pipelines + effect_pipelines,
             targets: s.targets.len(),
@@ -534,6 +546,23 @@ impl ForwardRenderer {
         } else {
             (0, &[][..])
         };
+        let (line_bytes, line_vertices) = if drawable && !scene.debug_lines.is_empty() {
+            let pass = state.lines.get_or_insert_with(|| LinePass::new(gpu.device, &state.pipelines));
+            match pass.upload(gpu, &scene.debug_lines, scene.settings.max_instance_bytes) {
+                Ok((bytes, count)) => {
+                    if count > 0 {
+                        pass.ensure_pipeline(gpu.device, scene_color_format, DEPTH_FORMAT, scene.debug_lines_on_top);
+                    }
+                    (bytes, count)
+                }
+                Err(e) => {
+                    error = error.take().or(Some(e.to_string()));
+                    (0, 0)
+                }
+            }
+        } else {
+            (0, 0)
+        };
         #[cfg(feature = "shadows")]
         let (has_dir_light, has_point_light) =
             (scene.shadow_light.is_some(), !scene.point_shadow_lights.is_empty() && scene.settings.shadows.max_point_lights > 0);
@@ -681,6 +710,8 @@ impl ForwardRenderer {
                 particle_draws: active_particles,
                 transparent_order: if drawable { &view.transparent_order } else { &[] },
                 decal_draws: active_decals,
+                line_vertices,
+                lines_on_top: scene.debug_lines_on_top,
                 vm_surfaces: &vm_surfaces,
                 vm_transparent_surfaces: &vm_transparent_surfaces,
                 vm_particle_draws: active_vm_particles,
@@ -704,6 +735,7 @@ impl ForwardRenderer {
         stats.uploaded_bytes = instance_bytes.unwrap_or(0)
             + particle_bytes
             + decal_bytes
+            + line_bytes
             + joint_bytes
             + size_of::<ViewGpu>() as u64
             + vm_view_bytes
