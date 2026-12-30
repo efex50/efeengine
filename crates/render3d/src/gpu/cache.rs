@@ -7,11 +7,15 @@ use std::collections::{BTreeMap, HashMap};
 use efeengine_core::bytemuck;
 use efeengine_core::wgpu::{self, util::DeviceExt};
 
-#[cfg(feature = "sky")]
+#[cfg(any(feature = "sky", feature = "pbr"))]
 use crate::contract::PublishedCubemap;
 use crate::contract::{
     AssetSnapshot, Geometry, GeometryKey, MaterialAsset, MaterialGpu, MaterialKey, RenderError, Sampler, TexFilter, TextureRef, Wrap,
 };
+#[cfg(feature = "pbr")]
+use crate::contract::{ENV_PREFILTER_BYTES, ENV_PREFILTER_MIPS, ENV_PREFILTER_SIZE};
+#[cfg(feature = "pbr")]
+use crate::prepare::ibl::prefilter_cubemap;
 
 const MATERIAL_SLOTS: usize = if cfg!(feature = "pbr") { 3 } else { 1 };
 
@@ -46,6 +50,16 @@ struct GpuTexture {
 struct GpuCubemap {
     revision: u64,
     group: wgpu::BindGroup,
+    bytes: u64,
+    used: u64,
+}
+
+/// CPU-prefiltered mipmapped specular cubemap and its L2 spherical harmonics coefficients.
+#[cfg(feature = "pbr")]
+struct GpuPrefiltered {
+    revision: u64,
+    view: wgpu::TextureView,
+    sh: [[f32; 4]; 9],
     bytes: u64,
     used: u64,
 }
@@ -87,6 +101,8 @@ pub(super) struct Cache {
     materials: BTreeMap<MaterialKey, GpuMaterial>,
     #[cfg(feature = "sky")]
     cubemaps: BTreeMap<u32, GpuCubemap>,
+    #[cfg(feature = "pbr")]
+    prefiltered: BTreeMap<u32, GpuPrefiltered>,
     samplers: HashMap<Sampler, wgpu::Sampler>,
     white_srgb: wgpu::TextureView,
     #[cfg(feature = "pbr")]
@@ -112,6 +128,8 @@ impl Cache {
             materials: BTreeMap::new(),
             #[cfg(feature = "sky")]
             cubemaps: BTreeMap::new(),
+            #[cfg(feature = "pbr")]
+            prefiltered: BTreeMap::new(),
             samplers: HashMap::new(),
             white_srgb: pixel(wgpu::TextureFormat::Rgba8UnormSrgb, [255; 4]),
             #[cfg(feature = "pbr")]
@@ -160,6 +178,8 @@ impl Cache {
         self.textures.retain(|k, t| keep(assets.model(k.model, k.revision).is_some(), t.bytes));
         #[cfg(feature = "sky")]
         self.cubemaps.retain(|id, c| keep(assets.cubemaps.get(id).is_some_and(|p| p.revision == c.revision), c.bytes));
+        #[cfg(feature = "pbr")]
+        self.prefiltered.retain(|id, p| keep(assets.cubemaps.get(id).is_some_and(|c| c.revision == p.revision), p.bytes));
         self.materials.retain(|&k, _| assets.material(k).is_some());
     }
 
@@ -196,10 +216,15 @@ impl Cache {
     /// Make room for `needed` more bytes.
     fn reserve(&mut self, what: &'static str, needed: u64) -> Result<(), RenderError> {
         while self.bytes.saturating_add(self.extra_bytes()).saturating_add(needed) > self.budget {
-            // a sky that is no longer drawn goes first
+            // a sky or environment cubemap that is no longer drawn goes first
             #[cfg(feature = "sky")]
             if let Some((&id, _)) = self.cubemaps.iter().find(|(_, c)| c.used < self.now) {
                 self.bytes -= self.cubemaps.remove(&id).map_or(0, |c| c.bytes);
+                continue;
+            }
+            #[cfg(feature = "pbr")]
+            if let Some((&id, _)) = self.prefiltered.iter().find(|(_, p)| p.used < self.now) {
+                self.bytes -= self.prefiltered.remove(&id).map_or(0, |p| p.bytes);
                 continue;
             }
             let geometry = self.geometries.iter().filter(|(_, g)| g.used < self.now).min_by_key(|(_, g)| g.used);
@@ -273,6 +298,64 @@ impl Cache {
     #[cfg(feature = "sky")]
     pub(super) fn get_cubemap(&self, id: u32) -> Option<&wgpu::BindGroup> {
         self.cubemaps.get(&id).map(|c| &c.group)
+    }
+
+    #[cfg(feature = "pbr")]
+    pub(super) fn get_prefiltered(&self, id: u32, revision: u64) -> Option<&wgpu::TextureView> {
+        self.prefiltered.get(&id).filter(|p| p.revision == revision).map(|p| &p.view)
+    }
+
+    /// Prefilters `published` on the CPU and uploads its 5-mip cubemap, unless resident at the
+    /// same revision. Returns `(sh, recreated)`.
+    #[cfg(feature = "pbr")]
+    pub(super) fn prefiltered(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        id: u32,
+        published: &PublishedCubemap,
+    ) -> Result<([[f32; 4]; 9], bool), RenderError> {
+        if let Some(had) = self.prefiltered.get_mut(&id)
+            && had.revision == published.revision
+        {
+            had.used = self.now;
+            return Ok((had.sh, false));
+        }
+        let limit = device.limits().max_texture_dimension_2d;
+        if ENV_PREFILTER_SIZE > limit {
+            return Err(RenderError::Unsupported(format!(
+                "a {ENV_PREFILTER_SIZE}x{ENV_PREFILTER_SIZE} environment cube face, the device's limit is {limit}"
+            )));
+        }
+        let bytes = ENV_PREFILTER_BYTES;
+        self.reserve("environment cubemap", bytes)?;
+        let built = prefilter_cubemap(&published.cubemap);
+        let texture = device.create_texture_with_data(
+            queue,
+            &wgpu::TextureDescriptor {
+                label: Some("render3d env prefiltered"),
+                size: wgpu::Extent3d { width: ENV_PREFILTER_SIZE, height: ENV_PREFILTER_SIZE, depth_or_array_layers: 6 },
+                mip_level_count: ENV_PREFILTER_MIPS,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            &built.data,
+        );
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::Cube),
+            ..wgpu::TextureViewDescriptor::default()
+        });
+        let sh = built.sh;
+        if let Some(old) = self.prefiltered.insert(id, GpuPrefiltered { revision: published.revision, view, sh, bytes, used: self.now }) {
+            self.bytes -= old.bytes;
+        }
+        self.bytes += bytes;
+        self.uploaded += bytes;
+        Ok((sh, true))
     }
 
     /// Upload a cube map and make its sky bind group, unless resident.

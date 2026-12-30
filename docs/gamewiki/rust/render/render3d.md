@@ -58,7 +58,7 @@ fn main() {
 | `remove(handle)` | drop the model |
 | `state(handle)` | `Loading`, `Ready`, `Failed`; `last_error`, `warnings` |
 | `add_material(MaterialAsset)` | standalone material without images, returns `MaterialHandle` |
-| `add_cubemap(Cubemap)` | for `Sky::Cube`; `Cubemap::from_faces` / `from_image` |
+| `add_cubemap(Cubemap)` | for `Sky::Cube` and `EnvironmentLight::Cubemap`; `Cubemap::from_faces` / `from_image` / `from_equirectangular` |
 | `clips(handle)`, `find_clip(handle, name)` | animation clips |
 | `nodes(handle)`, `find_node(handle, name)`, `find_joint(handle, name)`, `subtree_mask(handle, root)` | node names, joint indices and bone masks |
 | `set_limits(ImportLimits::untrusted())` | call before loading files from players or mods |
@@ -101,12 +101,21 @@ light, and up to 4 opt-in shadow-casting point lights.
 Without lights only the faint ambient term (0.03) is visible. `MaterialAsset::default()` is fully
 metallic (the glTF default) and looks near black without a sky: set `metallic: 0.0`.
 
-## Settings, sky, shadows
+## Settings, sky, environment, shadows
 
 `Render3DSettings` resource, `frame` field: `ambient`, `exposure`, `sky`
-(`Sky::None`, `Sky::Gradient { top, bottom }`, `Sky::Cube { cubemap, intensity }`), `shadows`
+(`Sky::None`, `Sky::Gradient { top, bottom }`, `Sky::Cube { cubemap, intensity }`), `environment`
+(`EnvironmentLight::Off` default, `Hemisphere { sky, ground, intensity }`,
+`Cubemap { cubemap, intensity, rotation_y }`, `FromSky { intensity }`), `shadows`
 (`distance` 40, `map_size` 1024 per cascade tile, biases, `cascades` 1..=4, `cascade_lambda` 0.65,
 `pcf_radius` 1.0, `max_point_lights` 0..=4, `point_map_size` 256 per face).
+
+With `EnvironmentLight::Off` (the default), PBR uses the flat ambient term and sky mean colour
+with zero IBL allocation. `Hemisphere` adds analytic sky/ground diffuse and horizon-blurred
+specular reflections; `Cubemap` prefilters on the CPU into a `64x64`, 5-mip `Rgba8UnormSrgb`
+cubemap with L2 spherical harmonics diffuse irradiance and a shared `64x64` split-sum BRDF LUT
+(no GPU compute required; works on WebGL2). `FromSky` follows `frame.sky` (`Sky::None` -> `Off`,
+`Sky::Gradient` -> `Hemisphere`, `Sky::Cube` -> `Cubemap` with both intensities multiplied).
 
 ```rust,no_run
 use efeengine_core::prelude::*;

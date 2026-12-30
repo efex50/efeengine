@@ -3,6 +3,8 @@
 
 mod batches;
 mod cull;
+#[cfg(feature = "pbr")]
+pub mod ibl;
 mod lights;
 mod pose;
 #[cfg(feature = "shadows")]

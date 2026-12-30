@@ -1,4 +1,5 @@
-//! Shadows and the sky: their settings, the cube map asset and the uniforms they add.
+//! Shadows, environment lighting and the sky: their settings, the cube map asset and the uniforms
+//! they add.
 
 use std::sync::Arc;
 
@@ -22,6 +23,47 @@ pub const CASTER_ALIGN: usize = 256;
 
 /// Sentinel light slot meaning "no shadowed light".
 pub const NO_LIGHT: u32 = u32::MAX;
+
+/// Width and height of the split-sum BRDF lookup texture (`Rgba8Unorm`).
+pub const BRDF_LUT_SIZE: u32 = 64;
+
+/// Base face width of the CPU-prefiltered specular environment cubemap (`Rgba8UnormSrgb`).
+pub const ENV_PREFILTER_SIZE: u32 = 64;
+
+/// Mip count of the CPU-prefiltered specular environment cubemap (`64, 32, 16, 8, 4`).
+pub const ENV_PREFILTER_MIPS: u32 = 5;
+
+/// Total byte size of one prefiltered environment cubemap across all 6 faces and
+/// [`ENV_PREFILTER_MIPS`] mip levels (`130_944` bytes).
+pub const ENV_PREFILTER_BYTES: u64 = 6 * 4 * (64 * 64 + 32 * 32 + 16 * 16 + 8 * 8 + 4 * 4);
+
+/// Opt-in image-based lighting for PBR materials. Default is [`EnvironmentLight::Off`], which
+/// preserves flat ambient and sky-average lighting.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum EnvironmentLight {
+    #[default]
+    Off,
+    /// Analytic sky/ground hemisphere IBL with the split-sum BRDF LUT (no cubemap memory).
+    Hemisphere {
+        /// Linear RGB radiance from +Y.
+        sky: [f32; 3],
+        /// Linear RGB radiance from -Y.
+        ground: [f32; 3],
+        intensity: f32,
+    },
+    /// CPU-prefiltered mipmapped specular cubemap + L2 spherical harmonics diffuse irradiance +
+    /// split-sum BRDF LUT.
+    Cubemap {
+        cubemap: CubemapHandle,
+        intensity: f32,
+        /// Rotation around world +Y in radians.
+        rotation_y: f32,
+    },
+    /// Derives IBL from [`FrameSettings::sky`](super::FrameSettings::sky):
+    /// `Sky::None` -> `Off`, `Sky::Gradient` -> `Hemisphere`, `Sky::Cube` -> `Cubemap`
+    /// (with the sky's own intensity multiplied by `intensity`).
+    FromSky { intensity: f32 },
+}
 
 /// Shadow settings for a frame, used when an entity carries
 /// [`ShadowLight`](crate::components::ShadowLight). Biases are in shadow map texels, so that they
@@ -143,6 +185,56 @@ impl Cubemap {
         Self::from_faces(faces.try_into().map_err(|_| SHAPE)?)
     }
 
+    /// Convert a 2:1 equirectangular (lat-long) image into 6 square faces of width `face_size`
+    /// (`1..=4096`), bilinearly sampled in linear space.
+    pub fn from_equirectangular(image: &Image, face_size: u32) -> Result<Self, &'static str> {
+        let (w, h) = image.size();
+        if w == 0 || h == 0 || u64::from(w) != u64::from(h) * 2 {
+            return Err("an equirectangular image must have a 2:1 aspect ratio");
+        }
+        if face_size == 0 || face_size > 4096 {
+            return Err("face_size must be in 1..=4096");
+        }
+        let lut = srgb_to_linear_lut();
+        let src = image.rgba8();
+        let (w_i, h_i, w_u) = (w as i64, h as usize, w as usize);
+        let sample = |x: usize, y: usize| -> [f32; 3] {
+            let p = (y * w_u + x) * 4;
+            [lut[usize::from(src[p])], lut[usize::from(src[p + 1])], lut[usize::from(src[p + 2])]]
+        };
+        let mut faces = Vec::with_capacity(6);
+        for face in 0..6 {
+            let mut rgba = Vec::with_capacity(face_size as usize * face_size as usize * 4);
+            for y in 0..face_size {
+                let v = (y as f32 + 0.5) / face_size as f32 * 2.0 - 1.0;
+                for x in 0..face_size {
+                    let u = (x as f32 + 0.5) / face_size as f32 * 2.0 - 1.0;
+                    let d = face_direction(face, u, v);
+                    let eq_u = (d[2].atan2(d[0]) / std::f32::consts::TAU + 0.5).rem_euclid(1.0);
+                    let eq_v = d[1].clamp(-1.0, 1.0).acos() / std::f32::consts::PI;
+                    let fx = eq_u * w as f32 - 0.5;
+                    let fy = (eq_v * h as f32 - 0.5).clamp(0.0, (h - 1) as f32);
+                    let x0_floor = fx.floor() as i64;
+                    let tx = fx - x0_floor as f32;
+                    let x0 = x0_floor.rem_euclid(w_i) as usize;
+                    let x1 = (x0_floor + 1).rem_euclid(w_i) as usize;
+                    let y0 = fy.floor() as usize;
+                    let y1 = (y0 + 1).min(h_i - 1);
+                    let ty = fy - y0 as f32;
+                    let (c00, c10, c01, c11) = (sample(x0, y0), sample(x1, y0), sample(x0, y1), sample(x1, y1));
+                    for ch in 0..3 {
+                        let top = c00[ch] + (c10[ch] - c00[ch]) * tx;
+                        let bot = c01[ch] + (c11[ch] - c01[ch]) * tx;
+                        rgba.push(linear_to_srgb_u8(top + (bot - top) * ty));
+                    }
+                    rgba.push(255);
+                }
+            }
+            faces.push(Image::new(face_size, face_size, rgba).map_err(|_| "invalid equirectangular face")?);
+        }
+        Self::from_faces(faces.try_into().map_err(|_| "invalid equirectangular faces")?)
+    }
+
     /// Width and height of a face.
     pub fn size(&self) -> u32 {
         self.size
@@ -158,10 +250,7 @@ impl Cubemap {
 
     /// The mean linear colour over all directions (of at most 64 x 64 samples a face).
     pub fn average(&self) -> [f32; 3] {
-        let linear: [f32; 256] = std::array::from_fn(|i| {
-            let c = i as f32 / 255.0;
-            if c <= 0.040_45 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
-        });
+        let linear = srgb_to_linear_lut();
         let samples = self.size.min(64);
         let (mut sum, mut total) = ([0.0f32; 3], 0.0f32);
         for face in &self.faces {
@@ -255,6 +344,52 @@ pub struct SkyGpu {
     /// Gradient: the colour straight down.
     pub bottom: [f32; 4],
     pub padding: [f32; 4],
+}
+
+/// Environment lighting uniform (group 2, binding 4). 192 bytes.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+#[bytemuck(crate = "efeengine_core::bytemuck")]
+pub struct EnvGpu {
+    /// `x`: mode (`0` = off, `1` = hemisphere, `2` = cubemap), `y`: intensity, `z`: max mip
+    /// (`4.0`), `w`: `cos(rotation_y)`.
+    pub params: [f32; 4],
+    /// `xyz`: hemisphere sky linear RGB, `w`: `sin(rotation_y)`.
+    pub sky: [f32; 4],
+    /// `xyz`: hemisphere ground linear RGB, `w`: `0.0`.
+    pub ground: [f32; 4],
+    /// L2 spherical harmonics diffuse irradiance (pre-convolved with cosine lobe / PI).
+    pub sh: [[f32; 4]; 9],
+}
+
+/// Lookup table mapping sRGB byte values to linear `[0.0, 1.0]`.
+pub(crate) fn srgb_to_linear_lut() -> [f32; 256] {
+    std::array::from_fn(|i| {
+        let c = i as f32 / 255.0;
+        if c <= 0.040_45 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    })
+}
+
+/// Encodes a linear RGB channel in `[0.0, 1.0]` as an sRGB byte.
+pub(crate) fn linear_to_srgb_u8(c: f32) -> u8 {
+    let c = c.clamp(0.0, 1.0);
+    let e = if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
+    (e * 255.0).round() as u8
+}
+
+/// Normalized world-space direction for face `face` (`+X, -X, +Y, -Y, +Z, -Z`) and face
+/// coordinates `(u, v)` in `[-1, 1]` (left-to-right, top-to-bottom).
+pub(crate) fn face_direction(face: usize, u: f32, v: f32) -> [f32; 3] {
+    let raw = match face {
+        0 => [1.0, -v, u],
+        1 => [-1.0, -v, -u],
+        2 => [u, 1.0, -v],
+        3 => [u, -1.0, v],
+        4 => [-u, -v, 1.0],
+        _ => [u, -v, -1.0],
+    };
+    let inv = 1.0 / (raw[0] * raw[0] + raw[1] * raw[1] + raw[2] * raw[2]).sqrt();
+    [raw[0] * inv, raw[1] * inv, raw[2] * inv]
 }
 
 /// The shadow passes of one view (directional cascades and optional point-light cube faces).

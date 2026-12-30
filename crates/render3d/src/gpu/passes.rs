@@ -21,7 +21,7 @@ use crate::shader::ShaderId;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BoundGroup2 {
     None,
-    Shadow,
+    ReceiveEnv,
     Custom(ShaderId),
 }
 
@@ -73,7 +73,7 @@ impl State {
     ) -> (u32, u32) {
         let (mut draws, mut instances) = (0, 0);
         #[cfg(feature = "shader-registry")]
-        let mut bound_group2 = if shadow_receive.is_some() { BoundGroup2::Shadow } else { BoundGroup2::None };
+        let mut bound_group2 = if shadow_receive.is_some() { BoundGroup2::ReceiveEnv } else { BoundGroup2::None };
         for item in ready {
             let (key, batch) = (item.key, item.batch);
             let bare = key.pass == PassKind::Shadow && key.alpha == AlphaMode::Opaque;
@@ -107,10 +107,10 @@ impl State {
             } else {
                 if key.shadows
                     && let Some(receive) = shadow_receive
-                    && bound_group2 != BoundGroup2::Shadow
+                    && bound_group2 != BoundGroup2::ReceiveEnv
                 {
                     pass.set_bind_group(2, receive, &[]);
-                    bound_group2 = BoundGroup2::Shadow;
+                    bound_group2 = BoundGroup2::ReceiveEnv;
                 }
                 pass.set_pipeline(self.pipelines.get(gpu.device, key));
             }
@@ -140,7 +140,9 @@ impl State {
         (stats.shadow_draw_calls, stats.shadow_instances) = (0, 0);
         // Taken out while the passes borrow `self` mutably.
         #[cfg(feature = "shadows")]
-        let (dir_map, point_map, receive) = (self.shadows.dir_map.take(), self.shadows.point_map.take(), self.shadows.receive.take());
+        let (dir_map, point_map) = (self.shadows.dir_map.take(), self.shadows.point_map.take());
+        #[cfg(feature = "pbr")]
+        let receive = self.receive.take();
         #[cfg(feature = "shadows")]
         if let Some(ps) = frame.shadow {
             if let Some(dir) = &dir_map {
@@ -243,15 +245,15 @@ impl State {
                 ..Default::default()
             });
             pass.set_bind_group(0, &self.view_group, &[]);
-            #[cfg(feature = "shadows")]
+            #[cfg(feature = "pbr")]
             let shadow_receive = match &receive {
-                Some(group) if frame.shadow.is_some() => {
+                Some(group) => {
                     pass.set_bind_group(2, group, &[]);
                     Some(group)
                 }
-                _ => None,
+                None => None,
             };
-            #[cfg(not(feature = "shadows"))]
+            #[cfg(not(feature = "pbr"))]
             let shadow_receive: Option<&wgpu::BindGroup> = None;
             #[cfg(not(feature = "shader-registry"))]
             let _ = shadow_receive;
@@ -293,7 +295,10 @@ impl State {
         {
             self.shadows.dir_map = dir_map;
             self.shadows.point_map = point_map;
-            self.shadows.receive = receive;
+        }
+        #[cfg(feature = "pbr")]
+        {
+            self.receive = receive;
         }
         // Submitted per window, so the next one may overwrite the shared buffers.
         gpu.queue.submit([encoder.finish()]);

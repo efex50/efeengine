@@ -1,5 +1,5 @@
 //! Shadow atlases (directional cascades + point-light cube faces), dynamic caster uniform
-//! buffer, and receiver group 2 bind group (bindings 0..=3). One set per device: each window is
+//! buffer, and receiver group 2 resources (bindings 0..=3). One set per device: each window is
 //! submitted on its own.
 
 use efeengine_core::bytemuck;
@@ -7,7 +7,7 @@ use efeengine_core::wgpu;
 
 use super::pipelines::Pipelines;
 use crate::contract::{
-    CASTER_ALIGN, CasterGpu, DEPTH_FORMAT, MAX_CASCADES, MAX_CASTER_SLOTS, MAX_SHADOW_POINT_LIGHTS, PreparedShadow, ShadowGpu,
+    CASTER_ALIGN, CasterGpu, DEPTH_FORMAT, MAX_CASCADES, MAX_CASTER_SLOTS, MAX_SHADOW_POINT_LIGHTS, NO_LIGHT, PreparedShadow, ShadowGpu,
 };
 
 pub(super) struct Atlas {
@@ -31,10 +31,10 @@ pub(super) struct Shadows {
     pub(super) dir_map: Option<Atlas>,
     /// Point-light shadow atlas (`6 x point_count` grid).
     pub(super) point_map: Option<Atlas>,
-    /// Lazy 1x1 initialized depth view used when only one of the two atlases is active.
+    /// Lazy 1x1 initialized depth view used when one or both atlases are inactive.
     dummy: Option<wgpu::TextureView>,
-    /// Group 2 of the forward pass (bindings 0..=3).
-    pub(super) receive: Option<wgpu::BindGroup>,
+    /// True once `uniform` holds `counts = [NO_LIGHT, 0, 0, 0]`.
+    uniform_cleared: bool,
 }
 
 impl Shadows {
@@ -84,7 +84,7 @@ impl Shadows {
             dir_map: None,
             point_map: None,
             dummy: None,
-            receive: None,
+            uniform_cleared: false,
         }
     }
 
@@ -96,21 +96,49 @@ impl Shadows {
         self.point_map.as_ref().map_or(0, |m| m.tile_size)
     }
 
+    pub(super) fn has_atlas(&self) -> bool {
+        self.dir_map.is_some() || self.point_map.is_some()
+    }
+
     pub(super) fn caster_offset(&self, slot: usize) -> u32 {
         (slot * self.caster_stride) as u32
     }
 
-    /// Release both shadow atlases and the receiver bind group.
+    /// Release both shadow atlases when neither shadows nor environment lighting need group 2.
     pub(super) fn clear(&mut self) {
         self.dir_map = None;
         self.point_map = None;
-        self.receive = None;
     }
 
-    /// Upload shadow uniforms and caster matrices, and ensure both atlases and the receiver bind
-    /// group match `shadow`.
-    pub(super) fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, pipelines: &Pipelines, shadow: &PreparedShadow) {
+    /// Release both shadow atlases while keeping group 2 bindings `0..=3` valid for IBL-only
+    /// draws. Returns true when bound texture views changed.
+    pub(super) fn clear_for_env(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> bool {
+        let mut changed = self.dir_map.take().is_some();
+        changed |= self.point_map.take().is_some();
+        if self.dummy.is_none() {
+            self.dummy = Some(create_dummy_depth(device, queue));
+            changed = true;
+        }
+        if !self.uniform_cleared {
+            let empty = ShadowGpu { counts: [NO_LIGHT, 0, 0, 0], ..ShadowGpu::default() };
+            queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&empty));
+            self.uniform_cleared = true;
+        }
+        changed
+    }
+
+    /// Group 2 bindings `0..=3` resources, ready once `prepare` or `clear_for_env` has run.
+    pub(super) fn bind_resources(&self) -> Option<(&wgpu::Buffer, &wgpu::TextureView, &wgpu::Sampler, &wgpu::TextureView)> {
+        let dir_view = self.dir_map.as_ref().map(|m| &m.view).or(self.dummy.as_ref())?;
+        let point_view = self.point_map.as_ref().map(|m| &m.view).or(self.dummy.as_ref())?;
+        Some((&self.uniform, dir_view, &self.sampler, point_view))
+    }
+
+    /// Upload shadow uniforms and caster matrices, and ensure both atlases match `shadow`.
+    /// Returns true when any bound shadow texture view changed.
+    pub(super) fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, shadow: &PreparedShadow) -> bool {
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&shadow.uniform));
+        self.uniform_cleared = false;
         let max_2d = device.limits().max_texture_dimension_2d;
 
         let dir_count = shadow.cascade_count.min(MAX_CASCADES as u32);
@@ -183,29 +211,11 @@ impl Shadows {
             }
         }
 
-        if self.dir_map.is_none() && self.point_map.is_none() {
-            self.receive = None;
-            return;
+        if (self.dir_map.is_none() || self.point_map.is_none()) && self.dummy.is_none() {
+            self.dummy = Some(create_dummy_depth(device, queue));
+            changed = true;
         }
-        if changed || self.receive.is_none() {
-            if (self.dir_map.is_none() || self.point_map.is_none()) && self.dummy.is_none() {
-                self.dummy = Some(create_dummy_depth(device, queue));
-            }
-            let dir_view = self.dir_map.as_ref().map(|m| &m.view).or(self.dummy.as_ref());
-            let point_view = self.point_map.as_ref().map(|m| &m.view).or(self.dummy.as_ref());
-            if let (Some(dir_view), Some(point_view)) = (dir_view, point_view) {
-                self.receive = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("render3d receive"),
-                    layout: &pipelines.receive_layout,
-                    entries: &[
-                        wgpu::BindGroupEntry { binding: 0, resource: self.uniform.as_entire_binding() },
-                        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(dir_view) },
-                        wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.sampler) },
-                        wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(point_view) },
-                    ],
-                }));
-            }
-        }
+        changed
     }
 }
 
