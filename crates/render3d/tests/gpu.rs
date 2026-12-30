@@ -45,6 +45,8 @@ mod skin_reference;
 mod sky;
 #[path = "gpu/viewmodel.rs"]
 mod viewmodel;
+#[path = "gpu/viewmodel_fixes.rs"]
+mod viewmodel_fixes;
 
 macro_rules! gpu_tests {
     ($($(#[$meta:meta])* $module:ident :: $name:ident),+ $(,)?) => {$(
@@ -111,7 +113,7 @@ gpu_tests!(
     #[cfg(all(feature = "shadows", feature = "pbr"))]
     shadows::point_shadow_blocks_normal_mapped_terminator_leak,
     #[cfg(feature = "shadows")]
-    shadows::disabling_one_shadow_kind_releases_its_atlas_without_other_casters,
+    shadows_retain::disabling_one_shadow_kind_releases_its_atlas_without_other_casters,
     #[cfg(feature = "skinning")]
     skin::bent_arms_match_the_reference,
     #[cfg(feature = "skinning")]
@@ -190,11 +192,25 @@ gpu_tests!(
     matrix::transparent_matrix,
     #[cfg(feature = "shadows")]
     shadows_retain::shadow_atlases_stay_allocated_across_casterless_view,
+    #[cfg(feature = "shadows")]
+    shadows_retain::retained_shadow_atlas_not_cleared_when_unused,
     effects::opaque_particles_draw_with_opaques_before_sky_and_decals_and_force_alpha_one,
     #[cfg(all(feature = "pbr", feature = "sky"))]
     ibl::step_hemisphere_and_gradient_sky_models_are_distinct,
     #[cfg(all(feature = "pbr", feature = "sky"))]
     ibl::budget_evicts_oldest_asset_before_active_cubemaps,
+    #[cfg(all(feature = "pbr", feature = "sky"))]
+    ibl::budget_swap_keeps_active_cubemaps_and_meshes,
+    #[cfg(all(feature = "pbr", feature = "sky"))]
+    ibl::two_windows_budget_does_not_thrash_cubemaps,
+    #[cfg(all(feature = "pbr", feature = "shadows"))]
+    viewmodel_fixes::viewmodel_shadow_cascades_cover_near_and_wide_overrides,
+    #[cfg(all(feature = "pbr", feature = "shadows"))]
+    viewmodel_fixes::viewmodel_no_shadow_bind_group_retained_across_windows,
+    viewmodel_fixes::viewmodel_resources_released_when_removed_and_stable_across_windows,
+    viewmodel_fixes::viewmodel_skips_empty_pass_when_no_drawable_items,
+    #[cfg(feature = "shader-registry")]
+    viewmodel_fixes::custom_shared_material_two_formats_frame_one,
     #[cfg(feature = "pbr")]
     ibl::environment_replaces_flat_ambient_term,
     #[cfg(feature = "pbr")]

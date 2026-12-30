@@ -180,15 +180,18 @@ pub fn prepare_view(
     stats.selected_lights = selected;
     stats.dropped_lights = dropped;
 
-    let (vm_uniform, vm_frustum_opt) = if scene.viewmodels.is_empty() {
-        (None, None)
+    let vm_proj = if scene.viewmodels.is_empty() {
+        ViewmodelProj::default()
     } else {
         resolve_viewmodel_projection(camera, &view, &uniform, &scene.settings.viewmodel, scratch)
     };
-    let vm_frustum = vm_frustum_opt.as_ref().unwrap_or(&frustum);
+    let vm_uniform = vm_proj.uniform;
+    let vm_frustum = vm_proj.frustum.as_ref().unwrap_or(&frustum);
 
     #[cfg(feature = "shadows")]
-    let fits = fit_shadows(camera, scene, &scratch.lights, selected, scratch.max_shadow_map);
+    let vm_cascade = vm_proj.cascade.filter(|_| !scene.viewmodels.is_empty() && scene.settings.viewmodel.receive_shadows);
+    #[cfg(feature = "shadows")]
+    let fits = fit_shadows(camera, scene, &scratch.lights, selected, scratch.max_shadow_map, vm_cascade);
     #[cfg(feature = "shadows")]
     let mut dir_fits = fits.dir_fits;
     #[cfg(feature = "shadows")]
@@ -447,15 +450,23 @@ fn particle_layer_presence(scene: &Scene3DFrame) -> (bool, bool) {
     (world, vm)
 }
 
+#[derive(Default)]
+struct ViewmodelProj {
+    uniform: Option<ViewGpu>,
+    frustum: Option<Frustum>,
+    #[cfg(feature = "shadows")]
+    cascade: Option<shadow::ViewmodelCascadeFrustum>,
+}
+
 fn resolve_viewmodel_projection(
     camera: &CameraView,
     view: &Mat4,
     main_uniform: &ViewGpu,
     settings: &ViewmodelSettings,
     scratch: &mut PrepareScratch,
-) -> (Option<ViewGpu>, Option<Frustum>) {
+) -> ViewmodelProj {
     if settings.fov_y.is_none() && settings.near.is_none() && settings.far.is_none() {
-        return (None, None);
+        return ViewmodelProj::default();
     }
     let fov_y = settings.fov_y.unwrap_or(camera.fov_y);
     let near = settings.near.unwrap_or(camera.near);
@@ -475,22 +486,30 @@ fn resolve_viewmodel_projection(
             scratch.warned_viewmodel = true;
             global_warn("3D: invalid ViewmodelSettings projection override (fov_y/near/far); falling back to camera projection");
         }
-        return (None, None);
+        return ViewmodelProj::default();
     }
     if fov_y == camera.fov_y && near == camera.near && far == camera.far {
-        return (None, None);
+        return ViewmodelProj::default();
     }
-    let projection = perspective(fov_y, w as f32 / h as f32, near, far);
+    let aspect = w as f32 / h as f32;
+    let projection = perspective(fov_y, aspect, near, far);
     let view_projection = projection * *view;
     if !(projection.is_finite() && view_projection.is_finite()) {
         if !scratch.warned_viewmodel {
             scratch.warned_viewmodel = true;
             global_warn("3D: non-finite ViewmodelSettings projection matrix; falling back to camera projection");
         }
-        return (None, None);
+        return ViewmodelProj::default();
     }
     let vm_uniform = ViewGpu { view_projection: view_projection.to_cols_array_2d(), ..*main_uniform };
-    (Some(vm_uniform), Some(Frustum::new(view_projection)))
+    #[cfg(feature = "shadows")]
+    let cascade = (fov_y > camera.fov_y || near < camera.near).then_some(shadow::ViewmodelCascadeFrustum { fov_y, near, far, aspect });
+    ViewmodelProj {
+        uniform: Some(vm_uniform),
+        frustum: Some(Frustum::new(view_projection)),
+        #[cfg(feature = "shadows")]
+        cascade,
+    }
 }
 
 /// Right-handed perspective, clip depth `[0, 1]` (identical to core `camera3d::perspective`).
@@ -529,7 +548,14 @@ struct ShadowFits {
 /// Fit directional cascades and select up to `max_point_lights` point shadow lights from the
 /// ranked view lights.
 #[cfg(feature = "shadows")]
-fn fit_shadows(camera: &CameraView, scene: &Scene3DFrame, ranked: &lights::Ranked, selected: u32, max_shadow_map: u32) -> ShadowFits {
+fn fit_shadows(
+    camera: &CameraView,
+    scene: &Scene3DFrame,
+    ranked: &lights::Ranked,
+    selected: u32,
+    max_shadow_map: u32,
+    vm_cascade: Option<shadow::ViewmodelCascadeFrustum>,
+) -> ShadowFits {
     let mut out = ShadowFits {
         dir_slot: NO_LIGHT,
         dir_resolved: shadow::ResolvedShadow::default(),
@@ -561,7 +587,8 @@ fn fit_shadows(camera: &CameraView, scene: &Scene3DFrame, ranked: &lights::Ranke
                 let dir = Vec3::from_array(direction);
                 let mut fitted = 0;
                 for c in 0..count {
-                    if let Some(fit) = shadow::Fit::new_slice(camera, dir, splits[c], splits[c + 1], tile) {
+                    let extra = if c == 0 { vm_cascade } else { None };
+                    if let Some(fit) = shadow::Fit::new_slice_with_extra(camera, dir, splits[c], splits[c + 1], tile, extra) {
                         out.dir_fits[fitted] = fit;
                         fitted += 1;
                     }
