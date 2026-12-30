@@ -139,11 +139,22 @@ fn shadows(engine: &mut Engine, sun: Transform3D, marker: MeshHandle) {
 }
 ```
 
-## Sky
+## Sky and environment lighting
 
 `Sky::None` (the default) leaves the camera's clear colour; `Sky::Gradient` and `Sky::Cube` draw
-behind everything, fixed in the world. A cube map is six square images, or one image holding them as
-a 4:3 cross or a strip (`Cubemap::from_image`). Metals take the sky's mean colour.
+behind everything, fixed in the world. A cube map is six square images, an equirectangular image
+(`Cubemap::from_equirectangular`), or one image holding them as a 4:3 cross or a strip
+(`Cubemap::from_image`). Without `EnvironmentLight`, metals take the sky's mean colour.
+
+Set `settings.frame.environment` to opt into PBR image-based lighting (`EnvironmentLight::Off`
+by default, `Hemisphere { sky, ground, intensity }`, `Cubemap { cubemap, intensity, rotation_y }`,
+or `FromSky { intensity }`). Any active environment (other than `Off`, or `FromSky` over
+`Sky::None`) replaces both the flat `ambient` term and the flat sky-average metallic reflection.
+`Hemisphere` models a step hemisphere (`0.5 + 0.5 * n.y` diffuse, horizon-blurred specular), while
+`FromSky` over `Sky::Gradient` models a linear vertical gradient matching the sky pass
+(`mix(bottom, top, 0.5 + 0.5 * d.y)` specular, `0.5 + n.y / 3.0` diffuse). `Cubemap` prefilters on
+the CPU using a box-filtered mip chain and filtered importance sampling plus L2 spherical harmonics
+diffuse irradiance and a shared split-sum BRDF LUT.
 
 ```rust,no_run
 use efeengine_core::prelude::*;
@@ -238,12 +249,12 @@ materials and full-screen post-processing effects via `ShaderRegistry`.
 ## What a file may hold
 
 Triangle meshes, metallic-roughness materials and `KHR_materials_unlit`, PNG textures embedded in
-the `.glb` (base colour, metallic-roughness, normal), alpha mode `OPAQUE` or `MASK`, skins with up
-to four influences per vertex, and clips that move, turn and scale nodes. The importer warns about
-what it leaves out (`Assets3D::warnings`): emissive and occlusion maps, vertex colours, extra UV
-sets, cameras, other extensions, morph weight animation. It refuses what would be drawn wrong:
-`BLEND`, morph targets, sparse accessors, JPEG textures, external files and data URIs, other
-required extensions.
+the `.glb` (base colour, metallic-roughness, normal), alpha mode `OPAQUE`, `MASK`, or `BLEND`
+(imported as `BlendMode::Alpha`), skins with up to four influences per vertex, and clips that move,
+turn and scale nodes. The importer warns about what it leaves out (`Assets3D::warnings`): emissive
+and occlusion maps, vertex colours, extra UV sets, cameras, other extensions, morph weight
+animation. It refuses what would be drawn wrong: morph targets, sparse accessors, JPEG textures,
+external files and data URIs, other required extensions.
 
 ## Limits
 
@@ -265,12 +276,11 @@ keeps, `frame.max_gpu_bytes` what stays on the GPU. WebGL2 devices may allow tex
 
 ## Not supported
 
-- Transparency (alpha blending); `MASK` cut-outs work.
-- Reflections and image based lighting.
+- Dynamic/real-time reflection probes and screen-space reflections (static cubemap, equirectangular, gradient-sky, and hemisphere IBL are supported).
 - Morph targets (blend shapes).
 - SDL mode (the 2D-only fallback for hardware without wgpu): `Render3DStatus` says `Unavailable`
   and the game keeps running without its meshes.
-- Mipmaps and multisampling.
+- Mipmaps on regular 2D material textures and multisampling.
 - Shadows from a second directional light (and more than 4 shadow-casting point lights).
 
 ## Shader mods

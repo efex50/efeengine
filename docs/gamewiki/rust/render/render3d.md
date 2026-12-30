@@ -90,8 +90,10 @@ with all-degenerate UVs is stripped with a warning.
 - `ParticleEmitter` simulates particles on the CPU (deterministic `seed`, exact
   constant-acceleration kinematics, capped at `MAX_PARTICLES_PER_FRAME = 16_384`, zero allocation
   once warm) and draws them as GPU-instanced billboards (`BillboardMode::Spherical` or
-  `CylindricalY`, `BlendMode::Alpha` or `Additive`). Construct with `ParticleEmitter::default()`,
-  set fields, and call `burst(count)` / `clear()`. Steps in `PostUpdate` at `order::TRANSFORM + 10`.
+  `CylindricalY`, `BlendMode::Opaque`, `Alpha`, or `Additive`). Construct with
+  `ParticleEmitter::default()`, set fields, and call `burst(count)` / `clear()`. Steps in
+  `PostUpdate` at `order::TRANSFORM + 10` (with the same 3D-then-2D transform fallback as
+  extraction).
 - `Decal` projects a standalone material (`material` id from `add_material` or
   `add_material_with_images`) onto opaque geometry inside the entity's unit box (`[-0.5, 0.5]^3`)
   along local `-Y` (`uv = local.xz + 0.5`). Fields: `material`, `layer`, `normal_fade`, `opacity`,
@@ -108,11 +110,14 @@ with all-degenerate UVs is stripped with a warning.
 ## Transparency and blending
 
 `MaterialAsset::blend` takes `BlendMode` (`Opaque`, `Alpha`, `Additive`; default `Opaque`).
-Opaque objects keep full instancing and write depth. `Alpha` and `Additive` meshes and particles
-are sorted back-to-front by view depth with deterministic tie-breaking, write no depth, and never
-cast shadows. Custom material shaders default to `Opaque`; change them with
-`ShaderRegistry::set_material_blend` (see [shaders](shaders.md)). Scenes without transparents,
-particles or decals allocate no extra depth bindings, buffers or pipelines.
+Opaque objects (including `BlendMode::Opaque` particles) draw in the main opaque pass before sky
+and decals, write depth, and output alpha `1.0`. `Alpha` meshes and particles are sorted
+back-to-front by view depth with deterministic tie-breaking (`Alpha` particles globally across all
+emitters of a view), write no depth, and never cast shadows. `Additive` meshes are also sorted
+back-to-front, while `Additive` particles skip per-particle depth sorting. Custom material shaders
+default to `Opaque`; change them with `ShaderRegistry::set_material_blend` (see
+[shaders](shaders.md)). Scenes without transparents, particles or decals allocate no extra depth
+bindings, buffers or pipelines.
 
 ## Camera and lights
 
@@ -150,11 +155,15 @@ cleared depth target and full `[0.0, 1.0]` viewport depth). Without any `RenderL
 entity, nothing extra is allocated or drawn.
 
 With `EnvironmentLight::Off` (the default), PBR uses the flat ambient term and sky mean colour
-with zero IBL allocation. `Hemisphere` adds analytic sky/ground diffuse and horizon-blurred
-specular reflections; `Cubemap` prefilters on the CPU into a `64x64`, 5-mip `Rgba8UnormSrgb`
-cubemap with L2 spherical harmonics diffuse irradiance and a shared `64x64` split-sum BRDF LUT
-(no GPU compute required; works on WebGL2). `FromSky` follows `frame.sky` (`Sky::None` -> `Off`,
-`Sky::Gradient` -> `Hemisphere`, `Sky::Cube` -> `Cubemap` with both intensities multiplied).
+with zero IBL allocation. Any active environment (other than `Off`, or `FromSky` with `Sky::None`)
+replaces both the flat `ambient` term and the flat sky-average metallic reflection. `Hemisphere`
+models a step hemisphere (`0.5 + 0.5 * n.y` diffuse, horizon-blurred specular); `Cubemap`
+prefilters on the CPU via a box-filtered mip chain and filtered importance sampling into a `64x64`,
+5-mip `Rgba8UnormSrgb` cubemap with L2 spherical harmonics diffuse irradiance and a shared `64x64`
+split-sum BRDF LUT (no GPU compute required; works on WebGL2). `FromSky` follows `frame.sky`
+(`Sky::None` -> `Off`, `Sky::Gradient` -> linear vertical gradient matching the sky pass with
+`0.5 + n.y / 3.0` diffuse and smooth gradient specular, `Sky::Cube` -> `Cubemap` with both
+intensities multiplied).
 
 ```rust,no_run
 use efeengine_core::prelude::*;

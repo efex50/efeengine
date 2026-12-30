@@ -54,11 +54,20 @@ fn vs_particle(v: ParticleIn) -> ParticleOut {
     return out;
 }
 
-@fragment
-fn fs_particle(in: ParticleOut) -> @location(0) vec4<f32> {
+fn sample_particle(in: ParticleOut) -> vec4<f32> {
     let base = textureSample(base_texture, base_sampler, in.uv) * material.base_color * in.color;
     if ((material.flags.x & FLAG_MASK) != 0u && base.a < material.factors.w) {
         discard;
     }
     return base;
+}
+
+@fragment
+fn fs_particle(in: ParticleOut) -> @location(0) vec4<f32> {
+    return sample_particle(in);
+}
+
+@fragment
+fn fs_particle_opaque(in: ParticleOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(sample_particle(in).rgb, 1.0);
 }

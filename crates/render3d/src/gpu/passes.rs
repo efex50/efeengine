@@ -14,7 +14,7 @@ use super::sky::SkyDraw;
 #[cfg(feature = "skinning")]
 use crate::contract::VertexKind;
 use crate::contract::{
-    AlphaMode, Batch, InstanceGpu, PassKind, PipelineKey, PreparedDecalDraw, PreparedParticleDraw, Render3DStats, Scene3DFrame,
+    AlphaMode, Batch, BlendMode, InstanceGpu, PassKind, PipelineKey, PreparedDecalDraw, PreparedParticleDraw, Render3DStats, Scene3DFrame,
     TransparentDraw, ViewmodelDepth,
 };
 #[cfg(feature = "shadows")]
@@ -250,6 +250,26 @@ impl State {
         (draws, instances)
     }
 
+    fn draw_opaque_particles(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        color_format: wgpu::TextureFormat,
+        draws: &[PreparedParticleDraw],
+    ) -> (u32, u32) {
+        let (mut count, mut instances) = (0, 0);
+        if let Some(particles) = self.particles.as_ref() {
+            for draw in draws {
+                if draw.blend == BlendMode::Opaque
+                    && let Some(n) = particles.draw_one(pass, &self.cache, color_format, crate::contract::DEPTH_FORMAT, draw)
+                {
+                    count += 1;
+                    instances += n;
+                }
+            }
+        }
+        (count, instances)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn draw_viewmodel_pass(
         &mut self,
@@ -286,6 +306,9 @@ impl State {
             #[cfg(feature = "shader-registry")]
             vm_shadow_receive,
         );
+        let (od, oi) = self.draw_opaque_particles(&mut pass, frame.vm_color_format, frame.vm_particle_draws);
+        draws += od;
+        instances += oi;
         if !frame.vm_transparent_order.is_empty() {
             let (d, i) = self.draw_transparents(
                 gpu,
@@ -321,7 +344,9 @@ impl State {
         (stats.shadow_draw_calls, stats.shadow_instances) = (0, 0);
         let has_decals = !frame.decal_draws.is_empty() && self.decals.is_some();
         let has_transparents = !frame.transparent_order.is_empty();
-        let has_viewmodel = !frame.vm_surfaces.is_empty() || !frame.vm_transparent_order.is_empty();
+        let has_viewmodel = !frame.vm_surfaces.is_empty()
+            || !frame.vm_transparent_order.is_empty()
+            || frame.vm_particle_draws.iter().any(|d| d.blend == BlendMode::Opaque);
         let vm_compressed_max = match frame.vm_depth {
             ViewmodelDepth::Compressed { max_depth } => Some(clamped_max_depth(max_depth)),
             ViewmodelDepth::Clear => None,
@@ -488,11 +513,27 @@ impl State {
                 #[cfg(feature = "shader-registry")]
                 shadow_receive,
             );
+            let (od, oi) = self.draw_opaque_particles(&mut pass, frame.scene_color_format, frame.particle_draws);
+            stats.draw_calls += od;
+            stats.instances += oi;
             #[cfg(feature = "sky")]
-            if let Some(sky) = frame.sky {
+            let sky_drawn = if let Some(sky) = frame.sky {
                 self.sky.draw(&mut pass, &self.cache, sky);
-            }
+                true
+            } else {
+                false
+            };
+            #[cfg(not(feature = "sky"))]
+            let sky_drawn = false;
             if !has_decals && has_transparents {
+                if sky_drawn {
+                    // `SkyPass::draw` replaces group 0 with an incompatible layout, invalidating group 2.
+                    pass.set_bind_group(0, &self.view_group, &[]);
+                    #[cfg(feature = "pbr")]
+                    if let Some(group) = shadow_receive {
+                        pass.set_bind_group(2, group, &[]);
+                    }
+                }
                 let (d, i) = self.draw_transparents(
                     gpu,
                     &mut pass,
@@ -558,10 +599,18 @@ impl State {
                 ..Default::default()
             });
             pass.set_bind_group(0, &self.view_group, &[]);
-            #[cfg(all(feature = "shader-registry", feature = "pbr"))]
-            let shadow_receive = receive.as_ref();
-            #[cfg(all(feature = "shader-registry", not(feature = "pbr")))]
+            #[cfg(feature = "pbr")]
+            let shadow_receive = match &receive {
+                Some(group) => {
+                    pass.set_bind_group(2, group, &[]);
+                    Some(group)
+                }
+                None => None,
+            };
+            #[cfg(not(feature = "pbr"))]
             let shadow_receive: Option<&wgpu::BindGroup> = None;
+            #[cfg(not(feature = "shader-registry"))]
+            let _ = shadow_receive;
             let (d, i) = self.draw_transparents(
                 gpu,
                 &mut pass,

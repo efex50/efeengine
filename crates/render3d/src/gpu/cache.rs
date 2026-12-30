@@ -78,12 +78,16 @@ pub struct Residency {
     pub geometries: usize,
     pub textures: usize,
     pub materials: usize,
+    /// Sky cubemaps.
     pub cubemaps: usize,
+    /// Prefiltered IBL cubemaps.
+    pub prefiltered_cubemaps: usize,
     /// Side of one directional cascade shadow map tile, 0 without one.
     pub shadow_map: u32,
     /// Side of one point-light shadow cube face tile, 0 without one.
     pub point_shadow_map: u32,
-    /// Geometry, texture (and active post-target / shader-param) bytes counted against the budget.
+    /// Geometry, texture, sky and prefiltered cubemap (and active post-target / shader-param)
+    /// bytes counted against the budget.
     pub bytes: u64,
     pub pipelines: usize,
     /// Depth targets.
@@ -156,6 +160,10 @@ impl Cache {
             cubemaps: self.cubemaps.len(),
             #[cfg(not(feature = "sky"))]
             cubemaps: 0,
+            #[cfg(feature = "pbr")]
+            prefiltered_cubemaps: self.prefiltered.len(),
+            #[cfg(not(feature = "pbr"))]
+            prefiltered_cubemaps: 0,
             #[cfg(feature = "shader-registry")]
             bytes: self.bytes.saturating_add(self.extra_bytes),
             #[cfg(not(feature = "shader-registry"))]
@@ -222,34 +230,58 @@ impl Cache {
         self.extra_bytes = bytes;
     }
 
-    /// Make room for `needed` more bytes.
+    /// Make room for `needed` more bytes by evicting strictly oldest unused entries across all
+    /// caches (breaking same-frame ties in favor of sky cubemaps, prefiltered cubemaps,
+    /// geometries, then textures).
     fn reserve(&mut self, what: &'static str, needed: u64) -> Result<(), RenderError> {
-        while self.bytes.saturating_add(self.extra_bytes()).saturating_add(needed) > self.budget {
-            // a sky or environment cubemap that is no longer drawn goes first
+        enum Victim {
             #[cfg(feature = "sky")]
-            if let Some((&id, _)) = self.cubemaps.iter().find(|(_, c)| c.used < self.now) {
-                self.bytes -= self.cubemaps.remove(&id).map_or(0, |c| c.bytes);
-                continue;
+            Cubemap(u32),
+            #[cfg(feature = "pbr")]
+            Prefiltered(u32),
+            Geometry(GeometryKey),
+            Texture(TextureKey),
+        }
+        while self.bytes.saturating_add(self.extra_bytes()).saturating_add(needed) > self.budget {
+            let mut best: Option<((u64, u8), Victim)> = None;
+            let mut consider = |used: u64, rank: u8, victim: Victim| {
+                let key = (used, rank);
+                if best.as_ref().is_none_or(|(b, _)| key < *b) {
+                    best = Some((key, victim));
+                }
+            };
+            #[cfg(feature = "sky")]
+            if let Some((&id, c)) = self.cubemaps.iter().filter(|(_, c)| c.used < self.now).min_by_key(|(_, c)| c.used) {
+                consider(c.used, 0, Victim::Cubemap(id));
             }
             #[cfg(feature = "pbr")]
-            if let Some((&id, _)) = self.prefiltered.iter().find(|(_, p)| p.used < self.now) {
-                self.bytes -= self.prefiltered.remove(&id).map_or(0, |p| p.bytes);
-                continue;
+            if let Some((&id, p)) = self.prefiltered.iter().filter(|(_, p)| p.used < self.now).min_by_key(|(_, p)| p.used) {
+                consider(p.used, 1, Victim::Prefiltered(id));
             }
-            let geometry = self.geometries.iter().filter(|(_, g)| g.used < self.now).min_by_key(|(_, g)| g.used);
-            let geometry = geometry.map(|(&k, g)| (g.used, k));
-            let texture = self.textures.iter().filter(|(_, t)| t.used < self.now).min_by_key(|(_, t)| t.used);
-            let texture = texture.map(|(&k, t)| (t.used, k));
-            match (geometry, texture) {
-                (Some((g_used, g)), t) if t.is_none_or(|(t_used, _)| g_used <= t_used) => {
+            if let Some((&k, g)) = self.geometries.iter().filter(|(_, g)| g.used < self.now).min_by_key(|(_, g)| g.used) {
+                consider(g.used, 2, Victim::Geometry(k));
+            }
+            if let Some((&k, t)) = self.textures.iter().filter(|(_, t)| t.used < self.now).min_by_key(|(_, t)| t.used) {
+                consider(t.used, 3, Victim::Texture(k));
+            }
+            match best.map(|(_, v)| v) {
+                #[cfg(feature = "sky")]
+                Some(Victim::Cubemap(id)) => {
+                    self.bytes -= self.cubemaps.remove(&id).map_or(0, |c| c.bytes);
+                }
+                #[cfg(feature = "pbr")]
+                Some(Victim::Prefiltered(id)) => {
+                    self.bytes -= self.prefiltered.remove(&id).map_or(0, |p| p.bytes);
+                }
+                Some(Victim::Geometry(g)) => {
                     self.bytes -= self.geometries.remove(&g).map_or(0, |g| g.bytes);
                 }
-                (_, Some((_, t))) => {
+                Some(Victim::Texture(t)) => {
                     self.bytes -= self.textures.remove(&t).map_or(0, |t| t.bytes);
                     // a bind group would keep the texture's memory alive
                     self.materials.retain(|_, m| !m.textures.contains(&Some(t)));
                 }
-                _ => {
+                None => {
                     return Err(RenderError::Budget {
                         what,
                         needed: self.bytes.saturating_add(self.extra_bytes()).saturating_add(needed),

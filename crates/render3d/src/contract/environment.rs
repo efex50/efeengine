@@ -38,12 +38,15 @@ pub const ENV_PREFILTER_MIPS: u32 = 5;
 pub const ENV_PREFILTER_BYTES: u64 = 6 * 4 * (64 * 64 + 32 * 32 + 16 * 16 + 8 * 8 + 4 * 4);
 
 /// Opt-in image-based lighting for PBR materials. Default is [`EnvironmentLight::Off`], which
-/// preserves flat ambient and sky-average lighting.
+/// preserves flat ambient and sky-average lighting. Any active environment (other than `Off`, or
+/// `FromSky` over `Sky::None`) replaces both the flat `ambient` term and the flat sky-average
+/// metallic reflection.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum EnvironmentLight {
     #[default]
     Off,
-    /// Analytic sky/ground hemisphere IBL with the split-sum BRDF LUT (no cubemap memory).
+    /// Analytic step hemisphere IBL (constant `sky` above the horizon, constant `ground` below;
+    /// diffuse `0.5 + 0.5 * n.y`, horizon-blurred specular) with the split-sum BRDF LUT.
     Hemisphere {
         /// Linear RGB radiance from +Y.
         sky: [f32; 3],
@@ -60,7 +63,8 @@ pub enum EnvironmentLight {
         rotation_y: f32,
     },
     /// Derives IBL from [`FrameSettings::sky`](super::FrameSettings::sky):
-    /// `Sky::None` -> `Off`, `Sky::Gradient` -> `Hemisphere`, `Sky::Cube` -> `Cubemap`
+    /// `Sky::None` -> `Off`, `Sky::Gradient` -> linear vertical gradient sky matching the sky pass
+    /// (`mix(bottom, top, 0.5 + 0.5 * d.y)`, diffuse `0.5 + n.y / 3.0`), `Sky::Cube` -> `Cubemap`
     /// (with the sky's own intensity multiplied by `intensity`).
     FromSky { intensity: f32 },
 }
@@ -355,8 +359,8 @@ pub struct SkyGpu {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 #[bytemuck(crate = "efeengine_core::bytemuck")]
 pub struct EnvGpu {
-    /// `x`: mode (`0` = off, `1` = hemisphere, `2` = cubemap), `y`: intensity, `z`: max mip
-    /// (`4.0`), `w`: `cos(rotation_y)`.
+    /// `x`: mode (`0` = off, `1` = step hemisphere, `2` = cubemap, `3` = gradient sky),
+    /// `y`: intensity, `z`: max mip (`4.0`), `w`: `cos(rotation_y)`.
     pub params: [f32; 4],
     /// `xyz`: hemisphere sky linear RGB, `w`: `sin(rotation_y)`.
     pub sky: [f32; 4],

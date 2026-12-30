@@ -106,9 +106,14 @@ pub fn prefilter_cubemap(cube: &Cubemap) -> PrefilteredCubemap {
     build_mip0(cube, &mut mip0);
     let sh = integrate_sh(&mip0, ENV_PREFILTER_SIZE);
 
+    // Build a box-filtered source mip chain (64 -> 32 -> 16 -> 8 -> 4 -> 2 -> 1) for filtered
+    // importance sampling so small bright lights never miss or spike on rough output mips.
+    let src_mips = build_src_mip_chain(mip0);
+    let mip0 = &src_mips[0];
+
     // Build mips 1..ENV_PREFILTER_MIPS in engine face order (+X, -X, +Y, -Y, +Z, -Z).
     let mut mip_levels: Vec<Vec<[f32; 3]>> = Vec::with_capacity(ENV_PREFILTER_MIPS as usize - 1);
-    let mut samples = [Vec3::ZERO; MAX_PREFILTER_SAMPLES];
+    let mut samples = [(Vec3::ZERO, 0.0f32); MAX_PREFILTER_SAMPLES];
     for mip in 1..ENV_PREFILTER_MIPS {
         let size = ENV_PREFILTER_SIZE >> mip;
         let roughness = mip as f32 / (ENV_PREFILTER_MIPS - 1) as f32;
@@ -128,12 +133,12 @@ pub fn prefilter_cubemap(cube: &Cubemap) -> PrefilteredCubemap {
                     let bitangent = n.cross(tangent);
                     let mut sum = [0.0f32; 3];
                     let mut weight = 0.0f32;
-                    for &h in &samples[..count] {
+                    for &(h, lod) in &samples[..count] {
                         let h_world = tangent * h.x + bitangent * h.y + n * h.z;
                         let l = (2.0 * h.z * h_world - n).normalize_or_zero();
                         let n_l = l.dot(n);
                         if n_l > 0.0 {
-                            let c = sample_linear_cube(&mip0, ENV_PREFILTER_SIZE, l);
+                            let c = sample_cube_lod(&src_mips, lod, l);
                             sum[0] += c[0] * n_l;
                             sum[1] += c[1] * n_l;
                             sum[2] += c[2] * n_l;
@@ -144,7 +149,7 @@ pub fn prefilter_cubemap(cube: &Cubemap) -> PrefilteredCubemap {
                         let inv = 1.0 / weight;
                         [sum[0] * inv, sum[1] * inv, sum[2] * inv]
                     } else {
-                        sample_linear_cube(&mip0, ENV_PREFILTER_SIZE, n)
+                        sample_linear_cube(mip0, ENV_PREFILTER_SIZE, n)
                     };
                     level[face_offset + y as usize * s + x as usize] = color;
                 }
@@ -188,18 +193,78 @@ fn radical_inverse_vdc(bits: u32) -> f32 {
     bits.reverse_bits() as f32 * 2.328_306_4e-10
 }
 
-fn fill_ggx_samples(roughness: f32, out: &mut [Vec3]) {
+fn fill_ggx_samples(roughness: f32, out: &mut [(Vec3, f32)]) {
     let alpha = roughness * roughness;
     let alpha2 = alpha * alpha;
     let inv_count = 1.0 / out.len() as f32;
+    let max_src_mip = ENV_PREFILTER_SIZE.trailing_zeros() as f32;
+    let sa_texel = 4.0 * std::f32::consts::PI / (6.0 * (ENV_PREFILTER_SIZE * ENV_PREFILTER_SIZE) as f32);
     for (i, slot) in out.iter_mut().enumerate() {
         let u1 = i as f32 * inv_count;
         let u2 = radical_inverse_vdc(i as u32);
         let phi = std::f32::consts::TAU * u1;
         let cos_theta = ((1.0 - u2) / (1.0 + (alpha2 - 1.0) * u2)).clamp(0.0, 1.0).sqrt();
         let sin_theta = (1.0 - cos_theta * cos_theta).max(0.0).sqrt();
-        *slot = Vec3::new(phi.cos() * sin_theta, phi.sin() * sin_theta, cos_theta);
+        let h = Vec3::new(phi.cos() * sin_theta, phi.sin() * sin_theta, cos_theta);
+        // With V = N, n_h = v_h = cos_theta, so pdf(l) = D(h) * n_h / (4 * v_h) = D(h) / 4.
+        let cos2 = cos_theta * cos_theta;
+        let sin2 = (1.0 - cos2).max(0.0);
+        let denom = sin2 + cos2 * alpha2;
+        let d = alpha2 / (std::f32::consts::PI * (denom * denom).max(1e-20));
+        let pdf = (d * 0.25).max(1e-6);
+        let sa_sample = inv_count / pdf;
+        let lod = (0.5 * (sa_sample / sa_texel).log2()).clamp(0.0, max_src_mip);
+        *slot = (h, lod);
     }
+}
+
+/// Builds a linear 2x2 box-filtered mip chain (`64 -> 32 -> 16 -> 8 -> 4 -> 2 -> 1`) for filtered
+/// importance sampling.
+fn build_src_mip_chain(mip0: Vec<[f32; 3]>) -> Vec<Vec<[f32; 3]>> {
+    let levels = ENV_PREFILTER_SIZE.trailing_zeros() as usize + 1;
+    let mut mips = Vec::with_capacity(levels);
+    mips.push(mip0);
+    let mut size = ENV_PREFILTER_SIZE as usize;
+    while size > 1 {
+        let next = size / 2;
+        let prev = mips.last().expect("mip chain non-empty");
+        let mut level = vec![[0.0f32; 3]; 6 * next * next];
+        for face in 0..6 {
+            let p_base = face * size * size;
+            let n_base = face * next * next;
+            for y in 0..next {
+                let sy = y * 2;
+                for x in 0..next {
+                    let sx = x * 2;
+                    let c00 = prev[p_base + sy * size + sx];
+                    let c10 = prev[p_base + sy * size + sx + 1];
+                    let c01 = prev[p_base + (sy + 1) * size + sx];
+                    let c11 = prev[p_base + (sy + 1) * size + sx + 1];
+                    level[n_base + y * next + x] = std::array::from_fn(|ch| (c00[ch] + c10[ch] + c01[ch] + c11[ch]) * 0.25);
+                }
+            }
+        }
+        mips.push(level);
+        size = next;
+    }
+    mips
+}
+
+/// Trilinearly samples the CPU source mip chain along `d` at fractional `lod`.
+fn sample_cube_lod(mips: &[Vec<[f32; 3]>], lod: f32, d: Vec3) -> [f32; 3] {
+    let max_m = mips.len() - 1;
+    let clamped = lod.clamp(0.0, max_m as f32);
+    let m0 = clamped.floor() as usize;
+    let m1 = (m0 + 1).min(max_m);
+    let t = clamped - m0 as f32;
+    let s0 = ENV_PREFILTER_SIZE >> m0 as u32;
+    let c0 = sample_linear_cube(&mips[m0], s0, d);
+    if m0 == m1 || t <= 1e-4 {
+        return c0;
+    }
+    let s1 = ENV_PREFILTER_SIZE >> m1 as u32;
+    let c1 = sample_linear_cube(&mips[m1], s1, d);
+    std::array::from_fn(|ch| c0[ch] + (c1[ch] - c0[ch]) * t)
 }
 
 /// Resamples `cube` linearly into the `64x64x6` mip-0 working buffer in engine face order.

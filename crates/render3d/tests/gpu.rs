@@ -22,6 +22,8 @@ mod harness;
 mod ibl;
 #[path = "gpu/images.rs"]
 mod images;
+#[path = "gpu/matrix.rs"]
+mod matrix;
 #[path = "gpu/resources.rs"]
 mod resources;
 #[path = "gpu/rig.rs"]
@@ -32,6 +34,9 @@ mod scene;
 mod shading;
 #[path = "gpu/shadows.rs"]
 mod shadows;
+#[cfg(feature = "shadows")]
+#[path = "gpu/shadows_retain.rs"]
+mod shadows_retain;
 #[path = "gpu/skin.rs"]
 mod skin;
 #[path = "common/skin.rs"]
@@ -182,6 +187,18 @@ gpu_tests!(
     viewmodel::viewmodel_two_windows_and_resize,
     #[cfg(feature = "shader-registry")]
     viewmodel::viewmodel_post_effects_depth_and_custom_material,
+    matrix::transparent_matrix,
+    #[cfg(feature = "shadows")]
+    shadows_retain::shadow_atlases_stay_allocated_across_casterless_view,
+    effects::opaque_particles_draw_with_opaques_before_sky_and_decals_and_force_alpha_one,
+    #[cfg(all(feature = "pbr", feature = "sky"))]
+    ibl::step_hemisphere_and_gradient_sky_models_are_distinct,
+    #[cfg(all(feature = "pbr", feature = "sky"))]
+    ibl::budget_evicts_oldest_asset_before_active_cubemaps,
+    #[cfg(feature = "pbr")]
+    ibl::environment_replaces_flat_ambient_term,
+    #[cfg(feature = "pbr")]
+    ibl::residency_counts_prefiltered_cubemaps,
 );
 
 /// Measurements: in release with `--ignored --nocapture`.

@@ -114,16 +114,31 @@ fn sample_prefiltered_trilinear(data: &[u8], dir: DVec3, roughness: f64, seamles
 }
 
 enum CpuEnv<'a> {
-    Hemisphere { sky: [f32; 3], ground: [f32; 3], intensity: f32 },
-    Cube { prefiltered: &'a PrefilteredCubemap, intensity: f32, rotation_y: f32, seamless: bool },
+    Hemisphere {
+        sky: [f32; 3],
+        ground: [f32; 3],
+        intensity: f32,
+    },
+    #[cfg(feature = "sky")]
+    Gradient {
+        top: [f32; 3],
+        bottom: [f32; 3],
+        intensity: f32,
+    },
+    Cube {
+        prefiltered: &'a PrefilteredCubemap,
+        intensity: f32,
+        rotation_y: f32,
+        seamless: bool,
+    },
 }
 
 /// Independent f64 PBR Neutral + sRGB calculation matching the IBL equations (no direct lights).
+/// Active IBL replaces both the flat ambient diffuse and flat sky-average reflection terms.
 fn shade_ibl(view: &ViewGpu, s: &Surface, lut: &[u8], env: &CpuEnv<'_>) -> [u8; 3] {
     let d3 = |a: [f32; 3]| DVec3::new(f64::from(a[0]), f64::from(a[1]), f64::from(a[2]));
     let eye = DVec3::new(f64::from(view.eye_exposure[0]), f64::from(view.eye_exposure[1]), f64::from(view.eye_exposure[2]));
     let exposure = f64::from(view.eye_exposure[3]);
-    let ambient = DVec3::new(f64::from(view.ambient[0]), f64::from(view.ambient[1]), f64::from(view.ambient[2]));
     let n = s.normal.as_dvec3().normalize();
     let v = (eye - s.world.as_dvec3()).normalize();
     let n_v = n.dot(v).max(1e-4);
@@ -135,11 +150,19 @@ fn shade_ibl(view: &ViewGpu, s: &Surface, lut: &[u8], env: &CpuEnv<'_>) -> [u8; 
     let (diff_irradiance, prefiltered, intensity) = match env {
         CpuEnv::Hemisphere { sky, ground, intensity } => {
             let (sky, ground) = (d3(*sky), d3(*ground));
-            let diff = ground.lerp(sky, 0.5 + n.y / 3.0);
+            let diff = ground.lerp(sky, 0.5 + 0.5 * n.y);
             let band = (roughness * roughness).max(0.03);
             let t = ((r.y + band) / (2.0 * band)).clamp(0.0, 1.0);
             let smooth = t * t * (3.0 - 2.0 * t);
             (diff, ground.lerp(sky, smooth), f64::from(*intensity))
+        }
+        #[cfg(feature = "sky")]
+        CpuEnv::Gradient { top, bottom, intensity } => {
+            let (top, bottom) = (d3(*top), d3(*bottom));
+            let diff = bottom.lerp(top, 0.5 + n.y / 3.0);
+            let k = 0.5 - (roughness * roughness) / 6.0;
+            let spec = bottom.lerp(top, (0.5 + k * r.y).clamp(0.0, 1.0));
+            (diff, spec, f64::from(*intensity))
         }
         CpuEnv::Cube { prefiltered, intensity, rotation_y, seamless } => {
             let (s_y, c_y) = (f64::from(rotation_y.sin()), f64::from(rotation_y.cos()));
@@ -155,7 +178,7 @@ fn shade_ibl(view: &ViewGpu, s: &Surface, lut: &[u8], env: &CpuEnv<'_>) -> [u8; 
     let f_ibl = f0 + (DVec3::splat(1.0 - roughness).max(f0) - f0) * (1.0 - n_v).powi(5);
     let kd = (DVec3::ONE - f_ibl) * (1.0 - metallic);
     let ibl = (kd * base * diff_irradiance + prefiltered * (f0 * scale + DVec3::splat(bias))) * intensity;
-    let color = (ambient * base * (1.0 - metallic) + ibl) * exposure;
+    let color = ibl * exposure;
     let (start, desaturation) = (0.76, 0.15);
     let x = color.min_element();
     let mut mapped = color - if x < 0.08 { x - 6.25 * x * x } else { 0.04 };
@@ -391,7 +414,7 @@ pub fn from_sky_revision_free_missing_and_budget_fallback(device: &Device) {
     let canvas = device.canvas(0, rig.size);
     let mut r = renderer(&canvas);
 
-    // 1. FromSky with Sky::Gradient matches explicit Hemisphere.
+    // 1. FromSky with Sky::Gradient uses the linear vertical gradient model matching `sky.wesl`.
     let (top, bottom) = ([0.1, 0.4, 0.9], [0.7, 0.3, 0.1]);
     rig.scene.settings.sky = Sky::Gradient { top, bottom };
     rig.scene.settings.environment = EnvironmentLight::FromSky { intensity: 1.0 };
@@ -407,7 +430,7 @@ pub fn from_sky_revision_free_missing_and_budget_fallback(device: &Device) {
         1.0,
         0.05,
         &lut,
-        &CpuEnv::Hemisphere { sky: top, ground: bottom, intensity: 1.0 },
+        &CpuEnv::Gradient { top, bottom, intensity: 1.0 },
         "from_sky gradient",
     );
 
@@ -481,4 +504,186 @@ pub fn from_sky_revision_free_missing_and_budget_fallback(device: &Device) {
         let px = canvas.read();
         assert!(px.at(160, 88)[2] > px.at(160, 152)[2], "sky IBL still active alongside shadows");
     }
+}
+
+/// Step hemisphere diffuse/specular and `FromSky(Sky::Gradient)` diffuse/specular are distinct
+/// consistent models; the gradient sky matches `sky.wesl` (`mix(bottom, top, 0.5 + 0.5 * r.y)`).
+#[cfg(feature = "sky")]
+pub fn step_hemisphere_and_gradient_sky_models_are_distinct(device: &Device) {
+    let sky = [0.0, 0.0, 1.0];
+    let ground = [1.0, 0.0, 0.0];
+    let lut = generate_brdf_lut(BRDF_LUT_SIZE);
+
+    // 1. Step hemisphere: matte floor facing +Y gets zero red ground leak; ceiling facing -Y gets zero blue sky leak.
+    // Use base_color 0.5 (below PBR Neutral compression/desaturation) and near-normal incidence so
+    // any red/blue leak comes strictly from diffuse irradiance rather than specular or tone mapping.
+    let matte =
+        MaterialAsset { base_color: [0.5, 0.5, 0.5, 1.0], metallic: 0.0, roughness: 1.0, double_sided: true, ..MaterialAsset::default() };
+    let mut rig = Rig::new(Vec3::new(0.0, 4.0, 0.1), Vec3::ZERO);
+    rig.model(1, crate::scene::quad(), matte.clone(), Vec::new());
+    rig.place(1, Mat4::from_rotation_x(-FRAC_PI_2) * Mat4::from_scale(Vec3::splat(6.0)));
+    rig.scene.settings.ambient = [0.0; 3];
+    rig.scene.settings.environment = EnvironmentLight::Hemisphere { sky, ground, intensity: 1.0 };
+    let (px_floor, _) = rig.render(device);
+    let floor_rgb = px_floor.at(160, 120);
+    assert!(floor_rgb[0] <= 2, "step hemisphere upward floor must not leak red ground: {floor_rgb:?}");
+    assert!(floor_rgb[2] > 160, "step hemisphere upward floor must receive blue sky: {floor_rgb:?}");
+
+    let mut rig_ceil = Rig::new(Vec3::new(0.0, -4.0, 0.1), Vec3::ZERO);
+    rig_ceil.model(1, crate::scene::quad(), matte, Vec::new());
+    rig_ceil.place(1, Mat4::from_rotation_x(FRAC_PI_2) * Mat4::from_scale(Vec3::splat(6.0)));
+    rig_ceil.scene.settings.ambient = [0.0; 3];
+    rig_ceil.scene.settings.environment = EnvironmentLight::Hemisphere { sky, ground, intensity: 1.0 };
+    let (px_ceil, _) = rig_ceil.render(device);
+    let ceil_rgb = px_ceil.at(160, 120);
+    assert!(ceil_rgb[2] <= 2, "step hemisphere downward ceiling must not leak blue sky: {ceil_rgb:?}");
+    assert!(ceil_rgb[0] > 160, "step hemisphere downward ceiling must receive red ground: {ceil_rgb:?}");
+
+    // 2. FromSky(Sky::Gradient): smooth metallic sphere reflecting r.y ~= 0.03 matches linear gradient (~51.5% top), not step (~100% top).
+    let mut rig_sph = Rig::new(Vec3::new(0.0, 0.0, 4.0), Vec3::ZERO);
+    let smooth_metal = MaterialAsset { base_color: [1.0, 1.0, 1.0, 1.0], metallic: 1.0, roughness: 0.05, ..MaterialAsset::default() };
+    rig_sph.model(1, fixtures::sphere(64, 32), smooth_metal, Vec::new());
+    rig_sph.place(1, Mat4::from_scale(Vec3::splat(2.0)));
+    rig_sph.scene.settings.ambient = [0.0; 3];
+    rig_sph.scene.settings.sky = Sky::Gradient { top: sky, bottom: ground };
+    rig_sph.scene.settings.environment = EnvironmentLight::FromSky { intensity: 1.0 };
+    let (px_grad, view_grad) = rig_sph.render(device);
+    let mut hit = None;
+    for y in 0..rig_sph.size.1 {
+        let Some((world, normal)) = hit_sphere(&rig_sph, (160, y), Vec3::ZERO, 1.0) else { continue };
+        let v = (Vec3::new(0.0, 0.0, 4.0) - world).normalize();
+        let r = (-v) - normal * (2.0 * normal.dot(-v));
+        if (0.028..=0.05).contains(&r.y) {
+            hit = Some(((160u32, y), r.y));
+            break;
+        }
+    }
+    let ((hx, hy), ry) = hit.expect("found sphere pixel near r.y = 0.03");
+    let got = px_grad.at(hx, hy);
+    assert!(got[0] > 100 && got[2] > 100, "gradient sky reflection near r.y={ry:.3} must stay smooth (both red and blue present): {got:?}");
+
+    // Compare full gradient sphere diffuse and specular against the linear gradient model.
+    let grad_diff = MaterialAsset { base_color: [1.0, 1.0, 1.0, 1.0], metallic: 0.0, roughness: 0.8, ..MaterialAsset::default() };
+    rig_sph.model(1, fixtures::sphere(64, 32), grad_diff, Vec::new());
+    let (px_gd, view_gd) = rig_sph.render(device);
+    let mut diff_g = Difference::default();
+    let _ = view_grad;
+    for dy in [-36i32, -24, -12, 0, 12, 24, 36] {
+        let y = (120 + dy) as u32;
+        let Some((world, normal)) = hit_sphere(&rig_sph, (160, y), Vec3::ZERO, 1.0) else { continue };
+        let v = (Vec3::new(0.0, 0.0, 4.0) - world).normalize();
+        let n_v = f64::from(normal.dot(v).max(1e-4));
+        let r = (-v) - normal * (2.0 * normal.dot(-v));
+        let d_t = 0.5 + f64::from(normal.y) / 3.0;
+        let diff_irr = DVec3::new(1.0 - d_t, 0.0, d_t);
+        let k = 0.5 - (0.8f64 * 0.8) / 6.0;
+        let s_t = (0.5 + k * f64::from(r.y)).clamp(0.0, 1.0);
+        let spec_irr = DVec3::new(1.0 - s_t, 0.0, s_t);
+        let (sc, bi) = sample_lut(&lut, n_v, 0.8);
+        let f_ibl = 0.04 + (0.2 - 0.04) * (1.0 - n_v).powi(5);
+        let lin = (1.0 - f_ibl) * diff_irr + spec_irr * (0.04 * sc + bi);
+        let mapped = lin * f64::from(view_gd.uniform.eye_exposure[3]);
+        let x = mapped.min_element();
+        let out = mapped - if x < 0.08 { x - 6.25 * x * x } else { 0.04 };
+        diff_g.add(px_gd.at(160, y), encode(out));
+    }
+    diff_g.check("from_sky gradient diffuse matches linear gradient model");
+}
+
+/// Under a tight `max_gpu_bytes`, `Cache::reserve` evicts genuinely old unused assets before
+/// evicting active sky or prefiltered IBL cubemaps touched on the previous frame.
+#[cfg(feature = "sky")]
+pub fn budget_evicts_oldest_asset_before_active_cubemaps(device: &Device) {
+    let mut rig = Rig::new(Vec3::new(0.0, 0.0, 6.0), Vec3::ZERO);
+    let mat = MaterialAsset { base_color: [0.8, 0.8, 0.8, 1.0], metallic: 1.0, roughness: 0.2, ..MaterialAsset::default() };
+    let mesh_bytes = |g: &efeengine_render3d::contract::Geometry| {
+        g.vertices.len() as u64 * size_of::<efeengine_render3d::contract::Vertex>() as u64 + g.indices.len() as u64 * 4
+    };
+    let g_a = fixtures::sphere(32, 16);
+    let g_b = fixtures::sphere(24, 12);
+    let g_c = fixtures::sphere(28, 14);
+    let (bytes_a, bytes_b, bytes_c) = (mesh_bytes(&g_a), mesh_bytes(&g_b), mesh_bytes(&g_c));
+    rig.model(1, g_a, mat.clone(), Vec::new());
+    rig.model(2, g_b, mat.clone(), Vec::new());
+    rig.model(3, g_c, mat, Vec::new());
+    let cube = Cubemap::from_faces(std::array::from_fn(|_| Image::solid(8, 8, [60, 120, 220, 255]))).unwrap();
+    let sky_bytes = cube.bytes();
+    insert_cubemap(&mut rig, 1, 1, cube);
+
+    let canvas = device.canvas(0, rig.size);
+    let mut r = renderer(&canvas);
+
+    // Frame 1: draw only mesh A (used = 1).
+    rig.scene.settings.sky = Sky::None;
+    rig.scene.settings.environment = EnvironmentLight::Off;
+    rig.place(1, Mat4::IDENTITY);
+    let _ = rig.draw(&mut r, &canvas);
+
+    // Frame 2: drop mesh A, draw mesh B + Sky::Cube + EnvironmentLight::Cubemap (all used = 2).
+    rig.meshes.clear();
+    rig.place(2, Mat4::IDENTITY);
+    rig.scene.settings.sky = Sky::Cube { cubemap: CubemapHandle { id: 1 }, intensity: 1.0 };
+    rig.scene.settings.environment = EnvironmentLight::Cubemap { cubemap: CubemapHandle { id: 1 }, intensity: 1.0, rotation_y: 0.0 };
+    let _ = rig.draw(&mut r, &canvas);
+    assert_eq!(r.residency().geometries, 2);
+
+    // Frame 3: budget fits B + C + sky + prefiltered, NOT A + B + C + sky + prefiltered.
+    // Adding C must evict old mesh A (used = 1), NOT the active cubemaps (used = 2).
+    rig.scene.settings.max_gpu_bytes = bytes_b + bytes_c + sky_bytes + ENV_PREFILTER_BYTES;
+    rig.place(3, Mat4::from_translation(Vec3::new(2.0, 0.0, 0.0)));
+    let _ = rig.draw(&mut r, &canvas);
+    let stats = r.diagnostics().stats(0).unwrap();
+    assert!(
+        stats.uploaded_bytes < ENV_PREFILTER_BYTES,
+        "active prefiltered cubemap must not be evicted and re-uploaded before frame-1 mesh A (uploaded={})",
+        stats.uploaded_bytes
+    );
+    assert_eq!(r.residency().geometries, 2, "frame-1 mesh A should be evicted leaving B and C");
+    let _ = bytes_a;
+}
+
+/// Any active `EnvironmentLight` replaces the flat `ambient` term for dielectrics instead of
+/// adding ambient on top of IBL irradiance.
+pub fn environment_replaces_flat_ambient_term(device: &Device) {
+    let mut rig = Rig::new(Vec3::new(0.0, 0.0, 4.0), Vec3::ZERO);
+    let matte = MaterialAsset { base_color: [1.0, 1.0, 1.0, 1.0], metallic: 0.0, roughness: 0.9, ..MaterialAsset::default() };
+    rig.model(1, crate::scene::quad(), matte, Vec::new());
+    rig.place(1, Mat4::from_scale(Vec3::splat(4.0)));
+    rig.scene.settings.ambient = [0.5, 0.5, 0.5];
+    rig.scene.settings.exposure = 1.0;
+
+    // Intensity 0 environment must produce pure black even with large flat ambient.
+    rig.scene.settings.environment = EnvironmentLight::Hemisphere { sky: [0.0; 3], ground: [0.0; 3], intensity: 0.0 };
+    let (px0, _) = rig.render(device);
+    assert_near(px0.at(160, 120), [0, 0, 0], 1, "active zero-intensity environment replaces flat ambient");
+
+    // Uniform 0.5 environment must produce ~0.5 linear irradiance, not ambient (0.5) + IBL (0.5) = 1.0.
+    rig.scene.settings.environment = EnvironmentLight::Hemisphere { sky: [0.5; 3], ground: [0.5; 3], intensity: 1.0 };
+    let (px_half, view_half) = rig.render(device);
+    let lut = generate_brdf_lut(BRDF_LUT_SIZE);
+    let want = shade_ibl(
+        &view_half.uniform,
+        &Surface { base: [1.0; 3], metallic: 0.0, roughness: 0.9, normal: Vec3::Z, world: Vec3::ZERO },
+        &lut,
+        &CpuEnv::Hemisphere { sky: [0.5; 3], ground: [0.5; 3], intensity: 1.0 },
+    );
+    assert_near(px_half.at(160, 120), want, 3, "uniform hemisphere replaces flat ambient");
+}
+
+/// `Residency` reports prefiltered IBL cubemaps when `EnvironmentLight::Cubemap` is active with `Sky::None`.
+pub fn residency_counts_prefiltered_cubemaps(device: &Device) {
+    let mut rig = Rig::new(Vec3::new(0.0, 0.0, 4.0), Vec3::ZERO);
+    let metal = MaterialAsset { base_color: [1.0; 4], metallic: 1.0, roughness: 0.3, ..MaterialAsset::default() };
+    rig.model(1, fixtures::sphere(16, 8), metal, Vec::new());
+    rig.place(1, Mat4::IDENTITY);
+    insert_cubemap(&mut rig, 1, 1, six_color_cube());
+    rig.scene.settings.sky = Sky::None;
+    rig.scene.settings.environment = EnvironmentLight::Cubemap { cubemap: CubemapHandle { id: 1 }, intensity: 1.0, rotation_y: 0.0 };
+    let canvas = device.canvas(0, rig.size);
+    let mut r = renderer(&canvas);
+    let _ = rig.draw(&mut r, &canvas);
+    let res = r.residency();
+    assert!(res.bytes >= ENV_PREFILTER_BYTES);
+    assert_eq!(res.cubemaps, 0, "Sky::None holds no sky cubemap: {res:?}");
+    assert_eq!(res.prefiltered_cubemaps, 1, "Residency must count prefiltered IBL cubemaps: {res:?}");
 }

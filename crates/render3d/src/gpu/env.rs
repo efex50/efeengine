@@ -6,7 +6,16 @@ use efeengine_core::bytemuck;
 use efeengine_core::wgpu::{self, util::DeviceExt};
 
 use super::cache::Cache;
-use crate::contract::{AssetSnapshot, BRDF_LUT_SIZE, ENV_PREFILTER_MIPS, EnvGpu, EnvironmentLight, Sky};
+use crate::contract::{AssetSnapshot, BRDF_LUT_SIZE, CubemapHandle, ENV_PREFILTER_MIPS, EnvGpu, EnvironmentLight, Sky};
+
+/// Internal resolved environment distinguishing step hemisphere (`params.x = 1.0`) from the
+/// linear gradient sky matching `sky.wesl` (`params.x = 3.0`).
+enum ResolvedEnv {
+    Off,
+    Hemisphere { sky: [f32; 3], ground: [f32; 3], intensity: f32 },
+    Gradient { top: [f32; 3], bottom: [f32; 3], intensity: f32 },
+    Cubemap { cubemap: CubemapHandle, intensity: f32, rotation_y: f32 },
+}
 use crate::prepare::ibl::generate_brdf_lut;
 
 pub(super) struct Env {
@@ -53,27 +62,29 @@ impl Env {
     }
 
     /// Resolves `FromSky` using the active sky when the `sky` feature is enabled.
-    fn resolve(env: EnvironmentLight, sky: Sky) -> (EnvironmentLight, bool) {
+    fn resolve(env: EnvironmentLight, sky: Sky) -> (ResolvedEnv, bool) {
         match env {
+            EnvironmentLight::Off => (ResolvedEnv::Off, false),
+            EnvironmentLight::Hemisphere { sky, ground, intensity } => (ResolvedEnv::Hemisphere { sky, ground, intensity }, false),
+            EnvironmentLight::Cubemap { cubemap, intensity, rotation_y } => {
+                (ResolvedEnv::Cubemap { cubemap, intensity, rotation_y }, false)
+            }
             EnvironmentLight::FromSky { intensity } => {
                 #[cfg(feature = "sky")]
                 let resolved = match sky {
-                    Sky::None => EnvironmentLight::Off,
-                    Sky::Gradient { top, bottom } => EnvironmentLight::Hemisphere { sky: top, ground: bottom, intensity },
-                    Sky::Cube { cubemap, intensity: sky_i } => EnvironmentLight::Cubemap {
-                        cubemap,
-                        intensity: sanitize_non_neg(sky_i) * sanitize_non_neg(intensity),
-                        rotation_y: 0.0,
-                    },
+                    Sky::None => ResolvedEnv::Off,
+                    Sky::Gradient { top, bottom } => ResolvedEnv::Gradient { top, bottom, intensity },
+                    Sky::Cube { cubemap, intensity: sky_i } => {
+                        ResolvedEnv::Cubemap { cubemap, intensity: sanitize_non_neg(sky_i) * sanitize_non_neg(intensity), rotation_y: 0.0 }
+                    }
                 };
                 #[cfg(not(feature = "sky"))]
                 let resolved = {
                     let _ = (sky, intensity);
-                    EnvironmentLight::Off
+                    ResolvedEnv::Off
                 };
                 (resolved, true)
             }
-            other => (other, false),
         }
     }
 
@@ -96,19 +107,30 @@ impl Env {
         self.uploaded = 0;
         let (resolved, from_sky) = Self::resolve(env, sky);
         match resolved {
-            EnvironmentLight::Off => (false, self.prepare_off(device, queue, need_group2_if_off)),
-            EnvironmentLight::Hemisphere { sky, ground, intensity } => {
+            ResolvedEnv::Off => (false, self.prepare_off(device, queue, need_group2_if_off)),
+            ResolvedEnv::Hemisphere { sky, ground, intensity } => {
                 let mut changed = self.ensure_brdf_lut(device, queue);
                 changed |= self.ensure_dummy_cube(device, queue);
                 if self.bound_cube.take().is_some() || !self.bound_lut {
                     changed = true;
                 }
                 self.bound_lut = true;
-                let uniform = hemisphere_uniform(sky, ground, intensity);
+                let uniform = analytic_uniform(1.0, sky, ground, intensity);
                 self.write_uniform(queue, uniform);
                 (true, changed)
             }
-            EnvironmentLight::Cubemap { cubemap, intensity, rotation_y } => {
+            ResolvedEnv::Gradient { top, bottom, intensity } => {
+                let mut changed = self.ensure_brdf_lut(device, queue);
+                changed |= self.ensure_dummy_cube(device, queue);
+                if self.bound_cube.take().is_some() || !self.bound_lut {
+                    changed = true;
+                }
+                self.bound_lut = true;
+                let uniform = analytic_uniform(3.0, top, bottom, intensity);
+                self.write_uniform(queue, uniform);
+                (true, changed)
+            }
+            ResolvedEnv::Cubemap { cubemap, intensity, rotation_y } => {
                 let Some(published) = assets.cubemaps.get(&cubemap.id) else {
                     if !from_sky || cfg!(not(feature = "sky")) {
                         *missing += 1;
@@ -144,13 +166,12 @@ impl Env {
                         }
                         self.bound_cube = None;
                         self.bound_lut = true;
-                        let uniform = hemisphere_uniform(published.average, published.average, intensity);
+                        let uniform = analytic_uniform(1.0, published.average, published.average, intensity);
                         self.write_uniform(queue, uniform);
                         (true, changed)
                     }
                 }
             }
-            EnvironmentLight::FromSky { .. } => unreachable!("resolved above"),
         }
     }
 
@@ -259,11 +280,11 @@ impl Env {
     }
 }
 
-fn hemisphere_uniform(sky: [f32; 3], ground: [f32; 3], intensity: f32) -> EnvGpu {
+fn analytic_uniform(mode: f32, sky: [f32; 3], ground: [f32; 3], intensity: f32) -> EnvGpu {
     let s = sanitize_color(sky);
     let g = sanitize_color(ground);
     EnvGpu {
-        params: [1.0, sanitize_non_neg(intensity), (ENV_PREFILTER_MIPS - 1) as f32, 1.0],
+        params: [mode, sanitize_non_neg(intensity), (ENV_PREFILTER_MIPS - 1) as f32, 1.0],
         sky: [s[0], s[1], s[2], 0.0],
         ground: [g[0], g[1], g[2], 0.0],
         sh: [[0.0; 4]; 9],

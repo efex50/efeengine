@@ -16,15 +16,39 @@ const SINGULAR: f32 = 1e-6;
 /// Bounding radius of the unit decal cube `[-0.5, 0.5]^3`.
 const UNIT_BOX_RADIUS: f32 = 0.866_025_4;
 
+/// Metadata for one `BlendMode::Alpha` emitter awaiting global per-view sorting.
+struct AlphaEmitterMeta {
+    material: MaterialKey,
+    world_space: bool,
+    world_xform: Mat4,
+    mode_f: f32,
+    slice_start: usize,
+    slice_len: usize,
+}
+
 /// Reusable scratch buffers for particle sorting and interleaving.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(super) struct EffectsScratch {
     pub(super) transparent_depths: Vec<f32>,
     pub(super) vm_transparent_depths: Vec<f32>,
-    /// `(view_depth, index_in_emitter_slice)` for sorting alpha particles back-to-front.
-    sorted_particles: Vec<(f32, usize)>,
+    /// `(view_depth, emitter_index, particle_index)` for global alpha sorting across a view.
+    alpha_particles: Vec<(f32, u32, u32)>,
+    /// Resolved metadata for each alpha emitter indexed by `emitter_index`.
+    alpha_emitters: Vec<AlphaEmitterMeta>,
     /// Scratch indices into `particle_draws` sorted by descending `sort_depth`.
     particle_order: Vec<u32>,
+}
+
+impl std::fmt::Debug for EffectsScratch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EffectsScratch")
+            .field("transparent_depths", &self.transparent_depths.len())
+            .field("vm_transparent_depths", &self.vm_transparent_depths.len())
+            .field("alpha_particles", &self.alpha_particles.len())
+            .field("alpha_emitters", &self.alpha_emitters.len())
+            .field("particle_order", &self.particle_order.len())
+            .finish()
+    }
 }
 
 fn has_entity(list: &[Entity], entity: Entity) -> bool {
@@ -115,8 +139,9 @@ pub(super) fn prepare_decals(
     })
 }
 
-/// Build GPU particle instances and draw runs for one layer (sorting alpha particles back-to-front
-/// and splitting runs around transparent mesh depths when needed; additive emitters skip sorting).
+/// Build GPU particle instances and draw runs for one layer (sorting alpha particles globally
+/// across all emitters of the view and splitting runs on material changes or transparent mesh
+/// depths; additive and opaque emitters skip per-particle sorting).
 ///
 /// Appends into `out_instances` (caller clears once per frame) and replaces `out_draws`.
 #[allow(clippy::too_many_arguments)]
@@ -131,6 +156,8 @@ pub(super) fn prepare_particles(
     stats: &mut Render3DStats,
 ) {
     out_draws.clear();
+    scratch.alpha_particles.clear();
+    scratch.alpha_emitters.clear();
     if scene.particle_emitters.is_empty() || scene.particle_pool.is_empty() || *remaining == 0 {
         return;
     }
@@ -186,66 +213,28 @@ pub(super) fn prepare_particles(
         };
 
         if emitter.blend == BlendMode::Alpha {
-            scratch.sorted_particles.clear();
-            scratch.sorted_particles.reserve(slice.len().saturating_sub(scratch.sorted_particles.capacity()));
+            let em_idx = scratch.alpha_emitters.len() as u32;
+            let mut accepted = 0usize;
             for (idx, snap) in slice.iter().enumerate() {
+                if *remaining == 0 {
+                    break;
+                }
                 let w = to_world(snap.pos);
                 if w.is_finite() {
-                    scratch.sorted_particles.push((view_depth(w), idx));
+                    scratch.alpha_particles.push((view_depth(w), em_idx, idx as u32));
+                    accepted += 1;
+                    *remaining -= 1;
                 }
             }
-            if scratch.sorted_particles.is_empty() {
-                continue;
-            }
-            scratch.sorted_particles.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-            let base = out_instances.len() as u32;
-            for &(_, idx) in &scratch.sorted_particles {
-                let snap = slice[idx];
-                let w = to_world(snap.pos);
-                out_instances.push(ParticleInstanceGpu {
-                    pos_size: [w.x, w.y, w.z, snap.size],
-                    color: snap.color,
-                    rot_mode: [snap.roll, mode_f, 0.0, 0.0],
-                });
-            }
-            let total = scratch.sorted_particles.len();
-            *remaining -= total;
-            if mesh_depths.is_empty() {
-                out_draws.push(PreparedParticleDraw {
+            if accepted > 0 {
+                scratch.alpha_emitters.push(AlphaEmitterMeta {
                     material,
-                    blend: emitter.blend,
-                    first_instance: base,
-                    instance_count: total as u32,
-                    sort_depth: scratch.sorted_particles[0].0,
+                    world_space: emitter.world_space,
+                    world_xform,
+                    mode_f,
+                    slice_start: start,
+                    slice_len: slice.len(),
                 });
-            } else {
-                // Split into contiguous runs at transparent mesh depths (both slices are descending).
-                let mut cursor = 0usize;
-                for &md in mesh_depths {
-                    if cursor >= total {
-                        break;
-                    }
-                    let split = cursor + scratch.sorted_particles[cursor..].partition_point(|&(d, _)| d > md);
-                    if split > cursor {
-                        out_draws.push(PreparedParticleDraw {
-                            material,
-                            blend: emitter.blend,
-                            first_instance: base + cursor as u32,
-                            instance_count: (split - cursor) as u32,
-                            sort_depth: scratch.sorted_particles[cursor].0,
-                        });
-                        cursor = split;
-                    }
-                }
-                if cursor < total {
-                    out_draws.push(PreparedParticleDraw {
-                        material,
-                        blend: emitter.blend,
-                        first_instance: base + cursor as u32,
-                        instance_count: (total - cursor) as u32,
-                        sort_depth: scratch.sorted_particles[cursor].0,
-                    });
-                }
             }
         } else {
             // Additive/opaque emitters skip per-particle depth sorting.
@@ -278,9 +267,45 @@ pub(super) fn prepare_particles(
             });
         }
     }
+
+    if !scratch.alpha_particles.is_empty() {
+        scratch.alpha_particles.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)).then_with(|| a.2.cmp(&b.2)));
+        let mut mesh_cursor = 0usize;
+        let mut active_run: Option<(MaterialKey, usize)> = None;
+        for &(depth, em_idx, p_idx) in &scratch.alpha_particles {
+            while mesh_cursor < mesh_depths.len() && depth <= mesh_depths[mesh_cursor] {
+                mesh_cursor += 1;
+            }
+            let meta = &scratch.alpha_emitters[em_idx as usize];
+            debug_assert!((p_idx as usize) < meta.slice_len);
+            let snap = scene.particle_pool[meta.slice_start + p_idx as usize];
+            let v = Vec3::from_array(snap.pos);
+            let w = if meta.world_space { v } else { meta.world_xform.transform_point3(v) };
+            let first_instance = out_instances.len() as u32;
+            out_instances.push(ParticleInstanceGpu {
+                pos_size: [w.x, w.y, w.z, snap.size],
+                color: snap.color,
+                rot_mode: [snap.roll, meta.mode_f, 0.0, 0.0],
+            });
+            if active_run == Some((meta.material, mesh_cursor))
+                && let Some(prev) = out_draws.last_mut()
+            {
+                prev.instance_count += 1;
+            } else {
+                out_draws.push(PreparedParticleDraw {
+                    material: meta.material,
+                    blend: BlendMode::Alpha,
+                    first_instance,
+                    instance_count: 1,
+                    sort_depth: depth,
+                });
+                active_run = Some((meta.material, mesh_cursor));
+            }
+        }
+    }
 }
 
-/// Merge transparent mesh batches and particle draw runs in descending view-depth order.
+/// Merge transparent mesh batches and non-opaque particle draw runs in descending view-depth order.
 /// Ties place meshes before particles and preserve original order within each list.
 pub(super) fn interleave_transparents(
     scratch: &mut EffectsScratch,
@@ -291,7 +316,13 @@ pub(super) fn interleave_transparents(
     out_order.clear();
     let mesh_depths = if layer_viewmodel { &scratch.vm_transparent_depths } else { &scratch.transparent_depths };
     let m_len = mesh_depths.len();
-    let p_len = particle_draws.len();
+    scratch.particle_order.clear();
+    for (i, draw) in particle_draws.iter().enumerate() {
+        if draw.blend != BlendMode::Opaque {
+            scratch.particle_order.push(i as u32);
+        }
+    }
+    let p_len = scratch.particle_order.len();
     if m_len == 0 && p_len == 0 {
         return;
     }
@@ -299,20 +330,13 @@ pub(super) fn interleave_transparents(
         out_order.extend((0..m_len as u32).map(TransparentDraw::Mesh));
         return;
     }
-    if m_len == 0 {
-        scratch.particle_order.clear();
-        scratch.particle_order.extend(0..p_len as u32);
-        scratch.particle_order.sort_unstable_by(|&a, &b| {
-            particle_draws[b as usize].sort_depth.total_cmp(&particle_draws[a as usize].sort_depth).then_with(|| a.cmp(&b))
-        });
-        out_order.extend(scratch.particle_order.iter().copied().map(TransparentDraw::Particle));
-        return;
-    }
-    scratch.particle_order.clear();
-    scratch.particle_order.extend(0..p_len as u32);
     scratch.particle_order.sort_unstable_by(|&a, &b| {
         particle_draws[b as usize].sort_depth.total_cmp(&particle_draws[a as usize].sort_depth).then_with(|| a.cmp(&b))
     });
+    if m_len == 0 {
+        out_order.extend(scratch.particle_order.iter().copied().map(TransparentDraw::Particle));
+        return;
+    }
     let (mut mi, mut pi) = (0usize, 0usize);
     while mi < m_len && pi < p_len {
         let p_idx = scratch.particle_order[pi];

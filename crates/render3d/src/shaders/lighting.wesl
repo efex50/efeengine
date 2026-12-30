@@ -19,7 +19,7 @@ fn safe_normalize(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
 
 // Radiance leaving towards the eye, before exposure. The directional light in slot `shadowed` is
 // scaled by `visibility`; up to four point lights in `point_slots` are scaled by `point_vis`.
-// When `use_ibl` is true, `ibl` replaces the flat sky-average reflection term.
+// When `use_ibl` is true, `ibl` replaces both the flat ambient diffuse and flat sky-average reflection terms.
 fn lighting(
     base: vec3<f32>,
     metallic: f32,
@@ -39,10 +39,11 @@ fn lighting(
     let alpha2 = alpha * alpha;
     let f0 = mix(vec3<f32>(DIELECTRIC_F0), base, metallic);
     let diffuse = base * (1.0 - metallic);
-    var color = view.ambient.rgb * diffuse;
+    var color = vec3<f32>(0.0);
     if (use_ibl) {
-        color += ibl;
+        color = ibl;
     } else {
+        color = view.ambient.rgb * diffuse;
         // Metals have no diffuse term: they reflect the sky's mean colour, or the ambient radiance
         // where there is no sky.
         let surroundings = select(view.ambient.rgb, view.sky.rgb, view.sky.w > 0.5);

@@ -596,3 +596,117 @@ fn viewmodel_particles_and_transparents_are_isolated_and_capped() {
     assert_eq!(view.stats.draw_calls, 4);
     assert!(view.particle_instances.len() <= MAX_PARTICLES_PER_FRAME);
 }
+
+#[test]
+fn overlapping_alpha_particle_emitters_sort_globally() {
+    use efeengine_render3d::contract::{BillboardMode, BlendMode, ExtractedEmitter, MaterialAsset, ParticleSnapshot, PublishedMaterial};
+    use std::sync::Arc;
+
+    let mut scene = scene();
+    let mut world = efeengine_core::hecs::World::new();
+    let e_a = world.spawn(());
+    let e_b = world.spawn(());
+    for id in [1u32, 2] {
+        let mat = MaterialAsset { unlit: true, blend: BlendMode::Alpha, ..Default::default() };
+        Arc::make_mut(&mut scene.assets)
+            .materials
+            .insert(id, Arc::new(PublishedMaterial { revision: 1, material: mat, images: Vec::new() }));
+    }
+    // Eye is at z = 8 looking toward origin (-Z).
+    // Emitter A (material 1) has particles at depths 20.0 (z = -12.0) and 2.0 (z = 6.0).
+    // Emitter B (material 2) has a particle at depth 10.0 (z = -2.0).
+    scene.particle_pool = vec![
+        ParticleSnapshot { pos: [0.0, 0.0, -12.0], size: 1.0, color: [1.0, 0.0, 0.0, 0.5], roll: 0.0 },
+        ParticleSnapshot { pos: [0.0, 0.0, 6.0], size: 1.0, color: [1.0, 0.0, 0.0, 0.5], roll: 0.0 },
+        ParticleSnapshot { pos: [0.0, 0.0, -2.0], size: 1.0, color: [0.0, 0.0, 1.0, 0.5], roll: 0.0 },
+    ];
+    scene.particle_emitters = vec![
+        ExtractedEmitter {
+            entity: e_a,
+            first: 0,
+            count: 2,
+            material: 1,
+            blend: BlendMode::Alpha,
+            billboard: BillboardMode::Spherical,
+            world: Mat4::IDENTITY.to_cols_array_2d(),
+            world_space: true,
+        },
+        ExtractedEmitter {
+            entity: e_b,
+            first: 2,
+            count: 1,
+            material: 2,
+            blend: BlendMode::Alpha,
+            billboard: BillboardMode::Spherical,
+            world: Mat4::IDENTITY.to_cols_array_2d(),
+            world_space: true,
+        },
+    ];
+    let view = prepare(&[], &scene);
+    let ordered_materials_and_z: Vec<(u32, f32)> = view
+        .transparent_order
+        .iter()
+        .map(|item| match *item {
+            TransparentDraw::Particle(i) => {
+                let d = view.particle_draws[i as usize];
+                assert_eq!(d.instance_count, 1, "each interleaved run holds one particle");
+                (d.material.owner, view.particle_instances[d.first_instance as usize].pos_size[2])
+            }
+            other @ TransparentDraw::Mesh(_) => panic!("unexpected draw item {other:?}"),
+        })
+        .collect();
+    assert_eq!(ordered_materials_and_z, vec![(1, -12.0), (2, -2.0), (1, 6.0)]);
+}
+
+#[cfg(feature = "pbr")]
+#[test]
+fn prefilter_cubemap_filters_small_bright_light_without_fireflies() {
+    use efeengine_core::render::Image;
+    use efeengine_render3d::contract::{Cubemap, ENV_PREFILTER_BYTES, ENV_PREFILTER_SIZE};
+    use efeengine_render3d::prepare::ibl::prefilter_cubemap;
+
+    // 64x64 black cubemap with a single 2x2 white sun disc near the center of +X.
+    let size = ENV_PREFILTER_SIZE;
+    let faces = std::array::from_fn(|face| {
+        let mut rgba = vec![0u8; (size * size * 4) as usize];
+        if face == 0 {
+            for y in 31..33 {
+                for x in 31..33 {
+                    let p = ((y * size + x) * 4) as usize;
+                    rgba[p..p + 4].copy_from_slice(&[255, 255, 255, 255]);
+                }
+            }
+        }
+        Image::new(size, size, rgba).unwrap()
+    });
+    let cube = Cubemap::from_faces(faces).unwrap();
+    let t0 = std::time::Instant::now();
+    let built = prefilter_cubemap(&cube);
+    let elapsed = t0.elapsed();
+    eprintln!("prefilter_cubemap(64x64) took {elapsed:?}");
+
+    // Read mip 3 (8x8, roughness = 0.75) of layer 0 (+X).
+    let layer_bytes = (ENV_PREFILTER_BYTES / 6) as usize;
+    let mut mip3_offset = 0usize;
+    for m in 0..3 {
+        let ms = (ENV_PREFILTER_SIZE >> m) as usize;
+        mip3_offset += ms * ms * 4;
+    }
+    let _ = layer_bytes;
+    let mut zeros = 0usize;
+    let mut max_v = 0u8;
+    let mut sum = 0u32;
+    for i in 0..64 {
+        let p = mip3_offset + i * 4;
+        let r = built.data[p];
+        if r == 0 {
+            zeros += 1;
+        }
+        max_v = max_v.max(r);
+        sum += u32::from(r);
+    }
+    // With filtered importance sampling, the broad roughness=0.75 lobe sees the sun smoothly
+    // across the entire +X face without missing most texels or spiking into fireflies.
+    assert!(zeros == 0, "mip 3 +X face must not miss the 2x2 sun disc on texels: zeros={zeros}, max={max_v}, sum={sum}");
+    assert!(max_v < 120, "mip 3 +X face must not produce bright firefly spikes: zeros={zeros}, max={max_v}, sum={sum}");
+}
