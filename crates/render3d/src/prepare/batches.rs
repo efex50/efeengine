@@ -163,6 +163,10 @@ pub(super) struct Records {
     seen: List,
     /// Alpha and additive parts seen by the camera, sorted back-to-front.
     transparent: TransparentList,
+    /// Opaque and alpha-masked viewmodel parts seen by the viewmodel frustum.
+    vm_seen: List,
+    /// Alpha and additive viewmodel parts seen by the viewmodel frustum, sorted back-to-front.
+    vm_transparent: TransparentList,
     /// What each directional cascade sees.
     #[cfg(feature = "shadows")]
     dir_casters: [List; MAX_CASCADES],
@@ -179,6 +183,8 @@ impl Default for Records {
         Self {
             seen: List::default(),
             transparent: TransparentList::default(),
+            vm_seen: List::default(),
+            vm_transparent: TransparentList::default(),
             dir_casters: std::array::from_fn(|_| List::default()),
             point_casters: std::array::from_fn(|_| List::default()),
             #[cfg(not(feature = "skinning"))]
@@ -194,7 +200,7 @@ impl Records {
         let shadow_len = self.dir_casters.iter().chain(&self.point_casters).map(|l| l.order.len()).sum::<usize>();
         #[cfg(not(feature = "shadows"))]
         let shadow_len = 0;
-        self.seen.order.len() + self.transparent.order.len() + shadow_len
+        self.seen.order.len() + self.transparent.order.len() + self.vm_seen.order.len() + self.vm_transparent.order.len() + shadow_len
     }
 
     /// With directional cascades or point lights, also collect their casters regardless of camera
@@ -203,6 +209,7 @@ impl Records {
     pub(super) fn collect(
         &mut self,
         frustum: &Frustum,
+        vm_frustum: &Frustum,
         view: &Mat4,
         eye: Vec3,
         #[cfg(feature = "shadows")] dir_fits: &mut [Fit],
@@ -213,6 +220,8 @@ impl Records {
     ) {
         self.seen.clear();
         self.transparent.clear();
+        self.vm_seen.clear();
+        self.vm_transparent.clear();
         #[cfg(feature = "shadows")]
         {
             for list in &mut self.dir_casters {
@@ -227,13 +236,10 @@ impl Records {
             self.skipped_skinned = 0;
         }
         for mesh in meshes {
+            let is_vm = !scene.viewmodels.is_empty() && has_entity(&scene.viewmodels, mesh.entity);
             #[cfg(feature = "shadows")]
             let casts = (!dir_fits.is_empty() || !point_fits.is_empty())
-                && scene
-                    .non_casters
-                    .binary_search_by_key(&mesh.entity.id(), |e| e.id())
-                    .ok()
-                    .is_none_or(|at| scene.non_casters[at] != mesh.entity);
+                && if is_vm { has_entity(&scene.explicit_casters, mesh.entity) } else { !has_entity(&scene.non_casters, mesh.entity) };
             let Some(published) = scene.assets.models.get(&mesh.mesh.id) else {
                 stats.missing_assets += 1;
                 continue;
@@ -245,10 +251,11 @@ impl Records {
                 casts,
                 replacement: material_override(scene, mesh, stats),
             };
+            let active_frustum = if is_vm { vm_frustum } else { frustum };
             #[cfg(feature = "shadows")]
-            self.parts(&entity, frustum, view, eye, dir_fits, point_fits, scene, stats);
+            self.parts(&entity, active_frustum, view, eye, is_vm, dir_fits, point_fits, scene, stats);
             #[cfg(not(feature = "shadows"))]
-            self.parts(&entity, frustum, view, eye, scene, stats);
+            self.parts(&entity, active_frustum, view, eye, is_vm, scene, stats);
         }
     }
 
@@ -261,6 +268,7 @@ impl Records {
         frustum: &Frustum,
         view: &Mat4,
         eye: Vec3,
+        is_vm: bool,
         #[cfg(feature = "shadows")] dir_fits: &mut [Fit],
         #[cfg(feature = "shadows")] point_fits: &[PointFit],
         scene: &Scene3DFrame,
@@ -375,17 +383,25 @@ impl Records {
                 continue;
             }
             if blend == BlendMode::Opaque {
-                self.seen.push(sort, instance, index_count);
+                if is_vm {
+                    self.vm_seen.push(sort, instance, index_count);
+                } else {
+                    self.seen.push(sort, instance, index_count);
+                }
             } else {
                 let depth = -view.transform_point3(center).z;
-                self.transparent.push(depth, sort, instance, index_count);
+                if is_vm {
+                    self.vm_transparent.push(depth, sort, instance, index_count);
+                } else {
+                    self.transparent.push(depth, sort, instance, index_count);
+                }
             }
         }
     }
 
-    /// The camera's opaque instances and batches, transparent instances and batches, then
-    /// directional cascade casters and active point-light face casters appended behind them in
-    /// `instances`.
+    /// The camera's opaque instances and batches, transparent instances and batches, viewmodel
+    /// opaque and transparent instances and batches, then directional cascade casters and active
+    /// point-light face casters appended behind them in `instances`.
     #[cfg(feature = "shadows")]
     #[allow(clippy::too_many_arguments)]
     pub(super) fn batch(
@@ -395,6 +411,10 @@ impl Records {
         transparent_batches: &mut Vec<Batch>,
         transparent_depths: &mut Vec<f32>,
         has_particles: bool,
+        vm_batches: &mut Vec<Batch>,
+        vm_transparent_batches: &mut Vec<Batch>,
+        vm_transparent_depths: &mut Vec<f32>,
+        has_vm_particles: bool,
         casters: &mut Vec<Batch>,
         dir_count: usize,
         point_mask: &[bool; MAX_SHADOW_POINT_LIGHTS],
@@ -404,9 +424,13 @@ impl Records {
         instances.clear();
         batches.clear();
         transparent_batches.clear();
+        vm_batches.clear();
+        vm_transparent_batches.clear();
         casters.clear();
         self.seen.batch(instances, batches);
         self.transparent.batch(instances, transparent_batches, transparent_depths, has_particles);
+        self.vm_seen.batch(instances, vm_batches);
+        self.vm_transparent.batch(instances, vm_transparent_batches, vm_transparent_depths, has_vm_particles);
         *cascade_ranges = [(0, 0); MAX_CASCADES];
         *point_ranges = [(0, 0); MAX_SHADOW_POINT_LIGHTS * 6];
         for (c, range) in cascade_ranges.iter_mut().enumerate().take(dir_count) {
@@ -439,6 +463,7 @@ impl Records {
     }
 
     #[cfg(not(feature = "shadows"))]
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn batch(
         &mut self,
         instances: &mut Vec<InstanceGpu>,
@@ -446,15 +471,27 @@ impl Records {
         transparent_batches: &mut Vec<Batch>,
         transparent_depths: &mut Vec<f32>,
         has_particles: bool,
+        vm_batches: &mut Vec<Batch>,
+        vm_transparent_batches: &mut Vec<Batch>,
+        vm_transparent_depths: &mut Vec<f32>,
+        has_vm_particles: bool,
         casters: &mut Vec<Batch>,
     ) {
         instances.clear();
         batches.clear();
         transparent_batches.clear();
+        vm_batches.clear();
+        vm_transparent_batches.clear();
         casters.clear();
         self.seen.batch(instances, batches);
         self.transparent.batch(instances, transparent_batches, transparent_depths, has_particles);
+        self.vm_seen.batch(instances, vm_batches);
+        self.vm_transparent.batch(instances, vm_transparent_batches, vm_transparent_depths, has_vm_particles);
     }
+}
+
+fn has_entity(list: &[efeengine_core::hecs::Entity], entity: efeengine_core::hecs::Entity) -> bool {
+    list.binary_search_by_key(&entity.id(), |e| e.id()).is_ok_and(|at| list[at] == entity)
 }
 
 fn billboard_mode(scene: &Scene3DFrame, entity: efeengine_core::hecs::Entity) -> Option<u32> {

@@ -229,3 +229,67 @@ fn warm_effects_prepare_and_step_particles_without_allocating() {
     }
     assert_eq!(ALLOCATIONS.with(Cell::get), warm_em);
 }
+
+#[test]
+fn warm_viewmodel_and_particles_prepare_without_allocating() {
+    use efeengine_render3d::contract::{
+        BillboardMode, BlendMode, ExtractedEmitter, MaterialAsset, ParticleSnapshot, PublishedMaterial, ViewmodelSettings,
+    };
+
+    let e = entities(12);
+    let mut scene = scene();
+    let mut assets = (*scene.assets).clone();
+    let alpha = MaterialAsset { base_color: [1.0, 0.5, 0.2, 0.5], unlit: true, blend: BlendMode::Alpha, ..MaterialAsset::default() };
+    assets.materials.insert(10, std::sync::Arc::new(PublishedMaterial { revision: 1, material: alpha, images: Vec::new() }));
+    scene.assets = std::sync::Arc::new(assets);
+    scene.overrides = vec![(e[1], efeengine_render3d::MaterialHandle { id: 10 })];
+    let mut vm_ids = vec![e[0], e[1], e[2]];
+    vm_ids.sort_by_key(|ent| ent.id());
+    scene.viewmodels = vm_ids;
+    scene.particle_pool = vec![ParticleSnapshot { pos: [0.0, 0.0, 0.0], size: 0.5, color: [1.0; 4], roll: 0.0 }; 10];
+    scene.particle_emitters = vec![ExtractedEmitter {
+        entity: e[2],
+        first: 0,
+        count: 10,
+        material: 0,
+        blend: BlendMode::Alpha,
+        billboard: BillboardMode::Spherical,
+        world: Mat4::IDENTITY.to_cols_array_2d(),
+        world_space: true,
+    }];
+    scene.settings.viewmodel = ViewmodelSettings { fov_y: Some(1.1), ..Default::default() };
+    let meshes = vec![
+        mesh(e[0], CUBE, Mat4::from_translation(Vec3::new(0.0, 0.0, -1.0))),
+        mesh(e[1], CUBE, Mat4::from_translation(Vec3::new(0.2, 0.0, -1.0))),
+        mesh(e[3], CUBE, Mat4::from_translation(Vec3::new(-1.0, 0.0, -2.0))),
+    ];
+    let camera = camera(Vec3::new(0.0, 0.0, 5.0));
+    let mut scratch = PrepareScratch::default();
+    let frame = |scene: &efeengine_render3d::contract::Scene3DFrame, scratch: &mut PrepareScratch| {
+        let view = prepare_view(&camera, &meshes, scene, scratch).unwrap();
+        assert!(view.viewmodel.is_some());
+        scratch.recycle(view);
+    };
+    // Warm one toggle-off cycle too (moving those entities to world grows world vecs once),
+    // then confirm toggling off and back on makes zero allocations.
+    let saved = std::mem::take(&mut scene.viewmodels);
+    let view_off = prepare_view(&camera, &meshes, &scene, &mut scratch).unwrap();
+    assert!(view_off.viewmodel.is_none());
+    scratch.recycle(view_off);
+    scene.viewmodels = saved;
+    frame(&scene, &mut scratch);
+
+    let warm = ALLOCATIONS.with(Cell::get);
+    for _ in 0..10 {
+        frame(&scene, &mut scratch);
+    }
+    assert_eq!(ALLOCATIONS.with(Cell::get), warm);
+
+    let saved = std::mem::take(&mut scene.viewmodels);
+    let view_off = prepare_view(&camera, &meshes, &scene, &mut scratch).unwrap();
+    assert!(view_off.viewmodel.is_none());
+    scratch.recycle(view_off);
+    scene.viewmodels = saved;
+    frame(&scene, &mut scratch);
+    assert_eq!(ALLOCATIONS.with(Cell::get), warm);
+}

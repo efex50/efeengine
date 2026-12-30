@@ -45,14 +45,14 @@ use efeengine_core::wgpu;
 use cache::Cache;
 pub use cache::Residency;
 #[cfg(feature = "shader-registry")]
-use custom::{CustomShaders, MaterialRequest};
+use custom::CustomShaders;
 use decals::DecalPass;
 #[cfg(feature = "pbr")]
 use env::Env;
 #[cfg(feature = "skinning")]
 use joints::Joints;
 use particles::ParticlePass;
-use passes::{FramePasses, clear};
+use passes::{FramePasses, ViewmodelReceive, clear};
 use pipelines::Pipelines;
 #[cfg(feature = "shader-registry")]
 use post::{PostTargets, SCENE_COLOR_FORMAT, prepare_post_groups};
@@ -66,7 +66,9 @@ use targets::Targets;
 use crate::contract::PassKind;
 #[cfg(feature = "shadows")]
 use crate::contract::PipelineKey;
-use crate::contract::{DEPTH_FORMAT, PreparedView, Render3DStats, Scene3DFrame, Shading, VertexKind, ViewGpu};
+#[cfg(feature = "skinning")]
+use crate::contract::VertexKind;
+use crate::contract::{DEPTH_FORMAT, PreparedView, Render3DStats, Scene3DFrame, Shading, ViewGpu};
 use crate::prepare::{PrepareScratch, prepare_view};
 use crate::settings::{Diagnostics, Render3DStatus};
 
@@ -85,6 +87,8 @@ struct State {
     env: Env,
     #[cfg(feature = "pbr")]
     receive: Option<wgpu::BindGroup>,
+    #[cfg(all(feature = "pbr", feature = "shadows"))]
+    receive_no_shadow: Option<wgpu::BindGroup>,
     #[cfg(feature = "sky")]
     sky: SkyPass,
     #[cfg(feature = "skinning")]
@@ -93,6 +97,7 @@ struct State {
     decals: Option<DecalPass>,
     view_uniform: wgpu::Buffer,
     view_group: wgpu::BindGroup,
+    viewmodel_view: Option<(wgpu::Buffer, wgpu::BindGroup)>,
     instances: Option<wgpu::Buffer>,
 }
 
@@ -123,6 +128,8 @@ impl State {
             env: Env::new(gpu.device),
             #[cfg(feature = "pbr")]
             receive: None,
+            #[cfg(all(feature = "pbr", feature = "shadows"))]
+            receive_no_shadow: None,
             #[cfg(feature = "sky")]
             sky: SkyPass::new(gpu.device),
             #[cfg(feature = "skinning")]
@@ -132,6 +139,7 @@ impl State {
             pipelines,
             view_uniform,
             view_group,
+            viewmodel_view: None,
             instances: None,
         }
     }
@@ -268,11 +276,25 @@ impl ForwardRenderer {
             }
         };
         gpu.queue.write_buffer(&state.view_uniform, 0, bytemuck::bytes_of(&view.uniform));
+        let vm_view_bytes = if instance_bytes.is_some()
+            && let Some(vm) = &view.viewmodel
+            && let Some(vm_uniform) = &vm.uniform
+        {
+            state.ensure_viewmodel_view(gpu, vm_uniform)
+        } else {
+            0
+        };
         #[cfg(feature = "skinning")]
         let joint_bytes = {
             let casting = view.shadow.iter().flat_map(|s| &s.batches);
-            let skinned =
-                view.batches.iter().chain(&view.transparent_batches).chain(casting).any(|b| b.pipeline.vertex == VertexKind::Skinned);
+            let vm_batches = view.viewmodel.iter().flat_map(|vm| vm.opaque_batches.iter().chain(&vm.transparent_batches));
+            let skinned = view
+                .batches
+                .iter()
+                .chain(&view.transparent_batches)
+                .chain(vm_batches)
+                .chain(casting)
+                .any(|b| b.pipeline.vertex == VertexKind::Skinned);
             let palettes = if skinned { &scene.poses.joints[..] } else { &[] };
             let joint_bytes = state.joints.upload(gpu, &state.pipelines.joints_layout, palettes, scene.settings.max_instance_bytes);
             joint_bytes.unwrap_or_else(|e| {
@@ -295,27 +317,8 @@ impl ForwardRenderer {
             } else {
                 SCENE_COLOR_FORMAT
             };
-            let mut material_requests = Vec::new();
-            let mut seen_requests = std::collections::HashSet::new();
-            if drawable && !scene.shaders.materials.is_empty() {
-                for batch in view.batches.iter().chain(&view.transparent_batches) {
-                    if batch.material.standalone
-                        && batch.pipeline.vertex == VertexKind::Static
-                        && let Some(draw) = scene.shaders.materials.get(&batch.material.owner)
-                    {
-                        let req = MaterialRequest {
-                            id: draw.id,
-                            color: tentative_format,
-                            blend: batch.pipeline.blend,
-                            cull: batch.pipeline.cull,
-                            mirrored: batch.pipeline.mirrored,
-                        };
-                        if seen_requests.insert(req) {
-                            material_requests.push(req);
-                        }
-                    }
-                }
-            }
+            let vm_tentative_format = if scene.settings.viewmodel.apply_post_effects { tentative_format } else { gpu.surface_format };
+            let material_requests = upload::collect_material_requests(drawable, scene, view, tentative_format, vm_tentative_format);
             state.custom.reconcile(
                 gpu.device,
                 &state.pipelines,
@@ -379,7 +382,7 @@ impl ForwardRenderer {
                                     size_of::<crate::shader::ShaderParams>() as u64,
                                     effects,
                                 );
-                                state.targets.retain(|w| w != gpu.window);
+                                state.targets.drop_window_depth(gpu.window);
                             }
                             ok
                         } else {
@@ -403,36 +406,54 @@ impl ForwardRenderer {
         let scene_color_format = if use_post { SCENE_COLOR_FORMAT } else { gpu.surface_format };
         #[cfg(not(feature = "shader-registry"))]
         let scene_color_format = gpu.surface_format;
+        let vm_apply_post = scene.settings.viewmodel.apply_post_effects;
+        let vm_color_format = if vm_apply_post { scene_color_format } else { gpu.surface_format };
         let surfaces = if drawable { &view.batches[..] } else { &[] };
         let transparent_input = if drawable { &view.transparent_batches[..] } else { &[] };
+        let (vm_opaque_in, vm_transparent_in, vm_particle_in, vm_order_in, vm_use_own_uniform) = match view.viewmodel.as_ref() {
+            Some(vm) if drawable => (
+                &vm.opaque_batches[..],
+                &vm.transparent_batches[..],
+                &vm.particle_draws[..],
+                &vm.transparent_order[..],
+                vm.uniform.is_some(),
+            ),
+            _ => (&[][..], &[][..], &[][..], &[][..], false),
+        };
         // Upload surface geometries and materials before `env.prepare` so a tight GPU budget
         // falls back to hemisphere IBL instead of evicting active meshes.
         let surface_assets = state.upload_batch_assets(gpu, scene, view, surfaces, &mut stats.missing_assets, &mut error);
         let transparent_assets = state.upload_batch_assets(gpu, scene, view, transparent_input, &mut stats.missing_assets, &mut error);
-        let (particle_bytes, active_particles) = if drawable && !view.particle_draws.is_empty() && !view.particle_instances.is_empty() {
-            let pass = state.particles.get_or_insert_with(|| ParticlePass::new(gpu.device, gpu.queue, &state.pipelines));
-            match pass.upload(gpu, &view.particle_instances, scene.settings.max_instance_bytes) {
-                Ok(bytes) => {
-                    for draw in &view.particle_draws {
-                        pass.ensure_pipeline(gpu.device, scene_color_format, DEPTH_FORMAT, draw.blend);
+        let vm_surface_assets = state.upload_batch_assets(gpu, scene, view, vm_opaque_in, &mut stats.missing_assets, &mut error);
+        let vm_transparent_assets = state.upload_batch_assets(gpu, scene, view, vm_transparent_in, &mut stats.missing_assets, &mut error);
+        let (particle_bytes, active_particles, active_vm_particles) =
+            if drawable && (!view.particle_draws.is_empty() || !vm_particle_in.is_empty()) && !view.particle_instances.is_empty() {
+                let pass = state.particles.get_or_insert_with(|| ParticlePass::new(gpu.device, gpu.queue, &state.pipelines));
+                match pass.upload(gpu, &view.particle_instances, scene.settings.max_instance_bytes) {
+                    Ok(bytes) => {
+                        for draw in &view.particle_draws {
+                            pass.ensure_pipeline(gpu.device, scene_color_format, DEPTH_FORMAT, draw.blend);
+                        }
+                        for draw in vm_particle_in {
+                            pass.ensure_pipeline(gpu.device, vm_color_format, DEPTH_FORMAT, draw.blend);
+                        }
+                        state.upload_effect_materials(
+                            gpu,
+                            scene,
+                            view.particle_draws.iter().chain(vm_particle_in).map(|d| d.material),
+                            &mut stats.missing_assets,
+                            &mut error,
+                        );
+                        (bytes, &view.particle_draws[..], vm_particle_in)
                     }
-                    state.upload_effect_materials(
-                        gpu,
-                        scene,
-                        view.particle_draws.iter().map(|d| d.material),
-                        &mut stats.missing_assets,
-                        &mut error,
-                    );
-                    (bytes, &view.particle_draws[..])
+                    Err(e) => {
+                        error = error.take().or(Some(e.to_string()));
+                        (0, &[][..], &[][..])
+                    }
                 }
-                Err(e) => {
-                    error = error.take().or(Some(e.to_string()));
-                    (0, &[][..])
-                }
-            }
-        } else {
-            (0, &[][..])
-        };
+            } else {
+                (0, &[][..], &[][..])
+            };
         let (decal_bytes, active_decals) = if drawable
             && let Some(decal_pass) = view.decal_pass.as_ref()
             && !view.decal_draws.is_empty()
@@ -486,7 +507,7 @@ impl ForwardRenderer {
         #[cfg(not(feature = "shadows"))]
         let (has_shadow, shadow_changed) = (false, false);
         #[cfg(feature = "pbr")]
-        let (has_group2, env_uploaded) = {
+        let (has_group2, vm_receive_mode, env_uploaded) = {
             let (has_env, env_changed) = state.env.prepare(
                 gpu.device,
                 gpu.queue,
@@ -509,12 +530,29 @@ impl ForwardRenderer {
             };
             let active = has_shadow || has_env;
             state.sync_receive_group(gpu.device, active, shadow_changed || env_changed);
-            (active && state.receive.is_some(), state.env.uploaded)
+            let world_ok = active && state.receive.is_some();
+            #[cfg(feature = "shadows")]
+            let vm_mode = if !world_ok {
+                state.sync_receive_no_shadow(gpu.device, gpu.queue, false, false);
+                ViewmodelReceive::None
+            } else if scene.settings.viewmodel.receive_shadows || !has_shadow {
+                state.sync_receive_no_shadow(gpu.device, gpu.queue, false, false);
+                ViewmodelReceive::Same
+            } else if has_env && view.viewmodel.is_some() {
+                state.sync_receive_no_shadow(gpu.device, gpu.queue, true, env_changed);
+                if state.receive_no_shadow.is_some() { ViewmodelReceive::NoShadow } else { ViewmodelReceive::None }
+            } else {
+                state.sync_receive_no_shadow(gpu.device, gpu.queue, false, false);
+                ViewmodelReceive::None
+            };
+            #[cfg(not(feature = "shadows"))]
+            let vm_mode = if world_ok { ViewmodelReceive::Same } else { ViewmodelReceive::None };
+            (world_ok, vm_mode, state.env.uploaded)
         };
         #[cfg(not(feature = "pbr"))]
-        let (has_group2, env_uploaded) = {
+        let (has_group2, vm_receive_mode, env_uploaded) = {
             let _ = (has_shadow, shadow_changed);
-            (false, 0u64)
+            (false, ViewmodelReceive::None, 0u64)
         };
         let make_key = |batch: &crate::contract::Batch| {
             let mut key = batch.pipeline.pipeline(scene_color_format, DEPTH_FORMAT, 1, crate::contract::PassKind::Color);
@@ -525,8 +563,26 @@ impl ForwardRenderer {
             key.shadows = has_group2 && key.shading == Shading::Pbr;
             key
         };
+        #[cfg(feature = "pbr")]
+        let vm_has_group2 = !matches!(vm_receive_mode, ViewmodelReceive::None);
+        #[cfg(not(feature = "pbr"))]
+        let _ = vm_receive_mode;
+        let vm_make_key = |batch: &crate::contract::Batch| {
+            let mut key = batch.pipeline.pipeline(vm_color_format, DEPTH_FORMAT, 1, crate::contract::PassKind::Color);
+            #[cfg(not(feature = "pbr"))]
+            {
+                key.shading = Shading::Unlit;
+            }
+            #[cfg(feature = "pbr")]
+            {
+                key.shadows = vm_has_group2 && key.shading == Shading::Pbr;
+            }
+            key
+        };
         let surfaces = state.build_ready_batches(gpu, scene, surface_assets, make_key);
         let transparent_surfaces = state.build_ready_batches(gpu, scene, transparent_assets, make_key);
+        let vm_surfaces = state.build_ready_batches(gpu, scene, vm_surface_assets, vm_make_key);
+        let vm_transparent_surfaces = state.build_ready_batches(gpu, scene, vm_transparent_assets, vm_make_key);
         #[cfg(feature = "sky")]
         let sky = match state.sky.prepare(
             gpu.device,
@@ -561,6 +617,16 @@ impl ForwardRenderer {
                 particle_draws: active_particles,
                 transparent_order: if drawable { &view.transparent_order } else { &[] },
                 decal_draws: active_decals,
+                vm_surfaces: &vm_surfaces,
+                vm_transparent_surfaces: &vm_transparent_surfaces,
+                vm_particle_draws: active_vm_particles,
+                vm_transparent_order: vm_order_in,
+                vm_color_format,
+                vm_use_own_uniform,
+                #[cfg(feature = "pbr")]
+                vm_receive_mode,
+                vm_apply_post_effects: vm_apply_post,
+                vm_depth: scene.settings.viewmodel.depth,
                 #[cfg(feature = "sky")]
                 sky,
                 #[cfg(feature = "shader-registry")]
@@ -576,6 +642,7 @@ impl ForwardRenderer {
             + decal_bytes
             + joint_bytes
             + size_of::<ViewGpu>() as u64
+            + vm_view_bytes
             + state.cache.uploaded
             + env_uploaded;
         self.diagnostics.publish(gpu.window, stats);

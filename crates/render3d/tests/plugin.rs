@@ -42,6 +42,7 @@ fn the_plugin_registers_its_components_and_resources() {
         "BoneSocket",
         "Billboard",
         "Decal",
+        "RenderLayer",
     ] {
         assert!(engine.types().by_name(name).is_some(), "{name}");
     }
@@ -196,4 +197,67 @@ fn billboards_decals_and_particles_are_stepped_extracted_and_freed_on_despawn() 
     engine.world_mut().despawn(em).unwrap();
     engine.run_frames(1, DT);
     assert_eq!(payload(&engine, |s| (s.particle_emitters.len(), s.particle_pool.len())), Some((0, 0)));
+}
+
+#[test]
+fn render_layer_extraction_and_socket_muzzle_flash_follow_previous_transform() {
+    use efeengine_render3d::{BoneSocket, ParticleEmitter, RenderLayer, ShadowCaster, fixtures};
+
+    let mut engine = engine(Render3DSettings::default());
+    let rig_handle = engine.resources_mut().get_mut::<Assets3D>().unwrap().add_model(fixtures::chain(4, 6)).unwrap();
+    let tip_node = 2u32;
+
+    let world = engine.world_mut();
+    world.spawn(camera());
+    let weapon = world.spawn((
+        rig_handle,
+        Transform3D::from_position(Vec3::new(0.0, 0.0, 0.0)),
+        PreviousTransform3D::new(Transform3D::from_position(Vec3::new(0.0, 0.0, 0.0))),
+        RenderLayer::viewmodel(),
+        ShadowCaster { enabled: 1 },
+    ));
+    let _world_obj = world.spawn((Transform3D::default(), RenderLayer::world(), ShadowCaster { enabled: 0 }));
+    let _ignored_layer = world.spawn((Transform3D::default(), RenderLayer { layer: 99 }));
+    let mut flash_emitter = ParticleEmitter::default();
+    flash_emitter.rate = 0.0;
+    flash_emitter.lifetime = [5.0, 5.0];
+    flash_emitter.speed = [0.0; 2];
+    flash_emitter.world_space = true;
+    let flash = world.spawn((BoneSocket::new(weapon, tip_node), flash_emitter, RenderLayer::viewmodel(), Transform3D::default()));
+
+    // Advance 9 frames at DT/8 (frame 0 has delta 0) so exactly one fixed step completes and
+    // resets `accumulator` to 0; then advance to `alpha == 0.5` without re-capturing `PreviousTransform3D`.
+    let sub = DT / 8.0;
+    engine.run_frames(9, sub);
+    if let Ok(mut prev) = engine.world_mut().get::<&mut PreviousTransform3D>(weapon) {
+        prev.previous = Transform3D::from_position(Vec3::ZERO);
+        prev.valid = true;
+    }
+    if let Ok(mut tf) = engine.world_mut().get::<&mut Transform3D>(weapon) {
+        *tf = Transform3D::from_position(Vec3::new(4.0, 0.0, 0.0));
+    }
+    engine.run_frames(3, sub);
+    if let Ok(mut em) = engine.world_mut().get::<&mut ParticleEmitter>(flash) {
+        em.burst(1);
+    }
+    engine.run_frames(1, sub);
+    assert!((engine.time().alpha() - 0.5).abs() < 1e-4, "alpha={}", engine.time().alpha());
+
+    let (vms, explicit, non_casters, flash_pos) = payload(&engine, |s| {
+        let pos = s.particle_pool.first().map(|p| p.pos);
+        (s.viewmodels.clone(), s.explicit_casters.clone(), s.non_casters.clone(), pos)
+    })
+    .unwrap();
+    let mut expected_vms = vec![weapon, flash];
+    expected_vms.sort_by_key(|e| e.id());
+    assert_eq!(vms, expected_vms);
+    assert_eq!(explicit, vec![weapon]);
+    assert_eq!(non_casters.len(), 1);
+    let flash_global = Vec3::from(engine.world().get::<&GlobalTransform3D>(flash).unwrap().affine().translation);
+    let weapon_global = Vec3::from(engine.world().get::<&GlobalTransform3D>(weapon).unwrap().affine().translation);
+    assert!((weapon_global.x - 2.0).abs() < 1e-4, "interpolated weapon x: {weapon_global:?}");
+    let expected_tip = weapon_global + Vec3::new(0.0, 0.1, 0.0);
+    assert!(flash_global.distance(expected_tip) < 1e-4, "socket {flash_global:?} matches interpolated tip {expected_tip:?}");
+    let p = Vec3::from_array(flash_pos.expect("muzzle flash particle spawned"));
+    assert!(p.distance(flash_global) < 1e-4, "particle {p:?} matches socket world {flash_global:?}");
 }

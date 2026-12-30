@@ -5,12 +5,14 @@ use efeengine_core::render::Gpu;
 use efeengine_core::wgpu;
 
 use super::State;
+#[cfg(feature = "shader-registry")]
+use super::custom::MaterialRequest;
 use super::passes::ReadyBatch;
 #[cfg(feature = "shadows")]
 use crate::contract::AlphaMode;
 #[cfg(any(feature = "shadows", feature = "shader-registry"))]
 use crate::contract::PassKind;
-use crate::contract::{Batch, InstanceGpu, MaterialKey, PipelineKey, PreparedView, RenderError, Scene3DFrame, VertexKind};
+use crate::contract::{Batch, InstanceGpu, MaterialKey, PipelineKey, PreparedView, RenderError, Scene3DFrame, VertexKind, ViewGpu};
 #[cfg(feature = "shader-registry")]
 use crate::shader::ShaderId;
 
@@ -236,4 +238,99 @@ impl State {
         }
         Ok(needed)
     }
+
+    /// Lazily allocate and update the viewmodel `ViewGpu` uniform buffer and bind group.
+    pub(super) fn ensure_viewmodel_view(&mut self, gpu: &Gpu<'_>, uniform: &ViewGpu) -> u64 {
+        let (buffer, _) = self.viewmodel_view.get_or_insert_with(|| {
+            let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("render3d viewmodel view"),
+                size: size_of::<ViewGpu>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("render3d viewmodel view"),
+                layout: &self.pipelines.view_layout,
+                entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }],
+            });
+            (buffer, group)
+        });
+        gpu.queue.write_buffer(buffer, 0, bytemuck::bytes_of(uniform));
+        size_of::<ViewGpu>() as u64
+    }
+
+    /// Maintain the lazy no-shadow group 2 bind group used by viewmodels with
+    /// `receive_shadows == false` while environment IBL is active alongside world shadows.
+    #[cfg(all(feature = "pbr", feature = "shadows"))]
+    pub(super) fn sync_receive_no_shadow(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, active: bool, env_changed: bool) {
+        if !active {
+            self.receive_no_shadow = None;
+            return;
+        }
+        let ((uniform, dir_view, sampler, point_view), created) = self.shadows.no_shadow_bind_resources(device, queue);
+        if !created && !env_changed && self.receive_no_shadow.is_some() {
+            return;
+        }
+        let Some((env_uniform, cube_view, env_sampler, lut_view)) = self.env.bind_resources(&self.cache) else {
+            self.receive_no_shadow = None;
+            return;
+        };
+        let entries = [
+            wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(dir_view) },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(sampler) },
+            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(point_view) },
+            wgpu::BindGroupEntry { binding: 4, resource: env_uniform.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(cube_view) },
+            wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(env_sampler) },
+            wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(lut_view) },
+        ];
+        self.receive_no_shadow = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("render3d receive no shadow"),
+            layout: &self.pipelines.receive_layout,
+            entries: &entries,
+        }));
+    }
+}
+
+/// Collect unique custom-material pipeline requests for both world and viewmodel batches.
+#[cfg(feature = "shader-registry")]
+pub(super) fn collect_material_requests(
+    drawable: bool,
+    scene: &Scene3DFrame,
+    view: &PreparedView,
+    world_format: wgpu::TextureFormat,
+    vm_format: wgpu::TextureFormat,
+) -> Vec<MaterialRequest> {
+    let mut requests = Vec::new();
+    if !drawable || scene.shaders.materials.is_empty() {
+        return requests;
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut push = |batches: &[Batch], color: wgpu::TextureFormat| {
+        for batch in batches {
+            if batch.material.standalone
+                && batch.pipeline.vertex == VertexKind::Static
+                && let Some(draw) = scene.shaders.materials.get(&batch.material.owner)
+            {
+                let req = MaterialRequest {
+                    id: draw.id,
+                    color,
+                    blend: batch.pipeline.blend,
+                    cull: batch.pipeline.cull,
+                    mirrored: batch.pipeline.mirrored,
+                };
+                if seen.insert(req) {
+                    requests.push(req);
+                }
+            }
+        }
+    };
+    push(&view.batches, world_format);
+    push(&view.transparent_batches, world_format);
+    if let Some(vm) = &view.viewmodel {
+        push(&vm.opaque_batches, vm_format);
+        push(&vm.transparent_batches, vm_format);
+    }
+    requests
 }

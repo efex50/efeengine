@@ -5,7 +5,8 @@ use efeengine_core::prelude::*;
 
 use crate::assets::{Assets3D, loading_system};
 use crate::components::{
-    AnimationPlayer, Billboard, BoneSocket, Decal, DirectionalLight, MaterialHandle, PointLight, ShadowCaster, ShadowConfig, ShadowLight,
+    AnimationPlayer, Billboard, BoneSocket, Decal, DirectionalLight, MaterialHandle, PointLight, RenderLayer, ShadowCaster, ShadowConfig,
+    ShadowLight,
 };
 use crate::extract::scene_extract;
 use crate::gpu::ForwardRenderer;
@@ -21,7 +22,7 @@ pub use sockets::{query_joint_transform, query_joint_transform_by_name};
 ///
 /// Registers [`MaterialHandle`], [`DirectionalLight`], [`PointLight`],
 /// [`ShadowLight`], [`ShadowConfig`], [`ShadowCaster`], [`AnimationPlayer`], [`BoneSocket`],
-/// [`Billboard`] and [`Decal`], inserts [`Assets3D`],
+/// [`Billboard`], [`Decal`] and [`RenderLayer`], inserts [`Assets3D`],
 /// [`Render3DSettings`], [`Render3DStatus`] and [`Diagnostics`], and installs the
 /// [`ForwardRenderer`] once graphics are up. In SDL mode the status says `Unavailable` and the
 /// game keeps running in 2D.
@@ -48,6 +49,7 @@ impl Plugin for Render3DPlugin {
             engine.register_component_owned::<BoneSocket>(self.name()),
             engine.register_component_owned::<Billboard>(self.name()),
             engine.register_component_owned::<Decal>(self.name()),
+            engine.register_component_owned::<RenderLayer>(self.name()),
         ];
         for error in registered.into_iter().filter_map(Result::err) {
             global_error(&format!("3D: component registration failed: {error}"));

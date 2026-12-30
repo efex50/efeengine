@@ -9,7 +9,7 @@ use efeengine_core::render::{Frame3DData, RenderFrame};
 
 use crate::assets::Assets3D;
 use crate::components::{
-    AnimationPlayer, Billboard, Decal, DirectionalLight, MaterialHandle, PointLight, ShadowCaster, ShadowConfig, ShadowLight,
+    AnimationPlayer, Billboard, Decal, DirectionalLight, MaterialHandle, PointLight, RenderLayer, ShadowCaster, ShadowConfig, ShadowLight,
 };
 use crate::contract::{
     AnimationLayers, ExtractedDecal, ExtractedEmitter, ExtractedLight, LightKind, MAX_PARTICLES_PER_FRAME, ParticleEmitter, Scene3DFrame,
@@ -82,12 +82,24 @@ fn fill(cx: &mut Ctx<'_>, scene: &mut Scene3DFrame) {
     scene.overrides.sort_unstable_by_key(|(e, _)| e.id());
 
     scene.non_casters.clear();
+    scene.explicit_casters.clear();
     for (entity, caster) in &mut cx.world.query::<(Entity, &ShadowCaster)>() {
         if caster.enabled == 0 {
             scene.non_casters.push(entity);
+        } else {
+            scene.explicit_casters.push(entity);
         }
     }
     scene.non_casters.sort_unstable_by_key(|e| e.id());
+    scene.explicit_casters.sort_unstable_by_key(|e| e.id());
+
+    scene.viewmodels.clear();
+    for (entity, layer) in &mut cx.world.query::<(Entity, &RenderLayer)>() {
+        if layer.layer == RenderLayer::VIEWMODEL {
+            scene.viewmodels.push(entity);
+        }
+    }
+    scene.viewmodels.sort_unstable_by_key(|e| e.id());
 
     scene.lights.clear();
     scene.shadow_light = None;

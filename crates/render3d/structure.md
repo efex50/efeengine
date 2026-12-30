@@ -13,9 +13,9 @@ The module graph is a DAG; an arrow means "imports".
 
 | File | Content | Imports | Owner |
 |---|---|---|---|
-| `components.rs` | `MaterialHandle`, `DirectionalLight`, `PointLight`, `ShadowLight`, `ShadowConfig`, `ShadowCaster`, `AnimationPlayer`, `BoneSocket`, `Billboard`, `Decal` | - | contract |
-| `contract.rs` | CPU assets (`ModelAsset::node_names`, `BlendMode`, standalone material images), snapshot, GPU layouts, keys, prepared view, frame payload, limits, errors | components | contract |
-| `contract/effects.rs` | `MAX_PARTICLES_PER_FRAME`, `BillboardMode`, `ParticleEmitter`, extracted/prepared/GPU types for particles, transparent draws, and decals (`ParticleInstanceGpu`, `DecalPassGpu`, `DecalInstanceGpu`) | (part of contract) | contract |
+| `components.rs` | `MaterialHandle`, `DirectionalLight`, `PointLight`, `ShadowLight`, `ShadowConfig`, `ShadowCaster`, `AnimationPlayer`, `BoneSocket`, `Billboard`, `Decal`, `RenderLayer` | - | contract |
+| `contract.rs` | CPU assets (`ModelAsset::node_names`, `BlendMode`, standalone material images), snapshot, GPU layouts, keys, prepared view, frame payload (`explicit_casters`, `viewmodels`), `FrameSettings::viewmodel`, limits, errors | components | contract |
+| `contract/effects.rs` | `MAX_PARTICLES_PER_FRAME`, `BillboardMode`, `ParticleEmitter`, extracted/prepared/GPU types for particles, transparent draws, and decals (`ParticleInstanceGpu`, `DecalPassGpu`, `DecalInstanceGpu`), `ViewmodelDepth`, `ViewmodelSettings`, `PreparedViewmodel` | (part of contract) | contract |
 | `contract/environment.rs` | `ShadowSettings`, `Sky`, `EnvironmentLight`, `CubemapHandle`, `Cubemap` (layouts, equirectangular conversion, mean colour), cascade/point shadow (`CasterGpu`, `CascadeGpu`, `PointShadowGpu`, `ShadowGpu`), environment (`EnvGpu`, `BRDF_LUT_SIZE`, `ENV_PREFILTER_SIZE`, `ENV_PREFILTER_MIPS`, `ENV_PREFILTER_BYTES`) and sky uniforms | (part of contract) | contract |
 | `contract/animation.rs` | `Rig` (skins, clips), `BoneMask`, `AnimationLayer`, `AnimationLayers`, `SkinVertex`, `JointGpu`, `Poses`, `SkinData` (joint bounds) | (part of contract) | contract |
 | `contract/limits.rs` | `ImportLimits` | (part of contract) | contract |
@@ -301,10 +301,26 @@ colours and intensities linear.
   `cross(dpdy(world), dpdx(world))`, and discard sky, out-of-box, masked, turned-away, and edge-on
   pixels. When a view has no decals, Pass 3 and Pass 4 are skipped and no depth `TEXTURE_BINDING`
   is requested.
+- **Viewmodel / overlay layer:** `components::RenderLayer` (`WORLD = 0`, `VIEWMODEL = 1`; other values
+  draw in world) assigns meshes and particle emitters to a separate layer drawn after world opaques,
+  sky, decals, and world transparents. `FrameSettings::viewmodel` (`ViewmodelSettings`) controls
+  optional `fov_y`/`near`/`far` overrides (invalid values fall back to the camera projection with a
+  one-shot warning), `ViewmodelDepth` (`Clear` default, or `Compressed { max_depth }` via
+  `set_viewport` clamped to `[1e-4, 1.0]`, NaN -> `1.0`), `receive_shadows`, and
+  `apply_post_effects`. Viewmodel meshes do not cast shadows unless marked with an enabled
+  `ShadowCaster`. When `receive_shadows == false` while environment IBL and world shadows are both
+  active, `gpu/shadow.rs` and `gpu/upload.rs` bind a lazy no-shadow group 2 (`receive_no_shadow`).
+  `gpu/targets.rs` allocates a lazy per-window `viewmodel_depth` (`Depth32Float`) only when
+  post-processing is active and the viewmodel needs its own cleared depth target (Pass 5a with
+  `Clear` preserves `post.depth` for depth-reading post effects; Pass 5b draws after post effects
+  onto the swapchain when `apply_post_effects == false`). `gpu/upload.rs` also holds the lazy
+  viewmodel `ViewGpu` uniform buffer and `collect_material_requests` (custom material variants for
+  both world and viewmodel colour formats). Without viewmodel entities, `PreparedView::viewmodel` is
+  `None` and nothing extra is allocated, uploaded, or drawn.
 
 ## Plugin, extraction and preparation
 
-- `Render3DPlugin`: registers the ten components (including `ShadowConfig`, `BoneSocket`, `Billboard`, `Decal`);
+- `Render3DPlugin`: registers the eleven components (including `ShadowConfig`, `BoneSocket`, `Billboard`, `Decal`, `RenderLayer`);
   `render3d_loading` and `render3d_sync` (status to `Render3DStatus`, asset budget to the store) in
   `PreUpdate`; `render3d_animation` (`order::USER`), `render3d_sockets` (`order::TRANSFORM - 10`),
   and `render3d_particles` (`order::TRANSFORM + 10`) in `PostUpdate`; `render3d_extract` in
@@ -333,7 +349,7 @@ compares with a CPU version of the lighting; a backend without an adapter is ski
 `EFE_RENDER3D_OUT=<dir>` keeps images. Software GL and Vulkan:
 `LIBGL_ALWAYS_SOFTWARE=1 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`. Frame time
 of 10,000 cubes: `cargo test --release -p efeengine-render3d --test gpu ten_thousand -- --ignored
---nocapture`. `gpu/shadows.rs`, `gpu/sky.rs`, `gpu/ibl.rs` and `gpu/effects.rs` go through `prepare_view` (`gpu/rig.rs`) and
+--nocapture`. `gpu/shadows.rs`, `gpu/sky.rs`, `gpu/ibl.rs`, `gpu/effects.rs` and `gpu/viewmodel.rs` go through `prepare_view` (`gpu/rig.rs`) and
 compare with independent CPU calculations; `ten_thousand_particles` (ignored) measures 10,000
 alpha particles at 1280x720. `tests/sky.rs` covers cube map layouts,
 equirectangular conversion, BRDF LUT, SH irradiance, prefiltering and their store.

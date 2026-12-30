@@ -29,7 +29,8 @@ pub use animation::{
 mod effects;
 pub use effects::{
     BillboardMode, DecalInstanceGpu, DecalPassGpu, ExtractedDecal, ExtractedEmitter, MAX_PARTICLES_PER_FRAME, ParticleEmitter,
-    ParticleInstanceGpu, ParticleSnapshot, PreparedDecalDraw, PreparedParticleDraw, TransparentDraw,
+    ParticleInstanceGpu, ParticleSnapshot, PreparedDecalDraw, PreparedParticleDraw, PreparedViewmodel, TransparentDraw, ViewmodelDepth,
+    ViewmodelSettings,
 };
 mod environment;
 pub use environment::{
@@ -414,6 +415,8 @@ pub struct PreparedView {
     pub decal_draws: Vec<PreparedDecalDraw>,
     /// Camera matrices for the decal pass (`None` when `decal_draws` is empty).
     pub decal_pass: Option<DecalPassGpu>,
+    /// Prepared viewmodel / overlay layer draws (`None` when no viewmodel meshes or particles draw).
+    pub viewmodel: Option<PreparedViewmodel>,
     pub stats: Render3DStats,
     /// `None`: nothing casts, and nothing of the shadow path runs.
     pub shadow: Option<PreparedShadow>,
@@ -474,6 +477,8 @@ pub struct FrameSettings {
     pub sky: Sky,
     /// Opt-in image-based lighting for PBR materials (defaults to [`EnvironmentLight::Off`]).
     pub environment: EnvironmentLight,
+    /// First-person viewmodel / overlay layer settings.
+    pub viewmodel: ViewmodelSettings,
 }
 
 impl Default for FrameSettings {
@@ -486,6 +491,7 @@ impl Default for FrameSettings {
             shadows: ShadowSettings::default(),
             sky: Sky::None,
             environment: EnvironmentLight::Off,
+            viewmodel: ViewmodelSettings::default(),
         }
     }
 }
@@ -511,6 +517,10 @@ pub struct Scene3DFrame {
     pub shadow_configs: Vec<(Entity, ShadowConfig)>,
     /// Entities that cast no shadow, sorted by entity id.
     pub non_casters: Vec<Entity>,
+    /// Entities with an explicit enabled [`ShadowCaster`](crate::components::ShadowCaster), sorted by entity id.
+    pub explicit_casters: Vec<Entity>,
+    /// Entities assigned to [`RenderLayer::VIEWMODEL`](crate::components::RenderLayer::VIEWMODEL), sorted by entity id.
+    pub viewmodels: Vec<Entity>,
     /// Of the drawn entities whose model has a skin, or is being animated.
     pub poses: Poses,
     /// Entities with a [`Billboard`](crate::components::Billboard) component, sorted by entity id.

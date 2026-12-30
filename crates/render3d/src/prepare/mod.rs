@@ -11,10 +11,9 @@ mod pose;
 #[cfg(feature = "shadows")]
 mod shadow;
 
-use efeengine_core::glam::Mat4;
 #[cfg(feature = "shadows")]
 use efeengine_core::glam::Vec3;
-#[cfg(feature = "shadows")]
+use efeengine_core::glam::{Mat4, Vec4};
 use efeengine_core::hecs::Entity;
 use efeengine_core::prelude::global_warn;
 use efeengine_core::render::{CameraView, MeshInstance};
@@ -24,8 +23,8 @@ use crate::components::ShadowConfig;
 #[cfg(feature = "sky")]
 use crate::contract::Sky;
 use crate::contract::{
-    Batch, DecalInstanceGpu, InstanceGpu, MAX_LIGHTS, ParticleInstanceGpu, PrepareError, PreparedDecalDraw, PreparedParticleDraw,
-    PreparedView, Render3DStats, Scene3DFrame, TransparentDraw, ViewGpu,
+    Batch, DecalInstanceGpu, InstanceGpu, MAX_LIGHTS, MAX_PARTICLES_PER_FRAME, ParticleInstanceGpu, PrepareError, PreparedDecalDraw,
+    PreparedParticleDraw, PreparedView, PreparedViewmodel, Render3DStats, Scene3DFrame, TransparentDraw, ViewGpu, ViewmodelSettings,
 };
 #[cfg(feature = "shadows")]
 use crate::contract::{LightKind, MAX_CASCADES, MAX_SHADOW_POINT_LIGHTS, NO_LIGHT, PreparedShadow, ShadowGpu};
@@ -50,9 +49,14 @@ pub struct PrepareScratch {
     transparent_order: Vec<TransparentDraw>,
     decal_instances: Vec<DecalInstanceGpu>,
     decal_draws: Vec<PreparedDecalDraw>,
+    vm_opaque_batches: Vec<Batch>,
+    vm_transparent_batches: Vec<Batch>,
+    vm_particle_draws: Vec<PreparedParticleDraw>,
+    vm_transparent_order: Vec<TransparentDraw>,
     effects: effects::EffectsScratch,
     warned_lights: bool,
     warned_degenerate: bool,
+    warned_viewmodel: bool,
     #[cfg(not(feature = "skinning"))]
     warned_skinning: bool,
 }
@@ -72,9 +76,14 @@ impl Default for PrepareScratch {
             transparent_order: Vec::new(),
             decal_instances: Vec::new(),
             decal_draws: Vec::new(),
+            vm_opaque_batches: Vec::new(),
+            vm_transparent_batches: Vec::new(),
+            vm_particle_draws: Vec::new(),
+            vm_transparent_order: Vec::new(),
             effects: Default::default(),
             warned_lights: false,
             warned_degenerate: false,
+            warned_viewmodel: false,
             #[cfg(not(feature = "skinning"))]
             warned_skinning: false,
         }
@@ -122,6 +131,20 @@ impl PrepareScratch {
         if view.decal_draws.capacity() > self.decal_draws.capacity() {
             self.decal_draws = view.decal_draws;
         }
+        if let Some(vm) = view.viewmodel {
+            if vm.opaque_batches.capacity() > self.vm_opaque_batches.capacity() {
+                self.vm_opaque_batches = vm.opaque_batches;
+            }
+            if vm.transparent_batches.capacity() > self.vm_transparent_batches.capacity() {
+                self.vm_transparent_batches = vm.transparent_batches;
+            }
+            if vm.particle_draws.capacity() > self.vm_particle_draws.capacity() {
+                self.vm_particle_draws = vm.particle_draws;
+            }
+            if vm.transparent_order.capacity() > self.vm_transparent_order.capacity() {
+                self.vm_transparent_order = vm.transparent_order;
+            }
+        }
         if let Some(shadow) = view.shadow
             && shadow.batches.capacity() > self.shadow_batches.capacity()
         {
@@ -157,6 +180,13 @@ pub fn prepare_view(
     stats.selected_lights = selected;
     stats.dropped_lights = dropped;
 
+    let (vm_uniform, vm_frustum_opt) = if scene.viewmodels.is_empty() {
+        (None, None)
+    } else {
+        resolve_viewmodel_projection(camera, &view, &uniform, &scene.settings.viewmodel, scratch)
+    };
+    let vm_frustum = vm_frustum_opt.as_ref().unwrap_or(&frustum);
+
     #[cfg(feature = "shadows")]
     let fits = fit_shadows(camera, scene, &scratch.lights, selected, scratch.max_shadow_map);
     #[cfg(feature = "shadows")]
@@ -164,6 +194,7 @@ pub fn prepare_view(
     #[cfg(feature = "shadows")]
     scratch.records.collect(
         &frustum,
+        vm_frustum,
         &view,
         eye,
         &mut dir_fits[..fits.dir_count],
@@ -173,7 +204,7 @@ pub fn prepare_view(
         &mut stats,
     );
     #[cfg(not(feature = "shadows"))]
-    scratch.records.collect(&frustum, &view, eye, meshes, scene, &mut stats);
+    scratch.records.collect(&frustum, vm_frustum, &view, eye, meshes, scene, &mut stats);
 
     let mesh_bytes = scratch.records.len() as u64 * size_of::<InstanceGpu>() as u64;
     let particle_bytes = scene.particle_pool.len() as u64 * size_of::<ParticleInstanceGpu>() as u64;
@@ -187,8 +218,10 @@ pub fn prepare_view(
     let mut instances = std::mem::take(&mut scratch.instances);
     let mut draws = std::mem::take(&mut scratch.batches);
     let mut transparent_batches = std::mem::take(&mut scratch.transparent_batches);
+    let mut vm_opaque_batches = std::mem::take(&mut scratch.vm_opaque_batches);
+    let mut vm_transparent_batches = std::mem::take(&mut scratch.vm_transparent_batches);
     let mut casters = std::mem::take(&mut scratch.shadow_batches);
-    let has_particles = !scene.particle_emitters.is_empty() && !scene.particle_pool.is_empty();
+    let (has_world_particles, has_vm_particles) = particle_layer_presence(scene);
     #[cfg(feature = "shadows")]
     let shadow = {
         let active_dir = if fits.dir_count > 0 && scratch.records.has_dir_casters(fits.dir_count) { fits.dir_count } else { 0 };
@@ -207,7 +240,11 @@ pub fn prepare_view(
             &mut draws,
             &mut transparent_batches,
             &mut scratch.effects.transparent_depths,
-            has_particles,
+            has_world_particles,
+            &mut vm_opaque_batches,
+            &mut vm_transparent_batches,
+            &mut scratch.effects.vm_transparent_depths,
+            has_vm_particles,
             &mut casters,
             active_dir,
             &point_mask,
@@ -277,7 +314,11 @@ pub fn prepare_view(
             &mut draws,
             &mut transparent_batches,
             &mut scratch.effects.transparent_depths,
-            has_particles,
+            has_world_particles,
+            &mut vm_opaque_batches,
+            &mut vm_transparent_batches,
+            &mut scratch.effects.vm_transparent_depths,
+            has_vm_particles,
             &mut casters,
         );
         scratch.shadow_batches = casters;
@@ -285,12 +326,57 @@ pub fn prepare_view(
     };
 
     let mut particle_instances = std::mem::take(&mut scratch.particle_instances);
+    particle_instances.clear();
     let mut particle_draws = std::mem::take(&mut scratch.particle_draws);
     let mut transparent_order = std::mem::take(&mut scratch.transparent_order);
+    let mut vm_particle_draws = std::mem::take(&mut scratch.vm_particle_draws);
+    let mut vm_transparent_order = std::mem::take(&mut scratch.vm_transparent_order);
     let mut decal_instances = std::mem::take(&mut scratch.decal_instances);
     let mut decal_draws = std::mem::take(&mut scratch.decal_draws);
-    effects::prepare_particles(&view, scene, &mut scratch.effects, &mut particle_instances, &mut particle_draws, &mut stats);
-    effects::interleave_transparents(&mut scratch.effects, &particle_draws, &mut transparent_order);
+    let mut particle_remaining = MAX_PARTICLES_PER_FRAME;
+    effects::prepare_particles(
+        &view,
+        scene,
+        &mut scratch.effects,
+        false,
+        &mut particle_remaining,
+        &mut particle_instances,
+        &mut particle_draws,
+        &mut stats,
+    );
+    effects::interleave_transparents(&mut scratch.effects, false, &particle_draws, &mut transparent_order);
+    if has_vm_particles {
+        effects::prepare_particles(
+            &view,
+            scene,
+            &mut scratch.effects,
+            true,
+            &mut particle_remaining,
+            &mut particle_instances,
+            &mut vm_particle_draws,
+            &mut stats,
+        );
+    } else {
+        vm_particle_draws.clear();
+    }
+    let has_viewmodel = !vm_opaque_batches.is_empty() || !vm_transparent_batches.is_empty() || !vm_particle_draws.is_empty();
+    let viewmodel = if has_viewmodel {
+        effects::interleave_transparents(&mut scratch.effects, true, &vm_particle_draws, &mut vm_transparent_order);
+        Some(PreparedViewmodel {
+            uniform: vm_uniform,
+            opaque_batches: vm_opaque_batches,
+            transparent_batches: vm_transparent_batches,
+            particle_draws: vm_particle_draws,
+            transparent_order: vm_transparent_order,
+        })
+    } else {
+        vm_transparent_order.clear();
+        scratch.vm_opaque_batches = vm_opaque_batches;
+        scratch.vm_transparent_batches = vm_transparent_batches;
+        scratch.vm_particle_draws = vm_particle_draws;
+        scratch.vm_transparent_order = vm_transparent_order;
+        None
+    };
     let decal_pass = effects::prepare_decals(
         &frustum,
         Mat4::from_cols_array_2d(&camera.view_projection),
@@ -301,8 +387,9 @@ pub fn prepare_view(
         &mut stats,
     );
 
+    let vm_draws = viewmodel.as_ref().map_or(0, |vm| vm.opaque_batches.len() + vm.transparent_batches.len() + vm.particle_draws.len());
     stats.instances = (instances.len() - stats.shadow_instances as usize + particle_instances.len()) as u32;
-    stats.draw_calls = (draws.len() + transparent_batches.len() + particle_draws.len() + decal_draws.len()) as u32;
+    stats.draw_calls = (draws.len() + transparent_batches.len() + particle_draws.len() + decal_draws.len() + vm_draws) as u32;
 
     if dropped > 0 && !scratch.warned_lights {
         scratch.warned_lights = true;
@@ -329,9 +416,92 @@ pub fn prepare_view(
         decal_instances,
         decal_draws,
         decal_pass,
+        viewmodel,
         stats,
         shadow,
     })
+}
+
+fn has_entity(list: &[Entity], entity: Entity) -> bool {
+    list.binary_search_by_key(&entity.id(), |e| e.id()).is_ok_and(|at| list[at] == entity)
+}
+
+fn particle_layer_presence(scene: &Scene3DFrame) -> (bool, bool) {
+    if scene.particle_emitters.is_empty() || scene.particle_pool.is_empty() {
+        return (false, false);
+    }
+    if scene.viewmodels.is_empty() {
+        return (true, false);
+    }
+    let (mut world, mut vm) = (false, false);
+    for em in &scene.particle_emitters {
+        if has_entity(&scene.viewmodels, em.entity) {
+            vm = true;
+        } else {
+            world = true;
+        }
+        if world && vm {
+            break;
+        }
+    }
+    (world, vm)
+}
+
+fn resolve_viewmodel_projection(
+    camera: &CameraView,
+    view: &Mat4,
+    main_uniform: &ViewGpu,
+    settings: &ViewmodelSettings,
+    scratch: &mut PrepareScratch,
+) -> (Option<ViewGpu>, Option<Frustum>) {
+    if settings.fov_y.is_none() && settings.near.is_none() && settings.far.is_none() {
+        return (None, None);
+    }
+    let fov_y = settings.fov_y.unwrap_or(camera.fov_y);
+    let near = settings.near.unwrap_or(camera.near);
+    let far = settings.far.unwrap_or(camera.far);
+    let (w, h) = camera.viewport;
+    let valid = w > 0
+        && h > 0
+        && fov_y.is_finite()
+        && fov_y > 0.0
+        && fov_y < std::f32::consts::PI
+        && near.is_finite()
+        && far.is_finite()
+        && near > 0.0
+        && far > near;
+    if !valid {
+        if !scratch.warned_viewmodel {
+            scratch.warned_viewmodel = true;
+            global_warn("3D: invalid ViewmodelSettings projection override (fov_y/near/far); falling back to camera projection");
+        }
+        return (None, None);
+    }
+    if fov_y == camera.fov_y && near == camera.near && far == camera.far {
+        return (None, None);
+    }
+    let projection = perspective(fov_y, w as f32 / h as f32, near, far);
+    let view_projection = projection * *view;
+    if !(projection.is_finite() && view_projection.is_finite()) {
+        if !scratch.warned_viewmodel {
+            scratch.warned_viewmodel = true;
+            global_warn("3D: non-finite ViewmodelSettings projection matrix; falling back to camera projection");
+        }
+        return (None, None);
+    }
+    let vm_uniform = ViewGpu { view_projection: view_projection.to_cols_array_2d(), ..*main_uniform };
+    (Some(vm_uniform), Some(Frustum::new(view_projection)))
+}
+
+/// Right-handed perspective, clip depth `[0, 1]` (identical to core `camera3d::perspective`).
+fn perspective(fov_y: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
+    let f = 1.0 / (fov_y * 0.5).tan();
+    Mat4::from_cols(
+        Vec4::new(f / aspect, 0.0, 0.0, 0.0),
+        Vec4::new(0.0, f, 0.0, 0.0),
+        Vec4::new(0.0, 0.0, far / (near - far), -1.0),
+        Vec4::new(0.0, 0.0, near * far / (near - far), 0.0),
+    )
 }
 
 #[cfg(feature = "shadows")]

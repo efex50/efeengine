@@ -32,12 +32,14 @@ pub mod shader;
 
 pub use assets::{AssetState, Assets3D};
 pub use components::{
-    AnimationPlayer, Billboard, BoneSocket, Decal, DirectionalLight, MaterialHandle, PointLight, ShadowCaster, ShadowConfig, ShadowLight,
+    AnimationPlayer, Billboard, BoneSocket, Decal, DirectionalLight, MaterialHandle, PointLight, RenderLayer, ShadowCaster, ShadowConfig,
+    ShadowLight,
 };
 pub use contract::{
     AnimationLayer, AnimationLayers, AssetError, BillboardMode, BlendMode, BoneMask, Clip, Cubemap, CubemapHandle, EnvironmentLight,
     FrameSettings, ImportError, ImportLimits, ImportWarning, ImportedModel, MAX_ANIM_LAYERS, MAX_CASCADES, MAX_MASK_NODES,
-    MAX_PARTICLES_PER_FRAME, MAX_SHADOW_POINT_LIGHTS, MaterialAsset, ModelAsset, ParticleEmitter, ShadowSettings, Sky,
+    MAX_PARTICLES_PER_FRAME, MAX_SHADOW_POINT_LIGHTS, MaterialAsset, ModelAsset, ParticleEmitter, ShadowSettings, Sky, ViewmodelDepth,
+    ViewmodelSettings,
 };
 pub use gpu::ForwardRenderer;
 pub use import::{generate_tangents, import_glb};

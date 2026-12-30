@@ -3,11 +3,12 @@
 //! so warm frames make zero heap allocations.
 
 use efeengine_core::glam::{Mat3, Mat4, Vec3};
+use efeengine_core::hecs::Entity;
 
 use super::cull::{Frustum, world_bounds};
 use crate::contract::{
-    BillboardMode, BlendMode, DecalInstanceGpu, DecalPassGpu, MAX_PARTICLES_PER_FRAME, MaterialKey, ParticleInstanceGpu, PreparedDecalDraw,
-    PreparedParticleDraw, Render3DStats, Scene3DFrame, Sphere, TransparentDraw,
+    BillboardMode, BlendMode, DecalInstanceGpu, DecalPassGpu, MaterialKey, ParticleInstanceGpu, PreparedDecalDraw, PreparedParticleDraw,
+    Render3DStats, Scene3DFrame, Sphere, TransparentDraw,
 };
 
 /// Same singularity threshold as `prepare::batches::normal_matrix`.
@@ -19,10 +20,15 @@ const UNIT_BOX_RADIUS: f32 = 0.866_025_4;
 #[derive(Debug, Default)]
 pub(super) struct EffectsScratch {
     pub(super) transparent_depths: Vec<f32>,
+    pub(super) vm_transparent_depths: Vec<f32>,
     /// `(view_depth, index_in_emitter_slice)` for sorting alpha particles back-to-front.
     sorted_particles: Vec<(f32, usize)>,
     /// Scratch indices into `particle_draws` sorted by descending `sort_depth`.
     particle_order: Vec<u32>,
+}
+
+fn has_entity(list: &[Entity], entity: Entity) -> bool {
+    list.binary_search_by_key(&entity.id(), |e| e.id()).is_ok_and(|at| list[at] == entity)
 }
 
 /// Cull, invert, and batch extracted decals in `(layer, entity_id)` order.
@@ -109,25 +115,34 @@ pub(super) fn prepare_decals(
     })
 }
 
-/// Build GPU particle instances and draw runs (sorting alpha particles back-to-front and
-/// splitting runs around transparent mesh depths when needed; additive emitters skip sorting).
+/// Build GPU particle instances and draw runs for one layer (sorting alpha particles back-to-front
+/// and splitting runs around transparent mesh depths when needed; additive emitters skip sorting).
+///
+/// Appends into `out_instances` (caller clears once per frame) and replaces `out_draws`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn prepare_particles(
     view: &Mat4,
     scene: &Scene3DFrame,
     scratch: &mut EffectsScratch,
+    layer_viewmodel: bool,
+    remaining: &mut usize,
     out_instances: &mut Vec<ParticleInstanceGpu>,
     out_draws: &mut Vec<PreparedParticleDraw>,
     stats: &mut Render3DStats,
 ) {
-    out_instances.clear();
     out_draws.clear();
-    if scene.particle_emitters.is_empty() || scene.particle_pool.is_empty() {
+    if scene.particle_emitters.is_empty() || scene.particle_pool.is_empty() || *remaining == 0 {
         return;
     }
-    let mesh_depths = &scratch.transparent_depths;
-    let mut remaining = MAX_PARTICLES_PER_FRAME;
+    if layer_viewmodel && scene.viewmodels.is_empty() {
+        return;
+    }
+    let mesh_depths = if layer_viewmodel { &scratch.vm_transparent_depths } else { &scratch.transparent_depths };
     for emitter in &scene.particle_emitters {
-        if remaining == 0 || emitter.count == 0 {
+        if *remaining == 0 || emitter.count == 0 {
+            continue;
+        }
+        if !scene.viewmodels.is_empty() && has_entity(&scene.viewmodels, emitter.entity) != layer_viewmodel {
             continue;
         }
         let material = if emitter.material == 0 {
@@ -142,7 +157,7 @@ pub(super) fn prepare_particles(
         let start = emitter.first as usize;
         let end = start.saturating_add(emitter.count as usize).min(scene.particle_pool.len());
         let Some(slice) = scene.particle_pool.get(start..end) else { continue };
-        let take = slice.len().min(remaining);
+        let take = slice.len().min(*remaining);
         let slice = &slice[..take];
         if slice.is_empty() {
             continue;
@@ -194,7 +209,7 @@ pub(super) fn prepare_particles(
                 });
             }
             let total = scratch.sorted_particles.len();
-            remaining -= total;
+            *remaining -= total;
             if mesh_depths.is_empty() {
                 out_draws.push(PreparedParticleDraw {
                     material,
@@ -253,7 +268,7 @@ pub(super) fn prepare_particles(
             if pushed == 0 {
                 continue;
             }
-            remaining -= pushed;
+            *remaining -= pushed;
             out_draws.push(PreparedParticleDraw {
                 material,
                 blend: emitter.blend,
@@ -269,11 +284,12 @@ pub(super) fn prepare_particles(
 /// Ties place meshes before particles and preserve original order within each list.
 pub(super) fn interleave_transparents(
     scratch: &mut EffectsScratch,
+    layer_viewmodel: bool,
     particle_draws: &[PreparedParticleDraw],
     out_order: &mut Vec<TransparentDraw>,
 ) {
     out_order.clear();
-    let mesh_depths = &scratch.transparent_depths;
+    let mesh_depths = if layer_viewmodel { &scratch.vm_transparent_depths } else { &scratch.transparent_depths };
     let m_len = mesh_depths.len();
     let p_len = particle_draws.len();
     if m_len == 0 && p_len == 0 {
