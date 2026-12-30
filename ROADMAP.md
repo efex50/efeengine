@@ -374,13 +374,15 @@ Open questions carried from `ui-roadmap.md`: iced maturity on the web and on mob
 
 ## Later: physics with Rapier
 
-- [ ] **[S] Physics plugin on [Rapier](https://rapier.rs)** (`rapier2d` and `rapier3d`), in its own crate or crates; no dependency in `crates/core` (guardrails 1 and 4).
-  - [ ] Design first: one crate or two, and how Rapier's math types meet the engine's `glam`. Check the current Rapier version then.
-  - [ ] Components for bodies, colliders and joints. Step in `FixedUpdate` at `order::PHYSICS` and write `Transform` / `Transform3D`. The built-in velocity system (`order::PHYSICS - 1`) must not move the same body a second time.
-  - [ ] Collision and sensor events, ray and shape casts, a character controller, debug drawing of colliders.
-  - [ ] A script API for game scripts and mods (Büke), behind a namespace permission.
-  - [ ] Native and web. Multiplayer: decide whether clients predict physics or only show the server's result; measure `enhanced-determinism` (it excludes SIMD) before relying on it.
-  - [ ] An example for 2D and one for 3D, tests, and notes in `docs/gamewiki`.
+- [ ] **[S] Physics plugins on [Rapier](https://rapier.rs)**, each in its own crate; no dependency in `crates/core` (guardrails 1 and 4). 3D is done, see [the note](docs/gamewiki/rust/physics3d.md).
+  - [x] 3D (`crates/physics3d`, #12): bodies, colliders, step in `FixedUpdate` at `order::PHYSICS`, collision and sensor events, ray and shape casts, a character controller, collider lines as data. Works headless; compiles for the web. `examples/physics3d`, tests, wiki note.
+  - [ ] Fix: the character controller sinks into flat ground (#18).
+  - [ ] A script API for game scripts and mods (Büke), behind a namespace permission (#13).
+  - [ ] 2D with `rapier2d` in its own crate, with an example. The built-in velocity system (`order::PHYSICS - 1`) must not move the same body a second time (#14).
+  - [ ] Joint components (#15).
+  - [ ] Continuous forces, impulses at a point, contact data in collision events (#16).
+  - [ ] Draw colliders in the 3D view; a visual example with a web build, checked in a browser (#17).
+  - [ ] Multiplayer: decide whether clients predict physics or only show the server's result; measure `enhanced-determinism` (it excludes SIMD) before relying on it.
   - _Done when_ stacked boxes come to rest, a character walks up a slope and a sensor event reaches a Büke script, natively and in the browser.
 
 ## Later: networking with renet
