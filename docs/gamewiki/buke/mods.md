@@ -91,8 +91,8 @@ func frame(dt: float):
 - A mod gets the overlap of what its manifest asks and what the game's policy grants. Importing
   something outside it **refuses the whole mod** at load. Without a policy the game grants nothing.
 - Names: `engine.world`, `engine.events`, `engine.random`, ... one by one (or `engine` for all),
-  `audio`, `ui`, `video`, and the game's own, for example `game`.
-- Reading an engine event needs both `engine.events` and its namespace (`audio`, `ui`).
+  `audio`, `ui`, `video`, `physics3d`, and the game's own, for example `game`.
+- Reading an engine event needs both `engine.events` and its namespace (`audio`, `ui`, `physics3d`).
 - Dependencies need no entry: listing them in `[dependencies]` is enough.
 - Shader stages are asked in `[permissions.shader]` ([shader](shader.md)).
 

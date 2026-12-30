@@ -32,7 +32,15 @@ src/
 ├── sync_tests/       # (`#[cfg(test)]`) `mod.rs` (shared helpers), `fuzz.rs` (seeded differential fuzzer with `PHYSICS3D_SYNC_SEEDS` / `PHYSICS3D_SYNC_SEED_OFFSET` / `PHYSICS3D_SYNC_PROFILE`), `regressions.rs` (internal & regression tests)
 ├── writeback.rs      # Post-step writeback (`teleported_bodies` -> `PreviousTransform3D::valid = false`, `islands.active_bodies()`, topological parented writeback; reuses `sync`'s hierarchy when `parent_cycle` is set)
 ├── debug_draw.rs     # (`debug-draw`) Wireframe line extraction via Rapier's `DebugRenderPipeline`
-└── plugin.rs         # `Physics3DPlugin` (tracks `Parent`), `SYNC_SYSTEM` (`PreUpdate`), `STEP_SYSTEM` (`FixedUpdate` at `order::PHYSICS`)
+├── scripting/        # Büke script and mod access (`physics3d` namespace, `Physics3DScripts`)
+│   ├── mod.rs        # Namespace registration, lending window (`begin_script_stage`/`end_script_stage`), re-exports
+│   ├── state.rs      # Status codes, caps, `Inner`, `Op`, `CharacterState`, `Physics3DScripts`, `BukeVec3` I/O
+│   ├── events.rs     # Host-only `CollisionStarted`/`Stopped` & `SensorEntered`/`Exited` events and `emit_step_events`
+│   ├── ops.rs        # Queued body/collider/material/motion/gravity validation and deterministic `pump`
+│   ├── queries.rs    # Immediate ray/sweep/overlap/read queries over the lent `RwLock<Option<Physics3D>>`
+│   ├── character.rs  # Script-driven character controller ops and `FixedUpdate` `step_characters`
+│   └── tests.rs      # (`#[cfg(test)]`) Unit tests for validation, caps, gravity policy, op order, character jumps
+└── plugin.rs         # `Physics3DPlugin` (tracks `Parent`), `SYNC_SYSTEM` (`PreUpdate`), `STEP_SYSTEM` (`FixedUpdate` at `order::PHYSICS`), and scripting systems
 ```
 
 Imports flow strictly downward (`error` → `convert` → `components` → `events`/`shapes` → `query` → `character` → `warnings` → `records` → `hierarchy` → `world` → `sync_colliders` → `sync` / `writeback` / `debug_draw` → `plugin` → `lib`).
@@ -65,3 +73,13 @@ For engine developers. The game author's view is `docs/gamewiki/rust/physics3d.m
 - `tests/character_sink_and_gravity.rs` — anti-sinking sweep across offsets/snap/step/speeds/gravity on box, heightfield, trimesh, 30° slope, wall, corner, ceiling, scaled and far-origin colliders, fast fall onto a thin floor, zero-move near-floor check, and `Physics3D::set_gravity` waking sleeping dynamic bodies only when changed.
 - `tests/perf.rs` — non-physics ancestor move/reparent/despawn correctness and ignored benchmarks (5000 sleeping dynamic bodies, 20000 non-physics `Transform3D` entities with vs without plugin).
 - `tests/debug_draw.rs` — (`debug-draw`) wireframe line extraction check.
+- `tests/scripting.rs` — end-to-end Büke script and mod tests (falling box, ray/sweep/overlap/groups, sensor & collision events with 0 and 3 fixed steps, host-only event trap, motion/gravity, character walk/wall/step/jump/sensor and 30 vs 144 fps parity, mod permissions/caps/gravity policy, two-module determinism, trapping script keeps `Physics3D`, despawn cleanup, hot reload, ignored benchmark).
+
+## Scripting
+
+`Physics3DPlugin` registers the `physics3d` host namespace and inserts the `Physics3DScripts` resource when API registration is open (headless, no `client` feature, native and `wasm32`):
+
+- `SCRIPT_PUMP_SYSTEM` (`Stage::PreUpdate`, `order::PHYSICS - 1`) — drains queued ops in `(module_id, seq)` order, drops stale-generation/unloaded module state, applies structural/motion/gravity/character ops before `SYNC_SYSTEM`.
+- `CHARACTER_STEP_SYSTEM` (`Stage::FixedUpdate`, `order::PHYSICS - 2`) — integrates gravity and moves script characters via `CharacterController3D::move_pure`, updating `Transform3D` so `STEP_SYSTEM` advances their kinematic capsules and triggers sensors.
+- `SCRIPT_BEGIN_SYSTEM` / `SCRIPT_END_SYSTEM` (`Stage::Update`, `order::SCRIPTS - 1` / `order::SCRIPTS + 1`) — lends `Physics3D` into an `Arc<RwLock<Option<Physics3D>>>` for immediate zero-copy parallel queries and returns it afterwards (leaving any replacement intact). Queries outside this window return `STATUS_UNAVAILABLE`.
+- `STEP_SYSTEM` forwards `CollisionEvent3D`/`SensorEvent3D` as host-only `ScriptEvent`s via `send_batch_now` (zero loss/doubling on 0-step and multi-step frames).

@@ -22,6 +22,7 @@ notes! {
     BukeAudio = "buke/audio.md";
     BukeUi = "buke/ui.md";
     BukeVideo = "buke/video.md";
+    BukePhysics3d = "buke/physics3d.md";
     BukeShader = "buke/shader.md";
     BukeMods = "buke/mods.md";
     BukeStd = "buke/std.md";

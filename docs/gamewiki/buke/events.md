@@ -57,6 +57,10 @@ func frame(dt: float):
 | `UiSignal` (`from ui`) | `widget`, `kind`, `value` | the module that owns (or, for a game script, found) the widget | the same frame |
 | `VideoFinished` (`from video`) | `player` | the module that started the player | next frame |
 | `VideoSkipped` (`from video`) | `player` | the module that started the player | next frame |
+| `CollisionStarted` (`from physics3d`) | `a`, `b` | all modules | same frame (from `FixedUpdate`) |
+| `CollisionStopped` (`from physics3d`) | `a`, `b` | all modules | same frame (from `FixedUpdate`) |
+| `SensorEntered` (`from physics3d`) | `sensor`, `other` | all modules | same frame (from `FixedUpdate`) |
+| `SensorExited` (`from physics3d`) | `sensor`, `other` | all modules | same frame (from `FixedUpdate`) |
 
 Only the module that owns the widget (or a game script that found it with `ui.find`) receives its
 `UiSignal`; compare `widget` when you have several widgets ([ui](ui.md)). You cannot `send` these

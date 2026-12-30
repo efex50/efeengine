@@ -11,6 +11,7 @@ What a `.buke` game script or mod can call. The language itself is in the
 | play sounds and music | [audio](audio.md) |
 | make HUD and menus | [ui](ui.md) |
 | play a video | [video](video.md) |
+| simulate 3D physics, rays, characters and triggers | [physics3d](physics3d.md) |
 | draw with a mod's own shader | [shader](shader.md) |
 | write a mod, permissions, share data between mods | [mods](mods.md) |
 | write a command line program (`std.*`) | [std](std.md) |
@@ -18,7 +19,7 @@ What a `.buke` game script or mod can call. The language itself is in the
 
 ## Imports
 
-`audio`, `ui` and `video` are top-level namespaces, not part of `engine`. `from engine import audio` does not compile.
+`audio`, `ui`, `video` and `physics3d` are top-level namespaces, not part of `engine`. `from engine import audio` does not compile.
 
 ```buke script
 from engine import world, events, script, input, time, random, math, log
@@ -26,8 +27,10 @@ from engine import Transform, Sprite, Velocity     # components by name
 import audio
 import ui
 import video
+import physics3d
 from audio import AudioFinished                    # event structs
 from ui import UiSignal
+from physics3d import SensorEntered
 
 func init():
     log.info("loaded")
@@ -46,6 +49,7 @@ Add the plugin before loading any script or mod, or the import does not compile.
 | `audio` | `efeengine_audio::AudioPlugin` |
 | `ui` | `efeengine_ui::UiPlugin` |
 | `video` | `efeengine_video::VideoPlugin` |
+| `physics3d` | `efeengine_physics3d::Physics3DPlugin` |
 | `engine.shader` | `SpriteShaderPlugin` (2D) or `Render3DPlugin` with feature `shader-mods` |
 
 ## Script or mod

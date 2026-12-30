@@ -36,7 +36,12 @@ fn buke_type(t: &ApiType) -> String {
         ApiType::Str => "str".into(),
         ApiType::Bytes => "bytes".into(),
         ApiType::Ptr => "ptr".into(),
-        ApiType::Struct(name) => name.clone(),
+        ApiType::Struct(name) => match name.as_str() {
+            "BukeVec2" => "Vec2".into(),
+            "BukeVec3" => "Vec3".into(),
+            "BukeVec4" => "Vec4".into(),
+            _ => name.clone(),
+        },
     }
 }
 
@@ -51,6 +56,14 @@ fn call(f: &HostFn) -> (String, bool) {
         return ((*form).into(), true);
     }
     let short = f.namespace.rsplit('.').next().unwrap_or(&f.namespace);
+    if !f.namespace.starts_with("engine.")
+        && f.namespace != "buke"
+        && f.results.is_empty()
+        && let Some((last, prefix)) = f.params.split_last()
+        && last.name == "__buke_out_struct"
+    {
+        return (format!("{short}.{}({}) -> {}", f.name, params(prefix), buke_type(&last.ty)), false);
+    }
     let mut s = format!("{short}.{}({})", f.name, params(&f.params));
     match f.results.as_slice() {
         [] => {}
@@ -119,7 +132,8 @@ fn pages(ix: &ApiIndex, folder: &str, rows: &mut String) -> BTreeMap<String, Str
         writeln!(rows, "| [{0}]({folder}/{0}.md) | {names} |", ns.name).unwrap();
         out.insert(format!("{folder}/{}.md", ns.name), text.trim_end().to_owned() + "\n");
     }
-    let mut types: Vec<&StructDesc> = ix.types.iter().collect();
+    let mut types: Vec<&StructDesc> =
+        ix.types.iter().filter(|t| !(t.component.is_none() && matches!(t.name.as_str(), "BukeVec2" | "BukeVec3" | "BukeVec4"))).collect();
     types.sort_by(|a, b| (a.component.is_none(), &a.name).cmp(&(b.component.is_none(), &b.name)));
     if !types.is_empty() {
         let mut text = format!("# Components and structs\n\n{NOTE}\n\nImport them by name: `from engine import Transform`.\n\n");
@@ -133,7 +147,7 @@ fn pages(ix: &ApiIndex, folder: &str, rows: &mut String) -> BTreeMap<String, Str
 
 fn expected() -> BTreeMap<String, String> {
     let mut index = format!(
-        "# Büke API reference\n\n{NOTE}\n\nWhat a script or mod can call when the game installs the audio, UI, video and shader plugins. \
+        "# Büke API reference\n\n{NOTE}\n\nWhat a script or mod can call when the game installs the audio, UI, video, shader and 3D physics plugins. \
          A game adds its own functions: `cargo xtask api-export <example>` writes its complete index.\n\n\
          `int` stands for the 32 and 64 bit integers of the engine, `float` for both float sizes.\n\n\
          ## In the engine\n\n| Page | Contents |\n|---|---|\n"
