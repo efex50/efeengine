@@ -1,0 +1,29 @@
+[package]
+name = "map_game"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Country strategy example on a world map of provinces (source maps in maps/)"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "map_game"
+path = "src/main.rs"
+
+[package.metadata.vcpkg]
+git = "https://github.com/microsoft/vcpkg"
+rev = "4c1db68"
+dependencies = ["sdl3"]
+
+[dependencies]
+efeengine-core = { path = "../../crates/core" }
+postcard = { version = "1.2.0", default-features = false, features = ["use-std"] }
+serde = { version = "1.0.229", features = ["derive"] }
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"
