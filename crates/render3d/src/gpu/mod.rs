@@ -455,8 +455,11 @@ impl ForwardRenderer {
         let scene_color_format = gpu.surface_format;
         #[cfg(feature = "shadows")]
         let (shadow, casters) = {
-            if scene.shadow_light.is_none() && (scene.point_shadow_lights.is_empty() || scene.settings.shadows.max_point_lights == 0) {
-                state.shadows.clear();
+            if scene.shadow_light.is_none() {
+                state.shadows.clear_dir();
+            }
+            if scene.point_shadow_lights.is_empty() || scene.settings.shadows.max_point_lights == 0 {
+                state.shadows.clear_point();
             }
             let shadow = view.shadow.as_ref().filter(|_| drawable);
             if let Some(shadow) = shadow {

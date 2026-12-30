@@ -647,3 +647,101 @@ fn bone_sockets_follow_tiny_models() {
         }
     }
 }
+
+/// Chained sockets and sockets parented under another socket must resolve in dependency order
+/// with zero frame lag, including on frame 0 when the intermediate socket has no `Transform3D`.
+#[test]
+fn chained_and_parented_sockets_have_no_lag() {
+    use efeengine_render3d::{BoneSocket, query_joint_transform};
+
+    let mut engine = engine();
+    let handle = engine.resources_mut().get_mut::<Assets3D>().unwrap().add_model(named_character()).unwrap();
+    let (shoulder, wrist) = {
+        let assets = engine.resources().get::<Assets3D>().unwrap();
+        (assets.find_joint(handle, "shoulder").unwrap(), assets.find_joint(handle, "wrist").unwrap())
+    };
+    let ref_pose = engine.world_mut().spawn((handle, Transform3D::default()));
+    let wrist_rest = {
+        let assets = engine.resources().get::<Assets3D>().unwrap();
+        query_joint_transform(engine.world(), &assets, ref_pose, wrist).unwrap()
+    };
+
+    // Spawn dependents before `weapon` so naive entity-id ordering evaluates them first.
+    let muzzle_fx = engine.world_mut().spawn((Transform3D::default(),));
+    let charm = engine.world_mut().spawn((Transform3D::default(),));
+    let tag = engine.world_mut().spawn((Transform3D::default(),));
+    let spark = engine.world_mut().spawn((Transform3D::default(),));
+    let mount = engine.world_mut().spawn((handle, Transform3D::from_position(Vec3::new(0.0, 0.5, 0.0))));
+    let hero = engine.world_mut().spawn((
+        handle,
+        Transform3D::from_position(Vec3::new(1.0, 2.0, -3.0)),
+        AnimationPlayer { clip: 0, time: 0.5, playing: 0, ..Default::default() },
+    ));
+    // Intentionally omit `Transform3D` on `weapon` for frame 0.
+    let weapon = engine.world_mut().spawn((handle, BoneSocket::new(hero, wrist)));
+
+    engine.world_mut().insert_one(muzzle_fx, BoneSocket::new(weapon, wrist)).unwrap();
+    engine.world_mut().insert(charm, (Parent::new(weapon), BoneSocket::new(hero, shoulder))).unwrap();
+    engine.world_mut().insert_one(mount, Parent::new(weapon)).unwrap();
+    engine.world_mut().insert(tag, (Parent::new(mount), BoneSocket::new(hero, shoulder))).unwrap();
+    engine.world_mut().insert_one(spark, BoneSocket::new(mount, wrist)).unwrap();
+
+    for (frame, pos, rot) in [(0, Vec3::new(1.0, 2.0, -3.0), Quat::IDENTITY), (1, Vec3::new(5.0, -1.0, 2.0), Quat::from_rotation_y(0.7))] {
+        {
+            let mut t = engine.world_mut().get::<&mut Transform3D>(hero).unwrap();
+            t.position = pos.to_array();
+            t.set_rotation(rot);
+        }
+        engine.run_frames(1, 1.0 / 60.0);
+
+        let (want_shoulder, want_wrist) = {
+            let assets = engine.resources().get::<Assets3D>().unwrap();
+            (
+                query_joint_transform(engine.world(), &assets, hero, shoulder).unwrap(),
+                query_joint_transform(engine.world(), &assets, hero, wrist).unwrap(),
+            )
+        };
+        let want_muzzle = want_wrist * wrist_rest;
+        let want_mount = want_wrist * Mat4::from_translation(Vec3::new(0.0, 0.5, 0.0));
+        let want_spark = want_mount * wrist_rest;
+
+        for (name, entity, want) in [
+            ("weapon", weapon, want_wrist),
+            ("muzzle_fx", muzzle_fx, want_muzzle),
+            ("charm", charm, want_shoulder),
+            ("tag", tag, want_shoulder),
+            ("spark", spark, want_spark),
+        ] {
+            let got = engine.world().get::<&GlobalTransform3D>(entity).unwrap().to_mat4();
+            assert!(got.abs_diff_eq(want, 1e-4), "frame {frame} {name}: {got} vs {want}");
+        }
+    }
+}
+
+/// Extreme anisotropic scales with `det == 1.0` must be rejected cleanly without panicking.
+/// Note: `glam`'s `glam_assert!` is disabled unless `glam/debug-glam-assert` or `glam/glam-assert`
+/// is enabled.
+#[test]
+fn bone_sockets_ignore_extreme_anisotropic_scales() {
+    use efeengine_render3d::BoneSocket;
+
+    let mut engine = engine();
+    let handle = engine.resources_mut().get_mut::<Assets3D>().unwrap().add_model(named_character()).unwrap();
+    let wrist = engine.resources().get::<Assets3D>().unwrap().find_joint(handle, "wrist").unwrap();
+
+    let hero = engine.world_mut().spawn((handle, Transform3D::default()));
+    let extreme_hero = engine.world_mut().spawn((handle, Transform3D { scale: [1e24, 1e-24, 1.0], ..Transform3D::default() }));
+    let sentinel = Transform3D::from_position(Vec3::X * 3.0);
+    let underflow_offset =
+        engine.world_mut().spawn((sentinel, BoneSocket { offset_scale: [1e24, 1e-24, 1.0], ..BoneSocket::new(hero, wrist) }));
+    let overflow_offset =
+        engine.world_mut().spawn((sentinel, BoneSocket { offset_scale: [1e24, 1e-12, 1e-12], ..BoneSocket::new(hero, wrist) }));
+    let extreme_target = engine.world_mut().spawn((sentinel, BoneSocket::new(extreme_hero, wrist)));
+
+    engine.run_frames(1, 1.0 / 60.0);
+
+    for (name, entity) in [("underflow_offset", underflow_offset), ("overflow_offset", overflow_offset), ("extreme_target", extreme_target)]
+    {
+        assert_eq!(engine.world().get::<&Transform3D>(entity).unwrap().position, [3.0, 0.0, 0.0], "{name}");
+    }
+}

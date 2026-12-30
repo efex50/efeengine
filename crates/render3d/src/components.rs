@@ -56,9 +56,10 @@ impl AnimationPlayer {
     /// Start a crossfade from the current pose into `next_clip` over `duration` seconds.
     ///
     /// A non-positive or non-finite `duration` snaps immediately. Calling this while already
-    /// fading into `next_clip` (or while already playing `next_clip` with matching `looping` and
-    /// no active blend) leaves playback unchanged. Redirecting mid-fade once `blend >= 0.5`
-    /// promotes `blend_clip` first to avoid popping.
+    /// fading into `next_clip` resumes playback if paused and otherwise leaves the fade unchanged
+    /// (as does calling it while already playing `next_clip` with matching `looping` and no active
+    /// blend). Redirecting mid-fade once `blend >= 0.5` promotes `blend_clip` first to avoid
+    /// popping.
     pub fn crossfade_to(&mut self, next_clip: u32, duration: f32, looping: bool) {
         let next_looping = u32::from(looping);
         if !(duration.is_finite() && duration > 0.0) {
@@ -72,6 +73,7 @@ impl AnimationPlayer {
             return;
         }
         if self.is_crossfading() && self.blend_clip == next_clip {
+            self.playing = 1;
             return;
         }
         if !self.is_crossfading() && self.blend <= 0.0 && self.clip == next_clip && self.playing != 0 && self.looping == next_looping {

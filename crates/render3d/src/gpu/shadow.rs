@@ -100,11 +100,18 @@ impl Shadows {
         (slot * self.caster_stride) as u32
     }
 
-    /// Release both shadow atlases and the receiver bind group.
-    pub(super) fn clear(&mut self) {
-        self.dir_map = None;
-        self.point_map = None;
-        self.receive = None;
+    /// Release the directional cascade atlas (and receiver bind group if it was allocated).
+    pub(super) fn clear_dir(&mut self) {
+        if self.dir_map.take().is_some() {
+            self.receive = None;
+        }
+    }
+
+    /// Release the point-light shadow atlas (and receiver bind group if it was allocated).
+    pub(super) fn clear_point(&mut self) {
+        if self.point_map.take().is_some() {
+            self.receive = None;
+        }
     }
 
     /// Upload shadow uniforms and caster matrices, and ensure both atlases and the receiver bind

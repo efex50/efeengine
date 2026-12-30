@@ -1,7 +1,7 @@
 # 3D
 
-`efeengine-render3d` draws GLB models with metallic-roughness materials, lights, one shadow and a
-sky. Add `Render3DPlugin`, put a model in `Assets3D`, spawn its `MeshHandle` with a `Transform3D`
+`efeengine-render3d` draws GLB models with metallic-roughness materials, lights, cascaded
+directional and opt-in point-light shadows, and a sky. Add `Render3DPlugin`, put a model in `Assets3D`, spawn its `MeshHandle` with a `Transform3D`
 and a perspective camera. Right-handed, +Y up; cameras and directional lights face their local -Z.
 
 ```rust,no_run

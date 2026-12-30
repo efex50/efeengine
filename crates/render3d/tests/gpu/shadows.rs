@@ -679,3 +679,127 @@ pub fn point_shadow_off_by_default_and_clears(device: &Device) {
     assert!(rig.draw(&mut r, &canvas).shadow.is_none());
     assert_eq!((r.residency().shadow_map, r.residency().point_shadow_map), (0, 0));
 }
+
+/// Normal-mapped surfaces near a point light's geometric terminator (`dot(n, l) < 0` while
+/// `dot(surface.normal, l) > 0`) must still sample the point shadow map so blockers stop light
+/// leaks.
+pub fn point_shadow_blocks_normal_mapped_terminator_leak(device: &Device) {
+    use crate::cpu::shade_masked;
+    use efeengine_render3d::contract::{ExtractedLight, LightKind};
+
+    let canvas = device.canvas(0, crate::rig::SIZE);
+    let mut r = renderer(&canvas);
+
+    let mut rig = Rig::new(Vec3::new(0.0, 0.0, 4.0), Vec3::new(0.0, 0.0, 0.0));
+    rig.scene.settings.ambient = [0.05; 3];
+    rig.scene.settings.shadows.max_point_lights = 1;
+    rig.scene.settings.shadows.point_map_size = 256;
+
+    // Constant normal tilted strongly towards +X so a point light slightly behind the quad's
+    // geometric plane still lights it wherever no blocker intervenes.
+    let tilt_bytes = [235u8, 128, 195];
+    let normal_img = Image::new(1, 1, vec![tilt_bytes[0], tilt_bytes[1], tilt_bytes[2], 255]).unwrap();
+    let mapped_mat = MaterialAsset { normal_image: nearest(0), ..matte() };
+    rig.model(FLOOR, quad(), mapped_mat, vec![normal_img]);
+    rig.model(CUBE, fixtures::cube(), matte(), Vec::new());
+
+    let wall = rig.place(FLOOR, Mat4::from_scale(Vec3::new(3.0, 3.0, 1.0)));
+    // Keep the receiver out of the shadow pass so the light behind its plane never self-shadows
+    // the unblocked reference region.
+    rig.scene.non_casters.push(wall);
+    // Blocker sits between the lower half of the wall and the light, clear of the camera ray.
+    rig.place(CUBE, Mat4::from_translation(Vec3::new(2.5, -0.45, -0.4)) * Mat4::from_scale(Vec3::new(0.8, 0.9, 1.2)));
+
+    let mut world = efeengine_core::hecs::World::new();
+    let lamp = world.spawn(());
+    let light_pos = Vec3::new(5.0, 0.0, -0.8);
+    rig.scene.lights = vec![ExtractedLight {
+        entity: lamp,
+        color: [1.0; 3],
+        intensity: 60.0,
+        kind: LightKind::Point { position: light_pos.to_array(), range: 16.0 },
+    }];
+    rig.scene.point_shadow_lights = vec![lamp];
+
+    let view = rig.draw(&mut r, &canvas);
+    assert_eq!(view.shadow.as_ref().map(|s| s.point_count), Some(1));
+    let px = canvas.read();
+    px.save("point-shadow-normal-terminator", device);
+
+    let m = Vec3::from_array(tilt_bytes.map(|c| f32::from(c) / 255.0 * 2.0 - 1.0));
+    let mapped_normal = m.normalize();
+    let mut blocked_diff = Difference::default();
+    let mut lit_diff = Difference::default();
+
+    for (x, y_world, is_blocked) in
+        [(-0.2, -0.6, true), (0.0, -0.6, true), (0.2, -0.6, true), (-0.2, 0.9, false), (0.0, 0.9, false), (0.2, 0.9, false)]
+    {
+        let p = Vec3::new(x, y_world, 0.0);
+        let l = (light_pos - p).normalize();
+        assert!(Vec3::Z.dot(l) < -0.1, "geometric normal must face away from light: {}", Vec3::Z.dot(l));
+        assert!(mapped_normal.dot(l) > 0.5, "mapped normal must face light: {}", mapped_normal.dot(l));
+        let (sx, sy) = rig.pixel(p).expect("sample on screen");
+        let surface = Surface { base: BASE, metallic: 0.0, roughness: 0.9, normal: mapped_normal, world: p };
+        if is_blocked {
+            blocked_diff.add(px.at(sx, sy), shade_masked(&view.uniform, &surface, 1));
+        } else {
+            lit_diff.add(px.at(sx, sy), shade_masked(&view.uniform, &surface, 0));
+        }
+    }
+    lit_diff.check("normal-mapped point shadow unblocked terminator");
+    blocked_diff.check("normal-mapped point shadow blocked terminator");
+}
+
+/// Disabling directional or point shadows releases that atlas even when the other shadow light
+/// stays configured without active casters (`view.shadow` is `None`).
+pub fn disabling_one_shadow_kind_releases_its_atlas_without_other_casters(device: &Device) {
+    use efeengine_render3d::contract::{ExtractedLight, LightKind};
+
+    let canvas = device.canvas(0, crate::rig::SIZE);
+    let mut r = renderer(&canvas);
+    let mut rig = stage();
+    let mut world = efeengine_core::hecs::World::new();
+    let sun = world.spawn(());
+    let lamp = world.spawn(());
+    let cube = rig.place(CUBE, Mat4::from_translation(Vec3::new(0.0, 1.5, 0.0)));
+
+    // Direction 1: directional atlas active, point light configured far out of caster range.
+    rig.scene.lights = vec![
+        ExtractedLight {
+            entity: sun,
+            color: [1.0; 3],
+            intensity: 3.0,
+            kind: LightKind::Directional { direction: sunlight(45.0, 20.0).normalize().to_array() },
+        },
+        ExtractedLight {
+            entity: lamp,
+            color: [1.0; 3],
+            intensity: 30.0,
+            kind: LightKind::Point { position: [50.0, 0.0, 0.0], range: 2.0 },
+        },
+    ];
+    rig.scene.shadow_light = Some(sun);
+    rig.scene.point_shadow_lights = vec![lamp];
+    rig.scene.settings.shadows.max_point_lights = 1;
+    assert_eq!(rig.draw(&mut r, &canvas).shadow.as_ref().map(|s| (s.cascade_count, s.point_count)), Some((1, 0)));
+    assert_eq!((r.residency().shadow_map, r.residency().point_shadow_map), (1024, 0));
+
+    // Removing directional `ShadowLight` while the caster-less point shadow light remains must free `dir_map`.
+    rig.scene.shadow_light = None;
+    assert!(rig.draw(&mut r, &canvas).shadow.is_none());
+    assert_eq!((r.residency().shadow_map, r.residency().point_shadow_map), (0, 0));
+
+    // Direction 2: point atlas active, directional shadow off.
+    rig.scene.lights[1].kind = LightKind::Point { position: [0.0, 3.0, 0.0], range: 12.0 };
+    assert_eq!(rig.draw(&mut r, &canvas).shadow.as_ref().map(|s| (s.cascade_count, s.point_count)), Some((0, 1)));
+    assert_eq!((r.residency().shadow_map, r.residency().point_shadow_map), (0, 256));
+
+    // Disabling `max_point_lights` while a caster-less directional shadow light remains must free `point_map`.
+    rig.scene.shadow_light = Some(sun);
+    rig.scene.settings.shadows.max_point_lights = 0;
+    rig.meshes.retain(|m| m.entity != cube);
+    rig.scene.non_casters = rig.meshes.iter().map(|m| m.entity).collect();
+    rig.scene.non_casters.sort_by_key(|e| e.id());
+    assert!(rig.draw(&mut r, &canvas).shadow.is_none());
+    assert_eq!((r.residency().shadow_map, r.residency().point_shadow_map), (0, 0));
+}

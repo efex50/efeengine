@@ -99,10 +99,7 @@ fn point_light_visibility(index: u32, world: vec3<f32>, n: vec3<f32>) -> f32 {
         return 1.0;
     }
     let l = safe_normalize(-raw_vec, n);
-    let cosine = dot(n, l);
-    if (cosine <= 0.0) {
-        return 1.0;
-    }
+    let cosine = clamp(dot(n, l), 0.0, 1.0);
     let sine = sqrt(max(1.0 - cosine * cosine, 0.0));
     let slope = min(sine / max(cosine, 1e-4), 8.0);
     let atlas_dim = vec2<f32>(textureDimensions(point_shadow_map));

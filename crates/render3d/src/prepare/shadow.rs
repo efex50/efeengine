@@ -83,7 +83,8 @@ pub(super) fn dir_tile_size(requested: u32, cascade_count: u32, max_shadow_map: 
 }
 
 /// Per-face point shadow tile size clamped to `64..=512` and fitting 6 columns within
-/// `max_shadow_map` (falling back down to `(max_shadow_map / 6).max(16)` on tiny devices).
+/// `max_shadow_map` (falling back down to `max_shadow_map / 6`, as low as `1`, on tiny devices,
+/// or `None` when `max_shadow_map < 6`).
 pub(super) fn point_tile_size(requested: u32, max_shadow_map: u32) -> Option<u32> {
     let cap = max_shadow_map / 6;
     if cap == 0 {
