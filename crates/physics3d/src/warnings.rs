@@ -1,7 +1,7 @@
 //! Per-entity and world-level warning latch table so invalid inputs log once per entity and
-//! kind of problem, and re-arm only after becoming valid in between (or after removal).
+//! kind of problem, re-arm after becoming valid in between, and clear when no longer visited.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use efeengine_core::hecs::Entity;
 use efeengine_core::prelude::global_warn;
@@ -18,24 +18,31 @@ pub(crate) enum WarnKind {
     WritebackPose,
 }
 
-/// Latched "already warned" flags so repeated ticks with unchanged invalid inputs stay quiet.
+/// Latched "already warned" flags stamped with the sync generation in which they were last active.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PhysicsWarnings {
     pub(crate) parent_cycle: bool,
-    active: HashSet<(Entity, WarnKind)>,
+    active: HashMap<(Entity, WarnKind), u64>,
 }
 
 impl PhysicsWarnings {
-    /// Emit `msg` if `(entity, kind)` is not currently latched, then latch it.
-    pub(crate) fn warn_once(&mut self, entity: Entity, kind: WarnKind, msg: &str) {
-        if self.active.insert((entity, kind)) {
+    /// Emit `msg` if `(entity, kind)` is not currently latched, and stamp it with `pass_gen`.
+    pub(crate) fn warn_once(&mut self, entity: Entity, kind: WarnKind, msg: &str, pass_gen: u64) {
+        if self.active.insert((entity, kind), pass_gen).is_none() {
             global_warn(msg);
         }
     }
 
-    /// Clear the latch for `(entity, kind)` after validation succeeds so a future failure warns again.
+    /// Clear the latch for `(entity, kind)` after validation succeeds or the entity is removed.
     pub(crate) fn clear(&mut self, entity: Entity, kind: WarnKind) {
         self.active.remove(&(entity, kind));
+    }
+
+    /// Drop any sync-owned warning latches that were not refreshed in generation `pass_gen`.
+    pub(crate) fn prune(&mut self, pass_gen: u64) {
+        if !self.active.is_empty() {
+            self.active.retain(|(_, kind), last_gen| *kind == WarnKind::WritebackPose || *last_gen == pass_gen);
+        }
     }
 
     /// Update the world-level `Parent` cycle warning latch (re-arms once cycles are resolved).
@@ -50,23 +57,8 @@ impl PhysicsWarnings {
         }
     }
 
-    /// Clear warnings owned by a removed/despawned rigid body component.
-    pub(crate) fn clear_body(&mut self, entity: Entity, keep_transform: bool) {
-        self.active.remove(&(entity, WarnKind::Body));
-        self.active.remove(&(entity, WarnKind::BodyPose));
-        self.active.remove(&(entity, WarnKind::WritebackPose));
-        if !keep_transform {
-            self.active.remove(&(entity, WarnKind::Transform));
-        }
-    }
-
-    /// Clear warnings owned by a removed/despawned collider component.
-    pub(crate) fn clear_collider(&mut self, entity: Entity, keep_transform: bool) {
-        self.active.remove(&(entity, WarnKind::Collider));
-        self.active.remove(&(entity, WarnKind::ColliderShape));
-        self.active.remove(&(entity, WarnKind::ColliderPose));
-        if !keep_transform {
-            self.active.remove(&(entity, WarnKind::Transform));
-        }
+    #[cfg(test)]
+    pub(crate) fn active_len(&self) -> usize {
+        self.active.len()
     }
 }

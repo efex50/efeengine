@@ -94,7 +94,7 @@ pub use entity_builder::{BuiltEntity, BuiltEntityClone, EntityBuilder, EntityBui
 pub use entity_ref::{ComponentRef, ComponentRefShared, EntityRef, Ref, RefMut};
 pub use query::{
     Access, Added, Batch, BatchedIter, Changed, Mut, Or, PreparedQuery, PreparedQueryBorrow, PreparedQueryIter, PreparedView, Query,
-    QueryBorrow, QueryIter, QueryMut, QueryShared, Satisfies, View, ViewBorrow, With, Without,
+    QueryBorrow, QueryIter, QueryMut, QueryShared, Satisfies, Ticks, View, ViewBorrow, With, Without,
 };
 pub use query_one::QueryOne;
 pub use take::TakenEntity;

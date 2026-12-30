@@ -1,14 +1,14 @@
 //! Post-step writeback from Rapier body poses to ECS `Transform3D` components.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
+use efeengine_core::ecs::entity_from_bits;
 use efeengine_core::hecs::{Entity, World};
 use efeengine_core::math::Vec3;
-use efeengine_core::prelude::Transform3D;
+use efeengine_core::prelude::{Parent, PreviousTransform3D, Transform3D};
 
 use crate::components::RigidBodyType3D;
 use crate::convert::{affine_bits, pose_from_rapier, transform_pose_bits, transform_to_local_affine, world_pose_to_local_transform};
-use crate::hierarchy::LocalHierarchy;
 use crate::warnings::WarnKind;
 use crate::world::Physics3D;
 
@@ -16,21 +16,37 @@ use crate::world::Physics3D;
 /// local space relative to `Parent` when present) and refresh the recorded pose bits so writebacks
 /// are not misclassified as game-code teleports next step.
 ///
-/// - Skips `Fixed` bodies and sleeping bodies (unless a body ancestor is awake).
+/// - Drains bodies teleported by [`Physics3D::set_body_position`] and clears
+///   `PreviousTransform3D::valid` so `capture_previous_transforms_3d` (which runs earlier in
+///   `FixedUpdate`) cannot interpolate from the stale pre-teleport `Transform3D`.
+/// - Skips `Fixed` bodies and sleeping bodies (unless a body ancestor is awake, traversing through
+///   non-body intermediates as well).
 /// - Processes parented bodies in topological (parent-before-child) order and updates each
 ///   parent's world affine after writeback so child bodies never receive stale pre-step poses.
+/// - Never overwrites an invalid parented body with a world-space pose.
 /// - Reads `&Transform3D` immutably and only mutably borrows when bitwise `(position, rotation)`
-///   differs, so unchanged bodies never stamp `Changed<Transform3D>` and `-0.0` vs `+0.0` never
-///   loops.
+///   differs, so unchanged bodies never stamp `Changed<Transform3D>`.
 pub(crate) fn write_back_transforms(physics: &mut Physics3D, world: &World) {
-    // Fast flat path: zero sorting and zero hierarchy lookups when no body has a `Parent`.
-    if physics.parented_bodies.is_empty() {
-        for (&e, rec) in &mut physics.body_records {
-            if rec.last_body.body_type == RigidBodyType3D::Fixed {
+    if !physics.teleported_bodies.is_empty() {
+        let mut teleported = std::mem::take(&mut physics.teleported_bodies);
+        for e in teleported.drain() {
+            if let Ok(mut prev) = world.get::<&mut PreviousTransform3D>(e) {
+                prev.valid = false;
+            }
+        }
+        physics.teleported_bodies = teleported;
+    }
+
+    // Fast flat path: iterate only Rapier's awake island so sleeping and fixed bodies cost zero.
+    if !physics.has_parented_bodies {
+        for handle in physics.islands.active_bodies() {
+            let Some(rb) = physics.bodies.get(handle) else { continue };
+            if rb.is_sleeping() || rb.is_fixed() {
                 continue;
             }
-            let Some(rb) = physics.bodies.get(rec.handle) else { continue };
-            if rb.is_sleeping() {
+            let Some(e) = entity_from_bits(rb.user_data as u64) else { continue };
+            let Some(rec) = physics.body_records.get_mut(&e) else { continue };
+            if rec.handle != handle || rec.last_body.body_type == RigidBodyType3D::Fixed {
                 continue;
             }
             let (world_pos, world_rot) = pose_from_rapier(rb.position());
@@ -45,65 +61,96 @@ pub(crate) fn write_back_transforms(physics: &mut Physics3D, world: &World) {
             physics.warnings.clear(e, WarnKind::WritebackPose);
             rec.last_local_pose = Some(written_bits);
             rec.last_parent_bits = None;
+            rec.pending_kinematic_pose = false;
         }
         return;
     }
 
-    // Collect non-Fixed awake bodies, plus any sleeping body descended from an awake body so
-    // its local `Transform3D` stays synchronized relative to its moving parent body.
+    // Collect non-Fixed awake bodies from Rapier's awake island.
     let mut candidates: HashSet<Entity> = HashSet::new();
     let mut awake_queue: Vec<Entity> = Vec::new();
-    for (&e, rec) in &physics.body_records {
-        if rec.last_body.body_type == RigidBodyType3D::Fixed {
+    for handle in physics.islands.active_bodies() {
+        let Some(rb) = physics.bodies.get(handle) else { continue };
+        if rb.is_sleeping() || rb.is_fixed() {
             continue;
         }
-        if let Some(rb) = physics.bodies.get(rec.handle)
-            && !rb.is_sleeping()
+        let Some(e) = entity_from_bits(rb.user_data as u64) else { continue };
+        if let Some(rec) = physics.body_records.get(&e)
+            && rec.handle == handle
+            && rec.last_body.body_type != RigidBodyType3D::Fixed
         {
             candidates.insert(e);
             awake_queue.push(e);
-        }
-    }
-    while let Some(cur) = awake_queue.pop() {
-        if let Some(children) = physics.physics_children.get(&cur) {
-            for &ch in children {
-                if physics.body_records.contains_key(&ch) && candidates.insert(ch) {
-                    awake_queue.push(ch);
-                }
-            }
         }
     }
     if candidates.is_empty() {
         return;
     }
 
-    // Resolve hierarchy ONLY for candidate bodies that participate in a parented chain.
-    let mut seeds: Vec<Entity> = candidates.iter().copied().filter(|e| physics.parented_bodies.contains(e)).collect();
-    if seeds.is_empty() {
+    // Build parent -> children edges for all live parented bodies (including intermediate non-body
+    // and fixed nodes) so awake parents wake writeback of sleeping descendant bodies through any
+    // intermediate entity.
+    let mut children: HashMap<Entity, Vec<Entity>> = HashMap::new();
+    let mut walked: HashSet<Entity> = HashSet::new();
+    for (&e, rec) in physics.body_records.iter() {
+        if rec.raw_parent.is_none() {
+            continue;
+        }
+        let mut cur = e;
+        while walked.insert(cur) {
+            let Some(p) = world.get::<&Parent>(cur).ok().and_then(|p| p.entity()) else {
+                break;
+            };
+            children.entry(p).or_default().push(cur);
+            cur = p;
+        }
+    }
+
+    let mut visited_bfs: HashSet<Entity> = awake_queue.iter().copied().collect();
+    while let Some(cur) = awake_queue.pop() {
+        if let Some(kids) = children.get(&cur) {
+            for &ch in kids {
+                if visited_bfs.insert(ch) {
+                    if let Some(rec) = physics.body_records.get(&ch)
+                        && rec.last_body.body_type != RigidBodyType3D::Fixed
+                    {
+                        candidates.insert(ch);
+                    }
+                    awake_queue.push(ch);
+                }
+            }
+        }
+    }
+
+    // Resolve hierarchy ONLY for candidate bodies and their ancestors.
+    let any_parented_candidate = candidates.iter().any(|e| physics.body_records.get(e).is_some_and(|r| r.raw_parent.is_some()));
+    if !any_parented_candidate {
         for e in candidates {
             write_single_root_body(physics, world, e);
         }
         return;
     }
-    for &e in &candidates {
-        if physics.physics_children.contains_key(&e) {
-            seeds.push(e);
-        }
-    }
 
-    let mut hier = LocalHierarchy::resolve(world, seeds);
-    let in_hier: HashSet<Entity> = hier.topo_order().iter().copied().collect();
+    // When `sync` detected a `Parent` cycle, reuse its resolved hierarchy directly so cycle
+    // breaking stays identical between sync and writeback (re-resolving from `candidates` alone
+    // could omit a lower-id collider-only or sleeping entity and break the cycle at a different
+    // node, causing infinite drift on every step).
+    if !physics.hier.parent_cycle {
+        physics.hier.resolve(world, candidates.iter().copied());
+    }
+    let in_hier: HashSet<Entity> = physics.hier.topo_order().iter().copied().collect();
     for &e in &candidates {
-        if !in_hier.contains(&e) {
+        if !in_hier.contains(&e) && !physics.hier.is_invalid(e) && physics.body_records.get(&e).is_some_and(|r| r.raw_parent.is_none()) {
             write_single_root_body(physics, world, e);
         }
     }
 
     // Walk in topological (parent-before-child) order, updating each node's world affine immediately
     // after writeback (and propagating through intermediate non-body nodes) before converting children.
-    let order: Vec<Entity> = hier.topo_order().to_vec();
+    let order: Vec<Entity> = physics.hier.topo_order().to_vec();
+    let pass_gen = physics.sync_gen;
     for e in order {
-        let parent_world = hier.parent_world(e);
+        let parent_world = physics.hier.parent_world(e);
         if candidates.contains(&e) {
             let Some(rec) = physics.body_records.get(&e) else { continue };
             let Some(rb) = physics.bodies.get(rec.handle) else { continue };
@@ -123,6 +170,7 @@ pub(crate) fn write_back_transforms(physics: &mut Physics3D, world: &World) {
                             e,
                             WarnKind::WritebackPose,
                             &format!("Physics3D failed to convert world pose to local for entity {e:?}: {err}"),
+                            pass_gen,
                         );
                         continue;
                     }
@@ -140,16 +188,17 @@ pub(crate) fn write_back_transforms(physics: &mut Physics3D, world: &World) {
             }
             if let Ok((new_local, _)) = transform_to_local_affine(&next) {
                 let new_world = parent_world.map_or(new_local, |pw| pw * new_local);
-                hier.set_world_affine(e, new_world);
+                physics.hier.set_world_affine(e, new_world);
             }
             if let Some(rec_mut) = physics.body_records.get_mut(&e) {
                 rec_mut.last_local_pose = Some(written_bits);
                 rec_mut.last_parent_bits = parent_bits;
+                rec_mut.pending_kinematic_pose = false;
             }
         } else {
-            let local = hier.local_affine(e);
+            let local = physics.hier.local_affine(e);
             let new_world = parent_world.map_or(local, |pw| pw * local);
-            hier.set_world_affine(e, new_world);
+            physics.hier.set_world_affine(e, new_world);
         }
     }
 }
@@ -169,4 +218,5 @@ fn write_single_root_body(physics: &mut Physics3D, world: &World, e: Entity) {
     physics.warnings.clear(e, WarnKind::WritebackPose);
     rec.last_local_pose = Some(written_bits);
     rec.last_parent_bits = None;
+    rec.pending_kinematic_pose = false;
 }

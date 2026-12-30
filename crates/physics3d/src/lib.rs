@@ -31,7 +31,8 @@ mod records;
 mod shapes;
 mod sync;
 mod sync_colliders;
-mod sync_index;
+#[cfg(test)]
+mod sync_tests;
 mod warnings;
 mod world;
 mod writeback;

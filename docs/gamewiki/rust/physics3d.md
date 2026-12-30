@@ -59,23 +59,40 @@ fn main() {
   the next target pose for position-based kinematic bodies). `Parent` cycles break in `entity.id()`
   order, matching `efeengine-core`'s `propagate_transforms`.
 - Despawning entities, removing `RigidBody3D`/`Collider3D`, or mutating `Collider3D` updates
-  Rapier automatically via incremental change detection (`RigidBody3D`, `Collider3D`, `Transform3D`,
-  and `Parent` are tracked). Unchanged static colliders, sleeping dynamic bodies, and unrelated
-  non-physics `Transform3D` entities are skipped, and sleeping/stationary bodies never stamp
-  `Changed<Transform3D>`.
+  Rapier automatically via level-triggered reconciliation (`RigidBody3D`, `Collider3D`,
+  `Transform3D`, and `Parent` are tracked). Each pass visits only physics entities (reading
+  `ComponentTicks` directly from the archetype), takes a fast path for entities without an active
+  `Parent` (including `Parent::default()`), skips unrelated non-physics `Transform3D` entities,
+  and sweeps any unvisited records. Sleeping and stationary bodies are skipped during writeback
+  via Rapier's awake island list and never stamp `Changed<Transform3D>`.
 
 ## Schedule, queries and events
 
 - `Physics3DPlugin` syncs in `PreUpdate` at `order::PHYSICS` (so queries see newly inserted
   colliders even on a frame with no fixed step) and steps in `FixedUpdate` at `order::PHYSICS`,
-  writing back `Transform3D`. Both systems and manual `Physics3D::sync(&world)` share a single sync
-  tick so unchanged shapes are not rebuilt twice. Outside the schedule, call `Physics3D::sync(&world)`.
+  writing back `Transform3D`. Each record stores its component's own `added`/`changed` ticks (plus
+  cheap value or buffer-identity checks for same-tick `Engine::world_mut()` writes), so
+  `PreUpdate`, `FixedUpdate`, and manual `Physics3D::sync(&world)` are idempotent and never rebuild
+  unchanged shapes or recreate bodies twice. Outside the schedule, call `Physics3D::sync(&world)`.
+  Limits: in-place element edits inside a `ConvexHull`, `TriMesh`, or `HeightField` buffer (same
+  pointer, length, dimensions, and scale), a reallocation returning the same pointer and length, or
+  removing and re-inserting an identical `RigidBody3D`/`Collider3D` via `Engine::world_mut()`
+  without advancing `world.change_tick()` (or on an untracked raw `World`) are not detected until
+  the tick advances. Reshaping an in-contact non-sensor collider drops its narrow-phase pairs and
+  forces broad-phase reinsertion to work around stale contact manifolds in `rapier3d` `0.36.1`,
+  which may re-emit `Started` if still touching and omit `Stopped` if separated.
   Note: removed colliders remain in the internal entity map and broad-phase until `step_raw` runs
   so removal `Stopped`/`Exited` events can still resolve both entities.
 - `Physics3D::set_body_position` mutates Rapier directly without updating `Transform3D` or the
   internal sync record (`Fixed` bodies keep their old `Transform3D`, and mixing it with
-  `Transform3D` writes can trigger a teleport/wake on the next sync). Write `Transform3D` directly
-  for ECS-driven teleports.
+  `Transform3D` writes can trigger a teleport/wake on the next sync). At writeback it clears
+  `PreviousTransform3D::valid` on the moved entity so `capture_previous_transforms_3d` cannot
+  interpolate from the stale pre-teleport `Transform3D`. Write `Transform3D` directly for
+  ECS-driven teleports. `Physics3D::set_next_kinematic_position` likewise leaves `Transform3D`
+  until post-step writeback, but records the pending pose so a body-type change before stepping
+  flushes it instead of dropping it (and `set_body_position` clears that pending flag). Both
+  methods and ECS moves/repairs/type changes revive a body disabled by Rapier's NaN quarantine
+  (without overriding manual `set_enabled(false)` calls through `bodies_mut()`).
 - `Physics3D` queries: `cast_ray`, `cast_ray_all`, `cast_shape`, `cast_capsule`,
   `intersect_shape`, `intersect_point`, `project_point`, all taking `QueryFilter3D` (groups,
   excluded entities, sensors excluded by default). Raw colliders added directly through

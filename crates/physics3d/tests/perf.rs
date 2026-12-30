@@ -73,6 +73,15 @@ fn sleeping_dynamic_bodies_idle_cost() {
 #[test]
 #[ignore = "timing; run with --release --nocapture"]
 fn non_physics_transforms_idle_cost() {
+    let mut base = Engine::with_config(EngineConfig::headless()).expect("headless engine");
+    for i in 0..20_000 {
+        base.world_mut().spawn((Transform3D::from_position(vec3((i % 200) as f32, 0.0, (i / 200) as f32)),));
+    }
+    base.run_frames(10, DT);
+    let tb = Instant::now();
+    base.run_frames(200, DT);
+    let without_plugin = tb.elapsed() / 200;
+
     let mut e = engine();
     for i in 0..20_000 {
         e.world_mut().spawn((Transform3D::from_position(vec3((i % 200) as f32, 0.0, (i / 200) as f32)),));
@@ -81,5 +90,6 @@ fn non_physics_transforms_idle_cost() {
     e.run_frames(10, DT);
     let t = Instant::now();
     e.run_frames(200, DT);
-    println!("20000 non-physics Transform3D entities: {:?} per frame", t.elapsed() / 200);
+    let with_plugin = t.elapsed() / 200;
+    println!("20000 non-physics Transform3D entities: without={without_plugin:?}, with={with_plugin:?} per frame");
 }

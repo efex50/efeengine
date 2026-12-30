@@ -172,3 +172,8 @@ pub(crate) fn transform_pose_bits(t: &Transform3D) -> ([u32; 3], [u32; 4]) {
         [t.rotation[0].to_bits(), t.rotation[1].to_bits(), t.rotation[2].to_bits(), t.rotation[3].to_bits()],
     )
 }
+
+/// Bitwise representation of a `Transform3D`'s scale.
+pub(crate) fn transform_scale_bits(t: &Transform3D) -> [u32; 3] {
+    [t.scale[0].to_bits(), t.scale[1].to_bits(), t.scale[2].to_bits()]
+}

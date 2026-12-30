@@ -36,7 +36,7 @@ crates/efecs
 │   ├── entities.rs             `Entities` allocator, `Entity`, `EntityMeta`, `Location`, `ReserveEntitiesIterator`, `NoSuchEntity`
 │   ├── entity_builder.rs       `EntityBuilder`, `BuiltEntity`, `EntityBuilderClone`, `BuiltEntityClone`
 │   ├── entity_ref.rs           `EntityRef`, `Ref`, `RefMut`, `ComponentRef`, `ComponentRefShared` (with optional stamp tick via `with_tick`)
-│   ├── query.rs                `Query`, `QueryShared`, `Fetch`, `Access`, `Mut`, `Changed`, `Added`, `Or`, `With`, `Without`, `Satisfies`, `QueryBorrow`, `QueryIter`, `QueryMut`, `Batch`, `BatchedIter`, `PreparedQuery`, `View`, `PreparedView`, `ViewBorrow`
+│   ├── query.rs                `Query`, `QueryShared`, `Fetch`, `Access`, `Mut`, `Changed`, `Added`, `Ticks`, `Or`, `With`, `Without`, `Satisfies`, `QueryBorrow`, `QueryIter`, `QueryMut`, `Batch`, `BatchedIter`, `PreparedQuery`, `View`, `PreparedView`, `ViewBorrow`
 │   ├── query_one.rs            `QueryOne` (single-entity query borrow and `with_ticks`)
 │   ├── serialize/
 │   │   ├── mod.rs              gated by `column-serialize` or `row-serialize`
@@ -72,4 +72,4 @@ crates/efecs
   - `World::track_changes::<T>()` / `track_changes_id(ComponentId)` (or `tracked = true` on `register_dynamic`) allocates per-column `ComponentTicks { added, changed }` arrays alongside component data, retrofitting existing archetypes. Untracked components pay no tick storage or write cost.
   - `World::change_tick()` starts at `Tick(1)` and advances only via `increment_change_tick()`. Wrap-aware comparison and clamping (`check_change_ticks`, `maybe_check_change_ticks`, `CHECK_TICK_THRESHOLD`, `MAX_CHANGE_AGE`).
   - `&mut T` fetches stamp `changed` eagerly; `Mut<'a, T>` stamps lazily on `DerefMut`, `set_changed`, or `into_inner`, and exposes `is_added`, `is_changed`, `last_changed`, and `bypass_change_detection`.
-  - Row filters `Changed<T>` and `Added<T>` (implementing `Fetch::HAS_FILTER` and `Fetch::filter`) compare column ticks against `QueryTicks { last_run, this_run }`, configured via `with_ticks(last_run, this_run)` or `World::query_since(last_run)`. Explicit stamp overrides: `World::get_at::<T>(entity, now)` and `EntityRef::with_tick(now)`. Inspection: `World::component_ticks`, `is_changed::<T>`, `is_added::<T>`.
+  - Row filters `Changed<T>` and `Added<T>` (implementing `Fetch::HAS_FILTER` and `Fetch::filter`) compare column ticks against `QueryTicks { last_run, this_run }`, configured via `with_ticks(last_run, this_run)` or `World::query_since(last_run)`. Explicit stamp overrides: `World::get_at::<T>(entity, now)` and `EntityRef::with_tick(now)`. Inspection: `Ticks<T>` query item, `World::component_ticks`, `is_changed::<T>`, `is_added::<T>`.
