@@ -123,6 +123,16 @@ pub(super) fn camera_frustum_corners(camera: &CameraView) -> ([Vec3; 4], [Vec3; 
     (near, far, n, f)
 }
 
+/// Symmetric perspective viewmodel frustum parameters used to widen cascade 0 when the viewmodel
+/// projection reaches closer or wider than the main camera.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ViewmodelCascadeFrustum {
+    pub(super) fov_y: f32,
+    pub(super) near: f32,
+    pub(super) far: f32,
+    pub(super) aspect: f32,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Fit {
     right: DVec3,
@@ -145,7 +155,22 @@ impl Fit {
     ///
     /// The box holds the bounding sphere of that frustum slice. Its size depends on the projection
     /// and slice range alone, so turning or moving the camera never rescales the texels.
+    #[cfg(test)]
     pub(super) fn new_slice(camera: &CameraView, direction: Vec3, slice_near: f32, slice_far: f32, map_size: u32) -> Option<Self> {
+        Self::new_slice_with_extra(camera, direction, slice_near, slice_far, map_size, None)
+    }
+
+    /// Fit a single cascade covering view-space depth `[slice_near, slice_far]`, optionally
+    /// expanding its bounding sphere around a wider or nearer viewmodel perspective frustum slice
+    /// `[vm.near, slice_far.min(vm.far)]` without altering `split_far`.
+    pub(super) fn new_slice_with_extra(
+        camera: &CameraView,
+        direction: Vec3,
+        slice_near: f32,
+        slice_far: f32,
+        map_size: u32,
+        extra: Option<ViewmodelCascadeFrustum>,
+    ) -> Option<Self> {
         let (near_full, far_full, full_near, full_far) = camera_frustum_corners(camera);
         let s0 = slice_near.max(full_near);
         let s1 = slice_far.min(full_far);
@@ -162,12 +187,46 @@ impl Fit {
         }
         let axis = |c: &[Vec3; 4]| c.iter().copied().sum::<Vec3>().truncate() / 4.0;
         let (axis_near, axis_far) = (axis(&near), axis(&far));
-        let spread = |c: &[Vec3; 4], axis| c.iter().map(|p| p.truncate().distance_squared(axis)).fold(0.0, f32::max);
-        // the depth whose sphere touches the near and the far corners alike
-        let depth = ((s1 * s1 + spread(&far, axis_far)) - (s0 * s0 + spread(&near, axis_near))) / (2.0 * (s1 - s0));
-        let depth = depth.clamp(s0, s1);
-        let centre = axis_near.lerp(axis_far, (depth - s0) / (s1 - s0)).extend(-depth);
-        let radius = near.iter().chain(&far).map(|p| p.distance(centre)).fold(0.0, f32::max);
+        let spread = |c: &[Vec3; 4], a| c.iter().map(|p| p.truncate().distance_squared(a)).fold(0.0, f32::max);
+        let (centre, radius) = match extra.filter(|vm| s1.min(vm.far) > vm.near && vm.near > 0.0 && vm.fov_y > 0.0) {
+            None => {
+                // the depth whose sphere touches the near and the far corners alike
+                let depth = ((s1 * s1 + spread(&far, axis_far)) - (s0 * s0 + spread(&near, axis_near))) / (2.0 * (s1 - s0));
+                let depth = depth.clamp(s0, s1);
+                let centre = axis_near.lerp(axis_far, (depth - s0) / (s1 - s0)).extend(-depth);
+                let radius = near.iter().chain(&far).map(|p| p.distance(centre)).fold(0.0, f32::max);
+                (centre, radius)
+            }
+            Some(vm) => {
+                let vm_s0 = vm.near;
+                let vm_s1 = s1.min(vm.far);
+                let tan_y = (vm.fov_y * 0.5).tan();
+                let (hy0, hy1) = (vm_s0 * tan_y, vm_s1 * tan_y);
+                let (hx0, hx1) = (hy0 * vm.aspect, hy1 * vm.aspect);
+                let vm_near = [
+                    Vec3::new(-hx0, -hy0, -vm_s0),
+                    Vec3::new(hx0, -hy0, -vm_s0),
+                    Vec3::new(-hx0, hy0, -vm_s0),
+                    Vec3::new(hx0, hy0, -vm_s0),
+                ];
+                let vm_far = [
+                    Vec3::new(-hx1, -hy1, -vm_s1),
+                    Vec3::new(hx1, -hy1, -vm_s1),
+                    Vec3::new(-hx1, hy1, -vm_s1),
+                    Vec3::new(hx1, hy1, -vm_s1),
+                ];
+                let z0 = s0.min(vm_s0);
+                let z1 = s1.max(vm_s1);
+                let center_xy = (axis_near + axis_far) * 0.5;
+                let r2_0 = spread(&near, center_xy).max(spread(&vm_near, center_xy));
+                let r2_1 = spread(&far, center_xy).max(spread(&vm_far, center_xy));
+                let depth = ((z1 * z1 + r2_1) - (z0 * z0 + r2_0)) / (2.0 * (z1 - z0));
+                let depth = depth.clamp(z0, z1);
+                let centre = center_xy.extend(-depth);
+                let radius = near.iter().chain(&far).chain(&vm_near).chain(&vm_far).map(|p| p.distance(centre)).fold(0.0, f32::max);
+                (centre, radius)
+            }
+        };
         if !(radius > 0.0 && radius.is_finite()) {
             return None;
         }

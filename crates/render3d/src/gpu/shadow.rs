@@ -104,6 +104,14 @@ impl Shadows {
         self.dir_map.is_some() || self.point_map.is_some()
     }
 
+    pub(super) fn has_no_shadow_uniform(&self) -> bool {
+        self.no_shadow_uniform.is_some()
+    }
+
+    pub(super) fn clear_no_shadow_uniform(&mut self) {
+        self.no_shadow_uniform = None;
+    }
+
     pub(super) fn caster_offset(&self, slot: usize) -> u32 {
         (slot * self.caster_stride) as u32
     }

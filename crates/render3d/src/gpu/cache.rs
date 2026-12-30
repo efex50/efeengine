@@ -231,16 +231,17 @@ impl Cache {
     }
 
     /// Make room for `needed` more bytes by evicting strictly oldest unused entries across all
-    /// caches (breaking same-frame ties in favor of sky cubemaps, prefiltered cubemaps,
-    /// geometries, then textures).
+    /// caches (breaking same-frame ties in favor of geometries, textures, sky cubemaps, then
+    /// prefiltered cubemaps so genuinely unused assets from the previous frame are evicted before
+    /// active cubemaps).
     fn reserve(&mut self, what: &'static str, needed: u64) -> Result<(), RenderError> {
         enum Victim {
+            Geometry(GeometryKey),
+            Texture(TextureKey),
             #[cfg(feature = "sky")]
             Cubemap(u32),
             #[cfg(feature = "pbr")]
             Prefiltered(u32),
-            Geometry(GeometryKey),
-            Texture(TextureKey),
         }
         while self.bytes.saturating_add(self.extra_bytes()).saturating_add(needed) > self.budget {
             let mut best: Option<((u64, u8), Victim)> = None;
@@ -250,19 +251,19 @@ impl Cache {
                     best = Some((key, victim));
                 }
             };
+            if let Some((&k, g)) = self.geometries.iter().filter(|(_, g)| g.used < self.now).min_by_key(|(_, g)| g.used) {
+                consider(g.used, 0, Victim::Geometry(k));
+            }
+            if let Some((&k, t)) = self.textures.iter().filter(|(_, t)| t.used < self.now).min_by_key(|(_, t)| t.used) {
+                consider(t.used, 1, Victim::Texture(k));
+            }
             #[cfg(feature = "sky")]
             if let Some((&id, c)) = self.cubemaps.iter().filter(|(_, c)| c.used < self.now).min_by_key(|(_, c)| c.used) {
-                consider(c.used, 0, Victim::Cubemap(id));
+                consider(c.used, 2, Victim::Cubemap(id));
             }
             #[cfg(feature = "pbr")]
             if let Some((&id, p)) = self.prefiltered.iter().filter(|(_, p)| p.used < self.now).min_by_key(|(_, p)| p.used) {
-                consider(p.used, 1, Victim::Prefiltered(id));
-            }
-            if let Some((&k, g)) = self.geometries.iter().filter(|(_, g)| g.used < self.now).min_by_key(|(_, g)| g.used) {
-                consider(g.used, 2, Victim::Geometry(k));
-            }
-            if let Some((&k, t)) = self.textures.iter().filter(|(_, t)| t.used < self.now).min_by_key(|(_, t)| t.used) {
-                consider(t.used, 3, Victim::Texture(k));
+                consider(p.used, 3, Victim::Prefiltered(id));
             }
             match best.map(|(_, v)| v) {
                 #[cfg(feature = "sky")]
@@ -291,6 +292,25 @@ impl Cache {
             }
         }
         Ok(())
+    }
+
+    /// Mark a resident geometry as used in the current draw without allocating.
+    pub(super) fn touch_geometry(&mut self, key: GeometryKey) {
+        if let Some(had) = self.geometries.get_mut(&key) {
+            had.used = self.now;
+        }
+    }
+
+    /// Mark a resident material and its bound textures as used in the current draw without allocating.
+    pub(super) fn touch_material(&mut self, key: MaterialKey) {
+        if let Some(had) = self.materials.get_mut(&key) {
+            had.used = self.now;
+            for t in had.textures.iter().flatten() {
+                if let Some(t) = self.textures.get_mut(t) {
+                    t.used = self.now;
+                }
+            }
+        }
     }
 
     /// Upload `geometry` unless it is resident.

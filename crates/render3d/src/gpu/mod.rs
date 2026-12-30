@@ -11,6 +11,7 @@ mod env;
 #[cfg(feature = "skinning")]
 mod joints;
 mod particles;
+mod pass_helpers;
 mod passes;
 mod pipelines;
 #[cfg(feature = "shader-registry")]
@@ -52,7 +53,7 @@ use env::Env;
 #[cfg(feature = "skinning")]
 use joints::Joints;
 use particles::ParticlePass;
-use passes::{FramePasses, ViewmodelReceive, clear};
+use pass_helpers::{FramePasses, ViewmodelReceive, clear};
 use pipelines::Pipelines;
 #[cfg(feature = "shader-registry")]
 use post::{PostTargets, SCENE_COLOR_FORMAT, prepare_post_groups};
@@ -89,6 +90,11 @@ struct State {
     receive: Option<wgpu::BindGroup>,
     #[cfg(all(feature = "pbr", feature = "shadows"))]
     receive_no_shadow: Option<wgpu::BindGroup>,
+    #[cfg(all(feature = "pbr", feature = "shadows"))]
+    receive_no_shadow_builds: u64,
+    #[cfg(feature = "shadows")]
+    last_shadow_passes: (u32, u32),
+    last_viewmodel_passes: u32,
     #[cfg(feature = "sky")]
     sky: SkyPass,
     #[cfg(feature = "skinning")]
@@ -130,6 +136,11 @@ impl State {
             receive: None,
             #[cfg(all(feature = "pbr", feature = "shadows"))]
             receive_no_shadow: None,
+            #[cfg(all(feature = "pbr", feature = "shadows"))]
+            receive_no_shadow_builds: 0,
+            #[cfg(feature = "shadows")]
+            last_shadow_passes: (0, 0),
+            last_viewmodel_passes: 0,
             #[cfg(feature = "sky")]
             sky: SkyPass::new(gpu.device),
             #[cfg(feature = "skinning")]
@@ -215,6 +226,38 @@ impl ForwardRenderer {
         self.scratch.instance_capacity()
     }
 
+    /// `(allocated, build_count)` for the viewmodel no-shadow group 2 bind group.
+    #[cfg(all(feature = "pbr", feature = "shadows"))]
+    #[doc(hidden)]
+    pub fn receive_no_shadow_state(&self) -> (bool, u64) {
+        let Some(s) = &self.state else { return (false, 0) };
+        (s.receive_no_shadow.is_some(), s.receive_no_shadow_builds)
+    }
+
+    /// `(directional, point)` shadow render passes recorded during the last `draw`.
+    #[cfg(feature = "shadows")]
+    #[doc(hidden)]
+    pub fn last_shadow_passes(&self) -> (u32, u32) {
+        self.state.as_ref().map_or((0, 0), |s| s.last_shadow_passes)
+    }
+
+    /// Viewmodel render passes recorded during the last `draw`.
+    #[doc(hidden)]
+    pub fn last_viewmodel_passes(&self) -> u32 {
+        self.state.as_ref().map_or(0, |s| s.last_viewmodel_passes)
+    }
+
+    /// `(viewmodel_view_allocated, no_shadow_uniform_allocated)`.
+    #[doc(hidden)]
+    pub fn viewmodel_resources_allocated(&self) -> (bool, bool) {
+        let Some(s) = &self.state else { return (false, false) };
+        #[cfg(feature = "shadows")]
+        let no_shadow = s.shadows.has_no_shadow_uniform();
+        #[cfg(not(feature = "shadows"))]
+        let no_shadow = false;
+        (s.viewmodel_view.is_some(), no_shadow)
+    }
+
     /// What is on the device now.
     pub fn residency(&self) -> Residency {
         let Some(s) = &self.state else { return Residency::default() };
@@ -276,6 +319,15 @@ impl ForwardRenderer {
             }
         };
         gpu.queue.write_buffer(&state.view_uniform, 0, bytemuck::bytes_of(&view.uniform));
+        let vm_overrides = scene.settings.viewmodel;
+        if scene.viewmodels.is_empty() {
+            state.viewmodel_view = None;
+            #[cfg(feature = "shadows")]
+            state.shadows.clear_no_shadow_uniform();
+            state.targets.clear_viewmodel();
+        } else if vm_overrides.fov_y.is_none() && vm_overrides.near.is_none() && vm_overrides.far.is_none() {
+            state.viewmodel_view = None;
+        }
         let vm_view_bytes = if instance_bytes.is_some()
             && let Some(vm) = &view.viewmodel
             && let Some(vm_uniform) = &vm.uniform
@@ -307,6 +359,7 @@ impl ForwardRenderer {
 
         // Uploads first: the passes borrow the caches.
         let drawable = instance_bytes.is_some();
+        state.touch_view_assets(drawable, view);
         #[cfg(feature = "shader-registry")]
         let (ready_effects, use_post) = {
             state.post.note_window(gpu.window, gpu.surface_format, live);
@@ -532,18 +585,29 @@ impl ForwardRenderer {
             state.sync_receive_group(gpu.device, active, shadow_changed || env_changed);
             let world_ok = active && state.receive.is_some();
             #[cfg(feature = "shadows")]
-            let vm_mode = if !world_ok {
-                state.sync_receive_no_shadow(gpu.device, gpu.queue, false, false);
-                ViewmodelReceive::None
-            } else if scene.settings.viewmodel.receive_shadows || !has_shadow {
-                state.sync_receive_no_shadow(gpu.device, gpu.queue, false, false);
-                ViewmodelReceive::Same
-            } else if has_env && view.viewmodel.is_some() {
-                state.sync_receive_no_shadow(gpu.device, gpu.queue, true, env_changed);
-                if state.receive_no_shadow.is_some() { ViewmodelReceive::NoShadow } else { ViewmodelReceive::None }
-            } else {
-                state.sync_receive_no_shadow(gpu.device, gpu.queue, false, false);
-                ViewmodelReceive::None
+            let need_no_shadow =
+                has_env && !scene.settings.viewmodel.receive_shadows && !scene.viewmodels.is_empty() && (has_dir_light || has_point_light);
+            #[cfg(feature = "shadows")]
+            let vm_mode = {
+                let bind_no_shadow =
+                    world_ok && !scene.settings.viewmodel.receive_shadows && has_shadow && has_env && view.viewmodel.is_some();
+                if bind_no_shadow {
+                    state.sync_receive_no_shadow(gpu.device, gpu.queue, true, env_changed);
+                } else if !need_no_shadow {
+                    state.sync_receive_no_shadow(gpu.device, gpu.queue, false, false);
+                    state.shadows.clear_no_shadow_uniform();
+                } else if env_changed {
+                    state.receive_no_shadow = None;
+                }
+                if !world_ok {
+                    ViewmodelReceive::None
+                } else if scene.settings.viewmodel.receive_shadows || !has_shadow {
+                    ViewmodelReceive::Same
+                } else if bind_no_shadow {
+                    if state.receive_no_shadow.is_some() { ViewmodelReceive::NoShadow } else { ViewmodelReceive::None }
+                } else {
+                    ViewmodelReceive::None
+                }
             };
             #[cfg(not(feature = "shadows"))]
             let vm_mode = if world_ok { ViewmodelReceive::Same } else { ViewmodelReceive::None };

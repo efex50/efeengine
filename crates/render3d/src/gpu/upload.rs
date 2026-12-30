@@ -7,7 +7,7 @@ use efeengine_core::wgpu;
 use super::State;
 #[cfg(feature = "shader-registry")]
 use super::custom::MaterialRequest;
-use super::passes::ReadyBatch;
+use super::pass_helpers::ReadyBatch;
 #[cfg(feature = "shadows")]
 use crate::contract::AlphaMode;
 #[cfg(any(feature = "shadows", feature = "shader-registry"))]
@@ -20,6 +20,66 @@ use crate::shader::ShaderId;
 const MIN_INSTANCES: u64 = 64;
 
 impl State {
+    /// Stamp already-resident geometries, materials, and textures referenced by `view` with the
+    /// current draw generation before any allocation invokes `Cache::reserve`. Performs no heap
+    /// allocation.
+    pub(super) fn touch_view_assets(&mut self, drawable: bool, view: &PreparedView) {
+        if !drawable {
+            return;
+        }
+        let instance_count = view.instances.len();
+        #[cfg(feature = "skinning")]
+        let joints = &self.joints;
+        let cache = &mut self.cache;
+        let mut touch_batch = |batch: &Batch, with_material: bool| {
+            let end = batch.first_instance.checked_add(batch.instance_count);
+            if batch.instance_count == 0 || end.is_none_or(|e| e as usize > instance_count) {
+                return;
+            }
+            let skinned = batch.pipeline.vertex == VertexKind::Skinned;
+            #[cfg(not(feature = "skinning"))]
+            if skinned {
+                return;
+            }
+            #[cfg(feature = "skinning")]
+            if skinned && !joints.holds(batch.joints) {
+                return;
+            }
+            cache.touch_geometry(batch.geometry);
+            if with_material {
+                cache.touch_material(batch.material);
+            }
+        };
+        for batch in view.batches.iter().chain(&view.transparent_batches) {
+            touch_batch(batch, true);
+        }
+        if let Some(vm) = &view.viewmodel {
+            for batch in vm.opaque_batches.iter().chain(&vm.transparent_batches) {
+                touch_batch(batch, true);
+            }
+        }
+        #[cfg(feature = "shadows")]
+        if let Some(shadow) = &view.shadow {
+            for batch in &shadow.batches {
+                touch_batch(batch, batch.pipeline.alpha != AlphaMode::Opaque);
+            }
+        }
+        if !view.particle_instances.is_empty() {
+            for draw in view.particle_draws.iter().chain(view.viewmodel.iter().flat_map(|vm| &vm.particle_draws)) {
+                if draw.material.owner != 0 {
+                    cache.touch_material(draw.material);
+                }
+            }
+        }
+        if view.decal_pass.is_some() {
+            for draw in &view.decal_draws {
+                if draw.material.owner != 0 {
+                    cache.touch_material(draw.material);
+                }
+            }
+        }
+    }
+
     /// Upload geometries and materials for forward color `batches` before `env.prepare` runs so
     /// tight GPU budgets never evict active meshes to make room for an environment cubemap.
     pub(super) fn upload_batch_assets<'b>(
@@ -290,6 +350,7 @@ impl State {
             layout: &self.pipelines.receive_layout,
             entries: &entries,
         }));
+        self.receive_no_shadow_builds += 1;
     }
 }
 

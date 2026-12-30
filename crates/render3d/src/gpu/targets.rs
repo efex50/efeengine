@@ -69,6 +69,11 @@ impl Targets {
         self.viewmodel.remove(&window);
     }
 
+    /// Drop every window's viewmodel depth target (when the scene has no viewmodels).
+    pub(super) fn clear_viewmodel(&mut self) {
+        self.viewmodel.clear();
+    }
+
     /// Drop the attachments of windows for which `keep` is false.
     pub(super) fn retain(&mut self, keep: impl Fn(u32) -> bool) {
         self.windows.retain(|&w, _| keep(w));

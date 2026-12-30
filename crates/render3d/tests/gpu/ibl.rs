@@ -687,3 +687,110 @@ pub fn residency_counts_prefiltered_cubemaps(device: &Device) {
     assert_eq!(res.cubemaps, 0, "Sky::None holds no sky cubemap: {res:?}");
     assert_eq!(res.prefiltered_cubemaps, 1, "Residency must count prefiltered IBL cubemaps: {res:?}");
 }
+
+/// Same-frame single-window asset swap under a tight budget keeps the active mesh B and active
+/// sky/prefiltered cubemaps resident, evicting the dropped mesh A instead.
+#[cfg(feature = "sky")]
+pub fn budget_swap_keeps_active_cubemaps_and_meshes(device: &Device) {
+    let mut rig = Rig::new(Vec3::new(0.0, 0.0, 6.0), Vec3::ZERO);
+    let mat = MaterialAsset { base_color: [0.8, 0.8, 0.8, 1.0], metallic: 1.0, roughness: 0.2, ..MaterialAsset::default() };
+    let mesh_bytes = |g: &efeengine_render3d::contract::Geometry| {
+        g.vertices.len() as u64 * size_of::<efeengine_render3d::contract::Vertex>() as u64 + g.indices.len() as u64 * 4
+    };
+    let g_b = fixtures::sphere(20, 10);
+    let g_a = fixtures::sphere(24, 12);
+    let g_c = fixtures::sphere(16, 8);
+    let (bytes_b, bytes_c) = (mesh_bytes(&g_b), mesh_bytes(&g_c));
+    // Model 1 (kept B) sits before model 2 (dropped A) in the geometry BTreeMap.
+    rig.model(1, g_b, mat.clone(), Vec::new());
+    rig.model(2, g_a, mat.clone(), Vec::new());
+    rig.model(3, g_c, mat, Vec::new());
+    let cube = Cubemap::from_faces(std::array::from_fn(|_| Image::solid(32, 32, [60, 120, 220, 255]))).unwrap();
+    let sky_bytes = cube.bytes();
+    assert!(bytes_c + 4096 < sky_bytes, "cube must exceed mesh C upload");
+    insert_cubemap(&mut rig, 1, 1, cube);
+    rig.scene.settings.sky = Sky::Cube { cubemap: CubemapHandle { id: 1 }, intensity: 1.0 };
+    rig.scene.settings.environment = EnvironmentLight::Cubemap { cubemap: CubemapHandle { id: 1 }, intensity: 1.0, rotation_y: 0.0 };
+
+    let canvas = device.canvas(0, rig.size);
+    let mut r = renderer(&canvas);
+
+    // Frame 1: B, A, sky, and prefiltered all stamped with used = 1.
+    let kept_b = rig.place(1, Mat4::from_translation(Vec3::new(-1.5, 0.0, 0.0)));
+    let _dropped_a = rig.place(2, Mat4::from_translation(Vec3::new(1.5, 0.0, 0.0)));
+    let _ = rig.draw(&mut r, &canvas);
+    assert_eq!((r.residency().geometries, r.residency().cubemaps, r.residency().prefiltered_cubemaps), (2, 1, 1));
+
+    // Frame 2: drop A, keep B, add C under budget fitting B + C + sky + prefiltered (not A).
+    rig.meshes.retain(|m| m.entity == kept_b);
+    rig.place(3, Mat4::from_translation(Vec3::new(1.5, 0.0, 0.0)));
+    rig.scene.settings.max_gpu_bytes = bytes_b + bytes_c + sky_bytes + ENV_PREFILTER_BYTES;
+    let _ = rig.draw(&mut r, &canvas);
+    let stats = r.diagnostics().stats(0).unwrap();
+    assert!(
+        stats.uploaded_bytes < sky_bytes,
+        "sky and prefiltered must not be evicted on same-frame tie (uploaded={})",
+        stats.uploaded_bytes
+    );
+    assert_eq!((r.residency().geometries, r.residency().cubemaps, r.residency().prefiltered_cubemaps), (2, 1, 1));
+
+    // Frame 3: drop C and verify B was never evicted and re-uploaded on frame 2.
+    rig.meshes.retain(|m| m.entity == kept_b);
+    let _ = rig.draw(&mut r, &canvas);
+    let stats3 = r.diagnostics().stats(0).unwrap();
+    assert!(stats3.uploaded_bytes < bytes_b, "kept mesh B must stay resident (uploaded={})", stats3.uploaded_bytes);
+    assert_eq!((r.residency().geometries, r.residency().cubemaps, r.residency().prefiltered_cubemaps), (2, 1, 1));
+}
+
+/// Alternating two windows with distinct meshes under a budget that fits one mesh plus sky and
+/// prefiltered cubemaps must not evict and re-upload the shared cubemaps on every draw.
+#[cfg(feature = "sky")]
+pub fn two_windows_budget_does_not_thrash_cubemaps(device: &Device) {
+    let mat = MaterialAsset { base_color: [0.8, 0.8, 0.8, 1.0], metallic: 1.0, roughness: 0.2, ..MaterialAsset::default() };
+    let mesh_bytes = |g: &efeengine_render3d::contract::Geometry| {
+        g.vertices.len() as u64 * size_of::<efeengine_render3d::contract::Vertex>() as u64 + g.indices.len() as u64 * 4
+    };
+    let g_a = fixtures::sphere(16, 8);
+    let g_b = fixtures::sphere(16, 8);
+    let max_mesh = mesh_bytes(&g_a).max(mesh_bytes(&g_b));
+    let cube = Cubemap::from_faces(std::array::from_fn(|_| Image::solid(32, 32, [60, 180, 90, 255]))).unwrap();
+    let sky_bytes = cube.bytes();
+    assert!(max_mesh + 4096 < sky_bytes);
+
+    let mut rig0 = Rig::new(Vec3::new(0.0, 0.0, 6.0), Vec3::ZERO);
+    rig0.model(1, g_a, mat.clone(), Vec::new());
+    rig0.model(2, g_b, mat, Vec::new());
+    insert_cubemap(&mut rig0, 1, 1, cube);
+    rig0.scene.live_windows = vec![0, 1];
+    rig0.scene.settings.sky = Sky::Cube { cubemap: CubemapHandle { id: 1 }, intensity: 1.0 };
+    rig0.scene.settings.environment = EnvironmentLight::Cubemap { cubemap: CubemapHandle { id: 1 }, intensity: 1.0, rotation_y: 0.0 };
+    rig0.scene.settings.max_gpu_bytes = max_mesh + sky_bytes + ENV_PREFILTER_BYTES;
+    rig0.place(1, Mat4::IDENTITY);
+
+    let mut rig1 = Rig::new(Vec3::new(0.0, 0.0, 6.0), Vec3::ZERO);
+    rig1.scene.assets = rig0.scene.assets.clone();
+    rig1.scene.settings = rig0.scene.settings;
+    rig1.scene.live_windows.clone_from(&rig0.scene.live_windows);
+    rig1.place(2, Mat4::IDENTITY);
+
+    let c0 = device.canvas(0, rig0.size);
+    let c1 = device.canvas(1, rig1.size);
+    let mut r = renderer(&c0);
+
+    // Warm up window 0 (loads mesh A + sky + prefiltered).
+    let _ = rig0.draw(&mut r, &c0);
+    assert_eq!((r.residency().geometries, r.residency().cubemaps, r.residency().prefiltered_cubemaps), (1, 1, 1));
+
+    // Subsequent alternating draws must evict only the other window's mesh, never the cubemaps.
+    for (step, (rig, canvas)) in [(&rig1, &c1), (&rig0, &c0), (&rig1, &c1)].into_iter().enumerate() {
+        let _ = rig.draw(&mut r, canvas);
+        let stats = r.diagnostics().stats(canvas.window).unwrap();
+        assert!(
+            stats.uploaded_bytes < sky_bytes,
+            "step {step} window {}: cubemaps must not thrash (uploaded={}, sky={sky_bytes})",
+            canvas.window,
+            stats.uploaded_bytes
+        );
+        assert_eq!((r.residency().geometries, r.residency().cubemaps, r.residency().prefiltered_cubemaps), (1, 1, 1));
+    }
+}

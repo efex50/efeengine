@@ -366,6 +366,10 @@ impl CustomShaders {
         self.pending.iter().any(|j| j.key.id() == id)
     }
 
+    fn has_pending_key(&self, key: VariantKey) -> bool {
+        self.pending.iter().any(|j| j.key == key)
+    }
+
     fn maybe_start(
         &mut self,
         device: &wgpu::Device,
@@ -381,19 +385,31 @@ impl CustomShaders {
             VariantKey::Effect(k) => self.effect_pipelines.contains_key(&k),
             VariantKey::Material(k) => self.material_pipelines.contains_key(&k),
         };
-        if already_built || self.has_pending_for(draw.id) {
+        if already_built {
             return;
         }
         let untrusted = draw.source.trust == TrustLevel::Untrusted;
         if untrusted && self.untrusted_started_this_frame {
             return;
         }
-        let Some(shared) = self.shared.as_ref() else { return };
         let existing_module = self.modules.get(&draw.id).filter(|m| m.revision == draw.revision).map(|m| m.module.clone());
+        let needs_module = existing_module.is_none();
+        if needs_module {
+            if self.has_pending_for(draw.id) {
+                return;
+            }
+        } else if self.has_pending_key(key) {
+            return;
+        }
+        let Some(shared) = self.shared.as_ref() else { return };
         let job = create_with_scopes(device, pipelines, shared, reporter, draw, key, existing_module);
         self.pending.push(job);
         if untrusted {
             self.untrusted_started_this_frame = true;
+        } else if needs_module {
+            // On synchronous native backends, finish the first trusted job immediately so
+            // additional color-format variants in the same frame reuse the cached module.
+            self.poll_pending();
         }
     }
 
