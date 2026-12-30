@@ -20,8 +20,17 @@ dependencies = ["sdl3"]
 
 [dependencies]
 efeengine-core = { path = "../../crates/core" }
+efeengine-platform = { path = "../../crates/platform" }
+efeengine-storage = { path = "../../crates/storage" }
+efeengine-ui = { path = "../../crates/ui", default-features = false }
+efeengine-world-ui = { path = "../../crates/world-ui" }
 postcard = { version = "1.2.0", default-features = false, features = ["use-std"] }
 serde = { version = "1.0.229", features = ["derive"] }
+
+[features]
+default = ["iced", "fallback"]
+iced = ["efeengine-ui/iced"]
+fallback = ["efeengine-ui/fallback"]
 
 # Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
 [lints.clippy]
