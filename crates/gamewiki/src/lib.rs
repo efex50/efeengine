@@ -31,6 +31,7 @@ notes! {
     RustTesting = "rust/testing.md";
     RustRecipes = "rust/recipes.md";
     RustTools = "rust/tools.md";
+    RustPhysics3d = "rust/physics3d.md";
     RustCoreIndex = "rust/core/index.md";
     RustCoreWorld = "rust/core/world.md";
     RustCoreSystems = "rust/core/systems.md";

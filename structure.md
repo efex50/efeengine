@@ -33,6 +33,7 @@ efeengine/
 │   ├── video/                  efeengine-video: WebM (AV1 + Opus/Vorbis) playback as a texture; web uses HTMLVideoElement
 │   ├── world-ui/               efeengine-world-ui: world-space UI panels/billboards drawn via Draw2DOverlay
 │   ├── render3d/               efeengine-render3d: opt-in 3D renderer plugin (GLB models, materials, lights)
+│   ├── physics3d/              efeengine-physics3d: opt-in 3D physics plugin (Rapier 0.36.1, headless, wasm32)
 │   ├── editor/                 efeengine-editor (`efe-editor`): standalone native iced editor application
 │   ├── editor-link/            efeengine-editor-link: IPC/socket bridge between a running game and efe-editor
 │   ├── project/                efeengine-project: `.efproj` XML project format, validation and scaffolding
@@ -79,6 +80,7 @@ efeengine/
 | `efeengine-video` | `crates/video` | lib | `VideoPlugin` and the `Videos` resource: WebM with 8/10-bit AV1 and optional Opus/Vorbis audio, shown as a `TextureHandle`; native `rav1d` decoding (optional `asm` feature), `HTMLVideoElement` on the web; cutscene skip rules. | [crates/video/structure.md](crates/video/structure.md) |
 | `efeengine-world-ui` | `crates/world-ui` | lib | World-space UI panels and billboards extracted in `PostUpdate` and rendered via `Draw2DOverlay`. | [crates/world-ui/structure.md](crates/world-ui/structure.md) |
 | `efeengine-render3d` | `crates/render3d` | lib | Opt-in 3D renderer plugin: GLB import (validated, steppable, on workers where there are any), materials, directional and point lights, frustum culling, a forward `Renderer3D` on wgpu. No 3D in SDL mode. | [crates/render3d/structure.md](crates/render3d/structure.md) |
+| `efeengine-physics3d` | `crates/physics3d` | lib | Opt-in 3D physics plugin on Rapier `0.36.1`: rigid bodies, colliders (incl. compound children), `CharacterController3D` (move-and-slide, stairs, crouch headroom), ray/shape/point queries, collision/sensor events, optional `enhanced-determinism` and headless `debug-draw`; works without `client` and on `wasm32`. | [crates/physics3d/structure.md](crates/physics3d/structure.md) |
 | `efeengine-editor` | `crates/editor` | lib + bin (`efe-editor`) | Standalone native `iced` editor application: project/scene management, build runner, and live connection to a running game over `efeengine-editor-link`. | [crates/editor/structure.md](crates/editor/structure.md) |
 | `efeengine-editor-link` | `crates/editor-link` | lib | IPC/socket protocol bridge embedded in a game to expose scene inspection, editing, and gizmos to `efe-editor` (no-op on `wasm32`). | [crates/editor-link/structure.md](crates/editor-link/structure.md) |
 | `efeengine-project` | `crates/project` | lib | `.efproj` XML project manifest reader/writer, validator, and new-project scaffolder. | [crates/project/structure.md](crates/project/structure.md) |
@@ -116,6 +118,7 @@ Most examples build as a `lib` (for wasm) plus a `native` binary. `net_game` has
 - `input_test` — manual input test logging keyboard, mouse, wheel, text, touch, focus, and resize changes.
 - `custom_renderer` — template for a custom game `Renderer` with a stub WGSL shader.
 - `model_viewer` — `efeengine-render3d` demo: a lit turntable with a sprite, a world label and a panel, one model fetched from the game's assets, orbit with mouse or touch; `tests/web` checks it in browsers.
+- `physics3d` — headless `efeengine-physics3d` demo: stacked boxes, a stair-climbing `CharacterController3D`, and a sensor trigger, with a smoke test.
 - `multi_window` — multi-window rendering and UI demonstration.
 - `ui_demo` — `efeengine-ui` showcase and integration tests.
 - `editor_demo` — scene/editor integration demo.
@@ -144,6 +147,7 @@ examples/* ──┬─► efeengine-core ──► efeengine-macros
              ├─► efeengine-ui ──► efeui-core, efeengine-core, efeengine-project (feature `editor`)
              ├─► efeengine-world-ui ──► efeengine-core, efeengine-ui
              ├─► efeengine-render3d ──► efeengine-core, efeengine-platform, gltf
+             ├─► efeengine-physics3d ──► efeengine-core (no default features), rapier3d
              ├─► efeengine-audio ──► efeengine-core (no default features), sdl3 (feature `sdl`), wasm-bindgen / web-sys (feature `web`, wasm)
              ├─► efeengine-video ──► efeengine-core (no default features), efeengine-audio
              └─► efeengine-editor-link ──► efeengine-core

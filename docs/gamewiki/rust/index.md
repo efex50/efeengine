@@ -13,6 +13,7 @@ How to write a game with efeengine in Rust. A game is an `Engine`, a world of en
 | sound, music, video | [media/index.md](media/index.md) |
 | run Büke scripts, give them an API, load mods | [scripting/index.md](scripting/index.md) |
 | saves, platform services, multiplayer | [online/index.md](online/index.md) |
+| 3D physics, character movement, raycasts, sensors | [physics3d.md](physics3d.md) |
 | test without a window, take screenshots | [testing.md](testing.md) |
 | build, run, package for web or Android | [tools.md](tools.md) |
 | copy a short solution | [recipes.md](recipes.md) |
@@ -39,6 +40,7 @@ How to write a game with efeengine in Rust. A game is an `Engine`, a world of en
 | `efeengine-audio` | `AudioPlugin` | sound | |
 | `efeengine-video` | `VideoPlugin` | WebM video | after `AudioPlugin` when it requires audio |
 | `efeengine-render3d` | `Render3DPlugin` | 3D models, lights | |
+| `efeengine-physics3d` | `Physics3DPlugin` | 3D physics, character controller, queries | |
 | `efeengine-sprite-shaders` | `SpriteShaderPlugin` | custom sprite shaders | |
 | `efeengine-storage` | `StoragePlugin` | player saves | |
 | `efeengine-multiplayer` | `MultiplayerPlugin` | replication, prediction | |

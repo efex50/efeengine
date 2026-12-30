@@ -1,0 +1,22 @@
+[package]
+name = "physics3d"
+version = "0.1.0"
+publish = false
+edition = "2024"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "physics3d"
+path = "src/main.rs"
+
+[dependencies]
+# Headless: no `client` feature (no SDL, no GPU).
+efeengine-core = { path = "../../crates/core", default-features = false, features = ["server"] }
+efeengine-physics3d = { path = "../../crates/physics3d" }
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"
