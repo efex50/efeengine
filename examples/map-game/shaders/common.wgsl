@@ -27,7 +27,7 @@ struct Uniforms {
 
 fn province_state(id: u32) -> vec4<u32> {
     if (id >= u.province_count) {
-        return vec4<u32>(NO_COUNTRY, NO_COUNTRY, 0u, 0u);
+        return vec4<u32>(NO_COUNTRY, NO_COUNTRY, 0u, NO_COUNTRY);
     }
     let coord = vec2<i32>(i32(id & u.state_mask), i32(id >> u.state_shift));
     return textureLoad(state_tex, coord, 0);

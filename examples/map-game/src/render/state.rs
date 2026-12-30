@@ -45,14 +45,50 @@ pub fn texture_layout(count: usize, max_dim: u32) -> TexLayout {
     TexLayout { width, height, mask: width - 1, shift: width.trailing_zeros() }
 }
 
-/// Packs province looks into `Rgba16Uint` texels (`[owner, occupier, flags, 0]`) padded to
-/// `layout.width * layout.height`. Returns `true` if any province is selected.
-pub fn pack_province_state(looks: &[ProvinceLook], layout: TexLayout, out: &mut Vec<[u16; 4]>) -> bool {
+/// Border classification mirroring `shaders/border.wgsl` priority:
+/// front > country > home > province.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BorderClass {
+    Coast,
+    Front,
+    Country,
+    Home,
+    Province,
+}
+
+/// Classifies the border between two adjacent provinces (`right == None` for a coast) using
+/// `(owner, occupier, home_country)` on each side. Mirrors `vs_border` in `shaders/border.wgsl`.
+pub fn classify_border(left: (u16, u16, u16), right: Option<(u16, u16, u16)>) -> BorderClass {
+    let Some((own_r, occ_r, home_r)) = right else {
+        return BorderClass::Coast;
+    };
+    let (own_l, occ_l, home_l) = left;
+    let ctrl_l = if occ_l == NO_COUNTRY { own_l } else { occ_l };
+    let ctrl_r = if occ_r == NO_COUNTRY { own_r } else { occ_r };
+    let l_is_occ = occ_l != NO_COUNTRY && occ_l != own_l;
+    let r_is_occ = occ_r != NO_COUNTRY && occ_r != own_r;
+    let l_front = l_is_occ && (own_r == own_l || ctrl_r == own_l);
+    let r_front = r_is_occ && (own_l == own_r || ctrl_l == own_r);
+    if ctrl_l != ctrl_r && (l_front || r_front) {
+        return BorderClass::Front;
+    }
+    if own_l != own_r {
+        return BorderClass::Country;
+    }
+    if home_l != home_r {
+        return BorderClass::Home;
+    }
+    BorderClass::Province
+}
+
+/// Packs province looks into `Rgba16Uint` texels (`[owner, occupier, flags, home_country]`) padded
+/// to `layout.width * layout.height`. Returns `true` if any province is selected.
+pub fn pack_province_state(looks: &[ProvinceLook], home_countries: &[u16], layout: TexLayout, out: &mut Vec<[u16; 4]>) -> bool {
     let total = layout.width as usize * layout.height as usize;
     out.clear();
     out.reserve(total.saturating_sub(out.capacity()));
     let mut has_selected = false;
-    for look in looks.iter().take(total) {
+    for (i, look) in looks.iter().take(total).enumerate() {
         let mut flags = 0u16;
         if look.hovered {
             flags |= FLAG_HOVERED;
@@ -61,9 +97,10 @@ pub fn pack_province_state(looks: &[ProvinceLook], layout: TexLayout, out: &mut 
             flags |= FLAG_SELECTED;
             has_selected = true;
         }
-        out.push([look.owner, look.occupier, flags, 0]);
+        let home = home_countries.get(i).copied().unwrap_or(look.owner);
+        out.push([look.owner, look.occupier, flags, home]);
     }
-    out.resize(total, [NO_COUNTRY, NO_COUNTRY, 0, 0]);
+    out.resize(total, [NO_COUNTRY, NO_COUNTRY, 0, NO_COUNTRY]);
     has_selected
 }
 
@@ -167,23 +204,53 @@ mod tests {
     }
 
     #[test]
-    fn pack_state_encodes_fields_flags_and_padding() {
+    fn pack_state_encodes_fields_flags_home_and_padding() {
         let looks = vec![
             ProvinceLook { owner: 1, occupier: NO_COUNTRY, hovered: false, selected: false },
             ProvinceLook { owner: 2, occupier: 0, hovered: true, selected: false },
             ProvinceLook { owner: 0, occupier: 1, hovered: true, selected: true },
         ];
+        let homes = [1, 3, 0];
         let layout = texture_layout(looks.len(), 2048);
         let mut packed = Vec::new();
-        assert!(pack_province_state(&looks, layout, &mut packed));
+        assert!(pack_province_state(&looks, &homes, layout, &mut packed));
         assert_eq!(packed.len(), (layout.width * layout.height) as usize);
-        assert_eq!(packed[0], [1, NO_COUNTRY, 0, 0]);
-        assert_eq!(packed[1], [2, 0, FLAG_HOVERED, 0]);
+        assert_eq!(packed[0], [1, NO_COUNTRY, 0, 1]);
+        assert_eq!(packed[1], [2, 0, FLAG_HOVERED, 3]);
         assert_eq!(packed[2], [0, 1, FLAG_HOVERED | FLAG_SELECTED, 0]);
-        assert_eq!(packed[3], [NO_COUNTRY, NO_COUNTRY, 0, 0]);
+        assert_eq!(packed[3], [NO_COUNTRY, NO_COUNTRY, 0, NO_COUNTRY]);
 
         let none_selected = vec![ProvinceLook { owner: 0, occupier: NO_COUNTRY, hovered: true, selected: false }];
-        assert!(!pack_province_state(&none_selected, layout, &mut packed));
+        assert!(!pack_province_state(&none_selected, &[0], layout, &mut packed));
+    }
+
+    #[test]
+    fn classify_border_respects_priority_and_front_line_parties() {
+        let (a, b, c, d) = (0u16, 1u16, 2u16, 3u16);
+        let n = NO_COUNTRY;
+        // Coast always wins.
+        assert_eq!(classify_border((a, b, a), None), BorderClass::Coast);
+        // Occupied B (by A) bordering unoccupied B -> front line.
+        assert_eq!(classify_border((b, a, b), Some((b, n, b))), BorderClass::Front);
+        // Occupied B (by A) bordering land of C controlled (occupied) by B -> front line.
+        assert_eq!(classify_border((b, a, b), Some((c, b, c))), BorderClass::Front);
+        // Occupied B (by A) bordering uninvolved country C -> normal country line (NOT front).
+        assert_eq!(classify_border((b, a, b), Some((c, n, c))), BorderClass::Country);
+        // Occupied B (by A) bordering C occupied by D (unrelated war) -> normal country line.
+        assert_eq!(classify_border((b, a, b), Some((c, d, c))), BorderClass::Country);
+        // Occupied B (by A) bordering invader A's own land -> normal country line (rear of front).
+        assert_eq!(classify_border((b, a, b), Some((a, n, a))), BorderClass::Country);
+        // Two adjacent provinces of B both occupied by A -> interior (province or home).
+        assert_eq!(classify_border((b, a, b), Some((b, a, b))), BorderClass::Province);
+        // Same owner now, different original home country -> home border.
+        assert_eq!(classify_border((a, n, a), Some((a, n, b))), BorderClass::Home);
+        // Two provinces of B occupied by different invaders A and C -> front line.
+        assert_eq!(classify_border((b, a, b), Some((b, c, b))), BorderClass::Front);
+        // Unoccupied same-owner same-home -> province border.
+        assert_eq!(classify_border((a, n, a), Some((a, n, a))), BorderClass::Province);
+        // Home border beats province border, country beats home.
+        assert_eq!(classify_border((a, n, b), Some((a, n, c))), BorderClass::Home);
+        assert_eq!(classify_border((a, n, b), Some((b, n, b))), BorderClass::Country);
     }
 
     #[test]

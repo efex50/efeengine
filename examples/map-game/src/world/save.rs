@@ -1,7 +1,8 @@
-//! Diff-based save format keyed by stable string ids (`TR-06`, `TR`).
+//! Diff-based save format keyed by stable string ids (`TR-06`, `TR`) and map id (`"world"`).
 //!
 //! Only provinces whose owner or occupier differs from the map's start state are written. Loading
-//! accepts missing/extra fields (`#[serde(default)]`) and skips unknown ids with warnings.
+//! accepts missing/extra fields (`#[serde(default)]`), refuses saves made for another map id, and
+//! skips unknown province/country ids with warnings.
 
 use std::collections::BTreeMap;
 
@@ -13,12 +14,16 @@ use super::{WorldChange, WorldState};
 
 /// Current save format version.
 pub const SAVE_VERSION: u32 = 1;
+/// Default map id when none is specified explicitly.
+pub const DEFAULT_MAP_ID: &str = "world";
 
 /// Serialized campaign diff stored via `Saves::set_ron` / `Saves::get_ron`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct SaveData {
     pub version: u32,
+    /// Stable map identifier this save belongs to (for example `"world"`).
+    pub map_id: Option<String>,
     /// Player country code (e.g. `"TR"`).
     pub player: Option<String>,
     /// Provinces whose current owner differs from the map's start state (`province_id -> country_code`).
@@ -32,6 +37,13 @@ pub struct SaveData {
 pub struct LoadReport {
     pub warnings: Vec<String>,
     pub provinces_changed: usize,
+}
+
+/// Error returned when a save cannot be applied to the currently loaded map.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SaveError {
+    /// The save was created on a different map id.
+    MapMismatch { saved: String, current: String },
 }
 
 impl WorldState {
@@ -51,12 +63,19 @@ impl WorldState {
             }
         }
 
-        SaveData { version: SAVE_VERSION, player, owners, occupiers }
+        SaveData { version: SAVE_VERSION, map_id: Some(self.map_id.clone()), player, owners, occupiers }
     }
 
     /// Replaces the world state with `save` over the map's initial state, marking only provinces
-    /// whose owner or occupier actually changed as dirty. Unknown ids are skipped with warnings.
-    pub fn apply_save(&mut self, save: &SaveData) -> LoadReport {
+    /// whose owner or occupier actually changed as dirty. Refuses saves targeting another map id,
+    /// and skips unknown province/country ids with warnings.
+    pub fn apply_save(&mut self, save: &SaveData) -> Result<LoadReport, SaveError> {
+        if let Some(saved) = save.map_id.as_deref()
+            && saved != self.map_id
+        {
+            return Err(SaveError::MapMismatch { saved: saved.to_string(), current: self.map_id.clone() });
+        }
+
         let mut warnings = Vec::new();
         if save.version != 0 && save.version != SAVE_VERSION {
             warnings.push(format!("save version {} differs from expected {SAVE_VERSION}", save.version));
@@ -129,6 +148,6 @@ impl WorldState {
             }
         }
 
-        LoadReport { warnings, provinces_changed }
+        Ok(LoadReport { warnings, provinces_changed })
     }
 }

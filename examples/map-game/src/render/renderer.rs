@@ -1,5 +1,5 @@
 //! [`MapRenderer`]: draws the world map first, then delegates sprites and debug draw to an owned
-//! [`SpriteRenderer`].
+//! [`SpriteRenderer`]. Supports deferred map loading via [`MapSlot`].
 
 use std::sync::Arc;
 
@@ -8,12 +8,12 @@ use efeengine_core::render::{Frame2D, Gpu, Renderer2D, SpriteRenderer, Target, T
 use efeengine_core::wgpu;
 
 use super::gpu::MapGpu;
-use crate::view::SharedMapView;
+use crate::view::{MapSlot, SharedMapView};
 
 /// A [`Renderer2D`] that draws provinces, occupation stripes and anti-aliased borders from a
-/// [`SharedMapView`], followed by everything the built-in [`SpriteRenderer`] draws.
+/// [`MapSlot`], followed by everything the built-in [`SpriteRenderer`] draws.
 pub struct MapRenderer {
-    view: SharedMapView,
+    slot: MapSlot,
     sprites: SpriteRenderer,
     gpu: Option<MapGpu>,
 }
@@ -21,12 +21,17 @@ pub struct MapRenderer {
 impl MapRenderer {
     /// Creates a map renderer using nearest-neighbour filtering for sprites.
     pub fn new(view: SharedMapView) -> Self {
-        Self { view, sprites: SpriteRenderer::new(), gpu: None }
+        Self { slot: MapSlot::filled(view), sprites: SpriteRenderer::new(), gpu: None }
+    }
+
+    /// Creates a map renderer attached to a [`MapSlot`] that may start empty until loaded.
+    pub fn pending(slot: MapSlot) -> Self {
+        Self { slot, sprites: SpriteRenderer::new(), gpu: None }
     }
 
     /// Creates a map renderer wrapping a caller-configured [`SpriteRenderer`].
     pub fn with_sprite_renderer(view: SharedMapView, sprites: SpriteRenderer) -> Self {
-        Self { view, sprites, gpu: None }
+        Self { slot: MapSlot::filled(view), sprites, gpu: None }
     }
 
     /// Total number of province state texture uploads performed so far.
@@ -53,8 +58,10 @@ impl MapRenderer {
 impl Renderer2D for MapRenderer {
     fn init(&mut self, gpu: &Gpu<'_>) {
         self.sprites.init(gpu);
-        let view = self.view.lock();
-        self.gpu = Some(MapGpu::new(gpu, &view));
+        if let Some(shared) = self.slot.get() {
+            let view = shared.lock();
+            self.gpu = Some(MapGpu::new(gpu, &view));
+        }
     }
 
     fn resize(&mut self, gpu: &Gpu<'_>) {
@@ -78,9 +85,14 @@ impl Renderer2D for MapRenderer {
             return;
         }
 
+        let Some(shared) = self.slot.get() else {
+            self.sprites.render(gpu, target, frame, textures);
+            return;
+        };
+
         // Lock only long enough to notice map swaps or upload changed province states.
         {
-            let view = self.view.lock();
+            let view = shared.lock();
             let rebuild = self.gpu.as_ref().is_none_or(|g| !Arc::ptr_eq(&g.map, &view.map));
             if rebuild {
                 self.gpu = Some(MapGpu::new(gpu, &view));

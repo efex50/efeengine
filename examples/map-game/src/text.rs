@@ -74,45 +74,57 @@ impl Lang {
         }
     }
 
-    pub fn quick_save(self) -> &'static str {
-        match self {
-            Self::Tr => "Kaydet [F5]",
-            Self::En => "Save [F5]",
+    pub fn quick_save(self, touch: bool) -> &'static str {
+        match (self, touch) {
+            (Self::Tr, true) => "Kaydet",
+            (Self::Tr, false) => "Kaydet [F5]",
+            (Self::En, true) => "Save",
+            (Self::En, false) => "Save [F5]",
         }
     }
 
-    pub fn quick_load(self) -> &'static str {
-        match self {
-            Self::Tr => "Yükle [F9]",
-            Self::En => "Load [F9]",
+    pub fn quick_load(self, touch: bool) -> &'static str {
+        match (self, touch) {
+            (Self::Tr, true) => "Yükle",
+            (Self::Tr, false) => "Yükle [F9]",
+            (Self::En, true) => "Load",
+            (Self::En, false) => "Load [F9]",
         }
     }
 
-    pub fn attack_occupy(self) -> &'static str {
-        match self {
-            Self::Tr => "Saldır / İşgal [O]",
-            Self::En => "Attack / Occupy [O]",
+    pub fn attack_occupy(self, touch: bool) -> &'static str {
+        match (self, touch) {
+            (Self::Tr, true) => "Saldır / İşgal",
+            (Self::Tr, false) => "Saldır / İşgal [O]",
+            (Self::En, true) => "Attack / Occupy",
+            (Self::En, false) => "Attack / Occupy [O]",
         }
     }
 
-    pub fn liberate(self) -> &'static str {
-        match self {
-            Self::Tr => "Kurtar [L]",
-            Self::En => "Liberate [L]",
+    pub fn liberate(self, touch: bool) -> &'static str {
+        match (self, touch) {
+            (Self::Tr, true) => "Kurtar",
+            (Self::Tr, false) => "Kurtar [L]",
+            (Self::En, true) => "Liberate",
+            (Self::En, false) => "Liberate [L]",
         }
     }
 
-    pub fn annex(self) -> &'static str {
-        match self {
-            Self::Tr => "İlhak et [X]",
-            Self::En => "Annex [X]",
+    pub fn annex(self, touch: bool) -> &'static str {
+        match (self, touch) {
+            (Self::Tr, true) => "İlhak et",
+            (Self::Tr, false) => "İlhak et [X]",
+            (Self::En, true) => "Annex",
+            (Self::En, false) => "Annex [X]",
         }
     }
 
-    pub fn make_peace(self, count: usize) -> String {
-        match self {
-            Self::Tr => format!("Barış yap ({count}) [P]"),
-            Self::En => format!("Make peace ({count}) [P]"),
+    pub fn make_peace(self, count: usize, touch: bool) -> String {
+        match (self, touch) {
+            (Self::Tr, true) => format!("Barış yap ({count})"),
+            (Self::Tr, false) => format!("Barış yap ({count}) [P]"),
+            (Self::En, true) => format!("Make peace ({count})"),
+            (Self::En, false) => format!("Make peace ({count}) [P]"),
         }
     }
 
@@ -130,10 +142,59 @@ impl Lang {
         }
     }
 
+    pub fn maps_button(self) -> &'static str {
+        match self {
+            Self::Tr => "Haritalar",
+            Self::En => "Maps",
+        }
+    }
+
+    pub fn select_map_title(self) -> &'static str {
+        match self {
+            Self::Tr => "Harita Seçin",
+            Self::En => "Select a Map",
+        }
+    }
+
+    pub fn loading_catalog(self) -> &'static str {
+        match self {
+            Self::Tr => "Harita listesi yükleniyor...",
+            Self::En => "Loading map list...",
+        }
+    }
+
+    pub fn loading_map(self, name: &str) -> String {
+        match self {
+            Self::Tr => format!("{name} haritası yükleniyor..."),
+            Self::En => format!("Loading {name} map..."),
+        }
+    }
+
+    pub fn map_load_error_title(self) -> &'static str {
+        match self {
+            Self::Tr => "Harita yüklenemedi",
+            Self::En => "Failed to load map",
+        }
+    }
+
+    pub fn retry(self) -> &'static str {
+        match self {
+            Self::Tr => "Tekrar dene",
+            Self::En => "Retry",
+        }
+    }
+
+    pub fn back_to_maps(self) -> &'static str {
+        match self {
+            Self::Tr => "Harita seçimine dön",
+            Self::En => "Back to map list",
+        }
+    }
+
     pub fn hint_unreachable(self) -> &'static str {
         match self {
-            Self::Tr => "Ulaşılamıyor: sahip olduğunuz veya işgal ettiğiniz bir ile komşu değil.",
-            Self::En => "Unreachable: not adjacent to a province you own or occupy.",
+            Self::Tr => "Ulaşılamıyor: kontrol ettiğiniz bir ile komşu değil.",
+            Self::En => "Unreachable: not adjacent to a province you control.",
         }
     }
 
@@ -162,6 +223,20 @@ impl Lang {
         match self {
             Self::Tr => "Bu il işgal altında değil.",
             Self::En => "This province is not occupied.",
+        }
+    }
+
+    pub fn hint_cannot_liberate(self) -> &'static str {
+        match self {
+            Self::Tr => "Yalnızca kendi ilinizi veya işgal ettiğiniz bir ili kurtarabilirsiniz.",
+            Self::En => "You can only liberate your own province or one you occupy.",
+        }
+    }
+
+    pub fn hint_not_occupier(self) -> &'static str {
+        match self {
+            Self::Tr => "Yalnızca işgal ettiğiniz bir ili ilhak edebilirsiniz.",
+            Self::En => "You can only annex a province you occupy.",
         }
     }
 
@@ -214,10 +289,12 @@ impl Lang {
         }
     }
 
-    pub fn msg_saved(self) -> &'static str {
-        match self {
-            Self::Tr => "Hızlı kayıt yapıldı (F5).",
-            Self::En => "Quick saved (F5).",
+    pub fn msg_saved(self, touch: bool) -> &'static str {
+        match (self, touch) {
+            (Self::Tr, true) => "Hızlı kayıt yapıldı.",
+            (Self::Tr, false) => "Hızlı kayıt yapıldı (F5).",
+            (Self::En, true) => "Quick saved.",
+            (Self::En, false) => "Quick saved (F5).",
         }
     }
 
@@ -228,12 +305,21 @@ impl Lang {
         }
     }
 
-    pub fn msg_loaded(self, warnings: usize) -> String {
-        match (self, warnings) {
-            (Self::Tr, 0) => "Kayıt yüklendi (F9).".into(),
-            (Self::Tr, n) => format!("Kayıt yüklendi ({n} bilinmeyen kayıt atlandı)."),
-            (Self::En, 0) => "Save loaded (F9).".into(),
-            (Self::En, n) => format!("Save loaded ({n} unknown entry/entries skipped)."),
+    pub fn msg_loaded(self, warnings: usize, touch: bool) -> String {
+        match (self, warnings, touch) {
+            (Self::Tr, 0, true) => "Kayıt yüklendi.".into(),
+            (Self::Tr, 0, false) => "Kayıt yüklendi (F9).".into(),
+            (Self::Tr, n, _) => format!("Kayıt yüklendi ({n} bilinmeyen kayıt atlandı)."),
+            (Self::En, 0, true) => "Save loaded.".into(),
+            (Self::En, 0, false) => "Save loaded (F9).".into(),
+            (Self::En, n, _) => format!("Save loaded ({n} unknown entry/entries skipped)."),
+        }
+    }
+
+    pub fn msg_save_map_mismatch(self, saved: &str, current: &str) -> String {
+        match self {
+            Self::Tr => format!("Bu kayıt başka bir haritaya ait ({saved}; açık harita: {current})."),
+            Self::En => format!("This save belongs to another map ({saved}; current map: {current})."),
         }
     }
 
@@ -288,6 +374,18 @@ pub fn format_area(area_km2: f32) -> String {
     out
 }
 
+/// Formats byte progress for the loading screen.
+pub fn format_progress(loaded: u64, total: Option<u64>) -> String {
+    let mb = |b: u64| b as f64 / (1024.0 * 1024.0);
+    match total {
+        Some(t) if t > 0 => {
+            let pct = ((loaded as f64 / t as f64) * 100.0).clamp(0.0, 100.0);
+            format!("{:.1} / {:.1} MB ({:.0}%)", mb(loaded), mb(t), pct)
+        }
+        _ => format!("{:.1} MB", mb(loaded)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -298,8 +396,12 @@ mod tests {
         assert_eq!(Lang::Tr.toggle(), Lang::En);
         assert_eq!(Lang::En.toggle(), Lang::Tr);
         assert!(Lang::Tr.hint_unreachable().contains('ğ'));
-        assert!(Lang::Tr.attack_occupy().contains('ş'));
-        assert!(Lang::Tr.annex().contains('İ'));
+        assert!(Lang::Tr.attack_occupy(false).contains('ş'));
+        assert!(Lang::Tr.attack_occupy(false).contains("[O]"));
+        assert!(!Lang::Tr.attack_occupy(true).contains("[O]"));
+        assert!(Lang::Tr.annex(false).contains('İ'));
+        assert!(!Lang::Tr.quick_save(true).contains("[F5]"));
+        assert!(Lang::Tr.quick_save(false).contains("[F5]"));
     }
 
     #[test]
@@ -308,5 +410,11 @@ mod tests {
         assert_eq!(format_area(999.4), "999 km²");
         assert_eq!(format_area(1000.0), "1 000 km²");
         assert_eq!(format_area(783_562.2), "783 562 km²");
+    }
+
+    #[test]
+    fn progress_formatting_shows_percent_when_total_known() {
+        assert_eq!(format_progress(5 * 1024 * 1024, Some(10 * 1024 * 1024)), "5.0 / 10.0 MB (50%)");
+        assert_eq!(format_progress(2 * 1024 * 1024, None), "2.0 MB");
     }
 }

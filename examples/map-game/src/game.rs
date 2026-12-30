@@ -1,5 +1,5 @@
 //! Engine wiring: input handling, camera sync, province hover/selection, quick save/load (F5/F9),
-//! UI state sync, and world-space country labels.
+//! UI state sync, localized country names, and world-space country labels with drop shadows.
 
 use std::sync::Arc;
 
@@ -12,13 +12,14 @@ use efeengine_ui::{UiTree, UiViews};
 use efeengine_world_ui::{Anchor2D, Text2D};
 
 use crate::camera::MapCamera;
-use crate::labels::{CountryLabel, compute_country_labels, label_font_size};
+use crate::country_names::country_display_name;
+use crate::labels::{CountryLabel, LABEL_SHADOW_COLOR, compute_country_labels, layout_visible_labels};
 use crate::map::MapData;
 use crate::picking::ProvincePicker;
 use crate::text::Lang;
 use crate::ui::{self, HudState, SelectedProvinceView, TooltipWidgets, UiMsg};
 use crate::view::{MapView, SharedMapView};
-use crate::world::{OccupyOutcome, RuleError, SaveData, WorldState};
+use crate::world::{DEFAULT_MAP_ID, OccupyOutcome, RuleError, SaveData, SaveError, WorldState};
 
 /// Save slot used by quick save (F5) and quick load (F9).
 pub const QUICK_SAVE_SLOT: &str = "quicksave";
@@ -26,6 +27,10 @@ pub const QUICK_SAVE_SLOT: &str = "quicksave";
 const TOAST_SECONDS: f32 = 3.0;
 const TAP_SLOP_PX: f32 = 10.0;
 const WHEEL_ZOOM_STEP: f32 = 1.15;
+const LABEL_EDGE_MARGIN_PX: f32 = 6.0;
+const LABEL_SHADOW_OFFSET_PX: [f32; 2] = [1.0, 1.0];
+
+type LabelCamKey = ([i32; 2], i32, (u32, u32), i32);
 
 /// Main game state resource.
 pub struct MapGame {
@@ -37,10 +42,18 @@ pub struct MapGame {
     pub lang: Lang,
     pub hovered: Option<u16>,
     pub selected: Option<u16>,
+    has_multiple_maps: bool,
+    is_touch: bool,
+    compact_ui: bool,
+    phone_ui: bool,
+    last_panel_w: f32,
     toast: Option<(String, f32)>,
     action_error: Option<String>,
     labels: Vec<CountryLabel>,
-    label_entities: Vec<Option<Entity>>,
+    /// `(shadow, text)` entity pairs for currently visible labels, ordered shadow before text.
+    label_entities: Vec<(Entity, Entity)>,
+    visible_countries: Vec<u16>,
+    last_label_cam: Option<LabelCamKey>,
     labels_dirty: bool,
     hud_dirty: bool,
     prev_touches: Vec<(u64, [f32; 2])>,
@@ -49,26 +62,42 @@ pub struct MapGame {
     is_dragging: bool,
 }
 
+/// Parameters for starting a campaign on a loaded map.
+pub struct GameConfig<'a> {
+    pub map_id: &'a str,
+    pub player_code: &'a str,
+    pub viewport: (u32, u32),
+    pub lang: Lang,
+    pub has_multiple_maps: bool,
+    pub initial_toast: Option<String>,
+}
+
 impl MapGame {
-    fn new(map: Arc<MapData>, view: SharedMapView, camera_entity: Entity, viewport: (u32, u32), initial_toast: Option<String>) -> Self {
-        let world = WorldState::new(map.clone());
+    fn new(map: Arc<MapData>, view: SharedMapView, camera_entity: Entity, cfg: GameConfig<'_>) -> Self {
+        let world = WorldState::with_map_and_player(map.clone(), cfg.map_id, cfg.player_code);
         let picker = ProvincePicker::new(map.clone());
-        let camera = MapCamera::new(map.bounds, viewport);
-        let labels = compute_country_labels(&map, world.owners());
-        let label_entities = vec![None; labels.len()];
+        let camera = MapCamera::new(map.bounds, cfg.viewport);
+        let labels = compute_country_labels(&map, world.owners(), cfg.lang);
         Self {
             world,
             view,
             picker,
             camera,
             camera_entity,
-            lang: Lang::default(),
+            lang: cfg.lang,
             hovered: None,
             selected: None,
-            toast: initial_toast.map(|m| (m, TOAST_SECONDS * 1.5)),
+            has_multiple_maps: cfg.has_multiple_maps,
+            is_touch: false,
+            compact_ui: false,
+            phone_ui: false,
+            last_panel_w: 356.0,
+            toast: cfg.initial_toast.map(|m| (m, TOAST_SECONDS * 1.5)),
             action_error: None,
             labels,
-            label_entities,
+            label_entities: Vec::new(),
+            visible_countries: Vec::new(),
+            last_label_cam: None,
             labels_dirty: true,
             hud_dirty: true,
             prev_touches: Vec::new(),
@@ -76,6 +105,15 @@ impl MapGame {
             touch_moved: false,
             is_dragging: false,
         }
+    }
+
+    /// Removes the camera and all spawned label entities from `world`.
+    pub fn despawn_entities(&mut self, world: &mut World) {
+        for (shadow, text) in self.label_entities.drain(..) {
+            let _ = world.despawn(shadow);
+            let _ = world.despawn(text);
+        }
+        let _ = world.despawn(self.camera_entity);
     }
 
     fn set_toast(&mut self, msg: impl Into<String>) {
@@ -123,11 +161,13 @@ impl MapGame {
         }
     }
 
-    fn flush_world(&mut self) {
+    fn flush_world(&mut self, owners_changed: bool) {
         if self.world.dirty_count() > 0 {
             let mut v = self.view.lock();
             self.world.apply_to(&mut v);
-            self.labels_dirty = true;
+            if owners_changed {
+                self.labels_dirty = true;
+            }
             self.hud_dirty = true;
         }
     }
@@ -137,7 +177,8 @@ impl MapGame {
     }
 
     fn country_name(&self, country: u16) -> &str {
-        self.world.map().countries.get(country as usize).map_or("", |c| c.name.as_str())
+        let Some(c) = self.world.map().countries.get(country as usize) else { return "" };
+        country_display_name(self.lang, &c.code, &c.name)
     }
 
     fn do_attack(&mut self) {
@@ -147,12 +188,12 @@ impl MapGame {
             Ok(OccupyOutcome::Occupied { .. }) => {
                 self.action_error = None;
                 self.set_toast(self.lang.msg_occupied(self.province_name(p)));
-                self.flush_world();
+                self.flush_world(false);
             }
             Ok(OccupyOutcome::Liberated { .. }) => {
                 self.action_error = None;
                 self.set_toast(self.lang.msg_liberated(self.province_name(p)));
-                self.flush_world();
+                self.flush_world(false);
             }
             Err(err) => {
                 self.action_error = Some(rule_error_text(self.lang, err).to_string());
@@ -163,11 +204,12 @@ impl MapGame {
 
     fn do_liberate(&mut self) {
         let Some(p) = self.selected else { return };
-        match self.world.liberate(p) {
+        let player = self.world.player();
+        match self.world.liberate(p, player) {
             Ok(_) => {
                 self.action_error = None;
                 self.set_toast(self.lang.msg_liberated(self.province_name(p)));
-                self.flush_world();
+                self.flush_world(false);
             }
             Err(err) => {
                 self.action_error = Some(rule_error_text(self.lang, err).to_string());
@@ -178,11 +220,12 @@ impl MapGame {
 
     fn do_annex(&mut self) {
         let Some(p) = self.selected else { return };
-        match self.world.annex(p) {
+        let player = self.world.player();
+        match self.world.annex(p, player) {
             Ok(_) => {
                 self.action_error = None;
                 self.set_toast(self.lang.msg_annexed(self.province_name(p)));
-                self.flush_world();
+                self.flush_world(true);
             }
             Err(err) => {
                 self.action_error = Some(rule_error_text(self.lang, err).to_string());
@@ -200,7 +243,7 @@ impl MapGame {
                 self.action_error = None;
                 let name = self.country_name(target).to_string();
                 self.set_toast(self.lang.msg_peace(&name, list.len()));
-                self.flush_world();
+                self.flush_world(true);
             }
             Err(err) => {
                 self.action_error = Some(rule_error_text(self.lang, err).to_string());
@@ -234,8 +277,11 @@ impl MapGame {
             let prov = map.provinces.get(p as usize)?;
             let owner_idx = self.world.owner(p)?;
             let owner = map.countries.get(owner_idx as usize)?;
+            let owner_name = country_display_name(self.lang, &owner.code, &owner.name).to_string();
             let occ_idx = self.world.occupier(p);
-            let occupier = occ_idx.and_then(|i| map.countries.get(i as usize)).map(|c| (c.name.clone(), c.code.clone()));
+            let occupier = occ_idx
+                .and_then(|i| map.countries.get(i as usize))
+                .map(|c| (country_display_name(self.lang, &c.code, &c.name).to_string(), c.code.clone()));
 
             let will_liberate = owner_idx == player && occ_idx.is_some();
             let (can_attack, attack_hint) = if owner_idx == player && occ_idx.is_none() {
@@ -253,7 +299,7 @@ impl MapGame {
             Some(SelectedProvinceView {
                 id: prov.id.clone(),
                 name: prov.name.clone(),
-                owner_name: owner.name.clone(),
+                owner_name,
                 owner_code: owner.code.clone(),
                 owner_color: owner.color,
                 occupier,
@@ -262,8 +308,8 @@ impl MapGame {
                 can_attack,
                 will_liberate,
                 attack_hint,
-                can_liberate: occ_idx.is_some(),
-                can_annex: occ_idx.is_some(),
+                can_liberate: occ_idx.is_some_and(|occ| occ == player || owner_idx == player),
+                can_annex: occ_idx == Some(player),
                 peace_count: self.world.occupied_of_by(owner_idx, player),
                 is_player_country: owner_idx == player,
             })
@@ -271,7 +317,12 @@ impl MapGame {
 
         HudState {
             lang: self.lang,
-            player_name: p_country.map_or_else(|| "—".into(), |c| c.name.clone()),
+            is_touch: self.is_touch,
+            compact: self.compact_ui,
+            phone: self.phone_ui,
+            has_multiple_maps: self.has_multiple_maps,
+            panel_width: self.last_panel_w,
+            player_name: p_country.map_or_else(|| "—".into(), |c| country_display_name(self.lang, &c.code, &c.name).to_string()),
             player_code: p_country.map_or_default(|c| c.code.clone()),
             player_color: p_country.map_or([90, 90, 90], |c| c.color),
             province_count: totals.provinces,
@@ -291,66 +342,118 @@ impl MapGame {
         let map = self.world.map();
         let prov = map.provinces.get(p as usize)?;
         let owner = map.countries.get(self.world.owner(p)? as usize)?;
-        let occ = self
-            .world
-            .occupier(p)
-            .and_then(|i| map.countries.get(i as usize))
-            .map(|c| format!("{}: {} ({})", self.lang.occupier(), c.name, c.code));
-        Some((prov.name.clone(), format!("{} ({})", owner.name, owner.code), occ))
+        let owner_name = country_display_name(self.lang, &owner.code, &owner.name);
+        let occ = self.world.occupier(p).and_then(|i| map.countries.get(i as usize)).map(|c| {
+            let occ_name = country_display_name(self.lang, &c.code, &c.name);
+            format!("{}: {} ({})", self.lang.occupier(), occ_name, c.code)
+        });
+        Some((prov.name.clone(), format!("{owner_name} ({})", owner.code), occ))
     }
 
-    fn sync_labels(&mut self, world: &mut World, commands: &mut Commands, scale_factor: f32) {
+    fn sync_labels(&mut self, world: &mut World, scale_factor: f32) {
+        let recomputed = self.labels_dirty;
         if self.labels_dirty {
-            for e in self.label_entities.drain(..).flatten() {
-                commands.despawn(e);
-            }
-            self.labels = compute_country_labels(self.world.map(), self.world.owners());
-            self.label_entities = vec![None; self.labels.len()];
+            self.labels = compute_country_labels(self.world.map(), self.world.owners(), self.lang);
             self.labels_dirty = false;
+            self.last_label_cam = None;
         }
 
-        let logical_zoom = self.camera.logical_zoom(scale_factor);
-        for (i, label) in self.labels.iter().enumerate() {
-            let size = label_font_size(label, logical_zoom);
-            match (size, self.label_entities[i]) {
-                (Some(sz), Some(entity)) => {
-                    if let Ok(mut text) = world.get::<&mut Text2D>(entity)
-                        && (text.size - sz).abs() > 0.25
-                    {
-                        text.size = sz;
-                    }
+        let cam_key: LabelCamKey = (
+            [(self.camera.position[0] * 10.0).round() as i32, (self.camera.position[1] * 10.0).round() as i32],
+            (self.camera.zoom * 1000.0).round() as i32,
+            self.camera.viewport(),
+            (scale_factor * 100.0).round() as i32,
+        );
+        if !recomputed && self.last_label_cam == Some(cam_key) {
+            return;
+        }
+        self.last_label_cam = Some(cam_key);
+
+        let win_logical_w = self.camera.viewport().0 as f32 / scale_factor.max(0.01);
+        let top_inset = ui::top_bar_reserved_px(win_logical_w);
+        let visible = layout_visible_labels(&self.labels, &self.camera, scale_factor, top_inset, LABEL_EDGE_MARGIN_PX);
+
+        // Reuse existing entities when the visible country set is unchanged and labels were not
+        // recomputed; otherwise rebuild in shadow-then-text order so shadows stay behind text.
+        let same_set = !recomputed
+            && self.visible_countries.len() == visible.len()
+            && self.visible_countries.iter().zip(visible.iter()).all(|(&a, b)| a == b.country);
+
+        if same_set && self.label_entities.len() == visible.len() {
+            for (vis, &(shadow_e, text_e)) in visible.iter().zip(self.label_entities.iter()) {
+                if let Ok(mut t) = world.get::<&mut Text2D>(text_e)
+                    && (t.size - vis.size).abs() > 0.25
+                {
+                    t.size = vis.size;
                 }
-                (Some(sz), None) => {
-                    let entity = world.spawn((
-                        Anchor2D::point(vec2(label.position[0], label.position[1])),
-                        Text2D { text: label.name.clone(), size: sz, color: label.color, bold: true },
-                    ));
-                    self.label_entities[i] = Some(entity);
+                if let Ok(mut s) = world.get::<&mut Text2D>(shadow_e)
+                    && (s.size - vis.size).abs() > 0.25
+                {
+                    s.size = vis.size;
                 }
-                (None, Some(entity)) => {
-                    commands.despawn(entity);
-                    self.label_entities[i] = None;
-                }
-                (None, None) => {}
             }
+            return;
+        }
+
+        for (shadow_e, text_e) in self.label_entities.drain(..) {
+            let _ = world.despawn(shadow_e);
+            let _ = world.despawn(text_e);
+        }
+        self.visible_countries.clear();
+        for vis in &visible {
+            let label = &self.labels[vis.label_index];
+            let anchor = Anchor2D::point(vec2(label.position[0], label.position[1]));
+            let shadow_e = world.spawn((
+                anchor.with_offset(vec2(LABEL_SHADOW_OFFSET_PX[0], LABEL_SHADOW_OFFSET_PX[1])),
+                Text2D { text: label.name.clone(), size: vis.size, color: LABEL_SHADOW_COLOR, bold: true },
+            ));
+            let text_e = world.spawn((anchor, Text2D { text: label.name.clone(), size: vis.size, color: label.color, bold: true }));
+            self.label_entities.push((shadow_e, text_e));
+            self.visible_countries.push(vis.country);
         }
     }
 }
 
-/// Registers camera, game resource, UI views, and update systems.
+/// Registers camera, game resource, UI views, and update systems for a ready map (used by tests and
+/// direct setup).
 pub fn setup(engine: &mut Engine, map: Arc<MapData>, initial_toast: Option<String>) -> SharedMapView {
-    let view = SharedMapView::new(MapView::new(map.clone()));
-    let vp = initial_viewport(engine);
-    let cam_entity =
-        engine.world_mut().spawn((Camera { zoom: 1.0, clear_color: [0.06, 0.14, 0.22, 1.0], ..Camera::new_2d() }, Transform::default()));
-    let mut game = MapGame::new(map, view.clone(), cam_entity, vp, initial_toast);
-    apply_camera_entity(engine.world_mut(), cam_entity, &game.camera);
-    game.hud_dirty = true;
-
     ui::install(engine);
+    let vp = initial_viewport(engine);
+    let cfg = GameConfig {
+        map_id: DEFAULT_MAP_ID,
+        player_code: "TR",
+        viewport: vp,
+        lang: Lang::default(),
+        has_multiple_maps: false,
+        initial_toast,
+    };
+    let (view, game) = spawn_game(engine.world_mut(), map, cfg);
+    if let Some(hud) = engine.resources_mut().get_mut::<HudState>() {
+        *hud = game.build_hud();
+    }
+    if let Some(views) = engine.resources_mut().get_mut::<UiViews>() {
+        views.set_enabled(ui::TOP_BAR, true);
+        views.set_enabled(ui::LOADER, false);
+        views.set_enabled(ui::PANEL, false);
+        views.set_enabled(ui::TOAST, game.toast.is_some());
+    }
     engine.insert_resource(game);
-    engine.add_system(Stage::Update, game_system).name("map_game_update");
+    ensure_game_system(engine);
     view
+}
+
+/// Registers the `game_system` update system once.
+pub fn ensure_game_system(engine: &mut Engine) {
+    engine.add_system(Stage::Update, game_system).name("map_game_update");
+}
+
+/// Creates the camera entity, [`SharedMapView`], and [`MapGame`] inside an active system or setup.
+pub fn spawn_game(world: &mut World, map: Arc<MapData>, cfg: GameConfig<'_>) -> (SharedMapView, MapGame) {
+    let view = SharedMapView::new(MapView::new(map.clone()));
+    let cam_entity = world.spawn((Camera { zoom: 1.0, clear_color: [0.06, 0.14, 0.22, 1.0], ..Camera::new_2d() }, Transform::default()));
+    let game = MapGame::new(map, view.clone(), cam_entity, cfg);
+    apply_camera_entity(world, cam_entity, &game.camera);
+    (view, game)
 }
 
 fn initial_viewport(engine: &Engine) -> (u32, u32) {
@@ -373,6 +476,8 @@ fn rule_error_text(lang: Lang, err: RuleError) -> &'static str {
         RuleError::AlreadyOwned { .. } => lang.hint_already_owned(),
         RuleError::AlreadyOccupied { .. } => lang.hint_already_occupied(),
         RuleError::NotOccupied { .. } => lang.hint_not_occupied(),
+        RuleError::CannotLiberate { .. } => lang.hint_cannot_liberate(),
+        RuleError::NotOccupier { .. } => lang.hint_not_occupier(),
         RuleError::NothingToAnnex { .. } => lang.hint_nothing_to_annex(),
         RuleError::InvalidProvince(_) | RuleError::InvalidCountry(_) => lang.hint_unreachable(),
     }
@@ -385,7 +490,7 @@ fn quick_save(resources: &Resources, game: &mut MapGame) {
         return;
     };
     match saves.set_ron(QUICK_SAVE_SLOT, &data) {
-        Ok(()) => game.set_toast(game.lang.msg_saved()),
+        Ok(()) => game.set_toast(game.lang.msg_saved(game.is_touch)),
         Err(e) if e.kind == ErrorKind::NotReady => game.set_toast(game.lang.msg_storage_unavailable()),
         Err(e) => {
             let msg = game.lang.msg_save_failed(&e.to_string());
@@ -401,16 +506,22 @@ fn quick_load(resources: &Resources, game: &mut MapGame) {
         return;
     };
     match saves.get_ron::<SaveData>(QUICK_SAVE_SLOT) {
-        Ok(Some(data)) => {
-            let report = game.world.apply_save(&data);
-            for w in &report.warnings {
-                global_warn(&format!("[map_game] save warning: {w}"));
+        Ok(Some(data)) => match game.world.apply_save(&data) {
+            Ok(report) => {
+                for w in &report.warnings {
+                    global_warn(&format!("[map_game] save warning: {w}"));
+                }
+                game.flush_world(true);
+                game.action_error = None;
+                game.hud_dirty = true;
+                game.set_toast(game.lang.msg_loaded(report.warnings.len(), game.is_touch));
             }
-            game.flush_world();
-            game.action_error = None;
-            game.hud_dirty = true;
-            game.set_toast(game.lang.msg_loaded(report.warnings.len()));
-        }
+            Err(SaveError::MapMismatch { saved, current }) => {
+                let msg = game.lang.msg_save_map_mismatch(&saved, &current);
+                global_warn(&format!("[map_game] {msg}"));
+                game.set_toast(msg);
+            }
+        },
         Ok(None) => game.set_toast(game.lang.msg_no_save()),
         Err(e) if e.kind == ErrorKind::NotReady => game.set_toast(game.lang.msg_storage_unavailable()),
         Err(e) => {
@@ -432,6 +543,21 @@ fn game_system(cx: &mut Ctx<'_>) {
         game.camera.resize(vp);
     }
 
+    let scale = if win.scale_factor.is_finite() && win.scale_factor > 0.0 { win.scale_factor as f32 } else { 1.0 };
+    let win_logical = win.logical_size();
+    let next_compact = win_logical.0 < ui::COMPACT_WIDTH_PX;
+    let next_phone = win_logical.0 < ui::PHONE_WIDTH_PX;
+    let next_panel_w = ui::panel_width_for_viewport(win_logical.0);
+    if next_compact != game.compact_ui || next_phone != game.phone_ui || (next_panel_w - game.last_panel_w).abs() > 1.0 {
+        game.compact_ui = next_compact;
+        game.phone_ui = next_phone;
+        game.last_panel_w = next_panel_w;
+        game.hud_dirty = true;
+        if let Some(tree) = cx.resources.get_mut::<UiTree>() {
+            ui::sync_panel_layer(tree, win_logical.0);
+        }
+    }
+
     // Toast timeout.
     if let Some((_, left)) = &mut game.toast {
         *left -= dt;
@@ -446,6 +572,7 @@ fn game_system(cx: &mut Ctx<'_>) {
         match msg {
             UiMsg::ToggleLang => {
                 game.lang = game.lang.toggle();
+                game.labels_dirty = true;
                 game.hud_dirty = true;
             }
             UiMsg::QuickSave => quick_save(cx.resources, &mut game),
@@ -456,6 +583,7 @@ fn game_system(cx: &mut Ctx<'_>) {
             UiMsg::Peace => game.do_peace(),
             UiMsg::PlayAs => game.do_play_as(),
             UiMsg::ClosePanel => game.update_selection(None),
+            UiMsg::OpenMapPicker | UiMsg::SelectMap(_) | UiMsg::RetryLoad => {}
         }
     }
 
@@ -509,7 +637,7 @@ fn game_system(cx: &mut Ctx<'_>) {
         game.camera.zoom_at(cursor, WHEEL_ZOOM_STEP.powf(wheel_y));
     }
 
-    // 4. Touch: one-finger drag, two-finger pinch, and tap-to-select.
+    // 4. Touch: one-finger drag, two-finger pinch, tap-to-select, and touch-device hint toggle.
     let pointer_captured = cx.input.capture().pointer;
     let active_touches: Vec<(u64, [f32; 2])> = cx.input.touches().map(|(id, (x, y))| (id, [x, y])).collect();
     let mut tap_pos: Option<[f32; 2]> = None;
@@ -517,6 +645,10 @@ fn game_system(cx: &mut Ctx<'_>) {
 
     for ev in cx.input.events() {
         if let efeengine_core::input::InputEventKind::Touch { id, phase, pos } = ev.kind {
+            if !game.is_touch {
+                game.is_touch = true;
+                game.hud_dirty = true;
+            }
             match phase {
                 TouchPhase::Started if !ev.captured && !pointer_captured => {
                     if active_touches.len() == 1 {
@@ -600,9 +732,8 @@ fn game_system(cx: &mut Ctx<'_>) {
         game.update_selection(hit);
     }
 
-    // 7. World-space country name labels.
-    let scale = if win.scale_factor.is_finite() && win.scale_factor > 0.0 { win.scale_factor as f32 } else { 1.0 };
-    game.sync_labels(cx.world, cx.commands, scale);
+    // 7. World-space country name labels (skipped when camera and owners are unchanged).
+    game.sync_labels(cx.world, scale);
 
     // 8. Push HUD snapshot & visibility only when changed.
     if game.hud_dirty {
@@ -622,7 +753,6 @@ fn game_system(cx: &mut Ctx<'_>) {
     // 9. Update cursor-following tooltip.
     let tip = game.tooltip_content();
     let ptr_logical = pointer.map(|(x, y)| (x / scale, y / scale));
-    let win_logical = win.logical_size();
     if let Some(mut widgets) = cx.resources.remove::<TooltipWidgets>() {
         if let Some(tree) = cx.resources.get_mut::<UiTree>() {
             ui::update_tooltip(tree, &mut widgets, tip, ptr_logical, win_logical);

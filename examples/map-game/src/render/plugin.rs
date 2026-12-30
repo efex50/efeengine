@@ -3,7 +3,7 @@
 use efeengine_core::prelude::{Engine, Plugin};
 
 use super::renderer::MapRenderer;
-use crate::view::SharedMapView;
+use crate::view::{MapSlot, SharedMapView};
 
 /// Installs [`MapRenderer`] as the engine's 2D renderer using the given [`SharedMapView`].
 pub struct MapRenderPlugin {
@@ -29,4 +29,9 @@ impl Plugin for MapRenderPlugin {
 /// Replaces the engine's 2D renderer with a [`MapRenderer`] backed by `view`.
 pub fn install_map_renderer(engine: &mut Engine, view: SharedMapView) {
     engine.set_renderer_2d(MapRenderer::new(view));
+}
+
+/// Replaces the engine's 2D renderer with a deferred [`MapRenderer`] waiting on `slot`.
+pub fn install_pending_map_renderer(engine: &mut Engine, slot: MapSlot) {
+    engine.set_renderer_2d(MapRenderer::pending(slot));
 }

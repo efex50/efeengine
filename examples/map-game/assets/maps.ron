@@ -1,0 +1,9 @@
+[
+    (
+        id: "world",
+        name_tr: "Dünya",
+        name_en: "World",
+        file: "assets/world.map",
+        player: "TR",
+    ),
+]

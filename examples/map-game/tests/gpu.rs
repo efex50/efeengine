@@ -704,6 +704,68 @@ fn synthetic_3200_provinces_benchmark(device: &Device) {
     );
 }
 
+fn home_border_stays_and_front_line_ignores_uninvolved_country(device: &Device) {
+    let size = (800, 560);
+    let canvas = device.canvas(0, size);
+    let (map, view, mut r) = make_demo_renderer(device, &canvas);
+    let aa = map.country_index("AA").expect("AA");
+    let bb = map.country_index("BB").expect("BB");
+    let cc = map.country_index("CC").expect("CC");
+    let aa05 = map.province_index("AA-05").expect("AA-05");
+    let bb01 = map.province_index("BB-01").expect("BB-01");
+    let bb05 = map.province_index("BB-05").expect("BB-05");
+    let bb06 = map.province_index("BB-06").expect("BB-06");
+    let cc01 = map.province_index("CC-01").expect("CC-01");
+
+    // AA annexes BB-01 (leaving a home border between AA-05 and BB-01) and occupies BB-05
+    // (bordering unoccupied BB-06 -> front line, uninvolved CC-01 -> country line,
+    // and AA-owned BB-01 -> country line).
+    {
+        let mut v = view.lock();
+        v.set(bb01, ProvinceLook { owner: aa, occupier: NO_COUNTRY, hovered: false, selected: false });
+        v.set(bb05, ProvinceLook { owner: bb, occupier: aa, hovered: false, selected: false });
+    }
+    let frame = ortho_frame(size, Vec2::ZERO, 3.0, SEA_LINEAR, Vec::new());
+    canvas.draw(&mut r, &frame, &TextureChanges::default());
+    let px = canvas.read();
+    px.save("home-and-front", device);
+
+    // Home border between AA-05 and BB-01 must stay visible (darker than plain AA fill),
+    // yet fainter than an active country border.
+    let mid_y = map.provinces[bb01 as usize].center[1];
+    let home_x = (map.provinces[aa05 as usize].center[0] + map.provinces[bb01 as usize].center[0]) * 0.5;
+    let (hx, hy) = world_to_px(&frame, [home_x, mid_y]);
+    let aa_luma = luma(map.countries[aa as usize].color);
+    let (_, home_dark) = border_dark_width(&px, hx, hy, aa_luma, 15.0);
+    assert!(aa_luma - home_dark > 12.0, "home border must stay visible: base={aa_luma:.1}, darkest={home_dark:.1}");
+
+    let is_gold = |p: [u8; 3]| p[0] > 200 && p[1] > 160 && p[2] < 130;
+
+    // BB-05 (occupied by AA) vs BB-06 (unoccupied BB): bright gold front line.
+    let f_pt =
+        [map.provinces[bb05 as usize].center[0], (map.provinces[bb05 as usize].center[1] + map.provinces[bb06 as usize].center[1]) * 0.5];
+    let (fx, fy) = world_to_px(&frame, f_pt);
+    assert!((-3i32..=3).any(|dy| is_gold(px.at(fx, (fy as i32 + dy) as u32))), "expected front line between BB-05 and BB-06");
+
+    // BB-05 (occupied by AA) vs CC-01 (uninvolved country CC): NO gold front line!
+    let c_pt = [(map.provinces[bb05 as usize].center[0] + map.provinces[cc01 as usize].center[0]) * 0.5, mid_y];
+    let (cx, cy) = world_to_px(&frame, c_pt);
+    assert!(
+        !(-3i32..=3).any(|dx| is_gold(px.at((cx as i32 + dx) as u32, cy))),
+        "border with uninvolved country CC must NOT be a gold front line"
+    );
+    let (_, country_dark) = border_dark_width(&px, cx, cy, luma(map.countries[cc as usize].color), 25.0);
+    assert!(luma(map.countries[cc as usize].color) - country_dark > 40.0, "country line towards CC must stay drawn");
+
+    // BB-05 (occupied by AA) vs BB-01 (now owned by invader AA): NO gold front line!
+    let r_pt = [(map.provinces[bb01 as usize].center[0] + map.provinces[bb05 as usize].center[0]) * 0.5, mid_y];
+    let (rx, ry) = world_to_px(&frame, r_pt);
+    assert!(
+        !(-3i32..=3).any(|dx| is_gold(px.at((rx as i32 + dx) as u32, ry))),
+        "rear border with invader AA must NOT be a gold front line"
+    );
+}
+
 fn on(backend: &str, test: &str, check: fn(&Device)) {
     if std::env::var(CHILD).as_deref() == Ok(backend) {
         match Device::new() {
@@ -757,5 +819,6 @@ gpu_tests!(
     no_camera_secondary_window_and_resize,
     hover_selection_showcase_and_joint_no_darkening,
     zoomed_out_fades_province_lines,
+    home_border_stays_and_front_line_ignores_uninvolved_country,
     synthetic_3200_provinces_benchmark,
 );

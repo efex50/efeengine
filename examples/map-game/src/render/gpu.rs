@@ -28,6 +28,7 @@ const SEGMENT_ATTRS: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![
 ];
 
 const BORDER_MASK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+const HOME_MASK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 
 /// Mirrors `Uniforms` in `shaders/common.wgsl` (112 bytes, 16-byte aligned).
 #[repr(C)]
@@ -60,6 +61,9 @@ struct BorderMask {
     /// Kept to own the texture that `view` references.
     _texture: wgpu::Texture,
     view: wgpu::TextureView,
+    /// Kept to own the texture that `home_view` references.
+    _home_texture: wgpu::Texture,
+    home_view: wgpu::TextureView,
     bind_group: wgpu::BindGroup,
     size: (u32, u32),
 }
@@ -89,6 +93,7 @@ pub(super) struct MapGpu {
     composite_shader: wgpu::ShaderModule,
     target_pipelines: TargetPipelines,
     border_masks: HashMap<u32, BorderMask>,
+    home_countries: Vec<u16>,
     state_staging: Vec<[u16; 4]>,
     uploaded_revision: u64,
     has_selected: bool,
@@ -194,23 +199,31 @@ fn create_target_pipelines(
 }
 
 fn create_border_mask(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, size: (u32, u32)) -> BorderMask {
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("map border mask"),
-        size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: BORDER_MASK_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
-    });
+    let make = |label: &str, format: wgpu::TextureFormat| {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+    };
+    let texture = make("map border mask", BORDER_MASK_FORMAT);
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let home_texture = make("map home border mask", HOME_MASK_FORMAT);
+    let home_view = home_texture.create_view(&wgpu::TextureViewDescriptor::default());
     let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("map border mask bind"),
         layout,
-        entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) }],
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&home_view) },
+        ],
     });
-    BorderMask { _texture: texture, view, bind_group, size }
+    BorderMask { _texture: texture, view, _home_texture: home_texture, home_view, bind_group, size }
 }
 
 impl MapGpu {
@@ -304,18 +317,19 @@ impl MapGpu {
             ],
         });
 
+        let mask_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
         let border_mask_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("map border mask layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            }],
+            entries: &[mask_entry(0), mask_entry(1)],
         });
 
         let province_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -336,7 +350,7 @@ impl MapGpu {
             bind_group_layouts: &[Some(&shared_layout)],
             immediate_size: 0,
         });
-        let make_border = |label: &str, vs: &str, fs: &str| {
+        let make_border = |label: &str, vs: &str, fs: &str, targets: &[Option<wgpu::ColorTargetState>]| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&border_pipeline_layout),
@@ -354,11 +368,7 @@ impl MapGpu {
                     module: &border_shader,
                     entry_point: Some(fs),
                     compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: BORDER_MASK_FORMAT,
-                        blend: Some(max_blend()),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
+                    targets,
                 }),
                 primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, cull_mode: None, ..Default::default() },
                 depth_stencil: None,
@@ -367,8 +377,15 @@ impl MapGpu {
                 cache: None,
             })
         };
-        let border_pipeline = make_border("map border pipeline", "vs_border", "fs_border");
-        let border_selected_pipeline = make_border("map selection border pipeline", "vs_border_selected", "fs_border_selected");
+        let border_targets = [
+            Some(wgpu::ColorTargetState { format: BORDER_MASK_FORMAT, blend: Some(max_blend()), write_mask: wgpu::ColorWrites::ALL }),
+            Some(wgpu::ColorTargetState { format: HOME_MASK_FORMAT, blend: Some(max_blend()), write_mask: wgpu::ColorWrites::ALL }),
+        ];
+        let selected_targets =
+            [Some(wgpu::ColorTargetState { format: BORDER_MASK_FORMAT, blend: Some(max_blend()), write_mask: wgpu::ColorWrites::ALL })];
+        let border_pipeline = make_border("map border pipeline", "vs_border", "fs_border", &border_targets);
+        let border_selected_pipeline =
+            make_border("map selection border pipeline", "vs_border_selected", "fs_border_selected", &selected_targets);
 
         let target_pipelines =
             create_target_pipelines(device, gpu.surface_format, &shared_layout, &border_mask_layout, &province_shader, &composite_shader);
@@ -406,6 +423,8 @@ impl MapGpu {
             });
         }
 
+        let home_countries: Vec<u16> = map.provinces.iter().map(|p| p.country).collect();
+
         let mut this = Self {
             map,
             lods,
@@ -422,6 +441,7 @@ impl MapGpu {
             composite_shader,
             target_pipelines,
             border_masks: HashMap::new(),
+            home_countries,
             state_staging: Vec::new(),
             uploaded_revision: 0,
             has_selected: false,
@@ -441,7 +461,7 @@ impl MapGpu {
         if rev == self.uploaded_revision && self.state_uploads > 0 {
             return;
         }
-        self.has_selected = pack_province_state(view.looks(), self.state_layout, &mut self.state_staging);
+        self.has_selected = pack_province_state(view.looks(), &self.home_countries, self.state_layout, &mut self.state_staging);
         let bytes_per_row = self.state_layout.width * 8;
         gpu.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
@@ -528,12 +548,20 @@ impl MapGpu {
         if draw_borders && let (Some(mask), Some(seg_buf)) = (mask, lod.segment_buffer.as_ref()) {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("map border mask pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &mask.view,
-                    resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
-                    depth_slice: None,
-                })],
+                color_attachments: &[
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &mask.view,
+                        resolve_target: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+                        depth_slice: None,
+                    }),
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &mask.home_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+                        depth_slice: None,
+                    }),
+                ],
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,

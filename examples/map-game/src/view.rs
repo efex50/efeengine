@@ -64,3 +64,35 @@ impl SharedMapView {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
+
+/// Deferred handle shared between the async map loader and [`MapRenderer`](crate::render::MapRenderer).
+/// Starts empty while the map downloads and is populated once the bytes have been decoded.
+#[derive(Debug, Clone, Default)]
+pub struct MapSlot(Arc<Mutex<Option<SharedMapView>>>);
+
+impl MapSlot {
+    /// Creates an empty slot waiting for a map to finish loading.
+    pub fn empty() -> Self {
+        Self::default()
+    }
+
+    /// Creates a slot already holding `view`.
+    pub fn filled(view: SharedMapView) -> Self {
+        Self(Arc::new(Mutex::new(Some(view))))
+    }
+
+    /// Replaces the current map view.
+    pub fn set(&self, view: SharedMapView) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(view);
+    }
+
+    /// Clears the current map view (for example while returning to the map selector).
+    pub fn clear(&self) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    /// Returns a clone of the current [`SharedMapView`], if one is loaded.
+    pub fn get(&self) -> Option<SharedMapView> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+}

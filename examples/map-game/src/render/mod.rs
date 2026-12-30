@@ -17,5 +17,5 @@ mod plugin;
 mod renderer;
 pub mod state;
 
-pub use plugin::{MapRenderPlugin, install_map_renderer};
+pub use plugin::{MapRenderPlugin, install_map_renderer, install_pending_map_renderer};
 pub use renderer::MapRenderer;

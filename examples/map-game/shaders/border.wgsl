@@ -1,12 +1,15 @@
 // Border segment capsule shader: expands each static segment instance into a screen-space quad
-// with round caps and writes per-style coverage channels into an offscreen mask blended with
+// with round caps and writes per-style coverage channels into offscreen masks blended with
 // `BlendOperation::Max`, so overlapping translucent joints never double-darken.
+// `@location(0)` holds R=province, G=coast, B=country/front outer, A=front inner.
+// `@location(1)` holds R=home border (original country border after ownership changed).
 // Concatenated after `common.wgsl`.
 
 const CLASS_PROVINCE: u32 = 0u;
 const CLASS_COAST: u32 = 1u;
 const CLASS_COUNTRY: u32 = 2u;
 const CLASS_FRONT: u32 = 3u;
+const CLASS_HOME: u32 = 4u;
 
 struct SegInstance {
     @location(0) a: vec2<f32>,
@@ -22,6 +25,11 @@ struct VsOut {
     @location(3) secondary_half_w: f32,
     @location(4) fade: f32,
     @location(5) @interpolate(flat) class_id: u32,
+};
+
+struct BorderOut {
+    @location(0) main: vec4<f32>,
+    @location(1) home: f32,
 };
 
 var<private> CORNERS: array<vec2<f32>, 6> = array<vec2<f32>, 6>(
@@ -113,9 +121,13 @@ fn vs_border(@builtin(vertex_index) vi: u32, seg: SegInstance) -> VsOut {
     let left = seg.sides & 0xFFFFu;
     let right = (seg.sides >> 16u) & 0xFFFFu;
     let scale = max(u.scale_factor, 1e-3);
+    let logical_ppwu = u.ppwu / scale;
+    let t_mid = smoothstep(0.45, 1.60, logical_ppwu);
+    let t_close = smoothstep(1.60, 3.00, logical_ppwu);
 
     if (right == NO_PROVINCE) {
-        return expand_segment(vi, seg.a, seg.b, 0.8 * scale, 0.0, CLASS_COAST, 1.0);
+        let coast_half = mix(mix(0.32, 0.54, t_mid), 0.80, t_close) * scale;
+        return expand_segment(vi, seg.a, seg.b, coast_half, 0.0, CLASS_COAST, 1.0);
     }
 
     let st_l = province_state(left);
@@ -124,42 +136,61 @@ fn vs_border(@builtin(vertex_index) vi: u32, seg: SegInstance) -> VsOut {
     let own_r = st_r.x;
     let occ_l = st_l.y;
     let occ_r = st_r.y;
+    let home_l = st_l.w;
+    let home_r = st_r.w;
     let ctrl_l = select(occ_l, own_l, occ_l == NO_COUNTRY);
     let ctrl_r = select(occ_r, own_r, occ_r == NO_COUNTRY);
-    let any_occ = (occ_l != NO_COUNTRY) || (occ_r != NO_COUNTRY);
 
-    if (any_occ && ctrl_l != ctrl_r) {
-        return expand_segment(vi, seg.a, seg.b, 1.7 * scale, 0.9 * scale, CLASS_FRONT, 1.0);
+    // Priority: front > country > home > province.
+    // A front line only runs between occupied land and land owned or controlled by the invaded country.
+    let l_is_occ = (occ_l != NO_COUNTRY) && (occ_l != own_l);
+    let r_is_occ = (occ_r != NO_COUNTRY) && (occ_r != own_r);
+    let l_front = l_is_occ && ((own_r == own_l) || (ctrl_r == own_l));
+    let r_front = r_is_occ && ((own_l == own_r) || (ctrl_l == own_r));
+    if (ctrl_l != ctrl_r && (l_front || r_front)) {
+        let outer = mix(mix(1.15, 1.45, t_mid), 1.70, t_close) * scale;
+        let inner = mix(mix(0.60, 0.78, t_mid), 0.90, t_close) * scale;
+        return expand_segment(vi, seg.a, seg.b, outer, inner, CLASS_FRONT, 1.0);
     }
     if (own_l != own_r) {
-        return expand_segment(vi, seg.a, seg.b, 1.4 * scale, 0.0, CLASS_COUNTRY, 1.0);
+        let country_half = mix(mix(0.44, 0.88, t_mid), 1.40, t_close) * scale;
+        return expand_segment(vi, seg.a, seg.b, country_half, 0.0, CLASS_COUNTRY, 1.0);
+    }
+    if (home_l != home_r) {
+        let home_half = mix(mix(0.40, 0.68, t_mid), 0.90, t_close) * scale;
+        return expand_segment(vi, seg.a, seg.b, home_half, 0.0, CLASS_HOME, 1.0);
     }
 
-    let logical_ppwu = u.ppwu / scale;
-    let fade = smoothstep(0.35, 1.4, logical_ppwu);
+    let fade = smoothstep(2.2, 4.2, logical_ppwu);
     if (fade <= 0.004) {
         return degenerate_out();
     }
-    return expand_segment(vi, seg.a, seg.b, 0.5 * scale, 0.0, CLASS_PROVINCE, fade);
+    let prov_half = mix(0.38, 0.55, smoothstep(2.2, 5.0, logical_ppwu)) * scale;
+    return expand_segment(vi, seg.a, seg.b, prov_half, 0.0, CLASS_PROVINCE, fade);
 }
 
 @fragment
-fn fs_border(in: VsOut) -> @location(0) vec4<f32> {
+fn fs_border(in: VsOut) -> BorderOut {
     let clamped_x = clamp(in.local.x, 0.0, in.seg_len);
     let dist = length(vec2<f32>(in.local.x - clamped_x, in.local.y));
     let cov = line_coverage(dist, in.half_w);
 
+    var out: BorderOut;
+    out.main = vec4<f32>(0.0);
+    out.home = 0.0;
     if (in.class_id == CLASS_FRONT) {
         let inner = line_coverage(dist, in.secondary_half_w);
-        return vec4<f32>(0.0, 0.0, cov, inner);
+        out.main = vec4<f32>(0.0, 0.0, cov, inner);
+    } else if (in.class_id == CLASS_COUNTRY) {
+        out.main = vec4<f32>(0.0, 0.0, cov, 0.0);
+    } else if (in.class_id == CLASS_HOME) {
+        out.home = cov;
+    } else if (in.class_id == CLASS_COAST) {
+        out.main = vec4<f32>(0.0, cov, 0.0, 0.0);
+    } else {
+        out.main = vec4<f32>(cov * in.fade, 0.0, 0.0, 0.0);
     }
-    if (in.class_id == CLASS_COUNTRY) {
-        return vec4<f32>(0.0, 0.0, cov, 0.0);
-    }
-    if (in.class_id == CLASS_COAST) {
-        return vec4<f32>(0.0, cov, 0.0, 0.0);
-    }
-    return vec4<f32>(cov * in.fade, 0.0, 0.0, 0.0);
+    return out;
 }
 
 @vertex
@@ -172,7 +203,9 @@ fn vs_border_selected(@builtin(vertex_index) vi: u32, seg: SegInstance) -> VsOut
         return degenerate_out();
     }
     let scale = max(u.scale_factor, 1e-3);
-    return expand_segment(vi, seg.a, seg.b, 1.4 * scale, 0.0, CLASS_PROVINCE, 1.0);
+    let logical_ppwu = u.ppwu / scale;
+    let sel_half = mix(1.05, 1.40, smoothstep(0.45, 1.60, logical_ppwu)) * scale;
+    return expand_segment(vi, seg.a, seg.b, sel_half, 0.0, CLASS_PROVINCE, 1.0);
 }
 
 @fragment

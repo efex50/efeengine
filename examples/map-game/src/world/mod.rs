@@ -12,14 +12,14 @@ use std::sync::Arc;
 use crate::map::MapData;
 use crate::view::{MapView, NO_COUNTRY, ProvinceLook};
 
-pub use save::{LoadReport, SAVE_VERSION, SaveData};
+pub use save::{DEFAULT_MAP_ID, LoadReport, SAVE_VERSION, SaveData, SaveError};
 
 /// Typed rule rejection errors.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RuleError {
     InvalidProvince(u16),
     InvalidCountry(u16),
-    /// The province is not adjacent to any province the attacker owns or occupies.
+    /// The province is not adjacent to any province the attacker controls.
     NotReachable {
         province: u16,
         by: u16,
@@ -37,6 +37,16 @@ pub enum RuleError {
     /// Attempted to liberate or annex a province that is not occupied.
     NotOccupied {
         province: u16,
+    },
+    /// Attempted to liberate a province neither owned nor occupied by `by`.
+    CannotLiberate {
+        province: u16,
+        by: u16,
+    },
+    /// Attempted to annex a province not occupied by `by`.
+    NotOccupier {
+        province: u16,
+        by: u16,
     },
     /// Peace/annexation requested, but `by` occupies no provinces of `country`.
     NothingToAnnex {
@@ -81,6 +91,7 @@ pub struct CountryTotals {
 #[derive(Debug, Clone)]
 pub struct WorldState {
     map: Arc<MapData>,
+    map_id: String,
     owner: Vec<u16>,
     occupier: Vec<u16>,
     player: u16,
@@ -90,13 +101,38 @@ pub struct WorldState {
 }
 
 impl WorldState {
-    /// Starts a campaign from `map`'s initial owners. Selects `"TR"` as the player country when
-    /// present, otherwise the first country (or [`NO_COUNTRY`] for an empty map).
+    /// Starts a campaign from `map`'s initial owners with map id [`DEFAULT_MAP_ID`]. Selects `"TR"`
+    /// as the player country when present, otherwise the first country (or [`NO_COUNTRY`]).
     pub fn new(map: Arc<MapData>) -> Self {
+        Self::with_map_and_player(map, DEFAULT_MAP_ID, "TR")
+    }
+
+    /// Starts a campaign for `map_id` choosing `player_code` when present, otherwise the first
+    /// country (or [`NO_COUNTRY`] for an empty map).
+    pub fn with_map_and_player(map: Arc<MapData>, map_id: impl Into<String>, player_code: &str) -> Self {
         let n = map.provinces.len();
         let owner = map.provinces.iter().map(|p| p.country).collect();
-        let player = map.country_index("TR").unwrap_or_else(|| if map.countries.is_empty() { NO_COUNTRY } else { 0 });
-        Self { map, owner, occupier: vec![NO_COUNTRY; n], player, dirty: Vec::new(), dirty_flag: vec![false; n], change_log: Vec::new() }
+        let player = map.country_index(player_code).unwrap_or_else(|| if map.countries.is_empty() { NO_COUNTRY } else { 0 });
+        Self {
+            map,
+            map_id: map_id.into(),
+            owner,
+            occupier: vec![NO_COUNTRY; n],
+            player,
+            dirty: Vec::new(),
+            dirty_flag: vec![false; n],
+            change_log: Vec::new(),
+        }
+    }
+
+    /// Stable identifier of the loaded map (stored in saves).
+    pub fn map_id(&self) -> &str {
+        &self.map_id
+    }
+
+    /// Sets the map identifier stored in saves.
+    pub fn set_map_id(&mut self, id: impl Into<String>) {
+        self.map_id = id.into();
     }
 
     pub fn map(&self) -> &Arc<MapData> {
@@ -136,6 +172,14 @@ impl WorldState {
         self.occupier.get(province as usize).copied().filter(|&c| c != NO_COUNTRY)
     }
 
+    /// Current effective controller of `province`: the occupier if occupied, otherwise the owner.
+    pub fn controller(&self, province: u16) -> Option<u16> {
+        let idx = province as usize;
+        let own = *self.owner.get(idx)?;
+        let occ = *self.occupier.get(idx)?;
+        Some(if occ == NO_COUNTRY { own } else { occ })
+    }
+
     /// Occupies `province` on behalf of `by`. Occupying one's own occupied province liberates it.
     pub fn occupy(&mut self, province: u16, by: u16) -> Result<OccupyOutcome, RuleError> {
         self.check_province(province)?;
@@ -167,13 +211,19 @@ impl WorldState {
         Ok(OccupyOutcome::Occupied { previous_occupier })
     }
 
-    /// Ends the occupation of `province`, returning the previous occupier.
-    pub fn liberate(&mut self, province: u16) -> Result<u16, RuleError> {
+    /// Ends the occupation of `province` on behalf of `by`. Only the province's owner or its
+    /// current occupier may liberate it. Returns the previous occupier.
+    pub fn liberate(&mut self, province: u16, by: u16) -> Result<u16, RuleError> {
         self.check_province(province)?;
+        self.check_country(by)?;
         let idx = province as usize;
+        let own = self.owner[idx];
         let prev = self.occupier[idx];
         if prev == NO_COUNTRY {
             return Err(RuleError::NotOccupied { province });
+        }
+        if prev != by && own != by {
+            return Err(RuleError::CannotLiberate { province, by });
         }
         self.occupier[idx] = NO_COUNTRY;
         self.mark_dirty(province);
@@ -181,14 +231,18 @@ impl WorldState {
         Ok(prev)
     }
 
-    /// Transfers ownership of an occupied province to its occupier and clears the occupation.
-    /// Returns `(previous_owner, new_owner)`.
-    pub fn annex(&mut self, province: u16) -> Result<(u16, u16), RuleError> {
+    /// Transfers ownership of an occupied province to `by` and clears the occupation. Only the
+    /// country currently occupying `province` may annex it. Returns `(previous_owner, new_owner)`.
+    pub fn annex(&mut self, province: u16, by: u16) -> Result<(u16, u16), RuleError> {
         self.check_province(province)?;
+        self.check_country(by)?;
         let idx = province as usize;
         let occ = self.occupier[idx];
         if occ == NO_COUNTRY {
             return Err(RuleError::NotOccupied { province });
+        }
+        if occ != by {
+            return Err(RuleError::NotOccupier { province, by });
         }
         let from = self.owner[idx];
         self.owner[idx] = occ;
@@ -241,13 +295,14 @@ impl WorldState {
         self.owner.iter().enumerate().filter_map(|(i, &o)| (o == country).then_some(i as u16)).collect()
     }
 
-    /// Whether `province` borders at least one province that `by` owns or occupies.
+    /// Whether `province` borders at least one province that `by` currently controls
+    /// (owns unoccupied, or occupies). Own provinces occupied by an enemy do not count.
     pub fn is_reachable(&self, province: u16, by: u16) -> bool {
         let Some(p) = self.map.provinces.get(province as usize) else { return false };
         if by as usize >= self.map.countries.len() {
             return false;
         }
-        p.neighbours.iter().any(|&n| self.owner.get(n as usize) == Some(&by) || self.occupier.get(n as usize) == Some(&by))
+        p.neighbours.iter().any(|&n| self.controller(n) == Some(by))
     }
 
     /// Sorted, unique countries that own a province adjacent to a province owned by `country`.
