@@ -158,14 +158,14 @@ colours and intensities linear.
 |---|---|
 | `gpu/mod.rs` | `ForwardRenderer`: `render` = `prepare_view` + the hidden `draw(gpu, target, clear_colour, scene, view)`; lazy effect passes, view uniform, status and stats |
 | `gpu/upload.rs` | batch asset upload, pipeline readiness, instance buffer growth and upload, effect material upload |
-| `gpu/passes.rs` | Pass recording: directional cascade shadow atlas, point-light shadow atlas, opaque forward + sky pass, lazy Pass 3 (projected box decals, depth unbound) + Pass 4 (transparents/particles, depth `Load`), optional post-processing passes, `clear` |
+| `gpu/passes.rs` | Pass recording: directional cascade shadow atlas, point-light shadow atlas, opaque forward (including `BlendMode::Opaque` particles) + sky pass (re-binding group 0 and group 2 before inline transparents), lazy Pass 3 (projected box decals, depth unbound) + Pass 4 (transparents/particles, depth `Load`, binding group 2 when `pbr` is on), optional post-processing passes, `clear` |
 | `gpu/pipelines.rs` | bind group layouts (Group 2 bindings `0..=3` for shadows when `shadows` is enabled, `4..=7` for environment lighting when `pbr` is enabled), `BlendMode` colour/depth states, and the `PipelineKey` cache |
-| `gpu/cache.rs` | geometry, textures (keyed by owner, standalone flag, revision, image, sRGB or not), materials (including standalone owned images and `FLAG_BLEND`), samplers, sky cubemaps, prefiltered IBL cubemaps (`64x64`, 5 mips, `130_944` B), fallbacks, budget |
+| `gpu/cache.rs` | geometry, textures (keyed by owner, standalone flag, revision, image, sRGB or not), materials (including standalone owned images and `FLAG_BLEND`), samplers, sky cubemaps, prefiltered IBL cubemaps (`64x64`, 5 mips, `130_944` B), fallbacks, budget (evicts strictly oldest unused entries across all caches); `Residency` reports `cubemaps` and `prefiltered_cubemaps` separately |
 | `gpu/targets.rs` | one `Depth32Float` attachment per window (`depth_with_usage` lazily enables sticky `TEXTURE_BINDING` and tracks `generation` when decals or effects read depth) |
-| `gpu/particles.rs` | lazy `ParticlePass`: static quad, white unlit fallback material, geometric instance buffer growth, blend pipeline cache |
+| `gpu/particles.rs` | lazy `ParticlePass`: static quad, white unlit fallback material, geometric instance buffer growth, blend pipeline cache (`fs_particle_opaque` forces alpha `1.0` for `BlendMode::Opaque`) |
 | `gpu/decals.rs` | lazy `DecalPass`: static unit cube, `DecalPassGpu` uniform, non-filtering nearest depth sampler, cached depth bind group per `(window, is_post, depth_generation)`, `CullMode::Front` (flipped when mirrored) |
-| `gpu/shadow.rs` | directional cascade atlas, point-light cube-face atlas, dynamic `CasterGpu` buffer, lazy initialized 1x1 dummy depth view, comparison sampler, group 2 bindings `0..=3` resources |
-| `gpu/env.rs` | `EnvGpu` uniform buffer, shared linear/mipmap sampler, lazy split-sum `64x64` BRDF LUT, lazy 1x1 fallback textures, `FromSky` resolution, budget fallback to hemisphere average |
+| `gpu/shadow.rs` | directional cascade atlas, point-light cube-face atlas (retained while enabled shadow lights exist even when one view sees no casters), dynamic `CasterGpu` buffer, lazy initialized 1x1 dummy depth view, comparison sampler, group 2 bindings `0..=3` resources |
+| `gpu/env.rs` | `EnvGpu` uniform buffer (mode `1` step hemisphere, `2` cubemap, `3` linear gradient sky matching `sky.wesl`), shared linear/mipmap sampler, lazy split-sum `64x64` BRDF LUT, lazy 1x1 fallback textures, `FromSky` resolution, budget fallback to hemisphere average |
 | `gpu/sky.rs` | sky pipelines and uniform (cube textures are in the cache) |
 | `gpu/joints.rs` | the palette buffer and its bind group |
 | `build.rs` | compiles `src/shaders/*.wesl` into `OUT_DIR/*.wgsl` via `efeengine-shader-build` for the active Cargo features (`particle` and `decal` are always compiled) |
@@ -349,7 +349,7 @@ compares with a CPU version of the lighting; a backend without an adapter is ski
 `EFE_RENDER3D_OUT=<dir>` keeps images. Software GL and Vulkan:
 `LIBGL_ALWAYS_SOFTWARE=1 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`. Frame time
 of 10,000 cubes: `cargo test --release -p efeengine-render3d --test gpu ten_thousand -- --ignored
---nocapture`. `gpu/shadows.rs`, `gpu/sky.rs`, `gpu/ibl.rs`, `gpu/effects.rs` and `gpu/viewmodel.rs` go through `prepare_view` (`gpu/rig.rs`) and
+--nocapture`. `gpu/shadows.rs`, `gpu/shadows_retain.rs`, `gpu/sky.rs`, `gpu/ibl.rs`, `gpu/effects.rs`, `gpu/matrix.rs` and `gpu/viewmodel.rs` go through `prepare_view` (`gpu/rig.rs`) and
 compare with independent CPU calculations; `ten_thousand_particles` (ignored) measures 10,000
 alpha particles at 1280x720. `tests/sky.rs` covers cube map layouts,
 equirectangular conversion, BRDF LUT, SH irradiance, prefiltering and their store.

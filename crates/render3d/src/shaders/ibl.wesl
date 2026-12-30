@@ -1,8 +1,8 @@
-// Image-based lighting (group 2, bindings 4..=7): analytic hemisphere or CPU-prefiltered
-// specular cubemap + L2 spherical harmonics diffuse irradiance + split-sum BRDF LUT.
+// Image-based lighting (group 2, bindings 4..=7): analytic step hemisphere, linear gradient sky,
+// or CPU-prefiltered specular cubemap + L2 spherical harmonics diffuse irradiance + split-sum BRDF LUT.
 
 struct Env {
-    // x: mode (0=off, 1=hemisphere, 2=cubemap), y: intensity, z: max_mip (4.0), w: cos(rot_y).
+    // x: mode (0=off, 1=step hemisphere, 2=cubemap, 3=gradient sky), y: intensity, z: max_mip (4.0), w: cos(rot_y).
     params: vec4<f32>,
     // xyz: hemisphere sky linear RGB, w: sin(rot_y).
     sky: vec4<f32>,
@@ -41,16 +41,22 @@ fn ibl_lighting(base: vec3<f32>, metallic: f32, roughness: f32, n: vec3<f32>, v:
     var diff_irradiance: vec3<f32>;
     var prefiltered: vec3<f32>;
     if (env.params.x < 1.5) {
-        diff_irradiance = mix(env.ground.rgb, env.sky.rgb, 0.5 + n.y / 3.0);
+        // Step hemisphere: constant sky above the horizon, constant ground below.
+        diff_irradiance = mix(env.ground.rgb, env.sky.rgb, 0.5 + 0.5 * n.y);
         let band = max(roughness * roughness, 0.03);
         prefiltered = mix(env.ground.rgb, env.sky.rgb, smoothstep(-band, band, r.y));
-    } else {
+    } else if (env.params.x < 2.5) {
         let nr = rotate_env(n);
         let rr = rotate_env(r);
         diff_irradiance = eval_sh(nr);
         let mip = roughness * env.params.z;
         // cube map faces are left-handed: with z negated they read unmirrored from inside
         prefiltered = textureSampleLevel(env_prefiltered, env_sampler, rr * vec3<f32>(1.0, 1.0, -1.0), mip).rgb;
+    } else {
+        // Linear vertical gradient sky matching `sky.wesl` (`mix(bottom, top, 0.5 + 0.5 * d.y)`).
+        diff_irradiance = mix(env.ground.rgb, env.sky.rgb, 0.5 + n.y / 3.0);
+        let k = 0.5 - (roughness * roughness) / 6.0;
+        prefiltered = mix(env.ground.rgb, env.sky.rgb, clamp(0.5 + k * r.y, 0.0, 1.0));
     }
     let lut = textureSampleLevel(brdf_lut, env_sampler, clamp(vec2<f32>(n_v, roughness), vec2<f32>(0.5 / 64.0), vec2<f32>(63.5 / 64.0)), 0.0).rg;
     let f_ibl = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * pow(1.0 - n_v, 5.0);

@@ -108,30 +108,40 @@ impl Shadows {
         (slot * self.caster_stride) as u32
     }
 
-    /// Release both shadow atlases when neither shadows nor environment lighting need group 2.
-    pub(super) fn clear(&mut self) {
-        self.dir_map = None;
-        self.point_map = None;
-    }
-
-    /// Release both shadow atlases while keeping group 2 bindings `0..=3` valid for IBL-only
-    /// draws. Returns true when bound texture views changed.
-    pub(super) fn clear_for_env(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> bool {
-        let mut changed = self.dir_map.take().is_some();
-        changed |= self.point_map.take().is_some();
-        if self.dummy.is_none() {
-            self.dummy = Some(create_dummy_depth(device, queue));
-            changed = true;
+    /// Drop any shadow atlas whose shadow light kind is no longer enabled in the scene, keeping
+    /// atlases whose lights remain enabled so multi-window scenes do not churn allocations when one
+    /// view sees no casters. When `keep_env` is true, keeps group 2 bindings `0..=3` valid with
+    /// shadows disabled for this view. Returns true when bound texture views changed.
+    pub(super) fn retain_for_lights(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        keep_dir: bool,
+        keep_point: bool,
+        keep_env: bool,
+    ) -> bool {
+        let mut changed = false;
+        if !keep_dir {
+            changed |= self.dir_map.take().is_some();
         }
-        if !self.uniform_cleared {
-            let empty = ShadowGpu { counts: [NO_LIGHT, 0, 0, 0], ..ShadowGpu::default() };
-            queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&empty));
-            self.uniform_cleared = true;
+        if !keep_point {
+            changed |= self.point_map.take().is_some();
+        }
+        if keep_env {
+            if (self.dir_map.is_none() || self.point_map.is_none()) && self.dummy.is_none() {
+                self.dummy = Some(create_dummy_depth(device, queue));
+                changed = true;
+            }
+            if !self.uniform_cleared {
+                let empty = ShadowGpu { counts: [NO_LIGHT, 0, 0, 0], ..ShadowGpu::default() };
+                queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&empty));
+                self.uniform_cleared = true;
+            }
         }
         changed
     }
 
-    /// Group 2 bindings `0..=3` resources, ready once `prepare` or `clear_for_env` has run.
+    /// Group 2 bindings `0..=3` resources, ready once `prepare` or `retain_for_lights` has run.
     pub(super) fn bind_resources(&self) -> Option<(&wgpu::Buffer, &wgpu::TextureView, &wgpu::Sampler, &wgpu::TextureView)> {
         let dir_view = self.dir_map.as_ref().map(|m| &m.view).or(self.dummy.as_ref())?;
         let point_view = self.point_map.as_ref().map(|m| &m.view).or(self.dummy.as_ref())?;
@@ -166,8 +176,16 @@ impl Shadows {
     }
 
     /// Upload shadow uniforms and caster matrices, and ensure both atlases match `shadow`.
-    /// Returns true when any bound shadow texture view changed.
-    pub(super) fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, shadow: &PreparedShadow) -> bool {
+    /// When a kind has no casters in this view, its atlas is only released if `keep_dir` /
+    /// `keep_point` is false. Returns true when any bound shadow texture view changed.
+    pub(super) fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        shadow: &PreparedShadow,
+        keep_dir: bool,
+        keep_point: bool,
+    ) -> bool {
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&shadow.uniform));
         self.uniform_cleared = false;
         let max_2d = device.limits().max_texture_dimension_2d;
@@ -222,7 +240,7 @@ impl Shadows {
                 }
             }
             None => {
-                if self.dir_map.take().is_some() {
+                if !keep_dir && self.dir_map.take().is_some() {
                     changed = true;
                 }
             }
@@ -236,7 +254,7 @@ impl Shadows {
                 }
             }
             None => {
-                if self.point_map.take().is_some() {
+                if !keep_point && self.point_map.take().is_some() {
                     changed = true;
                 }
             }

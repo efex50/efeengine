@@ -115,7 +115,7 @@ impl ParticlePass {
             multisample: wgpu::MultisampleState::default(),
             fragment: Some(wgpu::FragmentState {
                 module: &self.module,
-                entry_point: Some("fs_particle"),
+                entry_point: Some(if blend == BlendMode::Opaque { "fs_particle_opaque" } else { "fs_particle" }),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 targets: &[Some(color_target_with_blend(color, blend))],
             }),

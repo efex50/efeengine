@@ -420,8 +420,8 @@ impl ForwardRenderer {
             ),
             _ => (&[][..], &[][..], &[][..], &[][..], false),
         };
-        // Upload surface geometries and materials before `env.prepare` so a tight GPU budget
-        // falls back to hemisphere IBL instead of evicting active meshes.
+        // Upload surface geometries and materials before `env.prepare`; `Cache::reserve` evicts strictly
+        // oldest unused entries across all caches.
         let surface_assets = state.upload_batch_assets(gpu, scene, view, surfaces, &mut stats.missing_assets, &mut error);
         let transparent_assets = state.upload_batch_assets(gpu, scene, view, transparent_input, &mut stats.missing_assets, &mut error);
         let vm_surface_assets = state.upload_batch_assets(gpu, scene, view, vm_opaque_in, &mut stats.missing_assets, &mut error);
@@ -482,10 +482,13 @@ impl ForwardRenderer {
             (0, &[][..])
         };
         #[cfg(feature = "shadows")]
+        let (has_dir_light, has_point_light) =
+            (scene.shadow_light.is_some(), !scene.point_shadow_lights.is_empty() && scene.settings.shadows.max_point_lights > 0);
+        #[cfg(feature = "shadows")]
         let (shadow, casters, has_shadow, shadow_changed) = {
             let shadow = view.shadow.as_ref().filter(|_| drawable);
             let changed = match shadow {
-                Some(shadow) => state.shadows.prepare(gpu.device, gpu.queue, shadow),
+                Some(shadow) => state.shadows.prepare(gpu.device, gpu.queue, shadow, has_dir_light, has_point_light),
                 None => false,
             };
             let has_shadow = shadow.is_some() && state.shadows.has_atlas();
@@ -522,11 +525,8 @@ impl ForwardRenderer {
             #[cfg(feature = "shadows")]
             let shadow_changed = if has_shadow {
                 shadow_changed
-            } else if has_env {
-                state.shadows.clear_for_env(gpu.device, gpu.queue)
             } else {
-                state.shadows.clear();
-                false
+                state.shadows.retain_for_lights(gpu.device, gpu.queue, has_dir_light, has_point_light, has_env)
             };
             let active = has_shadow || has_env;
             state.sync_receive_group(gpu.device, active, shadow_changed || env_changed);

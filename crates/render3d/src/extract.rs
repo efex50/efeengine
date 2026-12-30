@@ -223,11 +223,11 @@ fn pose(cx: &mut Ctx<'_>, scene: &mut Scene3DFrame, builder: &mut PoseBuilder, p
     builder.finish(&mut scene.poses);
 }
 
-/// The components that can place a light, best first.
-type Pose<'a> = (Option<&'a GlobalTransform3D>, Option<&'a Transform3D>, Option<&'a GlobalTransform>, Option<&'a Transform>);
+/// The components that can place an entity (light, decal, or particle emitter), best first.
+pub(crate) type Pose<'a> = (Option<&'a GlobalTransform3D>, Option<&'a Transform3D>, Option<&'a GlobalTransform>, Option<&'a Transform>);
 
 /// As for meshes: the 3D pose, else the 2D one lifted into the z = 0 plane.
-fn world((g3, t3, g2, t2): (Option<&GlobalTransform3D>, Option<&Transform3D>, Option<&GlobalTransform>, Option<&Transform>)) -> Affine3A {
+pub(crate) fn world((g3, t3, g2, t2): Pose<'_>) -> Affine3A {
     if let Some(a) = g3.map(GlobalTransform3D::affine).or_else(|| t3.map(Transform3D::affine)) {
         return a;
     }

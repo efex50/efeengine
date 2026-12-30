@@ -442,3 +442,67 @@ pub fn default_scene_allocates_no_effect_resources(device: &Device) {
     assert!(view.decal_pass.is_none());
     assert_eq!(r.residency().pipelines, 1);
 }
+
+/// Opaque particles draw in the opaque pass before sky and decals, write depth, and output alpha
+/// `1.0` even when particle/material alpha is below `1.0`.
+pub fn opaque_particles_draw_with_opaques_before_sky_and_decals_and_force_alpha_one(device: &Device) {
+    let mut rig = Rig::new(Vec3::new(0.0, 0.0, 5.0), Vec3::ZERO);
+    rig.size = SIZE;
+    rig.camera = camera(rig.camera.entity, Vec3::new(0.0, 0.0, 5.0), Vec3::ZERO, Vec3::Y, 0.8, SIZE);
+    rig.camera.clear_color = [0.0, 0.0, 0.0, 0.0];
+
+    let emitter_entity = rig.place(0, Mat4::IDENTITY);
+    // Single opaque particle with fractional alpha (0.25) facing the camera at the origin.
+    rig.scene.particle_pool = vec![ParticleSnapshot { pos: [0.0, 0.0, 0.0], size: 2.0, color: [0.2, 0.8, 0.1, 0.25], roll: 0.0 }];
+    rig.scene.particle_emitters = vec![ExtractedEmitter {
+        entity: emitter_entity,
+        first: 0,
+        count: 1,
+        material: 0,
+        blend: BlendMode::Opaque,
+        billboard: BillboardMode::Spherical,
+        world: Mat4::IDENTITY.to_cols_array_2d(),
+        world_space: true,
+    }];
+
+    // First verify without decals: opaque particle is excluded from `transparent_order` and writes alpha 255.
+    let (px_plain, view_plain) = rig.render(device);
+    assert!(
+        view_plain.transparent_order.is_empty(),
+        "opaque particles must not enter transparent_order: {:?}",
+        view_plain.transparent_order
+    );
+    let c = (SIZE.0 / 2, SIZE.1 / 2);
+    let idx = ((c.1 * SIZE.0 + c.0) * 4) as usize;
+    assert_eq!(px_plain.rgba[idx + 3], 255, "opaque particle must force output alpha to 1.0");
+    assert_rgb_near(pixel_linear(&px_plain, c.0, c.1), [0.2, 0.8, 0.1], 0.04, "opaque particle color");
+
+    // Now project a magenta decal box onto the opaque particle. Because opaque particles run before
+    // decals and write depth, the decal must appear on the particle face.
+    solid_mat(&mut rig, 1, [1.0, 0.0, 1.0, 1.0], BlendMode::Alpha);
+    let decal_world = Mat4::from_rotation_x(FRAC_PI_2) * Mat4::from_scale(Vec3::new(1.0, 2.0, 1.0));
+    rig.scene.decals = vec![ExtractedDecal {
+        entity: emitter_entity,
+        material: 1,
+        layer: 0,
+        normal_fade: 0.0,
+        opacity: 1.0,
+        world: decal_world.to_cols_array_2d(),
+    }];
+    let (px_decal, _) = rig.render(device);
+    let d_rgb = pixel_linear(&px_decal, c.0, c.1);
+    assert!(d_rgb[0] > 0.7 && d_rgb[2] > 0.7 && d_rgb[1] < 0.1, "decal must project onto opaque particle: {d_rgb:?}");
+
+    // Now place an alpha-blended blue quad behind the particle (z = -1) and a red alpha quad in front (z = 1)
+    // in the left/right halves — check that the opaque particle occludes the back quad (depth test).
+    rig.scene.decals.clear();
+    rig.model(
+        2,
+        quad(),
+        MaterialAsset { base_color: [0.0, 0.0, 1.0, 0.8], unlit: true, double_sided: true, blend: BlendMode::Alpha, ..Default::default() },
+        Vec::new(),
+    );
+    rig.place(2, Mat4::from_translation(Vec3::new(0.0, 0.0, -1.0)) * Mat4::from_scale(Vec3::splat(3.0)));
+    let (px_occ, _) = rig.render(device);
+    assert_rgb_near(pixel_linear(&px_occ, c.0, c.1), [0.2, 0.8, 0.1], 0.04, "opaque particle occludes alpha quad behind it");
+}

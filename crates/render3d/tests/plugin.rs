@@ -261,3 +261,23 @@ fn render_layer_extraction_and_socket_muzzle_flash_follow_previous_transform() {
     let p = Vec3::from_array(flash_pos.expect("muzzle flash particle spawned"));
     assert!(p.distance(flash_global) < 1e-4, "particle {p:?} matches socket world {flash_global:?}");
 }
+
+#[test]
+fn advance_particles_uses_2d_transform_fallback() {
+    use efeengine_core::glam::Vec2;
+    use efeengine_render3d::ParticleEmitter;
+
+    let mut engine = engine(Render3DSettings::default());
+    let mut emitter = ParticleEmitter::default();
+    emitter.rate = 0.0;
+    emitter.lifetime = [5.0, 5.0];
+    emitter.speed = [0.0; 2];
+    emitter.world_space = true;
+    emitter.burst(1);
+    engine.world_mut().spawn(camera());
+    let _e = engine.world_mut().spawn((emitter, Transform::from_position(Vec2::new(3.0, 4.0))));
+
+    engine.run_frames(2, DT);
+    let pos = payload(&engine, |s| s.particle_pool.first().map(|p| p.pos)).unwrap().expect("particle spawned");
+    assert_eq!(pos, [3.0, 4.0, 0.0], "advance_particles must use 2D Transform fallback matching scene_extract");
+}
