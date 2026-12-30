@@ -10,6 +10,7 @@ use rapier3d::control::{CharacterAutostep, CharacterCollision, CharacterLength, 
 use rapier3d::parry::query::QueryDispatcher;
 use rapier3d::prelude::SharedShape;
 
+use crate::character_cast::CharacterCastDispatcher;
 use crate::components::ColliderShape3D;
 use crate::convert::{
     pose_from_rapier, pose_to_rapier, validate_non_negative, validate_positive, validate_unit_dir, validate_vec3, vec3_from_rapier,
@@ -228,15 +229,21 @@ impl CharacterController3D {
         } else {
             controller
         };
-        let eff = with_query_pipeline(broad_phase, narrow_phase, bodies, colliders, entities, &solid_filter, |qp| {
-            let base = move_ctrl.move_shape(dt, qp, shape.as_ref(), &pose, vec3_to_rapier(desired), |c| {
+        let eff = {
+            let dispatcher = CharacterCastDispatcher { inner: narrow_phase.query_dispatcher() };
+            let pred = |handle: rapier3d::geometry::ColliderHandle, _col: &rapier3d::geometry::Collider| {
+                solid_filter.matches_entity(handle, entities)
+            };
+            let qfilter = solid_filter.to_rapier(&pred);
+            let qp = broad_phase.as_query_pipeline(&dispatcher, bodies, colliders, qfilter);
+            let base = move_ctrl.move_shape(dt, &qp, shape.as_ref(), &pose, vec3_to_rapier(desired), |c| {
                 raw_collisions.push(c);
             });
             if let Some(max_h) = self.step_height.filter(|&h| h > 0.0)
                 && let Some(better) = try_step_up_fallback(
                     &controller,
                     dt,
-                    qp,
+                    &qp,
                     shape.as_ref(),
                     &pose,
                     vec3_to_rapier(desired),
@@ -251,10 +258,11 @@ impl CharacterController3D {
                     &raw_collisions,
                 )
             {
-                return better;
+                better
+            } else {
+                base
             }
-            base
-        });
+        };
 
         let translation = vec3_from_rapier(eff.translation);
         let collisions = raw_collisions

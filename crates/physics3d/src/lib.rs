@@ -18,6 +18,7 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used))]
 
 mod character;
+mod character_cast;
 mod components;
 mod convert;
 #[cfg(feature = "debug-draw")]
