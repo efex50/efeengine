@@ -3417,8 +3417,12 @@ name = "map_game"
 version = "0.1.0"
 dependencies = [
  "efeengine-core",
+ "png",
  "postcard",
+ "roxmltree",
  "serde",
+ "spade",
+ "toml",
 ]
 
 [[package]]

@@ -1,0 +1,675 @@
+# Configuration for `bake_map` (examples/map-game).
+# All variant selections, source-SVG fixes, gap tolerances, speck drops and colours live here.
+#
+# Dropped world.svg entries (`drop_world`): uninhabited remote oceanic islands, reefs and
+# sub-Antarctic rocks with no permanent civilian population:
+#   BV (Bouvet), HM (Heard & McDonald), GO (Glorioso), JU (Juan de Nova),
+#   TF (French Southern Lands), GS (South Georgia), IO (British Indian Ocean Territory),
+#   UM-* (US Minor Outlying Islands).
+# Inhabited territories, dependencies and microstates (SM, VA, MC, GI, AD, LI, LU, MT, SG,
+# HK, MO, GG, JE, IM, FO, GL, PR, GF, etc.) are kept.
+
+world_file = "world/world.svg"
+countries_dir = "countries"
+gap_tolerance_km = 2.8
+intra_gap_tolerance_km = 2.5
+min_border_units = 0.005
+max_pocket_area_units2 = 12.0
+lod_errors = [0.05, 0.35, 1.50]
+
+drop_world = [
+    "BV", "GO", "GS", "HM", "IO", "JU", "TF",
+    "UM-DQ", "UM-FQ", "UM-HQ", "UM-JQ", "UM-MQ", "UM-WQ",
+]
+
+# Microstates and high-detail territories win border overlaps against larger neighbours.
+overlap_priority = [
+    "VA", "MC", "SM", "GI", "LI", "AD", "MO", "HK", "SG", "MT", "BH", "LU", "PS", "IL", "XK", "BE",
+]
+
+# Raised tolerances for known large inter-country digitization gaps; 0.0 keeps narrow straits open.
+pair_tolerances_km = [
+    { a = "ET", b = "KE", km = 40.0 },
+    { a = "KE", b = "SS", km = 65.0 },
+    { a = "OM", b = "YE", km = 20.0 },
+    { a = "BI", b = "CD", km = 12.0 },
+    { a = "IR", b = "PK", km = 12.0 },
+    { a = "IQ", b = "IR", km = 10.0 },
+    { a = "IQ", b = "SA", km = 10.0 },
+    { a = "LA", b = "MM", km = 10.0 },
+    # Keep real water straits open:
+    { a = "DK", b = "SE", km = 0.0 },
+    { a = "ES", b = "MA", km = 0.0 },
+    { a = "GB", b = "FR", km = 0.0 },
+    { a = "NG", b = "TD", km = 0.0 },
+    { a = "SG", b = "ID", km = 0.0 },
+    { a = "SG", b = "MY", km = 0.0 },
+    { a = "US", b = "RU", km = 0.0 },
+]
+
+[country_names]
+MF = "Saint Martin (French)"
+SX = "Sint Maarten (Dutch)"
+SZ = "Eswatini"
+
+[country_colors]
+AT = [225, 220, 210]
+AU = [194, 178, 128]
+BE = [214, 198, 112]
+BG = [120, 160, 112]
+BR = [96, 158, 92]
+CA = [196, 108, 104]
+CH = [196, 110, 108]
+CN = [218, 192, 116]
+DE = [118, 124, 130]
+DK = [184, 120, 124]
+EG = [218, 198, 146]
+ES = [220, 184, 86]
+FI = [174, 192, 206]
+FR = [78, 116, 178]
+GB = [188, 92, 98]
+GR = [112, 152, 196]
+HU = [166, 138, 114]
+IN = [208, 152, 104]
+IQ = [148, 156, 112]
+IR = [96, 148, 138]
+IT = [116, 168, 112]
+JP = [214, 168, 174]
+LU = [162, 188, 202]
+MX = [112, 162, 128]
+NL = [214, 144, 86]
+NO = [132, 148, 178]
+PL = [194, 132, 138]
+PT = [78, 132, 94]
+RO = [196, 174, 114]
+RU = [94, 134, 106]
+SA = [138, 168, 120]
+SE = [94, 136, 176]
+SY = [186, 164, 124]
+TR = [178, 68, 64]
+UA = [198, 196, 118]
+US = [92, 126, 168]
+ZA = [122, 158, 132]
+
+# Variant choices: usa-full, france-departments, spain-provinces, portugal,
+# bosnia-herzegovina-1, chile, south-africa, vietnam-with-islands, united-kingdom,
+# serbia-without-kosovo + kosovo.
+
+[[files]]
+file = "andorra.svg"
+country = "AD"
+
+[[files]]
+file = "angola.svg"
+country = "AO"
+
+[[files]]
+file = "argentina.svg"
+country = "AR"
+
+[[files]]
+file = "armenia.svg"
+country = "AM"
+
+[[files]]
+file = "australia.svg"
+country = "AU"
+
+[[files]]
+file = "austria.svg"
+country = "AT"
+
+[[files]]
+file = "azerbaijan.svg"
+country = "AZ"
+drop_ids = ["AM-GR"]
+
+[[files]]
+file = "bahamas.svg"
+country = "BS"
+
+[[files]]
+file = "bahrain.svg"
+country = "BH"
+
+[[files]]
+file = "bangladesh.svg"
+country = "BD"
+
+[[files]]
+file = "belarus.svg"
+country = "BY"
+
+[[files]]
+file = "belgium.svg"
+country = "BE"
+fit_to_world = true
+
+[[files]]
+file = "bhutan.svg"
+country = "BT"
+
+[[files]]
+file = "bolivia.svg"
+country = "BO"
+
+[[files]]
+file = "bosnia-herzegovina-1.svg"
+country = "BA"
+
+[[files]]
+file = "botswana.svg"
+country = "BW"
+
+[[files]]
+file = "brazil.svg"
+country = "BR"
+
+[[files]]
+file = "brunei-darussalam.svg"
+country = "BN"
+
+[[files]]
+file = "bulgaria.svg"
+country = "BG"
+
+[[files]]
+file = "burkina-faso.svg"
+country = "BF"
+
+[[files]]
+file = "burundi.svg"
+country = "BI"
+
+[[files]]
+file = "cambodia.svg"
+country = "KH"
+
+[[files]]
+file = "cameroon.svg"
+country = "CM"
+
+[[files]]
+file = "canada.svg"
+country = "CA"
+
+[[files]]
+file = "cape-verde.svg"
+country = "CV"
+
+[[files]]
+file = "central-african-republic.svg"
+country = "CF"
+
+[[files]]
+file = "chad.svg"
+country = "TD"
+
+[[files]]
+file = "chile.svg"
+country = "CL"
+
+[[files]]
+file = "china.svg"
+country = "CN"
+drop_ids = ["CN-71", "CN-91", "CN-92"]
+
+[[files]]
+file = "colombia.svg"
+country = "CO"
+
+[[files]]
+file = "congo-dr.svg"
+country = "CD"
+
+[[files]]
+file = "congo.svg"
+country = "CG"
+
+[[files]]
+file = "costa-rica.svg"
+country = "CR"
+
+[[files]]
+file = "croatia.svg"
+country = "HR"
+
+[[files]]
+file = "cuba.svg"
+country = "CU"
+
+[[files]]
+file = "cyprus.svg"
+country = "CY"
+
+[[files]]
+file = "czech-republic.svg"
+country = "CZ"
+
+[[files]]
+file = "denmark.svg"
+country = "DK"
+
+[[files]]
+file = "djibouti.svg"
+country = "DJ"
+
+[[files]]
+file = "dominican-republic.svg"
+country = "DO"
+rename_id = { "DO-15 Monte" = { id = "DO-15", name = "Monte Cristi" } }
+
+[[files]]
+file = "ecuador.svg"
+country = "EC"
+
+[[files]]
+file = "egypt.svg"
+country = "EG"
+
+[[files]]
+file = "el-salvador.svg"
+country = "SV"
+
+[[files]]
+file = "estonia.svg"
+country = "EE"
+
+[[files]]
+file = "ethiopia.svg"
+country = "ET"
+rename_id_by_title = { "Oromiya" = "ET-OR" }
+
+[[files]]
+file = "faroeIslands.svg"
+country = "FO"
+
+[[files]]
+file = "finland.svg"
+country = "FI"
+covers_world = ["AX"]
+
+[[files]]
+file = "france-departments.svg"
+country = "FR"
+
+[[files]]
+file = "georgia.svg"
+country = "GE"
+
+[[files]]
+file = "germany.svg"
+country = "DE"
+
+[[files]]
+file = "greece.svg"
+country = "GR"
+
+[[files]]
+file = "guatemala.svg"
+country = "GT"
+
+[[files]]
+file = "guinea.svg"
+country = "GN"
+
+[[files]]
+file = "haiti.svg"
+country = "HT"
+
+[[files]]
+file = "honduras.svg"
+country = "HN"
+
+[[files]]
+file = "hong-kong.svg"
+country = "HK"
+
+[[files]]
+file = "hungary.svg"
+country = "HU"
+
+[[files]]
+file = "iceland.svg"
+country = "IS"
+drop_ids = ["GL1", "GL2", "GL3", "GL4", "GL5", "GL6", "GL7", "GL8", "GL9", "GL10"]
+
+[[files]]
+file = "india.svg"
+country = "IN"
+
+[[files]]
+file = "indonesia.svg"
+country = "ID"
+drop_ids = ["TL", "MY-12", "MY-13", "BN"]
+
+[[files]]
+file = "iran.svg"
+country = "IR"
+
+[[files]]
+file = "iraq.svg"
+country = "IQ"
+
+[[files]]
+file = "ireland.svg"
+country = "IE"
+drop_ids = ["GB-NIR"]
+
+[[files]]
+file = "israel.svg"
+country = "IL"
+drop_ids = ["PS"]
+
+[[files]]
+file = "italy.svg"
+country = "IT"
+drop_ids = ["VA", "SM", "FR-H", "MT"]
+
+[[files]]
+file = "ivory-coast.svg"
+country = "CI"
+
+[[files]]
+file = "jamaica.svg"
+country = "JM"
+
+[[files]]
+file = "japan.svg"
+country = "JP"
+
+[[files]]
+file = "kazakhstan.svg"
+country = "KZ"
+
+[[files]]
+file = "kenya.svg"
+country = "KE"
+
+[[files]]
+file = "kosovo.svg"
+country = "XK"
+
+[[files]]
+file = "kyrgyzstan.svg"
+country = "KG"
+
+[[files]]
+file = "laos.svg"
+country = "LA"
+
+[[files]]
+file = "latvia.svg"
+country = "LV"
+
+[[files]]
+file = "liechtenstein.svg"
+country = "LI"
+
+[[files]]
+file = "lithuania.svg"
+country = "LT"
+
+[[files]]
+file = "luxembourg.svg"
+country = "LU"
+
+[[files]]
+file = "macedonia.svg"
+country = "MK"
+
+[[files]]
+file = "malaysia.svg"
+country = "MY"
+drop_ids = ["BN"]
+
+[[files]]
+file = "mali.svg"
+country = "ML"
+
+[[files]]
+file = "malta.svg"
+country = "MT"
+
+[[files]]
+file = "mexico.svg"
+country = "MX"
+
+[[files]]
+file = "moldova.svg"
+country = "MD"
+
+[[files]]
+file = "montenegro.svg"
+country = "ME"
+
+[[files]]
+file = "morocco.svg"
+country = "MA"
+covers_world = ["EH"]
+
+[[files]]
+file = "mozambique.svg"
+country = "MZ"
+
+[[files]]
+file = "myanmar.svg"
+country = "MM"
+
+[[files]]
+file = "namibia.svg"
+country = "NA"
+
+[[files]]
+file = "nepal.svg"
+country = "NP"
+
+[[files]]
+file = "netherlands.svg"
+country = "NL"
+
+[[files]]
+file = "new-zealand.svg"
+country = "NZ"
+
+[[files]]
+file = "nicaragua.svg"
+country = "NI"
+
+[[files]]
+file = "nigeria.svg"
+country = "NG"
+
+[[files]]
+file = "norway.svg"
+country = "NO"
+
+[[files]]
+file = "oman.svg"
+country = "OM"
+drop_ids = ["AE-SH", "AE-DU", "AE-FU", "AE-RK", "AE-NZ1", "AE-NZ2"]
+
+[[files]]
+file = "pakistan.svg"
+country = "PK"
+
+[[files]]
+file = "palestine.svg"
+country = "PS"
+drop_ids = ["IL"]
+
+[[files]]
+file = "panama.svg"
+country = "PA"
+
+[[files]]
+file = "paraguay.svg"
+country = "PY"
+
+[[files]]
+file = "peru.svg"
+country = "PE"
+
+[[files]]
+file = "philippines.svg"
+country = "PH"
+
+[[files]]
+file = "poland.svg"
+country = "PL"
+
+[[files]]
+file = "portugal.svg"
+country = "PT"
+
+[[files]]
+file = "puerto-rico.svg"
+country = "PR"
+
+[[files]]
+file = "qatar.svg"
+country = "QA"
+
+[[files]]
+file = "romania.svg"
+country = "RO"
+
+[[files]]
+file = "russia.svg"
+country = "RU"
+
+[[files]]
+file = "rwanda.svg"
+country = "RW"
+
+[[files]]
+file = "san-marino.svg"
+country = "SM"
+
+[[files]]
+file = "saudi-arabia.svg"
+country = "SA"
+
+[[files]]
+file = "serbia-without-kosovo.svg"
+country = "RS"
+
+[[files]]
+file = "sierra-leone.svg"
+country = "SL"
+
+[[files]]
+file = "singapore.svg"
+country = "SG"
+
+[[files]]
+file = "slovakia.svg"
+country = "SK"
+
+[[files]]
+file = "slovenia.svg"
+country = "SI"
+
+[[files]]
+file = "south-africa.svg"
+country = "ZA"
+drop_ids = ["LS"]
+
+[[files]]
+file = "south-korea.svg"
+country = "KR"
+
+[[files]]
+file = "spain-provinces.svg"
+country = "ES"
+drop_ids = ["divider", "ES-CE", "ES-ML"]
+fit_paths = [{ ids = ["ES-GC", "ES-TF"], to_file = "spain.svg", to_id = "ES-CN" }]
+
+[[files]]
+file = "sri-lanka.svg"
+country = "LK"
+
+[[files]]
+file = "sudan.svg"
+country = "SD"
+
+[[files]]
+file = "sweden.svg"
+country = "SE"
+
+[[files]]
+file = "switzerland.svg"
+country = "CH"
+drop_ids = ["IT"]
+
+[[files]]
+file = "syria.svg"
+country = "SY"
+
+[[files]]
+file = "taiwan.svg"
+country = "TW"
+
+[[files]]
+file = "tajikistan.svg"
+country = "TJ"
+
+[[files]]
+file = "thailand.svg"
+country = "TH"
+
+[[files]]
+file = "turkey.svg"
+country = "TR"
+
+[[files]]
+file = "uganda.svg"
+country = "UG"
+
+[[files]]
+file = "ukraine.svg"
+country = "UA"
+
+[[files]]
+file = "united-arab-emirates.svg"
+country = "AE"
+drop_ids = ["OM-MU"]
+
+[[files]]
+file = "united-kingdom.svg"
+country = "GB"
+drop_ids = ["GG", "JE", "IM", "IE"]
+
+[[files]]
+file = "uruguay.svg"
+country = "UY"
+
+[[files]]
+file = "usa-full.svg"
+country = "US"
+
+[[files]]
+file = "uzbekistan.svg"
+country = "UZ"
+drop_ids = ["TJ-SU"]
+
+[[files]]
+file = "venezuela.svg"
+country = "VE"
+drop_ids = ["AW", "BQ", "CW"]
+
+[[files]]
+file = "vietnam-with-islands.svg"
+country = "VN"
+
+[[files]]
+file = "yemen.svg"
+country = "YE"
+
+[[files]]
+file = "zambia.svg"
+country = "ZM"
+
+[[files]]
+file = "zimbabwe.svg"
+country = "ZW"

@@ -4,6 +4,9 @@
 pub mod map;
 pub mod view;
 
+#[cfg(feature = "bake")]
+pub mod bake;
+
 pub fn run() {
     println!("map_game: not playable yet");
 }
