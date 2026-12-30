@@ -3417,6 +3417,10 @@ name = "map_game"
 version = "0.1.0"
 dependencies = [
  "efeengine-core",
+ "efeengine-platform",
+ "efeengine-storage",
+ "efeengine-ui",
+ "efeengine-world-ui",
  "pollster",
  "postcard",
  "serde",
