@@ -2,6 +2,7 @@
 //! drawn with stripes. `map` is the data, `world` the rules, `render` the province renderer.
 
 pub mod map;
+pub mod render;
 pub mod view;
 
 pub fn run() {
