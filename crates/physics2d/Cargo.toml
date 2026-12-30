@@ -1,0 +1,25 @@
+[package]
+name = "efeengine-physics2d"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Opt-in 2D physics plugin for efeengine built on Rapier (headless, native and wasm32)."
+
+[features]
+default = []
+# Cross-platform deterministic math (libm-backed trig/sqrt in Rapier and Parry).
+enhanced-determinism = ["rapier2d/enhanced-determinism"]
+# Debug wireframe line extraction via Rapier's DebugRenderPipeline (stays headless; no `client` dep).
+debug-draw = ["rapier2d/debug-render"]
+
+[dependencies]
+efeengine-core = { path = "../core", default-features = false }
+rapier2d = { version = "0.36.1", default-features = false, features = ["dim2", "f32", "std"] }
+thiserror = "2.0.21"
+
+[dev-dependencies]
+efeengine-core = { path = "../core", default-features = false, features = ["buke", "efa"] }
+efeengine-physics3d = { path = "../physics3d" }
+
+[lints]
+workspace = true

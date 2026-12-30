@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="efeengine/1">
+  <PropertyGroup>
+    <Name>Physics 2D</Name>
+    <Package>physics2d</Package>
+    <Example></Example>
+    <StartScene>scenes/start.ron</StartScene>
+    <EngineVersion>1</EngineVersion>
+  </PropertyGroup>
+
+  <Pwa>
+    <ShortName>Physics 2D</ShortName>
+    <Display>fullscreen</Display>
+    <Orientation>landscape</Orientation>
+    <ThemeColor>#1e293b</ThemeColor>
+    <BackgroundColor>#0f172a</BackgroundColor>
+    <Icon>icon.png</Icon>
+  </Pwa>
+
+  <ItemGroup>
+    <Scene Include="scenes/start.ron" />
+  </ItemGroup>
+</Project>

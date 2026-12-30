@@ -22,6 +22,7 @@ notes! {
     BukeAudio = "buke/audio.md";
     BukeUi = "buke/ui.md";
     BukeVideo = "buke/video.md";
+    BukePhysics2d = "buke/physics2d.md";
     BukePhysics3d = "buke/physics3d.md";
     BukeShader = "buke/shader.md";
     BukeMods = "buke/mods.md";
@@ -33,6 +34,7 @@ notes! {
     RustCapture = "rust/capture.md";
     RustRecipes = "rust/recipes.md";
     RustTools = "rust/tools.md";
+    RustPhysics2d = "rust/physics2d.md";
     RustPhysics3d = "rust/physics3d.md";
     RustCoreIndex = "rust/core/index.md";
     RustCoreWorld = "rust/core/world.md";

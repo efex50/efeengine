@@ -1,0 +1,26 @@
+[package]
+name = "physics2d"
+version = "0.1.0"
+publish = false
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "physics2d"
+path = "src/main.rs"
+
+[package.metadata.vcpkg]
+git = "https://github.com/microsoft/vcpkg"
+rev = "4c1db68"
+dependencies = ["sdl3"]
+
+[dependencies]
+efeengine-core = { path = "../../crates/core" }
+efeengine-physics2d = { path = "../../crates/physics2d", features = ["debug-draw"] }
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"

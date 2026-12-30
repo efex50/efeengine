@@ -15,6 +15,7 @@ Search here instead of reading a page from top to bottom, for example `grep -rn 
 | [ui-core](ui-core/index.md) | `efeui_core` | 91 | efeui-core: the engine-agnostic UI model (see `docs/ui/API.md`). |
 | [world-ui](world-ui/index.md) | `efeengine_world_ui` | 10 | Display-only world-space UI: text, rectangles, bars, sprites and containers drawn over the 2D scene. |
 | [render3d](render3d/index.md) | `efeengine_render3d` | 138 | Opt-in 3D rendering for efeengine: GLB models, materials, lights and a forward renderer installed in the engine's `Renderer3D` slot. See `structure.md` for the module map and `docs/reports/2026-12-25-3d-renderer.md` for the design. |
+| [physics2d](physics2d/index.md) | `efeengine_physics2d` | 56 | Opt-in 2D physics plugin for `efeengine` built on `rapier2d` `0.36.1`. |
 | [physics3d](physics3d/index.md) | `efeengine_physics3d` | 66 | Opt-in 3D physics plugin for `efeengine` built on `rapier3d` `0.36.1`. |
 | [shaders](shaders/index.md) | `efeengine_shaders` | 50 | Shared shader contract types, registry, WGSL ABI v1 validation, mod bridge and non-blocking GPU error-scope helpers for efeengine renderers. |
 | [sprite-shaders](sprite-shaders/index.md) | `efeengine_sprite_shaders` | 12 | 2D sprite shader renderer wrapper, error-scoped pipeline cache, GPU budgets and engine plugin. |

@@ -429,6 +429,78 @@ fn main() {
 }
 ```
 
+## Walk a 2D platformer character
+
+A/D move, Space jumps, S drops through the green one-way platform. `CharacterController2D` moves
+nothing by itself: keep `vy` (gravity and jump), call `move_pure`, and write the new position back
+to `Transform`. See [2D physics](physics2d.md).
+
+```rust
+use efeengine_core::prelude::*;
+use efeengine_physics2d::{CharacterController2D, Collider2D, Physics2D, Physics2DConfig, Physics2DPlugin, QueryFilter2D, RigidBody2D};
+
+const SPEED: f32 = 160.0;
+const JUMP: f32 = 300.0;
+const GRAVITY: f32 = 620.0;
+
+struct Player {
+    controller: CharacterController2D,
+    vy: f32,
+    grounded: bool,
+    wish_x: f32,
+    jump: bool,
+    drop: bool,
+    one_way: Entity,
+}
+
+fn step_player(cx: &mut Ctx<'_>) {
+    let dt = cx.time.fixed_delta();
+    let Some(physics) = cx.resources.get::<Physics2D>() else { return };
+    for (me, t, p) in &mut cx.world.query::<(Entity, &mut Transform, &mut Player)>() {
+        if p.grounded && p.vy <= 0.0 {
+            p.vy = if p.jump { JUMP } else { 0.0 };
+        } else {
+            p.vy = (p.vy - GRAVITY * dt).max(-650.0);
+        }
+        p.jump = false;
+        let desired = vec2(p.wish_x * SPEED * dt, p.vy * dt);
+        let mut filter = QueryFilter2D::new().exclude(me);
+        if p.drop {
+            filter = filter.exclude(p.one_way);
+        }
+        if let Ok(res) = p.controller.move_pure(&physics, t.position, desired, dt, &filter) {
+            p.grounded = res.grounded;
+            if p.vy > 0.0 && res.translation.y < desired.y * 0.5 {
+                p.vy = 0.0;
+            }
+            t.position = res.position;
+        }
+    }
+}
+
+fn main() {
+    let mut engine = Engine::with_config(EngineConfig::headless()).expect("engine");
+    engine.add_plugin(Physics2DPlugin::with_config(Physics2DConfig::default())).expect("physics2d");
+    engine.world_mut().spawn((Transform::from_position(vec2(0.0, -16.0)), RigidBody2D::fixed(), Collider2D::cuboid(320.0, 16.0)));
+    let plat = engine.world_mut().spawn((
+        Transform::from_position(vec2(0.0, 80.0)),
+        RigidBody2D::fixed(),
+        Collider2D::cuboid(96.0, 8.0).with_one_way(true),
+    ));
+    let controller = CharacterController2D::new(16.0, 12.0);
+    let me = engine.world_mut().spawn((
+        Transform::from_position(vec2(0.0, 28.0 + controller.offset)),
+        RigidBody2D::kinematic_position(),
+        Collider2D::capsule_y(16.0, 12.0),
+        Player { controller, vy: 0.0, grounded: true, wish_x: 1.0, jump: false, drop: false, one_way: plat },
+    ));
+    engine.add_system(Stage::FixedUpdate, step_player).order(order::PHYSICS - 1);
+    engine.run_frames(60, 1.0 / 60.0);
+    let pos = engine.world().get::<&Transform>(me).expect("alive").position;
+    assert!(pos.x > 100.0 && pos.y >= 27.0, "moved across floor: {pos:?}");
+}
+```
+
 ## Save a high score
 
 Storage loads and writes asynchronously: wait for `is_ready()`, and `get` returns a new value only

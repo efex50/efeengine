@@ -1,0 +1,2 @@
+// The project file needs a start scene. The platformer room is built in code (src/lib.rs).
+Scene(format: 1, name: "start")

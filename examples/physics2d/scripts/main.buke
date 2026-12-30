@@ -1,0 +1,23 @@
+# Buke-scripted part of the physics2d platformer room: a bouncy magenta ball
+# that spawns on the right side and hops whenever it touches the floor.
+from engine import world, Transform, Sprite
+import physics2d
+
+var ball: Entity
+var hop_cooldown := 0.0
+
+func init():
+    ball = world.spawn()
+    world.insert(ball, Transform(position = Vec2(255.0, 20.0), rotation = 0.0, scale = Vec2(1.0, 1.0)))
+    world.insert(ball, Sprite(color = Vec4(0.92, 0.35, 0.72, 1.0), size = Vec2(28.0, 28.0), uv_min = Vec2(0.0, 0.0), uv_max = Vec2(1.0, 1.0), layer = 2, auto_size = 0))
+    physics2d.add_body(ball, "dynamic")
+    physics2d.add_ball(ball, 14.0)
+    physics2d.set_material(ball, 0.4, 0.85)
+    physics2d.set_mass(ball, 0.8)
+
+func frame(dt: float):
+    hop_cooldown -= dt
+    var t := world.get(ball, Transform)
+    if t != null and t.position.y < -150.0 and hop_cooldown <= 0.0:
+        physics2d.impulse(ball, Vec2(-40.0, 260.0))
+        hop_cooldown = 0.6

@@ -378,7 +378,7 @@ Open questions carried from `ui-roadmap.md`: iced maturity on the web and on mob
   - [x] 3D (`crates/physics3d`, #12): bodies, colliders, step in `FixedUpdate` at `order::PHYSICS`, collision and sensor events, ray and shape casts, a character controller, collider lines as data. Works headless; compiles for the web. `examples/physics3d`, tests, wiki note.
   - [x] Fix: the character controller sinks into flat ground (#18).
   - [x] A script API for game scripts and mods (Büke), behind a namespace permission (#13): `physics3d`, [the note](docs/gamewiki/buke/physics3d.md).
-  - [ ] 2D with `rapier2d` in its own crate, with an example. The built-in velocity system (`order::PHYSICS - 1`) must not move the same body a second time (#14).
+  - [x] 2D (`crates/physics2d`, #14): the same parts in pixel units, one-way platforms, a character controller, a Büke namespace `physics2d`, `examples/physics2d`, [the note](docs/gamewiki/rust/physics2d.md).
   - [x] Joint components with limits, motors and breaking (#15).
   - [x] Continuous forces, impulses at a point, explosions, impact and contact data (#16).
   - [x] Draw colliders in the 3D view; a visual example with a web build, checked in a browser (#17).

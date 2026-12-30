@@ -162,11 +162,29 @@ Two solid colliders started touching. For compound colliders this carries the co
 - `a: Entity`
 - `b: Entity`
 
+## CollisionStarted2D
+
+struct
+
+Two solid 2D colliders started touching. For compound colliders this carries the collider entity, not the ancestor body entity.
+
+- `a: Entity`
+- `b: Entity`
+
 ## CollisionStopped
 
 struct
 
 Two solid colliders stopped touching. For compound colliders this carries the collider entity, not the ancestor body entity.
+
+- `a: Entity`
+- `b: Entity`
+
+## CollisionStopped2D
+
+struct
+
+Two solid 2D colliders stopped touching. For compound colliders this carries the collider entity, not the ancestor body entity.
 
 - `a: Entity`
 - `b: Entity`
@@ -211,6 +229,20 @@ Result of physics3d.cast_ray, cast_ray_groups, or cast_ball.
 - `hit: bool`: True if something was hit.
 - `sensor: bool`: True if the hit collider is a sensor.
 
+## RayHit2D
+
+struct
+
+Result of physics2d.cast_ray, cast_ray_groups, or cast_ball.
+
+- `entity: Entity`: Hit collider entity (0 on miss).
+- `point: Vec2`: World-space hit point.
+- `normal: Vec2`: World-space outward surface normal.
+- `distance: f32`: Distance along the normalized direction (world units).
+- `status: i32`: 0 ok (hit or miss), else a STATUS_* code.
+- `hit: bool`: True if something was hit.
+- `sensor: bool`: True if the hit collider is a sensor.
+
 ## SensorEntered
 
 struct
@@ -220,11 +252,29 @@ A collider entered a sensor volume. For compound colliders this carries the coll
 - `sensor: Entity`
 - `other: Entity`
 
+## SensorEntered2D
+
+struct
+
+A 2D collider entered a sensor volume. For compound colliders this carries the collider entity, not the ancestor body entity.
+
+- `sensor: Entity`
+- `other: Entity`
+
 ## SensorExited
 
 struct
 
 A collider left a sensor volume. For compound colliders this carries the collider entity, not the ancestor body entity.
+
+- `sensor: Entity`
+- `other: Entity`
+
+## SensorExited2D
+
+struct
+
+A 2D collider left a sensor volume. For compound colliders this carries the collider entity, not the ancestor body entity.
 
 - `sensor: Entity`
 - `other: Entity`

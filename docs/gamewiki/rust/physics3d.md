@@ -5,7 +5,7 @@ controller. It is built on Rapier (`rapier3d` 0.36.1) and runs natively, on the 
 servers.
 
 Büke scripts and mods reach it through the `physics3d` namespace: see
-[physics3d in Büke](../buke/physics3d.md). There is no 2D version yet.
+[physics3d in Büke](../buke/physics3d.md). For 2D, see [2D physics](physics2d.md).
 
 Add the crate and the plugin:
 

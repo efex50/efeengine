@@ -68,6 +68,7 @@ Each directory under `examples/` is a game or demo. Most have a native binary an
 | `script_demo` | `.efa` scripts, mod folders and WASM mods |
 | `coin_dash` | Small complete game |
 | `coin_dash_3d` | The same game in 3D, for desktop and phone browsers |
+| `physics2d` | 2D platformer room on `physics2d`: crates to push, a ramp, a one-way platform, a coin sensor and a ball driven by a Büke script |
 | `physics_playground` | Interactive 3D physics sandbox (native and web): stacked boxes, ramp/stairs, dominoes, seesaw, trigger zone, raycast shooter, Büke `physics3d` fountain & patrol bot, `DebugLines3D` wireframes (`F1`) |
 | `coin_dash_scripts` | The same game with its rules in `.efa` |
 | `coin_dash_buke` | The same game in Büke, with mods |

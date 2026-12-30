@@ -12,6 +12,7 @@ buke = { path = "../buke" }
 efeengine-audio = { path = "../audio" }
 efeengine-core = { path = "../core" }
 efeengine-multiplayer = { path = "../multiplayer", features = ["websocket"] }
+efeengine-physics2d = { path = "../physics2d" }
 efeengine-physics3d = { path = "../physics3d", features = ["debug-draw"] }
 efeengine-platform = { path = "../platform", features = ["websocket"] }
 efeengine-project = { path = "../project" }
