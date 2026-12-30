@@ -20,7 +20,7 @@ How to use the engine's API from Rust and from Büke. It is a tree: pick a branc
 ```text
 gamewiki/
   SKILL.md
-  rust/        start, testing, tools, recipes
+  rust/        start, testing, capture, tools, recipes, 3D physics
     core/      world, systems, resources, input, time, scenes, windows, threads
     render/    sprites, textures, draw2d, 3D, shaders, your own renderer
     ui/        tree, signals, theme, world-space UI

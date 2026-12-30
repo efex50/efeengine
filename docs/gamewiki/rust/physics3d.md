@@ -1,135 +1,356 @@
-# 3D physics: `efeengine-physics3d`
+# 3D physics
 
-`efeengine-physics3d` is an opt-in 3D physics plugin built on `rapier3d` `0.36.1`. It depends on
-`efeengine-core` with `default-features = false`, so it works natively, on `wasm32`, and on
-headless dedicated servers without the `client` feature.
+`efeengine-physics3d` adds rigid bodies, colliders, ray and shape queries, events and a character
+controller. It is built on Rapier (`rapier3d` 0.36.1) and runs natively, on the web and on headless
+servers.
 
-```rust,no_run
-use efeengine_core::engine::config::EngineConfig;
+It is for Rust only: there is no Büke API yet. It is 3D only: there is no 2D version yet.
+
+Add the crate and the plugin:
+
+```toml
+[dependencies]
+efeengine-physics3d = { path = "../efeengine/crates/physics3d" }   # point at your engine checkout
+```
+
+`engine.add_plugin(Physics3DPlugin::new())` installs it. Gravity is `(0, -9.81, 0)`; change it with
+`Physics3DPlugin::with_config(Physics3DConfig { gravity })`.
+
+Units are metres, kilograms and seconds, +Y up. A physics object is an entity with a
+`Transform3D` and a `Collider3D`, and usually a `RigidBody3D`.
+
+```rust
 use efeengine_core::prelude::*;
-use efeengine_physics3d::{
-    CharacterController3D, Collider3D, Physics3D, Physics3DPlugin, QueryFilter3D, RigidBody3D,
-    SensorEvent3D,
-};
+use efeengine_physics3d::{Collider3D, Physics3DPlugin, RigidBody3D};
 
 fn main() {
     let mut engine = Engine::with_config(EngineConfig::headless()).expect("engine");
     engine.add_plugin(Physics3DPlugin::new()).expect("physics3d");
 
-    // Static floor and a falling box.
+    // A floor with its top at y = 0, and a box that falls on it.
     engine.world_mut().spawn((
         Transform3D::from_position(vec3(0.0, -0.5, 0.0)),
         RigidBody3D::fixed(),
-        Collider3D::cuboid(10.0, 0.5, 10.0),
+        Collider3D::cuboid(10.0, 0.5, 10.0), // half sizes
     ));
-    engine.world_mut().spawn((
+    let crate_box = engine.world_mut().spawn((
         Transform3D::from_position(vec3(0.0, 3.0, 0.0)),
         RigidBody3D::dynamic(),
         Collider3D::cuboid(0.5, 0.5, 0.5),
     ));
 
-    // Read collision/sensor events from the same frame in Update.
-    engine.add_system(Stage::Update, |cx| {
-        for _ev in cx.events::<SensorEvent3D>().iter() {}
-    });
-
-    // Frame 1 runs PreUpdate sync so spatial queries see new colliders immediately.
-    engine.run_frames(1, 1.0 / 60.0);
-    let physics = engine.resources().get::<Physics3D>().expect("Physics3D");
-    let _hit = physics.cast_ray(vec3(0.0, 5.0, 0.0), Vec3::NEG_Y, 10.0, true, &QueryFilter3D::new());
-    let ctrl = CharacterController3D::default();
-    let _moved = ctrl.move_pure(&physics, vec3(2.0, ctrl.total_height() * 0.5, 0.0), vec3(0.05, 0.0, 0.0), 1.0 / 60.0, &QueryFilter3D::new());
+    engine.run_frames(180, 1.0 / 60.0);
+    let y = engine.world().get::<&Transform3D>(crate_box).expect("alive").position[1];
+    assert!((y - 0.5).abs() < 0.05, "rests on the floor, y = {y}");
 }
 ```
 
-## Components
+Whole programs: [walk an FPS character](recipes.md#walk-an-fps-character),
+[shoot with a raycast](recipes.md#shoot-with-a-raycast), and `examples/physics3d`.
 
-- `RigidBody3D` (`Dynamic`, `Fixed`, `KinematicPositionBased`, `KinematicVelocityBased`): gravity
-  scale, linear/angular damping, CCD, `LockedAxes3D`, initial velocities, sleep control
-  (toggling `can_sleep` at runtime updates both linear and angular sleep thresholds).
-- `Collider3D`: `Ball`, `Box`, `Capsule` (+Y), `Cylinder` (+Y), `ConvexHull`, `TriMesh`, and
-  `HeightField` (row-major, row along +Z, col along +X; samples whose `height * scale.y` overflows
-  are rejected); friction, restitution, density or mass, `sensor`, `CollisionGroups3D`, and event
-  toggle (enabled by default).
-- Attach multiple colliders to one body by spawning child entities with `Parent` and `Collider3D`
-  (no `RigidBody3D` on the child). Relative offsets on scaled bodies use the body's rigid world
-  pose, and body-owned colliders inherit their ancestor world scale.
-- A body with a `Parent` stores its world pose converted back to local `Transform3D` in topological
-  (parent-before-child) order. Changing a body's `Transform3D` from game code teleports it (or sets
-  the next target pose for position-based kinematic bodies). `Parent` cycles break in `entity.id()`
-  order, matching `efeengine-core`'s `propagate_transforms`.
-- Despawning entities, removing `RigidBody3D`/`Collider3D`, or mutating `Collider3D` updates
-  Rapier automatically via level-triggered reconciliation (`RigidBody3D`, `Collider3D`,
-  `Transform3D`, and `Parent` are tracked). Each pass visits only physics entities (reading
-  `ComponentTicks` directly from the archetype), takes a fast path for entities without an active
-  `Parent` (including `Parent::default()`), skips unrelated non-physics `Transform3D` entities,
-  and sweeps any unvisited records. Sleeping and stationary bodies are skipped during writeback
-  via Rapier's awake island list and never stamp `Changed<Transform3D>`.
+## Bodies
 
-## Schedule, queries and events
+| Constructor | Moved by | Use for |
+|---|---|---|
+| `RigidBody3D::dynamic()` | gravity, forces, collisions | crates, balls, debris |
+| `RigidBody3D::fixed()` | nothing | floors, walls, level geometry |
+| `RigidBody3D::kinematic_position()` | you set its pose | characters, lifts, doors |
+| `RigidBody3D::kinematic_velocity()` | you set its velocity | conveyors, spinning blades |
 
-- `Physics3DPlugin` syncs in `PreUpdate` at `order::PHYSICS` (so queries see newly inserted
-  colliders even on a frame with no fixed step) and steps in `FixedUpdate` at `order::PHYSICS`,
-  writing back `Transform3D`. Each record stores its component's own `added`/`changed` ticks (plus
-  cheap value or buffer-identity checks for same-tick `Engine::world_mut()` writes), so
-  `PreUpdate`, `FixedUpdate`, and manual `Physics3D::sync(&world)` are idempotent and never rebuild
-  unchanged shapes or recreate bodies twice. Outside the schedule, call `Physics3D::sync(&world)`.
-  Limits: in-place element edits inside a `ConvexHull`, `TriMesh`, or `HeightField` buffer (same
-  pointer, length, dimensions, and scale), a reallocation returning the same pointer and length, or
-  removing and re-inserting an identical `RigidBody3D`/`Collider3D` via `Engine::world_mut()`
-  without advancing `world.change_tick()` (or on an untracked raw `World`) are not detected until
-  the tick advances. Reshaping an in-contact non-sensor collider drops its narrow-phase pairs and
-  forces broad-phase reinsertion to work around stale contact manifolds in `rapier3d` `0.36.1`,
-  which may re-emit `Started` if still touching and omit `Stopped` if separated.
-  Note: removed colliders remain in the internal entity map and broad-phase until `step_raw` runs
-  so removal `Stopped`/`Exited` events can still resolve both entities.
-- `Physics3D::set_body_position` mutates Rapier directly without updating `Transform3D` or the
-  internal sync record (`Fixed` bodies keep their old `Transform3D`, and mixing it with
-  `Transform3D` writes can trigger a teleport/wake on the next sync). At writeback it clears
-  `PreviousTransform3D::valid` on the moved entity so `capture_previous_transforms_3d` cannot
-  interpolate from the stale pre-teleport `Transform3D`. Write `Transform3D` directly for
-  ECS-driven teleports. `Physics3D::set_next_kinematic_position` likewise leaves `Transform3D`
-  until post-step writeback, but records the pending pose so a body-type change before stepping
-  flushes it instead of dropping it (and `set_body_position` clears that pending flag). Both
-  methods and ECS moves/repairs/type changes revive a body disabled by Rapier's NaN quarantine
-  (without overriding manual `set_enabled(false)` calls through `bodies_mut()`).
-- `Physics3D` queries: `cast_ray`, `cast_ray_all`, `cast_shape`, `cast_capsule`,
-  `intersect_shape`, `intersect_point`, `project_point`, all taking `QueryFilter3D` (groups,
-  excluded entities, sensors excluded by default). Raw colliders added directly through
-  `colliders_mut()` are ignored by ECS queries so they cannot swallow hits on ECS colliders.
-- `CollisionEvent3D` (`Started` / `Stopped`) and `SensorEvent3D` (`Entered` / `Exited`) are sent
-  with `send_batch_now`, readable in `Update`/`PostUpdate` of the same frame, each transition
-  exactly once. `SensorEvent3D::Exited` keeps the sensor entity in `sensor` even when the sensor
-  is despawned, its `Collider3D` is removed, or `sensor` is toggled to `false`. On multi-step
-  frames, `cx.events::<T>()` accumulates across every fixed substep for `Update`/`PostUpdate`
-  readers, while `Physics3D::last_collision_events` and `last_sensor_events` reflect only the
-  single most recent `step_raw` call (cleared at `PreUpdate` for 0-step frames and when `step_raw`
-  skips on invalid `dt`). Sensors also detect kinematic bodies by default.
-- Invalid inputs (NaN, negative sizes, empty/degenerate meshes, bad or overflowing heightfields,
-  singular transforms) log a warning once per entity and kind of problem (re-arming only after
-  becoming valid in between) or return `Err(Physics3DError)`, and never panic.
+Kinematic bodies push dynamic bodies and are never pushed. A `Collider3D` without any body is a
+static collider, so level geometry and trigger volumes work without one.
+
+Builders: `with_gravity_scale`, `with_damping(linear, angular)`, `with_linear_velocity`,
+`with_angular_velocity` (initial, applied only when the body is created), `with_ccd(true)` (small
+fast bodies do not pass through thin walls), `with_locked_axes(LockedAxes3D::ROTATION)` and
+`with_can_sleep(false)`.
+
+## Colliders
+
+| Constructor | Shape |
+|---|---|
+| `Collider3D::ball(radius)` | sphere |
+| `Collider3D::cuboid(hx, hy, hz)` | box, **half** sizes |
+| `Collider3D::capsule_y(half_height, radius)` | upright capsule, total height `2 * (half_height + radius)` |
+| `Collider3D::cylinder(half_height, radius)` | upright cylinder |
+| `Collider3D::convex_hull(points)` | convex shape around at least 4 points that are not in one plane |
+| `Collider3D::trimesh(vertices, indices)` | triangle mesh, for static level geometry |
+| `Collider3D::heightfield(heights, rows, cols, scale)` | terrain; `heights[row * cols + col]`, rows along +Z, columns along +X, `scale` is the total size |
+
+The shape is centred on the entity. `Transform3D.scale` scales it too (a ball uses the largest
+axis; a capsule or cylinder radius uses the larger of x and z).
+
+| Builder | Default | Meaning |
+|---|---|---|
+| `with_friction(f)` | `0.5` | `0` is ice |
+| `with_restitution(r)` | `0` | bounciness, `1` keeps all speed |
+| `with_density(d)` | `1.0` | a 1 m cube weighs 1 kg |
+| `with_mass(kg)` | | sets the mass instead of the density |
+| `with_sensor(true)` | `false` | trigger volume: reports overlaps, blocks nothing |
+| `with_collision_groups(g)` | all | who touches whom |
+| `with_events(false)` | `true` | no events for this collider |
+
+Groups are two bit masks. Two colliders touch only if each one's `memberships` has a bit in the
+other's `filter`:
+
+```rust
+use efeengine_physics3d::{Collider3D, CollisionGroups3D};
+
+const PLAYER: u32 = 1;
+const ENEMY: u32 = 2;
+
+fn main() {
+    // A player that touches everything except other players.
+    let groups = CollisionGroups3D::new(PLAYER, u32::MAX & !PLAYER);
+    let player = Collider3D::capsule_y(0.55, 0.35).with_collision_groups(groups);
+    let enemy = Collider3D::ball(0.5).with_collision_groups(CollisionGroups3D::new(ENEMY, u32::MAX));
+    assert_ne!(player.collision_groups, enemy.collision_groups);
+}
+```
+
+## Compound bodies
+
+For a body made of several shapes, give child entities a `Parent`, a `Transform3D` (relative to the
+body) and a `Collider3D`, but no `RigidBody3D`. Queries and events report the child as `entity`
+and the root as `body`.
+
+```rust
+use efeengine_core::prelude::*;
+use efeengine_physics3d::{Collider3D, Physics3D, Physics3DPlugin, RigidBody3D};
+
+fn main() {
+    let mut engine = Engine::with_config(EngineConfig::headless()).expect("engine");
+    engine.add_plugin(Physics3DPlugin::new()).expect("physics3d");
+    // A dumbbell: one body, two balls.
+    let body = engine.world_mut().spawn((Transform3D::default(), RigidBody3D::dynamic()));
+    for x in [-1.0, 1.0] {
+        engine.world_mut().spawn((Parent::new(body), Transform3D::from_position(vec3(x, 0.0, 0.0)), Collider3D::ball(0.4)));
+    }
+    engine.run_frames(2, 1.0 / 60.0);
+    let physics = engine.resources().get::<Physics3D>().expect("plugin");
+    assert_eq!((physics.body_count(), physics.collider_count()), (1, 2));
+}
+```
+
+## Moving things
+
+Everything that acts on a body is a method of the `Physics3D` resource
+(`cx.resources.get_mut::<Physics3D>()`).
+
+| To | Do |
+|---|---|
+| teleport a body | write its `Transform3D`; velocity is kept |
+| read or set velocity | `linear_velocity(e)`, `set_linear_velocity(e, v)`, `angular_velocity`, `set_angular_velocity` |
+| hit something once | `apply_impulse(e, impulse)`, `apply_torque_impulse(e, impulse)` (at the centre of mass) |
+| move a `kinematic_position` body | write `Transform3D` every fixed step, or `set_next_kinematic_position(e, position, rotation)` |
+| move a `kinematic_velocity` body | `set_linear_velocity`, `set_angular_velocity` |
+| remove | despawn, or remove `Collider3D` / `RigidBody3D` |
+
+A kinematic body moved this way pushes what is in its path. After each step the plugin writes
+moving bodies back to `Transform3D`. Add `PreviousTransform3D` to an entity to draw it smoothly
+between steps. You can change the fields of `RigidBody3D` and `Collider3D` at any time.
+
+## When physics runs
+
+| Stage | The plugin does | at order |
+|---|---|---|
+| `PreUpdate` | takes in new, changed and removed entities, so queries see them | `order::PHYSICS` |
+| `FixedUpdate` | takes in changes, steps, writes `Transform3D`, sends events | `order::PHYSICS` |
+
+Put movement code in `FixedUpdate` and use `cx.time.fixed_delta()`. Systems with the default order
+already run before physics. To see the result of the step, run after it:
+`.order(order::PHYSICS + 1)`. Outside the schedule (for example in a test) call
+`Physics3D::sync(&world)` to take in changes without stepping.
+
+## Queries
+
+All take a `QueryFilter3D`.
+
+| Method of `Physics3D` | Returns |
+|---|---|
+| `cast_ray(origin, direction, max_distance, solid, &filter)` | `Option<RayHit3D>`: the nearest hit |
+| `cast_ray_all(..)`, same arguments | `Vec<RayHit3D>`, nearest first |
+| `cast_capsule(half_height, radius, position, rotation, direction, max_distance, &filter)` | `Result<Option<ShapeCastHit3D>, _>` |
+| `cast_shape(&shape, ..)` | the same for any `ColliderShape3D` |
+| `intersect_shape(&shape, position, rotation, &filter)` | `Result<Vec<Entity>, _>`: what overlaps |
+| `intersect_point(point, &filter)` | `Vec<Entity>` |
+| `project_point(point, max_distance, solid, &filter)` | `Option<PointProjection3D>`: closest surface point |
+
+`RayHit3D` has `entity`, `body`, `distance`, `point`, `normal` and `sensor`. With `solid = true` a
+ray that starts inside a shape hits it at distance 0, so exclude the shooter.
+
+`QueryFilter3D::new()` matches every solid collider and **no sensors**. Narrow or widen it with
+`exclude(entity)`, `exclude_many(entities)`, `with_sensors(true)`, `with_solids(false)`,
+`with_groups(groups)`, `only_fixed()`, `only_dynamic()` or `only_kinematic()`.
+
+## Events
+
+| Event | Variants | Sent when |
+|---|---|---|
+| `CollisionEvent3D` | `Started`, `Stopped` with `a`, `b`, `body_a`, `body_b` | two solid colliders start or stop touching |
+| `SensorEvent3D` | `Entered`, `Exited` with `sensor`, `other`, `sensor_body`, `other_body` | something enters or leaves a sensor |
+
+Each change is sent once, also when a collider is removed or despawned while touching. The order
+of `a` and `b` is not "who hit whom": check both.
+
+Read them in `Update` or `PostUpdate` with `cx.events::<T>()`: it holds every step of the frame.
+In `FixedUpdate` use `Physics3D::last_collision_events()` and `last_sensor_events()` in a system
+ordered after `order::PHYSICS`; they hold the last step only.
+
+```rust
+use efeengine_core::prelude::*;
+use efeengine_physics3d::{Collider3D, Physics3DPlugin, RigidBody3D, SensorEvent3D};
+
+struct Entered(Vec<Entity>);
+
+fn main() {
+    let mut engine = Engine::with_config(EngineConfig::headless()).expect("engine");
+    engine.add_plugin(Physics3DPlugin::new()).expect("physics3d");
+    engine.insert_resource(Entered(Vec::new()));
+    // A trigger volume, and a ball that falls through it.
+    let goal = engine.world_mut().spawn((Transform3D::default(), Collider3D::cuboid(1.0, 0.5, 1.0).with_sensor(true)));
+    let ball = engine.world_mut().spawn((
+        Transform3D::from_position(vec3(0.0, 2.0, 0.0)),
+        RigidBody3D::dynamic(),
+        Collider3D::ball(0.2),
+    ));
+    engine.add_system(Stage::Update, move |cx| {
+        let seen: Vec<Entity> = cx
+            .events::<SensorEvent3D>()
+            .iter()
+            .filter_map(|ev| match *ev {
+                SensorEvent3D::Entered { sensor, other, .. } if sensor == goal => Some(other),
+                _ => None,
+            })
+            .collect();
+        if let Some(entered) = cx.resources.get_mut::<Entered>() {
+            entered.0.extend(seen);
+        }
+    });
+    engine.run_frames(120, 1.0 / 60.0);
+    assert_eq!(engine.resources().get::<Entered>().expect("resource").0, [ball]);
+}
+```
 
 ## Character controller
 
-- `CharacterController3D` is a +Y capsule (configurable `up`) with slope climb/slide angles, stair
-  step-up (`step_height`, `step_min_width`, `step_include_dynamic`), `snap_to_ground`, `grounded`,
-  optional dynamic-body pushing (`Physics3D::move_character`), and crouch headroom checks
-  (`can_stand`, `try_resize`, down to `standing_total_height == 2 * radius`).
-- Sensors are always excluded from character movement and headroom checks even if
-  `filter.include_sensors` is `true`. Stair step-up never exceeds `step_height`, does not trigger
-  while jumping or airborne, does not override continuous walkable slopes, and does not push
-  unreached dynamic bodies overhead.
-- `CharacterController3D::move_pure(&physics, position, desired_translation, dt, &filter)` does not
-  mutate the physics world, so dedicated servers and predicting clients can run the same call.
+`CharacterController3D` is a capsule that walks: it slides along walls, climbs slopes and steps,
+and stays on the ground going down. It is a settings value, not something the plugin moves. You ask
+it where a move ends, then you use that position. Speed, gravity and jumping are yours
+([the FPS recipe](recipes.md#walk-an-fps-character) has all of them).
 
-## Cargo features and raw Rapier
+```rust
+use efeengine_core::prelude::*;
+use efeengine_physics3d::{CharacterController3D, Collider3D, Physics3D, Physics3DPlugin, QueryFilter3D};
 
-- `enhanced-determinism`: forwards to `rapier3d/enhanced-determinism` for cross-platform libm math.
-- `debug-draw`: forwards to `rapier3d/debug-render` and adds `Physics3D::debug_lines` (headless
-  line segments in engine math types).
-- Public APIs use only `efeengine_core`'s `glam` 0.34 types (conversion from Rapier's `glamx` /
-  `glam` 0.33 lives in one private border module). Advanced users can access the raw Rapier sets
-  (`bodies`, `bodies_mut`, `colliders`, `colliders_mut`, joints, `integration_parameters`) and the
-  re-exported `rapier3d` crate, which follow `rapier3d` `0.36.1`.
+fn main() {
+    let mut engine = Engine::with_config(EngineConfig::headless()).expect("engine");
+    engine.add_plugin(Physics3DPlugin::new()).expect("physics3d");
+    engine.world_mut().spawn((Transform3D::from_position(vec3(0.0, -0.5, 0.0)), Collider3D::cuboid(10.0, 0.5, 10.0)));
+    engine.world_mut().spawn((Transform3D::from_position(vec3(2.0, 1.0, 0.0)), Collider3D::cuboid(0.5, 1.0, 3.0)));
+    engine.run_frames(1, 1.0 / 60.0);
 
-Back to [the Rust hub](index.md). Example: `examples/physics3d`.
+    let physics = engine.resources().get::<Physics3D>().expect("plugin");
+    let controller = CharacterController3D::default();
+    let start = vec3(0.0, controller.total_height() * 0.5 + 0.02, 0.0); // the capsule centre
+    let moved = controller
+        .move_pure(&physics, start, vec3(5.0, 0.0, 0.0), 1.0 / 60.0, &QueryFilter3D::new())
+        .expect("valid input");
+    assert!(moved.position.x < 1.2, "stopped at the wall: {}", moved.position);
+}
+```
+
+- `position` is the centre of the capsule. The default capsule is 1.8 m high
+  (`half_height` 0.55, `radius` 0.35); `from_total_height(height, radius)` makes another.
+- The result has `position`, `translation`, `grounded`, `is_sliding_down_slope` and `collisions`.
+- Other fields: `max_slope_climb_angle` and `min_slope_slide_angle` (45 degrees), `step_height`
+  (`Some(0.35)`), `snap_to_ground` (`Some(0.25)`), `up`, `slide`.
+- To push dynamic bodies set `push_dynamic_bodies: true` and call
+  `Physics3D::move_character(&controller, ..)` instead of `move_pure`.
+- To crouch and stand, `try_resize(&physics, position, height, &filter)` returns the new centre, or
+  `None` when there is no headroom. Change the capsule collider too.
+- To let rays and sensors find the character, give its entity a `kinematic_position` body and a
+  capsule collider, and `exclude` that entity in the filter of the move.
+
+## Cargo features
+
+| Feature | Gives |
+|---|---|
+| `enhanced-determinism` | the same results on different platforms |
+| `debug-draw` | `Physics3D::debug_lines(flags)`: wireframe line segments for you to draw |
+
+## Raw Rapier
+
+What the engine does not wrap (joints, contact details, forces, impulses at a point) is reachable
+through `body_handle`, `collider_handle`, `bodies_mut`, `colliders_mut`, `impulse_joints_mut`,
+`multibody_joints_mut`, `narrow_phase` and `integration_parameters_mut`. The `rapier3d` crate is
+re-exported; its vectors are its own type, not the engine's `Vec3`. A handle exists only after the
+entity has been taken in (the next `PreUpdate` or fixed step).
+
+```rust
+use efeengine_core::prelude::*;
+use efeengine_physics3d::rapier3d::dynamics::SphericalJointBuilder;
+use efeengine_physics3d::rapier3d::math::Vector;
+use efeengine_physics3d::{Collider3D, Physics3D, Physics3DPlugin, RigidBody3D};
+
+struct Rope {
+    hook: Entity,
+    weight: Entity,
+    joined: bool,
+}
+
+fn join(cx: &mut Ctx<'_>) {
+    let Some(&Rope { hook, weight, joined: false }) = cx.resources.get::<Rope>().as_deref() else { return };
+    let Some(physics) = cx.resources.get_mut::<Physics3D>() else { return };
+    let (Some(a), Some(b)) = (physics.body_handle(hook), physics.body_handle(weight)) else { return };
+    // The joint sits 2 m above the weight's centre, at the hook.
+    let joint = SphericalJointBuilder::new().local_anchor2(Vector::new(0.0, 2.0, 0.0));
+    physics.impulse_joints_mut().insert(a, b, joint, true);
+    if let Some(rope) = cx.resources.get_mut::<Rope>() {
+        rope.joined = true;
+    }
+}
+
+fn main() {
+    let mut engine = Engine::with_config(EngineConfig::headless()).expect("engine");
+    engine.add_plugin(Physics3DPlugin::new()).expect("physics3d");
+    let hook = engine.world_mut().spawn((Transform3D::from_position(vec3(0.0, 5.0, 0.0)), RigidBody3D::fixed()));
+    let weight = engine.world_mut().spawn((
+        Transform3D::from_position(vec3(0.0, 3.0, 0.0)),
+        RigidBody3D::dynamic(),
+        Collider3D::ball(0.3),
+    ));
+    engine.insert_resource(Rope { hook, weight, joined: false });
+    engine.add_system(Stage::Update, join);
+    engine.run_frames(120, 1.0 / 60.0);
+    let y = engine.world().get::<&Transform3D>(weight).expect("alive").position[1];
+    assert!((y - 3.0).abs() < 0.1, "hangs on the joint, y = {y}");
+}
+```
+
+A joint is gone when either body is removed. Colliders that you add through `colliders_mut()`
+have no entity, so queries ignore them.
+
+## Good to know
+
+- A spawned entity has no body until the next `PreUpdate` or fixed step. Before that,
+  `apply_impulse` and `set_linear_velocity` return `Err(MissingBody)`. Use
+  `with_linear_velocity` for a starting speed.
+- Teleport with `Transform3D`. `set_body_position` moves only the physics side: `Transform3D`
+  follows after a later step, and never for a fixed body.
+- **Character controller on the ground: do not add gravity while `grounded`.** A small downward
+  move every step makes the capsule sink slowly into a flat floor, even through it. Move
+  horizontally (`snap_to_ground` keeps it down) and add the fall speed only when it is not
+  grounded.
+- `set_gravity` does not wake sleeping bodies. Call `wake_up(entity)` on the ones that should
+  react.
+- Solid events need a dynamic body on one side. A kinematic body against a wall or another
+  kinematic body sends nothing. Sensors do see kinematic bodies, but a fixed sensor and a fixed
+  collider send nothing.
+- A frame can run several steps or none, so `Update` gets the events of all its steps at once, or
+  nothing. In `Exited` and `Stopped`, an entity may already be despawned: check
+  `world.contains(entity)`.
+- Invalid values (NaN, negative sizes, a flat hull, an empty mesh, zero scale) do not panic. The
+  object is left out or keeps its last good state, and a warning is logged.
+
+Full signatures: [physics3d](../reference/rust/physics3d/index.md). Back to [the Rust hub](index.md).

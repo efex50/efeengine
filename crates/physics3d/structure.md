@@ -36,6 +36,22 @@ src/
 
 Imports flow strictly downward (`error` → `convert` → `components` → `events`/`shapes` → `query` → `character` → `warnings` → `records` → `hierarchy` → `world` → `sync_colliders` → `sync` / `writeback` / `debug_draw` → `plugin` → `lib`).
 
+## Behaviour notes
+
+For engine developers. The game author's view is `docs/gamewiki/rust/physics3d.md`.
+
+- Reconciliation is level-triggered over `RigidBody3D`, `Collider3D`, `Transform3D` and `Parent`. A pass visits only physics entities (reading `ComponentTicks` from the archetype), takes a fast path for entities without an active `Parent` (including `Parent::default()`), ignores non-physics `Transform3D` entities and sweeps unvisited records.
+- Each record stores its component's own `added`/`changed` ticks plus value or buffer-identity checks for same-tick `Engine::world_mut()` writes, so `PreUpdate`, `FixedUpdate` and manual `Physics3D::sync` are idempotent. Not detected until the tick advances: in-place element edits inside a `ConvexHull`/`TriMesh`/`HeightField` buffer (same pointer, length, dimensions, scale), a reallocation returning the same pointer and length, and removing and re-inserting an identical component through `world_mut()` without advancing `world.change_tick()` (or on an untracked raw `World`).
+- Reshaping an in-contact non-sensor collider drops its narrow-phase pairs and forces broad-phase reinsertion (stale manifolds in `rapier3d` 0.36.1). It may re-emit `Started` if still touching and omit `Stopped` if separated.
+- Removed colliders stay in the entity map and broad-phase until `step_raw`, so removal `Stopped`/`Exited` events resolve both entities and the sensor role (also when `sensor` is toggled off).
+- Writeback skips fixed, sleeping and stationary bodies (Rapier's awake island list), so they never stamp `Changed<Transform3D>`. Parented bodies are written in topological order as local `Transform3D`; `Parent` cycles break in `entity.id()` order like core's `propagate_transforms`.
+- Owned colliders inherit their ancestor world scale; child offsets on a scaled body use the body's rigid world pose.
+- `set_body_position` leaves `Transform3D` and the sync record alone (mixing it with `Transform3D` writes can teleport or wake on the next sync) and clears `PreviousTransform3D::valid` at writeback. `set_next_kinematic_position` records a pending pose, so a body-type change before the step flushes it.
+- Bodies disabled by Rapier's NaN quarantine are revived by ECS moves, repairs, type changes and the direct pose setters, without overriding a manual `set_enabled(false)` through `bodies_mut()`.
+- Toggling `can_sleep` at runtime updates both sleep thresholds.
+- Invalid inputs warn once per entity and kind (re-armed after becoming valid) or return `Err(Physics3DError)`; heightfields whose `height * scale.y` overflows are rejected.
+- Character controller: sensors are always excluded from movement and headroom checks; step-up never exceeds `step_height`, does not trigger while rising or airborne, does not override walkable slopes and does not push dynamic bodies overhead.
+
 ## Tests
 
 - `src/sync_tests/` — `fuzz.rs` runs the seeded randomized differential test (comparing a long-lived `Physics3D` against a fresh `Physics3D` synced from the same `World` with zero leftovers, configurable via `PHYSICS3D_SYNC_SEEDS`, `PHYSICS3D_SYNC_SEED_OFFSET`, and `PHYSICS3D_SYNC_PROFILE`), warning latch cleanup for departed ancestors and `ColliderPose` errors, same-tick `world_mut()` edits and in-place heightfield edits, `EntityTable` generation reuse, detached-collider pose invalidation, pending `KinematicPositionBased` pose flushing on body-type change, cyclic `Parent` stability with lower-id collider-only nodes, invalid `Transform3D` recovery to pre-error bits, and sleeping `KinematicPositionBased` moves.
