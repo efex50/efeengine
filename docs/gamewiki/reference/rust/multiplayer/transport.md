@@ -267,6 +267,7 @@ struct `efeengine_multiplayer::transport::websocket::WebSocketConfig`
 - `accepts_per_second: u32`: Server: completed handshakes taken per second.
 - `handshake_timeout: std::time::Duration`: Limit for connecting and for the handshake (native).
 - `allowed_origins: Option<Vec<String>>`: Server: accepted `Origin` headers, such as `https://game.example`; `None` accepts any. Clients that send no `Origin` (not browsers) are always accepted.
+- `extra_root_certs: Vec<Vec<u8>>`: Client (native `wss://`): extra root CA certificates (DER or PEM encoded) trusted in addition to Mozilla's roots (`webpki-roots`), e.g. for self-hosted servers and tests. Ignored on `ws://` and in the browser. Certificate and host name verification stay on.
 
 Implements `Default`.
 

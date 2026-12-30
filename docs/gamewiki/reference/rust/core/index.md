@@ -8,7 +8,7 @@ In Rust: `use efeengine_core::...`
 |---|---|
 | [capture](capture.md) | `Action`, `AudioTap`, `CaptureConfig`, `CaptureReport`, `run`, `screenshot`, `Script`, `Shot` |
 | [commands](commands.md) | `Commands`, `EngineCommand`, `EngineCommands`, `EngineTask`, `ParCommands`, `TaskFn` |
-| [components](components.md) | `Camera`, `Children`, `EditorId`, `EditorOnly`, `GlobalTransform`, `GlobalTransform3D`, `MeshHandle`, `Name`, `Parent`, `Sprite`, `TextureHandle`, `Transform`, `Transform3D`, `Velocity`, `Visibility` |
+| [components](components.md) | `Camera`, `Children`, `EditorId`, `EditorOnly`, `GlobalTransform`, `GlobalTransform3D`, `interpolate_transform_3d`, `MeshHandle`, `Name`, `Parent`, `PreviousTransform3D`, `Sprite`, `TextureHandle`, `Transform`, `Transform3D`, `Velocity`, `Visibility` |
 | [config](config.md) | `EngineConfig`, `Threads`, `GpuMode`, `GraphicsBackend`, `GraphicsMode`, `JitConfig`, `ScriptBackend`, `set_startup_config`, `startup_config`, `StartupConfig`, `wasm_js_path` |
 | [engine](engine.md) | `Engine`, `EngineState`, `Lifecycle`, `WASM_PATH` |
 | [error](error.md) | `EngineError`, `EngineResult` |
@@ -22,7 +22,7 @@ In Rust: `use efeengine_core::...`
 | [parallel](parallel.md) | `Access`, `ParCtx` |
 | [plugin](plugin.md) | `Plugin`, `PluginError` |
 | [prefab](prefab.md) | `checked_prefab` |
-| [render](render.md) | `DebugDraw2D`, `SpriteRenderer`, `Textures`, `Blend`, `camera_matrices`, `camera_matrices_3d`, `CameraError`, `CameraView`, `ClearRenderer`, `CustomRenderer`, `Draw2D`, `Draw2DOverlay`, `DrawCommand`, `DrawList`, `DrawState`, `encode_png`, `ExtraSurface`, `Filter`, `Frame2D`, `Frame3D`, `Frame3DData`, `Gpu`, `GpuAttachments`, `GpuPrepare`, `GpuTextures`, `Image`, `MeshInstance`, `OffscreenGpu`, `Overlay2D`, `OVERLAY_TEXTURE_BASE`, `OverlayTextures`, `PngDecoder`, `PngError`, `Rect`, `RectI`, `render_extract`, `Renderer2D`, `Renderer3D`, `RenderFrame`, `RenderOverlay`, `RenderWarnings`, `SdlDraw2D`, `SdlSpriteRenderer`, `SpriteInstance`, `SurfaceFrame`, `Target`, `TextureChanges`, `TextureError`, `TexturePatch`, `Vertex2D`, `WgpuDraw2D`, `WindowFrame`, `write_png`, `YuvImage` |
+| [render](render.md) | `DebugDraw2D`, `SpriteRenderer`, `Textures`, `Blend`, `camera_matrices`, `camera_matrices_3d`, `CameraError`, `CameraView`, `ClearRenderer`, `CustomRenderer`, `Draw2D`, `Draw2DOverlay`, `DrawCommand`, `DrawList`, `DrawState`, `encode_png`, `ExtraSurface`, `Filter`, `Frame2D`, `Frame3D`, `Frame3DData`, `Gpu`, `GpuAttachments`, `GpuPrepare`, `GpuTextures`, `Image`, `MeshInstance`, `OffscreenGpu`, `Overlay2D`, `OVERLAY_TEXTURE_BASE`, `OverlayTextures`, `PngDecoder`, `PngError`, `Ray`, `Rect`, `RectI`, `render_extract`, `Renderer2D`, `Renderer3D`, `RenderFrame`, `RenderOverlay`, `RenderWarnings`, `SdlDraw2D`, `SdlSpriteRenderer`, `SpriteInstance`, `SurfaceFrame`, `Target`, `TextureChanges`, `TextureError`, `TexturePatch`, `Vertex2D`, `WgpuDraw2D`, `WindowFrame`, `write_png`, `YuvImage` |
 | [resources](resources.md) | `Res`, `ResMut`, `Resources` |
 | [scene](scene.md) | `ResourceCopy`, `RestartSnapshot`, `restore_snapshot`, `RestoreReport`, `RestoreSnapshotPlugin`, `SceneLoaded`, `SceneOwned`, `SceneUnloaded`, `Snapshot`, `SystemInfo` |
 | [scene_files](scene_files.md) | `SceneFiles`, `SceneFileSource`, `StdSceneFiles` |
@@ -31,7 +31,7 @@ In Rust: `use efeengine_core::...`
 | [scripting](scripting.md) | `AssetHandler`, `CACHE_FORMAT`, `CacheConfig`, `CacheDir`, `CacheStats`, `CodeStats`, `DEFAULT_BUDGET`, `DEFAULT_MEMORY_PAGES`, `DEFAULT_REPL_BUDGET`, `DefaultPolicy`, `DirSource`, `Grant`, `LoadBukeError`, `Loaded`, `LoadError`, `LoadInput`, `LoadReport`, `LogLevel`, `LogLine`, `ModBody`, `ModError`, `ModItem`, `ModOptions`, `ModPolicy`, `ModRequest`, `ModSource`, `ModuleId`, `ModuleInfo`, `PackageInfo`, `parse_components`, `Reloaded`, `REPL_MODULE`, `ReplSession`, `RESET_COMMAND`, `RESET_MESSAGE`, `Script`, `ScriptCache`, `ScriptError`, `ScriptEvent`, `ScriptEventError`, `ScriptHost`, `Scripting`, `ScriptReloadPolicy`, `ScriptStats`, `SpawnedBy`, `STORE_PREFIX`, `UnloadReport` |
 | [thread_pool](thread_pool.md) | `global_pool_size`, `init_global_pool`, `init_global_pool_auto`, `set_global_pool_size` |
 | [time](time.md) | `Time`, `DEFAULT_FIXED_DT`, `MAX_DELTA`, `MAX_FIXED_STEPS` |
-| [transform](transform.md) | `HierarchyWarnings`, `propagate_transforms`, `velocity_system` |
+| [transform](transform.md) | `capture_previous_transforms_3d`, `HierarchyWarnings`, `propagate_transforms`, `velocity_system` |
 | [types](types.md) | `ComponentInfo`, `ScriptBool`, `ScriptType`, `CompError`, `DynComponent`, `DynComponentMut`, `DynView`, `DynViewMut`, `ENGINE_OWNER`, `entity_from_bits`, `entity_to_bits`, `ScriptField`, `TypeEntry`, `TypeError`, `TypeRegistry` |
 | [window](window.md) | `clipboard_text`, `CursorIcon`, `GameWindowManager`, `HeadlessWindow`, `InnerWindow`, `PlatformHandles`, `SdlWindowManager`, `set_clipboard_text`, `WebTarget`, `WindowDesc`, `WindowKeepAlive` |
 | [windows](windows.md) | `WindowActivity`, `Windows`, `WindowState` |

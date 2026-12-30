@@ -89,8 +89,15 @@ Borrowed view of the engine handed to every system.
   during the next frame. Rust sends do not count against the scripts' 4096 per frame cap.
 - `fn send_script_event_to(&mut self, module: crate::engine::scripting::ModuleId, event: &str, payload: &[u8]) -> Result<(), crate::engine::scripting::ScriptEventError>`
   Like `send_script_event`, but only module `module` receives it
-  (the target is fixed now; other modules and `script_events` never
-  see it). Same checks and timing: readable by that module during the next frame.
+  (the target and its reload generation are fixed now; other modules,
+  `script_events`, and a later reload or unload of `module` never see
+  it). Same checks and timing: readable by that module during the next frame.
+- `fn send_script_event_to_now(&mut self, module: crate::engine::scripting::ModuleId, event: &str, payload: &[u8]) -> Result<(), crate::engine::scripting::ScriptEventError>`
+  Like `send_script_event_to`, but readable **now** (later in
+  the same frame), like `send_now`. Only module `module` receives it (and
+  only if it is still loaded at the same reload generation when scripts run); other modules
+  and `script_events` never see it. Stays readable until the next
+  frame's event update drops it; never delivered twice.
 - `fn script_events<'b>(&'b self, event: &'b str) -> impl Iterator<Item = &'b [u8]> + 'b`
   The payloads of the script events `event` (`namespace.name`) readable this frame, in
   send order (sent by scripts or by Rust last frame). Entries whose size is not the
@@ -211,6 +218,9 @@ Systems per stage, sorted by `(order, registration index)` and grouped into batc
   Add an exclusive system (default name `name`, order `order::USER`).
 - `fn add_par(&mut self, stage: Stage, mut access: Access, system: ParSystem, name: &'static str) -> SystemEntry<'_>`
   Add a parallel system with its declared access.
+
+  If `access` already carries a name from `Access::named`, it must match `name` (in debug
+  builds a mismatch panics; in release builds it logs a warning and keeps the access name).
 - `fn len(&self, stage: Stage) -> usize`
 - `fn system_names(&self, stage: Stage) -> Vec<&str>`
   System names of `stage` in execution order.

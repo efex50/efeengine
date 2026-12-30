@@ -54,6 +54,7 @@ How the gain falls with distance (see the module docs).
 
 - `Inverse`
 - `Linear`
+- `Exponential`: OpenAL exponent distance clamped: `(min(d, max) / min) ^ -factor`.
 
 Implements `Copy`, `Default`.
 
@@ -82,7 +83,7 @@ Distance model of one emitter.
 - `fn gain_at(&self, d: f32) -> f32`
   Gain (0..=1) at distance `d`.
 
-Implements `Copy`, `Default`.
+Implements `Copy`, `Default`, `From<Spatial>`.
 
 ## spatial_mix
 

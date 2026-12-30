@@ -32,6 +32,7 @@ CRATES = [
     ("ui-core", "efeui-core", "efeui_core", []),
     ("world-ui", "efeengine-world-ui", "efeengine_world_ui", []),
     ("render3d", "efeengine-render3d", "efeengine_render3d", ["--features", "shader-mods"]),
+    ("physics3d", "efeengine-physics3d", "efeengine_physics3d", []),
     ("shaders", "efeengine-shaders", "efeengine_shaders", ["--features", "mods"]),
     ("sprite-shaders", "efeengine-sprite-shaders", "efeengine_sprite_shaders", []),
     ("audio", "efeengine-audio", "efeengine_audio", []),

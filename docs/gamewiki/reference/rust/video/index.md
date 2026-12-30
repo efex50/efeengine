@@ -15,6 +15,6 @@ EfeEngine video playback: WebM (AV1 + Opus/Vorbis), native & web backends (see `
 | [headless](headless.md) | `HeadlessVideoBackend` |
 | [native_backend](native_backend.md) | `NativeVideoBackend`, `YuvGpuConverter`, `YuvGpuTarget` |
 | [player](player.md) | `VideoPlugin`, `Videos` |
-| [scripting](scripting.md) | `FINISHED_STRUCT`, `NS`, `OWNER`, `STATUS_BAD_ARG`, `STATUS_BAD_HANDLE`, `STATUS_DENIED`, `STATUS_LIMIT`, `STATUS_NOT_FOUND`, `STATUS_OK`, `VideoScripts`, `Violation` |
+| [scripting](scripting.md) | `FINISHED_STRUCT`, `NS`, `OWNER`, `SKIPPED_STRUCT`, `STATUS_BAD_ARG`, `STATUS_BAD_HANDLE`, `STATUS_DENIED`, `STATUS_LIMIT`, `STATUS_NOT_FOUND`, `STATUS_OK`, `VideoScripts`, `Violation` |
 | [web_backend](web_backend.md) | `is_can_play_supported`, `webm_mime_type` |
 | [webm](webm.md) | `AudioCodec`, `AudioTrackInfo`, `ColorMatrix`, `ColorRange`, `CueEntry`, `Packet`, `parse_vorbis_codec_private`, `TrackKind`, `VideoTrackInfo`, `VorbisHeaders`, `WebmDemuxer`, `WebmError`, `WebmFile`, `WebmInfo` |

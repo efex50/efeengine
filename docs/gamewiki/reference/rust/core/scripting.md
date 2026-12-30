@@ -717,12 +717,15 @@ lanes, so lanes can run on different threads without any ordering dependence.
   A copy of the engine's input state for this frame.
 - `fn events(&self) -> &[ScriptEvent]`
   Broadcast script events readable this frame. Events sent to one module
-  (`Ctx::send_script_event_to`) are not
-  included; `events_named` yields them for the module they target.
+  (`Ctx::send_script_event_to`,
+  `Ctx::send_script_event_to_now`)
+  are not included; `events_named` yields them for the module they
+  target.
 - `fn events_named<'a>(&'a self, event: &'a str) -> impl Iterator<Item = &'a [u8]> + 'a`
   The payloads of the script events `event` (`namespace.name`) readable this frame, in
   send order: the broadcast ones, then those sent to the running module with
-  `send_script_event_to`. Entries whose length differs from the registered payload size are skipped.
+  `send_script_event_to` or `send_script_event_to_now`. Entries whose length differs from
+  the registered payload size are skipped.
 - `fn send_event(&mut self, event: &str, payload: &[u8]) -> Result<(), ScriptEventError>`
   Send the script event `event` (`namespace.name`, registered) with `payload` (exactly the
   registered payload struct's size; empty for an event without payload); readable next
@@ -737,6 +740,9 @@ lanes, so lanes can run on different threads without any ordering dependence.
   module may import anything). Host functions of plugins use this for their own access rules.
 - `fn module_name(&self, id: ModuleId) -> Option<&str>`
   Name of module `id`.
+- `fn module_generation(&self, id: ModuleId) -> Option<u64>`
+  Reload generation of module `id` (if loaded in this lane). Changes on every in-place
+  reload, so plugins can drop handles and state from an older instance.
 - `fn log(&mut self, level: LogLevel, text: impl Into<String>)`
   Log a line (emitted through the engine logger after the stage).
 
@@ -902,6 +908,9 @@ the loaded modules.
 - `fn module_id(&self, name: &str) -> Option<ModuleId>`
   The id of the loaded module called `name`.
 - `fn is_loaded(&self, id: ModuleId) -> bool`
+- `fn module_generation(&self, id: ModuleId) -> Option<u64>`
+  The reload generation of loaded module `id`, or `None` if it is unknown or unloaded.
+  Incremented on every in-place reload (mod swaps assign a new `ModuleId` instead).
 - `fn set_budget(&mut self, id: ModuleId, units: u64) -> Result<(), ScriptError>`
   Change a module's per-frame budget (VM units).
 - `fn log_lines(&self) -> impl Iterator<Item = &LogLine>`
@@ -909,7 +918,8 @@ the loaded modules.
 - `fn set_host_only_event(&mut self, qualified: &str)`
   Marks the registered event `qualified` (`namespace.name`) as host-only: a script that calls
   `engine.events.send` for it traps. Rust sends (`Ctx::send_script_event`,
-  `Ctx::send_script_event_to`, `Engine::send_script_event`) are not affected. Use it for events
+  `Ctx::send_script_event_to`, `Ctx::send_script_event_to_now`, `Engine::send_script_event`)
+  are not affected. Use it for events
   that carry facts a script must not forge, such as `audio.finished`.
 
 ## ScriptReloadPolicy

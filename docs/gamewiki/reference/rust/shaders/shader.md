@@ -162,6 +162,7 @@ One active shader handed to the renderer for a frame.
 - `revision: u64`
 - `source: Arc<ValidatedShader>`
 - `params: ShaderParams`
+- `blend: BlendMode`: Blend mode for `ShaderKind::Material` shaders (always `Opaque` for other kinds).
 
 ## ShaderError
 
@@ -314,6 +315,9 @@ Shared registry of plugin and mod shaders. Cloning shares the same underlying st
   Bind a standalone `MaterialHandle` (id != 0) allocated by `Assets3D::add_material` to a
   registered material shader. Fails if `id` is missing, not a material, has id 0, or if the
   handle is already bound to another shader.
+- `fn set_material_blend(&self, id: ShaderId, blend: BlendMode) -> bool`
+  Set the blend mode of a registered `ShaderKind::Material` shader. Returns `false` if
+  `id` is missing or not a material shader.
 - `fn lookup(&self, owner: &ShaderOwner, name: &str) -> Option<ShaderId>`
   Look up a registered shader by `(owner, local_name)`.
 - `fn remove(&self, id: ShaderId) -> bool`

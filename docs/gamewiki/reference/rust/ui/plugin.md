@@ -9,14 +9,19 @@ Contents: `UiPlugin`
 struct `efeengine_ui::UiPlugin`
 
 Adds the UI: the `UiTree` and `UiBindings` resources, the `Events<UiSignal>` queue and the
-systems above. The default backend is headless (it also inserts a `HeadlessHandle`
-resource); pick another with `with_backend`.
+systems above. On wasm32 the default is the web backend; natively, with a window and a compiled
+backend feature (`iced` or `fallback`), it picks iced on wgpu or the fallback backend once
+graphics are up. For a headless engine, `UiPlugin::headless`, or a native build with no
+backend feature, it uses the headless backend (and inserts a `HeadlessHandle` resource). Pick
+another backend with `with_backend`.
 
 **Methods**
 
 - `fn new() -> Self`
-  With the web backend on wasm32, else the headless one (tests use `UiTest`, which always
-  runs headless).
+  Uses the web backend on wasm32. Natively, with a window, it picks iced (on wgpu, when
+  feature `iced` is enabled) or the fallback backend (feature `fallback`, e.g. SDL mode or
+  without `iced`) once graphics are up; otherwise (headless engine or no backend feature) it
+  uses the headless backend. Tests use `UiTest`, which always runs headless.
 - `fn fallback() -> Self`
   The fallback backend (taffy + cosmic-text through `Draw2D`): works in the wgpu and in the
   SDL rendering mode. Needs the `fallback` feature and a native build; otherwise it is the

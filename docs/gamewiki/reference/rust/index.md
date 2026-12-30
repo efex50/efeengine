@@ -8,17 +8,18 @@ Search here instead of reading a page from top to bottom, for example `grep -rn 
 
 | Pages | Library | Items | What it is |
 |---|---|---|---|
-| [core](core/index.md) | `efeengine_core` | 291 | Engine, world, systems, input, time, scenes, windows, 2D rendering, script and mod host. |
+| [core](core/index.md) | `efeengine_core` | 295 | Engine, world, systems, input, time, scenes, windows, 2D rendering, script and mod host. |
 | [macros](macros/index.md) | `efeengine_macros` | 8 | `#[main]`, component, script type and network system macros (use them through the other crates). |
-| [ecs](ecs/index.md) | `hecs` | 73 | The ECS (a fork of `hecs`), reached as `efeengine_core::hecs` and `efeengine_core::ecs`. |
+| [ecs](ecs/index.md) | `hecs` | 74 | The ECS (a fork of `hecs`), reached as `efeengine_core::hecs` and `efeengine_core::ecs`. |
 | [ui](ui/index.md) | `efeengine_ui` | 142 | efeengine-ui: the common UI API (see `docs/ui/API.md`). |
 | [ui-core](ui-core/index.md) | `efeui_core` | 91 | efeui-core: the engine-agnostic UI model (see `docs/ui/API.md`). |
 | [world-ui](world-ui/index.md) | `efeengine_world_ui` | 10 | Display-only world-space UI: text, rectangles, bars, sprites and containers drawn over the 2D scene. |
-| [render3d](render3d/index.md) | `efeengine_render3d` | 88 | Opt-in 3D rendering for efeengine: GLB models, materials, lights and a forward renderer installed in the engine's `Renderer3D` slot. See `structure.md` for the module map and `docs/reports/2026-12-25-3d-renderer.md` for the design. |
-| [shaders](shaders/index.md) | `efeengine_shaders` | 49 | Shared shader contract types, registry, WGSL ABI v1 validation, mod bridge and non-blocking GPU error-scope helpers for efeengine renderers. |
+| [render3d](render3d/index.md) | `efeengine_render3d` | 135 | Opt-in 3D rendering for efeengine: GLB models, materials, lights and a forward renderer installed in the engine's `Renderer3D` slot. See `structure.md` for the module map and `docs/reports/2026-12-25-3d-renderer.md` for the design. |
+| [physics3d](physics3d/index.md) | `efeengine_physics3d` | 22 | Opt-in 3D physics plugin for `efeengine` built on `rapier3d` `0.36.1`. |
+| [shaders](shaders/index.md) | `efeengine_shaders` | 50 | Shared shader contract types, registry, WGSL ABI v1 validation, mod bridge and non-blocking GPU error-scope helpers for efeengine renderers. |
 | [sprite-shaders](sprite-shaders/index.md) | `efeengine_sprite_shaders` | 12 | 2D sprite shader renderer wrapper, error-scoped pipeline cache, GPU budgets and engine plugin. |
-| [audio](audio/index.md) | `efeengine_audio` | 90 | EfeEngine audio: Ogg Opus / Ogg Vorbis decoding, mixing and output (see `docs/AUDIO_PLAN.md`). |
-| [video](video/index.md) | `efeengine_video` | 49 | EfeEngine video playback: WebM (AV1 + Opus/Vorbis), native & web backends (see `docs/VIDEO_PLAN.md`). |
+| [audio](audio/index.md) | `efeengine_audio` | 99 | EfeEngine audio: Ogg Opus / Ogg Vorbis decoding, mixing and output (see `docs/AUDIO_PLAN.md`). |
+| [video](video/index.md) | `efeengine_video` | 50 | EfeEngine video playback: WebM (AV1 + Opus/Vorbis), native & web backends (see `docs/VIDEO_PLAN.md`). |
 | [multiplayer](multiplayer/index.md) | `efeengine_multiplayer` | 53 | Server-authoritative multiplayer for efeengine: state replication with per-client acknowledged deltas, tick-tagged inputs, client prediction with reconciliation, remote interpolation, and system sides (`#[server_system]`, `#[client_system]`, `#[hybrid_system]`). |
 | [storage](storage/index.md) | `efeengine_storage` | 23 | Saved scenes, prefabs, save slots and imported mods in the player's storage, natively and in the browser (docs/STORAGE.md). |
 | [platform](platform/index.md) | `efeengine_platform` | 81 | The engine's own std-like library: everything that talks to the host (files, network, clocks, threads, environment, processes) goes through here and is done natively with `std`, or in the browser with web APIs. |

@@ -64,10 +64,31 @@ Resource; all methods take `&self` so any system can use `cx.resources.get::<Aud
   Makes `voice` positional at `position` with its own distance model. The pan and gain
   reach the mixer as ramped updates that stack on `set_volume` / `set_pan`.
 - `fn clear_voice_position(&self, voice: VoiceId)`
-  Takes `voice` out of positional audio and returns it to centre and full gain.
+  Takes `voice` out of positional audio (2D or 3D) and returns it to centre, full gain and
+  no occlusion.
 - `fn play_at(&self, clip: ClipHandle, params: PlayParams, position: Vec2, spatial: Spatial) -> VoiceId`
   Plays a positional voice: like `play` but it starts already panned and
   attenuated for `position` (no unattenuated first block).
+- `fn set_listener_3d(&self, pose: ListenerPose3D)`
+  Sets the 3D listener (the plugin's `audio_spatial` system sets it from `AudioListener3D`
+  or the active 3D camera); every tracked 3D voice is re-mixed if anything changed.
+- `fn clear_listener_3d(&self)`
+  Clears the 3D listener: 3D positional voices return to centre, full gain and no occlusion.
+- `fn listener_3d(&self) -> Option<ListenerPose3D>`
+  The current 3D listener pose, if any.
+- `fn set_default_spatial_3d(&self, spatial: Spatial3D)`
+  The distance/occlusion model `set_voice_position_3d` and
+  `audio.set_position_3d` in scripts use.
+- `fn set_voice_position_3d(&self, voice: VoiceId, position: Vec3)`
+  Places `voice` in 3D space with the default 3D distance model; call again to move it.
+- `fn set_voice_spatial_3d(&self, voice: VoiceId, position: Vec3, spatial: Spatial3D)`
+  Makes `voice` 3D positional at `position` with its own distance and occlusion model. Pan,
+  gain and low-pass occlusion reach the mixer as ramped updates that stack on `set_volume` /
+  `set_pan`.
+- `fn play_at_3d(&self, clip: ClipHandle, position: Vec3, spatial: Spatial3D, params: PlayParams) -> VoiceId`
+  Plays a 3D positional voice at `position` (starting already panned, attenuated and occluded
+  for the current 3D listener, with no unattenuated first block). The voice remains tracked
+  until it finishes, so one-shot sounds follow a moving or turning listener while they play.
 - `fn activity(&self) -> WindowActivity`
   The activity the mixer is following (the plugin updates it each frame).
 - `fn position(&self, v: VoiceId) -> Option<f64>`

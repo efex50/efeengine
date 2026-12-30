@@ -37,3 +37,4 @@ enum `efeengine_audio::AudioCommand`
 - `SetBusEffect { bus: Bus, effect: Option<Box<EffectState>>, }`: Puts an effect on `bus` (`None` removes it). The state is built (and allocated) by the sender for the mixer's sample rate; see `EffectState::new`. An effect of the kind the bus already has only hands its parameters over (smoothed, the running state is kept).
 - `SetBusEffectParams { bus: Bus, params: BusEffect, }`: Smoothly changes the parameters of the effect on `bus`; ignored when there is none of that kind.
 - `SetSpatial { voice: VoiceId, pan: f32, gain: f32, }`: The positional part of a voice's mix: an added pan (-1..=1) and a gain factor (0..=1), both ramped and independent of `SetVolume` / `SetPan`.
+- `SetSpatialOcclusion { voice: VoiceId, occlusion: f32, }`: The occlusion amount (0..=1) of a voice's per-voice low-pass filter, ramped over `SPATIAL_RAMP_FRAMES`.

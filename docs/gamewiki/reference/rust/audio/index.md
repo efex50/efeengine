@@ -22,4 +22,5 @@ EfeEngine audio: Ogg Opus / Ogg Vorbis decoding, mixing and output (see `docs/AU
 | [scripting](scripting.md) | `AudioScripts`, `FINISHED_STRUCT`, `NS`, `OWNER`, `STATUS_BAD_ARG`, `STATUS_BAD_CLIP`, `STATUS_BAD_HANDLE`, `STATUS_DENIED`, `STATUS_LIMIT`, `STATUS_NOT_FOUND`, `STATUS_OK`, `Violation` |
 | [sdl_backend](sdl_backend.md) | `SdlBackend` |
 | [spatial](spatial.md) | `AudioEmitter`, `AudioListener`, `ListenerPose`, `Rolloff`, `Spatial`, `spatial_mix` |
+| [spatial3d](spatial3d.md) | `attenuation_3d`, `AudioEmitter3D`, `AudioListener3D`, `ListenerPose3D`, `occlusion_cutoff_hz`, `occlusion_gain`, `pan_3d`, `Spatial3D`, `spatial_mix_3d` |
 | [types](types.md) | `AudioEvent`, `BackgroundAction`, `BackgroundPolicy`, `Bus`, `ClipHandle`, `MAX_VOICE_TAGS`, `PlayParams`, `Tag`, `Tags`, `VoiceId` |

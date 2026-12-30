@@ -123,6 +123,7 @@ struct `efeengine_audio::PlayParams`
 - `tags: Tags`: Up to four tags (a fifth `tag()` call is ignored).
 - `spatial_pan: f32`: Positional pan added to `pan` (-1..=1) from the start; see `PlayParams::spatial_mix`.
 - `spatial_gain: f32`: Positional gain factor (0..=1) from the start.
+- `spatial_occlusion: f32`: Initial occlusion amount (0..=1) for the per-voice low-pass filter; see `PlayParams::spatial_occlusion`.
 
 **Methods**
 
@@ -143,6 +144,9 @@ struct `efeengine_audio::PlayParams`
 - `fn spatial_mix(mut self, pan: f32, gain: f32) -> Self`
   The positional mix the voice starts with (no ramp from the unattenuated level);
   `Audio::play_at` sets it from the listener.
+- `fn spatial_occlusion(mut self, occlusion: f32) -> Self`
+  The occlusion amount (0..=1) the voice's per-voice low-pass filter starts with (0 disables
+  the filter); `Audio::play_at_3d` sets it from `Spatial3D`.
 - `fn tag(mut self, tag: impl Into<Tag>) -> Self`
   Adds a tag; may be called several times, the fifth and later tags are ignored.
 

@@ -17,6 +17,17 @@ Resource: the models, materials and cube maps of the game.
 - `fn update(&mut self)`
   Advance the requests by a bounded amount of work. `loading_system`
   calls this once per frame.
+- `fn nodes(&self, handle: MeshHandle) -> &[String]`
+  The node names of the current revision, indexed by node index (empty if unnamed or missing).
+- `fn find_node(&self, handle: MeshHandle, name: &str) -> Option<u32>`
+  Finds the index of the first node named `name`, or `None` if missing or `name` is empty.
+- `fn find_joint(&self, handle: MeshHandle, name: &str) -> Option<u32>`
+  Finds the node index of a joint named `name` belonging to any skin of the model.
+- `fn subtree_mask(&self, handle: MeshHandle, root_node: u32) -> BoneMask`
+  Builds a `BoneMask` containing `root_node` and all of its descendants.
+
+  Returns `BoneMask::EMPTY` if the model is missing, `root_node` is out of range, or
+  `root_node >= MAX_MASK_NODES`. Descendants at index `>= MAX_MASK_NODES` are ignored.
 - `fn limits(&self) -> &ImportLimits`
   The limits of the following imports.
 - `fn set_limits(&mut self, limits: ImportLimits)`
@@ -31,6 +42,10 @@ Resource: the models, materials and cube maps of the game.
   and always in a single-threaded web build, they decode on the calling thread in steps.
 - `fn add_glb(&mut self, bytes: &[u8]) -> Result<MeshHandle, AssetError>`
   Import `bytes` (an embedded model) now.
+- `fn add_model(&mut self, model: ModelAsset) -> Result<MeshHandle, AssetError>`
+  Validate and add a `ModelAsset` built in code, applying the same checks and limits as
+  `add_glb`. Tangents are generated automatically for normal-mapped
+  geometries that have UVs and normals but no explicit tangents.
 - `fn request_glb(&mut self, store: Arc<dyn AssetStore>, key: Key) -> Result<MeshHandle, AssetError>`
   Load `key` from `store` over the following updates. Failures, a missing asset included,
   show in `state`.
@@ -39,6 +54,11 @@ Resource: the models, materials and cube maps of the game.
   cancels a request still under way for this handle.
 - `fn add_material(&mut self, material: MaterialAsset) -> Result<MaterialHandle, AssetError>`
   A material without images, for `MaterialHandle` overrides.
+- `fn add_material_with_images(&mut self, material: MaterialAsset, images: Vec<Image>) -> Result<MaterialHandle, AssetError>`
+  A standalone material with owned images, usable for `MaterialHandle` overrides,
+  `ParticleEmitter` and `Decal`.
+- `fn add_quad(&mut self, material: MaterialAsset, images: Vec<Image>) -> Result<MeshHandle, AssetError>`
+  Validate and add a 1x1 XY quad facing `+Z` (upright UVs) with `material` and `images`.
 - `fn add_cubemap(&mut self, cubemap: Cubemap) -> Result<CubemapHandle, AssetError>`
   A sky for `Sky::Cube`: `Cubemap::from_faces` or
   `Cubemap::from_image`. A face may be as large as an imported image

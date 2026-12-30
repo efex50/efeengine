@@ -43,6 +43,11 @@ Buffer of control requests and world changes, applied by the engine after every 
   `fps <= 0` (or non-finite) removes the frame-rate cap.
 - `fn set_cursor_visible(&mut self, v: bool)`
 - `fn set_cursor_grab(&mut self, g: bool)`
+  Request pointer lock (relative mouse mode natively, `requestPointerLock` on the web) on the
+  focused window, or release it. Check `InputState::is_cursor_grabbed()` or listen for
+  `WindowEvent::PointerLockChanged` for the actual state (the browser may refuse or release
+  on Esc without a key event; native focus loss suspends it). The request stays until
+  `set_cursor_grab(false)`: the next click (web) or the return of focus (native) locks again.
 - `fn set_fullscreen(&mut self, on: bool)`
   Fullscreen on or off (applied after the stage; ignored by headless windows).
 - `fn set_cursor_icon(&mut self, icon: CursorIcon)`
@@ -169,6 +174,8 @@ in registration order. Everything else queues the same operations as `Commands`.
 - `fn set_frame_rate(&mut self, fps: f32)`
 - `fn set_cursor_visible(&mut self, v: bool)`
 - `fn set_cursor_grab(&mut self, g: bool)`
+  Request pointer lock on the focused window, or release it. See
+  `Commands::set_cursor_grab`.
 - `fn set_fullscreen(&mut self, on: bool)`
 - `fn set_cursor_icon(&mut self, icon: CursorIcon)`
 - `fn set_text_input(&mut self, on: bool)`

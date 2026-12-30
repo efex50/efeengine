@@ -44,6 +44,8 @@ fn main() {
 | `Option<&T>` in a query | component that may be missing |
 | `world.query_one::<&T>(e).get()` | a query on one entity |
 
+`Changed<T>` and `Added<T>` filter rows only as an item of the query, as in `world.query::<(Entity, &A, Changed<A>)>()`. `.with::<Changed<A>>()` tests only that the component exists and returns unchanged rows too.
+
 The items of a query hold `Entity` only when you ask for it. In a system use `ctx.world` for the same calls, and `ctx.spawn` / `ctx.commands` for structural changes (see [systems](systems.md)).
 
 ## Built-in components

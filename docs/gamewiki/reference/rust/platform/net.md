@@ -101,7 +101,8 @@ function `efeengine_platform::net::ws_connect`
 fn ws_connect(url: &str) -> Result<Request<Box<dyn WebSocket>>>
 ```
 
-Connects to a `ws://` URL (`wss://` too in the browser). Natively needs the `websocket` feature.
+Connects to a `ws://` or `wss://` URL. Natively needs the `websocket` feature (and
+`websocket-tls` for `wss://`). In the browser both schemes are always available.
 
 ## ws_connect_with
 
@@ -130,6 +131,7 @@ struct `efeengine_platform::net::WsConfig`
 - `timeout: Duration`: Limit for connecting and for the handshake (native).
 - `allowed_origins: Option<Vec<String>>`: Server only: accepted `Origin` headers; `None` accepts any. A request without an `Origin` (not a browser) is accepted either way.
 - `binary_only: bool`: A received text frame is `InvalidData` and ends the connection.
+- `extra_root_certs: Vec<Vec<u8>>`: Extra root CA certificates (DER or PEM encoded) trusted in addition to Mozilla's roots (`webpki-roots`) for native `wss://` connections. Ignored on `ws://` and in the browser. Certificate and host name verification always stay enabled.
 
 Implements `Default`.
 

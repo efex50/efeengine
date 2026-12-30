@@ -114,6 +114,10 @@ Platform / test implementation driving video demuxing, decoding, and frame uploa
 - `fn resume(&mut self, player: PlayerId, cx: &mut VideoBackendCx<'_>)`
 - `fn seek(&mut self, player: PlayerId, secs: f64, cx: &mut VideoBackendCx<'_>)`
 - `fn stop(&mut self, player: PlayerId, cx: &mut VideoBackendCx<'_>)`
+  Stops `player` and drops its backend state (worker threads, audio voices, media elements).
+
+  `VideoPlugin` owns the player's `TextureHandle` and removes it from
+  `Textures` after `stop`, so backends do not need to remove it themselves.
 - `fn set_looping(&mut self, player: PlayerId, looping: bool)`
 - `fn set_volume(&mut self, player: PlayerId, volume: f32, cx: &mut VideoBackendCx<'_>)`
 - `fn position(&self, player: PlayerId) -> Option<f64>`

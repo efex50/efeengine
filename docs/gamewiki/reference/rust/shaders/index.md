@@ -8,7 +8,7 @@ Shared shader contract types, registry, WGSL ABI v1 validation, mod bridge and n
 
 | Page | Items |
 |---|---|
-| [contract](contract.md) | `LightGpu`, `Mat4Cols`, `MaterialGpu`, `MaterialHandle`, `MAX_LIGHTS`, `ViewGpu` |
+| [contract](contract.md) | `BlendMode`, `LightGpu`, `Mat4Cols`, `MaterialGpu`, `MaterialHandle`, `MAX_LIGHTS`, `ViewGpu` |
 | [plugin](plugin.md) | `ensure_mod_bridge`, `ensure_registry` |
 | [scopes](scopes.md) | `create_shader_module`, `ErrorScopes`, `format_errors`, `poll_future`, `ScopedCompilation`, `truncate_utf8` |
 | [shader](shader.md) | `MAX_ERROR_BYTES`, `MAX_GLOBAL_ACTIVE_SPRITES`, `MAX_GLOBAL_SPRITE_QUADS`, `MAX_NAME_BYTES`, `MAX_OWNER_ACTIVE_SPRITES`, `MAX_OWNER_SPRITE_QUADS`, `MAX_PARAM_SLOTS`, `MAX_QUEUED_REPORTS`, `ShaderAccess`, `ShaderBinding`, `ShaderCapabilities`, `ShaderDesc`, `ShaderDraw`, `ShaderError`, `ShaderFrame`, `ShaderId`, `ShaderKind`, `ShaderLimits`, `ShaderOwner`, `ShaderParams`, `ShaderRegistry`, `ShaderStatus`, `SpriteBlend`, `SpriteCommand`, `SpriteQuad`, `SpriteShaderFrame`, `SpriteSubmissions`, `Stages`, `TrustLevel`, `validate_shader`, `validate_shader_with_limits`, `ValidatedShader` |

@@ -54,6 +54,11 @@ struct `efeengine_core::input::InputState`, in the prelude
 - `fn modifiers(&self) -> Modifiers`
 - `fn focused(&self) -> bool`
   Whether any window of the game has focus.
+- `fn is_cursor_grabbed(&self) -> bool`
+  Whether any window currently has pointer lock (the actual state reported by
+  `WindowEvent::PointerLockChanged`, not whether `set_cursor_grab` was requested).
+- `fn is_cursor_grabbed_in(&self, window: WindowId) -> bool`
+  Whether `window` currently has pointer lock.
 - `fn events(&self) -> &[InputEvent]`
   Raw events applied since `begin_frame`, in order.
 
@@ -763,6 +768,7 @@ enum `efeengine_core::input::WindowEvent`
 - `Closed`: A secondary window was removed (closed by the user or by `close_window`). Its camera and UI layers no longer render anywhere.
 - `FullscreenChanged(bool)`: The window entered or left fullscreen (also when the user left it with the browser's Esc or the window manager, not only through `set_fullscreen`).
 - `Hidden(bool)`: The window was minimized or hidden (`true`), or restored / shown again (`false`). On the web: the tab's `document.visibilitychange`.
+- `PointerLockChanged(bool)`: Pointer lock (relative mouse mode natively, `requestPointerLock` on the web) was actually entered (`true`) or left (`false`) on this event's `window`. Fired once per real change, including browser Esc release (no key event on the web) and native focus loss, and never echoed for a no-op request. The request of `set_cursor_grab(true)` stays: the next click (web) or the return of focus (native) locks again, unless the game calls `set_cursor_grab(false)`.
 - `SafeAreaChanged { insets: [f32; 4], }`: Insets of cutouts and system bars changed (`[left, top, right, bottom]` in physical pixels). Emitted on Android only.
 
 Implements `Copy`.

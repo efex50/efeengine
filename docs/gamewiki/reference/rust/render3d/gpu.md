@@ -30,9 +30,11 @@ What is resident now.
 - `geometries: usize`
 - `textures: usize`
 - `materials: usize`
-- `cubemaps: usize`
-- `shadow_map: u32`: Side of the shadow map, 0 without one.
-- `bytes: u64`: Geometry, texture (and active post-target / shader-param) bytes counted against the budget.
+- `cubemaps: usize`: Sky cubemaps.
+- `prefiltered_cubemaps: usize`: Prefiltered IBL cubemaps.
+- `shadow_map: u32`: Side of one directional cascade shadow map tile, 0 without one.
+- `point_shadow_map: u32`: Side of one point-light shadow cube face tile, 0 without one.
+- `bytes: u64`: Geometry, texture, sky and prefiltered cubemap (and active post-target / shader-param) bytes counted against the budget.
 - `pipelines: usize`
 - `targets: usize`: Depth targets.
 - `instance_capacity: u64`

@@ -17,7 +17,7 @@ A handy ECS
 | [entities](entities.md) | `Entity`, `NoSuchEntity` |
 | [entity_builder](entity_builder.md) | `BuiltEntity`, `BuiltEntityClone`, `EntityBuilder`, `EntityBuilderClone` |
 | [entity_ref](entity_ref.md) | `ComponentRef`, `ComponentRefShared`, `EntityRef`, `Ref`, `RefMut` |
-| [query](query.md) | `Access`, `Added`, `Batch`, `BatchedIter`, `Changed`, `Mut`, `Or`, `PreparedQuery`, `PreparedQueryBorrow`, `PreparedQueryIter`, `PreparedView`, `Query`, `QueryBorrow`, `QueryIter`, `QueryMut`, `QueryShared`, `Satisfies`, `View`, `ViewBorrow`, `With`, `Without` |
+| [query](query.md) | `Access`, `Added`, `Batch`, `BatchedIter`, `Changed`, `Mut`, `Or`, `PreparedQuery`, `PreparedQueryBorrow`, `PreparedQueryIter`, `PreparedView`, `Query`, `QueryBorrow`, `QueryIter`, `QueryMut`, `QueryShared`, `Satisfies`, `Ticks`, `View`, `ViewBorrow`, `With`, `Without` |
 | [query_one](query_one.md) | `QueryOne` |
 | [take](take.md) | `TakenEntity` |
 | [tick](tick.md) | `CHECK_TICK_THRESHOLD`, `ComponentTicks`, `MAX_CHANGE_AGE`, `QueryTicks`, `Tick` |

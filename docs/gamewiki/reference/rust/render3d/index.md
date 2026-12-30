@@ -9,18 +9,19 @@ Opt-in 3D rendering for efeengine: GLB models, materials, lights and a forward r
 | Page | Items |
 |---|---|
 | [assets](assets.md) | `Assets3D`, `AssetState`, `loading_system` |
-| [components](components.md) | `AnimationPlayer`, `DirectionalLight`, `PointLight`, `ShadowCaster`, `ShadowLight` |
-| [contract](contract.md) | `AlphaMode`, `AssetError`, `AssetSnapshot`, `Batch`, `Channel`, `ChannelValues`, `Clip`, `Cubemap`, `CubemapHandle`, `CullMode`, `DEPTH_FORMAT`, `DrawKey`, `ExtractedLight`, `FrameSettings`, `Geometry`, `GeometryKey`, `ImportedModel`, `ImportError`, `ImportErrorKind`, `ImportLimits`, `ImportWarning`, `ImportWarningKind`, `InstanceGpu`, `Interpolation`, `JointGpu`, `LightKind`, `Location`, `MaterialAsset`, `MaterialKey`, `MAX_JOINTS`, `ModelAsset`, `ModelNode`, `ModelPart`, `Palette`, `PALETTE_ALIGN`, `PassKind`, `PipelineKey`, `Pose`, `Poses`, `PreparedShadow`, `PreparedView`, `PrepareError`, `PublishedCubemap`, `PublishedMaterial`, `PublishedModel`, `Render3DStats`, `RenderError`, `Rig`, `Sampler`, `Scene3DFrame`, `Shading`, `ShadowGpu`, `ShadowSettings`, `Skin`, `SkinData`, `SkinnedPart`, `SkinVertex`, `Sky`, `SkyGpu`, `Sphere`, `Target`, `TexFilter`, `TextureRef`, `Trs`, `Vertex`, `VertexKind`, `Wrap` |
+| [components](components.md) | `AnimationPlayer`, `Billboard`, `BoneSocket`, `Decal`, `DirectionalLight`, `PointLight`, `RenderLayer`, `ShadowCaster`, `ShadowConfig`, `ShadowLight` |
+| [contract](contract.md) | `AlphaMode`, `AnimationLayer`, `AnimationLayers`, `AssetError`, `AssetSnapshot`, `Batch`, `BillboardMode`, `BoneMask`, `BRDF_LUT_SIZE`, `CascadeGpu`, `CASTER_ALIGN`, `CasterGpu`, `Channel`, `ChannelValues`, `Clip`, `Cubemap`, `CubemapHandle`, `CullMode`, `DecalInstanceGpu`, `DecalPassGpu`, `DEPTH_FORMAT`, `DrawKey`, `ENV_PREFILTER_BYTES`, `ENV_PREFILTER_MIPS`, `ENV_PREFILTER_SIZE`, `EnvGpu`, `EnvironmentLight`, `ExtractedDecal`, `ExtractedEmitter`, `ExtractedLight`, `FrameSettings`, `Geometry`, `GeometryKey`, `ImportedModel`, `ImportError`, `ImportErrorKind`, `ImportLimits`, `ImportWarning`, `ImportWarningKind`, `InstanceGpu`, `Interpolation`, `JointGpu`, `LightKind`, `Location`, `MaterialAsset`, `MaterialKey`, `MAX_ANIM_LAYERS`, `MAX_CASCADES`, `MAX_CASTER_SLOTS`, `MAX_JOINTS`, `MAX_MASK_NODES`, `MAX_PARTICLES_PER_FRAME`, `MAX_SHADOW_POINT_LIGHTS`, `ModelAsset`, `ModelNode`, `ModelPart`, `NO_LIGHT`, `Palette`, `PALETTE_ALIGN`, `ParticleEmitter`, `ParticleInstanceGpu`, `ParticleSnapshot`, `PassKind`, `PipelineKey`, `PointShadowGpu`, `Pose`, `Poses`, `PreparedDecalDraw`, `PreparedParticleDraw`, `PreparedShadow`, `PreparedView`, `PreparedViewmodel`, `PrepareError`, `PublishedCubemap`, `PublishedMaterial`, `PublishedModel`, `Render3DStats`, `RenderError`, `Rig`, `Sampler`, `Scene3DFrame`, `Shading`, `ShadowGpu`, `ShadowSettings`, `Skin`, `SkinData`, `SkinnedPart`, `SkinVertex`, `Sky`, `SkyGpu`, `Sphere`, `Target`, `TexFilter`, `TextureRef`, `TransparentDraw`, `Trs`, `Vertex`, `VertexKind`, `ViewmodelDepth`, `ViewmodelSettings`, `Wrap` |
 | [extract](extract.md) | `scene_extract` |
 | [gpu](gpu.md) | `ForwardRenderer`, `Residency` |
-| [import](import.md) | `import_glb` |
-| [plugin](plugin.md) | `Render3DPlugin` |
-| [prepare](prepare.md) | `clip_time`, `Frustum`, `PoseBuilder`, `prepare_view`, `PrepareScratch` |
+| [import](import.md) | `generate_tangents`, `import_glb`, `validate_model` |
+| [plugin](plugin.md) | `query_joint_transform`, `query_joint_transform_by_name`, `Render3DPlugin` |
+| [prepare](prepare.md) | `clip_time`, `eval_sh`, `Frustum`, `generate_brdf_lut`, `PoseBuilder`, `prefilter_cubemap`, `PrefilteredCubemap`, `prepare_view`, `PrepareScratch` |
 | [settings](settings.md) | `Diagnostics`, `Render3DSettings`, `Render3DStatus` |
 
 Re-exported from other crates:
 
 - `efeengine_render3d`: `components::MaterialHandle`
+- `efeengine_render3d`: `contract::BlendMode`
 - `efeengine_render3d`: `shader::ShaderAccess`
 - `efeengine_render3d`: `shader::ShaderDesc`
 - `efeengine_render3d`: `shader::ShaderDraw`
@@ -34,6 +35,7 @@ Re-exported from other crates:
 - `efeengine_render3d`: `shader::ShaderStatus`
 - `efeengine_render3d`: `shader::Stages`
 - `efeengine_render3d::components`: `efeengine_shaders::MaterialHandle`
+- `efeengine_render3d::contract`: `efeengine_shaders::BlendMode`
 - `efeengine_render3d::contract`: `efeengine_shaders::LightGpu`
 - `efeengine_render3d::contract`: `efeengine_shaders::MAX_LIGHTS`
 - `efeengine_render3d::contract`: `efeengine_shaders::Mat4Cols`
