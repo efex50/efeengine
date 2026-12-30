@@ -118,6 +118,7 @@ pub(crate) enum Op {
     SetCharacterStep { entity: Entity, step_height: f32, max_slope_radians: f32 },
     RemoveCharacter { entity: Entity },
     Force(super::forces::ForceOp),
+    Joint(Box<super::joints::JointOp>),
 }
 
 pub(crate) struct ModState {

@@ -185,6 +185,18 @@ Solid collision impact emitted once per contact onset when at least one solid co
 - `normal: Vec3`: Unit world-space contact normal pointing from `a` toward `b`.
 - `impulse: f32`: Total solver contact impulse magnitude (N*s).
 
+## JointBroken
+
+struct
+
+Payload for `physics3d.joint_broken`: emitted once when a joint exceeds its break force or impulse.
+
+- `entity: Entity`: Entity carrying the Joint3D component.
+- `body1: Entity`: Resolved first rigid-body entity.
+- `body2: Entity`: Resolved second rigid-body entity.
+- `impulse: f32`: Peak constraint impulse magnitude on the breaking step.
+- `force: f32`: Equivalent force magnitude (`impulse / dt`) on the breaking step.
+
 ## RayHit
 
 struct

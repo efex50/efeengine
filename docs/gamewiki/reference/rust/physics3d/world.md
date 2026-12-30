@@ -167,6 +167,21 @@ custom forces. All other methods use only `efeengine_core`'s math and ECS types.
   `step_raw` runs so removal `Stopped`/`Exited` events can still resolve
   both entities.
 
+**Methods: sync_joints**
+
+- `fn joint_handle(&self, entity: Entity) -> Option<ImpulseJointHandle>`
+  Raw Rapier impulse-joint handle for an ECS `Joint3D` entity, if synced and unbroken.
+  Follows `rapier3d` `0.36.1`.
+- `fn tracked_joint_count(&self) -> usize`
+  Number of ECS `Joint3D` records tracked by the sync layer (including joints waiting for
+  their bodies or rejected with a warning).
+- `fn last_broken_joint_events(&self) -> &[JointBroken3D]`
+  Joint-break events produced by the single most recent `step_raw` call.
+
+  Cleared at the start of `PreUpdate` (so 0-step frames expose an empty slice) and when
+  `step_raw` skips on a non-positive or non-finite `dt`. On multi-step frames, prefer
+  `cx.events::<JointBroken3D>()` in `Update`/`PostUpdate`.
+
 **Methods: world_contacts**
 
 - `fn last_impact_events(&self) -> &[Impact3D]`

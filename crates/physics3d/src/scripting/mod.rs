@@ -25,10 +25,13 @@
 mod character;
 mod events;
 mod forces;
+mod joints;
 mod ops;
 mod queries;
 mod state;
 
+#[cfg(test)]
+mod joints_tests;
 #[cfg(test)]
 mod tests;
 
@@ -45,6 +48,8 @@ pub use events::{
 };
 pub(crate) use forces::emit_impact_events;
 pub use forces::{EV_IMPACT, IMPACT_STRUCT};
+pub(crate) use joints::emit_joint_broken_events;
+pub use joints::{EV_JOINT_BROKEN, JOINT_BROKEN_STRUCT};
 pub(crate) use ops::pump;
 pub use state::{
     BUKE_VEC3_STRUCT, MAX_MOD_OPS_PER_FRAME, MAX_MOD_QUERIES_PER_FRAME, MAX_OVERLAP_RESULTS, NS, OWNER, Physics3DScripts, RAY_HIT_STRUCT,
@@ -101,6 +106,7 @@ pub(crate) fn register(engine: &mut Engine) -> Option<Physics3DScripts> {
         Ok(scripts) => {
             events::mark_host_only(engine);
             forces::mark_host_only(engine);
+            joints::mark_host_only(engine);
             engine.insert_resource(scripts.clone());
             Some(scripts)
         }
@@ -125,8 +131,10 @@ fn register_all(engine: &mut Engine) -> Result<Physics3DScripts, String> {
     queries::register_structs(engine)?;
     events::register(engine, NS, OWNER)?;
     forces::register_event(engine, NS, OWNER)?;
+    joints::register_events(engine, NS, OWNER)?;
     ops::register(engine, &scripts)?;
     forces::register(engine, &scripts)?;
+    joints::register(engine, &scripts)?;
     queries::register(engine, &scripts)?;
     character::register(engine, &scripts)?;
     Ok(scripts)

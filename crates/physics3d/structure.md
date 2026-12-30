@@ -20,18 +20,21 @@ src/
 ├── components.rs     # `RigidBody3D`, `RigidBodyType3D`, `LockedAxes3D`, `Collider3D`, `ColliderShape3D`, `CollisionGroups3D`, `MassProps3D`
 ├── contacts.rs       # `Impact3D`, `Contact3D`, `ImpactState`, contact geometry and opt-in threshold/dedup helpers
 ├── events.rs         # `CollisionEvent3D`, `SensorEvent3D`, Rapier `EventCollector` (caches pre-step `is_sensor`, emits opt-in `Impact3D`)
+├── joint_components.rs # `Joint3D`, `JointKind3D`, `JointLimits3D`, `JointMotor3D`, `JointBroken3D`
 ├── shapes.rs         # Shape/scale validation (including heightfield scale overflow) and Rapier `SharedShape` construction
 ├── query.rs          # `QueryFilter3D`, `RayHit3D`, `ShapeCastHit3D`, `PointProjection3D`, query helpers (ignores raw non-ECS colliders)
 ├── character.rs      # `CharacterController3D`, `CharacterMoveResult`, `CharacterCollision3D`, move/stair/headroom logic
 ├── character_cast.rs # `CharacterCastDispatcher`: shape casts for the controller (`parry3d` `0.31.1` cast/contact workaround)
 ├── warnings.rs       # `WarnKind`, `PhysicsWarnings` (warn once per entity and kind, generation-stamped and pruned per sync)
 ├── records.rs        # `BodyRecord`, `ColliderRecord`, `ColliderPropsBits`, `ShapeIdentity`, `ColliderErrorCache`, `SyncScratch`, `EntityTable`
+├── joint_records.rs  # `JointState`, `JointRecord`, `JointPropsBits`, `JointErrorCache`
 ├── hierarchy.rs      # Reusable targeted `Parent` resolution, cycle breaking (`e.id()` order), and `relative_affine_to_ancestor`
 ├── forces.rs         # `ForceSpace3D`, `ConstantForce3D`, `ExplosionHit3D`, `ForceState` (separate from raw Rapier `user_force`/`user_torque`)
 ├── world.rs          # `Physics3D` resource, `Physics3DConfig`, `teleported_bodies`, `quarantined_bodies`/`quarantined_colliders`, Rapier 0.36.1 quarantine workaround, raw Rapier accessors, query/character wrappers
 ├── world_contacts.rs # `impl Physics3D`: `last_impact_events`, `contacts(entity)`
 ├── world_forces.rs   # `impl Physics3D`: `apply_force`, `apply_torque`, `apply_force_at_point`, `apply_impulse_at_point`, `explosion`, `explosion_occluded`, level-triggered `ConstantForce3D` sync
 ├── sync_colliders.rs # Rapier collider builders/validators, root fast-path and parented collider reconciliation, Rapier 0.36.1 reshape workaround
+├── sync_joints.rs    # Level-triggered `Joint3D` reconciliation, compound child resolution, in-place motor/limit updates, break checks, `JointBroken3D`
 ├── sync.rs           # Level-triggered ECS -> Rapier reconciliation (`Ticks<T>`, generation sweep, root fast path, reusable scratch, `Physics3D::sync`)
 ├── sync_tests/       # (`#[cfg(test)]`) `mod.rs` (shared helpers), `fuzz.rs` (seeded differential fuzzer with `PHYSICS3D_SYNC_SEEDS` / `PHYSICS3D_SYNC_SEED_OFFSET` / `PHYSICS3D_SYNC_PROFILE`), `regressions.rs` (internal & regression tests)
 ├── writeback.rs      # Post-step writeback (`teleported_bodies` -> `PreviousTransform3D::valid = false`, `islands.active_bodies()`, topological parented writeback; reuses `sync`'s hierarchy when `parent_cycle` is set)
@@ -44,6 +47,8 @@ src/
 │   ├── ops.rs        # Queued body/collider/material/motion/gravity validation and deterministic `pump`
 │   ├── queries.rs    # Immediate ray/sweep/overlap/read queries over the lent `RwLock<Option<Physics3D>>`
 │   ├── character.rs  # Script-driven character controller ops and `FixedUpdate` `step_characters`
+│   ├── joints.rs     # Queued `add_joint_*`, `remove_joint`, `set_joint_*`, and host-only `physics3d.joint_broken` event
+│   ├── joints_tests.rs # (`#[cfg(test)]`) Joint validation and mod-cap unit tests
 │   └── tests.rs      # (`#[cfg(test)]`) Unit tests for validation, caps, gravity policy, op order, character jumps
 └── plugin.rs         # `Physics3DPlugin` (tracks `Parent`), `SYNC_SYSTEM` (`PreUpdate`), `STEP_SYSTEM` (`FixedUpdate` at `order::PHYSICS`), and scripting systems
 ```
@@ -64,11 +69,12 @@ For engine developers. The game author's view is `docs/gamewiki/rust/physics3d.m
 - Bodies disabled by Rapier's NaN quarantine are revived by ECS moves, repairs, type changes and the direct pose setters, without overriding a manual `set_enabled(false)` through `bodies_mut()`.
 - Toggling `can_sleep` at runtime updates both sleep thresholds.
 - Invalid inputs warn once per entity and kind (re-armed after becoming valid) or return `Err(Physics3DError)`; heightfields whose `height * scale.y` overflows are rejected.
+- Joints (`Joint3D`) reconcile after bodies, colliders, and hierarchy (so compound child colliders resolve to their owning body and transform local anchors/axes into its scaled space). Same-kind edits (motor targets, limits, anchors, `contacts_enabled`) update in place without recreating the handle; joint creation/change/removal wakes attached enabled non-fixed bodies immediately; raw joints from `impulse_joints_mut()` are never touched. Break checks run O(1) when no breakable joints exist, scale Rapier `0.36.1`'s last-substep impulse by `num_solver_iterations`, emit `JointBroken3D` once, and remove `Joint3D` in `STEP_SYSTEM` (direct `step_raw` callers latch `broken = true` so `sync` will not recreate the joint).
 - Character controller: sensors are always excluded from movement and headroom checks; step-up never exceeds `step_height`, does not trigger while rising or airborne, does not override walkable slopes and does not push dynamic bodies overhead.
 
 ## Tests
 
-- `src/sync_tests/` — `fuzz.rs` runs the seeded randomized differential test (comparing a long-lived `Physics3D` against a fresh `Physics3D` synced from the same `World` with zero leftovers, configurable via `PHYSICS3D_SYNC_SEEDS`, `PHYSICS3D_SYNC_SEED_OFFSET`, and `PHYSICS3D_SYNC_PROFILE`), warning latch cleanup for departed ancestors and `ColliderPose` errors, same-tick `world_mut()` edits and in-place heightfield edits, `EntityTable` generation reuse, detached-collider pose invalidation, pending `KinematicPositionBased` pose flushing on body-type change, cyclic `Parent` stability with lower-id collider-only nodes, invalid `Transform3D` recovery to pre-error bits, and sleeping `KinematicPositionBased` moves.
+- `src/sync_tests/` — `fuzz.rs` runs the seeded randomized differential test (comparing a long-lived `Physics3D` against a fresh `Physics3D` synced from the same `World` with zero leftovers, configurable via `PHYSICS3D_SYNC_SEEDS`, `PHYSICS3D_SYNC_SEED_OFFSET`, and `PHYSICS3D_SYNC_PROFILE`), `joints_fuzz.rs` fuzzes joints/bodies/compound children/raw joints (`PHYSICS3D_JOINT_SEEDS`), warning latch cleanup for departed ancestors and `ColliderPose` errors, same-tick `world_mut()` edits and in-place heightfield edits, `EntityTable` generation reuse, detached-collider pose invalidation, pending `KinematicPositionBased` pose flushing on body-type change, cyclic `Parent` stability with lower-id collider-only nodes, invalid `Transform3D` recovery to pre-error bits, and sleeping `KinematicPositionBased` moves.
 - `tests/physics3d.rs` — box stacking, stairs/slopes/walls/sliding, crouch headroom, optional body pushing, rays/shape/point queries & filters, same-frame `PreUpdate` visibility, CCD anti-tunneling, sensors & collision events once per transition, despawn/removal/shape-change cleanup, parent conversion & compound colliders & teleports, all shapes & heightfield orientation, invalid inputs never panic, bit-identical determinism, kinematic sensor triggers & parent cycles.
 - `tests/lifecycle.rs` — respawned entity IDs, game-edit teleports keeping velocity, collider/body edits keeping motion, hostile values, and ignored `idle_cost` benchmark (5000 static colliders).
 - `tests/events_and_lifecycle.rs` — sensor `Exited` role preservation on despawn/removal/toggle, `last_*_events` clearing on 0-step frames and invalid `dt`, `set_body_position` query visibility, raw Rapier colliders ignored by ECS queries, warn-once/re-arm deduplication.
@@ -78,6 +84,8 @@ For engine developers. The game author's view is `docs/gamewiki/rust/physics3d.m
 - `tests/character_sink_and_gravity.rs` — anti-sinking sweep across offsets/snap/step/speeds/gravity on box, heightfield, trimesh, 30° slope, wall, corner, ceiling, scaled and far-origin colliders, fast fall onto a thin floor, zero-move near-floor check, and `Physics3D::set_gravity` waking sleeping dynamic bodies only when changed.
 - `tests/perf.rs` — non-physics ancestor move/reparent/despawn correctness and ignored benchmarks (5000 sleeping dynamic bodies, 20000 non-physics `Transform3D` entities with vs without plugin).
 - `tests/debug_draw.rs` — (`debug-draw`) wireframe line extraction check.
+- `tests/joints.rs` — hinge limits, motor wheel + in-place updates, 10-link rope & ball chains, slider axis & limits, spring rest length, fixed joint, force/impulse breaking once, sync lifecycle (spawn before bodies, body type change, body recreate, component removal, raw joint coexistence, wake on change), compound child resolution & scaling, warn-once & recovery, ignored 2000-joint benchmark.
+- `tests/joints_buke.rs` — end-to-end Büke door, Büke rope & break event, all 6 `add_joint_*` kinds, `remove_joint`, host-only `JointBroken` trap, and mod op cap.
 - `tests/scripting.rs` — end-to-end Büke script and mod tests (falling box, ray/sweep/overlap/groups, sensor & collision events with 0 and 3 fixed steps, host-only event trap, motion/gravity, character walk/wall/step/jump/sensor and 30 vs 144 fps parity, mod permissions/caps/gravity policy, two-module determinism, trapping script keeps `Physics3D`, despawn cleanup, hot reload, ignored benchmark).
 - `tests/forces_and_contacts.rs` — forces at 30/60/144 fps in `Update` and `FixedUpdate`, raw `bodies_mut()` isolation, off-center impulses/forces/torques, `ConstantForce3D` world/local/lifecycle/invalid values, explosions and wall occlusion, opt-in `Impact3D` momentum/point/normal/dedup/thresholds/sensors/removal/multi-step/0-step frames, `contacts(entity)`, compound/overflow/re-insert/type-change edge cases, and ignored 1000-resting-box impact benchmark.
 - `tests/forces_scripting.rs` — end-to-end Büke tests for `force` at 30/60/144 fps, `torque`, `force_at`, `impulse_at`, `explosion`, `set_impact_events`, host-only `Impact` trap, status codes, and mod op limits.

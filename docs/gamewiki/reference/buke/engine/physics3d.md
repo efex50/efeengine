@@ -20,6 +20,18 @@ import physics3d
   Attach a script-driven kinematic capsule character controller (`height >= 2 * radius`, `radius > 0`) on `entity` (keep `scale = Vec3(1, 1, 1)`). Also attaches a kinematic body and capsule collider so it triggers sensors. Returns a status code.
 - `physics3d.add_cylinder(entity: Entity, half_height: float, radius: float) -> int`
   Attach or replace a +Y cylinder Collider3D on `entity` (`half_height > 0`, `radius > 0`). Returns a status code.
+- `physics3d.add_joint_ball(joint: Entity, body1: Entity, body2: Entity, anchor1: Vec3, anchor2: Vec3) -> int`
+  Attach or replace a spherical (ball-and-socket) Joint3D on `joint` linking `body1` and `body2`. Returns a status code.
+- `physics3d.add_joint_fixed(joint: Entity, body1: Entity, body2: Entity, anchor1: Vec3, anchor2: Vec3) -> int`
+  Attach or replace a fixed Joint3D on `joint` welding `body1` and `body2` at `anchor1`/`anchor2`. Returns a status code.
+- `physics3d.add_joint_hinge(joint: Entity, body1: Entity, body2: Entity, anchor1: Vec3, anchor2: Vec3, axis: Vec3) -> int`
+  Attach or replace a revolute (hinge) Joint3D on `joint` rotating around `axis` (non-zero Vec3). Returns a status code.
+- `physics3d.add_joint_rope(joint: Entity, body1: Entity, body2: Entity, anchor1: Vec3, anchor2: Vec3, max_length: float) -> int`
+  Attach or replace a rope Joint3D on `joint` keeping anchors within `max_length` (> 0). Returns a status code.
+- `physics3d.add_joint_slider(joint: Entity, body1: Entity, body2: Entity, anchor1: Vec3, anchor2: Vec3, axis: Vec3) -> int`
+  Attach or replace a prismatic (slider) Joint3D on `joint` sliding along `axis` (non-zero Vec3). Returns a status code.
+- `physics3d.add_joint_spring(joint: Entity, body1: Entity, body2: Entity, anchor1: Vec3, anchor2: Vec3, rest_length: float, stiffness: float, damping: float) -> int`
+  Attach or replace a spring Joint3D on `joint` with `rest_length`, `stiffness`, and `damping` (>= 0). Returns a status code.
 - `physics3d.angular_velocity(entity: Entity) -> Vec3`
   Read the angular velocity (Vec3, rad/s) of `entity`'s rigid body as of the last sync/step. Returns (0, 0, 0) if missing, stale, limited, or unavailable.
 - `physics3d.cast_ball(origin: Vec3, radius: float, direction: Vec3, max_distance: float, exclude: Entity) -> RayHit`
@@ -60,6 +72,8 @@ import physics3d
   Remove the script-driven character controller (and its kinematic body and capsule collider) from `entity`. Returns a status code.
 - `physics3d.remove_collider(entity: Entity) -> int`
   Remove Collider3D from `entity`. Returns a status code.
+- `physics3d.remove_joint(joint: Entity) -> int`
+  Remove Joint3D from `joint`. Returns a status code.
 - `physics3d.set_angular_velocity(entity: Entity, velocity: Vec3) -> int`
   Set the angular velocity (Vec3, rad/s) of `entity`'s rigid body. Returns a status code.
 - `physics3d.set_ccd(entity: Entity, on: bool) -> int`
@@ -78,6 +92,16 @@ import physics3d
   Set collision group bitmasks (`memberships`, `filter`, each `0..=4294967295`) on `entity`'s collider. Returns a status code.
 - `physics3d.set_impact_events(entity: Entity, on: bool, min_strength: float) -> int`
   Enable or disable host-only `Impact` events for `entity`'s collider, with minimum impulse threshold `min_strength` (N*s, >= 0). Off by default. Returns a status code.
+- `physics3d.set_joint_break_force(joint: Entity, force: float) -> int`
+  Set positive break force threshold (N or N*m) on `joint`. Returns a status code.
+- `physics3d.set_joint_break_impulse(joint: Entity, impulse: float) -> int`
+  Set positive break impulse threshold (N*s or N*m*s) on `joint`. Returns a status code.
+- `physics3d.set_joint_contacts(joint: Entity, on: bool) -> int`
+  Enable or disable contacts between the two bodies connected by `joint`. Returns a status code.
+- `physics3d.set_joint_limits(joint: Entity, min: float, max: float) -> int`
+  Set limits `[min, max]` (radians for hinge, metres for slider; `min <= max`) on `joint`. Returns a status code.
+- `physics3d.set_joint_motor(joint: Entity, mode: str, target: float, stiffness: float, damping: float, max_force: float) -> int`
+  Configure motor on a hinge or slider `joint`. `mode` is `velocity`, `position`, or `off`. Returns a status code.
 - `physics3d.set_mass(entity: Entity, mass: float) -> int`
   Set explicit positive `mass` (kg) on `entity`'s collider. Returns a status code.
 - `physics3d.set_material(entity: Entity, friction: float, restitution: float) -> int`
@@ -108,6 +132,10 @@ Broadcast when two solid colliders stop touching, including removal (host-only).
 Event `physics3d.impact`, payload `Impact`
 
 Broadcast when an opted-in solid collision exceeds its impulse threshold (host-only). Normal points from `a` toward `b`.
+
+Event `physics3d.joint_broken`, payload `JointBroken`
+
+Broadcast when a joint breaks from exceeding its break force or impulse (host-only).
 
 Event `physics3d.sensor_entered`, payload `SensorEntered`
 

@@ -242,6 +242,10 @@ pub(crate) fn pump(scripts: &Physics3DScripts, cx: &mut Ctx<'_>) {
     g.characters = characters;
 }
 
+pub(super) fn mark_structural_pub(world: &mut World, dirty_sync: &mut bool, mid_synced: &mut bool) {
+    mark_structural(world, dirty_sync, mid_synced);
+}
+
 fn mark_structural(world: &mut World, dirty_sync: &mut bool, mid_synced: &mut bool) {
     if *mid_synced {
         // Bump the change tick after a mid-pump sync so a remove+add of the same component keeps
@@ -447,6 +451,9 @@ fn apply_one(
         }
         Op::Force(op) => {
             super::forces::apply_force_op(world, &mut physics, dirty_sync, mid_synced, op);
+        }
+        Op::Joint(jop) => {
+            super::joints::apply_joint_op(world, dirty_sync, mid_synced, *jop);
         }
     }
 }

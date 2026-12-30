@@ -7,6 +7,7 @@ use crate::components::{Collider3D, RigidBody3D};
 use crate::contacts::Impact3D;
 use crate::events::{CollisionEvent3D, SensorEvent3D};
 use crate::forces::ConstantForce3D;
+use crate::joint_components::{Joint3D, JointBroken3D};
 use crate::sync::sync_world_system;
 use crate::world::{Physics3D, Physics3DConfig};
 use crate::writeback::write_back_transforms;
@@ -72,10 +73,12 @@ impl Plugin for Physics3DPlugin {
         let _ = engine.register::<RigidBody3D>();
         let _ = engine.register::<Collider3D>();
         let _ = engine.register::<ConstantForce3D>();
+        let _ = engine.register::<Joint3D>();
         engine.track_changes::<Parent>();
         engine.add_event::<CollisionEvent3D>();
         engine.add_event::<SensorEvent3D>();
         engine.add_event::<Impact3D>();
+        engine.add_event::<JointBroken3D>();
         engine.insert_resource(Physics3D::new(self.config));
 
         let scripts = crate::scripting::register(engine);
@@ -126,14 +129,16 @@ impl Plugin for Physics3DPlugin {
                     let (collisions, sensors) = physics.step_raw(dt);
                     let impacts = if physics.last_impact_events().is_empty() { Vec::new() } else { physics.last_impact_events().to_vec() };
                     write_back_transforms(physics, cx.world);
-                    Some((collisions, sensors, impacts))
+                    let broken = physics.finalize_broken_joints(cx.world);
+                    Some((collisions, sensors, impacts, broken))
                 } else {
                     None
                 };
-                if let Some((collisions, sensors, impacts)) = emitted {
+                if let Some((collisions, sensors, impacts, broken)) = emitted {
                     if emit_script_events {
                         crate::scripting::emit_step_events(cx, &collisions, &sensors);
                         crate::scripting::emit_impact_events(cx, &impacts);
+                        crate::scripting::emit_joint_broken_events(cx, &broken);
                     }
                     if !collisions.is_empty() {
                         cx.send_batch_now(collisions);
@@ -143,6 +148,9 @@ impl Plugin for Physics3DPlugin {
                     }
                     if !impacts.is_empty() {
                         cx.send_batch_now(impacts);
+                    }
+                    if !broken.is_empty() {
+                        cx.send_batch_now(broken);
                     }
                 }
             })

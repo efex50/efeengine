@@ -177,6 +177,58 @@ func frame(dt: float):
             print("exited")
 ```
 
+## Joints
+
+Attach a joint to its own entity (no `Transform3D` needed) or to one of the two bodies:
+
+- `add_joint_fixed(joint, body1, body2, anchor1, anchor2)`
+- `add_joint_ball(joint, body1, body2, anchor1, anchor2)`
+- `add_joint_hinge(joint, body1, body2, anchor1, anchor2, axis)`
+- `add_joint_slider(joint, body1, body2, anchor1, anchor2, axis)`
+- `add_joint_rope(joint, body1, body2, anchor1, anchor2, max_length)`
+- `add_joint_spring(joint, body1, body2, anchor1, anchor2, rest_length, stiffness, damping)`
+- `remove_joint(joint)`
+- `set_joint_limits(joint, min, max)` (radians for hinge, metres for slider)
+- `set_joint_motor(joint, mode, target, stiffness, damping, max_force)` where `mode` is
+  `"velocity"`, `"position"` or `"off"`
+- `set_joint_contacts(joint, on)`
+- `set_joint_break_force(joint, force)` and `set_joint_break_impulse(joint, impulse)`
+
+Calls compose in order in one frame. When a joint exceeds its break threshold it is removed and the
+host-only event `JointBroken` (`entity`, `body1`, `body2`, `impulse`, `force`) is broadcast.
+Sending `JointBroken` from a script traps.
+
+```buke script
+from engine import world, events, Transform3D
+import physics3d
+from physics3d import JointBroken
+
+var door: Entity
+var hinge: Entity
+
+func init():
+    var post := world.spawn()
+    world.insert(post, Transform3D(position = Vec3(0.0, 0.0, 0.0), rotation = Vec4(0.0, 0.0, 0.0, 1.0), scale = Vec3(1.0, 1.0, 1.0)))
+    physics3d.add_body(post, "fixed")
+    physics3d.add_box(post, Vec3(0.1, 1.0, 0.1))
+
+    door = world.spawn()
+    world.insert(door, Transform3D(position = Vec3(0.5, 0.0, 0.0), rotation = Vec4(0.0, 0.0, 0.0, 1.0), scale = Vec3(1.0, 1.0, 1.0)))
+    physics3d.add_body(door, "dynamic")
+    physics3d.add_box(door, Vec3(0.5, 1.0, 0.05))
+
+    hinge = world.spawn()
+    physics3d.add_joint_hinge(hinge, post, door, Vec3(0.0, 0.0, 0.0), Vec3(-0.5, 0.0, 0.0), Vec3(0.0, 1.0, 0.0))
+    physics3d.set_joint_contacts(hinge, false)
+    physics3d.set_joint_limits(hinge, 0.0, 1.57)
+    physics3d.set_joint_motor(hinge, "velocity", 2.0, 0.0, 10.0, 100.0)
+
+func frame(dt: float):
+    for ev in events.read(JointBroken):
+        if ev.entity == hinge:
+            print("hinge broke")
+```
+
 ## Status codes and mod limits
 
 - `0` ok, `1` bad/stale entity, `3` limit (mod cap: 1024 queued ops and 1024 queries per frame),

@@ -14,9 +14,10 @@ Opt-in 3D physics plugin for `efeengine` built on `rapier3d` `0.36.1`.
 | [error](error.md) | `Physics3DError` |
 | [events](events.md) | `CollisionEvent3D`, `SensorEvent3D` |
 | [forces](forces.md) | `ConstantForce3D`, `ExplosionHit3D`, `ForceSpace3D` |
+| [joint_components](joint_components.md) | `Joint3D`, `JointBroken3D`, `JointKind3D`, `JointLimits3D`, `JointMotor3D` |
 | [plugin](plugin.md) | `CHARACTER_STEP_SYSTEM`, `FORCE_FIXED_BEGIN_SYSTEM`, `FORCE_UPDATE_BEGIN_SYSTEM`, `Physics3DPlugin`, `SCRIPT_BEGIN_SYSTEM`, `SCRIPT_END_SYSTEM`, `SCRIPT_PUMP_SYSTEM`, `STEP_SYSTEM`, `SYNC_SYSTEM` |
 | [query](query.md) | `PointProjection3D`, `QueryFilter3D`, `RayHit3D`, `ShapeCastHit3D` |
-| [scripting](scripting.md) | `BUKE_VEC3_STRUCT`, `COLLISION_STARTED_STRUCT`, `COLLISION_STOPPED_STRUCT`, `EV_COLLISION_STARTED`, `EV_COLLISION_STOPPED`, `EV_IMPACT`, `EV_SENSOR_ENTERED`, `EV_SENSOR_EXITED`, `IMPACT_STRUCT`, `MAX_MOD_OPS_PER_FRAME`, `MAX_MOD_QUERIES_PER_FRAME`, `MAX_OVERLAP_RESULTS`, `NS`, `OWNER`, `Physics3DScripts`, `RAY_HIT_STRUCT`, `SENSOR_ENTERED_STRUCT`, `SENSOR_EXITED_STRUCT`, `STATUS_BAD_ARG`, `STATUS_BAD_ENTITY`, `STATUS_DENIED`, `STATUS_LIMIT`, `STATUS_NOT_GROUNDED`, `STATUS_OK`, `STATUS_UNAVAILABLE`, `Violation` |
+| [scripting](scripting.md) | `BUKE_VEC3_STRUCT`, `COLLISION_STARTED_STRUCT`, `COLLISION_STOPPED_STRUCT`, `EV_COLLISION_STARTED`, `EV_COLLISION_STOPPED`, `EV_IMPACT`, `EV_JOINT_BROKEN`, `EV_SENSOR_ENTERED`, `EV_SENSOR_EXITED`, `IMPACT_STRUCT`, `JOINT_BROKEN_STRUCT`, `MAX_MOD_OPS_PER_FRAME`, `MAX_MOD_QUERIES_PER_FRAME`, `MAX_OVERLAP_RESULTS`, `NS`, `OWNER`, `Physics3DScripts`, `RAY_HIT_STRUCT`, `SENSOR_ENTERED_STRUCT`, `SENSOR_EXITED_STRUCT`, `STATUS_BAD_ARG`, `STATUS_BAD_ENTITY`, `STATUS_DENIED`, `STATUS_LIMIT`, `STATUS_NOT_GROUNDED`, `STATUS_OK`, `STATUS_UNAVAILABLE`, `Violation` |
 | [world](world.md) | `Physics3D`, `Physics3DConfig` |
 
 Re-exported from other crates:

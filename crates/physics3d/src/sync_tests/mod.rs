@@ -2,6 +2,7 @@
 //! long-lived `Physics3D` against a fresh `Physics3D` synced once from the same `World`.
 
 mod fuzz;
+mod joints_fuzz;
 mod regressions;
 
 use efeengine_core::prelude::*;

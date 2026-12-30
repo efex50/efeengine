@@ -135,6 +135,58 @@ fn main() {
 }
 ```
 
+## Joints
+
+Attach a `Joint3D` component to its own entity (no `Transform3D` needed) or to one of the two
+connected bodies. It syncs like bodies and colliders: you may spawn it before its bodies, change
+motor targets or limits without recreating it, or remove either side. If `body1` or `body2` is a
+compound child collider entity, it resolves to that collider's owning body and transforms the local
+anchor and axis/rotation into the body's space (including the body's world scale).
+
+| Constructor | Motion allowed |
+|---|---|
+| `Joint3D::fixed(a, b)` | none (welded rigidly; set frames with `with_local_rotations`) |
+| `Joint3D::spherical(a, b)` | free rotation around the anchors (ball-and-socket) |
+| `Joint3D::revolute(a, b, axis)` | rotation around `axis` (hinge; supports limits and motor) |
+| `Joint3D::prismatic(a, b, axis)` | sliding along `axis` (slider; supports limits and motor) |
+| `Joint3D::rope(a, b, max_length)` | anchor distance stays `<= max_length` (`> 0`) |
+| `Joint3D::spring(a, b, rest_length, stiffness, damping)` | force-based spring-damper pulling toward `rest_length` |
+
+Builders: `with_local_anchors(a1, a2)`, `with_local_anchor1`, `with_local_anchor2`,
+`with_local_rotations`, `with_axes(a1, a2)`, `with_limits(min, max)` (radians for revolute, metres
+for prismatic), `with_motor(JointMotor3D::velocity(target, strength))` or
+`JointMotor3D::position(target, stiffness, damping)` (with optional `.with_max_force(max)`),
+`with_contacts_enabled(bool)` (defaults to `true`), `with_break_force(f)` and
+`with_break_impulse(j)`.
+
+When a joint exceeds its break threshold, the plugin removes it and sends `JointBroken3D`
+(`entity`, `body1`, `body2`, `impulse`, `force`). Because Rapier `0.36.1` retains only the last
+internal solver substep, `impulse` is scaled by `num_solver_iterations` and `force = impulse / dt`
+(exact for steady loads; single-frame spikes may need `num_solver_iterations = 1`). On
+`FixedUpdate` readers use `Physics3D::last_broken_joint_events()`. Joints inserted directly via
+`impulse_joints_mut()` are never touched by sync.
+
+```rust
+use efeengine_core::prelude::*;
+use efeengine_physics3d::{Collider3D, Joint3D, Physics3DPlugin, RigidBody3D};
+
+fn main() {
+    let mut engine = Engine::with_config(EngineConfig::headless()).expect("engine");
+    engine.add_plugin(Physics3DPlugin::new()).expect("physics3d");
+    let hook = engine.world_mut().spawn((Transform3D::from_position(vec3(0.0, 5.0, 0.0)), RigidBody3D::fixed()));
+    let weight = engine.world_mut().spawn((
+        Transform3D::from_position(vec3(0.0, 3.0, 0.0)),
+        RigidBody3D::dynamic(),
+        Collider3D::ball(0.3),
+    ));
+    // Pin a point 2 m above the weight's centre to the hook.
+    engine.world_mut().spawn((Joint3D::spherical(hook, weight).with_local_anchor2(vec3(0.0, 2.0, 0.0)),));
+    engine.run_frames(120, 1.0 / 60.0);
+    let y = engine.world().get::<&Transform3D>(weight).expect("alive").position[1];
+    assert!((y - 3.0).abs() < 0.1, "hangs on the joint, y = {y}");
+}
+```
+
 ## Moving things
 
 Everything that acts on a body is a method of the `Physics3D` resource
@@ -384,50 +436,21 @@ collider wireframes).
 
 ## Raw Rapier
 
-What the engine does not wrap (joints, custom solver hooks or direct Rapier calls) is reachable
-through `body_handle`, `collider_handle`, `bodies_mut`, `colliders_mut`, `impulse_joints_mut`,
-`multibody_joints_mut`, `narrow_phase` and `integration_parameters_mut`. The `rapier3d` crate is
-re-exported; its vectors are its own type, not the engine's `Vec3`. A handle exists only after the
-entity has been taken in (the next `PreUpdate` or fixed step).
+What the engine does not wrap (multibody joints, custom solver hooks, direct Rapier calls) is
+reachable through `body_handle`, `collider_handle`, `joint_handle`, `bodies_mut`, `colliders_mut`,
+`impulse_joints_mut`, `multibody_joints_mut`, `narrow_phase` and `integration_parameters_mut`. The
+`rapier3d` crate is re-exported; its vectors are its own type, not the engine's `Vec3`. A handle
+exists only after the entity has been taken in (the next `PreUpdate` or fixed step).
 
 ```rust
 use efeengine_core::prelude::*;
-use efeengine_physics3d::rapier3d::dynamics::SphericalJointBuilder;
-use efeengine_physics3d::rapier3d::math::Vector;
-use efeengine_physics3d::{Collider3D, Physics3D, Physics3DPlugin, RigidBody3D};
-
-struct Rope {
-    hook: Entity,
-    weight: Entity,
-    joined: bool,
-}
-
-fn join(cx: &mut Ctx<'_>) {
-    let Some(&Rope { hook, weight, joined: false }) = cx.resources.get::<Rope>().as_deref() else { return };
-    let Some(physics) = cx.resources.get_mut::<Physics3D>() else { return };
-    let (Some(a), Some(b)) = (physics.body_handle(hook), physics.body_handle(weight)) else { return };
-    // The joint sits 2 m above the weight's centre, at the hook.
-    let joint = SphericalJointBuilder::new().local_anchor2(Vector::new(0.0, 2.0, 0.0));
-    physics.impulse_joints_mut().insert(a, b, joint, true);
-    if let Some(rope) = cx.resources.get_mut::<Rope>() {
-        rope.joined = true;
-    }
-}
+use efeengine_physics3d::{Physics3D, Physics3DPlugin};
 
 fn main() {
     let mut engine = Engine::with_config(EngineConfig::headless()).expect("engine");
     engine.add_plugin(Physics3DPlugin::new()).expect("physics3d");
-    let hook = engine.world_mut().spawn((Transform3D::from_position(vec3(0.0, 5.0, 0.0)), RigidBody3D::fixed()));
-    let weight = engine.world_mut().spawn((
-        Transform3D::from_position(vec3(0.0, 3.0, 0.0)),
-        RigidBody3D::dynamic(),
-        Collider3D::ball(0.3),
-    ));
-    engine.insert_resource(Rope { hook, weight, joined: false });
-    engine.add_system(Stage::Update, join);
-    engine.run_frames(120, 1.0 / 60.0);
-    let y = engine.world().get::<&Transform3D>(weight).expect("alive").position[1];
-    assert!((y - 3.0).abs() < 0.1, "hangs on the joint, y = {y}");
+    // Raise Rapier's solver iteration count for very stiff stacks or chains.
+    engine.resources_mut().get_mut::<Physics3D>().expect("plugin").integration_parameters_mut().num_solver_iterations = 8;
 }
 ```
 

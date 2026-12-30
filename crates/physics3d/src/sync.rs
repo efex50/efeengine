@@ -105,6 +105,7 @@ fn body_runtime_eq(a: &RigidBody3D, b: &RigidBody3D) -> bool {
 
 fn remove_body_entity(physics: &mut Physics3D, e: Entity) {
     if let Some(rec) = physics.body_records.remove(&e) {
+        crate::sync_joints::invalidate_joints_for_body(physics, e, rec.handle);
         physics.quarantined_bodies.remove(&rec.handle);
         let attached = physics.bodies.get(rec.handle).map(|rb| rb.colliders().to_vec()).unwrap_or_default();
         physics.bodies.remove(
@@ -144,6 +145,9 @@ fn sync_world(physics: &mut Physics3D, world: &World) {
             rec.seen_gen = 0;
         }
         for rec in physics.collider_records.values_mut() {
+            rec.seen_gen = 0;
+        }
+        for rec in physics.joints.records.values_mut() {
             rec.seen_gen = 0;
         }
     }
@@ -285,8 +289,10 @@ fn sync_world(physics: &mut Physics3D, world: &World) {
 
     // 6. Sync level-triggered constant forces (after bodies are reconciled so handles are current).
     crate::world_forces::sync_constant_forces(physics, world, pass_gen);
+    // 7. Reconcile ECS `Joint3D` components (after bodies, colliders, and hierarchy are fresh).
+    crate::sync_joints::sync_joints(physics, world, pass_gen);
 
-    // 7. Drop stale warning latches for despawned entities, removed components, or departed ancestors.
+    // 8. Drop stale warning latches for despawned entities, removed components, or departed ancestors.
     physics.warnings.prune(pass_gen);
 }
 

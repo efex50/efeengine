@@ -28,6 +28,8 @@ mod error;
 mod events;
 mod forces;
 mod hierarchy;
+mod joint_components;
+mod joint_records;
 mod plugin;
 mod query;
 mod records;
@@ -35,6 +37,7 @@ pub mod scripting;
 mod shapes;
 mod sync;
 mod sync_colliders;
+mod sync_joints;
 #[cfg(test)]
 mod sync_tests;
 mod warnings;
@@ -51,6 +54,7 @@ pub use debug_draw::{DebugLine3D, DebugRenderFlags3D};
 pub use error::Physics3DError;
 pub use events::{CollisionEvent3D, SensorEvent3D};
 pub use forces::{ConstantForce3D, ExplosionHit3D, ForceSpace3D};
+pub use joint_components::{Joint3D, JointBroken3D, JointKind3D, JointLimits3D, JointMotor3D};
 pub use plugin::{
     CHARACTER_STEP_SYSTEM, FORCE_FIXED_BEGIN_SYSTEM, FORCE_UPDATE_BEGIN_SYSTEM, Physics3DPlugin, SCRIPT_BEGIN_SYSTEM, SCRIPT_END_SYSTEM,
     SCRIPT_PUMP_SYSTEM, STEP_SYSTEM, SYNC_SYSTEM,

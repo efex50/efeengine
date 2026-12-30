@@ -19,6 +19,7 @@ use crate::error::Physics3DError;
 use crate::events::{ColliderEntityMap, CollisionEvent3D, EventCollector, SensorEvent3D};
 use crate::forces::ForceState;
 use crate::hierarchy::LocalHierarchy;
+use crate::joint_records::JointState;
 use crate::query::{
     PointProjection3D, QueryFilter3D, RayHit3D, ShapeCastHit3D, cast_ray, cast_ray_all, cast_shape, intersect_point, intersect_shape,
     project_point, with_query_pipeline,
@@ -86,6 +87,7 @@ pub struct Physics3D {
     pub(crate) hier: LocalHierarchy,
     /// Reusable per-pass scratch buffers (kept between passes to avoid allocations).
     pub(crate) scratch: SyncScratch,
+    pub(crate) joints: JointState,
     #[cfg(feature = "debug-draw")]
     pub(crate) debug_pipeline: rapier3d::pipeline::DebugRenderPipeline,
 }
@@ -133,6 +135,7 @@ impl Physics3D {
             quarantined_colliders: HashSet::new(),
             hier: LocalHierarchy::default(),
             scratch: SyncScratch::default(),
+            joints: JointState::default(),
             #[cfg(feature = "debug-draw")]
             debug_pipeline: rapier3d::pipeline::DebugRenderPipeline::default(),
         }
@@ -208,6 +211,7 @@ impl Physics3D {
         self.last_collisions.clear();
         self.last_sensors.clear();
         self.impacts.last_impacts.clear();
+        self.joints.last_broken.clear();
     }
 
     /// Advance the Rapier simulation by `dt` seconds without running ECS sync.
@@ -249,6 +253,7 @@ impl Physics3D {
         );
         let (collisions, sensors, impacts) = collector.into_events();
         self.restore_forces_after_step();
+        self.check_broken_joints(dt);
         if !self.pipeline.quarantine().is_empty() {
             for &h in self.pipeline.quarantine().bodies() {
                 if self.quarantined_bodies.insert(h) {

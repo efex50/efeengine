@@ -17,6 +17,8 @@ pub(crate) enum WarnKind {
     ColliderPose,
     WritebackPose,
     ConstantForce,
+    Joint,
+    JointBodies,
 }
 
 /// Latched "already warned" flags stamped with the sync generation in which they were last active.
@@ -31,6 +33,13 @@ impl PhysicsWarnings {
     pub(crate) fn warn_once(&mut self, entity: Entity, kind: WarnKind, msg: &str, pass_gen: u64) {
         if self.active.insert((entity, kind), pass_gen).is_none() {
             global_warn(msg);
+        }
+    }
+
+    /// Refresh the generation stamp for an already-latched `(entity, kind)` warning.
+    pub(crate) fn refresh(&mut self, entity: Entity, kind: WarnKind, pass_gen: u64) {
+        if let Some(stamp) = self.active.get_mut(&(entity, kind)) {
+            *stamp = pass_gen;
         }
     }
 
