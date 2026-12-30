@@ -19,6 +19,7 @@ fn safe_normalize(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
 
 // Radiance leaving towards the eye, before exposure. The directional light in slot `shadowed` is
 // scaled by `visibility`; up to four point lights in `point_slots` are scaled by `point_vis`.
+// When `use_ibl` is true, `ibl` replaces the flat sky-average reflection term.
 fn lighting(
     base: vec3<f32>,
     metallic: f32,
@@ -29,6 +30,8 @@ fn lighting(
     visibility: f32,
     point_slots: vec4<u32>,
     point_vis: vec4<f32>,
+    use_ibl: bool,
+    ibl: vec3<f32>,
 ) -> vec3<f32> {
     let v = safe_normalize(view.eye_exposure.xyz - world, n);
     let n_v = max(dot(n, v), 1e-4);
@@ -36,10 +39,15 @@ fn lighting(
     let alpha2 = alpha * alpha;
     let f0 = mix(vec3<f32>(DIELECTRIC_F0), base, metallic);
     let diffuse = base * (1.0 - metallic);
-    // Metals have no diffuse term: they reflect the sky's mean colour, or the ambient radiance
-    // where there is no sky.
-    let surroundings = select(view.ambient.rgb, view.sky.rgb, view.sky.w > 0.5);
-    var color = view.ambient.rgb * diffuse + surroundings * f0 * metallic;
+    var color = view.ambient.rgb * diffuse;
+    if (use_ibl) {
+        color += ibl;
+    } else {
+        // Metals have no diffuse term: they reflect the sky's mean colour, or the ambient radiance
+        // where there is no sky.
+        let surroundings = select(view.ambient.rgb, view.sky.rgb, view.sky.w > 0.5);
+        color += surroundings * f0 * metallic;
+    }
 
     let count = min(view.counts.x, 16u);
     for (var i = 0u; i < count; i += 1u) {

@@ -3,6 +3,8 @@
 
 use std::mem::offset_of;
 
+#[cfg(feature = "pbr")]
+use efeengine_render3d::contract::EnvGpu;
 #[cfg(feature = "sky")]
 use efeengine_render3d::contract::SkyGpu;
 #[cfg(feature = "shadows")]
@@ -121,12 +123,18 @@ fn entry_points_and_bindings_match_features() {
     assert!(has_binding(&forward, 1, 2));
 
     assert_eq!(has_entry(&forward, "fs_pbr"), cfg!(feature = "pbr"));
+    assert_eq!(has_entry(&forward, "fs_pbr_env"), cfg!(feature = "pbr") && !cfg!(feature = "shadows"));
     for binding in 3..=6 {
         assert_eq!(has_binding(&forward, 1, binding), cfg!(feature = "pbr"), "material binding {binding}");
+    }
+    for binding in 4..=7 {
+        assert_eq!(has_binding(&forward, 2, binding), cfg!(feature = "pbr"), "env binding {binding}");
     }
     if !cfg!(feature = "pbr") {
         assert!(!shaders::FORWARD.contains("pbr_neutral"));
         assert!(!shaders::FORWARD.contains("fn lighting("));
+        assert!(!shaders::FORWARD.contains("ibl_lighting"));
+        assert!(!shaders::FORWARD.contains("struct Env"));
     }
 
     assert_eq!(has_entry(&forward, "fs_pbr_shadowed"), cfg!(feature = "shadows"));
@@ -147,6 +155,23 @@ fn entry_points_and_bindings_match_features() {
         assert!(!shaders::FORWARD.contains("joint_blend"));
         assert!(!shaders::FORWARD.contains("struct SkinIn"));
     }
+}
+
+#[cfg(feature = "pbr")]
+#[test]
+fn env_struct_matches() {
+    assert_eq!(size_of::<EnvGpu>(), 192);
+    expect(
+        &module(),
+        "Env",
+        size_of::<EnvGpu>(),
+        &[
+            ("params", offset_of!(EnvGpu, params)),
+            ("sky", offset_of!(EnvGpu, sky)),
+            ("ground", offset_of!(EnvGpu, ground)),
+            ("sh", offset_of!(EnvGpu, sh)),
+        ],
+    );
 }
 
 #[cfg(feature = "shadows")]

@@ -5,11 +5,11 @@ use std::collections::HashMap;
 
 use efeengine_core::wgpu;
 
-#[cfg(feature = "pbr")]
-use crate::contract::Shading;
 #[cfg(feature = "shadows")]
 use crate::contract::{AlphaMode, CasterGpu, ShadowGpu};
 use crate::contract::{CullMode, InstanceGpu, MaterialGpu, PassKind, PipelineKey, Vertex, VertexKind, ViewGpu};
+#[cfg(feature = "pbr")]
+use crate::contract::{EnvGpu, Shading};
 #[cfg(feature = "skinning")]
 use crate::contract::{JointGpu, MAX_JOINTS, SkinVertex};
 
@@ -46,12 +46,12 @@ pub(super) struct Pipelines {
     /// Group 0 of the shadow pass: one [`CasterGpu`] at a dynamic offset.
     #[cfg(feature = "shadows")]
     pub(super) caster_layout: wgpu::BindGroupLayout,
-    /// Group 2 of the forward pass: bindings 0..=3 (shadow uniform, dir map, comparison sampler,
-    /// point map). Bindings 4..=7 are reserved for environment lighting.
-    #[cfg(feature = "shadows")]
+    /// Group 2 of the forward pass: bindings `0..=3` (shadows, when `shadows` is enabled) and
+    /// bindings `4..=7` (environment lighting, when `pbr` is enabled).
+    #[cfg(feature = "pbr")]
     pub(super) receive_layout: wgpu::BindGroupLayout,
     plain: wgpu::PipelineLayout,
-    #[cfg(feature = "shadows")]
+    #[cfg(feature = "pbr")]
     receiving: wgpu::PipelineLayout,
     #[cfg(feature = "shadows")]
     casting: wgpu::PipelineLayout,
@@ -62,7 +62,7 @@ pub(super) struct Pipelines {
     pub(super) joints_layout: wgpu::BindGroupLayout,
     #[cfg(feature = "skinning")]
     skinned_plain: wgpu::PipelineLayout,
-    #[cfg(all(feature = "skinning", feature = "shadows"))]
+    #[cfg(all(feature = "skinning", feature = "pbr"))]
     skinned_receiving: wgpu::PipelineLayout,
     #[cfg(all(feature = "skinning", feature = "shadows"))]
     skinned_casting: wgpu::PipelineLayout,
@@ -182,11 +182,11 @@ impl Pipelines {
                 count: None,
             }],
         );
-        #[cfg(feature = "shadows")]
-        let receive_layout = group_layout(
-            device,
-            "render3d receive",
-            &[
+        #[cfg(feature = "pbr")]
+        let receive_layout = {
+            let mut receive_entries = Vec::with_capacity(8);
+            #[cfg(feature = "shadows")]
+            receive_entries.extend([
                 uniform_entry(0, wgpu::ShaderStages::FRAGMENT, size_of::<ShadowGpu>()),
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
@@ -214,8 +214,38 @@ impl Pipelines {
                     },
                     count: None,
                 },
-            ],
-        );
+            ]);
+            receive_entries.extend([
+                uniform_entry(4, wgpu::ShaderStages::FRAGMENT, size_of::<EnvGpu>()),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::Cube,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ]);
+            group_layout(device, "render3d receive", &receive_entries)
+        };
         #[cfg(feature = "skinning")]
         let joints_layout = group_layout(
             device,
@@ -241,7 +271,7 @@ impl Pipelines {
         };
         #[cfg(feature = "skinning")]
         let skinned_plain = skinned_layout(&view_layout, Some(&material_layout), None);
-        #[cfg(all(feature = "skinning", feature = "shadows"))]
+        #[cfg(all(feature = "skinning", feature = "pbr"))]
         let skinned_receiving = skinned_layout(&view_layout, Some(&material_layout), Some(&receive_layout));
         #[cfg(all(feature = "skinning", feature = "shadows"))]
         let skinned_casting = skinned_layout(&caster_layout, None, None);
@@ -252,7 +282,7 @@ impl Pipelines {
             #[cfg(feature = "shadows")]
             caster: module("render3d caster", CASTER_WGSL),
             plain: pipeline_layout(device, &[&view_layout, &material_layout]),
-            #[cfg(feature = "shadows")]
+            #[cfg(feature = "pbr")]
             receiving: pipeline_layout(device, &[&view_layout, &material_layout, &receive_layout]),
             #[cfg(feature = "shadows")]
             casting: pipeline_layout(device, &[&caster_layout]),
@@ -262,7 +292,7 @@ impl Pipelines {
             joints_layout,
             #[cfg(feature = "skinning")]
             skinned_plain,
-            #[cfg(all(feature = "skinning", feature = "shadows"))]
+            #[cfg(all(feature = "skinning", feature = "pbr"))]
             skinned_receiving,
             #[cfg(all(feature = "skinning", feature = "shadows"))]
             skinned_casting,
@@ -272,7 +302,7 @@ impl Pipelines {
             material_layout,
             #[cfg(feature = "shadows")]
             caster_layout,
-            #[cfg(feature = "shadows")]
+            #[cfg(feature = "pbr")]
             receive_layout,
             cache: HashMap::new(),
         }
@@ -302,7 +332,9 @@ impl Pipelines {
                     (Shading::Unlit, _) => (&self.forward, &self.plain, "vs_main", Some("fs_unlit")),
                     #[cfg(feature = "shadows")]
                     (Shading::Pbr, true) => (&self.forward, &self.receiving, "vs_main", Some("fs_pbr_shadowed")),
-                    (Shading::Pbr, _) => (&self.forward, &self.plain, "vs_main", Some("fs_pbr")),
+                    #[cfg(not(feature = "shadows"))]
+                    (Shading::Pbr, true) => (&self.forward, &self.receiving, "vs_main", Some("fs_pbr_env")),
+                    (Shading::Pbr, false) => (&self.forward, &self.plain, "vs_main", Some("fs_pbr")),
                 }
                 #[cfg(not(feature = "pbr"))]
                 (&self.forward, &self.plain, "vs_main", Some("fs_unlit"))
@@ -322,13 +354,13 @@ impl Pipelines {
         let (layout, vertex_entry) = if skinned {
             match pass {
                 PassKind::Color => {
-                    #[cfg(feature = "shadows")]
+                    #[cfg(feature = "pbr")]
                     if shading == Shading::Pbr && shadows {
                         (&self.skinned_receiving, "vs_skinned")
                     } else {
                         (&self.skinned_plain, "vs_skinned")
                     }
-                    #[cfg(not(feature = "shadows"))]
+                    #[cfg(not(feature = "pbr"))]
                     (&self.skinned_plain, "vs_skinned")
                 }
                 PassKind::Shadow => {

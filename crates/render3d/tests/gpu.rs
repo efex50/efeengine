@@ -15,6 +15,9 @@ mod custom;
 mod custom_materials;
 #[path = "gpu/harness.rs"]
 mod harness;
+#[cfg(feature = "pbr")]
+#[path = "gpu/ibl.rs"]
+mod ibl;
 #[path = "gpu/images.rs"]
 mod images;
 #[path = "gpu/resources.rs"]
@@ -114,6 +117,14 @@ gpu_tests!(
     sky::cube_maps_are_cached,
     #[cfg(all(feature = "sky", feature = "pbr"))]
     sky::metals_reflect_the_sky,
+    #[cfg(feature = "pbr")]
+    ibl::environment_off_matches_legacy_and_allocates_nothing,
+    #[cfg(feature = "pbr")]
+    ibl::hemisphere_ibl_matches_cpu_reference,
+    #[cfg(feature = "pbr")]
+    ibl::cubemap_ibl_faces_and_rotation_match_cpu_reference,
+    #[cfg(all(feature = "pbr", feature = "sky"))]
+    ibl::from_sky_revision_free_missing_and_budget_fallback,
     #[cfg(feature = "shader-registry")]
     custom::custom_identity_effect,
     #[cfg(feature = "shader-registry")]

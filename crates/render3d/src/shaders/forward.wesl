@@ -7,9 +7,11 @@ import efe::material::{base_sampler, base_texture, material, VertexIn, VertexOut
 @if(pbr)
 import efe::material::{mr_sampler, mr_texture, normal_sampler, normal_texture};
 @if(pbr)
-import package::lighting::{MIN_ROUGHNESS, NO_LIGHT, lighting, pbr_neutral, safe_normalize};
+import package::lighting::{DIELECTRIC_F0, MIN_ROUGHNESS, NO_LIGHT, lighting, pbr_neutral, safe_normalize};
 @if(!pbr && skinning)
 import package::lighting::safe_normalize;
+@if(pbr)
+import package::ibl::{env, ibl_lighting};
 @if(shadows)
 import package::receive::{light_visibility, point_light_visibility, shadow};
 @if(skinning)
@@ -95,6 +97,17 @@ fn sample_surface(in: VertexOut, front: bool) -> Surface {
 }
 
 @if(pbr)
+fn surface_ibl(s: Surface, world: vec3<f32>) -> vec3<f32> {
+    if (env.params.x <= 0.5) {
+        return vec3<f32>(0.0);
+    }
+    let v = safe_normalize(view.eye_exposure.xyz - world, s.normal);
+    let n_v = max(dot(s.normal, v), 1e-4);
+    let f0 = mix(vec3<f32>(DIELECTRIC_F0), s.base, s.metallic);
+    return ibl_lighting(s.base, s.metallic, s.roughness, s.normal, v, n_v, f0);
+}
+
+@if(pbr)
 fn shaded(
     s: Surface,
     world: vec3<f32>,
@@ -102,15 +115,25 @@ fn shaded(
     visibility: f32,
     point_slots: vec4<u32>,
     point_vis: vec4<f32>,
+    use_ibl: bool,
+    ibl: vec3<f32>,
 ) -> vec4<f32> {
-    let lit = lighting(s.base, s.metallic, s.roughness, s.normal, world, shadowed, visibility, point_slots, point_vis);
+    let lit = lighting(s.base, s.metallic, s.roughness, s.normal, world, shadowed, visibility, point_slots, point_vis, use_ibl, ibl);
     return vec4<f32>(pbr_neutral(lit * view.eye_exposure.w), 1.0);
 }
 
 @if(pbr)
 @fragment
 fn fs_pbr(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    return shaded(sample_surface(in, front), in.world, NO_LIGHT, 1.0, vec4<u32>(NO_LIGHT), vec4<f32>(1.0));
+    return shaded(sample_surface(in, front), in.world, NO_LIGHT, 1.0, vec4<u32>(NO_LIGHT), vec4<f32>(1.0), false, vec3<f32>(0.0));
+}
+
+@if(pbr && !shadows)
+@fragment
+fn fs_pbr_env(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let surface = sample_surface(in, front);
+    let ibl = surface_ibl(surface, in.world);
+    return shaded(surface, in.world, NO_LIGHT, 1.0, vec4<u32>(NO_LIGHT), vec4<f32>(1.0), env.params.x > 0.5, ibl);
 }
 
 @if(shadows)
@@ -140,7 +163,8 @@ fn fs_pbr_shadowed(in: VertexOut, @builtin(front_facing) front: bool) -> @locati
             point_vis.w = vis;
         }
     }
-    return shaded(surface, in.world, shadow.counts.x, visibility, point_slots, point_vis);
+    let ibl = surface_ibl(surface, in.world);
+    return shaded(surface, in.world, shadow.counts.x, visibility, point_slots, point_vis, env.params.x > 0.5, ibl);
 }
 
 @if(skinning)

@@ -15,7 +15,7 @@ The module graph is a DAG; an arrow means "imports".
 |---|---|---|---|
 | `components.rs` | `MaterialHandle`, `DirectionalLight`, `PointLight`, `ShadowLight`, `ShadowConfig`, `ShadowCaster`, `AnimationPlayer`, `BoneSocket` | - | contract |
 | `contract.rs` | CPU assets (`ModelAsset::node_names`), snapshot, GPU layouts, keys, prepared view, frame payload, limits, errors | components | contract |
-| `contract/environment.rs` | `ShadowSettings`, `Sky`, `CubemapHandle`, `Cubemap` (layouts, mean colour), cascade/point shadow (`CasterGpu`, `CascadeGpu`, `PointShadowGpu`, `ShadowGpu`) and sky uniforms | (part of contract) | contract |
+| `contract/environment.rs` | `ShadowSettings`, `Sky`, `EnvironmentLight`, `CubemapHandle`, `Cubemap` (layouts, equirectangular conversion, mean colour), cascade/point shadow (`CasterGpu`, `CascadeGpu`, `PointShadowGpu`, `ShadowGpu`), environment (`EnvGpu`, `BRDF_LUT_SIZE`, `ENV_PREFILTER_SIZE`, `ENV_PREFILTER_MIPS`, `ENV_PREFILTER_BYTES`) and sky uniforms | (part of contract) | contract |
 | `contract/animation.rs` | `Rig` (skins, clips), `BoneMask`, `AnimationLayer`, `AnimationLayers`, `SkinVertex`, `JointGpu`, `Poses`, `SkinData` (joint bounds) | (part of contract) | contract |
 | `contract/limits.rs` | `ImportLimits` | (part of contract) | contract |
 | `settings.rs` | `Render3DSettings`, `Render3DStatus`, `Diagnostics` | contract | contract |
@@ -28,7 +28,7 @@ The module graph is a DAG; an arrow means "imports".
 | `extract.rs` | `scene_extract` | assets, components, contract, prepare, settings | preparation and plugin |
 | `plugin/playback.rs` | the system that advances `AnimationPlayer` (with crossfade) and `AnimationLayers` | assets, components, contract, prepare | preparation and plugin |
 | `plugin/sockets.rs` | `render3d_sockets` (`order::TRANSFORM - 10`, follows `PreviousTransform3D` + `Time::alpha`), `query_joint_transform`, `query_joint_transform_by_name` | assets, components, contract, prepare | preparation and plugin |
-| `prepare/**` | `prepare_view`, `PrepareScratch`; `batches` (expand, sort, batch), `cull` (`Frustum`), `lights` (selection), `shadow` (the light's box), `pose` (`PoseBuilder`, `add_layered`, `evaluate_node_globals`, `clip_time`) | components, contract | preparation and plugin |
+| `prepare/**` | `prepare_view`, `PrepareScratch`; `batches` (expand, sort, batch), `cull` (`Frustum`), `lights` (selection), `shadow` (the light's box), `ibl` (CPU BRDF LUT, GGX cubemap prefiltering, L2 SH irradiance), `pose` (`PoseBuilder`, `add_layered`, `evaluate_node_globals`, `clip_time`) | components, contract | preparation and plugin |
 | `tests/prepare*.rs`, `tests/plugin*.rs` | | | preparation and plugin |
 | `gpu/**`, `shaders/**` | `ForwardRenderer`, caches, targets, custom shader pipelines (`gpu/custom.rs`), post-processing targets (`gpu/post.rs`), WGSL | contract, settings, prepare, shader | GPU |
 | `tests/gpu*.rs` | | | GPU |
@@ -156,14 +156,15 @@ colours and intensities linear.
 |---|---|
 | `gpu/mod.rs` | `ForwardRenderer`: `render` = `prepare_view` + the hidden `draw(gpu, target, clear_colour, scene, view)`; uploads, view uniform, instance buffer, status and stats |
 | `gpu/passes.rs` | Pass recording: directional cascade shadow atlas, point-light shadow atlas, forward + sky pass, optional post-processing passes, `clear` |
-| `gpu/pipelines.rs` | bind group layouts (Group 2 bindings `0..=3` for shadows; `4..=7` reserved for environment lighting) and the `PipelineKey` cache |
-| `gpu/cache.rs` | geometry, textures (by model, revision, image, sRGB or not), materials, samplers, fallbacks, budget |
+| `gpu/pipelines.rs` | bind group layouts (Group 2 bindings `0..=3` for shadows when `shadows` is enabled, `4..=7` for environment lighting when `pbr` is enabled) and the `PipelineKey` cache |
+| `gpu/cache.rs` | geometry, textures (by model, revision, image, sRGB or not), materials, samplers, sky cubemaps, prefiltered IBL cubemaps (`64x64`, 5 mips, `130_944` B), fallbacks, budget |
 | `gpu/targets.rs` | one `Depth32Float` attachment per window |
-| `gpu/shadow.rs` | directional cascade atlas, point-light cube-face atlas, dynamic `CasterGpu` buffer, lazy initialized 1x1 dummy depth view, comparison sampler, receiver group 2 bind group |
+| `gpu/shadow.rs` | directional cascade atlas, point-light cube-face atlas, dynamic `CasterGpu` buffer, lazy initialized 1x1 dummy depth view, comparison sampler, group 2 bindings `0..=3` resources |
+| `gpu/env.rs` | `EnvGpu` uniform buffer, shared linear/mipmap sampler, lazy split-sum `64x64` BRDF LUT, lazy 1x1 fallback textures, `FromSky` resolution, budget fallback to hemisphere average |
 | `gpu/sky.rs` | sky pipelines and uniform (cube textures are in the cache) |
 | `gpu/joints.rs` | the palette buffer and its bind group |
 | `build.rs` | compiles `src/shaders/*.wesl` into `OUT_DIR/*.wgsl` via `efeengine-shader-build` for the active Cargo features |
-| `shaders/forward.wesl`, `lighting.wesl`, `receive.wesl`, `skin.wesl` | WESL modules compiled to `forward.wgsl` with `@if` for `pbr`, `shadows`, `skinning` |
+| `shaders/forward.wesl`, `lighting.wesl`, `receive.wesl`, `ibl.wesl`, `skin.wesl` | WESL modules compiled to `forward.wgsl` with `@if` for `pbr`, `shadows`, `skinning` (`fs_pbr_shadowed` binds Group 2 `0..=7`; `fs_pbr_env` binds `4..=7` when `pbr && !shadows`; `fs_pbr` omits Group 2) |
 | `shaders/caster.wesl`, `shaders/sky.wesl`, `shaders/fullscreen.wesl` | shadow caster (gated on `shadows`), sky (gated on `sky`), and fullscreen vertex shader |
 
 - **Cargo features:** `default = ["pbr", "shadows", "skinning", "sky"]`; `shadows` enables `pbr`. `shader-registry = ["dep:naga"]` and `shader-mods = ["shader-registry"]` are reserved here for the registry and mod bridge. Disabling a feature strips its WGSL declarations and skips its layouts, pipelines, and uploads (missing `pbr` falls back to unlit; missing `shadows` and `sky` disable those passes; missing `skinning` skips skinned draws with a diagnostic).
@@ -296,8 +297,9 @@ compares with a CPU version of the lighting; a backend without an adapter is ski
 `EFE_RENDER3D_OUT=<dir>` keeps images. Software GL and Vulkan:
 `LIBGL_ALWAYS_SOFTWARE=1 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`. Frame time
 of 10,000 cubes: `cargo test --release -p efeengine-render3d --test gpu ten_thousand -- --ignored
---nocapture`. `gpu/shadows.rs` and `gpu/sky.rs` go through `prepare_view` (`gpu/rig.rs`) and
-compare with rays cast on the CPU; `tests/sky.rs` covers cube map layouts and their store.
+--nocapture`. `gpu/shadows.rs`, `gpu/sky.rs` and `gpu/ibl.rs` go through `prepare_view` (`gpu/rig.rs`) and
+compare with independent CPU calculations; `tests/sky.rs` covers cube map layouts,
+equirectangular conversion, BRDF LUT, SH irradiance, prefiltering and their store.
 `animation.rs` (poses against skinning by hand in `common/skin.rs`, batching, bounds, playback),
 `import_rig.rs` (skins and clips: accepted, refused, truncated, mutated) and `gpu/skin.rs`
 (silhouettes, lit normals, shadows). `external_file` draws a file from elsewhere:

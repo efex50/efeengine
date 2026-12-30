@@ -33,9 +33,9 @@ pub mod shader;
 pub use assets::{AssetState, Assets3D};
 pub use components::{AnimationPlayer, BoneSocket, DirectionalLight, MaterialHandle, PointLight, ShadowCaster, ShadowConfig, ShadowLight};
 pub use contract::{
-    AnimationLayer, AnimationLayers, AssetError, BoneMask, Clip, Cubemap, CubemapHandle, FrameSettings, ImportError, ImportLimits,
-    ImportWarning, ImportedModel, MAX_ANIM_LAYERS, MAX_CASCADES, MAX_MASK_NODES, MAX_SHADOW_POINT_LIGHTS, MaterialAsset, ModelAsset,
-    ShadowSettings, Sky,
+    AnimationLayer, AnimationLayers, AssetError, BoneMask, Clip, Cubemap, CubemapHandle, EnvironmentLight, FrameSettings, ImportError,
+    ImportLimits, ImportWarning, ImportedModel, MAX_ANIM_LAYERS, MAX_CASCADES, MAX_MASK_NODES, MAX_SHADOW_POINT_LIGHTS, MaterialAsset,
+    ModelAsset, ShadowSettings, Sky,
 };
 pub use gpu::ForwardRenderer;
 pub use import::{generate_tangents, import_glb};

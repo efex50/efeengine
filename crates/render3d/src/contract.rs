@@ -28,9 +28,12 @@ pub use animation::{
 };
 mod environment;
 pub use environment::{
-    CASTER_ALIGN, CascadeGpu, CasterGpu, Cubemap, CubemapHandle, MAX_CASCADES, MAX_CASTER_SLOTS, MAX_SHADOW_POINT_LIGHTS, NO_LIGHT,
-    PointShadowGpu, PreparedShadow, PublishedCubemap, ShadowGpu, ShadowSettings, Sky, SkyGpu,
+    BRDF_LUT_SIZE, CASTER_ALIGN, CascadeGpu, CasterGpu, Cubemap, CubemapHandle, ENV_PREFILTER_BYTES, ENV_PREFILTER_MIPS,
+    ENV_PREFILTER_SIZE, EnvGpu, EnvironmentLight, MAX_CASCADES, MAX_CASTER_SLOTS, MAX_SHADOW_POINT_LIGHTS, NO_LIGHT, PointShadowGpu,
+    PreparedShadow, PublishedCubemap, ShadowGpu, ShadowSettings, Sky, SkyGpu,
 };
+#[cfg(feature = "pbr")]
+pub(crate) use environment::{face_direction, linear_to_srgb_u8, srgb_to_linear_lut};
 mod limits;
 pub use limits::ImportLimits;
 
@@ -332,7 +335,7 @@ pub struct PipelineKey {
     pub cull: CullMode,
     pub mirrored: bool,
     pub vertex: VertexKind,
-    /// The surface receives the shadow map (group 2).
+    /// The surface uses group 2 (shadow receiving and/or environment lighting).
     pub shadows: bool,
 }
 
@@ -434,6 +437,8 @@ pub struct FrameSettings {
     pub max_gpu_bytes: u64,
     pub shadows: ShadowSettings,
     pub sky: Sky,
+    /// Opt-in image-based lighting for PBR materials (defaults to [`EnvironmentLight::Off`]).
+    pub environment: EnvironmentLight,
 }
 
 impl Default for FrameSettings {
@@ -445,6 +450,7 @@ impl Default for FrameSettings {
             max_gpu_bytes: 512 << 20,
             shadows: ShadowSettings::default(),
             sky: Sky::None,
+            environment: EnvironmentLight::Off,
         }
     }
 }
