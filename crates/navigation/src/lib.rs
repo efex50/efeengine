@@ -20,6 +20,7 @@
 // A panic takes the game down: handle the case, or `expect` with the invariant named.
 #![cfg_attr(not(test), deny(clippy::unwrap_used))]
 
+pub mod bake;
 pub mod config;
 pub mod debug;
 pub mod error;
@@ -33,6 +34,13 @@ pub mod runtime;
 pub mod scripting;
 pub mod units;
 
+pub use bake::{
+    ALGORITHM_REVISION, Aabb2Q, BakeBackend, BakeBudget, BakeConfig, BakeDiagnostic, BakeError, BakeInput, BakeJob, BakeKernel, BakeLimits,
+    BakeProgress, BakeRequest, BakeSchedulerConfig, BakeStage, BakeStats, BakeTarget, BakedMap, BuildStatus, INPUT_HASH_DOMAIN,
+    InputHasher, NavBuilds, NormalizedLink, NormalizedPolygon, NormalizedRing, NormalizedTopDown, NormalizedZone, Polygon2, RingKind,
+    SpatialBuildJob, TileCoord, TopDownBakeConfig, TopDownInput, TopDownInputError, TopDownJob, TopDownProfile, TopDownSettingsQ, Zone2,
+    hash_normalized_topdown,
+};
 pub use config::{
     AgentProfile, DEFAULT_CONCURRENT_SEARCHES, DEFAULT_FRAME_WORK, DEFAULT_MAX_CORRIDOR_TRANSITIONS, DEFAULT_MAX_PATH_POINTS,
     DEFAULT_MAX_REQUESTS, DEFAULT_MAX_REQUESTS_PER_OWNER, DEFAULT_MAX_STATES, DEFAULT_REQUEST_QUANTUM, DEFAULT_TICK_WORK,
@@ -57,7 +65,10 @@ pub use query::{
     AREA_COST_ONE_Q8, NavFilter, NavLocation, NavPath, NavSearch, NearestQuery, NearestSearch, PartialReason, PathAction, PathOutcome,
     PathPoint, PathQuery, SearchProgress, SearchScratch, find_path_blocking, nearest_point,
 };
-pub use runtime::{NavStats, Navigation, PathValidity, RequestKind, RequestStatus};
+pub use runtime::{
+    MapSourceKey, NavStats, Navigation, PathValidity, PublishBatch, PublishDiscardReason, PublishOp, PublishOutcome, PublishTarget,
+    RequestKind, RequestStatus,
+};
 #[cfg(feature = "scripts")]
 pub use scripting::NavScripts;
 pub use units::{

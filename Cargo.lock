@@ -1813,7 +1813,9 @@ dependencies = [
 name = "efeengine-navigation"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "efeengine-core",
+ "efeengine-platform",
  "efeengine-render3d",
  "thiserror 2.0.21",
 ]

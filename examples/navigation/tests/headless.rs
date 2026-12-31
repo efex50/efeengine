@@ -109,3 +109,64 @@ fn layer_toggles_and_endpoint_updates_work_headless() {
     assert!(state.last_points >= 2);
     assert!(state.last_actions >= 1, "platformer route to top bridge must emit at least one action link");
 }
+
+#[test]
+fn topdown_outline_generated_variant_switches_and_keeps_clearance() {
+    let mut engine = headless_engine(DemoScene::TopDown2DRoom, 64);
+    let outline = navigation_demo::maps::topdown_room_outline();
+    let norm = efeengine_navigation::NormalizedTopDown::new(
+        &outline,
+        efeengine_navigation::Quantizer::meters(),
+        efeengine_navigation::TopDownBakeConfig::new(0.45).with_cell_sizes(0.25, 4.0),
+        efeengine_navigation::BakeLimits::default(),
+    )
+    .unwrap();
+
+    // Authored first, then switch to outline-generated via `toggle_topdown_source`.
+    let authored_map = engine.resources().get::<DemoState>().unwrap().active_map();
+    {
+        let mut state = engine.resources_mut().remove::<DemoState>().unwrap();
+        let nav = engine.resources_mut().get_mut::<Navigation>().unwrap();
+        state.toggle_topdown_source(nav);
+        engine.resources_mut().insert(state);
+    }
+    let baked_map = engine.resources().get::<DemoState>().unwrap().active_map();
+    assert_ne!(authored_map, baked_map);
+
+    // Run all 3 presets on the outline-generated map (including door link to annex).
+    for preset in 0..3 {
+        if preset > 0 {
+            let mut state = engine.resources_mut().remove::<DemoState>().unwrap();
+            let nav = engine.resources_mut().get_mut::<Navigation>().unwrap();
+            state.next_preset(nav);
+            engine.resources_mut().insert(state);
+        }
+        engine.run_frames(90, 1.0 / 60.0);
+        let state = engine.resources().get::<DemoState>().unwrap();
+        assert_eq!(state.last_status, efeengine_navigation::RequestStatus::Complete, "preset {preset} failed on baked top-down map");
+        let nav = engine.resources().get::<Navigation>().unwrap();
+        let path = nav.path(state.active_request.unwrap()).unwrap();
+        assert!(path.points().len() >= 2);
+        if preset == 1 {
+            assert!(!path.actions().is_empty(), "preset 1 must traverse the door link into the annex");
+        }
+        let r_sq = (norm.settings().clearance_q as u128) * (norm.settings().clearance_q as u128);
+        for pp in path.points() {
+            let qp = norm.quantizer().quantize_point(efeengine_navigation::NavMode::TopDown2D, pp.position).unwrap();
+            for poly in norm.walkable() {
+                for i in 0..poly.outer.vertices.len() {
+                    let a = poly.outer.vertices[i];
+                    let b = poly.outer.vertices[(i + 1) % poly.outer.vertices.len()];
+                    assert!(efeengine_navigation::bake::topdown::clearance::point_to_segment_at_least_r((qp.x, qp.y), a, b, r_sq));
+                }
+                for h in &poly.holes {
+                    for i in 0..h.vertices.len() {
+                        let a = h.vertices[i];
+                        let b = h.vertices[(i + 1) % h.vertices.len()];
+                        assert!(efeengine_navigation::bake::topdown::clearance::point_to_segment_at_least_r((qp.x, qp.y), a, b, r_sq));
+                    }
+                }
+            }
+        }
+    }
+}
