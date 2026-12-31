@@ -76,6 +76,11 @@ impl Scripting {
         let idx = id.0 as usize;
         let slot = self.modules.get(idx).filter(|m| m.loaded).ok_or(ScriptError::NoSuchModule(id))?;
         let name = slot.name.clone();
+        if slot.package.is_some() {
+            return Err(
+                ScriptError::Io(format!("module `{name}` is a package; reload it with reload_mod, reload_mods or watch_package")).into()
+            );
+        }
         let compiled = self.compile_buke_game(&name, src)?;
         self.reload_buke_game(idx, &compiled)?;
         Ok(())
