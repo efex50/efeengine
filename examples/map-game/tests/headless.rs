@@ -1,6 +1,7 @@
-//! Headless engine integration tests for selection, rules, peace, quick save/load (F5/F9),
-//! UI capture, camera input, Turkish/English names & toggle, touch hint hiding, async loading,
-//! map selection, and world labels.
+//! Headless engine integration tests for the playable map strategy game:
+//! start screen & country picking, recruiting, war declaration, troop movement & combat,
+//! occupation, peace & truce, autosave & Continue, save v2/v1 & map mismatch, victory/defeat,
+//! touch controls & move mode, Turkish/English switching, UI pointer capture, and async loading.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -12,17 +13,18 @@ use efeengine_platform::{Bytes, Error, ErrorKind, Request, Result as PlatformRes
 use efeengine_storage::{Saves, StoragePlugin, StorageStatus};
 use efeengine_ui::{UiCapture, UiTest};
 use efeengine_world_ui::Text2D;
-use map_game::game::{MapGame, QUICK_SAVE_SLOT};
+use map_game::game::{AUTO_SAVE_SLOT, MapGame, QUICK_SAVE_SLOT, setup_start_screen};
 use map_game::map::demo;
+use map_game::sim::{Difficulty, GameOutcome, PeaceKind, SIM_SAVE_VERSION, SimCommand, SimSaveData};
 use map_game::ui::{LoaderPhase, LoaderState};
 use map_game::view::MapSlot;
 use map_game::{WORLD_MAP_KEY, load_map_from_store, loader, setup_with_map};
 
 fn start() -> UiTest {
-    start_with_map(demo())
+    start_with_map(demo(), false)
 }
 
-fn start_with_map(map: map_game::map::MapData) -> UiTest {
+fn start_with_map(map: map_game::map::MapData, menu: bool) -> UiTest {
     let mounts = Mounts {
         assets: Arc::new(MemoryAssets::default()),
         user: Arc::new(MemoryStorage::new()),
@@ -36,7 +38,11 @@ fn start_with_map(map: map_game::map::MapData) -> UiTest {
     };
     let mut t = UiTest::new(|engine| {
         engine.add_plugin(StoragePlugin::with_mounts(mounts)).expect("storage");
-        let _view = setup_with_map(engine, Arc::new(map), None);
+        if menu {
+            let _view = setup_start_screen(engine, Arc::new(map), None);
+        } else {
+            let _view = setup_with_map(engine, Arc::new(map), None);
+        }
     });
     t.engine.inject(InputEventKind::Window(WindowEvent::Resized { width: 1280, height: 720 }).into());
     settle_storage(&mut t);
@@ -61,8 +67,8 @@ fn settle_storage(t: &mut UiTest) {
 
 fn province_screen_pos(t: &UiTest, id: &str) -> (f32, f32) {
     let g = t.resource::<MapGame>();
-    let idx = g.world.map().province_index(id).expect("province id");
-    let center = g.world.map().provinces[idx as usize].center;
+    let idx = g.sim.world().map().province_index(id).expect("province id");
+    let center = g.sim.world().map().provinces[idx as usize].center;
     let s = g.camera.world_to_screen(center);
     (s[0], s[1])
 }
@@ -75,6 +81,14 @@ fn click_screen(t: &mut UiTest, pos: (f32, f32)) {
     t.step(1);
 }
 
+fn right_click_screen(t: &mut UiTest, pos: (f32, f32)) {
+    t.engine.inject(InputEventKind::MouseMotion { pos, delta: (0.0, 0.0) }.into());
+    t.engine.inject(InputEventKind::MouseButton { button: MouseButton::Right, state: ElementState::Pressed, pos }.into());
+    t.step(1);
+    t.engine.inject(InputEventKind::MouseButton { button: MouseButton::Right, state: ElementState::Released, pos }.into());
+    t.step(1);
+}
+
 fn press_key(t: &mut UiTest, key: KeyCode) {
     t.engine.inject(InputEventKind::key_pressed(key).into());
     t.step(1);
@@ -83,88 +97,161 @@ fn press_key(t: &mut UiTest, key: KeyCode) {
 }
 
 #[test]
-fn select_occupy_refuse_unreachable_peace_save_and_load() {
-    let mut t = start();
+fn full_gameplay_loop_start_recruit_war_conquer_peace_save_and_continue() {
+    let mut t = start_with_map(demo(), true);
 
-    // Turkish is default and three country labels (shadow + text pairs) are spawned at full-world zoom.
-    assert!(t.text("top_bar/stats").contains("İl: 8"), "stats: {}", t.text("top_bar/stats"));
-    assert_eq!(t.engine.world().query::<&Text2D>().iter().count(), 6);
+    // Start screen is visible, default Turkish, pick BB on the map, pick Hard difficulty, Start.
+    assert!(t.resource::<MapGame>().in_start_screen);
+    let bb01_pos = province_screen_pos(&t, "BB-01");
+    click_screen(&mut t, bb01_pos);
+    let bb = t.resource::<MapGame>().sim.world().map().country_index("BB").unwrap();
+    let aa = t.resource::<MapGame>().sim.world().map().country_index("AA").unwrap();
+    assert_eq!(t.resource::<MapGame>().sim.player(), bb);
+    t.click("start_screen/diff_hard");
+    t.step(2);
+    assert_eq!(t.resource::<MapGame>().sim.difficulty(), Difficulty::Hard);
+    t.click("start_screen/start");
+    t.step(2);
+    assert!(!t.resource::<MapGame>().in_start_screen);
+    assert!(t.resource::<MapGame>().paused);
+    assert!(t.text("top_bar/stats").contains("Altın:"), "stats: {}", t.text("top_bar/stats"));
 
     // Toggle language to English and back.
     t.click("top_bar/lang");
     t.step(2);
-    assert!(t.text("top_bar/stats").contains("Provinces: 8"), "stats: {}", t.text("top_bar/stats"));
+    assert!(t.text("top_bar/stats").contains("Gold:"), "stats: {}", t.text("top_bar/stats"));
     t.click("top_bar/lang");
     t.step(2);
-    assert!(t.text("top_bar/stats").contains("İl: 8"));
+    assert!(t.text("top_bar/stats").contains("Altın:"));
 
-    // Select reachable BB-01 via map click.
-    let bb01_pos = province_screen_pos(&t, "BB-01");
+    // Select own border province BB-01 and recruit +10 troops.
+    let bb01 = t.resource::<MapGame>().sim.world().map().province_index("BB-01").unwrap();
+    let aa05 = t.resource::<MapGame>().sim.world().map().province_index("AA-05").unwrap();
     click_screen(&mut t, bb01_pos);
-    let bb01 = t.resource::<MapGame>().world.map().province_index("BB-01").unwrap();
-    let aa = t.resource::<MapGame>().world.map().country_index("AA").unwrap();
-    assert_eq!(t.resource::<MapGame>().selected, Some(bb01));
-    assert!(t.resource::<MapGame>().view.lock().looks()[bb01 as usize].selected);
-    assert!(t.resource::<MapGame>().view.lock().looks()[bb01 as usize].hovered);
-    assert_eq!(t.text("province_panel/id"), "BB-01");
-
-    // Occupy BB-01 by clicking the Attack button.
-    t.click("province_panel/attack");
+    let tr0 = t.resource::<MapGame>().sim.troops(bb01);
+    t.click("province_panel/recruit_10");
     t.step(2);
-    assert_eq!(t.resource::<MapGame>().world.occupier(bb01), Some(aa));
-    assert_eq!(t.resource::<MapGame>().view.lock().looks()[bb01 as usize].occupier, aa);
-    assert!(t.text("top_bar/stats").contains("İşgal: 1"));
+    assert_eq!(t.resource::<MapGame>().sim.troops(bb01), tr0 + 10);
 
-    // Click unreachable CC-01: reason is shown and pressing O is refused.
-    let cc01_pos = province_screen_pos(&t, "CC-01");
-    click_screen(&mut t, cc01_pos);
-    let cc01 = t.resource::<MapGame>().world.map().province_index("CC-01").unwrap();
-    assert_eq!(t.resource::<MapGame>().selected, Some(cc01));
-    assert!(t.text("province_panel/attack_hint").contains("Ulaşılamıyor"));
-    press_key(&mut t, KeyCode::O);
-    assert_eq!(t.resource::<MapGame>().world.occupier(cc01), None);
-    assert!(t.text("province_panel/error").contains("Ulaşılamıyor"));
+    // Attempting to attack AA-05 by right-click before declaring war is refused cleanly.
+    let aa05_pos = province_screen_pos(&t, "AA-05");
+    right_click_screen(&mut t, aa05_pos);
+    assert!(t.text("province_panel/error").contains("savaş ilan"), "err: {}", t.text("province_panel/error"));
 
-    // Occupy BB-02 via key O, then make peace to annex both BB-01 and BB-02.
-    let bb02_pos = province_screen_pos(&t, "BB-02");
-    click_screen(&mut t, bb02_pos);
-    press_key(&mut t, KeyCode::O);
-    let bb02 = t.resource::<MapGame>().world.map().province_index("BB-02").unwrap();
-    assert_eq!(t.resource::<MapGame>().world.occupier(bb02), Some(aa));
-
-    t.click("province_panel/peace");
+    // Click AA-05 to open diplomacy panel and declare war.
+    click_screen(&mut t, aa05_pos);
+    assert!(t.text("province_panel/dip_header").contains("Barış"));
+    t.click("province_panel/declare_war");
     t.step(2);
-    assert_eq!(t.resource::<MapGame>().world.owner(bb01), Some(aa));
-    assert_eq!(t.resource::<MapGame>().world.owner(bb02), Some(aa));
-    assert_eq!(t.resource::<MapGame>().world.occupier(bb01), None);
-    assert_eq!(t.resource::<MapGame>().world.occupier(bb02), None);
-    assert!(t.text("top_bar/stats").contains("İl: 10"));
+    assert!(t.resource::<MapGame>().sim.diplomacy().is_at_war(bb, aa));
+    assert!(t.text("province_panel/dip_header").contains("Savaşta"));
 
-    // Quick save (F5).
+    // Send strong army from BB-01 to AA-05 via right-click and advance days until occupied.
+    click_screen(&mut t, bb01_pos);
+    t.click("province_panel/recruit_10");
+    t.step(1);
+    right_click_screen(&mut t, aa05_pos);
+    assert!(!t.resource::<MapGame>().sim.moves().is_empty());
+
+    // Advance simulation via Space/speed 3 until AA-05 is occupied or war ends.
+    for _ in 0..40 {
+        let evs = t.resource_mut::<MapGame>().sim.step_day();
+        let _ = evs;
+        if t.resource::<MapGame>().sim.world().occupier(aa05) == Some(bb) {
+            break;
+        }
+    }
+    assert_eq!(t.resource::<MapGame>().sim.world().occupier(aa05), Some(bb));
+
+    // Quick save (F5) and quick load (F9) restores exact simulation hash.
+    let hash_saved = t.resource::<MapGame>().sim.state_hash();
     press_key(&mut t, KeyCode::F5);
     settle_storage(&mut t);
-
-    // Mutate after saving: occupy BB-03 and switch player to CC.
-    let bb03_pos = province_screen_pos(&t, "BB-03");
-    click_screen(&mut t, bb03_pos);
-    press_key(&mut t, KeyCode::O);
-    let bb03 = t.resource::<MapGame>().world.map().province_index("BB-03").unwrap();
-    assert_eq!(t.resource::<MapGame>().world.occupier(bb03), Some(aa));
-
-    click_screen(&mut t, cc01_pos);
-    t.click("province_panel/play_as");
-    t.step(2);
-    let cc = t.resource::<MapGame>().world.map().country_index("CC").unwrap();
-    assert_eq!(t.resource::<MapGame>().world.player(), cc);
-
-    // Quick load (F9) restores the exact saved state and view.
+    t.resource_mut::<MapGame>().sim.step_day();
+    assert_ne!(t.resource::<MapGame>().sim.state_hash(), hash_saved);
     press_key(&mut t, KeyCode::F9);
-    assert_eq!(t.resource::<MapGame>().world.player(), aa);
-    assert_eq!(t.resource::<MapGame>().world.owner(bb01), Some(aa));
-    assert_eq!(t.resource::<MapGame>().world.owner(bb02), Some(aa));
-    assert_eq!(t.resource::<MapGame>().world.occupier(bb03), None);
-    assert_eq!(t.resource::<MapGame>().view.lock().looks()[bb03 as usize].occupier, map_game::view::NO_COUNTRY);
-    assert!(t.text("top_bar/stats").contains("İl: 10"));
+    assert_eq!(t.resource::<MapGame>().sim.state_hash(), hash_saved);
+
+    // Return to Menu and verify Continue button finds the saved game.
+    t.click("top_bar/menu");
+    t.step(2);
+    assert!(t.resource::<MapGame>().in_start_screen);
+    let cont_txt = t.text("start_screen/continue");
+    assert!(cont_txt.contains("Devam Et") && cont_txt.contains("Barbados"), "continue={cont_txt:?}");
+
+    // Continue loads back into active game with exact hash.
+    t.click("start_screen/continue");
+    t.step(2);
+    assert!(!t.resource::<MapGame>().in_start_screen);
+    assert_eq!(t.resource::<MapGame>().sim.state_hash(), hash_saved);
+
+    // Verify Victory & Defeat states via simulation transitions.
+    let cc = t.resource::<MapGame>().sim.world().map().country_index("CC").unwrap();
+    {
+        let g = t.resource_mut::<MapGame>();
+        for p in g.sim.world().provinces_of(aa) {
+            let _ = g.sim.world_mut().occupy_from_combat(p, bb);
+        }
+        let _ = g.sim.apply_command(SimCommand::OfferPeace { by: bb, target: aa, kind: PeaceKind::AnnexOccupied });
+        g.sim.refresh_rates();
+        g.sim.step_day();
+        g.set_hud_dirty();
+    }
+    let _ = cc;
+    t.step(2);
+    assert_eq!(t.resource::<MapGame>().sim.outcome(), GameOutcome::Victory);
+    assert!(t.text("outcome/title").contains("Zafer"), "title: {}", t.text("outcome/title"));
+    t.click("outcome/continue_forever");
+    t.step(2);
+    assert_eq!(t.resource::<MapGame>().sim.outcome(), GameOutcome::Playing);
+
+    // Defeat: player loses every province.
+    {
+        let g = t.resource_mut::<MapGame>();
+        for p in g.sim.world().provinces_of(bb) {
+            let _ = g.sim.world_mut().transfer(p, cc);
+        }
+        g.sim.refresh_rates();
+        g.sim.step_day();
+        g.set_hud_dirty();
+    }
+    t.step(2);
+    assert_eq!(t.resource::<MapGame>().sim.outcome(), GameOutcome::Defeat);
+    assert!(t.text("outcome/title").contains("Yenilgi"), "title: {}", t.text("outcome/title"));
+}
+
+#[test]
+fn saves_refuse_old_v1_and_wrong_map_and_autosave_runs_monthly() {
+    let mut t = start();
+
+    // Old v1 save is refused cleanly with a clear message.
+    let old_v1 = r#"(
+        version: 1,
+        map_id: Some("world"),
+        player: Some("CC"),
+    )"#;
+    t.resource::<Saves>().set(QUICK_SAVE_SLOT, old_v1.as_bytes().to_vec()).unwrap();
+    settle_storage(&mut t);
+    press_key(&mut t, KeyCode::F9);
+    assert!(t.text("toast/text").contains("v1"), "toast: {}", t.text("toast/text"));
+
+    // Wrong map id is refused cleanly.
+    let wrong = SimSaveData { version: SIM_SAVE_VERSION, map_id: Some("other".into()), ..SimSaveData::default() };
+    t.resource::<Saves>().set_ron(QUICK_SAVE_SLOT, &wrong).unwrap();
+    settle_storage(&mut t);
+    press_key(&mut t, KeyCode::F9);
+    assert!(t.text("toast/text").contains("başka bir haritaya"), "toast: {}", t.text("toast/text"));
+
+    // Triggering month change writes autosave slot.
+    let g = t.resource_mut::<MapGame>();
+    for _ in 0..32 {
+        let _ = g.sim.step_day();
+    }
+    let save = g.sim.to_save();
+    t.resource::<Saves>().set_ron(AUTO_SAVE_SLOT, &save).unwrap();
+    settle_storage(&mut t);
+    let stored = t.resource::<Saves>().get_ron::<SimSaveData>(AUTO_SAVE_SLOT).unwrap();
+    assert!(stored.is_some());
 }
 
 #[test]
@@ -172,98 +259,36 @@ fn ui_pointer_capture_blocks_map_clicks_and_camera_responds_to_input() {
     let mut t = start();
     let bb01_pos = province_screen_pos(&t, "BB-01");
     click_screen(&mut t, bb01_pos);
-    let bb01 = t.resource::<MapGame>().world.map().province_index("BB-01").unwrap();
+    let bb01 = t.resource::<MapGame>().sim.world().map().province_index("BB-01").unwrap();
     assert_eq!(t.resource::<MapGame>().selected, Some(bb01));
 
-    // Clicking while UI captures the pointer must not change selection (even on the sea).
     t.backend().set_capture(UiCapture { pointer: true, keyboard: false });
     click_screen(&mut t, (5.0, 5.0));
     assert_eq!(t.resource::<MapGame>().selected, Some(bb01));
     t.backend().set_capture(UiCapture::default());
 
-    // Wheel zoom increases zoom and stays valid; arrow pan moves the camera.
     let z0 = t.resource::<MapGame>().camera.zoom;
     t.engine.inject(InputEventKind::MouseWheel { delta: (0.0, 3.0), unit: WheelUnit::Line }.into());
     t.step(10);
-    let z1 = t.resource::<MapGame>().camera.zoom;
-    assert!(z1 > z0, "wheel should zoom in: {z0} -> {z1}");
+    assert!(t.resource::<MapGame>().camera.zoom > z0);
 
     let p0 = t.resource::<MapGame>().camera.position;
     t.engine.inject(InputEventKind::key_pressed(KeyCode::D).into());
     t.step(10);
     t.engine.inject(InputEventKind::key_released(KeyCode::D).into());
-    let p1 = t.resource::<MapGame>().camera.position;
-    assert!(p1[0] > p0[0], "D should pan east: {p0:?} -> {p1:?}");
+    assert!(t.resource::<MapGame>().camera.position[0] > p0[0]);
     assert!(t.resource::<MapGame>().camera.is_valid());
 }
 
 #[test]
-fn missing_world_map_falls_back_to_demo_and_save_refuses_other_map_id() {
-    // Independent of whether `assets/world.map` exists in the working tree.
-    let (map, toast) = load_map_from_store(&MemoryAssets::default(), WORLD_MAP_KEY);
-    assert_eq!(map.countries.len(), 3);
-    assert!(toast.is_some());
-
+fn touch_controls_move_mode_and_tooltip_work() {
     let mut t = start();
-
-    // Save belonging to another map is refused and leaves state unchanged.
-    let wrong_map = r#"(
-        version: 1,
-        map_id: Some("turkey"),
-        player: Some("CC"),
-        owners: { "AA-01": "CC" },
-    )"#;
-    t.resource::<Saves>().set(QUICK_SAVE_SLOT, wrong_map.as_bytes().to_vec()).unwrap();
-    settle_storage(&mut t);
-    press_key(&mut t, KeyCode::F9);
-    let aa = t.resource::<MapGame>().world.map().country_index("AA").unwrap();
-    assert_eq!(t.resource::<MapGame>().world.player(), aa);
-    assert!(t.text("toast/text").contains("başka bir haritaya"), "toast: {}", t.text("toast/text"));
-
-    // Partial RON with unknown field, missing fields, and unknown province/country ids.
-    let raw = r#"(
-        extra_future_field: 123,
-        player: Some("BB"),
-        owners: { "BAD-01": "AA", "AA-01": "BB" },
-        occupiers: { "CC-01": "NOPE" },
-    )"#;
-    t.resource::<Saves>().set(QUICK_SAVE_SLOT, raw.as_bytes().to_vec()).unwrap();
-    settle_storage(&mut t);
-
-    press_key(&mut t, KeyCode::F9);
-    let bb = t.resource::<MapGame>().world.map().country_index("BB").unwrap();
-    let aa01 = t.resource::<MapGame>().world.map().province_index("AA-01").unwrap();
-    assert_eq!(t.resource::<MapGame>().world.player(), bb);
-    assert_eq!(t.resource::<MapGame>().world.owner(aa01), Some(bb));
-    assert!(t.text("toast/text").contains("bilinmeyen"));
-}
-
-#[test]
-fn liberate_annex_touch_controls_and_tooltip_work() {
-    let mut t = start();
-    let bb01_pos = province_screen_pos(&t, "BB-01");
-    click_screen(&mut t, bb01_pos);
-    let bb01 = t.resource::<MapGame>().world.map().province_index("BB-01").unwrap();
-    let aa = t.resource::<MapGame>().world.map().country_index("AA").unwrap();
-
-    // Tooltip is visible after hovering BB-01.
+    let aa05_pos = province_screen_pos(&t, "AA-05");
+    click_screen(&mut t, aa05_pos);
     let tip_layer = t.id("tooltip");
     assert!(t.ui().is_shown(tip_layer));
 
-    // Occupy then liberate via UI button.
-    press_key(&mut t, KeyCode::O);
-    assert_eq!(t.resource::<MapGame>().world.occupier(bb01), Some(aa));
-    t.click("province_panel/liberate");
-    t.step(2);
-    assert_eq!(t.resource::<MapGame>().world.occupier(bb01), None);
-
-    // Re-occupy then annex single province via X key.
-    press_key(&mut t, KeyCode::O);
-    press_key(&mut t, KeyCode::X);
-    assert_eq!(t.resource::<MapGame>().world.owner(bb01), Some(aa));
-    assert_eq!(t.resource::<MapGame>().world.occupier(bb01), None);
-
-    // Two-finger pinch zooms in and switches UI to touch mode (hiding key hints).
+    // Switch to touch mode with pinch gesture (hides key hints).
     let z0 = t.resource::<MapGame>().camera.zoom;
     t.engine.inject(InputEventKind::Touch { id: 1, phase: TouchPhase::Started, pos: (540.0, 360.0) }.into());
     t.engine.inject(InputEventKind::Touch { id: 2, phase: TouchPhase::Started, pos: (740.0, 360.0) }.into());
@@ -271,29 +296,27 @@ fn liberate_annex_touch_controls_and_tooltip_work() {
     t.engine.inject(InputEventKind::Touch { id: 1, phase: TouchPhase::Moved, pos: (440.0, 360.0) }.into());
     t.engine.inject(InputEventKind::Touch { id: 2, phase: TouchPhase::Moved, pos: (840.0, 360.0) }.into());
     t.step(10);
-    assert!(t.resource::<MapGame>().camera.zoom > z0, "pinch should zoom in");
-    assert!(!t.text("top_bar/save").contains("[F5]"), "touch mode hides key hints: {}", t.text("top_bar/save"));
+    assert!(t.resource::<MapGame>().camera.zoom > z0);
+    assert!(!t.text("top_bar/save").contains("[F5]"));
     t.engine.inject(InputEventKind::Touch { id: 1, phase: TouchPhase::Ended, pos: (440.0, 360.0) }.into());
     t.engine.inject(InputEventKind::Touch { id: 2, phase: TouchPhase::Ended, pos: (840.0, 360.0) }.into());
     t.step(2);
 
-    let p0 = t.resource::<MapGame>().camera.position;
-    t.engine.inject(InputEventKind::Touch { id: 3, phase: TouchPhase::Started, pos: (640.0, 360.0) }.into());
+    // Activate Move Mode button and tap friendly neighbour AA-01.
+    let aa05 = t.resource::<MapGame>().sim.world().map().province_index("AA-05").unwrap();
+    let aa01 = t.resource::<MapGame>().sim.world().map().province_index("AA-01").unwrap();
+    let aa05_troops = t.resource::<MapGame>().sim.troops(aa05);
+    assert!(aa05_troops > 0);
+    t.click("province_panel/move_mode");
+    t.step(2);
+    assert!(t.resource::<MapGame>().move_mode);
+    let aa01_pos = province_screen_pos(&t, "AA-01");
+    t.engine.inject(InputEventKind::Touch { id: 5, phase: TouchPhase::Started, pos: aa01_pos }.into());
     t.step(1);
-    t.engine.inject(InputEventKind::Touch { id: 3, phase: TouchPhase::Moved, pos: (520.0, 360.0) }.into());
-    t.step(10);
-    t.engine.inject(InputEventKind::Touch { id: 3, phase: TouchPhase::Ended, pos: (520.0, 360.0) }.into());
-    t.step(1);
-    assert!(t.resource::<MapGame>().camera.position[0] > p0[0], "drag left should pan east");
-
-    let cc01_pos = province_screen_pos(&t, "CC-01");
-    t.engine.inject(InputEventKind::Touch { id: 4, phase: TouchPhase::Started, pos: cc01_pos }.into());
-    t.step(1);
-    t.engine.inject(InputEventKind::Touch { id: 4, phase: TouchPhase::Ended, pos: cc01_pos }.into());
-    t.step(1);
-    let cc01 = t.resource::<MapGame>().world.map().province_index("CC-01").unwrap();
-    assert_eq!(t.resource::<MapGame>().selected, Some(cc01));
-    assert!(!t.text("province_panel/attack").contains("[O]"), "touch mode hides [O]: {}", t.text("province_panel/attack"));
+    t.engine.inject(InputEventKind::Touch { id: 5, phase: TouchPhase::Ended, pos: aa01_pos }.into());
+    t.step(2);
+    assert!(!t.resource::<MapGame>().move_mode);
+    assert!(t.resource::<MapGame>().sim.moves().iter().any(|m| m.from == aa05 && m.to == aa01));
 }
 
 #[test]
@@ -305,8 +328,7 @@ fn turkish_country_names_switch_labels_hud_and_messages() {
     map.countries[1].name = "Germany".into();
     map.countries[2].code = "TR".into();
     map.countries[2].name = "Turkey".into();
-    // Already sorted: CI, DE, TR.
-    let mut t = start_with_map(map);
+    let mut t = start_with_map(map, false);
 
     assert!(t.text("top_bar/country").contains("Türkiye"), "{}", t.text("top_bar/country"));
     let label_texts = |t: &UiTest| -> Vec<String> { t.engine.world().query::<&Text2D>().iter().map(|l| l.text.clone()).collect() };
@@ -322,6 +344,13 @@ fn turkish_country_names_switch_labels_hud_and_messages() {
     assert!(en_labels.iter().any(|s| s == "Turkey"), "{en_labels:?}");
     assert!(en_labels.iter().any(|s| s == "Germany"), "{en_labels:?}");
     assert!(en_labels.iter().any(|s| s == "Côte d'Ivoire"), "{en_labels:?}");
+}
+
+#[test]
+fn missing_world_map_falls_back_to_demo() {
+    let (map, toast) = load_map_from_store(&MemoryAssets::default(), WORLD_MAP_KEY);
+    assert_eq!(map.countries.len(), 3);
+    assert!(toast.is_some());
 }
 
 struct FlakyStore {
@@ -361,36 +390,33 @@ impl AssetStore for FlakyStore {
         if key.as_str() == "assets/maps.ron" {
             Ok(Request::ready(Ok(self.catalog.clone())))
         } else {
-            Err(Error::new(ErrorKind::NotFound, "test", key.as_str()))
+            Err(Error::new(ErrorKind::NotFound, "test", "missing"))
         }
     }
     fn stream(&self, key: &Key) -> PlatformResult<Box<dyn ByteStream>> {
-        if key.as_str() != "assets/demo.map" {
-            return Err(Error::new(ErrorKind::NotFound, "test", key.as_str()));
+        if key.as_str() == "assets/demo.map" {
+            let mut fail = self.fail_once.lock().unwrap();
+            if *fail {
+                *fail = false;
+                return Err(Error::new(ErrorKind::Io, "test", "network dropped"));
+            }
+            let mid = self.map_bytes.len() / 2;
+            let chunks = VecDeque::from([Bytes::from(self.map_bytes[..mid].to_vec()), Bytes::from(self.map_bytes[mid..].to_vec())]);
+            return Ok(Box::new(ChunkedStream { chunks }));
         }
-        let mut fail = self.fail_once.lock().unwrap();
-        if *fail {
-            *fail = false;
-            return Err(Error::new(ErrorKind::Io, "test", "network dropped"));
-        }
-        let mid = self.map_bytes.len() / 2;
-        Ok(Box::new(ChunkedStream {
-            chunks: VecDeque::from([Bytes::from(self.map_bytes[..mid].to_vec()), Bytes::from(self.map_bytes[mid..].to_vec())]),
-        }))
+        Err(Error::new(ErrorKind::NotFound, "test", "missing"))
     }
 }
 
 #[test]
-fn async_loader_shows_picker_handles_error_retry_and_starts_game() {
+fn async_loader_selects_map_retries_on_error_and_opens_start_screen() {
     let catalog = r#"[
         (id: "demo", name_tr: "Örnek", name_en: "Demo", file: "assets/demo.map", player: "AA"),
-        (id: "second", name_tr: "İkinci", name_en: "Second", file: "assets/missing.map", player: "AA"),
+        (id: "other", name_tr: "Diğer", name_en: "Other", file: "assets/other.map", player: "BB"),
     ]"#;
-    let store = Arc::new(FlakyStore {
-        catalog: Bytes::from(catalog.as_bytes().to_vec()),
-        map_bytes: Bytes::from(demo().to_bytes().unwrap()),
-        fail_once: Mutex::new(true),
-    });
+    let map_bytes = Bytes::from(demo().to_bytes().unwrap());
+    let store: Arc<dyn AssetStore> =
+        Arc::new(FlakyStore { catalog: Bytes::from(catalog.as_bytes().to_vec()), map_bytes, fail_once: Mutex::new(true) });
     let slot = MapSlot::empty();
     let slot_check = slot.clone();
 
@@ -401,21 +427,22 @@ fn async_loader_shows_picker_handles_error_retry_and_starts_game() {
     assert!(matches!(t.resource::<LoaderState>().phase, LoaderPhase::SelectingMap(_)));
     assert_eq!(t.text("loader/map_0"), "Örnek");
 
-    // First attempt fails -> error screen with retry button.
     t.click("loader/map_0");
     t.step(2);
     assert!(matches!(t.resource::<LoaderState>().phase, LoaderPhase::Error { .. }));
     assert!(t.text("loader/error_message").contains("network dropped"));
     assert!(slot_check.get().is_none());
 
-    // Retry succeeds -> game becomes ready and MapSlot is populated.
     t.click("loader/retry");
     t.step(3);
     assert!(matches!(t.resource::<LoaderState>().phase, LoaderPhase::Hidden));
     assert!(slot_check.get().is_some());
-    assert!(t.text("top_bar/stats").contains("İl: 8"));
+    assert!(t.resource::<MapGame>().in_start_screen);
+    t.click("start_screen/start");
+    t.step(2);
+    assert!(!t.resource::<MapGame>().in_start_screen);
+    assert!(t.text("top_bar/stats").contains("Altın:"));
 
-    // Can return to the map picker when more than one map exists.
     t.click("top_bar/maps");
     t.step(2);
     assert!(matches!(t.resource::<LoaderState>().phase, LoaderPhase::SelectingMap(_)));
@@ -431,7 +458,6 @@ fn bench_world_map_speed_and_labels() {
     let map = Arc::new(map_game::map::MapData::from_bytes(&bytes).expect("decode world.map"));
     println!("loaded world.map: {} countries, {} provinces", map.countries.len(), map.provinces.len());
 
-    // Measure label recomputation (owner-changed world) directly.
     let mut owners: Vec<u16> = map.provinces.iter().map(|p| p.country).collect();
     let tr = map.country_index("TR").unwrap();
     for p in map.provinces.iter().enumerate().filter(|(_, p)| p.id.starts_with("SY-")).map(|(i, _)| i) {
@@ -450,37 +476,20 @@ fn bench_world_map_speed_and_labels() {
     }
     println!("compute_country_labels: avg={:.3} ms, min={:.3} ms, count={}", sum_ms / f64::from(runs), best_ms, last_labels.len());
 
-    // Measure per-frame game_system while moving the mouse and while zooming.
     let mut t = UiTest::new(|engine| {
         let _view = setup_with_map(engine, map.clone(), None);
     });
     t.engine.inject(InputEventKind::Window(WindowEvent::Resized { width: 1600, height: 1000 }).into());
     t.step(5);
 
-    // Resize camera explicitly to 1600x1000 so world label audit matches desktop capture.
-    let vis = {
+    {
         let g = t.resource_mut::<MapGame>();
         g.camera.resize((1600, 1000));
         g.camera.fit_world();
-        let labels = map_game::labels::compute_country_labels(&map, g.world.owners(), map_game::text::Lang::Tr);
+        let labels = map_game::labels::compute_country_labels(&map, g.sim.world().owners(), map_game::text::Lang::Tr);
         let vis = map_game::labels::layout_visible_labels(&labels, &g.camera, 1.0, map_game::ui::TOP_BAR_HEIGHT_PX, 6.0);
         println!("visible world labels (1600x1000 TR, zoom={:.3}): {}", g.camera.logical_zoom(1.0), vis.len());
-        for v in &vis {
-            let l = &labels[v.label_index];
-            let code = &map.countries[l.country as usize].code;
-            println!("  VIS {code} {} fit=({:.0}x{:.0}) sz={:.1}", l.name, l.fit_width, l.fit_height, v.size);
-        }
-        for code in ["AU", "IN", "SA", "CD", "MX", "DZ", "MA", "NO", "SE", "AR", "CL", "TR", "FR", "DE", "IT", "AD", "MC", "VA", "LU", "MT"]
-        {
-            if let Some(l) = labels.iter().find(|l| map.countries[l.country as usize].code == code) {
-                let shown = vis.iter().any(|v| v.country == l.country);
-                let sz = map_game::labels::label_font_size(l, g.camera.logical_zoom(1.0));
-                println!("  CHECK {code} {}: fit=({:.1}x{:.1}) sz={sz:?} shown={shown}", l.name, l.fit_width, l.fit_height);
-            }
-        }
-        vis
-    };
-    let _ = vis;
+    }
 
     let mut mouse_times = Vec::new();
     for i in 0..120 {

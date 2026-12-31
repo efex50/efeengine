@@ -13,6 +13,7 @@ pub mod map;
 pub mod maps;
 pub mod picking;
 pub mod render;
+pub mod sim;
 pub mod text;
 pub mod ui;
 pub mod view;
