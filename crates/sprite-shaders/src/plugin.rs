@@ -15,7 +15,7 @@ struct SpriteShaderInstalled;
 /// Opt-in 2D sprite shader plugin.
 ///
 /// Installs the shared [`ShaderRegistry`] (with `sprite: true` capability), ensures the
-/// `engine.shader` v1 mod bridge exists, schedules the transient submission lifecycle around
+/// `engine.shader` v2 mod bridge exists, schedules the transient submission lifecycle around
 /// `order::SCRIPTS` and `Stage::RenderExtract`, and wraps [`SpriteRenderer`] when wgpu comes up.
 /// In SDL mode the built-in 2D renderer stays installed and shaders transition to `Unsupported`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -127,11 +127,12 @@ mod tests {
             fragment: Some("fs_main".into()),
             compute: None,
             params: Vec::new(),
+            textures: Vec::new(),
         }
     }
 
     fn unit_quad() -> SpriteQuad {
-        SpriteQuad { center: [0.0, 0.0], size: [4.0, 4.0], radians: 0.0, color: [1.0; 4], data0: [0.0; 4], data1: [0.0; 4] }
+        SpriteQuad { center: [0.0, 0.0], size: [4.0, 4.0], radians: 0.0, layer: 0, color: [1.0; 4], data0: [0.0; 4], data1: [0.0; 4] }
     }
 
     #[test]
@@ -221,6 +222,7 @@ mod tests {
             fragment: Some("fs_main".into()),
             compute: None,
             params: Vec::new(),
+            textures: Vec::new(),
         };
         let fx_id = after.register("test", effect).unwrap();
         let sp_id = after.register("test", sprite_desc("sp")).unwrap();
@@ -229,7 +231,7 @@ mod tests {
 
         let idx = engine.api_index();
         let ns = idx.namespaces.iter().find(|n| n.name == "engine.shader").expect("engine.shader namespace");
-        assert_eq!(ns.version, 1);
+        assert_eq!(ns.version, 2);
         assert_eq!(ns.owner, "render3d");
     }
 }

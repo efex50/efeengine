@@ -614,9 +614,100 @@ fn the_ui_api_is_in_the_index() {
         "set_enabled",
         "set_class",
         "set_key",
+        "set_nine_slice",
     ] {
         assert!(index.function("ui", f).is_some(), "ui.{f} is registered");
     }
     assert!(index.namespace("ui").is_some());
     let _ = UiTree::new();
+}
+
+#[test]
+fn mod_set_nine_slice_sets_style_and_checks_ownership() {
+    use efeengine_ui::scripting::nine_flag;
+    use efeengine_ui::{ImageId, NineSliceStyle};
+
+    const NINE_MOD: &str = r#"
+import ui.layer
+import ui.column
+import ui.set_key
+import ui.set_nine_slice
+import ui.find
+import test.report
+
+s_layer db "l"
+s_panel db "p"
+s_san db "san"
+s_mount db "hud/slot"
+
+export fn init() {
+    reg l, p, p2, m, bad, f, tex, left, top, right, bottom, scale, flags, st, s
+    const.i32 f, 0
+    call ui.layer(s_layer, s_layer.len, 10, 2, f) -> l
+    call ui.column(l) -> p
+    call ui.set_key(p, s_panel, s_panel.len) -> st
+    const.i32 tex, 7
+    const.f32 left, 1.0
+    const.f32 top, 2.0
+    const.f32 right, 3.0
+    const.f32 bottom, 4.0
+    const.f32 scale, 2.0
+    const.i32 flags, 7
+    call ui.set_nine_slice(p, tex, left, top, right, bottom, scale, flags) -> st
+    i64.extend_i32_s s, st
+    call test.report(s)
+
+    call ui.column(l) -> p2
+    call ui.set_key(p2, s_san, s_san.len) -> st
+    const.i32 tex, -3
+    const.f32 left, -1.0
+    const.f32 scale, 0.0
+    const.i32 flags, 0
+    call ui.set_nine_slice(p2, tex, left, left, left, left, scale, flags) -> st
+    i64.extend_i32_s s, st
+    call test.report(s)
+
+    call ui.find(s_mount, s_mount.len) -> m
+    const.i32 tex, 7
+    const.f32 left, 1.0
+    const.f32 scale, 2.0
+    const.i32 flags, 7
+    call ui.set_nine_slice(m, tex, left, top, right, bottom, scale, flags) -> st
+    i64.extend_i32_s s, st
+    call test.report(s)
+
+    const.i64 bad, 999999
+    call ui.set_nine_slice(bad, tex, left, top, right, bottom, scale, flags) -> st
+    i64.extend_i32_s s, st
+    call test.report(s)
+    ret
+}
+"#;
+    let (mut t, probe) = setup();
+    {
+        let ui = t.ui_mut();
+        let root = ui.layer("hud", efeengine_ui::Layer::fill(0));
+        ui.container(root).key("hud/slot");
+    }
+    t.engine.resources().get::<UiScripts>().unwrap().expose("hud/slot");
+    t.step(1);
+
+    let files = MemSource::new().with("mod.toml", &MOD_TOML.replace("{id}", "nmod")).with("src/main.efa", NINE_MOD);
+    t.engine.load_input(LoadInput::Folder { label: "m", files: &files, assets: &[] }).expect("load mod");
+    t.step(1);
+
+    let r = probe.take();
+    assert_eq!(r, vec![0, 0, 4, 1], "statuses: ok, ok, denied(mount), bad_handle: {r:?}");
+    let ui = t.ui();
+    let p = ui.find("mod:nmod/p").expect("panel created");
+    assert_eq!(
+        ui.get(p).unwrap().style().nine_slice,
+        Some(NineSliceStyle { image: ImageId(7), insets: [1.0, 2.0, 3.0, 4.0], scale: 2.0, repeat: true, center: true, pixelated: true })
+    );
+    assert_eq!(nine_flag::REPEAT | nine_flag::CENTER | nine_flag::PIXELATED, 7);
+    let san = ui.find("mod:nmod/san").expect("san panel created");
+    assert_eq!(
+        ui.get(san).unwrap().style().nine_slice,
+        Some(NineSliceStyle { image: ImageId(0), insets: [0.0; 4], scale: 1.0, repeat: false, center: false, pixelated: false })
+    );
 }

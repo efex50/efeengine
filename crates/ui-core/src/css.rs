@@ -7,6 +7,8 @@ use crate::node::{Anchor, KindTag, Layer};
 use crate::style::{Align, Color, Direction, Justify, Size, Style, TextAlign};
 use crate::theme::{StateStyles, Theme};
 
+mod nine;
+
 /// Prefix for kind-specific CSS classes, e.g. `efui-k-button`.
 pub const KIND_PREFIX: &str = "efui-k-";
 
@@ -78,6 +80,10 @@ pub fn class_class(name: &str) -> String {
 /// - `Size::Px(v)` -> `width/height: {v}px` plus `flex-shrink: 0` on main axis.
 /// - `Size::Auto` -> nothing.
 pub fn declarations(style: &Style, parent: Option<Direction>) -> Vec<(&'static str, String)> {
+    declarations_inner(style, parent, false)
+}
+
+fn declarations_inner(style: &Style, parent: Option<Direction>, overlay: bool) -> Vec<(&'static str, String)> {
     let mut decls = Vec::new();
 
     // 1. direction
@@ -218,15 +224,29 @@ pub fn declarations(style: &Style, parent: Option<Direction>) -> Vec<(&'static s
         decls.push(("max-height", format!("{}px", fmt_float(v))));
     }
 
-    // 12. background
+    // 12. background (and --efui-bg so a state overlay with a 9-slice can keep the normal colour
+    // if the texture is missing or removed)
     if let Some(bg) = style.background {
-        decls.push(("background-color", fmt_rgba(bg)));
+        let rgba = fmt_rgba(bg);
+        decls.push(("--efui-bg", rgba.clone()));
+        if let Some(ns) = style.nine_slice {
+            decls.push(("background-color", format!("var(--efui-tex-bg-{}, {rgba})", ns.image.0)));
+        } else {
+            decls.push(("background-color", rgba));
+        }
+    } else if let Some(ns) = style.nine_slice {
+        decls.push(("background-color", format!("var(--efui-tex-bg-{}, var(--efui-bg, transparent))", ns.image.0)));
     }
 
     // 13. border
     if let Some(b) = style.border {
         decls.push(("border", format!("{}px solid {}", fmt_float(b.width), fmt_rgba(b.color))));
         decls.push(("border-radius", format!("{}px", fmt_float(b.radius))));
+    }
+
+    // 13b. nine_slice (border-image)
+    if let Some(ns) = style.nine_slice {
+        nine::push_nine_slice_decls(&mut decls, ns, style.border, overlay);
     }
 
     // 14. text_color
@@ -383,7 +403,7 @@ pub fn theme_state_stylesheet(theme: &Theme) -> String {
             if let Some(ss) = theme.kinds.get(&tag) {
                 let style = pick(state, ss);
                 if !style.is_empty() {
-                    let decls = declarations(style, None);
+                    let decls = declarations_inner(style, None, true);
                     if !decls.is_empty() {
                         let sel = format!(".{}", kind_class(tag));
                         let selector = make_selector(&sel);
@@ -399,7 +419,7 @@ pub fn theme_state_stylesheet(theme: &Theme) -> String {
             if let Some(ss) = theme.classes.get(*class_name) {
                 let style = pick(state, ss);
                 if !style.is_empty() {
-                    let decls = declarations(style, None);
+                    let decls = declarations_inner(style, None, true);
                     if !decls.is_empty() {
                         let sel = format!(".{}", class_class(class_name));
                         let selector = make_selector(&sel);
@@ -431,6 +451,7 @@ pub fn base_stylesheet() -> &'static str {
   min-height: 0;
   font: inherit;
   color: inherit;
+  --efui-bg: transparent;
 }
 
 /* Hidden elements are completely removed from layout */
@@ -465,7 +486,7 @@ pub fn base_stylesheet() -> &'static str {
 .efui-k-button {
   appearance: none;
   -webkit-appearance: none;
-  border: none;
+  border: 0px solid transparent;
   background: transparent;
   align-items: center;
   justify-content: center;

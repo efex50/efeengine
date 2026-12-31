@@ -5,8 +5,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError, Weak};
 
+use efeengine_core::prelude::TextureHandle;
+
 use crate::contract::{BlendMode, MaterialHandle};
 
+use super::textures::MAX_SPRITE_TEXTURES;
 use super::types::{ShaderAccess, ShaderCapabilities, ShaderId, ShaderKind, ShaderOwner, ShaderParams, ShaderStatus, TrustLevel};
 use super::validate::ValidatedShader;
 
@@ -19,6 +22,9 @@ pub struct ShaderDraw {
     pub params: ShaderParams,
     /// Blend mode for [`ShaderKind::Material`](super::ShaderKind::Material) shaders (always `Opaque` for other kinds).
     pub blend: BlendMode,
+    /// Bound texture handles for [`ShaderKind::Sprite`](super::ShaderKind::Sprite) slots
+    /// (`TextureHandle::NONE` = white fallback).
+    pub textures: [TextureHandle; MAX_SPRITE_TEXTURES],
 }
 
 /// Snapshot produced by [`ShaderRegistry::snapshot`](super::ShaderRegistry::snapshot).
@@ -48,6 +54,8 @@ pub struct SpriteQuad {
     pub size: [f32; 2],
     /// Counterclockwise rotation in radians.
     pub radians: f32,
+    /// 2D draw layer (ascending `i32`; drawn after sprites and quad batches of the same layer).
+    pub layer: i32,
     /// Straight-alpha linear RGBA tint.
     pub color: [f32; 4],
     /// Free per-instance data vector 0.
@@ -141,6 +149,8 @@ pub(super) struct ShaderEntry {
     pub(super) source: Arc<ValidatedShader>,
     pub(super) params: ShaderParams,
     pub(super) param_count: usize,
+    pub(super) textures: [TextureHandle; MAX_SPRITE_TEXTURES],
+    pub(super) texture_count: usize,
     pub(super) material: Option<MaterialHandle>,
     pub(super) enabled: bool,
     pub(super) status: ShaderStatus,
@@ -180,7 +190,14 @@ impl ShaderEntry {
     }
 
     pub(super) fn to_draw(&self) -> ShaderDraw {
-        ShaderDraw { id: self.id, revision: self.revision, source: Arc::clone(&self.source), params: self.params, blend: self.blend }
+        ShaderDraw {
+            id: self.id,
+            revision: self.revision,
+            source: Arc::clone(&self.source),
+            params: self.params,
+            blend: self.blend,
+            textures: self.textures,
+        }
     }
 }
 

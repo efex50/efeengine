@@ -1,0 +1,5 @@
+error: NativeStruct does not support `packed` representations
+ --> tests/compile_fail/packed_struct.rs:3:8
+  |
+3 | struct Bad { a: u8, b: u32 }
+  |        ^^^

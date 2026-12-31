@@ -54,7 +54,21 @@ pub fn render_offscreen(
     background: [f32; 3],
     painters: Option<&UiPainters>,
 ) -> Result<Screenshot, String> {
-    render(tree, images, size, scale, background, 1, painters)
+    render(tree, images, size, scale, background, 1, painters, None)
+}
+
+/// Like [`render_offscreen`], placing the mouse cursor at logical position `cursor` (so hover
+/// states render).
+pub fn render_offscreen_with_cursor(
+    tree: &UiTree,
+    images: &[(TextureHandle, Arc<Image>)],
+    size: (u32, u32),
+    scale: f32,
+    background: [f32; 3],
+    cursor: Option<(f32, f32)>,
+    painters: Option<&UiPainters>,
+) -> Result<Screenshot, String> {
+    render(tree, images, size, scale, background, 1, painters, cursor)
 }
 
 /// Like [`render_offscreen`], but presents the drawn frame `passes` times (clearing the target
@@ -69,9 +83,10 @@ pub fn render_offscreen_represented(
     passes: usize,
     painters: Option<&UiPainters>,
 ) -> Result<Screenshot, String> {
-    render(tree, images, size, scale, background, passes.max(1), painters)
+    render(tree, images, size, scale, background, passes.max(1), painters, None)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render(
     tree: &UiTree,
     images: &[(TextureHandle, Arc<Image>)],
@@ -80,6 +95,7 @@ fn render(
     background: [f32; 3],
     passes: usize,
     painters: Option<&UiPainters>,
+    cursor: Option<(f32, f32)>,
 ) -> Result<Screenshot, String> {
     // The process-wide device: one per call would let parallel tests crash in the Vulkan loader.
     let off = OffscreenGpu::new((1, 1)).map_err(|e| format!("no wgpu device: {e}"))?;
@@ -102,15 +118,19 @@ fn render(
 
     let mut ui = UserInterface::build(view(&model, &assets), viewport.logical_size(), user_interface::Cache::new(), &mut renderer);
     let mut bus = shell::Bus::new();
+    let iced_cursor = match cursor {
+        Some((x, y)) => mouse::Cursor::Available(iced_core::Point::new(x, y)),
+        None => mouse::Cursor::Unavailable,
+    };
     #[cfg_attr(
         not(target_arch = "wasm32"),
         expect(clippy::disallowed_methods, reason = "iced redraw events and requests carry iced's own `Instant`")
     )]
     let events = [iced_core::Event::Window(window::Event::RedrawRequested(Instant::now()))];
-    let _ = ui.update(&window::Headless, &shell::Waker::noop(), &events, mouse::Cursor::Unavailable, &mut renderer, &mut bus);
+    let _ = ui.update(&window::Headless, &shell::Waker::noop(), &events, iced_cursor, &mut renderer, &mut bus);
     let views = assets.views.clone();
     views.begin_draw();
-    ui.draw(&mut renderer, &Theme::Dark, &renderer::Style { text_color: Color::WHITE }, mouse::Cursor::Unavailable);
+    ui.draw(&mut renderer, &Theme::Dark, &renderer::Style { text_color: Color::WHITE }, iced_cursor);
     let gpu = Gpu {
         adapter: shared.adapter,
         instance: shared.instance,

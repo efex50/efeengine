@@ -43,6 +43,7 @@ fn main() {
             fragment: Some("fs_main".into()),
             compute: None,
             params: vec![[1.0, 0.6, 0.2, 1.0]],
+            textures: Vec::new(),
         })
         .expect("valid WGSL");
     shaders.enable(id);
@@ -54,6 +55,7 @@ fn main() {
                 center: [0.0, 0.0],
                 size: [128.0, 128.0],
                 radians: 0.0,
+                layer: 0,
                 color: [1.0; 4],
                 data0: [0.0; 4],
                 data1: [0.0; 4],
@@ -64,15 +66,23 @@ fn main() {
 }
 ```
 
-Fragment inputs: `@location(0) uv`, `(1) world`, `(2) color`, `(3) data0`, `(4) data1`. The only
-binding allowed is `params` at group 1 binding 0 (no textures, no time: pass time in a param).
+Fragment inputs: `@location(0) uv`, `(1) world`, `(2) color`, `(3) data0`, `(4) data1`. Bindings:
+`params` at group 1 binding 0, and up to 4 optional `(texture_2d<f32>, filtering sampler)` pairs at
+group 2 bindings `0..=7` (even = texture, odd = sampler, fragment only; declared in
+`ShaderDesc::textures` as `SpriteTextureDesc { path, filter, wrap }`, changed at run time with
+`ShaderRegistry::set_texture(id, slot, handle)` where `TextureHandle::NONE` shows white). Shaders
+without textures keep the 2-group layout; textured shaders share a fixed 3-group layout with empty
+slots bound to white. Sampling uses `GpuTextures`'s `Rgba8UnormSrgb` view so pixels match
+`SpriteRenderer`. No `view` binding and no time uniform (pass time in a param).
 
 - A quad lasts one frame. Submit again every frame.
 - Submissions are accepted only between `order::SCRIPTS - 1` and `order::SCRIPTS + 1` of
   `Stage::Update`. A system at the default order gets `ShaderStatus::BadArgument` and nothing is
   drawn, silently. Use `.order(order::SCRIPTS)`.
-- Sprite shader quads are a separate pass over the normal sprites; `Sprite` components are not
-  affected.
+- Sprite shader quads interleave into `SpriteRenderer`'s pass via `SpriteLayerHook` by
+  `SpriteQuad::layer` (ascending `i32`). Inside one layer: sprites and 9-slices, then quad batches
+  (particles, text), then sprite-shader quads. Area and buffer budgets are charged in submission
+  order before the stable sort by layer.
 - Limits per frame: 512 quads per owner, 4096 in total; 4 enabled sprite shaders per owner.
 
 ## Registry calls
@@ -119,8 +129,8 @@ look like `package::glow`.
 With `SpriteShaderPlugin`, or `Render3DPlugin` with feature `shader-mods`, a `.efmod`
 can declare `[[meta.shader]]` entries (`abi = 1`, `name`, `kind`, `path`, entry points, `params`,
 and optional `blend = "opaque" | "alpha" | "additive"` for `kind = "material"`)
-and drive them from script with `engine.shader`: `enable`, `disable`, `set4`, `status`,
-`material_id`, `draw_sprite`.
+and drive them from script with `engine.shader` (version 2): `enable`, `disable`, `set4`, `status`,
+`material_id`, `draw_sprite`, `draw_sprite_ex`.
 
 - The game must grant shader permissions in its mod policy (`Grant::shader`: vertex, fragment,
   compute, loops; all off by default), else `enable` returns `Denied` and logs one line. See

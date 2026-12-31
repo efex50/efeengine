@@ -57,6 +57,7 @@ fn sprite_desc(name: &str, blend: SpriteBlend, wgsl: &str) -> ShaderDesc {
         fragment: Some("fs_main".into()),
         compute: None,
         params: vec![[1.0, 0.0, 0.0, 0.0]],
+        textures: Vec::new(),
     }
 }
 
@@ -69,6 +70,7 @@ fn effect_desc(name: &str) -> ShaderDesc {
         fragment: Some("fs_main".into()),
         compute: None,
         params: vec![[1.0, 0.0, 0.0, 0.0]],
+        textures: Vec::new(),
     }
 }
 
@@ -77,6 +79,7 @@ fn unit_quad() -> SpriteQuad {
         center: [1.0, 2.0],
         size: [4.0, 5.0],
         radians: 0.5,
+        layer: 0,
         color: [1.0, 0.5, 0.25, 0.75],
         data0: [0.1, 0.2, 0.3, 0.4],
         data1: [-1.0, 0.0, 1.0, 2.0],
@@ -117,7 +120,7 @@ fn sprite_abi_accepts_full_subset_no_bindings_and_explicit_default_interpolation
 
     let looped = validate_shader(&sprite_desc("loop", SpriteBlend::Alpha, LOOP_SPRITE_WGSL), TrustLevel::Untrusted).unwrap();
     assert!(looped.uses_loops);
-    assert_eq!(looped.required_access(), ShaderAccess { stages: Stages::FRAGMENT, loops: true });
+    assert_eq!(looped.required_access(), ShaderAccess { stages: Stages::FRAGMENT, loops: true, textures: false });
 }
 
 #[test]
@@ -290,7 +293,7 @@ fn capabilities_and_grants_gate_sprite_and_scene_independently() {
     let loop_denied = reg.register_mod(ModuleId(2), 1, "l", frag_only, sprite_desc("ld", SpriteBlend::Alpha, LOOP_SPRITE_WGSL)).unwrap();
     assert_eq!(reg.enable(loop_denied), ShaderStatus::Denied);
 
-    let frag_and_loops = ShaderAccess { stages: Stages::FRAGMENT, loops: true };
+    let frag_and_loops = ShaderAccess { stages: Stages::FRAGMENT, loops: true, textures: false };
     let loop_ok =
         reg.register_mod(ModuleId(3), 1, "l2", frag_and_loops, sprite_desc("lo", SpriteBlend::Additive, LOOP_SPRITE_WGSL)).unwrap();
     assert_eq!(reg.enable(loop_ok), ShaderStatus::Pending);
@@ -456,11 +459,11 @@ fn both_install_orders_share_one_registry_and_one_bridge() {
         assert!(r2.sprite_snapshot().contains_key(&sp));
         assert_eq!(r1.snapshot().effects.len(), 1);
 
-        // Single engine.shader v1 namespace owned by render3d.
+        // Single engine.shader v2 namespace owned by render3d.
         let idx = engine.api_index();
         let matches: Vec<_> = idx.namespaces.iter().filter(|n| n.name == "engine.shader").collect();
         assert_eq!(matches.len(), 1);
-        assert_eq!(matches[0].version, 1);
+        assert_eq!(matches[0].version, 2);
         assert_eq!(matches[0].owner, "render3d");
 
         // Denial report drained in PostUpdate.

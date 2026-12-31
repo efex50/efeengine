@@ -183,6 +183,94 @@ fn sprite_uses_global_transform_and_meshes_are_listed() {
     assert_eq!(f.d3.meshes[0].world[3], [10.0, 5.0, 0.0, 1.0]);
 }
 
+#[test]
+fn nine_slice_extracts_grouped_parts_region_transform_flip_and_fallbacks() {
+    let mut e = engine();
+    let tex = e.textures_mut().add(Image::solid(20, 10, [255; 4]));
+    let missing_tex = TextureHandle { id: 999 };
+
+    // Sandwiched between layer -1 and layer 1; same-layer plain sprites before/after confirm stability.
+    let low = e.world_mut().spawn((Transform::default(), Sprite { layer: -1, ..Sprite::new(tex) }));
+    let same_before = e.world_mut().spawn((Transform::default(), Sprite { layer: 2, ..Sprite::new(tex) }));
+    // Sub-region is the right half (10x10 pixels: uv 0.5..1.0 x 0..1.0), panel is 40x20 world units,
+    // insets [2, 1, 3, 2] at scale 2 => corners 4, 2, 6, 4.
+    let panel = e.world_mut().spawn((
+        Transform { position: Vec2::new(100.0, 50.0), rotation: std::f32::consts::FRAC_PI_2, scale: Vec2::new(2.0, 1.0) },
+        Sprite { uv_min: Vec2::new(0.5, 0.0), uv_max: Vec2::new(1.0, 1.0), layer: 2, flip: Sprite::FLIP_X, ..Sprite::new(tex) }
+            .with_size(Vec2::new(40.0, 20.0)),
+        NineSlice2D { insets: [2.0, 1.0, 3.0, 2.0], scale: 2.0, repeat: 0, hollow: 0 },
+    ));
+    let same_after = e.world_mut().spawn((Transform::default(), Sprite { layer: 2, ..Sprite::new(tex) }));
+    let high = e.world_mut().spawn((Transform::default(), Sprite { layer: 5, ..Sprite::new(tex) }));
+
+    // Plain fallbacks: no texture, unknown texture, hidden, zero size, auto_size, hollow, repeat.
+    let untextured = e.world_mut().spawn((
+        Transform::default(),
+        Sprite { layer: 10, ..Sprite::default() }.with_size(Vec2::new(10.0, 10.0)),
+        NineSlice2D::new([2.0; 4]),
+    ));
+    let dangling = e.world_mut().spawn((
+        Transform::default(),
+        Sprite { layer: 11, ..Sprite::new(missing_tex) }.with_size(Vec2::new(10.0, 10.0)),
+        NineSlice2D::new([2.0; 4]),
+    ));
+    let hidden = e.world_mut().spawn((
+        Transform::default(),
+        Sprite { layer: 12, ..Sprite::new(tex) }.with_size(Vec2::new(10.0, 10.0)),
+        NineSlice2D::new([2.0; 4]),
+        Visibility::HIDDEN,
+    ));
+    let zero_sized = e.world_mut().spawn((
+        Transform::default(),
+        Sprite { layer: 13, ..Sprite::new(tex) }.with_size(Vec2::ZERO),
+        NineSlice2D::new([2.0; 4]),
+    ));
+    let auto_hollow = e.world_mut().spawn((
+        Transform::default(),
+        Sprite { layer: 14, ..Sprite::new(tex) },
+        NineSlice2D { insets: [2.0; 4], scale: 0.0, repeat: 0, hollow: 1 },
+    ));
+
+    let f = frame_of(&mut e);
+    let ids: Vec<_> = f.d2.sprites.iter().map(|s| s.entity).collect();
+    let mut expected = vec![low, same_before];
+    expected.extend(std::iter::repeat_n(panel, 9));
+    expected.extend([same_after, high, untextured, dangling]);
+    expected.extend(std::iter::repeat_n(auto_hollow, 8));
+    assert_eq!(ids, expected, "all 9 parts stay grouped at (layer, entity id)");
+    assert!(!ids.contains(&hidden));
+    assert!(!ids.contains(&zero_sized));
+
+    let parts: Vec<_> = f.d2.sprites.iter().filter(|s| s.entity == panel).collect();
+    // Part 0 is the source top-left corner (4x2, uv within right half [0.5..0.6, 0..0.1]).
+    // With FLIP_X, its local centre moves from (-18, +9) to (+18, +9).
+    let base = e.world().get::<&GlobalTransform>(panel).unwrap().affine();
+    let expected_affine = base * efeengine_core::glam::Affine2::from_translation(Vec2::new(18.0, 9.0));
+    let want_world = Mat4::from_cols(
+        Vec4::new(expected_affine.matrix2.x_axis.x, expected_affine.matrix2.x_axis.y, 0.0, 0.0),
+        Vec4::new(expected_affine.matrix2.y_axis.x, expected_affine.matrix2.y_axis.y, 0.0, 0.0),
+        Vec4::new(0.0, 0.0, 1.0, 0.0),
+        Vec4::new(expected_affine.translation.x, expected_affine.translation.y, 0.0, 1.0),
+    );
+    let p0 = parts[0];
+    assert_eq!(p0.size, [4.0, 2.0]);
+    assert_eq!(p0.flip, Sprite::FLIP_X);
+    assert!(p0.uv_min.iter().zip([0.5, 0.0]).all(|(a, b)| close(*a, b)), "{:?}", p0.uv_min);
+    assert!(p0.uv_max.iter().zip([0.6, 0.1]).all(|(a, b)| close(*a, b)), "{:?}", p0.uv_max);
+    let got_m = m4(p0.world);
+    for c in 0..4 {
+        for r in 0..4 {
+            assert!(close(got_m.col(c)[r], want_world.col(c)[r]), "col {c} row {r}: {got_m:?} vs {want_world:?}");
+        }
+    }
+
+    // auto_size uses the texture's 20x10 pixel size; scale 0 becomes 1.0; hollow skips centre (8 parts).
+    let hollow_parts: Vec<_> = f.d2.sprites.iter().filter(|s| s.entity == auto_hollow).collect();
+    let total_area: f32 = hollow_parts.iter().map(|p| p.size[0] * p.size[1]).sum();
+    // Full area 20*10 = 200 minus centre (20-4)*(10-4) = 16*6 = 96 => 104.
+    assert!(close(total_area, 104.0), "hollow area {total_area}");
+}
+
 // ---- hierarchy ----
 
 #[test]
@@ -325,12 +413,17 @@ fn rendering_components_are_registered_and_indexed() {
     };
     check("Camera", size_of::<Camera>());
     check("Sprite", size_of::<Sprite>());
+    check("NineSlice2D", size_of::<NineSlice2D>());
     check("TextureHandle", 4);
     check("Visibility", 4);
     check("Parent", 8);
     check("GlobalTransform", 24);
     assert_eq!(size_of::<Camera>(), 44);
     assert_eq!(size_of::<Sprite>(), 56);
+    assert_eq!(size_of::<NineSlice2D>(), 28);
+    let nine = idx.struct_type("NineSlice2D").unwrap();
+    let nine_fields: Vec<_> = nine.fields.iter().map(|f| (f.name.as_str(), f.offset)).collect();
+    assert_eq!(nine_fields, [("insets", 0), ("scale", 16), ("repeat", 20), ("hollow", 24)]);
     let cam = idx.struct_type("Camera").unwrap();
     let names: Vec<_> = cam.fields.iter().map(|f| (f.name.as_str(), f.offset)).collect();
     assert_eq!(

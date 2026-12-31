@@ -586,9 +586,9 @@ mod image_refresh {
 
     #[derive(Default)]
     struct Seen {
-        /// One entry per `sync`: the changes and the images that came with it.
+        /// One entry per `sync`: the changes, added/replaced images, and removed textures.
         #[allow(clippy::type_complexity)] // test-local record
-        syncs: Vec<(Vec<UiChange>, Vec<(TextureHandle, Arc<Image>)>)>,
+        syncs: Vec<(Vec<UiChange>, Vec<(TextureHandle, Arc<Image>)>, Vec<TextureHandle>)>,
     }
 
     struct Recorder(Rc<RefCell<Seen>>);
@@ -596,7 +596,7 @@ mod image_refresh {
     impl UiBackend for Recorder {
         fn init(&mut self, _: &mut UiBackendCx) {}
         fn sync(&mut self, _: &UiTree, changes: &[UiChange], _: &Theme, cx: &mut UiBackendCx) {
-            self.0.borrow_mut().syncs.push((changes.to_vec(), cx.images.clone()));
+            self.0.borrow_mut().syncs.push((changes.to_vec(), cx.images.clone(), cx.removed_images.clone()));
         }
         fn drain_signals(&mut self, _: &mut Vec<UiSignal>) {}
         fn capture(&self) -> UiCapture {
@@ -635,16 +635,118 @@ mod image_refresh {
         engine.run_frames(1, 1.0 / 60.0);
         let s = seen.borrow();
         assert_eq!(s.syncs.len(), 2);
-        let (changes, images) = &s.syncs[1];
+        let (changes, images, removed) = &s.syncs[1];
         assert!(changes.contains(&UiChange::Kind(a)) && changes.contains(&UiChange::Kind(b)), "{changes:?}");
         assert!(!changes.contains(&UiChange::Kind(c)));
         assert_eq!(images.len(), 1);
         assert_eq!(images[0].0, tex);
         assert_eq!(*images[0].1, new_img);
+        assert!(removed.is_empty());
         drop(s);
 
         // Once refreshed it is quiet again.
         engine.run_frames(2, 1.0 / 60.0);
         assert_eq!(seen.borrow().syncs.len(), 2);
+    }
+
+    #[test]
+    fn nine_slice_style_images_are_collected_replaced_loaded_later_and_removed() {
+        let seen = Rc::new(RefCell::new(Seen::default()));
+        let mut engine = Engine::with_config(EngineConfig::headless()).unwrap();
+        engine.add_plugin(UiPlugin::with_backend(Recorder(seen.clone()))).unwrap();
+
+        let t_inline = engine.textures_mut().add(Image::solid(4, 4, [255, 0, 0, 255])); // id 1
+        let t_hover = engine.textures_mut().add(Image::solid(4, 4, [0, 255, 0, 255])); // id 2
+        let t_disabled = engine.textures_mut().add(Image::solid(4, 4, [0, 0, 255, 255])); // id 3
+        let t_late = TextureHandle { id: 4 }; // added after the node references it
+
+        let (panel, themed, late);
+        {
+            let ui = engine.resources_mut().get_mut::<UiTree>().unwrap();
+            let mut theme = Theme::empty();
+            theme.set_class(
+                "fancy",
+                efeengine_ui::StateStyles {
+                    hovered: Style::new().nine_slice(NineSliceStyle::new(t_hover.image_id(), [1.0; 4])),
+                    disabled: Style::new().nine_slice(NineSliceStyle::new(t_disabled.image_id(), [1.0; 4])),
+                    ..Default::default()
+                },
+            );
+            ui.set_theme(theme);
+            let r = ui.layer("r", Layer::fill(0));
+            panel = ui.container(r).nine_slice(NineSliceStyle::new(t_inline.image_id(), [1.0; 4])).id();
+            themed = ui.container(r).class("fancy").id();
+            late = ui.container(r).nine_slice(NineSliceStyle::new(t_late.image_id(), [1.0; 4])).id();
+        }
+
+        engine.run_frames(1, 1.0 / 60.0);
+        {
+            let s = seen.borrow();
+            assert_eq!(s.syncs.len(), 1);
+            let got: Vec<TextureHandle> = s.syncs[0].1.iter().map(|(h, _)| *h).collect();
+            assert!(got.contains(&t_inline), "{got:?}");
+            assert!(got.contains(&t_hover), "{got:?}");
+            assert!(got.contains(&t_disabled), "{got:?}");
+            assert!(!got.contains(&t_late), "{got:?}");
+            assert!(s.syncs[0].2.is_empty());
+        }
+
+        // Replace an inline 9-slice texture.
+        let replaced = Image::solid(6, 6, [255, 255, 0, 255]);
+        engine.textures_mut().replace(t_inline, replaced.clone()).unwrap();
+        engine.run_frames(1, 1.0 / 60.0);
+        {
+            let s = seen.borrow();
+            assert_eq!(s.syncs.len(), 2);
+            let (changes, images, removed) = &s.syncs[1];
+            assert!(changes.contains(&UiChange::Style(panel)), "{changes:?}");
+            assert!(!changes.contains(&UiChange::Style(themed)), "{changes:?}");
+            assert_eq!(images.len(), 1);
+            assert_eq!(images[0].0, t_inline);
+            assert_eq!(*images[0].1, replaced);
+            assert!(removed.is_empty());
+        }
+
+        // Replace a hover texture referenced only by a theme class.
+        let replaced_hover = Image::solid(4, 4, [255, 0, 255, 255]);
+        engine.textures_mut().replace(t_hover, replaced_hover.clone()).unwrap();
+        engine.run_frames(1, 1.0 / 60.0);
+        {
+            let s = seen.borrow();
+            assert_eq!(s.syncs.len(), 3);
+            let (changes, images, _) = &s.syncs[2];
+            assert!(changes.contains(&UiChange::Style(themed)), "{changes:?}");
+            assert!(changes.contains(&UiChange::Theme), "{changes:?}");
+            assert_eq!(images.len(), 1);
+            assert_eq!(images[0].0, t_hover);
+            assert_eq!(*images[0].1, replaced_hover);
+        }
+
+        // Load a texture referenced earlier (`t_late`).
+        let late_img = Image::solid(4, 4, [0, 255, 255, 255]);
+        let added = engine.textures_mut().add(late_img.clone());
+        assert_eq!(added, t_late);
+        engine.run_frames(1, 1.0 / 60.0);
+        {
+            let s = seen.borrow();
+            assert_eq!(s.syncs.len(), 4);
+            let (changes, images, _) = &s.syncs[3];
+            assert!(changes.contains(&UiChange::Style(late)), "{changes:?}");
+            assert_eq!(images.len(), 1);
+            assert_eq!(images[0].0, t_late);
+            assert_eq!(*images[0].1, late_img);
+        }
+
+        // Remove `t_inline`: backend receives it in `removed_images` and `panel` gets `Style`.
+        assert!(engine.textures_mut().remove(t_inline));
+        engine.run_frames(1, 1.0 / 60.0);
+        {
+            let s = seen.borrow();
+            assert_eq!(s.syncs.len(), 5);
+            let (changes, images, removed) = &s.syncs[4];
+            assert!(changes.contains(&UiChange::Style(panel)), "{changes:?}");
+            assert!(images.is_empty(), "{images:?}");
+            assert_eq!(removed, &[t_inline]);
+        }
     }
 }

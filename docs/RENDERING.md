@@ -15,7 +15,8 @@ components ──► systems (per stage) ──► RenderFrame (resource) ──
 |---|---|---|
 | `FixedUpdate` | `velocity_system` | `Transform.position += Velocity.linear * dt`, `rotation += angular * dt` (fixed delta) |
 | `PostUpdate` | `propagate_transforms` | `GlobalTransform = parent_global * local` along the `Parent` chain; inserts `GlobalTransform` where missing; rebuilds `Children`. A missing/despawned parent (or one without `Transform`) makes the entity a root. A cycle is broken (the first entity of it in id order becomes a root) and warned once. |
-| `RenderExtract` | `render_extract` | builds `RenderFrame` (below) |
+| `RenderExtract` | `render_extract` (`order::USER`) | builds `RenderFrame` (below) |
+| `RenderExtract` | `quads_extract` (`order::LATE`) | sorts `Quads2D` batches stably by `(layer, rank, entity)`, shares one `Arc<QuadList>` in every window's `Frame2D::quads`, and recycles the previous allocation when unshared |
 
 Then the engine acquires the surface, draws the passes (3D if there is a 3D camera, then 2D, then `RenderOverlay`s) and presents.
 Headless engines (and a failed GPU init) skip drawing but still build the `RenderFrame`, so it can be tested.
@@ -24,9 +25,10 @@ Components (`engine/components.rs`): `Camera`, `Sprite`, `TextureHandle`, `Visib
 are script-visible (registered, in the API index); `Children` is Rust-only. A missing `Visibility` means visible;
 it is not inherited by children.
 
-`RenderFrame`: `d2: Frame2D { camera, ignored_cameras, sprites }`, `d3: Frame3D { camera, ignored_cameras, meshes }`,
+`RenderFrame`: `d2: Frame2D { camera, ignored_cameras, sprites, quads, draw }`, `d3: Frame3D { camera, ignored_cameras, meshes }`,
 `textures: TextureChanges`, `frame`, `time`. `d2.sprites` is a `Vec<SpriteInstance>` (sorted by
 `layer`, then entity id; `auto_size != 0` resolves the size to the texture's pixel size, 1x1 without a texture; with `auto_size == 0` `size` is used as is, so 0 means zero-size),
+`d2.quads` is an `Arc<QuadList>` shared by all windows (filled by `quads_extract` from `Quads2D`),
 `d3.meshes` is a `Vec<MeshInstance>`.
 
 ## One camera per kind
@@ -70,6 +72,8 @@ Gray/RGB `tRNS` colour keys are ignored. Garbage input returns an error and neve
   centred on the origin, scaled by `size` (world units). `uv_min` is the top-left of the image, `flip` bit 0/1 mirror x/y
   (applied by the renderer).
 - Sprites arrive back to front; draw in order, batching only consecutive runs of one texture.
+- **2D draw order.** Both `SpriteRenderer` and `SdlSpriteRenderer` merge layers ascending by `i32` (`layer_steps`). Inside one layer: (1) sprites by entity id, (2) `Frame2D::quads` batches sorted stably by `(rank, entity id)` (particles rank 10, text rank 20), (3) `SpriteLayerHook` draws (wgpu only, e.g. sprite-shader quads). Sprites are split only at layers where quads or a hook draw, so frames without them emit the same draw calls as before. `Frame2D::draw` (debug) stays above all layers.
+- `Quad2D` corners lie at `center ± axis_x / 2 ± axis_y / 2`; `uv_min` maps to `-axis_x / 2 + axis_y / 2` (top-left) and `uv_max` to `+axis_x / 2 - axis_y / 2` (bottom-right). Colours are linear RGBA with straight alpha. Plugins push into `Quads2D` during `Stage::RenderExtract` between `order::USER + 1` and `order::LATE - 1`; non-finite quads are dropped and quads beyond `MAX_QUADS_PER_FRAME` (65,536) are dropped with one warning.
 
 ## The renderer traits
 
@@ -126,8 +130,8 @@ The log line `graphics backend: Gl (...)` / `graphics backend: SDL_Renderer (ope
 2D only, on the window's `SDL_Renderer` (SDL picks the driver: opengl, vulkan, gpu, software; `SDL_RENDER_DRIVER`
 overrides; vsync on). The engine owns an `SdlMode` (`SdlDraw2D` + `SdlSpriteRenderer`) instead of a `GpuContext`.
 
-- Drawn: the 2D camera's clear colour, sprites (layer order, tint, flip, uv rectangles, textures from the same
-  `TextureChanges`), and `frame.d2.draw` (debug draw and anything else recorded into a `DrawList`).
+- Drawn: the 2D camera's clear colour, sprites and `frame.d2.quads` merged by layer (`layer_steps`; each quad batch is one `Draw2D::triangles` call with its blend and filter, restored afterwards), tint, flip, uv rectangles, textures from the same
+  `TextureChanges`, and `frame.d2.draw` (debug draw and anything else recorded into a `DrawList`).
 - **Not available** (each logs once, nothing panics): `Renderer3D` and 3D cameras (ignored), `CustomRenderer` and a
   user-installed wgpu `Renderer2D` (the built-in SDL renderer is used instead; `SpriteRenderer` set explicitly is
   fine, but `with_linear_filtering()` is not honoured: SDL mode samples nearest), `RenderOverlay`s (the iced UI and GPU
@@ -160,7 +164,9 @@ for smooth scaling; the default is nearest-neighbour, for pixel art). Source: `r
   colour, flip) drawn as a 6-vertex quad built from `vertex_index`. The buffer is written once per frame and grows
   (powers of two) when the frame has more sprites.
 - Batching: a batch is a run of consecutive sprites with the same texture (draw order is never changed), one
-  `draw(0..6, 0..n)` each. A frame with one texture is one draw call.
+  `draw(0..6, 0..n)` each. A frame with one texture and no quads/hooks is one draw call.
+- World-space quads (`Frame2D::quads`): 56-byte `Quad2D` instances in a second vertex buffer created on first use (`render/quad.wgsl`, grown by powers of two up to `max_buffer_size`). Pipelines per `Blend` are created lazily on first use. Adjacent batches with the same resolved texture, blend and filter coalesce into one draw call.
+- Layer hooks: `SpriteRenderer::render_with(gpu, target, frame, textures, hook)` calls `SpriteLayerHook::prepare` before the pass (even without a camera) and `draw(layer, pass, textures)` at each requested layer inside the pass, then re-binds its own pipeline, bind groups, scissor rectangle and viewport. `Renderer2D::render` calls `render_with` with a no-op hook.
 - Blending: straight alpha (`SrcAlpha`, `OneMinusSrcAlpha`), no depth buffer: the order of the sprites is the order of
   the draws, so layers and transparency work by sorting alone.
 - Flip is done in the vertex shader by swapping which UV corner a vertex gets.
@@ -181,8 +187,9 @@ Example: `examples/coin_dash` (tile ground from an atlas, an animated sprite she
 their own fragment shader. It installs the shared `ShaderRegistry` and the `engine.shader` script namespace, and wraps the
 built-in `SpriteRenderer`, so do not call `set_renderer_2d` as well; `linear_filtering` selects the filter.
 
-- Order in a frame: 3D, sprites, shader quads (in the order they were submitted), world UI, overlays. The quads are not
-  sorted into the sprite layers: a sprite cannot cover them.
+- Order in a frame: 3D, then one 2D pass ascending by `layer` (`i32`), then world UI, overlays. Inside a layer:
+  sprites and 9-slices, quad batches (particles, text), then sprite-shader quads; `Frame2D::draw` stays above all
+  layers. Area and buffer budgets are charged in submission order before the stable sort by layer.
 - Submissions are open while scripts run (`order::SCRIPTS`) and last one frame. Quads of a shader that is still compiling
   are skipped; at most two pipelines are started per frame.
 - A shader that fails gets status `Pipeline` and is not tried again; the sprites and the other shaders are not affected.

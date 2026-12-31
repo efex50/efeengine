@@ -1,0 +1,32 @@
+[package]
+name = "efeengine-particles"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Shared deterministic particle spawn clock and 2D CPU particle emitter plugin for efeengine."
+
+[features]
+default = ["d2"]
+# 2D particle emitter component, simulation resource, Quads2D extraction, scripting and plugin.
+d2 = ["dep:efeengine-core"]
+
+[dependencies]
+efeengine-core = { path = "../core", default-features = false, features = ["client"], optional = true }
+
+[dev-dependencies]
+efeengine-core = { path = "../core", default-features = false, features = ["client", "buke", "efa"] }
+
+[[test]]
+name = "particles2d"
+required-features = ["d2"]
+
+[[test]]
+name = "scripting"
+required-features = ["d2"]
+
+[[test]]
+name = "perf"
+required-features = ["d2"]
+
+[lints]
+workspace = true

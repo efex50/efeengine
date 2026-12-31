@@ -33,7 +33,7 @@ src/
 ├── plugin.rs         # Physics2DPlugin and system name constants
 ├── scripting/
 │   ├── mod.rs        # `physics2d` namespace registration and resource lending window
-│   ├── state.rs      # Physics2DScripts, status codes, mod caps, BukeVec2 helpers
+│   ├── state.rs      # Physics2DScripts, status codes, mod caps, BukeVec2 wrappers over core's wire_vec
 │   ├── events.rs     # CollisionStarted2D, CollisionStopped2D, SensorEntered2D, SensorExited2D
 │   ├── ops.rs        # Deterministic queued mutation pump
 │   ├── queries.rs    # Immediate spatial queries and RayHit2D over lent Physics2D

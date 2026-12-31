@@ -1,0 +1,5 @@
+error: exported function return type must be `()` or a single scalar (i32, i64, f32, f64, bool, Entity)
+ --> tests/compile_fail/string_ret.rs:2:11
+  |
+2 | fn f() -> String { String::new() }
+  |           ^^^^^^

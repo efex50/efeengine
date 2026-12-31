@@ -8,6 +8,8 @@ installed renderers draw them.
 | Draw sprites, move a camera, convert screen and world positions | [sprites.md](sprites.md) |
 | Load or generate textures, change them at run time | [textures.md](textures.md) |
 | Draw lines and shapes, your own 2D overlay | [draw2d.md](draw2d.md) |
+| Emit 2D CPU particles | [particles.md](particles.md) |
+| Draw world-space 2D text that zooms and rotates with the scene | [text.md](text.md) |
 | Draw 3D models, lights, shadows, sky, animations | [render3d.md](render3d.md) |
 | Write sprite, material or effect shaders | [shaders.md](shaders.md) |
 | Replace the renderer with your own wgpu code | [custom.md](custom.md) |
@@ -16,14 +18,14 @@ installed renderers draw them.
 
 | Slot | Installed by default | Replace or add with | Draws |
 |---|---|---|---|
-| `Renderer2D` | `SpriteRenderer` (nearest filtering) | `set_renderer_2d` | sprites and debug draw of the 2D camera |
+| `Renderer2D` | `SpriteRenderer` (nearest filtering) | `set_renderer_2d` | sprites, `Quads2D` batches, layer hooks and debug draw of the 2D camera |
 | `Renderer3D` | nothing | `set_renderer_3d`, normally by `Render3DPlugin` | meshes of the perspective camera |
 | `CustomRenderer` | nothing | `set_renderer` | the whole frame; replaces both of the above |
 | world overlays | nothing | `add_world_overlay` (`WorldUiPlugin`) | over the scene, under the UI |
 | render overlays | nothing | `add_render_overlay` (wgpu only, the iced UI) | on top |
 | `Draw2D` overlays | nothing | `add_draw2d_overlay` (the fallback UI) | on top, wgpu and SDL |
 
-Order in one frame: 3D, then 2D, then world overlays, then render overlays, then `Draw2D` overlays.
+Order in one frame: 3D, then 2D (ascending `i32` layer: sprites, then `Quads2D` batches by `(rank, entity)`, then `SpriteLayerHook` draws; `Frame2D::draw` above all layers), then world overlays, then render overlays, then `Draw2D` overlays.
 
 ## Facts for every note
 
@@ -45,7 +47,7 @@ on native when there is no usable wgpu adapter.
 
 | In SDL mode | Result |
 |---|---|
-| Sprites, debug draw, `Draw2D` overlays, world UI | work |
+| Sprites, `Quads2D` batches, debug draw, `Draw2D` overlays, world UI | work |
 | 3D, custom or replaced `Renderer2D`, sprite shaders, render overlays (iced) | not drawn or replaced by the built-in 2D renderer, warned once |
 | Secondary windows | closed |
 

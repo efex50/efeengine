@@ -1,0 +1,5 @@
+error: NativeStruct requires `#[repr(C)]`
+ --> tests/compile_fail/no_repr_c.rs:2:8
+  |
+2 | struct Bad { a: u32 }
+  |        ^^^

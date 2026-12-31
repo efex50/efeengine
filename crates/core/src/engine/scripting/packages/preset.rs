@@ -70,6 +70,8 @@ const KNOWN_NAMESPACES: &[&str] = &[
     "buke",
     // Opt-in only (not granted by any preset, including `Trusted`)
     "console",
+    "engine.particles2d",
+    "engine.text2d",
 ];
 
 /// Built-in permission level for [`PresetPolicy`].
@@ -81,8 +83,8 @@ pub enum Preset {
     /// [`Restricted`](Self::Restricted) plus `shader.vertex` and `shader.fragment`.
     Visual,
     /// [`Visual`](Self::Visual) plus `engine.world`, `engine.input`, `engine.events`,
-    /// `engine.script`, `audio`, `ui`, `video`, `physics2d`, `physics3d`, `shader.compute`, and
-    /// `shader.loops`. `console` remains opt-in; host file access does not exist for engine mods.
+    /// `engine.script`, `audio`, `ui`, `video`, `physics2d`, `physics3d`, `shader.compute`,
+    /// `shader.loops`, and `shader.textures`. `console` remains opt-in; host file access does not exist for engine mods.
     Trusted,
 }
 
@@ -103,7 +105,7 @@ impl Preset {
     pub const fn allows_shader(self, perm: ShaderPermission) -> bool {
         match perm {
             ShaderPermission::Vertex | ShaderPermission::Fragment => matches!(self, Preset::Visual | Preset::Trusted),
-            ShaderPermission::Compute | ShaderPermission::Loops => matches!(self, Preset::Trusted),
+            ShaderPermission::Compute | ShaderPermission::Loops | ShaderPermission::Textures => matches!(self, Preset::Trusted),
         }
     }
 

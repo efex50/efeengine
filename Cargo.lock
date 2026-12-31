@@ -858,6 +858,8 @@ name = "coin_dash"
 version = "0.1.0"
 dependencies = [
  "efeengine-core",
+ "efeengine-particles",
+ "efeengine-text2d",
  "efeengine-ui",
  "efeengine-world-ui",
 ]
@@ -1552,6 +1554,7 @@ version = "0.1.0"
 dependencies = [
  "efe-native-abi",
  "efe-native-macros",
+ "trybuild",
 ]
 
 [[package]]
@@ -1690,6 +1693,7 @@ dependencies = [
  "efeengine-audio",
  "efeengine-core",
  "efeengine-multiplayer",
+ "efeengine-particles",
  "efeengine-physics2d",
  "efeengine-physics3d",
  "efeengine-platform",
@@ -1698,6 +1702,7 @@ dependencies = [
  "efeengine-shaders",
  "efeengine-sprite-shaders",
  "efeengine-storage",
+ "efeengine-text2d",
  "efeengine-ui",
  "efeengine-video",
  "efeengine-world-ui",
@@ -1730,6 +1735,13 @@ dependencies = [
  "trybuild",
  "tungstenite",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "efeengine-particles"
+version = "0.1.0"
+dependencies = [
+ "efeengine-core",
 ]
 
 [[package]]
@@ -1784,6 +1796,7 @@ name = "efeengine-render3d"
 version = "0.1.0"
 dependencies = [
  "efeengine-core",
+ "efeengine-particles",
  "efeengine-platform",
  "efeengine-shader-build",
  "efeengine-shaders",
@@ -1838,6 +1851,15 @@ dependencies = [
  "serde",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+]
+
+[[package]]
+name = "efeengine-text2d"
+version = "0.1.0"
+dependencies = [
+ "efeengine-core",
+ "efeengine-ui",
+ "wasm-bindgen-test",
 ]
 
 [[package]]

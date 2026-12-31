@@ -1,0 +1,62 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>efeengine-ui 9-slice browser test</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: rgb(24, 24, 32);
+  }
+</style>
+<script>
+  // Wrap URL.createObjectURL / URL.revokeObjectURL before the wasm module loads so every
+  // 9-slice blob URL created or revoked by WebBackend is recorded. Track `image/png` URLs
+  // separately so wasm-bindgen's optional `text/javascript` Atomics.waitAsync polyfill worker
+  // (used on browsers without waitAsync) does not skew the 9-slice counts.
+  (() => {
+    const pngUrls = new Set()
+    const created = []
+    const revoked = []
+    const live = new Set()
+    let allCreated = 0
+    let allRevoked = 0
+    const origCreate = URL.createObjectURL
+    const origRevoke = URL.revokeObjectURL
+    URL.createObjectURL = function (obj) {
+      const url = origCreate.call(URL, obj)
+      allCreated++
+      if (obj instanceof Blob && obj.type === "image/png") {
+        pngUrls.add(url)
+        created.push(url)
+        live.add(url)
+      }
+      return url
+    }
+    URL.revokeObjectURL = function (url) {
+      allRevoked++
+      if (pngUrls.has(url)) {
+        revoked.push(url)
+        live.delete(url)
+      }
+      return origRevoke.call(URL, url)
+    }
+    window.__blobStats = () => ({
+      created: created.length,
+      revoked: revoked.length,
+      live: live.size,
+      allCreated,
+      allRevoked,
+      createdUrls: [...created],
+      revokedUrls: [...revoked],
+    })
+  })()
+</script>
+<script type="module">
+  import init, * as api from "./pkg/nine_slice_web.js"
+  await init()
+  api.start()
+  window.api = api
+</script>

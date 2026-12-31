@@ -4,19 +4,17 @@ use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::Arc;
 
-use efevm::ValType;
+use efemod::{Role, Side};
 use hecs::Entity;
 
 use super::Scripting;
-use super::host::{self, CallTarget, ModuleSlot, RunError, ScriptHost, resolve_target};
+use super::host::{self, CallResults, ModuleSlot, RunError, ScriptHost};
+use super::system_plan::{CallTarget, ENTRY_PARAMS, ENTRY_RESULTS, resolve_target};
 use super::types::{LogLevel, ModuleId, Script, ScriptEvent, ScriptReloadPolicy, ScriptStats, TargetedScriptEvent, monotonic_now};
 use crate::engine::parallel::Executor;
 use crate::engine::schedule::Ctx;
 #[cfg(not(feature = "buke"))]
 use crate::engine::types::entity_to_bits;
-
-const ENTRY_PARAMS: &[ValType] = &[ValType::I64, ValType::F32, ValType::I64];
-const ENTRY_RESULTS: &[ValType] = &[ValType::I64];
 
 /// The reload check (native watched files, mod sources): a separate system of `Stage::PreUpdate`
 /// so it keeps running while the game is frozen in the editor (the editor never freezes it; see
@@ -45,6 +43,7 @@ pub(crate) fn script_system(cx: &mut Ctx<'_>) {
         return;
     }
     cx.scripting.defer_init = cx.resources.get::<ScriptReloadPolicy>().is_some_and(|p| p.defer_init);
+    cx.scripting.set_role(cx.resources.get::<Role>().map(|r| *r));
     let mut events_in = cx.scripting.take_events_in_buf();
     events_in.clear();
     for ev in cx.events::<ScriptEvent>() {
@@ -141,8 +140,30 @@ impl ScriptHost {
         }
     }
 
+    fn run_with_origin(
+        &mut self,
+        id: ModuleId,
+        func: u32,
+        args: &[u64],
+        #[cfg_attr(not(feature = "buke"), allow(unused_variables))] generation: u64,
+        #[cfg_attr(not(feature = "buke"), allow(unused_variables))] system_id: u16,
+        #[cfg_attr(not(feature = "buke"), allow(unused_variables))] side: Side,
+    ) -> Result<CallResults, RunError> {
+        #[cfg(feature = "buke")]
+        {
+            let ctx = super::buke_rt::ExecutionContext::sync_spawn();
+            let origin = super::buke_rt::TaskOrigin { module_generation: generation, system_id, side: super::buke_tasks::side_to_u8(side) };
+            self.run_func_with_ctx(id, func, args, Some((ctx, origin)))
+        }
+        #[cfg(not(feature = "buke"))]
+        {
+            self.run_func(id, func, args)
+        }
+    }
+
     /// Run one lane: budgets reset, pending `init`s of its modules, then (with `frame`) per
-    /// module, by id, `frame(dt)` and the `entry` of each of its `Script`s.
+    /// module, by id: cancel/resume tasks, untagged conventional `frame(dt)`, explicit frame
+    /// systems in declaration order, and eligible attached `Script` entries.
     fn run_lane(&mut self, lane: &[usize], frame: bool) {
         for (local, _) in lane.iter().enumerate() {
             if let Some(s) = self.slots[local].as_mut() {
@@ -159,6 +180,7 @@ impl ScriptHost {
             }
             slot.pending_init = false;
             slot.remaining = slot.budget;
+            let generation = slot.generation;
             let func = match &slot.init_target {
                 CallTarget::Missing => continue,
                 CallTarget::Mismatch(m) => {
@@ -168,7 +190,7 @@ impl ScriptHost {
                 }
                 CallTarget::Func(f) => *f,
             };
-            if let Err(e) = self.run_func(id, func, &[]) {
+            if let Err(e) = self.run_with_origin(id, func, &[], generation, 0, Side::Hybrid) {
                 self.report(id, "init", e);
             }
         }
@@ -178,7 +200,7 @@ impl ScriptHost {
             let slot = self.slots[local].as_mut().expect("lane member");
             let Some(export) = slot.repl_call.take() else { continue };
             slot.remaining = slot.budget;
-            let ctx = Some(super::buke_rt::ExecutionContext::sync_none());
+            let ctx = Some((super::buke_rt::ExecutionContext::sync_none(), super::buke_rt::TaskOrigin::default()));
             let r = self.run_export_with_ctx(id, &export, &[], ctx).map(|vals| vals.as_slice().to_vec()).map_err(|e| e.to_string());
             self.slots[local].as_mut().expect("lane member").repl_result = Some(r);
         }
@@ -191,36 +213,65 @@ impl ScriptHost {
         }
         let view = self.frame.clone();
         let dt = view.time.delta();
+        let role = view.role;
         for (local, &idx) in lane.iter().enumerate() {
             let id = ModuleId(idx as u32);
             #[cfg(feature = "buke")]
-            let mut exhausted = self.run_module_tasks(id);
+            let mut exhausted = self.run_module_tasks(id, role);
             #[cfg(not(feature = "buke"))]
             let mut exhausted = false;
 
             if !exhausted {
                 enum FrameStep {
-                    Run(u32),
+                    Run(u32, u64),
                     Skip,
                     Warn(String),
                 }
                 let step = {
                     let slot = self.slots[local].as_ref().expect("lane member");
-                    match &slot.frame_target {
-                        CallTarget::Func(f) => FrameStep::Run(*f),
+                    match &slot.system_plan.legacy_frame {
+                        CallTarget::Func(f) => FrameStep::Run(*f, slot.generation),
                         CallTarget::Missing => FrameStep::Skip,
                         CallTarget::Mismatch(m) => FrameStep::Warn(format!("[{}] frame is not run: {m}", slot.name)),
                     }
                 };
                 match step {
-                    FrameStep::Run(func) => {
-                        if let Err(e) = self.run_func(id, func, &[dt.to_bits() as u64]) {
+                    FrameStep::Run(func, generation) => {
+                        if let Err(e) = self.run_with_origin(id, func, &[dt.to_bits() as u64], generation, 0, Side::Hybrid) {
                             exhausted = matches!(e, RunError::OutOfBudget);
                             self.report(id, "frame", e);
                         }
                     }
                     FrameStep::Warn(msg) => self.warn_once(format!("frame:{idx}"), msg),
                     FrameStep::Skip => {}
+                }
+            }
+
+            if !exhausted {
+                let (frame_count, generation) = {
+                    let slot = self.slots[local].as_ref().expect("lane member");
+                    (slot.system_plan.frames.len(), slot.generation)
+                };
+                for fi in 0..frame_count {
+                    if exhausted {
+                        break;
+                    }
+                    let (func, side, system_id) = {
+                        let slot = self.slots[local].as_ref().expect("lane member");
+                        let fs = &slot.system_plan.frames[fi];
+                        match fs.target {
+                            CallTarget::Func(f) => (f, fs.side, fs.system_id),
+                            CallTarget::Missing | CallTarget::Mismatch(_) => continue,
+                        }
+                    };
+                    if !side.runs_on(role) {
+                        continue;
+                    }
+                    if let Err(e) = self.run_with_origin(id, func, &[dt.to_bits() as u64], generation, system_id, side) {
+                        exhausted = matches!(e, RunError::OutOfBudget);
+                        let export = self.slots[local].as_ref().expect("lane member").system_plan.frames[fi].export.clone();
+                        self.report(id, &export, e);
+                    }
                 }
             }
 
@@ -239,26 +290,34 @@ impl ScriptHost {
                 };
                 let entry = script.entry.as_str();
                 let state = script.state;
-                let func = {
+                let (func, side, system_id, generation) = {
                     let slot = self.slots[local].as_mut().expect("lane member");
-                    match cached_entry_func(slot, entry) {
-                        Ok(f) => f,
-                        Err((missing, msg)) => {
-                            let warn_text = if missing {
-                                format!("[{}] has no exported function `{entry}`; scripts using it are skipped", slot.name)
-                            } else {
-                                format!(
-                                    "[{}] entry {msg} (entry functions take (entity, dt: f32, state: i64) -> i64); scripts using it are skipped",
-                                    slot.name
-                                )
-                            };
-                            self.warn_once(format!("entry:{idx}:{entry}"), warn_text);
+                    let declared = if slot.system_plan.entities.is_empty() { None } else { slot.system_plan.entities.get(entry) };
+                    if let Some(ent) = declared {
+                        if !ent.side.runs_on(role) {
                             continue;
+                        }
+                        (ent.func, ent.side, ent.system_id, slot.generation)
+                    } else {
+                        match cached_entry_func(slot, entry) {
+                            Ok(f) => (f, Side::Hybrid, 0, slot.generation),
+                            Err((missing, msg)) => {
+                                let warn_text = if missing {
+                                    format!("[{}] has no exported function `{entry}`; scripts using it are skipped", slot.name)
+                                } else {
+                                    format!(
+                                        "[{}] entry {msg} (entry functions take (entity, dt: f32, state: i64) -> i64); scripts using it are skipped",
+                                        slot.name
+                                    )
+                                };
+                                self.warn_once(format!("entry:{idx}:{entry}"), warn_text);
+                                continue;
+                            }
                         }
                     }
                 };
                 #[cfg(feature = "buke")]
-                let run = self.run_script_entry(id, e, entry, func, dt, state);
+                let run = self.run_script_entry(id, e, entry, func, dt, state, generation, system_id, side);
                 #[cfg(not(feature = "buke"))]
                 let run = self.run_func(id, func, &[entity_to_bits(e), dt.to_bits() as u64, state as u64]);
                 match run {
@@ -314,6 +373,11 @@ impl Scripting {
         }
     }
 
+    /// Records the runtime [`Role`] read once at the start of the scripting phase.
+    pub(crate) fn set_role(&mut self, role: Option<Role>) {
+        self.role = role;
+    }
+
     /// Run `init` of every module that has not had it yet (outside a frame; the lanes still run
     /// through the executor and merge the same way).
     pub(crate) fn run_inits(&mut self, exec: &Executor) {
@@ -321,19 +385,31 @@ impl Scripting {
     }
 
     /// One frame of scripting, with the world in the snapshot: budgets reset, pending `init`s,
-    /// then per loaded module `frame(dt)` and the `entry` of each of its `Script`s. Lanes run
-    /// as tasks of `exec` and their buffers merge in lane order afterwards.
+    /// then per loaded module: tasks, untagged `frame(dt)`, explicit frame systems in declaration
+    /// order, and eligible `Script` entries. Lanes run as tasks of `exec` and their buffers merge
+    /// in lane order afterwards.
     pub(crate) fn run_frame(&mut self, exec: &Executor) {
         self.run_phase(exec, true);
     }
 
     fn run_phase(&mut self, exec: &Executor, frame: bool) {
         self.ensure_topology();
+        let role = frame.then_some(self.role).flatten();
+        let role_transition = if frame {
+            let prev = self.last_role.filter(|&p| p != role);
+            self.last_role = Some(role);
+            prev
+        } else {
+            None
+        };
         let mut frame_arc = self.frame_arc.take().expect("Scripting::enter before running scripts");
         {
             let view = Arc::get_mut(&mut frame_arc).expect("no lane holds the frame snapshot between phases");
+            view.role = role;
             // Explicit reloads (`reload_buke`, `reload_module`) cannot mutate `World` directly;
             // clear matching `Script.state` before snapshotting so stale handles never reach new code.
+            // On a role transition, also reset `Script.state` for entity entries leaving or
+            // re-entering eligibility.
             let mut any_reset = false;
             for m in &self.modules {
                 if m.loaded && m.state_reset_pending {
@@ -341,16 +417,29 @@ impl Scripting {
                     break;
                 }
             }
-            if any_reset {
-                let reset_ids: Vec<ModuleId> = self
-                    .modules
-                    .iter_mut()
-                    .enumerate()
-                    .filter_map(|(i, m)| (m.loaded && std::mem::take(&mut m.state_reset_pending)).then_some(ModuleId(i as u32)))
-                    .collect();
+            if any_reset || role_transition.is_some() {
+                let reset_ids: Vec<ModuleId> = if any_reset {
+                    self.modules
+                        .iter_mut()
+                        .enumerate()
+                        .filter_map(|(i, m)| (m.loaded && std::mem::take(&mut m.state_reset_pending)).then_some(ModuleId(i as u32)))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 for s in view.world.query_mut::<&mut Script>() {
                     if reset_ids.contains(&s.module) {
                         s.state = 0;
+                        continue;
+                    }
+                    if let Some(prev_role) = role_transition
+                        && let Some(m) = self.modules.get(s.module.0 as usize)
+                        && m.loaded
+                    {
+                        let side = m.system_plan.entity_side(&s.entry);
+                        if side.runs_on(prev_role) != side.runs_on(role) {
+                            s.state = 0;
+                        }
                     }
                 }
             }

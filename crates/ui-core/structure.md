@@ -22,7 +22,7 @@ crates/ui-core
 ├── src
 │   ├── lib.rs        module list and the top-level re-exports (the same names `efeengine_ui` re-exports)
 │   ├── id.rs         WidgetId (generational), Owner (Game / Plugin / Mod)
-│   ├── style.rs      Style (all fields Option, merge, chained setters), Color, Edges, Size, Border, Direction, Justify, Align, TextAlign, FontId
+│   ├── style.rs      Style (all fields Option, merge, chained setters), Color, Edges, Size, Border, NineSliceStyle, Direction, Justify, Align, TextAlign, FontId
 │   ├── node.rs       NodeKind, KindTag, ImageFit, ImageId (opaque image key), ClassId, Anchor, Layer, Node
 │   ├── journal.rs    UiChange (Created, Removed, Moved, Kind, Style, Classes, Visible, Enabled, HoverSignals, Layer, Theme, Font, Blur)
 │   ├── tree.rs       UiTree (slots, keys, owners, layers, classes, fonts, journal, builders, setters, theme, blur), NodeRef, StyleMut, TreeError, FontData, PendingBind
@@ -31,6 +31,7 @@ crates/ui-core
 │   ├── bindings.rs   Bind<T>, BindCx (type-keyed host values), UiBindings, BindUpdate, TextSrc; the engine constructors `Bind::res` / `Bind::query` are an adapter extension
 │   ├── capture.rs    UiCapture { pointer, keyboard }
 │   ├── css.rs        pure CSS generation (class names, declarations, base and theme state stylesheets)
+│   ├── css/nine.rs   border-image / image-rendering / outline declarations for NineSliceStyle (+ unit tests)
 │   ├── dom_plan.rs   pure parts of a DOM backend (element tag, class list, inline declarations, gpu-view auto declarations, layer/backdrop declarations, style diff)
 │   ├── headless.rs   HeadlessModel (journal recorder and consistency checker) and HeadlessHandle; adapters wrap the model in their backend trait
 │   └── view/         el.rs (El, IntoChildren, constructors incl. `selectable_text` / `gpu_view`, `column!` / `row!`), reconcile.rs (tree diff), mod.rs

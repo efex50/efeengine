@@ -1,0 +1,5 @@
+error: duplicate parameter name `a`
+ --> tests/compile_fail/duplicate_param.rs:2:14
+  |
+2 | fn f(a: i32, a: i32) { let _ = a; }
+  |              ^

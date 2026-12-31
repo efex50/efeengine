@@ -138,6 +138,7 @@ fn effect_desc(wgsl: &str) -> ShaderDesc {
         fragment: Some("fs_main".into()),
         compute: None,
         params: vec![[1.0, 2.0, 3.0, 4.0]],
+        textures: Vec::new(),
     }
 }
 
@@ -150,6 +151,7 @@ fn material_desc(wgsl: &str, vertex: Option<&str>) -> ShaderDesc {
         fragment: Some("fs_main".into()),
         compute: None,
         params: vec![[0.5, 0.5, 0.5, 1.0]],
+        textures: Vec::new(),
     }
 }
 
@@ -162,6 +164,7 @@ fn compute_desc(wgsl: &str) -> ShaderDesc {
         fragment: None,
         compute: Some("cs_main".into()),
         params: Vec::new(),
+        textures: Vec::new(),
     }
 }
 

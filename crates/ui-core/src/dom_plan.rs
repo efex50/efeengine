@@ -51,10 +51,10 @@ pub fn parent_direction(tree: &UiTree, id: WidgetId) -> Option<Direction> {
 }
 
 /// `true` for nodes that take pointer events: everything except plain layout boxes and text
-/// without a background or border (those let clicks through to the game).
+/// without a background, 9-slice or border (those let clicks through to the game).
 pub fn takes_pointer(kind: &NodeKind, style: &Style) -> bool {
     match kind {
-        NodeKind::Container | NodeKind::Text { .. } => style.background.is_some() || style.border.is_some(),
+        NodeKind::Container | NodeKind::Text { .. } => style.background.is_some() || style.border.is_some() || style.nine_slice.is_some(),
         _ => true,
     }
 }
@@ -198,11 +198,15 @@ mod tests {
         let plain = ui.container(row).id();
         let panel = ui.container(row).background(crate::Color::BLACK).id();
         let btn = ui.button(row, "x").id();
+        let nine = ui.container(row).nine_slice(crate::NineSliceStyle::new(crate::ImageId(1), [2.0; 4])).id();
+        let nine_text = ui.text(row, "framed").nine_slice(crate::NineSliceStyle::new(crate::ImageId(1), [2.0; 4])).id();
         let get = |id| node_decls(&ui, id).into_iter().find(|(k, _)| *k == "pointer-events").map(|(_, v)| v);
         assert_eq!(get(layer).as_deref(), Some("none"));
         assert_eq!(get(plain).as_deref(), Some("none"));
         assert_eq!(get(panel).as_deref(), Some("auto"));
         assert_eq!(get(btn).as_deref(), Some("auto"));
+        assert_eq!(get(nine).as_deref(), Some("auto"));
+        assert_eq!(get(nine_text).as_deref(), Some("auto"));
         assert_eq!(parent_direction(&ui, layer), None);
         assert_eq!(parent_direction(&ui, btn), Some(Direction::Row));
         assert_eq!(parent_direction(&ui, row), Some(Direction::Column));

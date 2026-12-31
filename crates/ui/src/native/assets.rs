@@ -94,4 +94,10 @@ impl Assets {
         let (w, h) = img.size();
         let _ = self.images.insert(texture, Handle::from_rgba(w, h, img.rgba8().to_vec()));
     }
+
+    /// Drops a removed texture handle so nodes referencing it fall back to `background` (or
+    /// nothing if unset).
+    pub fn remove_image(&mut self, texture: TextureHandle) {
+        let _ = self.images.remove(&texture);
+    }
 }

@@ -15,7 +15,7 @@ The module graph is a DAG; an arrow means "imports".
 |---|---|---|---|
 | `components.rs` | `MaterialHandle`, `DirectionalLight`, `PointLight`, `ShadowLight`, `ShadowConfig`, `ShadowCaster`, `AnimationPlayer`, `BoneSocket`, `Billboard`, `Decal`, `RenderLayer` | - | contract |
 | `contract.rs` | CPU assets (`ModelAsset::node_names`, `BlendMode`, standalone material images), snapshot, GPU layouts, keys, prepared view, frame payload (`explicit_casters`, `viewmodels`), `FrameSettings::viewmodel`, limits, errors | components | contract |
-| `contract/effects.rs` | `MAX_PARTICLES_PER_FRAME`, `BillboardMode`, `ParticleEmitter`, extracted/prepared/GPU types for particles, transparent draws, and decals (`ParticleInstanceGpu`, `DecalPassGpu`, `DecalInstanceGpu`), `ViewmodelDepth`, `ViewmodelSettings`, `PreparedViewmodel` | (part of contract) | contract |
+| `contract/effects.rs` | `MAX_PARTICLES_PER_FRAME`, `BillboardMode`, `ParticleEmitter` (uses `efeengine_particles::spawn::SpawnClock` and range/RNG helpers), extracted/prepared/GPU types for particles, transparent draws, and decals (`ParticleInstanceGpu`, `DecalPassGpu`, `DecalInstanceGpu`), `ViewmodelDepth`, `ViewmodelSettings`, `PreparedViewmodel` | (part of contract) | contract |
 | `contract/environment.rs` | `ShadowSettings`, `Sky`, `EnvironmentLight`, `CubemapHandle`, `Cubemap` (layouts, equirectangular conversion, mean colour), cascade/point shadow (`CasterGpu`, `CascadeGpu`, `PointShadowGpu`, `ShadowGpu`), environment (`EnvGpu`, `BRDF_LUT_SIZE`, `ENV_PREFILTER_SIZE`, `ENV_PREFILTER_MIPS`, `ENV_PREFILTER_BYTES`) and sky uniforms | (part of contract) | contract |
 | `contract/animation.rs` | `Rig` (skins, clips), `BoneMask`, `AnimationLayer`, `AnimationLayers`, `SkinVertex`, `JointGpu`, `Poses`, `SkinData` (joint bounds) | (part of contract) | contract |
 | `contract/limits.rs` | `ImportLimits` | (part of contract) | contract |
@@ -36,7 +36,7 @@ The module graph is a DAG; an arrow means "imports".
 | `gpu/**`, `shaders/**` | `ForwardRenderer`, caches, targets, debug line pass (`gpu/lines.rs`, `shaders/lines.wesl`), custom shader pipelines (`gpu/custom.rs`), post-processing targets (`gpu/post.rs`), WGSL | contract, lines, settings, prepare, shader | GPU |
 | `tests/gpu*.rs` | | | GPU |
 | `shader/**` | feature `shader-registry`: `ShaderRegistry`, `ShaderAccess` (stages + `loops`), ABI v1 validation (`ValidatedShader::uses_loops`), `ShaderFrame` snapshot | components, contract | shader registry |
-| `shader_mods/**` | feature `shader-mods`: strict `[[meta.shader]]` parser, `shaders/` `AssetHandler` with bounded validation cache, `engine.shader` v1 script bridge | shader | shader mods |
+| `shader_mods/**` | feature `shader-mods`: strict `[[meta.shader]]` parser, `shaders/` `AssetHandler` with bounded validation cache, `engine.shader` v2 script bridge | shader | shader mods |
 | `tests/shader_*.rs` | | | shader registry / mods |
 
 The "contract" files are shared: a change there is kept additive and reported. New submodules go inside the owner's directory and need no `lib.rs` change. A new

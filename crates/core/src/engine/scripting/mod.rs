@@ -34,6 +34,7 @@ mod repl;
 #[cfg(not(target_family = "wasm"))]
 mod stamp;
 mod system;
+mod system_plan;
 mod types;
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
@@ -144,6 +145,10 @@ pub struct Scripting {
     /// `ScriptReloadPolicy::defer_init`: while true, a reloaded module's `init` stays pending
     /// (the script system skips it) until this becomes false. Set from the resource each frame.
     pub(crate) defer_init: bool,
+    /// Runtime role read from the `Role` resource at the start of the current scripting phase.
+    pub(crate) role: Option<efemod::Role>,
+    /// Runtime role observed during the previous scripting phase (`None` before the first phase).
+    pub(crate) last_role: Option<Option<efemod::Role>>,
     /// Component registrations kept in the world across a swap (see `components.rs`).
     pub(crate) stash: components::StashMap,
     /// Layout changes to apply when the running swap succeeds.
@@ -198,6 +203,8 @@ impl Scripting {
             origins: Vec::new(),
             next_watch_check: (0.0, 0.0),
             defer_init: false,
+            role: None,
+            last_role: None,
             stash: Default::default(),
             migrations: Vec::new(),
             backend: ScriptBackend::default(),

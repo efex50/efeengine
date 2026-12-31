@@ -603,3 +603,185 @@ fn mod_without_shaders_packs_identically_to_direct_write() {
         efemod::Package::write_with_roots(&built.manifest, &built.module.encode(), built.roots.as_deref(), &built.assets).expect("write");
     assert_eq!(packed.bytes, direct);
 }
+
+#[test]
+fn cli_pack_and_inspect_efa_systems_format_2_and_untagged_format_1() {
+    use efemod::{Side, SystemDecl, SystemKind};
+
+    let s = Scratch::new("efa-systems");
+    let efa_src = "\
+export fn score_tick(dt: f32) {
+    ret
+}
+export fn update_hud(dt: f32) {
+    ret
+}
+export fn follow_camera(entity: i64, dt: f32, state: i64) -> i64 {
+    ret state
+}
+";
+    s.write("untagged/mod.toml", "[mod]\nid = \"arena\"\nversion = \"1.0.0\"\n");
+    s.write("untagged/src/main.efa", efa_src);
+    let untagged_out = s.s("untagged.efmod");
+    let o = efescript(&["pack", &s.s("untagged"), "-o", &untagged_out]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    let untagged_bytes = std::fs::read(&untagged_out).unwrap();
+    let untagged_pkg = read_pkg(&untagged_bytes);
+    assert_eq!(untagged_pkg.manifest.format_version(), 1);
+    assert!(untagged_pkg.manifest.systems.is_empty());
+    assert!(!untagged_pkg.manifest.to_json().contains("\"systems\""));
+    let golden = Package::write(&untagged_pkg.manifest, &untagged_pkg.module_bytes, &untagged_pkg.assets).unwrap();
+    assert_eq!(untagged_bytes, golden);
+    let insp_untagged = stdout(&efescript(&["inspect", &untagged_out]));
+    assert!(!insp_untagged.contains("format_version:"), "{insp_untagged}");
+    assert!(!insp_untagged.contains("\nsystems:"), "{insp_untagged}");
+
+    let toml_v2 = r#"[mod]
+id = "arena"
+version = "1.0.0"
+
+[[system]]
+export = "score_tick"
+kind = "frame"
+side = "Server"
+
+[[system]]
+export = "update_hud"
+kind = "frame"
+side = "Client"
+
+[[system]]
+export = "follow_camera"
+kind = "entity"
+side = "Client"
+"#;
+    s.write("tagged/mod.toml", toml_v2);
+    s.write("tagged/src/main.efa", efa_src);
+    let out1 = s.s("tagged1.efmod");
+    let out2 = s.s("tagged2.efmod");
+    let o1 = efescript(&["pack", &s.s("tagged"), "-o", &out1]);
+    let o2 = efescript(&["pack", &s.s("tagged"), "-o", &out2]);
+    assert!(o1.status.success(), "{}", stderr(&o1));
+    assert!(o2.status.success(), "{}", stderr(&o2));
+    let bytes1 = std::fs::read(&out1).unwrap();
+    assert_eq!(bytes1, std::fs::read(&out2).unwrap());
+    let pkg = read_pkg(&bytes1);
+    assert_eq!(pkg.manifest.format_version(), 2);
+    assert_eq!(
+        pkg.manifest.systems,
+        vec![
+            SystemDecl { export: "score_tick".into(), kind: SystemKind::Frame, side: Side::Server },
+            SystemDecl { export: "update_hud".into(), kind: SystemKind::Frame, side: Side::Client },
+            SystemDecl { export: "follow_camera".into(), kind: SystemKind::Entity, side: Side::Client },
+        ]
+    );
+    // CLI output matches in-memory `build_mod` + `Package::write_with_roots`.
+    let src = efa::asm::FsSource::with_prefix(s.path("tagged"), "");
+    let built = efa::mod_folder::build_mod(&src, None, &[], &efa::mod_folder::BuildLimits::default()).unwrap();
+    let in_mem = Package::write_with_roots(&built.manifest, &built.module.encode(), built.roots.as_deref(), &built.assets).unwrap();
+    assert_eq!(bytes1, in_mem);
+
+    let o = efescript(&["inspect", &out1]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    let insp = stdout(&o);
+    assert!(insp.contains("  format_version: 2\n"), "{insp}");
+    assert!(insp.contains("\nsystems:\n  score_tick frame Server\n  update_hud frame Client\n  follow_camera entity Client\n"), "{insp}");
+}
+
+#[test]
+fn cli_pack_and_inspect_wasm_systems() {
+    use efemod::{Side, SystemDecl, SystemKind};
+
+    let mut wasm = Vec::new();
+    wasm.extend_from_slice(b"\0asm\x01\0\0\0");
+    wasm.extend_from_slice(&[1, 12, 2, 0x60, 1, 0x7d, 0, 0x60, 3, 0x7e, 0x7d, 0x7e, 1, 0x7e]);
+    wasm.extend_from_slice(&[3, 3, 2, 0, 1]);
+    wasm.extend_from_slice(&[5, 3, 1, 0, 1]);
+    let ex0 = b"\x04tick\x00\x00";
+    let ex1 = b"\x05mover\x00\x01";
+    wasm.push(7);
+    wasm.push((1 + ex0.len() + ex1.len()) as u8);
+    wasm.push(2);
+    wasm.extend_from_slice(ex0);
+    wasm.extend_from_slice(ex1);
+    wasm.extend_from_slice(&[10, 9, 2, 2, 0, 0x0b, 4, 0, 0x20, 2, 0x0b]);
+
+    let s = Scratch::new("wasm-systems");
+    s.write(
+        "wmod/mod.toml",
+        "[mod]\nid = \"wmod\"\nversion = \"1.0.0\"\n[build]\nwasm = \"mod.wasm\"\n\
+         [[system]]\nexport = \"tick\"\nkind = \"frame\"\nside = \"Server\"\n\
+         [[system]]\nexport = \"mover\"\nkind = \"entity\"\nside = \"Hybrid\"\n",
+    );
+    std::fs::write(s.path("wmod/mod.wasm"), &wasm).unwrap();
+    let out = s.s("wmod.efmod");
+    let o = efescript(&["pack", &s.s("wmod"), "-o", &out]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    let pkg = read_pkg(&std::fs::read(&out).unwrap());
+    assert_eq!(pkg.manifest.format_version(), 2);
+    assert_eq!(
+        pkg.manifest.systems,
+        vec![
+            SystemDecl { export: "tick".into(), kind: SystemKind::Frame, side: Side::Server },
+            SystemDecl { export: "mover".into(), kind: SystemKind::Entity, side: Side::Hybrid },
+        ]
+    );
+    let insp = stdout(&efescript(&["inspect", &out]));
+    assert!(insp.contains("  format_version: 2\n"), "{insp}");
+    assert!(insp.contains("\nsystems:\n  tick frame Server\n  mover entity Hybrid\n"), "{insp}");
+}
+
+#[test]
+fn cli_pack_and_inspect_buke_systems_and_rejects_contradicting_mod_toml() {
+    use efemod::{Side, SystemDecl, SystemKind};
+
+    let s = Scratch::new("buke-systems");
+    let buke_src = "\
+@server_system
+func update_score(dt: float):
+    pass
+
+@client_system
+@script
+class CameraFollow:
+    func update(e: Entity, dt: float):
+        pass
+
+@hybrid_system
+func update_clock(dt: float):
+    pass
+";
+    s.write("bmod/mod.toml", "[mod]\nid = \"bmod\"\nversion = \"1.0.0\"\n[build]\nentry = \"src/main.buke\"\n");
+    s.write("bmod/src/main.buke", buke_src);
+    let out = s.s("bmod.efmod");
+    let o = efescript(&["pack", &s.s("bmod"), "-o", &out]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    let bytes = std::fs::read(&out).unwrap();
+    let pkg = read_pkg(&bytes);
+    assert_eq!(pkg.manifest.format_version(), 2);
+    assert_eq!(
+        pkg.manifest.systems,
+        vec![
+            SystemDecl { export: "update_score".into(), kind: SystemKind::Frame, side: Side::Server },
+            SystemDecl { export: "CameraFollow".into(), kind: SystemKind::Entity, side: Side::Client },
+            SystemDecl { export: "update_clock".into(), kind: SystemKind::Frame, side: Side::Hybrid },
+        ]
+    );
+    let insp = stdout(&efescript(&["inspect", &out]));
+    assert!(insp.contains("  format_version: 2\n"), "{insp}");
+    assert!(
+        insp.contains("\nsystems:\n  update_score frame Server\n  CameraFollow entity Client\n  update_clock frame Hybrid\n"),
+        "{insp}"
+    );
+
+    // Contradicting mod.toml fails with exit 2 and names both files.
+    s.write(
+        "bmod/mod.toml",
+        "[mod]\nid = \"bmod\"\nversion = \"1.0.0\"\n[build]\nentry = \"src/main.buke\"\n\
+         [[system]]\nexport = \"update_score\"\nkind = \"frame\"\nside = \"Client\"\n",
+    );
+    let o = efescript(&["pack", &s.s("bmod"), "-o", &s.s("bad.efmod")]);
+    assert_eq!(o.status.code(), Some(2));
+    let err = stderr(&o);
+    assert!(err.contains("update_score") && err.contains("src/main.buke") && err.contains("mod.toml"), "{err}");
+}

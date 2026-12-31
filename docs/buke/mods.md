@@ -33,9 +33,9 @@ List every `engine.*` and game namespace you call under `namespaces`. The game d
 |---|---|---|
 | `restricted` | `engine.log`, `engine.math`, `engine.time`, `engine.random`, `engine.mods`, plus game namespaces named by the host | none |
 | `visual` | same as `restricted` | `vertex`, `fragment` |
-| `trusted` | `restricted` + `engine.world`, `engine.input`, `engine.events`, `engine.script`, `audio`, `ui`, `video`, `physics2d`, `physics3d` | `vertex`, `fragment`, `compute`, `loops` |
+| `trusted` | `restricted` + `engine.world`, `engine.input`, `engine.events`, `engine.script`, `audio`, `ui`, `video`, `physics2d`, `physics3d` | `vertex`, `fragment`, `compute`, `loops`, `textures` |
 
-`console` is opt-in even in `trusted`, and unknown/future namespaces are never granted silently. Engine mods have no host file access (`engine.mods` reads only the mod's own package assets and `[meta]`; `std.fs` is only in the standalone `efescript` CLI). Full table: `docs/gamewiki/rust/scripting/mods.md`.
+Custom shaders request their flags under `[permissions.shader]` (all `false` by default; see [[shaders]]). `console`, `engine.particles2d` and `engine.text2d` are opt-in even in `trusted`, and unknown/future namespaces are never granted silently. Engine mods have no host file access (`engine.mods` reads only the mod's own package assets and `[meta]`; `std.fs` is only in the standalone `efescript` CLI). Full table: `docs/gamewiki/rust/scripting/mods.md`.
 
 A mod can do everything a script can ([[game-scripts]]), and it can declare things for others:
 
@@ -79,7 +79,7 @@ func frame(dt: float):
 | `@component` | data on an entity | fields without `var`, with exact types: `i32`, `u32`, `i64`, `f32`, `f64`, `bool`, `Entity`, `Vec2`, ... |
 | `@event` | a message | the same; an event may have no fields (`pass`) |
 | `@provide` | a function for other mods | needs types; no `await`, no `spawn_task` |
-| `@server_system`, `@client_system`, `@hybrid_system` | the side of a frame function or `@script` class | one `dt: float` (or `Any`) parameter and no return value on free functions; at most one per declaration; no arguments; no `await` (packing and role-filtered running come with the next packages) |
+| `@server_system`, `@client_system`, `@hybrid_system` | the side of a frame function or `@script` class | one `dt: float` (or `Any`) parameter and no return value on free functions; at most one per declaration; no arguments; no `await`. Folder builds and `efescript pack` emit them into format version 2 packages (a `system` table in `mod.toml` for the same export is an error naming both files, even if it matches). The engine runs each system only where its side runs ([side model](../MULTIPLAYER.md#the-side-model)) |
 
 `@provide` takes and returns numbers, `bool`, `Entity`, `str`, `bytes`, vectors and engine structs. Lists, dicts and your classes cannot cross between mods.
 

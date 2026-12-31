@@ -1,5 +1,5 @@
-//! [`Renderer2D`] wrapper that runs the built-in [`SpriteRenderer`] pass followed by custom
-//! sprite shader quads drawn with `LoadOp::Load`.
+//! [`Renderer2D`] wrapper that interleaves custom sprite shader quads into the built-in
+//! [`SpriteRenderer`] pass by `SpriteQuad::layer`.
 
 use efeengine_core::prelude::TextureHandle;
 use efeengine_core::render::{Frame2D, Gpu, Renderer2D, SpriteRenderer, Target, TextureChanges};
@@ -10,11 +10,11 @@ use crate::frame::PublishedSpriteFrame;
 use crate::gpu::SpriteGpu;
 use crate::limits::{MAX_SPRITE_BUFFER_BYTES, SpriteShaderDiagnostics};
 
-/// Wraps [`SpriteRenderer`] and executes the sprite shader pass immediately after ordinary sprites
-/// and `Frame2D::draw` debug geometry, before world overlays and UI overlays.
+/// Wraps [`SpriteRenderer`] and executes custom sprite shader quads as a
+/// [`SpriteLayerHook`](efeengine_core::render::SpriteLayerHook) inside the built-in sprite pass.
 ///
-/// Because this runs after the built-in sprite pass, shader quads render above all ordinary sprite
-/// layers (including foreground sprites and debug draw geometry).
+/// Each shader quad draws on its `SpriteQuad::layer`, after sprites and quad batches on that layer
+/// and before sprites of higher layers. `Frame2D::draw` debug geometry stays above all layers.
 pub struct ShaderSpriteRenderer {
     base: SpriteRenderer,
     registry: ShaderRegistry,
@@ -62,6 +62,12 @@ impl ShaderSpriteRenderer {
     pub fn diagnostics(&self) -> SpriteShaderDiagnostics {
         self.diagnostics.clone()
     }
+
+    /// Number of group-2 texture bind groups built since the last `init` (tests only).
+    #[doc(hidden)]
+    pub fn texture_bind_rebuilds(&self) -> u64 {
+        self.gpu.as_ref().map_or(0, SpriteGpu::texture_bind_rebuilds)
+    }
 }
 
 impl Renderer2D for ShaderSpriteRenderer {
@@ -82,13 +88,14 @@ impl Renderer2D for ShaderSpriteRenderer {
     }
 
     fn render(&mut self, gpu: &Gpu<'_>, target: &Target<'_>, frame: &Frame2D, textures: &TextureChanges) {
-        self.base.render(gpu, target, frame, textures);
         let sprite_frame = self.published.get();
         let reporter = self.registry.reporter();
         let state = self.gpu.get_or_insert_with(|| {
             self.device_epoch = self.device_epoch.wrapping_add(1);
             SpriteGpu::new(gpu, self.device_epoch, self.buffer_budget)
         });
-        state.render(gpu, target, frame, &sprite_frame, &reporter, &self.diagnostics);
+        state.begin_render(sprite_frame, reporter);
+        self.base.render_with(gpu, target, frame, textures, state);
+        state.finish_render(&self.diagnostics);
     }
 }

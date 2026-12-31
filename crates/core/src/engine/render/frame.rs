@@ -14,6 +14,7 @@ use glam::{DMat3, DMat4, DVec3, DVec4, Mat4, Vec2, Vec3, Vec4};
 use hecs::Entity;
 
 use super::draw2d::DrawList;
+use super::quads::QuadList;
 use super::textures::TextureChanges;
 use crate::engine::components::{Camera, MeshHandle, TextureHandle};
 
@@ -222,8 +223,11 @@ pub struct Frame2D {
     pub ignored_cameras: usize,
     /// Visible sprites ordered by `layer` (ascending: first drawn first), ties by entity id.
     pub sprites: Vec<SpriteInstance>,
-    /// Extra 2D drawing in **screen pixels**, drawn after (over) the sprites: the debug draw
-    /// (`DebugDraw2D`) is converted into it by the extract. Cleared and refilled every frame.
+    /// World-space textured quads (particles, text, custom batches), shared across all windows.
+    /// Filled by [`quads_extract`](super::quads_extract) at `Stage::RenderExtract` (`order::LATE`).
+    pub quads: Arc<QuadList>,
+    /// Extra 2D drawing in **screen pixels**, drawn after (over) the sprites and quads: the debug
+    /// draw (`DebugDraw2D`) is converted into it by the extract. Cleared and refilled every frame.
     pub draw: DrawList,
 }
 

@@ -84,6 +84,7 @@ fn pack_arcane_sparks(engine: &Engine) -> Packed {
     assert!(api.function("engine.shader", "enable").is_some(), "missing engine.shader.enable");
     assert!(api.function("engine.shader", "status").is_some(), "missing engine.shader.status");
     assert!(api.function("engine.shader", "draw_sprite").is_some(), "missing engine.shader.draw_sprite");
+    assert!(api.function("engine.shader", "draw_sprite_ex").is_some(), "missing engine.shader.draw_sprite_ex");
     assert!(api.function("engine.math", "sin").is_some(), "missing engine.math.sin");
     assert!(api.function("engine.math", "cos").is_some(), "missing engine.math.cos");
     assert!(api.function("engine.math", "atan2").is_some(), "missing engine.math.atan2");
@@ -196,7 +197,10 @@ fn arcane_sparks_packs_deterministically_with_compiled_wgsl_only() {
         pkg.manifest.permissions.namespaces,
         vec!["engine.shader".to_string(), "engine.math".to_string(), "ruin_blade.spells".to_string()]
     );
-    assert_eq!(pkg.manifest.permissions.shader, ShaderPermissions { vertex: false, fragment: true, compute: false, loops: false });
+    assert_eq!(
+        pkg.manifest.permissions.shader,
+        ShaderPermissions { vertex: false, fragment: true, compute: false, loops: false, textures: false }
+    );
 
     let wgsl = std::str::from_utf8(pkg.asset("shaders/spark.wgsl").expect("compiled wgsl")).expect("utf8");
     assert!(wgsl.contains("fn fs_main"), "missing fragment entry point: {wgsl}");
@@ -256,6 +260,7 @@ fn bundled_mod_runs_1000_frames_within_budget_and_resets_on_pause_and_epoch() {
         peak_quads = peak_quads.max(pf.commands.len());
         assert!(pf.commands.len() <= 256, "mod exceeded its 256-particle pool: {}", pf.commands.len());
         for cmd in &pf.commands {
+            assert_eq!(cmd.quad.layer, -11, "sparks draw behind LAYER_TILE (-10)");
             if cmd.quad.color[2] > cmd.quad.color[0] {
                 saw_player_quad = true;
             }

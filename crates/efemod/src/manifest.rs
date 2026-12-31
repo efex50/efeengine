@@ -12,19 +12,19 @@ use crate::version::{Version, VersionReq};
 
 /// One named flag in [`ShaderPermissions`].
 ///
-/// Exhaustive matches over this enum ensure every new shader permission (for example,
-/// `textures`) is assigned a manifest key, policy name, and preset level.
+/// Exhaustive matches over this enum ensure every new shader permission is assigned a manifest key, policy name, and preset level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ShaderPermission {
     Vertex,
     Fragment,
     Compute,
     Loops,
+    Textures,
 }
 
 impl ShaderPermission {
     /// Every shader permission flag in canonical manifest order.
-    pub const ALL: &'static [Self] = &[Self::Vertex, Self::Fragment, Self::Compute, Self::Loops];
+    pub const ALL: &'static [Self] = &[Self::Vertex, Self::Fragment, Self::Compute, Self::Loops, Self::Textures];
 
     /// The policy permission name (`"shader.vertex"`, `"shader.fragment"`, ...).
     pub const fn name(self) -> &'static str {
@@ -33,6 +33,7 @@ impl ShaderPermission {
             Self::Fragment => "shader.fragment",
             Self::Compute => "shader.compute",
             Self::Loops => "shader.loops",
+            Self::Textures => "shader.textures",
         }
     }
 
@@ -43,6 +44,7 @@ impl ShaderPermission {
             Self::Fragment => "fragment",
             Self::Compute => "compute",
             Self::Loops => "loops",
+            Self::Textures => "textures",
         }
     }
 
@@ -57,7 +59,7 @@ impl ShaderPermission {
     }
 }
 
-/// Requested or granted shader permissions (stages plus optional loop execution).
+/// Requested or granted shader permissions (stages, loops and sprite textures).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ShaderPermissions {
     pub vertex: bool,
@@ -68,6 +70,8 @@ pub struct ShaderPermissions {
     /// A long or endless loop can freeze the GPU for the whole machine, so games should grant this
     /// only to mods they trust.
     pub loops: bool,
+    /// Allow sprite shaders to declare and sample textures (group 2 bindings 0..=7).
+    pub textures: bool,
 }
 
 impl ShaderPermissions {
@@ -78,6 +82,7 @@ impl ShaderPermissions {
             ShaderPermission::Fragment => self.fragment,
             ShaderPermission::Compute => self.compute,
             ShaderPermission::Loops => self.loops,
+            ShaderPermission::Textures => self.textures,
         }
     }
 
@@ -88,6 +93,7 @@ impl ShaderPermissions {
             ShaderPermission::Fragment => self.fragment = enabled,
             ShaderPermission::Compute => self.compute = enabled,
             ShaderPermission::Loops => self.loops = enabled,
+            ShaderPermission::Textures => self.textures = enabled,
         }
         self
     }
@@ -99,22 +105,28 @@ impl ShaderPermissions {
 
     /// True when at least one shader permission flag is set.
     pub const fn any(self) -> bool {
-        let Self { vertex, fragment, compute, loops } = self;
-        vertex || fragment || compute || loops
+        let Self { vertex, fragment, compute, loops, textures } = self;
+        vertex || fragment || compute || loops || textures
     }
 
     /// Componentwise intersection of two shader permission sets.
     pub const fn intersect(self, other: Self) -> Self {
-        let Self { vertex, fragment, compute, loops } = self;
-        let Self { vertex: ov, fragment: of, compute: oc, loops: ol } = other;
-        ShaderPermissions { vertex: vertex && ov, fragment: fragment && of, compute: compute && oc, loops: loops && ol }
+        let Self { vertex, fragment, compute, loops, textures } = self;
+        let Self { vertex: ov, fragment: of, compute: oc, loops: ol, textures: ot } = other;
+        ShaderPermissions {
+            vertex: vertex && ov,
+            fragment: fragment && of,
+            compute: compute && oc,
+            loops: loops && ol,
+            textures: textures && ot,
+        }
     }
 
     /// True when every permission enabled in `needed` is also enabled in `self`.
     pub const fn contains(self, needed: Self) -> bool {
-        let Self { vertex, fragment, compute, loops } = self;
-        let Self { vertex: nv, fragment: nf, compute: nc, loops: nl } = needed;
-        (!nv || vertex) && (!nf || fragment) && (!nc || compute) && (!nl || loops)
+        let Self { vertex, fragment, compute, loops, textures } = self;
+        let Self { vertex: nv, fragment: nf, compute: nc, loops: nl, textures: nt } = needed;
+        (!nv || vertex) && (!nf || fragment) && (!nc || compute) && (!nl || loops) && (!nt || textures)
     }
 }
 
@@ -127,7 +139,7 @@ pub struct Permissions {
     pub budget: Option<u64>,
     /// Requested maximum memory in 64 KiB pages, `1 ..= 65536`.
     pub memory_pages: Option<u32>,
-    /// Requested shader permissions (stages and loops; all false by default; omitted when empty).
+    /// Requested shader permissions (stages, loops and sprite textures; all false by default; omitted when empty).
     pub shader: ShaderPermissions,
 }
 

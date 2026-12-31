@@ -216,6 +216,7 @@ fn register_sprite(
                 fragment: Some("fs_main".into()),
                 compute: None,
                 params,
+                textures: Vec::new(),
             },
         )
         .expect("sprite shader validates");
@@ -253,11 +254,12 @@ fn ortho_frame(size: (u32, u32), center: Vec2, clear_color: [f32; 4], sprites: V
         }),
         ignored_cameras: 0,
         sprites,
+        quads: Default::default(),
         draw: Default::default(),
     }
 }
 
-fn solid_sprite(center: [f32; 2], size: [f32; 2], color: [f32; 4]) -> SpriteInstance {
+fn solid_sprite_layer(center: [f32; 2], size: [f32; 2], color: [f32; 4], layer: i32) -> SpriteInstance {
     SpriteInstance {
         entity: Entity::DANGLING,
         world: Mat4::from_translation(Vec2::from_array(center).extend(0.0)).to_cols_array_2d(),
@@ -266,9 +268,13 @@ fn solid_sprite(center: [f32; 2], size: [f32; 2], color: [f32; 4]) -> SpriteInst
         uv_max: [1.0, 1.0],
         color,
         texture: TextureHandle::NONE,
-        layer: 0,
+        layer,
         flip: 0,
     }
+}
+
+fn solid_sprite(center: [f32; 2], size: [f32; 2], color: [f32; 4]) -> SpriteInstance {
+    solid_sprite_layer(center, size, color, 0)
 }
 
 fn cmd(owner: &'static str, id: ShaderId, quad: SpriteQuad) -> SpriteCommand {
@@ -298,6 +304,7 @@ fn alpha_and_additive_blending(device: &Device) {
         center: [x, 0.0],
         size: [48.0, 48.0],
         radians: 0.0,
+        layer: 0,
         color: [1.0, 0.0, 0.0, 0.5],
         data0: [0.0; 4],
         data1: [0.0; 4],
@@ -323,7 +330,15 @@ fn distinct_params_of_two_shaders(device: &Device) {
     let a = register_sprite(&reg, "p", "a", SpriteBlend::Alpha, PARAMS_WGSL, vec![[1.0, 0.0, 0.0, 1.0]]);
     let b = register_sprite(&reg, "p", "b", SpriteBlend::Alpha, PARAMS_WGSL, vec![[0.0, 1.0, 0.0, 1.0]]);
     let c = register_sprite(&reg, "p", "no_params", SpriteBlend::Alpha, NO_PARAMS_WGSL, Vec::new());
-    let q = |x: f32| SpriteQuad { center: [x, 0.0], size: [40.0, 40.0], radians: 0.0, color: [1.0; 4], data0: [0.0; 4], data1: [0.0; 4] };
+    let q = |x: f32| SpriteQuad {
+        center: [x, 0.0],
+        size: [40.0, 40.0],
+        radians: 0.0,
+        layer: 0,
+        color: [1.0; 4],
+        data0: [0.0; 4],
+        data1: [0.0; 4],
+    };
     let cmds = vec![cmd("p", a, q(-64.0)), cmd("p", b, q(0.0)), cmd("p", c, q(64.0))];
 
     // Frame 1 starts at most MAX_NEW_PIPELINE_JOBS_PER_FRAME (2) jobs: A and B compile, C waits.
@@ -368,6 +383,7 @@ fn instance_order(device: &Device) {
         center: [x, 0.0],
         size: [50.0, 40.0],
         radians: 0.0,
+        layer: 0,
         color,
         data0: [0.0; 4],
         data1: [0.0; 4],
@@ -411,6 +427,7 @@ fn more_quads_than_one_buffer(device: &Device) {
                     center: [cx, cy],
                     size: [4.0, 4.0],
                     radians: 0.0,
+                    layer: 0,
                     color: [1.0; 4],
                     data0: [red, green, 0.5, 1.0],
                     data1: [0.0; 4],
@@ -445,7 +462,15 @@ fn rotation(device: &Device) {
     let mut r = make_renderer(&canvas, reg.clone(), published.clone());
 
     let id = register_sprite(&reg, "rot", "uv", SpriteBlend::Alpha, UV_WGSL, Vec::new());
-    let q = SpriteQuad { center: [0.0, 0.0], size: [60.0, 20.0], radians: FRAC_PI_2, color: [1.0; 4], data0: [0.0; 4], data1: [0.0; 4] };
+    let q = SpriteQuad {
+        center: [0.0, 0.0],
+        size: [60.0, 20.0],
+        radians: FRAC_PI_2,
+        layer: 0,
+        color: [1.0; 4],
+        data0: [0.0; 4],
+        data1: [0.0; 4],
+    };
     published.set(make_frame(1, &reg, vec![cmd("rot", id, q)]));
     canvas.draw(&mut r, &ortho_frame(size, Vec2::ZERO, [0.0, 0.0, 0.0, 1.0], Vec::new()));
 
@@ -481,6 +506,7 @@ fn pipeline_failure_leaves_sprites_and_other_shader_intact(device: &Device) {
         center: [x, 0.0],
         size: [36.0, 36.0],
         radians: 0.0,
+        layer: 0,
         color,
         data0: [0.0; 4],
         data1: [0.0; 4],
@@ -551,6 +577,7 @@ fn two_windows_area_limit_and_buffer_budget(device: &Device) {
         center,
         size,
         radians: 0.0,
+        layer: 0,
         color,
         data0: [0.0; 4],
         data1: [0.0; 4],
@@ -602,8 +629,15 @@ fn device_recreation_and_removal_purge(device: &Device) {
     let mut r = make_renderer(&canvas, reg.clone(), published.clone());
 
     let id = register_sprite(&reg, "life", "solid", SpriteBlend::Alpha, COLOR_WGSL, Vec::new());
-    let q =
-        SpriteQuad { center: [0.0, 0.0], size: [32.0, 32.0], radians: 0.0, color: [1.0, 0.25, 0.0, 1.0], data0: [0.0; 4], data1: [0.0; 4] };
+    let q = SpriteQuad {
+        center: [0.0, 0.0],
+        size: [32.0, 32.0],
+        radians: 0.0,
+        layer: 0,
+        color: [1.0, 0.25, 0.0, 1.0],
+        data0: [0.0; 4],
+        data1: [0.0; 4],
+    };
     published.set(make_frame(1, &reg, vec![cmd("life", id, q)]));
     canvas.draw(&mut r, &ortho_frame(size, Vec2::ZERO, [0.0, 0.0, 0.0, 1.0], Vec::new()));
     assert_eq!(r.diagnostics().snapshot().pipeline_count, 1);
@@ -624,6 +658,195 @@ fn device_recreation_and_removal_purge(device: &Device) {
     let after = r.diagnostics().snapshot();
     assert_eq!(after.pipeline_count, 0);
     assert_eq!(after.buffer_bytes, 64, "only shared camera buffer should remain");
+}
+
+fn layer_interleaving_and_multiple_shaders(device: &Device) {
+    let size = (160, 80);
+    let canvas = device.canvas(0, size);
+    let reg = sprite_registry();
+    let published = PublishedSpriteFrame::new();
+    let mut r = make_renderer(&canvas, reg.clone(), published.clone());
+
+    let a = register_sprite(&reg, "lay", "a", SpriteBlend::Alpha, COLOR_WGSL, Vec::new());
+    let b = register_sprite(&reg, "lay", "b", SpriteBlend::Alpha, COLOR_WGSL, Vec::new());
+    let q = |x: f32, layer: i32, color: [f32; 4]| SpriteQuad {
+        center: [x, 0.0],
+        size: [36.0, 36.0],
+        radians: 0.0,
+        layer,
+        color,
+        data0: [0.0; 4],
+        data1: [0.0; 4],
+    };
+    // Three columns:
+    // - left  (x=-48): shader A layer -1 covered by sprite layer 0 (blue wins).
+    // - mid   (x=  0): sprite layer 0 covered by shader A layer 0 (same layer: shader wins, red).
+    // - right (x= 48): shader B layer -2 covered by sprite layer -1 covered by shader A layer 2 (green wins).
+    // Also extra shader B quad on layer 5 overlapping left corner slightly? Keep columns clean + verify draw_calls.
+    let sprites = vec![
+        solid_sprite_layer([-48.0, 0.0], [36.0, 36.0], [0.0, 0.0, 1.0, 1.0], 0),
+        solid_sprite_layer([0.0, 0.0], [36.0, 36.0], [0.0, 0.0, 1.0, 1.0], 0),
+        solid_sprite_layer([48.0, 0.0], [36.0, 36.0], [0.0, 0.0, 1.0, 1.0], -1),
+    ];
+    let mut sorted_sprites = sprites;
+    sorted_sprites.sort_by_key(|s| s.layer);
+
+    let cmds = vec![
+        cmd("lay", a, q(48.0, 2, [0.0, 1.0, 0.0, 1.0])),
+        cmd("lay", a, q(-48.0, -1, [1.0, 0.0, 0.0, 1.0])),
+        cmd("lay", b, q(48.0, -2, [1.0, 1.0, 0.0, 1.0])),
+        cmd("lay", a, q(0.0, 0, [1.0, 0.0, 0.0, 1.0])),
+    ];
+    published.set(make_frame(1, &reg, cmds));
+    canvas.draw(&mut r, &ortho_frame(size, Vec2::ZERO, [0.0, 0.0, 0.0, 1.0], sorted_sprites));
+
+    let px = canvas.read();
+    // Pixel x = 80 + world_x.
+    assert_near(px.at(32, 40), [0, 0, 255], 1, "sprite layer 0 covers shader quad layer -1");
+    assert_near(px.at(80, 40), [255, 0, 0], 1, "shader quad layer 0 covers sprite layer 0");
+    assert_near(px.at(128, 40), [0, 255, 0], 1, "shader quad layer 2 covers sprite layer -1 and shader layer -2");
+
+    let stats = r.diagnostics().snapshot().windows.get(&0).copied().expect("window 0 stats");
+    assert_eq!(stats.drawn_quads, 4);
+    assert_eq!(stats.draw_calls, 4, "shader A split across layers -1, 0 and 2 must be separate draw calls");
+}
+
+fn area_budget_drops_same_quads_regardless_of_layers(device: &Device) {
+    let size = (100, 100);
+    let reg = sprite_registry();
+    let published = PublishedSpriteFrame::new();
+    let a = register_sprite(&reg, "area", "solid", SpriteBlend::Alpha, COLOR_WGSL, Vec::new());
+    let q = |layer: i32, color: [f32; 4]| SpriteQuad {
+        center: [0.0, 0.0],
+        size: [100.0, 100.0],
+        radians: 0.0,
+        layer,
+        color,
+        data0: [0.0; 4],
+        data1: [0.0; 4],
+    };
+
+    // Order A: red (layer 10), green (layer 5), blue (layer -100). Owner budget = 2 viewports,
+    // so blue (3rd submitted) must be dropped even though its layer is lowest.
+    let c1 = device.canvas(0, size);
+    let mut r1 = make_renderer(&c1, reg.clone(), published.clone());
+    published.set(make_frame(
+        1,
+        &reg,
+        vec![
+            cmd("area", a, q(10, [1.0, 0.0, 0.0, 1.0])),
+            cmd("area", a, q(5, [0.0, 1.0, 0.0, 1.0])),
+            cmd("area", a, q(-100, [0.0, 0.0, 1.0, 1.0])),
+        ],
+    ));
+    c1.draw(&mut r1, &ortho_frame(size, Vec2::ZERO, [0.0, 0.0, 0.0, 1.0], Vec::new()));
+    let s1 = r1.diagnostics().snapshot().windows.get(&0).copied().expect("s1");
+    assert_eq!((s1.drawn_quads, s1.dropped_area), (2, 1));
+    // Surviving quads draw in ascending layer order: green (5), then red (10) on top.
+    assert_near(c1.read().at(50, 50), [255, 0, 0], 1, "surviving higher layer (red) draws on top");
+
+    // Order B: same submission order, completely inverted layers: red (-50), green (0), blue (500).
+    // Blue (3rd submitted) is still the dropped quad; green (0) now draws on top of red (-50).
+    let c2 = device.canvas(0, size);
+    let mut r2 = make_renderer(&c2, reg.clone(), published.clone());
+    published.set(make_frame(
+        2,
+        &reg,
+        vec![
+            cmd("area", a, q(-50, [1.0, 0.0, 0.0, 1.0])),
+            cmd("area", a, q(0, [0.0, 1.0, 0.0, 1.0])),
+            cmd("area", a, q(500, [0.0, 0.0, 1.0, 1.0])),
+        ],
+    ));
+    c2.draw(&mut r2, &ortho_frame(size, Vec2::ZERO, [0.0, 0.0, 0.0, 1.0], Vec::new()));
+    let s2 = r2.diagnostics().snapshot().windows.get(&0).copied().expect("s2");
+    assert_eq!((s2.drawn_quads, s2.dropped_area), (2, 1));
+    assert_near(c2.read().at(50, 50), [0, 255, 0], 1, "same 3rd quad dropped; higher surviving layer (green) on top");
+}
+
+fn no_camera_still_reconciles_and_reports_diagnostics(device: &Device) {
+    let size = (64, 64);
+    let canvas = device.canvas(0, size);
+    let reg = sprite_registry();
+    let published = PublishedSpriteFrame::new();
+    let mut r = make_renderer(&canvas, reg.clone(), published.clone());
+    let id = register_sprite(&reg, "nocam", "s", SpriteBlend::Alpha, COLOR_WGSL, Vec::new());
+    published.set(make_frame(
+        1,
+        &reg,
+        vec![cmd(
+            "nocam",
+            id,
+            SpriteQuad {
+                center: [0.0, 0.0],
+                size: [16.0, 16.0],
+                radians: 0.0,
+                layer: 0,
+                color: [1.0; 4],
+                data0: [0.0; 4],
+                data1: [0.0; 4],
+            },
+        )],
+    ));
+    let frame = Frame2D { camera: None, ignored_cameras: 0, sprites: Vec::new(), quads: Default::default(), draw: Default::default() };
+    canvas.draw(&mut r, &frame);
+    assert_eq!(reg.status(id), ShaderStatus::Ready);
+    let snap = r.diagnostics().snapshot();
+    assert_eq!(snap.pipeline_count, 1);
+    let w0 = snap.windows.get(&0).copied().expect("window 0 diagnostics recorded without camera");
+    assert_eq!((w0.drawn_quads, w0.draw_calls), (0, 0));
+}
+
+fn two_windows_interleave_different_layers(device: &Device) {
+    let reg = sprite_registry();
+    let published = PublishedSpriteFrame::new();
+    let w0 = device.canvas(0, (80, 80));
+    let w1 = device.canvas(1, (80, 80));
+    let mut r = make_renderer(&w0, reg.clone(), published.clone());
+    let a = register_sprite(&reg, "tw", "a", SpriteBlend::Alpha, COLOR_WGSL, Vec::new());
+    let q = |center: [f32; 2], layer: i32, color: [f32; 4]| SpriteQuad {
+        center,
+        size: [30.0, 30.0],
+        radians: 0.0,
+        layer,
+        color,
+        data0: [0.0; 4],
+        data1: [0.0; 4],
+    };
+    published.set(make_frame(
+        1,
+        &reg,
+        vec![q([0.0, 0.0], -5, [1.0, 0.0, 0.0, 1.0]), q([200.0, 0.0], 5, [0.0, 1.0, 0.0, 1.0])]
+            .into_iter()
+            .map(|quad| cmd("tw", a, quad))
+            .collect(),
+    ));
+    // Window 0 sees red quad (layer -5) behind sprite (layer 0) -> blue.
+    w0.draw(
+        &mut r,
+        &ortho_frame(
+            (80, 80),
+            Vec2::ZERO,
+            [0.0, 0.0, 0.0, 1.0],
+            vec![solid_sprite_layer([0.0, 0.0], [30.0, 30.0], [0.0, 0.0, 1.0, 1.0], 0)],
+        ),
+    );
+    // Window 1 sees green quad (layer 5) over sprite (layer 0) -> green.
+    w1.draw(
+        &mut r,
+        &ortho_frame(
+            (80, 80),
+            Vec2::new(200.0, 0.0),
+            [0.0, 0.0, 0.0, 1.0],
+            vec![solid_sprite_layer([200.0, 0.0], [30.0, 30.0], [0.0, 0.0, 1.0, 1.0], 0)],
+        ),
+    );
+
+    assert_near(w0.read().at(40, 40), [0, 0, 255], 1, "w0 sprite covers lower shader quad");
+    assert_near(w1.read().at(40, 40), [0, 255, 0], 1, "w1 higher shader quad covers sprite");
+    let snap = r.diagnostics().snapshot();
+    assert_eq!(snap.windows.get(&0).map(|s| (s.drawn_quads, s.draw_calls)), Some((1, 1)));
+    assert_eq!(snap.windows.get(&1).map(|s| (s.drawn_quads, s.draw_calls)), Some((1, 1)));
 }
 
 fn on(backend: &str, test: &str, check: fn(&Device)) {
@@ -681,6 +904,10 @@ gpu_tests!(
     no_quads_leaves_sprites_unchanged,
     two_windows_area_limit_and_buffer_budget,
     device_recreation_and_removal_purge,
+    layer_interleaving_and_multiple_shaders,
+    area_budget_drops_same_quads_regardless_of_layers,
+    no_camera_still_reconciles_and_reports_diagnostics,
+    two_windows_interleave_different_layers,
 );
 
 #[test]

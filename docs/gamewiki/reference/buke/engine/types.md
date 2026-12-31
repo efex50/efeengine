@@ -72,6 +72,21 @@ Handle of the mesh an entity is drawn with. Meshes are collected into
 
 - `id: u32`: Mesh id (0 = none; the engine gives it no further meaning).
 
+## NineSlice2D
+
+component
+
+Draws an entity's [`Sprite`](super::Sprite) as a 9-slice panel: corners keep their size while
+edges and the centre stretch (or repeat). Without a texture, the sprite draws normally.
+
+An all-zero value is valid (for scripts that omit fields): `scale` of `0` counts as `1.0`,
+`repeat` of `0` stretches, and `hollow` of `0` draws the centre.
+
+- `insets: Vec4`: `[left, top, right, bottom]` border insets in pixels of the sprite's image region.
+- `scale: f32`: Multiplier from image pixels to world units (`0` or negative counts as `1.0`).
+- `repeat: u32`: Non-zero: repeat (tile) the edges and centre instead of stretching them.
+- `hollow: u32`: Non-zero: skip the centre region (hollow panel).
+
 ## Parent
 
 component
@@ -81,6 +96,42 @@ parent's. A parent that is gone, or lacks the transform of that dimension, makes
 root in that dimension.
 
 - `entity: Entity`: The parent, as `entity_to_bits` encodes it (0 = none).
+
+## ParticleEmitter2D
+
+component
+
+CPU-simulated 2D particle emitter component drawn through `Quads2D` at rank [`PARTICLE_QUAD_RANK`].
+
+Live particle pools live in the [`Particles2D`](crate::Particles2D) resource (not inside this
+component) and are freed automatically when the entity is despawned or loses this component.
+Simulation runs in `PostUpdate` (`order::TRANSFORM + 10`) and pushes culled batches in
+`Stage::RenderExtract` (`order::USER + 50`).
+
+Zero fields are safe for Büke scripts that omit fields: `max_particles == 0` counts as
+[`DEFAULT_MAX_PARTICLES`] (256), `paused == 0` runs, `additive == 0` uses alpha blending and
+`local_space == 0` emits in world space. **`size`, `color_start` and `color_end` have no hidden
+defaults**, so scripts must set them or particles stay zero-sized / transparent. All colours
+are linear RGBA with straight alpha, like `Sprite::color`.
+
+- `texture: u32`: Texture handle in `Textures` (`0` draws plain white quads tinted by particle colour).
+- `layer: i32`: 2D layer (ascending; drawn after sprites of the same layer and before text and shader hooks).
+- `max_particles: u32`: Maximum live particles (`0` means [`DEFAULT_MAX_PARTICLES`]; capped at [`MAX_PARTICLES_PER_EMITTER`]).
+- `rate: f32`: Continuous spawn rate in particles per second.
+- `lifetime: Vec2`: `(min, max)` particle lifetime in seconds.
+- `speed: Vec2`: `(min, max)` initial speed in world units per second.
+- `direction: f32`: Emission direction in radians, counter-clockwise from `+X`.
+- `spread: f32`: Cone half-angle around `direction` in radians (clamped to `[0, PI]`).
+- `gravity: Vec2`: Constant acceleration (world space when `local_space == 0`, emitter-local otherwise).
+- `drag: f32`: Linear drag rate in `1/s` (`0` uses exact constant-acceleration steps).
+- `size: Vec2`: `(birth, death)` quad side length in world units (no hidden default: set this explicitly).
+- `spin: Vec2`: `(min, max)` angular velocity in radians per second, counter-clockwise.
+- `color_start: Vec4`: Linear RGBA colour at birth with straight alpha (no hidden default: set this explicitly).
+- `color_end: Vec4`: Linear RGBA colour at expiry with straight alpha (no hidden default: set this explicitly).
+- `additive: u32`: Non-zero uses `Blend::Add`; zero uses `Blend::Alpha`.
+- `local_space: u32`: Non-zero keeps particles in emitter-local space (following full transform); zero leaves born particles in world space.
+- `paused: u32`: Non-zero pauses stepping and spawning while keeping live particles; zero runs.
+- `seed: u32`: Deterministic PRNG seed.
 
 ## Sprite
 

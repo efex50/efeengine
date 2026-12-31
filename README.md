@@ -12,6 +12,8 @@ Monorepo for the efe game engine.
 | `crates/ui-core` | `efeui-core` | Engine-independent UI model: tree, styles, themes, bindings, diffing |
 | `crates/ui` | `efeengine-ui` | UI for the engine: web DOM, native iced and Draw2D backends, debug menu, in-game editor |
 | `crates/world-ui` | `efeengine-world-ui` | UI panels and billboards anchored in the world |
+| `crates/text2d` | `efeengine-text2d` | World-space 2D text rendered as textured quads via `Quads2D` |
+| `crates/particles` | `efeengine-particles` | Shared particle spawn clock and opt-in 2D CPU particle emitter plugin |
 | `crates/render3d` | `efeengine-render3d` | Opt-in 3D renderer: GLB models, materials, lights (not in SDL mode) |
 | `crates/audio` | `efeengine-audio` | Opus / Vorbis decoding, mixer, buses and effects; SDL3, web and headless output |
 | `crates/video` | `efeengine-video` | In-game video (WebM with AV1 and Opus / Vorbis) as a texture |

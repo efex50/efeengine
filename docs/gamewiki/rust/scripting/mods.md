@@ -120,17 +120,19 @@ fn configure(engine: &mut Engine) {
 | `physics2d` | No | No | Yes | 2D physics mutations and queries |
 | `physics3d` | No | No | Yes | 3D physics mutations and queries |
 | `console` | No | No | No | Opt-in only via `.with("console")` (developer console helpers) |
+| `engine.particles2d`, `engine.text2d` | No | No | No | Opt-in via `.with(...)`; 2D particles and in-world text |
 | `engine.shader`, `buke` | Exempt | Exempt | Exempt | Always importable; shader execution checks `shader.*` at runtime |
 | `shader.vertex` | No | Yes | Yes | Vertex shader stage |
 | `shader.fragment` | No | Yes | Yes | Fragment shader stage |
 | `shader.compute` | No | No | Yes | Compute shader stage |
 | `shader.loops` | No | No | Yes | Loops in shaders (can freeze the GPU) |
+| `shader.textures` | No | No | Yes | Textures in sprite shaders, from the mod's package or by id |
 | Game namespaces (`.game(...)`) | Yes | Yes | Yes | Only those explicitly named by the game (prefix match; `.without` blocks descendants) |
 | Future / unknown namespaces | No | No | No | Never granted silently; add explicitly with `.game(...)` or `.with(...)` |
 | Host file access | — | — | — | Does not exist for engine mods (`std.fs` is only in the standalone `efescript` CLI host) |
 | `jit` | Off | Off | Off | Opt-in via `.jit(true)`; always cleared for `ModItem::user_provided` |
 
-To add a new shader permission (for example `shader.textures`), add the field to `efemod::ShaderPermissions` and the variant to `efemod::ShaderPermission` (and `ShaderPermission::ALL`); exhaustive matches in `efemod` and `Preset::allows_shader` force you to assign its manifest key, policy name, and preset level.
+To add a new shader permission, add the field to `efemod::ShaderPermissions` and the variant to `efemod::ShaderPermission` (and `ShaderPermission::ALL`); exhaustive matches in `efemod` and `Preset::allows_shader` force you to assign its manifest key, policy name, and preset level.
 
 ### Details
 

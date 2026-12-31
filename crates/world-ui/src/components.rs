@@ -8,9 +8,27 @@
 //! their container and must not carry an `Anchor2D` or `Anchor3D` of their own.
 
 use efeengine_core::prelude::{Entity, TextureHandle, Vec2, Vec3};
+use efeengine_core::render::NineSlice;
 
 /// RGBA, 0..1, not premultiplied.
 pub type Color = [f32; 4];
+
+/// Background or bar fill: a solid colour or a 9-slice image from the engine's `Textures` store.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Fill {
+    /// A solid RGBA colour (0..1, not premultiplied).
+    Color(Color),
+    /// A 9-slice image from `Textures`, tinted by `tint`. Insets in `slice` are image pixels;
+    /// `slice.scale` turns them into logical pixels before the window's scale factor and any 3D
+    /// distance scale apply.
+    Nine { texture: TextureHandle, slice: NineSlice, tint: Color },
+}
+
+impl From<Color> for Fill {
+    fn from(color: Color) -> Self {
+        Self::Color(color)
+    }
+}
 
 /// Where a root element is drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -93,8 +111,8 @@ pub struct Bar2D {
     pub size: Vec2,
     pub fraction: f32,
     pub speed: f32,
-    pub back: Color,
-    pub fill: Color,
+    pub back: Fill,
+    pub fill: Fill,
     pub ghost_color: Color,
     /// Grows upward from the bottom instead of rightward.
     pub vertical: bool,
@@ -106,9 +124,19 @@ pub struct Bar2D {
 
 impl Bar2D {
     /// A bar that starts full of `fraction` (no animation on spawn).
-    pub fn new(size: Vec2, fraction: f32, fill: Color, back: Color) -> Self {
+    pub fn new(size: Vec2, fraction: f32, fill: impl Into<Fill>, back: impl Into<Fill>) -> Self {
         let f = fraction.clamp(0.0, 1.0);
-        Self { size, fraction: f, speed: 1.0, back, fill, ghost_color: [1.0, 1.0, 1.0, 0.85], vertical: false, shown: f, ghost: f }
+        Self {
+            size,
+            fraction: f,
+            speed: 1.0,
+            back: back.into(),
+            fill: fill.into(),
+            ghost_color: [1.0, 1.0, 1.0, 0.85],
+            vertical: false,
+            shown: f,
+            ghost: f,
+        }
     }
 }
 
@@ -129,7 +157,7 @@ pub struct Container2D {
     pub vertical: bool,
     pub gap: f32,
     pub padding: f32,
-    pub background: Option<Color>,
+    pub background: Option<Fill>,
 }
 
 impl Default for Container2D {
@@ -308,5 +336,17 @@ mod tests {
 
         let bad_ref = DistanceScale::new(0.0, 0.5, 1.5);
         assert!((bad_ref.scale_for(10.0) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn fill_converts_from_color_and_bar_accepts_both() {
+        let red = [1.0, 0.0, 0.0, 1.0];
+        let back_slice = NineSlice { insets: [2.0; 4], scale: 1.0, ..NineSlice::default() };
+        let back_nine = Fill::Nine { texture: TextureHandle { id: 7 }, slice: back_slice, tint: [1.0; 4] };
+        assert_eq!(Fill::from(red), Fill::Color(red));
+        let bar = Bar2D::new(Vec2::new(40.0, 8.0), 0.5, red, back_nine);
+        assert_eq!(bar.fill, Fill::Color(red));
+        assert_eq!(bar.back, back_nine);
+        assert_eq!(bar.ghost_color, [1.0, 1.0, 1.0, 0.85]);
     }
 }

@@ -18,8 +18,9 @@ emit.
   backend uses it for flexbox layout, measured text and value widgets, all in logical px (see
   `FALLBACK_NATIVE.md` sections 1 and 3).
 - `crates/world-ui` is display-only. Its components are `Text2D`, `Rect2D`, `Bar2D`, `Sprite2D`,
-  `Container2D` and `Floating2D`, anchored with `Anchor2D` and drawn by `WorldUiOverlay` through
-  `Draw2D`. It takes no input.
+  `Container2D` and `Floating2D` (with `Fill` supporting solid colours or 9-slice images for
+  `Container2D::background` and `Bar2D::{back, fill}`), anchored with `Anchor2D` or `Anchor3D` and
+  drawn by `WorldUiOverlay` through `Draw2D`. It takes no input.
 - `Container2D` is a hand-written vertical or horizontal stacker with `gap` and `padding`. It does
   no real layout (no flex grow, no wrapping, no measured children in both axes).
 - `world-ui` only enables the `text` feature of `efeengine-ui`, so it does not pull in taffy or the

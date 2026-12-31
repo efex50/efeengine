@@ -38,6 +38,8 @@ func frame(dt: float):
 | `Transform` | `position: Vec2`, `rotation: float` (radians), `scale: Vec2` |
 | `Velocity` | `linear: Vec2`, `angular: float` |
 | `Sprite` | `texture`, `color: Vec4`, `size: Vec2`, `uv_min`, `uv_max`, `layer`, `flip`, `auto_size` |
+| `NineSlice2D` | `insets: Vec4` (left, top, right, bottom in image px), `scale` (0 = 1), `repeat`, `hollow` |
+| `ParticleEmitter2D` | `texture`, `layer`, `max_particles` (0 = 256), `rate`, `lifetime: Vec2`, `speed: Vec2`, `direction`, `spread`, `gravity: Vec2`, `drag`, `size: Vec2`, `spin: Vec2`, `color_start: Vec4`, `color_end: Vec4`, `additive`, `local_space`, `paused` (0 = running), `seed` (with `Particles2DPlugin`; set `size` and colours) |
 | `Parent` | `entity` |
 | `Visibility` | `visible` (0 or 1) |
 | `Camera` | `zoom`, `clear_color: Vec4`, `active`, ... |
@@ -45,6 +47,17 @@ func frame(dt: float):
 | `GlobalTransform`, `GlobalTransform3D` | read only |
 
 Make one with named fields: `Transform(position = Vec2(1.0, 2.0), scale = Vec2(1.0, 1.0))`. What you leave out is zero.
+
+```buke script
+from engine import world, Transform, Sprite, NineSlice2D
+
+func make_panel(tex: int) -> Entity:
+    var e := world.spawn()
+    world.insert(e, Transform(scale = Vec2(1.0, 1.0)))
+    world.insert(e, Sprite(texture = tex, color = Vec4(1.0, 1.0, 1.0, 1.0), size = Vec2(64.0, 32.0), uv_max = Vec2(1.0, 1.0)))
+    world.insert(e, NineSlice2D(insets = Vec4(4.0, 4.0, 4.0, 4.0)))
+    return e
+```
 
 ## events
 
@@ -76,7 +89,9 @@ An event sent in this frame is readable in the **next** one, for one frame only.
 | `log` | `info(text)`, `warn(text)`, `error(text)` |
 | `script` | `attach(e, "ClassName")` |
 | `mods` | `asset_len(path)`, `asset_read(path, buffer)`, `meta_f64(key, default)` |
-| `shader` | `enable(name)`, `disable(name)`, `status(name)`, `set4(name, slot, x, y, z, w)`, `draw_sprite(...)`: mods only, see [[shaders]] |
+| `shader` | `enable(name)`, `disable(name)`, `status(name)`, `set4(name, slot, x, y, z, w)`, `draw_sprite(name, layer, pos, size, color)`, `draw_sprite_ex(...)`: mods only, see [[shaders]] |
+| `particles2d` | `burst(entity, count)`, `clear(entity)`, `count(entity)`: with `Particles2DPlugin`; mods need the `engine.particles2d` permission (256 calls/frame) |
+| `text2d` | `set(entity, text, size, layer, color)`, `remove(entity)`: with `Text2DPlugin`; mods need the `engine.text2d` permission (256 calls/frame) |
 
 Keys: `"A"`..`"Z"`, `"0"`..`"9"`, `"F1"`.., `"Up"` `"Down"` `"Left"` `"Right"`, `"Space"`, `"Enter"`, `"Escape"`, `"Tab"`, `"Backspace"`, `"LShift"`. Mouse buttons: 0 left, 1 middle, 2 right.
 

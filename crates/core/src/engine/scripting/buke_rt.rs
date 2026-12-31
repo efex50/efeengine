@@ -10,8 +10,9 @@ use efevm::{Exit, FiberId, Instance, Trap};
 
 pub use ::buke_rt::{
     ActiveTask, BukeHeap, BukeHost, BukeQuota, BukeStats, DictEntry, DictKey, DictObj, DriveOutcome, ExecPerm, ExecutionContext, HeapObj,
-    NS, OUTPUT_CAP, QueuedSpawn, ReadyItem, Suspend, TaskLimits, TaskOwner, TaskState, WaitingFiber, Wake, drive_gc, gather_all_roots,
-    gather_roots, gc_at_yield, register, register_with_owner, resume_buke,
+    NS, ORIGIN_SIDE_CLIENT, ORIGIN_SIDE_HYBRID, ORIGIN_SIDE_SERVER, OUTPUT_CAP, QueuedSpawn, ReadyItem, Suspend, TaskLimits, TaskOrigin,
+    TaskOwner, TaskState, WaitingFiber, Wake, drive_gc, gather_all_roots, gather_roots, gc_at_yield, register, register_with_owner,
+    resume_buke,
 };
 pub use buke::abi::*;
 

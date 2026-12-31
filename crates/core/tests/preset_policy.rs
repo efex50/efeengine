@@ -37,7 +37,7 @@ const ALL_KNOWN_PLUS_FUTURE: &[&str] = &[
     "future_plugin",
 ];
 
-const ALL_SHADERS: ShaderPermissions = ShaderPermissions { vertex: true, fragment: true, compute: true, loops: true };
+const ALL_SHADERS: ShaderPermissions = ShaderPermissions { vertex: true, fragment: true, compute: true, loops: true, textures: true };
 
 fn engine() -> Engine {
     let mut e = Engine::with_config(EngineConfig { fixed_dt: 1.0 / 60.0, ..EngineConfig::headless() }).expect("headless engine");
@@ -123,14 +123,24 @@ fn each_preset_against_a_package_requesting_everything() {
                 "shader.fragment",
                 "shader.compute",
                 "shader.loops",
+                "shader.textures",
             ][..],
         ),
         (
             PresetPolicy::visual().game("game.spells"),
             "visual",
             sorted(&["engine.log", "engine.math", "engine.time", "engine.random", "engine.mods", "game.spells"]),
-            ShaderPermissions { vertex: true, fragment: true, compute: false, loops: false },
-            &["engine.world", "engine.input", "engine.future", "future_plugin", "console", "shader.compute", "shader.loops"][..],
+            ShaderPermissions { vertex: true, fragment: true, compute: false, loops: false, textures: false },
+            &[
+                "engine.world",
+                "engine.input",
+                "engine.future",
+                "future_plugin",
+                "console",
+                "shader.compute",
+                "shader.loops",
+                "shader.textures",
+            ][..],
         ),
         (
             PresetPolicy::trusted().game("game.spells"),
@@ -198,7 +208,7 @@ fn single_with_and_without_and_prefix_descendant_protection() {
     let id = load_pkg(&mut e, "fx.efmod", &pack(&m, &empty_module())).unwrap();
     let info = e.package(id).unwrap();
     assert_eq!(info.grant.namespaces, sorted(&["engine.log", "engine.events", "game.spells"]));
-    assert_eq!(info.grant.shader, ShaderPermissions { vertex: false, fragment: true, compute: false, loops: false });
+    assert_eq!(info.grant.shader, ShaderPermissions { vertex: false, fragment: true, compute: false, loops: false, textures: false });
 
     // Rule order: last matching rule wins.
     let mut e2 = engine();
@@ -291,7 +301,7 @@ fn per_mod_override_and_adjustable_limits() {
     let m_artist = manifest("artist", "1.0.0", &["engine.log", "game.spells"], ALL_SHADERS);
     let artist_id = load_pkg(&mut e, "artist.efmod", &pack(&m_artist, &empty_module())).unwrap();
     let artist = &e.package(artist_id).unwrap().grant;
-    assert_eq!(artist.shader, ShaderPermissions { vertex: false, fragment: true, compute: false, loops: false });
+    assert_eq!(artist.shader, ShaderPermissions { vertex: false, fragment: true, compute: false, loops: false, textures: false });
     assert_eq!((artist.budget, artist.memory_pages), (500_000, 16));
     assert_eq!(artist.max_component_types, 4, "inherits unset base limits");
 
@@ -347,7 +357,7 @@ fn reload_keeps_the_grant() {
         namespaces: sorted(&["engine.events", "engine.log", "game.spells"]),
         budget: 777_777,
         memory_pages: 12,
-        shader: ShaderPermissions { vertex: false, fragment: true, compute: false, loops: false },
+        shader: ShaderPermissions { vertex: false, fragment: true, compute: false, loops: false, textures: false },
         ..Grant::default()
     };
     assert_eq!(e.package(id1).unwrap().grant, expected);

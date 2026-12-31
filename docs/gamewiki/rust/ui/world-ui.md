@@ -47,12 +47,19 @@ A drawn element is an entity with either `Anchor2D` (projected through the windo
 | `DistanceScale` | `new(reference_distance, min_scale, max_scale)` |
 | `Text2D` | `text`, `size`, `color`, `bold`; one line |
 | `Rect2D` | `size`, `color`, `radius`, `border`, `border_color` |
-| `Bar2D` | `new(size, fraction, fill, back)`; set `fraction` later; `speed`, `vertical`, `ghost_color` |
+| `Bar2D` | `new(size, fraction, fill, back)` (`fill` and `back` accept `impl Into<Fill>`: a `Color` or `Fill::Nine`); set `fraction` later; `speed`, `vertical`, `ghost_color` (always a `Color`) |
 | `Sprite2D` | `texture`, `size`, `tint` |
-| `Container2D` | `children`, `vertical`, `gap`, `padding`, `background` |
+| `Container2D` | `children`, `vertical`, `gap`, `padding`, `background: Option<Fill>` |
 | `Floating2D` | `new(rise_px_per_s, life_s)` |
 
 The element is centred on anchor plus offset. `Color` here is `[f32; 4]` (not the UI's `Color`).
+`Fill` is either `Fill::Color(Color)` (with `From<Color>`) or
+`Fill::Nine { texture, slice: NineSlice, tint }`: insets in `slice` are image pixels, `slice.scale`
+turns them into logical pixels, then the window scale factor and any 3D distance scale apply. A
+bar's 9-slice fill is laid out for the full bar and cut by its shown fraction (from the right
+horizontally, from the top vertically) so borders do not squeeze; missing textures draw the same
+white-tinted quad as `Sprite2D`. `NineSlice` and `NineEdges` are re-exported from
+`efeengine_world_ui`.
 
 ```rust,no_run
 use efeengine_core::prelude::*;

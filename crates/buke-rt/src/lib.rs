@@ -76,6 +76,6 @@ pub use inspect::{
 };
 pub use task::{
     ActiveTask, DEFAULT_MAX_MODULE_TASK_REGS, DEFAULT_MAX_RESUMES_PER_FRAME, DEFAULT_MAX_TASK_FRAMES, DEFAULT_MAX_TASK_REGS,
-    DEFAULT_MAX_TASKS, ExecPerm, ExecutionContext, QueuedSpawn, ReadyItem, Suspend, TaskLimits, TaskOwner, TaskState, WaitingFiber, Wake,
-    compute_sleep_wake,
+    DEFAULT_MAX_TASKS, ExecPerm, ExecutionContext, ORIGIN_SIDE_CLIENT, ORIGIN_SIDE_HYBRID, ORIGIN_SIDE_SERVER, QueuedSpawn, ReadyItem,
+    Suspend, TaskLimits, TaskOrigin, TaskOwner, TaskState, WaitingFiber, Wake, compute_sleep_wake,
 };

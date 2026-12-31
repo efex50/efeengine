@@ -5,9 +5,10 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt;
 use std::sync::Arc;
 
-use efevm::{Exit, ExportKind, Instance, Module, SpawnError, Trap, ValType};
+use efevm::{Exit, ExportKind, Instance, Module, SpawnError, Trap};
 use hecs::{Entity, World};
 
+use super::system_plan::{CallTarget, SystemPlan};
 use super::types::{LogLevel, LogLine, ModuleId, PackageInfo, ScriptEvent, ScriptEventError, SpawnedBy};
 use crate::engine::{
     commands::Commands,
@@ -15,14 +16,6 @@ use crate::engine::{
     time::Time,
     types::{CompError, TypeRegistry},
 };
-
-/// Resolved export target cached on [`ModuleSlot`] so steady-state dispatch skips export scans
-/// and `FuncType` allocations.
-pub(crate) enum CallTarget {
-    Missing,
-    Mismatch(String),
-    Func(u32),
-}
 
 /// Returns whether `module` could call `ScriptHost::spawn` (directly through
 /// `engine.world.spawn`, or indirectly through any non-built-in host function).
@@ -42,19 +35,6 @@ fn module_may_spawn(module: &Module) -> bool {
                     | "engine.mods"
             ))
     })
-}
-
-/// Checks export `name` of `module` against slice signatures without allocating a `FuncType`.
-pub(crate) fn resolve_target(module: &Module, name: &str, params: &[ValType], results: &[ValType]) -> CallTarget {
-    let Some(idx) = module.export_func(name) else { return CallTarget::Missing };
-    match module.func_type(idx) {
-        Some(t) if t.params.as_slice() == params && t.results.as_slice() == results => CallTarget::Func(idx),
-        Some(t) => CallTarget::Mismatch(format!(
-            "`{name}` is {t}, expected {}",
-            efevm::FuncType::new(params.iter().copied(), results.iter().copied())
-        )),
-        None => CallTarget::Missing,
-    }
 }
 
 /// Inline buffer for VM call results (up to 8 values without heap allocation).
@@ -150,8 +130,8 @@ pub(crate) struct ModuleSlot {
     pub pool_initial: usize,
     /// Precomputed `init() -> ()` target for steady-state dispatch.
     pub init_target: CallTarget,
-    /// Precomputed `frame(dt: f32) -> ()` target for steady-state dispatch.
-    pub frame_target: CallTarget,
+    /// Compiled scheduling plan for conventional `frame`, explicit frame systems and entity scripts.
+    pub system_plan: SystemPlan,
     /// Cached entity script entry targets `(name, target)`, cleared on reload/unload.
     pub entry_targets: Vec<(String, CallTarget)>,
     /// Precomputed section-13 provide descriptors, sorted by name.
@@ -265,11 +245,11 @@ impl ModuleSlot {
         allowed: Option<Vec<String>>,
         doc: String,
         pending_init: bool,
+        system_plan: SystemPlan,
     ) -> Self {
         #[cfg(feature = "buke")]
         let buke_tasks = super::buke_tasks::SlotTasks::for_module(&module);
-        let init_target = resolve_target(&module, "init", &[], &[]);
-        let frame_target = resolve_target(&module, "frame", &[ValType::F32], &[]);
+        let init_target = super::system_plan::resolve_target(&module, "init", &[], &[]);
         let provides = super::provides::build_provides(&module);
         let may_spawn = module_may_spawn(&module);
         let rng = seed_for(&name);
@@ -294,7 +274,7 @@ impl ModuleSlot {
             pool_size: MIN_POOL,
             pool_initial: 0,
             init_target,
-            frame_target,
+            system_plan,
             entry_targets: Vec::new(),
             provides,
             doc,
@@ -320,8 +300,7 @@ impl ModuleSlot {
 
     pub(super) fn refresh_targets(&mut self) {
         self.may_spawn = module_may_spawn(&self.module);
-        self.init_target = resolve_target(&self.module, "init", &[], &[]);
-        self.frame_target = resolve_target(&self.module, "frame", &[ValType::F32], &[]);
+        self.init_target = super::system_plan::resolve_target(&self.module, "init", &[], &[]);
         self.entry_targets.clear();
         self.provides = super::provides::build_provides(&self.module);
     }
@@ -333,7 +312,7 @@ impl ModuleSlot {
         self.state_reset_pending = false;
         self.may_spawn = false;
         self.init_target = CallTarget::Missing;
-        self.frame_target = CallTarget::Missing;
+        self.system_plan = SystemPlan::empty();
         self.entry_targets.clear();
         self.provides.clear();
         #[cfg(feature = "buke")]
@@ -349,7 +328,14 @@ impl ModuleSlot {
         }
     }
 
-    pub(super) fn clear_for_reload(&mut self, module: Module, instance: Instance<ScriptHost>, aot: bool, version: u32) {
+    pub(super) fn clear_for_reload(
+        &mut self,
+        module: Module,
+        instance: Instance<ScriptHost>,
+        aot: bool,
+        version: u32,
+        system_plan: SystemPlan,
+    ) {
         #[cfg(feature = "buke")]
         self.buke_tasks.reset_for_module(&module);
         self.module = module;
@@ -359,6 +345,7 @@ impl ModuleSlot {
         self.generation = self.generation.wrapping_add(1);
         self.pending_init = true;
         self.state_reset_pending = true;
+        self.system_plan = system_plan;
         self.refresh_targets();
         // The new instance has fresh memory, so every handle of the old heap (and the old
         // module's root maps) is meaningless: both are replaced, only now that linking succeeded.
@@ -402,6 +389,8 @@ pub(crate) struct FrameView {
     pub module_names: Arc<[String]>,
     /// `(module id, entity)` of every `Script`, sorted by module (stable, so entity order stays).
     pub jobs: Vec<(u32, Entity)>,
+    /// Runtime role snapshotted once at the start of the scripting phase.
+    pub role: Option<efemod::Role>,
 }
 
 impl FrameView {
@@ -418,6 +407,7 @@ impl FrameView {
             event_sizes: Arc::new(BTreeMap::new()),
             module_names: Arc::from([]),
             jobs: Vec::new(),
+            role: None,
         }
     }
 }
@@ -750,7 +740,7 @@ impl ScriptHost {
     /// module that is already running (directly or through another module) is a clean error.
     pub(crate) fn run_export(&mut self, id: ModuleId, export: &str, args: &[u64]) -> Result<CallResults, RunError> {
         #[cfg(feature = "buke")]
-        let ctx: RunCtx = Some(super::buke_rt::ExecutionContext::sync_spawn());
+        let ctx: RunCtx = Some((super::buke_rt::ExecutionContext::sync_spawn(), super::buke_rt::TaskOrigin::default()));
         #[cfg(not(feature = "buke"))]
         let ctx: RunCtx = ();
         self.run_inner(id, Target::Export(export), args, 0, &[], None, ctx)
@@ -765,7 +755,7 @@ impl ScriptHost {
     /// [`run_export`](Self::run_export) but by index, for precomputed call targets.
     pub(crate) fn run_func(&mut self, id: ModuleId, func: u32, args: &[u64]) -> Result<CallResults, RunError> {
         #[cfg(feature = "buke")]
-        let ctx: RunCtx = Some(super::buke_rt::ExecutionContext::sync_spawn());
+        let ctx: RunCtx = Some((super::buke_rt::ExecutionContext::sync_spawn(), super::buke_rt::TaskOrigin::default()));
         #[cfg(not(feature = "buke"))]
         let ctx: RunCtx = ();
         self.run_inner(id, Target::Func(func), args, 0, &[], None, ctx)
@@ -779,7 +769,7 @@ impl ScriptHost {
     /// Run a scalar-only provide for a call from another module (zero allocations).
     pub(crate) fn run_provide_scalar(&mut self, id: ModuleId, func: u32, args: &[u64], units: u64) -> Result<CallResults, RunError> {
         #[cfg(feature = "buke")]
-        let ctx: RunCtx = Some(super::buke_rt::ExecutionContext::sync_none());
+        let ctx: RunCtx = Some((super::buke_rt::ExecutionContext::sync_none(), super::buke_rt::TaskOrigin::default()));
         #[cfg(not(feature = "buke"))]
         let ctx: RunCtx = ();
         self.run_inner(id, Target::Func(func), args, units, &[], None, ctx)
@@ -796,7 +786,7 @@ impl ScriptHost {
         back_out: &mut Vec<Vec<u8>>,
     ) -> Result<CallResults, RunError> {
         #[cfg(feature = "buke")]
-        let ctx: RunCtx = Some(super::buke_rt::ExecutionContext::sync_none());
+        let ctx: RunCtx = Some((super::buke_rt::ExecutionContext::sync_none(), super::buke_rt::TaskOrigin::default()));
         #[cfg(not(feature = "buke"))]
         let ctx: RunCtx = ();
         self.run_inner(id, Target::Func(call.func), call.args, call.units, call.copies, Some(back_out), ctx)
@@ -839,9 +829,17 @@ impl ScriptHost {
                 #[cfg(feature = "buke")]
                 let saved_ctx = {
                     let slot = self.slots[local].as_mut().expect("slot stays in the lane");
-                    let prev_ctx = slot.buke_tasks.tasks.replace_context(ctx.unwrap_or_else(super::buke_rt::ExecutionContext::sync_none));
+                    let (exec_ctx, origin) = match ctx {
+                        // The code that runs is always the slot's current generation: tasks with another
+                        // one are cancelled as leftovers of a reload.
+                        Some((c, o)) => (c, super::buke_rt::TaskOrigin { module_generation: slot.generation, ..o }),
+                        None => (super::buke_rt::ExecutionContext::sync_none(), super::buke_rt::TaskOrigin::default()),
+                    };
+                    let prev_ctx = slot.buke_tasks.tasks.replace_context(exec_ctx);
+                    let prev_origin = slot.buke_tasks.tasks.replace_origin(origin);
                     let prev_active = slot.buke_tasks.tasks.replace_active(None);
-                    (prev_ctx, prev_active)
+                    let prev_active_origin = slot.buke_tasks.tasks.replace_active_origin(None);
+                    (prev_ctx, prev_origin, prev_active, prev_active_origin)
                 };
                 let prev = self.current.replace(id);
                 let r = drive(&mut inst, target, args, self, budget);
@@ -849,7 +847,9 @@ impl ScriptHost {
                 #[cfg(feature = "buke")]
                 {
                     let slot = self.slots[local].as_mut().expect("slot stays in the lane");
-                    slot.buke_tasks.tasks.replace_active(saved_ctx.1);
+                    slot.buke_tasks.tasks.replace_active_origin(saved_ctx.3);
+                    slot.buke_tasks.tasks.replace_active(saved_ctx.2);
+                    slot.buke_tasks.tasks.replace_origin(saved_ctx.1);
                     slot.buke_tasks.tasks.restore_context(saved_ctx.0);
                 }
                 r
@@ -890,7 +890,7 @@ enum Target<'a> {
 }
 
 #[cfg(feature = "buke")]
-type RunCtx = Option<super::buke_rt::ExecutionContext>;
+type RunCtx = Option<(super::buke_rt::ExecutionContext, super::buke_rt::TaskOrigin)>;
 #[cfg(not(feature = "buke"))]
 type RunCtx = ();
 

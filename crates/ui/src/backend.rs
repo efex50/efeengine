@@ -6,12 +6,16 @@ use std::sync::Arc;
 use efeengine_core::input::InputEvent;
 use efeengine_core::prelude::TextureHandle;
 use efeengine_core::render::Image;
+#[cfg(any(feature = "fallback", all(feature = "iced", not(target_arch = "wasm32"))))]
+use efeengine_core::render::{NineEdges, NineSlice};
 
 use crate::capture::UiCapture;
 use crate::id::WidgetId;
 use crate::journal::UiChange;
 use crate::node::ImageId;
 use crate::signal::UiSignal;
+#[cfg(any(feature = "fallback", all(feature = "iced", not(target_arch = "wasm32"))))]
+use crate::style::NineSliceStyle;
 use crate::theme::Theme;
 use crate::tree::UiTree;
 
@@ -51,15 +55,30 @@ pub struct TextInputArea {
     pub cursor: i32,
 }
 
+/// Converts a UI [`NineSliceStyle`] to core's [`NineSlice`] in physical pixels for a window with
+/// `dpi` physical pixels per logical pixel. Shared by the fallback and iced backends so both feed
+/// identical parameters to [`efeengine_core::render::nine_slice`].
+#[cfg(any(feature = "fallback", all(feature = "iced", not(target_arch = "wasm32"))))]
+pub(crate) fn to_core_nine_slice(s: &NineSliceStyle, dpi: f32) -> NineSlice {
+    let scale = if s.scale.is_finite() && s.scale > 0.0 { s.scale } else { 1.0 };
+    let dpi = if dpi.is_finite() && dpi > 0.0 { dpi } else { 1.0 };
+    NineSlice {
+        insets: s.insets,
+        scale: scale * dpi,
+        edges: if s.repeat { NineEdges::Repeat } else { NineEdges::Stretch },
+        center: s.center,
+    }
+}
+
 impl UiBackendCx {
     /// For the main window.
     pub fn new(logical_size: (f32, f32), scale_factor: f32) -> Self {
-        Self { window: 0, logical_size, scale_factor, images: Vec::new() }
+        Self { window: 0, logical_size, scale_factor, images: Vec::new(), removed_images: Vec::new() }
     }
 
     /// For window `window` (0 = main).
     pub fn for_window(window: u32, logical_size: (f32, f32), scale_factor: f32) -> Self {
-        Self { window, logical_size, scale_factor, images: Vec::new() }
+        Self { window, logical_size, scale_factor, images: Vec::new(), removed_images: Vec::new() }
     }
 }
 
@@ -75,13 +94,17 @@ pub struct UiBackendCx {
     /// Window size in logical pixels.
     pub logical_size: (f32, f32),
     pub scale_factor: f32,
-    /// The engine images (RGBA8) of the textures that `Image` nodes touched by this `sync`
-    /// (created, or `Kind` changed) use. Filled by the plugin right before `sync`, empty
-    /// otherwise. When a texture an `Image` node shows is replaced in `Textures`, the plugin
-    /// adds the new image here and a synthesized `UiChange::Kind(node)` for every node that
-    /// shows it to the `changes` of that `sync` (the journal of the tree is untouched), so a
-    /// backend refreshes replaced textures the same way it handles a new image.
+    /// The engine images (RGBA8) of the textures that `Image` nodes or `Style::nine_slice`
+    /// (including theme classes and states) touched by this `sync` use. Filled by the plugin
+    /// right before `sync`, empty otherwise. When a texture is replaced or loaded later in
+    /// `Textures`, the plugin adds the new image here and synthesizes `UiChange::Kind(node)` for
+    /// `Image` nodes, `UiChange::Style(node)` for nodes using it as a 9-slice, and
+    /// `UiChange::Theme` when the theme references it (the tree's journal is untouched).
     pub images: Vec<(TextureHandle, Arc<Image>)>,
+    /// Textures previously handed to backends that were removed from `Textures` since the last
+    /// `sync`. Backends drop their cached copy (and revoke object URLs on the web) and fall back
+    /// to `background` (or nothing if unset).
+    pub removed_images: Vec<TextureHandle>,
 }
 
 /// A `GpuView` node a Draw2D backend wants painted this frame.

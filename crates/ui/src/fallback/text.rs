@@ -43,6 +43,21 @@ pub struct TextSpec {
     pub wrap: bool,
 }
 
+/// One placed glyph rectangle emitted by [`TextSystem::glyphs`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GlyphQuad {
+    /// Top-left corner in physical pixels (y down).
+    pub min: [f32; 2],
+    /// Bottom-right corner in physical pixels (y down).
+    pub max: [f32; 2],
+    /// Top-left atlas UV coordinate (`0..=1`).
+    pub uv_min: [f32; 2],
+    /// Bottom-right atlas UV coordinate (`0..=1`).
+    pub uv_max: [f32; 2],
+    /// True for colour glyphs (emoji), which should be drawn untinted (alpha only).
+    pub color: bool,
+}
+
 /// A widget's view of a shaped text: the buffer is shared through the cache.
 pub struct TextCell {
     pub buffer: Arc<Buffer>,
@@ -165,28 +180,12 @@ impl TextSystem {
         Shaped { buffer: Arc::new(buffer), size: (tw, bottom.max(spec.size * LINE_HEIGHT)) }
     }
 
-    /// Draws a shaped cell with its top-left at `origin` (logical px), scaled by `scale` to
-    /// physical pixels, tinted `color` (sRGB 0..1). Glyphs outside `clip` (physical px) are
-    /// skipped. Needs `atlas_tex`, the texture that holds the atlas.
-    #[allow(clippy::too_many_arguments)] // one paint call: what, where, how and into what
-    pub fn draw(
-        &mut self,
-        buffer: &Buffer,
-        origin: (f32, f32),
-        scale: f32,
-        color: [f32; 4],
-        clip: Option<[f32; 4]>,
-        atlas_tex: TextureHandle,
-        out: &mut dyn Draw2D,
-    ) {
-        if color[3] <= 0.0 {
-            return;
-        }
+    /// Emits placed glyph rectangles in physical pixels (y down) for `buffer` with its top-left
+    /// at `origin` (logical px), scaled by `scale`. Glyphs outside `clip` (physical px) are
+    /// skipped.
+    pub fn glyphs(&mut self, buffer: &Buffer, origin: (f32, f32), scale: f32, clip: Option<[f32; 4]>, emit: &mut impl FnMut(GlyphQuad)) {
         let (ox, oy) = ((origin.0 * scale).round(), (origin.1 * scale).round());
         let inv = 1.0 / self.atlas.side() as f32;
-        let mut verts: Vec<Vertex2D> = Vec::new();
-        let mut idx: Vec<u32> = Vec::new();
-        let mut colored: Vec<(Vertex2D, Vertex2D, Vertex2D, Vertex2D)> = Vec::new();
         for run in buffer.layout_runs() {
             let by = oy + (run.line_y * scale).round();
             if let Some(c) = clip
@@ -208,26 +207,55 @@ impl TextSystem {
                     continue;
                 }
                 let (u0, v0, u1, v1) = (e.x as f32 * inv, e.y as f32 * inv, (e.x + e.w) as f32 * inv, (e.y + e.h) as f32 * inv);
-                if e.color {
-                    let tint = [1.0, 1.0, 1.0, color[3]];
-                    colored.push((
-                        Vertex2D::new([x0, y0], [u0, v0], tint),
-                        Vertex2D::new([x1, y0], [u1, v0], tint),
-                        Vertex2D::new([x1, y1], [u1, v1], tint),
-                        Vertex2D::new([x0, y1], [u0, v1], tint),
-                    ));
-                } else {
-                    let base = verts.len() as u32;
-                    verts.extend([
-                        Vertex2D::new([x0, y0], [u0, v0], color),
-                        Vertex2D::new([x1, y0], [u1, v0], color),
-                        Vertex2D::new([x1, y1], [u1, v1], color),
-                        Vertex2D::new([x0, y1], [u0, v1], color),
-                    ]);
-                    idx.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
-                }
+                emit(GlyphQuad { min: [x0, y0], max: [x1, y1], uv_min: [u0, v0], uv_max: [u1, v1], color: e.color });
             }
         }
+    }
+
+    /// Draws a shaped cell with its top-left at `origin` (logical px), scaled by `scale` to
+    /// physical pixels, tinted `color` (sRGB 0..1). Glyphs outside `clip` (physical px) are
+    /// skipped. Needs `atlas_tex`, the texture that holds the atlas.
+    #[allow(clippy::too_many_arguments)] // one paint call: what, where, how and into what
+    pub fn draw(
+        &mut self,
+        buffer: &Buffer,
+        origin: (f32, f32),
+        scale: f32,
+        color: [f32; 4],
+        clip: Option<[f32; 4]>,
+        atlas_tex: TextureHandle,
+        out: &mut dyn Draw2D,
+    ) {
+        if color[3] <= 0.0 {
+            return;
+        }
+        let mut verts: Vec<Vertex2D> = Vec::new();
+        let mut idx: Vec<u32> = Vec::new();
+        let mut colored: Vec<(Vertex2D, Vertex2D, Vertex2D, Vertex2D)> = Vec::new();
+        self.glyphs(buffer, origin, scale, clip, &mut |q| {
+            let [x0, y0] = q.min;
+            let [x1, y1] = q.max;
+            let [u0, v0] = q.uv_min;
+            let [u1, v1] = q.uv_max;
+            if q.color {
+                let tint = [1.0, 1.0, 1.0, color[3]];
+                colored.push((
+                    Vertex2D::new([x0, y0], [u0, v0], tint),
+                    Vertex2D::new([x1, y0], [u1, v0], tint),
+                    Vertex2D::new([x1, y1], [u1, v1], tint),
+                    Vertex2D::new([x0, y1], [u0, v1], tint),
+                ));
+            } else {
+                let base = verts.len() as u32;
+                verts.extend([
+                    Vertex2D::new([x0, y0], [u0, v0], color),
+                    Vertex2D::new([x1, y0], [u1, v0], color),
+                    Vertex2D::new([x1, y1], [u1, v1], color),
+                    Vertex2D::new([x0, y1], [u0, v1], color),
+                ]);
+                idx.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+            }
+        });
         for (a, b, c, d) in colored {
             let base = verts.len() as u32;
             verts.extend([a, b, c, d]);
@@ -257,6 +285,12 @@ impl TextSystem {
         false
     }
 
+    /// Clears the glyph atlas immediately and resets its full flag.
+    /// Every previously recorded glyph UV is stale after this call.
+    pub fn clear_atlas(&mut self) {
+        self.atlas.clear();
+    }
+
     /// A glyph did not fit into the atlas since the last clear.
     pub fn atlas_full(&self) -> bool {
         self.atlas.is_full()
@@ -265,5 +299,127 @@ impl TextSystem {
     /// Whether the atlas holds this glyph, for tests.
     pub fn cached_glyphs(&self) -> usize {
         self.atlas.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cosmic_text::{SwashContent, SwashImage};
+
+    struct Recorder {
+        verts: Vec<Vertex2D>,
+        idx: Vec<u32>,
+        tex: Option<TextureHandle>,
+        calls: usize,
+    }
+
+    impl Recorder {
+        fn new() -> Self {
+            Self { verts: Vec::new(), idx: Vec::new(), tex: None, calls: 0 }
+        }
+    }
+
+    impl Draw2D for Recorder {
+        fn triangles(&mut self, texture: Option<TextureHandle>, vertices: &[Vertex2D], indices: &[u32]) {
+            self.calls += 1;
+            self.tex = texture;
+            self.verts.extend_from_slice(vertices);
+            self.idx.extend_from_slice(indices);
+        }
+
+        fn set_blend(&mut self, _blend: efeengine_core::render::Blend) {}
+        fn set_filter(&mut self, _filter: efeengine_core::render::Filter) {}
+        fn set_clip(&mut self, _clip: Option<efeengine_core::render::RectI>) {}
+    }
+
+    fn fnv1a_verts(verts: &[Vertex2D], idx: &[u32]) -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        let mix = |h: &mut u64, bytes: &[u8]| {
+            for &b in bytes {
+                *h ^= u64::from(b);
+                *h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+        };
+        for v in verts {
+            for f in [v.pos[0], v.pos[1], v.uv[0], v.uv[1], v.color[0], v.color[1], v.color[2], v.color[3]] {
+                mix(&mut h, &f.to_bits().to_le_bytes());
+            }
+        }
+        for &i in idx {
+            mix(&mut h, &i.to_le_bytes());
+        }
+        h
+    }
+
+    #[test]
+    fn draw_mixed_wrapped_clipped_matches_baseline() {
+        let mut ts = TextSystem::new(false);
+        let mut cell = TextCell::new();
+        let spec = TextSpec {
+            text: "Hello ŞĞÜÖÇİ ıiğüşöç wrap line check!".into(),
+            size: 16.0,
+            font: None,
+            bold: false,
+            align: TextAlign::Start,
+            wrap: true,
+        };
+        let (tw, th) = ts.layout(&mut cell, &spec, Some(120.0));
+        assert!(tw > 0.0 && th > spec.size * LINE_HEIGHT * 1.5, "expected wrapped lines: {tw}x{th}");
+
+        let atlas = TextureHandle { id: 7 };
+        let color = [0.25, 0.75, 0.5, 0.8];
+        // Pre-check whether bundled Inter contains any colour glyph (it is monochrome; verify).
+        let has_color_glyph = cell.buffer.layout_runs().flat_map(|r| r.glyphs.iter()).any(|g| {
+            let p = g.physical((0.0, 0.0), 1.5);
+            ts.swash.get_image(&mut ts.fs, p.cache_key).as_ref().is_some_and(|im| matches!(im.content, SwashContent::Color))
+        });
+        assert!(!has_color_glyph, "if a colour glyph is added to bundled fonts, update this note");
+
+        // Record full unclipped draw, then clipped draw covering only part of the text.
+        let mut full = Recorder::new();
+        ts.draw(&cell.buffer, (10.3, 20.7), 1.5, color, None, atlas, &mut full);
+        assert_eq!(full.calls, 1);
+        assert_eq!(full.tex, Some(atlas));
+        assert!(!full.verts.is_empty());
+        assert_eq!(full.idx.len() % 6, 0);
+        assert_eq!(full.verts.len() / 4, full.idx.len() / 6);
+
+        let mut clipped = Recorder::new();
+        ts.draw(&cell.buffer, (10.3, 20.7), 1.5, color, Some([20.0, 25.0, 140.0, 90.0]), atlas, &mut clipped);
+        assert_eq!(clipped.calls, 1);
+        assert!(!clipped.verts.is_empty());
+        assert!(clipped.verts.len() < full.verts.len(), "clip should skip some glyphs");
+
+        // Also exercise the colour-glyph branch (tint = [1, 1, 1, alpha], emitted after mono glyphs).
+        let mut color_ts = TextSystem::new(false);
+        let mut color_cell = TextCell::new();
+        let color_spec = TextSpec { text: "AB".into(), size: 16.0, font: None, bold: false, align: TextAlign::Start, wrap: false };
+        color_ts.layout(&mut color_cell, &color_spec, None);
+        let first_key = color_cell.buffer.layout_runs().flat_map(|r| r.glyphs.iter()).next().unwrap().physical((0.0, 0.0), 1.0).cache_key;
+        let mut fake = SwashImage::new();
+        fake.content = SwashContent::Color;
+        fake.placement.left = 0;
+        fake.placement.top = 10;
+        fake.placement.width = 4;
+        fake.placement.height = 4;
+        fake.data = vec![255, 128, 0, 255].into_iter().cycle().take(4 * 4 * 4).collect();
+        color_ts.atlas.add(first_key, Some(&fake));
+        let mut col_rec = Recorder::new();
+        color_ts.draw(&color_cell.buffer, (0.0, 0.0), 1.0, [0.2, 0.4, 0.6, 0.5], None, atlas, &mut col_rec);
+        assert_eq!(col_rec.verts.len(), 8);
+        // Mono glyph 'B' must come first with text colour, colour glyph 'A' must come last with alpha-only white tint.
+        assert_eq!(col_rec.verts[0].color, [0.2, 0.4, 0.6, 0.5]);
+        assert_eq!(col_rec.verts[4].color, [1.0, 1.0, 1.0, 0.5]);
+
+        let digest = (
+            full.verts.len(),
+            fnv1a_verts(&full.verts, &full.idx),
+            clipped.verts.len(),
+            fnv1a_verts(&clipped.verts, &clipped.idx),
+            fnv1a_verts(&col_rec.verts, &col_rec.idx),
+        );
+        // Exact baseline recorded before refactoring `draw` onto `glyphs`.
+        assert_eq!(digest, (128, 5024402362276652973, 72, 10707489159274836405, 5096721959683036889));
     }
 }
