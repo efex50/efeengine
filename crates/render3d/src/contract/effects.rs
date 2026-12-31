@@ -4,6 +4,7 @@
 use efeengine_core::bytemuck::{Pod, Zeroable};
 use efeengine_core::glam::{Mat4, Vec3};
 use efeengine_core::hecs::Entity;
+use efeengine_particles::spawn::{SpawnClock, finite_or_zero, next_unit_f32, non_neg_or_zero, ordered_pair, positive_or_zero};
 use efeengine_shaders::BlendMode;
 
 use crate::components::MaterialHandle;
@@ -71,10 +72,7 @@ pub struct ParticleEmitter {
     pub enabled: bool,
     /// Deterministic PRNG seed.
     pub seed: u64,
-    accumulator: f64,
-    pending_burst: u32,
-    rng_state: u64,
-    initialized_rng: bool,
+    clock: SpawnClock,
     particles: Vec<LiveParticle>,
 }
 
@@ -97,10 +95,7 @@ impl Default for ParticleEmitter {
             world_space: true,
             enabled: true,
             seed: 1,
-            accumulator: 0.0,
-            pending_burst: 0,
-            rng_state: 1,
-            initialized_rng: false,
+            clock: SpawnClock::new(1),
             particles: Vec::new(),
         }
     }
@@ -109,16 +104,13 @@ impl Default for ParticleEmitter {
 impl ParticleEmitter {
     /// Queue `count` particles to spawn on the next simulation step (clamped to [`MAX_PARTICLES_PER_FRAME`]).
     pub fn burst(&mut self, count: u32) {
-        self.pending_burst = self.pending_burst.saturating_add(count).min(MAX_PARTICLES_PER_FRAME as u32);
+        self.clock.queue_burst(count, MAX_PARTICLES_PER_FRAME);
     }
 
     /// Remove all live particles, clear pending bursts and accumulator, and reset the RNG to `seed`.
     pub fn clear(&mut self) {
         self.particles.clear();
-        self.accumulator = 0.0;
-        self.pending_burst = 0;
-        self.rng_state = self.seed;
-        self.initialized_rng = true;
+        self.clock.clear(self.seed);
     }
 
     /// Number of currently live particles.
@@ -134,17 +126,13 @@ impl ParticleEmitter {
         let cap = (self.max_particles as usize).min(MAX_PARTICLES_PER_FRAME);
         if cap == 0 {
             self.particles.clear();
-            self.accumulator = 0.0;
-            self.pending_burst = 0;
+            self.clock.clear_pending();
             return;
         }
         if self.particles.len() > cap {
             self.particles.truncate(cap);
         }
-        if !self.initialized_rng {
-            self.rng_state = self.seed;
-            self.initialized_rng = true;
-        }
+        self.clock.ensure_rng(self.seed);
         if !(dt.is_finite() && dt > 0.0) {
             return;
         }
@@ -172,30 +160,12 @@ impl ParticleEmitter {
         }
 
         if !self.enabled {
-            self.pending_burst = 0;
-            self.accumulator = 0.0;
+            self.clock.clear_pending();
             return;
         }
 
-        let burst_count = (self.pending_burst as usize).min(cap);
-        self.pending_burst = 0;
-        let rate = if self.rate.is_finite() && self.rate > 0.0 { f64::from(self.rate) } else { 0.0 };
-        let (rate_count, rem) = if rate > 0.0 {
-            let prev = if self.accumulator.is_finite() && self.accumulator >= 0.0 { self.accumulator } else { 0.0 };
-            let acc = prev + rate * f64::from(dt);
-            if acc.is_finite() {
-                let whole = acc.floor();
-                let rem = if acc <= 1e15 { acc - whole } else { 0.0 };
-                (whole.min(cap as f64) as usize, rem)
-            } else {
-                (cap, 0.0)
-            }
-        } else {
-            (0, 0.0)
-        };
-        self.accumulator = rem;
-
-        let total_req = burst_count.saturating_add(rate_count);
+        let batch = self.clock.advance(dt, self.rate, cap);
+        let total_req = batch.total();
         if total_req == 0 || self.particles.len() >= cap {
             return;
         }
@@ -252,20 +222,20 @@ impl ParticleEmitter {
             Some(LiveParticle { pos: pos.to_array(), vel: vel.to_array(), age: sub_age, life, roll: 0.0 })
         };
 
-        for _ in 0..burst_count {
+        for _ in 0..batch.burst_count {
             if self.particles.len() >= cap {
                 break;
             }
-            if let Some(p) = spawn_one(&mut self.rng_state, 0.0) {
+            if let Some(p) = spawn_one(self.clock.rng_state_mut(), 0.0) {
                 self.particles.push(p);
             }
         }
-        for k in 0..rate_count {
+        for k in 0..batch.rate_count {
             if self.particles.len() >= cap {
                 break;
             }
-            let sub_age = if rate > 0.0 { (((rate_count - 1 - k) as f64 + rem) / rate) as f32 } else { 0.0 };
-            if let Some(p) = spawn_one(&mut self.rng_state, sub_age) {
+            let sub_age = batch.rate_sub_age(k);
+            if let Some(p) = spawn_one(self.clock.rng_state_mut(), sub_age) {
                 self.particles.push(p);
             }
         }
@@ -294,35 +264,6 @@ impl ParticleEmitter {
         }
         out.len() - start
     }
-}
-
-fn finite_or_zero(v: f32) -> f32 {
-    if v.is_finite() { v } else { 0.0 }
-}
-
-fn non_neg_or_zero(v: f32) -> f32 {
-    if v.is_finite() && v > 0.0 { v } else { 0.0 }
-}
-
-fn positive_or_zero(v: f32) -> f32 {
-    non_neg_or_zero(v)
-}
-
-fn ordered_pair(a: f32, b: f32) -> (f32, f32) {
-    if a <= b { (a, b) } else { (b, a) }
-}
-
-/// SplitMix64 step (deterministic across native and wasm32).
-fn next_u64(state: &mut u64) -> u64 {
-    *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    z ^ (z >> 31)
-}
-
-fn next_unit_f32(state: &mut u64) -> f32 {
-    ((next_u64(state) >> 40) as f32) * (1.0 / (1u32 << 24) as f32)
 }
 
 /// One interpolated live particle copied into [`Scene3DFrame::particle_pool`](crate::contract::Scene3DFrame::particle_pool).

@@ -11,6 +11,7 @@ What a `.buke` game script or mod can call. The language itself is in the
 | play sounds and music | [audio](audio.md) |
 | make HUD and menus | [ui](ui.md) |
 | play a video | [video](video.md) |
+| emit and burst 2D particles | [particles2d](particles2d.md) |
 | simulate 2D physics, one-way platforms, rays, characters and triggers | [physics2d](physics2d.md) |
 | simulate 3D physics, rays, characters and triggers | [physics3d](physics3d.md) |
 | draw with a mod's own shader | [shader](shader.md) |
@@ -52,6 +53,7 @@ Add the plugin before loading any script or mod, or the import does not compile.
 | `audio` | `efeengine_audio::AudioPlugin` |
 | `ui` | `efeengine_ui::UiPlugin` |
 | `video` | `efeengine_video::VideoPlugin` |
+| `engine.particles2d` | `efeengine_particles::Particles2DPlugin` |
 | `physics2d` | `efeengine_physics2d::Physics2DPlugin` |
 | `physics3d` | `efeengine_physics3d::Physics3DPlugin` |
 | `engine.shader` | `SpriteShaderPlugin` (2D) or `Render3DPlugin` with feature `shader-mods` |
