@@ -310,6 +310,40 @@ func frame(dt: float):
     });
 }
 
+#[test]
+#[cfg(feature = "client")]
+fn buke_inserts_nine_slice_and_extracts_nine_parts() {
+    both(|b| {
+        let mut e = engine(b);
+        let tex = e.textures_mut().add(efeengine_core::render::Image::solid(8, 8, [255; 4]));
+        let src = format!(
+            "\
+from engine import world, Transform, Sprite, NineSlice2D
+func init():
+    var panel := world.spawn()
+    world.insert(panel, Transform(scale = Vec2(1.0, 1.0)))
+    world.insert(panel, Sprite(texture = {tid}, color = Vec4(1.0, 1.0, 1.0, 1.0), size = Vec2(32.0, 24.0), uv_max = Vec2(1.0, 1.0)))
+    world.insert(panel, NineSlice2D(insets = Vec4(2.0, 2.0, 2.0, 2.0)))
+",
+            tid = tex.id
+        );
+        let id = e.scripting_mut().load_buke("nine", &src).unwrap_or_else(|err| panic!("{err}"));
+        if b == ScriptBackend::Jit && cfg!(feature = "jit") {
+            assert!(e.scripting().runs_on_jit(id), "the module runs on the JIT");
+        }
+        e.run_frames(2, 1.0 / 60.0);
+        let lines: Vec<_> = e.scripting().log_lines().map(|l| (l.level, l.text.clone())).collect();
+        assert_eq!(errors(&lines), Vec::<String>::new(), "{lines:?}");
+        let mut q = e.world().query::<&NineSlice2D>();
+        let ns = q.iter().next().expect("NineSlice2D inserted by Buke");
+        assert_eq!(ns.insets, [2.0; 4]);
+        assert_eq!(ns.scale, 0.0, "omitted scale is zero, treated as 1.0 at extract");
+        assert_eq!(ns.repeat, 0);
+        assert_eq!(ns.hollow, 0);
+        assert_eq!(e.render_frame().d2.sprites.len(), 9);
+    });
+}
+
 // ---- the console ----------------------------------------------------------------------------
 
 #[test]

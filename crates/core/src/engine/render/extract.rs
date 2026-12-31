@@ -5,9 +5,11 @@ use hecs::Entity;
 
 use super::camera3d::{camera_matrices_3d, perspective};
 use super::frame::{CameraView, MeshInstance, RenderFrame, RenderWarnings, SpriteInstance, WindowFrame};
+use super::nine::{NineEdges, NinePart, NineSlice, nine_slice};
 use super::textures::Textures;
 use crate::engine::components::{
-    Camera, EditorOnly, GlobalTransform, GlobalTransform3D, MeshHandle, Sprite, TextureHandle, Transform, Transform3D, Visibility,
+    Camera, EditorOnly, GlobalTransform, GlobalTransform3D, MeshHandle, NineSlice2D, Sprite, TextureHandle, Transform, Transform3D,
+    Visibility,
 };
 use crate::engine::input::WindowId;
 use crate::engine::schedule::Ctx;
@@ -66,6 +68,89 @@ pub fn camera_matrices(cam: &Camera, position: Vec2, rotation: f32, viewport: (u
         orthographic(hw, hh, cam.near, cam.far)
     };
     (view, projection)
+}
+
+fn push_nine_slice(
+    e: Entity,
+    s: &Sprite,
+    ns: &NineSlice2D,
+    base: Affine2,
+    tex_px: (u32, u32),
+    parts: &mut Vec<NinePart>,
+    out: &mut Vec<SpriteInstance>,
+) {
+    let size = if s.auto_size != 0 { Vec2::new(tex_px.0 as f32, tex_px.1 as f32) } else { s.size };
+    let du = s.uv_max.x - s.uv_min.x;
+    let dv = s.uv_max.y - s.uv_min.y;
+    let region = [du.abs() * tex_px.0 as f32, dv.abs() * tex_px.1 as f32];
+    let slice = NineSlice {
+        insets: ns.insets,
+        scale: ns.scale,
+        edges: if ns.repeat != 0 { NineEdges::Repeat } else { NineEdges::Stretch },
+        center: ns.hollow == 0,
+    };
+    nine_slice(size.to_array(), region, &slice, parts);
+    let (flip_x, flip_y) = (s.flip & Sprite::FLIP_X != 0, s.flip & Sprite::FLIP_Y != 0);
+    let half = size * 0.5;
+    out.reserve(parts.len());
+    for p in parts.iter() {
+        let mut lx = p.rect.x + p.rect.w * 0.5 - half.x;
+        let mut ly = half.y - (p.rect.y + p.rect.h * 0.5);
+        if flip_x {
+            lx = -lx;
+        }
+        if flip_y {
+            ly = -ly;
+        }
+        out.push(SpriteInstance {
+            entity: e,
+            world: lift(base * Affine2::from_translation(Vec2::new(lx, ly))),
+            size: [p.rect.w, p.rect.h],
+            uv_min: [s.uv_min.x + du * p.uv[0], s.uv_min.y + dv * p.uv[1]],
+            uv_max: [s.uv_min.x + du * p.uv[2], s.uv_min.y + dv * p.uv[3]],
+            color: s.color,
+            texture: s.texture,
+            layer: s.layer,
+            flip: s.flip,
+        });
+    }
+}
+
+fn extract_sprites(cx: &Ctx<'_>, out: &mut Vec<SpriteInstance>) {
+    let textures = cx.resources.get::<Textures>();
+    let mut parts: Vec<NinePart> = Vec::new();
+    for (e, s, g, t, v, ns) in
+        &mut cx.world.query::<(Entity, &Sprite, Option<&GlobalTransform>, Option<&Transform>, Option<&Visibility>, Option<&NineSlice2D>)>()
+    {
+        if v.is_some_and(|v| v.visible == 0) {
+            continue;
+        }
+        let tex_px = if s.auto_size != 0 || (ns.is_some() && s.texture != TextureHandle::NONE) {
+            textures.as_ref().and_then(|t| t.size(s.texture))
+        } else {
+            None
+        };
+        let base = world_affine(g, t);
+        if let (Some(ns), Some(px)) = (ns, tex_px)
+            && s.texture != TextureHandle::NONE
+        {
+            push_nine_slice(e, s, ns, base, px, &mut parts, out);
+        } else {
+            let size = if s.auto_size != 0 { tex_px.map_or(Vec2::ONE, |(w, h)| Vec2::new(w as f32, h as f32)) } else { s.size };
+            out.push(SpriteInstance {
+                entity: e,
+                world: lift(base),
+                size: size.to_array(),
+                uv_min: s.uv_min.to_array(),
+                uv_max: s.uv_max.to_array(),
+                color: s.color,
+                texture: s.texture,
+                layer: s.layer,
+                flip: s.flip,
+            });
+        }
+    }
+    out.sort_by_key(|s| (s.layer, s.entity.id()));
 }
 
 /// Build `RenderFrame` from the world and the texture store. Registered by the engine in
@@ -199,30 +284,7 @@ pub fn render_extract(cx: &mut Ctx<'_>) {
     }
 
     // ---- sprites ----
-    {
-        let textures = cx.resources.get::<Textures>();
-        let tex_size = |h: TextureHandle| -> Option<(u32, u32)> { textures.as_ref().and_then(|t| t.size(h)) };
-        for (e, s, g, t, v) in &mut cx.world.query::<(Entity, &Sprite, Option<&GlobalTransform>, Option<&Transform>, Option<&Visibility>)>()
-        {
-            if v.is_some_and(|v| v.visible == 0) {
-                continue;
-            }
-            let size =
-                if s.auto_size != 0 { tex_size(s.texture).map_or(Vec2::ONE, |(w, h)| Vec2::new(w as f32, h as f32)) } else { s.size };
-            frame.d2.sprites.push(SpriteInstance {
-                entity: e,
-                world: lift(world_affine(g, t)),
-                size: size.to_array(),
-                uv_min: s.uv_min.to_array(),
-                uv_max: s.uv_max.to_array(),
-                color: s.color,
-                texture: s.texture,
-                layer: s.layer,
-                flip: s.flip,
-            });
-        }
-    }
-    frame.d2.sprites.sort_by_key(|s| (s.layer, s.entity.id()));
+    extract_sprites(cx, &mut frame.d2.sprites);
     for w in &mut frame.windows {
         if w.d2.camera.is_some() {
             w.d2.sprites.clone_from(&frame.d2.sprites);

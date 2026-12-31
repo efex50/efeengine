@@ -72,6 +72,21 @@ Handle of the mesh an entity is drawn with. Meshes are collected into
 
 - `id: u32`: Mesh id (0 = none; the engine gives it no further meaning).
 
+## NineSlice2D
+
+component
+
+Draws an entity's [`Sprite`](super::Sprite) as a 9-slice panel: corners keep their size while
+edges and the centre stretch (or repeat). Without a texture, the sprite draws normally.
+
+An all-zero value is valid (for scripts that omit fields): `scale` of `0` counts as `1.0`,
+`repeat` of `0` stretches, and `hollow` of `0` draws the centre.
+
+- `insets: Vec4`: `[left, top, right, bottom]` border insets in pixels of the sprite's image region.
+- `scale: f32`: Multiplier from image pixels to world units (`0` or negative counts as `1.0`).
+- `repeat: u32`: Non-zero: repeat (tile) the edges and centre instead of stretching them.
+- `hollow: u32`: Non-zero: skip the centre region (hollow panel).
+
 ## Parent
 
 component

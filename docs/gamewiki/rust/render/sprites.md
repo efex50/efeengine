@@ -65,6 +65,38 @@ fn main() {
 
 Give an explicit size: `auto_size` would use the whole sheet's pixel size.
 
+## 9-slice panels
+
+Add `NineSlice2D` alongside a `Sprite` to keep corners at their pixel size (`insets * scale`)
+while stretching or repeating the edges and centre. `Sprite::uv_min`/`uv_max` select the image
+region the insets refer to, `flip` mirrors the whole panel, and a missing texture falls back to a
+plain sprite.
+
+```rust
+use efeengine_core::prelude::*;
+use efeengine_core::render::Image;
+
+fn main() {
+    let mut engine = Engine::with_config(EngineConfig::headless()).expect("engine");
+    let tex = engine.textures_mut().add(Image::solid(16, 16, [255; 4]));
+    engine.world_mut().spawn((Camera::new_2d(), Transform::default()));
+    engine.world_mut().spawn((
+        Transform::default(),
+        Sprite::new(tex).with_size(vec2(64.0, 32.0)),
+        NineSlice2D { insets: [4.0, 4.0, 4.0, 4.0], scale: 1.0, repeat: 0, hollow: 0 },
+    ));
+
+    engine.run_frames(1, 1.0 / 60.0);
+
+    // extracted into 9 SpriteInstances sharing the entity and layer
+    assert_eq!(engine.render_frame().d2.sprites.len(), 9);
+}
+```
+
+A `scale` of `0` (or negative) counts as `1.0`, so scripts may leave it out. Non-zero `repeat`
+tiles edges and the centre (falling back to stretching above `MAX_NINE_PARTS = 1024`); non-zero
+`hollow` omits the centre.
+
 ## Camera
 
 A camera's position and rotation come from its `Transform`; its scale is ignored.

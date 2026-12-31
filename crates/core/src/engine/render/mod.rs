@@ -17,10 +17,13 @@ mod extra_surface;
 mod extract;
 mod frame;
 pub(crate) mod gpu;
+mod layers;
+mod nine;
 #[cfg(not(target_arch = "wasm32"))]
 mod offscreen;
 mod overlay2d;
 mod png;
+mod quads;
 mod renderers;
 #[cfg(not(target_arch = "wasm32"))]
 mod sdl_draw2d;
@@ -35,12 +38,15 @@ pub use draw2d_wgpu::{GpuTextures, WgpuDraw2D};
 pub use extra_surface::{ExtraSurface, SurfaceFrame};
 pub use extract::{camera_matrices, render_extract};
 pub use frame::{CameraView, Frame2D, Frame3D, Frame3DData, MeshInstance, Ray, RenderFrame, RenderWarnings, SpriteInstance, WindowFrame};
+pub use layers::{LayerStep, SpriteLayerHook, layer_steps, quads_extract};
+pub use nine::{MAX_NINE_PARTS, NineEdges, NinePart, NineSlice, nine_slice};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use offscreen::read_rgba8_texture;
 #[cfg(not(target_arch = "wasm32"))]
 pub use offscreen::{OffscreenGpu, encode_png, write_png};
 pub(crate) use overlay2d::Overlays2D;
 pub use png::{PngDecoder, PngError};
+pub use quads::{MAX_QUADS_PER_FRAME, Quad2D, QuadBatch, QuadList, QuadStyle, Quads2D};
 pub(crate) use renderers::Renderers;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use sdl_draw2d::SdlMode;

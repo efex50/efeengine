@@ -25,7 +25,7 @@ pub use crate::engine::{
 };
 #[cfg(feature = "client")]
 pub use crate::engine::{
-    components::{Camera, MeshHandle, Sprite, TextureHandle, Visibility},
+    components::{Camera, MeshHandle, NineSlice2D, Sprite, TextureHandle, Visibility},
     render::{DebugDraw2D, SpriteRenderer, Textures},
 };
 pub use efeengine_macros::{Component, ScriptType, main, script_component};
