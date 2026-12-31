@@ -938,7 +938,12 @@ name = "colour_check"
 version = "0.1.0"
 dependencies = [
  "efeengine-core",
+ "efeengine-particles",
+ "efeengine-shaders",
+ "efeengine-sprite-shaders",
+ "efeengine-text2d",
  "efeengine-ui",
+ "efeengine-world-ui",
  "pollster",
  "web-sys",
 ]

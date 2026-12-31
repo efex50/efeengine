@@ -5,10 +5,16 @@
 //! With `?scene=xplat` (web) or `COLOUR_CHECK_SCENE=xplat` (native), sets up the deterministic 2D
 //! cross-platform scene (`xplat.rs`), tested by `tests/xplat.rs` and `tests/web/xplat.mjs`.
 //!
+//! With `?scene=flat2d` (web) or `COLOUR_CHECK_SCENE=flat2d` (native), sets up the deterministic
+//! scene for layered sprites, `NineSlice2D`, sprite shader quads, shader textures, 2D particles,
+//! `WorldText` (4A.16), and world-UI 9-slice (`flat2d.rs`), tested by `tests/flat2d.rs` and
+//! `tests/web/flat2d.mjs`.
+//!
 //! The default grid is 4x3 cells of 40 px, centred: sprites, `Draw2D`, UI. Half-transparent cells
 //! have black behind them; the last sprite cell shows the clear colour.
 
 pub mod controls;
+pub mod flat2d;
 pub mod xplat;
 
 use efeengine_core::prelude::*;
@@ -36,12 +42,13 @@ pub fn setup(engine: &mut Engine) -> Result<(), String> {
     setup_with(engine, &Controls::from_host())
 }
 
-/// Sets up either the default grey-cell scene or the cross-platform 2D scene.
+/// Sets up either the default grey-cell scene, `xplat`, or `flat2d`.
 pub fn setup_with(engine: &mut Engine, controls: &Controls) -> Result<(), String> {
-    if controls.scene == Scene::Xplat {
-        return xplat::setup(engine, controls);
+    match controls.scene {
+        Scene::Colours => setup_colours(engine),
+        Scene::Xplat => xplat::setup(engine, controls),
+        Scene::Flat2d => flat2d::setup(engine, controls),
     }
-    setup_colours(engine)
 }
 
 fn setup_colours(engine: &mut Engine) -> Result<(), String> {
@@ -79,12 +86,39 @@ fn setup_colours(engine: &mut Engine) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn capture_with_scale(engine: &mut Engine, cfg: &efeengine_core::capture::CaptureConfig, scale: f64) -> Result<(), String> {
+    use efeengine_core::input::{InputEvent, InputEventKind, WindowEvent, WindowId};
+    if !engine.config().offscreen {
+        return Err("COLOUR_CHECK_SCALE capture needs EFE_CAPTURE=<dir>".into());
+    }
+    pollster::block_on(engine.init_graphics());
+    // Consume the headless backend's initial Resized + ScaleFactorChanged(1.0) before overriding.
+    engine.frame(0.0);
+    engine.inject(InputEvent::with_time(InputEventKind::Window(WindowEvent::ScaleFactorChanged { scale }), 0, WindowId::MAIN));
+    let _ = efeengine_core::capture::run(engine, cfg)?;
+    Ok(())
+}
+
 #[main]
 fn main() {
+    let controls = Controls::from_host();
     match Engine::new("Colour check") {
-        Ok(mut engine) => match setup(&mut engine) {
+        Ok(mut engine) => match setup_with(&mut engine, &controls) {
             Ok(()) => {
-                engine.set_renderer_2d(SpriteRenderer::new());
+                if controls.scene != Scene::Flat2d {
+                    engine.set_renderer_2d(SpriteRenderer::new());
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                if controls.scale != 1.0
+                    && let Ok(Some(cfg)) = efeengine_core::capture::CaptureConfig::from_env()
+                {
+                    if let Err(e) = capture_with_scale(&mut engine, &cfg, controls.scale) {
+                        eprintln!("colour_check capture: {e}");
+                        std::process::exit(1);
+                    }
+                    return;
+                }
                 engine.game_loop();
             }
             Err(e) => eprintln!("colour_check: {e}"),

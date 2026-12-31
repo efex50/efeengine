@@ -11,6 +11,8 @@ pub enum Scene {
     Colours,
     /// Deterministic 2D cross-platform scene (sprites, blends, nearest/linear textures, camera).
     Xplat,
+    /// Deterministic showcase of layered sprites, 9-slice, sprite shaders, particles, WorldText and world-UI 9-slice.
+    Flat2d,
 }
 
 /// Intentional defect used to verify that pixel comparison rejects wrong scenes.
@@ -18,10 +20,26 @@ pub enum Scene {
 pub enum Mutant {
     #[default]
     None,
-    /// Moves one sprite right by exactly 2 screen pixels.
+    /// Moves one sprite right by exactly 2 screen pixels (`xplat`).
     Shift,
-    /// Changes one sprite's tint green channel (`1.0` -> `0.78`).
+    /// Changes one sprite's tint green channel (`1.0` -> `0.78`, `xplat`).
     Colour,
+    /// Moves layer-2 occluders down to layer 0 (`flat2d`).
+    Layers,
+    /// Omits `NineSlice2D` on the 9-slice sprite panels (`flat2d`).
+    NineSlice,
+    /// Omits submitting the layer-1 interleave sprite shader quad (`flat2d`).
+    Shader,
+    /// Skips binding textures via `ShaderRegistry::set_texture` (`flat2d`).
+    ShaderTex,
+    /// Omits bursting and stepping the particle emitters (`flat2d`).
+    Particles,
+    /// Omits spawning the `WorldText` labels (`flat2d`).
+    Text2d,
+    /// Shifts the main `WorldText` label right by exactly 2 screen pixels (`flat2d`).
+    TextShift,
+    /// Replaces world-UI `Fill::Nine` panels and bars with solid colours (`flat2d`).
+    WorldUi9,
 }
 
 /// Default fixed time (seconds) for [`Scene::Xplat`].
@@ -34,13 +52,15 @@ pub struct Controls {
     /// Fixed scene time in seconds; `None` follows `Time::elapsed()`.
     pub time: Option<f64>,
     pub mutant: Mutant,
-    /// Log frame delta, fixed-step counts, and resize events as `[xplat] ...` lines.
+    /// Log frame delta, fixed-step counts, readiness status, and resize events.
     pub telemetry: bool,
+    /// Requested window scale factor for native offscreen capture references (default `1.0`).
+    pub scale: f64,
 }
 
 impl Default for Controls {
     fn default() -> Self {
-        Self { scene: Scene::Colours, time: Some(DEFAULT_XPLAT_TIME), mutant: Mutant::None, telemetry: false }
+        Self { scene: Scene::Colours, time: Some(DEFAULT_XPLAT_TIME), mutant: Mutant::None, telemetry: false, scale: 1.0 }
     }
 }
 
@@ -49,6 +69,7 @@ impl Controls {
     pub fn parse(get: impl Fn(&str) -> Option<String>) -> Self {
         let scene = match get("scene").as_deref() {
             Some("xplat") => Scene::Xplat,
+            Some("flat2d") => Scene::Flat2d,
             _ => Scene::Colours,
         };
         let time = match get("time").as_deref() {
@@ -59,10 +80,19 @@ impl Controls {
         let mutant = match get("mutant").as_deref() {
             Some("shift") => Mutant::Shift,
             Some("colour" | "color") => Mutant::Colour,
+            Some("layers") => Mutant::Layers,
+            Some("nineslice") => Mutant::NineSlice,
+            Some("shader") => Mutant::Shader,
+            Some("shadertex") => Mutant::ShaderTex,
+            Some("particles") => Mutant::Particles,
+            Some("text2d") => Mutant::Text2d,
+            Some("textshift") => Mutant::TextShift,
+            Some("worldui9") => Mutant::WorldUi9,
             _ => Mutant::None,
         };
         let telemetry = get("telemetry").is_some_and(|v| v == "1" || v == "true" || v == "on");
-        Self { scene, time, mutant, telemetry }
+        let scale = get("scale").and_then(|v| v.parse::<f64>().ok()).filter(|s| s.is_finite() && *s > 0.0).unwrap_or(1.0);
+        Self { scene, time, mutant, telemetry, scale }
     }
 
     /// Reads switches from URL query parameters (web) or `COLOUR_CHECK_*` environment variables (native).
@@ -91,10 +121,21 @@ mod tests {
     #[test]
     fn defaults_and_overrides() {
         assert_eq!(parse(&[]), Controls::default());
-        let c = parse(&[("scene", "xplat"), ("time", "0.5"), ("mutant", "shift"), ("telemetry", "1")]);
-        assert_eq!(c, Controls { scene: Scene::Xplat, time: Some(0.5), mutant: Mutant::Shift, telemetry: true });
+        let c = parse(&[("scene", "xplat"), ("time", "0.5"), ("mutant", "shift"), ("telemetry", "1"), ("scale", "2")]);
+        assert_eq!(c, Controls { scene: Scene::Xplat, time: Some(0.5), mutant: Mutant::Shift, telemetry: true, scale: 2.0 });
+        assert_eq!(parse(&[("scene", "flat2d")]).scene, Scene::Flat2d);
         assert_eq!(parse(&[("time", "live")]).time, None);
         assert_eq!(parse(&[("mutant", "color")]).mutant, Mutant::Colour);
+        assert_eq!(parse(&[("mutant", "layers")]).mutant, Mutant::Layers);
+        assert_eq!(parse(&[("mutant", "nineslice")]).mutant, Mutant::NineSlice);
+        assert_eq!(parse(&[("mutant", "shader")]).mutant, Mutant::Shader);
+        assert_eq!(parse(&[("mutant", "shadertex")]).mutant, Mutant::ShaderTex);
+        assert_eq!(parse(&[("mutant", "particles")]).mutant, Mutant::Particles);
+        assert_eq!(parse(&[("mutant", "text2d")]).mutant, Mutant::Text2d);
+        assert_eq!(parse(&[("mutant", "textshift")]).mutant, Mutant::TextShift);
+        assert_eq!(parse(&[("mutant", "worldui9")]).mutant, Mutant::WorldUi9);
         assert_eq!(parse(&[("time", "bad")]).time, Some(DEFAULT_XPLAT_TIME));
+        assert_eq!(parse(&[("scale", "-1")]).scale, 1.0);
+        assert_eq!(parse(&[("scale", "nan")]).scale, 1.0);
     }
 }

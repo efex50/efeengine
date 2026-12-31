@@ -1,6 +1,6 @@
 {
   "private": true,
   "type": "module",
-  "scripts": { "test": "node run.mjs", "xplat": "node xplat.mjs" },
+  "scripts": { "test": "node run.mjs", "xplat": "node xplat.mjs", "flat2d": "node flat2d.mjs" },
   "devDependencies": { "playwright-core": "1.59.1" }
 }

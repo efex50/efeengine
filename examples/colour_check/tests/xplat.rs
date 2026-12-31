@@ -110,7 +110,7 @@ fn compare_rgba(w: u32, h: u32, actual: &[u8], expected: &[u8]) -> DiffStats {
 }
 
 fn xplat_controls(time: Option<f64>, mutant: Mutant, telemetry: bool) -> Controls {
-    Controls { scene: Scene::Xplat, time, mutant, telemetry }
+    Controls { scene: Scene::Xplat, time, mutant, telemetry, scale: 1.0 }
 }
 
 fn make_engine(size: (u32, u32), controls: &Controls, linear_sprites: bool) -> Engine {
