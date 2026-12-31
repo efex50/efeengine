@@ -1,0 +1,17 @@
+# Evaluation only (docs/reports/navigation-baker-evaluation.md): its own workspace and lock file,
+# so that no engine crate ever gets these dependencies.
+[package]
+name = "nav-eval"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+efeengine-navigation = { path = "../../crates/navigation" }
+rerecast = { version = "=1.0.0", default-features = false, features = ["std"] }
+landmark = { version = "=0.2.0", default-features = false }
+
+[profile.release]
+debug = false
