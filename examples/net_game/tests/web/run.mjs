@@ -6,6 +6,7 @@
 //
 // NET_GAME_NO_BUILD=1 reuses the last builds; NET_GAME_SHOTS=DIR is where the screenshots go.
 import { execFileSync, spawn } from "node:child_process"
+import { randomBytes } from "node:crypto"
 import { mkdirSync, readFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { createServer as createTcpServer } from "node:net"
@@ -55,8 +56,11 @@ await new Promise((resolve) => host.listen(0, "127.0.0.1", resolve))
 const children = new Set()
 process.on("exit", () => children.forEach((c) => c.kill()))
 /** A native process and the lines it has printed. */
-function start(name, args) {
-    const child = spawn(join(target, "debug", name), args, { stdio: ["ignore", "pipe", "inherit"] })
+function start(name, args, env = {}) {
+    const child = spawn(join(target, "debug", name), args, {
+        stdio: ["ignore", "pipe", "inherit"],
+        env: { ...process.env, ...env },
+    })
     children.add(child)
     const lines = []
     createInterface({ input: child.stdout }).on("line", (l) => lines.push(l))
@@ -145,7 +149,9 @@ async function play(context, name) {
 
     // the leaderboard is in the DOM, and does not take the pointer away from the game
     const alone = await board(browser.page)
-    assert(alone.length === 1 && alone[0].own && alone[0].cells.join() === "1.,web,0", `the own row: ${JSON.stringify(alone)}`)
+    // (coins lie at random places, so the walk above may have taken one)
+    assert(alone.length === 1 && alone[0].own && alone[0].cells.join() === `1.,web,${own().score}`,
+        `the own row: ${JSON.stringify(alone)}`)
     assert(await under(browser.page.getByRole("list", { name: "Leaderboard" })) === "canvas", "clicks to pass the board")
 
     const bot = start("net_game_client", ["--headless", "--transport", "tcp", "--connect", tcp, "--name", "bot", "--bot",
@@ -297,8 +303,135 @@ async function inFrame(context, name) {
     assert(walked > 60, `the second client to see the movement: ${watcher.lines}`)
 }
 
+async function playWithTickets(context, name) {
+    const keyHex = randomBytes(32).toString("hex")
+    const server = start(
+        "net_game_server",
+        [
+            "--public",
+            "--renet-listen", "127.0.0.1:0",
+            "--ws-listen", "127.0.0.1:0",
+            "--issuer-listen", "127.0.0.1:0",
+            "--key-env", "NET_GAME_WEB_KEY",
+            "--origin", origin,
+            "--allow-missing-origin",
+            "--room-id", "1",
+            "--coins", `${COINS}`,
+            "--seconds", "150",
+        ],
+        { NET_GAME_WEB_KEY: keyHex },
+    )
+    const [renetLine, wsLine, issuerLine] = await until("the public server to listen", () =>
+        server.lines.length >= 3 && server.lines.slice(0, 3))
+    assert(renetLine.endsWith(" renet") && wsLine.endsWith(" admitted-ws") && issuerLine.endsWith(" issuer"),
+        `unexpected listening lines: ${renetLine} / ${wsLine} / ${issuerLine}`)
+    const ws = wsLine.split(" ")[1]
+    const issuer = issuerLine.split(" ")[1]
+
+    const browser = await open(context, `?server=ws://${ws}&issuer=http://${issuer}&room=1&name=web`)
+    const own = () => browser.view()?.players.web
+    await until("the ticketed browser player to join", () => browser.view()?.status === "Playing" && own()?.own, 60_000)
+
+    const held = new Set()
+    const from = { ...own() }
+    await hold(browser.page, held, ["d"])
+    await until("D to move the player right", () => own().x > from.x + 40)
+    await hold(browser.page, held, [])
+
+    const bot = start("net_game_client", [
+        "--headless", "--transport", "renet", "--issuer", `http://${issuer}`, "--room-id", "1",
+        "--name", "desktop", "--bot", "--until-coins", `${COINS}`, "--seconds", "90",
+    ])
+    let done = false
+    bot.exit.then(() => { done = true })
+    let final
+    const deadline = Date.now() + 90_000
+    while (!done) {
+        assert(Date.now() < deadline, "the ticketed coins to be collected")
+        const view = browser.view()
+        const { web, desktop } = view.players
+        if (web && desktop && web.score + desktop.score === COINS) final = view
+        const distance = (c) => Math.hypot(c.x - web.x, c.y - web.y)
+        const coin = web && view.coins.toSorted((a, b) => distance(a) - distance(b))[0]
+        const keys = []
+        if (coin) {
+            if (coin.x - web.x > 6) keys.push("d")
+            if (web.x - coin.x > 6) keys.push("a")
+            if (coin.y - web.y > 6) keys.push("w")
+            if (web.y - coin.y > 6) keys.push("s")
+        }
+        await hold(browser.page, held, keys)
+        await sleep(100)
+    }
+    await hold(browser.page, held, [])
+    assert(await bot.exit === 0, `the renet bot to succeed: ${bot.lines}`)
+    assert(final, "the browser to see all coins collected in ticket mode")
+
+    const atBot = Object.fromEntries(bot.lines.filter((l) => l.startsWith("player ")).map((l) =>
+        [l.match(/name=(\S+)/)[1], +l.match(/score=(\d+)/)[1]]))
+    const counted = { desktop: 0, web: 0 }
+    for (const line of server.lines.filter((l) => l.startsWith("coin "))) {
+        counted[line.match(/name=(\S+)/)[1]] = +line.match(/score=(\d+)/)[1]
+    }
+    assert(counted.desktop === atBot.desktop && counted.web === atBot.web, "renet bot to agree with server")
+    assert(counted.desktop === final.players.desktop.score && counted.web === final.players.web.score, "browser to agree with server")
+    assert(counted.desktop + counted.web === COINS, `${COINS} coins`)
+    assert(!browser.log.join("\n").includes(keyHex), "server key must never appear in browser console")
+    assert(!server.lines.join("\n").includes(keyHex), "server key must never appear in server stdout")
+}
+
+async function refusedTicketAndRetry(context, _name) {
+    const keyHex = randomBytes(32).toString("hex")
+    const server = start(
+        "net_game_server",
+        [
+            "--public",
+            "--renet-listen", "127.0.0.1:0",
+            "--ws-listen", "127.0.0.1:0",
+            "--issuer-listen", "127.0.0.1:0",
+            "--key-env", "NET_GAME_WEB_KEY",
+            "--origin", origin,
+            "--room-id", "1",
+            "--seconds", "90",
+        ],
+        { NET_GAME_WEB_KEY: keyHex },
+    )
+    const [, wsLine, issuerLine] = await until("the public server to listen", () =>
+        server.lines.length >= 3 && server.lines.slice(0, 3))
+    const ws = wsLine.split(" ")[1]
+    const issuer = issuerLine.split(" ")[1]
+    const fakeTicket = Buffer.alloc(32, 7).toString("base64")
+    let issueCalls = 0
+    await context.route(`http://${issuer}/issue`, async (route) => {
+        issueCalls++
+        if (issueCalls === 1) {
+            await route.fulfill({
+                status: 200,
+                contentType: "application/json",
+                headers: { "Access-Control-Allow-Origin": origin, "Cache-Control": "no-store" },
+                body: JSON.stringify({ kind: "ws", ticket_b64: fakeTicket, account_id: 1, room_id: 1, expires_at: 9999999999 }),
+            })
+        } else {
+            await route.continue()
+        }
+    })
+
+    const browser = await open(context, `?server=ws://${ws}&issuer=http://${issuer}&room=1&name=retryer`)
+    const status = browser.page.getByRole("status")
+    await status.getByText(/Admission refused: invalid ticket/).waitFor({ timeout: 60_000 })
+    const retry = browser.page.getByRole("button", { name: "Retry now" })
+    await retry.waitFor()
+    await retry.click()
+    await until("Retry to fetch a fresh ticket and join", () => browser.view()?.status === "Playing" && browser.view()?.players.retryer?.own, 30_000)
+    assert(issueCalls >= 2, `expected Retry to fetch a fresh ticket (saw ${issueCalls} request(s))`)
+    assert(!browser.log.join("\n").includes(fakeTicket), "raw ticket must never appear in browser console")
+    assert(!browser.log.join("\n").includes(keyHex), "server key must never appear in browser console")
+}
+
 const scenarios = {
     "a browser player and a native bot play on one server": play,
+    "a browser player with a ticket and a native renet bot play in the same room": playWithTickets,
+    "a refused ticket shows a readable message and Retry fetches a fresh one": refusedTicketAndRetry,
     "an unreachable server is said so, and Retry connects once it is there": offline,
     "a game framed by another site joins and moves with the keyboard": inFrame,
     async "without ?server the page's host is used"(context) {

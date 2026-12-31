@@ -29,9 +29,33 @@ use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 pub const MAX_BODY_BYTES: usize = 4096;
 /// Default loopback bind address for the development issuer CLI.
 pub const DEFAULT_BIND: &str = "127.0.0.1:8788";
+/// Default deployment-specific netcode protocol id shared between the dev issuer and `net_game_server`.
+pub const DEFAULT_PROTOCOL_ID: u64 = 0x4546_454E_4741_4D45;
 /// Warning printed at startup so operators cannot miss the placeholder login.
 pub const PLACEHOLDER_WARNING: &str =
     "WARNING: DEVELOPMENT ISSUER ONLY - login is a placeholder (accepts any account name without authentication). Do not expose publicly.";
+
+/// Parse a 64-character hexadecimal string into a 32-byte [`ServerKey`].
+///
+/// Error messages never include the input value.
+pub fn parse_hex_key(raw: &str) -> Result<ServerKey, String> {
+    let trimmed = raw.trim();
+    if trimmed.len() != ServerKey::LEN * 2 {
+        return Err("server key must contain 64 hex characters (32 bytes)".into());
+    }
+    let mut bytes = [0u8; ServerKey::LEN];
+    let src = trimmed.as_bytes();
+    for (i, slot) in bytes.iter_mut().enumerate() {
+        let pair = std::str::from_utf8(&src[i * 2..i * 2 + 2]).map_err(|_| "server key must be valid hex")?;
+        *slot = u8::from_str_radix(pair, 16).map_err(|_| "server key must be valid hex")?;
+    }
+    let key = ServerKey::from_bytes(bytes);
+    for b in &mut bytes {
+        // SAFETY: `b` points to uniquely owned, initialized memory in `bytes`.
+        unsafe { std::ptr::write_volatile(b, 0) };
+    }
+    Ok(key)
+}
 
 const RECV_TIMEOUT: Duration = Duration::from_millis(50);
 
@@ -111,7 +135,7 @@ impl DevIssuerConfig {
             allow_non_loopback: false,
             allowed_origins,
             allow_missing_origin: true,
-            protocol_id: 0x4546_454E_4741_4D45,
+            protocol_id: DEFAULT_PROTOCOL_ID,
             game_udp_addresses: vec![game_udp_addr],
             timeout_seconds: 10,
             token_ttl_secs: DEFAULT_TOKEN_TTL_SECS,

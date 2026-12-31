@@ -10,9 +10,12 @@ use efeengine_multiplayer::transport::tcp::TcpServer;
 use efeengine_multiplayer::transport::udp::{UdpConfig, UdpTransport};
 use efeengine_multiplayer::transport::websocket::{WebSocketConfig, WebSocketServer};
 use efeengine_multiplayer::{
-    InputInfo, MultiplayerPlugin, NetAppExt, PeerId, Replicated, ServerSession, Transport, register_systems, server_system,
+    InputInfo, MultiplayerPlugin, NET_RECEIVE, NetAppExt, PeerAuthenticator, PeerId, PeerIdentities, Replicated, ServerSession, Transport,
+    register_systems, server_system,
 };
+use net_game_issuer::DevIssuer;
 
+use crate::public::{PublicBound, PublicConfig, build_public_transport};
 use crate::{BUTTONS, COIN_R, Clock, Coin, Dash, HALF, Input, PLAYER_R, Player};
 
 /// Coins lying around at most.
@@ -92,6 +95,66 @@ pub fn endpoints(list: &str, listen: SocketAddr) -> Result<Vec<Endpoint>, String
 }
 
 struct Deadline(f64);
+
+/// Enforced in public mode as defense in depth on top of the admitting transports.
+struct RequireAdmission {
+    room_id: u64,
+    rejected: Vec<PeerId>,
+}
+
+/// Keeps the optional embedded development issuer alive until the server engine drops.
+struct EmbeddedIssuer(DevIssuer);
+
+impl Drop for EmbeddedIssuer {
+    fn drop(&mut self) {
+        self.0.shutdown();
+    }
+}
+
+/// Set up a public-mode server listening simultaneously on encrypted UDP (`renet`) and admitted
+/// WebSocket (`admitted-ws`) through one [`TransportMux`] and one shared admission ledger.
+pub fn setup_public(engine: &mut Engine, options: &Options, public: &PublicConfig) -> Result<PublicBound, String> {
+    let (mux, bound, issuer) = build_public_transport(public, options.max_players)?;
+    let config = crate::config(options.max_players);
+    engine.add_plugin(MultiplayerPlugin::<Input>::server(mux, config)).map_err(|e| e.to_string())?;
+    install(engine, options)?;
+    install_require_admission(engine, public.room_id);
+    if let Some(issuer) = issuer {
+        engine.insert_resource(EmbeddedIssuer(issuer));
+    }
+    Ok(bound)
+}
+
+/// [`setup_public`] over a caller-supplied transport (used to test `require_admission` enforcement).
+pub fn setup_public_with(engine: &mut Engine, transport: impl Transport + 'static, options: &Options, room_id: u64) -> Result<(), String> {
+    if room_id == 0 {
+        return Err("room_id must be non-zero in public mode".into());
+    }
+    setup_with(engine, transport, options)?;
+    install_require_admission(engine, room_id);
+    Ok(())
+}
+
+fn install_require_admission(engine: &mut Engine, room_id: u64) {
+    engine.insert_resource(RequireAdmission { room_id, rejected: Vec::new() });
+    // Untagged so local-mode `tests/sides.rs` sees the unchanged system list.
+    engine
+        .add_system(Stage::PreUpdate, |cx: &mut Ctx<'_>| {
+            let pending = cx.resources.get_mut::<RequireAdmission>().map(|r| std::mem::take(&mut r.rejected)).unwrap_or_default();
+            if pending.is_empty() {
+                return;
+            }
+            cx.commands.engine_task(move |engine| {
+                let Some(mut session) = engine.resources_mut().remove::<ServerSession<Input>>() else { return };
+                for peer in pending {
+                    session.disconnect(engine, peer);
+                }
+                engine.insert_resource(session);
+            });
+        })
+        .order(NET_RECEIVE + 1)
+        .name("enforce_admission");
+}
 
 /// Range check of an input: refuse what no honest client sends. The speed and the dash cooldown
 /// come from [`crate::simulate`], so a client cannot move faster or elsewhere than a direction
@@ -212,6 +275,19 @@ pub fn say(line: &str) {
 }
 
 fn join(engine: &mut Engine, peer: PeerId) -> Entity {
+    if let Some(required_room) = engine.resources().get::<RequireAdmission>().map(|r| r.room_id) {
+        let authorized = engine
+            .resources()
+            .get::<PeerIdentities>()
+            .is_some_and(|ids| ids.identity(peer).is_some_and(|id| id.permits_room(required_room)));
+        if !authorized {
+            if let Some(req) = engine.resources_mut().get_mut::<RequireAdmission>() {
+                req.rejected.push(peer);
+            }
+            say(&format!("reject client={} reason=unauthorized", peer.0));
+            return engine.world_mut().spawn(());
+        }
+    }
     let world = engine.world_mut();
     let taken: Vec<u32> = world.query_mut::<&Player>().into_iter().map(|p| p.slot).collect();
     let slot = (0..).find(|s| !taken.contains(s)).unwrap_or(0);

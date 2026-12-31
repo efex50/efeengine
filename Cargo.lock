@@ -3841,11 +3841,17 @@ dependencies = [
 name = "net_game"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "efeengine-core",
  "efeengine-multiplayer",
  "efeengine-platform",
  "efeengine-ui",
  "efeengine-world-ui",
+ "js-sys",
+ "net_game_issuer",
+ "serde",
+ "serde_json",
+ "wasm-bindgen-futures",
  "web-sys",
 ]
 
