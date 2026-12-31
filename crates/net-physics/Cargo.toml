@@ -1,0 +1,24 @@
+[package]
+name = "efeengine-net-physics"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Authoritative multiplayer physics replication and 2D character prediction for efeengine"
+
+[features]
+default = []
+# 2D authoritative pose replication and predictable static-world character motor.
+dim2 = ["dep:efeengine-physics2d"]
+# 3D authoritative pose replication.
+dim3 = ["dep:efeengine-physics3d"]
+
+[dependencies]
+efeengine-core = { path = "../core", default-features = false }
+efeengine-multiplayer = { path = "../multiplayer", default-features = false }
+efeengine-physics2d = { path = "../physics2d", optional = true }
+efeengine-physics3d = { path = "../physics3d", optional = true }
+log = "0.4.35"
+thiserror = "2.0.21"
+
+[lints]
+workspace = true
