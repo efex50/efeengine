@@ -113,15 +113,26 @@ impl Parser {
         };
         match self.tok_at(1) {
             Tok::LBracket => matches!(name.as_str(), "List" | "Dict"),
-            Tok::Plus | Tok::Minus | Tok::Star | Tok::Slash | Tok::SlashSlash | Tok::Percent | Tok::StarStar | Tok::LParen | Tok::Dot => {
-                false
-            }
+            Tok::Plus
+            | Tok::Minus
+            | Tok::Star
+            | Tok::Slash
+            | Tok::SlashSlash
+            | Tok::Percent
+            | Tok::StarStar
+            | Tok::Amp
+            | Tok::Pipe
+            | Tok::Caret
+            | Tok::Shl
+            | Tok::Shr
+            | Tok::LParen
+            | Tok::Dot => false,
             _ => true,
         }
     }
 
     pub(super) fn cmp_expr(&mut self) -> PResult<Expr> {
-        let mut l = self.add_expr()?;
+        let mut l = self.bin_expr()?;
         let mut seen = false;
         while let Some((op, n)) = self.cmp_op() {
             let op_span = self.span();
@@ -137,45 +148,58 @@ impl Parser {
                 let span = l.span.join(target.span);
                 l = self.mk(span, ExprKind::TypeTest { value: Box::new(l), target, negated: op == BinOp::IsNot })?;
             } else {
-                let r = self.add_expr()?;
+                let r = self.bin_expr()?;
                 l = self.binary(op, l, r)?;
             }
         }
         Ok(l)
     }
 
+    /// Left-associative binary operators between comparisons and unary operators, flattened with
+    /// an explicit stack so adding precedence levels never grows the parser's Rust call stack.
     #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
-    pub(super) fn add_expr(&mut self) -> PResult<Expr> {
-        let mut l = self.mul_expr()?;
-        loop {
-            let op = match self.peek() {
-                Tok::Plus => BinOp::Add,
-                Tok::Minus => BinOp::Sub,
-                _ => break,
-            };
-            self.bump();
-            let r = self.mul_expr()?;
-            l = self.binary(op, l, r)?;
-        }
-        Ok(l)
+    fn bin_op_prec(tok: &Tok) -> Option<(BinOp, u8)> {
+        Some(match tok {
+            Tok::Pipe => (BinOp::BitOr, 1),
+            Tok::Caret => (BinOp::BitXor, 2),
+            Tok::Amp => (BinOp::BitAnd, 3),
+            Tok::Shl => (BinOp::Shl, 4),
+            Tok::Shr => (BinOp::Shr, 4),
+            Tok::Plus => (BinOp::Add, 5),
+            Tok::Minus => (BinOp::Sub, 5),
+            Tok::Star => (BinOp::Mul, 6),
+            Tok::Slash => (BinOp::Div, 6),
+            Tok::SlashSlash => (BinOp::FloorDiv, 6),
+            Tok::Percent => (BinOp::Mod, 6),
+            _ => return None,
+        })
     }
 
-    #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
-    pub(super) fn mul_expr(&mut self) -> PResult<Expr> {
-        let mut l = self.unary_expr()?;
-        loop {
-            let op = match self.peek() {
-                Tok::Star => BinOp::Mul,
-                Tok::Slash => BinOp::Div,
-                Tok::SlashSlash => BinOp::FloorDiv,
-                Tok::Percent => BinOp::Mod,
-                _ => break,
-            };
+    pub(super) fn bin_expr(&mut self) -> PResult<Expr> {
+        let mut vals = vec![self.unary_expr()?];
+        let mut ops: Vec<(BinOp, u8)> = Vec::new();
+        while let Some((op, prec)) = Self::bin_op_prec(self.peek()) {
             self.bump();
-            let r = self.unary_expr()?;
-            l = self.binary(op, l, r)?;
+            while let Some(&(_, top_prec)) = ops.last() {
+                if top_prec < prec {
+                    break;
+                }
+                let Some((top_op, _)) = ops.pop() else { break };
+                let (Some(r), Some(l)) = (vals.pop(), vals.pop()) else {
+                    return self.error_at(self.span(), "missing operand");
+                };
+                vals.push(self.binary(top_op, l, r)?);
+            }
+            ops.push((op, prec));
+            vals.push(self.unary_expr()?);
         }
-        Ok(l)
+        while let Some((top_op, _)) = ops.pop() {
+            let (Some(r), Some(l)) = (vals.pop(), vals.pop()) else {
+                return self.error_at(self.span(), "missing operand");
+            };
+            vals.push(self.binary(top_op, l, r)?);
+        }
+        vals.pop().ok_or(())
     }
 
     #[expect(clippy::wildcard_enum_match_arm, reason = "any other token is a syntax error or ends the construct")]
@@ -183,6 +207,7 @@ impl Parser {
         let op = match self.peek() {
             Tok::Minus => UnOp::Neg,
             Tok::Plus => UnOp::Pos,
+            Tok::Tilde => UnOp::BitNot,
             _ => return self.pow_expr(),
         };
         let kw = self.bump();

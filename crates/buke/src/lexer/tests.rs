@@ -154,6 +154,26 @@ fn operators_longest_match() {
         ops[..9].to_vec(),
         vec![Tok::SlashSlashEq, Tok::StarStar, Tok::SlashSlash, Tok::ColonEq, Tok::Arrow, Tok::DotDot, Tok::NotEq, Tok::Le, Tok::Ge]
     );
+    let k = kinds("a <<= b >>= c << d >> e &= f |= g ^= h & i | j ^ k ~ l <= m >= n");
+    let ops: Vec<Tok> = k.into_iter().filter(|t| !matches!(t, Tok::Ident(_))).collect();
+    assert_eq!(
+        ops[..13].to_vec(),
+        vec![
+            Tok::ShlEq,
+            Tok::ShrEq,
+            Tok::Shl,
+            Tok::Shr,
+            Tok::AmpEq,
+            Tok::PipeEq,
+            Tok::CaretEq,
+            Tok::Amp,
+            Tok::Pipe,
+            Tok::Caret,
+            Tok::Tilde,
+            Tok::Le,
+            Tok::Ge,
+        ]
+    );
 }
 
 #[test]

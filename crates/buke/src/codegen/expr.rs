@@ -371,6 +371,19 @@ impl<'c> FnGen<'_, '_, 'c, '_> {
                 let tr = self.truth_v(v, &t)?;
                 Ok(V::B(self.un(Op::I32Eqz, tr)?))
             }
+            UnOp::BitNot => match (v, &t) {
+                (V::I(r), _) => {
+                    let m1 = self.c64(-1)?;
+                    Ok(V::I(self.bin(Op::I64Xor, r, m1)?))
+                }
+                (V::A(r), _) => {
+                    let d = self.any()?;
+                    let w = self.host("unop", &[HArg::I32(abi::UNOP_BIT_NOT), HArg::R(r)])?;
+                    self.b.mov(d, w.saturating_add(1));
+                    Ok(V::A(d))
+                }
+                _ => err(e.span, "cannot apply `~` to this value"),
+            },
             UnOp::Pos => match v {
                 V::A(r) if t == Type::Any => {
                     let d = self.any()?;
@@ -601,6 +614,9 @@ impl<'c> FnGen<'_, '_, 'c, '_> {
     fn gen_engine(&mut self, e: &Expr, ns: &str, name: &str, args: &[AstArg]) -> CResult<V> {
         if structs::is_binder(ns, name) {
             return self.gen_binder(e, ns, name, args);
+        }
+        if let Some(res) = self.try_gen_engine_math(e, ns, name, args) {
+            return res;
         }
         self.gen_engine_call(e, ns, name, args)
     }
