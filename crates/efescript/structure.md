@@ -7,13 +7,13 @@
 |---|---|
 | Path | `crates/efescript` |
 | Kind | library (`efescript`) plus two binaries: `efescript` (`src/main.rs`, `default-run`) and `efescript-runner` (`src/bin/runner.rs`, runs an embedded module) |
-| Depends on (workspace) | `efevm`, `efa` (with `wasm`, `buke` features), `efemod` (with `write` feature), `buke`, `buke-rt` |
+| Depends on (workspace) | `efevm`, `efa` (with `wasm`, `buke` features), `efemod` (with `write` feature), `buke`, `buke-rt`, `efe-native-abi` |
 | Used by | `xtask` (`[dependencies]`); `[dev-dependencies]` of `efevm-jit`, `examples/script_demo`, and `examples/coin_dash_wasm` |
-| Key external deps | `toml` 1, `lsp-server` 0.10, `lsp-types` 0.97, `serde_json` 1.0.154, Unix `rustix` 1.1 (`fs`, for `std.fs` directory-handle confinement); dev-dep `wasmparser` 0.245 (`tests/guest_wasm.rs`) |
+| Key external deps | `toml` 1, `blake3` 1.8.7 (`default-features = false`, `std`), `lsp-server` 0.10, `lsp-types` 0.97, `serde_json` 1.0.154, Unix `rustix` 1.1 (`fs`, for `std.fs` directory-handle confinement); dev-dep `wasmparser` 0.245 (`tests/guest_wasm.rs`) |
 | Features | none |
 | Targets | native (the `std` host, CLI, LSP, debugger, bundler, and packer are native-only; `efevm` and `efa` carry the portable VM/assembler core) |
 | Lints | `unsafe_code` forbidden; non-test code denies `unwrap_used`, `expect_used`, `panic`, `indexing_slicing`, `arithmetic_side_effects`, `as_conversions`, `wildcard_enum_match_arm` and warns on `pedantic` (allow list with reasons at the top of `lib.rs`, `main.rs`, `bin/runner.rs`) |
-| Tests | 21 integration test files under `tests/` (including `tests/run_buke.rs`, `tests/buke_lsp.rs`, `tests/buke_lsp_b6.rs`), plus unit tests in `src/lsp/framing.rs`, `src/lsp/buke/mod.rs`, `src/main.rs`, `src/bundle.rs`, `src/host_std/tests.rs`, `src/disasm.rs`, `src/run_v2.rs`, `src/lsp/{text,project}.rs`, and `src/compiler/ast/lexer/mod.rs` |
+| Tests | 22 integration test files under `tests/` (including `tests/run_buke.rs`, `tests/buke_lsp.rs`, `tests/buke_lsp_b6.rs`, `tests/native_gen.rs`), plus unit tests in `src/lsp/framing.rs`, `src/lsp/buke/mod.rs`, `src/main.rs`, `src/bundle.rs`, `src/host_std/tests.rs`, `src/disasm.rs`, `src/run_v2.rs`, `src/lsp/{text,project}.rs`, and `src/compiler/ast/lexer/mod.rs` |
 
 ## Layout
 ```text
@@ -35,7 +35,7 @@ crates/efescript
 │   │                    `jumps`, `recursion`, `floats`, `sound` + `ominous_worse.ogg`, `exit`, `echo`,
 │   │                    `write_file`), plus legacy `main.sfe`
 ├── src/
-│   ├── main.rs          CLI: `run` (`.efa`, `.efvm`, `.buke`), `build`, `dis`, `bundle`, `api`, `api-export` (std host, `.efmod`/`.efvm`, or `--rust`/`--c` bindings), `pack`, `inspect`, `lsp`, `debug` (`.buke` option parser seam for P14), and `<file.efa>` shorthand
+│   ├── main.rs          CLI: `run` (`.efa`, `.efvm`, `.buke`), `build`, `dis`, `bundle`, `api`, `api-export` (std host, `.efmod`/`.efvm`, `--rust`/`--c`, or `--native-rust`/`--native-c` bindings), `native-describe` (declarative `*.efnative.json` generator/merger/checker), `pack`, `inspect`, `lsp`, `debug` (`.buke` option parser seam for P14), and `<file.efa>` shorthand
 │   ├── lib.rs           public module exports (re-exports `efa::{asm, link}`)
 │   ├── escape.rs        keeps index, package and module strings inside the comment, literal or listing entry they are written into
 │   ├── read.rs          bounded file reads (`MAX_TEXT` 16 MiB, `MAX_BINARY` 256 MiB)
@@ -50,6 +50,9 @@ crates/efescript
 │   ├── bindmodel.rs     language-neutral binding model built from `ApiIndex` (`Node` tree, padded `Layout`, `wasm_lower`)
 │   ├── rustgen.rs       `generate(&ApiIndex)` for `api-export --rust` (`#![no_std]` `wasm32` bindings using `efe-guest` + `efe.api` custom section)
 │   ├── cgen.rs          `generate(&ApiIndex)` for `api-export --c` (`efe_api.h` header for clang `wasm32` + `EFE_API_IMPLEMENTATION` `efe.api` section)
+│   ├── native_rustgen.rs `generate(&ApiIndex)` for `api-export --native-rust` (`#[derive(::efe_native::NativeStruct)]` structs + layout-hash asserts)
+│   ├── native_cgen.rs   `generate(&ApiIndex)` for `api-export --native-c` (C/C++ structs, `EFE_NATIVE_STATIC_ASSERT`, `EFE_LAYOUT_HASH_*`, `EfeNativeLayoutMeta`)
+│   ├── native_desc.rs   `native-describe` declarative `*.efnative.json` generator/checker/merger using TOML specs + `--api` + BLAKE3 without loading libraries
 │   ├── bundle.rs        standalone executables: runner + module bytes + 16-byte `EFVMBNDL` trailer
 │   ├── debugger/        line-oriented `efescript debug` adapters
 │   │   ├── mod.rs       `Debugger<H>` (`.efa`/`.efvm` stepping loop over `efevm` with JIT disabled); shared `MAX_COMMAND` / `MAX_DUMP` / `parse_u64`

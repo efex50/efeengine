@@ -1549,6 +1549,27 @@ name = "efe-guest"
 version = "0.1.0"
 
 [[package]]
+name = "efe-native"
+version = "0.1.0"
+dependencies = [
+ "efe-native-abi",
+ "efe-native-macros",
+]
+
+[[package]]
+name = "efe-native-abi"
+version = "0.1.0"
+
+[[package]]
+name = "efe-native-macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "efe-net-protocol"
 version = "0.1.0"
 
@@ -1914,10 +1935,12 @@ dependencies = [
 name = "efescript"
 version = "0.2.0"
 dependencies = [
+ "blake3",
  "buke",
  "buke-rt",
  "cap-std",
  "efa",
+ "efe-native-abi",
  "efeengine-shader-build",
  "efemod",
  "efevm",

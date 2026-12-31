@@ -22,7 +22,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write;
 
 /// C and C++ keywords: a parameter or field with one of these names gets a trailing `_`.
-const KEYWORDS: &[&str] = &[
+pub(crate) const KEYWORDS: &[&str] = &[
     "alignas",
     "alignof",
     "and",
@@ -128,7 +128,7 @@ const KEYWORDS: &[&str] = &[
 ];
 
 /// A local name (parameter, field): `_`-suffixed when it is a keyword.
-fn local(name: &str) -> String {
+pub(crate) fn local(name: &str) -> String {
     // `__x_` and `_X_` stay reserved, so those get a prefix.
     if name.starts_with('_') && reserved(name) {
         format!("p{name}")
@@ -146,7 +146,7 @@ fn comment(s: &str) -> String {
 
 /// A name the compiler or the included headers reserve beyond [`KEYWORDS`]: C reserves `__x`
 /// and `_X`, the rest are types and limit macros of the headers and GNU predefines.
-fn reserved(name: &str) -> bool {
+pub(crate) fn reserved(name: &str) -> bool {
     let mut chars = name.chars();
     let underscored = chars.next() == Some('_') && chars.next().is_some_and(|c| c == '_' || c.is_ascii_uppercase());
     let limit = ["INT", "UINT", "SIZE_", "PTRDIFF_", "WCHAR_", "WINT_", "SIG_"].iter().any(|p| name.starts_with(p))
@@ -161,7 +161,7 @@ fn own_name(name: &str) -> bool {
 }
 
 /// A doc as a `/** ... */` comment.
-fn doc(out: &mut String, text: &str, extra: &[String]) {
+pub(crate) fn doc(out: &mut String, text: &str, extra: &[String]) {
     let mut lines: Vec<String> = escape::lines(text).iter().map(|l| comment(l.trim())).collect();
     lines.extend(extra.iter().map(|l| comment(l)));
     match lines.as_slice() {
@@ -179,7 +179,7 @@ fn doc(out: &mut String, text: &str, extra: &[String]) {
     }
 }
 
-fn prim_c(p: Prim) -> &'static str {
+pub(crate) fn prim_c(p: Prim) -> &'static str {
     match p {
         Prim::U8 => "uint8_t",
         Prim::I8 => "int8_t",
@@ -196,7 +196,7 @@ fn prim_c(p: Prim) -> &'static str {
     }
 }
 
-fn struct_c(name: &str) -> Result<String, BindError> {
+pub(crate) fn struct_c(name: &str) -> Result<String, BindError> {
     if name.starts_with("mod:") {
         return err(format!("struct `{name}` is a mod-defined component and has no C name"));
     }

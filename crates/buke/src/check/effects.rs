@@ -378,6 +378,9 @@ impl EffectGraph<'_, '_> {
             }
             if f.name == "init" {
                 self.report_if_hit(EffectNode::Func(i), "`init`", true, false, suspend_w, spawn_w, reports);
+            } else if let Some(sys) = program.systems.iter().find(|s| s.kind == CompiledSystemKind::Frame && s.export == f.name) {
+                let ctx = format!("`@{} func {}`", sys.side.decorator_name(), f.name);
+                self.report_if_hit(EffectNode::Func(i), &ctx, true, false, suspend_w, spawn_w, reports);
             } else if f.name == "frame" {
                 self.report_if_hit(EffectNode::Func(i), "`frame`", true, false, suspend_w, spawn_w, reports);
             }

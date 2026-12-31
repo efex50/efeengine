@@ -273,6 +273,12 @@ impl ReplCompiler {
         if let Some(first) = ck.program.scripts.first() {
             return Err(BukeError::compile(src, vec![Diagnostic::error(first.span, "`@script` classes are not supported in the REPL")]));
         }
+        if let Some(first) = ck.program.systems.first() {
+            return Err(BukeError::compile(
+                src,
+                vec![Diagnostic::error(first.decorator_span, format!("`@{}` is not supported in the REPL", first.side.decorator_name()))],
+            ));
+        }
         let k = st.counter;
         let file_id = crate::num::u32_of(st.lines.files.len());
         st.lines.files.push(format!("<repl:{k}>"));

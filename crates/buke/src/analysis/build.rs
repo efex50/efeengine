@@ -4,7 +4,7 @@ use super::build_syntax::{
     blank_decl, default_expr_text, docstring_of, format_const, line_starts, populate_prelude, push_decl, span_end_line, type_expr_text,
 };
 use super::*;
-use crate::ast::{ClassDecl, Param, Program, RecordInfo, StmtKind};
+use crate::ast::{ClassDecl, CompiledSide, Param, Program, RecordInfo, StmtKind};
 use crate::check::{CheckTrace, Checked, ClosureId, ParamInfo, TraceEffectInfo, TraceEffectKey, TraceOwner, Type};
 use crate::diag::Span;
 use crate::metadata::{ClassId, ClassKind};
@@ -220,6 +220,12 @@ impl Builder<'_> {
             d.declaring_class = Some(cls.id);
             d.declaring_class_name = Some(cls.name.clone());
             d.doc = class_decl_at(&self.ck.program, cls.stmt).and_then(|c| c.doc.clone()).unwrap_or_default();
+            d.side = if cls.kind == ClassKind::Script {
+                class_decl_at(&self.ck.program, cls.stmt)
+                    .and_then(|c| c.decorators.iter().find_map(|dec| CompiledSide::from_decorator(&dec.name.name)))
+            } else {
+                None
+            };
             d.ty = Type::Class(cls.id);
             d.effect = effect_from_trace(self.trace, TraceEffectKey::ClassCtor(cls.id));
             let did = push_decl(self.index, d);
@@ -497,6 +503,7 @@ impl Builder<'_> {
             }
             d.signature = Some(sig);
             d.provide_sig = provide;
+            d.side = ast.and_then(|a| a.decorators.iter().find_map(|dec| CompiledSide::from_decorator(&dec.name.name)));
             d.effect = effect_from_trace(self.trace, TraceEffectKey::Func(crate::num::u32_of(i)));
             let did = push_decl(self.index, d);
             self.index.module_decls.push(did);

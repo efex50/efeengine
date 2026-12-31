@@ -1,6 +1,7 @@
 //! File-module compilation: source text to a verified efevm module plus its GC root maps and runtime metadata.
 
 use crate::abi::{self, RootMaps};
+pub use crate::ast::{CompiledSide, CompiledSystemKind};
 use crate::check::{Checked, Type};
 use crate::codegen::{
     self, ABS_FUNC_FLAG, DATA_BASE, FuncOut, IMPORT_FLAG, ImportSet, LinkPlan, Shared, emit_class_meta, pre_intern_class_meta,
@@ -16,11 +17,23 @@ use efevm::{
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
+/// One explicitly declared system export in [`CompiledBuke::systems`].
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub struct CompiledSystem {
+    /// Name of the exported function in the compiled module.
+    pub export: String,
+    /// Whether this export is a frame system (`(f32) -> ()`) or an entity script entry
+    /// (`(i64, f32, i64) -> i64`).
+    pub kind: CompiledSystemKind,
+    /// Which runtime side runs this system.
+    pub side: CompiledSide,
+}
+
 /// A compiled file module.
 pub struct CompiledBuke {
-    /// The verified module. Exports `init: () -> ()` and, if the source defines `func frame`,
-    /// `frame: (f32) -> ()`. Every `@script class Name` adds the export `Name: (i64 entity, f32 dt,
-    /// i64 state) -> i64`.
+    /// The verified module. Exports `init: () -> ()`, `frame: (f32) -> ()` when `func frame` is
+    /// defined, one `(f32) -> ()` wrapper per decorated free function, and
+    /// `Name: (i64 entity, f32 dt, i64 state) -> i64` for every `@script class Name`.
     pub module: Module,
     /// Precise GC roots, to be handed to the engine next to the module.
     pub roots: RootMaps,
@@ -33,6 +46,9 @@ pub struct CompiledBuke {
     /// section 13 interface, as are the `@provide`
     /// functions.
     pub components: Vec<ComponentDecl>,
+    /// Explicitly tagged `@server_system`, `@client_system` and `@hybrid_system` exports in
+    /// source declaration order. Empty when no declaration carries a side decorator.
+    pub systems: Vec<CompiledSystem>,
 }
 
 /// How to compile a file module.
@@ -209,6 +225,9 @@ fn compile_checked(
     if let Some(p) = frame_pos {
         exports.push(Export { name: "frame".into(), kind: ExportKind::Func(nimp.saturating_add(p)) });
     }
+    for (name, p) in &link.system_frame_pos {
+        exports.push(Export { name: name.clone(), kind: ExportKind::Func(nimp.saturating_add(*p)) });
+    }
     for (k, p) in script_pos.iter().enumerate() {
         exports.push(Export { name: ck.program.scripts[k].class.clone(), kind: ExportKind::Func(nimp.saturating_add(*p)) });
     }
@@ -270,7 +289,9 @@ fn compile_checked(
         task_dispatcher: link.task_pos.map(|p| nimp.saturating_add(p)),
     });
     metadata.validate_for_module(&module).map_err(|e| internal_error(src, format!("generated metadata failed validation: {e}")))?;
-    Ok(CompiledBuke { module, roots, metadata, debug: Arc::new(debug), components: mod_decls::components(&ck.program) })
+    let systems: Vec<CompiledSystem> =
+        ck.program.systems.iter().map(|s| CompiledSystem { export: s.export.clone(), kind: s.kind, side: s.side }).collect();
+    Ok(CompiledBuke { module, roots, metadata, debug: Arc::new(debug), components: mod_decls::components(&ck.program), systems })
 }
 
 #[cfg(test)]

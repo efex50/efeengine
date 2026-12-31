@@ -44,4 +44,8 @@ func init():
 - Fields you leave out of a component are zero. That is why `scale` must be given: a scale of `0` is invisible.
 - In `update` and `frame` you cannot `await`: [[tasks]].
 
+## System sides
+
+The compiler accepts `@server_system`, `@client_system` and `@hybrid_system` on free functions (one `dt: float` or `Any` parameter, no return value, same `await`/`spawn_task` rules as `frame`) and on `@script` classes (either order with `@script`). A side decorator on `frame` is allowed. Packing these declarations into `.efmod` and running them filtered by server/client role come with the next packages.
+
 The engine functions are in [[engine-api]]. A complete game: `examples/coin_dash_buke/scripts/main.buke`. To declare your own components and events you need a mod: [[mods]].

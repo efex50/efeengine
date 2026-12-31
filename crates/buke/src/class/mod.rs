@@ -42,6 +42,10 @@ pub const MAX_RECORDS: usize = 256;
 /// Limits of efevm's section 13 for `@provide`.
 const MAX_PROVIDES: usize = 1024;
 const MAX_PROVIDE_PARAMS: usize = 64;
+/// Most explicit system declarations in one module (`efemod::systems::MAX_SYSTEMS`).
+pub const MAX_SYSTEMS: usize = 256;
+/// Longest declared system export name in bytes (`efemod::systems::MAX_SYSTEM_EXPORT_LEN`).
+pub const MAX_SYSTEM_EXPORT_LEN: usize = 128;
 
 /// Lowers every class of `program` in place; returns the diagnostics. `mod_id` is the id of
 /// the mod being compiled (`None`: not a mod, so `@component` and `@event` are errors).
@@ -69,8 +73,28 @@ pub fn lower(program: &mut Program, mod_id: Option<&str>) -> Vec<Diagnostic> {
         match s.kind {
             StmtKind::Func(mut f) => {
                 let mut provide: Option<Span> = None;
+                let mut side: Option<(CompiledSide, Span)> = None;
+                let mut side_bad = false;
                 for d in &f.decorators {
                     let name = &d.name.name;
+                    if let Some(s) = CompiledSide::from_decorator(name) {
+                        if let Some((prev, _)) = side {
+                            let msg = if prev == s {
+                                format!("`@{name}` is given twice")
+                            } else {
+                                format!("only one side decorator is allowed on a declaration (already has `@{}`)", prev.decorator_name())
+                            };
+                            diags.push(Diagnostic::error(d.span, msg));
+                            side_bad = true;
+                            continue;
+                        }
+                        if d.args.is_some() {
+                            diags.push(Diagnostic::error(d.span, format!("`@{name}` takes no arguments")));
+                            side_bad = true;
+                        }
+                        side = Some((s, d.span));
+                        continue;
+                    }
                     let msg = match name.as_str() {
                         "component" | "event" | "script" => format!("`@{name}` can only be used on a class"),
                         "provide" if provide.is_some() => "`@provide` is given twice".to_string(),
@@ -85,21 +109,67 @@ pub fn lower(program: &mut Program, mod_id: Option<&str>) -> Vec<Diagnostic> {
                     };
                     diags.push(Diagnostic::error(d.span, msg));
                 }
-                if let Some(span) = provide {
-                    match mod_id {
-                        None => diags.push(Diagnostic::error(span, "`@provide` can only be used in a mod")),
-                        Some(id) => {
-                            if !efevm::api::is_ident(id) {
-                                diags.push(Diagnostic::error(span, format!("`{id}` is not a valid mod id")));
-                            } else if let Some(info) = lower_provide(&mut f, id, &mut diags) {
-                                if program.provides.iter().any(|p| p.name == info.name) {
-                                    // the checker reports the duplicate function
-                                } else if program.provides.len() == MAX_PROVIDES {
-                                    diags.push(Diagnostic::error(info.span, format!("a mod may provide at most {MAX_PROVIDES} functions")));
-                                } else {
-                                    program.provides.push(info);
+                let conflict = if let (Some(_), Some((s, side_span))) = (provide, side) {
+                    diags.push(Diagnostic::error(side_span, format!("`@{}` cannot be combined with `@provide`", s.decorator_name())));
+                    true
+                } else {
+                    false
+                };
+                if !conflict {
+                    if let Some(span) = provide {
+                        match mod_id {
+                            None => diags.push(Diagnostic::error(span, "`@provide` can only be used in a mod")),
+                            Some(id) => {
+                                if !efevm::api::is_ident(id) {
+                                    diags.push(Diagnostic::error(span, format!("`{id}` is not a valid mod id")));
+                                } else if let Some(info) = lower_provide(&mut f, id, &mut diags) {
+                                    if program.provides.iter().any(|p| p.name == info.name) {
+                                        // the checker reports the duplicate function
+                                    } else if program.provides.len() == MAX_PROVIDES {
+                                        diags.push(Diagnostic::error(
+                                            info.span,
+                                            format!("a mod may provide at most {MAX_PROVIDES} functions"),
+                                        ));
+                                    } else {
+                                        program.provides.push(info);
+                                    }
                                 }
                             }
+                        }
+                    }
+                    if let Some((s, side_span)) = side {
+                        let fname = &f.name.name;
+                        if fname == "init" {
+                            diags.push(Diagnostic::error(
+                                f.name.span,
+                                format!("`init` is an export of the module and cannot be a `@{}` function", s.decorator_name()),
+                            ));
+                        } else if !efevm::api::is_ident(fname) {
+                            diags.push(Diagnostic::error(
+                                f.name.span,
+                                format!("`@{}` function name `{fname}` is not an ASCII identifier", s.decorator_name()),
+                            ));
+                        } else if fname.len() > MAX_SYSTEM_EXPORT_LEN {
+                            diags.push(Diagnostic::error(
+                                f.name.span,
+                                format!(
+                                    "`@{}` function name `{fname}` is {} bytes (at most {MAX_SYSTEM_EXPORT_LEN})",
+                                    s.decorator_name(),
+                                    fname.len()
+                                ),
+                            ));
+                        } else if side_bad || program.systems.iter().any(|sys| sys.export == *fname) {
+                            // either the decorator error was already reported or the checker reports the duplicate function
+                        } else if program.systems.len() == MAX_SYSTEMS {
+                            diags.push(Diagnostic::error(side_span, format!("a module may declare at most {MAX_SYSTEMS} systems")));
+                        } else {
+                            program.systems.push(SystemInfo {
+                                export: fname.clone(),
+                                kind: CompiledSystemKind::Frame,
+                                side: s,
+                                decorator_span: side_span,
+                                span: f.name.span,
+                            });
                         }
                     }
                 }
@@ -142,7 +212,35 @@ pub fn lower(program: &mut Program, mod_id: Option<&str>) -> Vec<Diagnostic> {
                         out.push(Stmt { span: s.span, kind: StmtKind::Class(c) });
                     }
                     None => {
-                        if let Some(info) = validate_script(&c, &mut diags) {
+                        if let Some((info, side)) = validate_script(&c, &mut diags) {
+                            if let Some((side, side_span)) = side {
+                                if !efevm::api::is_ident(&info.class) {
+                                    diags.push(Diagnostic::error(
+                                        c.name.span,
+                                        format!("`@{}` class name `{}` is not an ASCII identifier", side.decorator_name(), info.class),
+                                    ));
+                                } else if info.class.len() > MAX_SYSTEM_EXPORT_LEN {
+                                    diags.push(Diagnostic::error(
+                                        c.name.span,
+                                        format!(
+                                            "`@{}` class name `{}` is {} bytes (at most {MAX_SYSTEM_EXPORT_LEN})",
+                                            side.decorator_name(),
+                                            info.class,
+                                            info.class.len()
+                                        ),
+                                    ));
+                                } else if program.systems.len() == MAX_SYSTEMS {
+                                    diags.push(Diagnostic::error(side_span, format!("a module may declare at most {MAX_SYSTEMS} systems")));
+                                } else {
+                                    program.systems.push(SystemInfo {
+                                        export: info.class.clone(),
+                                        kind: CompiledSystemKind::Entity,
+                                        side,
+                                        decorator_span: side_span,
+                                        span: c.name.span,
+                                    });
+                                }
+                            }
                             scripts.push(info);
                             out.push(Stmt { span: s.span, kind: StmtKind::Class(c) });
                         }
