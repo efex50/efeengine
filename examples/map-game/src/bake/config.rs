@@ -11,6 +11,10 @@ use serde::Deserialize;
 pub struct BakeConfig {
     /// Path to the Natural Earth Admin-1 GeoJSON relative to the workspace root (or `maps/`).
     pub source_geojson: String,
+    /// Optional directory containing geoBoundaries ADM2 GeoJSON files (`<ISO3>.geojson`).
+    /// Defaults to `target/map-src/adm2` relative to the repo root.
+    #[serde(default)]
+    pub adm2_dir: Option<String>,
     /// Optional output path for the Turkish province name table (relative to `examples/map-game/`).
     #[serde(default)]
     pub names_tr_out: Option<String>,
@@ -68,15 +72,58 @@ pub struct BakeConfig {
     /// Target province counts for countries without usable `region` values.
     #[serde(default)]
     pub target_provinces: BTreeMap<String, usize>,
-    /// Minimum area (km²) for a province outside `keep_all_provinces` / `keep_cities`.
+    /// Minimum area (km²) for a province outside `keep_all_provinces` / `keep_cities` / exceptions.
     #[serde(default = "default_min_province_km2")]
     pub min_province_km2: f64,
+    /// Maximum area (km²) for a normal province before splitting.
+    #[serde(default = "default_max_province_km2")]
+    pub max_province_km2: f64,
+    /// Target average province area (km²) for densely divided countries (`0.0` disables).
+    #[serde(default)]
+    pub target_province_km2: f64,
+    /// Maximum true geodesic distance (km) for merging an isolated island into a same-country province.
+    #[serde(default = "default_island_merge_max_km")]
+    pub island_merge_max_km: f64,
+    /// Minimum area (km²) for a land exclave to stay separate across foreign land.
+    #[serde(default = "default_exclave_keep_min_km2")]
+    pub exclave_keep_min_km2: f64,
+    /// Default maximum area (km²) for provinces marked `[[sparse]]`.
+    #[serde(default = "default_sparse_max_km2")]
+    pub sparse_max_km2: f64,
+    /// Default maximum area (km²) for the populated part of a mixed sparse+populated province.
+    #[serde(default = "default_populated_max_km2")]
+    pub populated_max_km2: f64,
+    /// Per-country overrides for min/max/target province area (km²).
+    #[serde(default)]
+    pub limits: BTreeMap<String, CountryLimits>,
+    /// Countries whose Natural Earth `geonunit` borders (e.g. GB nations) are preserved during merging.
+    #[serde(default)]
+    pub keep_geonunit_borders: Vec<String>,
+    /// Explicit region groups merged together before enclave absorption and limits (e.g. Greater London).
+    #[serde(default)]
+    pub group_regions: Vec<GroupRegionRule>,
+    /// Explicit finer-source splits (e.g. Germany with geoBoundaries DEU ADM2).
+    #[serde(default)]
+    pub split: Vec<SplitRule>,
+    /// Sparse / empty-land provinces or countries with higher `max_province_km2`.
+    #[serde(default)]
+    pub sparse: Vec<SparseRule>,
+    /// Optional mapping from ISO 2-letter country code to ADM2 filename stem (`<ISO3>.geojson`).
+    #[serde(default)]
+    pub adm2_iso3: BTreeMap<String, String>,
+    /// Optional allowlist of ISO3 ADM2 codes allowed for area-limit splitting.
+    /// When empty, any available `<ISO3>.geojson` in `adm2_dir` may be used.
+    #[serde(default)]
+    pub adm2_countries: Vec<String>,
     /// Manual English display-name overrides keyed by `adm1_code` or `iso_3166_2`.
     #[serde(default)]
     pub name_overrides: BTreeMap<String, String>,
     /// Manual Turkish display-name overrides keyed by final province `id` or `adm1_code`.
     #[serde(default)]
     pub name_tr_overrides: BTreeMap<String, String>,
+    /// Optional Turkish dictionary keyed by clean English province name (useful for split outputs).
+    #[serde(default)]
+    pub tr_name_dict: BTreeMap<String, String>,
     /// Known Turkish exonyms kept even when string similarity to the native name is low.
     #[serde(default)]
     pub tr_exonym_keep: Vec<String>,
@@ -136,6 +183,79 @@ pub struct ByRegionRule {
     pub strip_suffixes: Vec<String>,
 }
 
+/// Per-country overrides for province area limits in km².
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CountryLimits {
+    pub min_province_km2: Option<f64>,
+    pub max_province_km2: Option<f64>,
+    pub target_province_km2: Option<f64>,
+}
+
+/// Explicitly merges every unit matching `(country, region)` into a single named province.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroupRegionRule {
+    pub country: String,
+    pub region: String,
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub name_tr: Option<String>,
+    /// When true, this grouped province is protected like a kept city (e.g. Greater London).
+    #[serde(default)]
+    pub keep: bool,
+}
+
+/// Splits a country's admin-1 provinces using a finer GeoJSON source while preserving Natural Earth outlines.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SplitRule {
+    /// 2-letter country code after `[[reassign]]` (e.g. `"DE"`).
+    pub country: String,
+    /// Path to the finer GeoJSON file (resolved relative to repo root / `maps/`).
+    pub file: String,
+    /// Selectors (`adm1_code`, `iso_3166_2`, normalized id, or name) kept untouched as single provinces.
+    #[serde(default)]
+    pub keep_single: Vec<String>,
+    /// Optional English display-name overrides keyed by source `shapeName`.
+    #[serde(default)]
+    pub name_overrides: BTreeMap<String, String>,
+    /// Optional Turkish display-name overrides keyed by clean English name or final province id.
+    #[serde(default)]
+    pub name_tr_overrides: BTreeMap<String, String>,
+}
+
+/// Marks empty/sparse land (whole country or matching province) with a higher `max_province_km2`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SparseRule {
+    /// Matches province id, `iso_3166_2`, `adm1_code`, or name.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// Matches a whole country code (e.g. `"GL"`, `"MN"`).
+    #[serde(default)]
+    pub country: Option<String>,
+    /// Maximum area (km²) for sparse parts (defaults to `BakeConfig::sparse_max_km2`).
+    #[serde(default)]
+    pub max_province_km2: Option<f64>,
+    /// Maximum area (km²) for populated parts of a mixed province (defaults to `BakeConfig::populated_max_km2`).
+    #[serde(default)]
+    pub populated_max_km2: Option<f64>,
+    /// Optional `[west, south, east, north]` lon/lat box marking the populated portion of a mixed province.
+    #[serde(default)]
+    pub populated_box: Option<[f64; 4]>,
+    /// Optional latitude threshold: centroids with `lat >= sparse_lat_min` are sparse (rest populated).
+    #[serde(default)]
+    pub sparse_lat_min: Option<f64>,
+    /// Optional latitude threshold: centroids with `lat <= sparse_lat_max` are sparse (rest populated).
+    #[serde(default)]
+    pub sparse_lat_max: Option<f64>,
+    /// Human-readable reason printed in the bake report.
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
 impl BakeConfig {
     /// Parses a TOML config string.
     pub fn from_toml(text: &str) -> Result<Self, String> {
@@ -147,6 +267,36 @@ impl BakeConfig {
             return Err("bake.toml: palette must not be empty".into());
         }
         Ok(cfg)
+    }
+
+    /// Returns the effective minimum area (km²) for `country_code`.
+    pub fn effective_min_km2(&self, country_code: &str) -> f64 {
+        self.limits.get(country_code).and_then(|l| l.min_province_km2).unwrap_or(self.min_province_km2)
+    }
+
+    /// Returns the effective maximum area (km²) for a non-sparse province in `country_code`.
+    pub fn effective_max_km2(&self, country_code: &str) -> f64 {
+        self.limits.get(country_code).and_then(|l| l.max_province_km2).unwrap_or(self.max_province_km2)
+    }
+
+    /// Returns the effective target average area (km²) for `country_code` (`0.0` = disabled).
+    pub fn effective_target_km2(&self, country_code: &str) -> f64 {
+        self.limits.get(country_code).and_then(|l| l.target_province_km2).unwrap_or(self.target_province_km2)
+    }
+
+    /// Finds the first matching `[[sparse]]` rule for a province.
+    pub fn match_sparse(&self, country_code: &str, id: &str, iso_3166_2: &str, adm1_code: &str, name: &str) -> Option<&SparseRule> {
+        self.sparse.iter().find(|r| {
+            if let Some(ref c) = r.country
+                && c != country_code
+            {
+                return false;
+            }
+            if let Some(ref rid) = r.id {
+                return rid == id || rid == iso_3166_2 || rid == adm1_code || rid.eq_ignore_ascii_case(name);
+            }
+            r.country.is_some()
+        })
     }
 
     /// Returns the configured gap tolerance in km between two country codes.
@@ -195,6 +345,26 @@ fn default_keep_city_min_km2() -> f64 {
 
 fn default_min_province_km2() -> f64 {
     500.0
+}
+
+fn default_max_province_km2() -> f64 {
+    100_000.0
+}
+
+fn default_island_merge_max_km() -> f64 {
+    300.0
+}
+
+fn default_exclave_keep_min_km2() -> f64 {
+    500.0
+}
+
+fn default_sparse_max_km2() -> f64 {
+    600_000.0
+}
+
+fn default_populated_max_km2() -> f64 {
+    150_000.0
 }
 
 fn default_palette() -> Vec<[u8; 3]> {

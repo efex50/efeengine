@@ -1,0 +1,203 @@
+# Pinned geoBoundaries gbOpen ADM2 (simplified) files actually used by maps/bake.toml.
+# Fetched and SHA-256 verified by maps/fetch.sh into target/map-src/adm2/.
+# Only allowed open licences (Public Domain, CC0, CC BY, CC BY IGO, PDDL, OGC, DL-DE-BY-2.0).
+
+[[adm2]]
+iso3 = "AGO"
+url = "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/AGO/ADM2/geoBoundaries-AGO-ADM2_simplified.geojson"
+sha256 = "c0cdb882e2fb9412dddbe74291ad55a7d060af7214455b464fdb2864d0109798"
+license = "Public Domain"
+source = "geoBoundaries, Wikimedia Commons"
+year = "2006"
+
+[[adm2]]
+iso3 = "ARG"
+url = "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/ARG/ADM2/geoBoundaries-ARG-ADM2_simplified.geojson"
+sha256 = "b46f5ca16e05290d4014b74f95bed1aa6116de87ac66fd2da2d5d6edb52e880d"
+license = "Creative Commons Attribution 3.0 Intergovernmental Organisations (CC BY 3.0 IGO)"
+source = "Instituto Geografico Nacional and UNHCR, OCHA ROLAC"
+year = "2020"
+
+[[adm2]]
+iso3 = "AUS"
+url = "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/AUS/ADM2/geoBoundaries-AUS-ADM2_simplified.geojson"
+sha256 = "04080958799c44af94945789db98f181b2e0911f2f1e5486de7d4efa4e14949a"
+license = "Creative Commons Attribution 4.0 International (CC BY 4.0)"
+source = "Australian Bureau of Statistics"
+year = "2022"
+
+[[adm2]]
+iso3 = "BOL"
+url = "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/BOL/ADM2/geoBoundaries-BOL-ADM2_simplified.geojson"
+sha256 = "143b23f9d15ae3699bbfb43a58fa9762b41808510609e3cb5d222d4cb3d5040b"
+license = "Public Domain"
+source = "GeoBolivia, Derived from ADM3 layer"
+year = "2015"
+
+[[adm2]]
+iso3 = "BRA"
+url = "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/BRA/ADM2/geoBoundaries-BRA-ADM2_simplified.geojson"
+sha256 = "b07128fc50c635a60b2c6bef90be3d4604e846990f0b4863ebb7c337fc2478cf"
+license = "Creative Commons Attribution 3.0 Intergovernmental Organisations (CC BY 3.0 IGO)"
+source = "Instituto Brasileiro de Geografia e Estat\u00edstica (IBGE), OCHA ROLAC"
+year = "2020"
+
+[[adm2]]
+iso3 = "CAN"
+url = "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/CAN/ADM2/geoBoundaries-CAN-ADM2_simplified.geojson"
+sha256 = "6f805a88e478ba7574db8bfb516dfd3750eec2a1db1b30648c7988391a742046"
+license = "Open Government Canada 2.0"
+source = "Statistics Canada (StatCan)"
+year = "2022"
+
+[[adm2]]
+iso3 = "CHN"
+url = "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/CHN/ADM2/geoBoundaries-CHN-ADM2_simplified.geojson"
+sha256 = "56b2874b0a96ba76c75ca16699a6c9b2e40d5e4decb3971fcfa3604236a6cee5"
+license = "Open Data Commons Public Domain Dedication and License (PDDL) v1.0"
+source = "National Administration of Surveying, Mapping and Geoinformation of China, Revolutionary GIS"
+year = "2017"
+
+[[adm2]]
+iso3 = "CMR"
+url = "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/CMR/ADM2/geoBoundaries-CMR-ADM2_simplified.geojson"
+sha256 = "94ad2cf4b430592f7af721a5f40885cfb46f5321be55d151a5905125c0229d0e"
+license = "Creative Commons Attribution 4.0 International (CC BY 4.0)"
+source = "Open Africa"
+year = "2016"
+
+[[adm2]]
+iso3 = "COD"
+url = "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/COD/ADM2/geoBoundaries-COD-ADM2_simplified.geojson"
+sha256 = "6e20f8e24c3b5ccccb29ccde3f32da0e589c5fdb4eac44006cd01a415e7b15c3"
+license = "Creative Commons Attribution 3.0 Intergovernmental Organisations (CC BY 3.0 IGO)"
+source = "Referenciel G\u00e9ographique Commun, OCHA DR Congo"
+year = "2019"
+
+[[adm2]]
+iso3 = "DEU"
+url = "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/DEU/ADM2/geoBoundaries-DEU-ADM2_simplified.geojson"
+sha256 = "ead6fcd5b995cf7917fd974ee203b915d1670b4430492d20e2caf81cb30e1011"
+license = "Data license Germany - Attribution - Version 2.0"
+source = "Federal Agency for Cartography and Geodesy"
+year = "2021"
+
+[[adm2]]
+iso3 = "IDN"
+url = "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/IDN/ADM2/geoBoundaries-IDN-ADM2_simplified.geojson"
+sha256 = "92607bbb231d3632fc55ab677d33fdd7f4e49fde1a11042f4ee625a848762717"
+license = "Creative Commons Attribution 3.0 Intergovernmental Organisations (CC BY 3.0 IGO)"
+source = "Badan Pusat Statistik (BPS - Statistics Indonesia), World Food Programme, OCHA ROAP"
+year = "2020"
+
+[[adm2]]
+iso3 = "KEN"
+url = "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/KEN/ADM2/geoBoundaries-KEN-ADM2_simplified.geojson"
+sha256 = "dc7991cac3a8e0c5647f6dedaf89183ae047253df4079515c7deff8077bbc52f"
+license = "Creative Commons Attribution 3.0 Intergovernmental Organisations (CC BY 3.0 IGO)"
+source = "IEBC, OCHA ROSEA"
+year = "2020"
+
+[[adm2]]
+iso3 = "MEX"
+url = "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/MEX/ADM2/geoBoundaries-MEX-ADM2_simplified.geojson"
+sha256 = "9972ead8a63a67032e2484007a6286a5ccca0df6e4883b822c08cc25e12b4c71"
+license = "Creative Commons Attribution 4.0 (CC BY 4.0)"
+source = "World Bank"
+year = "2012"
+
+[[adm2]]
+iso3 = "MLI"
+url = "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/MLI/ADM2/geoBoundaries-MLI-ADM2_simplified.geojson"
+sha256 = "58135f8ff39a2cc049f264b810d3db9fc1bc328f251cd3344695ea04356a8864"
+license = "Creative Commons Attribution 4.0 International (CC BY 4.0)"
+source = "DNCT - Direction Nationale des Colelctivit\u00e9s Territorielles, DNP - Direction Nationale de la Population, United Nations Office for the Coordination of Humanitarian Affairs, Mali"
+year = "2017"
+
+[[adm2]]
+iso3 = "MMR"
+url = "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/MMR/ADM2/geoBoundaries-MMR-ADM2_simplified.geojson"
+sha256 = "eb81e6885a72841760ecb45f8d99204c54563f2fafd368b1b06482dffa609589"
+license = "Creative Commons Attribution 4.0 (CC BY 4.0)"
+source = "Myanmar Analytics Project, USAID/Burma"
+year = "2019"
+
+[[adm2]]
+iso3 = "MOZ"
+url = "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/MOZ/ADM2/geoBoundaries-MOZ-ADM2_simplified.geojson"
+sha256 = "fa0dc90945a6e846a17312ea03c04ffbc2c739c93fdd0f34a474c0019f0076e3"
+license = "Creative Commons Attribution 3.0 Intergovernmental Organisations (CC BY 3.0 IGO)"
+source = "Mozambique INE (Instituto Nacional de Estatistica), OCHA ROSEA"
+year = "2019"
+
+[[adm2]]
+iso3 = "MYS"
+url = "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/MYS/ADM2/geoBoundaries-MYS-ADM2_simplified.geojson"
+sha256 = "fba4e24c997582ab1ccf5a45df3d2004519c83a5d4c77ef7af27e6e86749d365"
+license = "Creative Commons Attribution 3.0 License"
+source = "geoBoundaries, citypopulation.de"
+year = "2020"
+
+[[adm2]]
+iso3 = "NER"
+url = "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/NER/ADM2/geoBoundaries-NER-ADM2_simplified.geojson"
+sha256 = "7badb8d56edc461f88e72f3c969df72ada6c95c0731c7c1fef7632667a46f008"
+license = "Creative Commons Attribution 3.0 License"
+source = "geoBoundaries, City Population"
+year = "2018"
+
+[[adm2]]
+iso3 = "PAK"
+url = "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/PAK/ADM2/geoBoundaries-PAK-ADM2_simplified.geojson"
+sha256 = "053954ca2cbe8677b858b274af538e65e5baadf326779b8df59bcceed64e8084"
+license = "Public Domain"
+source = "Wikipedia"
+year = "2019"
+
+[[adm2]]
+iso3 = "PNG"
+url = "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/PNG/ADM2/geoBoundaries-PNG-ADM2_simplified.geojson"
+sha256 = "aa43848ad206fb0bade4b337ea6efde55fe16433539df9b3cf1bc5e25990d7b3"
+license = "Creative Commons Attribution 3.0 Intergovernmental Organisations (CC BY 3.0 IGO)"
+source = "OCHA ROAP, Papua New Guinea National Statistics Office"
+year = "2019"
+
+[[adm2]]
+iso3 = "SDN"
+url = "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/SDN/ADM2/geoBoundaries-SDN-ADM2_simplified.geojson"
+sha256 = "4da62f11472a1f646db1ec503803f01c9ff1550a06c6f17cb9f113383ea39da2"
+license = "Creative Commons Attribution 3.0 Intergovernmental Organisations (CC BY 3.0 IGO)"
+source = "OCHA ROSEA, Information Management Working Group"
+year = "2020"
+
+[[adm2]]
+iso3 = "USA"
+url = "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/USA/ADM2/geoBoundaries-USA-ADM2_simplified.geojson"
+sha256 = "42bc68fbba809131d3ed4835a6ee649cfa895cc394ae0ed6b0b8df73c45d559c"
+license = "Public Domain"
+source = "United States Census Bureau, MAF/TIGER Database"
+year = "2018"
+
+[[adm2]]
+iso3 = "UZB"
+url = "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/UZB/ADM2/geoBoundaries-UZB-ADM2_simplified.geojson"
+sha256 = "da51e7a4f902cfd6fa60896e2ccba6903bb8829e7d32df30213aed1be71bdbeb"
+license = "Creative Commons Attribution 3.0 Intergovernmental Organisations (CC BY 3.0 IGO)"
+source = "OCHA ROCCA"
+year = "2020"
+
+[[adm2]]
+iso3 = "ZAF"
+url = "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/ZAF/ADM2/geoBoundaries-ZAF-ADM2_simplified.geojson"
+sha256 = "68b6a125a60fe052597332450ac17623e828514809021e48d5281fa30e7ac6f1"
+license = "Creative Commons Attribution 3.0 Intergovernmental Organisations (CC BY 3.0 IGO)"
+source = "OCHA ROSEA, South African Municipal Demarcation Board"
+year = "2020"
+
+[[adm2]]
+iso3 = "ZMB"
+url = "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/ZMB/ADM2/geoBoundaries-ZMB-ADM2_simplified.geojson"
+sha256 = "01cb766a6e1ac7f09af08f9abde8d9abb88c7d17b686c9903fcf60b8865d0cba"
+license = "Creative Commons Attribution 4.0 (CC BY 4.0)"
+source = "GRID3, Office of the Surveyor General"
+year = "2020"

@@ -67,8 +67,8 @@ pub fn km_to_world_at_y(km: f64, y: f64) -> f64 {
     km * (WORLD_WIDTH as f64) / (2.0 * PI * EARTH_RADIUS_KM * cos_lat)
 }
 
-/// Computes approximate true geodesic area (km²) of a closed lon/lat ring using the spherical excess formula.
-pub fn lonlat_ring_area_km2(ring: &[[f64; 2]]) -> f64 {
+/// Computes signed approximate geodesic area (km²) of a closed lon/lat ring (positive for CCW, negative for CW).
+pub fn signed_lonlat_ring_area_km2(ring: &[[f64; 2]]) -> f64 {
     if ring.len() < 3 {
         return 0.0;
     }
@@ -80,7 +80,42 @@ pub fn lonlat_ring_area_km2(ring: &[[f64; 2]]) -> f64 {
         let dlon = (lon2 - lon1).to_radians();
         total += dlon * (2.0 + lat1.to_radians().sin() + lat2.to_radians().sin());
     }
-    total.abs() * EARTH_RADIUS_KM * EARTH_RADIUS_KM * 0.5
+    // In lon/lat, CCW rings yield negative sum of dlon * (2 + sin(lat1) + sin(lat2)), so negate for CCW > 0.
+    -total * EARTH_RADIUS_KM * EARTH_RADIUS_KM * 0.5
+}
+
+/// Computes approximate true geodesic area (km²) of a closed lon/lat ring using the spherical excess formula.
+pub fn lonlat_ring_area_km2(ring: &[[f64; 2]]) -> f64 {
+    signed_lonlat_ring_area_km2(ring).abs()
+}
+
+/// Computes the signed geodesic area (km²) of a quantized grid ring (CCW positive, CW negative).
+pub fn signed_grid_ring_area_km2(ring: &[[i64; 2]], scale: f64) -> f64 {
+    if ring.len() < 3 {
+        return 0.0;
+    }
+    let mut total = 0.0_f64;
+    let n = ring.len();
+    let mut prev_lon = x_to_lon(ring[n - 1][0] as f64 / scale);
+    let mut prev_sin = y_to_lat(ring[n - 1][1] as f64 / scale).to_radians().sin();
+    for p in ring {
+        let lon = x_to_lon(p[0] as f64 / scale);
+        let sin = y_to_lat(p[1] as f64 / scale).to_radians().sin();
+        total += (lon - prev_lon).to_radians() * (2.0 + prev_sin + sin);
+        prev_lon = lon;
+        prev_sin = sin;
+    }
+    -total * EARTH_RADIUS_KM * EARTH_RADIUS_KM * 0.5
+}
+
+/// Great-circle distance in km between two lon/lat points (degrees).
+pub fn haversine_km(lon1: f64, lat1: f64, lon2: f64, lat2: f64) -> f64 {
+    let dlat = (lat2 - lat1).to_radians();
+    let dlon = (lon2 - lon1).to_radians();
+    let a1 = lat1.to_radians();
+    let a2 = lat2.to_radians();
+    let h = (dlat * 0.5).sin().powi(2) + a1.cos() * a2.cos() * (dlon * 0.5).sin().powi(2);
+    2.0 * EARTH_RADIUS_KM * h.sqrt().min(1.0).asin()
 }
 
 /// Converts an area in world units squared to approximate true km² at northing `y`.

@@ -23,6 +23,7 @@ fn run() -> Result<(), String> {
     let mut png_path: Option<PathBuf> = None;
     let mut bounds: Option<[f64; 4]> = None;
     let mut size: u32 = 1600;
+    let mut list_country: Option<String> = None;
 
     let mut i = 0;
     while i < args.len() {
@@ -64,9 +65,13 @@ fn run() -> Result<(), String> {
                 let raw = args.get(i).ok_or("--size needs a number")?;
                 size = raw.parse::<u32>().map_err(|e| format!("bad --size value {raw:?}: {e}"))?;
             }
+            "--list-country" => {
+                i += 1;
+                list_country = Some(args.get(i).ok_or("--list-country needs a country code")?.to_owned());
+            }
             "-h" | "--help" => {
                 println!(
-                    "Usage: bake_map [--maps DIR] [--config FILE] [--out FILE] [--from-map FILE] [--png FILE [--bounds w,s,e,n] [--size N]]"
+                    "Usage: bake_map [--maps DIR] [--config FILE] [--out FILE] [--from-map FILE] [--list-country CC] [--png FILE [--bounds w,s,e,n] [--size N]]"
                 );
                 return Ok(());
             }
@@ -102,6 +107,15 @@ fn run() -> Result<(), String> {
         map
     };
 
+    if let Some(code) = list_country {
+        let ci = map.country_index(&code).ok_or_else(|| format!("country {code} not found"))?;
+        let mut items: Vec<_> = map.provinces.iter().filter(|p| p.country == ci).collect();
+        items.sort_by(|a, b| a.id.cmp(&b.id));
+        println!("{} ({}): {} provinces", code, map.countries[ci as usize].name, items.len());
+        for p in items {
+            println!("  {:<26} {:<34} {:>10.0} km²  nbs={}", p.id, p.name, p.area_km2, p.neighbours.len());
+        }
+    }
     if let Some(png) = png_path {
         render_debug_png(&map, &png, bounds, size)?;
         println!("Wrote PNG {}", png.display());

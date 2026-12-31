@@ -1,15 +1,22 @@
 //! Offline GeoJSON-to-`world.map` baker (native-only, compiled behind the `bake` feature).
 
+pub mod adm2;
 pub mod arcs;
 pub mod config;
 pub mod gaps;
 pub mod geojson;
 pub mod geom;
+pub mod limits;
 pub mod merge;
+pub mod merge_ops;
 pub mod meta;
 pub mod planar;
 pub mod png_debug;
 pub mod proj;
+pub mod split_adm2;
+pub mod split_node;
+pub mod split_poly;
+pub mod split_voronoi;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -17,9 +24,11 @@ use std::time::Instant;
 
 use config::BakeConfig;
 use geojson::{build_names_tr, format_names_tr_ron, load_geojson};
+use limits::format_histogram;
 use merge::{MergeReport, merge_units};
 use meta::{assign_country_colors, compute_province_metrics};
 use planar::{InputProvince, PlanarStats, build_planar_map};
+use split_adm2::{Adm2Cache, apply_explicit_splits};
 
 use crate::map::{Country, Lod, MapData, NO_PROVINCE, Province};
 
@@ -33,6 +42,7 @@ pub struct BakeReport {
     pub file_bytes: usize,
     pub elapsed_secs: f64,
     pub merge: MergeReport,
+    pub explicit_splits: Vec<(String, usize, usize)>,
     pub lod_summaries: Vec<LodSummary>,
     pub planar: PlanarStats,
     pub zero_triangle_provinces: Vec<String>,
@@ -66,13 +76,23 @@ pub fn bake_world(maps_dir: &Path, config_path: &Path) -> Result<(MapData, BTree
         t_load.elapsed().as_secs_f64()
     );
 
+    let t_split = Instant::now();
+    let (units_after_split, explicit_splits) = apply_explicit_splits(geo.units, &cfg, |p| resolve_geojson_path(maps_dir, config_path, p))?;
+    if !explicit_splits.is_empty() {
+        eprintln!("Applied explicit [[split]] rules {:?} in {:.2}s", explicit_splits, t_split.elapsed().as_secs_f64());
+    }
+
+    let adm2_rel = cfg.adm2_dir.as_deref().unwrap_or("target/map-src/adm2");
+    let mut adm2_cache = resolve_geojson_path(maps_dir, config_path, adm2_rel).ok().map(|dir| Adm2Cache::new(dir, &cfg.adm2_countries));
+
     let t_merge = Instant::now();
-    let (merged, merge_report) = merge_units(geo.units, &cfg);
+    let (merged, merge_report) = merge_units(units_after_split, &cfg, adm2_cache.as_mut());
     eprintln!(
-        "Merged {} -> {} provinces ({} enclaves absorbed) in {:.2}s",
+        "Balanced {} -> {} provinces ({} enclaves absorbed, {} oversized split) in {:.2}s",
         merge_report.units_before,
         merge_report.provinces_after,
         merge_report.enclaves_merged,
+        merge_report.area_splits.len(),
         t_merge.elapsed().as_secs_f64()
     );
 
@@ -233,6 +253,7 @@ pub fn bake_world(maps_dir: &Path, config_path: &Path) -> Result<(MapData, BTree
         file_bytes: bytes.len(),
         elapsed_secs: start.elapsed().as_secs_f64(),
         merge: merge_report,
+        explicit_splits,
         lod_summaries,
         planar: planar.stats,
         zero_triangle_provinces,
@@ -285,8 +306,36 @@ pub fn format_report(r: &BakeReport) -> String {
         r.merge.enclaves_merged,
         r.merge.kept_cities.len()
     ));
+    for (c, before, after) in &r.explicit_splits {
+        out.push_str(&format!("  [[split]] {c}: {before} -> {after}\n"));
+    }
     for (c, before, after) in &r.merge.region_merged {
         out.push_str(&format!("  by_region {c}: {before} -> {after}\n"));
+    }
+    let adm2_splits = r.merge.area_splits.iter().filter(|s| s.method == "adm2").count();
+    let voronoi_splits = r.merge.area_splits.iter().filter(|s| s.method == "voronoi").count();
+    out.push_str(&format!(
+        "  Area splits: {} provinces ({adm2_splits} adm2, {voronoi_splits} voronoi) | ADM2 ISO3 used ({}): {:?}\n",
+        r.merge.area_splits.len(),
+        r.merge.used_adm2_iso3.len(),
+        r.merge.used_adm2_iso3
+    ));
+    out.push_str(&format_histogram(&r.merge.histogram));
+    out.push_str(&format!("  Allowed area exceptions ({}):\n", r.merge.exceptions.len()));
+    let mut by_reason: BTreeMap<&str, Vec<&limits::LimitException>> = BTreeMap::new();
+    for e in &r.merge.exceptions {
+        by_reason.entry(e.reason.as_str()).or_default().push(e);
+    }
+    for (reason, items) in by_reason {
+        let preview: Vec<String> = items.iter().take(12).map(|e| format!("{}({:.0})", e.id, e.area_km2)).collect();
+        let more = if items.len() > 12 { format!(" +{} more", items.len() - 12) } else { String::new() };
+        out.push_str(&format!("    [{reason}] ({}): {}{more}\n", items.len(), preview.join(", ")));
+    }
+    if !r.merge.violations.is_empty() {
+        out.push_str(&format!("  AREA LIMIT VIOLATIONS ({}):\n", r.merge.violations.len()));
+        for v in &r.merge.violations {
+            out.push_str(&format!("    VIOLATION {:>16} {:<24} {:>10.0} km²  {}\n", v.id, v.name, v.area_km2, v.reason));
+        }
     }
     for (i, l) in r.lod_summaries.iter().enumerate() {
         out.push_str(&format!(
