@@ -37,8 +37,13 @@ const USAGE: &str = r"usage: efescript run   <file.efa|file.efvm|file.buke> [--b
        efescript pack  <DIR> [--api F]... [-o out.efmod]
        efescript inspect <file.efmod|file.efvm>
        efescript api-export <file.efmod|file.efvm> [--id ID] [-o FILE.efapi]
-       efescript api-export --rust <file.efapi|file.efmod>... [-o api.rs]
-       efescript api-export --c    <file.efapi|file.efmod>... [-o efe_api.h]
+       efescript api-export --rust        <file.efapi|file.efmod>... [-o api.rs]
+       efescript api-export --c           <file.efapi|file.efmod>... [-o efe_api.h]
+       efescript api-export --native-rust <file.efapi|file.efmod>... [-o types.rs]
+       efescript api-export --native-c    <file.efapi|file.efmod>... [-o efe_native_types.h]
+       efescript native-describe <spec.toml> [--api F]... [--target T --lib FILE (--embedded PATH | --external NAME)]... [-o OUT.efnative.json]
+       efescript native-describe --merge <a.efnative.json> <b.efnative.json>... [-o OUT.efnative.json]
+       efescript native-describe --check <file.efnative.json>
        efescript lsp   [--api FILE.efapi]...  (language server on stdin/stdout)
        efescript debug <file.efa|file.efvm|file.buke> [--budget N] [--api FILE.efapi]... [--fs-root DIR]
                        [--memory-pages N] [--heap-bytes N]   (--budget/--memory-pages/--heap-bytes: .buke only)
@@ -94,6 +99,11 @@ const USAGE: &str = r"usage: efescript run   <file.efa|file.efvm|file.buke> [--b
   `efe_guest.h`, clang --target=wasm32), from one or more .efapi or .efmod inputs; several
   inputs are merged like --api (the game's index plus the mods it depends on). Without -o it
   writes to stdout. See docs/e7.4-wasm-design.md.
+
+  api-export --native-rust and --native-c emit ABI v1 struct types (with layout hashes and
+  metadata) for `efe-native` and `efe_native.h`. native-describe builds, validates, or merges
+  declarative `*.efnative.json` symbol tables (embedded or external libraries) using BLAKE3
+  hashes read from disk without loading or executing the library. See docs/NATIVE_MODS.md.
 
   api prints the namespaces, types and functions of an index file (exit 2 when it
   cannot be read). api-export writes the index of the std host (default: stdout).
@@ -430,16 +440,28 @@ fn v2_api(args: &[String]) -> ! {
     std::process::exit(0);
 }
 
-/// `api-export --rust|--c INPUT... [-o FILE]`: Rust or C bindings for a guest mod (E7.4a).
-fn v2_api_export_bindings(args: &[String], c: bool) -> ! {
-    let rest: Vec<String> = args.iter().filter(|a| a.as_str() != "--rust" && a.as_str() != "--c").cloned().collect();
+#[derive(Clone, Copy)]
+enum BindingKind {
+    WasmRust,
+    WasmC,
+    NativeRust,
+    NativeC,
+}
+
+/// `api-export --rust|--c|--native-rust|--native-c INPUT... [-o FILE]`.
+fn v2_api_export_bindings(args: &[String], kind: BindingKind) -> ! {
+    let rest: Vec<String> =
+        args.iter().filter(|a| !matches!(a.as_str(), "--rust" | "--c" | "--native-rust" | "--native-c")).cloned().collect();
     let a = v2_args(&rest, Allow { out: true, many: true, ..Allow::default() });
     let inputs: Vec<String> = a.file.into_iter().chain(a.more).collect();
-    let Some(index) = read_indices(&inputs) else { v2_fail("error: api-export --rust/--c needs at least one .efapi or .efmod input") };
-    let text = if c {
-        efescript::cgen::generate(&index).map_err(|e| e.to_string())
-    } else {
-        efescript::rustgen::generate(&index).map_err(|e| e.to_string())
+    let Some(index) = read_indices(&inputs) else {
+        v2_fail("error: api-export --rust/--c/--native-rust/--native-c needs at least one .efapi or .efmod input")
+    };
+    let text = match kind {
+        BindingKind::WasmRust => efescript::rustgen::generate(&index).map_err(|e| e.to_string()),
+        BindingKind::WasmC => efescript::cgen::generate(&index).map_err(|e| e.to_string()),
+        BindingKind::NativeRust => efescript::native_rustgen::generate(&index).map_err(|e| e.to_string()),
+        BindingKind::NativeC => efescript::native_cgen::generate(&index).map_err(|e| e.to_string()),
     };
     let text = text.unwrap_or_else(|e| v2_fail(format!("error: {e}")));
     match a.out {
@@ -451,10 +473,16 @@ fn v2_api_export_bindings(args: &[String], c: bool) -> ! {
 
 fn v2_api_export(args: &[String]) -> ! {
     if args.iter().any(|a| a == "--rust") {
-        v2_api_export_bindings(args, false);
+        v2_api_export_bindings(args, BindingKind::WasmRust);
     }
     if args.iter().any(|a| a == "--c") {
-        v2_api_export_bindings(args, true);
+        v2_api_export_bindings(args, BindingKind::WasmC);
+    }
+    if args.iter().any(|a| a == "--native-rust") {
+        v2_api_export_bindings(args, BindingKind::NativeRust);
+    }
+    if args.iter().any(|a| a == "--native-c") {
+        v2_api_export_bindings(args, BindingKind::NativeC);
     }
     let a = v2_args(args, Allow { out: true, id: true, ..Allow::default() });
     let json = if let Some(f) = &a.file {
@@ -700,6 +728,105 @@ fn v2_bundle(args: &[String]) -> ! {
     std::process::exit(0);
 }
 
+fn v2_native_describe(args: &[String]) -> ! {
+    use efe_native_abi::LibraryLocation;
+    use efescript::native_desc::{self, PlatformInput};
+
+    if args.iter().any(|a| a == "--check") {
+        let rest: Vec<String> = args.iter().filter(|a| a.as_str() != "--check").cloned().collect();
+        let a = v2_args(&rest, Allow::default());
+        let Some(file) = a.file else { v2_fail("error: native-describe --check needs a .efnative.json file") };
+        let text = efescript::read::text(&file).unwrap_or_else(|e| v2_fail(format!("error: {file}: {e}")));
+        let desc = native_desc::check_json(&text).unwrap_or_else(|e| v2_fail(format!("error: {file}: {e}")));
+        eprintln!(
+            "ok: {} {} (abi {}, {} layouts, {} functions, {} platforms)",
+            desc.id,
+            desc.version,
+            desc.abi,
+            desc.layouts.len(),
+            desc.functions.len(),
+            desc.platforms.len()
+        );
+        std::process::exit(0);
+    }
+
+    if args.iter().any(|a| a == "--merge") {
+        let rest: Vec<String> = args.iter().filter(|a| a.as_str() != "--merge").cloned().collect();
+        let a = v2_args(&rest, Allow { out: true, many: true, ..Allow::default() });
+        let inputs: Vec<String> = a.file.into_iter().chain(a.more).collect();
+        let mut docs = Vec::with_capacity(inputs.len());
+        for path in &inputs {
+            docs.push(efescript::read::text(path).unwrap_or_else(|e| v2_fail(format!("error: {path}: {e}"))));
+        }
+        let desc = native_desc::merge_json(&docs).unwrap_or_else(|e| v2_fail(format!("error: {e}")));
+        let json = desc.to_json();
+        match a.out {
+            Some(o) => std::fs::write(&o, json).unwrap_or_else(|e| v2_fail(format!("error: {o}: {e}"))),
+            None => write_stdout(json.as_bytes()),
+        }
+        std::process::exit(0);
+    }
+
+    let mut spec: Option<String> = None;
+    let mut out: Option<String> = None;
+    let mut apis: Vec<String> = Vec::new();
+    let mut platforms: Vec<PlatformInput> = Vec::new();
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "-o" => match it.next() {
+                Some(v) => out = Some(v.clone()),
+                None => v2_fail("error: -o needs a file name"),
+            },
+            "--api" => match it.next() {
+                Some(v) => apis.push(v.clone()),
+                None => v2_fail("error: --api needs a .efapi or .efmod file"),
+            },
+            "--target" => {
+                let target = it.next().unwrap_or_else(|| v2_fail("error: --target needs a triple")).clone();
+                let mut lib_file: Option<String> = None;
+                let mut location: Option<LibraryLocation> = None;
+                for _ in 0..2 {
+                    match it.next().map(String::as_str) {
+                        Some("--lib") => lib_file = Some(it.next().unwrap_or_else(|| v2_fail("error: --lib needs a path")).clone()),
+                        Some("--embedded") => {
+                            let p = it.next().unwrap_or_else(|| v2_fail("error: --embedded needs native/<target>/<file>")).clone();
+                            location = Some(LibraryLocation::Embedded { path: p });
+                        }
+                        Some("--external") => {
+                            let f = it.next().unwrap_or_else(|| v2_fail("error: --external needs a plain filename")).clone();
+                            location = Some(LibraryLocation::External { file: f });
+                        }
+                        _ => v2_fail("error: --target must be followed by --lib FILE and either --embedded PATH or --external NAME"),
+                    }
+                }
+                let (Some(file), Some(library)) = (lib_file, location) else {
+                    v2_fail("error: --target needs both --lib FILE and either --embedded PATH or --external NAME");
+                };
+                platforms.push(PlatformInput { target, library, file: std::path::PathBuf::from(file) });
+            }
+            s if s.starts_with('-') => v2_fail(format!("error: unknown option `{s}`")),
+            s => {
+                if spec.is_some() {
+                    v2_fail(format!("error: unexpected argument `{s}`"));
+                }
+                spec = Some(s.to_string());
+            }
+        }
+    }
+    let Some(spec_path) = spec else { v2_fail("error: native-describe needs a spec TOML file") };
+    let indices: Vec<ApiIndex> = apis.iter().map(|p| read_index(p)).collect();
+    let refs: Vec<&ApiIndex> = indices.iter().collect();
+    let desc = native_desc::generate_from_toml_file(std::path::Path::new(&spec_path), &refs, &platforms)
+        .unwrap_or_else(|e| v2_fail(format!("error: {e}")));
+    let json = desc.to_json();
+    match out {
+        Some(o) => std::fs::write(&o, json).unwrap_or_else(|e| v2_fail(format!("error: {o}: {e}"))),
+        None => write_stdout(json.as_bytes()),
+    }
+    std::process::exit(0);
+}
+
 fn main() {
     if let Some(code) = efescript::run_v2::run_embedded() {
         std::process::exit(code);
@@ -713,6 +840,7 @@ fn main() {
         Some("api") => v2_api(rest),
         Some("debug") => v2_debug(rest),
         Some("api-export") => v2_api_export(rest),
+        Some("native-describe") => v2_native_describe(rest),
         Some("pack") => v2_pack(rest),
         Some("inspect") => v2_inspect(rest),
         Some("bundle") => v2_bundle(rest),
