@@ -184,10 +184,16 @@ pub fn encode(header: &Header, message: &Message) -> Vec<u8> {
     w.buf
 }
 
-/// Decode one whole packet or reassembled message. Its size limit is the caller's to check
-/// (it depends on the transport); everything inside is checked against `limits`.
+/// Decode one whole packet or reassembled message. Enforces `limits.max_message` on fragments,
+/// `limits.max_reassembled` on whole messages, and every inner bound in `limits`. Transport-specific
+/// per-peer limits are enforced by the caller.
 pub fn decode(packet: &[u8], limits: &Limits) -> Result<(Header, Message), WireError> {
     let (header, kind, payload) = Header::read(packet)?;
+    let (max_len, label) =
+        if kind == Kind::Fragment { (limits.max_message, "packet size") } else { (limits.max_reassembled, "reassembled size") };
+    if packet.len() > max_len {
+        return Err(WireError::Limit(label));
+    }
     let mut r = Reader::new(payload);
     let message = match kind {
         Kind::Hello => Message::Hello { schema_hash: r.u64()?, game: r.str(GAME_NAME_MAX, "game name")?.to_owned() },

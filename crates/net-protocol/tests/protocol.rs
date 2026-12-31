@@ -255,13 +255,50 @@ fn reassembly_limits() {
         r.push(fragments_of(&big_message(), id).remove(0), Duration::ZERO, &limits).unwrap();
         assert!(r.pending() <= 2);
     }
-    let lie = Fragment { message: 99, index: 0, count: 2, total: 4, data: vec![0; 4] };
+    let lie = Fragment { message: 99, index: 0, count: 2, total: 4, data: vec![0; 3] };
     r.push(lie.clone(), Duration::ZERO, &limits).unwrap();
     assert!(r.push(Fragment { index: 1, ..lie.clone() }, Duration::ZERO, &limits).is_err(), "more data than announced");
 
     let huge = Message::Fragment(Fragment { total: 3 << 20, ..lie });
     assert_eq!(decode(&encode(&H, &huge), &limits), Err(WireError::Limit("reassembled size")));
     assert_eq!(fragment(vec![0; 3 << 20], &H, 1, 1200, &limits), None);
+}
+
+#[test]
+fn reassembler_enforces_remaining_bytes_and_zero_limit() {
+    let mut r = Reassembler::default();
+    let limits = Limits::default();
+    // 3 fragments totaling 4 bytes: fragment 0 carries 3 bytes, leaving 1 byte for 2 missing
+    // fragments (impossible since every fragment must be non-empty).
+    let f0 = Fragment { message: 7, index: 0, count: 3, total: 4, data: vec![1, 2, 3] };
+    assert_eq!(r.push(f0, Duration::ZERO, &limits), Err(WireError::Invalid("fragments exceed the message")));
+    assert_eq!(r.pending(), 0);
+
+    // Sparse huge count stores only the received fragment without preallocating 65k slots.
+    let sparse = Fragment { message: 8, index: 65534, count: 65535, total: 65535, data: vec![42] };
+    assert_eq!(r.push(sparse, Duration::ZERO, &limits), Ok(None));
+    assert_eq!(r.pending(), 1);
+
+    let zero = Limits { max_reassemblies: 0, ..Limits::default() };
+    let one = Fragment { message: 9, index: 0, count: 1, total: 1, data: vec![1] };
+    assert_eq!(r.push(one, Duration::ZERO, &zero), Err(WireError::Limit("reassemblies")));
+}
+
+#[test]
+fn decode_enforces_message_and_packet_size_limits() {
+    let snap = Message::Snapshot(Snapshot { despawned: vec![1, 2, 3, 4, 5, 6, 7, 8], ..Default::default() });
+    let bytes = encode(&H, &snap);
+    let tight = Limits { max_reassembled: bytes.len() - 1, ..Limits::default() };
+    assert_eq!(decode(&bytes, &tight), Err(WireError::Limit("reassembled size")));
+    let exact = Limits { max_reassembled: bytes.len(), ..Limits::default() };
+    assert_eq!(decode(&bytes, &exact), Ok((H, snap)));
+
+    let frag = Message::Fragment(Fragment { message: 1, index: 0, count: 2, total: 100, data: vec![1; 50] });
+    let frag_bytes = encode(&H, &frag);
+    let tight_pkt = Limits { max_message: frag_bytes.len() - 1, ..Limits::default() };
+    assert_eq!(decode(&frag_bytes, &tight_pkt), Err(WireError::Limit("packet size")));
+    let exact_pkt = Limits { max_message: frag_bytes.len(), ..Limits::default() };
+    assert_eq!(decode(&frag_bytes, &exact_pkt), Ok((H, frag)));
 }
 
 #[test]

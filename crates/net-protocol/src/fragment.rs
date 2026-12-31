@@ -1,5 +1,6 @@
 //! Splitting messages larger than a packet, and putting them back together.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use crate::header::{HEADER_LEN, Header};
@@ -76,7 +77,8 @@ pub fn fragment(bytes: Vec<u8>, header: &Header, message_id: u32, max_packet: us
 struct Partial {
     message: u32,
     total: u32,
-    parts: Vec<Option<Vec<u8>>>,
+    count: u16,
+    parts: BTreeMap<u16, Vec<u8>>,
     missing: usize,
     received: usize,
     started: Duration,
@@ -102,37 +104,58 @@ impl Reassembler {
     /// taken the oldest reassembly is dropped for the new one (a lost fragment must not block
     /// the channel until it expires).
     pub fn push(&mut self, f: Fragment, now: Duration, limits: &Limits) -> Result<Option<Vec<u8>>, WireError> {
+        if f.count == 0 || f.index >= f.count || f.data.is_empty() {
+            return Err(WireError::Invalid("fragment"));
+        }
+        if f.total as usize > limits.max_reassembled {
+            return Err(WireError::Limit("reassembled size"));
+        }
+        if f.count as u32 > f.total || f.data.len() > f.total as usize {
+            return Err(WireError::Invalid("fragment sizes"));
+        }
+        if limits.max_reassemblies == 0 {
+            return Err(WireError::Limit("reassemblies"));
+        }
         self.expire(now, limits);
         let at = match self.partial.iter().position(|p| p.message == f.message) {
             Some(at) => at,
             None => {
-                if self.partial.len() >= limits.max_reassemblies.max(1) {
+                if self.partial.len() >= limits.max_reassemblies {
                     self.partial.remove(0);
                 }
-                let parts = vec![None; f.count as usize];
                 let missing = f.count as usize;
-                self.partial.push(Partial { message: f.message, total: f.total, parts, missing, received: 0, started: now });
+                self.partial.push(Partial {
+                    message: f.message,
+                    total: f.total,
+                    count: f.count,
+                    parts: BTreeMap::new(),
+                    missing,
+                    received: 0,
+                    started: now,
+                });
                 self.partial.len() - 1
             }
         };
         let p = &mut self.partial[at];
-        if p.total != f.total || p.parts.len() != f.count as usize {
+        if p.total != f.total || p.count != f.count {
             self.partial.remove(at);
             return Err(WireError::Invalid("fragment disagrees with its message"));
         }
-        let Some(slot) = p.parts.get_mut(f.index as usize) else {
-            return Err(WireError::Invalid("fragment index"));
-        };
-        if slot.is_some() {
+        if p.parts.contains_key(&f.index) {
             return Ok(None);
         }
-        p.received += f.data.len();
-        if p.received > p.total as usize {
+        let remaining_after = p.missing.saturating_sub(1);
+        let Some(new_received) = p.received.checked_add(f.data.len()) else {
+            self.partial.remove(at);
+            return Err(WireError::Invalid("fragments exceed the message"));
+        };
+        if new_received.checked_add(remaining_after).is_none_or(|min_total| min_total > p.total as usize) {
             self.partial.remove(at);
             return Err(WireError::Invalid("fragments exceed the message"));
         }
-        *slot = Some(f.data);
-        p.missing -= 1;
+        p.received = new_received;
+        p.parts.insert(f.index, f.data);
+        p.missing = remaining_after;
         if p.missing > 0 {
             return Ok(None);
         }
@@ -140,6 +163,10 @@ impl Reassembler {
         if p.received != p.total as usize {
             return Err(WireError::Invalid("fragments are shorter than the message"));
         }
-        Ok(Some(p.parts.into_iter().flatten().flatten().collect()))
+        let mut out = Vec::with_capacity(p.total as usize);
+        for part in p.parts.into_values() {
+            out.extend_from_slice(&part);
+        }
+        Ok(Some(out))
     }
 }
