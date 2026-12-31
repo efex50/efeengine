@@ -1,0 +1,81 @@
+# M4A1-S Tactical Carbine — Sculta-Pipe (meters, +Y = barrel forward -> glTF -Z forward)
+smooth(35)
+
+# Upper & lower AR-15 receiver
+receiver = extrude2d(fillet2d([
+    (-0.075, -0.044, 0.005), (0.36, -0.044, 0.005),
+    (0.36, 0.048, 0.005), (-0.075, 0.048, 0.005)
+], segs=4), -0.027, 0.027, plane="yz")
+    | mat("m4_body", color=(0.16, 0.17, 0.19), metallic=0.68, roughness=0.40)
+
+# Ejection port & dust cover flap + forward assist
+port_detail = box(0.010, 0.095, 0.022) | move(0.027, 0.17, 0.016)
+    | add(cyl(0.009, 0.032, segs=12, axis=y) | rot(0, 0, -28) | move(0.030, 0.01, 0.010))
+    | mat("chrome_steel", color=(0.56, 0.59, 0.64), metallic=0.86, roughness=0.26)
+
+# Buffer tube + collapsible SOPMOD tactical buttstock
+buffer_tube = cyl(0.020, 0.22, segs=16, axis=y) | move(0, -0.18, 0.014)
+    | mat("m4_body", color=(0.15, 0.16, 0.18), metallic=0.72, roughness=0.38)
+
+stock = extrude2d(fillet2d([
+    (-0.33, -0.078, 0.010), (-0.14, -0.025, 0.008),
+    (-0.14, 0.040, 0.008), (-0.33, 0.042, 0.010)
+], segs=4), -0.028, 0.028, plane="yz")
+    | mat("polymer_dark", color=(0.12, 0.13, 0.14), metallic=0.08, roughness=0.64)
+
+# Ergonomic A2 pistol grip & trigger guard
+grip = extrude2d(fillet2d([
+    (-0.040, -0.148, 0.008), (0.012, -0.142, 0.008),
+    (0.042, -0.042, 0.005), (-0.012, -0.042, 0.005)
+], segs=4), -0.018, 0.018, plane="yz")
+    | mat("polymer_dark", color=(0.13, 0.14, 0.15), metallic=0.08, roughness=0.68)
+
+trigger_guard = extrude2d([
+    (0.032, -0.044), (0.12, -0.044), (0.12, -0.084), (0.032, -0.084)
+], -0.008, 0.008, holes=[[(0.044, -0.050), (0.108, -0.050), (0.108, -0.076), (0.044, -0.076)]], plane="yz")
+    | mat("m4_body", color=(0.15, 0.16, 0.18), metallic=0.70, roughness=0.42)
+
+trigger = extrude2d([(0.068, -0.044), (0.078, -0.044), (0.064, -0.072), (0.056, -0.070)], -0.004, 0.004, plane="yz")
+    | mat("chrome_steel", color=(0.55, 0.57, 0.60), metallic=0.85, roughness=0.28)
+
+charging_latch = box(0.044, 0.014, 0.014) | move(0, -0.082, 0.040)
+    | mat("m4_body", color=(0.18, 0.19, 0.21), metallic=0.78, roughness=0.35)
+
+# Iconic M4A1 Carry Handle with hollow sight arch & rear aperture
+carry_handle = extrude2d([
+    (-0.045, 0.046), (0.31, 0.046), (0.31, 0.098), (-0.045, 0.098)
+], -0.016, 0.016, holes=[[(0.025, 0.052), (0.245, 0.052), (0.245, 0.080), (0.025, 0.080)]], plane="yz")
+    | mat("m4_body", color=(0.16, 0.17, 0.19), metallic=0.68, roughness=0.40)
+
+# Ribbed M4 RIS handguard with delta ring & cooling rings
+delta_ring = cone(0.034, 0.028, 0.035, segs=18) | rot(-90, 0, 0) | move(0, 0.375, 0.012)
+    | mat("m4_body", color=(0.14, 0.15, 0.17), metallic=0.75, roughness=0.38)
+
+handguard = cyl(0.031, 0.25, segs=18, axis=y) | move(0, 0.51, 0.012)
+    | add([cyl(0.034, 0.010, segs=18, axis=y) | move(0, 0.405 + i * 0.026, 0.012) for i in range(9)])
+    | mat("polymer_dark", color=(0.14, 0.15, 0.16), metallic=0.10, roughness=0.62)
+
+# Exposed heavy steel barrel + iconic Front A-Frame Triangle Sight
+barrel = cyl(0.014, 0.18, segs=16, axis=y) | move(0, 0.69, 0.012)
+    | mat("chrome_steel", color=(0.36, 0.38, 0.42), metallic=0.85, roughness=0.32)
+
+front_sight = extrude2d([
+    (0.64, 0.008), (0.71, 0.008), (0.688, 0.092), (0.662, 0.092)
+], -0.011, 0.011, holes=[[(0.658, 0.028), (0.692, 0.028), (0.678, 0.068), (0.672, 0.068)]], plane="yz")
+    | mat("m4_body", color=(0.14, 0.15, 0.17), metallic=0.76, roughness=0.38)
+
+sight_dot = box(0.005, 0.006, 0.007) | move(0, 0.675, 0.090)
+    | mat("tritium_sight", color=(0.24, 0.98, 0.35), emissive=(0.24, 0.98, 0.35), roughness=0.2)
+
+# Threaded tactical Suppressor (M4A1-S silhouette!)
+suppressor = cyl(0.023, 0.28, segs=20, axis=y) | move(0, 0.90, 0.012)
+    | add(cyl(0.026, 0.024, segs=20, axis=y) | move(0, 0.77, 0.012))
+    | cut(cyl(0.008, 0.03, segs=14, axis=y) | move(0, 1.035, 0.012))
+    | mat("suppressor", color=(0.18, 0.19, 0.21), metallic=0.72, roughness=0.36)
+
+# Curved STANAG 5.56mm magazine
+magazine = extrude2d(fillet2d([
+    (0.18, -0.042, 0.004), (0.255, -0.042, 0.004),
+    (0.268, -0.185, 0.006), (0.195, -0.195, 0.006)
+], segs=4), -0.015, 0.015, plane="yz")
+    | mat("mag_steel", color=(0.26, 0.28, 0.31), metallic=0.74, roughness=0.40)

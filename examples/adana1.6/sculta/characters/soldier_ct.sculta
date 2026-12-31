@@ -1,0 +1,61 @@
+# Counter-Terrorist (GIGN / SWAT) Soldier — Sculta-Pipe
+# Meters: soles at z = 0.00, crown at z = 1.80, facing +Y (maps to glTF -Z forward, +Y up!)
+smooth(45)
+
+# Navy tactical ripstop uniform: legs, pelvis, broad athletic torso, combat arms
+uniform = (
+    # Legs (thighs + calves + hip)
+    ellipsoid(0.17, 0.12, 0.11) | move(0, 0, 0.94)
+    | add(capsule(0.088, 0.34) | move(0.105, 0.0, 0.74))
+    | add(capsule(0.088, 0.34) | move(-0.105, 0.0, 0.74))
+    | add(capsule(0.068, 0.34) | move(0.105, -0.01, 0.33))
+    | add(capsule(0.068, 0.34) | move(-0.105, -0.01, 0.33))
+    # Sculpted torso + trapezius collar blend
+    | add(cone(0.155, 0.195, 0.52, segs=18) | scale(1.0, 0.70, 1.0) | move(0, 0.01, 1.22))
+    | add(ellipsoid(0.22, 0.105, 0.075) | move(0, 0.01, 1.44))
+    # Shoulders & arms in ready-rifle stance
+    | add(tube([(0.20, 0.01, 1.44), (0.26, 0.14, 1.22), (0.11, 0.34, 1.32)], r=0.056))
+    | add(tube([(-0.20, 0.01, 1.44), (-0.25, 0.18, 1.25), (-0.06, 0.42, 1.33)], r=0.054))
+) | mat("ct_navy", color=(0.14, 0.21, 0.33), metallic=0.04, roughness=0.82)
+
+# Heavy Kevlar ballistic plate carrier, shoulder armor, utility belt, knee pads, radio, boots, gloves
+kevlar_gear = (
+    # Front/back ballistic plate carrier
+    box(0.36, 0.27, 0.38) | bevel(all, 0.025, segs=2) | move(0, 0.01, 1.28)
+    # Triple front STANAG magazine pouches + admin chest pouch
+    | add([box(0.072, 0.055, 0.14) | bevel(all, 0.008, segs=2) | move(-0.105 + i * 0.105, 0.155, 1.19) for i in range(3)])
+    | add(box(0.15, 0.042, 0.085) | bevel(all, 0.008, segs=2) | move(0, 0.152, 1.36))
+    # Rear tactical pack & comms radio + antenna
+    | add(box(0.24, 0.11, 0.30) | bevel(all, 0.020, segs=2) | move(0, -0.155, 1.28))
+    | add(cyl(0.007, 0.26, segs=8, axis=z) | move(0.09, -0.18, 1.54))
+    # Shoulder armor pauldrons
+    | add(ellipsoid(0.088, 0.095, 0.075) | move(0.215, 0.01, 1.44))
+    | add(ellipsoid(0.088, 0.095, 0.075) | move(-0.215, 0.01, 1.44))
+    # Duty belt + drop-leg holster
+    | add(cyl(0.175, 0.062, segs=18, axis=z) | scale(1.0, 0.74, 1.0) | move(0, 0, 0.99))
+    | add(box(0.065, 0.11, 0.18) | bevel(all, 0.010, segs=2) | move(0.195, 0.01, 0.78))
+    # Hard tactical knee pads
+    | add(ellipsoid(0.062, 0.045, 0.076) | move(0.105, 0.068, 0.52))
+    | add(ellipsoid(0.062, 0.045, 0.076) | move(-0.105, 0.068, 0.52))
+    # Tactical gloves
+    | add(ellipsoid(0.048, 0.056, 0.044) | move(0.11, 0.35, 1.32))
+    | add(ellipsoid(0.048, 0.056, 0.044) | move(-0.06, 0.43, 1.33))
+    # Contoured combat boots with rounded toe caps (soles flush at z = 0.00!)
+    | add(extrude2d(fillet2d([(-0.085, 0.0, 0.008), (0.165, 0.0, 0.012), (0.165, 0.075, 0.025), (0.045, 0.135, 0.012), (-0.085, 0.135, 0.010)], segs=4), -0.054, 0.054, plane="yz") | move(0.105, 0, 0))
+    | add(extrude2d(fillet2d([(-0.085, 0.0, 0.008), (0.165, 0.0, 0.012), (0.165, 0.075, 0.025), (0.045, 0.135, 0.012), (-0.085, 0.135, 0.010)], segs=4), -0.054, 0.054, plane="yz") | move(-0.105, 0, 0))
+) | mat("ct_kevlar", color=(0.13, 0.15, 0.19), metallic=0.14, roughness=0.68)
+
+# Armored neck collar & masked head
+head_base = cyl(0.068, 0.14, segs=14, axis=z) | move(0, 0.02, 1.53)
+    | add(ellipsoid(0.095, 0.108, 0.118) | move(0, 0.025, 1.66))
+    | mat("ct_balaclava", color=(0.18, 0.20, 0.24), metallic=0.04, roughness=0.80)
+
+# Sculpted PASGT / GIGN ballistic helmet with brim & NVG shroud (crown = 1.80m!)
+helmet = ellipsoid(0.122, 0.132, 0.122) | move(0, 0.018, 1.685)
+    | cut(box(0.30, 0.30, 0.14) | move(0, 0.03, 1.58))
+    | add(box(0.050, 0.028, 0.042) | move(0, 0.138, 1.72))
+    | mat("ct_helmet", color=(0.11, 0.16, 0.24), metallic=0.22, roughness=0.48)
+
+# Curved smoked polycarbonate tactical visor
+visor = ellipsoid(0.105, 0.055, 0.048) | move(0, 0.102, 1.672)
+    | mat("ct_visor", color=(0.24, 0.56, 0.86), metallic=0.45, roughness=0.16)

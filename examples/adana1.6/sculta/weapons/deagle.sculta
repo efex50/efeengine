@@ -1,0 +1,48 @@
+# Desert Eagle .50 AE — Sculta-Pipe (meters, +Y = barrel forward -> glTF -Z)
+smooth(35)
+
+# Heavy brushed chrome frame + iconic triangular-ribbed barrel shroud
+barrel_shroud = extrude2d([
+    (-0.014, 0.018), (0.014, 0.018), (0.022, 0.036),
+    (0.018, 0.068), (-0.018, 0.068), (-0.022, 0.036)
+], 0.14, 0.42, plane="xz")
+    | cut(cyl(0.0085, 0.05, segs=14, axis=y) | move(0, 0.405, 0.044))
+    | add(box(0.030, 0.24, 0.008) | move(0, 0.27, 0.070))
+    | mat("deagle_chrome", color=(0.76, 0.78, 0.82), metallic=0.92, roughness=0.20)
+
+# Heavy chrome rear slide with shallow machined side cocking serrations
+slide = extrude2d(fillet2d([
+    (-0.025, 0.016, 0.004), (0.025, 0.016, 0.004),
+    (0.022, 0.068, 0.005), (-0.022, 0.068, 0.005)
+], segs=4), -0.02, 0.16, plane="xz")
+    | cut([box(0.005, 0.004, 0.034) | move(0.023, 0.005 + i * 0.009, 0.044) for i in range(6)])
+    | cut([box(0.005, 0.004, 0.034) | move(-0.023, 0.005 + i * 0.009, 0.044) for i in range(6)])
+    | mat("deagle_chrome", color=(0.74, 0.76, 0.80), metallic=0.92, roughness=0.22)
+
+# Lower dust cover frame + squared trigger guard
+frame = extrude2d(fillet2d([
+    (-0.015, -0.018, 0.004), (0.37, -0.018, 0.004),
+    (0.37, 0.022, 0.003), (-0.015, 0.022, 0.003)
+], segs=4), -0.020, 0.020, plane="yz")
+    | add(extrude2d([(0.055, -0.016), (0.165, -0.016), (0.155, -0.068), (0.055, -0.068)], -0.008, 0.008, holes=[[(0.068, -0.024), (0.148, -0.024), (0.142, -0.058), (0.068, -0.058)]], plane="yz"))
+    | mat("deagle_frame", color=(0.64, 0.66, 0.70), metallic=0.88, roughness=0.26)
+
+# Wrap-around black rubberized combat grip + hammer + trigger
+grip = extrude2d(fillet2d([
+    (-0.055, -0.142, 0.008), (0.024, -0.132, 0.008),
+    (0.068, -0.014, 0.006), (-0.012, -0.014, 0.006)
+], segs=4), -0.022, 0.022, plane="yz")
+    | mat("rubber_grip", color=(0.11, 0.12, 0.13), metallic=0.05, roughness=0.76)
+
+hardware = extrude2d([(0.095, -0.016), (0.108, -0.016), (0.092, -0.052), (0.082, -0.050)], -0.004, 0.004, plane="yz")
+    | add(extrude2d([(-0.020, 0.032), (-0.004, 0.032), (-0.018, 0.062), (-0.032, 0.054)], -0.006, 0.006, plane="yz"))
+    | mat("gunmetal", color=(0.14, 0.15, 0.17), metallic=0.80, roughness=0.36)
+
+# Combat iron sights with glowing tritium front dot
+sights = box(0.010, 0.018, 0.016) | move(-0.013, 0.005, 0.074)
+    | add(box(0.010, 0.018, 0.016) | move(0.013, 0.005, 0.074))
+    | add(box(0.008, 0.022, 0.016) | move(0, 0.40, 0.076))
+    | mat("gunmetal", color=(0.12, 0.13, 0.15), metallic=0.78, roughness=0.38)
+
+sight_dot = box(0.005, 0.006, 0.007) | move(0, 0.40, 0.083)
+    | mat("tritium_sight", color=(0.98, 0.25, 0.10), emissive=(0.98, 0.25, 0.10), roughness=0.2)

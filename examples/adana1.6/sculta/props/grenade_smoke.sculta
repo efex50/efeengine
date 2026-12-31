@@ -1,0 +1,28 @@
+# M18 Tactical Smoke Grenade — Sculta-Pipe (meters)
+smooth(35)
+
+# Cylindrical matte-grey canister with crimped top & bottom rims
+body = cyl(0.036, 0.132, segs=22, axis=z)
+    | add(cyl(0.0385, 0.010, segs=22, axis=z) | move(0, 0, 0.062))
+    | add(cyl(0.0385, 0.010, segs=22, axis=z) | move(0, 0, -0.062))
+    | mat("smoke_grey", color=(0.38, 0.43, 0.40), metallic=0.38, roughness=0.52)
+
+# Green smoke identification stripe + top vent holes
+band = pipe(0.0372, 0.034, 0.024, segs=22) | move(0, 0, 0.015)
+    | mat("smoke_green", color=(0.24, 0.60, 0.30), metallic=0.12, roughness=0.45)
+
+# Fuse, safety lever & pull ring
+fuse = cyl(0.015, 0.028, segs=16, axis=z) | move(0, 0, 0.078)
+    | add(box(0.020, 0.032, 0.020) | move(0, 0.006, 0.092))
+    | mat("gunmetal", color=(0.22, 0.24, 0.26), metallic=0.80, roughness=0.34)
+
+spoon = extrude2d(fillet2d([
+    (-0.012, 0.098, 0.004), (0.038, 0.098, 0.006),
+    (0.050, 0.058, 0.006), (0.050, -0.042, 0.005),
+    (0.042, -0.042, 0.004), (0.042, 0.054, 0.005),
+    (0.030, 0.090, 0.004), (-0.012, 0.090, 0.004)
+], segs=4), -0.009, 0.009, plane="yz")
+    | mat("gunmetal", color=(0.26, 0.28, 0.30), metallic=0.75, roughness=0.38)
+
+pin_ring = torus(0.018, 0.0026, segs=20, rings=10) | rot(90, 0, 0) | move(0, -0.022, 0.088)
+    | mat("chrome_steel", color=(0.78, 0.80, 0.84), metallic=0.92, roughness=0.18)

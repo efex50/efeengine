@@ -19,6 +19,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "366ffbaa4442f4684d91e2cd7c5ea7c4ed8add41959a31447066e279e432b618"
 
 [[package]]
+name = "adana_1_6"
+version = "0.1.0"
+dependencies = [
+ "efeengine-audio",
+ "efeengine-core",
+ "efeengine-multiplayer",
+ "efeengine-physics3d",
+ "efeengine-platform",
+ "efeengine-render3d",
+ "efeengine-shaders",
+ "efeengine-ui",
+ "efeengine-world-ui",
+ "web-sys",
+]
+
+[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

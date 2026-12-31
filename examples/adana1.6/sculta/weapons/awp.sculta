@@ -1,0 +1,59 @@
+# AWP Arctic Warfare Police Sniper Rifle — Sculta-Pipe (meters, +Y = barrel forward -> glTF -Z)
+smooth(35)
+
+# Iconic olive-drab thumbhole polymer chassis + buttstock + cheek rest
+chassis = extrude2d(fillet2d([
+    (-0.34, -0.095, 0.008), (-0.08, -0.095, 0.008),
+    (-0.04, -0.138, 0.008), (0.018, -0.132, 0.008),
+    (0.055, -0.055, 0.006), (0.60, -0.040, 0.006),
+    (0.60, 0.024, 0.006), (-0.34, 0.026, 0.008)
+], segs=4), -0.028, 0.028, holes=[[(-0.23, -0.070), (-0.06, -0.070), (-0.04, -0.012), (-0.23, -0.012)]], plane="yz")
+    | mat("awp_olive", color=(0.26, 0.31, 0.20), metallic=0.06, roughness=0.58)
+
+cheek_rest = box(0.058, 0.14, 0.022) | move(0, -0.22, 0.036)
+    | add(box(0.058, 0.020, 0.122) | move(0, -0.348, -0.035))
+    | mat("polymer_dark", color=(0.12, 0.13, 0.14), metallic=0.08, roughness=0.65)
+
+# Heavy steel receiver action & bolt handle
+action = box(0.044, 0.36, 0.040) | move(0, 0.22, 0.030)
+    | mat("gunmetal", color=(0.14, 0.15, 0.17), metallic=0.78, roughness=0.35)
+
+bolt = cyl(0.008, 0.055, segs=12, axis=x) | move(0.042, 0.10, 0.028)
+    | add(sphere(0.014, segs=14) | move(0.074, 0.10, 0.022))
+    | mat("chrome_steel", color=(0.74, 0.76, 0.80), metallic=0.92, roughness=0.18)
+
+# Long heavy free-floating sniper barrel + dual-baffle muzzle brake
+barrel = cyl(0.017, 0.74, segs=18, axis=y) | move(0, 0.74, 0.032)
+    | mat("gunmetal", color=(0.15, 0.16, 0.18), metallic=0.82, roughness=0.32)
+
+muzzle_brake = box(0.048, 0.085, 0.036) | move(0, 1.14, 0.032)
+    | cut(box(0.06, 0.018, 0.022) | move(0, 1.125, 0.032))
+    | cut(box(0.06, 0.018, 0.022) | move(0, 1.158, 0.032))
+    | cut(cyl(0.009, 0.095, segs=12, axis=y) | move(0, 1.14, 0.032))
+    | mat("gunmetal", color=(0.13, 0.14, 0.16), metallic=0.80, roughness=0.36)
+
+# Scope rail, dual rings, telescopic optic body, objective & ocular bells, adjustment turrets
+scope_mounts = box(0.032, 0.28, 0.012) | move(0, 0.28, 0.054)
+    | add(box(0.036, 0.026, 0.056) | move(0, 0.18, 0.082))
+    | add(box(0.036, 0.026, 0.056) | move(0, 0.39, 0.082))
+    | mat("gunmetal", color=(0.12, 0.13, 0.15), metallic=0.78, roughness=0.38)
+
+scope = cyl(0.022, 0.34, segs=20, axis=y) | move(0, 0.28, 0.108)
+    | add(cone(0.022, 0.034, 0.065, segs=20) | rot(-90, 0, 0) | move(0, 0.48, 0.108))
+    | add(cyl(0.034, 0.11, segs=20, axis=y) | move(0, 0.565, 0.108))
+    | add(cyl(0.027, 0.09, segs=20, axis=y) | move(0, 0.08, 0.108))
+    | add(cyl(0.011, 0.024, segs=12, axis=z) | move(0, 0.285, 0.138))
+    | add(cyl(0.011, 0.024, segs=12, axis=x) | move(0.028, 0.285, 0.108))
+    | mat("scope_matte", color=(0.10, 0.11, 0.12), metallic=0.62, roughness=0.34)
+
+scope_lens = cyl(0.028, 0.008, segs=18, axis=y) | move(0, 0.618, 0.108)
+    | add(cyl(0.021, 0.008, segs=18, axis=y) | move(0, 0.036, 0.108))
+    | mat("optic_glass", color=(0.12, 0.36, 0.58), metallic=0.15, roughness=0.08)
+
+# Box magazine & folded front bipod legs
+magazine = box(0.036, 0.095, 0.088) | move(0, 0.22, -0.075)
+    | mat("gunmetal", color=(0.14, 0.15, 0.17), metallic=0.74, roughness=0.44)
+
+bipod = cyl(0.008, 0.20, segs=10, axis=y) | move(-0.028, 0.49, -0.044)
+    | add(cyl(0.008, 0.20, segs=10, axis=y) | move(0.028, 0.49, -0.044))
+    | mat("gunmetal", color=(0.16, 0.17, 0.19), metallic=0.76, roughness=0.40)

@@ -1,0 +1,14 @@
+# Industrial / Tunnel Hanging Pendant Lamp — Sculta-Pipe (meters, ceiling mount at z=0, hangs down to -0.65m)
+smooth(40)
+
+fixture = (
+    cyl(0.09, 0.04, segs=16, axis=z) | move(0, 0, -0.02)
+    | add(cyl(0.018, 0.38, segs=10, axis=z) | move(0, 0, -0.21))
+    | add(revolve([
+        (0.055, -0.36), (0.085, -0.40), (0.34, -0.52),
+        (0.36, -0.56), (0.34, -0.56), (0.06, -0.42), (0.055, -0.36)
+    ], segs=22))
+) | mat("lamp_shade", color=(0.18, 0.20, 0.22), metallic=0.72, roughness=0.38)
+
+bulb = sphere(0.11, segs=16) | move(0, 0, -0.53)
+    | mat("lamp_bulb", color=(1.0, 0.92, 0.68), emissive=(1.0, 0.92, 0.68), roughness=0.15)

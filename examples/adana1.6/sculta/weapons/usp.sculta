@@ -1,0 +1,40 @@
+# USP .45 Tactical — Sculta-Pipe (meters, +Y = barrel forward -> glTF -Z)
+smooth(35)
+
+# Matte blackened steel slide with shallow side serrations
+slide = extrude2d(fillet2d([
+    (-0.020, 0.014, 0.003), (0.020, 0.014, 0.003),
+    (0.018, 0.058, 0.004), (-0.018, 0.058, 0.004)
+], segs=4), -0.02, 0.29, plane="xz")
+    | cut([box(0.005, 0.004, 0.028) | move(0.019, 0.005 + i * 0.008, 0.036) for i in range(6)])
+    | cut([box(0.005, 0.004, 0.028) | move(-0.019, 0.005 + i * 0.008, 0.036) for i in range(6)])
+    | mat("gunmetal", color=(0.16, 0.17, 0.19), metallic=0.78, roughness=0.36)
+
+trigger = extrude2d([(0.082, -0.012), (0.094, -0.012), (0.080, -0.044), (0.070, -0.042)], -0.004, 0.004, plane="yz")
+    | mat("gunmetal", color=(0.14, 0.15, 0.17), metallic=0.78, roughness=0.36)
+
+# Polymer frame, underbarrel accessory rail, grip & trigger guard
+frame = extrude2d(fillet2d([
+    (-0.048, -0.132, 0.008), (0.018, -0.126, 0.008),
+    (0.056, -0.012, 0.005), (0.285, -0.012, 0.004),
+    (0.285, 0.018, 0.003), (-0.016, 0.018, 0.003)
+], segs=4), -0.018, 0.018, plane="yz")
+    | add(extrude2d([(0.045, -0.012), (0.140, -0.012), (0.135, -0.058), (0.045, -0.058)], -0.007, 0.007, holes=[[(0.056, -0.018), (0.126, -0.018), (0.122, -0.048), (0.056, -0.048)]], plane="yz"))
+    | mat("polymer_dark", color=(0.12, 0.13, 0.14), metallic=0.08, roughness=0.66)
+
+# Exposed threaded barrel & iconic USP-S Tactical Suppressor
+barrel = cyl(0.011, 0.045, segs=14, axis=y) | move(0, 0.30, 0.038)
+    | mat("chrome_steel", color=(0.56, 0.58, 0.62), metallic=0.88, roughness=0.25)
+
+suppressor = cyl(0.019, 0.21, segs=18, axis=y) | move(0, 0.425, 0.038)
+    | cut(cyl(0.007, 0.025, segs=12, axis=y) | move(0, 0.525, 0.038))
+    | mat("suppressor", color=(0.14, 0.15, 0.17), metallic=0.70, roughness=0.40)
+
+# Raised suppressor-height tritium sights
+sights = box(0.009, 0.014, 0.015) | move(-0.011, 0.002, 0.064)
+    | add(box(0.009, 0.014, 0.015) | move(0.011, 0.002, 0.064))
+    | add(box(0.006, 0.016, 0.015) | move(0, 0.275, 0.064))
+    | mat("gunmetal", color=(0.12, 0.13, 0.15), metallic=0.76, roughness=0.40)
+
+sight_dot = box(0.004, 0.005, 0.006) | move(0, 0.275, 0.070)
+    | mat("tritium_sight", color=(0.24, 0.98, 0.35), emissive=(0.24, 0.98, 0.35), roughness=0.2)

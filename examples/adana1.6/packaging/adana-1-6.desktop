@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Adana 1.6
+Comment=Classic Counter-Strike 1.6 inspired 3D tactical FPS (Offline Bots + Multiplayer)
+Exec=adana-1-6
+Icon=adana-1-6
+Categories=Game;ActionGame;Shooter;
+Terminal=false
+Keywords=cs;fps;shooter;tactical;dust2;assault;

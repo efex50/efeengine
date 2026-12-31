@@ -1,0 +1,2 @@
+// Start scene marker for project metadata. Maps are built in code (src/map/).
+Scene(format: 1, name: "start")

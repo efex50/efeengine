@@ -1,0 +1,89 @@
+# cs_assault — Sculpted Architectural Landmarks & Non-Colliding Detail Overlay — Sculta-Pipe
+# Zero overlap/z-fighting with playable collision walls/floors in assault.rs!
+# Contains: industrial skyline factories, tapered twin smokestacks, cylindrical timber Water Tower,
+# pitched sawtooth roof skylight, cylindrical HVAC exhaust ducts, exterior I-beam buttresses,
+# interior overhead steel roof trusses, hazard-yellow gate frames & open roof vent collar,
+# recessed factory windows, streetlamp pole, and overhead power lines.
+smooth(35)
+
+def eb(x0, y0, z0, x1, y1, z1) = box(x1 - x0, z1 - z0, y1 - y0) | move((x0 + x1) / 2, -(z0 + z1) / 2, (y0 + y1) / 2)
+
+# 1. Structural Steel I-Beams, Ceiling Trusses, Skylight Frame, Bridge Fascia, Water Tower Stilts & Cone Roof
+steel_work = (
+    # Perimeter coping ledges
+    eb(-30.25, 10.75, -28.45, 30.25, 11.35, -27.45)
+    | add(eb(-30.25, 10.75, 29.45, 30.25, 11.35, 30.45))
+    | add(eb(-30.45, 10.75, -28, -29.45, 11.35, 30))
+    | add(eb(29.45, 10.75, -28, 30.45, 11.35, 30))
+    # Bridge girder fascia & top rail
+    | add(eb(-21.15, 3.3, -20, -20.75, 4.25, 22))
+    | add(eb(-21.38, 5.26, -19, -21.02, 5.48, 19))
+    # Warehouse exterior vertical I-beam ribs & roof parapet coping
+    | add([eb(x - 0.28, 0, 4.22, x + 0.28, 6.25, 4.62) for x in [-13.8, -9.5, 5.5, 10.5, 21.8]])
+    | add([eb(-14.42, 0, z - 0.25, -14.02, 5.8, z + 0.25) for z in [-22, -11, -3]])
+    | add(eb(-14.15, 6.42, 3.5, 22.15, 6.68, 4.3))
+    # Interior overhead steel roof trusses
+    | add([eb(-12.75, 4.62, z, 20.75, 4.98, z + 0.36) for z in [-19, -13, -7, -1]])
+    # Pitched industrial sawtooth skylight monitor on Warehouse Roof
+    | add(extrude2d([(-10, 5.42), (-2, 5.42), (-2, 6.22), (-6, 7.12), (-10, 6.22)], 11.0, 14.0, plane="xz"))
+    # Overhead power lines + tall curved streetlamp pole
+    | add([eb(-29.5, 8.6, z, -14, 8.68, z + 0.08) for z in [-14, -4, 8]])
+    | add(cyl(0.14, 7.8, segs=12, axis=z) | move(-16.35, -14.15, 3.9))
+    | add(cyl(0.10, 3.0, segs=10, axis=x) | move(-14.9, -14.15, 7.7))
+    # Grounded Water Tower steel support legs + cross collars + conical roof
+    | add([cyl(0.28, 20.6, segs=12, axis=z) | move(lx, -lz, 10.3) for (lx, lz) in [(16, -38), (21, -38), (16, -43), (21, -43)]])
+    | add(box(5.6, 5.6, 0.35) | move(18.5, 40.5, 11.0))
+    | add(box(5.6, 5.6, 0.35) | move(18.5, 40.5, 19.8))
+    | add(cone(3.9, 0.2, 2.6, segs=24) | move(18.5, 40.5, 26.8))
+) | group("assault_arch/steel") | mat("steel_beam", color=(0.17, 0.19, 0.22), metallic=0.72, roughness=0.40)
+
+# 2. Cylindrical Timber-Stave Water Tower Tank
+water_tower_tank = cyl(3.45, 5.2, segs=24, axis=z) | move(18.5, 40.5, 22.9)
+    | group("assault_arch/skyline") | mat("tower_wood", color=(0.48, 0.34, 0.20), metallic=0.04, roughness=0.84)
+
+# 3. Industrial City Skyline Factories (outside compound perimeter)
+skyline_brick = (
+    eb(-28, 0, -48, -4, 17, -31)
+    | add(eb(32, 0, 14, 48, 14, 30))
+    | add(eb(-48, 0, -20, -32, 18, 12))
+) | group("assault_arch/skyline") | mat("skyline_brick", color=(0.46, 0.23, 0.18), metallic=0.04, roughness=0.88)
+
+skyline_metal = eb(32, 0, -22, 46, 16, 8)
+    | group("assault_arch/skyline") | mat("skyline_metal", color=(0.33, 0.38, 0.43), metallic=0.45, roughness=0.56)
+
+# 4. True Tapered Cylindrical Smokestacks + Red Aviation Warning Stripes
+smokestacks = (
+    cone(1.65, 1.05, 13.0, segs=22) | move(-22.75, 40.75, 23.0)
+    | add(cone(1.55, 0.98, 11.5, segs=22) | move(-12.75, 40.75, 22.2))
+) | group("assault_arch/skyline") | mat("smokestack", color=(0.34, 0.36, 0.38), metallic=0.10, roughness=0.86)
+
+stack_bands = (
+    pipe(1.30, 1.18, 1.4, segs=22) | move(-22.75, 40.75, 26.8)
+    | add(pipe(1.22, 1.10, 1.4, segs=22) | move(-12.75, 40.75, 25.0))
+) | group("assault_arch/skyline") | mat("hazard_red", color=(0.78, 0.18, 0.14), metallic=0.22, roughness=0.52)
+
+# 5. Cylindrical Roof HVAC Exhaust Ducts
+hvac_ducts = (
+    cyl(0.42, 8.6, segs=18, axis=x) | move(-0.2, 4.3, 6.15)
+    | add(cyl(0.38, 5.6, segs=18, axis=x) | move(10.3, 16.3, 6.12))
+) | group("assault_arch/ducts") | mat("vent_galvanized", color=(0.56, 0.60, 0.64), metallic=0.60, roughness=0.42)
+
+# 6. Hazard-Yellow Gate Frames, Open Roof Vent Collar, Loft Rail & Barrier Caps
+hazard_yellow = (
+    eb(-6.35, 0, 2.88, -5.95, 4.02, 4.38)
+    | add(eb(1.95, 0, 2.88, 2.35, 4.02, 4.38))
+    | add(eb(-6.35, 3.78, 2.88, 2.35, 4.18, 4.38))
+    | add(eb(13.78, 3.18, 2.92, 17.72, 3.48, 4.32))
+    | add(eb(3.5, 6.62, -14.5, 7.7, 6.86, -10.3) | cut(eb(4.0, 6.5, -14.0, 7.2, 6.95, -10.8)))
+    | add(eb(0, 3.66, -14.48, 7, 3.84, -13.92))
+    | add(eb(-14.02, 1.15, 14.95, -8.48, 1.24, 16.05))
+    | add(eb(6.98, 1.15, 10.95, 13.02, 1.24, 12.05))
+) | group("assault_arch/hazard") | mat("hazard_yellow", color=(0.88, 0.64, 0.12), metallic=0.18, roughness=0.48)
+
+# 7. Recessed Dark Industrial Factory Windows on Red-Brick Perimeter Walls
+factory_windows = (
+    [eb(29.85, 6.2, z - 1.6, 30.15, 8.4, z + 1.6) for z in [-20, -8, 6, 18]]
+    + [eb(-30.15, 7.0, z - 1.6, -29.85, 9.0, z + 1.6) for z in [-20, -8, 6, 18]]
+    + [eb(x - 1.7, 6.8, -28.15, x + 1.7, 8.8, -27.85) for x in [-18, -4, 10, 22]]
+    + [eb(x - 1.7, 6.5, 29.85, x + 1.7, 8.5, 30.15) for x in [-18, -4, 10, 22]]
+) | group("assault_arch/windows") | mat("window_dark", color=(0.06, 0.08, 0.11), metallic=0.25, roughness=0.20)

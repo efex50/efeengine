@@ -1,0 +1,51 @@
+# Terrorist (Phoenix Connexion / Leet Crew) Soldier — Sculta-Pipe
+# Meters: soles at z = 0.00, crown at z = 1.80, facing +Y (maps to glTF -Z forward, +Y up!)
+smooth(45)
+
+# Desert-olive combat fatigues & rolled-sleeve jacket
+uniform = (
+    ellipsoid(0.165, 0.115, 0.105) | move(0, 0, 0.94)
+    | add(capsule(0.086, 0.34) | move(0.105, 0.0, 0.74))
+    | add(capsule(0.086, 0.34) | move(-0.105, 0.0, 0.74))
+    | add(capsule(0.068, 0.34) | move(0.105, -0.01, 0.33))
+    | add(capsule(0.068, 0.34) | move(-0.105, -0.01, 0.33))
+    | add(cone(0.150, 0.185, 0.52, segs=18) | scale(1.0, 0.68, 1.0) | move(0, 0.01, 1.22))
+    | add(ellipsoid(0.21, 0.10, 0.072) | move(0, 0.01, 1.44))
+    # Upper sleeves (rolled up at elbows!)
+    | add(tube([(0.195, 0.01, 1.44), (0.255, 0.14, 1.22)], r=0.056))
+    | add(tube([(-0.195, 0.01, 1.44), (-0.245, 0.18, 1.25)], r=0.055))
+) | mat("t_fatigues", color=(0.42, 0.38, 0.26), metallic=0.03, roughness=0.86)
+
+# Sun-tanned bare forearms, neck & exposed eye strip
+skin = (
+    tube([(0.255, 0.14, 1.22), (0.11, 0.34, 1.32)], r=0.044)
+    | add(tube([(-0.245, 0.18, 1.25), (-0.06, 0.42, 1.33)], r=0.043))
+    | add(cyl(0.054, 0.12, segs=14, axis=z) | move(0, 0.02, 1.53))
+    | add(ellipsoid(0.072, 0.040, 0.032) | move(0, 0.102, 1.678))
+) | mat("t_skin", color=(0.74, 0.55, 0.42), metallic=0.0, roughness=0.72)
+
+# Tactical chest rig, AK mag pouches, belt, dark knit balaclava, gloves & desert combat boots
+gear = (
+    # Lighter chest rig & shoulder straps
+    box(0.32, 0.24, 0.28) | bevel(all, 0.020, segs=2) | move(0, 0.015, 1.24)
+    | add([box(0.066, 0.052, 0.15) | bevel(all, 0.008, segs=2) | move(-0.092 + i * 0.092, 0.142, 1.18) for i in range(3)])
+    | add(box(0.058, 0.21, 0.14) | move(-0.115, 0.015, 1.42))
+    | add(box(0.058, 0.21, 0.14) | move(0.115, 0.015, 1.42))
+    # Duty belt
+    | add(cyl(0.170, 0.058, segs=18, axis=z) | scale(1.0, 0.72, 1.0) | move(0, 0, 0.99))
+    # Dark balaclava skull (crown = 1.795m)
+    | add(ellipsoid(0.098, 0.112, 0.125) | move(0, 0.022, 1.670))
+    # Fingerless tactical gloves
+    | add(ellipsoid(0.046, 0.054, 0.042) | move(0.11, 0.35, 1.32))
+    | add(ellipsoid(0.046, 0.054, 0.042) | move(-0.06, 0.43, 1.33))
+    # Contoured desert boots (soles flush at z = 0.00!)
+    | add(extrude2d(fillet2d([(-0.085, 0.0, 0.008), (0.160, 0.0, 0.012), (0.160, 0.072, 0.024), (0.042, 0.130, 0.012), (-0.085, 0.130, 0.010)], segs=4), -0.052, 0.052, plane="yz") | move(0.105, 0, 0))
+    | add(extrude2d(fillet2d([(-0.085, 0.0, 0.008), (0.160, 0.0, 0.012), (0.160, 0.072, 0.024), (0.042, 0.130, 0.012), (-0.085, 0.130, 0.010)], segs=4), -0.052, 0.052, plane="yz") | move(-0.105, 0, 0))
+) | mat("t_gear", color=(0.20, 0.18, 0.15), metallic=0.08, roughness=0.78)
+
+# Iconic Terrorist burnt-orange headband & twin amber tactical goggles!
+accent = (
+    pipe(0.108, 0.092, 0.044, segs=20) | scale(1.0, 1.12, 1.0) | move(0, 0.022, 1.725)
+    | add(ellipsoid(0.034, 0.024, 0.025) | move(-0.038, 0.122, 1.686))
+    | add(ellipsoid(0.034, 0.024, 0.025) | move(0.038, 0.122, 1.686))
+) | mat("t_accent", color=(0.88, 0.34, 0.12), metallic=0.22, roughness=0.30)

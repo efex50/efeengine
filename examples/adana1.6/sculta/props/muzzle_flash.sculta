@@ -1,0 +1,15 @@
+# Sculpted Radial Starburst Muzzle Flash — Sculta-Pipe (meters, +Y = barrel forward)
+smooth(45)
+
+# Hot white-gold inner core + 4 cardinal spikes in XZ plane
+core = ellipsoid(0.036, 0.090, 0.036) | move(0, 0.04, 0)
+    | add(cone(0.020, 0.002, 0.14, segs=10) | move(0, 0, 0.06))
+    | add(cone(0.020, 0.002, 0.14, segs=10) | rot(180, 0, 0) | move(0, 0, -0.06))
+    | add(cone(0.020, 0.002, 0.14, segs=10) | rot(0, 90, 0) | move(0.06, 0, 0))
+    | add(cone(0.020, 0.002, 0.14, segs=10) | rot(0, -90, 0) | move(-0.06, 0, 0))
+    | mat("flash_core", color=(1.0, 0.96, 0.72), emissive=(1.0, 0.96, 0.72), roughness=0.1)
+
+# Forward fiery plasma plume + 6 radial spikes fanning out around the barrel (+Y) axis!
+outer_fins = cone(0.036, 0.002, 0.25, segs=12) | rot(-90, 0, 0) | move(0, 0.15, 0)
+    | add([cone(0.018, 0.002, 0.19, segs=8) | move(0, 0, 0.085) | rot(-18, i * 60 + 30, 0) for i in range(6)])
+    | mat("flash_outer", color=(1.0, 0.52, 0.08), emissive=(1.0, 0.52, 0.08), roughness=0.2)

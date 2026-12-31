@@ -1,0 +1,23 @@
+# Military Framed Wooden Supply Crate — Sculta-Pipe (meters, 1.8m x 1.8m x 1.8m, z=0 ground)
+smooth(20)
+
+# Recessed inner timber core
+inner = box(1.66, 1.66, 1.66) | move(0, 0, 0.90)
+    | mat("crate_plank", color=(0.56, 0.40, 0.22), metallic=0.0, roughness=0.86)
+
+# Raised outer timber frame beams + diagonal cross braces on all 4 sides
+_b = 0.16
+frame = (
+    # 4 vertical corner posts
+    [box(_b, _b, 1.80) | move(sx * 0.82, sy * 0.82, 0.90) for sx in [-1, 1] for sy in [-1, 1]]
+    # 8 horizontal perimeter rails (top & bottom)
+    + [box(1.80, _b, _b) | move(0, sy * 0.82, z) for sy in [-1, 1] for z in [0.08, 1.72]]
+    + [box(_b, 1.80, _b) | move(sx * 0.82, 0, z) for sx in [-1, 1] for z in [0.08, 1.72]]
+    # Diagonal structural braces on front/back/left/right
+    + [box(1.92, 0.08, 0.13) | rot(0, 45, 0) | move(0, sy * 0.86, 0.90) for sy in [-1, 1]]
+    + [box(0.08, 1.92, 0.13) | rot(45, 0, 0) | move(sx * 0.86, 0, 0.90) for sx in [-1, 1]]
+) | mat("crate_frame", color=(0.48, 0.33, 0.17), metallic=0.0, roughness=0.84)
+
+# Stamped black steel corner reinforcements
+brackets = [box(0.24, 0.24, 0.24) | move(sx * 0.80, sy * 0.80, z) for sx in [-1, 1] for sy in [-1, 1] for z in [0.11, 1.69]]
+    | mat("steel_corner", color=(0.18, 0.19, 0.21), metallic=0.72, roughness=0.45)

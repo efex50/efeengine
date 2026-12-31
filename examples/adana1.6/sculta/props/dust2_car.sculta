@@ -1,0 +1,48 @@
+# Classic de_dust2 Sedan Car — Sculta-Pipe (meters, rests at z=0, faces +Y, ~2.0m x 4.2m x 1.65m)
+smooth(35)
+
+# Sculpted 90s sedan body profile (side silhouette in YZ, extruded across width)
+body = extrude2d(fillet2d([
+    (-2.05, 0.34, 0.08), (2.05, 0.34, 0.08),
+    (2.05, 0.88, 0.12), (1.10, 1.02, 0.10),
+    (0.55, 1.56, 0.14), (-0.95, 1.56, 0.14),
+    (-1.42, 1.04, 0.10), (-2.05, 0.98, 0.10)
+], segs=4), -0.96, 0.96, plane="yz")
+    # Cut wheel arches cleanly
+    | cut(cyl(0.42, 2.20, segs=18, axis=x) | move(0, 1.25, 0.36))
+    | cut(cyl(0.42, 2.20, segs=18, axis=x) | move(0, -1.25, 0.36))
+    | mat("car_paint", color=(0.20, 0.38, 0.58), metallic=0.45, roughness=0.38)
+
+# Tinted windshield, rear glass & side cabin windows (flush with A/C pillars!)
+glass = extrude2d([
+    (-1.34, 1.04), (-0.92, 1.50), (0.52, 1.50), (1.04, 1.04)
+], -0.985, 0.985, plane="yz")
+    | cut(box(2.10, 0.14, 0.55) | move(0, -0.22, 1.28))
+    | add(box(1.66, 0.06, 0.68) | rot(45, 0, 0) | move(0, 0.82, 1.28))
+    | add(box(1.66, 0.06, 0.62) | rot(-42, 0, 0) | move(0, -1.18, 1.28))
+    | mat("car_glass", color=(0.08, 0.11, 0.15), metallic=0.25, roughness=0.14)
+
+# Heavy black front & rear bumpers, radiator grille, side mirrors
+trim = box(1.98, 0.22, 0.24) | bevel(all, 0.03, segs=2) | move(0, 2.04, 0.44)
+    | add(box(1.98, 0.22, 0.24) | bevel(all, 0.03, segs=2) | move(0, -2.04, 0.44))
+    | add(box(1.05, 0.08, 0.22) | move(0, 2.04, 0.72))
+    | add(box(0.20, 0.12, 0.12) | move(1.04, 0.76, 1.08))
+    | add(box(0.20, 0.12, 0.12) | move(-1.04, 0.76, 1.08))
+    | mat("car_trim", color=(0.12, 0.13, 0.14), metallic=0.25, roughness=0.65)
+
+# Headlights & crimson taillights
+headlights = box(0.32, 0.08, 0.18) | move(-0.72, 2.03, 0.74)
+    | add(box(0.32, 0.08, 0.18) | move(0.72, 2.03, 0.74))
+    | mat("headlight", color=(0.94, 0.92, 0.80), metallic=0.1, roughness=0.15)
+
+taillights = box(0.36, 0.08, 0.18) | move(-0.70, -2.03, 0.80)
+    | add(box(0.36, 0.08, 0.18) | move(0.70, -2.03, 0.80))
+    | mat("taillight", color=(0.78, 0.12, 0.10), metallic=0.1, roughness=0.22)
+
+# 4 rubber tires + steel wheel hubs (resting flush on z = 0.00!)
+_wheel_pos = [(-0.88, 1.25, 0.36), (0.88, 1.25, 0.36), (-0.88, -1.25, 0.36), (0.88, -1.25, 0.36)]
+tires = [cyl(0.36, 0.24, segs=20, axis=x) | move(wx, wy, wz) for (wx, wy, wz) in _wheel_pos]
+    | mat("tire_rubber", color=(0.10, 0.10, 0.11), metallic=0.04, roughness=0.88)
+
+hubs = [cyl(0.20, 0.26, segs=14, axis=x) | move(wx, wy, wz) for (wx, wy, wz) in _wheel_pos]
+    | mat("wheel_rim", color=(0.62, 0.64, 0.68), metallic=0.84, roughness=0.28)

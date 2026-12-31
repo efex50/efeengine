@@ -1,0 +1,34 @@
+# M84 Stun Flashbang Grenade — Sculta-Pipe (meters)
+smooth(35)
+
+# Vented silver aluminum canister with recessed dark flash ports cut cleanly into the shell!
+body = cyl(0.034, 0.118, segs=20, axis=z)
+    | add(cyl(0.038, 0.016, segs=20, axis=z) | move(0, 0, 0.055))
+    | add(cyl(0.038, 0.016, segs=20, axis=z) | move(0, 0, -0.055))
+    | cut([cyl(0.0065, 0.010, segs=10, axis=y) | move(0, 0.034, 0.025) | rot(0, 0, i * 60) for i in range(6)])
+    | cut([cyl(0.0065, 0.010, segs=10, axis=y) | move(0, 0.034, -0.025) | rot(0, 0, i * 60 + 30) for i in range(6)])
+    | mat("flash_alu", color=(0.72, 0.75, 0.79), metallic=0.86, roughness=0.26)
+
+# Inner dark core visible through recessed vent ports
+inner_core = cyl(0.030, 0.088, segs=16, axis=z)
+    | mat("vent_dark", color=(0.08, 0.09, 0.10), metallic=0.50, roughness=0.55)
+
+# Blue tactical stun band
+band = pipe(0.0352, 0.032, 0.016, segs=20)
+    | mat("flash_blue", color=(0.18, 0.44, 0.84), metallic=0.20, roughness=0.40)
+
+# Top fuse & curved lever spoon + pull ring
+fuse = cyl(0.016, 0.028, segs=16, axis=z) | move(0, 0, 0.074)
+    | add(box(0.020, 0.032, 0.022) | move(0, 0.006, 0.088))
+    | mat("gunmetal", color=(0.24, 0.26, 0.28), metallic=0.80, roughness=0.34)
+
+spoon = extrude2d(fillet2d([
+    (-0.012, 0.094, 0.004), (0.036, 0.094, 0.006),
+    (0.048, 0.056, 0.006), (0.048, -0.036, 0.005),
+    (0.040, -0.036, 0.004), (0.040, 0.052, 0.005),
+    (0.030, 0.086, 0.004), (-0.012, 0.086, 0.004)
+], segs=4), -0.009, 0.009, plane="yz")
+    | mat("gunmetal", color=(0.30, 0.32, 0.36), metallic=0.78, roughness=0.36)
+
+pin_ring = torus(0.018, 0.0026, segs=20, rings=10) | rot(90, 0, 0) | move(0, -0.022, 0.084)
+    | mat("chrome_steel", color=(0.78, 0.80, 0.84), metallic=0.92, roughness=0.18)

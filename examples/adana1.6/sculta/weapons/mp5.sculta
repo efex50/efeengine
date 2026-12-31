@@ -1,0 +1,56 @@
+# MP5 Navy Submachine Gun — Sculta-Pipe (meters, +Y = barrel forward -> glTF -Z)
+smooth(35)
+
+# Stamped upper receiver + cocking tube
+receiver = extrude2d(fillet2d([
+    (-0.12, -0.042, 0.006), (0.36, -0.042, 0.006),
+    (0.36, 0.042, 0.006), (-0.12, 0.042, 0.006)
+], segs=4), -0.026, 0.026, plane="yz")
+    | add(cyl(0.017, 0.42, segs=16, axis=y) | move(0, 0.24, 0.044))
+    | mat("gunmetal", color=(0.15, 0.16, 0.18), metallic=0.74, roughness=0.38)
+
+# Cocking handle on left side
+cocking_handle = cyl(0.007, 0.036, segs=10, axis=x) | move(-0.026, 0.40, 0.044)
+    | mat("polymer_dark", color=(0.11, 0.12, 0.13), metallic=0.10, roughness=0.65)
+
+# Collapsible telescoping wire stock
+stock = cyl(0.008, 0.22, segs=10, axis=y) | move(-0.026, -0.22, 0.008)
+    | add(cyl(0.008, 0.22, segs=10, axis=y) | move(0.026, -0.22, 0.008))
+    | add(extrude2d(fillet2d([(-0.35, -0.068, 0.008), (-0.31, -0.068, 0.006), (-0.31, 0.038, 0.006), (-0.35, 0.038, 0.008)], segs=4), -0.026, 0.026, plane="yz"))
+    | mat("polymer_dark", color=(0.12, 0.13, 0.14), metallic=0.15, roughness=0.58)
+
+# Navy lower trigger group + contoured pistol grip
+grip = extrude2d(fillet2d([
+    (-0.038, -0.145, 0.008), (0.012, -0.140, 0.008),
+    (0.040, -0.040, 0.005), (-0.012, -0.040, 0.005)
+], segs=4), -0.018, 0.018, plane="yz")
+    | add(extrude2d([(0.032, -0.042), (0.115, -0.042), (0.115, -0.080), (0.032, -0.080)], -0.008, 0.008, holes=[[(0.044, -0.048), (0.102, -0.048), (0.102, -0.072), (0.044, -0.072)]], plane="yz"))
+    | mat("polymer_dark", color=(0.12, 0.13, 0.14), metallic=0.08, roughness=0.66)
+
+# Iconic wide tropical polymer forend
+forend = extrude2d(fillet2d([
+    (0.25, -0.040, 0.008), (0.45, -0.024, 0.008),
+    (0.45, 0.034, 0.006), (0.25, 0.034, 0.006)
+], segs=4), -0.031, 0.031, plane="yz")
+    | mat("polymer_dark", color=(0.14, 0.15, 0.16), metallic=0.08, roughness=0.60)
+
+# Barrel + tri-lug muzzle + hooded circular front sight + diopter drum rear sight
+barrel = cyl(0.013, 0.22, segs=16, axis=y) | move(0, 0.50, 0.012)
+    | add(cyl(0.016, 0.035, segs=16, axis=y) | move(0, 0.60, 0.012))
+    | mat("chrome_steel", color=(0.34, 0.36, 0.40), metallic=0.86, roughness=0.30)
+
+sights = pipe(0.019, 0.014, 0.036, segs=18) | rot(-90, 0, 0) | move(0, 0.47, 0.068)
+    | add(box(0.005, 0.012, 0.020) | move(0, 0.47, 0.060))
+    | add(cyl(0.014, 0.022, segs=14, axis=z) | move(0, -0.03, 0.056))
+    | mat("gunmetal", color=(0.14, 0.15, 0.17), metallic=0.76, roughness=0.38)
+
+sight_dot = box(0.005, 0.006, 0.006) | move(0, 0.47, 0.070)
+    | mat("tritium_sight", color=(0.98, 0.30, 0.12), emissive=(0.98, 0.30, 0.12), roughness=0.2)
+
+# Curved 30-round 9mm magazine
+magazine = extrude2d(fillet2d([
+    (0.18, -0.040, 0.004), (0.232, -0.040, 0.004),
+    (0.258, -0.145, 0.006), (0.285, -0.228, 0.006),
+    (0.232, -0.240, 0.006), (0.205, -0.150, 0.006)
+], segs=4), -0.013, 0.013, plane="yz")
+    | mat("gunmetal", color=(0.17, 0.18, 0.20), metallic=0.78, roughness=0.36)

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="efeengine/1">
+  <PropertyGroup>
+    <Name>Adana 1.6</Name>
+    <Package>adana_1_6</Package>
+    <Example></Example>
+    <StartScene>scenes/start.ron</StartScene>
+    <EngineVersion>1</EngineVersion>
+  </PropertyGroup>
+
+  <Pwa>
+    <ShortName>Adana 1.6</ShortName>
+    <Display>fullscreen</Display>
+    <Orientation>landscape</Orientation>
+    <ThemeColor>#222a1e</ThemeColor>
+    <BackgroundColor>#0c100b</BackgroundColor>
+    <Icon>icon.png</Icon>
+  </Pwa>
+
+  <ItemGroup>
+    <Scene Include="scenes/start.ron" />
+  </ItemGroup>
+</Project>

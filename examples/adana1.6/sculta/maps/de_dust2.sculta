@@ -1,0 +1,331 @@
+# de_dust2 — Complete Redesigned Tactical Map Architecture & Props — Sculta-Pipe (meters)
+# Exact 1:1 coordinate alignment with src/map/dust2.rs:
+#   efeengine (x, y_up, z_south)  <==>  Sculta (x, -z_south, y_up)
+# Uses inst() for crates, cars, barrels, lamps, and windows so GLB stays compact & GPU-friendly!
+smooth(30)
+
+# Helper: efeengine AABB (x0, y0, z0, x1, y1, z1) -> Sculta box
+def eb(x0, y0, z0, x1, y1, z1) = box(x1 - x0, z1 - z0, y1 - y0) | move((x0 + x1) / 2, -(z0 + z1) / 2, (y0 + y1) / 2)
+
+# Helper: smooth sloped ramp along engine Z (from z_start@y_start to z_end@y_end)
+def ramp_z(x0, x1, z_a, z_b, y_a, y_b) = extrude2d([
+    (-z_a, y_a - 0.5 if y_a < y_b else y_b - 0.5),
+    (-z_b, y_a - 0.5 if y_a < y_b else y_b - 0.5),
+    (-z_b, y_b),
+    (-z_a, y_a)
+], x0, x1, plane="yz")
+
+# Helper: smooth sloped ramp along engine X (from x_start@y_start to x_end@y_end)
+def ramp_x(x_a, x_b, z0, z1, y_a, y_b) = extrude2d([
+    (x_a, y_a - 0.5 if y_a < y_b else y_b - 0.5),
+    (x_b, y_a - 0.5 if y_a < y_b else y_b - 0.5),
+    (x_b, y_b),
+    (x_a, y_a)
+], -z1, -z0, plane="xz")
+
+# Helper: true curved Moroccan stone archway spanning engine X0..X1 at engine Z
+def arch_z(x0, x1, z_eng, top_y) = (
+    extrude2d([
+        (x0 - 0.55, 0.0), (x1 + 0.55, 0.0),
+        (x1 + 0.55, top_y + 0.75), (x0 - 0.55, top_y + 0.75)
+    ], -z_eng - 0.92, -z_eng + 0.92, plane="xz")
+    | cut(box(x1 - x0, 2.2, top_y - (x1 - x0) * 0.35) | move((x0 + x1) / 2, -z_eng, (top_y - (x1 - x0) * 0.35) / 2))
+    | cut(cyl((x1 - x0) * 0.5, 2.2, segs=20, axis=y) | move((x0 + x1) / 2, -z_eng, top_y - (x1 - x0) * 0.35))
+)
+
+# Helper: smooth revolved Middle-Eastern desert dome + spire finial
+def desert_dome(cx, base_y, cz, r) = revolve([
+    (0.001, base_y), (r * 1.04, base_y), (r * 1.04, base_y + 0.55),
+    (r * 0.98, base_y + 0.65), (r * 0.94, base_y + r * 0.40),
+    (r * 0.76, base_y + r * 0.78), (r * 0.42, base_y + r * 1.04),
+    (r * 0.10, base_y + r * 1.22), (r * 0.08, base_y + r * 1.62),
+    (0.001, base_y + r * 1.75)
+], segs=24) | move(cx, -cz, 0)
+
+# ==================== 1. SANDSTONE TERRAIN, TERRACES & SMOOTH RAMPS ====================
+ground = (
+    # Main ground slabs leaving A-Long Pit open
+    eb(-40, -2, -40, 28, 0, 40)
+    | add(eb(28, -2, -40, 40, 0, 7))
+    | add(eb(28, -2, 16, 40, 0, 40))
+    # Sunken A-Long Pit floor + smooth ramp
+    | add(eb(28, -2.2, 7, 38, -1.2, 16))
+    | add(ramp_z(28.5, 36.5, 7.0, 11.5, 0.0, -1.2))
+    # T-Spawn elevated terrace & 3 ramps (West to B-Plat, East to Long, Center Suicide)
+    | add(eb(-38, 0, 30, 22, 2.4, 38))
+    | add(ramp_z(-37.0, -27.0, 21.0, 30.0, 0.0, 2.4))
+    | add(ramp_z(12.0, 22.0, 22.0, 30.0, 0.0, 2.4))
+    | add(ramp_z(-5.5, -1.5, 17.0, 30.0, 0.0, 2.4))
+    # Bombsite A plateau, Goose & A-Ramp
+    | add(eb(14, 0, -37, 32, 2.6, -24))
+    | add(eb(28, 0, -38, 38, 2.6, -28))
+    | add(ramp_z(28.0, 37.5, -28.0, -19.0, 2.6, 0.0))
+    # Iconic A-Short Bridge over CT-Spawn + Short stairs + CT A-Ramp + Catwalk
+    | add(eb(5, 2.6, -29.5, 14, 3.1, -24))
+    | add(ramp_x(13.0, 15.5, -29.5, -24.4, 3.1, 2.6))
+    | add(ramp_x(13.5, 20.5, -24.0, -20.5, 0.0, 2.6))
+    | add(eb(1.5, 0, -24, 6.5, 2.6, -9.5))
+    | add(ramp_z(1.5, 6.5, -9.5, -1.5, 2.6, 0.0))
+    # B-Site Back Plat & ramp
+    | add(eb(-38, 0, -38, -31, 1.5, -30.5))
+    | add(ramp_z(-37.0, -32.0, -30.5, -26.5, 1.5, 0.0))
+) | group("dust2/terrain") | mat("dust_ground", color=(0.79, 0.69, 0.51), metallic=0.0, roughness=0.94)
+
+# ==================== 2. SANDSTONE WALLS, BUILDINGS & TUNNELS ====================
+walls = (
+    # Outer perimeter walls
+    eb(-40, -2, -40, 40, 8.2, -38)
+    | add(eb(-40, -2, 38, 40, 8.2, 40))
+    | add(eb(-40, -2, -38, -38, 8.2, 38))
+    | add(eb(38, -2, -38, 40, 8.2, 38))
+    # Suicide framing buildings & SE dead-zone block
+    | add(eb(-18, 0, 17.5, -5.5, 7.0, 30))
+    | add(eb(-1.5, 0, 17.5, 9.5, 7.0, 28))
+    | add(eb(24, 0, 16, 38, 7.5, 38))
+    # Central Mid/Long & CT/Long building blocks
+    | add(eb(6.5, 0, -10, 16.5, 7.2, 9.5))
+    | add(eb(15.5, 0, -21, 25.5, 7.2, -5))
+    | add(eb(6.5, 0, -21, 13, 6.2, -13.5))
+    # Long Doors House ("Bedroom")
+    | add(eb(16.5, 0, 14, 17.5, 6, 15.2))
+    | add(eb(21.2, 0, 14, 24.5, 6, 15.2))
+    | add(eb(17.5, 3.5, 14, 21.2, 6, 15.2))
+    | add(eb(23.3, 0, 9.6, 24.5, 6, 14))
+    | add(eb(23.3, 3.5, 5, 24.5, 6, 9.6))
+    | add(eb(16.5, 0, 3.8, 24.5, 6, 5))
+    | add(eb(16.5, 4.6, 4, 24.5, 5.4, 15))
+    # A-Short & Catwalk parapet walls + CT back wall
+    | add(eb(5, 3.1, -24.4, 14, 4.15, -23.9))
+    | add(eb(1.3, 2.6, -23.5, 1.8, 3.65, -9.5))
+    | add(eb(2, 0, -38, 14, 6.5, -34.5))
+    # Mid Double Doors wall framing
+    | add(eb(-10.5, 0, -15.5, -5.8, 6.5, -13.8))
+    | add(eb(-1, 0, -15.5, 1.5, 6.5, -13.8))
+    | add(eb(-5.8, 3.6, -15.5, -1, 6.5, -13.8))
+    # Lower Tunnels & Upper B-Tunnels walls & roofs
+    | add(eb(-22, 0, -2.5, -9.5, 7, 14))
+    | add(eb(-22, 0, -20.5, -10.5, 7, -9))
+    | add(eb(-22, 3.8, -9, -9.5, 4.8, -2.5))
+    | add(eb(-38, 0, 4.8, -31.5, 6.5, 6.5))
+    | add(eb(-25.5, 0, 4.8, -22, 6.5, 6.5))
+    | add(eb(-31.5, 3.6, 4.8, -25.5, 6.5, 6.5))
+    | add(eb(-38, 0, -12.5, -32, 6.5, -10.5))
+    | add(eb(-26.5, 0, -12.5, -22, 6.5, -10.5))
+    | add(eb(-32, 3.6, -12.5, -26.5, 6.5, -10.5))
+    | add(eb(-38, 3.8, -11.5, -22, 4.7, 5.8))
+    | add(eb(-31.5, 0, -3.5, -29.5, 3.8, -1.5))
+    # Bombsite B east wall (B-Doors + jumpable B-Window)
+    | add(eb(-20.5, 0, -38, -18.8, 6.8, -28))
+    | add(eb(-20.5, 0, -23, -18.8, 6.8, -20))
+    | add(eb(-20.5, 0, -16, -18.8, 6.8, -12.5))
+    | add(eb(-20.5, 3.6, -28, -18.8, 6.8, -23))
+    | add(eb(-20.5, 0, -20, -18.8, 1.15, -16))
+    | add(eb(-20.5, 3.4, -20, -18.8, 6.8, -16))
+) | group("dust2/walls") | mat("dust_wall", color=(0.82, 0.72, 0.56), metallic=0.0, roughness=0.88)
+
+# ==================== 3. SCULPTED MOROCCAN ARCHWAYS, CORNICES & PARAPET TRIM ====================
+arches_and_trim = (
+    # True curved stone archways at all 4 Dust2 iconic portals!
+    arch_z(17.5, 21.2, 14.6, 3.5)
+    | add(arch_z(-5.8, -1.0, -14.65, 3.6))
+    | add(arch_z(-31.5, -25.5, 5.65, 3.6))
+    | add(arch_z(-32.0, -26.5, -11.5, 3.6))
+    # Perimeter & interior sandstone cornices
+    | add(eb(-38.5, 7.8, -38.5, 38.5, 8.5, -37.5))
+    | add(eb(-38.5, 7.8, 37.5, 38.5, 8.5, 38.5))
+    | add(eb(-38.5, 7.8, -38, -37.5, 8.5, 38))
+    | add(eb(37.5, 7.8, -38, 38.5, 8.5, 38))
+    | add(eb(-18.2, 6.7, 17.3, -5.3, 7.3, 30.2))
+    | add(eb(6.3, 6.9, -10.2, 16.7, 7.5, 9.7))
+    | add(eb(15.3, 6.9, -21.2, 25.7, 7.5, -4.8))
+    | add(eb(6.3, 5.9, -21.2, 13.2, 6.5, -13.3))
+    | add(eb(4.9, 4.1, -24.5, 14.1, 4.35, -23.8))
+    | add(eb(1.2, 3.6, -23.6, 1.9, 3.85, -9.4))
+    | add(eb(-10.7, 6.2, -15.7, 1.7, 6.8, -13.6))
+    | add(eb(-22.2, 6.7, -2.7, -9.3, 7.3, 14.2))
+    | add(eb(-22.2, 6.7, -20.7, -10.3, 7.3, -8.8))
+    | add(eb(-20.7, 6.5, -38, -18.6, 7.1, -12.5))
+    # Decorative stone pilasters along A-Long & Catwalk
+    | add([eb(37.3, 0, -24 + i * 8, 38.0, 7.8, -23.1 + i * 8) for i in range(4)])
+) | group("dust2/architecture") | mat("dust_trim", color=(0.71, 0.60, 0.44), metallic=0.0, roughness=0.86)
+
+# Terracotta roofs, T-Spawn awning, Long House roof & Upper Tunnel rafters
+terracotta = (
+    eb(-1.7, 6.7, 17.3, 9.7, 7.3, 28.2)
+    | add(eb(-16, 5.6, 35, 10, 6.0, 38.2))
+    | add(eb(16.3, 5.4, 3.8, 24.7, 6.0, 15.2))
+    | add(eb(39.8, 13.1, -24.2, 52.2, 14.0, -3.8))
+) | group("dust2/architecture") | mat("terracotta", color=(0.76, 0.42, 0.28), metallic=0.0, roughness=0.82)
+
+# Penetrable timber double doors (Mid, Long, B-Doors) + Tunnel wooden rafters
+doors_and_rafters = (
+    # Mid Double Doors (narrow AWP slit at x = -3.35!)
+    eb(-5.8, 0, -15.0, -3.75, 3.5, -14.5)
+    | add(eb(-2.95, 0, -14.8, -1.0, 3.5, -14.3))
+    # Long Double Doors
+    | add(eb(23.7, 0, 5.0, 24.15, 3.4, 6.6))
+    | add(eb(23.7, 0, 8.0, 24.15, 3.4, 9.6))
+    # B-Site Double Doors
+    | add(eb(-19.9, 0, -27.9, -19.45, 3.5, -26.0))
+    | add(eb(-19.9, 0, -24.8, -19.45, 3.5, -23.1))
+    # Upper B-Tunnels heavy ceiling timber beams
+    | add([eb(-38, 3.48, z, -22, 3.82, z + 0.36) for z in [-8.5, -4.5, -0.5, 3.0]])
+) | group("dust2/doors") | mat("dust_door", color=(0.38, 0.25, 0.14), metallic=0.08, roughness=0.78)
+
+# ==================== 4. BOMBSITE A & B TACTICAL ZONE MARKERS ====================
+site_a = eb(21.5, 2.58, -33.5, 29.0, 2.64, -26.0)
+    | add(eb(37.3, 4.0, -34.0, 37.9, 6.0, -29.5))
+    | group("dust2/sites") | mat("site_a", color=(0.82, 0.22, 0.14), metallic=0.0, roughness=0.82)
+
+site_b = eb(-28.5, -0.02, -35.5, -21.0, 0.04, -28.5)
+    | add(eb(-37.8, 3.6, -34.0, -37.3, 5.6, -29.5))
+    | group("dust2/sites") | mat("site_b", color=(0.16, 0.46, 0.84), metallic=0.0, roughness=0.82)
+
+# ==================== 5. DESERT CITY SKYLINE, REVOLVED DOMES & OCTAGONAL MINARET ====================
+skyline_buildings = (
+    eb(-36, 0, -54, -16, 14, -40)
+    | add(eb(-8, 0, -56, 14, 16.5, -41))
+    | add(eb(24, 0, -52, 38, 15, -40))
+    | add(eb(40, 0, -24, 52, 13.5, -4))
+    | add(eb(40, 0, 6, 50, 12, 26))
+    | add(eb(-26, 0, 40, -4, 14.5, 54))
+    | add(eb(8, 0, 40, 30, 13, 52))
+    | add(eb(-54, 0, -30, -40, 15.5, -10))
+    | add(eb(-52, 0, 4, -40, 12.5, 24))
+    # Tall octagonal desert minaret behind Bombsite A with balcony gallery!
+    | add(cyl(2.6, 9.5, segs=8, axis=z) | move(30.75, 45.75, 19.75))
+    | add(cyl(3.2, 0.9, segs=8, axis=z) | move(30.75, 45.75, 23.6))
+) | group("dust2/skyline") | mat("skyline_sand", color=(0.78, 0.67, 0.50), metallic=0.0, roughness=0.90)
+
+skyline_domes = (
+    desert_dome(-26.0, 14.0, -47.0, 4.4)
+    | add(desert_dome(30.75, 24.4, -45.75, 2.4))
+    | add(desert_dome(-15.0, 14.5, 47.0, 4.0))
+    | add(desert_dome(3.0, 16.5, -48.5, 3.6))
+) | group("dust2/skyline") | mat("terracotta_dome", color=(0.76, 0.44, 0.30), metallic=0.04, roughness=0.76)
+
+# Overhead cables strung across Mid Canyon
+cables = [eb(-10.5, 5.8, z, 6.8, 5.88, z + 0.08) for z in [-10.0, 1.0, 12.0]]
+    | group("dust2/details") | mat("cable_steel", color=(0.14, 0.15, 0.17), metallic=0.65, roughness=0.45)
+
+# Recessed dark desert building windows on interior & skyline facades
+windows = (
+    eb(-12.6, 4.2, 29.85, -10.4, 6.0, 30.2)
+    | add(eb(3.0, 4.2, 27.85, 5.0, 5.9, 28.2))
+    | add(eb(6.3, 4.4, -5.0, 6.65, 6.0, -3.0))
+    | add(eb(6.3, 4.4, 2.5, 6.65, 6.0, 4.5))
+    | add(eb(25.35, 4.6, -14.1, 25.7, 6.4, -11.9))
+    | add(eb(-9.65, 4.4, 3.0, -9.3, 6.0, 5.0))
+    | add(eb(-2.1, 11.0, -41.15, 0.1, 13.6, -40.75))
+    | add(eb(5.9, 11.0, -41.15, 8.1, 13.6, -40.75))
+    | add(eb(-28.0, 10.0, -40.2, -24.0, 12.4, -39.8))
+) | group("dust2/details") | mat("window_dark", color=(0.06, 0.07, 0.09), metallic=0.20, roughness=0.24)
+
+# ==================== 6. INSTANCED FRAMED WOODEN CRATES (EXACT DUST2 COVER SPOTS!) ====================
+_crate_proto = (
+    box(0.92, 0.92, 0.92) | move(0, 0, 0.50)
+    | add([box(0.10, 0.10, 1.0) | move(sx * 0.45, sy * 0.45, 0.50) for sx in [-1, 1] for sy in [-1, 1]])
+    | add([box(1.0, 0.10, 0.10) | move(0, sy * 0.45, z) for sy in [-1, 1] for z in [0.05, 0.95]])
+    | add([box(0.10, 1.0, 0.10) | move(sx * 0.45, 0, z) for sx in [-1, 1] for z in [0.05, 0.95]])
+) | mat("crate_wood", color=(0.56, 0.39, 0.21), metallic=0.0, roughness=0.84)
+
+inst(_crate_proto,
+    at=[
+        (-20.9, -33.1, 2.4),  # T-Spawn crate
+        (26.8, 3.25, 0.0),    # A-Long corner 1
+        (35.85, -0.25, 0.0),  # A-Long corner 2
+        (24.2, 29.6, 2.6),    # A-Site default tall
+        (26.3, 29.65, 2.6),   # A-Site default low
+        (33.85, 35.6, 2.6),   # A-Site Goose
+        (11.65, 32.1, 0.0),   # CT-Spawn crate
+        (-0.8, 2.1, 0.0),     # Iconic Mid Xbox!
+        (1.2, 2.1, 0.0),      # Xbox step box
+        (-35.35, 3.9, 0.0),   # Upper Tunnels cover
+        (-18.1, 18.0, 0.0),   # B-Window step box
+        (-26.0, 31.0, 0.0),   # B-Site Big Box
+        (-23.65, 31.1, 0.0),  # B-Site low box
+        (-35.25, 21.75, 0.0), # B-Site West cover
+        (-34.25, -13.25, 0.0),# Outside B 1
+        (-23.75, -16.25, 0.0) # Outside B 2
+    ],
+    scale=[
+        (2.2, 2.2, 1.6),
+        (2.4, 2.5, 1.8),
+        (2.7, 2.5, 1.75),
+        (2.4, 2.4, 1.9),
+        (1.8, 1.7, 1.3),
+        (2.7, 2.8, 1.8),
+        (2.3, 2.2, 1.75),
+        (2.8, 2.8, 1.85),
+        (1.2, 1.4, 0.9),
+        (2.3, 2.2, 1.65),
+        (1.4, 1.6, 0.65),
+        (3.0, 3.0, 2.2),
+        (1.7, 1.8, 1.25),
+        (2.5, 2.5, 1.75),
+        (2.5, 2.5, 1.75),
+        (2.5, 2.5, 1.75)
+    ],
+    group="dust2/crates",
+    name="crate"
+)
+
+# ==================== 7. SCULPTED SEDANS (A-LONG BLUE CAR, B-SITE CAR, OUTSIDE LONG TAXI!) ====================
+_sedan_proto = (
+    extrude2d(fillet2d([
+        (-2.05, 0.34, 0.08), (2.05, 0.34, 0.08),
+        (2.05, 0.88, 0.12), (1.10, 1.02, 0.10),
+        (0.55, 1.56, 0.14), (-0.95, 1.56, 0.14),
+        (-1.42, 1.04, 0.10), (-2.05, 0.98, 0.10)
+    ], segs=3), -0.96, 0.96, plane="yz")
+    | add([cyl(0.35, 0.24, segs=14, axis=x) | move(wx, wy, 0.35) for wx in [-0.88, 0.88] for wy in [-1.25, 1.25]])
+) | mat("dust2_blue_car", color=(0.20, 0.40, 0.62), metallic=0.44, roughness=0.38)
+
+inst(_sedan_proto,
+    at=[(35.35, 14.75, 0.0), (-26.65, 16.6, 0.0)],
+    rot=[(0, 0, 12), (0, 0, 82)],
+    group="dust2/vehicles",
+    name="blue_car"
+)
+
+outside_long_car = (
+    extrude2d(fillet2d([
+        (-2.05, 0.34, 0.08), (2.05, 0.34, 0.08),
+        (2.05, 0.88, 0.12), (1.10, 1.02, 0.10),
+        (0.55, 1.56, 0.14), (-0.95, 1.56, 0.14),
+        (-1.42, 1.04, 0.10), (-2.05, 0.98, 0.10)
+    ], segs=3), -0.96, 0.96, plane="yz")
+    | add([cyl(0.35, 0.24, segs=14, axis=x) | move(wx, wy, 0.35) for wx in [-0.88, 0.88] for wy in [-1.25, 1.25]])
+) | rot(0, 0, -14) | move(20.6, -19.1, 0.0) | group("dust2/vehicles") | mat("dust2_taxi", color=(0.82, 0.62, 0.18), metallic=0.38, roughness=0.42)
+
+# ==================== 8. INSTANCED CORRUGATED OIL BARRELS & HANGING TUNNEL LANTERNS ====================
+_barrel_proto = revolve([
+    (0.001, 0.0), (0.34, 0.0), (0.34, 0.03), (0.325, 0.045),
+    (0.325, 0.33), (0.348, 0.35), (0.348, 0.38), (0.325, 0.40),
+    (0.325, 0.68), (0.348, 0.70), (0.348, 0.73), (0.325, 0.75),
+    (0.325, 1.04), (0.345, 1.08), (0.001, 1.08)
+], segs=18) | mat("barrel_red", color=(0.72, 0.20, 0.15), metallic=0.44, roughness=0.46)
+
+inst(_barrel_proto,
+    at=[(-19.0, -32.6, 2.4), (35.2, -2.4, 0.0), (-21.8, -15.6, 0.0)],
+    group="dust2/props",
+    name="barrel"
+)
+
+_lamp_proto = (
+    cyl(0.02, 0.45, segs=8, axis=z) | move(0, 0, -0.22)
+    | add(cone(0.08, 0.36, 0.18, segs=16) | move(0, 0, -0.48))
+    | add(sphere(0.11, segs=12) | move(0, 0, -0.56))
+) | mat("lantern", color=(1.0, 0.88, 0.56), emissive=(1.0, 0.88, 0.56), roughness=0.25)
+
+inst(_lamp_proto,
+    at=[
+        (20.2, -9.5, 4.6),   # Long Doors House interior
+        (9.5, 26.8, 2.6),    # Under A-Short Bridge (CT-Spawn)
+        (-15.5, 5.8, 3.8),   # Lower Tunnels
+        (-30.0, 6.0, 3.8),   # Upper B-Tunnels North
+        (-28.5, -1.5, 3.8)   # Upper B-Tunnels South
+    ],
+    group="dust2/lamps",
+    name="lamp"
+)

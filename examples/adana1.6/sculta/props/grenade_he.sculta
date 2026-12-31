@@ -1,0 +1,32 @@
+# HE Fragmentation Grenade — Sculta-Pipe (meters, centered near origin)
+smooth(35)
+
+# Sculpted olive-drab fragmentation body with horizontal & vertical waffle grooves
+body = revolve([
+    (0.001, -0.068), (0.022, -0.065), (0.044, -0.042),
+    (0.052, -0.012), (0.052, 0.018), (0.040, 0.048),
+    (0.024, 0.062), (0.020, 0.068), (0.001, 0.068)
+], segs=20)
+    | cut([pipe(0.058, 0.047, 0.005, segs=20) | move(0, 0, -0.032 + i * 0.022) for i in range(4)])
+    | mat("he_olive", color=(0.24, 0.31, 0.18), metallic=0.18, roughness=0.58)
+
+# Yellow high-explosive identification band
+band = pipe(0.053, 0.044, 0.010, segs=20) | move(0, 0, 0.026)
+    | mat("hazard_yellow", color=(0.88, 0.68, 0.12), metallic=0.10, roughness=0.45)
+
+# Fuse assembly collar & safety spoon lever
+fuse = cyl(0.018, 0.032, segs=16, axis=z) | move(0, 0, 0.076)
+    | add(box(0.022, 0.036, 0.024) | move(0, 0.008, 0.092))
+    | mat("gunmetal", color=(0.32, 0.34, 0.37), metallic=0.80, roughness=0.34)
+
+spoon = extrude2d(fillet2d([
+    (-0.014, 0.098, 0.004), (0.042, 0.098, 0.006),
+    (0.064, 0.048, 0.008), (0.066, -0.028, 0.006),
+    (0.056, -0.030, 0.004), (0.054, 0.044, 0.006),
+    (0.034, 0.088, 0.004), (-0.014, 0.088, 0.004)
+], segs=4), -0.010, 0.010, plane="yz")
+    | mat("spoon_olive", color=(0.20, 0.26, 0.16), metallic=0.45, roughness=0.46)
+
+# Pull pin ring
+pin_ring = torus(0.019, 0.0028, segs=20, rings=10) | rot(90, 0, 0) | move(0, -0.024, 0.088)
+    | mat("chrome_steel", color=(0.76, 0.78, 0.82), metallic=0.92, roughness=0.20)

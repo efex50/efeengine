@@ -1,0 +1,33 @@
+# Tactical CS 1.6 Combat Knife — Sculta-Pipe (meters, +Y = blade forward -> glTF -Z)
+smooth(35)
+
+# Contoured ribbed rubber handle + steel pommel (shallow side/top ribs, solid core!)
+handle = extrude2d(fillet2d([
+    (-0.04, -0.020, 0.008), (0.145, -0.018, 0.006),
+    (0.145, 0.018, 0.006), (-0.04, 0.020, 0.008)
+], segs=4), -0.016, 0.016, plane="yz")
+    | cut([box(0.006, 0.005, 0.044) | move(0.0155, -0.01 + i * 0.022, 0.0) for i in range(6)])
+    | cut([box(0.006, 0.005, 0.044) | move(-0.0155, -0.01 + i * 0.022, 0.0) for i in range(6)])
+    | cut([box(0.036, 0.005, 0.005) | move(0.0, -0.01 + i * 0.022, 0.019) for i in range(6)])
+    | cut([box(0.036, 0.005, 0.005) | move(0.0, -0.01 + i * 0.022, -0.019) for i in range(6)])
+    | mat("knife_grip", color=(0.16, 0.18, 0.14), metallic=0.06, roughness=0.72)
+
+pommel = cyl(0.019, 0.022, segs=14, axis=y) | move(0, -0.048, 0.0)
+    | mat("gunmetal", color=(0.16, 0.17, 0.19), metallic=0.80, roughness=0.35)
+
+# Heavy tactical crossguard
+guard = extrude2d(fillet2d([
+    (0.142, -0.042, 0.005), (0.165, -0.042, 0.005),
+    (0.165, 0.042, 0.005), (0.142, 0.042, 0.005)
+], segs=4), -0.020, 0.020, plane="yz")
+    | mat("gunmetal", color=(0.14, 0.15, 0.17), metallic=0.82, roughness=0.32)
+
+# Curved clip-point brushed stainless steel blade with fuller groove & spine serrations
+blade = extrude2d([
+    (0.162, -0.022), (0.37, -0.020), (0.455, 0.002),
+    (0.495, 0.018), (0.415, 0.030), (0.355, 0.026), (0.162, 0.026)
+], -0.0045, 0.0045, plane="yz")
+    | cut(box(0.003, 0.17, 0.009) | move(0.004, 0.27, 0.010))
+    | cut(box(0.003, 0.17, 0.009) | move(-0.004, 0.27, 0.010))
+    | cut([box(0.014, 0.005, 0.008) | move(0, 0.185 + i * 0.012, 0.026) for i in range(8)])
+    | mat("blade_steel", color=(0.78, 0.81, 0.85), metallic=0.95, roughness=0.16)

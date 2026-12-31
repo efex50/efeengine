@@ -1,0 +1,55 @@
+[package]
+name = "adana_1_6"
+version = "0.1.0"
+publish = false
+edition = "2024"
+default-run = "adana_1_6"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["client", "server", "iced", "fallback"]
+client = [
+    "efeengine-core/client",
+    "efeengine-multiplayer/client",
+    "dep:efeengine-render3d",
+    "dep:efeengine-shaders",
+    "dep:efeengine-audio",
+    "dep:efeengine-ui",
+    "dep:efeengine-world-ui",
+]
+server = [
+    "efeengine-core/server",
+    "efeengine-multiplayer/server",
+]
+iced = ["efeengine-ui?/iced"]
+fallback = ["efeengine-ui?/fallback"]
+
+[[bin]]
+name = "adana_1_6"
+path = "src/bin/client.rs"
+required-features = ["client"]
+
+[[bin]]
+name = "adana_1_6_server"
+path = "src/bin/server.rs"
+required-features = ["server"]
+
+[dependencies]
+efeengine-core = { path = "../../crates/core", default-features = false }
+efeengine-multiplayer = { path = "../../crates/multiplayer", default-features = false, features = ["websocket"] }
+efeengine-platform = { path = "../../crates/platform" }
+efeengine-physics3d = { path = "../../crates/physics3d" }
+efeengine-render3d = { path = "../../crates/render3d", features = ["shader-registry"], optional = true }
+efeengine-shaders = { path = "../../crates/shaders", optional = true }
+efeengine-audio = { path = "../../crates/audio", optional = true }
+efeengine-ui = { path = "../../crates/ui", default-features = false, optional = true }
+efeengine-world-ui = { path = "../../crates/world-ui", optional = true }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+web-sys = { version = "0.3.107", features = ["Window", "Location", "UrlSearchParams", "Document", "Element", "HtmlHeadElement", "Node", "NodeList"] }
+
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"

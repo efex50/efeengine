@@ -1,0 +1,37 @@
+# C4 Tactical Explosive Pack — Sculta-Pipe (meters, rests on z=0)
+smooth(35)
+
+# Twin strapped C4 putty blocks
+putty_left = box(0.11, 0.19, 0.092) | bevel(all, 0.008, segs=2) | move(-0.062, 0, 0.046)
+    | mat("c4_putty", color=(0.72, 0.64, 0.46), metallic=0.02, roughness=0.84)
+
+putty_right = box(0.11, 0.19, 0.092) | bevel(all, 0.008, segs=2) | move(0.062, 0, 0.046)
+    | mat("c4_putty", color=(0.70, 0.62, 0.44), metallic=0.02, roughness=0.84)
+
+# Heavy black duct-tape retention straps
+straps = box(0.242, 0.032, 0.098) | move(0, -0.058, 0.046)
+    | add(box(0.242, 0.032, 0.098) | move(0, 0.058, 0.046))
+    | mat("tape_dark", color=(0.12, 0.13, 0.14), metallic=0.08, roughness=0.62)
+
+# Digital timer housing & recessed keypad bezel
+timer_box = box(0.135, 0.118, 0.032) | bevel(top_rim, 0.004, segs=2) | move(0, 0.004, 0.106)
+    | mat("timer_case", color=(0.20, 0.22, 0.20), metallic=0.35, roughness=0.50)
+
+# Backlit LCD display showing countdown area
+lcd = box(0.095, 0.034, 0.006) | move(0, 0.034, 0.123)
+    | mat("lcd_screen", color=(0.22, 0.42, 0.24), emissive=(0.12, 0.28, 0.14), roughness=0.22)
+
+# 3x4 keypad buttons
+keypad = [box(0.016, 0.012, 0.008) | move(-0.026 + c * 0.026, -0.004 - r * 0.016, 0.124) for r in range(3) for c in range(3)]
+    | mat("keypad_btn", color=(0.68, 0.70, 0.72), metallic=0.15, roughness=0.45)
+
+# Detonator red & blue wires + blasting cap
+wire_red = tube([(-0.045, 0.055, 0.110), (-0.075, 0.080, 0.118), (-0.092, 0.055, 0.092)], r=0.0045)
+    | mat("wire_red", color=(0.82, 0.14, 0.10), metallic=0.05, roughness=0.42)
+
+wire_blue = tube([(0.045, 0.055, 0.110), (0.078, 0.076, 0.116), (0.088, 0.045, 0.092)], r=0.0045)
+    | mat("wire_blue", color=(0.16, 0.42, 0.82), metallic=0.05, roughness=0.42)
+
+# Blinking red armed LED dome
+led = sphere(0.011, segs=14) | move(0.048, 0.042, 0.126)
+    | mat("c4_led", color=(1.0, 0.14, 0.08), emissive=(1.0, 0.14, 0.08), roughness=0.15)

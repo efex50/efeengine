@@ -1,0 +1,111 @@
+# de_dust2 — Sculpted Architectural Landmarks & Non-Colliding Detail Overlay — Sculta-Pipe
+# Zero overlap/z-fighting with playable collision walls/floors in dust2.rs!
+# Contains: true curved Moroccan stone archways, smooth revolved desert domes, octagonal minaret,
+# terracotta awnings/roofs, wall pilasters, recessed dark windows, tunnel timber rafters, overhead cables.
+# Coordinate convention: efeengine (x, y_up, z_south) <==> Sculta (x, -z_south, y_up)
+smooth(35)
+
+def eb(x0, y0, z0, x1, y1, z1) = box(x1 - x0, z1 - z0, y1 - y0) | move((x0 + x1) / 2, -(z0 + z1) / 2, (y0 + y1) / 2)
+
+# True curved Moroccan stone archway framing a doorway
+def arch_z(x0, x1, z_eng, top_y) = (
+    extrude2d([
+        (x0 - 0.62, 0.0), (x1 + 0.62, 0.0),
+        (x1 + 0.62, top_y + 0.85), (x0 - 0.62, top_y + 0.85)
+    ], -z_eng - 1.02, -z_eng + 1.02, plane="xz")
+    | cut(box(x1 - x0, 2.4, top_y - (x1 - x0) * 0.32) | move((x0 + x1) / 2, -z_eng, (top_y - (x1 - x0) * 0.32) / 2))
+    | cut(cyl((x1 - x0) * 0.5, 2.4, segs=22, axis=y) | move((x0 + x1) / 2, -z_eng, top_y - (x1 - x0) * 0.32))
+)
+
+# Smooth revolved desert dome + brass crescent spire finial
+def desert_dome(cx, base_y, cz, r) = revolve([
+    (0.001, base_y), (r * 1.04, base_y), (r * 1.04, base_y + 0.55),
+    (r * 0.98, base_y + 0.65), (r * 0.94, base_y + r * 0.40),
+    (r * 0.76, base_y + r * 0.78), (r * 0.42, base_y + r * 1.04),
+    (r * 0.10, base_y + r * 1.22), (r * 0.08, base_y + r * 1.68),
+    (0.001, base_y + r * 1.82)
+], segs=26) | move(cx, -cz, 0)
+
+# 1. Curved Moroccan stone archways + sandstone pilasters & projecting cornice moldings
+arches_and_pilasters = (
+    arch_z(17.5, 21.2, 14.6, 3.5)
+    | add(arch_z(-5.8, -1.0, -14.65, 3.6))
+    | add(arch_z(-31.5, -25.5, 5.65, 3.6))
+    | add(arch_z(-32.0, -26.5, -11.5, 3.6))
+    # Projecting sandstone pilasters breaking up long flat walls along A-Long, Mid, B-Site & T-Spawn!
+    | add([eb(37.45, 0, -24 + i * 7.5, 38.05, 7.9, -23.15 + i * 7.5) for i in range(5)])
+    | add([eb(-38.05, 0, -34 + i * 9.0, -37.45, 7.9, -33.15 + i * 9.0) for i in range(8)])
+    | add([eb(-34 + i * 10.0, 0, -38.05, -33.1 + i * 10.0, 7.9, -37.45) for i in range(7)])
+    | add([eb(6.15, 0, -8 + i * 5.5, 6.6, 7.0, -7.2 + i * 5.5) for i in range(3)])
+    | add([eb(-9.6, 0, -1 + i * 5.5, -9.15, 6.8, -0.2 + i * 5.5) for i in range(3)])
+    # Projecting top cornices around perimeter & interior blocks (shifted +0.05 outside wall faces)
+    | add(eb(-38.5, 7.9, -38.6, 38.5, 8.55, -37.4))
+    | add(eb(-38.5, 7.9, 37.4, 38.5, 8.55, 38.6))
+    | add(eb(-38.6, 7.9, -38, -37.4, 8.55, 38))
+    | add(eb(37.4, 7.9, -38, 38.6, 8.55, 38))
+    | add(eb(-18.25, 6.75, 17.25, -5.25, 7.35, 30.25))
+    | add(eb(6.25, 6.95, -10.25, 16.75, 7.55, 9.75))
+    | add(eb(15.25, 6.95, -21.25, 25.75, 7.55, -4.75))
+    | add(eb(6.25, 5.95, -21.25, 13.25, 6.55, -13.25))
+    | add(eb(4.9, 4.12, -24.55, 14.1, 4.38, -23.75))
+    | add(eb(1.18, 3.62, -23.6, 1.92, 3.88, -9.4))
+    | add(eb(-10.7, 6.25, -15.75, 1.7, 6.85, -13.55))
+    | add(eb(-22.25, 6.75, -2.75, -9.25, 7.35, 14.25))
+    | add(eb(-22.25, 6.75, -20.75, -10.25, 7.35, -8.75))
+    | add(eb(-20.75, 6.55, -38, -18.55, 7.15, -12.5))
+) | group("dust2_arch/trim") | mat("dust_trim", color=(0.74, 0.63, 0.46), metallic=0.0, roughness=0.86)
+
+# 2. Terracotta roofs, T-Spawn market shade awning & skyline dome cupolas
+terracotta = (
+    eb(-1.75, 6.75, 17.25, 9.75, 7.35, 28.25)
+    | add(eb(-16, 5.6, 35, 10, 6.05, 38.2))
+    | add(eb(16.25, 5.42, 3.75, 24.75, 6.05, 15.25))
+    | add(eb(39.75, 13.15, -24.25, 52.25, 14.05, -3.75))
+    | add(desert_dome(-26.0, 14.0, -47.0, 4.4))
+    | add(desert_dome(30.75, 24.4, -45.75, 2.4))
+    | add(desert_dome(-15.0, 14.5, 47.0, 4.0))
+    | add(desert_dome(3.0, 16.5, -48.5, 3.6))
+) | group("dust2_arch/terracotta") | mat("terracotta", color=(0.77, 0.43, 0.28), metallic=0.02, roughness=0.80)
+
+# 3. Desert City Skyline buildings & Octagonal Minaret behind Bombsite A
+skyline = (
+    eb(-36, 0, -54, -16, 14, -40)
+    | add(eb(-8, 0, -56, 14, 16.5, -41))
+    | add(eb(24, 0, -52, 38, 15, -40))
+    | add(eb(40, 0, -24, 52, 13.5, -4))
+    | add(eb(40, 0, 6, 50, 12, 26))
+    | add(eb(-26, 0, 40, -4, 14.5, 54))
+    | add(eb(8, 0, 40, 30, 13, 52))
+    | add(eb(-54, 0, -30, -40, 15.5, -10))
+    | add(eb(-52, 0, 4, -40, 12.5, 24))
+    | add(cyl(2.6, 9.5, segs=8, axis=z) | move(30.75, 45.75, 19.75))
+    | add(cyl(3.25, 0.9, segs=8, axis=z) | move(30.75, 45.75, 23.6))
+) | group("dust2_arch/skyline") | mat("skyline_sand", color=(0.80, 0.69, 0.52), metallic=0.0, roughness=0.90)
+
+# 4. Upper B-Tunnels heavy timber ceiling rafters & wooden balcony shutters
+timber = (
+    [eb(-38, 3.46, z, -22, 3.80, z + 0.36) for z in [-8.5, -4.5, -0.5, 3.0]]
+    + [
+        eb(-16.0, 5.4, 34.9, -15.65, 5.65, 38.0),
+        eb(-3.0, 5.4, 34.9, -2.65, 5.65, 38.0),
+        eb(9.65, 5.4, 34.9, 10.0, 5.65, 38.0)
+    ]
+) | group("dust2_arch/timber") | mat("timber_dark", color=(0.40, 0.26, 0.14), metallic=0.04, roughness=0.82)
+
+# 5. Recessed dark windows & overhead Mid Canyon cables
+windows_and_cables = (
+    eb(-12.6, 4.2, 29.95, -10.4, 6.0, 30.25)
+    | add(eb(3.0, 4.2, 27.95, 5.0, 5.9, 28.25))
+    | add(eb(6.25, 4.4, -5.0, 6.6, 6.0, -3.0))
+    | add(eb(6.25, 4.4, 2.5, 6.6, 6.0, 4.5))
+    | add(eb(25.4, 4.6, -14.1, 25.75, 6.4, -11.9))
+    | add(eb(-9.6, 4.4, 3.0, -9.25, 6.0, 5.0))
+    | add(eb(-2.1, 11.0, -41.15, 0.1, 13.6, -40.75))
+    | add(eb(5.9, 11.0, -41.15, 8.1, 13.6, -40.75))
+    | add(eb(-28.0, 10.0, -40.2, -24.0, 12.4, -39.8))
+    | add([eb(-10.5, 5.8, z, 6.8, 5.88, z + 0.08) for z in [-10.0, 1.0, 12.0]])
+) | group("dust2_arch/details") | mat("window_cable", color=(0.07, 0.08, 0.10), metallic=0.25, roughness=0.28)
+
+# 6. Wall Site A & Site B emblem plaques
+site_a_sign = eb(37.45, 4.0, -34.0, 37.95, 6.0, -29.5) | mat("site_a", color=(0.82, 0.22, 0.14), roughness=0.80)
+site_b_sign = eb(-37.95, 3.6, -34.0, -37.45, 5.6, -29.5) | mat("site_b", color=(0.16, 0.46, 0.84), roughness=0.80)
