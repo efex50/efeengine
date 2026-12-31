@@ -40,4 +40,5 @@ pub use server::{PeerStats, Relevance, ServerSession};
 pub use side::Role;
 pub use sim::SimStep;
 pub use smoothing::Smoothing;
+pub use transport::admission::{PeerAuthenticator, PeerIdentities, PeerIdentity};
 pub use transport::{Channel, Framing, PeerId, Transport, TransportError, TransportEvent};

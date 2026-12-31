@@ -359,17 +359,34 @@ pub(super) fn connect(url: &str, config: WsConfig) -> Result<Request<Box<dyn Web
 }
 
 #[derive(Clone)]
-struct CheckOrigin(Option<Arc<[String]>>);
+struct CheckOrigin {
+    allowed: Option<Arc<[String]>>,
+    allow_missing: bool,
+}
+
+impl CheckOrigin {
+    fn forbidden() -> ErrorResponse {
+        let mut refused = ErrorResponse::new(Some("origin not allowed".into()));
+        *refused.status_mut() = tungstenite::http::StatusCode::FORBIDDEN;
+        refused
+    }
+}
 
 impl Callback for CheckOrigin {
     fn on_request(self, request: &HttpRequest, response: Response) -> std::result::Result<Response, ErrorResponse> {
-        let (Some(allowed), Some(origin)) = (&self.0, request.headers().get("Origin")) else { return Ok(response) };
+        let mut origins = request.headers().get_all("Origin").iter();
+        let origin = match (origins.next(), origins.next()) {
+            (None, _) => {
+                return if self.allow_missing { Ok(response) } else { Err(Self::forbidden()) };
+            }
+            (Some(_), Some(_)) => return Err(Self::forbidden()),
+            (Some(origin), None) => origin,
+        };
+        let Some(allowed) = &self.allowed else { return Ok(response) };
         if origin.to_str().is_ok_and(|o| allowed.iter().any(|a| a == o)) {
             return Ok(response);
         }
-        let mut refused = ErrorResponse::new(Some("origin not allowed".into()));
-        *refused.status_mut() = tungstenite::http::StatusCode::FORBIDDEN;
-        Err(refused)
+        Err(Self::forbidden())
     }
 }
 
@@ -387,7 +404,7 @@ pub fn ws_listen(addr: SocketAddr, config: WsConfig) -> Result<WsListener> {
     let err = |e| Error::io("net.ws_listen", e);
     let listener = TcpListener::bind(addr).map_err(err)?;
     listener.set_nonblocking(true).map_err(err)?;
-    let origins = CheckOrigin(config.allowed_origins.clone().map(Into::into));
+    let origins = CheckOrigin { allowed: config.allowed_origins.clone().map(Into::into), allow_missing: config.allow_missing_origin };
     Ok(WsListener { listener, config, origins, pending: Vec::new() })
 }
 

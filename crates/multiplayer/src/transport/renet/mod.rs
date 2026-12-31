@@ -8,6 +8,7 @@ mod channels;
 mod client;
 mod config;
 mod events;
+pub mod issuer;
 mod server;
 
 pub use client::RenetClientTransport;
@@ -15,7 +16,8 @@ pub use config::{
     ConnectTokenBytes, LocalTokenConfig, MAX_CONNECT_TOKEN_BYTES, RenetClientConfig, RenetDisconnectReason, RenetError, RenetLimits,
     RenetServerConfig, ServerKey, local_connect_token,
 };
-pub use server::RenetServerTransport;
+pub use issuer::{IssueError, IssuedToken, IssuerConfig, issue_connect_token};
+pub use server::{RenetAdmission, RenetServerTransport};
 
 /// The only peer a [`RenetClientTransport`] knows.
 pub const SERVER: super::PeerId = super::PeerId(0);

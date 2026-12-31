@@ -1,0 +1,19 @@
+[package]
+name = "net_game_issuer"
+version = "0.1.0"
+publish = false
+edition = "2024"
+
+[dependencies]
+base64 = "0.22.1"
+efeengine-multiplayer = { path = "../../../crates/multiplayer", default-features = false, features = ["renet", "server"] }
+efeengine-platform = { path = "../../../crates/platform" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0.157"
+tiny_http = "0.12.2"
+
+[dev-dependencies]
+efeengine-multiplayer = { path = "../../../crates/multiplayer", default-features = false, features = ["renet", "websocket", "server", "client"] }
+
+[lints]
+workspace = true

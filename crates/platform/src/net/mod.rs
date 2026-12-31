@@ -59,9 +59,12 @@ pub struct WsConfig {
     pub max_buffered: usize,
     /// Limit for connecting and for the handshake (native).
     pub timeout: Duration,
-    /// Server only: accepted `Origin` headers; `None` accepts any. A request without an `Origin`
-    /// (not a browser) is accepted either way.
+    /// Server only: accepted `Origin` headers; `None` accepts any.
     pub allowed_origins: Option<Vec<String>>,
+    /// Server only: accept requests that carry no `Origin` header (non-browser clients).
+    /// Defaults to `true` so existing non-browser callers keep working; browser admission endpoints
+    /// should set this to `false`.
+    pub allow_missing_origin: bool,
     /// A received text frame is `InvalidData` and ends the connection.
     pub binary_only: bool,
     /// Extra root CA certificates (DER or PEM encoded) trusted in addition to Mozilla's roots
@@ -77,6 +80,7 @@ impl Default for WsConfig {
             max_buffered: 8 << 20,
             timeout: Duration::from_secs(10),
             allowed_origins: None,
+            allow_missing_origin: true,
             binary_only: false,
             extra_root_certs: Vec::new(),
         }

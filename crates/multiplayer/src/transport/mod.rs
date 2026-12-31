@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+pub mod admission;
 pub mod framing;
 pub mod mux;
 #[cfg(all(feature = "renet", not(target_arch = "wasm32")))]
@@ -86,5 +87,12 @@ pub trait Transport: Send {
     /// Called once per logical network update before polling or flushing.
     fn begin_tick(&mut self, _elapsed: Duration) -> Result<(), TransportError> {
         Ok(())
+    }
+    /// Verified admission identity for `peer`, when this transport requires admission.
+    ///
+    /// Populated before [`TransportEvent::Connected`] is emitted for `peer`. Returns `None` for
+    /// unauthenticated transports.
+    fn peer_identity(&self, _peer: PeerId) -> Option<admission::PeerIdentity> {
+        None
     }
 }
