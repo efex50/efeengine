@@ -137,6 +137,13 @@ Remote entities are drawn between two received states, `Config::interpolation_de
   instead of running into a stop. A fixed delay keeps its value but slows down the same way.
 - It grows at once and comes back at 3 ticks a second. Playback runs at most 15 % fast or slow to
   follow, never backwards; more than half a second behind, it jumps.
+- `Replicate::INTERPOLATED` applies to remote entities and to the client's own avatar when that
+  component is not `predicted` (if a component is both `predicted` and `interpolated`, the avatar
+  predicts it and other entities interpolate it).
+- `Replication::set_interpolator::<T>(fn(T, T, f32) -> T)` registers a local typed blend function
+  for a replicated component (for example shortest-arc angle/quaternion blending and snapping on a
+  discontinuity counter or teleport distance). It does not change `schema_hash` or the wire format.
+  Invalid output (such as a non-finite float) falls back to the later sample.
 - `ClientSession::interpolation_delay` is the current value.
 
 The client's input clock reads the margin of each snapshot only if the server reports a newer
@@ -171,6 +178,13 @@ a `Transform` is applied to the avatar's `GlobalTransform` (and its children's) 
 propagation, so sprites follow it; for other components read `ClientSession::presented`.
 
 `ClientSession::reconnect(world, transport)` starts over on a new connection after one failed or ended (examples/net_game retries with it).
+
+- When an authoritative snapshot falls outside the retained 128-tick history window (or a gap
+  appears in history), the client performs a hard authoritative reset: it writes the server's
+  predicted components, drops the incompatible history and smoothing offset, skips replay across
+  the missing ticks, and increments `ClientStats::resyncs`.
+- A predicted resource registered with `predict_resource` is removed on rollback when it was absent
+  at the restored tick.
 Simulation code must read `Transform`.
 
 ## Load test

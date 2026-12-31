@@ -390,10 +390,35 @@ a `SystemPlan` once when the module is validated and instantiated (or reloaded).
   cancelled before they can resume (including sleeping tasks). On a role transition, `Script.state`
   resets to `0` for entity entries leaving or re-entering eligibility; shared module globals survive
   until reload.
-- **Reload:** package reloads (`watch_package`, `reload_mod`, `reload_mods`) validate and swap the
-  new `SystemPlan` with the new instance; if validation or linking fails, the previous instance and
-  plan keep running. Raw watched `.efvm` reloads retain and re-validate the original
-  `ModOptions::systems`.
+- **Reload:**
+  - Package reloads (`watch_package`, `reload_mod`, `reload_mods`, and source hot reload) validate
+    and swap the new `SystemPlan` with the new instance; if validation, linking, or policy checks
+    fail, the previous instance, plan, metadata, and tasks keep running.
+  - A behavioral fingerprint (`packages/fingerprint.rs`) covers module bytes, ordered explicit
+    system declarations, Büke `module.roots`, `id`, `version`, `api_version`, `game`, dependencies
+    (order-insensitive), canonical `[meta]` (including components), requested permissions, and
+    `user_provided`. When a dependency reloads (from a mod source or `watch_package`), folder
+    dependents are rebuilt transitively and reloaded whenever their behavioral fingerprint or
+    negotiated `Grant` / allow-list changes — even when `module.efvm` bytes are unchanged — and
+    skipped otherwise (so doc-only or asset-only edits do not restart an unchanged dependent).
+    Note: changing a dependency's `description` changes its `namespace_doc`, which changes the
+    `ApiIndex::hash` compiled into dependents.
+  - In-place reloads bump the module generation, cancel all old tasks (including sleeping tasks),
+    reset `Script.state` to `0`, clear cached entry resolutions, and clear that module's
+    `entry:*`/`frame:*` warning deduplication keys so a disappearing entity system warns again if
+    it returns and disappears later. Manifest-only dependents also block incompatible version bumps
+    during in-place reloads.
+  - Full replacement (`reload_mod` / `reload_mods`) rebinds surviving game-owned (and
+    foreign-mod-spawned) `Script` components to the replacement `ModuleId` with `state = 0` on
+    both commit and rollback (entities spawned by an unloaded mod are still despawned). If an
+    entity system disappears or changes kind to `frame`, the attached `Script` warns and skips
+    safely and resumes if a compatible entry returns; if its side changes (or becomes untagged
+    `Hybrid`), dispatch follows the new side.
+  - Raw watched `.efvm` reloads retain and re-validate the original `ModOptions::systems`. Watched
+    `.buke` sources regenerate their `SystemPlan` from source decorators via `reload_buke_game`.
+  - Raw watch/reload entry points (`watch_module` / `Scripting::watch`, `watch_source`,
+    `reload_module_with_meta`, `reload_buke`) refuse package slots so package metadata is never
+    silently discarded.
 
 ## Content hash and `AlreadyLoaded`
 
@@ -449,7 +474,9 @@ despawned and its components removed. Game modules stay loaded; a mod that a gam
 
 **Hot reload.** The script system asks each source `changed()` at most every 0.25 s of engine
 time, reloads the changed loaded mods *in place* (module ids stay, `init` runs again, a failure keeps
-the old version; an incompatible change is refused there, which `reload_mod` can do) and rebuilds dependent folder mods whose bytes change. Queue the explicit
+the old version; an incompatible change is refused there, which `reload_mod` can do), and rebuilds
+dependent folder mods transitively (also after a `watch_package` reload) when their behavioral
+fingerprint or effective grant changes. Queue the explicit
 version from a system with `ctx.commands.reload_mods()` (script_demo: press R) and `ctx.commands.unload_mods()`
 (coin_dash_mods: press U); the engine logs both reports.
 
