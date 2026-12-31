@@ -212,7 +212,7 @@ impl Lang {
             Self::Tr => [
                 "Kaydır: orta/sağ tuş sürükle, WASD veya tek parmak.",
                 "Yakınlaş: fare tekerleği veya iki parmakla kıstır.",
-                "Seç: ile tıkla/dokun. Çoklu seçim: Shift + tık/sürükle.",
+                "Seç: bir ilin üstüne tıkla ya da dokun. Çoklu seçim: Shift + tık/sürükle.",
                 "Taşı / saldır: sağ tıkla ya da Taşı / Saldır düğmesi.",
                 "Zaman: Boşluk duraklatır, 1/2/3 hızı değiştirir.",
                 "Oto Savunma: sınırları korur, kaybedilen ili geri alır.",

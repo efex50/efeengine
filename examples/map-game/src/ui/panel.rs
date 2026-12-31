@@ -200,7 +200,11 @@ pub(super) fn province_panel_view(hud: &HudState) -> El<UiMsg> {
             };
             dip_col = dip_col
                 .child(
-                    text(lang.war_score_label(dip.war_score)).key("war_score").bold(true).font_size(13.0).text_color(Color::hex(0xfca5a5)),
+                    text(lang.war_score_label(dip.war_score))
+                        .key("war_score")
+                        .bold(true)
+                        .font_size(13.0)
+                        .text_color(Color::hex(if dip.war_score < 0 { 0xfca5a5 } else { 0x86efac })),
                 )
                 .child(
                     button(lang.attack_along_front(dip.front_attack_ready))

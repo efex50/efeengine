@@ -453,6 +453,10 @@ fn button_el<'a>(n: &'a VNode, parent: Parent, label: &'a str, a: &'a Assets) ->
         if w != Length::Fit {
             t = t.width(Length::Fill);
         }
+        // iced puts the content at the top of a button that is taller than it; the web centres it.
+        if h != Length::Fit {
+            t = t.height(Length::Fill).align_y(iced_widget::core::alignment::Vertical::Center);
+        }
         t._boxed()
     } else {
         let row = Style { direction: Some(st.direction.unwrap_or(Direction::Row)), ..*st };
