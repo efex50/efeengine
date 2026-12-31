@@ -5,22 +5,30 @@
 use std::collections::{HashMap, HashSet};
 
 use efeengine_core::prelude::*;
-use efeengine_core::render::{CameraView, RenderFrame};
+use efeengine_core::render::{CameraView, NineSlice, RenderFrame, Textures};
 
 use crate::components::{
-    Anchor, Anchor2D, Anchor3D, Bar2D, Color, Container2D, Depth3D, DistanceScale, Floating2D, Order2D, Rect2D, Sprite2D, Target3D, Text2D,
+    Anchor, Anchor2D, Anchor3D, Bar2D, Color, Container2D, Depth3D, DistanceScale, Fill, Floating2D, Order2D, Rect2D, Sprite2D, Target3D,
+    Text2D,
 };
 use crate::occlusion::{OcclusionCheck, OcclusionQuery3D};
 use crate::project::{CamView, CamView3D, is_in_front};
+
+/// A [`Fill`] copied out of the world with any 9-slice texture's current pixel size resolved.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ExtractedFill {
+    Color(Color),
+    Nine { texture: TextureHandle, slice: NineSlice, tint: Color, tex_size: Option<(u32, u32)> },
+}
 
 /// One element with its colours and sizes copied out of the world.
 #[derive(Clone, Debug)]
 pub enum Item {
     Text { key: Entity, text: String, size: f32, color: Color, bold: bool },
     Rect { size: Vec2, color: Color, radius: f32, border: f32, border_color: Color },
-    Bar { size: Vec2, shown: f32, ghost: f32, back: Color, fill: Color, ghost_color: Color, vertical: bool },
+    Bar { size: Vec2, shown: f32, ghost: f32, back: ExtractedFill, fill: ExtractedFill, ghost_color: Color, vertical: bool },
     Sprite { texture: TextureHandle, size: Vec2, tint: Color },
-    Container { vertical: bool, gap: f32, padding: f32, background: Option<Color>, children: Vec<Item> },
+    Container { vertical: bool, gap: f32, padding: f32, background: Option<ExtractedFill>, children: Vec<Item> },
 }
 
 /// Where a root element is anchored in world space (already resolved to a point).
@@ -141,6 +149,7 @@ pub fn run(cx: &mut Ctx<'_>, snap: &mut Snapshot) {
     entries.sort_by_key(|(order, ..)| *order);
 
     let dt = cx.time.delta().max(0.0);
+    let textures = cx.resources.get::<Textures>();
     let mut pending_occlusion: Vec<(usize, Entity, Option<Entity>, Vec3, Depth3D)> = Vec::new();
 
     snap.roots.clear();
@@ -178,7 +187,7 @@ pub fn run(cx: &mut Ctx<'_>, snap: &mut Snapshot) {
             Ok(f) => (1.0 - f.age / f.life).clamp(0.0, 1.0),
             Err(_) => 1.0,
         };
-        let Some(item) = item_of(cx.world, e, 0) else { continue };
+        let Some(item) = item_of(cx.world, textures.as_deref(), e, 0) else { continue };
         let idx = snap.roots.len();
         snap.roots.push(Root {
             #[cfg(test)]
@@ -278,9 +287,20 @@ fn cameras_3d(frame: &RenderFrame) -> Vec<(u32, CamView3D)> {
     main.into_iter().chain(extra).collect()
 }
 
+/// Resolves a [`Fill`]'s current texture pixel size from `textures`, if any.
+fn resolve_fill(fill: Fill, textures: Option<&Textures>) -> ExtractedFill {
+    match fill {
+        Fill::Color(c) => ExtractedFill::Color(c),
+        Fill::Nine { texture, slice, tint } => {
+            let tex_size = (texture != TextureHandle::NONE).then(|| textures.and_then(|t| t.size(texture))).flatten();
+            ExtractedFill::Nine { texture, slice, tint, tex_size }
+        }
+    }
+}
+
 /// Copies an entity's element into an [`Item`]. A container copies its children too; `depth`
 /// stops a cycle of containers.
-fn item_of(world: &World, e: Entity, depth: u32) -> Option<Item> {
+fn item_of(world: &World, textures: Option<&Textures>, e: Entity, depth: u32) -> Option<Item> {
     if depth > 16 {
         return None;
     }
@@ -295,8 +315,8 @@ fn item_of(world: &World, e: Entity, depth: u32) -> Option<Item> {
             size: b.size,
             shown: b.shown,
             ghost: b.ghost,
-            back: b.back,
-            fill: b.fill,
+            back: resolve_fill(b.back, textures),
+            fill: resolve_fill(b.fill, textures),
             ghost_color: b.ghost_color,
             vertical: b.vertical,
         });
@@ -305,8 +325,14 @@ fn item_of(world: &World, e: Entity, depth: u32) -> Option<Item> {
         return Some(Item::Sprite { texture: s.texture, size: s.size, tint: s.tint });
     }
     if let Ok(c) = world.get::<&Container2D>(e) {
-        let children = c.children.iter().filter_map(|&k| item_of(world, k, depth + 1)).collect();
-        return Some(Item::Container { vertical: c.vertical, gap: c.gap, padding: c.padding, background: c.background, children });
+        let children = c.children.iter().filter_map(|&k| item_of(world, textures, k, depth + 1)).collect();
+        return Some(Item::Container {
+            vertical: c.vertical,
+            gap: c.gap,
+            padding: c.padding,
+            background: c.background.map(|bg| resolve_fill(bg, textures)),
+            children,
+        });
     }
     None
 }

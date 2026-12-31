@@ -20,6 +20,7 @@
 pub mod components;
 mod draw;
 mod extract;
+mod fill;
 mod occlusion;
 mod project;
 
@@ -30,8 +31,10 @@ use efeengine_core::engine::order;
 use efeengine_core::prelude::*;
 
 pub use components::{
-    Anchor, Anchor2D, Anchor3D, Bar2D, Color, Container2D, Depth3D, DistanceScale, Floating2D, Order2D, Rect2D, Sprite2D, Target3D, Text2D,
+    Anchor, Anchor2D, Anchor3D, Bar2D, Color, Container2D, Depth3D, DistanceScale, Fill, Floating2D, Order2D, Rect2D, Sprite2D, Target3D,
+    Text2D,
 };
+pub use efeengine_core::render::{NineEdges, NineSlice};
 pub use occlusion::{OcclusionCheck, OcclusionQuery3D};
 
 /// Adds the world-space UI systems and overlay.
