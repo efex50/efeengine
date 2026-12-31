@@ -1,0 +1,31 @@
+[mod]
+id = "fastmath"
+version = "1.0.0"
+
+[[layout]]
+name = "Vec3"
+fields = [
+    { name = "x", type = "f32" },
+    { name = "y", type = "f32" },
+    { name = "z", type = "f32" },
+]
+
+[[export]]
+id = 0
+name = "dot"
+doc = "Return the dot product of two Vec3 values."
+params = [
+    { name = "a", type = "&Vec3" },
+    { name = "b", type = "&Vec3" },
+]
+result = "f32"
+
+[[export]]
+id = 1
+name = "add_i32"
+doc = "Add two 32-bit signed integers."
+params = [
+    { name = "a", type = "i32" },
+    { name = "b", type = "i32" },
+]
+result = "i32"

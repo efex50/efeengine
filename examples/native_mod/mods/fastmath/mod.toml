@@ -1,0 +1,12 @@
+[mod]
+id = "fastmath"
+version = "1.0.0"
+name = "Fast Math"
+description = "Minimal ABI v1 native provider example (embedded)."
+
+[permissions]
+native = true
+
+[native]
+descriptor = "fastmath.efnative.json"
+required = true

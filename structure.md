@@ -55,13 +55,17 @@ efeengine/
 │   ├── efemod/                 efemod: `.efmod` mod package reader/writer, manifest, components, dependency resolution
 │   ├── efe-wasm/               efe-wasm: WebAssembly (`.wasm`) → `.efvm` module translator for Rust/C mods
 │   ├── efe-guest/              efe-guest: `no_std` Rust SDK + `include/efe_guest.h` C header for WASM guest mods
+│   ├── efe-native-abi/         efe-native-abi: `#![no_std]` ABI v1 contract, wire codec, and declarative JSON symbol table
+│   ├── efe-native-macros/      efe-native-macros: `#[derive(NativeStruct)]`, `#[export]`, and `module!` proc-macros
+│   ├── efe-native/             efe-native: Rust author SDK and `include/efe_native.h` C/C++ header for native mods
+│   ├── efe-native-host/        efe-native-host: opt-in in-process native mod loader (`NativeHostPlugin`, absent on wasm32)
 │   ├── efescript/              efescript: scripting toolchain CLI (`run`, `build`, `dis`, `bundle`, `pack`, `api`, `api-export`, `lsp`, `debug`)
 │   │   ├── proc_macros/        legacy proc-macros for removed `.efe` VM (unused)
 │   │   └── strtohx/            legacy dev helper for removed `.efe` format (unused)
 │   ├── calc/                   calc: expression lexer/parser/printer/evaluator/simplifier (+ optional CLI), used by `efa`
 │   └── efepages/               efepages: standalone sparse paged byte memory
 │       └── page_size_macro/    build-time PAGE_SIZE constant for efepages
-├── examples/                   example games/demos: aot_demo, audio_demo, coin_dash*, colour_check, custom_renderer, editor_demo, input_test, model_viewer, multi_window, navigation, net_game, own_ui, ruin_blade, script_demo, server_demo, test_example, ui_demo, video_demo
+├── examples/                   example games/demos: aot_demo, audio_demo, coin_dash*, colour_check, custom_renderer, editor_demo, input_test, model_viewer, multi_window, native_mod, navigation, net_game, own_ui, ruin_blade, script_demo, server_demo, test_example, ui_demo, video_demo
 ├── buke/                       Büke language spec (buke_lang_en.md / buke_lang_tr.md)
 ├── docs/                       design notes and specs (rendering, threading, scenes, editor, UI, JIT, mod loading, etc.)
 │   ├── buke/                   linked notes on writing Büke, for AI agents and people (start: SKILL.md); examples tested by examples/coin_dash_buke/tests/wiki.rs
@@ -100,6 +104,10 @@ efeengine/
 | `efemod` | `crates/efemod` | lib (`write` feature for packer) | `.efmod` mod package container (7z reader + canonical writer), `Manifest` (`[meta]`, versions, dependencies), and mod-declared `components.toml` parsing. | [crates/efemod/structure.md](crates/efemod/structure.md) |
 | `efe-wasm` | `crates/efe-wasm` | lib | Translates WebAssembly (`.wasm`) guest modules into verified `.efvm` modules so mods can be written in Rust or C and run sandboxed on `efevm`. | [crates/efe-wasm/structure.md](crates/efe-wasm/structure.md) |
 | `efe-guest` | `crates/efe-guest` | lib (`no_std` on `wasm32`) | Guest SDK for writing WASM mods in Rust (allocator, `provide!` / `provide_event!` / `scratch!` macros, `Entity`, `GuestStruct`) plus `include/efe_guest.h` for C/C++ mods. | [crates/efe-guest/structure.md](crates/efe-guest/structure.md) |
+| `efe-native-abi` | `crates/efe-native-abi` | lib (`no_std` + `alloc`, no `unsafe`) | Stable ABI v1 constants, `#[repr(C)]` descriptor structs, canonical wire codec, FNV-1a hashes, and declarative `*.efnative.json` parser/validator. | [crates/efe-native-abi/structure.md](crates/efe-native-abi/structure.md) |
+| `efe-native-macros` | `crates/efe-native-macros` | proc-macro | `#[derive(NativeStruct)]`, `#[export]`, and `module!` macros for Rust native mods. | [crates/efe-native-macros/structure.md](crates/efe-native-macros/structure.md) |
+| `efe-native` | `crates/efe-native` | lib + C/C++ header | Author SDK for ABI v1 native mods in Rust and C/C++ (`include/efe_native.h`). | [crates/efe-native/structure.md](crates/efe-native/structure.md) |
+| `efe-native-host` | `crates/efe-native-host` | lib (empty on `wasm32`) | Opt-in in-process loader (`NativeHostPlugin`, `NativeHost`) for approved format 3 native mods; verifies target, header, BLAKE3 hash, private staging, runtime descriptor, and pins images until exit. | [crates/efe-native-host/structure.md](crates/efe-native-host/structure.md) |
 | `efescript` | `crates/efescript` | lib + bin | Scripting toolchain CLI (`run`, `build`, `dis`, `bundle`, `pack`, `api`, `api-export` including Rust/C guest bindgen, `lsp`, `debug`) and `std` host namespaces on `efevm`. | [crates/efescript/structure.md](crates/efescript/structure.md) |
 | `proc_macros` | `crates/efescript/proc_macros` | proc-macro | Legacy proc-macros (`MAX_ADDR_SIZE`, `STACK_PAGE_COUNT`) from the removed `.efe` VM; unused in the workspace. | [crates/efescript/proc_macros/structure.md](crates/efescript/proc_macros/structure.md) |
 | `strtohx` | `crates/efescript/strtohx` | bin | Legacy dev helper that converts text into `.efe` `push*` instructions; unused since `.efa` `db` string literals replaced `.efe`. | [crates/efescript/strtohx/structure.md](crates/efescript/strtohx/structure.md) |
@@ -174,6 +182,8 @@ efeengine-storage ──► efeengine-platform, efeengine-core
 
 xtask ──► efescript ──► efa (with `wasm`, `buke`), efevm, efemod (with `write`), efe-wasm
 
+efe-native-host ──► efeengine-core (no default features), efemod, efe-native-abi   (native only; empty on wasm32)
+efe-native ──► efe-native-abi, efe-native-macros   (standalone native mod SDK)
 efe-guest                (standalone guest SDK, depended on by external WASM mod crates)
 buke ──► efevm                  (Büke compiler; efeengine-core uses it with feature `buke`)
 efepages ──► page_size_macro   (standalone)

@@ -1,0 +1,18 @@
+[package]
+name = "native_mod"
+version = "0.1.0"
+publish = false
+edition = "2024"
+
+[[bin]]
+name = "native_mod"
+path = "src/main.rs"
+
+[dependencies]
+efeengine-core = { path = "../../crates/core", default-features = false, features = ["efa", "buke"] }
+efe-native-host = { path = "../../crates/efe-native-host" }
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"
