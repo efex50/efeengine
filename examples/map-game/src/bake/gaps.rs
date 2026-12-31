@@ -188,11 +188,19 @@ pub fn close_gaps(
                     continue;
                 }
                 let nu = nb as usize;
-                if tris[nu].owner != NO_PROVINCE {
+                if tris[nu].owner != NO_PROVINCE || gap_pair[nu].is_some() {
                     comp_perim += dist_sq(pts[k], pts[(k + 1) % 3]).sqrt();
-                    let cid = prov_cid[tris[nu].owner as usize];
-                    if !touch_countries.contains(&cid) {
-                        touch_countries.push(cid);
+                    if tris[nu].owner != NO_PROVINCE {
+                        let cid = prov_cid[tris[nu].owner as usize];
+                        if !touch_countries.contains(&cid) {
+                            touch_countries.push(cid);
+                        }
+                    } else if let Some((ca, cb)) = gap_pair[nu] {
+                        for cid in [ca, cb] {
+                            if !touch_countries.contains(&cid) {
+                                touch_countries.push(cid);
+                            }
+                        }
                     }
                 } else if !seen_pocket[nu] && !is_ocean[nu] && gap_pair[nu].is_none() {
                     seen_pocket[nu] = true;

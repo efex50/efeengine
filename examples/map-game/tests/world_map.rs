@@ -159,9 +159,7 @@ fn real_world_map_passes_all_invariants() {
     }
 
     // Key enclaves and major kept capitals retain triangles.
-    for enclave in
-        ["AZ-nakhchivan", "RU-MOS", "RU-SPE", "RU-AD", "HU-BU", "AT-9", "DE-BE", "BE-BRU", "CZ-PR", "RO-B", "BY-HM", "UA-30", "CN-BJ"]
-    {
+    for enclave in ["AZ-nakhchivan", "RU-MOS", "RU-SPE", "HU-BU", "AT-9", "DE-BE", "BE-BRU", "CZ-PR", "RO-B", "BY-HM", "UA-30", "CN-BJ"] {
         let idx = map.province_index(enclave).unwrap_or_else(|| panic!("missing enclave {enclave}")) as usize;
         let r = finest.ranges[idx];
         assert!(r[1] > r[0], "enclave {enclave} lost its triangles");
@@ -181,6 +179,45 @@ fn real_world_map_passes_all_invariants() {
         let ci = map.country_index(code).unwrap();
         let count = map.provinces.iter().filter(|p| p.country == ci).count();
         assert!(count > 5, "{code} must have > 5 provinces, got {count}");
+    }
+
+    // Check key province counts and target-size balance.
+    assert!((2500..=3400).contains(&map.provinces.len()), "expected 2500..=3400 provinces, got {}", map.provinces.len());
+
+    // Germany: 38 government districts (Berlin, Hamburg, Bremen stay single).
+    let de = map.country_index("DE").unwrap();
+    let de_count = map.provinces.iter().filter(|p| p.country == de).count();
+    assert_eq!(de_count, 38, "Germany must have 38 provinces, got {de_count}");
+    for id in ["DE-BE", "DE-HH", "DE-HB", "DE-BY-oberbayern", "DE-HE-giessen"] {
+        assert!(map.province_index(id).is_some(), "missing German province {id}");
+    }
+
+    // United Kingdom: ~50-62 ceremonial-scale provinces with Greater London kept as one.
+    let gb = map.country_index("GB").unwrap();
+    let gb_count = map.provinces.iter().filter(|p| p.country == gb).count();
+    assert!((48..=65).contains(&gb_count), "UK expected 48..=65 provinces, got {gb_count}");
+    assert!(map.province_index("GB-greater-london").is_some(), "missing GB-greater-london");
+
+    // Target-size countries (avg ~4,000 km², hard min 2,000 km²).
+    for (code, lo, hi) in [
+        ("SI", 4, 6),
+        ("MK", 5, 8),
+        ("XK", 2, 4),
+        ("ME", 3, 4),
+        ("MD", 7, 10),
+        ("CH", 8, 12),
+        ("LV", 14, 18),
+        ("AZ", 18, 24),
+        ("NL", 8, 12),
+        ("BE", 7, 11),
+        ("IT", 65, 85),
+        ("IE", 15, 20),
+        ("LK", 15, 20),
+        ("BG", 27, 29),
+    ] {
+        let ci = map.country_index(code).unwrap();
+        let count = map.provinces.iter().filter(|p| p.country == ci).count();
+        assert!((lo..=hi).contains(&count), "{code} expected {lo}..={hi} provinces, got {count}");
     }
 
     // Turkey: 81 provinces and exact neighbouring countries.
@@ -231,17 +268,17 @@ fn real_world_map_passes_all_invariants() {
         "AT-9",
         "AU-ACT",
         "BE-BRU",
+        "BG-22",
         "BR-DF",
         "BY-HM",
         "CZ-PR",
         "DE-BE",
+        "FR-75",
         "HU-BU",
+        "KZ-ALA",
         "KZ-ALA-almaty",
-        "KZ-kab-00",
-        "MN-037",
         "MN-1",
         "RO-B",
-        "RU-AD",
         "UA-30",
         "UZ-TK",
     ]
@@ -252,7 +289,7 @@ fn real_world_map_passes_all_invariants() {
         let me = p_idx as u16;
         if !has_coast.contains(&me) && p.neighbours.len() == 1 && map.provinces[p.neighbours[0] as usize].country == p.country {
             assert!(
-                keep_enclaves.contains(p.id.as_str()) || p.area_km2 >= 1000.0,
+                keep_enclaves.contains(p.id.as_str()) || p.area_km2 >= 8000.0,
                 "unexpected small enclosed province {} ({:.1} km²) inside {}",
                 p.id,
                 p.area_km2,
@@ -347,4 +384,92 @@ fn real_world_map_passes_all_invariants() {
         }
     }
     assert!(holes_found.is_empty(), "thin multi-country holes found: {holes_found:?}");
+
+    // Area limits: every province lies in [2000, 100000] km² or is an allowed exception
+    // (keep_all_provinces, kept city >= 100 km², single-province country, exclave >= 500 km²,
+    // isolated island with no same-country land neighbour, or [[sparse]] <= 600,000 km²).
+    let keep_all_cc: BTreeSet<&str> = ["TR", "PS"].into_iter().collect();
+    let keep_city_ids: BTreeSet<&str> = [
+        "HU-BU",
+        "AT-9",
+        "DE-BE",
+        "DE-HH",
+        "DE-HB",
+        "BE-BRU",
+        "CZ-PR",
+        "RO-B",
+        "BY-HM",
+        "RU-MOW",
+        "RU-SPE",
+        "UA-30",
+        "CN-BJ",
+        "CN-SH",
+        "CN-TJ",
+        "CN-CQ",
+        "JP-13",
+        "UA-40",
+        "BG-22",
+        "HR-21",
+        "KZ-ALA",
+        "UZ-TK",
+        "FR-75",
+        "TH-10",
+        "GB-greater-london",
+    ]
+    .into_iter()
+    .collect();
+    let mut cc_counts: HashMap<u16, usize> = HashMap::new();
+    for p in &map.provinces {
+        *cc_counts.entry(p.country).or_insert(0) += 1;
+    }
+    let has_foreign_border: BTreeSet<u16> = finest
+        .borders
+        .iter()
+        .filter(|b| b.right != NO_PROVINCE && map.provinces[b.left as usize].country != map.provinces[b.right as usize].country)
+        .flat_map(|b| [b.left, b.right])
+        .collect();
+    let mut area_violations = Vec::new();
+    for (p_idx, p) in map.provinces.iter().enumerate() {
+        let cc = map.countries[p.country as usize].code.as_str();
+        let a = p.area_km2 as f64;
+        assert!(a <= 600_000.0, "province {} exceeds global sparse ceiling 600,000 km² ({a:.0})", p.id);
+        let same_nbs = p.neighbours.iter().any(|&nb| map.provinces[nb as usize].country == p.country);
+        if a < 2000.0 {
+            let allowed = keep_all_cc.contains(cc)
+                || (keep_city_ids.contains(p.id.as_str()) && a >= 100.0)
+                || cc_counts[&p.country] <= 1
+                || (!same_nbs && has_foreign_border.contains(&(p_idx as u16)) && a >= 500.0)
+                || (!same_nbs && !has_foreign_border.contains(&(p_idx as u16)));
+            if !allowed {
+                area_violations.push((p.id.clone(), cc.to_owned(), a, "under 2000"));
+            }
+        } else if a > 100_000.0 {
+            let is_sparse_prefix = [
+                "RU-", "CA-", "US-AK", "GL-", "SE-BD", "DZ-", "LY-", "EG-", "ML-", "NE-", "TD-", "MR-", "SD-", "MA-14", "SA-", "OM-ZU",
+                "YE-HD", "IQ-AN", "CN-XJ", "CN-XZ", "CN-NM", "CN-QH", "MN-", "KZ-", "TM-", "AU-", "BW-", "NA-", "ZA-NC", "BR-AM", "BR-PA",
+                "BR-MT", "BR-RR", "BR-AC", "BR-AP", "PE-LOR", "PE-UCA", "CO-AMA", "VE-Z", "VE-F", "SR-SI", "BO-B", "AR-Z", "AR-U", "AR-R",
+            ]
+            .iter()
+            .any(|pref| p.id.starts_with(pref));
+            if !is_sparse_prefix {
+                area_violations.push((p.id.clone(), cc.to_owned(), a, "over 100000 non-sparse"));
+            }
+        }
+    }
+    assert!(area_violations.is_empty(), "area limit violations found: {area_violations:?}");
+
+    // Turkish names table parses cleanly and carries expected new/split entries.
+    let tr_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/names_tr.ron");
+    let tr_text = std::fs::read_to_string(&tr_path).unwrap();
+    let tr_map: std::collections::BTreeMap<String, String> = ron::from_str(&tr_text).expect("names_tr.ron must parse");
+    for (id, expected) in [
+        ("DE-BY-oberbayern", "Yukarı Bavyera"),
+        ("DE-BY-unterfranken", "Aşağı Frankonya"),
+        ("GB-greater-london", "Büyük Londra"),
+        ("AZ-nakhchivan", "Nahçıvan"),
+        ("RU-KYA-1", "Krasnoyarsk (Kuzey)"),
+        ("RU-SA-1", "Yakutistan (Kuzeybatı)"),
+    ] {
+        assert_eq!(tr_map.get(id).map(String::as_str), Some(expected), "bad Turkish name for {id}");
+    }
 }

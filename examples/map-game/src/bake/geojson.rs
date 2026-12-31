@@ -15,6 +15,7 @@ use crate::bake::proj::{lat_to_y, lon_to_x, lonlat_ring_area_km2};
 pub struct RawUnit {
     pub adm1_code: String,
     pub iso_3166_2: String,
+    pub adm0_a3: String,
     pub country_code: String,
     pub country_name: String,
     pub id_hint: String,
@@ -22,6 +23,7 @@ pub struct RawUnit {
     pub native_name: String,
     pub name_tr: Option<String>,
     pub region: Option<String>,
+    pub geonunit: Option<String>,
     pub type_en: Option<String>,
     pub area_km2: f64,
     /// Projected, cleaned rings on the integer bake grid.
@@ -66,6 +68,8 @@ struct Props {
     name_tr: Option<String>,
     #[serde(default)]
     region: Option<String>,
+    #[serde(default)]
+    geonunit: Option<String>,
     #[serde(default)]
     type_en: Option<String>,
 }
@@ -194,6 +198,7 @@ pub fn load_geojson(path: &Path, cfg: &BakeConfig) -> Result<GeoJsonData, String
 
         let raw_tr = p.name_tr.map(|s| repair_text(&s)).filter(|s| !s.is_empty());
         let region = p.region.map(|s| repair_text(&s)).filter(|s| !s.is_empty());
+        let geonunit = p.geonunit.map(|s| repair_text(&s)).filter(|s| !s.is_empty());
         let type_en = p.type_en.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
 
         let id_hint = if is_well_formed_iso_3166_2(&iso3166, &country_code) { iso3166.clone() } else { String::new() };
@@ -201,6 +206,7 @@ pub fn load_geojson(path: &Path, cfg: &BakeConfig) -> Result<GeoJsonData, String
         units.push(RawUnit {
             adm1_code: adm1,
             iso_3166_2: iso3166,
+            adm0_a3,
             country_code,
             country_name: cname,
             id_hint,
@@ -208,6 +214,7 @@ pub fn load_geojson(path: &Path, cfg: &BakeConfig) -> Result<GeoJsonData, String
             native_name,
             name_tr: raw_tr,
             region,
+            geonunit,
             type_en,
             area_km2,
             rings,
@@ -274,6 +281,11 @@ pub fn slugify(s: &str) -> String {
             'ł' | 'Ł' => Some('l'),
             'ř' | 'Ř' => Some('r'),
             'ť' | 'Ť' => Some('t'),
+            'ß' => {
+                out.push_str("ss");
+                last_dash = false;
+                continue;
+            }
             ' ' | '-' | '_' | '/' | ',' | '.' | '\'' => None,
             _ => None,
         };

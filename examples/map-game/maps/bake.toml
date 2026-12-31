@@ -1,10 +1,13 @@
 # Configuration for `bake_map` (examples/map-game).
-# Source: Natural Earth 1:10m Admin 1 (States, Provinces) downloaded by `maps/fetch.sh`
-# into `target/map-src/ne_10m_admin_1_states_provinces.geojson`.
+# Sources:
+# - Natural Earth 1:10m Admin 1 (States, Provinces): `target/map-src/ne_10m_admin_1_states_provinces.geojson`
+# - geoBoundaries gbOpen ADM2 (simplified, allowed open licences): `target/map-src/adm2/<ISO3>.geojson`
+#   (listed in `maps/adm2.toml`, fetched by `maps/fetch.sh`, attributed in `maps/SOURCES.md`).
 #
 # NOTE: All top-level keys MUST appear before the first `[table]` or `[[array]]`.
 
 source_geojson = "target/map-src/ne_10m_admin_1_states_provinces.geojson"
+adm2_dir = "target/map-src/adm2"
 names_tr_out = "assets/names_tr.ron"
 lod_errors = [0.05, 0.35, 1.50]
 min_border_units = 0.005
@@ -37,14 +40,31 @@ one_province = [
     "SG", "SH", "SM", "SX", "TC", "TK", "VA", "VG", "VI", "WF",
 ]
 
-# Countries whose exact province count must remain untouched.
+# Countries whose exact province count must remain untouched (Turkey: 81, Palestine: West Bank + Gaza).
 keep_all_provinces = ["TR", "PS"]
 
+# Preserve England / Scotland / Wales / Northern Ireland borders when merging UK units.
+keep_geonunit_borders = ["GB"]
+
+# Global area limits (true km², equal-area spherical excess).
+min_province_km2 = 2000.0
+max_province_km2 = 100000.0
+target_province_km2 = 4000.0
+island_merge_max_km = 300.0
+exclave_keep_min_km2 = 500.0
+sparse_max_km2 = 600000.0
+populated_max_km2 = 150000.0
+adm2_countries = [
+    "AGO", "ARG", "AUS", "BOL", "BRA", "CAN", "CHN", "CMR", "COD", "IDN", "KEN", "MEX",
+    "MLI", "MMR", "MOZ", "MYS", "NER", "PAK", "PNG", "SDN", "USA", "UZB", "ZAF", "ZMB",
+]
+
 # City-enclave absorption rules (e.g., Hungary's 23 urban counties merge into their counties).
-enclave_max_km2 = 1000.0
+enclave_max_km2 = 8000.0
 enclave_min_share = 0.85
 keep_city_min_km2 = 100.0
 keep_cities = [
+    "MN-1", "BR-DF", "AU-ACT", # capitals with a large district around them
     "HU-BU",     # Budapest (525 km²)
     "AT-9",      # Vienna (415 km²)
     "DE-BE",     # Berlin (892 km²)
@@ -67,9 +87,9 @@ keep_cities = [
     "HRV-1589",  # Zagreb city
     "KAZ-4829",  # Almaty city
     "UZB-4828",  # Tashkent city
+    "FR-75",     # Paris (129 km²)
+    "TH-10",     # Bangkok (1,570 km²)
 ]
-
-min_province_km2 = 500.0
 
 # Turkish names kept even when string similarity to the native/English name is low.
 tr_exonym_keep = [
@@ -89,26 +109,9 @@ tr_exonym_keep = [
     "Kosova", "Priştine", "Prizren", "İpek", "Yakova", "Mitroviça", "Gilan", "Ferizovik",
     "Batı Yunanistan", "Orta Yunanistan", "Doğu Yunanistan", "Kuzey Ege", "Güney Ege",
     "Adıge", "Yahudi", "Çeçenistan", "Dağıstan", "Tataristan", "Başkurdistan",
-    "Hızı", "Kah", "Şabran", "Göygöl",
+    "Hızı", "Kah", "Şabran", "Göygöl", "Bavyera", "Saksonya", "Büyük Londra",
+    "Yukarı Bavyera", "Aşağı Bavyera", "Aşağı Saksonya", "Svabya", "Renanya-Palatina",
 ]
-
-# Countries without usable `region` values merged smallest-first to balanced counts.
-[target_provinces]
-BA = 10
-BN = 2
-BS = 4
-BI = 6
-CH = 12
-CY = 2
-DO = 10
-HR = 12
-JM = 4
-MD = 8
-ME = 6
-SV = 6
-TL = 5
-TT = 2
-TW = 7
 
 # Manual fixes for known wrong or ambiguous Natural Earth `name_en` / `name` fields.
 [name_overrides]
@@ -146,6 +149,144 @@ TW = 7
 "UA-30" = "Kiev"
 "BY-HM" = "Minsk"
 "RU-MOW" = "Moskova Oblastı"
+"RU-KYA" = "Krasnoyarsk"
+"RU-SA" = "Yakutistan"
+"DE-BB" = "Brandenburg"
+"DE-BE" = "Berlin"
+"DE-HB" = "Bremen"
+"DE-HH" = "Hamburg"
+"DE-MV" = "Mecklenburg-Vorpommern"
+"DE-SH" = "Schleswig-Holstein"
+"DE-SL" = "Saarland"
+"DE-ST" = "Saksonya-Anhalt"
+"DE-TH" = "Türingiya"
+"DE-BY-unterfranken" = "Aşağı Frankonya"
+"DE-BW-stuttgart" = "Stuttgart"
+"DE-BW-karlsruhe" = "Karlsruhe"
+"DE-BW-freiburg" = "Freiburg"
+"DE-BW-tubingen" = "Tübingen"
+"DE-HE-giessen" = "Gießen"
+"GL-UO" = "Kuzeydoğu Grönland"
+"GL-QA" = "Kuzeybatı Grönland"
+"GL-SM" = "Doğu Grönland"
+"DZ-11" = "Tamanrasset"
+"DZ-01" = "Adrar"
+"RU-CHU" = "Çukotka"
+"RU-YAN" = "Yamalo-Nenets"
+"RU-IRK" = "İrkutsk"
+"RU-KHA" = "Habarovsk"
+"RU-SVE" = "Sverdlovsk"
+"RU-NVS" = "Novosibirsk"
+"RU-PER" = "Perm"
+"RU-BA" = "Başkurdistan"
+"RU-OMS" = "Omsk"
+"RU-ORE" = "Orenburg"
+"RU-KIR" = "Kirov"
+"RU-VGG" = "Volgograd"
+"RU-SAR" = "Saratov"
+"RU-ROS" = "Rostov"
+"IN-RJ" = "Racastan"
+"IN-MP" = "Madhya Pradeş"
+"IN-MH" = "Maharaştra"
+"IN-UP" = "Uttar Pradeş"
+"IN-GJ" = "Gucerat"
+"IN-KA" = "Karnataka"
+"IN-AP" = "Andhra Pradeş"
+"IN-OR" = "Odişa"
+"IN-CT" = "Çhattisgar"
+"IN-TN" = "Tamil Nadu"
+"IN-TG" = "Telangana"
+"IR-15" = "Kirman"
+"IR-13" = "Sistan ve Belucistan"
+"IR-30" = "Razavi Horasan"
+"IR-25" = "Yezd"
+"IR-14" = "Fars"
+"IR-04" = "İsfahan"
+"ET-OR" = "Oromia"
+"ET-SO" = "Somali"
+"ET-AM" = "Amhara"
+"ET-SN" = "Güney Milletleri"
+"CA-NT" = "Kuzeybatı Toprakları"
+"CA-NU" = "Nunavut"
+"FR-75" = "Paris"
+"TH-10" = "Bangkok"
+"GB-greater-london" = "Büyük Londra"
+
+# Turkish dictionary keyed by clean English name (used by split outputs and merged units).
+[tr_name_dict]
+"Oberbayern" = "Yukarı Bavyera"
+"Niederbayern" = "Aşağı Bavyera"
+"Oberpfalz" = "Yukarı Pfalz"
+"Oberfranken" = "Yukarı Frankonya"
+"Mittelfranken" = "Orta Frankonya"
+"Unterfranken" = "Aşağı Frankonya"
+"Schwaben" = "Svabya"
+"Freiburg" = "Freiburg"
+"Tübingen" = "Tübingen"
+"Karlsruhe" = "Karlsruhe"
+"Stuttgart" = "Stuttgart"
+"Düsseldorf" = "Düsseldorf"
+"Köln" = "Köln"
+"Münster" = "Münster"
+"Detmold" = "Detmold"
+"Arnsberg" = "Arnsberg"
+"Darmstadt" = "Darmstadt"
+"Gießen" = "Gießen"
+"Kassel" = "Kassel"
+"Braunschweig" = "Braunschweig"
+"Hannover" = "Hannover"
+"Lüneburg" = "Lüneburg"
+"Weser-Ems" = "Weser-Ems"
+"Koblenz" = "Koblenz"
+"Trier" = "Trier"
+"Rheinhessen-Pfalz" = "Rheinhessen-Pfalz"
+"Dresden" = "Dresden"
+"Chemnitz" = "Chemnitz"
+"Leipzig" = "Leipzig"
+"Highland" = "İskoçya Dağlık Bölgesi"
+"Scottish Borders" = "İskoçya Sınırları"
+"Northern Ireland" = "Kuzey İrlanda"
+"Cornwall" = "Cornwall"
+"Kent" = "Kent"
+"North Yorkshire" = "Kuzey Yorkshire"
+"East Riding of Yorkshire" = "Doğu Yorkshire"
+"West Sussex" = "Batı Sussex"
+"Northamptonshire" = "Northamptonshire"
+"Aberdeenshire" = "Aberdeenshire"
+"Greater London" = "Büyük Londra"
+"Nord-du-Québec" = "Kuzey Québec"
+"Côte-Nord" = "Kuzey Kıyısı"
+"Northwest Territories" = "Kuzeybatı Toprakları"
+"Nunavut" = "Nunavut"
+"Yukon" = "Yukon"
+"Alaska" = "Alaska"
+"Sakha Republic" = "Yakutistan"
+"Krasnoyarsk Krai" = "Krasnoyarsk"
+"Khabarovsk Krai" = "Habarovsk"
+"Irkutsk" = "İrkutsk"
+"Chukotka Autonomous Okrug" = "Çukotka"
+"Yamalo-Nenets Autonomous Okrug" = "Yamalo-Nenets"
+"Khanty-Mansi Autonomous Okrug" = "Hantı-Mansi"
+"Kamchatka Krai" = "Kamçatka"
+"Magadan" = "Magadan"
+"Xinjiang" = "Sincan"
+"Inner Mongolia" = "İç Moğolistan"
+"Tibet" = "Tibet"
+"Qinghai" = "Çinghay"
+"New Valley" = "Yeni Vadi"
+"Red Sea" = "Kızıldeniz"
+"North Darfur" = "Kuzey Darfur"
+"North Kordofan" = "Kuzey Kordofan"
+"South Kordofan" = "Güney Kordofan"
+"Northern" = "Kuzey"
+"Tamanghasset" = "Tamanrasset"
+"Eastern" = "Doğu"
+"Riyadh" = "Riyad"
+"Makkah" = "Mekke"
+"Al Madinah" = "Medine"
+"Al Anbar" = "El-Enbar"
+"Hadhramaut" = "Hadramut"
+"West Coast" = "Batı Kıyısı"
 
 [country_names]
 CU = "Cuba"
@@ -262,7 +403,7 @@ adm1_code = "IOA-1928"
 country = "CC"
 country_name = "Cocos (Keeling) Islands"
 
-# Far-away inhabited dependencies kept as separate countries (matching the previous map).
+# Far-away inhabited dependencies kept as separate countries.
 [[reassign]]
 iso_3166_2 = "FR-GF"
 country = "GF"
@@ -308,108 +449,550 @@ iso_3166_2 = "NL-BQ3"
 country = "BQ"
 country_name = "Caribbean Netherlands"
 
-# Merge countries with over-fragmented admin-1 units by their Natural Earth `region` property.
-[[by_region]]
-country = "MK"
-region_names_tr = { "Greater Skopje" = "Üsküp", "Eastern" = "Doğu", "Northeastern" = "Kuzeydoğu", "Pelagonia" = "Pelagonya", "Polog" = "Polog", "Southeastern" = "Güneydoğu", "Southwestern" = "Güneybatı", "Vardar" = "Vardar" }
-
-[[by_region]]
-country = "LV"
-
-[[by_region]]
-country = "SI"
-
-[[by_region]]
+# Explicit region group: Greater London stays a single kept province (~1,599 km²).
+[[group_regions]]
 country = "GB"
-[by_region.region_names]
-"East" = "East of England"
-"Eastern" = "Eastern Scotland"
-"North Eastern" = "North East Scotland"
-"South Western" = "South West Scotland"
-[by_region.region_names_tr]
-"Northern Ireland" = "Kuzey İrlanda"
-"Greater London" = "Büyük Londra"
-"North East" = "Kuzeydoğu İngiltere"
-"North West" = "Kuzeybatı İngiltere"
-"South East" = "Güneydoğu İngiltere"
-"South West" = "Güneybatı İngiltere"
-"East of England" = "Doğu İngiltere"
-"East Midlands" = "Doğu Midlands"
-"West Midlands" = "Batı Midlands"
-"Eastern Scotland" = "Doğu İskoçya"
-"North East Scotland" = "Kuzeydoğu İskoçya"
-"South West Scotland" = "Güneybatı İskoçya"
-"Highlands and Islands" = "İskoçya Dağlık Bölgesi"
-"East Wales" = "Doğu Galler"
-"West Wales and the Valleys" = "Batı Galler"
+region = "Greater London"
+id = "GB-greater-london"
+name = "Greater London"
+name_tr = "Büyük Londra"
+keep = true
 
-[[by_region]]
-country = "IT"
-[by_region.region_names_tr]
-"Apulia" = "Puglia"
-"Lombardia" = "Lombardiya"
-"Piemonte" = "Piyemonte"
-"Sardegna" = "Sardinya"
-"Sicily" = "Sicilya"
-"Toscana" = "Toskana"
-"Liguria" = "Ligurya"
-"Calabria" = "Kalabriya"
-"Campania" = "Kampanya"
-
-[[by_region]]
-country = "XK"
-[by_region.region_names_tr]
-"Pristina" = "Priştine"
-"Gnjilane" = "Gilan"
-"Peć" = "İpek"
-"Đakovica" = "Yakova"
-"Uroševac" = "Ferizovik"
-
-[[by_region]]
+# Explicit region group: Nakhchivan exclave stays one province with a clean name and id.
+[[group_regions]]
 country = "AZ"
-strip_suffixes = [" Economic Region", " Autonomous Republic"]
-[by_region.region_names]
-"Naxçıvan Autonomous Republic" = "Nakhchivan"
-"Absheron Economic Region" = "Absheron"
-"Aran Economic Region" = "Aran"
-"Daghlig Shirvan Economic Region" = "Daghlig Shirvan"
-"Ganja-Gazakh Economic Region" = "Ganja-Gazakh"
-"Guba-Khachmaz Economic Region" = "Guba-Khachmaz"
-"Kalbajar-Lachin Economic Region" = "Kalbajar-Lachin"
-"Lankaran Economic Region" = "Lankaran"
-"Shaki-Zaqatala Economic Region" = "Shaki-Zaqatala"
-"Yukhari Garabakh Economic Region" = "Upper Karabakh"
-[by_region.region_names_tr]
-"Nakhchivan" = "Nahçıvan"
-"Lankaran" = "Lenkeran"
-"Ganja-Gazakh" = "Gence-Kazah"
-"Guba-Khachmaz" = "Kuba-Haçmaz"
-"Kalbajar-Lachin" = "Kelbecer-Laçın"
-"Shaki-Zaqatala" = "Şeki-Zakatala"
-"Upper Karabakh" = "Yukarı Karabağ"
-"Daghlig Shirvan" = "Dağlık Şirvan"
-"Absheron" = "Abşeron"
+region = "Naxçıvan Autonomous Republic"
+id = "AZ-nakhchivan"
+name = "Nakhchivan"
+name_tr = "Nahçıvan"
+keep = false
 
-[[by_region]]
-country = "UG"
+# Explicit finer-source split: Germany's 16 states -> 38 government districts (Regierungsbezirke).
+# Berlin, Hamburg, and Bremen stay single.
+[[split]]
+country = "DE"
+file = "target/map-src/adm2/DEU.geojson"
+keep_single = ["DE-BE", "DE-HH", "DE-HB", "Berlin", "Hamburg", "Bremen"]
+[split.name_tr_overrides]
+"Oberbayern" = "Yukarı Bavyera"
+"Niederbayern" = "Aşağı Bavyera"
+"Oberpfalz" = "Yukarı Pfalz"
+"Oberfranken" = "Yukarı Frankonya"
+"Mittelfranken" = "Orta Frankonya"
+"Unterfranken" = "Aşağı Frankonya"
+"Schwaben" = "Svabya"
 
-[[by_region]]
-country = "PH"
+# Sparse empty-land provinces/countries (max_province_km2 = 600,000 instead of 100,000).
+# Mixed populated + sparse provinces split their populated part up to ~150,000 km².
 
-[[by_region]]
-country = "IE"
+# Siberia, Russian Far East, and Arctic far north.
+[[sparse]]
+country = "RU"
+id = "RU-SA"
+reason = "sparse Siberia / Arctic"
+[[sparse]]
+country = "RU"
+id = "RU-KYA"
+sparse_lat_min = 58.5
+populated_max_km2 = 150000.0
+reason = "sparse Siberia / Arctic"
+[[sparse]]
+country = "RU"
+id = "RU-KHA"
+reason = "sparse Russian Far East"
+[[sparse]]
+country = "RU"
+id = "RU-IRK"
+reason = "sparse Siberia"
+[[sparse]]
+country = "RU"
+id = "RU-CHU"
+reason = "sparse Arctic / Far East"
+[[sparse]]
+country = "RU"
+id = "RU-YAN"
+reason = "sparse Arctic / Siberia"
+[[sparse]]
+country = "RU"
+id = "RU-KHM"
+reason = "sparse Siberia"
+[[sparse]]
+country = "RU"
+id = "RU-KAM"
+reason = "sparse Russian Far East"
+[[sparse]]
+country = "RU"
+id = "RU-MAG"
+reason = "sparse Russian Far East"
+[[sparse]]
+country = "RU"
+id = "RU-ZAB"
+reason = "sparse Siberia"
+[[sparse]]
+country = "RU"
+id = "RU-KO"
+reason = "sparse far north"
+[[sparse]]
+country = "RU"
+id = "RU-ARK"
+reason = "sparse far north"
+[[sparse]]
+country = "RU"
+id = "RU-AMU"
+reason = "sparse Russian Far East"
+[[sparse]]
+country = "RU"
+id = "RU-BU"
+reason = "sparse Siberia"
+[[sparse]]
+country = "RU"
+id = "RU-TOM"
+reason = "sparse Siberia"
+[[sparse]]
+country = "RU"
+id = "RU-NEN"
+reason = "sparse Arctic"
+[[sparse]]
+country = "RU"
+id = "RU-KR"
+reason = "sparse far north"
+[[sparse]]
+country = "RU"
+id = "RU-ALT"
+reason = "sparse Siberia"
+[[sparse]]
+country = "RU"
+id = "RU-TY"
+reason = "sparse Siberia"
+[[sparse]]
+country = "RU"
+id = "RU-PRI"
+reason = "sparse Russian Far East"
+[[sparse]]
+country = "RU"
+id = "RU-TYU"
+reason = "sparse Siberia"
+[[sparse]]
+country = "RU"
+id = "RU-MUR"
+reason = "sparse Arctic"
+[[sparse]]
+country = "RU"
+id = "RU-VLG"
+reason = "sparse far north"
 
-[[by_region]]
-country = "BF"
+# Northern Canada (territories + mixed provinces with populated southern halves).
+[[sparse]]
+country = "CA"
+id = "CA-NU"
+reason = "sparse Arctic Canada"
+[[sparse]]
+country = "CA"
+id = "CA-NT"
+reason = "sparse Arctic Canada"
+[[sparse]]
+country = "CA"
+id = "CA-YT"
+reason = "sparse Arctic Canada"
+[[sparse]]
+country = "CA"
+id = "CA-NL"
+reason = "sparse Labrador / North"
+[[sparse]]
+country = "CA"
+id = "CA-QC"
+sparse_lat_min = 50.0
+populated_max_km2 = 150000.0
+reason = "sparse northern Quebec"
+[[sparse]]
+country = "CA"
+id = "CA-ON"
+sparse_lat_min = 47.0
+populated_max_km2 = 150000.0
+reason = "sparse northern Ontario"
+[[sparse]]
+country = "CA"
+id = "CA-AB"
+sparse_lat_min = 53.5
+populated_max_km2 = 150000.0
+reason = "sparse northern Alberta"
+[[sparse]]
+country = "CA"
+id = "CA-BC"
+sparse_lat_min = 53.0
+populated_max_km2 = 150000.0
+reason = "sparse northern BC"
+[[sparse]]
+country = "CA"
+id = "CA-MB"
+sparse_lat_min = 52.0
+populated_max_km2 = 150000.0
+reason = "sparse northern Manitoba"
+[[sparse]]
+country = "CA"
+id = "CA-SK"
+sparse_lat_min = 53.5
+populated_max_km2 = 150000.0
+reason = "sparse northern Saskatchewan"
 
-[[by_region]]
-country = "GN"
+# Alaska, Greenland, Polar Sweden.
+[[sparse]]
+country = "US"
+id = "US-AK"
+reason = "sparse Alaska"
+[[sparse]]
+country = "GL"
+reason = "sparse Greenland"
+[[sparse]]
+country = "SE"
+id = "SE-BD"
+reason = "sparse polar land"
 
-[[by_region]]
-country = "LK"
+# Sahara (Algeria, Libya, Egypt, Mali, Niger, Chad, Mauritania, Sudan, Morocco).
+[[sparse]]
+country = "DZ"
+id = "DZ-11"
+reason = "sparse Sahara"
+[[sparse]]
+country = "DZ"
+id = "DZ-01"
+reason = "sparse Sahara"
+[[sparse]]
+country = "DZ"
+id = "DZ-30"
+reason = "sparse Sahara"
+[[sparse]]
+country = "DZ"
+id = "DZ-33"
+reason = "sparse Sahara"
+[[sparse]]
+country = "DZ"
+id = "DZ-08"
+reason = "sparse Sahara"
+[[sparse]]
+country = "DZ"
+id = "DZ-37"
+reason = "sparse Sahara"
+[[sparse]]
+country = "LY"
+id = "LY-KF"
+reason = "sparse Sahara"
+[[sparse]]
+country = "LY"
+id = "LY-MQ"
+reason = "sparse Sahara"
+[[sparse]]
+country = "LY"
+id = "LY-AJ"
+reason = "sparse Sahara"
+[[sparse]]
+country = "LY"
+id = "LY-JU"
+reason = "sparse Sahara"
+[[sparse]]
+country = "EG"
+id = "EG-WAD"
+reason = "sparse Sahara"
+[[sparse]]
+country = "EG"
+id = "EG-BA"
+reason = "sparse Sahara"
+[[sparse]]
+country = "EG"
+id = "EG-MT"
+reason = "sparse Sahara"
+[[sparse]]
+country = "ML"
+id = "ML-6"
+reason = "sparse Sahara"
+[[sparse]]
+country = "ML"
+id = "ML-7"
+reason = "sparse Sahara"
+[[sparse]]
+country = "ML"
+id = "ML-8"
+reason = "sparse Sahara"
+[[sparse]]
+country = "NE"
+id = "NE-1"
+reason = "sparse Sahara"
+[[sparse]]
+country = "NE"
+id = "NE-2"
+reason = "sparse Sahara"
+[[sparse]]
+country = "NE"
+id = "NE-7"
+reason = "sparse Sahara"
+[[sparse]]
+country = "NE"
+id = "NE-5"
+reason = "sparse Sahara"
+[[sparse]]
+country = "TD"
+id = "TD-BO"
+reason = "sparse Sahara"
+[[sparse]]
+country = "TD"
+id = "TCD-5578"
+reason = "sparse Sahara"
+[[sparse]]
+country = "TD"
+id = "TD-TI"
+reason = "sparse Sahara"
+[[sparse]]
+country = "TD"
+id = "Ennedi"
+reason = "sparse Sahara"
+[[sparse]]
+country = "MR"
+id = "MR-11"
+reason = "sparse Sahara"
+[[sparse]]
+country = "MR"
+id = "MR-07"
+reason = "sparse Sahara"
+[[sparse]]
+country = "MR"
+id = "MR-01"
+reason = "sparse Sahara"
+[[sparse]]
+country = "SD"
+id = "SD-NO"
+reason = "sparse Sahara"
+[[sparse]]
+country = "SD"
+id = "SD-DN"
+reason = "sparse Sahara"
+[[sparse]]
+country = "SD"
+id = "SD-KN"
+reason = "sparse Sahara"
+[[sparse]]
+country = "SD"
+id = "SD-RS"
+reason = "sparse Sahara"
+[[sparse]]
+country = "SD"
+id = "SD-NR"
+reason = "sparse Sahara"
+[[sparse]]
+country = "MA"
+id = "MA-14"
+reason = "sparse Sahara"
 
-[[by_region]]
-country = "BT"
+# Arabian and Syrian desert.
+[[sparse]]
+country = "SA"
+id = "SA-04"
+reason = "sparse Arabian desert"
+[[sparse]]
+country = "SA"
+id = "SA-01"
+reason = "sparse Arabian desert"
+[[sparse]]
+country = "SA"
+id = "SA-03"
+reason = "sparse Arabian desert"
+[[sparse]]
+country = "SA"
+id = "SA-08"
+reason = "sparse Arabian desert"
+[[sparse]]
+country = "SA"
+id = "SA-06"
+reason = "sparse Arabian desert"
+[[sparse]]
+country = "SA"
+id = "SA-12"
+reason = "sparse Arabian desert"
+[[sparse]]
+country = "OM"
+id = "OM-ZU"
+reason = "sparse Arabian desert"
+[[sparse]]
+country = "YE"
+id = "YE-HD"
+reason = "sparse Arabian desert"
+[[sparse]]
+country = "IQ"
+id = "IQ-AN"
+reason = "sparse Syrian desert"
 
-[[by_region]]
-country = "CV"
+# Taklamakan / Tibet / Gobi & Kazakh steppe.
+[[sparse]]
+country = "CN"
+id = "CN-XJ"
+reason = "sparse Taklamakan / desert"
+[[sparse]]
+country = "CN"
+id = "CN-XZ"
+reason = "sparse Tibet plateau"
+[[sparse]]
+country = "CN"
+id = "CN-NM"
+reason = "sparse Gobi / steppe"
+[[sparse]]
+country = "CN"
+id = "CN-QH"
+reason = "sparse Tibet plateau"
+[[sparse]]
+country = "MN"
+reason = "sparse Gobi / steppe"
+[[sparse]]
+country = "KZ"
+id = "KZ-KAR"
+reason = "sparse Kazakh steppe"
+[[sparse]]
+country = "KZ"
+id = "KZ-AKT"
+reason = "sparse Kazakh steppe"
+[[sparse]]
+country = "KZ"
+id = "KZ-VOS"
+reason = "sparse Kazakh steppe"
+[[sparse]]
+country = "KZ"
+id = "KZ-KZY"
+reason = "sparse Kazakh steppe"
+[[sparse]]
+country = "KZ"
+id = "KZ-MAN"
+reason = "sparse Kazakh steppe"
+[[sparse]]
+country = "KZ"
+id = "KZ-ZAP"
+reason = "sparse Kazakh steppe"
+[[sparse]]
+country = "KZ"
+id = "KZ-AKM"
+reason = "sparse Kazakh steppe"
+[[sparse]]
+country = "KZ"
+id = "KZ-PAV"
+reason = "sparse Kazakh steppe"
+[[sparse]]
+country = "KZ"
+id = "KZ-YUZ"
+reason = "sparse Kazakh steppe"
+[[sparse]]
+country = "KZ"
+id = "KZ-ATY"
+reason = "sparse Kazakh steppe"
+[[sparse]]
+country = "TM"
+id = "TM-B"
+reason = "sparse Karakum desert"
+[[sparse]]
+country = "TM"
+id = "TM-A"
+reason = "sparse Karakum desert"
+
+# Inland Australia (mixed populated coastal corners + empty outback).
+[[sparse]]
+country = "AU"
+id = "AU-WA"
+populated_box = [112.0, -36.0, 122.0, -29.0]
+populated_max_km2 = 150000.0
+reason = "sparse Australian outback"
+[[sparse]]
+country = "AU"
+id = "AU-QLD"
+populated_box = [148.0, -29.5, 154.0, -23.0]
+populated_max_km2 = 150000.0
+reason = "sparse Australian outback"
+[[sparse]]
+country = "AU"
+id = "AU-NSW"
+populated_box = [147.0, -38.0, 154.0, -28.0]
+populated_max_km2 = 150000.0
+reason = "sparse Australian outback"
+[[sparse]]
+country = "AU"
+id = "AU-NT"
+reason = "sparse Australian outback"
+[[sparse]]
+country = "AU"
+id = "AU-SA"
+reason = "sparse Australian outback"
+
+# Kalahari / Namib.
+[[sparse]]
+country = "BW"
+reason = "sparse Kalahari"
+[[sparse]]
+country = "NA"
+reason = "sparse Namib / Kalahari"
+[[sparse]]
+country = "ZA"
+id = "ZA-NC"
+reason = "sparse Kalahari / Karoo"
+
+# Amazon basin.
+[[sparse]]
+country = "BR"
+id = "BR-AM"
+reason = "sparse Amazon basin"
+[[sparse]]
+country = "BR"
+id = "BR-PA"
+reason = "sparse Amazon basin"
+[[sparse]]
+country = "BR"
+id = "BR-MT"
+reason = "sparse Amazon / Cerrado"
+[[sparse]]
+country = "BR"
+id = "BR-RR"
+reason = "sparse Amazon basin"
+[[sparse]]
+country = "BR"
+id = "BR-AC"
+reason = "sparse Amazon basin"
+[[sparse]]
+country = "BR"
+id = "BR-AP"
+reason = "sparse Amazon basin"
+[[sparse]]
+country = "PE"
+id = "PE-LOR"
+reason = "sparse Amazon basin"
+[[sparse]]
+country = "PE"
+id = "PE-UCA"
+reason = "sparse Amazon basin"
+[[sparse]]
+country = "CO"
+id = "CO-AMA"
+reason = "sparse Amazon basin"
+[[sparse]]
+country = "VE"
+id = "VE-Z"
+reason = "sparse Amazon basin"
+[[sparse]]
+country = "VE"
+id = "VE-F"
+reason = "sparse Amazon / Guiana"
+[[sparse]]
+country = "SR"
+id = "SR-SI"
+reason = "sparse Amazon basin"
+[[sparse]]
+country = "BO"
+id = "BO-B"
+reason = "sparse Amazon basin"
+
+# Patagonia.
+[[sparse]]
+country = "AR"
+id = "AR-Z"
+reason = "sparse Patagonia"
+[[sparse]]
+country = "AR"
+id = "AR-U"
+reason = "sparse Patagonia"
+[[sparse]]
+country = "AR"
+id = "AR-R"
+reason = "sparse Patagonia"
