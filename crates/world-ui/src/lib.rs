@@ -1,13 +1,16 @@
 //! Display-only world-space UI: text, rectangles, bars, sprites and containers drawn over the
-//! 2D scene.
+//! 2D or 3D scene.
 //!
-//! There is no input handling. Each element is anchored to an entity (following its transform)
-//! or to a fixed world point, and sized in logical pixels, so it keeps its size when the camera
-//! zooms. [`Container2D`] stacks its children; children must not carry [`Anchor2D`], the
-//! container's own anchor places the whole stack.
+//! There is no input handling. Each element is anchored to an entity or to a fixed world point
+//! with [`Anchor2D`] (projected through the window's 2D camera) or [`Anchor3D`] (projected through
+//! the window's 3D camera), and sized in logical pixels, so it keeps its size when a 2D camera
+//! zooms or a 3D target moves farther away. Optional [`Depth3D`] adds distance scaling and
+//! pluggable wall occlusion via [`OcclusionQuery3D`] (hide or fade). [`Container2D`] stacks its
+//! children; children must not carry [`Anchor2D`] or [`Anchor3D`], the container's own anchor
+//! places the whole stack.
 //!
 //! Drawing uses the fallback UI backend's text shaping (cosmic-text, bundled Inter faces) and
-//! `Draw2D`, so it runs on native and web alike.
+//! `Draw2D`, so it runs on native and web alike without pulling in the 3D renderer or physics.
 
 // Host access only through `efeengine_platform` (docs/PLATFORM.md, "Boundary").
 #![cfg_attr(not(test), deny(clippy::disallowed_methods, clippy::disallowed_types))]
@@ -17,6 +20,8 @@
 pub mod components;
 mod draw;
 mod extract;
+mod occlusion;
+mod project;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -24,7 +29,10 @@ use std::rc::Rc;
 use efeengine_core::engine::order;
 use efeengine_core::prelude::*;
 
-pub use components::{Anchor, Anchor2D, Bar2D, Color, Container2D, Floating2D, Order2D, Rect2D, Sprite2D, Text2D};
+pub use components::{
+    Anchor, Anchor2D, Anchor3D, Bar2D, Color, Container2D, Depth3D, DistanceScale, Floating2D, Order2D, Rect2D, Sprite2D, Target3D, Text2D,
+};
+pub use occlusion::{OcclusionCheck, OcclusionQuery3D};
 
 /// Adds the world-space UI systems and overlay.
 pub struct WorldUiPlugin;

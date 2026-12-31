@@ -1,5 +1,5 @@
-//! The overlay: projects each root through the camera of its window, measures and paints the
-//! elements with the fallback backend's text and shape code, through `Draw2D`. Works in the wgpu
+//! The overlay: projects each root through the 2D or 3D camera of its window, measures and paints
+//! the elements with the fallback backend's text and shape code, through `Draw2D`. Works in the wgpu
 //! and the SDL rendering modes, and on web, since it only uses `Draw2D` and a texture.
 
 use std::cell::RefCell;
@@ -13,21 +13,17 @@ use efeengine_ui::text_kit::shapes::Mesh;
 use efeengine_ui::text_kit::text::{TextCell, TextSpec, TextSystem};
 
 use crate::components::Color;
-use crate::extract::{CamView, Item, Snapshot};
+use crate::extract::{Item, RootAnchorSnapshot, Snapshot};
+use crate::project::{CamView, project_3d, to_screen};
 
 /// Texture ids for the glyph atlas: one per window, above the ids the fallback UI uses
 /// (`OVERLAY_TEXTURE_BASE + window`).
 const ATLAS_BASE: u32 = OVERLAY_TEXTURE_BASE + 0x100;
-
-/// World point -> logical pixels on a window of `viewport` logical size. The camera's position
-/// is the centre, its rotation turns the view, `zoom` is pixels per world unit, +y is down on
-/// screen.
-pub fn to_screen(cam: CamView, world: Vec2, viewport: Vec2) -> Vec2 {
-    let d = world - cam.position;
-    let (s, c) = (-cam.rotation).sin_cos();
-    let local = Vec2::new(d.x * c - d.y * s, d.x * s + d.y * c);
-    Vec2::new(viewport.x * 0.5 + local.x * cam.zoom, viewport.y * 0.5 - local.y * cam.zoom)
-}
+/// Elements whose effective opacity or scale is at or below this are skipped.
+const MIN_VISIBLE: f32 = 0.001;
+/// Quantisation step for scaled glyph rasterisation so smooth distance changes do not thrash the
+/// glyph atlas.
+const GLYPH_SCALE_STEPS: f32 = 32.0;
 
 /// The overlay's state: the text system and its glyph atlas, the shaped text per element, and
 /// the snapshot the engine's system filled in this frame.
@@ -54,19 +50,35 @@ impl Draw2DOverlay for WorldUiOverlay {
 
         let shared = self.shared.clone();
         let snap = shared.borrow();
-        if let Some((_, cam)) = snap.cameras.iter().find(|(w, _)| *w == cx.window) {
+        let cam2 = snap.cameras.iter().find(|(w, _)| *w == cx.window).map(|(_, c)| CamView { zoom: c.zoom / scale, ..*c });
+        let cam3 = snap.cameras_3d.iter().find(|(w, _)| *w == cx.window).map(|(_, c)| *c);
+        if cam2.is_some() || cam3.is_some() {
             let viewport = Vec2::new(cx.size.0 as f32 / scale, cx.size.1 as f32 / scale);
-            // the camera's zoom is in physical pixels, the layout here in logical ones
-            let cam = CamView { zoom: cam.zoom / scale, ..*cam };
             let mut used = HashSet::new();
             for root in &snap.roots {
-                let anchor = to_screen(cam, root.world, viewport) + root.offset;
-                let size = self.measure(&root.item, &mut used);
+                let (projected, ui_scale) = match root.anchor {
+                    RootAnchorSnapshot::Flat { world } => {
+                        let Some(cam) = cam2 else { continue };
+                        (to_screen(cam, world, viewport), 1.0)
+                    }
+                    RootAnchorSnapshot::Spatial { world, distance_scale } => {
+                        let Some(cam) = cam3.as_ref() else { continue };
+                        let Some(proj) = project_3d(cam, world, viewport) else { continue };
+                        let s = distance_scale.map_or(1.0, |ds| ds.scale_for(proj.distance));
+                        (proj.screen, s)
+                    }
+                };
+                let alpha = root.alpha * root.visibility_for(cx.window);
+                if alpha <= MIN_VISIBLE || ui_scale <= MIN_VISIBLE {
+                    continue;
+                }
+                let anchor = projected + root.offset * ui_scale;
+                let size = self.measure(&root.item, &mut used) * ui_scale;
                 let origin = anchor - size * 0.5;
                 if origin.x > viewport.x || origin.y > viewport.y || origin.x + size.x < 0.0 || origin.y + size.y < 0.0 {
                     continue;
                 }
-                self.paint(&root.item, origin, root.alpha, scale, atlas, cx.draw);
+                self.paint(&root.item, origin, alpha, scale, ui_scale, atlas, cx.draw);
             }
             self.cells.retain(|k, _| used.contains(k));
         }
@@ -79,7 +91,7 @@ impl Draw2DOverlay for WorldUiOverlay {
 }
 
 impl WorldUiOverlay {
-    /// Logical size of an element (shaping text as needed). Records the text keys it used.
+    /// Unscaled logical size of an element (shaping text as needed). Records the text keys it used.
     fn measure(&mut self, item: &Item, used: &mut HashSet<Entity>) -> Vec2 {
         match item {
             Item::Text { key, text, size, bold, .. } => {
@@ -105,36 +117,50 @@ impl WorldUiOverlay {
         }
     }
 
-    /// Draws an element whose top-left is `origin` (logical px) at `alpha`.
-    fn paint(&mut self, item: &Item, origin: Vec2, alpha: f32, scale: f32, atlas: TextureHandle, out: &mut dyn Draw2D) {
+    /// Draws an element whose top-left is `origin` (logical px) at `alpha` and `ui_scale`.
+    #[allow(clippy::too_many_arguments)]
+    fn paint(&mut self, item: &Item, origin: Vec2, alpha: f32, scale: f32, ui_scale: f32, atlas: TextureHandle, out: &mut dyn Draw2D) {
+        let px_scale = scale * ui_scale;
         let phys = |p: Vec2, s: Vec2| Rect::new(p.x * scale, p.y * scale, s.x * scale, s.y * scale);
         match item {
             Item::Text { key, color, .. } => {
                 // Shaped by `measure` earlier this frame.
                 let Some(cell) = self.cells.get(key) else { return };
                 self.mesh.flush(out);
-                self.text.draw(&cell.buffer, (origin.x, origin.y), scale, faded(*color, alpha), None, atlas, out);
+                let glyph_scale = if (ui_scale - 1.0).abs() <= 1e-4 {
+                    scale
+                } else {
+                    (px_scale * GLYPH_SCALE_STEPS).round().max(1.0) / GLYPH_SCALE_STEPS
+                };
+                // Compensate `TextSystem::draw` multiplying `origin` by `glyph_scale`.
+                let draw_origin = if (glyph_scale - scale).abs() <= 1e-5 {
+                    (origin.x, origin.y)
+                } else {
+                    (origin.x * scale / glyph_scale, origin.y * scale / glyph_scale)
+                };
+                self.text.draw(&cell.buffer, draw_origin, glyph_scale, faded(*color, alpha), None, atlas, out);
             }
             Item::Rect { size, color, radius, border, border_color } => {
-                let r = phys(origin, *size);
-                self.mesh.fill(r, *radius * scale, faded(*color, alpha));
+                let r = phys(origin, *size * ui_scale);
+                self.mesh.fill(r, *radius * px_scale, faded(*color, alpha));
                 if *border > 0.0 {
-                    self.mesh.stroke(r, *radius * scale, *border * scale, faded(*border_color, alpha));
+                    self.mesh.stroke(r, *radius * px_scale, *border * px_scale, faded(*border_color, alpha));
                 }
                 self.mesh.flush(out);
             }
             Item::Bar { size, shown, ghost, back, fill, ghost_color, vertical } => {
-                self.mesh.rect(phys(origin, *size), faded(*back, alpha));
+                let bar_size = *size * ui_scale;
+                self.mesh.rect(phys(origin, bar_size), faded(*back, alpha));
                 let frac = |v: f32| v.clamp(0.0, 1.0);
                 let (hi, g) = (frac(*shown), frac(*ghost));
                 let seg = |a: f32, b: f32| -> Rect {
                     if *vertical {
                         // Fills from the bottom: fraction 0 is the bottom edge.
-                        let top = origin.y + size.y * (1.0 - b);
-                        let h = size.y * (b - a);
-                        phys(Vec2::new(origin.x, top), Vec2::new(size.x, h))
+                        let top = origin.y + bar_size.y * (1.0 - b);
+                        let h = bar_size.y * (b - a);
+                        phys(Vec2::new(origin.x, top), Vec2::new(bar_size.x, h))
                     } else {
-                        phys(Vec2::new(origin.x + size.x * a, origin.y), Vec2::new(size.x * (b - a), size.y))
+                        phys(Vec2::new(origin.x + bar_size.x * a, origin.y), Vec2::new(bar_size.x * (b - a), bar_size.y))
                     }
                 };
                 if g > hi {
@@ -146,22 +172,22 @@ impl WorldUiOverlay {
                 self.mesh.flush(out);
             }
             Item::Sprite { texture, size, tint } => {
-                out.quad(Some(*texture), phys(origin, *size), [0.0, 0.0, 1.0, 1.0], faded(*tint, alpha));
+                out.quad(Some(*texture), phys(origin, *size * ui_scale), [0.0, 0.0, 1.0, 1.0], faded(*tint, alpha));
             }
             Item::Container { vertical, gap, padding, background, children } => {
-                let total = self.measure(item, &mut HashSet::new());
+                let total = self.measure(item, &mut HashSet::new()) * ui_scale;
                 if let Some(bg) = background {
                     self.mesh.fill(phys(origin, total), 0.0, faded(*bg, alpha));
                     self.mesh.flush(out);
                 }
-                let mut cursor = origin + Vec2::splat(*padding);
+                let mut cursor = origin + Vec2::splat(*padding * ui_scale);
                 for child in children {
-                    let s = self.measure(child, &mut HashSet::new());
-                    self.paint(child, cursor, alpha, scale, atlas, out);
+                    let s = self.measure(child, &mut HashSet::new()) * ui_scale;
+                    self.paint(child, cursor, alpha, scale, ui_scale, atlas, out);
                     if *vertical {
-                        cursor.y += s.y + gap;
+                        cursor.y += s.y + *gap * ui_scale;
                     } else {
-                        cursor.x += s.x + gap;
+                        cursor.x += s.x + *gap * ui_scale;
                     }
                 }
             }
@@ -181,29 +207,6 @@ fn faded(c: Color, alpha: f32) -> Color {
 mod tests {
     use super::*;
     use crate::extract::approach;
-
-    fn cam(x: f32, y: f32, zoom: f32, rotation: f32) -> CamView {
-        CamView { position: Vec2::new(x, y), rotation, zoom }
-    }
-
-    #[test]
-    fn projection_centres_the_camera_and_flips_y() {
-        let vp = Vec2::new(200.0, 100.0);
-        assert_eq!(to_screen(cam(0.0, 0.0, 1.0, 0.0), Vec2::ZERO, vp), Vec2::new(100.0, 50.0));
-        // World +y is up, so it goes to smaller screen y.
-        let up = to_screen(cam(0.0, 0.0, 2.0, 0.0), Vec2::new(10.0, 5.0), vp);
-        assert!((up - Vec2::new(120.0, 40.0)).length() < 1e-4, "{up:?}");
-    }
-
-    #[test]
-    fn projection_follows_camera_position_and_rotation() {
-        let vp = Vec2::new(200.0, 100.0);
-        // Camera at (10, 0): the world point (10, 0) is at the centre.
-        assert_eq!(to_screen(cam(10.0, 0.0, 1.0, 0.0), Vec2::new(10.0, 0.0), vp), Vec2::new(100.0, 50.0));
-        // Camera rotated 90 degrees counter-clockwise: world +y appears to the right of centre.
-        let p = to_screen(cam(0.0, 0.0, 1.0, std::f32::consts::FRAC_PI_2), Vec2::new(0.0, 10.0), vp);
-        assert!((p - Vec2::new(110.0, 50.0)).length() < 1e-4, "{p:?}");
-    }
 
     #[test]
     fn approach_moves_by_at_most_the_step() {
