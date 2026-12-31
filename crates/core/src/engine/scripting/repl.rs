@@ -15,14 +15,11 @@ use std::fmt;
 use buke::{BukeError, ReplCompiler, ReplHost};
 use efevm::Module;
 
+use super::Scripting;
 use super::buke_rt::{BukeHeap, BukeQuota, BukeStats};
-use super::{ModuleId, ScriptError, ScriptEvent, Scripting};
+use super::types::{ModuleId, REPL_MODULE, ScriptError, ScriptEvent, TargetedScriptEvent};
 use crate::engine::schedule::Ctx;
 use crate::engine::{Engine, EngineState};
-
-/// Name of the module slot of a REPL session. It is not an identifier, so it can never be the
-/// owner of a namespace (see `compute_lanes`).
-pub const REPL_MODULE: &str = "$repl";
 
 /// The default budget of one eval, in VM units.
 pub const DEFAULT_REPL_BUDGET: u64 = 50_000_000;
@@ -235,7 +232,7 @@ impl ReplSession {
         self.begin(cx.scripting, src)?;
         let events: Vec<ScriptEvent> = cx.events::<ScriptEvent>().iter().cloned().collect();
         let events_to: Vec<(u32, ScriptEvent)> = cx
-            .events::<super::TargetedScriptEvent>()
+            .events::<TargetedScriptEvent>()
             .iter()
             .filter(|t| cx.scripting.module_generation(t.module) == Some(t.generation))
             .map(|t| (t.module.0, t.event.clone()))
@@ -260,7 +257,7 @@ impl ReplSession {
         let events: Vec<ScriptEvent> = engine.events.get_or_empty::<ScriptEvent>().iter().cloned().collect();
         let events_to: Vec<(u32, ScriptEvent)> = engine
             .events
-            .get_or_empty::<super::TargetedScriptEvent>()
+            .get_or_empty::<TargetedScriptEvent>()
             .iter()
             .filter(|t| engine.state.scripting.module_generation(t.module) == Some(t.generation))
             .map(|t| (t.module.0, t.event.clone()))

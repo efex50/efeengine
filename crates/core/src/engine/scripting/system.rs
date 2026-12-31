@@ -1,49 +1,22 @@
-//! The `Script` component and the script system.
+//! The script system: runs `init`, `frame(dt)` and per-entity `Script` entries across lanes.
 
+use std::collections::HashMap;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::Arc;
 
-use efevm::{FuncType, Module, ValType};
+use efevm::ValType;
 use hecs::Entity;
 
-use super::host::{self, LogLevel, ModuleSlot, RunError};
-use super::{LogLine, ModuleId, ScriptEvent, ScriptHost, ScriptStats, Scripting};
+use super::Scripting;
+use super::host::{self, CallTarget, ModuleSlot, RunError, ScriptHost, resolve_target};
+use super::types::{LogLevel, ModuleId, Script, ScriptEvent, ScriptReloadPolicy, ScriptStats, TargetedScriptEvent, monotonic_now};
 use crate::engine::parallel::Executor;
 use crate::engine::schedule::Ctx;
+#[cfg(not(feature = "buke"))]
 use crate::engine::types::entity_to_bits;
 
-/// Attaches a script to an entity: every frame the script system calls
-/// `entry(entity: entity, dt: f32, state: i64) -> i64` of `module` and stores the result in
-/// `state`. Rust-only component (not visible to scripts).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Script {
-    pub module: ModuleId,
-    /// Name of an exported function of the module.
-    pub entry: String,
-    /// Carried from call to call; the entry's return value. Reset to 0 when the module is
-    /// hot-reloaded.
-    pub state: i64,
-}
-
-impl Script {
-    pub fn new(module: ModuleId, entry: impl Into<String>) -> Self {
-        Script { module, entry: entry.into(), state: 0 }
-    }
-}
-
-enum Sig {
-    Missing,
-    Mismatch(String),
-    Ok,
-}
-
-fn check_sig(module: &Module, name: &str, params: &[ValType], results: &[ValType]) -> Sig {
-    let Some(idx) = module.export_func(name) else { return Sig::Missing };
-    match module.func_type(idx) {
-        Some(t) if *t == FuncType::new(params.iter().copied(), results.iter().copied()) => Sig::Ok,
-        Some(t) => Sig::Mismatch(format!("`{name}` is {t}, expected {}", FuncType::new(params.iter().copied(), results.iter().copied()))),
-        None => Sig::Missing,
-    }
-}
+const ENTRY_PARAMS: &[ValType] = &[ValType::I64, ValType::F32, ValType::I64];
+const ENTRY_RESULTS: &[ValType] = &[ValType::I64];
 
 /// The reload check (native watched files, mod sources): a separate system of `Stage::PreUpdate`
 /// so it keeps running while the game is frozen in the editor (the editor never freezes it; see
@@ -54,7 +27,7 @@ pub(crate) fn script_reload(cx: &mut Ctx<'_>) {
     if !scripting.is_active() {
         return;
     }
-    let reloaded = scripting.check_reload(super::monotonic_now(), cx.time.elapsed(), cx.resources);
+    let reloaded = scripting.check_reload(monotonic_now(), cx.time.elapsed(), cx.resources);
     if !reloaded.is_empty() {
         for s in cx.world.query_mut::<&mut Script>() {
             if reloaded.contains(&s.module) {
@@ -71,16 +44,21 @@ pub(crate) fn script_system(cx: &mut Ctx<'_>) {
     if !scripting.is_active() {
         return;
     }
-    scripting.defer_init = cx.resources.get::<super::ScriptReloadPolicy>().is_some_and(|p| p.defer_init);
-    let events: Vec<super::ScriptEvent> = cx.events::<super::ScriptEvent>().iter().cloned().collect();
-    let events_to: Vec<(u32, ScriptEvent)> = cx
-        .events::<super::TargetedScriptEvent>()
-        .iter()
-        .filter(|t| cx.scripting.module_generation(t.module) == Some(t.generation))
-        .map(|t| (t.module.0, t.event.clone()))
-        .collect();
+    cx.scripting.defer_init = cx.resources.get::<ScriptReloadPolicy>().is_some_and(|p| p.defer_init);
+    let mut events_in = cx.scripting.take_events_in_buf();
+    events_in.clear();
+    for ev in cx.events::<ScriptEvent>() {
+        events_in.push(ev.clone());
+    }
+    let mut events_to = cx.scripting.take_events_to_buf();
+    events_to.clear();
+    for t in cx.events::<TargetedScriptEvent>() {
+        if cx.scripting.module_generation(t.module) == Some(t.generation) {
+            events_to.push((t.module.0, t.event.clone()));
+        }
+    }
     let scripting = &mut *cx.scripting;
-    scripting.enter(cx.world, cx.types, cx.time, cx.input, events, events_to);
+    scripting.enter(cx.world, cx.types, cx.time, cx.input, events_in, events_to);
     scripting.run_frame(cx.exec);
     scripting.leave(cx.world, cx.commands);
     let out = scripting.take_events();
@@ -103,8 +81,7 @@ fn compute_lanes(modules: &[ModuleSlot], registry: &efevm::HostRegistry<ScriptHo
     }
     let n = modules.len();
     let mut parent: Vec<usize> = (0..n).collect();
-    let by_name: std::collections::HashMap<&str, usize> =
-        modules.iter().enumerate().filter(|(_, m)| m.loaded).map(|(i, m)| (m.name.as_str(), i)).collect();
+    let by_name: HashMap<&str, usize> = modules.iter().enumerate().filter(|(_, m)| m.loaded).map(|(i, m)| (m.name.as_str(), i)).collect();
     for (i, m) in modules.iter().enumerate().filter(|(_, m)| m.loaded) {
         for imp in &m.module.data().imports {
             let Some(owner) = registry.namespace(&imp.namespace).map(|ns| ns.owner.as_str()) else { continue };
@@ -118,7 +95,7 @@ fn compute_lanes(modules: &[ModuleSlot], registry: &efevm::HostRegistry<ScriptHo
         }
     }
     let mut lanes: Vec<Vec<usize>> = Vec::new();
-    let mut lane_of: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    let mut lane_of: HashMap<usize, usize> = HashMap::new();
     for i in (0..n).filter(|&i| modules[i].loaded) {
         let r = find(&mut parent, i);
         let l = *lane_of.entry(r).or_insert_with(|| {
@@ -128,6 +105,25 @@ fn compute_lanes(modules: &[ModuleSlot], registry: &efevm::HostRegistry<ScriptHo
         lanes[l].push(i);
     }
     lanes
+}
+
+/// Resolves and caches an entity script entry target on `slot` without allocating on cache hits.
+fn cached_entry_func(slot: &mut ModuleSlot, entry: &str) -> Result<u32, (bool, String)> {
+    if let Some((_, target)) = slot.entry_targets.iter().find(|(n, _)| n == entry) {
+        return match target {
+            CallTarget::Func(f) => Ok(*f),
+            CallTarget::Missing => Err((true, String::new())),
+            CallTarget::Mismatch(m) => Err((false, m.clone())),
+        };
+    }
+    let target = resolve_target(&slot.module, entry, ENTRY_PARAMS, ENTRY_RESULTS);
+    let out = match &target {
+        CallTarget::Func(f) => Ok(*f),
+        CallTarget::Missing => Err((true, String::new())),
+        CallTarget::Mismatch(m) => Err((false, m.clone())),
+    };
+    slot.entry_targets.push((entry.to_string(), target));
+    out
 }
 
 impl ScriptHost {
@@ -148,108 +144,123 @@ impl ScriptHost {
     /// Run one lane: budgets reset, pending `init`s of its modules, then (with `frame`) per
     /// module, by id, `frame(dt)` and the `entry` of each of its `Script`s.
     fn run_lane(&mut self, lane: &[usize], frame: bool) {
-        for &idx in lane {
-            if let Some(s) = self.modules[idx].as_mut() {
+        for (local, _) in lane.iter().enumerate() {
+            if let Some(s) = self.slots[local].as_mut() {
                 s.remaining = s.budget;
             }
         }
-        for &idx in lane {
+        for (local, &idx) in lane.iter().enumerate() {
             let id = ModuleId(idx as u32);
-            let slot = self.modules[idx].as_mut().expect("lane member");
-            if !slot.pending_init {
-                continue;
-            }
-            if self.defer_init {
+            let slot = self.slots[local].as_mut().expect("lane member");
+            if !slot.pending_init || self.defer_init {
                 // Deferred (the editor is frozen): the init stays pending and runs on the first
                 // frame after `defer_init` goes false.
                 continue;
             }
             slot.pending_init = false;
             slot.remaining = slot.budget;
-            let (name, sig) = (slot.name.clone(), check_sig(&slot.module, "init", &[], &[]));
-            match sig {
-                Sig::Missing => continue,
-                Sig::Mismatch(m) => {
-                    self.log(LogLevel::Warn, format!("[{name}] init is not run: {m}"));
+            let func = match &slot.init_target {
+                CallTarget::Missing => continue,
+                CallTarget::Mismatch(m) => {
+                    let text = format!("[{}] init is not run: {m}", slot.name);
+                    self.log(LogLevel::Warn, text);
                     continue;
                 }
-                Sig::Ok => {}
-            }
-            if let Err(e) = self.run_export(id, "init", &[]) {
+                CallTarget::Func(f) => *f,
+            };
+            if let Err(e) = self.run_func(id, func, &[]) {
                 self.report(id, "init", e);
             }
         }
         #[cfg(feature = "buke")]
-        for &idx in lane {
+        for (local, &idx) in lane.iter().enumerate() {
             let id = ModuleId(idx as u32);
-            let slot = self.modules[idx].as_mut().expect("lane member");
+            let slot = self.slots[local].as_mut().expect("lane member");
             let Some(export) = slot.repl_call.take() else { continue };
             slot.remaining = slot.budget;
             let ctx = Some(super::buke_rt::ExecutionContext::sync_none());
-            let r = self.run_export_with_ctx(id, &export, &[], ctx).map_err(|e| e.to_string());
-            self.modules[idx].as_mut().expect("lane member").repl_result = Some(r);
+            let r = self.run_export_with_ctx(id, &export, &[], ctx).map(|vals| vals.as_slice().to_vec()).map_err(|e| e.to_string());
+            self.slots[local].as_mut().expect("lane member").repl_result = Some(r);
         }
         if !frame {
             return;
         }
-        for &idx in lane {
-            self.modules[idx].as_mut().expect("lane member").remaining = self.modules[idx].as_ref().expect("lane member").budget;
+        for (local, _) in lane.iter().enumerate() {
+            let slot = self.slots[local].as_mut().expect("lane member");
+            slot.remaining = slot.budget;
         }
         let view = self.frame.clone();
         let dt = view.time.delta();
-        for &idx in lane {
+        for (local, &idx) in lane.iter().enumerate() {
             let id = ModuleId(idx as u32);
-            let name = self.modules[idx].as_ref().expect("lane member").name.clone();
             #[cfg(feature = "buke")]
             let mut exhausted = self.run_module_tasks(id);
             #[cfg(not(feature = "buke"))]
             let mut exhausted = false;
 
             if !exhausted {
-                let frame_sig = check_sig(&self.modules[idx].as_ref().expect("lane member").module, "frame", &[ValType::F32], &[]);
-                match frame_sig {
-                    Sig::Ok => {
-                        if let Err(e) = self.run_export(id, "frame", &[dt.to_bits() as u64]) {
+                enum FrameStep {
+                    Run(u32),
+                    Skip,
+                    Warn(String),
+                }
+                let step = {
+                    let slot = self.slots[local].as_ref().expect("lane member");
+                    match &slot.frame_target {
+                        CallTarget::Func(f) => FrameStep::Run(*f),
+                        CallTarget::Missing => FrameStep::Skip,
+                        CallTarget::Mismatch(m) => FrameStep::Warn(format!("[{}] frame is not run: {m}", slot.name)),
+                    }
+                };
+                match step {
+                    FrameStep::Run(func) => {
+                        if let Err(e) = self.run_func(id, func, &[dt.to_bits() as u64]) {
                             exhausted = matches!(e, RunError::OutOfBudget);
                             self.report(id, "frame", e);
                         }
                     }
-                    Sig::Mismatch(m) => self.warn_once(format!("frame:{idx}"), format!("[{name}] frame is not run: {m}")),
-                    Sig::Missing => {}
+                    FrameStep::Warn(msg) => self.warn_once(format!("frame:{idx}"), msg),
+                    FrameStep::Skip => {}
                 }
             }
 
-            for &(_, e) in view.jobs.iter().filter(|j| j.0 == idx as u32) {
+            if exhausted || view.jobs.is_empty() {
+                continue;
+            }
+            let target_mod = idx as u32;
+            let start = view.jobs.partition_point(|j| j.0 < target_mod);
+            let end = start + view.jobs[start..].partition_point(|j| j.0 == target_mod);
+            for &(_, e) in &view.jobs[start..end] {
                 if exhausted {
                     break;
                 }
-                let Some((entry, state)) = view.world.get::<&Script>(e).ok().map(|s| (s.entry.clone(), s.state)) else {
+                let Ok(script) = view.world.get::<&Script>(e) else {
                     continue;
                 };
-                let sig = check_sig(
-                    &self.modules[idx].as_ref().expect("lane member").module,
-                    &entry,
-                    &[ValType::I64, ValType::F32, ValType::I64],
-                    &[ValType::I64],
-                );
-                match sig {
-                    Sig::Ok => {}
-                    Sig::Missing => {
-                        self.warn_once(
-                            format!("entry:{idx}:{entry}"),
-                            format!("[{name}] has no exported function `{entry}`; scripts using it are skipped"),
-                        );
-                        continue;
+                let entry = script.entry.as_str();
+                let state = script.state;
+                let func = {
+                    let slot = self.slots[local].as_mut().expect("lane member");
+                    match cached_entry_func(slot, entry) {
+                        Ok(f) => f,
+                        Err((missing, msg)) => {
+                            let warn_text = if missing {
+                                format!("[{}] has no exported function `{entry}`; scripts using it are skipped", slot.name)
+                            } else {
+                                format!(
+                                    "[{}] entry {msg} (entry functions take (entity, dt: f32, state: i64) -> i64); scripts using it are skipped",
+                                    slot.name
+                                )
+                            };
+                            self.warn_once(format!("entry:{idx}:{entry}"), warn_text);
+                            continue;
+                        }
                     }
-                    Sig::Mismatch(m) => {
-                        self.warn_once(format!("entry:{idx}:{entry}"), format!("[{name}] entry {m} (entry functions take (entity, dt: f32, state: i64) -> i64); scripts using it are skipped"));
-                        continue;
-                    }
-                }
+                };
                 #[cfg(feature = "buke")]
-                let run = self.run_script_entry(id, e, &entry, dt, state);
+                let run = self.run_script_entry(id, e, entry, func, dt, state);
                 #[cfg(not(feature = "buke"))]
-                let run = self.run_export(id, &entry, &[entity_to_bits(e), dt.to_bits() as u64, state as u64]);
+                let run = self.run_func(id, func, &[entity_to_bits(e), dt.to_bits() as u64, state as u64]);
                 match run {
                     Ok(r) => {
                         if let Some(&v) = r.first() {
@@ -258,7 +269,7 @@ impl ScriptHost {
                     }
                     Err(err) => {
                         exhausted = matches!(err, RunError::OutOfBudget);
-                        self.report(id, &entry, err);
+                        self.report(id, entry, err);
                     }
                 }
             }
@@ -272,6 +283,35 @@ impl Scripting {
     /// Ascending by smallest module id; members ascending.
     pub fn lanes(&self) -> Vec<Vec<ModuleId>> {
         compute_lanes(&self.modules, &self.registry).into_iter().map(|l| l.into_iter().map(|i| ModuleId(i as u32)).collect()).collect()
+    }
+
+    /// Rebuilds cached `module_names`, `lanes`, `module_owner` and `lane_hosts` after a module
+    /// load, unload or reload.
+    pub(super) fn ensure_topology(&mut self) {
+        if !self.topology_dirty {
+            return;
+        }
+        self.topology_dirty = false;
+        self.module_names = self.modules.iter().map(|m| m.name.clone()).collect::<Vec<_>>().into();
+        self.lanes = compute_lanes(&self.modules, &self.registry);
+        let mut owner = vec![(u32::MAX, u32::MAX); self.modules.len()];
+        for (li, lane) in self.lanes.iter().enumerate() {
+            for (local, &idx) in lane.iter().enumerate() {
+                owner[idx] = (li as u32, local as u32);
+            }
+        }
+        self.module_owner = owner.into();
+        self.lane_hosts.truncate(self.lanes.len());
+        while self.lane_hosts.len() < self.lanes.len() {
+            let li = self.lane_hosts.len();
+            self.lane_hosts.push(ScriptHost::lane(
+                Arc::clone(&self.empty_frame),
+                li,
+                Arc::clone(&self.module_owner),
+                self.lanes[li].len(),
+                self.defer_init,
+            ));
+        }
     }
 
     /// Run `init` of every module that has not had it yet (outside a frame; the lanes still run
@@ -288,175 +328,199 @@ impl Scripting {
     }
 
     fn run_phase(&mut self, exec: &Executor, frame: bool) {
-        let mut view = self.frame.take().expect("Scripting::enter before running scripts");
-        // Explicit reloads (`reload_buke`, `reload_module`) cannot mutate `World` directly;
-        // clear matching `Script.state` before snapshotting so stale handles never reach new code.
-        let reset_ids: Vec<ModuleId> = self
-            .modules
-            .iter_mut()
-            .enumerate()
-            .filter_map(|(i, m)| (m.loaded && std::mem::take(&mut m.state_reset_pending)).then_some(ModuleId(i as u32)))
-            .collect();
-        if !reset_ids.is_empty() {
-            for s in view.world.query_mut::<&mut Script>() {
-                if reset_ids.contains(&s.module) {
-                    s.state = 0;
+        self.ensure_topology();
+        let mut frame_arc = self.frame_arc.take().expect("Scripting::enter before running scripts");
+        {
+            let view = Arc::get_mut(&mut frame_arc).expect("no lane holds the frame snapshot between phases");
+            // Explicit reloads (`reload_buke`, `reload_module`) cannot mutate `World` directly;
+            // clear matching `Script.state` before snapshotting so stale handles never reach new code.
+            let mut any_reset = false;
+            for m in &self.modules {
+                if m.loaded && m.state_reset_pending {
+                    any_reset = true;
+                    break;
+                }
+            }
+            if any_reset {
+                let reset_ids: Vec<ModuleId> = self
+                    .modules
+                    .iter_mut()
+                    .enumerate()
+                    .filter_map(|(i, m)| (m.loaded && std::mem::take(&mut m.state_reset_pending)).then_some(ModuleId(i as u32)))
+                    .collect();
+                for s in view.world.query_mut::<&mut Script>() {
+                    if reset_ids.contains(&s.module) {
+                        s.state = 0;
+                    }
+                }
+            }
+            view.module_names = Arc::clone(&self.module_names);
+            view.jobs.clear();
+            if frame {
+                for (e, s) in &mut view.world.query::<(Entity, &Script)>() {
+                    view.jobs.push((s.module.0, e));
+                }
+                if !view.jobs.is_sorted_by_key(|j| j.0) {
+                    view.jobs.sort_by_key(|j| j.0);
+                }
+            }
+            // Spawn pools, reserved here in module-id order so the ids are the same for every
+            // thread count (reservation is atomic, so reserving inside a lane would depend on timing).
+            for m in &mut self.modules {
+                if m.loaded && m.may_spawn {
+                    let n = m.pool_size;
+                    m.pool_initial = n;
+                    m.spawn_pool.clear();
+                    m.spawn_pool.reserve(n.saturating_sub(m.spawn_pool.capacity()));
+                    for _ in 0..n {
+                        m.spawn_pool.push_back(view.world.reserve_entity());
+                    }
+                } else {
+                    m.pool_initial = 0;
+                    m.spawn_pool.clear();
                 }
             }
         }
-        view.module_names = self.modules.iter().map(|m| m.name.clone()).collect();
-        if frame {
-            let mut jobs: Vec<(u32, Entity)> = view.world.query::<(Entity, &Script)>().iter().map(|(e, s)| (s.module.0, e)).collect();
-            jobs.sort_by_key(|j| j.0);
-            view.jobs = jobs;
-        }
-        // Spawn pools, reserved here in module-id order so the ids are the same for every
-        // thread count (reservation is atomic, so reserving inside a lane would depend on timing).
-        let initial: Vec<usize> = self.modules.iter().map(|m| if m.loaded { m.pool_size } else { 0 }).collect();
-        for (m, &n) in self.modules.iter_mut().zip(&initial) {
-            m.spawn_pool = (0..n).map(|_| view.world.reserve_entity()).collect();
-        }
-        let lanes = compute_lanes(&self.modules, &self.registry);
+
+        // Move module slots into their dense lane hosts without reallocating.
         let n = self.modules.len();
-        let mut master: Vec<Option<ModuleSlot>> = std::mem::take(&mut self.modules).into_iter().map(Some).collect();
-        let jobs = view.jobs.clone();
-        let arc = Arc::new(view);
+        self.master_slots.clear();
+        self.master_slots.reserve(n.saturating_sub(self.master_slots.capacity()));
+        for slot in self.modules.drain(..) {
+            self.master_slots.push(Some(slot));
+        }
         let defer_init = self.defer_init;
-        let mut hosts: Vec<ScriptHost> = lanes
-            .iter()
-            .map(|lane| {
-                let mut slots: Vec<Option<ModuleSlot>> = (0..n).map(|_| None).collect();
-                for &i in lane {
-                    slots[i] = master[i].take();
-                }
-                ScriptHost::lane(arc.clone(), slots, defer_init)
-            })
-            .collect();
-        {
-            let mut tasks: Vec<_> = hosts.iter_mut().zip(&lanes).map(|(h, lane)| move || h.run_lane(lane, frame)).collect();
+        for (li, (host, lane)) in self.lane_hosts.iter_mut().zip(&self.lanes).enumerate() {
+            host.prepare_for_frame(Arc::clone(&frame_arc), li, Arc::clone(&self.module_owner), defer_init);
+            host.slots.reserve(lane.len().saturating_sub(host.slots.capacity()));
+            for &i in lane {
+                host.slots.push(self.master_slots[i].take());
+            }
+        }
+
+        // Run inline without allocating closure/ref vectors when there is one lane or no parallel run.
+        let parallel = self.lanes.len() > 1 && exec.threads() > 1 && efeengine_platform::thread::pool::global().is_some();
+        if parallel {
+            let mut tasks: Vec<_> = self.lane_hosts.iter_mut().zip(&self.lanes).map(|(h, lane)| move || h.run_lane(lane, frame)).collect();
             let mut refs: Vec<&mut (dyn FnMut() + Send)> = tasks.iter_mut().map(|t| t as &mut (dyn FnMut() + Send)).collect();
             exec.run(&mut refs);
-        }
-
-        // Take everything back out of the lane hosts and drop them (releases the Arc).
-        struct LaneOut {
-            writes: Vec<(Entity, u32, Vec<u8>)>,
-            write_index: std::collections::HashMap<(Entity, u32), usize>,
-            commands: crate::engine::commands::Commands,
-            script_state: Vec<(Entity, i64)>,
-            events_out: Vec<ScriptEvent>,
-            dropped: usize,
-            logs: Vec<LogLine>,
-            warns: Vec<(String, String)>,
-            overflow: std::collections::BTreeMap<ModuleId, u64>,
-        }
-        let mut outs: Vec<LaneOut> = Vec::with_capacity(hosts.len());
-        for (host, lane) in hosts.into_iter().zip(&lanes) {
-            let ScriptHost {
-                frame,
-                mut modules,
-                writes,
-                write_index,
-                commands,
-                script_state,
-                events_out,
-                dropped_events,
-                logs,
-                warns,
-                overflow,
-                current: _,
-                defer_init: _,
-            } = host;
-            drop(frame);
-            for &i in lane {
-                master[i] = modules[i].take();
+        } else {
+            let mut first_panic = None;
+            for (host, lane) in self.lane_hosts.iter_mut().zip(&self.lanes) {
+                if let Err(p) = catch_unwind(AssertUnwindSafe(|| host.run_lane(lane, frame)))
+                    && first_panic.is_none()
+                {
+                    first_panic = Some(p);
+                }
             }
-            outs.push(LaneOut { writes, write_index, commands, script_state, events_out, dropped: dropped_events, logs, warns, overflow });
+            if let Some(p) = first_panic {
+                resume_unwind(p);
+            }
         }
-        let Ok(mut view) = Arc::try_unwrap(arc) else {
-            panic!("script lanes still hold the frame snapshot after the script phase (a lane host leaked)")
-        };
-        self.modules = master.into_iter().map(|s| s.expect("every module slot returns from its lane")).collect();
 
-        // Merge, in lane order.
-        let types = view.types.clone();
-        let mut stats = ScriptStats { lanes: lanes.len(), ..Default::default() };
-        let mut written: std::collections::HashMap<(Entity, u32), usize> = std::collections::HashMap::new();
-        for (li, out) in outs.iter().enumerate() {
-            for (i, (e, c, bytes)) in out.writes.iter().enumerate() {
-                if out.write_index.get(&(*e, *c)) != Some(&i) {
+        // Return module slots and release lane frame references so `Arc::get_mut` succeeds below.
+        for (host, lane) in self.lane_hosts.iter_mut().zip(&self.lanes) {
+            host.release_frame(Arc::clone(&self.empty_frame));
+            for (local, &i) in lane.iter().enumerate() {
+                self.master_slots[i] = host.slots[local].take();
+            }
+            host.slots.clear();
+        }
+        for slot in self.master_slots.drain(..) {
+            self.modules.push(slot.expect("every module slot returns from its lane"));
+        }
+
+        // Merge, in lane order directly from the lane hosts.
+        let view =
+            Arc::get_mut(&mut frame_arc).expect("script lanes still hold the frame snapshot after the script phase (a lane host leaked)");
+        let mut stats = ScriptStats { lanes: self.lanes.len(), ..Default::default() };
+        self.written_buf.clear();
+        for (li, host) in self.lane_hosts.iter().enumerate() {
+            for (i, (e, c, bytes)) in host.writes.iter().enumerate() {
+                if host.write_index.get(&(*e, *c)) != Some(&i) {
                     continue; // overwritten later in this lane: only the last write counts
                 }
-                match written.insert((*e, *c), li) {
+                match self.written_buf.insert((*e, *c), li) {
                     Some(prev) if prev != li => {
                         stats.write_conflicts += 1;
                         ::log::debug!("script write conflict on {e:?} component {c:#010x}: lane {li} overwrites lane {prev}");
                     }
                     _ => {}
                 }
-                if let Ok(entry) = types.component(*c)
+                if let Ok(entry) = view.types.component(*c)
                     && let Err(err) = entry.write(&mut view.world, *e, bytes)
                 {
                     ::log::debug!("script write on {e:?} component {c:#010x} failed at the merge: {err}");
                 }
             }
         }
-        for out in &outs {
-            for &(e, v) in &out.script_state {
+        for host in &self.lane_hosts {
+            for &(e, v) in &host.script_state {
                 if let Ok(mut s) = view.world.get::<&mut Script>(e) {
                     s.state = v;
                 }
             }
         }
-        for out in &mut outs {
-            self.pending.append(&mut out.commands);
+        for host in &mut self.lane_hosts {
+            self.pending.append(&mut host.commands);
         }
-        for out in &mut outs {
-            stats.dropped_events += out.dropped;
-            for ev in out.events_out.drain(..) {
+        self.overflow_buf.clear();
+        for host in &mut self.lane_hosts {
+            stats.dropped_events += host.dropped_events;
+            for ev in host.events_out.drain(..) {
                 if self.events_out.len() < host::MAX_EVENTS {
                     self.events_out.push(ev);
                 } else {
                     stats.dropped_events += 1;
                 }
             }
-            for l in out.logs.drain(..) {
-                self.log(l.level, l.text);
+            for l in host.logs.drain(..) {
+                if self.logs.len() < host::MAX_LOG_LINES {
+                    self.logs.push(l);
+                }
             }
-            for (k, t) in out.warns.drain(..) {
-                self.warn_once(k, t);
+            for (k, t) in host.warns.drain(..) {
+                if self.warned.insert(k) && self.logs.len() < host::MAX_LOG_LINES {
+                    self.logs.push(super::types::LogLine { level: LogLevel::Warn, text: t });
+                }
             }
-            stats.spawn_overflows += out.overflow.values().sum::<u64>();
+            for (&id, &c) in &host.overflow {
+                *self.overflow_buf.entry(id).or_insert(0) += c;
+                stats.spawn_overflows += c;
+            }
         }
         if stats.write_conflicts > 0 {
-            self.log(LogLevel::Warn, format!("{} script write conflicts this frame (several modules set the same component of the same entity; the later module won)", stats.write_conflicts));
+            self.log(
+                LogLevel::Warn,
+                format!("{} script write conflicts this frame (several modules set the same component of the same entity; the later module won)", stats.write_conflicts),
+            );
         }
         // Unused pool entities are despawned (after everything else); the pool follows demand.
-        let mut overflow: std::collections::BTreeMap<ModuleId, u64> = Default::default();
-        for out in &outs {
-            for (&id, &c) in &out.overflow {
-                *overflow.entry(id).or_insert(0) += c;
-            }
-        }
         for (idx, slot) in self.modules.iter_mut().enumerate() {
-            if !slot.loaded {
+            if !slot.loaded || !slot.may_spawn {
                 continue;
             }
-            let left = std::mem::take(&mut slot.spawn_pool);
-            let used = initial[idx] - left.len();
-            let demand = used + overflow.get(&ModuleId(idx as u32)).copied().unwrap_or(0) as usize;
+            let used = slot.pool_initial - slot.spawn_pool.len();
+            let demand = used + self.overflow_buf.get(&ModuleId(idx as u32)).copied().unwrap_or(0) as usize;
             slot.pool_size = (2 * demand).clamp(host::MIN_POOL, host::MAX_POOL);
-            for e in left {
+            for e in slot.spawn_pool.drain(..) {
                 self.pending.despawn(e);
             }
         }
         self.stats = stats;
         // Scripts that point at a module that is not loaded.
-        for &(m, _) in &jobs {
-            if !self.modules.get(m as usize).is_some_and(|s| s.loaded) {
-                self.warn_once(format!("gone:{m}"), format!("scripts refer to module id {m}, which is not loaded; they are skipped"));
+        if !view.jobs.is_empty() {
+            let mut prev: Option<u32> = None;
+            for &(m, _) in &view.jobs {
+                if prev == Some(m) {
+                    continue;
+                }
+                prev = Some(m);
+                if !self.modules.get(m as usize).is_some_and(|s| s.loaded) {
+                    self.warn_once(format!("gone:{m}"), format!("scripts refer to module id {m}, which is not loaded; they are skipped"));
+                }
             }
         }
-        self.frame = Some(view);
+        self.frame_arc = Some(frame_arc);
     }
 }

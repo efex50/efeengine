@@ -124,6 +124,22 @@ pub(super) fn fold_binary(op: BinOp, a: &ConstValue, b: &ConstValue) -> Result<O
                 })
             })
         }
+        BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr => match (a, b) {
+            (C::Int(x), C::Int(y)) => Some(match op {
+                BinOp::BitAnd => C::Int(x & y),
+                BinOp::BitOr => C::Int(x | y),
+                BinOp::BitXor => C::Int(x ^ y),
+                BinOp::Shl | BinOp::Shr => {
+                    let shift = u32::try_from(*y)
+                        .ok()
+                        .filter(|&s| s < 64)
+                        .ok_or_else(|| "shift count out of range (expected 0..63) in constant expression".to_string())?;
+                    C::Int(if op == BinOp::Shl { x.wrapping_shl(shift) } else { x.wrapping_shr(shift) })
+                }
+                _ => return Ok(None),
+            }),
+            _ => None,
+        },
         BinOp::In | BinOp::NotIn | BinOp::Is | BinOp::IsNot => None,
     })
 }

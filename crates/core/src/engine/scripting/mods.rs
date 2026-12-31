@@ -7,10 +7,13 @@ use std::path::Path;
 use efeengine_platform::fs::native;
 use efevm::{HostOk, HostRegistry, Instance, Interface, Limits, LinkError, Module, RegistryError, StructDesc};
 
+use super::Scripting;
 use super::host::{ModuleSlot, ScriptHost};
 #[cfg(not(target_family = "wasm"))]
 use super::stamp;
-use super::{DEFAULT_BUDGET, DEFAULT_MEMORY_PAGES, LogLevel, ModuleId, ScriptError, Scripting};
+#[cfg(feature = "buke")]
+use super::types::REPL_MODULE;
+use super::types::{DEFAULT_BUDGET, DEFAULT_MEMORY_PAGES, LogLevel, ModuleId, ScriptError, is_buke_ns, is_canonical_wire_vec, same_layout};
 use crate::engine::resources::Resources;
 #[cfg(not(target_family = "wasm"))]
 use efemod::ReadLimits;
@@ -97,42 +100,8 @@ fn link_error(name: &str, e: efevm::LoadError) -> ScriptError {
     }
 }
 
-/// The `buke` namespace (the Buke runtime's host functions) needs no permission: it only
-/// touches the calling module's own heap, which has quotas.
-pub(crate) fn is_buke_ns(ns: &str) -> bool {
-    ns == "buke"
-}
-
 fn is_allowed(allowed: &[String], ns: &str) -> bool {
     allowed.iter().any(|p| ns == p || ns.strip_prefix(p.as_str()).is_some_and(|r| r.starts_with('.')))
-}
-
-/// True if `s` is one of Buke's canonical f64 wire vector structs (`BukeVec2`/`BukeVec3`/`BukeVec4`).
-pub(super) fn is_canonical_wire_vec(s: &StructDesc) -> bool {
-    let axes: &[&str] = match s.name.as_str() {
-        "BukeVec2" => &["x", "y"],
-        "BukeVec3" => &["x", "y", "z"],
-        "BukeVec4" => &["x", "y", "z", "w"],
-        _ => return false,
-    };
-    s.component.is_none()
-        && s.align == 8
-        && s.size == (axes.len() as u32) * 8
-        && s.fields.len() == axes.len()
-        && s.fields
-            .iter()
-            .zip(axes)
-            .enumerate()
-            .all(|(i, (f, name))| f.name == *name && f.ty == efevm::Prim::F64 && f.count == 1 && f.offset == (i as u32) * 8)
-}
-
-/// Same size, alignment and fields (names, types, counts, offsets); docs, owner and component
-/// id are not compared.
-pub(crate) fn same_layout(a: &StructDesc, b: &StructDesc) -> bool {
-    a.size == b.size
-        && a.align == b.align
-        && a.fields.len() == b.fields.len()
-        && a.fields.iter().zip(&b.fields).all(|(x, y)| x.name == y.name && x.ty == y.ty && x.count == y.count && x.offset == y.offset)
 }
 
 /// `size 8, align 4, x: f32 @0, y: f32[2] @4`
@@ -294,11 +263,12 @@ impl Scripting {
         }
         let aot = self.attach_backend(&mut instance, name, jit);
         self.modules.push(ModuleSlot::new(name.to_string(), module, instance, version, budget, memory_pages, jit, aot, allowed, doc, true));
+        self.invalidate_topology();
         Ok(id)
     }
 
     /// Creates (`id == None`) or updates the module slot of a REPL session: a trusted game
-    /// module (`allowed: None`, no init) named [`REPL_MODULE`](super::repl::REPL_MODULE),
+    /// module (`allowed: None`, no init) named [`REPL_MODULE`],
     /// which is not an identifier, so no namespace owner can ever have that name. `meta` is
     /// validated against `module` before swapping; `module` gets a fresh instance (the
     /// interpreter, or the JIT when `jit`) and the heap stays as it is.
@@ -311,7 +281,7 @@ impl Scripting {
         budget: u64,
         jit: bool,
     ) -> Result<ModuleId, ScriptError> {
-        let name = super::repl::REPL_MODULE;
+        let name = REPL_MODULE;
         if let Some(id) = id
             && !self.modules.get(id.0 as usize).is_some_and(|m| m.loaded)
         {
@@ -338,6 +308,8 @@ impl Scripting {
                 s.buke_roots = Some(roots);
                 s.buke_meta = Some(meta);
                 s.buke_tasks.clear();
+                s.refresh_targets();
+                self.invalidate_topology();
                 Ok(id)
             }
             None => {
@@ -358,6 +330,7 @@ impl Scripting {
                 slot.buke_roots = Some(roots);
                 slot.buke_meta = Some(meta);
                 self.modules.push(slot);
+                self.invalidate_topology();
                 Ok(id)
             }
         }
@@ -479,9 +452,9 @@ impl Scripting {
             }
         }
         for hf in new.host_fns(name) {
-            let (ns, pname) = (name.to_string(), hf.name.clone());
+            let (ns, pname, qualified) = (name.to_string(), hf.name.clone(), format!("{name}.{}", hf.name));
             let call = move |c: &mut efevm::Caller<'_, ScriptHost>, a: &efevm::Args<'_>, r: &mut efevm::Results<'_>| {
-                super::provides::call(c, id, &ns, &pname, a, r)
+                super::provides::call(c, id, &ns, &pname, &qualified, a, r)
             };
             if self.registry.function(&hf.namespace, &hf.name).is_some() {
                 self.registry.replace(hf, call)?;
@@ -496,6 +469,7 @@ impl Scripting {
             } else {
                 self.registry.register_event(ed)?;
             }
+            self.invalidate_events();
             self.warn_shared_event_payload(&check);
         }
         Ok(())
@@ -512,6 +486,7 @@ impl Scripting {
             // from this load's entries (the registry removes by owner only), so it stays.
             if !owned_before {
                 let _ = self.registry.unregister_owner(name);
+                self.invalidate_events();
             }
             return Err(e.into());
         }
@@ -533,7 +508,7 @@ impl Scripting {
         // A REPL session imports the whole index at its first eval, but it never blocks an
         // unload: its next eval simply fails to link (and says so).
         #[cfg(feature = "buke")]
-        if m.name == super::repl::REPL_MODULE {
+        if m.name == REPL_MODULE {
             return false;
         }
         let d = m.module.data();
@@ -591,6 +566,8 @@ impl Scripting {
         self.registry.unregister_owner(&name)?;
         let slot = &mut self.modules[idx];
         slot.clear_for_unload();
+        self.invalidate_events();
+        self.invalidate_topology();
         Ok(name)
     }
 
@@ -739,6 +716,7 @@ impl Scripting {
         let aot = self.attach_backend(&mut instance, &name, may_jit);
         let slot = &mut self.modules[idx];
         slot.clear_for_reload(module, instance, aot, version);
+        self.invalidate_topology();
         Ok(())
     }
 }

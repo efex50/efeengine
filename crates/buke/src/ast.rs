@@ -180,6 +180,11 @@ pub enum AssignOp {
     Div,
     FloorDiv,
     Mod,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
 }
 
 impl AssignOp {
@@ -193,6 +198,11 @@ impl AssignOp {
             AssignOp::Div => Some(BinOp::Div),
             AssignOp::FloorDiv => Some(BinOp::FloorDiv),
             AssignOp::Mod => Some(BinOp::Mod),
+            AssignOp::BitAnd => Some(BinOp::BitAnd),
+            AssignOp::BitOr => Some(BinOp::BitOr),
+            AssignOp::BitXor => Some(BinOp::BitXor),
+            AssignOp::Shl => Some(BinOp::Shl),
+            AssignOp::Shr => Some(BinOp::Shr),
         }
     }
 }
@@ -386,6 +396,7 @@ pub enum UnOp {
     Neg,
     Pos,
     Not,
+    BitNot,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -397,6 +408,11 @@ pub enum BinOp {
     FloorDiv,
     Mod,
     Pow,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
     Eq,
     Ne,
     Lt,
@@ -421,6 +437,11 @@ impl BinOp {
             BinOp::FloorDiv => "//",
             BinOp::Mod => "%",
             BinOp::Pow => "**",
+            BinOp::BitAnd => "&",
+            BinOp::BitOr => "|",
+            BinOp::BitXor => "^",
+            BinOp::Shl => "<<",
+            BinOp::Shr => ">>",
             BinOp::Eq => "==",
             BinOp::Ne => "!=",
             BinOp::Lt => "<",

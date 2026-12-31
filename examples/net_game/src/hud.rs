@@ -21,7 +21,53 @@ const INSET_TOP: f32 = if cfg!(target_family = "wasm") { 10.0 + 36.0 + INSET } e
 const GAP: f32 = 1.0;
 const PAD: f32 = 6.0;
 const COLUMN_GAP: f32 = 4.0;
+/// Total width of the rank, name and score columns in em (gaps excluded).
+/// Fits a 10-digit `u32::MAX` score plus rank and a readable name while leaving the middle of the
+/// smallest supported window (`480x270`, 11 px font) free.
+const ROW_EM: f32 = 13.5;
+const ELLIPSIS: char = '\u{2026}';
+const ELLIPSIS_EM: f32 = 1.02;
 const MESSAGE_WIDTH: f32 = 440.0;
+/// Conservative advance width in em for printable ASCII characters and ellipsis (bounds Inter Bold).
+fn char_em(c: char) -> f32 {
+    match c {
+        ELLIPSIS => ELLIPSIS_EM,
+        '!' | '\'' | ',' | '.' | ':' | ';' | 'I' | 'i' | 'j' | 'l' => 0.36,
+        '(' | ')' | '-' | '/' | '1' | '[' | '\\' | ']' | '^' | '_' | '`' | 'f' | 'r' | 't' | '{' | '|' | '}' => 0.50,
+        '%' | '@' | 'M' | 'W' | 'm' | 'w' => 1.05,
+        'A' | 'C' | 'D' | 'G' | 'H' | 'K' | 'N' | 'O' | 'Q' | 'U' | 'V' | 'X' | 'Y' => 0.79,
+        c if c.is_ascii_graphic() => 0.68,
+        _ => 1.05,
+    }
+}
+
+/// Shortens `name` with an ellipsis so it stays on one line within `max_width` logical pixels on
+/// backends without CSS ellipsis (iced and fallback).
+fn shorten_name(name: &str, max_width: f32, size: f32) -> String {
+    if size <= 0.0 || max_width <= 0.0 {
+        return String::new();
+    }
+    let width_of = |s: &str| s.chars().map(char_em).sum::<f32>() * size;
+    if width_of(name) <= max_width {
+        return name.to_owned();
+    }
+    let budget = max_width - ELLIPSIS_EM * size;
+    if budget < 0.0 {
+        return ELLIPSIS.to_string();
+    }
+    let mut out = String::new();
+    let mut used = 0.0;
+    for ch in name.chars() {
+        let w = char_em(ch) * size;
+        if used + w > budget {
+            break;
+        }
+        out.push(ch);
+        used += w;
+    }
+    out.push(ELLIPSIS);
+    out
+}
 
 const OFFLINE: &str = "This game needs a connection, and its server cannot be reached.";
 
@@ -52,13 +98,22 @@ impl Look {
         Self { size, rows, window }
     }
 
-    /// Widths of the rank, name and score columns.
-    fn columns(self) -> [f32; 3] {
-        [1.75, 7.6, 1.75].map(|em| (self.size * em).round())
+    fn columns_total(self) -> f32 {
+        (self.size * ROW_EM).round()
+    }
+
+    /// Widths of the rank, name and score columns for the widest displayed rank and score.
+    /// `rank` and `score` reserve what they need first; `name` takes the rest.
+    fn columns(self, rank_digits: usize, score_digits: usize) -> [f32; 3] {
+        let min_side = (self.size * 1.75).ceil();
+        let rank = ((rank_digits as f32 * 0.70 + 0.40) * self.size).ceil().max(min_side);
+        let score = ((score_digits as f32 * 0.70 + 0.15) * self.size).ceil().max(min_side);
+        let name = (self.columns_total() - rank - score).max(0.0);
+        [rank, name, score]
     }
 
     fn row_width(self) -> f32 {
-        self.columns().iter().sum::<f32>() + 2.0 * COLUMN_GAP
+        self.columns_total() + 2.0 * COLUMN_GAP
     }
 
     fn line(self) -> f32 {
@@ -89,6 +144,12 @@ impl Board {
         let count = players.len();
         let (top, own) = standings(players, own, look.rows);
         Self { players: count, top, own, look }
+    }
+
+    fn columns(&self) -> [f32; 3] {
+        let max_rank = self.own.as_ref().map_or_else(|| self.top.iter().map(|s| s.rank).max().unwrap_or(1), |s| s.rank);
+        let max_score_digits = self.top.iter().chain(self.own.iter()).map(|s| s.score.to_string().len()).max().unwrap_or(1);
+        self.look.columns(max_rank.to_string().len(), max_score_digits)
     }
 
     /// Width and height on screen; `None` while there is nothing to show.
@@ -144,15 +205,23 @@ fn message_width(look: Look, board: Option<Vec2>) -> f32 {
     (look.window.0 - 2.0 * side).clamp(160.0, MESSAGE_WIDTH)
 }
 
-fn board_row(look: Look, key: String, standing: &Standing) -> El<HudMsg> {
+fn board_row(look: Look, columns: [f32; 3], key: String, standing: &Standing) -> El<HudMsg> {
     let color = if standing.own { OWN_TEXT } else { TEXT };
-    let cell = |value: String, width: f32| text(value).width(Size::Px(width)).font_size(look.size).bold(true).text_color(color);
-    let [rank, name, score] = look.columns();
+    let [rank, name_w, score] = columns;
+    // In the browser CSS handles single-line ellipsis against the active web font.
+    let shown_name = if cfg!(target_family = "wasm") { standing.name.clone() } else { shorten_name(&standing.name, name_w, look.size) };
     let line = row![
-        cell(format!("{}.", standing.rank), rank),
-        cell(standing.name.clone(), name),
-        cell(standing.score.to_string(), score).text_align(TextAlign::End),
+        text(format!("{}.", standing.rank)).class("hud-rank").width(Size::Px(rank)).font_size(look.size).bold(true).text_color(color),
+        text(shown_name).class("hud-name").width(Size::Fill).font_size(look.size).bold(true).text_color(color),
+        text(standing.score.to_string())
+            .class("hud-score")
+            .width(Size::Px(score))
+            .font_size(look.size)
+            .bold(true)
+            .text_color(color)
+            .text_align(TextAlign::End),
     ]
+    .width(Size::Px(look.row_width()))
     .gap(COLUMN_GAP)
     .key(key)
     .class("hud-row");
@@ -164,15 +233,16 @@ fn board_view(board: &Board) -> El<HudMsg> {
         return column().key("board");
     }
     let look = board.look;
+    let columns = board.columns();
     let title = format!("{} player{}", board.players, if board.players == 1 { "" } else { "s" });
     let mut list = column()
         .key("list")
         .class("hud-list")
         .gap(GAP)
-        .children(board.top.iter().enumerate().map(|(i, standing)| board_row(look, format!("row{i}"), standing)));
+        .children(board.top.iter().enumerate().map(|(i, standing)| board_row(look, columns, format!("row{i}"), standing)));
     if let Some(standing) = &board.own {
         let divider = container().key("divider").class("hud-divider").width(Size::Px(look.row_width())).height(Size::Px(1.0));
-        list = list.child(divider.background(Color::rgba(1.0, 1.0, 1.0, 0.3))).child(board_row(look, "own".into(), standing));
+        list = list.child(divider.background(Color::rgba(1.0, 1.0, 1.0, 0.3))).child(board_row(look, columns, "own".into(), standing));
     }
     column![text(title).key("title").font_size(look.size).bold(true).text_color(TEXT), list]
         .key("board")
@@ -333,5 +403,153 @@ mod tests {
     #[test]
     fn an_empty_arena_has_no_board() {
         assert_eq!(Board::new(Vec::new(), None, Look::of((960.0, 680.0))).covers(), None);
+    }
+
+    #[test]
+    fn large_scores_and_long_names_stay_inside_the_board_columns() {
+        let scores = [0, 99, 12_345, 987_654, u32::MAX];
+        let names = ["a", "player1", "WWWWWWWWWWWW", "MMMMMMMMMMMM", "123456789012"];
+        for window in [(960.0, 680.0), (800.0, 360.0), (480.0, 270.0)] {
+            for &score in &scores {
+                let list: Vec<(u32, String, u32)> = (0..120u32)
+                    .map(|i| {
+                        let s = if i == 0 { score } else { score.saturating_sub(i) };
+                        (i, names[i as usize % names.len()].to_owned(), s)
+                    })
+                    .collect();
+                let board = Board::new(list, Some(119), Look::of(window));
+                let [rank_w, name_w, score_w] = board.columns();
+                assert_eq!(rank_w + name_w + score_w + 2.0 * COLUMN_GAP, board.look.row_width());
+                // Score column must hold every digit of the widest displayed score.
+                let score_str = score.to_string();
+                let max_digit_w = score_str.len() as f32 * 0.68 * board.look.size;
+                assert!(score_w >= max_digit_w, "{window:?} score={score}: score_w={score_w} < {max_digit_w}");
+                // Name shortens cleanly to stay inside `name_w`.
+                for name in names {
+                    let shown = shorten_name(name, name_w, board.look.size);
+                    let w: f32 = shown.chars().map(char_em).sum::<f32>() * board.look.size;
+                    assert!(w <= name_w + 0.01, "{window:?} score={score} name={name:?} shown={shown:?}: {w} > {name_w}");
+                    if name.chars().map(char_em).sum::<f32>() * board.look.size > name_w {
+                        assert!(shown.ends_with('\u{2026}'), "expected ellipsis for {name:?} in {name_w}px, got {shown:?}");
+                    }
+                }
+                // Board still leaves the middle and bottom of the window free even at u32::MAX.
+                let (left, bottom) = board.covers().unwrap();
+                let below = bottom - INSET_TOP + 54.0;
+                assert!(left > window.0 / 2.0 + 60.0 && below < window.1 * 0.85, "{window:?}: {left} {below}");
+            }
+        }
+    }
+
+    #[cfg(all(feature = "fallback", not(target_arch = "wasm32")))]
+    fn board_tree(board: Board) -> Engine {
+        let (w, h) = board.look.window;
+        let mut engine = Engine::with_config(EngineConfig { size: (w as u32, h as u32), ..EngineConfig::headless() }).unwrap();
+        engine.add_plugin(UiPlugin::headless()).unwrap();
+        engine.insert_resource(board);
+        engine
+            .add_plugin(UiView::new("hud-board", board_view).layer(Layer::top_right(1).offset(INSET, INSET_TOP)).when(changed::<Board>()))
+            .unwrap();
+        engine.run_frames(1, 1.0 / 60.0);
+        engine
+    }
+
+    #[cfg(all(feature = "fallback", not(target_arch = "wasm32")))]
+    fn check_pixels_stay_inside_board(name: &str, size: (u32, u32), rgba: &[u8], board_right: u32, board_bottom: u32) {
+        // Any bright pixel to the right of the board panel (background is black) means text overflowed.
+        let mut leaked = None;
+        for y in 0..board_bottom.min(size.1) {
+            for x in board_right..size.0 {
+                let i = ((y * size.0 + x) * 4) as usize;
+                let max_c = rgba[i].max(rgba[i + 1]).max(rgba[i + 2]);
+                if max_c > 40 {
+                    leaked = Some((x, y, [rgba[i], rgba[i + 1], rgba[i + 2]]));
+                    break;
+                }
+            }
+            if leaked.is_some() {
+                break;
+            }
+        }
+        assert!(leaked.is_none(), "{name}: text overflowed past board right edge {board_right}: {leaked:?}");
+        // Also confirm score text actually rendered inside the right end of the board.
+        let mut right_ink = false;
+        let left_check = board_right.saturating_sub(40);
+        for y in 0..board_bottom.min(size.1) {
+            for x in left_check..board_right {
+                let i = ((y * size.0 + x) * 4) as usize;
+                if rgba[i] > 180 && rgba[i + 1] > 180 && rgba[i + 2] > 180 {
+                    right_ink = true;
+                    break;
+                }
+            }
+            if right_ink {
+                break;
+            }
+        }
+        assert!(right_ink, "{name}: expected bright score pixels near the right edge of the board");
+    }
+
+    #[cfg(all(feature = "fallback", not(target_arch = "wasm32")))]
+    #[test]
+    fn fallback_and_metrics_keep_u32_max_score_and_long_names_inside_board() {
+        use efeengine_ui::text_kit::text::{TextCell, TextSpec, TextSystem};
+
+        let mut text_sys = TextSystem::new(false);
+        let mut cell = TextCell::new();
+        for window in [(960.0, 680.0), (480.0, 270.0)] {
+            let look = Look::of(window);
+            let board = Board::new(
+                vec![(0, "WWWWWWWWWWWW".into(), u32::MAX), (1, "MMMMMMMMMMMM".into(), 4_044_444_444), (2, "player1".into(), 12_345)],
+                Some(0),
+                look,
+            );
+            let [rank_w, name_w, score_w] = board.columns();
+            for s in &board.top {
+                let shown = shorten_name(&s.name, name_w, look.size);
+                for (label, value, avail) in
+                    [("rank", format!("{}.", s.rank), rank_w), ("name", shown, name_w), ("score", s.score.to_string(), score_w)]
+                {
+                    let spec =
+                        TextSpec { text: value.clone(), size: look.size, font: None, bold: true, align: TextAlign::Start, wrap: false };
+                    let (tw, _) = text_sys.layout(&mut cell, &spec, None);
+                    assert!(tw <= avail, "{window:?} {label} {value:?}: measured {tw}px > column {avail}px");
+                }
+            }
+            let worst_score =
+                TextSpec { text: "4444444444".into(), size: look.size, font: None, bold: true, align: TextAlign::End, wrap: false };
+            let (tw, _) = text_sys.layout(&mut cell, &worst_score, None);
+            assert!(tw <= score_w, "{window:?} 10 widest digits: measured {tw}px > score_w {score_w}px");
+
+            let board_size = board.size().unwrap();
+            let size = (window.0 as u32, window.1 as u32);
+            let engine = board_tree(board);
+            let tree = engine.resources().get::<efeengine_ui::UiTree>().unwrap();
+            let shot = efeengine_ui::fallback::offscreen::render_sdl(&tree, &[], size, 1.0, [0.0, 0.0, 0.0]).unwrap();
+            let board_right = (window.0 - INSET).ceil() as u32;
+            let board_bottom = (INSET_TOP + board_size.y + 4.0).ceil() as u32;
+            check_pixels_stay_inside_board(&format!("fallback {window:?}"), size, &shot.rgba, board_right, board_bottom);
+        }
+    }
+
+    #[cfg(all(feature = "fallback", feature = "iced", not(target_arch = "wasm32")))]
+    #[test]
+    fn iced_keeps_u32_max_score_and_long_names_inside_board() {
+        if let Err(e) = efeengine_core::render::OffscreenGpu::new((4, 4)) {
+            println!("no GPU adapter here, skipped: {e}");
+            return;
+        }
+        for window in [(960.0, 680.0), (480.0, 270.0)] {
+            let look = Look::of(window);
+            let board = Board::new(vec![(0, "WWWWWWWWWWWW".into(), u32::MAX), (1, "player1".into(), 12_345)], Some(0), look);
+            let board_size = board.size().unwrap();
+            let size = (window.0 as u32, window.1 as u32);
+            let engine = board_tree(board);
+            let tree = engine.resources().get::<efeengine_ui::UiTree>().unwrap();
+            let shot = efeengine_ui::native::offscreen::render_offscreen(&tree, &[], size, 1.0, [0.0, 0.0, 0.0], None).unwrap();
+            let board_right = (window.0 - INSET).ceil() as u32;
+            let board_bottom = (INSET_TOP + board_size.y + 4.0).ceil() as u32;
+            check_pixels_stay_inside_board(&format!("iced {window:?}"), size, &shot.rgba, board_right, board_bottom);
+        }
     }
 }

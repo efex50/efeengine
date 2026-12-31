@@ -15,8 +15,19 @@ pub use ::buke_rt::{
 };
 pub use buke::abi::*;
 
-use super::host::{LogLevel, ScriptHost};
-use super::{ModuleId, Scripting};
+use super::Scripting;
+use super::host::ScriptHost;
+use super::types::{Grant, LogLevel, ModuleId, Script};
+
+/// Converts a package [`Grant`]'s heap limits into a [`BukeQuota`].
+pub(crate) fn buke_quota(grant: &Grant) -> BukeQuota {
+    BukeQuota {
+        max_heap_bytes: usize::try_from(grant.max_heap_bytes).unwrap_or(usize::MAX),
+        max_objects: grant.max_objects,
+        max_string_bytes: grant.max_string_bytes as usize,
+        max_collection_len: grant.max_collection_len as usize,
+    }
+}
 
 impl BukeHost for ScriptHost {
     fn buke_heap(&mut self) -> Result<&mut BukeHeap, Trap> {
@@ -25,17 +36,17 @@ impl BukeHost for ScriptHost {
 
     fn buke_heap_ref(&self) -> Option<&BukeHeap> {
         let id = self.current?;
-        self.modules.get(id.0 as usize).and_then(Option::as_ref)?.buke.as_ref()
+        self.slot(id)?.buke.as_ref()
     }
 
     fn buke_roots(&self) -> Option<Arc<RootMaps>> {
         let id = self.current?;
-        self.modules.get(id.0 as usize).and_then(Option::as_ref)?.buke_roots.clone()
+        self.slot(id)?.buke_roots.clone()
     }
 
     fn buke_meta(&self) -> Option<Arc<buke::metadata::RuntimeMeta>> {
         let id = self.current?;
-        self.modules.get(id.0 as usize).and_then(Option::as_ref)?.buke_meta.clone()
+        self.slot(id)?.buke_meta.clone()
     }
 
     fn allow_gc_collect(&self) -> bool {
@@ -44,12 +55,12 @@ impl BukeHost for ScriptHost {
 
     fn buke_tasks(&mut self) -> Option<&mut ::buke_rt::TaskState> {
         let id = self.current?;
-        Some(&mut self.modules.get_mut(id.0 as usize).and_then(Option::as_mut)?.buke_tasks.tasks)
+        Some(&mut self.slot_mut(id)?.buke_tasks.tasks)
     }
 
     fn buke_tasks_ref(&self) -> Option<&::buke_rt::TaskState> {
         let id = self.current?;
-        Some(&self.modules.get(id.0 as usize).and_then(Option::as_ref)?.buke_tasks.tasks)
+        Some(&self.slot(id)?.buke_tasks.tasks)
     }
 
     fn buke_now(&self) -> f64 {
@@ -61,7 +72,7 @@ impl ScriptHost {
     /// The heap of the running module, created with the module's quotas on first use.
     pub fn buke_heap(&mut self) -> Result<&mut BukeHeap, Trap> {
         let Some(id) = self.current else { return Err(Trap::Host("buke: no module is running".into())) };
-        let Some(slot) = self.modules.get_mut(id.0 as usize).and_then(Option::as_mut) else {
+        let Some(slot) = self.slot_mut(id) else {
             return Err(Trap::Host("buke: no module is running".into()));
         };
         let q = slot.buke_quota;
@@ -72,7 +83,7 @@ impl ScriptHost {
     /// keeps the output for itself (the REPL).
     pub(crate) fn buke_flush_output(&mut self) {
         let Some(id) = self.current else { return };
-        let Some(slot) = self.modules.get_mut(id.0 as usize).and_then(Option::as_mut) else { return };
+        let Some(slot) = self.slot_mut(id) else { return };
         let Some(heap) = slot.buke.as_mut().filter(|h| !h.captures_output() && h.has_output()) else { return };
         let text = heap.take_output();
         let name = slot.name.clone();
@@ -83,6 +94,7 @@ impl ScriptHost {
 }
 
 /// Drives `fiber` through `buke-rt`'s generic GC yield loop with `Script.state` roots.
+#[allow(dead_code)]
 pub(crate) fn drive_host_gc(inst: &mut Instance<ScriptHost>, fiber: FiberId, host: &mut ScriptHost, budget: u64) -> (Exit, u64) {
     drive_gc(inst, fiber, host, budget, |h| h.current.map_or_else(Vec::new, |id| script_state_roots(h, id)))
 }
@@ -90,7 +102,6 @@ pub(crate) fn drive_host_gc(inst: &mut Instance<ScriptHost>, fiber: FiberId, hos
 /// The `Script.state` values of module `id` that are strong heap handles: the snapshot's (the
 /// states at the start of the phase) and this lane's pending ones (not merged yet).
 pub(crate) fn script_state_roots(host: &ScriptHost, id: ModuleId) -> Vec<u64> {
-    use super::Script;
     let is_handle = |v: i64| matches!(decode(v as u64), Value::Obj { .. });
     let mut out: Vec<u64> =
         host.frame.world.query::<&Script>().iter().filter(|s| s.module == id && is_handle(s.state)).map(|s| s.state as u64).collect();

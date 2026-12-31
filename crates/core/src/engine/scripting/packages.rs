@@ -28,14 +28,14 @@
 mod assets;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
 
-use efemod::{Manifest, Package, PackageError, ResolveProblem, ShaderPermissions, Version};
+use efemod::{Manifest, Package, PackageError, ResolveProblem, Version};
 
+use super::Scripting;
 use super::components::{ModComponent, parse_components, same_declarations};
 use super::load::{FolderKept, ModBody, ModItem, ModSource};
 use super::mods::ModOptions;
-use super::{DEFAULT_BUDGET, DEFAULT_MEMORY_PAGES, LogLevel, ModuleId, ScriptError, Scripting};
+use super::types::{Grant, LogLevel, ModError, ModuleId, PackageInfo, ScriptError, is_buke_ns, is_canonical_wire_vec, same_layout};
 use crate::engine::resources::Resources;
 use crate::engine::types::TypeRegistry;
 use hecs::World;
@@ -56,87 +56,6 @@ pub struct ModRequest<'a> {
     /// `max_component_types` and `max_component_size` are checked after it answers.
     pub components: &'a [ModComponent],
 }
-
-/// What a policy grants a whole package.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Grant {
-    /// Namespace prefixes the module may import (`engine.log` allows `engine.log.x`, not
-    /// `engine.logs`). Intersected with the manifest's requested namespaces.
-    pub namespaces: Vec<String>,
-    /// VM units per frame.
-    pub budget: u64,
-    /// Most memory pages (64 KiB) of the module's instance.
-    pub memory_pages: u32,
-    /// Most component types the mod may declare (default 16).
-    pub max_component_types: u32,
-    /// Largest size in bytes of one declared component (default 256).
-    pub max_component_size: u32,
-    /// Whether the mod's code may run on the JIT (when the engine's `ScriptBackend` and the
-    /// `jit` feature allow it). Default `false`: mods are untrusted input, and a lowering bug
-    /// in the JIT is a host memory-safety bug where an interpreter bug is only a wrong result.
-    /// Always cleared for a user-provided mod ([`ModItem::user_provided`](super::ModItem)).
-    pub jit: bool,
-    /// Most bytes of the mod's Buke heap (default 16 MiB; see `BukeQuota`).
-    pub max_heap_bytes: u64,
-    /// Most live objects in the mod's Buke heap (default 262_144).
-    pub max_objects: u32,
-    /// Longest string or byte buffer in bytes (default 1 MiB).
-    pub max_string_bytes: u32,
-    /// Most elements of one list or dict (default 65_536).
-    pub max_collection_len: u32,
-    /// Shader permissions the mod may use: stages plus `loops` (default all false). Intersected
-    /// with the manifest's requested `permissions.shader`; missing permissions never refuse the
-    /// package. Grant `loops` only to trusted mods: a long or endless loop can freeze the GPU for
-    /// the whole machine.
-    pub shader: ShaderPermissions,
-}
-
-impl Default for Grant {
-    /// No namespace, the engine's default budget and memory, 16 component types of at most
-    /// 256 bytes.
-    fn default() -> Self {
-        Grant {
-            namespaces: Vec::new(),
-            budget: DEFAULT_BUDGET,
-            memory_pages: DEFAULT_MEMORY_PAGES,
-            max_component_types: DEFAULT_MAX_COMPONENT_TYPES,
-            max_component_size: DEFAULT_MAX_COMPONENT_SIZE,
-            jit: false,
-            max_heap_bytes: DEFAULT_MAX_HEAP_BYTES,
-            max_objects: DEFAULT_MAX_OBJECTS,
-            max_string_bytes: DEFAULT_MAX_STRING_BYTES,
-            max_collection_len: DEFAULT_MAX_COLLECTION_LEN,
-            shader: ShaderPermissions::default(),
-        }
-    }
-}
-
-/// `Grant::default().max_heap_bytes`.
-pub const DEFAULT_MAX_HEAP_BYTES: u64 = 16 << 20;
-/// `Grant::default().max_objects`.
-pub const DEFAULT_MAX_OBJECTS: u32 = 262_144;
-/// `Grant::default().max_string_bytes`.
-pub const DEFAULT_MAX_STRING_BYTES: u32 = 1 << 20;
-/// `Grant::default().max_collection_len`.
-pub const DEFAULT_MAX_COLLECTION_LEN: u32 = 65_536;
-
-#[cfg(feature = "buke")]
-impl Grant {
-    /// The Buke heap limits of this grant.
-    pub(crate) fn buke_quota(&self) -> super::buke_rt::BukeQuota {
-        super::buke_rt::BukeQuota {
-            max_heap_bytes: usize::try_from(self.max_heap_bytes).unwrap_or(usize::MAX),
-            max_objects: self.max_objects,
-            max_string_bytes: self.max_string_bytes as usize,
-            max_collection_len: self.max_collection_len as usize,
-        }
-    }
-}
-
-/// `Grant::default().max_component_types`.
-pub const DEFAULT_MAX_COMPONENT_TYPES: u32 = 16;
-/// `Grant::default().max_component_size`.
-pub const DEFAULT_MAX_COMPONENT_SIZE: u32 = 256;
 
 /// The game's decision on a package: a [`Grant`] or a refusal (the text becomes
 /// [`ModError::Denied`]). Any `FnMut(&ModRequest) -> Result<Grant, String>` is a policy.
@@ -162,35 +81,11 @@ impl ModPolicy for DefaultPolicy {
     }
 }
 
-/// A loaded package: its manifest, the grant (after intersecting with the request) and the
-/// assets (paths without the `assets/` prefix). Dropped when the module unloads.
-#[derive(Clone, Debug)]
-pub struct PackageInfo {
-    pub manifest: Manifest,
-    pub grant: Grant,
-    pub assets: BTreeMap<String, Vec<u8>>,
-    /// The components the mod declared (registered while it is loaded).
-    pub components: Vec<ModComponent>,
-    /// blake3 of the content, as 64 hex characters: the `.efmod` bytes of a package, or a
-    /// canonical walk of the files of a mod folder (sorted paths, each with its bytes). A
-    /// folder whose source cannot list its files gets a hash that is never equal to another.
-    pub hash: String,
-    /// The label the mod was loaded under (file or folder name, or what the source gave).
-    pub source: String,
-    /// [`ModItem::user_provided`](super::ModItem) of the source item it was loaded from.
-    pub user_provided: bool,
-    /// What a reload needs to put this version back: the module and the assets a handler
-    /// took (the others are in `assets`).
-    pub(crate) retained: Package,
-}
-
-impl PackageInfo {
-    /// The package as it was loaded, for loading it again.
-    pub(crate) fn rebuilt(&self) -> Built {
-        let mut pkg = self.retained.clone();
-        pkg.assets.extend(self.assets.iter().map(|(k, v)| (k.clone(), v.clone())));
-        Built { pkg, label: self.source.clone(), hash: self.hash.clone(), user_provided: self.user_provided }
-    }
+/// Rebuilds a [`Built`] from a loaded package snapshot so a reload can restore it.
+pub(super) fn rebuilt(info: &PackageInfo) -> Built {
+    let mut pkg = info.retained.clone();
+    pkg.assets.extend(info.assets.iter().map(|(k, v)| (k.clone(), v.clone())));
+    Built { pkg, label: info.source.clone(), hash: info.hash.clone(), user_provided: info.user_provided }
 }
 
 /// A package that is read or built and ready to load, with where it came from.
@@ -244,110 +139,6 @@ impl Reloaded {
         match self {
             Reloaded::Unchanged(id) | Reloaded::Loaded(id) | Reloaded::Replaced { id, .. } => *id,
         }
-    }
-}
-
-/// Why a package was not loaded.
-#[derive(Debug)]
-pub enum ModError {
-    /// Container, manifest, module decode or verify, undeclared import.
-    Package(PackageError),
-    /// A dependency is missing or has the wrong version, a duplicate id, a cycle, or a
-    /// dependency that failed to load.
-    Resolve(ResolveProblem),
-    /// The manifest names another game.
-    GameMismatch { id: String, wanted: String, game: String },
-    /// The id equals or prefixes a registered namespace (`namespace`, owned by `owner`).
-    IdClash { id: String, namespace: String, owner: String },
-    /// The policy refused.
-    Denied { id: String, reason: String },
-    /// The module imports namespaces, or refers to events of namespaces, outside the grant and
-    /// its dependencies.
-    NotGranted { id: String, namespaces: Vec<String> },
-    /// Name taken, link errors, struct mismatch, reload refused, ...
-    Script(ScriptError),
-    /// A mod folder could not be built (mod.toml, limits, compile diagnostics as text).
-    Build(String),
-    /// An asset was refused (reserved name, or an `AssetHandler::check` or `check_package` failed).
-    Asset { path: String, reason: String },
-    /// A mod with this id is already loaded (as `module`). `same_contents` tells whether the
-    /// content hash is the same; if not, `Engine::reload_mod` replaces it.
-    AlreadyLoaded { id: String, module: ModuleId, same_contents: bool },
-    /// `reload_mod` failed with `cause` (its text). `restored` is true when the previous
-    /// version (and its dependents) is loaded again, false when the restore failed too and
-    /// the mod is left unloaded (the log has the details).
-    ReloadFailed { id: String, cause: String, restored: bool },
-    /// A declared component is invalid (bad type, duplicate field, empty, name clash, too many
-    /// or too large for the grant), or a hot reload in place would change the declarations.
-    /// `component` is empty when the whole `meta.component` entry is at fault.
-    Component { id: String, component: String, reason: String },
-}
-
-impl fmt::Display for ModError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            ModError::Package(e) => write!(f, "{e}"),
-            ModError::Resolve(e) => write!(f, "{e}"),
-            ModError::GameMismatch { id, wanted, game } => {
-                write!(f, "mod `{id}` is for the game `{wanted}`, this is `{game}`")
-            }
-            ModError::IdClash { id, namespace, owner } => {
-                write!(f, "mod id `{id}` clashes with the namespace `{namespace}` (owner `{owner}`)")
-            }
-            ModError::Denied { id, reason } => write!(f, "mod `{id}` was refused: {reason}"),
-            ModError::NotGranted { id, namespaces } => write!(
-                f,
-                "mod `{id}` uses namespace{} {} (imports or events) which the game did not grant",
-                if namespaces.len() == 1 { "" } else { "s" },
-                namespaces.join(", ")
-            ),
-            ModError::Script(e) => write!(f, "{e}"),
-            ModError::Build(e) => f.write_str(e),
-            ModError::Asset { path, reason } => {
-                if path.is_empty() {
-                    write!(f, "assets: {reason}")
-                } else {
-                    write!(f, "asset `{path}`: {reason}")
-                }
-            }
-            ModError::AlreadyLoaded { id, same_contents, .. } => {
-                write!(f, "mod `{id}` is already loaded")?;
-                if !same_contents {
-                    f.write_str(" (contents changed; use reload_mod)")?;
-                }
-                Ok(())
-            }
-            ModError::Component { id, component, reason } => {
-                if component.is_empty() {
-                    write!(f, "mod `{id}`: components: {reason}")
-                } else {
-                    write!(f, "mod `{id}`: component `{component}`: {reason}")
-                }
-            }
-            ModError::ReloadFailed { id, cause, restored } => write!(
-                f,
-                "reloading mod `{id}` failed: {cause}; {}",
-                if *restored {
-                    "the previous version is loaded again"
-                } else {
-                    "the previous version could not be restored, the mod is unloaded"
-                }
-            ),
-        }
-    }
-}
-
-impl std::error::Error for ModError {}
-
-impl From<PackageError> for ModError {
-    fn from(e: PackageError) -> Self {
-        ModError::Package(e)
-    }
-}
-
-impl From<ScriptError> for ModError {
-    fn from(e: ScriptError) -> Self {
-        ModError::Script(e)
     }
 }
 
@@ -469,7 +260,7 @@ impl Scripting {
         let mut allowed = grant.namespaces.clone();
         allowed.extend(manifest.dependencies.iter().map(|d| d.id.clone()));
         let mut bad: Vec<String> = Vec::new();
-        for ns in imports.iter().chain(&events).filter(|ns| !super::mods::is_buke_ns(ns) && !efemod::is_shader_ns(ns)) {
+        for ns in imports.iter().chain(&events).filter(|ns| !is_buke_ns(ns) && !efemod::is_shader_ns(ns)) {
             if !allowed.iter().any(|p| covers(p, ns)) && !bad.contains(ns) {
                 bad.push(ns.clone());
             }
@@ -593,7 +384,7 @@ impl Scripting {
         let assets = self.commit_assets(id, &manifest, &grant, assets, routes, res);
         #[cfg(feature = "buke")]
         {
-            self.modules[id.0 as usize].buke_quota = grant.buke_quota();
+            self.modules[id.0 as usize].buke_quota = super::buke_rt::buke_quota(&grant);
             if let Some(bm) = buke_meta {
                 self.modules[id.0 as usize].buke_roots = Some(bm.roots);
                 self.modules[id.0 as usize].buke_meta = bm.meta;
@@ -652,7 +443,7 @@ impl Scripting {
         let version = manifest.api_version;
         let slot = &mut self.modules[idx];
         #[cfg(feature = "buke")]
-        let old_quota = std::mem::replace(&mut slot.buke_quota, grant.buke_quota());
+        let old_quota = std::mem::replace(&mut slot.buke_quota, super::buke_rt::buke_quota(&grant));
         let old = (
             slot.allowed.replace(allowed),
             std::mem::replace(&mut slot.budget, grant.budget),
@@ -710,10 +501,10 @@ impl Scripting {
         // each emitted their own identical copy, so `ApiIndex::merge` does not treat them as a clash.
         for dep in &mut deps {
             for ty in &mut dep.types {
-                if super::mods::is_canonical_wire_vec(ty)
+                if is_canonical_wire_vec(ty)
                     && let Some(reg) = self.registry.struct_type(&ty.name)
-                    && super::mods::is_canonical_wire_vec(reg)
-                    && super::mods::same_layout(reg, ty)
+                    && is_canonical_wire_vec(reg)
+                    && same_layout(reg, ty)
                 {
                     *ty = reg.clone();
                 }

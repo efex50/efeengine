@@ -11,6 +11,9 @@ use super::{LogLevel, ScriptEvent, ScriptHost};
 use crate::engine::input::{KeyCode, MouseButton};
 use crate::engine::types::{CompError, entity_from_bits, entity_to_bits};
 
+#[path = "api_engine_math.rs"]
+mod math;
+
 pub(crate) const OWNER: &str = "engine";
 
 const OK: i32 = 0;
@@ -71,12 +74,12 @@ pub(crate) fn register_engine_api(r: &mut HostRegistry<ScriptHost>) -> Result<()
         "engine.math",
         1,
         OWNER,
-        "Math the instruction set lacks (it has sqrt, abs, floor and friends, but no trigonometry).",
+        "Scalar `f32` math functions (trigonometry, rounding, interpolation, roots, exponents, logarithms, angles, and constants).",
     )?;
     world_api(r)?;
     script_api(r)?;
     random_api(r)?;
-    math_api(r)?;
+    math::math_api(r)?;
     input_api(r)?;
     time_api(r)?;
     events_api(r)?;
@@ -374,30 +377,6 @@ fn random_api(r: &mut HostRegistry<ScriptHost>) -> Result<(), RegistryError> {
         |c, a, _res| {
             let seed = a.i64(0)? as u64;
             c.host().seed_random(seed);
-            Ok(HostOk::Continue)
-        },
-    )?;
-    Ok(())
-}
-
-fn math_api(r: &mut HostRegistry<ScriptHost>) -> Result<(), RegistryError> {
-    const NS: &str = "engine.math";
-    r.register(HostFn::new(NS, "sin").doc("Sine of `x` (radians).").param("x", T::F32).result("y", T::F32), |_c, a, res| {
-        res.set_f32(0, a.f32(0)?.sin())?;
-        Ok(HostOk::Continue)
-    })?;
-    r.register(HostFn::new(NS, "cos").doc("Cosine of `x` (radians).").param("x", T::F32).result("y", T::F32), |_c, a, res| {
-        res.set_f32(0, a.f32(0)?.cos())?;
-        Ok(HostOk::Continue)
-    })?;
-    r.register(
-        HostFn::new(NS, "atan2")
-            .doc("The angle in radians of the vector (`x`, `y`), in `-pi ..= pi`.")
-            .param("y", T::F32)
-            .param("x", T::F32)
-            .result("angle", T::F32),
-        |_c, a, res| {
-            res.set_f32(0, a.f32(0)?.atan2(a.f32(1)?))?;
             Ok(HostOk::Continue)
         },
     )?;

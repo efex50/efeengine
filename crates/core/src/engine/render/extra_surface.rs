@@ -13,7 +13,8 @@ use wgpu::{CompositeAlphaMode, TextureFormat};
 
 use super::Gpu;
 use super::gpu::pick_present_mode;
-use super::surface_format::{extra_formats, view_formats_supported};
+use super::srgb_blit::SrgbBlit;
+use super::surface_format::{extra_formats, needs_srgb_bridge, view_formats_supported};
 
 /// A target to draw one frame into; hand it back to [`ExtraSurface::present`].
 pub struct SurfaceFrame {
@@ -39,6 +40,8 @@ enum Backing {
     Direct {
         surface: wgpu::Surface<'static>,
         config: wgpu::SurfaceConfiguration,
+        /// Present only when the surface offers no sRGB format or view.
+        srgb_blit: Option<SrgbBlit>,
     },
     #[cfg(target_arch = "wasm32")]
     Copy(CopyPath),
@@ -73,10 +76,15 @@ impl ExtraSurface {
             desired_maximum_frame_latency: 2,
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
+        let (format, srgb_blit) = if needs_srgb_bridge(formats.view) {
+            (SrgbBlit::FORMAT, Some(SrgbBlit::new(gpu.device, formats.storage, (1, 1))))
+        } else {
+            (formats.view, None)
+        };
         Ok(Self {
-            format: formats.view,
+            format,
             size: (0, 0),
-            backing: Backing::Direct { surface, config },
+            backing: Backing::Direct { surface, config, srgb_blit },
             #[cfg(target_arch = "wasm32")]
             canvas: None,
         })
@@ -129,11 +137,14 @@ impl ExtraSurface {
         }
         let zero = size.0 == 0 || size.1 == 0;
         match &mut self.backing {
-            Backing::Direct { surface, config } => {
+            Backing::Direct { surface, config, srgb_blit } => {
                 config.width = size.0;
                 config.height = size.1;
                 if !zero {
                     surface.configure(gpu.device, config);
+                    if let Some(blit) = srgb_blit {
+                        blit.resize(gpu.device, size);
+                    }
                 }
             }
             #[cfg(target_arch = "wasm32")]
@@ -150,7 +161,7 @@ impl ExtraSurface {
         let size = self.size;
         let format = self.format;
         match &mut self.backing {
-            Backing::Direct { surface, config } => {
+            Backing::Direct { surface, config, srgb_blit } => {
                 use wgpu::CurrentSurfaceTexture as Cst;
                 let (t, suboptimal) = match surface.get_current_texture() {
                     Cst::Success(t) => (t, false),
@@ -164,7 +175,10 @@ impl ExtraSurface {
                 if suboptimal {
                     surface.configure(gpu.device, config);
                 }
-                let view = t.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(format), ..Default::default() });
+                let view = match srgb_blit {
+                    Some(blit) => blit.view(),
+                    None => t.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(format), ..Default::default() }),
+                };
                 Some(SurfaceFrame { view, format, size, surface_texture: Some(t) })
             }
             #[cfg(target_arch = "wasm32")]
@@ -175,16 +189,18 @@ impl ExtraSurface {
     /// Show the frame. Call after submitting the commands that drew into `frame.view`.
     pub fn present(&mut self, gpu: &Gpu, frame: SurfaceFrame) {
         match &mut self.backing {
-            Backing::Direct { .. } => {
+            Backing::Direct { config, srgb_blit, .. } => {
                 if let Some(t) = frame.surface_texture {
+                    if let Some(blit) = srgb_blit {
+                        let dst = t.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(config.format), ..Default::default() });
+                        blit.encode_and_submit(gpu.device, gpu.queue, &dst);
+                    }
                     gpu.queue.present(t);
                 }
             }
             #[cfg(target_arch = "wasm32")]
             Backing::Copy(c) => c.present(gpu),
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        let _ = gpu;
     }
 }
 
