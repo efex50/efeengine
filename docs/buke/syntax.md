@@ -36,7 +36,19 @@ print(SPEED, hp, name, anything)
 
 ## Operators
 
-`+ - * / // % **`, `== != < <= > >=`, `and or not`, `in`, `is`, `is not`, and `+= -= *= /= //= %=`. `//` and `%` round down, like Python.
+`+ - * / // % **`, `& | ^ ~ << >>`, `== != < <= > >=`, `and or not`, `in`, `is`, `is not`, and `+= -= *= /= //= %= &= |= ^= <<= >>=`. `//` and `%` round down, like Python.
+
+Bit operators work on `int` only (64-bit signed two's complement; not `float` or `bool` — use `and`/`or`/`not` for booleans or `int(...)`). Like Python and GDScript, they bind tighter than comparisons (`a & b == c` parses as `(a & b) == c`) and looser than `+ -`. From lowest to highest: `|`, `^`, `&`, `<< >>`, `+ -`, `* / // %`, unary `- + ~`, `**`. `>>` is arithmetic (keeps the sign bit: `-8 >> 1` is `-4`). Shift counts outside `0..63` stop the program (or fail to compile in a constant expression). For a logical right shift of `x` by `n` in `1..63`, write `(x >> n) & ~(-1 << (64 - n))`.
+
+```buke run
+var flags := 0b0010
+flags |= 1 << 3
+print(flags & 8 == 8, ~0, -8 >> 1)
+```
+
+```text
+true -1 -4
+```
 
 Empty and zero values are false: `0`, `0.0`, `""`, `[]`, `{}`, `null`.
 

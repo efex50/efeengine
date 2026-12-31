@@ -245,6 +245,39 @@ impl Heap {
                 _ => trap("unsupported operand for `in`"),
             };
         }
+        if (BINOP_BIT_AND..=BINOP_SHR).contains(&op) {
+            let strict_int = |h: &Self, bits: u64| match abi::decode(bits) {
+                Value::Int(i) => Some(i),
+                Value::Obj { .. } => match h.get(bits) {
+                    Some(Obj::Int64(i)) => Some(*i),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let (Some(x), Some(y)) = (strict_int(self, a), strict_int(self, b)) else {
+                let is_bool = |bits: u64| matches!(abi::decode(bits), Value::Bool(_));
+                if is_bool(a) || is_bool(b) {
+                    return trap("bitwise operator is not supported for bool (use and, or, not for booleans, or int(...))");
+                }
+                return trap("bitwise operator requires int operands");
+            };
+            let r = match op {
+                BINOP_BIT_AND => x & y,
+                BINOP_BIT_OR => x | y,
+                BINOP_BIT_XOR => x ^ y,
+                BINOP_SHL | BINOP_SHR => {
+                    let Ok(shift) = u32::try_from(y) else {
+                        return trap("shift count out of range (expected 0..63)");
+                    };
+                    if shift >= 64 {
+                        return trap("shift count out of range (expected 0..63)");
+                    }
+                    if op == BINOP_SHL { x.wrapping_shl(shift) } else { x.wrapping_shr(shift) }
+                }
+                _ => return trap("bad operator"),
+            };
+            return Ok(self.box_int(r));
+        }
         // strings and lists
         if let (Some(x), Some(y)) = (self.str_of(a), self.str_of(b)) {
             let (x, y) = (x.to_string(), y.to_string());
@@ -552,6 +585,15 @@ pub fn registry() -> HostRegistry<Heap> {
                 },
             },
             abi::UNOP_NOT => abi::box_bool(!h.truthy(x)),
+            abi::UNOP_BIT_NOT => match abi::decode(x) {
+                Value::Int(i) => h.box_int(!i),
+                Value::Bool(_) => return trap("unary ~ is not supported for bool (use not for booleans)"),
+                Value::Obj { .. } => match h.get(x) {
+                    Some(Obj::Int64(i)) => h.box_int(!*i),
+                    _ => return trap("unary ~ requires an int operand"),
+                },
+                _ => return trap("unary ~ requires an int operand"),
+            },
             _ => x,
         };
         Ok(HostOk::Continue)

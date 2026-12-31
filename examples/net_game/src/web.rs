@@ -73,7 +73,12 @@ pub fn describe_hud(cx: &mut Ctx<'_>) {
         style.set_id("net_game-hud");
         style.set_text_content(Some(
             "[data-efui-layer] .efui-c-hud-pass, [data-efui-layer] .efui-c-hud-pass .efui:not(button) \
-             { pointer-events: none !important; user-select: none; -webkit-user-select: none; }",
+             { pointer-events: none !important; user-select: none; -webkit-user-select: none; }\n\
+             [data-efui-layer] .efui-c-hud-rank, [data-efui-layer] .efui-c-hud-score \
+             { white-space: nowrap; flex-shrink: 0; }\n\
+             [data-efui-layer] .efui-c-hud-score { min-width: max-content; }\n\
+             [data-efui-layer] .efui-c-hud-name \
+             { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }",
         ));
         let _ = head.append_child(&style);
     }

@@ -25,7 +25,7 @@ What goes wrong when you write Büke as if it were Python. Start: [[SKILL]].
 | `global x` | not needed, a function can assign a top-level `var` |
 | `import my_other_file` | does not exist, one script or mod is one file |
 
-Also missing: `&`, `|`, `<<`, `;`, `++`, `with`, `yield`, tuples, sets and list slices.
+Also missing: `;`, `++`, `with`, `yield`, tuples, sets and list slices.
 
 ## Mistakes the compiler finds
 

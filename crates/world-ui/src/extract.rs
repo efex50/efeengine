@@ -2,21 +2,16 @@
 //! labels; [`run`] copies what the overlay needs into a [`Snapshot`]: owned data, no world borrows,
 //! so drawing does not touch the ECS.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use efeengine_core::prelude::*;
 use efeengine_core::render::{CameraView, RenderFrame};
 
-use crate::components::{Anchor, Anchor2D, Bar2D, Color, Container2D, Floating2D, Order2D, Rect2D, Sprite2D, Text2D};
-
-/// A camera the overlay projects through: the active 2D camera of one window.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct CamView {
-    pub position: Vec2,
-    pub rotation: f32,
-    /// Logical pixels per world unit.
-    pub zoom: f32,
-}
+use crate::components::{
+    Anchor, Anchor2D, Anchor3D, Bar2D, Color, Container2D, Depth3D, DistanceScale, Floating2D, Order2D, Rect2D, Sprite2D, Target3D, Text2D,
+};
+use crate::occlusion::{OcclusionCheck, OcclusionQuery3D};
+use crate::project::{CamView, CamView3D, is_in_front};
 
 /// One element with its colours and sizes copied out of the world.
 #[derive(Clone, Debug)]
@@ -28,14 +23,35 @@ pub enum Item {
     Container { vertical: bool, gap: f32, padding: f32, background: Option<Color>, children: Vec<Item> },
 }
 
-/// A root element: where it is anchored (already a world point), its offset and its fade.
+/// Where a root element is anchored in world space (already resolved to a point).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RootAnchorSnapshot {
+    /// Projected through the window's 2D camera.
+    Flat { world: Vec2 },
+    /// Projected through the window's 3D camera.
+    Spatial { world: Vec3, distance_scale: Option<DistanceScale> },
+}
+
+/// A root element: where it is anchored (already a world point), its offset, fade and occlusion.
 #[derive(Clone, Debug)]
 pub struct Root {
-    pub world: Vec2,
+    #[cfg(test)]
+    pub entity: Entity,
+    pub anchor: RootAnchorSnapshot,
     pub offset: Vec2,
     /// 1 unless the element is floating and fading out.
     pub alpha: f32,
+    /// Per-window occlusion visibility multiplier in `0.0..=1.0`. Empty when occlusion is off or
+    /// no [`OcclusionQuery3D`] resource is installed.
+    pub visibility: Vec<(u32, f32)>,
     pub item: Item,
+}
+
+impl Root {
+    /// Occlusion visibility multiplier for `window` (`1.0` when occlusion is not active for it).
+    pub fn visibility_for(&self, window: u32) -> f32 {
+        self.visibility.iter().find(|(w, _)| *w == window).map_or(1.0, |(_, v)| *v)
+    }
 }
 
 /// Everything one frame of the overlay needs.
@@ -43,7 +59,11 @@ pub struct Root {
 pub struct Snapshot {
     /// One entry per window that has an active 2D camera.
     pub cameras: Vec<(u32, CamView)>,
+    /// One entry per window that has an active 3D camera.
+    pub cameras_3d: Vec<(u32, CamView3D)>,
     pub roots: Vec<Root>,
+    /// Smoothed occlusion visibility per `(window, ui_entity)` from the previous frame.
+    occlusion_state: HashMap<(u32, Entity), f32>,
 }
 
 /// Moves `value` toward `target` by at most `step`.
@@ -65,9 +85,17 @@ pub fn animate(cx: &mut Ctx<'_>) {
     }
 
     let mut expired = Vec::new();
-    for (e, anchor, float) in cx.world.query_mut::<(Entity, &mut Anchor2D, &mut Floating2D)>() {
+    for (e, a2, a3, float) in cx.world.query_mut::<(Entity, Option<&mut Anchor2D>, Option<&mut Anchor3D>, &mut Floating2D)>() {
+        if a2.is_none() && a3.is_none() {
+            continue;
+        }
         float.age += dt;
-        anchor.offset.y -= float.rise * dt;
+        if let Some(anchor) = a2 {
+            anchor.offset.y -= float.rise * dt;
+        }
+        if let Some(anchor) = a3 {
+            anchor.offset.y -= float.rise * dt;
+        }
         if float.age >= float.life {
             expired.push(e);
         }
@@ -77,11 +105,18 @@ pub fn animate(cx: &mut Ctx<'_>) {
     }
 }
 
+enum RootAnchor {
+    Flat(Anchor2D),
+    Spatial(Anchor3D),
+}
+
 /// Refreshes the snapshot. Runs in `RenderExtract` after the engine's own extract, so anchors and
-/// cameras are read from the same state as the sprites of that frame: transforms are propagated and
-/// anything that adjusts `GlobalTransform` afterwards has run.
+/// cameras are read from the same state as the sprites and meshes of that frame: transforms are
+/// propagated and anything that adjusts `GlobalTransform` / `GlobalTransform3D` afterwards has run.
 pub fn run(cx: &mut Ctx<'_>, snap: &mut Snapshot) {
-    snap.cameras = cx.resources.get::<RenderFrame>().map(|f| cameras(&f)).unwrap_or_default();
+    let (cams_2d, cams_3d) = cx.resources.get::<RenderFrame>().map(|f| (cameras_2d(&f), cameras_3d(&f))).unwrap_or_default();
+    snap.cameras = cams_2d;
+    snap.cameras_3d = cams_3d;
 
     // Children of a container are drawn by it, never as roots of their own.
     let mut nested: HashSet<Entity> = HashSet::new();
@@ -89,32 +124,128 @@ pub fn run(cx: &mut Ctx<'_>, snap: &mut Snapshot) {
         nested.extend(container.children.iter().copied());
     }
 
-    snap.roots.clear();
-    let mut roots: Vec<(Order2D, Entity, Anchor2D)> =
-        cx.world.query::<(Entity, &Anchor2D, Option<&Order2D>)>().iter().map(|(e, a, o)| (o.copied().unwrap_or_default(), e, *a)).collect();
+    let mut entries: Vec<(Order2D, Entity, RootAnchor)> = cx
+        .world
+        .query::<(Entity, &Anchor2D, Option<&Order2D>)>()
+        .iter()
+        .map(|(e, a, o)| (o.copied().unwrap_or_default(), e, RootAnchor::Flat(*a)))
+        .collect();
+    entries.extend(
+        cx.world
+            .query::<(Entity, &Anchor3D, Option<&Order2D>)>()
+            .without::<&Anchor2D>()
+            .iter()
+            .map(|(e, a, o)| (o.copied().unwrap_or_default(), e, RootAnchor::Spatial(*a))),
+    );
     // Stable: elements of the same order keep the order of the query.
-    roots.sort_by_key(|(order, ..)| *order);
-    for (_, e, anchor) in roots {
+    entries.sort_by_key(|(order, ..)| *order);
+
+    let dt = cx.time.delta().max(0.0);
+    let mut pending_occlusion: Vec<(usize, Entity, Option<Entity>, Vec3, Depth3D)> = Vec::new();
+
+    snap.roots.clear();
+    for (_, e, anchor) in entries {
         if nested.contains(&e) {
             continue;
         }
-        let world_pos = match anchor.target {
-            Anchor::Point(p) => p,
-            Anchor::Entity(t) => match pose(cx.world, t) {
-                Some((p, _)) => p,
-                None => continue,
-            },
+        let (root_anchor, offset, spatial_meta) = match anchor {
+            RootAnchor::Flat(a) => {
+                let world_pos = match a.target {
+                    Anchor::Point(p) => p,
+                    Anchor::Entity(t) => match pose(cx.world, t) {
+                        Some((p, _)) => p,
+                        None => continue,
+                    },
+                };
+                (RootAnchorSnapshot::Flat { world: world_pos }, a.offset, None)
+            }
+            RootAnchor::Spatial(a) => {
+                let (base, target_entity) = match a.target {
+                    Target3D::Point(p) => (p, None),
+                    Target3D::Entity(t) => match pose_3d(cx.world, t) {
+                        Some(p) => (p, Some(t)),
+                        None => continue,
+                    },
+                };
+                let world_pos = base + a.world_offset;
+                let depth = cx.world.get::<&Depth3D>(e).ok().map(|d| *d);
+                let distance_scale = depth.and_then(|d| d.distance_scale);
+                let meta = depth.filter(|d| d.occlude).map(|d| (target_entity, world_pos, d));
+                (RootAnchorSnapshot::Spatial { world: world_pos, distance_scale }, a.offset, meta)
+            }
         };
         let alpha = match cx.world.get::<&Floating2D>(e) {
             Ok(f) => (1.0 - f.age / f.life).clamp(0.0, 1.0),
             Err(_) => 1.0,
         };
         let Some(item) = item_of(cx.world, e, 0) else { continue };
-        snap.roots.push(Root { world: world_pos, offset: anchor.offset, alpha, item });
+        let idx = snap.roots.len();
+        snap.roots.push(Root {
+            #[cfg(test)]
+            entity: e,
+            anchor: root_anchor,
+            offset,
+            alpha,
+            visibility: Vec::new(),
+            item,
+        });
+        if let Some((target_entity, world_pos, depth)) = spatial_meta {
+            pending_occlusion.push((idx, e, target_entity, world_pos, depth));
+        }
     }
+
+    // Only touch the occlusion query resource when at least one element opts in and a 3D camera exists.
+    if pending_occlusion.is_empty() || snap.cameras_3d.is_empty() {
+        snap.occlusion_state.clear();
+        return;
+    }
+    let Some(query) = cx.resources.get::<OcclusionQuery3D>().map(|q| q.clone()) else {
+        snap.occlusion_state.clear();
+        return;
+    };
+
+    let mut next_state: HashMap<(u32, Entity), f32> = HashMap::with_capacity(pending_occlusion.len() * snap.cameras_3d.len());
+    for (idx, ui_entity, target_entity, world_pos, depth) in pending_occlusion {
+        let occ_a = if depth.occluded_alpha.is_finite() { depth.occluded_alpha.clamp(0.0, 1.0) } else { 0.0 };
+        let fade_speed = if depth.fade_speed.is_finite() && depth.fade_speed > 0.0 { depth.fade_speed } else { 0.0 };
+        let vis_list = &mut snap.roots[idx].visibility;
+        vis_list.reserve(snap.cameras_3d.len());
+        for &(window, ref cam) in &snap.cameras_3d {
+            if !is_in_front(cam, world_pos) {
+                continue;
+            }
+            let delta = world_pos - cam.eye;
+            let distance = delta.length();
+            let raw_vis = if !distance.is_finite() || distance <= 1e-5 {
+                1.0
+            } else {
+                let check = OcclusionCheck {
+                    window,
+                    eye: cam.eye,
+                    target: world_pos,
+                    direction: delta / distance,
+                    distance,
+                    target_entity,
+                    ui_entity,
+                };
+                query.visibility(cx.world, cx.resources, &check)
+            };
+            let target_vis = occ_a + (1.0 - occ_a) * raw_vis;
+            let key = (window, ui_entity);
+            let vis = if fade_speed > 0.0 {
+                let prev = snap.occlusion_state.get(&key).copied().unwrap_or(target_vis);
+                approach(prev, target_vis, fade_speed * dt)
+            } else {
+                target_vis
+            };
+            next_state.insert(key, vis);
+            vis_list.push((window, vis));
+        }
+    }
+    snap.occlusion_state = next_state;
 }
 
-/// World position and rotation of an entity: the global transform when there is one, else the
+/// World position and rotation of a 2D entity: the global transform when there is one, else the
 /// local `Transform`.
 pub fn pose(world: &World, e: Entity) -> Option<(Vec2, f32)> {
     if let Ok(g) = world.get::<&GlobalTransform>(e) {
@@ -123,10 +254,28 @@ pub fn pose(world: &World, e: Entity) -> Option<(Vec2, f32)> {
     world.get::<&Transform>(e).ok().map(|t| (t.position, t.rotation))
 }
 
+/// World position of a 3D entity: `GlobalTransform3D` when there is one, else `Transform3D`.
+pub fn pose_3d(world: &World, e: Entity) -> Option<Vec3> {
+    if let Ok(g) = world.get::<&GlobalTransform3D>(e) {
+        return Some(g.position());
+    }
+    world.get::<&Transform3D>(e).ok().map(|t| Vec3::from_array(t.position))
+}
+
 /// The 2D camera the renderer uses for each window.
-fn cameras(frame: &RenderFrame) -> Vec<(u32, CamView)> {
-    let view = |c: &CameraView| (c.target, CamView { position: c.position, rotation: c.rotation, zoom: c.zoom });
-    frame.d2.camera.iter().chain(frame.windows.iter().filter_map(|w| w.d2.camera.as_ref())).map(view).collect()
+fn cameras_2d(frame: &RenderFrame) -> Vec<(u32, CamView)> {
+    let view = |window: u32, c: &CameraView| (window, CamView { position: c.position, rotation: c.rotation, zoom: c.zoom });
+    let main = frame.d2.camera.as_ref().map(|c| view(0, c));
+    let extra = frame.windows.iter().filter_map(|w| w.d2.camera.as_ref().map(|c| view(w.window, c)));
+    main.into_iter().chain(extra).collect()
+}
+
+/// The 3D camera the renderer uses for each window.
+fn cameras_3d(frame: &RenderFrame) -> Vec<(u32, CamView3D)> {
+    let view = |window: u32, c: &CameraView| (window, CamView3D::from_camera_view(c));
+    let main = frame.d3.camera.as_ref().map(|c| view(0, c));
+    let extra = frame.windows.iter().filter_map(|w| w.d3.camera.as_ref().map(|c| view(w.window, c)));
+    main.into_iter().chain(extra).collect()
 }
 
 /// Copies an entity's element into an [`Item`]. A container copies its children too; `depth`

@@ -184,9 +184,12 @@ mod tests {
 
     #[test]
     fn empty_comments_and_simple_statements_are_complete() {
-        for s in ["", "   ", "\n\n", "# comment:", "# unclosed (", "1 + 2", "var x = 1", "print(\"hi\")"] {
+        for s in ["", "   ", "\n\n", "# comment:", "# unclosed (", "1 + 2", "var x = 1", "print(\"hi\")", "a & b == c", "x |= 1 << 2", "~x"]
+        {
             assert_eq!(check_input(s), InputStatus::Complete, "input: {s:?}");
         }
+        assert_eq!(check_input("(a << 2"), InputStatus::NeedsMore { indent: 4 });
+        assert_eq!(check_input("var m := (\n    a & b\n    | c\n)"), InputStatus::Complete);
     }
 
     #[test]

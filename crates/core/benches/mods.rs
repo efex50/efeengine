@@ -140,7 +140,7 @@ fn dispatch(bench: &mut Bench) {
         e.load_module(&format!("m{i}"), &idle).unwrap();
     }
     one_frame(&mut e);
-    bench.case("dispatch: frame() of 32 mods", 32, Limit { allocs: 10.0, ratio: 100_000.0 }, || one_frame(&mut e));
+    bench.case("dispatch: frame() of 32 mods", 32, Limit { allocs: 0.75, ratio: 100_000.0 }, || one_frame(&mut e));
     assert_no_errors(&e);
 
     let mut e = engine();
@@ -150,7 +150,7 @@ fn dispatch(bench: &mut Bench) {
         e.world_mut().spawn((Script::new(module, "step"),));
     }
     one_frame(&mut e);
-    bench.case("dispatch: entity script", entities, Limit { allocs: 7.0, ratio: 1_100.0 }, || one_frame(&mut e));
+    bench.case("dispatch: entity script", entities, Limit { allocs: 0.05, ratio: 1_100.0 }, || one_frame(&mut e));
     assert_no_errors(&e);
 }
 
@@ -180,7 +180,7 @@ fn calls(bench: &mut Bench) {
     });
     e.load_mod(&m.encode(), ModOptions::new("user").allow("lib")).unwrap();
     one_frame(&mut e);
-    bench.case("call across mods: add(i64, i64)", n as u64, Limit { allocs: 11.0, ratio: 1_600.0 }, || one_frame(&mut e));
+    bench.case("call across mods: add(i64, i64)", n as u64, Limit { allocs: 0.05, ratio: 1_600.0 }, || one_frame(&mut e));
     assert_no_errors(&e);
 }
 

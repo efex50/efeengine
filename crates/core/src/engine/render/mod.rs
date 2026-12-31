@@ -28,6 +28,7 @@ mod renderers;
 #[cfg(not(target_arch = "wasm32"))]
 mod sdl_draw2d;
 mod sprite_renderer;
+mod srgb_blit;
 mod surface_format;
 mod textures;
 
