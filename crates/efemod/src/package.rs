@@ -6,6 +6,7 @@ use crate::container;
 use crate::error::PackageError;
 use crate::limits::ReadLimits;
 use crate::manifest::Manifest;
+use crate::systems::validate_systems;
 
 const ASSETS: &str = "assets/";
 
@@ -37,7 +38,8 @@ fn covers(prefix: &str, ns: &str) -> bool {
 }
 
 /// The manifest-against-module rules (section 3): no import from the mod's own namespace,
-/// and every imported namespace is a requested prefix or a dependency's namespace.
+/// every imported namespace is a requested prefix or a dependency's namespace, and explicit
+/// format 2 system declarations match the module's exports, signatures and provides.
 pub fn check_module(manifest: &Manifest, module: &efevm::Module) -> Result<(), PackageError> {
     let mut seen = HashSet::new();
     let mut undeclared: Vec<String> = Vec::new();
@@ -60,12 +62,16 @@ pub fn check_module(manifest: &Manifest, module: &efevm::Module) -> Result<(), P
             undeclared.push(ns.to_string());
         }
     }
-    if undeclared.is_empty() {
-        return Ok(());
+    if !undeclared.is_empty() {
+        undeclared.sort();
+        undeclared.dedup();
+        return Err(PackageError::UndeclaredImport { namespaces: undeclared });
     }
-    undeclared.sort();
-    undeclared.dedup();
-    Err(PackageError::UndeclaredImport { namespaces: undeclared })
+    let mut res = validate_systems(module, &manifest.systems);
+    if let Err(PackageError::Manifest(msg)) = &mut res {
+        *msg = format!("mod `{}`: {msg}", manifest.id);
+    }
+    res
 }
 
 impl Package {

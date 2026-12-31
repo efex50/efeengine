@@ -7,6 +7,7 @@ use efevm::api::json::{self, Value};
 
 use crate::error::PackageError;
 use crate::resolve::Dependency;
+use crate::systems::{MAX_SYSTEMS, Side, SystemDecl, SystemKind, validate_systems_decl};
 use crate::version::{Version, VersionReq};
 
 /// One named flag in [`ShaderPermissions`].
@@ -151,6 +152,9 @@ pub struct Manifest {
     /// Free-form package metadata (`"meta"` in `manifest.json`, `[meta]` in `mod.toml`).
     /// Must be a JSON object within [`MAX_META_BYTES`] and [`MAX_META_DEPTH`].
     pub meta: Option<Value>,
+    /// Explicit system exports (`"systems"` in format version 2 `manifest.json`).
+    /// Empty for format version 1 packages.
+    pub systems: Vec<SystemDecl>,
 }
 
 const MAX_DEPS: usize = 64;
@@ -221,7 +225,15 @@ impl Manifest {
             dependencies: Vec::new(),
             permissions: Permissions::default(),
             meta: None,
+            systems: Vec::new(),
         }
+    }
+
+    /// The package manifest format version written by [`Manifest::to_json`].
+    ///
+    /// Returns `1` when [`Manifest::systems`] is empty, and `2` when explicit systems are declared.
+    pub fn format_version(&self) -> u32 {
+        if self.systems.is_empty() { 1 } else { 2 }
     }
 
     /// The display name: `name`, or the id.
@@ -306,11 +318,13 @@ impl Manifest {
         {
             return err(format!("permissions.memory_pages: {m} is not in 1..={MAX_PAGES}"));
         }
+        validate_systems_decl(&self.systems)?;
         Ok(())
     }
 
-    /// Parses and validates a `manifest.json`. Unknown keys are ignored, except inside
-    /// `permissions.shader` where stage keys are strict.
+    /// Parses and validates a `manifest.json` (format version 1 or 2). Unknown top-level keys are
+    /// ignored, except reserved keys (`systems` in format 1, `native` in formats 1 and 2); keys
+    /// inside `permissions.shader` and `systems[]` are strict.
     pub fn from_json(text: &str) -> Result<Self, PackageError> {
         let root = json::parse(text).map_err(|e| PackageError::Manifest(format!("not valid JSON: {e}")))?;
         if root.entries().is_none() {
@@ -324,13 +338,23 @@ impl Manifest {
                 None => return err("format: must be a string"),
             },
         }
-        match root.get("format_version") {
+        let format_version = match root.get("format_version") {
             None => return err("format_version: required"),
             Some(v) => match v.as_u64() {
-                Some(1) => {}
-                Some(n) => return err(format!("format_version: {n} is not supported (only 1)")),
+                Some(1) => 1u32,
+                Some(2) => 2u32,
+                Some(3) => return err("format_version: 3 (native providers) is reserved and not supported yet"),
+                Some(n) => return err(format!("format_version: {n} is not supported (expected 1 or 2)")),
                 None => return err("format_version: must be an integer"),
             },
+        };
+        if format_version == 1 && root.get("systems").is_some() {
+            return err("systems: reserved field is not allowed in format_version 1 (use format_version 2)");
+        }
+        if root.get("native").is_some() {
+            return err(format!(
+                "native: reserved field is not allowed in format_version {format_version} (reserved for format_version 3)"
+            ));
         }
         let id = req_str(&root, "id")?;
         let vs = req_str(&root, "version")?;
@@ -405,17 +429,26 @@ impl Manifest {
                 m.permissions.shader = parse_shader_permissions(s)?;
             }
         }
+        if format_version == 2 {
+            match root.get("systems") {
+                None => return err("systems: required for format_version 2"),
+                Some(v) => m.systems = parse_systems(v)?,
+            }
+            if m.systems.is_empty() {
+                return err("systems: format_version 2 requires at least one system declaration");
+            }
+        }
         m.meta = root.get("meta").cloned();
         m.validate()?;
         Ok(m)
     }
 
-    /// The canonical `manifest.json` text of section 3.
+    /// The canonical `manifest.json` text of section 3 (format version 1, or 2 when `systems` is non-empty).
     pub fn to_json(&self) -> String {
         let mut fields: Vec<String> = Vec::new();
         let mut kv = |k: &str, v: String| fields.push(format!("  {}: {v}", quote(k)));
         kv("format", quote("efmod"));
-        kv("format_version", "1".into());
+        kv("format_version", self.format_version().to_string());
         kv("id", quote(&self.id));
         kv("version", quote(&self.version.to_string()));
         if let Some(n) = &self.name {
@@ -472,11 +505,67 @@ impl Manifest {
         if !pf.is_empty() {
             kv("permissions", format!("{{\n{}\n  }}", pf.join(",\n")));
         }
+        if !self.systems.is_empty() {
+            let mut s = String::from("[\n");
+            for (i, sys) in self.systems.iter().enumerate() {
+                s.push_str(&format!(
+                    "    {{ \"export\": {}, \"kind\": {}, \"side\": {} }}{}\n",
+                    quote(&sys.export),
+                    quote(sys.kind.as_str()),
+                    quote(sys.side.as_str()),
+                    if i.saturating_add(1) < self.systems.len() { "," } else { "" }
+                ));
+            }
+            s.push_str("  ]");
+            kv("systems", s);
+        }
         if let Some(meta) = &self.meta {
             kv("meta", canonical(meta));
         }
         format!("{{\n{}\n}}\n", fields.join(",\n"))
     }
+}
+
+fn req_item_str(obj: &Value, path: &str, key: &str) -> Result<String, PackageError> {
+    match obj.get(key) {
+        None => err(format!("{path}.{key}: required")),
+        Some(v) => match v.as_str() {
+            Some(s) => Ok(s.to_string()),
+            None => err(format!("{path}.{key}: must be a string")),
+        },
+    }
+}
+
+fn parse_systems(v: &Value) -> Result<Vec<SystemDecl>, PackageError> {
+    let Some(arr) = v.as_array() else {
+        return err("systems: must be an array");
+    };
+    if arr.len() > MAX_SYSTEMS {
+        return err(format!("systems: {} entries (at most {MAX_SYSTEMS})", arr.len()));
+    }
+    let mut out = Vec::with_capacity(arr.len());
+    for (i, item) in arr.iter().enumerate() {
+        let path = format!("systems[{i}]");
+        let Some(entries) = item.entries() else {
+            return err(format!("{path}: must be an object"));
+        };
+        for (k, _) in entries {
+            if !matches!(k.as_str(), "export" | "kind" | "side") {
+                return err(format!("{path}: unknown key {} (expected export, kind, side)", show(k)));
+            }
+        }
+        let export = req_item_str(item, &path, "export")?;
+        let kind_s = req_item_str(item, &path, "kind")?;
+        let side_s = req_item_str(item, &path, "side")?;
+        let Some(kind) = SystemKind::parse(&kind_s) else {
+            return err(format!("{path}.kind: {} is not a system kind (expected `frame` or `entity`)", show(&kind_s)));
+        };
+        let Some(side) = Side::parse(&side_s) else {
+            return err(format!("{path}.side: {} is not a system side (expected `Server`, `Client` or `Hybrid`)", show(&side_s)));
+        };
+        out.push(SystemDecl { export, kind, side });
+    }
+    Ok(out)
 }
 
 fn parse_shader_permissions(v: &Value) -> Result<ShaderPermissions, PackageError> {
