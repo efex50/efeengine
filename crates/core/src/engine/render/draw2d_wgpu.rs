@@ -29,6 +29,10 @@ fn filter_index(f: Filter) -> usize {
 struct GpuTexture {
     /// Kept to own the GPU resource that the bind groups view.
     texture: wgpu::Texture,
+    /// Default view of `texture` (returned by [`GpuTextures::view`]).
+    view: wgpu::TextureView,
+    /// Incremented whenever the underlying GPU texture object is replaced.
+    generation: u64,
     /// Made by [`GpuTextures::upload`] from CPU pixels (not attached by a `GpuPrepare` hook).
     uploaded: bool,
     /// Bind group (texture + sampler) per [`Filter`].
@@ -40,6 +44,7 @@ pub struct GpuTextures {
     layout: wgpu::BindGroupLayout,
     samplers: [wgpu::Sampler; 2],
     map: HashMap<u32, GpuTexture>,
+    next_generation: u64,
 }
 
 impl GpuTextures {
@@ -76,7 +81,12 @@ impl GpuTextures {
                 ..Default::default()
             })
         };
-        let mut t = Self { layout, samplers: [sampler(wgpu::FilterMode::Nearest), sampler(wgpu::FilterMode::Linear)], map: HashMap::new() };
+        let mut t = Self {
+            layout,
+            samplers: [sampler(wgpu::FilterMode::Nearest), sampler(wgpu::FilterMode::Linear)],
+            map: HashMap::new(),
+            next_generation: 1,
+        };
         t.upload(gpu, 0, 1, 1, &[255, 255, 255, 255]);
         t
     }
@@ -151,7 +161,9 @@ impl GpuTextures {
             })
         };
         let binds = [bind(&self.samplers[0]), bind(&self.samplers[1])];
-        self.map.insert(id, GpuTexture { texture, uploaded, binds });
+        let generation = self.next_generation;
+        self.next_generation = self.next_generation.wrapping_add(1).max(1);
+        self.map.insert(id, GpuTexture { texture, view, generation, uploaded, binds });
     }
 
     /// Mirror one frame's texture changes. (They are delivered once, so call this every frame.)
@@ -175,6 +187,19 @@ impl GpuTextures {
         self.map.contains_key(&id)
     }
 
+    /// A cloned view of texture `id`, if it exists in the table.
+    pub fn view(&self, id: u32) -> Option<wgpu::TextureView> {
+        self.map.get(&id).map(|t| t.view.clone())
+    }
+
+    /// Generation of texture `id`, or `0` if absent.
+    ///
+    /// Changes whenever the underlying GPU texture object is replaced via upload or attach;
+    /// in-place patches leave it unchanged.
+    pub fn generation(&self, id: u32) -> u64 {
+        self.map.get(&id).map_or(0, |t| t.generation)
+    }
+
     /// The bind group to draw `id` with `filter`; unknown ids give the white texture.
     pub(crate) fn bind(&self, id: u32, filter: Filter) -> &wgpu::BindGroup {
         let t = self.map.get(&id).unwrap_or_else(|| &self.map[&0]);
@@ -195,13 +220,13 @@ struct ViewUniform {
     _pad: u32,
 }
 
-const BLENDS: [Blend; 4] = [Blend::None, Blend::Alpha, Blend::Add, Blend::Premultiplied];
+pub(crate) const BLENDS: [Blend; 4] = [Blend::None, Blend::Alpha, Blend::Add, Blend::Premultiplied];
 
-fn blend_index(b: Blend) -> usize {
+pub(crate) fn blend_index(b: Blend) -> usize {
     BLENDS.iter().position(|x| *x == b).expect("known blend")
 }
 
-fn blend_state(b: Blend) -> Option<wgpu::BlendState> {
+pub(crate) fn blend_state(b: Blend) -> Option<wgpu::BlendState> {
     use wgpu::{BlendComponent as C, BlendFactor as F, BlendOperation::Add};
     let c = |s, d| C { src_factor: s, dst_factor: d, operation: Add };
     match b {

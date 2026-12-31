@@ -253,6 +253,7 @@ fn ortho_frame(size: (u32, u32), center: Vec2, clear_color: [f32; 4], sprites: V
         }),
         ignored_cameras: 0,
         sprites,
+        quads: Default::default(),
         draw: Default::default(),
     }
 }

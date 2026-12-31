@@ -32,6 +32,8 @@ use sdl3::sys::surface::{SDL_CreateSurface, SDL_DestroySurface, SDL_SCALEMODE_LI
 
 use super::draw2d::{Blend, Draw2D, Filter, RectI, Vertex2D};
 use super::frame::{Frame2D, SpriteInstance};
+use super::layers::{LayerStep, layer_steps};
+use super::quads::Quad2D;
 use super::textures::{TextureChanges, TexturePatch, YuvImage};
 use crate::engine::components::TextureHandle;
 
@@ -82,6 +84,9 @@ pub struct SdlDraw2D {
     renderer: *mut SDL_Renderer,
     /// Owned surface of an offscreen (software) renderer, else null.
     surface: *mut SDL_Surface,
+    /// 1x1 white fallback texture for untextured `Blend::Add` draws (SDL's software renderer
+    /// ignores `SDL_BLENDMODE_ADD` when `SDL_RenderGeometry` receives a NULL texture).
+    white_tex: *mut SDL_Texture,
     textures: HashMap<u32, SdlTexture>,
     blend: Blend,
     filter: Filter,
@@ -143,9 +148,25 @@ impl SdlDraw2D {
             let p = SDL_GetRendererName(renderer);
             if p.is_null() { "unknown".to_string() } else { CStr::from_ptr(p).to_string_lossy().into_owned() }
         };
+        // SAFETY: valid renderer; pixel buffer is 4 bytes matching 1x1 RGBA32 and pitch 4.
+        let white_tex = unsafe {
+            let t = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, 1, 1);
+            if t.is_null() {
+                null_mut()
+            } else {
+                let white: [u8; 4] = [255, 255, 255, 255];
+                if SDL_UpdateTexture(t, null(), white.as_ptr().cast::<c_void>(), 4) {
+                    t
+                } else {
+                    SDL_DestroyTexture(t);
+                    null_mut()
+                }
+            }
+        };
         Self {
             renderer,
             surface,
+            white_tex,
             textures: HashMap::new(),
             blend: Blend::Alpha,
             filter: Filter::Nearest,
@@ -369,8 +390,13 @@ impl Draw2D for SdlDraw2D {
         if self.clip_empty || indices.is_empty() || !indices.len().is_multiple_of(3) || indices.iter().any(|&i| i as usize >= verts.len()) {
             return;
         }
-        // Unknown handles draw as white (untextured), like the wgpu backend.
-        let tex = texture.and_then(|t| self.textures.get(&t.id)).map_or(null_mut(), |t| t.ptr);
+        // Unknown handles draw as white (untextured), like the wgpu backend. SDL's software
+        // renderer ignores `SDL_BLENDMODE_ADD` on NULL-texture geometry, so route those through
+        // the owned 1x1 white texture.
+        let mut tex = texture.and_then(|t| self.textures.get(&t.id)).map_or(null_mut(), |t| t.ptr);
+        if tex.is_null() && self.blend == Blend::Add && !self.white_tex.is_null() {
+            tex = self.white_tex;
+        }
         // SDL's software renderer multiplies untextured premultiplied rectangles by alpha a
         // second time: hand it straight alpha instead, which blends to the same pixels. (It also
         // ignores the mode for textured triangles that do not form a rectangle; no workaround.)
@@ -417,6 +443,9 @@ impl Drop for SdlDraw2D {
             for (_, t) in self.textures.drain() {
                 SDL_DestroyTexture(t.ptr);
             }
+            if !self.white_tex.is_null() {
+                SDL_DestroyTexture(self.white_tex);
+            }
             SDL_DestroyRenderer(self.renderer);
             if !self.surface.is_null() {
                 SDL_DestroySurface(self.surface);
@@ -439,19 +468,56 @@ impl SdlSpriteRenderer {
         Self { linear: false }
     }
 
-    /// Draw one frame (clear, sprites, debug draw). Does not present; textures must be synced.
+    /// Draw one frame (clear, sprites and quad batches merged by layer, debug draw). Does not
+    /// present; textures must be synced.
     pub fn render(&self, d: &mut SdlDraw2D, frame: &Frame2D) {
         let clear = frame.camera.as_ref().map_or([0.0, 0.0, 0.0, 1.0], |c| c.clear_color);
         d.begin_frame(encode_color(clear));
         let (w, h) = d.output_size();
         if let (Some(cam), true) = (&frame.camera, w > 0 && h > 0) {
-            d.set_filter(if self.linear { Filter::Linear } else { Filter::Nearest });
+            let default_filter = if self.linear { Filter::Linear } else { Filter::Nearest };
+            d.set_blend(Blend::Alpha);
+            d.set_filter(default_filter);
             let vp = cam.view_projection;
+            let viewport = (w as f32, h as f32);
             let mut quad = DrawList4::default();
-            for s in &frame.sprites {
-                quad.fill(s, &vp, (w as f32, h as f32), |id| d.contains(id));
-                d.triangles(quad.texture, &quad.verts, &[0, 1, 2, 0, 2, 3]);
+            let mut steps = Vec::new();
+            layer_steps(&frame.sprites, &frame.quads.batches, &[], &mut steps);
+            let mut qverts = Vec::new();
+            let mut qindices = Vec::new();
+            for step in steps {
+                match step {
+                    LayerStep::Sprites(range) => {
+                        for s in &frame.sprites[range] {
+                            quad.fill(s, &vp, viewport, |id| d.contains(id));
+                            d.triangles(quad.texture, &quad.verts, &[0, 1, 2, 0, 2, 3]);
+                        }
+                    }
+                    LayerStep::Quads(range) => {
+                        for b in &frame.quads.batches[range] {
+                            let (start, end) = (b.range.start as usize, b.range.end as usize);
+                            if start >= end || end > frame.quads.quads.len() {
+                                continue;
+                            }
+                            qverts.clear();
+                            qindices.clear();
+                            for q in &frame.quads.quads[start..end] {
+                                let base = qverts.len() as u32;
+                                push_quad_verts(q, &vp, viewport, &mut qverts);
+                                qindices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+                            }
+                            let texture = (b.style.texture.id != 0 && d.contains(b.style.texture.id)).then_some(b.style.texture);
+                            d.set_blend(b.style.blend);
+                            d.set_filter(b.style.filter.unwrap_or(default_filter));
+                            d.triangles(texture, &qverts, &qindices);
+                            d.set_blend(Blend::Alpha);
+                            d.set_filter(default_filter);
+                        }
+                    }
+                    LayerStep::Hook(_) => {}
+                }
             }
+            d.set_blend(Blend::Alpha);
         }
         d.set_filter(Filter::Nearest);
         frame.draw.replay(d);
@@ -563,6 +629,26 @@ impl DrawList4 {
     }
 }
 
+/// Append the four vertices of a [`Quad2D`] in top-left, top-right, bottom-right, bottom-left order.
+/// `uv_min` maps to `center - axis_x / 2 + axis_y / 2`.
+fn push_quad_verts(q: &Quad2D, vp: &[[f32; 4]; 4], viewport: (f32, f32), out: &mut Vec<Vertex2D>) {
+    let tint = encode_color(q.color);
+    const CORNERS: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    for c in CORNERS {
+        let dx = c[0] - 0.5;
+        let dy = 0.5 - c[1];
+        let world = [q.center[0] + dx * q.axis_x[0] + dy * q.axis_y[0], q.center[1] + dx * q.axis_x[1] + dy * q.axis_y[1], 0.0, 1.0];
+        let clip = mul_vec(vp, world);
+        let inv_w = if clip[3].abs() > f32::EPSILON { 1.0 / clip[3] } else { 1.0 };
+        let (ndc_x, ndc_y) = (clip[0] * inv_w, clip[1] * inv_w);
+        out.push(Vertex2D {
+            pos: [snap((ndc_x * 0.5 + 0.5) * viewport.0), snap((0.5 - ndc_y * 0.5) * viewport.1)],
+            uv: [q.uv_min[0] + (q.uv_max[0] - q.uv_min[0]) * c[0], q.uv_min[1] + (q.uv_max[1] - q.uv_min[1]) * c[1]],
+            color: tint,
+        });
+    }
+}
+
 /// Round to 1/256 pixel. Float noise puts a shared tile edge a hair beside a pixel boundary, and the
 /// SDL rasteriser then leaves one-pixel seams between neighbouring tiles; snapping makes edges that
 /// should coincide identical (and exact integers stay exact).
@@ -651,5 +737,20 @@ mod tests {
         let px = d.read_rgba8().expect("pixels");
         assert_eq!(&px[0..4], &[255, 0, 0, 255]);
         assert_eq!(&px[(7 * 4)..(7 * 4 + 4)], &[0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn quad_corners_follow_axes_and_uv_min_is_top_left() {
+        let vp = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
+        let q =
+            Quad2D { center: [0.0, 0.0], axis_x: [1.0, 0.0], axis_y: [0.0, 1.0], uv_min: [0.2, 0.3], uv_max: [0.8, 0.9], color: [1.0; 4] };
+        let mut verts = Vec::new();
+        push_quad_verts(&q, &vp, (100.0, 100.0), &mut verts);
+        // top-left (-x/2, +y/2) -> screen (25, 25), uv_min
+        assert_eq!(verts[0].pos, [25.0, 25.0]);
+        assert_eq!(verts[0].uv, [0.2, 0.3]);
+        // bottom-right (+x/2, -y/2) -> screen (75, 75), uv_max
+        assert_eq!(verts[2].pos, [75.0, 75.0]);
+        assert_eq!(verts[2].uv, [0.8, 0.9]);
     }
 }
