@@ -25,7 +25,8 @@ use crate::sim::{SimFn, SimStep};
 use crate::smoothing::Corrections;
 use crate::transport::{Channel, PeerId, Transport, TransportError, TransportEvent};
 
-/// The game writes its current input here; each fixed step samples it.
+/// The game writes its current input here; each fixed step samples it and then calls
+/// [`NetInput::clear_edges`].
 #[derive(Debug, Clone, Default)]
 pub struct LocalInput<I>(pub I);
 
@@ -659,10 +660,17 @@ impl<I: NetInput> ClientSession<I> {
             self.adjust -= self.adjust.signum();
             self.stats.tick_adjustments += 1;
         }
-        let raw = resources.get::<LocalInput<I>>().map(|i| i.0.clone()).unwrap_or_default();
-        // predict with exactly what the server will decode
-        let input = from_bytes::<I>(&to_bytes(&raw)).unwrap_or_default();
         for _ in 0..steps {
+            let raw = match resources.get_mut::<LocalInput<I>>() {
+                Some(local) => {
+                    let raw = local.0.clone();
+                    local.0.clear_edges();
+                    raw
+                }
+                None => I::default(),
+            };
+            // predict with exactly what the server will decode
+            let input = from_bytes::<I>(&to_bytes(&raw)).unwrap_or_default();
             self.tick = self.tick.wrapping_add(1);
             self.history.push(self.tick, input.clone());
             if let (Some(avatar), Some(simulate)) = (self.mirror.entity(self.avatar), &self.simulate) {

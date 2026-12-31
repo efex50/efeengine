@@ -282,3 +282,34 @@ fn teleport_3d_spawn_despawn_and_unpredicted_owner() {
     }
     assert!(!client.world().contains(cli_e));
 }
+
+/// A fixed or sleeping body costs nothing while it rests, but one the server moves without
+/// `teleport_body_3d` (a door, a lift that is parked) must still reach the clients.
+#[test]
+fn resting_bodies_moved_directly_are_still_captured() {
+    let net = SimNetwork::new(rough(0, 0, 0.0), 37);
+    let mut server = headless();
+    server.add_plugin(Physics3DPlugin::new()).unwrap();
+    server.add_plugin(MultiplayerPlugin::<DummyInput>::server(net.server(), Config::default())).unwrap();
+    server.add_plugin(NetPhysics3dPlugin::authoritative()).unwrap();
+    let door = server.world_mut().spawn((
+        Replicated,
+        NetworkBody,
+        NetworkPose3d::default(),
+        Transform3D::from_position(Vec3::new(10.0, 0.0, -2.0)),
+        RigidBody3D::fixed(),
+        Collider3D::cuboid(1.0, 1.0, 1.0),
+    ));
+    server.run_frames(10, DT);
+    let p0 = *server.world().get::<&NetworkPose3d>(door).unwrap();
+    assert_eq!(p0.position, [10.0, 0.0, -2.0]);
+    server
+        .resources_mut()
+        .get_mut::<Physics3D>()
+        .unwrap()
+        .set_body_position(door, Vec3::new(30.0, 4.0, 5.0), Quat::IDENTITY, false)
+        .unwrap();
+    server.run_frames(3, DT);
+    let pose = *server.world().get::<&NetworkPose3d>(door).unwrap();
+    assert_eq!(pose.position, [30.0, 4.0, 5.0]);
+}

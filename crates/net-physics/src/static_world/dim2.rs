@@ -18,6 +18,7 @@ use efeengine_physics2d::{
     RigidBodyType2D,
 };
 
+use super::{expand_key32, push_f32};
 use crate::config::{NetPhysicsError, canon_angle, canon_finite};
 
 /// One static collider entry used to build a [`StaticCollision2d`].
@@ -220,23 +221,7 @@ fn canonical_collider_key(col: &Collider2D, pos: Vec2, rot: f32, scale: Vec2) ->
     let mut buf = Vec::with_capacity(64);
     let entry = StaticCollider2d { id: 0, position: pos, rotation: rot, scale, collider: col.clone() };
     hash_collider(&mut buf, &entry, pos, rot, scale);
-    let h1 = fnv1a64(&buf);
-    buf.push(0xA5);
-    let h2 = fnv1a64(&buf);
-    buf.push(0x5A);
-    let h3 = fnv1a64(&buf);
-    buf.push(0x3C);
-    let h4 = fnv1a64(&buf);
-    let mut out = [0u8; 32];
-    out[0..8].copy_from_slice(&h1.to_le_bytes());
-    out[8..16].copy_from_slice(&h2.to_le_bytes());
-    out[16..24].copy_from_slice(&h3.to_le_bytes());
-    out[24..32].copy_from_slice(&h4.to_le_bytes());
-    out
-}
-
-fn push_f32(buf: &mut Vec<u8>, v: f32) {
-    buf.extend_from_slice(&canon_finite(v).to_le_bytes());
+    expand_key32(&mut buf)
 }
 
 fn hash_collider(buf: &mut Vec<u8>, entry: &StaticCollider2d, pos: Vec2, rot: f32, scale: Vec2) {

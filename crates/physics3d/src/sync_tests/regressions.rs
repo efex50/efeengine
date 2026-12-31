@@ -377,3 +377,77 @@ fn set_next_kinematic_position_survives_resync_and_flushes_on_type_change() {
     assert!(!p.body_records.get(&kv).unwrap().pending_kinematic_pose);
     e.resources_mut().insert(p);
 }
+
+#[test]
+fn insert_static_collider_supports_only_fixed_rotation_scale_and_validation() {
+    use crate::{CharacterController3D, Physics3DConfig, QueryFilter3D};
+
+    let mut scratch = efeengine_core::hecs::World::new();
+    let floor_e = scratch.spawn(());
+    let wall_e = scratch.spawn(());
+    let mut physics = Physics3D::new(Physics3DConfig::default());
+
+    assert!(
+        physics
+            .insert_static_collider(floor_e, &Collider3D::cuboid(1.0, 1.0, 1.0), vec3(f32::NAN, 0.0, 0.0), Quat::IDENTITY, Vec3::ONE)
+            .is_err()
+    );
+    assert!(
+        physics
+            .insert_static_collider(floor_e, &Collider3D::cuboid(1.0, 1.0, 1.0), Vec3::ZERO, Quat::from_xyzw(0.0, 0.0, 0.0, 0.0), Vec3::ONE)
+            .is_err()
+    );
+    assert!(
+        physics
+            .insert_static_collider(floor_e, &Collider3D::cuboid(1.0, 1.0, 1.0), Vec3::ZERO, Quat::IDENTITY, vec3(1.0, 0.0, 1.0))
+            .is_err()
+    );
+
+    physics.insert_static_collider(floor_e, &Collider3D::cuboid(10.0, 0.5, 10.0), vec3(0.0, -0.5, 0.0), Quat::IDENTITY, Vec3::ONE).unwrap();
+    let rot = Quat::from_rotation_x(30.0_f32.to_radians());
+    physics.insert_static_collider(wall_e, &Collider3D::cuboid(2.0, 0.5, 2.0), vec3(0.0, 0.5, -5.0), rot, vec3(1.0, 1.0, 2.0)).unwrap();
+
+    let ctrl = CharacterController3D::new(0.55, 0.35);
+    let filter = QueryFilter3D::new().only_fixed();
+    let res = physics
+        .move_character_pure(&ctrl, vec3(0.0, ctrl.total_height() * 0.5 + 0.01, 0.0), vec3(0.0, -0.2, 0.0), DT as f32, &filter)
+        .unwrap();
+    assert!(res.grounded);
+    assert!(res.position.y >= ctrl.total_height() * 0.5 - 0.01);
+
+    let hit = physics.cast_ray(vec3(0.0, 5.0, -5.0), Vec3::NEG_Y, 10.0, true, &filter).expect("rotated scaled static collider hit");
+    assert_eq!(hit.entity, wall_e);
+}
+
+#[test]
+fn character_is_sliding_down_slope_is_false_on_flat_floor_and_true_on_steep_slope() {
+    use crate::{CharacterController3D, Physics3DConfig, QueryFilter3D};
+
+    let mut scratch = efeengine_core::hecs::World::new();
+    let floor_e = scratch.spawn(());
+    let slope_e = scratch.spawn(());
+    let mut physics = Physics3D::new(Physics3DConfig::default());
+    physics.insert_static_collider(floor_e, &Collider3D::cuboid(10.0, 0.5, 10.0), vec3(0.0, -0.5, 0.0), Quat::IDENTITY, Vec3::ONE).unwrap();
+    let steep_rot = Quat::from_rotation_z(60.0_f32.to_radians());
+    physics.insert_static_collider(slope_e, &Collider3D::cuboid(3.0, 0.25, 2.0), vec3(2.0, 1.5, 0.0), steep_rot, Vec3::ONE).unwrap();
+
+    let ctrl = CharacterController3D::new(0.55, 0.35);
+    let filter = QueryFilter3D::new().only_fixed();
+    let flat = physics
+        .move_character_pure(&ctrl, vec3(-4.0, ctrl.total_height() * 0.5, 0.0), vec3(0.0, -0.003, -0.05), DT as f32, &filter)
+        .unwrap();
+    assert!(flat.grounded && !flat.is_sliding_down_slope, "flat floor falsely reported sliding: {flat:?}");
+
+    let mut pos = vec3(1.5, 3.0, 0.0);
+    let mut saw_steep_slide = false;
+    for _ in 0..30 {
+        let r = physics.move_character_pure(&ctrl, pos, vec3(0.0, -0.08, 0.0), DT as f32, &filter).unwrap();
+        pos = r.position;
+        if r.is_sliding_down_slope {
+            assert!(!r.grounded, "steep slope should not report grounded while sliding");
+            saw_steep_slide = true;
+            break;
+        }
+    }
+    assert!(saw_steep_slide, "expected sliding on 60-degree slope");
+}

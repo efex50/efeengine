@@ -182,6 +182,12 @@ impl GlobalTransform3D {
     pub fn position(&self) -> Vec3 {
         Vec3::from_array(self.translation)
     }
+
+    /// Move where the entity is presented, until the next propagation recomputes it. For
+    /// systems after `order::TRANSFORM`; `Transform3D` is not changed.
+    pub fn pre_transform(&mut self, by: Affine3A) {
+        *self = Self::from_affine(by * self.affine());
+    }
 }
 
 #[cfg(test)]
@@ -221,6 +227,13 @@ mod tests {
         assert_eq!((t.position, t.rotation, t.scale), ([0.0; 3], [0.0, 0.0, 0.0, 1.0], [1.0; 3]));
         assert_eq!(t.affine(), Affine3A::IDENTITY);
         assert_eq!(GlobalTransform3D::default().affine(), Affine3A::IDENTITY);
+    }
+
+    #[test]
+    fn global_pre_transform_shifts_world_pose() {
+        let mut g = GlobalTransform3D::from_affine(Affine3A::from_translation(Vec3::new(1.0, 2.0, 3.0)));
+        g.pre_transform(Affine3A::from_translation(Vec3::new(-0.5, 4.0, 1.5)));
+        assert!(g.position().abs_diff_eq(Vec3::new(0.5, 6.0, 4.5), 1e-6));
     }
 
     #[test]

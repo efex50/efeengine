@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="efeengine/1">
+  <PropertyGroup>
+    <Name>Physics Net</Name>
+    <Package>physics_net</Package>
+    <Example></Example>
+    <EngineVersion>1</EngineVersion>
+  </PropertyGroup>
+</Project>

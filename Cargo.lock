@@ -4457,6 +4457,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "physics_net"
+version = "0.1.0"
+dependencies = [
+ "efeengine-core",
+ "efeengine-multiplayer",
+ "efeengine-net-physics",
+ "efeengine-physics3d",
+ "efeengine-render3d",
+ "web-sys",
+]
+
+[[package]]
 name = "physics_playground"
 version = "0.1.0"
 dependencies = [
