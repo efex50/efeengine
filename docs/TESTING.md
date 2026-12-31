@@ -27,6 +27,29 @@ and checks the colours that reach the screen.
   (WebGL2). Firefox needs a display: start `Xvfb -displayfd N` yourself and set `DISPLAY` to the
   number it reports; `xvfb-run -a` may attach to a foreign X server.
 
+### Cross-platform 2D check (ROADMAP 4A.18)
+
+`COLOUR_CHECK_SCENE=xplat` (native) / `?scene=xplat&time=1.25` (web) switches `examples/colour_check`
+to a deterministic 2D scene covering sprite rotation, non-uniform scale, flip X/Y/XY, linear tint,
+overlapping straight-alpha transparency, scrambled layer sorting, batch switching, camera zoom and
+offset, and `Draw2D` nearest vs linear texture sampling, additive blending, and diagonal lines.
+
+- Native: `LIBGL_ALWAYS_SOFTWARE=1 cargo test -p colour_check --test xplat -- --nocapture` compares
+  offscreen Vulkan vs GL, checks fixed-time determinism and time sensitivity, verifies that a 2 px
+  sprite shift (`mutant=shift`) and a tint change (`mutant=colour`) both fail the tolerance, compares
+  linear vs nearest `SpriteRenderer`, runs a resize sequence including `0x0` and back plus scale
+  factors `1`, `1.5`, and `2`, and tests pause/resume and delta-time clamping.
+- Browser: `cd examples/colour_check/tests/web && node xplat.mjs [webgpu|webgl|firefox]` compares
+  Chromium (WebGPU, WebGL2) and Firefox (WebGL2; run via `scripts/with_xvfb.sh node xplat.mjs firefox`)
+  against native offscreen software captures (`COLOUR_REFERENCE=DIR` reuses pre-generated ones,
+  `COLOUR_NO_BUILD=1` reuses `dist/colour_check`), runs resize (`480x480`, `800x400`, `400x600`,
+  `513x377`, `0x0`, back to `640x480`) and DPR `1` / `1.5` / `2` checks, verifies mutant rejection,
+  and tests background-tab hiding with both live `rAF`, stalled `rAF` (`Stop`+`Start` in one frame),
+  and `data-pause-hidden="off"` (`MAX_DELTA` / `MAX_FIXED_STEPS` clamp).
+- Tolerance (shared by `tests/xplat.rs` and `tests/web/xplat.mjs`): per-channel sRGB limit `4`,
+  at most `0.02%` non-edge pixels above that limit (no matching 3x3 neighbour in the reference),
+  at most `1.0%` raw pixels above that limit, and mean channel error at most `1.0`.
+
 ## Fuzzing
 
 The deterministic fuzz tests inside the test suites run everywhere. The `cargo-fuzz` targets go

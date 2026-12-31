@@ -43,13 +43,18 @@ impl Engine {
         if self.lifecycle == Lifecycle::Terminated {
             return;
         }
-        let steps = if self.lifecycle == Lifecycle::Paused {
+        let was_paused = self.lifecycle == Lifecycle::Paused;
+        self.events.update_all();
+        // Drain control messages before advancing time so Stop+Start queued while the browser
+        // suspended rAF in a hidden tab track the gap instead of issuing a catch-up jump.
+        let saw_pause = self.drain_messages();
+        let steps = if was_paused || saw_pause || self.lifecycle == Lifecycle::Paused {
             self.state.time.track(now_secs);
+            self.state.time.clear_delta();
             0
         } else {
             self.state.time.advance(now_secs)
         };
-        self.events.update_all();
         // Poll first so input/resize events from this frame are handled this frame.
         self.state.input.begin_frame();
         self.event_buf.clear();
@@ -73,10 +78,6 @@ impl Engine {
         }
         self.state.gamepads.begin_frame();
         self.windows.poll_gamepads(&mut self.state.gamepads);
-        self.drain_messages();
-        if self.abort_if_killed() {
-            return;
-        }
 
         if first {
             self.run_stage(Stage::Startup);

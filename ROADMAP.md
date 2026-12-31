@@ -204,7 +204,7 @@ Goal: a 2D renderer first (4A), then 3D (4B). Each one renders, animates and res
 - [x] 4A.15 **[S] Tilemaps.** A grid of tiles drawn as batched sprites from one atlas. _Done when_ a 100×100 map pans with the camera in one draw call per layer. _Done as a demo in `coin_dash`: a 40x30 grid of tile sprites from one atlas on a low layer (one draw per texture run). No tilemap type or culling; the "100x100 map" check is not done._
 - [ ] 4A.16 **[S] 2D text.** Glyph rendering with `glyphon` or `fontdue` for in-world text. _Done when_ a string draws in the same place natively and in both browsers.
 - [x] 4A.17 **[S] 2D debug draw.** Lines and rects in world or screen space, drawn over the sprite pass. _Done when_ a bounding box can be drawn over a sprite.
-- [ ] 4A.18 **[S] Cross-platform check.** Native, Chrome and Firefox all show the identical scene. Window and canvas resize and browser zoom reconfigure without errors. Returning to a background tab doesn't cause a huge delta-time jump.
+- [x] 4A.18 **[S] Cross-platform check.** Native, Chrome and Firefox all show the identical scene. Window and canvas resize and browser zoom reconfigure without errors. Returning to a background tab doesn't cause a huge delta-time jump. _Done: `examples/colour_check/tests/web/xplat.mjs` and `tests/xplat.rs` compare one scene natively, in Chromium (WebGPU, WebGL2) and Firefox (WebGL2), at several sizes and device scale factors 1, 1.5 and 2, and test the return from a hidden tab. Software rasterizers only, not a real GPU._
 
 ### Phase 4B: 3D renderer (after 4A)
 

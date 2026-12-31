@@ -264,7 +264,7 @@ fn stop_pauses_stages_and_time_and_start_resumes() {
     assert_eq!(e.lifecycle(), Lifecycle::Running);
     assert_eq!(*log.borrow(), ["startup", "update", "update", "update"]);
 
-    // The frame that drains Stop already advanced time, but runs no stage.
+    // Messages drain before advancing time, so Stop freezes game time immediately and runs no stage.
     e.sender().send(Message::Stop).unwrap();
     e.run_frames(1, 0.016);
     let (frame, elapsed) = (e.time().frame(), e.time().elapsed());
@@ -298,4 +298,60 @@ fn kill_while_paused_shuts_down_once() {
     e.sender().send(Message::Start).unwrap();
     e.run_frames(3, 0.016);
     assert_eq!(*log.borrow(), ["startup", "update", "update", "shutdown"]);
+}
+
+#[test]
+fn stop_and_start_in_same_frame_skips_gap_delta() {
+    let mut e = engine();
+    let fixed_steps = Rc::new(RefCell::new(0u32));
+    let deltas = Rc::new(RefCell::new(Vec::<f64>::new()));
+    let fs_c = fixed_steps.clone();
+    let d_c = deltas.clone();
+    e.add_system(Stage::FixedUpdate, move |_: &mut Ctx<'_>| {
+        *fs_c.borrow_mut() += 1;
+    });
+    e.add_system(Stage::Update, move |cx: &mut Ctx<'_>| {
+        d_c.borrow_mut().push(cx.time.delta_f64());
+    });
+    // First three frames at 60 Hz.
+    e.frame(0.0);
+    e.frame(1.0 / 60.0);
+    e.frame(2.0 / 60.0);
+    let elapsed_before = e.time().elapsed();
+    let steps_before = *fixed_steps.borrow();
+    assert_eq!(steps_before, 2);
+
+    // Simulates a browser hiding the tab (Stop) and showing it again (Start) 5 s later with no rAF in between.
+    e.sender().send(Message::Stop).unwrap();
+    e.sender().send(Message::Start).unwrap();
+    e.frame(5.0 + 2.0 / 60.0);
+    assert_eq!(e.lifecycle(), Lifecycle::Running);
+    assert_eq!(e.time().delta_f64(), 0.0);
+    assert_eq!(deltas.borrow().last().copied(), Some(0.0));
+    assert_eq!(*fixed_steps.borrow(), steps_before, "resume frame must not run a fixed-update burst");
+    assert_eq!(e.time().elapsed(), elapsed_before);
+
+    // Next normal frame resumes from the new clock timestamp cleanly.
+    e.frame(5.0 + 3.0 / 60.0);
+    assert!((e.time().delta_f64() - 1.0 / 60.0).abs() < 1e-9);
+    assert_eq!(*fixed_steps.borrow(), steps_before + 1);
+}
+
+#[test]
+fn resume_after_hitch_clears_stale_delta() {
+    let mut e = engine();
+    e.frame(0.0);
+    e.frame(0.2); // pre-pause hitch frame
+    assert!((e.time().delta_f64() - 0.2).abs() < 1e-9);
+
+    e.sender().send(Message::Stop).unwrap();
+    e.frame(0.25);
+    assert!(e.is_paused());
+    let elapsed_at_pause = e.time().elapsed();
+
+    e.sender().send(Message::Start).unwrap();
+    e.frame(5.0);
+    assert_eq!(e.lifecycle(), Lifecycle::Running);
+    assert_eq!(e.time().delta_f64(), 0.0);
+    assert_eq!(e.time().elapsed(), elapsed_at_pause);
 }
