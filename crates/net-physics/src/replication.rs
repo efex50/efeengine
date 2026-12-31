@@ -12,13 +12,13 @@ use crate::config::{canon_angle, canon_finite, canon_quat, canon_vec3, lerp_angl
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NetworkBody;
 
-/// Marker identifying a kinematic character entity driven by `CharacterMotor2d` prediction and
-/// visual correction smoothing on the owning client.
+/// Marker identifying a kinematic character entity driven by `CharacterMotor2d` or
+/// `CharacterMotor3d` prediction and visual correction smoothing on the owning client.
 ///
-/// On the server, entities with this marker sync their motor position to `Transform`. On the
-/// client, attach this marker to the owning player's avatar to enable decaying correction offsets
-/// on `GlobalTransform` (other replicated entities carrying `CharacterMotor2d` still mirror their
-/// pose directly into `Transform`).
+/// On the server, entities with this marker sync their motor pose to `Transform` / `Transform3D`.
+/// On the client, attach this marker to the owning player's avatar to enable decaying correction
+/// offsets on `GlobalTransform` / `GlobalTransform3D` (other replicated entities carrying a motor
+/// still mirror their pose directly into `Transform` / `Transform3D`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PredictedCharacter;
 

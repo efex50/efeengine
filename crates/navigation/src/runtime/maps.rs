@@ -7,6 +7,7 @@ use crate::error::NavError;
 use crate::graph::mesh::{NavMesh, NavSnapshot};
 use crate::ids::{FIRST_GENERATION, FilterId, MapId};
 use crate::query::filter::NavFilter;
+use crate::runtime::changes::{PublishBatch, PublishDiscardReason, PublishOutcome, PublishTarget};
 use crate::units::NavMode;
 
 pub(crate) struct MapEntry {
@@ -14,6 +15,7 @@ pub(crate) struct MapEntry {
     pub(crate) scene_id: Option<u32>,
     pub(crate) mode: NavMode,
     pub(crate) revision: u64,
+    pub(crate) source_revision: u64,
     pub(crate) snapshot: NavSnapshot,
 }
 
@@ -26,6 +28,7 @@ struct MapSlot {
 #[allow(clippy::large_enum_variant)] // Stored inline in the pending queue without extra per-op boxing.
 pub(crate) enum PendingMapOp {
     Replace { map: MapId, mesh: NavMesh, expected_scene_id: Option<u32> },
+    Publish(PublishBatch),
     Remove { map: MapId },
     UnloadScene { scene_id: u32 },
 }
@@ -120,7 +123,8 @@ impl MapTable {
         if let Some(ref n) = owned_name {
             self.names.insert(n.clone(), id);
         }
-        self.slots[id.slot() as usize].entry = Some(MapEntry { name: owned_name, scene_id, mode, revision: 1, snapshot });
+        self.slots[id.slot() as usize].entry =
+            Some(MapEntry { name: owned_name, scene_id, mode, revision: 1, source_revision: 0, snapshot });
         self.live_count += 1;
         Ok(id)
     }
@@ -167,6 +171,67 @@ impl MapTable {
         let entry = self.get(id).ok_or(NavError::InvalidHandle)?;
         self.pending.push(PendingMapOp::Replace { map: id, mesh, expected_scene_id: entry.scene_id });
         Ok(())
+    }
+
+    pub(crate) fn queue_publish_batch(&mut self, batch: PublishBatch) {
+        if !batch.is_empty() {
+            self.pending.push(PendingMapOp::Publish(batch));
+        }
+    }
+
+    pub(crate) fn apply_publish_batch(&mut self, batch: PublishBatch) {
+        for op in batch.ops {
+            if op.receipt.as_ref().is_some_and(efeengine_platform::Completer::is_abandoned) {
+                continue;
+            }
+            let outcome = self.apply_publish_op(op.target, op.mesh, op.source_revision);
+            if let Some(receipt) = op.receipt {
+                receipt.complete(Ok(outcome));
+            }
+        }
+    }
+
+    fn apply_publish_op(&mut self, target: PublishTarget, mesh: NavMesh, source_revision: u64) -> PublishOutcome {
+        match target {
+            PublishTarget::UpsertByName { name, scene_id } => {
+                if let Some(existing) = self.names.get(&name).copied() {
+                    return self.replace_checked(existing, mesh, scene_id, source_revision);
+                }
+                let Ok(id) = self.insert_inner(Some(&name), mesh, scene_id) else {
+                    return PublishOutcome::Discarded { reason: PublishDiscardReason::Limit };
+                };
+                if let Some(entry) = self.get_mut(id) {
+                    entry.source_revision = source_revision;
+                }
+                PublishOutcome::Published { map: id, revision: 1 }
+            }
+            PublishTarget::ReplaceMap { map, expected_scene_id } => self.replace_checked(map, mesh, expected_scene_id, source_revision),
+        }
+    }
+
+    fn replace_checked(&mut self, map: MapId, mut mesh: NavMesh, expected_scene_id: Option<u32>, source_revision: u64) -> PublishOutcome {
+        let Some(entry) = self.get_mut(map) else {
+            return PublishOutcome::Discarded { reason: PublishDiscardReason::MapMissing };
+        };
+        if entry.scene_id != expected_scene_id {
+            return PublishOutcome::Discarded { reason: PublishDiscardReason::SceneMismatch };
+        }
+        if source_revision > 0 && source_revision < entry.source_revision {
+            return PublishOutcome::Discarded { reason: PublishDiscardReason::StaleRevision };
+        }
+        let Some(next_rev) = entry.revision.checked_add(1) else {
+            return PublishOutcome::Discarded { reason: PublishDiscardReason::Limit };
+        };
+        let mode = mesh.mode();
+        mesh.map_id = map;
+        mesh.revision = next_rev;
+        entry.mode = mode;
+        entry.revision = next_rev;
+        if source_revision > entry.source_revision {
+            entry.source_revision = source_revision;
+        }
+        entry.snapshot = NavSnapshot::new(Arc::new(mesh));
+        PublishOutcome::Published { map, revision: next_rev }
     }
 
     pub(crate) fn queue_remove(&mut self, id: MapId) -> Result<(), NavError> {

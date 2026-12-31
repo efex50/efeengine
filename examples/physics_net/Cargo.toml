@@ -1,0 +1,38 @@
+[package]
+name = "physics_net"
+version = "0.1.0"
+publish = false
+edition = "2024"
+default-run = "physics_net_client"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["client", "server"]
+# Window, input, and 3D rendering. System macros expand to `cfg(feature = ..)` in this crate.
+client = ["efeengine-core/client", "efeengine-multiplayer/client", "dep:efeengine-render3d"]
+server = ["efeengine-core/server", "efeengine-multiplayer/server"]
+
+[[bin]]
+name = "physics_net_server"
+required-features = ["server"]
+
+[[bin]]
+name = "physics_net_client"
+required-features = ["client"]
+
+[dependencies]
+efeengine-core = { path = "../../crates/core", default-features = false }
+efeengine-multiplayer = { path = "../../crates/multiplayer", default-features = false, features = ["websocket"] }
+efeengine-net-physics = { path = "../../crates/net-physics", features = ["dim3"] }
+efeengine-physics3d = { path = "../../crates/physics3d" }
+efeengine-render3d = { path = "../../crates/render3d", optional = true }
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+web-sys = { version = "0.3.107", features = ["Window", "Location", "UrlSearchParams"] }

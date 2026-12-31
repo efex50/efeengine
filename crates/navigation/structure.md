@@ -1,16 +1,19 @@
 # `efeengine-navigation`
 
 Opt-in, headless navigation crate providing quantized integer geometry, authored waypoint graphs
-and convex polygon meshes, bounded nearest-point lookup, incremental weighted A* search, funnel
+and convex polygon meshes, top-down 2D outline generation, cooperative/worker build jobs with
+transactional publication, bounded nearest-point lookup, incremental weighted A* search, funnel
 smoothing, the runtime `Navigation` scheduler plugin, debug line extraction, and an optional `nav`
-Büke scripting bridge (version 0.1: WP0, WP1, WP3, WP4, WP11 and WP13 of `docs/reports/2026-12-31-navigation.md`).
+Büke scripting bridge (WP0, WP1, WP3, WP4, WP7, WP8, WP11 and WP13 of
+`docs/reports/2026-12-31-navigation.md`).
 
-Depends on `efeengine-core` (`default-features = false`) and `thiserror`. Optional Cargo
-features: `scripts` (`src/scripting/` and `NavigationPlugin::with_scripts`), `draw2d` (bridge to
-`DebugDraw2D`, enables `efeengine-core/client`) and `draw3d` (bridge to `DebugLines3D`, adds
-`efeengine-render3d`). A server uses neither of the last two.
-`.efnav` assets, baking, physics/scene adapters, ECS agent following and dynamic obstacles belong to
-later packages.
+Depends on `efeengine-core` (`default-features = false`), `efeengine-platform`, `blake3`
+(`default-features = false, features = ["std"]`) and `thiserror`. Optional Cargo features: `scripts`
+(`src/scripting/` and `NavigationPlugin::with_scripts`), `draw2d` (bridge to `DebugDraw2D`, enables
+`efeengine-core/client`) and `draw3d` (bridge to `DebugLines3D`, adds `efeengine-render3d`). A server
+uses neither of the last two.
+`.efnav` assets (WP5), 3D baking (WP6), physics/scene adapters (WP9), platformer baking (WP10) and
+ECS agent following / dynamic obstacles (WP12) belong to later packages.
 
 ## Modules (acyclic DAG)
 
@@ -29,10 +32,26 @@ src/
 ├── graph/
 │   ├── mod.rs
 │   ├── region.rs       # `RegionKind`, `Region`, `ActionKind`, `LinkDirection`, `TransitionKind`, `PortalEdge`, `ActionRecord`, `Transition`, `TransitionSpec`, `LinkSpec`
-│   ├── spatial.rs      # Flat deterministic BVH (`SpatialIndex`, `BvhNode`)
+│   ├── spatial.rs      # Flat deterministic BVH (`SpatialIndex`, `BvhNode`, `LEAF_SIZE`, `from_raw`)
 │   ├── mesh.rs         # Immutable `NavMesh` and cloneable `NavSnapshot`
-│   ├── validate.rs     # `validate_mesh` structural, convexity, winding, reciprocal portal and BVH checks
+│   ├── validate.rs     # `validate_mesh` structural, convexity, winding, reciprocal portal and BVH (`validate_spatial`) checks
 │   └── builder.rs      # `NavGraphBuilder` (waypoints, polygons, surfaces, portals, `connect_shared_edges`, `add_link`, canonical build)
+├── bake/
+│   ├── mod.rs          # Re-exports for WP7 and WP8
+│   ├── types.rs        # `ALGORITHM_REVISION`, `BakeStage`, `BakeDiagnostic`, `BakeBudget`, `BakeStats`, `BakedMap`, `BakeProgress`, `BakeLimits`, `BakeConfig`, `TopDownBakeConfig`, `TopDownSettingsQ`, `RingKind`, `TopDownInputError`, `BakeError`, `BakeKernel`
+│   ├── input.rs        # `Polygon2`, `Zone2`, `TopDownProfile`, `TopDownInput`, `BakeInput`, `Aabb2Q`, `NormalizedRing`, `NormalizedPolygon`, `NormalizedZone`, `NormalizedLink`, `NormalizedTopDown`
+│   ├── tiles.rs        # Floor-division tile math (`div_floor_i32`, `div_floor_i64`, `TileCoord`) and iterative `SpatialBuildJob`
+│   ├── canonical.rs    # Domain-separated BLAKE3 chunked `InputHasher` and `encode_normalized_topdown` / `hash_normalized_topdown`
+│   ├── job_types.rs    # `BakeBackend`, `BakeJob`, `BakeTarget`, `BakeRequest`, `BakeSchedulerConfig`, `BuildStatus`
+│   ├── jobs.rs         # `NavBuilds` worker pool / cooperative fallback scheduler, cancellation, draining worker slot retention, stale revision discarding
+│   └── topdown/
+│       ├── mod.rs      # `TopDownJob` implementing `BakeKernel`
+│       ├── rings.rs    # Exact integer half-open `+X` ray-cast point-in-ring/polygon/zone tests, self-intersection & link normalization helpers
+│       ├── validate.rs # Steppable ring normalization, O(n log n) sweep self-intersection (incl. zero-area bow-ties), hole/walkable checks
+│       ├── clearance.rs # Exact `i128` whole-cell-to-segment clearance/pruning predicates and steppable `EdgeIndexBuildJob`
+│       ├── subdivide.rs # Adaptive floor-divided quadtree subdivision with `clearance_proven` fast path and zone overlays
+│       ├── mesh_check.rs # Per-region/per-transition incremental validation and BVH-accelerated 2D link snapping
+│       └── mesh.rs     # Deterministic greedy rectangle merge, O(n log n) sweep portal construction, link snapping and incremental `NavMesh` assembly
 ├── query/
 │   ├── mod.rs
 │   ├── filter.rs       # `NavFilter`, `AREA_COST_ONE_Q8`, area/capability/link checks
@@ -46,7 +65,8 @@ src/
 ├── runtime/
 │   ├── mod.rs
 │   ├── stats.rs        # `RequestKind`, `RequestStatus`, `PathValidity`, `NavStats`
-│   ├── maps.rs         # Generational `MapTable` (staged replace/remove/scene unload) and `FilterTable`
+│   ├── changes.rs      # `MapSourceKey`, `PublishDiscardReason`, `PublishOutcome`, `PublishTarget`, `PublishOp`, `PublishBatch`
+│   ├── maps.rs         # Generational `MapTable` (staged replace/publish batch/remove/scene unload, source revision checks) and `FilterTable`
 │   ├── requests.rs     # Lazy `ScratchPool`, `PathPool`, generational `RequestTable`, bounded owner tracking
 │   └── scheduler.rs    # `Navigation` resource, priority + urgent-reservation + owner-fair + aging fixed-tick scheduler
 ├── debug/
@@ -62,12 +82,14 @@ src/
 │   ├── maps.rs         # Mod-owned waypoint/polygon/surface/link authoring host functions
 │   ├── queries.rs      # Lookup, `nearest2/3`, `path2/3`, `status`, `reason`, `count`, `action_count`, `cost`, `point2/3`, `action2/3`, `valid`, `cancel`, `release`
 │   └── pump.rs         # Deterministic `(module_id, generation, local_seq)` pump, unload/reload cleanup, immutable read snapshot publishing
-└── plugin.rs           # `NavigationPlugin` registering `Navigation`, scene capture, publish/search and optional script systems
+└── plugin.rs           # `NavigationPlugin` registering `Navigation`, `NavBuilds`, scene capture, publish/search/build systems and optional script systems
 ```
 
 Imports flow strictly downward: `error` / `ids` → `units` → `config` → `geometry` → `graph` →
-`query` → `runtime` (`stats` → `maps` / `requests` → `scheduler`) → `debug` / `scripting` (`state` → `wire`
-→ `maps` / `queries` → `pump` → `mod`) → `plugin` → `lib`.
+`query` → `runtime` (`stats` → `changes` → `maps` / `requests` → `scheduler`) → `bake` (`types` →
+`input` → `tiles` / `canonical` → `topdown` (`rings` → `validate` → `clearance` → `subdivide` →
+`mesh_check` → `mesh` → `mod`) → `job_types` → `jobs` → `mod`) → `debug` / `scripting` (`state` →
+`wire` → `maps` / `queries` → `pump` → `mod`) → `plugin` → `lib`.
 
 ## Tests
 
@@ -84,5 +106,8 @@ tests/
 ├── scheduler.rs          # Idle/post-warmup zero-alloc, map replacement while running, scratch reclaim on failures, TTL, priorities, fairness, 100x determinism
 ├── plugin.rs             # Empty plugin, scene unload on 0-step frame, 30/60/144 Hz completion tick invariance
 ├── scripting.rs          # (`scripts`) All 3 modes, mod map/polygon/link authoring, cancel, wire-vec coexistence, docs/NAVIGATION.md Büke example
-└── scripting_limits.rs   # (`scripts`) PresetPolicy denial, cross-mod forgery, wrong dimension, quotas, retained-bytes stability, trap/reload/unload cleanup
+├── scripting_limits.rs   # (`scripts`) PresetPolicy denial, cross-mod forgery, wrong dimension, quotas, retained-bytes stability, trap/reload/unload cleanup
+├── jobs.rs               # WP8: `BakeJob` step budgets (measured), cancel at every step, mock 3D kernel, worker vs cooperative parity, draining worker slot retention, stale revision discarding, queue limit, hash tests
+├── publication.rs        # WP8: atomic batch publication between ticks, replace while searching, stale source revision discard, scene unload cancels queued publish, end-to-end plugin flow
+└── topdown.rs            # WP7: T01-T10 fixtures, degenerate inputs, nesting/overflow/limits, empty-after-erosion diagnostic, order/winding/rotation invariance, random & diagonal polygon oracle property tests
 ```

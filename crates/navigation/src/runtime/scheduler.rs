@@ -10,6 +10,7 @@ use crate::query::astar::{NavSearch, PathQuery, SearchProgress};
 use crate::query::filter::NavFilter;
 use crate::query::nearest::{NavLocation, NearestQuery, NearestSearch, nearest_point_stack};
 use crate::query::path::{NavPath, PathOutcome};
+use crate::runtime::changes::{PublishBatch, PublishOp};
 use crate::runtime::maps::{FilterTable, MapTable, PendingMapOp};
 use crate::runtime::requests::{InsertReject, PathPool, RequestJob, RequestTable, ScratchPool};
 use crate::runtime::stats::{NavStats, PathValidity, RequestKind, RequestStatus};
@@ -148,6 +149,23 @@ impl Navigation {
         self.maps.queue_replace(map, mesh)
     }
 
+    /// Stage a transactional publication op for the next [`publish_pending`](Self::publish_pending) boundary.
+    pub fn queue_publish(&mut self, op: PublishOp) {
+        let mut batch = PublishBatch::new();
+        batch.push(op);
+        self.maps.queue_publish_batch(batch);
+    }
+
+    /// Stage an atomic batch of publication ops applied together at the next publication boundary.
+    pub fn queue_publish_batch(&mut self, batch: PublishBatch) {
+        self.maps.queue_publish_batch(batch);
+    }
+
+    /// Return the last published source revision recorded on `map` (`0` for unversioned inserts).
+    pub fn map_source_revision(&self, map: MapId) -> Result<u64, NavError> {
+        Ok(self.maps.get(map).ok_or(NavError::InvalidHandle)?.source_revision)
+    }
+
     /// Stage removal of `map` for the next [`publish_pending`](Self::publish_pending) boundary.
     pub fn queue_remove_map(&mut self, map: MapId) -> Result<(), NavError> {
         self.maps.queue_remove(map)
@@ -202,6 +220,7 @@ impl Navigation {
                         let _ = self.maps.replace_immediate(map, mesh);
                     }
                 }
+                PendingMapOp::Publish(batch) => self.maps.apply_publish_batch(batch),
                 PendingMapOp::Remove { map } => {
                     if self.maps.remove_immediate(map).is_ok() {
                         self.stale_requests_for_map(map);

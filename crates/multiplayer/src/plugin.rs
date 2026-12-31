@@ -24,6 +24,7 @@ use crate::side::Role;
 use crate::sim::SimStep;
 use crate::smoothing::Smoothing;
 use crate::transport::Transport;
+use crate::transport::admission::PeerIdentities;
 
 /// `PreUpdate`: packets are read and applied.
 pub const NET_RECEIVE: i32 = order::INPUT + 10;
@@ -125,6 +126,7 @@ impl<I: NetInput> Plugin for MultiplayerPlugin<I> {
         engine.insert_resource(Replication::default());
         match self.role {
             Role::Server => {
+                engine.insert_resource(PeerIdentities::default());
                 engine.insert_resource(ServerSession::<I>::new(transport, self.config.clone()));
                 engine
                     .add_system(Stage::PreUpdate, |cx: &mut Ctx<'_>| {

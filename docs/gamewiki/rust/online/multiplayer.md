@@ -96,7 +96,7 @@ Call `Replication::set_interpolator::<T>(fn(T, T, f32) -> T)` after `replicate::
 
 ## Input and simulation
 
-- Client: write the resource `LocalInput<I>` each frame; every fixed step samples it.
+- Client: write the resource `LocalInput<I>` each frame; every fixed step samples it. A one-shot flag ("jump was pressed") is set with `|=` and cleared in `NetInput::clear_edges`, because a frame may run no fixed step or several.
 - `SimStep`: `world`, `resources`, `entity`, `input`, `dt`, `tick`, `replay`. The client re-runs ticks after a correction: keep state in predicted components or `predict_resource`, count time with `tick`, and do sounds and other side effects in `step.effect(|resources| ..)`.
 - Clients are untrusted: `set_input_validator` checks or clamps each input; returning `false` applies `I::default()`.
 - A predicted value with `smoothed()`: draw `ClientSession::presented::<T>(&engine)`; `Transform` is handled by the engine.
@@ -120,14 +120,15 @@ A tagged system that no `register_systems!` lists is a compile error. A dedicate
 
 | Type (in `transport`) | Server / client | Notes |
 |---|---|---|
-| `renet::RenetServerTransport::bind(cfg)` / `RenetClientTransport::connect(cfg)` | native | feature `renet` (optional; `renet` 2.0.1 + `renet_netcode` 2.0.1): encrypted, token-authenticated UDP using `Framing::Whole`; `local_connect_token` is for tests and trusted LAN only |
-| `mux::TransportMux` | native and browser | combines several server `Transport` listeners with fair round-robin polling, per-peer `Framing` delegation and monotonic non-colliding `PeerId`s |
+| `renet::RenetServerTransport::bind(cfg)` / `bind_with_admission(cfg, adm)` / `RenetClientTransport::connect(cfg)` | native | feature `renet` (optional; `renet` 2.0.1 + `renet_netcode` 2.0.1): encrypted, token-authenticated UDP using `Framing::Whole`; `local_connect_token` is for tests and trusted LAN only; `renet::issuer::issue_connect_token` embeds `EFAD` admission records |
+| `admission::{ws::AdmittedWebSocketServer, ws::AdmittedWebSocketClient}` | native (`ws://`) / native and browser (`ws://`, `wss://`) | feature `websocket`: wraps `WsListener` with explicit `allowed_origins` (`allow_missing_origin: false` by default), `EFTK` / `EFAR` one-use ticket admission stored hashed (`blake3` + constant-time equality), and bounded pending/rate/time limits |
+| `mux::TransportMux` | native and browser | combines several server `Transport` listeners with fair round-robin polling, per-peer `Framing` and `PeerIdentity` delegation, and monotonic non-colliding `PeerId`s |
 | `websocket::WebSocketServer::bind(addr, cfg)` / `WebSocketClient::connect(url)` | native (`ws://`) / native and browser (`ws://`, `wss://`) | feature `websocket` (enables `websocket-tls` natively via `rustls` + `ring` + `webpki-roots`); the only one for browsers; an `https` page needs a TLS proxy and `wss://`, which native clients also connect to (`WebSocketConfig::extra_root_certs` trusts extra CA certificates for self-hosted servers) |
 | `udp::UdpTransport::listen(addr, cfg)` / `connect(addr, cfg)` | native | loses packets, as expected |
 | `tcp::TcpServer::listen(addr)` / `TcpClient::connect(addr)` | native | everything reliable |
 | `simulated::SimNetwork` | tests | `Conditions { latency, jitter, loss, duplicate, reorder }`, virtual clock: call `advance` |
 
-`wss://` encrypts and authenticates the server (certificate and host name verification stay on). Plain `ws://`, UDP and TCP are neither encrypted nor authenticated: do not send secrets over them, and do not treat a `PeerId` as identity.
+`wss://` encrypts and authenticates the server (certificate and host name verification stay on). Plain `ws://`, UDP and TCP are neither encrypted nor authenticated: do not send secrets over them, and do not treat a `PeerId` as identity. With admission enabled, read verified accounts and room authorization from `PeerIdentities` (resource on server engines) or `PeerAuthenticator::identity(peer)`.
 
 ## Session state
 
@@ -139,6 +140,8 @@ For many or large worlds set `Config::budget` (snapshot bytes per client per tic
 
 One server process, several games: `rooms::RoomServer::new(transport, RoomsConfig, SceneCatalogue, factory)` and call `update(dt)` each tick. The factory builds one `Engine` per room, adding `spec.plugin::<I>()` and then the usual registrations. A client uses `rooms::RoomClient::install::<I>(engine, transport, config, catalogue)`, then `join(JoinTarget::Any { kind })` or `Create { kind, scene }` (`efeengine_multiplayer::protocol::JoinTarget`), and reads `take_events()`.
 
-A complete game: `examples/net_game`.
+A complete game: `examples/net_game`. For 3D multiplayer physics with `efeengine-net-physics`
+(authoritative dynamic boxes, predicted local `CharacterMotor3d`, interpolated others, teleport pad,
+and single-fire jump effects): `examples/physics_net`.
 
 Full signatures: [plugin](../../reference/rust/multiplayer/plugin.md), [client](../../reference/rust/multiplayer/client.md), [server](../../reference/rust/multiplayer/server.md), [input](../../reference/rust/multiplayer/input.md), [replication](../../reference/rust/multiplayer/replication.md), [sim](../../reference/rust/multiplayer/sim.md), [rooms](../../reference/rust/multiplayer/rooms.md), [transport](../../reference/rust/multiplayer/transport.md).

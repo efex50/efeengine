@@ -34,6 +34,14 @@ pub struct DemoState {
     pub scene: DemoScene,
     /// Map handles inserted into [`Navigation`], indexed by `DemoScene::index`.
     pub maps: [MapId; 5],
+    /// Secondary outline-generated `TopDown2D` map toggled with `M`.
+    pub topdown_baked_map: MapId,
+    /// When `true` and on [`DemoScene::TopDown2DRoom`], use the outline-generated map.
+    pub topdown_use_baked: bool,
+    /// Region count of the outline-generated `TopDown2D` map (shown in HUD).
+    pub topdown_baked_regions: usize,
+    /// Conservative clearance-loss upper bound of the outline-generated `TopDown2D` map.
+    pub topdown_baked_loss: f32,
     /// Weighted filter making area 1 cost 3× as much as area 0.
     pub filter: FilterId,
     /// Enabled debug draw layers.
@@ -76,7 +84,24 @@ pub struct DemoState {
 impl DemoState {
     /// Return the live [`MapId`] of the current scene.
     pub fn active_map(&self) -> MapId {
-        self.maps[self.scene.index()]
+        if self.scene == DemoScene::TopDown2DRoom && self.topdown_use_baked {
+            self.topdown_baked_map
+        } else {
+            self.maps[self.scene.index()]
+        }
+    }
+
+    /// Toggle the `TopDown2DRoom` scene between its authored mesh and outline-generated mesh (`M`).
+    pub fn toggle_topdown_source(&mut self, nav: &mut Navigation) {
+        self.topdown_use_baked = !self.topdown_use_baked;
+        if self.scene == DemoScene::TopDown2DRoom {
+            self.clear_burst(nav);
+            self.last_points = 0;
+            self.last_cost = 0;
+            self.last_length = 0.0;
+            self.last_actions = 0;
+            self.submit_primary(nav);
+        }
     }
 
     /// Submit a fresh highlighted path request for `(self.start, self.goal)` on `self.scene`.
@@ -229,8 +254,9 @@ pub fn weighted_filter() -> NavFilter {
     f
 }
 
-/// Construct a [`Navigation`] resource preloaded with all 5 authored demo maps.
-pub fn build_navigation(work_per_tick: u64) -> (Navigation, [MapId; 5], FilterId) {
+/// Construct a [`Navigation`] resource preloaded with all 5 authored demo maps plus the
+/// outline-generated top-down map.
+pub fn build_navigation(work_per_tick: u64) -> (Navigation, [MapId; 5], MapId, usize, f32, FilterId) {
     let cfg = NavConfig {
         work_per_tick: work_per_tick.max(1),
         concurrent_searches: 4,
@@ -241,8 +267,12 @@ pub fn build_navigation(work_per_tick: u64) -> (Navigation, [MapId; 5], FilterId
     };
     let mut nav = Navigation::new(cfg);
     let maps = DemoScene::ALL.map(|scene| nav.insert_map(scene.slug(), scene.build_mesh()).expect("insert demo map"));
+    let baked = crate::maps::build_room_with_hole_2d_baked();
+    let baked_regions = baked.mesh.region_count();
+    let baked_loss = baked.max_clearance_loss;
+    let baked_map = nav.insert_map("topdown2d_baked", baked.mesh).expect("insert baked topdown map");
     let filter = nav.register_filter("weighted", weighted_filter()).expect("register filter");
-    (nav, maps, filter)
+    (nav, maps, baked_map, baked_regions, baked_loss, filter)
 }
 
 /// Replace the active [`Navigation`] resource with a new `work_per_tick` budget and re-submit.
@@ -250,9 +280,12 @@ pub fn cycle_budget(cx: &mut Ctx<'_>) {
     let Some(state) = cx.resources.get_mut::<DemoState>() else { return };
     let next_idx = BUDGET_PRESETS.iter().position(|&b| b == state.work_per_tick).map_or(0, |i| (i + 1) % BUDGET_PRESETS.len());
     let next_budget = BUDGET_PRESETS[next_idx];
-    let (mut nav, maps, filter) = build_navigation(next_budget);
+    let (mut nav, maps, baked_map, baked_regions, baked_loss, filter) = build_navigation(next_budget);
     state.work_per_tick = next_budget;
     state.maps = maps;
+    state.topdown_baked_map = baked_map;
+    state.topdown_baked_regions = baked_regions;
+    state.topdown_baked_loss = baked_loss;
     state.filter = filter;
     state.active_request = None;
     state.burst_requests.clear();
@@ -260,9 +293,9 @@ pub fn cycle_budget(cx: &mut Ctx<'_>) {
     cx.resources.insert(nav);
 }
 
-/// Install the headless navigation runtime, all 5 authored maps and the `DemoState` update system.
+/// Install the headless navigation runtime, all 5 authored maps, the baked top-down map and `DemoState`.
 pub fn setup_headless(engine: &mut Engine, controls: &Controls) {
-    let (mut nav, maps, filter) = build_navigation(controls.work_per_tick);
+    let (mut nav, maps, baked_map, baked_regions, baked_loss, filter) = build_navigation(controls.work_per_tick);
     if !engine.has_plugin("efeengine-navigation") {
         let cfg = *nav.config();
         engine.add_plugin(NavigationPlugin::with_config(cfg)).expect("navigation plugin");
@@ -272,6 +305,10 @@ pub fn setup_headless(engine: &mut Engine, controls: &Controls) {
     let mut state = DemoState {
         scene,
         maps,
+        topdown_baked_map: baked_map,
+        topdown_use_baked: controls.baked,
+        topdown_baked_regions: baked_regions,
+        topdown_baked_loss: baked_loss,
         filter,
         layers: NavDebugLayers::ALL,
         work_per_tick: controls.work_per_tick.max(1),

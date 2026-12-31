@@ -1826,7 +1826,9 @@ dependencies = [
 name = "efeengine-navigation"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "efeengine-core",
+ "efeengine-platform",
  "efeengine-render3d",
  "thiserror 2.0.21",
 ]
@@ -3869,6 +3871,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "net_game_issuer"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "efeengine-multiplayer",
+ "efeengine-platform",
+ "serde",
+ "serde_json",
+ "tiny_http",
+]
+
+[[package]]
 name = "nohash-hasher"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4463,6 +4477,18 @@ version = "0.1.0"
 dependencies = [
  "efeengine-core",
  "efeengine-physics3d",
+]
+
+[[package]]
+name = "physics_net"
+version = "0.1.0"
+dependencies = [
+ "efeengine-core",
+ "efeengine-multiplayer",
+ "efeengine-net-physics",
+ "efeengine-physics3d",
+ "efeengine-render3d",
+ "web-sys",
 ]
 
 [[package]]

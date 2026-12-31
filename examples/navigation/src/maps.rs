@@ -6,7 +6,8 @@
 
 use efeengine_core::math::{Vec2, Vec3};
 use efeengine_navigation::{
-    ActionKind, AgentProfile, LinkDirection, LinkSpec, NavExtent, NavGraphBuilder, NavMesh, NavMode, NavPoint, Quantizer, TransitionSpec,
+    ActionKind, AgentProfile, BakeBudget, BakeConfig, BakeInput, BakeJob, BakeLimits, BakeProgress, BakedMap, LinkDirection, LinkSpec,
+    NavExtent, NavGraphBuilder, NavMesh, NavMode, NavPoint, Polygon2, Quantizer, TopDownBakeConfig, TopDownInput, TransitionSpec, Zone2,
 };
 
 /// Selectable scenes inside the navigation demo.
@@ -349,6 +350,42 @@ fn build_room_with_hole_2d() -> NavMesh {
     )
     .expect("door link");
     b.build().expect("valid 2d hole room")
+}
+
+/// Outline input matching [`build_room_with_hole_2d`] for WP7/WP8 generation in the demo.
+pub fn topdown_room_outline() -> TopDownInput {
+    let mut main_room = Polygon2::rect(-10.0, -10.0, 10.0, 10.0, 0, 1);
+    main_room.holes.push(vec![Vec2::new(-2.0, -2.0), Vec2::new(2.0, -2.0), Vec2::new(2.0, 2.0), Vec2::new(-2.0, 2.0)]);
+    let annex = Polygon2::rect(11.5, -4.0, 15.5, 4.0, 0, 2);
+    let mud_zone = Zone2::rect(2.0, -2.0, 10.0, 2.0, 1, 1, 10);
+    let door = LinkSpec {
+        from: NavPoint::Two(Vec2::new(10.0, 0.0)),
+        to: NavPoint::Two(Vec2::new(11.5, 0.0)),
+        direction: LinkDirection::Both,
+        kind: ActionKind::Door,
+        area: 0,
+        traversal_cost: 2_000,
+        required_capabilities: 0,
+        id: 10,
+        initial_velocity: None,
+        duration_ticks: 12,
+        user_tag: 10,
+        snap_extent: NavExtent::top_down(1.5),
+        enabled: true,
+    };
+    TopDownInput { walkable: vec![main_room, annex], obstacles: Vec::new(), zones: vec![mud_zone], links: vec![door] }
+}
+
+/// Generate the top-down 2D room from its polygon outline via [`BakeJob`] (radius `0.45`).
+pub fn build_room_with_hole_2d_baked() -> BakedMap {
+    let cfg = BakeConfig::top_down(0.45).with_top_down(TopDownBakeConfig::new(0.45).with_cell_sizes(0.25, 4.0));
+    let mut job = BakeJob::new(BakeInput::TopDown2D(topdown_room_outline()), cfg, BakeLimits::default()).expect("valid outline");
+    loop {
+        match job.step(BakeBudget::unlimited()).expect("outline bake succeeds") {
+            BakeProgress::Pending(_) => {}
+            BakeProgress::Complete(map) => return map,
+        }
+    }
 }
 
 /// Multi-tier `Platform2D` arena exercising every link category.

@@ -4,7 +4,7 @@ use crate::error::NavError;
 use crate::graph::region::Region;
 use crate::units::{AabbQ, NavMode};
 
-const LEAF_SIZE: usize = 4;
+pub(crate) const LEAF_SIZE: usize = 4;
 
 /// A single node in the flat [`SpatialIndex`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +45,11 @@ impl SpatialIndex {
         nodes.push(BvhNode { bounds: regions[0].bounds, left_or_start: 0, count: 0 });
         let max_depth = build_subtree_into(regions, mode, &mut order, 0, count, &mut nodes, 0, 1)?;
         Ok(Self { nodes: nodes.into_boxed_slice(), region_order: order.into_boxed_slice(), max_depth })
+    }
+
+    /// Construct a [`SpatialIndex`] from pre-built flat buffers (used by incremental bake jobs).
+    pub(crate) fn from_raw(nodes: Box<[BvhNode]>, region_order: Box<[u32]>, max_depth: usize) -> Self {
+        Self { nodes, region_order, max_depth }
     }
 
     /// Flat slice of BVH nodes (`0` is the root when non-empty).

@@ -208,7 +208,7 @@ pub fn validate_mesh(mesh: &NavMesh) -> Result<(), TopologyError> {
     Ok(())
 }
 
-fn validate_spatial(mesh: &NavMesh) -> Result<(), TopologyError> {
+pub(crate) fn validate_spatial(mesh: &NavMesh) -> Result<(), TopologyError> {
     let region_count = mesh.regions().len();
     let spatial = mesh.spatial();
     if region_count == 0 {

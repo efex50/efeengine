@@ -2,9 +2,7 @@
 //! an [`Engine`] that already has [`MultiplayerPlugin`](efeengine_multiplayer::MultiplayerPlugin).
 
 #[cfg(any(feature = "dim2", feature = "dim3"))]
-use crate::config::NetPhysicsConfig;
-#[cfg(feature = "dim3")]
-use crate::config::PhysicsNetMode;
+use crate::config::{NetPhysicsConfig, PhysicsNetMode};
 
 /// Registered name of the server 2D pose capture system (`FixedUpdate`, `order::PHYSICS + 10`).
 #[cfg(feature = "dim2")]
@@ -34,6 +32,21 @@ pub const CAPTURE_3D_SYSTEM: &str = "net_physics3d_capture";
 /// Registered name of the client 3D pose presentation system (`PostUpdate`, `order::TRANSFORM - 1`).
 #[cfg(feature = "dim3")]
 pub const PRESENT_3D_SYSTEM: &str = "net_physics3d_present";
+/// Registered name of the server 3D character-to-Transform3D sync system (`FixedUpdate`, `order::PHYSICS + 10`).
+#[cfg(feature = "dim3")]
+pub const CHAR_SERVER_SYNC_3D_SYSTEM: &str = "net_physics3d_char_server_sync";
+/// Registered name of the client pre-receive 3D character snapshot system (`PreUpdate`, `NET_RECEIVE - 1`).
+#[cfg(feature = "dim3")]
+pub const CHAR_PRE_RECEIVE_3D_SYSTEM: &str = "net_physics3d_char_pre_receive";
+/// Registered name of the client post-receive 3D character diff system (`FixedUpdate`, `NET_SIMULATE - 1`).
+#[cfg(feature = "dim3")]
+pub const CHAR_POST_RECEIVE_3D_SYSTEM: &str = "net_physics3d_char_post_receive";
+/// Registered name of the client 3D character Transform3D sync system (`PostUpdate`, `order::TRANSFORM - 1`).
+#[cfg(feature = "dim3")]
+pub const CHAR_SYNC_3D_SYSTEM: &str = "net_physics3d_char_sync";
+/// Registered name of the client 3D character offset apply system (`PostUpdate`, `order::TRANSFORM + 1`).
+#[cfg(feature = "dim3")]
+pub const CHAR_PRESENT_3D_SYSTEM: &str = "net_physics3d_char_present";
 
 /// `FixedUpdate` order for authoritative pose capture (after `order::PHYSICS`, before `NET_CAPTURE`).
 pub const CAPTURE_ORDER: i32 = efeengine_core::engine::order::PHYSICS + 10;
@@ -97,7 +110,6 @@ impl efeengine_core::engine::plugin::Plugin for NetPhysics2dPlugin {
         use efeengine_physics2d::Physics2D;
 
         use crate::authority::dim2::{CaptureState2d, capture_poses_2d_with_state};
-        use crate::config::PhysicsNetMode;
         use crate::motor::dim2::{CharacterMotor2d, interpolate_motor_2d};
         use crate::presentation::dim2::{CharacterPresenter2d, Warnings2d, present_poses_2d_with_warnings, sync_character_transforms_2d};
         use crate::replication::{NetworkPose2d, interpolate_pose_2d};
@@ -225,11 +237,15 @@ impl efeengine_core::engine::plugin::Plugin for NetPhysics2dPlugin {
 ///
 /// Add this **after** `MultiplayerPlugin` (order relative to `Physics3DPlugin` does not matter).
 /// Registers [`NetworkPose3d`](crate::NetworkPose3d) as `Replicate::INTERPOLATED` with
-/// [`interpolate_pose_3d`](crate::interpolate_pose_3d).
+/// [`interpolate_pose_3d`](crate::interpolate_pose_3d). When
+/// [`PhysicsNetMode::PredictLocalCharacter`](crate::PhysicsNetMode::PredictLocalCharacter) is
+/// selected, also registers [`CharacterMotor3d`](crate::motor::dim3::CharacterMotor3d) as
+/// `Replicate::PREDICTED.interpolated()` with
+/// [`interpolate_motor_3d`](crate::motor::dim3::interpolate_motor_3d) and installs
+/// [`CharacterPresenter3d`](crate::CharacterPresenter3d).
 ///
-/// Note: 3D kinematic character prediction (C3) is not implemented in this version; passing
-/// [`PhysicsNetMode::PredictLocalCharacter`](crate::PhysicsNetMode::PredictLocalCharacter) logs
-/// a warning and behaves as [`PhysicsNetMode::Authoritative`](crate::PhysicsNetMode::Authoritative).
+/// If no `MultiplayerPlugin` is installed (`Role` resource absent), logs a warning and installs
+/// no systems so games without multiplayer pay nothing.
 #[cfg(feature = "dim3")]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NetPhysics3dPlugin {
@@ -248,6 +264,11 @@ impl NetPhysics3dPlugin {
     pub fn authoritative() -> Self {
         Self::new(NetPhysicsConfig::authoritative())
     }
+
+    /// Authoritative replication plus local 3D static-world character prediction.
+    pub fn predict_local_character() -> Self {
+        Self::new(NetPhysicsConfig::predict_local_character())
+    }
 }
 
 #[cfg(feature = "dim3")]
@@ -262,16 +283,15 @@ impl efeengine_core::engine::plugin::Plugin for NetPhysics3dPlugin {
         use efeengine_physics3d::Physics3D;
 
         use crate::authority::dim3::{CaptureState3d, capture_poses_3d_with_state};
-        use crate::presentation::dim3::{Warnings3d, present_poses_3d_with_warnings};
+        use crate::motor::dim3::{CharacterMotor3d, interpolate_motor_3d};
+        use crate::presentation::dim3::{CharacterPresenter3d, Warnings3d, present_poses_3d_with_warnings, sync_character_transforms_3d};
         use crate::replication::{NetworkPose3d, interpolate_pose_3d};
+        use crate::static_world::dim3::StaticCollision3d;
 
         let Some(role) = engine.resources().get::<Role>().map(|r| *r) else {
             log::warn!("NetPhysics3dPlugin added without MultiplayerPlugin (no Role resource); skipping");
             return;
         };
-        if self.config.mode == PhysicsNetMode::PredictLocalCharacter {
-            log::warn!("NetPhysics3dPlugin: 3D character prediction is not implemented; running authoritative body replication only");
-        }
         if let Err(err) = engine.replicate::<NetworkPose3d>(Replicate::INTERPOLATED) {
             log::error!("NetPhysics3dPlugin failed to replicate NetworkPose3d: {err}");
             return;
@@ -281,6 +301,20 @@ impl efeengine_core::engine::plugin::Plugin for NetPhysics3dPlugin {
         {
             log::error!("NetPhysics3dPlugin failed to set NetworkPose3d interpolator: {err}");
             return;
+        }
+
+        let predict_char = self.config.mode == PhysicsNetMode::PredictLocalCharacter;
+        if predict_char {
+            if let Err(err) = engine.replicate::<CharacterMotor3d>(Replicate::PREDICTED.interpolated()) {
+                log::error!("NetPhysics3dPlugin failed to replicate CharacterMotor3d: {err}");
+                return;
+            }
+            if let Some(rep) = engine.resources_mut().get_mut::<Replication>()
+                && let Err(err) = rep.set_interpolator::<CharacterMotor3d>(interpolate_motor_3d)
+            {
+                log::error!("NetPhysics3dPlugin failed to set CharacterMotor3d interpolator: {err}");
+                return;
+            }
         }
 
         let config = self.config;
@@ -298,6 +332,15 @@ impl efeengine_core::engine::plugin::Plugin for NetPhysics3dPlugin {
                     })
                     .order(CAPTURE_ORDER)
                     .name(CAPTURE_3D_SYSTEM);
+                if predict_char {
+                    engine
+                        .add_system(Stage::FixedUpdate, |cx| {
+                            let mut warnings = Warnings3d::default();
+                            sync_character_transforms_3d(cx.world, &mut warnings, false);
+                        })
+                        .order(CAPTURE_ORDER)
+                        .name(CHAR_SERVER_SYNC_3D_SYSTEM);
+                }
             }
             Role::Client => {
                 engine.insert_resource(Warnings3d::default());
@@ -309,6 +352,55 @@ impl efeengine_core::engine::plugin::Plugin for NetPhysics3dPlugin {
                     })
                     .order(PRESENT_ORDER)
                     .name(PRESENT_3D_SYSTEM);
+                if predict_char {
+                    engine.insert_resource(CharacterPresenter3d::default());
+                    engine
+                        .add_system(Stage::PreUpdate, |cx| {
+                            let epoch = cx.resources.get::<StaticCollision3d>().as_deref().map(StaticCollision3d::geometry_epoch);
+                            let Some(mut presenter) = cx.resources.remove::<CharacterPresenter3d>() else { return };
+                            presenter.check_geometry_epoch(epoch);
+                            presenter.snapshot_before_receive(cx.world);
+                            cx.resources.insert(presenter);
+                        })
+                        .order(PRE_RECEIVE_ORDER)
+                        .name(CHAR_PRE_RECEIVE_3D_SYSTEM);
+                    engine
+                        .add_system(Stage::FixedUpdate, move |cx| {
+                            let epoch = cx.resources.get::<StaticCollision3d>().as_deref().map(StaticCollision3d::geometry_epoch);
+                            let Some(mut presenter) = cx.resources.remove::<CharacterPresenter3d>() else { return };
+                            presenter.check_geometry_epoch(epoch);
+                            presenter.diff_after_receive(cx.world, &config);
+                            cx.resources.insert(presenter);
+                        })
+                        .order(POST_RECEIVE_ORDER)
+                        .name(CHAR_POST_RECEIVE_3D_SYSTEM);
+                    engine
+                        .add_system(Stage::PostUpdate, move |cx| {
+                            // Covers 0-fixed-step frames so reconciliation diffs are still absorbed before presentation.
+                            let epoch = cx.resources.get::<StaticCollision3d>().as_deref().map(StaticCollision3d::geometry_epoch);
+                            if let Some(mut presenter) = cx.resources.remove::<CharacterPresenter3d>() {
+                                presenter.check_geometry_epoch(epoch);
+                                presenter.diff_after_receive(cx.world, &config);
+                                cx.resources.insert(presenter);
+                            }
+                            let Some(mut warnings) = cx.resources.remove::<Warnings3d>() else { return };
+                            sync_character_transforms_3d(cx.world, &mut warnings, true);
+                            cx.resources.insert(warnings);
+                        })
+                        .order(PRESENT_ORDER)
+                        .name(CHAR_SYNC_3D_SYSTEM);
+                    engine
+                        .add_system(Stage::PostUpdate, move |cx| {
+                            let dt = cx.time.delta();
+                            let epoch = cx.resources.get::<StaticCollision3d>().as_deref().map(StaticCollision3d::geometry_epoch);
+                            let Some(mut presenter) = cx.resources.remove::<CharacterPresenter3d>() else { return };
+                            presenter.check_geometry_epoch(epoch);
+                            presenter.decay_and_apply(cx.world, dt, &config);
+                            cx.resources.insert(presenter);
+                        })
+                        .order(CHARACTER_PRESENT_ORDER)
+                        .name(CHAR_PRESENT_3D_SYSTEM);
+                }
             }
         }
     }
