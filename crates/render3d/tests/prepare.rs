@@ -376,6 +376,68 @@ fn particle_emitter_is_deterministic_framerate_independent_and_hardens_hostile_v
 }
 
 #[test]
+fn particle_emitter_step_exact_bits() {
+    let mut em = ParticleEmitter::default();
+    em.max_particles = 32;
+    em.rate = 17.5;
+    em.lifetime = [0.4, 1.3];
+    em.speed = [1.5, 4.25];
+    em.spread_angle = 0.65;
+    em.gravity = [0.3, -9.81, -0.7];
+    em.size_start = 0.25;
+    em.size_end = 1.75;
+    em.color_start = [0.9, 0.4, 0.2, 1.0];
+    em.color_end = [0.1, 0.2, 0.8, 0.0];
+    em.world_space = true;
+    em.seed = 0x1234_5678_9abc_def0;
+
+    let xf1 = Mat4::from_rotation_translation(Quat::from_rotation_z(0.3), Vec3::new(2.0, -1.0, 0.5));
+    let xf2 = Mat4::from_rotation_translation(Quat::from_rotation_y(-0.4), Vec3::new(-1.5, 3.0, 2.5));
+    em.burst(3);
+    em.step(0.1, xf1);
+    em.step(0.0, xf2);
+    em.step(0.15, xf2);
+    em.burst(2);
+    em.step(0.07, xf1);
+    em.enabled = false;
+    em.burst(5);
+    em.step(0.12, xf2);
+
+    let mut snaps = Vec::new();
+    em.write_snapshots(&mut snaps, usize::MAX);
+    assert!(!snaps.is_empty());
+    let bits: Vec<[u32; 9]> = snaps
+        .iter()
+        .map(|s| {
+            [
+                s.pos[0].to_bits(),
+                s.pos[1].to_bits(),
+                s.pos[2].to_bits(),
+                s.size.to_bits(),
+                s.color[0].to_bits(),
+                s.color[1].to_bits(),
+                s.color[2].to_bits(),
+                s.color[3].to_bits(),
+                s.roll.to_bits(),
+            ]
+        })
+        .collect();
+    let expected: &[[u32; 9]] = &[
+        [0x3fdedbca, 0xbf61cf6b, 0x3eaaebe1, 0x3f8f54ee, 0x3edf4ad0, 0x3e916c4e, 0x3f0c43f2, 0x3ed71d84, 0x00000000],
+        [0x3fc79399, 0xbf75767c, 0x3f40fdf5, 0x3f6bff3d, 0x3f0aab13, 0x3e9eef23, 0x3eefff64, 0x3f0d55d8, 0x00000000],
+        [0x400226ce, 0xbf1f34d4, 0x3f643e23, 0x3f9e9544, 0x3ebec190, 0x3e8949fe, 0x3f18776a, 0x3eae71f4, 0x00000000],
+        [0x3fe892d2, 0xbf8ee0a7, 0x3f2ebe6d, 0x3fc2eabb, 0x3e627ce4, 0x3e6bd26c, 0x3f358896, 0x3e1b1c1c, 0x00000000],
+        [0xbfcca411, 0x405a9a07, 0x403b6e85, 0x3f37878a, 0x3f26a6a5, 0x3eacecec, 0x3ec60608, 0x3f30504e, 0x00000000],
+        [0xbf8bc3f3, 0x4058a48d, 0x400e1a06, 0x3f357be3, 0x3f27bded, 0x3ead7890, 0x3ec4631c, 0x3f31ad68, 0x00000000],
+        [0xbfcb52ed, 0x40539f6c, 0x40224222, 0x3f1d23b8, 0x3f34b9c0, 0x3eb3f67a, 0x3eb0e960, 0x3f41e830, 0x00000000],
+        [0x40041bdf, 0xbf591708, 0x3f083b82, 0x3f08d958, 0x3f3f8c15, 0x3eb95fa5, 0x3ea0ade0, 0x3f4f6f1b, 0x00000000],
+        [0x4004a332, 0xbf2471ed, 0x3f1c0bcb, 0x3eddbeff, 0x3f4d66ab, 0x3ec04cef, 0x3e8be600, 0x3f60c056, 0x00000000],
+        [0x3ffc0489, 0xbf4c4482, 0x3ea2538a, 0x3f47d2ef, 0x3f1df5e6, 0x3ea8948d, 0x3ed30f26, 0x3f257360, 0x00000000],
+    ];
+    assert_eq!(bits.as_slice(), expected);
+}
+
+#[test]
 fn particle_interleaving_and_decal_culling_and_batching() {
     use efeengine_render3d::contract::{ExtractedDecal, ExtractedEmitter, ParticleSnapshot, TransparentDraw};
 

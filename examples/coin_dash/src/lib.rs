@@ -23,6 +23,7 @@
 #![allow(dead_code)]
 
 use efeengine_core::prelude::*;
+use efeengine_particles::{ParticleEmitter2D, Particles2D, Particles2DPlugin};
 use efeengine_world_ui::{Anchor2D, Floating2D, Text2D};
 
 pub mod menu;
@@ -90,6 +91,12 @@ struct Player;
 struct Coin {
     base_y: f32,
     phase: f32,
+}
+
+/// Short-lived gold spark burst emitted when a coin is picked up.
+struct CoinBurst {
+    ttl: f32,
+    fired: bool,
 }
 
 /// An enemy moving back and forth along `axis` within `range` of `origin`.
@@ -281,6 +288,27 @@ fn collisions(ctx: &ParCtx<'_>) {
             Text2D { text: "Scored!".into(), size: 14.0, color: [1.0, 0.84, 0.2, 1.0], bold: true },
             Floating2D::new(40.0, 0.8),
         ));
+        ctx.commands().spawn((
+            Transform::from_position(at),
+            CoinBurst { ttl: 0.6, fired: false },
+            ParticleEmitter2D {
+                layer: LAYER_PLAYER + 1,
+                max_particles: 16,
+                rate: 0.0,
+                lifetime: Vec2::new(0.25, 0.5),
+                speed: Vec2::new(24.0, 72.0),
+                spread: std::f32::consts::PI,
+                gravity: Vec2::new(0.0, -110.0),
+                drag: 1.5,
+                size: Vec2::new(3.5, 1.0),
+                spin: Vec2::new(-5.0, 5.0),
+                color_start: [1.0, 0.85, 0.2, 1.0],
+                color_end: [1.0, 0.45, 0.05, 0.0],
+                additive: 1,
+                seed: game.score.wrapping_add(1),
+                ..ParticleEmitter2D::default()
+            },
+        ));
         game.score += 1;
         game.coins_left -= 1;
         global_info(&format!("[coin_dash] score {}", game.score));
@@ -312,6 +340,33 @@ fn collisions(ctx: &ParCtx<'_>) {
             t.position = START;
             v.linear = Vec2::ZERO;
         }
+    }
+}
+
+/// Fires each new coin pickup burst once and despawns it after its particles fade out.
+fn coin_bursts(ctx: &mut Ctx<'_>) {
+    let dt = ctx.time.delta();
+    let mut fire = Vec::new();
+    let mut expired = Vec::new();
+    for (e, burst) in &mut ctx.world.query::<(Entity, &mut CoinBurst)>() {
+        if !burst.fired {
+            burst.fired = true;
+            fire.push(e);
+        }
+        burst.ttl -= dt;
+        if burst.ttl <= 0.0 {
+            expired.push(e);
+        }
+    }
+    if !fire.is_empty()
+        && let Some(particles) = ctx.resources.get_mut::<Particles2D>()
+    {
+        for e in fire {
+            particles.burst(e, 14);
+        }
+    }
+    for e in expired {
+        let _ = ctx.world.despawn(e);
     }
 }
 
@@ -359,6 +414,7 @@ fn load_assets(engine: &mut Engine) -> Assets {
 
 /// Build the world and the systems. Also used by tests.
 pub fn setup(engine: &mut Engine) {
+    let _ = engine.add_plugin(Particles2DPlugin);
     let assets = load_assets(engine);
     let world = engine.world_mut();
     let camera =
@@ -419,6 +475,7 @@ pub fn setup(engine: &mut Engine) {
             collisions,
         )
         .run_if(menu::running);
+    engine.add_system(Stage::Update, coin_bursts);
     engine.add_system(Stage::Update, follow_camera);
     engine.add_system(Stage::Update, status);
 }

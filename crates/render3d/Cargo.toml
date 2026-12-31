@@ -16,6 +16,8 @@ shader-mods = ["shader-registry", "efeengine-shaders/mods"]
 
 [dependencies]
 efeengine-core = { path = "../core", default-features = false, features = ["client"] }
+# Shared deterministic RNG, spawn clock and range helpers (no efeengine-core dependency).
+efeengine-particles = { path = "../particles", default-features = false }
 # AssetStore and Key: models stream from the game's asset store (docs/PLATFORM.md)
 efeengine-platform = { path = "../platform" }
 efeengine-shaders = { path = "../shaders" }

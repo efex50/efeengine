@@ -39,6 +39,7 @@ How to write a game with efeengine in Rust. A game is an `Engine`, a world of en
 | `efeengine-ui` | `DebugMenuPlugin` | debug menu, log, console | after `UiPlugin` |
 | `efeengine-ui` | `EditorPlugin` | in-game editor | feature `editor`, after `UiPlugin` |
 | `efeengine-world-ui` | `WorldUiPlugin` | text and bars anchored in the world | |
+| `efeengine-particles` | `Particles2DPlugin` | 2D CPU particle emitters pushed via `Quads2D` | |
 | `efeengine-audio` | `AudioPlugin` | sound | |
 | `efeengine-video` | `VideoPlugin` | WebM video | after `AudioPlugin` when it requires audio |
 | `efeengine-render3d` | `Render3DPlugin` | 3D models, lights | |

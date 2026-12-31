@@ -22,6 +22,7 @@ notes! {
     BukeAudio = "buke/audio.md";
     BukeUi = "buke/ui.md";
     BukeVideo = "buke/video.md";
+    BukeParticles2d = "buke/particles2d.md";
     BukePhysics2d = "buke/physics2d.md";
     BukePhysics3d = "buke/physics3d.md";
     BukeShader = "buke/shader.md";
@@ -49,6 +50,7 @@ notes! {
     RustRenderSprites = "rust/render/sprites.md";
     RustRenderTextures = "rust/render/textures.md";
     RustRenderDraw2d = "rust/render/draw2d.md";
+    RustRenderParticles = "rust/render/particles.md";
     RustRenderRender3d = "rust/render/render3d.md";
     RustRenderShaders = "rust/render/shaders.md";
     RustRenderCustom = "rust/render/custom.md";
