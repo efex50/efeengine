@@ -4443,6 +4443,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "physics-bench"
+version = "0.1.0"
+dependencies = [
+ "efeengine-core",
+ "efeengine-net-physics",
+ "efeengine-physics2d",
+ "efeengine-physics3d",
+ "efeengine-platform",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "physics2d"
 version = "0.1.0"
 dependencies = [
