@@ -12,13 +12,15 @@ pub struct Controls {
     pub work_per_tick: u64,
     /// Automatically cycle presets and fire request bursts.
     pub autoplay: bool,
+    /// Start the top-down room with the map generated from its outline.
+    pub baked: bool,
     /// Use the engine-drawn fallback UI (always available in this demo).
     pub fallback_ui: bool,
 }
 
 impl Default for Controls {
     fn default() -> Self {
-        Self { scene: DemoScene::Ground3DRoom, work_per_tick: 16, autoplay: false, fallback_ui: true }
+        Self { scene: DemoScene::Ground3DRoom, work_per_tick: 16, autoplay: false, baked: false, fallback_ui: true }
     }
 }
 
@@ -38,6 +40,9 @@ impl Controls {
         }
         if let Some(v) = get("autoplay") {
             c.autoplay = !v.is_empty() && v != "0";
+        }
+        if let Some(v) = get("map") {
+            c.baked = v == "generated";
         }
         if let Some(v) = get("ui") {
             c.fallback_ui = v != "iced";

@@ -44,6 +44,7 @@ mod warnings;
 mod world;
 mod world_contacts;
 mod world_forces;
+mod world_static;
 mod writeback;
 
 pub use character::{CharacterCollision3D, CharacterController3D, CharacterMoveResult};

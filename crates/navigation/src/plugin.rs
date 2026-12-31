@@ -4,6 +4,8 @@
 use efeengine_core::ecs::SceneUnloaded;
 use efeengine_core::prelude::{Engine, Plugin, Stage, order};
 
+use crate::bake::job_types::BakeSchedulerConfig;
+use crate::bake::jobs::NavBuilds;
 use crate::config::NavConfig;
 use crate::runtime::scheduler::Navigation;
 
@@ -13,6 +15,8 @@ pub const SCENE_SYSTEM: &str = "nav_scene_events";
 pub const PUBLISH_SYSTEM: &str = "nav_publish";
 /// Registered name of the `FixedUpdate` deterministic search scheduler system (`order::EARLY + 30`).
 pub const SEARCH_SYSTEM: &str = "nav_search";
+/// Registered name of the `Update` background/cooperative build-job system (`order::LATE`).
+pub const BUILD_JOBS_SYSTEM: &str = "nav_build_jobs";
 /// Registered name of the `PreUpdate` script command pump system (`order::INPUT + 30`).
 #[cfg(feature = "scripts")]
 pub const SCRIPT_PUMP_SYSTEM: &str = "nav_script_pump";
@@ -28,6 +32,8 @@ pub const SCRIPT_END_SYSTEM: &str = "nav_script_end";
 pub struct NavigationPlugin {
     /// Initial runtime configuration (capacities, budgets and retention policy).
     pub config: NavConfig,
+    /// Configuration for the asynchronous / cooperative [`NavBuilds`] scheduler.
+    pub build_config: BakeSchedulerConfig,
     /// Whether to register the `nav` Büke scripting namespace (requires feature `scripts`).
     #[cfg(feature = "scripts")]
     pub scripts: bool,
@@ -44,6 +50,7 @@ impl NavigationPlugin {
     pub fn new() -> Self {
         Self {
             config: NavConfig::default(),
+            build_config: BakeSchedulerConfig::default(),
             #[cfg(feature = "scripts")]
             scripts: false,
         }
@@ -53,9 +60,16 @@ impl NavigationPlugin {
     pub fn with_config(config: NavConfig) -> Self {
         Self {
             config,
+            build_config: BakeSchedulerConfig::default(),
             #[cfg(feature = "scripts")]
             scripts: false,
         }
+    }
+
+    /// Override the [`BakeSchedulerConfig`] used for [`NavBuilds`].
+    pub fn with_build_config(mut self, build_config: BakeSchedulerConfig) -> Self {
+        self.build_config = build_config;
+        self
     }
 
     /// Enable the `nav` Büke scripting namespace and script pump/snapshot systems.
@@ -73,6 +87,7 @@ impl Plugin for NavigationPlugin {
 
     fn build(&self, engine: &mut Engine) {
         engine.insert_resource(Navigation::new(self.config));
+        engine.insert_resource(NavBuilds::new(self.build_config));
 
         #[cfg(feature = "scripts")]
         let script_bridge = if self.scripts { crate::scripting::register(engine) } else { None };
@@ -82,10 +97,10 @@ impl Plugin for NavigationPlugin {
             .add_system(Stage::PreUpdate, |cx| {
                 let mut unloads: Vec<(u64, u32)> = Vec::new();
                 let mut max_seq = 0u64;
-                if let Some(nav) = cx.resources.get::<Navigation>()
-                    && nav.has_scene_maps()
-                {
-                    let last_seq = nav.last_scene_seq();
+                let track_scenes = cx.resources.get::<Navigation>().as_deref().is_some_and(Navigation::has_scene_maps)
+                    || cx.resources.get::<NavBuilds>().is_some_and(|b| !b.is_empty());
+                if track_scenes {
+                    let last_seq = cx.resources.get::<Navigation>().as_deref().map_or(0, Navigation::last_scene_seq);
                     for ev in cx.events::<SceneUnloaded>() {
                         if ev.seq > last_seq {
                             unloads.push((ev.seq, ev.id));
@@ -97,10 +112,17 @@ impl Plugin for NavigationPlugin {
                     nav.begin_frame();
                     if !unloads.is_empty() {
                         unloads.sort_by_key(|&(seq, _)| seq);
-                        for (_, scene_id) in unloads {
+                        for &(_, scene_id) in &unloads {
                             nav.queue_scene_unload(scene_id);
                         }
                         nav.advance_scene_seq(max_seq);
+                    }
+                }
+                if !unloads.is_empty()
+                    && let Some(builds) = cx.resources.get_mut::<NavBuilds>()
+                {
+                    for &(_, scene_id) in &unloads {
+                        builds.handle_scene_unloaded(scene_id);
                     }
                 }
             })
@@ -124,6 +146,21 @@ impl Plugin for NavigationPlugin {
             })
             .order(order::EARLY + 30)
             .name(SEARCH_SYSTEM);
+
+        engine
+            .add_system(Stage::Update, |cx| {
+                let Some(mut builds) = cx.resources.remove::<NavBuilds>() else {
+                    return;
+                };
+                if !builds.is_empty()
+                    && let Some(nav) = cx.resources.get_mut::<Navigation>()
+                {
+                    builds.advance(nav);
+                }
+                cx.resources.insert(builds);
+            })
+            .order(order::LATE)
+            .name(BUILD_JOBS_SYSTEM);
 
         #[cfg(feature = "scripts")]
         if let Some(scripts) = script_bridge {

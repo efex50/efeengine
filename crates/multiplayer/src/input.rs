@@ -10,6 +10,14 @@ pub trait NetInput: Clone + Default + PartialEq + Send + Sync + 'static {
     /// Decode; reject out-of-type values. Range and rate checks belong in the validator
     /// ([`NetAppExt::set_input_validator`](crate::NetAppExt::set_input_validator)).
     fn decode(r: &mut Reader<'_>) -> Result<Self, WireError>;
+
+    /// Clear what must act in one tick only, such as "jump was pressed". Called on
+    /// [`LocalInput`](crate::LocalInput) after a fixed step used it, and by the server before it
+    /// repeats the last input for a tick whose input did not arrive. Held buttons and axes stay.
+    ///
+    /// Frames and fixed steps do not match: a frame may run no step or several. So set such a flag
+    /// with `|=` when the button goes down and let this method clear it.
+    fn clear_edges(&mut self) {}
 }
 
 /// Context of the server-side input validator.
@@ -87,6 +95,8 @@ impl<I: NetInput> InputBuffer<I> {
                 self.missed += 1;
                 if self.missing > REPEAT_TICKS {
                     self.last = I::default();
+                } else {
+                    self.last.clear_edges();
                 }
                 None
             }
@@ -150,5 +160,30 @@ mod tests {
         assert_eq!(b.last, B(5));
         b.take(REPEAT_TICKS + 1);
         assert_eq!(b.last, B(0));
+    }
+
+    #[derive(Clone, Default, PartialEq, Debug)]
+    struct Edge {
+        held: u8,
+        pressed: u8,
+    }
+    impl NetInput for Edge {
+        fn encode(&self, w: &mut Writer) {
+            w.u8(self.held);
+            w.u8(self.pressed);
+        }
+        fn decode(r: &mut Reader<'_>) -> Result<Self, WireError> {
+            Ok(Self { held: r.u8()?, pressed: r.u8()? })
+        }
+        fn clear_edges(&mut self) {
+            self.pressed = 0;
+        }
+    }
+
+    #[test]
+    fn repeated_input_keeps_held_buttons_but_not_presses() {
+        let mut b = InputBuffer::<Edge> { last: Edge { held: 1, pressed: 1 }, ..Default::default() };
+        assert_eq!(b.take(1), None);
+        assert_eq!(b.last, Edge { held: 1, pressed: 0 });
     }
 }

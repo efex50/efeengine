@@ -45,8 +45,22 @@ fn panel_view(cx: &ViewCx) -> El<Msg> {
         .join(" ");
 
     let ds = state.debug_stats;
+    let title = if state.scene == crate::DemoScene::TopDown2DRoom {
+        if state.topdown_use_baked {
+            format!(
+                "{} · generated · {} regions · loss <= {:.2}",
+                state.scene.label(),
+                state.topdown_baked_regions,
+                state.topdown_baked_loss
+            )
+        } else {
+            format!("Navigation Demo — {}", state.scene.label())
+        }
+    } else {
+        format!("Navigation Demo — {}", state.scene.label())
+    };
     let card = column![
-        text(format!("Navigation Demo — {}", state.scene.label())).key("title").font_size(15.0).bold(true),
+        text(title).key("title").font_size(15.0).bold(true),
         text(format!("Work/tick: {work_last}/{} · Waiting: {queued} · Running: {running} · FPS: {:.0}", state.work_per_tick, state.fps))
             .key("sched")
             .font_size(12.0),
@@ -64,7 +78,7 @@ fn panel_view(cx: &ViewCx) -> El<Msg> {
         text(format!("Lines: {} emitted · {} omitted", ds.emitted, ds.omitted)).key("lines").font_size(12.0),
         text(layer_line).key("layers").font_size(11.0),
         text("1-5/Tab mode · LMB/Arrows goal · RMB or Shift+WASD start").class("muted").key("help1").font_size(11.0),
-        text("Space burst(8) · G preset · B budget · F1-F8 layers · F9 all").class("muted").key("help2").font_size(11.0),
+        text("Space burst(8) · G preset · B budget · M 2D src · F1-F8 layers · F9 all").class("muted").key("help2").font_size(11.0),
     ]
     .class("panel")
     .gap(2.0)

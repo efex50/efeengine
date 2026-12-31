@@ -24,21 +24,13 @@ use efeengine_multiplayer::protocol::fnv1a64;
 use efeengine_multiplayer::{NetInput, Reader, WireError, Writer};
 use efeengine_physics2d::{CharacterCollision2D, CharacterController2D, DEFAULT_LENGTH_UNIT, Physics2D};
 
+use super::{
+    INPUT_JUMP_HELD, INPUT_JUMP_PRESSED, INPUT_KNOWN_BITS, JumpParams, apply_gravity, begin_vertical_step, combine_geometry_digest,
+    finish_vertical_step, move_toward,
+};
+pub use super::{MOTOR_FLAG_CEILING_HIT, MOTOR_FLAG_JUMPED, MOTOR_FLAG_LANDED, MOTOR_FLAG_SLIDING};
 use crate::config::{NetPhysicsError, canon_finite};
 use crate::static_world::dim2::StaticCollision2d;
-
-/// Character is sliding down a slope steeper than `min_slope_slide_angle`.
-pub const MOTOR_FLAG_SLIDING: u32 = 1 << 0;
-/// Character hit a ceiling during this step (upward velocity was zeroed).
-pub const MOTOR_FLAG_CEILING_HIT: u32 = 1 << 1;
-/// A jump triggered during this step.
-pub const MOTOR_FLAG_JUMPED: u32 = 1 << 2;
-/// Character transitioned from airborne to grounded during this step.
-pub const MOTOR_FLAG_LANDED: u32 = 1 << 3;
-
-const INPUT_JUMP_HELD: u8 = 1 << 0;
-const INPUT_JUMP_PRESSED: u8 = 1 << 1;
-const INPUT_KNOWN_BITS: u8 = INPUT_JUMP_HELD | INPUT_JUMP_PRESSED;
 
 /// Replicated, replayable state of a 2D kinematic character motor (40 bytes, zero padding).
 ///
@@ -143,6 +135,10 @@ impl NetInput for CharacterInput2d {
         }
         Ok(Self { move_x: canon_finite(move_x), jump_held: bits & INPUT_JUMP_HELD != 0, jump_pressed: bits & INPUT_JUMP_PRESSED != 0 })
     }
+
+    fn clear_edges(&mut self) {
+        self.jump_pressed = false;
+    }
 }
 
 /// Shared movement and shape parameters for [`predict_character_2d`].
@@ -241,17 +237,7 @@ impl CharacterMotorConfig2d {
 /// Combined 32-byte compatibility digest covering static collision geometry and motor settings,
 /// ready to place in `efeengine_multiplayer::Config::content`.
 pub fn geometry_digest_2d(collision: &StaticCollision2d, config: &CharacterMotorConfig2d) -> [u8; 32] {
-    let ch = collision.content_hash();
-    let mh = config.content_hash();
-    let mut base = [0u8; 17];
-    base[0..8].copy_from_slice(&ch.to_le_bytes());
-    base[8..16].copy_from_slice(&mh.to_le_bytes());
-    let mut out = [0u8; 32];
-    for (i, chunk) in out.as_chunks_mut::<8>().0.iter_mut().enumerate() {
-        base[16] = i as u8;
-        chunk.copy_from_slice(&fnv1a64(&base).to_le_bytes());
-    }
-    out
+    combine_geometry_digest(collision.content_hash(), config.content_hash())
 }
 
 /// Detailed outcome of a single [`predict_character_2d`] step.
@@ -273,11 +259,6 @@ pub struct MotorResult2d {
     pub ceiling_hit: bool,
     /// Contacts recorded while sweeping against the static world.
     pub collisions: Vec<CharacterCollision2D>,
-}
-
-#[inline]
-fn move_toward(current: f32, target: f32, max_delta: f32) -> f32 {
-    if (target - current).abs() <= max_delta { target } else { current + (target - current).signum() * max_delta }
 }
 
 #[inline]
@@ -330,90 +311,68 @@ pub fn predict_character_2d(
     }
 
     let move_x = if input.move_x.is_finite() { input.move_x.clamp(-1.0, 1.0) } else { 0.0 };
-    let was_grounded = motor.grounded != 0;
+    let params = JumpParams {
+        gravity: config.gravity,
+        max_fall_speed: config.max_fall_speed,
+        jump_speed: config.jump_speed,
+        max_jumps: config.max_jumps,
+        coyote_ticks: config.coyote_ticks,
+        jump_buffer_ticks: config.jump_buffer_ticks,
+        jump_cut_multiplier: config.jump_cut_multiplier,
+    };
     let mut vel = motor.velocity_vec();
-    let mut coyote = if was_grounded { config.coyote_ticks } else { motor.coyote_ticks };
-    let mut jump_buffer = if input.jump_pressed { config.jump_buffer_ticks } else { motor.jump_buffer_ticks.saturating_sub(1) };
-    let want_jump = input.jump_pressed || motor.jump_buffer_ticks > 0;
-    let can_ground_jump = was_grounded || coyote > 0;
-    let can_air_jump = !can_ground_jump && motor.jumps_left > 0;
-    let max_air_jumps = config.max_jumps.saturating_sub(1);
-    let mut jumps_left = if was_grounded { max_air_jumps } else { motor.jumps_left };
-    let mut jumped = false;
-
-    if want_jump && config.max_jumps > 0 && (can_ground_jump || can_air_jump) {
-        vel.y = config.jump_speed;
-        coyote = 0;
-        jump_buffer = 0;
-        jumped = true;
-        jumps_left = if can_ground_jump { max_air_jumps } else { jumps_left.saturating_sub(1) };
-    } else if !jumped && !input.jump_held && vel.y > 0.0 && config.jump_cut_multiplier.is_finite() && config.jump_cut_multiplier < 1.0 {
-        let cap = (config.jump_speed * config.jump_cut_multiplier.max(0.0)).max(0.0);
-        if vel.y > cap {
-            vel.y = cap;
-        }
-    }
+    let mut state = begin_vertical_step(
+        vel.y,
+        motor.grounded,
+        motor.coyote_ticks,
+        motor.jump_buffer_ticks,
+        motor.jumps_left,
+        input.jump_held,
+        input.jump_pressed,
+        &params,
+    );
+    vel.y = state.vel_y;
 
     let target_vx = move_x * config.move_speed;
-    let accel = if was_grounded && !jumped { config.ground_accel } else { config.air_accel };
+    let accel = if state.was_grounded && !state.jumped { config.ground_accel } else { config.air_accel };
     vel.x = if !accel.is_finite() || accel <= 0.0 { target_vx } else { move_toward(vel.x, target_vx, accel * dt) };
 
-    vel.y += config.gravity * dt;
-    if config.max_fall_speed.is_finite() && config.max_fall_speed > 0.0 && vel.y < -config.max_fall_speed {
-        vel.y = -config.max_fall_speed;
-    }
+    apply_gravity(&mut vel.y, &params, dt);
+    state.vel_y = vel.y;
 
     let start_pos = motor.position_vec();
     let desired = vel * dt;
     let Ok(res) = collision.move_character(&config.controller, start_pos, desired, dt) else {
-        return MotorResult2d { position: start_pos, grounded: was_grounded, ..MotorResult2d::default() };
+        return MotorResult2d { position: start_pos, grounded: state.was_grounded, ..MotorResult2d::default() };
     };
 
-    let ceiling_hit = vel.y > 0.0 && res.collisions.iter().any(|c| c.normal.y < -0.5);
-    if ceiling_hit {
-        vel.y = 0.0;
-    }
-    if res.grounded && vel.y <= 0.0 {
-        vel.y = 0.0;
-    }
+    let hit_ceiling = res.collisions.iter().any(|c| c.normal.y < -0.5);
+    // Rapier 0.36.1 sets `is_sliding_down_slope = true` even on flat ground when moving horizontally.
+    let up = config.controller.up.normalize_or(Vec2::Y);
+    let walkable_limit = config.controller.max_slope_climb_angle.min(config.controller.min_slope_slide_angle);
+    let has_walkable = res.collisions.iter().any(|c| up.dot(c.normal) > 0.0 && up.angle_to(c.normal).abs() <= walkable_limit);
+    let has_steep =
+        res.collisions.iter().any(|c| up.dot(c.normal) > 0.05 && up.angle_to(c.normal).abs() > config.controller.min_slope_slide_angle);
+    let sliding = res.is_sliding_down_slope && !has_walkable && has_steep;
+    let (landed, ceiling_hit, flags) = finish_vertical_step(&mut state, res.grounded, sliding, hit_ceiling, &params);
+    vel.y = state.vel_y;
 
-    let landed = !was_grounded && res.grounded;
-    if res.grounded {
-        jumps_left = max_air_jumps;
-        coyote = config.coyote_ticks;
-    } else if !was_grounded && !jumped {
-        coyote = coyote.saturating_sub(1);
-    }
-
-    let mut flags = 0u32;
-    if res.is_sliding_down_slope {
-        flags |= MOTOR_FLAG_SLIDING;
-    }
-    if ceiling_hit {
-        flags |= MOTOR_FLAG_CEILING_HIT;
-    }
-    if jumped {
-        flags |= MOTOR_FLAG_JUMPED;
-    }
-    if landed {
-        flags |= MOTOR_FLAG_LANDED;
-    }
-
+    let walkable_grounded = res.grounded && !sliding;
     motor.position = [canon_finite(res.position.x), canon_finite(res.position.y)];
     motor.velocity = [canon_finite(vel.x), canon_finite(vel.y)];
-    motor.grounded = u32::from(res.grounded);
-    motor.jumps_left = jumps_left;
-    motor.coyote_ticks = coyote;
-    motor.jump_buffer_ticks = jump_buffer;
+    motor.grounded = u32::from(walkable_grounded);
+    motor.jumps_left = state.jumps_left;
+    motor.coyote_ticks = state.coyote;
+    motor.jump_buffer_ticks = state.jump_buffer;
     motor.flags = flags;
     motor.canonicalize();
 
     MotorResult2d {
         position: motor.position_vec(),
         translation: res.translation,
-        grounded: res.grounded,
-        is_sliding_down_slope: res.is_sliding_down_slope,
-        jumped,
+        grounded: walkable_grounded,
+        is_sliding_down_slope: sliding,
+        jumped: state.jumped,
         landed,
         ceiling_hit,
         collisions: res.collisions,

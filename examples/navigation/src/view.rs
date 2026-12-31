@@ -169,6 +169,7 @@ fn handle_input(cx: &mut Ctx<'_>) {
     let mut do_preset = false;
     let mut do_burst = false;
     let mut do_budget = false;
+    let mut do_toggle_source = false;
 
     for (key, scene) in [
         (KeyCode::Key1, DemoScene::Ground3DRoom),
@@ -202,6 +203,9 @@ fn handle_input(cx: &mut Ctx<'_>) {
     }
     if cx.input.just_pressed(KeyCode::B) {
         do_budget = true;
+    }
+    if cx.input.just_pressed(KeyCode::M) {
+        do_toggle_source = true;
     }
 
     let mut nudge = Vec2::ZERO;
@@ -262,6 +266,9 @@ fn handle_input(cx: &mut Ctx<'_>) {
         }
         if do_burst {
             state.submit_burst(nav, 8);
+        }
+        if do_toggle_source {
+            state.toggle_topdown_source(nav);
         }
         if nudge != Vec2::ZERO {
             let step = match state.scene {

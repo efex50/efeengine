@@ -23,7 +23,7 @@ src/
 ├── joint_components.rs # `Joint3D`, `JointKind3D`, `JointLimits3D`, `JointMotor3D`, `JointBroken3D`
 ├── shapes.rs         # Shape/scale validation (including heightfield scale overflow) and Rapier `SharedShape` construction
 ├── query.rs          # `QueryFilter3D`, `RayHit3D`, `ShapeCastHit3D`, `PointProjection3D`, query helpers (ignores raw non-ECS colliders)
-├── character.rs      # `CharacterController3D`, `CharacterMoveResult`, `CharacterCollision3D`, move/stair/headroom logic
+├── character.rs      # `CharacterController3D`, `CharacterMoveResult`, `CharacterCollision3D`, move/stair/headroom logic (filters Rapier 0.36.1's flat-ground `is_sliding_down_slope` false positive)
 ├── character_cast.rs # `CharacterCastDispatcher`: shape casts for the controller (`parry3d` `0.31.1` cast/contact workaround)
 ├── warnings.rs       # `WarnKind`, `PhysicsWarnings` (warn once per entity and kind, generation-stamped and pruned per sync)
 ├── records.rs        # `BodyRecord`, `ColliderRecord`, `ColliderPropsBits`, `ShapeIdentity`, `ColliderErrorCache`, `SyncScratch`, `EntityTable`
@@ -33,6 +33,7 @@ src/
 ├── world.rs          # `Physics3D` resource, `Physics3DConfig`, `teleported_bodies`, `quarantined_bodies`/`quarantined_colliders`, Rapier 0.36.1 quarantine workaround, raw Rapier accessors, query/character wrappers
 ├── world_contacts.rs # `impl Physics3D`: `last_impact_events`, `contacts(entity)`
 ├── world_forces.rs   # `impl Physics3D`: `apply_force`, `apply_torque`, `apply_force_at_point`, `apply_impulse_at_point`, `explosion`, `explosion_occluded`, level-triggered `ConstantForce3D` sync
+├── world_static.rs   # `impl Physics3D`: `insert_static_collider` (standalone fixed collider insertion for immutable query worlds)
 ├── sync_colliders.rs # Rapier collider builders/validators, root fast-path and parented collider reconciliation, Rapier 0.36.1 reshape workaround
 ├── sync_joints.rs    # Level-triggered `Joint3D` reconciliation, compound child resolution, in-place motor/limit updates, break checks, `JointBroken3D`
 ├── sync.rs           # Level-triggered ECS -> Rapier reconciliation (`Ticks<T>`, generation sweep, root fast path, reusable scratch, `Physics3D::sync`)
