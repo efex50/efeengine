@@ -390,6 +390,8 @@ fn mod_toml_parses_and_validates_shader_permissions() {
     assert!(e.contains("`fragment`") && e.contains("must be a boolean"), "{e}");
     let e = read_mod_toml(&format!("{TOML}[permissions.shader]\nloops = \"yes\"\n")).unwrap_err();
     assert!(e.contains("`loops`") && e.contains("must be a boolean"), "{e}");
+    let e = read_mod_toml(&format!("{TOML}[permissions.shader]\ntextures = \"yes\"\n")).unwrap_err();
+    assert!(e.contains("`textures`") && e.contains("must be a boolean"), "{e}");
 }
 
 #[test]
