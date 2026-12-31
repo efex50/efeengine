@@ -58,7 +58,7 @@ efeengine/
 │   ├── calc/                   calc: expression lexer/parser/printer/evaluator/simplifier (+ optional CLI), used by `efa`
 │   └── efepages/               efepages: standalone sparse paged byte memory
 │       └── page_size_macro/    build-time PAGE_SIZE constant for efepages
-├── examples/                   18 example games/demos: aot_demo, audio_demo, coin_dash*, custom_renderer, editor_demo, input_test, model_viewer, multi_window, net_game, ruin_blade, script_demo, server_demo, test_example, ui_demo, video_demo
+├── examples/                   example games/demos: aot_demo, audio_demo, coin_dash*, colour_check, custom_renderer, editor_demo, input_test, model_viewer, multi_window, net_game, own_ui, ruin_blade, script_demo, server_demo, test_example, ui_demo, video_demo
 ├── buke/                       Büke language spec (buke_lang_en.md / buke_lang_tr.md)
 ├── docs/                       design notes and specs (rendering, threading, scenes, editor, UI, JIT, mod loading, etc.)
 │   ├── buke/                   linked notes on writing Büke, for AI agents and people (start: SKILL.md); examples tested by examples/coin_dash_buke/tests/wiki.rs
@@ -119,6 +119,7 @@ Most examples build as a `lib` (for wasm) plus a `native` binary. `net_game` has
 - `audio_demo` — `efeengine-audio` demo: looping music, panned effects, bus mute and master volume keys, a positional emitter (WASD) around the listener, F low-pass / R reverb bus effects; `AUDIO_DEMO_SECS=<n>` for automated runs (native); on the web `?efe_audio=post` forces the single-thread fallback.
 - `input_test` — manual input test logging keyboard, mouse, wheel, text, touch, focus, and resize changes.
 - `custom_renderer` — template for a custom game `Renderer` with a stub WGSL shader.
+- `own_ui` — four ways to build UI without `efeengine-ui` or the editor (`OWN_UI_MODE=none|overlay|iced` natively, `?mode=dom` on the web); headless smoke tests and `tests/web/run.mjs`.
 - `model_viewer` — `efeengine-render3d` demo: a lit turntable with a sprite, a world label and a panel, one model fetched from the game's assets, orbit with mouse or touch; `tests/web` checks it in browsers.
 - `physics2d` — 2D platformer room: crates, ramp, one-way platform, coin sensor and a Büke-scripted ball, with tests.
 - `physics3d` — headless `efeengine-physics3d` demo: stacked boxes, a stair-climbing `CharacterController3D`, and a sensor trigger, with a smoke test.
