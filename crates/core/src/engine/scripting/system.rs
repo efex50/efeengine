@@ -471,6 +471,15 @@ impl Scripting {
             }
         }
 
+        // Reset per-frame external-provider call counters only when at least one native provider is loaded.
+        if self.external_count > 0 {
+            for slot in &mut self.modules {
+                if let Some(ext) = &mut slot.external {
+                    ext.stats.calls_this_frame = 0;
+                }
+            }
+        }
+
         // Move module slots into their dense lane hosts without reallocating.
         let n = self.modules.len();
         self.master_slots.clear();

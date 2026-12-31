@@ -76,6 +76,12 @@ pub(crate) fn register_engine_api(r: &mut HostRegistry<ScriptHost>) -> Result<()
         OWNER,
         "Scalar `f32` math functions (trigonometry, rounding, interpolation, roots, exponents, logarithms, angles, and constants).",
     )?;
+    r.define_namespace(
+        "engine.native",
+        1,
+        OWNER,
+        "Lifecycle and call glue for a mod's own already-approved native part. Never grants native execution without explicit content-bound approval.",
+    )?;
     world_api(r)?;
     script_api(r)?;
     random_api(r)?;
@@ -85,6 +91,7 @@ pub(crate) fn register_engine_api(r: &mut HostRegistry<ScriptHost>) -> Result<()
     events_api(r)?;
     log_api(r)?;
     mods_api(r)?;
+    native_api(r)?;
     Ok(())
 }
 
@@ -651,6 +658,36 @@ fn mods_api(r: &mut HostRegistry<ScriptHost>) -> Result<(), RegistryError> {
             }
             Ok(HostOk::Continue)
         },
+    )?;
+    Ok(())
+}
+
+fn native_api(r: &mut HostRegistry<ScriptHost>) -> Result<(), RegistryError> {
+    const NS: &str = "engine.native";
+    r.register(
+        HostFn::new(NS, "load")
+            .doc("Load the calling mod's own approved native part. Returns true when newly loaded, false if already loaded; traps if the mod has no approved native part or preparation fails.")
+            .result("loaded", T::Bool),
+        super::external_provider::native_load,
+    )?;
+    r.register(
+        HostFn::new(NS, "unload")
+            .doc("Unload the calling mod's own native part, ending calls and dropping its native state (the library image stays mapped until process exit). Returns true when a live provider was dropped, false if none was loaded.")
+            .result("unloaded", T::Bool),
+        super::external_provider::native_unload,
+    )?;
+    r.register(
+        HostFn::new(NS, "loaded").doc("Whether the calling mod currently has a live native provider loaded.").result("loaded", T::Bool),
+        super::external_provider::native_loaded,
+    )?;
+    r.register(
+        HostFn::new(NS, "call")
+            .doc("Call symbol `name` of the calling mod's own live native provider using ABI v1 wire frames. Validates the entire input and output before writing anything into `output`; returns the byte count written or traps with zero bytes written.")
+            .param("name", T::Str)
+            .param("input", T::Bytes)
+            .param("output", T::Bytes)
+            .result("written", T::I64),
+        super::external_provider::native_call,
     )?;
     Ok(())
 }
