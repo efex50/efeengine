@@ -117,7 +117,7 @@ pub(super) fn parse_native(root: &toml::Table) -> Result<Option<NativeToml>, Str
 }
 
 /// Checks that all `[native]` paths stay inside the mod folder and that `abi` (when set) is valid.
-pub(super) fn validate_paths(native: &NativeToml) -> Result<(), String> {
+pub fn validate_paths(native: &NativeToml) -> Result<(), String> {
     if let Some(abi) = native.abi {
         if abi != ABI_VERSION {
             return Err(format!("mod.toml: [native] abi {abi} is not supported (expected {ABI_VERSION})"));
@@ -135,7 +135,7 @@ pub(super) fn validate_paths(native: &NativeToml) -> Result<(), String> {
 
 /// Loads and validates `native.descriptor` and its referenced libraries through `src`, attaches
 /// `manifest.native`, and returns the parsed descriptor alongside embedded library bytes.
-pub(super) fn resolve_native(
+pub fn resolve_native(
     manifest: &mut efemod::Manifest,
     native_toml: &NativeToml,
     src: &dyn FileSource,

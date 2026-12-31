@@ -395,14 +395,15 @@ pub fn load_approved_mod(engine: &mut Engine, bytes: &[u8], consent: &BoundConse
     let loaded = scripting.loaded_dep_identities();
     validate_consent_for_package(&pkg, package_hash, &components, scripting.registry.game(), Some(&loaded), consent)
         .map_err(|e| ModError::Denied { id: pkg.manifest.id.clone(), reason: format!("approval invalid: {e}") })?;
-    let built = super::Built { pkg, label: format!("{}.efmod", consent.mod_id), hash, user_provided: false };
+    let built =
+        super::Built { pkg, label: format!("{}.efmod", consent.mod_id), hash, user_provided: false, package_dir: None, prepared: None };
     let id = scripting.load_package_item_with_consent(built, Some(consent), resources, world, types)?;
     engine.run_script_inits();
     Ok(id)
 }
 
 /// Returns true when a manifest or parsed payload marks a package as format 3 / native.
-pub(super) fn is_native_package(manifest: &Manifest, has_native_payload: bool) -> bool {
+pub(crate) fn is_native_package(manifest: &Manifest, has_native_payload: bool) -> bool {
     manifest.format_version() == 3 || manifest.native.is_some() || manifest.permissions.native || has_native_payload
 }
 
@@ -653,7 +654,7 @@ impl Scripting {
         b: &super::Built,
         override_consent: Option<&BoundConsent>,
         check_loaded_deps: bool,
-    ) -> Result<(), ModError> {
+    ) -> Result<Option<BoundConsent>, ModError> {
         let pkg = &b.pkg;
         let is_native = is_native_package(&pkg.manifest, pkg.native.is_some());
         let imports = super::imports_of(&pkg.module);
@@ -661,7 +662,7 @@ impl Scripting {
             pkg.module.data().event_namespaces().into_iter().filter(|ns| *ns != pkg.manifest.id).map(str::to_string).collect();
         let components = match crate::engine::scripting::components::parse_components(&pkg.manifest.id, pkg.manifest.meta.as_ref()) {
             Ok(c) => c,
-            Err(_) if !is_native => return Ok(()),
+            Err(_) if !is_native => return Ok(None),
             Err(e) => return Err(e),
         };
         let req = ModRequest { manifest: &pkg.manifest, imports: &imports, events: &events, components: &components };
@@ -670,7 +671,7 @@ impl Scripting {
             None => self.policy.approval(&req),
         };
         if !is_native && consent.is_none() {
-            return Ok(());
+            return Ok(None);
         }
         let Some(consent) = consent else {
             return Err(native_not_approved(&pkg.manifest.id));
@@ -680,13 +681,16 @@ impl Scripting {
         let loaded = check_loaded_deps.then(|| self.loaded_dep_identities());
         validate_consent_for_package(pkg, package_hash, &components, self.registry.game(), loaded.as_deref(), &consent)
             .map_err(|e| ModError::Denied { id: pkg.manifest.id.clone(), reason: format!("approval invalid: {e}") })?;
-        super::refuse_format3(&pkg.manifest, pkg.native.is_some())
+        self.refuse_format3_if_no_loader(&pkg.manifest, pkg.native.is_some())?;
+        Ok(Some(consent))
     }
 
     /// Pre-compile gate for native mod folders (`mod.toml` with `[native]` or `permissions.native`).
     ///
-    /// Checks consent before compiling or reading descriptors, then calls `refuse_format3` as the
-    /// final gate so unapproved and approved native folders return distinct errors.
+    /// Refuses unapproved folders or mismatched `mod_id` / `game_id` / `folder_hash` / required-`Off`
+    /// before reading descriptors or compiling. After the folder package is built, `build_folder`
+    /// runs the full [`validate_consent_for_package`] check (request hash, target, library hash,
+    /// dependencies, and components) and then `refuse_format3_if_no_loader`.
     #[cfg(feature = "efa")]
     pub(super) fn check_native_folder_consent(
         &mut self,
@@ -730,7 +734,7 @@ impl Scripting {
         if consent.native_mode == NativeMode::Off && (native_required || !has_fallback) {
             return Err(deny(ConsentError::NativeRequired { mod_id: manifest.id.clone() }.to_string()));
         }
-        super::refuse_format3(manifest, true)
+        Ok(())
     }
 }
 
