@@ -56,10 +56,10 @@ crates/buke/
 │       ├── bridge.rs        # outgoing copy-ABI calls (evaluates all args first, disjoint 8-byte-aligned bridge ranges, zeroed hidden output buffers, validated result import before writeback)
 │       ├── expr.rs          # expression lowering (including narrowed local reads, function-name values, `get_slot`, bound methods, `is T`)
 │       ├── fstr.rs          # f-string and value-formatting lowering
-│       ├── call.rs          # built-in and method call lowering
+│       ├── call.rs          # built-in, method and inline `engine.math` VM-instruction call lowering
 │       ├── stmt.rs          # statement lowering (`if`, `while`, `for`, `match`, `return`)
 │       ├── binder.rs        # struct values and the `world.*` / `events.*` binder
-│       └── ops.rs           # operators: NaN canonicalization of float results, inline integer-overflow checks
+│       └── ops.rs           # operators: NaN canonicalization of float results, inline integer-overflow checks, bitwise ops with `0..63` shift checks
 └── tests/
     ├── common/mod.rs        # toy host: registers a few `engine.*` / `buke.*` functions for the tests
     ├── frontend.rs          # lexer indentation rules, error recovery, checker diagnostics
@@ -74,7 +74,8 @@ crates/buke/
     ├── debug_info.rs        # P13b: `debug_scope_ranges`, shadowing, loops, vectors/structs/optional structs, globals, nonexecutable/multi-function lines, append-only REPL `DebugInfo` and P14 lookups
     ├── closures_prelude.rs  # P8: unchanged bytes without prelude, reachable-only prelude linking, `DebugLocation::Cell`/`Capture`, synthetic flags, narrowing invalidation, capture order, error spans and shadowing
     ├── await_tasks.rs       # P12: `await_transitive_restriction`, `await` syntax/intrinsic errors, REPL rejections, `$task` synthetic flag, `await` statement hits
-    └── repl.rs              # REPL sessions: late binding through the session Dict, state across inputs
+    ├── repl.rs              # REPL sessions: late binding through the session Dict, state across inputs
+    └── bits.rs              # bitwise operators, constant folding, traps, REPL and inline `engine.math` checks
 ```
 
 ## Main concepts

@@ -72,7 +72,7 @@ An event sent in this frame is readable in the **next** one, for one frame only.
 | `input` | `key_down(name)`, `key_pressed(name)`, `key_released(name)`, `mouse_down(button)`, `mouse_x()`, `mouse_y()` |
 | `time` | `delta()`, `fixed_delta()`, `elapsed()`, `frame()`; `await time.sleep(s)` in [[tasks]] |
 | `random` | `f32()` in 0..1, `range(n)` whole number below `n`, `seed(n)` |
-| `math` | `sin(x)`, `cos(x)`, `atan2(y, x)` |
+| `math` | `f32` math: `sin cos tan asin acos atan atan2 sqrt abs pow exp ln log log10 hypot floor ceil round trunc fract rem_euclid sign min max clamp lerp inverse_lerp smoothstep to_degrees to_radians pi() tau()` |
 | `log` | `info(text)`, `warn(text)`, `error(text)` |
 | `script` | `attach(e, "ClassName")` |
 | `mods` | `asset_len(path)`, `asset_read(path, buffer)`, `meta_f64(key, default)` |

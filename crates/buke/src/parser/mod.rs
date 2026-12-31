@@ -80,6 +80,11 @@ fn assign_op(t: &Tok) -> Option<AssignOp> {
         Tok::SlashEq => AssignOp::Div,
         Tok::SlashSlashEq => AssignOp::FloorDiv,
         Tok::PercentEq => AssignOp::Mod,
+        Tok::AmpEq => AssignOp::BitAnd,
+        Tok::PipeEq => AssignOp::BitOr,
+        Tok::CaretEq => AssignOp::BitXor,
+        Tok::ShlEq => AssignOp::Shl,
+        Tok::ShrEq => AssignOp::Shr,
         _ => return None,
     })
 }

@@ -2,13 +2,12 @@
 
 use efeengine_core::prelude::*;
 use efeengine_render3d::ShadowCaster;
-use efeengine_world_ui::{Anchor2D, Floating2D, Text2D};
+use efeengine_world_ui::{Anchor3D, Floating2D, Text2D};
 
-use crate::camera;
 use crate::look::Look;
 use crate::rules::Event;
 use crate::session::{Session, play};
-use crate::view::{SHAKE, View};
+use crate::view::SHAKE;
 
 const SPARKS: u32 = 10;
 const SPARK_LIFE: f32 = 0.55;
@@ -33,13 +32,8 @@ fn burst(cx: &mut Ctx<'_>, at: Vec3) {
 }
 
 fn popup(cx: &mut Ctx<'_>, at: Vec3) {
-    let size = vec2(cx.window.size.0 as f32, cx.window.size.1 as f32) / (cx.window.scale_factor as f32).max(0.01);
-    let Some(camera_entity) = cx.resources.get::<View>().map(|v| v.camera) else { return };
-    let Ok(t) = cx.world.get::<&Transform3D>(camera_entity).map(|t| *t) else { return };
-    let rotation = efeengine_core::glam::Quat::from_array(t.rotation);
-    let Some(p) = camera::project(at, Vec3::from_array(t.position), rotation, size) else { return };
     cx.world.spawn((
-        Anchor2D::point(vec2(p.x - size.x / 2.0, size.y / 2.0 - p.y)),
+        Anchor3D::point(at),
         Text2D { text: "+1".into(), size: 24.0, color: [1.0, 0.86, 0.25, 1.0], bold: true },
         Floating2D::new(55.0, 0.8),
     ));

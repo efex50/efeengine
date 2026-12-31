@@ -435,6 +435,41 @@ fn arithmetic_semantics() {
 }
 
 #[test]
+fn bitwise_operators_and_errors() {
+    let mut h = heap();
+    let max = h.box_i64(i64::MAX).unwrap();
+    let min = h.box_i64(i64::MIN).unwrap();
+    assert_eq!(h.binop(BINOP_BIT_AND, i(0b1100), i(0b1010)).unwrap(), i(0b1000));
+    assert_eq!(h.binop(BINOP_BIT_OR, i(0b1100), i(0b1010)).unwrap(), i(0b1110));
+    assert_eq!(h.binop(BINOP_BIT_XOR, i(0b1100), i(0b1010)).unwrap(), i(0b0110));
+    let shl63 = h.binop(BINOP_SHL, i(1), i(63)).unwrap();
+    assert_eq!(h.unbox_i64(shl63).unwrap(), i64::MIN);
+    assert_eq!(h.binop(BINOP_SHR, i(-8), i(1)).unwrap(), i(-4));
+    assert_eq!(h.binop(BINOP_SHR, min, i(63)).unwrap(), i(-1));
+    assert_eq!(h.unop(UNOP_BIT_NOT, i(0)).unwrap(), i(-1));
+    assert_eq!(h.unop(UNOP_BIT_NOT, i(-1)).unwrap(), i(0));
+    let not_max = h.unop(UNOP_BIT_NOT, max).unwrap();
+    assert_eq!(h.unbox_i64(not_max).unwrap(), i64::MIN);
+    let not_min = h.unop(UNOP_BIT_NOT, min).unwrap();
+    assert_eq!(h.unbox_i64(not_min).unwrap(), i64::MAX);
+    assert_eq!(h.binop(BINOP_BIT_AND, max, min).unwrap(), i(0));
+    assert_eq!(h.binop(BINOP_BIT_OR, max, min).unwrap(), i(-1));
+    // Shift count out of range traps.
+    for bad in [i(-1), i(64), max, min] {
+        assert!(msg(h.binop(BINOP_SHL, i(1), bad)).contains("shift count out of range"));
+        assert!(msg(h.binop(BINOP_SHR, i(1), bad)).contains("shift count out of range"));
+    }
+    // Bools and floats are rejected (unlike arithmetic on Any).
+    for o in [BINOP_BIT_AND, BINOP_BIT_OR, BINOP_BIT_XOR, BINOP_SHL, BINOP_SHR] {
+        assert!(msg(h.binop(o, TRUE, i(1))).contains("bool"));
+        assert!(msg(h.binop(o, i(1), FALSE)).contains("bool"));
+        assert!(msg(h.binop(o, box_f64(1.0), i(1))).contains("only int"));
+    }
+    assert!(msg(h.unop(UNOP_BIT_NOT, TRUE)).contains("bool"));
+    assert!(msg(h.unop(UNOP_BIT_NOT, box_f64(1.0))).contains("only int"));
+}
+
+#[test]
 fn sequence_operators() {
     let mut h = heap();
     let (a, b) = (s(&mut h, "ab"), s(&mut h, "cd"));

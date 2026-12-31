@@ -2,7 +2,8 @@
 
 use wgpu::{Adapter, Device, Instance, Queue, Surface, SurfaceConfiguration};
 
-use super::surface_format::{main_formats, view_formats_supported};
+use super::srgb_blit::SrgbBlit;
+use super::surface_format::{main_formats, needs_srgb_bridge, view_formats_supported};
 use super::{ExtraSurface, Gpu};
 use crate::engine::input::WindowId;
 use crate::engine::window::GameWindowManager;
@@ -17,8 +18,11 @@ pub(crate) struct GpuContext {
     pub queue: Queue,
     target: MainTarget,
     pub config: SurfaceConfiguration,
-    /// The format rendered through: `config.format` or its sRGB view (`surface_format.rs`).
+    /// The format rendered through: `config.format`, its sRGB view (`surface_format.rs`), or
+    /// [`SrgbBlit::FORMAT`] when the surface offers neither.
     view_format: wgpu::TextureFormat,
+    /// Present only when the surface offers no sRGB format or sRGB view (e.g. Android GLES).
+    pub(super) srgb_blit: Option<SrgbBlit>,
     /// The window has a zero side (minimized): no texture is acquired and nothing is
     /// reconfigured until a non-zero size arrives.
     suspended: bool,
@@ -206,21 +210,41 @@ impl GpuContext {
             .await
             .map_err(|e| format!("could not create device: {e}"))?;
 
-        // Without a surface: what a typical window has, so colours match.
-        let caps = match &surface {
-            #[cfg(not(target_os = "android"))]
-            Some(s) => s.get_capabilities(&adapter),
-            #[cfg(target_os = "android")]
-            Some(s) => s.surface.get_capabilities(&adapter),
-            None => wgpu::SurfaceCapabilities { formats: vec![wgpu::TextureFormat::Rgba8UnormSrgb], ..Default::default() },
-        };
-        let formats = main_formats(&caps.formats, view_formats_supported(&adapter))
-            .ok_or_else(|| "the surface supports no texture format".to_string())?;
-        crate::global_info(&format!("surface format: {:?}, rendered as {:?}", formats.storage, formats.view));
-        if !formats.view.is_srgb() {
-            crate::global_warn(&format!("the surface offers no sRGB format or view ({:?}): colours are displayed too dark", formats.view));
-        }
         let size = window.size(WindowId::MAIN);
+        // Test hook (native offscreen only): simulate a GLES / Android surface with no sRGB
+        // format and no `SURFACE_VIEW_FORMATS` support.
+        let forced_non_srgb = {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                surface.is_none().then(forced_non_srgb_format).flatten()
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                None::<wgpu::TextureFormat>
+            }
+        };
+        // Without a surface: what a typical window has, so colours match.
+        let caps = match (&surface, forced_non_srgb) {
+            #[cfg(not(target_os = "android"))]
+            (Some(s), _) => s.get_capabilities(&adapter),
+            #[cfg(target_os = "android")]
+            (Some(s), _) => s.surface.get_capabilities(&adapter),
+            (None, Some(fmt)) => wgpu::SurfaceCapabilities { formats: vec![fmt], ..Default::default() },
+            (None, None) => wgpu::SurfaceCapabilities { formats: vec![wgpu::TextureFormat::Rgba8UnormSrgb], ..Default::default() },
+        };
+        let can_view = forced_non_srgb.is_none() && view_formats_supported(&adapter);
+        let formats = main_formats(&caps.formats, can_view).ok_or_else(|| "the surface supports no texture format".to_string())?;
+        let (view_format, srgb_blit) = if needs_srgb_bridge(formats.view) {
+            crate::global_info(&format!(
+                "surface format {:?} has no sRGB view: rendering through {:?} and encoding sRGB on present",
+                formats.storage,
+                SrgbBlit::FORMAT
+            ));
+            (SrgbBlit::FORMAT, Some(SrgbBlit::new(&device, formats.storage, (size.0.max(1), size.1.max(1)))))
+        } else {
+            (formats.view, None)
+        };
+        crate::global_info(&format!("surface format: {:?}, rendered as {:?}", formats.storage, view_format));
         let config = SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format: formats.storage,
@@ -257,7 +281,8 @@ impl GpuContext {
             queue,
             target,
             config,
-            view_format: formats.view,
+            view_format,
+            srgb_blit,
             suspended: false,
             scale_factor: sanitize_scale(window.scale_factor(WindowId::MAIN)),
             windows: Default::default(),
@@ -268,7 +293,10 @@ impl GpuContext {
 
     /// The view of `frame` every pass draws into, in the format [`Self::gpu`] reports.
     pub fn view(&self, frame: &MainFrame) -> wgpu::TextureView {
-        frame.view(self.view_format)
+        match &self.srgb_blit {
+            Some(blit) => blit.view(),
+            None => frame.view(self.view_format),
+        }
     }
 
     /// The borrowed view handed to the renderer.
@@ -354,6 +382,9 @@ impl GpuContext {
         }
         self.config.width = size.0;
         self.config.height = size.1;
+        if let Some(blit) = &mut self.srgb_blit {
+            blit.resize(&self.device, size);
+        }
         self.configure();
         true
     }
@@ -394,6 +425,9 @@ impl GpuContext {
             if self.config.width != w || self.config.height != h {
                 self.config.width = w;
                 self.config.height = h;
+                if let Some(blit) = &mut self.srgb_blit {
+                    blit.resize(&self.device, (w, h));
+                }
                 resized = true;
             }
             self.suspended = false;
@@ -488,6 +522,10 @@ impl GpuContext {
     }
 
     pub fn present(&mut self, frame: MainFrame) {
+        if let Some(blit) = &self.srgb_blit {
+            let dst = frame.view(self.config.format);
+            blit.encode_and_submit(&self.device, &self.queue, &dst);
+        }
         match frame {
             MainFrame::Surface { texture, suboptimal } => {
                 #[cfg(not(target_os = "android"))]
@@ -535,6 +573,16 @@ fn offscreen_texture(device: &Device, config: &SurfaceConfiguration) -> wgpu::Te
         usage: config.usage | wgpu::TextureUsages::COPY_SRC,
         view_formats: &config.view_formats,
     })
+}
+
+/// `EFE_TEST_NON_SRGB_SURFACE` values for native offscreen tests (`1` / `rgba8` or `bgra8`).
+#[cfg(not(target_arch = "wasm32"))]
+fn forced_non_srgb_format() -> Option<wgpu::TextureFormat> {
+    match efeengine_platform::env::var("EFE_TEST_NON_SRGB_SURFACE").ok().flatten().as_deref().map(str::trim) {
+        Some("1" | "rgba8") => Some(wgpu::TextureFormat::Rgba8Unorm),
+        Some("bgra8") => Some(wgpu::TextureFormat::Bgra8Unorm),
+        _ => None,
+    }
 }
 
 /// An adapter without a window or display (`WGPU_BACKEND` picks the backend, like

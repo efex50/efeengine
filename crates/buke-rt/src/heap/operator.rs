@@ -1,8 +1,9 @@
 //! Numeric conversion, equality, ordering and unary/binary operators.
 
 use buke::abi::{
-    BINOP_ADD, BINOP_DIV, BINOP_EQ, BINOP_FLOORDIV, BINOP_GE, BINOP_GT, BINOP_IN, BINOP_LE, BINOP_LT, BINOP_MOD, BINOP_MUL, BINOP_NE,
-    BINOP_POW, BINOP_SUB, UNOP_NEG, UNOP_NOT, UNOP_POS, Value, box_bool, box_f64, decode,
+    BINOP_ADD, BINOP_BIT_AND, BINOP_BIT_OR, BINOP_BIT_XOR, BINOP_DIV, BINOP_EQ, BINOP_FLOORDIV, BINOP_GE, BINOP_GT, BINOP_IN, BINOP_LE,
+    BINOP_LT, BINOP_MOD, BINOP_MUL, BINOP_NE, BINOP_POW, BINOP_SHL, BINOP_SHR, BINOP_SUB, UNOP_BIT_NOT, UNOP_NEG, UNOP_NOT, UNOP_POS,
+    Value, box_bool, box_f64, decode,
 };
 use buke::metadata::RuntimeMeta;
 use efevm::Trap;
@@ -388,6 +389,40 @@ impl BukeHeap {
         self.binop_with_meta(op, a, b, None)
     }
 
+    fn strict_int_of(&self, bits: u64) -> R<Option<i64>> {
+        Ok(match self.view(bits)? {
+            View::Prim(Value::Int(i)) => Some(i),
+            View::Obj(_, HeapObj::Int64(i)) => Some(*i),
+            _ => None,
+        })
+    }
+
+    fn bit_binop(&mut self, op: i32, a: u64, b: u64) -> R<u64> {
+        let (Some(x), Some(y)) = (self.strict_int_of(a)?, self.strict_int_of(b)?) else {
+            let (ta, tb) = (self.type_name(a), self.type_name(b));
+            if ta == "bool" || tb == "bool" {
+                return err("bitwise operator is not supported for bool (use and, or, not for booleans, or int(...))");
+            }
+            return err(format!("bitwise operator is not supported between {ta} and {tb} (only int)"));
+        };
+        let r = match op {
+            BINOP_BIT_AND => x & y,
+            BINOP_BIT_OR => x | y,
+            BINOP_BIT_XOR => x ^ y,
+            BINOP_SHL | BINOP_SHR => {
+                let Ok(shift) = u32::try_from(y) else {
+                    return err("shift count out of range (expected 0..63)");
+                };
+                if shift >= 64 {
+                    return err("shift count out of range (expected 0..63)");
+                }
+                if op == BINOP_SHL { x.wrapping_shl(shift) } else { x.wrapping_shr(shift) }
+            }
+            _ => return err("unknown operator"),
+        };
+        self.box_i64(r)
+    }
+
     /// `buke.binop` with runtime metadata for boxed-value equality and containment.
     pub fn binop_with_meta(&mut self, op: i32, a: u64, b: u64, meta: Option<&RuntimeMeta>) -> R<u64> {
         match op {
@@ -395,6 +430,7 @@ impl BukeHeap {
             BINOP_NE => return Ok(box_bool(!self.eq_with_meta(a, b, meta)?)),
             BINOP_LT | BINOP_LE | BINOP_GT | BINOP_GE => return Ok(box_bool(self.compare(op, a, b)?)),
             BINOP_IN => return Ok(box_bool(self.contains(a, b, meta)?)),
+            BINOP_BIT_AND..=BINOP_SHR => return self.bit_binop(op, a, b),
             BINOP_ADD..=BINOP_POW => {}
             _ => return err("unknown operator"),
         }
@@ -450,6 +486,17 @@ impl BukeHeap {
     pub fn unop(&mut self, op: i32, a: u64) -> R<u64> {
         match op {
             UNOP_NOT => Ok(box_bool(!self.truthy(a)?)),
+            UNOP_BIT_NOT => match self.strict_int_of(a)? {
+                Some(i) => self.box_i64(!i),
+                None => {
+                    let ta = self.type_name(a);
+                    if ta == "bool" {
+                        err("unary ~ is not supported for bool (use not for booleans)")
+                    } else {
+                        err(format!("unary ~ is not supported for {ta} (only int)"))
+                    }
+                }
+            },
             UNOP_NEG | UNOP_POS => match self.num_of(a)? {
                 Some(Num::I(i)) => {
                     let v = if op == UNOP_NEG { i.checked_neg() } else { Some(i) };

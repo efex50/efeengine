@@ -467,6 +467,12 @@ pub(super) fn chain_to(toks: &[Token], at: usize) -> Vec<String> {
             | Tok::SlashSlash
             | Tok::Percent
             | Tok::StarStar
+            | Tok::Amp
+            | Tok::Pipe
+            | Tok::Caret
+            | Tok::Tilde
+            | Tok::Shl
+            | Tok::Shr
             | Tok::EqEq
             | Tok::NotEq
             | Tok::Lt
@@ -480,6 +486,11 @@ pub(super) fn chain_to(toks: &[Token], at: usize) -> Vec<String> {
             | Tok::SlashEq
             | Tok::SlashSlashEq
             | Tok::PercentEq
+            | Tok::AmpEq
+            | Tok::PipeEq
+            | Tok::CaretEq
+            | Tok::ShlEq
+            | Tok::ShrEq
             | Tok::ColonEq
             | Tok::Arrow
             | Tok::Dot

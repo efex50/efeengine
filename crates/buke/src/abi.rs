@@ -123,11 +123,17 @@ pub const BINOP_LE: i32 = 10;
 pub const BINOP_GT: i32 = 11;
 pub const BINOP_GE: i32 = 12;
 pub const BINOP_IN: i32 = 13;
+pub const BINOP_BIT_AND: i32 = 14;
+pub const BINOP_BIT_OR: i32 = 15;
+pub const BINOP_BIT_XOR: i32 = 16;
+pub const BINOP_SHL: i32 = 17;
+pub const BINOP_SHR: i32 = 18;
 
 /// `buke.unop` operator codes.
 pub const UNOP_NEG: i32 = 0;
 pub const UNOP_NOT: i32 = 1;
 pub const UNOP_POS: i32 = 2;
+pub const UNOP_BIT_NOT: i32 = 3;
 
 /// Boxes an `f64`; every NaN becomes [`CANON_NAN`] so it can never look like a tagged value.
 #[inline]

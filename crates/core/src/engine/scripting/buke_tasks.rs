@@ -5,14 +5,63 @@
 //! drives ready tasks and queued spawns in creation-sequence order under the shared frame budget,
 //! and stages spawns emitted during `@script` entry calls.
 
-use buke_rt::{ActiveTask, DriveOutcome, ExecutionContext, TaskState, resume_buke};
-use efevm::{FiberId, Instance, Module};
+use buke_rt::{
+    ActiveTask, BukeHeap, BukeHost, ExecutionContext, Suspend, TaskLimits, TaskOwner, TaskState, WaitingFiber, Wake, gc_at_yield,
+};
+use efevm::{Exit, FiberId, Instance, Module, Trap};
 use hecs::{Entity, World};
 
 use super::buke_rt::{NS, script_state_roots};
-use super::host::{RunError, ScriptHost, format_trap};
-use super::{LogLevel, ModuleId, Script};
+use super::host::{CallResults, RunError, ScriptHost, format_trap};
+use super::types::{LogLevel, ModuleId, Script};
 use crate::engine::types::{entity_from_bits, entity_to_bits};
+
+/// Outcome of driving one fiber through [`drive_host_buke`], using inline [`CallResults`] so
+/// steady-state calls returning up to 8 values never allocate.
+pub(crate) enum DriveOutcomeBuf {
+    Done(CallResults),
+    Waiting(WaitingFiber),
+    Exit(i32),
+    UnrecognizedYield,
+    Trap(Trap, Vec<(u32, u32)>),
+    OutOfBudget,
+    TaskLimit(String),
+}
+
+fn check_retained_stack<H>(inst: &Instance<H>, fiber: FiberId, tasks: Option<&TaskState>) -> Result<usize, String> {
+    let Some(frames) = inst.fiber_frames(fiber) else {
+        return Err("cannot inspect suspended task frames".into());
+    };
+    let limits = tasks.map_or_else(TaskLimits::default, |t| t.limits);
+    if frames.len() > limits.max_task_frames {
+        return Err(format!("task call depth {} exceeds limit {}", frames.len(), limits.max_task_frames));
+    }
+    let mut regs = 0usize;
+    for f in &frames {
+        regs = regs.saturating_add(f.regs.len());
+    }
+    if regs > limits.max_task_regs {
+        return Err(format!("task register count {regs} exceeds limit {}", limits.max_task_regs));
+    }
+    let other_regs = tasks.map_or(0, TaskState::retained_regs);
+    if other_regs.saturating_add(regs) > limits.max_module_task_regs {
+        return Err(format!(
+            "module retained task registers {} exceed limit {}",
+            other_regs.saturating_add(regs),
+            limits.max_module_task_regs
+        ));
+    }
+    Ok(regs)
+}
+
+fn build_waiter<H>(inst: &Instance<H>, fiber: FiberId, wake: Wake, tasks: Option<&TaskState>) -> Result<WaitingFiber, String> {
+    let retained_regs = check_retained_stack(inst, fiber, tasks)?;
+    let (owner, sequence) = match tasks.and_then(TaskState::active) {
+        Some(active) => (active.owner.clone(), active.sequence),
+        None => (tasks.map_or(TaskOwner::Module, |t| t.context().owner.clone()), 0),
+    };
+    Ok(WaitingFiber { fiber, wake, owner, sequence, retained_regs, deferred: false })
+}
 
 /// Per-module cooperative task state stored on `ModuleSlot`.
 #[derive(Default)]
@@ -54,9 +103,77 @@ pub(crate) fn module_uses_tasks(module: &Module) -> bool {
     data.functions.iter().any(|f| f.code.iter().any(|inst| inst.op == efevm::Op::Call && targets.contains(&inst.a)))
 }
 
-/// Drives `fiber` through `buke-rt`'s unified GC + task resume loop with `Script.state` roots.
-pub(crate) fn drive_host_buke(inst: &mut Instance<ScriptHost>, fiber: FiberId, host: &mut ScriptHost, budget: u64) -> (DriveOutcome, u64) {
-    resume_buke(inst, fiber, host, budget, |h| h.current.map_or_else(Vec::new, |id| script_state_roots(h, id)))
+/// Drives `fiber` through the unified GC + task resume loop with `Script.state` roots,
+/// storing up to 8 results inline without allocating. Matches `buke_rt::resume_buke` semantics.
+pub(crate) fn drive_host_buke(
+    inst: &mut Instance<ScriptHost>,
+    fiber: FiberId,
+    host: &mut ScriptHost,
+    budget: u64,
+) -> (DriveOutcomeBuf, u64) {
+    let extra_roots = |h: &ScriptHost| h.current.map_or_else(Vec::new, |id| script_state_roots(h, id));
+    // Clear any stale suspend flag before entering the VM.
+    if let Some(t) = host.buke_tasks() {
+        let _ = t.take_suspend();
+    }
+    let (mut exit, mut units) = inst.resume_units(fiber, host, budget);
+    while matches!(exit, Exit::Yield) {
+        let suspend = host.buke_tasks().and_then(TaskState::take_suspend);
+        let gc_pending = host.buke_heap_ref().is_some_and(BukeHeap::gc_pending);
+        if gc_pending && let Some(cost) = gc_at_yield(inst, fiber, host, extra_roots) {
+            units = units.saturating_add(cost);
+        }
+        let remaining = budget.saturating_sub(units);
+        match suspend {
+            Some(Suspend::Wait(wake)) => {
+                return match build_waiter(inst, fiber, wake, host.buke_tasks_ref()) {
+                    Ok(waiter) => (DriveOutcomeBuf::Waiting(waiter), units),
+                    Err(msg) => {
+                        inst.remove_fiber(fiber);
+                        (DriveOutcomeBuf::TaskLimit(msg), units)
+                    }
+                };
+            }
+            Some(Suspend::Exit(code)) => {
+                inst.remove_fiber(fiber);
+                return (DriveOutcomeBuf::Exit(code), units);
+            }
+            Some(Suspend::Gc) | None => {
+                if !gc_pending {
+                    inst.remove_fiber(fiber);
+                    return (DriveOutcomeBuf::UnrecognizedYield, units);
+                }
+            }
+        }
+        // Do not resume mid-block when GC consumed the remaining budget.
+        if remaining == 0 {
+            inst.remove_fiber(fiber);
+            return (DriveOutcomeBuf::OutOfBudget, units);
+        }
+        let (e, u) = inst.resume_units(fiber, host, remaining);
+        exit = e;
+        units = units.saturating_add(u);
+    }
+    match exit {
+        Exit::Done => {
+            let results = inst.results(fiber).map_or_else(CallResults::empty, CallResults::from_slice);
+            inst.remove_fiber(fiber);
+            (DriveOutcomeBuf::Done(results), units)
+        }
+        Exit::Trap(trap) => {
+            let trace = inst.backtrace(fiber).map(<[(u32, u32)]>::to_vec).unwrap_or_default();
+            inst.remove_fiber(fiber);
+            (DriveOutcomeBuf::Trap(trap, trace), units)
+        }
+        Exit::OutOfBudget => {
+            inst.remove_fiber(fiber);
+            (DriveOutcomeBuf::OutOfBudget, units)
+        }
+        Exit::Yield => {
+            inst.remove_fiber(fiber);
+            (DriveOutcomeBuf::UnrecognizedYield, units)
+        }
+    }
 }
 
 fn owner_is_valid(owner: &buke_rt::TaskOwner, module_id: ModuleId, tasks: &TaskState, world: &World) -> bool {
@@ -97,8 +214,10 @@ impl ScriptHost {
     /// Returns `true` when the module's budget was exhausted (or a task triggered `std.exit`), so
     /// `frame(dt)` and entity script jobs are skipped for the rest of this frame.
     pub(crate) fn run_module_tasks(&mut self, id: ModuleId) -> bool {
-        let idx = id.0 as usize;
-        let Some(slot) = self.modules.get_mut(idx).and_then(Option::as_mut) else {
+        let Some(local) = self.local_index(id) else {
+            return false;
+        };
+        let Some(slot) = self.slots.get_mut(local).and_then(Option::as_mut) else {
             return false;
         };
         if !slot.loaded || !slot.buke_tasks.enabled {
@@ -125,7 +244,7 @@ impl ScriptHost {
 
         while resumed < max_resumes {
             let (budget, item, dispatcher) = {
-                let slot = self.modules[idx].as_mut().expect("slot stays in the lane");
+                let slot = self.slots[local].as_mut().expect("slot stays in the lane");
                 if slot.remaining == 0 {
                     exhausted = true;
                     break;
@@ -156,7 +275,7 @@ impl ScriptHost {
                 }
             };
             let (prev_ctx, prev_active) = {
-                let slot = self.modules[idx].as_mut().expect("slot stays in the lane");
+                let slot = self.slots[local].as_mut().expect("slot stays in the lane");
                 let prev_ctx = slot.buke_tasks.tasks.replace_context(ExecutionContext::task(owner.clone()));
                 let prev_active = slot.buke_tasks.tasks.replace_active(Some(ActiveTask { owner, sequence: seq, is_task: true }));
                 (prev_ctx, prev_active)
@@ -166,19 +285,19 @@ impl ScriptHost {
             self.buke_flush_output();
             self.current = prev_cur;
             {
-                let slot = self.modules[idx].as_mut().expect("slot stays in the lane");
+                let slot = self.slots[local].as_mut().expect("slot stays in the lane");
                 slot.buke_tasks.tasks.replace_active(prev_active);
                 slot.buke_tasks.tasks.restore_context(prev_ctx);
                 slot.remaining = slot.remaining.saturating_sub(spent);
             }
             resumed = resumed.saturating_add(1);
             match outcome {
-                DriveOutcome::Done(_) => {}
-                DriveOutcome::Waiting(w) => {
-                    self.modules[idx].as_mut().expect("slot stays in the lane").buke_tasks.tasks.push_waiter(w);
+                DriveOutcomeBuf::Done(_) => {}
+                DriveOutcomeBuf::Waiting(w) => {
+                    self.slots[local].as_mut().expect("slot stays in the lane").buke_tasks.tasks.push_waiter(w);
                 }
-                DriveOutcome::Exit(code) => {
-                    let slot = self.modules[idx].as_mut().expect("slot stays in the lane");
+                DriveOutcomeBuf::Exit(code) => {
+                    let slot = self.slots[local].as_mut().expect("slot stays in the lane");
                     slot.buke_tasks.tasks.cancel_all(&mut inst);
                     slot.remaining = 0;
                     exhausted = true;
@@ -186,57 +305,59 @@ impl ScriptHost {
                     self.log(LogLevel::Warn, format!("[{name}] task requested exit with code {code}; remaining tasks cancelled"));
                     break;
                 }
-                DriveOutcome::OutOfBudget => {
-                    self.modules[idx].as_mut().expect("slot stays in the lane").remaining = 0;
+                DriveOutcomeBuf::OutOfBudget => {
+                    self.slots[local].as_mut().expect("slot stays in the lane").remaining = 0;
                     exhausted = true;
                     self.report_task(id, RunError::OutOfBudget);
                     break;
                 }
-                DriveOutcome::UnrecognizedYield => {
+                DriveOutcomeBuf::UnrecognizedYield => {
                     self.report_task(id, RunError::Yielded);
                 }
-                DriveOutcome::Trap(t, trace) => {
+                DriveOutcomeBuf::Trap(t, trace) => {
                     self.report_task(id, RunError::Trap(format_trap(inst.module(), &t, &trace)));
                 }
-                DriveOutcome::TaskLimit(msg) => {
+                DriveOutcomeBuf::TaskLimit(msg) => {
                     self.report_task(id, RunError::Trap(format!("buke: {msg}")));
                 }
             }
-            if self.modules[idx].as_ref().expect("slot stays in the lane").remaining == 0 {
+            if self.slots[local].as_ref().expect("slot stays in the lane").remaining == 0 {
                 exhausted = true;
                 break;
             }
         }
 
-        let slot = self.modules[idx].as_mut().expect("slot stays in the lane");
+        let slot = self.slots[local].as_mut().expect("slot stays in the lane");
         slot.buke_tasks.tasks.defer_remaining_ready();
         slot.instance = Some(inst);
         exhausted
     }
 
-    /// Runs a `@script` entry function, staging any tasks it spawns so they bind to the returned
-    /// `Script.state` on success and are discarded on failure (§8.7).
+    /// Runs a pre-resolved `@script` entry function, staging any tasks it spawns so they bind to
+    /// the returned `Script.state` on success and are discarded on failure (§8.7).
     pub(crate) fn run_script_entry(
         &mut self,
         id: ModuleId,
         entity: Entity,
         entry: &str,
+        func: u32,
         dt: f32,
         state: i64,
-    ) -> Result<Vec<u64>, RunError> {
+    ) -> Result<CallResults, RunError> {
         let args = [entity_to_bits(entity), dt.to_bits() as u64, state as u64];
-        let idx = id.0 as usize;
-        let enabled = self.modules.get(idx).and_then(Option::as_ref).is_some_and(|s| s.buke_tasks.enabled);
+        let local = self.local_index(id);
+        let enabled = local.and_then(|l| self.slots.get(l)).and_then(Option::as_ref).is_some_and(|s| s.buke_tasks.enabled);
         if !enabled {
-            return self.run_export(id, entry, &args);
+            return self.run_func(id, func, &args);
         }
+        let local = local.expect("enabled implies local");
         let sym = {
-            let slot = self.modules[idx].as_mut().expect("checked above");
+            let slot = self.slots[local].as_mut().expect("checked above");
             slot.buke_tasks.tasks.intern_entry(entry).map_err(|t| RunError::Trap(t.to_string()))?
         };
         let ctx = ExecutionContext::script_entry(entity_to_bits(entity), sym, state as u64);
-        let result = self.run_export_with_ctx(id, entry, &args, Some(ctx));
-        let slot = self.modules[idx].as_mut().expect("slot stays in the lane");
+        let result = self.run_func_with_ctx(id, func, &args, Some(ctx));
+        let slot = self.slots[local].as_mut().expect("slot stays in the lane");
         match &result {
             // an entry without a result leaves `Script.state` as it was
             Ok(vals) => slot.buke_tasks.tasks.commit_staged(vals.first().copied().unwrap_or(state as u64)),

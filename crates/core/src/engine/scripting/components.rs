@@ -26,28 +26,11 @@ use efevm::api::json::Value;
 use efevm::{FieldDesc, Prim, StructDesc};
 use hecs::{DynamicInfo, Entity, World};
 
-use super::mods::same_layout;
-use super::packages::ModError;
-use super::{ModuleId, Scripting};
+use super::Scripting;
+use super::types::{LogLevel, ModError, ModuleId, same_layout};
 use crate::engine::types::TypeRegistry;
 
 pub use efemod::components::{MAX_COMPONENT_BYTES, MAX_COMPONENTS_PER_MOD, MAX_FIELDS, ModComponent, component_name, parse_components_raw};
-
-/// Marks the module whose script spawned an entity. Rust-only and untracked (not in the
-/// `TypeRegistry`, so scripts never see it); an unload despawns the entities of the module.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SpawnedBy(ModuleId);
-
-impl SpawnedBy {
-    pub(crate) fn new(id: ModuleId) -> Self {
-        Self(id)
-    }
-
-    /// The module whose script spawned the entity.
-    pub fn module(&self) -> ModuleId {
-        self.0
-    }
-}
 
 /// Parse and lay out the components of `meta.component`. Nothing is registered.
 pub fn parse_components(mod_id: &str, meta: Option<&Value>) -> Result<Vec<ModComponent>, ModError> {
@@ -109,6 +92,7 @@ impl Scripting {
             self.migrations.retain(|m| m.owner != name);
             types.remove_mod_components(name);
             let _ = self.registry.unregister_owner(&format!("mod:{name}"));
+            self.invalidate_events();
             for id in fresh {
                 let _ = world.unregister_dynamic(id);
             }
@@ -157,7 +141,8 @@ impl Scripting {
     /// they are unregistered (removing them from every entity). The types leave the registry and
     /// the API index in both cases.
     pub(crate) fn release_module_state(&mut self, id: ModuleId, name: &str, world: &mut World, types: &mut TypeRegistry, keep: bool) {
-        let victims: Vec<Entity> = world.query::<(Entity, &SpawnedBy)>().iter().filter(|(_, s)| s.module() == id).map(|(e, _)| e).collect();
+        let victims: Vec<Entity> =
+            world.query::<(Entity, &super::types::SpawnedBy)>().iter().filter(|(_, s)| s.module() == id).map(|(e, _)| e).collect();
         for e in victims {
             let _ = world.despawn(e);
         }
@@ -173,6 +158,7 @@ impl Scripting {
         self.migrations.retain(|m| m.owner != name);
         types.remove_owner(name);
         let _ = self.registry.unregister_owner(&format!("mod:{name}"));
+        self.invalidate_events();
     }
 
     /// End of a swap (success or rollback): run the pending migrations, unregister the
@@ -188,14 +174,14 @@ impl Scripting {
                 .collect();
             let _ = world.unregister_dynamic(m.id);
             if let Err(e) = world.register_dynamic(m.id, info_of(&m.new.desc), m.new.tracked) {
-                self.log(super::LogLevel::Error, format!("[{}] migrating `{}`: {e}", m.owner, m.new.desc.name));
+                self.log(LogLevel::Error, format!("[{}] migrating `{}`: {e}", m.owner, m.new.desc.name));
                 continue;
             }
             let n = ents.len();
             for (e, bytes) in ents.into_iter().zip(data) {
                 let _ = world.insert_dynamic(e, m.id, &bytes);
             }
-            self.log(super::LogLevel::Info, format!("[{}] migrated `{}` on {n} entities to the new layout", m.owner, m.new.desc.name));
+            self.log(LogLevel::Info, format!("[{}] migrated `{}` on {n} entities to the new layout", m.owner, m.new.desc.name));
         }
         for id in stash.keys() {
             if !types.get(*id).is_some_and(|t| t.is_dynamic()) {
@@ -210,6 +196,7 @@ impl Scripting {
         self.migrations.retain(|m| m.owner != name);
         types.remove_mod_components(name);
         let _ = self.registry.unregister_owner(&format!("mod:{name}"));
+        self.invalidate_events();
         for id in ids {
             if !self.stash.contains_key(&id) {
                 let _ = world.unregister_dynamic(id);
