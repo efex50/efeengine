@@ -1,7 +1,8 @@
-# Mod packages (`.efmod`), format versions 1 and 2
+# Mod packages (`.efmod`), format versions 1, 2, and 3
 
-Status: implemented (E8), 2026-11-16 (container changed from ZIP to 7z).
+Status: implemented (E8 format 1; A1 format 2; D2 format 3), 2026-12-31.
 How the engine loads, reloads and caches mods: [`docs/MOD_LOADING.md`](../../docs/MOD_LOADING.md).
+Native mod ABI v1 and status: [`docs/NATIVE_MODS.md`](../../docs/NATIVE_MODS.md).
 Design and rationale: `crates/efescript/docs/e8-design.md`. Roadmap: E8.6–E8.11 in
 `crates/efescript/ROADMAP.md`.
 
@@ -65,10 +66,12 @@ detection, not trust (signing is listed under "Later" in the roadmap).
 | Name | Required | Content |
 |---|---|---|
 | `manifest.json` | yes | the manifest (3) |
-| `module.efvm` | yes | the mod's one module (`SPEC.md`), usually with sections 12 `api` and 13 `interface` |
+| `module.efvm` | yes | the mod's one module (`SPEC.md`), usually with sections 12 `api` and 13 `interface` (in format 3: fallback or generated trapping stub) |
 | `module.roots` | no | opaque bytes (Buke GC root maps, `buke::abi::RootMaps::encode`); `Package::roots`; same size limit as the module; a package without it loads as before |
+| `native/descriptor.json` | format `3` only | declarative ABI v1 symbol table (`*.efnative.json`, max 256 KiB); BLAKE3-hashed in `manifest.json` |
+| `native/<target>/<file>` | format `3` only | embedded native library for `target` (`.dll`/`.so`/`.dylib`, max 32 MiB); external libraries are NOT stored in the archive |
 | `assets/<path>` | no | any bytes; available to the mod and the game (e8-design 9.4) |
-| anything else | no | ignored by the reader and listed in `Package::ignored()`; `efescript inspect` prints a warning (this tolerates `__MACOSX/` and similar from hand-made archives) |
+| anything else | no | ignored by the reader and listed in `Package::ignored` (in format 3, undeclared entries under `native/` are rejected) |
 
 A package has exactly one module: one mod is one instance, one namespace, one budget. A mod
 written as many files is linked into one module at build time (e8-design 4).
@@ -94,11 +97,12 @@ name without the `assets/` prefix.
 
 UTF-8 JSON, one object, parsed with efevm's JSON reader (`efevm::api::json`, depth limit 64,
 duplicate keys rejected). Readers ignore unknown top-level keys (except reserved keys below) but
-reject an unknown `format` or a `format_version` other than `1` or `2` (`3` is reserved for future
-native provider packages). The writer emits the keys in the order below, two-space indentation,
-`\n` line ends, a final newline; optional keys that are absent or empty are omitted. Format version
-`1` is written when `systems` is empty (preserving legacy bytes unchanged); format version `2` is
-written when at least one explicit system is declared (including explicit `Hybrid`).
+reject an unknown `format` or a `format_version` other than `1`, `2`, or `3`. The writer emits the
+keys in the order below, two-space indentation, `\n` line ends, a final newline; optional keys that
+are absent or empty are omitted. Format version `1` is written when `systems` is empty and `native`
+is absent (preserving legacy bytes unchanged); format version `2` is written when `systems` is
+non-empty without `native`; format version `3` is written when `native` is present (`systems` may
+also be present).
 
 ```json
 {
@@ -126,7 +130,7 @@ written when at least one explicit system is declared (including explicit `Hybri
 | Key | Type | Required | Rule |
 |---|---|---|---|
 | `format` | string | yes | `"efmod"` |
-| `format_version` | integer | yes | `1` (no explicit `systems`) or `2` (non-empty `systems`). `3` is reserved for native providers |
+| `format_version` | integer | yes | `1` (no explicit `systems`, no `native`), `2` (non-empty `systems`, no `native`), or `3` (`native` present, optional non-empty `systems`) |
 | `id` | string | yes | mod id: `[a-z][a-z0-9_]{0,63}`; not `engine`, `std` or `efe`. It is the module name, the namespace of everything the mod provides, and the owner in the index. The loader also refuses an id that equals or is the first segment of a namespace already registered in the running game (`game`, `engine.log`, another mod's) with `ModError::IdClash`, before the game's policy is asked |
 | `version` | string | yes | a version (5.1) |
 | `name` | string | no | display name, 1–128 chars, no control characters; default: `id` |
@@ -140,8 +144,9 @@ written when at least one explicit system is declared (including explicit `Hybri
 | `permissions.budget` | integer | no | requested VM units per frame, `1 ..= 10^12`; default: the engine default (1 000 000) |
 | `permissions.memory_pages` | integer | no | requested maximum memory in 64 KiB pages, `1 ..= 65536`; default: the engine default (1024) |
 | `permissions.shader` | object | no | optional object with strict boolean keys `vertex`, `fragment`, `compute`, `loops` (default all `false`; unknown keys, duplicates and non-booleans are errors; an all-false group is omitted when written, and individual `false` keys are omitted). `loops` lets shaders contain `for`/`while`/`loop`; a long or endless loop can freeze the GPU for the whole machine (wgpu 30's `force_loop_bounding` is a `2^64`-iteration UB-prevention counter on Vulkan/Metal/DX12, absent in Naga 30's GLSL backend, and bypassed for WGSL on WebGPU), so grant it only to trusted mods |
-| `systems` | array | format `2` only | required and non-empty in format version `2`; forbidden (reserved) in format version `1`. At most 256 objects with strict keys `{ "export": <ident>, "kind": "frame" \| "entity", "side": "Server" \| "Client" \| "Hybrid" }`. `export` matches `[A-Za-z_][A-Za-z0-9_]*`, at most 128 bytes, unique, and not `init`. Written before `meta` |
-| `native` | reserved | no | forbidden in format versions `1` and `2` (reserved for format version `3`) |
+| `permissions.native` | boolean | format `3` only | required and must be `true` in format version `3`; forbidden in format versions `1` and `2`. No preset (including `PresetPolicy::trusted()`) grants it |
+| `systems` | array | format `2` (opt. in `3`) | required and non-empty in format version `2`; optional (non-empty when present) in format version `3`; forbidden (reserved) in format version `1`. At most 256 objects with strict keys `{ "export": <ident>, "kind": "frame" \| "entity", "side": "Server" \| "Client" \| "Hybrid" }`. `export` matches `[A-Za-z_][A-Za-z0-9_]*`, at most 128 bytes, unique, and not `init`. Written before `native` and `meta` |
+| `native` | object | format `3` only | required in format version `3`; forbidden in format versions `1` and `2`. Strict keys: `abi` (integer, must be `1`), `required` (bool), `has_fallback` (bool), `descriptor_hash` (64 lowercase hex BLAKE3 of `native/descriptor.json`), and `platforms` (1–32 objects, unique ASCII case-insensitive `target`, strict keys per `mode`: `"embedded"` has `target`, `mode`, `path`, `hash_algorithm`, `hash`, `size`; `"external"` has `target`, `mode`, `file`, `hash_algorithm`, `hash`, `size`). Both modes may be mixed across platforms. External filenames must be plain `.dll`/`.so`/`.dylib` names (no path, `..`, drive, reserved Windows names including `CONIN$`/`CONOUT$` and space-padded stems, control/bidi chars, or ASCII case collision). `size` is `1..=32 MiB`. Written after `systems` and before `meta` |
 | `meta` | object | no | free-form data for the game (tags, display data, limits). The engine stores it and never reads it. Must be a JSON object; at most 64 KiB of canonical JSON (no spaces, keys in the order written); nesting depth at most 16 (the object itself is depth 1). Written last |
 
 Rules checked against the module by the reader (`PackageError::Manifest`):
@@ -161,7 +166,15 @@ Rules checked against the module by the reader (`PackageError::Manifest`):
   does not conflict with a section-13 provide. Legacy format `1` packages keep the existing
   handling of implicit `frame`.
 
-There is no "built against" key: section 12 of the module already records the index hash and
+- in format version `3`, `efemod::validate_native_descriptor` checks `native/descriptor.json`
+  (UTF-8, ≤ 256 KiB, valid ABI v1 descriptor schema, BLAKE3 hash matching `descriptor_hash`,
+  `id`/`version`/`abi` matching the manifest, exact 1:1 platform table match, no undeclared
+  `native/` entries, and embedded library size + BLAKE3 hash). `efemod::check_native_against_module`
+  checks that any section-13 struct or provide sharing a name with the descriptor agrees in layout
+  and signature. External libraries are verified later by the loader using the pure function
+  `efemod::verify_external_library(entry, bytes)` (errors name the file and both hashes). Until
+  the native loader and consent flow (D0/D4) exist, `efeengine-core` refuses format `3` packages
+  and native mod folders with a clear error without loading them partly.
 namespace versions, and the loader reports incompatibilities from there by name.
 
 ## 4. `mod.toml` (the authoring manifest)
@@ -212,6 +225,14 @@ assets = "assets"           # default "assets"; every file below it becomes `ass
 export = "score_tick"       # exported function name
 kind = "frame"              # "frame" ((f32) -> ()) or "entity" ((i64, f32, i64) -> i64)
 side = "Server"             # "Server", "Client", or "Hybrid"
+
+[[native]]                   # optional table `[native]`; produces format_version 3 (requires `[permissions] native = true`)
+# descriptor = "fastmath.efnative.json"  # required declarative symbol table
+# required = false                       # optional, default false
+# fallback = "fastmath.wasm"             # optional (.wasm/.efa/.buke); omit (with no [build] entry) for a trapping EFVM stub
+# [[native.library]]                     # optional per-platform source path override inside the mod folder
+# target = "x86_64-unknown-linux-gnu"
+# file = "target/release/libfastmath.so"
 
 [meta]                      # optional, free-form; becomes the manifest's `meta` object
 tags = ["items", "shop"]

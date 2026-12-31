@@ -115,6 +115,7 @@ fn example() -> Manifest {
         budget: Some(2_000_000),
         memory_pages: Some(64),
         shader: ShaderPermissions::default(),
+        native: false,
     };
     m
 }
@@ -278,7 +279,7 @@ fn rejects_wrong_format() {
     let t = with(|s| s.replace("\"efmod\"", "1"));
     assert!(man_err(&t).starts_with("format:"));
     let t = with(|s| s.replace("\"format_version\": 1", "\"format_version\": 3"));
-    assert!(man_err(&t).starts_with("format_version:"));
+    assert!(man_err(&t).starts_with("native:"));
     let t = with(|s| s.replace("\"format_version\": 1", "\"format_version\": 99"));
     assert!(man_err(&t).starts_with("format_version:"));
     let t = with(|s| s.replace("\"format_version\": 1", "\"format_version\": 0"));

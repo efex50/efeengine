@@ -28,6 +28,9 @@ pub struct ReadLimits {
 
 const MIB: u64 = 1024 * 1024;
 
+/// Hard cap for `native/descriptor.json` in format 3 packages (matches `efe_native_abi::MAX_DESCRIPTOR_JSON_BYTES`).
+pub(crate) const MAX_NATIVE_DESCRIPTOR_BYTES: u64 = 256 * 1024;
+
 impl ReadLimits {
     /// The hard caps.
     pub const HARD: ReadLimits = ReadLimits {

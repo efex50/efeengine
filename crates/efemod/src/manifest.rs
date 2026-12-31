@@ -6,6 +6,7 @@ use efevm::api::is_namespace;
 use efevm::api::json::{self, Value};
 
 use crate::error::PackageError;
+use crate::native::{NativeManifest, format_native_manifest, parse_native_manifest, validate_native_manifest};
 use crate::resolve::Dependency;
 use crate::systems::{MAX_SYSTEMS, Side, SystemDecl, SystemKind, validate_systems_decl};
 use crate::version::{Version, VersionReq};
@@ -141,6 +142,10 @@ pub struct Permissions {
     pub memory_pages: Option<u32>,
     /// Requested shader permissions (stages, loops and sprite textures; all false by default; omitted when empty).
     pub shader: ShaderPermissions,
+    /// Explicit request to load native code (format version 3 only; `false` by default and omitted when false).
+    ///
+    /// No preset grants this permission, including `PresetPolicy::trusted()`.
+    pub native: bool,
 }
 
 /// Largest canonical JSON text of [`Manifest::meta`], in bytes.
@@ -164,9 +169,12 @@ pub struct Manifest {
     /// Free-form package metadata (`"meta"` in `manifest.json`, `[meta]` in `mod.toml`).
     /// Must be a JSON object within [`MAX_META_BYTES`] and [`MAX_META_DEPTH`].
     pub meta: Option<Value>,
-    /// Explicit system exports (`"systems"` in format version 2 `manifest.json`).
+    /// Explicit system exports (`"systems"` in format version 2 or 3 `manifest.json`).
     /// Empty for format version 1 packages.
     pub systems: Vec<SystemDecl>,
+    /// Native provider metadata (`"native"` in format version 3 `manifest.json`).
+    /// `None` for format version 1 and 2 packages.
+    pub native: Option<NativeManifest>,
 }
 
 const MAX_DEPS: usize = 64;
@@ -238,14 +246,22 @@ impl Manifest {
             permissions: Permissions::default(),
             meta: None,
             systems: Vec::new(),
+            native: None,
         }
     }
 
     /// The package manifest format version written by [`Manifest::to_json`].
     ///
-    /// Returns `1` when [`Manifest::systems`] is empty, and `2` when explicit systems are declared.
+    /// Returns `3` when [`Manifest::native`] is present, `2` when [`Manifest::systems`] is
+    /// non-empty (without native metadata), and `1` otherwise.
     pub fn format_version(&self) -> u32 {
-        if self.systems.is_empty() { 1 } else { 2 }
+        if self.native.is_some() {
+            3
+        } else if !self.systems.is_empty() {
+            2
+        } else {
+            1
+        }
     }
 
     /// The display name: `name`, or the id.
@@ -331,12 +347,23 @@ impl Manifest {
             return err(format!("permissions.memory_pages: {m} is not in 1..={MAX_PAGES}"));
         }
         validate_systems_decl(&self.systems)?;
+        match (&self.native, p.native) {
+            (Some(native), true) => validate_native_manifest(native)?,
+            (Some(_), false) => {
+                return err("permissions.native: must be true when `native` is present (format_version 3)");
+            }
+            (None, true) => {
+                return err("permissions.native: only allowed in format_version 3 with `native` metadata");
+            }
+            (None, false) => {}
+        }
         Ok(())
     }
 
-    /// Parses and validates a `manifest.json` (format version 1 or 2). Unknown top-level keys are
-    /// ignored, except reserved keys (`systems` in format 1, `native` in formats 1 and 2); keys
-    /// inside `permissions.shader` and `systems[]` are strict.
+    /// Parses and validates a `manifest.json` (format version 1, 2, or 3). Unknown top-level keys
+    /// are ignored, except reserved keys (`systems` in format 1, `native` and `permissions.native`
+    /// in formats 1 and 2); keys inside `permissions.shader`, `systems[]`, `native`, and
+    /// `native.platforms[]` are strict.
     pub fn from_json(text: &str) -> Result<Self, PackageError> {
         let root = json::parse(text).map_err(|e| PackageError::Manifest(format!("not valid JSON: {e}")))?;
         if root.entries().is_none() {
@@ -355,18 +382,16 @@ impl Manifest {
             Some(v) => match v.as_u64() {
                 Some(1) => 1u32,
                 Some(2) => 2u32,
-                Some(3) => return err("format_version: 3 (native providers) is reserved and not supported yet"),
-                Some(n) => return err(format!("format_version: {n} is not supported (expected 1 or 2)")),
+                Some(3) => 3u32,
+                Some(n) => return err(format!("format_version: {n} is not supported (expected 1, 2, or 3)")),
                 None => return err("format_version: must be an integer"),
             },
         };
         if format_version == 1 && root.get("systems").is_some() {
             return err("systems: reserved field is not allowed in format_version 1 (use format_version 2)");
         }
-        if root.get("native").is_some() {
-            return err(format!(
-                "native: reserved field is not allowed in format_version {format_version} (reserved for format_version 3)"
-            ));
+        if format_version != 3 && root.get("native").is_some() {
+            return err(format!("native: reserved field is not allowed in format_version {format_version} (use format_version 3)"));
         }
         let id = req_str(&root, "id")?;
         let vs = req_str(&root, "version")?;
@@ -440,6 +465,13 @@ impl Manifest {
             if let Some(s) = v.get("shader") {
                 m.permissions.shader = parse_shader_permissions(s)?;
             }
+            if let Some(nat) = v.get("native") {
+                if format_version != 3 {
+                    return err(format!("permissions.native: not allowed in format_version {format_version} (use format_version 3)"));
+                }
+                m.permissions.native =
+                    nat.as_bool().ok_or_else(|| PackageError::Manifest("permissions.native: must be a boolean".into()))?;
+            }
         }
         if format_version == 2 {
             match root.get("systems") {
@@ -450,12 +482,28 @@ impl Manifest {
                 return err("systems: format_version 2 requires at least one system declaration");
             }
         }
+        if format_version == 3 {
+            if let Some(v) = root.get("systems") {
+                m.systems = parse_systems(v)?;
+                if m.systems.is_empty() {
+                    return err("systems: must not be empty when present in format_version 3 (omit it instead)");
+                }
+            }
+            match root.get("native") {
+                None => return err("native: required for format_version 3"),
+                Some(v) => m.native = Some(parse_native_manifest(v)?),
+            }
+            if !m.permissions.native {
+                return err("permissions.native: format_version 3 requires explicit `\"native\": true`");
+            }
+        }
         m.meta = root.get("meta").cloned();
         m.validate()?;
         Ok(m)
     }
 
-    /// The canonical `manifest.json` text of section 3 (format version 1, or 2 when `systems` is non-empty).
+    /// The canonical `manifest.json` text of section 3 (format version 1, 2 when `systems` is
+    /// non-empty without `native`, or 3 when `native` is present).
     pub fn to_json(&self) -> String {
         let mut fields: Vec<String> = Vec::new();
         let mut kv = |k: &str, v: String| fields.push(format!("  {}: {v}", quote(k)));
@@ -514,6 +562,9 @@ impl Manifest {
                 .collect();
             pf.push(format!("    \"shader\": {{ {} }}", sf.join(", ")));
         }
+        if p.native {
+            pf.push("    \"native\": true".to_string());
+        }
         if !pf.is_empty() {
             kv("permissions", format!("{{\n{}\n  }}", pf.join(",\n")));
         }
@@ -530,6 +581,9 @@ impl Manifest {
             }
             s.push_str("  ]");
             kv("systems", s);
+        }
+        if let Some(native) = &self.native {
+            kv("native", format_native_manifest(native));
         }
         if let Some(meta) = &self.meta {
             kv("meta", canonical(meta));

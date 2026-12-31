@@ -4,6 +4,7 @@ use efemod::manifest::{Permissions, ShaderPermissions};
 use efemod::{Manifest, Version, VersionReq};
 use efevm::api::json::Value;
 
+use super::native::{self, NativeToml};
 use super::systems;
 
 /// The `[build]` table of `mod.toml` (not copied into the package).
@@ -19,11 +20,20 @@ pub struct BuildToml {
     pub api: Vec<String>,
     /// The asset folder, relative to the mod folder.
     pub assets: String,
+    /// Whether `[build] entry` or `[build] wasm` was explicitly set in `mod.toml` (rather than defaulted).
+    pub has_explicit_entry: bool,
 }
 
 impl Default for BuildToml {
     fn default() -> Self {
-        BuildToml { entry: "src/main.efa".into(), wasm: None, scratch: None, api: Vec::new(), assets: "assets".into() }
+        BuildToml {
+            entry: "src/main.efa".into(),
+            wasm: None,
+            scratch: None,
+            api: Vec::new(),
+            assets: "assets".into(),
+            has_explicit_entry: false,
+        }
     }
 }
 
@@ -72,12 +82,14 @@ pub struct ModToml {
     pub build: BuildToml,
     pub provides: Vec<ProvideToml>,
     pub events: Vec<ProvideEventToml>,
+    /// Present when `mod.toml` declares a `[native]` table (format version 3).
+    pub native: Option<NativeToml>,
 }
 
 type Table = toml::Table;
 
 /// Fails on a key of `t` that is not in `known`, naming it.
-fn no_unknown(t: &Table, known: &[&str], table: &str) -> Result<(), String> {
+pub(super) fn no_unknown(t: &Table, known: &[&str], table: &str) -> Result<(), String> {
     for k in t.keys() {
         if !known.contains(&k.as_str()) {
             return Err(format!("mod.toml: unknown key `{k}` in [{table}] (known: {})", known.join(", ")));
@@ -86,7 +98,7 @@ fn no_unknown(t: &Table, known: &[&str], table: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn get_str(t: &Table, key: &str, table: &str) -> Result<Option<String>, String> {
+pub(super) fn get_str(t: &Table, key: &str, table: &str) -> Result<Option<String>, String> {
     match t.get(key) {
         None => Ok(None),
         Some(toml::Value::String(s)) => Ok(Some(s.clone())),
@@ -94,7 +106,15 @@ fn get_str(t: &Table, key: &str, table: &str) -> Result<Option<String>, String> 
     }
 }
 
-fn get_int(t: &Table, key: &str, table: &str) -> Result<Option<i64>, String> {
+pub(super) fn get_bool(t: &Table, key: &str, table: &str) -> Result<Option<bool>, String> {
+    match t.get(key) {
+        None => Ok(None),
+        Some(toml::Value::Boolean(b)) => Ok(Some(*b)),
+        Some(_) => Err(format!("mod.toml: `{key}` in [{table}] must be a boolean")),
+    }
+}
+
+pub(super) fn get_int(t: &Table, key: &str, table: &str) -> Result<Option<i64>, String> {
     match t.get(key) {
         None => Ok(None),
         Some(toml::Value::Integer(n)) => Ok(Some(*n)),
@@ -150,7 +170,7 @@ fn toml_to_json(v: &toml::Value, path: &str) -> Result<Value, String> {
     })
 }
 
-fn to_u32(n: i64, key: &str, table: &str) -> Result<u32, String> {
+pub(super) fn to_u32(n: i64, key: &str, table: &str) -> Result<u32, String> {
     u32::try_from(n).map_err(|_| format!("mod.toml: `{key}` in [{table}] is out of range"))
 }
 
@@ -263,9 +283,9 @@ fn parse_shader_permissions(p: &Table) -> Result<ShaderPermissions, String> {
 pub fn read_mod_toml(text: &str) -> Result<ModToml, String> {
     let root: Table = text.parse().map_err(|e| format!("mod.toml: {e}"))?;
     for k in root.keys() {
-        if !["mod", "dependencies", "permissions", "build", "meta", "provide", "provide_event", "system"].contains(&k.as_str()) {
+        if !["mod", "dependencies", "permissions", "build", "meta", "provide", "provide_event", "system", "native"].contains(&k.as_str()) {
             return Err(format!(
-                "mod.toml: unknown key or table `{k}` (known tables: mod, dependencies, permissions, build, meta, provide, provide_event, system)"
+                "mod.toml: unknown key or table `{k}` (known tables: mod, dependencies, permissions, build, meta, provide, provide_event, system, native)"
             ));
         }
     }
@@ -296,7 +316,7 @@ pub fn read_mod_toml(text: &str) -> Result<ModToml, String> {
     }
 
     if let Some(p) = get_table(&root, "permissions")? {
-        no_unknown(p, &["namespaces", "budget", "memory_pages", "shader"], "permissions")?;
+        no_unknown(p, &["namespaces", "budget", "memory_pages", "shader", "native"], "permissions")?;
         let namespaces = get_strs(p, "namespaces", "permissions")?.unwrap_or_default();
         let mut perms = Permissions { namespaces, ..Permissions::default() };
         if let Some(n) = get_int(p, "budget", "permissions")? {
@@ -306,6 +326,7 @@ pub fn read_mod_toml(text: &str) -> Result<ModToml, String> {
             perms.memory_pages = Some(to_u32(n, "memory_pages", "permissions")?);
         }
         perms.shader = parse_shader_permissions(p)?;
+        perms.native = get_bool(p, "native", "permissions")?.unwrap_or(false);
         manifest.permissions = perms;
     }
 
@@ -319,10 +340,12 @@ pub fn read_mod_toml(text: &str) -> Result<ModToml, String> {
         }
         if let Some(e) = entry {
             build.entry = e;
+            build.has_explicit_entry = true;
         }
         if let Some(w) = wasm {
             build.entry.clone_from(&w);
             build.wasm = Some(w);
+            build.has_explicit_entry = true;
         }
         if let Some(n) = get_int(b, "scratch", "build")? {
             build.scratch = Some(to_u32(n, "scratch", "build")?);
@@ -334,11 +357,32 @@ pub fn read_mod_toml(text: &str) -> Result<ModToml, String> {
             build.assets = a;
         }
     }
+    let native = native::parse_native(&root)?;
+    match (&native, manifest.permissions.native) {
+        (Some(_), false) => {
+            return Err("mod.toml: [native] requires explicit `[permissions] native = true`".to_string());
+        }
+        (None, true) => {
+            return Err("mod.toml: `[permissions] native = true` requires a [native] table".to_string());
+        }
+        (Some(n), true) => {
+            if let Some(fb) = &n.fallback {
+                if build.has_explicit_entry {
+                    return Err("mod.toml: cannot specify both `[native] fallback` and `[build] entry`/`wasm`".to_string());
+                }
+                build.entry.clone_from(fb);
+                if fb.ends_with(".wasm") {
+                    build.wasm = Some(fb.clone());
+                }
+            }
+        }
+        (None, false) => {}
+    }
     if let Some(meta) = get_table(&root, "meta")? {
         manifest.meta = Some(toml_to_json(&toml::Value::Table(meta.clone()), "meta")?);
     }
     manifest.systems = systems::parse_systems(&root)?;
     let provides = parse_provides(&root)?;
     let events = parse_provide_events(&root)?;
-    Ok(ModToml { manifest, build, provides, events })
+    Ok(ModToml { manifest, build, provides, events, native })
 }

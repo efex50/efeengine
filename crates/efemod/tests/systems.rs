@@ -237,7 +237,7 @@ fn version_gates_and_reserved_fields() {
 
     let f3 = "{\n  \"format\": \"efmod\",\n  \"format_version\": 3,\n  \"id\": \"a\",\n  \"version\": \"1.0.0\"\n}\n";
     let err = man_err(f3);
-    assert!(err.starts_with("format_version:") && err.contains("reserved"), "{err}");
+    assert!(err.starts_with("native:") && err.contains("format_version 3"), "{err}");
 
     let f99 = "{\n  \"format\": \"efmod\",\n  \"format_version\": 99,\n  \"id\": \"a\",\n  \"version\": \"1.0.0\"\n}\n";
     assert!(man_err(f99).starts_with("format_version:"));
