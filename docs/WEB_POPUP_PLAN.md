@@ -189,7 +189,7 @@ Chrome on another OS with WebGPU if available. Firefox and Safari WebGPU status 
 
 - 2026-11-18: web windowing set to Not Supported (TODO) in `open_window` (`5ae1075`, moved to `window_ops.rs` in `60ebd31`). Earlier popup-only gate was not committed in the repo.
 - 2026-12-31: in-page canvas windows re-enabled; phases 1–4 implemented (`window/web_popup_proto.rs`, `window/web_input.rs`, `window/web_popup.rs`, `window/web_gamepad.rs`, `templates/web/popup.{html,js}`, `ExtraSurface::for_offscreen`, `examples/multi_window/tests/web/run.mjs`). Native unit tests, clippy, and wasm32 compile checks run (see task report).
-- Browser runs: not run in the sandbox (`~/.cache/ms-playwright` and `playwright-core` not mounted, `net=off`). Run `examples/multi_window/tests/web/run.mjs` in a Playwright-capable environment to verify §2.4 COOP/COEP `window.opener` and `OffscreenCanvas` rendering/input.
+- Browser runs: done on 2026-12-31, see the status at the top.
 
 ## 13. Risks
 
