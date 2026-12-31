@@ -27,7 +27,15 @@ namespaces = ["engine.world", "engine.events", "engine.random"]
 entry = "src/main.buke"
 ```
 
-List every `engine.*` and game namespace you call under `namespaces`. The game decides whether to grant it.
+List every `engine.*` and game namespace you call under `namespaces`. The game decides whether to grant it (never more than you request). Games commonly choose a `PresetPolicy` level (`restricted`, `visual`, or `trusted`):
+
+| Preset | Engine & plugin namespaces | Shader permissions |
+|---|---|---|
+| `restricted` | `engine.log`, `engine.math`, `engine.time`, `engine.random`, `engine.mods`, plus game namespaces named by the host | none |
+| `visual` | same as `restricted` | `vertex`, `fragment` |
+| `trusted` | `restricted` + `engine.world`, `engine.input`, `engine.events`, `engine.script`, `audio`, `ui`, `video`, `physics2d`, `physics3d` | `vertex`, `fragment`, `compute`, `loops` |
+
+`console` is opt-in even in `trusted`, and unknown/future namespaces are never granted silently. Engine mods have no host file access (`engine.mods` reads only the mod's own package assets and `[meta]`; `std.fs` is only in the standalone `efescript` CLI). Full table: `docs/gamewiki/rust/scripting/mods.md`.
 
 A mod can do everything a script can ([[game-scripts]]), and it can declare things for others:
 

@@ -373,6 +373,7 @@ Open questions carried from `ui-roadmap.md`: iced maturity on the web and on mob
 - [x] UI layers per window (`Layer::window`, `UiTree::layer_in`), one backend instance per window (web: a DOM layer element next to each canvas, iced: one renderer per window).
 - [x] Web fullscreen desync fixed (`WindowEvent::FullscreenChanged`, native and web).
 - [x] `examples/multi_window`; headless tests in `crates/core/tests/windows.rs` and `crates/ui/tests/windows.rs`.
+- [x] On the web: windows inside the page (WebGPU, WebGL2) and browser popups (WebGPU only); browser tests in `examples/multi_window/tests/web`.
 - Not supported: SDL mode (`SDL_Renderer`) draws the main window only; a `CustomRenderer` draws the main window only; scripts cannot target a window yet. Design as built: [`docs/MULTI_WINDOW.md`](docs/MULTI_WINDOW.md).
 
 ## Later: missing parts
@@ -426,7 +427,7 @@ Found while writing a shader mod for a 2D game (`examples/ruin_blade/mods/arcane
 - [x] Bit operators in Büke: `& | ^ ~ << >>` and their assignments; a shift count outside 0..63 traps.
 - [ ] A particle system in the engine for thousands of particles; a script manages a few hundred (256 cost up to 44% of the mod's budget).
 - [ ] Textures in 2D sprite shaders.
-- [ ] Permission presets for `ModPolicy`: restricted (log and the game's commands), visual (also vertex and fragment shaders), trusted (also files and `shader.loops`), chosen in one line, with single permissions added or removed.
+- [x] Permission presets for `ModPolicy`: `PresetPolicy::restricted()`, `visual()` (also vertex and fragment shaders) and `trusted()` (also world, input, events, audio, UI, physics, compute shaders and `shader.loops`), chosen in one line, with single permissions added or removed and overrides per mod. File access is in no preset: the engine has none for mods.
 - [ ] Try `arcane_sparks` on Android and on a real phone's browser.
 
 ## Bugs to fix along the way

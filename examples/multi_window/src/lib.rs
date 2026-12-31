@@ -11,7 +11,7 @@
 
 #![allow(dead_code)]
 
-use efeengine_core::input::{InputEventKind, KeyCode, WindowEvent, WindowId};
+use efeengine_core::input::{ElementState, InputEventKind, KeyCode, WindowEvent, WindowId};
 use efeengine_core::prelude::*;
 use efeengine_core::window::WindowDesc;
 use efeengine_ui::{Layer, UiPlugin, UiTree};
@@ -40,6 +40,10 @@ struct Game {
     camera: Entity,
     map: Option<WindowId>,
     map_camera: Option<Entity>,
+    body_win: Option<WindowId>,
+    body_camera: Option<Entity>,
+    canvas_win: Option<WindowId>,
+    canvas_camera: Option<Entity>,
     /// Text nodes of the two HUD labels.
     main_label: efeengine_ui::WidgetId,
     map_label: efeengine_ui::WidgetId,
@@ -80,17 +84,28 @@ fn spawn_world(world: &mut World) -> (Entity, Entity) {
 }
 
 /// Open the map window and its camera.
-fn open_map(cx: &mut Ctx<'_>, game: &mut Game) {
-    let map = cx.commands.create_window(WindowDesc::new("Map").web_element("#map-box").size(320, 240));
+fn open_map(cx: &mut Ctx<'_>, game: &mut Game, popup: bool) {
+    let desc = if popup {
+        WindowDesc::new("Map").web_popup().size(320, 240)
+    } else {
+        WindowDesc::new("Map").web_element("#map-box").size(320, 240)
+    };
+    let map = cx.commands.create_window(desc);
     // 320x240 shows the 640x480 playfield at zoom 0.5.
     let cam =
         cx.commands.spawn(cx.world, (Camera::new_2d().target(map).zoom(0.5).clear_color([0.0, 0.05, 0.1, 1.0]), Transform::default()));
     game.map = Some(map);
     game.map_camera = Some(cam);
     // The HUD layer is the same one: giving it the new window moves it there.
-    if let Some(ui) = cx.resources.get_mut::<UiTree>() {
+    if !popup && let Some(ui) = cx.resources.get_mut::<UiTree>() {
         ui.layer_in(map, "map-hud", Layer::top_left(0).offset(6.0, 6.0));
     }
+}
+
+fn open_extra(cx: &mut Ctx<'_>, desc: WindowDesc, clear: [f32; 4]) -> (WindowId, Entity) {
+    let win = cx.commands.create_window(desc);
+    let cam = cx.commands.spawn(cx.world, (Camera::new_2d().target(win).zoom(0.4).clear_color(clear), Transform::default()));
+    (win, cam)
 }
 
 fn player_input(cx: &mut Ctx<'_>) {
@@ -159,27 +174,77 @@ fn follow_camera(cx: &mut Ctx<'_>) {
     }
 }
 
-/// Window events: `M` reopens the map; a `Closed` event for the map forgets it.
+/// Window events: `M` reopens the map in-page, `P` as a popup, `C` closes it; `B`/`E` toggle extra Body/Canvas windows.
 fn windows(cx: &mut Ctx<'_>) {
     let Some(mut game) = cx.resources.remove::<Game>() else { return };
     for ev in cx.input.events() {
-        if let InputEventKind::Window(WindowEvent::Closed) = ev.kind
-            && game.map == Some(ev.window)
-        {
-            game.map = None;
-            if let Some(c) = game.map_camera.take() {
-                cx.commands.despawn(c);
+        match &ev.kind {
+            InputEventKind::Window(WindowEvent::Created) => {
+                global_info(&format!("[multi_window] window created id={}", ev.window.0));
             }
-            global_info("[multi_window] map window closed (press M to reopen it)");
+            InputEventKind::Window(WindowEvent::Resized { width, height }) => {
+                global_info(&format!("[multi_window] resized window={} size={width}x{height}", ev.window.0));
+            }
+            InputEventKind::Window(WindowEvent::Focused(focused)) => {
+                global_info(&format!("[multi_window] focus window={} focused={focused}", ev.window.0));
+            }
+            InputEventKind::MouseButton { state: ElementState::Pressed, pos, .. } => {
+                global_info(&format!("[multi_window] click window={} pos=({:.0},{:.0})", ev.window.0, pos.0, pos.1));
+            }
+            InputEventKind::Window(WindowEvent::Closed) => {
+                if game.map == Some(ev.window) {
+                    game.map = None;
+                    if let Some(c) = game.map_camera.take() {
+                        cx.commands.despawn(c);
+                    }
+                    global_info("[multi_window] map window closed (press M to reopen it)");
+                } else if game.body_win == Some(ev.window) {
+                    game.body_win = None;
+                    if let Some(c) = game.body_camera.take() {
+                        cx.commands.despawn(c);
+                    }
+                    global_info("[multi_window] body window closed");
+                } else if game.canvas_win == Some(ev.window) {
+                    game.canvas_win = None;
+                    if let Some(c) = game.canvas_camera.take() {
+                        cx.commands.despawn(c);
+                    }
+                    global_info("[multi_window] canvas window closed");
+                }
+            }
+            _ => {}
         }
     }
     if game.map.is_none() && cx.input.just_pressed(KeyCode::M) {
-        open_map(cx, &mut game);
+        open_map(cx, &mut game, false);
+    } else if game.map.is_none() && cx.input.just_pressed(KeyCode::P) {
+        open_map(cx, &mut game, true);
     } else if let Some(map) = game.map
         && cx.input.just_pressed(KeyCode::C)
     {
         // (the web has no close button on the canvas)
         cx.commands.close_window(map);
+    }
+    if cx.input.just_pressed(KeyCode::B) {
+        if let Some(win) = game.body_win {
+            cx.commands.close_window(win);
+        } else {
+            let (win, cam) = open_extra(cx, WindowDesc::new("Body").size(160, 120), [0.35, 0.05, 0.12, 1.0]);
+            game.body_win = Some(win);
+            game.body_camera = Some(cam);
+        }
+    }
+    if cx.input.just_pressed(KeyCode::E) {
+        if let Some(win) = game.canvas_win {
+            cx.commands.close_window(win);
+        } else {
+            let (win, cam) = open_extra(cx, WindowDesc::new("Canvas").web_canvas("#extra-canvas").size(160, 120), [0.04, 0.28, 0.28, 1.0]);
+            if let Some(ui) = cx.resources.get_mut::<UiTree>() {
+                ui.layer_in(win, "extra-hud", Layer::top_left(0).offset(4.0, 4.0));
+            }
+            game.canvas_win = Some(win);
+            game.canvas_camera = Some(cam);
+        }
     }
     cx.resources.insert(game);
 }
@@ -220,7 +285,20 @@ fn setup(engine: &mut Engine) {
         let map_label = ui.text(map_layer, "Map").class("panel").key("map-label").id();
         (main_label, map_label)
     };
-    engine.insert_resource(Game { player, camera, map, map_camera, main_label, map_label, score: 0, coins_left: COINS });
+    engine.insert_resource(Game {
+        player,
+        camera,
+        map,
+        map_camera,
+        body_win: None,
+        body_camera: None,
+        canvas_win: None,
+        canvas_camera: None,
+        main_label,
+        map_label,
+        score: 0,
+        coins_left: COINS,
+    });
     engine.add_system(Stage::PreUpdate, windows);
     engine.add_system(Stage::Update, player_input);
     engine.add_system(Stage::Update, patrol_and_bob);

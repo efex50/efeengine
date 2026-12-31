@@ -95,6 +95,18 @@ func frame(dt: float):
 - Reading an engine event needs both `engine.events` and its namespace (`audio`, `ui`, `physics3d`).
 - Dependencies need no entry: listing them in `[dependencies]` is enough.
 - Shader stages are asked in `[permissions.shader]` ([shader](shader.md)).
+- Games can pick a permission level in one line with `PresetPolicy`:
+
+| Preset | Engine & plugin namespaces | Shader permissions |
+|---|---|---|
+| `restricted` | `engine.log`, `engine.math`, `engine.time`, `engine.random`, `engine.mods`, plus game namespaces named by the host | none |
+| `visual` | same as `restricted` | `shader.vertex`, `shader.fragment` |
+| `trusted` | `restricted` + `engine.world`, `engine.input`, `engine.events`, `engine.script`, `audio`, `ui`, `video`, `physics2d`, `physics3d` | `vertex`, `fragment`, `compute`, `loops` |
+
+  `console` is opt-in even in `trusted`, and unknown/future namespaces are never granted silently.
+  Engine mods have no host file access (`engine.mods` reads only the mod's own package assets and
+  `[meta]`; `std.fs` is only in the standalone `efescript` CLI). Full table and Rust API:
+  [mods in Rust](../rust/scripting/mods.md#presets-and-permissions).
 
 ## Limits and calls
 

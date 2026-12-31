@@ -63,7 +63,7 @@ their own) are not stretched.
 element matching the selector (`web_canvas(sel)` uses an existing `<canvas>`, the default puts a box in `<body>`). The element must
 exist when the window is created, so a game that does this ships its own page: put it in `examples/<name>/web/index.html` (files
 there override this template's) and add the host element, see `examples/multi_window/web/index.html` (`#sidebar` with `#map-box`).
-The window's size follows the element's CSS size; the window's UI layer is created next to its canvas. `docs/MULTI_WINDOW.md`.
+The window's size follows the element's CSS size; the window's UI layer is created next to its canvas. `WindowDesc::web_popup()` opens a separate browser window via `popup.html` + `popup.js` (WebGPU only; `OffscreenCanvas` transfer, no UI layers yet). `docs/MULTI_WINDOW.md`, `docs/WEB_POPUP_PLAN.md`.
 
 ## Behaviour notes
 
