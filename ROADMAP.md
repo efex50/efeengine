@@ -4,7 +4,7 @@ Living document. Tick items off (`- [x]`) as they land and edit freely. Each tas
 lists the main files it touches and how to tell it's done.
 Tags: **[N]** native (SDL3) · **[W]** web (wasm) · **[S]** shared by both.
 
-_Last updated: 2026-12-25_
+_Last updated: 2026-12-27_
 
 **Order:** IO → game systems → hecs world → rendering (wgpu: 2D first, then 3D) → UI (Phase 6) → editor and live iteration (Phase 7, last). Scripting (Phase 5) needs only the world, so it can run alongside rendering. UI needs the Phase 4 renderer.
 Rendering is deliberately last: until Phase 4 the current wgpu code stays as a
@@ -13,6 +13,8 @@ nothing is drawn, which is fine. Earlier phases are tested through logs, the
 native window and headless unit tests, not through rendering.
 
 ## Where to focus now
+
+**Editor first.** Finish the native editor UI with a Figma prototype and a playable workflow test. Then connect the native game to remote builds, live updates and marker tasks. See [7.8–7.9](#editor-ui-and-remote-development).
 
 **Phases 1–3 and 4A are done; scripting (Phase 5) is done up to the JIT and wasm mods.** Next:
 1. **In-game editor** (Phase 7, [`docs/IN_GAME_EDITOR.md`](docs/IN_GAME_EDITOR.md)): done: modes, hierarchy, inspector, editing, undo/redo, scene save/load, editor camera, picking, gizmos, detached window, prefabs, the scene system list, scroll-to in the hierarchy, rebuild-and-restart (7.7). Open: nested prefabs (WIP).
@@ -347,6 +349,22 @@ Open questions carried from `ui-roadmap.md`: iced maturity on the web and on mob
 - [ ] 7.6 **[N] Hot-patching systems with Subsecond (Dioxus).** Run the scheduler's system calls through `subsecond::HotFn`, so systems registered with `add_system` pick up new code on the next frame. Only function bodies of the game crate can be patched; struct layouts, statics and engine crates cannot. Native first. **Start with a small test:** hot-patch one script_demo system and measure the cost per call. _Done when_ editing a system body changes the running game in under a second.
 - [x] 7.7 **[S] Seamless restart.** When a change cannot be patched (a component layout, a new type), snapshot the scene, rebuild, restart the game and restore it, mapping fields by name, with added fields set to their defaults. The core part exists (`restart_snapshot`, `restore_lenient`, `EFE_RESTORE_SNAPSHOT`). _Done when_ adding a field to a component keeps the scene and the editor camera position. _Done: the in-game editor's "Rebuild & Restart" (`crates/ui/src/editor/restart.rs`, `EditorPlugin::rebuild_package`)._
 
+### Editor UI and remote development
+
+- [ ] 7.8 **[N] Finish the in-game editor UI.** Start with one complete screen and test it in the engine before designing the remaining screens.
+  - [ ] Audit existing `efeengine-ui` widgets and editor panels. Map each Figma component to its Rust counterpart and list missing controls and states.
+  - [ ] Define shared theme tokens in Figma and Rust for typography, colors, spacing, borders, radii and icons. Try Inter and JetBrains Mono, 12–13 px text, 16 px icons, 24–28 px controls, a 4 px spacing grid and an orange accent on dark panels. Check readability at desktop display scales.
+  - [ ] Build reusable Figma components for buttons, icon buttons, checkboxes, dropdowns, numeric and vector fields, color pickers, property rows, inspector sections, trees, tabs, dock panels, splitters, context menus, asset cards and tooltips. Include hover, pressed, selected, focused and disabled variants where applicable.
+  - [ ] Prototype the main workspace with a toolbar and play controls, hierarchy on the left, Scene/Game viewport in the center, inspector on the right, asset browser and console below, and a status bar. Test resizing and the detached native window.
+  - [ ] Link the Figma frame and component specs for agent handoff via Figma MCP or exports. Implement the screen with the shared theme and compare native screenshots to the reference at matching sizes.
+  - [ ] Verify the full workflow on a small map. Place a prefab, edit a component, undo and redo, save, reopen, play and stop. Check keyboard focus and selection across panels. Refine the design before expanding to animation and task views.
+
+- [ ] 7.9 **[N] Remote development after the editor.** Run the game locally and use a web dashboard for control. Keep the working tree, agents, compilers and tests on the server. Build on [remote builds](docs/REMOTE_BUILD.md), [mod reload](docs/MOD_LOADING.md) and 7.7.
+  - [ ] First demo — change a Büke behavior on the server, test and deliver the compiled mod to a development-only client plugin. Verify the running native game updates without a local build, keeps player position and health, and survives a failed update.
+  - [ ] Add authenticated live updates for scene and prefab edits, assets and mods. Preview, accept or revert a version. For incompatible Rust changes, fetch a compatible native build and restore the scene and camera through the launcher.
+  - [ ] Place markers in the native viewport. Send the scene, coordinates, stable object ID when available, screenshot, nearby entities, revision and task description to the dashboard. Support jumping back to a marker.
+  - [ ] Let an agent inspect the scene, apply validated prefab or component edits, run gameplay tests and submit a preview. Show task progress, logs and revision history in the dashboard.
+
 ## Later: multiple windows (done)
 
 - [x] `Engine::create_window(WindowDesc)` and `Commands::create_window` (id reserved at once): extra SDL windows natively, a canvas mounted in any HTML element (`web_element`), an existing canvas (`web_canvas`) or a box in `<body>` on the web.
@@ -395,6 +413,10 @@ Open questions carried from `ui-roadmap.md`: iced maturity on the web and on mob
   - _Done when_ `examples/net_game` runs over renet with encryption on, and a client without a valid token is refused.
 
 ## Later: mod support
+
+- [ ] **Multiplayer system sides in mods.** Let mod authors, including Büke authors, mark each system as `Server`, `Client` or `Hybrid` within the same mod. Follow the [Rust side model](docs/MULTIPLAYER.md#the-side-model).
+  - [ ] Preserve the side through packaging and hot reload. Keep existing untagged mods working.
+  - [ ] Test one mod with all three kinds on server, client and single-player, before and after reload. Each multiplayer role runs its own systems plus hybrid systems. With no role, all three run.
 
 Found while writing a shader mod for a 2D game (`examples/ruin_blade/mods/arcane_sparks`, 2026-12-26), most useful first.
 
