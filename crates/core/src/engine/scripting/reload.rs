@@ -21,10 +21,10 @@ use efemod::{Manifest, ResolveProblem};
 use super::Scripting;
 use super::load::{FolderKept, ModBody, ModItem};
 use super::packages::{Built, LoadReport, Origin, Reloaded, UnloadReport, rebuilt};
-use super::types::{LogLevel, ModError, ModuleId, ScriptError};
+use super::types::{LogLevel, ModError, ModuleId, Script, ScriptError, SpawnedBy};
 use crate::engine::resources::Resources;
 use crate::engine::types::TypeRegistry;
-use hecs::World;
+use hecs::{Entity, World};
 
 /// Builds the new version of a mod that is being replaced (compiles a folder, or just hands
 /// over the read package) and what a source keeps of a folder.
@@ -71,24 +71,21 @@ struct Saved {
     origin: Option<Origin>,
 }
 
-impl Scripting {
-    /// Loaded modules that depend on `idx`: they import a namespace it owns (or copy a struct
-    /// or use an event of it), or declare it in their manifest.
-    fn direct_dependents(&self, idx: usize) -> Vec<usize> {
-        let mut v = self.dependents_of(idx);
-        let name = &self.modules[idx].name;
-        for (j, m) in self.modules.iter().enumerate() {
-            if j != idx
-                && m.loaded
-                && !v.contains(&j)
-                && m.package.as_ref().is_some_and(|p| p.manifest.dependencies.iter().any(|d| d.id == *name))
-            {
-                v.push(j);
+/// Rebinds surviving game-owned `Script` components to replacement module ids and resets `state`.
+/// Entries whose logical package is missing from `new_ids` (e.g. a failed restore) have `state`
+/// reset and keep their dead, never-reused old id so they never target an unrelated module.
+fn rebind_scripts(world: &mut World, rebind: &[(Entity, String)], new_ids: &BTreeMap<String, ModuleId>) {
+    for (entity, mod_name) in rebind {
+        if let Ok(mut s) = world.get::<&mut Script>(*entity) {
+            s.state = 0;
+            if let Some(&new_id) = new_ids.get(mod_name.as_str()) {
+                s.module = new_id;
             }
         }
-        v
     }
+}
 
+impl Scripting {
     /// Every loaded module that depends on `root`, transitively (not `root`).
     fn dependents_closure(&self, root: usize) -> BTreeSet<usize> {
         let mut set = BTreeSet::new();
@@ -237,6 +234,22 @@ impl Scripting {
             pending.insert(t.idx, t);
         }
 
+        // Capture surviving game-owned `Script` components before unloading; entities spawned by
+        // an affected module are despawned by `release_module_state`.
+        let rebind: Vec<(Entity, String)> = world
+            .query::<(Entity, &Script, Option<&SpawnedBy>)>()
+            .iter()
+            .filter_map(|(e, s, sb)| {
+                let old_idx = s.module.0 as usize;
+                if !affected.contains(&old_idx) {
+                    return None;
+                }
+                if sb.is_some_and(|by| affected.contains(&(by.module().0 as usize))) {
+                    return None;
+                }
+                Some((e, names[&old_idx].clone()))
+            })
+            .collect();
         let mut saved: Vec<Saved> = Vec::new();
         for &i in &affected {
             let id = ModuleId(i as u32);
@@ -247,7 +260,8 @@ impl Scripting {
         for &i in affected.iter().rev() {
             if let Err(e) = self.unload_swap(i, res, types, world, true) {
                 let cause = format!("unloading `{}`: {e}", names[&i]);
-                let restored = self.restore(saved, res, world, types);
+                let (restored, restored_ids) = self.restore(saved, res, world, types);
+                rebind_scripts(world, &rebind, &restored_ids);
                 return Err((cause, restored));
             }
         }
@@ -325,12 +339,14 @@ impl Scripting {
                     self.log(LogLevel::Error, format!("reload: undoing the load of module {} failed: {e}", id.0));
                 }
             }
-            let restored = self.restore(saved, res, world, types);
+            let (restored, restored_ids) = self.restore(saved, res, world, types);
+            rebind_scripts(world, &rebind, &restored_ids);
             return Err((cause, restored));
         }
 
-        // Success: origins follow their mods to the new ids.
+        // Success: origins and surviving `Script`s follow their mods to the new ids.
         let mut out = Vec::new();
+        let mut new_ids = BTreeMap::new();
         for (old, id) in &done {
             let s = saved.iter_mut().find(|s| s.idx == *old).expect("saved");
             let folder = kept.remove(old).flatten();
@@ -350,14 +366,24 @@ impl Scripting {
                     }
                 }
             }
+            new_ids.insert(s.name.clone(), *id);
             out.push((s.name.clone(), *id));
         }
+        rebind_scripts(world, &rebind, &new_ids);
         Ok(out)
     }
 
-    /// Load the saved mods again, in load order, with their origins. True when all are back.
-    fn restore(&mut self, saved: Vec<Saved>, res: &mut Resources, world: &mut World, types: &mut TypeRegistry) -> bool {
+    /// Load the saved mods again, in load order, with their origins. Returns whether all are back
+    /// and the new [`ModuleId`] for every mod that was restored.
+    fn restore(
+        &mut self,
+        saved: Vec<Saved>,
+        res: &mut Resources,
+        world: &mut World,
+        types: &mut TypeRegistry,
+    ) -> (bool, BTreeMap<String, ModuleId>) {
         let mut ok = true;
+        let mut restored_ids = BTreeMap::new();
         for Saved { idx, name, built, origin } in saved {
             let id = match self.loaded_mod_idx(&name) {
                 Some(i) => Ok(ModuleId(i as u32)),
@@ -369,6 +395,7 @@ impl Scripting {
                         o.id = id;
                         self.origins.push(o);
                     }
+                    restored_ids.insert(name, id);
                 }
                 Err(e) => {
                     ok = false;
@@ -379,7 +406,7 @@ impl Scripting {
                 }
             }
         }
-        ok
+        (ok, restored_ids)
     }
 }
 
