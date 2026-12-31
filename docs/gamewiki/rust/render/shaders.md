@@ -43,6 +43,7 @@ fn main() {
             fragment: Some("fs_main".into()),
             compute: None,
             params: vec![[1.0, 0.6, 0.2, 1.0]],
+            textures: Vec::new(),
         })
         .expect("valid WGSL");
     shaders.enable(id);
@@ -65,8 +66,14 @@ fn main() {
 }
 ```
 
-Fragment inputs: `@location(0) uv`, `(1) world`, `(2) color`, `(3) data0`, `(4) data1`. The only
-binding allowed is `params` at group 1 binding 0 (no textures, no time: pass time in a param).
+Fragment inputs: `@location(0) uv`, `(1) world`, `(2) color`, `(3) data0`, `(4) data1`. Bindings:
+`params` at group 1 binding 0, and up to 4 optional `(texture_2d<f32>, filtering sampler)` pairs at
+group 2 bindings `0..=7` (even = texture, odd = sampler, fragment only; declared in
+`ShaderDesc::textures` as `SpriteTextureDesc { path, filter, wrap }`, changed at run time with
+`ShaderRegistry::set_texture(id, slot, handle)` where `TextureHandle::NONE` shows white). Shaders
+without textures keep the 2-group layout; textured shaders share a fixed 3-group layout with empty
+slots bound to white. Sampling uses `GpuTextures`'s `Rgba8UnormSrgb` view so pixels match
+`SpriteRenderer`. No `view` binding and no time uniform (pass time in a param).
 
 - A quad lasts one frame. Submit again every frame.
 - Submissions are accepted only between `order::SCRIPTS - 1` and `order::SCRIPTS + 1` of

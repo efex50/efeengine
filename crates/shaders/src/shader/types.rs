@@ -6,6 +6,8 @@ use std::sync::Arc;
 use efeengine_core::bytemuck::{Pod, Zeroable};
 use efeengine_core::scripting::ModuleId;
 
+use super::textures::SpriteTextureDesc;
+
 /// Maximum number of `vec4<f32>` slots in [`ShaderParams`].
 pub const MAX_PARAM_SLOTS: usize = 16;
 
@@ -124,7 +126,7 @@ impl fmt::Display for Stages {
 }
 
 /// Non-stage permissions plus pipeline stages required by a shader or granted to a mod.
-/// Kept separate from [`Stages`] so loop execution is never mixed into a stage set.
+/// Kept separate from [`Stages`] so loop and texture execution are never mixed into a stage set.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct ShaderAccess {
     pub stages: Stages,
@@ -133,37 +135,47 @@ pub struct ShaderAccess {
     /// A long or endless loop can freeze the GPU for the whole machine, so grant this only to
     /// trusted mods.
     pub loops: bool,
+    /// Allows sprite shaders to bind and sample textures (group 2 bindings 0..=7).
+    pub textures: bool,
 }
 
 impl ShaderAccess {
-    pub const NONE: Self = Self { stages: Stages::NONE, loops: false };
-    pub const ALL: Self = Self { stages: Stages::ALL, loops: true };
+    pub const NONE: Self = Self { stages: Stages::NONE, loops: false, textures: false };
+    pub const ALL: Self = Self { stages: Stages::ALL, loops: true, textures: true };
 
-    /// Access for `stages` without loop permission.
+    /// Access for `stages` without loop or texture permission.
     pub const fn stages(stages: Stages) -> Self {
-        Self { stages, loops: false }
+        Self { stages, loops: false, textures: false }
     }
 
     pub const fn is_empty(self) -> bool {
-        self.stages.is_empty() && !self.loops
+        self.stages.is_empty() && !self.loops && !self.textures
     }
 
     pub const fn contains(self, required: Self) -> bool {
-        self.stages.contains(required.stages) && (!required.loops || self.loops)
+        self.stages.contains(required.stages) && (!required.loops || self.loops) && (!required.textures || self.textures)
     }
 
     /// Permissions set in `required` that are not set in `self`.
     pub const fn missing(self, required: Self) -> Self {
-        Self { stages: self.stages.missing(required.stages), loops: required.loops && !self.loops }
+        Self {
+            stages: self.stages.missing(required.stages),
+            loops: required.loops && !self.loops,
+            textures: required.textures && !self.textures,
+        }
     }
 }
 
 impl fmt::Display for ShaderAccess {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut first = true;
-        for (present, label) in
-            [(self.stages.vertex, "vertex"), (self.stages.fragment, "fragment"), (self.stages.compute, "compute"), (self.loops, "loops")]
-        {
+        for (present, label) in [
+            (self.stages.vertex, "vertex"),
+            (self.stages.fragment, "fragment"),
+            (self.stages.compute, "compute"),
+            (self.loops, "loops"),
+            (self.textures, "textures"),
+        ] {
             if present {
                 if !first {
                     f.write_str(", ")?;
@@ -206,6 +218,8 @@ pub struct ShaderDesc {
     pub fragment: Option<String>,
     pub compute: Option<String>,
     pub params: Vec<[f32; 4]>,
+    /// Optional texture slots for [`ShaderKind::Sprite`] (at most 4; must be empty for other kinds).
+    pub textures: Vec<SpriteTextureDesc>,
 }
 
 /// Group 1 binding 3 (effects) or group 2 binding 0 (materials). 256 bytes.

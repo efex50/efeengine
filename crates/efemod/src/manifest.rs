@@ -9,7 +9,7 @@ use crate::error::PackageError;
 use crate::resolve::Dependency;
 use crate::version::{Version, VersionReq};
 
-/// Requested or granted shader permissions (stages plus optional loop execution).
+/// Requested or granted shader permissions (stages, loops and sprite textures).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ShaderPermissions {
     pub vertex: bool,
@@ -20,12 +20,14 @@ pub struct ShaderPermissions {
     /// A long or endless loop can freeze the GPU for the whole machine, so games should grant this
     /// only to mods they trust.
     pub loops: bool,
+    /// Allow sprite shaders to declare and sample textures (group 2 bindings 0..=7).
+    pub textures: bool,
 }
 
 impl ShaderPermissions {
     /// True when at least one shader permission flag is set.
     pub const fn any(self) -> bool {
-        self.vertex || self.fragment || self.compute || self.loops
+        self.vertex || self.fragment || self.compute || self.loops || self.textures
     }
 
     /// Componentwise intersection of two shader permission sets.
@@ -35,6 +37,7 @@ impl ShaderPermissions {
             fragment: self.fragment && other.fragment,
             compute: self.compute && other.compute,
             loops: self.loops && other.loops,
+            textures: self.textures && other.textures,
         }
     }
 
@@ -44,6 +47,7 @@ impl ShaderPermissions {
             && (!needed.fragment || self.fragment)
             && (!needed.compute || self.compute)
             && (!needed.loops || self.loops)
+            && (!needed.textures || self.textures)
     }
 }
 
@@ -56,7 +60,7 @@ pub struct Permissions {
     pub budget: Option<u64>,
     /// Requested maximum memory in 64 KiB pages, `1 ..= 65536`.
     pub memory_pages: Option<u32>,
-    /// Requested shader permissions (stages and loops; all false by default; omitted when empty).
+    /// Requested shader permissions (stages, loops and sprite textures; all false by default; omitted when empty).
     pub shader: ShaderPermissions,
 }
 
@@ -404,6 +408,9 @@ impl Manifest {
             if p.shader.loops {
                 sf.push("\"loops\": true");
             }
+            if p.shader.textures {
+                sf.push("\"textures\": true");
+            }
             pf.push(format!("    \"shader\": {{ {} }}", sf.join(", ")));
         }
         if !pf.is_empty() {
@@ -427,8 +434,9 @@ fn parse_shader_permissions(v: &Value) -> Result<ShaderPermissions, PackageError
             "fragment" => &mut out.fragment,
             "compute" => &mut out.compute,
             "loops" => &mut out.loops,
+            "textures" => &mut out.textures,
             other => {
-                return err(format!("permissions.shader: unknown key {} (known: vertex, fragment, compute, loops)", show(other)));
+                return err(format!("permissions.shader: unknown key {} (known: vertex, fragment, compute, loops, textures)", show(other)));
             }
         };
         *slot = val.as_bool().ok_or_else(|| PackageError::Manifest(format!("permissions.shader.{k}: must be a boolean")))?;

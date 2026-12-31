@@ -116,7 +116,7 @@ impl ModPolicy for RuinBladePolicy {
         Ok(Grant {
             namespaces: vec!["engine.shader".to_string(), "engine.math".to_string(), "ruin_blade.spells".to_string()],
             budget: VM_BUDGET,
-            shader: ShaderPermissions { vertex: false, fragment, compute: false, loops: false },
+            shader: ShaderPermissions { vertex: false, fragment, compute: false, loops: false, textures: false },
             ..Grant::default()
         })
     }

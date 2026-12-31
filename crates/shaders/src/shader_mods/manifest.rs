@@ -6,12 +6,16 @@ use std::sync::Arc;
 use efeengine_core::efevm::api::json::Value;
 
 use crate::contract::BlendMode;
-use crate::shader::{MAX_NAME_BYTES, MAX_PARAM_SLOTS, ShaderDesc, ShaderKind, ShaderLimits, SpriteBlend};
+use crate::shader::{
+    MAX_NAME_BYTES, MAX_PARAM_SLOTS, MAX_SPRITE_TEXTURES, ShaderDesc, ShaderKind, ShaderLimits, SpriteBlend, SpriteFilter,
+    SpriteTextureDesc, SpriteWrap,
+};
 
 /// Runtime shader ABI version accepted by this renderer.
 pub(crate) const SHADER_ABI_VERSION: u64 = 1;
 
-const ALLOWED_KEYS: &[&str] = &["abi", "name", "kind", "path", "vertex", "fragment", "compute", "order", "blend", "params"];
+const ALLOWED_KEYS: &[&str] = &["abi", "name", "kind", "path", "vertex", "fragment", "compute", "order", "blend", "params", "textures"];
+const ALLOWED_TEXTURE_KEYS: &[&str] = &["path", "filter", "wrap"];
 
 #[derive(Clone, Debug)]
 pub(crate) struct ShaderDecl {
@@ -23,6 +27,7 @@ pub(crate) struct ShaderDecl {
     pub(crate) fragment: Option<String>,
     pub(crate) compute: Option<String>,
     pub(crate) params: Vec<[f32; 4]>,
+    pub(crate) textures: Vec<SpriteTextureDesc>,
 }
 
 impl ShaderDecl {
@@ -35,6 +40,7 @@ impl ShaderDecl {
             fragment: self.fragment.clone(),
             compute: self.compute.clone(),
             params: self.params.clone(),
+            textures: self.textures.clone(),
         }
     }
 
@@ -49,6 +55,7 @@ impl ShaderDecl {
             && self.compute == other.compute
             && self.params.len() == other.params.len()
             && self.params.iter().zip(other.params.iter()).all(|(a, b)| a.iter().zip(b.iter()).all(|(x, y)| x.to_bits() == y.to_bits()))
+            && self.textures == other.textures
     }
 }
 
@@ -178,8 +185,9 @@ fn parse_one(idx: usize, value: &Value, limits: &ShaderLimits) -> Result<ShaderD
     check_stage_entries(&ctx, kind, vertex.as_deref(), fragment.as_deref(), compute.as_deref())?;
 
     let params = parse_params(value, &ctx, limits)?;
+    let textures = parse_textures(value, &ctx, kind)?;
 
-    Ok(ShaderDecl { name, kind, blend: material_blend, path: path.to_owned(), vertex, fragment, compute, params })
+    Ok(ShaderDecl { name, kind, blend: material_blend, path: path.to_owned(), vertex, fragment, compute, params, textures })
 }
 
 fn required_ident(obj: &Value, idx: usize, key: &str, label: &str) -> Result<String, String> {
@@ -214,25 +222,78 @@ fn check_ident(ctx: &str, field: &str, s: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn check_shader_path(ctx: &str, path: &str) -> Result<(), String> {
+fn check_shader_asset_path(ctx: &str, label: &str, path: &str, ext: &str, hint: &str) -> Result<(), String> {
     if path.chars().any(char::is_control) || path.contains('\\') {
-        return Err(format!("{ctx}: invalid shader path `{path}`"));
+        return Err(format!("{ctx}: invalid {label} `{path}`"));
     }
     let Some(rest) = path.strip_prefix("shaders/") else {
-        return Err(format!("{ctx}: shader path `{path}` must start with `shaders/`"));
+        return Err(format!("{ctx}: {label} `{path}` must start with `shaders/`"));
     };
     if rest.is_empty() || rest.ends_with('/') {
-        return Err(format!("{ctx}: invalid shader path `{path}`"));
+        return Err(format!("{ctx}: invalid {label} `{path}`"));
     }
     for seg in rest.split('/') {
         if seg.is_empty() || seg == "." || seg == ".." {
-            return Err(format!("{ctx}: invalid segment in shader path `{path}`"));
+            return Err(format!("{ctx}: invalid segment in {label} `{path}`"));
         }
     }
-    if !path.ends_with(".wgsl") {
-        return Err(format!("{ctx}: shader path `{path}` must end with `.wgsl` (packages carry compiled WGSL only)"));
+    if !path.ends_with(ext) {
+        return Err(format!("{ctx}: {label} `{path}` must end with `{ext}` ({hint})"));
     }
     Ok(())
+}
+
+fn check_shader_path(ctx: &str, path: &str) -> Result<(), String> {
+    check_shader_asset_path(ctx, "shader path", path, ".wgsl", "packages carry compiled WGSL only")
+}
+
+fn parse_textures(obj: &Value, ctx: &str, kind: ShaderKind) -> Result<Vec<SpriteTextureDesc>, String> {
+    let Some(raw) = obj.get("textures") else {
+        return Ok(Vec::new());
+    };
+    if !matches!(kind, ShaderKind::Sprite { .. }) {
+        return Err(format!("{ctx}: `textures` is only allowed when kind = \"sprite\""));
+    }
+    let items = raw.as_array().ok_or_else(|| format!("{ctx}: `textures` must be an array of texture slot tables"))?;
+    if items.len() > MAX_SPRITE_TEXTURES {
+        return Err(format!("{ctx}: `textures` has {} slots, limit is {MAX_SPRITE_TEXTURES}", items.len()));
+    }
+    let mut out = Vec::with_capacity(items.len());
+    for (slot, item) in items.iter().enumerate() {
+        let sctx = format!("{ctx}: textures[{slot}]");
+        let entries = item.entries().ok_or_else(|| format!("{sctx} must be a table"))?;
+        for (key, _) in entries {
+            if !ALLOWED_TEXTURE_KEYS.contains(&key.as_str()) {
+                return Err(format!("{sctx}: unknown key `{key}` (known: path, filter, wrap)"));
+            }
+        }
+        let path = match item.get("path") {
+            None => None,
+            Some(v) => {
+                let p = v.as_str().ok_or_else(|| format!("{sctx}: `path` must be a string"))?;
+                check_shader_asset_path(&sctx, "texture path", p, ".png", "sprite shader textures must be PNG files")?;
+                Some(p.to_owned())
+            }
+        };
+        let filter = match item.get("filter") {
+            None => SpriteFilter::Nearest,
+            Some(v) => match v.as_str().ok_or_else(|| format!("{sctx}: `filter` must be a string"))? {
+                "nearest" => SpriteFilter::Nearest,
+                "linear" => SpriteFilter::Linear,
+                other => return Err(format!("{sctx}: invalid filter `{other}` (expected \"nearest\" or \"linear\")")),
+            },
+        };
+        let wrap = match item.get("wrap") {
+            None => SpriteWrap::Clamp,
+            Some(v) => match v.as_str().ok_or_else(|| format!("{sctx}: `wrap` must be a string"))? {
+                "clamp" => SpriteWrap::Clamp,
+                "repeat" => SpriteWrap::Repeat,
+                other => return Err(format!("{sctx}: invalid wrap `{other}` (expected \"clamp\" or \"repeat\")")),
+            },
+        };
+        out.push(SpriteTextureDesc { path, filter, wrap });
+    }
+    Ok(out)
 }
 
 fn check_stage_entries(
