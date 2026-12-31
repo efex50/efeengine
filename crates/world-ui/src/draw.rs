@@ -7,13 +7,13 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use efeengine_core::prelude::*;
-use efeengine_core::render::{Draw2D, Draw2DOverlay, OVERLAY_TEXTURE_BASE, Overlay2D, Rect};
+use efeengine_core::render::{Draw2D, Draw2DOverlay, NinePart, OVERLAY_TEXTURE_BASE, Overlay2D, Rect};
 use efeengine_ui::style::TextAlign;
 use efeengine_ui::text_kit::shapes::Mesh;
 use efeengine_ui::text_kit::text::{TextCell, TextSpec, TextSystem};
 
-use crate::components::Color;
 use crate::extract::{Item, RootAnchorSnapshot, Snapshot};
+use crate::fill::{BarClip, FillRect, bar_sub_rect, clamp_frac, faded, paint_fill};
 use crate::project::{CamView, project_3d, to_screen};
 
 /// Texture ids for the glyph atlas: one per window, above the ids the fallback UI uses
@@ -32,12 +32,13 @@ pub struct WorldUiOverlay {
     pub(crate) text: TextSystem,
     pub(crate) cells: HashMap<Entity, TextCell>,
     pub(crate) mesh: Mesh,
+    pub(crate) parts: Vec<NinePart>,
     atlas_tex: Option<TextureHandle>,
 }
 
 impl WorldUiOverlay {
     pub(crate) fn new(shared: Rc<RefCell<Snapshot>>) -> Self {
-        Self { shared, text: TextSystem::new(false), cells: HashMap::new(), mesh: Mesh::new(), atlas_tex: None }
+        Self { shared, text: TextSystem::new(false), cells: HashMap::new(), mesh: Mesh::new(), parts: Vec::new(), atlas_tex: None }
     }
 }
 
@@ -119,7 +120,16 @@ impl WorldUiOverlay {
 
     /// Draws an element whose top-left is `origin` (logical px) at `alpha` and `ui_scale`.
     #[allow(clippy::too_many_arguments)]
-    fn paint(&mut self, item: &Item, origin: Vec2, alpha: f32, scale: f32, ui_scale: f32, atlas: TextureHandle, out: &mut dyn Draw2D) {
+    pub(crate) fn paint(
+        &mut self,
+        item: &Item,
+        origin: Vec2,
+        alpha: f32,
+        scale: f32,
+        ui_scale: f32,
+        atlas: TextureHandle,
+        out: &mut dyn Draw2D,
+    ) {
         let px_scale = scale * ui_scale;
         let phys = |p: Vec2, s: Vec2| Rect::new(p.x * scale, p.y * scale, s.x * scale, s.y * scale);
         match item {
@@ -150,24 +160,15 @@ impl WorldUiOverlay {
             }
             Item::Bar { size, shown, ghost, back, fill, ghost_color, vertical } => {
                 let bar_size = *size * ui_scale;
-                self.mesh.rect(phys(origin, bar_size), faded(*back, alpha));
-                let frac = |v: f32| v.clamp(0.0, 1.0);
-                let (hi, g) = (frac(*shown), frac(*ghost));
-                let seg = |a: f32, b: f32| -> Rect {
-                    if *vertical {
-                        // Fills from the bottom: fraction 0 is the bottom edge.
-                        let top = origin.y + bar_size.y * (1.0 - b);
-                        let h = bar_size.y * (b - a);
-                        phys(Vec2::new(origin.x, top), Vec2::new(bar_size.x, h))
-                    } else {
-                        phys(Vec2::new(origin.x + bar_size.x * a, origin.y), Vec2::new(bar_size.x * (b - a), bar_size.y))
-                    }
-                };
+                let area = FillRect { origin, size: bar_size, alpha, scale, ui_scale };
+                paint_fill(back, area, None, &mut self.parts, &mut self.mesh, out);
+                let (hi, g) = (clamp_frac(*shown), clamp_frac(*ghost));
                 if g > hi {
-                    self.mesh.rect(seg(hi, g), faded(*ghost_color, alpha));
+                    self.mesh.rect(bar_sub_rect(area.physical(), hi, g, *vertical), faded(*ghost_color, alpha));
                 }
                 if hi > 0.0 {
-                    self.mesh.rect(seg(0.0, hi), faded(*fill, alpha));
+                    let clip = BarClip { fraction: hi, vertical: *vertical };
+                    paint_fill(fill, area, Some(clip), &mut self.parts, &mut self.mesh, out);
                 }
                 self.mesh.flush(out);
             }
@@ -177,7 +178,8 @@ impl WorldUiOverlay {
             Item::Container { vertical, gap, padding, background, children } => {
                 let total = self.measure(item, &mut HashSet::new()) * ui_scale;
                 if let Some(bg) = background {
-                    self.mesh.fill(phys(origin, total), 0.0, faded(*bg, alpha));
+                    let area = FillRect { origin, size: total, alpha, scale, ui_scale };
+                    paint_fill(bg, area, None, &mut self.parts, &mut self.mesh, out);
                     self.mesh.flush(out);
                 }
                 let mut cursor = origin + Vec2::splat(*padding * ui_scale);
@@ -197,10 +199,6 @@ impl WorldUiOverlay {
 
 fn text_spec(text: &str, size: f32, bold: bool) -> TextSpec {
     TextSpec { text: text.to_string(), size, font: None, bold, align: TextAlign::Start, wrap: false }
-}
-
-fn faded(c: Color, alpha: f32) -> Color {
-    [c[0], c[1], c[2], c[3] * alpha]
 }
 
 #[cfg(test)]
