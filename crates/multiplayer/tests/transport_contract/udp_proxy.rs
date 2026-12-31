@@ -67,6 +67,14 @@ pub struct Proxy {
     rng: Rng,
     pub dropped: usize,
     pub forwarded: usize,
+    /// Datagrams received from clients entering the proxy (before drops).
+    pub up_in: usize,
+    /// Datagrams received from the server entering the proxy (before drops).
+    pub down_in: usize,
+    /// Payload bytes received from clients entering the proxy (before drops).
+    pub up_bytes: usize,
+    /// Payload bytes received from the server entering the proxy (before drops).
+    pub down_bytes: usize,
 }
 
 impl Proxy {
@@ -85,7 +93,20 @@ impl Proxy {
             rng: Rng(7),
             dropped: 0,
             forwarded: 0,
+            up_in: 0,
+            down_in: 0,
+            up_bytes: 0,
+            down_bytes: 0,
         }
+    }
+
+    pub fn reset_counters(&mut self) {
+        self.dropped = 0;
+        self.forwarded = 0;
+        self.up_in = 0;
+        self.down_in = 0;
+        self.up_bytes = 0;
+        self.down_bytes = 0;
     }
 
     pub fn addr(&self) -> SocketAddr {
@@ -94,6 +115,13 @@ impl Proxy {
 
     /// `via` is the client whose upstream socket sends, `None` for the front socket.
     fn take(&mut self, via: Option<SocketAddr>, to: SocketAddr, data: &[u8]) {
+        if via.is_some() {
+            self.up_in += 1;
+            self.up_bytes += data.len();
+        } else {
+            self.down_in += 1;
+            self.down_bytes += data.len();
+        }
         if let Some(limit) = self.max_datagram {
             assert!(data.len() <= limit, "datagram of {} bytes exceeds {limit}", data.len());
         }

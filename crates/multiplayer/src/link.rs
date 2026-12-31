@@ -260,13 +260,14 @@ impl Link {
 
     /// Hand queued packets to the transport. Allows one oversized front packet per flush so a
     /// legal baseline larger than `max_queued_outbound` can never stall permanently.
+    /// Returns whether at least one packet was handed to `transport.send`.
     pub fn flush(
         &mut self,
         transport: &mut dyn Transport,
         now: Duration,
         limits: &Limits,
         block_timeout: Duration,
-    ) -> Result<(), LinkError> {
+    ) -> Result<bool, LinkError> {
         if let Some(err) = self.failed.clone() {
             return Err(err);
         }
@@ -274,8 +275,9 @@ impl Link {
     }
 
     /// Best-effort flush used when delivering a final reject or disconnect message before closing.
-    pub fn flush_final(&mut self, transport: &mut dyn Transport, limits: &Limits) {
-        let _ = self.flush_inner(transport, None, limits);
+    /// Returns whether at least one packet was handed to `transport.send`.
+    pub fn flush_final(&mut self, transport: &mut dyn Transport, limits: &Limits) -> bool {
+        self.flush_inner(transport, None, limits).unwrap_or(false)
     }
 
     fn flush_inner(
@@ -283,7 +285,7 @@ impl Link {
         transport: &mut dyn Transport,
         block: Option<(Duration, Duration)>,
         limits: &Limits,
-    ) -> Result<(), LinkError> {
+    ) -> Result<bool, LinkError> {
         let mut budget = limits.max_queued_outbound;
         let mut sent_any = false;
         while let Some(msg) = self.outbox.front_mut() {
@@ -297,7 +299,7 @@ impl Link {
             };
             let len = data.len();
             if len > budget && sent_any {
-                return Ok(());
+                return Ok(sent_any);
             }
             match transport.send(self.peer, msg.channel, data.clone()) {
                 Ok(()) => {
@@ -328,7 +330,7 @@ impl Link {
                             return Err(self.record_failure(err));
                         }
                     }
-                    return Ok(());
+                    return Ok(sent_any);
                 }
                 Err(e) => {
                     if msg.channel.reliable() || matches!(e, TransportError::TooLarge | TransportError::NotConnected) {
@@ -351,7 +353,7 @@ impl Link {
             }
         }
         self.blocked_since = None;
-        Ok(())
+        Ok(sent_any)
     }
 
     /// Check and decode one packet or whole message. `None`: a duplicate, or a fragment of an
@@ -464,7 +466,7 @@ mod tests {
     #[test]
     fn oversized_legal_baseline_flushes_without_stalling() {
         let limits = Limits { max_queued_outbound: 1024, max_reassembled: 64 * 1024, ..Limits::default() };
-        let framing = Framing::Whole { max_message: 64 * 1024, max_unreliable: 512 };
+        let framing = Framing::Whole { max_message: 64 * 1024, max_state: 512, max_unreliable: 512 };
         let mut link = Link::new(PeerId(1), Duration::ZERO, false, &limits);
         let mut t = RecordTransport::new(framing);
 
@@ -497,7 +499,7 @@ mod tests {
     #[test]
     fn stale_unsent_state_is_replaced_and_evicted_for_control() {
         let limits = Limits { max_queued_outbound: 256, max_reassembled: 4096, ..Limits::default() };
-        let framing = Framing::Whole { max_message: 4096, max_unreliable: 256 };
+        let framing = Framing::Whole { max_message: 4096, max_state: 256, max_unreliable: 256 };
         let mut link = Link::new(PeerId(1), Duration::ZERO, false, &limits);
         let mut t = RecordTransport::new(framing);
         t.block = true;
@@ -520,14 +522,14 @@ mod tests {
     #[test]
     fn promoted_state_does_not_pile_up_behind_a_slow_baseline() {
         let limits = Limits { max_queued_outbound: 1024, max_reassembled: 64 * 1024, ..Limits::default() };
-        let framing = Framing::Whole { max_message: 64 * 1024, max_unreliable: 128 };
+        let framing = Framing::Whole { max_message: 64 * 1024, max_state: 128, max_unreliable: 128 };
         let mut link = Link::new(PeerId(1), Duration::ZERO, false, &limits);
         let mut t = RecordTransport::new(framing);
         t.block = true;
         let at = |tick| Header { tick, ..Header::default() };
         link.send(framing, Channel::Control, at(1), &snapshot(4096), &limits).expect("baseline");
         for tick in 2..100 {
-            // larger than `max_unreliable`, every third one also larger than the ordinary queue
+            // larger than `max_state`, every third one also larger than the ordinary queue
             let size = if tick % 3 == 0 { 2048 } else { 600 };
             link.send(framing, Channel::State, at(tick), &snapshot(size), &limits).expect("superseded, never a failure");
             link.flush(&mut t, Duration::ZERO, &limits, Duration::from_secs(5)).expect("blocked");
@@ -546,7 +548,7 @@ mod tests {
     #[test]
     fn transport_too_large_and_sustained_would_block_fail_explicitly() {
         let limits = Limits::default();
-        let framing = Framing::Whole { max_message: 4096, max_unreliable: 1024 };
+        let framing = Framing::Whole { max_message: 4096, max_state: 1024, max_unreliable: 1024 };
 
         let mut link = Link::new(PeerId(1), Duration::ZERO, false, &limits);
         let mut t = RecordTransport::new(framing);
@@ -568,7 +570,7 @@ mod tests {
     #[test]
     fn whole_rejects_inbound_efen_fragment_without_refreshing_last_heard() {
         let limits = Limits::default();
-        let framing = Framing::Whole { max_message: 4096, max_unreliable: 1024 };
+        let framing = Framing::Whole { max_message: 4096, max_state: 1024, max_unreliable: 1024 };
         let mut link = Link::new(PeerId(1), Duration::ZERO, false, &limits);
         let frag = Message::Fragment(Fragment { message: 1, index: 0, count: 2, total: 10, data: vec![1; 5] });
         let bytes = encode(&Header::default(), &frag);
@@ -580,7 +582,7 @@ mod tests {
     #[test]
     fn whole_enforces_per_channel_inbound_limits() {
         let limits = Limits::default();
-        let framing = Framing::Whole { max_message: 4096, max_unreliable: 100 };
+        let framing = Framing::Whole { max_message: 4096, max_state: 100, max_unreliable: 100 };
         let mut link = Link::new(PeerId(1), Duration::ZERO, false, &limits);
         let bytes = encode(&Header::default(), &snapshot(120));
         assert!(matches!(

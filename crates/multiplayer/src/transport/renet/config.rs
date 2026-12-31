@@ -7,6 +7,8 @@ use std::time::Duration;
 use efeengine_platform::{random_bytes, time::unix_millis};
 use renet_netcode::{ConnectToken, NETCODE_KEY_BYTES, NETCODE_USER_DATA_BYTES};
 
+use crate::transport::Channel;
+
 use super::channels::{SLICE_SIZE, min_channel_memory};
 
 /// Maximum serialized byte length accepted for a netcode connect token (netcode 1.02 packet size).
@@ -155,8 +157,11 @@ impl std::fmt::Debug for ConnectTokenBytes {
 pub struct RenetLimits {
     /// Largest complete message accepted on [`Channel::Control`](crate::transport::Channel::Control).
     pub max_message: usize,
-    /// Largest complete message accepted on [`Channel::State`](crate::transport::Channel::State)
-    /// and [`Channel::Input`](crate::transport::Channel::Input).
+    /// Largest complete message accepted on [`Channel::Input`](crate::transport::Channel::Input)
+    /// (and reported by [`Transport::max_packet_len`](crate::transport::Transport::max_packet_len)).
+    /// [`Channel::State`](crate::transport::Channel::State) stays unreliable up to
+    /// `min(max_message, available_bytes_per_tick)` and is sliced by `renet` into
+    /// [`SLICE_SIZE`]-byte datagrams instead of being promoted to `Control`.
     pub max_unreliable: usize,
     /// Per-channel send/receive memory cap passed to `renet`.
     pub channel_memory: usize,
@@ -169,6 +174,11 @@ pub struct RenetLimits {
     /// `SendChannelUnreliable` drops unreliable messages queued for that tick.
     pub available_bytes_per_tick: u64,
     /// Retransmission interval for [`Channel::Control`](crate::transport::Channel::Control).
+    ///
+    /// Upstream `renet` 2.0.1 uses a fixed, non-RTT-adaptive timer shared by every peer on a
+    /// server (so it cannot be derived per connection from handshake RTT). The default (300 ms,
+    /// matching `renet::DefaultChannel`) avoids spurious resends up to ~250 ms RTT plus frame
+    /// wait and allows 4 attempts inside the 1 s `close_timeout`. Lower it for LAN deployments.
     pub control_resend: Duration,
     /// Maximum time a locally closed connection stays open to flush queued `Control` messages.
     pub close_timeout: Duration,
@@ -182,13 +192,29 @@ impl Default for RenetLimits {
             channel_memory: 5 * 1024 * 1024,
             event_queue_bytes: 4 * 1024 * 1024,
             available_bytes_per_tick: 60_000,
-            control_resend: Duration::from_millis(100),
+            control_resend: Duration::from_millis(300),
             close_timeout: Duration::from_secs(1),
         }
     }
 }
 
 impl RenetLimits {
+    /// Largest unreliable [`Channel::State`] message accepted by `renet`. Capped at
+    /// `available_bytes_per_tick` because upstream `SendChannelUnreliable` drops any single
+    /// message larger than that tick budget.
+    pub(crate) fn max_state_bytes(&self) -> usize {
+        let tick_budget = usize::try_from(self.available_bytes_per_tick).unwrap_or(usize::MAX);
+        self.max_message.min(tick_budget)
+    }
+
+    pub(crate) fn max_len_for(&self, channel: Channel) -> usize {
+        match channel {
+            Channel::Control => self.max_message,
+            Channel::State => self.max_state_bytes(),
+            Channel::Input => self.max_unreliable,
+        }
+    }
+
     pub fn validate(&self) -> Result<(), RenetError> {
         if self.max_message == 0 {
             return Err(RenetError::InvalidConfig("max_message must be greater than zero"));

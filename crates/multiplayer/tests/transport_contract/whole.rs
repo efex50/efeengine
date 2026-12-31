@@ -22,15 +22,20 @@ pub struct WireCounters {
 pub struct WholeTransport {
     inner: SimTransport,
     max_message: usize,
+    max_state: usize,
     max_unreliable: usize,
     counters: WireCounters,
 }
 
 impl WholeTransport {
     pub fn new(inner: SimTransport, max_message: usize, max_unreliable: usize, counters: WireCounters) -> Self {
+        Self::with_state(inner, max_message, max_unreliable, max_unreliable, counters)
+    }
+
+    pub fn with_state(inner: SimTransport, max_message: usize, max_state: usize, max_unreliable: usize, counters: WireCounters) -> Self {
         let mut inner = inner;
         inner.max_packet = max_message;
-        Self { inner, max_message, max_unreliable, counters }
+        Self { inner, max_message, max_state, max_unreliable, counters }
     }
 }
 
@@ -40,7 +45,12 @@ impl Transport for WholeTransport {
     }
 
     fn send(&mut self, peer: PeerId, channel: Channel, data: Arc<[u8]>) -> Result<(), TransportError> {
-        if data.len() > self.max_message || (!channel.reliable() && data.len() > self.max_unreliable) {
+        let max = match channel {
+            Channel::Control => self.max_message,
+            Channel::State => self.max_state,
+            Channel::Input => self.max_unreliable,
+        };
+        if data.len() > max {
             return Err(TransportError::TooLarge);
         }
         if data.len() >= 7 && data[..4] == MAGIC && data[6] == Kind::Fragment as u8 {
@@ -63,7 +73,7 @@ impl Transport for WholeTransport {
     }
 
     fn framing(&self, _peer: PeerId) -> Framing {
-        Framing::Whole { max_message: self.max_message, max_unreliable: self.max_unreliable }
+        Framing::Whole { max_message: self.max_message, max_state: self.max_state, max_unreliable: self.max_unreliable }
     }
 
     fn begin_tick(&mut self, _elapsed: Duration) -> Result<(), TransportError> {
