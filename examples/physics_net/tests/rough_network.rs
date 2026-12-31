@@ -68,9 +68,10 @@ fn two_clients_rough_network_predict_push_boxes_teleport_and_single_jump_fx() {
 
     // 2. Drive c0 forward straight through box #2 (-1.3, 0.45, -2.0) while jumping 3 times.
     //    Drive c1 toward the teleport pad (0.0, 0.0, -7.5).
+    //    A jump takes about 80 ticks, so every press finds c0 on the ground.
     let mut c0_jumps_sent = 0u64;
     for tick in 0..260u32 {
-        let jump_pressed = tick == 20 || tick == 90 || tick == 160;
+        let jump_pressed = [20, 115, 210].contains(&tick);
         if jump_pressed {
             c0_jumps_sent += 1;
         }
@@ -78,7 +79,7 @@ fn two_clients_rough_network_predict_push_boxes_teleport_and_single_jump_fx() {
             move_x: 0.0,
             move_z: 1.0,
             yaw: 0.0,
-            jump_held: (20..35).contains(&tick) || (90..105).contains(&tick) || (160..175).contains(&tick),
+            jump_held: [20, 115, 210].iter().any(|&t| (t..t + 15).contains(&tick)),
             jump_pressed,
         }));
 
