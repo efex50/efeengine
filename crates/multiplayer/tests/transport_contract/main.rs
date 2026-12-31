@@ -3,6 +3,9 @@
 #[path = "../common/mod.rs"]
 mod common;
 #[cfg(all(not(target_family = "wasm"), feature = "renet"))]
+#[path = "edge_cases.rs"]
+mod edge_cases;
+#[cfg(all(not(target_family = "wasm"), feature = "renet"))]
 #[path = "renet.rs"]
 mod renet_fixture;
 mod simulated;
@@ -264,6 +267,46 @@ mod renet_tests {
     #[test]
     fn renet_mux_serves_renet_and_tcp_clients_together() {
         renet_fixture::mux_serves_renet_and_tcp_clients_together();
+    }
+
+    #[test]
+    fn renet_missing_efad_user_data_is_rejected() {
+        edge_cases::missing_efad_user_data_is_rejected();
+    }
+
+    #[test]
+    fn renet_token_for_another_server_address_is_rejected() {
+        edge_cases::token_for_another_server_address_is_rejected();
+    }
+
+    #[test]
+    fn renet_duplicate_connection_id_is_handled_cleanly() {
+        edge_cases::duplicate_connection_id_is_handled_cleanly();
+    }
+
+    #[test]
+    fn renet_reconnect_with_fresh_credentials_succeeds() {
+        edge_cases::reconnect_with_fresh_credentials_succeeds();
+    }
+
+    #[test]
+    fn plain_udp_client_cannot_connect_to_renet_server() {
+        edge_cases::plain_udp_client_cannot_connect_to_renet_server();
+    }
+
+    #[test]
+    fn renet_baseline_larger_than_flush_budget_replicates_whole() {
+        edge_cases::baseline_larger_than_flush_budget_replicates_whole();
+    }
+
+    #[test]
+    fn renet_max_legal_and_illegal_message_lengths() {
+        edge_cases::max_legal_and_illegal_message_lengths();
+    }
+
+    #[test]
+    fn renet_slow_client_full_reliable_queue_does_not_block_healthy_client() {
+        edge_cases::slow_client_full_reliable_queue_does_not_block_healthy_client();
     }
 }
 

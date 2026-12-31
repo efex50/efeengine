@@ -113,8 +113,11 @@ and sent whole over transports with a larger packet or whole-message limit.
 against simulated (lossy, ordered and `Framing::Whole`, with `enforces_disconnect_state`), UDP (via
 the extracted `udp_proxy.rs`), TCP, WebSocket (`--features websocket`) and encrypted `renet`
 (`--features renet`, also covering idle/timeout, close reasons, backpressure, wrong key, expired
-token, tampered datagrams, redaction and mixed `TransportMux`). `tests/udp.rs` keeps UDP-only
-cookie, amplification and 1,200-byte datagram assertions. `tests/rooms_mux.rs` covers mixed framing
+token, tampered datagrams, redaction, mixed `TransportMux`, and `edge_cases.rs`: missing EFAD, wrong
+server address, duplicate connection id, reconnect with fresh credentials, plain UDP rejected by a
+`renet` server, baseline larger than flush budget, exact max/max+1 message lengths plus inbound
+oversized drop, and slow client full reliable queue isolating healthy peers). `tests/udp.rs` keeps
+UDP-only cookie, amplification and 1,200-byte datagram assertions. `tests/rooms_mux.rs` covers mixed framing
 through rooms and `TransportMux`, single-counted `ROOM_ENVELOPE_LEN`, and room backlog/inbox byte
 bounds. `tests/admission.rs` covers `EFAD` and `EFTK`/`EFAR` over real sockets (valid, expired,
 replayed, concurrent, forged, wrong room, wrong and missing origin, unadmitted flood/timeout/rate
@@ -227,8 +230,13 @@ Simulation code must read `Transform`.
 
 ## Load test
 
-`examples/bot_load.rs` (`sim` or `tcp`): N bots against a headless server, reporting server tick
-time, traffic per client and corrections. Its module doc lists the options.
+`examples/bot_load.rs` (with `examples/bot_load/proxy.rs`) supports `sim`, `tcp`, `udp`, `renet`
+(`--features renet`) and `ws` (`--features websocket`): N bots in a child process against a headless
+server behind a loopback fault/wire-counting proxy, reporting server tick percentiles (p50/p95/p99/max),
+server thread CPU time, application and ingress wire bytes/packets (or stream chunks) per client,
+UDP datagram max and >1,200/>1,472 B counts, proxy drops/duplicates/reorders/stalls, corrections and
+minimum bot ticks. Its module doc lists the options. Measurements are in
+`docs/reports/2027-01-01-transport-benchmark.md`.
 
 ## Rooms
 
