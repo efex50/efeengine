@@ -21,13 +21,14 @@ with headless-testable logic.
 - `Space`: fire a burst of 8 requests (shows waiting and running counts draining)
 - `G`: cycle preset start/goal routes
 - `B`: cycle `work_per_tick` (`4`, `16`, `64`, `256`)
+- `M`: switch the `TopDown2D` scene between its authored polygon mesh and the outline-generated mesh (WP7/WP8 `BakeJob` with `radius = 0.45`, mud zone and door link)
 - `F1`–`F8`: toggle outlines, portals/edges, blocked boundaries, area boundaries, live search (frontier/closed), corridor, path/partial endpoint, links
 - `F9`: enable all layers
 
 ## Environment / URL Switches
 
-- Native: `NAV_DEMO_MODE=ground3d|dust2|assault|topdown2d|platform2d`, `NAV_DEMO_BUDGET=4`, `NAV_DEMO_AUTOPLAY=1`
-- Web: `?mode=topdown2d&budget=4&autoplay=1`
+- Native: `NAV_DEMO_MODE=ground3d|dust2|assault|topdown2d|platform2d`, `NAV_DEMO_BUDGET=4`, `NAV_DEMO_AUTOPLAY=1`, `NAV_DEMO_MAP=generated` (top-down room only)
+- Web: `?mode=topdown2d&budget=4&autoplay=1&map=generated`
 
 ## Commands
 

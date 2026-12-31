@@ -1,14 +1,18 @@
 # Navigation (`efeengine-navigation`)
 
 `efeengine-navigation` is an opt-in, headless navigation crate providing quantized integer
-geometry, authored navigation graphs and convex polygon meshes, bounded nearest-point queries,
-incremental weighted A* search, funnel smoothing, the runtime `Navigation` scheduler plugin and
-an optional `nav` Büke scripting namespace.
+geometry, authored navigation graphs and convex polygon meshes, top-down 2D outline generation,
+cooperative/worker build jobs with transactional publication, bounded nearest-point queries,
+incremental weighted A* search, funnel smoothing, the runtime `Navigation` scheduler plugin,
+debug line extraction and an optional `nav` Büke scripting namespace.
 
-It depends only on `efeengine-core` (`default-features = false`, using its re-exported `Vec2` and
-`Vec3` plus plugin/scripting traits) and `thiserror`. The only optional Cargo feature is `scripts`,
-which compiles the `nav` Büke scripting bridge (`src/scripting/`) and `NavigationPlugin::with_scripts`.
-It compiles natively and for `wasm32-unknown-unknown`.
+It depends on `efeengine-core` (`default-features = false`, using its re-exported `Vec2` and
+`Vec3` plus plugin/scripting traits), `efeengine-platform` (worker pool, `Request` handles and
+monotonic clock), `blake3` (`default-features = false, features = ["std"]`, already in the
+workspace lockfile for canonical input hashing) and `thiserror`. Optional Cargo features are
+`scripts` (`src/scripting/` and `NavigationPlugin::with_scripts`), `draw2d` (`DebugDraw2D` bridge,
+enabling `efeengine-core/client`) and `draw3d` (`DebugLines3D` bridge, adding
+`efeengine-render3d`). It compiles natively and for `wasm32-unknown-unknown`.
 
 ## What exists now
 
@@ -44,12 +48,27 @@ It compiles natively and for `wasm32-unknown-unknown`.
   command pumping ordered by `(module_id, generation, local_seq)`, immutable read snapshots,
   per-mod quotas, and cleanup on unload/reload/trap.
 
+- Build jobs and publication (`bake`, `runtime::changes`): `BakeKernel`, `BakeJob`, `BakeInput`,
+  `BakeConfig`, `BakeLimits`, `BakeBudget`, `BakeStats`, `BakeStage`, `BakeProgress`, `BakedMap`,
+  `BakeDiagnostic`, `BakeError`, domain-separated BLAKE3 `InputHasher` / `hash_normalized_topdown`
+  (`"efeengine-navigation-input-v1"`), floor-division tile math (`TileCoord`, `div_floor_i32`,
+  `div_floor_i64`), iterative `SpatialBuildJob`, `NavBuilds` resource (`BakeRequest`,
+  `BakeTarget`, `BakeSchedulerConfig`, `BakeBackend`, `BuildStatus`), and transactional batch
+  publication (`PublishOp`, `PublishBatch`, `PublishTarget`, `PublishOutcome`,
+  `PublishDiscardReason`, `MapSourceKey`).
+- Top-down 2D generation (`bake::topdown`): `TopDownInput`, `Polygon2`, `Zone2`, `TopDownProfile`,
+  `TopDownBakeConfig`, `TopDownSettingsQ`, `NormalizedTopDown`, `TopDownInputError`, `RingKind`,
+  `TopDownJob` (steppable validation, hole/obstacle handling, exact integer radius erosion,
+  adaptive quadtree subdivision, deterministic rectangle merging, O(n log n) sweep portal
+  generation, zone overlays, authored link snapping, incremental BVH and validation).
+
 ## Not implemented yet
 
-This crate ships version 0.1 (WP0, WP1, WP3, WP4, WP11 and WP13) of
-`docs/reports/2026-12-31-navigation.md`. The `.efnav` asset format, automatic 3D/top-down/platformer
-baking, physics/scene adapters, ECS agent following, dynamic obstacles and runtime link toggling are
-not implemented yet.
+This crate ships version 0.1 (WP0, WP1, WP3, WP4, WP11 and WP13) plus WP7 (top-down 2D generation)
+and WP8 (build jobs and transactional publication) of `docs/reports/2026-12-31-navigation.md`.
+The `.efnav` asset format (WP5), automatic 3D ground baking (WP6), physics/scene adapters (WP9),
+platformer baking (WP10), and ECS agent following / dynamic obstacles / runtime link toggling
+(WP12) are not implemented yet.
 
 ## Coordinate conventions
 
@@ -167,7 +186,10 @@ Install `NavigationPlugin` before the game loop starts:
     and scene unloads.
   - `FixedUpdate` `order::EARLY + 30` (`nav_search`): advances scheduled searches with a fixed
     `config.work_per_tick` budget (independent of render FPS).
-- With Cargo feature `scripts`, `.with_scripts()` also registers the `nav` namespace, inserts
+  - `Update` `order::LATE` (`nav_build_jobs`): polls worker bake jobs, steps cooperative bake jobs
+    within `BakeSchedulerConfig::cooperative_budget` and stages completed maps for the next
+    `nav_publish` boundary. Empty `NavBuilds` performs an O(1) check with zero allocations.
+  - With Cargo feature `scripts`, `.with_scripts()` also registers the `nav` namespace, inserts
   `NavScripts`, and schedules:
   - `PreUpdate` `order::INPUT + 30` (`nav_script_pump`): cleans up unloaded/reloaded modules and
     drains queued script commands in deterministic `(module_id, generation, local_seq)` order.
@@ -185,7 +207,68 @@ against their captured old `NavSnapshot`. `validate_path` reports `PathValidity:
 revisions and `PathValidity::MapRemoved` after removal. Removing a map or unloading its scene
 marks pending requests `RequestStatus::Stale` and returns their scratch buffers immediately.
 
+## Build jobs and transactional publication (WP8)
+
+`BakeJob` wraps any mode generator implementing `BakeKernel: Send` (currently `TopDownJob`; future
+3D ground and platformer builders plug into the same trait without changing `BakeJob` or
+`NavBuilds`). Call `job.step(BakeBudget::new(max_work, max_duration))` repeatedly until
+`BakeProgress::Complete(BakedMap)`. Every phase yields after bounded work units and checks the
+monotonic deadline through `efeengine_platform::time::Instant`.
+
+`NavBuilds` runs queued jobs either on the shared `efeengine_platform::thread` pool (when
+`use_workers && thread::can_spawn()`) or cooperatively on the calling thread within
+`cooperative_budget` (also used automatically if `thread::spawn` fails, e.g. on a browser before
+pool initialization or on single-threaded `wasm32`).
+
+- **Cancellation and worker slots:** `NavBuilds::cancel` / `release` signal a shared `AtomicBool`
+  for worker jobs and keep cancelled worker jobs counted against `max_concurrent_jobs` until their
+  worker handle finishes, preventing unbounded job pile-ups.
+- **Stale input discarding:** Submitting a newer `input_revision` for the same `MapSourceKey` (or
+  calling `supersede_source`) cancels older in-flight jobs and drops their queued publication
+  receipts. `Navigation::publish_pending` also checks `expected_scene_id`, `source_revision` and
+  `Completer::is_abandoned` before applying any swap.
+- **Atomic swaps:** `PublishOp` and `PublishBatch` take effect together at the next `FixedUpdate`
+  `order::EARLY + 10` (`nav_publish`) boundary. Running searches retain their old `NavSnapshot`
+  and finish safely against the old mesh; `validate_path` reports `PathValidity::Stale`.
+- **Canonical input hashing:** `InputHasher` / `hash_normalized_topdown` compute a chunked,
+  domain-separated BLAKE3 digest (`"efeengine-navigation-input-v1"`) over `ALGORITHM_REVISION`,
+  mode, quantizer (normalizing `-0.0` to `+0.0`), normalized settings, sorted geometry, zones and
+  links.
+
+## Top-down 2D generation (WP7)
+
+`TopDownInput` accepts walkable `Polygon2`s (outer ring + holes), solid obstacle `Polygon2`s,
+weighted `Zone2` overlays (higher `priority` wins, then higher `source_id`, then geometry key) and
+`LinkSpec` off-mesh links.
+
+- **Validation:** Steppable normalization removes repeated closing and consecutive duplicate
+  vertices, enforces `BakeLimits` (`max_input_points`, `max_input_rings`, `max_cells`,
+  `max_regions`, `max_vertices`, `max_transitions`, `max_scratch_bytes`), normalizes winding to CCW
+  rotated to the lexicographically smallest vertex, rejects non-finite/out-of-range coordinates,
+  collapsed rings, self-intersections (including symmetric bow-ties and 180° fold-backs), holes
+  outside/touching their outer ring, touching/nested holes and overlapping/touching walkable outer
+  rings. (Single-vertex touches between two input walkable polygons are rejected per section 10.2;
+  obstacles meeting at one vertex split walkable space into disconnected regions.)
+- **Conservative clearance:** `clearance_q = ceil((radius + skin) * quanta_per_unit)`. Adaptive
+  square cells over floor-divided integer tiles are tested with exact `i128` whole-cell-to-segment
+  distance predicates (checking edge intersections first and pruning cells where all 4 corners lie
+  within `clearance_q` by convexity). A path never crosses a wall or enters within `radius + skin`
+  of any excluded boundary edge.
+- **Documented clearance loss bound:** Relative to the continuous eroded space
+  `F_r = (W ⊖ D_r) \ (O ⊕ D_r)`, the worst-case extra margin lost by quantization and the adaptive
+  grid is at most `sqrt(2) * min_cell + (1 + sqrt(2) / 2) / quanta_per_unit`, reported on
+  `BakedMap::max_clearance_loss`.
+- **Order and worker invariance:** Permuting walkable rings, holes, obstacles, zones or links,
+  reversing winding, rotating vertex starts, changing step budgets or running on workers yields a
+  bit-for-bit identical `input_hash` and `NavMesh`.
+- **Empty results:** A radius larger than every walkable span succeeds with 0 regions and records
+  a `BakeDiagnostic`.
+
 ## Büke scripting (`nav`)
+
+Design section 15 defines no baking or top-down generation functions for scripts (and explicitly
+forbids exposing unrestricted baking to untrusted mods), so no WP7/WP8 functions are exposed in
+`nav`.
 
 Enable the `scripts` Cargo feature and call `NavigationPlugin::new().with_scripts()`. Mods must
 declare `"nav"` in `[permissions].namespaces` and be explicitly granted it by the host's
@@ -291,4 +374,6 @@ draw them, each behind a Cargo feature, so that a server build gets no renderer:
 | `draw3d` | `emit_debug_3d` | `DebugLines3D`: does not touch `on_top`; use `NavDebugOptions::for_3d()` to lift the lines off the ground |
 
 `examples/navigation` (`cargo run -p navigation_demo`) shows all three modes, with switches for the
-layers and for the work per tick.
+layers and for the work per tick. Press `M` in the `TopDown2D` scene to switch between the authored
+polygon mesh and the version generated from its outline with `BakeJob` (`radius = 0.45`, mud zone
+and door link).
