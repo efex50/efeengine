@@ -168,6 +168,7 @@ examples/* ──┬─► efeengine-core ──► efeengine-macros
 efeengine-editor ──► efeengine-editor-link, efeengine-project
 
 efeengine-multiplayer ──► efeengine-core, efe-net-protocol, efeengine-platform
+efeengine-net-physics ──► efeengine-core (no default features), efeengine-multiplayer (no default features), efeengine-physics2d (feature `dim2`), efeengine-physics3d (feature `dim3`)
 efeengine-storage ──► efeengine-platform, efeengine-core
 
 xtask ──► efescript ──► efa (with `wasm`, `buke`), efevm, efemod (with `write`), efe-wasm
@@ -204,7 +205,7 @@ Requirements:
 ## Where things stand
 
 Each crate's `structure.md` lists current details and known gaps. High-level summary:
-- **Platform, storage & multiplayer:** `efeengine-platform` and `efeengine-storage` are used by the engine and the examples on native and web; `efeengine-multiplayer` runs over TCP, UDP and WebSocket (see `docs/MULTIPLAYER.md`).
+- **Platform, storage & multiplayer:** `efeengine-platform` and `efeengine-storage` are used by the engine and the examples on native and web; `efeengine-multiplayer` runs over TCP, UDP and WebSocket, with optional authoritative physics and 2D character prediction in `efeengine-net-physics` (see `docs/MULTIPLAYER.md`).
 - **Engine & ECS:** `efeengine-core` runs on forked `efecs` (`hecs`) with dynamic components and change-detection ticks, fixed-timestep hybrid sequential/parallel schedules, scenes/prefabs/schema reflection, multi-window `RenderFrame` (`Renderer2D`/`Renderer3D`/`CustomRenderer` + overlays), and native SDL3 / web DOM / headless backends.
 - **UI:** `efeui-core` + `efeengine-ui` have working web DOM, native `iced`, and Draw2D fallback backends, plus `efeengine-world-ui` for world-space panels.
 - **Editor & Projects:** `efeengine-project` (`.efproj`), `efeengine-editor-link` (IPC), and `efeengine-editor` (`efe-editor`) are in the workspace for standalone editing alongside in-game editor panels.

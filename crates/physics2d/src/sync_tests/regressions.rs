@@ -221,3 +221,23 @@ fn set_body_position_clears_previous_transform_valid() {
     let gx = engine.world().get::<&GlobalTransform>(b).unwrap().position().x;
     assert!((gx - 100.0).abs() < 1e-2, "PreviousTransform interpolated from stale pose: gx={gx}");
 }
+
+#[test]
+fn insert_static_collider_supports_one_way_and_only_fixed_filter() {
+    let mut world = World::new();
+    let plat_e = world.spawn(());
+    let floor_e = world.spawn(());
+    let mut physics = Physics2D::new(Physics2DConfig::pixels(32.0));
+    physics.insert_static_collider(floor_e, &Collider2D::cuboid(200.0, 16.0), vec2(0.0, -16.0), 0.0, Vec2::ONE).unwrap();
+    physics.insert_static_collider(plat_e, &Collider2D::cuboid(80.0, 8.0).with_one_way(true), vec2(0.0, 60.0), 0.0, Vec2::ONE).unwrap();
+
+    let ctrl = crate::CharacterController2D::new(16.0, 10.0);
+    let filter = crate::QueryFilter2D::new().only_fixed();
+    // Moving upward from below passes right through the one-way platform.
+    let up = physics.move_character_pure(&ctrl, vec2(0.0, 30.0), vec2(0.0, 60.0), DT as f32, &filter).unwrap();
+    assert!((up.position.y - 90.0).abs() < 1e-2, "expected pass-through upward, got {}", up.position.y);
+    // Falling from above lands on the one-way platform top (y = 68 + 26 = 94).
+    let down = physics.move_character_pure(&ctrl, vec2(0.0, 110.0), vec2(0.0, -40.0), DT as f32, &filter).unwrap();
+    assert!(down.grounded);
+    assert!(down.position.y >= 93.0, "expected landing on top of one-way platform, got {}", down.position.y);
+}
