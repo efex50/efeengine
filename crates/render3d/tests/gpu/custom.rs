@@ -35,6 +35,7 @@ pub(super) fn effect_desc(name: &str, order: i16, body: &str, params: Vec<[f32; 
         fragment: Some("fs_main".to_owned()),
         compute: None,
         params,
+        textures: Vec::new(),
     }
 }
 
@@ -491,7 +492,9 @@ fn fs_main(input: EffectIn) -> @location(0) vec4<f32> {
     assert_eq!(r.residency().custom_pipelines, 0, "denied loop shader must create no pipeline");
     assert_near(canvas.read().at(32, 32), [255, 0, 0], 1, "denied loop leaves scene red");
 
-    let granted = reg.register_mod(ModuleId(2), 1, "loop_mod_ok", ShaderAccess { stages: Stages::FRAGMENT, loops: true }, desc).unwrap();
+    let granted = reg
+        .register_mod(ModuleId(2), 1, "loop_mod_ok", ShaderAccess { stages: Stages::FRAGMENT, loops: true, textures: false }, desc)
+        .unwrap();
     assert_eq!(reg.enable(granted), ShaderStatus::Pending);
     scene.frame.shaders = reg.snapshot();
     scene.frame.frame = 2;

@@ -31,7 +31,7 @@ dependencies, else `ModError::NotGranted`. The exact namespace `engine.shader` (
 `engine.shaders` or `engine.shader.*`, matched by `efemod::is_shader_ns`) is exempt alongside
 `buke` at manifest, negotiation and link checks so a denied mod still loads and gets a run-time
 error. `Grant` also carries the VM `budget` per frame, `memory_pages`, `shader`
-(`efemod::ShaderPermissions`: `vertex`, `fragment`, `compute`, `loops`, all `false` by default;
+(`efemod::ShaderPermissions`: `vertex`, `fragment`, `compute`, `loops`, `textures`, all `false` by default;
 intersected with `permissions.shader` and never refusing a package for missing flags), and the
 component limits `max_component_types` (16) and `max_component_size` (256 bytes), see
 [Mod components](#mod-components). The default policy (`DefaultPolicy`) grants nothing, and
@@ -266,6 +266,7 @@ vertex = true
 fragment = true
 compute = false
 loops = false            # dangerous: grant only to trusted mods (see Permissions below)
+textures = false         # sprite shader texture sampling (group 2 bindings 0..=7)
 
 [[meta.shader]]
 abi = 1
@@ -275,24 +276,35 @@ path = "shaders/glow.wgsl"
 fragment = "fs_main"     # "effect": fragment only; "material": fragment + optional vertex; "compute": compute only
 order = 100              # optional i16, effects only (default 0)
 params = [[1.0, 0.0, 0.0, 1.0]] # optional defaults; length sets writable vec4 slots (max 16)
+# textures = [{ path = "shaders/noise.png", filter = "linear", wrap = "repeat" }] # sprite only, max 4
 ```
 
 - **`kind = "sprite"`** is a fragment shader for quads of the 2D world, drawn by the script with
-  `draw_sprite` or `draw_sprite_ex`. It takes `blend = "alpha"` (default) or `"additive"` and no `order`. The input is
-  `efe::sprite` (`SpriteIn`: `uv`, `world`, `color`, `data0`, `data1`; `params`), the vertex stage is
-  the engine's. No textures, no `view` binding. Limits: 4 active shaders and 512 quads per frame for
-  each mod, 32 and 4,096 for all. See [RENDERING.md](RENDERING.md#shaders-in-2d-spriteshaderplugin).
+  `draw_sprite` or `draw_sprite_ex`. It takes `blend = "alpha"` (default) or `"additive"`, optional
+  `textures` (up to 4 slots: `path` optional PNG under `shaders/`, `filter = "nearest"|"linear"`,
+  `wrap = "clamp"|"repeat"`), and no `order`. The input is `efe::sprite` (`SpriteIn`: `uv`, `world`,
+  `color`, `data0`, `data1`; `params`; optional `tex0..tex3`/`samp0..samp3`), the vertex stage is
+  the engine's. No `view` binding. Limits: 4 active shaders and 512 quads per frame for each mod, 32
+  and 4,096 for all; sprite shader PNGs are checked from their header before decoding (max
+  1024x1024 each, 4 MiB decoded per mod counted once per unique path, 5 MiB compressed per file and
+  in total per mod), must be valid PNG content (not only `.png` extension), are loaded into
+  `Textures` at commit in any asset order, and are removed on unload, reload and failed load. See
+  [RENDERING.md](RENDERING.md#shaders-in-2d-spriteshaderplugin).
 - **Strict checks before commit.** `[[meta.shader]]` rejects unknown keys, unsupported `abi`,
-  duplicate names or paths, invalid paths (must be under `shaders/` and end in `.wgsl`), mismatched
+  duplicate shader names or paths, invalid paths (shaders must be under `shaders/` and end in
+  `.wgsl`; textures must be under `shaders/` and end in `.png` with valid PNG content), mismatched
   or undeclared entry points, bad WGSL, forbidden constructs and quota violations (8 shaders, 64 KiB
-  each, 256 KiB total per mod). Every file under `shaders/` must match a declaration one-to-one.
+  each, 256 KiB total per mod; max 4 texture slots per sprite shader). Every file under `shaders/`
+  must match a shader or texture declaration.
 - **Permissions.** `engine.shader` is exempt from namespace grants so even `DefaultPolicy` mods
   load and get a runtime status instead of a link error. Each shader permission (`vertex`, `fragment`,
-  `compute`, `loops`) is intersected against the policy's `Grant::shader`; a missing permission does
+  `compute`, `loops`, `textures`) is intersected against the policy's `Grant::shader`; a missing permission does
   not refuse the package, it makes `enable` return `Denied` (4) and emits one warning naming the mod,
-  shader and every missing `shader.<perm>` permission on one line. Loop usage is detected from the
-  parsed Naga module (any `for`, `while` or `loop` in any function or entry point, reachable or not),
-  never from a claim by the mod; loop-free shaders do not need `loops`.
+  shader and every missing `shader.<perm>` permission on one line. Loop usage and texture slot usage
+  are detected from the parsed Naga module (any `for`, `while` or `loop`, or any group 2 binding),
+  never from a claim by the mod; shaders without them do not need `loops` or `textures`.
+  `set_texture` also returns `Denied` without `shader.textures`, and texture PNGs are not uploaded
+  when `shader.textures` is false.
 - **What `loops` means (grant only to trusted mods).** A long or endless loop can freeze the GPU for
   the whole machine, and nothing stops or preempts it once it runs. Safe
   `wgpu::Device::create_shader_module` in wgpu 30 passes `ShaderRuntimeChecks::checked()`
@@ -308,7 +320,10 @@ params = [[1.0, 0.0, 0.0, 1.0]] # optional defaults; length sets writable vec4 s
   `set4(name, slot: i32, x: f32, y: f32, z: f32, w: f32) -> i32`,
   `status(name) -> i32`, `material_id(name) -> i64` (positive `MaterialHandle.id` or negative status),
   `draw_sprite(name, layer: i32, pos: Vec2, size: Vec2, color: Vec4) -> i32`,
-  `draw_sprite_ex(name, layer: i32, pos: Vec2, size: Vec2, radians: f32, color: Vec4, data0: Vec4, data1: Vec4) -> i32`
+  `draw_sprite_ex(name, layer: i32, pos: Vec2, size: Vec2, radians: f32, color: Vec4, data0: Vec4, data1: Vec4) -> i32`,
+  `set_texture(name, slot: i32, texture: i32) -> i32` (binds a live texture id, `0` = white fallback;
+  negative/unknown ids or slots and another mod's private shader PNGs return `BadArgument` without
+  changing the slot; requires `shader.textures` else `Denied`)
   (queues one sprite quad on `layer` during the open submission window; vectors use the canonical `BukeVec2`/`BukeVec4` wire layout, non-finite values return `BadArgument`).
 - **Status codes.** `0` Ready, `1` Pending, `2` Disabled, `3` Unknown, `4` Denied, `5` Unsupported,
   `6` BadArgument, `7` Limit, `8` Pipeline, `9` DeviceLost. Compute shaders validate and register

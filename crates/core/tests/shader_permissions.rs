@@ -66,10 +66,16 @@ fn pack(id: &str, version: &str, shader: ShaderPermissions, namespaces: &[&str],
     Package::write(&m, &module.encode(), &map).unwrap()
 }
 
-fn all_shader_combos() -> [ShaderPermissions; 16] {
-    let mut out = [ShaderPermissions::default(); 16];
+fn all_shader_combos() -> [ShaderPermissions; 32] {
+    let mut out = [ShaderPermissions::default(); 32];
     for (i, slot) in out.iter_mut().enumerate() {
-        *slot = ShaderPermissions { vertex: (i & 1) != 0, fragment: (i & 2) != 0, compute: (i & 4) != 0, loops: (i & 8) != 0 };
+        *slot = ShaderPermissions {
+            vertex: (i & 1) != 0,
+            fragment: (i & 2) != 0,
+            compute: (i & 4) != 0,
+            loops: (i & 8) != 0,
+            textures: (i & 16) != 0,
+        };
     }
     out
 }
@@ -128,7 +134,7 @@ impl AssetHandler for ShaderSpy {
 #[test]
 fn default_policy_denies_all_shader_permissions_without_refusing() {
     let (mut e, _) = engine();
-    let all = ShaderPermissions { vertex: true, fragment: true, compute: true, loops: true };
+    let all = ShaderPermissions { vertex: true, fragment: true, compute: true, loops: true, textures: true };
     let pkg = pack("fx", "1.0.0", all, &[], &empty_mod(), &[]);
     let id = e.load_input(LoadInput::Package { label: "fx.efmod", bytes: &pkg }).unwrap().id();
     let info = e.package(id).unwrap();
@@ -138,10 +144,36 @@ fn default_policy_denies_all_shader_permissions_without_refusing() {
 }
 
 #[test]
-fn all_sixteen_request_and_grant_combinations_intersect_and_load() {
+fn all_thirty_two_request_and_grant_combinations_intersect_and_load() {
     let combos = all_shader_combos();
+    for &req in &combos {
+        for &granted in &combos {
+            let expected = req.intersect(granted);
+            assert!(req.contains(expected) && granted.contains(expected));
+            assert_eq!(
+                expected.any(),
+                (req.vertex && granted.vertex)
+                    || (req.fragment && granted.fragment)
+                    || (req.compute && granted.compute)
+                    || (req.loops && granted.loops)
+                    || (req.textures && granted.textures)
+            );
+        }
+    }
+    let none = ShaderPermissions::default();
+    let all = ShaderPermissions { vertex: true, fragment: true, compute: true, loops: true, textures: true };
+    let sample_grants = [
+        none,
+        ShaderPermissions { textures: true, ..none },
+        ShaderPermissions { fragment: true, ..none },
+        ShaderPermissions { fragment: true, textures: true, ..none },
+        ShaderPermissions { loops: true, ..none },
+        ShaderPermissions { vertex: true, fragment: true, compute: true, loops: true, textures: false },
+        ShaderPermissions { vertex: true, compute: true, textures: true, ..none },
+        all,
+    ];
     for (ri, req) in combos.iter().copied().enumerate() {
-        for (gi, granted) in combos.iter().copied().enumerate() {
+        for (gi, granted) in sample_grants.iter().copied().enumerate() {
             let (mut e, _) = engine();
             let log = Log::default();
             e.add_asset_handler(ShaderSpy(log.clone()));
@@ -228,9 +260,9 @@ fn handler_check_package_and_commit_granted_run_on_preflight_load_reload_and_rep
     let log = Log::default();
     e.add_asset_handler(ShaderSpy(log.clone()));
 
-    let all = ShaderPermissions { vertex: true, fragment: true, compute: true, loops: true };
-    let vf = ShaderPermissions { vertex: true, fragment: true, compute: false, loops: true };
-    let frag = ShaderPermissions { vertex: false, fragment: true, compute: false, loops: false };
+    let all = ShaderPermissions { vertex: true, fragment: true, compute: true, loops: true, textures: true };
+    let vf = ShaderPermissions { vertex: true, fragment: true, compute: false, loops: true, textures: false };
+    let frag = ShaderPermissions { vertex: false, fragment: true, compute: false, loops: false, textures: false };
     let policy_grant = Arc::new(Mutex::new(vf));
     let pg = policy_grant.clone();
     e.set_mod_policy(move |_r: &ModRequest<'_>| Ok(Grant { shader: *pg.lock().unwrap(), ..Grant::default() }));

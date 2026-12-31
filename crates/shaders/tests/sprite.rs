@@ -57,6 +57,7 @@ fn sprite_desc(name: &str, blend: SpriteBlend, wgsl: &str) -> ShaderDesc {
         fragment: Some("fs_main".into()),
         compute: None,
         params: vec![[1.0, 0.0, 0.0, 0.0]],
+        textures: Vec::new(),
     }
 }
 
@@ -69,6 +70,7 @@ fn effect_desc(name: &str) -> ShaderDesc {
         fragment: Some("fs_main".into()),
         compute: None,
         params: vec![[1.0, 0.0, 0.0, 0.0]],
+        textures: Vec::new(),
     }
 }
 
@@ -118,7 +120,7 @@ fn sprite_abi_accepts_full_subset_no_bindings_and_explicit_default_interpolation
 
     let looped = validate_shader(&sprite_desc("loop", SpriteBlend::Alpha, LOOP_SPRITE_WGSL), TrustLevel::Untrusted).unwrap();
     assert!(looped.uses_loops);
-    assert_eq!(looped.required_access(), ShaderAccess { stages: Stages::FRAGMENT, loops: true });
+    assert_eq!(looped.required_access(), ShaderAccess { stages: Stages::FRAGMENT, loops: true, textures: false });
 }
 
 #[test]
@@ -291,7 +293,7 @@ fn capabilities_and_grants_gate_sprite_and_scene_independently() {
     let loop_denied = reg.register_mod(ModuleId(2), 1, "l", frag_only, sprite_desc("ld", SpriteBlend::Alpha, LOOP_SPRITE_WGSL)).unwrap();
     assert_eq!(reg.enable(loop_denied), ShaderStatus::Denied);
 
-    let frag_and_loops = ShaderAccess { stages: Stages::FRAGMENT, loops: true };
+    let frag_and_loops = ShaderAccess { stages: Stages::FRAGMENT, loops: true, textures: false };
     let loop_ok =
         reg.register_mod(ModuleId(3), 1, "l2", frag_and_loops, sprite_desc("lo", SpriteBlend::Additive, LOOP_SPRITE_WGSL)).unwrap();
     assert_eq!(reg.enable(loop_ok), ShaderStatus::Pending);

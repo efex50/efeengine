@@ -146,5 +146,7 @@ fn main() {}
 - Drawn over the scene and under the screen UI, in wgpu, SDL and web. Nothing headless.
 - Without `Depth3D` (or without `OcclusionQuery3D`), no occlusion ray is cast.
 
+This crate does not require `efeengine-ui`; for custom screen UI too, see [own-ui.md](own-ui.md).
+
 Full signatures: [components](../../reference/rust/world-ui/components.md). Also:
 [index.md](index.md), [sprites](../render/sprites.md).

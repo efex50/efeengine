@@ -197,7 +197,10 @@ fn arcane_sparks_packs_deterministically_with_compiled_wgsl_only() {
         pkg.manifest.permissions.namespaces,
         vec!["engine.shader".to_string(), "engine.math".to_string(), "ruin_blade.spells".to_string()]
     );
-    assert_eq!(pkg.manifest.permissions.shader, ShaderPermissions { vertex: false, fragment: true, compute: false, loops: false });
+    assert_eq!(
+        pkg.manifest.permissions.shader,
+        ShaderPermissions { vertex: false, fragment: true, compute: false, loops: false, textures: false }
+    );
 
     let wgsl = std::str::from_utf8(pkg.asset("shaders/spark.wgsl").expect("compiled wgsl")).expect("utf8");
     assert!(wgsl.contains("fn fs_main"), "missing fragment entry point: {wgsl}");

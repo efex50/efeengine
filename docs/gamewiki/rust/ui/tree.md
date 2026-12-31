@@ -106,5 +106,7 @@ Nodes carry an `Owner` (`Game`, `Plugin`, `Mod`). A plugin creates its nodes ins
 - Do not rebuild the tree every frame. For that style use a view ([signals.md](signals.md)).
 - Add `UiPlugin` before touching `UiTree`.
 
+Want to skip `UiTree` and `efeengine-ui`? See [own-ui.md](own-ui.md).
+
 Full signatures: [tree](../../reference/rust/ui-core/tree.md),
 [node](../../reference/rust/ui-core/node.md), [style](../../reference/rust/ui-core/style.md).

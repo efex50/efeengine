@@ -145,6 +145,7 @@ pub fn custom_material_blend_modes(device: &Device) {
                 fragment: Some("fs_main".into()),
                 compute: None,
                 params: Vec::new(),
+                textures: Vec::new(),
             },
         )
         .unwrap();
@@ -179,6 +180,7 @@ pub fn custom_material_blend_modes(device: &Device) {
                 fragment: Some("fs_main".into()),
                 compute: None,
                 params: Vec::new(),
+                textures: Vec::new(),
             },
         )
         .unwrap();

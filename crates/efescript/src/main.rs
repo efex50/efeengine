@@ -551,19 +551,7 @@ fn inspect_text(file: &str) -> String {
             let _ = writeln!(o, "  memory_pages {n}");
         }
         if pm.shader.any() {
-            let mut perms = Vec::new();
-            if pm.shader.vertex {
-                perms.push("vertex");
-            }
-            if pm.shader.fragment {
-                perms.push("fragment");
-            }
-            if pm.shader.compute {
-                perms.push("compute");
-            }
-            if pm.shader.loops {
-                perms.push("loops");
-            }
+            let perms: Vec<&str> = pm.shader.enabled().into_iter().map(efemod::ShaderPermission::key).collect();
             let _ = writeln!(o, "  shader {}", perms.join(", "));
         }
     } else {

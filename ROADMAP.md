@@ -310,7 +310,7 @@ What the engine already decides for this phase (from the code, 2026-11-15):
 - [ ] **WIP (editor).** 6.4 **Developer tools (ui-roadmap Phases 1 and 4), crate `efeengine-editor`, on iced.** First a stats panel (FPS, frame time, entity count), then: a REPL command pane (efescript or engine commands run against the live world, with output and history); debug menus (overlay toggles, pause, step, spawn); an entity and component inspector driven by the type registry (3.4) so every registered component is editable without per-type code; a log viewer on the engine logger; a script panel (loaded modules and mods, budgets, traps, the live API index); later a profiler (with the `tracing`/`puffin` item) and an asset browser. Not linked into game builds unless the game opts in. _Mostly done as the debug menu (F5: FPS, logs, settings, Scripts tab with JIT switch) and the in-game editor's inspector (`docs/IN_GAME_EDITOR.md`), not a separate crate. Open: REPL pane, profiler, asset browser._
 - [x] 6.5 **iced game UI (ui-roadmap Phases 2 and 3), crate `efeengine-ui`.** A main menu and a settings screen with a custom theme, fonts and images; measure startup cost, binary size (native and wasm), memory and frame time. Then the public API: how a game creates, updates and draws its UI, how UI actions become engine events or `Commands`, threading and lifecycle rules. No iced types in `efeengine-core`. _Done: `efeengine-ui` (ui-roadmap Phases 1–3), coin_dash menus and settings._
 - [x] 6.6 **Script-facing UI.** A small, data-driven UI description (panels, labels, buttons, lists, bound to script state) that scripts and mods build through host functions registered in the API index, rendered by the game UI crate. Mod permissions decide whether a mod may open UI. It sits on the same `efeengine-ui` API as 6.5, so there is one UI layer to learn. _Done: the `ui` host namespace and `ui.signal` event (`crates/ui/src/scripting.rs`, ui-roadmap Phase 4)._
-- [ ] 6.7 **Escape hatches and docs.** A game can use iced, another toolkit or its own UI without the editor; document how to bypass the built-in game UI; examples for each; platform smoke tests.
+- [x] 6.7 **Escape hatches and docs.** A game can use iced, another toolkit or its own UI without the editor; document how to bypass the built-in game UI; examples for each; platform smoke tests. _Done: `examples/own_ui` (no UI, own wgpu overlay, iced directly, own DOM UI) with offscreen native tests and browser tests (Chromium, Firefox); guide `docs/gamewiki/rust/ui/own-ui.md`._
 - [x] 6.8 **[S] World-space text and containers (components, not a widget tree).** No input, focus, clipboard or IME: this is for display only. Components in a new crate `efeengine-world-ui`: _Done: `crates/world-ui`._
   - `Text2D { text, font, size, color, align, anchor, offset }`: text.
   - `Rect2D { size, color, radius, border }`: solid or rounded rectangle (backgrounds, outlines, dots; a full radius gives a circle).
@@ -373,6 +373,7 @@ Open questions carried from `ui-roadmap.md`: iced maturity on the web and on mob
 - [x] UI layers per window (`Layer::window`, `UiTree::layer_in`), one backend instance per window (web: a DOM layer element next to each canvas, iced: one renderer per window).
 - [x] Web fullscreen desync fixed (`WindowEvent::FullscreenChanged`, native and web).
 - [x] `examples/multi_window`; headless tests in `crates/core/tests/windows.rs` and `crates/ui/tests/windows.rs`.
+- [x] On the web: windows inside the page (WebGPU, WebGL2) and browser popups (WebGPU only); browser tests in `examples/multi_window/tests/web`.
 - Not supported: SDL mode (`SDL_Renderer`) draws the main window only; a `CustomRenderer` draws the main window only; scripts cannot target a window yet. Design as built: [`docs/MULTI_WINDOW.md`](docs/MULTI_WINDOW.md).
 
 ## Later: missing parts
@@ -426,7 +427,7 @@ Found while writing a shader mod for a 2D game (`examples/ruin_blade/mods/arcane
 - [x] Bit operators in Büke: `& | ^ ~ << >>` and their assignments; a shift count outside 0..63 traps.
 - [ ] A particle system in the engine for thousands of particles; a script manages a few hundred (256 cost up to 44% of the mod's budget).
 - [ ] Textures in 2D sprite shaders.
-- [ ] Permission presets for `ModPolicy`: restricted (log and the game's commands), visual (also vertex and fragment shaders), trusted (also files and `shader.loops`), chosen in one line, with single permissions added or removed.
+- [x] Permission presets for `ModPolicy`: `PresetPolicy::restricted()`, `visual()` (also vertex and fragment shaders) and `trusted()` (also world, input, events, audio, UI, physics, compute shaders and `shader.loops`), chosen in one line, with single permissions added or removed and overrides per mod. File access is in no preset: the engine has none for mods.
 - [ ] Try `arcane_sparks` on Android and on a real phone's browser.
 
 ## Bugs to fix along the way

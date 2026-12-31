@@ -4,7 +4,8 @@ use wasm_bindgen_test::wasm_bindgen_test as test;
 
 use efemod::container;
 use efemod::{
-    Dependency, Manifest, Package, PackageError, Permissions, ReadLimits, ShaderPermissions, Version, check_module, is_shader_ns,
+    Dependency, Manifest, Package, PackageError, Permissions, ReadLimits, ShaderPermission, ShaderPermissions, Version, check_module,
+    is_shader_ns,
 };
 use efevm::{ApiType, FuncType, FunctionBuilder, Interface, ModuleBuilder, Param, Provide, ValType};
 
@@ -594,22 +595,27 @@ fn dependency_namespace_import_is_accepted() {
 #[test]
 fn shader_permissions_ops_and_round_trip() {
     let none = ShaderPermissions::default();
-    assert!(!none.vertex && !none.fragment && !none.compute && !none.loops && !none.any());
+    assert!(!none.vertex && !none.fragment && !none.compute && !none.loops && !none.textures && !none.any());
     let frag = ShaderPermissions { fragment: true, ..ShaderPermissions::default() };
     let loops = ShaderPermissions { loops: true, ..ShaderPermissions::default() };
-    let vf = ShaderPermissions { vertex: true, fragment: true, compute: false, loops: false };
-    let all = ShaderPermissions { vertex: true, fragment: true, compute: true, loops: true };
+    let tex = ShaderPermissions { textures: true, ..ShaderPermissions::default() };
+    let vf = ShaderPermissions { vertex: true, fragment: true, compute: false, loops: false, textures: false };
+    let all = ShaderPermissions { vertex: true, fragment: true, compute: true, loops: true, textures: true };
     assert!(
         frag.any()
             && loops.any()
+            && tex.any()
             && all.contains(vf)
             && all.contains(loops)
+            && all.contains(tex)
             && !vf.contains(all)
             && !vf.contains(loops)
+            && !vf.contains(tex)
             && frag.contains(none)
     );
-    assert_eq!(vf.intersect(ShaderPermissions { fragment: true, compute: true, loops: true, ..none }), frag);
+    assert_eq!(vf.intersect(ShaderPermissions { fragment: true, compute: true, loops: true, textures: true, ..none }), frag);
     assert_eq!(all.intersect(loops), loops);
+    assert_eq!(all.intersect(tex), tex);
     assert_eq!(all.intersect(none), none);
 
     // JSON parsing and canonical output: all-false group and false flags are omitted so existing bytes stay identical.
@@ -619,8 +625,12 @@ fn shader_permissions_ops_and_round_trip() {
     assert_eq!(m.to_json(), t);
     assert_eq!(Manifest::from_json(&m.to_json()).unwrap(), m);
 
-    let frag_false_loops =
-        with(|s| s.replace("\"memory_pages\": 64\n", "\"memory_pages\": 64,\n    \"shader\": { \"fragment\": true, \"loops\": false }\n"));
+    let frag_false_loops = with(|s| {
+        s.replace(
+            "\"memory_pages\": 64\n",
+            "\"memory_pages\": 64,\n    \"shader\": { \"fragment\": true, \"loops\": false, \"textures\": false }\n",
+        )
+    });
     assert_eq!(Manifest::from_json(&frag_false_loops).unwrap().to_json(), t);
 
     let loops_json = with(|s| s.replace("\"memory_pages\": 64\n", "\"memory_pages\": 64,\n    \"shader\": { \"loops\": true }\n"));
@@ -628,17 +638,22 @@ fn shader_permissions_ops_and_round_trip() {
     assert_eq!(m_loops.permissions.shader, loops);
     assert_eq!(m_loops.to_json(), loops_json);
 
+    let tex_json = with(|s| s.replace("\"memory_pages\": 64\n", "\"memory_pages\": 64,\n    \"shader\": { \"textures\": true }\n"));
+    let m_tex = Manifest::from_json(&tex_json).unwrap();
+    assert_eq!(m_tex.permissions.shader, tex);
+    assert_eq!(m_tex.to_json(), tex_json);
+
     let all_json = with(|s| {
         s.replace(
             "\"memory_pages\": 64\n",
-            "\"memory_pages\": 64,\n    \"shader\": { \"vertex\": true, \"fragment\": true, \"compute\": true, \"loops\": true }\n",
+            "\"memory_pages\": 64,\n    \"shader\": { \"vertex\": true, \"fragment\": true, \"compute\": true, \"loops\": true, \"textures\": true }\n",
         )
     });
     let m_all = Manifest::from_json(&all_json).unwrap();
     assert_eq!(m_all.permissions.shader, all);
     assert_eq!(m_all.to_json(), all_json);
 
-    for empty in ["{}", "{ \"vertex\": false, \"fragment\": false, \"compute\": false, \"loops\": false }"] {
+    for empty in ["{}", "{ \"vertex\": false, \"fragment\": false, \"compute\": false, \"loops\": false, \"textures\": false }"] {
         let j = with(|s| s.replace("\"memory_pages\": 64\n", &format!("\"memory_pages\": 64,\n    \"shader\": {empty}\n")));
         let m_empty = Manifest::from_json(&j).unwrap();
         assert_eq!(m_empty.permissions.shader, none);
@@ -657,6 +672,8 @@ fn rejects_bad_shader_permissions() {
         ("{ \"fragment\": 1 }", "permissions.shader.fragment: must be a boolean"),
         ("{ \"compute\": null }", "permissions.shader.compute: must be a boolean"),
         ("{ \"loops\": \"yes\" }", "permissions.shader.loops: must be a boolean"),
+        ("{ \"textures\": \"yes\" }", "permissions.shader.textures: must be a boolean"),
+        ("{ \"textures\": 1 }", "permissions.shader.textures: must be a boolean"),
         ("{ \"loops\": 1 }", "permissions.shader.loops: must be a boolean"),
         ("{ \"fragment\": false, \"fragment\": true }", "not valid JSON:"),
     ] {
@@ -842,4 +859,42 @@ fn roots_entry_is_size_limited_like_the_module() {
     let bytes = Package::write_with_roots(&manifest(), &mb, Some(&roots), &BTreeMap::new()).unwrap();
     let lim = ReadLimits { module_size: 4000, ..ReadLimits::default() };
     assert!(Package::read(&bytes, &lim).is_err());
+}
+
+#[test]
+fn shader_permission_enum_round_trips_and_all_is_complete() {
+    // Exhaustive match forces every variant to be listed in `ShaderPermission::ALL`.
+    for &p in ShaderPermission::ALL {
+        let (expected_name, expected_key) = match p {
+            ShaderPermission::Vertex => ("shader.vertex", "vertex"),
+            ShaderPermission::Fragment => ("shader.fragment", "fragment"),
+            ShaderPermission::Compute => ("shader.compute", "compute"),
+            ShaderPermission::Loops => ("shader.loops", "loops"),
+            ShaderPermission::Textures => ("shader.textures", "textures"),
+        };
+        assert_eq!(p.name(), expected_name);
+        assert_eq!(p.key(), expected_key);
+        assert_eq!(ShaderPermission::from_name(expected_name), Some(p));
+        assert_eq!(ShaderPermission::from_key(expected_key), Some(p));
+    }
+    for v in [
+        ShaderPermission::Vertex,
+        ShaderPermission::Fragment,
+        ShaderPermission::Compute,
+        ShaderPermission::Loops,
+        ShaderPermission::Textures,
+    ] {
+        assert!(ShaderPermission::ALL.contains(&v), "{v:?} missing from ShaderPermission::ALL");
+    }
+    assert_eq!(ShaderPermission::from_name("shader.nope"), None);
+    assert_eq!(ShaderPermission::from_key("nope"), None);
+
+    let mut perms = ShaderPermissions::default();
+    assert!(perms.enabled().is_empty());
+    perms = perms.with(ShaderPermission::Fragment, true).with(ShaderPermission::Loops, true);
+    assert!(perms.get(ShaderPermission::Fragment) && perms.get(ShaderPermission::Loops));
+    assert!(!perms.get(ShaderPermission::Vertex) && !perms.get(ShaderPermission::Compute));
+    assert_eq!(perms.enabled(), vec![ShaderPermission::Fragment, ShaderPermission::Loops]);
+    perms = perms.with(ShaderPermission::Fragment, false);
+    assert_eq!(perms.enabled(), vec![ShaderPermission::Loops]);
 }

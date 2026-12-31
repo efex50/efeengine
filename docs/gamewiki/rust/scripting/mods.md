@@ -76,9 +76,69 @@ fn main() {
 
 ## Policy and grant
 
+Pick a permission level in one line with `PresetPolicy` (re-exported from `efeengine_core::mods`):
+
+```rust,no_run
+use efeengine_core::mods::{Preset, PresetPolicy};
+use efeengine_core::prelude::*;
+
+fn configure(engine: &mut Engine) {
+    engine.set_mod_policy(
+        PresetPolicy::visual()
+            .game("ruin_blade.spells")
+            .without("engine.input")
+            .budget(500_000)
+            .for_mod("fx", |m| m.preset(Preset::Trusted).without("shader.loops")),
+    );
+}
+```
+
+- `PresetPolicy` never grants more than the package requests in `manifest.permissions`.
+- Each preset uses an explicit allow-list (exact namespace names). A namespace added later to the engine or a plugin is never granted silently by `restricted`, `visual`, or `trusted`.
+- Unknown permission names in `.with(...)` / `.without(...)` fail loudly: `unknown_permissions()` lists them, `validate()` returns `Err`, and `grant()` fails closed with `ModError::Denied` naming the preset and the unknown permission. Removing a known permission that is already absent (for example `.without("engine.input")` on `visual()`) is allowed.
+- Refused permissions are reported by name together with the preset that refused them: refused imported/event namespaces return `ModError::Denied`; refused shader permissions and unimported requested namespaces log a warning without blocking the load.
+- Limits (`budget`, `memory_pages`, `max_component_types`, `max_component_size`, `max_heap_bytes`, `max_objects`, `max_string_bytes`, `max_collection_len`, `jit`) stay adjustable globally and inside `.for_mod(id, ...)`.
+- `for_mod(id, |m| ...)` configures per-mod overrides (`.preset`, `.game`, `.with`, `.without`, `.deny`, and limits) without writing a full policy. Calling `.preset(...)` inside an override switches to that preset cleanly while keeping base game namespaces and limits unless overridden.
+- `DefaultPolicy` and custom `ModPolicy` / closure implementations keep working unchanged.
+
+### Presets and permissions
+
+| Permission | `restricted` | `visual` | `trusted` | Notes |
+|---|---|---|---|---|
+| `engine.log` | Yes | Yes | Yes | Writes `[mod]`-prefixed log lines only |
+| `engine.math` | Yes | Yes | Yes | Pure scalar `f32` math, no side effects |
+| `engine.time` | Yes | Yes | Yes | Read-only frame timing |
+| `engine.random` | Yes | Yes | Yes | Isolated per-module PRNG stream |
+| `engine.mods` | Yes | Yes | Yes | Read-only access to the mod's own package assets and `[meta]` (not host files) |
+| `engine.world` | No | No | Yes | ECS reads and writes (`spawn`, `despawn`, `set`, `insert`, `remove`) |
+| `engine.input` | No | No | Yes | Live keyboard and mouse state |
+| `engine.events` | No | No | Yes | Send and read typed script events |
+| `engine.script` | No | No | Yes | Attach per-entity `Script` components |
+| `audio` | No | No | Yes | Sound playback, voices, buses |
+| `ui` | No | No | Yes | Mod-owned UI widgets |
+| `video` | No | No | Yes | Mod-owned video players |
+| `physics2d` | No | No | Yes | 2D physics mutations and queries |
+| `physics3d` | No | No | Yes | 3D physics mutations and queries |
+| `console` | No | No | No | Opt-in only via `.with("console")` (developer console helpers) |
+| `engine.particles2d`, `engine.text2d` | No | No | No | Opt-in via `.with(...)`; 2D particles and in-world text |
+| `engine.shader`, `buke` | Exempt | Exempt | Exempt | Always importable; shader execution checks `shader.*` at runtime |
+| `shader.vertex` | No | Yes | Yes | Vertex shader stage |
+| `shader.fragment` | No | Yes | Yes | Fragment shader stage |
+| `shader.compute` | No | No | Yes | Compute shader stage |
+| `shader.loops` | No | No | Yes | Loops in shaders (can freeze the GPU) |
+| `shader.textures` | No | No | Yes | Textures in sprite shaders, from the mod's package or by id |
+| Game namespaces (`.game(...)`) | Yes | Yes | Yes | Only those explicitly named by the game (prefix match; `.without` blocks descendants) |
+| Future / unknown namespaces | No | No | No | Never granted silently; add explicitly with `.game(...)` or `.with(...)` |
+| Host file access | — | — | — | Does not exist for engine mods (`std.fs` is only in the standalone `efescript` CLI host) |
+| `jit` | Off | Off | Off | Opt-in via `.jit(true)`; always cleared for `ModItem::user_provided` |
+
+To add a new shader permission, add the field to `efemod::ShaderPermissions` and the variant to `efemod::ShaderPermission` (and `ShaderPermission::ALL`); exhaustive matches in `efemod` and `Preset::allows_shader` force you to assign its manifest key, policy name, and preset level.
+
+### Details
+
 - Without a policy, `DefaultPolicy` grants nothing: a mod that imports any `engine.*` or game namespace fails with `ModError::NotGranted`.
 - A mod gets the intersection of `Grant::namespaces` and `permissions.namespaces` in `mod.toml`. A grant of `engine.world` covers `engine.world.x`. Namespaces of its `[dependencies]` are allowed without a grant.
-- `Grant` also sets `budget`, `memory_pages`, `max_component_types` (16), `max_component_size` (256), `jit` (false), Büke heap limits (`max_heap_bytes` 16 MiB, `max_objects`, `max_string_bytes`, `max_collection_len`) and `shader` permissions. Start from `Grant::default()`.
+- `Grant` also sets `budget`, `memory_pages`, `max_component_types` (16), `max_component_size` (256), `jit` (false), Büke heap limits (`max_heap_bytes` 16 MiB, `max_objects`, `max_string_bytes`, `max_collection_len`) and `shader` permissions. Start from `Grant::default()` when writing a custom policy.
 - Grant `jit` and `shader.loops` only to mods you trust. A mod marked `ModItem::user_provided` never gets `jit`.
 - `ModRequest` has `manifest` (including `manifest.meta`, your free-form `[meta]` table), `imports`, `events`, `components`.
 

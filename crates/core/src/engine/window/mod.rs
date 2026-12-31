@@ -5,7 +5,15 @@ use std::collections::VecDeque;
 #[cfg(all(feature = "client", target_family = "wasm"))]
 pub mod web_backend;
 #[cfg(all(feature = "client", target_family = "wasm"))]
+mod web_gamepad;
+#[cfg(all(feature = "client", target_family = "wasm"))]
 mod web_impls;
+#[cfg(all(feature = "client", target_family = "wasm"))]
+mod web_input;
+#[cfg(all(feature = "client", target_family = "wasm"))]
+mod web_popup;
+#[cfg(any(all(feature = "client", target_family = "wasm"), test))]
+mod web_popup_proto;
 
 pub mod clipboard;
 pub mod headless;
@@ -77,8 +85,8 @@ pub enum WebTarget {
     Element(String),
     /// An existing `<canvas>` matching this CSS selector.
     Canvas(String),
-    /// A separate browser popup (`window.open`). TODO: not supported on the web yet; every
-    /// `create_window` fails there with "Not Supported". See `docs/WEB_POPUP_PLAN.md`.
+    /// A separate browser popup (`window.open`) rendered through a transferred `OffscreenCanvas`.
+    /// WebGPU only; returns `"Not Supported"` on WebGL2. See `docs/WEB_POPUP_PLAN.md`.
     Popup,
 }
 
@@ -150,9 +158,23 @@ pub type WindowKeepAlive = Box<dyn std::any::Any>;
 pub trait InnerWindow: PlatformHandles {
     #[cfg(target_family = "wasm")]
     fn set_canvas_id(&mut self, canvas_id: String);
-    /// The canvas of `window`.
+    /// The canvas of `window` (`None` for popups and unknown windows).
     #[cfg(target_family = "wasm")]
     fn canvas(&self, window: WindowId) -> Option<web_sys::HtmlCanvasElement>;
+    /// The transferred `OffscreenCanvas` of a live popup window, if any.
+    #[cfg(target_family = "wasm")]
+    fn offscreen_canvas(&self, _window: WindowId) -> Option<web_sys::OffscreenCanvas> {
+        None
+    }
+    /// Whether `window` already has a canvas or `OffscreenCanvas` ready for GPU surface creation.
+    #[cfg(target_family = "wasm")]
+    fn has_surface_target(&self, window: WindowId) -> bool {
+        self.canvas(window).is_some()
+    }
+    /// Whether the backend emits `WindowEvent::Created` itself (async popups) instead of `open_window`.
+    fn defers_created(&self, _window: WindowId) -> bool {
+        false
+    }
     #[cfg(target_family = "wasm")]
     fn canvas_id(&self) -> &str;
     /// Open another window. Its first `poll_events` emits `Resized` + `ScaleFactorChanged` for it.
@@ -288,10 +310,24 @@ impl GameWindowManager {
     pub fn is_headless(&self) -> bool {
         self.headless
     }
-    /// The canvas a window draws to (web only).
+    /// The canvas a window draws to (web only; `None` for popups).
     #[cfg(target_family = "wasm")]
     pub fn canvas(&self, window: WindowId) -> Option<web_sys::HtmlCanvasElement> {
         self.inner.canvas(window)
+    }
+    /// The transferred `OffscreenCanvas` of a live popup window (web only).
+    #[cfg(target_family = "wasm")]
+    pub fn offscreen_canvas(&self, window: WindowId) -> Option<web_sys::OffscreenCanvas> {
+        self.inner.offscreen_canvas(window)
+    }
+    /// Whether `window` already has a canvas or `OffscreenCanvas` ready for GPU surface creation.
+    #[cfg(target_family = "wasm")]
+    pub fn has_surface_target(&self, window: WindowId) -> bool {
+        self.inner.has_surface_target(window)
+    }
+    /// Whether the backend emits `WindowEvent::Created` itself instead of `open_window`.
+    pub fn defers_created(&self, window: WindowId) -> bool {
+        self.inner.defers_created(window)
     }
     #[cfg(target_family = "wasm")]
     pub fn canvas_id(&self) -> &str {

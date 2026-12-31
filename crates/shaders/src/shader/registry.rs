@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use efeengine_core::prelude::TextureHandle;
 use efeengine_core::scripting::ModuleId;
 
 use crate::contract::{BlendMode, MaterialHandle};
@@ -12,6 +13,7 @@ use super::state::{
     OwnerSubmissions, RegistryState, ShaderDraw, ShaderEntry, ShaderFrame, ShaderReporter, SpriteCommand, SpriteQuad, SpriteShaderFrame,
     lock_state, report_status_in,
 };
+use super::textures::MAX_SPRITE_TEXTURES;
 use super::types::{
     MAX_ERROR_BYTES, MAX_GLOBAL_ACTIVE_SPRITES, MAX_GLOBAL_SPRITE_QUADS, MAX_OWNER_ACTIVE_SPRITES, MAX_OWNER_SPRITE_QUADS,
     MAX_QUEUED_REPORTS, ShaderAccess, ShaderCapabilities, ShaderDesc, ShaderError, ShaderId, ShaderKind, ShaderLimits, ShaderOwner,
@@ -66,7 +68,7 @@ impl ShaderRegistry {
         ShaderReporter(Arc::downgrade(&self.inner))
     }
 
-    fn lock(&self) -> MutexGuard<'_, RegistryState> {
+    pub(super) fn lock(&self) -> MutexGuard<'_, RegistryState> {
         lock_state(&self.inner)
     }
 
@@ -183,6 +185,7 @@ impl ShaderRegistry {
         state.next_id = state.next_id.checked_add(1).ok_or(ShaderError::Limit { what: "shader ids", value: u64::MAX, limit: u64::MAX })?;
         let id = ShaderId(id_raw);
         let kind = validated.kind;
+        let texture_count = validated.texture_count;
         state.by_owner_name.insert(key, id);
         state.entries.insert(
             id,
@@ -200,6 +203,8 @@ impl ShaderRegistry {
                 source: validated,
                 params,
                 param_count,
+                textures: [TextureHandle::NONE; MAX_SPRITE_TEXTURES],
+                texture_count,
                 material: None,
                 enabled: false,
                 status: ShaderStatus::Disabled,
@@ -817,7 +822,7 @@ fn valid_sprite_quad(quad: &SpriteQuad) -> bool {
 }
 
 fn format_denial_report(owner: &ShaderOwner, stable_owner: &str, name: &str, missing: ShaderAccess) -> String {
-    let mut perms = Vec::with_capacity(4);
+    let mut perms = Vec::with_capacity(5);
     if missing.stages.vertex {
         perms.push("shader.vertex");
     }
@@ -829,6 +834,9 @@ fn format_denial_report(owner: &ShaderOwner, stable_owner: &str, name: &str, mis
     }
     if missing.loops {
         perms.push("shader.loops");
+    }
+    if missing.textures {
+        perms.push("shader.textures");
     }
     let noun = if perms.len() == 1 { "permission" } else { "permissions" };
     let perms_str = perms.join(", ");

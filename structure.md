@@ -32,6 +32,7 @@ efeengine/
 │   ├── audio/                  efeengine-audio: Ogg Opus/Vorbis decoding, mixer, buses, SDL3 / web AudioWorklet / headless output backends
 │   ├── video/                  efeengine-video: WebM (AV1 + Opus/Vorbis) playback as a texture; web uses HTMLVideoElement
 │   ├── world-ui/               efeengine-world-ui: world-space UI panels/billboards drawn via Draw2DOverlay
+│   ├── text2d/                 efeengine-text2d: world-space 2D text pushed via Quads2D (rank 20), engine.text2d
 │   ├── particles/              efeengine-particles: shared spawn clock and 2D CPU particle emitters pushed via Quads2D
 │   ├── render3d/               efeengine-render3d: opt-in 3D renderer plugin (GLB models, materials, lights)
 │   ├── physics2d/              efeengine-physics2d: opt-in 2D physics plugin (Rapier 0.36.1, headless, wasm32)
@@ -59,7 +60,7 @@ efeengine/
 │   ├── calc/                   calc: expression lexer/parser/printer/evaluator/simplifier (+ optional CLI), used by `efa`
 │   └── efepages/               efepages: standalone sparse paged byte memory
 │       └── page_size_macro/    build-time PAGE_SIZE constant for efepages
-├── examples/                   18 example games/demos: aot_demo, audio_demo, coin_dash*, custom_renderer, editor_demo, input_test, model_viewer, multi_window, net_game, ruin_blade, script_demo, server_demo, test_example, ui_demo, video_demo
+├── examples/                   example games/demos: aot_demo, audio_demo, coin_dash*, colour_check, custom_renderer, editor_demo, input_test, model_viewer, multi_window, net_game, own_ui, ruin_blade, script_demo, server_demo, test_example, ui_demo, video_demo
 ├── buke/                       Büke language spec (buke_lang_en.md / buke_lang_tr.md)
 ├── docs/                       design notes and specs (rendering, threading, scenes, editor, UI, JIT, mod loading, etc.)
 │   ├── buke/                   linked notes on writing Büke, for AI agents and people (start: SKILL.md); examples tested by examples/coin_dash_buke/tests/wiki.rs
@@ -81,6 +82,7 @@ efeengine/
 | `efeengine-audio` | `crates/audio` | lib | `AudioPlugin`: Ogg Opus / Vorbis decoders, a pure-Rust mixer thread (voices, buses with effect slots, fades, resampling, 2D positional audio), lock-free ring, `AudioBackend` trait with SDL3, web (AudioWorklet + shared ring, mixer on a Web Worker, WebCodecs Opus), headless and null backends; `Audio` and `Clips` resources; the `audio` script/mod namespace (`AudioScripts`). | [crates/audio/structure.md](crates/audio/structure.md) |
 | `efeengine-video` | `crates/video` | lib | `VideoPlugin` and the `Videos` resource: WebM with 8/10-bit AV1 and optional Opus/Vorbis audio, shown as a `TextureHandle`; native `rav1d` decoding (optional `asm` feature), `HTMLVideoElement` on the web; cutscene skip rules. | [crates/video/structure.md](crates/video/structure.md) |
 | `efeengine-world-ui` | `crates/world-ui` | lib | World-space UI panels and billboards extracted in `PostUpdate` and rendered via `Draw2DOverlay`. | [crates/world-ui/structure.md](crates/world-ui/structure.md) |
+| `efeengine-text2d` | `crates/text2d` | lib | World-space 2D text (`WorldText`, `Text2DPlugin`, `WorldTextCache`, `engine.text2d`) reusing `efeengine-ui`'s `text_kit` and pushed via `Quads2D` rank 20. | [crates/text2d/structure.md](crates/text2d/structure.md) |
 | `efeengine-particles` | `crates/particles` | lib | Shared core-free `spawn` clock/RNG (reused by `efeengine-render3d`) and opt-in 2D CPU particle emitter plugin (`d2` default feature): `ParticleEmitter2D`, SoA `Particles2D`, `Quads2D` rank 10 extraction, `engine.particles2d` script namespace. | [crates/particles/structure.md](crates/particles/structure.md) |
 | `efeengine-render3d` | `crates/render3d` | lib | Opt-in 3D renderer plugin: GLB import (validated, steppable, on workers where there are any), materials, directional and point lights, frustum culling, a forward `Renderer3D` on wgpu. No 3D in SDL mode. | [crates/render3d/structure.md](crates/render3d/structure.md) |
 | `efeengine-physics2d` | `crates/physics2d` | lib | Opt-in 2D physics plugin on Rapier `0.36.1` in world units (`length_unit`, 32 per metre): bodies, colliders, one-way platforms, `CharacterController2D`, queries, events, the Büke namespace `physics2d`; optional `debug-draw` and `enhanced-determinism`; works on `wasm32`. | [docs/gamewiki/rust/physics2d.md](docs/gamewiki/rust/physics2d.md) |
@@ -121,6 +123,7 @@ Most examples build as a `lib` (for wasm) plus a `native` binary. `net_game` has
 - `audio_demo` — `efeengine-audio` demo: looping music, panned effects, bus mute and master volume keys, a positional emitter (WASD) around the listener, F low-pass / R reverb bus effects; `AUDIO_DEMO_SECS=<n>` for automated runs (native); on the web `?efe_audio=post` forces the single-thread fallback.
 - `input_test` — manual input test logging keyboard, mouse, wheel, text, touch, focus, and resize changes.
 - `custom_renderer` — template for a custom game `Renderer` with a stub WGSL shader.
+- `own_ui` — four ways to build UI without `efeengine-ui` or the editor (`OWN_UI_MODE=none|overlay|iced` natively, `?mode=dom` on the web); headless smoke tests and `tests/web/run.mjs`.
 - `model_viewer` — `efeengine-render3d` demo: a lit turntable with a sprite, a world label and a panel, one model fetched from the game's assets, orbit with mouse or touch; `tests/web` checks it in browsers.
 - `physics2d` — 2D platformer room: crates, ramp, one-way platform, coin sensor and a Büke-scripted ball, with tests.
 - `physics3d` — headless `efeengine-physics3d` demo: stacked boxes, a stair-climbing `CharacterController3D`, and a sensor trigger, with a smoke test.

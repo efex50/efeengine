@@ -235,6 +235,7 @@ pub struct Textures {
     images: HashMap<u32, Arc<Image>>,
     gpu_sizes: HashMap<u32, (u32, u32)>,
     next_id: u32,
+    revision: u64,
     pending: Vec<Op>,
     /// YUV frames queued by [`replace_yuv`](Self::replace_yuv), at most one per handle (the last wins).
     pending_yuv: Vec<(TextureHandle, Arc<YuvImage>)>,
@@ -242,7 +243,7 @@ pub struct Textures {
 
 impl Default for Textures {
     fn default() -> Self {
-        Self { images: HashMap::new(), gpu_sizes: HashMap::new(), next_id: 1, pending: Vec::new(), pending_yuv: Vec::new() }
+        Self { images: HashMap::new(), gpu_sizes: HashMap::new(), next_id: 1, revision: 0, pending: Vec::new(), pending_yuv: Vec::new() }
     }
 }
 
@@ -261,6 +262,7 @@ impl Textures {
     pub fn add(&mut self, image: Image) -> TextureHandle {
         let id = self.alloc_id();
         self.images.insert(id, Arc::new(image));
+        self.revision = self.revision.wrapping_add(1);
         self.pending.push(Op::Added(id));
         TextureHandle { id }
     }
@@ -269,6 +271,7 @@ impl Textures {
     pub fn add_gpu(&mut self, width: u32, height: u32) -> TextureHandle {
         let id = self.alloc_id();
         self.gpu_sizes.insert(id, (width.max(1), height.max(1)));
+        self.revision = self.revision.wrapping_add(1);
         TextureHandle { id }
     }
 
@@ -325,6 +328,7 @@ impl Textures {
         let removed_cpu = self.images.remove(&handle.id).is_some();
         let removed_gpu = self.gpu_sizes.remove(&handle.id).is_some();
         if removed_cpu || removed_gpu {
+            self.revision = self.revision.wrapping_add(1);
             self.pending_yuv.retain(|(h, _)| *h != handle);
             self.pending.push(Op::Removed(handle.id));
             true
@@ -354,6 +358,21 @@ impl Textures {
     /// `(width, height)` of the texture, if it exists.
     pub fn size(&self, handle: TextureHandle) -> Option<(u32, u32)> {
         self.images.get(&handle.id).map(|i| i.size()).or_else(|| self.gpu_sizes.get(&handle.id).copied())
+    }
+
+    /// Whether `handle` refers to a live CPU or GPU-owned texture.
+    pub fn contains(&self, handle: TextureHandle) -> bool {
+        self.images.contains_key(&handle.id) || self.gpu_sizes.contains_key(&handle.id)
+    }
+
+    /// Monotonic counter bumped whenever a texture handle is added or removed.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Iterate over every live CPU and GPU-owned texture handle id.
+    pub fn ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.images.keys().chain(self.gpu_sizes.keys()).copied()
     }
 
     pub fn len(&self) -> usize {
@@ -418,6 +437,29 @@ impl Textures {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn revision_contains_and_ids_track_live_handles() {
+        let mut store = Textures::new();
+        assert_eq!(store.revision(), 0);
+        assert_eq!(store.ids().count(), 0);
+        let a = store.add(Image::solid(1, 1, [255; 4]));
+        let r1 = store.revision();
+        assert!(r1 > 0 && store.contains(a));
+        let b = store.add_gpu(2, 2);
+        let r2 = store.revision();
+        assert!(r2 > r1 && store.contains(b));
+        store.replace(a, Image::solid(2, 2, [0; 4])).unwrap();
+        assert_eq!(store.revision(), r2, "replace keeps handle set unchanged");
+        let mut ids: Vec<u32> = store.ids().collect();
+        ids.sort_unstable();
+        assert_eq!(ids, vec![a.id, b.id]);
+        assert!(!store.remove(TextureHandle { id: 999 }));
+        assert_eq!(store.revision(), r2);
+        assert!(store.remove(a));
+        assert!(store.revision() > r2 && !store.contains(a));
+        assert_eq!(store.ids().collect::<Vec<_>>(), vec![b.id]);
+    }
 
     #[test]
     fn yuv_image_validates_plane_lengths() {

@@ -1,7 +1,7 @@
 //! The `engine.shader` v2 script namespace (design section 5; 2D layered sprite API).
 
 use efeengine_core::efevm::{ApiType as T, Caller, GuestSlice, HostFn, HostOk, Trap};
-use efeengine_core::prelude::Engine;
+use efeengine_core::prelude::{Engine, TextureHandle};
 use efeengine_core::scripting::{ScriptHost, WIRE_VEC2, WIRE_VEC4, ensure_wire_vec, read_wire_vec2, read_wire_vec4};
 
 use crate::shader::{MAX_NAME_BYTES, ShaderId, ShaderStatus, SpriteQuad, SpriteSubmissions};
@@ -42,7 +42,7 @@ pub(super) fn register(engine: &mut Engine, state: ShaderModState) -> Result<(),
         NS,
         NS_VERSION,
         OWNER,
-        "Control shaders declared by the calling mod in [[meta.shader]]. Only the caller's own shaders are reachable (anything else returns status 3, Unknown). Status codes: 0 Ready, 1 Pending, 2 Disabled, 3 Unknown, 4 Denied, 5 Unsupported, 6 BadArgument, 7 Limit, 8 Pipeline, 9 DeviceLost. `material_id` returns a positive MaterialHandle id or a negative status. `draw_sprite` and `draw_sprite_ex` take `layer` (`i32`) and canonical `Vec2`/`Vec4` wire vectors.",
+        "Control shaders declared by the calling mod in [[meta.shader]]. Only the caller's own shaders are reachable (anything else returns status 3, Unknown). Status codes: 0 Ready, 1 Pending, 2 Disabled, 3 Unknown, 4 Denied, 5 Unsupported, 6 BadArgument, 7 Limit, 8 Pipeline, 9 DeviceLost. `material_id` returns a positive MaterialHandle id or a negative status. `draw_sprite` and `draw_sprite_ex` take `layer` (`i32`) and canonical `Vec2`/`Vec4` wire vectors. `set_texture` binds a live texture id (0 = white fallback) to a declared sprite texture slot when `shader.textures` is granted.",
     ))?;
     ensure_wire_vec(engine, 2, OWNER)?;
     ensure_wire_vec(engine, 4, OWNER)?;
@@ -191,6 +191,7 @@ pub(super) fn register(engine: &mut Engine, state: ShaderModState) -> Result<(),
 
     // draw_sprite_ex(name: str, layer: i32, pos: Vec2, size: Vec2, radians: f32, color: Vec4, data0: Vec4, data1: Vec4) -> i32
     let subs = state.registry().sprite_submissions();
+    let state_for_tex = state.clone();
     let s = state;
     reg!(
         HostFn::new(NS, "draw_sprite_ex")
@@ -220,6 +221,39 @@ pub(super) fn register(engine: &mut Engine, state: ShaderModState) -> Result<(),
                 _ => None,
             };
             let status = submit_script_sprite(c, &s, &subs, name_slice, quad)?;
+            r.set_i32(0, status as i32)?;
+            Ok(HostOk::Continue)
+        }
+    );
+
+    // set_texture(name: str, slot: i32, texture: i32) -> i32
+    let s = state_for_tex;
+    reg!(
+        HostFn::new(NS, "set_texture")
+            .doc("Bind a live texture handle id (0 = none / white fallback) to declared sprite shader texture `slot` (0..textures.len()). Negative or unknown slots and texture ids, and another mod's private shader PNG textures, return status 6 (BadArgument) without changing the slot. Requires `shader.textures` permission (else status 4, Denied). Returns a ShaderStatus code.")
+            .param("name", T::Str)
+            .param("slot", T::I32)
+            .param("texture", T::I32)
+            .result("status", T::I32),
+        move |c, a, r| {
+            let name_slice = a.str(0)?;
+            let slot = a.i32(1)?;
+            let texture = a.i32(2)?;
+            let module = c.host().current_module().ok_or_else(|| Trap::Host("engine.shader: called outside a module".into()))?;
+            let status = if name_slice.len > MAX_NAME_BYTES as u64 {
+                ShaderStatus::BadArgument
+            } else {
+                let name = c.read_str(name_slice)?;
+                match s.lookup_for_module(module, &name) {
+                    None => ShaderStatus::Unknown,
+                    Some(id) => match (u32::try_from(slot), u32::try_from(texture)) {
+                        (Ok(slot_u32), Ok(tex_u32)) if s.can_use_texture(module, tex_u32) => {
+                            s.registry().set_texture(id, slot_u32, TextureHandle { id: tex_u32 })
+                        }
+                        _ => ShaderStatus::BadArgument,
+                    },
+                }
+            };
             r.set_i32(0, status as i32)?;
             Ok(HostOk::Continue)
         }
