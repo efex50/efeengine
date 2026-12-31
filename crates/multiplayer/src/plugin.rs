@@ -241,9 +241,14 @@ impl NetAppExt for Engine {
         let replication = self.resources_mut().get_mut::<Replication>().ok_or(NetError::NoPlugin)?;
         replication.resources.push((
             Box::new(|r: &Resources| r.get::<R>().map(|v| Box::new(v.clone()) as Box<dyn Any + Send + Sync>)),
-            Box::new(|r: &mut Resources, saved: &(dyn Any + Send + Sync)| {
-                if let Some(v) = saved.downcast_ref::<R>() {
-                    r.insert(v.clone());
+            Box::new(|r: &mut Resources, saved: Option<&(dyn Any + Send + Sync)>| match saved {
+                Some(saved) => {
+                    if let Some(v) = saved.downcast_ref::<R>() {
+                        r.insert(v.clone());
+                    }
+                }
+                None => {
+                    r.remove::<R>();
                 }
             }),
         ));
