@@ -33,7 +33,37 @@ pub struct ExtraSurface {
     size: (u32, u32),
     backing: Backing,
     #[cfg(target_arch = "wasm32")]
-    canvas: Option<web_sys::HtmlCanvasElement>,
+    canvas: Option<TargetCanvas>,
+}
+
+#[cfg(target_arch = "wasm32")]
+enum TargetCanvas {
+    Html(web_sys::HtmlCanvasElement),
+    Offscreen(web_sys::OffscreenCanvas),
+}
+
+#[cfg(target_arch = "wasm32")]
+impl TargetCanvas {
+    fn set_size(&self, size: (u32, u32)) {
+        match self {
+            Self::Html(c) => {
+                if c.width() != size.0 {
+                    c.set_width(size.0);
+                }
+                if c.height() != size.1 {
+                    c.set_height(size.1);
+                }
+            }
+            Self::Offscreen(c) => {
+                if c.width() != size.0 {
+                    c.set_width(size.0);
+                }
+                if c.height() != size.1 {
+                    c.set_height(size.1);
+                }
+            }
+        }
+    }
 }
 
 enum Backing {
@@ -107,14 +137,35 @@ impl ExtraSurface {
         }
         if copy {
             let copy = CopyPath::new(&canvas)?;
-            return Ok(Self { format: CopyPath::FORMAT, size: (0, 0), backing: Backing::Copy(copy), canvas: Some(canvas) });
+            return Ok(Self {
+                format: CopyPath::FORMAT,
+                size: (0, 0),
+                backing: Backing::Copy(copy),
+                canvas: Some(TargetCanvas::Html(canvas)),
+            });
         }
         let surface = gpu
             .instance
             .create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
             .map_err(|e| format!("could not create canvas surface: {e}"))?;
         let mut s = Self::from_surface(gpu, surface)?;
-        s.canvas = Some(canvas);
+        s.canvas = Some(TargetCanvas::Html(canvas));
+        Ok(s)
+    }
+
+    /// A surface drawing into a transferred `OffscreenCanvas` (popup windows, WebGPU only).
+    /// Returns `"Not Supported"` on WebGL2: the GL device lives in the main canvas's context.
+    #[cfg(target_arch = "wasm32")]
+    pub fn for_offscreen(gpu: &Gpu, canvas: web_sys::OffscreenCanvas) -> Result<Self, String> {
+        if gpu.backend == wgpu::Backend::Gl {
+            return Err("Not Supported: popup windows need WebGPU; this page runs on WebGL2 (graphicsBackend)".to_string());
+        }
+        let surface = gpu
+            .instance
+            .create_surface(wgpu::SurfaceTarget::OffscreenCanvas(canvas.clone()))
+            .map_err(|e| format!("could not create offscreen canvas surface: {e}"))?;
+        let mut s = Self::from_surface(gpu, surface)?;
+        s.canvas = Some(TargetCanvas::Offscreen(canvas));
         Ok(s)
     }
 
@@ -128,12 +179,7 @@ impl ExtraSurface {
         self.size = size;
         #[cfg(target_arch = "wasm32")]
         if let Some(c) = &self.canvas {
-            if c.width() != size.0 {
-                c.set_width(size.0);
-            }
-            if c.height() != size.1 {
-                c.set_height(size.1);
-            }
+            c.set_size(size);
         }
         let zero = size.0 == 0 || size.1 == 0;
         match &mut self.backing {

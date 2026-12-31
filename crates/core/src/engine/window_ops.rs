@@ -39,18 +39,40 @@ impl Engine {
             let _ = &desc;
             return Err(EngineError::Window("secondary windows are not supported on Android".into()));
         }
-        // TODO(web windows): secondary windows are Not Supported on the web for now. Re-enable with
-        // docs/MULTI_WINDOW.md "Web" and docs/WEB_POPUP_PLAN.md.
         #[cfg(target_arch = "wasm32")]
-        {
-            let _ = &desc;
-            return Err(EngineError::Window("Not Supported: secondary windows are not available on the web yet (TODO)".into()));
+        if desc.web == crate::window::WebTarget::Popup {
+            #[cfg(feature = "client")]
+            match self.gpu.as_ref() {
+                None => {
+                    return Err(EngineError::Window("popup windows need graphics up: open them after the game has started".into()));
+                }
+                Some(gpu) if gpu.backend() == wgpu::Backend::Gl => {
+                    return Err(EngineError::Window(
+                        "Not Supported: popup windows need WebGPU; this page runs on WebGL2 (graphicsBackend)".into(),
+                    ));
+                }
+                Some(_) => {}
+            }
+            #[cfg(not(feature = "client"))]
+            return Err(EngineError::Window("Not Supported: popup windows need the client feature and WebGPU".into()));
         }
         self.windows.create_window(id, &desc)?;
         self.state.windows.insert(id, desc.size);
-        self.windows.inject(InputEvent::with_time(InputEventKind::Window(WindowEvent::Created), 0, id));
+        let deferred = self.windows.defers_created(id);
+        if !deferred {
+            self.windows.inject(InputEvent::with_time(InputEventKind::Window(WindowEvent::Created), 0, id));
+        }
         #[cfg(feature = "client")]
-        self.sync_window_surfaces();
+        if self.gpu.is_some() && !deferred {
+            // Immediate surface creation: if a canvas already has an incompatible context, fail cleanly.
+            if let Err(e) = self.add_window_surface(id) {
+                self.windows.close_window(id);
+                self.state.windows.remove(id);
+                return Err(EngineError::Window(e));
+            }
+        }
+        #[cfg(not(feature = "client"))]
+        let _ = deferred;
         Ok(())
     }
 
@@ -98,9 +120,27 @@ impl Engine {
             | WindowEvent::Hidden(_)
             | WindowEvent::FullscreenChanged(_)
             | WindowEvent::PointerLockChanged(_)
-            | WindowEvent::SafeAreaChanged { .. }
-            | WindowEvent::Created
-            | WindowEvent::Closed => {}
+            | WindowEvent::SafeAreaChanged { .. } => {}
+            #[cfg(feature = "client")]
+            WindowEvent::Created => {
+                if !id.is_main() {
+                    self.sync_window_surfaces();
+                }
+            }
+            #[cfg(not(feature = "client"))]
+            WindowEvent::Created => {}
+            WindowEvent::Closed => {
+                // Backend-initiated close (e.g. popup blocked or timed out before opening): drop
+                // state without re-emitting a duplicate `Closed`.
+                if !id.is_main() && self.windows.exists(id) {
+                    #[cfg(feature = "client")]
+                    if let Some(gpu) = &mut self.gpu {
+                        gpu.remove_window(id);
+                    }
+                    self.windows.close_window(id);
+                    self.state.windows.remove(id);
+                }
+            }
             WindowEvent::CloseRequested => {
                 if id.is_main() {
                     self.logger.info("close requested");

@@ -4,7 +4,7 @@ Living document. Tick items off (`- [x]`) as they land and edit freely. Each tas
 lists the main files it touches and how to tell it's done.
 Tags: **[N]** native (SDL3) · **[W]** web (wasm) · **[S]** shared by both.
 
-_Last updated: 2026-12-27_
+_Last updated: 2026-12-31_
 
 **Order:** IO → game systems → hecs world → rendering (wgpu: 2D first, then 3D) → UI (Phase 6) → editor and live iteration (Phase 7, last). Scripting (Phase 5) needs only the world, so it can run alongside rendering. UI needs the Phase 4 renderer.
 Rendering is deliberately last: until Phase 4 the current wgpu code stays as a
@@ -320,8 +320,8 @@ What the engine already decides for this phase (from the code, 2026-11-15):
   Leaves are the first four; only `Container2D` stacks. Not in v1: buttons, inputs, sliders, lists, grids, rich text, gradients, shadows, blur. `anchor` is an entity or a world point; a system projects it through the camera each frame (the `view_projection` from 4A.10) and drops the element when it is behind the camera or off-screen. One render system builds a `DrawList` from the fallback backend's text and shape code (`text.rs`, `shapes.rs`) and draws it in the 2D overlay, on native and web. Layout is a plain stack (no taffy). Shaped text is cached per text, font and size. Helpers for damage numbers: a `Text2D` with a timed system that rises, fades and despawns. Scripts set the fields through the component schema (7.2). _Done when_ a health bar (`Bar2D` draining smoothly) and a damage number follow a moving entity on native and in the browser, a `Rect2D` circle and a `Sprite2D` icon render in the same place on both, and a `Container2D` lays out text and a bar in the same place on both. Later (with 4B.3 and the render-to-texture path): the same components drawn into a texture for 3D panels.
 - [ ] 6.9 **9-slice images (nine-patch).** A panel, button or bar drawn from one image cut into nine parts: the corners keep their size, the edges stretch or repeat in one direction, the centre fills the rest. Not supported anywhere yet. Settings: the four insets in image pixels, a scale for pixel art, stretch or repeat, with or without the centre. Needed in `efeengine-ui` (web: CSS `border-image`; iced and the fallback: textured quads), in `efeengine-world-ui` (`Container2D` and `Bar2D` backgrounds) and as a sprite in the 2D world; also for scripts and mods.
 - [ ] 6.10 **World UI in 3D.** `efeengine-world-ui` knows only the 2D camera: `Anchor` is an entity with a 2D transform or a `Vec2`. A 3D game has to project the point itself (`examples/coin_dash_3d/src/effects.rs`), and the text does not follow it. In this order:
-  - [ ] a) Anchors in 3D: an entity with `GlobalTransform3D` or a `Vec3`, projected through the 3D camera of each window every frame, hidden behind the camera; constant size on screen. All existing components work with it. Small; goes well with 6.9. Then use it for the "+1" of `coin_dash_3d`.
-  - [ ] b) Depth: hide or fade an element behind a wall, optionally smaller with distance.
+  - [x] a) (done: `Anchor3D`, `Target3D`) Anchors in 3D: an entity with `GlobalTransform3D` or a `Vec3`, projected through the 3D camera of each window every frame, hidden behind the camera; constant size on screen. All existing components work with it. Small; goes well with 6.9. Then use it for the "+1" of `coin_dash_3d`.
+  - [x] b) (done: `Depth3D`, `OcclusionQuery3D`, which the game answers, for example with a physics ray; `DistanceScale`) Depth: hide or fade an element behind a wall, optionally smaller with distance.
   - [ ] c) Interactive panels on a surface in the world (terminals, shop signs): [`docs/ui/WORLD_PANELS.md`](docs/ui/WORLD_PANELS.md). Needs render-to-texture in the 3D renderer. Large.
 
 Open questions carried from `ui-roadmap.md`: iced maturity on the web and on mobile; text shaping, fonts and localization (shared with 4A.16, 2D text, above); the editor's own window and lifecycle versus the game's (answered by Phase 7: the game runs in its own process).
@@ -373,6 +373,7 @@ Open questions carried from `ui-roadmap.md`: iced maturity on the web and on mob
 - [x] UI layers per window (`Layer::window`, `UiTree::layer_in`), one backend instance per window (web: a DOM layer element next to each canvas, iced: one renderer per window).
 - [x] Web fullscreen desync fixed (`WindowEvent::FullscreenChanged`, native and web).
 - [x] `examples/multi_window`; headless tests in `crates/core/tests/windows.rs` and `crates/ui/tests/windows.rs`.
+- [x] On the web: windows inside the page (WebGPU, WebGL2) and browser popups (WebGPU only); browser tests in `examples/multi_window/tests/web`.
 - Not supported: SDL mode (`SDL_Renderer`) draws the main window only; a `CustomRenderer` draws the main window only; scripts cannot target a window yet. Design as built: [`docs/MULTI_WINDOW.md`](docs/MULTI_WINDOW.md).
 
 ## Later: missing parts
@@ -420,10 +421,10 @@ Open questions carried from `ui-roadmap.md`: iced maturity on the web and on mob
 
 Found while writing a shader mod for a 2D game (`examples/ruin_blade/mods/arcane_sparks`, 2026-12-26), most useful first.
 
-- [ ] `engine.math`: `sqrt`, `floor`, `clamp`, `lerp` and the like; it has only `sin`, `cos` and `atan2`. Small.
+- [x] `engine.math`: `sqrt`, `floor`, `clamp`, `lerp` and the like; 32 functions, most of them compiled to VM instructions.
 - [ ] Sprite shader quads between the sprite layers. Now they are always above all sprites, so a wall cannot cover a spark.
 - [ ] A shorter `engine.shader.draw_sprite`: it takes 18 numbers, because a host call from Büke has no keyword arguments, structs or several results.
-- [ ] Bit operators in Büke (a random generator in a mod has to avoid overflow with `%`).
+- [x] Bit operators in Büke: `& | ^ ~ << >>` and their assignments; a shift count outside 0..63 traps.
 - [ ] A particle system in the engine for thousands of particles; a script manages a few hundred (256 cost up to 44% of the mod's budget).
 - [ ] Textures in 2D sprite shaders.
 - [ ] Permission presets for `ModPolicy`: restricted (log and the game's commands), visual (also vertex and fragment shaders), trusted (also files and `shader.loops`), chosen in one line, with single permissions added or removed.
@@ -431,10 +432,11 @@ Found while writing a shader mod for a 2D game (`examples/ruin_blade/mods/arcane
 
 ## Bugs to fix along the way
 
-- [ ] net_game: scores of five digits run out of the right side of the score list (seen with bots after a day of play).
-- [ ] GLES on Android: the surface has no sRGB format, so colours are too dark. Phones with Vulkan are not affected.
-- [ ] Mods: every mod's `frame()` costs 8 allocations and 4-33 µs per frame with 32 mods; an entity script 6 allocations, a call between mods 9 (measured in E9.5).
-- [ ] core: `scripting/load.rs` and `scripting/mod.rs` import each other (guardrail 3 in `CLAUDE.md`).
+- [x] (fixed) net_game: scores of five digits run out of the right side of the score list (seen with bots after a day of play).
+- [x] GLES on Android: the surface has no sRGB format, so colours were too dark. Fixed with one encode pass on such surfaces (`render/srgb_blit.rs`); tested with a forced non-sRGB target, not yet on a phone.
+- [x] Mods: a `frame()` call, an entity script and a scalar call between mods no longer allocate (`crates/core/tests/script_allocs.rs`). Calls that copy strings, bytes or structs between mods still do.
+- [x] core: `scripting/load.rs` and `scripting/mod.rs` no longer import each other.
+- [ ] core: import cycles left in `scripting`: `host.rs` with `buke_rt.rs`, `buke_tasks.rs` and `provides.rs`, and `mod.rs` with the submodules that extend `Scripting` (guardrail 3).
 - [ ] 34 Rust files, tests included, are over 1,000 lines (guardrail 2). Largest: `efecs/src/query.rs`, `ui/src/debug_menu.rs`, `audio/src/scripting.rs`.
 - ~~efepages: a read or write that ends exactly on a page boundary across several pages drops the last page~~ fixed (regression tests in `crates/efepages/src/lib.rs`).
 - ~~efescript: operand-decoding bugs and `todo!()` opcodes~~ gone with the legacy VM (efescript E3.6).

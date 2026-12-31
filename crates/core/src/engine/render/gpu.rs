@@ -340,8 +340,13 @@ impl GpuContext {
         };
         #[cfg(target_arch = "wasm32")]
         let surface = {
-            let canvas = windows.canvas(id).ok_or_else(|| format!("window {} has no canvas", id.0))?;
-            let mut es = ExtraSurface::for_canvas(&self.gpu(), canvas)?;
+            let mut es = if let Some(canvas) = windows.canvas(id) {
+                ExtraSurface::for_canvas(&self.gpu(), canvas)?
+            } else if let Some(offscreen) = windows.offscreen_canvas(id) {
+                ExtraSurface::for_offscreen(&self.gpu(), offscreen)?
+            } else {
+                return Err(format!("window {} has no canvas", id.0));
+            };
             es.resize(&self.gpu(), size);
             es
         };
