@@ -24,8 +24,21 @@ jobs:
   native:
     name: Native check + test
     runs-on: ubuntu-24.04
-    container: fedora:latest
+    container:
+      image: fedora:latest
+      volumes:
+        - /usr/local/lib/android:/host/android
+        - /usr/share/dotnet:/host/dotnet
+        - /opt/hostedtoolcache:/host/toolcache
+    env:
+      # The test programs of the workspace with debug info do not fit on the runner's disk.
+      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
+      - name: Free disk space (unused tools of the runner image)
+        run: |
+          df -h /__w
+          rm -rf /host/android/* /host/dotnet/* /host/toolcache/*
+          df -h /__w
       - name: Install SDL3 and build tools
         run: dnf install -y --setopt=install_weak_deps=False SDL3-devel gcc gcc-c++ make cmake pkgconf-pkg-config git curl
       - uses: actions/checkout@v4
@@ -47,6 +60,9 @@ jobs:
         run: cargo test -p net_game --no-default-features --features client
       - name: Platform library with WebSocket
         run: cargo test -p efeengine-platform --features websocket
+      - name: Disk space left
+        if: always()
+        run: df -h /__w
 
   boundary:
     name: Platform boundary
@@ -96,7 +112,7 @@ jobs:
         run: |
           pkgs="-p efeengine-core"
           for d in examples/*/; do
-            pkgs="$pkgs -p $(basename "$d")"
+            pkgs="$pkgs -p $(sed -n 's/^name = "\(.*\)"/\1/p' "$d/Cargo.toml" | head -1)"
           done
           cargo check $pkgs --lib --target wasm32-unknown-unknown -Z build-std=panic_abort,std
       - uses: actions/setup-node@v4
