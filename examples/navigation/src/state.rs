@@ -306,7 +306,7 @@ pub fn setup_headless(engine: &mut Engine, controls: &Controls) {
         scene,
         maps,
         topdown_baked_map: baked_map,
-        topdown_use_baked: false,
+        topdown_use_baked: controls.baked,
         topdown_baked_regions: baked_regions,
         topdown_baked_loss: baked_loss,
         filter,

@@ -27,8 +27,8 @@ with headless-testable logic.
 
 ## Environment / URL Switches
 
-- Native: `NAV_DEMO_MODE=ground3d|dust2|assault|topdown2d|platform2d`, `NAV_DEMO_BUDGET=4`, `NAV_DEMO_AUTOPLAY=1`
-- Web: `?mode=topdown2d&budget=4&autoplay=1`
+- Native: `NAV_DEMO_MODE=ground3d|dust2|assault|topdown2d|platform2d`, `NAV_DEMO_BUDGET=4`, `NAV_DEMO_AUTOPLAY=1`, `NAV_DEMO_MAP=generated` (top-down room only)
+- Web: `?mode=topdown2d&budget=4&autoplay=1&map=generated`
 
 ## Commands
 
