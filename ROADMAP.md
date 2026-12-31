@@ -417,7 +417,7 @@ Open questions carried from `ui-roadmap.md`: iced maturity on the web and on mob
 
 - [ ] **[S] 3D navmesh, opt-in crate** ([#19](https://github.com/efex50/efeengine/issues/19)): bake from static scene geometry or `efeengine-physics3d` colliders (agent radius, height, step, slope); nearest point, A* with area costs, funnel smoothing, off-mesh links, moving obstacles; bake at load time or as an asset; debug drawing; Rust and Büke; native, headless and wasm32.
 - [ ] **[S] 2D navmesh** ([#20](https://github.com/efex50/efeengine/issues/20)): top-down polygons with holes, and platformer surfaces with jump, drop and ladder links computed from the agent's jump; the same query API, debug drawing, Rust and Büke.
-  - Design first, for both together: what they share (graph, A*, funnel, path type), own code or an existing crate (check licence, wasm32 and maintenance), file format.
+  - [x] Design for both together: [2026-12-31-navigation.md](docs/reports/2026-12-31-navigation.md). One plugin crate `efeengine-navigation`; first authored graphs and meshes with queries, then assets and top-down, 3D baking, platformer.
 
 ## Later: mod support
 
