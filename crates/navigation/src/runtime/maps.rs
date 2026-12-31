@@ -1,0 +1,280 @@
+//! Generational map and filter tables, revision stamping, scene tracking and staged transactions.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use crate::error::NavError;
+use crate::graph::mesh::{NavMesh, NavSnapshot};
+use crate::ids::{FIRST_GENERATION, FilterId, MapId};
+use crate::query::filter::NavFilter;
+use crate::units::NavMode;
+
+pub(crate) struct MapEntry {
+    pub(crate) name: Option<String>,
+    pub(crate) scene_id: Option<u32>,
+    pub(crate) mode: NavMode,
+    pub(crate) revision: u64,
+    pub(crate) snapshot: NavSnapshot,
+}
+
+struct MapSlot {
+    generation: u32,
+    retired: bool,
+    entry: Option<MapEntry>,
+}
+
+#[allow(clippy::large_enum_variant)] // Stored inline in the pending queue without extra per-op boxing.
+pub(crate) enum PendingMapOp {
+    Replace { map: MapId, mesh: NavMesh, expected_scene_id: Option<u32> },
+    Remove { map: MapId },
+    UnloadScene { scene_id: u32 },
+}
+
+/// Generational table of live navigation maps with deterministic name lookup and staged publication.
+pub(crate) struct MapTable {
+    slots: Vec<MapSlot>,
+    free_list: Vec<u32>,
+    names: BTreeMap<String, MapId>,
+    pending: Vec<PendingMapOp>,
+    live_count: usize,
+    retired_slots: usize,
+    last_scene_seq: u64,
+}
+
+impl Default for MapTable {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MapTable {
+    pub(crate) fn new() -> Self {
+        Self {
+            slots: Vec::new(),
+            free_list: Vec::new(),
+            names: BTreeMap::new(),
+            pending: Vec::new(),
+            live_count: 0,
+            retired_slots: 0,
+            last_scene_seq: 0,
+        }
+    }
+
+    pub(crate) fn live_count(&self) -> usize {
+        self.live_count
+    }
+
+    pub(crate) fn retired_slots(&self) -> usize {
+        self.retired_slots
+    }
+
+    pub(crate) fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    pub(crate) fn has_scene_maps(&self) -> bool {
+        self.slots.iter().any(|s| s.entry.as_ref().is_some_and(|e| e.scene_id.is_some()))
+    }
+
+    pub(crate) fn last_scene_seq(&self) -> u64 {
+        self.last_scene_seq
+    }
+
+    pub(crate) fn advance_scene_seq(&mut self, seq: u64) {
+        if seq > self.last_scene_seq {
+            self.last_scene_seq = seq;
+        }
+    }
+
+    /// Iterate all named live maps in deterministic name order.
+    #[cfg(feature = "scripts")]
+    pub(crate) fn iter_named(&self) -> impl Iterator<Item = (&str, MapId, NavMode, u64)> {
+        self.names.iter().filter_map(|(name, &id)| {
+            let entry = self.get(id)?;
+            Some((name.as_str(), id, entry.mode, entry.revision))
+        })
+    }
+
+    fn alloc_slot(&mut self) -> Result<MapId, NavError> {
+        if let Some(slot_idx) = self.free_list.pop() {
+            let slot = &self.slots[slot_idx as usize];
+            return MapId::from_parts(slot_idx, slot.generation).ok_or(NavError::Limit);
+        }
+        let slot_idx = u32::try_from(self.slots.len()).map_err(|_| NavError::Limit)?;
+        self.slots.push(MapSlot { generation: FIRST_GENERATION, retired: false, entry: None });
+        MapId::from_parts(slot_idx, FIRST_GENERATION).ok_or(NavError::Limit)
+    }
+
+    pub(crate) fn insert_inner(&mut self, name: Option<&str>, mut mesh: NavMesh, scene_id: Option<u32>) -> Result<MapId, NavError> {
+        if let Some(n) = name
+            && (n.is_empty() || self.names.contains_key(n))
+        {
+            return Err(NavError::InvalidArgument);
+        }
+        let id = self.alloc_slot()?;
+        let mode = mesh.mode();
+        mesh.map_id = id;
+        mesh.revision = 1;
+        let snapshot = NavSnapshot::new(Arc::new(mesh));
+        let owned_name = name.map(str::to_owned);
+        if let Some(ref n) = owned_name {
+            self.names.insert(n.clone(), id);
+        }
+        self.slots[id.slot() as usize].entry = Some(MapEntry { name: owned_name, scene_id, mode, revision: 1, snapshot });
+        self.live_count += 1;
+        Ok(id)
+    }
+
+    pub(crate) fn get(&self, id: MapId) -> Option<&MapEntry> {
+        if !id.is_valid() {
+            return None;
+        }
+        let slot = self.slots.get(id.slot() as usize)?;
+        if slot.retired || slot.generation != id.generation() {
+            return None;
+        }
+        slot.entry.as_ref()
+    }
+
+    fn get_mut(&mut self, id: MapId) -> Option<&mut MapEntry> {
+        if !id.is_valid() {
+            return None;
+        }
+        let slot = self.slots.get_mut(id.slot() as usize)?;
+        if slot.retired || slot.generation != id.generation() {
+            return None;
+        }
+        slot.entry.as_mut()
+    }
+
+    pub(crate) fn find(&self, name: &str) -> Option<MapId> {
+        self.names.get(name).copied()
+    }
+
+    pub(crate) fn replace_immediate(&mut self, id: MapId, mut mesh: NavMesh) -> Result<u64, NavError> {
+        let entry = self.get_mut(id).ok_or(NavError::InvalidHandle)?;
+        let next_rev = entry.revision.checked_add(1).ok_or(NavError::Limit)?;
+        let mode = mesh.mode();
+        mesh.map_id = id;
+        mesh.revision = next_rev;
+        entry.mode = mode;
+        entry.revision = next_rev;
+        entry.snapshot = NavSnapshot::new(Arc::new(mesh));
+        Ok(next_rev)
+    }
+
+    pub(crate) fn queue_replace(&mut self, id: MapId, mesh: NavMesh) -> Result<(), NavError> {
+        let entry = self.get(id).ok_or(NavError::InvalidHandle)?;
+        self.pending.push(PendingMapOp::Replace { map: id, mesh, expected_scene_id: entry.scene_id });
+        Ok(())
+    }
+
+    pub(crate) fn queue_remove(&mut self, id: MapId) -> Result<(), NavError> {
+        if self.get(id).is_none() {
+            return Err(NavError::InvalidHandle);
+        }
+        self.pending.push(PendingMapOp::Remove { map: id });
+        Ok(())
+    }
+
+    pub(crate) fn queue_scene_unload(&mut self, scene_id: u32) {
+        self.pending.push(PendingMapOp::UnloadScene { scene_id });
+    }
+
+    pub(crate) fn take_pending(&mut self) -> Vec<PendingMapOp> {
+        std::mem::take(&mut self.pending)
+    }
+
+    pub(crate) fn remove_immediate(&mut self, id: MapId) -> Result<(), NavError> {
+        if !id.is_valid() {
+            return Err(NavError::InvalidHandle);
+        }
+        let slot = self.slots.get_mut(id.slot() as usize).ok_or(NavError::InvalidHandle)?;
+        if slot.retired || slot.generation != id.generation() {
+            return Err(NavError::InvalidHandle);
+        }
+        let entry = slot.entry.take().ok_or(NavError::InvalidHandle)?;
+        if let Some(name) = entry.name {
+            self.names.remove(&name);
+        }
+        self.live_count -= 1;
+        if let Some(next_id) = id.next_generation() {
+            slot.generation = next_id.generation();
+            self.free_list.push(id.slot());
+        } else {
+            slot.retired = true;
+            self.retired_slots += 1;
+        }
+        Ok(())
+    }
+
+    /// Remove every live map tagged with `scene_id`, returning their removed [`MapId`]s in slot order.
+    pub(crate) fn remove_scene_maps(&mut self, scene_id: u32) -> Vec<MapId> {
+        let mut removed = Vec::new();
+        for slot_idx in 0..self.slots.len() {
+            let matches = self.slots[slot_idx].entry.as_ref().is_some_and(|e| e.scene_id == Some(scene_id));
+            if matches
+                && let Some(id) = MapId::from_parts(slot_idx as u32, self.slots[slot_idx].generation)
+                && self.remove_immediate(id).is_ok()
+            {
+                removed.push(id);
+            }
+        }
+        removed
+    }
+}
+
+struct FilterSlot {
+    generation: u32,
+    filter: Option<NavFilter>,
+}
+
+/// Generational table of named query filters.
+pub(crate) struct FilterTable {
+    slots: Vec<FilterSlot>,
+    names: BTreeMap<String, FilterId>,
+}
+
+impl Default for FilterTable {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FilterTable {
+    pub(crate) fn new() -> Self {
+        Self { slots: Vec::new(), names: BTreeMap::new() }
+    }
+
+    pub(crate) fn register(&mut self, name: &str, filter: NavFilter) -> Result<FilterId, NavError> {
+        if name.is_empty() || self.names.contains_key(name) {
+            return Err(NavError::InvalidArgument);
+        }
+        filter.validate()?;
+        let slot_idx = u32::try_from(self.slots.len()).map_err(|_| NavError::Limit)?;
+        let id = FilterId::from_parts(slot_idx, FIRST_GENERATION).ok_or(NavError::Limit)?;
+        self.slots.push(FilterSlot { generation: FIRST_GENERATION, filter: Some(filter) });
+        self.names.insert(name.to_owned(), id);
+        Ok(id)
+    }
+
+    pub(crate) fn find(&self, name: &str) -> Option<FilterId> {
+        self.names.get(name).copied()
+    }
+
+    pub(crate) fn resolve(&self, id: FilterId) -> Result<NavFilter, NavError> {
+        if !id.is_valid() {
+            return Ok(NavFilter::all());
+        }
+        let slot = self.slots.get(id.slot() as usize).ok_or(NavError::InvalidHandle)?;
+        if slot.generation != id.generation() {
+            return Err(NavError::InvalidHandle);
+        }
+        slot.filter.ok_or(NavError::InvalidHandle)
+    }
+
+    #[cfg(feature = "scripts")]
+    pub(crate) fn iter_named(&self) -> impl Iterator<Item = (&str, FilterId)> {
+        self.names.iter().map(|(name, &id)| (name.as_str(), id))
+    }
+}

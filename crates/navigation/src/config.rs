@@ -7,8 +7,12 @@ use crate::units::NavMode;
 
 /// Default maximum active request slots.
 pub const DEFAULT_MAX_REQUESTS: usize = 1024;
+/// Default maximum live requests retained by a single owner (`0` disables the cap).
+pub const DEFAULT_MAX_REQUESTS_PER_OWNER: usize = DEFAULT_MAX_REQUESTS;
 /// Default number of concurrent searches with pre-allocated scratch buffers.
 pub const DEFAULT_CONCURRENT_SEARCHES: usize = 16;
+/// Default concurrent search slots reserved exclusively for [`RequestPriority::Urgent`].
+pub const DEFAULT_URGENT_RESERVED_SEARCHES: usize = 2;
 /// Default search work units allowed per fixed simulation tick.
 pub const DEFAULT_TICK_WORK: u64 = 8192;
 /// Default maximum search work units allowed per engine frame (8 fixed ticks).
@@ -108,8 +112,15 @@ impl Default for AgentProfile {
 pub struct NavConfig {
     /// Total active request slots.
     pub max_requests: usize,
+    /// Maximum live requests retained by a single owner (`0` disables per-owner capping).
+    pub max_requests_per_owner: usize,
     /// Number of concurrent searches keeping pre-allocated scratch buffers.
     pub concurrent_searches: usize,
+    /// Number of concurrent search slots reserved for [`RequestPriority::Urgent`].
+    ///
+    /// Automatically clamped to `concurrent_searches.saturating_sub(1)` so single-slot configs
+    /// remain usable for non-urgent requests.
+    pub urgent_reserved_searches: usize,
     /// Search work units allowed per fixed tick.
     pub work_per_tick: u64,
     /// Maximum search work units allowed per engine frame.
@@ -122,19 +133,24 @@ pub struct NavConfig {
     pub max_path_points: usize,
     /// Default maximum corridor transitions per path.
     pub max_corridor_transitions: usize,
+    /// Optional lifetime in fixed ticks for completed/terminal results before automatic expiry.
+    pub result_ttl_ticks: Option<u64>,
 }
 
 impl Default for NavConfig {
     fn default() -> Self {
         Self {
             max_requests: DEFAULT_MAX_REQUESTS,
+            max_requests_per_owner: DEFAULT_MAX_REQUESTS_PER_OWNER,
             concurrent_searches: DEFAULT_CONCURRENT_SEARCHES,
+            urgent_reserved_searches: DEFAULT_URGENT_RESERVED_SEARCHES,
             work_per_tick: DEFAULT_TICK_WORK,
             max_work_per_frame: DEFAULT_FRAME_WORK,
             work_per_request_turn: DEFAULT_REQUEST_QUANTUM,
             max_states_per_request: DEFAULT_MAX_STATES,
             max_path_points: DEFAULT_MAX_PATH_POINTS,
             max_corridor_transitions: DEFAULT_MAX_CORRIDOR_TRANSITIONS,
+            result_ttl_ticks: None,
         }
     }
 }
@@ -143,6 +159,7 @@ impl NavConfig {
     /// Validate that all capacities and budgets are positive and internally consistent.
     pub fn validate(self) -> Result<(), NavError> {
         if self.max_requests == 0
+            || self.max_requests_per_owner > self.max_requests
             || self.concurrent_searches == 0
             || self.work_per_tick == 0
             || self.max_work_per_frame < self.work_per_tick
