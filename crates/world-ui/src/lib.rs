@@ -24,7 +24,7 @@ use std::rc::Rc;
 use efeengine_core::engine::order;
 use efeengine_core::prelude::*;
 
-pub use components::{Anchor, Anchor2D, Bar2D, Color, Container2D, Floating2D, Rect2D, Sprite2D, Text2D};
+pub use components::{Anchor, Anchor2D, Bar2D, Color, Container2D, Floating2D, Order2D, Rect2D, Sprite2D, Text2D};
 
 /// Adds the world-space UI systems and overlay.
 pub struct WorldUiPlugin;

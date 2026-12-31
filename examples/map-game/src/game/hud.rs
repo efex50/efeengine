@@ -1,6 +1,7 @@
 //! Builds `HudState` snapshots and manages player-relevant event notifications.
 
 use crate::country_names::country_display_name;
+use crate::province_names::province_display_name;
 use crate::sim::{GameDate, GameOutcome, PeaceKind, SimEvent};
 use crate::ui::{ForeignDiplomacyView, HudState, OutcomeView, SelectedProvinceView, StartScreenView};
 
@@ -247,7 +248,7 @@ impl MapGame {
 
         Some(SelectedProvinceView {
             id: prov.id.clone(),
-            name: prov.name.clone(),
+            name: self.province_name(p).to_string(),
             owner_name,
             owner_code: owner.code.clone(),
             owner_color: owner.color,
@@ -281,6 +282,6 @@ impl MapGame {
             let occ_name = country_display_name(self.lang, &c.code, &c.name);
             format!("{}: {} ({})", self.lang.occupier(), occ_name, c.code)
         });
-        Some((prov.name.clone(), format!("{owner_name} ({})", owner.code), occ))
+        Some((province_display_name(self.lang, &prov.id, &prov.name).to_string(), format!("{owner_name} ({})", owner.code), occ))
     }
 }

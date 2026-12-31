@@ -12,6 +12,7 @@ pub mod loader;
 pub mod map;
 pub mod maps;
 pub mod picking;
+pub mod province_names;
 pub mod render;
 pub mod sim;
 pub mod text;

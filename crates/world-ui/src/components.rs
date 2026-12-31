@@ -44,6 +44,12 @@ impl Anchor2D {
     }
 }
 
+/// Drawing order of a root element: higher values are drawn on top. Elements without it count as
+/// `Order2D(0)`. Among equal values the order is unspecified (it follows entity storage, which
+/// changes when ids are reused), so give elements that overlap on purpose different values.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Order2D(pub i32);
+
 /// A line of text, shaped with the bundled Inter faces. Size in logical pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Text2D {

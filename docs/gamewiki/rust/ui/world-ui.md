@@ -69,6 +69,7 @@ fn main() {}
 
 - Without an active 2D camera nothing is drawn. In a 3D game add `Camera::new_2d()` and convert
   3D positions to that camera's world yourself (see `examples/coin_dash_3d/src/effects.rs`).
+- Add `Order2D(n)` to elements that overlap on purpose: higher is on top, without it an element counts as 0. Spawn order does not decide.
 - Container children must not have an `Anchor2D`. Despawning the container does not despawn them.
 - One content component per entity (if several: text, rect, bar, sprite, container, first wins).
 - When the anchor target is gone the element is not drawn, but its entity still exists: despawn it.

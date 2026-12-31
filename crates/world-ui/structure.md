@@ -21,7 +21,7 @@ crates/world-ui
 ├── structure.md
 └── src
     ├── lib.rs         WorldUiPlugin, module list, and public re-exports of components
-    ├── components.rs  Anchor, Anchor2D, Color, Text2D, Rect2D, Bar2D, Sprite2D, Container2D, Floating2D
+    ├── components.rs  Anchor, Anchor2D, Order2D, Color, Text2D, Rect2D, Bar2D, Sprite2D, Container2D, Floating2D
     ├── extract.rs     PostUpdate: animates Bar2D/Floating2D, despawns expired floats; RenderExtract: builds Snapshot
     ├── frame_tests.rs label position against sprite position in the same frame
     └── draw.rs        WorldUiOverlay (Draw2DOverlay): projects anchors, measures/caches text, paints items via Draw2D

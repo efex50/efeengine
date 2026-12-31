@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use efeengine_core::prelude::*;
 use efeengine_core::render::{CameraView, RenderFrame};
 
-use crate::components::{Anchor, Anchor2D, Bar2D, Color, Container2D, Floating2D, Rect2D, Sprite2D, Text2D};
+use crate::components::{Anchor, Anchor2D, Bar2D, Color, Container2D, Floating2D, Order2D, Rect2D, Sprite2D, Text2D};
 
 /// A camera the overlay projects through: the active 2D camera of one window.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -90,8 +90,11 @@ pub fn run(cx: &mut Ctx<'_>, snap: &mut Snapshot) {
     }
 
     snap.roots.clear();
-    let roots: Vec<(Entity, Anchor2D)> = cx.world.query::<(Entity, &Anchor2D)>().iter().map(|(e, a)| (e, *a)).collect();
-    for (e, anchor) in roots {
+    let mut roots: Vec<(Order2D, Entity, Anchor2D)> =
+        cx.world.query::<(Entity, &Anchor2D, Option<&Order2D>)>().iter().map(|(e, a, o)| (o.copied().unwrap_or_default(), e, *a)).collect();
+    // Stable: elements of the same order keep the order of the query.
+    roots.sort_by_key(|(order, ..)| *order);
+    for (_, e, anchor) in roots {
         if nested.contains(&e) {
             continue;
         }

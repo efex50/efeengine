@@ -28,7 +28,7 @@ pub(super) fn top_bar_view(hud: &HudState) -> El<UiMsg> {
     .gap(6.0)
     .align(Align::Center);
 
-    let pause_lbl = if hud.paused { "▶" } else { "⏸" };
+    let pause_lbl = if hud.paused { "▶" } else { "II" };
     let time_controls = row![
         text(hud.date.clone()).key("date").bold(true).font_size(13.0),
         speed_button(pause_lbl, "pause", hud.paused, UiMsg::TogglePause),

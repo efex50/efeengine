@@ -2,12 +2,17 @@
 //! moving-army arrows, battle rings, and shift box-selection rectangle.
 
 use efeengine_core::prelude::*;
-use efeengine_world_ui::{Anchor2D, Rect2D, Text2D};
+use efeengine_world_ui::{Anchor2D, Order2D, Rect2D, Text2D};
 
 use crate::labels::{LABEL_SHADOW_COLOR, compute_country_labels, layout_visible_labels};
 use crate::ui;
 
 use super::{LabelCamKey, MapGame};
+
+const ORDER_LABEL_SHADOW: Order2D = Order2D(0);
+const ORDER_LABEL: Order2D = Order2D(1);
+const ORDER_TROOP_PILL: Order2D = Order2D(2);
+const ORDER_TROOP_TEXT: Order2D = Order2D(3);
 
 const LABEL_EDGE_MARGIN_PX: f32 = 6.0;
 const LABEL_SHADOW_OFFSET_PX: [f32; 2] = [1.0, 1.0];
@@ -80,8 +85,10 @@ impl MapGame {
             let shadow_e = world.spawn((
                 anchor.with_offset(vec2(LABEL_SHADOW_OFFSET_PX[0], LABEL_SHADOW_OFFSET_PX[1])),
                 Text2D { text: label.name.clone(), size: vis.size, color: LABEL_SHADOW_COLOR, bold: true },
+                ORDER_LABEL_SHADOW,
             ));
-            let text_e = world.spawn((anchor, Text2D { text: label.name.clone(), size: vis.size, color: label.color, bold: true }));
+            let text_e =
+                world.spawn((anchor, Text2D { text: label.name.clone(), size: vis.size, color: label.color, bold: true }, ORDER_LABEL));
             self.label_entities.push((shadow_e, text_e));
             self.visible_countries.push(vis.country);
         }
@@ -192,14 +199,21 @@ impl MapGame {
             cands.push((prio, troops, p, [lx, ly]));
         }
         cands.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)).then_with(|| a.2.cmp(&b.2)));
-        cands.truncate(MAX_TROOP_PILLS);
 
         for (_, troops, p, [lx, ly]) in cands {
+            if self.shown_troop_rects.len() >= MAX_TROOP_PILLS {
+                break;
+            }
             let prov = &map.provinces[p as usize];
             let ctrl = self.sim.world().controller(p).unwrap_or(player);
             let label = troops.to_string();
             let w = (label.len() as f32 * 8.0 + 12.0).max(26.0);
             let h = 20.0;
+            // The more important pill came first: one that would cover it waits for a closer view.
+            let rect = [lx - w * 0.5, ly - h * 0.5, lx + w * 0.5, ly + h * 0.5];
+            if self.shown_troop_rects.iter().any(|&(_, o)| rect[0] < o[2] && rect[2] > o[0] && rect[1] < o[3] && rect[3] > o[1]) {
+                continue;
+            }
             let bg_color = if ctrl == player {
                 [0.10, 0.30, 0.54, 0.92]
             } else if self.sim.diplomacy().is_at_war(player, ctrl) {
@@ -213,8 +227,13 @@ impl MapGame {
                 [0.85, 0.90, 0.96, 0.55]
             };
             let anchor = Anchor2D::point(vec2(prov.center[0], prov.center[1]));
-            let bg = world.spawn((anchor, Rect2D { size: vec2(w, h), color: bg_color, radius: 6.0, border: 1.0, border_color }));
-            let txt = world.spawn((anchor, Text2D { text: label, size: 12.0, color: [0.98, 0.98, 0.95, 1.0], bold: true }));
+            let bg = world.spawn((
+                anchor,
+                Rect2D { size: vec2(w, h), color: bg_color, radius: 6.0, border: 1.0, border_color },
+                ORDER_TROOP_PILL,
+            ));
+            let txt =
+                world.spawn((anchor, Text2D { text: label, size: 12.0, color: [0.98, 0.98, 0.95, 1.0], bold: true }, ORDER_TROOP_TEXT));
             self.troop_entities.push((bg, txt));
             self.shown_troop_rects.push((p, [lx - w * 0.5 - 4.0, ly - h * 0.5 - 4.0, lx + w * 0.5 + 4.0, ly + h * 0.5 + 4.0]));
         }

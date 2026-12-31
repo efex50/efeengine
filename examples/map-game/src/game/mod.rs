@@ -18,6 +18,7 @@ use crate::country_names::country_display_name;
 use crate::labels::{CountryLabel, compute_country_labels};
 use crate::map::MapData;
 use crate::picking::ProvincePicker;
+use crate::province_names::province_display_name;
 use crate::sim::{DEFAULT_SEED, Difficulty, SimState};
 use crate::text::Lang;
 use crate::ui::{self, ContinueSummary, HudState, TooltipWidgets, UiMsg};
@@ -358,7 +359,7 @@ impl MapGame {
     }
 
     pub(super) fn province_name(&self, prov: u16) -> &str {
-        self.sim.world().map().provinces.get(prov as usize).map_or("", |p| p.name.as_str())
+        self.sim.world().map().provinces.get(prov as usize).map_or("", |p| province_display_name(self.lang, &p.id, &p.name))
     }
 
     pub(super) fn country_name(&self, country: u16) -> &str {

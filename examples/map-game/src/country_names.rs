@@ -20,6 +20,7 @@ const TURKISH_NAMES: &[(&str, &str)] = &[
     ("AT", "Avusturya"),
     ("AU", "Avustralya"),
     ("AW", "Aruba"),
+    ("AX", "Åland Adaları"),
     ("AZ", "Azerbaycan"),
     ("BA", "Bosna-Hersek"),
     ("BB", "Barbados"),
@@ -59,6 +60,7 @@ const TURKISH_NAMES: &[(&str, &str)] = &[
     ("CW", "Curaçao"),
     ("CX", "Christmas Adası"),
     ("CY", "Kıbrıs"),
+    ("CY-N", "Kuzey Kıbrıs"),
     ("CZ", "Çekya"),
     ("DE", "Almanya"),
     ("DJ", "Cibuti"),
@@ -69,6 +71,7 @@ const TURKISH_NAMES: &[(&str, &str)] = &[
     ("EC", "Ekvador"),
     ("EE", "Estonya"),
     ("EG", "Mısır"),
+    ("EH", "Batı Sahra"),
     ("ER", "Eritre"),
     ("ES", "İspanya"),
     ("ET", "Etiyopya"),
@@ -106,6 +109,7 @@ const TURKISH_NAMES: &[(&str, &str)] = &[
     ("IL", "İsrail"),
     ("IM", "Man Adası"),
     ("IN", "Hindistan"),
+    ("IO", "Britanya Hint Okyanusu Toprakları"),
     ("IQ", "Irak"),
     ("IR", "İran"),
     ("IS", "İzlanda"),
@@ -206,6 +210,7 @@ const TURKISH_NAMES: &[(&str, &str)] = &[
     ("SM", "San Marino"),
     ("SN", "Senegal"),
     ("SO", "Somali"),
+    ("SO-SL", "Somaliland"),
     ("SR", "Surinam"),
     ("SS", "Güney Sudan"),
     ("ST", "São Tomé ve Príncipe"),
@@ -276,7 +281,7 @@ mod tests {
     #[test]
     fn table_is_sorted_unique_and_complete_examples() {
         assert!(TURKISH_NAMES.windows(2).all(|w| w[0].0 < w[1].0), "TURKISH_NAMES must be strictly sorted by ISO code");
-        assert_eq!(turkish_name_count(), 241);
+        assert_eq!(turkish_name_count(), 246);
         assert_eq!(country_display_name(Lang::Tr, "TR", "Turkey"), "Türkiye");
         assert_eq!(country_display_name(Lang::Tr, "DE", "Germany"), "Almanya");
         assert_eq!(country_display_name(Lang::Tr, "CI", "Côte d'Ivoire"), "Fildişi Sahili");

@@ -77,3 +77,34 @@ fn labels_are_over_their_sprites_in_the_same_frame() {
         assert!(gaps.iter().all(|g| *g < 0.01), "frame {frame}: mover, child, smoothed are off by {gaps:?} px");
     }
 }
+
+#[test]
+fn order_decides_what_is_on_top_when_entity_ids_are_reused() {
+    let mut engine = Engine::with_config(EngineConfig { headless: true, ..EngineConfig::new("world-ui order test") }).unwrap();
+    let shared = Rc::new(RefCell::new(Snapshot::default()));
+    install(&mut engine, shared.clone());
+    let text = |t: &str| (Anchor2D::point(Vec2::ZERO), Text2D { text: t.into(), ..Default::default() });
+
+    let world = engine.world_mut();
+    let old: Vec<Entity> = (0..4).map(|_| world.spawn(text("old"))).collect();
+    for e in old {
+        world.despawn(e).unwrap();
+    }
+    for i in [3, 1, 2, -1] {
+        let (anchor, t) = text(&i.to_string());
+        world.spawn((anchor, t, Order2D(i)));
+    }
+    world.spawn(text("none"));
+
+    engine.run_frames(1, 1.0 / 60.0);
+    let snap = shared.borrow();
+    let drawn: Vec<&str> = snap
+        .roots
+        .iter()
+        .map(|r| match &r.item {
+            extract::Item::Text { text, .. } => text.as_str(),
+            other => panic!("unexpected {other:?}"),
+        })
+        .collect();
+    assert_eq!(drawn, ["-1", "none", "1", "2", "3"]);
+}
