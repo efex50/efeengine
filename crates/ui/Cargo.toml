@@ -80,6 +80,11 @@ features = [
     "console",
 ]
 
+# The browser test page of `tests/web/run.mjs` (9-slice DOM backend).
+[[example]]
+name = "nine_slice_web"
+crate-type = ["cdylib"]
+
 # For tests and benches; lib.rs denies both again for the library (docs/PLATFORM.md, "Boundary").
 [lints.clippy]
 disallowed_methods = "allow"
