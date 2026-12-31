@@ -558,8 +558,10 @@ try {
             continue
         }
         for (const dpr of [1, 2]) {
-            // A browser per scale: Firefox keeps the scale of its first screenshot.
-            const browser = await playwright[name].launch()
+            // Playwright's Firefox loses `deviceScaleFactor` on cross-origin isolated pages (this
+            // one needs COOP/COEP), so Firefox gets the scale from its own setting.
+            const browser = await playwright[name].launch(
+                name === "firefox" ? { firefoxUserPrefs: { "layout.css.devPixelsPerPx": String(dpr) } } : {})
             try {
                 console.log(`\n${name} ${browser.version()}`)
                 if (!(await runCase(browser, name, dpr))) failures++
