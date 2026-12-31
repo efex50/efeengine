@@ -115,7 +115,7 @@ impl TransportFixture for WholeFixture {
             ordered_all_channels: false,
             disconnect_flushes_control: true,
             empty_payload: true,
-            enforces_disconnect_state: false,
+            enforces_disconnect_state: true,
         }
     }
 

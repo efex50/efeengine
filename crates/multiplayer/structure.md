@@ -13,7 +13,8 @@ nothing is added to core. Wire format: `efe-net-protocol`.
 | `src/input.rs`, `src/sim.rs`, `src/history.rs`, `src/interpolation.rs` | inputs, shared step, prediction history, remote interpolation (below) |
 | `src/link.rs` | per-peer sequence, `Framing` enforcement, fragmentation, separate ordinary/large-slot outbox, stale state replacement, explicit `LinkError`, rate limit |
 | `src/rooms/` | `RoomServer` / `RoomClient`: independent worlds behind one transport (below) |
-| `src/transport/` | `Transport` trait (`framing`, `begin_tick`), `framing.rs` (`Framing::LinkFragments` / `Framing::Whole`, `FramingError`), and `SimulatedTransport` |
+| `src/transport/` | `Transport` trait (`framing`, `begin_tick`), `framing.rs` (`Framing::LinkFragments` / `Framing::Whole`, `without_overhead`, `FramingError`), `mux.rs` (`TransportMux`, `ListenerId`), and `SimulatedTransport` |
+| `src/transport/renet/` | feature `renet` (native only): encrypted authenticated UDP (`RenetServerTransport`, `RenetClientTransport`, `ServerKey`, `ConnectTokenBytes`, `local_connect_token`) |
 | `src/transport/tcp.rs` | native `TcpServer` / `TcpClient`: `u32` length + channel byte frames, bounded queues (state dropped, full control queue disconnects), connection, accept-rate and first-frame limits (`TcpConfig`) |
 | `src/transport/websocket.rs` | feature `websocket` (enables `websocket-tls`): `WebSocketServer` (native, `ws://`), `WebSocketClient` (native and browser, `ws://` and `wss://`) |
 | `examples/websocket_*`, `tests/web/`, `tests/websocket_tls.rs` | browser test (wasm client against a native server) and native `wss://` TLS tests |
@@ -107,12 +108,30 @@ messages to `Limits::max_datagram`, so a `Welcome` larger than 1,171 bytes is fr
 and sent whole over transports with a larger packet or whole-message limit.
 
 `tests/transport_contract/` runs the reusable contract suite (including rough-network conditions)
-against simulated (lossy, ordered and `Framing::Whole`), UDP (via the extracted `udp_proxy.rs`),
-TCP and WebSocket (`--features websocket`). `tests/udp.rs` keeps UDP-only cookie, amplification and
-1,200-byte datagram assertions.
+against simulated (lossy, ordered and `Framing::Whole`, with `enforces_disconnect_state`), UDP (via
+the extracted `udp_proxy.rs`), TCP, WebSocket (`--features websocket`) and encrypted `renet`
+(`--features renet`, also covering idle/timeout, close reasons, backpressure, wrong key, expired
+token, tampered datagrams, redaction and mixed `TransportMux`). `tests/udp.rs` keeps UDP-only
+cookie, amplification and 1,200-byte datagram assertions. `tests/rooms_mux.rs` covers mixed framing
+through rooms and `TransportMux`, single-counted `ROOM_ENVELOPE_LEN`, and room backlog/inbox byte
+bounds.
 
-`examples/net_game` uses all three transports: its server can listen on several at once through a
-small multiplexing `Transport` of its own, and its client also runs in the browser.
+`examples/net_game` uses TCP, UDP and WebSocket; its server listens on several at once through
+`transport::mux::TransportMux`, and its client also runs in the browser.
+
+## Renet
+
+Feature `renet` (native only; pulls in `renet = "2.0.1"` and `renet_netcode = "2.0.1"` via
+`efeengine_platform::net::bind_owned_udp`). Channel mapping: `Control` = 0 (`ReliableOrdered`),
+`State` = 1 (`Unreliable`), `Input` = 2 (`Unreliable`); send priority order is Control, Input,
+State. Framing is `Framing::Whole { max_message, max_unreliable }` (defaults: 2 MiB control, 1,200 B
+unreliable, 5 MiB channel memory, 4 MiB event queue, 60,000 B/tick budget, 100 ms resend, 1 s close
+drain). `ServerKey` and `ConnectTokenBytes` redact `Debug` output and zero their buffers on drop.
+Local disconnects enter a bounded draining state so queued `Control` messages finish before the
+underlying close and local closes are not reported back as `Disconnected`.
+`local_connect_token` signs tokens with a local key for tests and trusted LAN only; public Internet
+deployments must issue short-lived tokens on a trusted backend. Builds without `--features renet`
+do not pull `renet` or `renet_netcode`.
 
 ## Bandwidth and interest
 
@@ -227,3 +246,10 @@ client uses `RoomClient::install` instead of `MultiplayerPlugin::client`, then `
 - Create limits are per connection (`max_creates`), so `max_total_creates` bounds all peers
   together within `create_window`.
 - A join or leave the transport refuses with `WouldBlock` is retried until the handshake timeout.
+- Per-peer framing passes through `TransportMux` and rooms (`Pipe` stores each peer's framing with
+  `ROOM_ENVELOPE_LEN` subtracted once; `RoomClient`'s `RoomTransport` does the same). Room outbound
+  backlogs and per-peer room pipe inboxes are bounded in both item count and bytes, and
+  `begin_tick` is forwarded once per update (including while `RoomClient` waits in the lobby).
+- `TransportMux` allocates monotonic checked global `PeerId`s with generations, drops stale events
+  from locally closed peers, polls listeners round-robin (with optional per-tick limit via
+  `set_poll_limit`), delegates `framing(peer)`, and flushes every listener including idle ones.

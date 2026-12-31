@@ -12,7 +12,7 @@ mod websocket;
 use std::{net::SocketAddr, time::Duration};
 
 #[cfg(not(target_family = "wasm"))]
-pub use native::{tcp_connect, tcp_listen, udp_bind};
+pub use native::{bind_owned_udp, tcp_connect, tcp_listen, udp_bind};
 #[cfg(target_family = "wasm")]
 pub use web::{tcp_connect, tcp_listen, udp_bind};
 #[cfg(all(feature = "websocket", not(target_family = "wasm")))]

@@ -1,7 +1,8 @@
 # Multiplayer: design and roadmap
 
-Status: built in `crates/multiplayer` (replication, inputs, prediction, system sides, rooms; TCP, UDP and
-WebSocket transports, per-peer `Framing` with `LinkFragments`/`Whole`, bounded outbox with a
+Status: built in `crates/multiplayer` (replication, inputs, prediction, system sides, rooms; TCP, UDP,
+WebSocket and optional native `renet` + `renet_netcode` transports, `TransportMux`, per-peer
+`Framing` with `LinkFragments`/`Whole` and room-envelope propagation, bounded outbox with a
 reserved large-message slot, `Transport::begin_tick`, and the reusable `tests/transport_contract/`
 suite). Its `structure.md` describes what exists. The rest of this document is the original plan:
 the roadmap boxes and "what the engine lacks" were not revised item by item.
@@ -17,11 +18,18 @@ was measured with it, on one machine:
 - 50 native bots and one rendering client on one server: the server used 22-30% of one core and about 20 MB.
 - A browser player (Chromium, Firefox) and a native bot agree on the scores (`tests/web/run.mjs`).
 
-Not built: server-side TLS termination or authentication, WebTransport. The native `WebSocketClient`
+Not built: server-side TLS termination, Internet token issuer / browser ticket admission, WebTransport.
+The optional native `renet` feature adds encrypted, token-authenticated UDP (`transport::renet`,
+using `renet` 2.0.1 and `renet_netcode` 2.0.1 with local key token generation for tests and LAN;
+builds without the feature do not pull it in). The native `WebSocketClient`
 supports `wss://` (feature `websocket-tls`, turned on by `websocket`, using `rustls` with `ring`
 and `webpki-roots`, plus optional `WebSocketConfig::extra_root_certs`), so native and browser
 clients can connect to the same `wss://` URL behind a TLS reverse proxy. The per-client byte budget
 and interest radius, and smoothing of corrections, are built (see `crates/multiplayer/structure.md`).
+
+`renet` notes for server owners: bind to `0.0.0.0` only together with `public_addresses`, because a
+connect token must name the address it is for. `renetcode` logs an error for every packet it cannot
+decode, so set the `renetcode` log target to `off` on a public server; anyone can send it junk.
 
 ## The idea
 
@@ -129,7 +137,7 @@ Components:
 
 ## Transport
 
-- **Native dev transport:** UDP with a small reliable layer, or TCP for the first prototype. Built: TCP, UDP and WebSocket (`crates/multiplayer/src/transport/`).
+- **Native dev transport:** UDP with a small reliable layer, or TCP for the first prototype. Built: TCP, UDP, WebSocket and optional encrypted native `renet` (`crates/multiplayer/src/transport/`), plus `TransportMux` for serving several listeners together.
 - **Browser clients:** browsers cannot open raw UDP, so they use WebSocket, which is built. WebTransport is not.
 - **Simulated network:** a test layer that adds latency, jitter and loss, so prediction is tested without a real network.
 

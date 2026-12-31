@@ -35,6 +35,17 @@ impl Framing {
         matches!(self, Self::Whole { .. })
     }
 
+    /// Reserve `overhead` bytes for an outer envelope (for example the room envelope) so the inner
+    /// session accounts for that header exactly once.
+    pub const fn without_overhead(self, overhead: usize) -> Self {
+        match self {
+            Self::LinkFragments { max_packet } => Self::LinkFragments { max_packet: max_packet.saturating_sub(overhead) },
+            Self::Whole { max_message, max_unreliable } => {
+                Self::Whole { max_message: max_message.saturating_sub(overhead), max_unreliable: max_unreliable.saturating_sub(overhead) }
+            }
+        }
+    }
+
     /// Clamp transport limits to the session's configured [`Limits`] and the protocol header's
     /// 32-bit payload length field.
     pub fn effective(self, limits: &Limits) -> Self {
@@ -269,5 +280,19 @@ mod tests {
 
         let f2 = Framing::Whole { max_message: 400, max_unreliable: 900 }.effective(&limits);
         assert_eq!(f2, Framing::Whole { max_message: 400, max_unreliable: 400 });
+    }
+
+    #[test]
+    fn without_overhead_subtracts_once_with_saturation() {
+        assert_eq!(Framing::LinkFragments { max_packet: 1171 }.without_overhead(8), Framing::LinkFragments { max_packet: 1163 });
+        assert_eq!(Framing::LinkFragments { max_packet: 4 }.without_overhead(8), Framing::LinkFragments { max_packet: 0 });
+        assert_eq!(
+            Framing::Whole { max_message: 4096, max_unreliable: 1200 }.without_overhead(8),
+            Framing::Whole { max_message: 4088, max_unreliable: 1192 }
+        );
+        assert_eq!(
+            Framing::Whole { max_message: 6, max_unreliable: 3 }.without_overhead(8),
+            Framing::Whole { max_message: 0, max_unreliable: 0 }
+        );
     }
 }
