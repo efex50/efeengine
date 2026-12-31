@@ -149,7 +149,9 @@ async function play(context, name) {
 
     // the leaderboard is in the DOM, and does not take the pointer away from the game
     const alone = await board(browser.page)
-    assert(alone.length === 1 && alone[0].own && alone[0].cells.join() === "1.,web,0", `the own row: ${JSON.stringify(alone)}`)
+    // (coins lie at random places, so the walk above may have taken one)
+    assert(alone.length === 1 && alone[0].own && alone[0].cells.join() === `1.,web,${own().score}`,
+        `the own row: ${JSON.stringify(alone)}`)
     assert(await under(browser.page.getByRole("list", { name: "Leaderboard" })) === "canvas", "clicks to pass the board")
 
     const bot = start("net_game_client", ["--headless", "--transport", "tcp", "--connect", tcp, "--name", "bot", "--bot",
