@@ -81,8 +81,10 @@ impl MapGame {
                 }
                 SimEvent::CountryCapitulated { country } => {
                     dirty_world = true;
-                    let c = self.country_name(country).to_string();
-                    self.push_notification(self.lang.msg_capitulated(&c));
+                    if self.capitulation_concerns_player(country) {
+                        let c = self.country_name(country).to_string();
+                        self.push_notification(self.lang.msg_capitulated(&c));
+                    }
                 }
                 SimEvent::CoalitionFormed { a, b } => {
                     let diplo = self.sim.diplomacy();
@@ -105,6 +107,18 @@ impl MapGame {
         }
         self.hud_dirty = true;
         saw_month
+    }
+
+    /// The end of a country is news when it was a big one or its homeland is or touches the player's
+    /// land; the many island and mini states elsewhere are not.
+    fn capitulation_concerns_player(&self, country: u16) -> bool {
+        const BIG_COUNTRY_PROVINCES: usize = 10;
+        let (world, player) = (self.sim.world(), self.sim.player());
+        let mut home = world.map().provinces.iter().enumerate().filter(|(_, p)| p.country == country);
+        let near = |(i, p): (usize, &crate::map::Province)| {
+            world.controller(i as u16) == Some(player) || p.neighbours.iter().any(|&n| world.controller(n) == Some(player))
+        };
+        home.clone().count() >= BIG_COUNTRY_PROVINCES || home.any(near)
     }
 
     pub(super) fn build_hud(&self) -> HudState {
