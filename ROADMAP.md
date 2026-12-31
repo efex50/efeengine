@@ -427,7 +427,7 @@ Found while writing a shader mod for a 2D game (`examples/ruin_blade/mods/arcane
 - [x] Bit operators in Büke: `& | ^ ~ << >>` and their assignments; a shift count outside 0..63 traps.
 - [ ] A particle system in the engine for thousands of particles; a script manages a few hundred (256 cost up to 44% of the mod's budget).
 - [ ] Textures in 2D sprite shaders.
-- [ ] Permission presets for `ModPolicy`: restricted (log and the game's commands), visual (also vertex and fragment shaders), trusted (also files and `shader.loops`), chosen in one line, with single permissions added or removed.
+- [x] Permission presets for `ModPolicy`: `PresetPolicy::restricted()`, `visual()` (also vertex and fragment shaders) and `trusted()` (also world, input, events, audio, UI, physics, compute shaders and `shader.loops`), chosen in one line, with single permissions added or removed and overrides per mod. File access is in no preset: the engine has none for mods.
 - [ ] Try `arcane_sparks` on Android and on a real phone's browser.
 
 ## Bugs to fix along the way
