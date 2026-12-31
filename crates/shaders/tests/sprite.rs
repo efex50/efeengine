@@ -77,6 +77,7 @@ fn unit_quad() -> SpriteQuad {
         center: [1.0, 2.0],
         size: [4.0, 5.0],
         radians: 0.5,
+        layer: 0,
         color: [1.0, 0.5, 0.25, 0.75],
         data0: [0.1, 0.2, 0.3, 0.4],
         data1: [-1.0, 0.0, 1.0, 2.0],
@@ -456,11 +457,11 @@ fn both_install_orders_share_one_registry_and_one_bridge() {
         assert!(r2.sprite_snapshot().contains_key(&sp));
         assert_eq!(r1.snapshot().effects.len(), 1);
 
-        // Single engine.shader v1 namespace owned by render3d.
+        // Single engine.shader v2 namespace owned by render3d.
         let idx = engine.api_index();
         let matches: Vec<_> = idx.namespaces.iter().filter(|n| n.name == "engine.shader").collect();
         assert_eq!(matches.len(), 1);
-        assert_eq!(matches[0].version, 1);
+        assert_eq!(matches[0].version, 2);
         assert_eq!(matches[0].owner, "render3d");
 
         // Denial report drained in PostUpdate.

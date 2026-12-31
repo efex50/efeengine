@@ -5,10 +5,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use efeengine_core::ecs::entity_from_bits;
-use efeengine_core::efevm::{Caller, GuestSlice, Trap};
+use efeengine_core::efevm::{Caller, Trap};
 use efeengine_core::hecs::Entity;
 use efeengine_core::math::Vec3;
-use efeengine_core::scripting::{LogLevel, ScriptHost};
+use efeengine_core::scripting::{LogLevel, ScriptHost, WIRE_VEC3, read_wire_vec3, write_wire_vec3};
 
 use crate::character::CharacterController3D;
 use crate::components::{ColliderShape3D, CollisionGroups3D, RigidBodyType3D};
@@ -19,7 +19,7 @@ pub const NS: &str = "physics3d";
 /// Owner recorded in the API index.
 pub const OWNER: &str = "efeengine-physics3d";
 /// Canonical wire struct name for `Vec3` parameters and results (`f64` x, y, z).
-pub const BUKE_VEC3_STRUCT: &str = "BukeVec3";
+pub const BUKE_VEC3_STRUCT: &str = WIRE_VEC3;
 /// Result struct returned by `cast_ray`, `cast_ray_groups`, and `cast_ball`.
 pub const RAY_HIT_STRUCT: &str = "RayHit";
 /// Trailing parameter name recognized by Büke's copy ABI as a hidden struct return value.
@@ -52,8 +52,6 @@ pub const MAX_OVERLAP_RESULTS: usize = 1024;
 const MAX_VIOLATIONS: usize = 64;
 /// Minimum squared vector length accepted for ray/sweep directions.
 pub(crate) const MIN_DIR_LEN_SQ: f32 = 1e-12;
-/// Byte size of canonical `BukeVec3` (`3 * f64`).
-pub(crate) const BUKE_VEC3_SIZE: u64 = 24;
 
 /// A violation a module caused, recorded for diagnostics and tests.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -362,30 +360,12 @@ pub(crate) fn alive_entity(c: &mut Caller<'_, ScriptHost>, bits: u64) -> Option<
 /// Reads a canonical `BukeVec3` (`f64 x, y, z`) from guest memory. Returns `Ok(None)` if any
 /// coordinate is non-finite in `f64` or overflows to non-finite `f32`.
 pub(crate) fn read_buke_vec3(c: &Caller<'_, ScriptHost>, ptr: u64) -> Result<Option<Vec3>, Trap> {
-    let bytes = c.read_bytes(GuestSlice::new(ptr, BUKE_VEC3_SIZE))?;
-    if bytes.len() != BUKE_VEC3_SIZE as usize {
-        return Err(Trap::OutOfBounds);
-    }
-    let read_f64 = |off: usize| -> f64 {
-        let mut arr = [0u8; 8];
-        arr.copy_from_slice(&bytes[off..off + 8]);
-        f64::from_le_bytes(arr)
-    };
-    let (x, y, z) = (read_f64(0), read_f64(8), read_f64(16));
-    if !x.is_finite() || !y.is_finite() || !z.is_finite() {
-        return Ok(None);
-    }
-    let v = Vec3::new(x as f32, y as f32, z as f32);
-    Ok(v.is_finite().then_some(v))
+    read_wire_vec3(c, ptr).map(|v| v.map(Vec3::from_array))
 }
 
 /// Writes a `Vec3` as a canonical `BukeVec3` (`f64 x, y, z`) to guest memory.
 pub(crate) fn write_buke_vec3(c: &mut Caller<'_, ScriptHost>, ptr: u64, v: Vec3) -> Result<(), Trap> {
-    let mut buf = [0u8; BUKE_VEC3_SIZE as usize];
-    buf[0..8].copy_from_slice(&f64::from(v.x).to_le_bytes());
-    buf[8..16].copy_from_slice(&f64::from(v.y).to_le_bytes());
-    buf[16..24].copy_from_slice(&f64::from(v.z).to_le_bytes());
-    c.write_bytes(ptr, &buf)
+    write_wire_vec3(c, ptr, v.to_array())
 }
 
 /// Validates a non-zero finite direction vector and returns it normalized.

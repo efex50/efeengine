@@ -285,7 +285,10 @@ fn hostile_values_never_panic_or_hang_and_big_emitters_do_not_starve_small_ones(
 fn clear_starts_again_from_the_emitters_seed() {
     let mut e = headless((200, 100));
     e.world_mut().spawn((Camera::new_2d(), Transform::default()));
-    let em = e.world_mut().spawn((Transform::default(), ParticleEmitter2D { seed: 77, spread: 3.0, lifetime: Vec2::splat(5.0), ..white_emitter() }));
+    let em = e
+        .world_mut()
+        .spawn((Transform::default(), ParticleEmitter2D { seed: 77, spread: 3.0, lifetime: Vec2::splat(5.0), ..white_emitter() }));
+    e.run_frames(1, DT); // the first frame has no time step
     let mut shoot = || {
         let p = e.resources_mut().get_mut::<Particles2D>().unwrap();
         p.clear(em);

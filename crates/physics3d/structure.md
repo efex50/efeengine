@@ -41,7 +41,7 @@ src/
 ├── debug_draw.rs     # (`debug-draw`) Wireframe line extraction via Rapier's `DebugRenderPipeline`
 ├── scripting/        # Büke script and mod access (`physics3d` namespace, `Physics3DScripts`)
 │   ├── mod.rs        # Namespace registration, lending window (`begin_script_stage`/`end_script_stage`), re-exports
-│   ├── state.rs      # Status codes, caps, `Inner`, `Op`, `CharacterState`, `Physics3DScripts`, `BukeVec3` I/O
+│   ├── state.rs      # Status codes, caps, `Inner`, `Op`, `CharacterState`, `Physics3DScripts`, `BukeVec3` wrappers over core's `wire_vec`
 │   ├── events.rs     # Host-only `CollisionStarted`/`Stopped` & `SensorEntered`/`Exited` events and `emit_step_events`
 │   ├── forces.rs     # Queued `force`/`torque`/`force_at`/`impulse_at`/`explosion`/`set_impact_events` and host-only `Impact` event
 │   ├── ops.rs        # Queued body/collider/material/motion/gravity validation and deterministic `pump`

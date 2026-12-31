@@ -1,4 +1,4 @@
-//! Lower-level shared state and constants for the `engine.shader` v1 script bridge and asset
+//! Lower-level shared state and constants for the `engine.shader` v2 script bridge and asset
 //! handler.
 
 use std::collections::HashMap;
@@ -12,7 +12,7 @@ use crate::shader::{ShaderAccess, ShaderId, ShaderOwner, ShaderRegistry, Stages}
 /// Script namespace registered by this bridge (exempt from namespace grants by the loader).
 pub const NS: &str = "engine.shader";
 /// API index namespace version.
-pub const NS_VERSION: u32 = 1;
+pub const NS_VERSION: u32 = 2;
 /// Namespace owner recorded in the API index (`engine` is reserved).
 pub const OWNER: &str = "render3d";
 

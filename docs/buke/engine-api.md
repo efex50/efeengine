@@ -89,7 +89,7 @@ An event sent in this frame is readable in the **next** one, for one frame only.
 | `log` | `info(text)`, `warn(text)`, `error(text)` |
 | `script` | `attach(e, "ClassName")` |
 | `mods` | `asset_len(path)`, `asset_read(path, buffer)`, `meta_f64(key, default)` |
-| `shader` | `enable(name)`, `disable(name)`, `status(name)`, `set4(name, slot, x, y, z, w)`, `draw_sprite(...)`: mods only, see [[shaders]] |
+| `shader` | `enable(name)`, `disable(name)`, `status(name)`, `set4(name, slot, x, y, z, w)`, `draw_sprite(name, layer, pos, size, color)`, `draw_sprite_ex(...)`: mods only, see [[shaders]] |
 | `particles2d` | `burst(entity, count)`, `clear(entity)`, `count(entity)`: with `Particles2DPlugin`; mods need the `engine.particles2d` permission (256 calls/frame) |
 
 Keys: `"A"`..`"Z"`, `"0"`..`"9"`, `"F1"`.., `"Up"` `"Down"` `"Left"` `"Right"`, `"Space"`, `"Enter"`, `"Escape"`, `"Tab"`, `"Backspace"`, `"LShift"`. Mouse buttons: 0 left, 1 middle, 2 right.

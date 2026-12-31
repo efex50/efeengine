@@ -54,6 +54,7 @@ fn main() {
                 center: [0.0, 0.0],
                 size: [128.0, 128.0],
                 radians: 0.0,
+                layer: 0,
                 color: [1.0; 4],
                 data0: [0.0; 4],
                 data1: [0.0; 4],
@@ -71,8 +72,10 @@ binding allowed is `params` at group 1 binding 0 (no textures, no time: pass tim
 - Submissions are accepted only between `order::SCRIPTS - 1` and `order::SCRIPTS + 1` of
   `Stage::Update`. A system at the default order gets `ShaderStatus::BadArgument` and nothing is
   drawn, silently. Use `.order(order::SCRIPTS)`.
-- Sprite shader quads are a separate pass over the normal sprites; `Sprite` components are not
-  affected.
+- Sprite shader quads interleave into `SpriteRenderer`'s pass via `SpriteLayerHook` by
+  `SpriteQuad::layer` (ascending `i32`). Inside one layer: sprites and 9-slices, then quad batches
+  (particles, text), then sprite-shader quads. Area and buffer budgets are charged in submission
+  order before the stable sort by layer.
 - Limits per frame: 512 quads per owner, 4096 in total; 4 enabled sprite shaders per owner.
 
 ## Registry calls
@@ -119,8 +122,8 @@ look like `package::glow`.
 With `SpriteShaderPlugin`, or `Render3DPlugin` with feature `shader-mods`, a `.efmod`
 can declare `[[meta.shader]]` entries (`abi = 1`, `name`, `kind`, `path`, entry points, `params`,
 and optional `blend = "opaque" | "alpha" | "additive"` for `kind = "material"`)
-and drive them from script with `engine.shader`: `enable`, `disable`, `set4`, `status`,
-`material_id`, `draw_sprite`.
+and drive them from script with `engine.shader` (version 2): `enable`, `disable`, `set4`, `status`,
+`material_id`, `draw_sprite`, `draw_sprite_ex`.
 
 - The game must grant shader permissions in its mod policy (`Grant::shader`: vertex, fragment,
   compute, loops; all off by default), else `enable` returns `Denied` and logs one line. See

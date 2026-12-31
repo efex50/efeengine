@@ -87,6 +87,7 @@ pub mod thread_pool;
 pub mod time;
 pub mod transform;
 pub mod types;
+pub mod wire_vec;
 
 pub static WASM_PATH: OnceCell<String> = OnceCell::new();
 #[cfg(target_family = "wasm")]
