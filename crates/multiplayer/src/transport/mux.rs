@@ -318,7 +318,7 @@ mod tests {
     #[test]
     fn unique_peer_ids_per_listener_and_reconnect_with_framing_delegation() {
         let f_udp = Framing::LinkFragments { max_packet: 1171 };
-        let f_whole = Framing::Whole { max_message: 65_536, max_unreliable: 1200 };
+        let f_whole = Framing::Whole { max_message: 65_536, max_state: 60_000, max_unreliable: 1200 };
         let (a, sa) = Stub::new(f_udp, 1171);
         let (b, sb) = Stub::new(f_whole, 1200);
         let mut mux = TransportMux::new();

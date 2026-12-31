@@ -79,13 +79,11 @@ impl Transport for FramingWrapper {
         // Check payload limits strictly (mirrors real transports).
         let max = match self.framing {
             Framing::LinkFragments { max_packet } => max_packet,
-            Framing::Whole { max_message, max_unreliable } => {
-                if channel.reliable() {
-                    max_message
-                } else {
-                    max_unreliable
-                }
-            }
+            Framing::Whole { max_message, max_state, max_unreliable } => match channel {
+                Channel::Control => max_message,
+                Channel::State => max_state,
+                Channel::Input => max_unreliable,
+            },
         };
         if data.len() > max {
             return Err(TransportError::TooLarge);
@@ -130,7 +128,7 @@ fn mixed_framing_in_same_room_preserves_each_peers_mode_and_envelope() {
     let net_whole = SimNetwork::new(Conditions::default(), 2);
 
     let f_frag = Framing::LinkFragments { max_packet: 1171 };
-    let f_whole = Framing::Whole { max_message: 64 * 1024, max_unreliable: 1200 };
+    let f_whole = Framing::Whole { max_message: 64 * 1024, max_state: 60_000, max_unreliable: 1200 };
 
     let (srv_frag, frag_frags, frag_max, frag_ticks, _) = FramingWrapper::new(net_frag.server(), f_frag);
     let (srv_whole, whole_frags, whole_max, whole_ticks, _) = FramingWrapper::new(net_whole.server(), f_whole);
@@ -213,7 +211,7 @@ fn mixed_framing_in_same_room_preserves_each_peers_mode_and_envelope() {
 
 #[test]
 fn room_envelope_overhead_is_counted_exactly_once() {
-    let f_whole = Framing::Whole { max_message: 4096, max_unreliable: 512 };
+    let f_whole = Framing::Whole { max_message: 4096, max_state: 512, max_unreliable: 512 };
     let net = SimNetwork::new(Conditions::default(), 3);
     let (srv, _, _, _, _) = FramingWrapper::new(net.server(), f_whole);
     let mut server: RoomServer<Move> = RoomServer::new(srv, RoomsConfig::default(), catalogue(), factory);
@@ -295,7 +293,7 @@ impl Transport for BacklogStub {
         Ok(())
     }
     fn framing(&self, _peer: PeerId) -> Framing {
-        Framing::Whole { max_message: 64 * 1024, max_unreliable: 1200 }
+        Framing::Whole { max_message: 64 * 1024, max_state: 60_000, max_unreliable: 1200 }
     }
 }
 

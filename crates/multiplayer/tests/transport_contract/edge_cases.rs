@@ -425,19 +425,24 @@ pub fn max_legal_and_illegal_message_lengths() {
     let mut client = connect_client(token_for(&key, PROTOCOL_ID, 401, proxy.addr(), 5, 30, None), limits.clone());
     let peer = wait_both_connected(&mut server, &mut client, &mut [&mut proxy], &mut s_log, &mut c_log);
 
-    // Exact limits succeed; +1 returns TooLarge.
+    // Exact limits succeed; +1 returns TooLarge. State stays unreliable up to `max_message` when
+    // `available_bytes_per_tick >= max_message`, while Input stays capped at `max_unreliable`.
     let max_ctrl = exact_payload(1, limits.max_message);
     let too_big_ctrl = exact_payload(2, limits.max_message + 1);
-    let max_state = exact_payload(3, limits.max_unreliable);
-    let too_big_state = exact_payload(4, limits.max_unreliable + 1);
+    let max_state = exact_payload(3, limits.max_message);
+    let too_big_state = exact_payload(4, limits.max_message + 1);
+    let max_input = exact_payload(5, limits.max_unreliable);
+    let too_big_input = exact_payload(6, limits.max_unreliable + 1);
     assert_eq!(server.send(peer, Channel::Control, too_big_ctrl), Err(TransportError::TooLarge));
-    assert_eq!(server.send(peer, Channel::State, too_big_state.clone()), Err(TransportError::TooLarge));
-    assert_eq!(server.send(peer, Channel::Input, too_big_state), Err(TransportError::TooLarge));
+    assert_eq!(server.send(peer, Channel::State, too_big_state), Err(TransportError::TooLarge));
+    assert_eq!(server.send(peer, Channel::Input, too_big_input), Err(TransportError::TooLarge));
     server.send(peer, Channel::Control, max_ctrl.clone()).expect("max control send");
     server.send(peer, Channel::State, max_state.clone()).expect("max state send");
+    server.send(peer, Channel::Input, max_input.clone()).expect("max input send");
     let _ = server.flush();
     let deadline = Instant::now() + SOCKET_DEADLINE;
-    while c_log.packets(Channel::Control).is_empty() || c_log.packets(Channel::State).is_empty() {
+    while c_log.packets(Channel::Control).is_empty() || c_log.packets(Channel::State).is_empty() || c_log.packets(Channel::Input).is_empty()
+    {
         assert!(Instant::now() < deadline, "max-size packets did not arrive");
         proxy.pump();
         drain(&mut server, &mut s_log.0);
@@ -446,6 +451,7 @@ pub fn max_legal_and_illegal_message_lengths() {
     }
     assert_eq!(c_log.packets(Channel::Control)[0], max_ctrl);
     assert_eq!(c_log.packets(Channel::State)[0], max_state);
+    assert_eq!(c_log.packets(Channel::Input)[0], max_input);
 
     // Inbound oversized message from a peer with a higher local limit drops that peer with MessageTooLarge.
     let wide = RenetLimits { max_message: 12 * 1024, channel_memory: 48 * 1024, event_queue_bytes: 48 * 1024, ..limits };

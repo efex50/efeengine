@@ -6,6 +6,9 @@ mod common;
 #[path = "edge_cases.rs"]
 mod edge_cases;
 #[cfg(all(not(target_family = "wasm"), feature = "renet"))]
+#[path = "renet_fixes.rs"]
+mod renet_fixes;
+#[cfg(all(not(target_family = "wasm"), feature = "renet"))]
 #[path = "renet.rs"]
 mod renet_fixture;
 mod simulated;
@@ -206,11 +209,11 @@ mod renet_tests {
 
     #[test]
     fn renet_clean_sizes_and_unknown_peers() {
-        // `sizes_and_unknown_peers` queues max Control (64 KiB) + max State (1200 B) + max Input
-        // (1200 B) in the same tick; give `available_bytes_per_tick` headroom above their sum so
-        // upstream `renet`'s shared tick budget does not drop the unreliable messages.
+        // `sizes_and_unknown_peers` queues max Control (64 KiB) + max State (64 KiB, unreliable)
+        // + max Input (1200 B) in the same tick; give `available_bytes_per_tick` headroom above
+        // their sum so upstream `renet`'s shared tick budget does not drop unreliable messages.
         let limits =
-            RenetLimits { max_message: 64 * 1024, max_unreliable: 1200, available_bytes_per_tick: 128 * 1024, ..RenetLimits::default() };
+            RenetLimits { max_message: 64 * 1024, max_unreliable: 1200, available_bytes_per_tick: 160 * 1024, ..RenetLimits::default() };
         sizes_and_unknown_peers(RenetFixture::new(CLEAN, limits, 5));
     }
 
@@ -307,6 +310,36 @@ mod renet_tests {
     #[test]
     fn renet_slow_client_full_reliable_queue_does_not_block_healthy_client() {
         edge_cases::slow_client_full_reliable_queue_does_not_block_healthy_client();
+    }
+
+    #[test]
+    fn renet_default_control_resend_matches_upstream() {
+        renet_fixes::default_control_resend_matches_upstream();
+    }
+
+    #[test]
+    fn renet_large_state_stays_unreliable_without_promotion() {
+        renet_fixes::large_state_stays_unreliable_without_promotion();
+    }
+
+    #[test]
+    fn renet_begin_tick_defers_send_until_flush() {
+        renet_fixes::begin_tick_defers_send_until_flush();
+    }
+
+    #[test]
+    fn renet_small_state_datagrams_per_tick_bounded() {
+        renet_fixes::small_state_datagrams_per_tick_bounded();
+    }
+
+    #[test]
+    fn renet_no_doubled_traffic_at_150ms_rtt_without_loss() {
+        renet_fixes::no_doubled_traffic_at_150ms_rtt_without_loss();
+    }
+
+    #[test]
+    fn renet_lossy_large_state_and_ordered_control() {
+        renet_fixes::lossy_large_state_and_ordered_control();
     }
 }
 

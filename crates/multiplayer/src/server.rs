@@ -180,9 +180,12 @@ impl<I: NetInput> ServerSession<I> {
                     let identity = transport(&mut self.transport).peer_identity(id);
                     if self.peers.len() >= self.config.max_clients {
                         let mut link = Link::new(id, now, true, &self.config.limits);
-                        let _ = self.send_control(&mut link, &Message::Reject { reason: Reason::Full });
-                        link.flush_final(transport(&mut self.transport), &self.config.limits);
+                        let sent = self.send_control(&mut link, &Message::Reject { reason: Reason::Full }).is_ok()
+                            && link.flush_final(transport(&mut self.transport), &self.config.limits);
                         let _ = transport(&mut self.transport).disconnect(id);
+                        if sent {
+                            let _ = transport(&mut self.transport).flush();
+                        }
                         continue;
                     }
                     if let Some(identity) = identity
@@ -234,7 +237,9 @@ impl<I: NetInput> ServerSession<I> {
         for id in late {
             self.drop_peer(engine, id, Some(Reason::Timeout));
         }
-        self.flush(engine, now);
+        // Skip an empty transport flush in PreUpdate so the tick's single flush happens in
+        // `capture_and_send()` alongside the snapshot (avoiding an extra standalone ACK on renet).
+        self.flush(engine, now, false);
     }
 
     fn send_control(&mut self, link: &mut Link, message: &Message) -> Result<(), LinkError> {
@@ -336,15 +341,19 @@ impl<I: NetInput> ServerSession<I> {
             identities.remove(id);
         }
         let already_gone = matches!(peer.link.failed(), Some(LinkError::Transport(TransportError::NotConnected)));
+        let mut sent_reason = false;
         if let Some(reason) = reason
             && !already_gone
         {
             let message = if peer.ready { Message::Disconnect { reason } } else { Message::Reject { reason } };
             if self.send_control(&mut peer.link, &message).is_ok() {
-                peer.link.flush_final(transport(&mut self.transport), &self.config.limits);
+                sent_reason = peer.link.flush_final(transport(&mut self.transport), &self.config.limits);
             }
         }
         let _ = transport(&mut self.transport).disconnect(id);
+        if sent_reason {
+            let _ = transport(&mut self.transport).flush();
+        }
         if let Some(avatar) = peer.avatar {
             match &mut self.leave {
                 Some(leave) => leave(engine, id, avatar),
@@ -523,15 +532,20 @@ impl<I: NetInput> ServerSession<I> {
         }
         self.capture.prune(needed.wrapping_sub(1));
         let now = Duration::from_secs_f64(engine.time().elapsed());
-        self.flush(engine, now);
+        self.flush(engine, now, true);
     }
 
-    fn flush(&mut self, engine: &mut Engine, now: Duration) {
+    fn flush(&mut self, engine: &mut Engine, now: Duration, always_flush_transport: bool) {
         let t = transport(&mut self.transport);
+        let mut sent_any = false;
         for peer in self.peers.values_mut() {
-            let _ = peer.link.flush(t, now, &self.config.limits, self.config.idle_timeout);
+            if matches!(peer.link.flush(t, now, &self.config.limits, self.config.idle_timeout), Ok(true)) {
+                sent_any = true;
+            }
         }
-        if let Err(e) = t.flush() {
+        if (always_flush_transport || sent_any)
+            && let Err(e) = t.flush()
+        {
             log::warn!("server transport: {e}");
         }
         self.drop_failed_peers(engine);

@@ -22,9 +22,12 @@ pub enum Framing {
         /// Largest complete encoded EFEN message (including the 36-byte header) accepted on
         /// [`Channel::Control`].
         max_message: usize,
-        /// Largest complete encoded EFEN message accepted on unreliable channels
-        /// ([`Channel::State`] and [`Channel::Input`]). Larger `State` messages are promoted to
-        /// `Control` when they fit in `max_message`; `Input` messages are never promoted.
+        /// Largest complete encoded EFEN message accepted on [`Channel::State`] (unreliable; may
+        /// be sliced by the transport). Larger `State` messages are promoted to `Control` when
+        /// they fit in `max_message`.
+        max_state: usize,
+        /// Largest complete encoded EFEN message accepted on [`Channel::Input`] (unreliable,
+        /// single datagram; never promoted).
         max_unreliable: usize,
     },
 }
@@ -40,9 +43,11 @@ impl Framing {
     pub const fn without_overhead(self, overhead: usize) -> Self {
         match self {
             Self::LinkFragments { max_packet } => Self::LinkFragments { max_packet: max_packet.saturating_sub(overhead) },
-            Self::Whole { max_message, max_unreliable } => {
-                Self::Whole { max_message: max_message.saturating_sub(overhead), max_unreliable: max_unreliable.saturating_sub(overhead) }
-            }
+            Self::Whole { max_message, max_state, max_unreliable } => Self::Whole {
+                max_message: max_message.saturating_sub(overhead),
+                max_state: max_state.saturating_sub(overhead),
+                max_unreliable: max_unreliable.saturating_sub(overhead),
+            },
         }
     }
 
@@ -54,9 +59,10 @@ impl Framing {
             Self::LinkFragments { max_packet } => {
                 Self::LinkFragments { max_packet: max_packet.min(limits.max_message).min(limits.max_reassembled).min(max_wire) }
             }
-            Self::Whole { max_message, max_unreliable } => {
+            Self::Whole { max_message, max_state, max_unreliable } => {
                 let max_message = max_message.min(limits.max_reassembled).min(max_wire);
-                Self::Whole { max_message, max_unreliable: max_unreliable.min(max_message) }
+                let max_state = max_state.min(max_message);
+                Self::Whole { max_message, max_state, max_unreliable: max_unreliable.min(max_state) }
             }
         }
     }
@@ -65,13 +71,11 @@ impl Framing {
     pub fn max_inbound(self, channel: Channel, limits: &Limits) -> usize {
         match self.effective(limits) {
             Self::LinkFragments { max_packet } => max_packet,
-            Self::Whole { max_message, max_unreliable } => {
-                if channel.reliable() {
-                    max_message
-                } else {
-                    max_unreliable
-                }
-            }
+            Self::Whole { max_message, max_state, max_unreliable } => match channel {
+                Channel::Control => max_message,
+                Channel::State => max_state,
+                Channel::Input => max_unreliable,
+            },
         }
     }
 }
@@ -113,9 +117,10 @@ pub(crate) struct Prepared {
 
 /// Encode `message` according to the peer's [`Framing`] and session [`Limits`].
 ///
-/// - On [`Framing::Whole`], the encoded message is never EFEN-fragmented. `State` messages above
-///   `max_unreliable` are promoted to `Control` if they fit in `max_message`; `Input` messages
-///   are never promoted.
+/// - On [`Framing::Whole`], the encoded message is never EFEN-fragmented. `State` messages up to
+///   `max_state` stay on `Channel::State` (and are promoted to `Control` only above `max_state`
+///   when they fit in `max_message`); `Input` messages stay within `max_unreliable` and are never
+///   promoted.
 /// - On [`Framing::LinkFragments`], messages above `max_packet` are fragmented. `State` messages
 ///   above [`MAX_UNRELIABLE_FRAGMENTS`] fragments are promoted to `Control`; `Input` messages are
 ///   never promoted.
@@ -131,13 +136,13 @@ pub(crate) fn prepare(
     let encoded = encode(header, message);
     let _ = encoded.len().checked_sub(HEADER_LEN).and_then(|p| u32::try_from(p).ok()).ok_or(FramingError::Overflow)?;
     match framing {
-        Framing::Whole { max_message, max_unreliable } => {
+        Framing::Whole { max_message, max_state, max_unreliable } => {
             if encoded.len() > max_message {
                 return Err(FramingError::TooLarge { channel, size: encoded.len(), limit: max_message });
             }
             let channel = match channel {
                 Channel::Control => Channel::Control,
-                Channel::State if encoded.len() <= max_unreliable => Channel::State,
+                Channel::State if encoded.len() <= max_state => Channel::State,
                 Channel::State => Channel::Control,
                 Channel::Input if encoded.len() <= max_unreliable => Channel::Input,
                 Channel::Input => {
@@ -214,7 +219,7 @@ mod tests {
     #[test]
     fn whole_sends_single_unfragmented_message_and_promotes_only_state() {
         let limits = Limits::default();
-        let framing = Framing::Whole { max_message: 4096, max_unreliable: 120 };
+        let framing = Framing::Whole { max_message: 4096, max_state: 500, max_unreliable: 120 };
         let header = Header { tick: 1, ..Header::default() };
 
         let small_state = prepare(framing, Channel::State, &header, &snapshot_of_size(20), 1, &limits).expect("small state");
@@ -222,23 +227,28 @@ mod tests {
         assert_eq!(small_state.packets.len(), 1);
         assert!(matches!(decode(&small_state.packets[0], &limits).expect("decode").1, Message::Snapshot(_)));
 
-        let large_state = prepare(framing, Channel::State, &header, &snapshot_of_size(300), 2, &limits).expect("large state");
-        assert_eq!(large_state.channel, Channel::Control, "oversized state is promoted to control");
+        let mid_state = prepare(framing, Channel::State, &header, &snapshot_of_size(300), 2, &limits).expect("mid state");
+        assert_eq!(mid_state.channel, Channel::State, "state within max_state stays unreliable even above max_unreliable");
+        assert_eq!(mid_state.packets.len(), 1, "whole framing must not EFEN-fragment");
+        assert!(matches!(decode(&mid_state.packets[0], &limits).expect("decode").1, Message::Snapshot(_)));
+
+        let large_state = prepare(framing, Channel::State, &header, &snapshot_of_size(600), 3, &limits).expect("large state");
+        assert_eq!(large_state.channel, Channel::Control, "state above max_state is promoted to control");
         assert_eq!(large_state.packets.len(), 1, "whole framing must not EFEN-fragment");
         assert!(matches!(decode(&large_state.packets[0], &limits).expect("decode").1, Message::Snapshot(_)));
 
-        let too_big = prepare(framing, Channel::Control, &header, &snapshot_of_size(5000), 3, &limits).unwrap_err();
+        let too_big = prepare(framing, Channel::Control, &header, &snapshot_of_size(5000), 4, &limits).unwrap_err();
         assert!(matches!(too_big, FramingError::TooLarge { channel: Channel::Control, limit: 4096, .. }));
 
         let big_input = Message::Input { inputs: vec![vec![1; 200]] };
-        let input_err = prepare(framing, Channel::Input, &header, &big_input, 4, &limits).unwrap_err();
+        let input_err = prepare(framing, Channel::Input, &header, &big_input, 5, &limits).unwrap_err();
         assert!(matches!(input_err, FramingError::TooLarge { channel: Channel::Input, limit: 120, .. }));
     }
 
     #[test]
     fn prepare_input_shrinks_redundancy_and_rejects_oversized_single_input() {
         let limits = Limits::default();
-        let framing = Framing::Whole { max_message: 4096, max_unreliable: 100 };
+        let framing = Framing::Whole { max_message: 4096, max_state: 4096, max_unreliable: 100 };
         let header = Header { tick: 5, ..Header::default() };
 
         // Each input is 20B + 2B length prefix = 22B; header(36) + count(2) = 38B; 2 fit (82B), 3 don't (104B).
@@ -273,13 +283,16 @@ mod tests {
     #[test]
     fn effective_clamps_misconfigured_whole_limits() {
         let limits = Limits { max_reassembled: 500, ..Limits::default() };
-        let f = Framing::Whole { max_message: 10_000, max_unreliable: 9_000 }.effective(&limits);
-        assert_eq!(f, Framing::Whole { max_message: 500, max_unreliable: 500 });
+        let f = Framing::Whole { max_message: 10_000, max_state: 9_500, max_unreliable: 9_000 }.effective(&limits);
+        assert_eq!(f, Framing::Whole { max_message: 500, max_state: 500, max_unreliable: 500 });
         assert_eq!(f.max_inbound(Channel::Control, &limits), 500);
         assert_eq!(f.max_inbound(Channel::State, &limits), 500);
+        assert_eq!(f.max_inbound(Channel::Input, &limits), 500);
 
-        let f2 = Framing::Whole { max_message: 400, max_unreliable: 900 }.effective(&limits);
-        assert_eq!(f2, Framing::Whole { max_message: 400, max_unreliable: 400 });
+        let f2 = Framing::Whole { max_message: 400, max_state: 300, max_unreliable: 900 }.effective(&limits);
+        assert_eq!(f2, Framing::Whole { max_message: 400, max_state: 300, max_unreliable: 300 });
+        assert_eq!(f2.max_inbound(Channel::State, &limits), 300);
+        assert_eq!(f2.max_inbound(Channel::Input, &limits), 300);
     }
 
     #[test]
@@ -287,12 +300,12 @@ mod tests {
         assert_eq!(Framing::LinkFragments { max_packet: 1171 }.without_overhead(8), Framing::LinkFragments { max_packet: 1163 });
         assert_eq!(Framing::LinkFragments { max_packet: 4 }.without_overhead(8), Framing::LinkFragments { max_packet: 0 });
         assert_eq!(
-            Framing::Whole { max_message: 4096, max_unreliable: 1200 }.without_overhead(8),
-            Framing::Whole { max_message: 4088, max_unreliable: 1192 }
+            Framing::Whole { max_message: 4096, max_state: 2048, max_unreliable: 1200 }.without_overhead(8),
+            Framing::Whole { max_message: 4088, max_state: 2040, max_unreliable: 1192 }
         );
         assert_eq!(
-            Framing::Whole { max_message: 6, max_unreliable: 3 }.without_overhead(8),
-            Framing::Whole { max_message: 0, max_unreliable: 0 }
+            Framing::Whole { max_message: 6, max_state: 5, max_unreliable: 3 }.without_overhead(8),
+            Framing::Whole { max_message: 0, max_state: 0, max_unreliable: 0 }
         );
     }
 }

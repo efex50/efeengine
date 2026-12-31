@@ -57,10 +57,15 @@ are built (see `crates/multiplayer/structure.md`).
 `renet` notes for server owners: bind to `0.0.0.0` only together with `public_addresses`, because a
 connect token must name the address it is for. `renetcode` logs an error for every packet it cannot
 decode, so set the `renetcode` log target to `off` on a public server; anyone can send it junk.
-`RenetLimits::default().control_resend` is a fixed 100 ms (upstream `renet` 2.0.1 is not RTT-adaptive):
-keep per-tick state deltas within `max_unreliable` (1,200 B) using `Config::budget` / `interest_radius`
-so snapshots are not promoted to reliable `Control`, or raise `control_resend` above expected RTT
-(see [reports/2027-01-01-transport-benchmark.md](reports/2027-01-01-transport-benchmark.md)).
+`RenetLimits::default().control_resend` is a fixed 300 ms (matching `renet::DefaultChannel`;
+upstream `renet` 2.0.1 is not RTT-adaptive and shares one timer per server). Multi-slice delta
+`State` snapshots stay unreliable up to `min(max_message, available_bytes_per_tick)` (60,000 B
+default) instead of being promoted to `Control`, while `Input` stays single-datagram (1,200 B);
+full baselines, handshake and disconnect messages remain on reliable `Control`. Use `Config::budget`
+/ `interest_radius` to keep per-tick deltas small on lossy links (see
+[reports/2027-01-01-transport-benchmark.md](reports/2027-01-01-transport-benchmark.md), section 8:
+above ~24 KB, 5% packet loss drops more than 60% of multi-slice snapshots, and above ~36 KB
+incomplete slices start filling the 5 MiB receive buffer).
 
 ## Admission and deployment
 

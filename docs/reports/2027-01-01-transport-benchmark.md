@@ -202,3 +202,77 @@ Per section 2.10, the following were outside this session's ~1-minute-per-batch 
 - 100-client runs, idle / reconnect-burst workloads, and larger/representative game worlds.
 - Peak per-peer queue memory, snapshot-age / input-to-authoritative-effect latency histograms, and simultaneous mixed `renet` + `wss://` browser load measurement.
 - TLS (`wss://`) overhead (plain loopback `ws://` was measured).
+
+## 8. After the fixes (`renet`)
+
+Three changes were applied without forking or patching `renet` 2.0.1 (no new dependencies; custom UDP and WebSocket untouched):
+
+1. **Large `State` stays unreliable (`Framing::Whole { max_message, max_state, max_unreliable }`).**  
+   Full baselines (`Message::Snapshot`), handshake messages (`Hello` / `Welcome` / `Reject`), `Disconnect` and room lobby traffic are already sent explicitly on `Channel::Control`. Only `Message::Delta` snapshots use `Channel::State`, and they were previously promoted to `Channel::Control` above `max_unreliable` (1,200 B). `renet` now exposes `max_state = min(max_message, available_bytes_per_tick)` (60,000 B by default) so multi-slice deltas stay on `Channel::State` (`Packet::UnreliableSlice`, ≤ 1,229 B/datagram); a lost slice drops that delta and the next tick replaces it with no head-of-line blocking and no retransmits. `Channel::Input` remains single-datagram (`max_unreliable = 1,200 B`), and deltas above `max_state` (which `SendChannelUnreliable` would drop unconditionally) still promote to `Control` rather than failing the link.
+2. **Default `control_resend` raised from 100 ms to 300 ms.**  
+   Upstream `renet` 2.0.1 uses a fixed, non-RTT-adaptive timer inside `SendChannelReliable` shared by every client on a `RenetServer`, and `renet_netcode` does not expose handshake RTT, so the interval cannot be derived per connection without patching `renet`. `300 ms` matches `renet::DefaultChannel`'s own default, avoids spurious resends up to ~250 ms RTT plus frame wait, allows 4 attempts inside the 1 s `close_timeout`, and only affects recovery of the rare dropped `Control` message (handshake, initial/expired baseline, disconnect, room lobby) while normal delivery is immediate. LAN games may lower `RenetLimits::control_resend`.
+3. **Send once per tick.**  
+   Inspection of `renet-2.0.1/src/remote_connection.rs` showed `pending_acks` is **not** cleared in `get_packets_to_send()`; it is cleared only when the peer acknowledges the `Packet::Ack`. Previously, `begin_tick()` (`step_network()`), `receive()`'s `flush()`, and `capture_and_send()` / `simulate()`'s `flush()` each called `send_packets()`, emitting **3** standalone `Packet::Ack`s per tick per direction (4 pkt/tick for 1-datagram state = 240 pkt/s). Now `step_network()` skips `send_packets()` when `explicit_tick` is active (unless a peer is draining), and `ServerSession::receive()` / `ClientSession::receive()` skip empty transport flushes during active gameplay (`Playing`). `netcode` keepalives, handshake and timeouts still run inside `transport.update()`. Inputs and state leave in the exact tick they are produced. Unpatched `renet` 2.0.1 still emits 1 standalone `Packet::Ack` alongside each tick's data, so the floor is **2 datagrams/tick/direction (120 pkt/s)** for single-datagram state.
+
+### 8.1 Old vs new `renet` numbers (`bot_load` release, `-j 2`)
+
+Machine load average during these reruns was **2.99 → 1.56** (lower than **6.17 → 3.71** in the original B7 batch), so tick times and CPU% are still rough; byte and packet counts are exact ingress socket payloads.
+
+| Scenario | Old wire down / up (KiB/s/c) | New wire down / up (KiB/s/c) | Old → new rate (pkt/s/c) | Old → new tick mean / p99 / max (ms) | Old → new CPU | Old → new corrections |
+|---|---:|---:|---:|---|---:|---:|
+| Unconstrained clean (50 bots, 60 Hz, 10 s) | 350.30 / 10.84 | **347.40 / 7.71** | 480.1 / 240.0 → **360.2 / 120.0** | 4.517 / 5.602 / 5.899 → **3.448 / 4.656 / 5.355** | 24.6% → **19.0%** | 0 → **0** |
+| Unconstrained 5% loss, 0 ms (50 bots, 10 s) | 368.61 / 12.61 | **347.19 / 8.27** | 496.0 / 239.7 → **360.0 / 119.9** | 4.828 / 6.510 / 8.310 → **3.581 / 4.734 / 8.932** | 26.3% → **19.6%** | 0 → **0** |
+| Unconstrained 50 ms RTT ±10 ms, 5% loss (50 bots, 8 s) | 368.62 / 13.56 | **347.22 / 10.09** | 495.7 / 239.8 → **360.0 / 120.0** | 4.594 / 5.707 / 6.049 → **3.505 / 4.310 / 5.532** | 25.0% → **19.2%** | 0 → **0** |
+| Unconstrained 150 ms RTT ±30 ms, **0% loss** (50 bots, 8 s) | 696.18 / 14.64 | **347.21 / 10.22** | 780.0 / 239.9 → **360.0 / 120.0** | 6.388 / 8.195 / 8.428 → **3.530 / 4.636 / 4.965** | 34.5% → **19.5%** | 0 → **0** |
+| Unconstrained 150 ms RTT ±30 ms, 5% loss (50 bots, 10 s) | 720.66 / 15.92 | **347.31 / 10.50** | 800.8 / 237.5 → **360.0 / 119.9** | 9.061 / 26.583 / 33.832 → **3.675 / 4.765 / 5.016** | 43.5% → **20.3%** | 43 → **0** |
+| `--budget 1100` clean (50 bots, 60 Hz, 8 s) | 69.44 / 10.74 | **66.43 / 7.69** | 240.0 / 240.0 → **120.1 / 120.0** | 3.280 / 4.323 / 4.892 → **2.471 / 3.705 / 5.142** | 18.4% → **14.1%** | 0 → **0** |
+| `--budget 1100` 150 ms RTT ±30 ms, 5% loss (50 bots, 8 s) | 70.28 / 13.95 | **66.52 / 10.15** | 240.0 / 240.1 → **120.0 / 120.0** | 3.578 / 4.842 / 5.124 → **2.450 / 3.333 / 3.486** | 20.1% → **14.1%** | 0 → **0** |
+| 16 bots, 20% loss, 0 ms (60 Hz, 8 s) | 340.83 / 13.40 | **269.73 / 9.07** | 480.8 / 240.0 → **299.9 / 120.1** | 1.877 / 2.429 / 2.854 → **1.542 / 2.388 / 2.416** | 10.2% → **8.5%** | 1 → **0** |
+| 50 bots, 30 Hz clean (8 s) | 175.22 / 5.40 | **173.50 / 3.86** | 240.1 / 120.2 → **179.9 / 59.9** | 4.784 / 6.817 / 9.305 → **3.709 / 4.806 / 4.826** | 13.0% → **10.3%** | 0 → **0** |
+| 2 bots, 300 ms RTT ±60 ms, 5% loss (60 Hz, 8 s) | 823.05 / 20.67 | **239.35 / 10.78** | 1,005.1 / 240.0 → **300.6 / 120.0** | 0.695 / 1.233 / 1.484 → **0.395 / 0.652 / 0.861** | 3.9% → **2.2%** | 0 → **0** |
+
+Highlights:
+- All 10 reruns achieved **60.1 ticks/s** (or **30.1** at 30 Hz), **0 corrections**, and **0 datagrams > 1,472 B** (max 1,229 B down / 1,078 B up unconstrained; 1,126 B / 1,078 B budgeted).
+- Unconstrained 150 ms RTT + 5% loss dropped **51.8%** wire bytes down (`720.66 → 347.31 KiB/s`, **lower** than custom UDP's `364.92 KiB/s`), **5.58×** p99 tick (`26.58 → 4.77 ms`), and **53%** CPU (`43.5% → 20.3%`).
+- 2-bot 300 ms RTT + 5% loss dropped **70.9%** wire bytes down (`823.05 → 239.35 KiB/s`, lower than UDP's `248.66 KiB/s`) and **70.1%** down packet rate (`1,005.1 → 300.6 pkt/s`).
+- Derived IPv4+UDP total (+28 B/datagram) for clean 60 Hz 50-bot runs:
+  - Unconstrained: `udp` **374.75 / 7.91 KiB/s** vs `renet` **357.25 / 10.99 KiB/s** (**−4.7%** down, **+38.9%** up — down from **+120.0%**).
+  - `--budget 1100`: `udp` **66.60 / 7.91 KiB/s** vs `renet` **69.71 / 10.97 KiB/s** (**+4.7%** down, **+38.7%** up — down from **+118.7%**).
+
+### 8.2 Multi-slice unreliable `State` delivery under 5% loss
+
+Measured over real `RenetServerTransport` + `RenetClientTransport` loopback sockets through a 5%-loss proxy, 360 ticks (6 s at 60 Hz, longer than `renet`'s 3 s `DISCARD_AFTER` timer in `ReceiveChannelUnreliable`), one thread per size using `RenetLimits::default()` (`channel_memory = 5 MiB`, `available_bytes_per_tick = 60,000 B`):
+
+| Payload (B) | Slices (1,200 B) | Delivered / 360 | Measured % | Theoretical `0.95^N` | Max gap (ticks / ms) | Dropped / sent datagrams |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1,200 | 1 | 344 | 95.6% | 95.0% | 2 (33 ms) | 51 / 1,080* |
+| 5,759 | 5 | 287 | 79.7% | 77.4% | 4 (67 ms) | 95 / 2,160 |
+| 12,000 | 10 | 208 | 57.8% | 59.9% | 7 (117 ms) | 204 / 3,960 |
+| 18,000 | 15 | 157 | 43.6% | 46.3% | 9 (150 ms) | 309 / 5,760 |
+| 24,000 | 20 | 143 | 39.7% | 35.8% | 12 (200 ms) | 351 / 7,560 |
+| 30,000 | 25 | 92 | 25.6% | 27.7% | 18 (300 ms) | 460 / 9,360 |
+| 36,000 | 30 | 74 | 20.6% | 21.5% | 17 (283 ms) | 582 / 11,160 |
+| 48,000 | 40 | 30 | 8.3% | 12.9% | **65 (1.08 s)** | 769 / 14,760 |
+| 58,800 | 49 | 19 | 5.3% | 8.1% | **101 (1.68 s)** | 864 / 18,000 |
+
+*\*Upstream `renet` 2.0.1 quirk: in `SendChannelUnreliable::get_packets_to_send`, messages of 1,199–1,200 B satisfy `len + varint_len(len) > SLICE_SIZE` and emit an extra empty `SmallUnreliable` packet before the data packet (`1,080 = 3 × 360` instead of `720 = 2 × 360`). `bot_load --budget 1100` stays below this threshold and sends exactly `120.0 pkt/s`.*
+
+What holds and what happens past it:
+- **Up to ~24,000 B (20 slices):** matches `0.95^N` cleanly; at 5% loss, 39.7% (~24 snapshots/s) still arrive with max gap 12 ticks (200 ms). Upstream `renet` starts logging fragment warnings above 20 slices (≥ 25,200 B).
+- **30,000–36,000 B (25–30 slices):** degrades to 20.6–25.6% (~12–15 snapshots/s, max gap ~300 ms), approaching `ReceiveChannelUnreliable`'s 5 MiB memory limit (`180 × 0.785 × 36,000 B ≈ 5.09 MiB` held across `DISCARD_AFTER = 3 s`).
+- **48,000–58,800 B (40–49 slices):** falls **below** theoretical `0.95^N` (`8.3%` vs `12.9%`, `5.3%` vs `8.1%`) because incomplete slices retained for 3 s fill the 5 MiB buffer and cause `renet` to drop slices of otherwise-complete snapshots (without disconnecting). Max gaps hit 65–101 ticks (1.08–1.68 s); once a gap reaches `Config::expiry_ticks` (128 ticks, ~2.13 s), `ServerSession` expires the baseline and sends a reliable full `Message::Snapshot` on `Channel::Control`.
+- **Above `available_bytes_per_tick` (60,000 B default):** `Framing::Whole` promotes `State` to `Channel::Control` so `SendChannelUnreliable` does not silently drop it every tick. On lossy public links, keep deltas well under ~24 KB (ideally ≤ 1,100–1,198 B) via `Config::budget` / `interest_radius`.
+
+### 8.3 Updated decision gate check and recommendation
+
+Comparing the rerun `renet` numbers against the earlier B7 custom UDP baseline (50 bots, 60 Hz):
+
+| Gate criterion | Result after fixes |
+|---|---|
+| All functional, authentication and regression tests pass | **Pass** (`transport_contract` 63/63, crate `--lib` 35/35, all other `efeengine-multiplayer` test binaries pass) |
+| p99 tick within 16.67 ms | **Pass everywhere** (3.33–4.77 ms, including unconstrained 150 ms RTT + 5% loss) |
+| No loss-induced convergence failure | **Pass** (0 corrections across all 10 `bot_load` reruns) |
+| `renet` CPU within ~20% of custom UDP | **Rough / still slightly above (~+29–46%)** vs earlier UDP run (19.0% vs 14.7% unconstrained clean, 20.3% vs 13.9% 150 ms RTT + 5% loss, 14.1% vs 10.7% budgeted clean — below WS's 14.5%; not re-run side-by-side with UDP on an idle pinned host) |
+| `renet` wire within ~20% of custom UDP | **Down: Pass** (−4.8% unconstrained, +2.3–2.4% budgeted); **Up payload: Borderline** (+17.9–23.0% payload; **+38.7–38.9%** incl. IPv4+UDP due to unpatched `renet`'s 1 standalone `Packet::Ack`/tick) |
+
+**Updated recommendation (decision belongs to the owner):** **Encrypted `renet` no longer needs a strict single-datagram budget to avoid RTT-induced collapse**, and is ready to be the **default public native Internet transport** (keeping `Config::budget` / `interest_radius` recommended so deltas stay well below ~24 KB on lossy links, and below 1,199 B for 2 pkt/tick without `renet`'s empty-packet quirk). **Still keep custom UDP as an optional (never automatic public fallback) LAN/low-overhead transport** until an idle, CPU-pinned side-by-side run confirms CPU parity and the owner decides whether unpatched `renet`'s remaining +1 standalone `Packet::Ack`/tick (+39% upstream incl. IPv4+UDP) is acceptable.
