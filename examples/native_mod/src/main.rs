@@ -7,7 +7,7 @@
 fn main() {
     use efe_native_host::{NativeHost, NativeHostPlugin};
     use efeengine_core::efemod::{ReadLimits, inspect_mod};
-    use efeengine_core::mods::{ConsentDecision, Grant, NativeMode, approve_mod, load_approved_mod};
+    use efeengine_core::mods::{ApprovalPolicy, ConsentDecision, Grant, NativeMode, PresetPolicy, approve_mod};
     use efeengine_core::prelude::{Engine, EngineConfig};
 
     let Some(pkg_path) = std::env::args_os().nth(1) else {
@@ -43,7 +43,16 @@ fn main() {
     )
     .expect("build BoundConsent");
 
-    let mod_id = load_approved_mod(&mut engine, &pkg_bytes, &consent).expect("load fastmath.efmod");
+    // Loaded by path, so that a library kept beside the package is found. The approval covers the
+    // bytes inspected above: a package or library changed since then is refused.
+    engine.set_mod_policy(ApprovalPolicy::new(PresetPolicy::restricted()).with_approval(consent));
+    let mod_id = match engine.load(&pkg_path) {
+        Ok(loaded) => loaded.id(),
+        Err(err) => {
+            eprintln!("could not load the mod: {err}");
+            std::process::exit(1);
+        }
+    };
     assert!(engine.scripting().external_provider_loaded(mod_id));
 
     let buke_src = r#"
