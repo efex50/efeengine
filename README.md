@@ -63,6 +63,7 @@ Each directory under `examples/` is a game or demo. Most have a native binary an
 | `custom_renderer` | Template for a game's own renderer |
 | `multi_window` | Several windows with rendering and UI |
 | `model_viewer` | 3D: models, lights, shadows, sky, an animated figure, orbit camera, a fetched `.glb` |
+| `navigation` | Pathfinding: 3D room, top-down and platformer maps, live search view |
 | `ui_demo` | `efeengine-ui` widgets |
 | `audio_demo` | Music, effects, buses, positional audio |
 | `video_demo` | `efeengine-video` playback |

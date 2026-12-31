@@ -46,10 +46,10 @@ It compiles natively and for `wasm32-unknown-unknown`.
 
 ## Not implemented yet
 
-This crate currently ships WP0, WP1, WP3, WP4 and WP11 of
+This crate ships version 0.1 (WP0, WP1, WP3, WP4, WP11 and WP13) of
 `docs/reports/2026-12-31-navigation.md`. The `.efnav` asset format, automatic 3D/top-down/platformer
-baking, physics/scene adapters, ECS agent following, dynamic obstacles, runtime link toggling and
-debug drawing are not implemented yet.
+baking, physics/scene adapters, ECS agent following, dynamic obstacles and runtime link toggling are
+not implemented yet.
 
 ## Coordinate conventions
 
@@ -266,3 +266,29 @@ func frame(dt: float):
     req = 0
     done = true
 ```
+
+## Debug drawing
+
+`Navigation::debug_draw(map, &options, &mut sink)` turns a map into lines, and with
+`options.request` also one request: its live search (open and closed states) while it runs, then its
+corridor and path. `debug_draw_request` draws only the request. Both only read, and nothing is
+computed unless a game calls them. Without a runtime, use `debug_draw_mesh`, `debug_draw_search` and
+`debug_draw_path`.
+
+- **Layers:** `NavDebugLayers` selects outlines, portals, waypoint edges, blocked boundaries, areas,
+  search, corridor, path, partial endpoint and links. There are no layers for things the crate does
+  not have yet (tiles, dynamic obstacles).
+- **Limit:** 10,000 segments per call by default. `NavDebugStats::omitted` says how many were left out.
+- **View:** `options.bounds` leaves out what is outside a box.
+- **Colours** are linear RGBA.
+
+The sink is any `NavDebugSink`; `NavDebugBuffer` collects the lines, also on a server. Two bridges
+draw them, each behind a Cargo feature, so that a server build gets no renderer:
+
+| Feature | Function | Draws with |
+|---|---|---|
+| `draw2d` | `emit_debug_2d` | `DebugDraw2D`: converts to sRGB; a 3D map is shown from above as `(x, -z)` |
+| `draw3d` | `emit_debug_3d` | `DebugLines3D`: does not touch `on_top`; use `NavDebugOptions::for_3d()` to lift the lines off the ground |
+
+`examples/navigation` (`cargo run -p navigation_demo`) shows all three modes, with switches for the
+layers and for the work per tick.

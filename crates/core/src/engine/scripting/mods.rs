@@ -597,6 +597,9 @@ impl Scripting {
     pub(crate) fn unload_now(&mut self, idx: usize) -> Result<String, ScriptError> {
         let name = self.modules[idx].name.clone();
         self.registry.unregister_owner(&name)?;
+        if self.modules[idx].external.is_some() {
+            self.external_count = self.external_count.saturating_sub(1);
+        }
         let slot = &mut self.modules[idx];
         slot.clear_for_unload();
         self.invalidate_events();
@@ -690,7 +693,13 @@ impl Scripting {
                             want.map_or("?".to_string(), |t| t.to_string()),
                             p.func_type()
                         )),
-                        Some(_) => {}
+                        Some(_) => {
+                            if let Some(msg) =
+                                super::external_provider::check_dependent_provide_compat(old_if, new_if, &name, &dm.name, &imp.name)
+                            {
+                                problems.push(msg);
+                            }
+                        }
                     }
                 }
                 for ev in dd.events.iter().filter(|e| e.namespace == name) {

@@ -1,0 +1,111 @@
+//! Headless integration tests for `examples/navigation`: runs all 5 authored scenes (all 3 modes)
+//! for simulated seconds, switches layers, updates start/goal, fires request bursts and verifies
+//! debug extraction counts and zero mutation of `Navigation` stats.
+
+use efeengine_core::math::Vec2;
+use efeengine_core::prelude::*;
+use efeengine_navigation::{NavDebugBuffer, NavDebugLayers, NavDebugOptions, NavPoint, Navigation};
+use navigation_demo::{Controls, DemoScene, DemoState, setup_headless};
+
+fn headless_engine(scene: DemoScene, work_per_tick: u64) -> Engine {
+    let mut engine = Engine::with_config(EngineConfig::headless()).expect("headless engine");
+    let controls = Controls { scene, work_per_tick, autoplay: false, fallback_ui: true };
+    setup_headless(&mut engine, &controls);
+    engine
+}
+
+#[test]
+fn all_scenes_and_modes_find_paths_over_several_seconds_headless() {
+    let mut engine = headless_engine(DemoScene::Ground3DRoom, 32);
+    for scene in DemoScene::ALL {
+        {
+            let mut state = engine.resources_mut().remove::<DemoState>().unwrap();
+            let nav = engine.resources_mut().get_mut::<Navigation>().unwrap();
+            if state.scene != scene {
+                state.switch_scene(nav, scene);
+            }
+            engine.resources_mut().insert(state);
+        }
+        // Run 2 simulated seconds at 60 Hz for each scene.
+        engine.run_frames(120, 1.0 / 60.0);
+
+        let state = engine.resources().get::<DemoState>().unwrap();
+        assert!(state.paths_found_per_scene[scene.index()] >= 1, "scene {:?} found no path in 2s (status={:?})", scene, state.last_status);
+        assert!(state.last_points >= 2, "scene {:?} expected at least 2 path points", scene);
+        assert!(state.last_cost > 0, "scene {:?} expected positive cost", scene);
+
+        // Headless debug draw extracts non-empty lines without mutating stats.
+        let nav = engine.resources().get::<Navigation>().unwrap();
+        let before = *nav.stats();
+        let mut buf = NavDebugBuffer::new();
+        let opts = NavDebugOptions { request: state.active_request, ..Default::default() };
+        let ds = nav.debug_draw(state.active_map(), &opts, &mut buf).unwrap();
+        assert_eq!(*nav.stats(), before);
+        assert!(ds.emitted > 0 && !buf.is_empty());
+    }
+}
+
+#[test]
+fn burst_populates_waiting_and_running_then_drains() {
+    let mut engine = headless_engine(DemoScene::TopDown2DRoom, 4);
+    {
+        let mut state = engine.resources_mut().remove::<DemoState>().unwrap();
+        let nav = engine.resources_mut().get_mut::<Navigation>().unwrap();
+        state.submit_burst(nav, 8);
+        engine.resources_mut().insert(state);
+    }
+    let mut saw_queue_and_running = false;
+    let mut saw_live_search_states = false;
+    for _ in 0..30 {
+        engine.run_frames(1, 1.0 / 60.0);
+        let nav = engine.resources().get::<Navigation>().unwrap();
+        let s = nav.stats();
+        if s.active_searches > 0 && s.queued_requests > 0 {
+            saw_queue_and_running = true;
+        }
+        let state = engine.resources().get::<DemoState>().unwrap();
+        let mut buf = NavDebugBuffer::new();
+        let mut opts = NavDebugOptions::default().with_layers(NavDebugLayers::SEARCH);
+        opts.request = state.active_request;
+        let ds = nav.debug_draw(state.active_map(), &opts, &mut buf).unwrap();
+        if ds.frontier_states + ds.closed_states > 0 {
+            saw_live_search_states = true;
+        }
+        if saw_queue_and_running && saw_live_search_states {
+            break;
+        }
+    }
+    assert!(saw_queue_and_running, "expected simultaneous queued waiting and active running searches");
+    assert!(saw_live_search_states, "expected live frontier/closed states during slow budget ticks");
+    // Run 6 simulated seconds so every queued request drains cleanly.
+    engine.run_frames(360, 1.0 / 60.0);
+    let nav = engine.resources().get::<Navigation>().unwrap();
+    assert_eq!(nav.stats().queued_requests, 0);
+    assert_eq!(nav.stats().active_searches, 0);
+    assert!(nav.stats().completed_total >= 8);
+}
+
+#[test]
+fn layer_toggles_and_endpoint_updates_work_headless() {
+    let mut engine = headless_engine(DemoScene::Platform2DArena, 64);
+    let initial_layers = engine.resources().get::<DemoState>().unwrap().layers;
+    assert_eq!(initial_layers, NavDebugLayers::ALL);
+
+    {
+        let state = engine.resources_mut().get_mut::<DemoState>().unwrap();
+        state.toggle_layer_group(0); // Outlines off
+        assert!(!state.layers.contains(NavDebugLayers::OUTLINES));
+        state.reset_layers();
+        assert_eq!(state.layers, NavDebugLayers::ALL);
+    }
+    {
+        let mut state = engine.resources_mut().remove::<DemoState>().unwrap();
+        let nav = engine.resources_mut().get_mut::<Navigation>().unwrap();
+        state.set_endpoint(nav, false, NavPoint::Two(Vec2::new(2.0, 4.0)));
+        engine.resources_mut().insert(state);
+    }
+    engine.run_frames(60, 1.0 / 60.0);
+    let state = engine.resources().get::<DemoState>().unwrap();
+    assert!(state.last_points >= 2);
+    assert!(state.last_actions >= 1, "platformer route to top bridge must emit at least one action link");
+}

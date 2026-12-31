@@ -86,7 +86,41 @@ impl Scripting {
             let entry = efa::mod_folder::inside(entry_raw, what).map_err(ModError::Build)?.join("/");
             let assets_dir = efa::mod_folder::inside(&mt.build.assets, "assets").map_err(ModError::Build)?.join("/");
             let assets_prefix = format!("{assets_dir}/");
-            list.retain(|p| p == "mod.toml" || p == &entry || p.starts_with(&assets_prefix));
+            let mut keep_native: BTreeSet<String> = BTreeSet::new();
+            let has_native = mt.native.is_some() || mt.manifest.permissions.native;
+            if let Some(nat) = &mt.native {
+                efa::mod_folder::native::validate_paths(nat).map_err(ModError::Build)?;
+                let desc_path = efa::mod_folder::inside(&nat.descriptor, "descriptor").map_err(ModError::Build)?.join("/");
+                keep_native.insert(desc_path.clone());
+                if let Some(fb) = &nat.fallback {
+                    keep_native.insert(efa::mod_folder::inside(fb, "fallback").map_err(ModError::Build)?.join("/"));
+                }
+                for lib in &nat.libraries {
+                    keep_native.insert(efa::mod_folder::inside(&lib.file, "file").map_err(ModError::Build)?.join("/"));
+                }
+                if let Ok(desc_bytes) = files.read_bytes(&desc_path)
+                    && let Ok(desc_text) = std::str::from_utf8(&desc_bytes)
+                    && let Ok(desc) = efemod::native::NativeDescriptor::from_json(desc_text)
+                {
+                    for plat in &desc.platforms {
+                        match &plat.library {
+                            efemod::native::LibraryLocation::Embedded { path } => {
+                                keep_native.insert(path.clone());
+                            }
+                            efemod::native::LibraryLocation::External { file } => {
+                                keep_native.insert(file.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            list.retain(|p| {
+                p == "mod.toml"
+                    || p == &entry
+                    || p.starts_with(&assets_prefix)
+                    || (has_native && p.starts_with("native/"))
+                    || keep_native.contains(p)
+            });
         }
         let limits = BuildLimits::default();
         let lim = LimitedSource::new(files, &limits);
@@ -126,12 +160,25 @@ impl Scripting {
         }
         self.check_game(&prep.manifest)?;
         self.check_deps(&prep.manifest)?;
+        let resolved_native = match prep.native.take() {
+            Some(nat_toml) => {
+                Some(efa::mod_folder::native::resolve_native(&mut prep.manifest, &nat_toml, &src, &limits).map_err(ModError::Build)?)
+            }
+            None => None,
+        };
         let api = self.folder_index(&prep.manifest)?;
         let game = self.registry.game().to_string();
         // The encoded GC root maps of a Buke entry (`module.roots`).
         #[allow(unused_mut)]
         let mut roots: Option<Vec<u8>> = None;
-        let (module, bytes) = if prep.build.is_buke() {
+        let (module, bytes) = if prep.entry.is_empty() {
+            let Some((ref desc, _)) = resolved_native else {
+                return Err(ModError::Build("mod.toml: missing entry file".to_string()));
+            };
+            let module = efa::mod_folder::generate_stub(desc).map_err(ModError::Build)?;
+            let bytes = module.encode();
+            (module, bytes)
+        } else if prep.build.is_buke() {
             #[cfg(feature = "buke")]
             {
                 use efa::asm::FileSource;
@@ -170,7 +217,15 @@ impl Scripting {
         } else {
             self.cache.compile(&game, &prep.entry, &src, &api, &asm_options(None, &limits)).map_err(|d| ModError::Build(d.to_string()))?
         };
+        if let Some((ref desc, _)) = resolved_native {
+            efemod::check_native_against_module(desc, &module).map_err(|e| ModError::Build(e.to_string()))?;
+        }
         let built = finish_mod(prep, module, &src, assets, &limits).map_err(ModError::Build)?;
+        let native = resolved_native.map(|(descriptor, bn)| efemod::native::NativePackage {
+            descriptor,
+            descriptor_bytes: bn.descriptor_bytes,
+            embedded: bn.embedded,
+        });
         let pkg = Package {
             manifest: built.manifest,
             module: built.module,
@@ -178,8 +233,24 @@ impl Scripting {
             assets: built.assets,
             roots,
             ignored: Vec::new(),
-            native: None,
+            native,
         };
-        Ok(Built { pkg, label: label.to_string(), hash, user_provided: false })
+        if super::consent::is_native_package(&pkg.manifest, pkg.native.is_some()) {
+            let imports = super::imports_of(&pkg.module);
+            let events: Vec<String> =
+                pkg.module.data().event_namespaces().into_iter().filter(|ns| *ns != pkg.manifest.id).map(str::to_string).collect();
+            let components = crate::engine::scripting::components::parse_components(&pkg.manifest.id, pkg.manifest.meta.as_ref())?;
+            let req = super::ModRequest { manifest: &pkg.manifest, imports: &imports, events: &events, components: &components };
+            let Some(consent) = self.policy.approval(&req) else {
+                return Err(super::consent::native_not_approved(&pkg.manifest.id));
+            };
+            let pkg_hash = super::consent::parse_blake3_hex(&hash, "folder_hash")
+                .map_err(|e| ModError::Denied { id: pkg.manifest.id.clone(), reason: format!("approval invalid: {e}") })?;
+            let loaded = self.loaded_dep_identities();
+            super::consent::validate_consent_for_package(&pkg, pkg_hash, &components, self.registry.game(), Some(&loaded), &consent)
+                .map_err(|e| ModError::Denied { id: pkg.manifest.id.clone(), reason: format!("approval invalid: {e}") })?;
+            self.refuse_format3_if_no_loader(&pkg.manifest, pkg.native.is_some())?;
+        }
+        Ok(Built { pkg, label: label.to_string(), hash, user_provided: false, package_dir: None, prepared: None })
     }
 }

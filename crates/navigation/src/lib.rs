@@ -8,10 +8,12 @@
 //! - [`Navigation`] runtime resource, generational requests, scratch pool, deterministic
 //!   fair-priority fixed-tick scheduler and [`NavigationPlugin`] (WP3).
 //! - Optional `nav` Büke scripting namespace behind Cargo feature `scripts` (WP11).
+//! - Headless debug extraction (`debug`), plus opt-in `DebugDraw2D` (`draw2d`) and
+//!   `DebugLines3D` (`draw3d`) renderer bridges (WP13).
 //!
 //! All predicates, distances, costs, tie-breaking keys and scheduling decisions are deterministic
 //! across native targets and `wasm32`. `.efnav` assets, automatic baking, physics/scene adapters,
-//! ECS agent following, dynamic obstacles and debug drawing live in subsequent work packages.
+//! ECS agent following and dynamic obstacles live in subsequent work packages.
 
 // Host access only through `efeengine_platform` (docs/PLATFORM.md, "Boundary").
 #![cfg_attr(not(test), deny(clippy::disallowed_methods, clippy::disallowed_types))]
@@ -19,6 +21,7 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used))]
 
 pub mod config;
+pub mod debug;
 pub mod error;
 pub mod geometry;
 pub mod graph;
@@ -35,6 +38,14 @@ pub use config::{
     DEFAULT_MAX_REQUESTS, DEFAULT_MAX_REQUESTS_PER_OWNER, DEFAULT_MAX_STATES, DEFAULT_REQUEST_QUANTUM, DEFAULT_TICK_WORK,
     DEFAULT_URGENT_RESERVED_SEARCHES, NavConfig, RequestPriority, WorkBudget,
 };
+pub use debug::{
+    DEFAULT_DEBUG_MAX_SEGMENTS, NavDebugBuffer, NavDebugLayers, NavDebugLine, NavDebugOptions, NavDebugSink, NavDebugStats,
+    debug_draw_mesh, debug_draw_path, debug_draw_search, linear_rgba_to_srgb, linear_to_srgb,
+};
+#[cfg(feature = "draw2d")]
+pub use debug::{DebugDraw2DSink, emit_debug_2d, emit_debug_request_2d};
+#[cfg(feature = "draw3d")]
+pub use debug::{DebugLines3DSink, emit_debug_3d, emit_debug_request_3d};
 pub use error::{NavError, TopologyError};
 pub use graph::{
     ActionKind, ActionRecord, BvhNode, LinkDirection, LinkSpec, NavGraphBuilder, NavMesh, NavSnapshot, PortalEdge, Region, RegionKind,
