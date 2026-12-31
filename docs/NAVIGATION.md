@@ -2,11 +2,13 @@
 
 `efeengine-navigation` is an opt-in, headless navigation crate providing quantized integer
 geometry, authored navigation graphs and convex polygon meshes, bounded nearest-point queries,
-incremental weighted A* search and funnel smoothing.
+incremental weighted A* search, funnel smoothing, the runtime `Navigation` scheduler plugin and
+an optional `nav` Büke scripting namespace.
 
 It depends only on `efeengine-core` (`default-features = false`, using its re-exported `Vec2` and
-`Vec3`) and `thiserror`, with no optional Cargo features yet. It compiles natively and for
-`wasm32-unknown-unknown`.
+`Vec3` plus plugin/scripting traits) and `thiserror`. The only optional Cargo feature is `scripts`,
+which compiles the `nav` Büke scripting bridge (`src/scripting/`) and `NavigationPlugin::with_scripts`.
+It compiles natively and for `wasm32-unknown-unknown`.
 
 ## What exists now
 
@@ -27,12 +29,27 @@ It depends only on `efeengine-core` (`default-features = false`, using its re-ex
   incremental `NavSearch`, `find_path_blocking`, corridor validation with portal-midpoint fallback,
   and integer-predicate funnel smoothing.
 
+- Runtime plugin and scheduler (`plugin`, `runtime`): `Navigation` resource, `NavigationPlugin`,
+  generational `MapId`/`FilterId`/`RequestId` tables, staged map publication (`queue_replace_map`,
+  `queue_remove_map`, `publish_pending`) while in-flight requests finish on old `NavSnapshot`s,
+  scene-unload cleanup (`insert_map_for_scene`, `handle_scene_unloaded`, `SceneUnloaded` capture),
+  lazy `SearchScratch` and `NavPath` pooling (scratch always returned on failure via `try_begin` /
+  `try_finish_into` / `cancel`), fixed-tick work accounting, priority tiers with reserved `Urgent`
+  slots, owner-fair admission, anti-starvation aging, optional `result_ttl_ticks` expiry, and
+  `validate_path`.
+- Büke scripting bridge (`scripting`, feature `scripts`): `nav` namespace (version 1, owner
+  `efeengine-navigation`), `NavScripts` resource, canonical `BukeVec2`/`BukeVec3` registration,
+  63-bit owner-leased handles, fixed-layout `NavPoint2`, `NavPoint3`, `NavAction2` and `NavAction3`
+  structs, game map/filter lookup, mod-owned waypoint/polygon/surface/link authoring, deterministic
+  command pumping ordered by `(module_id, generation, local_seq)`, immutable read snapshots,
+  per-mod quotas, and cleanup on unload/reload/trap.
+
 ## Not implemented yet
 
-This crate currently ships only the low-level library (WP0, WP1 and WP4 of
-`docs/reports/2026-12-31-navigation.md`). The ECS plugin and scheduler, `.efnav` asset format,
-automatic 3D/top-down/platformer baking, physics/scene adapters, dynamic obstacles, Büke scripting
-and debug drawing are not implemented yet.
+This crate currently ships WP0, WP1, WP3, WP4 and WP11 of
+`docs/reports/2026-12-31-navigation.md`. The `.efnav` asset format, automatic 3D/top-down/platformer
+baking, physics/scene adapters, ECS agent following, dynamic obstacles, runtime link toggling and
+debug drawing are not implemented yet.
 
 ## Coordinate conventions
 
@@ -137,3 +154,115 @@ instead of growing past their pre-allocated capacities.
 - Every smoothed portal run is checked against its expected portals and polygons using exact
   integer predicates. If a degenerate corridor prevents valid smoothing, that run falls back to
   the validated portal-midpoint path.
+
+## Runtime plugin and scheduler
+
+Install `NavigationPlugin` before the game loop starts:
+
+- `NavigationPlugin::new()` or `NavigationPlugin::with_config(config)` inserts the `Navigation`
+  resource and registers:
+  - `PreUpdate` `order::INPUT + 25` (`nav_scene_events`): resets per-frame telemetry and captures
+    `SceneUnloaded` events even on zero-step frames.
+  - `FixedUpdate` `order::EARLY + 10` (`nav_publish`): applies staged map replacements, removals
+    and scene unloads.
+  - `FixedUpdate` `order::EARLY + 30` (`nav_search`): advances scheduled searches with a fixed
+    `config.work_per_tick` budget (independent of render FPS).
+- With Cargo feature `scripts`, `.with_scripts()` also registers the `nav` namespace, inserts
+  `NavScripts`, and schedules:
+  - `PreUpdate` `order::INPUT + 30` (`nav_script_pump`): cleans up unloaded/reloaded modules and
+    drains queued script commands in deterministic `(module_id, generation, local_seq)` order.
+  - `Update` `order::SCRIPTS - 1` (`nav_script_begin`): harvests finished results from `Navigation`
+    and publishes an immutable read snapshot.
+  - `Update` `order::SCRIPTS + 1` (`nav_script_end`): closes the read snapshot window.
+
+A freshly created `Navigation` allocates zero scratch buffers and zero path containers, and
+performs no iteration while idle. Once warmed up (or via `prewarm`), steady-state requests and
+`Navigation::nearest` perform zero heap allocations. Failed searches (`try_begin`, `advance` or
+`try_finish_into`) always return their `SearchScratch` to the pool.
+
+Replacing a map increments its revision while already-submitted requests keep running safely
+against their captured old `NavSnapshot`. `validate_path` reports `PathValidity::Stale` for older
+revisions and `PathValidity::MapRemoved` after removal. Removing a map or unloading its scene
+marks pending requests `RequestStatus::Stale` and returns their scratch buffers immediately.
+
+## Büke scripting (`nav`)
+
+Enable the `scripts` Cargo feature and call `NavigationPlugin::new().with_scripts()`. Mods must
+declare `"nav"` in `[permissions].namespaces` and be explicitly granted it by the host's
+`ModPolicy` (for example `PresetPolicy::restricted().game("nav")`). No `PresetPolicy` preset
+grants `"nav"` by itself.
+
+### Constants and return codes
+
+- Modes: `0 = Ground3D`, `1 = TopDown2D`, `2 = Platform2D`.
+- Action kinds: `0 = Step`, `1 = Jump`, `2 = Drop`, `3 = DropThrough`, `4 = Ladder`, `5 = Door`,
+  `6 = Lift`, `7 = Teleport`, `8 = Custom`.
+- `nav.status(req)`: `0` pending, `1` complete, `2` partial, `3` no path, `4` cancelled,
+  `5` stale, `6` failed.
+- `nav.reason(req)`: `0` none, `1` unreachable partial, `2` goal-outside partial, `3` search-limit
+  partial, or a negative `ERR_*` code.
+- `nav.valid(req, cursor)`: `0` valid, `1` stale, `2` map removed, `3` cursor out of range.
+- Negative errors: `-1` invalid/foreign/stale handle, `-2` index out of range, `-3` limit,
+  `-4` denied, `-5` invalid argument, `-6` unavailable, `-7` wrong dimension, `-8` start outside,
+  `-9` goal outside, `-10` search limit, `-11` not ready, `-12` profile mismatch.
+
+### Per-mod limits
+
+- 32 outstanding requests, 16 new searches/frame, 1,024 reads/frame, 1,024 commands/frame,
+  4,096 search states/request, 256 KiB retained result + map bytes.
+- 8 mod-owned maps (256 regions, 2,048 vertices, 1,024 transitions each).
+- Bounded nearest-query extents on game maps (default `16.0` horizontal, `8.0` up, `8.0` down;
+  configurable via `NavScripts::set_mod_extent_limit`).
+- `filter == 0` uses `NavFilter::walkable_only()` on game maps and `NavFilter::all()` on mod-owned
+  maps.
+- `nav.map`/`nav.filter` and result reads run against the immutable snapshot published at
+  `Stage::Update` (`order::SCRIPTS - 1`) and return `-6` (`ERR_UNAVAILABLE`) if called during
+  `init` at load time. Cache game map/filter handles on the first `frame(dt)` call. Mod-owned map
+  authoring (`create_graph` .. `build_map`) and requests on mod-owned maps work inside both
+  `init()` and `frame(dt)`.
+
+### Runnable Büke example
+
+This example is extracted, compiled and run by `crates/navigation/tests/scripting.rs`:
+
+```buke
+import nav
+
+var map_h: int = 0
+var req: int = 0
+var cursor: int = 0
+var actions_seen: int = 0
+var done: bool = false
+
+func init():
+    map_h = nav.create_graph(1, 0.5)
+    var r0 := nav.add_quad2(map_h, Vec2(0.0, 0.0), Vec2(4.0, 0.0), Vec2(4.0, 4.0), Vec2(0.0, 4.0), 0)
+    var r1 := nav.add_quad2(map_h, Vec2(6.0, 0.0), Vec2(10.0, 0.0), Vec2(10.0, 4.0), Vec2(6.0, 4.0), 0)
+    if r0 >= 0 and r1 >= 0:
+        nav.add_link2(map_h, Vec2(4.0, 2.0), Vec2(6.0, 2.0), 1, true, 100, 42, 7, 12)
+    nav.build_map(map_h)
+    req = nav.path2(map_h, Vec2(1.0, 2.0), Vec2(9.0, 2.0), 0, false)
+
+func frame(dt: float):
+    if done or req <= 0:
+        return
+    var st := nav.status(req)
+    if st == 0:
+        return
+    if st == 1 or st == 2:
+        var n := nav.count(req)
+        while cursor < n:
+            var p := nav.point2(req, cursor)
+            if p.status != 0:
+                break
+            if p.action >= 0:
+                var act := nav.action2(req, p.action)
+                if act.status == 0:
+                    actions_seen += 1
+                    print(f"ACTION kind={act.kind} link={act.link_id} tag={act.tag}")
+            cursor += 1
+        print(f"PATH_OK points={cursor} actions={actions_seen} cost={nav.cost(req)}")
+    nav.release(req)
+    req = 0
+    done = true
+```

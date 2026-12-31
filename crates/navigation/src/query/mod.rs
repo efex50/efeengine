@@ -11,6 +11,6 @@ pub mod scratch;
 
 pub use astar::{NavSearch, PathQuery, SearchProgress, find_path_blocking};
 pub use filter::{AREA_COST_ONE_Q8, NavFilter};
-pub use nearest::{NavLocation, NearestQuery, nearest_point};
+pub use nearest::{NavLocation, NearestQuery, NearestSearch, nearest_point};
 pub use path::{NavPath, PartialReason, PathAction, PathOutcome, PathPoint};
 pub use scratch::SearchScratch;
