@@ -9,7 +9,7 @@ use navigation_demo::{Controls, DemoScene, DemoState, setup_headless};
 
 fn headless_engine(scene: DemoScene, work_per_tick: u64) -> Engine {
     let mut engine = Engine::with_config(EngineConfig::headless()).expect("headless engine");
-    let controls = Controls { scene, work_per_tick, autoplay: false, fallback_ui: true };
+    let controls = Controls { scene, work_per_tick, ..Controls::default() };
     setup_headless(&mut engine, &controls);
     engine
 }
