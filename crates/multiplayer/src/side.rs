@@ -4,29 +4,7 @@ use efeengine_core::engine::Engine;
 use efeengine_core::engine::parallel::{Access, ParCtx};
 use efeengine_core::engine::schedule::{Ctx, Stage, SystemEntry};
 
-/// The runtime side of this engine. Compile-time features decide which systems exist; the role
-/// decides who is authoritative.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Role {
-    Server,
-    Client,
-}
-
-/// Where a tagged system belongs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Side {
-    Server,
-    Client,
-    Hybrid,
-}
-
-impl Side {
-    /// Whether a system of this side runs in an engine of this role. Without a role (no
-    /// multiplayer) everything runs.
-    pub fn runs_on(self, role: Option<Role>) -> bool {
-        !matches!((self, role), (Side::Server, Some(Role::Client)) | (Side::Client, Some(Role::Server)))
-    }
-}
+pub use efeengine_core::efemod::systems::{Role, Side};
 
 /// The tagged systems added to an engine.
 #[derive(Debug, Clone, Default)]

@@ -8,8 +8,10 @@
 //! - [`Package`]: [`Package::read`] checks bytes in the order of section 7 and gives the
 //!   manifest, the decoded module, the assets and the optional `module.roots` bytes and the ignored entries; [`Package::write`]
 //!   writes the canonical archive; [`Package::index`] is the mod's own API index.
-//! - [`Manifest`] (`manifest.json`, section 3) with [`Permissions`] and [`check_module`],
-//!   the manifest-against-module rules.
+//! - [`Manifest`] (`manifest.json`, section 3) with [`Permissions`], [`SystemDecl`] and
+//!   [`check_module`], the manifest-against-module rules.
+//! - [`Role`], [`Side`], [`SystemKind`], [`SystemDecl`] and [`validate_systems`] (shared
+//!   system-side types and format 2 validation).
 //! - [`Version`] and [`VersionReq`] (SemVer and ranges, section 5).
 //! - [`resolve()`]: dependency resolution and load order over [`Candidate`]s.
 //! - [`container`] (the 7z profile, sections 1, 2), [`ReadLimits`] (section 6) and
@@ -64,6 +66,7 @@ pub mod limits;
 pub mod manifest;
 pub mod package;
 pub mod resolve;
+pub mod systems;
 pub mod version;
 
 pub use components::api_fragment;
@@ -72,4 +75,5 @@ pub use limits::ReadLimits;
 pub use manifest::{MAX_META_BYTES, MAX_META_DEPTH, Manifest, Permissions, ShaderPermission, ShaderPermissions};
 pub use package::{Package, check_module, is_shader_ns};
 pub use resolve::{Candidate, Dependency, Resolution, ResolveProblem, resolve};
+pub use systems::{MAX_SYSTEM_EXPORT_LEN, MAX_SYSTEMS, Role, Side, SystemDecl, SystemKind, validate_systems};
 pub use version::{Version, VersionError, VersionReq};

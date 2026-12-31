@@ -96,6 +96,20 @@ fn without_a_role_every_compiled_system_runs() {
 }
 
 #[test]
+fn role_and_side_share_type_identity_with_efemod() {
+    use std::any::TypeId;
+    assert_eq!(TypeId::of::<Role>(), TypeId::of::<efeengine_core::efemod::systems::Role>());
+    assert_eq!(TypeId::of::<Side>(), TypeId::of::<efeengine_core::efemod::systems::Side>());
+    assert_eq!(TypeId::of::<Role>(), TypeId::of::<efeengine_core::efemod::Role>());
+    assert_eq!(TypeId::of::<Side>(), TypeId::of::<efeengine_core::efemod::Side>());
+
+    // Inserting efemod::Role into the engine is visible to multiplayer's Role lookup.
+    let mut e = Engine::with_config(EngineConfig::headless()).expect("engine");
+    e.insert_resource(efeengine_core::efemod::Role::Server);
+    assert_eq!(e.resources().get::<Role>().map(|r| *r), Some(Role::Server));
+}
+
+#[test]
 fn compile_failures() {
     let t = trybuild::TestCases::new();
     t.compile_fail("tests/ui/unlisted_system.rs");

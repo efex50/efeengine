@@ -18,7 +18,7 @@ nothing is added to core. Wire format: `efe-net-protocol`.
 | `src/transport/websocket.rs` | feature `websocket` (enables `websocket-tls`): `WebSocketServer` (native, `ws://`), `WebSocketClient` (native and browser, `ws://` and `wss://`) |
 | `examples/websocket_*`, `tests/web/`, `tests/websocket_tls.rs` | browser test (wasm client against a native server) and native `wss://` TLS tests |
 | `src/transport/udp/` | `UdpTransport` (native): `mod` connections and handshake, `admission` cookie and per-address shares, `wire` datagram format, `reliable` ordered stream |
-| `src/side.rs` | `Role` and what the system macros call (macros: `crates/core/macros/src/side.rs`) |
+| `src/side.rs` | re-exports `Role` and `Side` from `efeengine_core::efemod::systems`, plus `SideSystems` and what the system macros call (macros: `crates/core/macros/src/side.rs`) |
 
 Packets carrying control messages are at most `min(Limits::max_datagram,
 Transport::max_packet_len)`; larger messages are fragmented.
