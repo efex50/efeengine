@@ -27,6 +27,8 @@
 
 mod assets;
 mod preset;
+#[cfg(all(test, feature = "efa", not(target_family = "wasm")))]
+mod systems_pack_tests;
 
 pub use preset::{ModOverride, Preset, PresetPolicy};
 

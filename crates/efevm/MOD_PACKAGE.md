@@ -208,14 +208,24 @@ entry = "src/main.efa"      # default "src/main.efa"
 api = ["game.efapi"]        # default --api inputs (`.efapi` or `.efmod`), relative to this file
 assets = "assets"           # default "assets"; every file below it becomes `assets/<path>`
 
+[[system]]                  # optional, repeatable; produces format_version 2
+export = "score_tick"       # exported function name
+kind = "frame"              # "frame" ((f32) -> ()) or "entity" ((i64, f32, i64) -> i64)
+side = "Server"             # "Server", "Client", or "Hybrid"
+
 [meta]                      # optional, free-form; becomes the manifest's `meta` object
 tags = ["items", "shop"]
 max_stack = 99
 ```
 
 `[mod]` maps to the top-level keys of `manifest.json`, `[dependencies]` to the
-`dependencies` array (sorted by id), `[permissions]` to `permissions`, `[meta]` to `meta`; the
-validation rules are those of section 3. `[meta]` values convert as follows: string → string,
+`dependencies` array (sorted by id), `[permissions]` to `permissions`, `[[system]]` to `systems`
+(in declaration order; any entry sets `format_version` to `2`), `[meta]` to `meta`; the
+validation rules are those of section 3. For Büke mods (`.buke`), the `@server_system`,
+`@client_system`, and `@hybrid_system` decorators are the source of truth for declared systems:
+any `[[system]]` entry in `mod.toml` for the same export as a decorator is rejected (even when
+`kind` and `side` match), naming both the Büke entry file and `mod.toml`. Non-overlapping `[[system]]` entries (only possible for exported untagged `frame` or `@script` classes) are
+preserved before the decorated entries (`mod.toml` entries first, then Büke source order). `[meta]` values convert as follows: string → string,
 integer and finite float → number, bool → bool, datetime → its TOML text as a string, array →
 array, table → object (keys in TOML order). NaN and infinities are refused.
 
