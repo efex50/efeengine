@@ -91,8 +91,7 @@ as a new player (score 0).
 | file | contents |
 |---|---|
 | `src/lib.rs` | shared: components, input, the predicted step, the hybrid clock |
-| `src/server.rs` | transports, joins, input validation, coin spawning and scoring |
-| `src/mux.rs` | several server transports behind one `Transport` |
+| `src/server.rs` | transports (`TransportMux`), joins, input validation, coin spawning and scoring |
 | `src/client.rs` | connecting, input and bot, sprites, connection messages |
 | `src/stick.rs` | the touch screen's virtual stick |
 | `src/hud.rs` | leaderboard, status line and connection message (`efeengine-ui`) |

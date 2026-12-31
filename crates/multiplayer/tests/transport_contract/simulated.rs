@@ -57,9 +57,8 @@ impl TransportFixture for SimFixture {
             ordered_all_channels: self.in_order,
             disconnect_flushes_control: true,
             empty_payload: true,
-            // `SimTransport::disconnect` (simulated.rs:230-235) queues `Disconnected` without
-            // checking peer membership or closing the sender side.
-            enforces_disconnect_state: false,
+            // `SimTransport` tracks locally disconnected peers and checks peer membership.
+            enforces_disconnect_state: true,
         }
     }
 

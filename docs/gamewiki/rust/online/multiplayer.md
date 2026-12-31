@@ -120,6 +120,8 @@ A tagged system that no `register_systems!` lists is a compile error. A dedicate
 
 | Type (in `transport`) | Server / client | Notes |
 |---|---|---|
+| `renet::RenetServerTransport::bind(cfg)` / `RenetClientTransport::connect(cfg)` | native | feature `renet` (optional; `renet` 2.0.1 + `renet_netcode` 2.0.1): encrypted, token-authenticated UDP using `Framing::Whole`; `local_connect_token` is for tests and trusted LAN only |
+| `mux::TransportMux` | native and browser | combines several server `Transport` listeners with fair round-robin polling, per-peer `Framing` delegation and monotonic non-colliding `PeerId`s |
 | `websocket::WebSocketServer::bind(addr, cfg)` / `WebSocketClient::connect(url)` | native (`ws://`) / native and browser (`ws://`, `wss://`) | feature `websocket` (enables `websocket-tls` natively via `rustls` + `ring` + `webpki-roots`); the only one for browsers; an `https` page needs a TLS proxy and `wss://`, which native clients also connect to (`WebSocketConfig::extra_root_certs` trusts extra CA certificates for self-hosted servers) |
 | `udp::UdpTransport::listen(addr, cfg)` / `connect(addr, cfg)` | native | loses packets, as expected |
 | `tcp::TcpServer::listen(addr)` / `TcpClient::connect(addr)` | native | everything reliable |

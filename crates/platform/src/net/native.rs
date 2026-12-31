@@ -33,6 +33,15 @@ pub fn udp_bind(addr: SocketAddr) -> Result<Box<dyn Datagram>> {
     Ok(Box::new(Udp(socket)))
 }
 
+/// Binds a nonblocking owned UDP socket for native transports that require `std::net::UdpSocket`
+/// directly (for example `renet_netcode`).
+pub fn bind_owned_udp(addr: SocketAddr) -> Result<(UdpSocket, SocketAddr)> {
+    let socket = UdpSocket::bind(addr).map_err(err("net.udp_bind"))?;
+    socket.set_nonblocking(true).map_err(err("net.udp_bind"))?;
+    let local = socket.local_addr().map_err(err("net.local_addr"))?;
+    Ok((socket, local))
+}
+
 struct Tcp(TcpStream);
 
 impl Tcp {
