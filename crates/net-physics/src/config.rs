@@ -13,7 +13,7 @@ pub enum PhysicsNetMode {
     #[default]
     Authoritative,
     /// Authoritative body replication plus opt-in prediction for the local kinematic character
-    /// against a static collision world. (Currently implemented for `dim2`.)
+    /// against a static collision world.
     PredictLocalCharacter,
 }
 
@@ -50,7 +50,7 @@ impl NetPhysicsConfig {
         Self::default()
     }
 
-    /// Authoritative replication plus local kinematic character prediction (`dim2`).
+    /// Authoritative replication plus local kinematic character prediction.
     pub fn predict_local_character() -> Self {
         Self { mode: PhysicsNetMode::PredictLocalCharacter, ..Self::default() }
     }
@@ -153,7 +153,7 @@ pub(crate) fn slerp_quat(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
 }
 
 /// Exponential decay factor keeping `0.5` after `half_life`.
-#[cfg(feature = "dim2")]
+#[cfg(any(feature = "dim2", feature = "dim3"))]
 #[inline]
 pub(crate) fn decay_factor(dt: f32, half_life: Duration) -> f32 {
     let hl = half_life.as_secs_f32();

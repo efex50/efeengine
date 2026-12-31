@@ -96,7 +96,7 @@ Call `Replication::set_interpolator::<T>(fn(T, T, f32) -> T)` after `replicate::
 
 ## Input and simulation
 
-- Client: write the resource `LocalInput<I>` each frame; every fixed step samples it.
+- Client: write the resource `LocalInput<I>` each frame; every fixed step samples it. A one-shot flag ("jump was pressed") is set with `|=` and cleared in `NetInput::clear_edges`, because a frame may run no fixed step or several.
 - `SimStep`: `world`, `resources`, `entity`, `input`, `dt`, `tick`, `replay`. The client re-runs ticks after a correction: keep state in predicted components or `predict_resource`, count time with `tick`, and do sounds and other side effects in `step.effect(|resources| ..)`.
 - Clients are untrusted: `set_input_validator` checks or clamps each input; returning `false` applies `I::default()`.
 - A predicted value with `smoothed()`: draw `ClientSession::presented::<T>(&engine)`; `Transform` is handled by the engine.
@@ -137,6 +137,8 @@ For many or large worlds set `Config::budget` (snapshot bytes per client per tic
 
 One server process, several games: `rooms::RoomServer::new(transport, RoomsConfig, SceneCatalogue, factory)` and call `update(dt)` each tick. The factory builds one `Engine` per room, adding `spec.plugin::<I>()` and then the usual registrations. A client uses `rooms::RoomClient::install::<I>(engine, transport, config, catalogue)`, then `join(JoinTarget::Any { kind })` or `Create { kind, scene }` (`efeengine_multiplayer::protocol::JoinTarget`), and reads `take_events()`.
 
-A complete game: `examples/net_game`.
+A complete game: `examples/net_game`. For 3D multiplayer physics with `efeengine-net-physics`
+(authoritative dynamic boxes, predicted local `CharacterMotor3d`, interpolated others, teleport pad,
+and single-fire jump effects): `examples/physics_net`.
 
 Full signatures: [plugin](../../reference/rust/multiplayer/plugin.md), [client](../../reference/rust/multiplayer/client.md), [server](../../reference/rust/multiplayer/server.md), [input](../../reference/rust/multiplayer/input.md), [replication](../../reference/rust/multiplayer/replication.md), [sim](../../reference/rust/multiplayer/sim.md), [rooms](../../reference/rust/multiplayer/rooms.md), [transport](../../reference/rust/multiplayer/transport.md).

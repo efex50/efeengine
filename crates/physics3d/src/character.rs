@@ -229,6 +229,7 @@ impl CharacterController3D {
         } else {
             controller
         };
+        let mut used_step_fallback = false;
         let eff = {
             let dispatcher = CharacterCastDispatcher { inner: narrow_phase.query_dispatcher() };
             let pred = |handle: rapier3d::geometry::ColliderHandle, _col: &rapier3d::geometry::Collider| {
@@ -258,6 +259,7 @@ impl CharacterController3D {
                     &raw_collisions,
                 )
             {
+                used_step_fallback = true;
                 better
             } else {
                 base
@@ -265,7 +267,7 @@ impl CharacterController3D {
         };
 
         let translation = vec3_from_rapier(eff.translation);
-        let collisions = raw_collisions
+        let collisions: Vec<CharacterCollision3D> = raw_collisions
             .iter()
             .filter_map(|c| {
                 let &(entity, body, _) = entities.get(&c.handle)?;
@@ -284,11 +286,23 @@ impl CharacterController3D {
             .collect();
 
         let rising = desired.dot(up) > 1e-4 && eff.translation.dot(vec3_to_rapier(up)) > 1e-4;
+        // Rapier 0.36.1 sets `eff.is_sliding_down_slope = true` whenever it takes its
+        // unconstrained slide branch, including when moving across flat walkable ground. Report
+        // sliding only when contacting a non-vertical slope steeper than `min_slope_slide_angle`
+        // without any walkable ground contact (and never after a successful stair step-up).
+        let is_sliding_down_slope = if rising || used_step_fallback {
+            false
+        } else {
+            let walkable_limit = self.max_slope_climb_angle.min(self.min_slope_slide_angle);
+            let has_walkable = collisions.iter().any(|c| up.dot(c.normal) > 0.0 && up.angle_between(c.normal) <= walkable_limit);
+            let has_steep = collisions.iter().any(|c| up.dot(c.normal) > 0.05 && up.angle_between(c.normal) > self.min_slope_slide_angle);
+            !has_walkable && has_steep
+        };
         let result = CharacterMoveResult {
             position: pos + translation,
             translation,
-            grounded: if rising { false } else { eff.grounded },
-            is_sliding_down_slope: eff.is_sliding_down_slope,
+            grounded: if rising || is_sliding_down_slope { false } else { eff.grounded },
+            is_sliding_down_slope,
             collisions,
         };
         Ok((result, raw_collisions, controller, shape))

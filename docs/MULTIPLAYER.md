@@ -3,10 +3,20 @@
 Status: built in `crates/multiplayer` (replication, inputs, prediction, system sides, rooms; TCP, UDP and
 WebSocket transports, per-peer `Framing` with `LinkFragments`/`Whole`, bounded outbox with a
 reserved large-message slot, `Transport::begin_tick`, and the reusable `tests/transport_contract/`
-suite). Its `structure.md` describes what exists. The rest of this document is the original plan:
-the roadmap boxes and "what the engine lacks" were not revised item by item.
+suite) and `crates/net-physics` (authoritative 2D/3D pose replication and opt-in 2D/3D
+static-world character prediction). Their `structure.md` files describe what exists. The rest of
+this document is the original plan: the roadmap boxes and "what the engine lacks" were not revised
+item by item.
 
-## The example
+## The examples
+
+`examples/physics_net` (see its README) is a small 3D multiplayer physics example on
+`efeengine-net-physics`: static ground, 5-step stairs and a walkable ramp, dynamic boxes simulated
+on the server and pushed via kinematic player proxies, local prediction of each player's own
+`CharacterMotor3d`, interpolated remote players and boxes, a teleport pad that snaps cleanly,
+handshake geometry-digest checking, and jump side effects guarded by `SimStep::effect` so replays
+never duplicate them. It runs natively (TCP, UDP, WebSocket) and compiles for the browser
+(WebSocket).
 
 `examples/net_game` (see its README) is a server-authoritative arena with a native and a browser client. What
 was measured with it, on one machine:

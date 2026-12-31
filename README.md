@@ -79,6 +79,7 @@ Each directory under `examples/` is a game or demo. Most have a native binary an
 | `ruin_blade` | 2D Metroidvania: combat, shop, audio, world UI |
 | `aot_demo` | A script compiled ahead of time (`aot` feature, Linux x86-64), timed against the interpreter and the JIT |
 | `net_game` | Multiplayer arena: server and clients, TCP, UDP or WebSocket, browser client (see Multiplayer below) |
+| `physics_net` | 3D multiplayer physics: server-simulated dynamic boxes, stairs and ramp, predicted local character, interpolated others, teleport pad, TCP/UDP/WebSocket and browser build |
 | `server_demo` | Dedicated server without a window: prints the world state each second |
 
 The core crate is named `efeengine-core` rather than `core` because a crate called

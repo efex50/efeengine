@@ -3,13 +3,13 @@ name = "efeengine-net-physics"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "Authoritative multiplayer physics replication and 2D character prediction for efeengine"
+description = "Authoritative multiplayer physics replication and 2D/3D character prediction for efeengine"
 
 [features]
 default = []
 # 2D authoritative pose replication and predictable static-world character motor.
 dim2 = ["dep:efeengine-physics2d"]
-# 3D authoritative pose replication.
+# 3D authoritative pose replication and predictable static-world character motor.
 dim3 = ["dep:efeengine-physics3d"]
 
 [dependencies]
